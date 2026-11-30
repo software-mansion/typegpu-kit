@@ -50,6 +50,7 @@ import { unfilled, type Inject, type Injectable } from './inject.ts';
 import { memo } from './memo.ts';
 import { freeEach } from './owned.ts';
 import * as pipelines from './pipelines.ts';
+import { currentLimit, withLimit } from './compileLimit.ts';
 import { opening, untimedFrame, type Timed, type TimestampWrites } from './profiler.ts';
 import type { Ordered } from './workgroup.ts';
 import type { SizeSource, Spec, Surface, Targets } from './targets.ts';
@@ -1372,11 +1373,13 @@ function describe(
     },
 
     async initAsync() {
-      // Include drawings added while compilation is pending
+      // Include drawings added while compilation is pending, under the limit of the first batch
+      const limit = currentLimit();
       const done = new Set<() => Promise<void>>();
       for (let batch = [...warming]; batch.length > 0;) {
         for (const warm of batch) done.add(warm);
-        await pipelines.compile(batch.map((warm) => ({ initAsync: warm })));
+        const warms = batch.map((warm) => ({ initAsync: warm }));
+        await withLimit(limit, () => pipelines.compile(warms));
         batch = [...warming].filter((warm) => !done.has(warm));
       }
     },
@@ -1499,9 +1502,7 @@ function compositorOf(root: TgpuRoot, screen: Targets, keys: Compositing): Layou
       targets: { format, blend: pipelines.blend.over },
     })
     .$name('composite');
-  keys.warming.add(async () => {
-    await pipeline.initAsync();
-  });
+  keys.warming.add(() => pipelines.compile([pipeline]));
   const bound = memo((accumulated: Layer, revealedBy: Layer) =>
     pipeline.with(root.createBindGroup(Layered, { accumulated, revealed: revealedBy })),
   );

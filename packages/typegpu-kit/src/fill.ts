@@ -1,3 +1,4 @@
+import * as pipelines from './pipelines.ts';
 import {
   d,
   std,
@@ -138,7 +139,7 @@ export function fill(
           }
           if (pass !== target) pass.end();
         },
-        initAsync: () => pipeline.initAsync(),
+        initAsync: () => pipelines.compile([pipeline]),
       };
     };
   }
@@ -191,7 +192,7 @@ export function fill(
           pass.end();
         }
       },
-      initAsync: () => pipeline.initAsync(),
+      initAsync: () => pipelines.compile([pipeline]),
     };
   };
 }

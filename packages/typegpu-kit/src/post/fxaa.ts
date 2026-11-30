@@ -1,3 +1,4 @@
+import * as pipelines from '../pipelines.ts';
 import { memo, passInto } from '../memo.ts';
 import { type SizeSource } from '../targets.ts';
 import { srgbToLinear } from '@typegpu/color';
@@ -237,7 +238,7 @@ export function create(root: TgpuRoot, options: Options): Fxaa {
   return {
     settings,
 
-    initAsync: () => pipeline.initAsync(),
+    initAsync: () => pipelines.compile([pipeline]),
 
     draw,
 
