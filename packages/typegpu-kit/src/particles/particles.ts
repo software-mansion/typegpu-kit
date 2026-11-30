@@ -176,6 +176,11 @@ export interface Options<S extends Schema = typeof Particle> {
   /** Limits bursts queued for one `spawn`. Default 64. */
   readonly bursts?: number;
   /**
+   * Draws a number in [0, 1) to seed each burst's particles. Default `Math.random`.
+   * @cpu
+   */
+  readonly random?: () => number;
+  /**
    * Updates every live particle at the start of each step, including its first, before gravity,
    * drag and motion. `dt` is the step duration in seconds. Use the slot for related data, such as
    * pushing a trail point. Return the particle to keep, or set `life` to 0 to end it. The step
@@ -480,8 +485,8 @@ const rateOf = (rate: number) => {
  * its pipeline.
  * @records `spawn` once a submission before `compact`, `step` once per fixed step, `compact` once
  * after the steps, then the draw a description added `drawing` as; `clear` whenever you like.
- * @param camera the camera the quads face unless `place` says otherwise; the callbacks read it too
- * @param options.update a `'use gpu'` function; it and the other callbacks carry the fills of what
+ * @param camera the camera the quads face unless `place` says otherwise; the shader callbacks read it too
+ * @param options.update a `'use gpu'` function; it and the other shader callbacks carry the fills of what
  * they read beside the camera, such as `tgpu.fn(rise).pipe(noise.inject())`
  * @returns a system you destroy
  */
@@ -500,7 +505,13 @@ export function create<S extends Schema>(
   camera: CameraBase,
   options: Options<S>,
 ): Particles<S> {
-  const { step, blend = 'add', dimensions = 3, bursts: queueSize = 64 } = options;
+  const {
+    step,
+    blend = 'add',
+    dimensions = 3,
+    bursts: queueSize = 64,
+    random = Math.random,
+  } = options;
   const size = options.capacity;
 
   const Row = (options.particle ?? Particle) as unknown as typeof Particle;
@@ -700,7 +711,7 @@ export function create<S extends Schema>(
     record.size = burst.size ?? 0.1;
     record.life = burst.life ?? 1;
     record.variance = burst.variance ?? 0.25;
-    record.seed = Math.random();
+    record.seed = random();
     record.aged = burst.aged ? 1 : 0;
     if (record.own) {
       const given = (burst.fields ?? {}) as Record<string, unknown>;
