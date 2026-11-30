@@ -78,7 +78,7 @@ export interface HostOptions<S extends Scene = Scene> extends BaseOptions<S, Can
  * the host watches the device, and elsewhere you listen with `hosting.watch(device, onError)`, as
  * `useScene` does. Throws unless exactly one of `device` and `root` is given. Off the JS thread,
  * throws for a root, for a device without `implicit-device-synchronization`, and for `createScene`,
- * `onFrame` or `attach` functions that are not worklets.
+ * `maxRate`, `onFrame` or `attach` functions that are not worklets.
  *
  * @param createScene a worklet unless `on` is `'js'`, which calls the scene file's `createScene`
  * @param options the scene's third argument
@@ -90,7 +90,17 @@ export function host<Options, S extends Scene>(
   options: Options,
   hosting: HostOptions<S>,
 ): Hosted<S> {
-  const { device, root: given, context, width, height, schedule, onFrame, attach } = hosting;
+  const {
+    device,
+    root: given,
+    context,
+    width,
+    height,
+    schedule,
+    maxRate,
+    onFrame,
+    attach,
+  } = hosting;
   const { onError } = hosting;
   const on = hosting.on ?? 'worker';
   const where = typeof on === 'string' ? `the ${on} runtime` : on.name;
@@ -112,6 +122,7 @@ export function host<Options, S extends Scene>(
   }
   if (on !== 'js') checkDevice(device!);
   for (const [name, fn] of [
+    ['maxRate', maxRate],
     ['onFrame', onFrame],
     ['attach', attach],
   ] as const) {
@@ -156,6 +167,7 @@ export function host<Options, S extends Scene>(
   };
   const staging = {
     ...(frames === undefined ? {} : { schedule: frames }),
+    ...(maxRate ? { maxRate } : {}),
     ...(onFrame ? { onFrame } : {}),
     ...(attach ? { attach } : {}),
   };

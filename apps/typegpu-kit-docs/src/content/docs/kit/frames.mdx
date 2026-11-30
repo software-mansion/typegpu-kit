@@ -36,11 +36,12 @@ frames.animate(loop); // calls loop.run(seconds) at every animation frame
 
 ## Running the loop
 
-`frames.animate(loop, options)` runs the loop at every animation frame, on the web and React Native.
+`frames.animate(loop, options)` runs the loop at every animation frame by default, on the web and React Native.
 
 <Rules>
 
 - **Stalls** Each frame advances time by at most `maxDt`, which defaults to 0.1 s. A frame after a stall, or after a hidden tab comes back, adds no more than that.
+- **Frame rate** With `maxRate: () => 60`, a 120 Hz display runs every second refresh. A skipped refresh submits no frame, and `dt` and `maxDt` span the frames that run. After a stall, the beat restarts from the next frame instead of catching up.
 - **Pausing** With a `surface`, animation and time stop while it is paused. The first frame after `resume()` has a `dt` of 0. On React Native, pause it from `AppState`. On the web, pause it for a canvas scrolled out of view or a pause menu; browsers already stop a hidden tab's frames.
 - **Stopping** `destroy()` on the animation returned by `animate` requests no more frames. Call it from inside a frame to make that frame the last. The loop stays yours. If you destroy the loop, the animation stops too.
 - **Errors** An error ends animation and reaches `onError` once. Without `onError`, the animation frame callback throws it.

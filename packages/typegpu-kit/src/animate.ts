@@ -39,6 +39,14 @@ export interface AnimateOptions {
    */
   readonly schedule?: Schedule;
   /**
+   * Returns the most frames to run per second, read at each refresh. Runs the refresh closest to
+   * each beat, and the beat moves a whole period at a time, so on average no more frames run.
+   * `Infinity`, or anything but a positive finite number, runs every refresh. Default every
+   * refresh.
+   * @cpu
+   */
+  readonly maxRate?: () => number;
+  /**
    * Receives a frame error after the animation stops. Without a handler, the animation frame
    * callback throws the error. Default none.
    * @cpu
@@ -68,7 +76,7 @@ export function watchFrames(next: FrameWatch | undefined) {
 }
 
 /**
- * Runs the loop on each scheduled frame. Time advances by at most `maxDt` per frame, never steps
+ * Runs the loop on scheduled frames. Time advances by at most `maxDt` per frame, never steps
  * back, and stops while the surface is paused. Destroying the animation keeps the loop alive.
  * Another animation on the same loop continues from its recorded time. A frame error, or a `run`
  * that returns false because the loop was destroyed, stops the animation.
@@ -80,12 +88,15 @@ export function animate(
   loop: Pick<Frames, 'run'> & Partial<Pick<Frames, 'seconds'>>,
   options: AnimateOptions = {},
 ): Animation {
-  const { surface, maxDt = 0.1, onError, schedule = animationFrames() } = options;
+  const { surface, maxDt = 0.1, maxRate, onError, schedule = animationFrames() } = options;
 
   let request = 0;
   let destroyed = false;
   let seconds: number | undefined;
   let previous: number | undefined;
+  let beat: number | undefined;
+  let last: number | undefined;
+  let refresh = 0;
 
   const destroy = () => {
     destroyed = true;
@@ -104,13 +115,34 @@ export function animate(
     if (loop.run(seconds) === false) destroy();
   };
 
+  // A refresh within half a refresh of the beat is the one closest to it. The refresh interval is
+  // averaged, since both the beat and each refresh carry timestamp jitter
+  const due =
+    maxRate &&
+    ((milliseconds: number) => {
+      const rate = maxRate();
+      if (!(rate > 0 && rate < Infinity)) return true;
+      const period = 1000 / rate;
+      if (last !== undefined) {
+        const interval = Math.min(milliseconds - last, period);
+        refresh = refresh === 0 ? interval : refresh + (interval - refresh) / 8;
+      }
+      last = milliseconds;
+      if (beat !== undefined && milliseconds + refresh / 2 < beat + period) return false;
+      // After a stall, restart from this refresh instead of catching up
+      beat = beat !== undefined && milliseconds < beat + 2 * period ? beat + period : milliseconds;
+      return true;
+    });
+
   const tick = (milliseconds: number) => {
     if (surface?.paused) {
       previous = undefined;
     } else {
       try {
-        if (watch) watch(milliseconds, step);
-        else step(milliseconds);
+        if (!due || due(milliseconds)) {
+          if (watch) watch(milliseconds, step);
+          else step(milliseconds);
+        }
       } catch (error) {
         destroy();
         if (!onError) throw error;

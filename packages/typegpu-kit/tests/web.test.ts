@@ -408,6 +408,22 @@ const broken = () => {
   throw new Error('create');
 };
 
+it('passes maxRate to the animation', async () => {
+  const { root, log } = recordingRoot();
+  const { canvas } = fakePage();
+  const display = steppedSchedule();
+  const hosted = web.host(
+    counting,
+    { label: 'reef' },
+    { canvas, device: root.device, format, schedule: display, maxRate: () => 60 },
+  );
+  await settle();
+
+  display.step(1000, 1008.3, 1016.7, 1025);
+  expect(log.submissions).toBe(2);
+  hosted.destroy();
+});
+
 it('runs a scene on the canvas, with page code after each frame, until destroyed', async () => {
   const { root, log } = recordingRoot();
   const { canvas, context } = fakePage();

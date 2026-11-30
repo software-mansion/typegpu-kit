@@ -53,6 +53,7 @@ window.addEventListener('pagehide', () => hosted.destroy(), { once: true });
 
 - **Sending** `send(fn, ...args)` waits until the host has set up the stage. It calls `fn` with `{ scene, root, surface, loop, ready }` as its first argument, followed by `args`.
 - **Page frames** `onFrame(stage, frame)` runs after the scene's `frame` in every frame, for page code such as a HUD.
+- **Frame rate** `maxRate` caps the frames per second, as in [`frames.animate`](/kit/frames/#running-the-loop): `maxRate: () => settings.fps`.
 - **Attaching** `attach` runs once the scene is up, with the stage. `attach` can return a cleanup function or an object with `destroy()`. The host frees it before destroying the scene. For example, `attach: ({ scene }) => web.orbitControls(scene.view, canvas)` ties the controls to the scene. The host also accepts `undefined` from `attach` and throws for any other return value.
 - **Loading** `stage.ready` stays false while the scene's `ready` promise is pending. Keep the loading screen visible until it resolves. A rejection reports a scene error.
 - **Synchronous** The scene's `frame` and `onFrame` are synchronous, since the host submits when they return. One that returns a promise, such as an `async` function, is a scene error, and its frame is never submitted. Load and compile in `createScene`, or behind `ready`.
@@ -136,7 +137,7 @@ requestAnimationFrame(function tick(now) {
 
 <Rules>
 
-- **Staging** `stage(root, surface, createScene, options, { schedule?, onError, watch?, onFrame?, attach?, release? })` creates a scene and scheduled frame loop. `schedule: false` disables automatic frames. The first error from a frame, `onFrame`, `ready` or the `watch` device stops the frames and reaches `onError` once. A frame you `run` yourself also rethrows its error. The stage's `destroy()` calls `release` last, to free host resources. If one of its steps throws, the rest still run. `destroy` then rethrows that error, or, if several threw, an `AggregateError` of all of them with the first one's message.
+- **Staging** `stage(root, surface, createScene, options, hosting)` creates a scene and scheduled frame loop. `schedule: false` disables automatic frames. The first error from a frame, `onFrame`, `ready` or the `watch` device stops the frames and reaches `onError` once. A frame you `run` yourself also rethrows its error. The stage's `destroy()` calls `release` last, to free host resources. If one of its steps throws, the rest still run. `destroy` then rethrows that error, or, if several threw, an `AggregateError` of all of them with the first one's message.
 - **Watching** `watch(device, onError)` calls `onError` once for the first uncaptured error or unexpected device loss. It ignores deliberate device destruction. Dispose the watch to stop listening early.
 - **Local values** `local(create)` keeps a value on the calling thread and gives it `send` and `run`, the same handle `runtimes.own` gives on a worker. Use it in a test or on a web page.
 - **Types** `Scene` has `frame`, an optional `destroy` and an optional `ready`. Hosts call `destroy` when the scene provides it. `CreateScene` creates it from `(root, surface, options)`, and `Stage` holds it with host resources. `HostOptions` describes the options `web.host` and the React Native `host` share.
@@ -284,7 +285,7 @@ Call `host` directly in an app with its own lifecycle. Pass the device, the canv
 
 <Rules>
 
-- **Options** It accepts [`web.host`](#on-the-web)'s `schedule`, `onFrame`, `attach` and `onError` options. It also accepts canvas `format`, `alphaMode`, `usage`, `colorSpace`, `toneMapping` and a fixed `size`. Off the JS thread, `onFrame` and `attach` must be worklets. The host throws an error naming a callback that isn't one.
+- **Options** It accepts [`web.host`](#on-the-web)'s `schedule`, `maxRate`, `onFrame`, `attach` and `onError` options. It also accepts canvas `format`, `alphaMode`, `usage`, `colorSpace`, `toneMapping` and a fixed `size`. Off the JS thread, `maxRate`, `onFrame` and `attach` must be worklets. The host throws an error naming a callback that isn't one.
 - **A root** Pass a `root` in place of a device only with `on: 'js'`, because a root must stay on the thread that created it.
 - **Schedule** `schedule` replaces display vsync. With `false`, no frames run automatically. Call `run(({ loop }) => loop.run(seconds))` yourself. A frame's error reaches `onError` and rejects that promise. Running the frame through `send` instead would report the error to `onError` twice.
 - **Device errors** The device's errors reach only the JS thread. With `on: 'js'` the host watches the device; elsewhere, listen with `hosting.watch(device, onError)`, as `useScene` does.
