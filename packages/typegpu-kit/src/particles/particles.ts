@@ -4,6 +4,7 @@ import * as liveLists from '../liveLists.ts';
 import * as history from '../history.ts';
 import * as passes from '../passes.ts';
 import * as pipelines from '../pipelines.ts';
+import * as sorter from '../sorter.ts';
 import { byStage, type Inject } from '../inject.ts';
 import { type CameraBase } from '../cameras.ts';
 import { memo } from '../memo.ts';
@@ -226,6 +227,12 @@ export interface Options<S extends Schema = typeof Particle> {
   readonly settings?: Partial<d.InferInput<typeof Settings>>;
   /** Fades quads where they meet the scene. Default none. */
   readonly soft?: SoftOptions;
+  /**
+   * Returns a key for each live particle at its drawn position, compared as `f32`. Quads draw in
+   * ascending key order, reading the system's camera through `cameras.current`. Default none.
+   * @gpu
+   */
+  readonly order?: (particle: NoInfer<Of<S>>) => number;
 }
 
 export interface SoftOptions {
@@ -340,6 +347,18 @@ export interface Particles<S extends Schema = typeof Particle> extends System {
 }
 
 const WORKGROUP = 64;
+/** The live lists' compaction size, so any capacity they accept keys within the dispatch limit. */
+const KEYING = 256;
+/** The last sort key, past every live particle's. */
+const LAST = 0xffffffff;
+
+/** Maps an `f32` key to a `u32` in the same order, with NaN last. */
+const sortable = (key: number) => {
+  'use gpu';
+  const bits = std.bitcast(d.f32, d.u32)(key);
+  if ((bits & 0x7fffffff) > 0x7f800000) return d.u32(LAST);
+  return bits ^ std.select(d.u32(0x80000000), 0xffffffff, bits >= 0x80000000);
+};
 
 /** Shades a round blob that fades towards its edge and over its lifetime. */
 export const softDisc = (particle: Particle, local: d.v2f) => {
@@ -496,9 +515,11 @@ const rateOf = (rate: number) => {
  * @binds 1 storage: `alive` or `particle`, the pool
  * @binds 1 storage, 1 uniform: `drawnAt`, the pool and the last `compact`'s `ahead`
  * @allocates on a new `soft` depth texture: a view and a bind group
- * @owns 6 buffers, 2 pipelines, bind groups, `liveLists`: the pool, its ring counter, the burst
- * queue and three uniforms; with `soft`, the groups of the last two depths; the live lists list
- * the live particles. Each description `drawing` is added to builds its pipeline.
+ * @owns 6 or 7 buffers, 2 or 3 pipelines, bind groups, `liveLists`, a sorter with `order`: the
+ * pool, its ring counter, the burst queue and three uniforms; with `order`, the keys and their
+ * kernel, and the sorter that orders the live list by them; with `soft`, the groups of the last
+ * two depths; the live lists list the live particles. Each description `drawing` is added to
+ * builds its pipeline.
  * @records `spawn` once a submission before `compact`, `step` once per fixed step, `compact` once
  * after the steps, then the draw a description added `drawing` as; `clear` whenever you like.
  * @param camera the camera the quads face unless `place` says otherwise; the callbacks read it too
@@ -534,6 +555,7 @@ export function create<S extends Schema>(
   };
   const place = (options.place ?? facing) as (particle: Particle, corner: d.v2f) => d.v3f;
   const shade = (options.shade ?? softDisc) as (particle: Particle, local: d.v2f) => d.v4f;
+  const order = options.order as ((particle: Particle) => number) | undefined;
   const flat = dimensions === 2;
   const { soft } = options;
   const reach = soft?.reach ?? 0.5;
@@ -664,14 +686,19 @@ export function create<S extends Schema>(
     if (died !== undefined && next.age >= next.life) died(next, i);
   });
 
+  const drawnParticleAt = (i: number) => {
+    'use gpu';
+    const particle = Row(pool.$[i]);
+    particle.position = drawnAt(i);
+    return particle;
+  };
+
   const at = (vertexIndex: number, instanceIndex: number) => {
     'use gpu';
     const slot = live.slot(0, instanceIndex);
     // A strip of two clockwise triangles split from corner (-1, 1) to (1, -1)
     const corner = d.vec2f(d.f32(vertexIndex >>> 1), d.f32(vertexIndex & 1)) * 2 - 1;
-    const drawn = Row(pool.$[slot]);
-    drawn.position = drawnAt(slot);
-    const world = place(drawn, corner);
+    const world = place(drawnParticleAt(slot), corner);
 
     return Corner({
       position: cameras.toClip(world),
@@ -715,6 +742,34 @@ export function create<S extends Schema>(
   const spawnPipeline = injected.createComputePipeline({ compute: spawnKernel });
   const stepPipeline = injected.createComputePipeline({ compute: stepKernel });
   const drawn: Inject = (cfg) => cfg.pipe(filled).pipe(live.inject());
+
+  // Keys the live list after its count and the rest last, then sorts the list by the keys in place
+  const sorting =
+    order &&
+    (() => {
+      const keyBuffer = root.createBuffer(d.arrayOf(d.u32, size)).$usage('storage');
+      const keys = keyBuffer.as('mutable');
+      const keyKernel = tgpu.computeFn({
+        workgroupSize: [KEYING],
+        in: { gid: d.builtin.globalInvocationId },
+      })(({ gid }) => {
+        'use gpu';
+        const i = gid.x;
+        if (i >= size) return;
+        let key = d.u32(LAST);
+        if (i < live.count(0)) key = sortable(d.f32(order(drawnParticleAt(live.slot(0, i)))));
+        keys.$[i] = key;
+      });
+      const sort = sorter.create(root, keyBuffer, { values: live.slots });
+      return {
+        pipeline: root.pipe(drawn).createComputePipeline({ compute: keyKernel }),
+        sort,
+        destroy: () => {
+          sort.destroy();
+          keyBuffer.destroy();
+        },
+      };
+    })();
 
   // Reuse burst records until spawn consumes them. Initialize custom fields from a zero particle
   const zero = Row() as unknown as Record<string, unknown>;
@@ -767,13 +822,20 @@ export function create<S extends Schema>(
   let stepped = 0;
   let spawnedIn: TgpuComputePass | undefined;
 
-  const initAsync = () => pipelines.compile([live, spawnPipeline, stepPipeline]);
+  const initAsync = () =>
+    pipelines.compile([
+      live,
+      spawnPipeline,
+      stepPipeline,
+      ...(sorting ? [sorting.pipeline, sorting.sort] : []),
+    ]);
 
   const destroy = () => {
     poolBuffer.destroy();
     headBuffer.destroy();
     burstBuffer.destroy();
     live.destroy();
+    sorting?.destroy();
   };
 
   const system: Particles<typeof Particle> = {
@@ -848,6 +910,11 @@ export function create<S extends Schema>(
 
     compact(pass, by) {
       live.compact(pass);
+      if (sorting) {
+        pass.setPipeline(sorting.pipeline);
+        pass.dispatchWorkgroups(Math.ceil(size / KEYING));
+        sorting.sort.sort(pass);
+      }
 
       // Update once per frame so all pass descriptions draw the same particle state
       const was = lastDrawn[0] - stepped * step;

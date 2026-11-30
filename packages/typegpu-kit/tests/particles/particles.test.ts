@@ -525,6 +525,31 @@ describe('particles', () => {
     ).toThrow('`soft` reads a depth of one layer, got 2 layers');
   });
 
+  it('orders the live list by `order` in `compact`, allocating nothing once warm', () => {
+    const { recording, root, view } = setup();
+    const smoke = particles.create(root, view, {
+      capacity: 256,
+      step,
+      order: (particle) => {
+        'use gpu';
+        const eye = cameras.current.$;
+        return -std.dot(particle.position - eye.position, cameras.forwardOf(eye));
+      },
+    });
+    const frame = () => {
+      const encoder = root.createCommandEncoder();
+      const compute = encoder.beginComputePass();
+      smoke.compact(compute, 0);
+      compute.end();
+      encoder.submit();
+    };
+
+    frame();
+    const steady = recording.log.counts();
+    frame();
+    expect(recording.log.counts()).toEqual(steady);
+  });
+
   it('draws last frame’s corners a step back along the velocity for each step since that draw', () => {
     const { recording, root, view } = setup();
     const into = described(root);

@@ -449,6 +449,35 @@ const drawn = scene.without('id').add(embers.drawing);
 - For particles born this frame, motion assumes a previous position extrapolated backward along velocity.
 - A system added to several descriptions, such as a scene's and the canvas's, draws the same particles into each.
 
+## The order they draw in
+
+A system draws its live particles in no set order. Under `blend: 'over'`, a far puff can then cover a near one. The `order` option returns a key for each particle, and the quads draw in ascending key order. It reads the system's camera through `cameras.current`, so drawing back to front keys each particle by its depth in view:
+
+```ts twoslash
+import { std, tgpu } from 'typegpu';
+import { cameras, clock } from '@typegpu/kit';
+import * as web from '@typegpu/kit/web';
+const root = await tgpu.init();
+const surface = web.surface(root, document.querySelector('canvas')!);
+const view = cameras.orbit(root, { size: surface, target: [0, 0, 0], distance: 8 });
+const sim = clock.fixedStep({ step: 1 / 60 });
+// ---cut---
+import { particles } from '@typegpu/kit';
+
+const smoke = particles.create(root, view, {
+  capacity: 4096,
+  step: sim.step,
+  blend: 'over',
+  order: (particle) => {
+    'use gpu';
+    const eye = cameras.current.$;
+    return -std.dot(particle.position - eye.position, cameras.forwardOf(eye));
+  },
+});
+```
+
+`order` sees each particle where the drawing places it this frame. Keys compare as `f32`, and NaN keys draw last. Each `compact` keys the live list and sorts it with [`sorter`](/kit/sorter/) in the same compute pass. That takes a key buffer of `capacity` and the sorter's own buffers, one dispatch and four radix passes. The sort covers the whole capacity, however many particles are alive. A system added to two descriptions with different cameras is sorted for its own camera only.
+
 ## Where they meet the scene
 
 Each quad is a flat card, so smoke and dust cut a hard line where they cross the ground. The `soft` option fades a particle as the scene behind it comes near, and drops it where the scene is level with it. Give it the scene's depth, and add its drawing to a description that [tests that depth without writing it](/kit/passes/#sampling-the-depth-you-test):
@@ -648,6 +677,7 @@ Standard particles use 64 bytes each. A 4096-slot pool takes 256 KiB plus live-l
   | step    | the pool                                   | `update` and `died`: 7 |
   | spawn   | the pool, its ring counter and burst queue | `born`: 5              |
   | drawing | the pool and the live slots                | `place` and `shade`: 6 |
+  | keying  | the pool, keys, live slots and draws       | `order`: 4             |
 
   Each system `died` or `update` emits into takes 2, its pool and ring counter. `born` runs in every kernel that emits into the system, so what it reads counts there too. [Bindings per stage](/kit/pipelines/#bindings-per-stage) lists what each module binds.
 
