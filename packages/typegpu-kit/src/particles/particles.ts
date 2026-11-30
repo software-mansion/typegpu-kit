@@ -6,6 +6,8 @@ import * as passes from '../passes.ts';
 import * as pipelines from '../pipelines.ts';
 import { byStage, type Inject } from '../inject.ts';
 import { type CameraBase } from '../cameras.ts';
+import { memo } from '../memo.ts';
+import { type Depth } from '../targets.ts';
 import { type Live } from '../table.ts';
 import { randf } from '@typegpu/noise';
 import {
@@ -151,6 +153,8 @@ export const Corner = d.struct({
   slot: d.u32,
 });
 
+const softLayout = tgpu.bindGroupLayout({ depth: { texture: d.textureDepth2d() } });
+
 export interface Options<S extends Schema = typeof Particle> {
   /**
    * Limits the number of particles alive at once. Each emitted particle takes the next ring
@@ -220,6 +224,22 @@ export interface Options<S extends Schema = typeof Particle> {
    * motion. Default `defaults`.
    */
   readonly settings?: Partial<d.InferInput<typeof Settings>>;
+  /** Fades quads where they meet the scene. Default none. */
+  readonly soft?: SoftOptions;
+}
+
+export interface SoftOptions {
+  /**
+   * Returns the scene's sampled depth, the size of the targets the drawing draws into, such as
+   * `() => screen.textures.depth`. Each draw reads it, and a new texture rebuilds the bind group.
+   * @cpu
+   */
+  readonly depth: () => Depth;
+  /**
+   * Sets how far in front of the scene a particle starts to fade, as a share of its `size`. It
+   * disappears where the scene is level with it. Default 0.5.
+   */
+  readonly reach?: number;
 }
 
 /**
@@ -279,8 +299,8 @@ export interface System extends Disposable {
   /**
    * Provides the particle drawing for pass descriptions, as in `scene.add(system.drawing)`. It
    * supplies colour, world position and corner data to outputs, tests depth without writing it
-   * and draws the list from the last `compact`. The description `initAsync` also compiles system
-   * kernels.
+   * and draws the list from the last `compact`. With `soft`, it also binds the `soft` depth. The
+   * description `initAsync` also compiles system kernels.
    */
   readonly drawing: passes.Drawing<typeof Corner, d.Infer<typeof Seen>>;
   /** Ends every particle, recorded into `target`, a frame or an encoder. */
@@ -475,9 +495,10 @@ const rateOf = (rate: number) => {
  * @binds 2 storage: `emit`, the pool and its ring counter
  * @binds 1 storage: `alive` or `particle`, the pool
  * @binds 1 storage, 1 uniform: `drawnAt`, the pool and the last `compact`'s `ahead`
- * @owns 6 buffers, 2 pipelines, `liveLists`: the pool, its ring counter, the burst queue and three
- * uniforms; the live lists list the live particles. Each description `drawing` is added to builds
- * its pipeline.
+ * @allocates on a new `soft` depth texture: a view and a bind group
+ * @owns 6 buffers, 2 pipelines, bind groups, `liveLists`: the pool, its ring counter, the burst
+ * queue and three uniforms; with `soft`, the groups of the last two depths; the live lists list
+ * the live particles. Each description `drawing` is added to builds its pipeline.
  * @records `spawn` once a submission before `compact`, `step` once per fixed step, `compact` once
  * after the steps, then the draw a description added `drawing` as; `clear` whenever you like.
  * @param camera the camera the quads face unless `place` says otherwise; the callbacks read it too
@@ -514,6 +535,11 @@ export function create<S extends Schema>(
   const place = (options.place ?? facing) as (particle: Particle, corner: d.v2f) => d.v3f;
   const shade = (options.shade ?? softDisc) as (particle: Particle, local: d.v2f) => d.v4f;
   const flat = dimensions === 2;
+  const { soft } = options;
+  const reach = soft?.reach ?? 0.5;
+  if (!(reach > 0 && Number.isFinite(reach))) {
+    throw new RangeError(`particles: \`soft.reach\` takes a finite share above 0, got ${reach}.`);
+  }
 
   const Queued = owned
     ? d.struct({ ...BurstData.propTypes, own: Row }).$name('BurstData')
@@ -659,6 +685,30 @@ export function create<S extends Schema>(
     'use gpu';
     return Seen({ world: corner.world, color: shade(Row(pool.$[corner.slot]), corner.local) });
   };
+
+  const softPixelOf = (corner: d.Infer<typeof Corner>) => {
+    'use gpu';
+    const particle = Row(pool.$[corner.slot]);
+    const view = cameras.current.$;
+    const z = std.textureLoad(softLayout.$.depth, d.vec2i(corner.position.xy), 0);
+    let fade = d.f32(1);
+    // An infinite far plane puts empty sky at an infinite distance
+    if (z !== cameras.farDepth()) {
+      const own = std.dot(corner.world - view.position, cameras.forwardOf(view));
+      fade = std.saturate((cameras.distanceOf(view, z) - own) / (reach * particle.size));
+    }
+    if (fade <= 0) std.discard();
+    return Seen({ world: corner.world, color: shade(particle, corner.local) * fade });
+  };
+  const softGroup =
+    soft &&
+    memo((deep: Depth) => {
+      const [, , layers = 1] = deep.props.size;
+      if (layers > 1) {
+        throw new Error(`particles: \`soft\` reads a depth of one layer, got ${layers} layers.`);
+      }
+      return root.createBindGroup(softLayout, { depth: deep.createView(d.textureDepth2d()) });
+    });
 
   const filled: Inject = (cfg) => cfg.pipe(inject).pipe(camera.inject());
   const injected = root.pipe(filled);
@@ -813,7 +863,7 @@ export function create<S extends Schema>(
       label: options.label ?? 'particles',
       Vertex: Corner,
       at,
-      pixelOf,
+      pixelOf: soft ? softPixelOf : pixelOf,
       color: passes.shaded,
       ...(blend === 'translucent'
         ? { translucent: true }
@@ -821,7 +871,12 @@ export function create<S extends Schema>(
       depthStencil: { depthWriteEnabled: false },
       primitive: { topology: 'triangle-strip' },
       inject: () => drawn,
-      draw: (pass) => live.draw(pass, 0),
+      draw: softGroup
+        ? (pass) => {
+            pass.setBindGroup(softGroup(soft.depth()));
+            live.draw(pass, 0);
+          }
+        : (pass) => live.draw(pass, 0),
       initAsync,
     },
 

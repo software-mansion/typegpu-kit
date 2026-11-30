@@ -57,6 +57,7 @@ Look up each feature here before writing it. Each line names its modules and a f
   - Trails: `trails`; [solar-system/comets.ts](../../docs/examples/solar-system/comets.ts).
   - Smoke, sparks, dust, rain: `particles`; [night-market/rain.ts](../../docs/examples/night-market/rain.ts).
   - Lit particles: a `shade` piped with `light.inject()`; [night-market/rain.ts](../../docs/examples/night-market/rain.ts).
+  - Soft particles, which fade where they meet the scene: `particles` with `soft`; [where they meet the scene](../../docs/kit/particles.md#where-they-meet-the-scene).
   - Labels in the world: `text`, with `font`; [star-map/label.ts](../../docs/examples/star-map/label.ts).
   - Text laid out on the CPU: `typeset`; [solar-system/labels.ts](../../docs/examples/solar-system/labels.ts).
   - A font baked at build time: `bake` from `@typegpu/kit/fontBaker`; [baking a font](../../docs/kit/text.md#baking-a-font).

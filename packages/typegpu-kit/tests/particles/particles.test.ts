@@ -450,6 +450,81 @@ describe('particles', () => {
     expect(drawing).toMatch(/return \w+\.y;/);
   });
 
+  it('reads the scene depth only when soft, and binds a new group only for a new depth texture', () => {
+    const { recording, root, view, sparks } = setup();
+    const screen = targets.create(
+      root,
+      { width: 4, height: 3 },
+      {
+        hdr: { format: 'rgba16float' },
+        depth: { format: 'depth32float', sampled: true },
+        other: { format: 'depth32float', sampled: true },
+      },
+    );
+    let behind = screen.textures.depth;
+    const smoke = particles.create(root, view, {
+      capacity: 64,
+      step,
+      blend: 'over',
+      soft: { depth: () => behind },
+    });
+    const scene = passes.create(root, screen, { hdr: passes.color, depth: passes.depthTest });
+    const drawn = [scene.add(sparks.drawing), scene.add(smoke.drawing)];
+    const frame = () => {
+      smoke.burst({ count: 4, position: [0, 0, 0] });
+      const encoder = root.createCommandEncoder();
+      const compute = encoder.beginComputePass();
+      smoke.spawn(compute);
+      smoke.step(compute);
+      sparks.compact(compute, 0);
+      smoke.compact(compute, 0);
+      compute.end();
+      scene.record(encoder, drawn);
+      encoder.submit();
+    };
+
+    frame();
+    expect(recording.log.shaders.filter((code) => code.includes('texture_depth_2d'))).toEqual([
+      expect.stringContaining('discard;'),
+    ]);
+    const steady = recording.log.counts();
+    frame();
+    expect(recording.log.counts()).toEqual(steady);
+
+    behind = screen.textures.other;
+    frame();
+    expect(recording.log.counts()).toEqual({
+      ...steady,
+      views: steady.views + 1,
+      bindGroups: steady.bindGroups + 1,
+    });
+  });
+
+  it('refuses a soft reach of 0 or less, and a soft depth of several layers', () => {
+    const { root, view } = setup();
+    const screen = targets.create(
+      root,
+      { width: 4, height: 3 },
+      {
+        hdr: { format: 'rgba16float' },
+        layered: { format: 'depth32float', sampled: true, layers: 2 },
+      },
+    );
+    const depth = () => screen.textures.layered;
+    expect(() =>
+      particles.create(root, view, { capacity: 4, step, soft: { depth, reach: -0.5 } }),
+    ).toThrow(RangeError);
+    const smoke = particles.create(root, view, { capacity: 4, step, soft: { depth } });
+    const drawn = passes.create(root, screen, { hdr: passes.color }).add(smoke.drawing);
+    const encoder = root.createCommandEncoder();
+    const compute = encoder.beginComputePass();
+    smoke.compact(compute, 0);
+    compute.end();
+    expect(() =>
+      drawn.draw(encoder.beginRenderPass({ colorAttachments: { view: screen.views.hdr } })),
+    ).toThrow('`soft` reads a depth of one layer, got 2 layers');
+  });
+
   it('draws last frame’s corners a step back along the velocity for each step since that draw', () => {
     const { recording, root, view } = setup();
     const into = described(root);

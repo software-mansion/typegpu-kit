@@ -392,6 +392,88 @@ it('splits a quad from corner (-1, 1) to (1, -1), its local coordinates turning 
   root.destroy();
 });
 
+const white = () => {
+  'use gpu';
+  return d.vec4f(1);
+};
+
+it('fades a soft particle as the depth behind it nears, drops it behind, and keeps it over sky', async () => {
+  const root = await gpuRoot();
+  const size = { width: 64, height: 64 };
+  const screen = targets.create(root, size, {
+    color: { format: 'rgba8unorm' },
+    depth: { format: 'depth32float', sampled: true },
+  });
+  const soft = { depth: () => screen.textures.depth, reach: 0.25 };
+  // 6.4 pixels a unit, the near plane at z = 1 and the far plane at z = -1
+  const flat = cameras.flat(root, { size, height: 10 });
+  const smoke = particles.create(root, flat, {
+    capacity: 3,
+    step: STEP,
+    blend: 'over',
+    shade: white,
+    soft,
+  });
+  const sky = cameras.orbit(root, { size, target: [0, 0, 0], distance: 5, far: Infinity });
+  const cloud = particles.create(root, sky, {
+    capacity: 1,
+    step: STEP,
+    blend: 'over',
+    shade: white,
+    soft,
+  });
+  // The scene lies at z = 0 on the left half and at the near plane on the right
+  const seed = passes.create(root, screen, { depth: passes.depth }, { depthClear: 0.5 });
+  const right = seed.add({
+    ...passes.fullScreen,
+    cutout: (corner: d.Infer<typeof passes.fullScreen.Vertex>) => {
+      'use gpu';
+      return corner.position.x < 32;
+    },
+    draw: (pass) => pass.draw(3),
+  });
+  const empty = passes.create(root, screen, { depth: passes.depth });
+  // Without a depth target, only the fade hides a particle behind the scene
+  const colour = passes.create(root, screen, { color: passes.color });
+  const puffs = colour.add(smoke.drawing);
+  const open = colour.add(cloud.drawing);
+  await Promise.all([seed.initAsync(), colour.initAsync()]);
+  // Size 2 fades over half a unit: in front by more, by half that, and behind
+  for (const [x, z] of [
+    [-3.5, 0.75],
+    [-1.5, 0.25],
+    [3, 0.25],
+  ] as const) {
+    smoke.burst({ count: 1, position: [x, 0, z], size: 2, life: 10, variance: 0 });
+  }
+  cloud.burst({ count: 1, position: [0, 0, 0], size: 2, life: 10, variance: 0 });
+
+  type Encoder = ReturnType<typeof root.createCommandEncoder>;
+  const drawn = async (scene: (encoder: Encoder) => void, drawing: passes.Drawn) => {
+    const encoder = root.createCommandEncoder();
+    const compute = encoder.beginComputePass();
+    for (const system of [smoke, cloud]) {
+      system.spawn(compute);
+      system.compact(compute, 0);
+    }
+    compute.end();
+    scene(encoder);
+    colour.record(encoder, drawing);
+    encoder.submit();
+    const pixels = await readPixels(root, root.unwrap(screen.textures.color), 64, 64);
+    return (x: number) => pixels[(x + 32 * 64) * 4];
+  };
+
+  const lit = await drawn((encoder) => seed.record(encoder, right), puffs);
+  expect(lit(9)).toBe(255);
+  expect(lit(22)).toBeCloseTo(128, -0.5);
+  expect(lit(51)).toBe(0);
+  // Over empty sky, which an infinite far plane puts at an infinite distance
+  const clear = await drawn((encoder) => empty.begin(encoder).end(), open);
+  expect(clear(32)).toBe(255);
+  root.destroy();
+});
+
 it('runs died on each particle as its life ends, once, here emitting an ember into another system', async () => {
   const { root, system, frame, living } = await setup(16, { gravity: [0, 0, 0] });
   const embers = system();
