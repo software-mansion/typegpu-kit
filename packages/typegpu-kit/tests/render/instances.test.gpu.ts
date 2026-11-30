@@ -11,7 +11,15 @@ import {
 } from '@typegpu/kit';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { meshes } from '@typegpu/kit/geometry';
-import { d, std, tgpu, type TgpuRenderPass, type TgpuRoot } from 'typegpu';
+import {
+  d,
+  std,
+  tgpu,
+  type IndirectFlag,
+  type TgpuBuffer,
+  type TgpuRenderPass,
+  type TgpuRoot,
+} from 'typegpu';
 import { describe, expect, it } from 'vitest';
 import { ao, instances, lighting, materials, meshPool, shading } from '../../src/index.ts';
 
@@ -158,6 +166,102 @@ it.each([false, true])(
     root.destroy();
   },
 );
+
+/** A property of `target`, with methods bound to it. */
+const bound = (target: object, key: string | symbol) => {
+  const value: unknown = Reflect.get(target, key);
+  return typeof value === 'function' ? value.bind(target) : value;
+};
+
+/** Four boxes along x, two of each mesh, in listing order, and how many of them `filled` says. */
+function filledRow(root: TgpuRoot) {
+  const pool = meshPool.create(root, { vertices: 64, indices: 128, capacity: 2 });
+  const box = pool.add(meshes.box());
+  const small = pool.add(meshes.box({ width: 0.8, height: 0.8, depth: 0.8 }));
+  const filled = root.createBuffer(d.u32, 4).$usage('storage');
+  const count = filled.as('readonly');
+  const things = instances.create(root, pool, {
+    capacity: 4,
+    filled: () => {
+      'use gpu';
+      return count.$;
+    },
+  });
+  const xs = [-1.5, -0.5, 0.5, 1.5];
+  xs.forEach((x, i) =>
+    things.add(i < 2 ? box : small, { position: [x, 0, 0], scale: 0.6, emission: [1, 0, 0] }),
+  );
+  const lit = (pixels: (x: number, y: number) => number[]) =>
+    xs.map((x) => pixels(x, 0)[0] === 255);
+  return { things, filled, lit, light: lighting.create(root, { settings: dark }) };
+}
+
+it.each([false, true])(
+  'culls only the rows before filled, resetting the draws of meshes past it (firstInstance %s)',
+  async (firstInstance) => {
+    const root = await gpuRoot({ features: firstInstance ? FIRST_INSTANCE : [] });
+    const { things, filled, lit, light } = filledRow(root);
+    const renderer = things.renderer({ cull: true }).pipe(light.inject());
+    const [drawn] = addedTo(root, orthographic(root), renderer);
+    // The draw records each indirect draw reads, by buffer and byte offset
+    const records: [TgpuBuffer<d.AnyWgslData>, number][] = [];
+    const recording = {
+      draw: (pass: TgpuRenderPass) =>
+        drawn!.draw(
+          new Proxy(pass, {
+            get: (target, key) =>
+              key === 'drawIndexedIndirect'
+                ? (buffer: TgpuBuffer<d.AnyWgslData> & IndirectFlag, offset: number) => {
+                    records.push([buffer, offset]);
+                    target.drawIndexedIndirect(buffer, offset);
+                  }
+                : bound(target, key),
+          }),
+        ),
+    };
+    const shown = drawer(root, [things], [recording], (frame) => {
+      const pass = frame.encoder.beginComputePass();
+      renderer.cull(pass);
+      pass.end();
+    });
+
+    filled.write(9);
+    expect(lit(await shown())).toEqual([true, true, true, true]);
+    // Each mesh draws its two listed rows, not the rows past them up to 9
+    const counts = await Promise.all(
+      records.map(async ([buffer, offset]) => ((await buffer.read()) as number[])[offset / 4 + 1]),
+    );
+    expect(counts).toEqual([2, 2]);
+    filled.write(1);
+    expect(lit(await shown())).toEqual([true, false, false, false]);
+    filled.write(3);
+    expect(lit(await shown())).toEqual([true, true, true, false]);
+    filled.write(0);
+    expect(lit(await shown())).toEqual([false, false, false, false]);
+    root.destroy();
+  },
+);
+
+it('collapses the rows past filled without culling, drawn directly or from a bundle', async () => {
+  const root = await gpuRoot();
+  const { things, filled, lit, light } = filledRow(root);
+  const [drawn] = addedTo(root, orthographic(root), things.renderer().pipe(light.inject()));
+  const bundler = root['~unstable'].createRenderBundleEncoder({
+    colorFormats: ['rgba8unorm'],
+    depthStencilFormat: 'depth24plus',
+  });
+  drawn!.draw(bundler);
+  const bundle = bundler.finish();
+  const direct = drawer(root, [things], [drawn!]);
+  const replayed = drawer(root, [things], [{ draw: (pass) => pass.executeBundles([bundle]) }]);
+
+  filled.write(3);
+  expect(lit(await direct())).toEqual([true, true, true, false]);
+  expect(lit(await replayed())).toEqual([true, true, true, false]);
+  filled.write(1);
+  expect(lit(await replayed())).toEqual([true, false, false, false]);
+  root.destroy();
+});
 
 it('lists a caster inside the fade band exactly once, handing over at the callback distance', async () => {
   const root = await gpuRoot({ features: FIRST_INSTANCE });

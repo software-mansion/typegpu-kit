@@ -857,6 +857,122 @@ describe('instances', () => {
     expect(run(record)).toEqual(['begin-compute', 'dispatch', 'dispatch', 'end-compute', 'submit']);
   });
 
+  it('culls only the rows filled reports, sized on the GPU through one more buffer and kernel', async () => {
+    const { root, log } = recordingRoot({ features: FIRST_INSTANCE });
+    const { pool, box, view, light } = scene(root);
+    const gathered = root.createMutable(d.u32);
+    root.unwrap(gathered.buffer); // the caller's, not the set's
+    const count = gathered.buffer.as('readonly');
+    const filled = () => {
+      'use gpu';
+      return count.$;
+    };
+    const run = framesOf(root, log);
+    /** A culled set of one row, and what its first frame of culling makes and records. */
+    const culledBy = async (options: { filled?: () => number }) => {
+      const things = instances.create(root, pool, { capacity: 1, ...options });
+      const renderer = things.renderer({ cull: true }).pipe(light.inject());
+      const lit = hdr(root, view);
+      things.add(box);
+      const from = log.counts();
+      lit.add(renderer);
+      await lit.initAsync();
+      const record = (frame: Frame) => {
+        things.flush();
+        const pass = frame.encoder.beginComputePass();
+        renderer.cull(pass);
+        pass.end();
+      };
+      const events = run(record);
+      const { buffers, pipelines } = log.counts();
+      const made = { buffers: buffers - from.buffers, pipelines: pipelines - from.pipelines };
+      return { record, events, made };
+    };
+    const plain = await culledBy({});
+    const bounded = await culledBy({ filled });
+
+    expect(bounded.made).toEqual({
+      buffers: plain.made.buffers + 1,
+      pipelines: plain.made.pipelines + 1,
+    });
+    expect(plain.events).toEqual([
+      'begin-compute',
+      'dispatch',
+      'dispatch',
+      'end-compute',
+      'submit',
+    ]);
+    expect(bounded.events).toEqual([
+      'begin-compute',
+      'dispatch',
+      'dispatch-indirect',
+      'dispatch-indirect',
+      'end-compute',
+      'submit',
+    ]);
+    const steady = log.counts();
+    run(bounded.record);
+    expect(log.counts()).toEqual(steady);
+  });
+
+  it('culls each count of active layers from a dispatch of its own, so two culls in a submit keep theirs', async () => {
+    const { root, log } = recordingRoot({ features: FIRST_INSTANCE });
+    const { pool, box, light } = scene(root);
+    const things = instances.create(root, pool, {
+      capacity: 1,
+      filled: () => {
+        'use gpu';
+        return d.u32(1);
+      },
+    });
+    const renderer = things.renderer({ cull: true }).pipe(light.inject());
+    let shown = 2;
+    const casters = passes
+      .create(
+        root,
+        targets.create(
+          root,
+          { width: 4, height: 4 },
+          { depth: { format: 'depth16unorm', layers: 2 } },
+        ),
+        { depth: passes.depth },
+        { active: (k) => k < shown },
+      )
+      .pipe(cameras.layered(root, 2).inject());
+    casters.add(renderer);
+    things.add(box);
+
+    const offsets: number[] = [];
+    const createEncoder = root.device.createCommandEncoder.bind(root.device);
+    root.device.createCommandEncoder = (descriptor) => {
+      const encoder = createEncoder(descriptor);
+      const compute = encoder.beginComputePass.bind(encoder);
+      encoder.beginComputePass = (passDescriptor) => {
+        const pass = compute(passDescriptor);
+        const dispatch = pass.dispatchWorkgroupsIndirect.bind(pass);
+        pass.dispatchWorkgroupsIndirect = (buffer, offset) => {
+          offsets.push(offset);
+          dispatch(buffer, offset);
+        };
+        return pass;
+      };
+      return encoder;
+    };
+
+    framesOf(
+      root,
+      log,
+    )((frame) => {
+      things.flush();
+      const pass = frame.encoder.beginComputePass();
+      renderer.cull(pass);
+      shown = 1;
+      renderer.cull(pass);
+      pass.end();
+    });
+    expect(offsets).toEqual([16, 16, 0, 0]);
+  });
+
   it("keeps culling for a description after its sibling and the sibling's drawing both release", async () => {
     const { root, log } = recordingRoot({ features: FIRST_INSTANCE });
     const { pool, box, view } = scene(root);

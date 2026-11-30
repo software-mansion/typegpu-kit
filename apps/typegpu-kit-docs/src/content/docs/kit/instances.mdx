@@ -495,6 +495,35 @@ const renderer = horses.renderer().pipe((cfg) => cfg.with(bodies, herd.as('reado
 
 `add` and `write` still accept row `position`, `rotation` and `scale`, but `place` ignores them. `place` runs for each vertex in every pass. When it does heavy work, a kernel that writes the rows once a frame costs less.
 
+### Filled by your kernels
+
+A kernel can fill a set's rows each frame, such as a gather that writes rows from slot 0 on and stores how many it wrote. Add the whole capacity once, and give `filled` a `'use gpu'` function that returns that count. Rows from that index on count as hidden, so a culling renderer culls only the rows before it, without reading the count back to the CPU. A renderer without culling collapses the rest, and reads `filled` in its vertex stage, so read the count through a read-only view:
+
+```ts twoslash
+import { meshes } from '@typegpu/kit/geometry';
+import { instances, meshPool } from '@typegpu/kit';
+import { d, tgpu } from 'typegpu';
+const root = await tgpu.init();
+const pool = meshPool.create(root, { capacity: 64 });
+const puff = pool.add(meshes.sphere());
+// ---cut---
+const gathered = root.createMutable(d.u32); // your gather kernel writes it
+const count = gathered.buffer.as('readonly');
+
+const clouds = instances.create(root, pool, {
+  capacity: 80_000,
+  filled: () => {
+    'use gpu';
+    return count.$;
+  },
+});
+for (let i = 0; i < clouds.capacity; i++) clouds.add(puff);
+
+const renderer = clouds.renderer({ cull: true });
+```
+
+`filled` counts rows in the order renderers list them, mesh by mesh. Each mesh lists its rows in the order it gained them, and a removal moves the mesh's last row into the freed place. In a set of one mesh that a kernel fills from slot 0, without removals, slot `i` is place `i`.
+
 ### Fills
 
 Fill dependencies read by kind functions through the renderer's `pipe`. For example, the fish tank reads a noise cache. See [shader dependencies](/concepts/connecting-modules/):

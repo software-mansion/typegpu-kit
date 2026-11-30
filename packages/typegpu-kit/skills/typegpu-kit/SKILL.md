@@ -77,6 +77,7 @@ Look up each feature here before writing it. Each line names its modules and a f
   - Motion at any frame rate: `frame.dt` and `frame.time`, eased with `clock.ease(dt, rate)` or `clock.spring`.
   - A sequence over frames: `coroutines`.
   - Meshes moved by kernels: `instances`; [dominoes/dominoes.ts](../../docs/examples/dominoes/dominoes.ts).
+  - Instances a kernel fills each frame, counted on the GPU: `instances` with `filled`; [filled by your kernels](../../docs/kit/instances.md#filled-by-your-kernels).
   - Rows of your own on the GPU: `table`; [platformer/critters.ts](../../docs/examples/platformer/critters.ts).
   - A varying list on the GPU: `liveLists`.
   - States and transitions per object: `machines`.

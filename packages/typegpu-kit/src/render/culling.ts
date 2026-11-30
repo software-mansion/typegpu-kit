@@ -18,6 +18,8 @@ import * as workgroup from '../workgroup.ts';
 const WORKGROUP = 256;
 /** Words in a `drawIndexedIndirect` record. */
 export const RECORD = 5;
+/** A dispatch over the rows `filled` reports, with the rows both kernels cull. */
+const Bound = d.struct({ groups: d.u32, layers: d.u32, z: d.u32, rows: d.u32 });
 
 export interface CullingOptions {
   /**
@@ -40,6 +42,11 @@ export interface CullingOptions {
   readonly seen: (row: number) => boolean;
   /** Reports whether a layer draws this frame, so `record` culls only those. */
   readonly active: (layer: number) => boolean;
+  /**
+   * Returns how many entries of the listing hold rows this frame. `record` then sizes both
+   * kernels on the GPU. Default every entry.
+   */
+  readonly filled?: (() => number) | undefined;
 }
 
 /** This culling result lists visible rows and provides one draw per mesh, for each layer. */
@@ -72,6 +79,7 @@ export interface Culling {
 export function createCulling(root: TgpuRoot, cfg: WithBinding, options: CullingOptions): Culling {
   const { meshes, capacity, layers, firstInstance, listed, entries, meshOf, seen, active } =
     options;
+  const { filled } = options;
   const blocks = Math.ceil(capacity / WORKGROUP);
   const span = meshes + capacity;
 
@@ -112,6 +120,21 @@ export function createCulling(root: TgpuRoot, cfg: WithBinding, options: Culling
   const culled = culledBuffer.as('mutable');
   const draws = drawBuffer.as('mutable');
 
+  // One dispatch per active layer count, whose `layers` never change, so each `record` dispatches
+  // from its own and two in one submit don't share one. The one-thread kernel writes the rest of
+  // each, and both kernels read `rows` as a uniform while dispatching from the same buffer
+  const dispatchBuffer =
+    filled &&
+    root
+      .createBuffer(
+        d.arrayOf(Bound, layers),
+        Array.from({ length: layers }, (_, k) => ({ groups: 0, layers: k + 1, z: 1, rows: 0 })),
+      )
+      .$usage('storage', 'uniform', 'indirect')
+      .$name('dispatchBuffer');
+  const bound = dispatchBuffer && dispatchBuffer.as('uniform');
+  const bounding = dispatchBuffer && dispatchBuffer.as('mutable');
+
   const seenInBlock = tgpu.workgroupVar(d.atomic(d.u32));
   const seenOfMesh = tgpu.workgroupVar(d.arrayOf(d.atomic(d.u32), meshes));
   const before = tgpu.workgroupVar(d.atomic(d.u32));
@@ -140,7 +163,7 @@ export function createCulling(root: TgpuRoot, cfg: WithBinding, options: Culling
     const k = layerAt(gid.y);
     culledLayer.$ = k;
     const t = gid.x;
-    if (t < entries.$) {
+    if (t < (bound !== undefined ? bound.$[0].rows : entries.$)) {
       const row = listed.$[meshes + t];
       const mesh = d.u32(meshOf(row));
       let visible = d.u32(0);
@@ -177,12 +200,18 @@ export function createCulling(root: TgpuRoot, cfg: WithBinding, options: Culling
     std.atomicAdd(before.$, earlier);
 
     const t = gid.x;
-    const listedHere = t < entries.$;
+    const listedHere = t < (bound !== undefined ? bound.$[0].rows : entries.$);
     let marked = d.u32(0);
     if (listedHere) marked = scratch.$.marks[k * capacity + t];
     const visible = marked & 1;
 
     const ahead = prefix(visible, lid);
+    // No row before the bound resets a mesh whose rows all lie past it
+    if (bound !== undefined && wid.x === 0 && lid < meshes) {
+      if (listed.$[lid] >= meshes + bound.$[0].rows) {
+        draws.$[(k * meshes + lid) * RECORD + 1] = 0;
+      }
+    }
     if (!listedHere) return;
 
     const base = k * span;
@@ -199,10 +228,27 @@ export function createCulling(root: TgpuRoot, cfg: WithBinding, options: Culling
     }
   });
 
+  // At least one workgroup, so a mesh past the bound still resets its draw
+  const size =
+    filled &&
+    bounding &&
+    tgpu
+      .computeFn({ workgroupSize: [1] })(() => {
+        'use gpu';
+        const rows = std.min(d.u32(filled()), entries.$);
+        const groups = std.max(std.intdiv(rows + (WORKGROUP - 1), WORKGROUP), 1);
+        for (let k = 0; k < layers; k++) {
+          bounding.$[k].groups = groups;
+          bounding.$[k].rows = rows;
+        }
+      })
+      .$name('size');
+
   // Each invocation reads the layer it culls for, not the layer of a pass
   const culling = cfg.with(layer, layerOf);
   const marking = culling.createComputePipeline({ compute: mark });
   const placing = culling.createComputePipeline({ compute: place });
+  const sizing = size && culling.createComputePipeline({ compute: size }).$name('sizing');
 
   return {
     layers,
@@ -220,6 +266,15 @@ export function createCulling(root: TgpuRoot, cfg: WithBinding, options: Culling
         for (let i = 0; i < count; i++) written[i] = order[i];
         root.device.queue.writeBuffer(root.unwrap(scratchBuffer), orderAt, order, 0, count);
       }
+      if (dispatchBuffer && sizing) {
+        pass.setPipeline(sizing);
+        pass.dispatchWorkgroups(1);
+        pass.setPipeline(marking);
+        pass.dispatchWorkgroupsIndirect(dispatchBuffer, (count - 1) * 16);
+        pass.setPipeline(placing);
+        pass.dispatchWorkgroupsIndirect(dispatchBuffer, (count - 1) * 16);
+        return;
+      }
       const groups = Math.ceil(rows / WORKGROUP);
       pass.setPipeline(marking);
       pass.dispatchWorkgroups(groups, count);
@@ -228,13 +283,14 @@ export function createCulling(root: TgpuRoot, cfg: WithBinding, options: Culling
     },
 
     async initAsync() {
-      await pipelines.compile([marking, placing]);
+      await pipelines.compile(sizing ? [sizing, marking, placing] : [marking, placing]);
     },
 
     destroy() {
       scratchBuffer.destroy();
       culledBuffer.destroy();
       drawBuffer.destroy();
+      dispatchBuffer?.destroy();
     },
   };
 }
