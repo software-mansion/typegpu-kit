@@ -115,6 +115,52 @@ it('keeps time nondecreasing for a loop animated again', () => {
   expect(times).toEqual([0, 0.0625, 0.3125, 0.3125]);
 });
 
+/** The times, in milliseconds to a tenth, of the frames a loop of its own ran. */
+function ran(run: ReturnType<typeof vi.fn>) {
+  return run.mock.calls.map(([seconds]) => Math.round((seconds as number) * 10_000) / 10);
+}
+
+it('caps the rate on a steady beat through jitter, and restarts the beat after a stall', () => {
+  const display = steppedSchedule();
+  const run = vi.fn();
+  frames.animate({ run }, { schedule: display, maxRate: () => 60, maxDt: Infinity });
+
+  // 120 Hz, 1.5 ms late, on time, 1.5 ms early, on time, starting late
+  display.step(1001.5, 1008.3, 1015.2, 1025, 1034.8, 1041.7, 1048.5, 1058.3, 1068.2, 1075);
+  // A stall that ends off the old beat
+  display.step(1507, 1516.7, 1523.7);
+
+  expect(ran(run)).toEqual([1001.5, 1015.2, 1034.8, 1048.5, 1068.2, 1507, 1523.7]);
+});
+
+it('runs every refresh of a jittery display at its own rate', () => {
+  const display = steppedSchedule();
+  const run = vi.fn();
+  frames.animate({ run }, { schedule: display, maxRate: () => 60, maxDt: Infinity });
+
+  const refreshes = [1001.5, 1016.7, 1031.8, 1050, 1068.2, 1083.3, 1098.5];
+  display.step(...refreshes);
+
+  expect(ran(run)).toEqual(refreshes);
+});
+
+it('reads maxRate at each refresh, and runs every refresh for a rate of 0', () => {
+  const display = steppedSchedule();
+  const run = vi.fn();
+  let rate = 60;
+  frames.animate({ run }, { schedule: display, maxRate: () => rate, maxDt: Infinity });
+
+  display.step(1000, 1008.3, 1016.7);
+  rate = 120;
+  display.step(1025, 1033.3, 1041.7);
+  rate = 30;
+  display.step(1050, 1058.3, 1066.7, 1075);
+  rate = 0;
+  display.step(1083.3, 1091.7);
+
+  expect(ran(run)).toEqual([1000, 1016.7, 1025, 1033.3, 1041.7, 1075, 1083.3, 1091.7]);
+});
+
 it('ends the animation at a frame that throws, rethrowing without onError', () => {
   const display = handFrames();
   const { root } = recordingRoot();

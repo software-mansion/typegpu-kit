@@ -197,6 +197,12 @@ export interface HostOptions<
    */
   readonly schedule?: Schedule | false;
   /**
+   * Returns the most frames to run per second, read at each refresh, as in `animate`. Default every
+   * refresh.
+   * @cpu
+   */
+  readonly maxRate?: () => number;
+  /**
    * Runs after the scene's `frame` each frame, for page work such as a HUD that reads scene state.
    * An error stops the frames. Default none.
    * @cpu
@@ -223,6 +229,8 @@ export interface StageOptions<S extends Scene, Canvas extends Surface = Surface>
    * demand. Default `requestAnimationFrame`.
    */
   readonly schedule?: Schedule | false;
+  /** Returns the most frames to run per second, as in `animate`. Default every refresh. @cpu */
+  readonly maxRate?: () => number;
   /**
    * Receives the first scene error once, after the frames stop: from a frame, `onFrame`, a
    * rejected `ready`, the watched device or `staged.fail`. `stage` rethrows what `createScene`
@@ -297,7 +305,7 @@ export async function stage<Options, S extends Scene, Canvas extends Pausing>(
   options: Options,
   hosting: StageOptions<S, Canvas>,
 ): Promise<Staged<S, Canvas>> {
-  const { schedule, onError, onFrame, attach, release } = hosting;
+  const { schedule, maxRate, onError, onFrame, attach, release } = hosting;
 
   let animation: Animation | undefined;
   let status: 'running' | 'failed' | 'destroyed' = 'running';
@@ -386,6 +394,7 @@ export async function stage<Options, S extends Scene, Canvas extends Pausing>(
         surface,
         onError: fail,
         ...(schedule ? { schedule } : {}),
+        ...(maxRate ? { maxRate } : {}),
       });
     }
 
