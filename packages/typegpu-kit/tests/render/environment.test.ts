@@ -10,6 +10,11 @@ const glow = (direction: d.v3f) => {
   return std.abs(direction);
 };
 
+// The eye stands 0.1 km above a ground of radius 6360 km
+const HORIZON = -Math.sqrt(1 - (6360 / 6360.1) ** 2);
+/** The width of `sunDisc`'s bright core. */
+const CORE = 2 * Math.acos(0.99999);
+
 describe('environment', () => {
   it('bakes in one compute pass of a dispatch per level of both cubes and one for the harmonics, making nothing again', async () => {
     const recording = recordingRoot();
@@ -143,6 +148,24 @@ describe('environment', () => {
     ];
 
     suns.flat().forEach((c, i) => expect(c).toBeCloseTo(toward.flat()[i], 5));
+  });
+
+  it('fades the sun out across its bright core, to exactly 0 at the horizon without a jump', () => {
+    const [set, middle, up] = [HORIZON, HORIZON + CORE / 2, HORIZON + CORE + 1e-4].map((y) =>
+      environment.sunShown(d.vec3f(Math.sqrt(1 - y * y), y, 0)),
+    );
+    expect(set).toBe(0);
+    expect(middle).toBeCloseTo(0.5, 3);
+    expect(up).toBe(1);
+
+    const steps = 1000;
+    const red = Array.from({ length: steps + 1 }, (_, i) => {
+      const y = 0.004 + (HORIZON - 0.004) * (i / steps);
+      const sun = d.vec3f(Math.sqrt(1 - y * y), y, 0);
+      return environment.sunColor(sun).x * environment.sunShown(sun);
+    });
+    for (let i = 1; i <= steps; i++) expect(Math.abs(red[i] - red[i - 1])).toBeLessThan(5e-4);
+    expect(red[steps]).toBe(0);
   });
 
   it('finds stars in cells of the size given, sizing discs by derivatives', () => {

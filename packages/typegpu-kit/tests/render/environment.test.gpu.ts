@@ -186,6 +186,28 @@ it('lights the ground with sunlight that the air reddens as the sun sets', () =>
   expect([...night]).toEqual([0, 0, 0]);
 });
 
+// The horizon from 0.1 km over a ground of radius 6360 km, and the width of the sun's bright core
+const HORIZON = -Math.sqrt(1 - (6360 / 6360.1) ** 2);
+const CORE = 2 * Math.acos(0.99999);
+const SETTING = [HORIZON, HORIZON + CORE / 2, HORIZON + CORE + 1e-4].map((y) =>
+  d.vec3f(Math.sqrt(1 - y * y), y, 0),
+);
+
+it('fades the sun out in a shader as on the CPU', async () => {
+  const root = await gpuRoot();
+  const shown = root.createMutable(d.arrayOf(d.f32, 3));
+  const read = tgpu.computeFn({ workgroupSize: [1] })(() => {
+    'use gpu';
+    for (const i of tgpu.unroll([0, 1, 2])) shown.$[i] = environment.sunShown(SETTING[i]);
+  });
+  root.createComputePipeline({ compute: read }).dispatchWorkgroups(1);
+
+  const [set, middle, up] = await shown.read();
+  expect(set).toBe(0);
+  expect(middle).toBeCloseTo(0.5, 3);
+  expect(up).toBe(1);
+});
+
 it('bakes a blue daylight sky, brighter at the horizon, that only the gradient lights at night', async () => {
   const root = await gpuRoot();
   const dark = { skyTop: [0, 0, 0], skyBottom: [0, 0, 0], sunIntensity: 1 } as const;
