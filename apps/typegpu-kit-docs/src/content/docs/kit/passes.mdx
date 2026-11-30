@@ -199,6 +199,57 @@ frames.create(root, (frame) => {
 - A translucent drawing throws there.
 - A later pass that tests this depth with `depthCompare: 'equal'` needs `invariant: true` on both drawings.
 
+### Sampling the depth you test
+
+Some drawings need the scene's depth while they draw, such as water that fades where it meets the shore, soft particles or fog volumes. A description that writes depth can't let its drawings sample that depth. Mark the target `passes.depthTest` in a second description instead. Its drawings test against the target with the description's `depthCompare` and never write it, so any of them can sample it. Bind the target in a [`bindings.layout`](/kit/bindings/) part, and replace it when the targets are rebuilt:
+
+```ts twoslash
+import { d, std, tgpu } from 'typegpu';
+import { bindings, frames, passes, targets } from '@typegpu/kit';
+const root = await tgpu.init();
+declare const screen: targets.Targets<{
+  hdr: { format: 'rgba16float' };
+  depth: { format: 'depth24plus'; sampled: true };
+}>;
+declare const ground: passes.Drawn;
+const Corner = d.struct({ position: d.vec4f });
+declare const smoke: Pick<passes.Drawing<typeof Corner>, 'Vertex' | 'at' | 'blend' | 'draw'>;
+const Seen = d.struct({ color: d.vec4f });
+// ---cut---
+const sceneDepth = bindings.layout({ depth: { texture: d.textureDepth2d() } });
+const part = sceneDepth.bind({ depth: screen.textures.depth });
+const opaque = passes.create(root, screen, { hdr: passes.color, depth: passes.depth });
+const tested = passes.create(
+  root,
+  screen,
+  { hdr: passes.color, depth: passes.depthTest },
+  { shared: { sceneDepth: part } },
+);
+
+const puffs = tested.add({
+  ...smoke,
+  pixelOf: (corner: d.Infer<typeof Corner>) => {
+    'use gpu';
+    const behind = std.textureLoad(sceneDepth.$.depth, d.vec2i(corner.position.xy), 0);
+    return Seen({ color: d.vec4f(0.5) * std.saturate((behind - corner.position.z) * 400) });
+  },
+  color: passes.shaded,
+});
+
+frames.create(root, (frame) => {
+  if (screen.fit()) part.replace({ depth: screen.textures.depth });
+  opaque.record(frame, ground);
+  tested.record(frame, puffs, { clear: false }); // keeps the colour the ground drew
+});
+```
+
+<Rules>
+
+- **Sampling** Sampling needs `sampled: true` on the target in `targets.create`. A `depth24plus-stencil8` target binds a view of its depth alone, `createView(d.textureDepth2d(), { aspect: 'depth-only', format: 'depth24plus' })`.
+- **Writing** The description builds its pipelines with `depthWriteEnabled: false`. A drawing whose `depthStencil` writes depth or stencil throws as it is added. Translucent drawings, particles, trails and text already leave depth unwritten, so they draw there unchanged.
+
+</Rules>
+
 ### What `color` takes
 
 `color` requires an output. Passing a function such as `color: (s) => s.color` fails to type-check at `add`. `passes.shaded` writes the pixel's `color` field as it is. Any other colour is an [output](#outputs) of your own whose `write` reads the pixel's data:
@@ -306,7 +357,7 @@ const id = passes.output(d.u32, {
 });
 ```
 
-`passes.color` marks the target for each renderer's colour. `passes.depth` marks the depth target. A description allows at most one of each and leaves unlisted targets untouched. A key the set lacks fails to type-check at the key. An output comes only from `passes.output` and has no members to read.
+`passes.color` marks the target for each renderer's colour. `passes.depth` marks the depth target, and `passes.depthTest` a depth target that drawings [test without writing](#sampling-the-depth-you-test). A description allows at most one colour target and one depth target, and leaves unlisted targets untouched. A key the set lacks fails to type-check at the key. An output comes only from `passes.output` and has no members to read.
 
 ## What each target gets
 
@@ -321,6 +372,7 @@ const sky = scene.without('id').instead({ motion: skyMotion }).add(skyDrawing);
 | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `passes.color`                                 | Its own `color`, through its `blend` and `writeMask`.                                                                                                                                                     |
 | `passes.depth`                                 | Its depth, or `depthOf`'s, as its `depthStencil` state says: tested and written by default.                                                                                                               |
+| `passes.depthTest`                             | Nothing. Its depth, or `depthOf`'s, is tested as its `depthStencil` state says.                                                                                                                           |
 | An output                                      | The output's `write`, from its pixel data and the output's varyings. Outputs such as motion and ids don't blend. A blended drawing replaces the value wherever it draws, even at its transparent corners. |
 | An output `instead` replaces                   | The replacement's `write`.                                                                                                                                                                                |
 | An output `without` leaves out, opaque         | The output's `clear`, as if nothing drew there.                                                                                                                                                           |
@@ -551,9 +603,9 @@ frames.create(root, (frame) => {
 
 <Rules>
 
-- **Clearing** Output targets clear to their output's `clear`. The colour target uses the description's `clear`, which the pass reads at each begin. Depth uses `depthClear`, which defaults to 1. Stencil uses `stencilClear`.
+- **Clearing** Output targets clear to their output's `clear`. The colour target uses the description's `clear`, which the pass reads at each begin. Depth uses `depthClear`, which defaults to 1. Stencil uses `stencilClear`. `begin` never clears a target marked `passes.depthTest`, and a `clear` list that names it throws.
 - **Keeping contents** `clear: false` keeps what every target holds, so a later pass, such as the glows after the scene, draws over the colour and depth already there. `clear: ['hdr']` clears the targets it names and keeps the rest, such as the depth an earlier pass drew.
-- **Transient targets** A [transient](/kit/targets/#transient-targets) target can't retain its contents between passes. `begin` throws if asked to keep it. Set `transient: false` in its spec to retain contents. Multisampled targets are transient by default.
+- **Transient targets** A [transient](/kit/targets/#transient-targets) target can't retain its contents between passes. `begin` throws if asked to keep it, and `passes.create` throws for one marked `passes.depthTest`. Set `transient: false` in its spec to retain contents. Multisampled targets are transient by default.
 - **Storing** Each pass stores what it drew with `'store'`. A transient target uses `'discard'` instead, so only what it resolves to another target survives the pass.
 - **Timing** `timestampWrites` times the pass with a [profiler](/kit/profiler/).
 - **Jitter** The `jitter` option moves each vertex where the rasteriser sees it and nowhere else. Outputs read where the vertex is, so motion holds no jitter. [Temporal antialiasing](/kit/taa/) sets it.

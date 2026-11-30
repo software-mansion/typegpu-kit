@@ -264,7 +264,7 @@ describe('module contracts', () => {
     expect(byId('kit/text').functions).toEqual(['facing', 'ground', 'screen', 'pinned']);
     expect(byId('kit/passes')).toMatchObject({
       outputs: ['shaded', 'accumulation', 'revealage'],
-      constants: ['color', 'depth'],
+      constants: ['color', 'depth', 'depthTest'],
       helpers: ['fullScreen'],
     });
     expect(byId('kit/taa').outputs).toEqual(['motion']);

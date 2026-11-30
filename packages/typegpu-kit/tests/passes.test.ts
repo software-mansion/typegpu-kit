@@ -404,6 +404,68 @@ describe('passes', () => {
     expect(seen.descriptor!.depthStencilAttachment?.stencilLoadOp).toBe('load');
   });
 
+  it('attaches a target marked `passes.depthTest` read-only, never clearing it', () => {
+    const { root } = recordingRoot();
+    const screen = targets.create(root, size, {
+      hdr: { format: 'rgba16float' },
+      depth: { format: 'depth24plus-stencil8', sampled: true },
+    });
+    const pass = passes.create(root, screen, { hdr: passes.color, depth: passes.depthTest });
+    const { encoder, seen } = watched();
+
+    pass.begin(encoder);
+    const [hdr] = seen.descriptor!.colorAttachments as GPURenderPassColorAttachment[];
+    expect(hdr?.loadOp).toBe('clear');
+    expect(seen.descriptor!.depthStencilAttachment).toEqual({
+      view: screen.views.depth,
+      depthReadOnly: true,
+      stencilReadOnly: true,
+    });
+
+    expect(() => pass.begin(encoder, { clear: ['hdr', 'depth'] })).toThrow(
+      "tests against 'depth', which is marked `passes.depthTest`, and never clears it",
+    );
+  });
+
+  it('builds pipelines that test a target marked `passes.depthTest` without writing it', () => {
+    const { root } = recordingRoot();
+    const screen = targets.create(root, size, {
+      hdr: { format: 'rgba16float' },
+      depth: { format: 'depth24plus-stencil8', sampled: true },
+    });
+    const pass = passes.create(
+      root,
+      screen,
+      { hdr: passes.color, depth: passes.depthTest },
+      { depthCompare: 'greater' },
+    );
+    const drawing = { Vertex: Flat, at: flatAt, pixelOf: flatSurface, color: shaded };
+
+    expect(stagesOf(pass, drawing).depthStencil).toEqual({
+      format: 'depth24plus-stencil8',
+      depthWriteEnabled: false,
+      depthCompare: 'greater',
+    });
+    // Translucent drawings and particles already leave depth unwritten
+    expect(stagesOf(pass, { ...drawing, translucent: true }).depthStencil).toMatchObject({
+      depthWriteEnabled: false,
+    });
+    expect(
+      stagesOf(pass, { ...drawing, depthStencil: { depthWriteEnabled: false } }).depthStencil,
+    ).toMatchObject({ depthWriteEnabled: false, depthCompare: 'greater' });
+    expect(() => stagesOf(pass, { ...drawing, depthStencil: { depthWriteEnabled: true } })).toThrow(
+      "a drawing can't write 'depth', which is marked `passes.depthTest`",
+    );
+    const replacing = { stencilFront: { passOp: 'replace' } } as const;
+    expect(() => stagesOf(pass, { ...drawing, depthStencil: replacing })).toThrow(
+      "a drawing can't write 'depth'",
+    );
+    expect(
+      stagesOf(pass, { ...drawing, depthStencil: { ...replacing, stencilWriteMask: 0 } })
+        .depthStencil,
+    ).toMatchObject({ stencilWriteMask: 0 });
+  });
+
   it('names its passes and the pipelines it builds after their labels', () => {
     const { root } = recordingRoot();
     const screen = targets.create(root, size, { hdr: { format: 'rgba16float' } });
@@ -489,6 +551,9 @@ describe('passes', () => {
     expect(() => pass.begin(encoder, { clear: false })).toThrow(
       "This pass tries to load 'depth', a transient target",
     );
+    expect(() => passes.create(root, screen, { depth: passes.depthTest })).toThrow(
+      "This pass tries to load 'depth', a transient target",
+    );
   });
 
   it('draws into a surface alone, from the frame', () => {
@@ -528,6 +593,13 @@ describe('passes', () => {
     expect(() => passes.create(root, screen, { a: passes.color, b: passes.color })).toThrow(
       'at most one target marked `passes.color`',
     );
+    const depths = targets.create(root, size, {
+      depth: { format: 'depth24plus' },
+      tested: { format: 'depth24plus', sampled: true },
+    });
+    expect(() =>
+      passes.create(root, depths, { depth: passes.depth, tested: passes.depthTest }),
+    ).toThrow('one marked `passes.depth` or `passes.depthTest`');
     // @ts-expect-error `c` is not a target of the set
     expect(() => passes.create(root, screen, { c: passes.color })).toThrow(
       "the set has no target 'c'",
