@@ -354,6 +354,9 @@ export const daylight = (direction: d.v3f) => {
   return (light * PI + seen) * env.sunIntensity + gradient(direction);
 };
 
+/** The cosine from the sun's centre where its disc's bright core ends. */
+const SUN_CORE = 0.99999;
+
 /**
  * Returns the sun's disc in `direction`, 0.5° across with a soft edge, at the lighting's sun
  * colour and intensity times `brightness`. Add it to a background's function. Pipe
@@ -363,8 +366,23 @@ export const sunDisc = (direction: d.v3f, brightness: number) => {
   'use gpu';
   const env = lightSettings();
   const cosine = std.dot(std.normalize(direction), std.normalize(env.sunDirection));
-  const inside = std.smoothstep(0.99996, 0.99999, cosine);
+  const inside = std.smoothstep(0.99996, SUN_CORE, cosine);
   return env.sunColor * (env.sunIntensity * d.f32(brightness) * inside);
+};
+
+/** Where `sunColor` reaches 0: the horizon's cosine from up at the eye, as an f32. */
+const HORIZON = Math.fround(-Math.sqrt(1 - (EARTH / (EARTH + EYE)) ** 2));
+/** The width of the sun's bright core, 0.5°, which near the horizon spans this much cosine. */
+const SUN_WIDTH = 2 * Math.acos(SUN_CORE);
+
+/**
+ * Returns how much of the sun's disc shows over the horizon, from 1 down to 0 as it sets across
+ * its bright core, ending where `sunColor` reaches 0. Multiply the lighting's `sunColor` by it for
+ * a gradual sunset. It runs on the CPU and in shaders.
+ */
+export const sunShown = (direction: d.v3f) => {
+  'use gpu';
+  return std.smoothstep(HORIZON, HORIZON + SUN_WIDTH, std.normalize(direction).y);
 };
 
 /**

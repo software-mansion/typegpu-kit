@@ -188,7 +188,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
         environment.sunAt(values.hour, LATITUDE, MIDSUMMER),
         values.turn + NORTH,
       );
-      const color = environment.sunColor(sun);
+      const color = environment.sunColor(sun).mul(environment.sunShown(sun));
       light.settings.patch({
         skyTop: [0, 0, 0],
         skyBottom: [0, 0, 0],

@@ -107,7 +107,7 @@ const frame = (frame: Frame) => {
 <Rules>
 
 - **Sun direction** `environment.sunAt(hour, latitude, declination)` points to the sun at an hour of local solar time. The latitude and the sun's declination are in radians. The declination is about 0.41 at midsummer in the north and 0 at the equinoxes. +X is east, +Y up and +Z south. Turn the compass with `environment.turn`.
-- **Sun colour** `sunIntensity` is the sun above the air. `environment.sunColor(direction)` runs on the CPU and returns how much of it reaches the ground, reddened near the horizon and 0 below it. Set the lighting's `sunColor` to it, so the sun lights surfaces as the sky shows it.
+- **Sun colour** `sunIntensity` is the sun above the air. `environment.sunColor(direction)` runs on the CPU and returns how much of it reaches the ground, reddened near the horizon and 0 below it. Set the lighting's `sunColor` to it, so the sun lights surfaces as the sky shows it. For a gradual sunset, multiply the lighting's `sunColor` by `environment.sunShown(direction)`.
 - **Exposure** The sky's brightness follows `sunIntensity`. The air dims a low sun far more than the sky around it, so expose for `sunColor` times `sunIntensity`.
 - **Bake cost** Baked, `daylight` runs per texel of the six faces: 16 steps along the view ray, each with 6 steps towards the sun. Bake it when the sun has moved, at a capped rate as above, never every frame.
 - **Sun disc** `environment.sunDisc(direction, brightness)` returns the sun's disc. Add it to a background of your own, [below](#background).

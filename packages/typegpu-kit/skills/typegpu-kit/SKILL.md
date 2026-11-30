@@ -36,7 +36,7 @@ Look up each feature here before writing it. Each line names its modules and a f
   - Light that adapts to the picture: `exposure`.
   - An effect of your own between them: `post`.
   - What surfaces are made of: `materials`, from colours or a model's textures.
-  - Sky, stars, light from the surroundings: `environment`; [kinetic](../../docs/examples/kinetic/).
+  - Sky, stars, light from the surroundings, a sun that fades out as it sets: `environment`, `environment.sunShown`; [kinetic](../../docs/examples/kinetic/).
   - Lamps, headlights, many small lights: `lighting` points, with [candidates](../../docs/kit/lighting.md#only-the-lights-that-reach) for many; [night-market](../../docs/examples/night-market/), [dark scenes](../../docs/recipes/dark-scenes.md).
   - How much light reaches a point, asked on the CPU: [`shading.falloff` and `shading.beam`](../../docs/kit/lighting.md#point-lights).
   - Fog: `shading.fog`; [spider/terrain.ts](../../docs/examples/spider/terrain.ts).
