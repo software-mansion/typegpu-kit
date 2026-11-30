@@ -59,6 +59,12 @@ export interface UseSceneOptions<S extends Scene = Scene> {
    * @cpu
    */
   readonly onFrame?: HostOptions<S>['onFrame'];
+  /**
+   * Returns the most frames to run per second, read at each refresh, as `host`'s `maxRate` does. A
+   * worklet unless `on` is `'js'`. Read when the scene starts. Default every refresh.
+   * @cpu
+   */
+  readonly maxRate?: HostOptions<S>['maxRate'];
   /** Caps drawing-buffer pixels per point. Changing it restarts the scene. Default 2. */
   readonly maxPixelRatio?: number;
   /**
@@ -104,7 +110,7 @@ export function useScene<Options extends object, S extends Scene>(
   hosting: UseSceneOptions<S> = {},
 ): SceneHandle<S> {
   const { on = 'worker', paused = false, optionalFeatures, maxPixelRatio, alphaMode } = hosting;
-  const { onFrame } = hosting;
+  const { onFrame, maxRate } = hosting;
   const [canvas, setCanvas] = useState<CanvasRef | null>(null);
   const [ref] = useState(() => tracked<CanvasRef>(setCanvas));
   const [size, setSize] = useState<{ width: number; height: number }>();
@@ -215,6 +221,7 @@ export function useScene<Options extends object, S extends Scene>(
           ...(maxPixelRatio === undefined ? {} : { maxPixelRatio }),
           ...(alphaMode === undefined ? {} : { alphaMode }),
           ...(onFrame === undefined ? {} : { onFrame }),
+          ...(maxRate === undefined ? {} : { maxRate }),
           onError: (next) => live && report(next),
         });
         setScene(hosted);

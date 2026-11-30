@@ -228,6 +228,20 @@ it('runs onFrame after each frame on the scene runtime', async () => {
   expect(runtimes).toEqual([scene, scene]);
 });
 
+it('caps the frame rate with maxRate', async () => {
+  let frames = 0;
+  const onFrame = fake.worklet(() => {
+    frames += 1;
+  });
+  const maxRate = fake.worklet(() => 30);
+  const { layout } = mountSky({ options: { label: 'sky' }, settings: { onFrame, maxRate } });
+  layout();
+  await fake.settle();
+  await display(0, 16.7, 33.3, 50, 66.7);
+
+  expect(frames).toBe(3);
+});
+
 it.each([
   ['loss', 'The GPU device was lost: removed'],
   ['uncaptured error', 'bad'],

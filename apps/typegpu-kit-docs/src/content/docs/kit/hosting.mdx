@@ -259,6 +259,7 @@ What the hook does for you:
 - **Callbacks** The hook wraps each plain function at the top level of the scene's options, so every call reaches the latest render's function. Off the JS thread, the host runs that wrapper on the JS thread through `post`. An inline arrow doesn't restart the scene.
 - **Options** Initial options come from the render that starts the scene. Send changes from an effect, as in `useEffect(() => send?.(setWeather, weather), [send, weather])`. Restarting the scene creates another `send`, so the effect resends the value.
 - **Frame callback** `onFrame` runs after each frame on the scene's runtime, as `host`'s does, such as to count the frames drawn before you remove a loading cover. Off the JS thread it must be a worklet. The hook reads it when the scene starts.
+- **Frame rate** `maxRate` caps the frames per second, as [`frames.animate`](/kit/frames/#running-the-loop) does. Off the JS thread it must be a worklet. The hook reads it when the scene starts.
 - **Teardown** Teardown runs on the scene's runtime after any frame in flight and unconfigures the canvas. The same component starts again only after it, on a StrictMode remount or a new canvas. A remount under a new `key` starts at once on its own canvas.
 
 </Rules>
