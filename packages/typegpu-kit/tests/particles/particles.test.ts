@@ -13,7 +13,7 @@ const step = 1 / 60;
 const canvasOf = (root: TgpuRoot, format: GPUTextureFormat = 'rgba16float') =>
   passes.create(root, offscreenSurface(root, { width: 4, height: 3, format }));
 
-function setup(capacity = 256) {
+function setup(capacity = 256, options: Partial<particles.Options> = {}) {
   const recording = recordingRoot();
   const { root } = recording;
   const view = cameras.orbit(root, {
@@ -21,7 +21,7 @@ function setup(capacity = 256) {
     target: [0, 0, 0],
     distance: 5,
   });
-  const sparks = particles.create(root, view, { capacity, step });
+  const sparks = particles.create(root, view, { capacity, step, ...options });
 
   return { recording, root, view, sparks };
 }
@@ -144,8 +144,9 @@ describe('particles', () => {
     ]);
   });
 
-  it('spawns queued bursts in one dispatch, then forgets them', () => {
-    const { recording, root, sparks } = setup();
+  it('spawns queued bursts in one dispatch, each seeded by one `random` draw, then forgets them', () => {
+    const random = vi.fn<() => number>().mockReturnValueOnce(0.375).mockReturnValueOnce(0.625);
+    const { recording, root, sparks } = setup(256, { random });
     expect(sparks.burst({ count: 50, position: [1, 2, 3] })).toBe(true);
     expect(sparks.burst({ count: 30, position: [0, 0, 0], color: [1, 0.5, 0, 1] })).toBe(true);
 
@@ -160,7 +161,8 @@ describe('particles', () => {
     frame();
     expect(recording.log.events.filter((event) => event === 'dispatch')).toHaveLength(1);
 
-    // Two records of 80 bytes, each starting with its position and then its count.
+    // Two records of 80 bytes, each starting with its position and then its count, with its seed
+    // in word 18.
     const written = recording.log.writes.find((write) => write.size === 2 * 80)!;
     const bytes = recording.bytes(written.buffer);
     const words = new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
@@ -168,6 +170,8 @@ describe('particles', () => {
     expect([...floats.subarray(0, 3)]).toEqual([1, 2, 3]);
     expect(words[3]).toBe(50);
     expect(words[20 + 3]).toBe(30);
+    expect([floats[18], floats[20 + 18]]).toEqual([0.375, 0.625]);
+    expect(random).toHaveBeenCalledTimes(2);
 
     frame();
     expect(recording.log.events.filter((event) => event === 'dispatch')).toHaveLength(1);

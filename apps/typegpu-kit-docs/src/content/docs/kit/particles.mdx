@@ -151,7 +151,7 @@ const rise = (bubble: Particle, dt: number) => {
 };
 ```
 
-`update` first runs on the first simulation step after birth. Use [`born`](#when-one-is-born-or-dies) for initialization at birth. All callbacks can read `cameras.current.$`. Fill other module dependencies on the callback, for example `update: tgpu.fn(rise).pipe(noise.inject())` for cached Perlin noise.
+`update` first runs on the first simulation step after birth. Use [`born`](#when-one-is-born-or-dies) for initialization at birth. All shader callbacks can read `cameras.current.$`. Fill other module dependencies on the callback, for example `update: tgpu.fn(rise).pipe(noise.inject())` for cached Perlin noise.
 
 `shade(particle, local)` returns premultiplied colour for the quad. `local` ranges from -1 to 1 in each direction. The default `particles.softDisc` draws a round blob that fades with age. `particles.glowingDisc` draws a bright core and a soft halo that fade with age. It returns colour with an alpha of 0, so `add` and `over` add its light without covering what's behind it. Use it for embers and sparks, as in the [ember mirror](/examples/ember-mirror/). The platformer uses separate systems for each blend mode:
 
@@ -618,6 +618,7 @@ Standard particles use 64 bytes each. A 4096-slot pool takes 256 KiB plus live-l
 
   Each system `died` or `update` emits into takes 2, its pool and ring counter. `born` runs in every kernel that emits into the system, so what it reads counts there too. [Bindings per stage](/kit/pipelines/#bindings-per-stage) lists what each module binds.
 
+- **Seeding** Pass a `random` that replays the same values to repeat bursts. Draw order can still differ between runs, which changes pixels under `over` blending.
 - **Forward only** A system steps forward only, so a replay can't jump back to an earlier moment. For effects you scrub, see [Effects you can scrub](/recipes/scrubbed-effects/).
 
 </Rules>
