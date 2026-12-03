@@ -42,7 +42,14 @@ export function Pads({ element, buttons, ...placement }: PadsProps) {
 
   return (
     <View
-      style={[styles.pads, { bottom: insets.bottom + EDGE }]}
+      style={[
+        styles.pads,
+        {
+          bottom: insets.bottom + EDGE,
+          left: insets.left + EDGE,
+          right: insets.right + EDGE,
+        },
+      ]}
       pointerEvents="none"
       onLayout={() => setMoves((count) => count + 1)}
     >
@@ -130,8 +137,6 @@ const padDown = { backgroundColor: colors.accentLow, borderColor: colors.accent 
 const styles = StyleSheet.create({
   pads: {
     position: 'absolute',
-    left: EDGE,
-    right: EDGE,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-end',

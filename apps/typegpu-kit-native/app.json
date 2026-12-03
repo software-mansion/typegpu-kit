@@ -8,7 +8,7 @@
     "userInterfaceStyle": "dark",
     "backgroundColor": "#0a0d12",
     "scheme": "typegpukit",
-    "platforms": ["ios"],
+    "platforms": ["ios", "android"],
     "ios": {
       "bundleIdentifier": "com.swmansion.typegpukit",
       "supportsTablet": true,
@@ -27,6 +27,13 @@
           "microphonePermission": false
         }
       ]
-    ]
+    ],
+    "android": {
+      "package": "com.swmansion.typegpukit",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/icon.png",
+        "backgroundColor": "#0a0d12"
+      }
+    }
   }
 }

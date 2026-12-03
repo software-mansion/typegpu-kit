@@ -1,6 +1,6 @@
 # TypeGPU Kit native
 
-An Expo app that runs the docs site's examples on an iPhone, straight from the `typegpu-kit-examples` package in `packages/typegpu-kit-examples`. Every example opens on the same screen. It hosts the scene with `useScene` on a worker runtime all examples share, through one worklet that can load any example on the package's list. The screen wires up the gestures, pads and corner texts the example declares, and shows its settings as native controls in a sheet. Expo Go can't load native WebGPU, so the app runs as a development build.
+An Expo app that runs the docs site's examples on an iPhone or an Android phone, straight from the `typegpu-kit-examples` package in `packages/typegpu-kit-examples`. Every example opens on the same screen. It hosts the scene with `useScene` on a worker runtime all examples share, through one worklet that can load any example on the package's list. The screen wires up the gestures, pads and corner texts the example declares, and shows its settings as native controls in a sheet. Expo Go can't load native WebGPU, so the app runs as a development build.
 
 ## Running it on an iPhone
 
@@ -22,6 +22,27 @@ npx expo run:ios --device --configuration Release
 ```
 
 Write `Release` with a capital R. Run `prebuild` again after changing `app.json`, `package.json` or the patches; `ios/` is generated and not committed.
+
+## Running it on Android
+
+Connect the phone over USB with USB debugging on. The phone needs a GPU that Dawn supports through Vulkan; on one it doesn't, the app shows "No GPU adapter". From the repository root:
+
+```sh
+pnpm install
+cd apps/typegpu-kit-native
+npx expo prebuild --platform android --clean
+pnpm android
+```
+
+`pnpm android` builds a Debug app, installs it and starts Metro. A Release build embeds the bundle and needs no Metro:
+
+```sh
+cd android
+./gradlew assembleRelease
+adb install -r app/build/outputs/apk/release/app-release.apk
+```
+
+`android/` is generated and not committed, like `ios/`. The settings sheet uses Material controls on Android and SwiftUI on iPhone; `Settings.android.tsx` and `Settings.tsx` share what they list through `sheet.ts`.
 
 ## What you should see
 

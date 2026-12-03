@@ -1,6 +1,6 @@
-import { Host, Image as SymbolImage } from '@expo/ui/swift-ui';
+import { Host, Icon, type IconName } from '@expo/ui';
 import { router } from 'expo-router';
-import type { ComponentProps, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Example } from 'typegpu-kit-examples';
@@ -77,25 +77,44 @@ interface TopBarProps {
 export function TopBar({ title, debugging, onDebug, onSettings }: TopBarProps) {
   const insets = useSafeAreaInsets();
   return (
-    <View style={[styles.bar, { top: insets.top + 4 }]} pointerEvents="box-none">
-      <Chip symbol="chevron.left" onPress={() => router.back()} label="Back" />
+    <View
+      style={[
+        styles.bar,
+        { top: insets.top + 4, left: insets.left + 12, right: insets.right + 12 },
+      ]}
+      pointerEvents="box-none"
+    >
+      <Chip icon={BACK} onPress={() => router.back()} label="Back" />
       <Text style={styles.title} numberOfLines={1}>
         {title}
       </Text>
       <Chip
-        symbol="chart.bar.xaxis"
+        icon={DEBUG}
         on={debugging}
         onPress={onDebug}
         label={debugging ? 'Hide the GPU debug panel' : 'Show the GPU debug panel'}
       />
-      {onSettings ? <Chip symbol="ellipsis" onPress={onSettings} label="Settings" /> : null}
+      {onSettings ? <Chip icon={MORE} onPress={onSettings} label="Settings" /> : null}
     </View>
   );
 }
 
+const BACK = Icon.select({
+  ios: 'chevron.left',
+  android: import('@expo/material-symbols/chevron_left.xml'),
+});
+const DEBUG = Icon.select({
+  ios: 'chart.bar.xaxis',
+  android: import('@expo/material-symbols/bar_chart.xml'),
+});
+const MORE = Icon.select({
+  ios: 'ellipsis',
+  android: import('@expo/material-symbols/more_horiz.xml'),
+});
+
 interface ChipProps {
-  /** An SF Symbol's name. */
-  readonly symbol: SymbolName;
+  /** An SF Symbol on iOS, a Material Symbol on Android. */
+  readonly icon: IconName;
   readonly onPress: () => void;
   /** Outlines the chip in the accent. Default false. */
   readonly on?: boolean;
@@ -103,10 +122,8 @@ interface ChipProps {
   readonly label: string;
 }
 
-type SymbolName = NonNullable<ComponentProps<typeof SymbolImage>['systemName']>;
-
-/** A round button in the top bar, showing an SF Symbol centred by SwiftUI. */
-function Chip({ symbol, onPress, on = false, label }: ChipProps) {
+/** A round button in the top bar, showing its icon natively. */
+function Chip({ icon, onPress, on = false, label }: ChipProps) {
   return (
     <Pressable
       onPress={onPress}
@@ -115,9 +132,9 @@ function Chip({ symbol, onPress, on = false, label }: ChipProps) {
       accessibilityRole="button"
       accessibilityLabel={label}
     >
-      <View style={StyleSheet.absoluteFill} pointerEvents="none">
-        <Host style={StyleSheet.absoluteFill} alignment="center">
-          <SymbolImage systemName={symbol} size={17} color={colors.text} />
+      <View pointerEvents="none">
+        <Host matchContents>
+          <Icon name={icon} size={17} color={colors.text} />
         </Host>
       </View>
     </Pressable>
@@ -143,8 +160,6 @@ const styles = StyleSheet.create({
   restartText: { color: colors.link, fontSize: 15, fontWeight: '600' },
   bar: {
     position: 'absolute',
-    left: 12,
-    right: 12,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,

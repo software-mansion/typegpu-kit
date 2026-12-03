@@ -1,3 +1,5 @@
+import { Platform } from 'react-native';
+
 // The docs site's tokens, from `apps/typegpu-kit-docs/src/styles/tokens.css`
 
 export const colors = {
@@ -36,5 +38,5 @@ export const DISPLAY = 'InterDisplay';
 
 export const fonts = {
   display: { fontFamily: DISPLAY },
-  mono: { fontFamily: 'Menlo' },
+  mono: { fontFamily: Platform.OS === 'android' ? 'monospace' : 'Menlo' },
 } as const;

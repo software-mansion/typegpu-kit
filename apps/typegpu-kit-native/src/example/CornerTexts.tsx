@@ -40,6 +40,7 @@ function CornerText({ corner, text }: { readonly corner: Corner; readonly text: 
         styles.corner,
         CORNERS[corner],
         top ? { marginTop: insets.top + UNDER_BAR } : { marginBottom: insets.bottom + EDGE },
+        { marginLeft: insets.left + EDGE, marginRight: insets.right + EDGE },
       ]}
     >
       <Text style={[styles.text, { textAlign: corner.endsWith('right') ? 'right' : 'left' }]}>
@@ -50,7 +51,7 @@ function CornerText({ corner, text }: { readonly corner: Corner; readonly text: 
 }
 
 const styles = StyleSheet.create({
-  corner: { position: 'absolute', marginHorizontal: EDGE },
+  corner: { position: 'absolute' },
   text: {
     ...fonts.mono,
     color: colors.text,

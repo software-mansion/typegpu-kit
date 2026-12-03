@@ -33,7 +33,9 @@ const PEEK = 36;
 /** The gallery: a dithered banner with the site's box on it over each example's poster by category. */
 export default function Gallery() {
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  const size = useWindowDimensions();
+  // The gallery keeps clear of the navigation bar and the notch at the sides in landscape
+  const width = size.width - insets.left - insets.right;
   const columns = width >= WIDE ? 3 : 2;
   const cardWidth = (width - 2 * MARGIN - (columns - 1) * GAP) / columns;
   const focused = useFocused();
@@ -63,7 +65,11 @@ export default function Gallery() {
     <View style={styles.fill}>
       <ScrollView
         style={styles.fill}
-        contentContainerStyle={{ paddingBottom: insets.bottom + 40 }}
+        contentContainerStyle={{
+          paddingBottom: insets.bottom + 40,
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
+        }}
         scrollEventThrottle={100}
         onScroll={(event) => {
           const past = event.nativeEvent.contentOffset.y > bannerHeight;

@@ -24,75 +24,20 @@ import {
   presentationDragIndicator,
   tag,
 } from '@expo/ui/swift-ui/modifiers';
-import { useEffect, useState } from 'react';
 import { StyleSheet } from 'react-native';
-import type { Readings, Shape } from 'typegpu-kit-examples/hosts';
-import type { Knob, Range, Value, Values } from 'typegpu-kit-examples/settings.ts';
-import type { Ui } from 'typegpu-kit-examples/ui.ts';
+import type { Knob, Range, Value } from 'typegpu-kit-examples/settings.ts';
 import { colors } from '../theme.ts';
-import { elementsOf } from './overlay.ts';
+import { format, useSheet, type SettingsProps } from './sheet.ts';
 
 /** Choices up to this many show as segments, more as a menu. */
 const SEGMENTS = 4;
 
 const SECONDARY = { type: 'hierarchical', style: 'secondary' } as const;
 
-export interface SettingsProps {
-  readonly title: string;
-  readonly open: boolean;
-  readonly onOpenChange: (open: boolean) => void;
-  readonly settings: Shape['settings'];
-  readonly ui: Ui | undefined;
-  readonly readings: Readings | undefined;
-  readonly write: (key: string, value: Value) => void;
-  readonly act: (name: string) => void;
-  readonly pick: (element: string) => void;
-  /** The camera element streaming, if any. */
-  readonly filming: string | undefined;
-  /** Turns camera element `element` on, or off when it streams. */
-  readonly film: (element: string) => void;
-}
-
 /** The example's settings as native controls in a sheet over its canvas. */
-export function Settings({
-  title,
-  open,
-  onOpenChange,
-  settings,
-  ui,
-  readings,
-  write,
-  act,
-  pick,
-  filming,
-  film,
-}: SettingsProps) {
-  const [values, setValues] = useState<Values>(settings?.values ?? {});
-
-  // Live knobs follow the scene, such as the hex isle clock
-  const live = readings?.values;
-  useEffect(() => {
-    if (!settings || !live) return;
-    setValues((shown) => {
-      const next = { ...shown };
-      for (const [key, knob] of Object.entries(settings.knobs)) {
-        if (knob.live && live[key] !== undefined) next[key] = live[key];
-      }
-      return next;
-    });
-  }, [settings, live]);
-
-  const change = (key: string, value: Value) => {
-    setValues((shown) => ({ ...shown, [key]: value }));
-    write(key, value);
-  };
-
-  const knobs = Object.entries(settings?.knobs ?? {});
-  const folders = [...new Set(knobs.map(([, knob]) => knob.folder))];
-  const images = elementsOf(ui, 'image');
-  const cameras = elementsOf(ui, 'camera');
-  const actions = settings?.actions ?? [];
-  const readouts = Object.entries(readings?.readouts ?? {});
+export function Settings(props: SettingsProps) {
+  const { title, open, onOpenChange, act, pick, filming, film } = props;
+  const { values, change, knobs, folders, images, cameras, actions, readouts } = useSheet(props);
 
   return (
     <Host style={styles.host} colorScheme="dark">
@@ -226,10 +171,6 @@ function Control({ name, knob, value, onChange }: ControlProps) {
 
   return null;
 }
-
-/** Up to three decimals, without trailing zeros. */
-const format = (value: Value) =>
-  typeof value === 'number' ? String(Math.round(value * 1000) / 1000) : String(value);
 
 const styles = StyleSheet.create({
   // The sheet presents itself; its host takes no room

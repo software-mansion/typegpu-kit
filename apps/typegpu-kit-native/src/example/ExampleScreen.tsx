@@ -9,7 +9,8 @@ import { CameraFeed } from './CameraFeed.tsx';
 import { CornerTexts } from './CornerTexts.tsx';
 import { Frame, TopBar } from './Frame.tsx';
 import { elementsOf, UNDER_BAR } from './overlay.ts';
-import { Settings } from './Settings.tsx';
+// Without an extension, so that Metro resolves Settings.android.tsx on Android
+import { Settings } from './Settings';
 import { TouchArea } from './TouchArea.tsx';
 import { useExample, useFiles, type ExampleHandle } from './useExample.ts';
 
@@ -149,12 +150,15 @@ function DebugPanel({ scene }: { readonly scene: ExampleHandle['scene'] }) {
       device={device}
       onLog={share}
       onTrace={share}
-      style={[styles.panel, { top: insets.top + UNDER_BAR }]}
+      style={[
+        styles.panel,
+        { top: insets.top + UNDER_BAR, left: insets.left + 8, right: insets.right + 8 },
+      ]}
       height={PANEL_HEIGHT}
     />
   );
 }
 
 const styles = StyleSheet.create({
-  panel: { position: 'absolute', left: 8, right: 8 },
+  panel: { position: 'absolute' },
 });
