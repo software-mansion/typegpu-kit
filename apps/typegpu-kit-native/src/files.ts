@@ -28,7 +28,13 @@ export async function posterBitmapOf(key: string): Promise<ImageBitmap | undefin
 }
 
 async function bytesOf(id: number): Promise<ArrayBuffer> {
-  const asset = await Asset.fromModule(id).downloadAsync();
+  let asset = await Asset.fromModule(id).downloadAsync();
+  // An Android release build keeps images as drawables, which `fromModule` names without a scheme
+  // for `<Image>`; a fresh asset copies the drawable to a file
+  if (asset.localUri && !asset.localUri.includes(':')) {
+    const { name, type, hash, uri } = asset;
+    asset = await new Asset({ name, type, hash, uri }).downloadAsync();
+  }
   if (!asset.localUri) throw new Error(`${asset.name} has no local copy.`);
   return new File(asset.localUri).arrayBuffer();
 }
