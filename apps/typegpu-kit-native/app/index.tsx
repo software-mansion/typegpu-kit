@@ -17,9 +17,13 @@ import type { Placed } from 'typegpu-kit-pull/timeline.ts';
 import { entries } from '../src/chest/cards.ts';
 import { Chest } from '../src/chest/Chest.tsx';
 import { Pull, type Opened } from '../src/chest/Pull.tsx';
+import { AppSheet, hasAppSettings } from '../src/AppSettings.tsx';
+import { Ask } from '../src/chrome/Ask.tsx';
 import { Banner } from '../src/chrome/Banner.tsx';
+import { Chip, MORE } from '../src/example/Frame.tsx';
 import { posterOf } from '../src/files.ts';
 import { fonts } from '../src/fonts.ts';
+import { useSettings } from '../src/preferences.ts';
 import { colors } from '../src/theme.ts';
 
 /** Points between the screen's edges and the cards. */
@@ -44,6 +48,8 @@ export default function Gallery() {
   const [scrolledPast, setScrolledPast] = useState(false);
   const [pull, setPull] = useState<Opened | null>(null);
   const [away, setAway] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const app = hasAppSettings(useSettings());
 
   const open = useCallback((from: Placed) => {
     const { item, direction, phase } = draw(entries);
@@ -85,11 +91,17 @@ export default function Gallery() {
               <Text style={styles.lede}>
                 {`${examples.length} scenes from the docs, each running on this device's GPU with the same code as the site.`}
               </Text>
+              <Ask />
               <View style={styles.rest}>
                 <Text style={styles.restLabel}>{'OPEN THE BOX\nFOR A RANDOM EXAMPLE'}</Text>
                 <Chest paused={!focused || scrolledPast} away={away} onOpen={open} />
               </View>
             </View>
+            {app ? (
+              <View style={[styles.chip, { top: insets.top + 4 }]}>
+                <Chip icon={MORE} onPress={() => setSettingsOpen(true)} label="Settings" />
+              </View>
+            ) : null}
           </Banner>
         </View>
         <Highlights width={width} />
@@ -100,6 +112,7 @@ export default function Gallery() {
         </View>
       </ScrollView>
       <Pull pull={pull} onShown={shown} onPick={pick} onClose={close} />
+      {app ? <AppSheet open={settingsOpen} onOpenChange={setSettingsOpen} /> : null}
     </View>
   );
 }
@@ -197,6 +210,7 @@ function Card({ example, width, large = false }: CardProps) {
 const styles = StyleSheet.create({
   fill: { flex: 1, backgroundColor: colors.ground },
   head: { paddingHorizontal: MARGIN, paddingBottom: 28 },
+  chip: { position: 'absolute', right: 12 },
   body: { paddingHorizontal: MARGIN },
   kicker: { ...fonts.mono, color: colors.link, fontSize: 12, letterSpacing: 2.4 },
   heading: { ...fonts.display, color: colors.text, fontSize: 40, marginTop: 6 },

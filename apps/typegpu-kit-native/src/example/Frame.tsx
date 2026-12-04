@@ -108,7 +108,7 @@ const DEBUG = Icon.select({
   ios: 'chart.bar.xaxis',
   android: import('@expo/material-symbols/bar_chart.xml'),
 });
-const MORE = Icon.select({
+export const MORE = Icon.select({
   ios: 'ellipsis',
   android: import('@expo/material-symbols/more_horiz.xml'),
 });
@@ -124,7 +124,7 @@ interface ChipProps {
 }
 
 /** A round button in the top bar, showing its icon natively. */
-function Chip({ icon, onPress, on = false, label }: ChipProps) {
+export function Chip({ icon, onPress, on = false, label }: ChipProps) {
   return (
     <Pressable
       onPress={onPress}

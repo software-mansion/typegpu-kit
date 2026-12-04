@@ -6,6 +6,7 @@ import { Canvas } from 'react-native-webgpu';
 import { restOf } from 'typegpu-kit-pull/box.ts';
 import type { Placed } from 'typegpu-kit-pull/timeline.ts';
 import { useGpu } from '../gpu.tsx';
+import { maxRate } from '../preferences.ts';
 import { createResting } from './worklets.ts';
 
 /** The chest's spot, in points: the site's pedestal box, a little larger for a finger. */
@@ -32,6 +33,7 @@ export function Chest({ paused, away, onOpen }: ChestProps) {
     paused: paused || away,
     alphaMode: 'premultiplied',
     maxPixelRatio: PixelRatio.get(),
+    maxRate,
   });
   const spot = useRef<HostInstance>(null);
 

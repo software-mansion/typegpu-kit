@@ -9,6 +9,7 @@ import {
 } from 'react-native-gesture-handler';
 import { Canvas } from 'react-native-webgpu';
 import { useGpu } from '../gpu.tsx';
+import { maxRate } from '../preferences.ts';
 import { colors } from '../theme.ts';
 import { createBanner, releaseBanner, touchBanner } from './worklets.ts';
 
@@ -30,6 +31,7 @@ export function Banner({ paused, children }: BannerProps) {
     on: 'ui',
     paused,
     maxPixelRatio: PixelRatio.get(),
+    maxRate,
   });
 
   // A gesture that never activates, so the scroll view and the heading's pressables keep their

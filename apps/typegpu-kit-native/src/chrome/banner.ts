@@ -15,12 +15,19 @@ const HOLD = 0.35;
 const REACH = 0.42;
 /** The longest step in seconds the light takes, so a stalled frame doesn't jump it. */
 const MAX_STEP = 0.1;
+/**
+ * The banner's height in points without the first-start ask. The smoke and the light keep this
+ * scale on a taller banner, so the light stays clear of the text under it.
+ */
+const USUAL_HEIGHT = 335;
 
 const State = d.struct({
   /** The drawing buffer in pixels, pixels per cell and seconds. */
   size: d.vec4f,
   /** The light's centre in pixels and how bright it is, the finger's share of it last. */
   light: d.vec4f,
+  /** Pixels per banner height for the smoke and the light, at most the usual height's. */
+  scale: d.f32,
 });
 
 const layout = tgpu.bindGroupLayout({ state: { uniform: State } });
@@ -47,10 +54,10 @@ const fragment = tgpu.fragmentFn({
   const cell = d.vec2u(position.xy / cellSize);
   const threshold = bayerCell(cell);
   const centre = (d.vec2f(cell) + 0.5) * cellSize;
-  const p = centre / size.y;
+  const p = centre / state.scale;
 
   const fog = smoke(p, t);
-  const away = std.length(centre - state.light.xy) / (size.y * REACH);
+  const away = std.length(centre - state.light.xy) / (state.scale * REACH);
   const light = state.light.z * std.exp(-away * away);
   // The light shows in the smoke it passes through, a little more under a finger
   const lit = fog * (0.45 + 1.1 * light) + light * (0.12 + 0.18 * state.light.w);
@@ -82,7 +89,8 @@ export function create(root: TgpuRoot, surface: Surface): Banner {
   const values: {
     size: [number, number, number, number];
     light: [number, number, number, number];
-  } = { size: [0, 0, 0, 0], light: [0, 0, 0, 0] };
+    scale: number;
+  } = { size: [0, 0, 0, 0], light: [0, 0, 0, 0], scale: 1 };
   const at = { x: 0, y: 0, held: 0 };
   let finger: { x: number; y: number } | undefined;
 
@@ -92,10 +100,11 @@ export function create(root: TgpuRoot, surface: Surface): Banner {
       const step = Math.min(frame.dt, MAX_STEP);
       const width = surface.width;
       const height = surface.height;
+      const scale = Math.min(height, USUAL_HEIGHT * surface.pixelRatio);
 
       // On its own the light drifts slowly across the banner's upper half
       const goalX = finger ? finger.x / width : 0.5 + 0.38 * Math.sin(t * 0.21);
-      const goalY = finger ? finger.y / height : 0.32 + 0.12 * Math.sin(t * 0.33 + 1.3);
+      const goalY = finger ? finger.y / scale : 0.32 + 0.12 * Math.sin(t * 0.33 + 1.3);
       const follow = frame.index === 0 ? 1 : clock.ease(step, 1 / FOLLOW);
       at.x += (goalX - at.x) * follow;
       at.y += (goalY - at.y) * follow;
@@ -105,8 +114,9 @@ export function create(root: TgpuRoot, surface: Surface): Banner {
       values.size[1] = height;
       values.size[2] = CELL * surface.pixelRatio;
       values.size[3] = t;
+      values.scale = scale;
       values.light[0] = at.x * width;
-      values.light[1] = at.y * height;
+      values.light[1] = at.y * scale;
       values.light[2] = 0.7 + 0.3 * at.held;
       values.light[3] = at.held;
       state.write(values);
