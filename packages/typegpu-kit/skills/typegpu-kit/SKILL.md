@@ -62,6 +62,7 @@ Look up each feature here before writing it. Each line names its modules and a f
   - Text laid out on the CPU: `typeset`; [solar-system/labels.ts](../../docs/examples/solar-system/labels.ts).
   - A font baked at build time: `bake` from `@typegpu/kit/fontBaker`; [baking a font](../../docs/kit/text.md#baking-a-font).
   - A mesh or shader of your own: `meshes` and [drawings](../../docs/kit/passes.md#drawings).
+  - A drawing that samples the scene depth it is tested against, such as shore foam, soft particles or fog volumes: `passes.depthTest`; [sampling the depth you test](../../docs/kit/passes.md#sampling-the-depth-you-test).
   - Buffers and textures of your own: [`bindings`](../../docs/kit/passes.md#buffers-and-textures-of-your-own), `images` and `targets`.
   - A texture baked from a function of position: `baker`.
   - A texture's mip levels, or farthest depths for occlusion: `mipmaps`.

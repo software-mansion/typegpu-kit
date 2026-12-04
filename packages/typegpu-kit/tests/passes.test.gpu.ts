@@ -496,6 +496,59 @@ it('lays translucent drawings over the opaque ones in any order, and over in dra
   root.destroy();
 });
 
+// Sampled through a view of the depth alone, which a format with stencil needs.
+it.for([
+  ['depth32float', 'depth32float'],
+  ['depth24plus-stencil8', 'depth24plus'],
+] as const)(
+  'tests a %s target marked `passes.depthTest` without writing it while its drawing samples it',
+  async ([format, aspectFormat]) => {
+    const root = await gpuRoot();
+    const screen = targets.create(
+      root,
+      { width: SIZE, height: SIZE },
+      { color: { format: 'rgba8unorm' }, depth: { format, sampled: true } },
+    );
+    // Depth 0 on the right half, 0.75 on the left
+    const seed = passes.create(root, screen, { depth: passes.depth }, { depthClear: 0.75 });
+    const half = seed.add({
+      ...passes.fullScreen,
+      cutout: (corner: d.Infer<typeof passes.fullScreen.Vertex>) => {
+        'use gpu';
+        return corner.position.x < SIZE / 2;
+      },
+      draw: (pass) => pass.draw(3),
+    });
+    const behind = screen.textures.depth.createView(d.textureDepth2d(), {
+      aspect: 'depth-only',
+      format: aspectFormat,
+    });
+    const tested = passes.create(root, screen, { color: passes.color, depth: passes.depthTest });
+    const shown = tested.add({
+      ...passes.fullScreen,
+      pixelOf: (corner: d.Infer<typeof passes.fullScreen.Vertex>) => {
+        'use gpu';
+        const deep = std.textureLoad(behind.$, d.vec2i(corner.position.xy), 0);
+        return Tinted({ color: d.vec4f(deep, 0, 0, 1) });
+      },
+      color: shaded,
+      draw: (pass) => pass.draw(3),
+    });
+    await Promise.all([seed.initAsync(), tested.initAsync()]);
+
+    // Drawn twice at depth 0: the second pass still reads 0.75, so the first wrote nothing
+    const encoder = root.createCommandEncoder();
+    seed.record(encoder, half);
+    tested.record(encoder, shown);
+    tested.record(encoder, shown);
+    encoder.submit();
+
+    const colors = await read(root, root.unwrap(screen.textures.color), 4);
+    expect([colors(4, 4).getUint8(0), colors(28, 4).getUint8(0)]).toEqual([191, 0]);
+    root.destroy();
+  },
+);
+
 // A triangle at z = 0, seen in layer 1 alone: the other layers look at a point far to its side.
 const LayerVertex = d.struct({ position: d.vec4f });
 const casterAt = (vertexIndex: number, _instanceIndex: number) => {

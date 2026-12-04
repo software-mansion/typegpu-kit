@@ -320,8 +320,13 @@ const layered = tgpu
 export const color: unique symbol = Symbol('passes.color');
 /** Marks the depth target. */
 export const depth: unique symbol = Symbol('passes.depth');
+/**
+ * Marks a depth target that drawings test against without writing it, so any drawing in the
+ * description can also sample it.
+ */
+export const depthTest: unique symbol = Symbol('passes.depthTest');
 
-export type Write = typeof color | typeof depth | Output<never, never>;
+export type Write = typeof color | typeof depth | typeof depthTest | Output<never, never>;
 export type Writes = { readonly [key: string]: Write | undefined };
 
 type OutputKeys<W> = {
@@ -391,7 +396,8 @@ export interface Shaders<V extends VertexStruct = VertexStruct, P = never> {
   readonly writeMask?: GPUColorWriteFlags;
   /**
    * Controls depth testing and writing when the description has a depth target. Default `{
-   * depthWriteEnabled: true }` with the description's `depthCompare` and bias.
+   * depthWriteEnabled: true }` with the description's `depthCompare` and bias. Against a target
+   * marked `passes.depthTest`, the default writes no depth, and depth or stencil writes throw.
    */
   readonly depthStencil?: Omit<GPUDepthStencilState, 'format'>;
   /**
@@ -650,10 +656,11 @@ export interface Description<W extends Writes = Writes> extends Into<W>, Disposa
    */
   destroy(): void;
   /**
-   * Begins a render pass on the targets using the frame encoder. Clears each target to its
-   * output's `clear`. With `clear: false`, preserves target contents. With a list, clears those
-   * targets and preserves the rest. Throws when preserving a transient target, because each pass
-   * discards its contents. Sets a viewport for targets drawn below full resolution, and the
+   * Begins a render pass on the targets using the frame encoder. Clears each target it writes to
+   * its output's `clear`. With `clear: false`, preserves target contents. With a list, clears those
+   * targets and preserves the rest. Never clears a target marked `passes.depthTest`, and throws
+   * when a list names one. Throws when preserving a transient target, because each pass discards
+   * its contents. Sets a viewport for targets drawn below full resolution, and the
    * `shared` group when the description has one. Descriptions without a surface also accept an
    * encoder directly.
    */
@@ -680,8 +687,9 @@ export interface Description<W extends Writes = Writes> extends Into<W>, Disposa
 /** Configures the pass started by `begin` or `record`. */
 export interface BeginOptions<W extends Writes = Writes> extends Timed {
   /**
-   * Selects targets to clear. Use true for all, false to preserve all, or a list of target keys to
-   * clear. Default `true`.
+   * Selects targets to clear. Use true for every target the pass writes, false to preserve all, or
+   * a list of target keys to clear. A list that names a target marked `passes.depthTest` throws.
+   * Default `true`.
    */
   readonly clear?: boolean | readonly (keyof W & string)[];
   /**
@@ -998,6 +1006,7 @@ interface Layout {
         readonly format: GPUTextureFormat;
         readonly view: (layer: number) => GPUTextureView;
         store: GPUStoreOp;
+        readonly readOnly: boolean;
       }
     | undefined;
   readonly samples: number;
@@ -1054,19 +1063,30 @@ const UNLAYERED =
 const UNFRAMED =
   'passes: a description that draws into a surface begins from the frame, `begin(frame)`.';
 
+function requireStored(key: string, store: GPUStoreOp) {
+  if (store === 'discard') {
+    throw new Error(
+      `This pass tries to load '${key}', a transient target whose contents are discarded at the end of each pass. Set \`transient: false\` for this target in \`targets.create\` to keep its contents.`,
+    );
+  }
+}
+
 function loadOf(
   clearing: NonNullable<BeginOptions['clear']>,
   key: string,
   store: GPUStoreOp,
 ): GPULoadOp {
   if (clearing === true || (clearing !== false && clearing.includes(key))) return 'clear';
-  if (store === 'discard') {
-    throw new Error(
-      `This pass tries to load '${key}', a transient target whose contents are discarded at the end of each pass. Set \`transient: false\` for this target in \`targets.create\` to keep its contents.`,
-    );
-  }
+  requireStored(key, store);
   return 'load';
 }
+
+const writesStencil = (state: Omit<GPUDepthStencilState, 'format'>) =>
+  (state.stencilWriteMask ?? 0xffffffff) !== 0 &&
+  [state.stencilFront, state.stencilBack].some(
+    (face) =>
+      face && [face.passOp, face.failOp, face.depthFailOp].some((op) => op && op !== 'keep'),
+  );
 
 function describe(
   layout: Layout,
@@ -1127,6 +1147,11 @@ function describe(
     if (translucent && blend) {
       throw new Error('passes: a translucent drawing blends on its own; leave out `blend`.');
     }
+    if (layout.depth?.readOnly && state && (state.depthWriteEnabled || writesStencil(state))) {
+      throw new Error(
+        `passes: a drawing can't write '${layout.depth.key}', which is marked \`passes.depthTest\`. Leave depth and stencil writes out of its \`depthStencil\`.`,
+      );
+    }
     const into = translucent ? translucency : undefined;
     const blending = blend ?? (translucent && !into ? pipelines.blend.over : undefined);
     // Omitted outputs write their clear for opaque drawings and preserve contents for blended
@@ -1170,11 +1195,10 @@ function describe(
       vertex: vertexOf(Vertex, at, plan, jitter, invariant),
       depthStencil: layout.depth && {
         format: layout.depth.format,
-        depthWriteEnabled: true,
+        depthWriteEnabled: !translucent && !layout.depth.readOnly,
         depthCompare: layout.depthCompare,
         ...(layout.bias.constant !== 0 && { depthBias: layout.bias.constant }),
         ...(layout.bias.slope !== 0 && { depthBiasSlopeScale: layout.bias.slope }),
-        ...(translucent && { depthWriteEnabled: false }),
         ...state,
       },
       multisample: {
@@ -1230,6 +1254,15 @@ function describe(
     }
     const frame = 'encoder' in target ? target : undefined;
     if (layout.framed && !frame) throw new Error(UNFRAMED);
+    if (
+      layout.depth?.readOnly &&
+      typeof clearing !== 'boolean' &&
+      clearing.includes(layout.depth.key)
+    ) {
+      throw new Error(
+        `passes: a pass tests against '${layout.depth.key}', which is marked \`passes.depthTest\`, and never clears it. Leave it out of \`clear\`.`,
+      );
+    }
     const encoder = encoderOf(target);
 
     // Attachment order must match the pipeline target order
@@ -1244,22 +1277,27 @@ function describe(
 
     // Acquiring a surface resolve view can commit a resize
     if (layout.fitted?.() === false) throw unfitted();
+    const deep = layout.depth;
+    const stencil = deep?.format.includes('stencil');
+    const depthStencilAttachment = deep && {
+      view: deep.view(at),
+      ...(deep.readOnly
+        ? { depthReadOnly: true, ...(stencil && { stencilReadOnly: true }) }
+        : {
+            depthLoadOp: loadOf(clearing, deep.key, deep.store),
+            depthStoreOp: deep.store,
+            depthClearValue: layout.depthClear,
+            ...(stencil && {
+              stencilLoadOp: loadOf(clearing, deep.key, deep.store),
+              stencilStoreOp: deep.store,
+              stencilClearValue: layout.stencilClear,
+            }),
+          }),
+    };
     const begun = encoder.beginRenderPass({
       label: layout.layering ? layout.layering.labels[at] : layout.label,
       colorAttachments,
-      ...(layout.depth && {
-        depthStencilAttachment: {
-          view: layout.depth.view(at),
-          depthLoadOp: loadOf(clearing, layout.depth.key, layout.depth.store),
-          depthStoreOp: layout.depth.store,
-          depthClearValue: layout.depthClear,
-          ...(layout.depth.format.includes('stencil') && {
-            stencilLoadOp: loadOf(clearing, layout.depth.key, layout.depth.store),
-            stencilStoreOp: layout.depth.store,
-            stencilClearValue: layout.stencilClear,
-          }),
-        },
-      }),
+      ...(depthStencilAttachment && { depthStencilAttachment }),
       ...(timestampWrites && { timestampWrites }),
     });
     layout.place();
@@ -1551,7 +1589,8 @@ type Named<W, T> = [Exclude<keyof W, keyof T>] extends [never]
 /**
  * Describes the targets and outputs for scene passes. With a surface such as the canvas, writes
  * only each renderer's colour. With a target set, writes colour into the target marked `color`,
- * depth into the target marked `depth`, and other outputs into their named targets. Multisampled
+ * depth into the target marked `depth`, and other outputs into their named targets. Drawings test
+ * a target marked `depthTest` without writing it, and can sample it meanwhile. Multisampled
  * targets resolve according to `resolve`. Targets with `layers` draw one pass per layer, and every
  * target the description draws into needs the same `layers`. `add` builds a renderer's drawing.
  * `begin` starts a pass. `pipe` supplies fills such as a camera.
@@ -1705,13 +1744,13 @@ export function create(
     (entry): entry is [string, Write] => entry[1] !== undefined,
   );
   const colors = entries.filter(([, each]) => each === color);
-  const depths = entries.filter(([, each]) => each === depth);
+  const depths = entries.filter(([, each]) => each === depth || each === depthTest);
   const sums = entries.filter(([, each]) => each === accumulation);
   const reveals = entries.filter(([, each]) => each === revealage);
 
   if (colors.length > 1 || depths.length > 1 || sums.length > 1 || reveals.length > 1) {
     throw new Error(
-      'passes.create accepts at most one target marked `passes.color`, `passes.depth`, `passes.accumulation` and `passes.revealage` each.',
+      'passes.create accepts at most one target marked `passes.color`, `passes.accumulation` and `passes.revealage` each, and one marked `passes.depth` or `passes.depthTest`.',
     );
   }
   if (sums.length !== reveals.length || (sums.length > 0 && colors.length === 0)) {
@@ -1730,6 +1769,8 @@ export function create(
     throw new Error('passes.create requires the same sample count for every target it draws into.');
   }
   const samples = [...counts][0] ?? 1;
+  const depthKey = depths[0]?.[0];
+  const readOnly = depths[0]?.[1] === depthTest;
 
   const drawnLayers = entries.map(([key]) => ({
     key,
@@ -1752,10 +1793,17 @@ export function create(
 
   const formatOf = (key: string) => screen.textures[key].props.format;
   const storeOf = (key: string): GPUStoreOp => (screen.transient[key] ? 'discard' : 'store');
+  if (readOnly && depthKey !== undefined) requireStored(depthKey, storeOf(depthKey));
+
+  // Alpha to coverage reads colour at location 0
+  const ordered = [
+    ...colors,
+    ...entries.filter(([key, each]) => each !== color && key !== depthKey),
+  ];
 
   for (const [key, into] of Object.entries(resolve)) {
     if (into === undefined) continue;
-    if (!entries.some(([each, write]) => each === key && write !== depth)) {
+    if (!ordered.some(([each]) => each === key)) {
       throw new Error(
         `passes.create cannot resolve '${key}' because it is not a colour target drawn by this description.`,
       );
@@ -1783,8 +1831,6 @@ export function create(
     return (frame: Frame | undefined) => into.view(frame!);
   };
 
-  // Alpha to coverage reads colour at location 0
-  const ordered = [...colors, ...entries.filter(([, each]) => each !== color && each !== depth)];
   const attachments = ordered.map(([key, write]): Attachment => ({
     key,
     write: write === color ? color : recordOf(write as Output<never, never>),
@@ -1794,14 +1840,14 @@ export function create(
     store: storeOf(key),
   }));
 
-  const depthKey = depths[0]?.[0];
   const first = ordered[0]?.[0] ?? depthKey;
-  const region = first
-    ? {
-        drawn: screen.regions[first],
-        full: () => screen.textures[first].props.size as [number, number],
-      }
-    : undefined;
+  const region =
+    first !== undefined
+      ? {
+          drawn: screen.regions[first],
+          full: () => screen.textures[first].props.size as [number, number],
+        }
+      : undefined;
   const warming = new Set<() => Promise<void>>();
   const composite =
     sums[0] && reveals[0] && colors[0]
@@ -1831,14 +1877,16 @@ export function create(
       fitted: () => screen.fitted,
       writes,
       attachments,
-      depth: depthKey
-        ? {
-            key: depthKey,
-            format: formatOf(depthKey),
-            view: (at) => screen.layers[depthKey][at],
-            store: storeOf(depthKey),
-          }
-        : undefined,
+      depth:
+        depthKey !== undefined
+          ? {
+              key: depthKey,
+              format: formatOf(depthKey),
+              view: (at) => screen.layers[depthKey][at],
+              store: storeOf(depthKey),
+              readOnly,
+            }
+          : undefined,
       samples,
       region,
       framed: Object.values(resolve).some((into) => into !== undefined && typeof into !== 'string'),
