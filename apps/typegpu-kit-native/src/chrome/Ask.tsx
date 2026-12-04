@@ -4,20 +4,21 @@ import { setPreferences, useSettings, type Preferences } from '../preferences.ts
 import { colors } from '../theme.ts';
 
 /** Milliseconds the ask takes to fade once answered. */
-const FADE = 250;
+export const FADE = 250;
 
 /**
  * Asks once which frame rate scenes run at, in the gallery's banner. 60 is already on; a pill
- * saves the answer. Shows only on a display above 60 Hz, and waits while Low Power Mode is on.
+ * saves the answer.
  */
 export function Ask() {
-  const { asked, offersRate, lowPower, displayRate } = useSettings();
-  if (asked || !offersRate || lowPower) return null;
+  const { asked, offered } = useSettings();
+  if (asked || !offered) return null;
 
   return (
     <Animated.View exiting={FadeOut.duration(FADE)} style={styles.ask}>
       <Text style={styles.text}>
-        {`Stick with 60 fps to save battery and keep the phone cool. ${displayRate} is smoother and eats battery. Change it later under ⋯.`}
+        Stick with 60 fps to save battery and keep the phone cool. Max runs at your display's top
+        rate: smoother on a 120 Hz screen, and it eats battery. Change it later under ⋯.
       </Text>
       <View style={styles.pills}>
         <Pill
@@ -27,8 +28,8 @@ export function Ask() {
           onPress={() => answer('60')}
         />
         <Pill
-          label={`Use ${displayRate} fps`}
-          spoken={`Use ${displayRate} frames per second`}
+          label="Use max"
+          spoken="Use the display's top frame rate"
           onPress={() => answer('display')}
         />
       </View>
@@ -75,7 +76,7 @@ const styles = StyleSheet.create({
     borderColor: colors.ruleStrong,
     backgroundColor: colors.ground3,
   },
-  keep: { borderColor: colors.accent, backgroundColor: '#1d2843' },
+  keep: { borderColor: colors.accent, backgroundColor: colors.accentGround },
   pressed: { opacity: 0.72 },
   label: { color: colors.text, fontSize: 15, fontWeight: '600' },
 });

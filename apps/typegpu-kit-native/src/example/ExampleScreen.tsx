@@ -4,7 +4,6 @@ import { Linking, Share, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCameraPermission } from 'react-native-vision-camera';
 import type { Example } from 'typegpu-kit-examples';
-import { hasAppSettings } from '../AppSettings.tsx';
 import { useGpu } from '../gpu.tsx';
 import { useSettings } from '../preferences.ts';
 import { CameraFeed } from './CameraFeed.tsx';
@@ -38,9 +37,9 @@ function Session({ example, onRestart }: SessionProps) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [debugging, setDebugging] = useState(false);
   const cameras = elementsOf(example.ui, 'camera');
-  const app = hasAppSettings(useSettings());
+  const { offered } = useSettings();
   const hasSettings =
-    app || !!shape?.settings || elementsOf(example.ui, 'image').length + cameras.length > 0;
+    offered || !!shape?.settings || elementsOf(example.ui, 'image').length + cameras.length > 0;
   const [cameraError, setCameraError] = useState<Error>();
   const filming = useFilming(cameras[0]?.[0], setCameraError);
   const camera = cameras.find(([name]) => name === filming.element)?.[1];
@@ -74,8 +73,6 @@ function Session({ example, onRestart }: SessionProps) {
       ) : null}
       {hasSettings ? (
         <Settings
-          // The knobs' shown values start from the scene's once it is up
-          key={shape ? 'scene' : 'app'}
           title={example.title}
           open={settingsOpen}
           onOpenChange={setSettingsOpen}

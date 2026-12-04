@@ -1,56 +1,72 @@
-import { BottomSheet, Form, Group, Host, Picker, Section, Text } from '@expo/ui/swift-ui';
 import {
+  BottomSheet,
+  Form,
+  Group,
+  Host,
+  LabeledContent,
+  Picker,
+  Section,
+  Text,
+} from '@expo/ui/swift-ui';
+import {
+  fixedSize,
+  labelsHidden,
   pickerStyle,
   presentationDetents,
   presentationDragIndicator,
   tag,
 } from '@expo/ui/swift-ui/modifiers';
 import { StyleSheet } from 'react-native';
-import { setPreferences, useSettings, type Settings } from './preferences.ts';
+import { setPreferences, useSettings, type AppSettings } from './preferences.ts';
 import { colors } from './theme.ts';
-
-/** Whether the app has any setting to show on this device. */
-export const hasAppSettings = (settings: Settings) =>
-  settings.offersRate || settings.offersResolution;
 
 /** The frame rate and resolution rows, for every example, as a section of a settings form. */
 export function AllExamples() {
   const settings = useSettings();
-  if (!hasAppSettings(settings)) return null;
-  const { offersRate, offersResolution, displayRate, lowPower } = settings;
+  if (!settings.offered) return null;
+  const { offersResolution } = settings;
 
   return (
     <Section
       title="all examples"
       footer={
-        <Text>{footerOf(offersRate, offersResolution, displayRate, lowPower && offersRate)}</Text>
+        <Text>
+          {offersResolution
+            ? "Max is the display's top rate. Max and full run warmer and eat battery."
+            : "Max is the display's top rate. It runs warmer and eats battery."}
+        </Text>
       }
     >
-      {offersRate ? (
+      {/* A segmented picker hides its own label in a form, so the row carries it */}
+      <LabeledContent label="frame rate">
         <Picker
-          label="frame rate"
           selection={settings.rate}
-          onSelectionChange={(rate: Settings['rate']) => setPreferences({ rate, asked: true })}
-          modifiers={[pickerStyle('segmented')]}
+          onSelectionChange={(rate: AppSettings['rate']) => setPreferences({ rate, asked: true })}
+          modifiers={SEGMENTS}
         >
           <Text modifiers={[tag('60')]}>60</Text>
-          <Text modifiers={[tag('display')]}>{String(displayRate)}</Text>
+          <Text modifiers={[tag('display')]}>max</Text>
         </Picker>
-      ) : null}
+      </LabeledContent>
       {offersResolution ? (
-        <Picker
-          label="resolution"
-          selection={settings.resolution}
-          onSelectionChange={(resolution: Settings['resolution']) => setPreferences({ resolution })}
-          modifiers={[pickerStyle('segmented')]}
-        >
-          <Text modifiers={[tag('standard')]}>standard</Text>
-          <Text modifiers={[tag('full')]}>full</Text>
-        </Picker>
+        <LabeledContent label="resolution">
+          <Picker
+            selection={settings.resolution}
+            onSelectionChange={(resolution: AppSettings['resolution']) =>
+              setPreferences({ resolution })
+            }
+            modifiers={SEGMENTS}
+          >
+            <Text modifiers={[tag('standard')]}>standard</Text>
+            <Text modifiers={[tag('full')]}>full</Text>
+          </Picker>
+        </LabeledContent>
       ) : null}
     </Section>
   );
 }
+
+const SEGMENTS = [pickerStyle('segmented'), labelsHidden(), fixedSize()];
 
 interface AppSheetProps {
   readonly open: boolean;
@@ -75,16 +91,6 @@ export function AppSheet({ open, onOpenChange }: AppSheetProps) {
       </BottomSheet>
     </Host>
   );
-}
-
-function footerOf(rate: boolean, resolution: boolean, displayRate: number, lowPower: boolean) {
-  const line =
-    rate && resolution
-      ? `${displayRate} and full look better, run warmer and eat battery.`
-      : rate
-        ? `${displayRate} is smoother, runs warmer and eats battery.`
-        : 'Full is sharper, runs warmer and eats battery.';
-  return lowPower ? `${line} Low Power Mode holds the display at 60 Hz.` : line;
 }
 
 const styles = StyleSheet.create({

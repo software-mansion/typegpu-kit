@@ -14,6 +14,8 @@ export const colors = {
   accent: '#4d79ff',
   accentHigh: '#dbf0ff',
   accentLow: 'rgba(77, 121, 255, 0.16)',
+  /** The accent over the ground, opaque, for a button that marks the choice already on. */
+  accentGround: '#1d2843',
   link: '#94b0ff',
   exception: '#f37b72',
   /** The pulled card's ground, its back's hatching, and the dark that shades it as it turns. */

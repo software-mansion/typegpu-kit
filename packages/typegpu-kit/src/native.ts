@@ -53,8 +53,7 @@ export interface Surface extends Base {
   setSize(size: FixedSize | undefined): void;
   /**
    * Caps drawing-buffer pixels per point, as `options.maxPixelRatio` does, and sizes the buffer
-   * again from the last layout size. Pass `undefined` for the default 2. Throws a RangeError
-   * unless the ratio is finite and positive.
+   * again from the last layout size. Pass `undefined` for the default 2.
    */
   setMaxPixelRatio(ratio: number | undefined): void;
   /** Pauses frames while the app is in the background, where it must not submit GPU work. */
@@ -88,7 +87,8 @@ export function surface(root: TgpuRoot, canvas: Canvas, options: SurfaceOptions)
   const configure = () => context.configure(configured);
   configure();
 
-  let ratio = capped(pixelRatio, options.maxPixelRatio);
+  const capped = (max = 2) => Math.min(pixelRatio, max);
+  let ratio = capped(options.maxPixelRatio);
   const side = (length: number) => Math.max(1, Math.min(maxSize, Math.round(length * ratio)));
   const layout = { width: buffer.width, height: buffer.height };
   // The layout size in points, once known, so a new cap can size the buffer again
@@ -145,7 +145,7 @@ export function surface(root: TgpuRoot, canvas: Canvas, options: SurfaceOptions)
     resize: fit,
 
     setMaxPixelRatio(next) {
-      ratio = capped(pixelRatio, next);
+      ratio = capped(next);
       if (points) fit(points.width, points.height);
     },
 
@@ -208,11 +208,3 @@ export function checkDevice(device: GPUDevice): GPUDevice {
 }
 
 const sync = 'implicit-device-synchronization' as GPUFeatureName;
-
-/** The display's pixel ratio under `max`, 2 by default. */
-function capped(pixelRatio: number, max = 2): number {
-  if (!(max > 0 && max < Infinity)) {
-    throw new RangeError(`native.surface needs a finite, positive maxPixelRatio, not ${max}.`);
-  }
-  return Math.min(pixelRatio, max);
-}

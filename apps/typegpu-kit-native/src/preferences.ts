@@ -2,9 +2,8 @@
 
 import { File, Paths } from 'expo-file-system';
 import { useSyncExternalStore } from 'react';
-import { PixelRatio } from 'react-native';
+import { PixelRatio, Platform } from 'react-native';
 import { createSynchronizable } from 'react-native-worklets';
-import { display, type DisplayState } from '../modules/display';
 
 export interface Preferences {
   /** `display` runs scenes at the display's top rate, `60` caps them. */
@@ -15,25 +14,31 @@ export interface Preferences {
   readonly asked: boolean;
 }
 
+/** What the reader chose, and what this device offers. */
+export interface AppSettings extends Preferences {
+  /** Whether the app shows these settings: Android's sheet has no section for them yet. */
+  readonly offered: boolean;
+  /** Whether full resolution draws more pixels than standard. */
+  readonly offersResolution: boolean;
+  /** Pixels per point for an example at the chosen resolution. */
+  readonly pixelRatio: number;
+}
+
 const DEFAULTS: Preferences = { rate: '60', resolution: 'standard', asked: false };
 
 /** The most pixels per point a standard example draws, the kit's default. */
 const STANDARD_RATIO = 2;
 
+const OFFERED = Platform.OS === 'ios';
+
 const file = new File(Paths.document, 'preferences.json');
 
-/** Frames per second every scene in the app may run, read on each scene's runtime. */
-const cap = createSynchronizable(60, { fixedType: true });
-
 let preferences = read();
-let screen: DisplayState = display?.read() ?? { maxRate: 60, lowPower: false };
+let snapshot = settingsOf();
 const listeners = new Set<() => void>();
 
-cap.setBlocking(capOf(preferences));
-display?.addListener('onChange', (next) => {
-  screen = next;
-  publish();
-});
+/** Frames per second every scene in the app may run, read on each scene's runtime. */
+const cap = createSynchronizable(capOf(), { fixedType: true });
 
 /** Returns the frame rate every scene may run, for `useScene`'s `maxRate`. */
 export function maxRate(): number {
@@ -41,49 +46,38 @@ export function maxRate(): number {
   return cap.getDirty();
 }
 
-/** What the reader chose, and what the display offers. */
-export interface Settings extends Preferences {
-  /** The display's top refresh rate, such as 120. */
-  readonly displayRate: number;
-  readonly lowPower: boolean;
-  /** Whether the display offers more than 60 frames per second. */
-  readonly offersRate: boolean;
-  /** Whether full resolution draws more pixels than standard. */
-  readonly offersResolution: boolean;
-  /** Pixels per point for an example at the chosen resolution. */
-  readonly pixelRatio: number;
-}
-
-let snapshot = settingsOf();
-
-/** The app's settings, updating when they or the display change. */
-export function useSettings(): Settings {
-  return useSyncExternalStore(subscribe, () => snapshot);
+/** The app's settings, updating when they change. */
+export function useSettings(): AppSettings {
+  return useSyncExternalStore(subscribe, getSnapshot);
 }
 
 /** Changes some preferences and saves them. */
 export function setPreferences(change: Partial<Preferences>) {
   preferences = { ...preferences, ...change };
-  cap.setBlocking(capOf(preferences));
-  file.write(JSON.stringify(preferences)).catch(() => {});
-  publish();
+  try {
+    file.writeSync(JSON.stringify(preferences));
+  } catch {
+    // An unsaved choice applies until the app quits
+  }
+  snapshot = settingsOf();
+  cap.setBlocking(capOf());
+  for (const listener of listeners) listener();
 }
 
-function settingsOf(): Settings {
+function settingsOf(): AppSettings {
   const full = PixelRatio.get();
+  const offersResolution = OFFERED && full > STANDARD_RATIO;
   return {
     ...preferences,
-    displayRate: screen.maxRate,
-    lowPower: screen.lowPower,
-    offersRate: screen.maxRate > 60,
-    offersResolution: full > STANDARD_RATIO,
-    pixelRatio: preferences.resolution === 'full' ? full : STANDARD_RATIO,
+    offered: OFFERED,
+    offersResolution,
+    pixelRatio: offersResolution && preferences.resolution === 'full' ? full : STANDARD_RATIO,
   };
 }
 
-function publish() {
-  snapshot = settingsOf();
-  for (const listener of listeners) listener();
+/** 60 when chosen; otherwise every refresh, which a 60 Hz display runs at anyway. */
+function capOf() {
+  return OFFERED && preferences.rate === '60' ? 60 : Infinity;
 }
 
 function subscribe(listener: () => void) {
@@ -91,8 +85,8 @@ function subscribe(listener: () => void) {
   return () => listeners.delete(listener);
 }
 
-function capOf({ rate }: Preferences) {
-  return rate === 'display' ? Infinity : 60;
+function getSnapshot() {
+  return snapshot;
 }
 
 /** The saved preferences, or the defaults when the file is missing or unreadable. */
