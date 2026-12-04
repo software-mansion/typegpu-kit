@@ -29,6 +29,7 @@ const minSize = { width: 360, height: 160 };
 const compactWidth = 420;
 const margin = 16;
 const titleHeight = 26;
+const touchTarget = 36;
 const statsInterval = 250;
 
 const styles = {
@@ -42,13 +43,14 @@ const styles = {
     boxShadow: '0 10px 30px rgba(0, 0, 0, 0.45)',
     color: theme.text,
     font: theme.font,
+    webkitUserSelect: 'none',
     userSelect: 'none',
   },
   titleBar: {
     display: 'flex',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    gap: '8px',
-    height: `${titleHeight}px`,
+    gap: '0 8px',
     padding: '0 8px',
     background: 'rgba(255, 255, 255, 0.06)',
     cursor: 'grab',
@@ -64,6 +66,7 @@ const styles = {
     color: theme.muted,
     fontVariantNumeric: 'tabular-nums',
   },
+  actions: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0 8px' },
   button: {
     flex: 'none',
     font: 'inherit',
@@ -82,6 +85,7 @@ const styles = {
     padding: '6px 10px 10px',
     borderTop: '1px solid rgba(255, 255, 255, 0.08)',
     font: '500 11px/1.5 ui-monospace, monospace',
+    webkitUserSelect: 'text',
     userSelect: 'text',
   },
   captureHeader: { display: 'flex', justifyContent: 'space-between', color: theme.muted },
@@ -93,7 +97,7 @@ const styles = {
     bottom: '0',
     width: '12px',
     height: '12px',
-    background: `linear-gradient(135deg, transparent 50%, ${theme.accent} 50%)`,
+    background: `linear-gradient(135deg, transparent 50%, ${theme.accent} 50%) right bottom / 12px 12px no-repeat`,
     cursor: 'nwse-resize',
   },
 } satisfies Record<string, Partial<CSSStyleDeclaration>>;
@@ -140,6 +144,7 @@ function draggable(
   begin: () => (dx: number, dy: number) => void,
   end: () => void,
 ) {
+  handle.style.touchAction = 'none';
   handle.addEventListener('pointerdown', (down) => {
     if (down.button !== 0 || (down.target as HTMLElement).closest('button')) return;
 
@@ -208,35 +213,33 @@ export function mountPanel(
   recorder: Recorder,
   measure: (options?: MeasureOptions) => Promise<Measurement>,
 ): () => void {
+  // Touch screens get finger-sized targets that look the same
+  const coarse = window.matchMedia('(pointer: coarse)').matches;
+  const target = coarse ? { minWidth: `${touchTarget}px`, minHeight: `${touchTarget}px` } : {};
+  const button = (text = '') =>
+    element('button', { ...styles.button, minHeight: `${titleHeight}px`, ...target }, text);
   const panel = element('div', styles.window);
   const titleBar = element('div', styles.titleBar);
-  const toggle = element('button', styles.button);
+  const toggle = button();
   const title = element('span', styles.title, 'GPU debug');
   const stats = element('span', styles.stats);
-  const detailButton = element('button', styles.button);
-  const measureButton = element('button', styles.button, 'Measure');
-  const captureButton = element('button', styles.button, 'Capture');
-  const logButton = element('button', styles.button, 'Log');
-  const traceButton = element('button', styles.button, 'Save trace');
+  const actions = element('div', styles.actions);
+  const detailButton = button();
+  const measureButton = button('Measure');
+  const captureButton = button('Capture');
+  const logButton = button('Log');
+  const traceButton = button('Save trace');
   const body = element('div');
   const canvas = element('canvas', styles.canvas);
   const capture = element('div', styles.capture);
-  const grip = element('div', styles.grip);
+  const grip = element('div', { ...styles.grip, ...target });
   const graph = createGraph(canvas);
   let collapsed = false;
   let frameId = 0;
   let statsTime = -Infinity;
 
-  titleBar.append(
-    toggle,
-    title,
-    stats,
-    detailButton,
-    measureButton,
-    captureButton,
-    traceButton,
-    logButton,
-  );
+  actions.append(detailButton, measureButton, captureButton, traceButton, logButton);
+  titleBar.append(toggle, title, stats, actions);
   body.append(canvas, capture);
   panel.append(titleBar, body, grip);
   document.body.append(panel);
@@ -246,15 +249,22 @@ export function mountPanel(
   const stored = loadLayout();
   const wanted = {
     width: stored.width ?? defaultSize.width,
-    height: stored.height ?? defaultSize.height,
+    // Leave more of a phone or tablet screen to the page
+    height: stored.height ?? (coarse ? minSize.height : defaultSize.height),
   };
   const fit = () => {
     const widest = window.innerWidth - 2 * margin;
     const width = clamp(wanted.width, Math.min(minSize.width, widest), widest);
-    const highest = Math.max(minSize.height, window.innerHeight - titleHeight - 2 * margin);
+    // Give the actions their own row where they would crowd out the title and stats
+    const wrapped = coarse || width < compactWidth;
     panel.style.width = `${width}px`;
+    actions.style.flexBasis = wrapped ? '100%' : '';
+    actions.style.justifyContent = wrapped ? 'space-between' : '';
+    const highest = Math.max(
+      minSize.height,
+      window.innerHeight - titleBar.offsetHeight - 2 * margin,
+    );
     canvas.style.height = `${clamp(wanted.height, minSize.height, highest)}px`;
-    title.hidden = width < compactWidth;
   };
   const place = (left: number, top: number) => {
     panel.style.left = `${clamp(left, 0, window.innerWidth - panel.offsetWidth)}px`;
@@ -280,7 +290,7 @@ export function mountPanel(
     saveLayout({ left, top, ...wanted, collapsed, detail: recorder.detail() });
   };
   const show = (heading: string, rows: HTMLElement[]) => {
-    const close = element('button', styles.button, '×');
+    const close = element('button', { ...styles.button, ...target }, '×');
     close.addEventListener('click', () => {
       capture.hidden = true;
     });
@@ -288,6 +298,13 @@ export function mountPanel(
     header.append(close);
     capture.replaceChildren(header, ...rows);
     capture.hidden = false;
+  };
+  const showText = (text: string) => {
+    const [heading = '', ...lines] = text.split('\n');
+    show(
+      heading,
+      lines.map((line) => element('div', {}, line)),
+    );
   };
 
   fit();
@@ -344,11 +361,7 @@ export function mountPanel(
       const result = await measure();
       const text = measureText(result);
       console.log(`[gpu debug] measure\n${text}`, result);
-      const [heading = '', ...lines] = text.split('\n');
-      show(
-        heading,
-        lines.map((line) => element('div', {}, line)),
-      );
+      showText(text);
     } catch (error) {
       show(`measure failed: ${error instanceof Error ? error.message : String(error)}`, []);
     } finally {
@@ -358,7 +371,11 @@ export function mountPanel(
   });
 
   traceButton.addEventListener('click', () => download('gpu-trace.json', recorder.trace()));
-  logButton.addEventListener('click', () => console.log(`[gpu debug]\n${recorder.summary()}`));
+  logButton.addEventListener('click', () => {
+    const summary = recorder.summary();
+    console.log(`[gpu debug]\n${summary}`);
+    showText(summary);
+  });
 
   captureButton.addEventListener('click', async () => {
     captureButton.disabled = true;
@@ -399,6 +416,7 @@ export function mountPanel(
   return () => {
     cancelAnimationFrame(frameId);
     window.removeEventListener('resize', keepInView);
+    graph.destroy();
     panel.remove();
   };
 }
