@@ -51,7 +51,7 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 - Orbiting scenes turn with one finger and zoom with a pinch. Scenes that take strokes, such as falling sand, paint with one finger, and those that also orbit, such as SPH sculpt, turn and zoom with two; a tap presses where it lands.
 - Examples with buttons show them as pads at the bottom, such as Blockfall's moves, rotations and drop, the platformer's run and jump, and the fish tank's feed. Games show their score in a corner.
 - The bar chart button shows the GPU debug panel over the scene. Its Log and Trace buttons open the share sheet.
-- The first start asks in the banner whether to keep 60 fps or run at the display's top rate. The gallery's **⋯** sets the frame rate and resolution for every example later; each example's sheet ends with them too.
+- On iPhone, the first start asks in the banner whether to keep 60 fps or run at the display's top rate. The gallery's **⋯** sets the frame rate and resolution for every example later; each example's sheet ends with them too.
 - **⋯** opens the settings sheet. It has sliders, switches and pickers for the scene's settings, buttons for its actions, photos and camera, and its readouts. Domino run lays out a photo from your library.
 - **‹** returns to the gallery. An error replaces the scene with its message and a **Restart** button.
 
