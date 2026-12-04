@@ -474,6 +474,71 @@ it('fades a soft particle as the depth behind it nears, drops it behind, and kee
   root.destroy();
 });
 
+const shade = (particle: Particle) => {
+  'use gpu';
+  return d.vec4f(particle.color);
+};
+
+it('draws overlapping particles in ascending key order, the last covering the rest', async () => {
+  const root = await gpuRoot();
+  const size = { width: 64, height: 64 };
+  const screen = targets.create(root, size, { color: { format: 'rgba8unorm' } });
+  const flat = cameras.flat(root, { size, height: 10 });
+  const colour = passes.create(root, screen, { color: passes.color });
+  const flip = root.createUniform(d.f32, 1);
+  const cards = particles.create(root, flat, {
+    capacity: 4,
+    step: STEP,
+    blend: 'over',
+    shade,
+    order: (particle) => {
+      'use gpu';
+      const view = cameras.current.$;
+      return -std.dot(particle.position - view.position, cameras.forwardOf(view)) * flip.$;
+    },
+  });
+  // A key no live particle can pass must still draw before the dead slots
+  const top = particles.create(root, flat, {
+    capacity: 2,
+    step: STEP,
+    blend: 'over',
+    shade,
+    order: () => {
+      'use gpu';
+      return 3.4028234663852886e38;
+    },
+  });
+  for (const [z, color] of [
+    [0.5, [1, 0, 0, 1]],
+    [-0.5, [0, 0, 1, 1]],
+  ] as const) {
+    cards.burst({ count: 1, position: [0, 0, z], color, size: 4, life: 10, variance: 0 });
+  }
+  const drawings = [colour.add(cards.drawing), colour.add(top.drawing)] as const;
+
+  const middle = async (system: particles.System, drawing: passes.Drawn) => {
+    const encoder = root.createCommandEncoder();
+    const compute = encoder.beginComputePass();
+    system.spawn(compute);
+    system.compact(compute, 0);
+    compute.end();
+    colour.record(encoder, drawing);
+    encoder.submit();
+    const pixels = await readPixels(root, root.unwrap(screen.textures.color), 64, 64);
+    return [...pixels.subarray((32 + 32 * 64) * 4, (32 + 32 * 64) * 4 + 3)];
+  };
+
+  expect(await middle(cards, drawings[0])).toEqual([255, 0, 0]);
+  flip.write(-1);
+  expect(await middle(cards, drawings[0])).toEqual([0, 0, 255]);
+  // Red, born dead, takes slot 0 before blue takes slot 1
+  top.burst({ count: 1, position: [0, 0, 0], color: [1, 0, 0, 1], size: 4, life: 0 });
+  await middle(top, drawings[1]);
+  top.burst({ count: 1, position: [0, 0, 0], color: [0, 0, 1, 1], size: 4, life: 10, variance: 0 });
+  expect(await middle(top, drawings[1])).toEqual([0, 0, 255]);
+  root.destroy();
+});
+
 it('runs died on each particle as its life ends, once, here emitting an ember into another system', async () => {
   const { root, system, frame, living } = await setup(16, { gravity: [0, 0, 0] });
   const embers = system();
