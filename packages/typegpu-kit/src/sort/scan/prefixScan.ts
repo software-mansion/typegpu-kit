@@ -131,7 +131,7 @@ function prepare(root: TgpuRoot, buffer: ScanBuffer, options: PrefixScanOptions)
   }
 
   if (!reduceOnly) {
-    for (const level of [...applyLevels].reverse()) {
+    for (const level of applyLevels.toReversed()) {
       steps.push({
         pipeline: applySums.with(
           root.createBindGroup(schemas.applySumsLayout, { input: level.target, sums: level.sums }),
