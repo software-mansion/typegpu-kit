@@ -19,7 +19,8 @@ import { Chest } from '../src/chest/Chest.tsx';
 import { Pull, type Opened } from '../src/chest/Pull.tsx';
 import { Banner } from '../src/chrome/Banner.tsx';
 import { posterOf } from '../src/files.ts';
-import { colors, fonts } from '../src/theme.ts';
+import { fonts } from '../src/fonts.ts';
+import { colors } from '../src/theme.ts';
 
 /** Points between the screen's edges and the cards. */
 const MARGIN = 20;

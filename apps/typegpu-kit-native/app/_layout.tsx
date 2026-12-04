@@ -5,7 +5,8 @@ import { StyleSheet } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { GpuGate } from '../src/gpu.tsx';
-import { colors, DISPLAY } from '../src/theme.ts';
+import { DISPLAY } from '../src/fonts.ts';
+import { colors } from '../src/theme.ts';
 
 export default function Layout() {
   const [loaded] = useFonts({

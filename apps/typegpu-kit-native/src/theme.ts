@@ -1,5 +1,3 @@
-import { Platform } from 'react-native';
-
 // The docs site's tokens, from `apps/typegpu-kit-docs/src/styles/tokens.css`
 
 export const colors = {
@@ -31,12 +29,4 @@ export const tokens = {
   'f-records': '#7ec7e7',
   'f-injects': '#c7a6f2',
   'f-requires': '#f8b44f',
-} as const;
-
-/** Inter Display SemiBold, which the kit ships for its baked font. Loaded in the root layout. */
-export const DISPLAY = 'InterDisplay';
-
-export const fonts = {
-  display: { fontFamily: DISPLAY },
-  mono: { fontFamily: Platform.OS === 'android' ? 'monospace' : 'Menlo' },
 } as const;

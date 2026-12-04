@@ -2,7 +2,8 @@ import { StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Readings } from 'typegpu-kit-examples/hosts';
 import type { Corner, Ui } from 'typegpu-kit-examples/ui.ts';
-import { colors, fonts } from '../theme.ts';
+import { fonts } from '../fonts.ts';
+import { colors } from '../theme.ts';
 import { EDGE, elementsOf, UNDER_BAR } from './overlay.ts';
 
 interface CornerTextsProps {

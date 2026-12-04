@@ -6,7 +6,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Example } from 'typegpu-kit-examples';
 import { Veil } from '../chrome/Veil.tsx';
 import { posterOf } from '../files.ts';
-import { colors, fonts } from '../theme.ts';
+import { fonts } from '../fonts.ts';
+import { colors } from '../theme.ts';
 
 interface FrameProps {
   readonly example: Example;
