@@ -18,7 +18,8 @@ import { cardAt, cardSize, type CardPose, type CardStage } from 'typegpu-kit-pul
 import { COLORS } from 'typegpu-kit-pull/dither.ts';
 import { FLIGHT, handoffAt, LAUNCH, type Placed } from 'typegpu-kit-pull/timeline.ts';
 import { useGpu } from '../gpu.tsx';
-import { colors, fonts } from '../theme.ts';
+import { fonts } from '../fonts.ts';
+import { colors } from '../theme.ts';
 import { CardCanvas, CardTarget } from './Card.tsx';
 import type { Entry } from './cards.ts';
 import { createPulled } from './worklets.ts';
