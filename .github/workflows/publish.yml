@@ -36,6 +36,6 @@ jobs:
           if [[ "$DRY_RUN" == true ]]; then
             args+=(--dry-run --force)
           fi
-          for package in typegpu-create-kit typegpu-kit; do
+          for package in typegpu-kit typegpu-create-kit; do
             pnpm --filter "./packages/$package" --recursive stage publish "${args[@]}"
           done
