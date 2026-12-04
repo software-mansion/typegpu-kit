@@ -8,6 +8,7 @@ export interface Graph {
    */
   draw(bars: Bar[], revision: number, gpuNote?: string): void;
   colorOf(name: string): string;
+  destroy(): void;
 }
 
 /** Shapes the graph can draw: columns, peaks, budgets, outlines, swatches and their links. */
@@ -30,8 +31,9 @@ function fitText(context: CanvasRenderingContext2D, text: string, width: number)
 }
 
 /**
- * Paints the graph laid out by `graphLayout` on a 2D canvas. Hovering a column freezes the graph
- * and shows its legend.
+ * Paints the graph laid out by `graphLayout` on a 2D canvas. Hovering a column, or touching it,
+ * freezes the graph and shows its legend. A touch pins the column it lifts from until a touch on
+ * it again or anywhere else.
  */
 export function createGraph(canvas: HTMLCanvasElement): Graph {
   const context = canvas.getContext('2d') as CanvasRenderingContext2D;
@@ -41,14 +43,38 @@ export function createGraph(canvas: HTMLCanvasElement): Graph {
   let previous: number | undefined;
   let painted: unknown[] = [];
   let easing = false;
+  let releasing = false;
 
-  canvas.addEventListener('pointermove', (event) => {
+  const columnAt = (event: PointerEvent) => {
     const box = canvas.getBoundingClientRect();
-    hovered = layout.columnAt(event.clientX - box.left, event.clientY - box.top);
+    return layout.columnAt(event.clientX - box.left, event.clientY - box.top);
+  };
+  const release = (event: PointerEvent) => {
+    if (event.target !== canvas) hovered = undefined;
+  };
+
+  canvas.style.touchAction = 'none';
+  canvas.addEventListener('pointerdown', (event) => {
+    if (event.pointerType === 'mouse') return;
+    const column = columnAt(event);
+    releasing = column !== undefined && column === hovered;
+    hovered = column;
   });
-  canvas.addEventListener('pointerleave', () => {
-    hovered = undefined;
+  canvas.addEventListener('pointermove', (event) => {
+    // A hovering pen moves without buttons and keeps the pinned column
+    if (event.pointerType !== 'mouse' && event.buttons === 0) return;
+    const column = columnAt(event);
+    if (column !== hovered) releasing = false;
+    hovered = column;
   });
+  canvas.addEventListener('pointerup', () => {
+    if (releasing) hovered = undefined;
+    releasing = false;
+  });
+  canvas.addEventListener('pointerleave', (event) => {
+    if (event.pointerType === 'mouse') hovered = undefined;
+  });
+  document.addEventListener('pointerdown', release, true);
 
   function draw(bars: Bar[], revision: number, gpuNote?: string) {
     frozen = hovered === undefined ? undefined : (frozen ?? bars.slice());
@@ -104,5 +130,9 @@ export function createGraph(canvas: HTMLCanvasElement): Graph {
     }
   }
 
-  return { draw, colorOf: layout.colorOf };
+  return {
+    draw,
+    colorOf: layout.colorOf,
+    destroy: () => document.removeEventListener('pointerdown', release, true),
+  };
 }

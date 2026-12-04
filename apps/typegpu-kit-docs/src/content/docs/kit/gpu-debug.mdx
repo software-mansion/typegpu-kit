@@ -67,7 +67,7 @@ web.host(createScene, { canvas });
 
   The GPU graph's title reads `gpu 4.00ms at vsync`. Timings under vsync include clock scaling; compare passes within a frame, and use **Measure** for what a frame costs.
 
-- **Freezing** Hover a column to freeze the graphs on it.
+- **Freezing** Hover a column to freeze the graphs on it. On a touch screen, tap a column to pin it, then tap it again or anywhere else to let go.
 
 - **Capture** records the next frame's passes, copies and uploads, including timings and resource reads and writes. Each read identifies the last command that wrote that resource in the frame, such as `#2`, or `earlier frame`. The console receives both a line per command and structured data.
 
@@ -75,7 +75,7 @@ web.host(createScene, { canvas });
 
 - **Measure** runs the scene's frames back to back for a second at full clock and prints the result under the graph and to the console. See [measuring](#measuring).
 
-- **Log** prints mean frame times over the last second to the console. It lists totals, then GPU and CPU contributors from largest to smallest. Passes that write their own timestamps follow the GPU contributors as `untimed`.
+- **Log** prints mean frame times over the last second under the graph and to the console. It lists totals, then GPU and CPU contributors from largest to smallest. Passes that write their own timestamps follow the GPU contributors as `untimed`.
 
   ```
   [gpu debug]
