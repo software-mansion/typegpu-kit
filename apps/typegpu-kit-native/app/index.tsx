@@ -88,14 +88,14 @@ export default function Gallery() {
           <Banner paused={!focused || scrolledPast}>
             <View style={[styles.head, { paddingTop: insets.top + 28 }]}>
               <Text style={styles.kicker}>TYPEGPU KIT</Text>
-              <Text style={styles.heading}>Examples</Text>
+              <Text style={styles.heading}>Scenes</Text>
               <Text style={styles.lede}>
-                {`${examples.length} scenes from the docs, each running on this device's GPU with the same code as the site.`}
+                {`${examples.length} interactive worlds, toys and games, each running live on this device's GPU.`}
               </Text>
               <Ask />
               {/* Slides up into the ask's place as it fades */}
               <Animated.View layout={LinearTransition.duration(FADE)} style={styles.rest}>
-                <Text style={styles.restLabel}>{'OPEN THE BOX\nFOR A RANDOM EXAMPLE'}</Text>
+                <Text style={styles.restLabel}>{'OPEN THE BOX\nFOR A RANDOM SCENE'}</Text>
                 <Chest paused={!focused || scrolledPast} away={away} onOpen={open} />
               </Animated.View>
             </View>
