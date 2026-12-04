@@ -6,10 +6,12 @@
  * @binds 1 storage: a field of its kind's table, per half, as a table's getters bind
  * @binds 1 uniform: the mesh of an indirect draw, in the vertex stage, without
  * `indirect-first-instance`
- * @binds 1 storage: a renderer's vertex stage, the live rows per mesh or a culling renderer's
- * visible rows
+ * @binds 1 storage: a renderer's vertex stage, where `filled` runs without culling, the live rows
+ * per mesh or a culling renderer's visible rows
  * @binds 2 storage, 1 uniform: a culling renderer's marking kernel, where `place`, `visible` and
- * `bounds` run: the listing, its scratch and the listing's length
+ * `bounds` run: the listing, its scratch and the listing's length, or with `filled` its dispatch
+ * @binds 1 storage, 1 uniform: a culling renderer's sizing kernel, with `filled`, which runs there:
+ * its dispatch and the listing's length
  * @requires indirect-first-instance option `cull: true`, and a render bundle, draw indirectly;
  * without it, each indirect draw binds a group holding its mesh, or draws through a pipeline per
  * mesh where the pipeline has no group left. A renderer drawn into a pass without `cull` draws
@@ -18,10 +20,11 @@
  * ones per mesh and, once a render bundle draws them, their draws; with culling, a uniform of how
  * many rows it lists from; without `indirect-first-instance`, a uniform and a bind group per mesh
  * with instances; and a culling renderer's 3 buffers and 2 kernels for each description it is
- * added to, which own its pipelines, colour, with a depth pipeline before it for a kind with a
- * surface, or depth alone
+ * added to, 4 and 3 with `filled`, which own its pipelines, colour, with a depth pipeline before it
+ * for a kind with a surface, or depth alone
  * @records what each description built of a renderer, in its pass; `flush()` once a frame, before
- * them, uploads what changed; a culling renderer's `cull` in a compute pass after the flush.
+ * them, uploads what changed; a culling renderer's `cull` in a compute pass after the flush, which
+ * with `filled` dispatches one thread, then both kernels indirectly.
  */
 
 import * as cameras from '../cameras.ts';
@@ -356,6 +359,16 @@ export interface Options<K extends AnyKind = Plain> {
    * `flush` takes the frame. Default false.
    */
   readonly history?: boolean;
+  /**
+   * Returns how many of the listed rows hold instances this frame, for a set whose rows a kernel
+   * fills. Rows count mesh by mesh, each mesh's in the order it lists them, where a removal moves
+   * its last row into the freed place. Rows from that index on count as hidden. Culling renderers
+   * cull only the rows before it, sized on the GPU. Other renderers collapse the rest, as for
+   * `visible`, and read it in the vertex stage, so it reads storage through a read-only view.
+   * Default every listed row.
+   * @gpu
+   */
+  readonly filled?: () => number;
 }
 
 /** This schema holds a mesh corner position and the values interpolated across pixels. */
@@ -565,6 +578,13 @@ const THROUGH: GPUBlendState = Object.freeze({
 });
 
 const rowOf = tgpu.slot<(instanceIndex: number) => number>();
+/** Whether an instance lies past a set's `filled`, in a renderer without culling. */
+const pastFilled = tgpu.slot<((instanceIndex: number) => boolean) | null>(null);
+/** A direct draw's first instance is its mesh's first listing entry. */
+const directEntry = (instanceIndex: number) => {
+  'use gpu';
+  return instanceIndex;
+};
 /** Indirect draws without `firstInstance` read the mesh they draw from a group set per draw. */
 // Only the vertex stage reads the mesh, so the fragment stage keeps its uniform for others
 const Meshing = tgpu
@@ -821,6 +841,7 @@ function shadersOf<I>(
     const world = placed(where, shaped(local, row));
     let position = cameras.toClip(world);
     if (visible !== undefined && !visible(Row.row(row))) position = d.vec4f(hidden);
+    if (pastFilled.$ !== null && pastFilled.$(instanceIndex)) position = d.vec4f(hidden);
     const normal = rotate(where.rotation, local.normal / where.scale);
     const uv1 = uv1At(vertexIndex);
     if (carry !== undefined) {
@@ -836,6 +857,7 @@ function shadersOf<I>(
     const world = placed(placementOf(row), castAt(vertexIndex, row));
     let position = cameras.toClip(world);
     if (visible !== undefined && !visible(Row.row(row))) position = d.vec4f(hidden);
+    if (pastFilled.$ !== null && pastFilled.$(instanceIndex)) position = d.vec4f(hidden);
     return Cast({ position });
   };
 
@@ -1196,7 +1218,7 @@ function createSet<K extends SomeKind>(
   options: Omit<Options<K>, 'kind'>,
 ): Instances<K> {
   const { name } = kind['~parts'];
-  const { capacity, history = false } = options;
+  const { capacity, history = false, filled } = options;
   const shaders = kind['~kind'];
 
   // Material defaults replace the mesh's factors, so they apply after them in `add`
@@ -1450,7 +1472,7 @@ function createSet<K extends SomeKind>(
   const byMesh = (
     culling: Culling | undefined,
     keyOf: (look: Look) => string,
-    make: (row: (instanceIndex: number) => number, look: Look) => TgpuRenderPipeline,
+    make: (reading: Inject, look: Look) => TgpuRenderPipeline,
   ) => {
     const from = culling?.culled.as('readonly') ?? listed;
     // Each layer's list starts after the lists of the layers before it
@@ -1470,6 +1492,23 @@ function createSet<K extends SomeKind>(
       };
       return meshRow;
     };
+    /** Fills `rowOf`, and without culling `pastFilled`, given the listing entry each instance draws. */
+    const readerOf = (
+      row: (instanceIndex: number) => number,
+      entry: (i: number) => number,
+    ): Inject => {
+      if (culling || !filled) return (cfg) => cfg.with(rowOf, row);
+      const past = (instanceIndex: number) => {
+        'use gpu';
+        return entry(instanceIndex) - meshCount >= d.u32(filled());
+      };
+      return (cfg) => cfg.with(rowOf, row).with(pastFilled, past);
+    };
+    const meshEntry = (mesh?: number) => (instanceIndex: number) => {
+      'use gpu';
+      const which = mesh === undefined ? Meshing.$.mesh : d.u32(mesh);
+      return listed.$[which] + instanceIndex;
+    };
     const direct = new Map<string, TgpuRenderPipeline>();
     const meshed = new Map<string, TgpuRenderPipeline>();
     // Looks whose pipelines have no room for one more group
@@ -1481,11 +1520,11 @@ function createSet<K extends SomeKind>(
       const key = keyOf(look);
       if (!indirect || firstInstance) {
         let pipeline = direct.get(key);
-        if (!pipeline) direct.set(key, (pipeline = make(listedRow, look)));
+        if (!pipeline) direct.set(key, (pipeline = make(readerOf(listedRow, directEntry), look)));
         return pipeline;
       }
       if (!meshed.has(key) && !crowded.has(key)) {
-        const made = make(rowsOf(), look);
+        const made = make(readerOf(rowsOf(), meshEntry()), look);
         if (fits(made)) {
           grouped.add(made);
           meshed.set(key, made);
@@ -1497,7 +1536,7 @@ function createSet<K extends SomeKind>(
       if (pipeline) return pipeline;
       // A crowded look compiles each mesh's start into a pipeline of its own
       let alone = perMesh[mesh];
-      if (!alone) perMesh[mesh] = alone = make(rowsOf(mesh), look);
+      if (!alone) perMesh[mesh] = alone = make(readerOf(rowsOf(mesh), meshEntry(mesh)), look);
       return alone;
     };
   };
@@ -1682,6 +1721,7 @@ function createSet<K extends SomeKind>(
         meshOf: shaders.meshOf,
         seen: shaders.seen,
         active: into.active,
+        filled,
       });
       lists.push(culling);
       culled.push({ culling, into });
@@ -1702,7 +1742,7 @@ function createSet<K extends SomeKind>(
     const casting = (into: Into): passes.Built => {
       const cfg = start.pipe(fills).with(band, cast);
       const culling = cull ? listOf(cfg.pipe(into.inject()), into) : undefined;
-      const castOf = byMesh(culling, castKey, (row, look) => {
+      const castOf = byMesh(culling, castKey, (reading, look) => {
         const label = labelOf(look, 'cast');
         const primitive = primitiveOf(look);
         // A surface reads the untextured factors here, and cuts its own coverage
@@ -1717,7 +1757,7 @@ function createSet<K extends SomeKind>(
               invariant: true,
               primitive,
             },
-            cfg.with(rowOf, row).with(texturing, false),
+            cfg.pipe(reading).with(texturing, false),
           );
         }
         if (masks(look) || shaders.cuts) {
@@ -1730,12 +1770,12 @@ function createSet<K extends SomeKind>(
               invariant: true,
               primitive,
             },
-            cfg.with(rowOf, row).with(texturing, false).with(cutting, masks(look)),
+            cfg.pipe(reading).with(texturing, false).with(cutting, masks(look)),
           );
         }
         return into.pipeline(
           { label, Vertex: Cast, at: shaders.cast, primitive },
-          cfg.with(rowOf, row),
+          cfg.pipe(reading),
         );
       });
       const drawCast = drawer(castOf, castsMasked, culling);
@@ -1781,7 +1821,7 @@ function createSet<K extends SomeKind>(
         : multisampled && { sampleMask: shaders.kept };
       const coverOf =
         (covers || !colored) &&
-        byMesh(culling, colorKey, (row, look) =>
+        byMesh(culling, colorKey, (reading, look) =>
           into.pipeline(
             {
               ...corners,
@@ -1791,7 +1831,7 @@ function createSet<K extends SomeKind>(
               ...coverage,
             },
             lit
-              .with(rowOf, row)
+              .pipe(reading)
               .with(texturing, reads(look))
               .with(twoSided, look.doubleSided)
               .with(cutting, masks(look))
@@ -1801,7 +1841,7 @@ function createSet<K extends SomeKind>(
         );
       const colorOf =
         colored &&
-        byMesh(culling, colorKey, (row, look) =>
+        byMesh(culling, colorKey, (reading, look) =>
           into.pipeline(
             {
               ...corners,
@@ -1816,7 +1856,7 @@ function createSet<K extends SomeKind>(
                 : { depthWriteEnabled: !translucent },
             },
             lit
-              .with(rowOf, row)
+              .pipe(reading)
               .with(texturing, reads(look))
               .with(twoSided, look.doubleSided)
               .with(cutting, masks(look) && !covers)
