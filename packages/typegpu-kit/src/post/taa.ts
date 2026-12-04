@@ -1,3 +1,4 @@
+import * as pipelines from '../pipelines.ts';
 import * as cameras from '../cameras.ts';
 import * as history from '../history.ts';
 import * as passes from '../passes.ts';
@@ -663,7 +664,7 @@ export function create(root: TgpuRoot, options: Options): Taa {
       // Bound before the wait: a destroy during compilation frees the histories
       boundTo(screen.textures.odd);
       boundTo(screen.textures.even);
-      return pipeline.initAsync();
+      return pipelines.compile([pipeline]);
     },
 
     record(target, timing) {

@@ -21,6 +21,15 @@ import {
   stagesIn,
   weight,
 } from './bindingCounts.ts';
+import {
+  currentLimit,
+  freed,
+  fullIn,
+  release,
+  take,
+  withLimit,
+  type Limit,
+} from './compileLimit.ts';
 import type { Owner } from './owner.ts';
 
 const ADD: GPUBlendComponent = Object.freeze({
@@ -69,10 +78,7 @@ export interface CompileOptions {
    * resolves its WGSL on the calling thread. `compile` then yields to the event loop. Default 8.
    */
   readonly budget?: number;
-  /**
-   * Limits how many items compile at once. Counts the items `compile` takes, since a module can
-   * start several pipelines of its own. Default no limit.
-   */
+  /** Limits how many pipelines compile at once. Default no limit. */
   readonly maxInFlight?: number;
   /**
    * Stops starting items once aborted. The items already started settle, then `compile` rejects
@@ -112,13 +118,21 @@ function tally(items: readonly Warmable[], onProgress: CompileOptions['onProgres
       return started - finished;
     },
 
-    start(item: Warmable) {
+    /** Starts an item under the call's limit, holding a slot in `slot` until it settles. */
+    start(item: Warmable, limit: Limit | undefined, slot: Limit | undefined) {
       started += 1;
+      if (slot) take(slot);
+      let compiling: Promise<unknown>;
       try {
-        item.initAsync().then(finish, (error: unknown) => fail(explained(item, error)));
+        compiling = limit ? withLimit(limit, () => item.initAsync()) : item.initAsync();
       } catch (error) {
+        if (slot) release(slot);
         fail(error); // resolution errors can surface synchronously
+        return;
       }
+      (slot ? compiling.finally(() => release(slot)) : compiling).then(finish, (error: unknown) =>
+        fail(explained(item, error)),
+      );
     },
 
     /** Resolves when the next started item finishes. */
@@ -164,17 +178,26 @@ export async function compile(
   if (!(maxInFlight >= 1))
     throw new RangeError(`maxInFlight must be at least 1, not ${maxInFlight}.`);
   signal?.throwIfAborted();
+  // A call that another call's item starts, such as a module's own, shares its limit unless lower
+  const outer = currentLimit();
+  const limit: Limit | undefined =
+    maxInFlight < (outer?.max ?? Infinity)
+      ? { max: maxInFlight, outer, running: 0, waiting: [] }
+      : outer;
   // Snapshot the list, so an item added after the call can't keep it waiting
   const items = [...('warmables' in from ? from.warmables : from)];
   const counted = tally(items, onProgress);
   let since = performance.now();
   for (const [i, item] of items.entries()) {
-    while (counted.running >= maxInFlight) {
-      await counted.settle();
+    // Only a pipeline takes a slot; a module waits for its own pipelines
+    const slot = limit && isPipeline(item) ? limit : undefined;
+    for (let full = fullIn(slot); full; full = fullIn(slot)) {
+      if (signal?.aborted) break;
+      await freed(full, signal);
       since = performance.now();
     }
     if (signal?.aborted) break;
-    counted.start(item);
+    counted.start(item, limit, slot);
     if (i < items.length - 1 && performance.now() - since >= ms) {
       await new Promise((resume) => setTimeout(resume));
       since = performance.now();

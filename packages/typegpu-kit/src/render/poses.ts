@@ -23,6 +23,7 @@
  * joints.
  */
 
+import * as pipelines from '../pipelines.ts';
 import * as table from '../table.ts';
 import { temporal } from '../history.ts';
 import { unfilled, type Inject } from '../inject.ts';
@@ -1671,7 +1672,7 @@ export function create<const C extends string, const L extends string = never>(
 
     inject: () => inject,
 
-    initAsync: () => finding.initAsync(),
+    initAsync: () => pipelines.compile([finding]),
 
     destroy,
     [Symbol.dispose]: destroy,
