@@ -449,6 +449,39 @@ const drawn = scene.without('id').add(embers.drawing);
 - For particles born this frame, motion assumes a previous position extrapolated backward along velocity.
 - A system added to several descriptions, such as a scene's and the canvas's, draws the same particles into each.
 
+## Where they meet the scene
+
+Each quad is a flat card, so smoke and dust cut a hard line where they cross the ground. The `soft` option fades a particle as the scene behind it comes near, and drops it where the scene is level with it. Give it the scene's depth, and add its drawing to a description that [tests that depth without writing it](/kit/passes/#sampling-the-depth-you-test):
+
+```ts twoslash
+import { tgpu } from 'typegpu';
+import { cameras, clock, passes, targets } from '@typegpu/kit';
+import * as web from '@typegpu/kit/web';
+const root = await tgpu.init();
+const surface = web.surface(root, document.querySelector('canvas')!);
+const view = cameras.orbit(root, { size: surface, target: [0, 0, 0], distance: 8 });
+const sim = clock.fixedStep({ step: 1 / 60 });
+const screen = targets.create(root, surface, {
+  hdr: { format: 'rgba16float' },
+  depth: { format: 'depth24plus', sampled: true },
+});
+const tested = passes
+  .create(root, screen, { hdr: passes.color, depth: passes.depthTest })
+  .pipe(view.inject());
+// ---cut---
+import { particles } from '@typegpu/kit';
+
+const smoke = particles.create(root, view, {
+  capacity: 4096,
+  step: sim.step,
+  blend: 'over',
+  soft: { depth: () => screen.textures.depth, reach: 0.4 },
+});
+const puffs = tested.add(smoke.drawing);
+```
+
+The depth must have one layer and the size of the targets the description draws into, and both passes need the same viewport. In a description without a depth target, the fade alone hides particles behind the scene. Each pixel of a particle loads the depth once.
+
 ## From a kernel
 
 The fish tank's food sheds crumbs with `sparks.emit` from the kernel that counts bites.
