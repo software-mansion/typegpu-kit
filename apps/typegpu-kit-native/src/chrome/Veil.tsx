@@ -4,6 +4,7 @@ import { Image, PixelRatio, StyleSheet, View } from 'react-native';
 import { Canvas } from 'react-native-webgpu';
 import { posterBitmapOf, posterOf } from '../files.ts';
 import { useGpu } from '../gpu.tsx';
+import { maxRate } from '../preferences.ts';
 import { useDrawn } from '../useDrawn.ts';
 import { colors } from '../theme.ts';
 import { LIFT } from './veil.ts';
@@ -99,6 +100,7 @@ function Print({ poster, lifting, onPrinting, onGone }: PrintProps) {
       on: 'ui',
       alphaMode: 'premultiplied',
       maxPixelRatio: PixelRatio.get(),
+      maxRate,
       onFrame: printed.onFrame,
     },
   );

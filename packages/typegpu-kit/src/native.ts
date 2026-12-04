@@ -51,6 +51,11 @@ export interface Surface extends Base {
    * Fixes the drawing-buffer size, as `options.size` does. Pass `undefined` to follow the layout.
    */
   setSize(size: FixedSize | undefined): void;
+  /**
+   * Caps drawing-buffer pixels per point, as `options.maxPixelRatio` does, and sizes the buffer
+   * again from the last layout size. Pass `undefined` for the default 2.
+   */
+  setMaxPixelRatio(ratio: number | undefined): void;
   /** Pauses frames while the app is in the background, where it must not submit GPU work. */
   pause(): void;
   /**
@@ -69,7 +74,7 @@ export interface Surface extends Base {
  * @returns a surface you resize, pause, resume and destroy
  */
 export function surface(root: TgpuRoot, canvas: Canvas, options: SurfaceOptions): Surface {
-  const { pixelRatio, maxPixelRatio = 2 } = options;
+  const { pixelRatio } = options;
   const format = options.format ?? navigator.gpu.getPreferredCanvasFormat();
   const maxSize = root.device.limits.maxTextureDimension2D;
   let fixed = options.size && checkSize(options.size, maxSize, 'native.surface');
@@ -82,13 +87,23 @@ export function surface(root: TgpuRoot, canvas: Canvas, options: SurfaceOptions)
   const configure = () => context.configure(configured);
   configure();
 
-  const ratio = Math.min(pixelRatio, maxPixelRatio);
-  const side = (points: number) => Math.max(1, Math.min(maxSize, Math.round(points * ratio)));
+  const capped = (max = 2) => Math.min(pixelRatio, max);
+  let ratio = capped(options.maxPixelRatio);
+  const side = (length: number) => Math.max(1, Math.min(maxSize, Math.round(length * ratio)));
   const layout = { width: buffer.width, height: buffer.height };
+  // The layout size in points, once known, so a new cap can size the buffer again
+  let points: { width: number; height: number } | undefined;
 
   const apply = () => {
     buffer.width = fixed?.width ?? layout.width;
     buffer.height = fixed?.height ?? layout.height;
+  };
+
+  const fit = (width: number, height: number) => {
+    points = { width, height };
+    layout.width = side(width);
+    layout.height = side(height);
+    apply();
   };
   apply();
 
@@ -127,10 +142,11 @@ export function surface(root: TgpuRoot, canvas: Canvas, options: SurfaceOptions)
       return paused;
     },
 
-    resize(width, height) {
-      layout.width = side(width);
-      layout.height = side(height);
-      apply();
+    resize: fit,
+
+    setMaxPixelRatio(next) {
+      ratio = capped(next);
+      if (points) fit(points.width, points.height);
     },
 
     setSize(next) {

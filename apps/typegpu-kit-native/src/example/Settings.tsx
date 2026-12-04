@@ -26,6 +26,7 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import { StyleSheet } from 'react-native';
 import type { Knob, Range, Value } from 'typegpu-kit-examples/settings.ts';
+import { AllExamples } from '../AppSettings.tsx';
 import { colors } from '../theme.ts';
 import { format, useSheet, type SettingsProps } from './sheet.ts';
 
@@ -96,6 +97,7 @@ export function Settings(props: SettingsProps) {
                 ))}
               </Section>
             ) : null}
+            <AllExamples />
           </Form>
         </Group>
       </BottomSheet>

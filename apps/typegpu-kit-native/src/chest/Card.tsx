@@ -5,6 +5,7 @@ import { Canvas } from 'react-native-webgpu';
 import type { CardPose } from 'typegpu-kit-pull/card.ts';
 import { cardFontsOf, posterBitmapOf } from '../files.ts';
 import { useGpu } from '../gpu.tsx';
+import { maxRate } from '../preferences.ts';
 import { useDrawn } from '../useDrawn.ts';
 import type { Entry } from './cards.ts';
 import type { FaceOptions } from './face.ts';
@@ -66,6 +67,7 @@ function Face({
     paused: still,
     alphaMode: 'premultiplied',
     maxPixelRatio: PixelRatio.get(),
+    maxRate,
     onFrame: drawn.onFrame,
   });
   useEffect(() => {

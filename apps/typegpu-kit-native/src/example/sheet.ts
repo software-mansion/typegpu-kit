@@ -26,6 +26,11 @@ export interface SettingsProps {
 export function useSheet({ settings, ui, readings, write }: SettingsProps) {
   const [values, setValues] = useState<Values>(settings?.values ?? {});
 
+  // The sheet can open before the scene is up, then shows its values once they arrive
+  useEffect(() => {
+    if (settings) setValues(settings.values);
+  }, [settings]);
+
   // Live knobs follow the scene, such as the hex isle clock
   const live = readings?.values;
   useEffect(() => {

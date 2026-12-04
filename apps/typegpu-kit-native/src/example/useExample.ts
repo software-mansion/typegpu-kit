@@ -15,6 +15,7 @@ import {
 import type { Value } from 'typegpu-kit-examples/settings.ts';
 import { loading } from '../files.ts';
 import { useGpu } from '../gpu.tsx';
+import { maxRate, useSettings } from '../preferences.ts';
 import { useActive } from '../useActive.ts';
 import { useDrawn } from '../useDrawn.ts';
 import * as worklets from '../worklets.ts';
@@ -86,10 +87,13 @@ export function useExample(example: Example, files: object | undefined): Example
     onProgress: (done) => setProgress(compiling(done)),
   };
   const warm = useDrawn(WARMUP_FRAMES);
+  const { pixelRatio } = useSettings();
   const { canvas, scene, error } = useScene(worklets.createExample, options, {
     device,
     on: worker,
     onFrame: warm.onFrame,
+    maxRate,
+    maxPixelRatio: pixelRatio,
   });
 
   useEffect(() => {

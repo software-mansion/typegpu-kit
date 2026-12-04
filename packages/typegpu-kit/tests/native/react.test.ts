@@ -150,11 +150,25 @@ it('starts each host with the options of the render it starts in, and the latest
   await fake.settle();
   await display(0);
 
-  view.render({ options: { label: 'third' }, settings: { maxPixelRatio: 3 } });
+  view.render({ options: { label: 'third' }, settings: { alphaMode: 'premultiplied' } });
   await fake.settle();
 
   expect(started.map(({ label }) => label)).toEqual(['second', 'third']);
   expect(frames).toEqual(['second render: second']);
+});
+
+it('resizes the running scene when maxPixelRatio changes', async () => {
+  const options = { label: 'sky' };
+  const { view, context, layout } = mountSky({ options, settings: { maxPixelRatio: 1 } });
+  layout();
+  await fake.settle();
+  expect(context.canvas).toEqual({ width: 100, height: 50 });
+
+  view.render({ options, settings: { maxPixelRatio: 3 } });
+  await fake.settle();
+
+  expect(started).toHaveLength(1);
+  expect(context.canvas).toEqual({ width: 200, height: 100 });
 });
 
 it('hosts the scene again on the same worker, named after it, and leaves the canvas configured', async () => {
@@ -162,7 +176,7 @@ it('hosts the scene again on the same worker, named after it, and leaves the can
   layout();
   await fake.settle();
 
-  view.render({ options: { label: 'sky' }, settings: { maxPixelRatio: 3 } });
+  view.render({ options: { label: 'sky' }, settings: { alphaMode: 'premultiplied' } });
   await fake.settle();
 
   const [first, second] = started.map(({ runtime }) => runtime);
@@ -323,7 +337,7 @@ it('hosts the scene again only once the last host has let go of the canvas', asy
   layout();
   await fake.settle();
 
-  view.render({ options, settings: { maxPixelRatio: 3 } });
+  view.render({ options, settings: { alphaMode: 'premultiplied' } });
   await fake.settle();
   build();
   await fake.settle();
@@ -379,7 +393,7 @@ it('starts no host on a device that fails while the last host lets go of the can
   layout();
   await fake.settle();
 
-  view.render({ options, settings: { maxPixelRatio: 3 } });
+  view.render({ options, settings: { alphaMode: 'premultiplied' } });
   events.dispatchEvent(Object.assign(new Event('uncapturederror'), { error: { message: 'bad' } }));
   build();
   await fake.settle();
