@@ -65,7 +65,10 @@ export interface UseSceneOptions<S extends Scene = Scene> {
    * @cpu
    */
   readonly maxRate?: HostOptions<S>['maxRate'];
-  /** Caps drawing-buffer pixels per point. Changing it restarts the scene. Default 2. */
+  /**
+   * Caps drawing-buffer pixels per point. Changing it resizes the surface, as a new layout does,
+   * without restarting the scene. Default 2.
+   */
   readonly maxPixelRatio?: number;
   /**
    * Controls canvas transparency. Use `premultiplied` to show content behind the canvas. Changing
@@ -126,6 +129,8 @@ export function useScene<Options extends object, S extends Scene>(
 
   const latest = useRef(options);
   latest.current = options;
+  const ratio = useRef(maxPixelRatio);
+  ratio.current = maxPixelRatio;
 
   const report = useCallback(
     (next: unknown) =>
@@ -218,7 +223,7 @@ export function useScene<Options extends object, S extends Scene>(
           width: size.width,
           height: size.height,
           pixelRatio: PixelRatio.get(),
-          ...(maxPixelRatio === undefined ? {} : { maxPixelRatio }),
+          ...(ratio.current === undefined ? {} : { maxPixelRatio: ratio.current }),
           ...(alphaMode === undefined ? {} : { alphaMode }),
           ...(onFrame === undefined ? {} : { onFrame }),
           ...(maxRate === undefined ? {} : { maxRate }),
@@ -242,12 +247,17 @@ export function useScene<Options extends object, S extends Scene>(
         return new Promise<never>(() => {});
       });
     };
-    // Layout changes resize the surface without restarting the scene
-  }, [device, sized, canvas, createScene, on, maxPixelRatio, alphaMode, report]);
+    // Layout and pixel ratio changes resize the surface without restarting the scene
+  }, [device, sized, canvas, createScene, on, alphaMode, report]);
 
   useEffect(() => {
     if (scene && size) scene.resize(size.width, size.height);
   }, [scene, size]);
+
+  // The scene starts at the latest cap, so its first run only repeats it
+  useEffect(() => {
+    scene?.setMaxPixelRatio(maxPixelRatio);
+  }, [scene, maxPixelRatio]);
 
   const stopped = paused || !active;
 

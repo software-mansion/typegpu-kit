@@ -46,6 +46,11 @@ export type Stage<S extends Scene> = BaseStage<S, CanvasSurface>;
 export interface Hosted<S extends Scene> extends Base<S, CanvasSurface> {
   /** Updates the canvas layout size in points, as reported by `onLayout`. */
   resize(width: number, height: number): void;
+  /**
+   * Caps drawing-buffer pixels per point, as `maxPixelRatio` does, and resizes the surface. The
+   * scene keeps running, as it does on a new layout. Pass `undefined` for the default 2.
+   */
+  setMaxPixelRatio(ratio: number | undefined): void;
 }
 
 export interface HostOptions<S extends Scene = Scene> extends BaseOptions<S, CanvasSurface> {
@@ -225,6 +230,11 @@ export function host<Options, S extends Scene>(
       send(resizeStage, nextWidth, nextHeight);
     },
 
+    setMaxPixelRatio(ratio) {
+      'worklet';
+      send(ratioStage, ratio);
+    },
+
     pause() {
       'worklet';
       send(pauseStage, vsync);
@@ -246,6 +256,11 @@ function placed(on: Exclude<SceneRuntime, 'worker'>): runtimes.Runtime | undefin
 function resizeStage({ surface }: Stage<Scene>, width: number, height: number) {
   'worklet';
   surface.resize(width, height);
+}
+
+function ratioStage({ surface }: Stage<Scene>, ratio: number | undefined) {
+  'worklet';
+  surface.setMaxPixelRatio(ratio);
 }
 
 // Hold the relay after the pause, so the animation sees one paused frame and starts again at a
