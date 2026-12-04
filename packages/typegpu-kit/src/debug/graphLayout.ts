@@ -256,7 +256,7 @@ export function createGraphLayout(capacity: number): GraphLayout {
         text: sectionTitle(processor, total(segments)),
         x: box.x + 5,
         y: box.y + 2,
-        width: Math.max(0, inner - numberWidth - 6),
+        width: inner - numberWidth - 5,
         align: 'left',
         color: theme.muted,
       },
