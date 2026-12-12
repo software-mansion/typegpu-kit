@@ -91,6 +91,7 @@ Look up each feature here before writing it. Each line names its modules and a f
   - Keys sorted with a payload, such as splats back to front: `sorter`.
   - An effect you can scrub: compute it from seed and age, as in [scrubbed effects](../../docs/recipes/scrubbed-effects.md).
 - Running well
+  - WGSL by pipeline label: `log.shadersOf(label)` on `recordingRoot()`; [the log](../../docs/kit/testing.md#the-log).
   - A loading screen: `pipelines.compile`.
   - Device and portable binding limits: `pipelines.bindingsOf(pipeline, { limits: root.device.limits })`, `over` and `overPortable`; [bindings per stage](../../docs/kit/pipelines.md#bindings-per-stage).
   - A frame budget: `dynamicResolution`; [jelly-world](../../docs/examples/jelly-world/).

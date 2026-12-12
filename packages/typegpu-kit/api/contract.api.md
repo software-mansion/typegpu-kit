@@ -185,6 +185,7 @@ export type CreateScene<Options, S extends Scene> = (root: TgpuRoot, surface: Su
 ```ts
 export interface RecordingLog {
     readonly shaders: string[];
+    shadersOf(label: string): string[];
     readonly events: string[];
     readonly state: string[];
     readonly writes: {
