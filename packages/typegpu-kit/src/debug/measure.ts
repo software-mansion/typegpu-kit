@@ -5,9 +5,8 @@ import {
   type Detail,
   displayName,
   formatMs,
-  isTimed,
+  isMeasured,
   ownTimes,
-  passIndices,
   type Segment,
   type TimedCommand,
   untimedLine,
@@ -135,13 +134,13 @@ function collect(split: boolean) {
 
 /** Times each frame's commands, each starting no earlier than the frame before it ended. */
 function timeFrames(frames: Collected[]) {
-  const timings: { frame: Collected; timed: TimedCommand[]; own: number[] }[] = [];
+  const timings: { timed: TimedCommand[]; own: number[] }[] = [];
   let floor = 0n;
   for (const frame of frames) {
     if (frame.dropped || frame.awaiting > 0) continue;
-    const timed = frame.commands.filter(isTimed);
+    const timed = frame.commands.filter(isMeasured);
     if (timed.length === 0) continue;
-    timings.push({ frame, timed, own: ownTimes(timed, floor) });
+    timings.push({ timed, own: ownTimes(timed, floor) });
     for (const { end } of timed) if (end > floor) floor = end;
   }
   return timings;
@@ -193,8 +192,8 @@ export async function measure(
     const split = collect(true);
     await instrumentation.drive(split.hooks, { interval, warmup: 0, duration: splitDuration });
     await split.settled();
-    timeFrames(split.frames).forEach(({ frame, timed, own }, i) => {
-      breakdown.learn(timed, own, passIndices(frame.commands), 1 / (i + 1));
+    timeFrames(split.frames).forEach(({ timed, own }, i) => {
+      breakdown.learn(timed, own, 1 / (i + 1));
     });
   }
 
@@ -203,9 +202,8 @@ export async function measure(
   const parts: Segment[] = [];
   const add = (name: string, ms: number, calls: number) =>
     addSegment(parts, name, ms / timings.length, calls / timings.length);
-  for (const { frame, timed, own } of timings) {
-    const indices = passIndices(frame.commands);
-    timed.forEach((command, i) => breakdown.divide(command, indices.get(command), own[i], add));
+  for (const { timed, own } of timings) {
+    timed.forEach((command, i) => breakdown.divide(command, own[i], add));
   }
   parts.sort((a, b) => b.ms - a.ms);
 

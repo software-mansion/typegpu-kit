@@ -129,6 +129,12 @@ export function isTimed(command: GpuCommand): command is TimedCommand {
   return command.start !== undefined && command.end !== undefined && command.end > command.start;
 }
 
+/** Also takes a split dispatch too short to time, which still counts in its pass's `sequence`. */
+export function isMeasured(command: GpuCommand): command is TimedCommand {
+  const { split, start, end } = command;
+  return isTimed(command) || (split && start !== undefined && start === end);
+}
+
 const earlier = (a: bigint, b: bigint) => (a < b ? a : b);
 const later = (a: bigint, b: bigint) => (a > b ? a : b);
 
@@ -176,20 +182,6 @@ export function nameAt(command: GpuCommand, detail: Detail): string {
   return displayName(command);
 }
 
-/** Numbers each pass in a frame's commands in order, dispatches split from one pass alike. */
-export function passIndices(commands: GpuCommand[]): Map<GpuCommand, number> {
-  const indices = new Map<GpuCommand, number>();
-  let index = -1;
-  let previous: number | undefined;
-  for (const command of commands) {
-    if (command.pass === undefined) continue;
-    if (command.pass !== previous) index++;
-    previous = command.pass;
-    indices.set(command, index);
-  }
-  return indices;
-}
-
 interface Part {
   ms: number;
   calls: number;
@@ -200,36 +192,31 @@ export interface Breakdown {
    * Learns how each pass divides from a frame split per dispatch and its commands' own times,
    * moving `weight` of the way toward it. Default 0.25.
    */
-  learn(
-    timed: TimedCommand[],
-    own: number[],
-    indices: Map<GpuCommand, number>,
-    weight?: number,
-  ): void;
+  learn(timed: TimedCommand[], own: number[], weight?: number): void;
   /** Divides a whole pass's own time as learned, or names it whole until a split frame arrives. */
   divide(
     command: GpuCommand,
-    index: number | undefined,
     ms: number,
     add: (name: string, ms: number, calls: number) => void,
   ): void;
 }
 
 /**
- * Creates a breakdown that divides passes into dispatches or groups, by pass position in the
- * frame. It eases toward each split frame, so a dispatch that runs in some frames keeps a share.
+ * Creates a breakdown that divides passes into dispatches or groups, by a pass's label and the
+ * pipelines it dispatches in turn, wherever it is in the frame. It eases toward each split frame.
  */
 export function createBreakdown(detail: Detail): Breakdown {
-  const learned = new Map<number, Map<string, Part>>();
+  const learned = new Map<string, Map<string, Part>>();
 
   return {
-    learn(timed, own, indices, weight = 0.25) {
-      const frame = new Map<number, Map<string, Part>>();
+    learn(timed, own, weight = 0.25) {
+      const frame = new Map<number, { key: string; parts: Map<string, Part> }>();
       timed.forEach((command, i) => {
-        const index = indices.get(command);
-        if (index === undefined) return;
-        let parts = frame.get(index);
-        if (!parts) frame.set(index, (parts = new Map()));
+        if (!command.split || !command.sequence) return;
+        const pass = frame.get(command.pass!) ?? { key: `${command.group}\n`, parts: new Map() };
+        frame.set(command.pass!, pass);
+        pass.key += command.sequence;
+        const { parts } = pass;
         const name = nameAt(command, detail);
         const part = parts.get(name);
         if (part) {
@@ -240,10 +227,10 @@ export function createBreakdown(detail: Detail): Breakdown {
         }
       });
 
-      for (const [index, parts] of frame) {
-        const known = learned.get(index);
+      for (const { key, parts } of frame.values()) {
+        const known = learned.get(key);
         if (!known) {
-          learned.set(index, parts);
+          learned.set(key, parts);
           continue;
         }
         for (const [name, part] of known) {
@@ -260,8 +247,9 @@ export function createBreakdown(detail: Detail): Breakdown {
       }
     },
 
-    divide(command, index, ms, add) {
-      const parts = index === undefined || detail === 'pass' ? undefined : learned.get(index);
+    divide(command, ms, add) {
+      const key = `${command.label}\n${command.sequence}`;
+      const parts = detail === 'pass' ? undefined : learned.get(key);
       let sum = 0;
       for (const part of parts?.values() ?? []) sum += part.ms;
       if (!parts || !(sum > 0)) return add(nameAt(command, detail), ms, 1);
@@ -482,17 +470,16 @@ export function createRecorder(): Recorder {
   function settle(record: FrameRecord) {
     if (!record.bar || record.dropped || record.awaiting > 0) return;
 
-    const timed = record.commands.filter(isTimed);
+    const timed = record.commands.filter(isMeasured);
     const own = ownTimes(timed);
-    const indices = passIndices(record.commands);
     if (record.split) {
-      breakdown.learn(timed, own, indices);
+      breakdown.learn(timed, own);
       return;
     }
 
     const add = (name: string, ms: number, calls: number) =>
       addTime(record, 'gpu', name, ms, calls);
-    timed.forEach((command, i) => breakdown.divide(command, indices.get(command), own[i], add));
+    timed.forEach((command, i) => breakdown.divide(command, own[i], add));
     addFrame(record.bar, record, 'gpu');
   }
 

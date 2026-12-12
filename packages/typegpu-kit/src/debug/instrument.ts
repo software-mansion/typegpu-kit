@@ -28,6 +28,8 @@ export interface GpuCommand {
   /** Indicates a dispatch timed in its own pass, split from a compute pass. */
   split: boolean;
   pipelines: string[];
+  /** Numbers the pipeline of each dispatch in turn, as in `'1 2 2 '`, since names can repeat. */
+  sequence: string;
   /** Gives the WGSL of the shader modules its pipelines use, each once. */
   wgsl: string[];
   calls: number;
@@ -186,6 +188,11 @@ const openSlots = new WeakMap<GPUDevice, TimestampSlot>();
 /** Numbers passes so the dispatches split from one pass share its number. */
 let passCount = 0;
 
+/** Each compute pipeline's number, and that of the pipeline each compute pass has set. */
+const numbers = new WeakMap<GPUComputePipeline, string>();
+const dispatching = new WeakMap<PassEncoder, string>();
+let pipelineCount = 0;
+
 function command(
   kind: GpuCommand['kind'],
   name: string,
@@ -201,6 +208,7 @@ function command(
     pass: undefined,
     split: false,
     pipelines: [],
+    sequence: '',
     wgsl: [],
     calls: 0,
     uses: [],
@@ -406,7 +414,9 @@ function beginSplitPass(
 
 function countCall(pass: PassEncoder) {
   const entry = passes.get(pass);
-  if (entry) entry.calls++;
+  if (!entry) return;
+  entry.calls++;
+  entry.sequence += dispatching.get(pass) ?? '';
 }
 
 function addPipeline(
@@ -897,6 +907,9 @@ export function instrument(options: InstrumentOptions = {}): Instrumentation {
   });
 
   whileActive(GPUComputePassEncoder.prototype, 'setPipeline', (self, [pipeline], next) => {
+    const number = numbers.get(pipeline) ?? `${++pipelineCount} `;
+    numbers.set(pipeline, number);
+    dispatching.set(self, number);
     addPipeline(self, pipeline, hooks?.capturing());
     return next(pipeline);
   });

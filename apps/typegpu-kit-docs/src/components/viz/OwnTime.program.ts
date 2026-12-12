@@ -49,6 +49,7 @@ export function createProgram(): Program {
     pass: undefined,
     split: false,
     pipelines: [],
+    sequence: '',
     wgsl: [],
     calls: 1,
     uses: [],
