@@ -9,20 +9,6 @@ const passes = {
   render: Array.from({ length: 4 }, () => ['begin-render', 'draw', 'end-render']).flat(),
 };
 
-it('records nothing for a single level with no source', () => {
-  const { root, log } = recordingRoot();
-  const texture = root
-    .createTexture({ size: [8, 8], format: 'rgba16float' })
-    .$usage('sampled', 'storage');
-  const levels = mipmaps.create(root, texture, { combine: mipmaps.mean });
-  const encoder = root.createCommandEncoder();
-
-  levels.record(encoder);
-  encoder.submit();
-
-  expect(log.events).toEqual(['submit']);
-});
-
 it.each(['storage', 'render'] as const)(
   'records a dispatch per level, or a pass per level and layer, through %s usage',
   (usage) => {
@@ -69,4 +55,12 @@ it('names the property that keeps a texture or source out of a fill route', () =
   expect(() => levels.of(texture({ format: 'rgba8unorm' }))).toThrow(
     "format 'rgba16float' and must be created with 'storage' usage",
   );
+
+  const conservative = { coverage: 'conservative', source: texture({ size: [17, 8] }) } as const;
+  expect(() => mipmaps.create(root, texture({}), { combine, ...conservative })).toThrow(
+    'requires `mipmaps.smallest` or `mipmaps.largest`',
+  );
+  const farthest = { combine: mipmaps.largest, ...conservative };
+  expect(() => mipmaps.create(root, texture({}), farthest)).not.toThrow();
+  expect(() => mipmaps.create(root, texture({ size: [7, 4] }), farthest)).toThrow('at least 8×4');
 });

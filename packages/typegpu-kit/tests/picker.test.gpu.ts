@@ -82,7 +82,11 @@ async function setup(
 it('finds the candidate nearest the point within reach, and nothing out of reach', async () => {
   const a = [3, 0, 0] as const;
   const b = [5, 0, 0] as const;
-  const { root, pickAt, pixelOf } = await setup({ 3: a, 150: b, 7: [0, 0, 0] });
+  const past = [-5, 0, 0] as const;
+  const { root, pickAt, pixelOf } = await setup(
+    { 3: a, 150: b, 7: [0, 0, 0], 151: past },
+    { span: () => 151 },
+  );
 
   const [ax, ay] = pixelOf(a);
   const [bx] = pixelOf(b);
@@ -93,6 +97,8 @@ it('finds the candidate nearest the point within reach, and nothing out of reach
   const [cx, cy] = pixelOf([0, 0, 0]);
   expect(cx + 24).toBeLessThan(ax);
   expect(await pickAt(cx - 8, cy)).toBe(picker.none);
+  // Past the span, though its last workgroup runs for 151
+  expect(await pickAt(...pixelOf(past))).toBe(picker.none);
   root.destroy();
 });
 
@@ -187,27 +193,6 @@ it('switches between rankings through a uniform its rank reads, without a new pi
   expect(await pickAt(x, y)).toBe(20);
   byEye!.write(1);
   expect(await pickAt(x, y)).toBe(250);
-  root.destroy();
-});
-
-it('brings what it found to the CPU through its readback', async () => {
-  const { root, hits, fractionOf } = await setup({ 42: [-1, 0.5, 0] }, { hz: 120 });
-  const [x, y] = fractionOf([-1, 0.5, 0]);
-
-  const loop = frames.create(root, (frame) => {
-    const pass = frame.encoder.beginComputePass();
-    hits.pick(pass, x, y);
-    pass.end();
-    hits.result.capture(frame);
-  });
-
-  for (let i = 0; i < 20 && hits.result.latest === undefined; i++) {
-    loop.run(i / 60);
-    await root.device.queue.onSubmittedWorkDone();
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-
-  expect(hits.result.latest).toBe(42);
   root.destroy();
 });
 

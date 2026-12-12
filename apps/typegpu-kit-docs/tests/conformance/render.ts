@@ -95,6 +95,8 @@ export const fixtures: Fixtures = {
       const box = pool.add(meshes.box());
       const plane = pool.add(meshes.plane());
       const card = pool.add(impostors.CARD).meshes[0];
+      // Capture binds the pool's fallback group even for untextured shapes.
+      pool.texturesOf(box.index);
       return {
         create: () => {
           // Captured in the first frame; instances draw the atlas through their own pipelines.
@@ -133,9 +135,8 @@ export const fixtures: Fixtures = {
         .create(root, screen, { hdr: passes.color, depth: passes.depth })
         .pipe(view.inject())
         .beneath(light.inject());
-      // What the renderer's pipelines bind of the lighting and the pool, theirs.
+      // The lighting owns its settings.
       root.unwrap(light.settings.buffer);
-      root.unwrap(pool.texturesOf(box.index));
       return {
         create: () => {
           const things = instances.create(root, pool, { capacity: 8 });

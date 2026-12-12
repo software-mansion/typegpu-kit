@@ -136,6 +136,7 @@ describe('impostors', () => {
 
   it('share the card, adding nothing to the pool, and free what they own when destroyed', () => {
     const { root, log, pool, box, card } = scene();
+    pool.texturesOf(box.index); // the pool's fallback textures, made once something reads them
     const before = log.alive();
     const count = pool.meshes.length;
     const atlas = impostors.create(root, pool, box, { card, size: 16 });

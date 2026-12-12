@@ -387,7 +387,7 @@ export interface Shaders<V extends VertexStruct = VertexStruct, P = never> {
    * marked `passes.accumulation` and `passes.revealage`, it adds into them in any order and
    * `composite` lays the result over the colour target. Elsewhere it blends over the colour target
    * in draw order. Tests depth without writing it, so draw it after the opaque drawings. Takes no
-   * `blend`, and a description of depth alone refuses it. Default false.
+   * `blend` or `depthWriteEnabled`, and a description of depth alone refuses it. Default false.
    */
   readonly translucent?: boolean;
   /**
@@ -1042,8 +1042,8 @@ interface Layout {
   readonly framed: boolean;
   /** Writes the drawn region into the `viewport` fill when it changed. */
   readonly place: () => void;
-  /** Reports whether a target set matches its source's size and resolution. */
-  readonly fitted?: () => boolean;
+  /** Throws unless a target set matches its source and its attachments match in size. */
+  readonly checkTargets?: () => void;
   readonly warming: Set<() => Promise<void>>;
   /** The `destroy` of each drawing added, to run when the description is destroyed. */
   readonly held: Set<() => void>;
@@ -1152,6 +1152,9 @@ function describe(
       throw new Error(
         `passes: a drawing can't write '${layout.depth.key}', which is marked \`passes.depthTest\`. Leave depth and stencil writes out of its \`depthStencil\`.`,
       );
+    }
+    if (translucent && state?.depthWriteEnabled) {
+      throw new Error('passes: a translucent drawing cannot set `depthWriteEnabled: true`.');
     }
     const into = translucent ? translucency : undefined;
     const blending = blend ?? (translucent && !into ? pipelines.blend.over : undefined);
@@ -1277,7 +1280,7 @@ function describe(
     }));
 
     // Acquiring a surface resolve view can commit a resize
-    if (layout.fitted?.() === false) throw unfitted();
+    layout.checkTargets?.();
     const deep = layout.depth;
     const stencil = deep?.format.includes('stencil');
     const depthStencilAttachment = deep && {
@@ -1592,8 +1595,9 @@ type Named<W, T> = [Exclude<keyof W, keyof T>] extends [never]
  * only each renderer's colour. With a target set, writes colour into the target marked `color`,
  * depth into the target marked `depth`, and other outputs into their named targets. Drawings test
  * a target marked `depthTest` without writing it, and can sample it meanwhile. Multisampled
- * targets resolve according to `resolve`. Targets with `layers` draw one pass per layer, and every
- * target the description draws into needs the same `layers`. `add` builds a renderer's drawing.
+ * targets resolve according to `resolve`. Every target and resolve destination needs the same size
+ * in pixels. Targets with `layers` draw one pass per layer, and every target needs the same
+ * `layers`. `add` builds a renderer's drawing.
  * `begin` starts a pass. `pipe` supplies fills such as a camera.
  *
  * @param screen the surface, or the targets, which give the formats; each one the description
@@ -1802,8 +1806,10 @@ export function create(
     ...entries.filter(([key, each]) => each !== color && key !== depthKey),
   ];
 
+  const attached: (string | Surface)[] = entries.map(([key]) => key);
   for (const [key, into] of Object.entries(resolve)) {
     if (into === undefined) continue;
+    attached.push(into);
     if (!ordered.some(([each]) => each === key)) {
       throw new Error(
         `passes.create cannot resolve '${key}' because it is not a colour target drawn by this description.`,
@@ -1824,6 +1830,22 @@ export function create(
       );
     }
   }
+
+  const sizeOf = (into: string | Surface) =>
+    typeof into === 'string' ? screen.textures[into].props.size : [into.width, into.height];
+  const checkSizes = (targets: readonly (string | Surface)[]) => {
+    for (const into of targets) {
+      const [width, height] = sizeOf(targets[0]);
+      const [w, h] = sizeOf(into);
+      if (w === width && h === height) continue;
+      const name = typeof into === 'string' ? `'${into}'` : 'the resolve surface';
+      throw new Error(
+        `passes: attachments must match in size. '${targets[0]}' is ${width}×${height}, ${name} is ${w}×${h}.`,
+      );
+    }
+  };
+  // A surface takes its size once the pass acquires it
+  checkSizes(attached.filter((into) => typeof into === 'string'));
 
   const resolverOf = (key: string) => {
     const into = resolve[key];
@@ -1875,7 +1897,10 @@ export function create(
         },
         { samples, colored: attachments.length > 0, layers },
       ),
-      fitted: () => screen.fitted,
+      checkTargets() {
+        if (!screen.fitted) throw unfitted();
+        checkSizes(attached);
+      },
       writes,
       attachments,
       depth:
