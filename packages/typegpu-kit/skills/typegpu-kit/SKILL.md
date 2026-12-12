@@ -94,6 +94,7 @@ Look up each feature here before writing it. Each line names its modules and a f
   - A loading screen: `pipelines.compile`.
   - Device and portable binding limits: `pipelines.bindingsOf(pipeline, { limits: root.device.limits })`, `over` and `overPortable`; [bindings per stage](../../docs/kit/pipelines.md#bindings-per-stage).
   - A frame budget: `dynamicResolution`; [jelly-world](../../docs/examples/jelly-world/).
+  - Scaling without timestamps or with your own policy: `dynamicResolution` with `fallback` or `choose`; [without GPU timings](../../docs/kit/profiler.md#without-gpu-timings).
   - A value cached per key: `memo`.
   - Part of a large array uploaded: `buffer.write(typed.buffer, { endOffset })`.
   - Optional collection of many resources: [`owner`](../../docs/concepts/modules.md#collecting-with-an-owner).
