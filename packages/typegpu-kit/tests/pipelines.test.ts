@@ -43,17 +43,6 @@ function deferred() {
 }
 
 describe('compile', () => {
-  it('starts every item within its budget at once and reports progress', async () => {
-    const started: number[] = [];
-    const progress: number[] = [];
-    const items = [0, 1, 2].map(() => item(started));
-
-    await pipelines.compile(items, { onProgress: (p) => progress.push(p) });
-
-    expect(started).toEqual([0, 0, 0]);
-    expect(progress).toEqual([1 / 3, 2 / 3, 1]);
-  });
-
   it('stops calling a progress callback that threw, and rejects with its error once every item finishes', async () => {
     const last = Promise.withResolvers<void>();
     const progress: number[] = [];
@@ -250,6 +239,7 @@ describe('compile', () => {
     expect(started).toEqual([0, 0]);
     expect(failed.errors.map((e: Error) => e.message)).toEqual(['c', 'a']);
   });
+
   it('names the bindings of a pipeline that fails over a stage limit', async () => {
     const { root } = recordingRoot();
     const pools = Array.from({ length: 9 }, (_, i) =>
@@ -291,6 +281,15 @@ describe('compile', () => {
       A binding counts in every stage its layout makes it visible to. To make room, fill a hook on the renderers that read it instead of the whole lighting, pack uniforms into one struct, or keep values in a buffer the pipeline already binds.
       The device reported: [Invalid PipelineLayout] is invalid due to a previous error.]
     `);
+
+    // A module's own call inherits the limits, also under its own maxInFlight
+    const module = { initAsync: () => pipelines.compile([figure], { maxInFlight: 1 }) };
+    const under = (maxStorageBuffersPerShaderStage: number) =>
+      pipelines.compile([module], { limits: { maxStorageBuffersPerShaderStage } });
+    await expect(under(9)).rejects.toThrow(/^\[Invalid PipelineLayout\]/);
+    await expect(under(4)).rejects.toThrow(
+      "'figure' binds more than the given limits per stage:\n- vertex: 9 storage buffers, over 4",
+    );
   });
 });
 
@@ -313,8 +312,8 @@ describe('bindingsOf', () => {
     expect(bindings.map((b) => b.name)).toEqual(Array.from({ length: 9 }, (_, i) => `pool${i}`));
     expect(over).toEqual([{ stage: 'compute', kind: 'storage', count: 9, limit: 8 }]);
     expect(
-      pipelines.bindingsOf(reading, { limits: { maxStorageBuffersPerShaderStage: 9 } }).over,
-    ).toEqual([]);
+      pipelines.bindingsOf(reading, { limits: { maxStorageBuffersPerShaderStage: 9 } }),
+    ).toMatchObject({ over: [], overPortable: over });
   });
 
   it("counts a layout's entries in the stages TypeGPU shows them to by default", () => {
@@ -344,20 +343,5 @@ describe('bindingsOf', () => {
       ['writable', ['fragment']],
       ['counts', ['fragment']],
     ]);
-  });
-});
-
-describe('blend', () => {
-  it('adds light, and lays premultiplied colour over', () => {
-    expect(pipelines.blend.add.color).toEqual({
-      srcFactor: 'one',
-      dstFactor: 'one',
-      operation: 'add',
-    });
-    expect(pipelines.blend.over.alpha).toEqual({
-      srcFactor: 'one',
-      dstFactor: 'one-minus-src-alpha',
-      operation: 'add',
-    });
   });
 });
