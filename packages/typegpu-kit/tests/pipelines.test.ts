@@ -43,6 +43,17 @@ function deferred() {
 }
 
 describe('compile', () => {
+  it('starts every item within its budget at once and reports progress', async () => {
+    const started: number[] = [];
+    const progress: number[] = [];
+    const items = [0, 1, 2].map(() => item(started));
+
+    await pipelines.compile(items, { onProgress: (p) => progress.push(p) });
+
+    expect(started).toEqual([0, 0, 0]);
+    expect(progress).toEqual([1 / 3, 2 / 3, 1]);
+  });
+
   it('stops calling a progress callback that threw, and rejects with its error once every item finishes', async () => {
     const last = Promise.withResolvers<void>();
     const progress: number[] = [];
@@ -239,7 +250,6 @@ describe('compile', () => {
     expect(started).toEqual([0, 0]);
     expect(failed.errors.map((e: Error) => e.message)).toEqual(['c', 'a']);
   });
-
   it('names the bindings of a pipeline that fails over a stage limit', async () => {
     const { root } = recordingRoot();
     const pools = Array.from({ length: 9 }, (_, i) =>
@@ -343,5 +353,20 @@ describe('bindingsOf', () => {
       ['writable', ['fragment']],
       ['counts', ['fragment']],
     ]);
+  });
+});
+
+describe('blend', () => {
+  it('adds light, and lays premultiplied colour over', () => {
+    expect(pipelines.blend.add.color).toEqual({
+      srcFactor: 'one',
+      dstFactor: 'one',
+      operation: 'add',
+    });
+    expect(pipelines.blend.over.alpha).toEqual({
+      srcFactor: 'one',
+      dstFactor: 'one-minus-src-alpha',
+      operation: 'add',
+    });
   });
 });

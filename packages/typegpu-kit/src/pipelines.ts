@@ -132,7 +132,7 @@ function tally(items: readonly Warmable[], onProgress: CompileOptions['onProgres
         compiling = limit ? withLimit(limit, () => item.initAsync()) : item.initAsync();
       } catch (error) {
         if (slot) release(slot);
-        fail(explained(item, error, limit?.limits)); // resolution errors can surface synchronously
+        fail(error); // resolution errors can surface synchronously
         return;
       }
       (slot ? compiling.finally(() => release(slot)) : compiling).then(finish, (error: unknown) =>
@@ -341,11 +341,12 @@ export function bindingsOf(
       });
     }
   }
+  const overPortable = overflowing(bindings, pipelineStages);
   return {
     label: String(pipeline).replace(/^\w+:/, ''),
     bindings,
-    over: overflowing(bindings, pipelineStages, options.limits),
-    overPortable: overflowing(bindings, pipelineStages),
+    over: options.limits ? overflowing(bindings, pipelineStages, options.limits) : overPortable,
+    overPortable,
   };
 }
 
