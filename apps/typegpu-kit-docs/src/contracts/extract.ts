@@ -862,7 +862,9 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
       if (found) return;
       if (ts.isTypeReferenceNode(node)) {
         const name = ts.isIdentifier(node.typeName) ? node.typeName : node.typeName.right;
-        const symbol = name.text.endsWith('Options') && checker.getSymbolAtLocation(name);
+        const symbol =
+          (name.text.endsWith('Options') || name.text === 'Plan') &&
+          checker.getSymbolAtLocation(name);
         const target = symbol && resolve(symbol);
         const file = target && target.declarations?.[0]?.getSourceFile().fileName;
         const typeParameter = target && target.flags & ts.SymbolFlags.TypeParameter;

@@ -354,12 +354,14 @@ interface Backing {
   depth?: GPUTextureView;
 }
 
-const internal = Symbol('target');
+const internal = /* @__PURE__ */ Symbol('target');
+const FITTED = /* @__PURE__ */ Symbol.for('typegpu-kit:target-fitted');
 interface Source {
   root: TgpuRoot;
   current(): Backing;
   region: SizeSource;
   readonly revision: number;
+  readonly fitted: boolean;
 }
 
 function transient(spec: Spec) {
@@ -381,6 +383,7 @@ function handle(name: string, spec: Spec, source: Source) {
     },
   };
   Object.defineProperty(target, internal, { value: source });
+  Object.defineProperty(target, FITTED, { value: () => source.fitted });
   if (spec.render !== false) {
     Object.defineProperties(target, {
       view: { enumerable: true, get: () => current().levels[0] },
@@ -562,6 +565,9 @@ export function create(
         },
       },
       revision: 0,
+      get fitted() {
+        return set.fitted;
+      },
       backing: undefined as Backing | undefined,
       current() {
         if (!slot.backing)
@@ -682,6 +688,9 @@ export function pair<S extends PersistentSpec>(a: Target<S>, b: Target<S>): Pair
       current,
       get revision() {
         return swaps + first.revision + second.revision;
+      },
+      get fitted() {
+        return first.fitted && second.fitted;
       },
       region: {
         get width() {

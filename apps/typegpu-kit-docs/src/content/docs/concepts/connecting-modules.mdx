@@ -102,7 +102,7 @@ A pipeline that reads `part.$` needs the shared layout's fill when it builds. Th
 
 ## All three together
 
-Ambient occlusion and lighting use every way of connecting. The occlusion reaches the lighting through a callback. Both read the camera through a hook. The occlusion's texture sits in a shared part, because a resize of the depth replaces it. The scene shares the part and pipes `occlusion.inject()` into its pipelines to fill `ao.at`:
+Ambient occlusion and lighting use every way of connecting. The occlusion reaches the lighting through a callback. Both read the camera through a hook. The occlusion's texture sits in a shared part, because a resize of the depth replaces it. Sharing `occlusion` binds the part and fills `ao.at` in one step:
 
 ```ts twoslash
 import { d, tgpu } from 'typegpu';
@@ -138,7 +138,6 @@ const scene = passes
     camera: view,
     shared: [occlusion],
   })
-  .pipe(occlusion.inject())
   .pipe(light.inject()); // placeholders: the sun, the lights, the shadow
 ```
 

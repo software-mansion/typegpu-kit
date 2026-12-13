@@ -184,7 +184,7 @@ export function createLook(
 
 ## The picture
 
-The scene shades into an `rgba16float` target through the lighting, offset by TAA's jitter. It takes the occlusion's part as `shared`. Pipe `occlusion.inject()` into the description to fill `ao.at`. The shared group keeps the pipelines working when a resize replaces the occlusion's texture. TAA blends the current frame with its accumulated history into a smooth picture. The bloom and the final pass both read that picture. Inside `createLook`, after the lighting:
+The scene shades into an `rgba16float` target through the lighting, offset by TAA's jitter. Passing `shared: [occlusion]` binds its texture and fills `ao.at` in one step, keeping pipelines working when a resize replaces the texture. TAA blends the current frame with its accumulated history into a smooth picture. The bloom and the final pass both read that picture. Inside `createLook`, after the lighting:
 
 ```ts twoslash title="look.ts"
 import {
@@ -286,7 +286,6 @@ export function createLook(
       jitter: aa.jitter,
       shared: [occlusion],
     })
-    .pipe(occlusion.inject())
     .beneath(light.inject());
   const glow = bloom.create(root, { source: aa });
   const final = finish.create(root, { format: surface.format, source: aa, glow, grade: dusk });
@@ -403,7 +402,6 @@ export function createLook(
       jitter: aa.jitter,
       shared: [occlusion],
     })
-    .pipe(occlusion.inject())
     .beneath(light.inject());
   const glow = bloom.create(root, { source: aa });
   const final = finish.create(root, { format: surface.format, source: aa, glow, grade: dusk });
@@ -605,7 +603,6 @@ export function createLook(
       jitter: aa.jitter,
       shared: [occlusion],
     })
-    .pipe(occlusion.inject())
     .beneath(light.inject());
   const glow = bloom.create(root, { source: aa });
   const final = finish.create(root, { format: surface.format, source: aa, glow, grade: dusk });

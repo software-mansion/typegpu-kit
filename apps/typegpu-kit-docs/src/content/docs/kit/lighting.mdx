@@ -208,7 +208,25 @@ A [neighbour grid](/kit/grid/) with `sight` at least the longest light range fin
 
 ## Spot lights
 
-A spot light is a point light with a cone. A table of `lighting.SpotLight` gives every light an `aim` and a `cone`, so points and spots share one table, one loop and one candidate list.
+A spot light is a point light with a cone. A table of `lighting.SpotLight` gives every light an `aim` and a `cone`, so points and spots share one table, one loop and one candidate list:
+
+```ts twoslash
+import type { TgpuRoot } from 'typegpu';
+import { lighting, table } from '@typegpu/kit';
+declare const root: TgpuRoot;
+// ---cut---
+const spots = table.create(root, lighting.SpotLight, { capacity: 16 });
+spots.add({
+  position: [0, 5, 0],
+  color: [1, 0.9, 0.7],
+  intensity: 12,
+  range: 14,
+  aim: [0, -1, 0],
+  cone: lighting.cone(0.3, 0.55),
+});
+spots.flush();
+const light = lighting.create(root, { points: { table: spots } });
+```
 
 <Rules>
 

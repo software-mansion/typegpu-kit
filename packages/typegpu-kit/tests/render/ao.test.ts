@@ -210,10 +210,21 @@ describe('ao', () => {
       'use gpu';
       ao.at(d.vec3f());
     });
+    expect(() =>
+      root.pipe(view.inject()).createComputePipeline({ compute: kernel }).initSync(),
+    ).toThrow('Share the occlusion (`shared: [occlusion]`) before reading `ao.at`.');
     const reading = root.pipe(view.inject()).pipe(occlusion.inject());
     expect(() => reading.createComputePipeline({ compute: kernel }).initSync()).toThrow(
       'Share the occlusion texture before creating pipelines that read `ao.at`.',
     );
+    const shared = bindings.share(root, [occlusion]);
+    expect(() =>
+      root
+        .pipe(view.inject())
+        .pipe(shared.inject())
+        .createComputePipeline({ compute: kernel })
+        .initSync(),
+    ).not.toThrow();
   });
 
   it('retries the same temporal sample after a manual discard', () => {

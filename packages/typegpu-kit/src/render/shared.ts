@@ -1,4 +1,3 @@
-import { unfilled } from '../inject.ts';
 import * as bindings from '../bindings.ts';
 import { d, std, tgpu } from 'typegpu';
 import type { Material, Point } from './shading.ts';
@@ -41,7 +40,11 @@ export const LightSettings = d.struct({
   fogStart: d.f32,
 });
 
-const missingLight = unfilled('the lighting settings', 'light', 'a `lighting.create`');
+const missingLight = (): never => {
+  throw new Error(
+    'The pipeline is missing a fill for the lighting settings. Give the pass description `.beneath(light.inject())` or create the pipeline from `root.pipe(light.inject())`. Use the lighting instance from `lighting.create` as `light`.',
+  );
+};
 export const lightSettings = tgpu.accessor(LightSettings, missingLight);
 
 // Pack position and range into one 16-byte row for the range test

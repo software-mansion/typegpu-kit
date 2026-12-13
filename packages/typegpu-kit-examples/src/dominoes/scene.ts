@@ -153,7 +153,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       clearColor: [...ROOM, 1],
       shared: [occlusion],
     })
-    .pipe(occlusion.inject())
     .beneath(light.inject());
 
   const pool = meshPool.create(root, { capacity: 2 });

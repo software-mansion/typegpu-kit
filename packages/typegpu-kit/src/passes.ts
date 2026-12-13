@@ -55,16 +55,26 @@ type Struct = d.WgslStruct;
 type Held = Ordered;
 type Carried<C> = C extends Struct ? d.Infer<C> : undefined;
 
+/** The numeric channel kind an output writes into its attachment. */
+export type OutputKind = 'float' | 'uint' | 'sint';
+type KindOf<V extends Held> = V extends d.U32 | d.Vec2u | d.Vec3u | d.Vec4u
+  ? 'uint'
+  : V extends d.I32 | d.Vec2i | d.Vec3i | d.Vec4i
+    ? 'sint'
+    : 'float';
+
 /**
  * Defines how a pass writes one target, as returned by `output`. Give it to a target in
  * `passes.create` or to a drawing as its `color`. It has no members to read.
  */
-export interface Output<in P = unknown, in X = unknown> {
+export interface Output<in P = unknown, in X = unknown, out K extends OutputKind = OutputKind> {
   /**
    * Carries the pixel and vertex types that the output's `write` and `vary` read. Used only for
    * type checking.
    */
   readonly '~reads'?: (pixel: P, vertex: X) => void;
+  /** Carries the numeric kind written by `write`. Used only for type checking. */
+  readonly '~kind'?: K;
 }
 
 const clearOf = (value: d.InferGPU<Held> | undefined): GPUColor => {
@@ -119,7 +129,7 @@ export function output<
     readonly previous?: boolean;
     readonly write: (pixel: P, carried: Carried<C>) => d.Infer<V>;
   },
-): Output<P, X> {
+): Output<P, X, KindOf<V>> {
   if (spec.vary && !spec.varyings) {
     throw new Error('passes.output requires the `varyings` struct returned by `vary`.');
   }
@@ -132,7 +142,7 @@ export function output<
     );
   }
 
-  const made: Written & Output<P, X> = {
+  const made: Written & Output<P, X, KindOf<V>> = {
     schema,
     clear: clearOf(spec.clear),
     unwritten: unwrittenOf(schema, spec.clear),
@@ -145,12 +155,15 @@ export function output<
 }
 
 /** Writes the pixel's `color` unchanged as a renderer's `color` output. */
-export const shaded: Output<{ readonly color: d.v4f }> = /* @__PURE__ */ output(d.vec4f, {
-  write: (pixel: { readonly color: d.v4f }) => {
-    'use gpu';
-    return d.vec4f(pixel.color);
+export const shaded: Output<{ readonly color: d.v4f }, unknown, 'float'> = /* @__PURE__ */ output(
+  d.vec4f,
+  {
+    write: (pixel: { readonly color: d.v4f }) => {
+      'use gpu';
+      return d.vec4f(pixel.color);
+    },
   },
-});
+);
 /**
  * Describes a vertex of the full-screen triangle and its UV coordinates measured from the top
  * left.
@@ -242,14 +255,31 @@ export type Screen = Pick<Surface, 'format' | 'view'> & SizeSource;
 export type ColorAttachment = TargetHandle & Attachable;
 export type DepthAttachment = TargetHandle & Attachable;
 export type AttachmentRef = ColorAttachment | DepthAttachment | Screen;
-/** Attach targets in draw order, with the primary color first. Use depthTest for read-only depth. */
+/** Attach targets in draw order, with the primary color first. Use `depthTest` for read-only depth. */
 export type Plan = (
-  | { readonly depth?: DepthAttachment; readonly depthTest?: never }
-  | { readonly depth?: never; readonly depthTest: DepthAttachment }
+  | {
+      /** Attaches a depth or depth-stencil target for reading and writing. Default none. */
+      readonly depth?: DepthAttachment;
+      /** Attaches a persistent depth target for depth testing only, never written or cleared. Default none. */
+      readonly depthTest?: never;
+    }
+  | {
+      /** Attaches a depth or depth-stencil target for reading and writing. Default none. */
+      readonly depth?: never;
+      /** Attaches a persistent depth target for depth testing only, never written or cleared. Default none. */
+      readonly depthTest: DepthAttachment;
+    }
 ) & {
+  /** Attaches the primary colour target or surface that each drawing's `color` writes into. Default none. */
   readonly color?: ColorAttachment | Screen;
+  /** Resolves a multisampled `color` target into this persistent single-sample target or surface. Default none. */
   readonly resolve?: ColorAttachment | Screen;
+  /** Sets the clear colour for `color` when cleared. Default `[0, 0, 0, 0]`. */
   readonly clearColor?: GPUColor;
+  /**
+   * Attaches additional colour targets keyed by output name, with optional `write`, `resolve`,
+   * `blend` and `clearColor` per target. Default none.
+   */
   readonly outputs?: Readonly<
     Record<
       string,
@@ -262,16 +292,44 @@ export type Plan = (
       }
     >
   >;
+  /**
+   * Shares sampled targets, binding parts or modules such as `ao` across every pipeline in this
+   * pass and binds their group as the pass begins. Default none.
+   */
   readonly shared?: readonly Shareable[] | Shared;
+  /** Supplies the camera injected beneath drawings and defaults `reversed` from `camera.reversed`. Default none. */
   readonly camera?: View;
+  /**
+   * Shifts clip positions before rasterization without affecting vertex outputs such as motion
+   * vectors, typically `aa.jitter`. Default none.
+   * @gpu
+   */
   readonly jitter?: (p: d.v4f) => d.v4f;
+  /**
+   * Uses reversed depth (`greater` compare and clear to `0`). Defaults to `camera.reversed` when a
+   * camera is supplied, otherwise `false`.
+   */
   readonly reversed?: boolean;
+  /** Overrides the depth comparison function. Default `greater` when `reversed`, otherwise `less`. */
   readonly depthCompare?: GPUCompareFunction;
+  /** Overrides the depth clear value. Default `0` when `reversed`, otherwise `1`. */
   readonly depthClear?: number;
+  /** Sets the stencil clear value for depth-stencil attachments. Default `0`. */
   readonly stencilClear?: number;
+  /** Applies depth bias to both rasterized and fragment-written depth, such as for shadow maps. Default none. */
   readonly bias?: { readonly constant?: number; readonly slope?: number };
+  /** Labels render passes in GPU captures. Layered passes append the layer index. Default none. */
   readonly label?: string;
+  /**
+   * Skips `record` while it returns `false`. Default always enabled.
+   * @cpu
+   */
   readonly enabled?: () => boolean;
+  /**
+   * Selects which layers `record` draws on a layered description, skipping inactive layers. Default
+   * every layer active.
+   * @cpu
+   */
   readonly active?: (layer: number) => boolean;
 };
 type Channel<F> = GPUTextureFormat extends F
@@ -900,7 +958,7 @@ function describe(
  */
 export function create<const A extends Input>(
   root: TgpuRoot,
-  plan: Safe<A>,
+  plan: Safe<A, Plan>,
 ): Description<A, Writers<A>> {
   const layout = setup(normalize(root, plan as Plan));
   return describe(

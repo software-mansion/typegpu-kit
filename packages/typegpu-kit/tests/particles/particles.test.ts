@@ -495,12 +495,17 @@ describe('particles', () => {
     );
     screen.fit();
     let behind = screen.depth.output;
+    const depth = {
+      get output() {
+        return behind;
+      },
+    };
     const smoke = particles.create(root, {
       camera: view,
       capacity: 64,
       step,
       blend: 'over',
-      soft: { depth: () => behind },
+      soft: { depth },
     });
     const scene = passes.create(root, { color: screen.hdr, depthTest: screen.depth });
     const drawn = [scene.add(sparks.drawing), scene.add(smoke.drawing)];
@@ -548,7 +553,7 @@ describe('particles', () => {
       },
     );
     screen.fit();
-    const depth = () => screen.layered.output;
+    const depth = screen.layered;
     expect(() =>
       particles.create(root, { camera: view, capacity: 4, step, soft: { depth, reach: -0.5 } }),
     ).toThrow(RangeError);

@@ -431,7 +431,7 @@ it('fades a soft particle as the depth behind it nears, drops it behind, and kee
     depth: { format: 'depth32float', sampled: true },
   });
   screen.fit();
-  const soft = { depth: () => screen.depth.output, reach: 0.25 };
+  const soft = { depth: screen.depth, reach: 0.25 };
   // 6.4 pixels a unit, the near plane at z = 1 and the far plane at z = -1
   const flat = cameras.flat(root, { size, height: 10 });
   const smoke = particles.create(root, {

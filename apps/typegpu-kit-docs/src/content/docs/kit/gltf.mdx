@@ -135,7 +135,25 @@ Without an explicit metallic factor or texture, a material renders as rough whit
 
 ## Parts that move
 
-Meshes merge by material, so a turret barrel and base with the same material become one mesh. Request independently moving nodes by name to keep them separate, each with its own pivot.
+Meshes merge by material, so a turret barrel and base with the same material become one mesh. Request independently moving nodes by name to keep them separate, each with its own pivot:
+
+```ts twoslash
+import type { TgpuRoot } from 'typegpu';
+import { instances, meshPool } from '@typegpu/kit';
+import * as gltf from '@typegpu/kit/gltf';
+declare const root: TgpuRoot, bytes: ArrayBuffer;
+const pool = meshPool.create(root, { capacity: 16 });
+const props = instances.create(root, pool, { capacity: 64 });
+// ---cut---
+const model = gltf.read(bytes, { parts: ['Barrel'] });
+const base = pool.add(model);
+const barrel = pool.add(model.parts.Barrel);
+props.add(base, { position: [0, 0, 0] });
+props.add(barrel, {
+  position: model.parts.Barrel.position,
+  rotation: model.parts.Barrel.rotation,
+});
+```
 
 - A name selects one node in the default scene and all its descendants. Missing names throw with a list of the first 20 available names. Duplicate names also throw.
 - A part uses its node's local space, so rotations use the exported pivot, unless it holds a skinned mesh ([skinned parts](#skins-and-clips)). Node scale and mirroring stay in the vertices. Use `position` and `rotation` to place the part within the model.
@@ -144,7 +162,22 @@ Meshes merge by material, so a turret barrel and base with the same material bec
 
 ## Meshes placed many times
 
-By default, a house mesh placed a thousand times becomes a thousand copies merged by material. Set `placements: true` to read each glTF mesh once in local space and return its node transforms as `placements`. The pool then stores the house once, and [instances](/kit/instances/) draw each placement.
+By default, a house mesh placed a thousand times becomes a thousand copies merged by material. Set `placements: true` to read each glTF mesh once in local space and return its node transforms as `placements`. The pool then stores the house once, and [instances](/kit/instances/) draw each placement:
+
+```ts twoslash
+import type { TgpuRoot } from 'typegpu';
+import { instances, meshPool } from '@typegpu/kit';
+import * as gltf from '@typegpu/kit/gltf';
+declare const root: TgpuRoot, bytes: ArrayBuffer;
+const pool = meshPool.create(root, { capacity: 16 });
+const props = instances.create(root, pool, { capacity: 256 });
+// ---cut---
+const model = gltf.read(bytes, { placements: true });
+const added = pool.add(model);
+for (const place of model.placements ?? []) {
+  props.add(added.meshes[place.mesh], place);
+}
+```
 
 - A placement decomposes a node transform into `position`, `rotation` and `scale`. This loses shear. A mirrored node produces a negative x scale.
 - A glTF mesh with two materials becomes two meshes. Each node that places it therefore produces two placements.

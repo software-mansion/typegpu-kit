@@ -46,14 +46,11 @@ export const Camera = /* @__PURE__ */ d.struct({
 });
 
 /** Reads the view a camera supplies to the pipeline. */
-export const current = /* @__PURE__ */ tgpu.accessor(
-  Camera,
-  /* @__PURE__ */ unfilled(
-    '`cameras.current`',
-    'view',
-    'a `cameras.orbit`, `cameras.flat`, `cameras.custom` or `cameras.layered`',
-  ),
-);
+export const current = /* @__PURE__ */ tgpu.accessor(Camera, (): never => {
+  throw new Error(
+    'The pipeline is missing a fill for `cameras.current`. Pass `camera: view` to `passes.create`, or create the pipeline from `root.pipe(view.inject())`, where `view` is a `cameras.orbit`, `cameras.flat`, `cameras.custom` or `cameras.layered`.',
+  );
+});
 
 /** The camera a shader reads, as `cameras.current.$` gives it. */
 export type Camera = d.InferGPU<typeof Camera>;

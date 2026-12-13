@@ -5,7 +5,7 @@ import * as history from '../history.ts';
 import * as passes from '../passes.ts';
 import * as pipelines from '../pipelines.ts';
 import * as sorter from '../sorter.ts';
-import { byStage, type Inject } from '../inject.ts';
+import { byStage, type Handle, type Inject } from '../inject.ts';
 import { memo } from '../memo.ts';
 import { type Depth } from '../targets.ts';
 import { type Live, type List } from '../table.ts';
@@ -241,11 +241,11 @@ export interface Options<S extends Schema = typeof Particle> {
 
 export interface SoftOptions {
   /**
-   * Returns the scene's sampled depth, the size of the targets the drawing draws into, such as
-   * `() => screen.depth.output`. Each draw reads it, and a new texture rebuilds the bind group.
-   * @cpu
+   * Supplies the scene's sampled depth handle, the size of the targets the drawing draws into, such
+   * as `screen.depth`. Each draw reads its current texture, and a new texture rebuilds the bind
+   * group.
    */
-  readonly depth: () => Depth;
+  readonly depth: Handle<Depth>;
   /**
    * Sets how far in front of the scene a particle starts to fade, as a share of its `size`. It
    * disappears where the scene is level with it. Default 0.5.
@@ -934,7 +934,7 @@ export function sprites<S extends Schema>(
     primitive: { topology: 'triangle-strip' },
     ...(camera && { inject: () => camera.inject() }),
     draw(pass) {
-      if (softGroup) pass.setBindGroup(softGroup(soft.depth()));
+      if (softGroup) pass.setBindGroup(softGroup(soft.depth.output));
       if (draws) draws.draw(pass);
       else pass.draw(4, list.capacity);
     },

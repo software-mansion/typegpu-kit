@@ -2289,7 +2289,7 @@ export function from<T extends table.AnyTableDef>(
         : (draws?.instanceSlot ?? order.slot);
       const past = (i: number) => {
         'use gpu';
-        return i >= order.count();
+        return i >= d.u32(order.count());
       };
       const pipeline = build((cfg) => {
         const reading = cfg.with(rowOf, slot);

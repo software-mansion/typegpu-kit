@@ -191,8 +191,12 @@ const withDepth = /* @__PURE__ */ bindings.layout({
 });
 const depthOf = /* @__PURE__ */ tgpu.accessor(d.textureDepth2d(), () => depthLayout.$.depth);
 const customDistance = /* @__PURE__ */ tgpu.slot<((uv: d.v2f) => number) | null>(null);
-const circleOf = /* @__PURE__ */ tgpu.slot<(uv: d.v2f) => number>(() => {
-  throw new Error('Pipe lens.inject() and share the lens before reading dof.circle.');
+const missingCircle = /* @__PURE__ */ tgpu.comptime((): never => {
+  throw new Error('Share the lens (`shared: [lens]`) before reading `dof.circle`.');
+});
+const circleOf = /* @__PURE__ */ tgpu.slot<(uv: d.v2f) => number>((_uv) => {
+  'use gpu';
+  return missingCircle();
 });
 
 const outside = (): never => {

@@ -44,7 +44,7 @@ export interface Part<E extends Entries = Entries> {
 
 // oxlint-disable-next-line typescript/no-explicit-any -- each part has its own entry types
 export type AnyPart = Part<any>;
-export type Shareable = AnyPart | { readonly part: AnyPart };
+export type Shareable = AnyPart | { readonly part: AnyPart; readonly inject?: () => Inject };
 
 /** Holds the shader accessors for one call to `bind`. */
 export interface Bound<E extends Entries> extends Part<E> {
@@ -158,11 +158,15 @@ export function share(root: TgpuRoot, parts: readonly Shareable[]): Shared {
       entries[key] = part.entries[name];
       Object.defineProperty(values, name, { get: () => shared.$[key] });
     }
-    return { part, names, values };
+    const own = 'part' in item && typeof item.inject === 'function' ? item.inject() : undefined;
+    return { part, names, values, own };
   });
   const shared = tgpu.bindGroupLayout(entries).$name('shared');
   const inject: Inject = (cfg) =>
-    sources.reduce((next, { part, values }) => next.pipe(part.inject(values)), cfg);
+    sources.reduce((next, { part, values, own }) => {
+      const filled = next.pipe(part.inject(values));
+      return own ? filled.pipe(own) : filled;
+    }, cfg);
 
   const keys = Object.keys(entries);
   const inputs: object[] = [];

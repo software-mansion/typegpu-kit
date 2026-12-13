@@ -116,8 +116,9 @@ export interface Drawn extends Disposable {
     destroy(): void;
 }
 
-export interface Output<in P = unknown, in X = unknown> {
+export interface Output<in P = unknown, in X = unknown, out K extends OutputKind = OutputKind> {
     readonly '~reads'?: (pixel: P, vertex: X) => void;
+    readonly '~kind'?: K;
 }
 
 export interface OutputRef<K extends string = string> {
@@ -130,7 +131,7 @@ export declare function output<V extends Held, P = unknown, X = unknown, C exten
     readonly vary?: (current: X, previous: X) => Carried<C>;
     readonly previous?: boolean;
     readonly write: (pixel: P, carried: Carried<C>) => d.Infer<V>;
-}): Output<P, X>;
+}): Output<P, X, KindOf<V>>;
 ```
 
 ## cameras.ts

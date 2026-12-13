@@ -98,7 +98,6 @@ export function createLook(
       jitter: aa.jitter,
       shared: [occlusion],
     })
-    .pipe(occlusion.inject())
     .beneath(light.inject());
   const glow = bloom.create(root, { source: aa });
   const final = finish.create(root, { format: surface.format, source: aa, glow, grade: dusk });

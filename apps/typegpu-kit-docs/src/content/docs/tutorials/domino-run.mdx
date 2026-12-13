@@ -1417,7 +1417,7 @@ prepass.record(frame, shapes);
 occlusion.record(frame);
 ```
 
-Give the scene pass `shared: [occlusion]` beside `resolve` and `clearColor`. The scene's pipelines share a layout for the occlusion texture. On resize, the pass binds a group with the new texture and keeps the pipelines. Call `.pipe(occlusion.inject())` on the description to fill `ao.at` for `occludedSky`. Fit `early` with `screen`. The example also adds two settings. `occlusion` switches the effect off through the `enabled` option, as [turning it off](/kit/environment/#turning-it-off) describes. `view` shows the occlusion alone in grey through a second final pass, as in [another target](/kit/finish/#another-target).
+Give the scene pass `shared: [occlusion]` beside `resolve` and `clearColor`. Sharing `occlusion` binds the occlusion texture through a shared layout and fills `ao.at` for `occludedSky`, keeping pipelines working on resize. Fit `early` with `screen`. The example also adds two settings. `occlusion` switches the effect off through the `enabled` option, as [turning it off](/kit/environment/#turning-it-off) describes. `view` shows the occlusion alone in grey through a second final pass, as in [another target](/kit/finish/#another-target).
 
 Compile the helpers before the first frame. Each helper's `initAsync()` compiles its pipelines. Free the targets, buffers and helpers the scene made when it ends:
 

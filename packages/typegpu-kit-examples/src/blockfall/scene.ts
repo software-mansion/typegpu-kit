@@ -106,7 +106,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       resolve: screen.hdr,
       shared: [occlusion],
     })
-    .pipe(occlusion.inject())
     .beneath(light.inject());
 
   const shards = createShards(root, {

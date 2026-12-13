@@ -91,7 +91,31 @@ final.record(frame, surface.view(frame));
 
 Pass the colour, depth and motion handles directly. The `camera` can be any `cameras.View`. The resolve reads the current textures after a resize.
 
-Drawing fewer pixels saves fragment work, and stretching the smaller picture to the canvas blurs it. Over a jitter cycle, TAA samples each output pixel at many positions, so it can rebuild detail finer than one drawn pixel. Draw at two thirds in the edge figure above to watch it rebuild one edge. Give it `size`, and it resolves a scene drawn at a lower [resolution](/kit/targets/#resolution-scale) up to that size.
+Drawing fewer pixels saves fragment work, and stretching the smaller picture to the canvas blurs it. Over a jitter cycle, TAA samples each output pixel at many positions, so it can rebuild detail finer than one drawn pixel. Draw at two thirds in the edge figure above to watch it rebuild one edge. Give it `size`, and it resolves a scene drawn at a lower [resolution](/kit/targets/#resolution-scale) up to that size:
+
+```ts twoslash
+import type { TgpuRoot } from 'typegpu';
+import { cameras, taa, targets, type Surface } from '@typegpu/kit';
+declare const root: TgpuRoot, surface: Surface, view: cameras.View;
+// ---cut---
+const screen = targets.create(
+  root,
+  surface,
+  {
+    hdr: { format: 'rgba16float', sampled: true },
+    motion: { format: 'rg16float', sampled: true },
+    depth: { format: 'depth24plus', sampled: true },
+  },
+  { resolution: 2 / 3 },
+);
+const aa = taa.create(root, {
+  source: screen.hdr,
+  motion: screen.motion,
+  depth: screen.depth,
+  camera: view,
+  size: surface,
+});
+```
 
 <Rules>
 
@@ -127,7 +151,34 @@ The resolve keeps depth in the alpha of history and `aa.output`. Write alpha 1 i
 
 ## Translucent and dithered drawings
 
-Particles, additive glows and dithered fades change from frame to frame without motion that explains the change. Their surroundings vary too much for the colour clamp to reject old colours, so they leave trails. A `reactive` texture the size of the source sets how much history to drop at each pixel. Write it from the drawings that need it.
+Particles, additive glows and dithered fades change from frame to frame without motion that explains the change. Their surroundings vary too much for the colour clamp to reject old colours, so they leave trails. A `reactive` texture the size of the source sets how much history to drop at each pixel. Write it from the drawings that need it:
+
+```ts twoslash
+import { d, type TgpuRoot } from 'typegpu';
+import { cameras, passes, taa, targets, type Surface } from '@typegpu/kit';
+declare const root: TgpuRoot, surface: Surface, view: cameras.View;
+// ---cut---
+const reactive = passes.output(d.f32, {
+  write: (pixel: { readonly color: d.v4f }) => {
+    'use gpu';
+    return pixel.color.w;
+  },
+});
+const screen = targets.create(root, surface, {
+  hdr: { format: 'rgba16float', sampled: true },
+  motion: { format: 'rg16float', sampled: true },
+  reactive: { format: 'r8unorm', sampled: true },
+  depth: { format: 'depth24plus', sampled: true },
+});
+const aa = taa.create(root, {
+  source: screen.hdr,
+  motion: screen.motion,
+  depth: screen.depth,
+  reactive: screen.reactive,
+  camera: view,
+  disocclusion: 0.001,
+});
+```
 
 - 0 accumulates as usual. Higher values take that share of history's weight away, up to 0.9, so some history always stays and edges stay smooth.
 - Draw opaque drawings first. One left out with `without` writes 0 over what is beneath it, while a blended one keeps it.

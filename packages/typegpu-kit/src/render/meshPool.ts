@@ -22,6 +22,8 @@ import * as workgroup from '../workgroup.ts';
 import { createTextures, keepsSecondSet, type layout, type TexturesData } from './textures.ts';
 import { decodesItself, HDR, type Decode, type ImageSource } from '../images.ts';
 
+export type { Decode };
+
 /**
  * This layout binds mesh textures, a sampler and sampling settings through
  * `pool.texturesOf(index)`, to the fragment stage. Use it in custom fragment shaders that sample

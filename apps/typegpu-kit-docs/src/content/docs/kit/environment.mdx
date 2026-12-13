@@ -109,7 +109,7 @@ Call `environment.sky(dir, sunDir, intensity, ground, zenith)` for the sky colou
 - `environment.reflection(direction, roughness)` returns the reflection along `direction` at `roughness`.
 - `environment.irradiance(normal)` returns the diffuse light on a surface facing `normal`. A white matte surface under a uniform environment of radiance 1 gets 1.
 
-`environment.occluded(material, point, visibility)` is the ambient light `sky.ambient` gives, darkened by a `visibility` from 0 to 1 on top of the material's `occlusion`. Rough reflections dim as diffuse light does. Sharp ones dim less where the surface faces the eye and more at grazing angles. Give it [ambient occlusion](/kit/environment/#ao), recorded before the passes that shade. The scene's description takes `shared: [occlusion]` and `.pipe(occlusion.inject())` to fill `ao.at`. The hook then pipes only the environment's fills:
+`environment.occluded(material, point, visibility)` is the ambient light `sky.ambient` gives, darkened by a `visibility` from 0 to 1 on top of the material's `occlusion`. Rough reflections dim as diffuse light does. Sharp ones dim less where the surface faces the eye and more at grazing angles. Give it [ambient occlusion](/kit/environment/#ao), recorded before the passes that shade. Passing `shared: [occlusion]` to the scene's description both binds its texture and fills `ao.at`. The hook then pipes only the environment's fills:
 
 ```ts twoslash
 import { tgpu } from 'typegpu';
@@ -223,7 +223,6 @@ const scene = passes
     camera: view,
     shared: [occlusion],
   })
-  .pipe(occlusion.inject())
   .pipe(light.inject());
 const shapes = [prepass.add(floor)];
 const drawn = [scene.add(floor)];
@@ -239,7 +238,7 @@ frames.animate(
 );
 ```
 
-- `shared: [occlusion]` puts the occlusion in the scene's [shared group](/kit/passes/#buffers-and-textures-of-your-own) and `.pipe(occlusion.inject())` fills `ao.at` for the lighting.
+- `shared: [occlusion]` puts the occlusion in the scene's [shared group](/kit/passes/#buffers-and-textures-of-your-own) and fills `ao.at` for the lighting.
 - Record in this order: the prepass, then `occlusion.record`, then the passes that shade.
 - Draw only opaque drawings in the prepass. A translucent surface in front of the opaque one finds no texel at its distance, so `ao.at` returns 1 there.
 - The occlusion only dims what the `ambient` hook returns. Sun and point light keep their own shadows.

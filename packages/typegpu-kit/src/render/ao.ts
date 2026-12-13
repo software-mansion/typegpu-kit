@@ -181,9 +181,15 @@ const shown = /* @__PURE__ */ bindings.layout({
   occlusion: { texture: d.texture2d(d.f32) },
 });
 
-const visibilityAt = tgpu.slot<(uv: d.v2f, distance: number) => number>(() => {
-  throw new Error('Pipe occlusion.inject() and share the occlusion before reading ao.at.');
+const missingAo = /* @__PURE__ */ tgpu.comptime((): never => {
+  throw new Error('Share the occlusion (`shared: [occlusion]`) before reading `ao.at`.');
 });
+const visibilityAt = /* @__PURE__ */ tgpu.slot<(uv: d.v2f, distance: number) => number>(
+  (_uv, _distance) => {
+    'use gpu';
+    return missingAo();
+  },
+);
 const Facing = d.struct({ normal: d.vec3f });
 
 /**

@@ -3,15 +3,25 @@ import { share, type Shared, type Shareable } from './bindings.ts';
 import { encoderOf, type Frame } from './frames.ts';
 import type { Accept, Handle } from './inject.ts';
 import type { Attachable, SizeSource, Spec } from './targets.ts';
-import type { AttachmentRef, BeginOptions, Plan, Screen, Write } from './passes.ts';
+import type {
+  AttachmentRef,
+  BeginOptions,
+  Output,
+  OutputKind,
+  Plan,
+  Screen,
+  Write,
+} from './passes.ts';
 import { recordOf } from './passShaders.ts';
 
 export const token = /* @__PURE__ */ Symbol('output');
+const FITTED = /* @__PURE__ */ Symbol.for('typegpu-kit:target-fitted');
 export interface TargetHandle extends Handle<TgpuTexture> {
   readonly name: string;
   readonly spec: Spec;
   readonly format: GPUTextureFormat;
   readonly region: SizeSource;
+  readonly [FITTED]?: () => boolean;
 }
 
 type Candidate = TargetHandle | ((...args: never[]) => unknown);
@@ -43,12 +53,32 @@ type Check<T, Depth extends boolean> = T extends (...args: never[]) => unknown
             : 'depth needs a depth format'
           : never
     : never;
+type FormatKind<F> = GPUTextureFormat extends F
+  ? OutputKind
+  : F extends `${string}uint`
+    ? 'uint'
+    : F extends `${string}sint`
+      ? 'sint'
+      : 'float';
+type CheckWrite<W, Target> = Target extends TargetHandle
+  ? W extends Output<never, never, infer K>
+    ? OutputKind extends K
+      ? never
+      : K extends FormatKind<Target['format']>
+        ? never
+        : `output writes ${K} values, but target format is ${Target['format']}`
+    : never
+  : never;
 type CheckedExtra<T> = {
   readonly [K in keyof T]: K extends 'target' | 'resolve'
     ? Accept<T[K], Check<T[K], false>>
-    : K extends keyof Extra
-      ? T[K]
-      : `${K & string} is not an option here`;
+    : K extends 'write'
+      ? T extends { readonly target: infer Target }
+        ? Accept<T[K], CheckWrite<T[K], Target>>
+        : T[K]
+      : K extends keyof Extra
+        ? T[K]
+        : `${K & string} is not an option here`;
 };
 type CheckedParts<T> = T extends readonly unknown[]
   ? {
@@ -58,7 +88,7 @@ type CheckedParts<T> = T extends readonly unknown[]
       >;
     }
   : T;
-export type Safe<A> = {
+export type Safe<A, _P = Plan> = {
   readonly [K in keyof A]: K extends 'color' | 'resolve'
     ? Accept<A[K], Check<A[K], false>>
     : K extends 'depth' | 'depthTest'
@@ -87,6 +117,18 @@ const storeOf = (target: AttachmentRef): GPUStoreOp =>
   !screen(target) && target.transient ? 'discard' : 'store';
 const schemaOf = (format: GPUTextureFormat) =>
   format.endsWith('uint') ? d.vec4u : format.endsWith('sint') ? d.vec4i : d.vec4f;
+const formatKind = (format: GPUTextureFormat): OutputKind =>
+  format.endsWith('uint') ? 'uint' : format.endsWith('sint') ? 'sint' : 'float';
+const schemaKind = (type: string): OutputKind =>
+  type === 'u32' || type.endsWith('u')
+    ? 'uint'
+    : type === 'i32' || type.endsWith('i')
+      ? 'sint'
+      : 'float';
+const unfitted = () =>
+  new Error(
+    'The targets do not match the size or resolution they follow. Call `fit()` on the set once a frame, before recording into it.',
+  );
 const view = (target: AttachmentRef, frame: Frame | undefined, at: number) =>
   screen(target) ? target.view(frame!) : target.layers[at];
 
@@ -189,6 +231,15 @@ export function normalize(root: TgpuRoot, plan: Plan) {
       all.push(resolve);
     }
     const writer = write && recordOf(write);
+    if (writer) {
+      const actual = schemaKind(writer.schema.type);
+      const expected = formatKind(target.format);
+      if (actual !== expected) {
+        throw new Error(
+          `passes: output '${key}' writes ${actual} values into ${target.format}, which holds ${expected}.`,
+        );
+      }
+    }
     return {
       key,
       primary: key === 'color',
@@ -304,6 +355,9 @@ export function normalize(root: TgpuRoot, plan: Plan) {
           }),
     };
     // Acquiring a surface can commit a resize.
+    for (const each of targets) {
+      if (each[FITTED]?.() === false) throw unfitted();
+    }
     const cropped = checkSizes(all);
     const group = shared && groupFor(root, shared, writable, at);
     const begun = encoderOf(target).beginRenderPass({

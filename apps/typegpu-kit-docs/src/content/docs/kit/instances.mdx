@@ -67,7 +67,41 @@ frames.animate(loop);
 
 ## Borrowed rows
 
-Use `instances.create` when the set owns its transforms. When a simulation already has [rows](/kit/table/#borrowed-rows), call `instances.from(root, rows, options)`. Supply `geometry` from `meshPool.source(pool, mesh)`, `place` to transform each row and `surface` to shade it. Give it `draws` for an indirect draw or `list` to visit the list's capacity. The drawing borrows the rows, geometry and selection.
+Use `instances.create` when the set owns its transforms. When a simulation already has [rows](/kit/table/#borrowed-rows), call `instances.from(root, rows, options)`. Supply `geometry` from `meshPool.source(pool, mesh)`, `place` to transform each row and `surface` to shade it. Give it `draws` for an indirect draw or `list` to visit the list's capacity. The drawing borrows the rows, geometry and selection:
+
+```ts twoslash
+import { d, type TgpuRoot } from 'typegpu';
+import { instances, lists, meshPool, shading, table } from '@typegpu/kit';
+declare const root: TgpuRoot;
+const pool = meshPool.create(root, { capacity: 4 });
+declare const ball: meshPool.Mesh;
+// ---cut---
+const Orb = table.define('Orb', {
+  host: { tint: d.vec3f },
+  device: { position: d.vec3f },
+});
+const orbs = table.create(root, Orb, { capacity: 128 });
+const live = lists.create(root, { capacity: 128, alive: orbs.alive });
+const drawn = instances.from(root, orbs, {
+  geometry: meshPool.source(pool, ball),
+  pool,
+  list: live.group(0),
+  place: (row) => {
+    'use gpu';
+    return { position: row.position, rotation: d.vec4f(0, 0, 0, 1), scale: d.vec3f(1) };
+  },
+  material: (pixel) => {
+    'use gpu';
+    return shading.Material({
+      color: pixel.instance.tint,
+      roughness: 0.4,
+      metallic: 0,
+      emission: d.vec3f(0),
+      occlusion: 1,
+    });
+  },
+});
+```
 
 ## Rows
 

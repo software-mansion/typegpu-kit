@@ -901,12 +901,19 @@ it('keeps a scoped compile limit through async drawing setup and late additions'
   expect(peak).toBe(1);
 });
 
-it('reports bad handles and keys at the offending property', () => {
+it('reports bad handles, mismatched output formats and bad keys at the offending property', () => {
   const { root } = recordingRoot();
   const t = targets.create(root, size, {
     hdr: targets.HDR,
     depth: targets.DEPTH,
+    ids: { format: 'r32uint' },
     scratch: { format: 'r32float', storage: true, render: false },
+  });
+  const idWrite = passes.output(d.u32, {
+    write: () => {
+      'use gpu';
+      return d.u32(1);
+    },
   });
   // @ts-expect-error storage-only attachment
   expect(() => passes.create(root, { color: t.scratch })).toThrow('storage-only');
@@ -914,10 +921,37 @@ it('reports bad handles and keys at the offending property', () => {
   expect(() => passes.create(root, { color: () => t.hdr })).toThrow('handle');
   // @ts-expect-error depth format in a color slot
   expect(() => passes.create(root, { color: t.depth })).toThrow('color format');
+  expect(() =>
+    // @ts-expect-error float output into uint target
+    passes.create(root, { outputs: { ids: { target: t.ids, write: shaded } } }),
+  ).toThrow('writes float values into r32uint');
+  expect(() =>
+    // @ts-expect-error uint output into float target
+    passes.create(root, { outputs: { hdr: { target: t.hdr, write: idWrite } } }),
+  ).toThrow('writes uint values into rgba16float');
   // @ts-expect-error invalid plan key
   passes.create(root, { color: t.hdr, colour: t.hdr });
   // @ts-expect-error invalid output option
   passes.create(root, { outputs: { hdr: { target: t.hdr, wirte: shaded } } });
+});
+
+it('throws when a pass draws into targets whose size or resolution changed without fit()', () => {
+  const { root } = recordingRoot();
+  const source = { width: 64, height: 32 };
+  let scale = 1;
+  const screen = targets.create(root, source, { hdr: targets.HDR }, { resolution: () => scale });
+  screen.fit();
+  const pass = passes.create(root, { color: screen.hdr });
+  const { encoder } = watch();
+  pass.begin(encoder).end();
+  source.width = 128;
+  expect(() => pass.begin(encoder)).toThrow('Call `fit()`');
+  screen.fit();
+  pass.begin(encoder).end();
+  scale = 0.5;
+  expect(() => pass.begin(encoder)).toThrow('Call `fit()`');
+  screen.fit();
+  pass.begin(encoder).end();
 });
 it('gives last frame’s vertex to a `vary` made with `tgpu.fn`, which hides its parameters', () => {
   const { root } = recordingRoot();

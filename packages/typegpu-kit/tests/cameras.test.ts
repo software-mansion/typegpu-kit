@@ -852,7 +852,7 @@ describe('camera accessor', () => {
     });
 
     expect(() => pipeline.initSync()).toThrow(
-      'vertexFn:vertex: The pipeline is missing a fill for `cameras.current`. Create it from `root.pipe(view.inject())`, where `view` is a `cameras.orbit`, `cameras.flat`, `cameras.custom` or `cameras.layered`.',
+      'vertexFn:vertex: The pipeline is missing a fill for `cameras.current`. Pass `camera: view` to `passes.create`, or create the pipeline from `root.pipe(view.inject())`, where `view` is a `cameras.orbit`, `cameras.flat`, `cameras.custom` or `cameras.layered`.',
     );
   });
 });

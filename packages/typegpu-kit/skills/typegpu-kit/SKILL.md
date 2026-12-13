@@ -55,7 +55,7 @@ Look up each feature here before writing it. Each line names its modules and a f
   - Thousands of objects, most off screen: `renderer({ cull: true })`; [forest](../../docs/examples/forest/).
   - Distant trees, crowds or props as cards: `impostors` (`@typegpu/kit/impostors`); [impostors](../../docs/kit/instances.md#impostors), [quiver-trees](../../docs/examples/quiver-trees/).
   - A model whose files sit beside it: `gltf.load` (`@typegpu/kit/gltf`); [models in several files](../../docs/kit/gltf.md#models-in-several-files).
-  - People, animals, walking characters: `poses` (`@typegpu/kit/poses`); [poses](../../docs/kit/instances.md#poses), [night-market/people.ts](../../docs/examples/night-market/people.ts).
+  - People, animals, walking characters, and a joint's position on the CPU: `poses` (`@typegpu/kit/poses`); [poses](../../docs/kit/instances.md#poses), [night-market/people.ts](../../docs/examples/night-market/people.ts).
   - Wires, cables, outlines, paths: `lines`; [survey-model/contours.ts](../../docs/examples/survey-model/contours.ts).
   - Lines, joins and circles in a shader of your own: `polylineVariableWidth`, `lineVariableWidth`, `circle`; [lines](../../docs/kit/lines.md).
   - Trails: `trails`, or composable `trails.ribbon`; [trails](../../docs/kit/particles.md#trails), [solar-system/comets.ts](../../docs/examples/solar-system/comets.ts).
@@ -72,7 +72,7 @@ Look up each feature here before writing it. Each line names its modules and a f
 - Input
   - Turn, pan and zoom: `cameras.orbit` and `web.orbitControls`, or `cameras.turn` and `cameras.pan` from any drag.
   - Custom camera projection or zero-root view: `cameras.define` and `cameras.project`; [a view for a pass](../../docs/kit/cameras.md#a-view-for-a-pass).
-  - Click or hover an object: `picker`; [picker](../../docs/kit/readback.md#picker), [dominoes/topple.ts](../../docs/examples/dominoes/topple.ts).
+  - Click, hover, box-select or exact-shape pick an object: `picker` (`box`, `pick`); [picker](../../docs/kit/readback.md#picker), [dominoes/topple.ts](../../docs/examples/dominoes/topple.ts).
   - Rays through an off-axis or sheared projection: `cameras.custom`, `view.rayAt` and `cameras.rayOf`; [a camera of your own](../../docs/kit/cameras.md#a-camera-of-your-own).
   - The ground under the pointer: `web.pointer`, then `view.rayAt` and `cameras.hitHeight`.
   - DOM over a world point: `view.projectAt`, 0 to 1 across the surface, +y down, as `view.rayAt` takes.
