@@ -1,7 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GpuCommand } from '../../src/debug/instrument.ts';
 import type { Access, GpuResource } from '../../src/debug/metadata.ts';
-import { createRecorder, nameAt, perFrame } from '../../src/debug/recorder.ts';
+import {
+  createBreakdown,
+  createRecorder,
+  nameAt,
+  passKeys,
+  perFrame,
+  type TimedCommand,
+} from '../../src/debug/recorder.ts';
 
 const resource = (id: number, label: string): GpuResource => ({ id, kind: 'buffer', label });
 
@@ -355,6 +362,29 @@ describe('recorder', () => {
     expect(recorder.detail()).toBe('pass');
     recorder.frameStarted(210);
     expect(recorder.splitComputePasses()).toBe(false);
+  });
+
+  it('divides passes alike in label and pipelines by their debug groups and turn', () => {
+    const breakdown = createBreakdown('dispatch');
+    const split = ['water', 'cloth', 'cloth'].flatMap((name, pass) =>
+      ['a', 'b'].map((step) => ({
+        ...(command(step, [], 1) as TimedCommand),
+        group: 'simulate',
+        groups: [name, step],
+        encoderGroups: [name],
+        pass,
+        split: true,
+      })),
+    );
+    breakdown.learn(split, [1, 3, 3, 1, 1, 3], passKeys(split));
+
+    // The next frame skips the water
+    const pass = { ...command('a + b'), label: 'simulate', groups: ['cloth'] };
+    const whole = [3, 4].map((number) => ({ ...pass, pass: number }));
+    const keys = passKeys(whole);
+    const shares: number[] = [];
+    for (const each of whole) breakdown.divide(each, keys.get(each), 4, (_, ms) => shares.push(ms));
+    expect(shares).toEqual([3, 1, 1, 3]);
   });
 
   it('names dispatches by their debug groups per group, and by their pipeline elsewhere', () => {
