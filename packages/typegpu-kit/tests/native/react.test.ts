@@ -152,18 +152,23 @@ it.each(['js', 'worker'] as const)(
       recordingDevice(),
       scene,
     );
-    const onFrame = vi.fn(() => 2);
 
-    view.render({ options: { label: 'second', onFrame }, settings: { on } });
+    view.render({ options: { label: 'second', onFrame: () => 2 }, settings: { on } });
     layout();
     await fake.settle();
     await display(0);
+
+    const onFrame = vi.fn(() => 3);
+    view.render({ options: { label: 'latest', onFrame }, settings: { on } });
+    await display(16);
+    expect(onFrame.mock.calls).toEqual([['second']]);
+    expect(results).toEqual(on === 'js' ? [2, 3] : [undefined, undefined]);
+    expect(started).toHaveLength(1);
+
     view.render({ options: { label: 'third' }, settings: { on, alphaMode: 'premultiplied' } });
     await fake.settle();
 
     expect(started.map(({ label }) => label)).toEqual(['second', 'third']);
-    expect(onFrame.mock.calls).toEqual([['second']]);
-    expect(results).toEqual([on === 'js' ? 2 : undefined]);
   },
 );
 

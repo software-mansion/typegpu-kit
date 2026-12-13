@@ -156,7 +156,7 @@ it('refuses a plain createScene, an unshareable device and failing options befor
   const device = recordingRoot().root.device;
   const failing = {
     get onFrame(): never {
-      throw new Error('options');
+      throw new Error('unreadable onFrame');
     },
   };
   const worker = vi.spyOn(nativeRuntimes, 'worker');
@@ -167,7 +167,7 @@ it('refuses a plain createScene, an unshareable device and failing options befor
   expect(() => host(fake.worklet(counting), {}, { ...options, device })).toThrow(
     "The device lacks implicit-device-synchronization, so two threads can't share it. Request the feature in requiredFeatures",
   );
-  expect(() => host(counting, failing, options)).toThrow('options');
+  expect(() => host(fake.worklet(counting), failing, options)).toThrow('unreadable onFrame');
   expect(worker).not.toHaveBeenCalled();
   expect(() => host(counting, {}, { ...options, device, on: 'js' })).not.toThrow();
 });

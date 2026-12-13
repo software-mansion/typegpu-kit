@@ -108,8 +108,20 @@ export function host<Options, S extends Scene>(
     attach,
     onError,
     on = 'worker',
-    ...surfaceOptions
   } = hosting;
+  const { pixelRatio, maxPixelRatio, size, format, alphaMode, usage, colorSpace, toneMapping } =
+    hosting;
+  // The worklet copies these, so name each one and read it through any getter
+  const surfaceOptions = {
+    pixelRatio,
+    ...(maxPixelRatio === undefined ? {} : { maxPixelRatio }),
+    ...(size === undefined ? {} : { size }),
+    ...(format === undefined ? {} : { format }),
+    ...(alphaMode === undefined ? {} : { alphaMode }),
+    ...(usage === undefined ? {} : { usage }),
+    ...(colorSpace === undefined ? {} : { colorSpace }),
+    ...(toneMapping === undefined ? {} : { toneMapping }),
+  };
   const where = typeof on === 'string' ? `the ${on} runtime` : on.name;
 
   if (on !== 'js' && !isWorkletFunction(createScene)) {
