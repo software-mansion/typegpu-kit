@@ -1,4 +1,4 @@
-import { particles, pipelines, type CameraBase, type Particle } from '@typegpu/kit';
+import { particles, pipelines, type Frame, type Particle } from '@typegpu/kit';
 import { d, std, type TgpuRoot, type TgpuComputePass } from 'typegpu';
 
 /** Dust colour and opacity. Opaque dust lies on the front card, beside the sprites. */
@@ -23,17 +23,17 @@ const twinkle = (spark: Particle, local: d.v2f) => {
 };
 
 /** Dust kicked up by landings and stomps, and sparkles from taken coins. */
-export function createEffects(root: TgpuRoot, camera: CameraBase, options: { step: number }) {
+export function createEffects(root: TgpuRoot, options: { step: number }) {
   const { step } = options;
   const shared = { step, dimensions: 2 } as const;
-  const dust = particles.create(root, camera, {
+  const dust = particles.create(root, {
     ...shared,
     capacity: 512,
     blend: 'over',
     shade: dot,
     settings: { gravity: [0, 2, 0], drag: 6 },
   });
-  const sparks = particles.create(root, camera, {
+  const sparks = particles.create(root, {
     ...shared,
     capacity: 256,
     blend: 'add',
@@ -47,9 +47,9 @@ export function createEffects(root: TgpuRoot, camera: CameraBase, options: { ste
     /** Add its drawing after the dust's. */
     sparks,
 
-    spawn(pass: TgpuComputePass) {
-      dust.spawn(pass);
-      sparks.spawn(pass);
+    spawn(pass: TgpuComputePass, frame: Frame) {
+      dust.spawn(pass, frame);
+      sparks.spawn(pass, frame);
     },
     compact(pass: TgpuComputePass, ahead: number) {
       dust.compact(pass, ahead);

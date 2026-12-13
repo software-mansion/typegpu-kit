@@ -62,9 +62,9 @@ export function createLook(
   const early = targets.create(root, surface, {
     depth: { format: 'depth32float', scale: 0.5, sampled: true },
   });
-  const prepass = passes.create(root, early, { depth: passes.depth }).pipe(view.inject());
+  const prepass = passes.create(root, { depth: early.depth, camera: view });
   const occlusion = ao.create(root, view, {
-    depth: () => early.textures.depth,
+    depth: early.depth,
     temporal: true, // turns its directions each frame for TAA to average
     settings: { radius: options.crease, power: 3 },
     enabled: () => stages.occlusion,
@@ -86,18 +86,19 @@ export function createLook(
     depth: { format: 'depth24plus', sampled: true },
   });
   const aa = taa.create(root, {
-    source: () => screen.textures.hdr,
-    depth: () => screen.textures.depth,
+    source: screen.hdr,
+    depth: screen.depth,
     camera: view,
   });
   const scene = passes
-    .create(
-      root,
-      screen,
-      { hdr: passes.color, depth: passes.depth },
-      { jitter: aa.jitter, shared: { ao: occlusion.part } },
-    )
-    .pipe(view.inject())
+    .create(root, {
+      color: screen.hdr,
+      depth: screen.depth,
+      camera: view,
+      jitter: aa.jitter,
+      shared: [occlusion],
+    })
+    .pipe(occlusion.inject())
     .beneath(light.inject());
   const glow = bloom.create(root, { source: aa });
   const final = finish.create(root, { format: surface.format, source: aa, glow, grade: dusk });

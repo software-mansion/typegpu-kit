@@ -1,16 +1,19 @@
-import { cameras, targets, bloom, dof, exposure, fxaa, finish, taa } from '@typegpu/kit';
+import { cameras, targets, bloom, dof, post, finish, taa } from '@typegpu/kit';
 import type { Fixtures } from './harness.ts';
 
 const size = { width: 64, height: 36 };
 
 /** The picture a scene drew, sampled, as the finish passes read it. */
-const screenOf = (root: Parameters<typeof targets.create>[0]) =>
-  targets.create(root, size, {
+const screenOf = (root: Parameters<typeof targets.create>[0]) => {
+  const screen = targets.create(root, size, {
     hdr: { format: 'rgba16float', sampled: true },
     ldr: { format: 'rgba8unorm', sampled: true },
     motion: { format: 'rg16float', sampled: true },
     depth: { format: 'depth24plus', sampled: true },
   });
+  screen.fit();
+  return screen;
+};
 
 export const fixtures: Fixtures = {
   'kit/bloom': {
@@ -18,7 +21,7 @@ export const fixtures: Fixtures = {
       const screen = screenOf(root);
       return {
         create: () => {
-          const glow = bloom.create(root, { source: () => screen.textures.hdr, levels: 3 });
+          const glow = bloom.create(root, { source: screen.hdr, levels: 3 });
           return {
             frame: ({ encoder }) => {
               screen.fit();
@@ -37,10 +40,7 @@ export const fixtures: Fixtures = {
       const view = cameras.orbit(root, { size, target: [0, 0, 0], distance: 5 });
       return {
         create: () => {
-          const blur = dof.create(root, view, {
-            source: () => screen.textures.hdr,
-            depth: () => screen.textures.depth,
-          });
+          const blur = dof.create(root, { camera: view, source: screen.hdr, depth: screen.depth });
           return {
             frame: ({ encoder }) => {
               screen.fit();
@@ -53,12 +53,12 @@ export const fixtures: Fixtures = {
     },
   },
 
-  'kit/exposure': {
+  'kit/finish.exposure': {
     setup: (root) => {
       const screen = screenOf(root);
       return {
         create: () => {
-          const eye = exposure.create(root, { source: () => screen.textures.hdr });
+          const eye = finish.exposure(root, { source: screen.hdr });
           return {
             frame: ({ encoder, dt }) => {
               screen.fit();
@@ -71,14 +71,14 @@ export const fixtures: Fixtures = {
     },
   },
 
-  'kit/fxaa': {
+  'kit/post': {
     setup: (root, surface) => {
       const screen = screenOf(root);
       return {
         create: () => {
-          const smooth = fxaa.create(root, {
+          const smooth = post.fxaa(root, {
             format: surface.format,
-            source: () => screen.textures.ldr,
+            source: screen.ldr,
           });
           return {
             frame: (frame) => {
@@ -101,7 +101,7 @@ export const fixtures: Fixtures = {
   'kit/finish': {
     setup: (root, surface) => {
       const screen = screenOf(root);
-      const glow = bloom.create(root, { source: () => screen.textures.hdr, levels: 3 });
+      const glow = bloom.create(root, { source: screen.hdr, levels: 3 });
       // The bloom's groups and pipelines are made at its first `record`, which is setup's.
       const encoder = root.createCommandEncoder();
       glow.record(encoder);
@@ -110,7 +110,7 @@ export const fixtures: Fixtures = {
         create: () => {
           const final = finish.create(root, {
             format: surface.format,
-            source: () => screen.textures.hdr,
+            source: screen.hdr,
             glow,
           });
           return {
@@ -139,9 +139,9 @@ export const fixtures: Fixtures = {
       return {
         create: () => {
           const aa = taa.create(root, {
-            source: () => screen.textures.hdr,
-            motion: () => screen.textures.motion,
-            depth: () => screen.textures.depth,
+            source: screen.hdr,
+            motion: screen.motion,
+            depth: screen.depth,
             camera: view,
           });
           return {

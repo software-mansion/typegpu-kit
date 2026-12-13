@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, expectTypeOf, it } from 'vitest';
-import { gltf } from '../../src/index.ts';
+import * as gltf from '../../src/gltf/read.ts';
 import { builder, glb } from './glb.ts';
 
 // KayKit's hex_grass tile (CC0, Kay Lousberg), packed by gltf-transform as floats, and again

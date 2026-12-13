@@ -1,4 +1,4 @@
-import { environment, lighting, particles, table, type CameraBase } from '@typegpu/kit';
+import { environment, lighting, particles, table } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
 import { srgbToLinear } from '@typegpu/color';
 import { d, std, type TgpuRoot } from 'typegpu';
@@ -62,7 +62,7 @@ const EMBERS = {
  * The well's light, a warm spot out of view, and the embers drifting past it, stepped every `step`
  * seconds.
  */
-export function createStage(root: TgpuRoot, camera: CameraBase, options: { step: number }) {
+export function createStage(root: TgpuRoot, options: { step: number }) {
   const { step } = options;
   const lamps = table.create(root, lighting.SpotLight, {
     capacity: 1,
@@ -80,7 +80,7 @@ export function createStage(root: TgpuRoot, camera: CameraBase, options: { step:
   });
   lamps.flush();
 
-  const embers = particles.create(root, camera, {
+  const embers = particles.create(root, {
     capacity: 128,
     step,
     shade: particles.glowingDisc,

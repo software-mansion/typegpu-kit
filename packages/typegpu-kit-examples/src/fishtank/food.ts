@@ -1,13 +1,12 @@
 import {
   cameras,
-  liveLists,
+  lists,
   Particle,
   particles,
   passes,
   pipelines,
   readback,
   table,
-  type CameraBase,
   type RowId,
 } from '@typegpu/kit';
 import type { Injectable } from '@typegpu/kit/inject';
@@ -86,7 +85,6 @@ export interface FoodOptions {
   /** The length of a step in seconds; see `particles.Options.step`. */
   readonly step: number;
   readonly time: TgpuUniform<d.F32>;
-  readonly camera: CameraBase;
   readonly water: Injectable;
 }
 
@@ -95,9 +93,9 @@ export function createFood(root: TgpuRoot, options: FoodOptions) {
   const { capacity, time } = options;
 
   const rows = table.create(root, Pellet, { capacity });
-  const live = liveLists.create(root, { ...rows.live(), draws: [cube] });
+  const live = lists.create(root, { ...rows.live(), draws: [cube] });
 
-  const crumbs = particles.create(root, options.camera, {
+  const crumbs = particles.create(root, {
     capacity: 2048,
     step: options.step,
     blend: 'over',

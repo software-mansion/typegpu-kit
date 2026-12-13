@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { gltf, type meshPool, type poses } from '../../src/index.ts';
+import * as gltf from '../../src/gltf/read.ts';
+import type * as meshPool from '../../src/render/meshPool.ts';
+import type * as poses from '../../src/render/poses.ts';
 import { builder } from './glb.ts';
 
 /** The values with -0 as 0, which `toEqual` tells apart. */

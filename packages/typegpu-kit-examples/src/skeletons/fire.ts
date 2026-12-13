@@ -1,4 +1,12 @@
-import { cameras, Particle, particles, pipelines, shading, type Lighting } from '@typegpu/kit';
+import {
+  type Frame,
+  cameras,
+  Particle,
+  particles,
+  pipelines,
+  shading,
+  type Lighting,
+} from '@typegpu/kit';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 
 type Vec3 = readonly [number, number, number];
@@ -71,12 +79,11 @@ const sunless: shading.SunShadowHook = () => {
  */
 export function createFire(
   root: TgpuRoot,
-  view: cameras.CameraBase,
   light: Lighting,
   options: { rims: readonly Vec3[]; step: number },
 ) {
   const { rims, step } = options;
-  const fire = particles.create(root, view, {
+  const fire = particles.create(root, {
     capacity: 768,
     step,
     update: rise,
@@ -85,7 +92,7 @@ export function createFire(
     label: 'fire',
     settings: { gravity: [0, 0, 0], drag: 0.6 },
   });
-  const smoke = particles.create(root, view, {
+  const smoke = particles.create(root, {
     capacity: 384,
     step,
     blend: 'over',
@@ -147,9 +154,9 @@ export function createFire(
     drawings: [smoke.drawing, fire.drawing],
 
     /** Spawns what the streams owe, takes `steps` steps and lists the particles to draw. */
-    record(pass: TgpuComputePass, steps: number, ahead: number) {
-      fire.spawn(pass);
-      smoke.spawn(pass);
+    record(pass: TgpuComputePass, frame: Frame, steps: number, ahead: number) {
+      fire.spawn(pass, frame);
+      smoke.spawn(pass, frame);
       for (let s = 0; s < steps; s++) {
         fire.step(pass);
         smoke.step(pass);

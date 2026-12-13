@@ -9,7 +9,7 @@ const indexed = (count: number) => Array<string>(count).fill('draw-indexed-indir
  */
 const STEP = [...SORTING, ...Array<string>(4).fill('dispatch')];
 /**
- * The dust's liveLists, the poses, the pick, the hovered name, the cards' frames, and culling the
+ * The dust's lists, the poses, the pick, the hovered name, the cards' frames, and culling the
  * skins, the cards and the scenery for the eye and the sun.
  */
 const PER_FRAME = 18;

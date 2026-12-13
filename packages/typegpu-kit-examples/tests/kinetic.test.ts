@@ -59,5 +59,5 @@ describeExample(
       expect(bakes() - before).toBe(5);
     });
   },
-  { pipelines: 18 },
+  { pipelines: 17 },
 );

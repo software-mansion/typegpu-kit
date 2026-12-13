@@ -1,25 +1,31 @@
-import { bindings, cameras, finish, targets } from '@typegpu/kit';
+import * as bindings from '../../src/bindings.ts';
+import * as cameras from '../../src/cameras.ts';
+import * as finish from '../../src/post/finish.ts';
+import * as targets from '../../src/targets.ts';
 import { recordingRoot } from '@typegpu/kit/testing';
 import { d, std, tgpu } from 'typegpu';
-import { describe, expect, it } from 'vitest';
-import { dof } from '../../src/index.ts';
+import { describe, expect, expectTypeOf, it } from 'vitest';
+import * as dof from '../../src/post/dof.ts';
 import { recorded } from '../recorded.ts';
 
-function setup(options: { radius?: dof.Radius; rings?: 2 | 3 } = {}) {
+function setup(options: { autofocus?: boolean; radius?: dof.Radius; rings?: 2 | 3 } = {}) {
   const recording = recordingRoot();
   const { root } = recording;
   const size = { width: 64, height: 32 };
   const screen = targets.create(root, size, {
     hdr: { format: 'rgba16float', sampled: true },
   });
+  screen.fit();
   const early = targets.create(root, size, {
     depth: { format: 'depth32float', scale: 0.5, sampled: true },
   });
+  early.fit();
   const view = cameras.orbit(root, { size, target: [0, 0, 0], distance: 6 });
-  const before = recording.log.alive();
-  const blur = dof.create(root, view, {
-    source: () => screen.textures.hdr,
-    depth: () => early.textures.depth,
+  const before = recording.log.alive({ uniforms: false });
+  const blur = dof.create(root, {
+    camera: view,
+    source: screen.hdr,
+    depth: early.depth,
     ...options,
   });
   const frame = () => {
@@ -51,12 +57,20 @@ const focusBand = (color: d.v3f, uv: d.v2f) => {
 /** Counts the gather's loads of the half-resolution picture. */
 const loads = (wgsl: string) => wgsl.match(/textureLoad\(prepared,/g)?.length;
 
+const distanceAt = (uv: d.v2f) => {
+  'use gpu';
+  return uv.y;
+};
+const customRadius = (distance: number) => {
+  'use gpu';
+  return distance * 0.01;
+};
+
 describe('dof', () => {
   it('prepares, tiles, reaches, gathers and composites in five passes, writing nothing in a steady frame', async () => {
-    const { recording, blur, frame } = setup();
+    const { recording, blur, frame, before } = setup();
     await blur.initAsync();
-    // The five passes and the kernel that moves the focus after an aim
-    expect(recording.log.pipelines).toBe(6);
+    expect(recording.log.pipelines).toBe(5);
     const drawn = recording.log.shaders.filter((wgsl) => wgsl.includes('@fragment'));
     for (const wgsl of drawn) expect(wgsl).not.toContain('var<storage');
 
@@ -74,8 +88,17 @@ describe('dof', () => {
     expect(recording.log.counts()).toEqual(counts);
     expect(recording.log.writes.length).toBe(writes);
 
-    // After an aim, each frame moves the focus and copies it into the settings, writing its dt
-    blur.aim(0.5, 0.5);
+    expect(blur.aim).toBeUndefined();
+    expect(recording.log.alive({ uniforms: false })).toHaveLength(before.length + 5);
+    blur.destroy();
+    expect(recording.log.alive({ uniforms: false })).toEqual(before);
+  });
+
+  it('only allocates a focus kernel when requested', async () => {
+    const { recording, blur, frame } = setup({ autofocus: true });
+    await blur.initAsync();
+    expect(recording.log.pipelines).toBe(6);
+    blur.aim!(0.5, 0.5);
     frame();
     const aimed = recording.log.writes.length;
     expect(recorded(recording.log, frame).slice(0, 5)).toEqual([
@@ -109,10 +132,13 @@ describe('dof', () => {
     const early = targets.create(root, size, {
       depth: { format: 'depth32float', sampled: true },
     });
+    screen.fit();
+    early.fit();
     const view = cameras.orbit(root, { size, target: [0, 0, 0], distance: 6 });
-    const blur = dof.create(root, view, {
-      source: () => screen.textures.hdr,
-      depth: () => early.textures.depth,
+    const blur = dof.create(root, {
+      camera: view,
+      source: screen.hdr,
+      depth: early.depth,
       radius: underCursor,
     });
     await blur.initAsync();
@@ -134,10 +160,11 @@ describe('dof', () => {
 
   it('shows the circle through a shared part that follows a resize, keeping the pipelines', () => {
     const { recording, root, size, screen, early, blur, frame } = setup();
-    const shared = bindings.share(root, { blur: blur.part });
+    const shared = bindings.share(root, [blur]);
     const focusView = finish.create(root, {
       format: 'bgra8unorm',
       source: blur,
+      shared,
       grade: tgpu.fn(focusBand).pipe(blur.inject()),
     });
     const output = root.createTexture({ size: [64, 32], format: 'bgra8unorm' }).$usage('render');
@@ -149,14 +176,14 @@ describe('dof', () => {
           { view: output.createView('render'), loadOp: 'clear', storeOp: 'store' },
         ],
       });
-      shown.setBindGroup(shared.layout, shared.group());
+
       focusView.draw(shown);
       shown.end();
       encoder.submit();
     };
     record();
     const wgsl = recording.log.shaders.find((code) => code.includes('fn focusBand'))!;
-    expect(wgsl.match(/var blur_prepared: texture_2d<f32>/g)).toHaveLength(1);
+    expect(wgsl.match(/var part0_prepared: texture_2d<f32>/g)).toHaveLength(1);
 
     const pipelines = recording.log.pipelines;
     const textures = recording.log.textures;
@@ -170,16 +197,70 @@ describe('dof', () => {
     frame();
   });
 
-  it('asks for a shared part when a pipeline holds the picture and the source resizes', () => {
-    const { root, size, screen, blur, frame } = setup();
-    const kernel = tgpu.computeFn({ workgroupSize: [1] })(() => {
-      'use gpu';
-      dof.circle(d.vec2f());
+  it('shares only textures with the finish pass and skips the full-size output', async () => {
+    const { root, recording, screen, early, view } = setup();
+    const before = recording.log.textures;
+    const lens = dof.gather(root, { source: screen.hdr, camera: view, depth: early.depth });
+    expect(recording.log.textures - before).toBe(0);
+    expect(Object.keys(lens.part.entries)).toEqual(['prepared', 'blurred', 'depth']);
+    const finishPass = finish.create(root, {
+      source: screen.hdr,
+      glow: screen.hdr,
+      format: 'bgra8unorm',
+      shared: [lens],
+      beforeTone: lens.composite,
     });
-    root.pipe(blur.inject()).createComputePipeline({ compute: kernel }).initSync();
-    size.width = 128;
-    screen.fit();
-    expect(frame).toThrow('bindings.share(root, { blur: blur.part })');
+    const pipelines = recording.log.pipelines;
+    await lens.initAsync();
+    expect(recording.log.pipelines - pipelines).toBe(4);
+    await finishPass.initAsync();
+    const final = recording.log.shaders.find((code) => code.includes('part0_blurred'))!;
+    expect(new Set(final.match(/@group\(\d+\)/g)).size).toBe(4);
+    expect(final.match(/: texture_(?:depth_)?2d/g)).toHaveLength(5);
+    expect(final.match(/: sampler;/g)).toHaveLength(2);
+    expect(final.match(/var<uniform>/g)?.length).toBeLessThanOrEqual(12);
+    const encoder = root.createCommandEncoder();
+    expect(recorded(recording.log, () => lens.record(encoder))).toEqual([
+      ...pass,
+      ...pass,
+      ...pass,
+      ...pass,
+    ]);
+    expect(recording.log.textures - before).toBe(4);
+    finishPass.record(
+      encoder,
+      root
+        .unwrap(root.createTexture({ size: [64, 32], format: 'bgra8unorm' }).$usage('render'))
+        .createView(),
+    );
+    encoder.submit();
+  });
+
+  it('accepts only a complete camera or custom lens for either factory', () => {
+    const { root, screen, view, early } = setup();
+    const source = screen.hdr;
+    for (const make of [dof.create, dof.gather]) {
+      const lens = make(root, { source, distanceAt, radius: customRadius });
+      expect(Object.keys(lens.part.entries)).toEqual(['prepared', 'blurred']);
+      expect(lens.aim).toBeUndefined();
+      lens.destroy();
+      type Input = Parameters<typeof make>[1];
+      expectTypeOf({ source, camera: view }).not.toExtend<Input>();
+      expectTypeOf({ source, distanceAt }).not.toExtend<Input>();
+      expectTypeOf({
+        source,
+        distanceAt,
+        radius: customRadius,
+        camera: view,
+        depth: early.depth,
+      }).not.toExtend<Input>();
+      expectTypeOf({
+        source,
+        distanceAt,
+        radius: customRadius,
+        autofocus: true,
+      }).not.toExtend<Input>();
+    }
   });
 
   it('refuses rings other than 2 or 3', () => {

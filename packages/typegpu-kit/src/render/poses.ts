@@ -267,7 +267,7 @@ export interface Poses<C extends string = string, L extends string = string> ext
    */
   inject(): Inject;
   /** Compiles the kernel that finds the joints. Calling it is optional. */
-  initAsync(): Promise<void>;
+  initAsync(compile?: pipelines.Compile): Promise<void>;
   /** Destroys the table and the key, span, rig and joint buffers. */
   destroy(): void;
 }
@@ -1672,7 +1672,7 @@ export function create<const C extends string, const L extends string = never>(
 
     inject: () => inject,
 
-    initAsync: () => pipelines.compile([finding]),
+    initAsync: (compile = pipelines.compile) => compile([finding]),
 
     destroy,
     [Symbol.dispose]: destroy,

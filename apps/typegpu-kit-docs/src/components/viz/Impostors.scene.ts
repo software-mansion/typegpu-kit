@@ -1,3 +1,4 @@
+import * as impostors from '@typegpu/kit/impostors';
 import {
   cameras,
   passes,
@@ -6,7 +7,6 @@ import {
   type Frame,
   type Surface,
   finish,
-  impostors,
   instances,
   lighting,
   materials,
@@ -292,18 +292,18 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     hdr: { format: HDR, sampled: true },
   });
   const scene = passes
-    .create(
-      root,
-      screen,
-      { scene: passes.color, depth: passes.depth },
-      { resolve: { scene: 'hdr' }, clear: SKY },
-    )
-    .pipe(view.inject())
+    .create(root, {
+      color: screen.scene,
+      depth: screen.depth,
+      resolve: screen.hdr,
+      clearColor: [...SKY],
+      camera: view,
+    })
     .beneath(light.inject());
   const asMeshes = solid.renderer();
   const meshesShown = scene.add(asMeshes);
   const meshesCast = light.shadow.add(asMeshes);
-  const final = finish.create(root, { format: surface.format, source: () => screen.textures.hdr });
+  const final = finish.create(root, { format: surface.format, source: screen.hdr });
 
   const flat = lighting.create(root, {
     settings: { sunIntensity: 0 },
@@ -316,17 +316,17 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     hdr: { format: HDR, sampled: true },
   });
   const panel = passes
-    .create(
-      root,
-      panelScreen,
-      { scene: passes.color, depth: passes.depth },
-      { resolve: { scene: 'hdr' }, clear: [0.02, 0.025, 0.03, 1] },
-    )
-    .pipe(panelView.inject())
+    .create(root, {
+      color: panelScreen.scene,
+      depth: panelScreen.depth,
+      resolve: panelScreen.hdr,
+      clearColor: [0.02, 0.025, 0.03, 1],
+      camera: panelView,
+    })
     .beneath(flat.inject());
   const panelFinal = finish.create(root, {
     format: surface.format,
-    source: () => panelScreen.textures.hdr,
+    source: panelScreen.hdr,
     tone: null,
     settings: { vignette: 0 },
   });

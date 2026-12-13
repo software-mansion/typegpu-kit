@@ -1,6 +1,6 @@
-import { d, tgpu } from 'typegpu';
+import { d, std, tgpu } from 'typegpu';
 import { describe, expect, it } from 'vitest';
-import { finish, fxaa, passes, pipelines, targets } from '../src/index.ts';
+import * as pipelines from '../src/pipelines.ts';
 import { recordingRoot } from '../src/testing.ts';
 
 function item(started: number[], error?: Error): pipelines.Warmable {
@@ -114,8 +114,8 @@ describe('compile', () => {
   it('counts the pipelines of the modules it compiles, and a module keeps a lower limit', async () => {
     const gpu = deferred();
     const module = (maxInFlight: number, ...names: string[]) => ({
-      initAsync: () =>
-        pipelines.compile(
+      initAsync: (compile = pipelines.compile) =>
+        compile(
           names.map((name) => gpu.pipeline(name)),
           { maxInFlight },
         ),
@@ -145,10 +145,10 @@ describe('compile', () => {
     const reason = new Error('cancelled');
     let outcome: unknown = 'pending';
     const queued = {
-      initAsync: () =>
-        pipelines
-          .compile([gpu.pipeline('queued')], { signal: stop.signal })
-          .catch((error: unknown) => (outcome = error)),
+      initAsync: (compile = pipelines.compile) =>
+        compile([gpu.pipeline('queued')], { signal: stop.signal }).catch(
+          (error: unknown) => (outcome = error),
+        ),
     };
     const compiling = pipelines.compile([gpu.pipeline('held'), queued], { maxInFlight: 1 });
 
@@ -181,58 +181,61 @@ describe('compile', () => {
     await independent;
   });
 
-  it('keeps the limit for drawings added to a pass while it compiles', async () => {
+  it('shares one slot across nested modules and work added after an await', async () => {
     const gpu = deferred();
-    const screen = targets.create(
-      gpu.root,
-      { width: 16, height: 16 },
-      { hdr: { format: 'rgba16float' } },
-    );
-    const pass = passes.create(gpu.root, screen, { hdr: passes.color });
-    const add = (name: string) => {
-      const made = gpu.pipeline(name);
-      pass.add({ build: () => ({ draw() {}, initAsync: () => pipelines.compile([made]) }) });
+    const late: pipelines.Warmable[] = [];
+    const nested: pipelines.Warmable = {
+      async initAsync(compile = pipelines.compile) {
+        await compile([gpu.pipeline('first')]);
+        await compile(late);
+      },
     };
-    add('first');
-    const compiling = pipelines.compile([pass], { maxInFlight: 1 });
-    add('late 1');
-    add('late 2');
-
+    const parent: pipelines.Warmable = {
+      async initAsync(compile = pipelines.compile) {
+        await Promise.resolve();
+        await compile([nested]);
+      },
+    };
+    const done = pipelines.compile([parent, gpu.pipeline('held')], { maxInFlight: 1 });
+    late.push(gpu.pipeline('second'), gpu.pipeline('third'));
+    await turn();
+    expect(gpu.started).toEqual(['held']);
+    await gpu.finish('held');
+    expect(gpu.started).toEqual(['held', 'first']);
     await gpu.finish('first');
-    expect(gpu.started).toEqual(['first', 'late 1']);
-    await gpu.finish('late 1');
-    expect(gpu.started).toEqual(['first', 'late 1', 'late 2']);
-    await gpu.finish('late 2');
-    await compiling;
+    expect(gpu.started).toEqual(['held', 'first', 'second']);
+    await gpu.finish('second');
+    expect(gpu.started).toEqual(['held', 'first', 'second', 'third']);
+    await gpu.finish('third');
+    await done;
   });
 
-  it('queues the pipelines of built-in modules behind a held slot', async () => {
+  it('stops queued and late children on parent abort, even with their own signal', async () => {
     const gpu = deferred();
-    const { root, log } = gpu;
-    const sampled = { format: 'rgba16float', sampled: true } as const;
-    const screen = targets.create(
-      root,
-      { width: 16, height: 16 },
-      { hdr: sampled, accum: sampled, reveal: { format: 'r16float', sampled: true } },
-    );
-    const source = () => screen.textures.hdr;
-    const modules = [
-      finish.create(root, { format: 'rgba8unorm', source }),
-      fxaa.create(root, { format: 'rgba8unorm', source }),
-      passes.create(root, screen, {
-        hdr: passes.color,
-        accum: passes.accumulation,
-        reveal: passes.revealage,
-      }),
-    ];
-    const before = log.pipelines;
-    const compiling = pipelines.compile([gpu.pipeline('held'), ...modules], { maxInFlight: 1 });
-
-    await turn();
-    expect(log.pipelines).toBe(before);
+    const stop = new AbortController();
+    const child = new AbortController();
+    const reason = new Error('stop');
+    const resumed = Promise.withResolvers<void>();
+    const module: pipelines.Warmable = {
+      async initAsync(compile = pipelines.compile) {
+        await resumed.promise;
+        await compile([gpu.pipeline('late')]);
+      },
+    };
+    const queued: pipelines.Warmable = {
+      initAsync: (compile = pipelines.compile) =>
+        compile([gpu.pipeline('queued')], { signal: child.signal }),
+    };
+    const done = pipelines.compile([gpu.pipeline('held'), queued, module], {
+      maxInFlight: 1,
+      signal: stop.signal,
+    });
+    const failed = expect(done).rejects.toBe(reason);
+    stop.abort(reason);
+    resumed.resolve();
     await gpu.finish('held');
-    await compiling;
-    expect(log.pipelines - before).toBe(modules.length);
+    await failed;
+    expect(gpu.started).toEqual(['held']);
   });
 
   it('rejects after every item has finished, with all the errors', async () => {
@@ -293,7 +296,9 @@ describe('compile', () => {
     `);
 
     // A module's own call inherits the limits, also under its own maxInFlight
-    const module = { initAsync: () => pipelines.compile([figure], { maxInFlight: 1 }) };
+    const module = {
+      initAsync: (compile = pipelines.compile) => compile([figure], { maxInFlight: 1 }),
+    };
     const under = (maxStorageBuffersPerShaderStage: number) =>
       pipelines.compile([module], { limits: { maxStorageBuffersPerShaderStage } });
     await expect(under(9)).rejects.toThrow(/^\[Invalid PipelineLayout\]/);
@@ -320,7 +325,14 @@ describe('bindingsOf', () => {
 
     const { bindings, over } = pipelines.bindingsOf(reading);
     expect(bindings.map((b) => b.name)).toEqual(Array.from({ length: 9 }, (_, i) => `pool${i}`));
-    expect(over).toEqual([{ stage: 'compute', kind: 'storage', count: 9, limit: 8 }]);
+    expect(over).toEqual(
+      ['vertex', 'fragment', 'compute'].map((stage) => ({
+        stage,
+        kind: 'storage',
+        count: 9,
+        limit: 8,
+      })),
+    );
     expect(
       pipelines.bindingsOf(reading, { limits: { maxStorageBuffersPerShaderStage: 9 } }),
     ).toMatchObject({ over: [], overPortable: over });
@@ -349,9 +361,9 @@ describe('bindingsOf', () => {
     });
 
     expect(pipelines.bindingsOf(drawing).bindings.map((b) => [b.name, b.stages])).toEqual([
-      ['readable', ['vertex', 'fragment']],
-      ['writable', ['fragment']],
-      ['counts', ['fragment']],
+      ['readable', ['vertex', 'fragment', 'compute']],
+      ['writable', ['fragment', 'compute']],
+      ['counts', ['fragment', 'compute']],
     ]);
   });
 });
@@ -368,5 +380,41 @@ describe('blend', () => {
       dstFactor: 'one-minus-src-alpha',
       operation: 'add',
     });
+  });
+});
+
+it('counts compute visibility in a render pipeline and preserves the device error', async () => {
+  const { root } = recordingRoot();
+  const texture = d.texture2d(d.f32);
+  const layout = tgpu.bindGroupLayout({
+    first: { texture },
+    second: { texture },
+    ...Object.fromEntries(
+      Array.from({ length: 15 }, (_, i) => [`compute${i}`, { texture, visibility: ['compute'] }]),
+    ),
+  });
+  const vertex = tgpu.vertexFn({ out: { pos: d.builtin.position } })(() => {
+    'use gpu';
+    return { pos: d.vec4f() };
+  });
+  const fragment = tgpu.fragmentFn({ out: d.vec4f })(() => {
+    'use gpu';
+    return std.textureLoad(layout.$.first, d.vec2i(), 0);
+  });
+  const drawing = root.createRenderPipeline({
+    vertex,
+    fragment,
+    targets: { format: 'rgba8unorm' },
+  });
+  const over = [{ stage: 'compute', kind: 'texture', count: 17, limit: 16 }];
+  expect(pipelines.bindingsOf(drawing)).toMatchObject({ over, overPortable: over });
+  expect(
+    pipelines.bindingsOf(drawing, { limits: { maxSampledTexturesPerShaderStage: 17 } }),
+  ).toMatchObject({ over: [], overPortable: over });
+  const cause = new Error('device rejected layout');
+  drawing.initAsync = () => Promise.reject(cause);
+  await expect(pipelines.compile([drawing])).rejects.toMatchObject({
+    cause,
+    message: expect.stringContaining('compute: 17 textures, over 16'),
   });
 });

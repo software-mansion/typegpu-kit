@@ -3,6 +3,8 @@
  * above with a `'use gpu'` function: a mean for sampling, the farthest depth for occlusion.
  *
  * @module
+ * @binds 0 storage: one sampled texture and, for compute, one storage texture per level
+ * @allocates on first use of a backing outside the last two pairs: views and bind groups
  */
 
 import {
@@ -15,7 +17,10 @@ import {
   type TgpuRoot,
   type TgpuTexture,
 } from 'typegpu';
-import { fill, floatLayers, one } from './fill.ts';
+import { fill, floatLayers, one, type Filled } from './fill.ts';
+import type { Frame } from './frames.ts';
+import type { Accept, Handle } from './inject.ts';
+import * as pipelines from './pipelines.ts';
 
 /** This type combines four texels, left to right and then top to bottom, into one. */
 export type Combine = (a: d.v4f, b: d.v4f, c: d.v4f, e: d.v4f) => d.v4f;
@@ -52,7 +57,7 @@ export interface Options {
    * depths starts from. It has as many array layers, and blocks past its edge repeat its last
    * texels. Default leaving level 0 to you.
    */
-  source?: TgpuTexture & SampledFlag;
+  source?: Handle<TgpuTexture>;
 }
 
 /** This type fills a texture's mip levels each time it records. */
@@ -61,19 +66,28 @@ export interface Mipmaps {
    * Records the levels in order. A texture with `storage` usage fills in a compute pass, the
    * pass given or one of its own on the encoder. Another fills in render passes on the encoder.
    */
-  record(target: TgpuCommandEncoder | TgpuComputePass): void;
+  record(target: Frame | TgpuCommandEncoder | TgpuComputePass): void;
   /** Compiles the pipeline. Calling it is optional. */
-  initAsync(): Promise<void>;
-  /**
-   * Returns mipmaps of another texture of this one's format and usage, filled through the same
-   * pipeline from its own `source` or level 0, with their bind groups made now: the other texture
-   * of a pair, or the one a resize puts in this one's place.
-   */
-  of(texture: TgpuTexture & SampledFlag, source?: TgpuTexture & SampledFlag): Mipmaps;
+  initAsync(compile?: pipelines.Compile): Promise<void>;
+}
+
+type Input<T> = Accept<
+  Handle<TgpuTexture>,
+  T extends (...args: never[]) => unknown
+    ? 'Pass a handle with an output getter instead of a function'
+    : never
+>;
+
+function checkHandle(input: Handle<TgpuTexture>) {
+  if (typeof input !== 'object' || input === null || !('output' in input)) {
+    throw new Error(
+      'Pass a texture handle such as { output: texture } or a handle with an output getter.',
+    );
+  }
 }
 
 /** Throws unless the levels can read `from`, which `what` names in the message. */
-function sampled(from: TgpuTexture, what: string) {
+function sampled(from: TgpuTexture, what: string): asserts from is TgpuTexture & SampledFlag {
   if (!from.usableAsSampled) throw new Error(`${what} requires 'sampled' usage.`);
 }
 
@@ -81,18 +95,24 @@ function sampled(from: TgpuTexture, what: string) {
  * Creates what fills a texture's mip levels, every array layer of each, from the level above. A
  * level of odd size leaves the last texels of the one above out, unless `coverage` is set.
  *
- * @owns a pipeline, a bind group per level: the kernel or the draw that fills a level, and the
+ * Call `fit()` before `initAsync` or `record`. Both read the current textures. Replacements
+ * must keep the destination format and storage usage.
+ *
+ * @owns a pipeline, bind groups per level: the kernel or the draw that fills a level, and the
  * views each level reads and writes
  * @records `record` after whatever writes level 0 or `source`, before what reads the levels
- * @param texture a 2D float colour texture with `storage` or `render` usage, and `sampled` usage
+ * @param texture a handle to a 2D float colour texture with `storage` or `render` usage, and `sampled` usage
  * @returns mipmaps that record into the texture
  */
-export function create(
+export function create<T, S = Handle<TgpuTexture>>(
   root: TgpuRoot,
-  texture: TgpuTexture & SampledFlag,
-  options: Options,
-): Mipmaps {
+  texture: T & Input<T>,
+  options: Options & { source?: S & Input<S> },
+): Mipmaps;
+export function create(root: TgpuRoot, texture: Handle<TgpuTexture>, options: Options): Mipmaps {
   const { combine, source } = options;
+  checkHandle(texture);
+  if (source !== undefined) checkHandle(source);
   const conservative = options.coverage === 'conservative';
   if (conservative && combine === mean) {
     throw new Error(
@@ -138,11 +158,27 @@ export function create(
     }
     return kept;
   };
-  const filling = fill(root, texture, block);
-  // Level k reads level k - 1, and level 0 reads `source`
-  const of = (target: TgpuTexture & SampledFlag, from?: TgpuTexture & SampledFlag): Mipmaps => {
+  interface Entry {
+    target: TgpuTexture;
+    from: TgpuTexture | undefined;
+    filled: Filled;
+  }
+  let filling: ReturnType<typeof fill> | undefined;
+  let latest: Entry | undefined;
+  let previous: Entry | undefined;
+  function current(): Filled {
+    const target = texture.output;
+    const from = source?.output;
+    if (latest?.target === target && latest.from === from) return latest.filled;
+    if (previous?.target === target && previous.from === from) {
+      const hit = previous;
+      previous = latest;
+      latest = hit;
+      return hit.filled;
+    }
+    sampled(target, 'A texture whose mip levels fill');
+    filling ??= fill(root, target, block);
     const filled = filling(target, (layers) => {
-      sampled(target, 'A texture whose mip levels fill');
       const steps = [];
       if (from) {
         const count = floatLayers(from, 'A mipmaps source');
@@ -164,7 +200,16 @@ export function create(
       }
       return steps;
     });
-    return { ...filled, of };
+    previous = latest;
+    latest = { target, from, filled };
+    return filled;
+  }
+  return {
+    record(target) {
+      current().record(target);
+    },
+    initAsync(compile = pipelines.compile) {
+      return current().initAsync(compile);
+    },
   };
-  return of(texture, source);
 }

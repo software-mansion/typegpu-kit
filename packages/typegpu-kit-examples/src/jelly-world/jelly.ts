@@ -1,4 +1,4 @@
-import { cameras, history, type CameraBase } from '@typegpu/kit';
+import { cameras, history } from '@typegpu/kit';
 import { perlin2d, randf } from '@typegpu/noise';
 import * as sdf from '@typegpu/sdf';
 import {
@@ -201,7 +201,7 @@ const floorNormal = (p: d.v3f) => {
 export function createJelly(
   root: TgpuRoot,
   options: {
-    readonly camera: CameraBase;
+    readonly camera: cameras.View;
     readonly look: TgpuUniform<typeof Look>;
     /** The slider's baked field. */
     readonly field: TgpuTextureView<d.WgslTexture2d<d.F32>>;

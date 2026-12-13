@@ -254,32 +254,32 @@ export function createProgram({ bloomed = false }: Options = {}) {
   const field = attribute('field', () =>
     createFlowField(root, { count: 4096, step: sim.step, format: sceneFormat, size: SIZE }),
   );
-  // TypeGPU's encoder takes a texture where it takes a view
-  const scene = described.create(root, {
-    format: sceneFormat,
-    ...SIZE,
-    view: () => (screen?.textures.hdr ?? canvas) as never,
-  });
+  const canvas = targets.create(root, SIZE, { color: { format: canvasFormat } });
+  const screen = bloomed
+    ? attribute('screen', () => {
+        const targetsOfScene = targets.create(root, SIZE, {
+          hdr: { format: 'rgba16float', sampled: true },
+        });
+        targetsOfScene.fit();
+        root.unwrap(targetsOfScene.hdr.output);
+        return targetsOfScene;
+      })
+    : undefined;
+  const scene = described.create(root, { color: screen?.hdr ?? canvas.color, camera });
   const { sparks, drawn } = attribute('particles', () => {
-    const system = particles.create(root, camera, { capacity: 256, step: sim.step, dimensions: 2 });
+    const system = particles.create(root, { capacity: 256, step: sim.step, dimensions: 2 });
     root.unwrap(system.pool); // the pool is the particles', though the readback uses it first
     return { sparks: system, drawn: scene.add(system.drawing) };
   });
   // At the display's rate, so every frame captures
   const probe = attribute('readback', () => readback.create(root, sparks.pool, { hz: RATE }));
 
-  const canvas = root
-    .createTexture({ size: [SIZE.width, SIZE.height], format: canvasFormat })
-    .$usage('render');
-  const screen = bloomed
-    ? attribute('screen', () =>
-        targets.create(root, SIZE, { hdr: { format: 'rgba16float', sampled: true } }),
-      )
-    : undefined;
-  const source = () => screen!.textures.hdr;
-  const glow = screen && attribute('bloom', () => bloom.create(root, { source, levels: 3 }));
+  const source = screen?.hdr;
+  const glow = source && attribute('bloom', () => bloom.create(root, { source, levels: 3 }));
   const final =
-    glow && attribute('finish', () => finish.create(root, { format: canvasFormat, source, glow }));
+    source &&
+    glow &&
+    attribute('finish', () => finish.create(root, { format: canvasFormat, source, glow }));
 
   let include: Include = { field: true, particles: true, readback: true, burst: true, fail: false };
   const owners: string[] = [];
@@ -308,7 +308,7 @@ export function createProgram({ bloomed = false }: Options = {}) {
     const steps = sim.update(dt);
     if (include.field || include.particles) {
       const compute = encoder.beginComputePass();
-      if (include.particles) as('particles.spawn', () => sparks.spawn(compute));
+      if (include.particles) as('particles.spawn', () => sparks.spawn(compute, frame));
 
       for (let i = 0; i < steps; i++) {
         if (include.field) as('field.step', () => field.step(compute));
@@ -321,6 +321,7 @@ export function createProgram({ bloomed = false }: Options = {}) {
 
     if (include.readback) as('readback.capture', () => probe.capture(frame));
 
+    canvas.fit();
     const pass = scene.begin(frame);
     if (include.field) as('field.draw', () => field.draw(pass));
     if (include.particles) as('particles.draw', () => drawn.draw(pass));
@@ -329,7 +330,7 @@ export function createProgram({ bloomed = false }: Options = {}) {
     if (glow && final) {
       as('bloom.record', () => glow.record(encoder));
 
-      const last = encoder.beginRenderPass({ colorAttachments: { view: canvas } });
+      const last = encoder.beginRenderPass({ colorAttachments: { view: canvas.color.view } });
       as('finish.draw', () => final.draw(last));
       last.end();
     }

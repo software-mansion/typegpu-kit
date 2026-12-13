@@ -4,7 +4,7 @@ import {
   cameras,
   clock,
   finish,
-  font,
+  text,
   type Frame,
   passes,
   pipelines,
@@ -78,17 +78,15 @@ export async function createScene(
     distanceRange: [6, 140],
   });
   const sim = clock.fixedStep({ step: STEP });
-  const scene = passes
-    .create(
-      root,
-      screen,
-      { scene: passes.color, depth: passes.depth },
-      { resolve: { scene: 'hdr' } },
-    )
-    .pipe(view.inject());
+  const scene = passes.create(root, {
+    color: screen.scene,
+    depth: screen.depth,
+    camera: view,
+    resolve: screen.hdr,
+  });
 
   const values = { speed: 1, tailWidth: 0.16, paused: false };
-  const sans = font.create(root, baked);
+  const sans = text.font(root, baked);
   const planets = createPlanets(root, view, surface);
   const labels = createLabels(root, sans, planets);
   const belt = createBelt(root, { count: rocks });
@@ -104,12 +102,12 @@ export async function createScene(
   ];
 
   const glow = bloom.create(root, {
-    source: () => screen.textures.hdr,
+    source: screen.hdr,
     settings: { threshold: 2, spread: 1.1 },
   });
   const final = finish.create(root, {
     format: surface.format,
-    source: () => screen.textures.hdr,
+    source: screen.hdr,
     tone: tone.aces,
     glow,
     settings: { exposure: 1.05, vignette: 0.35, glowIntensity: 0.2 },

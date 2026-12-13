@@ -1,4 +1,5 @@
-import { baker, cameras, pipelines, tone, video, type Feed } from '@typegpu/kit';
+import * as video from '@typegpu/kit/video';
+import { images, cameras, pipelines, tone, type Injectable } from '@typegpu/kit';
 import { srgbToLinear } from '@typegpu/color';
 import { perlin3d } from '@typegpu/noise';
 import {
@@ -30,13 +31,13 @@ export const Framing = d.struct({
 export function createMirror(
   root: TgpuRoot,
   options: {
-    readonly feed: Feed;
+    readonly feed: video.Feed;
     readonly live: video.LiveView;
-    readonly view: cameras.CameraBase;
+    readonly scene: Injectable;
     readonly format: GPUTextureFormat;
   },
 ) {
-  const { feed, live, view, format } = options;
+  const { feed, live, scene, format } = options;
   const [width, height] = feed.texture.props.size;
   const framing = root.createUniform(Framing);
   /** Seconds the smoke has drifted. */
@@ -69,7 +70,7 @@ export function createMirror(
 
   const reflecting = root
     .pipe(live.inject())
-    .pipe(view.inject())
+    .pipe(scene.inject())
     .createRenderPipeline({
       vertex: corner,
       fragment: reflect,
@@ -78,7 +79,7 @@ export function createMirror(
     });
 
   /** Smoke shapes slow enough to read as figures, with edges that move. */
-  const smoke = baker.create(root, feed.texture, {
+  const smoke = images.baker(root, feed.texture, {
     texel: (uv) => {
       'use gpu';
       const at = d.vec3f(uv.x * (width / height) * 2.2, uv.y * 2.2, drift.$ * 0.22);

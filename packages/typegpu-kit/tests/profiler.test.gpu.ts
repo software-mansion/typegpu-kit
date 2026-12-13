@@ -1,6 +1,7 @@
 import { d, tgpu } from 'typegpu';
 import { expect, it } from 'vitest';
-import { frames, profiler } from '../src/index.ts';
+import * as frames from '../src/frames.ts';
+import * as profiler from '../src/profiler.ts';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
@@ -24,7 +25,7 @@ it('measures named passes on the GPU', async () => {
 
   const pipeline = root.createComputePipeline({ compute: busy });
   const loop = frames.create(root, (frame) => {
-    const pass = frame.encoder.beginComputePass({ timestampWrites: busyPass.writes() });
+    const pass = frame.encoder.beginComputePass({ timestampWrites: busyPass.writes(frame) });
     pass.setPipeline(pipeline);
     pass.dispatchWorkgroups(1024);
     pass.end();
@@ -63,7 +64,7 @@ it('times the frame from its first timed pass to its last', async () => {
   const pipeline = root.createComputePipeline({ compute: busy });
   const loop = frames.create(root, (frame) => {
     for (const each of [first, last]) {
-      const pass = frame.encoder.beginComputePass({ timestampWrites: each.writes() });
+      const pass = frame.encoder.beginComputePass({ timestampWrites: each.writes(frame) });
       pass.setPipeline(pipeline);
       pass.dispatchWorkgroups(1024);
       pass.end();

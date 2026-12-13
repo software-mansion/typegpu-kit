@@ -1,4 +1,4 @@
-import { cameras, type CameraBase, type Frame, type targets } from '@typegpu/kit';
+import { cameras, type Frame, type Handle, type targets } from '@typegpu/kit';
 import { memo } from '@typegpu/kit/memo';
 import { common, d, std, tgpu, type TgpuRoot } from 'typegpu';
 
@@ -10,8 +10,8 @@ const BRIGHT = 4;
 /** Displays depth as greyscale eye distance from `view`, with black for unwritten pixels. */
 export function createDepthView(
   root: TgpuRoot,
-  view: CameraBase,
-  options: { format: GPUTextureFormat; depth: () => targets.Depth },
+  view: cameras.View,
+  options: { format: GPUTextureFormat; depth: Handle<targets.Depth> },
 ) {
   const { format, depth } = options;
   const fragment = tgpu.fragmentFn({
@@ -40,7 +40,7 @@ export function createDepthView(
     /** Draws into a pass of its own on `view`, such as `surface.view(frame)`. */
     record(frame: Frame, into: GPUTextureView) {
       const pass = frame.encoder.beginRenderPass({ colorAttachments: { view: into } });
-      pass.setPipeline(bound(depth()));
+      pass.setPipeline(bound(depth.output));
       pass.draw(3);
       pass.end();
     },

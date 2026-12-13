@@ -2,8 +2,6 @@
  * This module lays out strings on the CPU using baked font advances and kerning. It aligns lines
  * separated by `\n`, `\r\n` or `\r`. It runs in plain JavaScript and allocates nothing once its
  * arrays fit the input.
- *
- * @module
  */
 
 import type { Metrics } from './font.ts';
@@ -89,7 +87,7 @@ function grow<T extends Uint32Array | Float32Array>(array: T, length: number): T
 export function create(capacity: number): Typesetter {
   if (!Number.isInteger(capacity) || capacity < 1) {
     throw new RangeError(
-      `typeset.create requires \`capacity\` to be an integer of at least 1. Received ${capacity}.`,
+      `text.typesetter requires \`capacity\` to be an integer of at least 1. Received ${capacity}.`,
     );
   }
 

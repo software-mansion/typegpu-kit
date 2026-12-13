@@ -10,7 +10,7 @@ import {
   passes,
   table,
   tone,
-  type CameraBase,
+  type cameras,
   type Targets,
 } from '@typegpu/kit';
 import * as grid from '@typegpu/kit/grid';
@@ -105,7 +105,7 @@ function dither(root: TgpuRoot, initial: { cell: number; levels: number }) {
  * the reader takes them out.
  */
 // oxfmt-ignore
-export function createFrame(root: TgpuRoot, screen: Screen, view: CameraBase, has: (module: 'shadow') => boolean) {
+export function createFrame(root: TgpuRoot, screen: Screen, view: cameras.View, has: (module: 'shadow') => boolean) {
   // #region birds
   const birds = table.create(root, Bird, { capacity: CAPACITY });
   const rows = Array.from({ length: knob.count }, () => birds.add(bornAt()));
@@ -124,7 +124,7 @@ export function createFrame(root: TgpuRoot, screen: Screen, view: CameraBase, ha
 
   // #region shadow
   const shadow = { // [shadow]
-    size: 1024, extent: 20, filter: 4, enabled: () => has('shadow'), // [shadow]
+    resizable: true, size: 1024, extent: 20, filter: 4, enabled: () => has('shadow'), // [shadow]
   } as const; // [shadow]
   const sunDirection = degreesUp(knob.elevation);
   // #endregion
@@ -142,11 +142,12 @@ export function createFrame(root: TgpuRoot, screen: Screen, view: CameraBase, ha
 
   // #region normals
   const scene = passes
-    .create(root, screen, { hdr: passes.color, normals, depth: passes.depth }, {
-      clear: [0.01, 0.011, 0.013, 1], label: 'scene',
+    .create(root, {
+      color: screen.hdr, depth: screen.depth, camera: view, shared: [light.shadow],
+      outputs: { normals: { target: screen.normals, write: normals } },
+      clearColor: [0.01, 0.011, 0.013, 1], label: 'scene',
     })
-    .pipe(view.inject())
-    .pipe(light.inject());
+    .beneath(light.inject());
   const chevrons = birdsDrawing(root, birds, lamps, { length: knob.length });
   const shown = [scene.add(groundDrawing(30)), scene.add(chevrons)];
   const cast = [light.shadow.add(chevrons)]; // [shadow]
@@ -154,7 +155,7 @@ export function createFrame(root: TgpuRoot, screen: Screen, view: CameraBase, ha
 
   // #region bloom
   const glow = bloom.create(root, { // [bloom]
-    source: () => screen.textures.hdr, levels: 5, bright: lampGlow, // [bloom]
+    source: screen.hdr, levels: 5, bright: lampGlow, // [bloom]
     settings: { threshold: knob.threshold, knee: 0.4 }, // [bloom]
   }); // [bloom]
   // #endregion
@@ -162,7 +163,7 @@ export function createFrame(root: TgpuRoot, screen: Screen, view: CameraBase, ha
   // #region final
   const print = dither(root, { cell: knob.cell, levels: knob.levels });
   const final = finish.create(root, {
-    format: 'rgba8unorm', source: () => screen.textures.hdr,
+    format: 'rgba8unorm', source: screen.hdr,
     glow, // [bloom]
     grade: print.grade,
     settings: { glowIntensity: knob.strength, vignette: 0.25, dither: 0 },

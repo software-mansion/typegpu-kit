@@ -1,10 +1,16 @@
-import { cameras, frames, profiler, table } from '@typegpu/kit';
+import * as bindings from '../../src/bindings.ts';
+import * as cameras from '../../src/cameras.ts';
+import * as frames from '../../src/frames.ts';
+import * as profiler from '../../src/profiler.ts';
+import * as table from '../../src/table.ts';
 import * as grid from '@typegpu/kit/grid';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { expect, it } from 'vitest';
 import { mat4 } from 'wgpu-matrix';
-import { lighting, materials, pointShadow, shading } from '../../src/index.ts';
+import * as lighting from '../../src/render/lighting.ts';
+import * as materials from '../../src/render/materials.ts';
+import * as shading from '../../src/render/shading.ts';
 import { shadowShape, shadowView } from '../../src/render/shared.ts';
 
 const Probe = d.struct({ position: d.vec3f, normal: d.vec3f, material: shading.Material });
@@ -572,7 +578,7 @@ it("times the shadow's pass with a profiler's writes", async () => {
   });
 
   const loop = frames.create(root, (frame) => {
-    light.shadow.record(frame, [caster], { timestampWrites: shadow.writes() });
+    light.shadow.record(frame, [caster], { timestampWrites: shadow.writes(frame) });
     timer.capture(frame);
   });
 
@@ -1056,7 +1062,7 @@ it('shadows an awning from a point light on both sides of where two cube faces m
   const light = lighting.create(root, {
     settings: dark,
     points: { table: lamps },
-    pointShadow: pointShadow.define({ count: 2, size: 512, filter: 1 }),
+    pointShadow: lighting.pointShadow({ count: 2, size: 512, filter: 1 }),
   });
   const lamp = lamps.add({ position: [0, 0, 0], range: 10 });
   const spot = lamps.add({
@@ -1224,5 +1230,110 @@ it('gives the same falloff, cone and beam on the CPU as in a shader', async () =
   expect(gpu.map(({ beam }) => beam > 0 && beam < 1)).toContain(true);
   expect(gpu.map(({ beam }) => beam)).toContain(0);
   expect(gpu.at(-1)!.falloff).toBe(0);
+  root.destroy();
+});
+
+it('integrates live local lights with a custom context across all slots and grid candidates', async () => {
+  const root = await gpuRoot();
+  const lamps = spotsIn(root, 5);
+  const removed = lamps.add({ position: [0, 1, 0] });
+  lamps.add({ position: [0, 2, 0], intensity: 4, range: 4, color: [1, 0, 0], cone: [0, 0.5] });
+  lamps.add({ position: [0, 0, 0] });
+  lamps.add({ position: [0, 3, 0], range: 2 });
+  lamps.add({ position: [0, 1, 0], range: 2, color: [0, 1, 0] });
+  lamps.remove(removed);
+  lamps.flush();
+  const cells = grid.create(root, {
+    capacity: 5,
+    low: d.vec3f(-5),
+    size: d.vec3f(10),
+    sight: 4,
+    alive: lamps.gpu.alive,
+    position: lamps.gpu.position,
+  });
+  const Context = d.struct({ scale: d.f32 });
+  const response = (
+    ctx: d.InferGPU<typeof Context>,
+    light: d.InferGPU<typeof lighting.Incident>,
+  ) => {
+    'use gpu';
+    return (
+      light.radiance * (ctx.scale * light.direction.y) +
+      d.vec3f(0, 0, d.f32(light.slot) + light.distance / light.range)
+    );
+  };
+  const all = lighting.local({ table: lamps }).integrate(Context, response);
+  const nearby = lighting
+    .local({ table: lamps, candidates: cells.candidates() })
+    .integrate(Context, response);
+  const output = root.createMutable(d.arrayOf(d.vec3f, 2));
+  const compute = tgpu.computeFn({ workgroupSize: [1] })(() => {
+    'use gpu';
+    const ctx = Context({ scale: 2 });
+    output.$[0] = all(d.vec3f(), ctx);
+    output.$[1] = nearby(d.vec3f(), ctx);
+  });
+  const encoder = root.createCommandEncoder();
+  const pass = encoder.beginComputePass();
+  cells.sort(pass);
+  pass.setPipeline(root.createComputePipeline({ compute }));
+  pass.dispatchWorkgroups(1);
+  pass.end();
+  encoder.submit();
+  for (const result of await output.read()) {
+    expect(result.x).toBeCloseTo(2 * shading.falloff(2, 4), 5);
+    expect(result.y).toBeCloseTo(2 * shading.falloff(1, 2), 5);
+    expect(result.z).toBe(6);
+  }
+  cells.destroy();
+  lamps.destroy();
+});
+
+it('samples both resizable shadow maps through one shared group after changing size', async () => {
+  const root = await gpuRoot();
+  const lamps = pointsIn(root, 1);
+  const lamp = lamps.add({ position: [0, 2, 0] });
+  const light = lighting.create(root, {
+    points: { table: lamps },
+    shadow: lighting.sunShadow({ size: 32, resizable: true }),
+    pointShadow: lighting.pointShadow({ size: 32, resizable: true }),
+  });
+  light.pointShadow.cast([lamp]);
+  const shared = bindings.share(root, [light.shadow, light.pointShadow]);
+  const output = root.createMutable(d.vec2f);
+  const compute = tgpu.computeFn({ workgroupSize: [1] })(() => {
+    'use gpu';
+    const point = shading.Point({
+      position: d.vec3f(),
+      normal: up,
+      view: up,
+      uv: d.vec2f(),
+      uv1: d.vec2f(),
+    });
+    output.$ = d.vec2f(
+      shading.sunShadowed(point),
+      shading.lampShadowed(point, up, d.f32(2), d.u32(0)),
+    );
+  });
+  const pipeline = root
+    .pipe(shared.inject())
+    .pipe(light.inject())
+    .createComputePipeline({ compute });
+  for (const size of [32, 64]) {
+    light.shadow.setSize(size);
+    light.pointShadow.setSize(size);
+    const encoder = root.createCommandEncoder();
+    light.shadow.record(encoder, []);
+    light.pointShadow.record(encoder, []);
+    const pass = encoder.beginComputePass();
+    pass.setPipeline(pipeline);
+    shared.bind(pass);
+    pass.dispatchWorkgroups(1);
+    pass.end();
+    encoder.submit();
+    expect([...(await output.read())]).toEqual([1, 1]);
+  }
+  light.destroy();
+  lamps.destroy();
   root.destroy();
 });

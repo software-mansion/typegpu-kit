@@ -117,8 +117,8 @@ describeExample(
   {
     features: ['texture-formats-tier1'],
     // Seven clay kernels, six water kernels, eight grid kernels, five render kernels, the noise
-    // bake and its cache, the sky's six bake kernels and the final pass
-    pipelines: 36,
+    // bake and its cache, the sky's four bake kernels, finish and FXAA
+    pipelines: 34,
   },
 );
 

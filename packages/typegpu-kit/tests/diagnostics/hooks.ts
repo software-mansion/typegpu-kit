@@ -1,12 +1,11 @@
 import { d, type TgpuRoot } from 'typegpu';
-import { cameras, instances, lighting, particles } from '../../src/index.ts';
+import { instances, lighting, particles } from '../../src/index.ts';
 
 declare const root: TgpuRoot;
-declare const view: cameras.OrbitCamera;
 
 // An inline hook needs no annotation, and a field its schema lacks is an error at the access
 const Ember = particles.schema('Ember', { heat: d.f32 });
-particles.create(root, view, {
+particles.create(root, {
   capacity: 64,
   step: 1 / 60,
   particle: Ember,

@@ -1,6 +1,8 @@
 import { d, tgpu } from 'typegpu';
 import { describe, expect, expectTypeOf, it } from 'vitest';
-import { frames, history, table, type Frame, type RowId, type Table } from '../src/index.ts';
+import * as frames from '../src/frames.ts';
+import * as history from '../src/history.ts';
+import * as table from '../src/table.ts';
 import { recordingRoot } from '../src/testing.ts';
 
 // host: pos 0..12, kind 12, scale 16; stride 32. device: health 0, vel 8; stride 16.
@@ -49,8 +51,8 @@ describe('definition', () => {
   it('exposes each part as a typed array schema and rejects an empty part', () => {
     const host = table.rows(Enemy, 'host', 8);
     const device = table.rows(Enemy, 'device', 8);
-    expectTypeOf(host).toEqualTypeOf<table.Rows<{ pos: d.Vec3f; kind: d.U32; scale: d.F32 }>>();
-    expectTypeOf(device).toEqualTypeOf<table.Rows<{ health: d.F32; vel: d.Vec2f }>>();
+    expectTypeOf(host).toEqualTypeOf<table.RowArray<{ pos: d.Vec3f; kind: d.U32; scale: d.F32 }>>();
+    expectTypeOf(device).toEqualTypeOf<table.RowArray<{ health: d.F32; vel: d.Vec2f }>>();
     expect(host.elementType.propTypes).toEqual({ pos: d.vec3f, kind: d.u32, scale: d.f32 });
     expect(device.elementType.propTypes).toEqual({ health: d.f32, vel: d.vec2f });
     expect(d.sizeOf(host)).toBe(8 * 32);
@@ -119,7 +121,7 @@ describe('slots and ids', () => {
     const coins = table.create(root, Coin, { capacity: 4 });
     const gems = table.create(root, Gem, { capacity: 4 });
     const tokens = table.create(root, Token, { capacity: 4 });
-    const coin: RowId<typeof Coin> = coins.add();
+    const coin: table.RowId<typeof Coin> = coins.add();
 
     // @ts-expect-error: a coin's id is not a gem's
     gems.has(coin);
@@ -672,7 +674,7 @@ describe('history', () => {
   it('flushes again what a frame that threw recorded, and keeps last frame through two flushes', () => {
     const { root, enemies, rows } = kept();
     const a = enemies.add({ pos: [1, 0, 0], health: 10 });
-    let record = (frame: Frame) => enemies.flush(frame);
+    let record = (frame: frames.LoopFrame) => enemies.flush(frame);
     const loop = frames.create(root, (frame) => record(frame));
     loop.run(0);
 
@@ -706,7 +708,7 @@ describe('history', () => {
   it('keeps what an early submit sent when its frame then throws, and last frame through submits', () => {
     const { root, enemies, floats, rows } = kept();
     const a = enemies.add({ pos: [1, 0, 0], health: 10 });
-    let record = (frame: Frame) => enemies.flush(frame);
+    let record = (frame: frames.LoopFrame) => enemies.flush(frame);
     const loop = frames.create(root, (frame) => record(frame));
     loop.run(0);
     loop.run(1);
@@ -738,7 +740,7 @@ describe('history', () => {
       "The table 'Enemy' keeps history and needs the frame when you flush it. Call `flush(frame)`.";
     // @ts-expect-error a table with history copies last frame's rows in the frame
     expect(() => enemies.flush()).toThrow(message);
-    const plain: Table<typeof Enemy> = enemies;
+    const plain: table.Table<typeof Enemy> = enemies;
     expect(() => plain.flush()).toThrow(message);
   });
 
@@ -771,4 +773,42 @@ describe('history', () => {
     ]);
     expect(wgsl).toContain('return Enemy_host[(i + 8u)].pos;');
   });
+});
+
+it('borrows both parts without a GPU allocation or a destroy handle', () => {
+  const { root, log } = recordingRoot();
+  const owner = table.create(root, Enemy, { capacity: 8, history: true });
+  const before = log.counts();
+  const sparse: table.Live = owner;
+  expect(sparse.alive).toBe(owner.gpu.alive);
+  const rows: table.Rows<typeof Enemy> = table.view(Enemy, owner.buffers);
+  expect(rows.capacity).toBe(8);
+  expect(rows.live().alive).toBe(rows.gpu.alive);
+  expect(rows).not.toHaveProperty('destroy');
+  expect(log.counts()).toEqual(before);
+  // @ts-expect-error Enemy also needs a device buffer
+  expect(() => table.view(Enemy, { host: owner.buffers.host! })).toThrow('device');
+  expect(() => table.view(Enemy, { ...owner.buffers, capacity: 17 })).toThrow('host');
+  owner.destroy();
+});
+
+it('retries discarded copies and advances history once across manual frame views', () => {
+  const { root, enemies, rows } = kept();
+  const host = frames.manual();
+  const id = enemies.add({ health: 9 });
+  const lost = host.begin(root.createCommandEncoder(), 0);
+  enemies.flush(lost);
+  host.settle(lost, 'discarded');
+  const first = host.begin(root.createCommandEncoder(), 1);
+  enemies.flush(first);
+  first.encoder.submit();
+  host.settle(first, 'submitted');
+  expect(rows(1).before[1]).toEqual([9]);
+  const second = host.begin(root.createCommandEncoder(), 2);
+  enemies.fields.health.set(id, 12);
+  enemies.flush(second);
+  enemies.flush(second.with({ dt: 0 }));
+  second.encoder.submit();
+  host.settle(second, 'submitted');
+  expect(rows(1)).toEqual({ now: [[0], [12]], before: [[0], [9]] });
 });

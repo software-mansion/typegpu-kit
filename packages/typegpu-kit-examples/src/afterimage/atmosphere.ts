@@ -2,39 +2,27 @@ import {
   cameras,
   shading,
   targets,
-  type CameraBase,
   type Frame,
   type Lighting,
   type SizeSource,
-  type post,
+  post,
 } from '@typegpu/kit';
-import { memo } from '@typegpu/kit/memo';
-import { common, d, std, tgpu, type TgpuRoot } from 'typegpu';
+import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { ordered } from './signal.ts';
-
-const layout = tgpu.bindGroupLayout({
-  source: { texture: d.texture2d(d.f32) },
-  depth: { texture: d.textureDepth2d() },
-  sampler: { sampler: 'filtering' },
-});
 
 export function createAtmosphere(
   root: TgpuRoot,
-  view: CameraBase,
+  view: cameras.View,
   light: Lighting,
-  options: { size: SizeSource; source: () => post.FloatTexture; depth: () => targets.Depth },
+  options: { size: SizeSource; source: post.Rendered; depth: targets.Target<typeof targets.DEPTH> },
 ) {
   const { size, source, depth } = options;
   const screen = targets.create(root, size, { hdr: { format: 'rgba16float', sampled: true } });
-  const sampler = root.createSampler({ minFilter: 'linear', magFilter: 'linear' });
-  const fragment = tgpu.fragmentFn({
-    in: { uv: d.vec2f, position: d.builtin.position },
-    out: d.vec4f,
-  })(({ uv, position }) => {
+  const fragment = (uv: d.v2f) => {
     'use gpu';
-    const dimensions = std.textureDimensions(layout.$.depth);
+    const dimensions = std.textureDimensions(depth.$);
     const pixel = std.min(d.vec2i(uv * d.vec2f(dimensions)), d.vec2i(dimensions) - 1);
-    const z = std.textureLoad(layout.$.depth, pixel, 0);
+    const z = std.textureLoad(depth.$, pixel, 0);
     const camera = cameras.current.$;
     const ray = cameras.rayOf(camera, uv * d.vec2f(2, -2) + d.vec2f(-1, 1));
     const distance = std.min(
@@ -44,7 +32,7 @@ export function createAtmosphere(
     );
     const stride = distance / 24;
     // March from the dither's threshold, so the steps' grain repeats its pattern
-    const offset = ordered(d.vec2u(position.xy));
+    const offset = ordered(d.vec2u(pixel));
     let beam = d.f32(0);
     for (let step = d.u32(0); step < 24; step++) {
       const world = ray.origin + ray.direction * ((d.f32(step) + offset) * stride);
@@ -60,35 +48,22 @@ export function createAtmosphere(
     }
     const facing = std.pow(std.saturate(std.dot(ray.direction, shading.towardsSun())), 8);
     const shafts = d.vec3f(1, 0.69, 0.36) * (beam * (1 + facing * 2.5));
-    const picture = std.textureSampleLevel(layout.$.source, layout.$.sampler, uv, 0).xyz;
+    const picture = post.sample(uv).xyz;
     return d.vec4f(picture + shafts, 1);
+  };
+  const effect = post.create(root, {
+    source,
+    format: screen.hdr.format,
+    shared: [depth],
+    fragment: tgpu.fn(fragment).pipe(view.inject()).pipe(light.inject()),
   });
-  const pipeline = root
-    .pipe(view.inject())
-    .pipe(light.inject())
-    .createRenderPipeline({
-      vertex: common.fullScreenTriangle,
-      fragment,
-      targets: { format: 'rgba16float' },
-    });
-  const bound = memo((color: post.FloatTexture, z: targets.Depth) =>
-    pipeline.with(root.createBindGroup(layout, { source: color, depth: z, sampler })),
-  );
-  const output = { colorAttachments: { view: screen.views.hdr } };
-  bound(source(), depth());
-
   return {
     screen,
-    initAsync: () => pipeline.initAsync(),
+    initAsync: effect.initAsync,
     record(frame: Frame) {
       screen.fit();
-      output.colorAttachments.view = screen.views.hdr;
-      const pass = frame.encoder.beginRenderPass(output);
-      pass.setPipeline(bound(source(), depth()));
-      pass.draw(3);
-      pass.end();
+      effect.record(frame, screen.hdr.view);
     },
-
     destroy() {
       screen.destroy();
     },

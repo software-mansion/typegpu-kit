@@ -1,7 +1,9 @@
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { expect, it } from 'vitest';
-import { cameras, frames, picker } from '../src/index.ts';
+import * as cameras from '../src/cameras.ts';
+import * as frames from '../src/frames.ts';
+import * as picker from '../src/picker.ts';
 
 const COUNT = 300;
 const size = { width: 200, height: 100 };

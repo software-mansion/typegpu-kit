@@ -1,10 +1,15 @@
 ---
 title: Meshes
 description: Boxes, planes, spheres and other shapes, computed in the vertex shader or baked into buffers.
-modules: [kit/meshes]
+modules: [kit/meshes, kit/meshPool]
 ---
 
 import MeshBuild from '../../../components/viz/MeshBuild.astro';
+import Module from '../../../components/site/Module.astro';
+import Rules from '../../../components/site/Rules.astro';
+import MeshPool from '../../../components/viz/MeshPool.astro';
+
+<Module id="kit/meshes" />
 
 A mesh from `meshes`, imported from `@typegpu/kit/geometry`, has a `vertexCount` and a `vertexAt(i)` function marked `'use gpu'`. The function computes each vertex from its index. A vertex shader can therefore draw a box without a vertex buffer.
 
@@ -12,9 +17,8 @@ A mesh from `meshes`, imported from `@typegpu/kit/geometry`, has a `vertexCount`
 
 ```ts twoslash
 import { d, tgpu, type TgpuRenderPass } from 'typegpu';
-import type { CameraBase } from '@typegpu/kit';
 const root = await tgpu.init();
-declare const view: CameraBase;
+declare const view: cameras.View;
 declare const pass: TgpuRenderPass;
 const fragment = tgpu.fragmentFn({ in: { normal: d.vec3f }, out: d.vec4f })(({ normal }) => {
   'use gpu';
@@ -97,14 +101,14 @@ The shapes are **indexed**. `indexAt(i)` identifies the vertex used by corner `i
 | `meshes.bakeIndices(root, shape)` | index            | `drawIndexed(indexCount)` | about once, when the GPU reuses it |
 | `meshes.bake(root, shape)`        | vertex and index | `drawIndexed(indexCount)` | once, when baked                   |
 
-A box vertex needs only a few branches and a matrix multiply, so computing it each frame is cheap. A 32 × 16 sphere has 2 880 corners, each requiring sines and cosines. Bake shapes with more than a few hundred vertices. For many shapes drawn through one pipeline, use a [mesh pool](/kit/mesh-pool/).
+A box vertex needs only a few branches and a matrix multiply, so computing it each frame is cheap. A 32 × 16 sphere has 2 880 corners, each requiring sines and cosines. Bake shapes with more than a few hundred vertices. For many shapes drawn through one pipeline, use a [mesh pool](/kit/meshes/#mesh-pool).
 
 ```ts twoslash
 import { d, tgpu, type TgpuRenderPass } from 'typegpu';
 import { meshes } from '@typegpu/kit/geometry';
-import { cameras, type CameraBase } from '@typegpu/kit';
+import { cameras } from '@typegpu/kit';
 const root = await tgpu.init();
-declare const view: CameraBase;
+declare const view: cameras.View;
 declare const pass: TgpuRenderPass;
 const fragment = tgpu.fragmentFn({ in: { normal: d.vec3f }, out: d.vec4f })(({ normal }) => {
   'use gpu';
@@ -151,26 +155,7 @@ pass.drawIndexed(ball.indexCount);
 
 ## Many of them
 
-A set of [live lists](/kit/live-lists/) takes a vertex or index count for each group in `draws`. A geometry supplies that count, so pass the shape:
-
-```ts twoslash
-import { d, tgpu } from 'typegpu';
-import { liveLists, table } from '@typegpu/kit';
-import { meshes } from '@typegpu/kit/geometry';
-const root = await tgpu.init();
-// ---cut---
-const Block = table.define('Block', { host: { shape: d.u32, position: d.vec3f } });
-const blocks = table.create(root, Block, { capacity: 4096 });
-
-const cube = meshes.unindexed(meshes.box());
-const ball = meshes.bakeIndices(root, meshes.sphere({ segments: 12, rings: 8 }));
-
-const live = liveLists.create(root, {
-  ...blocks.live(),
-  group: blocks.gpu.shape,
-  draws: [cube, ball], // a block of shape 0 is a cube, of shape 1 a ball
-});
-```
+A set of [live lists](/kit/lists/) takes a vertex or index count for each group in `draws`. A geometry supplies that count, so pass the shape.
 
 An unindexed shape uses `drawIndirect`. A baked indexed mesh uses `drawIndexedIndirect` and needs its `inject()` applied to the pipeline.
 
@@ -180,25 +165,7 @@ An unindexed shape uses `drawIndirect`. A baked indexed mesh uses `drawIndexedIn
 
 ## Sprites
 
-A sprite is a square facing the camera. The shapes have no square in the xy plane. Read a 2 × 2 `plane` through `position.xz`, from -1 to 1, to place its 6 vertices facing the camera:
-
-```ts twoslash
-import { d } from 'typegpu';
-import { cameras } from '@typegpu/kit';
-import { meshes } from '@typegpu/kit/geometry';
-// ---cut---
-const quad = meshes.unindexed(meshes.plane({ width: 2, depth: 2 }));
-
-/** Corner `i` of a square `size` wide around `center`, facing the screen. */
-const sprite = (i: number, center: d.v3f, size: number) => {
-  'use gpu';
-  const corner = quad.vertexAt(i).position.xz;
-  const world =
-    center + (cameras.current.$.right * corner.x + cameras.current.$.up * corner.y) * (size / 2);
-
-  return { position: cameras.toClip(world), uv: corner * 0.5 + 0.5 };
-};
-```
+A sprite is a square facing the camera. The shapes have no square in the xy plane. Read a 2 × 2 `plane` through `position.xz`, from -1 to 1, to place its 6 vertices facing the camera.
 
 This use of the plane mirrors it, so its triangles wind clockwise on screen. Use the default `cullMode: 'none'` for sprites.
 
@@ -207,3 +174,149 @@ This use of the plane mirrors it, so its triangles wind clockwise on screen. Use
 - Passing both `encoder` and `pass` to a bake throws `Supply either an encoder or a compute pass, not both`.
 - A bake throws if a supplied buffer is too small. The message names the vertex or index count, such as `The vertex count … exceeds the buffer capacity …`.
 - `concat` throws if schemas or topologies differ. `attach` throws if a field already exists on the vertex.
+
+## Mesh pool
+
+<Module id="kit/meshPool" />
+
+Use `meshPool.source(pool, mesh)` to lend one mesh's indexed geometry to [`instances.from`](/kit/instances/#borrowed-rows). Keep the pool alive while the drawing reads its buffers.
+
+Separate mesh buffers require rebinding between draws. A **mesh pool** stores vertices in shared storage buffers and indices in one index buffer. One pipeline can then draw any mesh by its range. [Instances](/kit/instances/) use a pool, and [custom shaders](#in-your-own-shaders) can too.
+
+<MeshPool />
+
+```ts twoslash
+import { tgpu } from 'typegpu';
+const root = await tgpu.init();
+// ---cut---
+import * as gltf from '@typegpu/kit/gltf';
+import { meshPool } from '@typegpu/kit';
+import { meshes } from '@typegpu/kit/geometry';
+
+const pool = meshPool.create(root, { capacity: 16 });
+
+// Bake shapes into the same encoder
+const encoder = root.createCommandEncoder();
+const box = pool.add(meshes.roundedBox(), encoder);
+const ball = pool.add(meshes.sphere(), encoder);
+encoder.submit();
+
+const response = await fetch('/models/tavern.glb');
+const tavern = pool.add(gltf.read(await response.arrayBuffer()));
+await tavern.ready; // wait for image decoding and uploads
+```
+
+`add` returns a `Mesh` or a `Model` with one mesh per material. A mesh has its pool `index` and ranges `firstIndex`, `indexCount`, `baseVertex` and `vertexCount`. Meshes cannot be removed.
+
+### Shapes
+
+<Rules>
+
+- **Baking** `pool.add(shape)` bakes triangle-list shapes from [`@typegpu/kit/geometry`](/kit/meshes/) in a compute pass. Supply a frame or an encoder to record into it, or omit it to submit immediately.
+- **Bake pipelines** A bake's pipeline inlines the shape's `vertexAt` and `indexAt`. The pool compiles one, blocking, the first time it bakes those functions. It reuses that pipeline when you add the same shape again or a copy that shares them. Add new shapes while loading, or compile their bakes ahead.
+- **Indices and bounds** Unindexed shapes get one index per vertex. Baking also computes their bounding boxes.
+- **Defaults** Shapes default to white, roughness 1, metallic 0, single-sided, unmasked and untextured.
+
+</Rules>
+
+#### Compiling bakes ahead
+
+Name the shapes you will add in `shapes`, and `initAsync` compiles their bakes without blocking. Include the pool in [`pipelines.compile`](/kit/pipelines/) with the scene's other pipelines, and those shapes bake later without a compile.
+
+### Models
+
+<Rules>
+
+- **Adding** `pool.add(model)` copies a [`gltf.read`](/kit/gltf/) model into the pool. It validates every mesh before changing the pool. Empty models, insufficient capacity or mismatched normals, UVs, indices, joints or weights throw.
+- **Capacity** Size the pool for the combined mesh, vertex and index counts. `meshPool.roomFor(items)` totals them for models such as `impostors.CARD`, individual meshes, shapes and explicit counts. Spread the result into the pool options. It includes `uvs1: true` if a mesh carries `uvs1`.
+- **Factors** Mesh `material` stores file factors, with colour alpha in `opacity`. Textures multiply these factors. [Instance fields](/kit/instances/#rows) replace them.
+- **Masking** An `alpha: 'mask'` mesh cuts out pixels below `alphaCutoff` in colour and shadow passes. Alpha is texture alpha times instance opacity.
+- **Other fields** `doubleSided` draws back faces lit from their side. `normalScale` controls normal-map strength and `occlusionStrength` how far the occlusion texture darkens.
+- **Textured meshes** A mesh whose material names a texture or masks alpha is `textured`; renderers read textures only for those.
+- **Vertex colours** Preserve glTF vertex colours from `COLOR_0` by declaring an [extra](#extra-vertex-attributes) named `color`. A pool without it drops those colours and warns once, unless every colour is white.
+- **Skinned meshes** Skinned meshes retain joints and weights for [poses](/kit/instances/#poses). The pool creates their buffer when the first skinned model is added.
+
+</Rules>
+
+### Extra vertex attributes
+
+Declare custom vertex fields with `extra`, using the same types as [tables](/kit/table/). Models supply arrays in `extra`, and shaders read them through `pool.extra`.
+
+- Fields accept 32-bit scalars or vectors, including `d.f32`, `d.u32`, `d.i32` and `d.vec2f` through `d.vec4i`. Supply components in vertex order as `Float32Array`, `Uint32Array` or `Int32Array` matching the field type.
+- Shape extras and omitted fields default to zero. Undeclared extras are dropped with one warning per field, naming the declaration needed to keep it.
+- `pool.extra.color(i)` reads vertex `i` from its own pool. You can read extras from two pools in one shader without piping either fill. Use [`carry`](/kit/instances/#carried-from-each-vertex) to pass it to fragments.
+
+### Textures
+
+<Rules>
+
+- **Kinds** Meshes have colour, metallic-roughness, normal, emission and occlusion textures, all with mipmaps. Colour and emission use sRGB; the others use linear values. Normal maps need no tangents. A material without a normal map skips normal mapping, since its reading's `normalScale` is 0.
+- **Transforms** A texture's `transform` scales, rotates and then offsets the coordinates it reads, as glTF's `KHR_texture_transform` does. A mesh can then tile one texture and read another from an atlas. Each texture of a mesh keeps its own. The [cloister](/examples/cloister/) tiles its paving, turns its border and cuts its panels from one atlas this way.
+- **Second uv set** A texture with `uvSet: 1` reads the mesh's second uv set, `uvs1`, as a lightmap or occlusion map baked on its own unwrap does. The pool keeps `uvs1` only when created with `uvs1: true`, which `roomFor` sets for meshes that carry it. `add` throws for a mesh whose texture reads a uv set the pool can't keep. The cloister bakes its occlusion on a second set, and the [classroom](/examples/classroom/) its daylight and its lamps' bounce.
+- **Sampler** A material samples all its textures with one sampler. It takes the colour texture's, or the first texture's when there is no colour texture. The pool ignores the samplers a model gives its other textures, so give a lightmap's charts margins when the colour texture repeats.
+- **Shared images** The pool decodes each image once per format and shares identical bytes across meshes and models. The pool uploads pixels and bitmaps during `add`. It reuses the upload when the same image object is added again in the same format. Give changed pixels a new object. If one image is used for both colour and normals, it decodes twice.
+- **Loading** Meshes draw without textures until `ready` settles. A model whose materials name no texture is ready at once. Decode failures or destroying the pool before completion reject `ready`. Failed decodes are not cached, so later models can retry them.
+
+</Rules>
+
+#### Decoding off the main thread
+
+Images decode with `createImageBitmap`, which some runtimes lack. Radiance HDR files, with the MIME type `images.HDR`, decode in the kit on any thread:
+
+- On React Native, react-native-webgpu installs it on the JS thread only. It ignores `colorSpaceConversion: 'none'`, so an image with a colour profile may decode differently than on the web.
+- Worklets, including [hosted scenes](/kit/web/#on-react-native), lack `createImageBitmap`. Decode on the JS thread with [`images.decodeBitmap`](/kit/images/#on-react-native), then pass the model with those bitmaps in the scene's options. A bitmap is a native object, so it reaches the worker as the device does.
+- Alternatively, supply `decode` returning `{ width, height, pixels }`, with four unpremultiplied bytes per pixel and rows from the top. A Skia decoder can provide this. Encoded images without a decoder cause `add` to throw.
+
+```ts
+// On the JS thread, before the scene starts
+const model = gltf.read(bytes);
+const decoded = { ...model, images: await Promise.all(model.images.map(images.decodeBitmap)) };
+```
+
+- Node and dawn.node also need a decoder. Pass it through scene options as in [Testing](/kit/testing/#models-with-images).
+
+### In your own shaders
+
+Build shaders from `root.pipe(pool.inject())` to call `meshPool.vertexAt(i)`. It decodes a pool vertex into the `@typegpu/kit/geometry` vertex type. Bind `pool.indices` and draw a mesh range.
+
+<Rules>
+
+- **Vertex data** Depth passes can read only `meshPool.positionAt(i)`. `influencesAt(i)` reads joints and weights. `boundsOf(mesh.index)` returns the mesh box in local space.
+- **Textures** Bind `pool.texturesOf(mesh.index)` before drawing a textured mesh. In the fragment shader, use `materials.textured` and `materials.mappedNormal(normal, world, uv, uv1)`, with `uv1` from `meshPool.uv1At(i)`, which reads zero in a pool without `uvs1`.
+- **Masked meshes** For masked meshes, discard where `materials.masked(uv, uv1, opacity)` requests it.
+- **Double-sided meshes** Use `cullMode: 'none'` for double-sided meshes.
+- **Your own sampling** `meshPool.textureLayout` exposes the bind-group layout for custom sampling. `materials.uvOf(meshPool.textureLayout.$.reading.uvs.color, uv, uv1)` gives the coordinates the colour texture reads. It reads `uv1` only in a pipeline piped with the `inject()` of a pool made with `uvs1`.
+
+</Rules>
+
+### Memory
+
+| What     |                                                                                               |
+| -------- | --------------------------------------------------------------------------------------------- |
+| a pool   | 20 bytes per vertex and 4 per index of capacity. Defaults use about 2.4 MB.                   |
+| skinned  | 8 additional bytes per vertex of capacity after the first skinned model. Defaults add 512 KB. |
+| `uvs1`   | 8 additional bytes per vertex of capacity, as full floats. Defaults add 512 KB.               |
+| extras   | Struct size per vertex of capacity. A `d.vec4f` adds 1 MB at default capacity.                |
+| an image | 4 bytes per pixel plus one third for mipmaps, per format. A 1024 × 1024 image uses 5.6 MB.    |
+
+### Errors
+
+| Message                                                          | Thrown by                                                                                                    |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `The mesh pool is full (64 meshes).`                             | `add`, past the pool's `capacity`                                                                            |
+| `The mesh pool has room for 120 vertices and 400 indices. …`     | `add`, for a shape or a model that doesn't fit                                                               |
+| `Mesh 2 of the model has …`                                      | `add`, for a model whose arrays don't agree, naming the count that is off                                    |
+| `Mesh 2 of the model supplies extra 'tint' as Int32Array. …`     | `add`, for an extra in another array than its type reads                                                     |
+| `Mesh 2 of the model reads uv set 1 in its emission texture…`    | `add`, for a texture reading `uvs1` that the mesh lacks or the pool doesn't keep                             |
+| ``This platform lacks `createImageBitmap`. …``                   | `add`, for a model with encoded images on a runtime without it, given no `decode`                            |
+| `The mesh pool was destroyed before its images were …`           | `ready`, rejected                                                                                            |
+| `The mesh pool has no skinned model. …`                          | a pipeline that reads joints, such as a posed kind's renderer, compiled before the pool held a skinned model |
+| `The pipeline is missing a fill for the mesh pool's vertices. …` | a pipeline that calls `vertexAt` without `root.pipe(pool.inject())`                                          |
+
+### Limits
+
+- The pool's size is fixed at creation.
+- Indices use `u32` because WGSL has no 16-bit storage.
+- UVs use half floats. Their precision is 1/2048 below 1 and 1/16 between 64 and 128, so large tiled UV values can drift.
+- A material's textures share one sampler.
+- Normal maps use per-pixel screen-space derivatives without tangents. Maps baked with MikkTSpace tangents can differ near UV seams or stretched coordinates.

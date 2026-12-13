@@ -1,3 +1,4 @@
+import * as video from '@typegpu/kit/video';
 import {
   bloom,
   cameras,
@@ -6,7 +7,6 @@ import {
   passes,
   pipelines,
   targets,
-  video,
   type Frame,
   type Surface,
 } from '@typegpu/kit';
@@ -59,17 +59,15 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     fit: { width: feedWidth, height: feedHeight, mode: 'cover' },
     center: [feedWidth / 2, feedHeight / 2],
   });
-  const fire = createEmbers(root, { camera: view, step: STEP_SECONDS, feed, size });
+  const fire = createEmbers(root, { step: STEP_SECONDS, feed, size });
   const { embers } = fire;
-  const mirror = createMirror(root, { feed, live, view, format: SAMPLED.format });
+  const screen = targets.create(root, surface, { hdr: SAMPLED });
+  const scene = passes.create(root, { camera: view, color: screen.hdr, shared: [live] });
+  const mirror = createMirror(root, { feed, live, scene, format: SAMPLED.format });
   mirror.framing.patch({ brightness: values.reflection });
 
-  const screen = targets.create(root, surface, { hdr: SAMPLED });
-  const scene = passes
-    .create(root, screen, { hdr: passes.color }, { shared: { camera: live.part } })
-    .pipe(view.inject());
   const sparks = scene.add(embers.drawing);
-  const hdr = () => screen.textures.hdr;
+  const hdr = screen.hdr;
   const glow = bloom.create(root, { source: hdr, settings: BLOOM });
   const final = finish.create(root, { format: surface.format, source: hdr, glow, settings: LOOK });
 
@@ -152,7 +150,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
         shed = pictures;
       }
       for (let i = 0; i < steps; i++) embers.step(compute);
-      embers.spawn(compute);
+      embers.spawn(compute, frame);
       embers.compact(compute, sim.ahead);
       compute.end();
 

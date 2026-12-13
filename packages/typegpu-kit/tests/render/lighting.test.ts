@@ -1,9 +1,15 @@
-import { bindings, Camera, cameras, frames, table } from '@typegpu/kit';
+import * as bindings from '../../src/bindings.ts';
+import { Camera } from '../../src/cameras.ts';
+import * as cameras from '../../src/cameras.ts';
+import * as frames from '../../src/frames.ts';
+import * as table from '../../src/table.ts';
 import * as grid from '@typegpu/kit/grid';
 import { recordingRoot } from '@typegpu/kit/testing';
 import { d, std, tgpu, type Configurable, type TgpuRoot } from 'typegpu';
 import { describe, expect, expectTypeOf, it } from 'vitest';
-import { lighting, materials, pointShadow, shading } from '../../src/index.ts';
+import * as lighting from '../../src/render/lighting.ts';
+import * as materials from '../../src/render/materials.ts';
+import * as shading from '../../src/render/shading.ts';
 import { recorded } from '../recorded.ts';
 
 const floatsOf = (bytes: Uint8Array) =>
@@ -436,13 +442,15 @@ describe('lighting', () => {
 
   it('resizes its map in place once an app owns it, without new pipelines', () => {
     const { root, log, bytes } = recordingRoot();
-    const light = lighting.create(root, { shadow: { size: 256, extent: 10 } });
-    const shared = bindings.share(root, { shadow: light.shadow.part });
-    shadeOnce(root, light);
+    const light = lighting.create(root, {
+      shadow: lighting.sunShadow({ resizable: true, size: 256, extent: 10 }),
+    });
+    const shared = bindings.share(root, [light.shadow]);
+    shadeOnce(root, light, { before: shared.inject() });
     const compiled = log.pipelines;
     const group = shared.group();
 
-    light.shadow.resize(1024);
+    light.shadow.setSize(1024);
 
     expect(light.shadow.size).toBe(1024);
     expect(log.pipelines).toBe(compiled);
@@ -450,7 +458,7 @@ describe('lighting', () => {
     // The shading's cascade holds the new texel width, 10 world units over 1024 texels.
     const sun = floatsOf(bytes(log.writes.at(-1)!.buffer));
     expect(sun[19]).toBeCloseTo(10 / 1024, 7);
-    expect(() => light.shadow.resize(0.5)).toThrow(RangeError);
+    expect(() => light.shadow.setSize(0.5)).toThrow(RangeError);
   });
 
   it('compiles the casters of its shadow from initAsync, so a frame waits for none', async () => {
@@ -488,8 +496,10 @@ describe('lighting', () => {
       return texture;
     };
 
-    const light = lighting.create(root, { shadow: { size: 256 } });
-    bindings.share(root, { shadow: light.shadow.part });
+    const light = lighting.create(root, {
+      shadow: lighting.sunShadow({ resizable: true, size: 256 }),
+    });
+    bindings.share(root, [light.shadow]);
     const loop = frames.create(root, (frame) => light.shadow.record(frame.encoder, []));
 
     loop.run(0);
@@ -498,7 +508,7 @@ describe('lighting', () => {
     loop.run(2);
     expect(views).toBe(made);
 
-    light.shadow.resize(512);
+    light.shadow.setSize(512);
     const resized = views;
     loop.run(3);
     loop.run(4);
@@ -511,7 +521,8 @@ describe('lighting', () => {
     const light = lighting.create(root, { shadow: { size: 256 } });
     shadeOnce(root, light);
 
-    expect(() => light.shadow.resize(512)).toThrow(/resize a shadow in place, share its map/);
+    expect(light.shadow).not.toHaveProperty('setSize');
+    expect(light.shadow).not.toHaveProperty('part');
     expect(light.shadow.size).toBe(256);
   });
 
@@ -792,8 +803,10 @@ describe('lighting', () => {
 
   it('picks again when the shadow changes after `prepare`, as after a frame that threw before `record`', () => {
     const { root, log } = recordingRoot();
-    const light = lighting.create(root, { shadow: { size: 256 } });
-    bindings.share(root, { shadow: light.shadow.part });
+    const light = lighting.create(root, {
+      shadow: lighting.sunShadow({ resizable: true, size: 256 }),
+    });
+    bindings.share(root, [light.shadow]);
     const still = { redraw: () => false };
     let throws = false;
     const loop = frames.create(root, (frame) => {
@@ -814,7 +827,7 @@ describe('lighting', () => {
 
     drawn(0);
     expect(drawn(1)).toBe(0);
-    for (const change of [() => light.shadow.resize(512), () => light.shadow.aim([1, 1, 0])]) {
+    for (const change of [() => light.shadow.setSize(512), () => light.shadow.aim([1, 1, 0])]) {
       prepareAlone(2);
       change();
       log.events.length = 0;
@@ -839,7 +852,12 @@ describe('lighting', () => {
       const lamps = spotsIn(root, 8);
       const light = lighting.create(root, {
         points: { table: lamps },
-        pointShadow: pointShadow.define({ count, size: 256, enabled: enabled ?? (() => true) }),
+        pointShadow: lighting.pointShadow({
+          resizable: true,
+          count,
+          size: 256,
+          enabled: enabled ?? (() => true),
+        }),
       });
       const fire = lamps.add({ position: [0, 1, 0], range: 10, cone: [0, 1] });
       const sign = lamps.add({
@@ -880,7 +898,9 @@ describe('lighting', () => {
       two.scene.light.pointShadow.cast([two.scene.fire, two.scene.wide]);
       expect(passes(recorded(log, () => two.scene.loop.run(2)))).toBe(12);
 
-      shadeOnce(root, two.scene.light);
+      shadeOnce(root, two.scene.light, {
+        before: bindings.share(root, [two.scene.light.pointShadow]).inject(),
+      });
       const wgsl = log.shaders.at(-1)!;
       expect(wgsl).toContain('texture_depth_2d_array');
       expect(wgsl).toContain('textureSampleCompareLevel');
@@ -943,15 +963,15 @@ describe('lighting', () => {
     it('draws again into a replaced map, even one the size the light last drew', () => {
       const { root, log } = recordingRoot();
       const { light, fire } = market(root);
-      bindings.share(root, { pointShadow: light.pointShadow.part });
+      bindings.share(root, [light.pointShadow]);
       const loop = frames.create(root, (frame) =>
         light.pointShadow.record(frame, [], { redraw: () => false }),
       );
       light.pointShadow.cast([fire]);
       loop.run(0);
 
-      light.pointShadow.resize(64);
-      light.pointShadow.resize(256);
+      light.pointShadow.setSize(64);
+      light.pointShadow.setSize(256);
       expect(passes(recorded(log, () => loop.run(1)))).toBe(6);
     });
 
@@ -1057,12 +1077,12 @@ describe('lighting', () => {
       const { root } = recordingRoot();
       const movers = table.create(root, lighting.MovingPointLight, { capacity: 4 });
       expect(() =>
-        lighting.create(root, { points: { table: movers }, pointShadow: pointShadow.define() }),
+        lighting.create(root, { points: { table: movers }, pointShadow: lighting.pointShadow() }),
       ).toThrow(/move on the device/);
       expect(() =>
         lighting.create(root, {
           points: { light: lightOf, count: 1 },
-          pointShadow: pointShadow.define(),
+          pointShadow: lighting.pointShadow(),
         }),
       ).toThrow(/give `lighting\.create` a `points\.table`/);
 
@@ -1073,22 +1093,22 @@ describe('lighting', () => {
       lamps.remove(fire);
       expect(() => light.pointShadow.cast([sign, fire])).toThrow();
       light.pointShadow.cast([sign]);
-      expect(() => lighting.create(root, { pointShadow: pointShadow.define() })).toThrow(
+      expect(() => lighting.create(root, { pointShadow: lighting.pointShadow() })).toThrow(
         /give `lighting\.create` a `points\.table`/,
       );
       expect(() =>
         lighting.create(root, {
           points: { table: lamps },
-          pointShadow: pointShadow.define({ count: 0 }),
+          pointShadow: lighting.pointShadow({ count: 0 }),
         }),
       ).toThrow(RangeError);
       expect(() =>
         lighting.create(root, {
           points: { table: lamps },
-          pointShadow: pointShadow.define({ size: 3 }),
+          pointShadow: lighting.pointShadow({ size: 3 }),
         }),
       ).toThrow("A point shadow's size is above 3 texels with filter 4, got 3.");
-      expect(() => light.pointShadow.resize(2)).toThrow(/above 3 texels with filter 4, got 2/);
+      expect(() => light.pointShadow.setSize(2)).toThrow(/above 3 texels with filter 4, got 2/);
 
       void (() => {
         // @ts-expect-error a lighting without point shadows has none to cast
@@ -1174,7 +1194,7 @@ describe('lighting', () => {
     const { light: sunlit } = fitted(root);
     const lamplit = lighting.create(root, {
       points: { table: lamps },
-      pointShadow: pointShadow.define(),
+      pointShadow: lighting.pointShadow(),
     });
     const plain = lighting.create(root, { points: { table: lamps } });
 
@@ -1244,4 +1264,35 @@ describe('shading on the CPU', () => {
     expect(materials.glossy(d.vec3f(1), 0.3).roughness).toBeCloseTo(0.3);
     expect(materials.metal(d.vec3f(1), 0.3).metallic).toBe(1);
   });
+});
+
+it('keeps standalone sun and lamp maps dirty until their manual frame submits', () => {
+  const { root, log } = recordingRoot();
+  const lamps = pointsIn(root, 1);
+  const id = lamps.add({ position: [1, 2, 3] });
+  const sun = lighting.sunShadow({ size: 32 }).create(root);
+  const lamp = lighting.pointShadow({ size: 32 }).create(root, lamps);
+  lamp.cast([id]);
+  const manual = frames.manual();
+  for (const map of [sun, lamp]) {
+    expect(map).not.toHaveProperty('part');
+    expect(map).not.toHaveProperty('setSize');
+    const draw = (outcome: frames.Outcome, redraw = false) =>
+      passes(
+        recorded(log, () => {
+          const encoder = root.createCommandEncoder();
+          const frame = manual.begin(encoder, 0);
+          map.record(frame, [], { redraw: () => redraw });
+          if (outcome === 'submitted') encoder.submit();
+          manual.settle(frame, outcome);
+        }),
+      );
+    expect(draw('discarded')).toBe(map.layers);
+    expect(draw('submitted')).toBe(map.layers);
+    expect(draw('submitted')).toBe(0);
+    expect(draw('discarded', true)).toBe(map.layers);
+    expect(draw('submitted')).toBe(map.layers);
+    map.destroy();
+  }
+  lamps.destroy();
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { gltf } from '../../src/index.ts';
+import * as gltf from '../../src/gltf/read.ts';
 import { glb } from './glb.ts';
 
 /** One triangle in the xy plane, its bytes the model's only buffer. */

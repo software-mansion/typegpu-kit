@@ -1,7 +1,7 @@
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { d, tgpu } from 'typegpu';
 import { afterEach, describe, expect, it } from 'vitest';
-import { frames, type Frame } from '../src/index.ts';
+import { frames, type LoopFrame } from '../src/index.ts';
 
 // One frame of four fixed steps, each of which should see its own phase: written between steps
 // recorded into one encoder, the steps all see the last; submitted after each step, each its own.
@@ -28,7 +28,7 @@ async function setup() {
     log.$.count += 1;
   };
 
-  const frame = (recorder: (frame: Frame) => void) => {
+  const frame = (recorder: (frame: LoopFrame) => void) => {
     const loop = frames.create(root, recorder);
     loop.run(0);
     loop.destroy();

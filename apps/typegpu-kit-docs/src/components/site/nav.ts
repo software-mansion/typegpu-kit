@@ -130,7 +130,6 @@ export const areas: readonly Area[] = [
           'kit/passes',
           'kit/history',
           'kit/targets',
-          'kit/baker',
           'kit/mipmaps',
           'kit/memo',
           'kit/cameras',
@@ -140,7 +139,7 @@ export const areas: readonly Area[] = [
       {
         label: 'Tables and lists',
         concept: 'concepts/data-on-the-gpu#rows',
-        modules: ['kit/table', 'kit/liveLists', 'kit/machines', 'kit/grid'],
+        modules: ['kit/table', 'kit/lists', 'kit/machines', 'kit/grid'],
       },
       {
         label: 'Kernels',
@@ -150,7 +149,7 @@ export const areas: readonly Area[] = [
       {
         label: 'Reading back',
         concept: 'concepts/data-on-the-gpu#results-back',
-        modules: ['kit/readback', 'kit/counters', 'kit/picker', 'kit/dynamicResolution'],
+        modules: ['kit/readback', 'kit/picker'],
       },
       {
         label: 'Hosts',
@@ -187,14 +186,7 @@ export const areas: readonly Area[] = [
       {
         label: 'Light',
         concept: 'concepts/connecting-modules#a-module-others-read',
-        modules: [
-          'kit/lighting',
-          'kit/environment',
-          'kit/materials',
-          'kit/shading',
-          'kit/pointShadow',
-          'kit/ao',
-        ],
+        modules: ['kit/lighting', 'kit/environment', 'kit/materials', 'kit/shading', 'kit/ao'],
       },
     ],
   },
@@ -204,12 +196,12 @@ export const areas: readonly Area[] = [
       {
         label: 'Final pass',
         concept: 'concepts/scenes-and-passes#after-the-passes',
-        modules: ['kit/finish', 'kit/tone', 'kit/bloom', 'kit/exposure', 'kit/post'],
+        modules: ['kit/finish', 'kit/tone', 'kit/bloom', 'kit/post'],
       },
       {
         label: 'Antialiasing',
         concept: 'concepts/scenes-and-passes#after-the-passes',
-        modules: ['kit/fxaa', 'kit/taa'],
+        modules: ['kit/taa'],
       },
       {
         label: 'Lens',
@@ -238,13 +230,13 @@ export const areas: readonly Area[] = [
     sections: [
       {
         label: 'Placing text',
-        concept: 'concepts/scenes-and-passes#every-renderer-is-a-drawing',
-        modules: ['kit/text', 'kit/typeset'],
+        concept: 'concepts/scenes-and-passes#after-the-passes',
+        modules: ['kit/text'],
       },
       {
         label: 'Fonts',
         concept: 'concepts/modules#lifecycle',
-        modules: ['kit/font', 'kit/fontBaker'],
+        modules: ['kit/fontBaker'],
       },
     ],
   },

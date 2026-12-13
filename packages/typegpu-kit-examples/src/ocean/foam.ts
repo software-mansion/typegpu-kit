@@ -1,4 +1,4 @@
-import { baker, mipmaps, pipelines } from '@typegpu/kit';
+import { images, mipmaps, pipelines } from '@typegpu/kit';
 import { perlin2d } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 
@@ -62,7 +62,7 @@ export function createFoam(root: TgpuRoot, options: { direction: number }) {
     })
     .$usage('sampled', 'storage');
   const tileRead = tile.createView(d.texture2d(d.f32));
-  const levels = mipmaps.create(root, tile, { combine: mipmaps.mean });
+  const levels = mipmaps.create(root, { output: tile }, { combine: mipmaps.mean });
   const tiling = root.createSampler({
     magFilter: 'linear',
     minFilter: 'linear',
@@ -82,7 +82,7 @@ export function createFoam(root: TgpuRoot, options: { direction: number }) {
     const bubbles = 0.5 + 0.5 * std.tanh(fbm(at * 16 + 7.3, 3, 0.6) * 5);
     return d.vec4f(field, bubbles, 0, 1);
   };
-  const bake = baker.create(root, tile, {
+  const bake = images.baker(root, tile, {
     texel: tgpu.fn(texel).pipe(lattice.inject()),
   });
 

@@ -1,14 +1,13 @@
+import * as coroutines from '@typegpu/kit/coroutines';
 import {
   ao,
   bloom,
   cameras,
   clock,
-  coroutines,
   finish,
   lighting,
   passes,
   pipelines,
-  pointShadow,
   shading,
   targets,
   type Frame,
@@ -79,17 +78,15 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     grid: [WIDTH, DEPTH],
     scenery: [cube],
   });
-  const stage = createStage(root, view, { step: effects.step });
+  const stage = createStage(root, { step: effects.step });
 
   /** Half-resolution depth the opaque drawings draw first, for the occlusion to read. */
   const early = targets.create(root, surface, {
     depth: { format: 'depth32float', scale: 0.5, sampled: true },
   });
-  const prepass = passes
-    .create(root, early, { depth: passes.depth }, { label: 'prepass' })
-    .pipe(view.inject());
+  const prepass = passes.create(root, { camera: view, depth: early.depth, label: 'prepass' });
   const occlusion = ao.create(root, view, {
-    depth: () => early.textures.depth,
+    depth: early.depth,
     settings: { radius: CREASE },
   });
 
@@ -98,21 +95,21 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     shading: { ambient: occludedSky },
     shadow: { size: 2048, extent: 16, center: MIDDLE, filter: 9 },
     points: { table: stage.lamps },
-    pointShadow: pointShadow.define({ count: 1, size: 1024, filter: 9 }),
+    pointShadow: lighting.pointShadow({ count: 1, size: 1024, filter: 9 }),
   });
   light.pointShadow.cast([stage.key]);
   const scene = passes
-    .create(
-      root,
-      screen,
-      { color: passes.color, depth: passes.depth },
-      { resolve: { color: 'hdr' }, shared: { ao: occlusion.part } },
-    )
-    .pipe(view.inject())
+    .create(root, {
+      camera: view,
+      color: screen.color,
+      depth: screen.depth,
+      resolve: screen.hdr,
+      shared: [occlusion],
+    })
+    .pipe(occlusion.inject())
     .beneath(light.inject());
 
   const shards = createShards(root, {
-    camera: view,
     step: effects.step,
     time,
     pool: blocks.pool,
@@ -133,10 +130,10 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   const lit = [light.pointShadow.add(blocks.solid), light.pointShadow.add(shards.drawing)];
   const stirred = () => !blocks.still(now) || shards.flying(now);
 
-  const glow = bloom.create(root, { source: () => screen.textures.hdr, settings: STAGE.bloom });
+  const glow = bloom.create(root, { source: screen.hdr, settings: STAGE.bloom });
   const final = finish.create(root, {
     format: surface.format,
-    source: () => screen.textures.hdr,
+    source: screen.hdr,
     glow,
     settings: STAGE.finish,
   });
@@ -195,8 +192,8 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
         shards.dust.step(compute);
         stage.embers.step(compute);
       }
-      shards.dust.spawn(compute);
-      stage.embers.spawn(compute);
+      shards.dust.spawn(compute, frame);
+      stage.embers.spawn(compute, frame);
       shards.dust.compact(compute, effects.ahead);
       stage.embers.compact(compute, effects.ahead);
       compute.end();

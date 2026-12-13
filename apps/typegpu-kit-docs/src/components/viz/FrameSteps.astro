@@ -9,7 +9,7 @@ interface Line {
 const LINES: Line[] = [
   { code: 'frames.create(root, (frame) => {', kind: 'start' },
   { code: '  const compute = frame.encoder.beginComputePass();', kind: 'begin-compute' },
-  { code: '  sparks.spawn(compute);', by: 'particles.spawn' },
+  { code: '  sparks.spawn(compute, frame);', by: 'particles.spawn' },
   { code: '  field.step(compute);', by: 'field.step' },
   { code: '  sparks.step(compute);', by: 'particles.step' },
   { code: '  sparks.compact(compute, sim.ahead);', by: 'particles.compact' },

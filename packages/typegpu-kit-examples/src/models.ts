@@ -1,4 +1,5 @@
-import type { gltf, images, meshPool } from '@typegpu/kit';
+import type { images, meshPool } from '@typegpu/kit';
+import type * as gltf from '@typegpu/kit/gltf';
 
 /** `gltf.read` result, with decoded images when a decoder is available. */
 export type Model = Omit<gltf.ModelData, 'images'> & Pick<meshPool.ModelData, 'images'>;

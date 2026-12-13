@@ -14,8 +14,9 @@ import {
   type TgpuComputePipeline,
   type TgpuReadonly,
   type TgpuRoot,
+  type TgpuRenderCommands,
 } from 'typegpu';
-import { decode as fromOctahedral, encode as octahedral } from './octahedral.ts';
+import { octDecode, octEncode } from './shading.ts';
 import { ordered, orderedOnCpu, unordered } from './ordered.ts';
 import * as workgroup from '../workgroup.ts';
 import { createTextures, keepsSecondSet, type layout, type TexturesData } from './textures.ts';
@@ -267,7 +268,7 @@ export interface MeshPool<E extends Extras = {}> extends Disposable {
    * Compiles the bakes of the `shapes` option. Add those shapes once it resolves, as TypeGPU
    * throws for a pipeline still compiling. Resolves at once without them.
    */
-  initAsync(): Promise<void>;
+  initAsync(compile?: pipelines.Compile): Promise<void>;
   /**
    * Returns the texture bind group for mesh `index`. Bind it in the pass before calling
    * `materials.textured`. Untextured meshes and pending uploads share the fallback group.
@@ -275,6 +276,43 @@ export interface MeshPool<E extends Extras = {}> extends Disposable {
   texturesOf(index: number): TgpuBindGroup<(typeof layout)['entries']>;
   /** Destroys the buffers and textures. */
   destroy(): void;
+}
+
+/** Borrows indexed geometry. The vertex index already includes `baseVertex`. */
+export interface Geometry {
+  readonly indices: MeshPool['indices'];
+  readonly firstIndex: number;
+  readonly indexCount: number;
+  readonly baseVertex: number;
+  readonly vertexCount: number;
+  readonly positionAt: typeof positionAt;
+  readonly vertexAt: typeof vertexAt;
+  inject(): Inject;
+  /** Sets the index buffer before a direct or indirect draw. */
+  bind(pass: TgpuRenderCommands): void;
+}
+
+/**
+ * Borrows one mesh for as long as its pool lives. Pipe `geometry.inject()` into the pipeline.
+ *
+ * @param pool the pool that owns the vertex and index buffers
+ * @param mesh the mesh whose index range to draw
+ * @returns indexed geometry that reads the mesh from its pool
+ */
+export function source(pool: MeshPool, mesh: Mesh): Geometry {
+  if (pool.meshes[mesh.index] !== mesh) throw new Error('The mesh belongs to another pool.');
+  const { indices } = pool;
+  return {
+    indices,
+    firstIndex: mesh.firstIndex,
+    indexCount: mesh.indexCount,
+    baseVertex: mesh.baseVertex,
+    vertexCount: mesh.vertexCount,
+    positionAt,
+    vertexAt,
+    inject: pool.inject,
+    bind: (pass) => pass.setIndexBuffer(indices, 'uint32'),
+  };
 }
 
 const WORKGROUP = 64;
@@ -566,7 +604,7 @@ export const vertexAt = (i: number) => {
 
   return meshes.Vertex({
     position: positionAt(i),
-    normal: fromOctahedral(std.unpack2x16snorm(packed.x)),
+    normal: octDecode(std.unpack2x16snorm(packed.x)),
     uv: std.unpack2x16float(packed.y),
   });
 };
@@ -852,7 +890,7 @@ export function create<E extends Extras = {}>(root: TgpuRoot, options: Options<E
         written.positions.$[at + 1] = vertex.position.y;
         written.positions.$[at + 2] = vertex.position.z;
 
-        const normal = std.pack2x16snorm(octahedral(std.normalize(vertex.normal)));
+        const normal = std.pack2x16snorm(octEncode(std.normalize(vertex.normal)));
         written.attributes.$[bake.baseVertex + i] = d.vec2u(normal, std.pack2x16float(vertex.uv));
 
         point = boxes.schema({ low: vertex.position, high: vertex.position });
@@ -1012,8 +1050,8 @@ export function create<E extends Extras = {}>(root: TgpuRoot, options: Options<E
 
   function add(shape: Shape, target?: Frame | TgpuCommandEncoder): Mesh;
   function add(model: ModelData<E>): Model;
-  function add(source: Shape | ModelData<E>, target?: Frame | TgpuCommandEncoder) {
-    return 'meshes' in source ? addModel(source) : addShape(source, target);
+  function add(input: Shape | ModelData<E>, target?: Frame | TgpuCommandEncoder) {
+    return 'meshes' in input ? addModel(input) : addShape(input, target);
   }
 
   const destroy = () => {
@@ -1038,7 +1076,7 @@ export function create<E extends Extras = {}>(root: TgpuRoot, options: Options<E
 
     inject: () => inject,
 
-    initAsync: () => pipelines.compile(ahead),
+    initAsync: (compile = pipelines.compile) => compile(ahead),
 
     texturesOf(index) {
       const group = groups[index];

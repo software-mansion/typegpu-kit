@@ -60,3 +60,14 @@ it('keeps two results, so arguments that alternate run it twice', () => {
   expect(group(even)).not.toBe(a);
   expect(make).toHaveBeenCalledTimes(4);
 });
+
+it('keys a changing handle by the identity of its current output', () => {
+  const handle = { output: {} };
+  const first = handle.output;
+  const group = memo((output: object) => ({ output }));
+  const original = group(handle.output);
+  handle.output = {};
+  expect(group(handle.output)).not.toBe(original);
+  handle.output = first;
+  expect(group(handle.output)).toBe(original);
+});

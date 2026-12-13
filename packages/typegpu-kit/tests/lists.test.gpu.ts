@@ -1,6 +1,8 @@
 import { d, tgpu } from 'typegpu';
 import { expect, it } from 'vitest';
-import { liveLists, frames, table } from '../src/index.ts';
+import * as frames from '../src/frames.ts';
+import * as lists from '../src/lists.ts';
+import * as table from '../src/table.ts';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 
 const Block = table.define('Block', { host: { kind: d.u32 } });
@@ -12,7 +14,7 @@ it('lists every live row once, in its group, across workgroups', async () => {
   const capacity = 5000;
   const blocks = table.create(root, Block, { capacity });
 
-  const live = liveLists.create(root, {
+  const live = lists.create(root, {
     capacity,
     alive: Block.alive.pipe(blocks.inject()),
     group: Block.kind.pipe(blocks.inject()),
@@ -56,7 +58,7 @@ it("runs a kernel over one group's live rows alone, from its indirect dispatch",
   const root = await gpuRoot();
   const capacity = 1000;
   const blocks = table.create(root, Block, { capacity });
-  const live = liveLists.create(root, {
+  const live = lists.create(root, {
     ...blocks.live(),
     group: Block.kind.pipe(blocks.inject()),
     draws: [{ vertexCount: 3 }, { vertexCount: 3 }],
@@ -66,6 +68,7 @@ it("runs a kernel over one group's live rows alone, from its indirect dispatch",
   const ids = Array.from({ length: capacity }, (_, i) => blocks.add({ kind: i % 2 }));
   for (let i = 0; i < capacity; i += 5) blocks.remove(ids[i]);
 
+  const oddRows = live.group(1);
   const marks = root.createBuffer(d.arrayOf(d.u32, capacity)).$usage('storage');
   const marked = marks.as('mutable');
   const kernel = tgpu.computeFn({
@@ -73,8 +76,8 @@ it("runs a kernel over one group's live rows alone, from its indirect dispatch",
     in: { gid: d.builtin.globalInvocationId },
   })(({ gid }) => {
     'use gpu';
-    if (gid.x >= live.count(1)) return;
-    marked.$[live.slot(1, gid.x)] += 1;
+    if (gid.x >= oddRows.count()) return;
+    marked.$[oddRows.slot(gid.x)] += 1;
   });
   const marking = root.pipe(live.inject()).createComputePipeline({ compute: kernel });
 
@@ -83,7 +86,7 @@ it("runs a kernel over one group's live rows alone, from its indirect dispatch",
     const pass = frame.encoder.beginComputePass();
     live.compact(pass);
     pass.setPipeline(marking);
-    live.dispatch(pass, 1);
+    oddRows.dispatch(pass);
     pass.end();
   });
   loop.run(0);
@@ -100,7 +103,7 @@ it("runs a kernel over one group's live rows alone, from its indirect dispatch",
 it('lists the rows a kernel of its own lists, and dispatches a kernel over each one once', async () => {
   const root = await gpuRoot();
   const capacity = 1000;
-  const live = liveLists.create(root, { capacity, groups: 2 });
+  const live = lists.create(root, { capacity, groups: 2 });
 
   const listing = tgpu.computeFn({
     workgroupSize: [64],
@@ -153,7 +156,7 @@ it('draws every group from one pipeline with firstInstance', async () => {
 
   const capacity = 64;
   const blocks = table.create(root, Block, { capacity });
-  const live = liveLists.create(root, {
+  const live = lists.create(root, {
     capacity,
     alive: Block.alive.pipe(blocks.inject()),
     group: Block.kind.pipe(blocks.inject()),
@@ -220,5 +223,131 @@ it('draws every group from one pipeline with firstInstance', async () => {
   });
   expect([...marked]).toEqual(expected);
 
+  root.destroy();
+});
+
+it('publishes divergent bounded appends, high slots, overflow and empty groups', async () => {
+  const root = await gpuRoot();
+  const bins = lists.create(root, {
+    mode: 'append',
+    capacity: 1001,
+    capacities: [2, 3, 1],
+    workgroupSize: 2,
+    draws: [{ vertexCount: 4 }, { indexCount: 7 }, { vertexCount: 3 }],
+  });
+  const exact = bins.group(1);
+  const scatter = tgpu.computeFn({ workgroupSize: [8], in: { gid: d.builtin.globalInvocationId } })(
+    ({ gid }) => {
+      'use gpu';
+      if (gid.x % 2 === 0) bins.append(0, gid.x);
+      if (gid.x < 3) bins.append(1, 1000 - gid.x);
+      bins.append(2, 1001);
+      bins.append(3, 0);
+    },
+  );
+  const publish = root.createComputePipeline({ compute: scatter });
+  const result = root.createMutable(d.arrayOf(d.u32, 5));
+  const read = tgpu.computeFn({ workgroupSize: [1] })(() => {
+    'use gpu';
+    result.$[0] = bins.overflow(0);
+    result.$[1] = exact.count();
+    result.$[2] = exact.instanceSlot(d.u32(0));
+    result.$[3] = exact.slot(d.u32(1));
+    result.$[4] = bins.slot(1, d.u32(2));
+  });
+  const inspect = root.createComputePipeline({ compute: read });
+  const loop = frames.create(root, (frame) => {
+    const cp = frame.encoder.beginComputePass();
+    if (frame.index !== 1) {
+      cp.setPipeline(publish);
+      cp.dispatchWorkgroups(1);
+    }
+    if (frame.index === 2) bins.reset(cp);
+    cp.end();
+    if (frame.index === 3) bins.clear(frame);
+    const finish = frame.encoder.beginComputePass();
+    bins.finish(finish);
+    if (frame.index === 0) {
+      finish.setPipeline(inspect);
+      finish.dispatchWorkgroups(1);
+    }
+    finish.end();
+  });
+  loop.run(0);
+  expect(await bins.args.read()).toEqual([4, 2, 0, 0, 0, 7, 3, 0, 0, 0, 3, 0, 0, 0, 0, 2, 0, 0]);
+  expect(await bins.dispatches.read()).toEqual([1, 1, 1, 2, 1, 1, 0, 1, 1]);
+  const values = await result.read();
+  expect(values.slice(0, 2)).toEqual([2, 3]);
+  expect(values.slice(2).toSorted((a, b) => a - b)).toEqual([998, 999, 1000]);
+  for (const tick of [1, 2, 3]) {
+    loop.run(tick);
+    expect(await bins.args.read()).toEqual([4, 0, 0, 0, 0, 7, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0]);
+    expect(await bins.dispatches.read()).toEqual([0, 1, 1, 0, 1, 1, 0, 1, 1]);
+  }
+  root.destroy();
+});
+
+it('borrows packed 16-byte and 20-byte draws without repacking their arguments', async () => {
+  const root = await gpuRoot();
+  const ids = root.createBuffer(d.arrayOf(d.u32, 2), [99, 73]).$usage('storage').as('readonly');
+  const hits = root.createMutable(d.arrayOf(d.u32, 100));
+  const target = root.createTexture({ size: [1, 1], format: 'rgba8unorm' }).$usage('render');
+  const indices = root.createBuffer(d.arrayOf(d.u32, 1), [0]).$usage('index');
+  const fragment = tgpu.fragmentFn({ in: { id: d.interpolate('flat', d.u32) }, out: d.vec4f })(({
+    id,
+  }) => {
+    'use gpu';
+    hits.$[id] = 1;
+    return d.vec4f(1);
+  });
+  const encoder = root.createCommandEncoder();
+  for (const indexed of [false, true]) {
+    const stride = indexed ? 5 : 4;
+    const words = Array.from({ length: 2 * stride }, () => 0);
+    words[stride] = words[stride + 1] = 1;
+    const args = root
+      .createBuffer(d.arrayOf(d.u32, words.length), words)
+      .$usage('indirect', 'storage');
+    const records = args.as('readonly');
+    const base = indexed ? 1 : 0;
+    const slot = (i: number) => {
+      'use gpu';
+      return ids.$[d.u32(base) + i];
+    };
+    const borrowed: lists.Draws = {
+      capacity: 1,
+      slot,
+      instanceSlot: slot,
+      count: () => {
+        'use gpu';
+        return records.$[stride + 1];
+      },
+      draw(pass) {
+        if (indexed) pass.drawIndexedIndirect(args, 20);
+        else pass.drawIndirect(args, 16);
+      },
+    };
+    const vertex = tgpu.vertexFn({
+      in: { iid: d.builtin.instanceIndex },
+      out: { position: d.builtin.position, id: d.interpolate('flat', d.u32) },
+    })(({ iid }) => {
+      'use gpu';
+      const id = borrowed.instanceSlot(iid);
+      return { position: d.vec4f(0, 0, 0, 1), id: borrowed.count() === 1 ? id : d.u32(0) };
+    });
+    const pipeline = root.createRenderPipeline({
+      vertex,
+      fragment,
+      targets: { format: 'rgba8unorm' },
+      primitive: { topology: 'point-list' },
+    });
+    const pass = encoder.beginRenderPass({ colorAttachments: { view: target } });
+    pass.setPipeline(indexed ? pipeline.withIndexBuffer(indices) : pipeline);
+    borrowed.draw(pass);
+    pass.end();
+  }
+  encoder.submit();
+  const marked = await hits.read();
+  expect(marked.flatMap((hit, id) => (hit ? [id] : []))).toEqual([73, 99]);
   root.destroy();
 });

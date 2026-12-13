@@ -1,7 +1,11 @@
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { expect, it } from 'vitest';
-import { environment, lighting, materials, shading, images } from '../../src/index.ts';
+import * as environment from '../../src/render/environment.ts';
+import * as lighting from '../../src/render/lighting.ts';
+import * as materials from '../../src/render/materials.ts';
+import * as shading from '../../src/render/shading.ts';
+import * as images from '../../src/images.ts';
 
 const AXES = [
   d.vec3f(1, 0, 0),
@@ -238,4 +242,40 @@ it('bakes a blue daylight sky, brighter at the horizon, that only the gradient l
     tgpu.fn(environment.daylight).pipe(night.inject()),
   );
   near(dark2.diffuse[2], [0.01, 0.02, 0.04], 3);
+});
+
+it('evaluates a sky without fills and reads two independent environments in one shader', async () => {
+  const root = await gpuRoot();
+  const first = environment.create(root, { size: 16, samples: 2 });
+  const second = environment.create(root, { size: 16, samples: 2 });
+  const a = first.add(uniform);
+  const b = second.add(() => {
+    'use gpu';
+    return d.vec3f(3, 2, 1);
+  });
+  const result = root.createMutable(d.arrayOf(d.vec3f, 6));
+  const compute = tgpu.computeFn({ workgroupSize: [1] })(() => {
+    'use gpu';
+    const up = d.vec3f(0, 1, 0);
+    result.$[0] = environment.sky(d.vec3f(1, 0, 0), up, d.f32(0), d.vec3f(1), d.vec3f(3));
+    result.$[1] = environment.sky(up, up, d.f32(1), d.vec3f(), d.vec3f());
+    result.$[2] = first.reflection(up, d.f32(0));
+    result.$[3] = second.reflection(up, d.f32(0));
+    result.$[4] = first.irradiance(up);
+    result.$[5] = second.irradiance(up);
+  });
+  const encoder = root.createCommandEncoder();
+  first.bake(encoder, a);
+  second.bake(encoder, b);
+  root.createComputePipeline({ compute }).with(encoder).dispatchWorkgroups(1);
+  encoder.submit();
+  const [gradient, noon, one, two, diffuseOne, diffuseTwo] = await result.read();
+  expect([...gradient]).toEqual([2, 2, 2]);
+  expect(noon.x).toBeGreaterThan(0);
+  expect([...one]).toEqual([0.5, 1, 2]);
+  expect([...two]).toEqual([3, 2, 1]);
+  expect(diffuseOne.x).toBeCloseTo(0.5, 2);
+  expect(diffuseTwo.x).toBeCloseTo(3, 2);
+  first.destroy();
+  second.destroy();
 });

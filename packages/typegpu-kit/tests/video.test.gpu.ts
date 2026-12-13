@@ -1,7 +1,9 @@
 import { gpuRoot, type GpuRoot } from '@typegpu/kit/testing/dawn';
 import { common, tgpu, d, type TgpuRoot } from 'typegpu';
 import { expect, it } from 'vitest';
-import { bindings, video, type Frame } from '../src/index.ts';
+import * as bindings from '../src/bindings.ts';
+import * as video from '../src/video.ts';
+import * as frames from '../src/frames.ts';
 
 const SIDE = 64;
 const RED = [255, 0, 0, 255];
@@ -9,9 +11,6 @@ const GREEN = [0, 255, 0, 255];
 const BLUE = [0, 0, 255, 255];
 const WHITE = [255, 255, 255, 255];
 const NOTHING = [0, 0, 0, 0];
-/** A live view reads nothing of the frame it updates in. */
-const stub = {} as Frame;
-
 /** A 2×2 picture, red and green on top, blue and white below. */
 function picture(root: TgpuRoot) {
   const texture = root.createTexture({ size: [2, 2], format: 'rgba8unorm' }).$usage('sampled');
@@ -40,27 +39,34 @@ async function corners(root: GpuRoot, texture: GPUTexture) {
 async function viewing(options: video.LiveOptions = {}) {
   const root = await gpuRoot();
   const live = video.live(root, options);
-  const shared = bindings.share(root, { camera: live.part });
+  const shared = bindings.share(root, [live]);
   const show = tgpu.fragmentFn({ in: { uv: d.vec2f }, out: d.vec4f })(({ uv }) => {
     'use gpu';
     return video.sample(uv);
   });
-  const pipeline = root.pipe(live.inject()).createRenderPipeline({
-    vertex: common.fullScreenTriangle,
-    fragment: show,
-    targets: { format: 'rgba8unorm' },
-  });
+  const pipeline = root
+    .pipe(shared.inject())
+    .pipe(live.inject())
+    .createRenderPipeline({
+      vertex: common.fullScreenTriangle,
+      fragment: show,
+      targets: { format: 'rgba8unorm' },
+    });
   const target = root.createTexture({ size: [SIDE, SIDE], format: 'rgba8unorm' }).$usage('render');
-  const draw = async () => {
+  const host = frames.manual();
+  const draw = async (changed?: boolean) => {
     const encoder = root.createCommandEncoder();
+    const tick = host.begin(encoder, 0);
+    if (changed !== undefined) expect(live.update(tick)).toBe(changed);
     const pass = encoder.beginRenderPass({
       colorAttachments: [{ view: target.createView('render'), loadOp: 'clear', storeOp: 'store' }],
     });
-    pass.setBindGroup(shared.layout, shared.group());
+    shared.bind(pass);
     pass.setPipeline(pipeline);
     pass.draw(3);
     pass.end();
     encoder.submit();
+    host.settle(tick, 'submitted');
     return corners(root, root.unwrap(target));
   };
 
@@ -76,15 +82,15 @@ it('samples the newest frame in place, turned upright and mirrored', async () =>
   expect(await draw()).toEqual([NOTHING, NOTHING, NOTHING, NOTHING]);
 
   live.attach(source);
-  expect(live.update(stub)).toBe(true);
-  expect(live.frameSize).toEqual([4, 2]);
+
   // Turned a quarter clockwise, the left column becomes the top row
-  expect(await draw()).toEqual([BLUE, RED, WHITE, GREEN]);
+  expect(await draw(true)).toEqual([BLUE, RED, WHITE, GREEN]);
+  expect(live.frameSize).toEqual([4, 2]);
 
   frame.mirrored = true;
-  expect(live.update(stub)).toBe(false);
+
   expect(live.frames).toBe(1);
-  expect(await draw()).toEqual([RED, BLUE, GREEN, WHITE]);
+  expect(await draw(false)).toEqual([RED, BLUE, GREEN, WHITE]);
 
   live.attach(undefined);
   expect(await draw()).toEqual([NOTHING, NOTHING, NOTHING, NOTHING]);
@@ -95,6 +101,5 @@ it('crops the frame as a feed of the same size and fit would', async () => {
   // bottom quarters uncovered
   const { live, draw, source } = await viewing({ crop: { size: [2, 2], fit: 'contain' } });
   live.attach(source);
-  live.update(stub);
-  expect(await draw()).toEqual([NOTHING, NOTHING, NOTHING, NOTHING]);
+  expect(await draw(true)).toEqual([NOTHING, NOTHING, NOTHING, NOTHING]);
 });

@@ -1,4 +1,4 @@
-import { picker, pipelines, type CameraBase, type SizeSource } from '@typegpu/kit';
+import { picker, pipelines, type cameras, type SizeSource } from '@typegpu/kit';
 import type { Inject } from '@typegpu/kit/inject';
 import { perlin3d } from '@typegpu/noise';
 import { mulberry32 } from 'math/random';
@@ -185,7 +185,7 @@ export interface SwarmOptions {
 }
 
 /** Creates the jellies, the kernels that move them and their strands, and their drawings. */
-export function createSwarm(root: TgpuRoot, camera: CameraBase, options: SwarmOptions) {
+export function createSwarm(root: TgpuRoot, camera: cameras.View, options: SwarmOptions) {
   const { water, step: dt } = options;
   const start = seeded();
   const jellyBuffer = root.createBuffer(d.arrayOf(Jelly, MAX), start.jellies).$usage('storage');

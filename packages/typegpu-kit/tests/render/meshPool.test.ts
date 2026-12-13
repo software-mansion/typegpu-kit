@@ -2,7 +2,11 @@ import { recordingRoot } from '@typegpu/kit/testing';
 import { meshes } from '@typegpu/kit/geometry';
 import { d, tgpu } from 'typegpu';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import { images, materials, meshPool } from '../../src/index.ts';
+import * as images from '../../src/images.ts';
+import * as pipelines from '../../src/pipelines.ts';
+import * as materials from '../../src/render/materials.ts';
+import * as meshPool from '../../src/render/meshPool.ts';
+import * as shading from '../../src/render/shading.ts';
 
 /** A 2×2 image as pixels, which the pool takes without decoding. */
 const CHECKER = {
@@ -42,6 +46,42 @@ const quads = (mesh: Partial<meshPool.MeshData>) => ({
 });
 
 describe('meshPool', () => {
+  it('borrows indexed ranges and shader reads from the owning pool', () => {
+    const { root, log } = recordingRoot();
+    const pool = meshPool.create(root, meshPool.roomFor([quad(), quad()]));
+    const {
+      meshes: [, mesh],
+    } = pool.add(quads({}));
+    const alive = log.alive();
+    const geometry = meshPool.source(pool, mesh);
+    expect(geometry).toMatchObject({ firstIndex: 6, indexCount: 6, baseVertex: 4, vertexCount: 4 });
+    expect(geometry.indices).toBe(pool.indices);
+    expect(geometry.inject()).toBe(pool.inject());
+    expect(geometry).not.toHaveProperty('destroy');
+    expect(log.alive()).toEqual(alive);
+    const encoder = root.createCommandEncoder();
+    const pass = encoder.beginRenderPass({ colorAttachments: [] });
+    const set = vi.spyOn(pass, 'setIndexBuffer');
+    geometry.bind(pass);
+    expect(set).toHaveBeenCalledWith(pool.indices, 'uint32');
+    pass.end();
+    expect(() => meshPool.source(pool, { ...mesh })).toThrow('another pool');
+    pool.destroy();
+    expect(log.alive({ uniforms: false })).toEqual([]);
+  });
+
+  it('resolves the shading math without a lighting or camera fill', async () => {
+    const { root } = recordingRoot();
+    const out = root.createMutable(d.vec4f);
+    const compute = tgpu.computeFn({ workgroupSize: [1] })(() => {
+      'use gpu';
+      const n = shading.octDecode(shading.octEncode(d.vec3f(0, 0, -1)));
+      const p = shading.reconstructWorldPos(n.xy, n.z, d.mat4x4f());
+      out.$ = d.vec4f(p, shading.ggx(0.5, 0.25));
+    });
+    await root.createComputePipeline({ compute }).initAsync();
+  });
+
   it('makes exactly the room its models, meshes, shapes and counts take', () => {
     const room = meshPool.roomFor([
       { meshes: [quad(), quad()], images: [] },
@@ -130,7 +170,9 @@ describe('meshPool', () => {
     pool.add({ ...box });
     expect([log.pipelines, log.blocking]).toEqual([1, 1]);
 
-    await pool.initAsync();
+    const compile = vi.fn(pipelines.compile);
+    await pool.initAsync(compile);
+    expect(compile).toHaveBeenCalledOnce();
     pool.add(ball);
     expect([log.pipelines, log.blocking]).toEqual([2, 1]);
   });

@@ -1,8 +1,8 @@
+import * as coroutines from '@typegpu/kit/coroutines';
 import {
   bloom,
   cameras,
   clock,
-  coroutines,
   lighting,
   meshPool,
   ao,
@@ -132,11 +132,9 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   const early = targets.create(root, surface, {
     depth: { format: 'depth32float', scale: 0.5, sampled: true },
   });
-  const prepass = passes
-    .create(root, early, { depth: passes.depth }, { label: 'prepass' })
-    .pipe(view.inject());
+  const prepass = passes.create(root, { camera: view, depth: early.depth, label: 'prepass' });
   const occlusion = ao.create(root, view, {
-    depth: () => early.textures.depth,
+    depth: early.depth,
     settings: { radius: CREASE },
     enabled: () => values.occlusion,
   });
@@ -147,13 +145,15 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     shadow: SHADOW,
   });
   const scene = passes
-    .create(
-      root,
-      screen,
-      { scene: passes.color, depth: passes.depth },
-      { resolve: { scene: 'hdr' }, clear: [...ROOM, 1], shared: { ao: occlusion.part } },
-    )
-    .pipe(view.inject())
+    .create(root, {
+      camera: view,
+      color: screen.scene,
+      depth: screen.depth,
+      resolve: screen.hdr,
+      clearColor: [...ROOM, 1],
+      shared: [occlusion],
+    })
+    .pipe(occlusion.inject())
     .beneath(light.inject());
 
   const pool = meshPool.create(root, { capacity: 2 });
@@ -162,7 +162,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   const picture = createPicture(root, dominoes);
 
   const sim = clock.fixedStep({ step: STEP, maxSteps: 8 });
-  const dust = particles.create(root, view, {
+  const dust = particles.create(root, {
     capacity: 2048,
     step: STEP,
     blend: 'over',
@@ -178,12 +178,12 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   const shapes = [prepass.add(boards), prepass.add(run)];
 
   const glow = bloom.create(root, {
-    source: () => screen.textures.hdr,
+    source: screen.hdr,
     settings: { threshold: 2, knee: 0.8 },
   });
   const final = finish.create(root, {
     format: surface.format,
-    source: () => screen.textures.hdr,
+    source: screen.hdr,
     glow,
     tone: tone.aces,
     settings: { exposure: 0.85, glowIntensity: 0.1, vignette: 0.45 },

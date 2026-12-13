@@ -51,9 +51,15 @@ enemies.remove(id);
 - **Capacity** The capacity is fixed, at most 2^20, and `add` throws when the table is full. Fields start at `defaults`, or zero, and `add()` with no values allocates nothing. `count` is the number of live rows. `clear()` removes them all.
 - **Types** The types take the definition: `table.Table<typeof Enemy>`, `table.Options`, `table.Fields`.
 - **Buffers** `enemies.buffers` holds the `host`, `device` and `live` buffers and the `index` uniform, which stores the span and the id mask. Use them for a [readback](/kit/readback/) or a bind group of your own.
-- **Row schemas** `table.rows(Enemy, 'device', capacity)` gives a part's array schema, for a buffer or [history](/kit/history/) of your own. It throws for a capacity a table can't have, or a part with no fields.
+- **Row schemas** `table.rows(Enemy, 'device', capacity)` gives a part's array schema, for a buffer or [history](/kit/passes/#history) of your own. It throws for a capacity a table can't have, or a part with no fields.
 
 </Rules>
+
+## Borrowed rows
+
+Use `table.define` for the fields and `table.create` when the table should allocate their buffers. If you already store those fields on the GPU, `table.view(def, buffers)` gives you `table.Rows` over the same storage. Keep the buffers alive while a shader reads them.
+
+A `table.Live` describes sparse slots. Test each slot before using it. A `table.List` gives you dense indices instead. Check `i < list.count()`, then use `list.slot(i)` to find the original row. Both have a capacity so consumers can size their buffers before the first frame.
 
 ## Row ids
 
@@ -78,28 +84,7 @@ The capacity determines how many bits the slot needs. The generation uses the re
 
 ## Writing fields
 
-`enemies.fields` has a handle per field, which writes the CPU copy at a fixed offset:
-
-```ts twoslash
-import { d, tgpu } from 'typegpu';
-import { table, type RowId } from '@typegpu/kit';
-const root = await tgpu.init();
-const Enemy = table.define('Enemy', {
-  host: { species: d.u32, tint: d.vec4f, radius: d.f32 },
-  device: { position: d.vec3f, velocity: d.vec3f, health: d.f32 },
-});
-const enemies = table.create(root, Enemy, { capacity: 4096 });
-declare const hit: RowId<typeof Enemy>[];
-declare const id: RowId<typeof Enemy>;
-// ---cut---
-const tint = enemies.fields.tint; // keep it outside the loop
-
-for (const id of hit) tint.set(id, 1, 0, 0, 1); // components: nothing allocated
-
-tint.write(id, [1, 0, 0, 1]); // allocates the tuple
-tint.get(id, d.vec4f()); // host fields read back from the CPU copy
-enemies.write(id, { tint: [1, 0, 0, 1], health: 10 }); // several fields, both parts
-```
+`enemies.fields` has a handle per field, which writes the CPU copy at a fixed offset.
 
 - A vector field's `write` and `get` also take any array of numbers, such as a `Float32Array` from a math library. `write` reads its first components.
 - Matrices, arrays and nested structs have only `write`. A matrix may be a `Float32Array` in its padded layout.
@@ -119,7 +104,7 @@ Nothing reaches the GPU until `flush()`. Call it once per frame, before submit. 
 
 ### Last frame's rows
 
-For its motion output, a drawing runs its vertex code a second time, compiled with [`history.previously`](/kit/history/). To give moving rows a motion of their own, create the table with `history: true`. The second run then reads last frame's rows through the table's getters:
+For its motion output, a drawing runs its vertex code a second time, compiled with [`history.previously`](/kit/passes/#history). To give moving rows a motion of their own, create the table with `history: true`. The second run then reads last frame's rows through the table's getters:
 
 ```ts twoslash
 import { d, tgpu } from 'typegpu';
@@ -161,7 +146,7 @@ Slots never move. An id stays valid until its row is removed, and other buffers 
 
 ## Drawing rows
 
-A dead instance costs as much vertex work as a live one, so don't draw over the span. [Live lists](/kit/live-lists/) list each group's live slots on the GPU every frame. They draw them indirectly at the cost of dense rows.
+A dead instance costs as much vertex work as a live one, so don't draw over the span. [Live lists](/kit/lists/) list each group's live slots on the GPU every frame. They draw them indirectly at the cost of dense rows.
 
 Live lists group rows by a field, such as `species: d.u32`. Groups share one capacity in any mix; rows with different fields belong in different tables.
 
@@ -173,7 +158,7 @@ A table's `gpu` members read its own rows in any pipeline: a getter per field, `
 
 ```ts twoslash
 import { d, std, tgpu, type TgpuUniform } from 'typegpu';
-import { liveLists, table, type RowOf } from '@typegpu/kit';
+import { lists, table, type RowOf } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
 const Enemy = table.define('Enemy', {
   host: { species: d.u32, tint: d.vec4f, radius: d.f32 },
@@ -181,7 +166,7 @@ const Enemy = table.define('Enemy', {
 });
 declare const enemies: table.Table<typeof Enemy>;
 declare const viewProjection: TgpuUniform<d.Mat4x4f>;
-declare const live: liveLists.LiveLists;
+declare const live: lists.Lists;
 const SKELETON = 0;
 const cube = meshes.unindexed(meshes.box());
 // ---cut---
@@ -251,36 +236,7 @@ const defecting = root.createComputePipeline({ compute: defect });
 
 ### Writing device fields
 
-A kernel writes through a reference from `enemy.device`, and reads through the getters:
-
-```ts twoslash
-import { d, std, tgpu } from 'typegpu';
-import { table } from '@typegpu/kit';
-const Enemy = table.define('Enemy', {
-  host: { species: d.u32, tint: d.vec4f, radius: d.f32 },
-  device: { position: d.vec3f, velocity: d.vec3f, health: d.f32 },
-});
-declare const enemies: table.Table<typeof Enemy>;
-declare const toPlayer: (position: d.v3f) => d.v3f;
-// ---cut---
-const enemy = enemies.gpu;
-const STEP = 1 / 60;
-
-const crowd = tgpu.computeFn({
-  workgroupSize: [64],
-  in: { gid: d.builtin.globalInvocationId },
-})(({ gid }) => {
-  'use gpu';
-  const i = gid.x;
-  if (!enemy.alive(i)) return; // also false past the span
-
-  const speed = 2 / enemy.radius(i); // a host field: small enemies are fast
-  const row = enemy.device.$[i]; // a reference: writes go to the buffer
-
-  row.velocity = std.mix(row.velocity, toPlayer(row.position) * speed, 0.1);
-  row.position += row.velocity * STEP;
-});
-```
+A kernel writes through a reference from `enemy.device`, and reads through the getters.
 
 Device rows bind read-write in compute pipelines and read-only in render pipelines. WebGPU forbids read-write storage in vertex stages. Writing device rows in a render pipeline fails with `readonly buffers cannot be mutated`. Host rows are read-only everywhere.
 
@@ -288,88 +244,18 @@ Device rows bind read-write in compute pipelines and read-only in render pipelin
 
 <NeighbourReads />
 
-A boid kernel reads neighbours while other threads move them. Some neighbours may have moved this step and others may not. First copy the fields neighbours need in a separate dispatch. Have the steering kernel read only that copy:
-
-```ts twoslash
-import { d, tgpu } from 'typegpu';
-import { table } from '@typegpu/kit';
-const root = await tgpu.init();
-const Fish = table.define('Fish', {
-  host: { species: d.u32 },
-  device: { position: d.vec3f, velocity: d.vec3f },
-});
-const school = table.create(root, Fish, { capacity: 4096 });
-// ---cut---
-const fish = school.gpu;
-/** A fish as its neighbours see it. */
-const Seen = d.struct({ position: d.vec3f, velocity: d.vec3f });
-const seen = root.createMutable(d.arrayOf(Seen, 4096));
-
-const snapshot = tgpu.computeFn({
-  workgroupSize: [64],
-  in: { gid: d.builtin.globalInvocationId },
-})(({ gid }) => {
-  'use gpu';
-  const i = gid.x;
-  if (!fish.alive(i)) return;
-
-  seen.$[i] = Seen({ position: fish.position(i), velocity: fish.velocity(i) });
-});
-// the steering kernel reads seen.$[k] and writes only fish.device.$[i]
-```
+A boid kernel reads neighbours while other threads move them. Some neighbours may have moved this step and others may not. First copy the fields neighbours need in a separate dispatch. Have the steering kernel read only that copy.
 
 - Two dispatches in one compute pass run in order, so the copy is whole before steering starts.
 - The copy holds only what neighbours read. In the fish tank, the [neighbour grid](/kit/grid/)'s sort writes it, in sorted order.
 
 ## Modules that read a table
 
-A module that reads rows takes getters in its options, such as the table's `gpu` members. The module receives no table handle, and its factory defines shaders that call those getters:
-
-```ts twoslash
-// @errors: 2322
-import { d, tgpu, type TgpuRoot } from 'typegpu';
-import { table } from '@typegpu/kit';
-const root = await tgpu.init();
-const Enemy = table.define('Enemy', {
-  host: { species: d.u32, size: d.f32 },
-  device: { position: d.vec3f, velocity: d.vec3f },
-});
-const enemies = table.create(root, Enemy, { capacity: 4096 });
-// ---cut---
-interface TrailsOptions {
-  readonly capacity: number;
-  readonly alive: (i: number) => boolean;
-  readonly position: table.Getter<d.Vec3f>;
-  readonly width: table.Getter<d.F32>;
-}
-
-export function createTrails(root: TgpuRoot, options: TrailsOptions) {
-  const { capacity, alive, position, width } = options;
-
-  const step = tgpu.computeFn({
-    workgroupSize: [64],
-    in: { gid: d.builtin.globalInvocationId },
-  })(({ gid }) => {
-    'use gpu';
-    if (gid.x >= capacity || !alive(gid.x)) return;
-
-    const p = position(gid.x);
-    const w = width(gid.x);
-    // ..
-  });
-
-  return root.createComputePipeline({ compute: step });
-}
-
-const enemy = enemies.gpu;
-const trails = { ...enemies.live(), position: enemy.position };
-createTrails(root, { ...trails, width: enemy.size });
-createTrails(root, { ...trails, width: enemy.species }); // species is a u32
-```
+A module that reads rows takes getters in its options, such as the table's `gpu` members. The module receives no table handle, and its factory defines shaders that call those getters.
 
 - `table.Getter` keeps a field's schema in its type, also through `pipe`. A `u32` field then can't pass for an `f32`, though both are numbers in TypeScript.
 - You can pass any shader function. `(i) => enemy.alive(i) && enemy.species(i) === BOSS` selects some rows.
-- `enemies.live()` returns the table's `capacity`, its `gpu.alive` and a `span` function. Spread them into options for the [neighbour grid](/kit/grid/), [live lists](/kit/live-lists/), [picker](/kit/picker/) or [state machines](/kit/machines/): `liveLists.create(root, { ...enemies.live(), draws })`. Each dispatches only up to the span.
+- `enemies.live()` returns the table's `capacity`, its `gpu.alive` and a `span` function. Spread them into options for the [neighbour grid](/kit/grid/), [live lists](/kit/lists/), [picker](/kit/readback/#picker) or [state machines](/kit/machines/): `lists.create(root, { ...enemies.live(), draws })`. Each dispatches only up to the span.
 
 ## Changes the GPU applies
 

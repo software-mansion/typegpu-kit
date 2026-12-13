@@ -122,8 +122,8 @@ export async function createScene(
 
   // TAA reprojects the last frame by the camera's motion and the scene's depth
   const aa = taa.create(root, {
-    source: () => screen.textures.hdr,
-    depth: () => screen.textures.depth,
+    source: screen.hdr,
+    depth: screen.depth,
     camera: view,
   });
   const light = lighting.create(root, {
@@ -140,13 +140,13 @@ export async function createScene(
   });
   // The lines' shading reads the lighting, which fills beneath their own fills
   const scene = passes
-    .create(
-      root,
-      screen,
-      { hdr: passes.color, depth: passes.depth },
-      { jitter: aa.jitter, clear: [...BACKDROP, 1] },
-    )
-    .pipe(view.inject())
+    .create(root, {
+      color: screen.hdr,
+      depth: screen.depth,
+      camera: view,
+      jitter: aa.jitter,
+      clearColor: [...BACKDROP, 1],
+    })
     .beneath(light.inject());
 
   const pool = meshPool.create(root, { capacity: 64 });

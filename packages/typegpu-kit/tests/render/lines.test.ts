@@ -1,8 +1,12 @@
-import { cameras, lines, passes, targets } from '@typegpu/kit';
+import * as pipelines from '../../src/pipelines.ts';
+import * as cameras from '../../src/cameras.ts';
+import * as lines from '../../src/render/lines.ts';
+import * as passes from '../../src/passes.ts';
+import * as targets from '../../src/targets.ts';
 import { recordingRoot } from '@typegpu/kit/testing';
 import { caps, joins } from '@typegpu/kit/geometry';
 import { d, std, tgpu } from 'typegpu';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 function setup(options: Partial<lines.Options> = {}) {
   const recording = recordingRoot();
@@ -17,8 +21,9 @@ function setup(options: Partial<lines.Options> = {}) {
     { width: 4, height: 3 },
     { color: { format: 'rgba16float' }, depth: { format: 'depth24plus' } },
   );
+  screen.fit();
   const into = passes
-    .create(root, screen, { color: passes.color, depth: passes.depth })
+    .create(root, { color: screen.color, depth: screen.depth })
     .pipe(view.inject());
   const paths = lines.create(root, { capacity: 3, length: 4, ...options });
   const drawn = into.add(paths.drawing);
@@ -189,4 +194,12 @@ describe('lines', () => {
     paths.destroy();
     expect(recording.log.alive().length).toBe(before);
   });
+});
+
+it('compiles its render pipeline through the pass compiler', async () => {
+  const { into, recording } = setup();
+  const compile = vi.fn(pipelines.compile);
+  await into.initAsync(compile);
+  expect(compile).toHaveBeenCalledOnce();
+  expect(recording.log.pipelines).toBe(1);
 });

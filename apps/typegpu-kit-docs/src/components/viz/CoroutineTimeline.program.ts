@@ -1,4 +1,5 @@
-import { coroutines, frames, type Deferred } from '@typegpu/kit';
+import * as coroutines from '@typegpu/kit/coroutines';
+import { frames } from '@typegpu/kit';
 import { recordingRoot } from '@typegpu/kit/testing';
 
 export const FRAMES = 36;
@@ -37,7 +38,7 @@ export function createProgram({ stopAt, stop = 'cancel' }: Options = {}): Run {
   let current = 0;
   let clock = 0;
   let stopping = false;
-  const reads: { request: Deferred<number>; at: number }[] = [];
+  const reads: { request: coroutines.Deferred<number>; at: number }[] = [];
 
   const ran = (lane: number) => (record.runs[lane][current] += 1);
   const note = (lane: number, label: string, bad = false) =>

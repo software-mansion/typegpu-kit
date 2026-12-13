@@ -1,0 +1,339 @@
+---
+title: Live lists
+description: Live rows per group, with indirect draw and dispatch arguments, written on the GPU every frame.
+modules: [kit/lists, kit/workgroup, kit/sorter]
+---
+
+import Hidden from '../../../components/album/Hidden.astro';
+import Rules from '../../../components/site/Rules.astro';
+import LiveLists from '../../../components/viz/LiveLists.astro';
+import Module from '../../../components/site/Module.astro';
+import WorkgroupCombine from '../../../components/viz/WorkgroupCombine.astro';
+import RadixPasses from '../../../components/viz/RadixPasses.astro';
+
+<Module id="kit/lists" />
+
+A [table](/kit/table/) keeps rows in stable slots, leaving holes when rows are removed. Drawing over every slot still does vertex work for those holes.
+
+**Live lists** list each group's live slots on the GPU every frame and write each group's instance count into an indirect draw, so the CPU never counts them.
+
+<Hidden card="platformer">
+  <LiveLists />
+</Hidden>
+
+```ts twoslash
+import { d, tgpu, type TgpuRenderPipeline } from 'typegpu';
+import { frames, table } from '@typegpu/kit';
+const root = await tgpu.init();
+declare const view: GPUTextureView;
+declare const solid: TgpuRenderPipeline;
+const SOLID = 0;
+// ---cut---
+import { lists } from '@typegpu/kit';
+
+const Block = table.define('Block', { host: { shape: d.u32, position: d.vec3f } });
+const blocks = table.create(root, Block, { capacity: 4096 });
+
+const live = lists.create(root, {
+  ...blocks.live(), // the table's capacity, alive and span
+  group: blocks.gpu.shape, // a shader function from a slot to a group
+  draws: [{ vertexCount: 36 }, { indexCount: 240 }], // one per group
+});
+
+frames.create(root, (frame) => {
+  blocks.flush();
+
+  const compute = frame.encoder.beginComputePass();
+  live.compact(compute); // each group's live slots, then its instance count
+  compute.end();
+
+  const pass = frame.encoder.beginRenderPass({ colorAttachments: { view } });
+  pass.setPipeline(solid);
+  live.draw(pass, SOLID); // drawIndirect, or drawIndexedIndirect for an indexed draw
+  pass.end();
+});
+```
+
+The vertex shader reads its row's slot with `live.slot(SOLID, instanceIndex)`, in any pipeline. The pipeline captures `SOLID` as a constant, including the start of that group's list, so the draw keeps `firstInstance` at 0. This works on every device and requires one pipeline per group.
+
+<Rules>
+
+- **Grouping** Group by mesh or pipeline, such as fish species. Rows that share both stay one group and branch on a field, as the platformer's walkers and bats do.
+- **Default group** Without `group`, every live row is in group 0; rows whose group is out of range aren't drawn.
+- **Swapping a draw** `setDraw(group, draw)` swaps a group's draw, such as for a new mesh, and keeps its count.
+- **Table rows** `blocks.live()` returns the table's `capacity`, its `gpu.alive` and its `span`. Without `alive`, every slot is live, and the types refuse a `span`.
+- **Your own test** `alive` can be any shader function. `(i) => block.alive(i) && block.shape(i) !== HIDDEN`, with `block = blocks.gpu`, selects some table rows. Particles test their ages. The [neighbour grid](/kit/grid/) takes its `alive`, `position` and `itemOf` the same way.
+- **Compacting** `compact` tests every slot up to the `span` it reads as it records, or `capacity` without one. A row added after `compact` records shows from the next frame.
+- **Recording order** `draw` and `dispatch` throw until a `compact` or `finish` has been recorded. A render bundle can record its draws before that.
+- **Cost** Drawing through the list costs the same as drawing dense rows.
+
+</Rules>
+
+:::tip[When the CPU already knows]
+If the CPU knows who is alive and which mesh each uses, a counting sort into a vertex buffer can be simpler.
+:::
+
+## One pipeline for every group
+
+With `firstInstance: true`, each group's draw starts at its own region. The shader finds its row from the instance index alone. One pipeline draws every group, so adding a group compiles no pipeline.
+
+Set the pipeline on the pass once, then draw each group with `live.draw(pass, 0)` and `live.draw(pass, 1)`. `create` throws without `indirect-first-instance` because these indirect draws otherwise produce nothing without an error. Check `root.device.features` and fall back to a pipeline per group when the feature is absent.
+
+## Running over a group
+
+`compact` also writes indirect dispatch arguments for each group's live rows. `live.dispatch(pass, group)` dispatches the pipeline set on the pass over the group's rows, in workgroups of `workgroupSize` threads, 64 by default. Its threads return at or beyond `live.count(group)`, the group's live row count, and find their rows with `live.slot(group, i)`. An update to the walkers then skips holes and bats:
+
+```ts twoslash
+import { d, tgpu, type TgpuComputePass } from 'typegpu';
+import { lists, table } from '@typegpu/kit';
+const root = await tgpu.init();
+const Block = table.define('Block', { host: { shape: d.u32, position: d.vec3f } });
+const blocks = table.create(root, Block, { capacity: 4096 });
+const live = lists.create(root, {
+  ...blocks.live(),
+  group: blocks.gpu.shape,
+  draws: [{ vertexCount: 36 }, { indexCount: 240 }],
+});
+declare const compute: TgpuComputePass;
+const WALKERS = 1;
+// ---cut---
+const walk = tgpu.computeFn({
+  workgroupSize: [64],
+  in: { gid: d.builtin.globalInvocationId },
+})(({ gid }) => {
+  'use gpu';
+  if (gid.x >= live.count(WALKERS)) return;
+  const slot = live.slot(WALKERS, gid.x);
+  // … move Block slot `slot`
+});
+const walking = root.createComputePipeline({ compute: walk });
+
+live.compact(compute);
+compute.setPipeline(walking);
+live.dispatch(compute, WALKERS);
+```
+
+Match the kernel's `workgroupSize` to the lists' and pass the group as a captured constant.
+
+## Listing from your own kernel
+
+A kernel that already visits every row, such as a simulation step, can list rows as it goes with `live.list(group, i)` and skip the separate pass of `compact`. Every thread of a workgroup must call it once, outside any branch, because the workgroup lists together. A row it doesn't list passes a group of `groups` or above. Record `live.finish(pass)` after the kernel to write the counts. [Machines](/kit/machines/#work-in-one-state) list rows by state this way. Without `draws`, `groups` sets the number of groups for lists that only dispatch:
+
+```ts twoslash
+import { d, tgpu, type TgpuComputePass } from 'typegpu';
+import { lists } from '@typegpu/kit';
+const root = await tgpu.init();
+declare const compute: TgpuComputePass;
+declare function heat(i: number): number;
+const COUNT = 4096;
+// ---cut---
+const burning = lists.create(root, { capacity: COUNT, groups: 1 });
+
+const spread = tgpu.computeFn({ workgroupSize: [64], in: { gid: d.builtin.globalInvocationId } })(({
+  gid,
+}) => {
+  'use gpu';
+  const i = gid.x;
+  let group = d.u32(1); // not listed
+  if (i < COUNT && heat(i) > 0.5) group = 0;
+  burning.list(group, i);
+});
+const spreading = root.createComputePipeline({ compute: spread });
+
+compute.setPipeline(spreading);
+compute.dispatchWorkgroups(COUNT / 64);
+burning.finish(compute);
+```
+
+## Appending from a kernel
+
+Use the default scan when you visit every slot. A kernel that discovers items as it runs can append from a branch instead. Create the lists with `mode: 'append'`, set `capacity` to cover the source slots and use `capacities` to reserve space per group. Call `append(g, slot)` for each result. Record `finish(pass)` once after the producers. It publishes the counts and resets the counters. Read `overflow(g)` in a shader to see how many entries the last finish dropped.
+
+Keep the object from `group(g)`. It implements `lists.Dispatches`, so a consumer can call `dispatch(pass)` and use `count()` and `slot(i)` in the kernel. With `draws` it also implements `lists.Draws`. Use `draw(pass)` and look up `instanceSlot(i)` in the vertex shader.
+
+```ts twoslash
+import { d, tgpu, type TgpuRoot, type TgpuComputePass } from 'typegpu';
+import { lists } from '@typegpu/kit';
+declare const root: TgpuRoot, pass: TgpuComputePass;
+declare function visible(slot: number): boolean;
+// ---cut---
+const selected = lists.create(root, {
+  mode: 'append',
+  capacity: 4096,
+  groups: 1,
+  capacities: [512],
+});
+const collect = tgpu.computeFn({
+  workgroupSize: [64],
+  in: { gid: d.builtin.globalInvocationId },
+})(({ gid }) => {
+  'use gpu';
+  if (gid.x < 4096 && visible(gid.x)) {
+    selected.append(0, gid.x);
+  }
+});
+const collecting = root.createComputePipeline({ compute: collect });
+const visibleRows = selected.group(0);
+
+pass.setPipeline(collecting);
+pass.dispatchWorkgroups(64);
+selected.finish(pass);
+```
+
+## Limits
+
+- At most 256 groups are allowed. By default the slot list uses `groups × capacity × 4` bytes and must fit one storage binding, 128 MiB unless the device requests a higher limit. `create` throws if either limit is exceeded.
+- `compact` runs a thread a slot, 256 to a workgroup, so `create` throws past 256 times the device's `maxComputeWorkgroupsPerDimension`. `dispatch` runs a thread a listed row; past that many workgroups, the device skips it.
+- The order within a group changes between frames, so overlapping see-through instances may shimmer. Draw see-through groups in a stable order of your own.
+
+## Workgroup
+
+<Module id="kit/workgroup" />
+
+The invocations of a workgroup often need one answer from all of them: the average brightness of their samples, the box around their points, or where each writes in a packed list. Each answer takes an array in workgroup memory, a loop of steps and a barrier between them. `workgroup.reduce` and `workgroup.scan` write that loop once, for any **monoid**: a schema, an `identity` value and a `combine` function.
+
+<WorkgroupCombine />
+
+```ts twoslash
+import { d, std, tgpu } from 'typegpu';
+const root = await tgpu.init();
+const points = root.createReadonly(d.arrayOf(d.vec3f, 256));
+const kept = root.createMutable(d.arrayOf(d.vec3f, 256));
+// ---cut---
+import { workgroup } from '@typegpu/kit';
+
+const SIZE = 256;
+const Box = workgroup.bounds(d.vec3f);
+const enclose = workgroup.reduce(Box, SIZE);
+const offset = workgroup.scan(workgroup.sum(d.u32), SIZE);
+const box = root.createMutable(Box.schema);
+
+const pack = tgpu.computeFn({
+  workgroupSize: [SIZE],
+  in: { lid: d.builtin.localInvocationIndex },
+})(({ lid }) => {
+  'use gpu';
+  const point = points.$[lid];
+  const above = point.y >= 0;
+  let mine = Box.identity(); // every invocation calls both, adding nothing if below
+  if (above) mine = Box.schema({ low: point, high: point });
+  const around = enclose(mine, lid);
+  const at = offset(std.select(d.u32(0), d.u32(1), above), lid); // above ones before it
+  if (above) kept.$[at] = d.vec3f(point);
+  if (lid === 0) box.$ = Box.schema(around);
+});
+```
+
+### Monoids
+
+- `sum(schema)` adds from zero, per component of a vector. A struct or an array of numbers and vectors adds field by field, so one reduction sums several quantities.
+- `min(schema)` and `max(schema)` compare scalars, and vectors per component, from the highest or lowest value the schema holds.
+- `bounds(schema)` keeps `{ low, high }`, the `min` and `max` of the points it is given.
+
+Write your own as `{ schema, identity, combine }`, with `'use gpu'` functions. This one finds the brightest sample, and the lowest index on a tie:
+
+```ts twoslash
+import { d, tgpu } from 'typegpu';
+import { workgroup } from '@typegpu/kit';
+// ---cut---
+const Sample = d.struct({ value: d.f32, at: d.u32 });
+
+const brightest: workgroup.Monoid<typeof Sample> = {
+  schema: Sample,
+  identity: () => {
+    'use gpu';
+    return Sample({ value: -1, at: 0 });
+  },
+  combine: (a, b) => {
+    'use gpu';
+    if (a.value > b.value || (a.value === b.value && a.at < b.at)) return Sample(a);
+    return Sample(b);
+  },
+};
+```
+
+`combine` must be associative, and also commutative for `reduce`, which combines the invocations out of order. `identity` and `combine` also run on the CPU, so a test can fold the values the kernel combined and compare.
+
+### Calling the functions
+
+<Rules>
+
+- **Results** `reduce(monoid, size)` and `scan(monoid, size)` return a function of `(value, lid)` for kernels of `size` invocations, with `lid` the `localInvocationIndex`. `reduce` returns the combination of every value to every invocation. `scan` returns the combination of the values before the invocation, and `identity()` to the first. Combine it with `value` to include the invocation's own.
+- **Every invocation** Every invocation of the workgroup calls the function, before any of them returns. Barriers wait for all of them, so one that skips the call stalls or corrupts the rest. An invocation with nothing to add passes `monoid.identity()`.
+- **Workgroup memory** Each call to `reduce` or `scan` declares its own array of `size` values in workgroup memory. The function can run several times in one kernel.
+
+</Rules>
+
+### Appending from a kernel
+
+Use the default scan when you visit every slot. A kernel that discovers items as it runs can append from a branch instead. Create the lists with `mode: 'append'`, set `capacity` to cover the source slots and use `capacities` to reserve space per group. Call `append(g, slot)` for each result. Record `finish(pass)` once after the producers. It publishes the counts and resets the counters. Read `overflow(g)` in a shader to see how many entries the last finish dropped.
+
+Keep the object from `group(g)`. It implements `lists.Dispatches`, so a consumer can call `dispatch(pass)` and use `count()` and `slot(i)` in the kernel. With `draws` it also implements `lists.Draws`. Use `draw(pass)` and look up `instanceSlot(i)` in the vertex shader.
+
+## Limits
+
+- `size` is a power of two.
+- The array takes `size` values of the schema from the workgroup memory WebGPU guarantees, 16 384 bytes. `sum` over 64 invocations of nine `vec4f` takes 9 216.
+- The functions combine within one workgroup. Combine the results of several workgroups in a later dispatch, or with atomics.
+
+## Sorter
+
+<Module id="kit/sorter" />
+
+Blended splats and particles draw back to front, so their order changes whenever the camera moves. A list drawn by depth, or rows grouped by a cell or a material, needs the same thing: keys a kernel wrote, sorted, with the index of each key's row beside it. `sorter.create` sorts a buffer of keys in a compute pass of your frame, and moves a payload buffer with them. Keys that compare equal keep their order.
+
+<RadixPasses />
+
+```ts twoslash
+import { d, tgpu, type TgpuComputePipeline } from 'typegpu';
+import { frames } from '@typegpu/kit';
+const root = await tgpu.init();
+declare const depthPipeline: TgpuComputePipeline;
+// ---cut---
+import { sorter } from '@typegpu/kit';
+
+const COUNT = 65_536;
+const depths = root.createBuffer(d.arrayOf(d.f32, COUNT)).$usage('storage');
+const order = root.createBuffer(d.arrayOf(d.u32, COUNT)).$usage('storage');
+
+const backToFront = sorter.create(root, depths, {
+  values: order,
+  range: [0, 1],
+  keyBits: 16, // two passes
+  direction: 'descending',
+});
+
+frames.create(root, (frame) => {
+  const compute = frame.encoder.beginComputePass();
+  compute.setPipeline(depthPipeline); // writes each splat's depth and its index
+  compute.dispatchWorkgroups(COUNT / 64);
+  backToFront.sort(compute);
+  compute.end();
+  // ... draw splat `order[i]` as instance i
+});
+```
+
+### Keys
+
+Keys are `u32`, `i32` or `f32`. The sort takes eight bits of the key a pass, lowest first, so `keyBits` sets its cost:
+
+- Integer keys within a known `range` sort in the bits `max - min` needs. Ids below 1 000 take 10 bits, two passes.
+- `f32` keys with a `range` sort in `2^keyBits` even steps. Keys within one step keep their order, so 16 bits suffice for depths on a screen.
+- Without `range`, a key sorts in all 32 bits, four passes. Negative `i32` and `f32` keys sort below positive ones.
+
+### Payload and outputs
+
+`values` moves with the keys, element for element. It is usually each key's index, which a later kernel or draw reads its row through. The sort runs in place by default. With `out`, it writes the sorted keys and payload to other buffers and leaves `keys` and `values` as they were; this also saves the copy back that an odd number of passes ends with in place.
+
+`sort(pass)` records a count, a scan and a scatter per eight bits, and sets its own pipelines and bind groups. Record it in a compute pass after the kernel that writes the keys.
+
+### Appending from a kernel
+
+Use the default scan when you visit every slot. A kernel that discovers items as it runs can append from a branch instead. Create the lists with `mode: 'append'`, set `capacity` to cover the source slots and use `capacities` to reserve space per group. Call `append(g, slot)` for each result. Record `finish(pass)` once after the producers. It publishes the counts and resets the counters. Read `overflow(g)` in a shader to see how many entries the last finish dropped.
+
+Keep the object from `group(g)`. It implements `lists.Dispatches`, so a consumer can call `dispatch(pass)` and use `count()` and `slot(i)` in the kernel. With `draws` it also implements `lists.Draws`. Use `draw(pass)` and look up `instanceSlot(i)` in the vertex shader.
+
+## Limits
+
+- Every sort covers the whole buffer. Give unused slots a key that sorts last, as [`grid.radix`](/kit/grid/#choosing-a-binning) does for empty slots.
+- A sorter holds a second copy of the keys and payload to sort through, and 1 KB of counts per 2 048 keys.

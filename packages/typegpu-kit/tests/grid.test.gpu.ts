@@ -294,6 +294,65 @@ describe.each(BINNINGS)('neighbour grid, %s', (_name, binning) => {
     expect(expected.filter((each) => each > 0).length).toBeGreaterThan(queries.length / 2);
   });
 
+  it('sorts a dense list by source position and publishes original slots and copies', async () => {
+    const root = await gpuRoot();
+    const length = root.createUniform(d.u32, 3);
+    const slots = root.createReadonly(d.arrayOf(d.u32, 4), [101, 9, 55, 404]);
+    const cells = grid.create(root, {
+      list: {
+        capacity: 4,
+        count: () => {
+          'use gpu';
+          return length.$;
+        },
+        slot: (i) => {
+          'use gpu';
+          return slots.$[i];
+        },
+      },
+      low: d.vec3f(),
+      size: d.vec3f(128, 1, 1),
+      sight: 1,
+      binning,
+      position: (i) => {
+        'use gpu';
+        return d.vec3f(d.f32(i), 0, 0);
+      },
+      item: d.u32,
+      itemOf: (i) => {
+        'use gpu';
+        return i + 1;
+      },
+    });
+    const output = root.createMutable(d.arrayOf(d.vec2u, 4));
+    const read = root.createComputePipeline({
+      compute: tgpu.computeFn({
+        workgroupSize: [cells.sorted.workgroupSize],
+        in: { gid: d.builtin.globalInvocationId },
+      })(({ gid }) => {
+        'use gpu';
+        if (gid.x === 0) output.$[3] = d.vec2u(cells.sorted.count(), 0);
+        if (gid.x >= cells.sorted.count()) return;
+        output.$[gid.x] = d.vec2u(cells.sorted.slot(gid.x), cells.neighbourAt(gid.x));
+      }),
+    });
+    for (const n of [3, 0, 2]) {
+      length.write(n);
+      const encoder = root.createCommandEncoder();
+      const pass = encoder.beginComputePass();
+      cells.sort(pass);
+      pass.setPipeline(read);
+      cells.sorted.dispatch(pass);
+      pass.end();
+      encoder.submit();
+      const result = await output.read();
+      expect(result[3].x).toBe(n);
+      const expected = [101, 9, 55].slice(0, n).toSorted((a, b) => a - b);
+      expect(result.slice(0, n).map((v) => [v.x, v.y])).toEqual(expected.map((i) => [i, i + 1]));
+    }
+    root.destroy();
+  });
+
   it('covers the box it moves to, sorted again', async () => {
     const root = await gpuRoot();
     const count = 400;
@@ -301,6 +360,10 @@ describe.each(BINNINGS)('neighbour grid, %s', (_name, binning) => {
     const positions = root.createBuffer(d.arrayOf(d.vec3f, count), points).$usage('storage');
     const read = positions.as('readonly');
     const cells = grid.create(root, {
+      alive: () => {
+        'use gpu';
+        return true;
+      },
       capacity: count,
       low: LOW,
       size: SIZE,
@@ -396,6 +459,7 @@ describe.each(BINNINGS)('neighbour grid, %s', (_name, binning) => {
       capacity: count,
       low: LOW,
       size: long,
+      blocks: true,
       sight: SIGHT,
       binning,
       item: d.u32,
@@ -541,6 +605,11 @@ it('dispatches over every block within its margin of one holding items, once eac
     low: LOW,
     size: d.vec3f(16, 4, 12),
     sight: SIGHT,
+    blocks: true,
+    alive: () => {
+      'use gpu';
+      return true;
+    },
     margin: 1,
     item: d.u32,
     position: (i) => {

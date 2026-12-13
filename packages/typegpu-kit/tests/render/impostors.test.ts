@@ -1,34 +1,38 @@
-import { cameras, passes, targets, type CameraBase } from '@typegpu/kit';
+import * as cameras from '../../src/cameras.ts';
+import * as passes from '../../src/passes.ts';
+import * as targets from '../../src/targets.ts';
 import { recordingRoot } from '@typegpu/kit/testing';
 import { meshes } from '@typegpu/kit/geometry';
 import { d, type TgpuRoot } from 'typegpu';
 import { describe, expect, it } from 'vitest';
 import { leg, rest, shin } from './leg.ts';
-import { impostors, instances, lighting, materials, meshPool, poses } from '../../src/index.ts';
+import * as impostors from '../../src/render/impostors.ts';
+import * as instances from '../../src/render/instances.ts';
+import * as lighting from '../../src/render/lighting.ts';
+import * as materials from '../../src/render/materials.ts';
+import * as meshPool from '../../src/render/meshPool.ts';
+import * as poses from '../../src/render/poses.ts';
 
 const FIRST_INSTANCE = ['indirect-first-instance'];
 
 /** Passes into an HDR target and depth, of `samples`, seen through `view`. */
-const hdr = (root: TgpuRoot, view: CameraBase, samples = 1) =>
-  passes
-    .create(
-      root,
-      targets.create(
-        root,
-        { width: 1, height: 1 },
-        {
-          hdr: { format: 'rgba16float', samples },
-          depth: { format: 'depth24plus', samples },
-        },
-      ),
-      { hdr: passes.color, depth: passes.depth },
-    )
-    .pipe(view.inject());
+const hdr = (root: TgpuRoot, view: cameras.View, samples = 1) => {
+  const screen = targets.create(
+    root,
+    { width: 1, height: 1 },
+    {
+      hdr: { format: 'rgba16float', samples },
+      depth: { format: 'depth24plus', samples },
+    },
+  );
+  screen.fit();
+  return passes.create(root, { color: screen.hdr, depth: screen.depth, camera: view });
+};
 
 /** Adds `renderer` to passes seen through `view`, and to the lighting's shadow when it has one. */
 function compiled(
   root: TgpuRoot,
-  view: CameraBase,
+  view: cameras.View,
   light: lighting.Lighting,
   renderer: instances.Renderer,
   samples = 1,
@@ -65,6 +69,18 @@ const triangle = (material: Partial<meshPool.MaterialData>): meshPool.MeshData =
 });
 
 describe('impostors', () => {
+  it('passes the fitting, capture and mipmap work to the caller’s compiler', async () => {
+    const { root, pool, box, card } = scene();
+    const atlas = impostors.create(root, pool, box, { card, views: 3, size: 16 });
+    let count = 0;
+    await atlas.initAsync(async (items) => {
+      count = ('warmables' in items ? items.warmables : items).length;
+    });
+    expect(count).toBe(7);
+    await atlas.initAsync();
+    atlas.destroy();
+  });
+
   it('capture the sphere around the parts, each view in a pass drawing every part, then the mipmaps, into the encoder given', () => {
     const { root, log, pool, box, plane, card } = scene();
     const start = log.events.length;

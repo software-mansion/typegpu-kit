@@ -1,41 +1,35 @@
-import {
-  Camera,
-  cameras,
-  frames,
-  passes,
-  targets,
-  type CameraBase,
-  type Drawn,
-} from '@typegpu/kit';
+import { Camera } from '../../src/cameras.ts';
+import * as cameras from '../../src/cameras.ts';
+import * as frames from '../../src/frames.ts';
+import * as passes from '../../src/passes.ts';
+import * as targets from '../../src/targets.ts';
+import { type Drawn } from '../../src/passes.ts';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { meshes } from '@typegpu/kit/geometry';
 import { d, tgpu, type TgpuRoot } from 'typegpu';
 import { describe, expect, it } from 'vitest';
-import {
-  impostors,
-  instances,
-  lighting,
-  materials,
-  meshPool,
-  shading,
-  poses,
-} from '../../src/index.ts';
+import * as impostors from '../../src/render/impostors.ts';
+import * as instances from '../../src/render/instances.ts';
+import * as lighting from '../../src/render/lighting.ts';
+import * as materials from '../../src/render/materials.ts';
+import * as meshPool from '../../src/render/meshPool.ts';
+import * as shading from '../../src/render/shading.ts';
+import * as poses from '../../src/render/poses.ts';
 import { leg } from './leg.ts';
 
 const SIZE = 64;
 
 /** A colour target and depth, and passes that draw into them, seen through `view`. */
-function described(root: TgpuRoot, view: CameraBase) {
+function described(root: TgpuRoot, view: cameras.View) {
   const screen = targets.create(
     root,
     { width: SIZE, height: SIZE },
     { color: { format: 'rgba8unorm' }, depth: { format: 'depth24plus' } },
   );
+  screen.fit();
   return {
     screen,
-    into: passes
-      .create(root, screen, { color: passes.color, depth: passes.depth })
-      .pipe(view.inject()),
+    into: passes.create(root, { color: screen.color, depth: screen.depth }).pipe(view.inject()),
   };
 }
 
@@ -49,7 +43,7 @@ function drawer(
   casters: Drawn[],
 ) {
   const { device } = root;
-  const color = root.unwrap(screen.textures.color);
+  const color = root.unwrap(screen.color.output);
 
   const loop = frames.create(root, (frame) => {
     for (const set of sets) set.flush();
@@ -301,7 +295,9 @@ it('captures every pose phase beyond the bound mesh’s box, preserving each and
 });
 
 /** Looks down -z with no perspective: a world unit is 16 pixels, the origin centred. */
-function orthographic(root: TgpuRoot): CameraBase {
+function orthographic(
+  root: TgpuRoot,
+): cameras.View & { uniform: import('typegpu').TgpuUniform<typeof Camera> } {
   const uniform = root.createUniform(Camera, {
     viewProjection: d.mat4x4f(0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, -0.1, 0, 0, 0, 0.5, 1),
     position: d.vec3f(0, 0, 10),
@@ -311,86 +307,124 @@ function orthographic(root: TgpuRoot): CameraBase {
   return { uniform, inject: () => (cfg) => cfg.with(cameras.current, uniform) };
 }
 
-it("captures a two-sided mesh's back, and leaves out what a mask cuts away", async () => {
-  const root = await gpuRoot({ features: ['indirect-first-instance'] });
-  const pool = meshPool.create(root, { vertices: 64, indices: 64, capacity: 4 });
-  const white = [255, 255, 255, 255];
-  const clear = [255, 255, 255, 0];
-  const nearest = { magFilter: 'nearest', minFilter: 'nearest' } as const;
-  const model = pool.add({
-    meshes: [
-      square({ doubleSided: true }),
-      square({ alpha: 'mask', textures: { color: { image: 0, sampler: nearest } } }),
-    ],
-    images: [{ width: 2, height: 1, pixels: new Uint8Array([...white, ...clear]) }],
-  });
-  await model.ready;
-  const [twoSided, halved] = model.meshes;
-  const card = pool.add(impostors.CARD).meshes[0];
-  const views = { card, views: 3, size: 32 };
-  const back = impostors.create(root, pool, twoSided!, views);
-  const half = impostors.create(root, pool, halved!, views);
-  const capturing = root.createCommandEncoder();
-  back.record(capturing);
-  half.record(capturing);
-  capturing.submit();
+it.each([false, true])(
+  "captures a two-sided mesh's back and respects masks (borrowed %s)",
+  async (borrowed) => {
+    const root = await gpuRoot({ features: ['indirect-first-instance'] });
+    const pool = meshPool.create(root, { vertices: 64, indices: 64, capacity: 4 });
+    const white = [255, 255, 255, 255];
+    const clear = [255, 255, 255, 0];
+    const nearest = { magFilter: 'nearest', minFilter: 'nearest' } as const;
+    const model = pool.add({
+      meshes: [
+        square({ doubleSided: true }),
+        square({ alpha: 'mask', textures: { color: { image: 0, sampler: nearest } } }),
+      ],
+      images: [{ width: 2, height: 1, pixels: new Uint8Array([...white, ...clear]) }],
+    });
+    await model.ready;
+    const [twoSided, halved] = model.meshes;
+    const card = pool.add(impostors.CARD).meshes[0];
+    const views = { card, views: 3, size: 32 };
+    const back = impostors.create(root, pool, twoSided!, views);
+    const half = impostors.create(root, pool, halved!, views);
+    const capturing = root.createCommandEncoder();
+    back.record(capturing);
+    half.record(capturing);
+    capturing.submit();
 
-  // Lit by nothing, a card shows its emission wherever its atlas covers.
-  const dark = { sunIntensity: 0, skyTop: [0, 0, 0], skyBottom: [0, 0, 0] } as const;
-  const light = lighting.create(root, { settings: dark });
-  const glowing = { emission: [0, 1, 0], scale: 0.5 } as const;
-  const behind = instances.create(root, pool, { kind: impostors.Impostor, capacity: 1 });
-  // Turned away from the eye, so it shows the view from behind the square.
-  behind.add(card, { ...glowing, position: [-1, 0, 0], rotation: [0, 1, 0, 0] });
-  const front = instances.create(root, pool, { kind: impostors.Impostor, capacity: 1 });
-  front.add(card, { ...glowing, position: [1, 0, 0] });
+    // Lit by nothing, a card shows its emission wherever its atlas covers.
+    const dark = { sunIntensity: 0, skyTop: [0, 0, 0], skyBottom: [0, 0, 0] } as const;
+    const light = lighting.create(root, { settings: dark });
+    const glowing = { emission: [0, 1, 0], scale: 0.5 } as const;
+    const behind = instances.create(root, pool, { kind: impostors.Impostor, capacity: 1 });
+    // Turned away from the eye, so it shows the view from behind the square.
+    behind.add(card, { ...glowing, position: [-1, 0, 0], rotation: [0, 1, 0, 0] });
+    const front = instances.create(root, pool, { kind: impostors.Impostor, capacity: 1 });
+    front.add(card, { ...glowing, position: [1, 0, 0] });
 
-  const screen = targets.create(
-    root,
-    { width: SIZE, height: SIZE },
-    { color: { format: 'rgba8unorm' }, depth: { format: 'depth24plus' } },
-  );
-  const into = passes
-    .create(root, screen, { color: passes.color, depth: passes.depth })
-    .pipe(orthographic(root).inject());
-  const drawn = [
-    into.add(behind.renderer().pipe(light.inject()).pipe(back.inject('nearest'))),
-    into.add(front.renderer().pipe(light.inject()).pipe(half.inject('nearest'))),
-  ];
-  const loop = frames.create(root, (frame) => {
-    behind.flush();
-    front.flush();
-    const pass = into.begin(frame);
-    for (const each of drawn) each.draw(pass);
-    pass.end();
-  });
-  loop.run(0);
+    const screen = targets.create(
+      root,
+      { width: SIZE, height: SIZE },
+      { color: { format: 'rgba8unorm' }, depth: { format: 'depth24plus' } },
+    );
+    screen.fit();
+    const into = passes
+      .create(root, { color: screen.color, depth: screen.depth })
+      .pipe(orthographic(root).inject());
+    const drawn = [
+      into.add(behind.renderer().pipe(light.inject()).pipe(back.inject('nearest'))),
+      into.add(
+        borrowed
+          ? impostors.cards(root, front, {
+              atlas: half,
+              sampling: 'nearest',
+              list: {
+                capacity: 2,
+                count: () => {
+                  'use gpu';
+                  return d.u32(1);
+                },
+                slot: (i) => {
+                  'use gpu';
+                  return i;
+                },
+              },
+              place: (row) => {
+                'use gpu';
+                return instances.Placement({
+                  rotation: row.rotation,
+                  position: row.position,
+                  scale: row.scale,
+                });
+              },
+              phase: (row) => {
+                'use gpu';
+                return row.phase;
+              },
+              shade: () => {
+                'use gpu';
+                return d.vec3f(0, 1, 0);
+              },
+            })
+          : front.renderer().pipe(light.inject()).pipe(half.inject('nearest')),
+      ),
+    ];
+    const loop = frames.create(root, (frame) => {
+      behind.flush();
+      front.flush();
+      const pass = into.begin(frame);
+      for (const each of drawn) each.draw(pass);
+      pass.end();
+    });
+    loop.run(0);
 
-  const buffer = root.device.createBuffer({
-    size: SIZE * SIZE * 4,
-    usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-  });
-  const encoder = root.device.createCommandEncoder();
-  encoder.copyTextureToBuffer(
-    { texture: root.unwrap(screen.textures.color) },
-    { buffer, bytesPerRow: SIZE * 4 },
-    [SIZE, SIZE],
-  );
-  root.device.queue.submit([encoder.finish()]);
-  await buffer.mapAsync(GPUMapMode.READ);
-  const pixels = new Uint8Array(buffer.getMappedRange().slice(0));
-  const at = (x: number, y: number) => {
-    const i = (Math.floor(32 - 16 * y) * SIZE + Math.floor(16 * x + 32)) * 4;
-    return [...pixels.subarray(i, i + 4)];
-  };
+    const buffer = root.device.createBuffer({
+      size: SIZE * SIZE * 4,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+    const encoder = root.device.createCommandEncoder();
+    encoder.copyTextureToBuffer(
+      { texture: root.unwrap(screen.color.output) },
+      { buffer, bytesPerRow: SIZE * 4 },
+      [SIZE, SIZE],
+    );
+    root.device.queue.submit([encoder.finish()]);
+    await buffer.mapAsync(GPUMapMode.READ);
+    const pixels = new Uint8Array(buffer.getMappedRange().slice(0));
+    const at = (x: number, y: number) => {
+      const i = (Math.floor(32 - 16 * y) * SIZE + Math.floor(16 * x + 32)) * 4;
+      return [...pixels.subarray(i, i + 4)];
+    };
 
-  expect(at(-1, 0)).toEqual([0, 255, 0, 255]);
-  expect(at(0.75, 0)).toEqual([0, 255, 0, 255]);
-  expect(at(1.25, 0)).toEqual([0, 0, 0, 0]);
+    expect(at(-1, 0)).toEqual([0, 255, 0, 255]);
+    expect(at(0.75, 0)).toEqual([0, 255, 0, 255]);
+    expect(at(1.25, 0)).toEqual([0, 0, 0, 0]);
 
-  buffer.destroy();
-  root.destroy();
-});
+    buffer.destroy();
+    root.destroy();
+  },
+);
 
 it('draws a device-transformed card where a kernel places it, with its own host fields', async () => {
   const root = await gpuRoot({ features: ['indirect-first-instance'] });

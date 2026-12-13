@@ -3,8 +3,7 @@ import * as cameras from '../cameras.ts';
 import * as pipelines from '../pipelines.ts';
 import * as targets from '../targets.ts';
 import * as profiler from '../profiler.ts';
-import { type CameraBase } from '../cameras.ts';
-import { type Inject } from '../inject.ts';
+import type { Handle, Inject } from '../inject.ts';
 import { memo, passInto } from '../memo.ts';
 import { type SizeSource, type Depth } from '../targets.ts';
 import {
@@ -19,8 +18,15 @@ import {
   type TgpuUniform,
 } from 'typegpu';
 import { dtOf, encoderOf, type Frame } from '../frames.ts';
-import { fitRegion, within, type FloatTexture, type Rendered, type Source } from './post.ts';
-import { sourceOf } from './source.ts';
+import {
+  fitRegion,
+  within,
+  type FloatTexture,
+  type Rendered,
+  sourceOf,
+  sharedOf,
+  type Pixel,
+} from './post.ts';
 
 /** WebGPU guarantees render, filter and blend support for this format. */
 const FORMAT = 'rgba16float';
@@ -49,87 +55,61 @@ export const defaults: d.Infer<typeof Settings> = {
 /** Returns the signed blur radius, as a fraction of the picture height, at an eye distance. */
 export type Radius = (distance: number, uv: d.v2f) => number;
 
-export interface Options {
-  /**
-   * Provides the linear picture: a rendered picture, such as `aa`, or a function returning a
-   * texture. `record` reads it on every call, so the texture can be rebuilt.
-   * @cpu
-   */
-  readonly source: Source;
-  /**
-   * Returns a sampled depth texture of the same picture, of any size, such as a half-resolution
-   * prepass. `record` reads it on every call. Its drawn part is the source's share of its texture.
-   * @cpu
-   */
-  readonly depth: () => Depth;
-  /**
-   * Returns the signed blur radius at an eye distance and a point of the picture, from 0 to 1 over
-   * its region, as a fraction of the picture height: negative in front of the focus, positive
-   * behind it. This `'use gpu'` function runs once per half-resolution texel and once per pixel.
-   * It can call `thinLens`, `distanceAt` and `focus` and carry fills with `pipe`. Default
-   * `thinLens` at `focus()`.
-   * @gpu
-   */
-  readonly radius?: Radius;
-  /**
-   * Sets how fast the focus follows `aim`, per second: each second closes `1 - e^-pull` of the
-   * way, evenly in blur rather than in distance. With it, each `record` runs the kernel that moves
-   * the focus. Default `Infinity`, which focuses at once from the `record` after `aim`.
-   */
-  readonly pull?: number;
-  /** Sets the rings of taps in the gather, 3 for 49 taps or 2 for 25. Default 3. */
+interface LensBase {
+  /** Linear picture to blur. */
+  readonly source: Rendered;
+  /** Sets the rings of taps, 3 for 49 taps or 2 for 25. Default 3. */
   readonly rings?: 2 | 3;
-  /**
-   * Selects the source region from its top-left corner, such as `regions.hdr` when drawing below
-   * full resolution. `record` reads it on every call. Default the region of a rendered `source`,
-   * else the whole texture.
-   */
+  /** Supplies the distance and radius callbacks. Default none. */
+  readonly shared?: readonly bindings.Shareable[] | bindings.Shared;
+  /** Overrides the active source region. Default the source region. */
   readonly region?: SizeSource;
-  /**
-   * Sets initial values over `defaults`. Default `defaults`, with focus 10, aperture 0.05 and
-   * limit 0.02.
-   */
+  /** Sets the initial focus, aperture and radius limit. Default `defaults`. */
   readonly settings?: Partial<d.InferInput<typeof Settings>>;
 }
 
-export interface Dof extends Rendered, Disposable {
-  /**
-   * Holds `defaults` with overrides from `settings`. Use `patch` to upload only the fields you
-   * supply.
-   */
+export type Lens = LensBase &
+  (
+    | {
+        readonly camera: cameras.View;
+        readonly depth: Handle<Depth> & { readonly region?: SizeSource };
+        readonly radius?: Radius;
+        /** Enables `aim` and sets its pull per second. Default false. */
+        readonly autofocus?: boolean | { readonly pull?: number };
+        readonly distanceAt?: never;
+      }
+    | {
+        /** Returns positive eye distance at top-left UV in the active picture. */
+        readonly distanceAt: (uv: d.v2f) => number;
+        readonly radius: Radius;
+        readonly camera?: never;
+        readonly depth?: never;
+        readonly autofocus?: never;
+      }
+  );
+
+export interface Gather extends Disposable {
   readonly settings: TgpuUniform<typeof Settings>;
-  /**
-   * Provides the full-size blurred `rgba16float` picture. Use it as the `source` of bloom and the
-   * final pass. A new source size replaces the texture.
-   */
-  readonly output: FloatTexture;
-  /** Gives the region of `output` that `record` writes, matching the source region. */
-  readonly region: SizeSource;
-  /**
-   * Provides the half-resolution picture and its regions for `dof.circle`. Share it before
-   * creating the pipelines that read it, so a new source size replaces the texture without
-   * replacing pipelines: `bindings.share(root, { blur: blur.part })` for the final pass, or
-   * `{ shared: { blur: blur.part } }` on a `passes.create` whose drawings read it.
-   */
-  readonly part: bindings.Part;
-  /** Fills `dof.circle` for pipelines created from the configuration it is piped into. */
+  /** Share with the pass that runs `composite`, along with any custom reader parts. */
+  readonly part: bindings.AnyPart;
+  /** Combines the sharp source with the gathered blur, preserving source alpha. */
+  readonly composite: Pixel;
+  /** Fills `dof.circle` in a pipeline that shares this lens. */
   inject(): Inject;
-  /**
-   * Focuses on what the depth holds at a point of the picture, from 0 to 1 over its region, such
-   * as under a tap. The next `record` reads the distance there, and from then on each `record`
-   * moves `settings.focus` towards it on the GPU at `pull`.
-   */
-  aim(x: number, y: number): void;
-  /** Compiles the depth of field pipelines. Calling it is optional. */
-  initAsync(): Promise<void>;
-  /**
-   * Records the prepare, tiles, reach, gather and composite passes after the source is written. After an
-   * `aim`, it first moves the focus by `dt` seconds. Optional timer writes measure the passes
-   * together.
-   */
+  /** With autofocus, sets a point to follow in top-left picture UV. */
+  aim?(x: number, y: number): void;
+  initAsync(compile?: pipelines.Compile): Promise<void>;
   record(target: Frame | TgpuCommandEncoder, options?: RecordOptions): void;
-  /** Destroys the textures and the focus buffer. */
   destroy(): void;
+}
+
+export interface Dof extends Gather, Rendered {
+  readonly output: FloatTexture;
+  readonly region: SizeSource;
+}
+
+interface Autofocus {
+  aim(x: number, y: number): void;
 }
 
 export interface RecordOptions extends profiler.Timed {
@@ -149,8 +129,11 @@ const Focus = d.struct({
   goal: d.f32,
   focus: d.f32,
 });
-const FOCUS_OFFSET = d.memoryLayoutOf(Focus, (focus) => focus.focus).offset;
-const SETTINGS_FOCUS = d.memoryLayoutOf(Settings, (settings) => settings.focus).offset;
+const FOCUS_OFFSET = /* @__PURE__ */ d.memoryLayoutOf(Focus, (focus) => focus.focus).offset;
+const SETTINGS_FOCUS = /* @__PURE__ */ d.memoryLayoutOf(
+  Settings,
+  (settings) => settings.focus,
+).offset;
 
 /** Sizes in texels: the source region, its half, its tiles, and the depth's share. */
 const Regions = d.struct({
@@ -181,25 +164,35 @@ const ringSteps = (rings: number) =>
     ] as const;
   });
 
-const prepareLayout = tgpu.bindGroupLayout({ source: { texture: d.texture2d(d.f32) } });
-const depthLayout = tgpu.bindGroupLayout({ depth: { texture: d.textureDepth2d() } });
-const tilesLayout = tgpu.bindGroupLayout({ prepared: { texture: d.texture2d(d.f32) } });
-const reachLayout = tgpu.bindGroupLayout({ tiles: { texture: d.texture2d(d.f32) } });
-const gatherLayout = tgpu.bindGroupLayout({
+const prepareLayout = /* @__PURE__ */ tgpu.bindGroupLayout({
+  source: { texture: d.texture2d(d.f32) },
+});
+const depthLayout = /* @__PURE__ */ tgpu.bindGroupLayout({
+  depth: { texture: d.textureDepth2d() },
+});
+const tilesLayout = /* @__PURE__ */ tgpu.bindGroupLayout({
+  prepared: { texture: d.texture2d(d.f32) },
+});
+const reachLayout = /* @__PURE__ */ tgpu.bindGroupLayout({
+  tiles: { texture: d.texture2d(d.f32) },
+});
+const gatherLayout = /* @__PURE__ */ tgpu.bindGroupLayout({
   prepared: { texture: d.texture2d(d.f32) },
   reach: { texture: d.texture2d(d.f32) },
 });
-const compositeLayout = tgpu.bindGroupLayout({
-  source: { texture: d.texture2d(d.f32) },
+const pictures = {
   prepared: { texture: d.texture2d(d.f32) },
   blurred: { texture: d.texture2d(d.f32) },
-  sampler: { sampler: 'filtering' },
+};
+const shown = /* @__PURE__ */ bindings.layout(pictures);
+const withDepth = /* @__PURE__ */ bindings.layout({
+  ...pictures,
+  depth: { texture: d.textureDepth2d() },
 });
-
-/** Holds what `dof.circle` reads, for pipelines that share it. */
-const shown = /* @__PURE__ */ bindings.layout({
-  prepared: { texture: d.texture2d(d.f32) },
-  regions: { uniform: Regions },
+const depthOf = /* @__PURE__ */ tgpu.accessor(d.textureDepth2d(), () => depthLayout.$.depth);
+const customDistance = /* @__PURE__ */ tgpu.slot<((uv: d.v2f) => number) | null>(null);
+const circleOf = /* @__PURE__ */ tgpu.slot<(uv: d.v2f) => number>(() => {
+  throw new Error('Pipe lens.inject() and share the lens before reading dof.circle.');
 });
 
 const outside = (): never => {
@@ -207,15 +200,15 @@ const outside = (): never => {
     'Call `dof.thinLens`, `dof.distanceAt` and `dof.focus` only from the `radius` callback of `dof.create`.',
   );
 };
-const settingsOf = tgpu.accessor(Settings, outside);
-const regionsOf = tgpu.accessor(Regions, outside);
-const radiusOf = tgpu.slot<Radius>();
+const settingsOf = /* @__PURE__ */ tgpu.accessor(Settings, outside);
+const regionsOf = /* @__PURE__ */ tgpu.accessor(Regions, outside);
+const radiusOf = /* @__PURE__ */ tgpu.slot<Radius>();
 
 const depthAt = (uv: d.v2f) => {
   'use gpu';
   const region = regionsOf.$.depth;
   const texel = std.clamp(d.vec2i(uv * region), d.vec2i(), d.vec2i(region) - 1);
-  return std.textureLoad(depthLayout.$.depth, texel, 0);
+  return std.textureLoad(depthOf.$, texel, 0);
 };
 
 /**
@@ -225,6 +218,7 @@ const depthAt = (uv: d.v2f) => {
  */
 export const distanceAt = (uv: d.v2f) => {
   'use gpu';
+  if (customDistance.$ !== null) return customDistance.$(uv);
   return cameras.distanceOf(cameras.current.$, depthAt(uv));
 };
 
@@ -261,9 +255,7 @@ const atFocus = (distance: number, _uv: d.v2f) => {
  */
 export const circle = (uv: d.v2f) => {
   'use gpu';
-  const half = shown.$.regions.half;
-  const texel = std.clamp(d.vec2i(uv * half), d.vec2i(), d.vec2i(half) - 1);
-  return std.textureLoad(shown.$.prepared, texel, 0).w;
+  return circleOf.$(uv);
 };
 
 const radiusAt = (distance: number, uv: d.v2f) => {
@@ -282,17 +274,20 @@ const prepare = /* @__PURE__ */ tgpu.fragmentFn({
   const corner = d.vec2i(position.xy) * 2;
   const last = d.vec2i(region) - 1;
   let color = d.vec3f();
-  let z = d.f32(cameras.farDepth());
+  let z = d.f32(customDistance.$ === null ? cameras.farDepth() : 3.4e38);
   for (const y of tgpu.unroll([0, 1])) {
     for (const x of tgpu.unroll([0, 1])) {
       const texel = std.min(corner + d.vec2i(x, y), last);
       color += std.textureLoad(prepareLayout.$.source, texel, 0).xyz;
-      z = cameras.nearerDepth()(z, depthAt((d.vec2f(texel) + 0.5) / region));
+      const uv = (d.vec2f(texel) + 0.5) / region;
+      if (customDistance.$ === null) z = cameras.nearerDepth()(z, depthAt(uv));
+      else z = std.min(z, customDistance.$(uv));
     }
   }
 
   const uv = (d.vec2f(corner) + 1) / region;
-  return d.vec4f(color * 0.25, radiusAt(cameras.distanceOf(cameras.current.$, z), uv));
+  const distance = customDistance.$ === null ? cameras.distanceOf(cameras.current.$, z) : z;
+  return d.vec4f(color * 0.25, radiusAt(distance, uv));
 });
 
 /** Takes the largest radius in the half-resolution texels of a tile. */
@@ -334,41 +329,6 @@ const reachTile = /* @__PURE__ */ tgpu.fragmentFn({
 });
 
 /**
- * Adds the source's detail above the half-resolution picture back onto the blur, where the radius
- * at the pixel is under a pixel and the near field leaves it uncovered.
- */
-const composite = /* @__PURE__ */ tgpu.fragmentFn({
-  in: { position: d.builtin.position },
-  out: d.vec4f,
-})(({ position }) => {
-  'use gpu';
-  const regions = regionsOf.$;
-  const sharp = std.textureLoad(compositeLayout.$.source, d.vec2i(position.xy), 0);
-  const uv = position.xy / regions.source;
-  const radius = radiusAt(distanceAt(uv), uv);
-
-  const size = d.vec2f(std.textureDimensions(compositeLayout.$.blurred));
-  const at = within((uv * regions.half) / size, regions.half, size);
-  const blurred = std.textureSampleLevel(
-    compositeLayout.$.blurred,
-    compositeLayout.$.sampler,
-    at,
-    0,
-  );
-  const half = std.textureSampleLevel(
-    compositeLayout.$.prepared,
-    compositeLayout.$.sampler,
-    at,
-    0,
-  ).xyz;
-  // Below a pixel the source is sharp, and from 3 pixels the half-resolution blur is
-  const pixels = std.abs(radius) * regions.source.y;
-  const sharpness = (1 - std.saturate((pixels - 1) / 2)) * (1 - blurred.w);
-  const color = blurred.xyz + (sharp.xyz - half) * sharpness;
-  return d.vec4f(std.max(color, d.vec3f()), sharp.w);
-});
-
-/**
  * Creates depth of field. A prepare pass halves the source and stores a signed blur radius from
  * `radius`. A tiles pass finds the largest radius in each 16 × 16 pixels, and a reach pass the
  * largest that can spread onto each tile. A gather pass scales rings of taps to that radius, keeps
@@ -376,26 +336,50 @@ const composite = /* @__PURE__ */ tgpu.fragmentFn({
  * describes it in 2014. A composite pass mixes the blur into the full-size source by the radius at
  * each pixel.
  *
- * @injects hook the half-resolution picture and regions `dof.circle` reads, from the part
- * @binds 0 storage, 1 uniform: `dof.circle`, the regions, beside the texture
- * @allocates on resize: targets for the new size and the bind groups of its passes; so does a new
- * source or depth
- * @owns targets, 2 buffers, a sampler, 5 pipelines, 6 bind groups: the half-resolution picture,
- * the tiles, their reach, the blur and the output; the settings and the regions; a group for each pass and one
- * for the depth. With `pull` or after `aim`, also the focus and its step, the kernel moving it and
- * its groups
- * @records `record` after the TAA resolve or whatever wrote the source, before bloom and the final
- * pass; then `output` holds the picture.
- * @param view the camera that drew `depth`
- * @param options.source the linear picture, read at every `record`
- * @param options.depth the depth of the same picture, read at every `record`
- * @param options.region the part of the source that holds the picture, read at every `record`
- * @param options.pull how fast the focus follows `aim`, per second
+ * @injects hook the circle of confusion reader for `dof.circle`
+ * @binds 0 storage, 1 uniform: `dof.circle` reads the active regions
+ * @binds 0 storage, 2 uniform: `composite` reads settings and regions, plus the camera or custom readers
+ * @binds 1 storage, 2 uniform: autofocus reads the focus state, settings and regions, plus the camera
+ * @binds 1 uniform: elapsed time for autofocus with a finite `pull`
+ * @allocates on first use and resize: targets and bind groups. New inputs also need bind groups.
+ * @owns targets, 2 or 4 buffers, a sampler, 4 to 6 pipelines, bind groups, bindings with a
+ * separate composite, a shared group from `post` with parts: four preparation targets and pipelines,
+ * settings and regions. `create` adds a composite target and pipeline. Autofocus adds two
+ * buffers and a compute pipeline.
+ * @records When enabled, autofocus dispatches once and copies the focus before the four
+ * preparation passes. Only `create` records a separate composite.
  * @returns depth of field you record every frame and destroy
  */
-export function create(root: TgpuRoot, view: CameraBase, options: Options): Dof {
-  const { depth, rings = 3, pull = Infinity } = options;
+export function create(
+  root: TgpuRoot,
+  options: Lens & { autofocus: true | object },
+): Dof & Autofocus;
+export function create(root: TgpuRoot, options: Lens): Dof;
+export function create(root: TgpuRoot, options: Lens): Dof {
+  return build(root, options, true);
+}
+
+/**
+ * Prepares four passes for `finish.create` with `shared: [lens]` and `beforeTone: lens.composite`.
+ *
+ * @returns a lens you record before the final pass and destroy after use
+ */
+export function gather(
+  root: TgpuRoot,
+  options: Lens & { autofocus: true | object },
+): Gather & Autofocus;
+export function gather(root: TgpuRoot, options: Lens): Gather;
+export function gather(root: TgpuRoot, options: Lens): Gather {
+  return build(root, options, false);
+}
+
+function build(root: TgpuRoot, options: Lens, materialize: true): Dof;
+function build(root: TgpuRoot, options: Lens, materialize: false): Gather;
+function build(root: TgpuRoot, options: Lens, materialize: boolean): Gather {
+  const { depth, camera: view, rings = 3, autofocus } = options;
+  const pull = typeof autofocus === 'object' ? (autofocus.pull ?? Infinity) : Infinity;
   const source = sourceOf(options);
+  const shared = sharedOf(root, options.shared);
   if (rings !== 2 && rings !== 3) {
     throw new RangeError(`Depth of field takes 2 or 3 rings, got ${rings}.`);
   }
@@ -404,13 +388,13 @@ export function create(root: TgpuRoot, view: CameraBase, options: Options): Dof 
   }
 
   // The source texture as `record` or `output` last took it, which the targets follow
-  let current = source.output;
+  let current: FloatTexture | undefined;
   const full: SizeSource = {
     get width() {
-      return current.props.size[0];
+      return current!.props.size[0];
     },
     get height() {
-      return current.props.size[1] ?? 1;
+      return current!.props.size[1] ?? 1;
     },
   };
 
@@ -419,21 +403,60 @@ export function create(root: TgpuRoot, view: CameraBase, options: Options): Dof 
     tiles: { format: 'r16float', scale: 1 / TILE, sampled: true },
     reach: { format: 'r16float', scale: 1 / TILE, sampled: true },
     blurred: { format: FORMAT, scale: 0.5, sampled: true },
-    output: { format: FORMAT, sampled: true },
   });
+  const result = materialize ? targets.create(root, full, { picture: targets.HDR }) : undefined;
   const settings = root.createUniform(Settings, { ...defaults, ...options.settings });
-  const regions = root.createBuffer(Regions).$usage('uniform');
+  const regions = root.createUniform(Regions);
   const sampler = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
-  const part = shown.bind({ prepared: chain.textures.prepared, regions });
-  const state = root.createBuffer(Focus).$usage('storage');
-  const focusing = state.as('mutable');
-  const pace = root.createUniform(d.f32);
+  const textures = { prepared: chain.prepared, blurred: chain.blurred };
+  const sampled = memo((deep: Depth) => deep.createView(d.textureDepth2d()));
+  let deep: Depth | undefined;
+  const cameraPart = depth
+    ? withDepth.bind({
+        ...textures,
+        depth: {
+          get output() {
+            return sampled(deep!);
+          },
+        },
+      })
+    : undefined;
+  const part = cameraPart ?? shown.bind(textures);
+  const readCircle = (uv: d.v2f) => {
+    'use gpu';
+    const half = regions.$.half;
+    const texel = std.clamp(d.vec2i(uv * half), d.vec2i(), d.vec2i(half) - 1);
+    return std.textureLoad(part.$.prepared, texel, 0).w;
+  };
+  const fill: Inject = (cfg) =>
+    (view ? cfg.pipe(view.inject()) : cfg)
+      .with(settingsOf, settings)
+      .with(regionsOf, regions)
+      .with(customDistance, options.distanceAt ?? null)
+      .with(radiusOf, options.radius ?? atFocus);
+  const composite = tgpu
+    .fn((sharp: d.v4f, uv: d.v2f) => {
+      'use gpu';
+      const radius = radiusAt(distanceAt(uv), uv);
+
+      const size = d.vec2f(std.textureDimensions(part.$.blurred));
+      const at = within((uv * regions.$.half) / size, regions.$.half, size);
+      const blurred = std.textureSampleLevel(part.$.blurred, sampler.$, at, 0);
+      const half = std.textureSampleLevel(part.$.prepared, sampler.$, at, 0).xyz;
+      // Below a pixel the source is sharp, and from 3 pixels the half-resolution blur is
+      const pixels = std.abs(radius) * regions.$.source.y;
+      const sharpness = (1 - std.saturate((pixels - 1) / 2)) * (1 - blurred.w);
+      const color = blurred.xyz + (sharp.xyz - half) * sharpness;
+      return d.vec4f(std.max(color, d.vec3f()), sharp.w);
+    })
+    .pipe(fill)
+    .pipe((cfg) => (cameraPart ? cfg.with(depthOf, () => cameraPart.$.depth) : cfg));
   const steps = ringSteps(rings);
   // The centre and 8r taps on each ring r
   const taps = 1 + 4 * rings * (rings + 1);
 
   /** Gathers rings of taps around each half-resolution texel, near and far fields apart. */
-  const gather = tgpu.fragmentFn({
+  const gatherRings = tgpu.fragmentFn({
     in: { position: d.builtin.position },
     out: d.vec4f,
   })(({ position }) => {
@@ -495,29 +518,7 @@ export function create(root: TgpuRoot, view: CameraBase, options: Options): Dof 
     return d.vec4f(std.mix(back, front, alpha), alpha);
   });
 
-  /** Reads the distance under an asked aim, then moves the focus towards it, evenly in blur. */
-  const move = tgpu.computeFn({ workgroupSize: [1] })(() => {
-    'use gpu';
-    if (focusing.$.asked === 1) {
-      focusing.$.goal = distanceAt(focusing.$.aim);
-      focusing.$.asked = 0;
-      focusing.$.aimed = 1;
-    }
-    const now = settingsOf.$.focus;
-    if (focusing.$.aimed === 0) {
-      focusing.$.focus = now;
-      return;
-    }
-    let share = d.f32(1);
-    if (pull < Infinity) share = 1 - std.exp(-pace.$ * pull);
-    focusing.$.focus = 1 / std.mix(1 / now, 1 / focusing.$.goal, share);
-  });
-
-  const configured = root
-    .pipe(view.inject())
-    .with(settingsOf, settings)
-    .with(regionsOf, regions.as('uniform'))
-    .with(radiusOf, options.radius ?? atFocus);
+  const configured = shared ? root.pipe(fill).pipe(shared.inject()) : root.pipe(fill);
   const pipeline = (fragment: typeof prepare, format: 'rgba16float' | 'r16float' = FORMAT) =>
     configured.createRenderPipeline({
       vertex: common.fullScreenTriangle,
@@ -527,22 +528,59 @@ export function create(root: TgpuRoot, view: CameraBase, options: Options): Dof 
   const preparing = pipeline(prepare);
   const tiling = pipeline(tile, 'r16float');
   const reaching = pipeline(reachTile, 'r16float');
-  const gathering = pipeline(gather);
-  const compositing = pipeline(composite);
-  const moving = root
-    .pipe(view.inject())
-    .with(settingsOf, settings)
-    .with(regionsOf, regions.as('uniform'))
-    .createComputePipeline({ compute: move });
+  const gathering = pipeline(gatherRings);
+  const lens = result ? bindings.share(root, [part]) : undefined;
+  const compositing = lens
+    ? configured.pipe(lens.inject()).createRenderPipeline({
+        vertex: common.fullScreenTriangle,
+        fragment: tgpu.fragmentFn({ in: { position: d.builtin.position }, out: d.vec4f })(
+          ({ position }) => {
+            'use gpu';
+            const sharp = std.textureLoad(prepareLayout.$.source, d.vec2i(position.xy), 0);
+            return composite(sharp, position.xy / regions.$.source);
+          },
+        ),
+        targets: { format: FORMAT },
+      })
+    : undefined;
 
-  // Keep each bind group on its pipeline so recording only sets the pipeline on the pass
-  const depthGroup = memo((deep: Depth) =>
-    root.createBindGroup(depthLayout, { depth: deep.createView(d.textureDepth2d()) }),
+  const depthGroup = memo((texture: Depth) =>
+    root.createBindGroup(depthLayout, { depth: sampled(texture) }),
   );
-  const moved = memo((deep: Depth) => moving.with(depthGroup(deep)));
-  const prepared = memo((picture: FloatTexture, deep: Depth) =>
-    preparing.with(root.createBindGroup(prepareLayout, { source: picture })).with(depthGroup(deep)),
+  const sourceGroup = memo((picture: FloatTexture) =>
+    root.createBindGroup(prepareLayout, { source: picture }),
   );
+  const prepared = memo((picture: FloatTexture, texture: Depth | undefined) => {
+    const held = preparing.with(sourceGroup(picture));
+    return texture ? held.with(depthGroup(texture)) : held;
+  });
+  const focusControl = () => {
+    const state = root.createBuffer(Focus).$usage('storage');
+    const focusing = state.as('mutable');
+    const pace = root.createUniform(d.f32);
+    /** Reads the distance under an asked aim, then moves the focus towards it, evenly in blur. */
+    const move = tgpu.computeFn({ workgroupSize: [1] })(() => {
+      'use gpu';
+      if (focusing.$.asked === 1) {
+        focusing.$.goal = distanceAt(focusing.$.aim);
+        focusing.$.asked = 0;
+        focusing.$.aimed = 1;
+      }
+      const now = settingsOf.$.focus;
+      if (focusing.$.aimed === 0) {
+        focusing.$.focus = now;
+        return;
+      }
+      let share = d.f32(1);
+      if (pull < Infinity) share = 1 - std.exp(-pace.$ * pull);
+      focusing.$.focus = 1 / std.mix(1 / now, 1 / focusing.$.goal, share);
+    });
+
+    const moving = configured.createComputePipeline({ compute: move });
+    const moved = memo((texture: Depth) => moving.with(depthGroup(texture)));
+    return { state, pace, moving, moved };
+  };
+  const control = autofocus ? focusControl() : undefined;
   const tiled = memo((half: TgpuTexture & SampledFlag) =>
     tiling.with(root.createBindGroup(tilesLayout, { prepared: half })),
   );
@@ -552,24 +590,6 @@ export function create(root: TgpuRoot, view: CameraBase, options: Options): Dof 
   const gathered = memo((half: TgpuTexture & SampledFlag, reach: TgpuTexture & SampledFlag) =>
     gathering.with(root.createBindGroup(gatherLayout, { prepared: half, reach })),
   );
-  const composited = memo(
-    (
-      picture: FloatTexture,
-      half: TgpuTexture & SampledFlag,
-      blurred: TgpuTexture & SampledFlag,
-      deep: Depth,
-    ) =>
-      compositing
-        .with(
-          root.createBindGroup(compositeLayout, {
-            source: picture,
-            prepared: half,
-            blurred,
-            sampler,
-          }),
-        )
-        .with(depthGroup(deep)),
-  );
   const into = passInto();
 
   const sizes = {
@@ -578,11 +598,28 @@ export function create(root: TgpuRoot, view: CameraBase, options: Options): Dof 
     tiles: [0, 0] as [number, number],
     depth: [0, 0] as [number, number],
   };
-  const measure = (deep: Depth) => {
-    const changed = fitRegion(sizes.source, current, source.region);
+  const measure = () => {
+    const changed = fitRegion(sizes.source, current!, source.region);
     const [width, height] = sizes.source;
-    const depthWidth = (deep.props.size[0] * width) / full.width;
-    const depthHeight = ((deep.props.size[1] ?? 1) * height) / full.height;
+    const depthRegion = depth?.region;
+    const depthWidth = deep
+      ? Math.max(
+          1,
+          Math.min(
+            deep.props.size[0],
+            depthRegion?.width ?? Math.ceil((deep.props.size[0] * width) / full.width),
+          ),
+        )
+      : 0;
+    const depthHeight = deep
+      ? Math.max(
+          1,
+          Math.min(
+            deep.props.size[1] ?? 1,
+            depthRegion?.height ?? Math.ceil(((deep.props.size[1] ?? 1) * height) / full.height),
+          ),
+        )
+      : 0;
     if (!changed && sizes.depth[0] === depthWidth && sizes.depth[1] === depthHeight) return;
 
     sizes.half = [Math.ceil(width / 2), Math.ceil(height / 2)];
@@ -591,67 +628,43 @@ export function create(root: TgpuRoot, view: CameraBase, options: Options): Dof 
     regions.write(sizes);
   };
 
-  // With a pull, the focus moves from the first frame, so a later `aim` creates nothing
-  let aimed = options.pull !== undefined;
-
   const follow = () => {
     current = source.output;
-    if (!chain.fit()) return;
-    try {
-      part.replace({ prepared: chain.textures.prepared });
-    } catch (error) {
-      throw new Error(
-        'Depth of field resizes its texture to match its source. Call `bindings.share(root, { blur: blur.part })` before creating the pipelines that read this texture.',
-        { cause: error },
-      );
-    }
+    chain.fit();
+    result?.fit();
   };
-  measure(depth());
 
   const destroy = () => {
     chain.destroy();
-    state.destroy();
+    result?.destroy();
+    control?.state.destroy();
   };
+  const warm: pipelines.Warmable[] = [preparing, tiling, reaching, gathering];
+  if (compositing) warm.push(compositing);
+  if (control) warm.push(control.moving);
 
-  const blur: Dof = {
+  const blur: Gather = {
     settings,
-
-    get output() {
-      follow();
-      return chain.textures.output;
-    },
-
-    region: {
-      get width() {
-        return sizes.source[0];
-      },
-
-      get height() {
-        return sizes.source[1];
-      },
-    },
-
     part,
-
-    inject: () => part.inject(),
-
-    initAsync: () =>
-      pipelines.compile([preparing, tiling, reaching, gathering, compositing, moving]),
-
-    aim(x, y) {
-      aimed = true;
-      state.patch({ aim: d.vec2f(x, y), asked: 1 });
-    },
+    composite,
+    inject: () => (cfg) => cfg.with(circleOf, readCircle),
+    initAsync: (compile = pipelines.compile) => compile(warm),
+    ...(control && {
+      aim(x: number, y: number) {
+        control.state.patch({ aim: d.vec2f(x, y), asked: 1 });
+      },
+    }),
 
     record(target, recording) {
       follow();
       const encoder = encoderOf(target);
-      const deep = depth();
-      measure(deep);
+      deep = depth?.output;
+      measure();
       const { opening, closing } = profiler.split(recording?.timestampWrites);
-      const { textures, views } = chain;
+      const group = shared?.group();
 
-      if (aimed) {
+      if (control && deep) {
+        const { state, pace, moved } = control;
         pace.write(dtOf(target, recording?.dt));
         const movePass = encoder.beginComputePass();
         movePass.setPipeline(moved(deep));
@@ -669,33 +682,40 @@ export function create(root: TgpuRoot, view: CameraBase, options: Options): Dof 
           );
       }
 
-      const preparePass = encoder.beginRenderPass(into(views.prepared, opening));
+      const preparePass = encoder.beginRenderPass(into(chain.prepared.view, opening));
       preparePass.setViewport(0, 0, sizes.half[0], sizes.half[1], 0, 1);
-      preparePass.setPipeline(prepared(current, deep));
+      if (shared && group) preparePass.setBindGroup(shared.layout, group);
+      preparePass.setPipeline(prepared(current!, deep));
       preparePass.draw(3);
       preparePass.end();
 
-      const tilesPass = encoder.beginRenderPass(into(views.tiles));
+      const tilesPass = encoder.beginRenderPass(into(chain.tiles.view));
       tilesPass.setViewport(0, 0, sizes.tiles[0], sizes.tiles[1], 0, 1);
-      tilesPass.setPipeline(tiled(textures.prepared));
+      tilesPass.setPipeline(tiled(chain.prepared.output));
       tilesPass.draw(3);
       tilesPass.end();
 
-      const reachPass = encoder.beginRenderPass(into(views.reach));
+      const reachPass = encoder.beginRenderPass(into(chain.reach.view));
       reachPass.setViewport(0, 0, sizes.tiles[0], sizes.tiles[1], 0, 1);
-      reachPass.setPipeline(reached(textures.tiles));
+      reachPass.setPipeline(reached(chain.tiles.output));
       reachPass.draw(3);
       reachPass.end();
 
-      const gatherPass = encoder.beginRenderPass(into(views.blurred));
+      const gatherPass = encoder.beginRenderPass(
+        into(chain.blurred.view, result ? undefined : closing),
+      );
       gatherPass.setViewport(0, 0, sizes.half[0], sizes.half[1], 0, 1);
-      gatherPass.setPipeline(gathered(textures.prepared, textures.reach));
+      gatherPass.setPipeline(gathered(chain.prepared.output, chain.reach.output));
       gatherPass.draw(3);
       gatherPass.end();
 
-      const compositePass = encoder.beginRenderPass(into(views.output, closing));
+      if (!result || !compositing || !lens) return;
+      const compositePass = encoder.beginRenderPass(into(result.picture.view, closing));
       compositePass.setViewport(0, 0, sizes.source[0], sizes.source[1], 0, 1);
-      compositePass.setPipeline(composited(current, textures.prepared, textures.blurred, deep));
+      if (shared && group) compositePass.setBindGroup(shared.layout, group);
+      lens.bind(compositePass);
+      compositePass.setBindGroup(prepareLayout, sourceGroup(current!));
+      compositePass.setPipeline(compositing);
       compositePass.draw(3);
       compositePass.end();
     },
@@ -703,5 +723,21 @@ export function create(root: TgpuRoot, view: CameraBase, options: Options): Dof 
     destroy,
     [Symbol.dispose]: destroy,
   };
-  return blur;
+  if (!result) return blur;
+  const fullBlur: Dof = {
+    ...blur,
+    get output() {
+      follow();
+      return result.picture.output;
+    },
+    region: {
+      get width() {
+        return sizes.source[0];
+      },
+      get height() {
+        return sizes.source[1];
+      },
+    },
+  };
+  return fullBlur;
 }

@@ -10,13 +10,14 @@
  * @binds 1 storage, 1 uniform: `since(i)`, the rows and the step's length
  * @binds 1 storage: `send`, the events kernels send
  * @binds 1 storage: `start`, the starts kernels make
- * @owns 3 to 5 buffers, a uniform, a pipeline, liveLists with `lists`: the rows, the CPU's starts
+ * @binds 2 storage: `lists` slot and count, the source slots and indirect arguments
+ * @owns 3 to 5 buffers, a uniform, a pipeline, lists with `lists`: the rows, the CPU's starts
  * and events, the events kernels send when the definition has any, the starts kernels make with
  * `kernelStarts`, the ticks that seed rolls, the step's length, the step and, with `lists`, the
  * rows in those states
- * @records `step(pass)` at each fixed step; it uploads the starts and sends made since the last
- * with `queue.writeBuffer`, which `flush()` does sooner for a frame that reads them and records no
- * step. With `lists`, dispatch work over `listed` after the step whose lists it reads.
+ * @records `step(pass, frame)` at each fixed step. The first step on an encoder uploads queued
+ * starts and events with `queue.writeBuffer`. Call `flush(frame)` to upload them before a read.
+ * Dispatch work over `lists` after the step whose lists it reads.
  */
 
 import {
@@ -36,13 +37,18 @@ import { randf } from '@typegpu/noise';
 import * as pipelines from './pipelines.ts';
 import { checkDispatch } from './dispatchLimit.ts';
 import { unfilled, type Inject } from './inject.ts';
-import * as liveLists from './liveLists.ts';
+import * as frames from './frames.ts';
+import * as lists from './lists.ts';
 import { memo } from './memo.ts';
 import { named } from './named.ts';
 
 declare const stateBrand: unique symbol;
+declare const stateKey: unique symbol;
 /** Identifies a state by its index in machine `N`. Compiles to a literal in WGSL. */
-export type State<N extends string = string> = number & { readonly [stateBrand]: N };
+export type State<N extends string = string, K extends string = string> = number & {
+  readonly [stateBrand]: N;
+  readonly [stateKey]: K;
+};
 
 /**
  * Tests whether machine `i` can take a transition. On the GPU, it is a shader function and `i` is
@@ -118,7 +124,8 @@ const ENTERS_LATER = 2;
 /** Reserves one bit per event in a `u32`, leaving one bit for starts. */
 const MAX_EVENTS = 31;
 const START = 0x80000000;
-const NONE = 0xffffffff;
+/** Reports that no transition matched, distinct from a transition back to the same state. */
+export const NONE = 0xffffffff;
 const MAX_CAPACITY = 2 ** 24;
 /** Wrapping below 2^24 keeps the tick and slot exactly representable as `f32` seeds. */
 const TICKS = 0xffffff;
@@ -171,12 +178,12 @@ export interface Members<N extends string, K extends string, E extends string> {
   /** Lists events in order. Each event's bit is its index. */
   readonly events: readonly E[];
   /** Returns a state name for labels and logs. */
-  nameOf(state: State<N>): K;
+  nameOf(state: State<N, K>): K;
   /**
    * Reads the state of row `i` in a shader written over any rows of the definition, such as a
    * guard. A `machines.create`'s `gpu.state` reads its own rows.
    */
-  readonly state: TgpuGenericFn<(i: number) => State<N>>;
+  readonly state: TgpuGenericFn<(i: number) => State<N, K>>;
   /** Reads the time spent in the current state by row `i`, in seconds measured as whole steps. */
   readonly since: TgpuGenericFn<(i: number) => number>;
   /** Sends events to row `i` for its next step. Available only in compute shaders. */
@@ -185,7 +192,7 @@ export interface Members<N extends string, K extends string, E extends string> {
    * Starts row `i` in `state` at its next step, which runs `enter` and drops the row's events.
    * Available only in compute shaders, for rows created with `kernelStarts`.
    */
-  readonly start: TgpuGenericFn<(i: number, state: State<N>) => void>;
+  readonly start: TgpuGenericFn<(i: number, state: State<N, K>) => void>;
   /**
    * Draws a fresh number in [0, 1) for row `i` using the rows' `roll` function. Available in step
    * guards, hooks and `after` functions. The step calls `after` functions every time. To keep a
@@ -206,14 +213,14 @@ type GpuMembers<N extends string, K extends string, E extends string> = Pick<
 
 /** Defines states, transitions and shader functions that read machine rows. Needs no root. */
 export type Definition<N extends string, K extends string, E extends string> = Members<N, K, E> & {
-  readonly [P in K]: State<N>;
+  readonly [P in K]: State<N, P>;
 };
 
 // oxlint-disable-next-line typescript/no-explicit-any -- matches a definition of any states and events
 export type AnyDefinition = Members<any, any, any>;
 
 /** Extracts the branded state type from a definition. */
-export type StateOf<D extends AnyDefinition> = State<D['name']>;
+export type StateOf<D extends AnyDefinition> = State<D['name'], D['names'][number]>;
 
 /** Extracts the event names from a definition. */
 export type EventOf<D extends AnyDefinition> = D['events'][number];
@@ -253,7 +260,7 @@ function fillShares(next: readonly Edge[], dt: number, bounds: Float64Array) {
  * shader functions that take row slots. Needs no root, so define it where the resources its hooks
  * read live.
  *
- * `name` brands states as `State<'Mood'>` and labels WGSL functions and errors. It is not a lookup
+ * `name` brands states such as `State<'Mood', 'calm'>` and labels WGSL functions and errors. It is not a lookup
  * key. Throws for undeclared transition targets or events, invalid delays, chances or rates,
  * chances that sum above 1, or a transition with both a chance and a rate. Also throws for missing
  * states, duplicate events, more than 31 events, numeric state names or reserved names such as
@@ -302,33 +309,29 @@ export function define<const N extends string, K extends string, const E extends
   const compiled = names.map((state): Compiled => {
     const { enter, exit, next = [] } = states[state];
     let share = 0;
-    const edges = next.map((transition, k): Edge => {
+    const edges = next.map((edge, k): Edge => {
       const at = `${where}: '${state}', transition ${k}`;
-      const to = names.indexOf(transition.to);
+      const to = names.indexOf(edge.to);
       if (to < 0)
-        throw new Error(
-          `${at} sets \`to\` to '${transition.to}'. Use the name of a defined state.`,
-        );
+        throw new Error(`${at} sets \`to\` to '${edge.to}'. Use the name of a defined state.`);
       let mask = 0;
-      if (transition.on !== undefined) {
-        const bit = events.indexOf(transition.on);
+      if (edge.on !== undefined) {
+        const bit = events.indexOf(edge.on);
         if (bit < 0)
-          throw new Error(
-            `${at} sets \`on\` to '${transition.on}'. Use the name of a defined event.`,
-          );
+          throw new Error(`${at} sets \`on\` to '${edge.on}'. Use the name of a defined event.`);
         mask = 2 ** bit;
       }
-      const after = transition.after ?? 0;
+      const after = edge.after ?? 0;
       if (typeof after === 'number' && !(after >= 0 && Number.isFinite(after))) {
         throw new RangeError(
           `${at} has \`after\` set to ${after} s. Use a finite number of seconds at or above 0.`,
         );
       }
-      const { chance = 0, rate = 0 } = transition;
-      if (transition.chance !== undefined && transition.rate !== undefined) {
+      const { chance = 0, rate = 0 } = edge;
+      if (edge.chance !== undefined && edge.rate !== undefined) {
         throw new Error(`${at} has a chance and a rate; give one.`);
       }
-      if (transition.chance !== undefined) {
+      if (edge.chance !== undefined) {
         if (!(chance > 0 && chance <= 1)) {
           throw new RangeError(
             `${at} has \`chance\` set to ${chance}. Use a value greater than 0 and at most 1.`,
@@ -341,13 +344,13 @@ export function define<const N extends string, K extends string, const E extends
           );
         }
       }
-      if (transition.rate !== undefined && !(rate > 0 && Number.isFinite(rate))) {
+      if (edge.rate !== undefined && !(rate > 0 && Number.isFinite(rate))) {
         throw new RangeError(
           `${at} has \`rate\` set to ${rate}. Use a finite number of transitions a second, above 0.`,
         );
       }
       const rolled = chance > 0 || rate > 0;
-      return { to, mask, after, when: transition.when, rolled, chance, rate };
+      return { to, mask, after, when: edge.when, rolled, chance, rate };
     });
     return { enter, exit, next: edges, rolls: edges.some((edge) => edge.rolled) };
   });
@@ -391,7 +394,7 @@ export function define<const N extends string, K extends string, const E extends
   const state = named(`${name}_state`, (i: number) => {
     'use gpu';
     return rows.$[i].state;
-  }) as unknown as TgpuGenericFn<(i: number) => State<N>>;
+  }) as unknown as TgpuGenericFn<(i: number) => State<N, K>>;
   const since = named(`${name}_since`, (i: number) => {
     'use gpu';
     return d.f32(rows.$[i].age) * dt.$;
@@ -410,7 +413,7 @@ export function define<const N extends string, K extends string, const E extends
   const startRow = named(`${name}_start`, (i: number, to: number) => {
     'use gpu';
     std.atomicStore(starts.$[i], d.u32(to) + 1);
-  }) as unknown as TgpuGenericFn<(i: number, state: State<N>) => void>;
+  }) as unknown as TgpuGenericFn<(i: number, state: State<N, K>) => void>;
   const roll = named(`${name}_roll`, (i: number) => {
     'use gpu';
     const tick = (ticks.$[i] + 1) & TICKS;
@@ -422,7 +425,7 @@ export function define<const N extends string, K extends string, const E extends
     name,
     names,
     events,
-    nameOf: (value: State<N>) => {
+    nameOf: (value: State<N, K>) => {
       const found = names[value];
       if (found === undefined) throw new RangeError(`${where} has no state ${value}.`);
       return found;
@@ -468,7 +471,7 @@ export interface Running<N extends string, K extends string, E extends string> {
   /** Reports the number of machines, from the `count` option. */
   readonly count: number;
   /** Returns the state of machine `i`. */
-  state(i?: number): State<N>;
+  state(i?: number): State<N, K>;
   /** Returns the seconds machine `i` has spent in its state. */
   since(i?: number): number;
   /** Sends an event to machine `i` for its next step. That step drops the event if unused. */
@@ -478,7 +481,7 @@ export interface Running<N extends string, K extends string, E extends string> {
    * `enter` at the next step. When called from a hook, notifies after the current step and runs
    * `enter` one step later.
    */
-  start(i?: number, state?: State<N>): void;
+  start(i?: number, state?: State<N, K>): void;
   /** Advances every machine by `dt` seconds. */
   step(dt: number): void;
   /**
@@ -613,10 +616,10 @@ export function run<N extends string, K extends string, E extends string>(
   return {
     definition: def,
     count,
-    state: (i = 0) => current[at(i)] as State<N>,
+    state: (i = 0) => current[at(i)] as State<N, K>,
     since: (i = 0) => age[at(i)],
     send,
-    start(i = 0, state = 0 as State<N>) {
+    start(i = 0, state = 0 as State<N, K>) {
       at(i);
       if (!(Number.isInteger(state) && state >= 0 && state < states.length)) {
         throw new RangeError(`'${def.name}' has no state ${state}.`);
@@ -639,7 +642,73 @@ export function run<N extends string, K extends string, E extends string>(
   };
 }
 
-export interface Options<N extends string = string> {
+/**
+ * Builds a shader function for a kernel that owns its state. Pass the row, current state,
+ * age in steps including this step, event bits in definition order and a roll in [0, 1).
+ * Returns the first matching destination or `NONE`. It runs no entry or exit hooks.
+ * Use pure guards and delays.
+ *
+ * @param def the machine whose transitions to test
+ * @param dt the duration of one step in seconds
+ * @returns a shader function that selects the next state
+ */
+export function transition(def: AnyDefinition, dt: number) {
+  if (!(dt > 0 && Number.isFinite(dt)))
+    throw new RangeError('Expected a positive step in seconds.');
+  return evaluator(def, dt);
+}
+
+function evaluator(def: AnyDefinition, dt: number, draw?: (i: number) => number) {
+  const { name, '~parts': parts } = def;
+  // Unrolls every state's transitions into one function, in the order `run` checks them
+  const table = parts.states
+    .map((state, s) => {
+      const shares = new Float64Array(state.next.length * 2);
+      fillShares(state.next, dt, shares);
+      const edges = state.next.map((edge, k) => ({
+        to: edge.to,
+        mask: edge.mask,
+        wait:
+          typeof edge.after === 'number' ? Math.max(0, Math.ceil(edge.after / dt - EPSILON)) : 0,
+        after: typeof edge.after === 'number' ? undefined : edge.after,
+        rolled: edge.rolled,
+        from: shares[k * 2],
+        until: shares[k * 2 + 1],
+        when: edge.when,
+      }));
+      return { state: s, rolls: state.rolls, edges };
+    })
+    .filter((s) => s.edges.length > 0);
+  return named(
+    `${name}_next`,
+    (i: number, current: number, age: number, ev: number, roll: number) => {
+      'use gpu';
+      for (const s of tgpu.unroll(table)) {
+        if (current === s.state) {
+          const drawn = s.rolls && draw !== undefined ? draw(i) : roll;
+          for (const e of tgpu.unroll(s.edges)) {
+            // Tests of an edge's own fields resolve in JS, keeping always-true conditions out of WGSL
+            if (e.mask === 0 || (ev & e.mask) === e.mask) {
+              if (
+                e.after === undefined
+                  ? e.wait === 0 || age >= e.wait
+                  : d.f32(age) * dt >= e.after(i)
+              ) {
+                if (!e.rolled || (drawn >= e.from && drawn < e.until)) {
+                  if (e.when === undefined || e.when(i)) return d.u32(e.to);
+                }
+              }
+            }
+          }
+          return d.u32(NONE);
+        }
+      }
+      return d.u32(NONE);
+    },
+  );
+}
+
+export interface Options<N extends string = string, L extends string = string> {
   /** Sets the number of row slots, from `0` to `capacity - 1`. Must be an integer in [1, 2^24]. */
   readonly capacity: number;
   /**
@@ -654,7 +723,7 @@ export interface Options<N extends string = string> {
    */
   readonly alive?: (i: number) => boolean;
   /**
-   * Returns the highest live slot plus one, read at a pass's first `step`, such as a table's from
+   * Returns the highest live slot plus one, read at an encoder's first `step`, such as a table's from
    * `live()`. Skips the slots above it. Default `capacity`.
    * @cpu
    */
@@ -672,10 +741,10 @@ export interface Options<N extends string = string> {
    */
   readonly kernelStarts?: boolean;
   /**
-   * Lists rows in these states after each step into `listed`, for kernels that run over them.
+   * Lists rows in these states after each step into `lists`, for kernels that run over them.
    * Uses one word per row for each listed state. Accepts at most 256 states. Default none.
    */
-  readonly lists?: readonly State<N>[];
+  readonly lists?: readonly State<NoInfer<N>, L>[];
   /**
    * Draws a number in [0, 1) to set the initial roll tick of a row started from the CPU. Default
    * `Math.random`.
@@ -685,18 +754,20 @@ export interface Options<N extends string = string> {
 }
 
 /** Runs one state machine per row on the GPU. */
-export interface Machines<N extends string, K extends string, E extends string> extends Disposable {
+export interface Machines<
+  N extends string,
+  K extends string,
+  E extends string,
+  L extends K = never,
+> extends Disposable {
   /** Holds the definition the rows run, from `machines.define`. */
   readonly definition: Definition<N, K, E>;
   /** Reports the number of row slots, from the `capacity` option. */
   readonly capacity: number;
   /** Reports the step duration in seconds, from the `step` option. */
   readonly dt: number;
-  /**
-   * Holds the rows in each state of `lists` after the last step, group `k` for `lists[k]`, for
-   * work of your own through `listed.slot` and `listed.dispatch`. Undefined without `lists`.
-   */
-  readonly listed: liveLists.LiveLists | undefined;
+  /** Lists the rows in each requested state by name after the last step. */
+  readonly lists: { readonly [P in L]: lists.Dispatches };
   /**
    * Provides the definition's `state`, `since`, `send` and `start` bound to these rows, such as
    * `gaits.gpu.state(i)`. `start` needs `kernelStarts`.
@@ -711,29 +782,29 @@ export interface Machines<N extends string, K extends string, E extends string> 
    * Adds `fill` to the step pipeline, such as a table's `inject()` for guards and hooks. Returns
    * the same rows with that fill.
    */
-  pipe(fill: Inject): Machines<N, K, E>;
+  pipe(fill: Inject): Machines<N, K, E, L>;
   /**
    * Starts row `slot` in `state` when the CPU writes are uploaded. Defaults to the first state.
    * Runs `enter` at the next step.
    */
-  start(slot: number, state?: State<N>): void;
+  start(slot: number, state?: State<N, K>): void;
   /** Sends an event to a row for its next step. That step drops the event if unused. */
   readonly send: { readonly [P in E]: (slot: number) => void };
   /**
    * Uploads CPU starts and events since the last upload. `step` does this too. Call before the
    * frame's steps when the frame may read this state without recording a step.
    */
-  flush(): void;
+  flush(frame: frames.Frame): void;
   /**
    * Uploads pending CPU starts and events, records one step for every live row, then lists the
-   * rows in each state of `lists`. Later steps in the same pass upload nothing, so what you start
-   * or send after its first step waits for the next pass. Guards and hooks are row-local: another
+   * rows in each state of `lists`. Later steps in the same encoder upload nothing, so what you start
+   * or send after its first step waits for the next encoder. Guards and hooks are row-local: another
    * row's state reads from before or after that row's step, and an event to another row may reach
    * this step or the next.
    */
-  step(pass: TgpuComputePass): void;
+  step(pass: TgpuComputePass, frame: frames.Frame): void;
   /** Compiles the step pipeline and the pipelines of its lists. Calling it is optional. */
-  initAsync(): Promise<void>;
+  initAsync(compile?: pipelines.Compile): Promise<void>;
   /** Stores one row per slot, with its state and the number of steps spent in it. */
   readonly rows: TgpuBuffer<d.WgslArray<RowSchema>> & StorageFlag;
   /** Destroys the buffers and lists. */
@@ -774,11 +845,11 @@ function hookFn(label: string, states: readonly Compiled[], hook: 'enter' | 'exi
  * spread into the options with its capacity
  * @returns rows you step at each fixed step and destroy
  */
-export function create<N extends string, K extends string, E extends string>(
+export function create<N extends string, K extends string, E extends string, L extends K = never>(
   root: TgpuRoot,
   def: Definition<N, K, E>,
-  options: Options<N>,
-): Machines<N, K, E> {
+  options: Options<N, L>,
+): Machines<N, K, E, L> {
   const {
     capacity,
     step: dt,
@@ -786,7 +857,7 @@ export function create<N extends string, K extends string, E extends string>(
     span,
     roll = randomRoll,
     kernelStarts = false,
-    lists = [],
+    lists: selected = [],
     random = Math.random,
   } = options;
   const parts = def['~parts'];
@@ -801,16 +872,16 @@ export function create<N extends string, K extends string, E extends string>(
   if (!(dt > 0 && Number.isFinite(dt))) {
     throw new RangeError(`${where}: step must be a positive number of seconds, got ${dt}.`);
   }
-  if (lists.length > LISTS) {
+  if (selected.length > LISTS) {
     throw new RangeError(
-      `${where} accepts up to ${LISTS} states in \`lists\`. Got ${lists.length}.`,
+      `${where} accepts up to ${LISTS} states in \`lists\`. Got ${selected.length}.`,
     );
   }
-  for (const [k, listed] of lists.entries()) {
+  for (const [k, listed] of selected.entries()) {
     if (!(Number.isInteger(listed) && listed >= 0 && listed < parts.states.length)) {
       throw new RangeError(`${where}: lists has ${listed}, which isn't a state of '${name}'.`);
     }
-    if (lists.indexOf(listed) !== k) {
+    if (selected.indexOf(listed) !== k) {
       throw new Error(`${where}: lists has '${def.names[listed]}' twice.`);
     }
   }
@@ -819,7 +890,7 @@ export function create<N extends string, K extends string, E extends string>(
     .$usage('storage')
     .$name(`${name}_rows`);
   const mailBuffer = root
-    .createBuffer(d.arrayOf(d.u32, capacity * 2))
+    .createBuffer(d.arrayOf(d.u32, capacity))
     .$usage('storage')
     .$name(`${name}_mail`);
   const inboxBuffer =
@@ -840,9 +911,12 @@ export function create<N extends string, K extends string, E extends string>(
     .$usage('storage')
     .$name(`${name}_ticks`);
   const listed =
-    lists.length > 0
-      ? liveLists.create(root, { capacity, groups: lists.length, label: `${name}_lists` })
+    selected.length > 0
+      ? lists.create(root, { capacity, groups: selected.length, label: `${name}_lists` })
       : undefined;
+  const views = Object.fromEntries(
+    selected.map((state, index) => [def.names[state], listed!.group(index)]),
+  ) as Machines<N, K, E, L>['lists'];
   const stepUniform = root.createUniform(d.struct({ dt: d.f32, count: d.u32 }), {
     dt,
     count: capacity,
@@ -899,47 +973,7 @@ export function create<N extends string, K extends string, E extends string>(
     return filled.with(parts.ticks, ticking).with(parts.roller, roll);
   };
 
-  // Unrolls every state's transitions into one function, in the order `run` checks them
-  const table = parts.states
-    .map((state, s) => {
-      const shares = new Float64Array(state.next.length * 2);
-      fillShares(state.next, dt, shares);
-      const edges = state.next.map((edge, k) => ({
-        to: edge.to,
-        mask: edge.mask,
-        wait:
-          typeof edge.after === 'number' ? Math.max(0, Math.ceil(edge.after / dt - EPSILON)) : 0,
-        after: typeof edge.after === 'number' ? undefined : edge.after,
-        rolled: edge.rolled,
-        from: shares[k * 2],
-        until: shares[k * 2 + 1],
-        when: edge.when,
-      }));
-      return { state: s, rolls: state.rolls, edges };
-    })
-    .filter((s) => s.edges.length > 0);
-  const pick = named(`${name}_next`, (i: number, current: number, age: number, ev: number) => {
-    'use gpu';
-    for (const s of tgpu.unroll(table)) {
-      if (current === s.state) {
-        const drawn = s.rolls ? def.roll(i) : d.f32(0);
-        for (const e of tgpu.unroll(s.edges)) {
-          // Tests of an edge's own fields resolve in JS, keeping always-true conditions out of WGSL
-          if (e.mask === 0 || (ev & e.mask) === e.mask) {
-            if (
-              e.after === undefined ? e.wait === 0 || age >= e.wait : d.f32(age) * dt >= e.after(i)
-            ) {
-              if (!e.rolled || (drawn >= e.from && drawn < e.until)) {
-                if (e.when === undefined || e.when(i)) return d.u32(e.to);
-              }
-            }
-          }
-        }
-        return d.u32(NONE);
-      }
-    }
-    return d.u32(NONE);
-  });
+  const pick = evaluator(def, dt, def.roll);
   const enter = hookFn(`${name}_enter`, parts.states, 'enter');
   const exit = hookFn(`${name}_exit`, parts.states, 'exit');
   const RowOf = parts.row;
@@ -949,10 +983,9 @@ export function create<N extends string, K extends string, E extends string>(
     if (alive !== undefined && !alive(i)) return d.u32(NONE);
 
     const row = RowOf(writing.$[i]);
-    let ev = mailing.$[i] | mailing.$[i + capacity];
+    let ev = mailing.$[i];
     if (ev !== 0) {
       mailing.$[i] = 0;
-      mailing.$[i + capacity] = 0;
     }
     // Load before exchanging so rows with no events do not write
     if (sending !== undefined && std.atomicLoad(sending.$[i]) !== 0) {
@@ -974,7 +1007,7 @@ export function create<N extends string, K extends string, E extends string>(
     }
 
     const age = row.age + 1;
-    const to = pick(i, row.state, age, ev);
+    const to = pick(i, row.state, age, ev, d.f32(0));
     if (to === NONE) {
       writing.$[i].age = age;
       return row.state;
@@ -998,7 +1031,7 @@ export function create<N extends string, K extends string, E extends string>(
     .$name(`${name}_step`);
 
   // Listing synchronises the workgroup, so every thread reaches it
-  const groups = lists.map((state, group) => ({ state, group }));
+  const groups = selected.map((state, group) => ({ state, group }));
   const listing = listed
     ? tgpu
         .computeFn({
@@ -1023,22 +1056,28 @@ export function create<N extends string, K extends string, E extends string>(
   // first
   const starts = new Int32Array(capacity).fill(-1);
   const mail = new Uint32Array(capacity);
-  const flying = new Uint32Array(capacity);
+  const posted = new Uint32Array(capacity);
   const dirty = new Uint32Array(capacity);
   const marked = new Uint8Array(capacity);
   const flown = new Uint32Array(capacity);
   const flownMarked = new Uint8Array(capacity);
   let dirtyCount = 0;
   let flownCount = 0;
-  // Uploads run before the whole submission, and a step may never be submitted. So what is sent
-  // after a recorded step goes to the other half of the mail, and a step takes both
-  let half = 0;
-  let stepped = false;
-  let steppedIn: TgpuComputePass | undefined;
+  const guard = frames.uploadGuard(`${where}: flush before the first step on this encoder.`);
+  let steppedIn: frames.Frame['encoder'] | undefined;
+  // Queue writes survive discard. Keep the uploaded bits for merging until a step consumes them.
+  const settle = (outcome: frames.Outcome) => {
+    steppedIn = undefined;
+    if (outcome === 'discarded') return;
+    for (let k = 0; k < flownCount; k++) {
+      flownMarked[flown[k]] = 0;
+      posted[flown[k]] = 0;
+    }
+    flownCount = 0;
+  };
   let count = capacity;
   // CPU starts clear pending kernel events and starts as they upload the row and its roll tick
   const started = new Uint32Array(capacity * 2);
-  const posted = new Uint32Array(capacity);
   const seeds = new Uint32Array(capacity);
   const empty = inboxGpu || startsGpu ? new Uint32Array(capacity) : undefined;
 
@@ -1063,34 +1102,27 @@ export function create<N extends string, K extends string, E extends string>(
         },
       ];
     }),
-  ) as Machines<N, K, E>['send'];
+  ) as Machines<N, K, E, L>['send'];
 
-  const words = (target: GPUBuffer, cpu: Uint32Array, from: number, rows: number, at = 0) =>
-    queue.writeBuffer(target, (at + from) * 4, cpu.buffer, from * 4, rows * 4);
+  const words = (target: GPUBuffer, cpu: Uint32Array, from: number, rows: number) =>
+    queue.writeBuffer(target, from * 4, cpu.buffer, from * 4, rows * 4);
   const startRuns = runs((from, rows) => {
     queue.writeBuffer(rowsGpu, from * 8, started.buffer, from * 8, rows * 8);
-    words(mailGpu, posted, from, rows, half);
+    words(mailGpu, posted, from, rows);
     if (inboxGpu && empty) words(inboxGpu, empty, from, rows);
     if (startsGpu && empty) words(startsGpu, empty, from, rows);
     words(ticksGpu, seeds, from, rows);
   });
-  const mailRuns = runs((from, rows) => words(mailGpu, posted, from, rows, half));
+  const mailRuns = runs((from, rows) => words(mailGpu, posted, from, rows));
 
-  const flush = () => {
+  const flush = (frame: frames.Frame) => {
     if (dirtyCount === 0) return;
-    if (stepped) {
-      stepped = false;
-      half = capacity - half;
-      for (let k = 0; k < flownCount; k++) {
-        flownMarked[flown[k]] = 0;
-        flying[flown[k]] = 0;
-      }
-      flownCount = 0;
-    }
+    guard(true, undefined, frame.encoder);
+    if (steppedIn) throw new Error(`${where}: settle the previous step before flushing.`);
     for (let k = 0; k < dirtyCount; k++) {
       const slot = dirty[k];
       marked[slot] = 0;
-      const bits = (flying[slot] | mail[slot]) >>> 0;
+      const bits = (posted[slot] | mail[slot]) >>> 0;
       const state = starts[slot];
       if (state >= 0) {
         startRuns.add(slot);
@@ -1103,7 +1135,6 @@ export function create<N extends string, K extends string, E extends string>(
         posted[slot] = bits;
         mailRuns.add(slot);
       }
-      flying[slot] = posted[slot];
       mail[slot] = 0;
       if (flownMarked[slot] === 0) {
         flownMarked[slot] = 1;
@@ -1115,7 +1146,7 @@ export function create<N extends string, K extends string, E extends string>(
     dirtyCount = 0;
   };
 
-  const make = (fills: Inject): Machines<N, K, E> => {
+  const make = (fills: Inject): Machines<N, K, E, L> => {
     const built = memo(() =>
       root
         .pipe(fills)
@@ -1128,11 +1159,11 @@ export function create<N extends string, K extends string, E extends string>(
       definition: def,
       capacity,
       dt,
-      listed,
+      lists: views,
       gpu,
       inject: () => inject,
       pipe: (fill) => make((cfg) => fill(fills(cfg))),
-      start(slot, state = 0 as State<N>) {
+      start(slot, state = 0 as State<N, K>) {
         if (!(Number.isInteger(state) && state >= 0 && state < parts.states.length)) {
           throw new RangeError(`'${name}' has no state ${state}.`);
         }
@@ -1141,22 +1172,26 @@ export function create<N extends string, K extends string, E extends string>(
       },
       send,
       flush,
-      step(pass) {
-        if (pass !== steppedIn) {
-          steppedIn = pass;
-          flush();
+      step(pass, frame) {
+        const encoder = frame.encoder;
+        if (encoder !== steppedIn) {
+          if (steppedIn)
+            throw new Error(`${where}: settle the previous step before changing encoders.`);
+          flush(frame);
+          steppedIn = encoder;
+          frames.onSettle(frame, settle);
           const rows = span ? Math.min(span(), capacity) : capacity;
           if (rows !== count) {
             count = rows;
             stepUniform.patch({ count });
           }
         }
+        guard(false, pass, encoder);
         pass.setPipeline(built());
         pass.dispatchWorkgroups(Math.ceil(count / WORKGROUP));
         listed?.finish(pass);
-        stepped = true;
       },
-      initAsync: () => pipelines.compile(listed ? [built(), listed] : [built()]),
+      initAsync: (compile = pipelines.compile) => compile(listed ? [built(), listed] : [built()]),
       rows: rowsBuffer,
       destroy,
       [Symbol.dispose]: destroy,

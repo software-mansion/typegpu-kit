@@ -63,7 +63,7 @@ async function herdOf(root: TgpuRoot, count: number) {
     herd.advance(seconds, state.urgency);
     herd.threat.patch({ clapAge: state.clapAge });
     const pass = frame.encoder.beginComputePass();
-    for (let i = 0; i < STEPS_PER_FRAME; i++) herd.step(pass);
+    for (let i = 0; i < STEPS_PER_FRAME; i++) herd.step(pass, frame);
     pass.setPipeline(copying);
     pass.dispatchWorkgroups(Math.ceil(count / 64));
     pass.end();

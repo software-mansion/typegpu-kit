@@ -1,8 +1,13 @@
+import * as finish from '../../src/post/finish.ts';
+import * as bindings from '../../src/bindings.ts';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { common, d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { expect, it } from 'vitest';
 import { mat4 } from 'wgpu-matrix';
-import { cameras, dof, passes, targets } from '../../src/index.ts';
+import * as cameras from '../../src/cameras.ts';
+import * as dof from '../../src/post/dof.ts';
+import * as passes from '../../src/passes.ts';
+import * as targets from '../../src/targets.ts';
 
 const SIZE = 64;
 const FOV = 0.8;
@@ -66,19 +71,22 @@ async function blurred(root: TgpuRoot, { settings, radius, split = false, dt, pu
     { width: SIZE, height: SIZE },
     { hdr: { format: 'rgba16float', sampled: true } },
   );
+  screen.fit();
   const early = targets.create(
     root,
     { width: SIZE, height: SIZE },
     { depth: { format: 'depth32float', scale: 0.5, sampled: true } },
   );
-  const prepass = passes.create(root, early, { depth: passes.depth }).pipe(view.inject());
+  early.fit();
+  const prepass = passes.create(root, { depth: early.depth }).pipe(view.inject());
   const drawn = [prepass.add(wall as never)];
-  const blur = dof.create(root, view, {
-    source: () => screen.textures.hdr,
-    depth: () => early.textures.depth,
+  const blur = dof.create(root, {
+    camera: view,
+    source: screen.hdr,
+    depth: early.depth,
     ...(radius && { radius }),
     ...(settings && { settings }),
-    ...(pull !== undefined && { pull }),
+    autofocus: dt !== undefined && (pull === undefined ? true : { pull }),
   });
   const paint = root.createRenderPipeline({
     vertex: common.fullScreenTriangle,
@@ -90,7 +98,7 @@ async function blurred(root: TgpuRoot, { settings, radius, split = false, dt, pu
   const encoder = root.createCommandEncoder();
   const picture = encoder.beginRenderPass({
     colorAttachments: [
-      { view: screen.views.hdr, loadOp: 'clear', storeOp: 'store', clearValue: COLOR },
+      { view: screen.hdr.view, loadOp: 'clear', storeOp: 'store', clearValue: COLOR },
     ],
   });
   if (split) {
@@ -99,7 +107,7 @@ async function blurred(root: TgpuRoot, { settings, radius, split = false, dt, pu
   }
   picture.end();
   prepass.record(encoder, drawn);
-  if (dt !== undefined) blur.aim(0.5, 0.5);
+  if (dt !== undefined) blur.aim!(0.5, 0.5);
   blur.record(encoder, dt === undefined ? {} : { dt });
   encoder.submit();
 
@@ -110,24 +118,16 @@ async function blurred(root: TgpuRoot, { settings, radius, split = false, dt, pu
     'use gpu';
     written.$ = dof.circle(d.vec2f(0.75, 0.5));
   });
-  root.pipe(blur.inject()).createComputePipeline({ compute: kernel }).dispatchWorkgroups(1);
+  const shared = bindings.share(root, [blur]);
+  root
+    .pipe(blur.inject())
+    .pipe(shared.inject())
+    .createComputePipeline({ compute: kernel })
+    .with(shared.group())
+    .dispatchWorkgroups(1);
   const stored = await out.read();
 
-  const bytesPerRow = SIZE * 8;
-  const buffer = root.device.createBuffer({
-    size: bytesPerRow * SIZE,
-    usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-  });
-  const copy = root.device.createCommandEncoder();
-  copy.copyTextureToBuffer({ texture: root.unwrap(blur.output) }, { buffer, bytesPerRow }, [
-    SIZE,
-    SIZE,
-  ]);
-  root.device.queue.submit([copy.finish()]);
-  await buffer.mapAsync(GPUMapMode.READ);
-  const pixels = new Float16Array(buffer.getMappedRange().slice(0));
-  buffer.destroy();
-
+  const pixels = await read(root, blur.output);
   const row = pixels.subarray((SIZE / 2) * SIZE * 4, (SIZE / 2 + 1) * SIZE * 4);
   const at = (x: number) => [...row.subarray(x * 4, x * 4 + 4)];
   return { radius: stored, at };
@@ -201,5 +201,80 @@ it('keeps a blurred far field off what is sharp in front of it', async () => {
   expect(at(SIZE / 2 + 3)[0]).toBeLessThan(0.01);
   // The far field blurs only itself, so its edge stays white
   expect(at(SIZE / 2 - 2)[0]).toBeGreaterThan(0.99);
+  root.destroy();
+});
+
+async function read(root: TgpuRoot, texture: targets.FloatTexture) {
+  const bytesPerRow = SIZE * 8;
+  const buffer = root.device.createBuffer({
+    size: bytesPerRow * SIZE,
+    usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+  });
+  const copy = root.device.createCommandEncoder();
+  copy.copyTextureToBuffer({ texture: root.unwrap(texture) }, { buffer, bytesPerRow }, [
+    SIZE,
+    SIZE,
+  ]);
+  root.device.queue.submit([copy.finish()]);
+  await buffer.mapAsync(GPUMapMode.READ);
+  const pixels = new Float16Array(buffer.getMappedRange().slice(0));
+  buffer.destroy();
+
+  return pixels;
+}
+
+it('matches a materialized custom lens at a near edge in a combined finish pass', async () => {
+  const root = await gpuRoot();
+  const screen = targets.create(
+    root,
+    { width: SIZE, height: SIZE },
+    { hdr: targets.HDR, combined: targets.HDR, distances: targets.HDR },
+  );
+  screen.fit();
+  const options: dof.Lens = {
+    source: screen.hdr,
+    shared: [screen.distances],
+    distanceAt: (uv) => {
+      'use gpu';
+      return std.textureLoad(screen.distances.$, d.vec2i(uv * SIZE), 0).x;
+    },
+    radius: (distance) => {
+      'use gpu';
+      return -0.1 * distance;
+    },
+    settings: { limit: 0.1 },
+  };
+  const full = dof.create(root, options);
+  const lens = dof.gather(root, options);
+  const final = finish.create(root, {
+    source: screen.hdr,
+    format: 'rgba16float',
+    shared: [lens, screen.distances],
+    beforeTone: lens.composite,
+    tone: null,
+    encode: false,
+    settings: { dither: 0, vignette: 0 },
+  });
+  const paint = root.createRenderPipeline({
+    vertex: common.fullScreenTriangle,
+    fragment: halves,
+    targets: { format: 'rgba16float' },
+  });
+  const encoder = root.createCommandEncoder();
+  for (const view of [screen.hdr.view, screen.distances.view]) {
+    const pass = encoder.beginRenderPass({ colorAttachments: { view } });
+    pass.setPipeline(paint);
+    pass.draw(3);
+    pass.end();
+  }
+  full.record(encoder);
+  lens.record(encoder);
+  final.record(encoder, screen.combined.view);
+  encoder.submit();
+  const a = await read(root, full.output);
+  const b = await read(root, screen.combined.output);
+  const edge = ((SIZE / 2) * SIZE + SIZE / 2 + 3) * 4;
+  expect(a[edge]).toBeGreaterThan(0.1);
+  expect(b.slice(edge - 32, edge + 32)).toEqual(a.slice(edge - 32, edge + 32));
   root.destroy();
 });

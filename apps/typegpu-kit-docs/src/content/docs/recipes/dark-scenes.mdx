@@ -43,7 +43,7 @@ const night = lighting.create(root, {
   points: { table: lamps },
 });
 
-const source = () => screen.textures.hdr;
+const source = screen.hdr;
 const glow = bloom.create(root, { source, settings: { threshold: 1.2 } });
 const final = finish.create(root, {
   format: surface.format,
@@ -74,11 +74,11 @@ import * as web from '@typegpu/kit/web';
 const root = await tgpu.init();
 const surface = web.surface(root, document.querySelector('canvas')!);
 const screen = targets.create(root, surface, { hdr: { format: 'rgba16float', sampled: true } });
-const source = () => screen.textures.hdr;
+const source = screen.hdr;
 // ---cut---
-import { exposure, finish } from '@typegpu/kit';
+import { finish } from '@typegpu/kit';
 
-const eye = exposure.create(root, { source, settings: { key: 0.04 } });
+const eye = finish.exposure(root, { source, settings: { key: 0.04 } });
 const final = finish.create(root, { format: surface.format, source, exposure: eye });
 ```
 

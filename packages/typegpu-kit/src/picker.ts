@@ -118,7 +118,7 @@ export interface Picker extends Disposable {
   /** Holds the reach setting. `patch` uploads only the fields you give it. */
   readonly settings: TgpuUniform<typeof Settings>;
   /** Compiles the pick pipeline. Calling it is optional. */
-  initAsync(): Promise<void>;
+  initAsync(compile?: pipelines.Compile): Promise<void>;
   /**
    * Picks at `x`, `y` from 0 to 1 across the view, from the top-left corner, as `view.rayAt` and
    * `pointing` take them. Uses the camera given to `create`. Records one pick per frame: a second
@@ -165,7 +165,7 @@ const Pointer = d.struct({
  * of what they read, such as `Star.position.pipe(stars.inject())`
  * @returns a picker you destroy
  */
-export function create(root: TgpuRoot, camera: cameras.CameraBase, options: Options): Picker {
+export function create(root: TgpuRoot, camera: cameras.View, options: Options): Picker {
   const { capacity, size, position, radius, alive, span, rank = byPointer, hz } = options;
 
   if (!Number.isInteger(capacity) || capacity < 1 || capacity > 2 ** 24) {
@@ -278,7 +278,7 @@ export function create(root: TgpuRoot, camera: cameras.CameraBase, options: Opti
     result,
     settings,
 
-    initAsync: () => pipelines.compile([pickPipeline]),
+    initAsync: (compile = pipelines.compile) => compile([pickPipeline]),
 
     pick(pass, x, y) {
       const previous = spans.get(pass);

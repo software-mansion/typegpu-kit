@@ -96,8 +96,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     shadow: { center: [-3, 4, -2.5], extent: 44, size: 2048, filter: 4, lift: 0.5 },
   });
   const scene = passes
-    .create(root, screen, { hdr: passes.color, depth: passes.depth })
-    .pipe(view.inject())
+    .create(root, { camera: view, color: screen.hdr, depth: screen.depth })
     .beneath(light.inject());
   const arcade = createArcade(root, options.model);
   const renderer = arcade.set.renderer();
@@ -105,10 +104,14 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   const cast = [light.shadow.add(renderer)];
   const air = createAtmosphere(root, view, light, {
     size,
-    source: () => screen.textures.hdr,
-    depth: () => screen.textures.depth,
+    source: screen.hdr,
+    depth: screen.depth,
   });
-  const picture = () => (values.shafts ? air.screen.textures.hdr : screen.textures.hdr);
+  const picture = {
+    get output() {
+      return values.shafts ? air.screen.hdr.output : screen.hdr.output;
+    },
+  };
   const glow = bloom.create(root, {
     source: picture,
     levels: 5,
@@ -126,7 +129,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   });
   const clean = finish.create(root, {
     format: surface.format,
-    source: () => screen.textures.hdr,
+    source: screen.hdr,
     tone: tone.aces,
     settings: LOOK,
   });

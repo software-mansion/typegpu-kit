@@ -14,7 +14,7 @@
 
 import type { TgpuRoot } from 'typegpu';
 import { checkSize, configuration } from './canvases.ts';
-import type { Frame } from './frames.ts';
+import { identityOf } from './frames.ts';
 import type { CanvasOptions } from './hosting.ts';
 import type { Surface as Base, FixedSize } from './targets.ts';
 
@@ -110,7 +110,7 @@ export function surface(root: TgpuRoot, canvas: Canvas, options: SurfaceOptions)
   let texture: GPUTexture | undefined;
   let current: GPUTextureView | undefined;
   let acquired = false;
-  let scheduled: Frame | undefined;
+  let scheduled: object | undefined;
   let paused = false;
 
   // Present only after the frame has acquired the canvas texture
@@ -168,8 +168,9 @@ export function surface(root: TgpuRoot, canvas: Canvas, options: SurfaceOptions)
       }
 
       acquired = true;
-      if (scheduled !== frame) {
-        scheduled = frame; // a frame that was never submitted dropped its callback
+      const id = identityOf(frame);
+      if (scheduled !== id) {
+        scheduled = id; // a frame that was never submitted dropped its callback
         frame.afterSubmit(present);
       }
 

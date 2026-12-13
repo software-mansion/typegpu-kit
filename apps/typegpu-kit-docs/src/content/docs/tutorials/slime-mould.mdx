@@ -40,7 +40,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
    web.host(createScene, { canvas: document.querySelector('canvas')! });
    ```
 
-   [`web.host`](/kit/hosting/) creates a root, a [surface](/kit/web/), your scene and a [frame loop](/kit/frames/). The root is TypeGPU's handle on the GPU. You use it to create GPU resources. The surface sizes the canvas to its place on the page. The loop calls the scene's `frame` at every animation frame.
+   [`web.host`](/kit/web/#hosting) creates a root, a [surface](/kit/web/), your scene and a [frame loop](/kit/frames/). The root is TypeGPU's handle on the GPU. You use it to create GPU resources. The surface sizes the canvas to its place on the page. The loop calls the scene's `frame` at every animation frame.
 
    `frame` records GPU commands into an **encoder**, a list of commands to run later. When `frame` returns, the loop **submits** that list. The GPU runs it while the CPU moves on. Commands come in **passes**. A render pass draws into an image, and a compute pass runs calculations. The figure steps through a larger frame, one line at a time.
 
@@ -248,9 +248,9 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
    });
    ```
 
-   `agent` points into the buffer, so assigning its fields writes the buffer. Seed with its position and number to get different random numbers each step. Create pipelines named `scattering` and `moving` with `root.createComputePipeline({ compute: scatter })` and `{ compute: move }`. Return `initAsync: () => pipelines.compile([scattering, moving])` to compile both pipelines. Return `scatter(encoder)` to dispatch in a compute pass of its own and `move(pass)` to dispatch into the caller's pass.
+   `agent` points into the buffer, so assigning its fields writes the buffer. Seed with its position and number to get different random numbers each step. Create pipelines named `scattering` and `moving` with `root.createComputePipeline({ compute: scatter })` and `{ compute: move }`. Return `initAsync: (compile = pipelines.compile) => compile([scattering, moving])` to compile both pipelines. Return `scatter(encoder)` to dispatch in a compute pass of its own and `move(pass)` to dispatch into the caller's pass.
 
-   Stepping once per frame would make the mould move twice as fast at 120 Hz as at 60 Hz. Use a [fixed step](/kit/clock/#fixed-step) instead. Each frame, its `update` counts how many simulation steps fit in the elapsed time and carries the unused time into the next frame:
+   Stepping once per frame would make the mould move twice as fast at 120 Hz as at 60 Hz. Use a [fixed step](/kit/frames/#fixed-step) instead. Each frame, its `update` counts how many simulation steps fit in the elapsed time and carries the unused time into the next frame:
 
    <FixedStep />
 
@@ -387,7 +387,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
 
    A trail that lasts one step is only specks. Real Physarum leaves a chemical that spreads into the agar around it and breaks down. So each step blurs the trail, keeps 93% of it, and adds the new drops.
 
-   Blur each cell by averaging it with its neighbours. Reading and writing one texture would let some threads read neighbours that have already changed. Add a second texture, `spare`. The first kernel reads the trail, blurs horizontally and writes to `spare`. The second reads `spare`, blurs vertically and writes to the trail. Alternating between two textures like this is called **ping-pong**. The kit's [history](/kit/history/) uses the same pattern to keep state between frames.
+   Blur each cell by averaging it with its neighbours. Reading and writing one texture would let some threads read neighbours that have already changed. Add a second texture, `spare`. The first kernel reads the trail, blurs horizontally and writes to `spare`. The second reads `spare`, blurs vertically and writes to the trail. Alternating between two textures like this is called **ping-pong**. The kit's [history](/kit/passes/#history) uses the same pattern to keep state between frames.
 
    <PingPong />
 
@@ -614,7 +614,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
 
 6. **Feed it.**
 
-   Real Physarum grows toward food and keeps paths between food sources. Add up to 32 oat flakes in `oats.ts`, each a small rotated oval. When the flakes change, paint them into a texture with a [baker](/kit/baker/), storing coverage, scent, core and halo. The scent fades over a tenth of the dish's width. Return `initAsync: () => painting.initAsync()`.
+   Real Physarum grows toward food and keeps paths between food sources. Add up to 32 oat flakes in `oats.ts`, each a small rotated oval. When the flakes change, paint them into a texture with a [baker](/kit/images/#baker), storing coverage, scent, core and halo. The scent fades over a tenth of the dish's width. Return `initAsync: () => painting.initAsync()`.
 
    {/* prettier-ignore */}
    ```ts twoslash title="oats.ts"
@@ -951,7 +951,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
    // Inside createScene, give agar and veins the HDR format
    const HDR = 'rgba16float';
    const screen = targets.create(root, surface, { hdr: { format: HDR, sampled: true } });
-   const hdr = () => screen.textures.hdr;
+   const hdr = screen.hdr;
    const glow = bloom.create(root, { source: hdr, settings: { threshold: 1, knee: 0.5 } });
    const final = finish.create(root, {
      format: surface.format,
@@ -964,7 +964,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
    // Inside frame
    if (screen.fit()) world.patch({ size: d.vec2f(screen.width, screen.height) });
    // Record the simulation steps here
-   const pass = frame.encoder.beginRenderPass({ colorAttachments: { view: screen.views.hdr } });
+   const pass = frame.encoder.beginRenderPass({ colorAttachments: { view: screen.hdr.view } });
    // Draw the agar and veins here
    pass.end();
 

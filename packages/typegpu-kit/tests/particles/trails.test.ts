@@ -1,9 +1,13 @@
-import { cameras, passes, targets } from '@typegpu/kit';
+import * as pipelines from '../../src/pipelines.ts';
+import * as lists from '../../src/lists.ts';
+import * as cameras from '../../src/cameras.ts';
+import * as passes from '../../src/passes.ts';
+import * as targets from '../../src/targets.ts';
 import { recordingRoot } from '@typegpu/kit/testing';
 import { caps } from '@typegpu/kit/geometry';
 import { d, tgpu } from 'typegpu';
 import { describe, expect, it, vi } from 'vitest';
-import { trails } from '../../src/index.ts';
+import * as trails from '../../src/particles/trails.ts';
 
 function setup() {
   const recording = recordingRoot();
@@ -18,7 +22,8 @@ function setup() {
     { width: 4, height: 3 },
     { color: { format: 'rgba16float' }, depth: { format: 'depth24plus' } },
   );
-  const into = passes.create(root, screen, { color: passes.color }).pipe(view.inject());
+  screen.fit();
+  const into = passes.create(root, { color: screen.color }).pipe(view.inject());
   const wakes = trails.create(root, { capacity: 3, length: 4 });
   const drawn = into.add(wakes.drawing);
 
@@ -152,7 +157,7 @@ describe('trails', () => {
     const created = vi.spyOn(root.device, 'createRenderPipelineAsync');
     const ink = trails.create(root, { capacity: 1, length: 2, blend: 'over' });
     const into = passes
-      .create(root, screen, { color: passes.color, depth: passes.depth })
+      .create(root, { color: screen.color, depth: screen.depth })
       .pipe(view.inject());
     into.add(ink.drawing);
     await into.initAsync();
@@ -169,4 +174,32 @@ describe('trails', () => {
       operation: 'add',
     });
   });
+});
+
+it('borrows history for two ribbon orders and releases only their own geometry', async () => {
+  const { root, log } = recordingRoot();
+  using history = trails.history(root, { capacity: 8, length: 3 });
+  using live = lists.create(root, { capacity: 8, draws: [{ indexCount: 96 }] });
+  const list = live.group(0);
+  const before = log.alive({ uniforms: false });
+  const screen = targets.create(root, { width: 8, height: 8 }, { color: { format: 'rgba8unorm' } });
+  const camera = cameras.flat(root, { size: screen, height: 2 });
+  const into = passes.create(root, { color: screen.color, camera });
+  const direct = trails.ribbon(history, { list });
+  const indirect = trails.ribbon(history, { draws: list });
+  into.add(direct.drawing);
+  into.add(indirect.drawing);
+  const compile = vi.fn(pipelines.compile);
+  await into.initAsync(compile);
+  expect(compile).toHaveBeenCalledOnce();
+  direct.destroy();
+  indirect.destroy();
+  into.destroy();
+  screen.destroy();
+  expect(log.alive({ uniforms: false })).toEqual(before);
+  history.write(7, [1, 0, 0]);
+  // @ts-expect-error -- select just one order.
+  expect(() => trails.ribbon(history, { list, draws: list })).toThrow('exactly one');
+  // @ts-expect-error -- dense rows do not describe the live order.
+  expect(() => trails.ribbon(history, { rows: history })).toThrow('exactly one');
 });

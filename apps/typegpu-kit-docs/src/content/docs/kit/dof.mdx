@@ -34,9 +34,10 @@ const screen = targets.create(root, surface, {
   hdr: { format: 'rgba16float', sampled: true },
   depth: { format: 'depth32float', sampled: true },
 });
-const blur = dof.create(root, view, {
-  source: () => screen.textures.hdr,
-  depth: () => screen.textures.depth,
+const blur = dof.create(root, {
+  camera: view,
+  source: screen.hdr,
+  depth: screen.depth,
   settings: { focus: 4, aperture: 0.03 },
 });
 const glow = bloom.create(root, { source: blur });
@@ -60,8 +61,8 @@ frames.animate(
 - **Radius** The radius is a fraction of the picture height, negative in front of the focus and positive behind it. By default it is the thin-lens circle, `0.5 × aperture × k × (1 / focus − 1 / distance)`, where `k` is half the camera's vertical [projection scale](/kit/cameras/), its focal length over the sensor height. `limit` caps it.
 - **Units** `aperture` and the distances share world units. A 50 mm lens at f/2 in a scene in metres opens 0.025. Larger openings make a scene look smaller, as a macro lens does.
 - **Depth** `depth` can be any size and is read by UV. A multisampled depth can't be read, so draw a single-sampled depth prepass, as hex isle does at half resolution under its MSAA scene. Radius edges then step at the prepass's resolution.
-- **Turning it off** To turn it off, skip `record` and give bloom and the final pass the picture it read. Point their `source` at a function that picks one.
-- **Timing** `record` takes the frame or an encoder. `record(frame, { timestampWrites })` times its 5 render passes under one [profiler](/kit/profiler/) timer. The compute pass that pulls the focus runs before the timer starts.
+- **Turning it off** To turn it off, skip `record` and give bloom and the final pass the picture it read. Give them a handle whose `output` getter chooses the current picture.
+- **Timing** `record` takes the frame or an encoder. `record(frame, { timestampWrites })` times its 5 render passes under one [profiler](/kit/testing/#profiler) timer. The compute pass that pulls the focus runs before the timer starts.
 
 </Rules>
 
@@ -70,6 +71,28 @@ frames.animate(
 | `focus`    | `10`    | Distance in focus, in world units along the view direction. |
 | `aperture` | `0.05`  | Diameter of the lens opening, in world units.               |
 | `limit`    | `0.02`  | Largest blur radius, as a fraction of the picture height.   |
+
+## A single final pass
+
+Use `dof.create(root, lens)` when another effect needs the blurred picture. If the picture goes straight to [finish](/kit/finish/), `dof.gather` prepares the blur in four passes. Let the final pass combine it with the original before tone mapping.
+
+```ts twoslash
+import { dof, finish, type Frame, type Surface } from '@typegpu/kit';
+import type { TgpuRoot } from 'typegpu';
+declare const root: TgpuRoot, lens: dof.Lens, surface: Surface, frame: Frame;
+// ---cut---
+const blur = dof.gather(root, lens);
+const final = finish.create(root, {
+  source: lens.source,
+  format: surface.format,
+  shared: [blur],
+  beforeTone: blur.composite,
+});
+blur.record(frame);
+final.record(frame, surface.view(frame));
+```
+
+Give the lens `camera` and `depth` for a camera projection. Enable `autofocus` only when you call `aim`. Fixed focus needs no autofocus kernel. For a distance field, supply `distanceAt` and `radius` together and leave out the camera, depth and autofocus.
 
 ## Pulling focus
 
@@ -90,10 +113,11 @@ declare const frame: Frame;
 // ---cut---
 import { dof } from '@typegpu/kit';
 
-const blur = dof.create(root, view, {
-  source: () => screen.textures.hdr,
-  depth: () => screen.textures.depth,
-  pull: 5,
+const blur = dof.create(root, {
+  camera: view,
+  source: screen.hdr,
+  depth: screen.depth,
+  autofocus: { pull: 5 },
 });
 
 // On a tap, at a point of the picture
@@ -104,63 +128,21 @@ blur.record(frame);
 ```
 
 - The next `record` reads the distance at the aimed point, and each `record` from then on moves `settings.focus` towards it on the GPU by the frame's `dt`, in one more compute pass. Nothing is read back.
-- Each second closes `1 - e^-pull` of the way, as [`clock.ease`](/kit/clock/#easing-towards-a-goal) does, evenly in blur rather than in distance, so a pull from far to near looks as smooth as one from near to far. Without `pull`, the focus jumps.
+- Each second closes `1 - e^-pull` of the way, as [`clock.ease`](/kit/frames/#easing-towards-a-goal) does, evenly in blur rather than in distance, so a pull from far to near looks as smooth as one from near to far. Without `pull`, the focus jumps.
 - `settings.focus` sets the focus until the first `aim`. A `radius` of your own reads the moving focus with `dof.focus()`.
 - With an encoder in place of the frame, give the seconds yourself, `blur.record(encoder, { dt })`.
 
 ## Your own radius
 
-`radius(distance, uv)` replaces the thin lens. It is a `'use gpu'` function that returns the signed radius, and it carries its fills with `pipe`. Three functions work only inside it:
+`radius(distance, uv)` replaces the thin lens. It is a `'use gpu'` function that returns the signed radius, and it carries its fills with `pipe`. Three functions work only inside it.
 
 - `dof.thinLens(distance, focus)` returns the thin-lens radius with the settings' aperture.
 - `dof.focus()` returns the distance in focus, which follows `aim`.
 - `dof.distanceAt(uv)` returns the distance along the view direction to what the depth holds at a point of the picture, from [`cameras.distanceOf`](/kit/cameras/#what-shaders-read).
 
-[Hex isle](/examples/hex-isle/) uses both, through a uniform that picks one. By default it blurs above and below a band, so the island looks like a miniature:
+[Hex isle](/examples/hex-isle/) switches between a focus band and focus under the pointer. By default it blurs above and below a band, so the island looks like a miniature.
 
-```ts twoslash
-import { d, std, tgpu } from 'typegpu';
-import { cameras, targets } from '@typegpu/kit';
-const root = await tgpu.init();
-const view = cameras.orbit(root, {
-  size: { width: 640, height: 360 },
-  target: [0, 0, 0],
-  distance: 6,
-});
-const screen = targets.create(
-  root,
-  { width: 640, height: 360 },
-  {
-    hdr: { format: 'rgba16float', sampled: true },
-    depth: { format: 'depth32float', sampled: true },
-  },
-);
-// ---cut---
-import { dof } from '@typegpu/kit';
-
-const cursor = root.createUniform(d.vec2f, d.vec2f(0.5));
-
-// Focus on whatever is under the pointer
-const underCursor = (distance: number, _uv: d.v2f) => {
-  'use gpu';
-  return dof.thinLens(distance, dof.distanceAt(cursor.$));
-};
-
-// A miniature: sharp in a band, blurred above it and in front below it
-const tiltShift = (_distance: number, uv: d.v2f) => {
-  'use gpu';
-  const away = uv.y - 0.54;
-  return std.sign(-away) * std.max(std.abs(away) - 0.07, 0) * 0.06;
-};
-
-const blur = dof.create(root, view, {
-  source: () => screen.textures.hdr,
-  depth: () => screen.textures.depth,
-  radius: underCursor,
-});
-```
-
-- Write the pointer into `cursor` as it moves, in picture coordinates from 0 to 1. The focus jumps to each new surface. To ease it, [pull the focus](#pulling-focus) with `aim` instead.
+- Write the pointer into a uniform as it moves, in picture coordinates from 0 to 1. The focus jumps to each new surface. To ease it, [pull the focus](#pulling-focus) with `aim` instead.
 - The radius runs once per half-resolution texel and once per pixel, so keep it cheap.
 
 ## Seeing the radius
@@ -173,7 +155,7 @@ import { bindings, dof, finish } from '@typegpu/kit';
 declare const root: Parameters<typeof finish.create>[0];
 declare const blur: dof.Dof;
 // ---cut---
-const shared = bindings.share(root, { blur: blur.part }); // before `finish.create`
+const shared = bindings.share(root, [blur]); // before `finish.create`
 
 const focusBand = (color: d.v3f, uv: d.v2f) => {
   'use gpu';
@@ -184,9 +166,9 @@ const focusBand = (color: d.v3f, uv: d.v2f) => {
 const focusView = finish.create(root, {
   format: 'bgra8unorm',
   source: blur,
+  shared,
   grade: tgpu.fn(focusBand).pipe(blur.inject()),
 });
-// Set `shared.group()` on the pass before `focusView.draw`
 ```
 
 ## What the passes do

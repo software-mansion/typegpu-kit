@@ -1,4 +1,12 @@
-import { instances, machines, pipelines, poses, type MeshPool, type meshPool } from '@typegpu/kit';
+import * as poses from '@typegpu/kit/poses';
+import {
+  type Frame,
+  instances,
+  machines,
+  pipelines,
+  type MeshPool,
+  type meshPool,
+} from '@typegpu/kit';
 import * as grid from '@typegpu/kit/grid';
 import { random } from 'math/random';
 import { mat4 } from 'wgpu-matrix';
@@ -231,6 +239,10 @@ export function createHorde(root: TgpuRoot, pool: MeshPool, options: HordeOption
     size: d.vec3f((radius + SIGHT) * 2, SIGHT, (radius + SIGHT) * 2),
     sight: SIGHT,
     item: Neighbour,
+    alive: () => {
+      'use gpu';
+      return true;
+    },
     position: (k) => {
       'use gpu';
       const at = placeOf(k);
@@ -449,11 +461,11 @@ export function createHorde(root: TgpuRoot, pool: MeshPool, options: HordeOption
      * Takes `steps` fixed steps of the machine, then figures and moves the skeletons at `time`. The
      * steps start clips at `time` too.
      */
-    animate(pass: TgpuComputePass, time: number, steps: number) {
+    animate(pass: TgpuComputePass, frame: Frame, time: number, steps: number) {
       horde.flush();
       now.write(time);
       if (steps > 0) cells.sort(pass);
-      for (let s = 0; s < steps; s++) doing.step(pass);
+      for (let s = 0; s < steps; s++) doing.step(pass, frame);
       figures.animate(pass, time);
       pass.setPipeline(marching);
       pass.dispatchWorkgroups(Math.ceil(horde.span / WORKGROUP));

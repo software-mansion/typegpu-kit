@@ -65,7 +65,7 @@ export interface Owner extends Disposable {
  *   for (const buffer of reads) buffer.destroy();
  * });
  * return {
- *   initAsync: () => pipelines.compile(own),
+ *   initAsync: (compile = pipelines.compile) => compile(own),
  *   step(pass) { own.usable(); … },
  *   destroy: own.destroy,
  *   [Symbol.dispose]: own.destroy,

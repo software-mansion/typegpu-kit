@@ -1,4 +1,4 @@
-import { clock, Particle, particles, type CameraBase } from '@typegpu/kit';
+import { clock, Particle, particles } from '@typegpu/kit';
 import type { Inject } from '@typegpu/kit/inject';
 import { mulberry32 } from 'math/random';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
@@ -35,13 +35,9 @@ const rise = (bubble: Particle, dt: number) => {
 };
 
 /** Bubbles rising in thin streams from the floor, wobbling and stirred by the current. */
-export function createBubbles(
-  root: TgpuRoot,
-  camera: CameraBase,
-  options: { step: number; water: Inject },
-) {
+export function createBubbles(root: TgpuRoot, options: { step: number; water: Inject }) {
   const { step, water } = options;
-  const bubbles = particles.create(root, camera, {
+  const bubbles = particles.create(root, {
     step,
     capacity: 128,
     label: 'bubbles',

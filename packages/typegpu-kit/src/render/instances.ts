@@ -32,7 +32,7 @@ import * as cameras from '../cameras.ts';
 import * as passes from '../passes.ts';
 import * as pipelines from '../pipelines.ts';
 import * as table from '../table.ts';
-import { type CameraBase } from '../cameras.ts';
+import type { Draws } from '../lists.ts';
 import { type Props, type RowId, type TableDef } from '../table.ts';
 import { type Inject } from '../inject.ts';
 import { type Into } from '../passes.ts';
@@ -61,6 +61,7 @@ import {
   positionAt,
   uv1At,
   vertexAt,
+  type Geometry,
   type Mesh,
   type MeshPool,
   type Model,
@@ -471,7 +472,7 @@ export interface RendererOptions {
    * Provides the camera for measuring distance for `from` and `to` in every pass, including
    * shadows. Default none, which throws if the renderer uses `from` or `to`.
    */
-  readonly eye?: CameraBase;
+  readonly eye?: cameras.View;
   /**
    * Draws an opaque renderer twice: first its depth, running only `coverage` and the mesh masks,
    * then its colour where the depth is equal, so each pixel shades once. It costs a second pass
@@ -736,7 +737,7 @@ type ShaderRow<I> = { readonly [K in keyof Every]: (slot: number) => d.InferGPU<
 };
 
 function shadersOf<I>(
-  Row: ShaderRow<I>,
+  Row: Omit<ShaderRow<I>, keyof Placed>,
   PixelOf: d.WgslStruct,
   hooks: {
     readonly pose: ((instance: I) => number) | undefined;
@@ -749,24 +750,28 @@ function shadersOf<I>(
       | ((pixel: Pixel<I>, base: Material) => d.Infer<typeof Covered>)
       | undefined;
     readonly bounds: ((instance: I, base: Sphere) => Sphere) | undefined;
-    readonly place: ((instance: I) => Placement) | undefined;
+    readonly placementOf: (slot: number) => Placement;
     readonly visible: ((instance: I) => boolean) | undefined;
     readonly deformShadow: boolean;
+    readonly geometry?: Geometry;
+    readonly pooled?: boolean;
   },
 ) {
-  const { pose, deform, carry, material, surface, coverage: share, bounds, place, visible } = hooks;
+  const {
+    pose,
+    deform,
+    carry,
+    material,
+    surface,
+    coverage: share,
+    bounds,
+    placementOf,
+    visible,
+  } = hooks;
   const { coveredSurface } = hooks;
-  const { deformShadow } = hooks;
-
-  const placementOf = (row: number) => {
-    'use gpu';
-    if (place !== undefined) return Placement(place(Row.row(row)));
-    return Placement({
-      rotation: Row.rotation(row),
-      position: Row.position(row),
-      scale: Row.scale(row),
-    });
-  };
+  const { deformShadow, geometry, pooled = true } = hooks;
+  const vertexOf = geometry?.vertexAt ?? vertexAt;
+  const positionOf = geometry?.positionAt ?? positionAt;
 
   /** Hidden instances collapse beyond the far plane so they produce no fragments. */
   const hidden = d.vec4f(0, 0, 2, 1);
@@ -774,9 +779,9 @@ function shadersOf<I>(
   const posedAt = (vertexIndex: number, row: number) => {
     'use gpu';
     if (pose !== undefined) {
-      return skinned(vertexIndex, vertexAt(vertexIndex), pose(Row.row(row)));
+      return skinned(vertexIndex, vertexOf(vertexIndex), pose(Row.row(row)));
     }
-    return vertexAt(vertexIndex);
+    return vertexOf(vertexIndex);
   };
 
   const shaped = (vertex: Vertex, row: number) => {
@@ -789,9 +794,9 @@ function shadersOf<I>(
     'use gpu';
     if (deform !== undefined && deformShadow) return shaped(posedAt(vertexIndex, row), row);
     if (pose !== undefined) {
-      return skinnedPosition(vertexIndex, positionAt(vertexIndex), pose(Row.row(row)));
+      return skinnedPosition(vertexIndex, positionOf(vertexIndex), pose(Row.row(row)));
     }
-    return positionAt(vertexIndex);
+    return positionOf(vertexIndex);
   };
 
   /** Tests the mask and shares its colour sample with the material. */
@@ -839,13 +844,22 @@ function shadersOf<I>(
 
   const at = (vertexIndex: number, instanceIndex: number) => {
     'use gpu';
+    if (pastFilled.$ !== null && pastFilled.$(instanceIndex)) {
+      if (carry !== undefined) {
+        const skipped = Carrying();
+        skipped.position = d.vec4f(hidden);
+        return skipped;
+      }
+      const skipped = Corner();
+      skipped.position = d.vec4f(hidden);
+      return skipped;
+    }
     const row = rowOf.$(instanceIndex);
     const where = placementOf(row);
     const local = posedAt(vertexIndex, row);
     const world = placed(where, shaped(local, row));
     let position = cameras.toClip(world);
     if (visible !== undefined && !visible(Row.row(row))) position = d.vec4f(hidden);
-    if (pastFilled.$ !== null && pastFilled.$(instanceIndex)) position = d.vec4f(hidden);
     const normal = rotate(where.rotation, local.normal / where.scale);
     const uv1 = uv1At(vertexIndex);
     if (carry !== undefined) {
@@ -857,11 +871,11 @@ function shadersOf<I>(
 
   const cast = (vertexIndex: number, instanceIndex: number) => {
     'use gpu';
+    if (pastFilled.$ !== null && pastFilled.$(instanceIndex)) return Cast({ position: hidden });
     const row = rowOf.$(instanceIndex);
     const world = placed(placementOf(row), castAt(vertexIndex, row));
     let position = cameras.toClip(world);
     if (visible !== undefined && !visible(Row.row(row))) position = d.vec4f(hidden);
-    if (pastFilled.$ !== null && pastFilled.$(instanceIndex)) position = d.vec4f(hidden);
     return Cast({ position });
   };
 
@@ -1036,8 +1050,11 @@ function shadersOf<I>(
 
   const sphereOf = (row: number) => {
     'use gpu';
-    const box = boundsOf(Row.mesh(row));
     const where = placementOf(row);
+    if (!pooled && bounds !== undefined) {
+      return bounds(Row.row(row), Sphere({ center: where.position, radius: d.f32(0) }));
+    }
+    const box = boundsOf(Row.mesh(row));
     const sphere = Sphere({
       center: placed(where, box.center),
       radius: std.length(box.half * where.scale),
@@ -1051,6 +1068,7 @@ function shadersOf<I>(
     if (visible !== undefined && !visible(Row.row(row))) return false;
     if (band.$.near && distanceOf(row) < band.$.low(row)) return false;
     if (band.$.far && distanceOf(row) >= band.$.high(row)) return false;
+    if (!pooled && bounds === undefined) return true;
     const sphere = sphereOf(row);
     return cameras.sees(cameras.current.$, sphere.center, sphere.radius);
   };
@@ -1133,6 +1151,17 @@ export function define<
   > &
     ShaderRow<InstanceOf<H, D, M>>;
 
+  const fields: ShaderRow<InstanceOf<H, D, M>> = Row;
+  const placementOf = (row: number) => {
+    'use gpu';
+    if (place !== undefined) return Placement(place(Row.row(row)));
+    return Placement({
+      rotation: fields.rotation(row),
+      position: fields.position(row),
+      scale: fields.scale(row),
+    });
+  };
+
   const PixelOf = d
     .struct({ point: Point, instance: Row['~parts'].row, carried: d.vec4f })
     .$name(`${name}Pixel`);
@@ -1145,7 +1174,7 @@ export function define<
     coverage,
     coveredSurface,
     bounds,
-    place,
+    placementOf,
     visible,
     deformShadow,
   });
@@ -1272,7 +1301,7 @@ function createSet<K extends SomeKind>(
 
   let listedRows = 0;
   let entries: TgpuUniform<d.U32> | undefined;
-  const lists: Culling[] = [];
+  const lists = new Set<Culling>();
   /** Meshes with rows in the order they gained them, and those emptied since the last `flush`. */
   const drawn: number[] = [];
   const isDrawn = new Uint8Array(meshCount);
@@ -1340,7 +1369,7 @@ function createSet<K extends SomeKind>(
     queue.writeBuffer(listingGpu, 0, packed.buffer, 0, next * 4);
     listedRows = next - meshCount;
     if (replays) uploadReplays(replays);
-    if (!entries || lists.length === 0) return;
+    if (!entries || lists.size === 0) return;
     entries.write(listedRows);
     staged.set(args);
     for (let mesh = 0; mesh < meshCount; mesh++) {
@@ -1468,13 +1497,13 @@ function createSet<K extends SomeKind>(
     keyOf: (look: Look) => string,
     make: (reading: Inject, look: Look) => TgpuRenderPipeline,
   ) => {
-    const from = culling?.culled.as('readonly') ?? listed;
+    const selected = culling?.culled.as('readonly') ?? listed;
     // Each layer's list starts after the lists of the layers before it
     const perLayer = culling !== undefined && culling.layers > 1;
     const span = meshCount + capacity;
     const listedRow = (instanceIndex: number) => {
       'use gpu';
-      return from.$[instanceIndex];
+      return selected.$[instanceIndex];
     };
     /** Reads rows from the list of `mesh`, or of the mesh in the draw's group without one. */
     const rowsOf = (mesh?: number) => {
@@ -1482,7 +1511,7 @@ function createSet<K extends SomeKind>(
         'use gpu';
         const start = perLayer ? passes.layer.$ * span : d.u32(0);
         const which = mesh === undefined ? Meshing.$.mesh : d.u32(mesh);
-        return from.$[from.$[start + which] + instanceIndex];
+        return selected.$[selected.$[start + which] + instanceIndex];
       };
       return meshRow;
     };
@@ -1614,6 +1643,7 @@ function createSet<K extends SomeKind>(
   };
 
   const compile = async (
+    warm: pipelines.Compile,
     kinds: readonly ((mesh: number, indirect: boolean) => TgpuRenderPipeline)[],
     culling: Culling | undefined,
   ) => {
@@ -1621,12 +1651,147 @@ function createSet<K extends SomeKind>(
     const compiled = new Set(
       pool.meshes.flatMap(({ index }) => kinds.map((of) => of(index, indirect))),
     );
-    await pipelines.compile(culling ? [...compiled, culling] : [...compiled]);
+    await warm(culling ? [...compiled, culling] : [...compiled]);
   };
 
+  const make = renderers({
+    name,
+    shaders,
+    lists,
+    byMesh,
+    drawer,
+    compile,
+    source: root.pipe(pool.inject()).pipe(rows.inject()),
+    lookAt: (i) => pool.meshes[i],
+    count: () => listedRows,
+    allocate(cfg, into) {
+      entries ??= root.createUniform(d.u32);
+      changed = true;
+      return createCulling(root, cfg, {
+        meshes: meshCount,
+        capacity,
+        layers: into.layers,
+        firstInstance,
+        listed,
+        entries,
+        meshOf: shaders.meshOf,
+        seen: shaders.seen,
+        active: into.active,
+        filled,
+      });
+    },
+  });
+
+  const destroy = () => {
+    rows.destroy();
+    listing.destroy();
+    replays?.destroy();
+    for (const each of lists) each.destroy();
+  };
+
+  return {
+    kind,
+    capacity,
+
+    get count() {
+      return count;
+    },
+
+    get span() {
+      return rows.span;
+    },
+
+    buffers: rows.buffers,
+    fields,
+
+    add,
+    write,
+
+    remove(id) {
+      for (const row of [id, ...(together.get(id) ?? [])]) {
+        unlist(rows.slotOf(row));
+        rows.remove(row);
+      }
+      together.delete(id);
+      count -= 1;
+      changed = true;
+    },
+
+    clear() {
+      rows.clear();
+      for (const run of runs) run.length = 0;
+      together.clear();
+      count = 0;
+      changed = true;
+    },
+
+    has: rows.has,
+
+    slotOf: rows.slotOf,
+
+    idAt: (slot) => {
+      rows.idAt(slot); // throws for a free slot
+      return rows.idAt(firstOf[slot]);
+    },
+
+    flush,
+
+    alive: rows.alive,
+    gpu: rows.gpu,
+
+    inject: () => rows.inject(),
+
+    live: () => rows.live(),
+
+    renderer: (settings = {}) => make(settings, (cfg) => cfg),
+
+    destroy,
+    [Symbol.dispose]: destroy,
+  };
+}
+
+type PipelineOf = (mesh: number, indirect: boolean) => TgpuRenderPipeline;
+
+interface Batch {
+  name: string;
+  source: WithBinding;
+  shaders: Shaders;
+  lists: Set<Culling>;
+  lookAt(index: number): Look;
+  count(): number;
+  allocate(cfg: WithBinding, into: Into): Culling;
+  byMesh(
+    culling: Culling | undefined,
+    key: (look: Look) => string,
+    build: (reading: Inject, look: Look) => TgpuRenderPipeline,
+  ): PipelineOf;
+  drawer(
+    of: PipelineOf,
+    textures: (mesh: number) => boolean,
+    culling: Culling | undefined,
+  ): passes.Built['draw'];
+  compile(
+    warm: pipelines.Compile,
+    kinds: readonly PipelineOf[],
+    culling: Culling | undefined,
+  ): Promise<void>;
+}
+
+function renderers({
+  name,
+  source,
+  shaders,
+  lists,
+  lookAt,
+  count,
+  allocate,
+  byMesh,
+  drawer,
+  compile,
+}: Batch) {
   const make = (settings: RendererOptions, fills: Inject): Renderer => {
     const { blend = 'opaque', cull = false, eye: viewer, transmit, prepass = false } = settings;
-    const { from = 0, to = Infinity, fade = 0 } = settings;
+    const { from: nearLimit = 0, to = Infinity, fade = 0 } = settings;
     const translucent = blend !== 'opaque';
     const ranged = settings.from !== undefined || settings.to !== undefined;
     const { surfaced } = shaders;
@@ -1649,24 +1814,24 @@ function createSet<K extends SomeKind>(
     }
     if (
       !(fade >= 0) ||
-      (typeof from === 'number' && !(from >= 0)) ||
+      (typeof nearLimit === 'number' && !(nearLimit >= 0)) ||
       (typeof to === 'number' && !(to > 0)) ||
-      (typeof from === 'number' && typeof to === 'number' && !(to > from))
+      (typeof nearLimit === 'number' && typeof to === 'number' && !(to > nearLimit))
     ) {
       throw new RangeError(
-        `Renderer distances require from >= 0, to > from and fade >= 0. Received from ${from}, to ${to}, fade ${fade}.`,
+        `Renderer distances require from >= 0, to > from and fade >= 0. Received from ${nearLimit}, to ${to}, fade ${fade}.`,
       );
     }
     // Extend colour and culling distance limits by half the fade width. Depth-only passes switch
     // at the limits
-    const near = typeof from === 'function' || from > 0;
+    const near = typeof nearLimit === 'function' || nearLimit > 0;
     const far = typeof to === 'function' || to < Infinity;
-    const lowAt = typeof from === 'function' ? from : undefined;
+    const lowAt = typeof nearLimit === 'function' ? nearLimit : undefined;
     const highAt = typeof to === 'function' ? to : undefined;
     const low = (row: number) => {
       'use gpu';
       if (lowAt !== undefined) return lowAt(row);
-      return d.f32(from as number);
+      return d.f32(nearLimit as number);
     };
     const high = (row: number) => {
       'use gpu';
@@ -1688,22 +1853,25 @@ function createSet<K extends SomeKind>(
       fade,
     };
     const cast = { near, far, low, high, fades: false, fade };
-    const eyeOf = () => {
+    const position = tgpu.fn(
+      [],
+      d.vec3f,
+    )(() => {
       'use gpu';
-      if (viewer !== undefined) return d.vec3f(viewer.uniform.$.position);
       return d.vec3f(cameras.current.$.position);
-    };
+    });
+    const eyeOf = viewer ? position.pipe(viewer.inject()) : position;
 
     // Apply caller fills after lighting so they can override hooks, then apply the pass camera
-    const start = root.pipe(pool.inject()).pipe(rows.inject()).with(eye, eyeOf);
+    const start = source.with(eye, eyeOf);
     const reads = (look: Look) => settings.textured !== false && look.textured;
     // Keep colour textures for alpha masking only when the mesh reads textures
     const masks = (look: Look) => reads(look) && look.masked;
     const castKey = (look: Look) => `${look.doubleSided} ${masks(look)}`;
     const colorKey = (look: Look) => `${castKey(look)} ${reads(look)}`;
-    const bindsTextures = (mesh: number) => reads(pool.meshes[mesh]);
+    const bindsTextures = (mesh: number) => reads(lookAt(mesh));
     // Read colour textures in depth-only passes only for alpha masks
-    const castsMasked = (mesh: number) => masks(pool.meshes[mesh]);
+    const castsMasked = (mesh: number) => masks(lookAt(mesh));
     const labelOf = (look: Look, what?: string) =>
       [name, what, look.doubleSided && 'two-sided', masks(look) && 'masked']
         .filter(Boolean)
@@ -1711,22 +1879,9 @@ function createSet<K extends SomeKind>(
 
     const culled: { readonly culling: Culling; readonly into: Into }[] = [];
     const listOf = (cfg: WithBinding, into: Into) => {
-      entries ??= root.createUniform(d.u32);
-      const culling = createCulling(root, cfg, {
-        meshes: meshCount,
-        capacity,
-        layers: into.layers,
-        firstInstance,
-        listed,
-        entries,
-        meshOf: shaders.meshOf,
-        seen: shaders.seen,
-        active: into.active,
-        filled,
-      });
-      lists.push(culling);
+      const culling = allocate(cfg, into);
+      lists.add(culling);
       culled.push({ culling, into });
-      changed = true;
       return culling;
     };
 
@@ -1736,13 +1891,12 @@ function createSet<K extends SomeKind>(
         culled.findIndex((each) => each.culling === culling),
         1,
       );
-      lists.splice(lists.indexOf(culling), 1);
-      culling.destroy();
+      if (lists.delete(culling)) culling.destroy();
     };
 
     const casting = (into: Into): passes.Built => {
-      const cfg = start.pipe(fills).with(band, cast);
-      const culling = cull ? listOf(cfg.pipe(into.inject()), into) : undefined;
+      const cfg = start.pipe(into.inject()).pipe(fills).with(band, cast);
+      const culling = cull ? listOf(cfg, into) : undefined;
       const castOf = byMesh(culling, castKey, (reading, look) => {
         const label = labelOf(look, 'cast');
         const primitive = primitiveOf(look);
@@ -1783,7 +1937,7 @@ function createSet<K extends SomeKind>(
 
       return {
         draw: drawCast,
-        initAsync: () => compile([castOf], culling),
+        initAsync: (warm = pipelines.compile) => compile(warm, [castOf], culling),
         destroy: () => dropped(culling),
       };
     };
@@ -1879,8 +2033,9 @@ function createSet<K extends SomeKind>(
             (pass as TgpuRenderPass).setBlendConstant(constant);
           if (drawColor) drawColor(pass, layer);
         },
-        initAsync: () =>
+        initAsync: (warm = pipelines.compile) =>
           compile(
+            warm,
             [colorOf, coverOf].filter((each) => each !== false),
             culling,
           ),
@@ -1891,7 +2046,7 @@ function createSet<K extends SomeKind>(
     return {
       build(into) {
         const { depthOnly } = into;
-        const colored = !depthOnly && Object.values(into.writes).includes(passes.color);
+        const colored = !depthOnly && into.out?.color !== undefined;
         if (translucent && !colored) {
           throw new Error(
             `A renderer with blend: '${blend}' leaves depth alone; add it to passes with colour.`,
@@ -1903,7 +2058,7 @@ function createSet<K extends SomeKind>(
       cull(pass) {
         if (!cull) throw new Error('This renderer was created without `cull: true`.');
         for (const { culling, into } of culled) {
-          if (into.enabled) culling.record(pass, listedRows);
+          if (into.enabled) culling.record(pass, count());
         }
       },
 
@@ -1911,69 +2066,270 @@ function createSet<K extends SomeKind>(
     };
   };
 
-  const destroy = () => {
-    rows.destroy();
-    listing.destroy();
-    replays?.destroy();
-    for (const each of lists) each.destroy();
-  };
+  return make;
+}
 
-  return {
-    kind,
-    capacity,
-
-    get count() {
-      return count;
-    },
-
-    get span() {
-      return rows.span;
-    },
-
-    buffers: rows.buffers,
-    fields,
-
-    add,
-    write,
-
-    remove(id) {
-      for (const row of [id, ...(together.get(id) ?? [])]) {
-        unlist(rows.slotOf(row));
-        rows.remove(row);
+/** Draws one indexed geometry in list order. Match the indirect command to its index range. */
+export type FromOptions<I> = RendererOptions & {
+  /** Supplies the indexed geometry to draw for each row. */
+  readonly geometry: Geometry;
+  /** Supplies the mesh's masks, material textures and box for culling. Default none. */
+  readonly pool?: MeshPool;
+  /**
+   * Places a row in world space.
+   * @gpu
+   */
+  readonly place: (instance: I) => Placement;
+  /**
+   * Replaces the shaded surface, including its position. Default the mesh surface.
+   * @gpu
+   */
+  readonly surface?: (pixel: Pixel<I>, base: Material) => Shaded;
+  /**
+   * Changes the base material without moving the surface. Default the base material.
+   * @gpu
+   */
+  readonly material?: (pixel: Pixel<I>, base: Material) => Material;
+  /**
+   * Sets the fraction of the pixel the instance covers. Default 1.
+   * @gpu
+   */
+  readonly coverage?: (pixel: Pixel<I>) => number;
+  /**
+   * Tests whether to draw a row. Default true.
+   * @gpu
+   */
+  readonly visible?: (instance: I) => boolean;
+  /**
+   * Selects a skinning pose for the row. Default no skinning.
+   * @gpu
+   */
+  readonly pose?: (instance: I) => number;
+  /**
+   * Moves a vertex before placing the instance. Default no deformation.
+   * @gpu
+   */
+  readonly deform?: (vertex: Vertex, instance: I) => d.v3f;
+  /** Applies the deformation in shadow passes too. Default true. */
+  readonly deformShadow?: boolean;
+  /**
+   * Passes a value from the vertex to the pixel. Default a zero vector.
+   * @gpu
+   */
+  readonly carry?: (vertexIndex: number, instance: I) => d.v4f;
+  /**
+   * Adjusts the culling sphere. Default the mesh sphere or a point at the instance position.
+   * @gpu
+   */
+  readonly bounds?: (instance: I, base: Sphere) => Sphere;
+} & (
+    | {
+        /** Selects source slots with an indirect draw. Default none, which requires `list`. */
+        readonly draws: Draws;
+        readonly list?: never;
       }
-      together.delete(id);
-      count -= 1;
-      changed = true;
+    | {
+        /** Selects source slots in list order. Default none, which requires `draws`. */
+        readonly list: table.List;
+        readonly draws?: never;
+      }
+  );
+
+/** Frees only the visible lists built for this renderer. */
+export interface Borrowed extends Renderer, Disposable {
+  pipe(fill: Inject): Borrowed;
+  destroy(): void;
+}
+
+/**
+ * Borrows rows, geometry and a draw command or list. A list draws its capacity and skips
+ * vertices past its count before reading a slot. Supply bounds for culling custom geometry.
+ *
+ * @param rows the table rows that supply each instance
+ * @returns a renderer you destroy before releasing the borrowed resources
+ */
+export function from<T extends table.AnyTableDef>(
+  root: TgpuRoot,
+  rows: table.Rows<T>,
+  options: FromOptions<table.RowOf<T>>,
+): Borrowed {
+  const {
+    geometry,
+    pool,
+    draws,
+    list,
+    place,
+    material,
+    surface,
+    coverage,
+    visible,
+    pose,
+    deform,
+    carry,
+    bounds,
+  } = options;
+  if (!!draws === !!list) throw new Error('instances.from needs either draws or list.');
+  if (material && surface) throw new Error('Supply either material or surface.');
+  const order = draws ?? list;
+  const { capacity } = order;
+  const { firstIndex, indexCount, baseVertex } = geometry;
+  const mesh = pool?.meshes.find(
+    (m) =>
+      m.firstIndex === firstIndex && m.baseVertex === baseVertex && m.indexCount === indexCount,
+  );
+  if (pool && (!mesh || pool.indices !== geometry.indices))
+    throw new Error('The geometry does not belong to this pool.');
+  if (pose && mesh && !mesh.skinned) throw new Error('A posed mesh needs joints.');
+  if (options.cull && !mesh && !bounds) throw new Error('Supply bounds to cull custom geometry.');
+  const look = mesh ?? { doubleSided: false, masked: false, textured: false };
+  const factors = mesh?.material;
+  const color = d.vec3f(...(factors?.color ?? [1, 1, 1]));
+  const emission = d.vec3f(...(factors?.emission ?? [0, 0, 0]));
+  const roughness = factors?.roughness ?? 1;
+  const metallic = factors?.metallic ?? 0;
+  const opacity = factors?.opacity ?? 1;
+  const index = mesh?.index ?? 0;
+  const gpu = rows.gpu as unknown as table.Getters<Props> &
+    Pick<TableDef<string, Props, Props>, 'host' | 'device'>;
+  // The pixel schema needs the combined row, while Rows exposes its two buffer schemas.
+  const schema = d.struct({
+    ...gpu.host.schema.elementType.propTypes,
+    ...gpu.device.schema.elementType.propTypes,
+  });
+  const keys = Object.keys(schema.propTypes);
+  const PixelOf = d.struct({ point: Point, instance: schema, carried: d.vec4f });
+  const row = (slot: number) => {
+    'use gpu';
+    const copy = schema() as Record<string, unknown>;
+    for (const key of tgpu.unroll(keys)) copy[key] = std.copy(gpu[key](slot));
+    return copy as table.RowOf<T>;
+  };
+  const placementOf = (slot: number) => {
+    'use gpu';
+    return Placement(place(row(slot)));
+  };
+  const shaderRow = {
+    row,
+    mesh: () => {
+      'use gpu';
+      return d.u32(index);
     },
-
-    clear() {
-      rows.clear();
-      for (const run of runs) run.length = 0;
-      together.clear();
-      count = 0;
-      changed = true;
+    color: () => {
+      'use gpu';
+      return d.vec3f(color);
     },
-
-    has: rows.has,
-
-    slotOf: rows.slotOf,
-
-    idAt: (slot) => {
-      rows.idAt(slot); // throws for a free slot
-      return rows.idAt(firstOf[slot]);
+    emission: () => {
+      'use gpu';
+      return d.vec3f(emission);
     },
-
-    flush,
-
-    gpu: rows.gpu,
-
-    inject: () => rows.inject(),
-
-    live: () => rows.live(),
-
-    renderer: (settings = {}) => make(settings, (cfg) => cfg),
-
+    roughness: () => {
+      'use gpu';
+      return d.f32(roughness);
+    },
+    metallic: () => {
+      'use gpu';
+      return d.f32(metallic);
+    },
+    opacity: () => {
+      'use gpu';
+      return d.f32(opacity);
+    },
+  };
+  const shaders = shadersOf(shaderRow, PixelOf, {
+    geometry,
+    pooled: !!mesh,
+    placementOf,
+    material,
+    surface,
+    coverage,
+    visible,
+    pose,
+    deform,
+    carry,
+    bounds,
+    deformShadow: options.deformShadow ?? true,
+    coveredSurface: (options as Hidden<table.RowOf<T>>)['~covered'],
+  });
+  const lists = new Set<Culling>();
+  const make = renderers({
+    name: 'instances',
+    source: root.pipe(geometry.inject()).pipe(rows.inject()),
+    lists,
+    shaders: { ...shaders, posed: !!pose, unbounded: !!deform && !bounds },
+    lookAt: () => look,
+    count: () => capacity,
+    allocate(cfg, into) {
+      const culling = createCulling(root, cfg, {
+        meshes: 1,
+        capacity,
+        layers: into.layers,
+        firstInstance: false,
+        listed: order,
+        entries: capacity,
+        meshOf: () => {
+          'use gpu';
+          return d.u32(0);
+        },
+        seen: shaders.seen,
+        active: into.active,
+      });
+      const args = new Uint32Array(into.layers * RECORD);
+      for (let k = 0; k < into.layers; k++)
+        args.set([indexCount, 0, firstIndex, baseVertex, 0], k * RECORD);
+      root.device.queue.writeBuffer(root.unwrap(culling.draws), 0, args);
+      return culling;
+    },
+    byMesh(culling, _key, build) {
+      const culled = culling?.culled.as('readonly');
+      const slot = culled
+        ? (i: number) => {
+            'use gpu';
+            return culled.$[passes.layer.$ * (capacity + 1) + 1 + i];
+          }
+        : (draws?.instanceSlot ?? order.slot);
+      const past = (i: number) => {
+        'use gpu';
+        return i >= order.count();
+      };
+      const pipeline = build((cfg) => {
+        const reading = cfg.with(rowOf, slot);
+        return list && !culled ? reading.with(pastFilled, past) : reading;
+      }, look);
+      return () => pipeline;
+    },
+    drawer(of, textures, culling) {
+      const pipeline = of(0, !!culling);
+      const textured = pool && textures(0);
+      let bound = pipeline;
+      let previous: ReturnType<MeshPool['texturesOf']> | undefined;
+      return (pass, layer) => {
+        if (textured) {
+          const group = pool.texturesOf(index);
+          if (previous !== group) {
+            previous = group;
+            bound = pipeline.with(group);
+          }
+        }
+        pass.setPipeline(bound);
+        geometry.bind(pass);
+        if (culling) pass.drawIndexedIndirect(culling.draws, layer * RECORD * 4);
+        else if (draws) draws.draw(pass);
+        else pass.drawIndexed(indexCount, capacity, firstIndex, baseVertex, 0);
+      };
+    },
+    compile(warm, kinds, culling) {
+      return warm([...kinds.map((of) => of(0, !!culling)), ...(culling ? [culling] : [])]);
+    },
+  });
+  const destroy = () => {
+    for (const each of lists) each.destroy();
+    lists.clear();
+  };
+  const borrow = (renderer: Renderer): Borrowed => ({
+    ...renderer,
+    pipe: (fill) => borrow(renderer.pipe(fill)),
     destroy,
     [Symbol.dispose]: destroy,
-  };
+  });
+  return borrow(make(options, (cfg) => cfg));
 }

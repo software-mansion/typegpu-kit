@@ -89,7 +89,7 @@ function star(radius: number) {
  */
 export function createScene(root: TgpuRoot, surface: Surface) {
   const view = cameras.flat(root, { size: surface, height: HEIGHT });
-  const canvas = passes.create(root, surface).pipe(view.inject());
+  const canvas = passes.create(root, { color: surface, camera: view });
 
   const orbits = root.createReadonly(d.arrayOf(Orbit, ORBITERS), ORBITS);
   const angles = root.createMutable(

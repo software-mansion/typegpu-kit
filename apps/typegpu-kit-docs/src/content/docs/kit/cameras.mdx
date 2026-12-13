@@ -36,6 +36,12 @@ frames.create(root, (frame) => {
 });
 ```
 
+## A view for a pass
+
+Pass `camera: view` to [`passes.create`](/kit/passes/). A drawing that only projects points needs a `cameras.View`. Use `orbit` to move around a subject, `flat` for a plane, `custom` for matrices you supply and `layered` for a different view per layer.
+
+Use `cameras.define({ current, previous, project, reversed })` to read a view from your own data. Only `current` is required. `cameras.toClip` calls the `cameras.project` slot. Give it a `project` function for a projection the current matrix cannot express.
+
 ## Goal and update
 
 <Rules>
@@ -134,18 +140,18 @@ const ground = () => {
 };
 ```
 
-`cameras.sees(view, center, radius)` returns false only when a sphere lies wholly outside one of the view's six planes. It can accept a sphere beyond a corner. Use it in the `alive` callback of [live lists](/kit/live-lists/) with the camera's fill:
+`cameras.sees(view, center, radius)` returns false only when a sphere lies wholly outside one of the view's six planes. It can accept a sphere beyond a corner. Use it in the `alive` callback of [live lists](/kit/lists/) with the camera's fill:
 
 ```ts twoslash
 import { d, tgpu } from 'typegpu';
-import { cameras, liveLists } from '@typegpu/kit';
+import { cameras, lists } from '@typegpu/kit';
 const root = await tgpu.init();
 const view = cameras.orbit(root, { size: { width: 8, height: 6 }, target: [0, 0, 0], distance: 9 });
 // ---cut---
 // Balls, each a centre and a radius in a vec4f
 const balls = root.createReadonly(d.arrayOf(d.vec4f, 256));
 
-const seen = liveLists.create(root, {
+const seen = lists.create(root, {
   capacity: 256,
   draws: [{ vertexCount: 36 }],
   alive: tgpu
@@ -158,11 +164,11 @@ const seen = liveLists.create(root, {
 });
 ```
 
-To find what is under a pointer among things that move on the GPU, use [picker](/kit/picker/), which projects each candidate with this camera.
+To find what is under a pointer among things that move on the GPU, use [picker](/kit/readback/#picker), which projects each candidate with this camera.
 
 ## Last frame's view
 
-`view.previous` holds last frame's view. Code compiled with [`history.previously`](/kit/history/) reads it through `cameras.current` for motion vectors and reprojection. `toClip` compiled this way finds where a world position appeared on screen last frame:
+`view.previous` holds last frame's view. Code compiled with [`history.previously`](/kit/passes/#history) reads it through `cameras.current` for motion vectors and reprojection. `toClip` compiled this way finds where a world position appeared on screen last frame:
 
 ```ts
 const clipBefore = history.previously(cameras.toClip);
@@ -172,7 +178,7 @@ The orbit and flat cameras write `previous` in `update` and `jump`. When they mo
 
 ## On the CPU
 
-Each kit camera keeps a CPU copy of the view its uniform holds, for CPU work that has to match the frame. None of these calls allocates:
+Each kit camera keeps a CPU copy of the view its uniform holds, for CPU work that has to match the frame. None of these calls allocates.
 
 <Rules>
 
@@ -181,35 +187,6 @@ Each kit camera keeps a CPU copy of the view its uniform holds, for CPU work tha
 - **Terrain** `height` can also be a function of x and z, such as a terrain's height. `hitHeight` searches along the ray up to `reach`. It starts with `step` and grows the step by 4% each time. When a step reaches the ground or goes below it, the function bisects that interval 16 times. An infinite `reach` searches until a hit and needs a `step`. It allocates nothing, so a pointer can find the hills under it every frame, as in the [stampede](/examples/stampede/).
 
 </Rules>
-
-```ts twoslash
-import { tgpu } from 'typegpu';
-import { cameras } from '@typegpu/kit';
-const root = await tgpu.init();
-const view = cameras.orbit(root, {
-  size: { width: 800, height: 600 },
-  target: [0, 0, 0],
-  distance: 12,
-});
-declare const label: HTMLElement;
-// ---cut---
-const at = [0, 0, 0];
-const ray = { origin: [0, 0, 0], direction: [0, 0, 0] };
-
-// A label over a point, in CSS pixels of an 800 by 600 canvas
-if (view.projectAt([0, 2, 0], at)) {
-  label.style.translate = `${at[0] * 800}px ${at[1] * 600}px`;
-}
-
-// The ground under the pointer, y = 0; a miss leaves `aim` where it was
-const aim = [0, 0, 0];
-const pointing = {
-  move(x: number, y: number) {
-    view.rayAt(x, y, ray);
-    cameras.hitHeight(ray, 0, aim, { grazing: 0.01 });
-  },
-};
-```
 
 Both read the view the frame draws, as the last `update`, `write` or `jump` left it. They ignore the goal. A `custom` camera projects nothing before its first `write`. A function that takes the ray types it as `cameras.CpuRay`.
 
@@ -226,81 +203,21 @@ A module that reads a camera of its own takes it as an argument and pipes it in,
 - **Panning** With `pan: true`, the secondary button pans the target as `cameras.pan` does. When the secondary button orbits, the middle one pans instead. Two fingers moving together pan too. Buttons the controls use open no context menu and start no autoscroll.
 - **In a page** With `page: true`, vertical swipes and the wheel scroll the page. Horizontal drags turn the camera. Pinches and wheel events with Ctrl or ⌘ held zoom it. Trackpad pinches send those wheel events. Use it for a canvas inside a page that scrolls.
 - **Changes** `onChange` runs after each input that wrote the goal, for a view that draws only when asked.
-- **Touch action** It sets the element's `touch-action` to `none`, or `pan-y` with `page`. `destroy()`, or `[Symbol.dispose]`, removes listeners and restores the original value. Create controls in [`attach`](/kit/hosting/#on-the-web) on a hosted page to dispose them with the scene.
+- **Touch action** It sets the element's `touch-action` to `none`, or `pan-y` with `page`. `destroy()`, or `[Symbol.dispose]`, removes listeners and restores the original value. Create controls in [`attach`](/kit/web/#on-the-web) on a hosted page to dispose them with the scene.
 - **Beside a pointer** On an element that a [`web.pointer`](/kit/web/#pointer-input) also follows, pass it as `pointer`. The pointer then sets `touch-action` from its own `page` and captures each press. The controls' `page` decides only the wheel. Destroy the controls before the pointer.
 - **Taps** The controls leave taps to the app. Listen on the same element and count a release within a few pixels of its press as a tap, such as one that places a tower on a board the drag orbits.
 
 </Rules>
 
-Here the primary button paints through the pointer and the secondary button orbits:
+Here the primary button paints through the pointer and the secondary button orbits.
 
-```ts twoslash
-import { tgpu } from 'typegpu';
-import { cameras } from '@typegpu/kit';
-import * as web from '@typegpu/kit/web';
-const root = await tgpu.init();
-const canvas = document.querySelector('canvas') as HTMLCanvasElement;
-const surface = web.surface(root, canvas);
-const view = cameras.orbit(root, { size: surface, target: [0, 0, 0], distance: 12 });
-declare function paint(x: number, y: number): void;
-// ---cut---
-const brush = web.pointer(canvas, {
-  move: (x, y, event) => {
-    if (event.buttons === 1) paint(x, y);
-  },
-});
-web.orbitControls(view, canvas, { button: 'secondary', pointer: brush });
-```
-
-For a binding the controls don't offer, write the goal yourself. `cameras.turn(goal, dx, dy, { sensitivity })` turns it by a drag as the controls do. `cameras.pan(goal, dx, dy, { height })` pans it, where `height` is the view's height in the units of the drag. Here a drag turns the view, a drag with Shift held pans it and the wheel zooms:
-
-```ts twoslash
-import { tgpu } from 'typegpu';
-import { cameras } from '@typegpu/kit';
-import * as web from '@typegpu/kit/web';
-const root = await tgpu.init();
-const canvas = document.querySelector('canvas') as HTMLCanvasElement;
-const surface = web.surface(root, canvas);
-const view = cameras.orbit(root, { size: surface, target: [0, 0, 0], distance: 12 });
-// ---cut---
-web.pointer(canvas, {
-  move(_x, _y, event) {
-    if (event.buttons !== 1) return;
-    const { movementX: dx, movementY: dy } = event;
-    if (event.shiftKey) cameras.pan(view.goal, dx, dy, { height: canvas.clientHeight });
-    else cameras.turn(view.goal, dx, dy);
-  },
-  zoom: (by) => {
-    view.goal.distance *= by;
-  },
-});
-```
+For a binding the controls don't offer, write the goal yourself. `cameras.turn(goal, dx, dy, { sensitivity })` turns it by a drag as the controls do. `cameras.pan(goal, dx, dy, { height })` pans it, where `height` is the view's height in the units of the drag. Here a drag turns the view, a drag with Shift held pans it and the wheel zooms.
 
 WebKit and Firefox for Android report `movementX` and `movementY` as 0 for touch, so a binding for fingers takes the change in `clientX` and `clientY` between moves, as the controls do.
 
-On React Native, write `goal` from gesture handlers. Here the scene runs on the JS thread and `height` is the view's height in points. One finger turns the view and two pan it:
+On React Native, write `goal` from gesture handlers. Here the scene runs on the JS thread and `height` is the view's height in points. One finger turns the view and two pan it.
 
-```ts
-const orbit = Gesture.Pan()
-  .runOnJS(true)
-  .maxPointers(1)
-  .onChange((event) => {
-    cameras.turn(view.goal, event.changeX, event.changeY);
-  });
-const pan = Gesture.Pan()
-  .runOnJS(true)
-  .minPointers(2)
-  .onChange((event) => {
-    cameras.pan(view.goal, event.changeX, event.changeY, { height });
-  });
-const zoom = Gesture.Pinch()
-  .runOnJS(true)
-  .onChange((event) => {
-    view.goal.distance /= event.scaleChange;
-  });
-```
-
-A handler can't access a scene on another runtime. Write cumulative gesture values to a [`runtimes.cell`](/kit/hosting/#values-between-runtimes). Each frame, have the scene move the goal by the change in those values.
+A handler can't access a scene on another runtime. Write cumulative gesture values to a [`runtimes.cell`](/kit/web/#values-between-runtimes). Each frame, have the scene move the goal by the change in those values.
 
 ## Flat camera
 
@@ -315,28 +232,6 @@ A handler can't access a scene on another runtime. Write cumulative gesture valu
 `rayOf`, `ray` and `rayAt` follow an off-axis perspective or a shifted orthographic projection, including shear. Put the shear in the projection matrix. Keep the view matrix rigid.
 
 Every camera's `inject()` fills `cameras.reversed`: `true` from a camera created with `reversed: true`, and `false` from the others, layered ones included. When you inject one camera inside another, the inner camera's value wins.
-
-```ts twoslash
-import { tgpu } from 'typegpu';
-const root = await tgpu.init();
-declare const hero: Float32Array;
-declare const aspect: number;
-// ---cut---
-import { cameras } from '@typegpu/kit';
-import { mat4 } from 'wgpu-matrix';
-
-const chase = cameras.custom(root);
-const eye = new Float32Array(3);
-const up = [0, 1, 0];
-const view = mat4.create();
-const projection = mat4.perspective(0.8, aspect, 0.1, 500);
-
-// after the hero moves
-eye[0] = hero[0];
-eye[1] = hero[1] + 3;
-eye[2] = hero[2] + 6;
-chase.write(mat4.lookAt(eye, hero, up, view), projection);
-```
 
 - Skipping `write` while the view is still leaves `previous` stale.
 - Until the first `write` the uniform holds zeros, and nothing drawn with it shows.
@@ -356,7 +251,7 @@ import { cameras } from '@typegpu/kit';
 import { mat4 } from 'wgpu-matrix';
 
 const views = cameras.layered(root, 2);
-const casters = passes.create(root, maps, { depth: passes.depth }).pipe(views.inject());
+const casters = passes.create(root, { depth: maps.depth, camera: views });
 
 const sun = mat4.lookAt([20, 40, 20], [0, 0, 0], [0, 1, 0]);
 views.write(0, sun, mat4.ortho(-10, 10, -10, 10, 0, 200)); // near
@@ -375,6 +270,6 @@ views.write(1, sun, mat4.ortho(-40, 40, -40, 40, 0, 200)); // far
 - **Projection** `lensOf` measures row lengths. They give the projection scales for a centred projection without shear.
 - **Flat rays** `rayOf` tells a flat camera from an orbit one by the matrix's last row, (0, 0, 0, 1) under an orthographic projection. A `custom` camera's rays follow the same test.
 - **Fixed struct** `Camera` is one fixed struct with no inverse view-projection. Put other values per view in a uniform of your own, split by how often they change.
-- **Other cameras** A camera implementing `CameraBase` works with every module that reads the camera in shaders. It needs no `project`, `ray` or `previous`, which belong to the kit's cameras. A fitted sun shadow's `eye` needs a `CpuView`, which has them. Without a temporal fill, `history.previously` reads the same camera uniform as current-frame code, so motion vectors omit camera motion.
+- **Other cameras** A camera implementing `cameras.View` works with every module that reads the camera in shaders. It needs no `project`, `ray` or `previous`, which belong to the kit's cameras. A fitted sun shadow's `eye` needs a `CpuView`, which has them. Without a temporal fill, `history.previously` reads the same camera uniform as current-frame code, so motion vectors omit camera motion.
 
 </Rules>

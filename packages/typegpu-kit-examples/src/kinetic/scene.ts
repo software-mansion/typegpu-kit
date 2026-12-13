@@ -14,7 +14,6 @@ import {
   shading,
   targets,
   images,
-  exposure,
   type Frame,
   type Mesh,
   type Surface,
@@ -106,13 +105,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   };
   // Beneath a drawing's own fills, so the backdrop reads the lighting and the environment
   const scene = passes
-    .create(
-      root,
-      screen,
-      { color: passes.color, depth: passes.depth },
-      { resolve: { color: 'hdr' } },
-    )
-    .pipe(view.inject())
+    .create(root, { color: screen.color, resolve: screen.hdr, depth: screen.depth, camera: view })
     .beneath(light.inject())
     .beneath(sky.inject());
   const pool = meshPool.create(root, { capacity: 64 });
@@ -134,9 +127,9 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   ];
   const casters = [light.shadow.add(renderer)];
 
-  const hdr = () => screen.textures.hdr;
+  const hdr = screen.hdr;
   const glow = bloom.create(root, { source: hdr, settings: { threshold: 4 } });
-  const eye = exposure.create(root, { source: hdr, settings: EYE });
+  const eye = finish.exposure(root, { source: hdr, settings: EYE });
   const final = finish.create(root, { format: surface.format, source: hdr, glow, exposure: eye });
 
   const shapes: Record<Shape, Mesh> = {

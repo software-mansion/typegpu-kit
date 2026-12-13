@@ -323,6 +323,7 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
   };
   const typegpuFile = resolved('typegpu');
   const kitFile = resolved('@typegpu/kit');
+  const coroutinesFile = resolved('@typegpu/kit/coroutines');
 
   // A file whose text hasn't changed keeps the source the previous program parsed
   const host = ts.createCompilerHost(compilerOptions);
@@ -339,6 +340,7 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
       ...packages.flatMap((pkg) => pkg.entries.map((entry) => entry.file)),
       typegpuFile,
       kitFile,
+      coroutinesFile,
     ],
     options: compilerOptions,
     host,
@@ -386,8 +388,9 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
 
   const rootSymbol = tgpu('TgpuRoot');
   const frame = kitPart('frames', 'Frame');
-  const wait = kitPart('coroutines', 'Wait');
-  const layoutSymbol = kitPart('bindings', 'Layout');
+  const wait = exported(moduleSymbolOf(coroutinesFile), 'Wait', '@typegpu/kit/coroutines');
+  const partSymbol = kitPart('bindings', 'Part');
+  const boundSymbol = kitPart('bindings', 'Bound');
   const outputSymbol = kitPart('passes', 'Output');
   const renderPass = checker.getDeclaredTypeOfSymbol(tgpu('TgpuRenderPass'));
   const computePass = checker.getDeclaredTypeOfSymbol(tgpu('TgpuComputePass'));
@@ -407,7 +410,12 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
     tgpu('TgpuMutableAccessor'),
     tgpu('TgpuSlot'),
   ]);
-  const filledSymbols = new Set([...accessorSymbols, tgpu('TgpuBindGroupLayout'), layoutSymbol]);
+  const filledSymbols = new Set([
+    ...accessorSymbols,
+    tgpu('TgpuBindGroupLayout'),
+    partSymbol,
+    boundSymbol,
+  ]);
 
   /** Whether a type, or a part of it, is one of `symbols`. */
   const isOneOf = (type: ts.Type, symbols: ReadonlySet<ts.Symbol>) =>

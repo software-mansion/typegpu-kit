@@ -1,9 +1,14 @@
+import * as targets from '../../src/targets.ts';
+import * as bindings from '../../src/bindings.ts';
+import * as bloom from '../../src/post/bloom.ts';
+import * as post from '../../src/post/post.ts';
+import * as finish from '../../src/post/finish.ts';
+import * as frames from '../../src/frames.ts';
+import * as tone from '../../src/post/tone.ts';
 import { hable } from '@typegpu/color';
-import { bindings, targets } from '@typegpu/kit';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
-import { common, d, std, tgpu, type TgpuRoot } from 'typegpu';
+import { common, d, std, tgpu, type TgpuCommandEncoder, type TgpuRoot } from 'typegpu';
 import { expect, it } from 'vitest';
-import { bloom, fxaa, finish, tone } from '../../src/index.ts';
 
 const WIDTH = 64;
 const HEIGHT = 32;
@@ -55,8 +60,9 @@ async function frame(
     hdr: { format: 'rgba16float', sampled: true },
     output: { format: build[0].format },
   });
+  screen.fit();
 
-  const source = () => screen.textures.hdr;
+  const source = screen.hdr;
   const glow = bloom.create(root, { source, settings: look, ...(bright && { bright }) });
   const posts = build.map((options) =>
     finish.create(root, { ...options, source, settings: look, glow }),
@@ -65,16 +71,16 @@ async function frame(
 
   const encoder = root.createCommandEncoder();
   const clear = encoder.beginRenderPass({
-    colorAttachments: { view: screen.views.hdr, clearValue: [...colour, 1].slice(0, 4) },
+    colorAttachments: { view: screen.hdr.view, clearValue: [...colour, 1].slice(0, 4) },
   });
   clear.end();
 
   glow.record(encoder);
-  for (const final of posts) final.record(encoder, screen.views.output);
+  for (const final of posts) final.record(encoder, screen.output.view);
   encoder.submit();
 
   // The last finish's pixels.
-  const pixels = await readPixels(root, root.unwrap(screen.textures.output));
+  const pixels = await readPixels(root, root.unwrap(screen.output.output));
   const at = ((HEIGHT / 2) * WIDTH + WIDTH / 2) * 4;
   const middle = [...pixels.subarray(at, at + 3)];
 
@@ -174,12 +180,13 @@ it('blooms only the positive channels of a source that holds negative ones', asy
     { width: WIDTH, height: HEIGHT },
     { hdr: { format: 'rgba16float', sampled: true } },
   );
-  const glow = bloom.create(root, { source: () => screen.textures.hdr });
+  screen.fit();
+  const glow = bloom.create(root, { source: screen.hdr });
   await glow.initAsync();
 
   const encoder = root.createCommandEncoder();
   encoder
-    .beginRenderPass({ colorAttachments: { view: screen.views.hdr, clearValue: [8, -2, -2, 1] } })
+    .beginRenderPass({ colorAttachments: { view: screen.hdr.view, clearValue: [8, -2, -2, 1] } })
     .end();
   glow.record(encoder);
   encoder.submit();
@@ -259,9 +266,10 @@ it('reads only the region a lower resolution drew, in the bloom, every filter an
     },
     { resolution: 0.5 },
   );
+  screen.fit();
 
-  const region = screen.regions.hdr;
-  const source = () => screen.textures.hdr;
+  const region = screen.hdr.region;
+  const source = screen.hdr;
   const glow = bloom.create(root, { source, region });
   const filters: finish.Filter[] = ['linear', 'sharp'];
   const posts = filters.map((filter) =>
@@ -275,7 +283,7 @@ it('reads only the region a lower resolution drew, in the bloom, every filter an
       glow,
     }),
   );
-  const smooth = fxaa.create(root, { format: 'rgba8unorm', source, region });
+  const smooth = post.fxaa(root, { format: 'rgba8unorm', source, region });
 
   // Mid grey in the region, and outside it a bright magenta that any read past the edge shows.
   const grey = root.createRenderPipeline({
@@ -289,7 +297,7 @@ it('reads only the region a lower resolution drew, in the bloom, every filter an
 
   const encoder = root.createCommandEncoder();
   const fill = encoder.beginRenderPass({
-    colorAttachments: { view: screen.views.hdr, clearValue: [50, 0, 50, 1] },
+    colorAttachments: { view: screen.hdr.view, clearValue: [50, 0, 50, 1] },
   });
   fill.setViewport(0, 0, region.width, region.height, 0, 1);
   fill.setPipeline(grey);
@@ -301,12 +309,12 @@ it('reads only the region a lower resolution drew, in the bloom, every filter an
 
   for (const final of [...posts, smooth]) {
     const draw = root.createCommandEncoder();
-    const pass = draw.beginRenderPass({ colorAttachments: { view: screen.views.output } });
+    const pass = draw.beginRenderPass({ colorAttachments: { view: screen.output.view } });
     final.draw(pass);
     pass.end();
     draw.submit();
 
-    const pixels = await readPixels(root, root.unwrap(screen.textures.output));
+    const pixels = await readPixels(root, root.unwrap(screen.output.output));
     const reds = pixels.filter((_, i) => i % 4 === 0);
     const greens = pixels.filter((_, i) => i % 4 === 1);
 
@@ -321,7 +329,7 @@ it('reads only the region a lower resolution drew, in the bloom, every filter an
 async function smoothed(
   pattern: (at: d.v2f) => d.v4f,
   format: 'rgba8unorm' | 'rgba8unorm-srgb' = 'rgba8unorm',
-  settings?: Partial<d.Infer<typeof fxaa.Settings>>,
+  settings?: Partial<d.Infer<typeof post.FxaaSettings>>,
 ) {
   const root = await gpuRoot();
   const screen = targets.create(
@@ -329,6 +337,7 @@ async function smoothed(
     { width: WIDTH, height: HEIGHT },
     { ldr: { format: 'rgba8unorm', sampled: true }, output: { format } },
   );
+  screen.fit();
   const draw = root.createRenderPipeline({
     vertex: common.fullScreenTriangle,
     fragment: tgpu.fragmentFn({ in: { position: d.builtin.position }, out: d.vec4f })(
@@ -339,22 +348,22 @@ async function smoothed(
     ),
     targets: { format: 'rgba8unorm' },
   });
-  const smooth = fxaa.create(root, {
+  const smooth = post.fxaa(root, {
     format,
-    source: () => screen.textures.ldr,
+    source: screen.ldr,
     ...(settings && { settings }),
   });
 
   const encoder = root.createCommandEncoder();
-  const picture = encoder.beginRenderPass({ colorAttachments: { view: screen.views.ldr } });
+  const picture = encoder.beginRenderPass({ colorAttachments: { view: screen.ldr.view } });
   picture.setPipeline(draw);
   picture.draw(3);
   picture.end();
-  smooth.record(encoder, screen.views.output);
+  smooth.record(encoder, screen.output.view);
   encoder.submit();
 
-  const before = await readPixels(root, root.unwrap(screen.textures.ldr));
-  const after = await readPixels(root, root.unwrap(screen.textures.output));
+  const before = await readPixels(root, root.unwrap(screen.ldr.output));
+  const after = await readPixels(root, root.unwrap(screen.output.output));
   root.destroy();
   return { before, after };
 }
@@ -362,7 +371,7 @@ async function smoothed(
 const red = (pixels: Uint8Array, x: number, y: number) => pixels[(y * WIDTH + x) * 4];
 
 /** White below a line that falls a pixel every 16 across, so the search runs out along a step. */
-const fall = (x: number) => 4 + x / 16;
+const edgeHeight = (x: number) => 4 + x / 16;
 const stairs = (at: d.v2f) => {
   'use gpu';
   return d.vec4f(d.vec3f(std.step(4 + at.x / 16, at.y)), 1);
@@ -374,7 +383,8 @@ it('smooths a stair-stepped edge as FXAA 3.11 does, and leaves the rest as it wa
   for (let y = 0; y < HEIGHT; y++) {
     for (let x = 0; x < WIDTH; x++) {
       expect([0, 255]).toContain(red(before, x, y));
-      if (Math.abs(y + 0.5 - fall(x + 0.5)) > 2) expect(red(after, x, y)).toBe(red(before, x, y));
+      if (Math.abs(y + 0.5 - edgeHeight(x + 0.5)) > 2)
+        expect(red(after, x, y)).toBe(red(before, x, y));
     }
   }
 
@@ -416,40 +426,42 @@ it('shows depth through a grade reading a shared part, before and after the targ
     depth: { format: 'depth24plus', sampled: true },
     output: { format: 'rgba8unorm' },
   });
+  screen.fit();
   const shown = bindings.layout({ depth: { texture: d.textureDepth2d() } });
-  const part = shown.bind({ depth: screen.textures.depth });
-  const shared = bindings.share(root, { shown: part });
+  const part = shown.bind({ depth: screen.depth });
+  const shared = bindings.share(root, [part]);
 
   const depthOf = (_color: d.v3f, uv: d.v2f) => {
     'use gpu';
-    const texel = d.vec2i(uv * d.vec2f(std.textureDimensions(shown.$.depth)));
-    return d.vec3f(1 - std.textureLoad(shown.$.depth, texel, 0));
+    const texel = d.vec2i(uv * d.vec2f(std.textureDimensions(part.$.depth)));
+    return d.vec3f(1 - std.textureLoad(part.$.depth, texel, 0));
   };
   const final = finish.create(root, {
     format: 'rgba8unorm',
-    source: () => screen.textures.hdr,
+    source: screen.hdr,
     tone: null,
     encode: false,
     settings: { vignette: 0, dither: 0 },
-    grade: tgpu.fn(depthOf).pipe(part.inject()),
+    shared,
+    grade: depthOf,
   });
   await final.initAsync();
 
   const draw = (depth: number) => {
-    if (screen.fit()) part.replace({ depth: screen.textures.depth });
+    screen.fit();
     const encoder = root.createCommandEncoder();
     const clear = encoder.beginRenderPass({
-      colorAttachments: { view: screen.views.hdr },
+      colorAttachments: { view: screen.hdr.view },
       depthStencilAttachment: {
-        view: screen.views.depth,
+        view: screen.depth.view,
         depthClearValue: depth,
         depthLoadOp: 'clear',
         depthStoreOp: 'store',
       },
     });
     clear.end();
-    const pass = encoder.beginRenderPass({ colorAttachments: { view: screen.views.output } });
-    pass.setBindGroup(shared.layout, shared.group());
+    const pass = encoder.beginRenderPass({ colorAttachments: { view: screen.output.view } });
+
     final.draw(pass);
     pass.end();
     encoder.submit();
@@ -460,7 +472,236 @@ it('shows depth through a grade reading a shared part, before and after the targ
   size.height = HEIGHT;
   draw(0.25);
 
-  const pixels = await readPixels(root, root.unwrap(screen.textures.output));
+  const pixels = await readPixels(root, root.unwrap(screen.output.output));
   for (const at of [0, (WIDTH * HEIGHT - 1) * 4]) expect(pixels[at]).toBeCloseTo(191, -1);
   expect(await root.takeErrors()).toEqual([]);
+});
+
+const size = { width: 64, height: 32 };
+
+/** A grey source the exposure meters, and a probe that reads `finish.current` back. */
+async function setup(region?: { width: number; height: number }) {
+  const root = await gpuRoot();
+  const screen = targets.create(root, size, {
+    hdr: { format: 'rgba16float', sampled: true },
+    adapted: { format: 'rgba8unorm' },
+    manual: { format: 'rgba8unorm' },
+  });
+  screen.fit();
+  const source = screen.hdr;
+  const eye = finish.exposure(root, { source, ...(region && { region }) });
+
+  const seen = root.createMutable(d.f32);
+  const probe = root.pipe(eye.inject()).createComputePipeline({
+    compute: tgpu.computeFn({ workgroupSize: [1] })(() => {
+      'use gpu';
+      seen.$ = finish.current.$;
+    }),
+  });
+  await eye.initAsync();
+
+  /** Adapts for `dt` seconds after what `encoder` holds and returns the exposure. */
+  const meter = async (encoder: TgpuCommandEncoder, dt: number) => {
+    eye.record(encoder, { dt });
+    const pass = encoder.beginComputePass({});
+    pass.setPipeline(probe);
+    pass.dispatchWorkgroups(1);
+    pass.end();
+    encoder.submit();
+    return seen.read();
+  };
+
+  /** Clears the source to `grey`, adapts for `dt` seconds and returns the exposure. */
+  const adapt = (grey: number, dt: number) => {
+    const encoder = root.createCommandEncoder();
+    encoder
+      .beginRenderPass({
+        colorAttachments: { view: screen.hdr.view, clearValue: [grey, grey, grey, 1] },
+      })
+      .end();
+    return meter(encoder, dt);
+  };
+
+  return { root, screen, source, eye, meter, adapt };
+}
+
+/** One step of easing in stops, as the shader takes it. */
+const eased = (from: number, target: number, dt: number, rate: number) =>
+  2 ** (Math.log2(from) + (Math.log2(target) - Math.log2(from)) * (1 - Math.exp(-dt * rate)));
+
+it('takes the target at once, eases at its rise and fall rates and stays within its range', async () => {
+  const { root, eye, adapt } = await setup();
+  const { key, lowest, highest, rise, fall } = finish.exposureDefaults;
+
+  // Grey values exact in rgba16float, whose luminance is the grey itself
+  const bright = key / 2;
+  const dark = key / 0.0625;
+
+  expect(await adapt(2, 0.5)).toBeCloseTo(bright, 4);
+
+  const rising = eased(bright, dark, 0.5, rise);
+  expect(await adapt(0.0625, 0.5)).toBeCloseTo(rising, 3);
+
+  for (let i = 0; i < 30; i++) await adapt(0.0625, 0.5);
+  expect(await adapt(0.0625, 0.5)).toBeCloseTo(dark, 2);
+
+  expect(await adapt(2, 0.5)).toBeCloseTo(eased(dark, bright, 0.5, fall), 3);
+
+  eye.reset();
+  expect(await adapt(0.001, 0.5)).toBeCloseTo(highest, 2);
+  eye.reset();
+  expect(await adapt(64, 0.5)).toBeCloseTo(lowest, 4);
+
+  root.destroy();
+});
+
+it('meters the region alone, however bright the texture beyond it', async () => {
+  const region = { width: 32, height: 16 };
+  const { root, screen, meter } = await setup(region);
+  const fill = root.createRenderPipeline({
+    vertex: common.fullScreenTriangle,
+    fragment: tgpu.fragmentFn({ out: d.vec4f })(() => {
+      'use gpu';
+      return d.vec4f(0.0625, 0.0625, 0.0625, 1);
+    }),
+    targets: { format: 'rgba16float' },
+  });
+
+  const encoder = root.createCommandEncoder();
+  const pass = encoder.beginRenderPass({
+    colorAttachments: { view: screen.hdr.view, clearValue: [64, 64, 64, 1] },
+  });
+  pass.setViewport(0, 0, region.width, region.height, 0, 1);
+  pass.setPipeline(fill);
+  pass.draw(3);
+  pass.end();
+
+  expect(await meter(encoder, 0)).toBeCloseTo(finish.exposureDefaults.key / 0.0625, 3);
+
+  root.destroy();
+});
+
+it('exposes the final pass as much as a manual exposure of the same value', async () => {
+  const { root, screen, source, eye, adapt } = await setup();
+  const options = { format: 'rgba8unorm', source, settings: { vignette: 0, dither: 0 } } as const;
+  const adapted = finish.create(root, { ...options, exposure: eye });
+  const manual = finish.create(root, {
+    ...options,
+    settings: { ...options.settings, exposure: 0.18 / 0.0625 },
+  });
+  await Promise.all([adapted.initAsync(), manual.initAsync()]);
+
+  await adapt(0.0625, 0);
+  const encoder = root.createCommandEncoder();
+  adapted.record(encoder, screen.adapted.view);
+  manual.record(encoder, screen.manual.view);
+  encoder.submit();
+
+  const [ours, theirs] = await Promise.all(
+    [screen.adapted.output, screen.manual.output].map((texture) =>
+      readPixels(root, root.unwrap(texture)),
+    ),
+  );
+  expect(ours).toEqual(theirs);
+
+  root.destroy();
+});
+
+it('rejects settings that leave no range to adapt within', async () => {
+  const root = await gpuRoot();
+  const screen = targets.create(root, size, { hdr: { format: 'rgba16float', sampled: true } });
+  screen.fit();
+  const source = screen.hdr;
+  expect(() => finish.exposure(root, { source, settings: { lowest: 0 } })).toThrow(RangeError);
+  expect(() => finish.exposure(root, { source, settings: { highest: 1 / 32 } })).toThrow(
+    RangeError,
+  );
+  root.destroy();
+});
+
+it('keeps a reset pending across a discarded manual frame', async () => {
+  const { root, eye, adapt } = await setup();
+  const key = finish.exposureDefaults.key;
+  expect(await adapt(1, 0)).toBeCloseTo(key, 4);
+  eye.reset();
+  const host = frames.manual();
+  const pending = host.begin(root.createCommandEncoder(), 1);
+  eye.record(pending);
+  host.settle(pending, 'discarded');
+  expect(await adapt(0.25, 0)).toBeCloseTo(key * 4, 4);
+  expect(await adapt(1, 0)).toBeCloseTo(key * 4, 4);
+  root.destroy();
+});
+
+it('clamps a displaced tap to a one-pixel side and measures texels in active UV', async () => {
+  const root = await gpuRoot();
+  const format = 'rgba8unorm';
+  const screen = targets.create(root, size, { src: { format, sampled: true }, out: { format } });
+  screen.fit();
+  root.device.queue.writeTexture(
+    { texture: root.unwrap(screen.src.output) },
+    new Uint8Array([0, 0, 0, 255, 255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255]),
+    { bytesPerRow: 8 },
+    [2, 2],
+  );
+  const warp = post.create(root, {
+    source: screen.src,
+    region: { width: 1, height: 2 },
+    format,
+    fragment: (uv) => {
+      'use gpu';
+      return post.sample(uv + post.texel() * 1.5);
+    },
+  });
+  const encoder = root.createCommandEncoder();
+  warp.record(encoder, screen.out.view);
+  encoder.submit();
+  const bytes = await readPixels(root, root.unwrap(screen.out.output));
+  expect([...bytes.subarray(0, 4)]).toEqual([0, 255, 0, 255]);
+  expect([...bytes.subarray(-4)]).toEqual([0, 255, 0, 255]);
+  root.destroy();
+});
+
+it('reuses beforeTone through picture with a shared part, glow and adapted exposure', async () => {
+  const root = await gpuRoot();
+  const format = 'rgba8unorm';
+  const screen = targets.create(root, size, {
+    src: { format: 'rgba16float', sampled: true },
+    out: { format },
+  });
+  screen.fit();
+  const gain = bindings
+    .layout({ gain: { uniform: d.f32 } })
+    .bind({ gain: root.createUniform(d.f32, 2) });
+  const eye = finish.exposure(root, { source: screen.src, settings: { key: 0.25 } });
+  const final = finish.create(root, {
+    source: screen.src,
+    format,
+    shared: [gain],
+    glow: screen.src,
+    exposure: eye,
+    encode: false,
+    tone: halve,
+    settings: { vignette: 0, dither: 0, glowIntensity: 1, exposure: 0.5 },
+    beforeTone: (color, _uv) => {
+      'use gpu';
+      return d.vec4f(color.xyz * gain.$.gain, color.w);
+    },
+    grade: (color, uv) => {
+      'use gpu';
+      return d.vec3f(color.x, finish.picture(uv).y, 0);
+    },
+  });
+  const encoder = root.createCommandEncoder();
+  encoder
+    .beginRenderPass({
+      colorAttachments: { view: screen.src.view, clearValue: [0.125, 0.125, 0.125, 1] },
+    })
+    .end();
+  eye.record(encoder);
+  final.record(encoder, screen.out.view);
+  encoder.submit();
+  const bytes = await readPixels(root, root.unwrap(screen.out.output));
+  expect([...bytes.subarray(0, 4)]).toEqual([48, 48, 0, 255]);
+  root.destroy();
 });

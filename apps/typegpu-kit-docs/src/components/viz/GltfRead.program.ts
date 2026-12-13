@@ -1,4 +1,5 @@
-import { gltf, type EncodedImage, type meshPool } from '@typegpu/kit';
+import * as gltf from '@typegpu/kit/gltf';
+import { type EncodedImage, type meshPool } from '@typegpu/kit';
 import { linearToSrgb } from '@typegpu/color';
 import { d } from 'typegpu';
 import { clamp } from '../home/geometry.ts';

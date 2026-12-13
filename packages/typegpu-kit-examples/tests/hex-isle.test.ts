@@ -169,8 +169,8 @@ describeExample(
   },
   {
     // The island is a colour, a shadow and a depth pipeline for all of its 23 meshes, with no device
-    // feature. Then the depth of field's five passes and its focus kernel, three bloom passes and
+    // feature. Then the depth of field's five passes, three bloom passes and
     // the final pass.
-    pipelines: 3 + 6 + 3 + 1,
+    pipelines: 3 + 5 + 3 + 1,
   },
 );

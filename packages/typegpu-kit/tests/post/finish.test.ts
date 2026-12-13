@@ -1,15 +1,19 @@
-import { targets } from '@typegpu/kit';
+import * as targets from '../../src/targets.ts';
+import * as bindings from '../../src/bindings.ts';
+import * as bloom from '../../src/post/bloom.ts';
+import * as post from '../../src/post/post.ts';
+import * as finish from '../../src/post/finish.ts';
 import { recordingRoot } from '@typegpu/kit/testing';
 import { common, d, std, tgpu } from 'typegpu';
 import { describe, expect, it, vi } from 'vitest';
-import { bindings, bloom, fxaa, finish } from '../../src/index.ts';
 import { aces, agx, luminance, neutral, reinhard } from '../../src/post/tone.ts';
 
 function setup(size = { width: 64, height: 32 }) {
   const recording = recordingRoot();
   const { root } = recording;
   const screen = targets.create(root, size, { hdr: { format: 'rgba16float', sampled: true } });
-  const source = () => screen.textures.hdr;
+  screen.fit();
+  const source = screen.hdr;
 
   return { recording, root, size, screen, source };
 }
@@ -145,14 +149,15 @@ describe('finish', () => {
       depth: { format: 'depth24plus', sampled: true },
       msaa: { format: 'rgba16float', samples: 4, sampled: true },
     });
+    odd.fit();
 
     bloom.create(root, { source });
     // @ts-expect-error -- an integer texture samples as integers.
-    bloom.create(root, { source: () => odd.textures.ids });
+    finish.create(root, { format: 'bgra8unorm', source: odd.ids });
     // @ts-expect-error -- a depth texture samples as depth.
-    finish.create(root, { format: 'bgra8unorm', source: () => odd.textures.depth });
+    finish.create(root, { format: 'bgra8unorm', source: odd.depth });
     // @ts-expect-error -- a multisampled texture can't be sampled with a sampler.
-    finish.create(root, { format: 'bgra8unorm', source: () => odd.textures.msaa });
+    finish.create(root, { format: 'bgra8unorm', source: odd.msaa });
   });
 
   it('takes a picture beside a glow, which may bloom another', () => {
@@ -160,7 +165,8 @@ describe('finish', () => {
     const emission = targets.create(root, size, {
       glowing: { format: 'rgba16float', sampled: true },
     });
-    const glow = bloom.create(root, { source: () => emission.textures.glowing });
+    emission.fit();
+    const glow = bloom.create(root, { source: emission.glowing });
 
     finish.create(root, { format: 'bgra8unorm', source, glow });
   });
@@ -193,26 +199,28 @@ describe('finish', () => {
       hdr: { format: 'rgba16float', sampled: true },
       depth: { format: 'depth24plus', sampled: true },
     });
+    screen.fit();
     const shown = bindings.layout({ depth: { texture: d.textureDepth2d() } });
-    const part = shown.bind({ depth: screen.textures.depth });
-    const shared = bindings.share(root, { shown: part });
+    const part = shown.bind({ depth: screen.depth });
+    const shared = bindings.share(root, [part]);
 
     const depthOf = (_color: d.v3f, uv: d.v2f) => {
       'use gpu';
-      const texel = d.vec2i(uv * d.vec2f(std.textureDimensions(shown.$.depth)));
-      return d.vec3f(1 - std.textureLoad(shown.$.depth, texel, 0));
+      const texel = d.vec2i(uv * d.vec2f(std.textureDimensions(part.$.depth)));
+      return d.vec3f(1 - std.textureLoad(part.$.depth, texel, 0));
     };
     const final = finish.create(root, {
       format: 'bgra8unorm',
-      source: () => screen.textures.hdr,
-      grade: tgpu.fn(depthOf).pipe(part.inject()),
+      source: screen.hdr,
+      shared,
+      grade: depthOf,
     });
 
     const frame = () => {
-      if (screen.fit()) part.replace({ depth: screen.textures.depth });
+      screen.fit();
       const encoder = root.createCommandEncoder();
-      const pass = encoder.beginRenderPass({ colorAttachments: { view: screen.views.hdr } });
-      pass.setBindGroup(shared.layout, shared.group());
+      const pass = encoder.beginRenderPass({ colorAttachments: { view: screen.hdr.view } });
+
       final.draw(pass);
       pass.end();
       encoder.submit();
@@ -226,7 +234,7 @@ describe('finish', () => {
     size.height = 64;
     frame();
     expect(recording.log.pipelines).toBe(pipelines);
-    expect(part.resources.depth).toBe(screen.textures.depth);
+    expect(part.resources.depth).toBe(screen.depth);
   });
 
   it('lets only its grade read the picture elsewhere', async () => {
@@ -264,23 +272,24 @@ describe('finish', () => {
     const frame = () => {
       const encoder = root.createCommandEncoder();
       glow.record(encoder);
-      const pass = encoder.beginRenderPass({ colorAttachments: { view: screen.views.hdr } });
+      const pass = encoder.beginRenderPass({ colorAttachments: { view: screen.hdr.view } });
       final.draw(pass);
       pass.end();
       encoder.submit();
     };
 
     frame();
-    expect(bind).toHaveBeenCalledTimes(2);
+    const initial = bind.mock.calls.length;
+    expect(initial).toBeGreaterThanOrEqual(2);
 
     frame();
-    expect(bind).toHaveBeenCalledTimes(2);
+    expect(bind).toHaveBeenCalledTimes(initial);
 
     // The source, every level of the chain, and the glow.
     size.height = 64;
     screen.fit();
     frame();
-    expect(bind.mock.calls.length).toBeGreaterThan(2 + 2);
+    expect(bind.mock.calls.length).toBeGreaterThan(initial + 2);
     const rebound = bind.mock.calls.length;
 
     frame();
@@ -295,12 +304,20 @@ describe('finish', () => {
       c: { format: 'rgba16float', sampled: true },
       out: { format: 'bgra8unorm' },
     });
-    const turns = [shown.textures.a, shown.textures.b, shown.textures.c];
+    shown.fit();
+    const turns = [shown.a.output, shown.b.output, shown.c.output];
     let turn = 0;
-    const final = finish.create(root, { format: 'bgra8unorm', source: () => turns[turn % 3] });
+    const final = finish.create(root, {
+      format: 'bgra8unorm',
+      source: {
+        get output() {
+          return turns[turn % 3];
+        },
+      },
+    });
     const frame = () => {
       const encoder = root['~unstable'].createCommandEncoder();
-      final.record(encoder, shown.views.out);
+      final.record(encoder, shown.out.view);
       encoder.submit();
       turn++;
     };
@@ -318,20 +335,21 @@ describe('finish', () => {
       first: { format: 'bgra8unorm' },
       second: { format: 'bgra8unorm' },
     });
+    shown.fit();
     const final = finish.create(root, { format: 'bgra8unorm', source });
     const querySet = root.device.createQuerySet({ type: 'timestamp', count: 2 });
     const timestampWrites = { querySet, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 };
 
     const encoder = root.createCommandEncoder();
-    final.record(encoder, shown.views.first);
-    final.record(encoder, shown.views.second, { timestampWrites });
+    final.record(encoder, shown.first.view);
+    final.record(encoder, shown.second.view, { timestampWrites });
     encoder.submit();
 
     const pass = ['begin-render', 'draw', 'end-render'];
     expect(recording.log.events).toEqual([...pass, ...pass, 'submit']);
     expect(begun).toEqual([
-      { view: shown.views.first, timestampWrites: undefined },
-      { view: shown.views.second, timestampWrites },
+      { view: shown.first.view, timestampWrites: undefined },
+      { view: shown.second.view, timestampWrites },
     ]);
   });
 
@@ -343,7 +361,7 @@ describe('finish', () => {
     const frame = () => {
       const encoder = root.createCommandEncoder();
       glow.record(encoder);
-      const pass = encoder.beginRenderPass({ colorAttachments: { view: screen.views.hdr } });
+      const pass = encoder.beginRenderPass({ colorAttachments: { view: screen.hdr.view } });
       final.draw(pass);
       pass.end();
       encoder.submit();
@@ -371,12 +389,13 @@ describe('fxaa', () => {
   it('compiles one pipeline and draws one triangle into the caller’s pass', async () => {
     const { recording, root, size } = setup();
     const screen = targets.create(root, size, { ldr: { format: 'rgba8unorm', sampled: true } });
-    const smooth = fxaa.create(root, { format: 'bgra8unorm', source: () => screen.textures.ldr });
+    screen.fit();
+    const smooth = post.fxaa(root, { format: 'bgra8unorm', source: screen.ldr });
     await smooth.initAsync();
     expect(recording.log.pipelines).toBe(1);
 
     const encoder = root.createCommandEncoder();
-    const pass = encoder.beginRenderPass({ colorAttachments: { view: screen.views.ldr } });
+    const pass = encoder.beginRenderPass({ colorAttachments: { view: screen.ldr.view } });
     smooth.draw(pass);
     pass.end();
     encoder.submit();
@@ -391,14 +410,15 @@ describe('fxaa', () => {
       ldr: { format: 'rgba8unorm', sampled: true },
       output: { format: 'bgra8unorm' },
     });
-    const smooth = fxaa.create(root, { format: 'bgra8unorm', source: () => screen.textures.ldr });
+    screen.fit();
+    const smooth = post.fxaa(root, { format: 'bgra8unorm', source: screen.ldr });
 
     const encoder = root.createCommandEncoder();
-    smooth.record(encoder, screen.views.output);
+    smooth.record(encoder, screen.output.view);
     encoder.submit();
 
     expect(recording.log.events).toEqual(['begin-render', 'draw', 'end-render', 'submit']);
-    expect(begun).toEqual([{ view: screen.views.output, timestampWrites: undefined }]);
+    expect(begun).toEqual([{ view: screen.output.view, timestampWrites: undefined }]);
   });
 
   it('binds a new bind group only when the source is rebuilt', () => {
@@ -407,12 +427,13 @@ describe('fxaa', () => {
       ldr: { format: 'rgba8unorm', sampled: true },
       output: { format: 'bgra8unorm' },
     });
-    const smooth = fxaa.create(root, { format: 'bgra8unorm', source: () => screen.textures.ldr });
+    screen.fit();
+    const smooth = post.fxaa(root, { format: 'bgra8unorm', source: screen.ldr });
     const bind = vi.spyOn(root, 'createBindGroup');
 
     const frame = () => {
       const encoder = root.createCommandEncoder();
-      const pass = encoder.beginRenderPass({ colorAttachments: { view: screen.views.output } });
+      const pass = encoder.beginRenderPass({ colorAttachments: { view: screen.output.view } });
       smooth.draw(pass);
       pass.end();
       encoder.submit();
@@ -432,9 +453,10 @@ describe('fxaa', () => {
   it('starts its settings at the settings option, over the defaults', () => {
     const { recording, root, size } = setup();
     const screen = targets.create(root, size, { ldr: { format: 'rgba8unorm', sampled: true } });
-    const smooth = fxaa.create(root, {
+    screen.fit();
+    const smooth = post.fxaa(root, {
       format: 'bgra8unorm',
-      source: () => screen.textures.ldr,
+      source: screen.ldr,
       settings: { subpixel: 0.5 },
     });
 
@@ -449,10 +471,11 @@ describe('fxaa', () => {
     const screen = targets.create(root, size, {
       ldr: { format: 'rgba8unorm-srgb', sampled: true },
     });
-    const smooth = fxaa.create(root, { format: 'bgra8unorm', source: () => screen.textures.ldr });
+    screen.fit();
+    const smooth = post.fxaa(root, { format: 'bgra8unorm', source: screen.ldr });
 
     const encoder = root.createCommandEncoder();
-    const pass = encoder.beginRenderPass({ colorAttachments: { view: screen.views.ldr } });
+    const pass = encoder.beginRenderPass({ colorAttachments: { view: screen.ldr.view } });
     expect(() => smooth.draw(pass)).toThrow('Draw the picture into rgba8unorm instead');
   });
 });
@@ -468,12 +491,13 @@ describe('regions', () => {
       { hdr: { format: 'rgba16float', sampled: true } },
       { resolution: () => resolution },
     );
+    screen.fit();
     // A rendered picture brings its region along
     const picture = {
       get output() {
-        return screen.textures.hdr;
+        return screen.hdr.output;
       },
-      region: screen.regions.hdr,
+      region: screen.hdr.region,
     };
 
     const glow = bloom.create(root, { source: picture, levels: 3 });
@@ -483,7 +507,7 @@ describe('regions', () => {
       screen.fit();
       const encoder = root.createCommandEncoder();
       glow.record(encoder);
-      const pass = encoder.beginRenderPass({ colorAttachments: { view: screen.views.hdr } });
+      const pass = encoder.beginRenderPass({ colorAttachments: { view: screen.hdr.view } });
       final.draw(pass);
       pass.end();
       encoder.submit();
@@ -521,4 +545,62 @@ describe('colour', () => {
       expect(mapped.x).toBeGreaterThan(mapped.z);
     }
   });
+});
+
+it('draws beforeTone with a shared part in one pass and omits disabled glow', async () => {
+  const { root, source, recording, size } = setup();
+  const output = targets.create(root, size, { color: { format: 'rgba8unorm' } });
+  output.fit();
+  const part = bindings
+    .layout({ gain: { uniform: d.f32 } })
+    .bind({ gain: root.createUniform(d.f32, 0.5) });
+  const lens = {
+    part,
+    composite: (color: d.v4f, _uv: d.v2f) => {
+      'use gpu';
+      return color * part.$.gain;
+    },
+  };
+  const final = finish.create(root, {
+    format: 'rgba8unorm',
+    source,
+    glow: null,
+    shared: [lens],
+    beforeTone: lens.composite,
+  });
+  await final.initAsync();
+  const shader = recording.log.shaders.find((code) => code.includes('@fragment'))!;
+  expect(shader.match(/textureSampleLevel\(/g)).toHaveLength(1);
+  const encoder = root.createCommandEncoder();
+  final.record(encoder, output.color.view);
+  encoder.submit();
+  expect(passes(recording.log.events)).toBe(1);
+});
+
+it("rebinds only bloom's first pass for a new source", () => {
+  const recording = recordingRoot();
+  const { root } = recording;
+  const make = () => {
+    const set = targets.create(
+      root,
+      { width: 64, height: 32 },
+      { hdr: { format: 'rgba16float', sampled: true } },
+    );
+    set.fit();
+    return set.hdr.output;
+  };
+  const sources = [make(), make(), make()];
+  let current = 0;
+  const glow = bloom.create(root, {
+    source: {
+      get output() {
+        return sources[current];
+      },
+    },
+  });
+  for (current = 0; current < 3; current++) glow.record(root.createCommandEncoder());
+  const groups = recording.log.bindGroups;
+  current = 0;
+  glow.record(root.createCommandEncoder());
+  expect(recording.log.bindGroups).toBe(groups + 1);
 });

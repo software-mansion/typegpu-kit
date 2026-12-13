@@ -5,7 +5,7 @@ import {
   pipelines,
   shading,
   trails,
-  type CameraBase,
+  type Frame,
   type Lighting,
 } from '@typegpu/kit';
 import type { Inject } from '@typegpu/kit/inject';
@@ -210,11 +210,11 @@ export const FIREWORKS = { wind: 1.4, light: 1, smoke: 1 };
  * lighting, which reads their lights, then pass both to `createFireworks`, whose shells burst
  * into the flashes and whose smoke the lighting lights.
  */
-export function createFlashes(root: TgpuRoot, camera: CameraBase, options: { step: number }) {
+export function createFlashes(root: TgpuRoot, options: { step: number }) {
   const { step } = options;
   /** Multiplies the flashes' light. */
   const brightness = root.createUniform(d.f32, FIREWORKS.light);
-  const flashes = particles.create(root, camera, {
+  const flashes = particles.create(root, {
     label: 'flashes',
     capacity: FLASHES,
     particle: Flash,
@@ -254,7 +254,6 @@ export function createFlashes(root: TgpuRoot, camera: CameraBase, options: { ste
 }
 
 interface FireworksOptions {
-  readonly camera: CameraBase;
   /** The length of a step in seconds. */
   readonly step: number;
   /** Cached Perlin gradients for smoke. */
@@ -271,7 +270,7 @@ export function createFireworks(
   root: TgpuRoot,
   flashes: Flashes,
   light: Lighting,
-  { camera, step, noise, capacity }: FireworksOptions,
+  { step, noise, capacity }: FireworksOptions,
 ) {
   /** Metres a second the wind blows smoke, across the lake along x. */
   const wind = root.createUniform(d.f32, FIREWORKS.wind);
@@ -293,7 +292,7 @@ export function createFireworks(
     return SMOKE_SHARE * shading.falloff(std.max(distance, core), range);
   };
 
-  const smoke = particles.create(root, camera, {
+  const smoke = particles.create(root, {
     label: 'smoke',
     capacity: capacity.smoke,
     step,
@@ -327,7 +326,7 @@ export function createFireworks(
       .pipe(noise.inject()),
   });
 
-  const embers = particles.create(root, camera, {
+  const embers = particles.create(root, {
     label: 'embers',
     capacity: capacity.embers,
     step,
@@ -356,7 +355,7 @@ export function createFireworks(
     );
   };
 
-  const stars = particles.create(root, camera, {
+  const stars = particles.create(root, {
     label: 'stars',
     capacity: capacity.stars,
     particle: Star,
@@ -414,7 +413,7 @@ export function createFireworks(
     },
   });
 
-  const shells = particles.create(root, camera, {
+  const shells = particles.create(root, {
     label: 'shells',
     capacity: capacity.shells,
     particle: Shell,
@@ -573,8 +572,8 @@ export function createFireworks(
      * Records frame spawning, fixed steps and live lists in one compute pass, drawn `ahead`
      * seconds past the last step.
      */
-    record(pass: TgpuComputePass, steps: number, ahead: number) {
-      shells.spawn(pass);
+    record(pass: TgpuComputePass, frame: Frame, steps: number, ahead: number) {
+      shells.spawn(pass, frame);
       for (let i = 0; i < steps; i++) {
         shells.step(pass);
         stars.step(pass);

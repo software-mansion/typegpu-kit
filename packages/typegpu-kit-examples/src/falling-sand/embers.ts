@@ -1,4 +1,4 @@
-import { type CameraBase, type Counters, Particle, particles } from '@typegpu/kit';
+import { type Counters, Particle, particles } from '@typegpu/kit';
 import { randf } from '@typegpu/noise';
 import { d, std, type TgpuRoot } from 'typegpu';
 import { BURN_LIFE, type Cells, cellOf, HEIGHT, Kind, Matter, matterOf } from './cells.ts';
@@ -35,13 +35,12 @@ const glowing = (ember: Particle, local: d.v2f) => {
 export function createEmbers(
   root: TgpuRoot,
   options: {
-    readonly camera: CameraBase;
     readonly step: number;
     readonly cells: Cells;
     readonly counts: Pick<Counters<'burnt'>, 'add'>;
   },
 ) {
-  const { camera, step, cells, counts } = options;
+  const { step, cells, counts } = options;
 
   const land = (ember: Particle) => {
     'use gpu';
@@ -65,7 +64,7 @@ export function createEmbers(
     return next;
   };
 
-  const sparks = particles.create(root, camera, {
+  const sparks = particles.create(root, {
     capacity: CAPACITY,
     step,
     dimensions: 2,

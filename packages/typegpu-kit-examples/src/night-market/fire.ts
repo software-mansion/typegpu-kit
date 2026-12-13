@@ -52,13 +52,9 @@ const shrink = (flame: Particle, corner: d.v2f) => {
 };
 
 /** Flames licking up from the logs at `at` and embers drifting up into the rain. */
-export function createFire(
-  root: TgpuRoot,
-  view: cameras.CameraBase,
-  options: { step: number; at: Vec3 },
-) {
+export function createFire(root: TgpuRoot, options: { step: number; at: Vec3 }) {
   const { step, at } = options;
-  const fire = particles.create(root, view, {
+  const fire = particles.create(root, {
     capacity: 512,
     step,
     update: rise,

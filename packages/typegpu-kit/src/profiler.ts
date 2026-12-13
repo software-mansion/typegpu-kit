@@ -1,5 +1,5 @@
 import { d, type TgpuCommandEncoder, type TgpuRoot } from 'typegpu';
-import { encoderOf, type Frame, type Outcome } from './frames.ts';
+import { encoderOf, identityOf, onSettle, type Frame, type Outcome } from './frames.ts';
 import { staging } from './staging.ts';
 
 /** Specifies timestamp writes for a pass descriptor or `pipeline.withTimestampWrites`. */
@@ -64,7 +64,7 @@ export const untimedFrame = (frame: Frame | TgpuCommandEncoder, writes: Timestam
   encoderOf(frame).beginComputePass({ timestampWrites: writes }).end();
 };
 
-/** Adds timing to a recording method through `{ timestampWrites: timer.writes() }`. */
+/** Adds timing to a recording method through `{ timestampWrites: timer.writes(frame) }`. */
 export interface Timed {
   /** Supplies a timer's writes for the passes. Without them, passes run untimed. Default none. */
   readonly timestampWrites?: TimestampWrites | undefined;
@@ -119,7 +119,7 @@ export interface Timing {
   readonly count: number;
   /** Reports the newest sample in milliseconds, or undefined before any samples. */
   readonly last: number | undefined;
-  /** Gives the frame index or zero-based raw encoder number for `last`, or -1 before any samples. */
+  /** Gives the frame index for `last`, or -1 before any samples. */
   readonly lastFrame: number;
 }
 
@@ -140,7 +140,7 @@ export interface Timer extends Timing {
    * frame that records the pass, as you record it: a timing starts no earlier than the one marked
    * before it.
    */
-  writes(): TimestampWrites | undefined;
+  writes(frame: Frame): TimestampWrites | undefined;
 }
 
 export interface Profiler extends Disposable {
@@ -163,9 +163,7 @@ export interface Profiler extends Disposable {
    * Resolves the frame's timestamps and maps them after the submit. Call it after the timed passes.
    * A second call in the same frame, or a call after `destroy`, records nothing.
    */
-  capture(frame: Frame | TgpuCommandEncoder): void;
-  /** Maps a raw encoder's capture after you submit it. Pass `'discarded'` if you abandon it. */
-  pump(outcome?: Outcome): void;
+  capture(frame: Frame): void;
   /** Destroys the query set and buffers. */
   destroy(): void;
 }
@@ -212,9 +210,7 @@ export function create(root: TgpuRoot, options: Options = {}): Profiler {
   const lastFrames = new Float64Array(series).fill(-1);
   const scratch = new Float64Array(samples);
   // The timers marked this frame, in the order their passes were recorded
-  const used = new Uint8Array(capacity);
-  const sequence = new Uint16Array(capacity);
-  let marks = 0;
+  const pending = new WeakMap<object, number[]>();
   // Each timer's last start and end read back, warm-up frames included. A timer marked in a frame
   // that threw before `capture`, or whose pass wasn't recorded, still holds the timestamps an
   // earlier frame wrote
@@ -334,8 +330,6 @@ export function create(root: TgpuRoot, options: Options = {}): Profiler {
     : undefined;
   const destroy = () => {
     destroyed = true;
-    used.fill(0);
-    marks = 0;
     querySet?.destroy();
     resolved?.destroy();
     ring?.destroy();
@@ -377,11 +371,18 @@ export function create(root: TgpuRoot, options: Options = {}): Profiler {
         get share() {
           return median(capacity + 1 + i);
         },
-        writes() {
-          if (!used[i]) {
-            used[i] = 1;
-            sequence[marks++] = i;
+        writes(frame) {
+          if (!writes || destroyed) return undefined;
+          const tick = identityOf(frame);
+          let marks = pending.get(tick);
+          if (!marks) {
+            onSettle(frame, (_outcome: Outcome) => {
+              pending.delete(tick);
+            });
+            marks = [];
+            pending.set(tick, marks);
           }
+          if (!marks.includes(i)) marks.push(i);
           return writes;
         },
       };
@@ -392,19 +393,17 @@ export function create(root: TgpuRoot, options: Options = {}): Profiler {
 
     capture(frame) {
       if (!ring || destroyed) return;
-      const recorded = marks;
-      used.fill(0);
-      marks = 0;
+      const marks = pending.get(identityOf(frame));
+      if (!marks) return;
       const slot = ring.take(frame);
-      if (slot < 0 || recorded === 0) return;
+      if (slot < 0) return;
 
       ring.copy(frame, slot, timers.length * 16);
-      timed[slot].set(sequence);
-      timedCount[slot] = recorded;
-      timedFrame[slot] = ring.index;
+      timed[slot].set(marks);
+      timedCount[slot] = marks.length;
+      timedFrame[slot] = frame.index;
     },
 
-    pump: ring?.pump ?? inert,
     destroy,
     [Symbol.dispose]: destroy,
   };

@@ -1,4 +1,8 @@
-import { cameras, lines, passes, targets, type CameraBase } from '@typegpu/kit';
+import * as frames from '../../src/frames.ts';
+import * as cameras from '../../src/cameras.ts';
+import * as lines from '../../src/render/lines.ts';
+import * as passes from '../../src/passes.ts';
+import * as targets from '../../src/targets.ts';
 import { caps, joins } from '@typegpu/kit/geometry';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
@@ -46,7 +50,7 @@ async function readDepth(root: TgpuRoot, texture: GPUTexture) {
 async function drawn(
   root: TgpuRoot,
   set: lines.Lines,
-  view: CameraBase = flat(root),
+  view: cameras.View = flat(root),
   pixelRatio = 1,
 ) {
   const screen = targets.create(
@@ -54,11 +58,24 @@ async function drawn(
     { width: SIZE, height: SIZE, pixelRatio },
     { color: { format: 'rgba8unorm' } },
   );
-  const into = passes.create(root, screen, { color: passes.color }).pipe(view.inject());
-  const encoder = root.createCommandEncoder();
-  into.record(encoder, into.add(set.drawing));
-  encoder.submit();
-  const red = await readRed(root, root.unwrap(screen.textures.color));
+  screen.fit();
+  const into = passes
+    .create(root, {
+      color: {
+        width: screen.width,
+        height: screen.height,
+        pixelRatio: screen.pixelRatio,
+        format: screen.color.format,
+        view: () => screen.color.view,
+      },
+    })
+    .pipe(view.inject());
+  const host = frames.manual();
+  const frame = host.begin(root.createCommandEncoder(), 0);
+  into.record(frame, into.add(set.drawing));
+  frame.encoder.submit();
+  host.settle(frame, 'submitted');
+  const red = await readRed(root, root.unwrap(screen.color.output));
   into.destroy();
   screen.destroy();
   return red;
@@ -281,8 +298,9 @@ it('lays a cap that reaches back along its segment at the segment depth there', 
     { width: SIZE, height: SIZE },
     { color: { format: 'rgba8unorm' }, depth: { format: 'depth24plus' } },
   );
+  screen.fit();
   const into = passes
-    .create(root, screen, { color: passes.color, depth: passes.depth })
+    .create(root, { color: screen.color, depth: screen.depth })
     .pipe(view.inject());
   const options = { capacity: 1, length: 2, blend: 'opaque', startCap: caps.butt } as const;
   // A wide green band receding along the ground, and a red arrow lying just over it
@@ -298,7 +316,7 @@ it('lays a cap that reaches back along its segment at the segment depth there', 
       sets.map((set) => into.add(set.drawing)),
     );
     encoder.submit();
-    return sum(await readRed(root, root.unwrap(screen.textures.color)));
+    return sum(await readRed(root, root.unwrap(screen.color.output)));
   };
   const alone = await red(arrow);
   expect(await red(ground, arrow)).toBeGreaterThan(alone * 0.95);
@@ -454,18 +472,18 @@ it('hides what lies behind an opaque line, with and without multisampling', asyn
         depth: { format: 'depth24plus', samples },
       },
     );
+    screen.fit();
     const into = passes
-      .create(
-        root,
-        screen,
-        { drawn: passes.color, depth: passes.depth },
-        samples > 1 ? { resolve: { drawn: 'color' } } : {},
-      )
+      .create(root, {
+        color: screen.drawn,
+        depth: screen.depth,
+        ...(samples > 1 && { resolve: screen.color }),
+      })
       .pipe(view.inject());
     const encoder = root.createCommandEncoder();
     into.record(encoder, [into.add(front.drawing), into.add(behind.drawing)]);
     encoder.submit();
-    const shown = samples > 1 ? screen.textures.color : screen.textures.drawn;
+    const shown = samples > 1 ? screen.color.output : screen.drawn.output;
     const red = await readRed(root, root.unwrap(shown));
     // Where they cross, the front line's green and blue stay 0, so only red shows; read green
     const green = await readChannel(root, root.unwrap(shown), 1);
@@ -486,7 +504,8 @@ it('draws an opaque line into depth alone at its own width, and a blended one no
     { width: SIZE, height: SIZE },
     { depth: { format: 'depth32float' } },
   );
-  const shadow = passes.create(root, screen, { depth: passes.depth }).pipe(view.inject());
+  screen.fit();
+  const shadow = passes.create(root, { depth: screen.depth }).pipe(view.inject());
   const written = async (blend: lines.Blend) => {
     // Four points wide about the boundary between rows 31 and 32
     const set = lines.create(root, { capacity: 1, length: 2, units: 'points', blend });
@@ -494,7 +513,7 @@ it('draws an opaque line into depth alone at its own width, and a blended one no
     const encoder = root.createCommandEncoder();
     shadow.record(encoder, shadow.add(set.drawing));
     encoder.submit();
-    const depth = await readDepth(root, root.unwrap(screen.textures.depth));
+    const depth = await readDepth(root, root.unwrap(screen.depth.output));
     return column(depth, 32).filter((value) => value < 1).length;
   };
 
@@ -566,13 +585,15 @@ it('draws a thin line in points continuously at a shallow angle, with and withou
 
   const size = { width: SIZE, height: SIZE };
   const single = targets.create(root, size, { drawn: { format: 'rgba8unorm' } });
-  const once = passes.create(root, single, { drawn: passes.color }).pipe(view.inject());
+  single.fit();
+  const once = passes.create(root, { color: single.drawn }).pipe(view.inject());
   const multi = targets.create(root, size, {
     drawn: { format: 'rgba8unorm', samples: 4 },
     color: { format: 'rgba8unorm' },
   });
+  multi.fit();
   const resolved = passes
-    .create(root, multi, { drawn: passes.color }, { resolve: { drawn: 'color' } })
+    .create(root, { color: multi.drawn, resolve: multi.color })
     .pipe(view.inject());
   const check = async (into: typeof once, shown: GPUTexture) => {
     for (const [set, share] of [
@@ -591,8 +612,8 @@ it('draws a thin line in points continuously at a shallow angle, with and withou
     }
   };
 
-  await check(once, root.unwrap(single.textures.drawn));
-  await check(resolved, root.unwrap(multi.textures.color));
+  await check(once, root.unwrap(single.drawn.output));
+  await check(resolved, root.unwrap(multi.color.output));
   for (const each of [once, resolved, single, multi]) each.destroy();
   root.destroy();
 });

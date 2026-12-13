@@ -6,7 +6,12 @@ import { recordingRoot } from '../src/testing.ts';
 
 const Item = d.struct({ position: d.vec3f });
 
-function setup(options: Partial<grid.Options<typeof Item>> = {}, workgroups?: number) {
+function setup(
+  options: Partial<
+    Extract<grid.Options<typeof Item>, { capacity: number; item: typeof Item }>
+  > = {},
+  workgroups?: number,
+) {
   const recording = recordingRoot({
     limits: workgroups ? { maxComputeWorkgroupsPerDimension: workgroups } : {},
   });
@@ -80,6 +85,32 @@ describe('grid', () => {
     expect(sorted.recording.log.events).toEqual(around(...Array<string>(4).fill('dispatch')));
   });
 
+  it('allocates the four block buffers only on request', () => {
+    const plain = setup();
+    const blocked = setup({ blocks: true });
+    step(plain.root, plain.cells);
+    step(blocked.root, blocked.cells);
+    expect(blocked.recording.log.counts().buffers - plain.recording.log.counts().buffers).toBe(4);
+    expect(() => plain.cells.dispatchBlocks({ dispatchWorkgroupsIndirect() {} })).toThrow('blocks');
+    expect(plain.cells.sorted.capacity).toBe(256);
+    expect(plain.cells.sorted.workgroupSize).toBe(64);
+  });
+
+  it('accepts one live source or dense list and rejects mixed inputs', () => {
+    const { root } = recordingRoot();
+    const common = { low: d.vec3f(), size: d.vec3f(2), sight: 1, position: () => d.vec3f() };
+    const list = { capacity: 2, count: () => 1, slot: () => 99 };
+    const live = { capacity: 100, alive: () => true };
+    expect(() => {
+      // @ts-expect-error -- a list supplies its own capacity and slots
+      grid.create(root, { ...common, list, ...live });
+    }).toThrow('either list or a live source');
+    expect(() => {
+      // @ts-expect-error -- dense inputs use list
+      grid.create(root, { ...common, rows: list });
+    }).toThrow('either list or a live source');
+  });
+
   it('lets a kernel walk it with nothing piped', () => {
     const { root, cells } = setup();
     const probe = tgpu.computeFn({ workgroupSize: [1] })(() => {
@@ -100,6 +131,10 @@ describe('grid', () => {
     const places = root.createReadonly(d.arrayOf(d.vec3f, 256));
     const cells = grid.create(root, {
       capacity: 256,
+      alive: () => {
+        'use gpu';
+        return true;
+      },
       low: d.vec3f(-4, 0, -4),
       size: d.vec3f(8, 2, 8),
       sight: 1,

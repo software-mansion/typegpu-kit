@@ -54,7 +54,7 @@ export const defaults = {
   beams: true,
   embers: true,
   /** Chooses scene outputs for embers, or excludes their motion so underlying motion remains. */
-  into: 'scene' as 'scene' | "scene.without('motion')",
+  into: 'scene' as 'scene' | 'without motion',
   /**
    * Chooses rotation history or a plain uniform. History gives last-frame vertices the last-
    * frame angle. A uniform gives both frames the current angle.
@@ -112,10 +112,10 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
 
   // One TAA resolves at the drawn size, the other up to the canvas's
   const resolved = {
-    region: screen.regions.hdr,
-    source: () => screen.textures.hdr,
-    motion: () => screen.textures.motion,
-    depth: () => screen.textures.depth,
+    camera: view,
+    source: screen.hdr,
+    motion: screen.motion,
+    depth: screen.depth,
   };
   const aa = taa.create(root, resolved);
   const up = taa.create(root, { ...resolved, size: surface });
@@ -132,17 +132,16 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     'use gpu';
     return up.jitter(aa.jitter(position));
   };
-  const scene = passes
-    .create(
-      root,
-      screen,
-      { hdr: passes.color, motion: taa.motion, depth: passes.depth },
-      { jitter },
-    )
-    .pipe(view.inject());
+  const scene = passes.create(root, {
+    color: screen.hdr,
+    depth: screen.depth,
+    camera: view,
+    outputs: { motion: { target: screen.motion, write: taa.motion } },
+    jitter,
+  });
 
   const lattice = createLattice(root);
-  const embers = particles.create(root, view, {
+  const embers = particles.create(root, {
     capacity: EMBERS,
     step: sim.step,
     update: rise,
@@ -163,7 +162,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   const skyDrawn = scene.add(sky);
   const rising = {
     scene: scene.add(embers.drawing),
-    "scene.without('motion')": scene.without('motion').add(embers.drawing),
+    'without motion': scene.without(scene.outputs.motion).add(embers.drawing),
   };
 
   const glow = bloom.create(root, { source: picture });
@@ -175,11 +174,11 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   });
   const motion = createMotionView(root, {
     format: surface.format,
-    motion: () => screen.textures.motion,
+    motion: screen.motion,
   });
   const depth = createDepthView(root, view, {
     format: surface.format,
-    depth: () => screen.textures.depth,
+    depth: screen.depth,
   });
   const outputs = { picture: final, motion, depth };
 
@@ -200,7 +199,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       into: {
         label: 'ember outputs',
         folder: 'passes',
-        options: ['scene', "scene.without('motion')"],
+        options: ['scene', 'without motion'],
       },
       turn: { label: 'rotation source', folder: 'passes', options: ['history', 'uniform'] },
     },
@@ -230,7 +229,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       }
 
       const compute = frame.encoder.beginComputePass();
-      embers.spawn(compute);
+      embers.spawn(compute, frame);
       for (let steps = sim.update(frame.dt); steps > 0; steps--) embers.step(compute);
       embers.compact(compute, sim.ahead);
       compute.end();

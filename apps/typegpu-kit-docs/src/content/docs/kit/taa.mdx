@@ -9,7 +9,7 @@ import Hidden from '../../../components/album/Hidden.astro';
 import Rules from '../../../components/site/Rules.astro';
 import TaaSamples from '../../../components/viz/TaaSamples.astro';
 
-With one sample per pixel, angled edges form steps, and thin lines shimmer as they move. [MSAA](/kit/targets/) takes multiple samples in each drawing pass, and [FXAA](/kit/fxaa/) smooths the finished picture. TAA distributes samples across frames. Each frame offsets the scene by a fraction of a pixel. The resolve blends it with the previous image using motion to find each surface's previous position.
+With one sample per pixel, angled edges form steps, and thin lines shimmer as they move. [MSAA](/kit/targets/) takes multiple samples in each drawing pass, and [FXAA](/kit/finish/#fxaa) smooths the finished picture. TAA distributes samples across frames. Each frame offsets the scene by a fraction of a pixel. The resolve blends it with the previous image using motion to find each surface's previous position.
 
 <Hidden card="lattice">
   <ExampleFigure
@@ -43,19 +43,18 @@ const screen = targets.create(root, surface, {
   depth: { format: 'depth24plus', sampled: true },
 });
 const aa = taa.create(root, {
-  source: () => screen.textures.hdr,
-  motion: () => screen.textures.motion,
-  depth: () => screen.textures.depth,
+  source: screen.hdr,
+  motion: screen.motion,
+  depth: screen.depth,
   camera: view,
 });
-const scene = passes
-  .create(
-    root,
-    screen,
-    { hdr: passes.color, motion: taa.motion, depth: passes.depth },
-    { jitter: aa.jitter },
-  )
-  .pipe(view.inject());
+const scene = passes.create(root, {
+  color: screen.hdr,
+  depth: screen.depth,
+  camera: view,
+  outputs: { motion: { target: screen.motion, write: taa.motion } },
+  jitter: aa.jitter,
+});
 const drawn = scene.add(beams); // a drawing, such as the lattice's beams
 const final = finish.create(root, { format: surface.format, source: aa });
 
@@ -69,20 +68,20 @@ final.record(frame, surface.view(frame));
 
 <Rules>
 
-- **Motion** `taa.motion` writes each surface's movement since the previous frame in UV coordinates. It reruns vertex code with [`history.previously`](/kit/history/) to read the previous camera and other `temporal` fills.
-- **Object motion** All renderers include camera motion. Object motion requires vertex code to read temporal state. Particles use velocity, and the lattice stores its turn in a [history](/kit/history/#in-a-drawing). [Skinned poses](/kit/poses/#motion-vectors) keep last frame's joints, so posed joints show their own motion.
+- **Motion** `taa.motion` writes each surface's movement since the previous frame in UV coordinates. It reruns vertex code with [`history.previously`](/kit/passes/#history) to read the previous camera and other `temporal` fills.
+- **Object motion** All renderers include camera motion. Object motion requires vertex code to read temporal state. Particles use velocity, and the lattice stores its turn in a [history](/kit/passes/#in-a-drawing). [Skinned poses](/kit/instances/#motion-vectors) keep last frame's joints, so posed joints show their own motion.
 - **Rows** By default, instances, trails and text include only camera motion. A set of instances or a table created with [`history: true`](/kit/instances/#motion) gives each row that moves its own motion, whether `write` or a kernel moved it.
-- **Still vertices** Renderers with stationary vertices, such as a full-screen sky, use `scene.without('motion')`. See [Passes](/kit/passes/#what-each-target-gets) for their outputs.
+- **Still vertices** Renderers with stationary vertices, such as a full-screen sky, use `scene.without(scene.outputs.motion)`. See [Passes](/kit/passes/#what-each-target-gets) for their outputs.
 - **Unwritten pixels** Unwritten motion pixels retain the `taa.motion` clear value, and `taa.written(motion)` is false for them in a shader of yours. With `camera` and `depth`, the resolve reconstructs surface position from depth and applies camera motion. Otherwise those pixels stay fixed.
 - **Depth** `depth` is required. Pass `null` for a picture drawn without depth, such as a 2D game: the resolve then reads motion at each pixel, and pixels without motion stay in place.
 - **Without motion** Omit `motion` when no drawing's vertices move, as in the ray-marched [jelly slider](/examples/jelly-world/). The resolve then binds no motion texture, and the scene writes no motion target. With `camera` and `depth`, every pixel follows the camera. Without them, history stays at each pixel, which suits a still camera.
 - **Jitter** Jitter cycles through 8 subpixel offsets, or more [at `size`](#drawing-below-the-output-size). GPU copies advance it after each resolve without per-frame CPU writes. `aa.offset` holds the current clip-space offset for custom jitter shaders. In a full-screen shader, use `aa.unjitter(uv)` to trace a ray through the same sample as the jittered geometry. UV starts at the top left.
 - **The resolve** The resolve clamps previous colour within `spread` standard deviations of nearby current colours. It takes `blend` of the current frame and downweights bright values in both frames. With `depth`, each pixel uses motion from the nearest surrounding surface.
-- **Compiling** `await aa.initAsync()` compiles the resolve and binds both histories to the current source, so recording binds nothing new until a source or size changes.
+- **Compiling** `await aa.initAsync()` compiles the resolve. The first recording binds its source and histories.
 - **Resetting** Call `reset()` after a camera cut. Resizing, region changes and `enable(true)` also reset history. A frame that throws before it submits the resolve leaves history as it was.
 - **Turning off** After `enable(false)`, jitter is zero, `record` records nothing and `output` is the source, so keep calling `record` and keep `aa` as the next pass's source.
 - **As a source** Give bloom `source: aa` to bloom the antialiased picture. Every post-processing `source` takes `aa` and reads its `output` and `region` at each call, because output alternates between two textures.
-- **Recording** `record` takes the frame or an encoder. `record(frame, { timestampWrites })` times the resolve under a [profiler](/kit/profiler/) timer.
+- **Recording** `record` takes the frame or an encoder. `record(frame, { timestampWrites })` times the resolve under a [profiler](/kit/testing/#profiler) timer.
 
 </Rules>
 
@@ -90,49 +89,9 @@ final.record(frame, surface.view(frame));
 
 ## Drawing below the output size
 
-Drawing fewer pixels saves fragment work, and stretching the smaller picture to the canvas blurs it. Over a jitter cycle, TAA samples each output pixel at many positions, so it can rebuild detail finer than one drawn pixel. Draw at two thirds in the edge figure above to watch it rebuild one edge. Give it `size`, and it resolves a scene drawn at a lower [resolution](/kit/targets/#resolution-scale) up to that size:
+Pass the colour, depth and motion handles directly. The `camera` can be any `cameras.View`. The resolve reads the current textures after a resize.
 
-```ts twoslash
-import { d, tgpu } from 'typegpu';
-import { cameras, finish, passes, targets, type Frame } from '@typegpu/kit';
-import * as web from '@typegpu/kit/web';
-const root = await tgpu.init();
-const surface = web.surface(root, document.querySelector('canvas')!);
-const view = cameras.orbit(root, { size: surface, target: [0, 0, 0], distance: 6 });
-declare const frame: Frame;
-declare const beams: passes.Drawing<d.WgslStruct<{ position: d.Vec4f }>, { color: d.v4f }>;
-// ---cut---
-import { taa } from '@typegpu/kit';
-
-const settings = { scale: 0.67 }; // two thirds of each side
-const screen = targets.create(
-  root,
-  surface,
-  {
-    hdr: { format: 'rgba16float', sampled: true },
-    motion: { format: 'rg16float', sampled: true },
-    depth: { format: 'depth24plus', sampled: true },
-  },
-  { resolution: () => settings.scale },
-);
-const aa = taa.create(root, {
-  source: () => screen.textures.hdr,
-  region: screen.regions.hdr,
-  size: surface,
-  motion: () => screen.textures.motion,
-  depth: () => screen.textures.depth,
-  camera: view,
-});
-const scene = passes
-  .create(
-    root,
-    screen,
-    { hdr: passes.color, motion: taa.motion, depth: passes.depth },
-    { jitter: aa.jitter },
-  )
-  .pipe(view.inject());
-const final = finish.create(root, { format: surface.format, source: aa });
-```
+Drawing fewer pixels saves fragment work, and stretching the smaller picture to the canvas blurs it. Over a jitter cycle, TAA samples each output pixel at many positions, so it can rebuild detail finer than one drawn pixel. Draw at two thirds in the edge figure above to watch it rebuild one edge. Give it `size`, and it resolves a scene drawn at a lower [resolution](/kit/targets/#resolution-scale) up to that size.
 
 <Rules>
 
@@ -140,7 +99,7 @@ const final = finish.create(root, { format: surface.format, source: aa });
 - **Reconstruction** Each output pixel rebuilds the frame from the nine drawn pixels around it, weighted by where this frame's jitter placed each one. A frame whose samples land far from the pixel counts for less.
 - **Moving eye** With `depth` and a camera, where the eye's move shifts the nearest surface by a drawn pixel or more a frame, each frame counts as much as at the drawn size, so near surfaces don't smear across far ones.
 - **Jitter** Jitter stays within a drawn pixel. It takes 8 offsets for each output pixel a drawn pixel covers: 18 at two thirds of each side.
-- **Changing scale** History keeps through changes to the region, so the scale can follow [`dynamicResolution`](/kit/profiler/#following-gpu-time). A new `size` starts over.
+- **Changing scale** History keeps through changes to the region, so the scale can follow [`targets.resolution`](/kit/testing/#following-gpu-time). A new `size` starts over.
 - **Smaller sources** A source texture smaller than the output, such as one made with `targets.scaled`, needs no `region`.
 - **Lowest scale** Draw at least two thirds of each side.
 - **Mip bias** Shaders of the scene that sample mipmapped textures pass a bias of log2(drawn / output) - 1 to `std.textureSampleBias`, -1.58 at two thirds of each side. Without it, their textures stay as blurred as the drawn size.
@@ -168,50 +127,7 @@ The resolve keeps depth in the alpha of history and `aa.output`. Write alpha 1 i
 
 ## Translucent and dithered drawings
 
-Particles, additive glows and dithered fades change from frame to frame without motion that explains the change. Their surroundings vary too much for the colour clamp to reject old colours, so they leave trails. A `reactive` texture the size of the source sets how much history to drop at each pixel. Write it from the drawings that need it:
-
-```ts twoslash
-import { d, tgpu } from 'typegpu';
-import { cameras, passes, targets, taa } from '@typegpu/kit';
-import * as web from '@typegpu/kit/web';
-const root = await tgpu.init();
-const surface = web.surface(root, document.querySelector('canvas')!);
-const view = cameras.orbit(root, { size: surface, target: [0, 0, 0], distance: 6 });
-declare const beams: passes.Drawing<d.WgslStruct<{ position: d.Vec4f }>, { color: d.v4f }>;
-declare const sparks: passes.Drawing<d.WgslStruct<{ position: d.Vec4f }>, { color: d.v4f }>;
-// ---cut---
-const screen = targets.create(root, surface, {
-  hdr: { format: 'rgba16float', sampled: true },
-  motion: { format: 'rg16float', sampled: true },
-  reactive: { format: 'r8unorm', sampled: true },
-  depth: { format: 'depth24plus', sampled: true },
-});
-const aa = taa.create(root, {
-  source: () => screen.textures.hdr,
-  motion: () => screen.textures.motion,
-  reactive: () => screen.textures.reactive,
-  depth: () => screen.textures.depth,
-  camera: view,
-});
-
-// How much history to drop where a drawing covers
-const fresh = passes.output(d.f32, {
-  write: () => {
-    'use gpu';
-    return 0.8;
-  },
-});
-const scene = passes
-  .create(
-    root,
-    screen,
-    { hdr: passes.color, motion: taa.motion, reactive: fresh, depth: passes.depth },
-    { jitter: aa.jitter },
-  )
-  .pipe(view.inject());
-const solid = scene.without('reactive').add(beams);
-const flying = scene.add(sparks);
-```
+Particles, additive glows and dithered fades change from frame to frame without motion that explains the change. Their surroundings vary too much for the colour clamp to reject old colours, so they leave trails. A `reactive` texture the size of the source sets how much history to drop at each pixel. Write it from the drawings that need it.
 
 - 0 accumulates as usual. Higher values take that share of history's weight away, up to 0.9, so some history always stays and edges stay smooth.
 - Draw opaque drawings first. One left out with `without` writes 0 over what is beneath it, while a blended one keeps it.

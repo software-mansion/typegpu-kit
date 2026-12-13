@@ -5,10 +5,10 @@
  * keep the previous frame's view for code compiled with `history.previously`.
  *
  * @module
- * @injects hook `cameras.current`, for every shader that projects, and `cameras.reversed`, the
- * camera's depth convention
+ * @injects hook `cameras.current` and `cameras.previous` for the views, `cameras.project` for
+ * projection and `cameras.reversed` for the depth convention
  * @binds 1 uniform: `cameras.current.$`, the camera's matrices
- * @binds 1 uniform: `cameras.current.$` reads the previous matrices in code compiled with `history.previously`
+ * @binds 1 uniform: `cameras.previous.$` or `cameras.current.$` in code compiled with `history.previously`
  * @binds 1 uniform: `cameras.layered`, every layer's view, beside the layer its description binds
  * @owns 2 buffers: the current and previous camera uniforms. Writes when the view or size
  * changes and once more in the next frame. `cameras.layered` owns 1 buffer, writing a layer's view
@@ -16,15 +16,23 @@
  * @records `update(dt)` once a frame, to ease the view towards its goal, or `jump()` to go there.
  */
 
-import { d, std, tgpu, type TgpuRoot, type TgpuUniform } from 'typegpu';
+import {
+  d,
+  std,
+  tgpu,
+  type TgpuAccessor,
+  type TgpuRoot,
+  type TgpuSlot,
+  type TgpuUniform,
+} from 'typegpu';
 import { mat4, vec3, type Mat4Arg } from 'wgpu-matrix';
 import * as clock from './clock.ts';
 import { temporal } from './history.ts';
-import { unfilled, type Inject } from './inject.ts';
+import { unfilled, type Inject, type Injectable } from './inject.ts';
 import { layer as drawn, layerCount } from './passes.ts';
 import type { SizeSource } from './targets.ts';
 
-export const Camera = d.struct({
+export const Camera = /* @__PURE__ */ d.struct({
   /** Transforms world coordinates to clip space. */
   viewProjection: d.mat4x4f,
   /** Gives the eye position in world space. */
@@ -37,10 +45,10 @@ export const Camera = d.struct({
   up: d.vec3f,
 });
 
-/** Provides the camera for a pipeline. A camera's `inject()` fills it with the camera uniform. */
-export const current = tgpu.accessor(
+/** Reads the view a camera supplies to the pipeline. */
+export const current = /* @__PURE__ */ tgpu.accessor(
   Camera,
-  unfilled(
+  /* @__PURE__ */ unfilled(
     '`cameras.current`',
     'view',
     'a `cameras.orbit`, `cameras.flat`, `cameras.custom` or `cameras.layered`',
@@ -50,13 +58,24 @@ export const current = tgpu.accessor(
 /** The camera a shader reads, as `cameras.current.$` gives it. */
 export type Camera = d.InferGPU<typeof Camera>;
 
-/**
- * Returns a world point in clip space, as a vertex shader's position. It reads `cameras.current`;
- * code that projects with a view of its own multiplies by that view's `viewProjection`.
- */
-export const toClip = (point: d.v3f) => {
+/** Reads the previous view, or the current view when the camera keeps no history. */
+export const previous = /* @__PURE__ */ tgpu.accessor(
+  Camera,
+  /* @__PURE__ */ unfilled('`cameras.previous`', 'view', 'a camera'),
+);
+
+const defaultProject = (point: d.v3f) => {
   'use gpu';
   return current.$.viewProjection * d.vec4f(point, 1);
+};
+
+/** Projects a world point with the current matrix unless you supply a projection. */
+export const project: TgpuSlot<(world: d.v3f) => d.v4f> = /* @__PURE__ */ tgpu.slot(defaultProject);
+
+/** Returns a world point in clip space using the projection selected for this pipeline. */
+export const toClip = (point: d.v3f) => {
+  'use gpu';
+  return project.$(point);
 };
 
 /**
@@ -64,16 +83,18 @@ export const toClip = (point: d.v3f) => {
  * far plane. Every camera's `inject()` fills it, so code that reads the depth the camera drew,
  * through `farDepth` and `nearerDepth`, follows the innermost camera. False elsewhere.
  */
-export const reversed = tgpu.slot(false);
+export const reversed = /* @__PURE__ */ tgpu.slot(false);
 
 /** Returns the depth of the far plane, where nothing drew: 1, or 0 under a reversed camera. */
-export const farDepth = tgpu.comptime((): number => (reversed.$ ? 0 : 1));
+export const farDepth = /* @__PURE__ */ tgpu.comptime((): number => (reversed.$ ? 0 : 1));
 
 /**
  * Returns the function that keeps the nearer of two depths: `std.min`, or `std.max` under a
  * reversed camera. Call it as `cameras.nearerDepth()(a, b)`.
  */
-export const nearerDepth = tgpu.comptime((): typeof std.min => (reversed.$ ? std.max : std.min));
+export const nearerDepth = /* @__PURE__ */ tgpu.comptime((): typeof std.min =>
+  reversed.$ ? std.max : std.min,
+);
 
 /** Returns the unit viewing direction in world space. Pass `cameras.current.$` as `view`. */
 export const forwardOf = (view: Camera) => {
@@ -103,7 +124,7 @@ export const distanceOf = (view: Camera, depth: number) => {
   return (eye.z - depth * eye.w) / (depth * ahead.w - ahead.z);
 };
 
-export const Ray = d.struct({
+export const Ray = /* @__PURE__ */ d.struct({
   origin: d.vec3f,
   /** Gives the unit ray direction. */
   direction: d.vec3f,
@@ -223,24 +244,57 @@ export interface CpuView {
   rayAt(x: number, y: number, out: CpuRay): void;
 }
 
-/** Provides the uniform and fill that a module needs to draw with a camera. */
-export interface CameraBase {
-  /** Holds the camera view from creation onwards. */
-  readonly uniform: TgpuUniform<typeof Camera>;
-  /** Fills `cameras.current` for the pipelines created from the configuration it is piped into. */
-  inject(): Inject;
+/** Supplies a camera to a pipeline and its depth convention to a pass. */
+export interface View extends Injectable {
+  readonly reversed?: boolean;
+}
+
+export interface DefineHooks {
+  readonly current: () => d.Infer<typeof Camera>;
+  /** Defaults to `current` when you keep no previous view. */
+  readonly previous?: () => d.Infer<typeof Camera>;
+  /** Overrides projection in `toClip`. Rays and culling still use the view matrix. */
+  readonly project?: (world: d.v3f) => d.v4f;
+  readonly reversed?: boolean;
+}
+
+function fills(
+  now: TgpuAccessor.In<typeof Camera>,
+  before: TgpuAccessor.In<typeof Camera>,
+  reversedDepth: boolean,
+  projection = defaultProject,
+): Inject {
+  return (cfg) =>
+    cfg
+      .with(current, temporal(now, before))
+      .with(previous, before)
+      .with(project, projection)
+      .with(reversed, reversedDepth);
 }
 
 /**
- * Keeps the previous view that `inject` supplies to `cameras.current` in code compiled with
- * `history.previously`.
+ * Defines a view from GPU functions. The caller owns the resources they read.
+ *
+ * @param hooks the current view and optional previous view, projection and depth convention
+ * @returns a view you inject into pipelines
  */
-interface LastFrame {
+export function define(hooks: DefineHooks): View {
+  const now = tgpu.fn([], Camera)(hooks.current);
+  const before = hooks.previous ? tgpu.fn([], Camera)(hooks.previous) : now;
+  const reversedDepth = hooks.reversed ?? false;
+  const inject = fills(now, before, reversedDepth, hooks.project);
+  return { reversed: reversedDepth, inject: () => inject };
+}
+
+interface LastFrame extends View {
+  readonly reversed: boolean;
+  /** Holds the camera view from creation onwards. */
+  readonly uniform: TgpuUniform<typeof Camera>;
   /** Holds the previous frame's view for motion vectors and reprojection. */
   readonly previous: TgpuUniform<typeof Camera>;
 }
 
-export interface CustomCamera extends CameraBase, CpuView, LastFrame {
+export interface CustomCamera extends CpuView, LastFrame {
   /**
    * Writes the camera from a view matrix and a projection matrix. The view matrix, such as one
    * from `mat4.lookAt`, supplies the eye position and screen axes. Moves the current view to
@@ -333,7 +387,7 @@ export interface Orbit {
   target: [number, number, number];
 }
 
-export interface OrbitCamera extends CameraBase, CpuView, LastFrame {
+export interface OrbitCamera extends CpuView, LastFrame {
   /** Sets the desired camera pose. `update` eases the view towards it. */
   readonly goal: Orbit;
   /** Reports the eased pose, the view as drawn while it approaches the goal. */
@@ -395,7 +449,7 @@ export interface FlatOptions extends DepthOptions {
   readonly damping?: number;
 }
 
-export interface FlatCamera extends CameraBase, CpuView, LastFrame {
+export interface FlatCamera extends CpuView, LastFrame {
   /**
    * Sets the desired center in world units with +y up, and the desired view height. A smaller
    * `height` zooms in.
@@ -496,7 +550,7 @@ const equal = (a: Float32Array, b: Float32Array, from = 0) => {
 
 function lens(root: TgpuRoot, reversedDepth: boolean): CustomCamera & { settle(): void } {
   const uniform = root.createUniform(Camera);
-  const previous = root.createUniform(Camera);
+  const last = root.createUniform(Camera);
   const bytes = new Float32Array(d.sizeOf(Camera) / 4);
   const viewProjection = bytes.subarray(0, 16);
   const position = bytes.subarray(16, 19);
@@ -513,11 +567,10 @@ function lens(root: TgpuRoot, reversedDepth: boolean): CustomCamera & { settle()
   // Avoid copying a still view once both uniforms match
   let settled = false;
 
-  const inject: Inject = (cfg) =>
-    cfg.with(current, temporal(uniform, previous)).with(reversed, reversedDepth);
+  const inject = fills(uniform, last, reversedDepth);
   const settle = () => {
     if (settled) return;
-    previous.buffer.write(bytes.buffer);
+    last.buffer.write(bytes.buffer);
     settled = true;
   };
 
@@ -541,7 +594,7 @@ function lens(root: TgpuRoot, reversedDepth: boolean): CustomCamera & { settle()
     vec3.addScaled(origin, vec3.cross(line, forward, line), 1 / ahead, origin);
   };
 
-  const project: CpuView['project'] = (point, out) => {
+  const projectPoint: CpuView['project'] = (point, out) => {
     const x = point[0] ?? 0;
     const y = point[1] ?? 0;
     const z = point[2] ?? 0;
@@ -557,7 +610,8 @@ function lens(root: TgpuRoot, reversedDepth: boolean): CustomCamera & { settle()
 
   return {
     uniform,
-    previous,
+    previous: last,
+    reversed: reversedDepth,
 
     inject: () => inject,
 
@@ -566,7 +620,7 @@ function lens(root: TgpuRoot, reversedDepth: boolean): CustomCamera & { settle()
 
       if (written) {
         if (equal(next, bytes)) return settle();
-        previous.buffer.write(bytes.buffer);
+        last.buffer.write(bytes.buffer);
       }
       bytes.set(next);
       uniform.buffer.write(bytes.buffer);
@@ -578,10 +632,10 @@ function lens(root: TgpuRoot, reversedDepth: boolean): CustomCamera & { settle()
 
     settle,
 
-    project,
+    project: projectPoint,
 
     projectAt(point, out) {
-      if (!project(point, out)) return false;
+      if (!projectPoint(point, out)) return false;
       out[0] = (out[0] + 1) / 2;
       out[1] = (1 - out[1]) / 2;
       return true;
@@ -594,7 +648,8 @@ function lens(root: TgpuRoot, reversedDepth: boolean): CustomCamera & { settle()
 }
 
 /** Holds a view per layer of a description drawn into layers, such as a shadow cascade each. */
-export interface LayeredCamera {
+export interface LayeredCamera extends View {
+  readonly reversed: boolean;
   /** Reports the number of views. */
   readonly layers: number;
   /** Holds the views, one `Camera` per layer, zeros until written. */
@@ -649,10 +704,11 @@ export function layered(root: TgpuRoot, count: number): LayeredCamera {
     return view;
   };
   // A plain function filling an accessor runs at resolution, as `byStage` does
-  const inject: Inject = (cfg) => cfg.with(current, checked).with(reversed, false);
+  const inject = fills(checked, checked, false);
 
   return {
     layers: count,
+    reversed: false,
     uniform,
 
     inject: () => inject,
@@ -812,6 +868,7 @@ export function orbit(root: TgpuRoot, options: OrbitOptions): OrbitCamera {
   return {
     uniform: eyes.uniform,
     previous: eyes.previous,
+    reversed: eyes.reversed,
     inject: eyes.inject,
     project: eyes.project,
     projectAt: eyes.projectAt,
@@ -902,6 +959,7 @@ export function flat(root: TgpuRoot, options: FlatOptions): FlatCamera {
   return {
     uniform: eyes.uniform,
     previous: eyes.previous,
+    reversed: eyes.reversed,
     inject: eyes.inject,
     project: eyes.project,
     projectAt: eyes.projectAt,

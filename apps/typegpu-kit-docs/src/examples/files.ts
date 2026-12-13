@@ -1,6 +1,6 @@
 import interAtlas from '@typegpu/kit/fonts/inter.rgba?url';
 import interJson from '@typegpu/kit/fonts/inter.json?url';
-import type { gltf } from '@typegpu/kit';
+import type * as gltf from '@typegpu/kit/gltf';
 import type { FontName, Loading, Read, Say } from 'typegpu-kit-examples/contract';
 
 const PACKAGE = '../../../../packages/typegpu-kit-examples/src/';

@@ -10,13 +10,13 @@ export const fixtures: Fixtures = {
       const sim = clock.fixedStep({ step: 1 / 60 });
       return {
         create: () => {
-          const sparks = particles.create(root, view, { capacity: 64, step: sim.step });
+          const sparks = particles.create(root, { camera: view, capacity: 64, step: sim.step });
           return {
             // No draw: the pipeline a description builds of `drawing` is the description's.
             frame: (frame) => {
               sparks.burst({ count: 8, position: [0, 0, 0], scatter: 1 });
               const pass = frame.encoder.beginComputePass();
-              sparks.spawn(pass);
+              sparks.spawn(pass, frame);
               const steps = sim.update(frame.dt);
               for (let i = 0; i < steps; i++) sparks.step(pass);
               sparks.compact(pass, sim.ahead);
@@ -35,9 +35,7 @@ export const fixtures: Fixtures = {
       return {
         create: async (others) => {
           // The description holds the viewport the lines read.
-          const canvas = others(() =>
-            passes.create(root, surface, { clear: [0, 0, 0, 1] }).pipe(view.inject()),
-          );
+          const canvas = others(() => passes.create(root, { color: surface }).pipe(view.inject()));
           const wakes = trails.create(root, { capacity: 4, length: 8 });
           const drawn = canvas.add(wakes.drawing);
           await others(() => drawn.initAsync());

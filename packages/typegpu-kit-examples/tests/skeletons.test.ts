@@ -74,12 +74,12 @@ describeExample(
     });
   },
   {
-    // The meshes' bakes and the poses' kernel; the grid's eight kernels, the machine's and the
+    // The meshes' bakes and the poses' kernel; the grid's seven kernels, the machine's and the
     // march's; the flames' and the smoke's four each; the colour pipelines of the yard, the walls
     // and the braziers' iron for each look of the pool, and the horde's; four culling kernels;
     // the shadow pipelines of the horde, the walls and the iron; the sky, the two particle
     // drawings, three bloom passes and the final
-    pipelines: 6 + 10 + 8 + (9 + 3) + 4 + 6 + (1 + 2) + 3 + 1,
+    pipelines: 7 + 9 + 8 + (9 + 3) + 4 + 6 + (1 + 2) + 3 + 1,
     options: { count: 8 },
     features: ['indirect-first-instance'],
     gap: 0.05,

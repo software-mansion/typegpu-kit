@@ -1,4 +1,4 @@
-import { baker } from '@typegpu/kit';
+import { images } from '@typegpu/kit';
 import { d, std, type TgpuCommandEncoder, type TgpuRoot } from 'typegpu';
 
 /** Maximum flake count. Adding a flake at capacity replaces the oldest. */
@@ -59,7 +59,7 @@ export function createOats(root: TgpuRoot, options: { size: number }) {
   const reading = texture.createView(d.texture2d(d.f32));
   const smooth = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
 
-  const painting = baker.create(root, texture, {
+  const painting = images.baker(root, texture, {
     texel: (uv) => {
       'use gpu';
       const at = uv * 2 - 1;

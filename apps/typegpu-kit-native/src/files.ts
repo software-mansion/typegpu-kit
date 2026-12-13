@@ -1,7 +1,8 @@
 // The native index over the examples package's files: Metro bundles every model, texture and
 // poster as an asset, and `loading` reads and decodes them on the JS thread
 
-import { gltf, images } from '@typegpu/kit';
+import { images } from '@typegpu/kit';
+import * as gltf from '@typegpu/kit/gltf';
 import { Asset } from 'expo-asset';
 import { File } from 'expo-file-system';
 import type { Loading, Say } from 'typegpu-kit-examples/contract';

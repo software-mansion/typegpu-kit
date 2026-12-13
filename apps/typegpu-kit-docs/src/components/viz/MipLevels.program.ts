@@ -70,8 +70,8 @@ export function createProgram() {
     .createTexture({ size: [FIRST[0].length, FIRST.length], format: 'r32float', mipLevelCount: 4 })
     .$usage('storage', 'sampled');
   const pyramids = {
-    mean: mipmaps.create(root, texture, { combine: COMBINES.mean }),
-    largest: mipmaps.create(root, texture, { combine: COMBINES.largest }),
+    mean: mipmaps.create(root, { output: texture }, { combine: COMBINES.mean }),
+    largest: mipmaps.create(root, { output: texture }, { combine: COMBINES.largest }),
   };
 
   return {

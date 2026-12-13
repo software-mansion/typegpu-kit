@@ -8,9 +8,10 @@ const size = { width: 64, height: 64 };
 it('draws the same sparks at a moment however the replay reached it', async () => {
   const root = await gpuRoot();
   const screen = targets.create(root, size, { color: { format: 'rgba8unorm' } });
+  screen.fit();
   const view = cameras.flat(root, { size, height: 10 });
   view.update(0);
-  const canvas = passes.create(root, screen, { color: passes.color }).pipe(view.inject());
+  const canvas = passes.create(root, { color: screen.color, camera: view });
   const { since, drawing } = createSparks(root);
   const drawn = canvas.add(drawing);
   await canvas.initAsync();
@@ -18,7 +19,7 @@ it('draws the same sparks at a moment however the replay reached it', async () =
   const at = async (seconds: number) => {
     since.write(seconds);
     const encoder = root.createCommandEncoder();
-    const pass = encoder.beginRenderPass({ colorAttachments: { view: screen.views.color } });
+    const pass = encoder.beginRenderPass({ colorAttachments: { view: screen.color.view } });
     drawn.draw(pass);
     pass.end();
     encoder.submit();
@@ -29,7 +30,7 @@ it('draws the same sparks at a moment however the replay reached it', async () =
     });
     const copy = root.device.createCommandEncoder();
     copy.copyTextureToBuffer(
-      { texture: root.unwrap(screen.textures.color) },
+      { texture: root.unwrap(screen.color.output) },
       { buffer: readback, bytesPerRow: size.width * 4 },
       [size.width, size.height],
     );

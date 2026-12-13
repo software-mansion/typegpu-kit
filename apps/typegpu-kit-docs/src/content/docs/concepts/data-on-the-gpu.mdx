@@ -3,7 +3,7 @@ title: Data on the GPU
 description: Keep objects as rows in buffers, move them on the GPU on a fixed step, and read results back without waiting.
 readFirst:
   page: concepts/how-the-kit-works
-  for: for the frame and the seven rules every module follows
+  for: for the frame and the eight rules every module follows
 ---
 
 import TableParts from '../../../components/viz/TableParts.astro';
@@ -15,7 +15,7 @@ import { d, tgpu } from 'typegpu';
 const root = await tgpu.init();
 declare function score(points: number): void;
 // ---cut---
-import { clock, counters, frames, table } from '@typegpu/kit';
+import { clock, readback, frames, table } from '@typegpu/kit';
 
 const STEP = 1 / 60;
 const sim = clock.fixedStep({ step: STEP });
@@ -27,7 +27,7 @@ const enemies = table.create(root, Enemy, {
   capacity: 4096,
   defaults: { radius: 0.5, health: 10 },
 });
-const falls = counters.create(root, ['falls']);
+const falls = readback.counters(root, ['falls']);
 
 const crowd = tgpu.computeFn({ workgroupSize: [64], in: { gid: d.builtin.globalInvocationId } })(({
   gid,
@@ -75,11 +75,11 @@ The kit's own pools are tables or work the same way:
 
 ## Only what is alive
 
-Rows come and go, so a buffer has gaps. [Live lists](/kit/live-lists/) compact the live rows of each group into a list on the GPU. They write the count into an indirect draw, so a draw covers only the live rows, with no CPU readback. Particles draw through them, and so can your own tables, grouped by a field such as `species`.
+Rows come and go, so a buffer has gaps. [Live lists](/kit/lists/) compact the live rows of each group into a list on the GPU. They write the count into an indirect draw, so a draw covers only the live rows, with no CPU readback. Particles draw through them, and so can your own tables, grouped by a field such as `species`.
 
 ## A fixed step
 
-State that evolves, such as positions and velocities, stays on the GPU and advances in fixed steps. [`clock.fixedStep`](/kit/clock/) turns each frame's time into a whole number of steps. A kernel that captures the step length then needs no time uploaded. The result is the same at 30 or 144 frames a second. Particles, machines and the flow field in [Write a module](/tutorials/write-a-module/) step this way.
+State that evolves, such as positions and velocities, stays on the GPU and advances in fixed steps. [`clock.fixedStep`](/kit/frames/#clock) turns each frame's time into a whole number of steps. A kernel that captures the step length then needs no time uploaded. The result is the same at 30 or 144 frames a second. Particles, machines and the flow field in [Write a module](/tutorials/write-a-module/) step this way.
 
 ## Settings that change
 
@@ -89,6 +89,6 @@ A module's settings live in a uniform it returns, such as `glow.settings`. Uploa
 
 The CPU reads GPU results without waiting for them. A read is copied into a staging buffer during a frame and mapped later, so the answer arrives a frame or two after the work:
 
-- [Counters](/kit/counters/) count what kernels report, such as kills or contacts. They only increase, so a late read loses nothing.
+- [Counters](/kit/readback/#counters) count what kernels report, such as kills or contacts. They only increase, so a late read loses nothing.
 - [Readback](/kit/readback/) returns a buffer's contents, such as the fish tank's bites.
-- The [picker](/kit/picker/) returns what is under the pointer.
+- The [picker](/kit/readback/#picker) returns what is under the pointer.

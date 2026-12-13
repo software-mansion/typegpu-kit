@@ -2,7 +2,8 @@ import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { perlin3d } from '@typegpu/noise';
 import { common, d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { afterEach, describe, expect, it } from 'vitest';
-import { bindings, frames, type Inject } from '../src/index.ts';
+import * as bindings from '../src/bindings.ts';
+import * as frames from '../src/frames.ts';
 
 const palette = bindings.layout({
   colors: { storage: d.arrayOf(d.vec4f), access: 'readonly' },
@@ -17,21 +18,6 @@ const canvas = bindings.layout({ pixels: { storageTexture: d.textureStorage2d('r
 
 const Out = d.struct({ color: d.vec4f, glow: d.vec4f });
 const output = tgpu.mutableAccessor(Out);
-
-const kernel = tgpu.computeFn({ workgroupSize: [1] })(() => {
-  'use gpu';
-  const last = d.vec4f(palette.$.colors[palette.$.count - 1]) * tint.$.tint;
-  output.$.color = d.vec4f(last);
-  output.$.glow = std.textureSampleLevel(glow.$.image, glow.$.smooth, d.vec2f(0.5), 0);
-  std.textureStore(canvas.$.pixels, d.vec2u(0, 0), last);
-});
-
-const fragment = tgpu.fragmentFn({ in: { uv: d.vec2f }, out: d.vec4f })(() => {
-  'use gpu';
-  const seen = std.textureSampleLevel(glow.$.image, glow.$.smooth, d.vec2f(0.5), 0) * tint.$.tint;
-  output.$.glow = d.vec4f(seen);
-  return seen;
-});
 
 const Sample = d.struct({ noise: d.f32 });
 const sample = tgpu.mutableAccessor(Sample);
@@ -71,10 +57,12 @@ async function setup() {
   cleanup = () => root.destroy();
 
   const count = root.createBuffer(d.u32, 2).$usage('uniform');
+  const paletteInput = { output: colorsOf(root, [RED, BLUE]) };
+  const glowInput = { output: image(root, 51) };
   const parts = {
-    palette: palette.bind({ colors: colorsOf(root, [RED, BLUE]), count }),
+    palette: palette.bind({ colors: paletteInput, count }),
     glow: glow.bind({
-      image: image(root, 51),
+      image: glowInput,
       smooth: root.createSampler({ magFilter: 'linear', minFilter: 'linear' }),
     }),
     tint: tint.bind({ tint: root.createBuffer(d.vec4f, d.vec4f(0.5)).$usage('uniform') }),
@@ -82,13 +70,31 @@ async function setup() {
       pixels: root.createTexture({ size: [1, 1], format: 'rgba8unorm' }).$usage('storage'),
     }),
   };
-  const own = () => Object.values(parts).map((part) => part.inject());
+  const kernel = tgpu.computeFn({ workgroupSize: [1] })(() => {
+    'use gpu';
+    const last = d.vec4f(parts.palette.$.colors[parts.palette.$.count - 1]) * parts.tint.$.tint;
+    output.$.color = d.vec4f(last);
+    output.$.glow = std.textureSampleLevel(
+      parts.glow.$.image,
+      parts.glow.$.smooth,
+      d.vec2f(0.5),
+      0,
+    );
+    std.textureStore(parts.canvas.$.pixels, d.vec2u(0, 0), last);
+  });
+
+  const fragment = tgpu.fragmentFn({ in: { uv: d.vec2f }, out: d.vec4f })(() => {
+    'use gpu';
+    const seen =
+      std.textureSampleLevel(parts.glow.$.image, parts.glow.$.smooth, d.vec2f(0.5), 0) *
+      parts.tint.$.tint;
+    output.$.glow = d.vec4f(seen);
+    return seen;
+  });
 
   const out = root.createMutable(Out);
-  const create = (...modules: Inject[]) =>
-    modules
-      .reduce((cfg, module) => cfg.pipe(module), root.with(output, out))
-      .createComputePipeline({ compute: kernel });
+  const create = (shared: bindings.Shared) =>
+    root.with(output, out).pipe(shared.inject()).createComputePipeline({ compute: kernel });
 
   // Counts what the device makes, to tell a new group from a new pipeline.
   const made = { pipelines: 0, groups: [] as GPUBindGroupLayout[] };
@@ -109,29 +115,11 @@ async function setup() {
     return createBindGroup(descriptor);
   };
 
-  return { root, parts, own, out, create, made, count };
+  return { root, parts, paletteInput, glowInput, fragment, out, create, made, count };
 }
 
 describe('bindings on a GPU', () => {
-  it('read their resources as fixed bindings when nobody owns them', async () => {
-    const { root, own, out, create } = await setup();
-    const pipeline = create(...own());
-
-    frames
-      .create(root, ({ encoder }) => {
-        const pass = encoder.beginComputePass();
-        pass.setPipeline(pipeline);
-        pass.dispatchWorkgroups(1);
-        pass.end();
-      })
-      .run(0);
-    const read = await out.read();
-
-    expect([...read.color]).toEqual([0, 0, 0.5, 0.5]);
-    expect(read.glow.x).toBeCloseTo(0.2, 3);
-  });
-
-  it('reads one texture through two fixed view schemas in the same part', async () => {
+  it('reads one texture through two view schemas in the same part', async () => {
     const { root } = await setup();
     const both = bindings.layout({
       image: { texture: d.texture2d(d.f32) },
@@ -143,14 +131,16 @@ describe('bindings on a GPU', () => {
     const result = root.createMutable(d.f32);
     const compute = tgpu.computeFn({ workgroupSize: [1] })(() => {
       'use gpu';
-      const flat = std.textureLoad(both.$.image, d.vec2i(), 0);
-      const layer = std.textureLoad(both.$.layers, d.vec2i(), 0, 0);
+      const flat = std.textureLoad(part.$.image, d.vec2i(), 0);
+      const layer = std.textureLoad(part.$.layers, d.vec2i(), 0, 0);
       result.$ = flat.x + layer.x;
     });
-    const pipeline = root.pipe(part.inject()).createComputePipeline({ compute });
+    const shared = bindings.share(root, [part]);
+    const pipeline = root.pipe(shared.inject()).createComputePipeline({ compute });
     frames
       .create(root, ({ encoder }) => {
         const pass = encoder.beginComputePass();
+        shared.bind(pass);
         pass.setPipeline(pipeline);
         pass.dispatchWorkgroups(1);
         pass.end();
@@ -161,14 +151,13 @@ describe('bindings on a GPU', () => {
   });
 
   it('read them from a layout the app owns, and swap them with a new group and no new pipelines', async () => {
-    const { root, parts, own, out, create, made, count } = await setup();
-    const shared = bindings.share(root, parts);
-    // The owner's fill first, as an instances renderer pipes its `modules` before the lighting.
-    const pipeline = create(shared.inject(), ...own());
+    const { root, parts, paletteInput, glowInput, out, create, made, count } = await setup();
+    const shared = bindings.share(root, Object.values(parts));
+    const pipeline = create(shared);
 
     const loop = frames.create(root, ({ encoder }) => {
       const pass = encoder.beginComputePass();
-      pass.setBindGroup(shared.layout, shared.group());
+      shared.bind(pass);
       pass.setPipeline(pipeline);
       pass.dispatchWorkgroups(1);
       pass.end();
@@ -184,9 +173,9 @@ describe('bindings on a GPU', () => {
     expect([...first.color]).toEqual([0, 0, 0.5, 0.5]);
     expect(first.glow.x).toBeCloseTo(0.2, 3);
 
-    parts.palette.replace({ colors: colorsOf(root, [BLUE, BLUE, RED]) });
+    paletteInput.output = colorsOf(root, [BLUE, BLUE, RED]);
     count.write(3);
-    parts.glow.replace({ image: image(root, 255) });
+    glowInput.output = image(root, 255);
     loop.run(2);
     const read = await out.read();
 
@@ -197,13 +186,12 @@ describe('bindings on a GPU', () => {
   });
 
   it('bind a render pipeline from the pass, and swap what it samples', async () => {
-    const { root, parts, out } = await setup();
-    const shared = bindings.share(root, { glow: parts.glow, tint: parts.tint });
+    const { root, parts, out, fragment, glowInput } = await setup();
+    const shared = bindings.share(root, [parts.glow, parts.tint]);
 
     const pipeline = root
       .with(output, out)
-      .pipe(parts.glow.inject())
-      .pipe(parts.tint.inject())
+      .pipe(shared.inject())
       .createRenderPipeline({
         vertex: common.fullScreenTriangle,
         fragment,
@@ -216,7 +204,7 @@ describe('bindings on a GPU', () => {
       const pass = encoder.beginRenderPass({
         colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }],
       });
-      pass.setBindGroup(shared.layout, shared.group());
+      shared.bind(pass);
       pass.setPipeline(pipeline);
       pass.draw(3);
       pass.end();
@@ -224,7 +212,7 @@ describe('bindings on a GPU', () => {
 
     loop.run(0);
     const before = (await out.read()).glow.x;
-    parts.glow.replace({ image: image(root, 255) });
+    glowInput.output = image(root, 255);
     loop.run(1);
     const after = (await out.read()).glow.x;
 
@@ -243,12 +231,9 @@ describe('bindings on a GPU', () => {
       get resources() {
         return cache.bindings;
       },
-      inject(values) {
-        if (!values) throw new Error('The noise cache has no group of its own; share it.');
-        return config.inject(values);
-      },
+      inject: config.inject,
     };
-    const shared = bindings.share(root, { noise });
+    const shared = bindings.share(root, [noise]);
 
     const out = root.createMutable(Sample);
     const reference = root.createMutable(Sample);
@@ -260,7 +245,7 @@ describe('bindings on a GPU', () => {
 
     const loop = frames.create(root, ({ encoder }) => {
       const pass = encoder.beginComputePass();
-      pass.setBindGroup(shared.layout, shared.group());
+      shared.bind(pass);
       pass.setPipeline(cached);
       pass.dispatchWorkgroups(1);
       pass.setPipeline(computed);

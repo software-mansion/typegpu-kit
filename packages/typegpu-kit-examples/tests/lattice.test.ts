@@ -41,7 +41,8 @@ describeExample(
       const drawing = log.shaders.filter(
         (code) => code.match(/var<uniform> \w+: Camera/g)?.length === 2,
       );
-      expect(drawing).toHaveLength(3);
+      // The two TAA resolves also read both cameras to reproject the sky.
+      expect(drawing).toHaveLength(5);
       // Each carries its clip positions now and last frame.
       const carrying = shaderWith(drawing, 'motion_0');
       expect(carrying).toHaveLength(3);
@@ -79,7 +80,7 @@ describeExample(
 
       values.beams = false;
       values.embers = true;
-      values.into = "scene.without('motion')";
+      values.into = 'without motion';
       expect(drawsOfNext()).toEqual(['draw-indirect']);
 
       values.view = 'depth';
@@ -131,7 +132,7 @@ describeExample(
     // A frame every 0.05 s takes three steps of the embers.
     gap: 0.05,
     // The sky, the lattice turned by its history and by a plain uniform, the embers' spawn, step,
-    // liveLists (2) and draw into the scene and into it without motion, the resolves at the drawn
+    // lists (2) and draw into the scene and into it without motion, the resolves at the drawn
     // size and up to the canvas's, the bloom's 3, the final pass, and the motion and depth views.
     pipelines: 17,
   },

@@ -82,7 +82,7 @@ export function createProgram({ scaled = false, edge: placed }: Options = {}) {
     .createTexture({ size: [drawn.width, drawn.height], format: 'rgba16float' })
     .$usage('sampled', 'render');
   const aa = taa.create(root, {
-    source: () => picture,
+    source: { output: picture },
     depth: null,
     ...(scaled && { size: { width: WIDTH, height: HEIGHT } }),
   });

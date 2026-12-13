@@ -1,7 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { createDecoderModule } from 'draco3d';
 import { describe, expect, it, vi } from 'vitest';
-import { gltf } from '../../src/index.ts';
+import { recordingRoot } from '@typegpu/kit/testing';
+import * as meshPool from '../../src/render/meshPool.ts';
+import * as poses from '../../src/render/poses.ts';
+import * as gltf from '../../src/gltf/read.ts';
 import { glb } from './glb.ts';
 
 // hex_grass.glb compressed by `gltf-transform draco` at its default quantization: 14-bit
@@ -45,6 +48,24 @@ describe('gltf.read with draco', () => {
     expect(within(decoded.uvs, floats.uvs, 2, 5e-4)).toBe(true);
     expect(within(decoded.normals, floats.normals, 3, 0.01)).toBe(true);
     expect(decoded.material).toEqual(floats.material);
+  });
+
+  it('hands decoded geometry and clips directly to the pool and pose evaluator', async () => {
+    const { root } = recordingRoot();
+    const model = gltf.read(fixture('ribbon_draco.glb'), { draco });
+    const pool = meshPool.create(root, {
+      ...meshPool.roomFor([model]),
+      decode: async () => ({ width: 1, height: 1, pixels: new Uint8Array(4) }),
+    });
+    const uploaded = pool.add(model);
+    await uploaded.ready;
+    const [mesh] = uploaded.meshes;
+    expect(mesh.skinned).toBe(true);
+    expect(meshPool.source(pool, mesh).indexCount).toBe(model.meshes[0].indices.length);
+    const figures = poses.create(root, model.skin!, { ribbon: model.clips[0] }, { capacity: 1 });
+    await figures.initAsync();
+    figures.destroy();
+    pool.destroy();
   });
 
   it('decodes skinned vertices, byte joints and short indices', () => {

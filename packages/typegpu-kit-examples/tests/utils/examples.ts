@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { frames, gltf, type Frames, type Surface, type images } from '@typegpu/kit';
+import { frames, type Frames, type Surface, type images } from '@typegpu/kit';
+import * as gltf from '@typegpu/kit/gltf';
 import {
   offscreenSurface,
   recordingRoot,

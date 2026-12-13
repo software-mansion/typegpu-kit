@@ -1,8 +1,14 @@
-import { cameras, passes, targets } from '@typegpu/kit';
+import * as cameras from '../../src/cameras.ts';
+import * as passes from '../../src/passes.ts';
+import * as targets from '../../src/targets.ts';
 import { recordingRoot } from '@typegpu/kit/testing';
 import { d, std, tgpu } from 'typegpu';
 import { describe, expect, it } from 'vitest';
-import { environment, lighting, materials, shading, images } from '../../src/index.ts';
+import * as environment from '../../src/render/environment.ts';
+import * as lighting from '../../src/render/lighting.ts';
+import * as materials from '../../src/render/materials.ts';
+import * as shading from '../../src/render/shading.ts';
+import * as images from '../../src/images.ts';
 import { recorded } from '../recorded.ts';
 
 const glow = (direction: d.v3f) => {
@@ -20,13 +26,25 @@ describe('environment', () => {
     const recording = recordingRoot();
     const { root } = recording;
     const sky = environment.create(root);
+    await sky.initAsync();
+    expect(recording.log.pipelines).toBe(3);
     const added = sky.add(glow);
     await sky.initAsync();
-    // Five shared kernels and the function's
-    expect(recording.log.pipelines).toBe(6);
-    // A panorama costs a bind group alone
+    // Three shared kernels and the function's
+    expect(recording.log.pipelines).toBe(4);
+    // Only the first panorama adds a kernel
     const panorama = { width: 8, height: 4, pixels: new Uint16Array(128) };
     for (let i = 0; i < 2; i++) sky.add(images.create(root, panorama, { mips: false }));
+    await sky.initAsync();
+    expect(recording.log.pipelines).toBe(5);
+    const face = { width: 4, height: 4, pixels: new Uint8Array(64) };
+    const cube = images.cube(
+      root,
+      Array.from({ length: 6 }, () => face),
+      { mips: false },
+    );
+    sky.add(cube);
+    sky.add(cube);
     await sky.initAsync();
     expect(recording.log.pipelines).toBe(6);
     const bake = () => {
@@ -111,8 +129,9 @@ describe('environment', () => {
       hdr: { format: 'rgba16float' },
       depth: { format: 'depth24plus' },
     });
+    screen.fit();
     const scene = passes
-      .create(root, screen, { hdr: passes.color, depth: passes.depth })
+      .create(root, { color: screen.hdr, depth: screen.depth })
       .pipe(view.inject())
       .pipe(light.inject());
     const behind = scene.add(sky.background());

@@ -1,4 +1,5 @@
-import { clock, coroutines, type Frame, type Coroutines } from '@typegpu/kit';
+import * as coroutines from '@typegpu/kit/coroutines';
+import { clock, type Frame } from '@typegpu/kit';
 import { CLEAR_TIME, type BlockId, type Blocks } from './blocks.ts';
 
 export const WIDTH = 6;
@@ -65,7 +66,7 @@ export interface Score {
 export interface BlockfallOptions {
   readonly blocks: Blocks;
   /** Runs layer clears and the game-over cascade. */
-  readonly scheduler: Coroutines;
+  readonly scheduler: coroutines.Coroutines;
   /** Receives the score at startup and after each clear or game over. */
   readonly onScore: (score: Score) => void;
   /** Receives each cleared block's cell and kind as it breaks. Default none. */

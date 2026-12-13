@@ -1,9 +1,9 @@
-import { counters, frames } from '@typegpu/kit';
+import { readback, frames } from '@typegpu/kit';
 import { recordingRoot } from '@typegpu/kit/testing';
 import { cadenceOf, delayedMaps, KEPT } from './timeline.ts';
 
 const NAMES = ['stomps'] as const;
-type Counts = counters.Counts<(typeof NAMES)[number]>;
+type Counts = readback.Counts<(typeof NAMES)[number]>;
 
 export interface Copy {
   readonly slot: number;
@@ -68,7 +68,7 @@ export function createProgram({ latency = 3, hz = 30 }: Options = {}): Program {
   });
   const { busy } = maps;
 
-  const tally = counters.create(root, NAMES, { hz });
+  const tally = readback.counters(root, NAMES, { hz });
   const stored = new Uint32Array(recording.bytes(root.unwrap(tally.buffer)).buffer);
 
   const loop = frames.create(root, (frame) => {

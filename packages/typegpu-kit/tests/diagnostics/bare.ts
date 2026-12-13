@@ -1,5 +1,5 @@
 import { d, type TgpuRoot } from 'typegpu';
-import { cameras, instances, meshPool, particles, passes, targets } from '../../src/index.ts';
+import { instances, meshPool, particles, passes, targets } from '../../src/index.ts';
 
 declare const root: TgpuRoot;
 declare const pool: meshPool.MeshPool;
@@ -17,14 +17,13 @@ const screen = targets.create(
 );
 fit(screen);
 flush(instances.create(root, pool, { capacity: 8 }));
-warm(passes.create(root, screen, { hdr: passes.color, depth: passes.depth }));
+warm(passes.create(root, { color: screen.hdr, depth: screen.depth }));
 
 // And one of a kind or a schema of your own
-declare const view: cameras.OrbitCamera;
 const Tinted = instances.define('Tinted', { host: { tint: d.vec3f } });
 flush(instances.create(root, pool, { kind: Tinted, capacity: 8 }));
-const sparks = particles.create(root, view, { capacity: 64, step: 1 / 60 });
-const embers = particles.create(root, view, {
+const sparks = particles.create(root, { capacity: 64, step: 1 / 60 });
+const embers = particles.create(root, {
   capacity: 64,
   step: 1 / 60,
   particle: particles.schema('Ember', { heat: d.f32 }),

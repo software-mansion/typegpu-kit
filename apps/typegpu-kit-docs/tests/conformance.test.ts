@@ -1,6 +1,6 @@
 import { frames } from '@typegpu/kit';
 import { offscreenSurface, recordingRoot } from '@typegpu/kit/testing';
-import { driven } from 'typegpu-kit-examples/testing';
+import { settle } from 'typegpu-kit-examples/testing';
 import { describe, expect, it } from 'vitest';
 import { extractContracts } from '../src/contracts/extract.ts';
 import {
@@ -28,15 +28,6 @@ const fixtures: Fixtures = { ...kit, ...particles, ...finish, ...render, ...text
 
 /** Modules the checks cover: those that borrow a root, but tools and vendored copies. */
 const checked = contracts.filter((contract) => contract.kind === 'module' && !contract.vendored);
-
-/** `@owns` items the counts can't read, each as `module: item`, so a new one is a choice. */
-const vague = [
-  'kit/passes: the pipelines `add` builds',
-  'kit/passes: until the drawing or description is destroyed',
-  // Modules that make a passes description own what it builds
-  'kit/lighting: the pipelines `add` builds',
-  'kit/lighting: until the drawing or description is destroyed',
-];
 
 /** TypeGPU's own catch-all groups, which it makes and caches for a pipeline's loose resources. */
 const automatic = (label: string | undefined) => label?.endsWith('Automatic Bind Group & Layout');
@@ -87,12 +78,18 @@ async function measure(fixture: Fixture) {
   const instance = await built.create(others);
   const created = log.submissions - submitted;
 
-  const loop = frames.create(root, (frame) => {
-    instance.frame(frame);
-    // Always give the harness one submit of its own, even for a CPU-only module.
-    void frame.encoder;
-  });
-  const { run } = driven(loop, undefined, 1 / 60);
+  const manual = frames.manual();
+  let tick = 0;
+  const run = async (count: number) => {
+    for (let i = 0; i < count; i++) {
+      const encoder = root.createCommandEncoder();
+      const frame = manual.begin(encoder, tick++ / 60);
+      instance.frame(frame);
+      encoder.submit();
+      manual.settle(frame, 'submitted');
+      await settle();
+    }
+  };
 
   await run(3);
   // What it keeps: the buffers, textures and query sets still alive, and every sampler, pipeline
@@ -120,7 +117,6 @@ async function measure(fixture: Fixture) {
   const steadySubmits = log.submissions - submittedFrom - 3;
 
   instance.destroy?.();
-  loop.destroy();
   return {
     owned,
     kept,
@@ -138,22 +134,18 @@ describe('module contracts, run', () => {
     expect(missing).toEqual([]);
   });
 
-  it('count every `@owns` item but the few listed', () => {
+  it('count every `@owns` item', () => {
     const found = checked.flatMap((contract) =>
       ownedBy(contract, contracts).vague.map((item) => `${contract.id}: ${item}`),
     );
-    expect(found.toSorted()).toEqual(vague.toSorted());
+    expect(found).toEqual([]);
   });
 
-  for (const contract of checked) {
-    const fixture = fixtures[contract.id];
-    if (!fixture) continue;
-    if ('skip' in fixture) {
-      it.skip(`${contract.id}: ${fixture.skip}`, () => {});
-      continue;
-    }
+  for (const [name, fixture] of Object.entries(fixtures)) {
+    const contract = checked.find((each) => each.id === name.split('.')[0]);
+    if (!contract) throw new Error(`No module contract for ${name}`);
 
-    it(`${contract.id} does what its tags say`, async () => {
+    it(`${name} does what its tags say`, async () => {
       const result = await measure(fixture);
       const owns = ownedBy(contract, contracts);
       // Bind groups count only where `@owns` names them: TypeGPU makes and caches its own.
@@ -173,6 +165,8 @@ describe('module contracts, run', () => {
         expect(result.steadySubmits, 'no submit of its own in a frame').toBe(0);
       } else if (contract.submits.when === 'setup') {
         expect(result.steadySubmits, 'no submit of its own in a steady frame').toBe(0);
+      } else {
+        expect(result.steadySubmits, 'one submit of its own per frame').toBe(3);
       }
       if (contract.lifecycle.destroy)
         expect(result.leaked, 'destroy() frees what it made').toEqual([]);

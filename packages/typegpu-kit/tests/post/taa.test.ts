@@ -1,9 +1,10 @@
-import { frames, passes, targets } from '@typegpu/kit';
+import * as frames from '../../src/frames.ts';
+import * as passes from '../../src/passes.ts';
+import * as targets from '../../src/targets.ts';
 import { recordingRoot } from '@typegpu/kit/testing';
-import { d, tgpu } from 'typegpu';
+import { d } from 'typegpu';
 import { describe, expect, it } from 'vitest';
-import { taa } from '../../src/index.ts';
-import { stagesOf } from '../stages.ts';
+import * as taa from '../../src/post/taa.ts';
 
 function setup(
   options: {
@@ -21,10 +22,11 @@ function setup(
     motion: { format: 'rg16float', sampled: true },
     depth: { format: 'depth24plus', sampled: true },
   });
+  screen.fit();
   const aa = taa.create(root, {
-    source: () => screen.textures.hdr,
-    ...(!options.still && { motion: () => screen.textures.motion }),
-    depth: options.depth ? () => screen.textures.depth : null,
+    source: screen.hdr,
+    ...(!options.still && { motion: screen.motion }),
+    depth: options.depth ? screen.depth : null,
     ...options.resolve,
   });
   const frame = () => {
@@ -58,11 +60,10 @@ describe('taa', () => {
     expect(wgsl.match(/texture_2d<f32>/g)).toHaveLength(3);
     expect(wgsl).not.toContain('Gathered');
 
-    // initAsync bound both histories; the first frame creates only the buffers, sampler and
-    // automatic group TypeGPU makes at a pipeline's first draw. The second writes that it blends.
+    // The first two frames bind each history parity; steady frames after that create nothing.
+    frame();
     frame();
     const counts = recording.log.counts();
-    frame();
     recording.log.events.length = 0;
     const writes = recording.log.writes.length;
     frame();
@@ -150,12 +151,14 @@ describe('taa', () => {
       },
       { resolution: () => resolution },
     );
+    screen.fit();
+    screen.fit();
     const aa = taa.create(root, {
-      source: () => screen.textures.hdr,
-      region: screen.regions.hdr,
+      source: screen.hdr,
+      region: screen.hdr.region,
       depth: null,
       size: screen,
-      reactive: () => screen.textures.reactive,
+      reactive: screen.reactive,
     });
     const frame = () => {
       screen.fit();
@@ -206,7 +209,7 @@ describe('taa', () => {
 
     // Off, it hands back the source in its own region
     aa.enable(false);
-    expect([aa.output, aa.region]).toEqual([screen.textures.hdr, screen.regions.hdr]);
+    expect([aa.output, aa.region]).toEqual([screen.hdr.output, screen.hdr.region]);
   });
 
   it('blends from the second frame on, starts over after a reset, a resize or turning on, and records nothing while off', () => {
@@ -234,7 +237,7 @@ describe('taa', () => {
     aa.enable(false);
     recording.log.events.length = 0;
     frame();
-    expect([aa.enabled, aa.output, offset()]).toEqual([false, screen.textures.hdr, [0, 0]]);
+    expect([aa.enabled, aa.output, offset()]).toEqual([false, screen.hdr.output, [0, 0]]);
     expect(recording.log.events).toEqual(['submit']);
     aa.enable(true);
     frame();
@@ -257,9 +260,11 @@ describe('taa', () => {
 
     // A first resolve that never submits leaves no history to blend with
     expect(() => loop.run(0)).toThrow('lost');
-    const first = aa.output;
+    const discarded = aa.output;
     fail = undefined;
     loop.run(0);
+    const first = aa.output;
+    expect(first).not.toBe(discarded);
     expect([stateOf(recording).valid, aa.output, offset()]).toEqual([0, first, clean.offset()]);
 
     // A resolve that an early submit sent is history, though its frame throws
@@ -281,16 +286,31 @@ describe('taa', () => {
     expect(stateOf(recording)).toEqual({ region: [80, 32], valid: 0 });
   });
 
+  it('restores the submitted picture immediately when a manual frame is discarded', () => {
+    const { root, aa, frame } = setup({ resolve: { reactive: null } });
+    frame();
+    const previous = aa.output;
+    const host = frames.manual();
+    const pending = host.begin(root.createCommandEncoder(), 0);
+    aa.record(pending);
+    const tentative = aa.output;
+    expect(tentative).not.toBe(previous);
+    host.settle(pending, 'discarded');
+    expect(aa.output).toBe(previous);
+    frame();
+    expect(aa.output).toBe(tentative);
+  });
+
   it('moves the scene’s vertices by eight offsets under a pixel in turn, and by none while off', () => {
     const { recording, root, screen, aa, frame, offset } = setup();
-    const scene = passes.create(
-      root,
-      screen,
-      { hdr: passes.color, depth: passes.depth },
-      { jitter: aa.jitter },
-    );
+    const scene = passes.create(root, {
+      color: screen.hdr,
+      depth: screen.depth,
+      jitter: aa.jitter,
+    });
     const Vertex = d.struct({ position: d.vec4f });
-    const stages = stagesOf(scene, {
+    const drawn = scene.add({
+      draw: (pass) => pass.draw(3),
       Vertex,
       at: () => {
         'use gpu';
@@ -307,12 +327,8 @@ describe('taa', () => {
         },
       }),
     });
-    const wgsl = tgpu.resolve([
-      root.createRenderPipeline({
-        ...stages,
-        depthStencil: { format: scene.depthFormat!, depthWriteEnabled: true, depthCompare: 'less' },
-      }),
-    ]);
+    scene.record(root.createCommandEncoder(), drawn);
+    const wgsl = recording.log.shaders.join('\n');
     expect(wgsl).toMatch(/var<uniform> \w+: vec2f/);
 
     const offsets: number[][] = [];

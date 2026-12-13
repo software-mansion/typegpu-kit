@@ -3,7 +3,6 @@ import {
   cameras,
   clock,
   environment,
-  exposure,
   finish,
   pipelines,
   targets,
@@ -96,14 +95,14 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   });
 
   const glow = bloom.create(root, {
-    source: () => screen.textures.hdr,
+    source: screen.hdr,
     settings: { threshold: 3, knee: 0.6 },
     levels: 3,
   });
-  const metering = exposure.create(root, { source: () => screen.textures.hdr, settings: EXPOSURE });
+  const metering = finish.exposure(root, { source: screen.hdr, settings: EXPOSURE });
   const final = finish.create(root, {
     format: surface.format,
-    source: () => screen.textures.hdr,
+    source: screen.hdr,
     glow,
     exposure: metering,
     tone: tone.agx,
@@ -218,7 +217,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
         atmosphere.bake(compute);
         clouds.bake(compute);
       }
-      clouds.record(compute);
+      clouds.record(compute, frame);
       if (rebuild) waves.rebuild(compute);
       waves.record(compute);
       compute.end();
@@ -230,9 +229,9 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       rebake = false;
 
       const pass = frame.encoder.beginRenderPass({
-        colorAttachments: [{ view: screen.views.hdr, loadOp: 'clear', storeOp: 'store' }],
+        colorAttachments: [{ view: screen.hdr.view, loadOp: 'clear', storeOp: 'store' }],
         depthStencilAttachment: {
-          view: screen.views.depth,
+          view: screen.depth.view,
           depthClearValue: 1,
           depthLoadOp: 'clear',
           depthStoreOp: 'discard',

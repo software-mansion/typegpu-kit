@@ -2,10 +2,26 @@ import * as cameras from '../cameras.ts';
 import * as passes from '../passes.ts';
 import * as pipelines from '../pipelines.ts';
 import { byStage, type Inject } from '../inject.ts';
-import { type CameraBase } from '../cameras.ts';
 import { d, std, tgpu, type StorageFlag, type TgpuBuffer, type TgpuRoot } from 'typegpu';
 import type { Font } from './font.ts';
 import * as typeset from './typeset.ts';
+export {
+  create as font,
+  Glyph,
+  metrics,
+  read,
+  type Baked,
+  type Font,
+  type FontData,
+  type GlyphData,
+  type Metrics,
+} from './font.ts';
+export {
+  create as typesetter,
+  type Layout,
+  type Options as TypesetOptions,
+  type Typesetter,
+} from './typeset.ts';
 
 /**
  * This schema holds a label anchor and colour. The CPU and kernels can change both without
@@ -163,7 +179,7 @@ export interface Options {
    * its own. Screen text needs no camera. Default none, which requires camera-dependent text to
    * use a description that injects a camera.
    */
-  readonly camera?: CameraBase;
+  readonly camera?: cameras.View;
   /**
    * Returns premultiplied colour for a fragment. Default the label colour over the glyph with
    * one pixel of antialiasing at its edge.
@@ -230,7 +246,6 @@ export interface TextSet extends Disposable {
  *
  * @injects member `move`, `setLabel`, `setQuad`, `quadAt` and `erase`, which write its own
  * buffers in any pipeline
- * @owns 2 buffers, a sampler: the quads and the labels
  * @binds 3 storage, 1 uniform: the drawing, the quads, the labels and the font's glyphs, and
  * `passes.viewport` with `text.screen` or `text.pinned`
  * @binds 1 storage: `move` or `setLabel`, the labels

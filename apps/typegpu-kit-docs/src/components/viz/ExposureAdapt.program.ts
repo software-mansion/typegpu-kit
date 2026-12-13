@@ -1,9 +1,9 @@
-import { clock, exposure, tone } from '@typegpu/kit';
+import { clock, finish, tone } from '@typegpu/kit';
 import { linearToSrgb } from '@typegpu/color';
 import { d } from 'typegpu';
 import { clamp } from '../home/geometry.ts';
 
-export type Settings = d.Infer<typeof exposure.Settings>;
+export type Settings = d.Infer<typeof finish.ExposureSettings>;
 
 /** The average luminance of the picture under each light the figure switches between. */
 export const LIGHTS = { dark: 0.045, bright: 0.72 } as const;
@@ -14,12 +14,12 @@ export type Light = keyof typeof LIGHTS;
 export const screen = (light: number) => clamp(linearToSrgb(tone.neutral(d.vec3f(light))).x);
 
 /**
- * The exposure of an `exposure.create`, moved on the CPU as its meter moves it on the GPU, for a
+ * The exposure of an `finish.exposure`, moved on the CPU as its meter moves it on the GPU, for a
  * picture whose average luminance the caller gives.
  */
 export function createProgram() {
   /** Patched as `eye.settings` is. */
-  const settings: Settings = { ...exposure.defaults };
+  const settings: Settings = { ...finish.exposureDefaults };
   // 0 until the first record, which then takes the target at once
   let adapted = 0;
 

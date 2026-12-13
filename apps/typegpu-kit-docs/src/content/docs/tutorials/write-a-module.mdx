@@ -248,7 +248,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
    return {
      settings,
 
-     initAsync: () => pipelines.compile([seedPipeline, drawPipeline]),
+     initAsync: (compile = pipelines.compile) => compile([seedPipeline, drawPipeline]),
 
      draw(pass: TgpuRenderCommands) {
        if (size.width !== width || size.height !== height) {
@@ -396,7 +396,8 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
    declare const drawPipeline: { initAsync(): Promise<void> };
    const members = {
      // ---cut---
-     initAsync: () => pipelines.compile([seedPipeline, stepPipeline, drawPipeline]),
+     initAsync: (compile = pipelines.compile) =>
+       compile([seedPipeline, stepPipeline, drawPipeline]),
 
      step(pass: TgpuComputePass) {
        pass.setPipeline(stepPipeline);
@@ -407,7 +408,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
    // ---cut-end---
    ```
 
-   Stepping once per frame would move the particles twice as fast at 120 Hz as at 60 Hz. Use a [fixed step](/kit/clock/#fixed-step) instead. Each frame, its `update` counts how many 1/60 s steps fit in the time since the last frame and carries the rest into the next frame:
+   Stepping once per frame would move the particles twice as fast at 120 Hz as at 60 Hz. Use a [fixed step](/kit/frames/#fixed-step) instead. Each frame, its `update` counts how many 1/60 s steps fit in the time since the last frame and carries the rest into the next frame:
 
    <FixedStep />
 
@@ -592,7 +593,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
 
    <Install add="lil-gui" />
 
-   In `index.ts`, build the panel in `attach`, which [`web.host`](/kit/hosting/#on-the-web) calls once the scene is made. When the host frees the scene, it calls the function that `attach` returns:
+   In `index.ts`, build the panel in `attach`, which [`web.host`](/kit/web/#on-the-web) calls once the scene is made. When the host frees the scene, it calls the function that `attach` returns:
 
    ```ts twoslash title="index.ts"
    // @filename: src/flow-field/scene.ts
@@ -757,7 +758,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
 
 ## Next
 
-- Let the field drift over time. Sample `perlin3d` in place of `perlin2d`, with elapsed simulation time as the third coordinate. Derive that time from [a step counter on the GPU](/kit/clock/#a-value-per-step).
+- Let the field drift over time. Sample `perlin3d` in place of `perlin2d`, with elapsed simulation time as the third coordinate. Derive that time from [a step counter on the GPU](/kit/frames/#a-value-per-step).
 - Add finer eddies. Sample the noise again at twice the scale and add half of it to the angle.
 - Give `Particle` an age, count it up in the step kernel and fade each particle in after it respawns.
 - Package the module as the kit does, as [Modules](/concepts/modules/#in-a-package) describes.

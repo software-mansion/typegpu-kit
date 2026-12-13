@@ -1,7 +1,7 @@
 ---
 title: Final pass
 description: The last pass of a frame, mapping linear light to the screen through a tone curve, bloom and your own grade.
-modules: [kit/finish, kit/bloom, kit/tone, kit/exposure, kit/post]
+modules: [kit/finish, kit/bloom, kit/tone, kit/post]
 ---
 
 import Hidden from '../../../components/album/Hidden.astro';
@@ -11,10 +11,11 @@ import Bloom from '../../../components/viz/Bloom.astro';
 import BloomChain from '../../../components/viz/BloomChain.astro';
 import ExposureAdapt from '../../../components/viz/ExposureAdapt.astro';
 import ToneCurves from '../../../components/viz/ToneCurves.astro';
+import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 
 <Module id="kit/finish" />
 
-Linear light can exceed 1. Blockfall's cleared blocks flash brighter than white. Clipping to the screen range of 0 to 1 turns bright colours yellow, bands dark gradients and loses glow. Use `finish.create` for a **final pass** that maps the image to the screen with one full-screen triangle. Add [bloom](#bloom), [FXAA](/kit/fxaa/), [TAA](/kit/taa/) or [depth of field](/kit/dof/) around it.
+Linear light can exceed 1. Blockfall's cleared blocks flash brighter than white. Clipping to the screen range of 0 to 1 turns bright colours yellow, bands dark gradients and loses glow. Use `finish.create` for a **final pass** that maps the image to the screen with one full-screen triangle. Add [bloom](#bloom), [FXAA](/kit/finish/#fxaa), [TAA](/kit/taa/) or [depth of field](/kit/dof/) around it.
 
 <Hidden card="afterimage">
   <Bloom />
@@ -30,7 +31,7 @@ const surface = web.surface(root, document.querySelector('canvas')!);
 import { bloom, finish } from '@typegpu/kit';
 
 const screen = targets.create(root, surface, { hdr: { format: 'rgba16float', sampled: true } });
-const source = () => screen.textures.hdr;
+const source = screen.hdr;
 
 const glow = bloom.create(root, { source });
 const final = finish.create(root, { format: surface.format, source, glow });
@@ -39,7 +40,7 @@ frames.animate(
   frames.create(root, (frame) => {
     screen.fit();
 
-    const scene = frame.encoder.beginRenderPass({ colorAttachments: { view: screen.views.hdr } });
+    const scene = frame.encoder.beginRenderPass({ colorAttachments: { view: screen.hdr.view } });
     // the scene, in linear colour
     scene.end();
 
@@ -51,11 +52,12 @@ frames.animate(
 
 <Rules>
 
-- **Drawing** Use `final.draw(pass)` for a pass you opened, such as one a HUD draws into afterwards. `record(frame, view, { timestampWrites })` times the pass under one [profiler](/kit/profiler/) timer.
+- **Drawing** Use `final.draw(pass)` for a pass you opened, such as one a HUD draws into afterwards. `record(frame, view, { timestampWrites })` times the pass under one [profiler](/kit/testing/#profiler) timer.
 - **Viewport** `record(frame, view, { viewport })` draws the picture into a rectangle of the view, such as a letterbox, and clears the rest to black, or to transparent with `alpha: 'premultiplied'`.
-- **Source** The source is a function returning a single-sampled float [target](/kit/targets/) with `sampled: true`, or a picture another module rendered, such as `aa`, `blur` or `glow`. Other sources fail to type-check. A 32-bit float format requires `float32-filterable`.
+- **Source** Give `source` a single-sampled float [target](/kit/targets/) with `sampled: true` or another effect with an `output` texture.
+
 - **Resizing** Each `draw` or `record` reads the source's current texture and region, so targets can resize through `fit()`. The final pass creates a bind group the first time it draws each source texture and reuses it on later draws.
-- **Region** A rendered picture can carry its own `region`. Give `region` yourself only with a function source drawn below full [resolution](/kit/targets/#resolution-scale), such as `screen.regions.hdr`.
+- **Region** A rendered picture can carry its own `region`. Give `region` yourself to override the region of a source drawn below full [resolution](/kit/targets/#resolution-scale), such as `screen.hdr.region`.
 - **Glow** The final pass adds glow to its own `source`. Bloom can therefore read a separate image, as in [What glows](#what-glows). Any object with `output`, and optionally `region`, can supply glow.
 - **Stage order** Each pixel applies these stages in order: glow, exposure, `tone`, `grade`, vignette, sRGB encoding and dither.
 - **Skipping stages** Uniform values of zero do not remove shader work. Vignette, dither and `glowIntensity` still run their calculations, and glow still samples. Omit stages with no `glow`, `tone: null`, no `grade` or `encode: false`. Dither always runs.
@@ -97,50 +99,21 @@ A wide full-resolution blur needs hundreds of samples per pixel. Bloom reduces t
 - **Upsampling** On the way up, each level samples the smaller level through a 3 × 3 tent, with weights 1, 2 and 4 divided by 16. Taps are `spread` texels apart. Add the filtered result to the next larger level.
 - **Intensity** The final pass multiplies the glow by `glowIntensity` before exposure and tone mapping.
 - **Region** A `region` restricts bloom to the source area drawn at [lower resolution](/kit/targets/#resolution-scale). Each level reads and draws its corresponding region. The final pass reads `glow.region` through `glow`.
-- **Timing** `record(frame, { timestampWrites })` times all its passes under one [profiler](/kit/profiler/) timer.
+- **Timing** `record(frame, { timestampWrites })` times all its passes under one [profiler](/kit/testing/#profiler) timer.
 - **Levels** The default 6 levels require 11 render passes, one downsample per level and one upsample for all but the smallest. Level 0 does about three quarters of the pixel work with 13 taps down and 9 up. Each following level has one quarter as many pixels. Removing a level saves little GPU work but removes two CPU-recorded passes, each requiring begin, viewport, draw and end calls.
 
 </Rules>
 
 ### What glows
 
-By default, everything above the brightness threshold glows, including white sky. To bloom only emitters, draw them into a separate target and bloom that target. Keep the full scene as the final pass's source. Use `bright` to select or modify emission:
-
-```ts twoslash
-import { d, tgpu } from 'typegpu';
-import { targets } from '@typegpu/kit';
-import * as web from '@typegpu/kit/web';
-const root = await tgpu.init();
-const surface = web.surface(root, document.querySelector('canvas')!);
-// ---cut---
-import { bloom, finish } from '@typegpu/kit';
-
-const screen = targets.create(root, surface, {
-  hdr: { format: 'rgba16float', sampled: true },
-  emission: { format: 'rgba16float', sampled: true },
-});
-
-// Bloom the full emission target with a warmer tint
-const warm = (color: d.v3f) => {
-  'use gpu';
-  return color * d.vec3f(1, 0.7, 0.4);
-};
-const glow = bloom.create(root, { source: () => screen.textures.emission, bright: warm });
-const final = finish.create(root, {
-  format: surface.format,
-  source: () => screen.textures.hdr,
-  glow,
-});
-```
+By default, everything above the brightness threshold glows, including white sky. To bloom only emitters, draw them into a separate target and bloom that target. Keep the full scene as the final pass's source. Use `bright` to select or modify emission.
 
 - Call `bloom.threshold(color)` within `bright` to tint values above the threshold or weight them by `tone.luminance`. It reads bloom settings and is valid only inside `bright`.
 - A `bright` that reads another module [carries its fill](/concepts/connecting-modules/), as `bright: tgpu.fn(masked).pipe(mask.inject())` does.
 
 ## Adapting exposure
 
-<Module id="kit/exposure" />
-
-`exposure.create` measures the picture each frame and eases the exposure towards a target on the GPU, as an eye adapts to light and dark:
+`finish.exposure` measures the picture each frame and eases the exposure towards a target on the GPU, as an eye adapts to light and dark:
 
 ```ts twoslash
 import { tgpu } from 'typegpu';
@@ -150,16 +123,16 @@ const root = await tgpu.init();
 const surface = web.surface(root, document.querySelector('canvas')!);
 const screen = targets.create(root, surface, { hdr: { format: 'rgba16float', sampled: true } });
 // ---cut---
-import { exposure, finish } from '@typegpu/kit';
+import { finish } from '@typegpu/kit';
 
-const source = () => screen.textures.hdr;
-const eye = exposure.create(root, { source, settings: { highest: 8 } });
+const source = screen.hdr;
+const eye = finish.exposure(root, { source, settings: { highest: 8 } });
 const final = finish.create(root, { format: surface.format, source, exposure: eye });
 
 frames.animate(
   frames.create(root, (frame) => {
     screen.fit();
-    // the scene, into screen.views.hdr
+    // the scene, into screen.hdr.view
     eye.record(frame);
     final.record(frame, surface.view(frame));
   }),
@@ -171,11 +144,11 @@ frames.animate(
 <Rules>
 
 - **Metering** `record(frame)` averages the log luminance of 4096 samples over the source and moves the exposure towards `key` divided by that average, within `lowest` and `highest`. The exposure stays on the GPU, so the final pass of the same frame reads it.
-- **Speed** Once the meter has a reading, exposure eases towards its target over the frame's `dt`, as [`clock.ease`](/kit/clock/#easing-towards-a-goal) does. It uses `rise` as exposure rises and `fall` as it falls. Each second closes `1 - e^-rise` or `1 - e^-fall` of the remaining gap in stops. By default it falls three times as fast as it rises, so a flash dims the picture quickly and a dark scene brightens slowly. The first `record` takes the target at once.
+- **Speed** Once the meter has a reading, exposure eases towards its target over the frame's `dt`, as [`clock.ease`](/kit/frames/#easing-towards-a-goal) does. It uses `rise` as exposure rises and `fall` as it falls. Each second closes `1 - e^-rise` or `1 - e^-fall` of the remaining gap in stops. By default it falls three times as fast as it rises, so a flash dims the picture quickly and a dark scene brightens slowly. The first `record` takes the target at once.
 - **With an encoder** With an encoder in place of the frame, give the seconds yourself, `eye.record(encoder, { dt })`. Without `dt`, it takes the target at once.
 - **Trim** `final.settings.exposure` multiplies the adapted exposure. Use it to brighten or darken the result.
-- **Second view** A second view, such as a picture-in-picture camera, takes its own `exposure.create` and final pass.
-- **In shaders** Shaders of your own read the value through `exposure.current` with `root.pipe(eye.inject())`.
+- **Second view** A second view, such as a picture-in-picture camera, takes its own `finish.exposure` and final pass.
+- **In shaders** Shaders of your own read the value through `finish.current` with `root.pipe(eye.inject())`.
 - **Settings** `eye.settings` patches like the other settings. Its fields don't overlap the final pass's or the bloom's.
 
 </Rules>
@@ -192,31 +165,6 @@ frames.animate(
 
 `final.settings` and `glow.settings` are uniforms. Their initial values combine `defaults` with the `settings` option. Use TypeGPU's `patch` when settings change. It uploads supplied fields and skips fields absent from that uniform. Since the fields do not overlap, one object can patch both:
 
-```ts twoslash
-import { tgpu } from 'typegpu';
-import { targets } from '@typegpu/kit';
-import * as web from '@typegpu/kit/web';
-const root = await tgpu.init();
-const surface = web.surface(root, document.querySelector('canvas')!);
-const screen = targets.create(root, surface, { hdr: { format: 'rgba16float', sampled: true } });
-// ---cut---
-import { bloom, finish } from '@typegpu/kit';
-
-const source = () => screen.textures.hdr;
-const glow = bloom.create(root, { source, settings: { threshold: 0.6 } });
-const final = finish.create(root, {
-  format: surface.format,
-  source,
-  settings: { exposure: 1.4 },
-  glow,
-});
-
-// When settings change
-const look = { exposure: 1.1, threshold: 0.8 };
-final.settings.patch(look);
-glow.settings.patch(look);
-```
-
 | Field           | Default |                                                                            |
 | --------------- | ------- | -------------------------------------------------------------------------- |
 | `exposure`      | `1`     | Multiplies the source before the tone curve.                               |
@@ -227,7 +175,7 @@ glow.settings.patch(look);
 | `knee`          | `0.5`   | How gradually it starts, as a fraction of the threshold.                   |
 | `spread`        | `1`     | Distance between taps on each step up, in texels of the smaller level.     |
 
-The first four fields belong to the final pass and the last three to bloom. [FXAA](/kit/fxaa/#settings)'s settings patch the same way.
+The first four fields belong to the final pass and the last three to bloom. [FXAA](/kit/finish/#fxaa)'s settings patch the same way.
 
 ## Grading
 
@@ -255,41 +203,14 @@ const coolShadows = (color: d.v3f, _uv: d.v2f) => {
 
 const final = finish.create(root, {
   format: 'bgra8unorm',
-  source: () => screen.textures.hdr,
+  source: screen.hdr,
   grade: coolShadows,
 });
 ```
 
 ### Around the pixel
 
-Use `finish.picture(uv)` inside `grade` to read a neighbouring source pixel with glow, exposure and tone mapping applied. `finish.glow(uv)` reads glow before `glowIntensity` scales it and returns zero if absent. The grade below adds red and blue fringes, like a lens's chromatic aberration:
-
-```ts twoslash
-import { d, tgpu } from 'typegpu';
-import { targets } from '@typegpu/kit';
-const root = await tgpu.init();
-const screen = targets.create(
-  root,
-  { width: 640, height: 360 },
-  {
-    hdr: { format: 'rgba16float', sampled: true },
-  },
-);
-// ---cut---
-import { finish } from '@typegpu/kit';
-
-const fringe = (color: d.v3f, uv: d.v2f) => {
-  'use gpu';
-  const shift = (uv - 0.5) * 0.008;
-  return d.vec3f(finish.picture(uv + shift).x, color.y, finish.picture(uv - shift).z);
-};
-
-const final = finish.create(root, {
-  format: 'bgra8unorm',
-  source: () => screen.textures.hdr,
-  grade: fringe,
-});
-```
+Use `finish.picture(uv)` inside `grade` to read a neighbouring source pixel with glow, exposure and tone mapping applied. `finish.glow(uv)` reads glow before `glowIntensity` scales it and returns zero if absent. The grade below adds red and blue fringes, like a lens's chromatic aberration.
 
 - Each `finish.picture` call repeats source and glow reads and tone mapping. The fringe example triples that work. For sharpening, sample neighbours `std.fwidth(uv)` apart, one texel.
 - These functions work only inside the final pass's `grade`. Other uses fail shader compilation.
@@ -297,106 +218,15 @@ const final = finish.create(root, {
 
 ### Another target
 
-A grade can show any sampled target instead of the picture, such as depth while you tune fog. Read a target that follows the canvas through a [`bindings.layout`](/kit/bindings/) part, and set the shared group on the pass before `draw`:
-
-```ts twoslash
-import { tgpu } from 'typegpu';
-import { frames } from '@typegpu/kit';
-import * as web from '@typegpu/kit/web';
-const root = await tgpu.init();
-const surface = web.surface(root, document.querySelector('canvas')!);
-// ---cut---
-import { d, std } from 'typegpu';
-import { bindings, finish, targets } from '@typegpu/kit';
-
-const screen = targets.create(root, surface, {
-  hdr: { format: 'rgba16float', sampled: true },
-  depth: { format: 'depth24plus', sampled: true },
-});
-const shown = bindings.layout({ depth: { texture: d.textureDepth2d() } });
-const part = shown.bind({ depth: screen.textures.depth });
-const shared = bindings.share(root, { shown: part }); // before `finish.create`
-
-// Depth as grey, white at the eye
-const depthOf = (_color: d.v3f, uv: d.v2f) => {
-  'use gpu';
-  const texel = d.vec2i(uv * d.vec2f(std.textureDimensions(shown.$.depth)));
-  return d.vec3f(1 - std.textureLoad(shown.$.depth, texel, 0));
-};
-const final = finish.create(root, {
-  format: surface.format,
-  source: () => screen.textures.hdr,
-  grade: tgpu.fn(depthOf).pipe(part.inject()),
-});
-
-frames.animate(
-  frames.create(root, (frame) => {
-    if (screen.fit()) part.replace({ depth: screen.textures.depth });
-    // the scene, into hdr and depth
-
-    const output = frame.encoder.beginRenderPass({
-      colorAttachments: { view: surface.view(frame) },
-    });
-    output.setBindGroup(shared.layout, shared.group());
-    final.draw(output);
-    output.end();
-  }),
-);
-```
-
-- `fit()` returns true after it rebuilds the targets. Replacing the part's texture then keeps the pipeline.
-- Without the share, `finish.create`'s pipeline binds the part's resources as fixed bindings, and `replace` throws at the first resize. Give `bind` an [`unshared`](/kit/bindings/#resources-that-change) message to make the pipeline throw as it builds instead.
-- With `glow`, the final pass uses 3 bind groups and the shared group is the fourth, WebGPU's limit.
-- The final pass still encodes, vignettes and dithers what the grade returns. Pass `encode: false` and set `vignette` and `dither` to 0 to see the stored values unchanged.
+Pass `shared: [screen.depth]` to `finish.create` to read `screen.depth.$` in a grade. The [shared group](/kit/targets/#bindings) follows resizes. Use `beforeTone` for a `post.Pixel` that needs linear colour, such as a [blur composite](/kit/dof/#a-single-final-pass). Use `grade` for adjustments in display colour.
 
 ### Intermediate targets
 
-The same grade shows what a module computes on the way to the picture. [Ambient occlusion](/kit/ao/) stores visibility in red, so a final pass can take its output as the source and show red as grey:
-
-```ts twoslash
-import { d, tgpu } from 'typegpu';
-import { ao, finish } from '@typegpu/kit';
-declare const root: Parameters<typeof finish.create>[0];
-declare const occlusion: ao.Ao;
-// ---cut---
-const grey = (color: d.v3f) => {
-  'use gpu';
-  return d.vec3f(color.x);
-};
-const occlusionView = finish.create(root, {
-  format: 'bgra8unorm',
-  source: occlusion,
-  tone: null,
-  encode: false,
-  grade: grey,
-  settings: { vignette: 0, dither: 0 },
-});
-```
+The same grade shows what a module computes on the way to the picture. [Ambient occlusion](/kit/environment/#ao) stores visibility in red, so a final pass can take its output as the source and show red as grey.
 
 ## Over a page
 
-A surface with `alphaMode: 'premultiplied'` shows what is behind it, such as a web page. Draw the scene in premultiplied colour into a target cleared to transparent, and give the final pass `alpha: 'premultiplied'`:
-
-```ts twoslash
-import { tgpu } from 'typegpu';
-import { targets } from '@typegpu/kit';
-import * as web from '@typegpu/kit/web';
-import { bloom, finish } from '@typegpu/kit';
-const root = await tgpu.init();
-// ---cut---
-const surface = web.surface(root, document.querySelector('canvas')!, {
-  alphaMode: 'premultiplied',
-});
-const screen = targets.create(root, surface, { hdr: { format: 'rgba16float', sampled: true } });
-
-const glow = bloom.create(root, { source: () => screen.textures.hdr });
-const final = finish.create(root, {
-  format: surface.format,
-  source: () => screen.textures.hdr,
-  alpha: 'premultiplied',
-  glow,
-});
-```
+A surface with `alphaMode: 'premultiplied'` shows what is behind it, such as a web page. Draw the scene in premultiplied colour into a target cleared to transparent, and give the final pass `alpha: 'premultiplied'`.
 
 - The final pass divides the colour by alpha before the curve and grade, and multiplies it by alpha again after dither. Clear pixels stay clear, and the noise doesn't show over the page.
 - The glow raises the alpha by its brightest channel, so it shows over the page around what casts it.
@@ -422,44 +252,25 @@ const shown = (color: d.v3f, position: d.v4f) => {
 
 <Module id="kit/post" />
 
-An effect you write can take its picture the way the kit's effects do, so it fits anywhere in the chain. Every `source` option accepts a `post.Source`. An object with a float texture as `output`, and optionally a `region`, is a `post.Rendered`, which the next effect can take as its source:
+Use `post.create` for a full-screen effect that chooses its own samples. Inside `fragment`, `post.texel()` gives one pixel in active picture coordinates. `post.sample(uv)` stops at the picture's edges.
 
 ```ts twoslash
-import type { TgpuRoot } from 'typegpu';
-declare const trail: () => post.FloatTexture;
+import { d, type TgpuRoot } from 'typegpu';
+import { post, type Rendered } from '@typegpu/kit';
+declare const root: TgpuRoot, source: Rendered;
 // ---cut---
-import { post, type Frame, type SizeSource } from '@typegpu/kit';
-
-interface GhostOptions {
-  readonly source: post.Source;
-  readonly region?: SizeSource;
-}
-
-function createGhost(root: TgpuRoot, options: GhostOptions) {
-  const source = post.textureOf(options.source);
-  let region: SizeSource | undefined;
-
-  return {
-    get output() {
-      return trail(); // the texture this effect draws into
-    },
-    get region() {
-      return region; // the region the last recording drew
-    },
-    record(frame: Frame) {
-      // At every recording, since a resize replaces the texture and can move the region
-      const picture = source();
-      region = post.regionOf(options.source, options.region);
-      // draw from `picture` within `region` into `output`
-    },
-  };
-}
+const soften = post.create(root, {
+  source,
+  format: 'rgba16float',
+  fragment: (uv) => {
+    'use gpu';
+    const offset = d.vec2f(post.texel().x, 0);
+    return (post.sample(uv - offset) + post.sample(uv + offset)) * 0.5;
+  },
+});
 ```
 
-- `post.textureOf(source)` returns a function for either form of source. Call it at every recording.
-- `post.regionOf(source, region)` picks the `region` option, else a rendered source's own region. `undefined` means the whole texture. Call it at every recording too, after taking the texture.
-- `post.fitRegion(size, texture, region)` writes the region's width and height in texels into `size`, clamped to the texture. It returns whether the measured size changed. Use that value to skip redundant uniform writes.
-- `post.within(at, region, size)` clamps texture coordinates to the region in a shader, so filtering reads nothing beyond its edge.
+Record the effect into a separate view. If the operation only needs the colour at this pixel and its coordinates, use `post.Pixel` in the final pass to avoid another texture.
 
 ## What it's made of
 
@@ -476,3 +287,54 @@ function createGhost(root: TgpuRoot, options: GhostOptions) {
 - `linearToSrgb` passes negative values through; a unorm target clamps them as it stores.
 - `exposure` meters with one compute pass of one 256-thread workgroup, the same at any resolution. Pixels darker than 0.0001 count as 0.0001, and every sample weighs the same, with no weighting towards the centre.
 - Final-pass stage order is fixed. For a custom vignette or encoding, implement it in `grade` and set `vignette: 0` and `encode: false`.
+
+## FXAA
+
+With one sample per pixel, angled edges form steps. [MSAA](/kit/targets/) takes multiple samples in each drawing pass, and [TAA](/kit/taa/) gathers samples over several frames. FXAA 3.11 by Timothy Lottes smooths the finished image in one full-screen pass, using nearby colours to detect edges.
+
+<Hidden card="raymarch">
+  <ExampleFigure
+    example="raymarch"
+    controls={['fxaa', 'speed']}
+    loupe
+    caption="Hold the pointer over an edge against the floor and toggle FXAA. The loupe shows stepped edges on the raymarched balls and cube, then the smoothed pixels."
+  />
+</Hidden>
+
+Draw the final pass into an `rgba8unorm` target, then draw it to the screen with FXAA:
+
+```ts twoslash
+import { tgpu } from 'typegpu';
+import { targets, type Frame } from '@typegpu/kit';
+import * as web from '@typegpu/kit/web';
+const root = await tgpu.init();
+const surface = web.surface(root, document.querySelector('canvas')!);
+declare const frame: Frame;
+// ---cut---
+import { post, finish } from '@typegpu/kit';
+
+const screen = targets.create(root, surface, {
+  hdr: { format: 'rgba16float', sampled: true },
+  ldr: { format: 'rgba8unorm', sampled: true },
+});
+const final = finish.create(root, { format: 'rgba8unorm', source: screen.hdr });
+const smooth = post.fxaa(root, { format: surface.format, source: screen.ldr });
+
+screen.fit();
+// Draw the scene into screen.hdr here.
+final.record(frame, screen.ldr.view);
+smooth.record(frame, surface.view(frame));
+```
+
+- `record(frame, view)` opens a pass on `view`, draws and ends it, and also takes an encoder in place of the frame. `smooth.draw(pass)` draws into a pass you opened.
+- FXAA detects brightness edges in display-range colour. An `-srgb` source would decode while sampling, so it throws. An `-srgb` output is supported.
+- A rendered picture brings its `region`. Give `region` yourself to override the region of a source drawn below full [resolution](/kit/targets/#resolution-scale), such as `screen.ldr.region`. FXAA follows edges in source pixels and stretches the region over the output.
+- FXAA also smooths texture edges such as checkerboards and can blur text. Draw the HUD after `smooth.draw` in the same pass.
+
+### Settings
+
+`smooth.settings` is a uniform. Use TypeGPU's `patch` when settings change, as the [final pass](/kit/finish/#settings) does. Raise `edge` and `floor` to preserve fine texture edges: they set the least contrast FXAA smooths. Set `subpixel` to 0 to keep details smaller than a pixel sharp.
+
+### Limits
+
+- FXAA uses the default FXAA 3.11 edge-search quality. It is not configurable.

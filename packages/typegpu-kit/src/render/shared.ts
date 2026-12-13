@@ -1,3 +1,4 @@
+import { unfilled } from '../inject.ts';
 import * as bindings from '../bindings.ts';
 import { d, std, tgpu } from 'typegpu';
 import type { Material, Point } from './shading.ts';
@@ -40,11 +41,8 @@ export const LightSettings = d.struct({
   fogStart: d.f32,
 });
 
-export const lightSettings = tgpu.accessor(LightSettings, () => {
-  throw new Error(
-    'The pipeline is missing its lighting settings. Give the pass description `beneath(light.inject())` or create the pipeline from `root.pipe(light.inject())`. Use the lighting instance from `lighting.create` as `light`.',
-  );
-});
+const missingLight = unfilled('the lighting settings', 'light', 'a `lighting.create`');
+export const lightSettings = tgpu.accessor(LightSettings, missingLight);
 
 // Pack position and range into one 16-byte row for the range test
 export const pointLightFields = {
@@ -125,13 +123,15 @@ const Cascade = d.struct({
 export const SunView = d.struct({ light: d.mat4x4f, cascades: d.arrayOf(Cascade, 4) });
 
 /** Provides the sun's light space and its cascades. */
-export const shadowView = tgpu.accessor(SunView);
+export const shadowView = tgpu.accessor(SunView, missingLight);
 /**
  * Binds the depth map from the sun, a layer per cascade. An app can share these bindings in its
  * own layout.
  */
 export const shadowMap = bindings.layout({ map: { texture: d.textureDepth2dArray() } });
-export const shadowSampler = tgpu.accessor(d.comparisonSampler());
+/** Fill from the bound shadow map when injecting the light. */
+export const shadowDepth = tgpu.accessor(d.textureDepth2dArray(), missingLight);
+export const shadowSampler = tgpu.accessor(d.comparisonSampler(), missingLight);
 
 /**
  * Returns the filter averaging `side × side` comparisons of a shadow map, `step` apart around

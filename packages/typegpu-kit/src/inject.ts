@@ -15,6 +15,14 @@ import {
   type TgpuBuffer,
 } from 'typegpu';
 
+/** Supplies the current resource when an operation reads `output`. */
+export interface Handle<T> {
+  readonly output: T;
+}
+
+/** Keeps an inferred input when its check returns `never`, or reports the check's error. */
+export type Accept<T, E> = [E] extends [never] ? T : E;
+
 /**
  * Fills module accessors for pipelines created from the configuration it is piped into. Modules
  * return it from `inject()`, as TypeGPU caches do. Use `root.pipe(table.inject())`.
@@ -68,7 +76,8 @@ type Known<T, S> = T extends
   | readonly unknown[]
   | ((...args: never) => unknown)
   | Disposable
-  | { inject(): unknown }
+  | { inject(...args: never[]): unknown }
+  | { readonly resourceType: 'texture' | 'texture-view' | 'buffer' | 'sampler' }
   ? T
   : {
       readonly [K in keyof T]: K extends KeysOf<NonNullable<S>>

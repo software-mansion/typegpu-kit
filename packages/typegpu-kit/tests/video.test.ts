@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
-import { frames, video } from '../src/index.ts';
+import * as frames from '../src/frames.ts';
+import * as video from '../src/video.ts';
 import { recordingRoot } from '../src/testing.ts';
 
 it('fits each new frame once, turned upright, to cover or be contained, and retries a dropped one', () => {
@@ -50,4 +51,32 @@ it('fits each new frame once, turned upright, to cover or be contained, and retr
   expect([covered.frames, covered.time, ...shape()]).toEqual([2, 12, ...before]);
   loop.run(3);
   expect([covered.frames, covered.time, covered.frameSize]).toEqual([3, 30, [4, 4]]);
+});
+
+it('retries manual imports and shares only the frame and sampler', () => {
+  const { root } = recordingRoot();
+  const live = video.live(root);
+  const feed = video.create(root, { size: [4, 4] });
+  const picture = {
+    texture: root.unwrap(feed.texture).createView() as unknown as GPUExternalTexture,
+    width: 8,
+    height: 4,
+    serial: 1,
+    time: 12,
+  };
+  live.attach({ latest: () => picture });
+  expect(Object.keys(live.part.entries)).toEqual(['frame', 'sampler']);
+  const host = frames.manual();
+  for (const outcome of ['discarded', 'submitted'] as const) {
+    const frame = host.begin(root.createCommandEncoder(), 0);
+    expect(live.update(frame)).toBe(true);
+    feed.record(frame, picture);
+    if (outcome === 'submitted') frame.encoder.submit();
+    host.settle(frame, outcome);
+    for (const view of [feed, live]) {
+      expect([view.frames, view.time, view.frameSize]).toEqual(
+        outcome === 'submitted' ? [1, 12, [8, 4]] : [0, 0, [0, 0]],
+      );
+    }
+  }
 });

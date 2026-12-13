@@ -15,4 +15,4 @@ export const mistyped = targets.create(root, size, {
 });
 
 // The other targets keep their formats and flags
-export const kept: SampledFlag[] = [misspelt.textures.hdr, mistyped.textures.hdr];
+export const kept: SampledFlag[] = [misspelt.hdr.output, mistyped.hdr.output];

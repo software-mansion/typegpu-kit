@@ -5,7 +5,6 @@ import {
   particles,
   pipelines,
   shading,
-  type CameraBase,
   type Lighting,
 } from '@typegpu/kit';
 import { srgbToLinear } from '@typegpu/color';
@@ -49,7 +48,6 @@ const unshadowed: shading.SunShadowHook = () => {
 };
 
 interface DustOptions {
-  readonly camera: CameraBase;
   readonly light: Lighting;
   readonly step: number;
   readonly herd: Herd;
@@ -60,7 +58,7 @@ interface DustOptions {
 
 /** Draws drifting, spreading hoof dust lit by the scene's sun and sky. */
 export function createDust(root: TgpuRoot, options: DustOptions) {
-  const { camera: view, light, step, herd, capacity, amount } = options;
+  const { light, step, herd, capacity, amount } = options;
   const settings = root.createUniform(Settings, { amount });
 
   const shadePuff = (puff: Particle, local: d.v2f) => {
@@ -75,7 +73,7 @@ export function createDust(root: TgpuRoot, options: DustOptions) {
     return d.vec4f(lit * alpha, alpha);
   };
 
-  const dust = particles.create(root, view, {
+  const dust = particles.create(root, {
     label: 'dust',
     capacity,
     step,

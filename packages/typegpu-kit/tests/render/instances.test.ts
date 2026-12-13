@@ -1,39 +1,38 @@
-import { cameras, frames, passes, targets, type CameraBase, type Frame } from '@typegpu/kit';
+import * as lists from '../../src/lists.ts';
+import * as cameras from '../../src/cameras.ts';
+import * as frames from '../../src/frames.ts';
+import * as passes from '../../src/passes.ts';
+import * as targets from '../../src/targets.ts';
+import { type Frame } from '../../src/frames.ts';
 import { census } from '@typegpu/kit/debug';
 import { recordingRoot, type RecordingLog } from '@typegpu/kit/testing';
 import { meshes } from '@typegpu/kit/geometry';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { recorded } from '../recorded.ts';
-import {
-  instances,
-  lighting,
-  materials,
-  meshPool,
-  pointShadow,
-  shading,
-  table,
-  taa,
-} from '../../src/index.ts';
+import * as instances from '../../src/render/instances.ts';
+import * as lighting from '../../src/render/lighting.ts';
+import * as materials from '../../src/render/materials.ts';
+import * as meshPool from '../../src/render/meshPool.ts';
+import * as shading from '../../src/render/shading.ts';
+import * as table from '../../src/table.ts';
+import * as taa from '../../src/post/taa.ts';
 
 const FIRST_INSTANCE = ['indirect-first-instance'];
 
 /** Passes into an HDR target and depth, of `samples`, seen through `view`. */
-const hdr = (root: TgpuRoot, view: CameraBase, samples = 1) =>
-  passes
-    .create(
-      root,
-      targets.create(
-        root,
-        { width: 1, height: 1 },
-        {
-          hdr: { format: 'rgba16float', samples },
-          depth: { format: 'depth24plus', samples },
-        },
-      ),
-      { hdr: passes.color, depth: passes.depth },
-    )
-    .pipe(view.inject());
+const hdr = (root: TgpuRoot, view: cameras.View, samples = 1) => {
+  const screen = targets.create(
+    root,
+    { width: 1, height: 1 },
+    {
+      hdr: { format: 'rgba16float', samples },
+      depth: { format: 'depth24plus', samples },
+    },
+  );
+  screen.fit();
+  return passes.create(root, { color: screen.hdr, depth: screen.depth, camera: view });
+};
 
 /** A range, measured from the camera the passes see through. */
 type Range = Pick<instances.RendererOptions, 'from' | 'to' | 'fade'>;
@@ -438,7 +437,7 @@ describe('instances', () => {
     expect(own.join()).not.toContain('vec3f(0.25)');
 
     await expect(fragmentsOf(hdr(root, view), things.renderer())).rejects.toThrow(
-      'Give the pass description `beneath(light.inject())`',
+      'the lighting settings',
     );
   });
 
@@ -898,17 +897,14 @@ describe('instances', () => {
     });
     const renderer = things.renderer({ cull: true }).pipe(light.inject());
     let shown = 2;
+    const target = targets.create(
+      root,
+      { width: 4, height: 4 },
+      { depth: { format: 'depth16unorm', layers: 2 } },
+    );
+    target.fit();
     const casters = passes
-      .create(
-        root,
-        targets.create(
-          root,
-          { width: 4, height: 4 },
-          { depth: { format: 'depth16unorm', layers: 2 } },
-        ),
-        { depth: passes.depth },
-        { active: (k) => k < shown },
-      )
+      .create(root, { depth: target.depth, active: (k) => k < shown })
       .pipe(cameras.layered(root, 2).inject());
     casters.add(renderer);
     things.add(box);
@@ -975,17 +971,13 @@ describe('instances', () => {
     const things = instances.create(root, pool, { capacity: 600 });
     const renderer = things.renderer({ cull: true }).pipe(light.inject());
     const views = cameras.layered(root, 3);
-    const casters = passes
-      .create(
-        root,
-        targets.create(
-          root,
-          { width: 4, height: 4 },
-          { depth: { format: 'depth16unorm', layers: 3 } },
-        ),
-        { depth: passes.depth },
-      )
-      .pipe(views.inject());
+    const target = targets.create(
+      root,
+      { width: 4, height: 4 },
+      { depth: { format: 'depth16unorm', layers: 3 } },
+    );
+    target.fit();
+    const casters = passes.create(root, { depth: target.depth }).pipe(views.inject());
     const drawn = casters.add(renderer);
     for (let i = 0; i < 300; i++) things.add(i % 2 ? box : plane, { position: [i, 0, 0] });
 
@@ -1063,7 +1055,7 @@ describe('instances', () => {
     });
     const light = lighting.create(root, {
       points: { table: lamps },
-      pointShadow: pointShadow.define({ size: 16 }),
+      pointShadow: lighting.pointShadow({ size: 16 }),
     });
     const sign = lamps.add({ position: [0, 3, 0], cone: lighting.cone(0.3, 0.6) });
     light.pointShadow.cast([sign]);
@@ -1267,37 +1259,66 @@ describe('instances', () => {
     ]);
   });
 
-  it('keep last frame’s rows with history, so instances the CPU moves have motion', async () => {
-    const { root, log } = recordingRoot();
-    const { pool, box, view, light } = scene(root);
-    const things = instances.create(root, pool, { capacity: 4, history: true });
-    const moving = passes
-      .create(
+  it.each([false, true])(
+    'keeps history for motion when the CPU moves a row (borrowed %s)',
+    async (borrowed) => {
+      const { root, log } = recordingRoot();
+      const { pool, box, view, light } = scene(root);
+      const things = instances.create(root, pool, { capacity: 4, history: true });
+      const screen = targets.create(
         root,
-        targets.create(
-          root,
-          { width: 1, height: 1 },
-          {
-            hdr: { format: 'rgba16float' },
-            motion: { format: 'rg16float' },
-            depth: { format: 'depth24plus' },
-          },
-        ),
-        { hdr: passes.color, motion: taa.motion, depth: passes.depth },
-      )
-      .pipe(view.inject());
-    moving.add(things.renderer().pipe(light.inject()));
-    await moving.initAsync();
-    things.add(box);
+        { width: 1, height: 1 },
+        {
+          hdr: { format: 'rgba16float' },
+          motion: { format: 'rg16float' },
+          depth: { format: 'depth24plus' },
+        },
+      );
+      screen.fit();
+      const moving = passes
+        .create(root, {
+          color: screen.hdr,
+          outputs: { motion: { target: screen.motion, write: taa.motion } },
+          depth: screen.depth,
+        })
+        .pipe(view.inject());
+      const renderer = borrowed
+        ? instances.from(root, things, {
+            geometry: meshPool.source(pool, box),
+            list: {
+              capacity: 4,
+              count: () => {
+                'use gpu';
+                return d.u32(1);
+              },
+              slot: (i) => {
+                'use gpu';
+                return i;
+              },
+            },
+            place: (row) => {
+              'use gpu';
+              return instances.Placement({
+                rotation: row.rotation,
+                position: row.position,
+                scale: row.scale,
+              });
+            },
+          })
+        : things.renderer();
+      moving.add(renderer.pipe(light.inject()));
+      await moving.initAsync();
+      things.add(box);
 
-    // Last frame's rows follow the current ones in the same buffer, so motion binds nothing more
-    const vertex = log.shaders.find((code) => code.includes('@vertex'))!;
-    expect(vertex).toContain('Instance_host[(i + 4u)]');
-    expect(vertex).not.toContain('Instance_host_previous');
-    // @ts-expect-error a set with history copies last frame's rows in the frame
-    expect(() => things.flush()).toThrow('flush(frame)');
-    frames.create(root, (frame) => things.flush(frame)).run(0);
-  });
+      // Last frame's rows follow the current ones in the same buffer, so motion binds nothing more
+      const vertex = log.shaders.find((code) => code.includes('@vertex'))!;
+      expect(vertex).toContain('Instance_host[(i + 4u)]');
+      expect(vertex).not.toContain('Instance_host_previous');
+      // @ts-expect-error a set with history copies last frame's rows in the frame
+      expect(() => things.flush()).toThrow('flush(frame)');
+      frames.create(root, (frame) => things.flush(frame)).run(0);
+    },
+  );
 
   it('take no fields of their own without a kind, and passes whose outputs they feed', () => {
     const { root } = recordingRoot();
@@ -1322,13 +1343,18 @@ describe('instances', () => {
         depth: { format: 'depth24plus' },
       },
     );
+    screen.fit();
     const described = passes
-      .create(root, screen, { hdr: passes.color, id, depth: passes.depth })
+      .create(root, {
+        color: screen.hdr,
+        outputs: { id: { target: screen.id, write: id } },
+        depth: screen.depth,
+      })
       .pipe(view.inject());
     const renderer = things.renderer().pipe(light.inject());
     // @ts-expect-error -- an instance knows no id at a pixel.
     described.add(renderer);
-    described.without('id').add(renderer);
+    described.without(described.outputs.id).add(renderer);
   });
 
   it('refuses a mesh from another pool, and a model with no meshes', () => {
@@ -1653,4 +1679,67 @@ describe('kinds', () => {
       expect(turn(q, [0, 1, 0])[1]).toBeGreaterThanOrEqual(-1e-6);
     }
   });
+});
+
+it('borrows a table, geometry and either a list or its indexed command', async () => {
+  const { root, log } = recordingRoot();
+  const { pool, plane, view } = scene(root);
+  const geometry = meshPool.source(pool, plane);
+  const Tree = table.define('Tree', { host: { at: d.vec3f } });
+  const trees = table.create(root, Tree, { capacity: 32 });
+  const bins = lists.create(root, {
+    mode: 'append',
+    capacity: 32,
+    capacities: [2, 3],
+    draws: [geometry, geometry],
+  });
+  const draws = bins.group(1);
+  const place = (tree: table.RowOf<typeof Tree>) => {
+    'use gpu';
+    return instances.Placement({
+      rotation: d.vec4f(0, 0, 0, 1),
+      position: tree.at,
+      scale: d.vec3f(1),
+    });
+  };
+  const options = {
+    geometry,
+    place,
+    shade: () => {
+      'use gpu';
+      return d.vec3f(1);
+    },
+  };
+  // @ts-expect-error -- a draw command and a list would give two orders
+  expect(() => instances.from(root, trees, { ...options, draws, list: draws })).toThrow(/either/);
+  // @ts-expect-error -- the caller must select an order
+  expect(() => instances.from(root, trees, options)).toThrow(/either/);
+  const { calls } = watch(root);
+  const into = hdr(root, view);
+  const run = framesOf(root, log);
+
+  for (const order of [{ draws }, { list: draws }]) {
+    const renderer = instances.from(root, trees, { ...options, ...order });
+    const built = into.add(renderer);
+    await built.initAsync();
+    run((frame) => {
+      const pass = frame.encoder.beginComputePass();
+      bins.finish(pass);
+      pass.end();
+      into.record(frame, built);
+    });
+    const before = log.alive({ uniforms: false });
+    built.destroy();
+    renderer.destroy();
+    expect(log.alive({ uniforms: false })).toEqual(before);
+  }
+  expect(calls.filter(([op]) => op === 'drawIndexedIndirect')).toEqual([
+    ['drawIndexedIndirect', root.unwrap(bins.args), 20],
+  ]);
+  expect(calls.filter(([op]) => op === 'drawIndexed')).toEqual([
+    ['drawIndexed', plane.indexCount, 3, plane.firstIndex, plane.baseVertex, 0],
+  ]);
+  trees.add({ at: [1, 2, 3] });
+  trees.flush();
+  expect(pool.add(meshes.plane()).index).toBe(2);
 });

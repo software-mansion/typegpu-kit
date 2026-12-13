@@ -1,4 +1,5 @@
-import { pipelines, type CameraBase, type Feed, Particle, particles, tone } from '@typegpu/kit';
+import type * as video from '@typegpu/kit/video';
+import { pipelines, Particle, particles, tone } from '@typegpu/kit';
 import { srgbToLinear } from '@typegpu/color';
 import { perlin2d, randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
@@ -43,13 +44,12 @@ export const SHEDDING = { sensitivity: 0.08, rate: 0.35, tint: 0.12, seconds: 0,
 export function createEmbers(
   root: TgpuRoot,
   options: {
-    readonly camera: CameraBase;
     readonly step: number;
-    readonly feed: Feed;
+    readonly feed: video.Feed;
     readonly size: readonly [number, number];
   },
 ) {
-  const { camera, step, feed, size } = options;
+  const { step, feed, size } = options;
   const grid = d.vec2u(size[0] / CELL, size[1] / CELL);
   const cells = grid.x * grid.y;
   const height = size[1];
@@ -67,7 +67,7 @@ export function createEmbers(
     return next;
   };
 
-  const embers = particles.create(root, camera, {
+  const embers = particles.create(root, {
     capacity: CAPACITY,
     step,
     dimensions: 2,

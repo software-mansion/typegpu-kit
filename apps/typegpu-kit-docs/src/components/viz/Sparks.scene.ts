@@ -37,9 +37,9 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
   const sim = clock.fixedStep({ step: 1 / 60, maxSteps: 4 });
   const forces: Forces = { gravity: -7, drag: 0.7 };
   const values = () => ({ gravity: d.vec3f(0, forces.gravity, 0), drag: forces.drag });
-  const canvas = passes.create(root, surface, { clear: CLEAR });
+  const canvas = passes.create(root, { color: surface, clearColor: [...CLEAR], camera: view });
 
-  const sparks = particles.create(root, view, {
+  const sparks = particles.create(root, {
     capacity,
     step: sim.step,
     dimensions: 2,
@@ -109,7 +109,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
       }
 
       const compute = frame.encoder.beginComputePass();
-      sparks.spawn(compute);
+      sparks.spawn(compute, frame);
       stats.born += stats.queued;
       stats.queued = 0;
 

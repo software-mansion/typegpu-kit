@@ -1,4 +1,4 @@
-import { cameras, type Font, instances, text, typeset } from '@typegpu/kit';
+import { cameras, type Font, instances, text } from '@typegpu/kit';
 import type { Inject } from '@typegpu/kit/inject';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { PLANETS, SUN } from './data.ts';
@@ -100,7 +100,7 @@ export function createLabels(root: TgpuRoot, font: Font, planets: { inject: () =
     PLANETS.map(() => ({ since: -1e3, open: 0 })),
   );
 
-  const measure = typeset.create(LENGTH);
+  const measure = text.typesetter(LENGTH);
   const widthOf = (line: string, kind: number) => measure.set(font, line, { em: EM[kind] }).width;
   // A band repeats its facts as often as they fit round it
   const lines = PLANETS.map((planet) => {

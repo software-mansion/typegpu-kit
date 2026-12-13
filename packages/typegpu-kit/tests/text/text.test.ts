@@ -1,19 +1,26 @@
+import * as pipelines from '../../src/pipelines.ts';
 import { readFileSync } from 'node:fs';
-import { cameras, passes, targets } from '@typegpu/kit';
+import * as cameras from '../../src/cameras.ts';
+import * as passes from '../../src/passes.ts';
+import * as targets from '../../src/targets.ts';
 import { recordingRoot } from '@typegpu/kit/testing';
 import { d, std, tgpu } from 'typegpu';
 import { describe, expect, it, vi } from 'vitest';
-import { font, typeset, text } from '../../src/index.ts';
-import { inter } from './inter.ts';
+import * as text from '../../src/text/text.ts';
+const inter = text.read(
+  readFileSync(new URL('../../fonts/inter.json', import.meta.url), 'utf8'),
+  readFileSync(new URL('../../fonts/inter.rgba', import.meta.url)),
+);
 
 function setup() {
   const recording = recordingRoot();
   const { root } = recording;
   const size = { width: 64, height: 32 };
   const view = cameras.orbit(root, { size, target: [0, 0, 0], distance: 5 });
-  const sans = font.create(root, inter);
+  const sans = text.font(root, inter);
   const screen = targets.create(root, size, { color: { format: 'rgba8unorm' } });
-  const into = passes.create(root, screen, { color: passes.color });
+  screen.fit();
+  const into = passes.create(root, { color: screen.color });
   const labels = text.create(root, sans, {
     camera: view,
     capacity: 3,
@@ -93,20 +100,18 @@ describe('font', () => {
   it('refuses a bake of another version, or an atlas of the wrong size', () => {
     const { root } = setup();
 
-    expect(() => font.create(root, { ...inter, data: { ...inter.data, version: 2 as 1 } })).toThrow(
-      'font.create requires bake version 1. Received version 2. Bake the font again.',
+    expect(() => text.font(root, { ...inter, data: { ...inter.data, version: 2 as 1 } })).toThrow(
+      'text.font requires bake version 1. Received version 2. Bake the font again.',
     );
-    expect(() => font.create(root, { ...inter, atlas: inter.atlas.subarray(4) })).toThrow(
-      RangeError,
-    );
+    expect(() => text.font(root, { ...inter, atlas: inter.atlas.subarray(4) })).toThrow(RangeError);
   });
 
   it('measures with metrics alone, as with the font', () => {
     const { sans } = setup();
-    const measured = font.metrics(inter.data);
+    const measured = text.metrics(inter.data);
     const options = { em: 10, align: 'left' } as const;
-    const withFont = typeset.create(8).set(sans, 'AVa', options);
-    const withMetrics = typeset.create(8).set(measured, 'AVa', options);
+    const withFont = text.typesetter(8).set(sans, 'AVa', options);
+    const withMetrics = text.typesetter(8).set(measured, 'AVa', options);
 
     expect(measured.glyphOf(65)).toBe(sans.glyphOf(65));
     expect([...withMetrics.pens]).toEqual([...withFont.pens]);
@@ -115,31 +120,31 @@ describe('font', () => {
 
   it('reads a bake from its text or its parsed JSON, and names what is wrong with one', () => {
     const json = readFileSync(new URL('../../fonts/inter.json', import.meta.url), 'utf8');
-    const read = font.read(JSON.parse(json), inter.atlas.slice().buffer);
+    const read = text.read(JSON.parse(json), inter.atlas.slice().buffer);
 
     expect(read.data).toEqual(inter.data);
     expect(read.atlas.byteLength).toBe(inter.atlas.byteLength);
-    expect(() => font.read({ ...inter.data, version: 2 }, inter.atlas)).toThrow(
-      'font.read requires bake version 1. Received version 2. Bake the font again.',
+    expect(() => text.read({ ...inter.data, version: 2 }, inter.atlas)).toThrow(
+      'text.read requires bake version 1. Received version 2. Bake the font again.',
     );
-    expect(() => font.read('{}', inter.atlas)).toThrow(
+    expect(() => text.read('{}', inter.atlas)).toThrow(
       new TypeError(
-        'font.read requires 1 at `version`. Received undefined. Use JSON written by typegpu-kit-bake-font.',
+        'text.read requires 1 at `version`. Received undefined. Use JSON written by typegpu-kit-bake-font.',
       ),
     );
     const broken = { ...inter.data, glyphs: { ...inter.data.glyphs, A: { advance: '1' } } };
-    expect(() => font.read(broken, inter.atlas)).toThrow(
-      'font.read requires a number at `glyphs.A.advance`',
+    expect(() => text.read(broken, inter.atlas)).toThrow(
+      'text.read requires a number at `glyphs.A.advance`',
     );
     const flat = { ...inter.data, glyphs: { A: { advance: 1, plane: [0, 0, 1] } } };
-    expect(() => font.read(flat, inter.atlas)).toThrow('font.read requires both');
+    expect(() => text.read(flat, inter.atlas)).toThrow('text.read requires both');
     const plane: number[] = [];
     plane[3] = 1;
     const sparse = { advance: 1, plane, atlas: [0, 0, 1, 1] };
-    expect(() => font.read({ ...inter.data, glyphs: { A: sparse } }, inter.atlas)).toThrow(
-      'font.read requires a number at `glyphs.A.plane[0]`',
+    expect(() => text.read({ ...inter.data, glyphs: { A: sparse } }, inter.atlas)).toThrow(
+      'text.read requires a number at `glyphs.A.plane[0]`',
     );
-    expect(() => font.read(json, inter.atlas.subarray(4))).toThrow(RangeError);
+    expect(() => text.read(json, inter.atlas.subarray(4))).toThrow(RangeError);
   });
 });
 
@@ -201,7 +206,7 @@ describe('text', () => {
 
     const { buffer } = recording.log.writes.at(-1)!;
     const quads = floats(recording.bytes(buffer)).slice(2 * 8 * 4, 2 * 8 * 4 + 8);
-    const measured = typeset.create(8).set(sans, 'AV', { em: 20 });
+    const measured = text.typesetter(8).set(sans, 'AV', { em: 20 });
     expect([laid.count, laid.lines, laid.width, laid.height]).toEqual([
       2,
       1,
@@ -309,7 +314,8 @@ describe('text', () => {
     expect(text.create(root, sans, { ...options, camera: view }).drawing.label).toBe('text');
     expect(glow.drawing.label).toBe('glow');
     const screen = targets.create(root, size, { color: { format: 'rgba8unorm' } });
-    await warmed(passes.create(root, screen, { color: passes.color }), glow);
+    screen.fit();
+    await warmed(passes.create(root, { color: screen.color }), glow);
     const [descriptor] = created.mock.calls.map(([each]) => each);
     expect([...descriptor!.fragment!.targets][0]!.blend!.color).toEqual({
       srcFactor: 'one',
@@ -340,12 +346,13 @@ describe('text', () => {
       color: { format: 'rgba8unorm', samples: 4 },
       depth: { format: 'depth24plus', samples: 4 },
     });
+    msaa.fit();
     const behind = text.create(root, sans, {
       camera: view,
       capacity: 1,
       length: 1,
     });
-    await warmed(passes.create(root, msaa, { color: passes.color, depth: passes.depth }), behind);
+    await warmed(passes.create(root, { color: msaa.color, depth: msaa.depth }), behind);
 
     const [descriptor] = created.mock.calls.map(([each]) => each);
     expect(descriptor!.depthStencil).toEqual({
@@ -377,4 +384,12 @@ describe('text', () => {
       new RangeError('text.create requires `length` to be an integer of at least 1. Received 0.'),
     );
   });
+});
+
+it('compiles its render pipeline through the pass compiler', async () => {
+  const { into, recording } = setup();
+  const compile = vi.fn(pipelines.compile);
+  await into.initAsync(compile);
+  expect(compile).toHaveBeenCalledOnce();
+  expect(recording.log.pipelines).toBe(1);
 });

@@ -1,8 +1,15 @@
-import { bindings, cameras, frames, passes, targets, type profiler } from '@typegpu/kit';
+import * as bindings from '../../src/bindings.ts';
+import * as cameras from '../../src/cameras.ts';
+import * as frames from '../../src/frames.ts';
+import * as passes from '../../src/passes.ts';
+import * as targets from '../../src/targets.ts';
+import type * as profiler from '../../src/profiler.ts';
 import { recordingRoot } from '@typegpu/kit/testing';
 import { d, tgpu } from 'typegpu';
-import { describe, expect, it } from 'vitest';
-import { lighting, ao, shading } from '../../src/index.ts';
+import { describe, expect, it, vi } from 'vitest';
+import * as lighting from '../../src/render/lighting.ts';
+import * as ao from '../../src/render/ao.ts';
+import * as shading from '../../src/render/shading.ts';
 import { recorded } from '../recorded.ts';
 
 function setup(options: { temporal?: boolean; normal?: boolean } = {}) {
@@ -13,12 +20,13 @@ function setup(options: { temporal?: boolean; normal?: boolean } = {}) {
     normal: { format: 'rg16float', scale: 0.5, sampled: true },
     depth: { format: 'depth32float', scale: 0.5, sampled: true },
   });
+  early.fit();
   const view = cameras.orbit(root, { size, target: [0, 0, 0], distance: 6 });
   const switched = { on: true };
   const occlusion = ao.create(root, view, {
-    depth: () => early.textures.depth,
+    depth: early.depth,
     enabled: () => switched.on,
-    ...(options.normal && { normal: () => early.textures.normal }),
+    ...(options.normal && { normal: early.normal }),
     ...(options.temporal && { temporal: true }),
   });
   const begun: (GPURenderPassDescriptor | GPUComputePassDescriptor | undefined)[] = [];
@@ -135,7 +143,7 @@ describe('ao', () => {
 
   it('follows the depth to a new size once, keeping the pipelines that share its part', () => {
     const { recording, root, size, early, view, occlusion, frame } = setup();
-    const shared = bindings.share(root, { ao: occlusion.part });
+    const shared = bindings.share(root, [occlusion]);
     const light = lighting.create(root, {
       shading: { ambient: tgpu.fn(sky).pipe(occlusion.inject()) },
     });
@@ -143,8 +151,9 @@ describe('ao', () => {
       hdr: { format: 'rgba16float', sampled: true },
       depth: { format: 'depth24plus' },
     });
+    screen.fit();
     const scene = passes
-      .create(root, screen, { hdr: passes.color, depth: passes.depth }, { shared })
+      .create(root, { color: screen.hdr, depth: screen.depth, shared })
       .pipe(view.inject())
       .pipe(light.inject());
     const lit = passes.output(d.vec4f, {
@@ -174,10 +183,10 @@ describe('ao', () => {
       encoder.submit();
     };
     record();
-    const wgsl = recording.log.shaders.find((code) => code.includes('ao_occlusion'))!;
-    // The texture and the region, in the shared group
-    expect(wgsl.match(/var ao_occlusion: texture_2d<f32>/g)).toHaveLength(1);
-    expect(wgsl.match(/var<uniform> ao_state/g)).toHaveLength(1);
+    const wgsl = recording.log.shaders.find((code) => code.includes('part0_occlusion'))!;
+    expect(Object.keys(occlusion.part.entries)).toEqual(['occlusion']);
+    expect(wgsl.match(/var part0_occlusion: texture_2d<f32>/g)).toHaveLength(1);
+    expect(wgsl).toMatch(/var<uniform> \w+: State/);
 
     const pipelines = recording.log.pipelines;
     const textures = recording.log.textures;
@@ -203,16 +212,61 @@ describe('ao', () => {
     });
     const reading = root.pipe(view.inject()).pipe(occlusion.inject());
     expect(() => reading.createComputePipeline({ compute: kernel }).initSync()).toThrow(
-      'Share the occlusion texture before creating pipelines that read `ao.at`. ' +
-        'Occlusion replaces this texture when its depth texture changes size. ' +
-        'Give `passes.create` the option `{ shared: { ao: occlusion.part } }`, or call `bindings.share(root, { ao: occlusion.part })` for your own passes.',
+      'Share the occlusion texture before creating pipelines that read `ao.at`.',
     );
+  });
+
+  it('retries the same temporal sample after a manual discard', () => {
+    const { root, occlusion } = setup({ temporal: true });
+    const host = frames.manual();
+    const offsets: number[] = [];
+    for (const outcome of ['discarded', 'submitted', 'submitted'] as const) {
+      const encoder = root.createCommandEncoder();
+      const raw = root.unwrap(encoder);
+      const copy = vi.spyOn(raw, 'copyBufferToBuffer');
+      const frame = host.begin(encoder, 0);
+      occlusion.record(frame);
+      offsets.push(Number(copy.mock.calls[0][1]));
+      if (outcome === 'submitted') encoder.submit();
+      host.settle(frame, outcome);
+    }
+    expect(offsets).toEqual([4, 4, 8]);
+  });
+
+  it('reconstructs normals through custom readers without camera bindings', async () => {
+    const { root, log } = recordingRoot();
+    const region = { width: 12, height: 9 };
+    const aoMap = ao.from(root, {
+      region,
+      depthAt: (uv) => {
+        'use gpu';
+        return uv.y;
+      },
+      viewPosition: (uv, z) => {
+        'use gpu';
+        return d.vec3f(uv, z);
+      },
+      toEye: (z) => {
+        'use gpu';
+        return z;
+      },
+      radiusPixels: (distance) => {
+        'use gpu';
+        return 4 / distance;
+      },
+    });
+    await aoMap.initAsync();
+    expect(log.shaders.join('')).not.toMatch(/texture_depth_2d|struct Camera/);
+    const encoder = root.createCommandEncoder();
+    aoMap.record(encoder);
+    expect(log.events.filter((e) => e === 'draw')).toHaveLength(2);
+    expect(aoMap.region).toEqual(region);
   });
 
   it('refuses slices outside 1 to 3', () => {
     const { root, early, view } = setup();
-    expect(() =>
-      ao.create(root, view, { depth: () => early.textures.depth, slices: 4 as 3 }),
-    ).toThrow('The occlusion takes 1 to 3 slices, got 4.');
+    expect(() => ao.create(root, view, { depth: early.depth, slices: 4 as 3 })).toThrow(
+      'The occlusion takes 1 to 3 slices, got 4.',
+    );
   });
 });

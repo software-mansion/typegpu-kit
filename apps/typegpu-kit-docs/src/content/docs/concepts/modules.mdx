@@ -3,7 +3,7 @@ title: Modules
 description: The contract every TypeGPU Kit module follows, and how to write one.
 readFirst:
   page: concepts/how-the-kit-works
-  for: for the frame and the seven rules every module follows
+  for: for the frame and the eight rules every module follows
 ---
 
 import ModuleLife from '../../../components/viz/ModuleLife.astro';
@@ -15,7 +15,7 @@ Every module has a factory, `create(root, options)`, that allocates resources an
 <ModuleLife />
 
 - `initAsync()` compiles every pipeline. It is optional. Without it, each pipeline compiles when it is first used, which stalls that frame and is slow on [WebKit](/platforms/#safari).
-- A few setup calls submit on their own, such as [`meshPool.add(shape)`](/kit/mesh-pool/#shapes) and [`meshes.bake`](/kit/meshes/) given nothing to record into. Their cards mark them **submits setup**. Call them while loading, or hand them the frame's encoder.
+- A few setup calls submit on their own, such as [`meshPool.add(shape)`](/kit/meshes/#mesh-pool) and [`meshes.bake`](/kit/meshes/) given nothing to record into. Their cards mark them **submits setup**. Call them while loading, or hand them the frame's encoder.
 - A handle has `destroy()` when its module made textures, non-uniform buffers, query sets or other modules. It frees those and nothing the module borrowed. Uniforms, samplers, bind groups, layouts and pipelines are left to the garbage collector. `[Symbol.dispose]`, where present, is the same function.
 - The card's **owns** lists what a module allocates, and **lifecycle** shows whether it has `destroy()`. A drawing built by a description has its own `drawn.destroy()`.
 - Stop using a module before you destroy it, and call `destroy()` once.
@@ -33,9 +33,14 @@ const surface = web.surface(root, document.querySelector('canvas')!);
 const sim = clock.fixedStep({ step: 1 / 60 });
 // ---cut---
 const view = cameras.orbit(root, { size: surface, target: [0, 0.4, 0], distance: 5 });
-const canvas = passes.create(root, surface).pipe(view.inject());
+const canvas = passes.create(root, { color: surface, camera: view });
 const time = root.createUniform(d.f32);
-const sparks = particles.create(root, view, { capacity: 2048, step: sim.step, blend: 'add' });
+const sparks = particles.create(root, {
+  camera: view,
+  capacity: 2048,
+  step: sim.step,
+  blend: 'add',
+});
 const drawn = [canvas.add(sparks.drawing)];
 await pipelines.compile([canvas]);
 
@@ -61,15 +66,15 @@ const scene = {
 
 A method takes the smallest piece of the frame it needs, so the call site shows the pass structure.
 
-| Method           | Takes                           | When                                                                                    |
-| ---------------- | ------------------------------- | --------------------------------------------------------------------------------------- |
-| `step(pass)`     | `TgpuComputePass`               | compute dispatches, in a pass you share between modules                                 |
-| `draw(pass)`     | `TgpuRenderCommands`            | draws into your attachments, or into a render bundle you replay                         |
-| `record(frame)`  | `Frame` or `TgpuCommandEncoder` | passes or copies of its own, such as a shadow map, a post chain or a table's `flush`    |
-| `capture(frame)` | `Frame`                         | work after the submit too, through [`frame.afterSubmit`](/kit/frames/#after-the-submit) |
-| `update(dt)`     | numbers                         | maths on the CPU over time, such as a camera easing towards its goal                    |
+| Method           | Takes                           | When                                                                                 |
+| ---------------- | ------------------------------- | ------------------------------------------------------------------------------------ |
+| `step(pass)`     | `TgpuComputePass`               | compute dispatches, in a pass you share between modules                              |
+| `draw(pass)`     | `TgpuRenderCommands`            | draws into your attachments, or into a render bundle you replay                      |
+| `record(frame)`  | `Frame` or `TgpuCommandEncoder` | passes or copies of its own, such as a shadow map, a post chain or a table's `flush` |
+| `capture(frame)` | `Frame`                         | work after the submit too, through [`frame.onSettle`](/kit/frames/#after-the-submit) |
+| `update(dt)`     | numbers                         | maths on the CPU over time, such as a camera easing towards its goal                 |
 
-A method that records passes or copies of its own takes either the frame or its encoder, so a frame's code passes `frame` to each. A description that draws into a surface takes only the frame, which holds the surface's view.
+Some methods also need the frame to guard uploads across passes. Use `step(pass, frame)` for [machines](/kit/machines/) and `spawn(pass, frame)` for [particles](/kit/particles/). A description that draws into a surface takes only the frame, which holds the surface's view.
 
 ```ts
 const compute = frame.encoder.beginComputePass();
@@ -198,15 +203,15 @@ export type Damping = ReturnType<typeof createDamping>;
 - Shift a `u32` right with `>>>`: `d.u32(0x32) >>> corner`. TypeGPU warns about `>>` on a `u32`, and a bare literal on the left of a shift is an `i32`.
 - Code that runs on React Native follows the [platform rules](/platforms/#react-native-on-ios-and-android), such as copying an array before sorting it.
 
-| Error                                                             | Cause                                                                                                             |
-| ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `Missing value for 'slot:wind'`                                   | a pipeline reads a placeholder nothing filled; pipe the `inject()` that fills it into the pipeline's root         |
-| ``The pipeline is missing a fill for `cameras.current`. …``       | the same, for an accessor whose default is `unfilled`; it names the `inject()`                                    |
-| `A pipeline reads the shared part 'ao', …`                        | a description builds a pipeline that reads a [part](/kit/bindings/) it wasn't given; it names the `shared` to add |
-| `Missing bind groups for layouts`                                 | a pipeline reads a [shared layout](/kit/bindings/), and a pass you opened has no group set for it                 |
-| `readonly buffers cannot be mutated`                              | a render pipeline writes a buffer it binds read-only, such as a table's device rows                               |
-| `bindGroupLayoutCount (5) is larger than the maximum allowed (4)` | the pipeline uses more bind groups than the device allows; a [census](/kit/pipelines/#census) counts them         |
-| `Found duplicate TypeGPU version`                                 | two copies of TypeGPU loaded; see [Setting up a project](/getting-started/#setting-up-a-project)                  |
+| Error                                                             | Cause                                                                                                                     |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `Missing value for 'slot:wind'`                                   | a pipeline reads a placeholder nothing filled; pipe the `inject()` that fills it into the pipeline's root                 |
+| ``The pipeline is missing a fill for `cameras.current`. …``       | the same, for an accessor whose default is `unfilled`; it names the `inject()`                                            |
+| `A pipeline reads the shared part 'ao', …`                        | a description builds a pipeline that reads a [part](/kit/targets/#bindings) it wasn't given; it names the `shared` to add |
+| `Missing bind groups for layouts`                                 | a pipeline reads a [shared layout](/kit/targets/#bindings), and a pass you opened has no group set for it                 |
+| `readonly buffers cannot be mutated`                              | a render pipeline writes a buffer it binds read-only, such as a table's device rows                                       |
+| `bindGroupLayoutCount (5) is larger than the maximum allowed (4)` | the pipeline uses more bind groups than the device allows; a [census](/kit/pipelines/#census) counts them                 |
+| `Found duplicate TypeGPU version`                                 | two copies of TypeGPU loaded; see [Setting up a project](/getting-started/#setting-up-a-project)                          |
 
 [Write a module](/tutorials/write-a-module/) builds a module step by step, from its first kernel to its test.
 
@@ -225,7 +230,7 @@ const own = owner();
 const screen = own(
   targets.create(root, surface, { hdr: { format: 'rgba16float', sampled: true } }),
 );
-const glow = own(bloom.create(root, { source: () => screen.textures.hdr }));
+const glow = own(bloom.create(root, { source: screen.hdr }));
 await pipelines.compile(own);
 
 // when the program closes

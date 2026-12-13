@@ -1,4 +1,5 @@
-import { coroutines, frames } from '@typegpu/kit';
+import * as coroutines from '@typegpu/kit/coroutines';
+import { frames } from '@typegpu/kit';
 import { recordingRoot } from '@typegpu/kit/testing';
 
 /** The page's openDoor, as the figure shows it; the marks below count its lines from 1. */

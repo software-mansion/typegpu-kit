@@ -2,18 +2,18 @@ import {
   cameras,
   passes,
   targets,
-  gltf,
   environment,
-  impostors,
   instances,
   lighting,
   lines,
   meshPool,
   ao,
-  poses,
   images,
   table,
 } from '@typegpu/kit';
+import * as poses from '@typegpu/kit/poses';
+import * as impostors from '@typegpu/kit/impostors';
+import * as gltf from '@typegpu/kit/gltf';
 import { meshes } from '@typegpu/kit/geometry';
 import { decoded } from 'typegpu-kit-examples/models.ts';
 import { readFromDisk, white } from 'typegpu-kit-examples/testing';
@@ -65,9 +65,7 @@ export const fixtures: Fixtures = {
       return {
         create: async (others) => {
           // The description holds the viewport the lines read.
-          const canvas = others(() =>
-            passes.create(root, surface, { clear: [0, 0, 0, 1] }).pipe(view.inject()),
-          );
+          const canvas = others(() => passes.create(root, { color: surface }).pipe(view.inject()));
           const paths = lines.create(root, { capacity: 2, length: 4 });
           const drawn = canvas.add(paths.drawing);
           await others(() => drawn.initAsync());
@@ -129,8 +127,9 @@ export const fixtures: Fixtures = {
         hdr: { format: 'rgba16float' },
         depth: { format: 'depth24plus' },
       });
+      screen.fit();
       const scene = passes
-        .create(root, screen, { hdr: passes.color, depth: passes.depth })
+        .create(root, { color: screen.hdr, depth: screen.depth })
         .pipe(view.inject())
         .beneath(light.inject());
       // What the renderer's pipelines bind of the lighting and the pool, theirs.
@@ -212,11 +211,12 @@ export const fixtures: Fixtures = {
         normal: { format: 'rg16float', sampled: true },
         depth: { format: 'depth32float', sampled: true },
       });
+      early.fit();
       return {
         create: () => {
           const occlusion = ao.create(root, view, {
-            depth: () => early.textures.depth,
-            normal: () => early.textures.normal,
+            depth: early.depth,
+            normal: early.normal,
             temporal: true,
           });
           return {

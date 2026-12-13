@@ -20,7 +20,8 @@ import {
 import * as pipelines from './pipelines.ts';
 import { checkDispatch } from './dispatchLimit.ts';
 import type { Inject } from './inject.ts';
-import type { IndirectDispatcher } from './liveLists.ts';
+import type { Dispatches, IndirectDispatcher } from './lists.ts';
+import type { List, Live } from './table.ts';
 import * as sorter from './sorter.ts';
 import * as workgroup from './workgroup.ts';
 
@@ -104,7 +105,7 @@ export interface Binning extends Disposable {
    */
   sort(pass: TgpuComputePass, span: number): void;
   /** Compiles the binning pipelines. Calling it is optional. */
-  initAsync(): Promise<void>;
+  initAsync(compile?: pipelines.Compile): Promise<void>;
   /** Destroys the buffers the binning made. A grid destroys its own binning. */
   destroy(): void;
 }
@@ -289,7 +290,7 @@ export function counting(root: TgpuRoot, options: BinningOptions): Binning {
       pass.dispatchWorkgroups(Math.max(1, groups));
     },
 
-    initAsync: () => pipelines.compile([counter, sizer, reserver, scatterer]),
+    initAsync: (compile = pipelines.compile) => compile([counter, sizer, reserver, scatterer]),
     destroy,
     [Symbol.dispose]: destroy,
   };
@@ -347,13 +348,17 @@ export function radix(root: TgpuRoot, options: BinningOptions): Binning {
       byKey.sort(pass);
     },
 
-    initAsync: () => pipelines.compile([keyPipeline, byKey]),
+    initAsync: (compile = pipelines.compile) => compile([keyPipeline, byKey]),
     destroy,
     [Symbol.dispose]: destroy,
   };
 }
 
 const Box = d.struct({ low: d.vec3f });
+
+const noBlocks = (): never => {
+  throw new Error('Create the grid with blocks enabled to use block queries or dispatchBlocks.');
+};
 
 const noItems = (): never => {
   throw new Error('This grid keeps no items to read. Create it with `item` and `itemOf`.');
@@ -381,23 +386,19 @@ export type Options<T extends d.AnyWgslData> = GridOptions &
     | { readonly item?: never; readonly itemOf?: never }
   ) &
   (
+    | (Live & { readonly list?: never })
     | {
-        /** Tests whether slot `i` holds an item. Default every slot. @gpu */
-        readonly alive: (i: number) => boolean;
-        /**
-         * Returns the highest live slot plus one, read when `sort` records, such as a table's from
-         * `live()`. Skips the slots above it, so `alive` must be false there. Needs `alive`.
-         * Default `capacity`.
-         * @cpu
-         */
-        readonly span?: () => number;
+        /** Visits slots in list order before sorting. Default none, which requires `capacity` and `alive`. */
+        readonly list: List;
+        readonly capacity?: never;
+        readonly alive?: never;
+        readonly span?: never;
       }
-    | { readonly alive?: never; readonly span?: never }
   );
 
 interface GridOptions {
-  /** Sets the number of slots, including empty slots. Indices range from `0` to `capacity - 1`. */
-  readonly capacity: number;
+  /** Enables block queries and indirect dispatch over occupied blocks. Default false. */
+  readonly blocks?: boolean;
   /**
    * Sets the initial lower corner of the grid box. `move` changes it. Items outside the box belong
    * to the nearest cell.
@@ -416,12 +417,14 @@ interface GridOptions {
   readonly binning?: (root: TgpuRoot, options: BinningOptions) => Binning;
   /**
    * Widens `dispatchBlocks` to every block within this many blocks of one holding items, for work
-   * that reaches past the items, such as a surface around them. A whole number. Default 0.
+   * that reaches past the items, such as a surface around them. Requires `blocks`. A whole number. Default 0.
    */
   readonly margin?: number;
 }
 
 export interface Grid<T extends d.AnyWgslData> extends Disposable {
+  /** Visits the source slots in cell order after each sort. */
+  readonly sorted: Dispatches;
   /** Reports the number of slots the grid sorts. */
   readonly capacity: number;
   /** Starts a walk at `point` with random directions from `randf`. Seed `randf` first. */
@@ -474,7 +477,7 @@ export interface Grid<T extends d.AnyWgslData> extends Disposable {
   /** Fills the grid's accessors with its own buffers, as their defaults already do. */
   inject(): Inject;
   /** Compiles the grid pipelines and its binning. Calling it is optional. */
-  initAsync(): Promise<void>;
+  initAsync(compile?: pipelines.Compile): Promise<void>;
   /** Sorts live items into cells and copies their `itemOf` data, if any. Record before a walk. */
   sort(pass: TgpuComputePass): void;
   /**
@@ -508,11 +511,11 @@ export interface Grid<T extends d.AnyWgslData> extends Disposable {
  * `count`, `holds` and `block`, which read its own buffers in any pipeline
  * @binds 1 uniform: `walk` or `around`, the box
  * @binds 2 storage: `range` and `neighbour` or `neighbourAt`, each cell's sorted range and each item's copy
- * @binds 1 storage: `slot` or `slotAt`, the sorted slots
- * @binds 1 storage: `count`, the sorted count
- * @binds 3 storage: `holds` and `block`, which blocks hold items, the sort count and their list
+ * @binds 1 storage: `slot`, `slotAt` or `sorted.slot`, the sorted slots
+ * @binds 1 storage: `count` or `sorted.count`, the sorted count
+ * @binds 3 storage: with `blocks`, `holds` and `block`, which blocks hold items, the sort count and their list
  * @owns buffers, a uniform, pipelines, bind groups, a sorter with `radix`: each cell's sorted
- * range, the blocks holding items, with `item` each item's copy in sorted order, the dispatches,
+ * range, with `blocks` the blocks holding items, with `item` each item's copy in sorted order, the dispatches,
  * the box, the binning's resources
  * @records `sort` in a compute pass each step, before the kernels that walk
  * @param options.sight the cell side length. A walk finds every item within this distance
@@ -525,8 +528,18 @@ export function create<T extends d.AnyWgslData = never>(
   root: TgpuRoot,
   options: Options<T>,
 ): Grid<T> {
-  const { capacity, low, size, sight, item, alive, span, position, itemOf } = options;
+  const { list: source, low, size, sight, item, alive, position, itemOf, blocks: track } = options;
+  if (
+    'rows' in options ||
+    (source === undefined
+      ? alive === undefined
+      : options.capacity !== undefined || alive !== undefined || options.span !== undefined)
+  ) {
+    throw new Error('grid.create: give either list or a live source.');
+  }
+  const capacity = options.list === undefined ? options.capacity : options.list.capacity;
   const { binning = counting, margin = 0 } = options;
+  if (margin && !track) throw new Error('grid.create: margin requires blocks.');
   if (!(sight > 0)) throw new RangeError(`grid.create: \`sight\` must be above 0, got ${sight}.`);
   if (!(Number.isInteger(margin) && margin >= 0)) {
     throw new RangeError(
@@ -585,6 +598,10 @@ export function create<T extends d.AnyWgslData = never>(
 
   const key = (i: number) => {
     'use gpu';
+    if (source !== undefined) {
+      if (i >= source.count()) return d.u32(nowhere);
+      return keyOf(cellOf(position(source.slot(i))));
+    }
     if (alive !== undefined && !alive(i)) return d.u32(nowhere);
     return keyOf(cellOf(position(i)));
   };
@@ -598,11 +615,15 @@ export function create<T extends d.AnyWgslData = never>(
   const ranges = root.createBuffer(d.arrayOf(d.vec2u, nowhere)).$usage('storage');
   // Which blocks hold items, as the number of the last sort that found them: an atomic claim that
   // lists each once, and a word shaders read. Stamps go stale by themselves, so no pass clears them
-  const claims = root.createBuffer(d.arrayOf(d.atomic(d.u32), blocks)).$usage('storage');
-  const held = root.createBuffer(d.arrayOf(d.u32, blocks)).$usage('storage');
-  const list = root.createBuffer(d.arrayOf(d.u32, blocks)).$usage('storage');
+  const claims = track
+    ? root.createBuffer(d.arrayOf(d.atomic(d.u32), blocks)).$usage('storage')
+    : undefined;
+  const held = track ? root.createBuffer(d.arrayOf(d.u32, blocks)).$usage('storage') : undefined;
+  const list = track ? root.createBuffer(d.arrayOf(d.u32, blocks)).$usage('storage') : undefined;
   // The dispatch over listed blocks, then the number of sorts so far
-  const blockArgs = root.createBuffer(d.arrayOf(d.atomic(d.u32), 4)).$usage('storage', 'indirect');
+  const blockArgs = track
+    ? root.createBuffer(d.arrayOf(d.atomic(d.u32), 4)).$usage('storage', 'indirect')
+    : undefined;
   // The dispatch over sorted items, their count, and the number of the sort that placed them. The
   // dispatch is at least one workgroup, so the next sort's clear always runs, and no block holds
   // items before the first sort
@@ -627,7 +648,7 @@ export function create<T extends d.AnyWgslData = never>(
 
   const destroy = () => {
     bins.destroy();
-    for (const buffer of [ranges, claims, held, list, blockArgs, header]) buffer.destroy();
+    for (const buffer of [ranges, claims, held, list, blockArgs, header]) buffer?.destroy();
     seen?.destroy();
     nearClaims?.destroy();
     nearList?.destroy();
@@ -635,17 +656,18 @@ export function create<T extends d.AnyWgslData = never>(
   };
 
   const sortedKeys = bins.keys.as('readonly');
+  const remap = source && bins.slots.as('mutable');
   const sortedSlots = bins.slots.as('readonly');
   const ranging = ranges.as('mutable');
-  const claiming = claims.as('mutable');
-  const holding = held.as('mutable');
-  const listing = list.as('mutable');
-  const blockArging = blockArgs.as('mutable');
+  const claiming = claims?.as('mutable');
+  const holding = held?.as('mutable');
+  const listing = list?.as('mutable');
+  const blockArging = blockArgs?.as('mutable');
   const heading = header.as('mutable');
   const nearClaiming = nearClaims?.as('mutable');
   const nearListing = nearList?.as('mutable');
   const nearArging = nearArgs?.as('mutable');
-  const listIn = list.as('readonly');
+  const listIn = list?.as('readonly');
   const headerIn = header.as('readonly');
   const copying = seen?.as('mutable');
 
@@ -654,8 +676,8 @@ export function create<T extends d.AnyWgslData = never>(
   const neighbours = tgpu.accessor(d.arrayOf(shown), seen?.as('readonly') ?? noItems);
   const neighbourSlots = tgpu.accessor(d.arrayOf(d.u32), sortedSlots);
   const counted = tgpu.accessor(d.arrayOf(d.u32), headerIn);
-  const heldBlocks = tgpu.accessor(d.arrayOf(d.u32), held.as('readonly'));
-  const listed = tgpu.accessor(d.arrayOf(d.u32), (nearList ?? list).as('readonly'));
+  const heldBlocks = tgpu.accessor(d.arrayOf(d.u32), held?.as('readonly') ?? noBlocks);
+  const listed = tgpu.accessor(d.arrayOf(d.u32), (nearList ?? list)?.as('readonly') ?? noBlocks);
   const fill: Inject = (cfg) =>
     cfg
       .with(boxed, box)
@@ -663,8 +685,8 @@ export function create<T extends d.AnyWgslData = never>(
       .with(neighbours, seen?.as('readonly') ?? noItems)
       .with(neighbourSlots, sortedSlots)
       .with(counted, headerIn)
-      .with(heldBlocks, held.as('readonly'))
-      .with(listed, (nearList ?? list).as('readonly'));
+      .with(heldBlocks, held?.as('readonly') ?? noBlocks)
+      .with(listed, (nearList ?? list)?.as('readonly') ?? noBlocks);
 
   // Empties the ranges the last sort wrote, before the binning overwrites its keys
   const clearKernel = tgpu.computeFn({
@@ -673,7 +695,7 @@ export function create<T extends d.AnyWgslData = never>(
   })(({ gid }) => {
     'use gpu';
     const k = gid.x;
-    if (k === 0) {
+    if (blockArging !== undefined && k === 0) {
       std.atomicStore(blockArging.$[0], 0);
       std.atomicAdd(blockArging.$[3], 1);
       if (nearArging !== undefined) std.atomicStore(nearArging.$[0], 0);
@@ -707,21 +729,30 @@ export function create<T extends d.AnyWgslData = never>(
       heading.$[1] = 1;
       heading.$[2] = 1;
       heading.$[3] = end;
-      heading.$[4] = std.atomicLoad(blockArging.$[3]);
-      std.atomicStore(blockArging.$[1], 1);
-      std.atomicStore(blockArging.$[2], 1);
+      if (blockArging !== undefined) {
+        heading.$[4] = std.atomicLoad(blockArging.$[3]);
+        std.atomicStore(blockArging.$[1], 1);
+        std.atomicStore(blockArging.$[2], 1);
+      }
     }
     if (cell === nowhere || before === cell) return;
     ranging.$[cell] = d.vec2u(k, k);
-    // The first cell of a block to claim it for this sort lists it
-    const block = blockOf(cell);
-    const stamp = std.atomicLoad(blockArging.$[3]);
     if (
-      std.atomicLoad(claiming.$[block]) !== stamp &&
-      std.atomicExchange(claiming.$[block], stamp) !== stamp
+      blockArging !== undefined &&
+      claiming !== undefined &&
+      holding !== undefined &&
+      listing !== undefined
     ) {
-      holding.$[block] = stamp;
-      listing.$[std.atomicAdd(blockArging.$[0], 1)] = block;
+      // The first cell of a block to claim it for this sort lists it
+      const block = blockOf(cell);
+      const stamp = std.atomicLoad(blockArging.$[3]);
+      if (
+        std.atomicLoad(claiming.$[block]) !== stamp &&
+        std.atomicExchange(claiming.$[block], stamp) !== stamp
+      ) {
+        holding.$[block] = stamp;
+        listing.$[std.atomicAdd(blockArging.$[0], 1)] = block;
+      }
     }
   });
 
@@ -734,7 +765,12 @@ export function create<T extends d.AnyWgslData = never>(
     const k = gid.x;
     const count = headerIn.$[3];
     if (k >= count) return;
-    if (copying !== undefined && itemOf !== undefined) copying.$[k] = itemOf(sortedSlots.$[k]);
+    if (source !== undefined && remap !== undefined) {
+      const slot = source.slot(remap.$[k]);
+      remap.$[k] = slot;
+      if (copying !== undefined && itemOf !== undefined) copying.$[k] = itemOf(slot);
+    } else if (copying !== undefined && itemOf !== undefined)
+      copying.$[k] = itemOf(sortedSlots.$[k]);
     const cell = sortedKeys.$[k];
     if (k + 1 === count || sortedKeys.$[k + 1] !== cell) {
       ranging.$[cell] = d.vec2u(ranging.$[cell].x, k + 1);
@@ -745,7 +781,7 @@ export function create<T extends d.AnyWgslData = never>(
   const reach = 2 * margin + 1;
   const nearby = reach * reach * reach;
   let nearPipeline: TgpuComputePipeline | undefined;
-  if (nearClaiming && nearListing && nearArging) {
+  if (nearClaiming && nearListing && nearArging && listIn) {
     const nearKernel = tgpu.computeFn({
       workgroupSize: [WORKGROUP],
       in: { wid: d.builtin.workgroupId, lid: d.builtin.localInvocationIndex },
@@ -879,8 +915,14 @@ export function create<T extends d.AnyWgslData = never>(
   const boxGpu = root.unwrap(box.buffer);
   const moved = new Float32Array(3);
 
+  const dispatch = (pass: IndirectDispatcher) => {
+    binned();
+    pass.dispatchWorkgroupsIndirect(header, 0);
+  };
+
   return {
     capacity,
+    sorted: { capacity, workgroupSize: WORKGROUP, count, slot: slotAt, dispatch },
     walk,
     around,
     range,
@@ -897,19 +939,21 @@ export function create<T extends d.AnyWgslData = never>(
 
     candidates: () => candidates,
 
-    async initAsync() {
-      await Promise.all([
-        bins.initAsync(),
-        pipelines.compile(
-          [clearPipeline, boundPipeline, copyPipeline, nearPipeline].filter((each) => !!each),
-        ),
+    initAsync(compile = pipelines.compile) {
+      return compile([
+        bins,
+        clearPipeline,
+        boundPipeline,
+        copyPipeline,
+        ...(nearPipeline ? [nearPipeline] : []),
       ]);
     },
 
     sort(pass: TgpuComputePass) {
       sorted = true;
 
-      const rows = span ? Math.min(span(), capacity) : capacity;
+      const span = options.span;
+      const rows = Math.min(typeof span === 'function' ? span() : (span ?? capacity), capacity);
       pass.setPipeline(clearPipeline);
       pass.dispatchWorkgroupsIndirect(header);
       bins.sort(pass, rows);
@@ -918,18 +962,16 @@ export function create<T extends d.AnyWgslData = never>(
       pass.dispatchWorkgroups(Math.ceil(Math.min(rows + 1, capacity) / WORKGROUP));
       pass.setPipeline(copyPipeline);
       pass.dispatchWorkgroupsIndirect(header);
-      if (nearPipeline) {
+      if (nearPipeline && blockArgs) {
         pass.setPipeline(nearPipeline);
         pass.dispatchWorkgroupsIndirect(blockArgs, 0);
       }
     },
 
-    dispatch(pass) {
-      binned();
-      pass.dispatchWorkgroupsIndirect(header, 0);
-    },
+    dispatch,
 
     dispatchBlocks(pass) {
+      if (!blockArgs) return noBlocks();
       binned();
       pass.dispatchWorkgroupsIndirect(nearArgs ?? blockArgs, 0);
     },

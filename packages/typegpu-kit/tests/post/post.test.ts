@@ -1,93 +1,130 @@
-import { cameras, targets } from '@typegpu/kit';
 import { recordingRoot } from '@typegpu/kit/testing';
-import type { TgpuCommandEncoder } from 'typegpu';
-import { expect, it } from 'vitest';
-import { ao, bloom, dof, exposure, finish, fxaa, post, taa } from '../../src/index.ts';
+import { d, tgpu } from 'typegpu';
+import { expect, it, vi } from 'vitest';
+import * as bindings from '../../src/bindings.ts';
+import * as pipelines from '../../src/pipelines.ts';
+import * as targets from '../../src/targets.ts';
+import * as finish from '../../src/post/finish.ts';
+import * as post from '../../src/post/post.ts';
 
-const texture = (width: number, height: number) =>
-  ({ props: { size: [width, height] } }) as unknown as post.FloatTexture;
+const format = 'rgba8unorm';
+function setup() {
+  const recording = recordingRoot();
+  const { root } = recording;
+  const screen = targets.create(
+    root,
+    { width: 64, height: 32 },
+    {
+      hdr: { format: 'rgba16float', sampled: true },
+      out: { format },
+    },
+  );
+  screen.fit();
+  return { root, screen, recording };
+}
 
-it("reads a source of either form, the region option before a rendered source's own", () => {
-  const picture = texture(64, 36);
-  const half = { width: 32, height: 18 };
-  const quarter = { width: 16, height: 9 };
-  const rendered: post.Rendered = { output: picture, region: half };
-
-  expect(post.textureOf(() => picture)()).toBe(picture);
-  expect(post.textureOf(rendered)()).toBe(picture);
-  expect(post.regionOf(() => picture, undefined)).toBeUndefined();
-  expect(post.regionOf(rendered, undefined)).toBe(half);
-  expect(post.regionOf(rendered, quarter)).toBe(quarter);
-});
-
-it('fits a region inside its texture and reports only a change', () => {
-  const picture = texture(64, 36);
-  const size = [0, 0];
-
-  expect(post.fitRegion(size, picture, { width: 32, height: 100 })).toBe(true);
-  expect(size).toEqual([32, 36]);
-  expect(post.fitRegion(size, picture, { width: 32, height: 100 })).toBe(false);
-  expect(post.fitRegion(size, picture, undefined)).toBe(true);
-  expect(size).toEqual([64, 36]);
-});
-
-it('takes a rendered source, its region and a depth once per record', () => {
-  const { root } = recordingRoot();
-  const size = { width: 64, height: 32 };
-  const screen = targets.create(root, size, {
-    hdr: { format: 'rgba16float', sampled: true },
-    shown: { format: 'rgba8unorm' },
-    depth: { format: 'depth32float', sampled: true },
+it('fits active sizes and gives an override priority without reading the handle region', () => {
+  const { screen } = setup();
+  const source = post.sourceOf({
+    source: {
+      output: screen.hdr.output,
+      get region(): never {
+        throw Error();
+      },
+    },
+    region: { width: 1, height: 100 },
   });
-  const view = cameras.orbit(root, { size, target: [0, 0, 0], distance: 6 });
-  // The texture stays while the region alternates between two objects
-  const regions = [size, { width: 32, height: 16 }];
-  const reads = { output: 0, region: 0, depth: 0 };
-  const source: post.Rendered = {
+  const size = [0, 0];
+  expect(post.fitRegion(size, source.output, source.region)).toBe(true);
+  expect(size).toEqual([1, 32]);
+  expect(post.fitRegion(size, source.output, source.region)).toBe(false);
+  expect(post.fitRegion(size, source.output, undefined)).toBe(true);
+  expect(size).toEqual([64, 32]);
+});
+
+it('reads each picture once in order and forwards compilation to the caller', async () => {
+  const { root, screen } = setup();
+  const reads: string[] = [];
+  const picture = (name: string) => ({
     get output() {
-      reads.output++;
-      return screen.textures.hdr;
+      reads.push(name);
+      return screen.hdr.output;
     },
     get region() {
-      return regions[reads.region++ % 2];
+      reads.push(name + ' region');
+      return screen.hdr.region;
     },
-  };
-  const depth = () => (reads.depth++, screen.textures.depth);
-
-  const blur = dof.create(root, view, { source, depth });
-  const occlusion = ao.create(root, view, { depth });
-  const glow = bloom.create(root, { source });
-  const eye = exposure.create(root, { source });
-  const smooth = fxaa.create(root, { format: 'rgba8unorm', source });
-  const last = finish.create(root, { format: 'rgba8unorm', source });
-  const resolve = taa.create(root, { source, depth: null });
-  const shown = screen.views.shown;
-  const records: ((encoder: TgpuCommandEncoder) => void)[] = [
-    (encoder) => glow.record(encoder),
-    (encoder) => eye.record(encoder),
-    (encoder) => smooth.record(encoder, shown),
-    (encoder) => last.record(encoder, shown),
-    (encoder) => resolve.record(encoder),
-    (encoder) => blur.record(encoder),
+  });
+  const source = picture('source');
+  const glow = picture('glow');
+  const effects = [
+    post.create(root, { format, source, fragment: post.sample }),
+    post.fxaa(root, { format, source }),
+    finish.create(root, { format, source, glow: null }),
+    finish.create(root, { format, source, glow: source }),
+    finish.create(root, { format, source, glow }),
   ];
-
-  for (const record of records) {
-    const encoder = root.createCommandEncoder();
-    Object.assign(reads, { output: 0, region: 0 });
-    record(encoder);
-    expect(reads).toMatchObject({ output: 1, region: 1 });
-  }
-  // The region the last record read
-  blur.record(root.createCommandEncoder());
-  expect(blur.region).toMatchObject(regions[1]);
-
-  reads.depth = 0;
-  occlusion.record(root.createCommandEncoder());
-  expect(reads.depth).toBe(1);
+  const eye = finish.exposure(root, { source });
+  const compile = vi.fn<pipelines.Compile>((items) => pipelines.compile(items, { maxInFlight: 1 }));
+  for (const effect of [...effects, eye]) await effect.initAsync(compile);
+  expect(compile).toHaveBeenCalledTimes(6);
+  expect(reads).toEqual([]);
+  const encoder = root.createCommandEncoder();
+  for (const effect of effects) effect.record(encoder, screen.out.view);
+  eye.record(encoder);
+  expect(reads).toEqual([
+    'source',
+    'source region',
+    'source',
+    'source region',
+    'source',
+    'source region',
+    'source',
+    'source region',
+    'source',
+    'source region',
+    'glow',
+    'glow region',
+    'source',
+    'source region',
+  ]);
+  eye.destroy();
 });
 
-it('names the pipelines of TAA, exposure, FXAA and the finish for the debug breakdown', async () => {
-  const { root } = recordingRoot();
+it('emits only the displaced tap and shares a uniform', async () => {
+  const { root, screen, recording } = setup();
+  const offset = bindings
+    .layout({ step: { uniform: d.vec2f } })
+    .bind({ step: root.createUniform(d.vec2f, [1, 0]) });
+  const warp = post.create(root, {
+    source: screen.hdr,
+    format,
+    shared: [offset],
+    fragment: (uv) => {
+      'use gpu';
+      return post.sample(uv + post.texel() * offset.$.step);
+    },
+  });
+  await warp.initAsync();
+  const shader = recording.log.shaders.find((code) => code.includes('@fragment'))!;
+  expect(shader.match(/textureSampleLevel\(/g)).toHaveLength(1);
+  warp.record(root.createCommandEncoder(), screen.out.view);
+});
+
+it('names the missing fill and rejects texture thunks and unsampled targets', () => {
+  const { root, screen } = setup();
+  for (const fn of [post.sample, post.texel])
+    expect(() => tgpu.resolve([fn])).toThrow(/post.create/);
+  expect(() =>
+    // @ts-expect-error -- pass a picture handle
+    post.create(root, { source: () => screen.hdr.output, format, fragment: post.sample }),
+  ).toThrow(/handle/);
+  // @ts-expect-error -- the output lacks sampled usage
+  post.create(root, { source: screen.out, format, fragment: post.sample });
+});
+
+it('labels each pipeline for the debug breakdown', async () => {
+  const { root, screen } = setup();
   const labels: (string | undefined)[] = [];
   const device = root.device;
   for (const key of ['createRenderPipelineAsync', 'createComputePipelineAsync'] as const) {
@@ -99,39 +136,13 @@ it('names the pipelines of TAA, exposure, FXAA and the finish for the debug brea
       },
     });
   }
-  const screen = targets.create(
-    root,
-    { width: 8, height: 8 },
-    {
-      hdr: { format: 'rgba16float', sampled: true },
-    },
-  );
-  const source = () => screen.textures.hdr;
+  const source = screen.hdr;
   const made = [
-    taa.create(root, { source, depth: null }),
-    exposure.create(root, { source }),
-    fxaa.create(root, { format: 'rgba8unorm', source }),
-    finish.create(root, { format: 'rgba8unorm', source }),
+    post.create(root, { format, source, fragment: post.sample, label: 'warp' }),
+    finish.exposure(root, { source }),
+    post.fxaa(root, { format, source }),
+    finish.create(root, { format, source }),
   ];
   await Promise.all(made.map((each) => each.initAsync()));
-
-  expect(labels).toEqual(['taa', 'exposure', 'fxaa', 'finish']);
-});
-
-it("rebinds only bloom's first pass for a new source", () => {
-  const recording = recordingRoot();
-  const { root } = recording;
-  const size = { width: 64, height: 32 };
-  const make = () =>
-    targets.create(root, size, { hdr: { format: 'rgba16float', sampled: true } }).textures.hdr;
-  // Three sources, so the last two cached groups cannot hold them all
-  const sources = [make(), make(), make()];
-  let current = 0;
-  const glow = bloom.create(root, { source: () => sources[current] });
-
-  for (current = 0; current < 3; current++) glow.record(root.createCommandEncoder());
-  const groups = recording.log.bindGroups;
-  current = 0;
-  glow.record(root.createCommandEncoder());
-  expect(recording.log.bindGroups).toBe(groups + 1);
+  expect(labels).toEqual(['warp', 'exposure', 'fxaa', 'finish']);
 });

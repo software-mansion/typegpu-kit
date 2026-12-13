@@ -28,7 +28,7 @@ const view = cameras.orbit(root, { size: surface, target: [0, 0, 0], distance: 8
 import { lines } from '@typegpu/kit';
 
 const paths = lines.create(root, { capacity: 2, length: 64 });
-const canvas = passes.create(root, surface).pipe(view.inject());
+const canvas = passes.create(root, { color: surface, camera: view });
 const drawn = canvas.add(paths.drawing);
 
 // A spiral, wider towards its end
@@ -85,32 +85,7 @@ Record the kernel before the pass that draws the set. `pointAt(line, i)` and `he
 
 ## Points from a function
 
-Set `point` to a `'use gpu'` function to evaluate each point as the lines draw, with no buffer. `count` returns how many points a line holds, `length` by default. A curve that changes with time then needs only a uniform:
-
-```ts twoslash
-import { d, std, tgpu } from 'typegpu';
-import { lines } from '@typegpu/kit';
-const root = await tgpu.init();
-// ---cut---
-const time = root.createUniform(d.f32);
-
-const rings = lines.create(root, {
-  capacity: 8,
-  length: 96,
-  closed: true,
-  point: (line, i) => {
-    'use gpu';
-    const angle = (d.f32(i) / 96) * Math.PI * 2;
-    const radius = 1 + d.f32(line) * 0.3 + std.sin(angle * 5 + time.$) * 0.05;
-    return lines.ControlPoint({
-      position: d.vec3f(std.cos(angle), 0, std.sin(angle)) * radius,
-      width: 0.03,
-      color: d.vec4f(0.9, 0.7, 0.3, 1),
-      along: 0,
-    });
-  },
-});
-```
+Set `point` to a `'use gpu'` function to evaluate each point as the lines draw, with no buffer. `count` returns how many points a line holds, `length` by default. A curve that changes with time then needs only a uniform.
 
 `closed: true` joins each line's last point to its first. A function that reads another module carries that module's fills, as in `point: tgpu.fn(curve).pipe(noise.inject())`.
 
@@ -153,7 +128,7 @@ const tubes = lines.create(root, {
 
 - **Blended** `over`, the default, and `add` blend in draw order and test depth without writing it. Draw them after opaque drawings.
 - **Opaque** `opaque` writes depth, so lines hide one another and cast [shadows](/kit/lighting/). In a multisampled description, coverage turns into samples; elsewhere edges are cut at half coverage, and TAA smooths them. Into depth alone, such as a shadow map, a line keeps its own width, without `minWidth` or its antialiased edge.
-- **Translucent** `translucent` draws into the [translucency targets](/kit/passes/#translucent-drawings), in any order.
+- **Translucent** `translucent` blends premultiplied colour [in draw order](/kit/passes/#translucent-drawings).
 
 </Rules>
 

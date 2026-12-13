@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { watchFrames } from '../src/animate.ts';
-import { frames } from '../src/index.ts';
+import * as frames from '../src/frames.ts';
 import { recordingRoot, steppedSchedule } from '../src/testing.ts';
 
 afterEach(() => {
@@ -261,4 +261,20 @@ it('lets a watch run several frames in one, and adds no time when the display fa
   } finally {
     watchFrames(undefined);
   }
+});
+
+it('stops after a view callback fails and keeps the completed tick', () => {
+  const schedule = steppedSchedule();
+  const failure = new Error('callback');
+  const onError = vi.fn();
+  const loop = frames.create(recordingRoot().root, (frame) => {
+    frame.with({ dt: 0 }).afterSubmit(() => {
+      throw failure;
+    });
+  });
+  frames.animate(loop, { schedule, onError });
+  schedule.step(1000);
+  expect(loop.seconds).toBe(1);
+  expect(onError).toHaveBeenCalledExactlyOnceWith(failure);
+  expect(schedule.waiting).toBe(false);
 });

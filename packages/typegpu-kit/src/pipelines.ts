@@ -21,49 +21,44 @@ import {
   stagesIn,
   weight,
 } from './bindingCounts.ts';
-import {
-  currentLimit,
-  freed,
-  fullIn,
-  release,
-  take,
-  withLimit,
-  type Limit,
-} from './compileLimit.ts';
-import type { Owner } from './owner.ts';
-
-const ADD: GPUBlendComponent = Object.freeze({
+const ADD: GPUBlendComponent = /* @__PURE__ */ Object.freeze({
   srcFactor: 'one',
   dstFactor: 'one',
   operation: 'add',
 });
-const OVER: GPUBlendComponent = Object.freeze({
+const OVER: GPUBlendComponent = /* @__PURE__ */ Object.freeze({
   srcFactor: 'one',
   dstFactor: 'one-minus-src-alpha',
   operation: 'add',
 });
-const STRAIGHT: GPUBlendComponent = Object.freeze({
+const STRAIGHT: GPUBlendComponent = /* @__PURE__ */ Object.freeze({
   srcFactor: 'src-alpha',
   dstFactor: 'one-minus-src-alpha',
   operation: 'add',
 });
 
 /** Provides blend states for pipeline `targets`. */
-export const blend = Object.freeze({
+export const blend = /* @__PURE__ */ Object.freeze({
   /** Adds fragment values to the target, for sparks, glow or bloom. */
-  add: Object.freeze({ color: ADD, alpha: ADD }),
+  add: /* @__PURE__ */ Object.freeze({ color: ADD, alpha: ADD }),
   /** Composites premultiplied colour over the target. The fragment returns `vec4f(rgb * a, a)`. */
-  over: Object.freeze({ color: OVER, alpha: OVER }),
+  over: /* @__PURE__ */ Object.freeze({ color: OVER, alpha: OVER }),
   /**
    * Composites straight colour over the target, keeping its alpha premultiplied. The fragment
    * returns `vec4f(rgb, a)`.
    */
-  straight: Object.freeze({ color: STRAIGHT, alpha: OVER }),
+  straight: /* @__PURE__ */ Object.freeze({ color: STRAIGHT, alpha: OVER }),
 }) satisfies Record<string, GPUBlendState>;
+
+/** Compiles a list or an owner's pipelines within the calling module's limits. */
+export type Compile = (
+  items: readonly Warmable[] | { readonly warmables: readonly Warmable[] },
+  options?: CompileOptions,
+) => Promise<void>;
 
 /** Compiles a TypeGPU pipeline or a module's own pipelines. */
 export interface Warmable {
-  initAsync(): Promise<unknown>;
+  initAsync(compile?: Compile): Promise<unknown>;
 }
 
 export interface CompileOptions {
@@ -92,7 +87,51 @@ export interface CompileOptions {
   readonly signal?: AbortSignal;
 }
 
-function tally(items: readonly Warmable[], onProgress: CompileOptions['onProgress']) {
+/** Counts the pipelines compiling under one `maxInFlight`, also in the `compile` calls it starts. */
+interface Limit {
+  readonly max: number;
+  /** The limit this one lowers, whose slots its pipelines hold too */
+  readonly outer: Limit | undefined;
+  running: number;
+  readonly waiting: (() => void)[];
+}
+
+function fullIn(limit: Limit | undefined): Limit | undefined {
+  for (let at = limit; at; at = at.outer) if (at.running >= at.max) return at;
+  return undefined;
+}
+
+function take(limit: Limit) {
+  for (let at: Limit | undefined = limit; at; at = at.outer) at.running += 1;
+}
+
+function release(limit: Limit) {
+  for (let at: Limit | undefined = limit; at; at = at.outer) {
+    at.running -= 1;
+    for (const wake of at.waiting.splice(0)) wake();
+  }
+}
+
+/** Resolves once `full` frees a slot or the signal aborts, and stops waiting for the other. */
+function freed(full: Limit, signal: AbortSignal | undefined) {
+  return new Promise<void>((resolve) => {
+    const wake = () => {
+      const at = full.waiting.indexOf(wake);
+      if (at >= 0) full.waiting.splice(at, 1);
+      signal?.removeEventListener('abort', wake);
+      resolve();
+    };
+    full.waiting.push(wake);
+    signal?.addEventListener('abort', wake);
+  });
+}
+
+function tally(
+  items: readonly Warmable[],
+  onProgress: CompileOptions['onProgress'],
+  childCompile: Compile,
+  limits: BindingsOptions['limits'],
+) {
   const errors: unknown[] = [];
   // Stop calling an observer that threw, and rethrow its first error at the end
   let observer = onProgress;
@@ -124,19 +163,19 @@ function tally(items: readonly Warmable[], onProgress: CompileOptions['onProgres
     },
 
     /** Starts an item under the call's limit, holding a slot in `slot` until it settles. */
-    start(item: Warmable, limit: Limit | undefined, slot: Limit | undefined) {
+    start(item: Warmable, slot: Limit | undefined) {
       started += 1;
       if (slot) take(slot);
       let compiling: Promise<unknown>;
       try {
-        compiling = limit ? withLimit(limit, () => item.initAsync()) : item.initAsync();
+        compiling = isPipeline(item) ? item.initAsync() : item.initAsync(childCompile);
       } catch (error) {
         if (slot) release(slot);
-        fail(error); // resolution errors can surface synchronously
+        fail(explained(item, error, limits)); // resolution errors can surface synchronously
         return;
       }
       (slot ? compiling.finally(() => release(slot)) : compiling).then(finish, (error: unknown) =>
-        fail(explained(item, error, limit?.limits)),
+        fail(explained(item, error, limits)),
       );
     },
 
@@ -172,27 +211,36 @@ function tally(items: readonly Warmable[], onProgress: CompileOptions['onProgres
  * frame loop starts. Waits for every started item to finish, then rejects if any failed or the
  * signal aborted.
  *
- * @param from a list of pipelines and modules that compile their own, or an owner that took them
+ * @param items a list of pipelines and modules that compile their own, or an owner that took them
  * @returns a promise that resolves once every item has compiled
  */
-export async function compile(
-  from: readonly Warmable[] | Owner,
+export const compile: Compile = (from, options) => compileItems(from, options);
+
+async function compileItems(
+  from: Parameters<Compile>[0],
   options: CompileOptions = {},
+  outer?: Limit,
+  inheritedSignal?: AbortSignal,
+  inheritedLimits?: BindingsOptions['limits'],
 ): Promise<void> {
-  const { onProgress, budget: ms = 8, maxInFlight = Infinity, signal } = options;
+  const { onProgress, budget: ms = 8, maxInFlight = Infinity } = options;
   if (!(maxInFlight >= 1))
     throw new RangeError(`maxInFlight must be at least 1, not ${maxInFlight}.`);
+  const signal =
+    inheritedSignal && options.signal
+      ? AbortSignal.any([inheritedSignal, options.signal])
+      : (inheritedSignal ?? options.signal);
   signal?.throwIfAborted();
-  // A call that another call's item starts, such as a module's own, shares its limit unless lower
-  const outer = currentLimit();
-  const limits = options.limits ?? outer?.limits;
+  const limits = options.limits ?? inheritedLimits;
   const limit: Limit | undefined =
-    options.limits || maxInFlight < (outer?.max ?? Infinity)
-      ? { max: maxInFlight, outer, limits, running: 0, waiting: [] }
+    maxInFlight < (outer?.max ?? Infinity)
+      ? { max: maxInFlight, outer, running: 0, waiting: [] }
       : outer;
+  const childCompile: Compile = (items, childOptions) =>
+    compileItems(items, childOptions, limit, signal, limits);
   // Snapshot the list, so an item added after the call can't keep it waiting
   const items = [...('warmables' in from ? from.warmables : from)];
-  const counted = tally(items, onProgress);
+  const counted = tally(items, onProgress, childCompile, limits);
   let since = performance.now();
   for (const [i, item] of items.entries()) {
     // Only a pipeline takes a slot; a module waits for its own pipelines
@@ -203,7 +251,7 @@ export async function compile(
       since = performance.now();
     }
     if (signal?.aborted) break;
-    counted.start(item, limit, slot);
+    counted.start(item, slot);
     if (i < items.length - 1 && performance.now() - since >= ms) {
       await new Promise((resume) => setTimeout(resume));
       since = performance.now();
@@ -239,7 +287,7 @@ export interface Binding {
    */
   readonly name: string;
   readonly kind: BindingKind;
-  /** Lists the pipeline's stages that count the binding, whether or not their code reads it. */
+  /** Lists all stages in the visibility mask, including stages absent from this pipeline. */
   readonly stages: readonly ShaderStage[];
 }
 
@@ -318,12 +366,6 @@ export function bindingsOf(
   options: BindingsOptions = {},
 ): Bindings {
   const { code, usedBindGroupLayouts } = tgpu.resolveWithContext([pipeline]);
-  const pipelineStages: ShaderStage[] =
-    pipeline.resourceType === 'compute-pipeline'
-      ? ['compute']
-      : /@fragment\b/.test(code)
-        ? ['vertex', 'fragment']
-        : ['vertex'];
   const names = declaredNames(code);
   const bindings: Binding[] = [];
   for (const [group, layout] of usedBindGroupLayouts.entries()) {
@@ -337,15 +379,15 @@ export function bindingsOf(
         binding,
         name: names.get(`${group}:${binding}`) ?? key,
         kind: found[0],
-        stages: stagesIn(found[1], pipelineStages),
+        stages: stagesIn(found[1]),
       });
     }
   }
-  const overPortable = overflowing(bindings, pipelineStages);
+  const overPortable = overflowing(bindings);
   return {
     label: String(pipeline).replace(/^\w+:/, ''),
     bindings,
-    over: options.limits ? overflowing(bindings, pipelineStages, options.limits) : overPortable,
+    over: options.limits ? overflowing(bindings, options.limits) : overPortable,
     overPortable,
   };
 }

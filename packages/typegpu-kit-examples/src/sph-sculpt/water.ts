@@ -152,6 +152,7 @@ export function createWater(root: TgpuRoot, clay: Clay, formats: Formats) {
     sight: CELL,
     // The surface is rebuilt in tiles within two of water. Rays only take fine samples in tiles
     // within one of water, and their filtered taps reach one tile further
+    blocks: true,
     margin: 2,
     item: Particle,
     alive: (i) => {

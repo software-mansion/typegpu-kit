@@ -8,11 +8,10 @@
  * @unstable
  */
 
-import { common, d, std, tgpu, type TgpuCommandEncoder, type TgpuRoot } from 'typegpu';
+import { common, d, std, tgpu, type TgpuRoot } from 'typegpu';
 import * as bindings from './bindings.ts';
-import { onSettle } from './encoderSubmit.ts';
-import { encoderOf, type Frame, type Outcome } from './frames.ts';
-import type { Inject } from './inject.ts';
+import { encoderOf, onSettle, type Frame, type Outcome } from './frames.ts';
+import { unfilled, type Handle, type Inject } from './inject.ts';
 import * as pipelines from './pipelines.ts';
 
 /** How a frame of another shape fills the texture. */
@@ -96,13 +95,10 @@ export interface Feed extends Disposable {
   attach(source: Source | undefined): void;
   /** Records the attached source's frame fitted into `frame.encoder` if it is new. */
   update(frame: Frame): void;
-  /**
-   * Records `picture` fitted into the texture, in a render pass of its own in `target`, a frame or
-   * an encoder.
-   */
-  record(target: Frame | TgpuCommandEncoder, picture: Imported): void;
+  /** Fits `picture` into the texture in a render pass of its own. */
+  record(frame: Frame, picture: Imported): void;
   /** Compiles the fitting pipeline. Calling it is optional. */
-  initAsync(): Promise<void>;
+  initAsync(compile?: pipelines.Compile): Promise<void>;
   /** Destroys the texture. */
   destroy(): void;
 }
@@ -204,12 +200,13 @@ const stored = (uv: d.v2f, scale: d.v2f, turns: number, mirrored: number) => {
   return at;
 };
 
-/** Holds what `video.sample` reads: the newest frame, its crop and how it turns upright. */
+/** Holds what `video.sample` reads: the newest frame and its sampler. */
 const showing = bindings.layout({
   frame: { externalTexture: d.textureExternal() },
   sampler: { sampler: 'filtering' },
-  showing: { uniform: Orientation },
 });
+
+const sampling = tgpu.slot<(uv: d.v2f) => d.v4f>(unfilled('`video.sample`', 'live', 'a live view'));
 
 /**
  * Samples a live view's newest frame at `uv`, from 0 to 1 across its `crop` of the frame turned
@@ -218,10 +215,7 @@ const showing = bindings.layout({
  */
 export const sample = (uv: d.v2f) => {
   'use gpu';
-  const shown = showing.$.showing;
-  const at = stored(uv, shown.scale, shown.turns, shown.mirrored);
-  if (at.x < 0) return d.vec4f();
-  return std.textureSampleBaseClampToEdge(showing.$.frame, showing.$.sampler, at);
+  return sampling.$(uv);
 };
 
 /**
@@ -232,9 +226,8 @@ export const sample = (uv: d.v2f) => {
  * video imports again every frame
  * @owns a texture, a buffer, a sampler, a pipeline, bind groups: a feed's picture, fitting, fit and
  * each recorded frame's group; a live view's blank frame, orientation and sampler
- * @injects hook the frame, sampler and orientation `video.sample` reads, from a live view's
- * part
- * @binds 0 storage, 1 uniform: `video.sample`, the orientation, beside the frame and its sampler
+ * @injects hook the frame, sampler and orientation `video.sample` reads, from a live view
+ * @binds 0 storage, 1 uniform: `video.sample`, the live view's orientation
  * @records `update` and `record` into a render pass of their own, before the passes that read
  * the texture. A discarded frame leaves the same picture available for retry.
  * @returns a feed you update every frame and destroy
@@ -285,7 +278,7 @@ export function create(root: TgpuRoot, options: Options): Feed {
     fitting.write(oriented.value);
   };
 
-  const settle = (outcome: Outcome = 'submitted') => {
+  const settle = (outcome: Outcome) => {
     if (outcome === 'submitted') {
       Object.assign(kept, oriented.shape);
       kept.seen = seen;
@@ -297,7 +290,8 @@ export function create(root: TgpuRoot, options: Options): Feed {
     }
   };
 
-  const record = (into: Frame | TgpuCommandEncoder, picture: Imported, serial = seen) => {
+  const record = (into: Frame, picture: Imported, serial = seen) => {
+    onSettle(into, settle);
     fitTo(picture);
     const group = root.createBindGroup(frameLayout, { frame: picture.texture });
     const recording = encoderOf(into).beginRenderPass(pass);
@@ -308,7 +302,6 @@ export function create(root: TgpuRoot, options: Options): Feed {
     seen = serial;
     frames += 1;
     time = picture.time ?? 0;
-    onSettle(into, settle);
   };
 
   return {
@@ -339,7 +332,7 @@ export function create(root: TgpuRoot, options: Options): Feed {
 
     record: (into, picture) => record(into, picture),
 
-    initAsync: () => pipelines.compile([pipeline]),
+    initAsync: (compile = pipelines.compile) => compile([pipeline]),
     destroy,
     [Symbol.dispose]: destroy,
   };
@@ -347,12 +340,12 @@ export function create(root: TgpuRoot, options: Options): Feed {
 
 export interface LiveView extends Disposable {
   /**
-   * Provides the newest frame, its sampler and orientation for `video.sample`. Share it before
+   * Provides the newest frame and its sampler for `video.sample`. Share it before
    * creating the pipelines that sample, because each new frame is a new external texture: give
-   * `passes.create` `{ shared: { camera: live.part } }`, or call `bindings.share(root, { camera:
-   * live.part })` and set its group on each pass of your own that samples.
+   * `passes.create` `{ shared: [live] }`, or call `bindings.share(root, [live])` and pipe
+   * `shared.inject()` and `live.inject()` into your pipeline. Call `shared.bind(pass)` before drawing.
    */
-  readonly part: bindings.Part;
+  readonly part: ReturnType<typeof showing.bind>;
   /** Counts new frames shown. Compare it between frames to tell a new one apart. */
   readonly frames: number;
   /** The newest frame's width and height after rotation, or zero before the first. */
@@ -403,26 +396,40 @@ export function live(root: TgpuRoot, options: LiveOptions = {}): LiveView {
   // WebGPU binds a 2D view where an external texture goes. Its texels start transparent black
   const nothing: GPUExternalTexture | GPUTextureView = root.unwrap(blank).createView();
   const oriented = orientation(crop);
-  const state = root.createBuffer(Orientation, oriented.value).$usage('uniform');
+  const state = root.createUniform(Orientation, oriented.value);
   const sampler = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
-  const part = showing.bind(
-    { frame: nothing, sampler, showing: state },
-    {
-      unshared:
-        'Share the live view before creating pipelines that read `video.sample`. The live view binds a new external texture for each frame. Give `passes.create` the option `{ shared: { camera: live.part } }`, or call `bindings.share(root, { camera: live.part })` for your own passes.',
+  let bound: GPUExternalTexture | GPUTextureView = nothing;
+  const imported: Handle<GPUExternalTexture | GPUTextureView> = {
+    get output() {
+      return bound;
     },
+  };
+  const part = showing.bind(
+    { frame: imported, sampler },
+    'Share the live view with bindings.share(root, [live]) before sampling it.',
   );
+  const read = (uv: d.v2f) => {
+    'use gpu';
+    const shown = state.$;
+    const at = stored(uv, shown.scale, shown.turns, shown.mirrored);
+    if (at.x < 0) return d.vec4f();
+    return std.textureSampleBaseClampToEdge(part.$.frame, part.$.sampler, at);
+  };
+  const inject: Inject = (cfg) => cfg.with(sampling, read);
 
   let attached: Source | undefined;
-  let bound: GPUExternalTexture | GPUTextureView = nothing;
   let seen = 0;
   let frames = 0;
   let time = 0;
-
-  const show = (texture: GPUExternalTexture | GPUTextureView) => {
-    if (texture === bound) return;
-    bound = texture;
-    part.replace({ frame: texture });
+  const kept = { ...oriented.shape, seen, frames, time };
+  const settle = (outcome: Outcome) => {
+    if (outcome === 'submitted') {
+      Object.assign(kept, oriented.shape, { seen, frames, time });
+    } else {
+      ({ seen, frames, time } = kept);
+      bound = nothing;
+      if (oriented.follow(kept)) state.write(oriented.value);
+    }
   };
 
   return {
@@ -439,19 +446,20 @@ export function live(root: TgpuRoot, options: LiveOptions = {}): LiveView {
     frameSize: oriented.frameSize,
 
     attach(next) {
-      if (next !== attached) seen = 0;
+      if (next !== attached) seen = kept.seen = 0;
       attached = next;
-      if (!next) show(nothing);
+      if (!next) bound = nothing;
     },
 
-    update() {
+    update(frame) {
       if (!attached) return false;
       const picture = attached.latest(root.device);
       if (!picture) {
-        show(nothing);
+        bound = nothing;
         return false;
       }
-      show(picture.texture);
+      onSettle(frame, settle);
+      bound = picture.texture;
       if (oriented.follow(picture)) state.write(oriented.value);
 
       time = picture.time ?? 0;
@@ -461,7 +469,7 @@ export function live(root: TgpuRoot, options: LiveOptions = {}): LiveView {
       return true;
     },
 
-    inject: () => part.inject(),
+    inject: () => inject,
     destroy,
     [Symbol.dispose]: destroy,
   };

@@ -1,11 +1,10 @@
+import * as poses from '@typegpu/kit/poses';
 import {
-  font,
   instances,
   picker,
-  poses,
   text,
   type Baked,
-  type CameraBase,
+  type OrbitCamera,
   type Picker,
   type Surface,
 } from '@typegpu/kit';
@@ -51,7 +50,7 @@ function middleJointOf(model: Model) {
 }
 
 /** Body-sized picking target centred on a moving body joint. */
-export function createPicking(root: TgpuRoot, view: CameraBase, options: PickingOptions) {
+export function createPicking(root: TgpuRoot, view: OrbitCamera, options: PickingOptions) {
   const { model, herd, posed, surface } = options;
   const middleJoint = middleJointOf(model);
   return picker.create(root, view, {
@@ -101,15 +100,14 @@ interface LabelOptions {
  * Writes the hovered horse's label on the GPU in the same frame as picking, copying its name from
  * a set laid out once and never drawn.
  */
-export function createLabel(root: TgpuRoot, view: CameraBase, options: LabelOptions) {
+export function createLabel(root: TgpuRoot, options: LabelOptions) {
   const { font: baked, picked, herd } = options;
-  const sans = font.create(root, baked);
+  const sans = text.font(root, baked);
   const names = text.create(root, sans, { capacity: NAMES.length, length: LONGEST });
   for (const [i, name] of NAMES.entries()) {
     names.write(i, name, { em: EM_POINTS, baseline: 'alphabetic' });
   }
   const label = text.create(root, sans, {
-    camera: view,
     capacity: 1,
     length: LONGEST,
     place: text.pinned,

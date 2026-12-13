@@ -1,7 +1,7 @@
+import * as coroutines from '@typegpu/kit/coroutines';
 import {
   cameras,
   clock,
-  coroutines,
   finish,
   passes,
   pipelines,
@@ -61,7 +61,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     center: level.start,
   });
   const art = targets.create(root, pixels, { color: { format: 'rgba8unorm', sampled: true } });
-  const scene = passes.create(root, art, { color: passes.color }).pipe(view.inject());
+  const scene = passes.create(root, { color: art.color, camera: view });
 
   const time = root.createUniform(d.f32);
   const sim = clock.fixedStep({ step: STEP, maxSteps: MAX_STEPS });
@@ -70,7 +70,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   const scenery = createScenery(root, time, level);
   const avatar = createAvatar(root, { time });
   const coins = createCoins(root, { time, capacity: level.coins.length, scheduler });
-  const effects = createEffects(root, view, { step: sim.step });
+  const effects = createEffects(root, { step: sim.step });
   const critters = createCritters(root, {
     time,
     capacity: level.critters.length,
@@ -89,12 +89,12 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
 
   // The paper is already in display colour space, so skip tone mapping and encoding
   const sheet = targets.create(root, surface, { color: { format: 'rgba8unorm', sampled: true } });
-  const print = passes.create(root, sheet, { color: passes.color });
-  const paper = createPaper(root, { art: () => art.textures.color, size: pixels });
+  const print = passes.create(root, { color: sheet.color });
+  const paper = createPaper(root, { art: art.color, size: pixels });
   const printed = [print.add(paper.drawing)];
   const final = finish.create(root, {
     format: surface.format,
-    source: () => sheet.textures.color,
+    source: sheet.color,
     tone: null,
     encode: false,
     settings: { vignette: 0.18, dither: 0 },
@@ -154,7 +154,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
 
       const compute = frame.encoder.beginComputePass();
       game.update(frame, compute);
-      effects.spawn(compute);
+      effects.spawn(compute, frame);
       coins.compact(compute);
       critters.compact(compute);
       effects.compact(compute, sim.ahead);

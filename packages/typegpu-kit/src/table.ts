@@ -28,10 +28,10 @@ import {
   type TgpuCommandEncoder,
   type TgpuGenericFn,
   type TgpuRoot,
+  type TgpuSlot,
   type TgpuUniform,
 } from 'typegpu';
-import { onSettle } from './encoderSubmit.ts';
-import { encoderOf, type Frame, type Outcome } from './frames.ts';
+import { encoderOf, identityOf, onSettle, type Frame, type Outcome } from './frames.ts';
 import {
   byteViews,
   componentsOf,
@@ -48,7 +48,7 @@ import { byStage, unfilled, type Inject } from './inject.ts';
 import { named } from './named.ts';
 
 export type Props = Record<string, d.AnyWgslData>;
-export type Rows<P extends Props> = d.WgslArray<d.WgslStruct<P>>;
+export type RowArray<P extends Props> = d.WgslArray<d.WgslStruct<P>>;
 
 declare const rowBrand: unique symbol;
 /**
@@ -96,6 +96,7 @@ interface Parts<N extends string, H extends Props, D extends Props> {
   readonly row: d.WgslStruct<H & D>;
   readonly live: TgpuAccessor<d.WgslArray<d.U32>>;
   readonly index: TgpuAccessor<typeof Index>;
+  readonly predicate: TgpuSlot<Live['alive'] | null>;
   /** Offsets slots to last frame's rows: `capacity` in code compiled with `previously`, else 0. */
   readonly back: TgpuAccessor<d.U32>;
   readonly writers: Readonly<Record<string, Writer>>;
@@ -107,12 +108,12 @@ interface Parts<N extends string, H extends Props, D extends Props> {
 export type TableDef<N extends string, H extends Props, D extends Props> = Getters<H> &
   Getters<D> & {
     /** Provides CPU-written rows with read-only shader access. */
-    readonly host: TgpuAccessor<Rows<H>>;
+    readonly host: TgpuAccessor<RowArray<H>>;
     /**
      * Provides GPU-written rows with read-write access in compute pipelines and read-only access
      * in render pipelines.
      */
-    readonly device: TgpuAccessor<Rows<D>>;
+    readonly device: TgpuAccessor<RowArray<D>>;
     /**
      * Returns a copy of the whole row, including every field, for helpers that take a row value.
      */
@@ -163,7 +164,7 @@ export function rows<T extends AnyTableDef, P extends 'host' | 'device'>(
   def: T,
   part: P,
   capacity: number,
-): Rows<P extends 'host' ? HostOf<T> : DeviceOf<T>> {
+): RowArray<P extends 'host' ? HostOf<T> : DeviceOf<T>> {
   if (!Number.isInteger(capacity) || capacity < 1 || capacity > MAX_CAPACITY) {
     throw new RangeError(`A table's capacity must be an integer in [1, 2^20], got ${capacity}.`);
   }
@@ -172,7 +173,7 @@ export function rows<T extends AnyTableDef, P extends 'host' | 'device'>(
   return d.arrayOf(schema, capacity);
 }
 
-function getter(source: TgpuAccessor<Rows<Props>>, back: TgpuAccessor<d.U32>, key: string) {
+function getter(source: TgpuAccessor<RowArray<Props>>, back: TgpuAccessor<d.U32>, key: string) {
   return (i: number) => {
     'use gpu';
     return std.copy(source.$[d.u32(i) + back.$][key]);
@@ -236,12 +237,13 @@ export function define<
   // Leave missing parts unfilled so shaders reading them fail with `Missing value`
   const host = tgpu
     .accessor(d.arrayOf(hostStruct ?? d.u32), hostStruct ? empty('host') : undefined)
-    .$name(`${name}_host`) as unknown as TgpuAccessor<Rows<H>>;
+    .$name(`${name}_host`) as unknown as TgpuAccessor<RowArray<H>>;
   const device = tgpu
     .accessor(d.arrayOf(deviceStruct ?? d.u32), deviceStruct ? empty('device') : undefined)
-    .$name(`${name}_device`) as unknown as TgpuAccessor<Rows<D>>;
+    .$name(`${name}_device`) as unknown as TgpuAccessor<RowArray<D>>;
   const live = tgpu.accessor(d.arrayOf(d.u32), empty('live')).$name(`${name}_live`);
   const index = tgpu.accessor(Index, empty('index')).$name(`${name}_index`);
+  const predicate = tgpu.slot<Live['alive'] | null>(null);
   const back = tgpu.accessor(d.u32, 0).$name(`${name}_back`);
 
   // Building getters by key loses H and D, so restore the declared types with casts
@@ -254,8 +256,8 @@ export function define<
   }
 
   const whole = d.struct({ ...hostFields, ...deviceFields }).$name(`${name}Row`);
-  const hostRows = host as unknown as TgpuAccessor<Rows<Props>>;
-  const deviceRows = device as unknown as TgpuAccessor<Rows<Props>>;
+  const hostRows = host as unknown as TgpuAccessor<RowArray<Props>>;
+  const deviceRows = device as unknown as TgpuAccessor<RowArray<Props>>;
 
   const row = (i: number) => {
     'use gpu';
@@ -275,6 +277,7 @@ export function define<
 
     alive: named(`${name}_alive`, (i: number) => {
       'use gpu';
+      if (predicate.$ !== null) return i < index.$.span && predicate.$(i);
       return i < index.$.span && ((live.$[i >>> 5] >>> (i & 31)) & 1) === 1;
     }),
 
@@ -295,6 +298,7 @@ export function define<
       row: whole as unknown as d.WgslStruct<H & D>,
       live,
       index,
+      predicate,
       back,
       writers,
       tables: 0,
@@ -393,22 +397,34 @@ export interface Options<T extends AnyTableDef> {
  * Provides the capacity and live test for a module that runs over table slots. Spread it into that
  * module's options.
  */
-export interface Live {
-  /** Reports the table capacity. */
+export interface Live<S extends number | (() => number) = number | (() => number)> {
+  /** Limits the number of source slots. Required without a list. Default the list capacity. */
   readonly capacity: number;
-  /** Provides the table's `gpu.alive`. */
+  /**
+   * Tests whether a slot is live. Required without a list. Default all listed slots are live.
+   * @gpu
+   */
   readonly alive: (i: number) => boolean;
-  /** Returns the table's `span`, so a module dispatches no thread above it. */
-  readonly span?: () => number;
+  /**
+   * Bounds the slots to visit. A getter supplies the current bound. Default the capacity.
+   * @cpu
+   */
+  readonly span?: S;
 }
 
-export interface Table<T extends AnyTableDef> extends Disposable {
-  /** Reports the table capacity. */
+/** Visits source slots in dense order until the next publication. */
+export interface List {
+  /** Limits the number of entries. Source slots can be higher. */
   readonly capacity: number;
-  /** Counts live rows. */
-  readonly count: number;
-  /** Reports the highest live slot plus one. */
-  readonly span: number;
+  /** Returns the current length in a shader. */
+  readonly count: () => number;
+  /** Maps an index below the current length to a source slot in a shader. */
+  readonly slot: (i: number) => number;
+}
+
+/** Reads a population without taking ownership of its buffers. */
+export interface Rows<T extends AnyTableDef = AnyTableDef> {
+  readonly capacity: number;
   /**
    * Provides the definition's shader members bound to this table, such as `reds.gpu.position(i)`
    * and `reds.gpu.device.$[i]`. A shader reads several tables of one definition through their
@@ -422,9 +438,16 @@ export interface Table<T extends AnyTableDef> extends Disposable {
   inject(): Inject;
   /**
    * Returns the capacity and live test for live lists, a grid, a picker or state machines. Use
-   * `liveLists.create(root, { ...coins.live(), draws })`.
+   * `lists.create(root, { ...coins.live(), draws })`.
    */
-  live(): Live;
+  live(): Live<() => number>;
+}
+
+export interface Table<T extends AnyTableDef> extends Rows<T>, Live<number>, Disposable {
+  /** Counts live rows. */
+  readonly count: number;
+  /** Reports the highest live slot plus one. */
+  readonly span: number;
   /**
    * Provides one handle per field. Keep a handle outside a loop instead of reading `fields.x`
    * inside it.
@@ -433,8 +456,9 @@ export interface Table<T extends AnyTableDef> extends Disposable {
 
   /** Holds the rows; with `history`, a part's buffer holds last frame's rows from slot `capacity`. */
   readonly buffers: {
-    readonly host: (TgpuBuffer<Rows<HostOf<T>>> & StorageFlag) | undefined;
-    readonly device: (TgpuBuffer<Rows<DeviceOf<T>>> & StorageFlag) | undefined;
+    readonly capacity: number;
+    readonly host: (TgpuBuffer<RowArray<HostOf<T>>> & StorageFlag) | undefined;
+    readonly device: (TgpuBuffer<RowArray<DeviceOf<T>>> & StorageFlag) | undefined;
     readonly live: TgpuBuffer<d.WgslArray<d.U32>> & StorageFlag;
     /** Holds the span and bitmask that shaders use to extract slots from ids. */
     readonly index: TgpuUniform<typeof Index>;
@@ -467,6 +491,108 @@ export interface Table<T extends AnyTableDef> extends Disposable {
   flush(target?: Frame | TgpuCommandEncoder): void;
   /** Destroys the storage buffers. */
   destroy(): void;
+}
+
+type BorrowedPart<
+  T extends AnyTableDef,
+  K extends 'host' | 'device',
+  P extends Props,
+> = keyof P extends never
+  ? { readonly [Key in K]?: undefined }
+  : { readonly [Key in K]: NonNullable<Table<T>['buffers'][Key]> };
+
+type ViewBuffers<T extends AnyTableDef> =
+  | Table<T>['buffers']
+  | (BorrowedPart<T, 'host', HostOf<T>> &
+      BorrowedPart<T, 'device', DeviceOf<T>> & {
+        readonly capacity?: number;
+        readonly alive?: Live['alive'];
+        readonly span?: Live<() => number>['span'];
+      });
+
+/**
+ * Borrows table buffers or the parts made with `rows`. Standalone parts default to all slots live.
+ *
+ * @param def the table definition that describes each row
+ * @param buffers the host and device storage and optional live slot information
+ * @returns rows that read the supplied buffers
+ */
+export function view<T extends AnyTableDef>(def: T, buffers: ViewBuffers<NoInfer<T>>): Rows<T> {
+  const capacity =
+    buffers.capacity ??
+    buffers.host?.dataType.elementCount ??
+    buffers.device?.dataType.elementCount;
+  if (
+    !capacity ||
+    !Number.isInteger(capacity) ||
+    capacity < 1 ||
+    capacity > MAX_CAPACITY ||
+    ('live' in buffers && buffers.live.dataType.elementCount < Math.ceil(capacity / 32))
+  ) {
+    throw new RangeError('A table view needs a valid capacity and enough live bits.');
+  }
+  for (const key of ['host', 'device'] as const) {
+    const schema = def['~parts'][key];
+    const buffer = buffers[key];
+    if (
+      schema !== buffer?.dataType.elementType ||
+      (buffer && buffer.dataType.elementCount < capacity)
+    ) {
+      throw new Error(
+        `The ${key} buffer must match the table definition and hold ${capacity} rows.`,
+      );
+    }
+  }
+  return bindRows(def, buffers, capacity, 'span' in buffers ? buffers.span : undefined, false);
+}
+
+const allSlots = (_i: number) => {
+  'use gpu';
+  return true;
+};
+
+function bindRows<T extends AnyTableDef>(
+  def: T,
+  buffers: ViewBuffers<T>,
+  capacity: number,
+  span: Live<() => number>['span'],
+  history: boolean,
+): Rows<T> {
+  const parts = def['~parts'];
+  const name = parts.name;
+  const liveRows = 'live' in buffers ? buffers.live.as('readonly') : undefined;
+  const index =
+    'index' in buffers
+      ? buffers.index
+      : Index({ span: capacity, mask: 2 ** Math.max(1, Math.ceil(Math.log2(capacity))) - 1 });
+  const alive = 'alive' in buffers && buffers.alive ? buffers.alive : allSlots;
+  const hostRows = buffers.host?.as('readonly');
+  const deviceRows = buffers.device && byStage(buffers.device);
+  const back = temporal(0, capacity);
+
+  const fill: Inject = (cfg) => {
+    const indexed = cfg.with(parts.index, index);
+    const counted = liveRows
+      ? indexed.with(parts.live, liveRows)
+      : indexed.with(parts.predicate, alive);
+    const result = history ? counted.with(parts.back, back) : counted;
+    const withHost = hostRows ? result.with(def.host, hostRows) : result;
+    return deviceRows ? withHost.with(def.device, deviceRows) : withHost;
+  };
+  // Accessors filled with the same values as the definition's, so a pipeline that reads both
+  // binds each buffer once
+  const members = def as unknown as Record<string, { pipe(fill: Inject): unknown }>;
+  const gpu: Record<string, unknown> = {
+    host: tgpu.accessor(def.host.schema, hostRows).$name(`${name}_host`),
+    device: tgpu.accessor(def.device.schema, deviceRows).$name(`${name}_device`),
+  };
+  for (const key of [...Object.keys(parts.writers), 'row', 'alive', 'span', 'slotOf']) {
+    gpu[key] = members[key].pipe(fill);
+  }
+  const bound = gpu as GpuMembers<T>;
+  const live: Live<() => number> = { capacity, alive: bound.alive, ...(span && { span }) };
+
+  return { capacity, gpu: bound, inject: () => fill, live: () => live };
 }
 
 /** A table created with `history`, which keeps last frame's rows. */
@@ -663,7 +789,7 @@ export function create<T extends AnyTableDef>(
   let hostMoved = false;
   let hostRecorded = false;
   // The frame whose flush recorded copies, until it finishes
-  let recording: Frame | undefined;
+  let recording: object | undefined;
   const dirtySlots = new Uint32Array(device ? capacity : 0);
   let dirtyCount = 0;
 
@@ -932,36 +1058,16 @@ export function create<T extends AnyTableDef>(
     handles[key] = fieldHandle(info, slotOfId, markHost, markDevice);
   }
 
-  // Restore the definition types after creating part buffers with a general struct type
-  const liveRows = liveBuffer.as('readonly');
-  const hostRows = host && (host.buffer.as('readonly') as never);
-  const deviceRows = device && (byStage(device.buffer) as never);
-  const back = temporal(0, capacity);
-
   const queue = root.device.queue;
-
-  const fill: Inject = (cfg) => {
-    const counted = cfg.with(parts.live, liveRows).with(parts.index, indexUniform);
-    const result = history ? counted.with(parts.back, back) : counted;
-    const withHost = hostRows ? result.with(def.host, hostRows) : result;
-    return deviceRows ? withHost.with(def.device, deviceRows) : withHost;
-  };
-  // Accessors filled with the same values as the definition's, so a pipeline that reads both
-  // binds each buffer once
-  const members = def as unknown as Record<string, { pipe(fill: Inject): unknown }>;
-  const gpu: Record<string, unknown> = {
-    host: tgpu.accessor(def.host.schema, hostRows).$name(`${name}_host`),
-    device: tgpu.accessor(def.device.schema, deviceRows).$name(`${name}_device`),
-  };
-  for (const key of [...Object.keys(fieldInfo), 'row', 'alive', 'span', 'slotOf']) {
-    gpu[key] = members[key].pipe(fill);
-  }
-  const bound = gpu as GpuMembers<T>;
-  const live: Live = { capacity, alive: bound.alive, span: () => high };
-
-  const table: Table<T> = {
+  const buffers: Table<T>['buffers'] = {
     capacity,
-
+    host: host?.buffer as Table<T>['buffers']['host'],
+    device: device?.buffer as Table<T>['buffers']['device'],
+    live: liveBuffer,
+    index: indexUniform,
+  };
+  const population = bindRows(def, buffers, capacity, () => high, history);
+  const table: Table<T> = {
     get count() {
       return count;
     },
@@ -970,19 +1076,10 @@ export function create<T extends AnyTableDef>(
       return high;
     },
 
-    gpu: bound,
-
-    inject: () => fill,
-
-    live: () => live,
-
+    ...population,
+    alive: population.gpu.alive,
     fields: handles as Fields<T>,
-    buffers: {
-      host: host?.buffer as Table<T>['buffers']['host'],
-      device: device?.buffer as Table<T>['buffers']['device'],
-      live: liveBuffer,
-      index: indexUniform,
-    },
+    buffers,
 
     add(values) {
       const slot = allocate();
@@ -1049,7 +1146,8 @@ export function create<T extends AnyTableDef>(
         );
       }
       const frame = target && 'encoder' in target ? target : undefined;
-      if (recording && recording !== frame) unfinished();
+      const tick = frame && identityOf(frame);
+      if (recording && recording !== tick) unfinished();
       if (host) {
         for (let i = 0; i < hostCount; i++) {
           let first = hostSlots[i];
@@ -1100,7 +1198,7 @@ export function create<T extends AnyTableDef>(
         } else {
           onSettle(frame, sent);
           if (!recording) {
-            recording = frame;
+            recording = tick;
             frame.afterSubmit(finished);
           }
         }

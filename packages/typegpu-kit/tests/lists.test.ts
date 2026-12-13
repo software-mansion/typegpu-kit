@@ -1,6 +1,7 @@
 import { d, tgpu } from 'typegpu';
 import { expect, it } from 'vitest';
-import { liveLists, table } from '../src/index.ts';
+import * as lists from '../src/lists.ts';
+import * as table from '../src/table.ts';
 import { recordingRoot } from '../src/testing.ts';
 import { recorded } from './recorded.ts';
 
@@ -14,7 +15,7 @@ function setup() {
   const recording = recordingRoot();
   const blocks = table.create(recording.root, Block, { capacity: 1000 });
 
-  const live = liveLists.create(recording.root, {
+  const live = lists.create(recording.root, {
     ...blocks.live(),
     group: Block.kind.pipe(blocks.inject()),
     draws: [{ vertexCount: 6 }, { indexCount: 36, firstIndex: 12, baseVertex: 4 }],
@@ -80,7 +81,8 @@ it('draws a group indexed or not, at its record, once something listed it', () =
   live.compact(pass);
   pass.end();
   live.draw(drawer, 0);
-  live.draw(drawer, CUBE);
+  const cubes: lists.Draws = live.group(CUBE);
+  cubes.draw(drawer);
 
   expect(calls).toEqual(['draw 0', 'indexed 20']);
 });
@@ -118,7 +120,7 @@ it('maps instances to rows in a render pipeline, with the group offset baked in'
 
 it('lets one kernel read two compactions, each through its own slots', () => {
   const { root, blocks, live } = setup();
-  const cubes = liveLists.create(root, {
+  const cubes = lists.create(root, {
     ...blocks.live(),
     draws: [{ vertexCount: 36 }],
   });
@@ -148,7 +150,7 @@ it('lets one kernel read two compactions, each through its own slots', () => {
 it('starts each group at its region with firstInstance', () => {
   const { root, bytes } = recordingRoot({ features: ['indirect-first-instance'] });
   const blocks = table.create(root, Block, { capacity: 1000 });
-  const live = liveLists.create(root, {
+  const live = lists.create(root, {
     ...blocks.live(),
     group: Block.kind.pipe(blocks.inject()),
     draws: [{ vertexCount: 6 }, { indexCount: 36, firstIndex: 12, baseVertex: 4 }],
@@ -167,7 +169,7 @@ it('starts each group at its region with firstInstance', () => {
 it('throws for firstInstance on a device without indirect-first-instance', () => {
   const { root } = recordingRoot();
 
-  expect(() => liveLists.create(root, { capacity: 4, firstInstance: true })).toThrow(
+  expect(() => lists.create(root, { capacity: 4, firstInstance: true })).toThrow(
     /indirect-first-instance/,
   );
 });
@@ -175,7 +177,7 @@ it('throws for firstInstance on a device without indirect-first-instance', () =>
 it('throws for slots past the device limit', () => {
   const { root } = recordingRoot({ limits: { maxStorageBufferBindingSize: 8 } });
 
-  expect(() => liveLists.create(root, { capacity: 4 })).toThrow(
+  expect(() => lists.create(root, { capacity: 4 })).toThrow(
     /need 16 bytes.*`maxStorageBufferBindingSize` is 8 bytes/,
   );
 });
@@ -184,9 +186,9 @@ it('throws for a capacity past the workgroups compact dispatches, whatever the w
   const { root } = recordingRoot({ limits: { maxComputeWorkgroupsPerDimension: 4 } });
 
   // `dispatch` covers only the rows a group lists, so a small workgroup size doesn't lower it
-  liveLists.create(root, { capacity: 1024, workgroupSize: 16 }).destroy();
-  expect(() => liveLists.create(root, { capacity: 1025 })).toThrow(
-    "liveLists.create needs 5 workgroups along x for a `capacity` of 1025. The device's " +
+  lists.create(root, { capacity: 1024, workgroupSize: 16 }).destroy();
+  expect(() => lists.create(root, { capacity: 1025 })).toThrow(
+    "lists.create needs 5 workgroups along x for a `capacity` of 1025. The device's " +
       '`maxComputeWorkgroupsPerDimension` is 4. The largest capacity it allows is 1024.',
   );
 });
@@ -194,7 +196,7 @@ it('throws for a capacity past the workgroups compact dispatches, whatever the w
 it('lets one pipeline draw every group with live.instanceSlot', () => {
   const { root } = recordingRoot({ features: ['indirect-first-instance'] });
   const blocks = table.create(root, Block, { capacity: 1000 });
-  const live = liveLists.create(root, {
+  const live = lists.create(root, {
     ...blocks.live(),
     group: Block.kind.pipe(blocks.inject()),
     draws: [{ vertexCount: 6 }, { vertexCount: 36 }],
@@ -231,7 +233,7 @@ it('lets one pipeline draw every group with live.instanceSlot', () => {
 it('fails to resolve live.instanceSlot without firstInstance, where it would read group 0', () => {
   const { root } = recordingRoot();
   const blocks = table.create(root, Block, { capacity: 1000 });
-  const live = liveLists.create(root, {
+  const live = lists.create(root, {
     capacity: blocks.capacity,
     alive: Block.alive.pipe(blocks.inject()),
     group: Block.kind.pipe(blocks.inject()),
@@ -260,8 +262,7 @@ it('fails to resolve live.instanceSlot without firstInstance, where it would rea
 it('takes 1 to 256 groups', () => {
   const { root } = recordingRoot();
 
-  const create = (draws: liveLists.IndirectDraw[]) =>
-    liveLists.create(root, { capacity: 4, draws });
+  const create = (draws: lists.IndirectDraw[]) => lists.create(root, { capacity: 4, draws });
 
   expect(() => create([])).toThrow(RangeError);
   expect(() => create(Array.from({ length: 257 }, () => ({ vertexCount: 3 })))).toThrow(RangeError);
@@ -275,7 +276,7 @@ const firstFour = (i: number) => {
 it('takes a live test that reads nothing to inject', async () => {
   const { root, log } = recordingRoot();
 
-  const live = liveLists.create(root, {
+  const live = lists.create(root, {
     capacity: 8,
     alive: firstFour,
     draws: [{ vertexCount: 3 }],
@@ -287,7 +288,7 @@ it('takes a live test that reads nothing to inject', async () => {
 
 it('lists every slot without a live test, and keeps the capacity a table gave it', async () => {
   const { root, log } = recordingRoot();
-  const every = liveLists.create(root, { capacity: 8, draws: [{ vertexCount: 3 }] });
+  const every = lists.create(root, { capacity: 8, draws: [{ vertexCount: 3 }] });
   await every.initAsync();
   expect(every.capacity).toBe(8);
   expect(log.shaders.find((wgsl) => wgsl.includes('workgroupBarrier'))).toContain(
@@ -295,9 +296,64 @@ it('lists every slot without a live test, and keeps the capacity a table gave it
   );
 
   const blocks = table.create(root, Block, { capacity: 300 });
-  const live = liveLists.create(root, { ...blocks.live(), draws: [{ vertexCount: 3 }] });
+  const live = lists.create(root, { ...blocks.live(), draws: [{ vertexCount: 3 }] });
   expect(live.capacity).toBe(300);
 
   // @ts-expect-error `span` needs `alive`, which marks the slots above it dead
-  void ({ capacity: 8, span: () => 4 } satisfies liveLists.Options);
+  void ({ capacity: 8, span: () => 4 } satisfies lists.Options);
+});
+
+it('exposes stable command lists only for the selected mode and arguments', async () => {
+  const { root, log } = recordingRoot();
+  const scan = lists.create(root, { capacity: 16 });
+  const dense: table.List = scan.group(0);
+  expect(scan.group(0)).toBe(dense);
+  expect(dense).not.toHaveProperty('draw');
+  expect(scan).not.toHaveProperty('append');
+  expect(scan.args.dataType.elementCount).toBe(5);
+  const bins = lists.create(root, {
+    mode: 'append',
+    capacity: 64,
+    capacities: [2, 3],
+    draws: [{ vertexCount: 6 }, { indexCount: 7 }],
+  });
+  const selected: lists.Draws & lists.Dispatches = bins.group(1);
+  expect(selected).toBe(bins.group(1));
+  expect(selected.capacity).toBe(3);
+  expect(bins.slots.dataType.elementCount).toBe(5);
+  expect(bins).not.toHaveProperty('compact');
+  for (const bad of [-1, 0.5, 2]) expect(() => bins.group(bad)).toThrow(RangeError);
+  let warmed = false;
+  await bins.initAsync(async (items) => {
+    warmed = true;
+    expect(items).toHaveLength(2);
+  });
+  expect(warmed).toBe(true);
+  await bins.initAsync();
+  expect(log.shaders.some((s) => s.includes('workgroupBarrier'))).toBe(false);
+  expect(vars(log.shaders.find((s) => s.includes('atomicExchange'))!)).toHaveLength(3);
+  const pass = root.createCommandEncoder().beginComputePass();
+  bins.finish(pass);
+  const before = log.counts();
+  selected.dispatch(pass);
+  pass.end();
+  const offsets: number[] = [];
+  selected.draw({
+    drawIndirect: () => {
+      throw new Error('expected indexed');
+    },
+    drawIndexedIndirect: (_, offset) => offsets.push(offset),
+  });
+  expect(offsets).toEqual([20]);
+  expect(log.counts()).toEqual(before);
+});
+
+it('rejects invalid group reservations and dispatch widths', () => {
+  const { root } = recordingRoot();
+  for (const capacities of [[1], [1, -1], [0, 1], [1, 1.5]]) {
+    expect(() =>
+      lists.create(root, { mode: 'append', groups: 2, capacity: 10, capacities }),
+    ).toThrow(RangeError);
+  }
+  expect(() => lists.create(root, { capacity: 10, workgroupSize: 257 })).toThrow(RangeError);
 });

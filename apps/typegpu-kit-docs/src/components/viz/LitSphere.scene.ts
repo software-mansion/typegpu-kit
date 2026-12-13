@@ -1,12 +1,4 @@
-import {
-  cameras,
-  Camera,
-  type Frame,
-  type Surface,
-  lighting,
-  materials,
-  shading,
-} from '@typegpu/kit';
+import { cameras, type Frame, type Surface, lighting, materials, shading } from '@typegpu/kit';
 import { linearToSrgb } from '@typegpu/color';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 
@@ -75,8 +67,8 @@ const sphere = tgpu.fragmentFn({
 });
 
 export function createScene(root: TgpuRoot, surface: Surface) {
-  const eye = root.createUniform(Camera);
-  eye.patch({ position: d.vec3f(0, 0, 50), right: d.vec3f(1, 0, 0), up: d.vec3f(0, 1, 0) });
+  const eye = cameras.flat(root, { size: surface, height: 2 });
+  eye.update(0);
   const values = root.createUniform(Materials, presets(0.35));
   const rects = root.createUniform(
     Rects,
@@ -85,7 +77,7 @@ export function createScene(root: TgpuRoot, surface: Surface) {
 
   const light = lighting.create(root);
   const lit = root
-    .with(cameras.current, eye)
+    .pipe(eye.inject())
     .with(surfaces, values)
     .with(squares, rects)
     .pipe(light.inject());
@@ -129,7 +121,6 @@ export function createScene(root: TgpuRoot, surface: Surface) {
 
     destroy() {
       light.destroy();
-      eye.buffer.destroy();
       values.buffer.destroy();
       rects.buffer.destroy();
     },

@@ -1,4 +1,5 @@
-import { cameras, gltf, materials, pipelines, type Frame, type Surface } from '@typegpu/kit';
+import * as gltf from '@typegpu/kit/gltf';
+import { cameras, materials, pipelines, type Frame, type Surface } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
 import { d, type TgpuRoot } from 'typegpu';
 import type { Loading } from 'typegpu-kit-examples/contract';

@@ -113,15 +113,15 @@ frames.create(root, (frame) => {
   for (let s = sim.update(frame.dt); s > 0; s--) {
     pass.setPipeline(movement);
     pass.dispatchWorkgroups(COUNT / 64);
-    gaits.step(pass);
+    gaits.step(pass, frame);
   }
   pass.end();
 });
 ```
 
-`step(pass)` updates every live row once. A newly started row runs only its state's `enter`. Other rows advance their time by one step and check transitions. A transition runs the old state's `exit`, changes the state and runs its `enter`. Both hooks are shader functions of the row. Put ongoing state work in your own kernels, as `move` does by branching on `gait.state(i)`.
+`step(pass, frame)` updates every live row once. A newly started row runs only its state's `enter`. Other rows advance their time by one step and check transitions. A transition runs the old state's `exit`, changes the state and runs its `enter`. Both hooks are shader functions of the row. Put ongoing state work in your own kernels, as `move` does by branching on `gait.state(i)`.
 
-The [skeletons](/examples/skeletons/) run 300 machines this way. Each `enter` rolls the next action's length or destination, writes its motion to the skeleton's row and starts its clip with the [poses](/kit/poses/#kernels-driving-poses) verbs. An attacker's `enter` walks a [neighbour grid](/kit/grid/) to turn on the nearest skeleton.
+The [skeletons](/examples/skeletons/) run 300 machines this way. Each `enter` rolls the next action's length or destination, writes its motion to the skeleton's row and starts its clip with the [poses](/kit/instances/#kernels-driving-poses) verbs. An attacker's `enter` walks a [neighbour grid](/kit/grid/) to turn on the nearest skeleton.
 
 <Rules>
 
@@ -161,39 +161,39 @@ const gaits = machines.create(root, Gait, {
   step: sim.step,
   lists: [Gait.bolting],
 });
-const bolting = gaits.listed!;
+const bolting = gaits.lists.bolting;
 const bolt = tgpu.computeFn({
   workgroupSize: [64],
   in: { gid: d.builtin.globalInvocationId },
 })(({ gid }) => {
   'use gpu';
-  if (gid.x >= bolting.count(0)) return;
-  flee(bolting.slot(0, gid.x)); // ... away from the thunder
+  if (gid.x >= bolting.count()) return;
+  flee(bolting.slot(gid.x)); // ... away from the thunder
 });
 const fleeing = root.createComputePipeline({ compute: bolt });
 
 frames.create(root, (frame) => {
   const pass = frame.encoder.beginComputePass();
   for (let s = sim.update(frame.dt); s > 0; s--) {
-    gaits.step(pass);
+    gaits.step(pass, frame);
     pass.setPipeline(fleeing);
-    bolting.dispatch(pass, 0);
+    bolting.dispatch(pass);
   }
   pass.end();
 });
 ```
 
-- `gaits.listed` is a set of [live lists](/kit/live-lists/). Each step fills it with the rows in the states they end the step in, in no order.
-- `listed.dispatch(pass, k)` runs the pipeline set on the pass over the list from the most recent step, in workgroups of 64 threads. A thread past `listed.count(k)` returns, and the rest find their row with `listed.slot(k, i)`.
-- Each list uses one word per row. At most 256 states can have lists.
+A `State<N, K>` is a number in a shader. Its type keeps the machine name and state key. For example, `lists: [Flight.flying]` gives you `flight.lists.flying`, a [dispatch list](/kit/lists/#running-over-a-group) for the rows that end the step in flight.
+
+If your kernel owns its state, call `machines.transition(Flight, dt)` at setup. The returned function takes the row, state, age in steps, event bits and a roll from 0 up to 1. It returns the first matching destination or `machines.NONE` and runs no hooks.
 
 ## Starting rows
 
 Rows sit in the first state without running its `enter`. `start(slot, state?)` puts a row in a state as you add it, and its `enter` runs at the next step. The stampede starts its whole herd galloping this way.
 
 - A start skips the old state's `exit` and drops the row's waiting events, from the CPU or from kernels.
-- The next `step` uploads starts and events with `queue.writeBuffer`. Consecutive started slots use one write. Call `flush()` before the frame's steps when a frame may draw without stepping.
-- Later steps in the same pass upload nothing. What you start or send after the pass's first step waits for the next pass. If you discard a step, the next one still takes its starts and events.
+- The next `step` uploads starts and events with `queue.writeBuffer`. Consecutive started slots use one write. Call `flush(frame)` before the frame's steps when a frame may draw without stepping.
+- Later steps on the same encoder upload nothing. Starts and events queued after the first step wait for the next encoder. If you discard a step, the next one still takes its starts and events.
 - With `kernelStarts: true`, compute shaders can start rows with `gaits.gpu.start(i, Gait.bolting)`. The row applies the start at its next step. A kernel start takes precedence over a CPU start in the same step.
 
 ## On the CPU
@@ -243,16 +243,16 @@ frames.create(root, (frame) => doing.step(frame.dt));
 
 ## On the GPU and on the CPU
 
-|                                  | `machines.create`                                                                                                                                  | `machines.run`                                |
-| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
-| Machines                         | a row a slot, `capacity` of them; `alive` skips some                                                                                               | `count`, which all step                       |
-| Guards, hooks, `after` functions | `'use gpu'` functions of the slot                                                                                                                  | plain functions of the index                  |
-| Time in a state                  | whole steps of the `step` given to `create`                                                                                                        | the seconds each `step(dt)` adds              |
-| The first state                  | rows sit in it without its `enter`                                                                                                                 | its `enter` runs at the first step            |
-| Rolls                            | `randf` or your `roll(i, tick)`, from a tick `random()` starts; `Gait.roll(i)` in guards and hooks                                                 | `random()`                                    |
-| State and time                   | `gaits.gpu.state(i)`, `gaits.gpu.since(i)` in shaders                                                                                              | `state(i)`, `since(i)`                        |
-| Events                           | `send` on the CPU, `gaits.gpu.send` in compute shaders                                                                                             | `send`                                        |
-| Starts                           | `start(slot)` on the CPU, read once the next step or `flush()` uploads it; `gaits.gpu.start(i, state)` in compute shaders, read from the next step | `start(i)`, read at once, telling `subscribe` |
+|                                  | `machines.create`                                                                                                                                       | `machines.run`                                |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| Machines                         | a row a slot, `capacity` of them; `alive` skips some                                                                                                    | `count`, which all step                       |
+| Guards, hooks, `after` functions | `'use gpu'` functions of the slot                                                                                                                       | plain functions of the index                  |
+| Time in a state                  | whole steps of the `step` given to `create`                                                                                                             | the seconds each `step(dt)` adds              |
+| The first state                  | rows sit in it without its `enter`                                                                                                                      | its `enter` runs at the first step            |
+| Rolls                            | `randf` or your `roll(i, tick)`, from a tick `random()` starts; `Gait.roll(i)` in guards and hooks                                                      | `random()`                                    |
+| State and time                   | `gaits.gpu.state(i)`, `gaits.gpu.since(i)` in shaders                                                                                                   | `state(i)`, `since(i)`                        |
+| Events                           | `send` on the CPU, `gaits.gpu.send` in compute shaders                                                                                                  | `send`                                        |
+| Starts                           | `start(slot)` on the CPU, read once the next step or `flush(frame)` uploads it; `gaits.gpu.start(i, state)` in compute shaders, read from the next step | `start(i)`, read at once, telling `subscribe` |
 
 ## Limits
 

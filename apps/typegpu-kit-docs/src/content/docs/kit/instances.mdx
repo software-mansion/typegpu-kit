@@ -1,15 +1,21 @@
 ---
 title: Instances
 description: Draw lit copies of mesh-pool meshes with one row per instance and one draw per mesh.
-modules: [kit/instances]
+modules: [kit/instances, kit/impostors, kit/poses]
 ---
 
 import ByDistance from '../../../components/viz/ByDistance.astro';
 import Hidden from '../../../components/album/Hidden.astro';
 import Instances from '../../../components/viz/Instances.astro';
 import Rules from '../../../components/site/Rules.astro';
+import Module from '../../../components/site/Module.astro';
+import Impostors from '../../../components/viz/Impostors.astro';
+import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
+import Poses from '../../../components/viz/Poses.astro';
 
-Drawing each object separately spends CPU time on JavaScript calls, especially on phones. Store a transform and material per object in a set of **instances**. The set is a [table](/kit/table/) whose rows are meshes from a [mesh pool](/kit/mesh-pool/). Its renderer lights and draws the live rows with one draw per mesh. Adding instances increases data without increasing draws.
+<Module id="kit/instances" />
+
+Drawing each object separately spends CPU time on JavaScript calls, especially on phones. Store a transform and material per object in a set of **instances**. The set is a [table](/kit/table/) whose rows are meshes from a [mesh pool](/kit/meshes/#mesh-pool). Its renderer lights and draws the live rows with one draw per mesh. Adding instances increases data without increasing draws.
 
 <Hidden card="forest">
   <Instances />
@@ -38,8 +44,7 @@ const ball = pool.add(meshes.sphere());
 // ---cut-end---
 const light = lighting.create(root, { settings: { sunDirection: [0.4, 1, 0.3] } });
 const scene = passes
-  .create(root, screen, { hdr: passes.color, depth: passes.depth })
-  .pipe(view.inject())
+  .create(root, { color: screen.hdr, depth: screen.depth, camera: view })
   .beneath(light.inject());
 const things = instances.create(root, pool, { capacity: 256 });
 const drawn = scene.add(things.renderer());
@@ -60,6 +65,10 @@ frames.animate(loop);
 
 `things.renderer()` returns a [drawing](/kit/passes/#drawings), lit by the lighting its pass description gives through [`beneath`](/kit/passes/#fills). `things.renderer().pipe(other.inject())` lights one renderer with another lighting. `scene.add` builds pipelines for its pass description and returns the draw commands. Each mesh uses a direct draw. Meshes with matching side, mask and texture settings share a pipeline. Direct draws need no optional device feature. [A finished look for model scenes](/recipes/lit-models/) draws one set of glTF models with shadows, ambient occlusion, TAA and bloom.
 
+## Borrowed rows
+
+Use `instances.create` when the set owns its transforms. When a simulation already has [rows](/kit/table/#borrowed-rows), call `instances.from(root, rows, options)`. Supply `geometry` from `meshPool.source(pool, mesh)`, `place` to transform each row and `surface` to shade it. Give it `draws` for an indirect draw or `list` to visit the list's capacity. The drawing borrows the rows, geometry and selection.
+
 ## Rows
 
 `things.add(mesh, values)` returns an id. Every value is optional:
@@ -74,66 +83,21 @@ frames.animate(loop);
 | `emission`              | the mesh's       | linear                              |
 | `opacity`               | the mesh's alpha | under a `blend` or `clear` renderer |
 
-```ts twoslash
-import { tgpu } from 'typegpu';
-import { meshes } from '@typegpu/kit/geometry';
-import { instances, meshPool } from '@typegpu/kit';
-const root = await tgpu.init();
-const pool = meshPool.create(root, { capacity: 64 });
-const box = pool.add(meshes.box());
-const things = instances.create(root, pool, { capacity: 1024 });
-// ---cut---
-import { quat } from 'wgpu-matrix';
-
-const crate = things.add(box, { position: [3, 0.5, 0], color: [0.4, 0.3, 0.2] });
-
-things.write(crate, { rotation: quat.fromAxisAngle([0, 1, 0], Math.PI / 4) });
-things.write(crate, { emission: [2, 0.4, 0] });
-things.remove(crate);
-```
-
-- A row starts with its mesh's [material](/kit/mesh-pool/#models). Shapes default to white chalk. Models use the file's factors, multiplied by textures. Supplied values and the set's `defaults` replace factors. To tint relative to the file, start with `mesh.material`.
+- A row starts with its mesh's [material](/kit/meshes/#models). Shapes default to white chalk. Models use the file's factors, multiplied by textures. Supplied values and the set's `defaults` replace factors. To tint relative to the file, start with `mesh.material`.
 - Spread a [`materials`](/kit/lighting/#what-a-surface-is-made-of) preset into the values, for example `{ position, ...materials.glossy(color, 0.3), opacity: 0.2 }`.
 - `write` changes only supplied fields. `undefined` leaves a field unchanged. `write` and `remove` take effect at the next `flush`. Removal invalidates the id, and `has(id)` checks whether it is live.
 - In shaders, `instances.rotate(q, v)` rotates `v` by a unit quaternion. `instances.toward(direction)` turns +z toward `direction` with +y up. `toward` also runs on the CPU.
 
 ### A table of meshes
 
-The set is a [table](/kit/table/) of its [kind](#kinds), and everything a table offers works on it. Field handles write without allocating, `live()` spreads into a [picker](/kit/picker/), [neighbour grid](/kit/grid/) or [live lists](/kit/live-lists/), and `idAt` names the instance at a slot the GPU found:
-
-```ts twoslash
-import { tgpu } from 'typegpu';
-import { meshes } from '@typegpu/kit/geometry';
-import { cameras, instances, meshPool, picker } from '@typegpu/kit';
-const root = await tgpu.init();
-const size = { width: 1, height: 1 };
-const view = cameras.orbit(root, { size, target: [0, 0, 0], distance: 12 });
-const pool = meshPool.create(root, { capacity: 64 });
-const box = pool.add(meshes.box());
-// ---cut---
-const crates = instances.create(root, pool, { capacity: 1024, defaults: { roughness: 0.8 } });
-const crate = crates.add(box);
-
-const spin = crates.fields.rotation; // keep the handle outside the loop
-spin.set(crate, 0, Math.SQRT1_2, 0, Math.SQRT1_2);
-
-const hits = picker.create(root, view, {
-  ...crates.live(), // the capacity and the live test
-  size,
-  position: crates.gpu.position,
-});
-
-// Once a pick is read back
-const slot = hits.result.take();
-if (typeof slot === 'number') crates.write(crates.idAt(slot), { emission: [1, 0.6, 0] });
-```
+The set is a [table](/kit/table/) of its [kind](#kinds), and everything a table offers works on it. Field handles write without allocating, `live()` spreads into a [picker](/kit/readback/#picker), [neighbour grid](/kit/grid/) or [live lists](/kit/lists/), and `idAt` names the instance at a slot the GPU found.
 
 <Rules>
 
 - **No kind** A set without a kind stores `instances.Instance` rows, whose getters its shaders read.
 - **Table members** `buffers`, `slotOf(id)` and `clear()` also work as on a table. `count` counts instances, while `capacity` and `span` count rows.
 - **Models** `things.add(model)` adds one row per mesh under one id. `write`, field handles and `remove` act on every row of the model. `idAt` gives the model's id for any of its slots, and `count` counts it once. A field handle's `get` reads the model's first mesh.
-- **Groups** Use `things.add({ meshes })` to group any pool meshes, including a character and [held items](/kit/poses/#things-held).
+- **Groups** Use `things.add({ meshes })` to group any pool meshes, including a character and [held items](/kit/instances/#things-held).
 - **Per-mesh values** Pass a function of each mesh to give a model's meshes values of their own, such as a coat colour per part: `things.add(horse, (mesh, i) => ({ color: coats[i] }))`. If it throws, `add` adds no row.
 - **Defaults** `defaults` sets values for fields `add` omits, including a kind's own fields.
 
@@ -151,7 +115,7 @@ if (typeof slot === 'number') crates.write(crates.idAt(slot), { emission: [1, 0.
 
 </Rules>
 
-Compile renderer pipelines while loading with [`pipelines.compile([scene, light])`](/kit/pipelines/). List the description and the lighting, whose `initAsync` compiles its shadows. Otherwise each pipeline compiles on its first draw. The [GPU debug panel](/kit/gpu-debug/) names pipelines by kind, with qualifiers such as `cast`, `cover` for a prepass, `two-sided` or `masked`.
+Compile renderer pipelines while loading with [`pipelines.compile([scene, light])`](/kit/pipelines/). List the description and the lighting, whose `initAsync` compiles its shadows. Otherwise each pipeline compiles on its first draw. The [GPU debug panel](/kit/testing/#gpu-debug) names pipelines by kind, with qualifiers such as `cast`, `cover` for a prepass, `two-sided` or `masked`.
 
 ## Motion
 
@@ -214,8 +178,7 @@ const screen = targets.create(
 );
 const light = lighting.create(root, { shadow: {} });
 const scene = passes
-  .create(root, screen, { hdr: passes.color, depth: passes.depth })
-  .pipe(view.inject())
+  .create(root, { color: screen.hdr, depth: screen.depth, camera: view })
   .beneath(light.inject());
 const pool = meshPool.create(root, { capacity: 64 });
 const things = instances.create(root, pool, { capacity: 1024 });
@@ -245,7 +208,7 @@ Culling reads draw counts written by GPU kernels and uses indirect draws. Reques
 - **Kernels** `cull` dispatches two kernels over live rows per active pass description. It skips shadow work while shadows are off. Multiple renderers can share a compute pass.
 - **Layers** In a description with [layers](/kit/passes/#layers), each layer keeps a list of its own, seen through its view. Each of the two kernels dispatches once for all active layers. The work grows with rows times layers, and the dispatch count stays the same. Each layer's pass draws its own list. A shadow's [`prepare`](/kit/lighting/#culling-only-the-layers-that-draw) leaves out the layers it won't draw.
 - **Deformed meshes** If `deform` moves vertices beyond the mesh box, supply a [`bounds`](#kinds) sphere.
-- **In your shaders** Use `cameras.sees(cameras.current.$, center, radius)` for the same visibility test in your shaders, such as a [live lists](/kit/live-lists/) `alive` callback.
+- **In your shaders** Use `cameras.sees(cameras.current.$, center, radius)` for the same visibility test in your shaders, such as a [live lists](/kit/lists/) `alive` callback.
 
 </Rules>
 
@@ -253,11 +216,12 @@ Culling reads draw counts written by GPU kernels and uses indirect draws. Reques
 
 <ByDistance />
 
-Use less detail for distant objects. A culling renderer with `from` and `to` draws instances at least `from` and less than `to` metres from `eye`. Split a set between renderers, or use separate sets for near meshes and distant [impostors](/kit/impostors/):
+Use less detail for distant objects. A culling renderer with `from` and `to` draws instances at least `from` and less than `to` metres from `eye`. Split a set between renderers, or use separate sets for near meshes and distant [impostors](/kit/instances/#impostors):
 
 ```ts twoslash
 import { cameras, passes, targets } from '@typegpu/kit';
-import { impostors, instances, lighting, meshPool } from '@typegpu/kit';
+import { instances, lighting, meshPool } from '@typegpu/kit';
+import * as impostors from '@typegpu/kit/impostors';
 import { meshes } from '@typegpu/kit/geometry';
 import { tgpu } from 'typegpu';
 const root = await tgpu.init();
@@ -273,8 +237,7 @@ const screen = targets.create(
 );
 const light = lighting.create(root, { shadow: {} });
 const scene = passes
-  .create(root, screen, { hdr: passes.color, depth: passes.depth })
-  .pipe(view.inject())
+  .create(root, { color: screen.hdr, depth: screen.depth, camera: view })
   .beneath(light.inject());
 const pool = meshPool.create(root, { capacity: 64 });
 const tree = pool.add(meshes.icosphere());
@@ -305,38 +268,7 @@ const casts = renderers.map((renderer) => light.shadow.add(renderer));
 
 ### Transparency
 
-With `blend: 'translucent'`, instances draw [translucent](/kit/passes/#translucent-drawings) from premultiplied colour and their opacity. In a description with translucency targets they need no order; elsewhere they blend over in draw order. They write no depth and cast no shadows. The renderer accepts only pass descriptions with colour. Put blended objects in a separate set and draw them after opaque objects:
-
-```ts twoslash
-import { cameras, passes, targets } from '@typegpu/kit';
-import { instances, lighting, meshPool } from '@typegpu/kit';
-import { tgpu } from 'typegpu';
-const root = await tgpu.init();
-const view = cameras.orbit(root, {
-  size: { width: 1, height: 1 },
-  target: [0, 0, 0],
-  distance: 8,
-});
-const screen = targets.create(
-  root,
-  { width: 1, height: 1 },
-  { hdr: { format: 'rgba16float' }, depth: { format: 'depth24plus' } },
-);
-const light = lighting.create(root, { shadow: {} });
-const scene = passes
-  .create(root, screen, { hdr: passes.color, depth: passes.depth })
-  .pipe(view.inject())
-  .beneath(light.inject());
-const pool = meshPool.create(root, { capacity: 64 });
-// ---cut---
-const solid = instances.create(root, pool, { capacity: 512 });
-const ghosts = instances.create(root, pool, { capacity: 4 });
-const blocks = solid.renderer();
-
-// Drawn in this order, the ghosts over the blocks
-const drawn = [scene.add(blocks), scene.add(ghosts.renderer({ blend: 'translucent' }))];
-const casters = [light.shadow.add(blocks)];
-```
+With `blend: 'translucent'`, instances draw [translucent](/kit/passes/#translucent-drawings) from premultiplied colour and their opacity. They blend over in draw order. They write no depth and cast no shadows. The renderer accepts only pass descriptions with colour. Put blended objects in a separate set and draw them after opaque objects.
 
 #### Glass
 
@@ -399,17 +331,17 @@ school.add(body, {
 
 All functions are optional. The `instance` parameter is the whole row. `material`, `surface` and `coverage` take a `pixel` instead, which holds `pixel.point` on the mesh, `pixel.instance` and `pixel.carried`. Functions can read uniforms and buffers, such as `time.$` above:
 
-| Function   | Takes and returns                                                      | What it replaces                                                                                                                                                                                                    |
-| ---------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `place`    | `(instance) => instances.Placement`                                    | Where the instance is, from data of your own, in every pass, in culling and for `from` and `to`. The row's own transform goes unread.                                                                               |
-| `visible`  | `(instance) => bool`                                                   | Whether it draws, in every renderer and pass. A culling renderer leaves it out of its lists; one that doesn't cull collapses its triangles.                                                                         |
-| `pose`     | `(instance) => u32`, a pose's id                                       | The mesh's bind pose. Vertex positions follow the pose's joints in every pass. Full-vertex draws skin normals too. Skinning runs before `deform`. Poses come from the [poses](/kit/poses/) piped into the renderer. |
-| `deform`   | `(vertex: instances.Vertex, instance) => vec3f`                        | Where the vertex is, in object space, in every pass. The normal stays the mesh's, or the pose's.                                                                                                                    |
-| `bounds`   | `(instance, base: instances.Sphere) => instances.Sphere`               | The sphere a culling renderer tests, in world space; `base` is the one around the mesh's box.                                                                                                                       |
-| `carry`    | `(vertexIndex: u32, instance) => vec4f`                                | Sends interpolated per-vertex data to the pixel as `pixel.carried`. See [Carried from each vertex](#carried-from-each-vertex).                                                                                      |
-| `material` | `(pixel: instances.Pixel, base: shading.Material) => shading.Material` | What the point is made of; `base` is the row's material times the mesh's textures. Call [`materials`](/kit/lighting/#what-a-surface-is-made-of) presets here.                                                       |
-| `surface`  | `(pixel: instances.Pixel, base: shading.Material) => instances.Shaded` | Replaces the mesh surface with a shading point and material, as [impostors](/kit/impostors/) do.                                                                                                                    |
-| `coverage` | `(pixel: instances.Pixel) => f32`                                      | How much of the pixel the instance covers, from 0 to 1, in every pass, shadows included: holes such as lace, or the leaves on a card.                                                                               |
+| Function   | Takes and returns                                                      | What it replaces                                                                                                                                                                                                              |
+| ---------- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `place`    | `(instance) => instances.Placement`                                    | Where the instance is, from data of your own, in every pass, in culling and for `from` and `to`. The row's own transform goes unread.                                                                                         |
+| `visible`  | `(instance) => bool`                                                   | Whether it draws, in every renderer and pass. A culling renderer leaves it out of its lists; one that doesn't cull collapses its triangles.                                                                                   |
+| `pose`     | `(instance) => u32`, a pose's id                                       | The mesh's bind pose. Vertex positions follow the pose's joints in every pass. Full-vertex draws skin normals too. Skinning runs before `deform`. Poses come from the [poses](/kit/instances/#poses) piped into the renderer. |
+| `deform`   | `(vertex: instances.Vertex, instance) => vec3f`                        | Where the vertex is, in object space, in every pass. The normal stays the mesh's, or the pose's.                                                                                                                              |
+| `bounds`   | `(instance, base: instances.Sphere) => instances.Sphere`               | The sphere a culling renderer tests, in world space; `base` is the one around the mesh's box.                                                                                                                                 |
+| `carry`    | `(vertexIndex: u32, instance) => vec4f`                                | Sends interpolated per-vertex data to the pixel as `pixel.carried`. See [Carried from each vertex](#carried-from-each-vertex).                                                                                                |
+| `material` | `(pixel: instances.Pixel, base: shading.Material) => shading.Material` | What the point is made of; `base` is the row's material times the mesh's textures. Call [`materials`](/kit/lighting/#what-a-surface-is-made-of) presets here.                                                                 |
+| `surface`  | `(pixel: instances.Pixel, base: shading.Material) => instances.Shaded` | Replaces the mesh surface with a shading point and material, as [impostors](/kit/instances/#impostors) do.                                                                                                                    |
+| `coverage` | `(pixel: instances.Pixel) => f32`                                      | How much of the pixel the instance covers, from 0 to 1, in every pass, shadows included: holes such as lace, or the leaves on a card.                                                                                         |
 
 <Rules>
 
@@ -425,37 +357,7 @@ All functions are optional. The `instance` parameter is the whole row. `material
 
 ### Moved by your kernels
 
-With `transform: 'device'`, the transform joins the kind's `device` fields. A kernel reads through the set's `gpu` getters and writes `school.gpu.device.$[i]`. Dispatch it over `school.span` after `school.flush()`, skipping free slots:
-
-```ts twoslash
-import { meshes } from '@typegpu/kit/geometry';
-import { instances, meshPool } from '@typegpu/kit';
-import { d, tgpu, type TgpuComputePass } from 'typegpu';
-const root = await tgpu.init();
-const pool = meshPool.create(root, { capacity: 64 });
-const Fish = instances.define('Fish', { device: { velocity: d.vec3f }, transform: 'device' });
-const school = instances.create(root, pool, { kind: Fish, capacity: 1024 });
-const step = 1 / 60;
-declare const pass: TgpuComputePass;
-// ---cut---
-const fish = school.gpu;
-const swim = tgpu.computeFn({
-  workgroupSize: [64],
-  in: { gid: d.builtin.globalInvocationId },
-})(({ gid }) => {
-  'use gpu';
-  const i = gid.x;
-  if (!fish.alive(i)) return;
-
-  const row = fish.device.$[i];
-  row.position = fish.position(i) + fish.velocity(i) * step;
-  row.rotation = instances.toward(fish.velocity(i));
-});
-
-const swimming = root.createComputePipeline({ compute: swim });
-pass.setPipeline(swimming);
-pass.dispatchWorkgroups(Math.ceil(school.span / 64));
-```
+With `transform: 'device'`, the transform joins the kind's `device` fields. A kernel reads through the set's `gpu` getters and writes `school.gpu.device.$[i]`. Dispatch it over `school.span` after `school.flush()`, skipping free slots.
 
 `add` uploads the whole initial row. Kernels then own device fields. Writing those fields from the CPU overwrites kernel values at the next `flush`.
 
@@ -463,158 +365,31 @@ For motion that follows each fish, create the set with [`history`](#motion).
 
 ### Placed from your own data
 
-If a simulation has its own position buffer, read it in `place` instead of copying positions to rows every frame. Fill the dependency through the renderer's `pipe`:
-
-```ts twoslash
-import { instances, lighting, meshPool } from '@typegpu/kit';
-import { d, std, tgpu } from 'typegpu';
-const root = await tgpu.init();
-const pool = meshPool.create(root, { capacity: 64 });
-const herd = root.createBuffer(d.arrayOf(d.vec4f, 256)).$usage('storage');
-// ---cut---
-const bodies = tgpu.accessor(d.arrayOf(d.vec4f, 256)); // xyz is world position; w is heading
-
-const Horse = instances.define('Horse', {
-  host: { body: d.u32, fallen: d.u32 },
-  place: (horse) => {
-    'use gpu';
-    const body = bodies.$[horse.body];
-    return instances.Placement({
-      rotation: d.vec4f(0, std.sin(body.w / 2), 0, std.cos(body.w / 2)),
-      position: body.xyz,
-      scale: d.vec3f(1),
-    });
-  },
-  visible: (horse) => {
-    'use gpu';
-    return horse.fallen === 0;
-  },
-});
-
-const horses = instances.create(root, pool, { kind: Horse, capacity: 256 });
-const renderer = horses.renderer().pipe((cfg) => cfg.with(bodies, herd.as('readonly')));
-```
+If a simulation has its own position buffer, read it in `place` instead of copying positions to rows every frame. Fill the dependency through the renderer's `pipe`.
 
 `add` and `write` still accept row `position`, `rotation` and `scale`, but `place` ignores them. `place` runs for each vertex in every pass. When it does heavy work, a kernel that writes the rows once a frame costs less.
 
 ### Filled by your kernels
 
-A kernel can fill a set's rows each frame, such as a gather that writes rows from slot 0 on and stores how many it wrote. Add the whole capacity once, and give `filled` a `'use gpu'` function that returns that count. Rows from that index on count as hidden, so a culling renderer culls only the rows before it, without reading the count back to the CPU. A renderer without culling collapses the rest, and reads `filled` in its vertex stage, so read the count through a read-only view:
-
-```ts twoslash
-import { meshes } from '@typegpu/kit/geometry';
-import { instances, meshPool } from '@typegpu/kit';
-import { d, tgpu } from 'typegpu';
-const root = await tgpu.init();
-const pool = meshPool.create(root, { capacity: 64 });
-const puff = pool.add(meshes.sphere());
-// ---cut---
-const gathered = root.createMutable(d.u32); // your gather kernel writes it
-const count = gathered.buffer.as('readonly');
-
-const clouds = instances.create(root, pool, {
-  capacity: 80_000,
-  filled: () => {
-    'use gpu';
-    return count.$;
-  },
-});
-for (let i = 0; i < clouds.capacity; i++) clouds.add(puff);
-
-const renderer = clouds.renderer({ cull: true });
-```
+A kernel can fill a set's rows each frame, such as a gather that writes rows from slot 0 on and stores how many it wrote. Add the whole capacity once, and give `filled` a `'use gpu'` function that returns that count. Rows from that index on count as hidden, so a culling renderer culls only the rows before it, without reading the count back to the CPU. A renderer without culling collapses the rest, and reads `filled` in its vertex stage, so read the count through a read-only view.
 
 `filled` counts rows in the order renderers list them, mesh by mesh. Each mesh lists its rows in the order it gained them, and a removal moves the mesh's last row into the freed place. In a set of one mesh that a kernel fills from slot 0, without removals, slot `i` is place `i`.
 
 ### Fills
 
-Fill dependencies read by kind functions through the renderer's `pipe`. For example, the fish tank reads a noise cache. See [shader dependencies](/concepts/connecting-modules/):
-
-```ts twoslash
-import { cameras, passes, targets } from '@typegpu/kit';
-import { instances, lighting, meshPool } from '@typegpu/kit';
-import { perlin3d } from '@typegpu/noise';
-import { d, tgpu } from 'typegpu';
-const root = await tgpu.init();
-const pool = meshPool.create(root, { capacity: 64 });
-const view = cameras.orbit(root, {
-  size: { width: 1, height: 1 },
-  target: [0, 0, 0],
-  distance: 8,
-});
-const screen = targets.create(
-  root,
-  { width: 1, height: 1 },
-  { hdr: { format: 'rgba16float' }, depth: { format: 'depth24plus' } },
-);
-const light = lighting.create(root, { shadow: {} });
-const scene = passes
-  .create(root, screen, { hdr: passes.color, depth: passes.depth })
-  .pipe(view.inject())
-  .beneath(light.inject());
-const sand = instances.create(root, pool, { capacity: 1024 });
-// ---cut---
-const noise = perlin3d.staticCache({ root, size: d.vec3u(16, 16, 32) });
-
-const renderer = sand.renderer().pipe(noise.inject());
-// No surface lies below the sand, so omit its shadow caster
-const drawn = scene.add(renderer);
-```
+Fill dependencies read by kind functions through the renderer's `pipe`. For example, the fish tank reads a noise cache. See [shader dependencies](/concepts/connecting-modules/).
 
 A custom fill takes a configuration, for example `.pipe((cfg) => cfg.with(clock, time))`.
 
 ### Textures in a kind
 
-`base` includes mesh textures. Modify only the fields you need. The [hex isle](/examples/hex-isle/) adds light where its house atlas has window panes:
-
-```ts twoslash
-import { instances, shading } from '@typegpu/kit';
-import { d, std, tgpu } from 'typegpu';
-const night = tgpu.accessor(d.f32);
-const WARM = d.vec3f(1, 0.3, 0.06);
-// ---cut---
-const House = instances.define('House', {
-  host: { glow: d.f32 },
-
-  material: (pixel, base) => {
-    'use gpu';
-    // Window panes occupy column 6, row 1 of the 8 by 4 atlas
-    const pane = std.all(std.eq(std.floor(pixel.point.uv * d.vec2f(8, 4)), d.vec2f(6, 1)));
-    const lit = std.select(d.f32(0), pixel.instance.glow * night.$, pane);
-
-    const glowing = shading.Material(base);
-    glowing.emission = base.emission + WARM * lit;
-    return glowing;
-  },
-});
-```
+`base` includes mesh textures. Modify only the fields you need. The [hex isle](/examples/hex-isle/) adds light where its house atlas has window panes.
 
 `materials.textured(material, point)` textures a material made another way, such as a preset, in a fragment shader.
 
 ### Carried from each vertex
 
-Use `carry` to read per-vertex data, such as a [mesh-pool extra attribute](/kit/mesh-pool/#extra-vertex-attributes). `material`, `surface` and `coverage` read the interpolated value as `pixel.carried`. Here the kind reads vertex colours:
-
-```ts twoslash
-import { instances, meshPool, shading } from '@typegpu/kit';
-import { d, tgpu } from 'typegpu';
-const root = await tgpu.init();
-// ---cut---
-const pool = meshPool.create(root, { capacity: 16, extra: { color: d.vec4f } });
-
-const Painted = instances.define('Painted', {
-  carry: (vertexIndex) => {
-    'use gpu';
-    return pool.extra.color(vertexIndex);
-  },
-  material: (pixel, base) => {
-    'use gpu';
-    const painted = shading.Material(base);
-    painted.color = base.color * pixel.carried.rgb;
-    return painted;
-  },
-});
-```
+Use `carry` to read per-vertex data, such as a [mesh-pool extra attribute](/kit/meshes/#extra-vertex-attributes). `material`, `surface` and `coverage` read the interpolated value as `pixel.carried`. Here the kind reads vertex colours.
 
 - `vertexIndex` uses pool indices, as `meshPool.vertexAt` does. Without `carry`, `carried` is zero and vertices pass four fewer floats.
 - `pool.extra` belongs to one pool. Define kinds that read it after creating that pool, and use them only with its meshes.
@@ -676,5 +451,438 @@ const Painted = instances.define('Painted', {
 - **Masks** Mesh masks apply to custom surfaces in colour, depth and shadow passes. With a prepass, only the prepass tests the mask for colour.
 - **Deform** `deform` can't bend the normal or move the uv.
 - **Facing** Straight-up and straight-down directions leave the yaw of `instances.toward` dependent on the GPU's `atan2(0, 0)` result. Rotate models that do not face +z when reading them with [`rotation`](/kit/gltf/#a-model-that-faces-another-way).
+
+</Rules>
+
+## Impostors
+
+<Module id="kit/impostors" />
+
+Import `impostors` from `@typegpu/kit/impostors` as a namespace. To use the same rows as a nearby mesh, call `impostors.cards(root, rows, { atlas, place, draws })`. Use `list` in place of `draws` when you have only a dense list of slots.
+
+Distant models can spend thousands of triangles on a few pixels. An **impostor** draws a model as one camera-facing card, using captures nearest the viewing direction. It receives lighting, casts shadows and supports culling. Its drawing cost depends on covered pixels rather than model triangles.
+
+<Hidden card="quiver-trees">
+  <Impostors />
+</Hidden>
+
+```ts twoslash
+import { cameras, passes, targets } from '@typegpu/kit';
+import { lighting, meshPool } from '@typegpu/kit';
+import { meshes } from '@typegpu/kit/geometry';
+import { tgpu } from 'typegpu';
+const root = await tgpu.init();
+const view = cameras.orbit(root, {
+  size: { width: 1, height: 1 },
+  target: [0, 0, 0],
+  distance: 30,
+});
+const screen = targets.create(
+  root,
+  { width: 1, height: 1 },
+  {
+    hdr: { format: 'rgba16float', samples: 4 },
+    depth: { format: 'depth24plus', samples: 4 },
+  },
+);
+const light = lighting.create(root, { shadow: {} });
+const scene = passes
+  .create(root, { color: screen.hdr, depth: screen.depth, camera: view })
+  .beneath(light.inject());
+const pool = meshPool.create(root, { capacity: 64 });
+// ---cut---
+import { instances } from '@typegpu/kit';
+import * as impostors from '@typegpu/kit/impostors';
+
+const trunk = pool.add(meshes.cylinder({ radius: 0.14, height: 1.8 }));
+const crown = pool.add(meshes.icosphere({ radius: 1.6, segments: 2 }));
+const card = pool.add(impostors.CARD).meshes[0]; // once, for every atlas
+
+const atlas = impostors.create(
+  root,
+  pool,
+  [
+    { mesh: trunk, position: [0, 0.9, 0], color: [0.07, 0.04, 0.02] },
+    { mesh: crown, position: [0, 3, 0], color: [0.11, 0.23, 0.02] },
+  ],
+  { card },
+);
+// Record the views while loading, after baking the shapes
+const loading = root.createCommandEncoder();
+atlas.record(loading);
+loading.submit();
+
+const oaks = instances.create(root, pool, { kind: impostors.Impostor, capacity: 20_000 });
+oaks.add(card, { position: [12, 0, -40], scale: 1.2, roughness: 0.9 });
+
+const renderer = oaks.renderer().pipe(atlas.inject());
+const drawn = scene.add(renderer);
+const cast = light.shadow.add(renderer);
+```
+
+The renderer flushes, culls, casts shadows and draws like an [instances](/kit/instances/) renderer. Opaque impostors require pass descriptions with depth.
+
+### Capturing
+
+<Rules>
+
+- **Subjects** Capture a mesh, model or list of pieces. Each piece references a pool mesh with `position`, `rotation`, `scale` and a colour that multiplies its textures.
+- **The card** Every atlas draws on one card: add `impostors.CARD` to the pool once and give its mesh to each `impostors.create`, which allocates the atlas and pipelines.
+- **Recording** `atlas.record(frame)` records the bounding-sphere kernels, one pass per view and the atlas's [mipmaps](/kit/images/#mipmaps). The atlas stays blank until you submit that encoder.
+- **Views** Views form a grid with `views` entries per side over the upper hemisphere. Use `hemisphere: false` to cover the whole sphere. Each view stores colour, coverage, normal and depth.
+- **Mesh settings** Captures preserve mesh rendering settings. Double-sided meshes show back faces lit from that side. Masked meshes keep their cutouts.
+- **Timing** Record after shape baking, either in the same encoder or after submitting the bake encoder. Await `model.ready` first to include textures. Record again when the subject changes.
+- **Invalid options** Creation throws if `views` is outside 2 to 16, `size` is not a power of two from 16 to 512, the subject has no meshes, or a mesh or the card belongs to another pool.
+
+</Rules>
+
+To capture animation, give a piece a `pose` from `options.poses`, a set of [poses](/kit/instances/#poses). An array of poses creates one atlas phase per pose. A row's `phase` selects which to draw. The stampede captures six phases of a horse gallop.
+
+- Capture bounds include posed vertices from every phase.
+- Poses must be live and meshes must have joints. All pose arrays must have the same nonzero length. A single pose or unposed piece repeats across phases.
+
+### Drawing
+
+<Rules>
+
+- **Facing** The card faces the camera through the subject centre. Its bounds fit the projected subject box to reduce unused pixels.
+- **Row fields** Cards use instance fields. Row `color` multiplies atlas colour. Roughness, metallic and emission come from the row.
+- **Shading point** Each pixel shades at the captured subject point, so light, fog and shadows use that position. The shadow pass writes its depth 12 atlas texels farther from the light, so a card doesn't shadow itself where its views disagree.
+- **Coverage** The kind's `coverage` reads the captured coverage. With multisampling, coverage selects a fraction of pixel samples. Without it, pixels below half coverage are omitted.
+- **Overlap** Cards that overlap, such as a forest, draw best with `prepass: true` on their renderer: depth first, then each visible pixel shades once. With `blend: 'translucent'`, one draw composites row opacity times captured coverage over the background without writing depth.
+- **Culling** `cull: true` tests the sphere around the captured subject.
+
+</Rules>
+
+### Moving cards on the device
+
+Use `impostors.define` to add kind fields and choose who writes transforms, as with `instances.define`. Device fields also include `phase`, indexed from 0. Values beyond the atlas phase count select the last phase. Kernels can move cards and select phases.
+
+To read a simulation's own buffer instead, give `define` a [`place`](/kit/instances/#placed-from-your-own-data) that returns the card's transform and a `visible` that hides a card in every pass, as for instances. The card faces the camera from that transform, and culling follows it.
+
+### Sampling
+
+Atlas sampling determines pixel cost. `atlas.inject(sampling)` defaults to `'blended'`:
+
+| Renderer is piped          | Reads                                                                 | Samples a pixel |
+| -------------------------- | --------------------------------------------------------------------- | --------------- |
+| `atlas.inject('nearest')`  | Selects the nearest view, switching as the camera turns.              | 2               |
+| `atlas.inject()`           | Blends the three nearest views, weighted by direction.                | 6               |
+| `atlas.inject('parallax')` | Blends three views with depth-based ray correction for close viewing. | 18              |
+
+A renderer with `prepass: true` also reads the coverage in its depth pass: 1, 3 or 3 samples.
+
+The [quiver trees](/examples/quiver-trees/) draw distant trees and boulders as impostors.
+
+Use [`from` and `to`](/kit/instances/#by-distance) to draw near cards with `'parallax'` and far cards with `'nearest'`. Both renderers can share an atlas.
+
+### A stampede
+
+<ExampleFigure
+  example="stampede"
+  options={{ count: 4096 }}
+  controls={['handOff', 'tint', 'skinned', 'impostors']}
+  caption="Hover a horse to see its name, click it to follow, or click the ground for a thunderclap. Change the hand-off distance or tint cards to see where impostors replace skinned meshes."
+/>
+
+The atlas has six gallop phases and four walk phases, each with 25 views at 64 texels. Each horse selects the phase matching its stride. Hovered and followed horses keep skinned meshes. Renderers cull horses outside the camera and sun views.
+
+### Memory
+
+| What      |                                                                                                                               |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| an atlas  | 8 bytes per texel per view per phase, plus one third for mipmaps. Defaults use 25 MB; 6 views, 6 phases and size 64 use 9 MB. |
+| capturing | Four samples at 12 bytes per texel for one view, retained until `destroy` for recapture. Size 128 uses 786 KB.                |
+
+### Tearing down
+
+Destroy an unused atlas with `atlas.destroy()`. The card stays in the pool for other atlases.
+
+### Limits
+
+<Rules>
+
+- **Phases** Phases do not interpolate. Capture phases for deformation too. A one-phase tree stops swaying when it becomes a card.
+- **Layers** `views² × phases` must fit `maxTextureArrayLayers`, at least 256 on WebGPU.
+- **Materials** The atlas keeps colour and normals, not the meshes' roughness, metallic or emission.
+- **From below** A hemisphere atlas seen from below shows its lowest views.
+- **Pipelines** Each sampling mode needs separate colour, depth and shadow pipelines.
+- **Far cards** Small far cards show their edges as dots under 4× multisampling, where few samples are covered.
+- **Small models** Use meshes for low-triangle models. Atlas sampling can cost more than their vertex work.
+
+</Rules>
+
+## Poses
+
+<Module id="kit/poses" />
+
+A skinned character binds vertices to joints such as hips, knees and hands. A **pose** plays a clip. Each frame, a kernel computes its joint transforms. An instance kind with a `pose` follows those joints in both the colour and shadow passes.
+
+<Poses />
+
+```ts twoslash
+import { cameras, passes, targets, type Frame } from '@typegpu/kit';
+import * as gltf from '@typegpu/kit/gltf';
+import { instances, lighting, meshPool } from '@typegpu/kit';
+import { d, tgpu } from 'typegpu';
+const root = await tgpu.init();
+const view = cameras.orbit(root, {
+  size: { width: 1, height: 1 },
+  target: [0, 1, 0],
+  distance: 8,
+});
+const screen = targets.create(
+  root,
+  { width: 1, height: 1 },
+  { hdr: { format: 'rgba16float' }, depth: { format: 'depth24plus' } },
+);
+const light = lighting.create(root, { shadow: {} });
+const scene = passes
+  .create(root, { color: screen.hdr, depth: screen.depth, camera: view })
+  .beneath(light.inject());
+const pool = meshPool.create(root, { capacity: 64 });
+declare const knightFile: ArrayBuffer;
+declare const clipFile: ArrayBuffer;
+declare const frame: Frame;
+declare const now: number;
+// ---cut---
+import * as poses from '@typegpu/kit/poses';
+
+const knight = gltf.read(knightFile);
+const moves = gltf.read(clipFile); // clips made for the same rig
+const figures = poses.create(
+  root,
+  knight.skin!,
+  { idle: poses.clip(moves, 'Idle'), walk: poses.clip(moves, 'Walking') },
+  { capacity: 256 },
+);
+
+const Guard = instances.define('Guard', {
+  host: { pose: d.u32 },
+  pose: (guard) => {
+    'use gpu';
+    return guard.pose;
+  },
+});
+
+const guards = instances.create(root, pool, { kind: Guard, capacity: 64 });
+const renderer = guards.renderer().pipe(figures.inject());
+const drawn = scene.add(renderer);
+const cast = light.shadow.add(renderer);
+
+const pose = figures.add('idle', 0);
+guards.add(pool.add(knight), { position: [2, 0, 0], pose });
+
+// Blend from idle to walking over a third of a second
+figures.play(pose, 'walk', now, { fade: 0.3 });
+
+// After guards.flush(), before shadow and scene passes
+const pass = frame.encoder.beginComputePass();
+figures.animate(pass, now);
+pass.end();
+```
+
+Record poses before the passes that draw them. You can share a compute pass with [culling](/kit/instances/#culling). Await `figures.initAsync()` alongside the drawing passes. Otherwise the first `animate` compiles the kernel and stalls on WebKit.
+
+### Clips
+
+<Rules>
+
+- **Creating** Pass the skin from [`gltf.read`](/kit/gltf/#skins-and-clips) to `poses.create(root, skin, clips, options)`. Key `clips` by the names you use in `add` and `play`.
+- **Finding a clip** `poses.clip(file, name)` finds a clip in what `gltf.read` returns. A name the file lacks throws with the file's clip names.
+- **Shared rigs** Clips address joints by name, so clips for one rig can animate all characters using that rig.
+- **Baking** The CPU bakes each clip at `hz` keys per second for every joint. A pose interpolates between the two surrounding keys. Linear, step and cubic source keys all use this bake.
+- **Unanimated joints** Joints not animated by a clip stay at rest. Channels for missing nodes are skipped.
+- **Errors** `create` throws if a clip moves no joints or addresses a name shared by two joints. It also throws if a skin exceeds 256 joints or lists children before parents.
+
+</Rules>
+
+### Playing
+
+<Rules>
+
+- **Add and play** `figures.add(clip, time, { speed, from, loop, mix })` returns a `poses.Id` for an instance's `pose`. `figures.play` takes the same options with `layer`, `fade` and `weight`.
+- **Options** `speed` defaults to 1 for normal playback. Use 0 to hold or a negative value to play backward. `loop` defaults to `true`; `false` holds the clip at its end. `from` is the starting offset in seconds and defaults to 0. `fade` also defaults to 0, and `add` ignores it.
+- **One clock** Use the same clock for `time` and `animate`.
+- **Reading time** Read `figures.seconds` for a footstep or a hit frame in your own logic, and `figures.duration` to time a hit or the end of a clip played once.
+
+</Rules>
+
+### Lines
+
+Walking and running clips blended by speed need their feet in step. A **line** is an entry of two or more clips that play at one shared phase, mixed by a number.
+
+- `mix` 0 plays the first clip, 1 the second and 1.5 halfway between the second and the third. Only the two clips around it are sampled.
+- The cycle lasts the clips' durations mixed by `mix`. A change of `mix` keeps the phase, so the feet don't skip. A call with the value the line has writes nothing.
+- The clips must put the same foot down at the same share of their cycles. [Shift](#adapting-clips) one that starts on a different step before passing it.
+- `from` counts seconds of the cycle at the starting `mix`. `speed` and `loop` act on the cycle. A line fades to and from clips and other lines as a clip does.
+
+### Layers and masks
+
+A **layer** plays a clip over the base on some joints alone, such as an arm holding a [lantern](#things-held) while the rest of the body stands or walks. Name up to three layers at creation. Each moves the subtrees of the joints it names:
+
+<ExampleFigure
+  example="night-market"
+  values={{ dof: false }}
+  caption="The seller holds her lantern on a layer masked to her right arm, and raises it while the customer is at her table. Tap either of them to wave on a layer masked to the spine. The lantern's layer comes after it, so the seller waves her free hand and keeps the lantern."
+/>
+
+```ts twoslash
+import * as gltf from '@typegpu/kit/gltf';
+import * as poses from '@typegpu/kit/poses';
+import { tgpu } from 'typegpu';
+const root = await tgpu.init();
+declare const mage: gltf.ModelData;
+declare const clip: (name: string) => poses.ClipData;
+declare const raised: poses.ClipData;
+declare const waveLeft: poses.ClipData;
+declare const now: number;
+// ---cut---
+const figures = poses.create(
+  root,
+  mage.skin!,
+  { idle: clip('Idle_B'), hold: clip('Holding_A'), raise: raised, wave: waveLeft },
+  {
+    capacity: 64,
+    layers: { wave: { joints: ['spine'] }, lantern: { joints: ['upperarm.r'] } },
+  },
+);
+const seller = figures.add('idle', now);
+figures.play(seller, 'hold', now, { layer: 'lantern' });
+
+// When a customer comes to the table
+figures.play(seller, 'raise', now, { layer: 'lantern', fade: 0.6 });
+
+// When she is tapped, wave once; the lantern's layer still holds her right arm
+figures.play(seller, 'wave', now, { layer: 'wave', loop: false, fade: 0.35 });
+
+// When the wave ends, to give the upper body back to the base
+figures.stop(seller, now, { layer: 'wave', fade: 0.5 });
+```
+
+<Rules>
+
+- **Blending** A layer replaces the pose beneath it inside its mask, by its weight. Layers apply in the order of `layers`, after the base. A joint outside every mask keeps the base's placement exactly.
+- **Clips on a layer** A clip on a layer moves only the joints in its mask, so a lean the clip makes above the mask is lost. KayKit's `Waving` leans from the hips; [`poses.lean`](#adapting-clips) turns the spine by that lean before the clip plays on the spine.
+- **Mask joints** `joints` defaults to every joint. A name the skin lacks throws with the skin's joint list. `create` also throws for more than three layers or a layer named `base`.
+- **Fades** A layer that played nothing, or was stopped, fades in from the pose beneath. `stop` fades it back out. A fade cut short by `play` or `stop` goes on from the share the layer shows. The base can't stop; play another clip on it.
+- **Weights** Use `weigh` for a weight you change continuously. `play` takes `weight` too; without it a layer keeps the weight it has, which starts at 1.
+- **Layer argument** Every method takes the layer as `layer` in its last argument, the base when you leave it out.
+
+</Rules>
+
+### Adding a layer
+
+An **additive** layer adds how its clip moves away from the clip's first key to whatever lies beneath. Breathing, a flinch or a recoil plays the same over a walk, a stand or a wave. The [night market](/examples/night-market/)'s seller and customer breathe this way.
+
+- A clip's first key is its reference, so an additive clip needs no second bake, and one clip can play on both kinds of layer.
+- Rotations turn by the difference from the first key, positions add theirs and scales multiply by their ratio, all by the layer's weight.
+- A clip played once holds its last key. One that doesn't end where it starts keeps adding its last difference until you `stop` it.
+
+### Adapting clips
+
+These functions return new clips on the CPU, to pass to `poses.create`. The night market lines up a run with a walk, leans a wave onto the spine and mirrors it for the other hand.
+
+- `shift(clip, by)` starts a looping clip `by` seconds in.
+- `lean(clip, skin, top, { from })` keeps the channels of `top` and the joints beneath it, and turns `top` as the joints above it turn in the clip, measured from the first key of `from`, the rest pose by default.
+- `mirror(clip, opposite, { across })` moves each channel to the joint `opposite` names and reflects it across the plane `across` points out of, `'x'` by default. The rig's sides must be mirror images.
+- `shift` and `lean` resample what they change into linear keys at `hz`, 30 by default.
+- `sample(channel, time)` returns a channel's value as `create` bakes it, with slerped rotations and cubic splines, for keys you author yourself.
+
+### Kernels driving poses
+
+A crowd's kernels already know each member's speed and mood. They can start, stop and mix clips themselves through GPU verbs that mirror the methods. Give them indices from `figures.clips` and `figures.layers`, and pipe `figures.inject()` into the pipeline.
+
+<Rules>
+
+- **The verbs** `poses.play(id, clip, layer, fade, from)` loops a clip from `from` seconds, and `poses.once(id, clip, layer, fade)` plays it once from its start. `poses.stop(id, layer, fade)`, `poses.mix(id, value, layer)` and `poses.weigh(id, weight, layer)` match the methods, and `poses.seconds(id, layer)` reads the time into the clip or cycle.
+- **Arguments** Each verb takes the pose, the method's arguments without the time, then the layer and the rest. Layer 0 is the base, which `poses.stop` leaves playing, and a verb on a layer past 3 changes nothing.
+- **Speed** Kernels play at speed 1.
+- **Recording order** Record the kernels before `animate`. They start clips at the time that frame's `animate` writes, and their changes show in the same frame.
+- **Machines** A [machine](/kit/machines/)'s `enter` and `exit` hooks can call the verbs, as in the [skeletons](/examples/skeletons/).
+- **One driver** Give each pose its plays from the CPU or from kernels. The CPU doesn't see what kernels play, so a later `figures.play` fades from the last clip the CPU played.
+
+</Rules>
+
+### Every frame
+
+- Each vertex blends four joint matrices.
+- A kind's `deform` runs on the posed vertex. Normals rotate with the pose.
+- With `cull: true`, each instance row, including held items, uses the sphere around its mesh's bind-pose box. If a pose extends beyond it, as a lying body can, supply [`bounds`](/kit/instances/#culling) on the kind.
+- The pose kernel binds 5 storage buffers and 1 uniform, plus what `local` reads.
+
+### Motion vectors
+
+The joints buffer holds this frame's joints and last frame's. Code compiled with [`history.previously`](/kit/passes/#history), as a [TAA](/kit/taa/) motion output's is, reads last frame's, so a swinging arm draws its own motion. Both halves sit in one buffer, so a motion pipeline binds no extra storage.
+
+- Call `animate` every frame a pose is drawn, also while paused. A frame without it keeps the last motion.
+- A pose added since the last `animate` starts with equal halves and shows no motion in its first frame.
+- An instance that moves needs its set created with [`history: true`](/kit/instances/#motion) for its transform's motion.
+
+### Joints of your own
+
+Use `local` to turn a head toward a target, reach with a hand or follow a simulation. It receives the clip's placement, joint index and pose slot, then returns a placement relative to the parent joint. Index its input data by `figures.slotOf(id)`. For joints driven only by `local`, play `poses.rest` to leave all clip placements at rest.
+
+Return a copy from `local` with `poses.Placement(played)`. Do not return `played` itself.
+
+### One rig, many characters
+
+Characters sharing a rig can list joints in different orders. Use `poses.rebind` to match a model to another skin by joint name. One set of poses can then animate all those characters.
+
+It throws if the target skin lacks a joint or has a different bind placement.
+
+### Things held
+
+Bind a sword, shield or lantern to one joint with `poses.attach`. Model the item in that joint's space, then add it alongside the body so one pose moves both.
+
+An item modelled in another space takes an `offset`, a matrix from its space to the joint's.
+
+Attachment transforms rotate normals and correct triangle winding for mirrored binds and offsets. A missing joint name throws with a list of joints.
+
+Each mesh, including held items, needs an instance row. All meshes of one character share a pose.
+
+### Where a joint is
+
+`figures.jointAt(id, joint, time)` finds a joint on the CPU, where `animate` places it, for a muzzle flash, a thrown item or a camera on a hand.
+
+Multiply the matrix by the instance's transform for world space.
+
+On the GPU, `poses.jointPosition(id, joint)` returns joint `joint`'s position in model space, as the last `animate` placed it, including plays from kernels and `local`. Call it from a pipeline piped `figures.inject()`, such as a picker's `position` or a kernel that sends sparks from a hand. Joint indices follow the skin's `joints`.
+
+### In your own shaders
+
+In a shader created from `root.pipe(pool.inject()).pipe(figures.inject())`, `poses.skinned(i, vertex, id)` poses vertex `i`'s position and normal by pose `id`.
+
+A depth pass needs only `poses.skinnedPosition(i, meshPool.positionAt(i), id)`.
+
+### Memory
+
+| What      |                                                                                                                                |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| the clips | 48 bytes per key per joint.                                                                                                    |
+| the poses | 96 bytes per joint for this frame's and last frame's joints, plus 212 bytes per pose slot. A pose with 24 joints takes 2.5 KB. |
+| the skin  | 96 bytes per joint for the parent, inverse bind matrix, bind origin and layer masks. A 24-joint skin takes 2.3 KB.             |
+| the pool  | 8 extra bytes per vertex of capacity after adding a skinned model. The default 65 536 vertices take 512 KB.                    |
+
+Each joint reads 2 keys for a clip, 4 for a crossfade or a line and 8 for a line fading from a line, then as many again for each layer playing. An additive layer reads 1 more for a clip and 2 more for a line.
+
+### Tearing down
+
+Call `figures.destroy()` when no drawing uses the buffers.
+
+### Limits
+
+<Rules>
+
+- **Joint counts** Each vertex supports at most four joints, and a skin supports 256. Weights use steps of 1/255.
+- **Layers** A pose has a base and up to three layers, and each blends from one other clip. An interrupted blend starts from the last played clip, so it can pop.
+- **Masks and mixes** Masks select whole subtrees. Additive layers refer to their clip's first key. Lines mix along one number; there are no 2D blend spaces.
+- **Kernels** Kernels play at speed 1. A pose takes its plays from the CPU or from kernels, as [above](#kernels-driving-poses).
+- **Inverse kinematics** There is no inverse kinematics. Use `local` for joints of your own.
+- **Reading joints** `jointAt` leaves out `local` and plays from kernels. Each call computes the joint and its parents on the CPU.
+- **Root motion** Moving the skin root moves meshes without moving the instance. Animate a walk in place and move instances at the planted foot's pace.
+- **Hidden instances** All pose joints update each frame, including those used only by invisible instances.
+- **Normals** Normals use joint matrices rather than inverse transposes. Uneven joint scale therefore causes slight shading errors.
+- **Morph targets** Morph targets aren't read.
 
 </Rules>

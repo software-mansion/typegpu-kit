@@ -25,7 +25,8 @@ import Slider from './Slider.astro';
 </style>
 
 <script>
-  import type { impostors } from '@typegpu/kit';
+  import type * as impostors from '@typegpu/kit/impostors';
+
   import { action, choice, each, fail, live, slider, toggle } from './figure.ts';
 
   each('impostors', (figure) => {

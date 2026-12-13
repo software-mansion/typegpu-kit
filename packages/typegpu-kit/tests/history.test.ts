@@ -1,6 +1,7 @@
 import { d, tgpu, type TgpuBuffer } from 'typegpu';
 import { describe, expect, expectTypeOf, it } from 'vitest';
-import { frames, history } from '../src/index.ts';
+import * as frames from '../src/frames.ts';
+import * as history from '../src/history.ts';
 import { recordingRoot } from '../src/testing.ts';
 
 const floatsOf = (recording: ReturnType<typeof recordingRoot>, buffer: GPUBuffer) => [
@@ -100,6 +101,41 @@ describe('history', () => {
     loop.run(0);
     expect(values()).toEqual([2, 1]);
     expect(log.counts()).toEqual(before);
+  });
+
+  it('retries a discarded manual copy and keeps later writes pending across submission', () => {
+    const recording = recordingRoot();
+    const { root } = recording;
+    const state = history.create(root, d.f32, { initial: 1 });
+    const host = frames.manual();
+    const values = () =>
+      [state.current, state.previous].map((buffer) => floatsOf(recording, root.unwrap(buffer))[0]);
+    expect(root.unwrap(state.current)).not.toBe(root.unwrap(state.previous));
+    state.write(2);
+    const dropped = host.begin(root.createCommandEncoder(), 0);
+    state.record(dropped);
+    host.settle(dropped, 'discarded');
+    expect(values()).toEqual([1, 1]);
+
+    const retry = host.begin(root.createCommandEncoder(), 0);
+    state.record(retry);
+    state.write(3);
+    retry.encoder.submit();
+    host.settle(retry, 'submitted');
+    expect(values()).toEqual([2, 1]);
+
+    const encoder = root.createCommandEncoder();
+    state.record(encoder);
+    encoder.submit();
+    expect(values()).toEqual([3, 2]);
+    const next = root.createCommandEncoder();
+    const start = recording.log.events.length;
+    state.record(next);
+    next.submit();
+    expect(
+      recording.log.events.slice(start).filter((event) => event === 'copy-buffer'),
+    ).toHaveLength(1);
+    expect(values()).toEqual([3, 3]);
   });
 
   it('uploads halves padded to the buffer, alone and in an array', () => {

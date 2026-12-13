@@ -11,7 +11,7 @@ import ModelLook from '../../../components/viz/ModelLook.astro';
 A [lighting](/kit/lighting/) and a set of [instances](/kit/instances/) draw [glTF](/kit/gltf/) models lit by the sun and the sky. On their own they look flat. Every surface gets light from the whole sky. Nothing seems to rest on the ground. Edges step and shimmer as the view turns. Four stages finish the picture:
 
 - The sun's [shadows](/kit/lighting/#shadows), in cascades fitted to the view, set each model on the ground.
-- [Ambient occlusion](/kit/ao/) darkens the sky light where nearby surfaces hide the sky: under eaves, between trees and where a wall meets the grass.
+- [Ambient occlusion](/kit/environment/#ao) darkens the sky light where nearby surfaces hide the sky: under eaves, between trees and where a wall meets the grass.
 - [TAA](/kit/taa/) smooths edges and thin parts by taking a sample at a different offset each frame.
 - [Bloom](/kit/finish/#bloom) spreads light brighter than white, and the [final pass](/kit/finish/) tone maps and grades the picture.
 
@@ -27,7 +27,7 @@ The program splits into three files. `look.ts` holds the lighting and every pass
 
 ## The props
 
-Put every model in one [mesh pool](/kit/mesh-pool/) and every piece in one set of instances. In each pass, the set issues one draw per mesh that has instances. One house and a thousand copies of the same house take the same number of draw calls:
+Put every model in one [mesh pool](/kit/meshes/#mesh-pool) and every piece in one set of instances. In each pass, the set issues one draw per mesh that has instances. One house and a thousand copies of the same house take the same number of draw calls:
 
 ```ts twoslash title="props.ts"
 import { instances, meshPool } from '@typegpu/kit';
@@ -155,9 +155,9 @@ export function createLook(
   const early = targets.create(root, surface, {
     depth: { format: 'depth32float', scale: 0.5, sampled: true },
   });
-  const prepass = passes.create(root, early, { depth: passes.depth }).pipe(view.inject());
+  const prepass = passes.create(root, { depth: early.depth, camera: view });
   const occlusion = ao.create(root, view, {
-    depth: () => early.textures.depth,
+    depth: early.depth,
     temporal: true, // turns its directions each frame for TAA to average
     settings: { radius: options.crease, power: 3 },
     enabled: () => stages.occlusion,
@@ -184,7 +184,7 @@ export function createLook(
 
 ## The picture
 
-The scene shades into an `rgba16float` target through the lighting, offset by TAA's jitter. It takes the occlusion's part as `shared`. The shared part supplies what `ao.at` reads, and keeps the pipelines working when a resize replaces the occlusion's texture. TAA blends the current frame with its accumulated history into a smooth picture. The bloom and the final pass both read that picture. Inside `createLook`, after the lighting:
+The scene shades into an `rgba16float` target through the lighting, offset by TAA's jitter. It takes the occlusion's part as `shared`. Pipe `occlusion.inject()` into the description to fill `ao.at`. The shared group keeps the pipelines working when a resize replaces the occlusion's texture. TAA blends the current frame with its accumulated history into a smooth picture. The bloom and the final pass both read that picture. Inside `createLook`, after the lighting:
 
 ```ts twoslash title="look.ts"
 import {
@@ -250,9 +250,9 @@ export function createLook(
   const early = targets.create(root, surface, {
     depth: { format: 'depth32float', scale: 0.5, sampled: true },
   });
-  const prepass = passes.create(root, early, { depth: passes.depth }).pipe(view.inject());
+  const prepass = passes.create(root, { depth: early.depth, camera: view });
   const occlusion = ao.create(root, view, {
-    depth: () => early.textures.depth,
+    depth: early.depth,
     temporal: true, // turns its directions each frame for TAA to average
     settings: { radius: options.crease, power: 3 },
     enabled: () => stages.occlusion,
@@ -274,18 +274,19 @@ export function createLook(
     depth: { format: 'depth24plus', sampled: true },
   });
   const aa = taa.create(root, {
-    source: () => screen.textures.hdr,
-    depth: () => screen.textures.depth,
+    source: screen.hdr,
+    depth: screen.depth,
     camera: view,
   });
   const scene = passes
-    .create(
-      root,
-      screen,
-      { hdr: passes.color, depth: passes.depth },
-      { jitter: aa.jitter, shared: { ao: occlusion.part } },
-    )
-    .pipe(view.inject())
+    .create(root, {
+      color: screen.hdr,
+      depth: screen.depth,
+      camera: view,
+      jitter: aa.jitter,
+      shared: [occlusion],
+    })
+    .pipe(occlusion.inject())
     .beneath(light.inject());
   const glow = bloom.create(root, { source: aa });
   const final = finish.create(root, { format: surface.format, source: aa, glow, grade: dusk });
@@ -295,7 +296,7 @@ export function createLook(
 ```
 
 - TAA reprojects last frame's picture by the camera's motion and the scene's depth, so its depth target is `sampled`. Props that hold still need nothing more.
-- Props that move need motion of their own. Give the scene a `motion: taa.motion` target, TAA its texture as `motion`, and the moving set [`history: true`](/kit/instances/#motion).
+- Props that move need motion of their own. Give the scene a `outputs: { motion: { target: screen.motion, write: taa.motion } }` plan, TAA its texture as `motion`, and the moving set [`history: true`](/kit/instances/#motion).
 - The bloom spreads only light above its `threshold`, 1 by default. A lit wall stays below it, and a lantern's glass at `emission` 6 glows.
 - `grade` runs inside the final pass, after the tone curve, on colours in display range. See [grading](/kit/finish/#grading).
 
@@ -367,9 +368,9 @@ export function createLook(
   const early = targets.create(root, surface, {
     depth: { format: 'depth32float', scale: 0.5, sampled: true },
   });
-  const prepass = passes.create(root, early, { depth: passes.depth }).pipe(view.inject());
+  const prepass = passes.create(root, { depth: early.depth, camera: view });
   const occlusion = ao.create(root, view, {
-    depth: () => early.textures.depth,
+    depth: early.depth,
     temporal: true, // turns its directions each frame for TAA to average
     settings: { radius: options.crease, power: 3 },
     enabled: () => stages.occlusion,
@@ -390,18 +391,19 @@ export function createLook(
     depth: { format: 'depth24plus', sampled: true },
   });
   const aa = taa.create(root, {
-    source: () => screen.textures.hdr,
-    depth: () => screen.textures.depth,
+    source: screen.hdr,
+    depth: screen.depth,
     camera: view,
   });
   const scene = passes
-    .create(
-      root,
-      screen,
-      { hdr: passes.color, depth: passes.depth },
-      { jitter: aa.jitter, shared: { ao: occlusion.part } },
-    )
-    .pipe(view.inject())
+    .create(root, {
+      color: screen.hdr,
+      depth: screen.depth,
+      camera: view,
+      jitter: aa.jitter,
+      shared: [occlusion],
+    })
+    .pipe(occlusion.inject())
     .beneath(light.inject());
   const glow = bloom.create(root, { source: aa });
   const final = finish.create(root, { format: surface.format, source: aa, glow, grade: dusk });
@@ -567,9 +569,9 @@ export function createLook(
   const early = targets.create(root, surface, {
     depth: { format: 'depth32float', scale: 0.5, sampled: true },
   });
-  const prepass = passes.create(root, early, { depth: passes.depth }).pipe(view.inject());
+  const prepass = passes.create(root, { depth: early.depth, camera: view });
   const occlusion = ao.create(root, view, {
-    depth: () => early.textures.depth,
+    depth: early.depth,
     temporal: true, // turns its directions each frame for TAA to average
     settings: { radius: options.crease, power: 3 },
     enabled: () => stages.occlusion,
@@ -591,18 +593,19 @@ export function createLook(
     depth: { format: 'depth24plus', sampled: true },
   });
   const aa = taa.create(root, {
-    source: () => screen.textures.hdr,
-    depth: () => screen.textures.depth,
+    source: screen.hdr,
+    depth: screen.depth,
     camera: view,
   });
   const scene = passes
-    .create(
-      root,
-      screen,
-      { hdr: passes.color, depth: passes.depth },
-      { jitter: aa.jitter, shared: { ao: occlusion.part } },
-    )
-    .pipe(view.inject())
+    .create(root, {
+      color: screen.hdr,
+      depth: screen.depth,
+      camera: view,
+      jitter: aa.jitter,
+      shared: [occlusion],
+    })
+    .pipe(occlusion.inject())
     .beneath(light.inject());
   const glow = bloom.create(root, { source: aa });
   const final = finish.create(root, { format: surface.format, source: aa, glow, grade: dusk });
@@ -655,7 +658,8 @@ export function createLook(
 }
 // @filename: scene.ts
 // ---cut---
-import { cameras, pipelines, type Frame, type gltf, type Surface } from '@typegpu/kit';
+import { cameras, pipelines, type Frame, type Surface } from '@typegpu/kit';
+import type * as gltf from '@typegpu/kit/gltf';
 import type { TgpuRoot } from 'typegpu';
 import { createLook } from './look.ts';
 import { createProps, type Placement } from './props.ts';
@@ -699,13 +703,13 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
 }
 ```
 
-A game adds its own parts beside the props, such as a [picker](/kit/picker/) for the piece under the pointer or [lines](/kit/lines/) for a selection outline. Record the picker in a compute pass. To draw the outline with the props, add the line drawing to the scene description in `createLook`. To draw it over the finished picture, add it to a separate pass description, record that after `look.record` and load the canvas colour.
+A game adds its own parts beside the props, such as a [picker](/kit/readback/#picker) for the piece under the pointer or [lines](/kit/lines/) for a selection outline. Record the picker in a compute pass. To draw the outline with the props, add the line drawing to the scene description in `createLook`. To draw it over the finished picture, add it to a separate pass description, record that after `look.record` and load the canvas colour.
 
 ## What each stage costs
 
 - **Shadows** draw every caster once per cascade. The map's 2048-texel layers take 8 MB each in the default `depth16unorm`, and `filter: 9` takes nine comparisons per shaded pixel. One cascade suits a view that shows a small board from one height.
 - **Occlusion** draws every solid prop again into the half-resolution prepass, then traces and denoises at half resolution, a quarter of the pixels.
-- **TAA** takes one full-screen pass and two `rgba16float` history textures. [FXAA](/kit/fxaa/) costs one pass on the finished 8-bit picture and keeps no history. It smooths steps in a still frame but leaves thin parts shimmering as the view turns. Prefer it on the weakest phones.
+- **TAA** takes one full-screen pass and two `rgba16float` history textures. [FXAA](/kit/finish/#fxaa) costs one pass on the finished 8-bit picture and keeps no history. It smooths steps in a still frame but leaves thin parts shimmering as the view turns. Prefer it on the weakest phones.
 - **Bloom** draws six levels down and five up, each half the size of the one before.
 - **The final pass** tone maps, adds the glow and grades in one full-screen pass.
 

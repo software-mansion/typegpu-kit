@@ -65,7 +65,7 @@ describe('the lattice, its camera still', () => {
   it('shows the embers in the motion view drawn into the scene, and nothing of them left out of motion', async () => {
     const alone = { view: 'motion', sky: false, beams: false } as const;
     const into = await shown({ ...alone, into: 'scene' });
-    const without = await shown({ ...alone, into: "scene.without('motion')" });
+    const without = await shown({ ...alone, into: 'without motion' });
 
     expect(into.moving).toBeGreaterThan(5);
     expect(without.drawn).toBe(0);

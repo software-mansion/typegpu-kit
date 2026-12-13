@@ -1,6 +1,9 @@
 import { d, tgpu } from 'typegpu';
 import { describe, expect, expectTypeOf, it } from 'vitest';
-import { machines, type State } from '../src/index.ts';
+import * as machines from '../src/machines.ts';
+import type { State } from '../src/machines.ts';
+import type { Dispatches } from '../src/lists.ts';
+import * as frames from '../src/frames.ts';
 import { recordingRoot } from '../src/testing.ts';
 
 const STEP = 1 / 60;
@@ -21,9 +24,9 @@ describe('machines.define', () => {
     expect(Door.names).toEqual(['shut', 'open']);
     expect(Door.events).toEqual(['push']);
     expect(Door.nameOf(Door.open)).toBe('open');
-    expectTypeOf(Door.open).toEqualTypeOf<State<'Door'>>();
+    expectTypeOf(Door.open).toEqualTypeOf<State<'Door', 'open'>>();
     expectTypeOf(Door.nameOf(Door.shut)).toEqualTypeOf<'shut' | 'open'>();
-    expectTypeOf<machines.StateOf<typeof Door>>().toEqualTypeOf<State<'Door'>>();
+    expectTypeOf<machines.StateOf<typeof Door>>().toEqualTypeOf<State<'Door', 'open' | 'shut'>>();
     expectTypeOf<machines.EventOf<typeof Door>>().toEqualTypeOf<'push'>();
   });
 
@@ -375,7 +378,7 @@ describe('machines.run', () => {
 
     expect(() => one.state(2)).toThrow('machines 0 to 1, not 2');
     expect(() => one.send.e(-1)).toThrow('not -1');
-    expect(() => one.start(0, 5 as State<'One'>)).toThrow('no state 5');
+    expect(() => one.start(0, 5 as typeof One.only)).toThrow('no state 5');
     expect(() => machines.run(One, { count: 0 })).toThrow('count must be');
   });
 });
@@ -413,32 +416,60 @@ describe('machines.create', () => {
     const herd = machines.create(root, Herd, { capacity: 8, step: STEP });
     const rows = () => wordsOf(recording, 'Herd_rows');
     const mail = () => wordsOf(recording, 'Herd_mail');
+    const manual = frames.manual();
+    let frame = manual.begin(root.createCommandEncoder(), 0);
     const step = () => {
-      const pass = root.createCommandEncoder().beginComputePass();
-      herd.step(pass);
+      const pass = frame.encoder.beginComputePass();
+      herd.step(pass, frame);
       pass.end();
+      frame.encoder.submit();
+      manual.settle(frame, 'submitted');
     };
 
     herd.start(3, Herd.flee);
     herd.send.calm(3);
     herd.send.startle(5);
     expect(rows()[3 * 2]).toBe(undefined);
-    herd.flush();
+    herd.flush(frame);
     expect([rows()[3 * 2], rows()[3 * 2 + 1]]).toEqual([Herd.flee, 0]);
     expect(mail()[3]).toBe((0x80000000 | 2) >>> 0);
     expect(mail()[5]).toBe(1);
 
     herd.send.calm(5);
-    herd.flush();
+    herd.flush(frame);
     expect(mail()[5]).toBe(3);
 
     step();
+    frame = manual.begin(root.createCommandEncoder(), 1);
     herd.start(4, Herd.flee);
     herd.send.calm(5);
     step();
     expect(rows()[4 * 2]).toBe(Herd.flee);
-    // Beside the events before, whose step may not have run
-    expect([mail()[5], mail()[8 + 5]]).toEqual([3, 2]);
+    expect(mail()[5]).toBe(2);
+  });
+
+  it('defers new inputs across passes and views and rejects a conflicting flush before writing', () => {
+    const { root, log } = recordingRoot();
+    const herd = machines.create(root, Herd, { capacity: 4, step: STEP });
+    const manual = frames.manual();
+    const frame = manual.begin(root.createCommandEncoder(), 0);
+    const pass = frame.encoder.beginComputePass();
+    herd.step(pass, frame);
+    pass.end();
+    herd.start(2, Herd.walk);
+    herd.send.startle(3);
+    const before = log.writes.length;
+    const view = frame.with({ dt: STEP });
+    expect(() => herd.flush(view)).toThrow('before the first step');
+    const again = frame.encoder.beginComputePass();
+    herd.step(again, view);
+    again.end();
+    expect(log.writes).toHaveLength(before);
+    manual.settle(frame, 'discarded');
+    const retry = manual.begin(root.createCommandEncoder(), 1);
+    herd.flush(retry);
+    expect(log.writes.length).toBeGreaterThan(before);
+    manual.settle(retry, 'discarded');
   });
 
   it('writes starts, and events alone, in consecutive slots at once', () => {
@@ -450,7 +481,7 @@ describe('machines.create', () => {
     for (let slot = 0; slot < 1000; slot++) herd.start(slot, Herd.walk);
     herd.start(1010);
     for (let slot = 1012; slot < 1016; slot++) herd.send.calm(slot);
-    herd.flush();
+    herd.flush(frames.manual().begin(root.createCommandEncoder(), 0));
     // The rows, the CPU's events, the kernels' events cleared, and the roll ticks.
     expect(
       log.writes.slice(before).map(({ buffer, offset, size }) => [buffer.label, offset, size]),
@@ -495,7 +526,7 @@ describe('machines.create', () => {
 
     const encoder = root.createCommandEncoder();
     const pass = encoder.beginComputePass();
-    moods.step(pass);
+    moods.step(pass, frames.manual().begin(encoder, 0));
     pass.end();
 
     const step = recording.log.shaders.at(-1)!;
@@ -551,7 +582,7 @@ describe('machines.create', () => {
     });
     const encoder = root.createCommandEncoder();
     const pass = encoder.beginComputePass();
-    sparks.step(pass);
+    sparks.step(pass, frames.manual().begin(encoder, 0));
     pass.end();
     expect(
       tgpu.resolve([root.pipe(sparks.inject()).createComputePipeline({ compute: spawn })]),
@@ -578,14 +609,17 @@ describe('machines.create', () => {
       step: STEP,
       lists: [Herd.flee, Herd.walk],
     });
-    const listed = herd.listed!;
+    const listed = herd.lists.flee;
+    expectTypeOf(listed).toEqualTypeOf<Dispatches>();
+    // @ts-expect-error -- only selected states have lists
+    expect(herd.lists.graze).toBeUndefined();
     const flee = tgpu.computeFn({
       workgroupSize: [64],
       in: { gid: d.builtin.globalInvocationId },
     })(({ gid }) => {
       'use gpu';
-      if (gid.x >= listed.count(0)) return;
-      const i = listed.slot(0, gid.x);
+      if (gid.x >= listed.count()) return;
+      const i = listed.slot(gid.x);
       out.$[i] = herd.gpu.since(i);
     });
     const fleeing = root.createComputePipeline({ compute: flee });
@@ -593,9 +627,9 @@ describe('machines.create', () => {
     const encoder = root.createCommandEncoder();
     const pass = encoder.beginComputePass();
     const before = log.events.length;
-    herd.step(pass);
+    herd.step(pass, frames.manual().begin(encoder, 0));
     pass.setPipeline(fleeing);
-    listed.dispatch(pass, 0);
+    listed.dispatch(pass);
     pass.end();
     expect(log.events.slice(before, -1)).toEqual(['dispatch', 'dispatch', 'dispatch-indirect']);
     expect(log.shaders.join('\n')).toContain('workgroupBarrier');
@@ -604,11 +638,18 @@ describe('machines.create', () => {
       machines.create(root, Herd, { capacity: 4, step: STEP, lists: [Herd.flee, Herd.flee] }),
     ).toThrow("'flee' twice");
     expect(() =>
-      machines.create(root, Herd, { capacity: 4, step: STEP, lists: [3 as State<'Herd'>] }),
+      machines.create(root, Herd, { capacity: 4, step: STEP, lists: [3 as typeof Herd.flee] }),
     ).toThrow("isn't a state of 'Herd'");
-    const Other = machines.define('Other', { states: { only: {} } });
+    const Other = machines.define('Other', { states: { flee: {} } });
     // @ts-expect-error -- a state of another definition
-    machines.create(root, Herd, { capacity: 4, step: STEP, lists: [Other.only] }).destroy();
+    machines.create(root, Herd, { capacity: 4, step: STEP, lists: [Other.flee] }).destroy();
+
+    // @ts-expect-error -- a number has no definition or key
+    machines.create(root, Herd, { capacity: 4, step: STEP, lists: [0] }).destroy();
+    const none = machines.create(root, Herd, { capacity: 4, step: STEP });
+    // @ts-expect-error -- no states were selected
+    expect(none.lists.flee).toBeUndefined();
+    none.destroy();
 
     herd.destroy();
     expect(log.alive().join()).not.toContain('Herd_');
@@ -636,7 +677,7 @@ describe('machines.create', () => {
     coins.start(2);
     const encoder = root.createCommandEncoder();
     const pass = encoder.beginComputePass();
-    coins.step(pass);
+    coins.step(pass, frames.manual().begin(encoder, 0));
     pass.end();
     expect(recording.log.shaders.at(-1)).toContain('randSeed2');
     expect(wordsOf(recording, 'Coin_ticks')[2]).toBe(2 ** 22);
@@ -652,6 +693,6 @@ describe('machines.create', () => {
 
     const herd = machines.create(root, Herd, { capacity: 4, step: STEP });
     expect(() => herd.send.startle(4)).toThrow('slots 0 to 3, not 4');
-    expect(() => herd.start(0, 7 as State<'Herd'>)).toThrow('no state 7');
+    expect(() => herd.start(0, 7 as typeof Herd.flee)).toThrow('no state 7');
   });
 });

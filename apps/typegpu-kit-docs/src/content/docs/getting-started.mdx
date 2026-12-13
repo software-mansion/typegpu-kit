@@ -139,13 +139,13 @@ import { createScene } from './scene.ts';
 web.host(createScene, { canvas: document.querySelector('canvas')! });
 ```
 
-The picture stays the same. The [hosting page](/kit/hosting/) covers controlling the scene from the page, input, and running it on React Native.
+The picture stays the same. The [hosting page](/kit/web/#hosting) covers controlling the scene from the page, input, and running it on React Native.
 
 ## Next
 
 - [Starter scenes](/starter-scenes/) gives four whole `src/scene.ts` files to start from: this shader, a lit mesh with a shadow, a frame finished with bloom, and particles stepped on the GPU.
 - The [tutorials](/tutorials/slime-mould/) build examples in this project, starting from no graphics or TypeGPU knowledge.
-- [How the kit works](/concepts/how-the-kit-works/) gives the seven rules every module follows.
+- [How the kit works](/concepts/how-the-kit-works/) gives the eight rules every module follows.
 - The [module map](/map/) and the [examples](/examples/) show what the kit covers.
 - [Coding agents](#coding-agents) get the kit's rules from the package.
 
@@ -169,6 +169,8 @@ A few entries need optional peers:
 <TabItem label="Web">
 
 The packages ship built JavaScript, so leave them to Vite's dependency prebundling, and add no `resolve.dedupe`. If you exclude them from `optimizeDeps` while TypeGPU stays prebundled, the page loads two copies of TypeGPU. It warns "Found duplicate TypeGPU version", then fails on its first schema.
+
+Import [glTF](/kit/gltf/), [video](/kit/images/#video), [impostors](/kit/instances/#impostors), [poses](/kit/instances/#poses) and [coroutines](/kit/frames/#coroutines) from their own subpaths. For example, use `import * as gltf from '@typegpu/kit/gltf'`.
 
 Vite leaves out the members of a kit namespace that your code never reads. esbuild keeps every member of a namespace you import from `@typegpu/kit`. In an esbuild build, import members from the module's subpath instead:
 
@@ -226,7 +228,7 @@ patchedDependencies:
 
 With npm or Yarn, use the patch-package or Yarn versions of the same patches from react-native-worklets' [Bundle Mode patches](https://github.com/software-mansion/react-native-reanimated/tree/main/packages/react-native-worklets/bundleMode/patches), which also cover other Metro versions.
 
-- `moduleNames` lists every package your worklets import from; each entry covers the package's subpaths too. `relativePaths` lists the kit and the file of your scene worklets, the one-line wrappers a [hosted scene](/kit/hosting/#on-react-native) takes off the JS thread. Entries match folder names inside packages too. A bare `src` would also forward Reanimated's own imports, which crashes its animations on the UI runtime.
+- `moduleNames` lists every package your worklets import from; each entry covers the package's subpaths too. `relativePaths` lists the kit and the file of your scene worklets, the one-line wrappers a [hosted scene](/kit/web/#on-react-native) takes off the JS thread. Entries match folder names inside packages too. A bare `src` would also forward Reanimated's own imports, which crashes its animations on the UI runtime.
 - `relativePaths` entries match the path after the last `node_modules`. `'@typegpu/kit'` matches the kit installed from npm.
 - Import `'react-native-webgpu'` first in `index.ts`. Bundle Mode turns on inline requires, so an import further down installs `navigator.gpu` only when first used.
 - Import kit subpaths on React Native, such as `@typegpu/kit/frames`, because Metro keeps every file it reaches. The helpers that `@typegpu/kit` exports flat have subpaths too: `@typegpu/kit/inject` for `byStage`, `unfilled`, `Checked` and `Inject`, `@typegpu/kit/owner` and `@typegpu/kit/memo`.
@@ -245,10 +247,10 @@ The [surface page](/kit/web/) draws the same first frame on a React Native canva
 Each kit minor runs on one TypeGPU minor, the one its peer range names. A patch release changes nothing you call. A minor release can change the kit in three ways, and its notes list every change:
 
 - **The contract changes only by addition.** Your own modules and scenes are written against it:
-  - [`frames`](/kit/frames/), `Frame` and the optional helper `owner`, and the fill helpers `Inject`, `Injectable`, `byStage`, `unfilled` and `Checked`
-  - the [drawing contract](/kit/passes/#drawings) of `passes`: `Drawing`, `Compound`, `Into`, `Built`, `Drawn`, `Output` with `passes.output`, and what a drawing reads from its description
-  - `cameras.current` and the `Camera` schema, `FloatTexture`, and the [`post`](/kit/finish/#an-effect-of-your-own) source types
-  - the [hosting](/kit/hosting/) contract, `Scene`, `CreateScene` and `Surface`, and the recorder in [`@typegpu/kit/testing`](/kit/testing/)
+  - [`frames`](/kit/frames/), `Frame`, `LoopFrame`, `Outcome` and `owner`, with the helpers `Inject`, `Injectable`, `byStage`, `unfilled`, `Checked` and `Accept`
+  - the [drawing contract](/kit/passes/#drawings) of `passes`, including `Drawing`, `Compound`, `Into`, `Built`, `Drawn`, `Output`, `OutputRef` and `passes.output`
+  - `cameras.View`, `cameras.current`, `cameras.project` and the `Camera` schema, along with `Handle`, `FloatTexture`, `Rendered` and `post.Pixel`
+  - `table.Live`, `table.List`, `table.Rows`, `Compile` and `Warmable`, the [hosting](/kit/web/#hosting) types `Scene`, `CreateScene` and `Surface`, and the recorder in [`@typegpu/kit/testing`](/kit/testing/)
   - how every module behaves: the root comes first and is borrowed, `destroy()` frees only what the factory made, `initAsync()` is optional, and `inject()` can be called any number of times
 - **A module keeps its import path, namespace, factory names and recording methods.** Its options, defaults, other members and looks can change. So can the shader-side hooks of `shading` and `lighting`. A lit module of your own therefore targets one kit minor.
 - **A module whose card says `unstable` can change in any way**, as can `@typegpu/kit/geometry` and `@typegpu/kit/debug`.

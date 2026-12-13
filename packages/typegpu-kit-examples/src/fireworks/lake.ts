@@ -3,7 +3,6 @@ import {
   Camera,
   passes,
   targets,
-  type CameraBase,
   type Frame,
   type Lighting,
   type SizeSource,
@@ -12,7 +11,6 @@ import type { Inject } from '@typegpu/kit/inject';
 import { meshes } from '@typegpu/kit/geometry';
 import { perlin2d } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuRoot, type TgpuUniform } from 'typegpu';
-import { pictureGroups, sample } from './picture.ts';
 import { HORIZON } from './sky.ts';
 
 /** True for reflection pipelines. Excludes geometry below the water. */
@@ -72,7 +70,7 @@ const Seen = d.struct({ color: d.vec4f });
 
 interface LakeOptions {
   /** The scene's camera, whose reflection the mirror draws. */
-  readonly view: CameraBase;
+  readonly view: cameras.OrbitCamera;
   /** The scene's lighting, which lights what the mirror draws. */
   readonly light: Lighting;
   readonly size: SizeSource;
@@ -96,11 +94,11 @@ export function createLake(root: TgpuRoot, { view, light, size, time, noise }: L
   };
   const reflected: Inject = (cfg) => cfg.with(cameras.current, reflectedView).with(mirrored, true);
   const reflection = passes
-    .create(root, mirror, { hdr: passes.color, depth: passes.depth }, { label: 'mirror' })
+    .create(root, { color: mirror.hdr, depth: mirror.depth, label: 'mirror' })
     .pipe(reflected)
     .beneath(light.inject());
 
-  const groupOf = pictureGroups(root);
+  const smooth = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
 
   const water: passes.Drawing<typeof Corner, d.Infer<typeof Seen>> = {
     label: 'water',
@@ -127,7 +125,7 @@ export function createLake(root: TgpuRoot, { view, light, size, time, noise }: L
       const screen = (corner.clip.xy / corner.clip.w) * d.vec2f(-0.5, -0.5) + 0.5;
       const shift =
         (normal.xz * (RIPPLE_SHIFT * RIPPLE_SHIFT_METRES)) / std.max(distance, RIPPLE_SHIFT_METRES);
-      const above = sample(screen + shift).xyz;
+      const above = std.textureSampleLevel(mirror.hdr.$, smooth.$, screen + shift, 0).xyz;
 
       const cosine = std.saturate(std.dot(normal, toward));
       const fresnel = REFLECTANCE + (1 - REFLECTANCE) * std.pow(1 - cosine, 5);
@@ -138,12 +136,12 @@ export function createLake(root: TgpuRoot, { view, light, size, time, noise }: L
     color: passes.shaded,
     inject: () => noise.inject(),
     draw(pass) {
-      pass.setBindGroup(groupOf(mirror.textures.hdr));
       pass.draw(plane.vertexCount);
     },
   };
 
   return {
+    picture: mirror.hdr,
     /** Add above-water geometry to these reflection passes. */
     reflection,
     water,

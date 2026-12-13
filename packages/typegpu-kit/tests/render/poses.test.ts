@@ -1,9 +1,16 @@
-import { cameras, frames, history, passes, targets, type CameraBase } from '@typegpu/kit';
+import * as cameras from '../../src/cameras.ts';
+import * as frames from '../../src/frames.ts';
+import * as history from '../../src/history.ts';
+import * as passes from '../../src/passes.ts';
+import * as targets from '../../src/targets.ts';
 import { recordingRoot } from '@typegpu/kit/testing';
 import { meshes } from '@typegpu/kit/geometry';
 import { d, tgpu, type TgpuRoot } from 'typegpu';
 import { describe, expect, it } from 'vitest';
-import { instances, lighting, meshPool, poses } from '../../src/index.ts';
+import * as instances from '../../src/render/instances.ts';
+import * as lighting from '../../src/render/lighting.ts';
+import * as meshPool from '../../src/render/meshPool.ts';
+import * as poses from '../../src/render/poses.ts';
 import { bend, blade, leg, moving, rest, shin, slow, sway } from './leg.ts';
 import { recorded } from '../recorded.ts';
 
@@ -11,26 +18,23 @@ import { recorded } from '../recorded.ts';
 const unsigned = (values: ArrayLike<number>) => Array.from(values, (value) => value + 0);
 
 /** Passes into an HDR target and depth, of `samples`, seen through `view`. */
-const hdr = (root: TgpuRoot, view: CameraBase, samples = 1) =>
-  passes
-    .create(
-      root,
-      targets.create(
-        root,
-        { width: 1, height: 1 },
-        {
-          hdr: { format: 'rgba16float', samples },
-          depth: { format: 'depth24plus', samples },
-        },
-      ),
-      { hdr: passes.color, depth: passes.depth },
-    )
-    .pipe(view.inject());
+const hdr = (root: TgpuRoot, view: cameras.View, samples = 1) => {
+  const screen = targets.create(
+    root,
+    { width: 1, height: 1 },
+    {
+      hdr: { format: 'rgba16float', samples },
+      depth: { format: 'depth24plus', samples },
+    },
+  );
+  screen.fit();
+  return passes.create(root, { color: screen.hdr, depth: screen.depth, camera: view });
+};
 
 /** Adds `renderer` to passes seen through `view`, and to the lighting's shadow when it has one. */
 function compiled(
   root: TgpuRoot,
-  view: CameraBase,
+  view: cameras.View,
   light: lighting.Lighting,
   renderer: instances.Renderer,
   samples = 1,
@@ -79,6 +83,11 @@ describe('poses', () => {
 
     figures.add('bend', 0);
     figures.add('rest', 0);
+    let pipelineCount = 0;
+    await figures.initAsync(async (items) => {
+      pipelineCount = ('warmables' in items ? items.warmables : items).length;
+    });
+    expect(pipelineCount).toBe(1);
     await figures.initAsync();
     expect(log.shaders.at(-1)).toContain('@workgroup_size(2)');
     expect(log.shaders.at(-1)).toMatch(/var<workgroup> \w+: array<mat4x4f, 2>/);

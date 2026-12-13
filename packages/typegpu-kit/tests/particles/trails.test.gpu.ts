@@ -1,8 +1,11 @@
-import { cameras, passes, targets, type CameraBase } from '@typegpu/kit';
+import * as lists from '../../src/lists.ts';
+import * as cameras from '../../src/cameras.ts';
+import * as passes from '../../src/passes.ts';
+import * as targets from '../../src/targets.ts';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { d, tgpu, type TgpuRoot } from 'typegpu';
 import { expect, it } from 'vitest';
-import { trails } from '../../src/index.ts';
+import * as trails from '../../src/particles/trails.ts';
 
 const SIZE = 64;
 
@@ -38,7 +41,8 @@ const described = (root: TgpuRoot) => {
     { width: SIZE, height: SIZE },
     { color: { format: 'rgba8unorm' } },
   );
-  return { screen, into: passes.create(root, screen, { color: passes.color }) };
+  screen.fit();
+  return { screen, into: passes.create(root, { color: screen.color }) };
 };
 const intoOf = (root: TgpuRoot) => {
   const made = targetsOf.get(root) ?? described(root);
@@ -47,7 +51,7 @@ const intoOf = (root: TgpuRoot) => {
 };
 
 /** Draws `wakes` alone through `view` into a cleared 64 by 64 target and reads it back. */
-async function drawn(root: TgpuRoot, wakes: trails.Trails, view: CameraBase) {
+async function drawn(root: TgpuRoot, wakes: trails.Ribbon, view: cameras.View) {
   const { screen, into } = intoOf(root);
   const seen = into.pipe(view.inject());
   const encoder = root.createCommandEncoder();
@@ -57,7 +61,7 @@ async function drawn(root: TgpuRoot, wakes: trails.Trails, view: CameraBase) {
   pass.end();
   encoder.submit();
 
-  const pixels = await readPixels(root, root.unwrap(screen.textures.color));
+  const pixels = await readPixels(root, root.unwrap(screen.color.output));
   const lit = (x: number, y: number) => pixels[(y * SIZE + x) * 4] > 128;
   const covered = pixels.filter((value, i) => i % 4 === 0 && value > 128).length;
 
@@ -240,5 +244,39 @@ it('draws the newest end where `head` puts it, in place of the newest point', as
   const { lit } = await drawn(root, wakes, view);
   for (const x of [16, 32, 48]) expect(lit(x, 32)).toBe(true);
   expect(lit(27, 8)).toBe(false);
+  root.destroy();
+});
+
+it('draws both segments of a high source slot through list and indexed indirect orders', async () => {
+  const root = await gpuRoot({ optionalFeatures: ['indirect-first-instance'] });
+  const view = cameras.flat(root, { size: { width: SIZE, height: SIZE }, height: 10 });
+  view.update(0);
+  const source = trails.history(root, { capacity: 8, length: 3 });
+  source.write(7, [-3, 0, 0, 0, 0, 0, 3, 0, 0]);
+  source.write(0, [-3, 3, 0, 3, 3, 0]);
+  const live = lists.create(root, {
+    capacity: 8,
+    firstInstance: root.device.features.has('indirect-first-instance'),
+    group: (i: number) => {
+      'use gpu';
+      return d.u32(i === 7);
+    },
+    draws: [{ indexCount: 96 }, { indexCount: 96 }],
+  });
+  const encoder = root.createCommandEncoder();
+  const pass = encoder.beginComputePass();
+  live.compact(pass);
+  pass.end();
+  encoder.submit();
+  const group = live.group(1);
+  for (const order of [{ list: group }, { draws: group }] as const) {
+    const strip = trails.ribbon(source, { ...order, width: unit, shade: white });
+    const { lit, covered } = await drawn(root, strip, view);
+    expect(lit(16, 32)).toBe(true);
+    expect(lit(48, 32)).toBe(true);
+    expect(covered).toBeGreaterThan(230);
+    expect(covered).toBeLessThan(330);
+    strip.destroy();
+  }
   root.destroy();
 });

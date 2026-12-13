@@ -1,5 +1,7 @@
+import { d } from 'typegpu';
+import * as frames from '../src/frames.ts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { images } from '../src/index.ts';
+import * as images from '../src/images.ts';
 import { recordingRoot } from '../src/testing.ts';
 
 const ascii = (text: string) => [...text].map((each) => each.charCodeAt(0));
@@ -185,3 +187,26 @@ describe('create', () => {
     expect(() => images.create(root, blank(0, 0))).toThrow('texels a side');
   });
 });
+
+it.each(['storage', 'render'] as const)(
+  'compiles a %s baker with the supplied compiler and records on a frame',
+  async (usage) => {
+    const { root, log } = recordingRoot();
+    const texture = root.createTexture({ size: [4, 4], format: 'rgba8unorm' }).$usage(usage);
+    const baking = images.baker(root, texture, {
+      texel: (uv) => {
+        'use gpu';
+        return d.vec4f(uv, 0, 1);
+      },
+    });
+    const compile = vi.fn(async () => {});
+    await baking.initAsync(compile);
+    expect(compile).toHaveBeenCalledWith([
+      expect.objectContaining({ initAsync: expect.any(Function) }),
+    ]);
+    const loop = frames.create(root, baking.record);
+    loop.run(0);
+    expect(log.events).toContain(usage === 'storage' ? 'dispatch' : 'draw');
+    loop.destroy();
+  },
+);

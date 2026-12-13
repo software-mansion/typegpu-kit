@@ -57,7 +57,7 @@ describeExample(
       // The floor and the dominoes
       expect(lit).toHaveLength(2);
       for (const code of lit) {
-        expect(code.match(/var ao_occlusion: texture_2d<f32>/g)).toHaveLength(1);
+        expect(code.match(/var part\d+_occlusion: texture_2d<f32>/g)).toHaveLength(1);
         expect(code).not.toContain('var<storage, read_write>');
       }
     });
@@ -99,7 +99,7 @@ describeExample(
         next(0);
         next(0);
       });
-      // The paint, then the dust's liveLists; the next frame compacts alone.
+      // The paint, then the dust's lists; the next frame compacts alone.
       expect(dispatches(events)).toEqual([1 + 2, 2]);
       await run(4);
       expect(log.counts()).toEqual(counts);

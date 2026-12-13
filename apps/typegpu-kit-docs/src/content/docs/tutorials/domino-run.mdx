@@ -38,7 +38,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
     - Draw the scene into [targets](/kit/targets/), textures that the scene owns. Draw only the final pass into the canvas.
     - Give `scene` and `depth` four samples per pixel to smooth edges. These [transient targets](/kit/targets/#transient-targets) clear when a pass begins. When the pass ends, `resolve` averages the colour samples into `hdr`. Then the transient contents are discarded.
     - The `hdr` format holds brightness above white, such as sunlight on lacquer. The [final pass](/kit/finish/) maps it into the screen's range with the `tone.aces` filmic tone curve. `vignette` darkens the corners.
-    - A [pass description](/kit/passes/) defines the scene's outputs and clears them to the room colour. Use `pipe(view.inject())` to give the camera to each shader drawn in the pass.
+    - A [pass description](/kit/passes/) defines the scene's outputs and clears them to the room colour. Use `camera: view` to give the camera to each shader drawn in the pass.
     - Place the camera low over the floor, 1.85 m from the lead. Set its depth range from `near`, 2 cm, to `far`, 40 m. The pitch and distance ranges limit dragging and zooming.
     - [Free the textures and non-uniform buffers the scene makes](/concepts/modules/#freeing-what-a-scene-made) in `destroy()`. Leave uniforms, samplers, bind groups and pipelines to the garbage collector.
 
@@ -96,17 +96,16 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
       });
       const view = cameras.orbit(root, { size: surface, target: [0, 0, 45], distance: 185 });
       // ---cut---
-      const scene = passes
-        .create(
-          root,
-          screen,
-          { scene: passes.color, depth: passes.depth },
-          { resolve: { scene: 'hdr' }, clear: [...ROOM, 1] },
-        )
-        .pipe(view.inject());
+      const scene = passes.create(root, {
+        color: screen.scene,
+        depth: screen.depth,
+        camera: view,
+        resolve: screen.hdr,
+        clearColor: [...ROOM, 1],
+      });
       const final = finish.create(root, {
         format: surface.format,
-        source: () => screen.textures.hdr,
+        source: screen.hdr,
         tone: tone.aces,
         settings: { exposure: 0.85, vignette: 0.45 },
       });
@@ -134,20 +133,16 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
         hdr: { format: 'rgba16float', sampled: true },
       });
       const view = cameras.orbit(root, { size: surface, target: [0, 0, 45], distance: 185 });
-      const scene = passes
-        .create(
-          root,
-          screen,
-          { scene: passes.color, depth: passes.depth },
-          {
-            resolve: { scene: 'hdr' },
-            clear: [0.07, 0.05, 0.035, 1],
-          },
-        )
-        .pipe(view.inject());
+      const scene = passes.create(root, {
+        color: screen.scene,
+        depth: screen.depth,
+        camera: view,
+        resolve: screen.hdr,
+        clearColor: [0.07, 0.05, 0.035, 1],
+      });
       const final = finish.create(root, {
         format: surface.format,
-        source: () => screen.textures.hdr,
+        source: screen.hdr,
         tone: tone.aces,
         settings: { exposure: 0.85, vignette: 0.45 },
       });
@@ -193,7 +188,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
 
 2.  **Lay a walnut floor in the late sun.**
 
-    - A **mesh** is a surface made of triangles. Each corner is a **vertex** with a position, a **normal** that gives the surface direction, and UV coordinates that locate it on the surface. [`@typegpu/kit/geometry`](/kit/meshes/) creates planes, boxes and other shapes. A [mesh pool](/kit/mesh-pool/) stores all the scene's meshes in one pair of buffers.
+    - A **mesh** is a surface made of triangles. Each corner is a **vertex** with a position, a **normal** that gives the surface direction, and UV coordinates that locate it on the surface. [`@typegpu/kit/geometry`](/kit/meshes/) creates planes, boxes and other shapes. A [mesh pool](/kit/meshes/#mesh-pool) stores all the scene's meshes in one pair of buffers.
     - An **instance** is one copy of a mesh with its own position, rotation, scale and material. A [set of instances](/kit/instances/) has one table row per instance. Its **renderer** draws the set.
     - A **material** defines how a surface reflects light. It gives the colour, roughness and whether the surface is metal. Roughness ranges from glassy to chalky.
     - A **kind** adds fields to instance rows and functions to their shaders.
@@ -328,16 +323,13 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
     const light = lighting.create(root, { settings: LIGHT });
     const scene = passes
       // ---cut-start---
-      .create(
-        root,
-        screen,
-        { scene: passes.color, depth: passes.depth },
-        {
-          resolve: { scene: 'hdr' },
-          clear: [...ROOM, 1],
-        },
-      )
-      .pipe(view.inject())
+      .create(root, {
+        color: screen.scene,
+        depth: screen.depth,
+        camera: view,
+        resolve: screen.hdr,
+        clearColor: [...ROOM, 1],
+      })
       // ---cut-end---
       .beneath(light.inject());
     const pool = meshPool.create(root, { capacity: 2 });
@@ -739,7 +731,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
     - `domino.device.$[i]` is the row's device fields. Changing them changes the row in the set.
     - `domino`'s members already read this set's own buffers, so `root.createComputePipeline({ compute: fall })` needs no fill.
 
-    Return `record(pass, steps, dt)` from `createTopple`. It dispatches both kernels once per step into one compute pass. Each dispatch sees the previous dispatch's writes. Step 11 uses `dt` for the rewind. Use a [fixed step](/kit/clock/#fixed-step) to count steps, capped at 8 per frame:
+    Return `record(pass, steps, dt)` from `createTopple`. It dispatches both kernels once per step into one compute pass. Each dispatch sees the previous dispatch's writes. Step 11 uses `dt` for the rewind. Use a [fixed step](/kit/frames/#fixed-step) to count steps, capped at 8 per frame:
 
     ```ts twoslash title="scene.ts"
     // @filename: ../../packages/typegpu-kit-examples/src/dominoes/scene-tutorial-5.ts
@@ -875,7 +867,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
 
 8.  **Tap a domino.**
 
-    **Picker** finds an object under a point on the screen. Domino positions stay on the GPU, so run picking there too. A [picker](/kit/picker/) projects each candidate with the frame's camera. It selects the candidate whose centre is nearest the pointer within `reach`. The default reach is 24 points, about a fingertip.
+    **Picker** finds an object under a point on the screen. Domino positions stay on the GPU, so run picking there too. A [picker](/kit/readback/#picker) projects each candidate with the frame's camera. It selects the candidate whose centre is nearest the pointer within `reach`. The default reach is 24 points, about a fingertip.
 
     - Return each candidate's centre from `position` through the set's `position` member.
     - Set `radius` to half a domino's height in world units. The picker extends `reach` by the domino's projected radius. That lets you tap across a nearby domino, while `reach` alone keeps a distant one easy to hit.
@@ -887,12 +879,12 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
 
     ```ts twoslash title="topple.ts"
     // @filename: ../../packages/typegpu-kit-examples/src/dominoes/topple-tutorial-6.ts
-    import type { CameraBase, Surface } from '@typegpu/kit';
+    import type { cameras, Surface } from '@typegpu/kit';
     import type { TgpuRoot } from 'typegpu';
     import { Domino, type Dominoes } from './dominoes.ts';
     declare const domino: import('@typegpu/kit').table.Table<typeof Domino>['gpu'];
     import { HEIGHT } from './layout.ts';
-    declare const root: TgpuRoot, view: CameraBase, surface: Surface, dominoes: Dominoes;
+    declare const root: TgpuRoot, view: cameras.View, surface: Surface, dominoes: Dominoes;
     const { set } = dominoes;
     const capacity = set.capacity;
     // ---cut---
@@ -993,7 +985,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
 
 9.  **Count the fallen.**
 
-    Count fallen dominoes on the GPU with a [counter](/kit/counters/). Copy the counter back `hz` times per second and read each copy when it arrives. A panel can then show the count without making the frame wait for the GPU. Count a domino when it passes 45°. `was` holds its angle at the start of the step.
+    Count fallen dominoes on the GPU with a [counter](/kit/readback/#counters). Copy the counter back `hz` times per second and read each copy when it arrives. A panel can then show the count without making the frame wait for the GPU. Count a domino when it passes 45°. `was` holds its angle at the start of the step.
 
     ```ts twoslash title="topple.ts"
     // @filename: ../../packages/typegpu-kit-examples/src/dominoes/topple-tutorial-8.ts
@@ -1002,9 +994,9 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
     declare const root: TgpuRoot, set: Dominoes['set'], was: number, angle: number;
     declare const fall: Parameters<TgpuRoot['createComputePipeline']>[0]['compute'];
     // ---cut---
-    import { counters } from '@typegpu/kit';
+    import { readback } from '@typegpu/kit';
 
-    const counts = counters.create(root, ['fallen'], { hz: 10 });
+    const counts = readback.counters(root, ['fallen'], { hz: 10 });
 
     // ---cut-start---
     (() => {
@@ -1113,7 +1105,8 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
     import { particles } from '@typegpu/kit';
     import { tgpu } from 'typegpu';
 
-    const dust = particles.create(root, view, {
+    const dust = particles.create(root, {
+      camera: view,
       capacity: 2048,
       step: STEP,
       blend: 'over',
@@ -1149,12 +1142,12 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
     import { bloom, finish, tone } from '@typegpu/kit';
 
     const glow = bloom.create(root, {
-      source: () => screen.textures.hdr,
+      source: screen.hdr,
       settings: { threshold: 2, knee: 0.8 },
     });
     const final = finish.create(root, {
       format: surface.format,
-      source: () => screen.textures.hdr,
+      source: screen.hdr,
       glow,
       tone: tone.aces,
       settings: { exposure: 0.85, glowIntensity: 0.1, vignette: 0.45 },
@@ -1218,9 +1211,9 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
 
     ```ts twoslash title="topple.ts"
     // @filename: ../../packages/typegpu-kit-examples/src/dominoes/topple-tutorial-12.ts
-    import { pipelines, type counters, type picker } from '@typegpu/kit';
+    import { pipelines, type readback, type picker } from '@typegpu/kit';
     import { d, type TgpuComputePipeline, type TgpuMutable } from 'typegpu';
-    declare const hits: picker.Picker, counts: counters.Counters<'fallen'>;
+    declare const hits: picker.Picker, counts: readback.Counters<'fallen'>;
     declare const falling: TgpuComputePipeline,
       placing: TgpuComputePipeline,
       pushing: TgpuComputePipeline;
@@ -1229,7 +1222,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
     const lifecycle = {
       // ---cut---
       // Inside createTopple's return
-      initAsync: () => pipelines.compile([hits, falling, placing, pushing]),
+      initAsync: (compile = pipelines.compile) => compile([hits, falling, placing, pushing]),
 
       destroy() {
         hits.destroy();
@@ -1382,7 +1375,7 @@ Before you choose an image, a kernel in `sunset.ts` draws a sunset into the pict
 
 ## Going further with occlusion
 
-The example darkens the sky light under each domino and in the narrow gaps of the spirals with [ambient occlusion](/kit/ao/). Without it, the floor under a domino gets as much sky light as open floor, and the dominoes seem to hover a little.
+The example darkens the sky light under each domino and in the narrow gaps of the spirals with [ambient occlusion](/kit/environment/#ao). Without it, the floor under a domino gets as much sky light as open floor, and the dominoes seem to hover a little.
 
 `ao.create` reads a single-sample depth texture drawn before the scene pass. The scene's depth has four samples per pixel. Draw the floor and dominoes again into `early`, a half-resolution `depth32float` target with one sample per pixel. The lighting's `ambient` hook multiplies the sky light by `ao.at`. A `radius` of 2.5 cm, a little under the gap between dominoes, darkens only the creases.
 
@@ -1407,9 +1400,9 @@ const occludedSky = (material: shading.Material, point: shading.Point) => {
 const early = targets.create(root, surface, {
   depth: { format: 'depth32float', scale: 0.5, sampled: true },
 });
-const prepass = passes.create(root, early, { depth: passes.depth }).pipe(view.inject());
+const prepass = passes.create(root, { depth: early.depth, camera: view });
 const occlusion = ao.create(root, view, {
-  depth: () => early.textures.depth,
+  depth: early.depth,
   settings: { radius: 2.5 },
 });
 const light = lighting.create(root, {
@@ -1424,7 +1417,7 @@ prepass.record(frame, shapes);
 occlusion.record(frame);
 ```
 
-Give the scene pass `shared: { ao: occlusion.part }` beside `resolve` and `clear`. The scene's pipelines share a layout for the occlusion texture. On resize, the pass binds a group with the new texture and keeps the pipelines. The shared part supplies what `ao.at` reads, so `occludedSky` needs no fill of its own. Fit `early` with `screen`. The example also adds two settings. `occlusion` switches the effect off through the `enabled` option, as [turning it off](/kit/ao/#turning-it-off) describes. `view` shows the occlusion alone in grey through a second final pass, as in [another target](/kit/finish/#another-target).
+Give the scene pass `shared: [occlusion]` beside `resolve` and `clearColor`. The scene's pipelines share a layout for the occlusion texture. On resize, the pass binds a group with the new texture and keeps the pipelines. Call `.pipe(occlusion.inject())` on the description to fill `ao.at` for `occludedSky`. Fit `early` with `screen`. The example also adds two settings. `occlusion` switches the effect off through the `enabled` option, as [turning it off](/kit/environment/#turning-it-off) describes. `view` shows the occlusion alone in grey through a second final pass, as in [another target](/kit/finish/#another-target).
 
 Compile the helpers before the first frame. Each helper's `initAsync()` compiles its pipelines. Free the targets, buffers and helpers the scene made when it ends:
 
@@ -1433,7 +1426,6 @@ Compile the helpers before the first frame. Each helper's `initAsync()` compiles
 import {
   ao,
   bloom,
-  coroutines,
   finish,
   lighting,
   meshPool,
@@ -1442,6 +1434,7 @@ import {
   pipelines,
   targets,
 } from '@typegpu/kit';
+import * as coroutines from '@typegpu/kit/coroutines';
 import type { Dominoes } from './dominoes.ts';
 import type { createFloor } from './floor.ts';
 import type { createPicture } from './picture.ts';

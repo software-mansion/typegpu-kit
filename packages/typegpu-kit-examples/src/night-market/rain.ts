@@ -43,9 +43,9 @@ const shine = (drop: Particle, local: d.v2f) => {
 };
 
 /** Rain falling through the market, streaks that glint in the lamps' and the fire's light. */
-export function createRain(root: TgpuRoot, view: cameras.CameraBase, options: { step: number }) {
+export function createRain(root: TgpuRoot, options: { step: number }) {
   const { step } = options;
-  const rain = particles.create(root, view, {
+  const rain = particles.create(root, {
     capacity: DROPS,
     step,
     update: fall,

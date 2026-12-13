@@ -169,6 +169,20 @@ describe('the bloom chain', () => {
 });
 
 describe('the frame anatomy', () => {
+  it('attributes the HDR picture to the screen in the bloom graph', () => {
+    const program = frameAnatomy.createProgram({ bloomed: true });
+    const frame = program.run({
+      field: true,
+      particles: true,
+      readback: true,
+      burst: true,
+      fail: false,
+    });
+    expect(frame.submitted).toBe(true);
+    const resources = frame.passes.flatMap((pass) => [...pass.uses.keys()]);
+    expect(resources).toContainEqual(expect.objectContaining({ kind: 'texture', owner: 'screen' }));
+  });
+
   it('submits a frame, and nothing from a recorder that throws', () => {
     const program = frameAnatomy.createProgram();
     const all = { field: true, particles: true, readback: true, burst: true };
@@ -642,7 +656,7 @@ describe('the targets', () => {
     program.settings.resolution = 0.5;
     program.frame();
     expect(program.rebuilds).toBe(0);
-    expect(program.screen.regions.hdr).toMatchObject({ width: 640, height: 360 });
+    expect(program.screen.hdr.region).toMatchObject({ width: 640, height: 360 });
 
     program.settings.width = 320;
     program.frame();
@@ -657,7 +671,7 @@ describe('the targets', () => {
     expect(program.rebuilds).toBe(2);
     expect(program.groups).toBe(3);
     expect(program.stale).toBe(true);
-    expect(program.screen.textures.bloom.props.size).toEqual([160, 180]);
+    expect(program.screen.bloom.output.props.size).toEqual([160, 180]);
     expect(program.once.props.size).toEqual([1280, 720]);
     program.destroy();
   });

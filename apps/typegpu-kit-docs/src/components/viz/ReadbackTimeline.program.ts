@@ -1,4 +1,5 @@
-import { coroutines, frames, readback } from '@typegpu/kit';
+import * as coroutines from '@typegpu/kit/coroutines';
+import { frames, readback } from '@typegpu/kit';
 import { recordingRoot } from '@typegpu/kit/testing';
 import { d } from 'typegpu';
 import { cadenceOf, delayedMaps, KEPT } from './timeline.ts';

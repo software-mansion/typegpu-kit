@@ -41,7 +41,24 @@ const cells = grid.create(root, {
     return Seen({ position: boid.position(i), velocity: boid.velocity(i) });
   },
 });
+```
 
+## A neighbour walk
+
+Sort before the kernel that reads the neighbours. In each thread, visit the ranges around one boid and average the velocities inside its sight.
+
+```ts twoslash
+import { d, std, tgpu } from 'typegpu';
+import { frames, grid, table } from '@typegpu/kit';
+import { randf } from '@typegpu/noise';
+const root = await tgpu.init();
+const Boid = table.define('Boid', { device: { position: d.vec3f, velocity: d.vec3f } });
+const boids = table.create(root, Boid, { capacity: 4096 });
+const boid = boids.gpu;
+const SIGHT = 1.5;
+const Seen = d.struct({ position: d.vec3f, velocity: d.vec3f });
+declare const cells: grid.Grid<typeof Seen>;
+// ---cut---
 const steer = tgpu.computeFn({
   workgroupSize: [64],
   in: { gid: d.builtin.globalInvocationId },
@@ -105,6 +122,8 @@ Order matters when a walk stops early, such as after 16 neighbours. A walk that 
 
 ## Working in sorted order
 
+Give the grid `list` when another kernel has already collected the rows into a [`table.List`](/kit/table/#borrowed-rows). For sparse rows, supply a `table.Live` instead. The grid publishes `grid.sorted` as `lists.Dispatches`. Use its `workgroupSize` and dispatch over the sorted rows without reading a count on the CPU. Enable `blocks` only for kernels that visit occupied blocks. The grid leaves out their buffers otherwise.
+
 After `sort`, the live items sit at sorted indices `0` to `cells.count() - 1`, neighbours near each other. A kernel over sorted indices reads its own item with `cells.neighbourAt(k)`, and keeps values it computes, such as a fluid's pressure, at the same index. `cells.index(range, j)` gives a neighbour's sorted index, where a later kernel finds that value. `cells.dispatch` runs a kernel over the sorted items, in workgroups of `grid.WORKGROUP` threads, enough for the count:
 
 ```ts twoslash
@@ -149,7 +168,7 @@ A sort places items in a new order, so values kept in sorted order last until th
 
 ## Blocks holding items
 
-A sort also lists the blocks of 4 × 4 × 4 cells that hold items. `cells.dispatchBlocks(pass)` runs one workgroup of the pass's pipeline per listed block, in any order, and workgroup `w` finds its block with `cells.block(w)`, counted in blocks. `cells.holds(block)` tests whether a block holds items; blocks outside the grid hold none. With `margin: n`, the sort also lists every block within `n` blocks of one holding items, once each, so a fluid's surface is rebuilt only in and around the water, as in [SPH sculpt](/examples/sph-sculpt/).
+With `blocks: true` a sort also lists the blocks of 4 × 4 × 4 cells that hold items. `cells.dispatchBlocks(pass)` runs one workgroup of the pass's pipeline per listed block, in any order, and workgroup `w` finds its block with `cells.block(w)`, counted in blocks. `cells.holds(block)` tests whether a block holds items; blocks outside the grid hold none. With `margin: n`, the sort also lists every block within `n` blocks of one holding items, once each, so a fluid's surface is rebuilt only in and around the water, as in [SPH sculpt](/examples/sph-sculpt/).
 
 ## Choosing a binning
 
@@ -158,7 +177,7 @@ A sort also lists the blocks of 4 × 4 × 4 cells that hold items. `cells.dispat
 <Rules>
 
 - **Counting** `grid.counting`, the default, counts the items of each cell with atomics and reserves one range per line of cells along x holding items. Dispatch sizes follow the current span. When fewer items remain, the same threads empty the keys left by the last submitted sort. Lines, and the items of one cell, land in any order, so a step need not repeat exactly.
-- **Radix** `grid.radix` sorts every slot by key with a [sorter](/kit/sorter/), eight bits a pass. Its cost follows the capacity and the number of cells, and a sort repeats exactly. Use it when items fill most lines of the box, or when a step must repeat exactly.
+- **Radix** `grid.radix` sorts every slot by key with a [sorter](/kit/lists/#sorter), eight bits a pass. Its cost follows the capacity and the number of cells, and a sort repeats exactly. Use it when items fill most lines of the box, or when a step must repeat exactly.
 
 </Rules>
 
@@ -166,28 +185,7 @@ A grid holds eight bytes per cell and `counting` adds eight more.
 
 ## Following the camera
 
-The box's low corner is a uniform. `move(low)` writes it, so a grid that covers the ground around the player follows them across a larger world:
-
-```ts twoslash
-import { d, tgpu } from 'typegpu';
-import { frames } from '@typegpu/kit';
-import * as grid from '@typegpu/kit/grid';
-const root = await tgpu.init();
-declare const cells: grid.Grid<d.Vec3f>;
-declare const player: d.v3f;
-// ---cut---
-const low = d.vec3f();
-
-frames.create(root, (frame) => {
-  low.x = player.x - 20; // a 40 × 40 box centred on the player
-  low.z = player.z - 20;
-  cells.move(low);
-
-  const compute = frame.encoder.beginComputePass();
-  cells.sort(compute); // into the moved box
-  compute.end();
-});
-```
+The box's low corner is a uniform. `move(low)` writes it, so a grid that covers the ground around the player follows them across a larger world.
 
 `move` uses a queue write. The sort and all walks in the next submit read the updated box. Sort again after a move before the next walk.
 

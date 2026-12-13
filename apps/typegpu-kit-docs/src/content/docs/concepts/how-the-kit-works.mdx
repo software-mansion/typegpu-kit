@@ -1,6 +1,6 @@
 ---
 title: How the kit works
-description: One frame written in plain TypeGPU, then piece by piece with the kit, and the seven rules every module follows.
+description: One frame written in plain TypeGPU, then piece by piece with the kit, and the eight rules every module follows.
 ---
 
 import FrameGraph from '../../../components/viz/FrameGraph.astro';
@@ -9,7 +9,7 @@ import Ripple from '../../../components/viz/Ripple.astro';
 
 TypeGPU Kit is a set of modules for [TypeGPU](https://typegpu.com). Your program keeps the GPU device, the loop and every command. Each module takes over one piece you would otherwise write by hand, such as textures that follow the canvas size, a glow or a pool of particles.
 
-This page writes one frame in plain TypeGPU, then moves it onto the kit one piece at a time. Each step introduces one of the seven rules every module follows, yours included.
+This page writes one frame in plain TypeGPU, then moves it onto the kit one piece at a time. Each step introduces one of the eight rules every module follows, yours included.
 
 ## A frame in plain TypeGPU
 
@@ -140,7 +140,7 @@ const rings = tgpu.fragmentFn({ in: { uv: d.vec2f }, out: d.vec4f })(() => {
 import { bloom, finish, targets } from '@typegpu/kit';
 
 const screen = targets.create(root, surface, { hdr: { format: 'rgba16float', sampled: true } });
-const hdr = () => screen.textures.hdr;
+const hdr = screen.hdr;
 const glow = bloom.create(root, { source: hdr });
 const final = finish.create(root, { format: surface.format, source: hdr, glow });
 
@@ -152,7 +152,7 @@ const drawing = root.createRenderPipeline({
 
 frames.create(root, (frame) => {
   screen.fit();
-  const pass = frame.encoder.beginRenderPass({ colorAttachments: { view: screen.views.hdr } });
+  const pass = frame.encoder.beginRenderPass({ colorAttachments: { view: screen.hdr.view } });
   pass.setPipeline(drawing);
   pass.draw(3);
   pass.end();
@@ -169,7 +169,7 @@ Each module came from a factory, `create(root, options)`. A factory allocates wh
 - **`'use gpu'` functions** your shaders can call, on modules that have them, such as particles' `emit`.
 - **`destroy()`**, which frees what the module made and nothing it borrowed. `glow.destroy()` frees the glow's textures, and the screen's stay.
 
-The **second rule** is that a module is a factory that borrows. It takes the root and the resources you hand it, and destroys only what it made, so two glows share nothing. A recording method takes the smallest piece of the frame it needs. One that adds to a pass you opened takes the pass. One that records passes or copies of its own takes the frame or its encoder. One that works after the submit takes the frame, or an encoder whose submit you report with `pump()`. Maths on the CPU takes numbers, as `view.update(frame.dt)` does.
+The **second rule** is that a module is a factory that borrows. It takes the root and the resources you hand it, and destroys only what it made, so two glows share nothing. A recording method takes the smallest piece of the frame it needs. One that adds to a pass you opened takes the pass. One that records passes or copies of its own takes the frame or its encoder. One that works after the submit takes a `Frame`. Maths on the CPU takes numbers, as `view.update(frame.dt)` does.
 
 The figure shows a larger frame: a flow field, particles, a readback and a glow, each recording into the one encoder. Turn a module off to see what it recorded.
 
@@ -205,12 +205,12 @@ After that a steady frame creates no GPU objects. The figure runs a scene on a r
 
 The **third rule** is that costs are stated and checked. Each module's page ends with a card generated from its source, and the card states the module's costs:
 
-- **allocates** names anything a module creates after setup, such as the bind group a [video feed](/kit/video/) makes for each camera frame it copies.
+- **allocates** names anything a module creates after setup, such as the bind group a [video feed](/kit/images/#video) makes for each camera frame it copies.
 - **owns** lists what the module allocates.
 - **binds** counts the storage buffers and uniforms its shaders add. WebGPU guarantees 8 storage buffers per shader stage, so the counts tell you what fits in one pipeline.
 - **records** says where its work goes and in which order.
 - **injects** names the accessors it fills, which the next section explains.
-- **submits setup** marks the few calls that submit on their own, such as [`meshPool.add`](/kit/mesh-pool/) without an encoder, so you make them while loading.
+- **submits setup** marks the few calls that submit on their own, such as [`meshPool.add`](/kit/meshes/#mesh-pool) without an encoder, so you make them while loading.
 
 [`recordingRoot()`](/kit/testing/) runs your own scene the same way in a test.
 
@@ -264,7 +264,7 @@ const drawing = root.createRenderPipeline({
 
 The **fourth rule** is that modules connect through TypeGPU's own accessors, slots and `pipe`, never through a registry. The kit's modules connect this way everywhere:
 
-- Every renderer reads the camera through one accessor, `cameras.current`. A scene picks its camera with `.pipe(view.inject())`.
+- Every renderer reads the camera through one accessor, `cameras.current`. A scene picks its camera with `camera: view`.
 - Any kernel can start particles in `sparks` with `sparks.emit`, which carries its own fill.
 
 An accessor that each pipeline fills, such as `cameras.current`, is a placeholder. A placeholder that needs a fill, like this one, defaults to `unfilled`, which throws an error naming the `inject()` to pipe. [Connecting modules](/concepts/connecting-modules/) covers members and placeholders, callbacks and resources that are replaced.
@@ -324,7 +324,7 @@ import { passes } from '@typegpu/kit';
 
 const Seen = d.struct({ color: d.vec4f }); // what a pixel looks like
 
-const scene = passes.create(root, screen, { hdr: passes.color });
+const scene = passes.create(root, { color: screen.hdr });
 const water = scene.add({
   ...passes.fullScreen, // one triangle over the screen, carrying uv
   pixelOf: (corner: d.Infer<typeof passes.fullScreen.Vertex>) => {
@@ -342,9 +342,17 @@ frames.create(root, (frame) => scene.record(frame, [water]));
 
 The **seventh rule** is that scenes are described once. Every renderer, the kit's included, hands over a drawing, and the description compiles its pipelines. [Scenes and passes](/concepts/scenes-and-passes/) covers outputs, shadows and other views.
 
+## The smallest protocol
+
+The **eighth rule** is to ask for the smallest protocol that does the job. A blur reads a `Handle<T>` through `output`. The same blur can read a fixed texture in `{ output: texture }` or a [target](/kit/targets/) such as `screen.hdr` that replaces its texture on resize. A shader reads `screen.hdr.$` when you share that sampled target.
+
+A drawing can take any [`cameras.View`](/kit/cameras/#a-view-for-a-pass). A kernel that visits selected rows can take a [`table.List`](/kit/table/#borrowed-rows) from a grid or from [lists](/kit/lists/). Neither consumer needs to know who made its input.
+
+Use `Frame` for recording and callbacks. Only the loop's `LoopFrame` can submit. If you already own the encoder, [`frames.manual()`](/kit/frames/#an-encoder-you-own) lets you report the outcome to the modules. For warmup, forward the [scoped `Compile`](/kit/pipelines/#compiling) to every child, including those you create after an `await`.
+
 ## What the kit leaves to you
 
-The kit has no scene graph, ECS, physics, required asset format or engine loop. Parent-child transforms, game state and input stay in your code. A [host](/kit/hosting/), such as `web.host` or React Native's `useScene`, runs a scene for you, and the scene still records its own frame.
+The kit has no scene graph, ECS, physics, required asset format or engine loop. Parent-child transforms, game state and input stay in your code. A [host](/kit/web/#hosting), such as `web.host` or React Native's `useScene`, runs a scene for you, and the scene still records its own frame.
 
 Modules return TypeGPU resources, and most fit in one source file. You can edit a module or write your own and record both into the same encoder. The kit can also share a device with three.js or vgpu. [Beside other renderers](/recipes/other-renderers/) shows how to pass buffers, textures and images between them.
 

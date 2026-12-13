@@ -1,7 +1,7 @@
 import {
   cameras,
   finish,
-  fxaa,
+  post,
   pipelines,
   targets,
   tone,
@@ -119,10 +119,10 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   };
 
   const march = createRaymarch(root, { camera: view, format: HDR, field, paint });
-  const look = { source: () => screen.textures.hdr, tone: tone.aces, settings: { vignette: 0.3 } };
+  const look = { source: screen.hdr, tone: tone.aces, settings: { vignette: 0.3 } };
   const final = finish.create(root, { ...look, format: LDR });
   const plain = finish.create(root, { ...look, format: surface.format });
-  const smooth = fxaa.create(root, { format: surface.format, source: () => screen.textures.ldr });
+  const smooth = post.fxaa(root, { format: surface.format, source: screen.ldr });
   await pipelines.compile([march, final, plain, smooth]);
 
   const settings: Settings<typeof values> = {
@@ -150,12 +150,12 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
         place();
       }
 
-      const scene = frame.encoder.beginRenderPass({ colorAttachments: { view: screen.views.hdr } });
+      const scene = frame.encoder.beginRenderPass({ colorAttachments: { view: screen.hdr.view } });
       march.draw(scene);
       scene.end();
 
       if (values.fxaa) {
-        final.record(frame.encoder, screen.views.ldr);
+        final.record(frame.encoder, screen.ldr.view);
         smooth.record(frame.encoder, surface.view(frame));
       } else {
         plain.record(frame.encoder, surface.view(frame));

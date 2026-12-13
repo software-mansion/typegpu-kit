@@ -11,6 +11,7 @@ import {
   type TgpuUniform,
   type WithBinding,
 } from 'typegpu';
+import type { List } from '../table.ts';
 import { layer } from '../passes.ts';
 import * as pipelines from '../pipelines.ts';
 import * as workgroup from '../workgroup.ts';
@@ -33,9 +34,9 @@ export interface CullingOptions {
   /** Controls whether each draw uses `firstInstance` to start at its mesh rows. */
   readonly firstInstance: boolean;
   /** Lists mesh start offsets followed by the live rows for each mesh, as written by `flush`. */
-  readonly listed: TgpuReadonly<d.WgslArray<d.U32>>;
+  readonly listed: TgpuReadonly<d.WgslArray<d.U32>> | List;
   /** Holds the number of rows in the listing. */
-  readonly entries: TgpuUniform<d.U32>;
+  readonly entries: TgpuUniform<d.U32> | number;
   /** Returns the mesh index for a row. */
   readonly meshOf: (row: number) => number;
   /** Returns whether the camera injected into the configuration can see a row. */
@@ -65,7 +66,7 @@ export interface Culling {
   readonly draws: TgpuBuffer<d.WgslArray<d.U32>> & IndirectFlag & StorageFlag;
   /** Records culling of every active layer for the first `rows` entries in the listing. */
   record(pass: TgpuComputePass, rows: number): void;
-  initAsync(): Promise<void>;
+  initAsync(compile?: pipelines.Compile): Promise<void>;
   destroy(): void;
 }
 
@@ -79,7 +80,33 @@ export interface Culling {
 export function createCulling(root: TgpuRoot, cfg: WithBinding, options: CullingOptions): Culling {
   const { meshes, capacity, layers, firstInstance, listed, entries, meshOf, seen, active } =
     options;
-  const { filled } = options;
+  const single = 'slot' in listed;
+  const filled = single ? listed.count : options.filled;
+  const limit =
+    typeof entries === 'number'
+      ? () => {
+          'use gpu';
+          return d.u32(entries);
+        }
+      : () => {
+          'use gpu';
+          return entries.$;
+        };
+  const slot = single
+    ? listed.slot
+    : (t: number) => {
+        'use gpu';
+        return listed.$[meshes + t];
+      };
+  const start = single
+    ? () => {
+        'use gpu';
+        return d.u32(1);
+      }
+    : (mesh: number) => {
+        'use gpu';
+        return listed.$[mesh];
+      };
   const blocks = Math.ceil(capacity / WORKGROUP);
   const span = meshes + capacity;
 
@@ -163,8 +190,8 @@ export function createCulling(root: TgpuRoot, cfg: WithBinding, options: Culling
     const k = layerAt(gid.y);
     culledLayer.$ = k;
     const t = gid.x;
-    if (t < (bound !== undefined ? bound.$[0].rows : entries.$)) {
-      const row = listed.$[meshes + t];
+    if (t < (bound !== undefined ? bound.$[0].rows : limit())) {
+      const row = slot(t);
       const mesh = d.u32(meshOf(row));
       let visible = d.u32(0);
       if (seen(row)) {
@@ -200,7 +227,7 @@ export function createCulling(root: TgpuRoot, cfg: WithBinding, options: Culling
     std.atomicAdd(before.$, earlier);
 
     const t = gid.x;
-    const listedHere = t < (bound !== undefined ? bound.$[0].rows : entries.$);
+    const listedHere = t < (bound !== undefined ? bound.$[0].rows : limit());
     let marked = d.u32(0);
     if (listedHere) marked = scratch.$.marks[k * capacity + t];
     const visible = marked & 1;
@@ -208,7 +235,7 @@ export function createCulling(root: TgpuRoot, cfg: WithBinding, options: Culling
     const ahead = prefix(visible, lid);
     // No row before the bound resets a mesh whose rows all lie past it
     if (bound !== undefined && wid.x === 0 && lid < meshes) {
-      if (listed.$[lid] >= meshes + bound.$[0].rows) {
+      if (start(lid) >= meshes + bound.$[0].rows) {
         draws.$[(k * meshes + lid) * RECORD + 1] = 0;
       }
     }
@@ -216,11 +243,11 @@ export function createCulling(root: TgpuRoot, cfg: WithBinding, options: Culling
 
     const base = k * span;
     const at = base + meshes + std.atomicLoad(before.$) + ahead;
-    if (visible === 1) culled.$[at] = listed.$[meshes + t];
+    if (visible === 1) culled.$[at] = slot(t);
 
     // Only the first row of each mesh writes and resets its draw count
     const mesh = marked >>> 1;
-    if (listed.$[mesh] === meshes + t) {
+    if (start(mesh) === meshes + t) {
       const record = (k * meshes + mesh) * RECORD;
       culled.$[base + mesh] = at;
       draws.$[record + 1] = std.atomicExchange(scratch.$.counts[k * meshes + mesh], 0);
@@ -235,7 +262,7 @@ export function createCulling(root: TgpuRoot, cfg: WithBinding, options: Culling
     tgpu
       .computeFn({ workgroupSize: [1] })(() => {
         'use gpu';
-        const rows = std.min(d.u32(filled()), entries.$);
+        const rows = std.min(d.u32(filled()), limit());
         const groups = std.max(std.intdiv(rows + (WORKGROUP - 1), WORKGROUP), 1);
         for (let k = 0; k < layers; k++) {
           bounding.$[k].groups = groups;
@@ -282,8 +309,8 @@ export function createCulling(root: TgpuRoot, cfg: WithBinding, options: Culling
       pass.dispatchWorkgroups(groups, count);
     },
 
-    async initAsync() {
-      await pipelines.compile(sizing ? [sizing, marking, placing] : [marking, placing]);
+    async initAsync(compile = pipelines.compile) {
+      await compile(sizing ? [sizing, marking, placing] : [marking, placing]);
     },
 
     destroy() {

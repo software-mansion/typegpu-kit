@@ -1,4 +1,5 @@
-import { coroutines, frames } from '@typegpu/kit';
+import * as coroutines from '@typegpu/kit/coroutines';
+import { frames } from '@typegpu/kit';
 import { d } from 'typegpu';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CLEAR_TIME, createBlocks } from '../src/blockfall/blocks.ts';

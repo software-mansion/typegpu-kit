@@ -1,17 +1,26 @@
-import { cameras, clock, lighting, passes, pipelines, shading, table, targets } from '@typegpu/kit';
+import * as lists from '../../src/lists.ts';
+import * as frames from '../../src/frames.ts';
+import * as cameras from '../../src/cameras.ts';
+import * as clock from '../../src/clock.ts';
+import * as passes from '../../src/passes.ts';
+import * as pipelines from '../../src/pipelines.ts';
+import * as shading from '../../src/render/shading.ts';
+import * as table from '../../src/table.ts';
+import * as targets from '../../src/targets.ts';
 import { census } from '@typegpu/kit/debug';
 import { offscreenSurface, recordingRoot } from '@typegpu/kit/testing';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { Particle, type Particles } from '../../src/particles/particles.ts';
-import { particles, trails } from '../../src/index.ts';
+import * as particles from '../../src/particles/particles.ts';
+import * as trails from '../../src/particles/trails.ts';
 import { stagesOf } from '../stages.ts';
 
 const step = 1 / 60;
 
 /** A canvas's passes, which draw into it alone. */
 const canvasOf = (root: TgpuRoot, format: GPUTextureFormat = 'rgba16float') =>
-  passes.create(root, offscreenSurface(root, { width: 4, height: 3, format }));
+  passes.create(root, { color: offscreenSurface(root, { width: 4, height: 3, format }) });
 
 function setup(capacity = 256, options: Partial<particles.Options> = {}) {
   const recording = recordingRoot();
@@ -21,7 +30,7 @@ function setup(capacity = 256, options: Partial<particles.Options> = {}) {
     target: [0, 0, 0],
     distance: 5,
   });
-  const sparks = particles.create(root, view, { capacity, step, ...options });
+  const sparks = particles.create(root, { camera: view, capacity, step, ...options });
 
   return { recording, root, view, sparks };
 }
@@ -89,7 +98,15 @@ function described(root: TgpuRoot) {
       depth: { format: 'depth24plus' },
     },
   );
-  return passes.create(root, screen, { hdr: passes.color, motion, id, depth: passes.depth });
+  screen.fit();
+  return passes.create(root, {
+    color: screen.hdr,
+    depth: screen.depth,
+    outputs: {
+      motion: { target: screen.motion, write: motion },
+      id: { target: screen.id, write: id },
+    },
+  });
 }
 
 /** The colour blend of a pipeline's one target. */
@@ -109,7 +126,7 @@ describe('particles', () => {
       target: [0, 0, 0],
       distance: 5,
     });
-    const embers = particles.create(second, view, { capacity: 4, step });
+    const embers = particles.create(second, { camera: view, capacity: 4, step });
     const canvas = canvasOf(second);
     canvas.add(embers.drawing);
     await canvas.initAsync();
@@ -119,7 +136,8 @@ describe('particles', () => {
 
   it('starts its label, gravity and drag at the defaults, under its options', () => {
     const { recording, root, view, sparks } = setup();
-    const bubbles = particles.create(root, view, {
+    const bubbles = particles.create(root, {
+      camera: view,
       capacity: 4,
       step,
       label: 'bubbles',
@@ -146,10 +164,13 @@ describe('particles', () => {
 
     const frame = () => {
       const encoder = root.createCommandEncoder();
+      const host = frames.manual();
+      const batch = host.begin(encoder, 0);
       const pass = encoder.beginComputePass();
-      sparks.spawn(pass);
+      sparks.spawn(pass, batch);
       pass.end();
       encoder.submit();
+      host.settle(batch, 'submitted');
     };
 
     frame();
@@ -180,11 +201,14 @@ describe('particles', () => {
     for (const steps of [4, 3, 1, 0]) {
       const before = recording.log.writes.length;
       const encoder = root.createCommandEncoder();
+      const host = frames.manual();
+      const batch = host.begin(encoder, 0);
       const pass = encoder.beginComputePass();
-      sparks.spawn(pass);
+      sparks.spawn(pass, batch);
       for (let i = 0; i < steps; i++) sparks.step(pass);
       pass.end();
       encoder.submit();
+      host.settle(batch, 'submitted');
       // One record of 80 bytes: its position, then its count
       const write = recording.log.writes.slice(before).find((written) => written.size === 80);
       if (write) {
@@ -215,11 +239,14 @@ describe('particles', () => {
     for (let tick = 0; tick < 2; tick++) {
       sparks.burst({ count: 10, position: [tick, 0, 0] });
       const encoder = root.createCommandEncoder();
+      const host = frames.manual();
+      const batch = host.begin(encoder, 0);
       const pass = encoder.beginComputePass();
-      sparks.spawn(pass);
+      sparks.spawn(pass, batch);
       sparks.step(pass);
       pass.end();
       encoder.submit();
+      host.settle(batch, 'submitted');
     }
     expect(log.events.filter((event) => event === 'dispatch')).toHaveLength(4);
   });
@@ -227,27 +254,31 @@ describe('particles', () => {
   it('refuses a second spawn of bursts in one pass, whose upload would replace the first', () => {
     const { root, recording, sparks } = setup();
     const encoder = root.createCommandEncoder();
+    const host = frames.manual();
+    const batch = host.begin(encoder, 0);
     const pass = encoder.beginComputePass();
     sparks.burst({ count: 10, position: [0, 0, 0] });
-    sparks.spawn(pass);
-    sparks.spawn(pass);
+    sparks.spawn(pass, batch);
+    sparks.spawn(pass, batch);
     sparks.burst({ count: 10, position: [1, 0, 0] });
-    expect(() => sparks.spawn(pass)).toThrow('a second `spawn` in one submission');
+    expect(() => sparks.spawn(pass, batch)).toThrow('a second `spawn` in one submission');
     pass.end();
     encoder.submit();
+    host.settle(batch, 'submitted');
 
     // The refused burst waits for the next pass
-    sparks.spawn(root.createCommandEncoder().beginComputePass());
+    const next = host.begin(root.createCommandEncoder(), 1);
+    const retry = next.encoder.beginComputePass();
+    sparks.spawn(retry, next);
+    retry.end();
+    next.encoder.submit();
+    host.settle(next, 'submitted');
     expect(recording.log.events.filter((event) => event === 'dispatch')).toHaveLength(2);
   });
 
   it('trims bursts to its capacity, and refuses them past its capacity or its queue', () => {
     const { recording, root, view } = setup();
-    const small = particles.create(root, view, {
-      capacity: 100,
-      step,
-      bursts: 3,
-    });
+    const small = particles.create(root, { camera: view, capacity: 100, step, bursts: 3 });
     const at = [0, 0, 0] as const;
 
     expect(small.burst({ count: 80, position: at })).toBe(true);
@@ -257,10 +288,13 @@ describe('particles', () => {
     expect(() => small.burst({ count: NaN, position: at })).toThrow(RangeError);
 
     const encoder = root.createCommandEncoder();
+    const host = frames.manual();
+    const batch = host.begin(encoder, 0);
     const pass = encoder.beginComputePass();
-    small.spawn(pass);
+    small.spawn(pass, batch);
     pass.end();
     encoder.submit();
+    host.settle(batch, 'submitted');
 
     // Two records of 80 bytes; the count is the fourth word of each.
     const written = recording.log.writes.find((write) => write.size === 2 * 80)!;
@@ -300,7 +334,7 @@ describe('particles', () => {
 
   it('lets one kernel emit into two systems, each through its own pool, unpiped', async () => {
     const { recording, root, view, sparks } = setup();
-    const smoke = particles.create(root, view, { capacity: 64, step });
+    const smoke = particles.create(root, { camera: view, capacity: 64, step });
 
     const kernel = tgpu.computeFn({ workgroupSize: [1] })(() => {
       'use gpu';
@@ -321,7 +355,8 @@ describe('particles', () => {
     const wind = tgpu.accessor(d.vec3f);
     const breeze = root.createUniform(d.vec3f);
 
-    const leaves = particles.create(root, view, {
+    const leaves = particles.create(root, {
+      camera: view,
       capacity: 64,
       step,
       update: tgpu
@@ -349,15 +384,11 @@ describe('particles', () => {
       { width: 4, height: 3 },
       { color: { format: 'rgba16float' }, depth: { format: 'depth24plus' } },
     );
-    const scene = passes.create(root, screen, { color: passes.color, depth: passes.depth });
-    const dust = particles.create(root, view, { capacity: 64, step, blend: 'over' });
+    screen.fit();
+    const scene = passes.create(root, { color: screen.color, depth: screen.depth });
+    const dust = particles.create(root, { camera: view, capacity: 64, step, blend: 'over' });
     const created = vi.spyOn(root.device, 'createRenderPipeline');
-    const canvas = passes.create(root, {
-      format: 'rgba16float',
-      width: 4,
-      height: 4,
-      view: () => screen.views.color,
-    });
+    const canvas = passes.create(root, { color: screen.color });
     const glowing = canvas.add(sparks.drawing);
     const dusty = scene.add(dust.drawing);
 
@@ -366,7 +397,7 @@ describe('particles', () => {
     sparks.compact(compute, 0);
     dust.compact(compute, 0);
     compute.end();
-    const light = encoder.beginRenderPass({ colorAttachments: { view: screen.views.color } });
+    const light = encoder.beginRenderPass({ colorAttachments: { view: screen.color.view } });
     glowing.draw(light);
     light.end();
     const matter = scene.begin(encoder, { clear: false });
@@ -399,24 +430,20 @@ describe('particles', () => {
       { width: 4, height: 3 },
       {
         hdr: { format: 'rgba16float', sampled: true },
-        accum: { format: 'rgba16float', sampled: true },
-        reveal: { format: 'r16float', sampled: true },
         depth: { format: 'depth24plus' },
       },
     );
-    const layered = passes.create(root, screen, {
-      hdr: passes.color,
-      accum: passes.accumulation,
-      reveal: passes.revealage,
-      depth: passes.depth,
+    screen.fit();
+    const layered = passes.create(root, { color: screen.hdr, depth: screen.depth });
+    const bubbles = particles.create(root, {
+      camera: view,
+      capacity: 4,
+      step,
+      blend: 'translucent',
     });
-    const bubbles = particles.create(root, view, { capacity: 4, step, blend: 'translucent' });
     const wakes = trails.create(root, { capacity: 1, length: 2, blend: 'translucent' });
 
-    const layer = {
-      hdr: { writeMask: 0 },
-      accum: { blend: { color: { srcFactor: 'one', dstFactor: 'one' } } },
-    };
+    const layer = { color: { blend: pipelines.blend.over } };
     expect(stagesOf(layered, bubbles.drawing).targets).toMatchObject(layer);
     expect(stagesOf(layered, wakes.drawing).targets).toMatchObject(layer);
   });
@@ -425,8 +452,8 @@ describe('particles', () => {
     const { recording, root, view } = setup();
     const into = described(root);
     const created = vi.spyOn(root.device, 'createRenderPipeline');
-    const embers = particles.create(root, view, { capacity: 64, step });
-    const drawn = into.without('id').add(embers.drawing);
+    const embers = particles.create(root, { camera: view, capacity: 64, step });
+    const drawn = into.without(into.outputs.id).add(embers.drawing);
 
     const encoder = root.createCommandEncoder();
     const compute = encoder.beginComputePass();
@@ -466,26 +493,31 @@ describe('particles', () => {
         other: { format: 'depth32float', sampled: true },
       },
     );
-    let behind = screen.textures.depth;
-    const smoke = particles.create(root, view, {
+    screen.fit();
+    let behind = screen.depth.output;
+    const smoke = particles.create(root, {
+      camera: view,
       capacity: 64,
       step,
       blend: 'over',
       soft: { depth: () => behind },
     });
-    const scene = passes.create(root, screen, { hdr: passes.color, depth: passes.depthTest });
+    const scene = passes.create(root, { color: screen.hdr, depthTest: screen.depth });
     const drawn = [scene.add(sparks.drawing), scene.add(smoke.drawing)];
     const frame = () => {
       smoke.burst({ count: 4, position: [0, 0, 0] });
       const encoder = root.createCommandEncoder();
+      const host = frames.manual();
+      const batch = host.begin(encoder, 0);
       const compute = encoder.beginComputePass();
-      smoke.spawn(compute);
+      smoke.spawn(compute, batch);
       smoke.step(compute);
       sparks.compact(compute, 0);
       smoke.compact(compute, 0);
       compute.end();
       scene.record(encoder, drawn);
       encoder.submit();
+      host.settle(batch, 'submitted');
     };
 
     frame();
@@ -496,7 +528,7 @@ describe('particles', () => {
     frame();
     expect(recording.log.counts()).toEqual(steady);
 
-    behind = screen.textures.other;
+    behind = screen.other.output;
     frame();
     expect(recording.log.counts()).toEqual({
       ...steady,
@@ -515,24 +547,26 @@ describe('particles', () => {
         layered: { format: 'depth32float', sampled: true, layers: 2 },
       },
     );
-    const depth = () => screen.textures.layered;
+    screen.fit();
+    const depth = () => screen.layered.output;
     expect(() =>
-      particles.create(root, view, { capacity: 4, step, soft: { depth, reach: -0.5 } }),
+      particles.create(root, { camera: view, capacity: 4, step, soft: { depth, reach: -0.5 } }),
     ).toThrow(RangeError);
-    const smoke = particles.create(root, view, { capacity: 4, step, soft: { depth } });
-    const drawn = passes.create(root, screen, { hdr: passes.color }).add(smoke.drawing);
+    const smoke = particles.create(root, { camera: view, capacity: 4, step, soft: { depth } });
+    const drawn = passes.create(root, { color: screen.hdr }).add(smoke.drawing);
     const encoder = root.createCommandEncoder();
     const compute = encoder.beginComputePass();
     smoke.compact(compute, 0);
     compute.end();
     expect(() =>
-      drawn.draw(encoder.beginRenderPass({ colorAttachments: { view: screen.views.hdr } })),
+      drawn.draw(encoder.beginRenderPass({ colorAttachments: { view: screen.hdr.view } })),
     ).toThrow('`soft` reads a depth of one layer, got 2 layers');
   });
 
   it('orders the live list by `order` in `compact`, allocating nothing once warm', () => {
     const { recording, root, view } = setup();
-    const smoke = particles.create(root, view, {
+    const smoke = particles.create(root, {
+      camera: view,
       capacity: 256,
       step,
       order: (particle) => {
@@ -560,9 +594,12 @@ describe('particles', () => {
     const into = described(root);
     // A step and frames whose sums are exact in binary, so a steady frame repeats its numbers.
     const steady = clock.fixedStep({ step: 1 / 4 });
-    const embers = particles.create(root, view, { capacity: 64, step: steady.step });
+    const embers = particles.create(root, { camera: view, capacity: 64, step: steady.step });
     // Drawn into two descriptions, which draw them alike.
-    const drawn = [into.without('id').add(embers.drawing), canvasOf(root).add(embers.drawing)];
+    const drawn = [
+      into.without(into.outputs.id).add(embers.drawing),
+      canvasOf(root).add(embers.drawing),
+    ];
     const made = recording.log.writes.length;
     /** How far ahead it draws them, then how far it drew them last frame, as last written. */
     const aheadAndBefore = () => {
@@ -599,17 +636,17 @@ describe('particles', () => {
     const { root, view } = setup();
     const into = described(root);
 
-    const embers = particles.create(root, view, { capacity: 4, step });
+    const embers = particles.create(root, { camera: view, capacity: 4, step });
     // @ts-expect-error -- particles have no id.
     into.add(embers.drawing);
-    into.without('id').add(embers.drawing);
-    // @ts-expect-error -- a particle system fills no camera.
-    particles.create(root, embers, { capacity: 4, step });
+    into.without(into.outputs.id).add(embers.drawing);
+    expectTypeOf(embers.pool).not.toMatchTypeOf<cameras.View>();
   });
 
   it('runs died on each particle whose life ends in a step, only when given', async () => {
     const { recording, root, view, sparks } = setup();
-    const embers = particles.create(root, view, {
+    const embers = particles.create(root, {
+      camera: view,
       capacity: 64,
       step,
       died: tgpu
@@ -645,15 +682,18 @@ describe('particles', () => {
   it('queues the own fields a burst gives after its record, and zero for the rest', () => {
     const { recording, root, view } = setup();
     const Ember = particles.schema('Ember', { kind: d.u32, heat: d.f32 });
-    const embers = particles.create(root, view, { capacity: 64, step, particle: Ember });
+    const embers = particles.create(root, { camera: view, capacity: 64, step, particle: Ember });
 
     embers.burst({ count: 1, position: [0, 0, 0], fields: { kind: 3, heat: 0.5 } });
     embers.burst({ count: 1, position: [0, 0, 0], fields: { heat: 2 } });
     const encoder = root.createCommandEncoder();
+    const host = frames.manual();
+    const batch = host.begin(encoder, 0);
     const pass = encoder.beginComputePass();
-    embers.spawn(pass);
+    embers.spawn(pass, batch);
     pass.end();
     encoder.submit();
+    host.settle(batch, 'submitted');
 
     // Two records of 80 bytes and an ember of 64, whose own fields start at its byte 56.
     const written = recording.log.writes.find((write) => write.size === 2 * 144)!;
@@ -667,7 +707,7 @@ describe('particles', () => {
   it('types a system by the schema it was given, and every system as a `particles.System`', () => {
     const { root, view, sparks } = setup();
     const Ember = particles.schema('Ember', { heat: d.f32 });
-    const embers = particles.create(root, view, { capacity: 4, step, particle: Ember });
+    const embers = particles.create(root, { camera: view, capacity: 4, step, particle: Ember });
 
     expectTypeOf<ReturnType<typeof embers.particle>['heat']>().toEqualTypeOf<number>();
     expectTypeOf(sparks).toEqualTypeOf<Particles>();
@@ -686,13 +726,14 @@ describe('particles', () => {
       color: { srcFactor: 'one-minus-dst', dstFactor: 'one', operation: 'add' },
       alpha: { srcFactor: 'one', dstFactor: 'one', operation: 'add' },
     };
-    const glare = particles.create(root, view, { capacity: 4, step, blend: lighten });
+    const glare = particles.create(root, { camera: view, capacity: 4, step, blend: lighten });
     const screen = targets.create(
       root,
       { width: 4, height: 3 },
       { color: { format: 'rgba16float' } },
     );
-    const canvas = passes.create(root, screen, { color: passes.color });
+    screen.fit();
+    const canvas = passes.create(root, { color: screen.color });
     const drawn = canvas.add(glare.drawing);
     const encoder = root.createCommandEncoder();
     const compute = encoder.beginComputePass();
@@ -719,8 +760,12 @@ describe('particles', () => {
       { width: 4, height: 3 },
       { hdr: { format: 'rgba16float' }, distance: { format: 'r32float' } },
     );
+    screen.fit();
     const into = passes
-      .create(root, screen, { hdr: passes.color, distance: depth })
+      .create(root, {
+        color: screen.hdr,
+        outputs: { distance: { target: screen.distance, write: depth } },
+      })
       .pipe(view.inject());
     into.add(sparks.drawing);
   });
@@ -733,10 +778,12 @@ describe('particles', () => {
       target: [0, 0, 0],
       distance: 5,
     });
+    const lighting = await import('../../src/render/lighting.ts');
     const lamps = table.create(root, lighting.PointLight, { capacity: 8 });
     const light = lighting.create(root, { points: { table: lamps }, shadow: { size: 64 } });
 
-    const debris = particles.create(root, view, {
+    const debris = particles.create(root, {
+      camera: view,
       capacity: 64,
       step,
       blend: 'over',
@@ -749,5 +796,76 @@ describe('particles', () => {
     const [drawing] = log.shaders.filter((code) => code.includes('fn lit'));
     expect(drawing).toMatch(/fn reaching\(/); // the point light loop runs per pixel
     expect(counted.overBudget).toEqual([]);
+  });
+});
+
+it('keeps discarded bursts and retires only the submitted prefix across passes and views', () => {
+  const { root, log, bytes } = recordingRoot();
+  const host = frames.manual();
+  using pool = particles.pool(root, { capacity: 16, step, bursts: 3 });
+  const burst = (x: number) => pool.burst({ position: [x, 0, 0], count: 1 });
+  const record = (time: number, expected: number[]) => {
+    const frame = host.begin(root.createCommandEncoder(), time);
+    const pass = frame.encoder.beginComputePass();
+    const before = log.writes.length;
+    pool.spawn(pass, frame);
+    pass.end();
+    const write = log.writes[before];
+    expect(write.size).toBe(80 * expected.length);
+    const floats = new Float32Array(bytes(write.buffer).slice().buffer);
+    expect(expected.map((_, i) => floats[i * 20])).toEqual(expected);
+    return frame;
+  };
+  burst(1);
+  const a = record(0, [1]);
+  burst(2);
+  const second = a.encoder.beginComputePass();
+  const before = log.writes.length;
+  expect(() => pool.spawn(second, a.with({ dt: step }))).toThrow('second');
+  expect(log.writes).toHaveLength(before);
+  second.end();
+  host.settle(a, 'discarded');
+  const b = record(1, [1, 2]);
+  burst(3);
+  b.encoder.submit();
+  host.settle(b, 'submitted');
+  burst(4);
+  const c = record(2, [3, 4]);
+  c.encoder.submit();
+  host.settle(c, 'submitted');
+});
+
+it('borrows a sprite list or draw group and forwards the compiler', async () => {
+  const { root, log } = recordingRoot();
+  using pool = particles.pool(root, { capacity: 8, step });
+  const compile = vi.fn(pipelines.compile);
+  await pool.initAsync(compile);
+  expect(compile).toHaveBeenCalledOnce();
+  expect(log.pipelines).toBe(2);
+  using live = lists.create(root, { ...pool.live(), draws: [{ vertexCount: 4 }] });
+  const list = live.group(0);
+  const camera = cameras.flat(root, { size: { width: 4, height: 3 }, height: 2 });
+  const into = canvasOf(root);
+  into.add(particles.sprites(pool, { list, camera }));
+  into.add(particles.sprites(pool, { draws: list, camera }));
+  await into.initAsync();
+  // @ts-expect-error -- select just one order.
+  expect(() => particles.sprites(pool, { list, draws: list })).toThrow('exactly one');
+  // @ts-expect-error -- dense rows do not describe the live order.
+  expect(() => particles.sprites(pool, { rows: pool })).toThrow('exactly one');
+});
+
+it('keeps the custom particle schema in the pool and its sprite callbacks', () => {
+  const { root } = recordingRoot();
+  const Ember = particles.schema('Ember', { heat: d.f32 });
+  using pool = particles.pool(root, { capacity: 4, step, particle: Ember });
+  expectTypeOf(pool.particle).returns.toEqualTypeOf<d.InferGPU<typeof Ember>>();
+  using live = lists.create(root, pool.live());
+  particles.sprites(pool, {
+    list: live.group(0),
+    shade: (particle) => {
+      'use gpu';
+      return particle.color * particle.heat;
+    },
   });
 });

@@ -50,7 +50,7 @@ import * as web from '@typegpu/kit/web';
 const root = await tgpu.init();
 const surface = web.surface(root, document.querySelector('canvas')!);
 const view = cameras.orbit(root, { size: surface, target: [0, 0, 0], distance: 8 });
-const canvas = passes.create(root, surface).pipe(view.inject());
+const canvas = passes.create(root, { color: surface, camera: view });
 const since = root.createUniform(d.f32);
 declare const sparkAt: (i: number) => particles.Particle;
 declare const replay: { time: number };

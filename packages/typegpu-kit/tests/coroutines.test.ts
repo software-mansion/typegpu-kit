@@ -1,6 +1,8 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import { type Frame } from '../src/frames.ts';
-import { frames, coroutines, type Coroutine, type Wait } from '../src/index.ts';
+import * as coroutines from '../src/coroutines.ts';
+import type { Coroutine, Wait } from '../src/coroutines.ts';
+import { frames } from '../src/index.ts';
 import { recordingRoot } from '../src/testing.ts';
 
 function setup(

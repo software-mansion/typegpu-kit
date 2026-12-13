@@ -4,21 +4,30 @@ import * as targets from '../targets.ts';
 import { type Part as BindingPart } from '../bindings.ts';
 import { type CpuRay, type CpuView } from '../cameras.ts';
 import { type Drawn } from '../passes.ts';
-import { type Frame, type Outcome } from '../frames.ts';
+import { onSettle, type Frame, type Outcome } from '../frames.ts';
 import { type Inject } from '../inject.ts';
 import { type SizeSource } from '../targets.ts';
-import { onSettle } from '../encoderSubmit.ts';
+import * as pipelines from '../pipelines.ts';
 import { untimedFrame, type TimestampWrites } from '../profiler.ts';
 import { d, type TgpuCommandEncoder, type TgpuRoot } from 'typegpu';
-import { shadowMap, shadowShape, shadowView, SunView } from './shared.ts';
+import {
+  shadowDepth,
+  shadowMap,
+  shadowSampler,
+  shadowShape,
+  shadowView,
+  SunView,
+} from './shared.ts';
 
 type Vec3 = readonly [number, number, number];
 type Triple = [number, number, number];
 
 /** Configures the sun's shadow, a fixed map or one fitted to a view. */
 export interface ShadowMapOptions {
-  /** Sets the width and height of each layer of the map in texels. Change it with `resize`. Default 2048. */
+  /** Sets the width and height of each layer of the map in texels. Default 2048. */
   readonly size?: number;
+  /** Allows `setSize` when you share the map through `part`. Default false. */
+  readonly resizable?: boolean;
   /**
    * Sets how far the map reaches towards the sun in world units: from the point it follows, or
    * beyond each cascade with an `eye`. Casters beyond this distance towards the sun cast no
@@ -156,8 +165,18 @@ export type CascadeFit = (input: CascadeFitInput, places: CascadePlace[]) => boo
  */
 export type ShadowOptions = FixedShadowOptions | FittedShadowOptions;
 
-/** Describes depth alone, as every shadow map does. */
-export type DepthOnly = { readonly depth: typeof passes.depth };
+export interface Resizable {
+  readonly part: BindingPart;
+  setSize(size: number): void;
+}
+
+export function comparison(root: TgpuRoot) {
+  const sampler = root
+    .createComparisonSampler({ compare: 'less', magFilter: 'linear', minFilter: 'linear' })
+    .$name('shadowSampler');
+  root.unwrap(sampler);
+  return sampler;
+}
 
 /** Chooses the cascades that draw this frame, for `prepare` or `record`. */
 export interface ShadowPrepareOptions {
@@ -165,10 +184,10 @@ export interface ShadowPrepareOptions {
    * Chooses which cascades draw their layer this frame, by index from the nearest. A cascade it
    * skips keeps the layer it drew last, so still casters under a still sun can skip. A cascade
    * still draws on the first `record` and when its place changes, as a fitted shadow's does when
-   * the eye moves, after `aim`, `follow`, `setExtent`, `setFar` and `resize`, and after a frame
+   * the eye moves, after `aim`, `follow`, `setExtent`, `setFar` and `setSize`, and after a frame
    * with `enabled` false, so `() => false` draws casters that never move once. A layer counts as
    * drawn once its frame submits, so a cascade recorded into an encoder alone draws on every
-   * `record` until `resize`. Default every cascade.
+   * `record` until `setSize`. Default every cascade.
    * @cpu
    */
   readonly redraw?: (cascade: number) => boolean;
@@ -176,7 +195,7 @@ export interface ShadowPrepareOptions {
 
 /** Configures one frame's `record` of the sun's shadow. */
 export interface ShadowRecordOptions
-  extends Omit<passes.BeginOptions<DepthOnly>, 'layer'>, ShadowPrepareOptions {}
+  extends Omit<passes.BeginOptions, 'layer'>, ShadowPrepareOptions {}
 
 /**
  * The members shadows share: they draw depth from a light into layers of a map, with casters that
@@ -190,9 +209,11 @@ export interface ShadowPasses extends Disposable {
   readonly enabled: boolean;
   /** Reports how many layers the map has. */
   readonly layers: number;
+  /** Fills the shadow readers for a pipeline that samples this map. */
+  inject(): Inject;
   /** Compiles the casters' pipelines. */
-  initAsync(): Promise<void>;
-  /** Destroys the casters `add` built. Destroying the lighting frees the map. */
+  initAsync(compile?: pipelines.Compile): Promise<void>;
+  /** Destroys the casters `add` built and frees their map. */
   destroy(): void;
 }
 
@@ -207,13 +228,6 @@ export interface SunShadow extends ShadowPasses {
   /** Gives the reach towards the sun in world units. */
   readonly reach: number;
   /**
-   * Provides bindings for the map. Share them before creating shading pipelines, so `resize`
-   * replaces the map without replacing pipelines: give `passes.create`
-   * `{ shared: { shadow: light.shadow.part } }`, or call `bindings.share(root, { shadow:
-   * light.shadow.part })` for passes of your own.
-   */
-  readonly part: BindingPart;
-  /**
    * Aims the map along `direction` towards the sun. The vector can have any length; zero leaves
    * the direction unchanged. The lighting aims it along `sunDirection` at creation, and `record`
    * aims it again when `light.settings` has received a new one. Call this yourself to cast a
@@ -224,7 +238,7 @@ export interface SunShadow extends ShadowPasses {
    * Chooses the cascades that draw this frame before `renderer.cull`, which then culls only their
    * layers. The next `record` draws exactly these and ignores its own `redraw`. Call it after
    * moving the shadow, in the frame that records: a change before that `record`, such as `aim` or
-   * `resize`, drops the choice. Without it, culling covers every cascade.
+   * `setSize`, drops the choice. Without it, culling covers every cascade.
    */
   prepare(options?: ShadowPrepareOptions): void;
   /**
@@ -238,11 +252,6 @@ export interface SunShadow extends ShadowPasses {
     casters: Drawn | readonly Drawn[],
     options?: ShadowRecordOptions,
   ): void;
-  /**
-   * Resizes each layer of the map to `size` texels per side without replacing pipelines. Call this
-   * between frames, with `part` shared in your layout. It destroys the old map.
-   */
-  resize(size: number): void;
 }
 
 /** This sun shadow covers a square that `follow` centres. */
@@ -289,7 +298,7 @@ const CORNERS = [
 const RAYS = [...CORNERS, [0, 0]] as const;
 /** Where a disabled shadow puts every point, beyond the far end of each cascade. */
 const BEYOND = 2;
-const STRIDE = d.sizeOf(SunView) / 4;
+const STRIDE = /* @__PURE__ */ d.sizeOf(SunView) / 4;
 /** Floats before the first cascade, and in each, of `SunView`. */
 const LIGHT = 16;
 const CASCADE = 8;
@@ -433,11 +442,8 @@ interface DepthLayersOptions {
   readonly active: (layer: number) => boolean;
   /** Names the pass in captures. */
   readonly label: string;
-  /** The layout shading reads the map through, and the name of the map's view. */
-  readonly layout: typeof shadowMap;
+  readonly resizable: boolean;
   readonly name: string;
-  /** The error `resize` throws when it can't replace the map in pipelines that read it. */
-  readonly unshared: string;
 }
 
 /**
@@ -445,7 +451,7 @@ interface DepthLayersOptions {
  * casters into one layer, for the sun's shadow and the lamps'.
  */
 export function depthLayers(root: TgpuRoot, options: DepthLayersOptions) {
-  const { layers, format, bias, enabled, active, label, layout, name } = options;
+  const { layers, format, bias, enabled, active, label, name } = options;
   let size = options.size;
   checkSize(root, size);
 
@@ -459,20 +465,26 @@ export function depthLayers(root: TgpuRoot, options: DepthLayersOptions) {
     },
   };
   const map = targets.create(root, square, { depth: { format, sampled: true, layers } });
-  const sampled = () => map.textures.depth.createView(d.textureDepth2dArray()).$name(name);
-  const part = layout.bind({ map: sampled() });
+  map.fit();
+  const sampled = () => map.depth.output.createView(d.textureDepth2dArray()).$name(name);
+  const texture = { output: sampled() };
+  const part = options.resizable ? shadowMap.bind({ map: texture }) : undefined;
+
   const views = cameras.layered(root, layers);
-  const into = passes
-    .create(
-      root,
-      map,
-      { depth: passes.depth },
-      { bias: { constant: bias.constant ?? 2, slope: bias.slope ?? 2 }, enabled, active, label },
-    )
-    .pipe(views.inject());
+  const into = passes.create(root, {
+    depth: map.depth,
+    camera: views,
+    bias: { constant: bias.constant ?? 2, slope: bias.slope ?? 2 },
+    enabled,
+    active,
+    label,
+  });
 
   return {
     part,
+    get depth() {
+      return part ? part.$.map : texture.output.$;
+    },
     views,
     into,
 
@@ -486,15 +498,9 @@ export function depthLayers(root: TgpuRoot, options: DepthLayersOptions) {
     resize(next: number) {
       if (next === size) return false;
       checkSize(root, next);
-      // Check whether bindings allow replacement before changing the map
-      try {
-        part.replace({});
-      } catch (error) {
-        throw new Error(options.unshared, { cause: error });
-      }
       size = next;
       map.fit();
-      part.replace({ map: sampled() });
+      texture.output = sampled();
       return true;
     },
 
@@ -509,7 +515,12 @@ export function depthLayers(root: TgpuRoot, options: DepthLayersOptions) {
  * Creates the sun's shadow pass and the injection that fills its shading resources. `sunward`
  * views the sun direction in the settings' CPU copy, which `record` follows when it changes.
  */
-export function createShadow(root: TgpuRoot, options: ShadowOptions, sunward: Float32Array) {
+export function createShadow(
+  root: TgpuRoot,
+  options: ShadowOptions,
+  sunward: Float32Array,
+  sampler = comparison(root),
+) {
   const {
     filter = 4,
     format = 'depth16unorm',
@@ -563,10 +574,8 @@ export function createShadow(root: TgpuRoot, options: ShadowOptions, sunward: Fl
     enabled,
     active: (layer) => !selected || picked[layer] === 1,
     label: 'shadow',
-    layout: shadowMap,
+    resizable: options.resizable ?? false,
     name: 'shadowMap',
-    unshared:
-      'To resize a shadow in place, share its map before creating pipelines that shade. Give `passes.create` the option `{ shared: { shadow: light.shadow.part } }`, or call `bindings.share(root, { shadow: light.shadow.part })` for your own passes.',
   });
   const { part, views, into } = layered;
   const uniform = root.createUniform(SunView);
@@ -628,7 +637,7 @@ export function createShadow(root: TgpuRoot, options: ShadowOptions, sunward: Fl
   /** The cascades recorded into an encoder alone, which may submit after any later frame. */
   const raw = new Uint8Array(count);
   const recording = {
-    clear: true as boolean | readonly 'depth'[],
+    clear: true as boolean | readonly passes.AttachmentRef[],
     timestampWrites: undefined as TimestampWrites | undefined,
   };
 
@@ -733,7 +742,11 @@ export function createShadow(root: TgpuRoot, options: ShadowOptions, sunward: Fl
   };
 
   const inject: Inject = (cfg) =>
-    cfg.with(shadowShape, shape).with(shadowView, uniform).pipe(part.inject());
+    cfg
+      .with(shadowShape, shape)
+      .with(shadowView, uniform)
+      .with(shadowDepth, () => layered.depth)
+      .with(shadowSampler, () => sampler.$);
 
   /** Places the shadow and picks the cascades that draw. */
   const choose = (redraw: ShadowPrepareOptions['redraw']) => {
@@ -765,7 +778,7 @@ export function createShadow(root: TgpuRoot, options: ShadowOptions, sunward: Fl
       return reach;
     },
 
-    part,
+    inject: () => inject,
 
     aim(direction: Vec3) {
       const length = Math.hypot(direction[0], direction[1], direction[2]);
@@ -821,13 +834,16 @@ export function createShadow(root: TgpuRoot, options: ShadowOptions, sunward: Fl
       }
     },
 
-    resize(nextSize: number) {
-      if (!layered.resize(nextSize)) return;
-      forget();
-      // An encoder recorded before draws into the map it replaced
-      raw.fill(0);
-      write();
-    },
+    ...(part && {
+      part,
+      setSize(nextSize: number) {
+        if (!layered.resize(nextSize)) return;
+        forget();
+        // An encoder recorded before draws into the map it replaced
+        raw.fill(0);
+        write();
+      },
+    }),
 
     get enabled() {
       return into.enabled;
@@ -835,11 +851,11 @@ export function createShadow(root: TgpuRoot, options: ShadowOptions, sunward: Fl
 
     layers: count,
 
-    initAsync: () => into.initAsync(),
+    initAsync: (compile: pipelines.Compile = pipelines.compile) => into.initAsync(compile),
 
-    destroy: () => into.destroy(),
+    destroy: layered.destroy,
 
-    [Symbol.dispose]: () => into.destroy(),
+    [Symbol.dispose]: layered.destroy,
   };
 
   const fixed = {
@@ -884,10 +900,5 @@ export function createShadow(root: TgpuRoot, options: ShadowOptions, sunward: Fl
     ...Object.getOwnPropertyDescriptors(eye ? fitted : fixed),
   });
 
-  return {
-    shadow,
-    inject,
-
-    destroy: () => layered.destroy(),
-  };
+  return shadow;
 }

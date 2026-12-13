@@ -81,13 +81,13 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   const light = lighting.create(root, { points: { table: houses }, shadow: { extent: 26 } });
   // `daylight` updates the horizon clear colour in place
   const scene = passes
-    .create(
-      root,
-      screen,
-      { color: passes.color, depth: passes.depth },
-      { resolve: { color: 'hdr' }, clear: sky.horizon },
-    )
-    .pipe(view.inject())
+    .create(root, {
+      camera: view,
+      color: screen.color,
+      depth: screen.depth,
+      resolve: screen.hdr,
+      clearColor: sky.horizon,
+    })
     .beneath(light.inject());
 
   const isle = createIsle(root, houses, time, options.models);
@@ -98,9 +98,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   const early = targets.create(root, surface, {
     depth: { format: 'depth32float', scale: 0.5, sampled: true },
   });
-  const prepass = passes
-    .create(root, early, { depth: passes.depth }, { label: 'prepass' })
-    .pipe(view.inject());
+  const prepass = passes.create(root, { camera: view, depth: early.depth, label: 'prepass' });
   const shapes = [prepass.add(isle.renderer)];
 
   const lens = root.createUniform(Lens, { pointer: d.vec2f(0.5), pointing: 0 });
@@ -109,9 +107,10 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     if (lens.$.pointing === 1) return dof.thinLens(distance, dof.distanceAt(lens.$.pointer));
     return miniature(uv);
   };
-  const blur = dof.create(root, view, {
-    source: () => screen.textures.hdr,
-    depth: () => early.textures.depth,
+  const blur = dof.create(root, {
+    camera: view,
+    source: screen.hdr,
+    depth: early.depth,
     radius: focusing,
   });
 
@@ -129,7 +128,11 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     vignette: finish.defaults.vignette,
   };
   // Bloom and the final pass read the depth of field's output while it is on
-  const picture = () => (values.focus === 'off' ? screen.textures.hdr : blur.output);
+  const picture = {
+    get output() {
+      return values.focus === 'off' ? screen.hdr.output : blur.output;
+    },
+  };
   const glow = bloom.create(root, { source: picture });
   const final = finish.create(root, { format: surface.format, source: picture, glow });
 

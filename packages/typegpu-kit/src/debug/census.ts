@@ -7,7 +7,7 @@
 
 import type { TgpuRoot } from 'typegpu';
 import { declaredNames, overflowing, stagesIn } from '../bindingCounts.ts';
-import type { Binding, BindingKind, BindingsOptions, Overflow, ShaderStage } from '../pipelines.ts';
+import type { Binding, BindingKind, BindingsOptions, Overflow } from '../pipelines.ts';
 import { patches } from './patch.ts';
 
 export interface CensusEntry {
@@ -101,12 +101,6 @@ export function create(root: TgpuRoot, options: Options = {}): Census {
         ? [descriptor.vertex.module, descriptor.fragment?.module]
         : [descriptor.compute.module],
     );
-    const pipelineStages: ShaderStage[] = !render
-      ? ['compute']
-      : render.fragment
-        ? ['vertex', 'fragment']
-        : ['vertex'];
-
     let bytes = 0;
     const declared = new Map<string, string>();
     for (const module of used) {
@@ -127,7 +121,7 @@ export function create(root: TgpuRoot, options: Options = {}): Census {
           binding: entry.binding,
           name: declared.get(`${group}:${entry.binding}`) ?? `${layout!.label}.${entry.binding}`,
           kind: bindingKind,
-          stages: stagesIn(entry.visibility, pipelineStages),
+          stages: stagesIn(entry.visibility),
         });
       }
     }
@@ -140,7 +134,7 @@ export function create(root: TgpuRoot, options: Options = {}): Census {
       wgslBytes: bytes,
       groups: layouts.length,
       bindings,
-      over: overflowing(bindings, pipelineStages, limits),
+      over: overflowing(bindings, limits),
     });
   };
 

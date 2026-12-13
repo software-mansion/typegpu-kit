@@ -1,8 +1,12 @@
 import { expect, it } from 'vitest';
 import { createScene } from '../src/jellies/scene.ts';
-import { compute, describeExample, pass, recorded } from './utils/examples.ts';
+import { BLOOM, compute, describeExample, pass, recorded } from './utils/examples.ts';
 
-const render = pass('draw');
+const post = [...BLOOM, ...pass('draw'), 'submit'];
+const layeredTank = [
+  ...pass('draw', 'draw-indexed', 'draw', 'draw', 'draw-indirect'),
+  ...pass('draw', 'draw'),
+];
 /** The water, marine snow, tentacles, oral arms, bells and bubbles, in one pass. */
 const tank = pass('draw', 'draw', 'draw-indexed', 'draw', 'draw', 'draw-indirect');
 
@@ -13,21 +17,20 @@ describeExample(
   'jellies',
   createScene,
   (build) => {
-    it('draws the tank translucent, then lays it over the water in a pass of its own', async () => {
+    it('accumulates translucency, then draws the water and composite together', async () => {
       const { log, scene, next } = await build();
       next();
       next();
 
       const layered = passesOf(recorded(log, next));
-      expect(layered.slice(0, tank.length + render.length)).toEqual([...tank, ...render]);
+      expect(layered).toEqual([...layeredTank, ...post]);
 
       // Without order-independence the same drawings blend over in order, with no composite
       scene.settings.values.oit = false;
       await scene.settings.write!('oit');
-      expect(log.pipelines, 'the six drawings without the targets').toBe(26);
+      expect(log.pipelines, 'five ordered drawings reuse the water pipeline').toBe(25);
       const ordered = passesOf(recorded(log, next));
-      expect(ordered.slice(0, tank.length)).toEqual(tank);
-      expect(ordered.slice(tank.length)).toEqual(layered.slice(tank.length + render.length));
+      expect(ordered).toEqual([...tank, ...post]);
     });
 
     it('picks once for a tap and startles what it found', async () => {

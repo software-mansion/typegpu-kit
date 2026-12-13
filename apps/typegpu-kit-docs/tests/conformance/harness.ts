@@ -30,12 +30,8 @@ export interface Fixture {
   setup(root: TgpuRoot, surface: Surface): Made | Promise<Made>;
 }
 
-/** A module the checks can't build, and why. */
-export interface Skip {
-  readonly skip: string;
-}
-
-export type Fixtures = Record<string, Fixture | Skip>;
+// A second factory in a module gets its own measurement under `kit/module.factory`.
+export type Fixtures = Record<string, Fixture>;
 
 /** The GPU objects `@owns` counts, as the recording log names them. */
 export const counted = [
@@ -77,6 +73,20 @@ const add = (ranges: Partial<Record<Counted, Range>>, key: Counted, range: Range
     max === undefined ? { min: was.min + range.min } : { min: was.min + range.min, max };
 };
 
+// Translate whole items the docs parser cannot count. A shared group from `post`
+// contributes only the group, not the buffers and sampler of a post effect.
+const countedAs = new Map([
+  ['a shared group from `post` with parts', '0 or 1 bind groups'],
+  ['a shared layout and its cached bind groups', 'bind groups'],
+  ['a viewport uniform when read', '0 or 1 uniforms'],
+  ['a buffer with counters', '0 or 1 buffers'],
+  ['bind groups per level', 'bind groups'],
+  [
+    '3 pipelines plus one per texture kind used and one per added function',
+    '3 pipelines and one per texture kind used and one per added function',
+  ],
+]);
+
 /**
  * Counts what `@owns` says, as `readOwns` reads it. A part that names a module, `a readback`, adds
  * that module's `@owns`, and a condition after it makes what that module owns optional.
@@ -85,7 +95,8 @@ export function ownedBy(contract: ModuleContract, contracts: readonly ModuleCont
   const ranges: Partial<Record<Counted, Range>> = {};
   const vague: string[] = [];
 
-  for (const part of readOwns(contract.owns?.items ?? [])) {
+  const items = contract.owns?.items.map((item) => countedAs.get(item) ?? item);
+  for (const part of readOwns(items ?? [])) {
     const inner = part.module && contracts.find((each) => each.namespace === part.module);
     if (part.object) {
       const { min, max } = part;

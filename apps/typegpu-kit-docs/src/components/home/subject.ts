@@ -72,6 +72,7 @@ export function createSubject(root: TgpuRoot) {
     final: { format: 'rgba8unorm', sampled: true },
   });
 
+  screen.fit();
   const parts = createFrame(root, screen, view, has);
   const { birds, rows, cells, steering, lamps, light, scene, chevrons, glow, print, final } = parts;
   const [ground] = parts.shown;
@@ -107,6 +108,7 @@ export function createSubject(root: TgpuRoot) {
     { width: RULE_SIZE, height: RULE_SIZE },
     { strokes: { format: 'rgba8unorm', sampled: true } },
   );
+  ruleMap.fit();
   const strokeAt = tgpu.vertexFn({
     in: { vertexIndex: d.builtin.vertexIndex, instanceIndex: d.builtin.instanceIndex },
     out: Stroke,
@@ -314,7 +316,7 @@ export function createSubject(root: TgpuRoot) {
 
       const strokePass = frame.encoder.beginRenderPass({
         label: 'rule',
-        colorAttachments: { view: ruleMap.views.strokes, clearValue: [0, 0, 0, 0] },
+        colorAttachments: { view: ruleMap.strokes.view, clearValue: [0, 0, 0, 0] },
       });
       if (birds.span > 0 && has('table')) {
         strokePass.setPipeline(strokes);
@@ -330,7 +332,7 @@ export function createSubject(root: TgpuRoot) {
 
       const last = frame.encoder.beginRenderPass({
         label: 'finish',
-        colorAttachments: { view: screen.views.final },
+        colorAttachments: { view: screen.final.view },
       });
       final.draw(last);
       last.end();

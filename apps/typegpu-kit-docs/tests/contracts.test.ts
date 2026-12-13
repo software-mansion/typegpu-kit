@@ -89,11 +89,12 @@ describe('module contracts', () => {
 
   it('say where a factory takes each module it needs', () => {
     expect(byId('kit/instances').via).toEqual({
-      'kit/cameras': 'renderer(options.eye)',
-      'kit/meshPool': 'pool',
+      'kit/cameras': 'options.eye or renderer(options.eye)',
+      'kit/meshPool': 'pool or options.geometry or options.pool',
+      'kit/table': 'rows',
     });
-    expect(byId('kit/finish').via).toEqual({ 'kit/exposure': 'options.exposure' });
-    expect(byId('kit/particles').via).toEqual({ 'kit/cameras': 'camera' });
+    expect(byId('kit/finish').via).toEqual({ 'kit/bindings': 'options.shared' });
+    expect(byId('kit/particles').via).toEqual({ 'kit/cameras': 'options.camera' });
   });
 
   it("show an options object's required fields, its noted ones and the modules they hold", () => {
@@ -102,7 +103,7 @@ describe('module contracts', () => {
       name: 'options',
       fields: [
         { name: 'format' },
-        { name: 'source', note: 'the picture, rendered or a texture, read at every `draw`' },
+        { name: 'source', note: 'the rendered picture, read at every `draw`' },
         {
           name: 'region',
           note: 'the part of the source that holds the picture, read at every `draw`',
@@ -113,9 +114,9 @@ describe('module contracts', () => {
           note: 'a bloom, or a glow of your own, added before tone mapping',
           optional: true,
         },
+        { name: 'shared', module: 'kit/bindings', optional: true },
         {
           name: 'exposure',
-          module: 'kit/exposure',
           note: 'an adapted exposure, read on the GPU',
           optional: true,
         },
@@ -135,7 +136,7 @@ describe('module contracts', () => {
       doc: 'Sets the initial pitch in radians above the horizon.',
     });
 
-    const [smooth] = byId('kit/fxaa').options;
+    const smooth = byId('kit/post').options.find(({ name }) => name === 'FxaaOptions');
     expect(smooth!.fields.map((field) => field.name)).toEqual([
       'format',
       'source',
@@ -149,9 +150,14 @@ describe('module contracts', () => {
     const tables = byId('kit/lighting').options;
     expect(tables.map(({ name, takenBy, parameter }) => ({ name, takenBy, parameter }))).toEqual([
       { name: 'Options', takenBy: ['create'], parameter: 'options' },
-      { name: 'PointsOptions', takenBy: ['create'], parameter: 'options.points' },
+      { name: 'PointsOptions', takenBy: ['create', 'local'], parameter: 'options.points' },
       { name: 'ShadowOptions', takenBy: ['create'], parameter: 'options.shadow' },
       { name: 'ShadowRecordOptions', takenBy: ['Lighting.shadow.record'], parameter: 'options' },
+      {
+        name: 'PointShadowRecordOptions',
+        takenBy: ['Lighting.pointShadow.record'],
+        parameter: 'options',
+      },
     ]);
     expect(byId('kit/lighting').types).not.toContain('ShadowOptions');
 
@@ -247,7 +253,7 @@ describe('module contracts', () => {
         'towards',
         'sees',
       ],
-      accessors: ['current', 'reversed'],
+      accessors: ['current', 'previous', 'project', 'reversed'],
       schemas: ['Camera', 'Ray'],
     });
     expect(byId('kit/shading').accessors).toEqual([
@@ -263,8 +269,9 @@ describe('module contracts', () => {
     });
     expect(byId('kit/text').functions).toEqual(['facing', 'ground', 'screen', 'pinned']);
     expect(byId('kit/passes')).toMatchObject({
-      outputs: ['shaded', 'accumulation', 'revealage'],
-      constants: ['color', 'depth', 'depthTest'],
+      outputs: ['shaded'],
+      accessors: ['jitter', 'reversed', 'layer', 'viewport', 'sampleCount', 'depthOnly'],
+      constants: [],
       helpers: ['fullScreen'],
     });
     expect(byId('kit/taa').outputs).toEqual(['motion']);
@@ -362,7 +369,7 @@ describe('module cards', () => {
         .filter((key) => !['kind', 'stability', 'usedBy'].includes(key));
       expect(shown.toSorted(), contract.id).toEqual(set.toSorted());
     }
-    expect(factOf('kit/liveLists', 'submits')).toBeUndefined();
+    expect(factOf('kit/lists', 'submits')).toBeUndefined();
     expect(factOf('kit/frames', 'submits')).toMatchObject({ exception: true });
     expect(factOf('kit/frames', 'binds')).toBeUndefined();
   });
@@ -394,12 +401,14 @@ describe('module cards', () => {
         { value: [{ type: 'text', text: '2 storage' }] },
         { value: [{ type: 'text', text: '1 storage' }] },
         { value: [{ type: 'text', text: '2 storage · 2 uniform' }] },
+        { value: [{ type: 'text', text: '1 storage' }] },
+        { value: [{ type: 'text', text: '2 storage' }] },
       ],
     });
   });
 
   it('list what a module owns item by item, with its note', () => {
-    const owns = factOf('kit/liveLists', 'owns');
+    const owns = factOf('kit/lists', 'owns');
     expect(owns).toMatchObject({
       value: [
         { type: 'text', text: '4 buffers ·' },
@@ -408,12 +417,12 @@ describe('module cards', () => {
       note: [
         {
           type: 'text',
-          text: 'the live slots per group, their counts, the indirect draws and the indirect dispatches',
+          text: 'the live slots per group, their counts, the indirect draws and the indirect dispatches. Append replaces the scan pipeline with a reset pipeline',
         },
       ],
     });
     expect(factMarkdown(owns!)).toBe(
-      '**owns** 4 buffers, 2 pipelines: the live slots per group, their counts, the indirect draws and the indirect dispatches.',
+      '**owns** 4 buffers, 2 pipelines: the live slots per group, their counts, the indirect draws and the indirect dispatches. Append replaces the scan pipeline with a reset pipeline.',
     );
   });
 });

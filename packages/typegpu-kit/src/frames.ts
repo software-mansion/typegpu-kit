@@ -1,43 +1,40 @@
-import type { TgpuCommandEncoder, TgpuRoot } from 'typegpu';
+import type { TgpuCommandEncoder, TgpuComputePass, TgpuRoot } from 'typegpu';
 
 export { animate, type AnimateOptions, type Animation, type Schedule } from './animate.ts';
 
 /** Says whether an encoder's commands were submitted or abandoned. */
 export type Outcome = 'submitted' | 'discarded';
 
-/**
- * Represents one frame being recorded. Each `run` creates a separate object, so modules can
- * compare frames by identity. Frames from `create` provide `onSettle`.
- */
+/** Records one tick. Use `identityOf` to recognise its views. */
 export interface Frame {
-  /**
-   * Records commands for submission after the recorder returns. `submit()` replaces this encoder.
-   * Read it at each call instead of keeping it, and let the frame submit it.
-   */
+  /** Read the encoder at each call. An early submit replaces it. */
   readonly encoder: TgpuCommandEncoder;
   /** Reports seconds since the first completed frame. */
   readonly time: number;
-  /** Reports seconds since the previous completed frame. The first frame has a `dt` of zero. */
+  /** Reports seconds since the previous completed frame, or zero on the first frame. */
   readonly dt: number;
   /** Counts frames completed before this one. */
   readonly index: number;
-  /**
-   * Calls `callback` in registration order when the frame finishes, even if idle. Drops it on
-   * failure. Register only while recording. Create the callback outside the frame to avoid allocating.
-   */
+  /** Runs once when the tick completes, even if idle. Drops the callback on failure. */
   afterSubmit(callback: () => void): void;
-  /**
-   * Reports the next submit or discard once. A frame that finishes without reading `encoder` has
-   * nothing to discard, so it reports `'submitted'`.
-   */
-  onSettle?(callback: (outcome: Outcome) => void): void;
-  /**
-   * Submits the current encoder, if any. The next read creates another encoder. End every pass
-   * first, because an open pass invalidates the command buffer.
-   * Only the program's recorder should call this. Throws unless this frame is recording. Does
-   * nothing after the loop is destroyed.
-   */
+  /** Reports the next batch's outcome. An idle batch reports `'discarded'`. */
+  onSettle(callback: (outcome: Outcome) => void): void;
+  /** Shares the tick and its encoder with a different, finite, nonnegative time step. */
+  with(options: { dt: number }): Frame;
+}
+
+/** Lets the loop's recorder submit a batch before the tick ends. */
+export interface LoopFrame extends Frame {
+  with(options: { dt: number }): LoopFrame;
+  /** End all passes first. The next read of `encoder` starts a fresh batch. */
   submit(): void;
+}
+
+export interface ManualFrames {
+  /** Borrows one encoder until you settle this frame. Give finite, nondecreasing seconds. */
+  begin(encoder: TgpuCommandEncoder, seconds: number): Frame;
+  /** Pass the frame returned by `begin` once you submit or abandon its encoder. */
+  settle(frame: Frame, outcome: Outcome): void;
 }
 
 export interface Frames extends Disposable {
@@ -81,28 +78,81 @@ const AT_ONCE = 1e9;
 export const dtOf = (target: Frame | TgpuCommandEncoder, dt?: number): number =>
   dt ?? ('encoder' in target ? target.dt : AT_ONCE);
 
-type Recorder = (frame: Required<Frame>) => void;
+/**
+ * Registers a batch callback. A bare encoder counts as submitted immediately.
+ *
+ * @param target the frame or encoder to observe
+ * @param callback receives the outcome when the batch settles
+ * @returns nothing
+ */
+export function onSettle(
+  target: Frame | TgpuCommandEncoder,
+  callback: (outcome: Outcome) => void,
+): void {
+  if ('onSettle' in target) target.onSettle(callback);
+  else callback('submitted');
+}
+
+const whole = /* @__PURE__ */ Symbol('whole');
 
 /**
- * Runs a synchronous recorder with a clock. Borrows the root and creates an encoder on demand.
+ * Identifies views that belong to the same batch.
  *
- * @submits always each encoder you use, at `frame.submit()` or when your recorder returns
- * @param record your frame, recorded into each frame's encoder
- * @returns a loop you `run` with each frame's time and destroy
+ * @param target a frame, a view of it or an encoder
+ * @returns the original frame or the bare encoder unchanged
  */
-export function create(root: TgpuRoot, record: Recorder): Frames {
+export function identityOf(target: Frame | TgpuCommandEncoder): object {
+  return (target as { [whole]?: Frame })[whole] ?? target;
+}
+
+function view<F extends Frame>(frame: F, dt: number): F {
+  if (!Number.isFinite(dt) || dt < 0) {
+    throw new RangeError(`Frame dt must be finite and nonnegative, got ${dt}.`);
+  }
+  return Object.create(frame, { dt: { value: dt }, [whole]: { value: frame } });
+}
+
+// A compute pass doesn't expose its encoder. Only synchronous loops have an implicit scope.
+let active: { encoder: TgpuCommandEncoder | undefined } | undefined;
+
+/**
+ * Guards queue writes against changing data a pass in the same batch already reads.
+ *
+ * @param message the error to throw on a conflicting write
+ * @returns a function that tracks reads and rejects conflicting uploads
+ */
+export function uploadGuard(message: string) {
+  const read = new WeakSet<object>();
+  return (uploads: boolean, pass?: TgpuComputePass, encoder = active?.encoder) => {
+    if (uploads && ((encoder && read.has(encoder)) || (pass && read.has(pass)))) {
+      throw new Error(message);
+    }
+    if (pass) {
+      read.add(pass);
+      if (encoder) read.add(encoder);
+    }
+  };
+}
+
+function timeline() {
   let origin: number | undefined;
   let previous: number | undefined;
-  let completed = 0;
-  let running = false;
+  let seconds = 0;
+  let index = 0;
   let recording: Frame | undefined;
-  let encoder: TgpuCommandEncoder | undefined;
-  let destroyed = false;
   const pending: (() => void)[] = [];
   const settling: ((outcome: Outcome) => void)[] = [];
   const errors: unknown[] = [];
 
-  const callAll = <A extends unknown[]>(callbacks: ((...args: A) => void)[], ...args: A) => {
+  function check(frame: Frame) {
+    if (!recording || recording !== frame) {
+      throw new Error(
+        'Frame closed or foreign. This can only be called while its frame is recording.',
+      );
+    }
+  }
+
+  function drain<A extends unknown[]>(callbacks: ((...args: A) => void)[], ...args: A) {
     for (const callback of callbacks) {
       try {
         callback(...args);
@@ -111,111 +161,158 @@ export function create(root: TgpuRoot, record: Recorder): Frames {
       }
     }
     callbacks.length = 0;
-  };
+  }
 
-  const settle = (outcome: Outcome) => {
-    const active = recording;
-    recording = undefined; // its callbacks can't record
-    encoder = undefined;
-    callAll(settling, outcome);
-    recording = active;
-  };
-
-  const recordingOf = (time: number, dt: number, index: number) => {
-    const check = (method: string) => {
-      if (frame !== recording) {
-        throw new Error(`${method} can only be called while its frame is recording.`);
+  return {
+    get seconds() {
+      return previous;
+    },
+    errors,
+    begin(now: number, encoder: () => TgpuCommandEncoder): Frame {
+      if (!Number.isFinite(now) || (previous !== undefined && now < previous)) {
+        throw new RangeError(`Frame time must be finite and nondecreasing, got ${now}.`);
       }
-    };
-    const frame: Required<Frame> = {
-      time,
-      dt,
-      index,
-
-      get encoder() {
-        check('encoder');
-        return (encoder ??= root.createCommandEncoder());
-      },
-
-      afterSubmit(callback) {
-        check('afterSubmit');
-        pending.push(callback);
-      },
-
-      onSettle(callback) {
-        check('onSettle');
-        settling.push(callback);
-      },
-
-      submit() {
-        check('submit');
-        if (destroyed) return;
-        let outcome: Outcome = 'discarded';
-        try {
-          encoder?.submit();
-          outcome = 'submitted';
-        } finally {
-          settle(outcome);
-        }
-      },
-    };
-    return frame;
+      seconds = now;
+      const frame: Frame = {
+        index,
+        time: now - (origin ?? now),
+        dt: now - (previous ?? now),
+        get encoder() {
+          check(frame);
+          return encoder();
+        },
+        onSettle(callback) {
+          check(frame);
+          settling.push(callback);
+        },
+        afterSubmit(callback) {
+          check(frame);
+          pending.push(callback);
+        },
+        with({ dt }) {
+          check(frame);
+          return view(frame, dt);
+        },
+      };
+      recording = frame;
+      return frame;
+    },
+    check,
+    settle(outcome: Outcome, resume?: Frame) {
+      recording = undefined;
+      drain(settling, outcome);
+      recording = resume;
+    },
+    finish(completed: boolean) {
+      recording = undefined;
+      if (completed) {
+        origin ??= seconds;
+        previous = seconds;
+        index++;
+        drain(pending);
+      } else pending.length = 0;
+    },
   };
+}
 
+/**
+ * Tracks frames for a host that submits its own encoders.
+ *
+ * @returns a timeline you advance with `begin` and `settle`
+ */
+export function manual(): ManualFrames {
+  const ticks = timeline();
+  let busy = false;
+  return {
+    begin(encoder, seconds) {
+      if (busy) throw new Error('Manual frames cannot overlap.');
+      const frame = ticks.begin(seconds, () => encoder);
+      busy = true;
+      return frame;
+    },
+    settle(frame, outcome) {
+      ticks.check(frame);
+      ticks.settle(outcome);
+      ticks.finish(outcome === 'submitted');
+      busy = false;
+      if (ticks.errors.length) {
+        const first = ticks.errors[0];
+        ticks.errors.length = 0;
+        throw first;
+      }
+    },
+  };
+}
+
+/**
+ * Runs a synchronous recorder with a clock. Borrows the root and creates an encoder on demand.
+ *
+ * @submits always each encoder you use, at `frame.submit()` or when your recorder returns
+ * @param record your frame, recorded into each frame's encoder
+ * @returns a loop you `run` with each frame's time and destroy
+ */
+export function create(root: TgpuRoot, record: (frame: LoopFrame) => void): Frames {
+  const ticks = timeline();
+  const batch = { encoder: undefined as TgpuCommandEncoder | undefined };
+  const encoder = () => (batch.encoder ??= root.createCommandEncoder());
+  let running = false;
+  let destroyed = false;
   const destroy = () => {
     destroyed = true;
   };
+
+  function submit(resume?: Frame) {
+    let outcome: Outcome = 'discarded';
+    try {
+      if (batch.encoder) {
+        batch.encoder.submit();
+        outcome = 'submitted';
+      }
+    } finally {
+      batch.encoder = undefined;
+      ticks.settle(outcome, resume);
+    }
+  }
 
   return {
     run(seconds) {
       if (destroyed) return false;
       if (running) throw new Error('A frame cannot be recorded inside another frame.');
-      if (!Number.isFinite(seconds) || (previous !== undefined && seconds < previous)) {
-        throw new RangeError(`Frame time must be finite and nondecreasing, got ${seconds}.`);
-      }
-
+      const frame = ticks.begin(seconds, encoder) as LoopFrame;
+      frame.submit = () => {
+        ticks.check(frame);
+        if (!destroyed) submit(frame);
+      };
       running = true;
+      const outer = active;
+      active = batch;
       let finished = false;
       try {
-        const time = seconds - (origin ?? seconds);
-        const dt = seconds - (previous ?? seconds);
-        const frame = recordingOf(time, dt, completed);
-        recording = frame;
         const result: unknown = record(frame);
-
         if (typeof (result as PromiseLike<unknown> | undefined)?.then === 'function') {
           throw new TypeError('Frame recorders must be synchronous; prepare async work first.');
         }
-
         if (!destroyed) {
-          frame.submit();
-          recording = undefined;
-          origin ??= seconds;
-          previous = seconds;
-          completed += 1;
-          callAll(pending);
+          submit();
           finished = true;
         }
       } catch (error) {
-        errors.push(error);
+        ticks.errors.unshift(error);
       }
-
-      recording = undefined;
-      settle('discarded');
+      batch.encoder = undefined;
+      if (!finished) ticks.settle('discarded');
+      ticks.finish(finished);
+      active = outer;
       running = false;
-      pending.length = 0;
-      if (errors.length > 0) {
-        const thrown = errors.splice(0);
+      if (ticks.errors.length) {
+        const thrown = ticks.errors.splice(0);
         throw thrown.length === 1 ? thrown[0] : new AggregateError(thrown, 'A frame failed.');
       }
-
       return finished;
     },
-
     get seconds() {
-      return previous;
+      return ticks.seconds;
     },
-
     destroy,
     [Symbol.dispose]: destroy,
   };

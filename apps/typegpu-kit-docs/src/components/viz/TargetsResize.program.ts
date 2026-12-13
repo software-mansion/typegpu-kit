@@ -49,12 +49,13 @@ export function createProgram({ width = 640, height = 360, ratio = 2, resolution
   );
 
   let groups = 0;
-  const hdrGroup = memo((hdr: typeof screen.textures.hdr) => {
+  const hdrGroup = memo((hdr: typeof screen.hdr.output) => {
     groups += 1;
     return gpu.createBindGroup(layout, { hdr });
   });
 
-  const once = screen.textures.hdr;
+  screen.fit();
+  const once = screen.hdr.output;
   gpu.createBindGroup(layout, { hdr: once });
 
   let frames = 0;
@@ -83,14 +84,14 @@ export function createProgram({ width = 640, height = 360, ratio = 2, resolution
 
     /** Whether the group made once holds a destroyed texture. */
     get stale() {
-      return screen.textures.hdr !== once;
+      return screen.hdr.output !== once;
     },
 
     /** A frame: fits the set, then asks `memo` for the bind group. Returns whether it rebuilt. */
     frame() {
       const rebuilt = screen.fit();
       if (rebuilt) rebuilds += 1;
-      hdrGroup(screen.textures.hdr);
+      hdrGroup(screen.hdr.output);
       frames += 1;
       return rebuilt;
     },

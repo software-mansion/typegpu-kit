@@ -12,7 +12,7 @@ import {
 } from '@typegpu/kit';
 import { perlin3d } from '@typegpu/noise';
 import { vec3n } from 'wgpu-matrix';
-import { d, type Configurable, type TgpuRoot } from 'typegpu';
+import { d, std, type Configurable, type TgpuRoot } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createSwarm } from './swarm.ts';
@@ -20,7 +20,36 @@ import { MAX } from './jelly.ts';
 import { water } from './tank.ts';
 import { snow } from './snow.ts';
 import { createBubbles } from './bubbles.ts';
-import { Look, lookOf, Stir, stirOf, timeOf } from './water.ts';
+import { Seen, Look, lookOf, Stir, stirOf, timeOf } from './water.ts';
+
+const ADD: GPUBlendComponent = { srcFactor: 'one', dstFactor: 'one' };
+const REVEAL: GPUBlendComponent = { srcFactor: 'zero', dstFactor: 'one-minus-src' };
+const Behind = d.struct({ depth: d.f32 });
+
+const accumulation = passes.output(d.vec4f, {
+  varyings: Behind,
+  vary: (corner: { position: d.v4f }) => {
+    'use gpu';
+    return Behind({ depth: corner.position.w });
+  },
+  write: (pixel: Seen, behind) => {
+    'use gpu';
+    // McGuire and Bavoil, equation 7. Nearer layers dominate the average.
+    const near = std.abs(behind.depth) / 5;
+    const far = std.abs(behind.depth) / 200;
+    const far2 = far * far;
+    const weight =
+      pixel.color.w * std.clamp(10 / (1e-5 + near * near + far2 * far2 * far2), 0.01, 3000);
+    return pixel.color * weight;
+  },
+});
+const revealage = passes.output(d.f32, {
+  clear: 1,
+  write: (pixel: Seen) => {
+    'use gpu';
+    return pixel.color.w;
+  },
+});
 
 type Vec3 = [number, number, number];
 const zero = (): Vec3 => [0, 0, 0];
@@ -70,14 +99,26 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     noise.inject()(cfg).with(timeOf, time).with(lookOf, look).with(stirOf, stir);
 
   const layered = passes
-    .create(root, screen, {
-      hdr: passes.color,
-      accum: passes.accumulation,
-      reveal: passes.revealage,
+    .create(root, {
+      camera: view,
+      outputs: {
+        accum: { target: screen.accum, write: accumulation, blend: { color: ADD, alpha: ADD } },
+        reveal: {
+          target: screen.reveal,
+          write: revealage,
+          blend: { color: REVEAL, alpha: REVEAL },
+        },
+      },
     })
-    .pipe(view.inject())
     .pipe(fill);
-  const ordered = passes.create(root, screen, { hdr: passes.color }).pipe(view.inject()).pipe(fill);
+  const tank = passes
+    .create(root, {
+      color: screen.hdr,
+      camera: view,
+      shared: [screen.accum, screen.reveal],
+    })
+    .pipe(fill);
+  const ordered = passes.create(root, { color: screen.hdr, camera: view }).pipe(fill);
 
   const sim = clock.fixedStep({ step: 1 / 60, maxSteps: 4 });
   const swarm = createSwarm(root, view, {
@@ -86,31 +127,50 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     step: sim.step,
     count: values.count,
   });
-  const { bubbles, vent } = createBubbles(root, view, { step: sim.step, water: fill });
+  const { bubbles, vent } = createBubbles(root, { step: sim.step, water: fill });
 
-  /** Adds the tank's drawings, in draw order, to either description. */
-  const tankIn = (description: typeof ordered) => [
-    description.add(water),
-    description.add(snow),
-    description.add(swarm.tissue.tentacles),
-    description.add(swarm.tissue.arms),
-    description.add(swarm.tissue.bells),
-    description.add(bubbles.drawing),
+  const translucent = (pass: Pick<typeof layered, 'add'>) => [
+    pass.add(snow),
+    pass.add(swarm.tissue.tentacles),
+    pass.add(swarm.tissue.arms),
+    pass.add(swarm.tissue.bells),
+    pass.add(bubbles.drawing),
   ];
-  const drawings = { layered: tankIn(layered), ordered: tankIn(ordered) };
+  const layers = translucent(layered);
+  const background = tank.add(water);
+  const composite = tank.add(
+    passes.drawing({
+      label: 'composite',
+      ...passes.fullScreen,
+      pixelOf: (vertex: d.Infer<typeof passes.ScreenVertex>) => {
+        'use gpu';
+        const at = d.vec2i(vertex.position.xy);
+        const revealed = std.textureLoad(screen.reveal.$, at, 0).x;
+        if (revealed >= 1) std.discard();
+        const sum = std.textureLoad(screen.accum.$, at, 0);
+        const covered = 1 - revealed;
+        return Seen({ color: d.vec4f((sum.xyz / std.clamp(sum.w, 1e-4, 5e4)) * covered, covered) });
+      },
+      color: passes.shaded,
+      blend: pipelines.blend.over,
+      draw: (pass) => pass.draw(3),
+    }),
+  );
+  const overWater = [background, composite];
+  const inOrder = [background, ...translucent(ordered)];
 
   const glow = bloom.create(root, {
-    source: () => screen.textures.hdr,
+    source: screen.hdr,
     settings: { threshold: 1.1, spread: 1.2 },
   });
   const final = finish.create(root, {
     format: surface.format,
-    source: () => screen.textures.hdr,
+    source: screen.hdr,
     tone: tone.aces,
     settings: { exposure: 1.15, glowIntensity: 0.18, vignette: 0.3 },
     glow,
   });
-  await pipelines.compile([layered, swarm, bubbles, glow, final]);
+  await pipelines.compile([layered, tank, swarm, bubbles, glow, final]);
 
   // Frames keep drawing `layered` until the alternate blend pipelines compile
   let orderedReady = false;
@@ -204,7 +264,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
 
       const compute = frame.encoder.beginComputePass();
       vent(frame.dt);
-      bubbles.spawn(compute);
+      bubbles.spawn(compute, frame);
       swarm.startle(compute);
       for (; unsettled > 0; unsettled--) swarm.step(compute);
       for (let steps = sim.update(frame.dt); steps > 0; steps--) {
@@ -215,10 +275,10 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       compute.end();
 
       if (values.oit || !orderedReady) {
-        layered.record(frame, drawings.layered);
-        layered.composite(frame);
+        layered.record(frame, layers);
+        tank.record(frame, overWater);
       } else {
-        ordered.record(frame, drawings.ordered);
+        ordered.record(frame, inOrder);
       }
 
       glow.record(frame);

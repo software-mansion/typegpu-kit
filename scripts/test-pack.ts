@@ -301,11 +301,7 @@ try {
       { esbuild: 12_900, vite: 17_100 },
     ],
     ['lighting', "export { WHITE } from '@typegpu/kit/lighting';", { esbuild: 5_950, vite: 6_950 }],
-    [
-      'passes',
-      "export { color, depth } from '@typegpu/kit/passes';",
-      { esbuild: 4_500, vite: 2_000 },
-    ],
+    ['passes', "export { shaded } from '@typegpu/kit/passes';", { esbuild: 4_500, vite: 2_700 }],
     ['dof', "export { defaults } from '@typegpu/kit/dof';", { esbuild: 5_500, vite: 2_250 }],
     ['bloom', "export { defaults } from '@typegpu/kit/bloom';", { esbuild: 1_050, vite: 1_250 }],
     ['taa', "export { defaults } from '@typegpu/kit/taa';", { esbuild: 7_350, vite: 2_850 }],

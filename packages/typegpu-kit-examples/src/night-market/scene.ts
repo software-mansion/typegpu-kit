@@ -8,7 +8,6 @@ import {
   lighting,
   passes,
   pipelines,
-  pointShadow,
   table,
   taa,
   targets,
@@ -168,26 +167,29 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     settings: MOON,
     points: { table: lamps },
     shadow: { eye: view, cascades: 2, far: 40, size: 1024 },
-    pointShadow: pointShadow.define({ count: 4, filter: 9, enabled: () => values.shadows }),
+    pointShadow: lighting.pointShadow({
+      resizable: true,
+      count: 4,
+      filter: 9,
+      enabled: () => values.shadows,
+    }),
   });
   const aa = taa.create(root, {
-    source: () => screen.textures.hdr,
-    motion: () => screen.textures.motion,
-    depth: () => screen.textures.depth,
+    source: screen.hdr,
+    motion: screen.motion,
+    depth: screen.depth,
     camera: view,
   });
   // Beneath a drawing's own fills, so the ground shades with the market's lighting
   const scene = passes
-    .create(
-      root,
-      screen,
-      { hdr: passes.color, motion: taa.motion, depth: passes.depth },
-      {
-        jitter: aa.jitter,
-        shared: { shadow: light.shadow.part, pointShadow: light.pointShadow.part },
-      },
-    )
-    .pipe(view.inject())
+    .create(root, {
+      color: screen.hdr,
+      depth: screen.depth,
+      camera: view,
+      outputs: { motion: { target: screen.motion, write: taa.motion } },
+      jitter: aa.jitter,
+      shared: [light.pointShadow.part],
+    })
     .beneath(light.inject());
 
   const time = root.createUniform(d.f32);
@@ -198,8 +200,8 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     seller: market.seller,
     customer: market.customer,
   });
-  const rain = createRain(root, view, { step: sim.step });
-  const fire = createFire(root, view, { step: sim.step, at: FIRE });
+  const rain = createRain(root, { step: sim.step });
+  const fire = createFire(root, { step: sim.step, at: FIRE });
 
   // The lights that cast take the first slots, the lantern and fire first, then the sign lamps
   const swing = pendulum();
@@ -235,15 +237,20 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   const eye = cameras.eyeOf(view.goal, vec3.create());
   const ahead = vec3.normalize(vec3.subtract(view.goal.target, eye));
   const potions = vec3.dot(vec3.subtract(market.potions, eye), ahead);
-  const blur = dof.create(root, view, {
+  const blur = dof.create(root, {
+    camera: view,
     source: aa,
-    depth: () => screen.textures.depth,
-    pull: PULL,
+    depth: screen.depth,
+    autofocus: { pull: PULL },
     settings: { focus: potions, aperture: values.aperture, limit: LIMIT },
   });
 
   // Depth of field reads TAA's output, and bloom and the final pass read the blur while it is on
-  const picture = () => (values.dof ? blur.output : aa.output);
+  const picture = {
+    get output() {
+      return values.dof ? blur.output : aa.output;
+    },
+  };
   const glow = bloom.create(root, { source: picture, settings: BLOOM });
   const final = finish.create(root, {
     format: surface.format,
@@ -271,7 +278,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       aperture: { label: 'aperture (m)', min: 0.02, max: 0.6, step: 0.01 },
     },
     write() {
-      light.pointShadow.resize(values.map);
+      light.pointShadow.setSize(values.map);
       aa.enable(values.taa);
       blur.settings.patch({ aperture: values.aperture });
     },
@@ -326,8 +333,8 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
 
       const compute = frame.encoder.beginComputePass();
       people.animate(compute, seconds);
-      fire.spawn(compute);
-      rain.spawn(compute);
+      fire.spawn(compute, frame);
+      rain.spawn(compute, frame);
       for (let step = 0; step < steps; step++) {
         fire.step(compute);
         rain.step(compute);

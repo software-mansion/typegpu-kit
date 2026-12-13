@@ -1,11 +1,10 @@
 import type { TgpuCommandEncoder } from 'typegpu';
 import { describe, expect, it, vi } from 'vitest';
-import { onSettle } from '../src/encoderSubmit.ts';
-import { type Frame } from '../src/frames.ts';
-import { frames } from '../src/index.ts';
+import * as frames from '../src/frames.ts';
+import type { Frame, LoopFrame } from '../src/frames.ts';
 import { recordingRoot } from '../src/testing.ts';
 
-const refuses = (frame: Required<Frame>) => {
+const refuses = (frame: LoopFrame) => {
   const uses = [
     () => frame.encoder,
     () => frame.submit(),
@@ -152,7 +151,7 @@ describe('frame.submit', () => {
 
   it('refuses a kept frame and calls from a settling hook', () => {
     const { root, log } = recordingRoot();
-    const kept: Required<Frame>[] = [];
+    const kept: LoopFrame[] = [];
     const loop = frames.create(root, (frame) => {
       kept.forEach(refuses);
       kept.push(frame);
@@ -164,22 +163,174 @@ describe('frame.submit', () => {
   });
 });
 
-it('settles a custom frame through afterSubmit, and an encoder alone at once', () => {
+it('settles a bare encoder immediately and delegates a frame to its batch', () => {
   const { root } = recordingRoot();
   const encoder = root.createCommandEncoder();
-  const hooks: (() => void)[] = [];
-  const custom: Frame = {
-    encoder,
-    time: 0,
-    dt: 0,
-    index: 0,
-    afterSubmit: (callback) => void hooks.push(callback),
-    submit: () => encoder.submit(),
-  };
   const settled = vi.fn();
-  onSettle(custom, settled);
-  expect(settled).not.toHaveBeenCalled();
-  expect(hooks).toEqual([settled]); // the callback itself, so a steady frame allocates nothing
-  onSettle(encoder, settled);
-  expect(settled.mock.calls).toEqual([[]]);
+  expect(frames.encoderOf(encoder)).toBe(encoder);
+  frames.onSettle(encoder, settled);
+  frames
+    .create(root, (frame) => {
+      frames.onSettle(frame, settled);
+      expect(settled.mock.calls).toEqual([['submitted']]);
+      frame.afterSubmit(() => settled('idle'));
+    })
+    .run(0);
+  expect(settled.mock.calls).toEqual([['submitted'], ['discarded'], ['idle']]);
+});
+
+describe('frames.manual', () => {
+  it('counts only successful ticks and never submits the borrowed encoder', () => {
+    const { root, log } = recordingRoot();
+    const host = frames.manual();
+    const seen: string[] = [];
+    const run = (now: number, outcome: frames.Outcome) => {
+      const encoder = root.createCommandEncoder();
+      const f = host.begin(encoder, now);
+      expect('submit' in f).toBe(false);
+      const view = f.with({ dt: 1 }).with({ dt: 2 });
+      expect(frames.identityOf(view)).toBe(f);
+      expect(frames.encoderOf(view)).toBe(encoder);
+      expect(view.dt).toBe(2);
+      view.onSettle((result) => seen.push(result));
+      f.afterSubmit(() => seen.push('finished'));
+      host.settle(f, outcome);
+      return [f.time, f.dt, f.index];
+    };
+    expect(run(2, 'discarded')).toEqual([0, 0, 0]);
+    expect(run(3, 'submitted')).toEqual([0, 0, 0]);
+    expect(run(4, 'discarded')).toEqual([1, 1, 1]);
+    expect(run(5, 'submitted')).toEqual([2, 2, 1]);
+    expect(seen).toEqual([
+      'discarded',
+      'submitted',
+      'finished',
+      'discarded',
+      'submitted',
+      'finished',
+    ]);
+    expect(log.submissions).toBe(0);
+    for (const time of [4, Infinity, NaN]) expect(() => run(time, 'submitted')).toThrow(RangeError);
+  });
+
+  it('rejects overlap, foreign frames, views, reentry and stale frames', () => {
+    const { root } = recordingRoot();
+    const host = frames.manual();
+    const begin = () => host.begin(root.createCommandEncoder(), 0);
+    const frame = begin();
+    const view = frame.with({ dt: 0 });
+    for (const dt of [-1, NaN, Infinity]) expect(() => view.with({ dt })).toThrow(RangeError);
+    expect(begin).toThrow('overlap');
+    expect(() => host.settle(view, 'submitted')).toThrow('closed');
+    frames
+      .create(root, (other) => {
+        expect(() => host.settle(other, 'submitted')).toThrow('foreign');
+      })
+      .run(0);
+    const closed = () => {
+      expect(() => host.settle(frame, 'submitted')).toThrow('closed');
+      for (const f of [frame, view]) {
+        expect(() => f.encoder).toThrow('closed');
+        expect(() => f.onSettle(vi.fn())).toThrow('closed');
+        expect(() => f.afterSubmit(vi.fn())).toThrow('closed');
+        expect(() => f.with({ dt: 1 })).toThrow('closed');
+      }
+    };
+    const reenter = vi.fn(() => {
+      closed();
+      expect(begin).toThrow('overlap');
+    });
+    frame.onSettle(reenter);
+    view.afterSubmit(reenter);
+    host.settle(frame, 'submitted');
+    expect(reenter).toHaveBeenCalledTimes(2);
+    closed();
+    const next = begin();
+    closed();
+    host.settle(next, 'discarded');
+  });
+
+  it('drains both queues in order, advances time and rethrows the first error', () => {
+    const { root } = recordingRoot();
+    const host = frames.manual();
+    const f = host.begin(root.createCommandEncoder(), 10);
+    const first = new Error('first');
+    const seen: number[] = [];
+    f.afterSubmit(() => {
+      seen.push(3);
+      throw new Error('last');
+    });
+    f.onSettle(() => {
+      seen.push(1);
+      throw first;
+    });
+    f.with({ dt: 0 }).onSettle(() => seen.push(2));
+    f.afterSubmit(() => seen.push(4));
+    expect(() => host.settle(f, 'submitted')).toThrow(first);
+    expect(seen).toEqual([1, 2, 3, 4]);
+    const next = host.begin(root.createCommandEncoder(), 11);
+    expect([next.time, next.dt, next.index]).toEqual([1, 1, 1]);
+    host.settle(next, 'discarded');
+  });
+});
+
+it('guards uploads across passes and views until the encoder changes', () => {
+  const { root, log } = recordingRoot();
+  const guard = frames.uploadGuard('duplicate');
+  const host = frames.manual();
+  const manual = host.begin(root.createCommandEncoder(), 0);
+  const a = manual.encoder.beginComputePass();
+  guard(true, a, manual.encoder);
+  a.end();
+  const b = manual.encoder.beginComputePass();
+  expect(() => guard(true, b, manual.with({ dt: 0 }).encoder)).toThrow('duplicate');
+  b.end();
+  host.settle(manual, 'discarded');
+  const seen: string[] = [];
+  frames
+    .create(root, (f) => {
+      const v = f.with({ dt: 0 });
+      expect(frames.identityOf(v)).toBe(f);
+      const before = v.encoder;
+      const pass = before.beginComputePass();
+      guard(true, pass);
+      pass.end();
+      frames
+        .create(root, (inner) => {
+          expect(() => guard(true, undefined, inner.encoder)).not.toThrow();
+        })
+        .run(0);
+      expect(() => guard(true)).toThrow('duplicate');
+      v.onSettle((outcome) => seen.push(outcome));
+      v.afterSubmit(() => seen.push('tick'));
+      v.submit();
+      expect(f.encoder).not.toBe(before);
+      expect(() => guard(true)).not.toThrow();
+      f.onSettle((outcome) => seen.push(outcome));
+    })
+    .run(0);
+  expect(seen).toEqual(['submitted', 'submitted', 'tick']);
+  expect(log.submissions).toBe(3);
+});
+
+it('keeps the original submission failure first when cleanup also fails', () => {
+  const { root } = recordingRoot();
+  const original = new Error('submit');
+  const cleanup = new Error('cleanup');
+  const after = vi.fn();
+  const settled = vi.fn();
+  const loop = frames.create(root, (frame) => {
+    vi.spyOn(frame.encoder, 'submit').mockImplementation(() => {
+      throw original;
+    });
+    frame.onSettle(() => {
+      throw cleanup;
+    });
+    frame.onSettle(settled);
+    frame.afterSubmit(after);
+  });
+  expect(() => loop.run(0)).toThrow(expect.objectContaining({ errors: [original, cleanup] }));
+  expect(settled.mock.calls).toEqual([['discarded']]);
+  expect(after).not.toHaveBeenCalled();
+  expect(loop.seconds).toBeUndefined();
 });

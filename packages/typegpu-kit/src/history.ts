@@ -21,12 +21,11 @@ import {
   type TgpuRoot,
   type UniformFlag,
 } from 'typegpu';
-import { onSettle } from './encoderSubmit.ts';
-import type { Frame, Outcome } from './frames.ts';
+import { encoderOf, onSettle, type Frame, type Outcome } from './frames.ts';
 import { byStage } from './inject.ts';
 
 /** Selects which frame resolved code reads. `previously` resolves code with `'previous'`. */
-export const epoch = tgpu.slot<'current' | 'previous'>('current');
+export const epoch = /* @__PURE__ */ tgpu.slot<'current' | 'previous'>('current');
 
 /**
  * Supplies `current` to an accessor, or `previous` in code compiled with `previously`. Use it as
@@ -90,8 +89,9 @@ export interface History<T extends d.AnyWgslData, U extends Usage = 'storage'> e
    * before passes and kernels that read or update the state. A write without a following `record`
    * never becomes current, and a frame that does not submit leaves it for the next. A write after
    * `record` leaves the recorded frame as it was and waits for a record in a later submit.
+   * A bare encoder counts as submitted immediately.
    */
-  record(frame: Frame): void;
+  record(frame: Frame | TgpuCommandEncoder): void;
   /** Destroys the buffers. */
   destroy(): void;
 }
@@ -160,13 +160,12 @@ export function create<T extends d.AnyWgslData, U extends Usage>(
   const bytes = new ArrayBuffer(stagedGpu.size);
   let written = 0;
   let uploaded = 0;
-  let recorded = 0;
   let landed = 0;
-  // The encoder whose copy reads `staged`, until it settles
-  let reader: TgpuCommandEncoder | undefined;
-  const settle = (outcome: Outcome = 'submitted') => {
-    if (outcome === 'submitted') landed = recorded;
-    reader = undefined;
+  // Keep the staging buffer unchanged until its recorded copy settles.
+  let pending = false;
+  const settle = (outcome: Outcome) => {
+    if (outcome === 'submitted') landed = uploaded;
+    pending = false;
   };
 
   return {
@@ -181,17 +180,17 @@ export function create<T extends d.AnyWgslData, U extends Usage>(
     },
 
     record(frame) {
-      const { encoder } = frame;
+      const encoder = encoderOf(frame);
       previous.copyFrom(current as never, encoder);
       if (landed === written) return;
       // An earlier copy in this encoder still reads `staged`, so a newer write waits for its submit
-      if (reader !== encoder && uploaded !== written) {
+      if (!pending && uploaded !== written) {
         queue.writeBuffer(stagedGpu, 0, bytes);
         uploaded = written;
       }
-      reader = encoder;
       current.copyFrom(staged as never, encoder);
-      recorded = uploaded;
+      if (pending) return;
+      pending = true;
       onSettle(frame, settle);
     },
 

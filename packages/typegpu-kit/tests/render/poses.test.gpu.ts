@@ -1,8 +1,11 @@
-import { frames, history } from '@typegpu/kit';
+import * as pipelines from '../../src/pipelines.ts';
+import * as frames from '../../src/frames.ts';
+import * as history from '../../src/history.ts';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { expect, it } from 'vitest';
-import { meshPool, poses } from '../../src/index.ts';
+import * as meshPool from '../../src/render/meshPool.ts';
+import * as poses from '../../src/render/poses.ts';
 import { jointHalf, Pose, poseJoints } from '../../src/render/skinning.ts';
 import { bend, blade, leg, rest, shin, slow, sway } from './leg.ts';
 
@@ -95,6 +98,8 @@ async function posing<P extends poses.Poses>(
     .pipe(figures.inject())
     .createComputePipeline({ compute: vertices });
   const rowing = root.pipe(figures.inject()).createComputePipeline({ compute: joints });
+
+  await pipelines.compile([figures, reading, rowing], { maxInFlight: 1 });
 
   let now = 0;
   let count = 0;

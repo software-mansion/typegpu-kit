@@ -2,15 +2,13 @@ import {
   passes,
   pipelines,
   targets,
-  type CameraBase,
+  type cameras,
   type Frame,
   type SizeSource,
 } from '@typegpu/kit';
-import { d, type TgpuRoot } from 'typegpu';
-import { pictureGroups, sample } from './picture.ts';
+import { d, std, type TgpuRoot } from 'typegpu';
 
 const Seen = d.struct({ color: d.vec4f });
-const CLEARED = { clear: ['picture'] } as const;
 
 /**
  * Draws translucent matter such as smoke at reduced resolution to lower fragment cost. Renders
@@ -18,7 +16,7 @@ const CLEARED = { clear: ['picture'] } as const;
  */
 export function createLowRes(
   root: TgpuRoot,
-  view: CameraBase,
+  view: cameras.View,
   options: { size: SizeSource; scale: number },
 ) {
   const { size, scale } = options;
@@ -26,31 +24,33 @@ export function createLowRes(
     picture: { format: 'rgba16float', sampled: true, scale },
     depth: { format: 'depth24plus', scale },
   });
-  const occluders = passes
-    .create(root, low, { depth: passes.depth }, { label: 'smoke depth' })
-    .pipe(view.inject());
-  const matter = passes
-    .create(root, low, { picture: passes.color, depth: passes.depth }, { label: 'smoke' })
-    .pipe(view.inject());
+  const cleared = { clear: [low.picture] };
+  const occluders = passes.create(root, { camera: view, depth: low.depth, label: 'smoke depth' });
+  const matter = passes.create(root, {
+    camera: view,
+    color: low.picture,
+    depth: low.depth,
+    label: 'smoke',
+  });
 
-  const groupOf = pictureGroups(root);
+  const smooth = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
   const over: passes.Drawing<typeof passes.ScreenVertex, d.Infer<typeof Seen>> = {
     ...passes.fullScreen,
     label: 'smoke over',
     pixelOf: (corner) => {
       'use gpu';
-      return Seen({ color: sample(corner.uv) });
+      return Seen({ color: std.textureSampleLevel(low.picture.$, smooth.$, corner.uv, 0) });
     },
     color: passes.shaded,
     blend: pipelines.blend.over,
     depthStencil: { depthWriteEnabled: false, depthCompare: 'always' },
     draw(pass) {
-      pass.setBindGroup(groupOf(low.textures.picture));
       pass.draw(3);
     },
   };
 
   return {
+    picture: low.picture,
     /** Add foreground occluders. Draws only their depth. */
     occluders,
     /** Add matter with premultiplied blending. */
@@ -61,7 +61,7 @@ export function createLowRes(
     record(frame: Frame, foreground: readonly passes.Drawn[], drawn: passes.Drawn) {
       low.fit();
       occluders.record(frame, foreground);
-      matter.record(frame, drawn, CLEARED);
+      matter.record(frame, drawn, cleared);
     },
     initAsync: () => pipelines.compile([occluders, matter]),
     destroy() {

@@ -2,7 +2,8 @@ import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { meshes } from '@typegpu/kit/geometry';
 import { d, tgpu } from 'typegpu';
 import { expect, it } from 'vitest';
-import { meshPool } from '../../src/index.ts';
+import * as meshPool from '../../src/render/meshPool.ts';
+import * as shading from '../../src/render/shading.ts';
 
 it('bakes one shape added twice, around another, into each mesh its own ranges and box', async () => {
   const root = await gpuRoot();
@@ -12,7 +13,8 @@ it('bakes one shape added twice, around another, into each mesh its own ranges a
   pool.add(meshes.plane());
   const second = pool.add(brick);
 
-  const { vertexCount } = brick;
+  const geometry = meshPool.source(pool, second);
+  const { vertexCount } = geometry;
   const Baked = d.struct({ first: d.vec3f, second: d.vec3f, shape: d.vec3f });
   const output = root.createBuffer(d.arrayOf(Baked, vertexCount)).$usage('storage');
   const boxes = root.createBuffer(d.arrayOf(meshPool.Box, 2)).$usage('storage');
@@ -23,8 +25,8 @@ it('bakes one shape added twice, around another, into each mesh its own ranges a
       'use gpu';
       const i = gid.x;
       out.$[i] = Baked({
-        first: meshPool.positionAt(first.baseVertex + i),
-        second: meshPool.positionAt(second.baseVertex + i),
+        first: geometry.positionAt(first.baseVertex + i),
+        second: geometry.vertexAt(geometry.baseVertex + i).position,
         shape: brick.vertexAt(i).position,
       });
       if (i === 0) {
@@ -33,7 +35,7 @@ it('bakes one shape added twice, around another, into each mesh its own ranges a
       }
     },
   );
-  const reading = root.pipe(pool.inject()).createComputePipeline({ compute: kernel });
+  const reading = root.pipe(geometry.inject()).createComputePipeline({ compute: kernel });
   reading.dispatchWorkgroups(vertexCount);
 
   for (const { first: a, second: b, shape } of await output.read()) {
@@ -49,5 +51,35 @@ it('bakes one shape added twice, around another, into each mesh its own ranges a
     indices.slice(mesh.firstIndex, mesh.firstIndex + mesh.indexCount);
   expect(own(second)).toEqual(own(first));
   expect(new Set(own(first)).size).toBe(vertexCount);
+  root.destroy();
+});
+
+it('unfolds normals, reconstructs world coordinates and evaluates GGX', async () => {
+  const root = await gpuRoot();
+  const result = root.createMutable(d.arrayOf(d.vec4f, 4));
+  const compute = tgpu.computeFn({ workgroupSize: [1] })(() => {
+    'use gpu';
+    const pole = shading.octEncode(d.vec3f(0, 0, -1));
+    result.$[0] = d.vec4f(pole, shading.octEncode(d.vec3f(0, 0, 1)));
+    result.$[1] = d.vec4f(shading.octDecode(pole), shading.ggx(d.f32(1), 0.25));
+    const folded = shading.octEncode(d.vec3f(-0.6, 0, -0.8));
+    result.$[2] = d.vec4f(shading.octDecode(folded), shading.ggx(0.5, 0.25));
+    const inverse = d.mat4x4f(
+      d.vec4f(1, 0, 0, 0),
+      d.vec4f(0, 1, 0, 0),
+      d.vec4f(0, 0, 1, 0),
+      d.vec4f(2, 0, 0, 2),
+    );
+    result.$[3] = d.vec4f(shading.reconstructWorldPos(d.vec2f(0.25, 0.125), 0.5, inverse), 1);
+  });
+  root.createComputePipeline({ compute }).dispatchWorkgroups(1);
+  const [encoded, pole, folded, world] = await result.read();
+  expect([...encoded]).toEqual([1, 1, 0, 0]);
+  expect([...pole]).toEqual([0, 0, -1, 4]);
+  expect(folded.x).toBeCloseTo(-0.6, 5);
+  expect(folded.y).toBeCloseTo(0, 5);
+  expect(folded.z).toBeCloseTo(-0.8, 5);
+  expect(folded.w).toBeCloseTo(0.25 / 0.8125 ** 2, 5);
+  expect([...world]).toEqual([0.75, 0.375, 0.25, 1]);
   root.destroy();
 });

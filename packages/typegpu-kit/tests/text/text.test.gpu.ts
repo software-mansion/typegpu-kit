@@ -1,9 +1,17 @@
-import { cameras, passes, targets } from '@typegpu/kit';
+import * as frames from '../../src/frames.ts';
+import type { Font, Place, TextSet } from '../../src/text/text.ts';
+import * as cameras from '../../src/cameras.ts';
+import * as passes from '../../src/passes.ts';
+import * as targets from '../../src/targets.ts';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { expect, it } from 'vitest';
-import { font, typeset, text, type Font, type Place, type TextSet } from '../../src/index.ts';
-import { inter } from './inter.ts';
+import * as text from '../../src/text/text.ts';
+import { readFileSync } from 'node:fs';
+const inter = text.read(
+  readFileSync(new URL('../../fonts/inter.json', import.meta.url), 'utf8'),
+  readFileSync(new URL('../../fonts/inter.rgba', import.meta.url)),
+);
 
 const WIDTH = 128;
 const HEIGHT = 64;
@@ -41,7 +49,19 @@ const described = (root: TgpuRoot, pixelRatio: number) => {
     { width: WIDTH, height: HEIGHT, pixelRatio },
     { color: { format: 'rgba8unorm' } },
   );
-  return { screen, into: passes.create(root, screen, { color: passes.color }) };
+  screen.fit();
+  return {
+    screen,
+    into: passes.create(root, {
+      color: {
+        width: screen.width,
+        height: screen.height,
+        pixelRatio: screen.pixelRatio,
+        format: screen.color.format,
+        view: () => screen.color.view,
+      },
+    }),
+  };
 };
 const intoOf = (root: TgpuRoot, pixelRatio: number) => {
   const made = targetsOf.get(root) ?? new Map<number, ReturnType<typeof described>>();
@@ -54,14 +74,16 @@ const intoOf = (root: TgpuRoot, pixelRatio: number) => {
 /** Draws `labels` alone into a cleared target of `pixelRatio` and reads it back. */
 async function drawn(root: TgpuRoot, labels: TextSet, pixelRatio = 1) {
   const { screen, into } = intoOf(root, pixelRatio);
-  const encoder = root.createCommandEncoder();
+  const host = frames.manual();
+  const frame = host.begin(root.createCommandEncoder(), 0);
   const words = into.add(labels.drawing);
-  const pass = into.begin(encoder);
+  const pass = into.begin(frame);
   words.draw(pass);
   pass.end();
-  encoder.submit();
+  frame.encoder.submit();
+  host.settle(frame, 'submitted');
 
-  return readPixels(root, root.unwrap(screen.textures.color));
+  return readPixels(root, root.unwrap(screen.color.output));
 }
 
 /** The atlas's median at a uv, filtered as a linear sampler filters it, from 0 to 1. */
@@ -96,7 +118,7 @@ const clamp = (value: number, from: number, to: number, size: number) =>
  * atlas's median, the greatest where quads overlap, or -1 where none lies.
  */
 function reference(sans: Font, size = SIZE) {
-  const laid = typeset.create(8).set(sans, WORD, { em: size, ...LEFT });
+  const laid = text.typesetter(8).set(sans, WORD, { em: size, ...LEFT });
   const { width, height } = inter.data.atlas;
   const glyphs = Object.values(inter.data.glyphs);
   const medians = new Float32Array(WIDTH * HEIGHT).fill(-1);
@@ -197,7 +219,7 @@ const above = new Float32Array([1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, -10, 
 
 it('covers the pixels the atlas says the glyphs cover, and no others', async () => {
   const root = await gpuRoot();
-  const sans = font.create(root, inter);
+  const sans = text.font(root, inter);
   const camera = cameras.custom(root);
   const labels = word(root, camera, sans, text.screen, [ANCHOR[0], ANCHOR[1], 0.5]);
 
@@ -231,7 +253,7 @@ it('covers the pixels the atlas says the glyphs cover, and no others', async () 
 
 it('lands the same pixels from the camera, facing it, pinned and on the ground', async () => {
   const root = await gpuRoot();
-  const sans = font.create(root, inter);
+  const sans = text.font(root, inter);
   const camera = cameras.custom(root);
   const [x, y] = ANCHOR;
 
@@ -255,7 +277,7 @@ it('lands the same pixels from the camera, facing it, pinned and on the ground',
 
 it('sizes screen and pinned text in points, times the pixel ratio of the pass', async () => {
   const root = await gpuRoot();
-  const sans = font.create(root, inter);
+  const sans = text.font(root, inter);
   const camera = cameras.custom(root);
   const [x, y] = ANCHOR;
   camera.write(front, ortho(1, 20));
@@ -275,7 +297,7 @@ it('sizes screen and pinned text in points, times the pixel ratio of the pass', 
 
 it('outlines small text only as far as the atlas reaches, where a fixed width boxes each glyph', async () => {
   const root = await gpuRoot();
-  const sans = font.create(root, inter);
+  const sans = text.font(root, inter);
   const camera = cameras.custom(root);
   const small = 10; // a reach of one pixel with the shipped bake
   const at = [ANCHOR[0], ANCHOR[1], 0.5] as const;
@@ -302,7 +324,7 @@ it('outlines small text only as far as the atlas reaches, where a fixed width bo
 
 it('moves and recolours a label with patch, and clears what shorter text leaves', async () => {
   const root = await gpuRoot();
-  const sans = font.create(root, inter);
+  const sans = text.font(root, inter);
   const camera = cameras.custom(root);
   const labels = word(root, camera, sans, text.screen, [ANCHOR[0], ANCHOR[1], 0.5]);
   const before = await drawn(root, labels);
@@ -326,7 +348,7 @@ it('moves and recolours a label with patch, and clears what shorter text leaves'
 
 it('draws quads a kernel copies from another set like CPU layout, and hides a label it erases', async () => {
   const root = await gpuRoot();
-  const sans = font.create(root, inter);
+  const sans = text.font(root, inter);
   const camera = cameras.custom(root);
   const expected = word(root, camera, sans, text.screen, [ANCHOR[0], ANCHOR[1], 0.5]);
   const baseline = await drawn(root, expected);
@@ -386,7 +408,7 @@ const upper = (fragment: text.Fragment) => {
 
 it('places by a scale per label, and shades per glyph and by where in the label', async () => {
   const root = await gpuRoot();
-  const sans = font.create(root, inter);
+  const sans = text.font(root, inter);
   const camera = cameras.custom(root);
   const at = [ANCHOR[0], ANCHOR[1], 0.5] as const;
   const baseline = await drawn(root, word(root, camera, sans, text.screen, at));

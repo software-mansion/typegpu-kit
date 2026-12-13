@@ -3,7 +3,7 @@ title: Connecting modules
 description: How a shader in one module reads the buffers and textures of another, and how the kit's own modules do it.
 readFirst:
   page: concepts/how-the-kit-works
-  for: for the frame and the seven rules every module follows
+  for: for the frame and the eight rules every module follows
 ---
 
 import Inject from '../../../components/viz/Inject.astro';
@@ -72,7 +72,8 @@ Each module's card lists its placeholders.
 A module that takes a `'use gpu'` function, such as particles' `update` or bloom's `bright`, builds its pipelines without knowing what the function reads. A member the function calls needs nothing more. For a placeholder, pipe its fill into the function itself:
 
 ```ts
-const dust = particles.create(root, view, {
+const dust = particles.create(root, {
+  camera: view,
   capacity: 2048,
   step,
   shade: tgpu.fn(puff).pipe(light.inject()), // reads the sun
@@ -83,11 +84,11 @@ Particles' `update`, `born`, `died` and `place`, a trail's `width` and `shade`, 
 
 ## Resources that are replaced
 
-A fill binds a fixed resource, so replacing the resource would need a new pipeline. A resource that is replaced, such as a texture that follows the screen size or each new camera frame, goes in a [`bindings`](/kit/bindings/) part instead. Your program shares every part into one layout before the pipelines that read the parts are built. It then sets that layout's group on each pass.
+A fill binds a fixed resource, so replacing the resource would need a new pipeline. A resource that is replaced, such as a texture that follows the screen size or each new camera frame, goes in a [`bindings`](/kit/targets/#bindings) part instead. Use `bindings.share(root, [part, screen.hdr])` to combine parts in a layout. Each part keeps its own shader accessors and can join other layouts too. It then sets that layout's group on each pass.
 
-- [Ambient occlusion](/kit/ao/) and [depth of field](/kit/dof/) keep their textures in parts, because they follow the depth's size.
-- A [live video](/kit/video/#without-a-copy) binds each camera frame through its part.
-- `passes.create(…, { shared: { ao: occlusion.part } })` shares the parts, sets their group on every pass the description opens and fills them in the pipelines it builds.
+- [Ambient occlusion](/kit/environment/#ao) and [depth of field](/kit/dof/) keep their textures in parts, because they follow the depth's size.
+- A [live video](/kit/images/#without-a-copy) binds each camera frame through its part.
+- `passes.create(…, { shared: [occlusion] })` shares the parts, sets their group on every pass the description opens and fills them in the pipelines it builds.
 
 ## Missing fills
 
@@ -97,11 +98,11 @@ A pipeline that reads a placeholder nothing filled fails at first use or in `ini
 const wind = tgpu.accessor(d.vec2f, unfilled('the wind', 'weather', 'a `createWeather`'));
 ```
 
-Some parts must be shared. A pipeline that reads one nobody shared throws as it builds, and the error names the call to add. If the part is shared but a pass description wasn't given it, the draw throws instead, because the pass has no group for it.
+A pipeline that reads `part.$` needs the shared layout's fill when it builds. The pass also needs the matching bind group when it draws. A pass description with `shared` supplies both.
 
 ## All three together
 
-Ambient occlusion and lighting use every way of connecting. The occlusion reaches the lighting through a callback. Both read the camera through a hook. The occlusion's texture sits in a shared part, because a resize of the depth replaces it. The scene fills its shared parts in every pipeline it builds, so the callback needs no fill of its own:
+Ambient occlusion and lighting use every way of connecting. The occlusion reaches the lighting through a callback. Both read the camera through a hook. The occlusion's texture sits in a shared part, because a resize of the depth replaces it. The scene shares the part and pipes `occlusion.inject()` into its pipelines to fill `ao.at`:
 
 ```ts twoslash
 import { d, tgpu } from 'typegpu';
@@ -120,7 +121,7 @@ const early = targets.create(root, surface, {
 // ---cut---
 import { ao, lighting, passes, shading } from '@typegpu/kit';
 
-const occlusion = ao.create(root, view, { depth: () => early.textures.depth });
+const occlusion = ao.create(root, view, { depth: early.depth });
 
 const sky = (material: shading.Material, point: shading.Point) => {
   'use gpu';
@@ -131,14 +132,14 @@ const light = lighting.create(root, {
 });
 
 const scene = passes
-  .create(
-    root,
-    screen,
-    { hdr: passes.color, depth: passes.depth },
-    { shared: { ao: occlusion.part } }, // a part
-  )
-  .pipe(view.inject()) // a hook
+  .create(root, {
+    color: screen.hdr,
+    depth: screen.depth,
+    camera: view,
+    shared: [occlusion],
+  })
+  .pipe(occlusion.inject())
   .pipe(light.inject()); // placeholders: the sun, the lights, the shadow
 ```
 
-[Ambient occlusion](/kit/ao/) runs this scene in full, and [Write a module](/tutorials/write-a-module/) builds a module of your own.
+[Ambient occlusion](/kit/environment/#ao) runs this scene in full, and [Write a module](/tutorials/write-a-module/) builds a module of your own.

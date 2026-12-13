@@ -1,6 +1,8 @@
 import { d, tgpu } from 'typegpu';
 import { describe, expect, it } from 'vitest';
-import { cameras, frames, picker } from '../src/index.ts';
+import * as cameras from '../src/cameras.ts';
+import * as frames from '../src/frames.ts';
+import * as picker from '../src/picker.ts';
 import { recordingRoot } from '../src/testing.ts';
 import { recorded } from './recorded.ts';
 
@@ -176,4 +178,30 @@ describe('picker', () => {
       'The largest capacity it allows is 256.',
     );
   });
+});
+
+it('picks through a defined view and retries a discarded manual capture', async () => {
+  const { root, log } = recordingRoot();
+  const size = { width: 100, height: 100 };
+  const camera = cameras.orbit(root, { size, target: [0, 0, 0], distance: 5 });
+  const view = cameras.define({
+    current: () => {
+      'use gpu';
+      return camera.uniform.$;
+    },
+  });
+  const hits = picker.create(root, view, { size, position, capacity: 1 });
+  const host = frames.manual();
+  const result = hits.result.next();
+  for (const outcome of ['discarded', 'submitted'] as const) {
+    const frame = host.begin(root.createCommandEncoder(), 0);
+    const pass = frame.encoder.beginComputePass();
+    hits.pick(pass, 0.5, 0.5);
+    pass.end();
+    hits.result.capture(frame);
+    if (outcome === 'submitted') frame.encoder.submit();
+    host.settle(frame, outcome);
+  }
+  await expect(result).resolves.toBeNull();
+  expect(log.events.filter((e) => e === 'copy-buffer')).toHaveLength(2);
 });

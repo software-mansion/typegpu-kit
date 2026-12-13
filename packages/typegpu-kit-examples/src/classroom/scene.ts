@@ -1,5 +1,4 @@
 import {
-  bindings,
   bloom,
   cameras,
   clock,
@@ -173,21 +172,20 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   const switched = root.createUniform(Switches, lookValues());
   const filtering = images.sampler(root, { wrap: 'clamp-to-edge' });
 
-  const shared = bindings.share(root, { shadow: light.shadow.part });
   const aa = taa.create(root, {
-    source: () => screen.textures.hdr,
-    motion: () => screen.textures.motion,
-    depth: () => screen.textures.depth,
+    source: screen.hdr,
+    motion: screen.motion,
+    depth: screen.depth,
     camera: view,
   });
   const scene = passes
-    .create(
-      root,
-      screen,
-      { hdr: passes.color, motion: taa.motion, depth: passes.depth },
-      { jitter: aa.jitter, shared },
-    )
-    .pipe(view.inject())
+    .create(root, {
+      camera: view,
+      color: screen.hdr,
+      depth: screen.depth,
+      outputs: { motion: { target: screen.motion, write: taa.motion } },
+      jitter: aa.jitter,
+    })
     .pipe((cfg) =>
       cfg
         .with(switches, switched)
@@ -202,8 +200,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     camera: view,
     light,
     screen,
-    depth: () => screen.textures.depth,
-    shared,
     step: STEP,
   });
 
@@ -253,7 +249,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       if (values.sunbeams) {
         const steps = sim.update(frame.dt);
         const compute = frame.encoder.beginComputePass();
-        dust.simulate(compute, steps, sim.ahead);
+        dust.simulate(compute, frame, steps, sim.ahead);
         compute.end();
       }
 

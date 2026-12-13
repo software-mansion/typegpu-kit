@@ -6,7 +6,7 @@ import { compute, describeExample, pass, recorded } from './utils/examples.ts';
 const STEPS = 4;
 /** A tick, a step of every cell, six passes of liquids along the rows, and the embers' step. */
 const PER_STEP = 1 + 1 + 6 + 1;
-/** The embers' liveLists, then the cells' relief and what falls and drifts through them. */
+/** The embers' lists, then the cells' relief and what falls and drifts through them. */
 const PER_FRAME = 2 + 1 + 1;
 /** A stroke painted into the cells. */
 const PAINT = 1;

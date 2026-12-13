@@ -120,14 +120,15 @@ renderer.initRenderTarget(image);
 const rendered = backend.get(image.texture).texture!;
 
 const hdr = targets.create(root, screen, { color: { format: 'rgba16float', sampled: true } });
-const source = () => hdr.textures.color;
+const source = hdr.color;
 const glow = bloom.create(root, { source });
 const final = finish.create(root, { format: screen.format, source, glow });
 
 const loop = frames.create(root, (frame) => {
   renderer.setRenderTarget(image);
   renderer.render(scene, camera);
-  const copy = { texture: root.unwrap(source()) };
+  hdr.fit();
+  const copy = { texture: root.unwrap(source.output) };
   root.unwrap(frame.encoder).copyTextureToTexture({ texture: rendered }, copy, [width, height]);
   glow.record(frame);
   final.record(frame, screen.view(frame));
@@ -145,7 +146,7 @@ const view = cameras.custom(root);
 const paths = lines.create(root, { capacity: 1, length: 2 });
 paths.write(0, [0, 0, 0, 0, 2, 0], { width: 0.03, color: [0.3, 0.8, 1, 1] });
 
-const overlay = passes.create(root, screen).pipe(view.inject());
+const overlay = passes.create(root, { color: screen, camera: view });
 const drawn = overlay.add(paths.drawing);
 
 const loop = frames.create(root, (frame) => {

@@ -2,7 +2,8 @@
 // decodes them through a host's `Loading`. Each `@uses` tag names the kit modules that loading
 // what the export describes runs, which the docs count for the examples that import it
 
-import { font as fonts, gltf, images, type Baked } from '@typegpu/kit';
+import { images, text, type Baked } from '@typegpu/kit';
+import * as gltf from '@typegpu/kit/gltf';
 import type { FontName, Loading, Picture } from './contract.ts';
 import { decoded, type Model } from './models.ts';
 
@@ -73,7 +74,7 @@ export function hdr(path: string): Hdr {
   return { kind: 'hdr', path };
 }
 
-/** @uses kit/font */
+/** @uses kit/text */
 export function font(name: FontName): Font {
   return { kind: 'font', name };
 }
@@ -137,7 +138,7 @@ function once(decode: images.Decode): images.Decode {
 /**
  * Reads and decodes every asset in `manifest`, the example `key`'s, through `loading`.
  *
- * @uses kit/font kit/gltf kit/images
+ * @uses kit/text kit/gltf kit/images
  */
 export async function resolve<M extends Manifest>(
   key: string,
@@ -167,7 +168,7 @@ export async function resolve<M extends Manifest>(
   const load = async (asset: Asset): Promise<unknown> => {
     if (asset.kind === 'font') {
       const { json, atlas } = await loading.font(asset.name);
-      return fonts.read(json, atlas);
+      return text.read(json, atlas);
     }
 
     const bytes = await read(`${key}/${asset.path}`);

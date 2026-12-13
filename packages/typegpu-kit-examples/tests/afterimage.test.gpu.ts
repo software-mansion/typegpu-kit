@@ -9,8 +9,9 @@ it('fades an image through both feedback targets and clears it on reset', async 
   const size = { width: 64, height: 1 };
   const surface = offscreenSurface(root, { ...size, format: 'rgba8unorm' });
   const screen = targets.create(root, size, { hdr: { format: 'rgba16float', sampled: true } });
-  const source = () => screen.textures.hdr;
-  const echo = createFeedback(root, size, { output: screen.textures.hdr }, { source: source });
+  screen.fit();
+  const source = screen.hdr;
+  const echo = createFeedback(root, size, source, { source });
   const final = finish.create(root, {
     source: echo,
     format: surface.format,
@@ -26,7 +27,7 @@ it('fades an image through both feedback targets and clears it on reset', async 
   let light = 1;
   const loop = frames.create(root, (frame) => {
     const pass = frame.encoder.beginRenderPass({
-      colorAttachments: { view: screen.views.hdr, clearValue: [light, light, light, 1] },
+      colorAttachments: { view: screen.hdr.view, clearValue: [light, light, light, 1] },
     });
     pass.end();
     echo.record(frame, { halfLife: 0.1, bloom: 0, vertical: 0 });

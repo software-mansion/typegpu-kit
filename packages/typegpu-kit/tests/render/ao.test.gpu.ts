@@ -2,7 +2,11 @@ import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { expect, it } from 'vitest';
 import { mat4 } from 'wgpu-matrix';
-import { bindings, cameras, ao, passes, targets } from '../../src/index.ts';
+import * as bindings from '../../src/bindings.ts';
+import * as cameras from '../../src/cameras.ts';
+import * as ao from '../../src/render/ao.ts';
+import * as passes from '../../src/passes.ts';
+import * as targets from '../../src/targets.ts';
 
 const SIZE = 64;
 
@@ -64,15 +68,19 @@ async function visibilityAt(
       depth: { format: 'depth32float', sampled: true },
     },
   );
+  early.fit();
   const prepass = (
     normals
-      ? passes.create(root, early, { normal: ao.normal, depth: passes.depth })
-      : passes.create(root, early, { depth: passes.depth })
+      ? passes.create(root, {
+          outputs: { normal: { target: early.normal, write: ao.normal } },
+          depth: early.depth,
+        })
+      : passes.create(root, { depth: early.depth })
   ).pipe(view.inject());
   const drawn = shapes.map((shape) => prepass.add(shape as never));
   const occlusion = ao.create(root, view, {
-    depth: () => early.textures.depth,
-    ...(normals && { normal: () => early.textures.normal }),
+    depth: early.depth,
+    ...(normals && { normal: early.normal }),
   });
   await Promise.all([occlusion.initAsync(), prepass.initAsync()]);
 
@@ -81,21 +89,7 @@ async function visibilityAt(
   occlusion.record(encoder);
   encoder.submit();
 
-  const bytesPerRow = SIZE * 4;
-  const buffer = root.device.createBuffer({
-    size: bytesPerRow * SIZE,
-    usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-  });
-  const copy = root.device.createCommandEncoder();
-  copy.copyTextureToBuffer({ texture: root.unwrap(occlusion.output) }, { buffer, bytesPerRow }, [
-    SIZE,
-    SIZE,
-  ]);
-  root.device.queue.submit([copy.finish()]);
-  await buffer.mapAsync(GPUMapMode.READ);
-  const halves = new Float16Array(buffer.getMappedRange().slice(0));
-  buffer.destroy();
-
+  const halves = await pixels(root, occlusion.output);
   const middle = (SIZE / 2) * SIZE + SIZE / 2;
   return { visibility: halves[middle * 2], distance: halves[middle * 2 + 1], view, occlusion };
 }
@@ -156,10 +150,11 @@ it('reads the occlusion at a world position through ao.at', async () => {
     const at = [points[0], points[1], points[2], points[3]];
     for (let i = 0; i < 4; i++) written.$[i] = ao.at(at[i]);
   });
-  const shared = bindings.share(root, { ao: occlusion.part });
+  const shared = bindings.share(root, [occlusion]);
   const pipeline = root
     .pipe(view.inject())
     .pipe(occlusion.inject())
+    .pipe(shared.inject())
     .createComputePipeline({ compute: kernel });
   pipeline.with(shared.group()).dispatchWorkgroups(1);
   const [crease, open, onWall, inAir] = await out.read();
@@ -169,5 +164,65 @@ it('reads the occlusion at a world position through ao.at', async () => {
   expect(open).toBeGreaterThan(0.98);
   expect(onWall).toBeGreaterThan(0.9);
   expect(inAir).toBe(1);
+  root.destroy();
+});
+
+async function pixels(root: TgpuRoot, texture: ao.Occlusion) {
+  const bytesPerRow = SIZE * 4;
+  const buffer = root.device.createBuffer({
+    size: bytesPerRow * SIZE,
+    usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+  });
+  const copy = root.device.createCommandEncoder();
+  copy.copyTextureToBuffer({ texture: root.unwrap(texture) }, { buffer, bytesPerRow }, [
+    SIZE,
+    SIZE,
+  ]);
+  root.device.queue.submit([copy.finish()]);
+  await buffer.mapAsync(GPUMapMode.READ);
+  const halves = new Float16Array(buffer.getMappedRange().slice(0));
+  buffer.destroy();
+
+  return halves;
+}
+
+it('reads custom depth at top-left UV and preserves eye distance through the denoise', async () => {
+  const root = await gpuRoot();
+  const region = { width: SIZE, height: SIZE };
+  const scene = targets.create(root, region, { source: targets.HDR });
+  scene.fit();
+  const map = ao.from(root, {
+    region,
+    shared: [scene.source],
+    depthAt: (uv) => {
+      'use gpu';
+      return uv.y + std.textureLoad(scene.source.$, d.vec2i(), 0).x;
+    },
+    viewPosition: (uv, z) => {
+      'use gpu';
+      return d.vec3f(uv.x, -uv.y, z);
+    },
+    toEye: (z) => {
+      'use gpu';
+      return z * 2;
+    },
+    normalAt: () => {
+      'use gpu';
+      return d.vec3f(0, 0, -1);
+    },
+    radiusPixels: (_distance, _uv, reach) => {
+      'use gpu';
+      return reach * 16;
+    },
+  });
+  const encoder = root.createCommandEncoder();
+  encoder
+    .beginRenderPass({ colorAttachments: { view: scene.source.view, clearValue: [0.5, 0, 0, 0] } })
+    .end();
+  map.record(encoder);
+  encoder.submit();
+  const data = await pixels(root, map.output);
+  expect(data[1]).toBeCloseTo(1 + 1 / SIZE, 3);
+  expect(data[(SIZE - 1) * SIZE * 2 + 1]).toBeCloseTo(3 - 1 / SIZE, 3);
   root.destroy();
 });

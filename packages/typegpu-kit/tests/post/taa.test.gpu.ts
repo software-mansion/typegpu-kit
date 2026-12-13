@@ -1,8 +1,13 @@
-import { cameras, frames, history, passes, targets, type SizeSource } from '@typegpu/kit';
+import * as cameras from '../../src/cameras.ts';
+import * as frames from '../../src/frames.ts';
+import * as history from '../../src/history.ts';
+import * as passes from '../../src/passes.ts';
+import * as targets from '../../src/targets.ts';
+import type { SizeSource } from '../../src/targets.ts';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { expect, it } from 'vitest';
-import { taa } from '../../src/index.ts';
+import * as taa from '../../src/post/taa.ts';
 
 const SIZE = 32;
 
@@ -42,17 +47,18 @@ async function setup() {
       depth: { format: 'depth24plus', sampled: true },
     },
   );
+  screen.fit();
   const aa = taa.create(root, {
-    source: () => screen.textures.hdr,
-    motion: () => screen.textures.motion,
-    depth: () => screen.textures.depth,
+    source: screen.hdr,
+    motion: screen.motion,
+    depth: screen.depth,
   });
-  const scene = passes.create(
-    root,
-    screen,
-    { hdr: passes.color, motion: taa.motion, depth: passes.depth },
-    { jitter: aa.jitter },
-  );
+  const scene = passes.create(root, {
+    color: screen.hdr,
+    depth: screen.depth,
+    outputs: { motion: { target: screen.motion, write: taa.motion } },
+    jitter: aa.jitter,
+  });
   const placed = history.create(root, d.vec2f, { usage: 'uniform' });
   const rectangle = scene.add({
     Vertex: Corner,
@@ -133,22 +139,24 @@ async function panning(withCamera: boolean, withMotion = true, reversed = false)
       depth: { format: 'depth24plus', sampled: true },
     },
   );
+  screen.fit();
   const view = cameras.custom(root, { reversed });
   const aa = taa.create(root, {
-    source: () => screen.textures.hdr,
-    ...(withMotion && { motion: () => screen.textures.motion }),
-    depth: () => screen.textures.depth,
+    source: screen.hdr,
+    ...(withMotion && { motion: screen.motion }),
+    depth: screen.depth,
     ...(withCamera && { camera: view }),
   });
   const scene = passes
-    .create(
-      root,
-      screen,
-      { hdr: passes.color, motion: taa.motion, depth: passes.depth },
-      { jitter: aa.jitter, ...(reversed && { depthClear: 0, depthCompare: 'greater' as const }) },
-    )
+    .create(root, {
+      color: screen.hdr,
+      depth: screen.depth,
+      outputs: { motion: { target: screen.motion, write: taa.motion } },
+      jitter: aa.jitter,
+      ...(reversed && { depthClear: 0, depthCompare: 'greater' as const }),
+    })
     .pipe(view.inject());
-  const rectangle = scene.without('motion').add({
+  const rectangle = scene.without(scene.outputs.motion).add({
     Vertex: Point,
     at: still,
     pixelOf: placeless,
@@ -299,19 +307,18 @@ async function ringsThrough(
     { hdr: { format: 'rgba16float', sampled: true } },
     { resolution: options.resolution ?? 1 },
   );
+  screen.fit();
   const aa = taa.create(root, {
-    source: () => screen.textures.hdr,
+    source: screen.hdr,
     depth: null,
-    region: screen.regions.hdr,
+    region: screen.hdr.region,
     ...(options.size && { size: options.size }),
   });
   const { traced = false } = options;
-  const scene = passes.create(
-    root,
-    screen,
-    { hdr: passes.color },
-    traced ? {} : { jitter: aa.jitter },
-  );
+  const scene = passes.create(root, {
+    color: screen.hdr,
+    ...(traced ? {} : { jitter: aa.jitter }),
+  });
   const trace = (texel: d.Infer<typeof Texel>) => {
     'use gpu';
     return rings(Texel({ position: texel.position, uv: aa.unjitter(texel.uv) }));
@@ -369,20 +376,21 @@ it('applies each resolve option at the centre of a changed picture', async () =>
       depth: { format: 'depth16unorm', sampled: true },
     },
   );
+  screen.fit();
   const camera = cameras.custom(root, { reversed: true });
-  const depth = () => screen.textures.depth;
+  const depth = screen.depth;
   type Shown = [shades: (number | number[])[], alpha?: number, z?: number, left?: number];
   /**
    * Resolves each picture in turn, `alpha` at its centre and in the mask, its depth `z` but `left`
    * in the first column, and reads the centre's RGB.
    */
   const rgb = async (options: Partial<taa.Options>, ...pictures: Shown[]) => {
-    const aa = taa.create(root, { source: () => screen.textures.hdr, depth: null, ...options });
+    const aa = taa.create(root, { source: screen.hdr, depth: null, ...options });
     // Passes the last resolve through, in a format `reds` reads
     const copy = taa.create(root, { source: aa, depth: null });
     for (const [shades, alpha = 0, z = 0, left = z] of pictures) {
       root.device.queue.writeTexture(
-        { texture: root.unwrap(screen.textures.hdr) },
+        { texture: root.unwrap(screen.hdr.output) },
         Float16Array.from(
           shades.flatMap((v, i) => [...(Array.isArray(v) ? v : [v, v, v]), i === 4 ? alpha : 0]),
         ).buffer,
@@ -390,7 +398,7 @@ it('applies each resolve option at the centre of a changed picture', async () =>
         [3, 3],
       );
       root.device.queue.writeTexture(
-        { texture: root.unwrap(screen.textures.depth) },
+        { texture: root.unwrap(screen.depth.output) },
         Uint16Array.from([0, 1, 2, 3, 4, 5, 6, 7, 8], (i) => (i % 3 ? z : left) * 65535),
         { bytesPerRow: 6 },
         [3, 3],
@@ -401,7 +409,7 @@ it('applies each resolve option at the centre of a changed picture', async () =>
       const encoder = root.createCommandEncoder();
       encoder
         .beginRenderPass({
-          colorAttachments: { view: screen.views.mask, clearValue: [alpha, 0, 0, 0] },
+          colorAttachments: { view: screen.mask.view, clearValue: [alpha, 0, 0, 0] },
         })
         .end();
       aa.record(encoder);
@@ -418,7 +426,7 @@ it('applies each resolve option at the centre of a changed picture', async () =>
 
   expect(await centre({}, [flat], [cornered])).toBeGreaterThan(0.7);
   expect(await centre({ clamp: 'cross' }, [flat], [cornered])).toBeCloseTo(0, 3);
-  for (const reactive of ['alpha', () => screen.textures.mask] as const) {
+  for (const reactive of ['alpha', screen.mask] as const) {
     expect(await centre({ reactive }, [flat], [cornered, 0])).toBeGreaterThan(0.7);
     expect(await centre({ reactive }, [flat], [cornered, 1])).toBeCloseTo(0.3, 1);
   }

@@ -1,4 +1,5 @@
-import type { meshPool, poses } from '../../src/index.ts';
+import type * as poses from '../../src/render/poses.ts';
+import type { meshPool } from '../../src/index.ts';
 
 /** A quarter turn about +z, `[x, y, z, w]`. */
 export const QUARTER_Z = [0, 0, Math.SQRT1_2, Math.SQRT1_2] as const;

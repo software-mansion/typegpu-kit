@@ -1,4 +1,5 @@
-import { clock, frames, meshPool, poses } from '@typegpu/kit';
+import * as poses from '@typegpu/kit/poses';
+import { clock, frames, meshPool } from '@typegpu/kit';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { d, tgpu } from 'typegpu';
 import { expect, it } from 'vitest';
@@ -53,7 +54,7 @@ it('wakes the horde, sets it fighting, and makes the skeletons struck flinch', a
     const steps = sim.update(FRAME);
     now += steps * STEP;
     const pass = frame.encoder.beginComputePass();
-    skeletons.animate(pass, now, steps);
+    skeletons.animate(pass, frame, now, steps);
     pass.setPipeline(reading);
     pass.dispatchWorkgroups(Math.ceil(horde.span / 64));
     pass.end();

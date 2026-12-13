@@ -10,11 +10,15 @@
  * any pipeline
  * @binds 2 storage, 1 uniform: the drawing, the points and the counts, and `passes.viewport`
  * @binds 2 storage: `setPoint`, `setCount`, `pointAt` or `held`, the points and the counts
+ * @binds 1 storage: indirect selection reads slots
+ * @binds 2 storage: selection by scan list reads slots and count
  * @owns 1 to 3 buffers: the segment's indices, the points unless `point`, and the counts unless
  * `point` or `count`
  * @records `drawing`, added to passes, after the kernels that write the points.
  */
 
+import type { List } from '../table.ts';
+import type { Draws } from '../lists.ts';
 import * as cameras from '../cameras.ts';
 import * as passes from '../passes.ts';
 import * as pipelines from '../pipelines.ts';
@@ -186,6 +190,11 @@ export const dash = (fragment: Fragment, on: number, off: number) => {
 export type Blend = 'over' | 'add' | 'opaque' | 'translucent' | GPUBlendState;
 
 export interface Options {
+  /** Overrides the camera of the pass. Default none. */
+  readonly camera?: cameras.View;
+  /** Selects whole lines in one instance each. Default all segments as separate instances. */
+  readonly selection?: { list: List; draws?: never } | { draws: Draws; list?: never };
+
   /** Sets the number of lines to an integer of at least 1. */
   readonly capacity: number;
   /** Sets the most points a line holds to an integer of at least 2. */
@@ -405,8 +414,23 @@ export function create(root: TgpuRoot, options: Options): Lines {
       : undefined;
   // Lines of two points never join
   const shapes = length === 2 && !closed ? [startCap, endCap] : [join, startCap, endCap];
-  const fans = shapes.every((shape) => shape !== undefined && ANGULAR.includes(shape)) ? 2 : 3;
-  const indices = lineSegmentIndices(fans);
+  // Selected lines use a fixed 48 indices per segment so indirect arguments are independent of join style.
+  const fans =
+    !options.selection && shapes.every((shape) => shape !== undefined && ANGULAR.includes(shape))
+      ? 2
+      : 3;
+  const { selection, camera } = options;
+  const segments = closed ? length : length - 1;
+  const segmentIndices = lineSegmentIndices(fans);
+  const stride = 6 + 4 * fans;
+  const indices = selection
+    ? Array.from(
+        { length: segments * segmentIndices.length },
+        (_, i) =>
+          segmentIndices[i % segmentIndices.length] +
+          Math.floor(i / segmentIndices.length) * stride,
+      )
+    : segmentIndices;
   const indexBuffer = root.createBuffer(d.arrayOf(d.u32, indices.length), indices).$usage('index');
 
   // Per-set accessors filled with its own buffers, so one kernel can write several sets
@@ -470,7 +494,6 @@ export function create(root: TgpuRoot, options: Options): Lines {
   const centredStart = startCap === undefined || startCap === caps.round || buttStart;
   const centredEnd = endCap === undefined || endCap === caps.round || buttEnd;
 
-  const segments = closed ? length : length - 1;
   const opaque = blend === 'opaque';
   const pointed = units === 'points';
 
@@ -506,10 +529,8 @@ export function create(root: TgpuRoot, options: Options): Lines {
     return out;
   };
 
-  const at = (vertexIndex: number, instanceIndex: number) => {
+  const segmentAt = (vertexIndex: number, line: number, k: number) => {
     'use gpu';
-    const line = std.intdiv(instanceIndex, d.u32(segments));
-    const k = instanceIndex - line * segments;
     const n = held(line);
     let drawn = k + 1 < n;
     if (closed) drawn = k < n && n >= 3;
@@ -745,9 +766,21 @@ export function create(root: TgpuRoot, options: Options): Lines {
     if (join) shaped = shaped.with(joinSlot, join);
     if (startCap) shaped = shaped.with(startCapSlot, buttStart ? butt : startCap);
     if (endCap) shaped = shaped.with(endCapSlot, buttEnd ? butt : endCap);
-    return shaped;
+    return camera ? shaped.pipe(camera.inject()) : shaped;
   };
 
+  const list = selection?.list;
+  const draws = selection?.draws;
+  const slot = draws?.instanceSlot ?? list?.slot;
+  const at = (vertex: number, instance: number) => {
+    'use gpu';
+    if (slot !== undefined) {
+      if (list !== undefined && instance >= list.count()) return hidden(0);
+      return segmentAt(vertex % stride, slot(instance), std.intdiv(vertex, d.u32(stride)));
+    }
+    const line = std.intdiv(instance, d.u32(segments));
+    return segmentAt(vertex, line, instance - line * segments);
+  };
   const total = indices.length;
   let shown = capacity;
   const blending: Pick<
@@ -775,7 +808,9 @@ export function create(root: TgpuRoot, options: Options): Lines {
     inject: () => drawn,
     indices: indexBuffer,
     draw(pass) {
-      if (shown > 0) pass.drawIndexed(total, shown * segments);
+      if (draws) draws.draw(pass);
+      else if (list) pass.drawIndexed(total, list.capacity);
+      else if (shown > 0) pass.drawIndexed(total, shown * segments);
     },
   };
 

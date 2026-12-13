@@ -1,6 +1,8 @@
 import { d, std, tgpu } from 'typegpu';
 import { expect, it } from 'vitest';
-import { frames, history, table } from '../src/index.ts';
+import * as frames from '../src/frames.ts';
+import * as history from '../src/history.ts';
+import * as table from '../src/table.ts';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 
 const Enemy = table.define('Enemy', {
@@ -243,5 +245,40 @@ it('keeps last frame’s rows for code compiled with previously', async () => {
   const [moved, born] = await seen.read();
   expect([moved, born]).toEqual([d.vec2f(1, 9), d.vec2f(7, 10)]);
 
+  root.destroy();
+});
+
+it('reads borrowed columns and writes the original device buffer through a view', async () => {
+  const root = await gpuRoot();
+  const host = root
+    .createBuffer(table.rows(Enemy, 'host', 2), [
+      { pos: d.vec2f(), damage: 5 },
+      { pos: d.vec2f(), damage: 7 },
+    ])
+    .$usage('storage');
+  const device = root.createBuffer(table.rows(Enemy, 'device', 2)).$usage('storage');
+  const rows = table.view(Enemy, {
+    host,
+    device,
+    alive: (i) => {
+      'use gpu';
+      return i === 1;
+    },
+  });
+  const kernel = tgpu.computeFn({ workgroupSize: [2], in: { gid: d.builtin.globalInvocationId } })(
+    ({ gid }) => {
+      'use gpu';
+      if (Enemy.alive(gid.x))
+        rows.gpu.device.$[gid.x].health = rows.gpu.damage(gid.x) + Enemy.row(gid.x).damage;
+    },
+  );
+  const encoder = root.createCommandEncoder();
+  root
+    .pipe(rows.inject())
+    .createComputePipeline({ compute: kernel })
+    .with(encoder)
+    .dispatchWorkgroups(1);
+  encoder.submit();
+  expect((await device.read()).map((row) => row.health)).toEqual([0, 14]);
   root.destroy();
 });

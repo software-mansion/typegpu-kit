@@ -1,4 +1,4 @@
-import { instances, materials, meshPool, particles, type CameraBase } from '@typegpu/kit';
+import { instances, materials, meshPool, particles } from '@typegpu/kit';
 import type { Inject } from '@typegpu/kit/inject';
 import { d, std, tgpu, type TgpuRoot, type TgpuUniform } from 'typegpu';
 import { LIMESTONE, PALETTE, pigmentOf, roughnessOf } from './blocks.ts';
@@ -176,7 +176,6 @@ const ragged = (dust: particles.Particle, local: d.v2f) => {
 export interface ShardsOptions {
   /** The length of a step in seconds; see `particles.Options.step`. */
   readonly step: number;
-  readonly camera: CameraBase;
   /** Frame-clock time in seconds. */
   readonly time: TgpuUniform<d.F32>;
   /** The pool holding `chip`. */
@@ -187,7 +186,7 @@ export interface ShardsOptions {
 
 /** Breaks cleared blocks into painted stone chips and a little sandstone dust. */
 export function createShards(root: TgpuRoot, options: ShardsOptions) {
-  const { camera, step } = options;
+  const { step } = options;
 
   // One piece can clear at most one layer per cube, and all cleared blocks break together
   const capacity = CHIPS * PIECE * LAYER;
@@ -199,7 +198,7 @@ export function createShards(root: TgpuRoot, options: ShardsOptions) {
   let next = 0;
   let brokeAt = -Infinity;
 
-  const dust = particles.create(root, camera, {
+  const dust = particles.create(root, {
     step,
     capacity: PIECE * LAYER,
     blend: 'over',

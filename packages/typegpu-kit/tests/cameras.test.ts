@@ -709,6 +709,11 @@ const clipOf = () => {
 };
 const clipBefore = history.previously(clipOf);
 
+const project = (point: d.v3f) => {
+  'use gpu';
+  return d.vec4f(point, 7.25);
+};
+
 describe('camera accessor', () => {
   const vertex = tgpu.vertexFn({ out: { position: d.builtin.position } })(() => {
     'use gpu';
@@ -717,6 +722,69 @@ describe('camera accessor', () => {
   const fragment = tgpu.fragmentFn({ out: d.vec4f })(() => {
     'use gpu';
     return d.vec4f(1);
+  });
+
+  it('selects the previous hook for both explicit and temporal reads', () => {
+    const { root } = recordingRoot();
+    const camera = cameras.custom(root);
+    const current = () => {
+      'use gpu';
+      return Camera(camera.uniform.$);
+    };
+    const previous = () => {
+      'use gpu';
+      return Camera(camera.previous.$);
+    };
+    const out = root.createMutable(d.vec4f);
+    const compute = tgpu.computeFn({ workgroupSize: [1] })(() => {
+      'use gpu';
+      out.$ = clipOf() + clipBefore() + d.vec4f(cameras.previous.$.position, cameras.farDepth());
+    });
+    const resolve = (view: cameras.View) =>
+      tgpu.resolve([root.pipe(view.inject()).createComputePipeline({ compute })]);
+    const still = cameras.define({ current });
+    expect(still.reversed).toBe(false);
+    expect(resolve(still).match(/var<uniform>/g)).toHaveLength(1);
+    const moving = cameras.define({ current, previous, reversed: true });
+    expect(moving.reversed).toBe(true);
+    expect(resolve(moving).match(/var<uniform>/g)).toHaveLength(2);
+  });
+
+  it('resets projection on injection and accepts a later projection override', () => {
+    const { root } = recordingRoot();
+    const camera = cameras.custom(root);
+    const outer = cameras.define({
+      current: () => {
+        'use gpu';
+        return Camera(camera.uniform.$);
+      },
+      project,
+      reversed: false,
+    });
+    const out = root.createMutable(d.vec4f);
+    const compute = tgpu.computeFn({ workgroupSize: [1] })(() => {
+      'use gpu';
+      out.$ = cameras.toClip(d.vec3f(1));
+    });
+    const cfg = root.pipe(outer.inject());
+    expect(tgpu.resolve([cfg.createComputePipeline({ compute })])).toContain('7.25');
+    for (const [view, expected] of [
+      [camera, false],
+      [cameras.layered(root, 1), false],
+      [cameras.flat(root, { size, height: 2, reversed: true }), true],
+      [cameras.orbit(root, { size, target: [0, 0, 0], distance: 1, reversed: true }), true],
+    ] as const) {
+      const depth: boolean = view.reversed;
+      expect(depth).toBe(expected);
+      const inner = cfg.pipe(view.inject());
+      expect(tgpu.resolve([inner.createComputePipeline({ compute })])).toContain(
+        '.viewProjection *',
+      );
+      const override = inner.with(cameras.project, project);
+      const wgsl = tgpu.resolve([override.createComputePipeline({ compute })]);
+      expect(wgsl).toContain('7.25');
+      expect(wgsl).not.toContain('var<uniform>');
+    }
   });
 
   it('reads the uniform and the depth convention of the innermost camera injected', () => {
@@ -818,7 +886,7 @@ describe('easing', () => {
   type Recording = ReturnType<typeof recordingRoot>;
   /** Moves part of a camera's goal, then checks it eases there, settles and writes nothing more. */
   const eases =
-    <C extends cameras.CameraBase & { update(dt: number): void }>(
+    <C extends { update(dt: number): void }>(
       make: (root: Recording['root']) => C,
       move: (camera: C) => void,
       read: (camera: C, recording: Recording) => number,

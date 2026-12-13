@@ -1,11 +1,13 @@
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { d, tgpu } from 'typegpu';
 import { expect, it } from 'vitest';
-import { counters, frames, type Frame } from '../src/index.ts';
+import * as readback from '../src/readback.ts';
+import * as frames from '../src/frames.ts';
+import { type Frame } from '../src/frames.ts';
 
 it('counts what kernels add across workgroups, and reports the gains a frame or two later', async () => {
   const root = await gpuRoot();
-  const tally = counters.create(root, ['spawned', 'slain', 'reward'], { hz: 120 });
+  const tally = readback.counters(root, ['spawned', 'slain', 'reward'], { hz: 120 });
 
   const fight = tgpu.computeFn({
     workgroupSize: [64],
@@ -71,7 +73,7 @@ it('counts what kernels add across workgroups, and reports the gains a frame or 
 
 it('reports one frame at a lower read rate, clearing even frames that are not copied', async () => {
   const root = await gpuRoot();
-  const tally = counters.create(root, ['near', 'far'], { per: 'frame', hz: 15 });
+  const tally = readback.counters(root, ['near', 'far'], { per: 'frame', hz: 15 });
   const amount = root.createUniform(d.u32, 10);
   const count = tgpu.computeFn({ workgroupSize: [1] })(() => {
     'use gpu';

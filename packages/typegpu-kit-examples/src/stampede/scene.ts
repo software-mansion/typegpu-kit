@@ -1,11 +1,12 @@
+import * as coroutines from '@typegpu/kit/coroutines';
+import * as impostors from '@typegpu/kit/impostors';
 import {
   bloom,
   cameras,
   clock,
-  coroutines,
+  frames,
   environment,
   finish,
-  impostors,
   lighting,
   meshPool,
   passes,
@@ -170,13 +171,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   });
   // The land, the scenery, the horses and the sky read the lighting from beneath
   const scene = passes
-    .create(
-      root,
-      screen,
-      { scene: passes.color, depth: passes.depth },
-      { resolve: { scene: 'hdr' } },
-    )
-    .pipe(view.inject())
+    .create(root, { color: screen.scene, depth: screen.depth, camera: view, resolve: screen.hdr })
     .beneath(light.inject());
   const land = createLand(root);
   const pool = meshPool.create(
@@ -202,9 +197,8 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   });
   const picked = createPicking(root, view, { model: horse, herd, posed, surface });
   const levels = createLevels(root, pool, { body, card, posed, herd, picked, view, model: horse });
-  const label = createLabel(root, view, { font: options.font, picked, herd });
+  const label = createLabel(root, { font: options.font, picked, herd });
   const dust = createDust(root, {
-    camera: view,
     light,
     step: sim.step,
     herd,
@@ -229,10 +223,10 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     light.shadow.add(levels.distant),
   ];
 
-  const glow = bloom.create(root, { source: () => screen.textures.hdr, settings: BLOOM });
+  const glow = bloom.create(root, { source: screen.hdr, settings: BLOOM });
   const final = finish.create(root, {
     format: surface.format,
-    source: () => screen.textures.hdr,
+    source: screen.hdr,
     tone: tone.aces,
     glow,
     settings: LOOK,
@@ -382,18 +376,21 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   ]);
 
   scenery.flush();
+  const warmup = frames.manual();
   // Advance the herd centre per warm-up chunk so steering follows it
   for (; now < PREWARM_SECONDS; now += PREWARM_CHUNK * STEP_SECONDS) {
     herd.advance(PREWARM_CHUNK * STEP_SECONDS, values.urgency);
     const warm = root.createCommandEncoder();
-    const warming = warm.beginComputePass();
+    const frame = warmup.begin(warm, now);
+    const warming = frame.encoder.beginComputePass();
     for (let i = 0; i < PREWARM_CHUNK; i++) {
-      herd.step(warming);
+      herd.step(warming, frame);
       dust.step(warming);
     }
     dust.compact(warming, 0);
     warming.end();
     warm.submit();
+    warmup.settle(frame, 'submitted');
   }
 
   return {
@@ -414,9 +411,9 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       levels.flush();
 
       const compute = frame.encoder.beginComputePass();
-      dust.spawn(compute);
+      dust.spawn(compute, frame);
       for (let i = 0; i < steps; i++) {
-        herd.step(compute);
+        herd.step(compute, frame);
         dust.step(compute);
       }
       dust.compact(compute, sim.ahead);

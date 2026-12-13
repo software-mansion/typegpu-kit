@@ -1,6 +1,6 @@
 import { srgbToLinear } from '@typegpu/color';
 import { perlin2d } from '@typegpu/noise';
-import { baker } from '@typegpu/kit';
+import { images } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
 
 /** Texture dimensions. Each domino in the 100 × 60 field gets 4 × 4 texels. */
@@ -51,7 +51,7 @@ export function createSunset(root: TgpuRoot) {
     .createTexture({ size: SIZE, format: 'rgba16float' })
     .$usage('storage', 'sampled');
 
-  const drawing = baker.create(root, texture, {
+  const drawing = images.baker(root, texture, {
     texel: (uv) => {
       'use gpu';
       // Use picture heights on both axes to keep the sun round

@@ -61,7 +61,7 @@ function checkVersion(from: string, version: unknown) {
  * @returns the font's metrics, which hold nothing on the GPU
  */
 export function metrics(data: FontData): Metrics {
-  checkVersion('font.metrics', data.version);
+  checkVersion('text.metrics', data.version);
   return measure(data, shapesOf(data));
 }
 
@@ -92,7 +92,7 @@ function measure(data: FontData, shapes: readonly GlyphData[]): Metrics {
 
 function wrong(path: string, takes: string, got: unknown): never {
   throw new TypeError(
-    `font.read requires ${takes} at \`${path}\`. Received ${JSON.stringify(got) ?? String(got)}. Use JSON written by typegpu-kit-bake-font.`,
+    `text.read requires ${takes} at \`${path}\`. Received ${JSON.stringify(got) ?? String(got)}. Use JSON written by typegpu-kit-bake-font.`,
   );
 }
 
@@ -143,7 +143,7 @@ function shapeOf(value: unknown, path: string) {
 export function read(json: unknown, atlas: ArrayBufferLike | ArrayBufferView): Baked {
   const data = object(typeof json === 'string' ? JSON.parse(json) : json, 'the JSON');
   if (typeof data.version !== 'number') wrong('version', '1', data.version);
-  checkVersion('font.read', data.version);
+  checkVersion('text.read', data.version);
 
   const source = object(data.source, 'source');
   for (const key of ['file', 'glyph']) {
@@ -175,7 +175,7 @@ export function read(json: unknown, atlas: ArrayBufferLike | ArrayBufferView): B
     : new Uint8Array(atlas);
   if (bytes.byteLength !== width * height * 4) {
     throw new RangeError(
-      `font.read requires ${width * height * 4} bytes for a ${width} × ${height} RGBA atlas. Received ${bytes.byteLength}.`,
+      `text.read requires ${width * height * 4} bytes for a ${width} × ${height} RGBA atlas. Received ${bytes.byteLength}.`,
     );
   }
 
@@ -187,7 +187,8 @@ export function read(json: unknown, atlas: ArrayBufferLike | ArrayBufferView): B
  * kerning for CPU layout. Throws if the bake version is not 1 or the atlas byte count does not
  * match its dimensions.
  *
- * @owns a texture, a buffer: the atlas, and each glyph's quad
+ * @owns a texture and a buffer per font, 2 buffers and a sampler per label set: the font
+ * holds the atlas and glyphs. Each set holds its quads and labels.
  * @param baked the bake's JSON and the atlas's bytes, as `read` returns them
  * @returns a font you destroy after the text sets that draw with it
  */
@@ -195,11 +196,11 @@ export function create(root: TgpuRoot, baked: Baked): Font {
   const { data, atlas: texels } = baked;
   const { width, height } = data.atlas;
 
-  checkVersion('font.create', data.version);
+  checkVersion('text.font', data.version);
 
   if (texels.byteLength !== width * height * 4) {
     throw new RangeError(
-      `font.create requires ${width * height * 4} bytes for a ${width} × ${height} RGBA atlas. Received ${texels.byteLength}.`,
+      `text.font requires ${width * height * 4} bytes for a ${width} × ${height} RGBA atlas. Received ${texels.byteLength}.`,
     );
   }
 

@@ -4,7 +4,7 @@ import {
   pipelines,
   targets,
   tone,
-  type CameraBase,
+  type Frame,
   type SizeSource,
 } from '@typegpu/kit';
 import { memo } from '@typegpu/kit/memo';
@@ -181,7 +181,7 @@ export type Clouds = ReturnType<typeof createClouds>;
 export function createClouds(
   root: TgpuRoot,
   atmosphere: Atmosphere,
-  view: CameraBase,
+  view: cameras.View,
   screen: SizeSource,
 ) {
   const shape = root.createUniform(Shape, {
@@ -242,7 +242,7 @@ export function createClouds(
     even: { format: 'rgba16float', sampled: true, storage: true, scale: 0.5 },
     odd: { format: 'rgba16float', sampled: true, storage: true, scale: 0.5 },
   });
-  type Half = typeof half.textures.fresh;
+  type Half = typeof half.fresh.output;
   const resolveGroupOf = memo((fresh: Half, kept: Half, target: Half) =>
     root.createBindGroup(resolveLayout, {
       fresh: fresh.createView(d.texture2d(d.f32)),
@@ -713,8 +713,12 @@ export function createClouds(
   });
 
   let turn = 0;
-  let resolved = 0;
+  const pair = targets.pair(half.even, half.odd);
   let started = false;
+  const advance = () => {
+    turn = (turn + 1) % 4096;
+    started = true;
+  };
   let noiseBaked = false;
 
   return {
@@ -742,7 +746,7 @@ export function createClouds(
     },
     /** The read group of the eye's view, for drawings that call `seen`. */
     get group() {
-      return readGroupOf(resolved === 0 ? half.textures.even : half.textures.odd);
+      return readGroupOf(pair.write.output);
     },
     /** Moves the deck to `drift` metres from where it started. */
     move(drift: readonly [number, number]) {
@@ -765,13 +769,12 @@ export function createClouds(
       bakeShadow.with(pass).dispatchWorkgroups(SHADOW_SIZE / 8, SHADOW_SIZE / 8);
     },
     /** Records the march of half the eye's view, at half size, and its blend into the history. */
-    record(pass: TgpuComputePass) {
-      const resized = half.fit();
-      const whole = !started || resized;
+    record(pass: TgpuComputePass, frame: Frame) {
+      if (half.fit()) started = false;
+      const whole = !started;
       shape.patch({ turn, blend: whole ? 1 : BLEND });
-      turn = (turn + 1) % 4096;
-      started = true;
-      const { fresh, even, odd } = half.textures;
+      frame.afterSubmit(advance);
+      const fresh = half.fresh.output;
       const [width, height] = fresh.props.size;
       const groups = [Math.ceil(width / 8), Math.ceil(height / 8)] as const;
       const across = whole ? width : Math.ceil(width / CHECKER);
@@ -779,11 +782,10 @@ export function createClouds(
         .with(pass)
         .with(writeGroupOf(fresh))
         .dispatchWorkgroups(Math.ceil(across / 8), groups[1]);
-      resolved = 1 - resolved;
-      const [kept, target] = resolved === 0 ? [odd, even] : [even, odd];
+      frame.onSettle(pair.swap);
       resolve
         .with(pass)
-        .with(resolveGroupOf(fresh, kept, target))
+        .with(resolveGroupOf(fresh, pair.read.output, pair.write.output))
         .dispatchWorkgroups(...groups);
     },
     destroy() {

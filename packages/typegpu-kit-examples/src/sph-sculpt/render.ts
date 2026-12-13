@@ -336,35 +336,36 @@ export function createRender(
   });
 
   const groupsFor = () => {
-    const t = screen.textures;
     const read = d.texture2d(d.f32);
     return {
       cone: root.createBindGroup(coneLayout, {
-        cone: t.cone.createView(d.textureStorage2d('rg32float', 'write-only')),
+        cone: screen.cone.output.createView(d.textureStorage2d('rg32float', 'write-only')),
       }),
       world: root.createBindGroup(worldLayout, {
-        cone: t.cone.createView(read),
-        depth: t.depth.createView(d.textureStorage2d('r32float', 'write-only')),
-        normal: t.normal.createView(d.textureStorage2d(normal, 'write-only')),
+        cone: screen.cone.output.createView(read),
+        depth: screen.depth.output.createView(d.textureStorage2d('r32float', 'write-only')),
+        normal: screen.normal.output.createView(d.textureStorage2d(normal, 'write-only')),
       }),
       fluid: root.createBindGroup(fluidLayout, {
-        cone: t.cone.createView(read),
-        depth: t.depth.createView(read),
-        fluidDepth: t.fluidDepth.createView(d.textureStorage2d('r32float', 'write-only')),
-        fluidNormal: t.fluidNormal.createView(d.textureStorage2d(normal, 'write-only')),
+        cone: screen.cone.output.createView(read),
+        depth: screen.depth.output.createView(read),
+        fluidDepth: screen.fluidDepth.output.createView(
+          d.textureStorage2d('r32float', 'write-only'),
+        ),
+        fluidNormal: screen.fluidNormal.output.createView(d.textureStorage2d(normal, 'write-only')),
       }),
       shadow: root.createBindGroup(shadowLayout, {
-        depth: t.depth.createView(read),
-        normal: t.normal.createView(read),
-        shadow: t.shadow.createView(d.textureStorage2d(pair, 'write-only')),
+        depth: screen.depth.output.createView(read),
+        normal: screen.normal.output.createView(read),
+        shadow: screen.shadow.output.createView(d.textureStorage2d(pair, 'write-only')),
       }),
       paint: root.createBindGroup(paintLayout, {
-        depth: t.depth.createView(read),
-        normal: t.normal.createView(read),
-        fluidDepth: t.fluidDepth.createView(read),
-        fluidNormal: t.fluidNormal.createView(read),
-        shadow: t.shadow.createView(read),
-        hdr: t.hdr.createView(d.textureStorage2d('rgba16float', 'write-only')),
+        depth: screen.depth.output.createView(read),
+        normal: screen.normal.output.createView(read),
+        fluidDepth: screen.fluidDepth.output.createView(read),
+        fluidNormal: screen.fluidNormal.output.createView(read),
+        shadow: screen.shadow.output.createView(read),
+        hdr: screen.hdr.output.createView(d.textureStorage2d('rgba16float', 'write-only')),
       }),
     };
   };
@@ -767,13 +768,14 @@ export function createRender(
   const shadowing = piped.createComputePipeline({ compute: shadowKernel });
   const painting = piped.createComputePipeline({ compute: paintKernel });
 
+  screen.fit();
   let groups = groupsFor();
 
   return {
     camera,
     view,
     choices,
-    hdr: () => screen.textures.hdr,
+    hdr: screen.hdr,
 
     /** Bakes the material noise and morning sky. Call once, before the first `record`. */
     bake(encoder: TgpuCommandEncoder) {

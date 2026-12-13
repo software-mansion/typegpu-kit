@@ -1,12 +1,17 @@
 ---
 title: Readback
 description: Copy a buffer into your frame's encoder and read it on the CPU after submit without stalling.
-modules: [kit/readback]
+modules: [kit/readback, kit/picker]
 ---
 
 import Hidden from '../../../components/album/Hidden.astro';
 import Rules from '../../../components/site/Rules.astro';
 import ReadbackTimeline from '../../../components/viz/ReadbackTimeline.astro';
+import Module from '../../../components/site/Module.astro';
+import CountersTimeline from '../../../components/viz/CountersTimeline.astro';
+import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
+
+<Module id="kit/readback" />
 
 The GPU executes commands after the CPU records them. A result such as the object under a cursor therefore reaches the CPU in a later frame. TypeGPU's `buffer.read()` creates a staging buffer, submit and promise per call. A **readback** reuses a ring of staging buffers, records copies in your frame's encoder and maps them after submit.
 
@@ -16,7 +21,8 @@ The GPU executes commands after the CPU records them. A result such as the objec
 
 ```ts twoslash
 import { d, tgpu } from 'typegpu';
-import { frames, coroutines } from '@typegpu/kit';
+import { frames } from '@typegpu/kit';
+import * as coroutines from '@typegpu/kit/coroutines';
 const root = await tgpu.init();
 const scheduler = coroutines.create();
 declare function onHits(count: number): void;
@@ -56,17 +62,15 @@ function* react() {
 
 ### With your own encoder
 
-Call `probe.capture(encoder)` after the pass that writes the buffer. After `encoder.submit()`, call `probe.pump()` to start the map. If you abandon the commands or submission throws, call `probe.pump('discarded')` to free the slot and retry waiting reads. A new capture on another encoder throws while a copy still needs a pump. With a kit frame, `capture(frame)` handles submission callbacks for you.
-
-Each distinct raw encoder you pass counts once towards `latestFrame`, starting at 0, even when the reader skips a copy. An encoder has no clock, so with `hz` every capture on one is due. Skip the call to copy less often.
+Wrap the encoder with [`frames.manual()`](/kit/frames/#an-encoder-you-own). Call `capture(frame)` after the last write you want to see. Settle the frame after submission or discard so the reader can map or release its slot.
 
 ## Reading
 
 - Reads return the buffer's value transformed by `decode`, if supplied. If `decode` throws, reads waiting on that copy fail with its error.
 - Two callers of `take()` split the values. If both need every value, have each read `latest` and track `latestFrame`.
-- In a [coroutine](/kit/coroutines/), wait for `next()` with `yield* coroutines.until(probe.next())`.
-- A [picker](/kit/picker/)'s `pick` calls `request()` for its own copy.
-- For counters that only increase, compare each read with the last value to handle late or repeated reads. [Counters](/kit/counters/) does that for named counters.
+- In a [coroutine](/kit/frames/#coroutines), wait for `next()` with `yield* coroutines.until(probe.next())`.
+- A [picker](/kit/readback/#picker)'s `pick` calls `request()` for its own copy.
+- For counters that only increase, compare each read with the last value to handle late or repeated reads. [Counters](/kit/readback/#counters) does that for named counters.
 
 ## Reading bytes
 
@@ -114,7 +118,7 @@ When a count and its rows must come from the same capture, use `readback.batch`.
 
 ```ts twoslash
 import { d, tgpu } from 'typegpu';
-import { readback } from '@typegpu/kit';
+import { frames, readback } from '@typegpu/kit';
 const root = await tgpu.init();
 const count = root.createBuffer(d.u32);
 const heights = root.createBuffer(d.arrayOf(d.f32, 256));
@@ -124,17 +128,16 @@ const probe = readback.batch(root, {
   row: { source: heights, as: Float32Array, offset: 64, size: 64 },
 });
 const pending = probe.next();
-const encoder = root.createCommandEncoder();
-probe.capture(encoder);
-encoder.submit();
-probe.pump();
+const loop = frames.create(root, (frame) => probe.capture(frame));
+loop.run(0);
+loop.destroy();
 const result = await pending;
 probe.destroy();
 ```
 
 ## Rate
 
-`hz` schedules captures at that rate and updates `latest` without a waiting read. It uses a [cadence](/kit/clock/#cadences), so the first capture is immediate.
+`hz` schedules captures at that rate and updates `latest` without a waiting read. It uses a [cadence](/kit/frames/#cadences), so the first capture is immediate.
 
 ## Staleness
 
@@ -150,3 +153,209 @@ Device loss rejects every map. Promises waiting on a copy reject with the map's 
 
 - A capture placed before the pass that fills the buffer reads the previous frame's value, and nothing catches that.
 - A readback reads a fixed buffer. A varying list read once, on demand, needs code of its own.
+
+## Counters
+
+`readback.counters` keeps a **counter** for each kind of event, such as a hit, a kill or a pickup. It carries counts and no details: kernels add to a counter, and the CPU reads how much it grew a frame or two later. That is enough to update a score, play a sound or restart a level, none of which a kernel can do. The details of each event take a queue of your own.
+
+<Hidden card="falling-sand">
+  <CountersTimeline />
+</Hidden>
+
+```ts twoslash
+import { d, tgpu } from 'typegpu';
+import { frames } from '@typegpu/kit';
+const root = await tgpu.init();
+declare function bounce(times: number): void;
+declare function restart(): void;
+const critters = root.createReadonly(d.arrayOf(d.vec2f, 64));
+const hero = root.createUniform(d.vec2f);
+// ---cut---
+import { readback } from '@typegpu/kit';
+
+const contacts = readback.counters(root, ['stomps', 'hurts'], { hz: 60 });
+
+const touch = tgpu.computeFn({
+  workgroupSize: [64],
+  in: { gid: d.builtin.globalInvocationId },
+})(({ gid }) => {
+  'use gpu';
+  if (gid.x >= 64) return;
+
+  const offset = hero.$ - critters.$[gid.x];
+  if (offset.y > 0.4 && offset.y < 0.8) contacts.add.stomps(1);
+});
+const touching = root.createComputePipeline({ compute: touch });
+
+frames.create(root, (frame) => {
+  const contact = contacts.take(); // what each gained since the last take, or undefined
+  if (contact?.stomps) bounce(contact.stomps);
+  if (contact?.hurts) restart();
+
+  const compute = frame.encoder.beginComputePass();
+  compute.setPipeline(touching);
+  compute.dispatchWorkgroups(1);
+  compute.end();
+  contacts.capture(frame); // after the passes that add
+});
+```
+
+<Rules>
+
+- **Adding** `add.stomps(amount)` adds atomically, from any thread of any kernel. The amount can vary, such as a kill's reward of 1, 4 or 1000 gold.
+- **Capturing** `capture` copies counters at `hz`, 30 times per second by default. It uses a [readback](/kit/readback/) with `staging` buffers, 3 by default, and skips a capture while all are mapping. The platformer reads at 60 Hz, so the hero bounces a frame or two after a stomp.
+- **Reading** `take()` returns each counter's increase since the last `take`, once per completed read, and `undefined` between reads. `latest` holds totals since the last `clear`. Each reuses an object and updates it in place. Copy a result to keep it.
+- **Late reads** Counters only increase, so late or repeated reads lose no events. The next difference includes them. Differences use `u32` arithmetic and remain correct across a wrap at 2^32.
+
+</Rules>
+
+Use `{ per: 'frame' }` to count objects in a frame, such as the stampede's skinned horses and cards. `capture` copies when a read is due and clears counters every frame. `latest` and `take()` then return one frame's counts. Call `capture` every frame, after the passes that count.
+
+### Starting again
+
+`clear(frame)` sets every counter to 0 in the frame and drops earlier reads when the encoder submits. A capture recorded after the clear still counts. If you discard the frame, you keep the previous totals and gains. With a bare encoder, `clear` drops earlier reads immediately. Record it before the passes that add, as at a restart:
+
+```ts twoslash
+import { tgpu } from 'typegpu';
+import { readback, frames } from '@typegpu/kit';
+const root = await tgpu.init();
+const tally = readback.counters(root, ['spawned', 'slain', 'breached']);
+let restarting = false;
+// ---cut---
+frames.create(root, (frame) => {
+  if (restarting) tally.clear(frame);
+  restarting = false;
+  // ... the passes that add, then tally.capture(frame)
+});
+```
+
+Read `latest` to display totals such as enemies spawned, slain or through the gate. The platformer keeps its counters across restarts and ignores damage for 1.5 s, longer than a read takes to complete.
+
+### Limits
+
+- Counters omit event details such as location. Handle immediate effects on the GPU, such as squashing a critter or emitting dust. Let the CPU react to the count.
+- Per-item thresholds need separate counters. The fish tank uses its own counter array to count bites per pellet and decide on the GPU when each is eaten.
+
+## Picker
+
+<Module id="kit/picker" />
+
+Wisps move on the GPU, so the CPU needs their positions to find one under a finger. Reading all positions copies the whole set and adds a frame or two of delay. A picking kernel instead projects every candidate with your camera and selects the nearest within reach. It returns one index. Later kernels can use that index in the same frame, before it reaches the CPU.
+
+<Hidden card="star-map">
+  <ExampleFigure
+    example="star-map"
+    controls={['reach', 'nearest', 'result', 'picked in frame', 'drawn in frame']}
+  >
+    Hover a star to light it in the same frame through <code>found()</code>. <code>result</code>{' '}
+    reaches the CPU frames later. The dashed ring shows <code>reach</code> around the pointer. Set{' '}
+    <code>nearest</code> to <code>eye</code> to choose the frontmost star within reach. The picker's{' '}
+    <code>rank</code> reads this choice from a uniform. Click a star to select it.
+  </ExampleFigure>
+</Hidden>
+
+```ts twoslash
+import { d, tgpu } from 'typegpu';
+import { cameras, frames, picker } from '@typegpu/kit';
+import * as web from '@typegpu/kit/web';
+const root = await tgpu.init();
+const canvas = document.querySelector('canvas')!;
+const surface = web.surface(root, canvas);
+const view = cameras.orbit(root, { size: surface, target: [0, 0, 0], distance: 12 });
+const wisps = root.createReadonly(d.arrayOf(d.vec3f, 512));
+declare function select(wisp: number | null): void;
+// ---cut---
+const hits = picker.create(root, view, {
+  capacity: 512,
+  size: surface,
+  position: (i) => {
+    'use gpu';
+    return d.vec3f(wisps.$[i]);
+  },
+});
+
+let tap: [number, number] | undefined;
+canvas.addEventListener('pointerup', (event) => {
+  tap = [event.offsetX / canvas.clientWidth, event.offsetY / canvas.clientHeight];
+});
+
+frames.create(root, (frame) => {
+  const compute = frame.encoder.beginComputePass();
+  // ... the steps that move the wisps
+  if (tap) hits.pick(compute, ...tap);
+  compute.end();
+  hits.result.capture(frame);
+  tap = undefined;
+
+  const found = hits.result.take(); // undefined until a pick comes back
+  if (found !== undefined) select(found);
+});
+```
+
+<Rules>
+
+- **The point** `x` and `y` run from 0 to 1 across the view from its top-left corner, as a host's `pointing` and a camera's `rayAt` take them.
+- **Reach** `settings.reach` is a distance in points. The picker reads `size` and its `pixelRatio` at each pick, as [text](/kit/text/) does, so reach stays the same when a window moves between screens. Without a `pixelRatio`, a point is a pixel.
+- **Candidates** A candidate is within reach when its centre is within `reach` points, plus its `radius` as it looks from the eye. One behind the eye, or one `alive` turns down, is never picked.
+- **One pick** `pick` writes the point and clears the result with queue writes, so a frame picks once. A second pick into the same pass replaces the point and records no second dispatch.
+- **The result** `result` is a [readback](/kit/readback/) of the candidate's index, or `null` for nothing. Capture it after the pass that picks. Without `hz`, each tap comes back once, a frame or two later.
+
+</Rules>
+
+### Which one
+
+Several candidates can be within reach. `rank` is a `'use gpu'` function that maps a `picker.Candidate` to a number from 0 to 1. The lowest rank wins. Ties go to the lower index. A candidate holds.
+
+- `index`;
+- `gap`, from the point to its centre on the screen, as a fraction of the screen's diagonal;
+- `depth`, 0 at the near plane and 1 at the far, in equal steps of distance;
+- `position`, its centre in the world;
+- `ray`, the ray through the point, as `cameras.rayOf` gives it.
+
+`picker.byPointer`, the default, ranks by `gap`, for wisps a finger covers. `picker.byEye` ranks by `depth`, the one in front, for a hover among stars that overlap on the screen.
+
+A rank that reads a uniform switches between them without a new picker, as the star map's `nearest` does.
+
+`radius`, in world units, makes a big candidate easier to hit, and grows on the screen as it comes closer. One picker spans every kind of object a pointer can land on. Give each kind a range of indices, and the best rank of any kind wins. Here guns follow the wisps and are wider.
+
+The picker kernel compiles these callbacks. They can read `cameras.current.$` and any instance's members, such as `stars.gpu.position`. Candidates in a table take its capacity, `alive` and span from `stars.live()`: `picker.create(root, view, { ...stars.live(), size, position })`.
+
+If you supply `span`, the first pick in a pass reads it once and keeps it between 0 and `capacity`. Only indices below that count reach `alive` and the other callbacks. A span of zero clears the result without a dispatch. Moving the point again in the same pass keeps the first span.
+
+### Exact shapes
+
+A centre and a radius only approximate a tall or long candidate, and reach admits candidates the pointer is only near. A negative rank turns a candidate down, so `rank` can test the real shape against `candidate.ray`. Returning the distance along the ray also puts the nearest hit first. Here each wisp is a ball, picked only where the ray passes through it.
+
+For a box or a capsule, return where the ray enters it, as a fraction of a distance nothing lies beyond. Only candidates within reach are ranked, so `radius` must cover the shape.
+
+For a finger, return half the hit's rank and `0.5 + candidate.gap * 0.5` for a miss in place of the negative number, so hits come first and reach still finds a candidate when the ray meets none. A miss then ranks by the gap to its centre, which suits compact shapes.
+
+### In the same frame
+
+`hits.found()` is the candidate the last pick found, or `picker.none`, in any shader. `hits.ray()` is the ray of that pick, in a pipeline piped with the camera, for a kernel that needs where the pick landed or which way to push. A kernel after `pick` sees this frame's pick, so a tapped wisp lights up the frame the tap lands.
+
+### Hovering
+
+For hovering, pick every frame and set `hz` to control readback. Only captures due at that rate copy the result. The star map reads at 20 Hz. `result.latest` holds the newest completed read, a frame or two behind. `result.latestFrame` identifies the frame that picked it. `take()` returns each completed read once.
+
+When the pointer leaves, call `hits.clear()` and stop picking. `found()` returns `none` from then on, and the next capture reads `null`, without a dispatch.
+
+### Many at once
+
+A picker finds one candidate. To select everything inside a dragged box, list the candidates with [live lists](/kit/lists/), whose `alive` can be any test, such as whether a centre lies between two corners of the screen.
+
+Write the corners into `box` and record `selected.compact(pass)` in each frame that drags. `selected.count(0)` and `selected.slot(0, i)` give the selection to any shader, `selected.dispatch` runs a kernel over it, and a readback of `selected.slots`, with its count in `selected.args`, brings it to the CPU.
+
+### On the CPU
+
+For a few candidates already on the CPU, use the camera's [projection](/kit/cameras/#on-the-cpu) to compare their screen positions without a kernel.
+
+### Limits
+
+<Rules>
+
+- **Rank precision** Rank and index share one `u32`, which leaves rank about 2^(32 − ceil(log2 `capacity`)) levels, at most 2^24. That is 4 096 levels at a capacity of 2^20 and 256 at 2^24. Closer ranks tie, so a very large capacity ranks coarsely.
+- **Second pointer** A second pointer needs a picker of its own.
+- **Capacity** A pick runs a thread a candidate, 64 to a workgroup, so `create` throws past 64 times the device's `maxComputeWorkgroupsPerDimension`: 4 194 240 candidates at WebGPU's default.
+
+</Rules>
