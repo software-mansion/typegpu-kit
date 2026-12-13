@@ -23,7 +23,7 @@ const { root, log, bytes } = recordingRoot();
 <Rules>
 
 - **`shaders`** The WGSL of every shader module, in creation order.
-- **`shadersOf(label)`** The WGSL of the pipelines with that label, each text once, in creation order. A label with no pipelines gives an empty array.
+- **`shadersOf?.(label)`** The WGSL of the pipelines with that label, each text once, in creation order. A label with no pipelines gives an empty array.
 - **`events`** `begin-compute`, `dispatch`, `end-compute`, `begin-render`, `draw`, `copy-buffer`, `copy-buffer-to-texture`, `submit` and more.
 - **`state`** `set-pipeline` and `set-bind-group` for each `setPipeline` and `setBindGroup` a pass receives, in order. A draw with the same pipeline as the draw before it adds none.
 - **`writes`** Every `queue.writeBuffer`, in order, with its buffer, offset and size in bytes.

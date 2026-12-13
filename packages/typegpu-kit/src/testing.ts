@@ -21,7 +21,7 @@ export interface RecordingLog {
   /** Stores the WGSL of every shader module in creation order. */
   readonly shaders: string[];
   /** Returns the WGSL of the pipelines with this label, each text once, in creation order. */
-  shadersOf(label: string): string[];
+  readonly shadersOf?: (label: string) => string[];
   /** Lists pass, draw, dispatch, copy and submit calls in recording order. */
   readonly events: string[];
   /**

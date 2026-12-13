@@ -261,7 +261,7 @@ describe('recordingRoot', () => {
 
     root.unwrap(late);
     expect([log.pipelines, log.blocking]).toEqual([2, 1]);
-    const shaders = ['ahead', 'late', 'other'].map((label) => log.shadersOf(label));
+    const shaders = ['ahead', 'late', 'other'].map((label) => log.shadersOf?.(label));
     expect(shaders).toEqual([[log.shaders[0]], [log.shaders[1]], []]);
   });
 
