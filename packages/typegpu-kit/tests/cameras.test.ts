@@ -339,7 +339,7 @@ describe('rays through the screen', () => {
     }
   });
 
-  it('are the same on the CPU as on the GPU, and project back to their point, off axis and sheared too', () => {
+  it('match `rayOf` called in JS, and project back to their point, off axis and sheared too', () => {
     const recording = recordingRoot();
     const orbit = cameras.orbit(recording.root, {
       size,
@@ -355,6 +355,7 @@ describe('rays through the screen', () => {
       mat4.ortho(-7, 13, -6, 4, 0.1, 100),
     ].map((projection) => {
       projection.set([-0.03, 0, 0, 0.04], 1);
+      projection[8] += 0.02;
       const camera = cameras.custom(recording.root);
       camera.write(mat4.lookAt(eye, [0, 0, 0], [0, 1, 0]), projection);
       return camera;
@@ -365,11 +366,11 @@ describe('rays through the screen', () => {
 
     for (const lens of [orbit, flat, ...sheared]) {
       const view = viewOf(recording, recording.root.unwrap(lens.uniform.buffer));
-      const gpu = cameras.rayOf(view, d.vec2f(ndc[0], ndc[1]));
+      const ray = cameras.rayOf(view, d.vec2f(ndc[0], ndc[1]));
 
       lens.ray(ndc[0], ndc[1], { origin, direction });
-      near(origin, [...gpu.origin]);
-      near([...direction], [...gpu.direction]);
+      near(origin, [...ray.origin]);
+      near([...direction], [...ray.direction]);
       expect(vec3.length(direction)).toBeCloseTo(1, 5);
       near([vec3.dot(vec3.subtract(origin, view.position), cameras.forwardOf(view))], [0]);
 

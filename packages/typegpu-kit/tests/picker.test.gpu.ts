@@ -196,30 +196,34 @@ it('switches between rankings through a uniform its rank reads, without a new pi
   root.destroy();
 });
 
-it('brings a tap’s pick to the CPU without hz, once', async () => {
-  const { root, hits, fractionOf } = await setup({ 42: [-1, 0.5, 0] });
-  let tap: readonly [number, number] | undefined;
+it.each([undefined, 120])(
+  'brings a hover’s picks to the CPU at hz %s, or a tap’s once',
+  async (hz) => {
+    const { root, hits, fractionOf } = await setup({ 42: [-1, 0.5, 0] }, hz ? { hz } : {});
+    let tap: readonly [number, number] | undefined;
 
-  const loop = frames.create(root, (frame) => {
-    const pass = frame.encoder.beginComputePass();
-    if (tap) hits.pick(pass, ...tap);
-    pass.end();
-    hits.result.capture(frame);
-    tap = undefined;
-  });
+    const loop = frames.create(root, (frame) => {
+      const pass = frame.encoder.beginComputePass();
+      if (tap) hits.pick(pass, ...tap);
+      pass.end();
+      hits.result.capture(frame);
+      tap = undefined;
+    });
 
-  const taken: (number | null)[] = [];
-  for (let i = 0; i < 20; i++) {
-    if (i === 2) tap = fractionOf([-1, 0.5, 0]);
-    loop.run(i / 60);
-    await root.device.queue.onSubmittedWorkDone();
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    const taken: (number | null)[] = [];
+    for (let i = 0; i < 20; i++) {
+      if (hz || i === 2) tap = fractionOf([-1, 0.5, 0]);
+      loop.run(i / 60);
+      await root.device.queue.onSubmittedWorkDone();
+      await new Promise((resolve) => setTimeout(resolve, 5));
 
-    const found = hits.result.take();
-    if (found !== undefined) taken.push(found);
-  }
+      const found = hits.result.take();
+      if (found !== undefined) taken.push(found);
+    }
 
-  expect(taken).toEqual([42]);
-  expect(hits.result.latestFrame).toBe(2);
-  root.destroy();
-});
+    expect(taken).toEqual(hz ? taken.map(() => 42) : [42]);
+    if (hz) expect(taken.length).toBeGreaterThan(1);
+    else expect(hits.result.latestFrame).toBe(2);
+    root.destroy();
+  },
+);

@@ -71,7 +71,8 @@ export interface Options {
   readonly alive?: (i: number) => boolean;
   /**
    * Returns the highest live slot plus one, read at a pass's first pick, such as a table's from
-   * `live()`. No callback sees a slot above it. Default `capacity`.
+   * `live()`, and kept between 0 and `capacity`. No callback sees a slot above it. Default
+   * `capacity`.
    * @cpu
    */
   readonly span?: () => number;
@@ -281,13 +282,8 @@ export function create(root: TgpuRoot, camera: cameras.CameraBase, options: Opti
 
     pick(pass, x, y) {
       const previous = spans.get(pass);
-      const count = previous ?? (span ? span() : capacity);
-      if (!Number.isInteger(count) || count < 0 || count > capacity) {
-        throw new RangeError(
-          `picker.pick: span must be an integer from 0 to ${capacity}, got ${count}.`,
-        );
-      }
-      words[5] = count;
+      words[5] = previous ?? Math.min(capacity, Math.max(0, span ? span() : capacity));
+      const count = words[5]; // whole, as the kernel reads it
       written[0] = x;
       written[1] = y;
       written[2] = size.width;

@@ -56,7 +56,7 @@ describe('picker', () => {
     expect(kernel).toMatch(/if \(\(gap > \(\(\w+\.reach \* ratio\) \+ across\)\)\)/);
   });
 
-  it('clears the key without a dispatch for an empty span, and refuses one past its slots', () => {
+  it('clears the key without a dispatch for an empty span, and keeps another within its slots', () => {
     let span = 0;
     const { recording, root, hits } = setup({ span: () => span });
     const pass = root.createCommandEncoder().beginComputePass();
@@ -64,10 +64,13 @@ describe('picker', () => {
     expect(recording.log.writes.at(-1)!.size).toBe(4);
     expect(recording.log.events).not.toContain('dispatch');
 
-    for (span of [-1, 0.5, 101, NaN]) {
-      const next = root.createCommandEncoder().beginComputePass();
-      expect(() => hits.pick(next, 0, 0)).toThrow(RangeError);
-    }
+    const kept = [-1, 70.5, 101, NaN].map((given) => {
+      span = given;
+      hits.pick(root.createCommandEncoder().beginComputePass(), 0, 0);
+      const pointer = recording.bytes(recording.log.writes.at(-2)!.buffer).slice().buffer;
+      return new Uint32Array(pointer)[5];
+    });
+    expect(kept).toEqual([0, 70, 100, 0]);
   });
 
   it('creates nothing in a steady frame that picks and reads', () => {

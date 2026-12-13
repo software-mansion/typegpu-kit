@@ -387,7 +387,7 @@ export interface Shaders<V extends VertexStruct = VertexStruct, P = never> {
    * marked `passes.accumulation` and `passes.revealage`, it adds into them in any order and
    * `composite` lays the result over the colour target. Elsewhere it blends over the colour target
    * in draw order. Tests depth without writing it, so draw it after the opaque drawings. Takes no
-   * `blend` or `depthWriteEnabled`, and a description of depth alone refuses it. Default false.
+   * `blend`, and a description of depth alone refuses it. Default false.
    */
   readonly translucent?: boolean;
   /**
@@ -1153,9 +1153,6 @@ function describe(
         `passes: a drawing can't write '${layout.depth.key}', which is marked \`passes.depthTest\`. Leave depth and stencil writes out of its \`depthStencil\`.`,
       );
     }
-    if (translucent && state?.depthWriteEnabled) {
-      throw new Error('passes: a translucent drawing cannot set `depthWriteEnabled: true`.');
-    }
     const into = translucent ? translucency : undefined;
     const blending = blend ?? (translucent && !into ? pipelines.blend.over : undefined);
     // Omitted outputs write their clear for opaque drawings and preserve contents for blended
@@ -1831,12 +1828,17 @@ export function create(
     }
   }
 
-  const sizeOf = (into: string | Surface) =>
-    typeof into === 'string' ? screen.textures[into].props.size : [into.width, into.height];
+  const sideOf = (into: string | Surface, side: 0 | 1) => {
+    if (typeof into === 'string') return screen.textures[into].props.size[side];
+    return side === 0 ? into.width : into.height;
+  };
+  // Runs at every `begin`, so it allocates only to throw
   const checkSizes = (targets: readonly (string | Surface)[]) => {
     for (const into of targets) {
-      const [width, height] = sizeOf(targets[0]);
-      const [w, h] = sizeOf(into);
+      const w = sideOf(into, 0);
+      const h = sideOf(into, 1);
+      const width = sideOf(targets[0], 0);
+      const height = sideOf(targets[0], 1);
       if (w === width && h === height) continue;
       const name = typeof into === 'string' ? `'${into}'` : 'the resolve surface';
       throw new Error(

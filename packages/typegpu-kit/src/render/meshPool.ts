@@ -726,8 +726,7 @@ export function roomFor(items: readonly (ModelData | MeshData | Shape | Room)[])
  * positions, normals and uvs, indices and boxes, second uvs with `uvs1`, joints and weights once a
  * skinned model comes, and the extras when `extra` names any; a bake per `vertexAt` and `indexAt`
  * it bakes, and per shape added the uniform of its ranges and their group; each image decoded once
- * per format it is read in, and a group per set of a mesh's textures. The first textured mesh
- * or call to `texturesOf` creates three fallback textures
+ * per format it is read in, and a group per set of a mesh's textures
  * @returns a pool you add meshes and models to and destroy
  */
 export function create<E extends Extras = {}>(root: TgpuRoot, options: Options<E>): MeshPool<E> {
@@ -783,12 +782,7 @@ export function create<E extends Extras = {}>(root: TgpuRoot, options: Options<E
   };
 
   const anisotropy = Math.min(Math.max(Math.round(options.anisotropy ?? 1), 1), 16);
-  let textures: ReturnType<typeof createTextures> | undefined;
-  let destroyed = false;
-  const texturesForPool = () => {
-    if (destroyed) throw new Error('The mesh pool was destroyed.');
-    return (textures ??= createTextures(root, options.decode, anisotropy));
-  };
+  const textures = createTextures(root, options.decode, anisotropy);
   const groups: TgpuBindGroup<(typeof layout)['entries']>[] = [];
 
   const list: Mesh[] = [];
@@ -828,6 +822,7 @@ export function create<E extends Extras = {}>(root: TgpuRoot, options: Options<E
     };
 
     list.push(mesh);
+    groups.push(textures.fallback);
     usedVertices += vertexCount;
     usedIndices += indexCount;
     return mesh;
@@ -995,7 +990,7 @@ export function create<E extends Extras = {}>(root: TgpuRoot, options: Options<E
       const { textures: data, normalScale = 1, occlusionStrength = 1 } = each.material;
       const { alpha, alphaCutoff = 0.5 } = each.material;
       const index = added[i].index;
-      const group = texturesForPool().groupOf(data, model.images, {
+      const group = textures.groupOf(data, model.images, {
         normalScale,
         occlusionStrength,
         alphaCutoff: alpha === 'mask' ? alphaCutoff : 0,
@@ -1029,8 +1024,7 @@ export function create<E extends Extras = {}>(root: TgpuRoot, options: Options<E
     indexData.destroy();
     extentData.destroy();
     influenceData?.destroy();
-    destroyed = true;
-    textures?.destroy();
+    textures.destroy();
   };
 
   return {
@@ -1047,8 +1041,9 @@ export function create<E extends Extras = {}>(root: TgpuRoot, options: Options<E
     initAsync: () => pipelines.compile(ahead),
 
     texturesOf(index) {
-      if (!list[index]) throw new Error(`The mesh pool has no mesh ${index}.`);
-      return groups[index] ?? texturesForPool().fallback;
+      const group = groups[index];
+      if (!group) throw new Error(`The mesh pool has no mesh ${index}.`);
+      return group;
     },
 
     destroy,

@@ -314,7 +314,7 @@ A handler can't access a scene on another runtime. Write cumulative gesture valu
 
 `rayOf`, `ray` and `rayAt` follow an off-axis perspective or a shifted orthographic projection, including shear. Put the shear in the projection matrix. Keep the view matrix rigid.
 
-When you inject one camera inside another, the inner camera sets `cameras.reversed` for its shaders. A layered camera uses standard depth.
+Every camera's `inject()` fills `cameras.reversed`: `true` from a camera created with `reversed: true`, and `false` from the others, layered ones included. When you inject one camera inside another, the inner camera's value wins.
 
 ```ts twoslash
 import { tgpu } from 'typegpu';

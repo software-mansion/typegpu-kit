@@ -47,7 +47,7 @@ A function of your own can weigh the texels by their alpha, so empty texels arou
 
 ## Odd sizes
 
-By default, halving an odd side drops its last row or column. For an occlusion test this can hide a visible object. Set `coverage: 'conservative'` with `mipmaps.largest` or `mipmaps.smallest` to include every texel whose area overlaps the output texel. Other combiners throw.
+By default, halving an odd side drops its last row or column. For an occlusion test this can hide a visible object. Set `coverage: 'conservative'` with `mipmaps.largest` or `mipmaps.smallest` to include every texel whose area overlaps the output texel. A function of your own works too if it gives the same result in any order or grouping and with repeated texels, such as one that keeps the smallest in red and the largest in green. `mipmaps.mean` throws.
 
 When 5 columns shrink to 2, the first result reads columns 0 through 2 and the second reads 2 through 4. The same rule applies to rows, so a 5×3 level gives two 3×3 blocks. With a separate `source`, give level 0 at least half its width and height, rounded down.
 

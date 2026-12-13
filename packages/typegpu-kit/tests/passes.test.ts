@@ -1195,8 +1195,6 @@ describe('translucent drawings', () => {
     );
 
     const layered = passes.create(root, screen, marked);
-    const writing = { ...drawing, translucent: true, depthStencil: { depthWriteEnabled: true } };
-    expect(() => stagesOf(layered, writing)).toThrow('cannot set `depthWriteEnabled: true`');
     expect(() => layered.without('accum')).toThrow("'accum' holds translucent drawings");
     expect(() =>
       stagesOf(layered, { ...drawing, translucent: true, blend: pipelines.blend.over }),

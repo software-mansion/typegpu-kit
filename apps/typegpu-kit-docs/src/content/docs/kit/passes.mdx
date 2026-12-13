@@ -444,7 +444,7 @@ frames.create(root, (frame) => {
 <Rules>
 
 - **Colour** A translucent drawing's `color` output is premultiplied, `d.vec4f(rgb * alpha, alpha)`. Colour with an alpha of 0 adds light, as a glow does.
-- **Depth** It tests the depth that opaque drawings wrote before it and writes none. Setting `depthWriteEnabled: true` throws. Draw it after them, in any order among the translucent ones.
+- **Depth** It tests the depth that opaque drawings wrote before it and writes none. Draw it after them, in any order among the translucent ones.
 - **Opaque drawings** Opaque drawings leave the two targets alone. Outputs such as motion take a translucent drawing's value as they take a [blended one's](#what-each-target-gets).
 - **Without the targets** In a description without the two targets, the same drawing blends over the colour target in draw order. The jellies keep a second description to turn the targets off.
 - **Compositing** `composite` reads both targets as textures, so each needs `sampled: true`.

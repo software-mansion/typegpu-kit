@@ -126,7 +126,7 @@ things.add(painted);
 - **Second uv set** A texture with `uvSet: 1` reads the mesh's second uv set, `uvs1`, as a lightmap or occlusion map baked on its own unwrap does. The pool keeps `uvs1` only when created with `uvs1: true`, which `roomFor` sets for meshes that carry it. `add` throws for a mesh whose texture reads a uv set the pool can't keep. The cloister bakes its occlusion on a second set, and the [classroom](/examples/classroom/) its daylight and its lamps' bounce.
 - **Sampler** A material samples all its textures with one sampler. It takes the colour texture's, or the first texture's when there is no colour texture. The pool ignores the samplers a model gives its other textures, so give a lightmap's charts margins when the colour texture repeats.
 - **Shared images** The pool decodes each image once per format and shares identical bytes across meshes and models. The pool uploads pixels and bitmaps during `add`. It reuses the upload when the same image object is added again in the same format. Give changed pixels a new object. If one image is used for both colour and normals, it decodes twice.
-- **Loading** The pool creates three fallback textures when you add a textured or masked mesh or first call `texturesOf` for a mesh. Meshes use them until `ready` settles. A model whose materials name no texture is ready at once. Decode failures or destroying the pool before completion reject `ready`. Failed decodes are not cached, so later models can retry them.
+- **Loading** Meshes draw without textures until `ready` settles. A model whose materials name no texture is ready at once. Decode failures or destroying the pool before completion reject `ready`. Failed decodes are not cached, so later models can retry them.
 
 </Rules>
 

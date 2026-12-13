@@ -42,8 +42,9 @@ export interface Options {
   /** Combines a 2×2 block of the level above into one texel. @gpu */
   combine: Combine;
   /**
-   * `'conservative'` also combines the last row and column of an odd side, for `smallest` or
-   * `largest`. Default 2×2 blocks, which leave them out.
+   * `'conservative'` also combines the last row and column of an odd side. `combine` must give
+   * the same result in any order or grouping and with repeats, as `smallest` and `largest` do, so
+   * `mean` throws. Default 2×2 blocks, which leave them out.
    */
   coverage?: 'conservative';
   /**
@@ -93,8 +94,10 @@ export function create(
 ): Mipmaps {
   const { combine, source } = options;
   const conservative = options.coverage === 'conservative';
-  if (conservative && combine !== smallest && combine !== largest) {
-    throw new Error('Conservative coverage requires `mipmaps.smallest` or `mipmaps.largest`.');
+  if (conservative && combine === mean) {
+    throw new Error(
+      'Conservative coverage repeats texels, which `mipmaps.mean` would weigh twice. Combine with `mipmaps.smallest`, `mipmaps.largest` or the like.',
+    );
   }
   const read = tgpu.bindGroupLayout({
     above: { texture: d.texture2dArray(d.f32), sampleType: 'unfilterable-float' },
@@ -111,32 +114,29 @@ export function create(
         }),
       }),
     });
-  const blockAt = (from: d.v2u, layer: number) => {
+  const at = (x: number, y: number, layer: number) => {
     'use gpu';
     const last = d.vec2i(std.textureDimensions(read.$.above)) - 1;
-    const near = std.min(d.vec2i(from), last);
-    const far = std.min(d.vec2i(from) + 1, last);
-    return combine(
-      std.textureLoad(read.$.above, near, layer, 0),
-      std.textureLoad(read.$.above, d.vec2i(far.x, near.y), layer, 0),
-      std.textureLoad(read.$.above, d.vec2i(near.x, far.y), layer, 0),
-      std.textureLoad(read.$.above, far, layer, 0),
-    );
+    return std.textureLoad(read.$.above, std.min(d.vec2i(x, y), last), layer, 0);
   };
   const block = (texel: d.v2u, layer: number) => {
     'use gpu';
-    const from = texel * 2;
-    const kept = blockAt(from, layer);
-    if (!conservative) return kept;
-    // Over an odd side a texel covers three, which two overlapping blocks span
-    const odd = std.textureDimensions(read.$.above) % 2;
-    if (odd.x + odd.y === 0) return kept;
-    return combine(
-      kept,
-      blockAt(from + d.vec2u(odd.x, 0), layer),
-      blockAt(from + d.vec2u(0, odd.y), layer),
-      blockAt(from + odd, layer),
+    const x = d.i32(texel.x) * 2;
+    const y = d.i32(texel.y) * 2;
+    let kept = combine(
+      at(x, y, layer),
+      at(x + 1, y, layer),
+      at(x, y + 1, layer),
+      at(x + 1, y + 1, layer),
     );
+    if (conservative) {
+      // Over an odd side a texel covers three, so add the third column, row and corner
+      const odd = std.textureDimensions(read.$.above) % 2;
+      if (odd.x === 1) kept = combine(kept, at(x + 2, y, layer), at(x + 2, y + 1, layer), kept);
+      if (odd.y === 1) kept = combine(kept, at(x, y + 2, layer), at(x + 1, y + 2, layer), kept);
+      if (odd.x + odd.y === 2) kept = combine(kept, at(x + 2, y + 2, layer), kept, kept);
+    }
+    return kept;
   };
   const filling = fill(root, texture, block);
   // Level k reads level k - 1, and level 0 reads `source`

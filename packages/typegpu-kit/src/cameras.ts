@@ -144,13 +144,12 @@ export const rayOf = (view: Camera, ndc: d.v2f) => {
 /**
  * Returns the unit direction towards the viewer from a world point, for shading. Under perspective
  * projection, it points towards the eye. Under orthographic projection, such as a flat camera or
- * the sun, it points against the viewing direction.
+ * the sun, it points against the parallel rays of `rayOf`, sheared ones too.
  */
 export const towards = (view: Camera, point: d.v3f) => {
   'use gpu';
   if (isPerspective(view)) return std.normalize(view.position - point);
-  // Reversing the cross product gives the direction opposite to the view
-  return std.cross(view.right, view.up);
+  return rayOf(view, d.vec2f()).direction * -1;
 };
 
 const within = (plane: d.v4f, point: d.v4f, radius: number) => {

@@ -98,9 +98,7 @@ describe('meshPool', () => {
       opacity: 1,
     });
     for (const index of [-1, 0.5, 2]) expect(() => pool.texturesOf(index)).toThrow('no mesh');
-    expect(log.textures).toBe(0);
     expect(pool.texturesOf(0)).toBe(pool.texturesOf(1));
-    expect(log.textures).toBe(3);
     expect(log.pipelines).toBe(2);
     expect(log.events).toEqual([
       'begin-compute',
@@ -513,7 +511,7 @@ describe('meshPool', () => {
 
     await expect(model.ready).rejects.toThrow('destroyed before its images were uploaded');
     await expect(plain.ready).resolves.toBeUndefined();
-    expect(created).toHaveBeenCalledTimes(3); // the fallbacks alone
+    expect(created).not.toHaveBeenCalled();
   });
 
   it('decodes an image again after it failed, from its bytes where a Blob throws, as on React Native', async () => {
@@ -644,11 +642,10 @@ describe('meshPool', () => {
     expect(pool.texturesOf(first.meshes[0].index)).toBe(pool.texturesOf(0));
 
     await Promise.all([first.ready, second.ready]);
-    // The same pixels as colour and as emission, both sRGB: one texture, with a mip, beside the
-    // three fallbacks.
-    const uploaded = { format: 'rgba8unorm-srgb', mipLevelCount: 2 };
-    expect(created).toHaveBeenCalledTimes(4);
-    expect(created.mock.calls.at(-1)![0]).toMatchObject(uploaded);
+    const formats = created.mock.calls.map(([descriptor]) => descriptor.format);
+    // The same pixels as colour and as emission, both sRGB: one texture, with a mip.
+    expect(formats).toEqual(['rgba8unorm-srgb']);
+    expect(created.mock.calls[0][0].mipLevelCount).toBe(2);
 
     const [a, b, c] = [first.meshes[0], ...second.meshes].map((mesh) =>
       pool.texturesOf(mesh.index),
