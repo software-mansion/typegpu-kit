@@ -1,15 +1,34 @@
 ---
 title: How the kit works
-description: One frame written in plain TypeGPU, then piece by piece with the kit, and the eight rules every module follows.
+description: Three ideas behind the kit, one frame written in plain TypeGPU and then piece by piece with the kit, and the eight rules every module follows.
 ---
 
+import Bridge from '../../../components/site/Bridge.astro';
+import Deep from '../../../components/site/Deep.astro';
 import FrameGraph from '../../../components/viz/FrameGraph.astro';
 import RecordingLog from '../../../components/viz/RecordingLog.astro';
 import Ripple from '../../../components/viz/Ripple.astro';
 
-TypeGPU Kit is a set of modules for [TypeGPU](https://typegpu.com). Your program keeps the GPU device, the loop and every command. Each module takes over one piece you would otherwise write by hand, such as textures that follow the canvas size, a glow or a pool of particles.
+TypeGPU Kit is a set of modules for [TypeGPU](https://typegpu.com) that draw, light, simulate and finish a picture inside a frame you write. Three ideas carry the rest:
 
-This page writes one frame in plain TypeGPU, then moves it onto the kit one piece at a time. Each step introduces one of the eight rules every module follows, yours included.
+1. **You write the frame.** No renderer walks a scene for you. Your function lists what runs, in order, so you can put anything in it.
+2. **Modules are parts you plug in.** Each takes over one piece you would otherwise write by hand, such as a glow, a pool of particles or textures that follow the canvas size.
+3. **Many things are rows.** A thousand boxes are a thousand rows in a GPU buffer, not a thousand objects, so the GPU can move and draw them without your loop touching each one.
+
+## Where the kit sits
+
+The kit keeps TypeGPU's shaders and schemas, and leaves you the passes and the submit:
+
+|                  | WebGPU                | TypeGPU                                   | TypeGPU Kit                                           | Three.js                             |
+| ---------------- | --------------------- | ----------------------------------------- | ----------------------------------------------------- | ------------------------------------ |
+| Shaders          | WGSL strings          | TypeScript marked `'use gpu'`             | TypeGPU shader functions                              | built-in materials, TSL for your own |
+| Memory layout    | byte offsets, by hand | schemas such as `d.struct`                | TypeGPU schemas and [tables](/kit/table/)             | attributes and uniforms it uploads   |
+| Objects          |                       |                                           | rows in buffers                                       | a scene graph of `Object3D`          |
+| Passes and order | yours                 | yours                                     | yours; [modules](/concepts/modules/) record into them | the renderer's                       |
+| The submit       | yours                 | yours, or one per call without an encoder | yours, once a frame                                   | the renderer's                       |
+| Reusable pieces  |                       | functions, slots and accessors            | modules that borrow your root                         | classes and add-ons                  |
+
+The rest of this page writes one frame in plain TypeGPU, then moves it onto the kit one piece at a time. Each step introduces one of the eight rules every module follows, yours included.
 
 ## A frame in plain TypeGPU
 
@@ -45,13 +64,17 @@ const drawing = root.createRenderPipeline({
 });
 ```
 
-- `'use gpu'` marks a function TypeGPU compiles for the GPU. Inside one, `+`, `-`, `*` and `/` work on vectors such as `d.vec2f`.
-- A **uniform** holds a few values that are the same for every pixel. The CPU writes it. A **mutable** buffer is memory that kernels write. A shader reads either through `.$`.
-- `configureContext` connects the canvas to the root's device. Its format and a pipeline's both default to the browser's preferred format.
-- `common.fullScreenTriangle` is TypeGPU's vertex function for one triangle that covers the canvas. It hands each pixel its `uv`, which runs from 0 to 1 across the canvas.
+- `'use gpu'` marks a function TypeGPU compiles for the GPU.
+- A **uniform** holds a few values that are the same for every pixel, and the CPU writes it. A **mutable** buffer is memory that kernels write. A shader reads either through `.$`.
 - Compiling a pipeline takes time, so a program creates its pipelines once, before the first frame.
 
-The GPU doesn't run commands as they are called. An **encoder** records them. Work goes into **passes**: a compute pass runs kernels, and a render pass draws into textures. A **submit** sends what the encoder recorded to the GPU, which runs it in order:
+The GPU doesn't run commands as they are called. An **encoder** records them. Work goes into **passes**: a compute pass runs kernels, and a render pass draws into textures. A **submit** sends what the encoder recorded to the GPU, which runs it in order.
+
+A larger program also needs a loop with time, textures that follow the canvas size, effects such as a glow, and thousands of objects. The kit's modules provide those.
+
+<Deep title="The loop in plain TypeGPU">
+
+This is the loop you would write without the kit. The next section hands most of it over.
 
 ```ts twoslash
 import { common, d, tgpu, type TgpuComputePipeline, type TgpuRenderPipeline } from 'typegpu';
@@ -81,11 +104,19 @@ function frame() {
 requestAnimationFrame(frame);
 ```
 
-A larger program also needs a loop with time, textures that follow the canvas size, effects such as a glow, and thousands of objects. The kit's modules provide those.
+</Deep>
+
+<Deep title="The TypeGPU calls in that frame">
+
+- Inside a `'use gpu'` function, `+`, `-`, `*` and `/` work on vectors such as `d.vec2f`.
+- `configureContext` connects the canvas to the root's device. Its format and a pipeline's both default to the browser's preferred format.
+- `common.fullScreenTriangle` is TypeGPU's vertex function for one triangle that covers the canvas. It hands each pixel its `uv`, which runs from 0 to 1 across the canvas.
+
+</Deep>
 
 ## You own the frame
 
-The kit's [`frames`](/kit/frames/) runs the loop part of `frame()`. It creates the encoder, calls your function with it, and submits once your function returns. [`web.surface`](/kit/web/) configures the canvas and follows its size. The passes stay yours:
+The kit's [`frames`](/kit/frames/) runs the loop. It creates the encoder, calls your function with it, and submits once your function returns. [`web.surface`](/kit/web/) configures the canvas and follows its size. The passes stay yours, so this is the whole frame, rings included:
 
 ```ts twoslash
 import { tgpu, type TgpuComputePipeline, type TgpuRenderPipeline } from 'typegpu';
@@ -117,6 +148,14 @@ frames.animate(loop); // runs the loop at every animation frame
 `frame` holds the `encoder`, the `time` in seconds and `dt`, the seconds since the last frame.
 
 The **first rule** is that your program owns the device, the loop, the encoder, the passes and the submit. No module submits during a frame. Each records into a pass or an encoder you hand it, so the GPU runs the frame in the order of your calls.
+
+You write a few more lines for it, and they buy you the gaps between them. A pass of your own, a timer or another library fits between any two calls.
+
+<Bridge>
+
+`renderer.render(scene, camera)` walks your scene and decides the passes. Here that call is your own function, and each line in it is one thing that runs.
+
+</Bridge>
 
 ## A module borrows
 
@@ -164,31 +203,31 @@ frames.create(root, (frame) => {
 
 Each module came from a factory, `create(root, options)`. A factory allocates what the module needs and returns a handle:
 
-- **Resources**, as TypeGPU objects you read and write. `glow.settings` is a uniform, so `glow.settings.patch({ threshold: 0.8 })` changes the threshold. `glow.output` is the glow texture, which your own passes can sample.
-- **Recording methods**, such as `glow.record(frame)`, which record into what you pass them.
-- **`'use gpu'` functions** your shaders can call, on modules that have them, such as particles' `emit`.
-- **`destroy()`**, which frees what the module made and nothing it borrowed. `glow.destroy()` frees the glow's textures, and the screen's stay.
+- **Resources** are TypeGPU objects you read and write. `glow.settings.patch({ threshold: 0.8 })` changes a uniform, and your own passes can sample `glow.output`, the glow texture.
+- **Recording methods**, such as `glow.record(frame)`, record into what you pass them.
+- **`'use gpu'` functions**, such as particles' `emit`, are for your shaders to call. Not every module has them.
+- **`destroy()`** frees what the module made and nothing it borrowed. `glow.destroy()` frees the glow's textures, and the screen's stay.
 
-The **second rule** is that a module is a factory that borrows. It takes the root and the resources you hand it, and destroys only what it made, so two glows share nothing. A recording method takes the smallest piece of the frame it needs. One that adds to a pass you opened takes the pass. One that records passes or copies of its own takes the frame or its encoder. One that works after the submit takes a `Frame`. Maths on the CPU takes numbers, as `view.update(frame.dt)` does.
+The **second rule** is that a module is a factory that borrows. It takes the root and the resources you hand it, and destroys only what it made. Two glows therefore share nothing, and freeing one can't break the other.
 
 The figure shows a larger frame: a flow field, particles, a readback and a glow, each recording into the one encoder. Turn a module off to see what it recorded.
 
 <FrameGraph />
 
-Next to plain WebGPU, TypeGPU and a renderer such as three.js, the kit keeps TypeGPU's shaders and schemas and leaves you the passes and the submit:
+<Deep title="Which piece of the frame a method takes">
 
-|                  | WebGPU                | TypeGPU                                   | TypeGPU Kit                                           | Three.js                             |
-| ---------------- | --------------------- | ----------------------------------------- | ----------------------------------------------------- | ------------------------------------ |
-| Shaders          | WGSL strings          | TypeScript marked `'use gpu'`             | TypeGPU shader functions                              | built-in materials, TSL for your own |
-| Memory layout    | byte offsets, by hand | schemas such as `d.struct`                | TypeGPU schemas and [tables](/kit/table/)             | attributes and uniforms it uploads   |
-| Objects          |                       |                                           | rows in buffers                                       | a scene graph of `Object3D`          |
-| Passes and order | yours                 | yours                                     | yours; [modules](/concepts/modules/) record into them | the renderer's                       |
-| The submit       | yours                 | yours, or one per call without an encoder | yours, once a frame                                   | the renderer's                       |
-| Reusable pieces  |                       | functions, slots and accessors            | modules that borrow your root                         | classes and add-ons                  |
+A recording method takes the smallest piece of the frame it needs:
+
+- One that adds to a pass you opened takes the pass.
+- One that records passes or copies of its own takes the frame or its encoder.
+- One that works after the submit takes a `Frame`.
+- Maths on the CPU takes numbers, as `view.update(frame.dt)` does.
+
+</Deep>
 
 ## Nothing is hidden
 
-Creating GPU objects during a frame costs time and memory the frame can't spare. A pipeline compiled during a frame stalls it. So the modules allocate when you create them, compile in `initAsync`, and only record during frames:
+A game that stutters the first time something explodes is often compiling a pipeline in the middle of a frame. So the modules allocate when you create them, compile in `initAsync`, and only record during frames:
 
 ```ts
 await Promise.all([
@@ -199,20 +238,22 @@ await Promise.all([
 ]);
 ```
 
-After that a steady frame creates no GPU objects. The figure runs a scene on a recording root. A recording root needs no GPU and counts what the device creates. Run a frame twice and the counts stay put.
+After that a steady frame creates no GPU objects, which would cost time and memory the frame can't spare. The figure runs a scene on a recording root, which needs no GPU and counts what the device creates. Run a frame twice and the counts stay put.
 
 <RecordingLog />
 
-The **third rule** is that costs are stated and checked. Each module's page ends with a card generated from its source, and the card states the module's costs:
+The **third rule** is that costs are stated and checked. Each module's page ends with a card generated from its source, so you know what a module costs before you add it. [`recordingRoot()`](/kit/testing/) runs your own scene the same way in a test.
+
+<Deep title="The costs a card states">
 
 - **allocates** names anything a module creates after setup, such as the bind group a [video feed](/kit/video/) makes for each camera frame it copies.
 - **owns** lists what the module allocates.
 - **binds** counts the storage buffers and uniforms its shaders add. WebGPU guarantees 8 storage buffers per shader stage, so the counts tell you what fits in one pipeline.
 - **records** says where its work goes and in which order.
-- **injects** names the accessors it fills, which the next section explains.
+- **injects** names the accessors it fills, as [Modules connect through TypeGPU](#modules-connect-through-typegpu) explains.
 - **submits setup** marks the few calls that submit on their own, such as [`meshPool.add`](/kit/meshes/#mesh-pool) without an encoder, so you make them while loading.
 
-[`recordingRoot()`](/kit/testing/) runs your own scene the same way in a test.
+</Deep>
 
 ## Modules connect through TypeGPU
 
@@ -262,18 +303,18 @@ const drawing = root.createRenderPipeline({
 });
 ```
 
-The **fourth rule** is that modules connect through TypeGPU's own accessors, slots and `pipe`, never through a registry. The kit's modules connect this way everywhere:
+The **fourth rule** is that modules connect through TypeGPU's own accessors, slots and `pipe`, never through a registry. Your own shaders therefore join in on the same terms as the kit's. The kit's modules connect this way everywhere:
 
 - Every renderer reads the camera through one accessor, `cameras.current`. A scene picks its camera with `camera: view`.
 - Any kernel can start particles in `sparks` with `sparks.emit`, which carries its own fill.
 
-An accessor that each pipeline fills, such as `cameras.current`, is a placeholder. A placeholder that needs a fill, like this one, defaults to `unfilled`, which throws an error naming the `inject()` to pipe. [Connecting modules](/concepts/connecting-modules/) covers members and placeholders, callbacks and resources that are replaced.
+An accessor that each pipeline fills, such as `cameras.current`, is a placeholder. A module's `inject()` returns the fills to pipe in, and a pipeline that misses one fails with an error naming what to add. [Connecting modules](/concepts/connecting-modules/) covers members and placeholders, callbacks and resources that are replaced.
 
 ## Identity is the object
 
 Call `createRipple(root)` twice and you have two ripples. Nothing else tells them apart. Each ripple's `heightAt` reads its own phase, so one shader can read both instances.
 
-The **fifth rule** is that identity is JS identity. The kit keeps no registry and no string keys. Resources live inside instances. Module scope holds only schemas, hooks and pure functions. A name, such as the `'Enemy'` in `table.define('Enemy', …)`, only labels types and WGSL.
+The **fifth rule** is that identity is JS identity. The kit keeps no registry and no string keys, so a second scene on the page can't collide with the first. Resources live inside instances. Module scope holds only schemas, hooks and pure functions. A name, such as the `'Enemy'` in `table.define('Enemy', …)`, only labels types and WGSL.
 
 ## Objects are rows in buffers
 
@@ -298,7 +339,7 @@ const ringsOf = (i: number, uv: d.v2f) => {
 };
 ```
 
-The **sixth rule** is that many of a thing are rows in a buffer, and state that evolves stays on the GPU. The kit gives those buffers structure:
+The **sixth rule** is that many of a thing are rows in a buffer, and state that evolves stays on the GPU. Adding one more is then a write, never a compile. The kit gives those buffers structure:
 
 - A [table](/kit/table/) is a buffer of rows with named fields. The CPU writes some fields, kernels write the others, and the table uploads only what changed.
 - [Instances](/kit/instances/) draw every mesh's objects from a table's rows, and [particles](/kit/particles/) live in a pool of rows.
@@ -340,15 +381,21 @@ frames.create(root, (frame) => scene.record(frame, [water]));
 
 `scene.add` builds the pipeline that writes every target the description lists. Add a motion target to the description and the same drawing writes motion too.
 
-The **seventh rule** is that scenes are described once. Every renderer, the kit's included, hands over a drawing, and the description compiles its pipelines. [Scenes and passes](/concepts/scenes-and-passes/) covers outputs, shadows and other views.
+The **seventh rule** is that scenes are described once. Every renderer, the kit's included, hands over a drawing, and the description compiles its pipelines. You can then add a shadow or an effect without editing a renderer. [Scenes and passes](/concepts/scenes-and-passes/) covers outputs, shadows and other views.
 
 ## The smallest protocol
 
-The **eighth rule** is to ask for the smallest protocol that does the job. A blur reads a `Handle<T>` through `output`. The same blur can read a fixed texture in `{ output: texture }` or a [target](/kit/targets/) such as `screen.hdr` that replaces its texture on resize. A shader reads `screen.hdr.$` when you share that sampled target.
+The **eighth rule** is to ask for the smallest protocol that does the job, so your own texture, camera or list works wherever the kit's does. A blur reads a `Handle<T>` through `output`. The same blur can read a fixed texture in `{ output: texture }` or a [target](/kit/targets/) such as `screen.hdr` that replaces its texture on resize.
 
-A drawing can take any [`cameras.View`](/kit/cameras/#a-view-for-a-pass). A kernel that visits selected rows can take a [`table.List`](/kit/table/#borrowed-rows) from a grid or from [lists](/kit/lists/). Neither consumer needs to know who made its input.
+<Deep title="Protocols you can hand over">
 
-Use `Frame` for recording and callbacks. Only the loop's `LoopFrame` can submit. If you already own the encoder, [`frames.manual()`](/kit/frames/#an-encoder-you-own) lets you report the outcome to the modules. For warmup, forward the [scoped `Compile`](/kit/pipelines/#compiling) to every child, including those you create after an `await`.
+- **A texture in a shader** A shader reads `screen.hdr.$` when you share that sampled target.
+- **A camera** A drawing can take any [`cameras.View`](/kit/cameras/#a-view-for-a-pass).
+- **Rows** A kernel that visits selected rows can take a [`table.List`](/kit/table/#borrowed-rows) from a grid or from [lists](/kit/lists/). Neither consumer needs to know who made its input.
+- **A frame** Use `Frame` for recording and callbacks. Only the loop's `LoopFrame` can submit. If you already own the encoder, [`frames.manual()`](/kit/frames/#an-encoder-you-own) lets you report the outcome to the modules.
+- **A compiler** For warmup, forward the [scoped `Compile`](/kit/pipelines/#compiling) to every child, including those you create after an `await`.
+
+</Deep>
 
 ## What the kit leaves to you
 
@@ -356,4 +403,4 @@ The kit has no scene graph, ECS, physics, required asset format or engine loop. 
 
 Modules return TypeGPU resources, and most fit in one source file. You can edit a module or write your own and record both into the same encoder. The kit can also share a device with three.js or vgpu. [Beside other renderers](/recipes/other-renderers/) shows how to pass buffers, textures and images between them.
 
-[Modules](/concepts/modules/) covers the module contract in detail.
+You can now read any kit program from its first line to its submit. [Modules](/concepts/modules/) covers the module contract in detail.

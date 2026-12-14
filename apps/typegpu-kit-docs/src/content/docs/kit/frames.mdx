@@ -4,12 +4,20 @@ description: A frame loop with a clock, a command encoder on demand and callback
 modules: [kit/frames]
 ---
 
+import Bridge from '../../../components/site/Bridge.astro';
+import Deep from '../../../components/site/Deep.astro';
 import Rules from '../../../components/site/Rules.astro';
 import FrameSteps from '../../../components/viz/FrameSteps.astro';
 
-Modules record into an encoder you hand them. The loop creates an encoder the first time you read `frame.encoder` and submits it when your recorder returns. If you skip drawing and never read the encoder, the clock still advances without a GPU submission.
+<FrameSteps says="A frame records compute passes, copies and render passes into one encoder, then submits it as a single command buffer when your recorder returns. If the recorder throws, queue writes already sent stay, the encoder is discarded and the clock does not advance." />
 
-<FrameSteps />
+Own the frame loop, command encoder and GPU submit in one place, so every pass runs in the exact order you write. The loop creates an encoder the first time you read `frame.encoder` and submits it when your recorder returns; skipping the encoder advances the clock without a GPU submission.
+
+<Bridge title="Coming from Three.js">
+  Instead of `renderer.setAnimationLoop` driving an internal render loop, `frames.create` defines
+  one frame and `frames.animate` calls it on every animation frame. Nothing records or submits
+  unless your recorder calls it.
+</Bridge>
 
 ```ts twoslash
 import { tgpu } from 'typegpu';
@@ -21,40 +29,25 @@ const loop = frames.create(root, (frame) => {
   const pass = frame.encoder.beginComputePass();
   // Record this frame's simulation steps here.
   pass.end();
-  frame.onSettle((outcome) => {
-    if (outcome === 'discarded') console.warn('Skipped frame', frame.index);
-  });
 });
 
 frames.animate(loop); // calls loop.run(seconds) at every animation frame
 ```
 
-<Rules>
+## Every frame
 
-- **The clock** `time` is seconds since the first completed frame. `dt` is seconds since the previous frame and is `0` on the first. `index` counts frames completed before this one. `loop.seconds` holds the time you passed to `run` for the last completed frame.
-- **Scheduling** The loop schedules nothing. `run(seconds)` returns `true` for a completed frame, including an idle one. It throws a `RangeError` if `seconds` isn't finite or is smaller than `loop.seconds`.
-- **Animating** [`frames.animate(loop)`](#running-the-loop) calls `run` at every animation frame. A test or a benchmark [calls `run` itself](#stepping-by-hand).
-- **Synchronous** The recorder is synchronous. Returning a promise throws a `TypeError`. Calling `run` from inside the recorder also throws.
-- **Errors** If the recorder throws or calls `destroy()`, the frame submits no further commands and the clock doesn't advance. Queue writes and commands already sent with [`frame.submit()`](#submitting-early) still run. After `destroy()`, `run` returns `false`.
+Each turn of the loop hands your synchronous recorder a `LoopFrame` with an on-demand encoder and a monotonic clock:
 
-</Rules>
+- **`frame.encoder`** Creates a command encoder on first read and submits it when your recorder returns. If a frame skips drawing and never reads it, no GPU work is submitted.
+- **`frame.dt` and `frame.time`** `dt` is seconds since the previous completed frame (`0` on the first). `time` is seconds since the first completed frame, and `index` counts frames completed before this one.
+- **`frames.animate(loop, options)`** Runs `loop.run(seconds)` at every animation frame on the web and React Native, clamping stalls to `maxDt` (0.1 s by default).
+- **Wall time** Because `frame.time` is the loop's own clock, it drifts from `performance.now()` after a pause or stall. Read `performance.now()` when you need wall time.
 
-## Running the loop
+<a id="running-the-loop"></a>
 
-`frames.animate(loop, options)` runs the loop at every animation frame by default, on the web and React Native.
+## Pause, step and stop
 
-<Rules>
-
-- **Stalls** Each frame advances time by at most `maxDt`, which defaults to 0.1 s. A frame after a stall, or after a hidden tab comes back, adds no more than that.
-- **Frame rate** With `maxRate: () => 60`, a 120 Hz display runs every second refresh. A skipped refresh submits no frame, and `dt` and `maxDt` span the frames that run. After a stall, the beat restarts from the next frame instead of catching up.
-- **Pausing** With a `surface`, animation and time stop while it is paused. The first frame after `resume()` has a `dt` of 0. On React Native, pause it from `AppState`. On the web, pause it for a canvas scrolled out of view or a pause menu; browsers already stop a hidden tab's frames.
-- **Stopping** `destroy()` on the animation returned by `animate` requests no more frames. Call it from inside a frame to make that frame the last. The loop stays yours. If you destroy the loop, the animation stops too.
-- **Errors** An error ends animation and reaches `onError` once. Without `onError`, the animation frame callback throws it.
-- **Wall time** `frame.time` is the loop's own time, so it drifts from `performance.now()` after the first pause or stall. Read `performance.now()` for wall time.
-
-</Rules>
-
-A canvas that draws only while on screen pauses its surface from an `IntersectionObserver`:
+Pass a `surface` to `frames.animate` so animation and time pause automatically while the canvas is paused, and call `destroy()` on the returned handle to stop requesting frames while keeping the loop:
 
 ```ts twoslash
 import { tgpu } from 'typegpu';
@@ -72,7 +65,25 @@ new IntersectionObserver(([entry]) =>
 ).observe(canvas);
 ```
 
-## After the submit
+- **Pausing** The first frame after `surface.resume()` has a `dt` of `0`. On React Native, pause from `AppState`; on the web, pause for an off-screen canvas or pause menu (browsers already stop hidden tabs).
+- **Frame rate** With `maxRate: () => 60`, a 120 Hz display runs every second refresh, skipping frames without submitting and restarting the beat after a stall instead of catching up.
+- **Stopping** Call `destroy()` on the animation handle (even inside a frame to make it the last). Destroying `loop` stops the animation too.
+- **Errors** An error stops animation and reaches `onError` once. Without `onError`, the animation frame callback throws it.
+
+## Going deeper
+
+<Deep title="Stepping by hand" id="stepping-by-hand" tag="benchmarks">
+
+A benchmark or GPU capture needs the same steps on every run, regardless of display rate. Leave out `frames.animate` and [`web.host`](/kit/web/#on-the-web), make the loop yourself, and call `run` once per step.
+
+- `run` takes a time in seconds. With `i * STEP`, the first frame has a `dt` of zero. Each later frame advances by one step.
+- Each step that reads the encoder submits, so a uniform written for one step can't change what the step before it reads. No [count on the GPU](/kit/clock/#a-value-per-step) is needed here.
+- `onSubmittedWorkDone()` resolves once the GPU has finished everything submitted. Wait for it before stopping a timer or reading results.
+- A [fixed step](/kit/clock/) of the same length runs exactly one step per frame. A canvas surface of a [fixed size](/kit/web/#a-fixed-size) draws the same pixels on every screen, and `offscreenSurface` from [`@typegpu/kit/testing`](/kit/testing/) gives the scene a surface without a canvas.
+
+</Deep>
+
+<Deep title="After the submit and settlement" id="after-the-submit" tag="lifecycle">
 
 Use `frame.afterSubmit(callback)` for work that needs the whole frame to finish, such as presenting a canvas. It runs once even on an idle frame. Use `frame.onSettle(callback)` when a copy or pass depends on one encoder.
 
@@ -100,7 +111,9 @@ const loop = frames.create(root, (frame) => {
 - The loop runs all callbacks due, in registration order for each hook. If callbacks throw, a completed frame still counts. `run` rethrows the one error, or an `AggregateError` of every error in the frame, including the recorder's.
 - A `Frame` must provide both `onSettle` and `with`. Use [manual frames](#an-encoder-you-own) to get both when you supply the encoder.
 
-## Submitting early
+</Deep>
+
+<Deep title="Submitting early" id="submitting-early" tag="multi-submit">
 
 `frame.submit()` submits the commands recorded so far. The next access to `frame.encoder` creates another encoder, and the loop submits the remaining commands when your recorder returns. Before you submit early, try [per-step values](/kit/clock/#a-value-per-step). Each early submit with an encoder adds a `queue.submit` and splits the frame in a GPU capture.
 
@@ -128,7 +141,6 @@ function frame(frame: LoopFrame) {
 
 - End every pass first. A submit with a pass open is a WebGPU validation error, and it voids everything recorded since the last submit. A [recording root](/kit/testing/) throws there instead.
 - Only the recorder you pass to `frames.create` calls `submit()`. A module never submits. It reads `frame.encoder` at each call and never keeps it, since a kept encoder may already have been submitted.
-- A recording method that takes a frame or an encoder reads the encoder with `frames.encoderOf(target)` at each call.
 - A frame ending with `submit()` sends no empty command buffer. It creates another encoder only if `frame.encoder` is read again.
 
 Submit once per frame unless an early submit is required. Use one when:
@@ -142,16 +154,9 @@ Submit once per frame unless an early submit is required. Use one when:
 
 </Rules>
 
-## Stepping by hand
+</Deep>
 
-A benchmark or GPU capture needs the same steps on every run, regardless of display rate. Leave out `frames.animate` and [`web.host`](/kit/web/#on-the-web), make the loop yourself, and call `run` once per step.
-
-- `run` takes a time in seconds. With `i * STEP`, the first frame has a `dt` of zero. Each later frame advances by one step.
-- Each step that reads the encoder submits, so a uniform written for one step can't change what the step before it reads. No [count on the GPU](/kit/clock/#a-value-per-step) is needed here.
-- `onSubmittedWorkDone()` resolves once the GPU has finished everything submitted. Wait for it before stopping a timer or reading results.
-- A [fixed step](/kit/clock/) of the same length runs exactly one step per frame. A canvas surface of a [fixed size](/kit/web/#a-fixed-size) draws the same pixels on every screen, and `offscreenSurface` from [`@typegpu/kit/testing`](/kit/testing/) gives the scene a surface without a canvas.
-
-## An encoder you own
+<Deep title="Manual frames and an encoder you own" id="an-encoder-you-own" tag="customizing">
 
 Give a module a `Frame` when it needs timing or needs to know whether commands ran. Only the recorder in `frames.create` receives a `LoopFrame` with `submit()`. Use `frame.with({ dt })` to change the time step while keeping the encoder and callbacks.
 
@@ -175,3 +180,29 @@ function draw(encoder: TgpuCommandEncoder, seconds: number) {
   manual.settle(frame, 'submitted');
 }
 ```
+
+</Deep>
+
+<Deep title="Encoder helpers" tag="module-authors">
+
+Module recording methods that accept either a `Frame` or a bare `TgpuCommandEncoder` use these helpers on every call so they never cache an encoder across an early submit:
+
+- **`frames.encoderOf(target)`** Returns `target.encoder` for a `Frame`, or `target` itself for a bare encoder.
+- **`frames.dtOf(target, dt?)`** Picks the seconds to ease by: an explicit `dt` option first, else `target.dt` for a `Frame`, else a step long enough for any easing to snap immediately when handed a bare encoder.
+- **`frames.onSettle(target, callback)`** Registers `callback` on a `Frame`, or reports `'submitted'` immediately for a bare encoder.
+
+</Deep>
+
+<Deep title="Loop rules and edge cases" tag="internals">
+
+<Rules>
+
+- **The clock** `time` is seconds since the first completed frame. `dt` is seconds since the previous frame and is `0` on the first. `index` counts frames completed before this one. `loop.seconds` holds the time you passed to `run` for the last completed frame.
+- **Scheduling** The loop schedules nothing. `run(seconds)` returns `true` for a completed frame, including an idle one. It throws a `RangeError` if `seconds` isn't finite or is smaller than `loop.seconds`.
+- **Synchronous** The recorder is synchronous. Returning a promise throws a `TypeError`. Calling `run` from inside the recorder also throws.
+- **Recorder errors** If the recorder throws or calls `destroy()`, the frame submits no further commands and the clock doesn't advance. Queue writes and commands already sent with [`frame.submit()`](#submitting-early) still run. After `destroy()`, `run` returns `false`.
+- **Stalls** Under `frames.animate`, each frame advances time by at most `maxDt`, which defaults to 0.1 s. A frame after a stall, or after a hidden tab comes back, adds no more than that.
+
+</Rules>
+
+</Deep>

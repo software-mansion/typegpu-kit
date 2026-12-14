@@ -5,44 +5,168 @@ modules: [kit/cameras]
 ---
 
 import Hidden from '../../../components/album/Hidden.astro';
-import OrbitCamera from '../../../components/viz/OrbitCamera.astro';
+import Bridge from '../../../components/site/Bridge.astro';
+import Deep from '../../../components/site/Deep.astro';
 import Rules from '../../../components/site/Rules.astro';
-
-A camera keeps a **goal** that your input handlers and game logic can change. Once a frame, `update(dt)` eases the view towards it and writes the uniform only if the view moved. Shaders read it through one `cameras.current` accessor, whichever kind of camera filled it.
+import OrbitCamera from '../../../components/viz/OrbitCamera.astro';
 
 <Hidden card="ocean">
-  <OrbitCamera />
+  <OrbitCamera says="An orbit camera eases smoothly toward its dashed goal ring each frame when update(dt) runs, uploading its uniform buffer only while moving and writing nothing once still." />
 </Hidden>
+
+Steer a camera by updating its `goal`, and call `update(dt)` once a frame to ease toward it and upload the uniform only when the view moves. Every camera fills the same `cameras.current` accessor, so shaders work unchanged across orbit, flat and custom views.
+
+<Bridge title="Coming from Three.js">
+  `cameras.orbit` replaces `PerspectiveCamera`, and `web.orbitControls` replaces `OrbitControls`.
+  Instead of mutating a scene-graph node and calling `controls.update()`, controls steer `view.goal`
+  and `view.update(frame.dt)` eases the GPU uniform buffer.
+</Bridge>
 
 ```ts twoslash
 import { tgpu } from 'typegpu';
-import { frames } from '@typegpu/kit';
+import { frames, passes, targets } from '@typegpu/kit';
 import * as web from '@typegpu/kit/web';
 const root = await tgpu.init();
 const canvas = document.querySelector('canvas') as HTMLCanvasElement;
 const surface = web.surface(root, canvas);
+const screen = targets.create(root, surface, { depth: { format: 'depth24plus' } });
 // ---cut---
 import { cameras } from '@typegpu/kit';
 
 const view = cameras.orbit(root, { size: surface, target: [0, 1, 0], distance: 12 });
 web.orbitControls(view, canvas); // drag writes view.goal
-
 view.goal.yaw += Math.PI / 2; // or turn it from game logic
 //   ^?
 
+const scene = passes.create(root, { color: surface, depth: screen.depth, camera: view });
+
 frames.create(root, (frame) => {
   view.update(frame.dt); // eases, and writes the uniform if the view moved
-  // ..
+  scene.record(frame, []);
 });
 ```
 
-## A view for a pass
+<a id="a-view-for-a-pass"></a>
+<a id="goal-and-update"></a>
 
-Pass `camera: view` to [`passes.create`](/kit/passes/). A drawing that only projects points needs a `cameras.View`. Use `orbit` to move around a subject, `flat` for a plane, `custom` for matrices you supply and `layered` for a different view per layer.
+## Orbiting and moving
 
-Use `cameras.define({ current, previous, project, reversed })` to read a view from your own data. Only `current` is required. `cameras.toClip` calls the `cameras.project` slot. Give it a `project` function for a projection the current matrix cannot express.
+Pass `camera: view` to [`passes.create`](/kit/passes/). Use `orbit` to move around a subject, `flat` for an orthographic plane, `custom` for matrices you supply and `layered` for one view per layer.
 
-## Goal and update
+- **Steer via `goal`** Write `view.goal.target`, `yaw`, `pitch`, `distance` or `fov` from input or game logic. `update(dt)` eases smoothly along the shortest yaw arc and skips GPU writes once still.
+- **Camera cuts** Call `view.jump()` for an instant cut or on-demand render while preserving the replaced view as last frame's view.
+- **Bounds and terrain** Clamp angles and zoom with `pitchRange` and `distanceRange`. Pass `floor(x, z)` to keep the eye above hills, or `reach(target, yaw, pitch)` to pull the eye inside walls, as [Cloister](/examples/cloister/) does.
+- **CPU pose** Read `view.pose` for CPU maths matching the drawn frame, and call `cameras.eyeOf(pose, out)` for the world eye position (such as placing audio).
+- **Flat 2D views** `cameras.flat(root, { size, height })` gives an orthographic view `height` world units tall, with `snap` for pixel-art stability and `fit: { width, height, mode }` (`'cover'` or `'contain'`, as in [ember mirror](/examples/ember-mirror/)).
+
+The stampede keeps the eye 1.2 m above its hills, however low input turns it:
+
+```ts twoslash
+import { tgpu } from 'typegpu';
+import { cameras } from '@typegpu/kit';
+const root = await tgpu.init();
+declare function heightAt(x: number, z: number): number;
+// ---cut---
+const view = cameras.orbit(root, {
+  size: { width: 8, height: 6 },
+  target: [0, 2, 0],
+  distance: 40,
+  floor: (x, z) => heightAt(x, z) + 1.2,
+});
+```
+
+### Orbit controls
+
+`web.orbitControls(view, element, options)` connects mouse, wheel and touch gestures directly to `view.goal`. Create controls inside [`attach`](/kit/web/#on-the-web) on a hosted page so they dispose with the scene.
+
+- **Orbit, zoom and pan** Primary drag orbits, wheel and two-finger pinch zoom, and `pan: true` pans with the secondary button or two-finger drag.
+- **Coexisting with the page or scene** Set `page: true` inside a scrolling page so vertical swipes scroll and Ctrl/⌘ wheel zooms. Set `button: 'secondary'` or pass a shared [`web.pointer`](/kit/web/#pointer-input) via `pointer` when primary clicks interact with the scene.
+- **Custom bindings and React Native** Use `cameras.turn(goal, dx, dy, { sensitivity })` and `cameras.pan(goal, dx, dy, { height })` for custom gestures. On React Native, write cumulative gesture deltas through a [`runtimes.cell`](/kit/runtimes/#values-between-runtimes) when the scene runs off the JS thread.
+
+<a id="on-the-cpu"></a>
+
+## Rays from the pointer
+
+Every kit camera keeps a CPU copy of the view the current frame draws (ignoring `goal`), so pointer picking allocates nothing:
+
+- **`view.rayAt(x, y, out)` and `view.projectAt`** Take normalized surface coordinates (0 to 1, +y down) matching [`web.pointer`](/kit/web/#pointer-input). Type the ray as `cameras.CpuRay`.
+- **`cameras.hitHeight(ray, height, out)`** Intersects a level plane at `height` (returning distance along the ray, or `undefined` if level or pointing away). Pass a height function `(x, z) => y` to march against terrain.
+- **In shaders** Call `cameras.rayOf(cameras.current.$, ndc)` with `ndc` in −1 to 1 (+y up), or use [picker](/kit/picker/) to test objects moving on the GPU.
+
+```ts twoslash
+import { d, tgpu } from 'typegpu';
+const root = await tgpu.init();
+const pointer = root.createUniform(d.struct({ ndc: d.vec2f }));
+// ---cut---
+import { cameras } from '@typegpu/kit';
+
+/** Where the pointer's ray meets the ground, y = 0. */
+const ground = () => {
+  'use gpu';
+  const ray = cameras.rayOf(cameras.current.$, pointer.$.ndc);
+  return ray.origin + ray.direction * (-ray.origin.y / ray.direction.y);
+};
+```
+
+## Going deeper
+
+<Deep title="What shaders read" id="what-shaders-read" tag="shaders">
+
+`root.pipe(view.inject())` fills the `cameras.current` accessor from `@typegpu/kit` with the camera's uniform:
+
+| Field            | Type      | Meaning                                                                 |
+| ---------------- | --------- | ----------------------------------------------------------------------- |
+| `viewProjection` | `mat4x4f` | World to clip space.                                                    |
+| `position`       | `vec3f`   | The eye, in world space.                                                |
+| `right`, `up`    | `vec3f`   | The view's x and y axes in world space, for quads that face the screen. |
+
+`cameras.toClip(point)` returns a world point in clip space, the position a vertex shader returns. It reads `cameras.current` itself. Code that projects with a view of its own, such as a shadow's, multiplies by that view's `viewProjection`.
+
+A function of your own that takes `cameras.current.$` types that parameter as `cameras.Camera`. These `'use gpu'` functions take it and derive the rest:
+
+<Rules>
+
+- **Forward** `cameras.forwardOf(view)` returns the direction the view looks in.
+- **Lens** `cameras.lensOf(view)` returns the projection's x and y scales.
+- **Ray** `cameras.rayOf(view, ndc)` returns an `origin` and a unit `direction` through a screen point. `ndc` ranges from −1 to 1 with +y up. Orbit rays start at the eye. Flat rays are parallel and start at their screen points. To go back to the screen, multiply a point on the ray, such as `origin + direction`, by `viewProjection` and divide by `w`.
+- **To the viewer** `cameras.towards(view, point)` returns the unit direction from a point to the viewer for shading. For a flat camera it is the opposite of the view direction.
+- **Distance** `cameras.distanceOf(view, depth)` returns the distance along the view direction to the point a depth value holds, for orbit and flat cameras alike. Read `depth` from the depth target the view drew. Depth of field, ambient occlusion and the [night market](/examples/night-market/)'s focus pull read distance this way.
+
+</Rules>
+
+`forwardOf` returns `cross(up, right)`, so `right`, `up` and the view direction form a right-handed basis. A `Camera` you build in a shader must keep that basis. A view of a reflection must also mirror the image, as the [fireworks](/examples/fireworks/) lake does. Read what it drew with u mirrored.
+
+`cameras.sees(view, center, radius)` returns false only when a sphere lies wholly outside one of the view's six planes. It can accept a sphere beyond a corner. Use it in the `alive` callback of [live lists](/kit/lists/) with the camera's fill:
+
+```ts twoslash
+import { d, tgpu } from 'typegpu';
+import { cameras, lists } from '@typegpu/kit';
+const root = await tgpu.init();
+const view = cameras.orbit(root, { size: { width: 8, height: 6 }, target: [0, 0, 0], distance: 9 });
+// ---cut---
+// Balls, each a centre and a radius in a vec4f
+const balls = root.createReadonly(d.arrayOf(d.vec4f, 256));
+
+const seen = lists.create(root, {
+  capacity: 256,
+  draws: [{ vertexCount: 36 }],
+  alive: tgpu
+    .fn((i: number) => {
+      'use gpu';
+      const ball = balls.$[i];
+      return cameras.sees(cameras.current.$, ball.xyz, ball.w);
+    })
+    .pipe(view.inject()),
+});
+```
+
+A module that reads a camera of its own takes it as an option field and pipes it in, as `particles.create` does. [Meshes](/kit/meshes/) shows a vertex shader that reads it.
+
+</Deep>
+
+<Deep title="Goal, easing and orbit control rules" tag="reference">
+
+#### Goal and update rules
 
 <Rules>
 
@@ -81,120 +205,9 @@ function pan(dx: number, dy: number, height: number) {
 }
 ```
 
-The stampede keeps the eye 1.2 m above its hills, however low input turns it:
+#### Orbit controls rules
 
-```ts twoslash
-import { tgpu } from 'typegpu';
-import { cameras } from '@typegpu/kit';
-const root = await tgpu.init();
-declare function heightAt(x: number, z: number): number;
-// ---cut---
-const view = cameras.orbit(root, {
-  size: { width: 8, height: 6 },
-  target: [0, 2, 0],
-  distance: 40,
-  floor: (x, z) => heightAt(x, z) + 1.2,
-});
-```
-
-`cameras.eyeOf(pose, out)` writes an orbit camera's eye position for either `goal` or `pose`. Use it for CPU work at the eye, such as placing a sound.
-
-## What shaders read
-
-`root.pipe(view.inject())` fills the `cameras.current` accessor from `@typegpu/kit` with the camera's uniform:
-
-| Field            | Type      | Meaning                                                                 |
-| ---------------- | --------- | ----------------------------------------------------------------------- |
-| `viewProjection` | `mat4x4f` | World to clip space.                                                    |
-| `position`       | `vec3f`   | The eye, in world space.                                                |
-| `right`, `up`    | `vec3f`   | The view's x and y axes in world space, for quads that face the screen. |
-
-`cameras.toClip(point)` returns a world point in clip space, the position a vertex shader returns. It reads `cameras.current` itself. Code that projects with a view of its own, such as a shadow's, multiplies by that view's `viewProjection`.
-
-A function of your own that takes `cameras.current.$` types that parameter as `cameras.Camera`. These `'use gpu'` functions take it and derive the rest:
-
-<Rules>
-
-- **Forward** `cameras.forwardOf(view)` returns the direction the view looks in.
-- **Lens** `cameras.lensOf(view)` returns the projection's x and y scales.
-- **Ray** `cameras.rayOf(view, ndc)` returns an `origin` and a unit `direction` through a screen point. `ndc` ranges from −1 to 1 with +y up. Orbit rays start at the eye. Flat rays are parallel and start at their screen points. To go back to the screen, multiply a point on the ray, such as `origin + direction`, by `viewProjection` and divide by `w`.
-- **To the viewer** `cameras.towards(view, point)` returns the unit direction from a point to the viewer for shading. For a flat camera it is the opposite of the view direction.
-- **Distance** `cameras.distanceOf(view, depth)` returns the distance along the view direction to the point a depth value holds, for orbit and flat cameras alike. Read `depth` from the depth target the view drew. Depth of field, ambient occlusion and the [night market](/examples/night-market/)'s focus pull read distance this way.
-
-</Rules>
-
-`forwardOf` returns `cross(up, right)`, so `right`, `up` and the view direction form a right-handed basis. A `Camera` you build in a shader must keep that basis. A view of a reflection must also mirror the image, as the [fireworks](/examples/fireworks/) lake does. Read what it drew with u mirrored.
-
-```ts twoslash
-import { d, tgpu } from 'typegpu';
-const root = await tgpu.init();
-const pointer = root.createUniform(d.struct({ ndc: d.vec2f }));
-// ---cut---
-import { cameras } from '@typegpu/kit';
-
-/** Where the pointer's ray meets the ground, y = 0. */
-const ground = () => {
-  'use gpu';
-  const ray = cameras.rayOf(cameras.current.$, pointer.$.ndc);
-  return ray.origin + ray.direction * (-ray.origin.y / ray.direction.y);
-};
-```
-
-`cameras.sees(view, center, radius)` returns false only when a sphere lies wholly outside one of the view's six planes. It can accept a sphere beyond a corner. Use it in the `alive` callback of [live lists](/kit/lists/) with the camera's fill:
-
-```ts twoslash
-import { d, tgpu } from 'typegpu';
-import { cameras, lists } from '@typegpu/kit';
-const root = await tgpu.init();
-const view = cameras.orbit(root, { size: { width: 8, height: 6 }, target: [0, 0, 0], distance: 9 });
-// ---cut---
-// Balls, each a centre and a radius in a vec4f
-const balls = root.createReadonly(d.arrayOf(d.vec4f, 256));
-
-const seen = lists.create(root, {
-  capacity: 256,
-  draws: [{ vertexCount: 36 }],
-  alive: tgpu
-    .fn((i: number) => {
-      'use gpu';
-      const ball = balls.$[i];
-      return cameras.sees(cameras.current.$, ball.xyz, ball.w);
-    })
-    .pipe(view.inject()),
-});
-```
-
-To find what is under a pointer among things that move on the GPU, use [picker](/kit/picker/), which projects each candidate with this camera.
-
-## Last frame's view
-
-`view.previous` holds last frame's view. Code compiled with [`history.previously`](/kit/history/) reads it through `cameras.current` for motion vectors and reprojection. `toClip` compiled this way finds where a world position appeared on screen last frame:
-
-```ts
-const clipBefore = history.previously(cameras.toClip);
-```
-
-The orbit and flat cameras write `previous` in `update` and `jump`. When they move, they store the view they replace. On the frame after they stop, they store the current view.
-
-## On the CPU
-
-Each kit camera keeps a CPU copy of the view its uniform holds, for CPU work that has to match the frame. None of these calls allocates.
-
-<Rules>
-
-- **Surface points** `view.projectAt` and `view.rayAt` take points of the surface, x and y from 0 to 1 with +y down, as [`web.pointer`](/kit/web/#pointer-input) reports them. A point from `projectAt` gives `rayAt` a ray through the world point.
-- **Level planes** `cameras.hitHeight(ray, height, out)` writes where a ray meets the level plane at `height` and returns how far along the ray that is. It returns undefined, writing nothing, for a ray that runs level or points away. With `{ grazing }`, it also rejects rays whose absolute y direction is at or below `grazing`. Rays this close to level can hit far beyond the scene, near the horizon.
-- **Terrain** `height` can also be a function of x and z, such as a terrain's height. `hitHeight` searches along the ray up to `reach`. It starts with `step` and grows the step by 4% each time. When a step reaches the ground or goes below it, the function bisects that interval 16 times. An infinite `reach` searches until a hit and needs a `step`. It allocates nothing, so a pointer can find the hills under it every frame, as in the [stampede](/examples/stampede/).
-
-</Rules>
-
-Both read the view the frame draws, as the last `update`, `write` or `jump` left it. They ignore the goal. A `custom` camera projects nothing before its first `write`. A function that takes the ray types it as `cameras.CpuRay`.
-
-A module that reads a camera of its own takes it as an option field and pipes it in, as `particles.create` does. [Meshes](/kit/meshes/) shows a vertex shader that reads it.
-
-## Orbit controls
-
-`web.orbitControls(view, element, { sensitivity, zoomSpeed, button, pan, page, pointer, onChange })` writes the goal from the pointer.
+`web.orbitControls(view, element, { sensitivity, zoomSpeed, button, pan, page, pointer, onChange })` writes the goal from the pointer:
 
 <Rules>
 
@@ -209,21 +222,45 @@ A module that reads a camera of its own takes it as an option field and pipes it
 
 </Rules>
 
-For a binding the controls don't offer, write the goal yourself. `cameras.turn(goal, dx, dy, { sensitivity })` turns it by a drag as the controls do. `cameras.pan(goal, dx, dy, { height })` pans it, where `height` is the view's height in the units of the drag.
+WebKit and Firefox for Android report `movementX` and `movementY` as 0 for touch, so a binding for fingers takes the change in `clientX` and `clientY` between moves, as the controls do. On React Native, write `goal` from gesture handlers when the scene runs on the JS thread, passing the view's height in points to `cameras.pan`.
 
-WebKit and Firefox for Android report `movementX` and `movementY` as 0 for touch, so a binding for fingers takes the change in `clientX` and `clientY` between moves, as the controls do.
-
-On React Native, write `goal` from gesture handlers when the scene runs on the JS thread, passing the view's height in points to `cameras.pan`.
-
-A handler can't access a scene on another runtime. Write cumulative gesture values to a [`runtimes.cell`](/kit/runtimes/#values-between-runtimes). Each frame, have the scene move the goal by the change in those values.
-
-## Flat camera
+#### Flat camera fit and snapping
 
 `cameras.flat(root, { size, height })` gives an orthographic view `height` world units tall, with +y up and z from −1 to 1. `snap` rounds the drawn centre to a grid, such as one texel of a pixel-art target, so the art doesn't shimmer as the view follows a hero. Pass that target as `size`.
 
-`fit: { width, height, mode }` replaces `height` with a world rectangle centred on the view. `'cover'` fills the view with it and crops its longer side; `'contain'` shows all of it and leaves bands. At creation and whenever the aspect changes, the camera sets `goal.height` and its eased height at once. A zoom you write still eases, until the next resize sets the height again. The [ember mirror](/examples/ember-mirror/) covers the screen with its camera feed this way.
+`fit: { width, height, mode }` replaces `height` with a world rectangle centred on the view. `'cover'` fills the view with it and crops its longer side; `'contain'` shows all of it and leaves bands. At creation and whenever the aspect changes, the camera sets `goal.height` and its eased height at once. A zoom you write still eases, until the next resize sets the height again.
 
-## A camera of your own
+</Deep>
+
+<Deep title="Height-field ray marching" tag="cpu">
+
+<Rules>
+
+- **Surface points** `view.projectAt` and `view.rayAt` take points of the surface, x and y from 0 to 1 with +y down, as [`web.pointer`](/kit/web/#pointer-input) reports them. A point from `projectAt` gives `rayAt` a ray through the world point.
+- **Level planes** `cameras.hitHeight(ray, height, out)` writes where a ray meets the level plane at `height` and returns how far along the ray that is. It returns undefined, writing nothing, for a ray that runs level or points away. With `{ grazing }`, it also rejects rays whose absolute y direction is at or below `grazing`. Rays this close to level can hit far beyond the scene, near the horizon.
+- **Terrain** `height` can also be a function of x and z, such as a terrain's height. `hitHeight` searches along the ray up to `reach`. It starts with `step` and grows the step by 4% each time. When a step reaches the ground or goes below it, the function bisects that interval 16 times. An infinite `reach` searches until a hit and needs a `step`. It allocates nothing, so a pointer can find the hills under it every frame, as in the [stampede](/examples/stampede/).
+
+</Rules>
+
+Both `projectAt` and `rayAt` read the view the frame draws, as the last `update`, `write` or `jump` left it, and ignore the goal. A `custom` camera projects nothing before its first `write`.
+
+</Deep>
+
+<Deep title="Previous-frame reprojection" id="last-frames-view" tag="temporal">
+
+`view.previous` holds last frame's view. Code compiled with [`history.previously`](/kit/history/) reads it through `cameras.current` for motion vectors and reprojection. `toClip` compiled this way finds where a world position appeared on screen last frame:
+
+```ts
+const clipBefore = history.previously(cameras.toClip);
+```
+
+The orbit and flat cameras write `previous` in `update` and `jump`. When they move, they store the view they replace. On the frame after they stop, they store the current view.
+
+</Deep>
+
+<Deep title="Custom projections" id="a-camera-of-your-own" tag="customizing">
+
+#### Supplying matrices (`cameras.custom`)
 
 `cameras.custom(root)` takes matrices you supply for a follow camera, a scripted shot or a repeatable benchmark view. Pass `write(view, projection)` a view matrix containing rotation and translation, such as one from `mat4.lookAt`, and a projection matrix. It derives the eye and screen axes and fills `cameras.current`. The orbit and flat cameras use this implementation.
 
@@ -235,7 +272,13 @@ Every camera's `inject()` fills `cameras.reversed`: `true` from a camera created
 - Until the first `write` the uniform holds zeros, and nothing drawn with it shows.
 - `write` throws for a view matrix that mirrors the world. For a reflection, mirror the image too with `mat4.multiply(mat4.scaling([-1, 1, 1]), view)`. Triangles then keep their winding.
 
-## A view per layer
+#### Defining a camera (`cameras.define`)
+
+A drawing that only projects points needs a `cameras.View`. Use `cameras.define({ current, previous, project, reversed })` to read a view from your own data. Only `current` is required. `cameras.toClip` calls the `cameras.project` slot, so give it a `project` function for a projection the current matrix cannot express.
+
+</Deep>
+
+<Deep title="Layered views" id="a-view-per-layer" tag="multi-view">
 
 `cameras.layered(root, n)` holds `n` views in one uniform array, one for each layer of a [description drawn into layers](/kit/passes/#layers), such as a shadow cascade each. `write(k, view, projection)` writes layer `k` from the same matrices as a custom camera's `write`. `cameras.current.$` in a pass into layer `k` is view `k`:
 
@@ -259,7 +302,9 @@ views.write(1, sun, mat4.ortho(-40, 40, -40, 40, 0, 200)); // far
 - It keeps no last frame's views, so code compiled with `history.previously` reads the current view.
 - It has no CPU `project`, `ray` or `rayAt`.
 
-## Limits
+</Deep>
+
+<Deep title="Limits" tag="limits">
 
 <Rules>
 
@@ -271,3 +316,5 @@ views.write(1, sun, mat4.ortho(-40, 40, -40, 40, 0, 200)); // far
 - **Other cameras** A camera implementing `cameras.View` works with every module that reads the camera in shaders. It needs no `project`, `ray` or `previous`, which belong to the kit's cameras. A fitted sun shadow's `eye` needs a `CpuView`, which has them. Without a temporal fill, `history.previously` reads the same camera uniform as current-frame code, so motion vectors omit camera motion.
 
 </Rules>
+
+</Deep>

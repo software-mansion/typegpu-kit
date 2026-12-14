@@ -4,57 +4,133 @@ description: Describe a frame's render targets once, so every renderer writes co
 modules: [kit/passes]
 ---
 
+import Bridge from '../../../components/site/Bridge.astro';
+import Deep from '../../../components/site/Deep.astro';
 import DepthPrecision from '../../../components/viz/DepthPrecision.astro';
 import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
-
-TAA needs motion vectors and a pick of your own needs ids at each pixel. Every renderer must write these alongside colour. Implementing each output separately in every renderer duplicates shader code. Renderers that lack an output's data, such as particles without ids, also need a rule for what that target gets.
 
 <ExampleFigure
   example="lattice"
   controls={['view', 'sky', 'beams', 'embers', 'into']}
   values={{ view: 'motion' }}
+  says="A sky, beams and embers are drawn from one pass description into colour, TAA motion and depth. The description runs taa.motion for each drawing, and only the beams appear in depth because the sky and embers test depth without writing it."
 >
-  The sky, beams and embers share one description for colour, TAA motion and depth. The description
-  runs `taa.motion` for each drawing. Grey means still, colour means motion and black means no
-  motion output. Drag horizontally to turn the camera. Put the embers in
-  `scene.without(scene.outputs.motion)` to keep the motion beneath them. Only the beams appear in
-  depth, because the sky and embers test depth without writing it.
+  Switch **view** between the picture, its motion and its depth. Grey means still, colour means
+  motion and black means no motion output. Drag horizontally to turn the camera. Put the embers in
+  `scene.without(scene.outputs.motion)` to keep the motion beneath them.
 </ExampleFigure>
 
-`passes.create` defines what each target holds. A renderer supplies a **drawing**, which holds a vertex function, a draw call and a `pixelOf` function. `pixelOf` gives the renderer's data at each pixel, such as colour or id. `scene.add(drawing)` builds a pipeline that computes every output from that data. `scene.record(frame, drawn)` draws it into the targets.
+Draw your whole scene into the same colour, depth and extra targets without setting up each object's pipeline. You describe the targets and camera once with `passes.create`, and the description builds a matching pipeline for everything you add. You record the pass yourself, so you choose what runs before, after and inside it.
+
+<Bridge>
+  `renderer.render(scene, camera)` picks the targets, opens the pass and draws for you. Here a
+  description holds the targets and the camera, and adding a drawing only builds its pipeline. You
+  call `scene.record(frame, drawn)` where the pass belongs in your frame, with what to draw.
+</Bridge>
 
 ```ts twoslash
-import { cameras, passes, targets, taa, type Frame, type Surface } from '@typegpu/kit';
+import type { cameras, instances, lighting, Frame, Surface } from '@typegpu/kit';
 import type { TgpuRoot } from 'typegpu';
 declare const root: TgpuRoot, surface: Surface, view: cameras.View, frame: Frame;
-declare const beams: passes.Drawing<typeof passes.ScreenVertex, { color: import('typegpu').d.v4f }>;
+declare const light: lighting.Lighting, things: instances.Instances;
 // ---cut---
-const screen = targets.create(root, surface, {
-  hdr: { format: 'rgba16float', sampled: true },
-  motion: { format: 'rg16float', sampled: true },
-  depth: { format: 'depth24plus', sampled: true },
-});
-const scene = passes.create(root, {
-  camera: view,
-  color: screen.hdr,
-  clearColor: [0.02, 0.03, 0.05, 1],
-  depth: screen.depth,
-  outputs: { motion: { target: screen.motion, write: taa.motion } },
-});
-const drawn = scene.add(beams);
+import { passes, targets } from '@typegpu/kit';
+
+const screen = targets.create(root, surface, { hdr: targets.HDR, depth: targets.DEPTH });
+const scene = passes
+  .create(root, {
+    color: screen.hdr,
+    clearColor: [0.02, 0.03, 0.05, 1],
+    depth: screen.depth,
+    camera: view,
+  })
+  .beneath(light.inject()); // the light every drawing gets
+const drawn = scene.add(things.renderer());
 await scene.initAsync();
 
+// Each frame
 screen.fit();
 scene.record(frame, drawn);
 ```
 
-## Drawing into your own texture
+<a id="drawing-into-your-own-texture"></a>
 
-Give `passes.create(root, plan)` a surface or a renderable [target](/kit/targets/) as `color`. For multisampling, give `resolve` the single-sample destination. Attach depth with `depth` when you write it or `depthTest` when you only test it. Leave out attachments you do not use.
+## Setting up a pass
 
-Every attachment needs the same physical size and active region. When the region covers only part of the textures, `begin` sets both the viewport and the scissor rectangle. Call `fit()` before recording.
+Give `passes.create(root, plan)` what the pass draws into and the camera it looks through. Leave out what you do not use:
 
-## Drawings
+| Option       | Give it                                                                               |
+| ------------ | ------------------------------------------------------------------------------------- |
+| `color`      | A surface, or a renderable [target](/kit/targets/) such as `screen.hdr`.              |
+| `resolve`    | The single-sample destination, when `color` is multisampled.                          |
+| `depth`      | The depth the pass writes, or `depthTest` for depth it only tests.                    |
+| `camera`     | The [view](/kit/cameras/) every drawing uses. It also sets the direction of depth.    |
+| `clearColor` | The colour behind everything. Default `[0, 0, 0, 0]`.                                 |
+| `outputs`    | [Extra targets](#extra-outputs) written beside `color`, such as motion.               |
+| `shared`     | [Buffers and textures](#buffers-and-textures-of-your-own) that all your shaders read. |
+
+Every attachment needs the same physical size and active region. When the region covers only part of the textures, `begin` sets both the viewport and the scissor rectangle. Call `fit()` before recording, so the targets match the surface.
+
+Renderers such as [instances](/kit/instances/), [particles](/kit/particles/) and [lines](/kit/lines/) supply **drawings**. A drawing holds a vertex function, a draw call and a `pixelOf` function that gives its data at each pixel, such as colour or id. `scene.add(drawing)` builds a pipeline that computes every output from that data. Destroy the description when you finish with it.
+
+<a id="every-frame"></a>
+
+## Recording each frame
+
+`scene.record(frame, drawn)` opens the pass, draws and ends it. Pass a list, such as `[sky, world, sparks]`, to draw several in order, and reuse that list so a frame allocates nothing.
+
+For commands of your own inside the pass, open it with `const pass = scene.begin(frame)`, call `drawn.draw(pass)` and finish with `pass.end()`.
+
+Each pass clears its targets first. Set `clear: false` to load earlier results, or list the handles or surface to clear. The second pass here keeps the colour and clears only depth, so the overlay draws on top. A colour attachment takes its clear value from `clearColor`:
+
+```ts twoslash
+import type { TgpuRoot } from 'typegpu';
+import { passes, targets, type Frame, type Surface } from '@typegpu/kit';
+declare const root: TgpuRoot, surface: Surface, frame: Frame;
+declare const world: passes.Drawn, overlay: passes.Drawn;
+const screen = targets.create(root, surface, { hdr: targets.HDR, depth: targets.DEPTH });
+const scene = passes.create(root, { color: screen.hdr, depth: screen.depth });
+// ---cut---
+scene.record(frame, world);
+
+const pass = scene.begin(frame, { clear: [screen.depth] });
+overlay.draw(pass);
+pass.end();
+```
+
+<a id="what-each-target-gets"></a>
+
+## Extra outputs
+
+Some effects read more than colour. [TAA](/kit/taa/) needs each pixel's motion, and a pick of your own needs its id. Add a target under `outputs` with the function that writes it, and every drawing you add writes it too:
+
+```ts twoslash
+import { cameras, passes, targets, taa, type Surface } from '@typegpu/kit';
+import type { d, TgpuRoot } from 'typegpu';
+declare const root: TgpuRoot, surface: Surface, view: cameras.View;
+declare const beams: passes.Drawing<typeof passes.ScreenVertex, { color: d.v4f }>;
+declare const embers: passes.Drawing<typeof passes.ScreenVertex, { color: d.v4f }>;
+// ---cut---
+const screen = targets.create(root, surface, {
+  hdr: targets.HDR,
+  motion: { format: 'rg16float', sampled: true },
+  depth: targets.DEPTH,
+});
+const scene = passes.create(root, {
+  camera: view,
+  color: screen.hdr,
+  depth: screen.depth,
+  outputs: { motion: { target: screen.motion, write: taa.motion } },
+});
+const world = scene.add(beams);
+const sparks = scene.without(scene.outputs.motion).add(embers); // keeps the motion behind them
+```
+
+`scene.without(scene.outputs.motion)` leaves motion out for a drawing that lacks previous positions, such as the embers above. `scene.instead(scene.outputs.motion, write)` supplies [another writer](#outputs). Use the token from the description that owns the output: an unrelated token with the same name cannot select this attachment.
+
+## Going deeper
+
+<Deep title="Writing your own drawing (`fullScreen`, indirect draws, depth alone)" id="drawings" tag="customizing">
 
 A `passes.Drawing` provides a `Vertex` schema, an `at` function that places each vertex and a `draw` method that issues commands with the pipeline already set. Use `passes.fullScreen` for a triangle that covers the picture. Give it a `pixelOf` function and draw three vertices:
 
@@ -77,15 +153,21 @@ const sky = scene.add({
 });
 ```
 
-### Indirect draws
+#### What `color` takes
+
+The drawing's `color` is an output writer. Use `passes.shaded` if `pixelOf` returns a `color` field holding a `d.vec4f`. Other writers can ask for more fields, such as a surface normal.
+
+#### Indirect draws
 
 For a GPU-selected set of rows, use a [draw list](/kit/lists/). Read `instanceSlot(instanceIndex)` in the vertex shader and call the list's `draw(pass)` in the drawing.
 
-### Depth alone
+#### Depth alone
 
 Give the plan only `depth` and a camera to draw a shadow. The description skips colour. A depth-only pipeline has no `out` or `state.targets`. Supply `cutout` to discard holes in a leaf or fence even in the depth pass.
 
-### Sampling the depth you test
+</Deep>
+
+<Deep title="Sampling the depth you test" tag="customizing">
 
 Set `depthTest: screen.depth` and `shared: [screen.depth]` to read an earlier pass's depth through `screen.depth.$`. A read-only depth test can share that texture. Writing it in the same pass would race the read:
 
@@ -118,11 +200,57 @@ const edges = outline.add({
 
 At every `begin` the description compares the backing textures of shared resources with the colour, resolve and writable depth attachments. It rejects a match even through a different handle. The bind group uses the same resources the check saw.
 
-### What `color` takes
+</Deep>
 
-The drawing's `color` is an output writer. Use `passes.shaded` if `pixelOf` returns a `color` field holding a `d.vec4f`. Other writers can ask for more fields, such as a surface normal.
+<Deep title="Defining custom outputs" id="outputs" tag="customizing">
 
-### Compound drawings
+Each entry in `outputs` pairs a target with its own `write`, `blend` and `clearColor` as needed. A pipeline you write by hand can supply an output directly. For `add` or `pipeline`, give every included output a writer. `passes.output` makes one from a schema and a function of the pixel:
+
+```ts twoslash
+import { d } from 'typegpu';
+import { passes } from '@typegpu/kit';
+// ---cut---
+const id = passes.output(d.u32, {
+  clear: 0xffffffff,
+  write: (pixel: { id: number }) => {
+    'use gpu';
+    return pixel.id;
+  },
+});
+```
+
+A writer can carry extra data from each vertex with `vary`. Set `previous: true` and `vary` also receives the previous vertex, computed with [history](/kit/history/).
+
+#### Another writer for one drawing
+
+A sky that stays put can write zero motion in place of `taa.motion`:
+
+```ts twoslash
+import { d, type TgpuRoot } from 'typegpu';
+import { passes, taa, targets, type Surface } from '@typegpu/kit';
+declare const root: TgpuRoot, surface: Surface;
+declare const sky: passes.Drawing<typeof passes.ScreenVertex, { color: d.v4f }>;
+const screen = targets.create(root, surface, {
+  hdr: { format: 'rgba16float', sampled: true },
+  motion: { format: 'rg16float', sampled: true },
+});
+const scene = passes.create(root, {
+  color: screen.hdr,
+  outputs: { motion: { target: screen.motion, write: taa.motion } },
+});
+// ---cut---
+const still = passes.output(d.vec2f, {
+  write: () => {
+    'use gpu';
+    return d.vec2f(0);
+  },
+});
+const skyDrawn = scene.instead(scene.outputs.motion, still).add(sky);
+```
+
+</Deep>
+
+<Deep title="Compound drawings and pipelines of your own" id="compound-drawings" tag="internals">
 
 A `passes.Compound` builds several pipelines in `build(into)`. Return a `passes.Built` that draws them in order. Release resources you allocate for that view when the drawing is destroyed.
 
@@ -148,103 +276,44 @@ const pipeline = root.createRenderPipeline({
 });
 ```
 
-## Outputs
+</Deep>
 
-Each entry in `outputs` pairs a target with its own `write`, `blend` and `clearColor` as needed. A pipeline you write by hand can supply an output directly. For `add` or `pipeline`, give every included output a writer.
+<Deep title="Translucent drawings" tag="rendering">
 
-```ts twoslash
-import { d } from 'typegpu';
-import { passes } from '@typegpu/kit';
-// ---cut---
-const id = passes.output(d.u32, {
-  clear: 0xffffffff,
-  write: (pixel: { id: number }) => {
-    'use gpu';
-    return pixel.id;
-  },
-});
-```
-
-A writer can carry extra data from each vertex with `vary`. Set `previous: true` and `vary` also receives the previous vertex, computed with [history](/kit/history/).
-
-## What each target gets
-
-Use the token from the description that owns the output. `scene.without(scene.outputs.motion)` leaves motion out for a drawing that lacks previous positions. `scene.instead(scene.outputs.motion, skyMotion)` supplies another writer. An unrelated token with the same name cannot select this attachment:
-
-```ts twoslash
-import { d, type TgpuRoot } from 'typegpu';
-import { passes, taa, targets, type Surface } from '@typegpu/kit';
-declare const root: TgpuRoot, surface: Surface;
-declare const embers: passes.Drawing<typeof passes.ScreenVertex, { color: d.v4f }>;
-declare const sky: passes.Drawing<typeof passes.ScreenVertex, { color: d.v4f }>;
-const screen = targets.create(root, surface, {
-  hdr: { format: 'rgba16float', sampled: true },
-  motion: { format: 'rg16float', sampled: true },
-});
-const scene = passes.create(root, {
-  color: screen.hdr,
-  outputs: { motion: { target: screen.motion, write: taa.motion } },
-});
-// ---cut---
-const still = passes.output(d.vec2f, {
-  write: () => {
-    'use gpu';
-    return d.vec2f(0);
-  },
-});
-const embersDrawn = scene.without(scene.outputs.motion).add(embers);
-const skyDrawn = scene.instead(scene.outputs.motion, still).add(sky);
-```
-
-## Translucent drawings
-
-<ExampleFigure example="jellies" controls={['oit']}>
+<ExampleFigure
+  example="jellies"
+  controls={['oit']}
+  says="Translucent jellyfish cross in front of each other. With order-independent transparency each pixel blends them the same way whatever order they draw in, and without it the order shows where two cross."
+>
   Turn order-independent transparency off and watch where two jellyfish cross.
 </ExampleFigure>
 
 For ordinary alpha blending, draw from back to front and test depth without writing it. The [jellies](/examples/jellies/) collect weighted colour and coverage in separate attachments instead. Each output has its own blend and clear colour. A second pass combines them over the scene.
 
-## Fills
+</Deep>
+
+<Deep title="Fills, viewport units and shared bindings" id="fills" tag="internals">
 
 The camera supplies the view. `beneath` sets defaults before a drawing's `inject()`. Use `pipe` to override a drawing's fills. The description supplies the shared layout, layer, viewport and depth convention. A derived view can override `passes.jitter` with `.pipe(cfg => cfg.with(passes.jitter, aa.jitter))`.
 
-## Pixels and points
+#### Pixels and points
 
 `passes.viewport.$.size` holds the drawn region in pixels. Multiply a width in points by `passes.viewport.$.pixelRatio` before converting it to clip coordinates.
 
-## Buffers and textures of your own
+#### Buffers and textures of your own
 
 Supply `shared` with an array of [binding parts](/kit/bindings/) or a group from `bindings.share`. The description fills the pipelines and binds the group when it opens a pass. A fixed uniform can stay in the drawing's closure.
 
-## Every frame
+</Deep>
 
-`scene.record(frame, drawn)` opens and ends the pass. For your own commands, use `const pass = scene.begin(frame)`, call `drawn.draw(pass)` and finish with `pass.end()`.
-
-Set `clear: false` to load earlier results. For a second pass that keeps colour and clears only depth, use `scene.begin(frame, { clear: [screen.depth] })`. The array takes the same handles or surface you attached. A colour attachment takes its clear value from `clearColor`:
-
-```ts twoslash
-import type { TgpuRoot } from 'typegpu';
-import { passes, targets, type Frame, type Surface } from '@typegpu/kit';
-declare const root: TgpuRoot, surface: Surface, frame: Frame;
-declare const world: passes.Drawn, overlay: passes.Drawn;
-const screen = targets.create(root, surface, {
-  hdr: { format: 'rgba16float', sampled: true },
-  depth: { format: 'depth24plus' },
-});
-const scene = passes.create(root, { color: screen.hdr, depth: screen.depth });
-// ---cut---
-scene.record(frame, world);
-const pass = scene.begin(frame, { clear: [screen.depth] });
-overlay.draw(pass);
-pass.end();
-```
-
-## Reversed depth
+<Deep title="Reversed depth and layered passes" id="reversed-depth" tag="internals">
 
 <DepthPrecision />
 
 A reversed camera puts near surfaces at larger depth values. Supply it as `camera` so the description chooses the matching depth comparison and clear value. Keep the same convention in every pass that reads that depth.
 
-## Layers
+#### Layers
 
-Use [a layered camera](/kit/cameras/#a-view-per-layer) with array targets. A shader reads `passes.layer.$` to choose per-layer data. Use `begin(frame, { layer })` to open one layer yourself. Destroy the description when you finish with it.
+Use [a layered camera](/kit/cameras/#a-view-per-layer) with array targets. A shader reads `passes.layer.$` to choose per-layer data. Use `begin(frame, { layer })` to open one layer yourself.
+
+</Deep>

@@ -6,9 +6,26 @@ readFirst:
   for: for the frame and the eight rules every module follows
 ---
 
+import Bridge from '../../../components/site/Bridge.astro';
+import Deep from '../../../components/site/Deep.astro';
 import Inject from '../../../components/viz/Inject.astro';
 
-A particle kernel reads the camera. A fish's steering reads the neighbour grid. Your lighting reads ambient occlusion. Each time, a shader reads resources another module owns. An instance's members read that instance's own resources. A shader calls them and the pipeline needs nothing more, as with the ripple in [How the kit works](/concepts/how-the-kit-works/#modules-connect-through-typegpu). A placeholder, such as the current camera, is filled by each pipeline from `root.pipe(view.inject())`.
+You want the snow to drift with the wind, the fish to steer around their neighbours and the floor to darken where things touch it. Each time, a shader in one module reads resources that another module owns. There are four ways to connect them, and what you want to read picks the way:
+
+| You want to read                            | You write                                                   | What supplies it                                                          |
+| ------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------- |
+| one instance's own data                     | a **member**, such as `reds.gpu`, `sparks.emit` or `windAt` | nothing more, because it carries its fill                                 |
+| a texture a module takes as an option       | a **handle**, such as `source: screen.hdr`                  | the module, which reads the handle's `output` each time it records        |
+| textures that get replaced, in your shaders | a **shared part**, such as `shared: [occlusion]`            | the description, which binds it on every pass it opens                    |
+| a piece each pipeline chooses               | a **placeholder**, such as `cameras.current`                | `camera: view` on a description, or the `inject()` of the module it names |
+
+Nothing is looked up by name at run time, so one shader can read two tables, two cameras can draw one scene, and a connection you forgot is an error that says what to add.
+
+<Bridge title="Coming from Three.js">
+
+There the renderer finds the camera, the lights and each material's uniforms in the scene graph and uploads them for you. Here you hand each one over where you build the pass or the pipeline. An instance's own data needs no handing over, because its functions bring it along.
+
+</Bridge>
 
 ## A module others read
 
@@ -44,30 +61,36 @@ export function createSnow(root: TgpuRoot, weather: ReturnType<typeof createWeat
 }
 ```
 
-- `windAt` reads this weather's uniform in any pipeline. Two weathers' `windAt` work side by side in one kernel.
-- A factory takes each module it reads as a named argument, never a list of modules.
+`windAt` reads this weather's uniform in any pipeline, as the ripple's `heightAt` does in [How the kit works](/concepts/how-the-kit-works/#modules-connect-through-typegpu). Two weathers' `windAt` work side by side in one kernel. A factory takes each module it reads as a named argument, never a list of modules.
 
 ## Members and placeholders
 
-An **instance's members carry their fill**. They are made in `create` and read that instance's resources: particles' `emit`, the grid's `walk`, counters' `add`, live lists' `slot`, text's `setLabel`, the picker's `found`, and the `gpu` members of a [table](/kit/table/#two-tables-in-one-kernel) or a [machine](/kit/machines/). One kernel reads two tables of one definition through `reds.gpu` and `blues.gpu`.
+An **instance's members carry their fill**. They are made in `create` and read that instance's resources, so a shader calls them and the pipeline needs nothing more. One kernel reads two tables of one definition through `reds.gpu` and `blues.gpu`.
 
-A **placeholder is filled by the pipeline**. Each pipeline holds one fill for it, the last one piped:
+A **placeholder is filled by the pipeline**. Each pipeline holds one fill for it, the last one piped, as in `root.pipe(view.inject())`. Each module's card lists its placeholders. They come in two sorts:
 
-- A **hook** is a piece each pipeline chooses. Two descriptions of passes can then draw the same drawings through two cameras, such as a scene and a reflection. Hooks include `cameras.current`, the lighting's `reflect`, `ambient`, `fog` and `sunShadow`, `ao.at`, `dof.circle` and `video.sample`.
-- A **definition's members**, such as `Enemy.position(i)`, exist before any table. A kind's `material` or a machine's guards can use those members to work with any table of that definition. The table's `inject()` fills them. The mesh pool's `vertexAt`, the environment's cube and the sun are placeholders too.
+- A **hook** is a piece each pipeline chooses, such as `cameras.current`. Two descriptions of passes can then draw the same drawings through two cameras, such as a scene and a reflection.
+- A **definition's members**, such as `Enemy.position(i)`, exist before any table, so code written over them works with any table of that definition. The table's `inject()` fills them.
+
+The figure shows which resources a pipeline binds. Try calling the members of two block tables, reading through their definition or reading through the camera hook. Pipe in neither, one or both of the offered fills. When using both, you can change their order.
+
+<Inject />
 
 Two limits come with members:
 
 - A member is bound when its instance is created, and can't be re-pointed at another copy. Code that serves any table of a layout reads the definition's placeholders.
 - A pipeline that reads a member of a destroyed instance fails as it resolves, with TypeGPU's `This buffer has been destroyed`.
 
-The figure shows which resources a pipeline binds. Try calling the members of two block tables, reading through their definition or reading through the camera hook. Pipe in neither, one or both of the offered fills. When using both, you can change their order.
+<Deep title="Which members and placeholders the kit has">
 
-<Inject />
+- **Members** Particles' `emit`, the grid's `walk`, counters' `add`, live lists' `slot`, text's `setLabel`, the picker's `found`, and the `gpu` members of a [table](/kit/table/#two-tables-in-one-kernel) or a [machine](/kit/machines/).
+- **Hooks** `cameras.current`, the lighting's `reflect`, `ambient`, `fog` and `sunShadow`, `ao.at`, `dof.circle` and `video.sample`.
+- **Definitions** A kind's `material` or a machine's guards can use a definition's members to work with any table of it.
+- **Resources** The mesh pool's `vertexAt`, the environment's cube and the sun are placeholders too.
 
-Each module's card lists its placeholders.
+</Deep>
 
-## Callbacks carry their fills
+<Deep title="Callbacks carry their fills">
 
 A module that takes a `'use gpu'` function, such as particles' `update` or bloom's `bright`, builds its pipelines without knowing what the function reads. A member the function calls needs nothing more. For a placeholder, pipe its fill into the function itself:
 
@@ -82,27 +105,66 @@ const dust = particles.create(root, {
 
 Particles' `update`, `born`, `died` and `place`, a trail's `width` and `shade`, and the lighting's shading hooks all take functions this way. A callback can read `cameras.current.$` without a fill, because the description of passes fills the camera.
 
+</Deep>
+
+## Handles stay current
+
+A canvas resize replaces every texture that follows its size. If a module kept the texture itself, it would go on reading the old one. So a module takes a **handle**, a `Handle<T>`, and reads its `output` each time it records. A [target](/kit/targets/) such as `screen.hdr` is one, and so is another module's result:
+
+```ts twoslash
+import { tgpu } from 'typegpu';
+import * as web from '@typegpu/kit/web';
+const root = await tgpu.init();
+const surface = web.surface(root, document.querySelector('canvas')!);
+const photo = root
+  .createTexture({ size: [512, 512], format: 'rgba16float' })
+  .$usage('sampled', 'render');
+// ---cut---
+import { bloom, finish, targets } from '@typegpu/kit';
+
+const screen = targets.create(root, surface, { hdr: { format: 'rgba16float', sampled: true } });
+
+const glow = bloom.create(root, { source: screen.hdr }); // follows every resize
+const still = bloom.create(root, { source: { output: photo } }); // a texture that never changes
+const final = finish.create(root, { format: surface.format, source: screen.hdr, glow });
+```
+
+Pass the handle, not `screen.hdr.output`, which is only the current texture.
+
 ## Resources that are replaced
 
-A fill binds a fixed resource, so replacing the resource would need a new pipeline. A resource that is replaced, such as a texture that follows the screen size or each new camera frame, goes in a [`bindings`](/kit/bindings/) part instead. Use `bindings.share(root, [part, screen.hdr])` to combine parts in a layout. Each part keeps its own shader accessors and can join other layouts too. It then sets that layout's group on each pass.
+Your own shaders need the same care, because a fill binds a fixed resource and replacing that resource would need a new pipeline. A resource that is replaced, such as a texture that follows the screen size or each new camera frame, goes in a [`bindings`](/kit/bindings/) **part** instead.
+
+`passes.create(root, { …, shared: [occlusion] })` does all of it. It shares the parts, sets their group on every pass the description opens and fills them in the pipelines it builds. A sampled target is a part too, so `shared: [screen.depth]` lets a shader read `screen.depth.$`.
+
+<Deep title="Parts in a pipeline of your own">
+
+Use `bindings.share(root, [part, screen.hdr])` to combine parts in a layout. Each part keeps its own shader accessors and can join other layouts too. A pipeline that reads `part.$` needs the layout's fill when it builds, from `shared.inject()`. The pass needs the matching bind group when it draws, which `shared.bind(pass)` sets. A pass description with `shared` supplies both.
 
 - [Ambient occlusion](/kit/ao/) and [depth of field](/kit/dof/) keep their textures in parts, because they follow the depth's size.
 - A [live video](/kit/video/#without-a-copy) binds each camera frame through its part.
-- `passes.create(root, { …, shared: [occlusion] })` shares the parts, sets their group on every pass the description opens and fills them in the pipelines it builds.
+
+</Deep>
 
 ## Missing fills
 
-A pipeline that reads a placeholder nothing filled fails at first use or in `initAsync`. Warm-up therefore catches it while loading. Placeholders that need a fill, such as `cameras.current`, default to `unfilled`, whose error names the `inject()` to add, as in ``The pipeline is missing a fill for `cameras.current`. …``. Yours can do the same:
+Forget a connection and you find out while loading. A pipeline that reads a placeholder nothing filled fails at first use or in `initAsync`, so warm-up catches it. The error names what to add, as in ``The pipeline is missing a fill for `cameras.current`. …``.
+
+<Deep title="A placeholder of your own">
+
+Give an accessor `unfilled` as its default, and a pipeline that misses the fill fails with an error that names the module's `inject()`:
 
 ```ts
 const wind = tgpu.accessor(d.vec2f, unfilled('the wind', 'weather', 'a `createWeather`'));
 ```
 
-A pipeline that reads `part.$` needs the shared layout's fill when it builds. The pass also needs the matching bind group when it draws. A pass description with `shared` supplies both.
+Its arguments say what the accessor holds, what the caller calls the module and what made it.
+
+</Deep>
 
 ## All three together
 
-Ambient occlusion and lighting use every way of connecting. The occlusion reaches the lighting through a callback. Both read the camera through a hook. The occlusion's texture sits in a shared part, because a resize of the depth replaces it. Sharing `occlusion` binds the part and fills `ao.at` in one step:
+Members need no wiring. Ambient occlusion and lighting use the other three ways at once. The occlusion takes its depth as a handle, and reaches the lighting through a callback. Both read the camera through a hook. The occlusion's texture sits in a shared part, because a resize of the depth replaces it. Sharing `occlusion` binds the part and fills `ao.at` in one step:
 
 ```ts twoslash
 import { d, tgpu } from 'typegpu';
@@ -141,4 +203,4 @@ const scene = passes
   .beneath(light.inject()); // placeholders: the sun, the lights, the shadow
 ```
 
-[Ambient occlusion](/kit/ao/) runs this scene in full, and [Write a module](/tutorials/write-a-module/) builds a module of your own.
+You can now let any shader read any module, and swap what it reads without touching the shader. [Ambient occlusion](/kit/ao/) runs this scene in full, and [Write a module](/tutorials/write-a-module/) builds a module of your own.

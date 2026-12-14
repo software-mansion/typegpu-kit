@@ -4,16 +4,120 @@ description: Boxes, planes, spheres and other shapes, computed in the vertex sha
 modules: [kit/meshes, kit/meshPool]
 ---
 
-import MeshBuild from '../../../components/viz/MeshBuild.astro';
+import Bridge from '../../../components/site/Bridge.astro';
+import Deep from '../../../components/site/Deep.astro';
 import Module from '../../../components/site/Module.astro';
 import Rules from '../../../components/site/Rules.astro';
+import MeshBuild from '../../../components/viz/MeshBuild.astro';
 import MeshPool from '../../../components/viz/MeshPool.astro';
 
 <Module id="kit/meshes" />
 
-A mesh from `meshes`, imported from `@typegpu/kit/geometry`, has a `vertexCount` and a `vertexAt(i)` function marked `'use gpu'`. The function computes each vertex from its index. A vertex shader can therefore draw a box without a vertex buffer.
+<MeshBuild says="Each primitive shape computes its vertex position, outward normal and UV from a vertex index, with counter-clockwise front faces and shared vertices across corners." />
 
-<MeshBuild />
+Build primitive shapes from `@typegpu/kit/geometry` and pack all your scene's meshes into one GPU [mesh pool](#mesh-pool), so one pipeline can draw any of them. Each shape computes its vertices from indices on the GPU, so you can bake it straight into a pool, bake standalone buffers or draw simple shapes with no buffer at all.
+
+<Bridge title="Coming from Three.js">
+  `meshes.box()` and `meshes.sphere()` replace `BoxGeometry` and `SphereGeometry`. Instead of each
+  `Mesh` binding its own `BufferGeometry` buffers, `pool.add(shape)` packs every shape and glTF
+  model into one shared vertex and index buffer for [`instances`](/kit/instances/) to draw.
+</Bridge>
+
+```ts twoslash
+import { tgpu } from 'typegpu';
+const root = await tgpu.init();
+// ---cut---
+import { meshPool } from '@typegpu/kit';
+import { meshes } from '@typegpu/kit/geometry';
+
+const pool = meshPool.create(root, { capacity: 16 });
+
+// Bake shapes into the same encoder
+const encoder = root.createCommandEncoder();
+const box = pool.add(meshes.roundedBox(), encoder);
+const ball = pool.add(meshes.sphere(), encoder);
+encoder.submit();
+```
+
+## Shapes
+
+Each shape is centred at the origin. Each vertex is a `meshes.Vertex` with `position`, an outward `normal` and `uv` coordinates.
+
+| Shape          | Size                                                                      | Division                                                        |
+| -------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| `box()`        | `width`, `height`, `depth` default to 1                                   | `widthSegments`, `heightSegments`, `depthSegments` default to 1 |
+| `plane()`      | `width`, `depth` default to 1, in xz with normal +y                       | `widthSegments`, `depthSegments` default to 1                   |
+| `sphere()`     | `radius` defaults to 0.5                                                  | `segments` around default to 32, `rings` default to 16          |
+| `cylinder()`   | `radius` defaults to 0.5, `height` defaults to 1, `caps` defaults to true | `radialSegments` default to 32, `heightSegments` default to 1   |
+| `torus()`      | `radius` defaults to 0.35, `tube` defaults to 0.15                        | `ringSegments` default to 48, `tubeSegments` default to 24      |
+| `icosphere()`  | `radius` defaults to 0.5                                                  | `segments` along each of its 20 triangles' edges default to 4   |
+| `capsule()`    | `radius` defaults to 0.25, `height` of the middle defaults to 0.5         | `segments` along each patch's edges default to 4                |
+| `roundedBox()` | `width`, `height`, `depth` default to 1, `radius` defaults to 0.1         | `segments` along each patch's edges default to 4                |
+
+- Use the option names in the table, such as `box({ width: 2, height: 0.5 })` or `sphere({ segments: 12, rings: 8 })`. The icosphere has evenly spaced triangles without crowded poles, and its `interpolate` function places points within each triangle.
+- Triangles wind counter-clockwise when viewed from outside, matching WebGPU's default `frontFace`. Use `cullMode: 'back'` to draw the outside and `'front'` to draw the inside, as of a room around the camera.
+
+Combine shapes while keeping their vertices computed from indices:
+
+```ts twoslash
+import { d, std } from 'typegpu';
+import { meshes } from '@typegpu/kit/geometry';
+// ---cut---
+const stalk = meshes.cylinder({ radius: 0.08, height: 0.5, radialSegments: 12 });
+const cap = meshes.sphere({ radius: 0.3, segments: 16, rings: 8 });
+
+const mushroom = meshes.concat(
+  meshes.transform(stalk, std.translation4(d.vec3f(0, 0.25, 0))),
+  meshes.transform(cap, std.translation4(d.vec3f(0, 0.5, 0))),
+);
+```
+
+- `meshes.transform(shape, matrix)` translates, rotates and scales with a `d.m4x4f`, including normals. Mirroring preserves triangle winding.
+- `meshes.concat(a, b, ...)` joins shapes with the same schema and topology into an indexed geometry. Its inputs can be unindexed.
+- `meshes.map(shape, schema, fn)` converts each vertex to `schema`. `meshes.attach(shape, struct, fn)` adds the fields returned by `fn`. Both preserve whether the shape is indexed.
+
+## Mesh pool
+
+<Module id="kit/meshPool" />
+
+Separate mesh buffers require rebinding between draws. A **mesh pool** stores vertices in shared storage buffers and indices in one index buffer, so one pipeline can draw any mesh by its range. [Instances](/kit/instances/) draw from a pool, and [custom shaders](#in-your-own-shaders) can too.
+
+<MeshPool says="A mesh pool appends each shape or glTF model into contiguous vertex and index ranges inside one shared pair of GPU buffers, rejecting additions that exceed its fixed capacity." />
+
+`add` returns a `Mesh` (or a `Model` with one mesh per material) holding its pool `index` and ranges `firstIndex`, `indexCount`, `baseVertex` and `vertexCount`. Meshes cannot be removed.
+
+```ts twoslash
+import { tgpu } from 'typegpu';
+import { meshPool } from '@typegpu/kit';
+const root = await tgpu.init();
+const pool = meshPool.create(root, { capacity: 16 });
+// ---cut---
+import * as gltf from '@typegpu/kit/gltf';
+
+const response = await fetch('/models/tavern.glb');
+const tavern = pool.add(gltf.read(await response.arrayBuffer()));
+await tavern.ready; // wait for image decoding and uploads
+```
+
+- **Sizing** Spread `meshPool.roomFor(items)` into `meshPool.create` options to total mesh, vertex and index capacities (and `uvs1: true` when any mesh carries a second UV set).
+- **Baking shapes** `pool.add(shape, encoder)` records the bake into your encoder, or submits immediately when omitted. Name shapes in `shapes` and compile them ahead with `initAsync` or [`pipelines.compile`](/kit/pipelines/).
+- **Defaults** Shapes default to white, roughness 1, metallic 0, single-sided, unmasked and untextured. Models keep their file's material factors and textures.
+
+## Going deeper
+
+<Deep title="Standalone shapes, baking and sprites" tag="customizing">
+
+#### Three ways to draw a shape
+
+The shapes are **indexed**: `indexAt(i)` identifies the vertex used by corner `i`, so triangles can share vertices. A box has 24 vertices and 36 indices.
+
+| Draw                              | Buffers          | Draw with                 | Each vertex computed               |
+| --------------------------------- | ---------------- | ------------------------- | ---------------------------------- |
+| `meshes.unindexed(shape)`         | none             | `draw(vertexCount)`       | once per corner, every frame       |
+| `meshes.bakeIndices(root, shape)` | index            | `drawIndexed(indexCount)` | about once, when the GPU reuses it |
+| `meshes.bake(root, shape)`        | vertex and index | `drawIndexed(indexCount)` | once, when baked                   |
+
+A box vertex needs only a few branches and a matrix multiply, so computing it each frame without a vertex buffer is cheap. A 32 × 16 sphere has 2 880 corners, each requiring sines and cosines, so bake shapes with more than a few hundred vertices.
 
 ```ts twoslash
 import { d, tgpu, type TgpuRenderPass } from 'typegpu';
@@ -54,54 +158,7 @@ pass.setPipeline(pipeline);
 pass.draw(cube.vertexCount);
 ```
 
-## Shapes
-
-Each shape is centred at the origin. Each vertex is a `meshes.Vertex` with `position`, an outward `normal` and `uv` coordinates.
-
-| Shape          | Size                                                                      | Division                                                        |
-| -------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| `box()`        | `width`, `height`, `depth` default to 1                                   | `widthSegments`, `heightSegments`, `depthSegments` default to 1 |
-| `plane()`      | `width`, `depth` default to 1, in xz with normal +y                       | `widthSegments`, `depthSegments` default to 1                   |
-| `sphere()`     | `radius` defaults to 0.5                                                  | `segments` around default to 32, `rings` default to 16          |
-| `cylinder()`   | `radius` defaults to 0.5, `height` defaults to 1, `caps` defaults to true | `radialSegments` default to 32, `heightSegments` default to 1   |
-| `torus()`      | `radius` defaults to 0.35, `tube` defaults to 0.15                        | `ringSegments` default to 48, `tubeSegments` default to 24      |
-| `icosphere()`  | `radius` defaults to 0.5                                                  | `segments` along each of its 20 triangles' edges default to 4   |
-| `capsule()`    | `radius` defaults to 0.25, `height` of the middle defaults to 0.5         | `segments` along each patch's edges default to 4                |
-| `roundedBox()` | `width`, `height`, `depth` default to 1, `radius` defaults to 0.1         | `segments` along each patch's edges default to 4                |
-
-- Use the option names in the table, such as `box({ width: 2, height: 0.5 })` or `sphere({ segments: 12, rings: 8 })`. The icosphere has evenly spaced triangles without crowded poles. Its `interpolate` function places points within each triangle.
-- Triangles wind counter-clockwise when viewed from outside, matching WebGPU's default `frontFace`. Use `cullMode: 'back'` to draw the outside and `'front'` to draw the inside, as of a room around the camera.
-
-Combine shapes while keeping their vertices computed from indices:
-
-```ts twoslash
-import { d, std } from 'typegpu';
-import { meshes } from '@typegpu/kit/geometry';
-// ---cut---
-const stalk = meshes.cylinder({ radius: 0.08, height: 0.5, radialSegments: 12 });
-const cap = meshes.sphere({ radius: 0.3, segments: 16, rings: 8 });
-
-const mushroom = meshes.concat(
-  meshes.transform(stalk, std.translation4(d.vec3f(0, 0.25, 0))),
-  meshes.transform(cap, std.translation4(d.vec3f(0, 0.5, 0))),
-);
-```
-
-- `meshes.transform(shape, matrix)` translates, rotates and scales with a `d.m4x4f`, including normals. Mirroring preserves triangle winding.
-- `meshes.concat(a, b, ...)` joins shapes with the same schema and topology into an indexed geometry. Its inputs can be unindexed.
-- `meshes.map(shape, schema, fn)` converts each vertex to `schema`. `meshes.attach(shape, struct, fn)` adds the fields returned by `fn`. Both preserve whether the shape is indexed.
-
-## Three ways to draw one
-
-The shapes are **indexed**. `indexAt(i)` identifies the vertex used by corner `i`, so triangles can share vertices. A box has 24 vertices and 36 indices.
-
-| Draw                              | Buffers          | Draw with                 | Each vertex computed               |
-| --------------------------------- | ---------------- | ------------------------- | ---------------------------------- |
-| `meshes.unindexed(shape)`         | none             | `draw(vertexCount)`       | once per corner, every frame       |
-| `meshes.bakeIndices(root, shape)` | index            | `drawIndexed(indexCount)` | about once, when the GPU reuses it |
-| `meshes.bake(root, shape)`        | vertex and index | `drawIndexed(indexCount)` | once, when baked                   |
-
-A box vertex needs only a few branches and a matrix multiply, so computing it each frame is cheap. A 32 × 16 sphere has 2 880 corners, each requiring sines and cosines. Bake shapes with more than a few hundred vertices. For many shapes drawn through one pipeline, use a [mesh pool](/kit/meshes/#mesh-pool).
+To bake indices alone and still compute vertices in the shader:
 
 ```ts twoslash
 import { d, tgpu, type TgpuRenderPass } from 'typegpu';
@@ -153,62 +210,23 @@ pass.drawIndexed(ball.indexCount);
 | `with`       | the root     | Creates fill pipelines from this configuration, such as `root.pipe(fill)` when `vertexAt` reads accessors.        |
 | `bindGroups` | none         | Sets these bind groups on fill pipelines when `vertexAt` reads a caller-supplied layout.                          |
 
-## Many of them
+#### Indirect draws and live lists
 
-A set of [live lists](/kit/lists/) takes a vertex or index count for each group in `draws`. A geometry supplies that count, so pass the shape.
-
-An unindexed shape uses `drawIndirect`. A baked indexed mesh uses `drawIndexedIndirect` and needs its `inject()` applied to the pipeline.
+A set of [live lists](/kit/lists/) takes a vertex or index count for each group in `draws`. A geometry supplies that count, so pass the shape. An unindexed shape uses `drawIndirect`. A baked indexed mesh uses `drawIndexedIndirect` and needs its `inject()` applied to the pipeline.
 
 :::caution
 `meshes.box()` itself has an `indexCount`, so as a draw it asks for an indexed draw with no index buffer bound. Pass `meshes.unindexed(meshes.box())`, or bake its indices.
 :::
 
-## Sprites
+#### Sprites
 
-A sprite is a square facing the camera. The shapes have no square in the xy plane. Read a 2 × 2 `plane` through `position.xz`, from -1 to 1, to place its 6 vertices facing the camera.
+A sprite is a square facing the camera. The shapes have no square in the xy plane. Read a 2 × 2 `plane` through `position.xz`, from −1 to 1, to place its 6 vertices facing the camera. This use of the plane mirrors it, so its triangles wind clockwise on screen; use the default `cullMode: 'none'` for sprites.
 
-This use of the plane mirrors it, so its triangles wind clockwise on screen. Use the default `cullMode: 'none'` for sprites.
+</Deep>
 
-## Errors
+<Deep title="Models, shapes and pool packing" id="models" tag="gltf">
 
-- Passing both `encoder` and `pass` to a bake throws `Supply either an encoder or a compute pass, not both`.
-- A bake throws if a supplied buffer is too small. The message names the vertex or index count, such as `The vertex count … exceeds the buffer capacity …`.
-- `concat` throws if schemas or topologies differ. `attach` throws if a field already exists on the vertex.
-
-## Mesh pool
-
-<Module id="kit/meshPool" />
-
-Use `meshPool.source(pool, mesh)` to lend one mesh's indexed geometry to [`instances.from`](/kit/instances/#borrowed-rows). Keep the pool alive while the drawing reads its buffers.
-
-Separate mesh buffers require rebinding between draws. A **mesh pool** stores vertices in shared storage buffers and indices in one index buffer. One pipeline can then draw any mesh by its range. [Instances](/kit/instances/) use a pool, and [custom shaders](#in-your-own-shaders) can too.
-
-<MeshPool />
-
-```ts twoslash
-import { tgpu } from 'typegpu';
-const root = await tgpu.init();
-// ---cut---
-import * as gltf from '@typegpu/kit/gltf';
-import { meshPool } from '@typegpu/kit';
-import { meshes } from '@typegpu/kit/geometry';
-
-const pool = meshPool.create(root, { capacity: 16 });
-
-// Bake shapes into the same encoder
-const encoder = root.createCommandEncoder();
-const box = pool.add(meshes.roundedBox(), encoder);
-const ball = pool.add(meshes.sphere(), encoder);
-encoder.submit();
-
-const response = await fetch('/models/tavern.glb');
-const tavern = pool.add(gltf.read(await response.arrayBuffer()));
-await tavern.ready; // wait for image decoding and uploads
-```
-
-`add` returns a `Mesh` or a `Model` with one mesh per material. A mesh has its pool `index` and ranges `firstIndex`, `indexCount`, `baseVertex` and `vertexCount`. Meshes cannot be removed.
-
-### Shapes
+#### Shapes in a pool
 
 <Rules>
 
@@ -216,14 +234,11 @@ await tavern.ready; // wait for image decoding and uploads
 - **Bake pipelines** A bake's pipeline inlines the shape's `vertexAt` and `indexAt`. The pool compiles one, blocking, the first time it bakes those functions. It reuses that pipeline when you add the same shape again or a copy that shares them. Add new shapes while loading, or compile their bakes ahead.
 - **Indices and bounds** Unindexed shapes get one index per vertex. Baking also computes their bounding boxes.
 - **Defaults** Shapes default to white, roughness 1, metallic 0, single-sided, unmasked and untextured.
+- **Precompiling bakes** Name the shapes you will add in `shapes`, and `initAsync` compiles their bakes without blocking. Include the pool in [`pipelines.compile`](/kit/pipelines/) with the scene's other pipelines, and those shapes bake later without a compile.
 
 </Rules>
 
-#### Compiling bakes ahead
-
-Name the shapes you will add in `shapes`, and `initAsync` compiles their bakes without blocking. Include the pool in [`pipelines.compile`](/kit/pipelines/) with the scene's other pipelines, and those shapes bake later without a compile.
-
-### Models
+#### Model validation and materials
 
 <Rules>
 
@@ -238,7 +253,9 @@ Name the shapes you will add in `shapes`, and `initAsync` compiles their bakes w
 
 </Rules>
 
-### Extra vertex attributes
+</Deep>
+
+<Deep title="Extra vertex attributes" id="extra-vertex-attributes" tag="customizing">
 
 Declare custom vertex fields with `extra`, using the same types as [tables](/kit/table/). Models supply arrays in `extra`, and shaders read them through `pool.extra`.
 
@@ -246,7 +263,9 @@ Declare custom vertex fields with `extra`, using the same types as [tables](/kit
 - Shape extras and omitted fields default to zero. Undeclared extras are dropped with one warning per field, naming the declaration needed to keep it.
 - `pool.extra.color(i)` reads vertex `i` from its own pool. You can read extras from two pools in one shader without piping either fill. Use [`carry`](/kit/instances/#carried-from-each-vertex) to pass it to fragments.
 
-### Textures
+</Deep>
+
+<Deep title="Textures and off-thread decoding" id="textures" tag="gltf">
 
 <Rules>
 
@@ -275,9 +294,13 @@ const decoded = { ...model, images: await Promise.all(model.images.map(images.de
 
 - Node and dawn.node also need a decoder. Pass it through scene options as in [Testing](/kit/testing/#models-with-images).
 
-### In your own shaders
+</Deep>
 
-Build shaders from `root.pipe(pool.inject())` to call `meshPool.vertexAt(i)`. It decodes a pool vertex into the `@typegpu/kit/geometry` vertex type. Bind `pool.indices` and draw a mesh range.
+<Deep title="In your own shaders and borrowed geometry" id="in-your-own-shaders" tag="shaders">
+
+Use `meshPool.source(pool, mesh)` to lend one mesh's indexed geometry to [`instances.from`](/kit/instances/#borrowed-rows). Keep the pool alive while the drawing reads its buffers.
+
+Build custom shaders from `root.pipe(pool.inject())` to call `meshPool.vertexAt(i)`, which decodes a pool vertex into the `@typegpu/kit/geometry` vertex type. Bind `pool.indices` and draw a mesh range.
 
 <Rules>
 
@@ -289,7 +312,9 @@ Build shaders from `root.pipe(pool.inject())` to call `meshPool.vertexAt(i)`. It
 
 </Rules>
 
-### Memory
+</Deep>
+
+<Deep title="Memory" tag="internals">
 
 | What     |                                                                                               |
 | -------- | --------------------------------------------------------------------------------------------- |
@@ -299,7 +324,13 @@ Build shaders from `root.pipe(pool.inject())` to call `meshPool.vertexAt(i)`. It
 | extras   | Struct size per vertex of capacity. A `d.vec4f` adds 1 MB at default capacity.                |
 | an image | 4 bytes per pixel plus one third for mipmaps, per format. A 1024 × 1024 image uses 5.6 MB.    |
 
-### Errors
+</Deep>
+
+<Deep title="Errors" tag="reference">
+
+- Passing both `encoder` and `pass` to a bake throws `Supply either an encoder or a compute pass, not both`.
+- A bake throws if a supplied buffer is too small. The message names the vertex or index count, such as `The vertex count … exceeds the buffer capacity …`.
+- `concat` throws if schemas or topologies differ. `attach` throws if a field already exists on the vertex.
 
 | Message                                                          | Thrown by                                                                                                    |
 | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
@@ -313,10 +344,14 @@ Build shaders from `root.pipe(pool.inject())` to call `meshPool.vertexAt(i)`. It
 | `The mesh pool has no skinned model. …`                          | a pipeline that reads joints, such as a posed kind's renderer, compiled before the pool held a skinned model |
 | `The pipeline is missing a fill for the mesh pool's vertices. …` | a pipeline that calls `vertexAt` without `root.pipe(pool.inject())`                                          |
 
-### Limits
+</Deep>
+
+<Deep title="Limits" tag="limits">
 
 - The pool's size is fixed at creation.
 - Indices use `u32` because WGSL has no 16-bit storage.
 - UVs use half floats. Their precision is 1/2048 below 1 and 1/16 between 64 and 128, so large tiled UV values can drift.
 - A material's textures share one sampler.
 - Normal maps use per-pixel screen-space derivatives without tangents. Maps baked with MikkTSpace tangents can differ near UV seams or stretched coordinates.
+
+</Deep>

@@ -4,6 +4,8 @@ description: The last pass of a frame, mapping linear light to the screen throug
 modules: [kit/finish, kit/bloom, kit/tone]
 ---
 
+import Bridge from '../../../components/site/Bridge.astro';
+import Deep from '../../../components/site/Deep.astro';
 import Hidden from '../../../components/album/Hidden.astro';
 import Module from '../../../components/site/Module.astro';
 import Rules from '../../../components/site/Rules.astro';
@@ -14,64 +16,46 @@ import ToneCurves from '../../../components/viz/ToneCurves.astro';
 
 <Module id="kit/finish" />
 
-Linear light can exceed 1. Blockfall's cleared blocks flash brighter than white. Clipping to the screen range of 0 to 1 turns bright colours yellow, bands dark gradients and loses glow. Use `finish.create` for a **final pass** that maps the image to the screen with one full-screen triangle. Add [bloom](#bloom), [FXAA](/kit/post/#fxaa), [TAA](/kit/taa/) or [depth of field](/kit/dof/) around it.
-
 <Hidden card="afterimage">
-  <Bloom />
+  <Bloom says="Six discs, each twice as bright as the last, glow more as they brighten. Discs below the threshold keep sharp edges, and fewer levels make the glow narrower." />
 </Hidden>
 
+Show light that is brighter than a screen can display, with a glow around it and a tone curve you choose. Lit scenes go past 1, and clipping them to the screen's range turns bright colours yellow and bands dark gradients. `finish.create` makes the **final pass**, which maps your picture to the canvas in one full-screen triangle.
+
+<Bridge>
+  This stands in for `EffectComposer` with `UnrealBloomPass` and `OutputPass`, and `tone` for
+  `renderer.toneMapping`. There is no chain to manage: you record each effect in the order you want,
+  and the final pass does tone mapping, vignette, dither and sRGB encoding at once.
+</Bridge>
+
 ```ts twoslash
-import { tgpu } from 'typegpu';
-import { frames, targets } from '@typegpu/kit';
-import * as web from '@typegpu/kit/web';
-const root = await tgpu.init();
-const surface = web.surface(root, document.querySelector('canvas')!);
+import { targets, type Frame, type Surface } from '@typegpu/kit';
+import type { TgpuRoot } from 'typegpu';
+declare const root: TgpuRoot, surface: Surface, frame: Frame;
+const screen = targets.create(root, surface, { hdr: targets.HDR });
 // ---cut---
-import { bloom, finish } from '@typegpu/kit';
+import { bloom, finish, tone } from '@typegpu/kit';
 
-const screen = targets.create(root, surface, { hdr: { format: 'rgba16float', sampled: true } });
-const source = screen.hdr;
+const glow = bloom.create(root, { source: screen.hdr });
+const final = finish.create(root, {
+  format: surface.format,
+  source: screen.hdr,
+  glow,
+  tone: tone.aces,
+});
 
-const glow = bloom.create(root, { source });
-const final = finish.create(root, { format: surface.format, source, glow });
-
-frames.animate(
-  frames.create(root, (frame) => {
-    screen.fit();
-
-    const scene = frame.encoder.beginRenderPass({ colorAttachments: { view: screen.hdr.view } });
-    // the scene, in linear colour
-    scene.end();
-
-    glow.record(frame);
-    final.record(frame, surface.view(frame));
-  }),
-);
+// Each frame, after the scene draws into screen.hdr
+glow.record(frame);
+final.record(frame, surface.view(frame));
 ```
 
-<Rules>
-
-- **Drawing** Use `final.draw(pass)` for a pass you opened, such as one a HUD draws into afterwards. `record(frame, view, { timestampWrites })` times the pass under one [profiler](/kit/profiler/) timer.
-- **Viewport** `record(frame, view, { viewport })` draws the picture into a rectangle of the view, such as a letterbox, and clears the rest to black, or to transparent with `alpha: 'premultiplied'`.
-- **Source** Give `source` a single-sampled float [target](/kit/targets/) with `sampled: true` or another effect with an `output` texture.
-
-- **Resizing** Each `draw` or `record` reads the source's current texture and region, so targets can resize through `fit()`. The final pass creates a bind group the first time it draws each source texture and reuses it on later draws.
-- **Region** A rendered picture can carry its own `region`. Give `region` yourself to override the region of a source drawn below full [resolution](/kit/targets/#resolution-scale), such as `screen.hdr.region`.
-- **Glow** The final pass adds glow to its own `source`. Bloom can therefore read a separate image, as in [What glows](#what-glows). Any object with `output`, and optionally `region`, can supply glow.
-- **Stage order** Each pixel applies these stages in order: `beforeTone`, glow, exposure, `tone`, `grade`, vignette, sRGB encoding and dither.
-- **Skipping stages** Uniform values of zero do not remove shader work. Vignette, dither and `glowIntensity` still run their calculations, and glow still samples. Omit stages with no `glow`, `tone: null`, no `grade` or `encode: false`. Dither always runs.
-- **Lifecycle** `finish.create` owns no large buffers or targets and needs no `destroy()`. Only `finish.exposure` and `bloom.create` hold resources to destroy.
-- **Picked colours** Convert screen-picked sRGB colours once with `srgbToLinear` from `@typegpu/color`. It runs on the CPU too.
-
-</Rules>
-
-[Falling sand](/examples/falling-sand/) renders to a small target and upscales it with `filter: 'sharp'`.
+Add [FXAA](/kit/post/#fxaa), [TAA](/kit/taa/) or [depth of field](/kit/dof/) around it. To draw a HUD into the same pass afterwards, open the pass yourself and call `final.draw(pass)`.
 
 ## Tone curves
 
 <Module id="kit/tone" />
 
-<ToneCurves />
+<ToneCurves says="Each curve maps light of any brightness into the range a screen shows. They differ most in the highlights: some keep a bright colour's hue, and others fade it to white." />
 
 | `tone`                   |                                                      |
 | ------------------------ | ---------------------------------------------------- |
@@ -87,31 +71,68 @@ frames.animate(
 
 <Module id="kit/bloom" />
 
-A wide full-resolution blur needs hundreds of samples per pixel. Bloom reduces that work by blurring progressively smaller levels.
+Bloom spreads light brighter than `threshold` into a soft glow. `bloom.create` blurs its source through progressively smaller levels, 6 by default, and the final pass adds the result. Record it after the scene and before the final pass, and destroy it when you finish with it.
 
-<BloomChain />
+Raise `threshold` so that only the brightest things glow, or `glowIntensity` to make the glow stronger. To choose [what glows](#what-glows), such as lamps but never a white sky, draw the emitters into a target of their own.
 
-<Rules>
+## Settings
 
-- **Downsampling** On the way down, each level halves the dimensions and samples 13 taps. Jimenez's filter combines five overlapping four-tap boxes, weighted one half for the centre and one eighth per corner.
-- **First level** The first downsample keeps bright values through `bright`. It uses a **Karis average**, weighting boxes by `1 / (1 + luminance)`, to prevent flicker from isolated bright pixels.
-- **Threshold** The default `bright` is `bloom.threshold`. It keeps the excess of the brightest channel above `threshold`. A quadratic softens the transition starting `knee × threshold` below it.
-- **Upsampling** On the way up, each level samples the smaller level through a 3 × 3 tent, with weights 1, 2 and 4 divided by 16. Taps are `spread` texels apart. Add the filtered result to the next larger level.
-- **Intensity** The final pass multiplies the glow by `glowIntensity` before exposure and tone mapping.
-- **Region** A `region` restricts bloom to the source area drawn at [lower resolution](/kit/targets/#resolution-scale). Each level reads and draws its corresponding region. The final pass reads `glow.region` through `glow`.
-- **Timing** `record(frame, { timestampWrites })` times all its passes under one [profiler](/kit/profiler/) timer.
-- **Levels** The default 6 levels require 11 render passes, one downsample per level and one upsample for all but the smallest. Level 0 does about three quarters of the pixel work with 13 taps down and 9 up. Each following level has one quarter as many pixels. Removing a level saves little GPU work but removes two CPU-recorded passes, each requiring begin, viewport, draw and end calls.
+`final.settings` and `glow.settings` are uniforms, so you can change them every frame. Use TypeGPU's `patch`, which uploads the fields you supply and skips fields absent from that uniform:
 
-</Rules>
+```ts twoslash
+import type { bloom, finish } from '@typegpu/kit';
+declare const final: finish.Finish, glow: bloom.Bloom;
+// ---cut---
+final.settings.patch({ exposure: 1.4, vignette: 0.2 });
+glow.settings.patch({ threshold: 2 });
+```
 
-### What glows
+| Field           | Default |                                                                            |
+| --------------- | ------- | -------------------------------------------------------------------------- |
+| `exposure`      | `1`     | Multiplies the source before the tone curve.                               |
+| `vignette`      | `0.35`  | Darkens the corners, or fades them out over a page: 0 not at all, 1 fully. |
+| `dither`        | `1`     | Noise against banding, in 8-bit steps of what the output stores. 0 is off. |
+| `glowIntensity` | `0.12`  | How much glow the final pass adds.                                         |
+| `threshold`     | `1`     | Brightness where the glow starts.                                          |
+| `knee`          | `0.5`   | How gradually it starts, as a fraction of the threshold.                   |
+| `spread`        | `1`     | Distance between taps on each step up, in texels of the smaller level.     |
 
-By default, everything above the brightness threshold glows, including white sky. To bloom only emitters, draw them into a separate target and bloom that target. Keep the full scene as the final pass's source. Use `bright` to select or modify emission.
+The first four fields belong to the final pass and the last three to bloom. Their names do not overlap, so one object can patch both. The `settings` option of each `create` sets initial values over `defaults`. [FXAA](/kit/post/#fxaa)'s settings patch the same way.
 
-- Call `bloom.threshold(color)` within `bright` to tint values above the threshold or weight them by `tone.luminance`. It reads bloom settings and is valid only inside `bright`.
-- A `bright` that reads another module [carries its fill](/concepts/connecting-modules/), as `bright: tgpu.fn(masked).pipe(mask.inject())` does.
+## Grading
 
-## Adapting exposure
+`grade(color, uv)` runs after the tone curve, on colours in display range, and before the vignette. The grade below cools the shadows:
+
+```ts twoslash
+import { d, std, tgpu } from 'typegpu';
+import { targets } from '@typegpu/kit';
+const root = await tgpu.init();
+const screen = targets.create(
+  root,
+  { width: 640, height: 360 },
+  {
+    hdr: { format: 'rgba16float', sampled: true },
+  },
+);
+// ---cut---
+import { finish, tone } from '@typegpu/kit';
+
+const coolShadows = (color: d.v3f, _uv: d.v2f) => {
+  'use gpu';
+  const dark = 1 - std.saturate(tone.luminance(color) * 3);
+  return std.mix(color, color * d.vec3f(0.85, 0.95, 1.15), dark);
+};
+
+const final = finish.create(root, {
+  format: 'bgra8unorm',
+  source: screen.hdr,
+  grade: coolShadows,
+});
+```
+
+## Going deeper
+
+<Deep title="Adapting exposure" tag="rendering">
 
 `finish.exposure` measures the picture each frame and eases the exposure towards a target on the GPU, as an eye adapts to light and dark:
 
@@ -161,70 +182,49 @@ frames.animate(
 | `rise`    | `1`     | How fast exposure rises after the picture darkens, per second.   |
 | `fall`    | `3`     | How fast exposure falls after the picture brightens, per second. |
 
-## Settings
+</Deep>
 
-`final.settings` and `glow.settings` are uniforms. Their initial values combine `defaults` with the `settings` option. Use TypeGPU's `patch` when settings change. It uploads supplied fields and skips fields absent from that uniform. Since the fields do not overlap, one object can patch both:
+<Deep title="What glows" tag="customizing">
 
-| Field           | Default |                                                                            |
-| --------------- | ------- | -------------------------------------------------------------------------- |
-| `exposure`      | `1`     | Multiplies the source before the tone curve.                               |
-| `vignette`      | `0.35`  | Darkens the corners, or fades them out over a page: 0 not at all, 1 fully. |
-| `dither`        | `1`     | Noise against banding, in 8-bit steps of what the output stores. 0 is off. |
-| `glowIntensity` | `0.12`  | How much glow the final pass adds.                                         |
-| `threshold`     | `1`     | Brightness where the glow starts.                                          |
-| `knee`          | `0.5`   | How gradually it starts, as a fraction of the threshold.                   |
-| `spread`        | `1`     | Distance between taps on each step up, in texels of the smaller level.     |
+By default, everything above the brightness threshold glows, including white sky. To bloom only emitters, draw them into a separate target and bloom that target. Keep the full scene as the final pass's source. Use `bright` to select or modify emission.
 
-The first four fields belong to the final pass and the last three to bloom. [FXAA](/kit/post/#fxaa)'s settings patch the same way.
+- Call `bloom.threshold(color)` within `bright` to tint values above the threshold or weight them by `tone.luminance`. It reads bloom settings and is valid only inside `bright`.
+- A `bright` that reads another module [carries its fill](/concepts/connecting-modules/), as `bright: tgpu.fn(masked).pipe(mask.inject())` does.
 
-## Grading
+</Deep>
 
-`grade(color, uv)` runs after the tone curve, on colours in display range, and before the vignette. The grade below cools the shadows:
+<Deep title="Reading other pixels and targets in a grade" tag="customizing">
+
+#### Around the pixel
+
+Use `finish.picture(uv)` inside `grade` to read a neighbouring source pixel with glow, exposure and tone mapping applied. `finish.glow(uv)` reads glow before `glowIntensity` scales it and returns zero if absent. The grade below adds red and blue fringes, like a lens's chromatic aberration:
 
 ```ts twoslash
-import { d, std, tgpu } from 'typegpu';
-import { targets } from '@typegpu/kit';
-const root = await tgpu.init();
-const screen = targets.create(
-  root,
-  { width: 640, height: 360 },
-  {
-    hdr: { format: 'rgba16float', sampled: true },
-  },
-);
+import { d } from 'typegpu';
+import { finish } from '@typegpu/kit';
 // ---cut---
-import { finish, tone } from '@typegpu/kit';
-
-const coolShadows = (color: d.v3f, _uv: d.v2f) => {
+const fringed = (color: d.v3f, uv: d.v2f) => {
   'use gpu';
-  const dark = 1 - std.saturate(tone.luminance(color) * 3);
-  return std.mix(color, color * d.vec3f(0.85, 0.95, 1.15), dark);
+  const shift = (uv - 0.5) * 0.01;
+  return d.vec3f(finish.picture(uv + shift).x, color.y, finish.picture(uv - shift).z);
 };
-
-const final = finish.create(root, {
-  format: 'bgra8unorm',
-  source: screen.hdr,
-  grade: coolShadows,
-});
 ```
-
-### Around the pixel
-
-Use `finish.picture(uv)` inside `grade` to read a neighbouring source pixel with glow, exposure and tone mapping applied. `finish.glow(uv)` reads glow before `glowIntensity` scales it and returns zero if absent. The grade below adds red and blue fringes, like a lens's chromatic aberration.
 
 - Each `finish.picture` call repeats source and glow reads and tone mapping. The fringe example triples that work. For sharpening, sample neighbours `std.fwidth(uv)` apart, one texel.
 - These functions work only inside the final pass's `grade`. Other uses fail shader compilation.
 - For a lookup table, capture a 3D texture view and sampler in the grade. If the table can change, read it through a [filled accessor](/concepts/connecting-modules/), for example `grade: tgpu.fn(looked).pipe((cfg) => cfg.with(table, () => view.$))`.
 
-### Another target
+#### Another target
 
 Pass `shared: [screen.depth]` to `finish.create` to read `screen.depth.$` in a grade. The [shared group](/kit/bindings/) follows resizes. Use `beforeTone` for a `post.Pixel` that needs linear colour, such as a [blur composite](/kit/dof/#a-single-final-pass). Use `grade` for adjustments in display colour.
 
-### Intermediate targets
+#### Intermediate targets
 
 The same grade shows what a module computes on the way to the picture. [Ambient occlusion](/kit/ao/) stores visibility in red, so a final pass can take its output as the source and show red as grey.
 
-## Over a page
+</Deep>
+
+<Deep title="Over a page" tag="customizing">
 
 A surface with `alphaMode: 'premultiplied'` shows what is behind it, such as a web page. Draw the scene in premultiplied colour into a target cleared to transparent, and give the final pass `alpha: 'premultiplied'`.
 
@@ -232,7 +232,11 @@ A surface with `alphaMode: 'premultiplied'` shows what is behind it, such as a w
 - The glow raises the alpha by its brightest channel, so it shows over the page around what casts it.
 - The vignette fades the corners out, colour and alpha together. Darkening them would tint the page.
 
-## In a shader of your own
+</Deep>
+
+<Deep title="Screen shaders and effects of your own" tag="customizing">
+
+#### In a shader of your own
 
 Custom screen shaders can finish with a tone curve, `linearToSrgb` from `@typegpu/color` and `tone.dither(encoded, pixel, steps)` to reduce banding. Import curves, `luminance` and `dither` from `@typegpu/kit/tone` without creating bloom or a final pass.
 
@@ -248,11 +252,32 @@ const shown = (color: d.v3f, position: d.v4f) => {
 };
 ```
 
-## An effect of your own
+#### An effect of your own
 
 An effect that chooses its own samples, such as a blur, takes a [full-screen pass of its own](/kit/post/), made with `post.create`.
 
-## What it's made of
+</Deep>
+
+<Deep title="Stages, sources and viewports" tag="internals">
+
+<Rules>
+
+- **Drawing** Use `final.draw(pass)` for a pass you opened, such as one a HUD draws into afterwards. `record(frame, view, { timestampWrites })` times the pass under one [profiler](/kit/profiler/) timer.
+- **Viewport** `record(frame, view, { viewport })` draws the picture into a rectangle of the view, such as a letterbox, and clears the rest to black, or to transparent with `alpha: 'premultiplied'`.
+- **Source** Give `source` a single-sampled float [target](/kit/targets/) with `sampled: true` or another effect with an `output` texture.
+- **Resizing** Each `draw` or `record` reads the source's current texture and region, so targets can resize through `fit()`. The final pass creates a bind group the first time it draws each source texture and reuses it on later draws.
+- **Region** A rendered picture can carry its own `region`. Give `region` yourself to override the region of a source drawn below full [resolution](/kit/targets/#resolution-scale), such as `screen.hdr.region`.
+- **Glow** The final pass adds glow to its own `source`. Bloom can therefore read a separate image, as in [What glows](#what-glows). Any object with `output`, and optionally `region`, can supply glow.
+- **Stage order** Each pixel applies these stages in order: `beforeTone`, glow, exposure, `tone`, `grade`, vignette, sRGB encoding and dither.
+- **Skipping stages** Uniform values of zero do not remove shader work. Vignette, dither and `glowIntensity` still run their calculations, and glow still samples. Omit stages with no `glow`, `tone: null`, no `grade` or `encode: false`. Dither always runs.
+- **Lifecycle** `finish.create` owns no large buffers or targets and needs no `destroy()`. Only `finish.exposure` and `bloom.create` hold resources to destroy.
+- **Picked colours** Convert screen-picked sRGB colours once with `srgbToLinear` from `@typegpu/color`. It runs on the CPU too.
+
+</Rules>
+
+[Falling sand](/examples/falling-sand/) renders to a small target and upscales it with `filter: 'sharp'`.
+
+#### What it's made of
 
 | Part                         |                                                                                                         |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------- |
@@ -260,10 +285,35 @@ An effect that chooses its own samples, such as a blur, takes a [full-screen pas
 | `glow.settings`              | Threshold, knee and spread, a uniform.                                                                  |
 | `glow.output`, `glow.region` | Bloom chain with glow at level 0 and its region. Read each frame because resizing replaces the texture. |
 
-## Limits
+</Deep>
+
+<Deep title="How bloom blurs" tag="internals">
+
+A wide full-resolution blur needs hundreds of samples per pixel. Bloom reduces that work by blurring progressively smaller levels.
+
+<BloomChain />
+
+<Rules>
+
+- **Downsampling** On the way down, each level halves the dimensions and samples 13 taps. Jimenez's filter combines five overlapping four-tap boxes, weighted one half for the centre and one eighth per corner.
+- **First level** The first downsample keeps bright values through `bright`. It uses a **Karis average**, weighting boxes by `1 / (1 + luminance)`, to prevent flicker from isolated bright pixels.
+- **Threshold** The default `bright` is `bloom.threshold`. It keeps the excess of the brightest channel above `threshold`. A quadratic softens the transition starting `knee × threshold` below it.
+- **Upsampling** On the way up, each level samples the smaller level through a 3 × 3 tent, with weights 1, 2 and 4 divided by 16. Taps are `spread` texels apart. Add the filtered result to the next larger level.
+- **Intensity** The final pass multiplies the glow by `glowIntensity` before exposure and tone mapping.
+- **Region** A `region` restricts bloom to the source area drawn at [lower resolution](/kit/targets/#resolution-scale). Each level reads and draws its corresponding region. The final pass reads `glow.region` through `glow`.
+- **Timing** `record(frame, { timestampWrites })` times all its passes under one [profiler](/kit/profiler/) timer.
+- **Levels** The default 6 levels require 11 render passes, one downsample per level and one upsample for all but the smallest. Level 0 does about three quarters of the pixel work with 13 taps down and 9 up. Each following level has one quarter as many pixels. Removing a level saves little GPU work but removes two CPU-recorded passes, each requiring begin, viewport, draw and end calls.
+
+</Rules>
+
+</Deep>
+
+<Deep title="Limits" tag="limits">
 
 - `tone` and `grade` compile into pipelines. Create another final pass to switch them at runtime.
 - Built-in curves do not use Oklab. Per-channel curves shift orange toward yellow and blue toward cyan. Supply a custom `tone` using conversions from `@typegpu/color`.
 - `linearToSrgb` passes negative values through; a unorm target clamps them as it stores.
 - `exposure` meters with one compute pass of one 256-thread workgroup, the same at any resolution. Pixels darker than 0.0001 count as 0.0001, and every sample weighs the same, with no weighting towards the centre.
 - Final-pass stage order is fixed. For a custom vignette or encoding, implement it in `grade` and set `vignette: 0` and `encode: false`.
+
+</Deep>

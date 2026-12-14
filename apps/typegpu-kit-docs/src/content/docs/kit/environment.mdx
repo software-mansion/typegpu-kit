@@ -4,15 +4,23 @@ description: Reflections and soft light on every surface, from a panorama photo,
 modules: [kit/environment]
 ---
 
-import Environment from '../../../components/viz/Environment.astro';
 import Hidden from '../../../components/album/Hidden.astro';
+import Bridge from '../../../components/site/Bridge.astro';
+import Deep from '../../../components/site/Deep.astro';
 import Rules from '../../../components/site/Rules.astro';
-
-A [lighting](/kit/lighting/) lights a surface from its sun and a two-colour sky. A real surface takes light from everywhere around it. A mirror shows the sky and the ground, brushed metal shows a blur of them, and a matte surface sums a whole hemisphere. Reading a panorama in every direction for every pixel is too slow for a frame, so an environment bakes it first. A bake turns the panorama into a cube of reflections at six roughnesses and nine numbers of diffuse light. Shading then reads one texel and sums nine terms.
+import Environment from '../../../components/viz/Environment.astro';
 
 <Hidden card="hex-isle">
-  <Environment />
+  <Environment says="Four metal spheres from mirror to rough and one white matte sphere reflect and absorb light from the chosen baked sky or HDR panorama, while the blur slider softens the background without re-baking." />
 </Hidden>
+
+Give every surface realistic sky light and reflections from one environment map, baked once into a roughness cube and nine diffuse harmonics. Shading then reads one reflection texel and sums nine numbers instead of sampling a panorama per pixel, while [`lighting`](/kit/lighting/) keeps the sun and its shadows.
+
+<Bridge title="Coming from Three.js">
+  `environment.create` replaces `PMREMGenerator` and `scene.environment`. Add a sky or HDR panorama,
+  bake it inside your frame, and pass `sky.ambient` to `lighting.create` so every lit pass picks up
+  its reflections and diffuse light.
+</Bridge>
 
 ```ts twoslash
 import { tgpu } from 'typegpu';
@@ -26,85 +34,72 @@ const screen = targets.create(root, surface, {
   depth: { format: 'depth24plus' },
 });
 // ---cut---
-import { environment, lighting, images } from '@typegpu/kit';
-
-const file = await fetch('/skies/meadow.hdr');
-const meadow = images.create(root, images.decodeHdr(new Uint8Array(await file.arrayBuffer())));
+import { environment, lighting } from '@typegpu/kit';
 
 const sky = environment.create(root, { settings: { blur: 0.1 } });
-const panorama = sky.add(meadow);
+const light = lighting.create(root, { shading: { ambient: sky.ambient } });
+const day = sky.add(tgpu.fn(environment.daylight).pipe(light.inject()));
 await sky.initAsync();
 
-const light = lighting.create(root, { shading: { ambient: sky.ambient } });
 const scene = passes
   .create(root, { color: screen.hdr, depth: screen.depth, camera: view })
   .beneath(light.inject());
-// After the opaque drawings: it fills only the pixels they leave
-const behind = scene.add(sky.background());
+const behind = scene.add(sky.background()); // add after opaque drawings
 
 let baked = false;
 frames.animate(
   frames.create(root, (frame) => {
-    if (!baked) sky.bake(frame, panorama);
+    if (!baked) sky.bake(frame, day);
     baked = true;
     scene.record(frame, [behind]); // after the scene's opaque drawings
   }),
 );
 ```
 
-`sky.ambient` is the lighting's `ambient` hook. It replaces the sky gradient's light with the environment's diffuse light and reflections, at each material's roughness. The sun still lights and shadows as before.
-
-`bake` records one compute pass. Shading in later passes of the frame reads the new light. The pass runs:
-
-1. the source once per texel of the six faces at `size`, writing the mirror level of both cubes;
-2. a dispatch per radiance mip level, each texel the weighted average of the four it covers in the level above, down to 1 texel;
-3. a dispatch per rougher reflection level, each texel `samples` reads of the radiance;
-4. one workgroup of 64 threads that sums the nine harmonics from the radiance level of at most 32 texels a side.
-
-## Sources
-
-`add` reads one of three sources and builds the kernel that bakes it. Add every source while loading, then bake the one to show:
-
-- A 2D texture is a panorama in equirectangular projection, such as a decoded `.hdr` file from [`images`](/kit/images/#hdr-images). It has +Y up, its centre facing +X and its left quarter facing −Z, as Blender writes it.
-- A texture of six layers is a cube map in WebGPU's face order.
-- A `'use gpu'` function from a direction to its light is a sky you write. Pipe its fills in, as `tgpu.fn(f).pipe(light.inject())` does for one that reads the lighting.
-
-A panorama needs one bake. Bake a function again when what it reads changes.
-
-`environment.gradient` is the lighting's sky gradient as a source. Baked, it lights a matte surface as `shading.hemisphere` does, as long as `skyBottom` is at least a fifth of `skyTop`. It also adds reflections of the same colours.
+`sky.ambient` is the lighting's `ambient` hook and carries its own fills. It replaces the two-colour sky gradient with the environment's diffuse light and reflections at each material's roughness.
 
 ## Daylight
 
-Call `environment.sky(dir, sunDir, intensity, ground, zenith)` for the sky colour along one ray without a baked map. Once you bake a map, call its `reflection` and `irradiance` functions directly. A shader can read two environments and mix them.
-
-`environment.daylight` is a sky from the lighting's sun. It scatters sunlight through air and ozone, so the sky is blue by day, bright at the horizon and red at sunset. The lighting's sky gradient adds to it at every hour and is all that remains once the sun sets. Keep `skyTop` and `skyBottom` at a night sky's dark colours, or they tint the day.
+`environment.daylight` is a sky scattered from the lighting's sun through air and ozone, blue by day, bright at the horizon and red at sunset. The lighting's sky gradient adds to it at every hour and is all that remains after sunset, so keep `skyTop` and `skyBottom` at dark night colours or they tint the day.
 
 <Rules>
 
-- **Sun direction** `environment.sunAt(hour, latitude, declination)` points to the sun at an hour of local solar time. The latitude and the sun's declination are in radians. The declination is about 0.41 at midsummer in the north and 0 at the equinoxes. +X is east, +Y up and +Z south. Turn the compass with `environment.turn`.
-- **Sun colour** `sunIntensity` is the sun above the air. `environment.sunColor(direction)` runs on the CPU and returns how much of it reaches the ground, reddened near the horizon and 0 below it. Set the lighting's `sunColor` to it, so the sun lights surfaces as the sky shows it. For a gradual sunset, multiply the lighting's `sunColor` by `environment.sunShown(direction)`.
+- **Sun direction** `environment.sunAt(hour, latitude, declination)` points to the sun at an hour of local solar time. Latitude and declination are in radians (about 0.41 at midsummer in the north, 0 at the equinoxes). +X is east, +Y up and +Z south. Turn the compass with `environment.turn`.
+- **Sun colour** `sunIntensity` is the sun above the air. `environment.sunColor(direction)` runs on the CPU and returns how much reaches the ground, reddened near the horizon and 0 below it. Set the lighting's `sunColor` to it so surfaces match the sky, and multiply by `environment.sunShown(direction)` for a gradual sunset.
 - **Exposure** The sky's brightness follows `sunIntensity`. The air dims a low sun far more than the sky around it, so expose for `sunColor` times `sunIntensity`.
-- **Bake cost** Baked, `daylight` runs per texel of the six faces: 16 steps along the view ray, each with 6 steps towards the sun. Bake it when the sun has moved, at a capped rate, never every frame.
-- **Sun disc** `environment.sunDisc(direction, brightness)` returns the sun's disc. Add it to a background of your own, [below](#background).
+- **Sun disc** `environment.sunDisc(direction, brightness)` returns the sun's disc for a [custom background](#background).
 
 </Rules>
 
-## Settings
+## Custom environments
 
-`sky.settings` holds `intensity`, `rotation` and `blur`. Shading reads them at every lookup, so changing one needs no bake.
+`sky.add(source)` accepts an equirectangular 2D panorama (such as an `.hdr` file from [`images`](/kit/images/#hdr-images) with +Y up, centre +X and left quarter −Z, as Blender writes it), a 6-layer cube map in WebGPU face order, or a `'use gpu'` function from a direction to its light. Add every source while loading, then bake the one to show:
 
-- `intensity` scales the diffuse light, the reflections and the background.
-- `rotation` turns the environment about the vertical, in radians, carrying +X towards +Z. Turn the lighting's sun with it: `environment.turn(direction, rotation)` turns a direction the same way, on the CPU or the GPU.
-- `blur` is the roughness the background draws at, from 0 for the sharp panorama to 1.
+```ts twoslash
+import { tgpu } from 'typegpu';
+import { environment, images, type Frame } from '@typegpu/kit';
+const root = await tgpu.init();
+declare const frame: Frame;
+// ---cut---
+const file = await fetch('/skies/meadow.hdr');
+const meadow = images.create(root, images.decodeHdr(new Uint8Array(await file.arrayBuffer())));
 
-## Shading with it
+const sky = environment.create(root);
+const panorama = sky.add(meadow);
+await sky.initAsync();
+sky.bake(frame, panorama);
+```
 
-`sky.ambient` carries its own fills, so a lighting that takes it needs nothing more. Your own shaders read the environment through these functions, filled with `sky.inject()`:
+- **Live settings** `sky.settings` holds `intensity`, `rotation` (radians about +Y, +X towards +Z) and `blur` (0 to 1) with no re-bake. Turn the sun to match with `environment.turn(direction, rotation)`.
+- **Background** `sky.background({ label? })` draws uncovered pixels on the far plane at `blur` without writing depth. Add it after opaque drawings and before translucent ones.
+- **Sky gradient** `environment.gradient` bakes the lighting's sky gradient, matching `shading.hemisphere` (when `skyBottom` is at least a fifth of `skyTop`) while adding reflections.
+- **Teardown** `sky.destroy()` frees both cubes and the harmonics buffer. The textures you added stay yours.
 
-- `environment.reflection(direction, roughness)` returns the reflection along `direction` at `roughness`.
-- `environment.irradiance(normal)` returns the diffuse light on a surface facing `normal`. A white matte surface under a uniform environment of radiance 1 gets 1.
+<a id="shading-with-it"></a>
 
-`sky.occluded(material, point, visibility)` is the ambient light `sky.ambient` gives, darkened by a `visibility` from 0 to 1 on top of the material's `occlusion`. Rough reflections dim as diffuse light does. Sharp ones dim less where the surface faces the eye and more at grazing angles. Like `sky.ambient`, it carries its own fills, so give it [ambient occlusion](/kit/ao/) and pass `shared: [occlusion]` to the scene's description:
+## Ambient occlusion
+
+`sky.occluded(material, point, visibility)` returns the ambient light `sky.ambient` gives, darkened by `visibility` (0 to 1) on top of the material's `occlusion`. Rough reflections dim like diffuse light, while sharp reflections dim less face-on and more at grazing angles. Like `sky.ambient`, it carries its own fills, so pair it with [ambient occlusion](/kit/ao/) and pass `shared: [occlusion]` to the scene's description:
 
 ```ts twoslash
 import { tgpu } from 'typegpu';
@@ -124,19 +119,45 @@ const light = lighting.create(root, {
 
 Reflections follow the lighting's `skyReflection`, as `shading.hemisphere`'s do.
 
-## Background
+## Going deeper
 
-`sky.background()` is a drawing that fills every pixel left uncovered with the environment at `blur`, through the scene's camera. It lies on the far plane and tests depth without writing it, so add it after the opaque drawings and before translucent ones. Covered pixels skip its shader.
+<Deep title="How baking works and baking cadence" tag="internals">
 
-- It writes only colour. Every other output keeps its clear value, as if nothing drew there. [TAA](/kit/taa/) then finds the sky's motion from depth and the camera.
-- Depth must clear to 1, as it does by default, or to 0 for [reversed depth](/kit/passes/#reversed-depth).
-- `{ label }` names its pipelines in GPU captures.
+`sky.bake` records one compute pass, and shading in later passes of the frame reads the new light immediately. The pass runs four stages:
 
-For a background of your own, pass a `'use gpu'` function from a direction to its light to `environment.background`, with its fills piped in. Here `withSun` adds the sun's disc to `environment.backdrop`.
+1. the source once per texel of the six faces at `size`, writing the mirror level of both cubes;
+2. a dispatch per radiance mip level, each texel the weighted average of the four it covers in the level above, down to 1 texel;
+3. a dispatch per rougher reflection level, each texel `samples` reads of the radiance;
+4. one workgroup of 64 threads that sums the nine harmonics from the radiance level of at most 32 texels a side.
 
-`environment.stars({ cells, chance, size })` returns a function that finds the star in a direction. Each cell of a cube around the eye holds at most one star, a soft disc of radius `size` in pixels. It gives the disc's coverage and three random values fixed per star, to shape its brightness, tint or twinkle. Call it only in a fragment shader, such as a background's, since the disc reads derivatives.
+A panorama needs only one bake. Re-bake a `'use gpu'` source when what it reads changes. Baked, `environment.daylight` runs 16 steps along the view ray with 6 steps towards the sun per texel of all six faces, so re-bake it when the sun has moved at a capped rate, never every frame.
 
-## A sun in a panorama
+</Deep>
+
+<Deep title="Manual shading, single-ray sky and custom backgrounds" id="background" tag="customizing">
+
+#### Single-ray sky and direct lookups
+
+Call `environment.sky(dir, sunDir, intensity, ground, zenith)` for the sky colour along one ray without a baked map.
+
+Once you bake an environment, your own shaders can read it directly through these functions, filled with `sky.inject()`:
+
+- `environment.reflection(direction, roughness)` returns the reflection along `direction` at `roughness`.
+- `environment.irradiance(normal)` returns the diffuse light on a surface facing `normal`. A white matte surface under a uniform environment of radiance 1 gets 1.
+
+You can also call an environment instance's `reflection` and `irradiance` methods directly, so one shader can read two environments and mix them.
+
+#### Custom backgrounds and stars
+
+`sky.background()` writes only colour, leaving every other output at its clear value so [TAA](/kit/taa/) finds the sky's motion from depth and the camera. Depth must clear to 1 (or 0 for [reversed depth](/kit/passes/#reversed-depth)).
+
+For a background of your own, pass a `'use gpu'` function from a direction to its light to `environment.background`, with its fills piped in, such as adding `environment.sunDisc` to `environment.backdrop`.
+
+`environment.stars({ cells, chance, size })` returns a function that finds the star in a direction. Each cell of a cube around the eye holds at most one star, a soft disc of radius `size` in pixels, returning its coverage and three random values fixed per star to shape its brightness, tint or twinkle. Call it only in a fragment shader, such as a background's, since the disc reads derivatives.
+
+</Deep>
+
+<Deep title="Clipping a sun in an HDR panorama" tag="hdr">
 
 A photographed sun is far brighter than its sky. Baked into an environment, it gives a mirror its glint but casts no shadow. Nine numbers can't hold so small a source, so its diffuse light rings, too bright in some directions and too dark in others. `environment.clip` lowers the panorama's brightest texels and returns the light it took from the strongest source, in the lighting's units. Give that back as the lighting's sun, with its shadow.
 
@@ -144,11 +165,9 @@ A photographed sun is far brighter than its sky. Baked into an environment, it g
 - `direction` is in the panorama's frame. Turn it with `environment.turn(d.vec3f(...direction), rotation)`.
 - A panorama with two light sources of about equal light, such as two softboxes, gives back one of them. The other's clipped light is lost.
 
-## Tearing down
+</Deep>
 
-`sky.destroy()` frees both cubes and the harmonics buffer. The textures you added stay yours.
-
-## Limits
+<Deep title="Limits" tag="limits">
 
 <Rules>
 
@@ -160,3 +179,5 @@ A photographed sun is far brighter than its sky. Baked into an environment, it g
 - **Small cubes** The reflection cube has six roughness levels from size 256. Below that it has fewer, so the roughest keeps 8 texels a side.
 
 </Rules>
+
+</Deep>
