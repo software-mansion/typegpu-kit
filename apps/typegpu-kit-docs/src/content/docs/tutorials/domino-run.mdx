@@ -5,6 +5,7 @@ description: Build 1 474 dominoes on a walnut floor in low sunlight and simulate
 
 import { FileTree, Steps } from '@astrojs/starlight/components';
 import Hidden from '../../../components/album/Hidden.astro';
+import Deep from '../../../components/site/Deep.astro';
 import Install from '../../../components/site/Install.astro';
 import DominoChain from '../../../components/viz/DominoChain.astro';
 import DominoCount from '../../../components/viz/DominoCount.astro';
@@ -27,20 +28,27 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
 
 <Steps>
 
-1.  **Point a camera at the floor.**
+1.  **Set up the camera and render targets.**
 
-    Use centimetres for world units, with `y` pointing up. A **camera** defines the eye position and viewing direction. Its **projection** maps world positions onto the screen, making distant objects smaller. An [orbit camera](/kit/cameras/) circles a `target` at `distance`. Its `yaw` turns around the target and its `pitch` tilts above the floor, both in radians. Dragging changes the orbit, and the camera eases toward the chosen values.
+    Use centimetres for world units, with `y` pointing up. An [orbit camera](/kit/cameras/) circles `target` at `distance` (`yaw` turns around it, `pitch` tilts above the floor, both in radians) and eases smoothly when you drag.
 
     <OrbitCamera />
 
-    **Depth** records the distance to the nearest drawn surface at each pixel. The GPU skips a pixel if a nearer surface is already there. A domino therefore hides the floor behind it regardless of draw order.
+    The scene draws into multisampled HDR colour and depth [targets](/kit/targets/) (resolving colour into `hdr`), then a [final pass](/kit/finish/) tone-maps `hdr` onto the canvas with `tone.aces`.
 
-    - Draw the scene into [targets](/kit/targets/), textures that the scene owns. Draw only the final pass into the canvas.
-    - Give `scene` and `depth` four samples per pixel to smooth edges. These [transient targets](/kit/targets/#transient-targets) clear when a pass begins. When the pass ends, `resolve` averages the colour samples into `hdr`. Then the transient contents are discarded.
-    - The `hdr` format holds brightness above white, such as sunlight on lacquer. The [final pass](/kit/finish/) maps it into the screen's range with the `tone.aces` filmic tone curve. `vignette` darkens the corners.
-    - A [pass description](/kit/passes/) defines the scene's outputs and clears them to the room colour. Use `camera: view` to give the camera to each shader drawn in the pass.
-    - Place the camera low over the floor, 1.85 m from the lead. Set its depth range from `near`, 2 cm, to `far`, 40 m. The pitch and distance ranges limit dragging and zooming.
-    - [Free the textures and non-uniform buffers the scene makes](/concepts/modules/#freeing-what-a-scene-made) in `destroy()`. Leave uniforms, samplers, bind groups and pipelines to the garbage collector.
+    <Deep title="Targets, depth testing and pass setup">
+
+    **Depth** records the distance to the nearest drawn surface at each pixel so nearer dominoes occlude the floor regardless of draw order.
+
+    **MSAA transient targets:** `scene` and `depth` use four samples per pixel to smooth edges. These [transient targets](/kit/targets/#transient-targets) clear at pass start; `resolve` averages colour samples into `hdr` at pass end and discards the multisampled buffers.
+
+    **HDR and tone mapping:** `hdr` (`rgba16float`) keeps values above `1` for highlights before `finish` tone-maps them to the canvas and applies `vignette`.
+
+    **Pass description:** [passes.create](/kit/passes/) binds the outputs, clears to `ROOM`, and supplies `camera: view` to every shader drawn in the pass.
+
+    **Camera & teardown:** the camera sits 1.85 m from the lead with depth from `near` (2 cm) to `far` (40 m), and `pitchRange` / `distanceRange` bound dragging and zooming. [Free the textures and non-uniform buffers the scene makes](/concepts/modules/#freeing-what-a-scene-made) in `destroy()`; leave uniforms, samplers, bind groups and pipelines to the garbage collector.
+
+    </Deep>
 
     ```ts twoslash title="scene.ts"
     // @filename: ../../packages/typegpu-kit-examples/src/dominoes/scene-tutorial-1.ts
@@ -186,14 +194,19 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
 
     The canvas shows only the room colour. You have a camera, but nothing to draw yet.
 
-2.  **Lay a walnut floor in the late sun.**
+2.  **Light and draw the floor.**
 
-    - A **mesh** is a surface made of triangles. Each corner is a **vertex** with a position, a **normal** that gives the surface direction, and UV coordinates that locate it on the surface. [`@typegpu/kit/geometry`](/kit/meshes/) creates planes, boxes and other shapes. A [mesh pool](/kit/meshes/#mesh-pool) stores all the scene's meshes in one pair of buffers.
-    - An **instance** is one copy of a mesh with its own position, rotation, scale and material. A [set of instances](/kit/instances/) has one table row per instance. Its **renderer** draws the set.
-    - A **material** defines how a surface reflects light. It gives the colour, roughness and whether the surface is metal. Roughness ranges from glassy to chalky.
-    - A **kind** adds fields to instance rows and functions to their shaders.
+    Create the floor as a single 40 m plane in a shared [mesh pool](/kit/meshes/#mesh-pool) and shade it with a custom [instance kind](/kit/instances/) whose `material` computes procedural walnut grain from `pixel.point.position.xz`.
 
-    Create the floor as one plane, 40 m square. The kind's `material` function runs for every pixel the plane covers. It computes the wood colour from the pixel's world position, `point.position.xz`.
+    <Deep title="Meshes, instances, materials and kinds">
+
+    **Mesh:** a triangle surface (positions, normals and UVs). [`@typegpu/kit/geometry`](/kit/meshes/) builds planes, boxes and curves; a [mesh pool](/kit/meshes/#mesh-pool) packs every scene mesh into one vertex/index buffer pair.
+
+    **Instance:** one copy of a mesh with its own transform and material row in an [instance set](/kit/instances/), drawn by its `renderer()`.
+
+    **Material & kind:** a material sets surface colour, roughness and metalness; a kind adds per-instance fields and shader hooks (`material`, `displace`, etc.).
+
+    </Deep>
 
     ```ts twoslash title="floor.ts"
     // @filename: ../../packages/typegpu-kit-examples/src/dominoes/floor-tutorial-1.ts
@@ -223,12 +236,17 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
 
     `pool.add` stores a mesh in the pool. `boards.add` writes an instance row on the CPU, and `flush` uploads changed rows. `renderer()` creates a drawing. When you draw it in a pass, that pass's lighting shades it. You add that lighting next.
 
-    The boards are 16 cm by 1.8 m. Inside `woodAt`:
+    `woodAt` lays out 16 cm × 1.8 m boards with Perlin wood grain, antialiased seams and a radial fade into the dark room past 3.5 m.
 
-    - Use `randf` from `@typegpu/noise` for each board's shade and joints. Seed it with the board's row and position along the row so every pixel on a board gets the same numbers.
-    - Use **noise** for the grain. `perlin2d.sample` returns a value from -1 to 1 that changes smoothly with position. Stretch low-frequency noise along the boards for the broad pattern. Use it to bend higher-frequency noise for the fine dark lines.
-    - Lines finer than a pixel shimmer when the camera moves. `std.fwidth(x)` measures how much `x` changes between nearby pixels. Fade the grain to its average when a pixel spans more than a line. `seam(at, width)` smooths the joints the same way.
-    - The floor darkens past 3.5 m from the run's middle.
+    <Deep title="How woodAt avoids shimmer and moiré">
+
+    `randf` from `@typegpu/noise` seeded by board index gives each plank a stable tint and staggered end joint.
+
+    Stretched low-frequency `perlin2d.sample` bends higher-frequency grain lines along each board.
+
+    `std.fwidth(x)` measures screen-space change between adjacent pixels so fine grain and joints fade smoothly toward their average in the distance instead of shimmering.
+
+    </Deep>
 
     ```ts twoslash title="floor.ts"
     // @filename: ../../packages/typegpu-kit-examples/src/dominoes/floor-tutorial-2.ts
@@ -346,11 +364,9 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
       Drag to turn the camera. The walnut boards catch the low, warm sun and fade into the dim room.
     </DominoStage>
 
-3.  **Stand up one domino.**
+3.  **Define the domino mesh and instances.**
 
-    - Use a stacking domino 2.4 cm wide, 4.8 cm tall and 0.75 cm thick. `meshes.roundedBox` rounds its edges by 1.2 mm with two segments so they catch light. The origin is at the mesh centre. Place a standing domino half its height above the floor.
-    - `yaw` gives the falling direction as an angle around the up axis, measured from `+z`. Instance rows store rotations as **quaternions**, four numbers that encode a rotation. A turn of `yaw` around `y` is `[0, sin(yaw / 2), 0, cos(yaw / 2)]`.
-    - Use colours from domino-building sets. With `glossy` roughness at 0.38, sunlight makes a broad satin highlight like lacquer.
+    Build one rounded box (2.4 × 4.8 × 0.75 cm, 1.2 mm bevel) so the edges catch light, rotate it around `+y` with a quaternion (`[0, sin(yaw / 2), 0, cos(yaw / 2)]`), and shade it with satin `materials.glossy` (`roughness: 0.38`).
 
     ```ts twoslash title="dominoes.ts"
     // @filename: ../../packages/typegpu-kit-examples/src/dominoes/dominoes-tutorial-1.ts
@@ -414,7 +430,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
       the missing shadow makes it seem to hover until step 5.
     </DominoStage>
 
-4.  **Lay out the run.**
+4.  **Generate the domino layout.**
 
     Store the run as a list of `Placed` values. Each holds a position, a direction and links to other dominoes. `prev` names the domino that pushes it. `next` names the one or two it pushes. Use `NONE` for an absent link. `depth` counts how many dominoes the wave passes to reach this one. Use it to colour the run in bands, stripes and stepped gradients.
 
@@ -536,7 +552,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
       S-bend and forks toward the two spirals.
     </DominoStage>
 
-5.  **Cast the sun's shadow.**
+5.  **Add directional shadows.**
 
     Without shadows, the dominoes appear to float above the floor. A **shadow map** records depth from the sun's viewpoint in a texture before the scene pass. A pixel lies in shadow if the map has a surface closer to the sun.
 
@@ -573,7 +589,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
       makes its contact with the floor visible.
     </DominoStage>
 
-6.  **Tip a domino over.**
+6.  **Simulate a falling domino.**
 
     Turn a falling domino around its bottom front edge. `angle` is how far it has turned from upright, so a standing domino has an angle of 0. `spin` is its angular speed in radians per second.
 
@@ -764,7 +780,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
 
     The picture stays the same. Every domino has angle 0 and no spin, and nothing pushes the first one yet.
 
-7.  **Pass the fall on.**
+7.  **Propagate collisions to neighbours.**
 
     - In the step where a domino comes to rest on the next one, `fall` writes the spin it had into `hit`.
     - On the next step, a standing domino reads its `prev`. If the previous domino struck it, set its spin to the incoming speed times `CARRY`, which is 0.85. Each collision loses some speed.
@@ -865,7 +881,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
       any domino.
     </DominoStage>
 
-8.  **Tap a domino.**
+8.  **Pick a domino on tap.**
 
     **Picker** finds an object under a point on the screen. Domino positions stay on the GPU, so run picking there too. A [picker](/kit/picker/) projects each candidate with the frame's camera. It selects the candidate whose centre is nearest the pointer within `reach`. The default reach is 24 points, about a fingertip.
 
@@ -984,7 +1000,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
 
     Dragging turns the camera, and a press without a drag taps a domino. `up` also runs when the browser cancels a pointer, so tap only on `pointerup`.
 
-9.  **Count the fallen.**
+9.  **Read back the fallen count.**
 
     Count fallen dominoes on the GPU with a [counter](/kit/readback/#counters). Copy the counter back `hz` times per second and read each copy when it arrives. A panel can then show the count without making the frame wait for the GPU. Count a domino when it passes 45°. `was` holds its angle at the start of the step.
 
@@ -1020,7 +1036,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
 
     <DominoCount />
 
-10. **Raise dust.**
+10. **Spawn impact dust particles.**
 
     Add dust at each strike with [particles](/kit/particles/). The module keeps a pool of slots. A kernel ages and moves the live particles, and the module draws each one as a small square facing the camera. Its `shade` function colours each pixel using `local`, the position on that square from -1 to 1 in both directions.
 
@@ -1129,7 +1145,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
       caption="Tap a domino to send a wave toward the ends of its lines, with dust at each strike and a delayed count. A tap partway along leaves earlier dominoes standing; reset raises the whole run."
     />
 
-11. **Finish the picture.**
+11. **Add controls, replay and cleanup.**
 
     Use [bloom](/kit/finish/#bloom) to blur values brighter than `threshold` and add them back to the picture. A threshold of 2 catches only sunlight highlights on the lacquer. Read `hdr` and pass the bloom to the final pass as `glow`:
 
@@ -1236,7 +1252,9 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
 
     Add automatic playback with the `ghost` coroutine in `scene.ts`. After one second, it projects the first domino with `view.projectAt` and taps that screen position. Once the fallen count stays unchanged for 2.5 seconds, it calls `rise()`, clears the counter and repeats. The camera slowly circles the run. Pressing the canvas stops automatic playback.
 
-    Return the panel state as `settings.values`, starting at `{ share: 1, sun: 24, auto: true }`. In `settings.write(key)`, patch the sun direction with `sunAt(values.sun)` and lay the run again when `key` is `share`. Return a `settings.actions.reset` that calls `topple.rise()` and clears the counter. `pointing.press` sets `values.auto` to false. Lowering `share` keeps the dominoes the wave reaches first. The lead stays, and the ends of the spirals disappear. Create the set with capacity for the full run, so changing the share creates no GPU resources.
+    Expose `settings.values` (`{ share: 1, sun: 24, auto: true }`), `settings.write(key)` (updating sun elevation or rebuilding the layout when `share` changes), and `settings.actions.reset` (`topple.rise()` plus clearing the counter).
+
+    `pointing.press` sets `values.auto = false`. Lowering `share` trims the ends of the spirals first while keeping the lead; allocating the instance set at full capacity means changing `share` allocates no GPU resources.
 
     Add [lil-gui](https://lil-gui.georgealways.com/) to the project:
 

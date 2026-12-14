@@ -14,10 +14,10 @@ You want four thousand enemies on screen. Move them from JavaScript and every fr
 
 Keep each enemy as a row in a GPU buffer and that loop is gone. One kernel moves every row, and one pipeline draws them all. Your frame records the same few commands for 4 000 enemies as for 10, so on the CPU they cost the same.
 
-<Bridge>
-
-An `Object3D` per enemy means JavaScript sets its position, works out its matrix and issues its draw. `InstancedMesh` shares the draw, and your loop usually still writes each matrix. A table is that instance buffer with named fields, and a kernel on the GPU writes the ones that move.
-
+<Bridge hint="Three.js">
+  In Three.js you can move a copy of a mesh with `mesh.setMatrixAt` on an `InstancedMesh`. In the
+  kit, put positions in the `device` fields of a table so a compute shader can move the rows
+  directly.
 </Bridge>
 
 ```ts twoslash

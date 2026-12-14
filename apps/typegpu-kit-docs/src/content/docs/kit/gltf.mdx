@@ -7,6 +7,7 @@ modules: [kit/gltf]
 import GltfRead from '../../../components/viz/GltfRead.astro';
 import SkinWeights from '../../../components/viz/SkinWeights.astro';
 import Hidden from '../../../components/album/Hidden.astro';
+import Bridge from '../../../components/site/Bridge.astro';
 import Rules from '../../../components/site/Rules.astro';
 
 `gltf.read` converts a `.glb` to CPU arrays and materials. It flattens nodes and unpacks accessors. The [mesh pool](/kit/meshes/#models) uploads the result with one write per array. The reader needs neither WebAssembly nor `TextDecoder` and runs in browsers, Node and Hermes. Only [Draco meshes](#draco-meshes) need a decoder you add.
@@ -14,6 +15,12 @@ import Rules from '../../../components/site/Rules.astro';
 <Hidden card="skeletons">
   <GltfRead />
 </Hidden>
+
+<Bridge hint="Three.js · Babylon.js">
+  Three.js loads glTF with `GLTFLoader`, and Babylon.js can import meshes with `ImportMeshAsync`. In
+  the kit, `gltf.read` turns GLB bytes into model data. Pass that data to `pool.add`, then place the
+  returned model with `things.add`.
+</Bridge>
 
 ```ts twoslash
 import { tgpu } from 'typegpu';

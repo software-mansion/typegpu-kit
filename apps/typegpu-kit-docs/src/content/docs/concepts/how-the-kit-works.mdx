@@ -15,18 +15,24 @@ TypeGPU Kit is a set of modules for [TypeGPU](https://typegpu.com) that draw, li
 2. **Modules are parts you plug in.** Each takes over one piece you would otherwise write by hand, such as a glow, a pool of particles or textures that follow the canvas size.
 3. **Many things are rows.** A thousand boxes are a thousand rows in a GPU buffer, not a thousand objects, so the GPU can move and draw them without your loop touching each one.
 
+<Bridge hint="Three.js · Babylon.js · Unity">
+  In Three.js you draw a scene with `renderer.render(scene, camera)`, and Babylon.js uses
+  `scene.render()`. Unity URP renders the scene for each active camera. With the kit, you choose
+  when to update objects and which passes to record.
+</Bridge>
+
 ## Where the kit sits
 
 The kit keeps TypeGPU's shaders and schemas, and leaves you the passes and the submit:
 
-|                  | WebGPU                | TypeGPU                                   | TypeGPU Kit                                           | Three.js                             |
-| ---------------- | --------------------- | ----------------------------------------- | ----------------------------------------------------- | ------------------------------------ |
-| Shaders          | WGSL strings          | TypeScript marked `'use gpu'`             | TypeGPU shader functions                              | built-in materials, TSL for your own |
-| Memory layout    | byte offsets, by hand | schemas such as `d.struct`                | TypeGPU schemas and [tables](/kit/table/)             | attributes and uniforms it uploads   |
-| Objects          |                       |                                           | rows in buffers                                       | a scene graph of `Object3D`          |
-| Passes and order | yours                 | yours                                     | yours; [modules](/concepts/modules/) record into them | the renderer's                       |
-| The submit       | yours                 | yours, or one per call without an encoder | yours, once a frame                                   | the renderer's                       |
-| Reusable pieces  |                       | functions, slots and accessors            | modules that borrow your root                         | classes and add-ons                  |
+|                  | WebGPU                       | TypeGPU                                                                  | TypeGPU Kit                                            | Three.js with `WebGPURenderer`                       |
+| ---------------- | ---------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------ | ---------------------------------------------------- |
+| Shaders          | WGSL strings                 | TypeScript marked `'use gpu'`                                            | TypeGPU shader functions                               | built-in materials, TSL for your own                 |
+| Memory layout    | byte offsets and alignment   | schemas such as `d.struct`                                               | TypeGPU schemas and [tables](/kit/table/)              | attributes and uniforms                              |
+| Objects          |                              |                                                                          | rows in buffers                                        | a scene graph of `Object3D`                          |
+| Passes and order | you choose                   | you choose                                                               | you order the [modules](/concepts/modules/) and passes | renderer-managed scene draws and effects you connect |
+| The submit       | you call `queue.submit`      | you submit a shared encoder, or each standalone draw or dispatch submits | you submit, or your loop submits pending work          | the renderer submits                                 |
+| Reusable pieces  | pipelines and render bundles | functions, slots and accessors                                           | modules that borrow your root                          | classes, nodes and add-ons                           |
 
 The rest of this page writes one frame in plain TypeGPU, then moves it onto the kit one piece at a time. Each step introduces one of the eight rules every module follows, yours included.
 
@@ -150,12 +156,6 @@ frames.animate(loop); // runs the loop at every animation frame
 The **first rule** is that your program owns the device, the loop, the encoder, the passes and the submit. No module submits during a frame. Each records into a pass or an encoder you hand it, so the GPU runs the frame in the order of your calls.
 
 You write a few more lines for it, and they buy you the gaps between them. A pass of your own, a timer or another library fits between any two calls.
-
-<Bridge>
-
-`renderer.render(scene, camera)` walks your scene and decides the passes. Here that call is your own function, and each line in it is one thing that runs.
-
-</Bridge>
 
 ## A module borrows
 

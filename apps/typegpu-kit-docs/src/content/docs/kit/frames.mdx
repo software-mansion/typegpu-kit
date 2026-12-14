@@ -13,10 +13,11 @@ import FrameSteps from '../../../components/viz/FrameSteps.astro';
 
 Own the frame loop, command encoder and GPU submit in one place, so every pass runs in the exact order you write. The loop creates an encoder the first time you read `frame.encoder` and submits it when your recorder returns; skipping the encoder advances the clock without a GPU submission.
 
-<Bridge title="Coming from Three.js">
-  Instead of `renderer.setAnimationLoop` driving an internal render loop, `frames.create` defines
-  one frame and `frames.animate` calls it on every animation frame. Nothing records or submits
-  unless your recorder calls it.
+<Bridge hint="Three.js · Babylon.js · WebGPU">
+  Like `renderer.setAnimationLoop` in Three.js and `engine.runRenderLoop` in Babylon.js,
+  `frames.animate` schedules your loop. On the web it uses `requestAnimationFrame` by default. The
+  loop from `frames.create` tracks time and submits any pending WebGPU commands when your callback
+  returns.
 </Bridge>
 
 ```ts twoslash

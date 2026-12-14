@@ -17,19 +17,31 @@ import Rules from '../../../components/site/Rules.astro';
 
 Draw ten thousand copies of a mesh with the draw calls of one. Each object is a row in a GPU buffer holding its transform and material, so adding objects adds data without adding draws. One set of **instances** holds rows of as many different meshes as you like, and its renderer lights them all.
 
-<Bridge>
-  This is `InstancedMesh` as the default way to draw, even for one object. There is no `Mesh` object
-  for each thing: `things.add` returns an id, `things.write` changes that row, and `things.flush()`
-  takes the place of `instanceMatrix.needsUpdate = true`.
+<Bridge hint="Three.js · Babylon.js · Unity">
+  To draw many copies of a mesh, use `InstancedMesh` in Three.js, `mesh.thinInstanceAdd` in
+  Babylon.js or `Graphics.RenderMeshInstanced` in Unity. Here `things.add` returns one id for the
+  whole instance, with one row per mesh. Use `things.write` to change it and `things.flush` to
+  upload the changes before drawing.
 </Bridge>
 
 ```ts twoslash
-import type { Frame, passes } from '@typegpu/kit';
-import type { TgpuRoot } from 'typegpu';
-declare const root: TgpuRoot, frame: Frame, scene: passes.Description;
+import { cameras, frames, lighting, passes, targets } from '@typegpu/kit';
+import * as web from '@typegpu/kit/web';
+import { tgpu } from 'typegpu';
 // ---cut---
 import { instances, meshPool } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
+// ---cut-start---
+
+const root = await tgpu.init();
+const surface = web.surface(root, document.querySelector('canvas')!);
+const view = cameras.orbit(root, { size: surface, target: [0, 0.5, 0], distance: 6 });
+const light = lighting.create(root);
+const screen = targets.create(root, surface, { depth: targets.DEPTH });
+const scene = passes
+  .create(root, { color: surface, depth: screen.depth, camera: view })
+  .beneath(light.inject());
+// ---cut-end---
 
 const pool = meshPool.create(root, { capacity: 64 });
 const box = pool.add(meshes.roundedBox());
@@ -40,10 +52,18 @@ things.add(box, { position: [0, 0.5, 0], color: [0.62, 0.24, 0.16] });
 const moon = things.add(ball, { scale: 0.5 });
 const drawn = scene.add(things.renderer());
 
-// Each frame
-things.write(moon, { position: [2 * Math.cos(frame.time), 1.5, 2 * Math.sin(frame.time)] });
-things.flush();
-scene.record(frame, drawn);
+// ---cut-start---
+frames.animate(
+  frames.create(root, (frame) => {
+    screen.fit();
+    // ---cut-end---
+    // Each frame
+    things.write(moon, { position: [2 * Math.cos(frame.time), 1.5, 2 * Math.sin(frame.time)] });
+    things.flush();
+    scene.record(frame, drawn);
+    // ---cut-after---
+  }),
+);
 ```
 
 `pool` is a [mesh pool](/kit/meshes/#mesh-pool), which holds the geometry every copy shares, and `scene` is a [pass description](/kit/passes/). [A finished look for model scenes](/recipes/lit-models/) draws one set of glTF models with shadows, ambient occlusion, TAA and bloom.

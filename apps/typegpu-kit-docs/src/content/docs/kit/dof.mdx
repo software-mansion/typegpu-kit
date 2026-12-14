@@ -4,6 +4,7 @@ description: Blur by distance from a focus, with near objects spreading over wha
 modules: [kit/dof]
 ---
 
+import Bridge from '../../../components/site/Bridge.astro';
 import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 import Hidden from '../../../components/album/Hidden.astro';
 import Rules from '../../../components/site/Rules.astro';
@@ -17,6 +18,13 @@ A lens is sharp at one distance. In front of it and behind it, each point spread
     caption="The potions stay sharp while the lights behind them blur into discs. Tap the seller or the street to pull the focus there: the potions blur and spread over what is behind them. Turn depth of field off to compare."
   />
 </Hidden>
+
+<Bridge hint="Three.js · Babylon.js · Unity">
+  For depth of field, use the TSL `dof` node in Three.js, `DefaultRenderingPipeline` in Babylon.js
+  or a Depth of Field Volume override in Unity URP. In the kit, `dof.create` uses depth, focus and
+  aperture to blur the picture before bloom. Use `dof.gather` to combine the blur with the original
+  in `finish`.
+</Bridge>
 
 `dof.create` reads the picture and a depth of it and records 5 passes:
 

@@ -17,10 +17,11 @@ import MeshPool from '../../../components/viz/MeshPool.astro';
 
 Build primitive shapes from `@typegpu/kit/geometry` and pack all your scene's meshes into one GPU [mesh pool](#mesh-pool), so one pipeline can draw any of them. Each shape computes its vertices from indices on the GPU, so you can bake it straight into a pool, bake standalone buffers or draw simple shapes with no buffer at all.
 
-<Bridge title="Coming from Three.js">
-  `meshes.box()` and `meshes.sphere()` replace `BoxGeometry` and `SphereGeometry`. Instead of each
-  `Mesh` binding its own `BufferGeometry` buffers, `pool.add(shape)` packs every shape and glTF
-  model into one shared vertex and index buffer for [`instances`](/kit/instances/) to draw.
+<Bridge hint="Three.js · Babylon.js">
+  `meshes.box` describes a box like `BoxGeometry` in Three.js or `MeshBuilder.CreateBox` in
+  Babylon.js. The kit stores several geometries together in `meshPool`, much like `BatchedMesh` in
+  Three.js. The pool bakes shapes on the GPU and uploads imported meshes into the same vertex and
+  index buffers.
 </Bridge>
 
 ```ts twoslash

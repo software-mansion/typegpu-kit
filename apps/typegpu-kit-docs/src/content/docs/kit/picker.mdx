@@ -5,6 +5,7 @@ modules: [kit/picker]
 ---
 
 import Hidden from '../../../components/album/Hidden.astro';
+import Bridge from '../../../components/site/Bridge.astro';
 import Rules from '../../../components/site/Rules.astro';
 import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 
@@ -21,6 +22,13 @@ Wisps move on the GPU, so the CPU needs their positions to find one under a fing
     <code>rank</code> reads this choice from a uniform. Click a star to select it.
   </ExampleFigure>
 </Hidden>
+
+<Bridge hint="Three.js · Babylon.js">
+  `Raycaster` in Three.js and `scene.pick` in Babylon.js test a ray against objects. In the kit,
+  `picker` projects candidates onto the screen and ranks those within reach of the pointer. Later
+  shaders can read `hits.found()` in the same frame, and `hits.result.capture(frame)` starts an
+  asynchronous readback for JavaScript.
+</Bridge>
 
 ```ts twoslash
 import { d, tgpu } from 'typegpu';

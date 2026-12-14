@@ -9,9 +9,9 @@ readFirst:
 import Beat from '../../../components/viz/Beat.astro';
 import StarterScene from '../../../components/viz/StarterScene.astro';
 
-Build a box that stands in sunlight and casts a shadow, then make it glow. Each beat shows the next lines of one file, `src/scene.ts`, and adds one idea. You need no WebGPU background.
+Walk through a complete shadowed 3D scene from top to bottom, then add HDR light, bloom and a tone curve. Each beat explains the next lines of `src/scene.ts` and introduces one module. You need no WebGPU background.
 
-To edit along, [create a project](/getting-started/#create-a-project) with `--scene lit`. It starts with the code of Part 1 in place, so each **Try** is a change you save and see.
+To edit along, [create a project](/getting-started/#create-a-project) and pick **lit** in the prompt. The starter already renders the complete Part 1 scene below, so every **Try** edits your running `src/scene.ts` right away.
 
 ## Part 1: a lit box with a shadow
 
@@ -27,11 +27,11 @@ To edit along, [create a project](/getting-started/#create-a-project) with `--sc
   says="The scene function opens with an orbit camera six units from the origin and a sun that casts shadows."
 >
 
-A picture needs somewhere to look from and something to light it. Both are modules, and both borrow your `root`, which holds the GPU device they allocate from.
+A scene needs a viewpoint and a light. Both are modules that borrow your `root`, the handle on the GPU device.
 
-[`cameras.orbit`](/kit/cameras/) circles `target`, with its angles in radians. [`lighting.create`](/kit/lighting/) holds the sun and a soft sky. `sunDirection` points towards the sun. `extent` is how wide an area its shadow covers, and 12 units is more than the whole slab.
+[`cameras.orbit`](/kit/cameras/) circles `target` with angles in radians. [`lighting.create`](/kit/lighting/) adds the sun and sky: `sunDirection` points toward the sun, and `extent` sets the shadow width (12 units covers the whole slab).
 
-**Try** Change the first number of `sunDirection` to `0.6`. The shadow swings to the other side of the box.
+**Try** In `src/scene.ts`, change the first number of `sunDirection` to `0.6` and save — the shadow swings to the other side.
 
 </Beat>
 
@@ -143,4 +143,4 @@ You can now take a scene from an empty function to a finished frame, and you kno
 - Add [ambient occlusion](/kit/ao/) for soft contact shadows, or [TAA](/kit/taa/) for smoother edges. Both read the targets you set up here.
 - [Starter scenes](/starter-scenes/) has both files whole, with a full-screen shader and a particle simulation.
 - [Domino run](/tutorials/domino-run/) builds a larger 3D scene whose motion runs on the GPU.
-- [Coming from Three.js](/coming-from-threejs/) maps what you know to the kit.
+- [How the kit works](/concepts/how-the-kit-works/) explains the frame loop and how modules connect.

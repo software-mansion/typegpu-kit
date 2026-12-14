@@ -47,6 +47,7 @@ export default defineConfig({
         PageTitle: site('PageTitle'),
         MarkdownContent: site('MarkdownContent'),
         PageSidebar: site('PageSidebar'),
+        Search: site('Search'),
         Footer: site('Footer'),
         Hero: site('Hero'),
         ThemeProvider: site('Nothing'),

@@ -1,6 +1,5 @@
 [
   "/",
-  "/coming-from-threejs/",
   "/concepts/connecting-modules/",
   "/concepts/data-on-the-gpu/",
   "/concepts/how-the-kit-works/",
@@ -197,6 +196,5 @@
   "/tutorials/domino-run/",
   "/tutorials/lit-scene-tour/",
   "/tutorials/slime-mould/",
-  "/tutorials/write-a-module/",
-  "/what-to-use/"
+  "/tutorials/write-a-module/"
 ]

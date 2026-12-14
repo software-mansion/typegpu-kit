@@ -21,10 +21,10 @@ You want the snow to drift with the wind, the fish to steer around their neighbo
 
 Nothing is looked up by name at run time, so one shader can read two tables, two cameras can draw one scene, and a connection you forgot is an error that says what to add.
 
-<Bridge title="Coming from Three.js">
-
-There the renderer finds the camera, the lights and each material's uniforms in the scene graph and uploads them for you. Here you hand each one over where you build the pass or the pipeline. An instance's own data needs no handing over, because its functions bring it along.
-
+<Bridge hint="Three.js · Babylon.js">
+  In Three.js you pass the camera to `renderer.render(scene, camera)`. Babylon.js can use
+  `scene.activeCamera`. In the kit, `camera: view` supplies the camera to drawings in a pass, while
+  a member such as `weather.windAt` already carries its uniform.
 </Bridge>
 
 ## A module others read

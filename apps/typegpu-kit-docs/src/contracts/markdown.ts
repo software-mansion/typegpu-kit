@@ -259,7 +259,7 @@ const titled = new Set(['Deep', 'Beat']);
 const decorative: readonly string[] = ['Bridge', 'ExampleFigure'];
 
 /** Components that show every module, standing for the index beside the pages. */
-const indexes = new Set(['ModuleMap', 'ModuleTable', 'TaskIndex']);
+const indexes = new Set(['ModuleMap', 'ModuleTable']);
 
 const FENCE = /^(\s*)(`{3,}|~{3,})(.*)$/;
 

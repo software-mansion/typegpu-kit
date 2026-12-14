@@ -4,6 +4,7 @@ description: Smooth stepped edges and shimmer by gathering samples over several 
 modules: [kit/taa]
 ---
 
+import Bridge from '../../../components/site/Bridge.astro';
 import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 import Hidden from '../../../components/album/Hidden.astro';
 import Rules from '../../../components/site/Rules.astro';
@@ -21,6 +22,12 @@ With one sample per pixel, angled edges form steps, and thin lines shimmer as th
 </Hidden>
 
 <TaaSamples />
+
+<Bridge hint="Three.js · Unreal · Unity">
+  For temporal anti-aliasing, Three.js offers the TSL node `traa`, and Unreal Engine and Unity URP
+  offer TAA. In the kit, give the scene pass `aa.jitter` and write `taa.motion` for moving objects.
+  After drawing, call `aa.record(frame)` to blend the picture with its history.
+</Bridge>
 
 Every scene pass must jitter, and drawings that move must write motion. Use [pass descriptions](/kit/passes/) for those passes:
 

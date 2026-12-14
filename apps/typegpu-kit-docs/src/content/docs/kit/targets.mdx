@@ -20,9 +20,10 @@ import { Aside } from '@astrojs/starlight/components';
 
 Draw your scene into textures that always match the canvas, so you can add bloom, depth of field or multisampling before anything reaches the screen. A WebGPU texture can't be resized, so `targets.create` makes a set that shares one size and `fit()` replaces the whole set when that size changes.
 
-<Bridge>
-  Each target is a `WebGLRenderTarget`, and the set is the group you would call `setSize` on
-  together. You never call it: `screen.fit()` at the top of a frame follows the canvas.
+<Bridge hint="Three.js · Babylon.js · Unity">
+  You can draw offscreen with `RenderTarget` in Three.js, `RenderTargetTexture` in Babylon.js or
+  `RenderTexture` in Unity. In the kit you name each texture in a set. When the source size changes,
+  `screen.fit()` replaces the textures together and keeps their handles.
 </Bridge>
 
 ```ts twoslash

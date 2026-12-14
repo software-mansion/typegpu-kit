@@ -16,10 +16,11 @@ import OrbitCamera from '../../../components/viz/OrbitCamera.astro';
 
 Steer a camera by updating its `goal`, and call `update(dt)` once a frame to ease toward it and upload the uniform only when the view moves. Every camera fills the same `cameras.current` accessor, so shaders work unchanged across orbit, flat and custom views.
 
-<Bridge title="Coming from Three.js">
-  `cameras.orbit` replaces `PerspectiveCamera`, and `web.orbitControls` replaces `OrbitControls`.
-  Instead of mutating a scene-graph node and calling `controls.update()`, controls steer `view.goal`
-  and `view.update(frame.dt)` eases the GPU uniform buffer.
+<Bridge hint="Three.js · Babylon.js · Unity">
+  `cameras.orbit` gives you a perspective view like a Three.js `PerspectiveCamera` with
+  `OrbitControls` or a Babylon.js `ArcRotateCamera`. Use `cameras.flat` for an orthographic view.
+  `view.rayAt` makes a ray like `Camera.ScreenPointToRay` in Unity, but takes coordinates from 0 to
+  1 with the origin at the top left.
 </Bridge>
 
 ```ts twoslash

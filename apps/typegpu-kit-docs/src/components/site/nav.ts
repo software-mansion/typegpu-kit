@@ -47,8 +47,6 @@ const guides = [
     links: [
       { label: 'Overview', page: '' },
       { label: 'Getting started', page: 'getting-started' },
-      { label: 'What do you want to make?', page: 'what-to-use' },
-      { label: 'Coming from Three.js', page: 'coming-from-threejs' },
       { label: 'Starter scenes', page: 'starter-scenes' },
     ],
   },

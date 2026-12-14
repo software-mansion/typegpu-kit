@@ -6,6 +6,7 @@ readFirst:
   for: for the frame and the eight rules every module follows
 ---
 
+import Bridge from '../../../components/site/Bridge.astro';
 import Deep from '../../../components/site/Deep.astro';
 import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 
@@ -22,15 +23,21 @@ import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 
 The colour you see is one. Behind it is a depth picture, which decides what is in front. Often there is a motion picture too, which smooths edges over time. The sun keeps a depth picture of its own, and that one is the shadow.
 
-In Three.js the renderer makes these for you, so you rarely meet them. In the kit you name them once, and everything you draw fills them.
+Most scene-graph engines manage these textures behind the scenes. In the kit you name them once, and everything you draw fills them.
+
+<Bridge hint="Three.js · Unity">
+  Three.js can draw the same scene through different cameras, and Unity URP can draw the same
+  objects in several passes. In the kit, you can add one drawing to both the scene and the shadow
+  pass. To write another output, check that the drawing supplies the fields it needs.
+</Bridge>
 
 ## Three words
 
-|                 | What it is                                              | In Three.js                           |
-| --------------- | ------------------------------------------------------- | ------------------------------------- |
-| **Target**      | a texture the frame draws into                          | a render target, or the canvas        |
-| **Description** | which targets one pass fills, seen through which camera | the "where" half of `renderer.render` |
-| **Drawing**     | something that can be drawn: boxes, particles, text     | meshes with their material            |
+|                 | What it is                                                                  | In other libraries                                |
+| --------------- | --------------------------------------------------------------------------- | ------------------------------------------------- |
+| **Target**      | a texture the pass draws into                                               | a colour or depth attachment of a render target   |
+| **Description** | which targets a pass fills, what it writes and which camera it uses, if any | a render pass setup with optional camera bindings |
+| **Drawing**     | something that can be drawn: boxes, particles, text                         | a mesh or renderable with its material            |
 
 [`passes.create`](/kit/passes/) makes a description, and each renderer hands you a drawing:
 

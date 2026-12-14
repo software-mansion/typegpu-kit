@@ -18,10 +18,11 @@ import { Aside } from '@astrojs/starlight/components';
 
 Mount a scene on a web canvas with resizing, pixel-ratio capping, pointer input and device-loss recovery handled. A **surface** keeps `canvas.width` and `canvas.height` matched to layout in device pixels, and `web.host` pairs it with a device, error watcher and frame loop. For React Native, see [React Native](/kit/native/).
 
-<Bridge title="Coming from Three.js">
-  `web.host` replaces `WebGPURenderer`'s canvas setup, resize tracking and animation loop, and
-  `web.orbitControls` replaces `OrbitControls`. Your scene exports `createScene(root, surface,
-  options)` and runs unchanged on the web and React Native.
+<Bridge hint="Three.js · Babylon.js · React Three Fiber">
+  Three.js `WebGPURenderer` and Babylon.js `WebGPUEngine` expose sizing controls, while `<Canvas>`
+  in React Three Fiber follows its container. In the kit, `web.surface` tracks the canvas size and
+  caps the pixel ratio. `web.host` sets up the device and surface, runs the scene and handles
+  errors and teardown.
 </Bridge>
 
 ```ts twoslash

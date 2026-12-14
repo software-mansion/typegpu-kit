@@ -4,6 +4,7 @@ description: Darker sky light in creases and contacts, read from a depth prepass
 modules: [kit/ao]
 ---
 
+import Bridge from '../../../components/site/Bridge.astro';
 import AoHorizons from '../../../components/viz/AoHorizons.astro';
 import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 
@@ -19,6 +20,13 @@ Sky light reaches a point from the whole open half of the sky. `shading.hemisphe
 `ao.create` reads a depth texture you draw before shading, often at half resolution. Each frame, a trace pass walks the depth around every pixel to find the horizon on each side, using ground-truth ambient occlusion (GTAO). A denoise pass then blurs the result over neighbours on the same surface.
 
 <AoHorizons />
+
+<Bridge hint="Three.js · Babylon.js · Unity">
+  Three.js offers the TSL `ao` node, Babylon.js has `SSAO2RenderingPipeline` and Unity URP has an
+  SSAO Renderer Feature. In the kit, `ao` reads a depth prepass and uses GTAO to estimate how much
+  sky light reaches each point. Sample `ao.at(point.position)` in your ambient hook to darken
+  indirect light.
+</Bridge>
 
 Shading reads the result at a world position with `ao.at`:
 

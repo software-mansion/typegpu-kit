@@ -6,6 +6,7 @@ modules: [kit/particles]
 
 import { TabItem, Tabs } from '@astrojs/starlight/components';
 import Hidden from '../../../components/album/Hidden.astro';
+import Bridge from '../../../components/site/Bridge.astro';
 import Rules from '../../../components/site/Rules.astro';
 import ParticleRing from '../../../components/viz/ParticleRing.astro';
 import Sparks from '../../../components/viz/Sparks.astro';
@@ -15,6 +16,12 @@ Moving thousands of short-lived sparks, dust particles or bubbles on the CPU req
 <Hidden card="jellies">
   <Sparks />
 </Hidden>
+
+<Bridge hint="Babylon.js · Unity · Unreal">
+  You can simulate particles on the GPU with `GPUParticleSystem` in Babylon.js, Unity Visual Effect
+  Graph or a GPU Niagara emitter in Unreal Engine. In the kit, record `spawn`, then `step` for each
+  fixed step, then `compact`. The indirect draw reads the live count from the GPU.
+</Bridge>
 
 ```ts twoslash
 import { tgpu } from 'typegpu';

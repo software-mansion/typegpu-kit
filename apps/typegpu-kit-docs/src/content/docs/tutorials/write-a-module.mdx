@@ -11,7 +11,9 @@ import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 import FixedStep from '../../../components/viz/FixedStep.astro';
 import Workgroups from '../../../components/viz/Workgroups.astro';
 
-Build the [flow field example](/examples/flow-field/): 65 536 particles that drift through Perlin noise. You write the particles as a module, `createFlowField`, the way the kit writes its own. Start the module with a factory. It borrows your root, allocates the module's GPU resources and returns methods that record work into passes you open. Your scene makes the module and records each frame. [Modules](/concepts/modules/#writing-a-module) is the one-page reference for what you write here.
+Build the [flow field example](/examples/flow-field/): 65 536 particles drifting through Perlin noise, packaged as a kit-style module (`createFlowField`).
+
+The factory borrows your `root`, allocates its GPU buffers once, and returns recording methods that write into passes your scene opens. See [Modules](/concepts/modules/#writing-a-module) for the short reference version.
 
 The GPU runs the same small function for every particle at once. You write those functions in TypeScript, and [TypeGPU](https://typegpu.com) turns them into shaders, the programs the GPU runs. [Slime mould](/tutorials/slime-mould/) explains them at a slower pace.
 

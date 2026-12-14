@@ -22,10 +22,11 @@ import ToneCurves from '../../../components/viz/ToneCurves.astro';
 
 Show light that is brighter than a screen can display, with a glow around it and a tone curve you choose. Lit scenes go past 1, and clipping them to the screen's range turns bright colours yellow and bands dark gradients. `finish.create` makes the **final pass**, which maps your picture to the canvas in one full-screen triangle.
 
-<Bridge>
-  This stands in for `EffectComposer` with `UnrealBloomPass` and `OutputPass`, and `tone` for
-  `renderer.toneMapping`. There is no chain to manage: you record each effect in the order you want,
-  and the final pass does tone mapping, vignette, dither and sRGB encoding at once.
+<Bridge hint="Three.js · Babylon.js · Unity">
+  In Three.js you can use the TSL `bloom` node in a `RenderPipeline` with `WebGPURenderer`.
+  Babylon.js offers bloom in `DefaultRenderingPipeline` and Unity URP offers a Bloom override on a
+  Volume. In the kit, `bloom` produces the glow and `finish` adds it before applying exposure and
+  tone mapping.
 </Bridge>
 
 ```ts twoslash

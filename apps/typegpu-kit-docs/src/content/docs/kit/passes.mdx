@@ -41,19 +41,31 @@ import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 
 Draw your whole scene into the same colour, depth and extra targets without setting up each object's pipeline. You describe the targets and camera once with `passes.create`, and the description builds a matching pipeline for everything you add. You record the pass yourself, so you choose what runs before, after and inside it.
 
-<Bridge>
-  `renderer.render(scene, camera)` picks the targets, opens the pass and draws for you. Here a
-  description holds the targets and the camera, and adding a drawing only builds its pipeline. You
-  call `scene.record(frame, drawn)` where the pass belongs in your frame, with what to draw.
+<Bridge hint="Unity">
+  In Unity URP, a `ScriptableRenderPass` declares its inputs and outputs in `RecordRenderGraph`. In
+  the kit, `passes.create` describes the targets, outputs and optional camera, and `scene.add`
+  builds pipelines for each drawing. Use `await scene.initAsync()` to compile them ahead of time,
+  then `scene.record(frame, drawn)` to record the pass.
 </Bridge>
 
 ```ts twoslash
-import type { cameras, instances, lighting, Frame, Surface } from '@typegpu/kit';
-import type { TgpuRoot } from 'typegpu';
-declare const root: TgpuRoot, surface: Surface, view: cameras.View, frame: Frame;
-declare const light: lighting.Lighting, things: instances.Instances;
+import { cameras, frames, instances, lighting, meshPool } from '@typegpu/kit';
+import { meshes } from '@typegpu/kit/geometry';
+import * as web from '@typegpu/kit/web';
+import { tgpu } from 'typegpu';
 // ---cut---
 import { passes, targets } from '@typegpu/kit';
+// ---cut-start---
+
+const root = await tgpu.init();
+const surface = web.surface(root, document.querySelector('canvas')!);
+const view = cameras.orbit(root, { size: surface, target: [0, 0, 0], distance: 6 });
+const light = lighting.create(root);
+const pool = meshPool.create(root, { capacity: 1 });
+const box = pool.add(meshes.box());
+const things = instances.create(root, pool, { capacity: 1 });
+things.add(box);
+// ---cut-end---
 
 const screen = targets.create(root, surface, { hdr: targets.HDR, depth: targets.DEPTH });
 const scene = passes
@@ -67,9 +79,17 @@ const scene = passes
 const drawn = scene.add(things.renderer());
 await scene.initAsync();
 
-// Each frame
-screen.fit();
-scene.record(frame, drawn);
+// ---cut-start---
+frames.animate(
+  frames.create(root, (frame) => {
+    things.flush();
+    // ---cut-end---
+    // Each frame
+    screen.fit();
+    scene.record(frame, drawn);
+    // ---cut-after---
+  }),
+);
 ```
 
 <a id="drawing-into-your-own-texture"></a>

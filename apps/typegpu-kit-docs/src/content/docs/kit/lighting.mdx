@@ -23,20 +23,28 @@ import Cascades from '../../../components/viz/Cascades.astro';
 
 Add a sun, sky, fog, lamps and shadows to your scene without writing a light loop. Their values live in buffers rather than in shader code, so moving the sun or adding a lamp compiles nothing.
 
-<Bridge>
-  `DirectionalLight` and `HemisphereLight` are the sun and sky in one `lighting`, and each
-  `PointLight` or `SpotLight` is a row in a table. A material preset such as `materials.glossy`
-  stands in for `MeshStandardMaterial`, set on each instance.
+<Bridge hint="Three.js · Babylon.js · Unity">
+  Three.js and Babylon.js use `DirectionalLight` for sunlight, and Unity uses a directional `Light`
+  component. In the kit, `lighting` keeps the sun, sky and fog settings in one uniform. For local
+  lights, you can supply a table of `lighting.PointLight` or `lighting.SpotLight` rows.
 </Bridge>
 
 ```ts twoslash
-import { d, type TgpuRoot } from 'typegpu';
-import type { cameras, Frame, meshPool, targets } from '@typegpu/kit';
-declare const root: TgpuRoot, view: cameras.View, frame: Frame;
-declare const pool: meshPool.MeshPool, ball: meshPool.Mesh;
-declare const screen: targets.Targets<{ hdr: typeof targets.HDR; depth: typeof targets.DEPTH }>;
+import { cameras, frames, meshPool, targets } from '@typegpu/kit';
+import { meshes } from '@typegpu/kit/geometry';
+import * as web from '@typegpu/kit/web';
+import { d, tgpu } from 'typegpu';
 // ---cut---
 import { instances, lighting, materials, passes } from '@typegpu/kit';
+// ---cut-start---
+
+const root = await tgpu.init();
+const surface = web.surface(root, document.querySelector('canvas')!);
+const view = cameras.orbit(root, { size: surface, target: [0, 0, 0], distance: 4 });
+const screen = targets.create(root, surface, { hdr: targets.HDR, depth: targets.DEPTH });
+const pool = meshPool.create(root, { capacity: 4 });
+const ball = pool.add(meshes.sphere());
+// ---cut-end---
 
 const light = lighting.create(root, {
   settings: { sunDirection: [0.4, 1, 0.3], sunIntensity: 2 },
@@ -49,9 +57,17 @@ const things = instances.create(root, pool, { capacity: 64 });
 things.add(ball, materials.glossy(d.vec3f(0.62, 0.24, 0.16), 0.4));
 const drawn = scene.add(things.renderer());
 
-// Each frame
-things.flush();
-scene.record(frame, drawn);
+// ---cut-start---
+frames.animate(
+  frames.create(root, (frame) => {
+    screen.fit();
+    // ---cut-end---
+    // Each frame
+    things.flush();
+    scene.record(frame, drawn);
+    // ---cut-after---
+  }),
+);
 ```
 
 [`beneath`](/kit/passes/#fills) gives the lighting to everything you draw in the pass. The result is linear light that can exceed 1, so finish the frame with [bloom and tone mapping](/kit/finish/).

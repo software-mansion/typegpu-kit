@@ -12,11 +12,18 @@ TypeGPU Kit is a set of GPU modules on [TypeGPU](https://typegpu.com). Each modu
 
 ## Create a project
 
-Scaffold a Vite project running the lit scene above:
+<Install create="@typegpu/kit my-scene" />
 
-<Install create="@typegpu/kit my-scene -- --scene lit" />
+Pick **Lit scene** in the prompt to follow the steps below, or choose any of the four [starter scenes](/starter-scenes/):
 
-Open the directory, install the packages and start Vite as the initializer prints. Leave out `--scene lit` to pick from all four [starter scenes](/starter-scenes/) in a prompt (`shader`, `lit`, `finished` or `simulation`). To add the kit to an existing Vite or React Native project, see [Project setup](/setup/).
+| Scene        | Starts with                                        |
+| ------------ | -------------------------------------------------- |
+| `lit`        | A mesh, a sun and its shadow, and an orbit camera  |
+| `finished`   | The lit scene with HDR, bloom and a tone curve     |
+| `shader`     | One full-screen fragment function                  |
+| `simulation` | Particles moved by a compute kernel on fixed steps |
+
+Pass `--scene <name>` to skip the prompt (with npm, put `--` before it). Adding the kit to an existing Vite or React Native project? See [Project setup](/setup/).
 
 ## Make three edits
 
@@ -126,7 +133,7 @@ See the [hosting page](/kit/web/#hosting) for passing controls from the page, ha
 ## Where to go next
 
 - **New here?** Take the tour, [Build a lit scene](/tutorials/lit-scene-tour/). It walks through this scene's file in six short beats, then adds bloom and a tone curve.
-- **Coming from Three.js?** Read [Coming from Three.js](/coming-from-threejs/) for the side-by-side map of scenes, meshes, lights and cameras.
+- **Want the mental model?** Read [How the kit works](/concepts/how-the-kit-works/) for the frame loop, modules and how the kit compares with other renderers.
 - **Want a single-file shader frame?** Start from the full-screen shader in [Starter scenes](/starter-scenes/#a-full-screen-shader), or add bloom and particles with the other three scenes there.
 - **Want to build from an empty canvas?** Follow [Slime mould](/tutorials/slime-mould/), which assumes no WebGPU or TypeGPU background.
 - **Adding to an existing project, React Native or coding agents?** Read [Project setup](/setup/).

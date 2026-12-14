@@ -16,10 +16,11 @@ import Environment from '../../../components/viz/Environment.astro';
 
 Give every surface realistic sky light and reflections from one environment map, baked once into a roughness cube and nine diffuse harmonics. Shading then reads one reflection texel and sums nine numbers instead of sampling a panorama per pixel, while [`lighting`](/kit/lighting/) keeps the sun and its shadows.
 
-<Bridge title="Coming from Three.js">
-  `environment.create` replaces `PMREMGenerator` and `scene.environment`. Add a sky or HDR panorama,
-  bake it inside your frame, and pass `sky.ambient` to `lighting.create` so every lit pass picks up
-  its reflections and diffuse light.
+<Bridge hint="Three.js · Babylon.js · Unity">
+  Three.js uses `scene.environment` for lighting and `scene.background` for the backdrop. Babylon.js
+  has `scene.environmentTexture`, and Unity can capture reflections with a `ReflectionProbe`. In the
+  kit, `sky.bake` turns a panorama, cube map or procedural sky into a reflection cube and diffuse
+  harmonics for `sky.ambient`.
 </Bridge>
 
 ```ts twoslash
