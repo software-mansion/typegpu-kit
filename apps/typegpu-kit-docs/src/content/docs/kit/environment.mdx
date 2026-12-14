@@ -43,7 +43,7 @@ await sky.initAsync();
 const light = lighting.create(root, { shading: { ambient: sky.ambient } });
 const scene = passes
   .create(root, { color: screen.hdr, depth: screen.depth, camera: view })
-  .pipe(light.inject());
+  .beneath(light.inject());
 // After the opaque drawings: it fills only the pixels they leave
 const behind = scene.add(sky.background());
 
@@ -224,7 +224,7 @@ const scene = passes
     camera: view,
     shared: [occlusion],
   })
-  .pipe(light.inject());
+  .beneath(light.inject());
 const shapes = [prepass.add(floor)];
 const drawn = [scene.add(floor)];
 

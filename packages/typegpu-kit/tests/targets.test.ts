@@ -924,3 +924,23 @@ it('accepts explicit defaults on one pair side and follows a resolution controll
   expect(wet.read.region.width).toBe(4);
   expect(wet.read.output).toBe(output);
 });
+
+it('rejects non-finite or non-positive target scale and resolution', () => {
+  const { root } = recordingRoot();
+  const size = { width: 16, height: 16 };
+
+  for (const bad of [0, -0.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    expect(() => targets.create(root, size, { hdr: { ...targets.HDR, scale: bad } })).toThrow(
+      RangeError,
+    );
+    expect(() => targets.create(root, size, { hdr: targets.HDR }, { resolution: bad })).toThrow(
+      RangeError,
+    );
+  }
+
+  let scale = 1;
+  const dynamic = targets.create(root, size, { hdr: targets.HDR }, { resolution: () => scale });
+  dynamic.fit();
+  scale = 0;
+  expect(() => dynamic.fit()).toThrow(RangeError);
+});

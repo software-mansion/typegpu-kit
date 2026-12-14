@@ -562,7 +562,7 @@ function cardHooks<I>(placementOf: (row: I) => Placement, phaseOf: (row: I) => n
         // Views of a point disagree on its depth by a few texels, so a card casts that far behind
         // what it shows and doesn't shadow itself
         const texel = (2 * subjectShape.$.radius) / d.f32(std.textureDimensions(albedoAtlas.$).x);
-        const widest = std.max(std.max(scale.x, scale.y), scale.z);
+        const widest = std.max(std.max(std.abs(scale.x), std.abs(scale.y)), std.abs(scale.z));
         position = position - point.view * (texel * widest * LAG);
       }
       const moved = Point(point);
@@ -597,7 +597,8 @@ function cardHooks<I>(placementOf: (row: I) => Placement, phaseOf: (row: I) => n
       const scale = impostor.scale;
       return Sphere({
         center: impostor.position + rotate(impostor.rotation, shape.center * scale),
-        radius: shape.radius * std.max(std.max(scale.x, scale.y), scale.z),
+        radius:
+          shape.radius * std.max(std.max(std.abs(scale.x), std.abs(scale.y)), std.abs(scale.z)),
       });
     },
   };

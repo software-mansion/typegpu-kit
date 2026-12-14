@@ -248,7 +248,7 @@ export function createTissue(root: TgpuRoot, options: TissueOptions) {
     length: PIECES + 1,
     point: tentacleAt,
     shade: tentacleOf,
-    blend: 'translucent',
+    blend: 'over',
     minWidth: { pixels: 1.5 },
     startCap: lines.caps.butt,
     endCap: lines.caps.butt,

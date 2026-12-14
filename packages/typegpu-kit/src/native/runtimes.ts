@@ -338,11 +338,6 @@ export function camera(runtime: Runtime): CameraSource {
     stopped: false,
     device: undefined,
   });
-  // react-native-webgpu 0.23 renamed `createVideoFrameFromNativeBuffer`
-  const webgpu: typeof RNWebGPU & {
-    createNativeBufferFromPointer?: typeof RNWebGPU.createVideoFrameFromNativeBuffer;
-  } = RNWebGPU;
-
   const destroy = () => {
     'worklet';
     scheduleOnRuntimeWithId(runtimeId, stopCamera, held);
@@ -351,6 +346,10 @@ export function camera(runtime: Runtime): CameraSource {
   return {
     write(frame) {
       'worklet';
+      // react-native-webgpu 0.23 renamed `createVideoFrameFromNativeBuffer`
+      const webgpu = RNWebGPU as typeof RNWebGPU & {
+        createNativeBufferFromPointer?: typeof RNWebGPU.createVideoFrameFromNativeBuffer;
+      };
       const buffer = frame.getNativeBuffer();
       let pixels: NativeVideoFrame;
       try {

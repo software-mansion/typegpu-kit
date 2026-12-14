@@ -59,7 +59,7 @@ frames.animate(
 - **Resizing** Each `draw` or `record` reads the source's current texture and region, so targets can resize through `fit()`. The final pass creates a bind group the first time it draws each source texture and reuses it on later draws.
 - **Region** A rendered picture can carry its own `region`. Give `region` yourself to override the region of a source drawn below full [resolution](/kit/targets/#resolution-scale), such as `screen.hdr.region`.
 - **Glow** The final pass adds glow to its own `source`. Bloom can therefore read a separate image, as in [What glows](#what-glows). Any object with `output`, and optionally `region`, can supply glow.
-- **Stage order** Each pixel applies these stages in order: glow, exposure, `tone`, `grade`, vignette, sRGB encoding and dither.
+- **Stage order** Each pixel applies these stages in order: `beforeTone`, glow, exposure, `tone`, `grade`, vignette, sRGB encoding and dither.
 - **Skipping stages** Uniform values of zero do not remove shader work. Vignette, dither and `glowIntensity` still run their calculations, and glow still samples. Omit stages with no `glow`, `tone: null`, no `grade` or `encode: false`. Dither always runs.
 - **Lifecycle** `finish.create` owns no large buffers or targets and needs no `destroy()`. Only `finish.exposure` and `bloom.create` hold resources to destroy.
 - **Picked colours** Convert screen-picked sRGB colours once with `srgbToLinear` from `@typegpu/color`. It runs on the CPU too.

@@ -43,7 +43,7 @@ export function createBubbles(root: TgpuRoot, options: { step: number; water: In
     label: 'bubbles',
     update: tgpu.fn(rise).pipe(water),
     shade: film,
-    blend: 'translucent',
+    blend: 'over',
     settings: { gravity: [0, 1.6, 0], drag: 2.2 },
   });
 

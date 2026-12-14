@@ -115,7 +115,7 @@ describe('picker', () => {
     loop.run(0.2);
     loop.run(0.3);
     expect(copies()).toBe(1);
-    expect(hits.result.take()).toBeNull(); // the recording root's key reads back as none
+    expect(hits.result.take()).toBeNull();
     expect(hits.result.latestFrame).toBe(1);
   });
 
@@ -207,4 +207,40 @@ it('picks through a defined view and retries a discarded manual capture', async 
   }
   await expect(result).resolves.toBeNull();
   expect(log.events.filter((e) => e === 'copy-buffer')).toHaveLength(2);
+});
+
+it('skips empty surfaces without resetting the key or recording a pick', () => {
+  const { root, hits, size, recording } = setup();
+  const pass = root.createCommandEncoder().beginComputePass();
+  const writes = recording.log.writes.length;
+  for (const [width, height] of [
+    [0, 1],
+    [1, 0],
+    [-1, 3],
+  ]) {
+    Object.assign(size, { width, height });
+    hits.pick(pass, 0.5, 0.5);
+  }
+  pass.end();
+  expect(recording.log.writes).toHaveLength(writes);
+  expect(recording.log.events).not.toContain('dispatch');
+});
+
+it('repeats a discarded tap before retrying the copy, once per attempt', () => {
+  const { root, hits, recording } = setup({ span: 1 });
+  const host = frames.manual();
+  for (let i = 0; i < 4; i++) {
+    const frame = host.begin(root.createCommandEncoder(), i);
+    if (i === 0) {
+      const pass = frame.encoder.beginComputePass();
+      hits.pick(pass, 0.5, 0.5);
+      pass.end();
+    }
+    hits.result.capture(frame);
+    if (i >= 2) frame.encoder.submit();
+    host.settle(frame, i >= 2 ? 'submitted' : 'discarded');
+  }
+  expect(
+    recording.log.events.filter((event) => event === 'dispatch' || event === 'copy-buffer'),
+  ).toEqual(Array.from({ length: 3 }, () => ['dispatch', 'copy-buffer']).flat());
 });

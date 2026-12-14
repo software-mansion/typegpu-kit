@@ -653,6 +653,28 @@ describe('machines.create', () => {
 
     herd.destroy();
     expect(log.alive().join()).not.toContain('Herd_');
+
+    // Per-state indirect draws turn named state lists into Draws & Dispatches
+    const drawn = machines.create(root, Herd, {
+      capacity: 4,
+      step: STEP,
+      lists: [Herd.flee, Herd.graze],
+      draws: { flee: { vertexCount: 6 } },
+    });
+    expect(typeof drawn.lists.flee.draw).toBe('function');
+    expect(typeof drawn.lists.flee.dispatch).toBe('function');
+    // @ts-expect-error -- graze has no draw configured
+    expect(drawn.lists.graze.draw).toBeUndefined();
+    expect(() =>
+      machines.create(root, Herd, {
+        capacity: 4,
+        step: STEP,
+        lists: [Herd.flee],
+        // @ts-expect-error -- graze is not in lists
+        draws: { graze: { vertexCount: 6 } },
+      }),
+    ).toThrow(/not in `lists`/);
+    drawn.destroy();
   });
 
   it('names the inject a shader is missing', () => {
@@ -695,4 +717,20 @@ describe('machines.create', () => {
     expect(() => herd.send.startle(4)).toThrow('slots 0 to 3, not 4');
     expect(() => herd.start(0, 7 as typeof Herd.flee)).toThrow('no state 7');
   });
+});
+
+it('counts invalid CPU steps as zero seconds without triggering a timed transition', () => {
+  const Timer = machines.define('Timer', {
+    states: { waiting: { next: [{ to: 'done', after: 1 }] }, done: {} },
+  });
+  const timer = machines.run(Timer);
+  timer.step(0);
+  timer.step(0.5);
+  for (const dt of [NaN, Infinity, -1, 0]) {
+    timer.step(dt);
+    expect(timer.state()).toBe(Timer.waiting);
+    expect(timer.since()).toBe(0.5);
+  }
+  timer.step(0.5);
+  expect(timer.state()).toBe(Timer.done);
 });

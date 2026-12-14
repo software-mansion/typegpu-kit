@@ -502,3 +502,31 @@ it("places and hides cards through their kind's hooks", async () => {
   expect(green(16)).toBe(0);
   root.destroy();
 });
+
+it('keeps a mirrored card whose longest axis reaches into the view', async () => {
+  const root = await gpuRoot({ features: ['indirect-first-instance'] });
+  const pool = meshPool.create(root, { vertices: 32, indices: 64, capacity: 2 });
+  const box = pool.add(meshes.box());
+  const card = pool.add(impostors.CARD).meshes[0];
+  const atlas = impostors.create(root, pool, box, { card, views: 3, size: 32 });
+  const cards = instances.create(root, pool, { kind: impostors.Impostor, capacity: 1 });
+  // The right edge is x = 2. Only the scaled box reaches it from x = 3.25.
+  cards.add(card, { position: [3.25, 0, 0], scale: [-4, -1, 1], emission: [0, 1, 0] });
+  const light = lighting.create(root, { shadow: {} });
+  const into = described(root, orthographic(root));
+  const renderer = cards
+    .renderer({ cull: true })
+    .pipe(light.inject())
+    .pipe(atlas.inject('nearest'));
+  const drawn = into.into.add(renderer);
+  cards.flush();
+  const encoder = root.createCommandEncoder();
+  atlas.record(encoder);
+  const pass = encoder.beginComputePass();
+  renderer.cull(pass);
+  pass.end();
+  encoder.submit();
+  const pixels = await drawer(root, into, [], light, [drawn], [])();
+  expect(pixels[(32 * SIZE + 60) * 4 + 1]).toBe(255);
+  root.destroy();
+});

@@ -2,7 +2,7 @@ import type { View } from '../cameras.ts';
 import type { List } from '../table.ts';
 import type { Draws } from '../lists.ts';
 import { encoderOf, type Frame } from '../frames.ts';
-import { byStage, type Inject } from '../inject.ts';
+import { byStage, checkStorage, type Inject } from '../inject.ts';
 import * as lines from '../render/lines.ts';
 import {
   d,
@@ -77,8 +77,7 @@ export interface Options extends HistoryOptions {
   /** Sets the drawing pipeline label. Default `trails`. */
   readonly label?: string;
   /**
-   * Selects `add` for light, `over` for smoke or ink, `translucent` for the passes' translucency
-   * targets, or a custom blend state. Default `add`.
+   * Selects `add` for light, `over` for smoke or ink, or a custom blend state. Default `add`.
    */
   readonly blend?: Exclude<lines.Blend, 'opaque'>;
   /**
@@ -143,9 +142,9 @@ export interface Ribbon extends Disposable {
   destroy(): void;
 }
 
-export interface Trails extends History, Ribbon {}
+export interface Trails extends Paths, Ribbon {}
 
-export interface History extends Disposable {
+export interface Paths extends Disposable {
   readonly root: TgpuRoot;
   /** Reports the number of trails, from the `capacity` option. */
   readonly capacity: number;
@@ -183,10 +182,10 @@ export interface History extends Disposable {
   destroy(): void;
 }
 
-const checked = (name: string, value: number, least: number) => {
+const checked = (where: string, name: string, value: number, least: number) => {
   if (!Number.isInteger(value) || value < least) {
     throw new RangeError(
-      `trails.create requires \`${name}\` to be an integer of at least ${least}. Received ${value}.`,
+      `${where} requires \`${name}\` to be an integer of at least ${least}. Received ${value}.`,
     );
   }
 };
@@ -196,12 +195,18 @@ const checked = (name: string, value: number, least: number) => {
  *
  * @returns a history you push points into and destroy
  */
-export function history(root: TgpuRoot, options: HistoryOptions): History {
-  const { capacity, length } = options;
-  checked('capacity', capacity, 1);
-  checked('length', length, 2);
+export function history(root: TgpuRoot, options: HistoryOptions): Paths {
+  return makeHistory(root, options, 'trails.history');
+}
 
-  const pointsBuffer = root.createBuffer(d.arrayOf(d.vec3f, capacity * length)).$usage('storage');
+function makeHistory(root: TgpuRoot, options: HistoryOptions, where: string): Paths {
+  const { capacity, length } = options;
+  checked(where, 'capacity', capacity, 1);
+  checked(where, 'length', length, 2);
+
+  const Points = d.arrayOf(d.vec3f, capacity * length);
+  checkStorage(root, where, 'the trail points', d.sizeOf(Points));
+  const pointsBuffer = root.createBuffer(Points).$usage('storage');
   const ringsBuffer = root.createBuffer(d.arrayOf(Ring, capacity)).$usage('storage');
 
   // Per-set accessors filled with its own buffers, so one kernel can push to several trail sets
@@ -295,7 +300,7 @@ export function history(root: TgpuRoot, options: HistoryOptions): History {
 }
 
 function makeRibbon(
-  source: History,
+  source: Paths,
   options: Omit<Options, keyof HistoryOptions>,
   selection?: lines.Options['selection'],
 ): Ribbon {
@@ -373,12 +378,23 @@ function makeRibbon(
 }
 
 /**
- * Uses one indexed instance per trail. Set `indexCount` to `48 * (length - 1)`.
+ * Returns the indirect indexed draw shape for a ribbon over `source`, for `lists.create`'s `draws`.
  *
- * @param source the history that holds each trail's points
+ * @param source the trail paths whose `length` sets the ribbon index count
+ * @returns an indexed draw descriptor for `lists.create`
+ */
+export function drawOf(source: Pick<Paths, 'length'>): { readonly indexCount: number } {
+  return { indexCount: 48 * (source.length - 1) };
+}
+
+/**
+ * Draws a subset of trails as one indexed instance per trail. Pass `trails.drawOf(source)` to
+ * `lists.create`'s `draws` for indirect selection.
+ *
+ * @param source the trail paths holding each trail's points
  * @returns a ribbon drawing with settings you can patch. Destroy the ribbon after use
  */
-export function ribbon(source: History, options: RibbonOptions): Ribbon {
+export function ribbon(source: Paths, options: RibbonOptions): Ribbon {
   if ('rows' in options || !!options.list === !!options.draws)
     throw new Error('trails.ribbon needs exactly one of list or draws.');
   return makeRibbon(
@@ -409,7 +425,7 @@ export function ribbon(source: History, options: RibbonOptions): Ribbon {
  * @returns a set of trails you destroy
  */
 export function create(root: TgpuRoot, options: Options): Trails {
-  const source = history(root, options);
+  const source = makeHistory(root, options, 'trails.create');
   const paths = makeRibbon(source, options);
   const destroy = () => {
     paths.destroy();

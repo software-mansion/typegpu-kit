@@ -230,3 +230,21 @@ it.each([undefined, 120])(
     root.destroy();
   },
 );
+
+it('evaluates a discarded tap again before delivering its result', async () => {
+  const { root, hits } = await setup({ 42: [0, 0, 0] });
+  const host = frames.manual();
+  const found = hits.result.next();
+  const first = host.begin(root.createCommandEncoder(), 0);
+  const pass = first.encoder.beginComputePass();
+  hits.pick(pass, 0.5, 0.5);
+  pass.end();
+  hits.result.capture(first);
+  host.settle(first, 'discarded');
+  const retry = host.begin(root.createCommandEncoder(), 1);
+  hits.result.capture(retry);
+  retry.encoder.submit();
+  host.settle(retry, 'submitted');
+  await expect(found).resolves.toBe(42);
+  root.destroy();
+});

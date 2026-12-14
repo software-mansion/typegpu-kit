@@ -21,7 +21,7 @@ const root = await tgpu.init();
 const Boid = table.define('Boid', { device: { position: d.vec3f, velocity: d.vec3f } });
 const boids = table.create(root, Boid, { capacity: 4096 });
 // ---cut---
-import * as grid from '@typegpu/kit/grid';
+import { grid } from '@typegpu/kit';
 import { randf } from '@typegpu/noise';
 
 const SIGHT = 1.5;
@@ -128,7 +128,7 @@ After `sort`, the live items sit at sorted indices `0` to `cells.count() - 1`, n
 
 ```ts twoslash
 import { d, std, tgpu } from 'typegpu';
-import * as grid from '@typegpu/kit/grid';
+import { grid } from '@typegpu/kit';
 const root = await tgpu.init();
 const Seen = d.struct({ position: d.vec3f, velocity: d.vec3f });
 declare const cells: grid.Grid<typeof Seen>;
@@ -191,11 +191,11 @@ The box's low corner is a uniform. `move(low)` writes it, so a grid that covers 
 
 ## Setting up
 
-`@typegpu/kit/grid` uses the kit's required `@typegpu/noise` peer. [Getting started](/getting-started/#setting-up-a-project) shows the setup.
+`grid` uses the kit's required `@typegpu/noise` peer. [Getting started](/getting-started/#setting-up-a-project) shows the setup.
 
 ## Limits
 
 - A walk costs three `randf` draws per item and step.
 - `position` and `itemOf` both read an item's position.
 - `create` throws when the capacity, 64 items a workgroup, needs more workgroups than the device's `maxComputeWorkgroupsPerDimension`, 65 535 at WebGPU's default.
-- A sort and `dispatchBlocks` run a workgroup a line or block holding items. With more of them than `maxComputeWorkgroupsPerDimension`, the device skips the dispatch.
+- `counting` runs one workgroup per occupied line. With `blocks`, `dispatchBlocks` runs one per listed block. `create` checks that these fit the same limit even when every slot is live, including blocks added by `margin`.

@@ -412,8 +412,12 @@ function useGraphDevice(given: GPUDevice | undefined): GPUDevice | undefined {
 
     return () => {
       live = false;
-      made?.destroy();
       setRequested(undefined);
+      if (!made) return;
+
+      // Destroy after commit cleanups so PanelGraph frees its drawing, surface and root first
+      const own = made;
+      void Promise.resolve().then(() => own.destroy());
     };
   }, [chosen]);
 

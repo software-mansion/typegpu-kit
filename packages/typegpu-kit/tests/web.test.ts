@@ -152,6 +152,45 @@ it('rejects a fixed size the device cannot draw, before configuring the canvas',
   expect(() => surface.setSize({ width: 10, height: 10, pixelRatio: 0 })).toThrow(/above 0/);
 });
 
+it('updates the drawing buffer when setMaxPixelRatio changes and rejects invalid ratios', () => {
+  const { root } = recordingRoot();
+  const { canvas, context } = fakePage();
+  vi.stubGlobal('window', { devicePixelRatio: 3 });
+
+  for (const bad of [0, -2, Number.NaN, Number.POSITIVE_INFINITY]) {
+    expect(() => web.surface(root, canvas, { format: 'bgra8unorm', maxPixelRatio: bad })).toThrow(
+      RangeError,
+    );
+  }
+  expect(context.configure).not.toHaveBeenCalled();
+
+  const surface = web.surface(root, canvas, { format: 'bgra8unorm', maxPixelRatio: 1 });
+  expect([surface.width, surface.height, surface.pixelRatio]).toEqual([400, 300, 1]);
+
+  surface.setMaxPixelRatio(2);
+  expect([surface.width, surface.height, surface.pixelRatio, canvas.width]).toEqual([
+    800, 600, 2, 400,
+  ]);
+  surface.view(stub);
+  expect([canvas.width, canvas.height]).toEqual([800, 600]);
+
+  expect(() => surface.setMaxPixelRatio(0)).toThrow(RangeError);
+  expect(() => surface.setMaxPixelRatio(Number.NaN)).toThrow(RangeError);
+});
+
+it('keeps the canvas size when getBoundingClientRect reports zero dimensions', () => {
+  const { root } = recordingRoot();
+  const { canvas } = fakePage();
+  canvas.width = 640;
+  canvas.height = 480;
+  canvas.getBoundingClientRect = () => ({ width: 0, height: 0 }) as DOMRect;
+
+  const surface = web.surface(root, canvas, { format: 'bgra8unorm' });
+
+  expect([canvas.width, canvas.height]).toEqual([640, 480]);
+  expect([surface.width, surface.height]).toEqual([640, 480]);
+});
+
 it('takes touch drags from the page while orbit controls are on', () => {
   const element = {
     style: { touchAction: 'auto' },

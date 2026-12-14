@@ -61,6 +61,7 @@ import {
   positionAt,
   uv1At,
   vertexAt,
+  sourceOf as meshSourceOf,
   type Geometry,
   type Mesh,
   type MeshPool,
@@ -1686,6 +1687,7 @@ function createSet<K extends SomeKind>(
     listing.destroy();
     replays?.destroy();
     for (const each of lists) each.destroy();
+    lists.clear();
   };
 
   return {
@@ -1735,7 +1737,6 @@ function createSet<K extends SomeKind>(
 
     flush,
 
-    alive: rows.alive,
     gpu: rows.gpu,
 
     inject: () => rows.inject(),
@@ -2007,7 +2008,9 @@ function renderers({
               ...(handing && !translucent && { sampleMask: shaders.kept }),
               depthStencil: covers
                 ? { depthWriteEnabled: false, depthCompare: 'equal' }
-                : { depthWriteEnabled: !translucent },
+                : translucent
+                  ? { depthWriteEnabled: false }
+                  : {},
             },
             lit
               .pipe(reading)
@@ -2072,7 +2075,9 @@ function renderers({
 export type FromOptions<I> = RendererOptions & {
   /** Supplies the indexed geometry to draw for each row. */
   readonly geometry: Geometry;
-  /** Supplies the mesh's masks, material textures and box for culling. Default none. */
+  /**
+   * Overrides the mesh's pool. Default the pool from `meshPool.source(pool, mesh)`, or none.
+   */
   readonly pool?: MeshPool;
   /**
    * Places a row in world space.
@@ -2154,7 +2159,6 @@ export function from<T extends table.AnyTableDef>(
 ): Borrowed {
   const {
     geometry,
-    pool,
     draws,
     list,
     place,
@@ -2172,10 +2176,23 @@ export function from<T extends table.AnyTableDef>(
   const order = draws ?? list;
   const { capacity } = order;
   const { firstIndex, indexCount, baseVertex } = geometry;
-  const mesh = pool?.meshes.find(
-    (m) =>
-      m.firstIndex === firstIndex && m.baseVertex === baseVertex && m.indexCount === indexCount,
-  );
+  const origin = meshSourceOf(geometry);
+  const pool = options.pool ?? origin?.pool;
+  const mesh =
+    options.pool && options.pool !== origin?.pool
+      ? options.pool.meshes.find(
+          (m) =>
+            m.firstIndex === firstIndex &&
+            m.baseVertex === baseVertex &&
+            m.indexCount === indexCount,
+        )
+      : (origin?.mesh ??
+        pool?.meshes.find(
+          (m) =>
+            m.firstIndex === firstIndex &&
+            m.baseVertex === baseVertex &&
+            m.indexCount === indexCount,
+        ));
   if (pool && (!mesh || pool.indices !== geometry.indices))
     throw new Error('The geometry does not belong to this pool.');
   if (pose && mesh && !mesh.skinned) throw new Error('A posed mesh needs joints.');

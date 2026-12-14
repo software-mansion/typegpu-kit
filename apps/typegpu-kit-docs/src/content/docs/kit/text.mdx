@@ -230,6 +230,7 @@ const [width, height] = [panel.width, panel.height]; // in points, as em is
 | `text.screen` | Pixels from the drawn region's top-left in x and y, depth in z.   | Points      |
 
 - A point equals the [`passes.viewport`](/kit/passes/#pixels-and-points)'s `pixelRatio` pixels of the target the pass draws, giving consistent label sizes across screens and in low-resolution targets.
+- With `text.screen`, `position.z` runs from 0 (nearest) to 1 (farthest) for both standard and reversed depth.
 - Screen positions use pixels. Multiply pointer-event offsets by the surface's `pixelRatio`. [Picker](/kit/readback/#picker) takes points and performs that multiplication itself.
 - `facing`, `ground` and `pinned` use the set's `camera` or the camera injected by its pass description. `screen` needs no camera.
 
@@ -308,7 +309,7 @@ line.write(0, 'The tide is coming in.', { em: 20, align: 'left', baseline: 'alph
 typed.write(seconds * 10); // ten glyphs a second
 ```
 
-Text blends over the scene. Use `blend: 'add'` for glowing text, or `blend: 'translucent'` for [premultiplied colour in draw order](/kit/passes/#translucent-drawings). It tests depth without writing it, so draw it after the scene. See [Passes](/kit/passes/#what-each-target-gets) for target outputs.
+Text blends over the scene (`blend: 'over'`). Use `blend: 'add'` for glowing text, or pass a custom `GPUBlendState`. It tests depth without writing it, so draw it after the scene. See [Passes](/kit/passes/#what-each-target-gets) for target outputs.
 
 ## What it's made of
 

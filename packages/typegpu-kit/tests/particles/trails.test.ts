@@ -178,15 +178,16 @@ describe('trails', () => {
 
 it('borrows history for two ribbon orders and releases only their own geometry', async () => {
   const { root, log } = recordingRoot();
-  using history = trails.history(root, { capacity: 8, length: 3 });
-  using live = lists.create(root, { capacity: 8, draws: [{ indexCount: 96 }] });
+  using paths: trails.Paths = trails.history(root, { capacity: 8, length: 3 });
+  using live = lists.create(root, { capacity: 8, draws: [trails.drawOf(paths)] });
+  expect(trails.drawOf(paths)).toEqual({ indexCount: 96 });
   const list = live.group(0);
   const before = log.alive({ uniforms: false });
   const screen = targets.create(root, { width: 8, height: 8 }, { color: { format: 'rgba8unorm' } });
   const camera = cameras.flat(root, { size: screen, height: 2 });
   const into = passes.create(root, { color: screen.color, camera });
-  const direct = trails.ribbon(history, { list });
-  const indirect = trails.ribbon(history, { draws: list });
+  const direct = trails.ribbon(paths, { list });
+  const indirect = trails.ribbon(paths, { draws: list });
   into.add(direct.drawing);
   into.add(indirect.drawing);
   const compile = vi.fn(pipelines.compile);
@@ -197,9 +198,18 @@ it('borrows history for two ribbon orders and releases only their own geometry',
   into.destroy();
   screen.destroy();
   expect(log.alive({ uniforms: false })).toEqual(before);
-  history.write(7, [1, 0, 0]);
+  paths.write(7, [1, 0, 0]);
   // @ts-expect-error -- select just one order.
-  expect(() => trails.ribbon(history, { list, draws: list })).toThrow('exactly one');
+  expect(() => trails.ribbon(paths, { list, draws: list })).toThrow('exactly one');
   // @ts-expect-error -- dense rows do not describe the live order.
-  expect(() => trails.ribbon(history, { rows: history })).toThrow('exactly one');
+  expect(() => trails.ribbon(paths, { rows: paths })).toThrow('exactly one');
+});
+
+it('names the trail factory and checks the padded storage for points', () => {
+  const { root } = recordingRoot({ limits: { maxStorageBufferBindingSize: 60 } });
+  expect(() => trails.history(root, { capacity: 0, length: 2 })).toThrow('trails.history requires');
+  expect(() => trails.history(root, { capacity: 2, length: 2 })).toThrow(
+    /trails.history.*64 bytes/,
+  );
+  expect(() => trails.create(root, { capacity: 2, length: 2 })).toThrow(/trails.create.*64 bytes/);
 });

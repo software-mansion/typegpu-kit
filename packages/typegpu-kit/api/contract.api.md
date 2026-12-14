@@ -78,7 +78,7 @@ export declare const byStage: <T extends d.AnyWgslData>(buffer: TgpuBuffer<T> & 
 
 export declare const unfilled: (what: string, instance: string, origin: string) => () => never;
 
-export type Checked<O, S> = O extends S ? (O extends Known<O, S> ? O : Known<O, S>) : S;
+export type Checked<O, S> = O extends S ? O extends KnownOptions<O, S> ? O : KnownOptions<O, S> : S;
 
 export type Accept<T, E> = [E] extends [never] ? T : E;
 

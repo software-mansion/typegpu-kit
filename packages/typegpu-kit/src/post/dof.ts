@@ -34,7 +34,7 @@ const FORMAT = 'rgba16float';
 const TILE = 16;
 const HALF_TILE = TILE / 2;
 
-export const Settings = d.struct({
+export const Settings = /* @__PURE__ */ d.struct({
   /** Sets the distance in focus, in world units along the view direction. */
   focus: d.f32,
   /**
@@ -118,7 +118,7 @@ export interface RecordOptions extends profiler.Timed {
 }
 
 /** Where `aim` asked to focus, and the focus that follows it. */
-const Focus = d.struct({
+const Focus = /* @__PURE__ */ d.struct({
   /** The point `aim` asked for, from 0 to 1 over the picture. */
   aim: d.vec2f,
   /** 1 while an `aim` waits for the kernel to read the distance there. */
@@ -136,7 +136,7 @@ const SETTINGS_FOCUS = /* @__PURE__ */ d.memoryLayoutOf(
 ).offset;
 
 /** Sizes in texels: the source region, its half, its tiles, and the depth's share. */
-const Regions = d.struct({
+const Regions = /* @__PURE__ */ d.struct({
   source: d.vec2f,
   half: d.vec2f,
   tiles: d.vec2f,

@@ -198,11 +198,11 @@ export interface Options {
   /** Enables and configures the shadow from the sun. Default none. */
   readonly shadow?: ShadowOptions | SunShadowDefinition;
   /**
-   * Gives up to `count` point or spot lights a shadow each, as `lighting.pointShadow` describes
-   * them, which `light.pointShadow.cast` assigns. Needs `points.table` of lights the CPU places,
-   * not a moving one. Default none.
+   * Gives up to `count` point or spot lights a shadow each, as inline options or from
+   * `lighting.pointShadow`, which `light.pointShadow.cast` assigns. Needs `points.table` of lights
+   * the CPU places, not a moving one. Default none.
    */
-  readonly pointShadow?: PointShadowDefinition;
+  readonly pointShadow?: PointShadowOptions | PointShadowDefinition;
 }
 
 /** This schema holds the first candidate index and the number of indices in a range. */
@@ -333,7 +333,11 @@ export type LightingOf<O> = Lighting &
   (O extends { shadow: infer S }
     ? { readonly shadow: S extends SunShadowDefinition<infer M> ? M : SunOf<S> }
     : {}) &
-  (O extends { pointShadow: PointShadowDefinition<infer M> } ? { readonly pointShadow: M } : {});
+  (O extends { pointShadow: infer P }
+    ? {
+        readonly pointShadow: P extends PointShadowDefinition<infer M> ? M : PointShadow & Sized<P>;
+      }
+    : {});
 
 /** A lighting whose sun casts a shadow, from one map or from cascades. */
 export type Shadowed = Lighting & { readonly shadow: SunShadow };
@@ -632,8 +636,11 @@ export function create<const O = {}>(
   root: TgpuRoot,
   options?: Checked<
     O,
-    Omit<Options, 'shadow'> & {
+    Omit<Options, 'shadow' | 'pointShadow'> & {
       shadow?: O extends { shadow: SunShadowDefinition } ? SunShadowDefinition : ShadowOptions;
+      pointShadow?: O extends { pointShadow: PointShadowDefinition }
+        ? PointShadowDefinition
+        : PointShadowOptions;
     }
   > &
     Options,
@@ -666,9 +673,10 @@ export function create(root: TgpuRoot, options: Options = {}) {
   const shadow = sunOptions && createShadow(root, sunOptions, sunward, sampler);
   const sun = initial.sunDirection;
   if (shadow && sun) shadow.aim([sun[0], sun[1], sun[2]]);
-  const lamps =
+  const pointOptions =
     options.pointShadow &&
-    createPointShadow(root, options.pointShadow.options, given as Lamps, sampler);
+    ('options' in options.pointShadow ? options.pointShadow.options : options.pointShadow);
+  const lamps = pointOptions && createPointShadow(root, pointOptions, given as Lamps, sampler);
 
   const span = () => {
     'use gpu';

@@ -250,15 +250,16 @@ describe('frames.manual', () => {
     host.settle(next, 'discarded');
   });
 
-  it('drains both queues in order, advances time and rethrows the first error', () => {
+  it('drains both queues in order, advances time and aggregates multiple errors', () => {
     const { root } = recordingRoot();
     const host = frames.manual();
     const f = host.begin(root.createCommandEncoder(), 10);
     const first = new Error('first');
+    const last = new Error('last');
     const seen: number[] = [];
     f.afterSubmit(() => {
       seen.push(3);
-      throw new Error('last');
+      throw last;
     });
     f.onSettle(() => {
       seen.push(1);
@@ -266,11 +267,21 @@ describe('frames.manual', () => {
     });
     f.with({ dt: 0 }).onSettle(() => seen.push(2));
     f.afterSubmit(() => seen.push(4));
-    expect(() => host.settle(f, 'submitted')).toThrow(first);
+    let thrown: unknown;
+    try {
+      host.settle(f, 'submitted');
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(AggregateError);
+    expect((thrown as AggregateError).errors).toEqual([first, last]);
     expect(seen).toEqual([1, 2, 3, 4]);
     const next = host.begin(root.createCommandEncoder(), 11);
     expect([next.time, next.dt, next.index]).toEqual([1, 1, 1]);
-    host.settle(next, 'discarded');
+    next.onSettle(() => {
+      throw first;
+    });
+    expect(() => host.settle(next, 'discarded')).toThrow(first);
   });
 });
 

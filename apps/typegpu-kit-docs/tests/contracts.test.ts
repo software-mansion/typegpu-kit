@@ -152,6 +152,7 @@ describe('module contracts', () => {
       { name: 'Options', takenBy: ['create'], parameter: 'options' },
       { name: 'PointsOptions', takenBy: ['create', 'local'], parameter: 'options.points' },
       { name: 'ShadowOptions', takenBy: ['create'], parameter: 'options.shadow' },
+      { name: 'PointShadowOptions', takenBy: ['create'], parameter: 'options.pointShadow' },
       { name: 'ShadowRecordOptions', takenBy: ['Lighting.shadow.record'], parameter: 'options' },
       {
         name: 'PointShadowRecordOptions',

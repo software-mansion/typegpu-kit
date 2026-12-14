@@ -81,6 +81,24 @@ describe('environment', () => {
     const other = environment.create(root, { size: 16 }).add(glow);
     const encoder = root.createCommandEncoder();
     expect(() => sky.bake(encoder, other)).toThrow('this environment');
+
+    // Accepts a Handle<FloatTexture> such as a sampled target and follows resizes without baking eagerly
+    const size = { width: 8, height: 4 };
+    const skyTargets = targets.create(root, size, {
+      pano: { format: 'rgba16float', sampled: true },
+    });
+    const livePano = sky.add(skyTargets.pano);
+    skyTargets.fit();
+    const first = root.createCommandEncoder();
+    sky.bake(first, livePano);
+    first.submit();
+    size.width = 16;
+    size.height = 8;
+    skyTargets.fit();
+    const second = root.createCommandEncoder();
+    sky.bake(second, livePano);
+    second.submit();
+    skyTargets.destroy();
   });
 
   it('clips a panorama and returns its strongest source as a sun', () => {
@@ -210,5 +228,49 @@ describe('environment', () => {
 
     expect(wgsl).toContain('37');
     expect(wgsl).toContain('dpdx');
+  });
+
+  it('uses into.reversed to pick the background far plane even when depthCompare is overridden', async () => {
+    const { root } = recordingRoot();
+    const view = cameras.orbit(root, {
+      size: { width: 8, height: 8 },
+      target: [0, 0, 0],
+      distance: 4,
+      reversed: true,
+    });
+    const screen = targets.create(
+      root,
+      { width: 8, height: 8 },
+      {
+        color: targets.HDR,
+        depth: targets.DEPTH,
+      },
+    );
+    const pass = passes.create(root, {
+      color: screen.color,
+      depth: screen.depth,
+      camera: view,
+      depthCompare: 'always',
+    });
+    const descriptors: GPURenderPipelineDescriptor[] = [];
+    const create = root.device.createRenderPipeline.bind(root.device);
+    root.device.createRenderPipeline = (desc) => {
+      descriptors.push(desc);
+      return create(desc);
+    };
+    const createAsync = root.device.createRenderPipelineAsync.bind(root.device);
+    root.device.createRenderPipelineAsync = (desc) => {
+      descriptors.push(desc);
+      return createAsync(desc);
+    };
+
+    pass.add(
+      environment.background((_dir) => {
+        'use gpu';
+        return d.vec3f(0, 0, 1);
+      }),
+    );
+    await pass.initAsync();
+    expect(descriptors.at(-1)?.depthStencil?.depthCompare).toBe('greater-equal');
   });
 });

@@ -1,6 +1,6 @@
 import { tgpu, d, std, type StorageFlag, type TgpuBuffer, type TgpuRoot } from 'typegpu';
 import { decomposeWorkgroups, dispatchIn, flatWorkgroupIndex } from '../dispatch.ts';
-import { beginRunPass, dispatch } from '../runPass.ts';
+import { beginRunPass, dispatch, type stepRunner } from '../runPass.ts';
 import { createPrefixScan } from '../scan/index.ts';
 import type { RunOptions, Sorter } from '../types.ts';
 import { makeCountKernel } from './count.ts';
@@ -159,20 +159,27 @@ export function createRadixSorter<
       })()
     : undefined;
 
-  const pipelines = [countPipeline, scatterPipeline, ...(finalCopy ? [finalCopy] : [])];
+  // The scan plan spreads stepRunner but its public type omits the pipelines.
+  const scan = scanPlan as typeof scanPlan & Pick<ReturnType<typeof stepRunner>, 'pipelines'>;
+  const pipelines = [
+    countPipeline,
+    scatterPipeline,
+    ...(finalCopy ? [finalCopy] : []),
+    ...scan.pipelines,
+  ];
 
   return {
     size,
+    pipelines,
 
     initSync(): void {
       for (const pipeline of pipelines) {
         pipeline.initSync();
       }
-      scanPlan.initSync();
     },
 
     async initAsync(): Promise<void> {
-      await Promise.all([...pipelines.map((p) => p.initAsync()), scanPlan.initAsync()]);
+      await Promise.all(pipelines.map((p) => p.initAsync()));
     },
 
     run(runOptions?: RunOptions): void {

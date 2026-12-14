@@ -443,7 +443,7 @@ export interface Rows<T extends AnyTableDef = AnyTableDef> {
   live(): Live<() => number>;
 }
 
-export interface Table<T extends AnyTableDef> extends Rows<T>, Live<number>, Disposable {
+export interface Table<T extends AnyTableDef> extends Rows<T>, Disposable {
   /** Counts live rows. */
   readonly count: number;
   /** Reports the highest live slot plus one. */
@@ -1077,7 +1077,6 @@ export function create<T extends AnyTableDef>(
     },
 
     ...population,
-    alive: population.gpu.alive,
     fields: handles as Fields<T>,
     buffers,
 

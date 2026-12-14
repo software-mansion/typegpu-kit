@@ -7,7 +7,7 @@ import {
   type TgpuRoot,
   type TgpuCommandEncoder,
 } from 'typegpu';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import * as bindings from '../src/bindings.ts';
 import * as cameras from '../src/cameras.ts';
 import * as frames from '../src/frames.ts';
@@ -1105,4 +1105,29 @@ it('validates layer counts, depth states, stencil clears and resolve destination
       depthStencil: { stencilFront: { passOp: 'replace' } },
     }),
   ).toThrow('depthTest');
+});
+
+it('rejects sampled depth-stencil attached as writable depth in shared, and skips empty shared', () => {
+  const { root } = recordingRoot();
+  const t = targets.create(root, size, {
+    color: targets.HDR,
+    depth: { format: 'depth24plus-stencil8', sampled: true },
+  });
+  t.fit();
+  const { encoder, groups } = watch();
+
+  expect(() => passes.create(root, { depth: t.depth, shared: [t.depth] }).begin(encoder)).toThrow(
+    /writable attachment 'depth' is also in shared/,
+  );
+
+  const readOnly = passes.create(root, { color: t.color, depthTest: t.depth, shared: [t.depth] });
+  readOnly.begin(encoder).end();
+  expect(groups).toHaveLength(1);
+
+  const createLayout = vi.spyOn(root.device, 'createBindGroupLayout');
+  const empty = passes.create(root, { color: t.color, shared: [] });
+  expect(empty.reversed).toBe(false);
+  empty.begin(encoder).end();
+  expect(createLayout).not.toHaveBeenCalled();
+  expect(groups).toHaveLength(1);
 });

@@ -307,7 +307,7 @@ export interface CustomCamera extends CpuView, LastFrame {
 export interface DepthOptions {
   /**
    * Projects reversed depth, 1 at the near plane and 0 at the far plane. Passing this camera to
-   * `passes.create({ camera, ... })` sets `depthClear: 0` and `depthCompare: 'greater'`
+   * `passes.create(root, { camera, ... })` sets `depthClear: 0` and `depthCompare: 'greater'`
    * automatically (otherwise pass `reversed: true` on the pass). `inject()` fills
    * `cameras.reversed` with it. Default false.
    */
@@ -675,10 +675,11 @@ export interface LayeredCamera extends View {
  * @param count the number of layers, the `layers` of the targets the description draws into
  * @returns views you write
  */
-export function layered(root: TgpuRoot, count: number): LayeredCamera {
+export function layered(root: TgpuRoot, count: number, options: DepthOptions = {}): LayeredCamera {
   if (!Number.isInteger(count) || count < 1) {
     throw new RangeError(`cameras.layered needs a whole number of layers from 1, got ${count}.`);
   }
+  const reversedDepth = options.reversed ?? false;
   const uniform = root.createUniform(d.arrayOf(Camera, count));
   const stride = d.sizeOf(Camera);
   const bytes = new Float32Array((stride / 4) * count);
@@ -702,11 +703,11 @@ export function layered(root: TgpuRoot, count: number): LayeredCamera {
     return view;
   };
   // A plain function filling an accessor runs at resolution, as `byStage` does
-  const inject = fills(checked, checked, false);
+  const inject = fills(checked, checked, reversedDepth);
 
   return {
     layers: count,
-    reversed: false,
+    reversed: reversedDepth,
     uniform,
 
     inject: () => inject,

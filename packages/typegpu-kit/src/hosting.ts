@@ -215,12 +215,24 @@ export interface HostOptions<
    */
   readonly attach?: (stage: Stage<S, Canvas>) => Detach | void;
   /**
+   * Starts the surface paused, so frames wait until `resume`. Default false.
+   */
+  readonly paused?: boolean;
+  /**
    * Receives the first scene error, from `createScene`, a frame, `onFrame`, `ready` or the device,
    * which stops the frames. Also receives each error a sent closure throws, which leaves the
    * frames running. Default `console.error`.
    * @cpu
    */
   readonly onError?: Callback<[unknown]>;
+  /**
+   * Receives each uncaptured GPU error on a watched device and keeps the scene running, for an
+   * optional effect whose failure should not stop it. A lost device still reaches `onError` and
+   * stops the scene. On React Native, applies with `on: 'js'`, where the host watches the device.
+   * Default none: the first uncaptured error stops it.
+   * @cpu
+   */
+  readonly onUncaptured?: (error: Error) => void;
 }
 
 export interface StageOptions<S extends Scene, Canvas extends Surface = Surface> {

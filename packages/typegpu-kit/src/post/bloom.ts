@@ -19,7 +19,7 @@ import { luminance } from './tone.ts';
 /** WebGPU guarantees render, filter and blend support for this format. */
 const FORMAT = 'rgba16float';
 
-export const Settings = d.struct({
+export const Settings = /* @__PURE__ */ d.struct({
   /** Sets the brightness threshold for glow. At 0, every colour contributes some glow. */
   threshold: d.f32,
   /** Sets how far below the threshold glow begins, as a fraction of the threshold. */
@@ -90,19 +90,19 @@ export interface Bloom extends Rendered, Disposable {
   destroy(): void;
 }
 
-const layout = tgpu.bindGroupLayout({
+const layout = /* @__PURE__ */ tgpu.bindGroupLayout({
   source: { texture: d.texture2d(d.f32) },
   sampler: { sampler: 'filtering' },
   /** Measures the source region in texels; `uv` spans that region. */
   region: { uniform: d.vec2f },
 });
 
-const settings = tgpu.accessor(Settings, (): never => {
+const settings = /* @__PURE__ */ tgpu.accessor(Settings, (): never => {
   throw new Error(
     'Call `bloom.threshold` only from the `bright` callback of `bloom.create` so it can read bloom settings.',
   );
 });
-const brightOf = tgpu.slot<(color: d.v3f) => d.v3f>();
+const brightOf = /* @__PURE__ */ tgpu.slot<(color: d.v3f) => d.v3f>();
 
 const tap = (uv: d.v2f, offset: d.v2f) => {
   'use gpu';
@@ -113,7 +113,7 @@ const tap = (uv: d.v2f, offset: d.v2f) => {
   return std.textureSampleLevel(layout.$.source, layout.$.sampler, at, 0).xyz;
 };
 
-const Boxes = d.struct({
+const Boxes = /* @__PURE__ */ d.struct({
   inner: d.vec3f,
   topLeft: d.vec3f,
   topRight: d.vec3f,
@@ -239,6 +239,11 @@ export function create<T>(
 ): Bloom;
 export function create(root: TgpuRoot, options: Options): Bloom {
   const { levels = 6 } = options;
+  if (!Number.isInteger(levels) || levels < 1) {
+    throw new RangeError(
+      `bloom.create requires levels to be a whole number from 1, got ${levels}.`,
+    );
+  }
   const source = sourceOf(options);
   // The source texture as `record` or `output` last took it, which the chain follows
   let picture: FloatTexture | undefined;

@@ -247,3 +247,38 @@ it('reads and draws only while the app is in the foreground', async () => {
   expect(context.present).toHaveBeenCalled();
   view.unmount();
 });
+
+it('destroys PanelGraph before its self-requested device on unmount', async () => {
+  const order: string[] = [];
+  const { root } = recordingRoot({ features: ['implicit-device-synchronization'] });
+  const device = root.device;
+  device.destroy = () => void order.push('device');
+  vi.stubGlobal('navigator', {
+    gpu: {
+      getPreferredCanvasFormat: () => 'bgra8unorm',
+      requestAdapter: async () => ({ requestDevice: async () => device }),
+    },
+  });
+  const context = {
+    canvas: { width: 1, height: 1 },
+    configure: vi.fn(),
+    unconfigure: vi.fn(() => order.push('unconfigure')),
+    present: vi.fn(),
+    getCurrentTexture: () => ({ createView: () => ({}) }),
+  };
+
+  const { scene } = hostedScene();
+  const view = mountPanel({ scene });
+  const graph = find(view.current, (element) => element.type === 'Canvas')!;
+  (graph.props.ref as { current: unknown }).current = { getContext: () => context };
+  const box = find(view.current, (element) => typeof element.props.onLayout === 'function')!;
+  (box.props.onLayout as (event: unknown) => void)({
+    nativeEvent: { layout: { width: 300, height: 150 } },
+  });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(context.configure).toHaveBeenCalledOnce();
+
+  view.unmount();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(order).toEqual(['unconfigure', 'device']);
+});

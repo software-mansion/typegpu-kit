@@ -517,3 +517,18 @@ describe('clips on the CPU', () => {
     for (const time of [0, 0.5, 1]) near(poses.sample(leaned.channels[0], time), [0, 0, 0, 1]);
   });
 });
+
+it('opens and ends its own compute pass on an encoder or frame without submitting', () => {
+  const { root, log } = recordingRoot();
+  const figures = poses.create(root, leg, { bend }, { capacity: 1 });
+  figures.add('bend', 0);
+  const encoder = root.createCommandEncoder();
+  const expected = ['begin-compute', 'dispatch', 'end-compute'];
+  expect(recorded(log, () => figures.animate(encoder, 0))).toEqual(expected);
+  encoder.submit();
+  const host = frames.manual();
+  const frame = host.begin(root.createCommandEncoder(), 1);
+  expect(recorded(log, () => figures.animate(frame, 1))).toEqual(expected);
+  frame.encoder.submit();
+  host.settle(frame, 'submitted');
+});

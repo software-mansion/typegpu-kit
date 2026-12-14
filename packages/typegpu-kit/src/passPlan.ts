@@ -2,7 +2,7 @@ import { d, isTexture, type TgpuRoot, type TgpuCommandEncoder, type TgpuTexture 
 import { share, type Shared, type Shareable } from './bindings.ts';
 import { encoderOf, type Frame } from './frames.ts';
 import type { Accept, Handle } from './inject.ts';
-import type { Attachable, SizeSource, Spec } from './targets.ts';
+import { textureOfView, type Attachable, type SizeSource, type Spec } from './targets.ts';
 import type {
   AttachmentRef,
   BeginOptions,
@@ -171,7 +171,14 @@ function groupFor(
     const raw = root.unwrap(target.output);
     const layer = target.layers[at];
     for (const value of snapshot) {
-      if (value === raw || value === layer || (isTexture(value) && root.unwrap(value) === raw)) {
+      if (
+        value === raw ||
+        value === layer ||
+        (isTexture(value) && root.unwrap(value) === raw) ||
+        (typeof value === 'object' &&
+          value !== null &&
+          textureOfView(value as GPUTextureView) === raw)
+      ) {
         throw new Error(`passes: writable attachment '${target.name}' is also in shared.`);
       }
     }
@@ -285,7 +292,8 @@ export function normalize(root: TgpuRoot, plan: Plan) {
   const framed = all.length !== targets.length;
   const writable = targets.filter((target) => target !== depthTest);
   const parts = plan.shared;
-  const shared = parts && ('resolve' in parts ? parts : share(root, parts));
+  const shared =
+    parts && ('resolve' in parts ? parts : parts.length ? share(root, parts) : undefined);
   const writers = Object.fromEntries(
     attachments.filter((a) => !a.primary).map((a) => [a.key, a.write]),
   );

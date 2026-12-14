@@ -357,3 +357,48 @@ it('rejects invalid group reservations and dispatch widths', () => {
   }
   expect(() => lists.create(root, { capacity: 10, workgroupSize: 257 })).toThrow(RangeError);
 });
+
+it('checks scan dispatch width only when a consumer dispatches', () => {
+  const { root } = recordingRoot({ limits: { maxComputeWorkgroupsPerDimension: 4 } });
+  using live = lists.create(root, { capacity: 65, workgroupSize: 16, draws: [{ vertexCount: 3 }] });
+  const pass = root.createCommandEncoder().beginComputePass();
+  live.compact(pass);
+  const group = live.group(0);
+  group.draw({ drawIndirect() {}, drawIndexedIndirect() {} });
+  expect(() => group.dispatch(pass)).toThrow('The largest capacity it allows is 64.');
+  expect(() => live.dispatch(pass, 0)).toThrow('lists.create needs 5 workgroups');
+  pass.end();
+});
+
+it('checks option keys even when the object itself looks like a handle', () => {
+  const { root } = recordingRoot();
+  const injectable = { capacity: 8, inject() {}, typo: true };
+  const disposable = { capacity: 8, [Symbol.dispose]() {}, typo: true };
+  // @ts-expect-error -- inject does not exempt the top-level options
+  lists.create(root, injectable).destroy();
+  // @ts-expect-error -- disposal does not exempt the top-level options
+  lists.create(root, disposable).destroy();
+});
+
+it('filters an existing list without repeating capacity', async () => {
+  const { root } = recordingRoot();
+  const upstream = lists.create(root, { capacity: 16 });
+  const filtered = lists.create(root, {
+    list: upstream.group(0),
+    alive: (i) => {
+      'use gpu';
+      return (i & 1) === 0;
+    },
+    draws: [{ vertexCount: 3 }],
+  });
+  expect(filtered.capacity).toBe(16);
+  await filtered.initAsync();
+  const encoder = root.createCommandEncoder();
+  const pass = encoder.beginComputePass();
+  upstream.compact(pass);
+  filtered.compact(pass);
+  pass.end();
+  encoder.submit();
+  filtered.destroy();
+  upstream.destroy();
+});

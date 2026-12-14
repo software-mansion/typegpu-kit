@@ -1,4 +1,4 @@
-import type { TgpuCommandEncoder, TgpuComputePass } from 'typegpu';
+import type { TgpuCommandEncoder, TgpuComputePass, TgpuComputePipeline } from 'typegpu';
 
 interface EncoderOptions {
   /** Records the dispatches as a single compute pass on this encoder. Nothing is submitted */
@@ -16,6 +16,7 @@ interface PassOptions {
 export type RunOptions = EncoderOptions | PassOptions;
 
 export interface Sorter {
+  readonly pipelines: readonly TgpuComputePipeline[];
   /** Number of elements this sorter was created for */
   readonly size: number;
   /** Eagerly initializes every pipeline synchronously. Calling this is optional */

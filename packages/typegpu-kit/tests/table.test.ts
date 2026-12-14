@@ -779,7 +779,10 @@ it('borrows both parts without a GPU allocation or a destroy handle', () => {
   const { root, log } = recordingRoot();
   const owner = table.create(root, Enemy, { capacity: 8, history: true });
   const before = log.counts();
-  const sparse: table.Live = owner;
+  // @ts-expect-error -- pass owner.live(), not the table itself
+  const raw: table.Live = owner;
+  void raw;
+  const sparse: table.Live = owner.live();
   expect(sparse.alive).toBe(owner.gpu.alive);
   const rows: table.Rows<typeof Enemy> = table.view(Enemy, owner.buffers);
   expect(rows.capacity).toBe(8);

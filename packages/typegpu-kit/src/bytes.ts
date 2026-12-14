@@ -82,6 +82,9 @@ export function writerOf(schema: d.BaseData, name: string): Writer {
 
     return (views, offset, value) => {
       const vector = value as ArrayLike<number>;
+      if (vector.length < count) {
+        throw new RangeError(`'${name}' needs ${count} components, got ${vector.length}.`);
+      }
       for (let i = 0; i < count; i++) writeScalar(views, scalar, offset + i * 4, vector[i]);
     };
   }

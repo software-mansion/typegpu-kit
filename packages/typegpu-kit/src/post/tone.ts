@@ -11,7 +11,7 @@ import { d, std } from 'typegpu';
 /** This `'use gpu'` function maps linear colour to display range. */
 export type Tone = (color: d.v3f) => d.v3f;
 
-const LUMA = d.vec3f(0.2126, 0.7152, 0.0722);
+const LUMA = /* @__PURE__ */ d.vec3f(0.2126, 0.7152, 0.0722);
 
 /** Returns the relative luminance of a linear colour. */
 export const luminance = (color: d.v3f) => {
@@ -41,7 +41,7 @@ export const reinhard = (color: d.v3f) => {
 };
 
 // AgX base inset and outset matrices and log range, from Blender 4.0's AgX configuration
-const AGX_INSET = d.mat3x3f(
+const AGX_INSET = /* @__PURE__ */ d.mat3x3f(
   0.842479062253094,
   0.0423282422610123,
   0.0423756549057051,
@@ -52,7 +52,7 @@ const AGX_INSET = d.mat3x3f(
   0.0791661274605434,
   0.879142973793104,
 );
-const AGX_OUTSET = d.mat3x3f(
+const AGX_OUTSET = /* @__PURE__ */ d.mat3x3f(
   1.19687900512017,
   -0.0528968517574562,
   -0.0529716355144438,

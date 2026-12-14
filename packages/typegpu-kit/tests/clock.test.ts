@@ -180,3 +180,10 @@ describe('spring', () => {
     expect(() => clock.spring({ stiffness: 1, damping: Infinity })).toThrow('damping must be');
   });
 });
+
+it('keeps the cadence on schedule through invalid time steps', () => {
+  const ticks = clock.cadence({ hz: 2 });
+  expect(ticks.due(0)).toBe(true);
+  for (const dt of [0.25, NaN, Infinity, -1, 0]) expect(ticks.due(dt)).toBe(false);
+  expect(ticks.due(0.25)).toBe(true);
+});

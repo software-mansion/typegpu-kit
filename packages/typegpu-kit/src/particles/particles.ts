@@ -5,7 +5,7 @@ import * as history from '../history.ts';
 import * as passes from '../passes.ts';
 import * as pipelines from '../pipelines.ts';
 import * as sorter from '../sorter.ts';
-import { byStage, type Handle, type Inject } from '../inject.ts';
+import { byStage, checkDispatch, checkStorage, type Handle, type Inject } from '../inject.ts';
 import { memo } from '../memo.ts';
 import { type Depth, type DepthInput } from '../targets.ts';
 import { type Live, type List } from '../table.ts';
@@ -173,10 +173,9 @@ export interface Options<S extends Schema = typeof Particle> {
    */
   readonly step: number;
   /**
-   * Selects `add` for sparks and glow, `over` for dust, `translucent` for premultiplied-over
-   * blending without writing depth (`translucent: true`), or a custom blend state. Default `add`.
+   * Selects `add` for sparks and glow, `over` for dust, or a custom blend state. Default `add`.
    */
-  readonly blend?: 'add' | 'over' | 'translucent' | GPUBlendState;
+  readonly blend?: 'add' | 'over' | GPUBlendState;
   /** Selects 2D or 3D burst scatter. In 2D, velocities scatter in the xy plane. Default 3. */
   readonly dimensions?: 2 | 3;
   /** Limits bursts queued for one `spawn`. Default 64. */
@@ -268,10 +267,10 @@ export interface System extends Disposable {
   /** Returns whether slot `i` is alive, in any shader. */
   readonly alive: (i: number) => boolean;
   /**
-   * Returns the capacity and live test, filled, as a table's `live()` does. Spread it into a
-   * live lists, a grid, a picker or state machines: `grid.create(root, { ...flashes.live(), position })`.
+   * Returns the capacity and live test, filled, as a table's `live()` does. Spread it into
+   * the options for lists, a grid, a picker or state machines.
    */
-  live(): Live;
+  live(): Live<() => number>;
   /**
    * Returns where the drawing places slot `i` this frame: its position moved along its velocity
    * by the `ahead` of the last `compact`.
@@ -289,6 +288,11 @@ export interface System extends Disposable {
    * live count from the last `compact`; copy it with a readback to display it.
    */
   readonly args: TgpuBuffer<d.WgslArray<d.U32>> & IndirectFlag & StorageFlag;
+  /**
+   * Provides the compacted live-particle draw group, so ribbons or other drawings reuse this
+   * system's compaction without a second list.
+   */
+  readonly listed: lists.Draws;
   /** Compiles the spawn, step and compaction pipelines. Calling it is optional. */
   initAsync(compile?: pipelines.Compile): Promise<void>;
   /**
@@ -343,7 +347,7 @@ export type SpriteOptions<S extends Schema = typeof Particle> = Pick<
 
 export interface Pool<S extends Schema = typeof Particle> extends Omit<
   System,
-  'args' | 'compact' | 'drawing'
+  'args' | 'listed' | 'compact' | 'drawing'
 > {
   readonly root: TgpuRoot;
   /** Sets the offset along velocity for this frame and retains the preceding offset. */
@@ -555,6 +559,7 @@ export function pool<S extends Schema = typeof Particle>(
   if (!Number.isInteger(size) || size < 1 || size > 0xffffffff) {
     throw new RangeError('Particles need a positive u32 capacity.');
   }
+  checkDispatch(root, 'particles.pool', 'capacity', size, WORKGROUP);
 
   const Row = (options.particle ?? Particle) as unknown as typeof Particle;
   const ownKeys = Object.keys(Row.propTypes).filter((key) => !Object.hasOwn(fields, key));
@@ -569,9 +574,13 @@ export function pool<S extends Schema = typeof Particle>(
     ? d.struct({ ...BurstData.propTypes, own: Row }).$name('BurstData')
     : BurstData;
 
-  const poolBuffer = root.createBuffer(d.arrayOf(Row, size)).$usage('storage');
+  const rowsSchema = d.arrayOf(Row, size);
+  const burstsSchema = d.arrayOf(Queued, queueSize);
+  checkStorage(root, 'particles.pool', 'the particle ring', d.sizeOf(rowsSchema));
+  checkStorage(root, 'particles.pool', 'the burst queue', d.sizeOf(burstsSchema));
+  const poolBuffer = root.createBuffer(rowsSchema).$usage('storage');
   const headBuffer = root.createBuffer(d.atomic(d.u32)).$usage('storage');
-  const burstBuffer = root.createBuffer(d.arrayOf(Queued, queueSize)).$usage('storage');
+  const burstBuffer = root.createBuffer(burstsSchema).$usage('storage');
   const queued = root.createUniform(d.u32);
   // Create the buffers only spawns use now, so a first burst mid-run allocates nothing
   for (const buffer of [headBuffer, burstBuffer, queued.buffer]) root.unwrap(buffer);
@@ -796,8 +805,7 @@ export function pool<S extends Schema = typeof Particle>(
       for (const flowing of streams) {
         const due = Math.floor(flowing.owed);
         if (due <= 0) continue;
-        flowing.owed -= due;
-        queue(flowing.burst, due);
+        if (queue(flowing.burst, due)) flowing.owed -= due;
       }
       if (pending.length === inFlight) return;
       guard(true, pass, frame.encoder);
@@ -870,8 +878,9 @@ export function sprites<S extends Schema>(
 ): System['drawing'] {
   const { root, particle: particleAt, drawnParticle: drawnParticleAt } = source;
   const { list, draws, camera, blend = 'add' } = options;
-  if ('rows' in options || !!list === !!draws)
-    throw new Error('particles.sprites needs exactly one of list or draws.');
+  if ('rows' in options)
+    throw new Error('particles.sprites: replace `rows` with exactly one of `list` or `draws`.');
+  if (!!list === !!draws) throw new Error('particles.sprites needs exactly one of list or draws.');
   const slotAt = draws ? draws.instanceSlot : list.slot;
   const place = options.place ?? facing;
   const shade = options.shade ?? softDisc;
@@ -936,9 +945,7 @@ export function sprites<S extends Schema>(
     at,
     pixelOf: soft ? softPixelOf : pixelOf,
     color: passes.shaded,
-    ...(blend === 'translucent'
-      ? { translucent: true }
-      : { blend: typeof blend === 'string' ? pipelines.blend[blend] : blend }),
+    blend: typeof blend === 'string' ? pipelines.blend[blend] : blend,
     depthStencil: { depthWriteEnabled: false },
     primitive: { topology: 'triangle-strip' },
     ...(camera && { inject: () => camera.inject() }),
@@ -993,7 +1000,8 @@ export function create<S extends Schema = typeof Particle>(
   const { capacity: size, drawnParticle: drawnParticleAt } = system;
   const { order, camera } = options;
   const live = lists.create(root, { ...system.live(), draws: [{ vertexCount: 4 }] });
-  const drawing = sprites(system, { ...options, draws: live.group(0) });
+  const listed = live.group(0);
+  const drawing = sprites(system, { ...options, draws: listed });
   // Keys the live list after its count and the rest last, then sorts the list by the keys in place
   const sorting =
     order &&
@@ -1035,6 +1043,7 @@ export function create<S extends Schema = typeof Particle>(
   return {
     ...system,
     args: live.args,
+    listed,
     initAsync,
     drawing: { ...drawing, initAsync },
     compact(pass, by) {

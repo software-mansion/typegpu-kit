@@ -1005,3 +1005,28 @@ describe('eyeOf', () => {
     near(written(recording, recording.root.unwrap(orbit.uniform.buffer)).position, out);
   });
 });
+
+describe('layered camera', () => {
+  it('propagates reversed depth through its handle and fills', () => {
+    const { root } = recordingRoot();
+    const views = cameras.layered(root, 3, { reversed: true });
+    expect(views.reversed).toBe(true);
+
+    const check = tgpu.fn(
+      [],
+      d.u32,
+    )(() => {
+      'use gpu';
+      return d.u32(cameras.reversed.$ ? 1 : 0);
+    });
+    const wgsl = tgpu.resolve([
+      root.pipe(views.inject()).createComputePipeline({
+        compute: tgpu.computeFn({ workgroupSize: [1] })(() => {
+          'use gpu';
+          check();
+        }),
+      }),
+    ]);
+    expect(wgsl).toContain('return 1u');
+  });
+});

@@ -40,8 +40,8 @@ export type IndirectDraw =
   | { readonly vertexCount: number; readonly firstVertex?: number }
   | { readonly indexCount: number; readonly firstIndex?: number; readonly baseVertex?: number };
 
-/** Takes `span` only beside `alive`, as a table's `live()` gives them. */
-export type ScanOptions = ListOptions & {
+/** Takes `span` only beside `alive`, as a table's `live()` gives them, or `list` to filter an existing list. */
+export type ScanOptions = Omit<ListOptions, 'capacity'> & {
   /** Scans the source slots. Default `'scan'`. */
   readonly mode?: 'scan';
   readonly capacities?: never;
@@ -53,6 +53,12 @@ export type ScanOptions = ListOptions & {
   readonly group?: (i: number) => number;
 } & (
     | {
+        /**
+         * Sets the number of slots, including dead slots. Indices range from `0` to `capacity - 1`.
+         * Default the `list`'s capacity when `list` is given.
+         */
+        readonly capacity: number;
+        readonly list?: never;
         /**
          * Tests whether slot `i` holds a live row. A table supplies this through `live()`. Default
          * every slot is live.
@@ -67,7 +73,27 @@ export type ScanOptions = ListOptions & {
          */
         readonly span?: number | (() => number);
       }
-    | { readonly alive?: never; readonly span?: never }
+    | {
+        /**
+         * Sets the number of slots, including dead slots. Indices range from `0` to `capacity - 1`.
+         * Default the `list`'s capacity when `list` is given.
+         */
+        readonly capacity: number;
+        readonly list?: never;
+        readonly alive?: never;
+        readonly span?: never;
+      }
+    | {
+        /**
+         * Filters an existing list's live slots, taking its capacity, count and slot indices.
+         * Default none, which scans `0` to `capacity - 1`.
+         */
+        readonly list: List;
+        readonly capacity?: never;
+        /** Tests whether a listed slot stays in the new list. Default every listed slot. */
+        readonly alive?: (i: number) => boolean;
+        readonly span?: never;
+      }
   );
 
 export interface AppendOptions extends ListOptions {
@@ -75,6 +101,7 @@ export interface AppendOptions extends ListOptions {
   readonly mode: 'append';
   /** Reserves entries per group. Default `capacity` for each group. */
   readonly capacities?: readonly number[];
+  readonly list?: never;
   readonly alive?: never;
   readonly group?: never;
   readonly span?: never;
@@ -236,7 +263,9 @@ type Result<O extends Options> = (O extends { draws: readonly IndirectDraw[] }
   : unknown) &
   (O extends AppendOptions ? Append : Scan);
 
-/** Creates lists over source slots. Each group reserves its own region in the slot buffer.
+/**
+ * Creates lists over source slots. Each group reserves its own region in the slot buffer.
+ *
  * @returns lists you finish after producing entries and destroy after use
  */
 export function create<const O extends Options>(
@@ -244,25 +273,26 @@ export function create<const O extends Options>(
   options: Checked<O, Options> & Options,
 ): Result<O>;
 export function create(root: TgpuRoot, options: Options): Scan | Append {
+  const sourceList = options.mode === 'append' ? undefined : options.list;
   const {
-    capacity,
     alive,
     group: groupOf,
     firstInstance = false,
     workgroupSize = 64,
     label = 'live',
   } = options;
+  const capacity = sourceList ? sourceList.capacity : (options.capacity as number);
   const bounded = options.mode === 'append';
   const groups = options.groups ?? options.draws?.length ?? options.capacities?.length ?? 1;
   if (!Number.isInteger(capacity) || capacity < 1 || capacity > 0xffffffff) {
-    throw new RangeError('Lists need a positive u32 source capacity.');
+    throw new RangeError('lists.create: give a positive u32 source capacity.');
   }
   if (!Number.isInteger(groups) || groups < 1 || groups > MAX_GROUPS) {
-    throw new RangeError(`Live lists need 1 to ${MAX_GROUPS} groups, got ${groups}.`);
+    throw new RangeError(`lists.create: give 1 to ${MAX_GROUPS} groups, got ${groups}.`);
   }
   if (options.draws && options.draws.length !== groups) {
     throw new RangeError(
-      `Live lists have ${groups} groups but ${options.draws.length} draws; give one draw per group.`,
+      `lists.create: got ${groups} groups but ${options.draws.length} draws; give one draw per group.`,
     );
   }
   const draws = options.draws ?? Array.from({ length: groups }, () => ({ vertexCount: 0 }));
@@ -271,7 +301,7 @@ export function create(root: TgpuRoot, options: Options): Scan | Append {
     sizes.length !== groups ||
     sizes.some((n) => !Number.isInteger(n) || n < 1 || n > 0xffffffff)
   ) {
-    throw new RangeError('Give one positive u32 capacity per group.');
+    throw new RangeError('lists.create: give one positive u32 capacity per group.');
   }
   let total = 0;
   const offsets = sizes.map((n) => {
@@ -283,7 +313,7 @@ export function create(root: TgpuRoot, options: Options): Scan | Append {
   const limit = root.device.limits.maxStorageBufferBindingSize;
   if (slotBytes > limit || slotBytes > root.device.limits.maxBufferSize || total > 0xffffffff) {
     throw new RangeError(
-      `The live lists need ${slotBytes} bytes to hold ${total} entries in ${groups} groups. ` +
+      `lists.create: the slots need ${slotBytes} bytes to hold ${total} entries in ${groups} groups. ` +
         `The device limit \`maxStorageBufferBindingSize\` is ${limit} bytes. ` +
         'Use fewer groups, a smaller table, or request a higher limit.',
     );
@@ -298,7 +328,7 @@ export function create(root: TgpuRoot, options: Options): Scan | Append {
       )
   ) {
     throw new RangeError(
-      `Live lists require workgroupSize to be a valid device workgroup width, got ${workgroupSize}.`,
+      `lists.create: expected workgroupSize to be a valid device workgroup width, got ${workgroupSize}.`,
     );
   }
   // `compact` covers the capacity; `dispatch` covers only the rows a group lists
@@ -307,11 +337,13 @@ export function create(root: TgpuRoot, options: Options): Scan | Append {
   else checkDispatch(root, 'lists.create', 'capacity', capacity, WORKGROUP);
   if (firstInstance && !root.device.features.has('indirect-first-instance')) {
     throw new Error(
-      "Live lists with firstInstance need the device feature 'indirect-first-instance'. " +
+      "lists.create: lists with firstInstance need the device feature 'indirect-first-instance'. " +
         'Request it in requiredFeatures, or capture each group with live.slot(group, i).',
     );
   }
 
+  // Scan lists may only draw, so check the consumer width on their first dispatch.
+  let checkedDispatch = bounded;
   const bases = bounded ? tgpu.const(d.arrayOf(d.u32, groups), offsets) : undefined;
   const limits = bounded ? tgpu.const(d.arrayOf(d.u32, groups), sizes) : undefined;
   const drawWords = groups * ARGS_WORDS;
@@ -362,7 +394,7 @@ export function create(root: TgpuRoot, options: Options): Scan | Append {
   // the group, so reject this accessor instead of reading group 0
   const refuse = tgpu.comptime((): number => {
     throw new Error(
-      'lists: `instanceSlot` needs live lists created with `firstInstance: true`; read `slot(group, instanceIndex)` instead.',
+      'lists.create: `instanceSlot` needs live lists created with `firstInstance: true`; read `slot(group, instanceIndex)` instead.',
     );
   });
   const instanceSlot = (instanceIndex: number) => {
@@ -403,7 +435,7 @@ export function create(root: TgpuRoot, options: Options): Scan | Append {
   const counted = () => {
     if (published) return;
     throw new Error(
-      `Live lists '${label}' have no recorded list yet. Record \`compact(pass)\` after flushing the table, or \`finish(pass)\` after the kernels that build the lists. Do this before drawing or dispatching with the lists.`,
+      `lists.create: lists '${label}' have no recorded list yet. Record \`compact(pass)\` after flushing the table, or \`finish(pass)\` after the kernels that build the lists. Do this before drawing or dispatching with the lists.`,
     );
   };
 
@@ -415,7 +447,7 @@ export function create(root: TgpuRoot, options: Options): Scan | Append {
 
   const checkGroup = (g: number) => {
     if (!Number.isInteger(g) || g < 0 || g >= groups) {
-      throw new RangeError(`Invalid list group ${g}.`);
+      throw new RangeError(`lists.create: invalid list group ${g}.`);
     }
   };
 
@@ -498,6 +530,10 @@ export function create(root: TgpuRoot, options: Options): Scan | Append {
     },
 
     dispatch(pass, group) {
+      if (!checkedDispatch) {
+        checkDispatch(root, 'lists.create', 'capacity', capacity, workgroupSize);
+        checkedDispatch = true;
+      }
       counted();
       pass.dispatchWorkgroupsIndirect(dispatchBuffer, group * 12);
     },
@@ -567,6 +603,17 @@ export function create(root: TgpuRoot, options: Options): Scan | Append {
     'use gpu';
     const i = gid.x;
     let group = d.u32(groups);
+    if (sourceList !== undefined) {
+      let slotIndex = d.u32(0);
+      if (i < sourceList.count()) {
+        slotIndex = sourceList.slot(i);
+        if (alive === undefined || alive(slotIndex)) {
+          group = groupOf === undefined ? d.u32(0) : d.u32(groupOf(slotIndex));
+        }
+      }
+      list(group, slotIndex);
+      return;
+    }
     if (i < capacity) {
       if (alive === undefined || alive(i)) {
         group = groupOf === undefined ? d.u32(0) : d.u32(groupOf(i));

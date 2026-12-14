@@ -1,11 +1,12 @@
 /**
  * Describes the targets and outputs for passes that draw a scene. A renderer supplies vertex data,
  * data at each pixel and a draw call. The description builds its pipelines to write colour, depth
- * and outputs such as motion vectors. `pipe` supplies fills shared by those pipelines, such as a
- * camera. Passes can draw into the canvas alone, a set of targets or a depth-only shadow map.
+ * and outputs such as motion vectors. `camera` supplies the camera beneath drawings, and `pipe`
+ * supplies fills shared by those pipelines. Passes can draw into the canvas alone, a set of targets
+ * or a depth-only shadow map.
  *
  * @module
- * @injects member what was piped into it, such as the camera, for a drawing's kernels per
+ * @injects member the camera and fills from `beneath` and `pipe`, for a drawing's kernels per
  * description
  * @binds 0 storage: what is piped in binds what its own `@binds` say
  * @binds 1 uniform: `passes.layer`, the layer drawn, in a pipeline of a description drawn into
@@ -240,10 +241,10 @@ export const depthOnly = /* @__PURE__ */ tgpu.slot(false);
  */
 export const layerCount = /* @__PURE__ */ tgpu.slot(1);
 
-const Layering = /* @__PURE__ */ /* @__PURE__ */ tgpu
+const Layering = /* @__PURE__ */ tgpu
   .bindGroupLayout({ layer: { uniform: d.u32 } })
   .$name('layering');
-const layered = /* @__PURE__ */ /* @__PURE__ */ /* @__PURE__ */ tgpu
+const layered = /* @__PURE__ */ tgpu
   .fn(
     [],
     d.u32,
@@ -590,6 +591,8 @@ interface DrawingPass<A, W> extends Injectable {
   readonly depthOnly: boolean;
   /** Reports the depth comparison drawings use unless their `depthStencil` overrides it. */
   readonly depthCompare: GPUCompareFunction;
+  /** Reports whether the description uses reversed depth. */
+  readonly reversed: boolean;
   /** Reports the number of samples per pixel for every target. */
   readonly samples: number;
   /**
@@ -610,8 +613,8 @@ interface DrawingPass<A, W> extends Injectable {
    */
   readonly layers: number;
   /**
-   * Fills shader accessors for kernels built by a drawing for this description: the fills given to
-   * `beneath`, then the piped fills such as the camera.
+   * Fills shader accessors for kernels built by a drawing for this description: the camera and
+   * fills given to `beneath`, then the piped fills.
    */
   inject(): Inject;
   /**
@@ -664,8 +667,8 @@ export type Description<A = Plan, W = Writes> = Into<A, W> & Recording<A, W>;
 interface Recording<A, W> extends Disposable {
   /**
    * Adds `fill` after existing fills and returns a description of the same passes. Piped fills
-   * take precedence over a drawing's own. For example, `passes.create(…).pipe(view.inject())` uses
-   * the camera from `view`.
+   * take precedence over a drawing's own. For example, `passes.create(root, …).pipe(fill)`
+   * overrides a drawing's fills; pass `camera: view` in the plan for the pass's camera.
    */
   pipe(fill: Inject): Description<A, W>;
   /**
@@ -872,6 +875,7 @@ function describe(
     depthFormat: layout.depth?.format,
     depthOnly: !layout.attachments.length,
     depthCompare: layout.depthCompare,
+    reversed: layout.reversed,
     samples,
 
     get enabled() {

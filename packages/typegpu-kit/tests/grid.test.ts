@@ -108,7 +108,7 @@ describe('grid', () => {
     expect(() => {
       // @ts-expect-error -- dense inputs use list
       grid.create(root, { ...common, rows: list });
-    }).toThrow('either list or a live source');
+    }).toThrow('spread `...table.live()`');
   });
 
   it('lets a kernel walk it with nothing piped', () => {
@@ -216,8 +216,29 @@ describe('grid', () => {
   it('refuses a sight of 0 and a capacity past the device, but sorts a box of more cells', () => {
     expect(() => setup({ sight: 0 })).toThrow('grid.create: `sight` must be above 0, got 0.');
     expect(() => setup({ capacity: 257 }, 4)).toThrow('The largest capacity it allows is 256.');
-    // 16 lines and 16 blocks, while only those holding items are dispatched
-    const { root, cells } = setup({ size: d.vec3f(16, 2, 16) }, 4);
+    const size = d.vec3f(16, 2, 16);
+    expect(() => setup({ size }, 4)).toThrow('occupied lines');
+    expect(() => setup({ size, blocks: true, binning: grid.radix }, 4)).toThrow('listed blocks');
+    // At most four lines can hold items, even in a box of many more cells.
+    const { root, cells } = setup({ size, capacity: 4 }, 4);
     step(root, cells);
   });
+});
+
+it('checks cell storage and the aligned item copies before allocating buffers', () => {
+  const { root, log } = recordingRoot({ limits: { maxStorageBufferBindingSize: 100 } });
+  const options = {
+    capacity: 8,
+    low: d.vec3f(),
+    sight: 1,
+    position: () => d.vec3f(),
+    alive: () => true,
+  };
+  expect(() => grid.create(root, { ...options, size: d.vec3f(3) })).toThrow(
+    'cell ranges takes 216 bytes',
+  );
+  expect(() =>
+    grid.create(root, { ...options, size: d.vec3f(1), item: d.vec3f, itemOf: options.position }),
+  ).toThrow('item copies takes 128 bytes');
+  expect(log.counts().buffers).toBe(0);
 });

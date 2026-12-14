@@ -190,7 +190,7 @@ Each kit camera keeps a CPU copy of the view its uniform holds, for CPU work tha
 
 Both read the view the frame draws, as the last `update`, `write` or `jump` left it. They ignore the goal. A `custom` camera projects nothing before its first `write`. A function that takes the ray types it as `cameras.CpuRay`.
 
-A module that reads a camera of its own takes it as an argument and pipes it in, as `particles.create` does. [Meshes](/kit/meshes/) shows a vertex shader that reads it.
+A module that reads a camera of its own takes it as an option field and pipes it in, as `particles.create` does. [Meshes](/kit/meshes/) shows a vertex shader that reads it.
 
 ## Orbit controls
 
@@ -209,13 +209,11 @@ A module that reads a camera of its own takes it as an argument and pipes it in,
 
 </Rules>
 
-Here the primary button paints through the pointer and the secondary button orbits.
-
-For a binding the controls don't offer, write the goal yourself. `cameras.turn(goal, dx, dy, { sensitivity })` turns it by a drag as the controls do. `cameras.pan(goal, dx, dy, { height })` pans it, where `height` is the view's height in the units of the drag. Here a drag turns the view, a drag with Shift held pans it and the wheel zooms.
+For a binding the controls don't offer, write the goal yourself. `cameras.turn(goal, dx, dy, { sensitivity })` turns it by a drag as the controls do. `cameras.pan(goal, dx, dy, { height })` pans it, where `height` is the view's height in the units of the drag.
 
 WebKit and Firefox for Android report `movementX` and `movementY` as 0 for touch, so a binding for fingers takes the change in `clientX` and `clientY` between moves, as the controls do.
 
-On React Native, write `goal` from gesture handlers. Here the scene runs on the JS thread and `height` is the view's height in points. One finger turns the view and two pan it.
+On React Native, write `goal` from gesture handlers when the scene runs on the JS thread, passing the view's height in points to `cameras.pan`.
 
 A handler can't access a scene on another runtime. Write cumulative gesture values to a [`runtimes.cell`](/kit/web/#values-between-runtimes). Each frame, have the scene move the goal by the change in those values.
 

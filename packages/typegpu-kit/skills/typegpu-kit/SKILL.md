@@ -57,13 +57,13 @@ Look up each feature here before writing it. Each line names its modules and a f
   - A model whose files sit beside it: `gltf.load` (`@typegpu/kit/gltf`); [models in several files](../../docs/kit/gltf.md#models-in-several-files).
   - People, animals, walking characters, and a joint's position on the CPU: `poses` (`@typegpu/kit/poses`); [poses](../../docs/kit/instances.md#poses), [night-market/people.ts](../../docs/examples/night-market/people.ts).
   - Wires, cables, outlines, paths: `lines`; [survey-model/contours.ts](../../docs/examples/survey-model/contours.ts).
-  - Lines, joins and circles in a shader of your own: `polylineVariableWidth`, `lineVariableWidth`, `circle`; [lines](../../docs/kit/lines.md).
+  - Lines, joins and circles in a shader (`@typegpu/kit/geometry`): `polylineVariableWidth`, `lineVariableWidth`, `circle`; [lines](../../docs/kit/lines.md).
   - Trails: `trails`, or composable `trails.ribbon`; [trails](../../docs/kit/particles.md#trails), [solar-system/comets.ts](../../docs/examples/solar-system/comets.ts).
   - Smoke, sparks, dust, rain: `particles`, or `particles.pool` with `particles.sprites`; [night-market/rain.ts](../../docs/examples/night-market/rain.ts).
   - Lit, soft or sorted particles: `shade` piped with `light.inject()`, `soft` or `order`; [particles](../../docs/kit/particles.md).
   - Labels in the world and CPU text layout: `text` (`text.font`, `text.read`, `text.typesetter`); [star-map/label.ts](../../docs/examples/star-map/label.ts).
   - A font baked at build time: `bake` from `@typegpu/kit/fontBaker`; [baking a font](../../docs/kit/text.md#baking-a-font).
-  - A mesh or shader of your own: `meshes` and [passes](../../docs/kit/passes.md).
+  - A mesh or shader of your own: `meshes` (`@typegpu/kit/geometry`) and [passes](../../docs/kit/passes.md).
   - Native MRT pipelines with `out: pass.out` and `...pass.state`, or `depthTest` with sampled depth: [passes](../../docs/kit/passes.md).
   - Flat target sets (`screen.hdr`, `hdr.$`, `targets.pair`), shared `bindings` and `images`: [targets](../../docs/kit/targets.md), [bindings](../../docs/kit/targets.md#bindings).
   - A texture baked from a function of position: `images.baker`; [baker](../../docs/kit/images.md#baker).
@@ -72,7 +72,7 @@ Look up each feature here before writing it. Each line names its modules and a f
 - Input
   - Turn, pan and zoom: `cameras.orbit` and `web.orbitControls`, or `cameras.turn` and `cameras.pan` from any drag.
   - Custom camera projection or zero-root view: `cameras.define` and `cameras.project`; [a view for a pass](../../docs/kit/cameras.md#a-view-for-a-pass).
-  - Click, hover, box-select or exact-shape pick an object: `picker` (`box`, `pick`); [picker](../../docs/kit/readback.md#picker), [dominoes/topple.ts](../../docs/examples/dominoes/topple.ts).
+  - Click, hover or exact-shape pick an object: `picker` (`pick`); [picker](../../docs/kit/readback.md#picker), [dominoes/topple.ts](../../docs/examples/dominoes/topple.ts).
   - Rays through an off-axis or sheared projection: `cameras.custom`, `view.rayAt` and `cameras.rayOf`; [a camera of your own](../../docs/kit/cameras.md#a-camera-of-your-own).
   - The ground under the pointer: `web.pointer`, then `view.rayAt` and `cameras.hitHeight`.
   - DOM over a world point: `view.projectAt`, 0 to 1 across the surface, +y down, as `view.rayAt` takes.
@@ -97,9 +97,9 @@ Look up each feature here before writing it. Each line names its modules and a f
   - Part of a large array uploaded: `buffer.write(typed.buffer, { endOffset })`.
   - Optional collection of many resources: [`owner`](../../docs/concepts/modules.md#collecting-with-an-owner).
   - GPU time per pass (`timer.writes(frame)`): `profiler`; [profiler](../../docs/kit/testing.md#profiler).
-  - Every pass and dispatch timed on the page or React Native: `gpuDebug`, `GpuDebugPanel`; [GPU debug](../../docs/kit/testing.md#gpu-debug).
-  - Frames timed from code: `instrument`, `createRecorder`, `watchFrames`; [without the panel](../../docs/kit/testing.md#without-the-panel).
-  - Pipelines, their bindings per stage and late compiles, counted: `census`; [census](../../docs/kit/pipelines.md#census).
+  - Every pass and dispatch timed on the page or RN: `gpuDebug` (`@typegpu/kit/debug`), `GpuDebugPanel` (`@typegpu/kit/debug/gpuDebugPanel`); [GPU debug](../../docs/kit/testing.md#gpu-debug).
+  - Frames timed from code (`@typegpu/kit/debug/recording`): `instrument`, `createRecorder`, `watchFrames`; [without the panel](../../docs/kit/testing.md#without-the-panel).
+  - Pipelines, their bindings per stage and late compiles, counted: `census` (`@typegpu/kit/debug`); [census](../../docs/kit/pipelines.md#census).
   - Previous-frame transforms and vertex state for motion vectors: `history`; [history](../../docs/kit/passes.md#history).
 
 ## The shape of a program
@@ -161,7 +161,7 @@ A module others reuse borrows the root, asks for the smallest protocol (`Handle<
 
 ## Platforms
 
-Before writing code for Safari, Firefox or React Native, read [platforms](../../docs/platforms.md). On React Native, import subpaths such as `@typegpu/kit/frames`, and flat helpers from theirs, such as `@typegpu/kit/inject`. Specialist modules live on subpaths: `@typegpu/kit/gltf`, `@typegpu/kit/video`, `@typegpu/kit/impostors`, `@typegpu/kit/coroutines`, `@typegpu/kit/poses`.
+Before writing code for Safari, Firefox or React Native, read [platforms](../../docs/platforms.md). On React Native, import subpaths such as `@typegpu/kit/frames`, and flat helpers from theirs, such as `@typegpu/kit/inject`. Specialist modules live on subpaths: `@typegpu/kit/gltf`, `@typegpu/kit/video`, `@typegpu/kit/impostors`, `@typegpu/kit/coroutines`, `@typegpu/kit/poses`, `@typegpu/kit/geometry`, `@typegpu/kit/debug`.
 
 ## Testing
 

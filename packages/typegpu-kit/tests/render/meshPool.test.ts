@@ -725,3 +725,15 @@ describe('meshPool', () => {
     expect(read).toEqual([1]);
   });
 });
+
+it('rejects invalid texture image indices before reserving any mesh ranges', () => {
+  const { root } = recordingRoot();
+  using pool = meshPool.create(root, meshPool.roomFor([quad(), quad()]));
+  for (const image of [-1, 0.5, 1]) {
+    const invalid = quad({ textures: { color: { image } } });
+    expect(() => pool.add({ meshes: [quad(), invalid], images: [CHECKER] })).toThrow(
+      `Mesh 1 of the model uses image ${image}`,
+    );
+    expect(pool.meshes).toHaveLength(0);
+  }
+});

@@ -131,3 +131,15 @@ it('forwards the scoped compiler through an owner after an await', async () => {
   expect(seen).toEqual(['leaf']);
   own.destroy();
 });
+
+it('compiles what a nested owner took before and after it was added', async () => {
+  const own = owner();
+  const inner = owner();
+  const seen: string[] = [];
+  const first = inner({ initAsync: async () => void seen.push('first') });
+  own(inner);
+  const second = inner({ initAsync: async () => void seen.push('second') });
+  expect(own.warmables).toEqual([first, second]);
+  await pipelines.compile(own, { maxInFlight: 1 });
+  expect(seen).toEqual(['first', 'second']);
+});

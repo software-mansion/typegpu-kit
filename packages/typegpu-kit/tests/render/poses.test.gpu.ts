@@ -489,6 +489,20 @@ it('plays from a kernel as the CPU plays, at the time animate writes', async () 
   }
 });
 
+it('preserves the last submitted joint rows through a discarded animation', async () => {
+  const { root, figures, run } = await posing(legPoses());
+  const id = figures.add('bend', 0, { loop: false });
+  await run(0, id);
+  const first = await run(0.25, id);
+  const host = frames.manual();
+  const frame = host.begin(root.createCommandEncoder(), 0.5);
+  figures.animate(frame, 0.5);
+  host.settle(frame, 'discarded');
+  const next = await run(0.75, id);
+  expect(next.before[0]).toEqual(first.now[0]);
+  expect(next.now[0]).not.toEqual(first.now[0]);
+});
+
 it('keeps last frame in the other half, and both halves equal for a new pose', async () => {
   const { figures, run } = await posing(legPoses());
   const id = figures.add('bend', 0, { loop: false });

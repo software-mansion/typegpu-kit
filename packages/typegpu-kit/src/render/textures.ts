@@ -345,9 +345,7 @@ export function createTextures(root: TgpuRoot, custom?: Decode, anisotropy = 1) 
         const data = slots[slot];
         if (!data) return defaults[slot];
 
-        const image = pictures[data.image];
-        if (!image) return Promise.reject(new Error(`The model has no image ${data.image}.`));
-        return upload(image, COLORS[slot]);
+        return upload(pictures[data.image], COLORS[slot]);
       });
 
       return settled(pending).then((loaded) => {

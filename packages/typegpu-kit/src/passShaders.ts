@@ -218,7 +218,7 @@ function fragmentOf<V extends VertexStruct, P>(
       let biasedDepth = deep;
       if (biased) {
         const slope = std.max(std.abs(std.dpdx(deep)), std.abs(std.dpdy(deep)));
-        biasedDepth = std.min(deep + slope * bias.slope + bias.constant, 1);
+        biasedDepth = std.clamp(deep + slope * bias.slope + bias.constant, 0, 1);
       }
       out[DEPTH] = biasedDepth;
     }

@@ -2,6 +2,7 @@ import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { meshes } from '@typegpu/kit/geometry';
 import { d, tgpu } from 'typegpu';
 import { expect, it } from 'vitest';
+import * as frames from '../../src/frames.ts';
 import * as meshPool from '../../src/render/meshPool.ts';
 import * as shading from '../../src/render/shading.ts';
 
@@ -81,5 +82,19 @@ it('unfolds normals, reconstructs world coordinates and evaluates GGX', async ()
   expect(folded.z).toBeCloseTo(-0.8, 5);
   expect(folded.w).toBeCloseTo(0.25 / 0.8125 ** 2, 5);
   expect([...world]).toEqual([0.75, 0.375, 0.25, 1]);
+  root.destroy();
+});
+
+it('bakes the reserved mesh even when its frame is discarded', async () => {
+  const root = await gpuRoot();
+  const shape = meshes.box();
+  const pool = meshPool.create(root, meshPool.roomFor([shape]));
+  const host = frames.manual();
+  const frame = host.begin(root.createCommandEncoder(), 0);
+  const mesh = pool.add(shape, frame);
+  host.settle(frame, 'discarded');
+  expect(pool.meshes).toEqual([mesh]);
+  const indices = await pool.indices.read();
+  expect(new Set(indices).size).toBe(shape.vertexCount);
   root.destroy();
 });

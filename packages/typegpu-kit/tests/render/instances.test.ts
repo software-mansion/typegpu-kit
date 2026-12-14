@@ -1742,4 +1742,40 @@ it('borrows a table, geometry and either a list or its indexed command', async (
   trees.add({ at: [1, 2, 3] });
   trees.flush();
   expect(pool.add(meshes.plane()).index).toBe(2);
+
+  // meshPool.source carries pool/mesh metadata so instances.from derives culling bounds without repeating pool
+  const culled = instances.from(root, trees, { ...options, draws, cull: true });
+  const builtCulled = into.add(culled);
+  await builtCulled.initAsync();
+  builtCulled.destroy();
+  culled.destroy();
+});
+
+it('compiles opaque instances against read-only depth and releases culling once', async () => {
+  const { root } = recordingRoot({ features: FIRST_INSTANCE });
+  const { pool, box, view, light } = scene(root);
+  const screen = targets.create(
+    root,
+    { width: 8, height: 8 },
+    {
+      color: { format: 'rgba8unorm' },
+      depth: { format: 'depth24plus' },
+    },
+  );
+  screen.fit();
+  const description = passes.create(root, {
+    color: screen.color,
+    depthTest: screen.depth,
+    camera: view,
+  });
+  const things = instances.create(root, pool, { capacity: 4 });
+  things.add(box);
+  const buffers = vi.spyOn(root, 'createBuffer');
+  description.add(things.renderer({ cull: true }).pipe(light.inject()));
+  await description.initAsync();
+  const destroys = buffers.mock.results.map(({ value }) => vi.spyOn(value, 'destroy'));
+  things.destroy();
+  description.destroy();
+  expect(destroys.length).toBeGreaterThan(0);
+  for (const destroy of destroys) expect(destroy.mock.calls.length).toBeLessThanOrEqual(1);
 });

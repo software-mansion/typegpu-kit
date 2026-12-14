@@ -41,3 +41,12 @@ it('refuses types the CPU cannot write, naming the field', () => {
   expect(() => writerOf(d.f16, 'heat')).toThrow("'heat' has type f16");
   expect(() => writerOf(Pose, 'pose')).toThrow("'pose.feet[]' has type vec2h");
 });
+
+it('names a short vector before writing any of its components', () => {
+  const views = byteViews(new ArrayBuffer(16));
+  const write = writerOf(d.struct({ point: d.vec3f }), 'item');
+  expect(() => write(views, 0, { point: [1, 2] })).toThrow(
+    "'item.point' needs 3 components, got 2",
+  );
+  expect([...views.f32]).toEqual([0, 0, 0, 0]);
+});

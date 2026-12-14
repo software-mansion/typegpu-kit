@@ -1,6 +1,6 @@
 /**
  * Sorts items into a neighbour grid each step. Kernels find neighbours by visiting nearby cells
- * instead of every item. Import it from `@typegpu/kit/grid`.
+ * instead of every item.
  *
  * @module
  * @unstable
@@ -18,8 +18,7 @@ import {
   type TgpuRoot,
 } from 'typegpu';
 import * as pipelines from './pipelines.ts';
-import { checkDispatch } from './dispatchLimit.ts';
-import type { Inject } from './inject.ts';
+import { checkDispatch, checkStorage, type Inject } from './inject.ts';
 import type { Dispatches, IndirectDispatcher } from './lists.ts';
 import type { List, Live } from './table.ts';
 import * as sorter from './sorter.ts';
@@ -368,9 +367,11 @@ const noItems = (): never => {
  * Takes `span` only beside `alive`, as a table's `live()` gives them, and `itemOf` only beside
  * `item`.
  */
-export type Options<T extends d.AnyWgslData> = GridOptions &
+export type Options<T extends d.AnyWgslData> = LiveOptions<T> | ListOptions<T>;
+
+type WithItems<T extends d.AnyWgslData> = GridOptions &
   (
-    | {
+    | ({
         /**
          * Defines the data a walk reads for each item. `sort` copies it so kernels can move the
          * original items while walking. Default none: the grid keeps no copies, and a walk reads
@@ -382,19 +383,18 @@ export type Options<T extends d.AnyWgslData> = GridOptions &
          * @gpu
          */
         readonly itemOf: (i: number) => d.Infer<T>;
-      }
+      } & ([T] extends [never] ? never : unknown))
     | { readonly item?: never; readonly itemOf?: never }
-  ) &
-  (
-    | (Live & { readonly list?: never })
-    | {
-        /** Visits slots in list order before sorting. Default none, which requires `capacity` and `alive`. */
-        readonly list: List;
-        readonly capacity?: never;
-        readonly alive?: never;
-        readonly span?: never;
-      }
   );
+
+type LiveOptions<T extends d.AnyWgslData> = Live & { readonly list?: never } & WithItems<T>;
+type ListOptions<T extends d.AnyWgslData> = WithItems<T> & {
+  /** Visits slots in list order before sorting. Default none, which requires `capacity` and `alive`. */
+  readonly list: List;
+  readonly capacity?: never;
+  readonly alive?: never;
+  readonly span?: never;
+};
 
 interface GridOptions {
   /** Enables block queries and indirect dispatch over occupied blocks. Default false. */
@@ -526,14 +526,24 @@ export interface Grid<T extends d.AnyWgslData> extends Disposable {
  */
 export function create<T extends d.AnyWgslData = never>(
   root: TgpuRoot,
+  options: LiveOptions<T>,
+): Grid<T>;
+export function create<T extends d.AnyWgslData = never>(
+  root: TgpuRoot,
+  options: ListOptions<T>,
+): Grid<T>;
+export function create<T extends d.AnyWgslData = never>(
+  root: TgpuRoot,
   options: Options<T>,
 ): Grid<T> {
   const { list: source, low, size, sight, item, alive, position, itemOf, blocks: track } = options;
+  if ('rows' in options) {
+    throw new Error('grid.create: use `list` or spread `...table.live()` instead of `rows`.');
+  }
   if (
-    'rows' in options ||
-    (source === undefined
+    source === undefined
       ? alive === undefined
-      : options.capacity !== undefined || alive !== undefined || options.span !== undefined)
+      : options.capacity !== undefined || alive !== undefined || options.span !== undefined
   ) {
     throw new Error('grid.create: give either list or a live source.');
   }
@@ -549,15 +559,36 @@ export function create<T extends d.AnyWgslData = never>(
 
   // `size` arrives as f32, so 25.6 / 0.2 lands just above 128
   const across = (side: number) => Math.max(1, Math.ceil(side / sight - 1e-3));
-  const dims = d.vec3u(across(size.x), across(size.y), across(size.z));
+  if (!Number.isInteger(capacity) || capacity < 1) {
+    throw new RangeError(`grid.create: expected a positive integer capacity, got ${capacity}.`);
+  }
+  checkDispatch(root, 'grid.create', 'capacity', capacity, WORKGROUP);
+  const width = across(size.x);
+  const height = across(size.y);
+  const depth = across(size.z);
+  const lines = height * depth;
+  const nowhere = width * lines;
+  checkStorage(root, 'grid.create', 'the cell ranges', nowhere * 8);
+  if (binning === counting) {
+    checkStorage(root, 'grid.create', 'the cell counts', d.sizeOf(Tally(nowhere, lines)));
+    checkStorage(root, 'grid.create', 'the ranked slots', capacity * 8);
+    checkDispatch(root, 'grid.create', 'occupied lines', Math.min(capacity, lines), 1);
+  } else {
+    checkStorage(root, 'grid.create', 'the sorted slots', capacity * 4);
+  }
+  if (item)
+    checkStorage(root, 'grid.create', 'the item copies', d.sizeOf(d.arrayOf(item, capacity)));
+  const dims = d.vec3u(width, height, depth);
   const blocked = d.vec3u(
     Math.ceil(dims.x / BLOCK),
     Math.ceil(dims.y / BLOCK),
     Math.ceil(dims.z / BLOCK),
   );
   const blocks = blocked.x * blocked.y * blocked.z;
-  const nowhere = dims.x * dims.y * dims.z;
-  checkDispatch(root, 'grid.create', 'capacity', capacity, WORKGROUP);
+  if (track) {
+    const reached = Math.min(blocks, capacity * (2 * margin + 1) ** 3);
+    checkDispatch(root, 'grid.create', 'listed blocks', reached, 1);
+  }
 
   let sorted = false;
   const binned = () => {

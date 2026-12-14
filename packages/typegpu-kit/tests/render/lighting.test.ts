@@ -1114,6 +1114,14 @@ describe('lighting', () => {
         // @ts-expect-error a lighting without point shadows has none to cast
         lighting.create(root, { points: { table: lamps } }).pointShadow.cast([]);
       });
+
+      const inline = lighting.create(root, {
+        points: { table: lamps },
+        pointShadow: { count: 1, size: 64, resizable: true },
+      });
+      inline.pointShadow.setSize(128);
+      expect(inline.pointShadow.size).toBe(128);
+      inline.destroy();
     });
 
     it('frees the map and its views on destroy', () => {

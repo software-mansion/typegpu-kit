@@ -331,6 +331,15 @@ describe('recordingRoot', () => {
       "recordingRoot doesn't implement GPUDevice.importExternalTexture; run this test on gpuRoot from @typegpu/kit/testing/dawn.",
     );
   });
+
+  it('supports debug groups and markers on command encoders', () => {
+    const { device } = recordingRoot().root;
+    const encoder = device.createCommandEncoder();
+    encoder.pushDebugGroup('frame');
+    encoder.insertDebugMarker('step');
+    encoder.popDebugGroup();
+    device.queue.submit([encoder.finish()]);
+  });
 });
 
 describe('offscreenSurface', () => {

@@ -292,17 +292,17 @@ describe('text', () => {
     expect(recording.log.shaders.at(-1)).toMatch(/local: vec2f/);
   });
 
-  it('draws into the translucency targets in place of blending, as lines do', () => {
+  it('blends premultiplied over without depth writes by default', () => {
     const { root, view, sans } = setup();
     const { drawing } = text.create(root, sans, {
       camera: view,
       capacity: 1,
       length: 1,
-      blend: 'translucent',
+      blend: 'over',
     });
 
-    expect(drawing.translucent).toBe(true);
-    expect(drawing.blend).toBeUndefined();
+    expect(drawing.blend).toEqual(pipelines.blend.over);
+    expect(drawing.depthStencil).toEqual({ depthWriteEnabled: false });
   });
 
   it('blends over by default or adds, under its label or `text`', async () => {

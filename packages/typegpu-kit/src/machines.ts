@@ -40,6 +40,7 @@ import { unfilled, type Inject } from './inject.ts';
 import * as frames from './frames.ts';
 import * as lists from './lists.ts';
 import { memo } from './memo.ts';
+import type { Live } from './table.ts';
 import { named } from './named.ts';
 
 declare const stateBrand: unique symbol;
@@ -543,7 +544,8 @@ export function run<N extends string, K extends string, E extends string>(
     }),
   ) as Running<N, K, E>['send'];
 
-  const step = (dt: number) => {
+  const step = (elapsed: number) => {
+    const dt = Number.isFinite(elapsed) && elapsed > 0 ? elapsed : 0;
     // Events sent by hooks must wait until the next step
     const taken = inbox;
     inbox = taking;
@@ -727,7 +729,7 @@ export interface Options<N extends string = string, L extends string = string> {
    * `live()`. Skips the slots above it. Default `capacity`.
    * @cpu
    */
-  readonly span?: () => number;
+  readonly span?: Live['span'];
   /**
    * Draws a number in [0, 1) for row `i` at each step, for transitions with a chance or rate.
    * `tick` counts steps from a random start and wraps below 2^24. Also supplies the definition's
@@ -746,6 +748,11 @@ export interface Options<N extends string = string, L extends string = string> {
    */
   readonly lists?: readonly State<NoInfer<N>, L>[];
   /**
+   * Optional indirect draws per listed state, turning each named `lists[state]` into a
+   * `lists.Draws & lists.Dispatches` handle. Keys must appear in `lists`. Default none.
+   */
+  readonly draws?: Partial<Record<NoInfer<L>, lists.IndirectDraw>>;
+  /**
    * Draws a number in [0, 1) to set the initial roll tick of a row started from the CPU. Default
    * `Math.random`.
    * @cpu
@@ -759,6 +766,7 @@ export interface Machines<
   K extends string,
   E extends string,
   L extends K = never,
+  D extends L = never,
 > extends Disposable {
   /** Holds the definition the rows run, from `machines.define`. */
   readonly definition: Definition<N, K, E>;
@@ -767,7 +775,9 @@ export interface Machines<
   /** Reports the step duration in seconds, from the `step` option. */
   readonly dt: number;
   /** Lists the rows in each requested state by name after the last step. */
-  readonly lists: { readonly [P in L]: lists.Dispatches };
+  readonly lists: {
+    readonly [P in L]: P extends D ? lists.Draws & lists.Dispatches : lists.Dispatches;
+  };
   /**
    * Provides the definition's `state`, `since`, `send` and `start` bound to these rows, such as
    * `gaits.gpu.state(i)`. `start` needs `kernelStarts`.
@@ -782,7 +792,7 @@ export interface Machines<
    * Adds `fill` to the step pipeline, such as a table's `inject()` for guards and hooks. Returns
    * the same rows with that fill.
    */
-  pipe(fill: Inject): Machines<N, K, E, L>;
+  pipe(fill: Inject): Machines<N, K, E, L, D>;
   /**
    * Starts row `slot` in `state` when the CPU writes are uploaded. Defaults to the first state.
    * Runs `enter` at the next step.
@@ -845,11 +855,17 @@ function hookFn(label: string, states: readonly Compiled[], hook: 'enter' | 'exi
  * spread into the options with its capacity
  * @returns rows you step at each fixed step and destroy
  */
-export function create<N extends string, K extends string, E extends string, L extends K = never>(
+export function create<
+  N extends string,
+  K extends string,
+  E extends string,
+  L extends K = never,
+  D extends Partial<Record<L, lists.IndirectDraw>> = {},
+>(
   root: TgpuRoot,
   def: Definition<N, K, E>,
-  options: Options<N, L>,
-): Machines<N, K, E, L> {
+  options: Options<N, L> & { readonly draws?: D },
+): Machines<N, K, E, L, Extract<keyof D, L>> {
   const {
     capacity,
     step: dt,
@@ -858,6 +874,7 @@ export function create<N extends string, K extends string, E extends string, L e
     roll = randomRoll,
     kernelStarts = false,
     lists: selected = [],
+    draws: stateDraws,
     random = Math.random,
   } = options;
   const parts = def['~parts'];
@@ -883,6 +900,14 @@ export function create<N extends string, K extends string, E extends string, L e
     }
     if (selected.indexOf(listed) !== k) {
       throw new Error(`${where}: lists has '${def.names[listed]}' twice.`);
+    }
+  }
+  if (stateDraws) {
+    const listedNames = new Set<string>(selected.map((state) => def.names[state]));
+    for (const key of Object.keys(stateDraws)) {
+      if (!listedNames.has(key)) {
+        throw new Error(`${where}: draws names '${key}', which is not in \`lists\`.`);
+      }
     }
   }
   const rowsBuffer = root
@@ -912,11 +937,32 @@ export function create<N extends string, K extends string, E extends string, L e
     .$name(`${name}_ticks`);
   const listed =
     selected.length > 0
-      ? lists.create(root, { capacity, groups: selected.length, label: `${name}_lists` })
+      ? lists.create(root, {
+          capacity,
+          groups: selected.length,
+          ...(stateDraws && {
+            draws: selected.map((state) => stateDraws[def.names[state] as L] ?? { vertexCount: 0 }),
+          }),
+          label: `${name}_lists`,
+        })
       : undefined;
   const views = Object.fromEntries(
-    selected.map((state, index) => [def.names[state], listed!.group(index)]),
-  ) as Machines<N, K, E, L>['lists'];
+    selected.map((state, index) => {
+      const stateName = def.names[state] as L;
+      const view = listed!.group(index);
+      if (!stateDraws || stateDraws[stateName]) return [stateName, view];
+      return [
+        stateName,
+        {
+          capacity: view.capacity,
+          workgroupSize: view.workgroupSize,
+          count: view.count,
+          slot: view.slot,
+          dispatch: view.dispatch,
+        },
+      ];
+    }),
+  ) as Machines<N, K, E, L, Extract<keyof D, L>>['lists'];
   const stepUniform = root.createUniform(d.struct({ dt: d.f32, count: d.u32 }), {
     dt,
     count: capacity,
@@ -1146,7 +1192,7 @@ export function create<N extends string, K extends string, E extends string, L e
     dirtyCount = 0;
   };
 
-  const make = (fills: Inject): Machines<N, K, E, L> => {
+  const make = (fills: Inject): Machines<N, K, E, L, Extract<keyof D, L>> => {
     const built = memo(() =>
       root
         .pipe(fills)
@@ -1180,7 +1226,7 @@ export function create<N extends string, K extends string, E extends string, L e
           flush(frame);
           steppedIn = encoder;
           frames.onSettle(frame, settle);
-          const rows = span ? Math.min(span(), capacity) : capacity;
+          const rows = Math.min(typeof span === 'function' ? span() : (span ?? capacity), capacity);
           if (rows !== count) {
             count = rows;
             stepUniform.patch({ count });

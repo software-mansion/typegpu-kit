@@ -183,7 +183,7 @@ selected.finish(pass);
 ## Limits
 
 - At most 256 groups are allowed. By default the slot list uses `groups × capacity × 4` bytes and must fit one storage binding, 128 MiB unless the device requests a higher limit. `create` throws if either limit is exceeded.
-- `compact` runs a thread a slot, 256 to a workgroup, so `create` throws past 256 times the device's `maxComputeWorkgroupsPerDimension`. `dispatch` runs a thread a listed row; past that many workgroups, the device skips it.
+- `compact` runs 256 threads per workgroup, so `create` checks `capacity` against that limit. Scan `dispatch` checks `capacity` at `workgroupSize` (so draw-only lists keep full capacity); append mode checks each group capacity at creation.
 - The order within a group changes between frames, so overlapping see-through instances may shimmer. Draw see-through groups in a stable order of your own.
 
 ## Workgroup
@@ -264,12 +264,6 @@ const brightest: workgroup.Monoid<typeof Sample> = {
 
 </Rules>
 
-### Appending from a kernel
-
-Use the default scan when you visit every slot. A kernel that discovers items as it runs can append from a branch instead. Create the lists with `mode: 'append'`, set `capacity` to cover the source slots and use `capacities` to reserve space per group. Call `append(g, slot)` for each result. Record `finish(pass)` once after the producers. It publishes the counts and resets the counters. Read `overflow(g)` in a shader to see how many entries the last finish dropped.
-
-Keep the object from `group(g)`. It implements `lists.Dispatches`, so a consumer can call `dispatch(pass)` and use `count()` and `slot(i)` in the kernel. With `draws` it also implements `lists.Draws`. Use `draw(pass)` and look up `instanceSlot(i)` in the vertex shader.
-
 ## Limits
 
 - `size` is a power of two.
@@ -326,12 +320,6 @@ Keys are `u32`, `i32` or `f32`. The sort takes eight bits of the key a pass, low
 `values` moves with the keys, element for element. It is usually each key's index, which a later kernel or draw reads its row through. The sort runs in place by default. With `out`, it writes the sorted keys and payload to other buffers and leaves `keys` and `values` as they were; this also saves the copy back that an odd number of passes ends with in place.
 
 `sort(pass)` records a count, a scan and a scatter per eight bits, and sets its own pipelines and bind groups. Record it in a compute pass after the kernel that writes the keys.
-
-### Appending from a kernel
-
-Use the default scan when you visit every slot. A kernel that discovers items as it runs can append from a branch instead. Create the lists with `mode: 'append'`, set `capacity` to cover the source slots and use `capacities` to reserve space per group. Call `append(g, slot)` for each result. Record `finish(pass)` once after the producers. It publishes the counts and resets the counters. Read `overflow(g)` in a shader to see how many entries the last finish dropped.
-
-Keep the object from `group(g)`. It implements `lists.Dispatches`, so a consumer can call `dispatch(pass)` and use `count()` and `slot(i)` in the kernel. With `draws` it also implements `lists.Draws`. Use `draw(pass)` and look up `instanceSlot(i)` in the vertex shader.
 
 ## Limits
 

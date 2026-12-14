@@ -29,7 +29,7 @@ import {
   type Stage as BaseStage,
 } from '../hosting.ts';
 import { checkDevice, surface as canvasSurface, type Surface as CanvasSurface } from '../native.ts';
-import { freeEach } from '../owned.ts';
+import { asError, freeEach } from '../owned.ts';
 import type { FixedSize } from '../targets.ts';
 import { relay, type Relay } from './relay.ts';
 import * as runtimes from './runtimes.ts';
@@ -77,25 +77,35 @@ export interface HostOptions<S extends Scene = Scene> extends BaseOptions<S, Can
 }
 
 /**
- * Hosts a scene on the runtime selected by `on`, with display-linked frames. Top-level functions
- * in `options` that are not worklets run on the React Native JS thread with copied arguments, so
- * `onScore: setScore` works from a worker. A scene that needs the result takes a worklet or runs
- * with `on: 'js'`. Device errors reach only the JS thread: with `on: 'js'` the host watches the
- * device, and elsewhere you listen with `hosting.watch(device, onError)`, as `useScene` does.
- * Throws unless exactly one of `device` and `root` is given. Off the JS thread, throws for a root,
- * for a device without `implicit-device-synchronization`, and for `createScene`, `maxRate`,
- * `onFrame` or `attach` functions that are not worklets.
+ * Hosts a scene on the runtime selected by `on`, with display-linked frames. If scene options are
+ * optional, call `host(createScene, hosting)`. Top-level functions in `options` that are not
+ * worklets run on the React Native JS thread with copied arguments, so `onScore: setScore` works
+ * from a worker. A scene that needs the result takes a worklet or runs with `on: 'js'`. Device
+ * errors reach only the JS thread: with `on: 'js'` the host watches the device, and elsewhere you
+ * listen with `hosting.watch(device, onError)`, as `useScene` does. Throws unless exactly one of
+ * `device` and `root` is given. Off the JS thread, throws for a root, for a device without
+ * `implicit-device-synchronization`, and for `createScene`, `maxRate`, `onFrame` or `attach`
+ * functions that are not worklets.
  *
  * @param createScene a worklet unless `on` is `'js'`, which calls the scene file's `createScene`
  * @param options the scene's third argument
  * @param hosting the device, the canvas's context and size, and where the scene runs
  * @returns a hosted scene you resize, send closures to and destroy
  */
+export function host<S extends Scene>(
+  createScene: CreateScene<Record<never, never>, S>,
+  hosting: HostOptions<S>,
+): Hosted<S>;
 export function host<Options, S extends Scene>(
   createScene: CreateScene<Options, S>,
   options: Options,
   hosting: HostOptions<S>,
+): Hosted<S>;
+export function host<Options, S extends Scene>(
+  createScene: CreateScene<Options, S>,
+  ...rest: [HostOptions<S>] | [Options, HostOptions<S>]
 ): Hosted<S> {
+  const [options, hosting] = rest.length === 1 ? [{} as Options, rest[0]] : rest;
   const {
     device,
     root: given,
@@ -106,7 +116,9 @@ export function host<Options, S extends Scene>(
     maxRate,
     onFrame,
     attach,
+    paused = false,
     onError,
+    onUncaptured,
     on = 'worker',
   } = hosting;
   const { pixelRatio, maxPixelRatio, size, format, alphaMode, usage, colorSpace, toneMapping } =
@@ -121,6 +133,7 @@ export function host<Options, S extends Scene>(
     ...(usage === undefined ? {} : { usage }),
     ...(colorSpace === undefined ? {} : { colorSpace }),
     ...(toneMapping === undefined ? {} : { toneMapping }),
+    ...(paused ? { paused } : {}),
   };
   const where = typeof on === 'string' ? `the ${on} runtime` : on.name;
 
@@ -177,11 +190,13 @@ export function host<Options, S extends Scene>(
     ...(maxRate ? { maxRate } : {}),
     ...(onFrame ? { onFrame } : {}),
     ...(attach ? { attach } : {}),
+    ...(elsewhere || !onUncaptured ? {} : { onUncaptured }),
   };
 
+  const runtimeName = runtime?.name;
   const fail = (error: unknown) => {
     'worklet';
-    report(error instanceof Error ? error : new Error(String(error)));
+    report(asError(error, runtimeName));
   };
 
   const create = async () => {
@@ -207,6 +222,7 @@ export function host<Options, S extends Scene>(
       const canvas = { getContext: () => context };
       surface = canvasSurface(root, canvas, surfaceOptions);
       surface.resize(width, height);
+      if (paused) vsync?.hold(true);
 
       return await stage(root, surface, createScene, sceneOptions, {
         ...staging,

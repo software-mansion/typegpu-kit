@@ -29,7 +29,7 @@ import {
 
 import { luminance, dither, neutral, type Tone } from './tone.ts';
 
-export const Settings = d.struct({
+export const Settings = /* @__PURE__ */ d.struct({
   /** Multiplies the source before tone mapping. */
   exposure: d.f32,
   /**
@@ -162,25 +162,29 @@ export interface RecordOptions extends profiler.Timed {
   readonly viewport?: Viewport;
 }
 
-const sourceLayout = tgpu.bindGroupLayout({ source: { texture: d.texture2d(d.f32) } });
-const glowLayout = tgpu.bindGroupLayout({ glow: { texture: d.texture2d(d.f32) } });
+const sourceLayout = /* @__PURE__ */ tgpu.bindGroupLayout({
+  source: { texture: d.texture2d(d.f32) },
+});
+const glowLayout = /* @__PURE__ */ tgpu.bindGroupLayout({
+  glow: { texture: d.texture2d(d.f32) },
+});
 
-const Regions = d.struct({ source: d.vec2f, glow: d.vec2f });
+const Regions = /* @__PURE__ */ d.struct({ source: d.vec2f, glow: d.vec2f });
 
 const outside = (): never => {
   throw new Error(
     'Call `finish.picture` and `finish.glow` only from the `grade` callback of `finish.create`.',
   );
 };
-const settingsOf = tgpu.accessor(Settings, outside);
-const regionsOf = tgpu.accessor(Regions, outside);
-const samplerOf = tgpu.accessor(d.sampler(), outside);
-const sharp = tgpu.slot(false);
-const glowing = tgpu.slot(false);
-const adapting = tgpu.slot(false);
-const premultiplied = tgpu.slot(false);
-const before = tgpu.slot<Pixel | null>(null);
-const toneOf = tgpu.slot<Tone | null>(neutral);
+const settingsOf = /* @__PURE__ */ tgpu.accessor(Settings, outside);
+const regionsOf = /* @__PURE__ */ tgpu.accessor(Regions, outside);
+const samplerOf = /* @__PURE__ */ tgpu.accessor(d.sampler(), outside);
+const sharp = /* @__PURE__ */ tgpu.slot(false);
+const glowing = /* @__PURE__ */ tgpu.slot(false);
+const adapting = /* @__PURE__ */ tgpu.slot(false);
+const premultiplied = /* @__PURE__ */ tgpu.slot(false);
+const before = /* @__PURE__ */ tgpu.slot<Pixel | null>(null);
+const toneOf = /* @__PURE__ */ tgpu.slot<Tone | null>(neutral);
 
 const sourceAt = (uv: d.v2f) => {
   'use gpu';
@@ -387,7 +391,7 @@ export function create(root: TgpuRoot, options: Options): Finish {
   };
 }
 
-export const ExposureSettings = d.struct({
+export const ExposureSettings = /* @__PURE__ */ d.struct({
   /**
    * Sets the average luminance the exposed picture aims for, as a geometric mean over the picture.
    * Must be above 0.
@@ -418,9 +422,9 @@ export const exposureDefaults: d.Infer<typeof ExposureSettings> = {
  * Provides the adapted exposure in shaders created from `root.pipe(eye.inject())`, the multiplier
  * a final pass with `exposure: eye` applies before its tone curve.
  */
-export const current = tgpu.accessor(
+export const current = /* @__PURE__ */ tgpu.accessor(
   d.f32,
-  unfilled('`finish.current`', 'eye', 'a `finish.exposure`'),
+  /* @__PURE__ */ unfilled('`finish.current`', 'eye', 'a `finish.exposure`'),
 );
 
 export interface ExposureOptions {
@@ -475,7 +479,7 @@ const THREADS = 256;
 /** Counts darker pixels as this luminance, so black areas do not drive exposure to infinity. */
 const DARKEST = 1e-4;
 
-const Step = d.struct({ region: d.vec2f, dt: d.f32, reset: d.u32 });
+const Step = /* @__PURE__ */ d.struct({ region: d.vec2f, dt: d.f32, reset: d.u32 });
 
 /**
  * Creates an exposure that adapts to the picture on the GPU. Each `record`

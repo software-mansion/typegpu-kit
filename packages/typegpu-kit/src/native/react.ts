@@ -14,8 +14,9 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { AppState, PixelRatio, type LayoutChangeEvent } from 'react-native';
 import type { CanvasRef } from 'react-native-webgpu';
 import { isWorkletFunction } from 'react-native-worklets';
-import { watch } from '../hosting.ts';
+import { watch, type CanvasOptions } from '../hosting.ts';
 import { teardown } from '../owned.ts';
+import type { FixedSize } from '../targets.ts';
 import * as runtimes from './runtimes.ts';
 import { useProvidedDevice } from './device.ts';
 import {
@@ -29,7 +30,7 @@ import {
 
 export type { CreateScene, Hosted, SceneRuntime, Scene, Stage } from './host.ts';
 
-export interface UseSceneOptions<S extends Scene = Scene> {
+export interface UseSceneOptions<S extends Scene = Scene> extends CanvasOptions {
   /**
    * Selects the scene runtime. Reuses the runtime when the scene restarts. Changing it restarts
    * the scene. Default `'worker'`, one per component named after `createScene`.
@@ -66,10 +67,22 @@ export interface UseSceneOptions<S extends Scene = Scene> {
    */
   readonly maxRate?: HostOptions<S>['maxRate'];
   /**
+   * Receives each uncaptured GPU error on the device and keeps the scene running, for an optional
+   * effect whose failure should not stop it. A lost device still stops the scene. Default none:
+   * the first uncaptured error stops it.
+   * @cpu
+   */
+  readonly onUncaptured?: (error: Error) => void;
+  /**
    * Caps drawing-buffer pixels per point. Changing it resizes the surface, as a new layout does,
    * without restarting the scene. Default 2.
    */
   readonly maxPixelRatio?: number;
+  /**
+   * Fixes the drawing-buffer size, as in `native.surface`. Changing it resizes the surface without
+   * restarting the scene. Default the layout size multiplied by the capped pixel ratio.
+   */
+  readonly size?: FixedSize;
   /**
    * Controls canvas transparency. Use `premultiplied` to show content behind the canvas. Changing
    * it restarts the scene. Default `opaque`.
@@ -112,8 +125,21 @@ export function useScene<Options extends object, S extends Scene>(
   options: Options,
   hosting: UseSceneOptions<S> = {},
 ): SceneHandle<S> {
-  const { on = 'worker', paused = false, optionalFeatures, maxPixelRatio, alphaMode } = hosting;
-  const { onFrame, maxRate } = hosting;
+  const {
+    on = 'worker',
+    paused = false,
+    optionalFeatures,
+    maxPixelRatio,
+    size: fixedSize,
+    format,
+    alphaMode,
+    usage,
+    colorSpace,
+    toneMapping,
+    onFrame,
+    maxRate,
+    onUncaptured,
+  } = hosting;
   const [canvas, setCanvas] = useState<CanvasRef | null>(null);
   const [ref] = useState(() => tracked<CanvasRef>(setCanvas));
   const [size, setSize] = useState<{ width: number; height: number }>();
@@ -127,10 +153,20 @@ export function useScene<Options extends object, S extends Scene>(
   const given = hosting.device ?? provided;
   const device = given ?? requested;
 
+  const stopped = paused || !active;
+  const stoppedRef = useRef(stopped);
+  stoppedRef.current = stopped;
+
   const latest = useRef(options);
   latest.current = options;
   const ratio = useRef(maxPixelRatio);
   ratio.current = maxPixelRatio;
+  const fixed = useRef(fixedSize);
+  fixed.current = fixedSize;
+  const uncaptured = useRef(onUncaptured);
+  uncaptured.current = onUncaptured;
+  const keepUncaptured = onUncaptured !== undefined;
+  const toneMappingMode = toneMapping?.mode;
 
   const report = useCallback(
     (next: unknown) =>
@@ -187,11 +223,12 @@ export function useScene<Options extends object, S extends Scene>(
     return () => subscription.remove();
   }, []);
 
-  const sized = size !== undefined;
+  const sized = size !== undefined || fixedSize !== undefined;
 
   useEffect(() => {
     const context = canvas?.getContext('webgpu');
-    if (!device || !size || !context) return;
+    const initial = size ?? fixed.current;
+    if (!device || !initial || !context) return;
 
     const name = createScene.name || 'TypeGPU Kit scene';
     const placement =
@@ -205,11 +242,15 @@ export function useScene<Options extends object, S extends Scene>(
 
     // Device error events reach only the JS thread. A device that fails before the host starts
     // gets none; a new device runs this effect again
-    const watching = watch(device, (next) => {
-      failed = true;
-      report(next);
-      hosted?.destroy();
-    });
+    const watching = watch(
+      device,
+      (next) => {
+        failed = true;
+        report(next);
+        hosted?.destroy();
+      },
+      keepUncaptured ? { onUncaptured: (next) => uncaptured.current?.(next) } : undefined,
+    );
 
     // Wait for the prior host to unconfigure this canvas before starting another
     void released.current
@@ -220,13 +261,21 @@ export function useScene<Options extends object, S extends Scene>(
           on: placement,
           device,
           context,
-          width: size.width,
-          height: size.height,
+          width: initial.width,
+          height: initial.height,
           pixelRatio: PixelRatio.get(),
+          paused: stoppedRef.current,
           ...(ratio.current === undefined ? {} : { maxPixelRatio: ratio.current }),
+          ...(fixed.current === undefined ? {} : { size: fixed.current }),
+          ...(format === undefined ? {} : { format }),
           ...(alphaMode === undefined ? {} : { alphaMode }),
+          ...(usage === undefined ? {} : { usage }),
+          ...(colorSpace === undefined ? {} : { colorSpace }),
+          ...(toneMappingMode === undefined ? {} : { toneMapping: { mode: toneMappingMode } }),
           ...(onFrame === undefined ? {} : { onFrame }),
           ...(maxRate === undefined ? {} : { maxRate }),
+          // With on: 'js', host watches the device too; ignore keeps it running while watching reports
+          ...(keepUncaptured && on === 'js' ? { onUncaptured: ignore } : {}),
           onError: (next) => live && report(next),
         });
         setScene(hosted);
@@ -247,8 +296,21 @@ export function useScene<Options extends object, S extends Scene>(
         return new Promise<never>(() => {});
       });
     };
-    // Layout and pixel ratio changes resize the surface without restarting the scene
-  }, [device, sized, canvas, createScene, on, alphaMode, report]);
+    // Layout, fixed size and pixel ratio changes resize the surface without restarting the scene
+  }, [
+    device,
+    sized,
+    canvas,
+    createScene,
+    on,
+    format,
+    alphaMode,
+    usage,
+    colorSpace,
+    toneMappingMode,
+    keepUncaptured,
+    report,
+  ]);
 
   useEffect(() => {
     if (scene && size) scene.resize(size.width, size.height);
@@ -259,7 +321,9 @@ export function useScene<Options extends object, S extends Scene>(
     scene?.setMaxPixelRatio(maxPixelRatio);
   }, [scene, maxPixelRatio]);
 
-  const stopped = paused || !active;
+  useEffect(() => {
+    scene?.send(sizeStage, fixedSize);
+  }, [scene, fixedSize?.width, fixedSize?.height, fixedSize?.pixelRatio]);
 
   useEffect(() => {
     if (!scene) return;
@@ -311,4 +375,14 @@ function latestFunctions<Options extends object>(latest: { readonly current: Opt
   }
 
   return result as Options;
+}
+
+function ignore() {}
+
+function sizeStage(
+  { surface }: { readonly surface: { setSize(size: FixedSize | undefined): void } },
+  next: FixedSize | undefined,
+) {
+  'worklet';
+  surface.setSize(next);
 }

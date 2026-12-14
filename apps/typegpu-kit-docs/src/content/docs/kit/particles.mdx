@@ -246,7 +246,7 @@ A system of custom fields needs its schema as `particle`. A parameter typed `par
 
 At each pixel, `particles.Seen` supplies world position and premultiplied colour. At each vertex, `particles.Corner` supplies clip `position`, `world` position, `local` quad coordinates and particle `slot`. A pass description can use outputs requiring only these values. Other outputs fail to type-check at `add`; remove them with `without`. See [Passes](/kit/passes/#what-each-target-gets) for target outputs.
 
-- They blend and test the depth without writing it, so draw them after the opaque renderers. With `blend: 'translucent'` they blend in draw order.
+- They blend and test the depth without writing it, so draw them after the opaque renderers. Use `blend: 'over'` for premultiplied-over blending in draw order.
 - `taa.motion` reconstructs the previous corner with the previous camera and `ahead`, subtracting a step for every `step` since that frame. Motion is velocity times the time between frames.
 - For particles born this frame, motion assumes a previous position extrapolated backward along velocity.
 - A system added to several descriptions, such as a scene's and the canvas's, draws the same particles into each.

@@ -20,7 +20,7 @@ import {
 import { onSettle, encoderOf, type Frame, type Outcome } from '../frames.ts';
 import { fitRegion, within, type FloatTexture, type Rendered, sourceOf } from './post.ts';
 
-export const Settings = d.struct({
+export const Settings = /* @__PURE__ */ d.struct({
   /**
    * Sets the fraction of current-frame colour to blend, from 0 to 1. Lower values smooth more
    * and respond more slowly to change.
@@ -145,7 +145,7 @@ export interface Taa extends Rendered, Disposable {
   enable(on: boolean): void;
   /** Resets history to the current frame, for example after a camera cut. */
   reset(): void;
-  /** Compiles the pipeline and binds both history textures. Calling it is optional. */
+  /** Compiles the pipeline. The first recording binds its source and histories. Calling it is optional. */
   initAsync(compile?: pipelines.Compile): Promise<void>;
   /**
    * Records the resolve after source and motion passes, then sets jitter for the next frame.
@@ -157,7 +157,7 @@ export interface Taa extends Rendered, Disposable {
   destroy(): void;
 }
 
-const Clips = d.struct({ current: d.vec4f, previous: d.vec4f });
+const Clips = /* @__PURE__ */ d.struct({ current: d.vec4f, previous: d.vec4f });
 
 /**
  * The unwritten-motion marker must exceed on-screen motion and be exact in `rg16float`. Such
@@ -231,19 +231,23 @@ const LARGEST = 65504;
 /** The most `reactive` takes away from history, so some always remains. */
 const RESPONSIVE = 0.9;
 
-const layout = tgpu.bindGroupLayout({
+const layout = /* @__PURE__ */ tgpu.bindGroupLayout({
   source: { texture: d.texture2d(d.f32) },
   history: { texture: d.texture2d(d.f32) },
 });
-const movingLayout = tgpu.bindGroupLayout({
+const movingLayout = /* @__PURE__ */ tgpu.bindGroupLayout({
   source: { texture: d.texture2d(d.f32) },
   motion: { texture: d.texture2d(d.f32) },
   history: { texture: d.texture2d(d.f32) },
 });
-const depthLayout = tgpu.bindGroupLayout({ depth: { texture: d.textureDepth2d() } });
-const reactiveLayout = tgpu.bindGroupLayout({ reactive: { texture: d.texture2d(d.f32) } });
+const depthLayout = /* @__PURE__ */ tgpu.bindGroupLayout({
+  depth: { texture: d.textureDepth2d() },
+});
+const reactiveLayout = /* @__PURE__ */ tgpu.bindGroupLayout({
+  reactive: { texture: d.texture2d(d.f32) },
+});
 
-const State = d.struct({
+const State = /* @__PURE__ */ d.struct({
   /** Measures the source region in texels. */
   region: d.vec2f,
   /** A value of 1 permits blending with history. */
@@ -251,7 +255,7 @@ const State = d.struct({
 });
 
 /** What a resolve at `size` gathers from the source pixels around an output pixel. */
-const Gathered = d.struct({
+const Gathered = /* @__PURE__ */ d.struct({
   /** Output pixels per source pixel. */
   ratio: d.vec2f,
   /** The output pixel's centre, in source pixels. */
@@ -651,6 +655,13 @@ export function create(root: TgpuRoot, options: Options): Taa {
     return d.vec4f(stored((current * now + previous * then) / (now + then)), deep);
   });
 
+  if (
+    view?.reversed !== undefined &&
+    options.reversed !== undefined &&
+    view.reversed !== options.reversed
+  ) {
+    throw new Error('taa: reversed disagrees with camera.reversed.');
+  }
   const viewed = view ? root.pipe(view.inject()) : root;
   const pipeline = (
     options.reversed === undefined ? viewed : viewed.with(cameras.reversed, options.reversed)
@@ -694,11 +705,10 @@ export function create(root: TgpuRoot, options: Options): Taa {
     }
     return held;
   });
-  const boundTo = (read: FloatTexture, both = false) => {
+  const boundTo = (read: FloatTexture) => {
     const motionTexture = moved?.output;
     const deep = dilated ? depth?.output : undefined;
     const quick = mask?.output;
-    if (both) bound(pictured(latest!, motionTexture, screen.even.output), deep, quick);
     return bound(pictured(latest!, motionTexture, read), deep, quick);
   };
   const into = passInto();

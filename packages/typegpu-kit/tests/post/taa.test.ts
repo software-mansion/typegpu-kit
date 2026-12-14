@@ -1,3 +1,4 @@
+import * as cameras from '../../src/cameras.ts';
 import * as frames from '../../src/frames.ts';
 import * as passes from '../../src/passes.ts';
 import * as targets from '../../src/targets.ts';
@@ -348,5 +349,23 @@ describe('taa', () => {
     aa.enable(false);
     frame();
     expect(offset()).toEqual([0, 0]);
+  });
+
+  it('rejects reversed option disagreeing with camera.reversed', () => {
+    const { root, screen } = setup();
+    const camera = cameras.orbit(root, {
+      size: { width: 64, height: 32 },
+      target: [0, 0, 0],
+      distance: 4,
+      reversed: true,
+    });
+    expect(() =>
+      taa.create(root, {
+        source: screen.hdr,
+        depth: screen.depth,
+        camera,
+        reversed: false,
+      }),
+    ).toThrow('camera.reversed');
   });
 });

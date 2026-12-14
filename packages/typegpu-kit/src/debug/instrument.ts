@@ -126,6 +126,10 @@ type TimestampSlot = {
   closed: boolean;
   /** Counts the slot's reads, so a batch from before the last one is left alone. */
   generation: number;
+  /** True while `readback.mapAsync` is in flight. */
+  mapping: boolean;
+  /** True once instrumentation was disposed; destroy when idle or settled. */
+  retired: boolean;
 };
 /** The passes of one encoder in a slot, in order, and how far that encoder got. */
 type TimestampBatch = {
@@ -186,6 +190,7 @@ const passes = new WeakMap<PassEncoder, GpuCommand>();
 const slotPools = new WeakMap<GPUDevice, TimestampSlot[]>();
 const slotsOf = new WeakMap<GPUDevice, TimestampSlot[]>();
 const openSlots = new WeakMap<GPUDevice, TimestampSlot>();
+const liveSlots = new Set<TimestampSlot>();
 
 /** Numbers passes so the dispatches split from one pass share its number. */
 let passCount = 0;
@@ -249,9 +254,53 @@ function acquireSlot({ device, hooks }: EncoderState): TimestampSlot | undefined
     batches: [],
     closed: false,
     generation: 0,
+    mapping: false,
+    retired: false,
   };
   slots.push(slot);
+  liveSlots.add(slot);
   return slot;
+}
+
+function destroySlot(slot: TimestampSlot) {
+  if (!liveSlots.delete(slot)) return;
+  if (openSlots.get(slot.device) === slot) openSlots.delete(slot.device);
+  const pool = slotPools.get(slot.device);
+  if (pool) {
+    const at = pool.indexOf(slot);
+    if (at >= 0) pool.splice(at, 1);
+  }
+  const slots = slotsOf.get(slot.device);
+  if (slots) {
+    const at = slots.indexOf(slot);
+    if (at >= 0) slots.splice(at, 1);
+  }
+  slot.querySet.destroy();
+  slot.resolve.destroy();
+  slot.readback.destroy();
+}
+
+function releaseSlots() {
+  for (const slot of liveSlots) {
+    slot.retired = true;
+    if (slot.mapping) continue;
+    const pool = slotPools.get(slot.device);
+    if (pool?.includes(slot)) {
+      destroySlot(slot);
+      continue;
+    }
+    if (openSlots.get(slot.device) === slot) openSlots.delete(slot.device);
+    slot.closed = true;
+    if (slot.batches.length > 0 && slot.batches.every(({ state }) => state === 'submitted')) {
+      readTimestamps(slot);
+    } else if (!slot.batches.some(({ state }) => state === 'finished')) {
+      destroySlot(slot);
+    } else {
+      void Promise.resolve(slot.device.queue?.onSubmittedWorkDone?.()).finally(() => {
+        if (!slot.mapping) destroySlot(slot);
+      });
+    }
+  }
 }
 
 /**
@@ -271,14 +320,17 @@ function readTimestamps(slot: TimestampSlot) {
   slot.generation++;
 
   const release = () => {
+    slot.mapping = false;
     Object.assign(slot, { passes: [], closed: false });
-    slotPools.get(slot.device)?.push(slot);
+    if (slot.retired) destroySlot(slot);
+    else slotPools.get(slot.device)?.push(slot);
   };
   if (reported.length === 0) return release();
 
+  slot.mapping = true;
   const report = () => {
     release();
-    slot.hooks.timed(reported);
+    if (!slot.retired) slot.hooks.timed(reported);
   };
   slot.readback.mapAsync(GPUMapMode.READ, 0, size).then(() => {
     const stamps = new BigUint64Array(slot.readback.getMappedRange(0, size));
@@ -1053,6 +1105,7 @@ export function instrument(options: InstrumentOptions = {}): Instrumentation {
       if (driving) endDrive(driving, new Error('The instrumentation was disposed.'));
       hooks = undefined;
       if (frames === 'animate') watchFrames(undefined);
+      releaseSlots();
       restore();
       instrumented = false;
     },

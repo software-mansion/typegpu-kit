@@ -143,7 +143,7 @@ const active = /* @__PURE__ */ tgpu.accessor(d.vec2f, outside);
 const filtering = /* @__PURE__ */ tgpu.accessor(d.sampler(), outside);
 
 /** Samples the active picture with linear filtering, stopping at its edge texels. */
-export const sample = /* @__PURE__ */ /* @__PURE__ */ tgpu.fn(
+export const sample = /* @__PURE__ */ tgpu.fn(
   [d.vec2f],
   d.vec4f,
 )((uv) => {
@@ -159,7 +159,7 @@ export const sample = /* @__PURE__ */ /* @__PURE__ */ tgpu.fn(
 });
 
 /** Returns one source texel in active picture coordinates. */
-export const texel = /* @__PURE__ */ /* @__PURE__ */ tgpu.fn(
+export const texel = /* @__PURE__ */ tgpu.fn(
   [],
   d.vec2f,
 )(() => {
@@ -206,6 +206,11 @@ export function create(
 ): Effect | TargetEffect | RenderedEffect {
   if ('target' in options && options.target !== undefined) {
     const { target: destination, ...rest } = options;
+    if (destination.transient) {
+      throw new Error(
+        'post.create cannot draw into a transient target. Set transient: false to preserve it.',
+      );
+    }
     const base = effect(root, { ...rest, format: destination.format });
     const into = passInto();
     const record: TargetEffect['record'] = (frame, timing) => {
@@ -222,6 +227,14 @@ export function create(
     };
     if ('output' in destination) {
       const rendered = destination as Destination & Rendered;
+      const fallbackRegion: SizeSource = {
+        get width() {
+          return rendered.output.props.size[0];
+        },
+        get height() {
+          return rendered.output.props.size[1] ?? 1;
+        },
+      };
       return {
         initAsync: base.initAsync,
         draw: base.draw,
@@ -230,7 +243,7 @@ export function create(
           return rendered.output;
         },
         get region() {
-          return rendered.region!;
+          return rendered.region ?? fallbackRegion;
         },
       };
     }

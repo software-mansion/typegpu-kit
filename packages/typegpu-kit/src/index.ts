@@ -20,6 +20,7 @@ export {
   type CpuView,
   type CustomCamera,
   type FlatCamera,
+  type LayeredCamera,
   type OrbitCamera,
 } from './cameras.ts';
 
@@ -112,11 +113,11 @@ export type { Baker, EncodedImage, Picture } from './images.ts';
 export * as bloom from './post/bloom.ts';
 export type { Bloom } from './post/bloom.ts';
 export * as dof from './post/dof.ts';
-export type { Dof } from './post/dof.ts';
+export type { Dof, Gather } from './post/dof.ts';
 export * as finish from './post/finish.ts';
 export type { Exposure, Finish } from './post/finish.ts';
 export * as post from './post/post.ts';
-export type { Fxaa } from './post/post.ts';
+export type { Effect, Fxaa, RenderedEffect, TargetEffect } from './post/post.ts';
 export * as taa from './post/taa.ts';
 export type { Taa } from './post/taa.ts';
 export * as tone from './post/tone.ts';

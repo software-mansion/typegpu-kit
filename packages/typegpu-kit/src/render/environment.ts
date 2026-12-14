@@ -12,7 +12,8 @@ import * as passes from '../passes.ts';
 import * as pipelines from '../pipelines.ts';
 import type * as profiler from '../profiler.ts';
 
-import { unfilled, type Inject } from '../inject.ts';
+import { unfilled, type Handle, type Inject } from '../inject.ts';
+import { memo } from '../memo.ts';
 import { randf } from '@typegpu/noise';
 import * as workgroup from '../workgroup.ts';
 import type { FloatTexture } from '../targets.ts';
@@ -51,12 +52,13 @@ export const defaults: d.Infer<typeof Settings> = { intensity: 1, rotation: 0, b
 export type LightFrom = (direction: d.v3f) => d.v3f;
 
 /**
- * This is what `add` takes: a texture or a `'use gpu'` function with its fills piped in. A texture
- * holds a 2D panorama in equirectangular projection, or a cube with six layers in WebGPU's order.
- * A panorama has +Y up, its centre facing +X and its left quarter facing −Z, as Blender writes it.
- * Its format must be filterable, such as `rgba16float`.
+ * This is what `add` takes: a texture, a texture handle (`{ output }`) such as a sampled target or
+ * video feed, or a `'use gpu'` function with its fills piped in. A texture holds a 2D panorama in
+ * equirectangular projection, or a cube with six layers in WebGPU's order. A panorama has +Y up,
+ * its centre facing +X and its left quarter facing −Z, as Blender writes it. Its format must be
+ * filterable, such as `rgba16float`.
  */
-export type Source = FloatTexture | LightFrom;
+export type Source = FloatTexture | Handle<FloatTexture> | LightFrom;
 
 /** This is a source made ready to bake by `add`. */
 export interface Prepared {
@@ -543,9 +545,8 @@ const farPlane = (far: number) => {
  * the scene's camera. It lies on the far plane and tests depth without writing it, so add it after
  * the opaque drawings, where early depth testing skips covered pixels, and before translucent ones.
  * It writes only colour: every other output, such as TAA's motion, keeps its clear value, as where
- * nothing drew. Depth must clear to 1, as it does by default, or to 0 in a description whose
- * `depthCompare` is `'greater'` or `'greater-equal'`. Pipe the function's fills in, such as
- * `tgpu.fn(f).pipe(sky.inject())`.
+ * nothing drew. Depth must clear to 1, as it does by default, or to 0 in a description with
+ * `reversed: true`. Pipe the function's fills in, such as `tgpu.fn(f).pipe(sky.inject())`.
  *
  * @param lightFrom a `'use gpu'` function from a direction to its light, such as `environment.backdrop`
  * @returns a drawing for `scene.add`
@@ -572,7 +573,7 @@ export function background(lightFrom: LightFrom, options: BackgroundOptions = {}
   const [standard, reversed] = [false, true].map(drawingFor);
   return {
     build(into) {
-      const drawing = into.depthCompare.startsWith('greater') ? reversed : standard;
+      const drawing = into.reversed ? reversed : standard;
       const bare = into.without(...Object.values(into.outputs));
       const drawn = bare.add(drawing);
       return {
@@ -957,7 +958,7 @@ export function create(root: TgpuRoot, options: Options = {}): Environment {
 
   const prepared = new WeakMap<
     Prepared,
-    { pipeline: TgpuComputePipeline; group?: TgpuBindGroup }
+    () => { pipeline: TgpuComputePipeline; group?: TgpuBindGroup }
   >();
   const kernels: TgpuComputePipeline[] = [halvingPipeline, prefilterPipeline, projectPipeline];
 
@@ -965,6 +966,27 @@ export function create(root: TgpuRoot, options: Options = {}): Environment {
     const pipeline = projected(source);
     kernels.push(pipeline);
     return pipeline;
+  };
+
+  const bindTexture = (texture: FloatTexture) => {
+    const [, , layers = 1] = texture.props.size;
+    if (layers === 6) {
+      const faces = texture.createView(d.textureCube(d.f32));
+      return {
+        pipeline: (cubePipeline ??= prepare(fromCube)),
+        group: root.createBindGroup(cubic, { source: faces }),
+      };
+    }
+    if (layers !== 1) {
+      throw new RangeError(
+        `An environment reads a 2D panorama or a cube of 6 layers. Received ${layers} layers.`,
+      );
+    }
+    const panorama = texture.createView(d.texture2d(d.f32));
+    return {
+      pipeline: (panoramaPipeline ??= prepare(fromPanorama)),
+      group: root.createBindGroup(panoramic, { source: panorama }),
+    };
   };
 
   const inject: Inject = (cfg) =>
@@ -991,37 +1013,35 @@ export function create(root: TgpuRoot, options: Options = {}): Environment {
 
     add(source) {
       const handle: Prepared = { '~prepared': true };
-      if (!isTexture(source)) {
-        prepared.set(handle, { pipeline: prepare(source) });
+      if (typeof source === 'function') {
+        const entry = { pipeline: prepare(source) };
+        prepared.set(handle, () => entry);
         return handle;
       }
-      const [, , layers = 1] = source.props.size;
-      if (layers === 6) {
-        const faces = source.createView(d.textureCube(d.f32));
-        prepared.set(handle, {
-          pipeline: (cubePipeline ??= prepare(fromCube)),
-          group: root.createBindGroup(cubic, { source: faces }),
-        });
+      if (isTexture(source)) {
+        const entry = bindTexture(source);
+        prepared.set(handle, () => entry);
         return handle;
       }
-      if (layers !== 1) {
-        throw new RangeError(
-          `An environment reads a 2D panorama or a cube of 6 layers. Received ${layers} layers.`,
-        );
+      if (source && typeof source === 'object' && 'output' in source) {
+        const spec = 'spec' in source ? (source as { spec?: { layers?: number } }).spec : undefined;
+        if (spec?.layers === 6) cubePipeline ??= prepare(fromCube);
+        else panoramaPipeline ??= prepare(fromPanorama);
+        const bound = memo((texture: FloatTexture) => bindTexture(texture));
+        prepared.set(handle, () => bound(source.output));
+        return handle;
       }
-      const panorama = source.createView(d.texture2d(d.f32));
-      prepared.set(handle, {
-        pipeline: (panoramaPipeline ??= prepare(fromPanorama)),
-        group: root.createBindGroup(panoramic, { source: panorama }),
-      });
-      return handle;
+      throw new TypeError(
+        'environment.add expects a texture, a texture handle with `output`, or a GPU function.',
+      );
     },
 
     bake(target, source, timed) {
-      const found = prepared.get(source);
-      if (!found) {
+      const resolve = prepared.get(source);
+      if (!resolve) {
         throw new Error('Call `add` on this environment before passing its source to `bake`.');
       }
+      const found = resolve();
       const pass = encoderOf(target).beginComputePass(timed ?? UNTIMED);
       pass.setPipeline(found.pipeline);
       if (found.group) pass.setBindGroup(found.group);

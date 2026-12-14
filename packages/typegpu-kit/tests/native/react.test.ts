@@ -42,6 +42,7 @@ const RN = fake.RuntimeKind.ReactNative;
 
 beforeEach(() => {
   fake.reset();
+  appState.currentState = 'active';
   fake.worklet(sky);
   started.length = 0;
   vi.stubGlobal('requestAnimationFrame', fake.requestAnimationFrame);
@@ -390,3 +391,82 @@ it('starts no host on a device that fails while the last host lets go of the can
   expect(started).toHaveLength(2);
   expect(context.configured).toBe(true);
 });
+
+it.each(['paused', 'background'] as const)(
+  'submits no GPU frames on mount when %s, until resumed',
+  async (reason) => {
+    if (reason === 'background') appState.currentState = 'background';
+    const frames: string[] = [];
+    const options = { label: 'sky', onFrame: (label: string) => frames.push(label) };
+    const { view, context, layout } = mountSky({
+      options,
+      settings: reason === 'paused' ? { paused: true } : {},
+    });
+
+    layout();
+    await fake.settle();
+    await display(0, 16);
+
+    expect(frames).toEqual([]);
+    expect(context.present).not.toHaveBeenCalled();
+
+    if (reason === 'paused') view.render({ options, settings: { paused: false } });
+    else appState.change('active');
+    await fake.settle();
+    await display(32);
+
+    expect(frames).toEqual(['sky']);
+    expect(context.present).toHaveBeenCalledOnce();
+  },
+);
+
+it.each(['worker', 'js'] as const)(
+  'forwards onUncaptured once and keeps the scene running on %s, and forwards canvas options and size',
+  async (on) => {
+    const events = new EventTarget();
+    const device = {
+      ...recordingDevice(),
+      addEventListener: events.addEventListener.bind(events),
+      removeEventListener: events.removeEventListener.bind(events),
+    } as GPUDevice;
+    const onUncaptured = vi.fn();
+    const frames: string[] = [];
+
+    const { view, context } = mountSky(
+      {
+        options: { label: 'sky', onFrame: (label) => frames.push(label) },
+        settings: {
+          on,
+          onUncaptured,
+          format: 'rgba16float',
+          usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+          colorSpace: 'display-p3',
+          toneMapping: { mode: 'extended' },
+          size: { width: 320, height: 180 },
+        },
+      },
+      device,
+    );
+    await fake.settle();
+
+    expect(context.configure).toHaveBeenCalledWith(
+      expect.objectContaining({
+        format: 'rgba16float',
+        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+        colorSpace: 'display-p3',
+        toneMapping: { mode: 'extended' },
+      }),
+    );
+    expect(context.canvas).toEqual({ width: 320, height: 180 });
+
+    events.dispatchEvent(
+      Object.assign(new Event('uncapturederror'), { error: { message: 'warn' } }),
+    );
+    await display(0);
+
+    expect(onUncaptured).toHaveBeenCalledOnce();
+    expect(onUncaptured.mock.calls[0]?.[0]).toMatchObject({ message: 'warn' });
+    expect(view.current.error).toBeUndefined();
+    expect(frames).toEqual(['sky']);
+  },
+);

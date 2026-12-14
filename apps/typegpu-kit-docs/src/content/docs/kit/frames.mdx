@@ -103,7 +103,7 @@ const loop = frames.create(root, (frame) => {
 });
 ```
 
-- Each registration runs once. An early submit reports `'submitted'` immediately, even if the recorder later throws. A failed submit or an abandoned recording reports `'discarded'`. A finished frame that never read the encoder lost nothing, so it reports `'submitted'`.
+- Each registration runs once. An early submit reports `'submitted'` immediately; a failed, abandoned or idle batch reports `'discarded'` to `onSettle`, while `afterSubmit` still runs on a completed idle frame.
 - Register callbacks only while recording. During a callback you can't record more commands or register more callbacks.
 - The loop runs all callbacks due, in registration order for each hook. If callbacks throw, a completed frame still counts. `run` rethrows the one error, or an `AggregateError` of every error in the frame, including the recorder's.
 - A `Frame` must provide both `onSettle` and `with`. Use [manual frames](#an-encoder-you-own) to get both when you supply the encoder.

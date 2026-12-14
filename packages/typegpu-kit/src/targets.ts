@@ -403,6 +403,12 @@ interface Backing {
 
 const internal = /* @__PURE__ */ Symbol('target');
 const FITTED = /* @__PURE__ */ Symbol.for('typegpu-kit:target-fitted');
+const viewTextures = /* @__PURE__ */ new WeakMap<GPUTextureView, GPUTexture>();
+
+/** @hidden */
+export function textureOfView(view: GPUTextureView): GPUTexture | undefined {
+  return viewTextures.get(view);
+}
 interface Source {
   root: TgpuRoot;
   current(): Backing;
@@ -474,6 +480,11 @@ function storageFormat(format: GPUTextureFormat) {
 function validate(root: TgpuRoot, name: string, spec: Spec) {
   if (reserved.some((key) => key === name))
     throw new Error(`'${name}' is a member of every set; rename the target.`);
+  if (spec.scale !== undefined && (!Number.isFinite(spec.scale) || spec.scale <= 0)) {
+    throw new RangeError(
+      `Target '${name}' requires scale to be a finite number above 0, got ${spec.scale}.`,
+    );
+  }
   const mipped = (spec.mips ?? 1) > 1;
   if (spec.transient && (spec.sampled || spec.storage || mipped))
     throw new Error(`Target '${name}' is transient. Leave sampling, storage and mip levels off.`);
@@ -521,27 +532,44 @@ function allocate(
     if (spec.sampled) usage.$usage('sampled');
     if (spec.storage) usage.$usage('storage');
     const raw = root.unwrap(output);
+    const trackView = (view: GPUTextureView) => {
+      viewTextures.set(view, raw);
+      return view;
+    };
     const backing: Backing = { output, raw, levels: [], layers: [] };
     if (spec.sampled && spec.format.endsWith('-stencil8')) {
-      backing.depth = raw.createView({
-        aspect: 'depth-only',
-        format: spec.format === 'depth24plus-stencil8' ? 'depth24plus' : 'depth32float',
-        dimension: layers > 1 ? '2d-array' : '2d',
-      });
+      backing.depth = trackView(
+        raw.createView({
+          aspect: 'depth-only',
+          format: spec.format === 'depth24plus-stencil8' ? 'depth24plus' : 'depth32float',
+          dimension: layers > 1 ? '2d-array' : '2d',
+        }),
+      );
     }
     if (spec.render !== false) {
       const one = layers > 1 ? ({ dimension: '2d', arrayLayerCount: 1 } as const) : {};
       for (let level = 0; level < mips; level++)
-        backing.levels.push(raw.createView({ ...one, baseMipLevel: level, mipLevelCount: 1 }));
+        backing.levels.push(
+          trackView(raw.createView({ ...one, baseMipLevel: level, mipLevelCount: 1 })),
+        );
       backing.layers.push(backing.levels[0]);
       for (let layer = 1; layer < layers; layer++)
-        backing.layers.push(raw.createView({ ...one, baseArrayLayer: layer }));
+        backing.layers.push(trackView(raw.createView({ ...one, baseArrayLayer: layer })));
     }
     return backing;
   } catch (error) {
     output.destroy();
     throw error;
   }
+}
+
+function checkResolution(value: number) {
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new RangeError(
+      `targets.create requires resolution to be a finite number above 0, got ${value}.`,
+    );
+  }
+  return Math.min(1, value);
 }
 
 /**
@@ -566,9 +594,9 @@ export function create(
   const memoryless = 'TRANSIENT_ATTACHMENT' in GPUTextureUsage;
   const maxSize = root.device.limits.maxTextureDimension2D;
   const { resolution: detail = 1 } = options;
+  if (typeof detail === 'number') checkResolution(detail);
   const fraction = () =>
-    Math.min(
-      1,
+    checkResolution(
       typeof detail === 'function' ? detail() : typeof detail === 'number' ? detail : detail.scale,
     );
   let width = 0;

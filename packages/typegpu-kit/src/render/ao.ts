@@ -148,7 +148,7 @@ export interface Ao extends Disposable {
   /** Share this texture with the passes that read visibility. */
   readonly part: bindings.AnyPart;
   /** Samples visibility at top-left active UV and positive eye distance. */
-  readonly at: (uv: d.v2f, distance: number) => number;
+  readonly sampleAt: (uv: d.v2f, distance: number) => number;
   /** Fills `ao.at` for pipelines created from the configuration it is piped into. */
   inject(): Inject;
   /** Compiles the trace and denoise pipelines. Calling it is optional. */
@@ -485,6 +485,7 @@ function make(root: TgpuRoot, options: Options | FromOptions, view?: cameras.Vie
       toEye = std.normalize(center * -1);
       spread = custom.radiusPixels(distance, uv, reach);
     } else {
+      if (cameras.reversed.$ ? z <= 0 : z >= 1) return d.vec4f(1, 0, 0, 0);
       const eye = cameras.current.$;
       const lens = cameras.lensOf(eye);
       w = d.vec2f(
@@ -492,7 +493,6 @@ function make(root: TgpuRoot, options: Options | FromOptions, view?: cameras.Vie
         (eye.viewProjection * d.vec4f(cameras.forwardOf(eye), 0)).w,
       );
       distance = cameras.distanceOf(eye, z);
-      if (cameras.reversed.$ ? z <= 0 : z >= 1) return d.vec4f(1, distance, 0, 0);
       const scale = d.vec2f(2, -2) / (lens * state.$.region);
       project = d.vec4f(scale, d.vec2f(-1, 1) / lens);
       center = placed(position.xy, distance, project, w);
@@ -661,7 +661,7 @@ function make(root: TgpuRoot, options: Options | FromOptions, view?: cameras.Vie
 
     part,
 
-    at: bilateral,
+    sampleAt: bilateral,
     inject: () => (cfg) => cfg.with(visibilityAt, bilateral),
 
     initAsync: (compile = pipelines.compile) => compile([traced, denoised]),

@@ -41,6 +41,8 @@ export interface SurfaceOptions extends CanvasOptions {
   readonly size?: FixedSize;
   /** Caps drawing-buffer pixels per CSS pixel unless `size` is set. Default 2. */
   readonly maxPixelRatio?: number;
+  /** Starts the surface paused, so `animate` skips frames until `resume`. Default false. */
+  readonly paused?: boolean;
 }
 
 export interface Surface extends Base {
@@ -72,6 +74,11 @@ export interface Surface extends Base {
    */
   setSize(size: FixedSize | undefined): void;
   /**
+   * Caps drawing-buffer pixels per CSS pixel, as `options.maxPixelRatio` does, and sizes the
+   * buffer again from the next `view()`. Pass `undefined` for the default 2.
+   */
+  setMaxPixelRatio(ratio: number | undefined): void;
+  /**
    * Pauses the surface for a canvas outside the viewport or a pause menu. Hidden tabs need no
    * call, because browsers stop their animation frames.
    */
@@ -102,7 +109,7 @@ export function surface(
   canvas: HTMLCanvasElement,
   options: SurfaceOptions = {},
 ): Surface {
-  const { maxPixelRatio = 2 } = options;
+  let maxRatio = checkRatio(options.maxPixelRatio ?? 2);
   const format = options.format ?? navigator.gpu.getPreferredCanvasFormat();
 
   const maxSize = root.device.limits.maxTextureDimension2D;
@@ -111,9 +118,17 @@ export function surface(
   const layout = {
     width: canvas.width,
     height: canvas.height,
-    pixelRatio: Math.min(window.devicePixelRatio || 1, maxPixelRatio),
+    pixelRatio: Math.min(window.devicePixelRatio || 1, maxRatio),
   };
   let fixed: Required<FixedSize> | undefined;
+  let measured:
+    | {
+        readonly width: number;
+        readonly height: number;
+        readonly device: boolean;
+        readonly ratio: number;
+      }
+    | undefined;
 
   const fix = (next: FixedSize | undefined) => {
     fixed = next && checkSize(next, maxSize, 'web.surface');
@@ -121,10 +136,16 @@ export function surface(
 
   const size = () => fixed ?? layout;
 
-  const apply = (nextWidth: number, nextHeight: number, ratio: number) => {
-    layout.width = clamp(nextWidth);
-    layout.height = clamp(nextHeight);
-    layout.pixelRatio = Math.min(ratio, maxPixelRatio);
+  const refit = () => {
+    if (!measured) {
+      layout.pixelRatio = Math.min(window.devicePixelRatio || 1, maxRatio);
+      return;
+    }
+    const { width, height, device, ratio } = measured;
+    const scale = device ? Math.min(1, maxRatio / ratio) : Math.min(ratio, maxRatio);
+    layout.width = clamp(width * scale);
+    layout.height = clamp(height * scale);
+    layout.pixelRatio = Math.min(ratio, maxRatio);
   };
 
   // Resizing clears the drawing buffer. The observer runs after drawing, so apply size changes
@@ -139,7 +160,15 @@ export function surface(
   const context = root.configureContext({ canvas, format, ...configuration(options) });
 
   const bounds = canvas.getBoundingClientRect();
-  apply(bounds.width * layout.pixelRatio, bounds.height * layout.pixelRatio, layout.pixelRatio);
+  if (bounds.width > 0 && bounds.height > 0) {
+    measured = {
+      width: bounds.width,
+      height: bounds.height,
+      device: false,
+      ratio: window.devicePixelRatio || 1,
+    };
+    refit();
+  }
   commit();
 
   const observer = new ResizeObserver(([entry]) => {
@@ -148,15 +177,20 @@ export function surface(
     const devicePixels = entry.devicePixelContentBoxSize?.[0];
 
     if (devicePixels) {
-      const scale = Math.min(1, maxPixelRatio / ratio);
-      apply(devicePixels.inlineSize * scale, devicePixels.blockSize * scale, ratio);
+      measured = {
+        width: devicePixels.inlineSize,
+        height: devicePixels.blockSize,
+        device: true,
+        ratio,
+      };
+      refit();
       return;
     }
 
     const css = entry.contentBoxSize[0];
     if (!css) return;
-    const scale = Math.min(ratio, maxPixelRatio);
-    apply(css.inlineSize * scale, css.blockSize * scale, ratio);
+    measured = { width: css.inlineSize, height: css.blockSize, device: false, ratio };
+    refit();
   });
 
   // On WebKit, pixel-ratio changes require a layout change to update the drawing-buffer size
@@ -179,7 +213,7 @@ export function surface(
     return current!;
   };
 
-  let paused = false;
+  let paused = options.paused ?? false;
   const destroy = () => {
     observer.disconnect();
     if (configured.get(canvas) !== destroy) return;
@@ -217,10 +251,25 @@ export function surface(
     },
 
     setSize: fix,
+
+    setMaxPixelRatio(next) {
+      maxRatio = checkRatio(next ?? 2);
+      refit();
+    },
+
     view,
     destroy,
     [Symbol.dispose]: destroy,
   };
+}
+
+function checkRatio(value: number): number {
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new RangeError(
+      `web.surface requires maxPixelRatio to be a finite number above 0, got ${value}.`,
+    );
+  }
+  return value;
 }
 
 export interface PacedOptions {

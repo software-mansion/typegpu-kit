@@ -55,8 +55,9 @@ async function visibilityAt(
   shapes: readonly passes.Drawing<typeof Vertex, unknown>[],
   normals: boolean,
   projection = mat4.perspective(0.8, 1, 0.1, 100),
+  reversed = false,
 ) {
-  const view = cameras.custom(root);
+  const view = cameras.custom(root, { reversed });
   const up: Vec3 = eye[0] === 0 && eye[2] === 0 ? [0, 0, -1] : [0, 1, 0];
   view.write(mat4.lookAt(eye, [0, 0, 0], up), projection);
 
@@ -74,8 +75,9 @@ async function visibilityAt(
       ? passes.create(root, {
           outputs: { normal: { target: early.normal, write: ao.normal } },
           depth: early.depth,
+          reversed,
         })
-      : passes.create(root, { depth: early.depth })
+      : passes.create(root, { depth: early.depth, reversed })
   ).pipe(view.inject());
   const drawn = shapes.map((shape) => prepass.add(shape as never));
   const occlusion = ao.create(root, {
@@ -225,5 +227,14 @@ it('reads custom depth at top-left UV and preserves eye distance through the den
   const data = await pixels(root, map.output);
   expect(data[1]).toBeCloseTo(1 + 1 / SIZE, 3);
   expect(data[(SIZE - 1) * SIZE * 2 + 1]).toBeCloseTo(3 - 1 / SIZE, 3);
+  root.destroy();
+});
+
+it('keeps the sky fully visible at an infinite reversed far plane', async () => {
+  const root = await gpuRoot();
+  const projection = mat4.perspectiveReverseZ(0.8, 1, 0.1, Infinity);
+  const sky = await visibilityAt(root, [0, 4, 0], [], false, projection, true);
+  expect(sky.visibility).toBe(1);
+  expect(sky.distance).toBe(0);
   root.destroy();
 });

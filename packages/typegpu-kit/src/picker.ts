@@ -1,9 +1,11 @@
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot, type TgpuUniform } from 'typegpu';
 import * as cameras from './cameras.ts';
+import type { Outcome } from './frames.ts';
 import { checkDispatch } from './dispatchLimit.ts';
 import type { Inject } from './inject.ts';
 import * as pipelines from './pipelines.ts';
 import { create as createReadback, type Readback } from './readback.ts';
+import type { Live } from './table.ts';
 import type { SizeSource } from './targets.ts';
 
 /** Marks a pick that found no candidate, as returned by `found`. */
@@ -77,7 +79,7 @@ export interface Options {
    * `capacity`.
    * @cpu
    */
-  readonly span?: () => number;
+  readonly span?: Live['span'];
   /**
    * Ranks candidates within reach, from 0 to 1. Keeps the lowest rank, then the lowest index among
    * ties. A negative rank turns the candidate down, so a rank can be the distance at which
@@ -114,7 +116,8 @@ export interface Picker extends Disposable {
   /**
    * Reads the picked candidate index to the CPU, or null if nothing was found. Capture after the
    * picker pass, then call `take()` or await `next()`. Without `hz`, each pick requests a copy for the
-   * next capture.
+   * next capture. If that frame is discarded, the next capture repeats the pick. If the frame is
+   * abandoned before capture, `next()` rejects when it reads the unevaluated pick.
    */
   readonly result: Readback<number | null>;
   /** Holds the reach setting. `patch` uploads only the fields you give it. */
@@ -178,7 +181,7 @@ export function create(root: TgpuRoot, options: Options): Picker {
   checkDispatch(root, 'picker.create', 'capacity', capacity, WORKGROUP);
 
   // Store rank above the candidate index so the smallest key wins, with index breaking ties. Limit
-  // rank to 24 bits for exact f32 values and exclude all ones so no candidate key equals `none`
+  // rank to 24 bits for exact f32 values and reserve the top rank for the pick's status.
   const indexBits = Math.max(1, Math.ceil(Math.log2(capacity)));
   const rankBits = Math.min(24, 32 - indexBits);
   const highest = 2 ** rankBits - 2;
@@ -272,6 +275,29 @@ export function create(root: TgpuRoot, options: Options): Picker {
   // point of its one dispatch
   const spans = new WeakMap<TgpuComputePass, number>();
 
+  // The reset is a queue write and survives a discarded dispatch. Retry that dispatch before
+  // readback retries its copy, unless a newer pick or clear has replaced it.
+  let pending = 0;
+  let retry = false;
+  const settle = (outcome: Outcome) => {
+    if (outcome === 'discarded') retry = true;
+    else pending = 0;
+  };
+  const capture = result.capture;
+  result.capture = (frame) => {
+    if (pending > 0) {
+      if (retry) {
+        const pass = frame.encoder.beginComputePass();
+        pass.setPipeline(pickPipeline);
+        pass.dispatchWorkgroups(Math.ceil(pending / WORKGROUP));
+        pass.end();
+        retry = false;
+      }
+      frame.onSettle(settle);
+    }
+    capture(frame);
+  };
+
   return {
     capacity,
     inject: () => inject,
@@ -283,8 +309,11 @@ export function create(root: TgpuRoot, options: Options): Picker {
     initAsync: (compile = pipelines.compile) => compile([pickPipeline]),
 
     pick(pass, x, y) {
+      if (size.width <= 0 || size.height <= 0) return;
       const previous = spans.get(pass);
-      words[5] = previous ?? Math.min(capacity, Math.max(0, span ? span() : capacity));
+      words[5] =
+        previous ??
+        Math.min(capacity, Math.max(0, typeof span === 'function' ? span() : (span ?? capacity)));
       const count = words[5]; // whole, as the kernel reads it
       written[0] = x;
       written[1] = y;
@@ -295,6 +324,8 @@ export function create(root: TgpuRoot, options: Options): Picker {
       queue.writeBuffer(keyGpu, 0, reset);
       if (previous !== undefined) return;
       spans.set(pass, count);
+      pending = count;
+      retry = false;
       // Tap picks request one copy. Hover picks use the readback rate
       if (hz === undefined) result.request();
       if (count === 0) return;
@@ -303,6 +334,8 @@ export function create(root: TgpuRoot, options: Options): Picker {
     },
 
     clear() {
+      pending = 0;
+      retry = false;
       queue.writeBuffer(keyGpu, 0, reset);
       result.request();
     },

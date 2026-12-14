@@ -51,7 +51,7 @@ describe('history', () => {
         expect(copies()).toBe(1);
         state.write(d.vec4f(1));
         state.record(frame);
-        expect(copies()).toBe(3);
+        expect(copies()).toBe(2);
       })
       .run(0);
   });
@@ -247,4 +247,25 @@ describe('history', () => {
     ]);
     expect(wgsl.match(/var<uniform>/g)).toHaveLength(1);
   });
+});
+
+it('keeps the first snapshot across frame views and copies every time on a bare encoder', () => {
+  const recording = recordingRoot();
+  const { root } = recording;
+  using state = history.create(root, d.f32, { initial: 1 });
+  state.write(5);
+  frames
+    .create(root, (frame) => {
+      state.record(frame);
+      state.record(frame.with({ dt: 0 }));
+    })
+    .run(0);
+  expect(floatsOf(recording, root.unwrap(state.previous))).toEqual([1]);
+  expect(floatsOf(recording, root.unwrap(state.current))).toEqual([5]);
+  const encoder = root.createCommandEncoder();
+  const before = recording.log.events.length;
+  state.record(encoder);
+  state.record(encoder);
+  encoder.submit();
+  expect(recording.log.events.slice(before).filter((e) => e === 'copy-buffer')).toHaveLength(2);
 });

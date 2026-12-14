@@ -71,12 +71,14 @@ export interface Options {
   readonly fit?: Fit;
 }
 
-export interface Feed extends Disposable {
+export interface Feed extends Handle<ReturnType<typeof createTexture>>, Disposable {
   /**
    * Holds the last frame as sRGB-encoded `rgba8unorm`, so a model reads byte values and a lit
    * shader decodes with `srgbToLinear`. Uncovered texels of `'contain'` are transparent black.
    */
   readonly texture: ReturnType<typeof createTexture>;
+  /** Same texture as `texture`, so a feed plugs directly into `mipmaps`, `post`, `bloom`, `finish` and `environment.add`. */
+  readonly output: ReturnType<typeof createTexture>;
   /** Counts pictures written, including the picture being recorded until a discard. */
   readonly frames: number;
   /** The last frame's width and height after rotation, or zero before the first. */
@@ -306,6 +308,7 @@ export function create(root: TgpuRoot, options: Options): Feed {
 
   return {
     texture,
+    output: texture,
 
     get frames() {
       return frames;

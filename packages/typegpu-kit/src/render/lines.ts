@@ -187,7 +187,7 @@ export const dash = (fragment: Fragment, on: number, off: number) => {
 };
 
 /** Selects how a set's colour reaches the target. */
-export type Blend = 'over' | 'add' | 'opaque' | 'translucent' | GPUBlendState;
+export type Blend = 'over' | 'add' | 'opaque' | GPUBlendState;
 
 export interface Options {
   /** Overrides the camera of the pass. Default none. */
@@ -236,10 +236,9 @@ export interface Options {
    */
   readonly shade?: (fragment: Fragment) => d.v4f;
   /**
-   * Selects `over` or `add` to blend in draw order, `opaque` to write depth, `translucent` for
-   * premultiplied-over blending without writing depth (`translucent: true`), or a blend state.
-   * Opaque lines turn coverage into samples in a multisampled description and cut their edges at
-   * half coverage elsewhere. Default `over`.
+   * Selects `over` or `add` to blend in draw order without writing depth, `opaque` to write depth,
+   * or a blend state. Opaque lines turn coverage into samples in a multisampled description and
+   * cut their edges at half coverage elsewhere. Default `over`.
    */
   readonly blend?: Blend;
   /**
@@ -790,12 +789,10 @@ export function create(root: TgpuRoot, options: Options): Lines {
   > =
     blend === 'opaque'
       ? { alphaToCoverage: true }
-      : blend === 'translucent'
-        ? { translucent: true }
-        : {
-            blend: typeof blend === 'string' ? pipelines.blend[blend] : blend,
-            depthStencil: { depthWriteEnabled: false },
-          };
+      : {
+          blend: typeof blend === 'string' ? pipelines.blend[blend] : blend,
+          depthStencil: { depthWriteEnabled: false },
+        };
 
   const drawing: Lines['drawing'] = {
     label,

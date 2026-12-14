@@ -21,7 +21,7 @@ import {
   type TgpuRoot,
   type UniformFlag,
 } from 'typegpu';
-import { encoderOf, onSettle, type Frame, type Outcome } from './frames.ts';
+import { encoderOf, identityOf, onSettle, type Frame, type Outcome } from './frames.ts';
 import { byStage } from './inject.ts';
 
 /** Selects which frame resolved code reads. `previously` resolves code with `'previous'`. */
@@ -85,8 +85,8 @@ export interface History<T extends d.AnyWgslData, U extends Usage = 'storage'> e
   /** Queues a copy of `value` for the next `record` to apply. */
   write(value: d.InferInput<T>): void;
   /**
-   * Copies the current state to `previous`, then applies pending writes. Call once per frame
-   * before passes and kernels that read or update the state. A write without a following `record`
+   * Copies the current state to `previous` on the first call in a frame, then applies pending
+   * writes. Call before passes and kernels that read or update the state. A write without a following `record`
    * never becomes current, and a frame that does not submit leaves it for the next. A write after
    * `record` leaves the recorded frame as it was and waits for a record in a later submit.
    * A bare encoder counts as submitted immediately.
@@ -163,6 +163,7 @@ export function create<T extends d.AnyWgslData, U extends Usage>(
   let landed = 0;
   // Keep the staging buffer unchanged until its recorded copy settles.
   let pending = false;
+  let recorded: object | undefined;
   const settle = (outcome: Outcome) => {
     if (outcome === 'submitted') landed = uploaded;
     pending = false;
@@ -181,7 +182,11 @@ export function create<T extends d.AnyWgslData, U extends Usage>(
 
     record(frame) {
       const encoder = encoderOf(frame);
-      previous.copyFrom(current as never, encoder);
+      const tick = 'onSettle' in frame ? identityOf(frame) : undefined;
+      if (!tick || recorded !== tick) {
+        previous.copyFrom(current as never, encoder);
+        recorded = tick;
+      } else if (pending) return;
       if (landed === written) return;
       // An earlier copy in this encoder still reads `staged`, so a newer write waits for its submit
       if (!pending && uploaded !== written) {

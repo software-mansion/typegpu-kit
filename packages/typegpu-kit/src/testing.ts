@@ -738,6 +738,10 @@ export function recordingRoot(options: RecordingOptions = {}): RecordingRoot {
           log.events.push('resolve-queries');
         },
 
+        pushDebugGroup() {},
+        popDebugGroup() {},
+        insertDebugMarker() {},
+
         finish() {
           if (open) {
             throw new Error(

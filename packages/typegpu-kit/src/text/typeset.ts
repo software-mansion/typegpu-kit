@@ -9,7 +9,7 @@ import type { Metrics } from './font.ts';
 export interface Options {
   /**
    * Sets positive units per em. World text uses world units. Text placed with `screen` or
-   * `pinned` uses points, scaled by the text set `pixelRatio`.
+   * `pinned` uses points, scaled by `pixelRatio` from the pass's `passes.viewport`.
    */
   readonly em: number;
   /** Sets the anchor position along each line. Default `center`. */

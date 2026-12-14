@@ -96,7 +96,8 @@ export function layout<const E extends Entries>(entries: E) {
       const accessors = names.map((name) => {
         const accessor = accessorOf(
           entries[name],
-          message ?? `binding '${name}' is read but not shared`,
+          message ??
+            `binding '${name}' is read but not shared. Pipe the shared layout into the pipeline, such as \`root.pipe(shared.inject())\`.`,
         ).$name(name);
         Object.defineProperty($, name, { get: () => accessor.$ });
         return accessor;

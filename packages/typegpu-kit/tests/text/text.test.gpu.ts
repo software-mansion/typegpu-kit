@@ -437,3 +437,38 @@ it('places by a scale per label, and shades per glyph and by where in the label'
   expect(differences(cut, baseline, 0, ANCHOR[1] - 1)).toBe(0);
   root.destroy();
 });
+
+it.each([false, true])('keeps screen z zero nearest with reversed depth %s', async (reversed) => {
+  const root = await gpuRoot();
+  const screen = targets.create(
+    root,
+    { width: WIDTH, height: HEIGHT },
+    {
+      color: { format: 'rgba8unorm' },
+      depth: { format: 'depth24plus' },
+    },
+  );
+  screen.fit();
+  const into = passes.create(root, {
+    color: screen.color,
+    depth: screen.depth,
+    reversed,
+    depthClear: 0.5,
+  });
+  const labels = text.create(root, text.font(root, inter), {
+    capacity: 1,
+    length: 8,
+    place: text.screen,
+  });
+  labels.write(0, WORD, { em: SIZE, ...LEFT });
+  const words = into.add(labels.drawing);
+  for (const z of [0, 1]) {
+    labels.labels.patch({ 0: { position: [...ANCHOR, z] } });
+    const encoder = root.createCommandEncoder();
+    into.record(encoder, [words]);
+    encoder.submit();
+    const pixels = await readPixels(root, root.unwrap(screen.color.output));
+    expect(pixels.some((value) => value > 0)).toBe(z === 0);
+  }
+  root.destroy();
+});

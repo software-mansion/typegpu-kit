@@ -236,9 +236,8 @@ export function manual(): ManualFrames {
       ticks.finish(outcome === 'submitted');
       busy = false;
       if (ticks.errors.length) {
-        const first = ticks.errors[0];
-        ticks.errors.length = 0;
-        throw first;
+        const thrown = ticks.errors.splice(0);
+        throw thrown.length === 1 ? thrown[0] : new AggregateError(thrown, 'A frame failed.');
       }
     },
   };

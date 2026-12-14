@@ -37,7 +37,9 @@ it('names the binding or its target when the pipeline lacks a fill', () => {
     });
     return tgpu.resolve([root.createComputePipeline({ compute })]);
   }
-  expect(() => resolve()).toThrow("binding 'count' is read but not shared");
+  expect(() => resolve()).toThrow(
+    "binding 'count' is read but not shared. Pipe the shared layout into the pipeline, such as `root.pipe(shared.inject())`.",
+  );
   expect(() => resolve("target 'hdr' is read but not shared")).toThrow(
     "target 'hdr' is read but not shared",
   );

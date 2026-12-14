@@ -1,3 +1,5 @@
+import * as machines from '../../src/machines.ts';
+import * as picker from '../../src/picker.ts';
 import * as lists from '../../src/lists.ts';
 import * as frames from '../../src/frames.ts';
 import * as cameras from '../../src/cameras.ts';
@@ -439,9 +441,11 @@ describe('particles', () => {
       camera: view,
       capacity: 4,
       step,
-      blend: 'translucent',
+      blend: 'over',
     });
-    const wakes = trails.create(root, { capacity: 1, length: 2, blend: 'translucent' });
+    expect(bubbles.listed.capacity).toBe(4);
+    expect(typeof bubbles.listed.draw).toBe('function');
+    const wakes = trails.create(root, { capacity: 1, length: 2, blend: 'over' });
 
     const layer = { color: { blend: pipelines.blend.over } };
     expect(stagesOf(layered, bubbles.drawing).targets).toMatchObject(layer);
@@ -873,4 +877,63 @@ it('keeps the custom particle schema in the pool and its sprite callbacks', () =
       return particle.color * particle.heat;
     },
   });
+});
+
+it('passes particle live slots and numeric spans into both picker and machines', async () => {
+  const { root, view, sparks } = setup(64);
+  const size = { width: 4, height: 3 };
+  const Mode = machines.define('Mode', { states: { idle: {} } });
+  const position = (i: number) => {
+    'use gpu';
+    return d.vec3f(sparks.particle(i).position);
+  };
+  expectTypeOf(sparks.live()).toEqualTypeOf<table.Live<() => number>>();
+  using hits = picker.create(root, { ...sparks.live(), camera: view, size, position });
+  using modes = machines.create(root, Mode, { ...sparks.live(), step });
+  await pipelines.compile([hits, modes]);
+  const slots: table.Live = { ...sparks.live(), span: 0 };
+  using empty = machines.create(root, Mode, { ...slots, step });
+  using picks = picker.create(root, { ...slots, camera: view, size, position });
+  frames
+    .create(root, (frame) => {
+      const pass = frame.encoder.beginComputePass();
+      const dispatch = vi.spyOn(pass, 'dispatchWorkgroups');
+      picks.pick(pass, 0, 0);
+      empty.step(pass, frame);
+      expect(dispatch.mock.calls).toEqual([[0]]);
+      pass.end();
+    })
+    .run(0);
+});
+
+it('carries a stream over a full burst queue', () => {
+  const { root, recording, sparks } = setup(16, { bursts: 1 });
+  const position = [0, 0, 0] as const;
+  sparks.stream(120, { position });
+  const loop = frames.create(root, (frame) => {
+    const pass = frame.encoder.beginComputePass();
+    sparks.spawn(pass, frame);
+    sparks.step(pass);
+    pass.end();
+  });
+  loop.run(0);
+  expect(sparks.burst({ position, count: 1 })).toBe(true);
+  loop.run(1);
+  const before = recording.log.writes.length;
+  loop.run(2);
+  const written = recording.log.writes.slice(before).find((write) => write.size === 80)!;
+  const bytes = recording.bytes(written.buffer);
+  expect(new Uint32Array(bytes.buffer, bytes.byteOffset, 4)[3]).toBe(4);
+});
+
+it('refuses oversized particle dispatches, rings and queues before allocation', () => {
+  const { root, log } = recordingRoot({
+    limits: { maxComputeWorkgroupsPerDimension: 1, maxStorageBufferBindingSize: 128 },
+  });
+  expect(() => particles.pool(root, { capacity: 65, step })).toThrow(
+    'particles.pool needs 2 workgroups',
+  );
+  expect(() => particles.pool(root, { capacity: 3, step })).toThrow('particle ring');
+  expect(() => particles.pool(root, { capacity: 1, step, bursts: 2 })).toThrow('burst queue');
+  expect(log.counts().buffers).toBe(0);
 });

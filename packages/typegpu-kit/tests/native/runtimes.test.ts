@@ -488,4 +488,19 @@ describe('camera', () => {
     expect((one!.texture as unknown as External).destroyed).toBe(1);
     expect(pixels.map((each) => each.released)).toEqual([1, 1, 1, 1]);
   });
+
+  it('reads RNWebGPU inside write rather than when creating the camera', async () => {
+    vi.stubGlobal('RNWebGPU', undefined);
+    const worker = fake.createWorkletRuntime({ name: 'worker' });
+    const thread = fake.createWorkletRuntime({ name: 'camera' });
+    const camera = runtimes.camera(worker);
+
+    const wrap = vi.fn(() => new Pixels());
+    vi.stubGlobal('RNWebGPU', { createNativeBufferFromPointer: wrap });
+    await onRuntime(thread, () => camera.write(cameraFrame(1n)));
+
+    expect(wrap).toHaveBeenCalledOnce();
+    camera.destroy();
+    await fake.settle();
+  });
 });

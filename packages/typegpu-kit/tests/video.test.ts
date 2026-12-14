@@ -57,6 +57,7 @@ it('retries manual imports and shares only the frame and sampler', () => {
   const { root } = recordingRoot();
   const live = video.live(root);
   const feed = video.create(root, { size: [4, 4] });
+  expect(feed.output).toBe(feed.texture);
   const picture = {
     texture: root.unwrap(feed.texture).createView() as unknown as GPUExternalTexture,
     width: 8,

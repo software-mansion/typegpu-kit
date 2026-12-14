@@ -107,3 +107,27 @@ it('throws for a device without implicit-device-synchronization', () => {
   expect(() => native.checkDevice(device(['implicit-device-synchronization']))).not.toThrow();
   expect(() => native.checkDevice(device([]))).toThrow(/lacks implicit-device-synchronization/);
 });
+
+it('rejects non-finite or non-positive pixel ratios and supports starting paused', () => {
+  const { root } = recordingRoot();
+  const { canvas, context } = fakeCanvas();
+
+  for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+    expect(() => native.surface(root, canvas, { pixelRatio: bad, format: 'bgra8unorm' })).toThrow(
+      RangeError,
+    );
+    expect(() =>
+      native.surface(root, canvas, { pixelRatio: 2, maxPixelRatio: bad, format: 'bgra8unorm' }),
+    ).toThrow(RangeError);
+  }
+  expect(context.configure).not.toHaveBeenCalled();
+
+  const surface = native.surface(root, canvas, {
+    pixelRatio: 2,
+    paused: true,
+    format: 'bgra8unorm',
+  });
+  expect(surface.paused).toBe(true);
+  expect(() => surface.setMaxPixelRatio(0)).toThrow(RangeError);
+  expect(() => surface.setMaxPixelRatio(Number.NaN)).toThrow(RangeError);
+});

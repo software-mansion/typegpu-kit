@@ -4,6 +4,7 @@ import { expect, it, vi } from 'vitest';
 import * as bindings from '../../src/bindings.ts';
 import * as pipelines from '../../src/pipelines.ts';
 import * as targets from '../../src/targets.ts';
+import * as bloom from '../../src/post/bloom.ts';
 import * as finish from '../../src/post/finish.ts';
 import * as post from '../../src/post/post.ts';
 
@@ -196,4 +197,43 @@ it('draws directly into a target handle, chains sampled outputs and respects dyn
   resized.submit();
   expect(graded.region.width).toBe(32);
   expect(graded.region.height).toBe(16);
+});
+
+it('rejects transient targets in post.create, synthesizes region when absent, and validates bloom levels', () => {
+  const { root, screen } = setup();
+  const ms = targets.create(
+    root,
+    { width: 64, height: 32 },
+    { tmp: { format: 'rgba16float', transient: true } },
+  );
+  expect(() =>
+    post.create(root, { source: screen.hdr, target: ms.tmp, fragment: post.sample }),
+  ).toThrow(/transient/);
+
+  const regionless: post.Destination & post.Rendered = {
+    format: 'rgba16float',
+    get output() {
+      return screen.hdr.output;
+    },
+    get view() {
+      return screen.hdr.view;
+    },
+    get levels() {
+      return screen.hdr.levels;
+    },
+    get layers() {
+      return screen.hdr.layers;
+    },
+    transient: false,
+  };
+  const effect = post.create(root, {
+    source: screen.hdr,
+    target: regionless,
+    fragment: post.sample,
+  });
+  expect([effect.region.width, effect.region.height]).toEqual([64, 32]);
+
+  for (const bad of [0, -1, 1.5, Number.NaN]) {
+    expect(() => bloom.create(root, { source: screen.hdr, levels: bad })).toThrow(RangeError);
+  }
 });

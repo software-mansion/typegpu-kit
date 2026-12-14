@@ -199,7 +199,7 @@ No pass binds storage. `radius` adds what it reads, such as the cursor's uniform
 | ---------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | `blur.settings`              | Focus, aperture and limit, a uniform.                                                                             |
 | `blur.output`, `blur.region` | Full-size `rgba16float` picture with depth of field and its region. Read each frame because resizing replaces it. |
-| `blur.part`                  | The half-resolution picture and its regions, for `dof.circle`.                                                    |
+| `blur.part`                  | The half-resolution `prepared`, `blurred` and `depth` textures, for `dof.circle` and `blur.composite`.            |
 | `blur.aim`                   | Pulls the focus to what is at a point of the picture.                                                             |
 
 ## Limits
