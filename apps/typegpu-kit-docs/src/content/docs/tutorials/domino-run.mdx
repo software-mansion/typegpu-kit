@@ -731,7 +731,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
     - `domino.device.$[i]` is the row's device fields. Changing them changes the row in the set.
     - `domino`'s members already read this set's own buffers, so `root.createComputePipeline({ compute: fall })` needs no fill.
 
-    Return `record(pass, steps, dt)` from `createTopple`. It dispatches both kernels once per step into one compute pass. Each dispatch sees the previous dispatch's writes. Step 11 uses `dt` for the rewind. Use a [fixed step](/kit/frames/#fixed-step) to count steps, capped at 8 per frame:
+    Return `record(pass, steps, dt)` from `createTopple`. It dispatches both kernels once per step into one compute pass. Each dispatch sees the previous dispatch's writes. Step 11 uses `dt` for the rewind. Use a [fixed step](/kit/clock/#fixed-step) to count steps, capped at 8 per frame:
 
     ```ts twoslash title="scene.ts"
     // @filename: ../../packages/typegpu-kit-examples/src/dominoes/scene-tutorial-5.ts
@@ -867,7 +867,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
 
 8.  **Tap a domino.**
 
-    **Picker** finds an object under a point on the screen. Domino positions stay on the GPU, so run picking there too. A [picker](/kit/readback/#picker) projects each candidate with the frame's camera. It selects the candidate whose centre is nearest the pointer within `reach`. The default reach is 24 points, about a fingertip.
+    **Picker** finds an object under a point on the screen. Domino positions stay on the GPU, so run picking there too. A [picker](/kit/picker/) projects each candidate with the frame's camera. It selects the candidate whose centre is nearest the pointer within `reach`. The default reach is 24 points, about a fingertip.
 
     - Return each candidate's centre from `position` through the set's `position` member.
     - Set `radius` to half a domino's height in world units. The picker extends `reach` by the domino's projected radius. That lets you tap across a nearby domino, while `reach` alone keeps a distant one easy to hit.
@@ -1376,7 +1376,7 @@ Before you choose an image, a kernel in `sunset.ts` draws a sunset into the pict
 
 ## Going further with occlusion
 
-The example darkens the sky light under each domino and in the narrow gaps of the spirals with [ambient occlusion](/kit/environment/#ao). Without it, the floor under a domino gets as much sky light as open floor, and the dominoes seem to hover a little.
+The example darkens the sky light under each domino and in the narrow gaps of the spirals with [ambient occlusion](/kit/ao/). Without it, the floor under a domino gets as much sky light as open floor, and the dominoes seem to hover a little.
 
 `ao.create` reads a single-sample depth texture drawn before the scene pass. The scene's depth has four samples per pixel. Draw the floor and dominoes again into `early`, a half-resolution `depth32float` target with one sample per pixel. The lighting's `ambient` hook multiplies the sky light by `ao.at`. A `radius` of 2.5 cm, a little under the gap between dominoes, darkens only the creases.
 
@@ -1419,7 +1419,7 @@ prepass.record(frame, shapes);
 occlusion.record(frame);
 ```
 
-Give the scene pass `shared: [occlusion]` beside `resolve` and `clearColor`. Sharing `occlusion` binds the occlusion texture through a shared layout and fills `ao.at` for `occludedSky`, keeping pipelines working on resize. Fit `early` with `screen`. The example also adds two settings. `occlusion` switches the effect off through the `enabled` option, as [turning it off](/kit/environment/#turning-it-off) describes. `view` shows the occlusion alone in grey through a second final pass, as in [another target](/kit/finish/#another-target).
+Give the scene pass `shared: [occlusion]` beside `resolve` and `clearColor`. Sharing `occlusion` binds the occlusion texture through a shared layout and fills `ao.at` for `occludedSky`, keeping pipelines working on resize. Fit `early` with `screen`. The example also adds two settings. `occlusion` switches the effect off through the `enabled` option, as [turning it off](/kit/ao/#turning-it-off) describes. `view` shows the occlusion alone in grey through a second final pass, as in [another target](/kit/finish/#another-target).
 
 Compile the helpers before the first frame. Each helper's `initAsync()` compiles its pipelines. Free the targets, buffers and helpers the scene made when it ends:
 

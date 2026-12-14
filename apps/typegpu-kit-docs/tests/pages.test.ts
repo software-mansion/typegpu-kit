@@ -12,6 +12,8 @@ import {
   areas,
   buildIndex,
   checkAreas,
+  ESSENTIALS,
+  halfOf,
   isCurrent,
   linksOf,
   neighbours,
@@ -121,36 +123,43 @@ describe('pages and modules', () => {
       'Tutorials',
       'Concepts',
       'Recipes',
-      'Core',
-      'Rendering',
-      'Post-processing',
-      'Particles',
-      'Text',
-      'Assets',
+      'Setup & Releases',
+      'Scene Essentials',
+      'Look & Post-processing',
+      '3D Content & Effects',
+      'Simulation & Interaction',
+      'React Native',
+      'Testing & Debugging',
+      'Advanced & Plumbing',
     ]);
-    for (const group of groups.slice(4)) {
+    expect(groups.map(halfOf)).toEqual([
+      ...Array.from({ length: 5 }, () => 'Learn'),
+      ...Array.from({ length: 7 }, () => 'Modules'),
+    ]);
+    for (const group of groups.slice(5)) {
       expect(group.links, group.label).toEqual([]);
       expect(group.sections?.length, group.label).toBeGreaterThan(0);
     }
     expect(
-      groups.find((group) => group.label === 'Rendering')?.sections?.[0]?.links[0],
-    ).toMatchObject({ module: 'meshes', href: '/kit/meshes/' });
-    const kit = groups.find((group) => group.label === 'Core');
-    expect(kit?.sections?.map((section) => section.label)).toEqual([
-      'Frame',
-      'Passes and targets',
-      'Tables and lists',
-      'Kernels',
-      'Reading back',
-      'Hosts',
-      'Testing and debugging',
+      groups.find((group) => group.label === 'Look & Post-processing')?.sections?.[0]?.links[0],
+    ).toMatchObject({ module: 'ao', href: '/kit/ao/' });
+    const essentials = groups.find((group) => group.label === ESSENTIALS);
+    expect(essentials?.sections?.map((section) => section.label)).toEqual([
+      'Frame & passes',
+      'Meshes & light',
+      'Finish & web',
     ]);
-    expect(kit?.sections?.[0]?.links.map((link) => link.module)).toEqual([
+    expect(essentials?.sections?.[0]?.links.map((link) => link.module)).toEqual([
       'frames',
-      'clock',
-      'coroutines',
-      'pipelines',
+      'targets',
+      'memo',
+      'passes',
+      'cameras',
     ]);
+    // Modules without a page have no row
+    expect(
+      groups.at(-1)?.sections?.flatMap((section) => section.links.map((link) => link.module)),
+    ).toEqual(['shading', 'history', 'bindings', 'pipelines', 'workgroup', 'sorter']);
 
     const frames = contracts.find((contract) => contract.id === 'kit/frames')!;
     const extra = { ...frames, id: 'kit/extra', namespace: 'extra' };
@@ -159,9 +168,17 @@ describe('pages and modules', () => {
     ).toThrow('missing kit/extra');
   });
 
-  it('throw on an area without sections, an empty section and a package for a label', () => {
-    const [core, ...rest] = areas;
+  it('run from the essentials to the plumbing, each module placed once', () => {
+    expect(areas[0]?.label).toBe(ESSENTIALS);
+    expect(areas.at(-1)?.label).toBe('Advanced & Plumbing');
+
+    const placed = areas.flatMap((area) => area.sections.flatMap((section) => section.modules));
+    expect(placed.toSorted()).toEqual(contracts.map((contract) => contract.id).toSorted());
     expect(() => checkAreas(contracts)).not.toThrow();
+  });
+
+  it('throw on an area without sections, an empty section and a package for a label', () => {
+    const [essentials, ...rest] = areas;
     expect(() => checkAreas(contracts, [...areas, { label: 'Empty', sections: [] }])).toThrow(
       'the area Empty has no sections',
     );
@@ -175,14 +192,14 @@ describe('pages and modules', () => {
       ]),
     ).toThrow('the section Nothing is empty');
     expect(() =>
-      checkAreas(contracts, [{ ...core!, label: '@typegpu/kit/geometry' }, ...rest]),
+      checkAreas(contracts, [{ ...essentials!, label: '@typegpu/kit/geometry' }, ...rest]),
     ).toThrow('the area @typegpu/kit/geometry is named like a package');
     expect(() =>
       checkAreas(contracts, [
         {
-          ...core!,
+          ...essentials!,
           sections: [
-            ...core!.sections,
+            ...essentials!.sections,
             { label: 'Again', concept: 'concepts/modules', modules: ['kit/frames'] },
           ],
         },
@@ -202,10 +219,14 @@ describe('pages and modules', () => {
       page: 'recipes/light-from-textures',
       kicker: 'Recipes',
     });
-    expect(neighbours(groups, pages, 'recipes/other-renderers').next).toBeUndefined();
+    expect(neighbours(groups, pages, 'recipes/other-renderers').next).toMatchObject({
+      page: 'setup',
+      kicker: 'Setup & Releases',
+    });
+    expect(neighbours(groups, pages, 'how-to-read').next).toBeUndefined();
     expect(neighbours(groups, pages, 'kit/frames')).toMatchObject({
       prev: undefined,
-      next: { page: 'kit/clock', kicker: 'Next in Core' },
+      next: { page: 'kit/targets', kicker: 'Next in Scene Essentials' },
     });
   });
 });

@@ -121,7 +121,7 @@ frames.create(root, (frame) => {
 
 `step(pass, frame)` updates every live row once. A newly started row runs only its state's `enter`. Other rows advance their time by one step and check transitions. A transition runs the old state's `exit`, changes the state and runs its `enter`. Both hooks are shader functions of the row. Put ongoing state work in your own kernels, as `move` does by branching on `gait.state(i)`.
 
-The [skeletons](/examples/skeletons/) run 300 machines this way. Each `enter` rolls the next action's length or destination, writes its motion to the skeleton's row and starts its clip with the [poses](/kit/instances/#kernels-driving-poses) verbs. An attacker's `enter` walks a [neighbour grid](/kit/grid/) to turn on the nearest skeleton.
+The [skeletons](/examples/skeletons/) run 300 machines this way. Each `enter` rolls the next action's length or destination, writes its motion to the skeleton's row and starts its clip with the [poses](/kit/poses/#kernels-driving-poses) verbs. An attacker's `enter` walks a [neighbour grid](/kit/grid/) to turn on the nearest skeleton.
 
 <Rules>
 

@@ -9,7 +9,7 @@ import Hidden from '../../../components/album/Hidden.astro';
 import Rules from '../../../components/site/Rules.astro';
 import TaaSamples from '../../../components/viz/TaaSamples.astro';
 
-With one sample per pixel, angled edges form steps, and thin lines shimmer as they move. [MSAA](/kit/targets/) takes multiple samples in each drawing pass, and [FXAA](/kit/finish/#fxaa) smooths the finished picture. TAA distributes samples across frames. Each frame offsets the scene by a fraction of a pixel. The resolve blends it with the previous image using motion to find each surface's previous position.
+With one sample per pixel, angled edges form steps, and thin lines shimmer as they move. [MSAA](/kit/targets/) takes multiple samples in each drawing pass, and [FXAA](/kit/post/#fxaa) smooths the finished picture. TAA distributes samples across frames. Each frame offsets the scene by a fraction of a pixel. The resolve blends it with the previous image using motion to find each surface's previous position.
 
 <Hidden card="lattice">
   <ExampleFigure
@@ -68,8 +68,8 @@ final.record(frame, surface.view(frame));
 
 <Rules>
 
-- **Motion** `taa.motion` writes each surface's movement since the previous frame in UV coordinates. It reruns vertex code with [`history.previously`](/kit/passes/#history) to read the previous camera and other `temporal` fills.
-- **Object motion** All renderers include camera motion. Object motion requires vertex code to read temporal state. Particles use velocity, and the lattice stores its turn in a [history](/kit/passes/#in-a-drawing). [Skinned poses](/kit/instances/#motion-vectors) keep last frame's joints, so posed joints show their own motion.
+- **Motion** `taa.motion` writes each surface's movement since the previous frame in UV coordinates. It reruns vertex code with [`history.previously`](/kit/history/) to read the previous camera and other `temporal` fills.
+- **Object motion** All renderers include camera motion. Object motion requires vertex code to read temporal state. Particles use velocity, and the lattice stores its turn in a [history](/kit/history/#in-a-drawing). [Skinned poses](/kit/poses/#motion-vectors) keep last frame's joints, so posed joints show their own motion.
 - **Rows** By default, instances, trails and text include only camera motion. A set of instances or a table created with [`history: true`](/kit/instances/#motion) gives each row that moves its own motion, whether `write` or a kernel moved it.
 - **Still vertices** Renderers with stationary vertices, such as a full-screen sky, use `scene.without(scene.outputs.motion)`. See [Passes](/kit/passes/#what-each-target-gets) for their outputs.
 - **Unwritten pixels** Unwritten motion pixels retain the `taa.motion` clear value, and `taa.written(motion)` is false for them in a shader of yours. With `camera` and `depth`, the resolve reconstructs surface position from depth and applies camera motion. Otherwise those pixels stay fixed.
@@ -81,7 +81,7 @@ final.record(frame, surface.view(frame));
 - **Resetting** Call `reset()` after a camera cut. Resizing, region changes and `enable(true)` also reset history. A frame that throws before it submits the resolve leaves history as it was.
 - **Turning off** After `enable(false)`, jitter is zero, `record` records nothing and `output` is the source, so keep calling `record` and keep `aa` as the next pass's source.
 - **As a source** Give bloom `source: aa` to bloom the antialiased picture. Every post-processing `source` takes `aa` and reads its `output` and `region` at each call, because output alternates between two textures.
-- **Recording** `record` takes the frame or an encoder. `record(frame, { timestampWrites })` times the resolve under a [profiler](/kit/testing/#profiler) timer.
+- **Recording** `record` takes the frame or an encoder. `record(frame, { timestampWrites })` times the resolve under a [profiler](/kit/profiler/) timer.
 
 </Rules>
 
@@ -123,7 +123,7 @@ const aa = taa.create(root, {
 - **Reconstruction** Each output pixel rebuilds the frame from the nine drawn pixels around it, weighted by where this frame's jitter placed each one. A frame whose samples land far from the pixel counts for less.
 - **Moving eye** With `depth` and a camera, where the eye's move shifts the nearest surface by a drawn pixel or more a frame, each frame counts as much as at the drawn size, so near surfaces don't smear across far ones.
 - **Jitter** Jitter stays within a drawn pixel. It takes 8 offsets for each output pixel a drawn pixel covers: 18 at two thirds of each side.
-- **Changing scale** History keeps through changes to the region, so the scale can follow [`targets.resolution`](/kit/testing/#following-gpu-time). A new `size` starts over.
+- **Changing scale** History keeps through changes to the region, so the scale can follow [`targets.resolution`](/kit/profiler/#following-gpu-time). A new `size` starts over.
 - **Smaller sources** A source texture smaller than the output, such as one made with `targets.scaled`, needs no `region`.
 - **Lowest scale** Draw at least two thirds of each side.
 - **Mip bias** Shaders of the scene that sample mipmapped textures pass a bias of log2(drawn / output) - 1 to `std.textureSampleBias`, -1.58 at two thirds of each side. Without it, their textures stay as blurred as the drawn size.

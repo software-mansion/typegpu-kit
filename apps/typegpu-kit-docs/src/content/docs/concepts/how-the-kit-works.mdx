@@ -205,7 +205,7 @@ After that a steady frame creates no GPU objects. The figure runs a scene on a r
 
 The **third rule** is that costs are stated and checked. Each module's page ends with a card generated from its source, and the card states the module's costs:
 
-- **allocates** names anything a module creates after setup, such as the bind group a [video feed](/kit/images/#video) makes for each camera frame it copies.
+- **allocates** names anything a module creates after setup, such as the bind group a [video feed](/kit/video/) makes for each camera frame it copies.
 - **owns** lists what the module allocates.
 - **binds** counts the storage buffers and uniforms its shaders add. WebGPU guarantees 8 storage buffers per shader stage, so the counts tell you what fits in one pipeline.
 - **records** says where its work goes and in which order.

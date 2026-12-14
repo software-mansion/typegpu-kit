@@ -194,7 +194,7 @@ frames.animate(
 );
 ```
 
-- `run` submits no commands. `field.output` retains the light until the next run. Use a [cadence](/kit/frames/#cadences), such as 30 Hz, and rerun whenever the board changes.
+- `run` submits no commands. `field.output` retains the light until the next run. Use a [cadence](/kit/clock/#cadences), such as 30 Hz, and rerun whenever the board changes.
 - An opaque disc emits its colour. In clear air, a glow of radius `r` contributes about `asin(r / d) / π` of that colour at distance `d`: about one tenth at three radii and one fortieth at twelve. Light in a plane falls as one over distance rather than distance squared.
 - Walls use opaque texels without emission and cast soft shadows. A point on a wall face lies in those dark texels. Offset its sample two texels along the normal.
 - Extinction is per texel, so finer fields make haze dim light faster. Multiply by `SIDE / TEXELS` to express it per world unit.

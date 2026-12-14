@@ -60,7 +60,7 @@ A few entries need optional peers:
 
 The packages ship built JavaScript, so leave them to Vite's dependency prebundling, and add no `resolve.dedupe`. If you exclude them from `optimizeDeps` while TypeGPU stays prebundled, the page loads two copies of TypeGPU. It warns "Found duplicate TypeGPU version", then fails on its first schema.
 
-Import [glTF](/kit/gltf/), [video](/kit/images/#video), [impostors](/kit/instances/#impostors), [poses](/kit/instances/#poses) and [coroutines](/kit/frames/#coroutines) from their own subpaths. For example, use `import * as gltf from '@typegpu/kit/gltf'`.
+Import [glTF](/kit/gltf/), [video](/kit/video/), [impostors](/kit/impostors/), [poses](/kit/poses/) and [coroutines](/kit/coroutines/) from their own subpaths. For example, use `import * as gltf from '@typegpu/kit/gltf'`.
 
 Vite leaves out the members of a kit namespace that your code never reads. esbuild keeps every member of a namespace you import from `@typegpu/kit`. In an esbuild build, import members from the module's subpath instead:
 
@@ -118,7 +118,7 @@ patchedDependencies:
 
 With npm or Yarn, use the patch-package or Yarn versions of the same patches from react-native-worklets' [Bundle Mode patches](https://github.com/software-mansion/react-native-reanimated/tree/main/packages/react-native-worklets/bundleMode/patches), which also cover other Metro versions.
 
-- `moduleNames` lists every package your worklets import from; each entry covers the package's subpaths too. `relativePaths` lists the kit and the file of your scene worklets, the one-line wrappers a [hosted scene](/kit/web/#on-react-native) takes off the JS thread. Entries match folder names inside packages too. A bare `src` would also forward Reanimated's own imports, which crashes its animations on the UI runtime.
+- `moduleNames` lists every package your worklets import from; each entry covers the package's subpaths too. `relativePaths` lists the kit and the file of your scene worklets, the one-line wrappers a [hosted scene](/kit/native/#hosting-a-scene) takes off the JS thread. Entries match folder names inside packages too. A bare `src` would also forward Reanimated's own imports, which crashes its animations on the UI runtime.
 - `relativePaths` entries match the path after the last `node_modules`. `'@typegpu/kit'` matches the kit installed from npm.
 - Import `'react-native-webgpu'` first in `index.ts`. Bundle Mode turns on inline requires, so an import further down installs `navigator.gpu` only when first used.
 - Import kit subpaths on React Native, such as `@typegpu/kit/frames`, because Metro keeps every file it reaches. The helpers that `@typegpu/kit` exports flat have subpaths too: `@typegpu/kit/inject` for `byStage`, `unfilled`, `Checked` and `Inject`, `@typegpu/kit/owner` and `@typegpu/kit/memo`.

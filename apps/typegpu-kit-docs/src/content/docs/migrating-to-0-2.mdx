@@ -15,7 +15,7 @@ TypeGPU Kit 0.2 trims the root `@typegpu/kit` barrel from 49 namespaces to 36, m
 | `counters`                             | [`readback.counters`](/kit/readback/#counters)                                     | `Counters` is also exported flat from `@typegpu/kit`.                 |
 | `baker`                                | [`images.baker`](/kit/images/#baker)                                               | `Baker` is also exported flat from `@typegpu/kit`.                    |
 | `exposure`                             | [`finish.exposure`](/kit/finish/#adapting-exposure), `finish.current`              | Merged into `finish`.                                                 |
-| `fxaa`                                 | [`post.fxaa`](/kit/finish/#fxaa)                                                   | Merged into `post`.                                                   |
+| `fxaa`                                 | [`post.fxaa`](/kit/post/#fxaa)                                                     | Merged into `post`.                                                   |
 | `pointShadow`                          | [`lighting.pointShadow`](/kit/lighting/#point-and-spot-shadows)                    | `lighting.create` also accepts inline `pointShadow: { count, size }`. |
 | `font`, `typeset`                      | [`text`](/kit/text/) (`text.font`, `text.read`, `text.metrics`, `text.typesetter`) | `@typegpu/kit/fontBaker` stays a separate build-time entry.           |
 | `@typegpu/kit/render/octahedral`       | [`shading.octEncode`](/kit/lighting/), `shading.octDecode`                         | Moved into `shading`.                                                 |
@@ -25,13 +25,13 @@ TypeGPU Kit 0.2 trims the root `@typegpu/kit` barrel from 49 namespaces to 36, m
 
 These modules keep their APIs and now import from their dedicated subpaths:
 
-| Module       | 0.2 import                                              | Guide                                  |
-| ------------ | ------------------------------------------------------- | -------------------------------------- |
-| `gltf`       | `import * as gltf from '@typegpu/kit/gltf'`             | [glTF](/kit/gltf/)                     |
-| `poses`      | `import * as poses from '@typegpu/kit/poses'`           | [Poses](/kit/instances/#poses)         |
-| `impostors`  | `import * as impostors from '@typegpu/kit/impostors'`   | [Impostors](/kit/instances/#impostors) |
-| `coroutines` | `import * as coroutines from '@typegpu/kit/coroutines'` | [Coroutines](/kit/frames/#coroutines)  |
-| `video`      | `import * as video from '@typegpu/kit/video'`           | [Video](/kit/images/#video)            |
+| Module       | 0.2 import                                              | Guide                          |
+| ------------ | ------------------------------------------------------- | ------------------------------ |
+| `gltf`       | `import * as gltf from '@typegpu/kit/gltf'`             | [glTF](/kit/gltf/)             |
+| `poses`      | `import * as poses from '@typegpu/kit/poses'`           | [Poses](/kit/poses/)           |
+| `impostors`  | `import * as impostors from '@typegpu/kit/impostors'`   | [Impostors](/kit/impostors/)   |
+| `coroutines` | `import * as coroutines from '@typegpu/kit/coroutines'` | [Coroutines](/kit/coroutines/) |
+| `video`      | `import * as video from '@typegpu/kit/video'`           | [Video](/kit/video/)           |
 
 ### Removed helpers
 

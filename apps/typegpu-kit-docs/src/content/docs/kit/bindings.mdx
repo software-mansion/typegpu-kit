@@ -1,0 +1,54 @@
+---
+title: Shared bindings
+description: Put the buffers and textures that several modules bind into one bind group layout you own, and swap any of them without rebuilding a pipeline.
+modules: [kit/bindings]
+---
+
+import Hidden from '../../../components/album/Hidden.astro';
+import BindGroups from '../../../components/viz/BindGroups.astro';
+
+A fixed resource such as `root.createUniform(…)` goes in the pipeline's automatic bind group. Replacing that resource requires another pipeline, even for a shadow map resized by a quality setting. A `tgpu.bindGroupLayout` lets you swap resources, but uses one of each pipeline's 4 bind groups.
+
+<Hidden card="cloister">
+  <BindGroups />
+</Hidden>
+
+A sampled target is already a binding part. Destructure `const { hdr } = screen`, pass `shared: [hdr]` to a [pass](/kit/passes/#buffers-and-textures-of-your-own) and read `hdr.$` in a shader.
+
+For your own resources, call `bindings.layout(entries).bind(resources)`. Each call to `bind` creates its own shader accessors. Two parts from the same layout can appear in the same shader.
+
+```ts twoslash
+import { d, tgpu, type TgpuRoot } from 'typegpu';
+import { bindings } from '@typegpu/kit';
+declare const root: TgpuRoot;
+// ---cut---
+const layout = bindings.layout({ gain: { uniform: d.f32 } });
+const warm = layout.bind({ gain: root.createUniform(d.f32, 1) });
+const cool = layout.bind({ gain: root.createUniform(d.f32, 0.5) });
+const shared = bindings.share(root, [warm, cool]);
+const mix = tgpu
+  .fn(
+    [],
+    d.f32,
+  )(() => {
+    'use gpu';
+    return warm.$.gain + cool.$.gain;
+  })
+  .pipe(shared.inject());
+```
+
+## Sharing
+
+Give the description `shared` or the parts themselves. For a pipeline of your own, pipe `shared.inject()` into its configuration and call `shared.bind(pass)` before drawing or dispatching. Sharing borrows the parts. List each part once. Giving both `hdr` and `hdr.part` repeats the same part and throws. You can use one part in several layouts.
+
+## Resources that change
+
+Bind a `Handle<T>` to follow a replacement. A fixed texture uses `{ output: texture }`. For a choice that changes between frames, use `{ get output() { return current; } }`. The group follows the current resources. Switching back to a previous combination reuses its group.
+
+## Parts from other packages
+
+A part supplies `entries`, `resources` and `inject(values)`. A module can expose that part as `part` so you can put the module itself in the array.
+
+## Counting groups
+
+All parts in one share use one group. Check [bindings per stage](/kit/pipelines/#bindings-per-stage) as well. Sharing a group does not reduce the number of textures a shader samples.

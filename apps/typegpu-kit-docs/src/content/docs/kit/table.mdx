@@ -51,7 +51,7 @@ enemies.remove(id);
 - **Capacity** The capacity is fixed, at most 2^20, and `add` throws when the table is full. Fields start at `defaults`, or zero, and `add()` with no values allocates nothing. `count` is the number of live rows. `clear()` removes them all.
 - **Types** The types take the definition: `table.Table<typeof Enemy>`, `table.Options`, `table.Fields`.
 - **Buffers** `enemies.buffers` holds the `host`, `device` and `live` buffers and the `index` uniform, which stores the span and the id mask. Use them for a [readback](/kit/readback/) or a bind group of your own.
-- **Row schemas** `table.rows(Enemy, 'device', capacity)` gives a part's array schema, for a buffer or [history](/kit/passes/#history) of your own. It throws for a capacity a table can't have, or a part with no fields.
+- **Row schemas** `table.rows(Enemy, 'device', capacity)` gives a part's array schema, for a buffer or [history](/kit/history/) of your own. It throws for a capacity a table can't have, or a part with no fields.
 
 </Rules>
 
@@ -104,7 +104,7 @@ Nothing reaches the GPU until `flush()`. Call it once per frame, before submit. 
 
 ### Last frame's rows
 
-For its motion output, a drawing runs its vertex code a second time, compiled with [`history.previously`](/kit/passes/#history). To give moving rows a motion of their own, create the table with `history: true`. The second run then reads last frame's rows through the table's getters:
+For its motion output, a drawing runs its vertex code a second time, compiled with [`history.previously`](/kit/history/). To give moving rows a motion of their own, create the table with `history: true`. The second run then reads last frame's rows through the table's getters:
 
 ```ts twoslash
 import { d, tgpu } from 'typegpu';
@@ -255,7 +255,7 @@ A module that reads rows takes getters in its options, such as the table's `gpu`
 
 - `table.Getter` keeps a field's schema in its type, also through `pipe`. A `u32` field then can't pass for an `f32`, though both are numbers in TypeScript.
 - You can pass any shader function. `(i) => enemy.alive(i) && enemy.species(i) === BOSS` selects some rows.
-- `enemies.live()` returns the table's `capacity`, its `gpu.alive` and a `span` function. Spread them into options for the [neighbour grid](/kit/grid/), [live lists](/kit/lists/), [picker](/kit/readback/#picker) or [state machines](/kit/machines/): `lists.create(root, { ...enemies.live(), draws })`. Each dispatches only up to the span.
+- `enemies.live()` returns the table's `capacity`, its `gpu.alive` and a `span` function. Spread them into options for the [neighbour grid](/kit/grid/), [live lists](/kit/lists/), [picker](/kit/picker/) or [state machines](/kit/machines/): `lists.create(root, { ...enemies.live(), draws })`. Each dispatches only up to the span.
 
 ## Changes the GPU applies
 

@@ -1,11 +1,12 @@
 ---
 // The module map: every module on a plate for its area, grouped by kind. Pointing at one draws a
 // line to each module it takes and from each that takes it, dotted where the taken one also fills
-// accessors in the taker's shaders, over a dithered light; the kinds above filter the plates.
+// accessors in the taker's shaders, over a dithered light; the buttons above light the essentials
+// or one kind.
 import type { Kind } from '../../contracts/contract.ts';
 import { loadModules } from './load.ts';
 import { hrefOf, moduleById, relationsOf, type ModuleContract } from './modules.ts';
-import { areasOf, places } from './nav.ts';
+import { areasOf, ESSENTIALS, places } from './nav.ts';
 
 const modules = await loadModules();
 const relations = relationsOf(modules);
@@ -20,6 +21,7 @@ const plates = areasOf(modules).map((area) => {
   const members = modules.filter((module) => places(area, module.id));
   return {
     area: area.label,
+    essential: area.label === ESSENTIALS,
     count: members.length,
     groups: order
       .map((kind) => ({ kind, members: members.filter((m) => m.kind === kind).toSorted(byName) }))
@@ -28,10 +30,20 @@ const plates = areasOf(modules).map((area) => {
 });
 const widest = Math.max(...plates.map((plate) => plate.count));
 
-const kindCounts = order.map((kind) => ({
-  kind,
-  count: modules.filter((module) => module.kind === kind).length,
-}));
+// One filter at a time: every module, the essentials, or a kind.
+const filters = [
+  { show: 'all', label: 'All', count: modules.length },
+  {
+    show: 'essentials',
+    label: 'Essentials',
+    count: plates.find((plate) => plate.essential)?.count ?? 0,
+  },
+  ...order.map((kind) => ({
+    show: kind,
+    label: kind,
+    count: modules.filter((module) => module.kind === kind).length,
+  })),
+];
 
 const related = new Set(relations.flatMap((relation) => [relation.from, relation.to]));
 
@@ -49,11 +61,11 @@ const summaries = Object.fromEntries(
 ---
 
 <figure class="map not-content" data-map data-pagefind-ignore>
-  <div class="kinds" role="group" aria-label="Show one kind">
+  <div class="filters" role="group" aria-label="Highlight modules">
     {
-      kindCounts.map(({ kind, count }) => (
-        <button type="button" data-kind={kind} aria-pressed="false">
-          {kind}
+      filters.map(({ show, label, count }) => (
+        <button type="button" data-show={show} aria-pressed={show === 'all' ? 'true' : 'false'}>
+          {label}
           <span class="no">{count}</span>
         </button>
       ))
@@ -65,8 +77,12 @@ const summaries = Object.fromEntries(
     <svg class="leaders" aria-hidden="true"></svg>
     <div class="plates">
       {
-        plates.map(({ area, count, groups }) => (
-          <section class:list={['plate', { wide: count === widest }]} aria-label={area}>
+        plates.map(({ area, essential, count, groups }) => (
+          <section
+            class:list={['plate', { wide: count === widest }]}
+            data-essential={essential ? '' : undefined}
+            aria-label={area}
+          >
             <header>
               <b>{area}</b>
               <span class="no">{count}</span>
@@ -310,14 +326,15 @@ const summaries = Object.fromEntries(
       if (lit) draw(lit);
     }).observe(sheet);
 
-    for (const button of map.querySelectorAll<HTMLButtonElement>('.kinds button')) {
+    const buttons = [...map.querySelectorAll<HTMLButtonElement>('.filters button')];
+    for (const button of buttons) {
       button.addEventListener('click', () => {
-        const kind = button.dataset.kind!;
-        const pressed = map.dataset.kind !== kind;
-        if (pressed) map.dataset.kind = kind;
-        else delete map.dataset.kind;
-        for (const each of map.querySelectorAll<HTMLButtonElement>('.kinds button')) {
-          each.setAttribute('aria-pressed', `${pressed && each === button}`);
+        // Pressing the filter that is on goes back to every module
+        const show = map.dataset.show === button.dataset.show ? 'all' : button.dataset.show!;
+        if (show === 'all') delete map.dataset.show;
+        else map.dataset.show = show;
+        for (const each of buttons) {
+          each.setAttribute('aria-pressed', `${each.dataset.show === show}`);
         }
       });
     }
@@ -338,14 +355,14 @@ const summaries = Object.fromEntries(
     font: 500 11px/1.4 var(--font-mono);
   }
 
-  .kinds {
+  .filters {
     display: flex;
     flex-wrap: wrap;
     gap: var(--s-2);
     margin-bottom: var(--s-4);
   }
 
-  .kinds button {
+  .filters button {
     display: inline-flex;
     gap: var(--s-2);
     align-items: center;
@@ -361,19 +378,19 @@ const summaries = Object.fromEntries(
       color 0.12s;
   }
 
-  .kinds button:hover,
-  .kinds button:focus-visible {
+  .filters button:hover,
+  .filters button:focus-visible {
     border-color: var(--muted);
     color: var(--text);
     outline: none;
   }
 
-  .kinds button[aria-pressed='true'] {
+  .filters button[aria-pressed='true'] {
     border-color: var(--accent);
     color: var(--accent-high);
   }
 
-  .kinds button[aria-pressed='true'] .no {
+  .filters button[aria-pressed='true'] .no {
     border-color: var(--accent);
     color: var(--accent-high);
   }
@@ -536,24 +553,26 @@ const summaries = Object.fromEntries(
     color: var(--accent-high);
   }
 
-  .map[data-kind] .module {
+  .map[data-show] .module {
     opacity: 0.45;
   }
 
-  .map[data-kind='module'] .module[data-kind='module'],
-  .map[data-kind='shader'] .module[data-kind='shader'],
-  .map[data-kind='cpu'] .module[data-kind='cpu'],
-  .map[data-kind='platform'] .module[data-kind='platform'],
-  .map[data-kind='tool'] .module[data-kind='tool'] {
+  .map[data-show='essentials'] [data-essential] .module,
+  .map[data-show='module'] .module[data-kind='module'],
+  .map[data-show='shader'] .module[data-kind='shader'],
+  .map[data-show='cpu'] .module[data-kind='cpu'],
+  .map[data-show='platform'] .module[data-kind='platform'],
+  .map[data-show='tool'] .module[data-kind='tool'] {
     opacity: 1;
     color: var(--text);
   }
 
-  .map[data-kind='module'] .group[data-kind='module'] h4,
-  .map[data-kind='shader'] .group[data-kind='shader'] h4,
-  .map[data-kind='cpu'] .group[data-kind='cpu'] h4,
-  .map[data-kind='platform'] .group[data-kind='platform'] h4,
-  .map[data-kind='tool'] .group[data-kind='tool'] h4 {
+  .map[data-show='essentials'] [data-essential] header b,
+  .map[data-show='module'] .group[data-kind='module'] h4,
+  .map[data-show='shader'] .group[data-kind='shader'] h4,
+  .map[data-show='cpu'] .group[data-kind='cpu'] h4,
+  .map[data-show='platform'] .group[data-kind='platform'] h4,
+  .map[data-show='tool'] .group[data-kind='tool'] h4 {
     color: var(--accent-high);
   }
 
@@ -625,7 +644,7 @@ const summaries = Object.fromEntries(
 
   @media (prefers-reduced-motion: reduce) {
     .module,
-    .kinds button {
+    .filters button {
       transition: none;
     }
   }

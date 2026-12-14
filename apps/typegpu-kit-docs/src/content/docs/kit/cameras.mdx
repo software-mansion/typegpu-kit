@@ -164,11 +164,11 @@ const seen = lists.create(root, {
 });
 ```
 
-To find what is under a pointer among things that move on the GPU, use [picker](/kit/readback/#picker), which projects each candidate with this camera.
+To find what is under a pointer among things that move on the GPU, use [picker](/kit/picker/), which projects each candidate with this camera.
 
 ## Last frame's view
 
-`view.previous` holds last frame's view. Code compiled with [`history.previously`](/kit/passes/#history) reads it through `cameras.current` for motion vectors and reprojection. `toClip` compiled this way finds where a world position appeared on screen last frame:
+`view.previous` holds last frame's view. Code compiled with [`history.previously`](/kit/history/) reads it through `cameras.current` for motion vectors and reprojection. `toClip` compiled this way finds where a world position appeared on screen last frame:
 
 ```ts
 const clipBefore = history.previously(cameras.toClip);
@@ -215,7 +215,7 @@ WebKit and Firefox for Android report `movementX` and `movementY` as 0 for touch
 
 On React Native, write `goal` from gesture handlers when the scene runs on the JS thread, passing the view's height in points to `cameras.pan`.
 
-A handler can't access a scene on another runtime. Write cumulative gesture values to a [`runtimes.cell`](/kit/web/#values-between-runtimes). Each frame, have the scene move the goal by the change in those values.
+A handler can't access a scene on another runtime. Write cumulative gesture values to a [`runtimes.cell`](/kit/runtimes/#values-between-runtimes). Each frame, have the scene move the goal by the change in those values.
 
 ## Flat camera
 

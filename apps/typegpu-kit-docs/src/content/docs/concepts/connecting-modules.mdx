@@ -84,10 +84,10 @@ Particles' `update`, `born`, `died` and `place`, a trail's `width` and `shade`, 
 
 ## Resources that are replaced
 
-A fill binds a fixed resource, so replacing the resource would need a new pipeline. A resource that is replaced, such as a texture that follows the screen size or each new camera frame, goes in a [`bindings`](/kit/targets/#bindings) part instead. Use `bindings.share(root, [part, screen.hdr])` to combine parts in a layout. Each part keeps its own shader accessors and can join other layouts too. It then sets that layout's group on each pass.
+A fill binds a fixed resource, so replacing the resource would need a new pipeline. A resource that is replaced, such as a texture that follows the screen size or each new camera frame, goes in a [`bindings`](/kit/bindings/) part instead. Use `bindings.share(root, [part, screen.hdr])` to combine parts in a layout. Each part keeps its own shader accessors and can join other layouts too. It then sets that layout's group on each pass.
 
-- [Ambient occlusion](/kit/environment/#ao) and [depth of field](/kit/dof/) keep their textures in parts, because they follow the depth's size.
-- A [live video](/kit/images/#without-a-copy) binds each camera frame through its part.
+- [Ambient occlusion](/kit/ao/) and [depth of field](/kit/dof/) keep their textures in parts, because they follow the depth's size.
+- A [live video](/kit/video/#without-a-copy) binds each camera frame through its part.
 - `passes.create(root, { …, shared: [occlusion] })` shares the parts, sets their group on every pass the description opens and fills them in the pipelines it builds.
 
 ## Missing fills
@@ -141,4 +141,4 @@ const scene = passes
   .beneath(light.inject()); // placeholders: the sun, the lights, the shadow
 ```
 
-[Ambient occlusion](/kit/environment/#ao) runs this scene in full, and [Write a module](/tutorials/write-a-module/) builds a module of your own.
+[Ambient occlusion](/kit/ao/) runs this scene in full, and [Write a module](/tutorials/write-a-module/) builds a module of your own.

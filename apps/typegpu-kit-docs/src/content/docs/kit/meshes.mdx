@@ -234,7 +234,7 @@ Name the shapes you will add in `shapes`, and `initAsync` compiles their bakes w
 - **Other fields** `doubleSided` draws back faces lit from their side. `normalScale` controls normal-map strength and `occlusionStrength` how far the occlusion texture darkens.
 - **Textured meshes** A mesh whose material names a texture or masks alpha is `textured`; renderers read textures only for those.
 - **Vertex colours** Preserve glTF vertex colours from `COLOR_0` by declaring an [extra](#extra-vertex-attributes) named `color`. A pool without it drops those colours and warns once, unless every colour is white.
-- **Skinned meshes** Skinned meshes retain joints and weights for [poses](/kit/instances/#poses). The pool creates their buffer when the first skinned model is added.
+- **Skinned meshes** Skinned meshes retain joints and weights for [poses](/kit/poses/). The pool creates their buffer when the first skinned model is added.
 
 </Rules>
 
@@ -264,7 +264,7 @@ Declare custom vertex fields with `extra`, using the same types as [tables](/kit
 Images decode with `createImageBitmap`, which some runtimes lack. Radiance HDR files, with the MIME type `images.HDR`, decode in the kit on any thread:
 
 - On React Native, react-native-webgpu installs it on the JS thread only. It ignores `colorSpaceConversion: 'none'`, so an image with a colour profile may decode differently than on the web.
-- Worklets, including [hosted scenes](/kit/web/#on-react-native), lack `createImageBitmap`. Decode on the JS thread with [`images.decodeBitmap`](/kit/images/#on-react-native), then pass the model with those bitmaps in the scene's options. A bitmap is a native object, so it reaches the worker as the device does.
+- Worklets, including [hosted scenes](/kit/native/#hosting-a-scene), lack `createImageBitmap`. Decode on the JS thread with [`images.decodeBitmap`](/kit/images/#on-react-native), then pass the model with those bitmaps in the scene's options. A bitmap is a native object, so it reaches the worker as the device does.
 - Alternatively, supply `decode` returning `{ width, height, pixels }`, with four unpremultiplied bytes per pixel and rows from the top. A Skia decoder can provide this. Encoded images without a decoder cause `add` to throw.
 
 ```ts

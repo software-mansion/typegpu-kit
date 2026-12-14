@@ -340,7 +340,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
 
 - [`particles.create`](/kit/particles/) keeps the motes in a GPU buffer and runs `swirl` on each one as its [`update`](/kit/particles/#update-and-shade), in kernels of its own. `glow` is its `shade`, and the default `add` blend sums the light of overlapping motes. Gravity and drag are 0 because `swirl` sets each velocity itself.
 - One `burst` starts every mote in the eye, so the first step sends it to the rim. `spawn` creates the burst's motes, `step` moves them all, and `compact` lists the live ones for drawing.
-- [`clock.fixedStep`](/kit/frames/#fixed-step) turns each frame's time into steps of 1/60 s, so the motes move at the same speed at any frame rate. `sim.ahead` is the time left over. Pass it to `compact` so the drawing can place each mote that many seconds farther along its velocity.
+- [`clock.fixedStep`](/kit/clock/#fixed-step) turns each frame's time into steps of 1/60 s, so the motes move at the same speed at any frame rate. `sim.ahead` is the time left over. Pass it to `compact` so the drawing can place each mote that many seconds farther along its velocity.
 - `perlin3d` and `randf` come from [`@typegpu/noise`](https://www.npmjs.com/package/@typegpu/noise): smooth noise for the drift, and a random point near the rim for each mote that reaches the eye.
 
 The scene returns its `view`, so `src/index.ts` is the one from [the lit scene](#a-lit-mesh-with-a-shadow).

@@ -11,7 +11,7 @@ import ModelLook from '../../../components/viz/ModelLook.astro';
 A [lighting](/kit/lighting/) and a set of [instances](/kit/instances/) draw [glTF](/kit/gltf/) models lit by the sun and the sky. On their own they look flat. Every surface gets light from the whole sky. Nothing seems to rest on the ground. Edges step and shimmer as the view turns. Four stages finish the picture:
 
 - The sun's [shadows](/kit/lighting/#shadows), in cascades fitted to the view, set each model on the ground.
-- [Ambient occlusion](/kit/environment/#ao) darkens the sky light where nearby surfaces hide the sky: under eaves, between trees and where a wall meets the grass.
+- [Ambient occlusion](/kit/ao/) darkens the sky light where nearby surfaces hide the sky: under eaves, between trees and where a wall meets the grass.
 - [TAA](/kit/taa/) smooths edges and thin parts by taking a sample at a different offset each frame.
 - [Bloom](/kit/finish/#bloom) spreads light brighter than white, and the [final pass](/kit/finish/) tone maps and grades the picture.
 
@@ -704,13 +704,13 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
 }
 ```
 
-A game adds its own parts beside the props, such as a [picker](/kit/readback/#picker) for the piece under the pointer or [lines](/kit/lines/) for a selection outline. Record the picker in a compute pass. To draw the outline with the props, add the line drawing to the scene description in `createLook`. To draw it over the finished picture, add it to a separate pass description, record that after `look.record` and load the canvas colour.
+A game adds its own parts beside the props, such as a [picker](/kit/picker/) for the piece under the pointer or [lines](/kit/lines/) for a selection outline. Record the picker in a compute pass. To draw the outline with the props, add the line drawing to the scene description in `createLook`. To draw it over the finished picture, add it to a separate pass description, record that after `look.record` and load the canvas colour.
 
 ## What each stage costs
 
 - **Shadows** draw every caster once per cascade. The map's 2048-texel layers take 8 MB each in the default `depth16unorm`, and `filter: 9` takes nine comparisons per shaded pixel. One cascade suits a view that shows a small board from one height.
 - **Occlusion** draws every solid prop again into the half-resolution prepass, then traces and denoises at half resolution, a quarter of the pixels.
-- **TAA** takes one full-screen pass and two `rgba16float` history textures. [FXAA](/kit/finish/#fxaa) costs one pass on the finished 8-bit picture and keeps no history. It smooths steps in a still frame but leaves thin parts shimmering as the view turns. Prefer it on the weakest phones.
+- **TAA** takes one full-screen pass and two `rgba16float` history textures. [FXAA](/kit/post/#fxaa) costs one pass on the finished 8-bit picture and keeps no history. It smooths steps in a still frame but leaves thin parts shimmering as the view turns. Prefer it on the weakest phones.
 - **Bloom** draws six levels down and five up, each half the size of the one before.
 - **The final pass** tone maps, adds the glow and grades in one full-screen pass.
 

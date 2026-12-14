@@ -1,0 +1,79 @@
+---
+title: Post effects
+description: Full-screen passes that read a picture, for an effect of your own or FXAA on stepped edges.
+modules: [kit/post]
+---
+
+import Hidden from '../../../components/album/Hidden.astro';
+import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
+
+Use `post.create` for a full-screen effect that chooses its own samples. Inside `fragment`, `post.texel()` gives one pixel in active picture coordinates. `post.sample(uv)` stops at the picture's edges.
+
+```ts twoslash
+import { d, type TgpuRoot } from 'typegpu';
+import { post, type Rendered } from '@typegpu/kit';
+declare const root: TgpuRoot, source: Rendered;
+// ---cut---
+const soften = post.create(root, {
+  source,
+  format: 'rgba16float',
+  fragment: (uv) => {
+    'use gpu';
+    const offset = d.vec2f(post.texel().x, 0);
+    return (post.sample(uv - offset) + post.sample(uv + offset)) * 0.5;
+  },
+});
+```
+
+Record the effect into a separate view with `soften.record(frame, view)`. To draw directly into a colour [target](/kit/targets/) handle, pass `target: screen.soft` in place of `format`: `soften.record(frame)` resolves `screen.soft.view` and its active region each frame, and when the target is sampled `soften` itself chains as a `source` into later effects. Neither `post.create` nor `post.fxaa` owns large buffers or targets and neither needs `destroy()`. If the operation only needs the colour at this pixel and its coordinates, use `post.Pixel` in the [final pass](/kit/finish/#another-target) to avoid another texture.
+
+## FXAA
+
+With one sample per pixel, angled edges form steps. [MSAA](/kit/targets/) takes multiple samples in each drawing pass, and [TAA](/kit/taa/) gathers samples over several frames. FXAA 3.11 by Timothy Lottes smooths the finished image in one full-screen pass, using nearby colours to detect edges.
+
+<Hidden card="raymarch">
+  <ExampleFigure
+    example="raymarch"
+    controls={['fxaa', 'speed']}
+    loupe
+    caption="Hold the pointer over an edge against the floor and toggle FXAA. The loupe shows stepped edges on the raymarched balls and cube, then the smoothed pixels."
+  />
+</Hidden>
+
+Draw the final pass into an `rgba8unorm` target, then draw it to the screen with FXAA:
+
+```ts twoslash
+import { tgpu } from 'typegpu';
+import { targets, type Frame } from '@typegpu/kit';
+import * as web from '@typegpu/kit/web';
+const root = await tgpu.init();
+const surface = web.surface(root, document.querySelector('canvas')!);
+declare const frame: Frame;
+// ---cut---
+import { post, finish } from '@typegpu/kit';
+
+const screen = targets.create(root, surface, {
+  hdr: { format: 'rgba16float', sampled: true },
+  ldr: { format: 'rgba8unorm', sampled: true },
+});
+const final = finish.create(root, { format: 'rgba8unorm', source: screen.hdr });
+const smooth = post.fxaa(root, { format: surface.format, source: screen.ldr });
+
+screen.fit();
+// Draw the scene into screen.hdr here.
+final.record(frame, screen.ldr.view);
+smooth.record(frame, surface.view(frame));
+```
+
+- `record(frame, view)` opens a pass on `view`, draws and ends it, and also takes an encoder in place of the frame. `smooth.draw(pass)` draws into a pass you opened.
+- FXAA detects brightness edges in display-range colour. An `-srgb` source would decode while sampling, so it throws. An `-srgb` output is supported.
+- A rendered picture brings its `region`. Give `region` yourself to override the region of a source drawn below full [resolution](/kit/targets/#resolution-scale), such as `screen.ldr.region`. FXAA follows edges in source pixels and stretches the region over the output.
+- FXAA also smooths texture edges such as checkerboards and can blur text. Draw the HUD after `smooth.draw` in the same pass.
+
+### Settings
+
+`smooth.settings` is a uniform. Use TypeGPU's `patch` when settings change, as the [final pass](/kit/finish/#settings) does. Raise `edge` and `floor` to preserve fine texture edges: they set the least contrast FXAA smooths. Set `subpixel` to 0 to keep details smaller than a pixel sharp.
+
+### Limits
+
+- FXAA uses the default FXAA 3.11 edge-search quality. It is not configurable.

@@ -79,7 +79,7 @@ Rows come and go, so a buffer has gaps. [Live lists](/kit/lists/) compact the li
 
 ## A fixed step
 
-State that evolves, such as positions and velocities, stays on the GPU and advances in fixed steps. [`clock.fixedStep`](/kit/frames/#clock) turns each frame's time into a whole number of steps. A kernel that captures the step length then needs no time uploaded. The result is the same at 30 or 144 frames a second. Particles, machines and the flow field in [Write a module](/tutorials/write-a-module/) step this way.
+State that evolves, such as positions and velocities, stays on the GPU and advances in fixed steps. [`clock.fixedStep`](/kit/clock/) turns each frame's time into a whole number of steps. A kernel that captures the step length then needs no time uploaded. The result is the same at 30 or 144 frames a second. Particles, machines and the flow field in [Write a module](/tutorials/write-a-module/) step this way.
 
 ## Settings that change
 
@@ -91,4 +91,4 @@ The CPU reads GPU results without waiting for them. A read is copied into a stag
 
 - [Counters](/kit/readback/#counters) count what kernels report, such as kills or contacts. They only increase, so a late read loses nothing.
 - [Readback](/kit/readback/) returns a buffer's contents, such as the fish tank's bites.
-- The [picker](/kit/readback/#picker) returns what is under the pointer.
+- The [picker](/kit/picker/) returns what is under the pointer.

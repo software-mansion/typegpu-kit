@@ -1,7 +1,7 @@
 ---
 title: Final pass
 description: The last pass of a frame, mapping linear light to the screen through a tone curve, bloom and your own grade.
-modules: [kit/finish, kit/bloom, kit/tone, kit/post]
+modules: [kit/finish, kit/bloom, kit/tone]
 ---
 
 import Hidden from '../../../components/album/Hidden.astro';
@@ -11,11 +11,10 @@ import Bloom from '../../../components/viz/Bloom.astro';
 import BloomChain from '../../../components/viz/BloomChain.astro';
 import ExposureAdapt from '../../../components/viz/ExposureAdapt.astro';
 import ToneCurves from '../../../components/viz/ToneCurves.astro';
-import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 
 <Module id="kit/finish" />
 
-Linear light can exceed 1. Blockfall's cleared blocks flash brighter than white. Clipping to the screen range of 0 to 1 turns bright colours yellow, bands dark gradients and loses glow. Use `finish.create` for a **final pass** that maps the image to the screen with one full-screen triangle. Add [bloom](#bloom), [FXAA](/kit/finish/#fxaa), [TAA](/kit/taa/) or [depth of field](/kit/dof/) around it.
+Linear light can exceed 1. Blockfall's cleared blocks flash brighter than white. Clipping to the screen range of 0 to 1 turns bright colours yellow, bands dark gradients and loses glow. Use `finish.create` for a **final pass** that maps the image to the screen with one full-screen triangle. Add [bloom](#bloom), [FXAA](/kit/post/#fxaa), [TAA](/kit/taa/) or [depth of field](/kit/dof/) around it.
 
 <Hidden card="afterimage">
   <Bloom />
@@ -52,7 +51,7 @@ frames.animate(
 
 <Rules>
 
-- **Drawing** Use `final.draw(pass)` for a pass you opened, such as one a HUD draws into afterwards. `record(frame, view, { timestampWrites })` times the pass under one [profiler](/kit/testing/#profiler) timer.
+- **Drawing** Use `final.draw(pass)` for a pass you opened, such as one a HUD draws into afterwards. `record(frame, view, { timestampWrites })` times the pass under one [profiler](/kit/profiler/) timer.
 - **Viewport** `record(frame, view, { viewport })` draws the picture into a rectangle of the view, such as a letterbox, and clears the rest to black, or to transparent with `alpha: 'premultiplied'`.
 - **Source** Give `source` a single-sampled float [target](/kit/targets/) with `sampled: true` or another effect with an `output` texture.
 
@@ -100,7 +99,7 @@ A wide full-resolution blur needs hundreds of samples per pixel. Bloom reduces t
 - **Upsampling** On the way up, each level samples the smaller level through a 3 × 3 tent, with weights 1, 2 and 4 divided by 16. Taps are `spread` texels apart. Add the filtered result to the next larger level.
 - **Intensity** The final pass multiplies the glow by `glowIntensity` before exposure and tone mapping.
 - **Region** A `region` restricts bloom to the source area drawn at [lower resolution](/kit/targets/#resolution-scale). Each level reads and draws its corresponding region. The final pass reads `glow.region` through `glow`.
-- **Timing** `record(frame, { timestampWrites })` times all its passes under one [profiler](/kit/testing/#profiler) timer.
+- **Timing** `record(frame, { timestampWrites })` times all its passes under one [profiler](/kit/profiler/) timer.
 - **Levels** The default 6 levels require 11 render passes, one downsample per level and one upsample for all but the smallest. Level 0 does about three quarters of the pixel work with 13 taps down and 9 up. Each following level has one quarter as many pixels. Removing a level saves little GPU work but removes two CPU-recorded passes, each requiring begin, viewport, draw and end calls.
 
 </Rules>
@@ -145,7 +144,7 @@ frames.animate(
 <Rules>
 
 - **Metering** `record(frame)` averages the log luminance of 4096 samples over the source and moves the exposure towards `key` divided by that average, within `lowest` and `highest`. The exposure stays on the GPU, so the final pass of the same frame reads it.
-- **Speed** Once the meter has a reading, exposure eases towards its target over the frame's `dt`, as [`clock.ease`](/kit/frames/#easing-towards-a-goal) does. It uses `rise` as exposure rises and `fall` as it falls. Each second closes `1 - e^-rise` or `1 - e^-fall` of the remaining gap in stops. By default it falls three times as fast as it rises, so a flash dims the picture quickly and a dark scene brightens slowly. The first `record` takes the target at once.
+- **Speed** Once the meter has a reading, exposure eases towards its target over the frame's `dt`, as [`clock.ease`](/kit/clock/#easing-towards-a-goal) does. It uses `rise` as exposure rises and `fall` as it falls. Each second closes `1 - e^-rise` or `1 - e^-fall` of the remaining gap in stops. By default it falls three times as fast as it rises, so a flash dims the picture quickly and a dark scene brightens slowly. The first `record` takes the target at once.
 - **With an encoder** With an encoder in place of the frame, give the seconds yourself, `eye.record(encoder, { dt })`. Without `dt`, it takes the target at once.
 - **Trim** `final.settings.exposure` multiplies the adapted exposure. Use it to brighten or darken the result.
 - **Second view** A second view, such as a picture-in-picture camera, takes its own `finish.exposure` and final pass.
@@ -176,7 +175,7 @@ frames.animate(
 | `knee`          | `0.5`   | How gradually it starts, as a fraction of the threshold.                   |
 | `spread`        | `1`     | Distance between taps on each step up, in texels of the smaller level.     |
 
-The first four fields belong to the final pass and the last three to bloom. [FXAA](/kit/finish/#fxaa)'s settings patch the same way.
+The first four fields belong to the final pass and the last three to bloom. [FXAA](/kit/post/#fxaa)'s settings patch the same way.
 
 ## Grading
 
@@ -219,11 +218,11 @@ Use `finish.picture(uv)` inside `grade` to read a neighbouring source pixel with
 
 ### Another target
 
-Pass `shared: [screen.depth]` to `finish.create` to read `screen.depth.$` in a grade. The [shared group](/kit/targets/#bindings) follows resizes. Use `beforeTone` for a `post.Pixel` that needs linear colour, such as a [blur composite](/kit/dof/#a-single-final-pass). Use `grade` for adjustments in display colour.
+Pass `shared: [screen.depth]` to `finish.create` to read `screen.depth.$` in a grade. The [shared group](/kit/bindings/) follows resizes. Use `beforeTone` for a `post.Pixel` that needs linear colour, such as a [blur composite](/kit/dof/#a-single-final-pass). Use `grade` for adjustments in display colour.
 
 ### Intermediate targets
 
-The same grade shows what a module computes on the way to the picture. [Ambient occlusion](/kit/environment/#ao) stores visibility in red, so a final pass can take its output as the source and show red as grey.
+The same grade shows what a module computes on the way to the picture. [Ambient occlusion](/kit/ao/) stores visibility in red, so a final pass can take its output as the source and show red as grey.
 
 ## Over a page
 
@@ -251,27 +250,7 @@ const shown = (color: d.v3f, position: d.v4f) => {
 
 ## An effect of your own
 
-<Module id="kit/post" />
-
-Use `post.create` for a full-screen effect that chooses its own samples. Inside `fragment`, `post.texel()` gives one pixel in active picture coordinates. `post.sample(uv)` stops at the picture's edges.
-
-```ts twoslash
-import { d, type TgpuRoot } from 'typegpu';
-import { post, type Rendered } from '@typegpu/kit';
-declare const root: TgpuRoot, source: Rendered;
-// ---cut---
-const soften = post.create(root, {
-  source,
-  format: 'rgba16float',
-  fragment: (uv) => {
-    'use gpu';
-    const offset = d.vec2f(post.texel().x, 0);
-    return (post.sample(uv - offset) + post.sample(uv + offset)) * 0.5;
-  },
-});
-```
-
-Record the effect into a separate view with `soften.record(frame, view)`. To draw directly into a colour [target](/kit/targets/) handle, pass `target: screen.soft` in place of `format`: `soften.record(frame)` resolves `screen.soft.view` and its active region each frame, and when the target is sampled `soften` itself chains as a `source` into later effects. Neither `post.create` nor `post.fxaa` owns large buffers or targets and neither needs `destroy()`. If the operation only needs the colour at this pixel and its coordinates, use `post.Pixel` in the final pass to avoid another texture.
+An effect that chooses its own samples, such as a blur, takes a [full-screen pass of its own](/kit/post/), made with `post.create`.
 
 ## What it's made of
 
@@ -288,54 +267,3 @@ Record the effect into a separate view with `soften.record(frame, view)`. To dra
 - `linearToSrgb` passes negative values through; a unorm target clamps them as it stores.
 - `exposure` meters with one compute pass of one 256-thread workgroup, the same at any resolution. Pixels darker than 0.0001 count as 0.0001, and every sample weighs the same, with no weighting towards the centre.
 - Final-pass stage order is fixed. For a custom vignette or encoding, implement it in `grade` and set `vignette: 0` and `encode: false`.
-
-## FXAA
-
-With one sample per pixel, angled edges form steps. [MSAA](/kit/targets/) takes multiple samples in each drawing pass, and [TAA](/kit/taa/) gathers samples over several frames. FXAA 3.11 by Timothy Lottes smooths the finished image in one full-screen pass, using nearby colours to detect edges.
-
-<Hidden card="raymarch">
-  <ExampleFigure
-    example="raymarch"
-    controls={['fxaa', 'speed']}
-    loupe
-    caption="Hold the pointer over an edge against the floor and toggle FXAA. The loupe shows stepped edges on the raymarched balls and cube, then the smoothed pixels."
-  />
-</Hidden>
-
-Draw the final pass into an `rgba8unorm` target, then draw it to the screen with FXAA:
-
-```ts twoslash
-import { tgpu } from 'typegpu';
-import { targets, type Frame } from '@typegpu/kit';
-import * as web from '@typegpu/kit/web';
-const root = await tgpu.init();
-const surface = web.surface(root, document.querySelector('canvas')!);
-declare const frame: Frame;
-// ---cut---
-import { post, finish } from '@typegpu/kit';
-
-const screen = targets.create(root, surface, {
-  hdr: { format: 'rgba16float', sampled: true },
-  ldr: { format: 'rgba8unorm', sampled: true },
-});
-const final = finish.create(root, { format: 'rgba8unorm', source: screen.hdr });
-const smooth = post.fxaa(root, { format: surface.format, source: screen.ldr });
-
-screen.fit();
-// Draw the scene into screen.hdr here.
-final.record(frame, screen.ldr.view);
-smooth.record(frame, surface.view(frame));
-```
-
-- `record(frame, view)` opens a pass on `view`, draws and ends it, and also takes an encoder in place of the frame. `smooth.draw(pass)` draws into a pass you opened.
-- FXAA detects brightness edges in display-range colour. An `-srgb` source would decode while sampling, so it throws. An `-srgb` output is supported.
-- A rendered picture brings its `region`. Give `region` yourself to override the region of a source drawn below full [resolution](/kit/targets/#resolution-scale), such as `screen.ldr.region`. FXAA follows edges in source pixels and stretches the region over the output.
-- FXAA also smooths texture edges such as checkerboards and can blur text. Draw the HUD after `smooth.draw` in the same pass.
-
-### Settings
-
-`smooth.settings` is a uniform. Use TypeGPU's `patch` when settings change, as the [final pass](/kit/finish/#settings) does. Raise `edge` and `floor` to preserve fine texture edges: they set the least contrast FXAA smooths. Set `subpixel` to 0 to keep details smaller than a pixel sharp.
-
-### Limits
-
-- FXAA uses the default FXAA 3.11 edge-search quality. It is not configurable.

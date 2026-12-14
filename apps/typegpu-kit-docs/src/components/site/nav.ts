@@ -49,10 +49,6 @@ const guides = [
       { label: 'Getting started', page: 'getting-started' },
       { label: 'Coming from Three.js', page: 'coming-from-threejs' },
       { label: 'Starter scenes', page: 'starter-scenes' },
-      { label: 'Project setup', page: 'setup' },
-      { label: 'Platforms', page: 'platforms' },
-      { label: 'Migrating to 0.2', page: 'migrating-to-0-2' },
-      { label: 'How to read the docs', page: 'how-to-read' },
     ],
   },
   {
@@ -89,6 +85,16 @@ const guides = [
       { label: 'Beside other renderers', page: 'recipes/other-renderers' },
     ],
   },
+  {
+    label: 'Setup & Releases',
+    kind: 'Setup',
+    links: [
+      { label: 'Project setup', page: 'setup' },
+      { label: 'Platforms', page: 'platforms' },
+      { label: 'Migrating to 0.2', page: 'migrating-to-0-2' },
+      { label: 'How to read the docs', page: 'how-to-read' },
+    ],
+  },
 ];
 
 /** Rows under a label in an area: the modules a program uses for one thing, in reading order. */
@@ -105,161 +111,144 @@ export interface Area {
   readonly sections: readonly Section[];
 }
 
+/** The area of what nearly every scene uses: open in the index, and a filter on the map. */
+export const ESSENTIALS = 'Scene Essentials';
+
 /**
- * The kit's modules by area, and each area's by what a program uses them for, in reading order.
- * Every module sits in exactly one section, also a module without a page; the index shows the ones
- * that have one.
+ * The kit's modules by area, from what nearly every scene uses to what few do, and each area's by
+ * what a program uses them for, in reading order. Every module sits in exactly one section, also a
+ * module without a page; the index shows the ones that have one.
  */
 export const areas: readonly Area[] = [
   {
-    label: 'Core',
+    label: ESSENTIALS,
     sections: [
       {
-        label: 'Frame',
-        concept: 'concepts/how-the-kit-works#you-own-the-frame',
-        modules: [
-          'kit/frames',
-          'kit/clock',
-          'kit/coroutines',
-          'kit/pipelines',
-          'kit/inject',
-          'kit/owner',
-        ],
-      },
-      {
-        label: 'Passes and targets',
+        label: 'Frame & passes',
         concept: 'concepts/scenes-and-passes',
+        modules: ['kit/frames', 'kit/targets', 'kit/memo', 'kit/passes', 'kit/cameras'],
+      },
+      {
+        label: 'Meshes & light',
+        concept: 'concepts/scenes-and-passes#every-renderer-is-a-drawing',
         modules: [
-          'kit/passes',
-          'kit/history',
-          'kit/targets',
-          'kit/mipmaps',
-          'kit/memo',
-          'kit/cameras',
-          'kit/bindings',
+          'kit/meshes',
+          'kit/meshPool',
+          'kit/instances',
+          'kit/lighting',
+          'kit/materials',
+          'kit/environment',
         ],
       },
       {
-        label: 'Tables and lists',
-        concept: 'concepts/data-on-the-gpu#rows',
-        modules: ['kit/table', 'kit/lists', 'kit/machines', 'kit/grid'],
+        label: 'Finish & web',
+        concept: 'concepts/scenes-and-passes#after-the-passes',
+        modules: ['kit/finish', 'kit/bloom', 'kit/tone', 'kit/web', 'kit/hosting'],
+      },
+    ],
+  },
+  {
+    label: 'Look & Post-processing',
+    sections: [
+      {
+        label: 'Effects',
+        concept: 'concepts/scenes-and-passes#after-the-passes',
+        modules: ['kit/ao', 'kit/taa', 'kit/dof', 'kit/post'],
+      },
+    ],
+  },
+  {
+    label: '3D Content & Effects',
+    sections: [
+      {
+        label: 'Models & characters',
+        concept: 'concepts/modules#lifecycle',
+        modules: ['kit/gltf', 'kit/poses', 'kit/impostors'],
       },
       {
-        label: 'Kernels',
+        label: 'Particles, lines & text',
+        concept: 'concepts/data-on-the-gpu#only-what-is-alive',
+        modules: [
+          'kit/particles',
+          'kit/trails',
+          'kit/lines',
+          'kit/polylines',
+          'kit/text',
+          'kit/fontBaker',
+        ],
+      },
+      {
+        label: 'Media',
+        concept: 'concepts/modules#lifecycle',
+        modules: ['kit/images', 'kit/mipmaps', 'kit/video'],
+      },
+    ],
+  },
+  {
+    label: 'Simulation & Interaction',
+    sections: [
+      {
+        label: 'Timing',
         concept: 'concepts/data-on-the-gpu#a-fixed-step',
-        modules: ['kit/workgroup', 'kit/sorter'],
+        modules: ['kit/clock', 'kit/coroutines'],
       },
       {
-        label: 'Reading back',
-        concept: 'concepts/data-on-the-gpu#results-back',
-        modules: ['kit/readback', 'kit/picker'],
+        label: 'Rows & queries',
+        concept: 'concepts/data-on-the-gpu#rows',
+        modules: [
+          'kit/table',
+          'kit/lists',
+          'kit/machines',
+          'kit/grid',
+          'kit/picker',
+          'kit/readback',
+        ],
       },
+    ],
+  },
+  {
+    label: 'React Native',
+    sections: [
       {
-        label: 'Hosts',
+        label: 'Native hosts',
         concept: 'platforms',
-        modules: ['kit/web', 'kit/native', 'kit/hosting', 'kit/host', 'kit/react', 'kit/runtimes'],
+        modules: ['kit/native', 'kit/host', 'kit/react', 'kit/runtimes'],
       },
+    ],
+  },
+  {
+    label: 'Testing & Debugging',
+    sections: [
       {
-        label: 'Testing and debugging',
+        label: 'Verification',
         concept: 'concepts/how-the-kit-works#nothing-is-hidden',
         modules: [
           'kit/testing',
-          'kit/recording',
+          'kit/census',
           'kit/gpuDebug',
           'kit/gpuDebugPanel',
+          'kit/recording',
           'kit/profiler',
-          'kit/census',
         ],
       },
     ],
   },
   {
-    label: 'Rendering',
+    label: 'Advanced & Plumbing',
     sections: [
       {
-        label: 'Shapes',
-        concept: 'concepts/scenes-and-passes#every-renderer-is-a-drawing',
-        modules: ['kit/meshes', 'kit/meshPool'],
-      },
-      {
-        label: 'Renderers',
-        concept: 'concepts/scenes-and-passes#every-renderer-is-a-drawing',
-        modules: ['kit/instances', 'kit/impostors', 'kit/poses', 'kit/lines', 'kit/polylines'],
-      },
-      {
-        label: 'Light',
-        concept: 'concepts/connecting-modules#a-module-others-read',
-        modules: ['kit/lighting', 'kit/environment', 'kit/materials', 'kit/shading', 'kit/ao'],
-      },
-    ],
-  },
-  {
-    label: 'Post-processing',
-    sections: [
-      {
-        label: 'Final pass',
-        concept: 'concepts/scenes-and-passes#after-the-passes',
-        modules: ['kit/finish', 'kit/tone', 'kit/bloom', 'kit/post'],
-      },
-      {
-        label: 'Antialiasing',
-        concept: 'concepts/scenes-and-passes#after-the-passes',
-        modules: ['kit/taa'],
-      },
-      {
-        label: 'Lens',
-        concept: 'concepts/scenes-and-passes#after-the-passes',
-        modules: ['kit/dof'],
-      },
-    ],
-  },
-  {
-    label: 'Particles',
-    sections: [
-      {
-        label: 'Points',
-        concept: 'concepts/data-on-the-gpu#only-what-is-alive',
-        modules: ['kit/particles'],
-      },
-      {
-        label: 'Ribbons',
-        concept: 'concepts/data-on-the-gpu#rows',
-        modules: ['kit/trails'],
-      },
-    ],
-  },
-  {
-    label: 'Text',
-    sections: [
-      {
-        label: 'Placing text',
-        concept: 'concepts/scenes-and-passes#after-the-passes',
-        modules: ['kit/text'],
-      },
-      {
-        label: 'Fonts',
-        concept: 'concepts/modules#lifecycle',
-        modules: ['kit/fontBaker'],
-      },
-    ],
-  },
-  {
-    label: 'Assets',
-    sections: [
-      {
-        label: 'Models',
-        concept: 'concepts/modules#lifecycle',
-        modules: ['kit/gltf'],
-      },
-      {
-        label: 'Images',
-        concept: 'concepts/modules#lifecycle',
-        modules: ['kit/images'],
-      },
-      {
-        label: 'Camera and video',
-        concept: 'concepts/modules#lifecycle',
-        modules: ['kit/video'],
+        label: 'Internals',
+        concept: 'concepts/connecting-modules',
+        modules: [
+          'kit/shading',
+          'kit/history',
+          'kit/bindings',
+          'kit/pipelines',
+          'kit/inject',
+          'kit/owner',
+          'kit/workgroup',
+          'kit/sorter',
+        ],
       },
     ],
   },
@@ -400,6 +389,9 @@ export function buildIndex(
   ];
 }
 
+/** The half of the index a group sits in: the guides, then the modules. */
+export const halfOf = (group: IndexGroup) => (group.kind === undefined ? 'Modules' : 'Learn');
+
 /** A group's rows, in reading order. */
 export const rowsOf = (group: IndexGroup): IndexLink[] => [
   ...group.links,
@@ -419,7 +411,7 @@ export interface Neighbour {
   readonly page: string;
   readonly label: string;
   readonly description?: string | undefined;
-  /** What it is to the current page: `Next concept`, `Next in Core`, `Tutorials`. */
+  /** What it is to the current page: `Next concept`, `Next in Scene Essentials`, `Tutorials`. */
   readonly kicker: string;
 }
 
@@ -456,7 +448,7 @@ export function neighbours(
   const order = pagesOf(group);
   const at = order.indexOf(current);
   const of =
-    group.kind === 'Start'
+    group.kind === 'Start' || group.kind === 'Setup'
       ? ''
       : group.kind
         ? ` ${group.kind.toLowerCase()}`

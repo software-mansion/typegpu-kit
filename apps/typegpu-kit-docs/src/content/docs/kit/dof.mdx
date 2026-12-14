@@ -62,7 +62,7 @@ frames.animate(
 - **Units** `aperture` and the distances share world units. A 50 mm lens at f/2 in a scene in metres opens 0.025. Larger openings make a scene look smaller, as a macro lens does.
 - **Depth** `depth` can be any size and is read by UV. A multisampled depth can't be read, so draw a single-sampled depth prepass, as hex isle does at half resolution under its MSAA scene. Radius edges then step at the prepass's resolution.
 - **Turning it off** To turn it off, skip `record` and give bloom and the final pass the picture it read. Give them a handle whose `output` getter chooses the current picture.
-- **Timing** `record` takes the frame or an encoder. `record(frame, { timestampWrites })` times its 5 render passes under one [profiler](/kit/testing/#profiler) timer. The compute pass that pulls the focus runs before the timer starts.
+- **Timing** `record` takes the frame or an encoder. `record(frame, { timestampWrites })` times its 5 render passes under one [profiler](/kit/profiler/) timer. The compute pass that pulls the focus runs before the timer starts.
 
 </Rules>
 
@@ -128,7 +128,7 @@ blur.record(frame);
 ```
 
 - The next `record` reads the distance at the aimed point, and each `record` from then on moves `settings.focus` towards it on the GPU by the frame's `dt`, in one more compute pass. Nothing is read back.
-- Each second closes `1 - e^-pull` of the way, as [`clock.ease`](/kit/frames/#easing-towards-a-goal) does, evenly in blur rather than in distance, so a pull from far to near looks as smooth as one from near to far. Without `pull`, the focus jumps.
+- Each second closes `1 - e^-pull` of the way, as [`clock.ease`](/kit/clock/#easing-towards-a-goal) does, evenly in blur rather than in distance, so a pull from far to near looks as smooth as one from near to far. Without `pull`, the focus jumps.
 - `settings.focus` sets the focus until the first `aim`. A `radius` of your own reads the moving focus with `dof.focus()`.
 - With an encoder in place of the frame, give the seconds yourself, `blur.record(encoder, { dt })`.
 

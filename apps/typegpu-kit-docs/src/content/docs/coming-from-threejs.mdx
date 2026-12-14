@@ -136,7 +136,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
 | `PointLight`                              | a row in a [`lighting.PointLight`](/kit/lighting/#point-lights) [`table`](/kit/table/)   | Lights are rows in a GPU buffer too, so kernels can move them.                        |
 | `EffectComposer`, bloom and output passes | [`bloom.create`](/kit/finish/#bloom) and [`finish.create`](/kit/finish/)                 | Render into an HDR target, record `bloom`, then `finish` to the canvas.               |
 | `GLTFLoader`                              | [`@typegpu/kit/gltf`](/kit/gltf/)                                                        | Parses `.glb` buffers into geometry and images that go into `meshPool`.               |
-| `Raycaster`                               | [`picker`](/kit/readback/#picker)                                                        | Tests on the GPU and returns hits asynchronously a frame or two later.                |
+| `Raycaster`                               | [`picker`](/kit/picker/)                                                                 | Tests on the GPU and returns hits asynchronously a frame or two later.                |
 | `ShaderMaterial` or TSL                   | a `'use gpu'` function                                                                   | Standard TypeScript functions compiled to WGSL and checked by TypeScript.             |
 | `Object3D` hierarchy                      | your own code                                                                            | Keep parent-child transforms in your app or simulation and write final poses to rows. |
 

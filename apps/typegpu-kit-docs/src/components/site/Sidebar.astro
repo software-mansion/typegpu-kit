@@ -20,8 +20,7 @@ const { wide } = Astro.locals.starlightRoute.entry.data;
   <IndexList groups={groups} current={slugOf(Astro.url.pathname)} />
 </div>
 <script is:inline aria-hidden="true">
-  // Restore the saved scroll before first paint. Folding is not saved: each page opens the area
-  // it is in
+  // Restore the saved scroll before first paint; group folds restore in IndexList.astro
   {
     const index = document.querySelector('[data-index]');
 

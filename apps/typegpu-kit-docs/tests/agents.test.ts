@@ -186,9 +186,9 @@ describe('the declarations', () => {
     );
 
     expect(headers.get('render/ao.d.ts')).toMatch(
-      /^\/\/ `ao`: .* Guide: \.\.\/\.\.\/docs\/kit\/environment\.md#ao\. Examples: \.\.\/\.\.\/docs\/examples\/robot-arm\//,
+      /^\/\/ `ao`: .* Guide: \.\.\/\.\.\/docs\/kit\/ao\.md\. Examples: \.\.\/\.\.\/docs\/examples\/robot-arm\//,
     );
-    expect(barrel).toMatch(/^\/\*\* .*\.\.\/docs\/kit\/environment\.md#ao.* \*\/ export \* as ao/);
+    expect(barrel).toMatch(/^\/\*\* .*\.\.\/docs\/kit\/ao\.md.* \*\/ export \* as ao/);
     expect(missing).toEqual([]);
   });
 });
@@ -212,7 +212,7 @@ describe('the pages as Markdown', () => {
       contracts.map((contract) => contract.namespace),
     );
     expect(lines.find((line) => line.startsWith('- `ao`'))).toBe(
-      "- `ao`: `import { ao } from '@typegpu/kit'`; [guide](kit/environment.md#ao); [robot-arm](examples/robot-arm/)",
+      "- `ao`: `import { ao } from '@typegpu/kit'`; [guide](kit/ao.md); [robot-arm](examples/robot-arm/)",
     );
 
     for (const [i, contract] of contracts.entries()) {

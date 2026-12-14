@@ -1,7 +1,7 @@
 ---
 title: Lighting
-description: A sun, a sky, fog and point lights, and the shading your own shaders call.
-modules: [kit/lighting, kit/shading, kit/materials]
+description: A sun, a sky, fog, point lights and shadows, and the materials they light.
+modules: [kit/lighting, kit/materials]
 ---
 
 import Hidden from '../../../components/album/Hidden.astro';
@@ -15,7 +15,7 @@ import Cascades from '../../../components/viz/Cascades.astro';
 
 <Module id="kit/lighting" />
 
-Copying a light loop into each fragment shader duplicates work. Lights compiled in as constants need a new pipeline whenever one moves or is added. Store the sun, sky, fog and point lights as data in a lighting. Fill it into each pipeline and call `shading.shade(material, point)`.
+Copying a light loop into each fragment shader duplicates work. Lights compiled in as constants need a new pipeline whenever one moves or is added. Store the sun, sky, fog and point lights as data in a lighting. Fill it into each pipeline and call [`shading.shade(material, point)`](/kit/shading/).
 
 <Hidden card="spider">
   <LitSphere />
@@ -273,94 +273,7 @@ Its fields, with their values in `lighting.defaults`:
 
 ## Your own shading
 
-<Module id="kit/shading" />
-
-For a deferred pass, store a normal in two channels with `shading.octEncode` and recover it with `shading.octDecode`. Use `shading.reconstructWorldPos(uv, depth, invViewProj)` to recover the point. `shading.ggx(nh, alpha2)` gives the GGX distribution for the normal's dot product with the half vector and the squared roughness parameter.
-
-`shade` calls five functions, which the `shading` options replace:
-
-| Slot                  | Called                             | Type                      | Its arguments                           | Default               |
-| --------------------- | ---------------------------------- | ------------------------- | --------------------------------------- | --------------------- |
-| `shading.reflect`     | For the sun and each point light   | `shading.ReflectHook`     | `material, point, direction, radiance`  | `shading.pbr`         |
-| `shading.ambient`     | Once, for the light from elsewhere | `shading.AmbientHook`     | `material, point`                       | `shading.hemisphere`  |
-| `shading.fog`         | Last, for the air before the eye   | `shading.FogHook`         | `point`                                 | `shading.heightFog`   |
-| `shading.sunShadow`   | Once, for how much sun reaches     | `shading.SunShadowHook`   | `point`                                 | `shading.sunShadowed` |
-| `shading.attenuation` | For each point light in range      | `shading.AttenuationHook` | `point, toLight, distance, range, slot` | `shading.reaching`    |
-
-<Rules>
-
-- **`reflect` and `ambient`** return linear `d.v3f` colours. `direction` is a unit vector toward the light. `radiance` is colour times intensity and attenuation, with the shadow also applied to the sun.
-- **`fog`** returns a `shading.Air`: `added`, the light the air between the eye and the point adds, and `through`, the share of the point's light it lets through, per channel. `shade` returns `color * through + added`. Water that swallows red faster than blue lets less red through.
-- **`sunShadow`** returns 0 for shadow and 1 for full sunlight. Values above 1 can represent focused light. See [your own sun shadow](#your-own-sun-shadow).
-- **`attenuation`** returns the share of a light's intensity reaching the point. The loop reads the light's colour and calls `reflect` only where it is above 0. `reaching` multiplies `shading.falloff(distance, range)`, `shading.beamOf(toLight, slot)` and, where that is above 0, `shading.lampShadowed(point, toLight, distance, slot)`. Use `slot` to read data of your own, such as a flicker per light or a cookie texture.
-
-</Rules>
-
-```ts twoslash
-import { d, std, tgpu } from 'typegpu';
-import { lighting, shading } from '@typegpu/kit';
-const root = await tgpu.init();
-// ---cut---
-const toon: shading.ReflectHook = (material, point, direction, radiance) => {
-  'use gpu';
-  const lit = std.step(0.3, std.dot(point.normal, direction));
-  return material.color * radiance * lit;
-};
-
-const horizon: shading.FogHook = (point) => {
-  'use gpu';
-  const away = std.saturate(point.view.y * -4 + 0.5);
-  const air = std.mix(d.vec3f(0.9, 0.6, 0.4), d.vec3f(0.4, 0.55, 0.8), away);
-  const hidden = shading.haze(point);
-  return shading.Air({ added: air * hidden, through: d.vec3f(1 - hidden) });
-};
-
-const light = lighting.create(root, {
-  shading: { reflect: toon, fog: horizon },
-  settings: { fogDensity: 0.02, fogFalloff: 0.2 },
-});
-```
-
-<Rules>
-
-- **Haze** `shading.haze(point)` is how much the lighting's height fog hides the point, from 0 to 1. `heightFog` adds `fogColor` by it and lets `1 - haze` through; add a colour of your own, as above.
-- **Settings** `shading.settings()` reads sun, sky and fog values from `light.settings`. Changing a value needs no new pipeline.
-- **Matte shading** `shading.lambert` omits highlights for cheaper shading on phones and flat-shaded art. It tints all reflection with the surface colour, including metals.
-- **Ambient light** `shading.surrounded(material, point, irradiance, reflection)` combines diffuse and reflected light for an ambient hook of your own. It applies the material's `occlusion` to the reflected light only. See [lightmaps](/recipes/light-from-textures/#lightmaps).
-- **Reflection direction** `shading.reflectionOf(point, roughness)` returns the direction to sample reflected light along.
-- **Ambient terms** `shading.reflectance` and `shading.specularOcclusion` are the terms `surrounded` uses.
-- **Parts of shade** `shading.unfogged`, `direct`, `sun` and `towardsSun` are the parts of `shade`, for shaders that combine them differently.
-
-</Rules>
-
-### A hook for one renderer
-
-Every pipeline built from `light.inject()` binds the resources its hooks read. A hook passed to `lighting.create` reaches every lit renderer. A `fog` that reads a ground paint texture and its uniforms then adds those bindings to every figure and prop pipeline too. Each stage has 8 storage and 12 uniform buffers to share, so give a hook that only some renderers need to those renderers alone:
-
-```ts
-const ground = terrain.renderer().pipe((cfg) => cfg.with(shading.fog, paintedFog));
-```
-
-Renderer `pipe` runs after the lighting, so its fill replaces the lighting's. Fill your own pipelines the same way, `root.pipe(light.inject()).with(shading.reflect, shading.lambert)`. [Pipelines](/kit/pipelines/#bindings-per-stage) lists what each pipeline binds.
-
-### Clear surfaces
-
-Glass that hides only a tenth of its background can still show full-strength highlights and sky reflections. Use `shading.shadeClear(material, point, opacity)` for this behavior. It returns premultiplied colour for [`pipelines.blend.over`](/kit/pipelines/):
-
-```ts twoslash
-import { d } from 'typegpu';
-import { materials, shading } from '@typegpu/kit';
-// ---cut---
-const pane = (world: d.v3f, normal: d.v3f) => {
-  'use gpu';
-  const glass = materials.glossy(d.vec3f(0.8, 0.9, 1), 0.05);
-  return shading.shadeClear(glass, shading.pointAt(world, normal), 0.1);
-};
-```
-
-- `opacity` scales the diffuse light, the emission and the light the fog adds; the reflected light is added whole. `w` is `opacity`.
-- A metal reflects all it shows, so `opacity` only fades its fog.
-- An [instances](/kit/instances/#glass) renderer with `blend: 'clear'` shades through it.
+The `shading` option replaces the functions that light a surface: `reflect`, `ambient`, `fog`, `sunShadow` and `attenuation`. [Shading](/kit/shading/) shows what each one takes and returns, how to give one to a single renderer and how to shade glass.
 
 ## Shadows
 
@@ -412,7 +325,7 @@ frames.animate(
 - **Coverage** The map covers a square `extent` world units wide, centred on `center`. Outside it, surfaces are lit. Wider coverage spreads each texel over more ground: Blockfall covers its well with 2048 texels across 16 units, about 1/128 of a block per texel.
 - **Direction** The shadow follows `sunDirection`. A direction written to `light.settings` turns it at its next `record`. Call `aim(direction)` to cast from elsewhere.
 - **The type** `light.shadow` exists in the type only when the options give a shadow. A function of your own that takes such a lighting types it `lighting.Shadowed`, or `lighting.PointShadowed` for [lamp shadows](#point-and-spot-shadows).
-- **Timing** Time the pass with a [profiler](/kit/testing/#profiler) as `record(frame, casters, { timestampWrites: shadow.writes(frame) })`. A frame that draws no cascade writes the timer from an empty compute pass.
+- **Timing** Time the pass with a [profiler](/kit/profiler/) as `record(frame, casters, { timestampWrites: shadow.writes(frame) })`. A frame that draws no cascade writes the timer from an empty compute pass.
 - **Memory** A layer of the map takes `size² × 2` bytes in `depth16unorm` and `size² × 4` in the other formats.
 
 </Rules>
@@ -499,7 +412,7 @@ Add a custom caster as a drawing to `light.shadow`. Supply a `Vertex` with a cli
 
 <Rules>
 
-- **Depth only** Depth-only drawings need neither `pixelOf` nor `color`, and build no fragment stage. With `pixelOf` and `depthOf`, a drawing can supply another point's depth, as [impostors](/kit/instances/#impostors) do.
+- **Depth only** Depth-only drawings need neither `pixelOf` nor `color`, and build no fragment stage. With `pixelOf` and `depthOf`, a drawing can supply another point's depth, as [impostors](/kit/impostors/) do.
 - **Cutouts** A drawing with `cutout`, such as a sprite whose texture is clear around its figure, casts the figure's shadow. The shadow pass runs `cutout` alone, so the same drawing goes into the shadow map even when its `pixelOf` reads the lighting.
 - **Masked instances** Instances cut out by masked meshes or by their kind's [`coverage`](/kit/instances/#kinds) cast through it the same way, at their own depth.
 - **Indices and fills** Supply an index buffer as `indices` for `drawIndexed` and fill shader dependencies with `inject()`.
@@ -639,7 +552,7 @@ Each layer is a depth pass that draws every caster, so seven layers cost seven p
 - A light draws even if `redraw` would skip it when it gains a shadow, moves or changes range, and when a narrow spot turns. It also draws after `setSize` replaces the map and when the shadows come back on.
 - Like the sun's, its layers count as drawn once their frame submits. A light of no range or with a cone of no width draws no layer.
 - A light whose flicker jitters its position draws every frame; flicker its intensity alone to keep its layers.
-- A frame that draws no layer writes a timer passed in `timestampWrites` from an empty compute pass, so a [profiler](/kit/testing/#profiler) timer can stay on `record`.
+- A frame that draws no layer writes a timer passed in `timestampWrites` from an empty compute pass, so a [profiler](/kit/profiler/) timer can stay on `record`.
 
 #### Culling only the layers that draw
 
@@ -659,7 +572,6 @@ Call `light.destroy()` when nothing draws with its resources. It frees the shado
 <Rules>
 
 - **Culling** Without `candidates`, every shaded pixel visits each light slot. There is no tile or cluster culling.
-- **Clear coat** `shadeClear` is exact for dielectrics and metals. It approximates intermediate metallic values.
 - **One lighting** A pipeline reads one lighting, the one piped last. Two lightings in one frame, such as a lit room seen through a window, need two sets of pipelines.
 - **Depth precision** A fixed map's depth spans twice `reach`. At an extent of 20, a `depth16unorm` step is about 0.001 world units. A cascade's depth spans its sphere's width plus `reach`.
 - **Cascade reach** Cascades fit the camera's view, not the casters. A caster beyond `reach` towards the sun casts nothing, and nothing beyond `far` is shadowed.

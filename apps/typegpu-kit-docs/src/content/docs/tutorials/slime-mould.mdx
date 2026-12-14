@@ -250,7 +250,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
 
    `agent` points into the buffer, so assigning its fields writes the buffer. Seed with its position and number to get different random numbers each step. Create pipelines named `scattering` and `moving` with `root.createComputePipeline({ compute: scatter })` and `{ compute: move }`. Return `initAsync: (compile = pipelines.compile) => compile([scattering, moving])` to compile both pipelines. Return `scatter(encoder)` to dispatch in a compute pass of its own and `move(pass)` to dispatch into the caller's pass.
 
-   Stepping once per frame would make the mould move twice as fast at 120 Hz as at 60 Hz. Use a [fixed step](/kit/frames/#fixed-step) instead. Each frame, its `update` counts how many simulation steps fit in the elapsed time and carries the unused time into the next frame:
+   Stepping once per frame would make the mould move twice as fast at 120 Hz as at 60 Hz. Use a [fixed step](/kit/clock/#fixed-step) instead. Each frame, its `update` counts how many simulation steps fit in the elapsed time and carries the unused time into the next frame:
 
    <FixedStep />
 
@@ -387,7 +387,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
 
    A trail that lasts one step is only specks. Real Physarum leaves a chemical that spreads into the agar around it and breaks down. So each step blurs the trail, keeps 93% of it, and adds the new drops.
 
-   Blur each cell by averaging it with its neighbours. Reading and writing one texture would let some threads read neighbours that have already changed. Add a second texture, `spare`. The first kernel reads the trail, blurs horizontally and writes to `spare`. The second reads `spare`, blurs vertically and writes to the trail. Alternating between two textures like this is called **ping-pong**. The kit's [history](/kit/passes/#history) uses the same pattern to keep state between frames.
+   Blur each cell by averaging it with its neighbours. Reading and writing one texture would let some threads read neighbours that have already changed. Add a second texture, `spare`. The first kernel reads the trail, blurs horizontally and writes to `spare`. The second reads `spare`, blurs vertically and writes to the trail. Alternating between two textures like this is called **ping-pong**. The kit's [history](/kit/history/) uses the same pattern to keep state between frames.
 
    <PingPong />
 

@@ -231,7 +231,7 @@ const [width, height] = [panel.width, panel.height]; // in points, as em is
 
 - A point equals the [`passes.viewport`](/kit/passes/#pixels-and-points)'s `pixelRatio` pixels of the target the pass draws, giving consistent label sizes across screens and in low-resolution targets.
 - With `text.screen`, `position.z` runs from 0 (nearest) to 1 (farthest) for both standard and reversed depth.
-- Screen positions use pixels. Multiply pointer-event offsets by the surface's `pixelRatio`. [Picker](/kit/readback/#picker) takes points and performs that multiplication itself.
+- Screen positions use pixels. Multiply pointer-event offsets by the surface's `pixelRatio`. [Picker](/kit/picker/) takes points and performs that multiplication itself.
 - `facing`, `ground` and `pinned` use the set's `camera` or the camera injected by its pass description. `screen` needs no camera.
 
 Write a custom `place` as a `'use gpu'` function taking `position`, `offset` and a `text.Placed`. The latter contains `label`, the glyph index within the label as `glyph`, its `pen` and its `em`. To size in points, read the pixel dimensions and pixel ratio from `passes.viewport.$`. Both `place` and `shade` can read `cameras.current.$`. If a callback reads another module, [fill that dependency](/concepts/connecting-modules/), for example with `place: tgpu.fn(wobble).pipe(noise.inject())`.

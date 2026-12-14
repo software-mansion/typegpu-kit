@@ -68,7 +68,7 @@ export const terms: readonly Term[] = [
     term: 'cadence',
     also: ['cadences'],
     means: 'A cadence tells you on which frames work that runs less often than every frame is due.',
-    home: '/kit/frames/#clock',
+    home: '/kit/clock/',
   },
   {
     term: 'capture',
@@ -174,7 +174,7 @@ export const terms: readonly Term[] = [
     also: ['impostors'],
     means:
       'An impostor draws a distant model as one card that faces the camera, textured with pictures of the model taken in advance.',
-    home: '/kit/instances/#impostors',
+    home: '/kit/impostors/',
   },
   {
     term: 'indirect draw',
