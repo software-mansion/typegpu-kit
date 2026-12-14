@@ -5,6 +5,7 @@ import { readdirSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import ts from 'typescript';
+import { overrides } from '../contracts/overrides.ts';
 
 // Through the docs' dependencies, which resolve from wherever the build bundles this file
 const resolveFrom = createRequire(import.meta.url).resolve;
@@ -41,6 +42,7 @@ export interface Local {
 /** A kit module the example imports as a namespace, such as `bloom`. */
 export interface Module {
   readonly kind: 'module';
+  /** The module's own name, whatever the file calls it. */
   readonly name: string;
 }
 
@@ -76,7 +78,10 @@ export interface Source {
   readonly files: readonly SourceFile[];
   /** What each mark refers to, by id. */
   readonly traced: Readonly<Record<string, Traced>>;
-  /** Values imported from `@typegpu/kit`, such as the `bloom` namespace. */
+  /**
+   * Values imported from `@typegpu/kit`, such as the `bloom` namespace, and the modules imported
+   * from its subpaths, such as `video`, by the kit's own names.
+   */
   readonly kit: readonly string[];
   /** Other packages imported. */
   readonly packages: readonly string[];
@@ -248,6 +253,43 @@ function callOf(name: string, signature: ts.Signature) {
   return `${name}(${parameters.join(', ')})`;
 }
 
+const resolved = (checker: ts.TypeChecker, symbol: ts.Symbol) =>
+  symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+
+/**
+ * The values an import declaration takes from the kit, each by the kit's name for it, with the
+ * symbol it stands for: `bloom` for `import { bloom as glow }`, `poses` for `import * as p from
+ * '@typegpu/kit/poses'`, `meshes` from `@typegpu/kit/geometry`, and the module `inject` for a
+ * function it exports on its subpath. Types don't count, since they run nothing.
+ */
+export function kitValues(statement: ts.ImportDeclaration, checker: ts.TypeChecker) {
+  const found: { readonly name: string; readonly symbol: ts.Symbol }[] = [];
+  const clause = statement.importClause;
+  const from = ts.isStringLiteral(statement.moduleSpecifier) ? statement.moduleSpecifier.text : '';
+  const [, kit, subpath] = /^(@typegpu\/kit)(?:\/(.+))?$/.exec(from) ?? [];
+  const typeOnly = clause?.phaseModifier === ts.SyntaxKind.TypeKeyword;
+  if (!kit || !clause?.namedBindings || typeOnly) return found;
+
+  // A vendored subpath's flat names are one module's, as the contracts gather them
+  const own = Object.keys(overrides.flat?.[from] ?? {})[0] ?? subpath?.split('/').at(-1);
+  const add = (written: ts.Identifier, name: string) => {
+    const symbol = checker.getSymbolAtLocation(written);
+    if (!symbol) return;
+    const target = resolved(checker, symbol);
+    const namespace = !!(target.flags & ts.SymbolFlags.Module);
+    found.push({ name: own === undefined || namespace ? name : own, symbol: target });
+  };
+
+  if (ts.isNamespaceImport(clause.namedBindings)) {
+    if (own !== undefined) add(clause.namedBindings.name, own);
+    return found;
+  }
+  for (const element of clause.namedBindings.elements) {
+    if (!element.isTypeOnly) add(element.name, (element.propertyName ?? element.name).text);
+  }
+  return found;
+}
+
 // TypeGPU's types for what a shader reads, by how it reaches the shader
 const BOUND =
   /^Tgpu(Uniform|Mutable|Readonly|Buffer\w*|Texture\w*|Sampler|FixedSampler|ComparisonSampler|FixedComparisonSampler|BindGroupLayout)$/;
@@ -265,6 +307,8 @@ export function read(key: string): Source {
   const queue = ['scene.ts'];
   const packages = new Set<string>();
   const kit = new Set<string>();
+  /** The kit's modules the example names, each by its own name. */
+  const modules = new Map<ts.Symbol, string>();
   while (queue.length > 0) {
     const name = queue.shift()!;
     if (order.includes(name) || !parsed.has(name)) continue;
@@ -276,15 +320,12 @@ export function read(key: string): Source {
       const from = statement.moduleSpecifier.text;
       if (from.startsWith('./')) queue.push(from.slice(2));
       else if (from.startsWith('.')) continue;
-      else if (from === '@typegpu/kit') {
-        const bindings = statement.importClause?.namedBindings;
-        if (bindings && ts.isNamedImports(bindings)) {
-          for (const element of bindings.elements) {
-            const typeOnly = statement.importClause?.phaseModifier === ts.SyntaxKind.TypeKeyword;
-            if (!typeOnly && !element.isTypeOnly) kit.add(element.name.text);
-          }
+      else if (from === '@typegpu/kit' || from.startsWith('@typegpu/kit/')) {
+        for (const { name: named, symbol } of kitValues(statement, checker)) {
+          kit.add(named);
+          if (symbol.flags & ts.SymbolFlags.Module) modules.set(symbol, named);
         }
-      } else if (!from.startsWith('@typegpu/kit/')) packages.add(from);
+      } else packages.add(from);
     }
   }
   const files = [...order, ...all.filter((name) => !order.includes(name)).toSorted()];
@@ -311,9 +352,7 @@ export function read(key: string): Source {
     const symbol = ts.isShorthandPropertyAssignment(node.parent)
       ? checker.getShorthandAssignmentValueSymbol(node.parent)
       : checker.getSymbolAtLocation(node);
-    return symbol && symbol.flags & ts.SymbolFlags.Alias
-      ? checker.getAliasedSymbol(symbol)
-      : symbol;
+    return symbol && resolved(checker, symbol);
   };
 
   const local = (symbol: ts.Symbol): Local | undefined => {
@@ -438,8 +477,8 @@ export function read(key: string): Source {
           symbol &&
           add(symbol, () => {
             if (symbol.flags & ts.SymbolFlags.Module) {
-              const isKit = symbol.declarations?.[0]?.getSourceFile().fileName.startsWith(KIT);
-              return isKit && kit.has(node.text) ? { kind: 'module', name: node.text } : undefined;
+              const module = modules.get(symbol);
+              return module === undefined ? undefined : { kind: 'module', name: module };
             }
             return local(symbol) ?? api(symbol, node);
           });

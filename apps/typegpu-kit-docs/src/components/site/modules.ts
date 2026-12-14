@@ -1,6 +1,13 @@
 // Keep these collection helpers independent of Astro so tests can import them
 
-import { moduleById, type ModuleContract } from '../../contracts/contract.ts';
+import {
+  moduleById,
+  type Handle,
+  type Member,
+  type ModuleContract,
+  type Options,
+  type Struct,
+} from '../../contracts/contract.ts';
 import type { Card } from '../../contracts/facets.ts';
 import type { Line } from '../../contracts/signature.ts';
 import { pageHref } from './urls.ts';
@@ -83,9 +90,46 @@ export const referenceOf = (module: ModuleContract) => `reference-${module.names
 export const callId = (module: ModuleContract, name: string) =>
   `${referenceOf(module)}-call-${name}`;
 
-/** The id of an options type or a result on a module's card, or of one of its fields or members. */
+/** The id of a type's table on a module's card, or of one of its fields or members. */
 export const typeId = (module: ModuleContract, type: string, field?: string) =>
   `${referenceOf(module)}-${type}${field === undefined ? '' : `-${field}`}`;
+
+type Table = Options | Handle | Struct;
+
+/**
+ * The id of every table on a module's card. Types of one name, such as `text`'s two `Options`,
+ * keep it for the first; a later one takes the method it belongs to: `reference-text-write-Options`.
+ */
+export function tableIds(module: ModuleContract): ReadonlyMap<Table, string> {
+  const ids = new Map<Table, string>();
+  const taken = new Set<string>();
+  const tables: readonly Table[] = [...module.structs, ...module.options, ...module.handles];
+
+  for (const table of tables) {
+    const path = 'takenBy' in table ? table.takenBy[0] : 'from' in table ? table.from[0] : '';
+    const method = path.split('.').at(-1)!;
+    const id = [
+      typeId(module, table.name),
+      typeId(module, method, table.name),
+      typeId(module, path.replaceAll('.', '-'), table.name),
+    ].find((each) => !taken.has(each));
+    if (!id) throw new Error(`${module.id}: no id left for the ${table.name} of ${path}.`);
+    taken.add(id);
+    ids.set(table, id);
+  }
+  return ids;
+}
+
+/** A handle's members, the overloads of a method together, so each name has one row and one id. */
+export function memberRows(handle: Handle) {
+  const rows = new Map<string, { member: Member; signatures: string[] }>();
+  for (const member of handle.members) {
+    const row = rows.get(member.name) ?? { member, signatures: [] };
+    rows.set(member.name, row);
+    if (member.signature) row.signatures.push(member.signature);
+  }
+  return [...rows.values()];
+}
 
 /**
  * Where a type name a card prints leads: its own options, results and schemas to their tables, and
@@ -107,9 +151,10 @@ export function typeHrefs(module: ModuleContract, modules: readonly ModuleContra
       if (shared.get(name) === 1) hrefs.set(name, href);
     }
   }
-  for (const { name } of [...card.options, ...card.handles, ...module.structs]) {
-    hrefs.set(name, `#${typeId(module, name)}`);
-  }
+  // The first of a name, as `tableIds` gives it
+  const ids = tableIds(module);
+  const own = [...module.structs, ...card.options, ...card.handles];
+  for (const table of own.toReversed()) hrefs.set(table.name, `#${ids.get(table)}`);
   return hrefs;
 }
 
@@ -121,7 +166,7 @@ export function memberHref(module: ModuleContract, card: Card, method: string) {
   // `shadow.record` has a row of its own; a method without one leads to the member that holds it
   for (const name of [method.replace(/\(.*$/, ''), firstName(method)]) {
     const handle = card.handles.find((each) => each.members.some((member) => member.name === name));
-    if (handle && name) return `#${typeId(module, handle.name, name)}`;
+    if (handle && name) return `#${tableIds(module).get(handle)}-${name}`;
   }
   return undefined;
 }
@@ -133,6 +178,7 @@ export function memberHref(module: ModuleContract, card: Card, method: string) {
 export function tokenHrefs(module: ModuleContract, card: Card, line: Line) {
   const tables = card.options.filter((table) => table.takenBy.includes(line.name));
   const top = tables.filter((table) => !table.parameter.includes('.'));
+  const ids = tableIds(module);
   let braced = false;
 
   return line.tokens.map((token, at): string | undefined => {
@@ -144,19 +190,19 @@ export function tokenHrefs(module: ModuleContract, card: Card, line: Line) {
         (each) =>
           each.from.includes(line.name) && new RegExp(`\\b${each.name}\\b`).test(token.text),
       );
-      return handle && `#${typeId(module, handle.name)}`;
+      return handle && `#${ids.get(handle)}`;
     }
 
     const name = token.text.replace(/\?$/, '');
     if (!/^[\w$]+$/.test(name)) return undefined;
     if (!braced) {
       const own = top.find((table) => table.parameter === name);
-      return own && `#${typeId(module, own.name)}`;
+      return own && `#${ids.get(own)}`;
     }
     for (const table of top) {
       if (!table.fields.some((field) => field.name === name)) continue;
       const nested = tables.find((each) => each.parameter === `${table.parameter}.${name}`);
-      return `#${nested ? typeId(module, nested.name) : typeId(module, table.name, name)}`;
+      return `#${nested ? ids.get(nested) : `${ids.get(table)}-${name}`}`;
     }
     return undefined;
   });

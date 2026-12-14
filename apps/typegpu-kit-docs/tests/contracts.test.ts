@@ -2,15 +2,22 @@ import { readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
-import { renderIndex } from '../src/contracts/agents.ts';
-import { moduleContract, type Factory } from '../src/contracts/contract.ts';
+import { memberRows, tableIds } from '../src/components/site/modules.ts';
+import { cardMarkdown, renderIndex } from '../src/contracts/agents.ts';
+import { choiceText, moduleContract, type Factory } from '../src/contracts/contract.ts';
 import { extractContracts, repo } from '../src/contracts/extract.ts';
 import { cardOf, exportKeys, factMarkdown, factsOf } from '../src/contracts/facets.ts';
+import { commonFields, foldFields, FOLDS_PAST } from '../src/contracts/presentation.ts';
 import { readTags } from '../src/contracts/tags.ts';
 
 const { contracts, issues } = extractContracts();
 const byId = (id: string) => contracts.find((contract) => contract.id === id)!;
 const facts = (id: string) => factsOf(byId(id), contracts);
+const optionsOf = (id: string, name: string) =>
+  byId(id).options.find((table) => table.name === name)!;
+const handleOf = (id: string, name: string) =>
+  byId(id).handles.find((handle) => handle.name === name)!;
+const namesOf = (all: readonly { readonly name: string }[]) => all.map(({ name }) => name);
 const factOf = (id: string, key: string) => facts(id).find((each) => each.key === key);
 
 /** Every public namespace, read from the package's entries without a type checker. */
@@ -194,13 +201,14 @@ describe('module contracts', () => {
     expect(shapes).toEqual([]);
   });
 
-  it('give every optional field of an options type its default', () => {
+  it('give every optional field of an options type its default, but one another choice needs', () => {
     const undefaulted = contracts
       .filter((contract) => !contract.vendored)
       .flatMap((contract) =>
         contract.options.flatMap((table) =>
           table.fields
             .filter((field) => field.optional && field.default === undefined)
+            .filter((field) => !table.alternatives?.some((way) => way.needs.includes(field.name)))
             .map((field) => `${contract.id} ${table.name}.${field.name}`),
         ),
       );
@@ -293,6 +301,176 @@ describe('module contracts', () => {
     expect(byId('kit/tone').functions).toContain('aces');
     expect(byId('kit/materials').reads).toEqual(['kit/meshPool']);
     expect(byId('kit/finish').reads).toEqual([]);
+  });
+});
+
+describe('choices in a contract', () => {
+  it("keep a description's fragment output, and say a depth-only one has none", () => {
+    const { members } = handleOf('kit/passes', 'Description');
+    const out = members.find((member) => member.name === 'out');
+    expect(out).toMatchObject({ optional: true });
+    expect(out!.doc).toMatch(/depth alone .* leaves it out/);
+    expect(namesOf(members)).toEqual(expect.arrayContaining(['state', 'outputs', 'add', 'record']));
+
+    const text = cardMarkdown(byId('kit/passes'), contracts);
+    expect(text).toMatch(/- `out\?: .*` Holds the fragment output schema .* leaves it out\./);
+  });
+
+  it('table what lists take and return by mode', () => {
+    const scan = optionsOf('kit/lists', 'ScanOptions');
+    const append = optionsOf('kit/lists', 'AppendOptions');
+    const own = (table: typeof scan, other: typeof scan) =>
+      namesOf(table.fields).filter((name) => !namesOf(other.fields).includes(name));
+
+    expect(byId('kit/lists').factories[0]!.returns).toBe('Scan | Append');
+    expect([scan.variants, append.variants]).toEqual([
+      ['ScanOptions', 'AppendOptions'],
+      ['ScanOptions', 'AppendOptions'],
+    ]);
+    expect(own(scan, append)).toEqual(['group', 'list', 'alive', 'span']);
+    expect(own(append, scan)).toEqual(['capacities']);
+    expect(scan.alternatives).toEqual([
+      { needs: ['capacity'], takes: ['span'] },
+      { needs: ['list'], takes: [] },
+    ]);
+    expect(append.fields.filter((field) => !field.optional).map((field) => field.name)).toEqual([
+      'mode',
+      'capacity',
+    ]);
+
+    const scans = namesOf(handleOf('kit/lists', 'Scan').members);
+    const appends = namesOf(handleOf('kit/lists', 'Append').members);
+    expect(scans.filter((name) => !appends.includes(name))).toEqual(['list', 'compact']);
+    expect(appends.filter((name) => !scans.includes(name))).toEqual([
+      'append',
+      'overflow',
+      'clear',
+      'reset',
+    ]);
+  });
+
+  it.each([
+    ['kit/particles', 'SpriteOptions', ['sprites']],
+    ['kit/trails', 'RibbonOptions', ['ribbon']],
+    ['kit/instances', 'FromOptions', ['from']],
+  ])('let %s %s take a list or draws, never both', (id, name, takenBy) => {
+    const table = optionsOf(id, name);
+    expect(table.takenBy).toEqual(takenBy);
+    expect(table.alternatives!.map((way) => way.needs).toSorted()).toEqual([['draws'], ['list']]);
+
+    const choice = choiceText(table.alternatives!)!;
+    expect(choice).toMatch(/^Give exactly one of `(list|draws)` and `(list|draws)`\.$/);
+    const text = cardMarkdown(byId(id), contracts);
+    for (const field of ['list', 'draws']) {
+      const line = text.split('\n').find((each) => each.includes(`- \`${field}?: `));
+      expect(line, field).toContain(choice);
+    }
+  });
+
+  it("leave a pool's options out of sprites, which draw one that exists", () => {
+    expect(optionsOf('kit/particles', 'Options').takenBy).toEqual(['create']);
+    expect(namesOf(optionsOf('kit/particles', 'SpriteOptions').fields)).not.toContain('capacity');
+  });
+
+  it('say where depth of field reads its distances, for both passes that take a lens', () => {
+    const lens = optionsOf('kit/dof', 'Lens');
+    expect(lens.takenBy).toEqual(['create', 'gather']);
+    expect(choiceText(lens.alternatives!)).toBe(
+      'Give either `camera` and `depth`, or `distanceAt` and `radius`.',
+    );
+    const docOf = (name: string) => lens.fields.find((field) => field.name === name)!.doc;
+    expect(docOf('autofocus')).toMatch(/Only with `camera` and `depth`\.$/);
+    expect(docOf('radius')).toMatch(/Required with `distanceAt`\.$/);
+  });
+});
+
+describe('the fields a card shows first', () => {
+  const tables = contracts.flatMap((contract) =>
+    contract.options.map((table) => ({ contract, table, name: `${contract.id} ${table.name}` })),
+  );
+
+  it('are fields of a table long enough to fold', () => {
+    const wrong = Object.entries(commonFields).flatMap(([id, types]) =>
+      Object.entries(types).flatMap(([type, fields]) => {
+        const each = tables.find(({ name }) => name === `${id} ${type}`);
+        if (!each) return [`${id} ${type}: no such table`];
+        const names = namesOf(each.table.fields);
+        return [
+          ...(names.length > FOLDS_PAST ? [] : [`${id} ${type}: too short to fold`]),
+          ...(new Set(fields).size === fields.length ? [] : [`${id} ${type}: a field twice`]),
+          ...fields
+            .filter((field) => !names.includes(field))
+            .map((field) => `${id} ${type}.${field}: no such field`),
+        ];
+      }),
+    );
+    expect(wrong).toEqual([]);
+  });
+
+  it('leave every other field to the advanced ones, in order and none lost', () => {
+    for (const { contract, table, name } of tables) {
+      const { common, advanced } = foldFields(contract, table);
+      expect(
+        table.fields.filter((field) => common.includes(field)),
+        name,
+      ).toEqual(common);
+      expect(
+        table.fields.filter((field) => !common.includes(field)),
+        name,
+      ).toEqual(advanced);
+      const listed = commonFields[contract.id]?.[table.name];
+      expect(advanced.length > 0, name).toBe(listed !== undefined);
+    }
+  });
+
+  it('include what a call must give, whichever way it is called', () => {
+    for (const { contract, table, name } of tables) {
+      const ways = table.alternatives?.flatMap((way) => way.needs) ?? [];
+      const hidden = foldFields(contract, table).advanced.filter(
+        (field) => !field.optional || ways.includes(field.name),
+      );
+      expect(hidden, name).toEqual([]);
+    }
+  });
+
+  it('fold nothing in the Markdown', () => {
+    for (const { contract, table, name } of tables) {
+      const text = cardMarkdown(contract, contracts);
+      const missing = table.fields.filter((field) => !text.includes(`- \`${field.name}`));
+      expect(namesOf(missing), name).toEqual([]);
+    }
+  });
+});
+
+describe("a card's ids", () => {
+  it('are one per table, and one per field and member in it', () => {
+    for (const contract of contracts) {
+      const ids = tableIds(contract);
+      const rows = [
+        ...[...contract.structs, ...contract.options].flatMap((table) =>
+          table.fields.map((field) => `${ids.get(table)}-${field.name}`),
+        ),
+        ...contract.handles.flatMap((handle) =>
+          memberRows(handle).map(({ member }) => `${ids.get(handle)}-${member.name}`),
+        ),
+      ];
+      const all = [...ids.values(), ...rows];
+      expect(all.filter((id, at) => all.indexOf(id) !== at)).toEqual([]);
+    }
+  });
+
+  it('keep a name for its first table, and add the method to the next', () => {
+    const { options } = byId('kit/text');
+    const ids = tableIds(byId('kit/text'));
+    const named = options.filter((table) => table.name === 'Options').map((each) => ids.get(each));
+    expect(named).toEqual(['reference-text-Options', 'reference-text-write-Options']);
+  });
+
+  it('gather the overloads of a method in its row', () => {
+    const rows = memberRows(handleOf('kit/meshPool', 'MeshPool'));
+    const add = rows.filter(({ member }) => member.name === 'add');
+    expect(add).toHaveLength(1);
+    expect(add[0]!.signatures.length).toBeGreaterThan(1);
   });
 });
 

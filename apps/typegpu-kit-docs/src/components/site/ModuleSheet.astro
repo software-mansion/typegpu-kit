@@ -15,7 +15,8 @@ import {
   type Fact,
   type Links,
 } from '../../contracts/facets.ts';
-import type { Handle, Options } from '../../contracts/contract.ts';
+import { choiceText, type Handle, type OptionField, type Options } from '../../contracts/contract.ts';
+import { foldFields } from '../../contracts/presentation.ts';
 import type { Label } from '../../contracts/signature.ts';
 import { examples } from '../../examples/examples.ts';
 import Call from './Call.astro';
@@ -23,10 +24,11 @@ import {
   callId,
   hrefOf,
   memberHref,
+  memberRows,
   moduleById,
   referenceOf,
+  tableIds,
   typeHrefs,
-  typeId,
   type ModuleContract,
 } from './modules.ts';
 import SheetParts from './SheetParts.astro';
@@ -36,7 +38,10 @@ import { exampleHref, pageHref, READING } from './urls.ts';
 interface Props {
   module: ModuleContract;
   modules: readonly ModuleContract[];
-  /** Name the module and give its summary, for a page that covers several. */
+  /**
+   * Give the module's summary and fold the rest under it, for a page that covers several. A link to
+   * anything on the card opens it.
+   */
   named?: boolean;
 }
 
@@ -59,6 +64,9 @@ const links: Links = {
 
 const { lines, labels, rest } = card.signature;
 const id = referenceOf(module);
+const ids = tableIds(module);
+const Sheet = named ? 'details' : 'section';
+const Head = named ? 'summary' : 'header';
 const reading = pageHref(READING);
 
 /** The roles its calls show, in the order the key beside Calls explains. */
@@ -66,23 +74,46 @@ const shownRoles = (Object.keys(roles) as (keyof typeof roles)[]).filter((role) 
   labels.some((label) => label.role === role),
 );
 
-const fieldsOf = (table: Options): Row[] =>
-  table.fields.map((field) => ({ ...field, id: typeId(module, table.name, field.name) }));
+/** What a table of options shows, wherever it sits. */
+const tableOf = (table: Options, aside: readonly string[]) => {
+  const rowOf = (field: OptionField): Row => ({ ...field, id: `${ids.get(table)}-${field.name}` });
+  const { common, advanced } = foldFields(module, table);
+  const others = (table.variants ?? []).filter((name) => name !== table.name);
+  return {
+    id: ids.get(table)!,
+    what: 'takes' as const,
+    name: table.name,
+    aside: [
+      ...aside,
+      ...(others.length > 0 ? [`or ${others.join(', ')}`] : []),
+      counted(table.fields.length, 'field'),
+    ]
+      .filter(Boolean)
+      .join(' · '),
+    rows: common.map(rowOf),
+    advanced: advanced.map(rowOf),
+    choice: choiceText(table.alternatives ?? []),
+    links,
+    types,
+  };
+};
 const membersOf = (handle: Handle): Row[] =>
-  handle.members.map((member) => {
+  memberRows(handle).map(({ member, signatures }) => {
     const takes = card.options.find((table) =>
       table.takenBy.includes(`${handle.name}.${member.name}`),
     );
     return {
-      id: typeId(module, handle.name, member.name),
-      name: member.signature ?? member.name,
+      id: `${ids.get(handle)}-${member.name}`,
+      name: signatures[0] ?? member.name,
+      overloads: signatures.slice(1),
       optional: member.optional,
       type: member.type,
       doc: member.doc,
-      opens: takes && typeId(module, takes.name),
+      opens: takes && ids.get(takes),
     };
   });
-// Each options table and each result sits under the first call that takes or returns it
+// Each options table and each result sits once, under the first call that takes or returns it, and
+// later calls link there
 const placed = new Set<Options | Handle>();
 const blocks = lines.map((line, at) => {
   const first = lines.findIndex((each) => each.name === line.name) === at;
@@ -97,9 +128,11 @@ const blocks = lines.map((line, at) => {
       handle.from.includes(line.name) &&
       new RegExp(`\\b${handle.name}\\b`).test(line.tokens.at(-1)!.text),
   );
-  const options = first ? card.options.filter((table) => table.takenBy.includes(line.name)) : [];
+  const taken = first ? card.options.filter((table) => table.takenBy.includes(line.name)) : [];
+  const options = taken.filter((table) => !placed.has(table));
+  const elsewhere = taken.filter((table) => placed.has(table));
   for (const each of [...handles, ...options]) placed.add(each);
-  return { line, first, args, result, options, handles };
+  return { line, first, args, result, options, elsewhere, handles };
 });
 /** The options the methods of a result take, inside its fold. */
 const nested = new Map(
@@ -131,8 +164,8 @@ const into: Record<string, string> = {
 };
 ---
 
-<section class="sheet" id={id} aria-label={module.namespace} data-pagefind-weight="0.5">
-  <header class="name">
+<Sheet class="sheet" id={id} aria-label={module.namespace} data-pagefind-weight="0.5">
+  <Head class="name">
     <div class="identity">
       <p class="title"><code>{`kit.${module.namespace}`}</code></p>
       <span class="pill" data-facet="kind" title={capital(kinds[module.kind])} data-pagefind-ignore>
@@ -160,7 +193,7 @@ const into: Record<string, string> = {
         </p>
       )
     }
-  </header>
+  </Head>
 
   {
     blocks.length > 0 && (
@@ -179,7 +212,7 @@ const into: Record<string, string> = {
           )}
         </h3>
         <div class="calls">
-          {blocks.map(({ line, first, args, result, options, handles }) => (
+          {blocks.map(({ line, first, args, result, options, elsewhere, handles }) => (
             <div class="call">
               <h4 class="line" id={first ? callId(module, line.name) : undefined}>
                 <Call module={module} card={card} line={line} links={links} rows={[...args, result]} />
@@ -219,44 +252,49 @@ const into: Record<string, string> = {
                   )}
                 </dl>
               )}
+              {elsewhere.length > 0 && (
+                <p class="elsewhere">
+                  takes{' '}
+                  {elsewhere.map((table, at) => (
+                    <Fragment>
+                      {at > 0 && ', '}
+                      <a href={`#${ids.get(table)}`}>
+                        <code>{table.name}</code>
+                      </a>
+                    </Fragment>
+                  ))}{' '}
+                  <span data-pagefind-ignore>
+                    with <code>{elsewhere[0].takenBy[0]}</code>
+                  </span>
+                </p>
+              )}
               {options.length + handles.length > 0 && (
                 <div class="folds">
                   {options.map((table) => (
                     <SheetTable
-                      id={typeId(module, table.name)}
-                      what="takes"
-                      name={table.name}
-                      aside={[fieldOf(table), counted(table.fields.length, 'field')]
-                        .filter(Boolean)
-                        .join(' · ')}
-                      rows={fieldsOf(table)}
+                      {...tableOf(table, [
+                        fieldOf(table),
+                        // A shared one names its calls
+                        table.takenBy.length > 1 ? table.takenBy.join(', ') : '',
+                      ])}
                       open={lines.length === 1 && options.length === 1 && table.fields.length <= 6}
-                      links={links}
-                      types={types}
                     />
                   ))}
                   {handles.map((handle) => (
                     <SheetTable
-                      id={typeId(module, handle.name)}
+                      id={ids.get(handle)!}
                       what="returns"
                       name={handle.name}
-                      aside={counted(handle.members.length, 'member')}
+                      aside={counted(memberRows(handle).length, 'member')}
                       rows={membersOf(handle)}
                       links={links}
                       types={types}
                     >
                       {nested.get(handle)!.map((table) => (
                         <SheetTable
-                          id={typeId(module, table.name)}
-                          what="takes"
-                          name={table.name}
-                          aside={[
+                          {...tableOf(table, [
                             ...new Set(table.takenBy.map((by) => by.split('.').slice(1).join('.'))),
-                            counted(table.fields.length, 'field'),
-                          ].join(' · ')}
-                          rows={fieldsOf(table)}
-                          links={links}
-                      types={types}
+                          ])}
                         />
                       ))}
                     </SheetTable>
@@ -274,21 +312,13 @@ const into: Record<string, string> = {
             <div class="folds">
               {unplaced.map((each) =>
                 'fields' in each ? (
-                  <SheetTable
-                    id={typeId(module, each.name)}
-                    what="takes"
-                    name={each.name}
-                    aside={`${each.takenBy.join(', ')} · ${counted(each.fields.length, 'field')}`}
-                    rows={fieldsOf(each)}
-                    links={links}
-                    types={types}
-                  />
+                  <SheetTable {...tableOf(each, [each.takenBy.join(', ')])} />
                 ) : (
                   <SheetTable
-                    id={typeId(module, each.name)}
+                    id={ids.get(each)!}
                     what="returns"
                     name={each.name}
-                    aside={`${each.from.join(', ')} · ${counted(each.members.length, 'member')}`}
+                    aside={`${each.from.join(', ')} · ${counted(memberRows(each).length, 'member')}`}
                     rows={membersOf(each)}
                     links={links}
                     types={types}
@@ -403,13 +433,13 @@ const into: Record<string, string> = {
           <div class="folds">
             {module.structs.map((struct) => (
               <SheetTable
-                id={typeId(module, struct.name)}
+                id={ids.get(struct)!}
                 what="schema"
                 name={struct.name}
                 aside={counted(struct.fields.length, 'field')}
                 rows={struct.fields.map((field) => ({
                   ...field,
-                  id: typeId(module, struct.name, field.name),
+                  id: `${ids.get(struct)}-${field.name}`,
                 }))}
                 links={links}
                 types={types}
@@ -431,7 +461,7 @@ const into: Record<string, string> = {
       </p>
     )
   }
-</section>
+</Sheet>
 
 <script>
   // A name in a call and the row that explains it light together
@@ -447,10 +477,11 @@ const into: Record<string, string> = {
     call.addEventListener('pointerleave', () => light(undefined));
   }
 
-  // What the address names shows, also when it is a folded table or a row inside one
+  // What the address names shows: a folded card, table or row, and whatever fold of the page holds
+  // it
   const reveal = () => {
-    const target = location.hash ? document.getElementById(location.hash.slice(1)) : null;
-    if (!target?.closest('.sheet')) return;
+    const target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    if (!target) return;
     let fold = target.closest<HTMLDetailsElement>('details');
     let opened = false;
     while (fold) {
@@ -463,7 +494,8 @@ const into: Record<string, string> = {
   addEventListener('hashchange', reveal);
   // A link to the address the page is already at changes no hash
   addEventListener('click', (event) => {
-    if ((event.target as Element).closest('a[href^="#reference-"]')) setTimeout(reveal);
+    const link = (event.target as Element).closest<HTMLAnchorElement>('a[href*="#"]');
+    if (link && link.href === location.href) setTimeout(reveal);
   });
   reveal();
 </script>
@@ -483,6 +515,57 @@ const into: Record<string, string> = {
     background: none;
     color: inherit;
     font: inherit;
+  }
+
+  /* On a page with several cards each folds to its name and summary. */
+  summary.name {
+    cursor: pointer;
+    list-style: none;
+  }
+
+  summary.name::-webkit-details-marker {
+    display: none;
+  }
+
+  summary.name .title::before {
+    content: '+';
+    display: inline-block;
+    width: 2ch;
+    color: var(--muted);
+  }
+
+  .sheet[open] > summary.name .title::before {
+    content: '−';
+  }
+
+  summary.name:hover .title {
+    color: var(--accent-high);
+  }
+
+  details.sheet:not([open]) {
+    padding-bottom: var(--s-4);
+  }
+
+  .elsewhere {
+    margin: 0;
+    padding-left: var(--s-4);
+    color: var(--muted);
+    font: 400 13px/22px var(--font-sans);
+  }
+
+  .elsewhere code {
+    font: 13px var(--font-mono);
+  }
+
+  .elsewhere a {
+    color: var(--text);
+    text-decoration: underline solid var(--r-takes);
+    text-decoration-thickness: 1.5px;
+    text-underline-offset: 5px;
+  }
+
+  .elsewhere a:hover {
+    color: var(--accent-high);
   }
 
   .identity {

@@ -639,7 +639,7 @@ Use one runtime to record into a canvas and its encoders. Other runtimes may sha
 
 <Rules>
 
-- **Bundle Mode** Bundle Mode with `importForwarding` and worklets' patch to Metro. [Setting up a project](/getting-started/#setting-up-a-project) has the configs.
+- **Bundle Mode** Bundle Mode with `importForwarding` and worklets' patch to Metro. [Setting up a project](/setup/#setting-up-a-project) has the configs.
 - **A worklet** A one-line worklet that calls `createScene` off the JS thread, and named imports inside worklets.
 - **The relay** The relay's callback on the UI runtime at every display frame while the scene animates. It stops asking the display for frames while the scene is paused.
 - **Live runtimes** Worklets can't destroy runtimes. `destroy` releases the scene while its runtime stays alive.

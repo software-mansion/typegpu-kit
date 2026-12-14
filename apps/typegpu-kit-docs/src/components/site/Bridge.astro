@@ -1,0 +1,36 @@
+---
+// Two or three lines that join an idea to one the reader brings, such as from Three.js. They are for
+// readers of the site: the page's Markdown leaves them out (src/contracts/markdown.ts), so a rule
+// belongs in the prose around them
+interface Props {
+  /** Where the reader comes from. Default `Coming from Three.js`. */
+  title?: string;
+}
+
+const { title = 'Coming from Three.js' } = Astro.props;
+---
+
+<aside class="bridge" aria-label={title}>
+  <p class="from" aria-hidden="true">{title}</p>
+  <slot />
+</aside>
+
+<style>
+  .bridge {
+    max-width: var(--measure);
+    margin-top: var(--s-5);
+    padding-inline-start: var(--s-4);
+    border-inline-start: 2px solid var(--rule-strong);
+    color: var(--text-2);
+  }
+
+  .from {
+    margin: 0;
+    color: var(--link);
+    font: 500 var(--type-status) / 1.6 var(--font-mono);
+  }
+
+  .bridge > .from + :global(*) {
+    margin-top: var(--s-1);
+  }
+</style>

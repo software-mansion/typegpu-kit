@@ -12,6 +12,7 @@ import {
   renderDocs,
   renderLlms,
   renderPages,
+  routesFile,
   skillFile,
   stamped,
 } from '../src/contracts/agents.ts';
@@ -24,7 +25,7 @@ import {
 import { moved } from '../src/build/moved.ts';
 import type { ModuleContract } from '../src/contracts/contract.ts';
 import { extractContracts, repoRoot } from '../src/contracts/extract.ts';
-import { anchorsOf, convertPage, linksOf, proseOf } from '../src/contracts/markdown.ts';
+import { anchorsOf, convertPage, headingsOf, linksOf, proseOf } from '../src/contracts/markdown.ts';
 import { read } from '../src/source/read.ts';
 import { examples as everyExample } from 'typegpu-kit-examples';
 import { inlineCodeOf, namespaceMembers, unknownMembers } from './prose.ts';
@@ -193,14 +194,47 @@ describe('the declarations', () => {
 });
 
 describe('the pages as Markdown', () => {
-  it('are every page but 404, the module index and a pointer for each page that moved', () => {
+  it('are every page but 404, the module index, the routes and a pointer for each page that moved', () => {
     const converted = pages.filter(
       (path) => path.startsWith('docs/') && !path.startsWith('docs/examples/'),
     );
-    expect(converted.length).toBe(pageFiles().length + 1 + Object.keys(moved).length);
+    expect(converted.length).toBe(pageFiles().length + 2 + Object.keys(moved).length);
     expect(kit.get('docs/kit/shadows.md')).toContain('(lighting.md#shadows)');
     expect(converted).toContain('docs/kit/frames.md');
     expect(converted).toContain('docs/modules.md');
+    expect(converted).toContain('docs/routes.md');
+  });
+
+  it('route every module in a line: its import, its guide and an example that calls it', () => {
+    const routes = docs.files.get(routesFile)!;
+    const lines = routes.split('\n').filter((line) => line.startsWith('- '));
+    expect(lines.map((line) => /^- `(\w+)`/.exec(line)?.[1])).toEqual(
+      contracts.map((contract) => contract.namespace),
+    );
+    expect(lines.find((line) => line.startsWith('- `ao`'))).toBe(
+      "- `ao`: `import { ao } from '@typegpu/kit'`; [guide](kit/environment.md#ao); [robot-arm](examples/robot-arm/)",
+    );
+
+    for (const [i, contract] of contracts.entries()) {
+      const [guide, example] = linksOf(lines[i]);
+      const [path, anchor] = guide.split('#');
+      expect(docs.files.has(path), guide).toBe(true);
+      if (anchor) expect(anchorsOf(docs.files.get(path)!), guide).toContain(anchor);
+      if (!example) continue;
+      const source = [...docs.files].filter(([file]) => file.startsWith(example));
+      expect(source.length, example).toBeGreaterThan(0);
+      if (!contract.flat)
+        expect(source.map(([, text]) => text).join('\n')).toContain(`${contract.namespace}.`);
+    }
+  });
+
+  it('link the routes once from the overview, and on the site link examples as Markdown', () => {
+    expect(linksOf(docs.files.get('index.md')!).filter((href) => href === routesFile)).toEqual([
+      routesFile,
+    ]);
+    expect(renderPages(contracts, exampleMarkdown).files.get(routesFile)).toContain(
+      '[robot-arm](examples/robot-arm.md)',
+    );
   });
 
   it('keep no component, import, MDX comment or twoslash marker', () => {
@@ -272,6 +306,7 @@ describe('/llms.txt', () => {
     expect(listed.toSorted()).toEqual(pageFiles().map(({ id }) => id));
     expect(llms).toContain('## Concepts');
     expect(llms).toContain('- [Frames](/base/kit/frames.md): ');
+    expect(llms.split('](/base/routes.md)')).toHaveLength(2);
   });
 
   it('names the version it describes, and sends agents to the installed docs first', () => {
@@ -286,6 +321,9 @@ describe('/llms.txt', () => {
   });
 });
 
+/** Converts `page` when called, for what it throws. */
+const converting = (page: string) => () => convertPage('x', page, options);
+
 describe('converting a page', () => {
   it('heads it with its title and description, and drops imports, comments and figures with their captions', () => {
     const page = [
@@ -294,7 +332,7 @@ describe('converting a page', () => {
       'description: One encoder a frame.',
       '---',
       '',
-      "import Figure from '../Figure.astro';",
+      "import Figure from '../components/viz/Figure.astro';",
       "import { Aside } from '@astrojs/starlight/components';",
       '',
       '{/* a note',
@@ -339,9 +377,178 @@ describe('converting a page', () => {
     expect(convertPage('kit/clock', page, site).text).toContain(
       '[Every example](../examples.md) and [the jump flood](../examples/jump-flood.md).',
     );
-    expect(() => convertPage('kit/clock', page.replaceAll('Highlights', 'Gallery'), site)).toThrow(
+    expect(() => convertPage('kit/clock', page.replaceAll('Highlights', 'Bridge'), site)).toThrow(
       '"## Examples" has nothing under it',
     );
+  });
+
+  it('rejects a component it does not know that holds content, rather than drop it', () => {
+    const page = '<Callout>\nA rule to keep.\n</Callout>';
+
+    expect(() => convertPage('x', page, options)).toThrow('<Callout> at line 1 holds content');
+    expect(convertPage('x', '<Callout />\n\nText.', options).text).toBe('# x\n\nText.\n');
+  });
+
+  it('unfolds a <Deep> into a heading over everything it holds', () => {
+    const page = [
+      '## Going deeper',
+      '',
+      '<Deep',
+      '  title="Extra outputs (`without`)"',
+      '  id="extra-outputs"',
+      '  tag="customizing"',
+      '>',
+      '  Only the fold says SENTINEL, beside [a page](/kit/taa/#history).',
+      '',
+      '  - One',
+      '    - Nested',
+      '',
+      '      ```ts twoslash',
+      '      const hidden = 1;',
+      '      // ---cut---',
+      '      const shown = "</Deep>";',
+      '      ```',
+      '',
+      '  <Aside type="caution" title="An order">',
+      '    Copy first.',
+      '  </Aside>',
+      '',
+      '  <Tabs>',
+      '  <TabItem label="Web">',
+      '  On the web.',
+      '  </TabItem>',
+      '  </Tabs>',
+      '',
+      '  <Deep title="Further in">',
+      '    The inner fold.',
+      '  </Deep>',
+      '',
+      '  The end of the fold.',
+      '</Deep>',
+      '',
+      '<Deep title="Plain title">',
+      '',
+      'Unindented.',
+      '',
+      '</Deep>',
+    ].join('\n');
+    const { text } = convertPage('kit/passes', page, options);
+
+    expect(text).toBe(
+      [
+        '# kit/passes',
+        '',
+        '## Going deeper',
+        '',
+        '<a id="extra-outputs"></a>',
+        '',
+        '### Extra outputs (`without`)',
+        '',
+        'Only the fold says SENTINEL, beside [a page](taa.md#history).',
+        '',
+        '- One',
+        '  - Nested',
+        '',
+        '    ```ts',
+        '    const shown = "</Deep>";',
+        '    ```',
+        '',
+        '> **Caution: An order**',
+        '>',
+        '> Copy first.',
+        '',
+        '**Web**',
+        '',
+        'On the web.',
+        '',
+        '#### Further in',
+        '',
+        'The inner fold.',
+        '',
+        'The end of the fold.',
+        '',
+        '### Plain title',
+        '',
+        'Unindented.',
+        '',
+      ].join('\n'),
+    );
+    expect([...anchorsOf(text)]).toEqual(
+      expect.arrayContaining(['extra-outputs', 'further-in', 'plain-title']),
+    );
+    // As a page's own source names them, where a term's home may be
+    expect(headingsOf(page).get('extra-outputs')).toBe('Extra outputs (without)');
+  });
+
+  it('rejects a <Deep> without a title, an end or an anchor of its own', () => {
+    const deep = '<Deep title="A">\nText.\n</Deep>';
+
+    expect(converting('<Deep>\nText.\n</Deep>')).toThrow('needs a title');
+    expect(converting('<Deep title="A">\nText.')).toThrow('<Deep> at line 1 has no end');
+    expect(converting(`${deep}\n${deep}`)).toThrow('the anchor "a"');
+    expect(converting(`## A\n\nText.\n\n${deep}`)).toThrow('shares "a" with a heading');
+  });
+
+  it('leaves out a <Bridge>, whatever it holds', () => {
+    const page = [
+      'Before.',
+      '',
+      '<Bridge title="Coming from Three.js">',
+      '  SENTINEL, as a `Scene` does.',
+      '',
+      '  ```ts',
+      "  const text = '</Bridge>';",
+      '  </Bridge>',
+      '  ```',
+      '</Bridge>',
+      '',
+      '<Bridge>SENTINEL on one line.</Bridge>',
+      '',
+      'After.',
+    ].join('\n');
+
+    expect(convertPage('x', page, options).text).toBe('# x\n\nBefore.\n\nAfter.\n');
+  });
+
+  it('keeps what a figure says and links its example, also inside <Hidden>', () => {
+    const page = [
+      "import Curve from '../../../components/viz/Curve.astro';",
+      '',
+      '<Hidden card="lattice">',
+      '  <ExampleFigure',
+      '    example="lattice"',
+      "    controls={['taa', '}>']}",
+      '    options={{ deep: { says: 1 } }}',
+      '    says="With TAA off, thin edges crawl. See [history](/kit/taa/#history)."',
+      '  >',
+      '    Turn TAA off.',
+      '  </ExampleFigure>',
+      '</Hidden>',
+      '',
+      "<Curve stage=\"one\" says={'It\\'s a curve.'} />",
+      '',
+      '<ExampleFigure example="jellies" />',
+    ].join('\n');
+
+    expect(convertPage('kit/taa', page, options).text).toBe(
+      [
+        '# kit/taa',
+        '',
+        'With TAA off, thin edges crawl. See [history](taa.md#history).',
+        '',
+        'Example: [lattice](../examples/lattice/).',
+        '',
+        "It's a curve.",
+        '',
+        'Example: [jellies](../examples/jellies/).',
+        '',
+      ].join('\n'),
+    );
+    expect(convertPage('kit/taa', page, { ...options, example: exampleMarkdown }).text).toContain(
+      'Example: [lattice](../examples/lattice.md).',
+    );
+    expect(convertPage('index', page, options).text).toContain('[lattice](examples/lattice/)');
+    expect(() => convertPage('x', '<Curve says={line} />', options)).toThrow('as a string');
   });
 
   it("keeps a twoslash block's shown lines, and of its meta only the title", () => {

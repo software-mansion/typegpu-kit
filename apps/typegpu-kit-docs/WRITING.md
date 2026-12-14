@@ -1,45 +1,49 @@
 # Writing the TypeGPU Kit docs
 
-Readers want to build a game or demo. Module pages assume TypeGPU basics. They explain what a module does, when to use it and its constraints. Tutorials assume no graphics or TypeGPU knowledge.
+The docs serve three readers from one source. **The builder coming from Three.js** reads Start, Tours and the Core tier of module pages, knowing scenes, meshes, cameras and lights but not WebGPU encoders. **The TypeGPU user** reads the Common tier to wire passes, shaders and tables. **The module author and the coding agent** read `<Deep>` sections and the Reference cards.
 
 ## Voice
 
-- Write in second person and present tense. Use short, plain sentences. Explain the problem before the API, then show how the module solves it.
-- Give each sentence one idea, and an exception or a consequence a sentence of its own. Name who acts, such as the module, a method or your code, rather than making a mechanism the actor.
+- Write in second person and present tense. Open with what the reader gets, in a picture and one sentence, then why it is shaped this way, then the call. Frame problems as the reader's goal ("I want a sun and a shadow"), never the implementer's pain ("light loops get duplicated").
+- Join a consequence to its cause with _so_ or _because_. Give an exception a sentence of its own. Follow two longer sentences with a short one that lands the point. Name who acts, such as the module, a method or your code, rather than making a mechanism the actor.
 - State concrete facts. Keep a measurement only when it directly supports a rule the reader follows. Omit measurement tables and device or test stories.
-- Use no dashes as asides, curly quotes, puffery, closing summaries or exclamation marks. Use colons only before lists, code blocks or examples.
-- State platform requirements and constraints. Omit project history, design rationale and coverage disclaimers.
-- Say what a release keeps in one place, [Versions](src/content/docs/getting-started.mdx) on the getting-started page. A module that may change in any way carries `@unstable` in its header, which its card shows. Add no other stability words to prose.
+- Use no dashes as asides, curly quotes, puffery or exclamation marks. End a Tour, a Build part or a concept page with one line on what you can do now; omit closing summaries elsewhere. Use colons only before lists, code blocks or examples.
+- State platform requirements and constraints. Omit project history and coverage disclaimers. Give the reason for a design in one clause at the place the reader pays its cost ("you write the frame, so you can put anything in it").
+- Say what a release keeps in one place, [Versions](src/content/docs/setup.mdx#versions) on the setup page. A module that may change in any way carries `@unstable` in its header, which its card shows. Add no other stability words to prose.
 - Identifiers in backticks. Write thousands in prose with a space: 4 096. Link another page the first time it comes up.
 - A word the kit uses in a sense of its own gets an entry in `src/components/site/terms.ts`: the word, one sentence a TypeGPU beginner can read and the section that teaches it. The build marks its first use on each page with that sentence, and [How to read the docs](src/content/docs/how-to-read.mdx) lists every word. Don't link a term on first use only to define it.
-- Say a thing once, and give each rule one home. Don't restate the code, the module header or another page.
-- Write prose that stands without its figures. Agents read each page as Markdown that keeps only the captions.
+- State a rule in full in one home. Elsewhere, say it in a clause and link home. A Tour may repeat a module page, but it may not contradict one. Don't restate the code or the module header.
+- A figure may carry the explanation. Give each figure a `says` prop: one or two sentences stating what it shows and the fact it proves, written for a reader who cannot see it. The Markdown export prints `says`, so don't narrate the figure again in prose.
 
 ## Tutorials
 
-A tutorial, `src/content/docs/tutorials/<name>.mdx`, builds one example from an empty canvas, in `<Steps>`. Its reader may never have written a shader or used TypeGPU.
+Tutorials live at `src/content/docs/tutorials/<name>.mdx` and come in three grades:
 
-Use figures where they explain more than prose, and keep code blocks short.
+- **Tour**: an additive sequence of `<Beat>` sections over an example's real source, each beat adding one idea in at most 90 words and 20 lines of code cut from the running file, with draggable numbers where they teach.
+- **Build**: hand-written `<Steps>` split into parts of at most four steps, where every step produces a visible change on screen and each part ends with one line on what you can do now.
+- **Craft**: teaches writing a module for the kit and follows the current module rules, including returning a `Drawing`, `scene.add`, and testing on `recordingRoot()`.
 
-- Each step adds one idea. It says what the reader is about to make and why it works, shows the code that idea adds, and ends by describing the result on screen.
-- Show every line the reader writes, exactly once, in blocks of 10 to 40 visible lines of added or changed code. Keep the rest of the file hidden in the block so twoslash checks it. Use `// ---cut---`, `// ---cut-start---` and `// ---cut-end---`, or `// ---cut-after---`. The finished files are one link away, in the example.
+Use figures where they explain more than prose, and keep code blocks short:
+
+- Each beat or step adds one idea. It says what the reader is about to make and why it works, shows the lines that teach, and ends by describing the result on screen.
+- Show the lines that teach in blocks of 10 to 40 visible lines, keeping hidden scaffolding in twoslash (`// ---cut---`, `// ---cut-start---` and `// ---cut-end---`, or `// ---cut-after---`) or cutting directly from the running file in a Tour. Put derivations in a collapsed `<Deep>` block. The finished files are one link away, in the example.
 - Teach the kit, never the docs host. The reader's code imports nothing from the docs app.
 - Give invisible mechanisms a figure, such as thread workgroups, full-screen triangles, noise or fixed steps. Reuse a kit page's figure when it explains the idea. Otherwise, add one under `src/components/viz/`.
 - Show each visual change with an `<ExampleFigure>` of the finished example. Use its `options` and `values` to reproduce the step, such as disabling glow. If no setting reproduces it, make a figure from the example's modules.
-- A GPU term gets one plain sentence the first time it comes up (buffer, kernel, thread, workgroup, draw, vertex and fragment, uniform, encoder, pass, submit), and a link to the page that covers it.
-- End with a tree of the files the reader wrote and what to try next. Leave out the repository's plumbing: `meta.json`, the poster, the example's test, its registration and the example page's host.
+- Introduce one new GPU term per beat or step. Its popover defines it; give it an inline clause only when that word is the step's subject, and link to the page that covers it.
+- End a Build with a tree of the files the reader wrote and what to try next. Leave out the repository's plumbing: `meta.json`, the poster, the example's test, its registration and the example page's host.
 
 ## Page shape (module pages)
 
 A module page lives at `src/content/docs/kit/<slug>.mdx`, where `<slug>` is the kebab-case name of its lead module, the first its frontmatter lists: `kit/mesh-pool` for `meshPool`. List the page's natural subject first. `kit/` holds nothing else. Pages on how the kit works go in `concepts/`, and recipes that combine modules with each other or with other libraries for one job go in `recipes/`.
 
-1. Frontmatter: `title`, a noun phrase; `description`, one sentence on what you get, in words a TypeGPU beginner knows; `modules`, the modules the page covers.
-2. One paragraph on the problem it solves, in words a TypeGPU beginner knows.
-3. The figure, if any. Put the figure or the usage block before the first section.
-4. The piece in use: one `ts twoslash` block, typechecked, 10 to 30 visible lines, setup above `// ---cut---`.
-5. Order sections by use, with setup, per-frame work, edge cases and teardown. Put option and member facts in TSDoc for the generated card. Explain an option or member on the page only where its behaviour needs context, without duplicating its table.
-6. A list holds at most five items and a bullet at most 40 words. Past that, name each rule in two or three bold words and wrap the list in `<Rules>` from `src/components/site/Rules.astro`, which sets the names in a column, or make it a table or a section.
-7. Use `## Limits` only for constraints a reader must design around. Omit coverage notes, dated findings and project history. Delete the section if nothing remains.
+Order sections by **how many programs need them**, from the 99% path down to specialist customization. Lifecycle order (setup, per-frame work, teardown) applies inside a section. Put option and member facts in TSDoc for the generated card, and explain an option or member on the page only where its behaviour needs context.
+
+1. **Frontmatter**: `title`, a noun phrase; `description`, one sentence on what you get, in words a TypeGPU beginner knows; `modules`, the modules the page covers.
+2. **Core tier** (at most ~250 words): open with the live figure (if any), one sentence on what you get, one clause of design rationale where it helps, and the smallest `ts twoslash` usage block (10 to 20 visible lines, setup above `// ---cut---`). Where a module maps to a Three.js concept, add a `<Bridge>` note so a builder from Three.js lands immediately.
+3. **Common tier**: the options, patterns and per-frame calls most programs meet, ordered by how many programs need them. Keep lists to at most five items and bullets to at most 25 words.
+4. **Deep tier**: wrap specialist customization (the 0.01% paths), `<Rules>` blocks, Memory, Errors and Limits in `<Deep title="…">`. `<Deep>` renders collapsed on the site so newcomers can stop early, stays expanded in the `.md` export and package docs for coding agents, preserves its headings and anchors, and opens automatically when a link or search result lands inside it.
+5. Use `## Limits` (or a `<Deep title="Limits">` section) only for constraints a reader must design around. Omit coverage notes, dated findings and project history. Delete the section if nothing remains.
 
 ## The module header
 
@@ -64,12 +68,12 @@ Every page ends with its cards under a generated `Reference` heading, in the ord
 
 ## Components and figures
 
-- Starlight asides (at most two or three a page), `<Steps>`, `<Tabs syncKey="platform">`, `<FileTree>`; `<LiveGrid keys={[…]} />` for live example cards; `<ModuleMap />` for the map.
-- Put figures in `src/components/viz/Name.astro` with `<figure class="viz">`, plain controls and a caption that opens with what to try, after `<b class="viz-try">Try</b>`. Give a figure a `<p class="viz-title">` line when the picture alone doesn't say what it shows. Use `Slider.astro`, `Choice.astro` or buttons for controls, and a `<select>` only for options too many or too long for one row. Initialise with `each` from `./figure.ts` so failures appear in the figure.
+- Starlight asides (at most two or three a page), `<Steps>`, `<Tabs syncKey="platform">`, `<FileTree>`; `<LiveGrid keys={[…]} />` for live example cards; `<ModuleMap />` for the map; `<Deep title="…">` for collapsed specialist sections; `<Bridge>` for Three.js analogies; `<Beat>` for additive Tour lessons; `<Rules>` for labelled rule lists inside `<Deep>`.
+- Put figures in `src/components/viz/Name.astro` with `<figure class="viz">`, plain controls, a `says` prop stating what the figure proves for Markdown readers, and a caption that opens with what to try, after `<b class="viz-try">Try</b>` (or a prediction question first). Give a figure a `<p class="viz-title">` line when the picture alone doesn't say what it shows. Use `Slider.astro`, `Choice.astro` or buttons for controls, and a `<select>` only for options too many or too long for one row. Initialise with `each` from `./figure.ts` so failures appear in the figure.
 - A figure that draws SVG builds it with `./svg.ts`: `fitWidth` redraws it when its width changes, `onStroke` drags its handles, `pointIn` finds a pointer in its units, and a drawing that takes arrow keys through `onKeys` carries `class="viz-keys"` for its focus ring. Clamp and ease with `clamp` and `smooth` from `../home/geometry.ts`, and write numbers with `rounded` and counts with `plural` from `./figure.ts`. It keeps its kit code in `Name.program.ts`, whose `createProgram()` runs with no arguments, on `recordingRoot()` when it makes GPU resources. `tests/figures.test.ts` runs every program. A figure states only what the kit's source makes true, so the program calls the kit's own functions. Where the mechanism runs only in a shader, the program mirrors its maths, a comment names the kit function it mirrors, and a test checks the mirror on a case with a known answer. Two figures that share a drawing keep it in one module beside them, as `timeline.ts` and `frame-strip.ts` do.
 - A figure that shows pixels draws with WebGPU from `Name.scene.ts`, which exports `createScene(root, surface, options?)` as an example does, through `live` from `./figure.ts`; a lit 3D scene starts from `litStage` in `./stage.ts`. Pass `live` the module as `() => import('./Name.scene.ts')` and import nothing else from it in the figure's script, so the page fetches the scene only as the figure nears the screen. A scene that needs files also exports `load(loading)`, as an example's `assets.ts` does, which `live` calls only once the figure has WebGPU. `tests/figures.test.ts` and `figures.test.gpu.ts` run every scene on `recordingRoot()` and on dawn.node, with what its `load` reads. Never shade pixels on the CPU.
 - `live` lets a scene go once its figure stays far from the screen, and builds it again as the figure comes back or after the device is lost. Wire controls once, before `live`, and change the scene through `shown.update`; give each scene what the reader set in the `ready` option. Pass `orbit: true` to turn the scene's `view` by dragging.
-- `<ExampleFigure example="lattice" controls={['taa', 'view']} loupe caption="…" />` runs an example scene on the page. `controls` selects settings, actions and readouts, with readouts updated each frame. It adds orbit dragging, `pointing` input with a `reach` ring, strokes when pointing supports `drag`, and a link to the full example. `options` overrides card options; `values` sets initial settings; `aspect` sets the canvas ratio. `tests/example-figure.test.ts` builds every page figure and rejects control names the scene lacks.
+- `<ExampleFigure example="lattice" controls={['taa', 'view']} loupe says="…" caption="…" />` runs an example scene on the page. `controls` selects settings, actions and readouts, with readouts updated each frame. It adds orbit dragging, `pointing` input with a `reach` ring, strokes when pointing supports `drag`, and a link to the full example. `options` overrides card options; `values` sets initial settings; `aspect` sets the canvas ratio. `tests/example-figure.test.ts` builds every page figure and rejects control names the scene lacks.
 - `Loupe.astro`, right after the canvas in a `.viz-screen`, magnifies a square of a live figure's canvas pixel for pixel, under the pointer or at `at`, to show aliasing, TAA or FXAA; `live` runs it.
 - An animated figure steps on the page's one animation frame through `animation` from `./figure.ts`: it stops off screen and starts paused under `prefers-reduced-motion`. Everything stays legible at 360 px. The site is dark only.
 - Styles use the tokens in `src/styles/tokens.css` and `viz.css`, never raw colours or sizes. Facet colours (`--f-*`) mean a facet, never decoration. What a call does with a name shows in its underline, by style and by a colour no facet has (`--r-*`): dotted grey borrows, plain yellow takes, double blue returns. A module it needs takes that facet's green.

@@ -55,14 +55,18 @@ describe('module pages', () => {
     expect(bare.map((page) => page.slug)).toEqual([]);
   });
 
-  it('say the problem in a paragraph before their first figure', () => {
+  it('introduce the module in prose before their first section', () => {
     const cold = modulePages.filter((page) => {
       const names = figuresOf(page.body);
       const lines = opening(page.body)
         .split('\n')
-        .filter((line) => line.trim() !== '' && !/^import |^<\/?(Module|Hidden)\b/.test(line));
-      const figure = lines.findIndex((line) => showsFigure(line.trim(), names));
-      return figure !== -1 && !lines.slice(0, figure).some((line) => /^[A-Z`[*]/.test(line));
+        .filter(
+          (line) =>
+            line.trim() !== '' &&
+            !/^import |^<\/?(Module|Hidden|Bridge)\b|^(`{3,}|~{3,})/.test(line) &&
+            !showsFigure(line.trim(), names),
+        );
+      return !lines.some((line) => /^[A-Z`[*]/.test(line));
     });
     expect(cold.map((page) => page.slug)).toEqual([]);
   });
@@ -82,15 +86,16 @@ describe('module pages', () => {
   it('quote only messages their modules throw in their Errors sections', () => {
     const { contracts } = extractContracts();
     const drifted = modulePages.flatMap((page) => {
-      const errors = /^## Errors\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(page.body)?.[1];
-      if (!errors) return [];
+      const sections = errorSectionsOf(page.body);
+      if (sections.length === 0) return [];
       const source = page
         .modules!.slice(1, -1)
         .split(',')
         .flatMap((id) => sourcesOf(join(repo.package, moduleById(contracts, id.trim()).file)))
         .map(thrownText)
         .join('\n');
-      return messagesIn(errors)
+      const messages = [...new Set(sections.flatMap(messagesIn))];
+      return messages
         .filter((message) => !said(message, source))
         .map((message) => `${page.slug}: ${message}`);
     });
@@ -163,6 +168,29 @@ const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** Whether a word's run of letters is a value the code fills in: a number, a quoted name or a type. */
 const value = (runs: readonly string[], i: number) =>
   /\d|[a-z][A-Z]/.test(runs[i]) || (runs[i - 1].endsWith("'") && runs[i + 1][0] === "'");
+
+/**
+ * Every Errors section on a page: top-level or nested `## Errors` / `### Errors` headings,
+ * `<Deep>` blocks titled for Errors, and any `| Message |` error tables inside `<Deep>` blocks.
+ */
+function errorSectionsOf(body: string) {
+  const sections: string[] = [];
+  for (const [, content] of body.matchAll(
+    /^#{2,3} Errors\n([\s\S]*?)(?=^#{2,3} |^<\/Deep>|(?![\s\S]))/gm,
+  )) {
+    sections.push(content!);
+  }
+  for (const [, attrs, content] of body.matchAll(/<Deep\b([^>]*)>([\s\S]*?)<\/Deep>/g)) {
+    if (/\btitle="[^"]*\bErrors\b[^"]*"/i.test(attrs!)) {
+      sections.push(content!.split(/^#{2,3} (?!Errors\b)/m)[0]!);
+    } else {
+      for (const [table] of content!.matchAll(/^\|\s*Message\s*\|[\s\S]*?(?=\n(?!\|)|$)/gm)) {
+        sections.push(table);
+      }
+    }
+  }
+  return sections;
+}
 
 /**
  * The messages an Errors section quotes: a table's first column, or a code span in a list that

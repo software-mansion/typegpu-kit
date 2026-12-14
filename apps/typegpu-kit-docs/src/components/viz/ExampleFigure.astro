@@ -14,13 +14,26 @@ interface Props {
   values?: Record<string, number | boolean | string>;
   /** What to try. The figure's children make the caption instead, for one with code or links. */
   caption?: string;
+  /**
+   * What the figure proves, in a sentence or two, for a reader who can't see it. It describes the
+   * figure to a screen reader and stands for it in the page's Markdown.
+   */
+  says?: string;
   /** The canvas's width over its height, as CSS writes it. Default `16 / 10`. */
   aspect?: string;
   /** A magnifier over the canvas: `true`, or what Loupe.astro takes. */
   loupe?: boolean | Partial<Placement>;
 }
 
-const { example: key, controls = [], values = {}, caption, aspect = '16 / 10', loupe } = Astro.props;
+const {
+  example: key,
+  controls = [],
+  values = {},
+  caption,
+  says,
+  aspect = '16 / 10',
+  loupe,
+} = Astro.props;
 const example = examples.find((each) => each.key === key);
 if (!example) {
   throw new Error(`No example ${key}; there are ${examples.map((each) => each.key).join(', ')}.`);
@@ -30,7 +43,12 @@ const embed: Embed = { key, options: optionsOf(example.card, Astro.props.options
 const captioned = caption !== undefined || Astro.slots.has('default');
 ---
 
-<figure class="viz example" data-viz="example" data-example={JSON.stringify(embed)}>
+<figure
+  class="viz example"
+  data-viz="example"
+  data-example={JSON.stringify(embed)}
+  aria-description={says}
+>
   <div class="heading"><span>{key}</span><span>{example.line}</span></div>
   <div class="viz-screen screen" style={`aspect-ratio: ${aspect}`}>
     <canvas aria-label={`${example.title}. ${example.line}`}></canvas>

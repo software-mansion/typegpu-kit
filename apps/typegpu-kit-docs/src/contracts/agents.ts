@@ -13,7 +13,7 @@ import {
   UNSTABLE,
   type FactKey,
 } from './facets.ts';
-import { convertPage, frontmatterOf, modulesOf } from './markdown.ts';
+import { convertPage, frontmatterOf, modulesOf, relink } from './markdown.ts';
 import { textOf } from './signature.ts';
 
 /** The kit's guide for coding agents, an Agent Skill that TanStack Intent finds by the package's keyword. */
@@ -24,8 +24,8 @@ export const pagesDir = join(repoRoot, 'apps/typegpu-kit-docs/src/content/docs')
 export const examplesDir = join(repoRoot, 'packages/typegpu-kit-examples/src');
 /** The site's figures. A folder named for a recipe holds the files that recipe shows. */
 export const vizDir = join(repoRoot, 'apps/typegpu-kit-docs/src/components/viz');
-/** Getting started, whose setup between its BEGIN:setup and END:setup comments names the patches. */
-export const setupPage = join(pagesDir, 'getting-started.mdx');
+/** Project setup, whose setup between its BEGIN:setup and END:setup comments names the patches. */
+export const setupPage = join(pagesDir, 'setup.mdx');
 
 /** The kit's version, from its package.json, which the site's Markdown names. */
 export const kitVersion = (): string =>
@@ -33,6 +33,9 @@ export const kitVersion = (): string =>
 
 /** The index of every module in docs/. */
 export const modulesFile = 'modules.md';
+
+/** Every module in docs/, a line each: its import, its guide and an example that calls it. */
+export const routesFile = 'routes.md';
 
 /** The examples' files that belong to the docs site's host, which runs them, rather than to the kit. */
 export const harnessFiles = ['contract.ts', 'hosts.ts', 'settings.ts', 'ui.ts', 'assets.ts'];
@@ -197,6 +200,42 @@ export function renderModules(
 }
 
 /**
+ * docs/routes.md: a line per module with its import, its section in `sections` and, when an example
+ * calls it, the first of those the `skill` or their use picks. `example` links one, as a page does.
+ */
+export function renderRoutes(
+  contracts: readonly ModuleContract[],
+  sections: ReadonlyMap<string, string>,
+  skill: string,
+  example?: (slug: string) => string,
+) {
+  const files = exampleFiles();
+  const picks = skillPicks(skill, contracts);
+  const lines = contracts.map((contract) => {
+    const [key] = examplesOf(contract, files, picks);
+    const imported = contract.flat
+      ? `import { ${namesOf(contract)} } from '${contract.specifier}'`
+      : importOf(contract);
+    return [
+      `- \`${contract.namespace}\`: \`${imported}\``,
+      `[guide](${sections.get(contract.id) ?? modulesFile})`,
+      ...(key
+        ? [`[${key}](${relink(`/examples/${key}/`, routesFile, modulesFile, example)})`]
+        : []),
+    ].join('; ');
+  });
+
+  return [
+    '# Routes',
+    '',
+    `Each module's import, its guide and an example that calls it. [${modulesFile}](${modulesFile}) adds factories, options and facts.`,
+    '',
+    ...lines,
+    '',
+  ].join('\n');
+}
+
+/**
  * The docs site's pages that ship as Markdown, all but 404 and the map, which `modules.md` stands
  * for: each page's collection id, `kit/frames`, and its file.
  */
@@ -275,8 +314,8 @@ export interface Docs {
 }
 
 /**
- * The pages as Markdown and modules.md, in memory, as docs/ and the site serve them. `example`
- * gives an example's file from its slug where a page links it, by default its folder.
+ * The pages as Markdown, modules.md and routes.md, in memory, as docs/ and the site serve them.
+ * `example` gives an example's file from its slug where a page links it, by default its folder.
  */
 export function renderPages(
   contracts: readonly ModuleContract[],
@@ -291,7 +330,7 @@ export function renderPages(
       index: modulesFile,
       example,
     });
-    files.set(page.path, page.text);
+    files.set(page.path, id === 'index' ? routed(page.text) : page.text);
     for (const [each, anchor] of page.modules) {
       sections.set(each, `${page.path}${anchor ? `#${anchor}` : ''}`);
     }
@@ -306,10 +345,21 @@ export function renderPages(
   }
 
   files.set(modulesFile, renderModules(contracts, sections));
+  files.set(
+    routesFile,
+    renderRoutes(contracts, sections, readFileSync(skillFile, 'utf8'), example),
+  );
   return { files, sections };
 }
 
-/** docs/, in memory: the pages, modules.md, the examples and the recipes' files. */
+/** The overview as Markdown, with the way to routes.md before its first section. */
+function routed(text: string) {
+  const route = `[${routesFile}](${routesFile}) gives each module's import, guide and an example on one line.`;
+  const at = text.search(/^## /m);
+  return at < 0 ? `${text}\n${route}\n` : `${text.slice(0, at)}${route}\n\n${text.slice(at)}`;
+}
+
+/** docs/, in memory: the pages, modules.md, routes.md, the examples and the recipes' files. */
 export function renderDocs(contracts: readonly ModuleContract[]): Docs {
   const { files, sections } = renderPages(contracts);
   const all = new Map(files);
@@ -365,10 +415,14 @@ function skillPicks(skill: string, contracts: readonly ModuleContract[]) {
  * Up to three examples for a module: those the skill links beside it, then those whose files call
  * it most.
  */
-function examplesOf(contract: ModuleContract, docs: Docs, picks: ReadonlyMap<string, string[]>) {
+function examplesOf(
+  contract: ModuleContract,
+  files: ReadonlyMap<string, string>,
+  picks: ReadonlyMap<string, string[]>,
+) {
   const calls = new RegExp(`\\b${contract.namespace}\\.`, 'g');
   const count = (key: string) =>
-    [...docs.files]
+    [...files]
       .filter(([path]) => path.startsWith(`examples/${key}/`))
       .reduce((sum, [, text]) => sum + (text.match(calls)?.length ?? 0), 0);
   const users = contract.usedBy
@@ -388,7 +442,9 @@ function pointersOf(
   picks: ReadonlyMap<string, string[]>,
   root: string,
 ) {
-  const examples = examplesOf(contract, docs, picks).map((key) => `${root}docs/examples/${key}/`);
+  const examples = examplesOf(contract, docs.files, picks).map(
+    (key) => `${root}docs/examples/${key}/`,
+  );
   return [
     `Guide: ${root}docs/${docs.sections.get(contract.id) ?? modulesFile}.`,
     examples.length > 0 ? `Examples: ${examples.join(', ')}.` : undefined,
@@ -514,7 +570,7 @@ export function renderLlms(
     '',
     `These pages describe \`@typegpu/kit\` ${version}. ${installed}`,
     '',
-    `Every page is served as Markdown at its address with \`.md\` in place of the trailing slash. [${modulesFile}](${href(modulesFile)}) lists every module with its import, factories, options and bindings.`,
+    `Every page is served as Markdown at its address with \`.md\` in place of the trailing slash. [${modulesFile}](${href(modulesFile)}) lists every module with its import, factories, options and bindings. [${routesFile}](${href(routesFile)}) is the short way in: each module's import, guide and an example on one line.`,
     ...groups.flatMap((group) => ['', `## ${group.label}`, '', ...group.pages.map(line)]),
     '',
   ].join('\n');

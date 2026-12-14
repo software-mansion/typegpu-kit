@@ -13,14 +13,14 @@ Read this file before writing GPU code and after compaction. Before each feature
 - Docs: Markdown in [docs](../../docs/index.md). Open each module's page under `../../docs/kit/` before using it; its card lists every option and member. [modules.md](../../docs/modules.md) gives each module's import, factories, options, ownership, recording methods and bindings; search it before the kit's source. Each declaration in `dist/` opens with its page and examples.
 - Examples: [docs/examples](../../docs/examples/README.md) holds every example's source; each exports `createScene` for a host. The harness files its README names are the docs site's, not kit API. Copy an example's modules, frame and file layout, not its look: each picks techniques for its own scene. Before calling a look done, compare it with [the finished look](../../docs/recipes/lit-models.md) and try each stage it adds.
 - TypeGPU itself: the `typegpu` skill, at `node_modules/typegpu/skills/typegpu/SKILL.md` in the project. It ships with TypeGPU and matches the installed version.
-- Versions: [what a release keeps](../../docs/getting-started.md#versions). A module whose line says **stability** unstable can change in any way in a minor.
+- Versions: [what a release keeps](../../docs/setup.md#versions). A module whose line says **stability** unstable can change in any way in a minor.
 
 ## Find it before you build it
 
 Look up each feature here before writing it. Each line names its modules and a file to start from.
 
 - Start
-  - A project, a scene on a page: [set up a project](../../docs/getting-started.md#setting-up-a-project), [host a scene](../../docs/kit/web.md#hosting).
+  - A project, a scene on a page: [set up a project](../../docs/setup.md#setting-up-a-project), [host a scene](../../docs/kit/web.md#hosting).
   - A scene on React Native: `useScene`, or `host` without React. For a callback result, pass a worklet or use `on: 'js'`; [on React Native](../../docs/kit/web.md#on-react-native).
   - GPU work on a React Native worker, and values between runtimes: `runtimes`; [the runtime pieces](../../docs/kit/web.md#the-runtime-pieces).
   - A host of your own: `hosting`; [a host of your own](../../docs/kit/web.md#a-host-of-your-own).

@@ -1,0 +1,185 @@
+---
+// A section most readers skip, folded under its title. Its content is in the page, so the site's
+// search and the browser's find reach it, and an address in it opens it. In the page's Markdown it
+// is a heading over the same content (src/contracts/markdown.ts)
+import { deepAnchor } from '../../contracts/markdown.ts';
+
+interface Props {
+  /** What it holds. Backticks set code. */
+  title: string;
+  /** Its anchor. Default the title's, as a heading makes it. */
+  id?: string;
+  /** A word for who needs it, such as `customizing` or `internals`. */
+  tag?: string;
+  /** Whether it starts open. Default `false`. */
+  open?: boolean;
+}
+
+const { title, id, tag, open = false } = Astro.props;
+const anchor = deepAnchor(title, id);
+---
+
+<details class="deep" id={anchor} open={open}>
+  <summary>
+    <i class="mark" aria-hidden="true"></i>
+    <span class="title"
+      >{
+        title
+          .split(/(`[^`]+`)/)
+          .map((part) => (part.startsWith('`') ? <code>{part.slice(1, -1)}</code> : part))
+      }</span
+    >
+    {tag && <span class="tag">{tag}</span>}
+  </summary>
+  <div class="body"><slot /></div>
+</details>
+
+<script>
+  const still = matchMedia('(prefers-reduced-motion: reduce)');
+
+  // What the address names shows, also when it is in a fold or in one inside another
+  const reveal = () => {
+    const target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    if (!target?.closest('.deep')) return;
+    let opened = false;
+    for (
+      let fold = target.closest('details');
+      fold;
+      fold = fold.parentElement?.closest('details') ?? null
+    ) {
+      opened ||= !fold.open;
+      fold.open = true;
+    }
+    if (opened) target.scrollIntoView({ behavior: still.matches ? 'auto' : 'smooth' });
+  };
+  addEventListener('hashchange', reveal);
+  // A link to the address the page is already at changes no hash
+  addEventListener('click', (event) => {
+    const link = (event.target as Element).closest<HTMLAnchorElement>('a[href*="#"]');
+    if (link && link.href === location.href) setTimeout(reveal);
+  });
+  reveal();
+</script>
+
+<style>
+  /* The class three times outweighs the theme's rules for plain details, open ones included */
+  .deep.deep.deep {
+    max-width: none;
+    margin-top: var(--s-5);
+    padding: 0;
+    border: 0;
+    border-block: 1px solid var(--rule);
+    scroll-margin-top: 6rem;
+  }
+
+  /* Neighbours share the rule between them */
+  .deep.deep.deep + :global(.deep.deep.deep) {
+    margin-top: 0;
+    border-top: 0;
+  }
+
+  .deep.deep.deep > summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 var(--s-3);
+    margin: 0;
+    padding: var(--s-3) 0;
+    color: var(--text);
+    font: 500 16px/24px var(--font-sans);
+    text-indent: 0;
+    cursor: pointer;
+    list-style: none;
+    transition: color 0.15s;
+  }
+
+  .deep.deep.deep > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .deep.deep.deep > summary::before {
+    content: none;
+  }
+
+  .deep.deep.deep > summary:hover {
+    color: var(--accent-high);
+  }
+
+  /* A plus of two hairlines, whose upright folds away as it opens */
+  .mark {
+    position: relative;
+    align-self: start;
+    flex: none;
+    width: 11px;
+    height: 24px;
+    color: var(--muted);
+    transition: color 0.15s;
+  }
+
+  .mark::before,
+  .mark::after {
+    content: '';
+    position: absolute;
+    background: currentColor;
+  }
+
+  .mark::before {
+    top: 12px;
+    left: 0;
+    width: 11px;
+    height: 1px;
+  }
+
+  .mark::after {
+    top: 7px;
+    left: 5px;
+    width: 1px;
+    height: 11px;
+    transition: transform 0.2s ease-out;
+  }
+
+  .deep[open] > summary > .mark::after {
+    transform: scaleY(0);
+  }
+
+  .deep > summary:hover > .mark,
+  .deep[open] > summary > .mark {
+    color: var(--link);
+  }
+
+  .title {
+    flex: 1 1 12rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .title code {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: 500 0.9em/1 var(--font-mono);
+  }
+
+  .tag {
+    color: var(--muted);
+    font: 400 var(--type-label) / 24px var(--font-mono);
+  }
+
+  .body {
+    margin: 0;
+    padding: var(--s-1) 0 var(--s-5);
+  }
+
+  .body > :global(:first-child) {
+    margin-top: 0;
+  }
+
+  /* Prose keeps its measure, as it has outside, and code and figures the page's width */
+  .body
+    > :global(
+      :is(p, ul, ol, blockquote, dl, h3, h4, h5, details:not(.deep), .starlight-aside, .sl-steps)
+    ) {
+    max-width: var(--measure);
+  }
+</style>

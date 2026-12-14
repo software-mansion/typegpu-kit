@@ -1,6 +1,8 @@
-import { fileURLToPath } from 'node:url';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { fileURLToPath } from 'node:url';
+import { afterAll, describe, expect, it } from 'vitest';
 import { extractContracts, repo, type Workspace } from '../src/contracts/extract.ts';
 
 const fixture = fileURLToPath(new URL('fixtures/contracts/', import.meta.url));
@@ -180,5 +182,163 @@ describe('the contracts extractor', () => {
       "The overrides name fixture/spinner, which isn't vendored; tag its source instead.",
     );
     expect(found).toContain('The overrides name fixture/ghost, which is no module.');
+  });
+});
+
+/** Options and results that depend on a choice, as a module's source writes them. */
+const FEEDS = `
+/**
+ * Feeds numbers.
+ *
+ * @module
+ */
+
+interface Shared {
+  /** Names the feed. */
+  readonly label: string;
+}
+
+/** Reads a list, or keeps its own time. */
+export type TapOptions = Shared &
+  (
+    | {
+        /** Reads these. */
+        readonly list: readonly number[];
+        readonly rate?: undefined;
+        readonly clock?: undefined;
+        readonly burst?: undefined;
+      }
+    | {
+        readonly list?: undefined;
+        /** Emits this many a second. */
+        readonly rate: number;
+        /** Keeps time. */
+        readonly clock: number;
+        /** Emits at once. Default \`1\`. */
+        readonly burst?: number;
+      }
+  );
+
+export interface Tap {
+  next(): number;
+}
+
+/** Taps a feed. */
+export function tap(options: TapOptions): Tap {
+  return { next: () => options.rate ?? 0 };
+}
+
+export interface ReadOptions {
+  /** Picks reading. Default \`'read'\`. */
+  readonly mode?: 'read';
+  /** Skips this many. Default \`0\`. */
+  readonly skip?: number;
+}
+
+export interface WriteOptions {
+  /** Picks writing. */
+  readonly mode: 'write';
+}
+
+export interface Reader {
+  read(): number;
+}
+
+export interface Writer {
+  write(value: number): void;
+}
+
+export type OpenOptions = ReadOptions | WriteOptions;
+
+/** Opens a feed. */
+export function open<const O extends OpenOptions>(
+  options: O & OpenOptions,
+): O extends WriteOptions ? Writer : Reader;
+export function open(options: OpenOptions): Reader | Writer {
+  return options.mode === 'write' ? { write: () => {} } : { read: () => 0 };
+}
+
+export interface PlanOptions {
+  /** Writes nothing but depth. Default \`false\`. */
+  readonly depthOnly?: boolean;
+}
+
+export type Planned<O extends PlanOptions> = {
+  /** Names the plan. */
+  readonly label: string;
+} & (O extends { depthOnly: true } ? unknown : { readonly out: number });
+
+/** Plans a feed. */
+export function plan<const O extends PlanOptions>(options: O): Planned<O> {
+  return { label: '', out: options.depthOnly ? 0 : 1 } as Planned<O>;
+}
+`;
+
+describe('a choice in the types', () => {
+  const root = mkdtempSync(join(tmpdir(), 'kit-contracts-'));
+  afterAll(() => rmSync(root, { recursive: true }));
+  mkdirSync(join(root, 'package/src'), { recursive: true });
+  mkdirSync(join(root, 'examples'));
+  symlinkSync(join(repo.examples, '../node_modules'), join(root, 'node_modules'));
+  const json = { name: '@kit-fixtures/fixture', exports: { '.': './src/index.ts' } };
+  writeFileSync(join(root, 'package/package.json'), JSON.stringify(json));
+  writeFileSync(join(root, 'package/src/index.ts'), "export * as feeds from './feeds.ts';\n");
+  writeFileSync(join(root, 'package/src/feeds.ts'), FEEDS);
+
+  const found = extractContracts({
+    package: join(root, 'package'),
+    examples: join(root, 'examples'),
+    tsconfig: repo.tsconfig,
+    overrides: { modules: {} },
+    notes: {
+      'fixture/feeds': {
+        'Planned.out': { doc: 'Holds what it wrote.' },
+        'Planned.gone': { doc: 'Nothing.' },
+      },
+    },
+  });
+  const [feeds] = found.contracts;
+  const tableOf = (name: string) => feeds!.options.find((table) => table.name === name)!;
+  const handleOf = (name: string) => feeds!.handles.find((handle) => handle.name === name)!;
+
+  it('says which options exclude each other, and what each needs', () => {
+    const { alternatives, fields } = tableOf('TapOptions');
+    expect(alternatives).toEqual([
+      { needs: ['list'], takes: [] },
+      { needs: ['rate', 'clock'], takes: ['burst'] },
+    ]);
+    expect(fields.map(({ name, optional }) => [name, optional])).toEqual([
+      ['label', false],
+      ['list', true],
+      ['rate', true],
+      ['clock', true],
+      ['burst', true],
+    ]);
+  });
+
+  it('tables each of the options a literal picks between, and each result', () => {
+    expect(
+      feeds!.options
+        .filter((table) => table.takenBy.includes('open'))
+        .map(({ name, variants, fields }) => [name, variants, fields.map((field) => field.name)]),
+    ).toEqual([
+      ['ReadOptions', ['ReadOptions', 'WriteOptions'], ['mode', 'skip']],
+      ['WriteOptions', ['ReadOptions', 'WriteOptions'], ['mode']],
+    ]);
+    expect(handleOf('Reader').members.map((member) => member.name)).toEqual(['read']);
+    expect(handleOf('Writer').members.map((member) => member.name)).toEqual(['write']);
+  });
+
+  it("keeps a member only some results have, as optional, in the docs' words", () => {
+    expect(handleOf('Planned').members).toEqual([
+      { name: 'out', optional: true, type: 'number', doc: 'Holds what it wrote.' },
+      { name: 'label', type: 'string', doc: 'Names the plan.' },
+    ]);
+  });
+
+  it('reports a note on a member it never tables', () => {
+    expect(found.issues).toEqual([
+      "fixture/feeds: the docs' notes name Planned.gone, which is no field or member it tables.",
+    ]);
   });
 });
