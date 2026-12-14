@@ -188,7 +188,8 @@ export interface Options {
   readonly shade?: (fragment: Fragment) => d.v4f;
   /**
    * Selects `over` for text that covers the background, `add` for glowing text, `translucent` for
-   * the passes' translucency targets, or a custom blend state. Default `over`.
+   * premultiplied-over blending without writing depth (`translucent: true`), or a custom blend
+   * state. Default `over`.
    */
   readonly blend?: 'over' | 'add' | 'translucent' | GPUBlendState;
   /** Sets the drawing pipeline label. Default `text`. */

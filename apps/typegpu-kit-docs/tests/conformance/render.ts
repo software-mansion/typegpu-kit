@@ -214,7 +214,8 @@ export const fixtures: Fixtures = {
       early.fit();
       return {
         create: () => {
-          const occlusion = ao.create(root, view, {
+          const occlusion = ao.create(root, {
+            camera: view,
             depth: early.depth,
             normal: early.normal,
             temporal: true,

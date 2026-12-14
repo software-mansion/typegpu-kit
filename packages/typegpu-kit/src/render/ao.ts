@@ -4,9 +4,9 @@ import * as passes from '../passes.ts';
 import * as pipelines from '../pipelines.ts';
 import * as targets from '../targets.ts';
 import * as profiler from '../profiler.ts';
-import type { Handle, Inject } from '../inject.ts';
+import { type Depth, type DepthInput, type SizeSource } from '../targets.ts';
+import type { Accept, Handle, Inject } from '../inject.ts';
 import { memo, passInto } from '../memo.ts';
-import { type Depth, type SizeSource } from '../targets.ts';
 import { onSettle, encoderOf, type Frame, type Outcome } from '../frames.ts';
 import { octDecode, octEncode } from './shading.ts';
 import { randf } from '@typegpu/noise';
@@ -45,7 +45,25 @@ export type Normal = TgpuTexture<{
 /** This type is the `rg16float` texture holding visibility in red and eye distance in green. */
 export type Occlusion = TgpuTexture<{ size: [number, number]; format: 'rg16float' }> & SampledFlag;
 
+/** @hidden */
+type NormalInput<T> = Accept<
+  Handle<Normal> | undefined,
+  T extends (...args: never[]) => unknown
+    ? 'Pass a handle with an output getter instead of a function'
+    : T extends { readonly output: unknown }
+      ? T extends Handle<Normal>
+        ? never
+        : T extends { readonly spec: { readonly sampled: true } }
+          ? 'Use a sampled single-sample rg16float target'
+          : T extends { readonly spec: targets.Spec }
+            ? "Add `sampled: true` to this target's spec"
+            : 'Use a sampled single-sample rg16float target'
+      : never
+>;
+
 export interface Options extends CommonOptions {
+  /** Supplies the camera that drew `depth`, which shading's `cameras.current` must match. */
+  readonly camera: cameras.View;
   /**
    * Supplies a sampled depth texture drawn before shading, such as a half-resolution prepass.
    * `record` reads it on every call. Its size sets the size of the occlusion.
@@ -261,14 +279,24 @@ const denoiseLayout = tgpu.bindGroupLayout({ raw: { texture: d.texture2d(d.f32) 
  * denoise, with a group each
  * @records `record` after the pass that draws `depth`, before the passes that shade; with
  * `temporal`, a copy advances the frame. While disabled, one pass clears each output.
- * @param view the camera that drew `depth`, which shading's `cameras.current` must match
+ * @param options.camera the camera that drew `depth`, which shading's `cameras.current` must match
  * @param options.depth the depth drawn before shading, read at every `record`
  * @param options.normal normals from `ao.normal` drawn with `depth`, read at every `record`
  * @param options.region the part of the depth that holds the picture, read at every `record`
  * @returns occlusion you record every frame and destroy
  */
-export function create(root: TgpuRoot, view: cameras.View, options: Options): Ao {
-  return make(root, options, view);
+export function create<D, N = undefined>(
+  root: TgpuRoot,
+  options: {
+    readonly [K in keyof Options]: K extends 'depth'
+      ? D & DepthInput<D>
+      : K extends 'normal'
+        ? N & NormalInput<N>
+        : Options[K];
+  },
+): Ao;
+export function create(root: TgpuRoot, options: Options): Ao {
+  return make(root, options, options.camera);
 }
 
 /**

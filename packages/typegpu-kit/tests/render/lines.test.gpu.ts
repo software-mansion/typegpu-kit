@@ -595,7 +595,7 @@ it('draws a thin line in points continuously at a shallow angle, with and withou
   const resolved = passes
     .create(root, { color: multi.drawn, resolve: multi.color })
     .pipe(view.inject());
-  const check = async (into: typeof once, shown: GPUTexture) => {
+  const check = async (into: passes.Description<passes.Plan, {}>, shown: GPUTexture) => {
     for (const [set, share] of [
       [plain, 1.5],
       [profiled, 1],

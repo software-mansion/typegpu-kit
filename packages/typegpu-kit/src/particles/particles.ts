@@ -7,7 +7,7 @@ import * as pipelines from '../pipelines.ts';
 import * as sorter from '../sorter.ts';
 import { byStage, type Handle, type Inject } from '../inject.ts';
 import { memo } from '../memo.ts';
-import { type Depth } from '../targets.ts';
+import { type Depth, type DepthInput } from '../targets.ts';
 import { type Live, type List } from '../table.ts';
 import { randf } from '@typegpu/noise';
 import {
@@ -173,8 +173,8 @@ export interface Options<S extends Schema = typeof Particle> {
    */
   readonly step: number;
   /**
-   * Selects `add` for sparks and glow, `over` for dust, `translucent` for the passes'
-   * translucency targets, or a custom blend state. Default `add`.
+   * Selects `add` for sparks and glow, `over` for dust, `translucent` for premultiplied-over
+   * blending without writing depth (`translucent: true`), or a custom blend state. Default `add`.
    */
   readonly blend?: 'add' | 'over' | 'translucent' | GPUBlendState;
   /** Selects 2D or 3D burst scatter. In 2D, velocities scatter in the xy plane. Default 3. */
@@ -855,6 +855,15 @@ export function pool<S extends Schema = typeof Particle>(
  * @param source the pool that supplies the particle data
  * @returns a drawing you add to a pass
  */
+export function sprites<S extends Schema, D = Handle<Depth>>(
+  source: Pick<Pool<S>, 'root' | 'particle' | 'drawnParticle'>,
+  options: Pick<Options<S>, 'camera' | 'blend' | 'place' | 'shade' | 'label'> & {
+    readonly soft?: Omit<SoftOptions, 'depth'> & { readonly depth: D & DepthInput<D> };
+  } & (
+      | { readonly list: List; readonly draws?: never }
+      | { readonly draws: lists.Draws; readonly list?: never }
+    ) & { readonly rows?: never },
+): System['drawing'];
 export function sprites<S extends Schema>(
   source: Pick<Pool<S>, 'root' | 'particle' | 'drawnParticle'>,
   options: SpriteOptions<S>,
@@ -966,6 +975,16 @@ export function sprites<S extends Schema>(
  * they read beside the camera, such as `tgpu.fn(rise).pipe(noise.inject())`
  * @returns a system you destroy
  */
+export function create<S extends Schema = typeof Particle, D = Handle<Depth>>(
+  root: TgpuRoot,
+  options: {
+    readonly [K in keyof Options<S>]: K extends 'soft'
+      ? {
+          readonly [P in keyof SoftOptions]: P extends 'depth' ? D & DepthInput<D> : SoftOptions[P];
+        }
+      : Options<S>[K];
+  },
+): Particles<S>;
 export function create<S extends Schema = typeof Particle>(
   root: TgpuRoot,
   options: Options<S>,

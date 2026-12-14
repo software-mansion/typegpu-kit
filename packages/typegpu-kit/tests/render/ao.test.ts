@@ -23,7 +23,8 @@ function setup(options: { temporal?: boolean; normal?: boolean } = {}) {
   early.fit();
   const view = cameras.orbit(root, { size, target: [0, 0, 0], distance: 6 });
   const switched = { on: true };
-  const occlusion = ao.create(root, view, {
+  const occlusion = ao.create(root, {
+    camera: view,
     depth: early.depth,
     enabled: () => switched.on,
     ...(options.normal && { normal: early.normal }),
@@ -274,10 +275,21 @@ describe('ao', () => {
     expect(aoMap.region).toEqual(region);
   });
 
-  it('refuses slices outside 1 to 3', () => {
+  it('refuses slices outside 1 to 3 and invalid depth or normal inputs', () => {
     const { root, early, view } = setup();
-    expect(() => ao.create(root, view, { depth: early.depth, slices: 4 as 3 })).toThrow(
+    expect(() => ao.create(root, { camera: view, depth: early.depth, slices: 4 as 3 })).toThrow(
       'The occlusion takes 1 to 3 slices, got 4.',
     );
+    const unsampled = targets.create(
+      root,
+      { width: 32, height: 32 },
+      { depth: { format: 'depth24plus' }, normal: { format: 'rg16float' } },
+    );
+    // @ts-expect-error -- depth target lacks sampled: true
+    ao.create(root, { camera: view, depth: unsampled.depth });
+    // @ts-expect-error -- pass a depth handle instead of a function
+    ao.create(root, { camera: view, depth: () => early.depth.output });
+    // @ts-expect-error -- normal target lacks sampled: true
+    ao.create(root, { camera: view, depth: early.depth, normal: unsampled.normal });
   });
 });

@@ -236,9 +236,10 @@ export interface Options {
    */
   readonly shade?: (fragment: Fragment) => d.v4f;
   /**
-   * Selects `over` or `add` to blend in draw order, `opaque` to write depth, `translucent` for the
-   * passes' translucency targets, or a blend state. Opaque lines turn coverage into samples in a
-   * multisampled description and cut their edges at half coverage elsewhere. Default `over`.
+   * Selects `over` or `add` to blend in draw order, `opaque` to write depth, `translucent` for
+   * premultiplied-over blending without writing depth (`translucent: true`), or a blend state.
+   * Opaque lines turn coverage into samples in a multisampled description and cut their edges at
+   * half coverage elsewhere. Default `over`.
    */
   readonly blend?: Blend;
   /**

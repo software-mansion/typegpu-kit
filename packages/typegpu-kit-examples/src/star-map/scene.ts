@@ -82,7 +82,8 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   };
 
   const byEye = root.createUniform(d.u32, values.nearest === 'eye' ? 1 : 0);
-  const picks = picker.create(root, view, {
+  const picks = picker.create(root, {
+    camera: view,
     capacity: count,
     size: surface,
     position: (i) => {

@@ -27,7 +27,8 @@ async function setup(
     positions.map((_, i) => i / 100),
   );
 
-  const hits = picker.create(root, view, {
+  const hits = picker.create(root, {
+    camera: view,
     capacity: COUNT,
     size,
     position: (i) => {

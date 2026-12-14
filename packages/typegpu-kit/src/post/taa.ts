@@ -6,7 +6,7 @@ import * as targets from '../targets.ts';
 import type * as profiler from '../profiler.ts';
 import { memo, passInto } from '../memo.ts';
 import type { Handle } from '../inject.ts';
-import { type Depth, type SizeSource } from '../targets.ts';
+import { type Depth, type DepthInput, type RenderedInput, type SizeSource } from '../targets.ts';
 import {
   common,
   d,
@@ -288,6 +288,13 @@ const lanczos = (x: number) => {
   return (-((v - 4) * (v - 4)) * (v - 1) * (1 - 0.354377 * v)) / 16;
 };
 
+/** @hidden */
+type OptionalRenderedInput<T> = T extends undefined ? T : RenderedInput<T>;
+/** @hidden */
+type NullableDepthInput<T> = T extends null ? T : DepthInput<T>;
+/** @hidden */
+type ReactiveInput<T> = T extends 'alpha' | null | undefined ? T : RenderedInput<T>;
+
 /**
  * Creates temporal antialiasing from subpixel-jittered frames. The resolve blends each frame
  * with history sampled where `motion`, or depth and camera movement, place the preceding pixel.
@@ -316,6 +323,20 @@ const lanczos = (x: number) => {
  * and for motion from the camera, or `null`
  * @returns a resolve you record every frame and destroy
  */
+export function create<S, D, M = undefined, R = undefined>(
+  root: TgpuRoot,
+  options: {
+    readonly [K in keyof Options]: K extends 'source'
+      ? S & RenderedInput<S>
+      : K extends 'motion'
+        ? M & OptionalRenderedInput<M>
+        : K extends 'depth'
+          ? D & NullableDepthInput<D>
+          : K extends 'reactive'
+            ? R & ReactiveInput<R>
+            : Options[K];
+  },
+): Taa;
 export function create(root: TgpuRoot, options: Options): Taa {
   const { motion: moved, depth, camera: view } = options;
   const source = sourceOf(options);

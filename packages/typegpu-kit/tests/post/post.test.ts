@@ -146,3 +146,54 @@ it('labels each pipeline for the debug breakdown', async () => {
   await Promise.all(made.map((each) => each.initAsync()));
   expect(labels).toEqual(['warp', 'exposure', 'fxaa', 'finish']);
 });
+
+it('draws directly into a target handle, chains sampled outputs and respects dynamic regions', async () => {
+  const recording = recordingRoot();
+  const { root } = recording;
+  let scale = 1;
+  const screen = targets.create(
+    root,
+    { width: 64, height: 32 },
+    {
+      hdr: { format: 'rgba16float', sampled: true },
+      mid: { format: 'rgba16float', sampled: true },
+      plain: { format: 'rgba8unorm' },
+    },
+    { resolution: () => scale },
+  );
+  // Creating before fit() must not touch target.output or target.view eagerly
+  const graded = post.create(root, {
+    source: screen.hdr,
+    target: screen.mid,
+    fragment: post.sample,
+  });
+  const final = finish.create(root, { format, source: graded });
+  const toPlain = post.create(root, {
+    source: screen.hdr,
+    target: screen.plain,
+    fragment: post.sample,
+  });
+
+  screen.fit();
+  await Promise.all([graded.initAsync(), final.initAsync(), toPlain.initAsync()]);
+  expect(graded.output).toBe(screen.mid.output);
+  expect(graded.region).toBe(screen.mid.region);
+
+  // @ts-expect-error -- TargetEffect over a non-sampled target is not Rendered
+  finish.create(root, { format, source: toPlain });
+
+  const encoder = root.createCommandEncoder();
+  graded.record(encoder);
+  final.record(encoder, screen.plain.view);
+  toPlain.record(encoder);
+  encoder.submit();
+
+  // Dynamic resolution shrinks active region without reallocating: record sets viewport
+  scale = 0.5;
+  screen.fit();
+  const resized = root.createCommandEncoder();
+  graded.record(resized);
+  resized.submit();
+  expect(graded.region.width).toBe(32);
+  expect(graded.region.height).toBe(16);
+});

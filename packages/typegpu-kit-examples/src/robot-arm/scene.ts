@@ -180,7 +180,8 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     depth: { format: 'depth32float', scale: 0.5, sampled: true },
   });
   const prepass = passes.create(root, { depth: early.depth, label: 'prepass', camera: view });
-  const occlusion = ao.create(root, view, {
+  const occlusion = ao.create(root, {
+    camera: view,
     depth: early.depth,
     settings: { radius: CREASE },
   });

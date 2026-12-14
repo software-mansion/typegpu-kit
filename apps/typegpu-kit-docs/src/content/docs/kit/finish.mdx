@@ -61,6 +61,7 @@ frames.animate(
 - **Glow** The final pass adds glow to its own `source`. Bloom can therefore read a separate image, as in [What glows](#what-glows). Any object with `output`, and optionally `region`, can supply glow.
 - **Stage order** Each pixel applies these stages in order: glow, exposure, `tone`, `grade`, vignette, sRGB encoding and dither.
 - **Skipping stages** Uniform values of zero do not remove shader work. Vignette, dither and `glowIntensity` still run their calculations, and glow still samples. Omit stages with no `glow`, `tone: null`, no `grade` or `encode: false`. Dither always runs.
+- **Lifecycle** `finish.create` owns no large buffers or targets and needs no `destroy()`. Only `finish.exposure` and `bloom.create` hold resources to destroy.
 - **Picked colours** Convert screen-picked sRGB colours once with `srgbToLinear` from `@typegpu/color`. It runs on the CPU too.
 
 </Rules>
@@ -270,7 +271,7 @@ const soften = post.create(root, {
 });
 ```
 
-Record the effect into a separate view. If the operation only needs the colour at this pixel and its coordinates, use `post.Pixel` in the final pass to avoid another texture.
+Record the effect into a separate view with `soften.record(frame, view)`. To draw directly into a colour [target](/kit/targets/) handle, pass `target: screen.soft` in place of `format`: `soften.record(frame)` resolves `screen.soft.view` and its active region each frame, and when the target is sampled `soften` itself chains as a `source` into later effects. Neither `post.create` nor `post.fxaa` owns large buffers or targets and neither needs `destroy()`. If the operation only needs the colour at this pixel and its coordinates, use `post.Pixel` in the final pass to avoid another texture.
 
 ## What it's made of
 

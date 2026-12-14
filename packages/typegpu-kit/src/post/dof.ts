@@ -5,7 +5,7 @@ import * as targets from '../targets.ts';
 import * as profiler from '../profiler.ts';
 import type { Handle, Inject } from '../inject.ts';
 import { memo, passInto } from '../memo.ts';
-import { type SizeSource, type Depth } from '../targets.ts';
+import { type SizeSource, type Depth, type DepthInput, type RenderedInput } from '../targets.ts';
 import {
   common,
   d,
@@ -332,6 +332,26 @@ const reachTile = /* @__PURE__ */ tgpu.fragmentFn({
   return d.vec4f(most, 0, 0, 0);
 });
 
+/** @hidden */
+type CheckedLens<S, D> = Omit<LensBase, 'source'> & { readonly source: S & RenderedInput<S> } & (
+    | {
+        readonly camera: cameras.View;
+        readonly depth: D & DepthInput<D>;
+        readonly radius?: Radius;
+        /** Enables `aim` and sets its pull per second. Default false. */
+        readonly autofocus?: boolean | { readonly pull?: number };
+        readonly distanceAt?: never;
+      }
+    | {
+        /** Returns positive eye distance at top-left UV in the active picture. */
+        readonly distanceAt: (uv: d.v2f) => number;
+        readonly radius: Radius;
+        readonly camera?: never;
+        readonly depth?: never;
+        readonly autofocus?: never;
+      }
+  );
+
 /**
  * Creates depth of field. A prepare pass halves the source and stores a signed blur radius from
  * `radius`. A tiles pass finds the largest radius in each 16 × 16 pixels, and a reach pass the
@@ -354,11 +374,11 @@ const reachTile = /* @__PURE__ */ tgpu.fragmentFn({
  * preparation passes. Only `create` records a separate composite.
  * @returns depth of field you record every frame and destroy
  */
-export function create(
+export function create<S, D = Handle<Depth>>(
   root: TgpuRoot,
-  options: Lens & { autofocus: true | object },
+  options: CheckedLens<S, D> & { autofocus: true | object },
 ): Dof & Autofocus;
-export function create(root: TgpuRoot, options: Lens): Dof;
+export function create<S, D = Handle<Depth>>(root: TgpuRoot, options: CheckedLens<S, D>): Dof;
 export function create(root: TgpuRoot, options: Lens): Dof {
   return build(root, options, true);
 }
@@ -368,11 +388,11 @@ export function create(root: TgpuRoot, options: Lens): Dof {
  *
  * @returns a lens you record before the final pass and destroy after use
  */
-export function gather(
+export function gather<S, D = Handle<Depth>>(
   root: TgpuRoot,
-  options: Lens & { autofocus: true | object },
+  options: CheckedLens<S, D> & { autofocus: true | object },
 ): Gather & Autofocus;
-export function gather(root: TgpuRoot, options: Lens): Gather;
+export function gather<S, D = Handle<Depth>>(root: TgpuRoot, options: CheckedLens<S, D>): Gather;
 export function gather(root: TgpuRoot, options: Lens): Gather {
   return build(root, options, false);
 }

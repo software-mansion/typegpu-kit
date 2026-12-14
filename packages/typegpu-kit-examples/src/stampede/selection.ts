@@ -53,7 +53,8 @@ function middleJointOf(model: Model) {
 export function createPicking(root: TgpuRoot, view: OrbitCamera, options: PickingOptions) {
   const { model, herd, posed, surface } = options;
   const middleJoint = middleJointOf(model);
-  return picker.create(root, view, {
+  return picker.create(root, {
+    camera: view,
     capacity: CAPACITY,
     size: surface,
     rank: picker.byEye,

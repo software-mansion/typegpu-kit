@@ -782,7 +782,7 @@ export interface PointShadowPrepareOptions {
 
 /** Configures one frame's `record`. */
 export interface PointShadowRecordOptions
-  extends Omit<passes.BeginOptions, 'layer'>, PointShadowPrepareOptions {}
+  extends Omit<passes.BeginOptions<never>, 'layer'>, PointShadowPrepareOptions {}
 
 /**
  * The shadows of the point and spot lights that `cast` picks: depth from each light, six layers
@@ -1196,7 +1196,7 @@ function createPointShadow(
   };
 
   const recording = {
-    clear: true as boolean | readonly passes.AttachmentRef[],
+    clear: true as boolean | readonly never[],
     timestampWrites: undefined as TimestampWrites | undefined,
   };
   const handle: PointShadow = {

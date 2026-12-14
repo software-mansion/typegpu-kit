@@ -265,7 +265,8 @@ const view = cameras.orbit(root, { size: surface, target: [0, 0, 0], distance: 1
 const wisps = root.createReadonly(d.arrayOf(d.vec3f, 512));
 declare function select(wisp: number | null): void;
 // ---cut---
-const hits = picker.create(root, view, {
+const hits = picker.create(root, {
+  camera: view,
   capacity: 512,
   size: surface,
   position: (i) => {
@@ -318,7 +319,7 @@ A rank that reads a uniform switches between them without a new picker, as the s
 
 `radius`, in world units, makes a big candidate easier to hit, and grows on the screen as it comes closer. One picker spans every kind of object a pointer can land on. Give each kind a range of indices, and the best rank of any kind wins. Here guns follow the wisps and are wider.
 
-The picker kernel compiles these callbacks. They can read `cameras.current.$` and any instance's members, such as `stars.gpu.position`. Candidates in a table take its capacity, `alive` and span from `stars.live()`: `picker.create(root, view, { ...stars.live(), size, position })`.
+The picker kernel compiles these callbacks. They can read `cameras.current.$` and any instance's members, such as `stars.gpu.position`. Candidates in a table take its capacity, `alive` and span from `stars.live()`: `picker.create(root, { camera: view, ...stars.live(), size, position })`.
 
 If you supply `span`, the first pick in a pass reads it once and keeps it between 0 and `capacity`. Only indices below that count reach `alive` and the other callbacks. A span of zero clears the result without a dispatch. Moving the point again in the same pass keeps the first span.
 

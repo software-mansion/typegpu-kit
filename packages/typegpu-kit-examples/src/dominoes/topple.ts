@@ -262,7 +262,8 @@ export function createTopple(
     row.position = middleOf(i, moved.angle);
   });
 
-  const hits = picker.create(root, view, {
+  const hits = picker.create(root, {
+    camera: view,
     capacity,
     size: surface,
     position: domino.position,

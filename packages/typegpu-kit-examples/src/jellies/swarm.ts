@@ -367,7 +367,8 @@ export function createSwarm(root: TgpuRoot, camera: cameras.View, options: Swarm
   });
 
   // The tapped jelly nearest the eye flashes, contracts hard and darts away from the tap
-  const hits = picker.create(root, camera, {
+  const hits = picker.create(root, {
+    camera,
     capacity: MAX,
     size: options.size,
     position: (i) => {

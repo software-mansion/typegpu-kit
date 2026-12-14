@@ -1,3 +1,16 @@
+/**
+ * `@typegpu/kit` root entry.
+ *
+ * Specialist and platform modules live on dedicated subpaths:
+ * - `@typegpu/kit/gltf` — glTF 2.0 / GLB model reader
+ * - `@typegpu/kit/poses` — skeletal animation clip sampling and blending
+ * - `@typegpu/kit/impostors` — octahedral billboard impostor baking and drawing
+ * - `@typegpu/kit/coroutines` — frame-driven async coroutines
+ * - `@typegpu/kit/video` — video frame textures
+ * - `@typegpu/kit/geometry` — procedural meshes and curves
+ * - `@typegpu/kit/web`, `@typegpu/kit/native` — browser and React Native hosts, surfaces and input
+ * - `@typegpu/kit/testing`, `@typegpu/kit/debug` — headless testing (`recordingRoot`) and GPU debug HUD
+ */
 export * as bindings from './bindings.ts';
 export type { Part as BindingPart, Shareable, Shared as SharedBindings } from './bindings.ts';
 

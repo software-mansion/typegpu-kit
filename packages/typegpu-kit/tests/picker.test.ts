@@ -19,7 +19,8 @@ function setup(options: Partial<picker.Options> = {}) {
   const size = { width: 200, height: 100 };
   const view = cameras.orbit(root, { size, target: [0, 0, 0], distance: 5 });
   const places = root.createReadonly(d.arrayOf(d.vec3f, 100));
-  const hits = picker.create(root, view, {
+  const hits = picker.create(root, {
+    camera: view,
     capacity: 100,
     size,
     position: (i) => {
@@ -167,14 +168,16 @@ describe('picker', () => {
   it('refuses a capacity it cannot index', () => {
     const { root, view, size } = setup();
 
-    expect(() => picker.create(root, view, { capacity: 0, size, position })).toThrow(RangeError);
-    expect(() => picker.create(root, view, { capacity: 2 ** 24 + 1, size, position })).toThrow(
-      'picker.create: `capacity` takes a whole number from 1 to 2^24, got 16777217.',
+    expect(() => picker.create(root, { camera: view, capacity: 0, size, position })).toThrow(
+      RangeError,
     );
+    expect(() =>
+      picker.create(root, { camera: view, capacity: 2 ** 24 + 1, size, position }),
+    ).toThrow('picker.create: `capacity` takes a whole number from 1 to 2^24, got 16777217.');
 
     const small = recordingRoot({ limits: { maxComputeWorkgroupsPerDimension: 4 } }).root;
     const near = cameras.orbit(small, { size, target: [0, 0, 0], distance: 5 });
-    expect(() => picker.create(small, near, { capacity: 257, size, position })).toThrow(
+    expect(() => picker.create(small, { camera: near, capacity: 257, size, position })).toThrow(
       'The largest capacity it allows is 256.',
     );
   });
@@ -190,7 +193,7 @@ it('picks through a defined view and retries a discarded manual capture', async 
       return camera.uniform.$;
     },
   });
-  const hits = picker.create(root, view, { size, position, capacity: 1 });
+  const hits = picker.create(root, { camera: view, size, position, capacity: 1 });
   const host = frames.manual();
   const result = hits.result.next();
   for (const outcome of ['discarded', 'submitted'] as const) {

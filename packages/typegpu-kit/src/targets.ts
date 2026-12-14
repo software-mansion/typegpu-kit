@@ -181,7 +181,8 @@ export function scaled(source: SizeSource, scale: number | (() => number)): Size
 // 110.00000000000001
 const pixels = (size: number) => Math.max(1, Math.ceil(size - 1e-6));
 
-type FloatFormat = Exclude<GPUTextureFormat, `${string}int` | `depth${string}` | 'stencil8'>;
+/** @hidden */
+export type FloatFormat = Exclude<GPUTextureFormat, `${string}int` | `depth${string}` | 'stencil8'>;
 
 /**
  * This type accepts a single-sampled 2D texture read as floats, such as a sampled target, bloom
@@ -205,6 +206,38 @@ export type Depth = TgpuTexture<{ size: readonly number[]; format: DepthFormat; 
   SampledFlag;
 
 export type Rendered = Handle<FloatTexture> & { readonly region?: SizeSource | undefined };
+
+/** @hidden */
+export type RenderedInput<T> = Accept<
+  Rendered,
+  T extends (...args: never[]) => unknown
+    ? 'Pass a handle with an output getter instead of a function'
+    : T extends { readonly output: unknown }
+      ? T extends Rendered
+        ? never
+        : T extends { readonly spec: { readonly sampled: true } }
+          ? 'Use a sampled single-sample float target'
+          : T extends { readonly spec: Spec }
+            ? "Add `sampled: true` to this target's spec"
+            : 'Use a sampled single-sample float target'
+      : never
+>;
+
+/** @hidden */
+export type DepthInput<T> = Accept<
+  Handle<Depth> & { readonly region?: SizeSource | undefined },
+  T extends (...args: never[]) => unknown
+    ? 'Pass a handle with an output getter instead of a function'
+    : T extends { readonly output: unknown }
+      ? T extends Handle<Depth>
+        ? never
+        : T extends { readonly spec: { readonly sampled: true } }
+          ? 'Use a sampled single-sample depth target without stencil'
+          : T extends { readonly spec: Spec }
+            ? "Add `sampled: true` to this target's spec"
+            : 'Use a sampled single-sample depth target without stencil'
+      : never
+>;
 
 type Texture<S extends Spec> = TgpuTexture<
   {
@@ -254,21 +287,35 @@ export type Read<S extends Spec> = S['format'] extends `depth${string}`
       : d.WgslTexture2d<Channel<S['format']>>;
 
 export interface Attachable {
+  /** View of the current texture at mip 0, suitable for a render pass attachment. */
   readonly view: GPUTextureView;
+  /** Views of every mip level of the current texture, from level 0. */
   readonly levels: readonly GPUTextureView[];
+  /** Views of every layer of a 2D array target, or one view for a single layer. */
   readonly layers: readonly GPUTextureView[];
+  /** True when the target discards its contents after each pass (memoryless where supported). */
   readonly transient: boolean;
 }
 
-export type Target<S extends Spec = Spec> = Handle<Texture<S>> & {
-  readonly name: string;
+export type Target<S extends Spec = Spec, N extends string = string> = Handle<Texture<S>> & {
+  /** Key of this target in its `targets.create` declaration. */
+  readonly name: N;
+  /** Specification passed to `targets.create`. */
   readonly spec: S;
+  /** Texture format of this target. */
   readonly format: S['format'];
+  /** Active drawn region in pixels, updated by `fit()` under dynamic resolution. */
   readonly region: SizeSource;
+  /** Monotonic counter incremented whenever `fit()` reallocates the texture (or a pair swaps). */
   readonly revision: number;
 } & (S extends { render: false } ? {} : Attachable) &
   (S extends { sampled: true }
-    ? { readonly $: TgpuAccessor<Read<S>>['$']; readonly part: bindings.Part }
+    ? {
+        /** WGSL sampled texture accessor filled when `part` is shared with a pipeline. */
+        readonly $: TgpuAccessor<Read<S>>['$'];
+        /** Binding part to pass in `shared: [target]` (or `shared: [target.part]`) to read `$`. */
+        readonly part: bindings.Part;
+      }
     : {});
 
 export type AnyTarget = Target<Spec>;
@@ -283,7 +330,7 @@ interface SetMembers extends SizeSource, Disposable {
 }
 
 export type Targets<S extends Record<string, Spec> = Record<never, never>> = SetMembers & {
-  readonly [K in keyof S]: Target<S[K]>;
+  readonly [K in keyof S]: Target<S[K], K & string>;
 };
 
 const reserved = [

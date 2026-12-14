@@ -894,7 +894,8 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
     /** Angular speed imparted by a tap, enough to tip the domino. */
     const KICK = 6;
 
-    const hits = picker.create(root, view, {
+    const hits = picker.create(root, {
+      camera: view,
       capacity,
       size: surface,
       position: domino.position,
@@ -1401,7 +1402,8 @@ const early = targets.create(root, surface, {
   depth: { format: 'depth32float', scale: 0.5, sampled: true },
 });
 const prepass = passes.create(root, { depth: early.depth, camera: view });
-const occlusion = ao.create(root, view, {
+const occlusion = ao.create(root, {
+  camera: view,
   depth: early.depth,
   settings: { radius: 2.5 },
 });

@@ -407,10 +407,9 @@ const primitiveOf = (look: Look) => ({ cullMode: look.doubleSided ? 'none' : 'ba
 
 export interface RendererOptions {
   /**
-   * Selects how instances write colour and depth. `'opaque'` writes depth. `'translucent'` draws
-   * from premultiplied opacity, as a drawing with `translucent: true` does: in any order into a
-   * description with translucency targets, over in draw order elsewhere. It leaves depth unchanged
-   * and draws only in colour passes, after the opaque renderers. `'clear'` draws in the same way
+   * Selects how instances write colour and depth. `'opaque'` writes depth. `'translucent'` blends
+   * premultiplied opacity over earlier drawings without writing depth (`translucent: true`) and
+   * draws only in colour passes, after opaque renderers. `'clear'` draws in the same way
    * but adds reflections at full strength through `shading.shadeClear`, so glass and clear
    * plastic retain highlights at any opacity. With `transmit`, it blends over in draw order.
    * Default `'opaque'`.

@@ -1,6 +1,13 @@
 import * as pipelines from '../pipelines.ts';
 import { memo, passInto } from '../memo.ts';
-import { type SizeSource, type Rendered, type FloatTexture } from '../targets.ts';
+import {
+  type Attachable,
+  type FloatFormat,
+  type FloatTexture,
+  type Rendered,
+  type RenderedInput,
+  type SizeSource,
+} from '../targets.ts';
 import { srgbToLinear } from '@typegpu/color';
 import {
   common,
@@ -15,23 +22,10 @@ import {
 import { encoderOf, type Frame } from '../frames.ts';
 import type * as profiler from '../profiler.ts';
 import * as bindings from '../bindings.ts';
-import type { Accept } from '../inject.ts';
 
 export type { Rendered, FloatTexture } from '../targets.ts';
 
 export type Pixel = (color: d.v4f, uv: d.v2f) => d.v4f;
-
-/** @hidden */
-type Input<T> = Accept<
-  Rendered,
-  T extends (...args: never[]) => unknown
-    ? 'Pass a handle with an output getter instead of a function'
-    : T extends { readonly output: unknown }
-      ? T extends Rendered
-        ? never
-        : 'Use a sampled single-sample float target'
-      : never
->;
 
 /** @hidden */
 export function sourceOf({
@@ -87,11 +81,16 @@ export const within = (at: d.v2f, region: d.v2f, size: d.v2f) => {
   return std.clamp(at, 0.5 / size, (region - 0.5) / size);
 };
 
-export interface Options {
+/** A renderable colour target handle that `post.create` draws into directly. */
+export type Destination = Attachable & {
+  readonly format: FloatFormat;
+  readonly output?: { readonly props: { readonly size: readonly number[] } };
+  readonly region?: SizeSource;
+};
+
+interface CommonOptions {
   /** Supplies the picture read by `sample` and `texel`. */
   readonly source: Rendered;
-  /** Sets the output texture format. */
-  readonly format: GPUTextureFormat;
   /**
    * Returns linear colour at top-left picture coordinates.
    * @gpu
@@ -105,10 +104,33 @@ export interface Options {
   readonly label?: string;
 }
 
+export interface Options extends CommonOptions {
+  /** Sets the output texture format. */
+  readonly format: GPUTextureFormat;
+  readonly target?: never;
+}
+
+export interface TargetOptions extends CommonOptions {
+  /** Draws directly into this colour target handle; `record` resolves its `view` each frame. */
+  readonly target: Destination;
+  readonly format?: never;
+}
+
 export interface Effect extends pipelines.Warmable {
   initAsync(compile?: pipelines.Compile): Promise<void>;
   draw(pass: TgpuRenderCommands): void;
   record(target: Frame | TgpuCommandEncoder, view: GPUTextureView, options?: profiler.Timed): void;
+}
+
+export interface TargetEffect extends pipelines.Warmable {
+  initAsync(compile?: pipelines.Compile): Promise<void>;
+  draw(pass: TgpuRenderCommands): void;
+  record(target: Frame | TgpuCommandEncoder, options?: profiler.Timed): void;
+}
+
+export interface RenderedEffect extends TargetEffect, Rendered {
+  readonly output: FloatTexture;
+  readonly region: SizeSource;
 }
 
 const sourceLayout = /* @__PURE__ */ tgpu.bindGroupLayout({
@@ -156,10 +178,69 @@ export const texel = /* @__PURE__ */ /* @__PURE__ */ tgpu.fn(
  */
 export function create<T>(
   root: TgpuRoot,
-  options: Omit<Options, 'source'> & { readonly source: T & Input<T> },
+  options: {
+    readonly [K in keyof Options]: K extends 'source' ? T & RenderedInput<T> : Options[K];
+  },
 ): Effect;
-export function create(root: TgpuRoot, options: Options): Effect {
-  return effect(root, options);
+export function create<T, D extends Destination & Rendered>(
+  root: TgpuRoot,
+  options: {
+    readonly [K in keyof TargetOptions]: K extends 'source'
+      ? T & RenderedInput<T>
+      : K extends 'target'
+        ? D
+        : TargetOptions[K];
+  },
+): RenderedEffect;
+export function create<T>(
+  root: TgpuRoot,
+  options: {
+    readonly [K in keyof TargetOptions]: K extends 'source'
+      ? T & RenderedInput<T>
+      : TargetOptions[K];
+  },
+): TargetEffect;
+export function create(
+  root: TgpuRoot,
+  options: Options | TargetOptions,
+): Effect | TargetEffect | RenderedEffect {
+  if ('target' in options && options.target !== undefined) {
+    const { target: destination, ...rest } = options;
+    const base = effect(root, { ...rest, format: destination.format });
+    const into = passInto();
+    const record: TargetEffect['record'] = (frame, timing) => {
+      const pass = encoderOf(frame).beginRenderPass(
+        into(destination.view, timing?.timestampWrites),
+      );
+      const region = destination.region;
+      const size = destination.output?.props.size;
+      if (region && size && (region.width < size[0] || region.height < (size[1] ?? 1))) {
+        pass.setViewport(0, 0, region.width, region.height, 0, 1);
+      }
+      base.draw(pass);
+      pass.end();
+    };
+    if ('output' in destination) {
+      const rendered = destination as Destination & Rendered;
+      return {
+        initAsync: base.initAsync,
+        draw: base.draw,
+        record,
+        get output() {
+          return rendered.output;
+        },
+        get region() {
+          return rendered.region!;
+        },
+      };
+    }
+    return {
+      initAsync: base.initAsync,
+      draw: base.draw,
+      record,
+    };
+  }
+  return effect(root, options as Options);
 }
 
 function effect(root: TgpuRoot, options: Options, encoded = false): Effect {
@@ -285,7 +366,9 @@ const lumaAt = (at: d.v2f) => {
  */
 export function fxaa<T>(
   root: TgpuRoot,
-  options: Omit<FxaaOptions, 'source'> & { readonly source: T & Input<T> },
+  options: {
+    readonly [K in keyof FxaaOptions]: K extends 'source' ? T & RenderedInput<T> : FxaaOptions[K];
+  },
 ): Fxaa;
 export function fxaa(root: TgpuRoot, options: FxaaOptions): Fxaa {
   const { format } = options;

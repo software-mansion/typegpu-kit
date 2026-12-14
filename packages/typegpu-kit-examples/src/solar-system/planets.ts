@@ -330,7 +330,8 @@ export function createPlanets(root: TgpuRoot, view: OrbitCamera, size: SizeSourc
   });
   const moving = root.pipe(inject).createComputePipeline({ compute: move });
 
-  const picks = picker.create(root, view, {
+  const picks = picker.create(root, {
+    camera: view,
     capacity: PLANETS.length,
     size,
     position: (i) => {

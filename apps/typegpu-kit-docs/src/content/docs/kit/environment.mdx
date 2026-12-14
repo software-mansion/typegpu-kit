@@ -109,20 +109,21 @@ Call `environment.sky(dir, sunDir, intensity, ground, zenith)` for the sky colou
 - `environment.reflection(direction, roughness)` returns the reflection along `direction` at `roughness`.
 - `environment.irradiance(normal)` returns the diffuse light on a surface facing `normal`. A white matte surface under a uniform environment of radiance 1 gets 1.
 
-`environment.occluded(material, point, visibility)` is the ambient light `sky.ambient` gives, darkened by a `visibility` from 0 to 1 on top of the material's `occlusion`. Rough reflections dim as diffuse light does. Sharp ones dim less where the surface faces the eye and more at grazing angles. Give it [ambient occlusion](/kit/environment/#ao), recorded before the passes that shade. Passing `shared: [occlusion]` to the scene's description both binds its texture and fills `ao.at`. The hook then pipes only the environment's fills:
+`sky.occluded(material, point, visibility)` is the ambient light `sky.ambient` gives, darkened by a `visibility` from 0 to 1 on top of the material's `occlusion`. Rough reflections dim as diffuse light does. Sharp ones dim less where the surface faces the eye and more at grazing angles. Like `sky.ambient`, it carries its own fills, so give it [ambient occlusion](/kit/environment/#ao) and pass `shared: [occlusion]` to the scene's description:
 
 ```ts twoslash
 import { tgpu } from 'typegpu';
-import { environment, lighting, ao, shading } from '@typegpu/kit';
+import { environment, lighting, ao } from '@typegpu/kit';
 const root = await tgpu.init();
 const sky = environment.create(root);
 // ---cut---
-const shaded = (material: shading.Material, point: shading.Point) => {
-  'use gpu';
-  return environment.occluded(material, point, ao.at(point.position));
-};
 const light = lighting.create(root, {
-  shading: { ambient: tgpu.fn(shaded).pipe(sky.inject()) },
+  shading: {
+    ambient: (material, point) => {
+      'use gpu';
+      return sky.occluded(material, point, ao.at(point.position));
+    },
+  },
 });
 ```
 
@@ -207,7 +208,7 @@ const early = targets.create(root, surface, {
   depth: { format: 'depth32float', scale: 0.5, sampled: true },
 });
 const prepass = passes.create(root, { depth: early.depth, camera: view });
-const occlusion = ao.create(root, view, { depth: early.depth });
+const occlusion = ao.create(root, { camera: view, depth: early.depth });
 
 const sky = (material: shading.Material, point: shading.Point) => {
   'use gpu';
@@ -247,7 +248,7 @@ frames.animate(
 
 ### The depth it reads
 
-Use `ao.create(root, view, options)` for a camera and depth handle. If you store depth differently, use `ao.from(root, options)`. Supply `depthAt`, `viewPosition`, `toEye` and `radiusPixels` to reconstruct the view and set the search radius. Add `normalAt` for stored normals and `shared` for resources the callbacks read.
+Use `ao.create(root, options)` for a camera and depth handle. If you store depth differently, use `ao.from(root, options)`. Supply `depthAt`, `viewPosition`, `toEye` and `radiusPixels` to reconstruct the view and set the search radius. Add `normalAt` for stored normals and `shared` for resources the callbacks read.
 
 - Use `depth32float`. Distance from `depth16unorm` steps in bands far from the eye, which the trace sees as creases.
 - Half resolution, `scale: 0.5`, costs a quarter of the trace and still shows contact shadows. The occlusion takes the size of its depth and `ao.at` blends its 4 nearest texels.
@@ -279,7 +280,8 @@ Drawings in that prepass need a `normal` in what their vertex code returns, as i
 
 ```ts
 const menu = { occlusion: true };
-const occlusion = ao.create(root, view, {
+const occlusion = ao.create(root, {
+  camera: view,
   depth: early.depth,
   enabled: () => menu.occlusion,
 });

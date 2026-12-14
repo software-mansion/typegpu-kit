@@ -2,7 +2,7 @@ import * as pipelines from '../pipelines.ts';
 import * as targets from '../targets.ts';
 import * as profiler from '../profiler.ts';
 import { memo, type PassDescriptor } from '../memo.ts';
-import { type SizeSource } from '../targets.ts';
+import { type RenderedInput, type SizeSource } from '../targets.ts';
 import {
   common,
   d,
@@ -231,6 +231,12 @@ const upsample = /* @__PURE__ */ tgpu.fragmentFn({ in: { uv: d.vec2f }, out: d.v
  * @param options.region the part of the source that holds the picture, read at every `record`
  * @returns a bloom you record every frame and destroy
  */
+export function create<T>(
+  root: TgpuRoot,
+  options: {
+    readonly [K in keyof Options]: K extends 'source' ? T & RenderedInput<T> : Options[K];
+  },
+): Bloom;
 export function create(root: TgpuRoot, options: Options): Bloom {
   const { levels = 6 } = options;
   const source = sourceOf(options);

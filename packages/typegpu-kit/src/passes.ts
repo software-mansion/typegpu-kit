@@ -640,6 +640,26 @@ interface DrawingPass<A, W> extends Injectable {
     write: V,
   ): Description<A, Omit<W, K> & Record<K, V>>;
 }
+type Clearable<A> = Plan extends A
+  ? AttachmentRef
+  : | ('color' extends keyof A
+        ? A extends { readonly color?: infer C }
+          ? Extract<C, AttachmentRef>
+          : never
+        : never)
+    | ('depth' extends keyof A
+        ? A extends { readonly depth?: infer D }
+          ? Extract<D, AttachmentRef>
+          : never
+        : never)
+    | {
+        [K in keyof Extras<A>]: Extras<A>[K] extends {
+          readonly target: infer T extends AttachmentRef;
+        }
+          ? T
+          : never;
+      }[keyof Extras<A>];
+
 export type Description<A = Plan, W = Writes> = Into<A, W> & Recording<A, W>;
 interface Recording<A, W> extends Disposable {
   /**
@@ -676,7 +696,7 @@ interface Recording<A, W> extends Disposable {
    * `shared` group when the description has one. Descriptions without a surface also accept an
    * encoder directly.
    */
-  begin(frame: Frame | TgpuCommandEncoder, options?: BeginOptions): TgpuRenderPass;
+  begin(frame: Frame | TgpuCommandEncoder, options?: BeginOptions<Clearable<A>>): TgpuRenderPass;
   /**
    * Begins a pass, draws `drawn` or each drawing in a list in order, then ends the pass. Reuse the
    * list to avoid allocating each frame. Call `begin` yourself when you need to choose drawings
@@ -685,18 +705,18 @@ interface Recording<A, W> extends Disposable {
   record(
     frame: Frame | TgpuCommandEncoder,
     drawn: Drawn | readonly Drawn[],
-    options?: BeginOptions,
+    options?: BeginOptions<Clearable<A>>,
   ): void;
 }
 
 /** Configures the pass started by `begin` or `record`. */
-export interface BeginOptions extends Timed {
+export interface BeginOptions<C extends AttachmentRef = AttachmentRef> extends Timed {
   /**
    * Selects targets to clear. Use true for every target the pass writes, false to preserve all, or
    * a list of attachment handles to clear. A list that names a target marked `depthTest` throws.
    * Default `true`.
    */
-  readonly clear?: boolean | readonly AttachmentRef[];
+  readonly clear?: boolean | readonly C[];
   /**
    * Draws into this layer of a description drawn into layers. `begin` requires it there unless
    * there is one layer, and `record` without it records a pass for every layer. Default none.

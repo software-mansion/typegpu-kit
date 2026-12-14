@@ -1,6 +1,6 @@
 import * as pipelines from '../pipelines.ts';
 import { memo, passInto } from '../memo.ts';
-import { type SizeSource } from '../targets.ts';
+import { type RenderedInput, type SizeSource } from '../targets.ts';
 import { linearToSrgb, srgbToLinear } from '@typegpu/color';
 import {
   common,
@@ -124,6 +124,13 @@ export interface Options {
   readonly settings?: Partial<d.InferInput<typeof Settings>>;
 }
 
+/** @hidden */
+type GlowInput<T> = T extends null | undefined ? T : RenderedInput<T>;
+
+/**
+ * The final pass handle returned by `finish.create`. It owns no large GPU buffers or targets and
+ * needs no `destroy()`. (By contrast, `finish.exposure` returns a disposable `Exposure`.)
+ */
 export interface Finish {
   /**
    * Holds `defaults` with overrides from `settings`. Use `patch` to upload only the fields you
@@ -255,6 +262,16 @@ export const picture = (uv: d.v2f) => {
  * @param options.exposure an adapted exposure, read on the GPU
  * @returns a final pass you draw every frame
  */
+export function create<S, G = undefined>(
+  root: TgpuRoot,
+  options: {
+    readonly [K in keyof Options]: K extends 'source'
+      ? S & RenderedInput<S>
+      : K extends 'glow'
+        ? G & GlowInput<G>
+        : Options[K];
+  },
+): Finish;
 export function create(root: TgpuRoot, options: Options): Finish {
   const { format, tone = neutral, filter = 'linear', grade, glow: glowSource } = options;
   const source = sourceOf(options);
@@ -472,6 +489,14 @@ const Step = d.struct({ region: d.vec2f, dt: d.f32, reset: d.u32 });
  * @param options.region the part of the source that holds the picture, read at every `record`
  * @returns an exposure you record every frame and destroy
  */
+export function exposure<S>(
+  root: TgpuRoot,
+  options: {
+    readonly [K in keyof ExposureOptions]: K extends 'source'
+      ? S & RenderedInput<S>
+      : ExposureOptions[K];
+  },
+): Exposure;
 export function exposure(root: TgpuRoot, options: ExposureOptions): Exposure {
   const source = sourceOf(options);
   const initial = { ...exposureDefaults, ...options.settings };

@@ -87,12 +87,20 @@ export interface Environment extends Disposable {
    * roughness 1 at the last.
    */
   readonly reflections: TgpuTexture<{ size: [number, number, 6]; format: 'rgba16float' }>;
+  /** Samples reflected radiance from this environment in `direction` at `roughness` (0 to 1). */
+  readonly reflection: typeof reflection;
+  /** Evaluates diffuse irradiance from this environment's spherical harmonics along `normal`. */
+  readonly irradiance: typeof irradiance;
+  /**
+   * Computes diffuse light and reflections from this environment, scaled by `visibility` from 0 to 1,
+   * such as `ao.at(point.position)`:
+   * `lighting.create(root, { shading: { ambient: (m, p) => sky.occluded(m, p, ao.at(p.position)) } })`.
+   */
+  readonly occluded: (material: Material, point: Point, visibility: number) => d.v3f;
   /**
    * Fills `lighting`'s `ambient` hook with diffuse light and reflections from this environment:
    * `lighting.create(root, { shading: { ambient: sky.ambient } })`.
    */
-  readonly reflection: typeof reflection;
-  readonly irradiance: typeof irradiance;
   readonly ambient: (material: Material, point: Point) => d.v3f;
   /**
    * Makes a source ready to bake. A 2D texture is read as a panorama in equirectangular projection
@@ -978,6 +986,7 @@ export function create(root: TgpuRoot, options: Options = {}): Environment {
     reflections: reflectionCube,
     reflection: tgpu.fn(reflection).pipe(inject),
     irradiance: tgpu.fn(irradiance).pipe(inject),
+    occluded: tgpu.fn(occluded).pipe(inject),
     ambient: tgpu.fn(ambient).pipe(inject),
 
     add(source) {

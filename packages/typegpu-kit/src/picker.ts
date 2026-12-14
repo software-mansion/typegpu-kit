@@ -53,6 +53,8 @@ export const byEye = (candidate: Candidate) => {
 };
 
 export interface Options {
+  /** Supplies the camera the candidates are drawn with. */
+  readonly camera: cameras.View;
   /**
    * Sets the number of candidate slots, including dead slots. Indices range from `0` to `capacity
    * - 1`. Must be an integer from 1 to 2^24.
@@ -160,13 +162,13 @@ const Pointer = d.struct({
  * readback brings the key to the CPU
  * @records `pick` once in a frame that picks, in a compute pass after whatever moves the
  * candidates; `result.capture(frame)` after that pass, which copies what a pick found.
- * @param camera the camera the candidates are drawn with
+ * @param options.camera the camera the candidates are drawn with
  * @param options.position where each candidate is; it, `radius`, `alive` and `rank` carry the fills
  * of what they read, such as `Star.position.pipe(stars.inject())`
  * @returns a picker you destroy
  */
-export function create(root: TgpuRoot, camera: cameras.View, options: Options): Picker {
-  const { capacity, size, position, radius, alive, span, rank = byPointer, hz } = options;
+export function create(root: TgpuRoot, options: Options): Picker {
+  const { camera, capacity, size, position, radius, alive, span, rank = byPointer, hz } = options;
 
   if (!Number.isInteger(capacity) || capacity < 1 || capacity > 2 ** 24) {
     throw new RangeError(

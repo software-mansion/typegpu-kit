@@ -63,7 +63,8 @@ export function createLook(
     depth: { format: 'depth32float', scale: 0.5, sampled: true },
   });
   const prepass = passes.create(root, { depth: early.depth, camera: view });
-  const occlusion = ao.create(root, view, {
+  const occlusion = ao.create(root, {
+    camera: view,
     depth: early.depth,
     temporal: true, // turns its directions each frame for TAA to average
     settings: { radius: options.crease, power: 3 },

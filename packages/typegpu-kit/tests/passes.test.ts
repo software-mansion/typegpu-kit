@@ -729,6 +729,7 @@ it('builds a single native color output on a surface and shares depth from anoth
     view: t.depth.view,
     depthReadOnly: true,
   });
+  // @ts-expect-error -- depthTest targets cannot be cleared
   expect(() => pass.begin(frame, { clear: [t.depth] })).toThrow('depthTest');
   expect(() =>
     pass.pipeline({

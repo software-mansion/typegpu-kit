@@ -127,7 +127,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
 - [`lighting.create`](/kit/lighting/) holds the sun, and its `shadow` group gives it a [shadow map](/kit/lighting/#shadows).
 - [`meshPool`](/kit/meshes/#mesh-pool) stores the box's vertices and [`instances`](/kit/instances/) the rows drawn from them. `flush` uploads the rows that changed.
 - [`targets`](/kit/targets/) allocates multisampled colour and depth at the surface's size. `fit` reallocates them when the canvas resizes.
-- [`passes`](/kit/passes/) describes the pass that draws into them and resolves into the surface. `pipe(view.inject())` gives its drawings the camera, and `beneath(light.inject())` the light.
+- [`passes`](/kit/passes/) describes the pass that draws into them and resolves into the surface. `camera: view` gives its drawings the camera, and `beneath(light.inject())` the light.
 - `scene.add(renderer)` and `light.shadow.add(renderer)` build the renderer's pipelines for the lit pass and for the shadow map. A frame records the shadow map first, then the pass that reads it.
 
 The scene returns its `view`, so the page can connect [orbit controls](/kit/cameras/#orbit-controls) to it:

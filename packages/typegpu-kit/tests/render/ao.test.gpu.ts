@@ -78,7 +78,8 @@ async function visibilityAt(
       : passes.create(root, { depth: early.depth })
   ).pipe(view.inject());
   const drawn = shapes.map((shape) => prepass.add(shape as never));
-  const occlusion = ao.create(root, view, {
+  const occlusion = ao.create(root, {
+    camera: view,
     depth: early.depth,
     ...(normals && { normal: early.normal }),
   });

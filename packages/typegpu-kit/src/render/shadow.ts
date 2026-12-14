@@ -195,7 +195,7 @@ export interface ShadowPrepareOptions {
 
 /** Configures one frame's `record` of the sun's shadow. */
 export interface ShadowRecordOptions
-  extends Omit<passes.BeginOptions, 'layer'>, ShadowPrepareOptions {}
+  extends Omit<passes.BeginOptions<never>, 'layer'>, ShadowPrepareOptions {}
 
 /**
  * The members shadows share: they draw depth from a light into layers of a map, with casters that
@@ -637,7 +637,7 @@ export function createShadow(
   /** The cascades recorded into an encoder alone, which may submit after any later frame. */
   const raw = new Uint8Array(count);
   const recording = {
-    clear: true as boolean | readonly passes.AttachmentRef[],
+    clear: true as boolean | readonly never[],
     timestampWrites: undefined as TimestampWrites | undefined,
   };
 
