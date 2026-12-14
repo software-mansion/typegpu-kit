@@ -1,9 +1,16 @@
 ---
 import Choice from './Choice.astro';
 import Slider from './Slider.astro';
+
+interface Props {
+  /** What the figure proves, for a reader who can't see it and for the page's Markdown. */
+  says?: string;
+}
+
+const { says } = Astro.props;
 ---
 
-<figure class="viz" data-viz="targets-resize">
+<figure class="viz" data-viz="targets-resize" aria-description={says}>
   <p class="viz-title">Targets that follow the canvas, and two bind groups that read <code>hdr</code></p>
   <svg
     viewBox="0 0 760 340"

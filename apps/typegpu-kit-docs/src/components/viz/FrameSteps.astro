@@ -1,4 +1,11 @@
 ---
+interface Props {
+  /** What the figure proves, for a reader who can't see it and for the page's Markdown. */
+  says?: string;
+}
+
+const { says } = Astro.props;
+
 /** A line of the recorder and the events it stands for: a module's call by its `by`, the program's own by their `kind`. */
 interface Line {
   code: string;
@@ -26,7 +33,7 @@ const LINES: Line[] = [
 ];
 ---
 
-<figure class="viz" data-viz="frame-steps">
+<figure class="viz" data-viz="frame-steps" aria-description={says}>
   <p class="viz-title">What each line of a frame records, and what it sends at once</p>
   <div class="frame-steps not-content">
     <div class="stage">

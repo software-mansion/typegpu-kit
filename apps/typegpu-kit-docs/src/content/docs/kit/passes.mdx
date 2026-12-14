@@ -12,12 +12,31 @@ import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 <ExampleFigure
   example="lattice"
   controls={['view', 'sky', 'beams', 'embers', 'into']}
-  values={{ view: 'motion' }}
+  values={{ sky: true, beams: true, embers: true }}
+  steps={[
+    {
+      label: 'Colour',
+      values: { view: 'picture', into: 'scene' },
+      note: 'The beams, sky and embers draw in one pass. Each joins it with one call, which compiles its pipeline for the targets of the pass.',
+      code: 'scene.add(embers.drawing)',
+    },
+    {
+      label: 'Motion',
+      values: { view: 'motion', into: 'scene' },
+      note: 'The same pass writes how each pixel moved. Grey means still, colour means motion and black means no motion output, as in the sky. The embers write theirs over the beams.',
+      code: 'write: taa.motion',
+    },
+    {
+      label: 'Skip embers',
+      values: { view: 'motion', into: 'without motion' },
+      note: 'The embers still draw into colour but leave motion alone, so the motion beneath them stays.',
+      code: 'scene.without(scene.outputs.motion)',
+    },
+  ]}
   says="A sky, beams and embers are drawn from one pass description into colour, TAA motion and depth. The description runs taa.motion for each drawing, and only the beams appear in depth because the sky and embers test depth without writing it."
 >
-  Switch **view** between the picture, its motion and its depth. Grey means still, colour means
-  motion and black means no motion output. Drag horizontally to turn the camera. Put the embers in
-  `scene.without(scene.outputs.motion)` to keep the motion beneath them.
+  Step from the picture to its motion, then take the embers out of it. Drag horizontally to turn the
+  camera. Open **All controls** to see the depth, or to leave out the sky, the beams or the embers.
 </ExampleFigure>
 
 Draw your whole scene into the same colour, depth and extra targets without setting up each object's pipeline. You describe the targets and camera once with `passes.create`, and the description builds a matching pipeline for everything you add. You record the pass yourself, so you choose what runs before, after and inside it.

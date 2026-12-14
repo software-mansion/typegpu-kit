@@ -1,17 +1,36 @@
 ---
 import '../../styles/tokens.css';
 import Meta from '../../components/site/Meta.astro';
+import { loadModules } from '../../components/site/load.ts';
+import { hrefOf } from '../../components/site/modules.ts';
 import { BASE, exampleHref, markdownHref, sourceHref } from '../../components/site/urls.ts';
+import { modulesUsedBy } from '../../contracts/usage.ts';
 import { examples, type Example } from '../../examples/examples.ts';
 
-export function getStaticPaths() {
-  return examples.map((example) => ({
-    params: { name: example.key },
-    props: { example },
-  }));
+interface BuiltFromLink {
+  readonly namespace: string;
+  readonly summary: string;
+  readonly href: string;
 }
 
-const { example } = Astro.props as { example: Example };
+export async function getStaticPaths() {
+  const modules = await loadModules();
+  return examples.map((example) => {
+    const builtFrom: BuiltFromLink[] = modulesUsedBy(modules, example.key).flatMap((module) => {
+      const href = hrefOf(modules, module);
+      return href ? [{ namespace: module.namespace, summary: module.summary, href }] : [];
+    });
+    return {
+      params: { name: example.key },
+      props: { example, builtFrom },
+    };
+  });
+}
+
+const { example, builtFrom } = Astro.props as {
+  example: Example;
+  builtFrom: readonly BuiltFromLink[];
+};
 ---
 
 <html lang="en">
@@ -100,7 +119,7 @@ const { example } = Astro.props as { example: Example };
       .hint {
         position: fixed;
         right: 12px;
-        bottom: 10px;
+        bottom: 48px;
         left: 12px;
         opacity: 0.6;
         pointer-events: none;
@@ -131,7 +150,7 @@ const { example } = Astro.props as { example: Example };
       }
       .hud.bottom-left,
       .hud.bottom-right {
-        bottom: 10px;
+        bottom: 48px;
       }
       .pads {
         position: fixed;
@@ -185,6 +204,22 @@ const { example } = Astro.props as { example: Example };
       <button id="pause" type="button" aria-pressed="false" hidden>Pause</button>
       <button id="debug" type="button" aria-pressed="false" hidden>Profile</button>
     </nav>
+    {
+      builtFrom.length > 0 && (
+        <nav class="built" aria-label="Built from">
+          <span class="built-label">Built from</span>
+          <ul class="built-list">
+            {builtFrom.map((module) => (
+              <li>
+                <a href={module.href} title={module.summary}>
+                  {module.namespace}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </nav>
+      )
+    }
     <main id="example" data-key={example.key}>
       <canvas aria-label={example.line} />
       {example.hint && <div id="keys" class="hint">{example.hint.split('·').map((part, i, parts) => <span>{part.trim()}{i < parts.length - 1 ? ' ·' : ''} </span>)}</div>}
@@ -313,6 +348,80 @@ const { example } = Astro.props as { example: Example };
   .bar :focus-visible {
     outline: 1px solid var(--accent);
     outline-offset: 1px;
+  }
+
+  .built {
+    position: fixed;
+    bottom: 10px;
+    left: 12px;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    box-sizing: border-box;
+    height: 30px;
+    max-width: calc(100vw - 24px);
+    padding: 2px 6px 2px 8px;
+    border: 1px solid var(--rule-strong);
+    border-radius: 2px;
+    background: var(--ground);
+    font: 400 11px/1 var(--font-mono);
+  }
+
+  .built-label {
+    flex: none;
+    padding-right: 6px;
+    border-right: 1px solid var(--rule);
+    color: var(--muted);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  .built-list {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .built-list::-webkit-scrollbar {
+    display: none;
+  }
+
+  .built-list a {
+    display: inline-flex;
+    align-items: center;
+    height: 22px;
+    padding: 0 6px;
+    border: 1px solid transparent;
+    border-radius: 2px;
+    color: var(--text-2);
+    text-decoration: none;
+    white-space: nowrap;
+  }
+
+  .built-list a:hover {
+    border-color: var(--accent);
+    color: var(--accent-high);
+  }
+
+  .built-list a:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: 1px;
+  }
+
+  /* On a phone or touch screen, keep the bottom clear for touch pads. */
+  @media (max-width: 560px), (pointer: coarse) {
+    .built {
+      top: calc(var(--bar-top) + var(--bar-height) + 6px);
+      bottom: auto;
+    }
   }
 
   #cover {

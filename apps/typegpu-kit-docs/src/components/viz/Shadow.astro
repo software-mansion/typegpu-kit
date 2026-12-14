@@ -2,9 +2,16 @@
 import Choice from './Choice.astro';
 import { FILTERS, SIZES, START } from './Shadow.scene.ts';
 import Slider from './Slider.astro';
+
+interface Props {
+  /** What the figure proves, for a reader who can't see it and for the page's Markdown. */
+  says?: string;
+}
+
+const { says } = Astro.props;
 ---
 
-<figure class="viz" data-viz="shadow">
+<figure class="viz" data-viz="shadow" aria-description={says}>
   <p class="viz-title">One shadow map, read with one, four or nine comparisons</p>
   <canvas aria-label="Three shapes and a narrow pillar casting shadows on a floor"></canvas>
   <div class="viz-controls" data-pagefind-ignore>

@@ -128,7 +128,7 @@ it('prints the contract declarations for review of changes', async () => {
 
 it('names the same contract as the Versions list', () => {
   const page = readFileSync(
-    join(kit, '../../apps/typegpu-kit-docs/src/content/docs/getting-started.mdx'),
+    join(kit, '../../apps/typegpu-kit-docs/src/content/docs/setup.mdx'),
     'utf8',
   );
   const list = page.split('## Versions')[1].split('  - how every module behaves')[0];

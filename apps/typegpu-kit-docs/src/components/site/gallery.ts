@@ -208,9 +208,9 @@ async function build(card: Card, page: Shared) {
   const { root, host } = page;
   await quiet();
   if (card.phase.kind !== 'queued') return;
-  // Queued before the device was lost, or gone from near the screen. An asking card goes back to
-  // its poster, to be pressed again
-  if (page !== (await shared) || !card.near) {
+  // Queued before the device was lost, hidden by a filter, or gone from near the screen. An asking
+  // card goes back to its poster, to be pressed again
+  if (page !== (await shared) || !card.near || card.element.hidden) {
     if (card.asking) letGo(card);
     else card.phase = { kind: 'idle' };
     return;
@@ -254,7 +254,7 @@ let queue = Promise.resolve();
 
 /** Builds the card after every card queued before it: WebKit compiles pipelines serially. */
 async function enqueue(card: Card) {
-  if (!card.asked || card.phase.kind !== 'idle') return;
+  if (!card.asked || card.phase.kind !== 'idle' || card.element.hidden) return;
   card.phase = { kind: 'queued' };
 
   const page = await shared;
@@ -314,7 +314,7 @@ const near = new IntersectionObserver(
     for (const entry of entries) {
       const card = cardOf(entry);
       if (!card) continue;
-      card.near = entry.isIntersecting;
+      card.near = entry.isIntersecting && !card.element.hidden;
       if (card.near) void enqueue(card);
     }
   },
@@ -337,7 +337,7 @@ const onScreen = new IntersectionObserver((entries) => {
   for (const entry of entries) {
     const card = cardOf(entry);
     if (!card) continue;
-    card.visible = entry.isIntersecting;
+    card.visible = entry.isIntersecting && !card.element.hidden;
     // A card `cap` let go while it was near the screen builds again as it comes into view
     if (card.visible) {
       void enqueue(card);
@@ -345,6 +345,23 @@ const onScreen = new IntersectionObserver((entries) => {
     }
   }
 });
+
+/**
+ * Stops a hidden card's preview and drops it from the queue so filtered-out cards hold no GPU
+ * resources. Safe to call on any card element, whether or not it is currently hosting a scene.
+ */
+export function retire(element: HTMLElement) {
+  const card = cards.find((each) => each.element === element);
+  if (!card) return;
+  card.near = false;
+  card.visible = false;
+  if (card.phase.kind === 'failed') return;
+  if (card.asking) {
+    if (card.asked || card.phase.kind !== 'idle') letGo(card);
+  } else if (card.phase.kind !== 'idle') {
+    release(card);
+  }
+}
 
 /**
  * Makes the cards of a `LiveGrid` live, sharing the page's root, queue and frames with the rest.

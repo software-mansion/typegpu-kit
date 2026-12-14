@@ -3,10 +3,17 @@ import Choice from './Choice.astro';
 import Slider from './Slider.astro';
 import { HUES, STRIPS } from './ToneCurves.scene.ts';
 
+interface Props {
+  /** What the figure proves, for a reader who can't see it and for the page's Markdown. */
+  says?: string;
+}
+
+const { says } = Astro.props;
+
 const hues = Object.keys(HUES);
 ---
 
-<figure class="viz" data-viz="tone-curves">
+<figure class="viz" data-viz="tone-curves" aria-description={says}>
   <p class="viz-title">Tone curves on grey light and on one colour</p>
   <div class="plot">
     <svg viewBox="0 0 520 314" role="img" aria-label="Tone curves for grey light and colour strips at increasing brightness"></svg>

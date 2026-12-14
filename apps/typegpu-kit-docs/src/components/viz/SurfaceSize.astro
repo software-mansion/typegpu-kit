@@ -1,8 +1,15 @@
 ---
 import Slider from './Slider.astro';
+
+interface Props {
+  /** What the figure proves, for a reader who can't see it and for the page's Markdown. */
+  says?: string;
+}
+
+const { says } = Astro.props;
 ---
 
-<figure class="viz" data-viz="surface-size">
+<figure class="viz" data-viz="surface-size" aria-description={says}>
   <p class="viz-title">The drawing buffer's pixels over the screen's, under a pixel-ratio cap</p>
   <svg viewBox="0 0 764 300" role="img" aria-label="Six CSS pixels magnified, with the screen's pixel grid and the drawing buffer's pixels on it, beside the whole screen and the share of its pixels the buffer holds"></svg>
   <p class="viz-status" aria-live="polite"></p>

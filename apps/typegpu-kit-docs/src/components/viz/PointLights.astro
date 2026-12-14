@@ -1,9 +1,16 @@
 ---
 import { MAX, RANGE, START } from './PointLights.scene.ts';
 import Slider from './Slider.astro';
+
+interface Props {
+  /** What the figure proves, for a reader who can't see it and for the page's Markdown. */
+  says?: string;
+}
+
+const { says } = Astro.props;
 ---
 
-<figure class="viz" data-viz="point-lights">
+<figure class="viz" data-viz="point-lights" aria-description={says}>
   <p class="viz-title">Point lights ride balls that one kernel moves</p>
   <canvas aria-label="Moving point lights illuminating a floor and three balls"></canvas>
   <div class="viz-controls" data-pagefind-ignore>

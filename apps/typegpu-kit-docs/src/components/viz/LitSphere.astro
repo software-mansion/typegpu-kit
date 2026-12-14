@@ -2,9 +2,16 @@
 import Choice from './Choice.astro';
 import { PRESETS, REFLECTS } from './LitSphere.scene.ts';
 import Slider from './Slider.astro';
+
+interface Props {
+  /** What the figure proves, for a reader who can't see it and for the page's Markdown. */
+  says?: string;
+}
+
+const { says } = Astro.props;
 ---
 
-<figure class="viz" data-viz="lit-sphere">
+<figure class="viz" data-viz="lit-sphere" aria-description={says}>
   <p class="viz-title">Four material presets under one sun</p>
   <div class="viz-screen">
     <canvas aria-label={`A sphere of each preset: ${PRESETS.join(', ')}`}></canvas>

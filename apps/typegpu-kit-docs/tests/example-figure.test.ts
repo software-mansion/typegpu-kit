@@ -4,12 +4,15 @@ import { describe, expect, it, vi } from 'vitest';
 import { examples } from '../src/examples/examples.ts';
 import type { Settings } from 'typegpu-kit-examples/settings.ts';
 import {
+  apply,
   build,
   controlsOf,
   optionsOf,
   start,
+  stepsOf,
   writerFor,
   type Embed,
+  type SceneStep,
 } from '../src/components/viz/example.ts';
 import { connect } from '../src/examples/host.ts';
 import * as loupe from '../src/components/viz/loupe.ts';
@@ -237,6 +240,36 @@ describe('the values a figure starts from', () => {
   });
 });
 
+describe('the guided steps of a figure', () => {
+  it("sets each step's values over the figure's", () => {
+    const steps = [
+      { label: 'Picture', values: { view: 'picture' } },
+      { label: 'Fast motion', values: { view: 'motion', speed: 1 } },
+    ];
+    expect(stepsOf({ taa: true, speed: 0.5 }, steps)).toEqual([
+      { taa: true, speed: 0.5, view: 'picture' },
+      { taa: true, speed: 1, view: 'motion' },
+    ]);
+    expect(stepsOf({ taa: true }, [])).toEqual([]);
+  });
+
+  it('writes only what the scene lacks, and leaves a disabled knob alone', () => {
+    const { settings, written } = settingsWith();
+    const held = settings as unknown as Settings;
+    const write = writerFor(
+      () => held,
+      () => {},
+      (error) => {
+        throw error;
+      },
+    );
+
+    apply(held, { view: 'motion', speed: 0.5, taa: false, size: 256 }, write);
+    expect(settings.values).toMatchObject({ view: 'motion', speed: 0.5, taa: true, size: 256 });
+    expect(written).toEqual(['view', 'size']);
+  });
+});
+
 it("runs an example with its card's options, the figure's over them", () => {
   expect(optionsOf({ snow: 8000, motes: 6 }, { snow: 200 })).toEqual({ snow: 200, motes: 6 });
   expect(optionsOf(undefined, { snow: 200 })).toEqual({ snow: 200 });
@@ -414,10 +447,22 @@ it('reads the attributes of a figure in MDX', () => {
   expect(figuresIn(source)).toEqual([
     { example: 'benthos', controls: ['a', 'b}'], options: { snow: 9 }, loupe: true },
   ]);
+
+  const steps = `[{ label: 'Motion', values: { view: 'motion' }, code: 'write: { a }' }]`;
+  expect(figuresIn(`<ExampleFigure example="lattice" steps={${steps}}>`)).toEqual([
+    {
+      example: 'lattice',
+      steps: [{ label: 'Motion', values: { view: 'motion' }, code: 'write: { a }' }],
+    },
+  ]);
 });
 
 describe.runIf(figures.length > 0).each(figures)('the figure in %s', (_name, attributes) => {
-  it('runs its example with its controls, values and loupe, and frees it', async () => {
+  const steps = (attributes.steps as SceneStep[] | undefined) ?? [];
+  const values = (attributes.values as Embed['values'] | undefined) ?? {};
+  const stepped = stepsOf(values, steps);
+
+  it('runs its example with its controls, values, steps and loupe, and frees it', async () => {
     const key = attributes.example as string;
     const example = examples.find((each) => each.key === key);
     expect(example, `an example ${key}`).toBeDefined();
@@ -427,11 +472,36 @@ describe.runIf(figures.length > 0).each(figures)('the figure in %s', (_name, att
       key,
       options: optionsOf(example?.card, attributes.options as Record<string, unknown>),
       controls: (attributes.controls as string[] | undefined) ?? [],
-      values: (attributes.values as Embed['values'] | undefined) ?? {},
+      values: stepped[0] ?? values,
     };
 
-    const { run, destroy } = await embedded(embed, texels);
+    const { built, run, destroy } = await embedded(embed, texels);
     await run(3);
+
+    // On from the first step, and back to it
+    const { settings } = built.scene;
+    for (const step of [...stepped.slice(1), ...stepped.slice(0, 1)]) {
+      await start(key, settings, step);
+      expect(settings?.values).toMatchObject(step);
+      await run(3);
+    }
     destroy();
   });
 });
+
+const guided = figures.filter(([, attributes]) => attributes.steps !== undefined);
+
+it.runIf(guided.length > 0).each(guided)(
+  'labels the steps of %s, which all set the same settings',
+  (_name, attributes) => {
+    const steps = attributes.steps as SceneStep[];
+    const labels = steps.map((step) => step.label);
+    expect(labels.every(Boolean)).toBe(true);
+    expect(new Set(labels).size).toBe(labels.length);
+
+    // A setting that one step leaves out would keep what the step before it set
+    const values = (attributes.values as Embed['values'] | undefined) ?? {};
+    const names = stepsOf(values, steps).map((step) => Object.keys(step).toSorted());
+    for (const each of names) expect(each).toEqual(names[0]);
+  },
+);

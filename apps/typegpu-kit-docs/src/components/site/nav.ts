@@ -47,6 +47,7 @@ const guides = [
     links: [
       { label: 'Overview', page: '' },
       { label: 'Getting started', page: 'getting-started' },
+      { label: 'What do you want to make?', page: 'what-to-use' },
       { label: 'Coming from Three.js', page: 'coming-from-threejs' },
       { label: 'Starter scenes', page: 'starter-scenes' },
     ],
@@ -56,6 +57,7 @@ const guides = [
     label: 'Tutorials',
     kind: 'Tutorial',
     links: [
+      { label: 'Build a lit scene', page: 'tutorials/lit-scene-tour' },
       { label: 'Slime mould', page: 'tutorials/slime-mould' },
       { label: 'Domino run', page: 'tutorials/domino-run' },
       { label: 'Write a module', page: 'tutorials/write-a-module' },

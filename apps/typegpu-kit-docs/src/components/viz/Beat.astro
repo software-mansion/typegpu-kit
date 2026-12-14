@@ -1,0 +1,82 @@
+---
+// One step of a Tour: its place, a heading, the reader's prose and lines cut from the starter scene
+// that runs, with the file up to them in a fold. The Markdown copy of the page holds the heading,
+// `says`, the lines and the prose (src/contracts/markdown.ts)
+import { Code } from '@astrojs/starlight/components';
+import { deepAnchor } from '../../contracts/markdown.ts';
+import Deep from '../site/Deep.astro';
+import { fileSoFar, sliceStarter } from './beat.ts';
+
+interface Props {
+  /** Its place in the Tour, from 1. */
+  n: number;
+  /** How many beats the Tour has. */
+  of: number;
+  title: string;
+  /** The starter whose `scene.ts` its code comes from. */
+  scene: 'lit' | 'finished';
+  /** Text on the first line shown, and on no other line of the file. */
+  from: string;
+  /** Text on the line that starts the last statement shown, and on no other line of the file. */
+  to: string;
+  /** What the code makes, in a sentence, for the page's Markdown and for a screen reader. */
+  says: string;
+}
+
+const { n, of, title, scene, from, to, says } = Astro.props;
+const anchor = deepAnchor(title);
+const file = fileSoFar(scene, to);
+const two = (value: number) => String(value).padStart(2, '0');
+---
+
+<section class="beat" aria-labelledby={anchor} aria-description={says}>
+  <p class="place" data-pagefind-ignore><span class="badge">{two(n)}</span> / {two(of)}</p>
+  <h3 id={anchor}>{title}</h3>
+  <div class="prose"><slot /></div>
+  <Code lang="ts" title="src/scene.ts" code={sliceStarter(scene, from, to)} />
+  <div class="so-far" data-pagefind-ignore>
+    <Deep title="File so far" id={`${anchor}-file`} tag={`${file.split('\n').length} lines`}>
+      <Code lang="ts" title="src/scene.ts" code={file} />
+    </Deep>
+  </div>
+</section>
+
+<style>
+  /* Classes twice over outweigh the theme's space between neighbours */
+  .beat.beat {
+    margin-top: var(--s-7);
+    padding-top: var(--s-4);
+    border-top: 1px solid var(--rule);
+  }
+
+  .place {
+    margin: 0;
+    color: var(--muted);
+    font: 400 var(--type-label) / 18px var(--font-mono);
+  }
+
+  .badge {
+    display: inline-block;
+    padding: 0 var(--s-1);
+    border: 1px solid var(--rule-strong);
+    color: var(--link);
+  }
+
+  .beat > .place + h3 {
+    max-width: var(--measure);
+    margin-top: var(--s-3);
+    scroll-margin-top: 6rem;
+  }
+
+  .prose {
+    max-width: var(--measure);
+  }
+
+  .so-far.so-far {
+    margin-top: calc(-1 * var(--s-3));
+  }
+
+  .so-far > :global(.deep.deep.deep) {
+    margin-top: 0;
+  }
+</style>

@@ -2,9 +2,16 @@
 import Choice from './Choice.astro';
 import { BLUR, HOUR, SKIES, START } from './Environment.scene.ts';
 import Slider from './Slider.astro';
+
+interface Props {
+  /** What the figure proves, for a reader who can't see it and for the page's Markdown. */
+  says?: string;
+}
+
+const { says } = Astro.props;
 ---
 
-<figure class="viz" data-viz="environment">
+<figure class="viz" data-viz="environment" aria-description={says}>
   <p class="viz-title">Four metals and a matte sphere lit by the sky</p>
   <canvas aria-label="Four metal spheres from a mirror to rough metal and a white matte sphere, lit by the sky behind them"></canvas>
   <div class="viz-controls" data-pagefind-ignore>

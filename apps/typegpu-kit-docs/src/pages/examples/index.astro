@@ -4,8 +4,44 @@ import Highlights from '../../components/site/Highlights.astro';
 import LiveGrid from '../../components/site/LiveGrid.astro';
 import Starters from '../../components/site/Starters.astro';
 import Pull from '../../components/pull/Pull.astro';
+import { loadModules } from '../../components/site/load.ts';
 import { categories } from 'typegpu-kit-examples';
 import { examples } from '../../examples/examples.ts';
+
+/** High-signal Kit modules offered as quick filter chips in the explorer. */
+const FILTER_MODULES = [
+  'passes',
+  'instances',
+  'lighting',
+  'environment',
+  'ao',
+  'taa',
+  'dof',
+  'bloom',
+  'particles',
+  'trails',
+  'gltf',
+  'poses',
+  'impostors',
+  'table',
+  'lists',
+  'machines',
+  'grid',
+  'picker',
+  'text',
+  'video',
+] as const;
+
+const allModules = await loadModules();
+const exampleKeys = new Set(examples.map((example) => example.key));
+const filterChips = FILTER_MODULES.flatMap((namespace) => {
+  const contract = allModules.find((each) => each.namespace === namespace);
+  if (!contract) return [];
+  const count = contract.usedBy.filter((key) => exampleKeys.has(key)).length;
+  return count > 0 ? [{ namespace, count, summary: contract.summary }] : [];
+});
+
+const total = examples.length;
 ---
 
 <StarlightPage
@@ -21,14 +57,52 @@ import { examples } from '../../examples/examples.ts';
     <a href="#start">Start from these</a>
     {categories.map(({ name, title }) => <a href={`#${name}`}>{title}</a>)}
   </nav>
-  <section id="highlights" class="highlights">
+
+  <section class="explorer not-content" aria-label="Filter examples" data-explorer>
+    <div class="explorer-row">
+      <label class="sr-only" for="example-search">Filter examples</label>
+      <input
+        id="example-search"
+        class="explorer-input"
+        type="search"
+        placeholder="Filter examples by name, effect or module..."
+        autocomplete="off"
+        spellcheck="false"
+        data-explorer-search
+      />
+      <div class="explorer-meta">
+        <output class="explorer-count" for="example-search" aria-live="polite" data-explorer-count>
+          Showing {total} of {total} examples
+        </output>
+        <button class="explorer-clear" type="button" hidden data-explorer-clear>Clear</button>
+      </div>
+    </div>
+    <div class="explorer-chips" role="group" aria-label="Filter by Kit module">
+      <span class="explorer-label" aria-hidden="true">Modules</span>
+      {
+        filterChips.map(({ namespace, count, summary }) => (
+          <button
+            class="explorer-chip"
+            type="button"
+            aria-pressed="false"
+            data-filter-module={namespace}
+            title={`${summary} (${count})`}
+          >
+            {namespace}
+          </button>
+        ))
+      }
+    </div>
+  </section>
+
+  <section id="highlights" class="highlights" data-explorer-intro>
     <h2>Highlights</h2>
     <div class="edge">
       <Pull vessel="pack" lean={0.16} class="edge-pack" />
     </div>
     <Highlights />
   </section>
-  <section id="start">
+  <section id="start" data-explorer-intro>
     <h2>Start from these</h2>
     <p class="category-line">
       Five examples to read first, each with the file to open and the page that explains it.
@@ -36,17 +110,287 @@ import { examples } from '../../examples/examples.ts';
     <Starters />
   </section>
   {categories.map(({ name, title, line }) => (
-    <section id={name}>
+    <section id={name} data-explorer-section={name}>
       <h2>{title}</h2>
       <p class="category-line">{line}</p>
       <LiveGrid ask level={3} keys={examples.filter((example) => example.category === name).map((example) => example.key)} />
     </section>
   ))}
+
+  <div class="explorer-empty not-content" hidden data-explorer-empty>
+    <p>No examples match the current search and module filters.</p>
+    <button class="explorer-clear" type="button" data-explorer-reset>Clear filters</button>
+  </div>
 </StarlightPage>
+
+<script>
+  import { retire } from '../../components/site/gallery.ts';
+
+  const root = document.querySelector<HTMLElement>('[data-explorer]');
+  if (root) {
+    const input = root.querySelector<HTMLInputElement>('[data-explorer-search]')!;
+    const count = root.querySelector<HTMLOutputElement>('[data-explorer-count]')!;
+    const clearButton = root.querySelector<HTMLButtonElement>('[data-explorer-clear]')!;
+    const empty = document.querySelector<HTMLElement>('[data-explorer-empty]')!;
+    const resetButton = empty.querySelector<HTMLButtonElement>('[data-explorer-reset]')!;
+    const introSections = [...document.querySelectorAll<HTMLElement>('[data-explorer-intro]')];
+    const sections = [...document.querySelectorAll<HTMLElement>('[data-explorer-section]')];
+    const chips = [...root.querySelectorAll<HTMLButtonElement>('[data-filter-module]')];
+    const navLinks = [...document.querySelectorAll<HTMLAnchorElement>('.gallery-nav a[href^="#"]')];
+
+    const items = sections.flatMap((section) =>
+      [...section.querySelectorAll<HTMLElement>('[data-live]')].map((element) => ({
+        section,
+        element,
+        modules: new Set((element.dataset.modules ?? '').split(/\s+/).filter(Boolean)),
+        search: element.dataset.search ?? '',
+      })),
+    );
+    const introCards = introSections.flatMap((section) => [
+      ...section.querySelectorAll<HTMLElement>('[data-live]'),
+    ]);
+
+    const total = items.length;
+    const selected = new Set<string>();
+
+    const syncUrl = (query: string) => {
+      const url = new URL(location.href);
+      if (query) url.searchParams.set('q', query);
+      else url.searchParams.delete('q');
+      if (selected.size > 0) url.searchParams.set('m', [...selected].join(','));
+      else url.searchParams.delete('m');
+      history.replaceState(history.state, '', url);
+    };
+
+    const apply = (writeUrl = true) => {
+      const query = input.value.trim();
+      const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+      const filtering = terms.length > 0 || selected.size > 0;
+
+      for (const chip of chips) {
+        const mod = chip.dataset.filterModule!;
+        chip.setAttribute('aria-pressed', String(selected.has(mod)));
+      }
+
+      for (const section of introSections) section.hidden = filtering;
+      if (filtering) {
+        for (const card of introCards) retire(card);
+      }
+
+      const visiblePerSection = new Map<HTMLElement, number>();
+      let shown = 0;
+
+      for (const item of items) {
+        const matchesModules = [...selected].every((mod) => item.modules.has(mod));
+        const matchesQuery = terms.every((term) => item.search.includes(term));
+        const visible = matchesModules && matchesQuery;
+
+        item.element.hidden = !visible;
+        if (!visible) retire(item.element);
+        else {
+          shown += 1;
+          visiblePerSection.set(item.section, (visiblePerSection.get(item.section) ?? 0) + 1);
+        }
+      }
+
+      for (const section of sections) {
+        section.hidden = (visiblePerSection.get(section) ?? 0) === 0;
+      }
+
+      for (const link of navLinks) {
+        const targetId = link.getAttribute('href')?.slice(1);
+        const target = targetId ? document.getElementById(targetId) : null;
+        if (target) link.hidden = target.hidden;
+      }
+
+      count.textContent = `Showing ${shown} of ${total} examples`;
+      clearButton.hidden = !filtering;
+      empty.hidden = shown > 0;
+
+      if (writeUrl) syncUrl(query);
+    };
+
+    const clear = () => {
+      input.value = '';
+      selected.clear();
+      apply();
+    };
+
+    const params = new URLSearchParams(location.search);
+    const initialQuery = params.get('q');
+    if (initialQuery) input.value = initialQuery;
+    const initialModules = params.get('m');
+    if (initialModules) {
+      for (const mod of initialModules.split(',').map((each) => each.trim()).filter(Boolean)) {
+        selected.add(mod);
+      }
+    }
+
+    input.addEventListener('input', () => apply());
+    clearButton.addEventListener('click', clear);
+    resetButton.addEventListener('click', clear);
+
+    for (const chip of chips) {
+      chip.addEventListener('click', () => {
+        const mod = chip.dataset.filterModule!;
+        if (selected.has(mod)) selected.delete(mod);
+        else selected.add(mod);
+        apply();
+      });
+    }
+
+    if (initialQuery || selected.size > 0) apply(false);
+  }
+</script>
 
 <style>
   .gallery-nav {
     align-items: center;
+  }
+
+  .gallery-nav a[hidden] {
+    display: none;
+  }
+
+  section[hidden] {
+    display: none;
+  }
+
+  .explorer {
+    display: grid;
+    gap: var(--s-3);
+    margin-bottom: var(--s-6);
+    padding-bottom: var(--s-4);
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .explorer-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-2) var(--s-4);
+    align-items: center;
+  }
+
+  .explorer-input {
+    flex: 1 1 16rem;
+    min-width: 0;
+    height: 34px;
+    padding: 0 var(--s-3);
+    border: 1px solid var(--rule-strong);
+    border-radius: 2px;
+    background: transparent;
+    color: var(--text);
+    font: 400 12px/1 var(--font-mono);
+    transition: border-color 0.15s ease;
+  }
+
+  .explorer-input::placeholder {
+    color: var(--muted);
+  }
+
+  .explorer-input:hover {
+    border-color: var(--muted);
+  }
+
+  .explorer-input:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: 1px;
+    border-color: var(--accent);
+  }
+
+  .explorer-meta {
+    display: flex;
+    gap: var(--s-3);
+    align-items: center;
+  }
+
+  .explorer-count {
+    color: var(--muted);
+    font: 400 var(--type-label) / 1.5 var(--font-mono);
+    white-space: nowrap;
+  }
+
+  .explorer-clear {
+    height: 26px;
+    padding: 0 var(--s-2);
+    border: 1px solid var(--rule-strong);
+    border-radius: 2px;
+    background: transparent;
+    color: var(--text-2);
+    font: 400 var(--type-label) / 1 var(--font-mono);
+    cursor: pointer;
+    transition:
+      border-color 0.15s ease,
+      color 0.15s ease;
+  }
+
+  .explorer-clear[hidden] {
+    display: none;
+  }
+
+  .explorer-clear:hover {
+    border-color: var(--accent);
+    color: var(--accent-high);
+  }
+
+  .explorer-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-1);
+    align-items: center;
+  }
+
+  .explorer-label {
+    margin-right: var(--s-1);
+    color: var(--muted);
+    font: 400 var(--type-label) / 1.5 var(--font-mono);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  .explorer-chip {
+    min-height: 24px;
+    padding: 2px 7px;
+    border: 1px solid var(--rule);
+    border-radius: 2px;
+    background: transparent;
+    color: var(--text-2);
+    font: 400 var(--type-label) / 1.4 var(--font-mono);
+    cursor: pointer;
+    transition:
+      border-color 0.15s ease,
+      color 0.15s ease,
+      background-color 0.15s ease;
+  }
+
+  .explorer-chip:hover {
+    border-color: var(--rule-strong);
+    color: var(--text);
+  }
+
+  .explorer-chip[aria-pressed='true'] {
+    border-color: var(--accent);
+    background: var(--accent-low);
+    color: var(--accent-high);
+  }
+
+  .explorer-empty {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-3);
+    align-items: center;
+    padding: var(--s-5) 0;
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .explorer-empty[hidden] {
+    display: none;
+  }
+
+  .explorer-empty p {
+    margin: 0;
+    color: var(--muted);
+    font: 400 12px/1.6 var(--font-mono);
   }
 
   .highlights {

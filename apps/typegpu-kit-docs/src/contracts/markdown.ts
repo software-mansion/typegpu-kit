@@ -1,6 +1,7 @@
 import { dirname, posix } from 'node:path';
 import { linesOf, MANAGERS } from '../components/site/managers.ts';
 import { terms } from '../components/site/terms.ts';
+import { sliceStarter } from '../components/viz/beat.ts';
 
 export interface PageOptions {
   /** A module's card where the page shows one, as Markdown. */
@@ -38,7 +39,10 @@ export function slugger() {
   };
 }
 
-/** The anchor of a `<Deep>`, on the site and in Markdown: its `id`, or its title's as a heading. */
+/**
+ * The anchor of a `<Deep>` or a `<Beat>`, on the site and in Markdown: its `id`, or its title's as a
+ * heading.
+ */
 export const deepAnchor = (title: string, id?: string) => id ?? slugger()(title);
 
 /** A heading's text as it renders: no code marks, emphasis or link targets. */
@@ -241,7 +245,11 @@ const containers = new Set([
   'Highlights',
   'Hidden',
   'Deep',
+  'Beat',
 ]);
+
+/** Containers under a heading of their own, which their `title` gives. */
+const titled = new Set(['Deep', 'Beat']);
 
 /**
  * Components whose children go with them: a callout for readers of the site alone, and a figure's
@@ -251,7 +259,7 @@ const containers = new Set([
 const decorative: readonly string[] = ['Bridge', 'ExampleFigure'];
 
 /** Components that show every module, standing for the index beside the pages. */
-const indexes = new Set(['ModuleMap', 'ModuleTable']);
+const indexes = new Set(['ModuleMap', 'ModuleTable', 'TaskIndex']);
 
 const FENCE = /^(\s*)(`{3,}|~{3,})(.*)$/;
 
@@ -318,7 +326,8 @@ function codeBlock(open: string, lines: readonly string[]) {
 
 /**
  * Convert MDX to Markdown and reject malformed components. A `<Deep>` becomes a heading over all it
- * holds, a `<Bridge>` goes, and a figure leaves what its `says` states and a link to its example.
+ * holds, a `<Beat>` one over its `says`, the code it cuts and its prose, a `<Bridge>` goes, and a
+ * figure leaves what its `says` states and a link to its example.
  */
 export function convertPage(id: string, source: string, options: PageOptions): ConvertedPage {
   const path = markdownPath(id);
@@ -328,11 +337,11 @@ export function convertPage(id: string, source: string, options: PageOptions): C
   const out: string[] = [];
   const modules = new Map<string, string>();
   const slug = slugger();
-  /** Anchors as the site makes them, where a `<Deep>` is no heading. */
+  /** Anchors as the site makes them, where a `<Deep>` or a `<Beat>` is no heading. */
   const siteSlug = slugger();
   const sections = new Set<string>();
-  /** Each `<Deep>` by its anchor, with the anchor its title makes. */
-  const deeps = new Map<string, { named: string; titled: string }>();
+  /** Each `<Deep>` and `<Beat>` by its anchor, with the anchor its title makes. */
+  const deeps = new Map<string, { tag: string; named: string; byTitle: string }>();
   const dropped = new Set(decorative);
 
   const title = fields.get('title') ?? id;
@@ -340,7 +349,7 @@ export function convertPage(id: string, source: string, options: PageOptions): C
 
   let anchor = '';
   let indexed = false;
-  /** The level of the heading the line is under, and for each open `<Deep>` the one it is under. */
+  /** The level of the heading the line is under, and for each open `titled` the one it is under. */
   let level = 1;
   const outer: number[] = [];
   /** Open blockquotes, `:::` asides and `<Aside>`s, each with the indent of its content. */
@@ -431,7 +440,7 @@ export function convertPage(id: string, source: string, options: PageOptions): C
     const closed = /^<\/([A-Z][\w.]*)>$/.exec(trimmed)?.[1];
     if (closed) {
       if (closed === 'Aside') quotes.pop();
-      if (closed === 'Deep') level = outer.pop() ?? level;
+      if (titled.has(closed)) level = outer.pop() ?? level;
       emit('');
       continue;
     }
@@ -467,17 +476,16 @@ export function convertPage(id: string, source: string, options: PageOptions): C
           openQuote(indent, named ? `${kind}: ${named}` : kind, false);
         } else if (tag.name === 'Hidden') {
           dedent(i, closing(tag, i), indent);
-        } else if (tag.name === 'Deep') {
+        } else if (titled.has(tag.name)) {
           const named = words('title');
           if (!named || tag.selfClosing)
-            throw new Error(`${id}: <Deep> at line ${i + 1} needs a title and content.`);
+            throw new Error(`${id}: <${tag.name}> at line ${i + 1} needs a title and content.`);
           dedent(i, closing(tag, i), indent);
 
-          const titled = slugger()(named);
           const own = deepAnchor(named, words('id'));
           if (deeps.has(own))
-            throw new Error(`${id}: two <Deep>s have the anchor "${own}"; give one an id.`);
-          deeps.set(own, { named, titled });
+            throw new Error(`${id}: two <${tag.name}>s have the anchor "${own}"; give one an id.`);
+          deeps.set(own, { tag: tag.name, named, byTitle: slugger()(named) });
           outer.push(level);
           level = Math.min(6, Math.max(3, level + 1));
           anchor = slug(named);
@@ -487,6 +495,20 @@ export function convertPage(id: string, source: string, options: PageOptions): C
           if (anchor !== own) emit('');
           emit(`${indent}${'#'.repeat(level)} ${named}`);
           emit('');
+
+          if (tag.name === 'Beat') {
+            const [scene, from, to, says] = ['scene', 'from', 'to', 'says'].map(words);
+            if (!scene || !from || !to || !says)
+              throw new Error(`${id}: <Beat title="${named}"> needs a scene, from, to and says.`);
+            paragraph(indent, relinkLine(says, path, options));
+            for (const each of [
+              '```ts title="src/scene.ts"',
+              ...sliceStarter(scene, from, to).split('\n'),
+              '```',
+            ])
+              emit(`${indent}${each}`);
+            emit('');
+          }
         }
         continue;
       }
@@ -554,11 +576,11 @@ export function convertPage(id: string, source: string, options: PageOptions): C
   }
 
   if (quotes.length > 0) throw new Error(`${id}: an aside has no end.`);
-  for (const [own, { named, titled }] of deeps) {
-    const taken = [own, titled].find((each) => sections.has(each));
+  for (const [own, { tag, named, byTitle }] of deeps) {
+    const taken = [own, byTitle].find((each) => sections.has(each));
     if (taken)
       throw new Error(
-        `${id}: <Deep title="${named}"> shares "${taken}" with a heading; rename it.`,
+        `${id}: <${tag} title="${named}"> shares "${taken}" with a heading; rename it.`,
       );
   }
 
@@ -632,8 +654,8 @@ export function proseOf(markdown: string) {
 
 /**
  * The headings in `markdown` by their anchors, as GitHub makes them, each with its text. An
- * `<a id="…"></a>` is another anchor of the heading after it, and in a page's MDX a `<Deep>` is a
- * heading by its title.
+ * `<a id="…"></a>` is another anchor of the heading after it, and in a page's MDX a `<Deep>` or a
+ * `<Beat>` is a heading by its title.
  */
 export function headingsOf(markdown: string) {
   const slug = slugger();
@@ -656,7 +678,7 @@ export function headingsOf(markdown: string) {
     const id = /^\s*<a id="([^"]+)"><\/a>\s*$/.exec(line);
     if (id) named.push(id[1]);
 
-    if (/^\s*<Deep(?![\w.])/.test(line)) {
+    if (/^\s*<(?:Deep|Beat)(?![\w.])/.test(line)) {
       const rest = lines.slice(i).join('\n');
       const { attributes } = readTag(rest, rest.indexOf('<'));
       const title = attributes.get('title') ?? '';
