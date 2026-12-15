@@ -75,8 +75,12 @@ const sphere = tgpu.fragmentFn({
 });
 
 export function createScene(root: TgpuRoot, surface: Surface) {
-  const eye = root.createUniform(Camera);
-  eye.patch({ position: d.vec3f(0, 0, 50), right: d.vec3f(1, 0, 0), up: d.vec3f(0, 1, 0) });
+  const eye = root.createUniform(Camera, {
+    viewProjection: d.mat4x4f.identity(),
+    position: d.vec3f(0, 0, 50),
+    right: d.vec3f(1, 0, 0),
+    up: d.vec3f(0, 1, 0),
+  });
   const values = root.createUniform(Materials, presets(0.35));
   const rects = root.createUniform(
     Rects,
