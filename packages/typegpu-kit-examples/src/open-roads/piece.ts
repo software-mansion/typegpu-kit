@@ -28,7 +28,7 @@ export const quarterTurn = (v: d.v3f, turn: number) => {
   'use gpu';
   const t = turn & 3;
   const p = std.select(v.xz, d.vec2f(-v.z, v.x), (t & 1) !== 0);
-  const q = std.select(p, -p, t >= 2);
+  const q = std.select(p, d.vec2f(-p.x, -p.y), t >= 2);
   return d.vec3f(q.x, v.y, q.y);
 };
 
