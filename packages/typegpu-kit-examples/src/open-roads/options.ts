@@ -2,7 +2,6 @@
 
 import { d, std } from 'typegpu';
 
-/** The most variants a set holds. */
 export const MAX_VARIANTS = 64;
 export const Options = d.vec2u;
 
@@ -17,17 +16,6 @@ export const only = (variant: number) => {
 export const both = (a: d.v2u, b: d.v2u) => {
   'use gpu';
   return d.vec2u(a.x & b.x, a.y & b.y);
-};
-
-export const either = (a: d.v2u, b: d.v2u) => {
-  'use gpu';
-  return d.vec2u(a.x | b.x, a.y | b.y);
-};
-
-export const without = (options: d.v2u, variant: number) => {
-  'use gpu';
-  const left = only(variant);
-  return d.vec2u(options.x & ~left.x, options.y & ~left.y);
 };
 
 export const has = (options: d.v2u, variant: number) => {

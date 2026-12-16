@@ -11,7 +11,8 @@ import { Site, WET, type Ground } from './land.ts';
 import { CHOSEN } from './plan.ts';
 import { countIn, has, MAX_VARIANTS, optionOf, Options } from './options.ts';
 import type { Made, Planner } from './planner.ts';
-import { createReplay, LASTS, RUNS } from './replay.ts';
+import { createReplay, HELD, LASTS, RUNS } from './replay.ts';
+import { DECIDED } from './collapse.ts';
 import { roadsOf, SIDES } from './rules.ts';
 
 /** Seconds a card takes to turn over. */
@@ -167,9 +168,10 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
     'use gpu';
     const cell = Shown(writing.$[i]);
     const dt = grid.now.$.dt;
-    const options = replay.optionsAt(i);
+    const rc = replay.cells.$[i];
+    const options = d.vec2u(rc.options);
     const count = countIn(options);
-    const decided = count > 0 && replay.decidedAt(i);
+    const decided = count > 0 && rc.entropy === DECIDED && rc.clearing !== HELD;
     // The last option, which a plan on its way may not know of yet
     const only = optionOf(options, d.u32(0));
     const now = cell.look & 255;
@@ -204,7 +206,7 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
     if (decided) fits = cell.look === goal;
     else if (yours) fits = cell.look === (wanted | GUESS);
     // In a heap the cards agree from its middle outwards, and keep turning over
-    const boils = !decided && !yours && count > 0 && replay.heldAt(i);
+    const boils = !decided && !yours && count > 0 && rc.clearing === HELD;
     let sides = d.u32(0);
     let met = d.u32(0);
     if (boils && choosing.$.cell !== 0) {
@@ -226,7 +228,9 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
       cell.side = d.u32(randf.sample() * 4) & 3;
       for (let side = d.u32(0); side < SIDES; side++) {
         const beside = cellAt(i) + STEPS.$[side];
-        if (inside(beside) && replay.decidedAt(indexOf(beside))) cell.side = opposite(side);
+        if (!inside(beside)) continue;
+        const nb = replay.cells.$[indexOf(beside)];
+        if (nb.entropy === DECIDED && nb.clearing !== HELD) cell.side = opposite(side);
       }
     }
     if (before < 0.5 && cell.turn >= 0.5) {

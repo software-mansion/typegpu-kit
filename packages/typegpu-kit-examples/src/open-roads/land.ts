@@ -40,10 +40,8 @@ export const Site = d.struct({
 });
 
 export const TOWN = 1;
-export const FARM = 2;
 export const WET = 4;
 export const STEEP = 8;
-export const FRESH = 16;
 
 export const Brush = d.struct({
   radius: d.f32,

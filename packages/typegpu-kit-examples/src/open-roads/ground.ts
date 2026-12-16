@@ -276,7 +276,7 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
         world,
         normal: vertex.normal,
         rise,
-        options: display.replay.optionsAt(i),
+        options: display.replay.cells.$[i].options,
       });
     },
     pixelOf: (corner) => {

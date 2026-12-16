@@ -1,38 +1,24 @@
-// The collapse you see. The planner solves out of sight, as it has to clear and retry. Its answer
-// is known by then, so this plays the solve again by the same rules: painted cells open to every
-// tile that fits, narrow as their neighbours settle, and each takes its answer when its turn
-// comes. Every cell always still holds its answer, so options only ever go and nothing is undone
+// The collapse you see: plays the solve again towards the planned answer so options only ever go
 
 import { pipelines } from '@typegpu/kit';
 import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { Cell, DECIDED, UNKNOWN, type Collapse } from './collapse.ts';
-import type { Grid } from './grid.ts';
+import { STEPS, type Grid } from './grid.ts';
 import { STEEP, WET, type Ground } from './land.ts';
+import { both, countIn, has, only } from './options.ts';
 import { CHOSEN, type Plan } from './plan.ts';
-import { both, countIn, either, has, only } from './options.ts';
+import { SIDES } from './rules.ts';
 
-/** Passes that the rivers take to run through the open cells, from the highest to the sea. */
 export const RUNS = 14;
-/** The height the first of them start from. */
-const SOURCE_HEIGHT = 7;
-/** Passes after which every cell takes its answer, whatever is around it. */
 export const LASTS = 80;
+export const HELD = 1;
 
-/** What the map has published for a cell: the variant it ends up as, and for which stroke. */
 interface Answers {
   readonly answerOf: (i: number) => number;
   readonly strokeOf: (i: number) => number;
 }
 
-const Play = d.struct({
-  /** Passes played of this map. */
-  played: d.f32,
-  /** 1 while the planner works out what you chose, as the answers don't know of it yet. */
-  asks: d.u32,
-});
-
-/** What `clearing` is in this wave for a cell of the heap you raised, which waits for you. */
-export const HELD = 1;
+const Play = d.struct({ played: d.f32, asks: d.u32 });
 
 export function createReplay(
   root: TgpuRoot,
@@ -57,19 +43,16 @@ export function createReplay(
     const answer = answerOf(i);
     const asks = play.$.asks !== 0;
     const last = play.$.played >= LASTS;
-
-    // Fresh paint opens a cell, and it waits for the plan that knows of the paint
     const waits = strokeOf(i) !== land.land.$[i].stroke;
-    // The land decides first: what a river crosses, and what is too steep or wet to build on
     const site = land.sites.$[i];
-    const due = (1 - std.saturate(site.level / SOURCE_HEIGHT)) * RUNS;
+    const due = (1 - std.saturate(site.level / 7)) * RUNS;
     let options = d.vec2u(cell.options);
     if (!waits && cell.entropy !== DECIDED && play.$.played >= due) {
       let fits = d.vec2u(tables.$.rivers[site.rivers]);
       if ((site.kind & d.u32(WET | STEEP)) !== 0) fits = both(fits, tables.$.plain);
-      options = both(options, either(fits, only(answer)));
+      const ans = only(answer);
+      options = both(options, d.vec2u(fits.x | ans.x, fits.y | ans.y));
     }
-    // What you chose is decided as soon as the rest of the map fits it
     const inHeap = cell.clearing === HELD && !last;
     const chosen = !asks && !inHeap && (planned.$[i] & d.u32(CHOSEN)) !== 0;
     if (waits || (!inHeap && !asks && !has(options, answer))) {
@@ -78,14 +61,16 @@ export function createReplay(
       cell = holding(cell, options, UNKNOWN);
     } else if (cell.entropy < DECIDED || last) {
       let least = !asks && !inHeap;
-      for (let y = -1; y <= 1; y++) {
-        for (let x = -1; x <= 1; x++) {
-          const beside = at + d.vec2i(x, y);
-          if (!inside(beside)) continue;
-          const j = indexOf(beside);
-          if (narrowed.$[j].clearing === HELD) continue;
-          const other = narrowed.$[j].entropy;
-          if (j !== i && (other < cell.entropy || (other === cell.entropy && j < i))) least = false;
+      for (let s = d.u32(0); s < SIDES; s++) {
+        const p = at + STEPS.$[s];
+        if (!inside(p)) continue;
+        const j = indexOf(p);
+        const o = narrowed.$[j];
+        if (
+          o.clearing !== HELD &&
+          (o.entropy < cell.entropy || (o.entropy === cell.entropy && j < i))
+        ) {
+          least = false;
         }
       }
       if (least || chosen || last) cell = holding(cell, only(answer), DECIDED);
@@ -94,30 +79,13 @@ export function createReplay(
     writing.$[i] = Cell(cell);
   });
 
-  const cells = copy.cells.as('readonly');
-
   return {
     play,
+    cells: copy.cells.as('readonly'),
     buffer: copy.cells,
-    /** The options a cell has left. */
-    optionsAt: (i: number) => {
-      'use gpu';
-      return d.vec2u(cells.$[i].options);
-    },
-    /** Whether a cell has come to its answer. */
-    decidedAt: (i: number) => {
-      'use gpu';
-      return cells.$[i].entropy === DECIDED && cells.$[i].clearing !== HELD;
-    },
-    /** Whether a cell is in the heap you raised. */
-    heldAt: (i: number) => {
-      'use gpu';
-      return cells.$[i].clearing === HELD;
-    },
 
     initAsync: () => pipelines.compile([take]),
 
-    /** Plays `passes` of the solve. */
     step(pass: TgpuComputePass, passes: number) {
       for (let k = 0; k < passes; k++) {
         copy.narrow(pass);

@@ -1,30 +1,15 @@
 // What the land asks of its tiles. Water fills every hollow to its brim and runs down from there,
-// so a ridge across a valley makes a lake, and the river finds another way out. Each cell's site
-// says where water stands and rivers cross, and what it is fit for, and the plan marks every cell
-// that asks for something new
+// so a ridge across a valley makes a lake, and the river finds another way out
 
 import { pipelines } from '@typegpu/kit';
 import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
-import { bitOf, CELLS, NONE, opposite, STEPS, type Grid } from './grid.ts';
-import { FARM, FRESH, Land, SEA, Site, STEEP, TOWN, WET, type Ground } from './land.ts';
+import { CELLS, NONE, STEPS, type Grid } from './grid.ts';
+import { Land, SEA, Site, STEEP, TOWN, WET, type Ground } from './land.ts';
 import { RENEW, REPAINTED, type Plan } from './plan.ts';
 import { SIDES } from './rules.ts';
 
-/** What water falls from cell to cell, so that it always knows the way out. */
-const FALL = 2e-4;
-/** How deep water stands before a cell is a lake. */
-const LAKE_DEPTH = 0.12;
-/** How much higher than a lake beside it water may stand and still be the lake's shallows. */
-const SHELF = 0.02;
-/** Doublings that add up the rain, which reach this many cells upstream as a power of 2. */
 const DOUBLINGS = 11;
-/** Rain is summed in steps this fine. */
-const DROPS = 16;
-/** The rain that makes a river, in cells of it. */
-const RIVER_RAIN = 70;
-/** How steep is too steep for a street. */
-const CLIFF = 0.55;
-/** Set beside a cell's way down where it lies under a lake. */
+const RIVER = 70 * 16;
 const DROWNED = 8;
 
 export function createSurvey(root: TgpuRoot, grid: Grid, land: Ground, plan: Plan) {
@@ -38,7 +23,6 @@ export function createSurvey(root: TgpuRoot, grid: Grid, land: Ground, plan: Pla
     .$usage('storage')
     .$name('rain gains');
 
-  // Water starts above everything and sinks until each cell stands as low as its neighbours let it
   const water = grid.pair('water level', d.f32);
   const ways = grid.pair('way down', d.u32);
   const Flood = water.layout;
@@ -57,58 +41,39 @@ export function createSurvey(root: TgpuRoot, grid: Grid, land: Ground, plan: Pla
     'use gpu';
     const at = cellAt(i);
     let lowest = d.f32(1e6);
-    for (let side = d.u32(0); side < SIDES; side++) {
-      const beside = at + STEPS.$[side];
-      if (inside(beside)) lowest = std.min(lowest, Flood.$.before[indexOf(beside)]);
+    for (let s = d.u32(0); s < SIDES; s++) {
+      const p = at + STEPS.$[s];
+      if (inside(p)) lowest = std.min(lowest, Flood.$.before[indexOf(p)]);
     }
-    const level = std.max(ground.$[i].height, lowest + FALL);
-    Flood.$.after[i] = std.min(Flood.$.before[i], level);
+    Flood.$.after[i] = std.min(Flood.$.before[i], std.max(ground.$[i].height, lowest + 2e-4));
   });
 
   const downs = downsBuffer.as('mutable');
   const sums = sumsBuffer.as('mutable');
   const gains = gainsBuffer.as('mutable');
 
-  const wetAt = (i: number) => {
-    'use gpu';
-    return Flood.$.before[i] - ground.$[i].height > LAKE_DEPTH;
-  };
-
   const drain = kernel('drain', (i) => {
     'use gpu';
     const at = cellAt(i);
-    let lowest = Flood.$.before[i];
+    const level = Flood.$.before[i];
+    let lowest = level;
     let way = d.u32(SIDES);
     let next = d.u32(NONE);
-    for (let side = d.u32(0); side < SIDES; side++) {
-      const beside = at + STEPS.$[side];
-      if (!inside(beside)) continue;
-      const j = indexOf(beside);
+    for (let s = d.u32(0); s < SIDES; s++) {
+      const p = at + STEPS.$[s];
+      if (!inside(p)) continue;
+      const j = indexOf(p);
       if (Flood.$.before[j] < lowest) {
         lowest = Flood.$.before[j];
-        way = side;
+        way = s;
         next = j;
       }
     }
-    // Shallows belong to the lake beside them, or rivers would run on along its shore
-    const level = Flood.$.before[i];
-    let drowned = wetAt(i);
-    if (!drowned && level - ground.$[i].height > SHELF / 4) {
-      for (let y = -2; y <= 2; y++) {
-        for (let x = -2; x <= 2; x++) {
-          const beside = at + d.vec2i(x, y);
-          if (!inside(beside)) continue;
-          const j = indexOf(beside);
-          if (wetAt(j) && std.abs(Flood.$.before[j] - level) < SHELF) drowned = true;
-        }
-      }
-    }
-    downs.$[i] = way | std.select(d.u32(0), DROWNED, drowned);
-    sums.$[i] = d.u32(ground.$[i].rain * DROPS + 0.5);
+    downs.$[i] = way | std.select(d.u32(0), DROWNED, level - ground.$[i].height > 0.08);
+    sums.$[i] = d.u32(ground.$[i].rain * 16 + 0.5);
     Ways.$.after[i] = next;
   });
 
-  // Each cell hands its sum to the one twice as far down as before, so a few turns reach the sea
   const push = kernel('push rain', (i) => {
     'use gpu';
     const next = Ways.$.before[i];
@@ -119,122 +84,61 @@ export function createSurvey(root: TgpuRoot, grid: Grid, land: Ground, plan: Pla
     sums.$[i] = sums.$[i] + std.atomicLoad(gains.$[i]);
     std.atomicStore(gains.$[i], 0);
     const next = Ways.$.before[i];
-    let after = d.u32(NONE);
-    if (next !== NONE) after = Ways.$.before[next];
-    Ways.$.after[i] = after;
+    Ways.$.after[i] = next === NONE ? d.u32(NONE) : Ways.$.before[next];
   });
 
-  const drownedAt = (i: number) => {
-    'use gpu';
-    return (downs.$[i] & DROWNED) !== 0;
-  };
-  /** Whether the water of a cell comes from a river or a lake. */
-  const fedAt = (i: number) => {
-    'use gpu';
-    for (let side = d.u32(0); side < SIDES; side++) {
-      const beside = cellAt(i) + STEPS.$[side];
-      if (!inside(beside)) continue;
-      const j = indexOf(beside);
-      if ((downs.$[j] & 7) === opposite(side) && sums.$[j] > RIVER_RAIN * DROPS) return true;
-    }
-    return false;
-  };
-  /**
-   * Whether a river runs from a cell to the next one down. Within a lake there is none to see, and
-   * none rises right on its shore.
-   */
-  const runs = (i: number, next: number) => {
-    'use gpu';
-    if (sums.$[i] <= RIVER_RAIN * DROPS) return false;
-    return !drownedAt(next) || (!drownedAt(i) && fedAt(i));
-  };
-
   const sites = land.sitesBuffer.as('mutable');
+  const planned = plan.as('mutable');
   const survey = kernel('survey', (i) => {
     'use gpu';
     const at = cellAt(i);
     const here = Land(ground.$[i]);
     const was = Site(sites.$[i]);
-    const site = Site();
-    site.level = Flood.$.before[i];
-    const wet = drownedAt(i);
-
+    const level = Flood.$.before[i];
+    const d0 = downs.$[i];
+    const wet = (d0 & DROWNED) !== 0;
+    let way = d0 & 7;
     let steep = d.f32(0);
     let rivers = d.u32(0);
-    let way = d.u32(downs.$[i] & 7);
-    for (let side = d.u32(0); side < SIDES; side++) {
-      const beside = at + STEPS.$[side];
-      if (!inside(beside)) {
-        // It falls off the edge of the map
-        if (way === SIDES && !wet && sums.$[i] > RIVER_RAIN * DROPS) {
-          rivers = rivers | bitOf(side);
-          way = side;
+    for (let s = d.u32(0); s < SIDES; s++) {
+      const p = at + STEPS.$[s];
+      if (!inside(p)) {
+        if (way === SIDES && !wet && sums.$[i] > RIVER) {
+          rivers = rivers | (d.u32(1) << s);
+          way = s;
         }
         continue;
       }
-      const j = indexOf(beside);
-      steep = std.max(steep, std.abs(Flood.$.before[j] - site.level));
-      const leaves = way === side && runs(i, j);
-      const comes = (downs.$[j] & 7) === opposite(side) && runs(j, i);
-      if (leaves || comes) rivers = rivers | bitOf(side);
+      const j = indexOf(p);
+      steep = std.max(steep, std.abs(Flood.$.before[j] - level));
+      const d1 = downs.$[j];
+      if ((d0 & d1 & DROWNED) !== 0) continue;
+      const out = way === s && sums.$[i] > RIVER;
+      const inn = (d1 & 7) === (s ^ 2) && sums.$[j] > RIVER;
+      if (out || inn) rivers = rivers | (d.u32(1) << s);
     }
-    site.rivers = rivers;
-    site.steep = steep;
-
-    // Towns keep to dry and level ground
-    const fits = (1 - std.smoothstep(0.3, CLIFF, steep)) * std.select(d.f32(1), 0, wet);
-    site.town = std.smoothstep(0.06, 0.24, here.town) * fits;
-    site.centre = std.smoothstep(0.2, 0.46, here.town) * fits;
-    site.farm =
+    const fits = std.select(1 - std.smoothstep(0.3, 0.55, steep), d.f32(0), wet);
+    const town = std.smoothstep(0.06, 0.24, here.town) * fits;
+    const centre = std.smoothstep(0.2, 0.46, here.town) * fits;
+    const farm =
       std.smoothstep(-0.16, -0.06, here.town) * (1 - std.smoothstep(0.02, 0.1, here.town)) * fits;
-
-    // A kind holds on a little past where it began, so that it does not come and go
-    const holds = d.vec2f(
-      std.select(d.f32(0.5), 0.35, (was.kind & TOWN) !== 0),
-      std.select(d.f32(0.6), 0.4, (was.kind & FARM) !== 0),
-    );
-    let kind = d.u32(0);
-    if (site.town > holds.x) kind = kind | TOWN;
-    if (site.farm > holds.y) kind = kind | FARM;
-    if (wet) kind = kind | WET;
-    if (steep > std.select(d.f32(CLIFF), CLIFF * 0.85, (was.kind & STEEP) !== 0)) {
-      kind = kind | STEEP;
-    }
-    site.stroke = here.stroke;
-    const changed = kind !== (was.kind & 15) || rivers !== was.rivers || here.stroke !== was.stroke;
-    if (changed) kind = kind | FRESH;
-    site.kind = kind;
-    sites.$[i] = Site(site);
-  });
-
-  const planned = plan.as('mutable');
-  const surveyed = land.sites;
-  /** Marks what is fresh, and the cells around it, which may have to make way. */
-  const mark = kernel('mark fresh', (i) => {
-    'use gpu';
-    const at = cellAt(i);
-    let near = false;
-    for (let y = -1; y <= 1; y++) {
-      for (let x = -1; x <= 1; x++) {
-        const beside = at + d.vec2i(x, y);
-        if (inside(beside) && (surveyed.$[indexOf(beside)].kind & FRESH) !== 0) near = true;
-      }
-    }
-    const asked = planned.$[i] & ~d.u32(REPAINTED);
-    if ((surveyed.$[i].kind & FRESH) !== 0) planned.$[i] = d.u32(RENEW | REPAINTED);
-    else planned.$[i] = asked | std.select(d.u32(0), RENEW, near);
+    let kind = std.select(d.u32(0), WET, wet);
+    if (town > 0.42) kind = kind | TOWN;
+    if (steep > 0.55) kind = kind | STEEP;
+    const changed = kind !== was.kind || rivers !== was.rivers || here.stroke !== was.stroke;
+    sites.$[i] = Site({ level, rivers, kind, town, centre, farm, steep, stroke: here.stroke });
+    if (changed) planned.$[i] = d.u32(RENEW | REPAINTED);
+    else planned.$[i] = planned.$[i] & ~d.u32(REPAINTED);
   });
 
   return {
-    initAsync: () => pipelines.compile([brim, sink, drain, push, pull, survey, mark]),
+    initAsync: () => pipelines.compile([brim, sink, drain, push, pull, survey]),
 
-    /** Floods the land, for `sink` to let the water go. */
     brim(pass: TgpuComputePass) {
       water.start(pass);
       brim.run(pass);
     },
 
-    /** Lets the water sink `passes` times. It needs as many as its longest way out has cells. */
     sink(pass: TgpuComputePass, passes: number) {
       for (let k = 0; k < passes; k++) {
         water.bind(pass);
@@ -243,7 +147,6 @@ export function createSurvey(root: TgpuRoot, grid: Grid, land: Ground, plan: Pla
       }
     },
 
-    /** Runs the rivers, and marks every cell in the plan that asks for something new. */
     survey(pass: TgpuComputePass) {
       water.bind(pass);
       ways.start(pass);
@@ -255,7 +158,6 @@ export function createSurvey(root: TgpuRoot, grid: Grid, land: Ground, plan: Pla
         ways.swap();
       }
       survey.run(pass);
-      mark.run(pass);
     },
 
     destroy() {
