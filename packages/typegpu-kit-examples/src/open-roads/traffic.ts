@@ -7,6 +7,7 @@ import { randf } from '@typegpu/noise';
 import {
   d,
   std,
+  tgpu,
   type StorageFlag,
   type TgpuBuffer,
   type TgpuComputePass,
@@ -82,45 +83,32 @@ const wayFrom = (sides: number, enter: number) => {
   return optionOf(d.vec2u(others, 0), d.u32(randf.sample() * d.f32(std.countOneBits(others))));
 };
 
-/** Tiles driven through a cell, by the sides crossed. */
-const lengthOf = (enter: number, leave: number) => {
-  'use gpu';
-  const turn = (leave - enter) & 3;
-  if (turn === 2) return d.f32(1);
-  if (turn === 0) return d.f32(1.3);
-  return std.select(d.f32(0.98), 0.59, turn === 3);
-};
-
-const rightOf = (heading: d.v2f) => {
-  'use gpu';
-  return d.vec2f(-heading.y, heading.x);
-};
+/**
+ * By the quarter turns a car makes through a cell, from straight on to the right: tiles driven, and
+ * how hard its curve pulls along the road, which keeps it as near a circle as a cubic can.
+ */
+const TURNS = tgpu.const(d.arrayOf(d.vec2f, 4), [
+  d.vec2f(1.3, 2),
+  d.vec2f(0.98, 1.04),
+  d.vec2f(1, 1),
+  d.vec2f(0.59, 0.62),
+]);
 
 /** Where a car is in its cell, and the way it heads there. */
 const wayAt = (enter: number, leave: number, t: number) => {
   'use gpu';
   const inward = d.vec2f(STEPS.$[opposite(enter)]);
   const outward = d.vec2f(STEPS.$[leave]);
-  const a = inward * -0.5 + rightOf(inward) * LANE;
-  const b = outward * 0.5 + rightOf(outward) * LANE;
-  // A cubic that leaves and arrives along the road, as near a circle as its pull allows
-  const turn = (leave - enter) & 3;
-  let pull = d.f32(1);
-  if (turn === 0) pull = 2;
-  else if (turn === 3) pull = 0.62;
-  else if (turn === 1) pull = 1.04;
-  const t2 = t * t;
-  const t3 = t2 * t;
-  const at =
-    a * (2 * t3 - 3 * t2 + 1) +
-    inward * (pull * (t3 - 2 * t2 + t)) +
-    b * (3 * t2 - 2 * t3) +
-    outward * (pull * (t3 - t2));
-  const heading =
-    (b - a) * (6 * (t - t2)) +
-    inward * (pull * (3 * t2 - 4 * t + 1)) +
-    outward * (pull * (3 * t2 - 2 * t));
-  return d.vec4f(at, std.normalize(heading));
+  const pull = TURNS.$[(leave - enter) & 3].y / 3;
+  const a = inward * -0.5 + d.vec2f(-inward.y, inward.x) * LANE;
+  const b = outward * 0.5 + d.vec2f(-outward.y, outward.x) * LANE;
+  // A Bézier curve, split by de Casteljau's steps, the last of which is its tangent
+  const c = a + inward * pull;
+  const e = b - outward * pull;
+  const m = std.mix(c, e, t);
+  const p = std.mix(std.mix(a, c, t), m, t);
+  const q = std.mix(m, std.mix(e, b, t), t);
+  return d.vec4f(std.mix(p, q, t), std.normalize(q - p));
 };
 
 export interface TrafficOptions {
@@ -243,7 +231,7 @@ export function createTraffic(
       const cruise = std.mix(CRUISE.least, CRUISE.most, std.fract(d.f32(id) * 0.618));
       car.speed = std.min(car.speed + CRUISE.gain * frame.$.dt, cruise);
       const edge = std.select(d.f32(1), 0.5, car.along < 0.5);
-      let next = car.along + (car.speed * frame.$.dt) / lengthOf(car.enter, car.leave);
+      let next = car.along + (car.speed * frame.$.dt) / TURNS.$[(car.leave - car.enter) & 3].x;
       car.waited += frame.$.dt;
       if (!free && next >= edge) {
         next = std.max(car.along, edge - 0.001);
