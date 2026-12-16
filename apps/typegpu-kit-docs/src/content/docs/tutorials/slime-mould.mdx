@@ -18,19 +18,19 @@ import SlimeStage from '../../../components/viz/SlimeStage.astro';
 import ToneColour from '../../../components/viz/ToneColour.astro';
 import Workgroups from '../../../components/viz/Workgroups.astro';
 
-Build the [slime mould example](/examples/slime-mould/) with 400 000 agents on a dish of agar. Each agent represents a speck of _Physarum_ slime mould. It senses the trail ahead, turns toward the strongest trail, steps forward and leaves more trail. Each agent reads only its surroundings. Together they grow glowing threads that connect the food on the dish.
+Build the [slime mould example](/examples/slime-mould/): 400 000 agents on a dish of agar, each a speck of _Physarum_ that senses the trail ahead, turns toward the strongest, steps and leaves more trail. Together they grow glowing threads between the food.
 
-The GPU repeats the same small job for thousands of agents at once. You write that job in TypeScript, and [TypeGPU](https://typegpu.com) turns it into a shader, a program the GPU runs. You need a browser with WebGPU. You need no experience with shaders or TypeGPU.
+The GPU runs the same small job for every agent at once. You write it in TypeScript and [TypeGPU](https://typegpu.com) turns it into a shader. You need a WebGPU browser and no shader experience.
 
 :::tip[Follow along]
-Work in the project from [Getting started](/getting-started/#host-a-scene), and put each file beside `index.ts` in `src/`. Each block shows what a step adds. The finished files are one link away, behind the Source link on [the example](/examples/slime-mould/).
+Work in the project from [Getting started](/getting-started/#host-a-scene), with each file beside `index.ts` in `src/`. Each block shows what a step adds. The finished files are behind the Source link on [the example](/examples/slime-mould/).
 :::
 
 <Steps>
 
 1. **Set up the canvas and background.**
 
-   Start with two files: `index.ts` gives the scene a canvas and runs its frames, and `scene.ts` builds what you draw and records each frame.
+   `index.ts` gives the scene a canvas and runs its frames. `scene.ts` builds what you draw and records each frame.
 
    ```ts twoslash title="index.ts"
    // @filename: ../../packages/typegpu-kit-examples/src/slime-mould/index-tutorial-1.ts
@@ -41,15 +41,13 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
    web.host(createScene, { canvas: document.querySelector('canvas')! });
    ```
 
-   [`web.host`](/kit/web/#hosting) creates a root, a [surface](/kit/web/), your scene and a [frame loop](/kit/frames/). The root is TypeGPU's handle on the GPU. You use it to create GPU resources. The surface sizes the canvas to its place on the page. The loop calls the scene's `frame` at every animation frame.
+   [`web.host`](/kit/web/#hosting) creates a root, TypeGPU's handle for making GPU resources, a [surface](/kit/web/) that sizes the canvas, your scene and a [frame loop](/kit/frames/) that calls `frame` at every animation frame.
 
-   `frame` records GPU commands into an **encoder**, a list of commands to run later. When `frame` returns, the loop **submits** that list. The GPU runs it while the CPU moves on. Commands come in **passes**. A render pass draws into an image, and a compute pass runs calculations. The figure steps through a larger frame, one line at a time.
+   `frame` records commands into an **encoder**, and the loop **submits** them when it returns. The GPU runs them while the CPU moves on. Commands come in **passes**: a render pass draws into an image, a compute pass calculates.
 
    <FrameSteps />
 
-   Draw the agar first. A [draw](https://docs.swmansion.com/TypeGPU/fundamentals/pipelines/) runs two functions. The **vertex** function places the corners of triangles on the screen. The **fragment** function colours each pixel they cover.
-
-   Cover the canvas with one triangle to colour every pixel. `common.fullScreenTriangle` places its three corners so the triangle spans twice the canvas width and height. The GPU clips the part outside the canvas. It runs the fragment function for each pixel inside and gives it the pixel position.
+   A [draw](https://docs.swmansion.com/TypeGPU/fundamentals/pipelines/) runs a **vertex** function, which places triangle corners on the screen, and a **fragment** function, which colours each pixel they cover. `common.fullScreenTriangle` covers the canvas with one oversized triangle, so the fragment function runs once per pixel.
 
    <FullScreenTriangle />
 
@@ -111,21 +109,17 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
    // ---cut-end---
    ```
 
-   `agar.ts` defines a fragment shader over that triangle, reading the canvas size from a `world` uniform and darkening the background toward the edges.
-
    <Deep title="Shader basics in agar.ts">
 
-   **`'use gpu'`** marks a [function](https://docs.swmansion.com/TypeGPU/fundamentals/functions/) that TypeGPU compiles for the GPU. It can call other GPU functions and `std`, and `+`, `-`, `*` and `/` work directly on `d.vec2f` and `d.vec3f`.
+   **`'use gpu'`** marks a [function](https://docs.swmansion.com/TypeGPU/fundamentals/functions/) TypeGPU compiles for the GPU. It can call other GPU functions and `std`, and arithmetic works directly on vectors.
 
-   **`pixel` and `sheetAt`** count pixels from the top-left corner, then shift the origin to the centre and divide by half the longer side so the grid spans `-1` to `1` on both axes.
+   **`sheetAt`** moves the origin from the top-left pixel to the centre and divides by half the longer side, so the grid spans `-1` to `1`.
 
-   **`std.mix` and `std.smoothstep`** interpolate between colours and ease smoothly from `0` to `1`, darkening the background toward the edges.
+   **`world`** is a [uniform](https://docs.swmansion.com/TypeGPU/fundamentals/buffers/), values shared by every pixel. TypeScript writes it and shaders read `world.$`.
 
-   **`world`** is a [uniform](https://docs.swmansion.com/TypeGPU/fundamentals/buffers/) holding values shared by every pixel. TypeScript writes it; shaders read it via `world.$`.
+   **Pipelines** pair a vertex and a fragment function. They compile asynchronously, so `createAgar` returns `initAsync` beside `draw`.
 
-   **Pipelines** pair a vertex and fragment function. Compilation is async, so `createAgar` returns `initAsync` beside `draw`. `draw(3)` runs the triangle's three vertices.
-
-   **Linear vs sRGB:** shaders mix colours in linear light. `hex` converts sRGB hex values via `hexToRgb`, and `linearToSrgb` encodes the output for the canvas until the final pass takes over in step 8.
+   **Linear and sRGB:** shaders mix colours in linear light. `hex` converts sRGB hex values, and `linearToSrgb` encodes the output for the canvas until the final pass takes over in step 8.
 
    </Deep>
 
@@ -158,15 +152,13 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
    }
    ```
 
-   Omit `destroy` while the scene has nothing to free. Leave the uniform and pipeline to the [garbage collector](/concepts/modules/#freeing-what-a-scene-made).
-
-   The canvas shows near-black agar with a faint cool tint that darkens toward the edges of the dish.
+   The scene has nothing to free yet: uniforms and pipelines go to the [garbage collector](/concepts/modules/#freeing-what-a-scene-made). The canvas shows near-black agar darkening toward the edges.
 
 2. **Create and move the agents.**
 
-   A [buffer](https://docs.swmansion.com/TypeGPU/fundamentals/buffers/) is GPU memory that holds many values of one shape. Create one for up to a million agents. Each `Agent` stores a position, a heading and whether it is awake. Positions use cells of a square grid that covers the dish, 2048 cells across. You create that grid in step 3.
+   A [buffer](https://docs.swmansion.com/TypeGPU/fundamentals/buffers/) holds up to a million agents, each a position, a heading and whether it is awake. Positions are in cells of the 2048-cell grid step 3 creates.
 
-   A **kernel** is a [compute function](https://docs.swmansion.com/TypeGPU/fundamentals/pipelines/) that the GPU runs many times at once. Each run is a **thread**, numbered by `gid.x` from 0. Here, thread `n` places agent `n`. The first 16 384 agents start awake on a spiral at the centre. The rest sleep until step 5.
+   A **kernel** is a [compute function](https://docs.swmansion.com/TypeGPU/fundamentals/pipelines/) the GPU runs many times at once, each run a **thread** numbered by `gid.x`. Thread `n` places agent `n`. The first 16 384 start awake on a spiral at the centre, and the rest sleep until step 5.
 
    ```ts twoslash title="agents.ts"
    // @filename: ../../packages/typegpu-kit-examples/src/slime-mould/agents-tutorial-1.ts
@@ -209,21 +201,17 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
    });
    ```
 
-   `createMutable` allocates a writable storage buffer for the agents, and `physarum` holds the count and step speed updated via `set`.
-
    <Deep title="Spiral placement and per-thread RNG">
 
-   Agent `n` sits at `n` golden angles around the centre and `√(n / (π · FILL))` cells out, packing the first `n` agents evenly at one per five cells without lining up in rows.
-
-   `randf.seed(d.f32(gid.x))` from [`@typegpu/noise`](https://www.npmjs.com/package/@typegpu/noise) gives each thread its own stream for `randf.sample()`. `std.select(a, b, condition)` returns `b` when the condition holds and `a` otherwise.
+   Agent `n` sits `n` golden angles around and `√(n / (π · FILL))` cells out, one per five cells without rows. `randf.seed` from [`@typegpu/noise`](https://www.npmjs.com/package/@typegpu/noise) gives each thread its own stream for `randf.sample()`, and `std.select(a, b, condition)` returns `b` when the condition holds.
 
    </Deep>
 
-   Threads start in **workgroups**, groups of threads that run together. Use 64 threads per workgroup and dispatch enough groups to cover every agent, rounded up with `dispatchWorkgroups(Math.ceil(count / 64))`. The last workgroup can have more threads than agents. The bounds check at the start of the kernel stops those extra threads.
+   Threads run in **workgroups**, here of 64. `dispatchWorkgroups(Math.ceil(count / 64))` covers every agent, and the bounds check stops the extra threads of the last group.
 
    <Workgroups />
 
-   Add a second kernel, `move`, to move each awake agent forward by `speed` cells. Vary its heading a little each step so it does not walk in a straight line. An agent that would leave the dish stays put and turns back by 135° to 225°. Turning back keeps agents from collecting along the edge.
+   `move` steps each awake agent `speed` cells forward with a little wander. An agent that would leave the dish stays put and turns back by 135° to 225°, so none collect along the edge.
 
    ```ts twoslash title="agents.ts"
    // @filename: ../../packages/typegpu-kit-examples/src/slime-mould/agents-tutorial-2.ts
@@ -266,11 +254,9 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
    });
    ```
 
-   Assigning fields on `agent` writes back into the buffer. Seeding with both position and thread index produces a fresh random turn on each step.
+   Assigning fields on `agent` writes back into the buffer. Wrap both kernels in pipelines, compile them in `initAsync: (compile = pipelines.compile) => compile([scattering, moving])`, and return `scatter(encoder)`, which records its own pass, and `move(pass)`, which dispatches into yours.
 
-   Wrap both kernels in compute pipelines (`scattering` and `moving`), compile them together in `initAsync: (compile = pipelines.compile) => compile([scattering, moving])`, and expose `scatter(encoder)` (its own compute pass) alongside `move(pass)` (dispatched into the caller's pass).
-
-   Stepping once per frame would make the mould move twice as fast at 120 Hz as at 60 Hz. Use a [fixed step](/kit/clock/#fixed-step) instead. Each frame, its `update` counts how many simulation steps fit in the elapsed time and carries the unused time into the next frame:
+   One step per frame would run twice as fast at 120 Hz. A [fixed step](/kit/clock/#fixed-step) counts the steps that fit in the elapsed time and carries the rest to the next frame:
 
    <FixedStep />
 
@@ -313,13 +299,11 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
    }
    ```
 
-   Record the scatter, the steps and the render pass into one encoder, in that order. The GPU places the agents before it moves them. `world.patch` writes only the fields you supply, here the elapsed simulation time in seconds. The picture stays the same because nothing draws the agents yet.
+   The scatter, the steps and the render pass share one encoder in that order, so agents are placed before they move. `world.patch` writes only the fields given. Nothing draws the agents yet.
 
 3. **Deposit a trail texture.**
 
-   Display the mould as a trail on a 2048 × 2048 grid stored in a [texture](https://docs.swmansion.com/TypeGPU/fundamentals/textures/). Reading blends nearby cells through a linear sampler (`at(uv)`), while writing updates one cell at a time.
-
-   Multiple agents can land on the same cell in one step, so direct writes would race. Accumulate drops in an [atomic](https://www.w3.org/TR/WGSL/#atomic-builtin-functions) integer buffer (scaling `1.0` to `PARTS = 1024`), then run a `take` kernel to copy each cell's total into the texture and zero the counter.
+   The trail is a 2048 × 2048 [texture](https://docs.swmansion.com/TypeGPU/fundamentals/textures/). `at(uv)` reads it through a linear sampler. Agents landing on one cell in the same step would race, so drops add up in an [atomic](https://www.w3.org/TR/WGSL/#atomic-builtin-functions) integer buffer, 1.0 as `PARTS = 1024`, and `take` copies each cell's total into the texture and zeroes the counter.
 
    ```ts twoslash title="trail.ts"
    // @filename: ../../packages/typegpu-kit-examples/src/slime-mould/trail-tutorial-1.ts
@@ -359,16 +343,15 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
    });
    ```
 
-   - Give the texture two views, `reading` to sample through the `smooth` sampler and `writing` to store a cell. The `rgba16float` format holds four numbers per cell. The trail uses the first.
-   - `take` runs one thread per cell in workgroups of 16 × 16. Return `size`, `deposit`, `at` and `spread(pass)` from `createTrail`. Compile the pipeline in `initAsync`. `spread` dispatches `Math.ceil(2048 / 16)` workgroups in each direction.
+   The texture has a `reading` view to sample and a `writing` view to store a cell. `take` runs one thread per cell in 16 × 16 workgroups. `createTrail` returns `size`, `deposit`, `at`, `initAsync` and `spread(pass)`, which dispatches `Math.ceil(2048 / 16)` groups each way.
 
-   Pass the trail to `createAgents` so it can read the grid size. End `move` by depositing a drop at the agent's position. Add `deposit: d.f32` to `Physarum` for the drop size:
+   Pass the trail to `createAgents`, add `deposit: d.f32` to `Physarum`, and end `move` with a drop:
 
    ```ts
    trail.deposit(d.vec2i(agent.position), physarum.$.deposit);
    ```
 
-   Draw a second full-screen triangle over the agar in `veins.ts`. Its fragment function reads the trail under each pixel and makes it orange in proportion to the density. A density of 1 gives full orange.
+   `veins.ts` draws a second full-screen triangle over the agar, orange in proportion to the trail density:
 
    ```ts twoslash title="veins.ts"
    // @filename: ../../packages/typegpu-kit-examples/src/slime-mould/veins-tutorial-1.ts
@@ -396,7 +379,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
    });
    ```
 
-   The `add` [blend state](/kit/pipelines/#blend-states) adds colour to the agar. `std.saturate` clamps it to 0 to 1. Veins returns `initAsync` and `draw`, like agar. Create both modules and await their `initAsync`. Run `trail.spread(pass)` after `agents.move(pass)`, then draw the veins after the agar.
+   The `add` [blend state](/kit/pipelines/#blend-states) adds the colour to the agar. Veins returns `initAsync` and `draw` like agar. Run `trail.spread(pass)` after `agents.move(pass)` and draw the veins after the agar.
 
    <SlimeStage stage="specks">
      Watch the specks spread from the centre as the 16 384 awake agents walk. Each speck shows only
@@ -405,9 +388,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
 
 4. **Diffuse and fade the trail.**
 
-   A trail that lasts one step is only specks. Real _Physarum_ leaves a chemical that diffuses into the medium and decays, so each step blurs the trail, retains 93% of it and adds the new drops.
-
-   Blurring a texture in place would race with neighbouring threads reading the same cells. Add a second `spare` texture and **ping-pong**: the first pass blurs horizontally into `spare`, and the second blurs vertically back into `trail`. Kit's [history](/kit/history/) module uses the same pattern across frames.
+   Real _Physarum_ leaves a chemical that diffuses and decays, so each step blurs the trail, keeps 93% of it and adds the new drops. Blurring in place would race with neighbours reading the same cells, so a `spare` texture **ping-pongs**: one pass blurs across into `spare`, the next down back into `trail`. The kit's [history](/kit/history/) module does the same across frames.
 
    <PingPong />
 
@@ -469,7 +450,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
    // ---cut-end---
    ```
 
-   `std.textureLoad` reads one cell without blending. `inside` keeps reads of neighbouring cells within the grid. Rename `take` to `down`. Read `spare` above and below the cell, then store the blurred, faded trail plus the drops:
+   `std.textureLoad` reads one cell without blending, and `inside` keeps neighbour reads on the grid. `take` becomes `down`, which blurs `spare` vertically and stores the faded trail plus the drops:
 
    {/* prettier-ignore */}
    ```ts twoslash title="trail.ts"
@@ -502,7 +483,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
    // ---cut-end---
    ```
 
-   Dispatch both kernels in the step's compute pass, one after the other. The GPU finishes one dispatch's writes before the next reads them. `TRAIL` holds the values the trail starts with, which the scene's controls reuse later. Return `settings: spread`. Compile both pipelines in `initAsync` with `pipelines.compile([blurringAcross, blurringDown])`.
+   Each dispatch sees the previous one's writes. `TRAIL` holds the starting values the controls reuse later. Return `settings: spread` and compile both pipelines in `initAsync`.
 
    <SlimeStage stage="spread">
      Watch the trails fade behind the agents. With no steering yet, their walks spread the blob into
@@ -511,7 +492,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
 
 5. **Sense and steer toward the trail.**
 
-   Give each agent three sensors, one ahead and one to either side. The side sensors sit `sensorAngle` radians from its heading. All three sit `sensorDistance` cells away. Read the trail at each sensor and turn toward the strongest. If the trail ahead is weakest, turn left or right at random. Agents follow and strengthen each other's trails, so the haze gathers into threads.
+   Each agent has three sensors `sensorDistance` cells away: one ahead and two `sensorAngle` radians to the sides. It turns toward the strongest trail, or at random when the trail ahead is weakest. Agents strengthen each other's trails, so the haze gathers into threads.
 
    <SenseSteer />
 
@@ -558,14 +539,9 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
    // ---cut-end---
    ```
 
-   Add `sensorAngle`, `sensorDistance` and `turn` to `Physarum`. Set them from 30°, 35 cells and 45° in the scene. Convert the two angles to radians. Vary each turn between half and one and a half times `turn` so agents do not all turn by the same amount.
+   Add `sensorAngle`, `sensorDistance` and `turn` to `Physarum`, set from 30°, 35 cells and 45° in radians. Each turn varies between half and one and a half times `turn`.
 
-   Without another rule, agents collect in a few thick threads and strengthen them further. The sleeping agents also need a way to wake. Track the agent count per cell in `taken` and use it for two rules:
-
-   - Occasionally put an agent to sleep if the 3 × 3 cells around it contain 30 or more agents.
-   - Let a sleeping agent pick an awake agent at random. Wake it two cells ahead of that agent if fewer than 5 agents stand there.
-
-   These rules move agents out of crowds and let the mould grow where its edges have room.
+   Left alone, agents pile into a few thick threads, and sleepers never wake. `taken` counts agents per cell for two rules: an agent with 30 or more in its 3 × 3 cells sometimes falls asleep, and a sleeper wakes two cells ahead of a random awake agent where fewer than 5 stand. The mould grows where its edges have room.
 
    {/* prettier-ignore */}
    ```ts twoslash title="agents.ts"
@@ -625,11 +601,9 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
 
    <Deep title="Wiring taken, grow and clear">
 
-   `taken` holds an atomic count per cell. `enter(position)` increments the cell at `position`. Call it in `scatter` for each awake agent, clear `taken.buffer` through the encoder before scattering, and update old and new cells when `move` crosses a cell boundary.
+   `enter(position)` increments the cell at `position`. Call it in `scatter` for each awake agent, clear `taken.buffer` before scattering, and update both cells when `move` crosses a cell boundary. A sleeper reuses its heading as a seed to try a new parent each step.
 
-   Sleeping agents overwrite their heading each step and use it as a random seed, trying a new parent each step until they wake.
-
-   Add `alive` to `Physarum` to cap how many agents can wake. Return `grow(seconds, doubling)` from `createAgents` (doubling from 16 384 every `doubling` seconds up to `count`) and call `agents.grow(sim.time, 2)` beside the time write so the network grows outward smoothly.
+   `alive` in `Physarum` caps how many may wake. `grow(seconds, doubling)` doubles it from 16 384 every `doubling` seconds up to `count`. Call `agents.grow(sim.time, 2)` beside the time write.
 
    </Deep>
 
@@ -640,7 +614,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
 
 6. **Add food sources and pointer input.**
 
-   Real Physarum grows toward food and keeps paths between food sources. Add up to 32 oat flakes in `oats.ts`, each a small rotated oval. When the flakes change, paint them into a texture with a [baker](/kit/images/#baker), storing coverage, scent, core and halo. The scent fades over a tenth of the dish's width. Return `initAsync: () => painting.initAsync()`.
+   Physarum grows toward food and keeps paths between it. `oats.ts` holds up to 32 oat flakes, rotated ovals that a [baker](/kit/images/#baker) paints into a texture of coverage, scent, core and halo whenever they change. The scent fades over a tenth of the dish.
 
    {/* prettier-ignore */}
    ```ts twoslash title="oats.ts"
@@ -679,7 +653,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
    // ---cut-end---
    ```
 
-   `oats.foodAt(uv)` returns the food scent and coverage at an agent's position. It multiplies the scent by `strength`, which the scene sets to 100. Pass this function to `createAgents` as its `food` option. Add a `fed` field to each agent, with 1 for fully fed and 0 for starved:
+   `oats.foodAt(uv)` returns the scent, times `strength`, and the coverage. `createAgents` takes it as `food`, and each agent gains `fed`, from 1 fully fed to 0 starved:
 
    {/* prettier-ignore */}
    ```ts twoslash title="agents.ts"
@@ -725,92 +699,23 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
    // ---cut-end---
    ```
 
-   Three rules drive foraging:
+   - **Hunger:** a flake resets `fed` to 1, and each step without food takes `hunger`, `STEP / 6`. At 0 the agent sleeps, so unfed branches die back.
+   - **Smell:** below half fed, the food scent adds to the sensors, more the hungrier the agent.
+   - **Deposit:** drops grow from 0.3× starving to 2× fed, thickening the paths between food.
 
-   - **Hunger:** standing on a flake resets `fed` to `1`; otherwise it drops by `hunger` (`STEP / 6`, so 6 seconds without food). At `0`, the agent sleeps and unfed branches die back while agents wake near fed ones.
-   - **Smell:** below half fed, agents add food scent to their sensor readings; the hungrier they are, the stronger the pull.
-   - **Deposit:** drop size scales from `0.3×` when starving to `2×` when fully fed, thickening paths between food sources.
+   `veins` adds `oats.glowAt(uv)` for each flake's core and halo. The scene calls `oats.paint(frame.encoder)` after `scatter`, and the baker records work only when the flakes change. The scene returns `settings` and `pointing`:
 
-   In `veins`, add `oats.glowAt(uv)` to draw each food marker's core and halo. In `scene.ts`, call `oats.paint(frame.encoder)` after `scatter`: the baker records work only when the flakes change.
+   - `settings.values` starts from `{ ...TRAIL, sensorAngle: 30, sensorDistance: 35, food: 100 }`, and `settings.write()` passes them to `agents.set`, `trail.settings.write` and `oats.set`, converting degrees to radians.
+   - `pointing.press(x, y)` drops food through `oats.drop` at `sheetAt` of the tapped pixel.
+   - `settings.actions.regrow` clears the trail, scatters again and resets `born`, so `agents.grow(sim.time - born, 2)` starts over.
 
-   Return `settings` (panel values, `write`, and `regrow`) alongside `pointing.press(x, y)` to drop food at a tap using `sheetAt`. Track the last reset in `born` so `agents.grow(sim.time - born, 2)` restarts cleanly on `regrow`.
-
-   {/* prettier-ignore */}
-   ```ts twoslash title="scene.ts"
-   // @filename: ../../packages/typegpu-kit-examples/src/slime-mould/scene-tutorial-3.ts
-   import type { clock, Frame, Surface } from '@typegpu/kit';
-   import { d } from 'typegpu';
-   import type { createAgents } from './agents.ts';
-   import { sheetAt } from './agar.ts';
-   import type { Oats } from './oats.ts';
-   import { TRAIL, type Trail } from './trail.ts';
-   declare const surface: Surface, oats: Oats, trail: Trail, sim: clock.FixedStep;
-   declare const agents: ReturnType<typeof createAgents>, STEP: number, DEGREES: number;
-   declare let scattering: boolean, born: number;
-   export function createScene() {
-   // ---cut---
-   // Inside createScene, replacing the fixed settings writes
-   const values = { ...TRAIL, sensorAngle: 30, sensorDistance: 35, food: 100 };
-   const regrow = () => {
-     trail.clear();
-     scattering = true;
-     born = sim.time;
-   };
-   const agentValues = () => ({
-     count: 400_000,
-     sensorAngle: values.sensorAngle * DEGREES,
-     sensorDistance: values.sensorDistance,
-     turn: 45 * DEGREES,
-     speed: 1.2,
-     deposit: 0.5,
-     hunger: STEP / 6,
-   });
-   agents.set(agentValues());
-   oats.set(values.food);
-   const settings = {
-     values,
-     write() {
-       agents.set(agentValues());
-       trail.settings.write({ keep: 1 - values.decay, blur: values.blur });
-       oats.set(values.food);
-     },
-     actions: { regrow },
-   };
-   const pointing = {
-     press(x: number, y: number) {
-       const { width, height } = surface;
-       oats.drop(sheetAt(d.vec2f(x * width, y * height), d.vec2f(width, height)));
-     },
-   };
-   // ---cut-start---
-   return { settings, pointing, frame(frame: Frame) {}, destroy() {} };
-   }
-   // ---cut-end---
-   ```
-
-   `index.ts` connects them to the page in `attach`, which runs once the scene is built. [`web.pointer`](/kit/web/#pointer-input) sends taps to `pointing.press`. A panel from [lil-gui](https://lil-gui.georgealways.com/) gets a slider for each value and a button for `regrow`. Add lil-gui to the project:
+   In `index.ts`, `attach` sends taps through [`web.pointer`](/kit/web/#pointer-input) and builds a [lil-gui](https://lil-gui.georgealways.com/) panel. The host calls the function `attach` returns when it frees the scene.
 
    <Install add="lil-gui" />
 
-   When the host frees the scene, it calls the function that `attach` returns. Return one that removes both:
-
    ```ts twoslash title="index.ts"
    // @filename: ../../packages/typegpu-kit-examples/src/slime-mould/reader/scene.ts
-   import type { Frame, Surface } from '@typegpu/kit';
-   import type { TgpuRoot } from 'typegpu';
-   export declare function createScene(
-     root: TgpuRoot,
-     surface: Surface,
-   ): Promise<{
-     settings: {
-       values: { sensorAngle: number; sensorDistance: number; decay: number; food: number };
-       write(): void;
-       actions: { regrow(): void };
-     };
-     pointing: { press(x: number, y: number): void };
-     frame(frame: Frame): void;
-     destroy(): void;
-   }>;
+   export { createScene } from '../scene.ts';
    // @filename: ../../packages/typegpu-kit-examples/src/slime-mould/reader/index.ts
    // ---cut---
    import * as web from '@typegpu/kit/web';
@@ -846,9 +751,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
 
 7. **Map trail density to colour.**
 
-   A thread made by one agent and a hub of hundreds can differ a hundredfold in density. Mapping density directly to brightness cannot show both. `saturate(density)` makes dense threads the same flat orange. If you divide the density by a value large enough to tell the hubs apart, the fine threads become too dark.
-
-   Use `log(1 + density × GAIN)` to brighten faint trails while compressing dense ones. Divide by the same curve at `FULL`, or 18, to get a tone from 0 to 1. Use that tone to select a colour along a ramp. It runs from crimson for faint threads through red and orange to gold at the hubs.
+   A one-agent thread and a hub differ a hundredfold in density, so linear brightness either flattens the hubs or loses the threads. `log(1 + density × GAIN)`, divided by its value at `FULL`, gives a tone from 0 to 1 that picks a colour along a ramp from crimson through red and orange to gold.
 
    <ToneColour />
 
@@ -897,9 +800,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
    // ---cut-end---
    ```
 
-   Smoothing the trail with a 5-tap cross filter before applying the log curve prevents single drops from looking grainy.
-
-   Store `light` and `pulse` in a `Look` uniform initialized from `VEINS = { light: 1, pulse: 1 }`, spread `VEINS` into `values`, and wire a `light` slider (`0` to `2`) that writes `veins.look`. Keep `linearToSrgb` until the final pass takes over in step 8.
+   A 5-tap cross filter keeps single drops from looking grainy. `light` and `pulse` live in a `Look` uniform from `VEINS = { light: 1, pulse: 1 }`, spread into `values` with a `light` slider that writes `veins.look`.
 
    <ExampleFigure
      example="slime-mould"
@@ -910,11 +811,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
 
 8. **Add pulse, bloom and tone mapping.**
 
-   In living Physarum, cytoplasm flows back and forth through the veins every minute or two. Represent that motion with a brightness wave that travels outward along the thick branches every 3.5 seconds:
-
-   - Decrease its phase with distance from the centre so the wave travels outward.
-   - Vary the phase with angle to bend each wavefront slightly.
-   - Use `smoothstep` to keep the pulse in dense branches, leaving fine threads still.
+   Cytoplasm in living Physarum flows back and forth through the veins. A brightness wave travels outward along the thick branches every 3.5 seconds: its phase falls with distance from the centre, bends a little with angle, and `smoothstep` keeps it off the fine threads.
 
    {/* prettier-ignore */}
    ```ts twoslash title="veins.ts"
@@ -943,21 +840,14 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
    // ---cut-end---
    ```
 
-   `at` is `sheetAt(pixel.xy, world.$.size)`. `world.$.time` holds elapsed simulation seconds, written by the scene as in step 2. Add `pulse` to `values` and its uniform write, with a slider from 0 to 2.
-
-   Let the brightest hubs exceed the canvas's range. Assign the last gold mix to `color`. Then return it brightened, up to 2.2 times gold where the trail is densest:
+   `at` is `sheetAt(pixel.xy, world.$.size)`. Add a `pulse` slider from 0 to 2. Then let the densest hubs pass the canvas's range, up to 2.2 times gold:
 
    ```ts
    color = std.mix(color, GOLD, std.smoothstep(0.75, 1, tone));
    return color * (1 + 1.2 * std.smoothstep(0.85, 1.2, tone));
    ```
 
-   The canvas holds colour values from 0 to 1 and clips anything brighter. Draw into an `hdr` [render target](/kit/targets/) with the `rgba16float` format to keep values above 1. Finish the frame with two passes from [`@typegpu/kit`](/kit/finish/):
-
-   - **[Bloom](/kit/finish/#bloom)** blurs what is brighter than its `threshold` into a wide, soft glow, as a camera lens does.
-   - **The final pass** adds bloom, maps brightness into the canvas's range of 0 to 1, darkens the corners and encodes sRGB. Return linear colours from the agar and veins fragment functions, without `linearToSrgb`.
-
-   In the figure, each disc is twice as bright as the previous one. Change the threshold to choose which discs glow.
+   The canvas clips values above 1, so draw into an `rgba16float` `hdr` [render target](/kit/targets/) and finish with two passes from [`@typegpu/kit`](/kit/finish/). **[Bloom](/kit/finish/#bloom)** blurs what passes its `threshold` into a soft glow. **The final pass** adds it, maps brightness into 0 to 1, darkens the corners and encodes sRGB, so agar and veins drop `linearToSrgb`. In the figure, each disc is twice as bright as the last.
 
    <Bloom />
 
@@ -1011,9 +901,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
    // ---cut-end---
    ```
 
-   Draw only the final pass into the canvas: `final.record` opens its pass, draws and ends it. On resize, `screen.fit()` rebuilds the HDR target and returns `true`, which triggers `world.patch` with the new dimensions.
-
-   [`pipelines.compile`](/kit/pipelines/) warms all seven helpers in parallel before frame 1, and `destroy` frees `screen`, `oats`, `trail`, `agents` and `glow`. For a `glow` slider, add `glow: 1` to `values` and patch `final.settings` with `glowIntensity: 0.2 * values.glow` in `settings.write`.
+   `final.record` opens, draws and ends its own pass on the canvas. On resize, `screen.fit()` rebuilds the target and returns `true`. [`pipelines.compile`](/kit/pipelines/) compiles all seven helpers in parallel before the first frame. A `glow` slider patches `final.settings` with `glowIntensity: 0.2 * values.glow`.
 
    <Hidden card="slime-mould">
      <ExampleFigure
@@ -1040,14 +928,12 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
 
 </FileTree>
 
-The example exposes more settings and describes its controls for the example page. Your `index.ts` attaches the panel and taps.
-
 ## Next
 
 Things to try in the example:
 
-- Add a second species with its own buffer. Let its agents sense their own trail and avoid the first species' trail.
-- Make food run out by lowering a flake's strength while agents eat on it. The mould should move on.
-- Raise the count toward its million on a fast GPU, or lower it on a phone, and see how the network's grain changes.
+- Add a second species with its own buffer that follows its own trail and avoids the first.
+- Lower a flake's strength while agents eat on it, so the mould moves on.
+- Raise the count toward a million on a fast GPU, or lower it on a phone, and watch the network's grain change.
 
 [Domino run](/tutorials/domino-run/) builds a 3D scene with 1 474 dominoes that fall on the GPU from the one you tap. [Write a module](/tutorials/write-a-module/) builds a module of your own and tests it.

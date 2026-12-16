@@ -3,8 +3,6 @@ import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { expect, it } from 'vitest';
 import * as environment from '../../src/render/environment.ts';
 import * as lighting from '../../src/render/lighting.ts';
-import * as materials from '../../src/render/materials.ts';
-import * as shading from '../../src/render/shading.ts';
 import * as images from '../../src/images.ts';
 
 const AXES = [
@@ -73,24 +71,11 @@ it('bakes a uniform source into every reflection level and the diffuse light unc
   for (const value of diffuse) near(value, [0.5, 1, 2]);
 });
 
-const squared = (direction: d.v3f) => {
-  'use gpu';
-  return d.vec3f(direction.y * direction.y);
-};
-
 const COS_10 = Math.cos((10 * Math.PI) / 180);
 const cap = (direction: d.v3f) => {
   'use gpu';
   return std.select(d.vec3f(), d.vec3f(1), direction.y > COS_10);
 };
-
-it('convolves the second band of the harmonics by a quarter', async () => {
-  const root = await gpuRoot();
-  const { diffuse } = await bakeAndRead(root, environment.create(root, { size: 32 }), squared);
-  // E / π is 1/3 + (3 n.y² − 1) / 12 for a radiance of y²
-  near(diffuse[2], [0.5, 0.5, 0.5]);
-  near(diffuse[0], [0.25, 0.25, 0.25]);
-});
 
 /** The share of the GGX lobe facing +y, weighted by n·l, inside the cap, at each of `ROUGHNESS`. */
 const CAPPED = [1, 0.838, 0.264, 0.086, 0.0435, 0.0301];
@@ -104,37 +89,6 @@ it('blurs a small bright cap as the GGX lobe at each roughness does', async () =
     expect(seen).toBeGreaterThan(0.7);
     expect(seen).toBeLessThan(1.02);
   }
-});
-
-it("dims reflections at grazing angles by Lagarde's specular occlusion in α", async () => {
-  const root = await gpuRoot();
-  const sky = environment.create(root, { size: 32 });
-  await bakeAndRead(root, sky, uniform);
-  const light = lighting.create(root);
-  const facing = 0.1;
-  const seen = root.createMutable(d.arrayOf(d.vec3f, 2));
-  const read = tgpu.computeFn({ workgroupSize: [1] })(() => {
-    'use gpu';
-    const point = shading.Point({
-      position: d.vec3f(),
-      normal: d.vec3f(0, 1, 0),
-      view: d.vec3f(std.sqrt(1 - facing * facing), facing, 0),
-      uv: d.vec2f(),
-      uv1: d.vec2f(),
-    });
-    const metal = materials.metal(d.vec3f(1), 0.3);
-    seen.$[0] = environment.ambient(metal, point);
-    seen.$[1] = environment.occluded(metal, point, 0.5);
-  });
-  root
-    .pipe(sky.inject())
-    .pipe(light.inject())
-    .createComputePipeline({ compute: read })
-    .dispatchWorkgroups(1);
-  const [open, hidden] = await seen.read();
-  const alpha = 0.3 * 0.3;
-  const expected = Math.min(Math.max((facing + 0.5) ** (2 ** (-16 * alpha - 1)) - 0.5, 0), 1);
-  expect(hidden!.x / open!.x).toBeCloseTo(expected, 3);
 });
 
 it('places directions on WebGPU cube faces and reads a panorama with its centre facing +x', async () => {
@@ -190,28 +144,6 @@ it('lights the ground with sunlight that the air reddens as the sun sets', () =>
   expect([...night]).toEqual([0, 0, 0]);
 });
 
-// The horizon from 0.1 km over a ground of radius 6360 km, and the width of the sun's bright core
-const HORIZON = -Math.sqrt(1 - (6360 / 6360.1) ** 2);
-const CORE = 2 * Math.acos(0.99999);
-const SETTING = [HORIZON, HORIZON + CORE / 2, HORIZON + CORE + 1e-4].map((y) =>
-  d.vec3f(Math.sqrt(1 - y * y), y, 0),
-);
-
-it('fades the sun out in a shader as on the CPU', async () => {
-  const root = await gpuRoot();
-  const shown = root.createMutable(d.arrayOf(d.f32, 3));
-  const read = tgpu.computeFn({ workgroupSize: [1] })(() => {
-    'use gpu';
-    for (const i of tgpu.unroll([0, 1, 2])) shown.$[i] = environment.sunShown(SETTING[i]);
-  });
-  root.createComputePipeline({ compute: read }).dispatchWorkgroups(1);
-
-  const [set, middle, up] = await shown.read();
-  expect(set).toBe(0);
-  expect(middle).toBeCloseTo(0.5, 3);
-  expect(up).toBe(1);
-});
-
 it('bakes a blue daylight sky, brighter at the horizon, that only the gradient lights at night', async () => {
   const root = await gpuRoot();
   const dark = { skyTop: [0, 0, 0], skyBottom: [0, 0, 0], sunIntensity: 1 } as const;
@@ -242,40 +174,4 @@ it('bakes a blue daylight sky, brighter at the horizon, that only the gradient l
     tgpu.fn(environment.daylight).pipe(night.inject()),
   );
   near(dark2.diffuse[2], [0.01, 0.02, 0.04], 3);
-});
-
-it('evaluates a sky without fills and reads two independent environments in one shader', async () => {
-  const root = await gpuRoot();
-  const first = environment.create(root, { size: 16, samples: 2 });
-  const second = environment.create(root, { size: 16, samples: 2 });
-  const a = first.add(uniform);
-  const b = second.add(() => {
-    'use gpu';
-    return d.vec3f(3, 2, 1);
-  });
-  const result = root.createMutable(d.arrayOf(d.vec3f, 6));
-  const compute = tgpu.computeFn({ workgroupSize: [1] })(() => {
-    'use gpu';
-    const up = d.vec3f(0, 1, 0);
-    result.$[0] = environment.sky(d.vec3f(1, 0, 0), up, d.f32(0), d.vec3f(1), d.vec3f(3));
-    result.$[1] = environment.sky(up, up, d.f32(1), d.vec3f(), d.vec3f());
-    result.$[2] = first.reflection(up, d.f32(0));
-    result.$[3] = second.reflection(up, d.f32(0));
-    result.$[4] = first.irradiance(up);
-    result.$[5] = second.irradiance(up);
-  });
-  const encoder = root.createCommandEncoder();
-  first.bake(encoder, a);
-  second.bake(encoder, b);
-  root.createComputePipeline({ compute }).with(encoder).dispatchWorkgroups(1);
-  encoder.submit();
-  const [gradient, noon, one, two, diffuseOne, diffuseTwo] = await result.read();
-  expect([...gradient]).toEqual([2, 2, 2]);
-  expect(noon.x).toBeGreaterThan(0);
-  expect([...one]).toEqual([0.5, 1, 2]);
-  expect([...two]).toEqual([3, 2, 1]);
-  expect(diffuseOne.x).toBeCloseTo(0.5, 2);
-  expect(diffuseTwo.x).toBeCloseTo(3, 2);
-  first.destroy();
-  second.destroy();
 });

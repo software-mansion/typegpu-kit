@@ -9,16 +9,16 @@ import Rules from '../../../components/site/Rules.astro';
 import Cadence from '../../../components/viz/Cadence.astro';
 import FixedStep from '../../../components/viz/FixedStep.astro';
 
-Display rates vary, and a resumed tab can have a long first frame. A simulation that uses frame time can behave differently at each rate. With a **fixed step**, the simulation advances in steps of one set length, and `clock.fixedStep` tells you how many to run this frame. A **cadence** tells you when work that runs less often is due. Easing and springs move values at the same pace at any rate.
+A simulation stepped by frame time behaves differently at each display rate. With a **fixed step** it advances in steps of one length, and `clock.fixedStep` says how many to run this frame. A **cadence** says when rarer work is due, and easing and springs keep their pace at any rate.
 
 <Hidden card="benthos">
   <FixedStep />
 </Hidden>
 
 ```ts twoslash
-import { tgpu, type TgpuComputePass } from 'typegpu';
-import { frames } from '@typegpu/kit';
-const root = await tgpu.init();
+import type { TgpuComputePass } from 'typegpu';
+import type { Frame } from '@typegpu/kit';
+declare const frame: Frame;
 declare const physics: { step(pass: TgpuComputePass): void };
 declare const gi: { step(pass: TgpuComputePass, dt: number): void };
 // ---cut---
@@ -27,33 +27,25 @@ import { clock } from '@typegpu/kit';
 const sim = clock.fixedStep({ step: 1 / 120, maxSteps: 4 });
 const giCadence = clock.cadence({ every: 4 });
 
-frames.create(root, (frame) => {
-  const pass = frame.encoder.beginComputePass();
-  for (let steps = sim.update(frame.dt); steps > 0; steps--) physics.step(pass);
-  if (giCadence.due(frame.dt)) gi.step(pass, giCadence.dt);
-  pass.end();
-});
+const pass = frame.encoder.beginComputePass();
+for (let steps = sim.update(frame.dt); steps > 0; steps--) physics.step(pass);
+if (giCadence.due(frame.dt)) gi.step(pass, giCadence.dt);
+pass.end();
 ```
 
 ## Fixed step
 
 <Rules>
 
-- **Steps a frame** `update(dt)` returns the number of steps to run, capped at `maxSteps`, which defaults to 4. Time left over carries to the next frame, up to another `maxSteps` steps' worth. The rest is dropped, so catch-up work stays bounded. You need no extra clamp on `dt`, since this cap and [`frames.animate`](/kit/frames/#running-the-loop)'s `maxDt` already bound a long frame.
-- **Fixed length** Every step lasts `step`. A GPU simulation can bake that length into its kernel and dispatch the kernel once per step, all in one pass. A value that changes per step comes from [a count of the steps](#a-value-per-step).
-- **Time** Write `time` to a uniform for animation that follows the simulation.
-- **Changing the step** Set `step` to change the length, for example to fit a fixed number of steps into a beat of adjustable length. The next `update` that advances the clock counts steps of the new length from the time it carries and the time it adds. It returns at most `maxSteps`. [Particles](/kit/particles/) and [machines](/kit/machines/) read the step once, when created.
-- **Steady frames** With `steady: true`, a frame that takes longer than both frames before it counts only as long as the longer of those two. A single slow frame then adds no time for the simulation to catch up on.
-- **Between steps** Write `ahead` to a uniform once per frame to extrapolate along an object's velocity. [Particles](/kit/particles/) take the fixed step and write their own value.
+- **Steps a frame** `update(dt)` returns the steps to run, at most `maxSteps`, 4 by default, carrying up to another `maxSteps` of leftover time and dropping the rest; with [`frames.animate`](/kit/frames/#running-the-loop)'s `maxDt`, no extra clamp is needed.
+- **Fixed length** A kernel can bake in `step` and dispatch once per step in one pass; per-step values come from [a count of the steps](#a-value-per-step). Write `time` to a uniform for animation that follows the simulation, and `ahead` to extrapolate between steps.
+- **Changing the step** Setting `step`, say to fit steps into an adjustable beat, takes effect at the next advancing `update`. [Particles](/kit/particles/) and [machines](/kit/machines/) read it once, when created. With `steady: true`, a frame longer than both before it counts as the longer of those, so one slow frame adds no catch-up.
 
 </Rules>
 
 ## A value per step
 
-A queue write such as `buffer.write` enters the queue when you call it. Encoded commands enter the queue at submit. All writes made before that submit run before its first command, including writes made after recording a pass that reads them.
-
-:::caution[A uniform written per step]
-All the steps of a frame read the last value written:
+A queue write such as `buffer.write` runs before every command of the next submit, even one recorded earlier, so all of a frame's steps read the last value written:
 
 ```ts del={2}
 for (let steps = sim.update(dt); steps > 0; steps--) {
@@ -62,14 +54,12 @@ for (let steps = sim.update(dt); steps > 0; steps--) {
 }
 ```
 
-:::
-
-Count steps on the GPU. A dispatch that increments a counter after each step gives every step its own number. Use it to derive time, seed randomness or select a buffer from a pair.
+Count steps on the GPU instead: a dispatch that increments a counter after each step gives every step its own number, for time, seeds or picking a buffer from a pair.
 
 ```ts twoslash
-import { clock, frames } from '@typegpu/kit';
-import { d, tgpu, type TgpuComputePass } from 'typegpu';
-const root = await tgpu.init();
+import { clock, type Frame } from '@typegpu/kit';
+import { d, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+declare const root: TgpuRoot, frame: Frame;
 declare const field: { step(pass: TgpuComputePass): void };
 // ---cut---
 const STEP = 1 / 120;
@@ -89,23 +79,19 @@ const stepTime = () => {
   return d.f32(count.$) * STEP;
 };
 
-frames.create(root, (frame) => {
-  const pass = frame.encoder.beginComputePass();
-  for (let steps = sim.update(frame.dt); steps > 0; steps--) {
-    field.step(pass);
-    pass.setPipeline(counting);
-    pass.dispatchWorkgroups(1);
-  }
-  pass.end();
-});
+const pass = frame.encoder.beginComputePass();
+for (let steps = sim.update(frame.dt); steps > 0; steps--) {
+  field.step(pass);
+  pass.setPipeline(counting);
+  pass.dispatchWorkgroups(1);
+}
+pass.end();
 ```
 
-- A kernel calls `stepTime` directly. A module that reads its time through an accessor gets the step's own time when you fill the accessor with it, as in `root.with(time, stepTime)`.
-- Seed with the count, `randf.seed2(d.vec2f(i, count.$))`, and take the current half of a pair from `count.$ & 1`.
-- A kernel can't read the count in the same dispatch that advances it, because its threads run in no set order. If the step's last kernel doesn't read the count, its thread 0 can advance it, saving a dispatch.
-- Upload CPU-computed per-step values, such as body positions, in one array per frame. Include `first`, the step count at the frame's start, tracked on the CPU. Each step reads its value at `count.$ - first`.
+- Kernels call `stepTime`, or fill a module's time accessor with it: `root.with(time, stepTime)`. Seed with `randf.seed2(d.vec2f(i, count.$))` and pick a pair's half with `count.$ & 1`.
+- A dispatch can't read the count it advances, but a last kernel that doesn't read it can advance it from thread 0. Upload CPU per-step values, such as body positions, as one array a frame with `first`, the count at the frame's start; each step reads `count.$ - first`.
 
-Values that change between the passes of one algorithm belong inside its module. The [jump flood](/examples/jump-flood/) uses a different step size in each of ten passes. It uses an immediate when `root.enabledWgslLanguageFeatures` includes `immediate_address_space`, or a bind group per pass otherwise. If neither approach works, [submit per step](/kit/frames/#submitting-early).
+Values that change between one algorithm's passes belong in its module: the [jump flood](/examples/jump-flood/) varies its step over ten passes with an immediate under `immediate_address_space`, or a bind group per pass. Failing both, [submit per step](/kit/frames/#submitting-early).
 
 ## Cadences
 
@@ -113,18 +99,15 @@ Values that change between the passes of one algorithm belong inside its module.
 
 <Rules>
 
-- **By frames** `{ every: n }` runs on every `n`th frame, so its rate follows the display. `every: 4` runs 15 times per second at 60 Hz and 36 times at 144 Hz.
-- **By rate** `{ hz: rate }` schedules a tick every `1 / rate` seconds. It uses the current frame's duration to choose the frame closest to the tick. At 60 fps, `hz: 25` gives gaps of two or three frames. After a stall it runs once and starts the schedule again.
-- **Resetting** Call `reset()` when resuming work after a condition changes, such as global illumination after scene geometry settles.
-- **Invalid values** Values that would run once or never, such as `hz: 0` or `maxSteps: 0`, throw a `RangeError`.
+- **By frames** `{ every: n }` follows the display: `every: 4` is 15 Hz at 60 Hz and 36 Hz at 144 Hz.
+- **By rate** `{ hz: rate }` picks the frame nearest each `1 / rate` tick, so `hz: 25` at 60 fps gaps two or three frames, and restarts after a stall.
+- **Resetting** `reset()` restarts work after a change, such as GI once geometry settles. Values that would run once or never, such as `hz: 0` or `maxSteps: 0`, throw a `RangeError`.
 
 </Rules>
 
-Use an `if` in the recorder for work controlled by a flag or trigger.
-
 ## Easing towards a goal
 
-A value that moves a fixed fraction of the way to its goal each frame moves faster at 144 Hz than at 60 Hz. `clock.ease(dt, rate)` returns the fraction for a frame `dt` seconds long, `1 - Math.exp(-dt * rate)`, so the gap closes at the same pace at any frame rate:
+A fixed fraction a frame moves faster at 144 Hz than at 60 Hz. `clock.ease(dt, rate)` returns `1 - Math.exp(-dt * rate)`, closing the gap at the same pace at any rate, as [cameras](/kit/cameras/#goal-and-update) do:
 
 ```ts twoslash
 import type { Frame } from '@typegpu/kit';
@@ -138,17 +121,10 @@ import { clock } from '@typegpu/kit';
 follow += (goal - follow) * clock.ease(frame.dt, 8);
 ```
 
-[Cameras](/kit/cameras/#goal-and-update) ease towards their goal the same way.
-
 ## Springs
 
-A spring follows its target with speed of its own, so it overshoots and settles where easing only slows down. Knock it by adding to its `velocity`. `clock.spring` solves the motion exactly for each step, so it settles the same at any frame rate and stays stable through a long frame.
-
-- `damping` of `2 * Math.sqrt(stiffness)` settles fastest without overshooting. Lower values bounce.
-- A vector spring moves the array or vector you pass as `value` in place and allocates nothing per step.
-- Set `value` to jump. The spring keeps its `velocity`.
+A spring has speed of its own, so it overshoots and settles; knock it through its `velocity`. `clock.spring` solves each step exactly, stable at any rate and through long frames. `damping` of `2 * Math.sqrt(stiffness)` settles fastest without bouncing. A vector spring moves the `value` you pass in place, without allocating, and setting `value` jumps while keeping `velocity`.
 
 ## Limits
 
-- A `hz` run can come up to half a frame early, so `hz` sets an average rate. Work that needs a minimum gap checks `dt`.
-- Cadences don't stagger their phases. Work at the same rate or at rates that divide each other runs in the same frames. For example, 10, 20 and 30 Hz work all runs every 100 ms.
+- A `hz` run can come half a frame early; check `dt` for a minimum gap. Cadences don't stagger: 10, 20 and 30 Hz work all lands every 100 ms.

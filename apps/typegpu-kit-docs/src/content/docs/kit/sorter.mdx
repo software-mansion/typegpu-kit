@@ -7,17 +7,16 @@ modules: [kit/sorter]
 import Hidden from '../../../components/album/Hidden.astro';
 import RadixPasses from '../../../components/viz/RadixPasses.astro';
 
-Blended splats and particles draw back to front, so their order changes whenever the camera moves. A list drawn by depth, or rows grouped by a cell or a material, needs the same thing: keys a kernel wrote, sorted, with the index of each key's row beside it. `sorter.create` sorts a buffer of keys in a compute pass of your frame, and moves a payload buffer with them. Keys that compare equal keep their order.
+Blended splats draw back to front, re-sorted as the camera moves, and rows group by cell or material the same way. `sorter.create` sorts a buffer of keys a kernel wrote in your frame's compute pass, stably, moving a payload such as row indices with them.
 
 <Hidden card="splat-world">
   <RadixPasses />
 </Hidden>
 
 ```ts twoslash
-import { d, tgpu, type TgpuComputePipeline } from 'typegpu';
-import { frames } from '@typegpu/kit';
-const root = await tgpu.init();
-declare const depthPipeline: TgpuComputePipeline;
+import { d, type TgpuComputePipeline, type TgpuRoot } from 'typegpu';
+import type { Frame } from '@typegpu/kit';
+declare const root: TgpuRoot, frame: Frame, depthPipeline: TgpuComputePipeline;
 // ---cut---
 import { sorter } from '@typegpu/kit';
 
@@ -32,31 +31,22 @@ const backToFront = sorter.create(root, depths, {
   direction: 'descending',
 });
 
-frames.create(root, (frame) => {
-  const compute = frame.encoder.beginComputePass();
-  compute.setPipeline(depthPipeline); // writes each splat's depth and its index
-  compute.dispatchWorkgroups(COUNT / 64);
-  backToFront.sort(compute);
-  compute.end();
-  // ... draw splat `order[i]` as instance i
-});
+const compute = frame.encoder.beginComputePass();
+compute.setPipeline(depthPipeline); // writes each splat's depth and its index
+compute.dispatchWorkgroups(COUNT / 64);
+backToFront.sort(compute); // then draw splat `order[i]` as instance i
+compute.end();
 ```
 
 ## Keys
 
-Keys are `u32`, `i32` or `f32`. The sort takes eight bits of the key a pass, lowest first, so `keyBits` sets its cost:
-
-- Integer keys within a known `range` sort in the bits `max - min` needs. Ids below 1 000 take 10 bits, two passes.
-- `f32` keys with a `range` sort in `2^keyBits` even steps. Keys within one step keep their order, so 16 bits suffice for depths on a screen.
-- Without `range`, a key sorts in all 32 bits, four passes. Negative `i32` and `f32` keys sort below positive ones.
+Keys are `u32`, `i32` or `f32`, sorted eight bits a pass, so `keyBits` sets the cost. Integers within a `range` take the bits `max - min` needs, 10 for ids below 1 000; `f32` keys with a `range` sort in `2^keyBits` steps, 16 bits enough for screen depths; without one, all 32 bits, negatives first.
 
 ## Payload and outputs
 
-`values` moves with the keys, element for element. It is usually each key's index, which a later kernel or draw reads its row through. The sort runs in place by default. With `out`, it writes the sorted keys and payload to other buffers and leaves `keys` and `values` as they were; this also saves the copy back that an odd number of passes ends with in place.
-
-`sort(pass)` records a count, a scan and a scatter per eight bits, and sets its own pipelines and bind groups. Record it in a compute pass after the kernel that writes the keys.
+`values` moves with the keys, usually each key's row index. The sort runs in place, or with `out` into other buffers, which also saves the copy back after an odd number of passes. `sort(pass)` records a count, scan and scatter per eight bits with its own pipelines, after the kernel that writes the keys.
 
 ## Limits
 
-- Every sort covers the whole buffer. Give unused slots a key that sorts last, as [`grid.radix`](/kit/grid/#choosing-a-binning) does for empty slots.
-- A sorter holds a second copy of the keys and payload to sort through, and 1 KB of counts per 2 048 keys.
+- Every sort covers the whole buffer, so give unused slots a key that sorts last, as [`grid.radix`](/kit/grid/#choosing-a-binning) does.
+- A sorter holds a second copy of keys and payload, and 1 KB of counts per 2 048 keys.

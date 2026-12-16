@@ -164,14 +164,17 @@ function scene(root: TgpuRoot) {
   return { root, screen, jitter, pass, view, placed, fill, meshes };
 }
 
-async function read(root: TgpuRoot, texture: GPUTexture, bytes: number) {
+async function read(root: TgpuRoot, texture: GPUTexture, bytes: number, layer = 0) {
   const row = 256;
   const buffer = root.device.createBuffer({
     size: row * SIZE,
     usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
   });
   const encoder = root.device.createCommandEncoder();
-  encoder.copyTextureToBuffer({ texture }, { buffer, bytesPerRow: row }, [SIZE, SIZE]);
+  encoder.copyTextureToBuffer({ texture, origin: { z: layer } }, { buffer, bytesPerRow: row }, [
+    SIZE,
+    SIZE,
+  ]);
   root.device.queue.submit([encoder.finish()]);
   await buffer.mapAsync(GPUMapMode.READ);
   const data = buffer.getMappedRange().slice(0);
@@ -195,8 +198,8 @@ async function sampled(root: TgpuRoot, screen: ReturnType<typeof scene>['screen'
 // The triangles' middles are at clip x -0.5 and 0.5, pixels 8 and 24; row 17 is clip y -0.09.
 // Panned right by 0.1, they move to pixels 6 and 22.
 
-it('writes motion from last frame through the camera and the instances, without the jitter', async () => {
-  const { root, screen, jitter, pass, view, placed, meshes } = scene(await gpuRoot());
+it('writes motion through the camera and instances without the jitter, reprojects the camera alone, and lands writes at a record', async () => {
+  const { root, screen, jitter, pass, view, placed, fill, meshes } = scene(await gpuRoot());
   // A pipeline of its own, built by the description.
   const glow = pass.without(pass.outputs.motion, pass.outputs.id).pipeline({
     Vertex: GlowVertex,
@@ -206,58 +209,6 @@ it('writes motion from last frame through the camera and the instances, without 
     blend: add,
     depthStencil: { depthWriteEnabled: false, depthCompare: 'always' },
   });
-
-  let withGlow = false;
-  const loop = frames.create(root, (frame) => {
-    placed.record(frame);
-    const drawing = pass.begin(frame.encoder);
-    meshes.draw(drawing);
-    drawing.end();
-    if (withGlow) {
-      const late = pass.begin(frame.encoder, { clear: false });
-      late.setPipeline(glow);
-      late.draw(3, 1);
-      late.end();
-    }
-  });
-  const frame = (glowing: boolean) => {
-    withGlow = glowing;
-    loop.run(0);
-  };
-
-  // The first instance moves left by 0.2; the camera holds still.
-  placed.write([d.vec3f(-0.5, 0, 0), d.vec3f(0.5, 0, 0)]);
-  jitter.write(d.vec2f(0.03, -0.02));
-  view.write(from(0), mat4.identity());
-  frame(false);
-  const first = await sampled(root, screen);
-
-  // The camera pans right by 0.1; the instances hold still. Another jitter, and the glow.
-  jitter.write(d.vec2f(-0.03, 0.02));
-  view.write(from(0.1), mat4.identity());
-  frame(true);
-  const second = await sampled(root, screen);
-  const colorAt = (await read(root, root.unwrap(screen.hdr.output), 4))(6, 17);
-  const color = [0, 1, 2, 3].map((i) => colorAt.getUint8(i));
-
-  // Last frame minus this one: the first instance was 0.2 to the right, 0.1 in UV.
-  expect(first.motion(8, 17)[0]).toBeCloseTo(0.1, 5);
-  expect(first.motion(8, 17)[1]).toBeCloseTo(0, 5);
-  expect(first.motion(24, 17)[0]).toBeCloseTo(0, 5);
-  expect([first.id(8, 17), first.id(24, 17), first.id(16, 2)]).toEqual([1, 2, 0xffffffff]);
-  // Both were 0.1 to the right, 0.05 in UV; the glow left the motion and the ids as they were.
-  expect(second.motion(6, 17)[0]).toBeCloseTo(0.05, 5);
-  expect(second.motion(22, 17)[0]).toBeCloseTo(0.05, 5);
-  expect([second.id(6, 17), second.id(22, 17)]).toEqual([1, 2]);
-  // The glow's quarter of red over the triangle's half grey.
-  expect(color[0]).toBeGreaterThanOrEqual(190);
-  expect(color[0]).toBeLessThanOrEqual(192);
-  expect(color.slice(1)).toEqual([128, 128, 255]);
-  root.destroy();
-});
-
-it('reprojects what only the camera moves, and shows a write only after a record', async () => {
-  const { root, screen, jitter, pass, view, placed, fill, meshes } = scene(await gpuRoot());
   const plane = pass
     .without(pass.outputs.id)
     .instead(pass.outputs.motion, reprojection)
@@ -269,51 +220,64 @@ it('reprojects what only the camera moves, and shows a write only after a record
       inject: fill,
       draw: (begun) => begun.draw(3, 1),
     });
-
-  let recording = true;
+  let [recording, glowing] = [true, false];
   const loop = frames.create(root, (frame) => {
     if (recording) placed.record(frame);
     const drawing = pass.begin(frame.encoder);
     plane.draw(drawing);
     meshes.draw(drawing);
     drawing.end();
+    if (!glowing) return;
+    const late = pass.begin(frame.encoder, { clear: false });
+    late.setPipeline(glow);
+    late.draw(3, 1);
+    late.end();
   });
-  const frame = (record = true) => {
-    recording = record;
+  const frame = async (pan: number, shake: d.v2f, record = true, lit = false) => {
+    [recording, glowing] = [record, lit];
+    jitter.write(shake);
+    view.write(from(pan), mat4.identity());
     loop.run(0);
+    return sampled(root, screen);
   };
 
   // The first instance moves left by 0.2; the camera holds still.
   placed.write([d.vec3f(-0.5, 0, 0), d.vec3f(0.5, 0, 0)]);
-  jitter.write(d.vec2f(0.03, -0.02));
-  view.write(from(0), mat4.identity());
-  frame();
-  const first = await sampled(root, screen);
-  // The camera pans right by 0.1.
-  jitter.write(d.vec2f(-0.03, 0.02));
-  view.write(from(0.1), mat4.identity());
-  frame();
-  const second = await sampled(root, screen);
-  // Nothing moves.
-  jitter.write(d.vec2f(0.01, 0.01));
-  view.write(from(0.1), mat4.identity());
-  frame();
-  const third = await sampled(root, screen);
+  const first = await frame(0, d.vec2f(0.03, -0.02));
+  // The camera pans right by 0.1; the instances hold still. Another jitter, and the glow.
+  const second = await frame(0.1, d.vec2f(-0.03, 0.02), true, true);
+  const colorAt = (await read(root, root.unwrap(screen.hdr.output), 4))(6, 17);
+  const third = await frame(0.1, d.vec2f(0.01, 0.01));
   // The first instance moves back, but no `record` lands it.
   placed.write([d.vec3f(-0.3, 0, 0), d.vec3f(0.5, 0, 0)]);
-  view.write(from(0.1), mat4.identity());
-  frame(false);
-  const fourth = await sampled(root, screen);
+  const fourth = await frame(0.1, d.vec2f(0.01, 0.01), false);
 
-  expect(first.motion(8, 17)[0]).toBeCloseTo(0.1, 5);
-  expect(first.motion(16, 4)[0]).toBeCloseTo(0, 5);
-  // The plane above the triangles moved with the camera, as they did.
-  expect(second.motion(6, 17)[0]).toBeCloseTo(0.05, 5);
-  expect(second.motion(16, 4)[0]).toBeCloseTo(0.05, 5);
-  expect([second.id(6, 17), second.id(16, 4)]).toEqual([1, 0xffffffff]);
-  expect(third.motion(6, 17)[0]).toBeCloseTo(0, 5);
-  expect(third.motion(16, 4)[0]).toBeCloseTo(0, 5);
-  expect([fourth.id(6, 17), fourth.motion(6, 17)[0]]).toEqual([1, expect.closeTo(0, 5)]);
+  // Last frame minus this one: the first instance was 0.2 to the right, 0.1 in UV.
+  expect(first.motion(8, 17)).toEqual([expect.closeTo(0.1, 5), expect.closeTo(0, 5)]);
+  expect([first.motion(24, 17)[0], first.motion(16, 4)[0]]).toEqual([
+    expect.closeTo(0, 5),
+    expect.closeTo(0, 5),
+  ]);
+  expect([first.id(8, 17), first.id(24, 17), first.id(16, 2)]).toEqual([1, 2, 0xffffffff]);
+  // Everything was 0.1 to the right, 0.05 in UV, the plane above the triangles too; the glow left
+  // the motion and the ids as they were.
+  for (const [x, y] of [
+    [6, 17],
+    [22, 17],
+    [16, 4],
+  ])
+    expect(second.motion(x, y)[0]).toBeCloseTo(0.05, 5);
+  expect([second.id(6, 17), second.id(22, 17), second.id(16, 4)]).toEqual([1, 2, 0xffffffff]);
+  // The glow's quarter of red over the triangle's half grey.
+  const color = [0, 1, 2, 3].map((i) => colorAt.getUint8(i));
+  expect(color[0]).toBeGreaterThanOrEqual(190);
+  expect(color[0]).toBeLessThanOrEqual(192);
+  expect(color.slice(1)).toEqual([128, 128, 255]);
+  for (const sample of [third, fourth]) {
+    expect(sample.motion(6, 17)[0]).toBeCloseTo(0, 5);
+    expect(sample.motion(16, 4)[0]).toBeCloseTo(0, 5);
+  }
+  expect(fourth.id(6, 17)).toBe(1);
   root.destroy();
 });
 
@@ -331,15 +295,14 @@ const halfOf = (vertex: d.Infer<typeof Plane>) => {
   return Depth({ depth: 0.5 });
 };
 
-it('writes depth alone, a drawing’s own depth with the bias added, and no colour', async () => {
+it('writes depth alone with the bias, casts a cut-out into it, and draws own depth into colour alone', async () => {
   const root = await gpuRoot();
-  const map = targets.create(
-    root,
-    { width: SIZE, height: SIZE },
-    { depth: { format: 'depth32float', sampled: true } },
-  );
-  map.fit();
-  const shadow = passes.create(root, { depth: map.depth, bias: { constant: 64 } });
+  const size = { width: SIZE, height: SIZE };
+  const biased = targets.create(root, size, { depth: { format: 'depth32float', sampled: true } });
+  const map = targets.create(root, size, { depth: { format: 'depth32float', sampled: true } });
+  const plain = targets.create(root, size, { color: { format: 'rgba8unorm' } });
+  for (const t of [biased, map, plain]) t.fit();
+  const shadow = passes.create(root, { depth: biased.depth, bias: { constant: 64 } });
   const plane = shadow.add({ Vertex: Plane, at: planeAt, draw: (pass) => pass.draw(3) });
   const card = shadow.add({
     Vertex: Plane,
@@ -352,30 +315,7 @@ it('writes depth alone, a drawing’s own depth with the bias added, and no colo
     depthStencil: { depthCompare: 'always' },
     draw: (pass) => pass.draw(3),
   });
-  await shadow.initAsync();
-
-  const encoder = root.createCommandEncoder();
-  const pass = shadow.begin(encoder);
-  plane.draw(pass);
-  card.draw(pass);
-  pass.end();
-  encoder.submit();
-
-  const depths = await read(root, root.unwrap(map.depth.output), 4);
-  // 64 steps of 2^-23 on the written depth; the rasterised one gets its own share of them.
-  expect(depths(4, 4).getFloat32(0, true)).toBeCloseTo(0.75, 5);
-  expect(depths(28, 4).getFloat32(0, true)).toBeCloseTo(0.5 + 64 * 2 ** -23, 7);
-  root.destroy();
-});
-
-it('casts a cut-out shape into depth alone, and draws a drawing with its own depth into colour alone', async () => {
-  const root = await gpuRoot();
-  const size = { width: SIZE, height: SIZE };
-  const map = targets.create(root, size, { depth: { format: 'depth32float', sampled: true } });
-  const plain = targets.create(root, size, { color: { format: 'rgba8unorm' } });
-  map.fit();
-  const shadow = passes.create(root, { depth: map.depth });
-  plain.fit();
+  const caster = passes.create(root, { depth: map.depth });
   const canvas = passes.create(root, { color: plain.color });
   const drawing = {
     Vertex: Plane,
@@ -396,20 +336,27 @@ it('casts a cut-out shape into depth alone, and draws a drawing with its own dep
     draw: (pass: TgpuRenderCommands) => pass.draw(3),
   };
   const { depthOf: _, ...cast } = drawing;
-  const casting = shadow.add(cast);
+  const casting = caster.add(cast);
   const shown = canvas.add(drawing);
-  await Promise.all([shadow.initAsync(), canvas.initAsync()]);
+  await Promise.all([shadow.initAsync(), caster.initAsync(), canvas.initAsync()]);
 
   const encoder = root.createCommandEncoder();
-  shadow.record(encoder, casting);
+  shadow.record(encoder, [plane, card]);
+  caster.record(encoder, casting);
   canvas.record(encoder, shown);
   encoder.submit();
 
-  const depths = await read(root, root.unwrap(map.depth.output), 4);
-  expect(depths(4, 4).getFloat32(0, true)).toBe(1);
-  expect(depths(28, 4).getFloat32(0, true)).toBeCloseTo(0.75, 5);
-  const colors = await read(root, root.unwrap(plain.color.output), 4);
-  expect([colors(4, 4).getUint8(0), colors(28, 4).getUint8(0)]).toEqual([0, 255]);
+  const texel = async (t: targets.AnyTarget, x: number) =>
+    (await read(root, root.unwrap(t.output), 4))(x, 4);
+  // 64 steps of 2^-23 on the written depth; the rasterised one gets its own share of them.
+  expect((await texel(biased.depth, 4)).getFloat32(0, true)).toBeCloseTo(0.75, 5);
+  expect((await texel(biased.depth, 28)).getFloat32(0, true)).toBeCloseTo(0.5 + 64 * 2 ** -23, 7);
+  expect((await texel(map.depth, 4)).getFloat32(0, true)).toBe(1);
+  expect((await texel(map.depth, 28)).getFloat32(0, true)).toBeCloseTo(0.75, 5);
+  expect([
+    (await texel(plain.color, 4)).getUint8(0),
+    (await texel(plain.color, 28)).getUint8(0),
+  ]).toEqual([0, 255]);
   root.destroy();
 });
 
@@ -502,24 +449,8 @@ it('draws into the layer each pass is for, through the view of that layer', asyn
   casters.record(encoder, drawn);
   encoder.submit();
 
-  const row = 256;
-  const depthOf = async (layer: number, x: number, y: number) => {
-    const buffer = root.device.createBuffer({
-      size: row * SIZE,
-      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-    });
-    const copy = root.device.createCommandEncoder();
-    copy.copyTextureToBuffer(
-      { texture: root.unwrap(map.depth.output), origin: { x: 0, y: 0, z: layer } },
-      { buffer, bytesPerRow: row },
-      [SIZE, SIZE],
-    );
-    root.device.queue.submit([copy.finish()]);
-    await buffer.mapAsync(GPUMapMode.READ);
-    const value = new DataView(buffer.getMappedRange()).getUint16(y * row + x * 2, true);
-    buffer.destroy();
-    return value / 0xffff;
-  };
+  const depthOf = async (layer: number, x: number, y: number) =>
+    (await read(root, root.unwrap(map.depth.output), 2, layer))(x, y).getUint16(0, true) / 0xffff;
 
   // The eye is 5 from the triangle, half way through the depth range.
   expect(await depthOf(1, SIZE / 2, SIZE / 2)).toBeCloseTo(0.5, 3);
@@ -527,9 +458,6 @@ it('draws into the layer each pass is for, through the view of that layer', asyn
   expect(await depthOf(0, SIZE / 2, SIZE / 2)).toBe(1);
   expect(await depthOf(2, SIZE / 2, SIZE / 2)).toBe(1);
   expect(await root.takeErrors()).toEqual([]);
-
-  casters.destroy();
-  map.destroy();
   root.destroy();
 });
 

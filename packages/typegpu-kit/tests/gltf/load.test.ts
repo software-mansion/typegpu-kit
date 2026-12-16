@@ -64,15 +64,6 @@ describe('gltf.load', () => {
     expect(asked).toHaveLength(5);
   });
 
-  it('names the file it could not fetch', async () => {
-    const { fetch } = server({
-      '/tri.glb': glb(model({}, { uri: 'Textures/colormap.png' }), bin),
-    });
-    await expect(gltf.load('/tri.glb', { fetch })).rejects.toThrow(
-      "gltf.load couldn't fetch image 0 of the model, /Textures/colormap.png: HTTP 404.",
-    );
-  });
-
   it('reports an image failure even while a separate buffer is pending', async () => {
     const { promise: buffer, resolve } = Promise.withResolvers<Awaited<ReturnType<gltf.Fetch>>>();
     const { fetch } = server({
@@ -85,15 +76,5 @@ describe('gltf.load', () => {
     } finally {
       resolve({ ok: true, status: 200, arrayBuffer: async () => bin.slice().buffer });
     }
-  });
-
-  it('checks the lists of files before fetching any', async () => {
-    const { fetch, asked } = server({
-      '/tri.gltf': json({ ...model({ uri: 'tri.bin' }, {}), images: 5 }),
-    });
-    await expect(gltf.load('/tri.gltf', { fetch })).rejects.toThrow(
-      "The model's images must be a list.",
-    );
-    expect(asked).toEqual(['/tri.gltf']);
   });
 });

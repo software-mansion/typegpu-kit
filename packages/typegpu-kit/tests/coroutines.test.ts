@@ -5,30 +5,27 @@ import type { Coroutine, Wait } from '../src/coroutines.ts';
 import { frames } from '../src/index.ts';
 import { recordingRoot } from '../src/testing.ts';
 
-function setup(
-  options?: coroutines.Options,
-  record: (frame: Frame, run: () => void) => void = (_frame, run) => run(),
-) {
+function setup(options?: coroutines.Options, times?: number[]) {
   const { root, log } = recordingRoot();
-  const scheduler = coroutines.create(options);
+  const errors: unknown[] = [];
+  const scheduler = coroutines.create({ onError: (e) => errors.push(e), ...options });
   const timeline: string[] = [];
   let index = -1;
-
   const loop = frames.create(root, (frame) => {
     index = frame.index;
-    record(frame, () => scheduler.run(frame));
+    scheduler.run(frame);
+    frame.encoder.beginComputePass().end();
   });
   let next = 0;
-
   return {
     scheduler,
     log,
+    errors,
     timeline,
-
     note: (text: string) => timeline.push(`${index}: ${text}`),
-
+    caught: (error: unknown) => timeline.push(`${index}: ${(error as Error).message}`),
     step(count = 1) {
-      for (let i = 0; i < count; i++) loop.run(next++ / 60);
+      for (let i = 0; i < count; i++) loop.run(times?.[next++] ?? next++ / 60);
     },
   };
 }
@@ -38,8 +35,12 @@ function* broken(atOnce = false) {
   throw new Error('broken');
 }
 
-function* bare() {
-  yield 1;
+function* held(note: (text: string) => void, name: string) {
+  try {
+    yield* coroutines.deferred<never>();
+  } finally {
+    note(`${name} stopped`);
+  }
 }
 
 /** A wait that throws in `begin`, or in `ready` after the first frame, from frozen members. */
@@ -58,232 +59,164 @@ const failing = (where: 'begin' | 'ready'): Wait<number> =>
   );
 
 describe('coroutines.create', () => {
-  it('resumes waits at the right frames with typed values', () => {
-    const { scheduler, timeline, note, step } = setup();
-
-    function* timed() {
-      const first = yield* coroutines.nextFrame;
-      note(`next frame ${first.index}`);
-
-      yield* coroutines.frames(2);
-      note('two frames later');
-
-      yield* coroutines.seconds(0.05);
-      note('0.05 s later');
-
-      return 'done';
-    }
-
-    const coroutine = scheduler.start(timed());
-    expectTypeOf(coroutine).toEqualTypeOf<Coroutine<string>>();
-
-    step(8);
-    expect(timeline).toEqual(['1: next frame 1', '3: two frames later', '6: 0.05 s later']);
-    expect(coroutine.status).toBe('done');
-    expect(coroutine.result).toBe('done');
-    expect(scheduler.size).toBe(0);
-  });
-
-  it('starts child coroutines in the same frame and resumes joiners when they finish', () => {
-    const { scheduler, timeline, note, step } = setup();
-
+  it('resumes waits at the right frames, joins children and settled promises', async () => {
+    const { scheduler, timeline, note, caught, step } = setup();
+    let resolve!: (value: number) => void;
+    const answer = new Promise<number>((settle) => (resolve = settle));
     function* child() {
       note('child started');
       yield* coroutines.frames(2);
-      note('child done');
       return 42;
     }
-
-    function* parent() {
-      yield* coroutines.nextFrame;
+    function* timed() {
+      note(`next frame ${(yield* coroutines.nextFrame).index}`);
       const value = yield* scheduler.start(child());
       expectTypeOf(value).toEqualTypeOf<number>();
-      note(`parent got ${value}`);
-    }
-
-    scheduler.start(parent());
-
-    step(4);
-    expect(timeline).toEqual(['1: child started', '3: child done', '3: parent got 42']);
-  });
-
-  it('waits for a promise and resumes at the first run after it settles', async () => {
-    const { scheduler, timeline, note, step } = setup();
-    let resolve!: (value: number) => void;
-    const answer = new Promise<number>((settle) => {
-      resolve = settle;
-    });
-
-    function* asker() {
+      note(`joined ${value}`);
+      yield* coroutines.seconds(0.05);
+      note('0.05 s later');
       note(`got ${yield* coroutines.until(answer)}`);
       try {
         yield* coroutines.until(Promise.reject(new Error('refused')));
       } catch (error) {
-        note((error as Error).message);
+        caught(error);
+      }
+      return 'done';
+    }
+    const coroutine = scheduler.start(timed());
+    expectTypeOf(coroutine).toEqualTypeOf<Coroutine<string>>();
+    step(8);
+    resolve(7);
+    for (let i = 0; i < 2; i++) {
+      await Promise.resolve();
+      step();
+    }
+    expect(timeline).toEqual([
+      '1: next frame 1',
+      '1: child started',
+      '3: joined 42',
+      '6: 0.05 s later',
+      '8: got 7',
+      '9: refused',
+    ]);
+    expect([coroutine.status, coroutine.result, scheduler.size]).toEqual(['done', 'done', 0]);
+  });
+
+  it('counts seconds on the clock it is given, resuming when the time lands on the end', () => {
+    let simulated = 0;
+    const paused = setup({ time: () => simulated });
+    paused.scheduler.start(
+      (function* () {
+        yield* coroutines.seconds(1);
+        paused.note('rang');
+      })(),
+    );
+    paused.step();
+    simulated = 0.5;
+    paused.step(100); // frame time runs on while the simulation stays paused
+    simulated = 1;
+    paused.step();
+    expect(paused.timeline).toEqual(['101: rang']);
+
+    const exact = setup({}, [0, 0.1, 0.2, 0.3, 0.4]);
+    exact.scheduler.start(
+      (function* () {
+        yield* coroutines.nextFrame;
+        exact.note(`${(yield* coroutines.seconds(0.2)).time}`);
+      })(),
+    );
+    exact.step(5);
+    expect(exact.timeline).toEqual(['3: 0.3']); // 0.3 - 0.1 rounds just below 0.2
+  });
+
+  it('fails a throwing coroutine alone, or at its joiner, and keeps rendering', () => {
+    const { scheduler, log, errors, timeline, note, caught, step } = setup();
+    const request = coroutines.deferred<number>();
+    function* joiner() {
+      for (const joined of [
+        () => scheduler.start(broken(true)),
+        () =>
+          scheduler.start(
+            (function* () {
+              yield* request;
+            })(),
+          ),
+        () => scheduler.start(broken()),
+      ]) {
+        try {
+          yield* joined();
+        } catch (error) {
+          caught(error);
+        }
       }
     }
-
-    scheduler.start(asker());
-    step();
-    resolve(7);
-    step(); // the promise settles after this synchronous frame
-    await Promise.resolve();
-    step();
-    await Promise.resolve();
-    step();
-
-    expect(timeline).toEqual(['2: got 7', '3: refused']);
-  });
-
-  it('counts seconds on the clock it is given, so timed waits pause with it', () => {
-    let simulated = 0;
-    const { scheduler, timeline, note, step } = setup({ time: () => simulated });
-
-    function* timer() {
-      yield* coroutines.seconds(1);
-      note('rang');
+    function* catching(where: 'begin' | 'ready') {
+      try {
+        yield* failing(where);
+      } catch (error) {
+        caught(error);
+      }
     }
-
-    scheduler.start(timer());
-    step();
-    simulated = 0.5;
-    step(100); // frame time runs on while the simulation stays paused
-    expect(timeline).toEqual([]);
-
-    simulated = 1;
-    step();
-    expect(timeline).toEqual(['101: rang']);
-  });
-
-  it('fails a throwing coroutine alone and keeps rendering', () => {
-    const errors: unknown[] = [];
-    const { scheduler, log, timeline, note, step } = setup(
-      { onError: (e) => errors.push(e) },
-      (frame, run) => {
-        run();
-        frame.encoder.beginComputePass().end();
-      },
-    );
-
     function* healthy() {
       for (let i = 0; i < 3; i++) {
         yield* coroutines.nextFrame;
         note('healthy');
       }
     }
-
     const failed = scheduler.start(broken());
-    scheduler.start(healthy());
-
-    step(4);
-
-    expect(failed.status).toBe('failed');
-    expect(errors).toEqual([new Error('broken')]);
-    expect(timeline).toEqual(['1: healthy', '2: healthy', '3: healthy']);
-    expect(log.submissions).toBe(4);
-  });
-
-  it('throws a failure at the joiner instead of reporting it', () => {
-    const errors: unknown[] = [];
-    const { scheduler, timeline, note, step } = setup({ onError: (e) => errors.push(e) });
-    const request = coroutines.deferred<number>();
-
-    function* parent() {
-      try {
-        yield* scheduler.start(
-          (function* () {
-            yield* request;
-          })(),
-        );
-      } catch (error) {
-        note(`caught ${(error as Error).message}`);
-      }
-
-      try {
-        yield* scheduler.start(broken());
-      } catch (error) {
-        note(`caught ${(error as Error).message}`);
-      }
-    }
-
-    function* failsAtOnce() {
-      try {
-        yield* scheduler.start(broken(true));
-      } catch (error) {
-        note(`caught ${(error as Error).message} at once`);
-      }
-    }
-
-    scheduler.start(parent());
-    scheduler.start(failsAtOnce());
-
-    step();
-    request.reject(new Error('device lost'));
-    step(2);
-
-    expect(timeline).toEqual([
-      '0: caught broken at once',
-      '1: caught device lost',
-      '2: caught broken',
-    ]);
-    expect(errors).toEqual([]);
-  });
-
-  it('throws what a wait throws at the yield*, and a TypeError at a yield that is not a wait', () => {
-    const errors: unknown[] = [];
-    const { scheduler, timeline, note, step } = setup({ onError: (e) => errors.push(e) });
-
-    function* catching(where: 'begin' | 'ready') {
-      try {
-        yield* failing(where);
-      } catch (error) {
-        note(`caught ${(error as Error).message}`);
-      }
-    }
-
+    scheduler.start(joiner());
     scheduler.start(catching('begin'));
     scheduler.start(catching('ready'));
-    // @ts-expect-error bare yields are not waits
-    const bad = scheduler.start(bare());
-
-    expect(() => step(2)).not.toThrow();
-    expect(timeline).toEqual(['0: caught begin failed', '1: caught ready failed']);
-    expect(bad.status).toBe('failed');
-    expect(errors).toEqual([bad.error]);
+    scheduler.start(healthy());
+    const bad = scheduler.start(
+      // @ts-expect-error bare yields are not waits
+      (function* () {
+        yield 1;
+      })(),
+    );
+    step();
+    request.reject(new Error('device lost'));
+    step(3);
+    expect(timeline).toEqual([
+      '0: broken',
+      '0: begin failed',
+      '1: ready failed',
+      '1: healthy',
+      '1: device lost',
+      '2: healthy',
+      '2: broken',
+      '3: healthy',
+    ]);
+    expect([failed.status, bad.status, log.submissions]).toEqual(['failed', 'failed', 4]);
+    expect(errors).toEqual([bad.error, new Error('broken')]);
     expect(bad.error).toBeInstanceOf(TypeError);
   });
 
   it('cancels with finally blocks, using disposals, leaving its wait and joiner errors', () => {
-    const { scheduler, timeline, note, step } = setup();
+    const { scheduler, timeline, note, caught, step } = setup();
     const request = coroutines.wait({ ready: () => false, leave: () => note('left') });
-
     function* scoped() {
       using scope = new DisposableStack();
       scope.defer(() => note('resource freed'));
       try {
-        const resumed = yield* request;
-        expectTypeOf(resumed).toEqualTypeOf<Frame>();
+        expectTypeOf(yield* request).toEqualTypeOf<Frame>();
       } finally {
         note('finally');
       }
     }
-
     const coroutine = scheduler.start(scoped());
-
-    function* joiner() {
-      try {
-        yield* coroutine;
-      } catch (error) {
-        note((error as Error).message);
-      }
-    }
-
-    scheduler.start(joiner());
-
+    scheduler.start(
+      (function* () {
+        try {
+          yield* coroutine;
+        } catch (error) {
+          caught(error);
+        }
+      })(),
+    );
     step();
     coroutine.cancel();
     step();
-
     expect(timeline).toEqual([
       '0: left',
       '0: finally',
@@ -292,131 +225,47 @@ describe('coroutines.create', () => {
     ]);
   });
 
-  it('cancels the children still running when their owner returns or fails', () => {
-    const errors: unknown[] = [];
-    const { scheduler, timeline, note, step } = setup({ onError: (e) => errors.push(e) });
-
-    function* music(name: string) {
+  it('cancels children after their owner returns or fails, and before it on cancel or destroy', () => {
+    const { scheduler, errors, timeline, note, step } = setup();
+    function* owner(name: string, end: 'return' | 'fail' | 'hold', nested = false) {
       try {
-        yield* coroutines.deferred<never>();
+        scheduler.child(nested ? owner(`${name} child`, 'hold') : held(note, `${name} child`));
+        if (end === 'hold') yield* coroutines.deferred<never>();
+        else yield* end === 'fail' ? broken() : coroutines.nextFrame;
       } finally {
         note(`${name} stopped`);
       }
     }
-
-    function* scene() {
-      scheduler.child(music('scene'));
-      yield* coroutines.nextFrame;
-    }
-
-    function* crashing() {
-      scheduler.child(music('crashing'));
-      yield* broken();
-    }
-
-    const background = scheduler.start(music('background'));
-    scheduler.start(scene());
-    scheduler.start(crashing());
+    expect(() => scheduler.child(held(note, 'orphan'))).toThrow('use start()');
+    const background = scheduler.start(held(note, 'background'));
+    scheduler.start(owner('scene', 'return'));
+    scheduler.start(owner('crashing', 'fail'));
+    const menu = scheduler.start(owner('menu', 'hold'));
+    scheduler.start(owner('game', 'hold', true));
     step(3);
-
-    expect(timeline).toEqual(['1: scene stopped', '1: crashing stopped']);
-    expect(errors).toHaveLength(1);
-    expect(background.status).toBe('running');
-  });
-
-  it('cleans up children before their owner on cancel and on destroy', () => {
-    const { scheduler, timeline, note, step } = setup();
-
-    function* held(name: string, child?: () => Generator<Wait<unknown>, void>) {
-      try {
-        if (child) scheduler.child(child());
-        yield* coroutines.deferred<never>();
-      } finally {
-        note(`${name} cleaned up`);
-      }
-    }
-
-    const cancelled = scheduler.start(held('menu', () => held('menu child')));
-    scheduler.start(held('game', () => held('game child', () => held('game grandchild'))));
-    step(2);
-
-    cancelled.cancel();
+    expect([errors.length, background.status]).toEqual([1, 'running']);
+    menu.cancel();
     scheduler.destroy();
-
-    expect(timeline).toEqual([
-      '1: menu child cleaned up',
-      '1: menu cleaned up',
-      '1: game grandchild cleaned up',
-      '1: game child cleaned up',
-      '1: game cleaned up',
-    ]);
-  });
-
-  it('cancels the children a coroutine owns, fails their waiters and leaves joined coroutines', () => {
-    const { scheduler, timeline, note, step } = setup();
-    const request = coroutines.deferred<number>();
-    const compiled = coroutines.deferred<string>();
-    let picking: Coroutine<number> | undefined;
-    let loading: Coroutine<string> | undefined;
-
-    function* pick() {
-      try {
-        return yield* request;
-      } finally {
-        note('pick finally');
-      }
-    }
-
-    function* load() {
-      return yield* compiled;
-    }
-
-    function* game() {
-      try {
-        picking = scheduler.child(pick());
-        yield* coroutines.nextFrame; // the scheduler starts `pick` meanwhile
-        loading = scheduler.start(load());
-        yield* loading;
-      } finally {
-        note('game finally');
-      }
-    }
-
-    function* watcher() {
-      yield* coroutines.nextFrame;
-      try {
-        yield* picking!;
-      } catch (error) {
-        note((error as Error).message);
-      }
-    }
-
-    expect(() => scheduler.child(pick())).toThrow('use start()');
-    const main = scheduler.start(game());
-    scheduler.start(watcher());
-
-    step(2);
-    main.cancel();
-    compiled.resolve('pipelines');
+    const late = scheduler.start(held(note, 'late'));
     step();
-
     expect(timeline).toEqual([
-      '1: pick finally',
-      '1: game finally',
-      '2: The coroutine being waited on was cancelled.',
+      '1: scene stopped',
+      '1: scene child stopped',
+      '1: crashing stopped',
+      '1: crashing child stopped',
+      '2: menu child stopped',
+      '2: menu stopped',
+      '2: background stopped',
+      '2: game child child stopped',
+      '2: game child stopped',
+      '2: game stopped',
     ]);
-    expect(loading!.status).toBe('done');
+    expect([late.status, scheduler.size]).toEqual(['cancelled', 0]);
   });
 
-  it('leaves a coroutine it did not start running when a waiter is cancelled', () => {
+  it('leaves joined coroutines it did not own running when a waiter is cancelled', () => {
     const { scheduler, timeline, note, step } = setup();
     const compiled = coroutines.deferred<string>();
-
-    function* warmup() {
-      return yield* compiled;
-    }
-
-    // Started first, it starts `warm` by yielding it, but `warm` was started outside any coroutine.
     let warm: Coroutine<string> | undefined;
     const reveal = scheduler.start(
       (function* () {
@@ -424,32 +273,29 @@ describe('coroutines.create', () => {
         note('revealed');
       })(),
     );
-    warm = scheduler.start(warmup());
-
-    const ready = scheduler.start(
+    warm = scheduler.start(
+      (function* () {
+        return yield* compiled;
+      })(),
+    );
+    scheduler.start(
       (function* () {
         note(`ready: ${yield* warm!}`);
       })(),
     );
-
     step();
     reveal.cancel();
     compiled.resolve('pipelines');
     step();
-
     expect(warm.status).toBe('done');
-    expect(ready.status).toBe('done');
     expect(timeline).toEqual(['1: ready: pipelines']);
   });
 
   it('reports a yield* in a finally block while cancelling, and runs the cleanup around it', () => {
-    const errors: unknown[] = [];
-    const { scheduler, timeline, note, step } = setup({ onError: (e) => errors.push(e) });
-
+    const { scheduler, errors, timeline, note, step } = setup();
     function* tidy() {
       using scope = new DisposableStack();
       scope.defer(() => note('resource freed'));
-
       try {
         try {
           yield* coroutines.nextFrame;
@@ -461,30 +307,31 @@ describe('coroutines.create', () => {
         note('outer finally');
       }
     }
-
     const coroutine = scheduler.start(tidy());
-
     step();
     coroutine.cancel();
-
     expect(timeline).toEqual(['0: outer finally', '0: resource freed']);
-    expect(errors).toHaveLength(1);
-    expect((errors[0] as Error).message).toContain('yielded in a finally block');
+    expect(errors).toEqual([
+      expect.objectContaining({ message: expect.stringContaining('yielded in a finally block') }),
+    ]);
   });
 
   it('rejects waits that would never resume', () => {
-    expect(() => coroutines.seconds(Number.NaN)).toThrow(RangeError);
-    expect(() => coroutines.seconds(Infinity)).toThrow(RangeError);
-    expect(() => coroutines.frames(-1)).toThrow(RangeError);
-    expect(() => coroutines.frames(1.5)).toThrow(RangeError);
-    expect(() => coroutines.budget(Number.NaN)).toThrow(RangeError);
+    for (const make of [
+      () => coroutines.seconds(Number.NaN),
+      () => coroutines.seconds(Infinity),
+      () => coroutines.frames(-1),
+      () => coroutines.frames(1.5),
+      () => coroutines.budget(Number.NaN),
+    ])
+      expect(make).toThrow(RangeError);
   });
 
   it.each([
-    ['ready', 0, ['ready', 'left', 'finally']],
-    ['ready', 1, ['ready', 'left', 'finally']],
-    ['value', 0, ['ready', 'value', 'finally']],
-    ['value', 1, ['ready', 'value', 'finally']],
+    ['ready', 0, 'ready,left,finally'],
+    ['ready', 1, 'ready,left,finally'],
+    ['value', 0, 'ready,value,finally'],
+    ['value', 1, 'ready,value,finally'],
   ] as const)(
     "stops at a cancel from its wait's %s in frame %i, leaving the wait only before it completes",
     (from, at, expected) => {
@@ -504,28 +351,23 @@ describe('coroutines.create', () => {
         },
         leave: () => events.push('left'),
       });
-
-      function* waiting() {
-        try {
-          yield* cancelling;
-          events.push('resumed');
-        } finally {
-          events.push('finally');
-        }
-      }
-
-      const coroutine = scheduler.start(waiting());
+      const coroutine = scheduler.start(
+        (function* () {
+          try {
+            yield* cancelling;
+            events.push('resumed');
+          } finally {
+            events.push('finally');
+          }
+        })(),
+      );
       step(2);
-
-      expect(events).toEqual(expected);
-      expect(coroutine.status).toBe('cancelled');
+      expect([events.join(), coroutine.status]).toEqual([expected, 'cancelled']);
     },
   );
 
   it('throws at a join that closes a cycle, so its coroutines can still finish', () => {
-    const { scheduler, timeline, note, step } = setup();
-    const caught = (error: unknown) => note((error as Error).message);
-
+    const { scheduler, timeline, note, caught, step } = setup();
     function* first(): Generator<Wait<unknown>, void> {
       yield* second;
       note('first done');
@@ -545,12 +387,10 @@ describe('coroutines.create', () => {
         caught(error);
       }
     }
-
     const one = scheduler.start(first());
     const second = scheduler.start(waitsOnFirst());
     const alone = scheduler.start(selfish());
     step(2);
-
     expect(timeline).toEqual([
       '0: A coroutine yielded itself, so it would wait forever.',
       '1: A coroutine joined one that waits on it through a cycle of 2 coroutines, so none of them could finish.',
@@ -559,118 +399,36 @@ describe('coroutines.create', () => {
     expect(scheduler.size).toBe(0);
   });
 
-  it('lets a coroutine cancel itself', () => {
-    const { scheduler, timeline, note, step } = setup();
-
-    function* selfCancelling() {
-      try {
-        yield* coroutines.nextFrame;
-        self.cancel();
-        yield* coroutines.nextFrame;
-        note('not reached');
-      } finally {
-        note('finally');
-      }
-    }
-
-    const self = scheduler.start(selfCancelling());
-
-    step(3);
-
-    expect(self.status).toBe('cancelled');
-    expect(timeline).toEqual(['1: finally']);
-  });
-
-  it('spreads work over frames with a budget', () => {
-    const { scheduler, timeline, note, step } = setup();
-
-    function* work(name: string, ms: number) {
-      for (let i = 0; i < 3; i++) {
-        note(`${name} ${i}`);
-        yield* coroutines.budget(ms);
-      }
-    }
-
-    scheduler.start(work('sliced', 0));
-    scheduler.start(work('whole', Infinity));
-
-    step(3);
-
-    expect(timeline).toEqual([
-      '0: sliced 0',
-      '0: whole 0',
-      '0: whole 1',
-      '0: whole 2',
-      '1: sliced 1',
-      '2: sliced 2',
-    ]);
-  });
-
-  it('measures a budget and stamps each resume by the clock it is given', () => {
+  it('spreads work over frames with a budget measured by the clock it is given', () => {
     let clock = 0;
     const { scheduler, timeline, note, step } = setup({ now: () => clock });
     const resumedAt: number[] = [];
-    const stamp = coroutines.wait({
-      ready(_frame, since) {
-        resumedAt.push(since.resumedAt);
-        return false;
-      },
-    });
-
-    function* load() {
-      const slice = coroutines.budget(2);
-      for (let chunk = 0; chunk < 5; chunk++) {
-        note(`chunk ${chunk}`);
-        clock += 0.75;
+    function* work(name: string, ms: number) {
+      const slice = coroutines.budget(ms);
+      for (let i = 0; i < 5; i++) {
+        note(`${name} ${i}`);
+        if (ms === 2) clock += 0.75;
         yield* slice;
       }
-      yield* stamp;
+      yield* coroutines.wait({
+        ready(_frame, since) {
+          resumedAt.push(since.resumedAt);
+          return false;
+        },
+      });
     }
-
-    scheduler.start(load());
+    scheduler.start(work('sliced', 0));
+    scheduler.start(work('measured', 2));
     step(2);
-
     expect(timeline).toEqual([
-      '0: chunk 0',
-      '0: chunk 1',
-      '0: chunk 2',
-      '1: chunk 3',
-      '1: chunk 4',
+      '0: sliced 0',
+      '0: measured 0',
+      '0: measured 1',
+      '0: measured 2',
+      '1: sliced 1',
+      '1: measured 3',
+      '1: measured 4',
     ]);
     expect(resumedAt).toEqual([2.25]);
-  });
-
-  it('resumes after seconds when the frame time lands exactly on the end', () => {
-    const { root } = recordingRoot();
-    const scheduler = coroutines.create();
-    const resumed: number[] = [];
-    const loop = frames.create(root, (frame) => scheduler.run(frame));
-
-    function* wait() {
-      yield* coroutines.nextFrame;
-      resumed.push((yield* coroutines.seconds(0.2)).time);
-    }
-
-    scheduler.start(wait());
-    for (const time of [0, 0.1, 0.2, 0.3, 0.4]) loop.run(time);
-
-    expect(resumed).toEqual([0.3]); // 0.3 - 0.1 rounds just below 0.2
-  });
-
-  it('cancels coroutines started after destroy without running them', () => {
-    const { scheduler, timeline, note, step } = setup();
-
-    scheduler.destroy();
-    const coroutine = scheduler.start(
-      (function* () {
-        note('ran');
-        yield* coroutines.nextFrame;
-      })(),
-    );
-    step();
-
-    expect(coroutine.status).toBe('cancelled');
-    expect(timeline).toEqual([]);
-    expect(scheduler.size).toBe(0);
   });
 });

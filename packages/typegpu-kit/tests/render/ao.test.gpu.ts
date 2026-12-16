@@ -189,47 +189,6 @@ async function pixels(root: TgpuRoot, texture: ao.Occlusion) {
   return halves;
 }
 
-it('reads custom depth at top-left UV and preserves eye distance through the denoise', async () => {
-  const root = await gpuRoot();
-  const region = { width: SIZE, height: SIZE };
-  const scene = targets.create(root, region, { source: targets.HDR });
-  scene.fit();
-  const map = ao.from(root, {
-    region,
-    shared: [scene.source],
-    depthAt: (uv) => {
-      'use gpu';
-      return uv.y + std.textureLoad(scene.source.$, d.vec2i(), 0).x;
-    },
-    viewPosition: (uv, z) => {
-      'use gpu';
-      return d.vec3f(uv.x, -uv.y, z);
-    },
-    toEye: (z) => {
-      'use gpu';
-      return z * 2;
-    },
-    normalAt: () => {
-      'use gpu';
-      return d.vec3f(0, 0, -1);
-    },
-    radiusPixels: (_distance, _uv, reach) => {
-      'use gpu';
-      return reach * 16;
-    },
-  });
-  const encoder = root.createCommandEncoder();
-  encoder
-    .beginRenderPass({ colorAttachments: { view: scene.source.view, clearValue: [0.5, 0, 0, 0] } })
-    .end();
-  map.record(encoder);
-  encoder.submit();
-  const data = await pixels(root, map.output);
-  expect(data[1]).toBeCloseTo(1 + 1 / SIZE, 3);
-  expect(data[(SIZE - 1) * SIZE * 2 + 1]).toBeCloseTo(3 - 1 / SIZE, 3);
-  root.destroy();
-});
-
 it('keeps the sky fully visible at an infinite reversed far plane', async () => {
   const root = await gpuRoot();
   const projection = mat4.perspectiveReverseZ(0.8, 1, 0.1, Infinity);

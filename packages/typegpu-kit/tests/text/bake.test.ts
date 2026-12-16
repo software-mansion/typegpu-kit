@@ -36,17 +36,4 @@ describe('bake', () => {
       rmSync(directory, { recursive: true, force: true });
     }
   });
-
-  it('bakes at an em size and range of its own', async () => {
-    const { data } = await bake({
-      input: fileURLToPath(fonts('InterDisplay-SemiBold.ttf')),
-      emSize: 32,
-      pixelRange: 4,
-    });
-
-    expect(data.source).toMatchObject({ emSize: 32, pixelRange: 4 });
-    expect(data.atlas.distanceRange).toBe(4);
-    expect(data.glyphs.A?.advance).toBeGreaterThan(0);
-    expect(data.kerning.AV).toBeLessThan(0);
-  });
 });

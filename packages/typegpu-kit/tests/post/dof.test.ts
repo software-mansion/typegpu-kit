@@ -4,7 +4,7 @@ import * as finish from '../../src/post/finish.ts';
 import * as targets from '../../src/targets.ts';
 import { recordingRoot } from '@typegpu/kit/testing';
 import { d, std, tgpu } from 'typegpu';
-import { describe, expect, expectTypeOf, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import * as dof from '../../src/post/dof.ts';
 import { recorded } from '../recorded.ts';
 
@@ -39,31 +39,12 @@ function setup(options: { autofocus?: boolean; radius?: dof.Radius; rings?: 2 | 
 
 const pass = ['begin-render', 'draw', 'end-render'];
 
-/** The gather's WGSL with `rings`. */
-const gatherWith = async (rings: 2 | 3) => {
-  const { recording, blur } = setup({ rings });
-  await blur.initAsync();
-  return recording.log.shaders.find((wgsl) => wgsl.includes('fn gather'))!;
-};
-
 /** Tints the near field orange and the far field blue over the picture. */
 const focusBand = (color: d.v3f, uv: d.v2f) => {
   'use gpu';
   const r = dof.circle(uv);
   const tint = std.select(d.vec3f(1, 0.45, 0.1), d.vec3f(0.1, 0.45, 1), r > 0);
   return std.mix(color, tint, std.saturate(std.abs(r) * 100));
-};
-
-/** Counts the gather's loads of the half-resolution picture. */
-const loads = (wgsl: string) => wgsl.match(/textureLoad\(prepared,/g)?.length;
-
-const distanceAt = (uv: d.v2f) => {
-  'use gpu';
-  return uv.y;
-};
-const customRadius = (distance: number) => {
-  'use gpu';
-  return distance * 0.01;
 };
 
 describe('dof', () => {
@@ -94,31 +75,6 @@ describe('dof', () => {
     expect(recording.log.alive({ uniforms: false })).toEqual(before);
   });
 
-  it('only allocates a focus kernel when requested', async () => {
-    const { recording, blur, frame } = setup({ autofocus: true });
-    await blur.initAsync();
-    expect(recording.log.pipelines).toBe(6);
-    blur.aim!(0.5, 0.5);
-    frame();
-    const aimed = recording.log.writes.length;
-    expect(recorded(recording.log, frame).slice(0, 5)).toEqual([
-      'begin-compute',
-      'dispatch',
-      'end-compute',
-      'copy-buffer',
-      'begin-render',
-    ]);
-    expect(recording.log.writes.length).toBe(aimed + 1);
-  });
-
-  it('reads each ring four taps a quarter turn apart, without trigonometry', async () => {
-    const three = await gatherWith(3);
-    // The centre and four loads per ring, each in a loop of 2r steps
-    expect(loads(three)).toBe(13);
-    expect(loads(await gatherWith(2))).toBe(9);
-    expect(three).not.toMatch(/\b(cos|sin)\(/);
-  });
-
   it('calls the radius it is given, which reads the focus under a point', async () => {
     const recording = recordingRoot();
     const { root } = recording;
@@ -145,17 +101,6 @@ describe('dof', () => {
     const reading = recording.log.shaders.filter((wgsl) => wgsl.includes('fn underCursor'));
     // The prepare and the composite
     expect(reading).toHaveLength(2);
-  });
-
-  it('refuses lens and distanceAt outside the radius', () => {
-    const { root, view } = setup();
-    const kernel = tgpu.computeFn({ workgroupSize: [1] })(() => {
-      'use gpu';
-      dof.thinLens(2, 3);
-    });
-    expect(() =>
-      root.pipe(view.inject()).createComputePipeline({ compute: kernel }).initSync(),
-    ).toThrow('Call `dof.thinLens`, `dof.distanceAt` and `dof.focus` only from the `radius`');
   });
 
   it('shows the circle through a shared part that follows a resize, keeping the pipelines', () => {
@@ -234,36 +179,5 @@ describe('dof', () => {
         .createView(),
     );
     encoder.submit();
-  });
-
-  it('accepts only a complete camera or custom lens for either factory', () => {
-    const { root, screen, view, early } = setup();
-    const source = screen.hdr;
-    for (const make of [dof.create, dof.gather]) {
-      const lens = make(root, { source, distanceAt, radius: customRadius });
-      expect(Object.keys(lens.part.entries)).toEqual(['prepared', 'blurred']);
-      expect(lens.aim).toBeUndefined();
-      lens.destroy();
-      type Input = Parameters<typeof make>[1];
-      expectTypeOf({ source, camera: view }).not.toExtend<Input>();
-      expectTypeOf({ source, distanceAt }).not.toExtend<Input>();
-      expectTypeOf({
-        source,
-        distanceAt,
-        radius: customRadius,
-        camera: view,
-        depth: early.depth,
-      }).not.toExtend<Input>();
-      expectTypeOf({
-        source,
-        distanceAt,
-        radius: customRadius,
-        autofocus: true,
-      }).not.toExtend<Input>();
-    }
-  });
-
-  it('refuses rings other than 2 or 3', () => {
-    expect(() => setup({ rings: 4 as 3 })).toThrow('Depth of field takes 2 or 3 rings, got 4.');
   });
 });

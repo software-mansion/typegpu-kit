@@ -9,7 +9,7 @@ import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 import Hidden from '../../../components/album/Hidden.astro';
 import Rules from '../../../components/site/Rules.astro';
 
-A lens is sharp at one distance. In front of it and behind it, each point spreads into a disc, the circle of confusion, that grows with the distance from the focus. Blurring by distance needs a radius at each pixel, and a blur that spreads a near object over what is sharp behind it while a far one never bleeds onto what is in front.
+A lens is sharp at one distance; nearer and farther, each point spreads into a disc, the circle of confusion. Blurring by distance needs a radius at each pixel, and a blur that spreads a near object over what is sharp behind it while a far one never bleeds forward.
 
 <Hidden card="night-market">
   <ExampleFigure
@@ -20,10 +20,8 @@ A lens is sharp at one distance. In front of it and behind it, each point spread
 </Hidden>
 
 <Bridge hint="Three.js · Babylon.js · Unity">
-  For depth of field, use the TSL `dof` node in Three.js, `DefaultRenderingPipeline` in Babylon.js
-  or a Depth of Field Volume override in Unity URP. In the kit, `dof.create` uses depth, focus and
-  aperture to blur the picture before bloom. Use `dof.gather` to combine the blur with the original
-  in `finish`.
+  Like Three.js's TSL `dof` node, Babylon.js's `DefaultRenderingPipeline` or Unity URP's Depth of
+  Field override: `dof.create` blurs before bloom, and `dof.gather` composites in `finish`.
 </Bridge>
 
 `dof.create` reads the picture and a depth of it and records 5 passes:
@@ -42,35 +40,26 @@ const screen = targets.create(root, surface, {
   hdr: { format: 'rgba16float', sampled: true },
   depth: { format: 'depth32float', sampled: true },
 });
-const blur = dof.create(root, {
-  camera: view,
-  source: screen.hdr,
-  depth: screen.depth,
-  settings: { focus: 4, aperture: 0.03 },
-});
+const settings = { focus: 4, aperture: 0.03 };
+const blur = dof.create(root, { camera: view, source: screen.hdr, depth: screen.depth, settings });
 const glow = bloom.create(root, { source: blur });
 const final = finish.create(root, { format: surface.format, source: blur, glow });
 
-frames.animate(
-  frames.create(root, (frame) => {
-    screen.fit();
-    // the scene, into hdr and depth
-
-    blur.record(frame);
-    glow.record(frame);
-    final.record(frame, surface.view(frame));
-  }),
-);
+frames.create(root, (frame) => {
+  // the scene, into hdr and depth
+  blur.record(frame);
+  glow.record(frame);
+  final.record(frame, surface.view(frame));
+});
 ```
 
 <Rules>
 
-- **Order** Record it after [TAA](/kit/taa/), with `source: aa`, and before bloom. Bloom reading `blur.output` turns out-of-focus highlights into glowing discs.
-- **Radius** The radius is a fraction of the picture height, negative in front of the focus and positive behind it. By default it is the thin-lens circle, `0.5 × aperture × k × (1 / focus − 1 / distance)`, where `k` is half the camera's vertical [projection scale](/kit/cameras/), its focal length over the sensor height. `limit` caps it.
-- **Units** `aperture` and the distances share world units. A 50 mm lens at f/2 in a scene in metres opens 0.025. Larger openings make a scene look smaller, as a macro lens does.
-- **Depth** `depth` can be any size and is read by UV. A multisampled depth can't be read, so draw a single-sampled depth prepass, as hex isle does at half resolution under its MSAA scene. Radius edges then step at the prepass's resolution.
-- **Turning it off** To turn it off, skip `record` and give bloom and the final pass the picture it read. Give them a handle whose `output` getter chooses the current picture.
-- **Timing** `record` takes the frame or an encoder. `record(frame, { timestampWrites })` times its 5 render passes under one [profiler](/kit/profiler/) timer. The compute pass that pulls the focus runs before the timer starts.
+- **Order** After [TAA](/kit/taa/), with `source: aa`, and before bloom, which turns out-of-focus highlights into glowing discs.
+- **Radius** A fraction of picture height, negative in front of the focus: by default the thin-lens `0.5 × aperture × k × (1 / focus − 1 / distance)`, `k` half the vertical [projection scale](/kit/cameras/), capped by `limit`.
+- **Units** `aperture` shares world units with distances: a 50 mm lens at f/2 in metres opens 0.025. Larger openings make a scene look smaller, like a macro lens.
+- **Depth** Any size, read by UV, single-sampled, so draw a depth prepass under an MSAA scene, as hex isle does at half resolution.
+- **Turning it off** Skip `record` and hand bloom and the final pass a handle whose `output` getter picks the current picture. `record(frame, { timestampWrites })` times the 5 render passes under one [profiler](/kit/profiler/) timer.
 
 </Rules>
 
@@ -82,7 +71,7 @@ frames.animate(
 
 ## A single final pass
 
-Use `dof.create(root, lens)` when another effect needs the blurred picture. If the picture goes straight to [finish](/kit/finish/), `dof.gather` prepares the blur in four passes. Let the final pass combine it with the original before tone mapping.
+When the picture goes straight to [finish](/kit/finish/), `dof.gather` prepares the blur in four passes and the final pass composites it before tone mapping:
 
 ```ts twoslash
 import { dof, finish, type Frame, type Surface } from '@typegpu/kit';
@@ -90,8 +79,9 @@ import type { TgpuRoot } from 'typegpu';
 declare const root: TgpuRoot, lens: dof.Lens, surface: Surface, frame: Frame;
 // ---cut---
 const blur = dof.gather(root, lens);
+const { source } = lens;
 const final = finish.create(root, {
-  source: lens.source,
+  source,
   format: surface.format,
   shared: [blur],
   beforeTone: blur.composite,
@@ -100,62 +90,33 @@ blur.record(frame);
 final.record(frame, surface.view(frame));
 ```
 
-Give the lens `camera` and `depth` for a camera projection. Enable `autofocus` only when you call `aim`. Fixed focus needs no autofocus kernel. For a distance field, supply `distanceAt` and `radius` together and leave out the camera, depth and autofocus.
+A lens takes `camera` and `depth`, `autofocus` only when you call `aim`, or for a distance field `distanceAt` and `radius` alone.
 
 ## Pulling focus
 
-`blur.aim(x, y)` focuses on what the depth holds at a point of the picture, from 0 to 1 over it, such as under a tap. `pull` sets how fast the focus gets there, per second:
+With `autofocus: { pull: 5 }`, `blur.aim(x, y)` focuses on what the depth holds at a point of the picture, 0 to 1, such as under a tap:
 
 ```ts twoslash
-import { tgpu } from 'typegpu';
-import { cameras, targets, type Frame } from '@typegpu/kit';
-import * as web from '@typegpu/kit/web';
-const root = await tgpu.init();
-const surface = web.surface(root, document.querySelector('canvas')!);
-const view = cameras.orbit(root, { size: surface, target: [0, 0, 0], distance: 6 });
-const screen = targets.create(root, surface, {
-  hdr: { format: 'rgba16float', sampled: true },
-  depth: { format: 'depth32float', sampled: true },
-});
-declare const frame: Frame;
+import { dof, targets, type cameras, type Frame, type Surface } from '@typegpu/kit';
+import type { TgpuRoot } from 'typegpu';
+declare const root: TgpuRoot, surface: Surface, view: cameras.View, frame: Frame;
+const screen = targets.create(root, surface, { hdr: targets.HDR, depth: targets.DEPTH });
 // ---cut---
-import { dof } from '@typegpu/kit';
-
-const blur = dof.create(root, {
-  camera: view,
-  source: screen.hdr,
-  depth: screen.depth,
-  autofocus: { pull: 5 },
-});
-
-// On a tap, at a point of the picture
-blur.aim(0.5, 0.5);
-
-// Each frame
-blur.record(frame);
+const { hdr: source, depth } = screen;
+const blur = dof.create(root, { camera: view, source, depth, autofocus: { pull: 5 } });
+blur.aim(0.5, 0.5); // on a tap
+blur.record(frame); // each frame
 ```
 
-- The next `record` reads the distance at the aimed point, and each `record` from then on moves `settings.focus` towards it on the GPU by the frame's `dt`, in one more compute pass. Nothing is read back.
-- Each second closes `1 - e^-pull` of the way, as [`clock.ease`](/kit/clock/#easing-towards-a-goal) does, evenly in blur rather than in distance, so a pull from far to near looks as smooth as one from near to far. Without `pull`, the focus jumps.
-- `settings.focus` sets the focus until the first `aim`. A `radius` of your own reads the moving focus with `dof.focus()`.
-- With an encoder in place of the frame, give the seconds yourself, `blur.record(encoder, { dt })`.
+Each `record` after it moves `settings.focus` towards that distance on the GPU in one more compute pass, with no readback, closing `1 - e^-pull` a second as [`clock.ease`](/kit/clock/#easing-towards-a-goal) does, evenly in blur so far-to-near looks as smooth as near-to-far. Without `pull` it jumps. Given an encoder, pass `{ dt }`.
 
 ## Your own radius
 
-`radius(distance, uv)` replaces the thin lens. It is a `'use gpu'` function that returns the signed radius, and it carries its fills with `pipe`. Three functions work only inside it.
-
-- `dof.thinLens(distance, focus)` returns the thin-lens radius with the settings' aperture.
-- `dof.focus()` returns the distance in focus, which follows `aim`.
-- `dof.distanceAt(uv)` returns the distance along the view direction to what the depth holds at a point of the picture, from [`cameras.distanceOf`](/kit/cameras/#what-shaders-read).
-
-[Hex isle](/examples/hex-isle/) switches between a focus band and focus under the pointer. By default it blurs above and below a band, so the island looks like a miniature.
-
-- Write the pointer into a uniform as it moves, in picture coordinates from 0 to 1. The focus jumps to each new surface. To ease it, [pull the focus](#pulling-focus) with `aim` instead.
-- The radius runs once per half-resolution texel and once per pixel, so keep it cheap.
+`radius(distance, uv)`, a `'use gpu'` function carrying its fills, returns the signed radius in place of the thin lens. Inside it, `dof.thinLens(distance, focus)` gives the thin-lens radius, `dof.focus()` the focus `aim` moves, and `dof.distanceAt(uv)` the view distance at a point, from [`cameras.distanceOf`](/kit/cameras/#what-shaders-read). It runs per half-resolution texel and per pixel, so keep it cheap. [Hex isle](/examples/hex-isle/) blurs above and below a band, like a miniature, or focuses under a pointer uniform, which jumps where [`aim`](#pulling-focus) eases.
 
 ## Seeing the radius
 
-Depth of field keeps its blur radius where a final pass's [grade](/kit/finish/#grading) can't read it. `dof.circle(uv)` reads it through `blur.part`, shared as in [Another target](/kit/finish/#another-target). This grade tints the near field orange and the far field blue:
+`dof.circle(uv)` reads the radius in a [grade](/kit/finish/#grading) through `blur.part`, shared as in [another target](/kit/finish/#another-target). This tints the near field orange and the far blue:
 
 ```ts twoslash
 import { d, std, tgpu } from 'typegpu';
@@ -171,12 +132,8 @@ const focusBand = (color: d.v3f, uv: d.v2f) => {
   const tint = std.select(d.vec3f(1, 0.45, 0.1), d.vec3f(0.1, 0.45, 1), radius > 0);
   return std.mix(color, tint, std.saturate(std.abs(radius) * 100));
 };
-const focusView = finish.create(root, {
-  format: 'bgra8unorm',
-  source: blur,
-  shared,
-  grade: tgpu.fn(focusBand).pipe(blur.inject()),
-});
+const grade = tgpu.fn(focusBand).pipe(blur.inject());
+const focusView = finish.create(root, { format: 'bgra8unorm', source: blur, shared, grade });
 ```
 
 ## What the passes do
@@ -199,7 +156,7 @@ const focusView = finish.create(root, {
 | Gather    | half-resolution picture, reach               | 0        | settings, regions         |
 | Composite | source, half-resolution picture, blur, depth | 1        | settings, regions, camera |
 
-No pass binds storage. `radius` adds what it reads, such as the cursor's uniform, to the prepare and the composite. After an `aim`, a one-thread compute pass before the prepare reads the depth under the aimed point, moves the focus in a storage buffer and copies it into the settings.
+No pass binds storage; `radius` adds what it reads to prepare and composite. After an `aim`, a one-thread compute pass moves the focus in a storage buffer and copies it into the settings.
 
 ## What it's made of
 
@@ -212,6 +169,4 @@ No pass binds storage. `radius` adds what it reads, such as the cursor's uniform
 
 ## Limits
 
-- Depth of field reads one depth per pixel. A translucent drawing, which writes no depth, and anything the depth leaves out take the radius of what is behind them.
-- Out-of-focus highlights are always discs.
-- Under `cameras.flat`, `dof.thinLens` has no meaning. Give `radius` a function of your own.
+- One depth per pixel, so translucent drawings take the radius of what is behind them. Out-of-focus highlights are always discs, and under `cameras.flat` `dof.thinLens` means nothing; give your own `radius`.

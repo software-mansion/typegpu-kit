@@ -7,15 +7,13 @@ modules: [kit/bindings]
 import Hidden from '../../../components/album/Hidden.astro';
 import BindGroups from '../../../components/viz/BindGroups.astro';
 
-A fixed resource such as `root.createUniform(…)` goes in the pipeline's automatic bind group. Replacing that resource requires another pipeline, even for a shadow map resized by a quality setting. A `tgpu.bindGroupLayout` lets you swap resources, but uses one of each pipeline's 4 bind groups.
+A fixed resource such as `root.createUniform(…)` sits in the automatic bind group, so replacing it, even a shadow map resized by a setting, needs another pipeline. A `tgpu.bindGroupLayout` swaps resources at the cost of one of a pipeline's 4 groups.
 
 <Hidden card="cloister">
   <BindGroups />
 </Hidden>
 
-A sampled target is already a binding part. Destructure `const { hdr } = screen`, pass `shared: [hdr]` to a [pass](/kit/passes/#buffers-and-textures-of-your-own) and read `hdr.$` in a shader.
-
-For your own resources, call `bindings.layout(entries).bind(resources)`. Each call to `bind` creates its own shader accessors. Two parts from the same layout can appear in the same shader.
+A sampled target is already a part: pass `shared: [hdr]` to a [pass](/kit/passes/#buffers-and-textures-of-your-own) and read `hdr.$`. For your own resources, `bindings.layout(entries).bind(resources)` makes parts with their own accessors, so two of one layout meet in a shader:
 
 ```ts twoslash
 import { d, tgpu, type TgpuRoot } from 'typegpu';
@@ -26,29 +24,21 @@ const layout = bindings.layout({ gain: { uniform: d.f32 } });
 const warm = layout.bind({ gain: root.createUniform(d.f32, 1) });
 const cool = layout.bind({ gain: root.createUniform(d.f32, 0.5) });
 const shared = bindings.share(root, [warm, cool]);
-const mix = tgpu
-  .fn(
-    [],
-    d.f32,
-  )(() => {
-    'use gpu';
-    return warm.$.gain + cool.$.gain;
-  })
-  .pipe(shared.inject());
+const mixed = () => {
+  'use gpu';
+  return warm.$.gain + cool.$.gain;
+};
+const mix = tgpu.fn(mixed).pipe(shared.inject());
 ```
 
 ## Sharing
 
-Give the description `shared` or the parts themselves. For a pipeline of your own, pipe `shared.inject()` into its configuration and call `shared.bind(pass)` before drawing or dispatching. Sharing borrows the parts. List each part once. Giving both `hdr` and `hdr.part` repeats the same part and throws. You can use one part in several layouts.
+Give a description `shared` or the parts. A pipeline of your own pipes `shared.inject()` and calls `shared.bind(pass)` before drawing. Sharing borrows parts, which can join several layouts; listing one twice, as `hdr` and `hdr.part`, throws.
 
 ## Resources that change
 
-Bind a `Produces<T>` to follow a replacement. A fixed texture uses `{ output: texture }`. For a choice that changes between frames, use `{ get output() { return current; } }`. The group follows the current resources. Switching back to a previous combination reuses its group.
+Bind a `Produces<T>` to follow replacements: `{ output: texture }` when fixed, `{ get output() { return current; } }` for a per-frame choice. The group follows, reusing groups for combinations seen before.
 
 ## Parts from other packages
 
-A part supplies `entries`, `resources` and `inject(values)`. A module can expose that part as `part` so you can put the module itself in the array.
-
-## Counting groups
-
-All parts in one share use one group. Check [bindings per stage](/kit/pipelines/#bindings-per-stage) as well. Sharing a group does not reduce the number of textures a shader samples.
+A part supplies `entries`, `resources` and `inject(values)`; a module exposing it as `part` goes in the array itself. All parts of one share use one group, though [bindings per stage](/kit/pipelines/#bindings-per-stage) still count each.

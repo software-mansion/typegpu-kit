@@ -21,30 +21,24 @@ import Cascades from '../../../components/viz/Cascades.astro';
   <LitSphere says="Four spheres, one for each material preset, stand under one sun. Lower roughness shrinks and brightens their highlights, and only the glowing sphere gives off light of its own." />
 </Hidden>
 
-Add a sun, sky, fog, lamps and shadows to your scene without writing a light loop. Their values live in buffers rather than in shader code, so moving the sun or adding a lamp compiles nothing.
+A sun, sky, fog, lamps and shadows without a light loop of your own. Their values live in buffers, so moving the sun or adding a lamp compiles nothing.
 
 <Bridge hint="Three.js · Babylon.js · Unity">
-  Three.js and Babylon.js use `DirectionalLight` for sunlight, and Unity uses a directional `Light`
-  component. In the kit, `lighting` keeps the sun, sky and fog settings in one uniform. For local
-  lights, you can supply a table of `lighting.PointLight` or `lighting.SpotLight` rows.
+  Three.js and Babylon.js use `DirectionalLight` for sunlight, and Unity a directional `Light`
+  component. Here `lighting` keeps the sun, sky and fog in one uniform, and local lights are rows of
+  `lighting.PointLight` or `lighting.SpotLight` in a table.
 </Bridge>
 
 ```ts twoslash
-import { cameras, frames, meshPool, targets } from '@typegpu/kit';
+import { cameras, meshPool, targets, type Frame, type Surface } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
-import * as web from '@typegpu/kit/web';
-import { d, tgpu } from 'typegpu';
-// ---cut---
-import { instances, lighting, materials, passes } from '@typegpu/kit';
-// ---cut-start---
-
-const root = await tgpu.init();
-const surface = web.surface(root, document.querySelector('canvas')!);
-const view = cameras.orbit(root, { size: surface, target: [0, 0, 0], distance: 4 });
+import { d, type TgpuRoot } from 'typegpu';
+declare const root: TgpuRoot, surface: Surface, view: cameras.OrbitCamera, frame: Frame;
 const screen = targets.create(root, surface, { hdr: targets.HDR, depth: targets.DEPTH });
 const pool = meshPool.create(root, { capacity: 4 });
 const ball = pool.add(meshes.sphere());
-// ---cut-end---
+// ---cut---
+import { instances, lighting, materials, passes } from '@typegpu/kit';
 
 const light = lighting.create(root, {
   settings: { sunDirection: [0.4, 1, 0.3], sunIntensity: 2 },
@@ -57,26 +51,18 @@ const things = instances.create(root, pool, { capacity: 64 });
 things.add(ball, materials.glossy(d.vec3f(0.62, 0.24, 0.16), 0.4));
 const drawn = scene.add(things.renderer());
 
-// ---cut-start---
-frames.animate(
-  frames.create(root, (frame) => {
-    screen.fit();
-    // ---cut-end---
-    // Each frame
-    things.flush();
-    scene.record(frame, drawn);
-    // ---cut-after---
-  }),
-);
+// Each frame
+things.flush();
+scene.record(frame, drawn);
 ```
 
-[`beneath`](/kit/passes/#fills) gives the lighting to everything you draw in the pass. The result is linear light that can exceed 1, so finish the frame with [bloom and tone mapping](/kit/finish/).
+[`beneath`](/kit/passes/#fills) gives the lighting to everything drawn in the pass. The result is linear light that can exceed 1, so finish with [bloom and tone mapping](/kit/finish/).
 
 <a id="changing-the-light"></a>
 
 ## Sun, sky and fog
 
-`light.settings` holds the sun, sky and fog. `patch` uploads the fields you supply, so you can move the sun every frame, and its [shadow](#shadows) follows:
+`light.settings` holds the sun, sky and fog. `patch` uploads the fields you give, so the sun can move every frame and its [shadow](#shadows) follows:
 
 ```ts twoslash
 import { lighting } from '@typegpu/kit';
@@ -85,23 +71,21 @@ declare const light: lighting.Lighting;
 light.settings.patch({ sunDirection: [-0.6, 0.3, 0.2], sunColor: [1, 0.7, 0.5], fogDensity: 0.02 });
 ```
 
-Its fields, with their values in `lighting.defaults`:
+| Field           | Default               | Sets                                                 |
+| --------------- | --------------------- | ---------------------------------------------------- |
+| `sunDirection`  | `[0.4, 1, 0.3]`       | The direction towards the sun, of any length.        |
+| `sunColor`      | `[1, 1, 1]`           | The sun's linear colour.                             |
+| `sunIntensity`  | `1`                   | A factor on `sunColor`.                              |
+| `skyTop`        | `[0.2, 0.26, 0.36]`   | The linear colour of the sky from directly above.    |
+| `skyBottom`     | `[0.06, 0.05, 0.045]` | The linear colour of the ground from directly below. |
+| `skyIntensity`  | `1`                   | A factor on `skyTop` and `skyBottom`.                |
+| `skyReflection` | `1`                   | A factor on sky reflections, over `skyIntensity`.    |
+| `fogColor`      | `[0.55, 0.62, 0.7]`   | The fog's linear colour.                             |
+| `fogDensity`    | `0`                   | Fog per world unit at y = 0.                         |
+| `fogFalloff`    | `0`                   | How fog density falls with height.                   |
+| `fogStart`      | `0`                   | The distance from the eye where fog begins.          |
 
-| Field           | Default               | Sets                                                         |
-| --------------- | --------------------- | ------------------------------------------------------------ |
-| `sunDirection`  | `[0.4, 1, 0.3]`       | The direction towards the sun, of any length.                |
-| `sunColor`      | `[1, 1, 1]`           | The sun's linear colour.                                     |
-| `sunIntensity`  | `1`                   | A factor on `sunColor`.                                      |
-| `skyTop`        | `[0.2, 0.26, 0.36]`   | The linear colour of the sky from directly above.            |
-| `skyBottom`     | `[0.06, 0.05, 0.045]` | The linear colour of the ground from directly below.         |
-| `skyIntensity`  | `1`                   | A factor on `skyTop` and `skyBottom`.                        |
-| `skyReflection` | `1`                   | A factor on sky reflections, over `skyIntensity`.            |
-| `fogColor`      | `[0.55, 0.62, 0.7]`   | The fog's linear colour.                                     |
-| `fogDensity`    | `0`                   | Fog per world unit at y = 0.                                 |
-| `fogFalloff`    | `0`                   | How fog density falls with height.                           |
-| `fogStart`      | `0`                   | The distance from the eye, in world units, where fog begins. |
-
-Intensity 1 lights a white matte surface facing the light to about 1, so daylight and lamps share units. For light from a panorama or a drawn sky, add an [environment](/kit/environment/).
+The defaults are in `lighting.defaults`. Intensity 1 lights a white matte surface facing the light to about 1, so daylight and lamps share units. For light from a panorama or a drawn sky, add an [environment](/kit/environment/).
 
 <a id="what-a-surface-is-made-of"></a>
 
@@ -109,7 +93,7 @@ Intensity 1 lights a white matte surface facing the light to about 1, so dayligh
 
 <Module id="kit/materials" />
 
-A **material** uses glTF's metallic-roughness model, with linear colour, roughness, metallic factor, emission and occlusion. Pick a preset and spread it into an [instance's values](/kit/instances/#rows). Presets run on the CPU as well as the GPU.
+A **material** follows glTF's metallic-roughness model: linear colour, roughness, metallic, emission and occlusion. Spread a preset into an [instance's values](/kit/instances/#rows). Presets run on the CPU and the GPU.
 
 | Preset                     |                                                                     |
 | -------------------------- | ------------------------------------------------------------------- |
@@ -118,7 +102,7 @@ A **material** uses glTF's metallic-roughness model, with linear colour, roughne
 | `metal(color, roughness)`  | Tints its reflections and has no diffuse colour.                    |
 | `glow(color, strength)`    | Gives off `strength` times `color`, and reflects almost nothing.    |
 
-Convert screen colours to linear light first with `srgbToLinear` from `@typegpu/color`. Models bring [materials and textures](/kit/meshes/#textures) of their own.
+Convert screen colours to linear light with `srgbToLinear` from `@typegpu/color`. Models bring [materials and textures](/kit/meshes/#textures) of their own.
 
 <a id="point-lights"></a>
 
@@ -128,12 +112,12 @@ Convert screen colours to linear light first with `srgbToLinear` from `@typegpu/
 
 <PointLights says="Point lights ride on moving balls and light the floor and the balls around them. Each light falls to nothing at its range, and one kernel moves every light without the CPU writing a position." />
 
-Keep your lamps in a [table](/kit/table/), one row each, and give the table to the lighting. A table's fields start at zero, so `lighting.WHITE` sets defaults of white, intensity 1 and range 10:
+Lamps are rows in a [table](/kit/table/) you give the lighting. Fields start at zero, so `lighting.WHITE` supplies white, intensity 1 and range 10:
 
 ```ts twoslash
-import { tgpu } from 'typegpu';
+import type { TgpuRoot } from 'typegpu';
 import { lighting, table } from '@typegpu/kit';
-const root = await tgpu.init();
+declare const root: TgpuRoot;
 // ---cut---
 const lamps = table.create(root, lighting.PointLight, {
   capacity: 16,
@@ -146,12 +130,11 @@ lamps.fields.position.set(torch, 0.5, 2, 0);
 lamps.remove(torch);
 ```
 
-- Call `lamps.flush()` each frame before shading. Flush and destroy the table yourself.
-- A light falls off with the inverse square of distance, eased to zero at `range`.
-- Every lit pixel visits each light slot, so size the table to the lights you use.
-- For many small lights, visit [only the lights that reach](#only-the-lights-that-reach).
+- Call `lamps.flush()` each frame before shading. The table is yours to flush and destroy.
+- Light falls off with the inverse square of distance, eased to zero at `range`.
+- Every lit pixel visits each slot, so size the table to your lights, or visit [only those that reach](#only-the-lights-that-reach).
 
-A spot light is a point light with a cone. A table of `lighting.SpotLight` gives every light an `aim` and a `cone`, so points and spots share one table and one loop:
+A table of `lighting.SpotLight` adds an `aim` and a `cone` to each light, so points and spots share one table and one loop:
 
 ```ts twoslash
 import type { TgpuRoot } from 'typegpu';
@@ -171,7 +154,7 @@ spots.flush();
 const light = lighting.create(root, { points: { table: spots } });
 ```
 
-`lighting.cone(inner, outer)` takes half-angles: light is full inside the inner one and falls to none at the outer one. Lamps cast shadows with [`pointShadow`](#point-and-spot-shadows).
+`lighting.cone(inner, outer)` takes half-angles: full light inside the inner, none past the outer. Lamps cast shadows with [`pointShadow`](#point-and-spot-shadows).
 
 ## Shadows
 
@@ -179,22 +162,15 @@ const light = lighting.create(root, { points: { table: spots } });
   <Shadow says="Three shapes and a narrow pillar cast shadows on a floor from one map 9 units wide. More comparisons per pixel soften the stepped edge that a small map gives the pillar's shadow." />
 </Hidden>
 
-Without shadows, a floating block can appear to rest on the floor. Give the lighting a `shadow` group and it creates `light.shadow`, which records depth from the sun. Add each caster to it as you add drawings to the scene, and record it each frame before the passes that shade:
+A `shadow` group creates `light.shadow`, which records depth from the sun. Add casters to it as you add drawings to the scene, and record it each frame before the passes that shade:
 
 ```ts twoslash
-import { tgpu } from 'typegpu';
-import { cameras, frames, passes, targets } from '@typegpu/kit';
-import * as web from '@typegpu/kit/web';
-import { instances, lighting, meshPool } from '@typegpu/kit';
-const root = await tgpu.init();
-const surface = web.surface(root, document.querySelector('canvas')!);
-const view = cameras.orbit(root, { size: surface, target: [0, 0, 0], distance: 6 });
-const screen = targets.create(root, surface, {
-  hdr: { format: 'rgba16float' },
-  depth: { format: 'depth24plus' },
-});
-const pool = meshPool.create(root, { capacity: 64 });
-const things = instances.create(root, pool, { capacity: 1024 });
+import { lighting, passes, targets, type cameras, type Frame, type Surface } from '@typegpu/kit';
+import type { instances } from '@typegpu/kit';
+import type { TgpuRoot } from 'typegpu';
+declare const root: TgpuRoot, surface: Surface, view: cameras.OrbitCamera, frame: Frame;
+declare const things: instances.Instances;
+const screen = targets.create(root, surface, { hdr: targets.HDR, depth: targets.DEPTH });
 // ---cut---
 const light = lighting.create(root, {
   settings: { sunDirection: [-0.6, 1, -0.7] },
@@ -207,38 +183,24 @@ const renderer = things.renderer();
 const drawn = scene.add(renderer);
 const cast = light.shadow.add(renderer);
 
-frames.animate(
-  frames.create(root, (frame) => {
-    things.flush();
-    light.shadow.record(frame, cast);
-    scene.record(frame, drawn);
-  }),
-);
+// Each frame
+light.shadow.record(frame, cast);
+scene.record(frame, drawn);
 ```
 
-- The map covers a square `extent` world units wide, centred on `center`. Outside it, surfaces are lit.
-- A wider `extent` spreads each texel over more ground, so keep it as small as your scene allows.
-- For a large world, give the shadow an `eye` and it follows the camera with [cascades](#cascades-fitted-to-the-view).
-- `await light.initAsync()` while loading compiles every caster added to its shadows.
-
-Call `light.destroy()` when nothing draws with its resources. It frees the shadow maps and their drawing resources. A table of lights is yours to destroy.
+The map covers a square `extent` units wide around `center`, and surfaces outside it are lit. A wider square spreads each texel over more ground, so keep it small, or give a large world an `eye` for [cascades](#cascades-fitted-to-the-view). `await light.initAsync()` compiles the casters, and `light.destroy()` frees the maps.
 
 ## Going deeper
 
 <Deep title="Your own shading" tag="customizing">
 
-The `shading` option replaces the functions that light a surface: `reflect`, `ambient`, `fog`, `sunShadow` and `attenuation`. [Shading](/kit/shading/) shows what each one takes and returns, how to give one to a single renderer and how to shade glass.
-
-In a fragment shader of your own, fill the lighting into the pipeline and call [`shading.shade(material, point)`](/kit/shading/):
+The `shading` option replaces the functions that light a surface: `reflect`, `ambient`, `fog`, `sunShadow` and `attenuation`. [Shading](/kit/shading/) shows what each takes and returns, how to give one to a single renderer and how to shade glass. In a fragment shader of your own, fill the lighting into the pipeline and call [`shading.shade(material, point)`](/kit/shading/):
 
 ```ts twoslash
-import { d, tgpu } from 'typegpu';
-import { cameras, frames } from '@typegpu/kit';
-import * as web from '@typegpu/kit/web';
+import { d, tgpu, type TgpuRoot } from 'typegpu';
+import { cameras, lighting, materials, shading } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
-const root = await tgpu.init();
-const surface = web.surface(root, document.querySelector('canvas')!);
-const view = cameras.orbit(root, { size: surface, target: [0, 0, 0], distance: 6 });
+declare const root: TgpuRoot, view: cameras.OrbitCamera, light: lighting.Lighting;
 const ball = meshes.unindexed(meshes.sphere());
 const vertex = tgpu.vertexFn({
   in: { i: d.builtin.vertexIndex },
@@ -246,22 +208,13 @@ const vertex = tgpu.vertexFn({
 })(({ i }) => {
   'use gpu';
   const corner = ball.vertexAt(i);
-  const position = cameras.toClip(corner.position);
-  return { position, world: corner.position, normal: corner.normal };
+  return {
+    position: cameras.toClip(corner.position),
+    world: corner.position,
+    normal: corner.normal,
+  };
 });
 // ---cut---
-import { lighting, materials, shading, table } from '@typegpu/kit';
-
-const lamps = table.create(root, lighting.PointLight, {
-  capacity: 16,
-  defaults: { ...lighting.WHITE },
-});
-lamps.add({ position: [1.5, 1, 1], color: [1, 0.6, 0.3], intensity: 3, range: 5 });
-const light = lighting.create(root, {
-  settings: { sunDirection: [0.4, 1, 0.3], sunIntensity: 2 },
-  points: { table: lamps },
-});
-
 const fragment = tgpu.fragmentFn({
   in: { world: d.vec3f, normal: d.vec3f },
   out: d.vec4f,
@@ -275,20 +228,14 @@ const pipeline = root
   .pipe(view.inject())
   .pipe(light.inject())
   .createRenderPipeline({ vertex, fragment, targets: { format: 'rgba16float' } });
-
-frames.create(root, (frame) => {
-  lamps.flush();
-  // Draw with the pipeline here.
-});
 ```
 
 <Rules>
 
-- **What shade adds** `shade` sums ambient sky light, sunlight past its [shadow](#shadows), live point lights and emission, and applies fog last. The result is linear and can exceed 1 for [bloom and tone mapping](/kit/finish/). Every channel stays at or below 65 504, the largest half float.
-- **The camera** `shading.pointAt` reads the kit's `cameras.current` to find the direction toward the eye. Fill the camera into the pipeline too.
-- **Cost** A lighting without a shadow or point lights holds only its settings uniform. Shading a surface of your own, such as a raymarched field, then takes one small buffer.
-- **Other light** Light from a panorama or a sky goes through the ambient hook as an [environment](/kit/environment/). Supply other baked or changing light through it too. See [Light from textures](/recipes/light-from-textures/).
-- **Units** Intensity 1 lights a white matte surface facing the light to about 1, with no exposure, so daylight and lamps share units. The kit's lights leave out the 1/π factor. Divide intensities taken from a renderer that keeps it by π.
+- **What shade adds** Sky light, sunlight past its [shadow](#shadows), point lights and emission, then fog: linear, up to 65 504. `shading.pointAt` reads `cameras.current`, so fill the camera too.
+- **Other light** A panorama or sky goes through the ambient hook as an [environment](/kit/environment/), as can [baked light](/recipes/light-from-textures/).
+- **Units** The kit's lights leave out the 1/π factor, so divide intensities taken from a renderer that keeps it by π.
+- **Cost** Without shadows or point lights, a lighting holds only its settings uniform.
 
 </Rules>
 
@@ -312,12 +259,11 @@ const ember = (heat: number) => {
 
 <Rules>
 
-- **Struct literals** Build a `shading.Material` and a `shading.Point` this way, never with a struct literal such as `shading.Material({ color, roughness, … })`. Both structs gain fields only at their end, and each added field does nothing at zero. A literal stops compiling when a field is added. Copy one you were given with `shading.Material(m)` or `shading.Point(p)` before assigning to it.
-- **Screen colours** Convert screen colours to linear light first with `srgbToLinear` from `@typegpu/color`.
-- **Occlusion** `occlusion` is the share of ambient light that reaches the surface, from 0 in a crevice to 1 in the open. `hemisphere` and an environment's ambient apply it; presets set 1.
-- **The point** A `shading.Point` gives the shading position in world space, unit `normal` and `view` toward the eye, and `uv` and `uv1` coordinates, the second from a mesh's `uvs1`. `shading.pointAt(position, normal)` normalizes the normal and sets `uv` and `uv1` to zero, and `shading.Point()` is all zeros. An instance's [`material` function](/kit/instances/#kinds) receives mesh UV coordinates.
-- **Model textures** Apply model textures with `materials.textured`, `mappedNormal` and `masked`. `textured` reads occlusion from the red channel of glTF's occlusion texture. See [mesh-pool textures](/kit/meshes/#textures).
-- **Small highlights** A smooth surface's highlight can be smaller than a pixel and sparkle as it moves. `materials.antialiased(material, normal)` widens roughness where the normal turns within a pixel. Kit renderers apply it unless their `specularAntialiasing` option is `false`; call it in your own fragment shaders.
+- **Struct literals** Never build a `shading.Material` or `shading.Point` with a struct literal: both gain fields at their end, inert at zero, and a literal stops compiling. Copy one you were given with `shading.Material(m)` or `shading.Point(p)` before assigning to it.
+- **Occlusion** `occlusion` is the share of ambient light that reaches the surface, from 0 in a crevice to 1 in the open. Presets set 1.
+- **The point** A `shading.Point` holds the world `position`, unit `normal`, `view` toward the eye, and `uv` and `uv1`, the second from a mesh's `uvs1`. `shading.pointAt(position, normal)` normalizes the normal and zeroes both UVs. An instance's [`material` function](/kit/instances/#kinds) receives mesh UVs.
+- **Model textures** `materials.textured`, `mappedNormal` and `masked` apply model textures. `textured` reads occlusion from the red channel of glTF's occlusion texture. See [mesh-pool textures](/kit/meshes/#textures).
+- **Small highlights** A smooth surface's highlight can be smaller than a pixel and sparkle. `materials.antialiased(material, normal)` widens roughness where the normal turns within a pixel. Kit renderers apply it unless `specularAntialiasing` is `false`.
 
 </Rules>
 
@@ -325,16 +271,10 @@ const ember = (heat: number) => {
 
 <Deep title="Daylight, fog and fixed options" tag="customizing">
 
-`light.settings` is a `lighting.Settings` uniform. A moving sun can update once per frame, and the shadow follows a new `sunDirection` at its next `record`.
-
 <Rules>
 
-- **Slider values** Shaders normalize the direction and multiply colours by their intensities. Pass slider values directly.
-- **Zero direction** A zero direction turns the sun off and leaves the shadow where it was.
-- **Time of day** [`environment.sunAt(hour, latitude, declination)`](/kit/environment/#daylight) gives the sun's direction at an hour of the day, and `environment.sunColor(direction)` its colour through the air.
-- **Fog height** `fogDensity` falls by a factor of e per `1 / fogFalloff` units of height. A falloff of 0 gives uniform fog. Negative falloff is treated as 0.
-- **Fog start** `fogStart` keeps a near island clear while the far sea hazes.
-- **Sky reflection** `skyReflection` above 1 brightens glass and clear-plastic rims without changing matte surfaces.
+- **The sun** Shaders normalize the direction and scale colours by intensity, so slider values go in directly; a zero direction turns the sun off. [`environment.sunAt(hour, latitude, declination)`](/kit/environment/#daylight) and `environment.sunColor(direction)` give its place and colour.
+- **Fog** `fogDensity` falls by e per `1 / fogFalloff` units of height, uniform at 0 or less, and `fogStart` keeps the near distance clear. `skyReflection` above 1 brightens glass and plastic rims.
 - **Fixed options** `points`, `shadow`, `pointShadow` and `shading` are fixed at creation.
 
 </Rules>
@@ -350,63 +290,35 @@ const ember = (heat: number) => {
   caption="Click a horse to ride beside it. Its legs cast sharp shadows from the nearest cascade while the trees on the far slopes cast theirs from the last."
 />
 
-One square sharp enough for a horse's legs covers a few dozen metres. Give the shadow an `eye` and it splits the view into `cascades`, each a layer of one map. The nearest covers the first metres in front of the camera, and each later one covers more ground with the same texels. `record` fits them to the camera each frame:
+A square sharp enough for a horse's legs covers a few dozen metres. With an `eye`, the shadow splits the view into `cascades`, layers of one map, each covering more ground with the same texels. `record` fits them to the camera each frame:
 
 ```ts twoslash
-import { tgpu } from 'typegpu';
-import { cameras, frames, passes, targets } from '@typegpu/kit';
-import * as web from '@typegpu/kit/web';
-import { instances, lighting, meshPool } from '@typegpu/kit';
-const root = await tgpu.init();
-const surface = web.surface(root, document.querySelector('canvas')!);
-const screen = targets.create(root, surface, {
-  hdr: { format: 'rgba16float' },
-  depth: { format: 'depth24plus' },
-});
-const pool = meshPool.create(root, { capacity: 64 });
-const things = instances.create(root, pool, { capacity: 1024 });
+import { cameras, lighting, type Frame, type instances, type Surface } from '@typegpu/kit';
+import type { TgpuRoot } from 'typegpu';
+declare const root: TgpuRoot, surface: Surface, frame: Frame, things: instances.Instances;
 // ---cut---
 const view = cameras.orbit(root, { size: surface, target: [0, 1, 0], distance: 12 });
 const light = lighting.create(root, {
   settings: { sunDirection: [0.6, 0.35, 0.3] },
   shadow: { eye: view, cascades: 3, far: 120 },
 });
-const scene = passes
-  .create(root, { color: screen.hdr, depth: screen.depth, camera: view })
-  .beneath(light.inject());
-const renderer = things.renderer();
-const drawn = scene.add(renderer);
-const cast = light.shadow.add(renderer);
+const cast = light.shadow.add(things.renderer());
 
-frames.animate(
-  frames.create(root, (frame) => {
-    view.update(frame.dt);
-    things.flush();
-    light.shadow.record(frame, cast); // a depth pass per cascade
-    scene.record(frame, drawn);
-  }),
-);
+// Each frame, after view.update
+light.shadow.record(frame, cast); // a depth pass per cascade
 ```
 
-- `eye` takes a camera with a CPU view: `cameras.orbit`, `cameras.flat` or `cameras.custom`. Update it before `record`.
-- The split after cascade `k` lies at `far × (k / cascades)²`, 11% and 44% of `far` for three. `splits: [0.08, 0.3]` places them as fractions of `far` instead.
-- `record` fits a sphere around each slice of the view and snaps its centre to whole texels. The sphere keeps its size as the camera turns, so shadow edges hold still.
-- `reach` is how far each cascade reaches towards the sun beyond its slice. A caster farther towards the sun casts nothing.
-- `cascades`, `far` and `splits` need an `eye`, and `extent` and `center` work only without one. Type checking refuses the other combinations, and `create` throws for them. `cascades: 1` fits one map to the view.
+- `eye` takes a camera with a CPU view: `cameras.orbit`, `cameras.flat` or `cameras.custom`. `cascades`, `far` and `splits` need one, and `extent` and `center` none; types and `create` refuse a mix. `cascades: 1` fits one map to the view.
+- Cascade `k` ends at `far × (k / cascades)²`, 11% and 44% of `far` for three, or at `splits` such as `[0.08, 0.3]`. `record` fits each slice's sphere, snapped to whole texels so edges hold still.
+- `reach` extends each cascade towards the sun; casters beyond it cast nothing.
 
 <Cascades />
 
-Casters draw once per cascade through the pipelines a single map builds. An [instances](/kit/instances/#culling) renderer with `cull: true` culls every cascade in one pair of dispatches. Shading picks the first cascade whose square holds the point and switches cascades without a blend, unless [a hook of your own](#your-own-sun-shadow) blends them. [A finished look for model scenes](/recipes/lit-models/) sizes two cascades for a scene of glTF models.
+Casters draw once per cascade. An [instances](/kit/instances/#culling) renderer with `cull: true` culls every cascade in one pair of dispatches. Shading takes the first cascade whose square holds the point, without a blend unless [a hook of your own](#your-own-sun-shadow) adds one. [A finished look for model scenes](/recipes/lit-models/) sizes two cascades for glTF models.
 
 #### Placing cascades yourself
 
-`record` places the cascades with the shadow's `fit`, a function on the CPU. The default, `lighting.fitSlices`, is the sphere around each slice described above. A fit of your own writes a cube for each cascade in the sun's light space, whose axes are `right`, `up` and `sun`. It returns whether it placed them. Each cascade also reaches `reach` beyond its cube towards the sun.
-
-A fit can widen each cube and snap it to a coarse grid. Each cube then holds still while the view moves inside it. With `redraw: () => false`, a cascade then draws only when the view crosses a line of its grid.
-
-- The fit runs on each `record`, after `aim` and after `setFar`, and writes into the same `places` each time.
-- Snap each centre across the sun to whole texels of its layer, as `fitSlices` does, or shadow edges crawl as the cascade moves.
-- A fit that returns false lights every point, as a shadow does before its eye has a view.
+`record` places the cascades with the shadow's `fit`, a CPU function. The default, `lighting.fitSlices`, is the sphere above. A fit of your own writes a cube per cascade in the sun's light space, with axes `right`, `up` and `sun`, into the same `places` each `record`, after `aim` and `setFar`, and returns whether it placed them. Snap each centre to whole texels across the sun, or edges crawl. A fit that returns false lights every point. A fit that widens each cube and snaps it to a coarse grid holds it still while the view moves inside, so with `redraw: () => false` a cascade draws only when the view crosses a grid line.
 
 </Deep>
 
@@ -420,22 +332,12 @@ A fit can widen each cube and snap it to a coarse grid. Each cube then holds sti
   caption="Turn shadows off to let the lamps shine through the table onto the cobbles beneath it. The seller's lamp throws the potions' shadows along the table. Raise the wind to swing the lantern under the string of lights; its shadows swing with it."
 />
 
-Give `lighting.create` a `pointShadow` group to get `light.pointShadow`. It gives a shadow each to up to `count` lights of the lighting's table. The lighting makes, compiles and destroys it with its own resources. `cast` picks the lights:
+A `pointShadow` group gives `light.pointShadow`, a shadow each for up to `count` lights of the lighting's table, which `cast` picks:
 
 ```ts twoslash
-import { tgpu } from 'typegpu';
-import { cameras, frames, passes, targets } from '@typegpu/kit';
-import * as web from '@typegpu/kit/web';
-import { instances, meshPool } from '@typegpu/kit';
-const root = await tgpu.init();
-const surface = web.surface(root, document.querySelector('canvas')!);
-const view = cameras.orbit(root, { size: surface, target: [0, 1, 0], distance: 12 });
-const screen = targets.create(root, surface, {
-  hdr: { format: 'rgba16float' },
-  depth: { format: 'depth24plus' },
-});
-const pool = meshPool.create(root, { capacity: 64 });
-const things = instances.create(root, pool, { capacity: 1024 });
+import { passes, type cameras, type Frame, type instances } from '@typegpu/kit';
+import type { TgpuRoot } from 'typegpu';
+declare const root: TgpuRoot, frame: Frame, things: instances.Instances;
 // ---cut---
 import { lighting, table } from '@typegpu/kit';
 
@@ -456,37 +358,21 @@ const sign = lamps.add({
   range: 10,
 });
 light.pointShadow.cast([fire, sign]); // six faces for the fire, one layer for the sign
+const casters = light.pointShadow.add(things.renderer());
 
-const scene = passes
-  .create(root, { color: screen.hdr, depth: screen.depth, camera: view })
-  .beneath(light.inject());
-const renderer = things.renderer();
-const drawn = scene.add(renderer);
-const casters = light.pointShadow.add(renderer);
-
-frames.animate(
-  frames.create(root, (frame) => {
-    things.flush();
-    lamps.flush();
-    light.pointShadow.record(frame, casters); // seven depth passes
-    scene.record(frame, drawn);
-  }),
-);
+// Each frame, after lamps.flush()
+light.pointShadow.record(frame, casters); // seven depth passes
 ```
 
 <Rules>
 
-- **Layers** Each shadow holds six layers of one `texture_depth_2d_array`.
-- **Casting** `cast(lights)` gives a shadow to each light in the list, at most `count`. A light that already casts keeps its shadow, a light left out frees its own, and a new one takes a free shadow. Casting the same lights again writes nothing, so you can cast from the lamps nearest the eye every frame.
-- **Views** A spot whose outer half-angle is at most 60° draws one layer, a perspective view along its aim. A wider spot or a point light draws six faces. Each face covers 90° plus the filter's half width, so the filter at a face's edge stays inside that face.
-- **Placement** `record` places each shadow at its light's row in the table, so a light moved on the CPU needs no other call. A removed light frees its shadow.
-- **Near and far** Near is 2% of the light's `range` and far is `range`.
-- **Shared options** `filter`, `format`, `bias`, `enabled` and `setSize` work as the sun's do. `lift` moves the shaded point along its normal by that many texels at its distance from the light. Give the lit description `shared: [light.pointShadow]` to resize without new pipelines.
-- **Memory** A layer takes `size² × 2` bytes in `depth16unorm` and `size² × 4` in the other formats.
+- **Casting** `cast(lights)` shadows up to `count` listed lights, keeping existing ones and freeing those left out; recasting the same lights writes nothing, so cast from the nearest lamps every frame.
+- **Views** Each shadow holds six layers of a `texture_depth_2d_array`: one along a spot's aim up to a 60° half-angle, else six 90° faces. `record` follows each light's row, from 2% of `range` to `range`.
+- **Shared options** `filter`, `format`, `bias`, `enabled` and `setSize` work as the sun's; `lift` moves the shaded point along its normal in texels. `shared: [light.pointShadow]` resizes without new pipelines.
 
 </Rules>
 
-The default `attenuation`, `shading.reaching`, multiplies in `shading.lampShadowed(point, toLight, distance, slot)`, which a hook of your own can call too. For each light in range, shading compares its slot with each of the `count` shadows. A shadowed light picks a face from the direction to the point, takes one matrix product and makes the filter's comparisons.
+The default `attenuation`, `shading.reaching`, multiplies in `shading.lampShadowed(point, toLight, distance, slot)`, which your own hook can call too. Each light in range compares its slot with each of the `count` shadows.
 
 </Deep>
 
@@ -494,47 +380,33 @@ The default `attenuation`, `shading.reaching`, multiplies in `shading.lampShadow
 
 #### Cascades that hold still
 
-`record` clears and draws every cascade each frame. Casters that hold still under a still sun draw the same depth again. Pass `redraw` to choose the cascades that draw this frame. The others keep the layer they drew last.
+`record` draws every cascade each frame. Pass `redraw` to choose the cascades that draw; the others keep their last layer. A `redraw` that always answers `false` suits casters that never move, such as terrain.
 
-With a [culling renderer](/kit/instances/#culling), give `redraw` to `prepare` before `renderer.cull` instead, as [for lamps](#culling-only-the-layers-that-draw), so culling skips the cascades that keep their layer.
-
-A cascade draws the first time the shadow is recorded and whenever its placement changes, even if `redraw` would skip it. Moving the fitted eye, turning the sun or calling `aim`, `follow`, `setExtent` or `setFar` can change that placement. All cascades draw again after `setSize` replaces the map and when the shadow comes back on. A skipped cascade shows casters where they stood when it last drew. A layer counts as drawn once its frame submits. If a frame throws before its submit, the layer draws again. A cascade recorded into an encoder alone draws on every `record` until `setSize` replaces the map, since that encoder may submit after any later frame.
-
-Casters that never move, such as terrain or a reef, need no state of their own. A `redraw` that always answers `false` draws the shadow once and again only when its place changes.
+- A cascade still draws on the first record, when its placement changes (the eye moves, the sun turns, or `aim`, `follow`, `setExtent` or `setFar` is called), after `setSize` and when the shadow comes back on.
+- A layer counts as drawn once its frame submits. A cascade recorded into a bare encoder draws on every `record`, since that encoder may submit late. With a [culling renderer](/kit/instances/#culling), give `redraw` to `prepare` before `renderer.cull` instead, as [for lamps](#culling-only-the-layers-that-draw).
 
 #### Lights that hold still
 
-Each layer is a depth pass that draws every caster, so seven layers cost seven passes each frame. A lamp that holds still over casters that hold still draws the same layers again. Pass `redraw` to choose the lights that draw this frame. The others keep the layers they drew last.
+Each layer is a depth pass over every caster. Pass `redraw` to choose the lights that draw; the others keep their layers.
 
-- A light draws even if `redraw` would skip it when it gains a shadow, moves or changes range, and when a narrow spot turns. It also draws after `setSize` replaces the map and when the shadows come back on.
-- Like the sun's, its layers count as drawn once their frame submits. A light of no range or with a cone of no width draws no layer.
-- A light whose flicker jitters its position draws every frame; flicker its intensity alone to keep its layers.
-- A frame that draws no layer writes a timer passed in `timestampWrites` from an empty compute pass, so a [profiler](/kit/profiler/) timer can stay on `record`.
+- A light still draws when it gains a shadow, moves, changes range or, as a narrow spot, turns, and after `setSize` or re-enabling. Flicker intensity alone, not position, to keep its layers.
+- A frame that draws no layer writes a `timestampWrites` timer from an empty compute pass, so a [profiler](/kit/profiler/) timer can stay on `record`.
 
 #### Culling only the layers that draw
 
-A [culling renderer](/kit/instances/#culling) culls every layer of a shadow in `renderer.cull`, before `record` picks the lights that draw. Give `redraw` to `prepare` before culling instead. `cull` then culls only the layers that draw, one for a narrow spot, and `record` draws those.
-
-- Call `prepare` after `cast` and after moving lights, in the frame that records. That `record` ignores a `redraw` of its own.
-- A change between `prepare` and `record`, such as `cast`, `aim` or `setSize`, drops the choice. `record` then picks again, and those layers draw again the next frame.
-- The sun's shadow takes the same `prepare`, with its cascades' `redraw`.
-- Without `prepare`, culling covers every layer of an enabled shadow.
+A [culling renderer](/kit/instances/#culling) culls every layer in `renderer.cull`, before `record` picks the lights. Give `redraw` to `prepare` before culling, after `cast` and moving lights, and `cull` culls only the layers that draw. A change between `prepare` and `record` drops the choice. The sun's shadow takes the same `prepare`.
 
 </Deep>
 
 <Deep title="Only the lights that reach" tag="performance">
 
-Every lit pixel visits each light slot, up to a table's highest live slot or the `count` slots of a function. Out-of-range lights still cost loads and a distance test, so size tables to the lights you use. If many lights each cover a small area, supply `points.candidates` to visit only slots that may reach the point.
-
-A [neighbour grid](/kit/grid/) with `sight` at least the longest light range finds nearby lamps in 27 cells.
+Every lit pixel visits each light slot, up to a table's highest live slot or a function's `count`. When many lights each cover a small area, `points.candidates` visits only slots that may reach the point. A [neighbour grid](/kit/grid/) with `sight` at least the longest range finds nearby lamps in 27 cells.
 
 <Rules>
 
-- **Each frame** Call `lamps.flush()` and then `cells.sort(pass)` in a compute pass before shading.
-- **The candidates** `cells.candidates()` returns nine ranges covering the surrounding cells. Its `range` and `slot` add two storage buffers to each shading stage.
-- **Beyond sight** Lights beyond `sight` can be missed.
-- **Repeated slots** Repeating a slot in candidates adds its light twice.
-- **Your own candidates** Custom candidates are a `grid.Candidates`: `ranges`, a `range(position, r)` function returning `first` and `count`, and `slot(index)` to map indices to light slots. They also work with a light function. For a single list, return one range with `lighting.Span({ first: 0, count })`.
+- **Each frame** Call `lamps.flush()`, then `cells.sort(pass)` in a compute pass, before shading.
+- **The candidates** `cells.candidates()` returns nine ranges over the surrounding cells and adds two storage buffers to each shading stage. Lights beyond `sight` can be missed, and a repeated slot adds its light twice.
+- **Your own candidates** A `grid.Candidates` has `ranges`, `range(position, r)` returning `first` and `count`, and `slot(index)`. For one list, return `lighting.Span({ first: 0, count })`.
 
 </Rules>
 
@@ -544,10 +416,7 @@ A [neighbour grid](/kit/grid/) with `sight` at least the longest light range fin
 
 #### Lights your kernels move
 
-A table of `lighting.MovingPointLight` keeps positions on the GPU for kernels to write. The balls under [Point and spot lights](#point-and-spot-lights) use this. A kernel writes them through `lamps.gpu`, and the CPU finds slots with `lamps.slotOf(id)`.
-
-- A position supplied to `add` or `write` overwrites the kernel's. Colour and intensity updates leave it unchanged.
-- The CPU can't read a moving light's position back.
+A table of `lighting.MovingPointLight` keeps positions on the GPU for kernels to write through `lamps.gpu`, as the balls under [Point and spot lights](#point-and-spot-lights) do. The CPU finds slots with `lamps.slotOf(id)`. A position given to `add` or `write` overwrites the kernel's, and the CPU can't read it back.
 
 #### Lights a function gives
 
@@ -558,38 +427,27 @@ A table of `lighting.MovingPointLight` keeps positions on the GPU for kernels to
   caption="Click the sky to launch a shell, change the rate, or lower burst light. Each flash lights the castle and the smoke, and the lake reflects it; the readout counts live lights."
 />
 
-If another buffer already stores lights, supply `points.light`, a `'use gpu'` function that returns a `lighting.Light` per slot, and `count`, the slots to visit. A range of 0 disables a slot. Use `pipe` to fill its dependencies. These flashes read their [particles](/kit/particles/) directly without a table or copy.
+When another buffer already holds lights, give `points.light`, a `'use gpu'` function returning a `lighting.Light` per slot, and `count`. A range of 0 disables a slot. These flashes read their [particles](/kit/particles/) with no table or copy.
 
-To light particles in a kernel, such as the smoke beside the flashes, call `shading.incoming(position)` in a pipeline filled with `light.inject()`. It returns the light arriving at the position from every direction. That light is the sun past its shadow, each point light through `attenuation`, and the mean sky. Multiply a colour by it.
-
-To light them by the point lights without the sun, fill `shading.sunShadow` with 0 on their pipeline alone. The fireworks' smoke shows only in the bursts' light this way, while the moon still lights the lake.
-
-The mean sky still arrives, as `skyIntensity` sets it.
+To light particles in a kernel, call `shading.incoming(position)` in a pipeline filled with `light.inject()`: the sun past its shadow, each point light through `attenuation`, and the mean sky. Fill `shading.sunShadow` with 0 on that pipeline alone to leave out the sun, as the fireworks' smoke does.
 
 </Deep>
 
 <Deep title="Spot cones and the light loop" tag="internals">
 
-Points and spots share one table, one loop and one candidate list.
-
 <Rules>
 
-- **The cone** Light is full inside the inner half-angle and falls to none at the outer one, as in glTF. `lighting.cone(inner, outer)` stores glTF's scale and offset, and runs on the CPU and in shaders.
-- **The white spot** `lighting.WHITE_SPOT` aims straight down with the cone `[0, 1]`, which lights every direction.
-- **Cost** The loop reads a light's aim and cone only once its range test passes.
-- **Moving spots** In a table of `lighting.MovingSpotLight`, only the position is in the device part, for kernels to write.
-- **A light function** `points.spot` takes a function that returns a `lighting.Spot`, a `Light` with `aim` and `cone`, beside `count` or `candidates`.
-- **The beam** `shading.beam(toLight, aim, cone)` gives the share of a spot light along `toLight`, a unit direction from the point towards the light.
+- **The cone** `lighting.cone(inner, outer)` stores a glTF scale and offset; `lighting.WHITE_SPOT` aims down with `[0, 1]`, lighting every direction. The loop reads aim and cone only past the range test.
+- **Moving spots** A `lighting.MovingSpotLight` keeps only its position in the device part, and `points.spot` takes a function returning a `lighting.Spot`.
+- **The beam** `shading.beam(toLight, aim, cone)` gives a spot's share along `toLight`, and runs on the CPU, like `shading.falloff`.
 
 </Rules>
-
-`shading.falloff` and `shading.beam` run on the CPU as well as in shaders. Code outside shaders then gets the same numbers as the GPU for how much of a light reaches a point, before shadows.
 
 </Deep>
 
 <Deep title="Your own light response (`local().integrate`)" id="your-own-light-response" tag="customizing">
 
-For your own light response, call `lighting.local(points).integrate(Context, evaluate)` at setup. The resulting shader takes a world position and a context value. For each light, `evaluate(ctx, light)` returns an RGB contribution. The incident light supplies the slot, direction, distance, range and radiance.
+`lighting.local(points).integrate(Context, evaluate)` builds a shader that takes a world position and a context. `evaluate(ctx, light)` returns each light's RGB contribution from its slot, direction, distance, range and radiance. `points` reads a [table](/kit/table/) or a [function](#lights-a-function-gives).
 
 ```ts twoslash
 import { d, std } from 'typegpu';
@@ -610,21 +468,16 @@ const paint = (position: d.v3f, normal: d.v3f) => {
 };
 ```
 
-`points` reads lights from a [table](/kit/table/) you own or from a [function](#lights-a-function-gives). Without `points`, the shader has no point-light loop.
-
 </Deep>
 
 <Deep title="Sun shadow casters, types and memory" tag="internals">
 
 <Rules>
 
-- **Casters** `light.shadow.add(renderer)` builds depth pipelines with bias against self-shadowing. `cast.destroy()` removes the caster and frees its per-view resources.
-- **Compiling** `await light.initAsync()` while loading compiles every caster added to its shadows. Include the lighting in the list for [`pipelines.compile`](/kit/pipelines/) to compile it with the scene's other pipelines.
-- **Coverage** The map covers a square `extent` world units wide, centred on `center`. Outside it, surfaces are lit. Wider coverage spreads each texel over more ground: Blockfall covers its well with 2048 texels across 16 units, about 1/128 of a block per texel.
-- **Direction** The shadow follows `sunDirection`. A direction written to `light.settings` turns it at its next `record`. Call `aim(direction)` to cast from elsewhere.
-- **The type** `light.shadow` exists in the type only when the options give a shadow. A function of your own that takes such a lighting types it `lighting.Shadowed`, or `lighting.PointShadowed` for [lamp shadows](#point-and-spot-shadows).
-- **Timing** Time the pass with a [profiler](/kit/profiler/) as `record(frame, casters, { timestampWrites: shadow.writes(frame) })`. A frame that draws no cascade writes the timer from an empty compute pass.
-- **Memory** A layer of the map takes `size² × 2` bytes in `depth16unorm` and `size² × 4` in the other formats.
+- **Casters** `light.shadow.add(renderer)` builds biased depth pipelines, compiled when the lighting is in [`pipelines.compile`](/kit/pipelines/); `cast.destroy()` removes one.
+- **Direction** The shadow follows `sunDirection` at its next `record`, or `aim(direction)`.
+- **Coverage** A wider `extent` spreads each texel over more ground: Blockfall's 2048 texels across 16 units give about 1/128 of a block per texel.
+- **The type** `light.shadow` exists only when the options give a shadow; type a lighting parameter as `lighting.Shadowed`, or `lighting.PointShadowed` for [lamp shadows](#point-and-spot-shadows). Time it with a [profiler](/kit/profiler/) through `{ timestampWrites: shadow.writes(frame) }`. A layer takes `size² × 2` bytes in `depth16unorm`, else `size² × 4`.
 
 </Rules>
 
@@ -632,14 +485,13 @@ const paint = (position: d.v3f, normal: d.v3f) => {
 
 <Deep title="Your own casters" tag="customizing">
 
-Add a custom caster as a drawing to `light.shadow`. Supply a `Vertex` with a clip-space `position`, an `at` function producing it and a `draw` function. The shadow fills the kit's `cameras.current` with the sun's view, so scene vertex functions cast without changes.
+A custom caster is a drawing with a `Vertex` holding a clip-space `position`, an `at` function and a `draw` function. The shadow fills `cameras.current` with the sun's view, so scene vertex functions cast unchanged.
 
 <Rules>
 
-- **Depth only** Depth-only drawings need neither `pixelOf` nor `color`, and build no fragment stage. With `pixelOf` and `depthOf`, a drawing can supply another point's depth, as [impostors](/kit/impostors/) do.
-- **Cutouts** A drawing with `cutout`, such as a sprite whose texture is clear around its figure, casts the figure's shadow. The shadow pass runs `cutout` alone, so the same drawing goes into the shadow map even when its `pixelOf` reads the lighting.
-- **Masked instances** Instances cut out by masked meshes or by their kind's [`coverage`](/kit/instances/#what-a-kind-can-replace) cast through it the same way, at their own depth.
-- **Indices and fills** Supply an index buffer as `indices` for `drawIndexed` and fill shader dependencies with `inject()`.
+- **Depth only** Casters need neither `pixelOf` nor `color`. With `pixelOf` and `depthOf`, a drawing can supply another point's depth, as [impostors](/kit/impostors/) do.
+- **Cutouts** A drawing with `cutout` casts only its figure, and the shadow pass runs `cutout` alone. Masked meshes and a kind's [`coverage`](/kit/instances/#what-a-kind-can-replace) cast the same way.
+- **Indices and fills** Give `indices` for `drawIndexed` and fill dependencies with `inject()`.
 
 </Rules>
 
@@ -647,13 +499,12 @@ Add a custom caster as a drawing to `light.shadow`. Supply a `Vertex` with a cli
 
 <Deep title="Your own sun shadow" tag="customizing">
 
-`shade` takes the share of sunlight at a point from the `sunShadow` hook. The default, `shading.sunShadowed`, moves the point `lift` texels along its normal and compares it with the map. It makes 1, 4 or 9 comparisons, as `filter` sets, and returns their mean, from 0 in shadow to 1 in light. A hook of your own can change that share. The fishtank multiplies `shading.sunShadowed(point)` by its caustics. The hook below blends each cascade into the next near the edge of its square. At the last cascade's edge it blends the shadow into sunlight, so the shadow fades out instead of ending at a line:
+`shade` takes the share of sunlight from the `sunShadow` hook. The default, `shading.sunShadowed`, lifts the point `lift` texels along its normal and averages 1, 4 or 9 comparisons, as `filter` sets. The fishtank multiplies it by caustics. This hook blends each cascade into the next near its edge, and the last into sunlight:
 
 ```ts twoslash
-import { std, tgpu } from 'typegpu';
-import { cameras, lighting, shading } from '@typegpu/kit';
-const root = await tgpu.init();
-const view = cameras.orbit(root, { size: { width: 1, height: 1 }, target: [0, 0, 0], distance: 6 });
+import { std, type TgpuRoot } from 'typegpu';
+import { lighting, shading, type cameras } from '@typegpu/kit';
+declare const root: TgpuRoot, view: cameras.OrbitCamera;
 // ---cut---
 const blended: shading.SunShadowHook = (point) => {
   'use gpu';
@@ -668,9 +519,8 @@ const light = lighting.create(root, {
 });
 ```
 
-- `cascadeOf(point)` returns the first cascade that holds the point within its depth range and within its square inset by the filter's half width and `lift`. Its `edge` rises from 0 to 1 over the outer 10% of the inset square.
-- `cascadeShadowed(point, index)` filters cascade `index`. It returns 1 for a point outside that cascade and for an index outside the cascades, so the last cascade blends into sunlight.
-- `shading.sunShare(point)` returns what the hook gives, for shaders that don't call `shade`. The [domino run](/examples/dominoes/)'s dust brightens in sunlight with it.
+- `cascadeOf(point)` returns the first cascade holding the point within its square, inset by the filter's half width and `lift`. Its `edge` rises from 0 to 1 over the outer 10%. `cascadeShadowed(point, index)` returns 1 outside cascade `index` and for an index past the last.
+- `shading.sunShare(point)` returns the hook's value for shaders that don't call `shade`, as the [domino run](/examples/dominoes/)'s dust does.
 
 </Deep>
 
@@ -678,25 +528,22 @@ const light = lighting.create(root, {
 
 #### Turning shadows off
 
-The `shadow` group's `enabled` callback turns the shadow on and off each frame, as for other [pass descriptions](/kit/passes/). A quality menu can change its value without a second lighting:
+The `shadow` group's `enabled` callback turns it on and off each frame, so a quality menu needs no second lighting:
 
 ```ts twoslash
-import { tgpu } from 'typegpu';
+import type { TgpuRoot } from 'typegpu';
 import { lighting } from '@typegpu/kit';
-const root = await tgpu.init();
+declare const root: TgpuRoot;
 // ---cut---
 const menu = { shadows: true };
 const light = lighting.create(root, { shadow: { enabled: () => menu.shadows } });
 ```
 
-- While it is off, `record` records no pass, culling lists stay empty and `shading.sunShadowed` returns 1 without sampling the map.
-- The map and pipelines stay allocated, so shadows draw on the first frame after it turns on.
+While off, `record` records nothing, culling lists stay empty and `shading.sunShadowed` returns 1. The map and pipelines stay allocated.
 
 #### Resizing a shadow map
 
-The `shadow` and `pointShadow` groups take their options inline. To define one apart from a lighting, use `lighting.sunShadow(options)` or `lighting.pointShadow(options)`. Pass the definition to the lighting or call its `create` for a separate shadow: `create(root)` for the sun's, `create(root, table)` for lamps'. Fixed maps bind directly.
-
-Choose `resizable: true` when you need to change size between frames. Give the lit pass `shared: [light.shadow]` for the sun or `shared: [light.pointShadow]` for local lights. The shadow exposes a `part` and `setSize(size)`. After the change the shared group binds the new texture.
+`lighting.sunShadow(options)` and `lighting.pointShadow(options)` define a shadow apart from a lighting. Pass it to the lighting, or call `create(root)` for the sun's or `create(root, table)` for lamps'. With `resizable: true`, the shadow exposes a `part` and `setSize(size)`. Give the lit pass `shared: [light.shadow]` or `shared: [light.pointShadow]` so it binds the new texture.
 
 </Deep>
 
@@ -704,14 +551,10 @@ Choose `resizable: true` when you need to change size between frames. Give the l
 
 <Rules>
 
-- **Culling** Without `candidates`, every shaded pixel visits each light slot. There is no tile or cluster culling.
-- **One lighting** A pipeline reads one lighting, the one piped last. Two lightings in one frame, such as a lit room seen through a window, need two sets of pipelines.
-- **Depth precision** A fixed map's depth spans twice `reach`. At an extent of 20, a `depth16unorm` step is about 0.001 world units. A cascade's depth spans its sphere's width plus `reach`.
-- **Cascade reach** Cascades fit the camera's view, not the casters. A caster beyond `reach` towards the sun casts nothing, and nothing beyond `far` is shadowed.
-- **Fixed filter** The filter is fixed at creation. A menu offering different filters needs a separate lighting for each.
-- **Shadow casters** Only lights placed on the CPU cast. `lighting.create` throws for `pointShadow` without `points.table`, or with a table of `lighting.MovingPointLight` or `MovingSpotLight`.
-- **Layer cost** Each layer that draws draws all its casters: six passes for a point light and one for a narrow spot.
-- **Shadow count** `count` is at most 42 at WebGPU's minimum of 256 layers, and at most 157 in a uniform binding of 64 KiB. Shading compares every in-range light with every shadow, so its cost grows with `count`.
+- **Culling** Without `candidates`, every pixel visits every slot; there is no tile or cluster culling.
+- **One lighting** A pipeline reads the lighting piped last, so two lightings in one frame, such as a room seen through a window, need two sets of pipelines. The filter is fixed too, so a menu of filters needs a lighting each.
+- **Depth range** A fixed map's depth spans twice `reach`, a `depth16unorm` step of about 0.001 units at an extent of 20. Nothing beyond `far` is shadowed.
+- **Lamp shadows** Only lights placed on the CPU cast, so `pointShadow` throws without `points.table` or with a moving-light table. `count` is at most 42 at WebGPU's minimum of 256 layers and 157 in a 64 KiB uniform, and shading compares every light in range with every shadow.
 
 </Rules>
 

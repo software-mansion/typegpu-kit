@@ -8,14 +8,14 @@ import ModelLook from '../../../components/viz/ModelLook.astro';
 
 <ModelLook />
 
-A [lighting](/kit/lighting/) and a set of [instances](/kit/instances/) draw [glTF](/kit/gltf/) models lit by the sun and the sky. On their own they look flat. Every surface gets light from the whole sky. Nothing seems to rest on the ground. Edges step and shimmer as the view turns. Four stages finish the picture:
+A [lighting](/kit/lighting/) and a set of [instances](/kit/instances/) draw [glTF](/kit/gltf/) models lit by the sun and the sky. On their own they look flat: every surface gets the whole sky, nothing rests on the ground, and edges step and shimmer as the view turns. Four stages finish the picture:
 
 - The sun's [shadows](/kit/lighting/#shadows), in cascades fitted to the view, set each model on the ground.
-- [Ambient occlusion](/kit/ao/) darkens the sky light where nearby surfaces hide the sky: under eaves, between trees and where a wall meets the grass.
-- [TAA](/kit/taa/) smooths edges and thin parts by taking a sample at a different offset each frame.
-- [Bloom](/kit/finish/#bloom) spreads light brighter than white, and the [final pass](/kit/finish/) tone maps and grades the picture.
+- [Ambient occlusion](/kit/ao/) darkens the sky light where nearby surfaces hide the sky: under eaves, between trees, where a wall meets the grass.
+- [TAA](/kit/taa/) smooths edges and thin parts by sampling at a different offset each frame.
+- [Bloom](/kit/finish/#bloom) spreads light brighter than white, and the [final pass](/kit/finish/) tone maps and grades.
 
-The program splits into three files. `look.ts` holds the lighting and every pass from the prepass to the canvas, so another program can copy it whole. The package ships it and `props.ts` whole in `docs/recipes/lit-models/`:
+`look.ts` holds the lighting and every pass from the prepass to the canvas, so another program can copy it whole. The package ships it and `props.ts` in `docs/recipes/lit-models/`:
 
 <FileTree>
 
@@ -27,7 +27,7 @@ The program splits into three files. `look.ts` holds the lighting and every pass
 
 ## The props
 
-Put every model in one [mesh pool](/kit/meshes/#mesh-pool) and every piece in one set of instances. In each pass, the set issues one draw per mesh that has instances. One house and a thousand copies of the same house take the same number of draw calls:
+Every model goes in one [mesh pool](/kit/meshes/#mesh-pool) and every piece in one set of instances, which issues one draw per mesh per pass. One house and a thousand copies of it take the same number of draws:
 
 ```ts twoslash title="props.ts"
 import { instances, meshPool } from '@typegpu/kit';
@@ -71,11 +71,9 @@ export function createProps(
 }
 ```
 
-- `meshPool.roomFor` sizes the pool for every model's vertices and indices. A shape such as `meshes.cylinder()` goes in `models` beside the glTF models, as the figure's lantern posts do.
-- A row starts with its mesh's material from the file. Values you give replace it, so a lantern's glass takes an `emission` above 1 and glows through the bloom.
-- Pieces with shaders of their own, such as turning sails or lit windows, take a [kind](/kit/instances/#kinds) in a second set from the same pool. The look draws that set's renderer the same way.
-
-Each placement carries the values its row starts with:
+- `meshPool.roomFor` sizes the pool for every model. A shape such as `meshes.cylinder()` goes in `models` beside the glTF models, as the figure's lantern posts do.
+- A row starts with its mesh's material, and values you give replace it: a lantern's glass takes an `emission` above 1 and glows through the bloom.
+- Pieces with shaders of their own, such as turning sails, take a [kind](/kit/instances/#kinds) in a second set from the same pool, drawn the same way.
 
 ```ts twoslash
 import type { instances } from '@typegpu/kit';
@@ -98,44 +96,13 @@ const placements: Placement[] = [
 
 ## The lighting and the occlusion
 
-Ambient occlusion reads a depth texture drawn before the scene shades. The look draws every solid prop into a half-resolution prepass and traces the occlusion from it. The lighting's `ambient` hook dims the sky light by the occlusion. The sun's shadow fits two cascades to the view:
+Ambient occlusion reads depth drawn before the scene shades, so the look draws every solid prop into a half-resolution prepass first. The lighting's `ambient` hook dims the sky light by the occlusion, and the sun's shadow fits two cascades to the view:
 
 ```ts twoslash title="look.ts"
-import {
-  ao,
-  bloom,
-  finish,
-  lighting,
-  passes,
-  pipelines,
-  shading,
-  taa,
-  targets,
-  tone,
-  type cameras,
-  type Frame,
-  type instances,
-  type Surface,
-} from '@typegpu/kit';
-import { d, std, type TgpuRoot } from 'typegpu';
-
-/** The stages of the look. Each turns off without rebuilding anything. */
-export interface Stages {
-  shadows: boolean;
-  occlusion: boolean;
-  taa: boolean;
-  bloom: boolean;
-}
-
-export interface LookOptions {
-  /** How far the sun's shadow reaches, a little past the farthest prop the view shows. */
-  readonly far: number;
-  /** The size of the gaps the occlusion darkens, in world units. */
-  readonly crease: number;
-  readonly light: Partial<d.InferInput<typeof lighting.Settings>>;
-  /** The stages that run, read every frame. Call `apply` after changing `taa` or `bloom`. */
-  readonly stages: Stages;
-}
+// @filename: src/components/viz/lit-models/look-shown.ts
+import { ao, lighting, passes, shading, targets, type cameras, type Surface } from '@typegpu/kit';
+import type { TgpuRoot } from 'typegpu';
+import type { LookOptions } from './look.ts';
 // ---cut---
 /** Sky light, dimmed where nearby surfaces hide the sky. */
 const occludedSky = (material: shading.Material, point: shading.Point) => {
@@ -179,58 +146,20 @@ export function createLook(
 ```
 
 - Set `far` a little past the farthest prop the view shows. The cascades spread the same texels over `far`, so a longer reach blurs every shadow. See [cascades fitted to the view](/kit/lighting/#cascades-fitted-to-the-view).
-- Set `crease` near the size of the gaps the occlusion should darken. The figure uses 0.7 world units for houses about one unit tall.
-- The occlusion dims only the sky light. Sunlit faces keep their brightness, and the sun's shadow keeps its own edge.
+- Set `crease` near the size of the gaps to darken: 0.7 world units for houses about one unit tall.
+- The occlusion dims only the sky light. Sunlit faces and the sun's shadow edge keep theirs.
 - For reflections of a sky panorama, call `environment.occluded` with the same `ao.at` in place of `shading.hemisphere`, as [shading with an environment](/kit/environment/#shading-with-it) shows.
 
 ## The picture
 
-The scene shades into an `rgba16float` target through the lighting, offset by TAA's jitter. Passing `shared: [occlusion]` binds its texture and fills `ao.at` in one step, keeping pipelines working when a resize replaces the texture. TAA blends the current frame with its accumulated history into a smooth picture. The bloom and the final pass both read that picture. Inside `createLook`, after the lighting:
+The scene shades into an `rgba16float` target, offset by TAA's jitter. `shared: [occlusion]` binds its texture and fills `ao.at` in one step, so pipelines survive a resize that replaces the texture. TAA blends the frame with its history, and the bloom and final pass read TAA's picture. Inside `createLook`, after the lighting:
 
 ```ts twoslash title="look.ts"
-import {
-  ao,
-  bloom,
-  finish,
-  lighting,
-  passes,
-  pipelines,
-  shading,
-  taa,
-  targets,
-  tone,
-  type cameras,
-  type Frame,
-  type instances,
-  type Surface,
-} from '@typegpu/kit';
+import { ao, bloom, finish, lighting, passes, taa, targets, tone } from '@typegpu/kit';
+import type { cameras, Surface } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
-
-/** The stages of the look. Each turns off without rebuilding anything. */
-export interface Stages {
-  shadows: boolean;
-  occlusion: boolean;
-  taa: boolean;
-  bloom: boolean;
-}
-
-export interface LookOptions {
-  /** How far the sun's shadow reaches, a little past the farthest prop the view shows. */
-  readonly far: number;
-  /** The size of the gaps the occlusion darkens, in world units. */
-  readonly crease: number;
-  readonly light: Partial<d.InferInput<typeof lighting.Settings>>;
-  /** The stages that run, read every frame. Call `apply` after changing `taa` or `bloom`. */
-  readonly stages: Stages;
-}
-/** How strongly the glow adds to the picture. */
-const GLOW = 0.2;
-
-/** Sky light, dimmed where nearby surfaces hide the sky. */
-const occludedSky = (material: shading.Material, point: shading.Point) => {
-  'use gpu';
-  return shading.hemisphere(material, point) * ao.at(point.position);
-};
+declare const root: TgpuRoot, surface: Surface, view: cameras.OrbitCamera;
+declare const occlusion: ReturnType<typeof ao.create>, light: ReturnType<typeof lighting.create>;
 // ---cut---
 /** Cools the shadows and warms the lights after the tone curve. */
 const dusk = (color: d.v3f, _uv: d.v2f) => {
@@ -238,176 +167,48 @@ const dusk = (color: d.v3f, _uv: d.v2f) => {
   const light = std.saturate(tone.luminance(color) * 2);
   return color * std.mix(d.vec3f(0.84, 0.93, 1.14), d.vec3f(1.02, 1, 0.96), light);
 };
-// ---cut-start---
-/** The lighting and every pass from the prepass to the canvas, seen through `view`. */
-export function createLook(
-  root: TgpuRoot,
-  surface: Surface,
-  view: cameras.OrbitCamera,
-  options: LookOptions,
-) {
-  const { stages } = options;
-  // Half-resolution depth of the solid props, drawn first for the occlusion to read
-  const early = targets.create(root, surface, {
-    depth: { format: 'depth32float', scale: 0.5, sampled: true },
-  });
-  const prepass = passes.create(root, { depth: early.depth, camera: view });
-  const occlusion = ao.create(root, {
-    camera: view,
-    depth: early.depth,
-    temporal: true, // turns its directions each frame for TAA to average
-    settings: { radius: options.crease, power: 3 },
-    enabled: () => stages.occlusion,
-  });
-  const light = lighting.create(root, {
-    shading: { ambient: occludedSky },
-    shadow: {
-      eye: view,
-      cascades: 2,
-      far: options.far,
-      filter: 9,
-      enabled: () => stages.shadows,
-    },
-  });
-  light.settings.patch(options.light);
-  // ---cut-end---
-  const screen = targets.create(root, surface, {
-    hdr: { format: 'rgba16float', sampled: true },
-    depth: { format: 'depth24plus', sampled: true },
-  });
-  const aa = taa.create(root, {
-    source: screen.hdr,
+const screen = targets.create(root, surface, {
+  hdr: { format: 'rgba16float', sampled: true },
+  depth: { format: 'depth24plus', sampled: true },
+});
+const aa = taa.create(root, {
+  source: screen.hdr,
+  depth: screen.depth,
+  camera: view,
+});
+const scene = passes
+  .create(root, {
+    color: screen.hdr,
     depth: screen.depth,
     camera: view,
-  });
-  const scene = passes
-    .create(root, {
-      color: screen.hdr,
-      depth: screen.depth,
-      camera: view,
-      jitter: aa.jitter,
-      shared: [occlusion],
-    })
-    .beneath(light.inject());
-  const glow = bloom.create(root, { source: aa });
-  const final = finish.create(root, { format: surface.format, source: aa, glow, grade: dusk });
-  // ---cut-after---
-  return { light, prepass, scene, aa, glow, final, stages };
-}
+    jitter: aa.jitter,
+    shared: [occlusion],
+  })
+  .beneath(light.inject());
+const glow = bloom.create(root, { source: aa });
+const final = finish.create(root, { format: surface.format, source: aa, glow, grade: dusk });
 ```
 
-- TAA reprojects last frame's picture by the camera's motion and the scene's depth, so its depth target is `sampled`. Props that hold still need nothing more.
-- Props that move need motion of their own. Give the scene a `outputs: { motion: { target: screen.motion, write: taa.motion } }` plan, TAA its texture as `motion`, and the moving set [`history: true`](/kit/instances/#motion).
+- TAA reprojects last frame's picture by the camera's motion and the depth, so the depth target is `sampled`. Props that hold still need nothing more.
+- Moving props need motion of their own: give the scene an `outputs: { motion: { target: screen.motion, write: taa.motion } }` plan, TAA the texture as `motion`, and the moving set [`history: true`](/kit/instances/#motion).
 - The bloom spreads only light above its `threshold`, 1 by default. A lit wall stays below it, and a lantern's glass at `emission` 6 glows.
-- `grade` runs inside the final pass, after the tone curve, on colours in display range. See [grading](/kit/finish/#grading).
+- `grade` runs in the final pass, after the tone curve, on display-range colours. See [grading](/kit/finish/#grading).
 
 ## Drawing and recording
 
-The look adds each renderer to the three passes that draw it. It records the shadow, the prepass and the occlusion before shading. Then it records TAA, bloom and the final pass in that order. Inside `createLook`, after the final pass:
+The look adds each renderer to the three passes that draw it, records the shadow, the prepass and the occlusion before shading, then TAA, bloom and the final pass. Inside `createLook`, after the final pass:
 
 ```ts twoslash title="look.ts"
-import {
-  ao,
-  bloom,
-  finish,
-  lighting,
-  passes,
-  pipelines,
-  shading,
-  taa,
-  targets,
-  tone,
-  type cameras,
-  type Frame,
-  type instances,
-  type Surface,
-} from '@typegpu/kit';
-import { d, std, type TgpuRoot } from 'typegpu';
-
-/** The stages of the look. Each turns off without rebuilding anything. */
-export interface Stages {
-  shadows: boolean;
-  occlusion: boolean;
-  taa: boolean;
-  bloom: boolean;
-}
-
-export interface LookOptions {
-  /** How far the sun's shadow reaches, a little past the farthest prop the view shows. */
-  readonly far: number;
-  /** The size of the gaps the occlusion darkens, in world units. */
-  readonly crease: number;
-  readonly light: Partial<d.InferInput<typeof lighting.Settings>>;
-  /** The stages that run, read every frame. Call `apply` after changing `taa` or `bloom`. */
-  readonly stages: Stages;
-}
-/** How strongly the glow adds to the picture. */
-const GLOW = 0.2;
-
-/** Sky light, dimmed where nearby surfaces hide the sky. */
-const occludedSky = (material: shading.Material, point: shading.Point) => {
-  'use gpu';
-  return shading.hemisphere(material, point) * ao.at(point.position);
-};
-
-/** Cools the shadows and warms the lights after the tone curve. */
-const dusk = (color: d.v3f, _uv: d.v2f) => {
-  'use gpu';
-  const light = std.saturate(tone.luminance(color) * 2);
-  return color * std.mix(d.vec3f(0.84, 0.93, 1.14), d.vec3f(1.02, 1, 0.96), light);
-};
-
-/** The lighting and every pass from the prepass to the canvas, seen through `view`. */
-export function createLook(
-  root: TgpuRoot,
-  surface: Surface,
-  view: cameras.OrbitCamera,
-  options: LookOptions,
-) {
-  const { stages } = options;
-  // Half-resolution depth of the solid props, drawn first for the occlusion to read
-  const early = targets.create(root, surface, {
-    depth: { format: 'depth32float', scale: 0.5, sampled: true },
-  });
-  const prepass = passes.create(root, { depth: early.depth, camera: view });
-  const occlusion = ao.create(root, {
-    camera: view,
-    depth: early.depth,
-    temporal: true, // turns its directions each frame for TAA to average
-    settings: { radius: options.crease, power: 3 },
-    enabled: () => stages.occlusion,
-  });
-  const light = lighting.create(root, {
-    shading: { ambient: occludedSky },
-    shadow: {
-      eye: view,
-      cascades: 2,
-      far: options.far,
-      filter: 9,
-      enabled: () => stages.shadows,
-    },
-  });
-  light.settings.patch(options.light);
-  const screen = targets.create(root, surface, {
-    hdr: { format: 'rgba16float', sampled: true },
-    depth: { format: 'depth24plus', sampled: true },
-  });
-  const aa = taa.create(root, {
-    source: screen.hdr,
-    depth: screen.depth,
-    camera: view,
-  });
-  const scene = passes
-    .create(root, {
-      color: screen.hdr,
-      depth: screen.depth,
-      camera: view,
-      jitter: aa.jitter,
-      shared: [occlusion],
-    })
-    .beneath(light.inject());
-  const glow = bloom.create(root, { source: aa });
-  const final = finish.create(root, { format: surface.format, source: aa, glow, grade: dusk });
+import { ao, bloom, finish, passes, pipelines, taa, targets } from '@typegpu/kit';
+import type { Frame, instances, Surface } from '@typegpu/kit';
+import type { createLook as look, Stages } from './src/components/viz/lit-models/look.ts';
+declare const surface: Surface, stages: Stages, GLOW: number;
+declare const early: ReturnType<typeof targets.create>, screen: ReturnType<typeof targets.create>;
+declare const prepass: ReturnType<typeof passes.create>, scene: ReturnType<typeof passes.create>;
+declare const occlusion: ReturnType<typeof ao.create>, light: ReturnType<typeof look>['light'];
+declare const aa: ReturnType<typeof taa.create>, glow: ReturnType<typeof bloom.create>;
+declare const final: ReturnType<typeof finish.create>;
+function createLook() {
   // ---cut---
   const shapes: passes.Drawn[] = [];
   const casters: passes.Drawn[] = [];
@@ -458,206 +259,14 @@ export function createLook(
 }
 ```
 
-`initAsync` lists the descriptions and modules whose pipelines it compiles. `destroy` frees their targets, buffers and drawings. Each description frees the drawings added to it, and the lighting frees its shadow casters.
+Each description frees the drawings added to it, and the lighting frees its shadow casters.
 
 ## The scene
 
-`scene.ts` composes the parts. It owns the camera, hands it to the look, and adds the props' renderer:
+`scene.ts` owns the camera, hands it to the look and adds the props' renderer:
 
 ```ts twoslash title="scene.ts"
-// @filename: props.ts
-import { instances, meshPool } from '@typegpu/kit';
-import type { TgpuRoot } from 'typegpu';
-
-/** A piece of the scene: a model by name, and its row's values. */
-export interface Placement {
-  readonly model: string;
-  /** Its position, rotation, scale and any material field, such as `emission`. */
-  readonly values: instances.Values;
-}
-
-/** One pool of every model and shape, and one set of instances placing them. */
-export function createProps(
-  root: TgpuRoot,
-  models: Readonly<Record<string, meshPool.ModelData | meshPool.Shape>>,
-  placements: readonly Placement[],
-) {
-  const pool = meshPool.create(root, meshPool.roomFor(Object.values(models)));
-  // A shape, such as `meshes.cylinder()`, is one mesh with nothing to decode
-  const add = (item: meshPool.ModelData | meshPool.Shape) =>
-    'meshes' in item ? pool.add(item) : { meshes: [pool.add(item)], ready: Promise.resolve() };
-  const added = new Map(Object.entries(models).map(([name, item]) => [name, add(item)]));
-  const modelOf = (name: string) => added.get(name)!;
-
-  // A model takes a row for each of its meshes
-  const rows = placements.reduce((sum, { model }) => sum + modelOf(model).meshes.length, 0);
-  const props = instances.create(root, pool, { capacity: rows });
-  for (const { model, values } of placements) props.add(modelOf(model), values);
-
-  return {
-    renderer: props.renderer(),
-    /** Settles once every model's textures are on the GPU. */
-    ready: Promise.all([...added.values()].map((model) => model.ready)),
-    flush: () => props.flush(),
-    destroy() {
-      props.destroy();
-      pool.destroy();
-    },
-  };
-}
-// @filename: look.ts
-import {
-  ao,
-  bloom,
-  finish,
-  lighting,
-  passes,
-  pipelines,
-  shading,
-  taa,
-  targets,
-  tone,
-  type cameras,
-  type Frame,
-  type instances,
-  type Surface,
-} from '@typegpu/kit';
-import { d, std, type TgpuRoot } from 'typegpu';
-
-/** The stages of the look. Each turns off without rebuilding anything. */
-export interface Stages {
-  shadows: boolean;
-  occlusion: boolean;
-  taa: boolean;
-  bloom: boolean;
-}
-
-export interface LookOptions {
-  /** How far the sun's shadow reaches, a little past the farthest prop the view shows. */
-  readonly far: number;
-  /** The size of the gaps the occlusion darkens, in world units. */
-  readonly crease: number;
-  readonly light: Partial<d.InferInput<typeof lighting.Settings>>;
-  /** The stages that run, read every frame. Call `apply` after changing `taa` or `bloom`. */
-  readonly stages: Stages;
-}
-
-/** How strongly the glow adds to the picture. */
-const GLOW = 0.2;
-
-/** Sky light, dimmed where nearby surfaces hide the sky. */
-const occludedSky = (material: shading.Material, point: shading.Point) => {
-  'use gpu';
-  return shading.hemisphere(material, point) * ao.at(point.position);
-};
-
-/** Cools the shadows and warms the lights after the tone curve. */
-const dusk = (color: d.v3f, _uv: d.v2f) => {
-  'use gpu';
-  const light = std.saturate(tone.luminance(color) * 2);
-  return color * std.mix(d.vec3f(0.84, 0.93, 1.14), d.vec3f(1.02, 1, 0.96), light);
-};
-
-/** The lighting and every pass from the prepass to the canvas, seen through `view`. */
-export function createLook(
-  root: TgpuRoot,
-  surface: Surface,
-  view: cameras.OrbitCamera,
-  options: LookOptions,
-) {
-  const { stages } = options;
-  // Half-resolution depth of the solid props, drawn first for the occlusion to read
-  const early = targets.create(root, surface, {
-    depth: { format: 'depth32float', scale: 0.5, sampled: true },
-  });
-  const prepass = passes.create(root, { depth: early.depth, camera: view });
-  const occlusion = ao.create(root, {
-    camera: view,
-    depth: early.depth,
-    temporal: true, // turns its directions each frame for TAA to average
-    settings: { radius: options.crease, power: 3 },
-    enabled: () => stages.occlusion,
-  });
-  const light = lighting.create(root, {
-    shading: { ambient: occludedSky },
-    shadow: {
-      eye: view,
-      cascades: 2,
-      far: options.far,
-      filter: 9,
-      enabled: () => stages.shadows,
-    },
-  });
-  light.settings.patch(options.light);
-
-  const screen = targets.create(root, surface, {
-    hdr: { format: 'rgba16float', sampled: true },
-    depth: { format: 'depth24plus', sampled: true },
-  });
-  const aa = taa.create(root, {
-    source: screen.hdr,
-    depth: screen.depth,
-    camera: view,
-  });
-  const scene = passes
-    .create(root, {
-      color: screen.hdr,
-      depth: screen.depth,
-      camera: view,
-      jitter: aa.jitter,
-      shared: [occlusion],
-    })
-    .beneath(light.inject());
-  const glow = bloom.create(root, { source: aa });
-  const final = finish.create(root, { format: surface.format, source: aa, glow, grade: dusk });
-
-  const shapes: passes.Drawn[] = [];
-  const casters: passes.Drawn[] = [];
-  const drawn: passes.Drawn[] = [];
-
-  return {
-    light,
-
-    /** Draws `renderer` in the prepass, the sun's shadow and the scene. */
-    add(renderer: instances.Renderer) {
-      shapes.push(prepass.add(renderer));
-      casters.push(light.shadow.add(renderer));
-      drawn.push(scene.add(renderer));
-    },
-
-    /** Applies `stages` to TAA and the final pass, which keep their own state. */
-    apply() {
-      aa.enable(stages.taa);
-      final.settings.patch({ glowIntensity: stages.bloom ? GLOW : 0 });
-    },
-
-    initAsync: () => pipelines.compile([prepass, occlusion, light, scene, aa, glow, final]),
-
-    record(frame: Frame) {
-      early.fit();
-      screen.fit();
-      light.shadow.record(frame, casters); // a depth pass per cascade
-      if (stages.occlusion) prepass.record(frame, shapes);
-      occlusion.record(frame); // reads the prepass
-      scene.record(frame, drawn); // reads the shadow and the occlusion
-      aa.record(frame);
-      if (stages.bloom) glow.record(frame); // reads TAA's picture
-      final.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      scene.destroy();
-      prepass.destroy();
-      light.destroy();
-      glow.destroy();
-      aa.destroy();
-      occlusion.destroy();
-      screen.destroy();
-      early.destroy();
-    },
-  };
-}
-// @filename: scene.ts
+// @filename: src/components/viz/lit-models/scene.ts
 // ---cut---
 import { cameras, pipelines, type Frame, type Surface } from '@typegpu/kit';
 import type * as gltf from '@typegpu/kit/gltf';
@@ -704,14 +313,14 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
 }
 ```
 
-A game adds its own parts beside the props, such as a [picker](/kit/picker/) for the piece under the pointer or [lines](/kit/lines/) for a selection outline. Record the picker in a compute pass. To draw the outline with the props, add the line drawing to the scene description in `createLook`. To draw it over the finished picture, add it to a separate pass description, record that after `look.record` and load the canvas colour.
+A game adds parts beside the props, such as a [picker](/kit/picker/) for the piece under the pointer, recorded in a compute pass, or [lines](/kit/lines/) for a selection outline. To draw the outline with the props, add it to the scene description in `createLook`. To draw it over the finished picture, add it to a separate description that loads the canvas colour, recorded after `look.record`.
 
 ## What each stage costs
 
-- **Shadows** draw every caster once per cascade. The map's 2048-texel layers take 8 MB each in the default `depth16unorm`, and `filter: 9` takes nine comparisons per shaded pixel. One cascade suits a view that shows a small board from one height.
-- **Occlusion** draws every solid prop again into the half-resolution prepass, then traces and denoises at half resolution, a quarter of the pixels.
-- **TAA** takes one full-screen pass and two `rgba16float` history textures. [FXAA](/kit/post/#fxaa) costs one pass on the finished 8-bit picture and keeps no history. It smooths steps in a still frame but leaves thin parts shimmering as the view turns. Prefer it on the weakest phones.
+- **Shadows** draw every caster once per cascade. Each 2048-texel `depth16unorm` layer takes 8 MB, and `filter: 9` takes nine comparisons per shaded pixel. One cascade suits a view of a small board from one height.
+- **Occlusion** draws every solid prop again into the prepass, then traces and denoises at half resolution, a quarter of the pixels.
+- **TAA** takes one full-screen pass and two `rgba16float` history textures. [FXAA](/kit/post/#fxaa) costs one pass on the finished 8-bit picture with no history, but leaves thin parts shimmering as the view turns. Prefer it on the weakest phones.
 - **Bloom** draws six levels down and five up, each half the size of the one before.
 - **The final pass** tone maps, adds the glow and grades in one full-screen pass.
 
-A stage turns off without rebuilding anything. The look reads its `stages` every frame. It switches the shadow and the occlusion through their `enabled` options, and turns off the prepass and the bloom by skipping their recording. TAA and the glow keep state of their own, so `apply` passes a change to them through `aa.enable` and the final pass's `glowIntensity`. The figure above is this look, with buttons that flip its `stages`.
+A stage turns off without rebuilding anything. The look reads `stages` every frame: the shadow and the occlusion switch through their `enabled` options, and the prepass and bloom by skipping their recording. TAA and the glow keep their own state, so `apply` passes a change through `aa.enable` and the final pass's `glowIntensity`. The figure's buttons flip these `stages`.

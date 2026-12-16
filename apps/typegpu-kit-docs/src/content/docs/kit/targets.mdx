@@ -21,9 +21,8 @@ import { Aside } from '@astrojs/starlight/components';
 Draw your scene into textures that always match the canvas, so you can add bloom, depth of field or multisampling before anything reaches the screen. A WebGPU texture can't be resized, so `targets.create` makes a set that shares one size and `fit()` replaces the whole set when that size changes.
 
 <Bridge hint="Three.js · Babylon.js · Unity">
-  You can draw offscreen with `RenderTarget` in Three.js, `RenderTargetTexture` in Babylon.js or
-  `RenderTexture` in Unity. In the kit you name each texture in a set. When the source size changes,
-  `screen.fit()` replaces the textures together and keeps their handles.
+  Like Three.js's `RenderTarget`, Babylon.js's `RenderTargetTexture` or Unity's `RenderTexture`, but
+  named in a set that `screen.fit()` replaces together, keeping the handles.
 </Bridge>
 
 ```ts twoslash
@@ -33,12 +32,7 @@ declare const root: TgpuRoot, surface: Surface, frame: Frame, world: passes.Draw
 // ---cut---
 import { bloom, passes, targets } from '@typegpu/kit';
 
-const screen = targets.create(root, surface, {
-  hdr: targets.HDR,
-  depth: targets.DEPTH,
-});
-
-// Hand screen.hdr and screen.depth to passes and effects
+const screen = targets.create(root, surface, { hdr: targets.HDR, depth: targets.DEPTH });
 const scene = passes.create(root, { color: screen.hdr, depth: screen.depth });
 const glow = bloom.create(root, { source: screen.hdr });
 
@@ -48,7 +42,7 @@ scene.record(frame, world);
 glow.record(frame);
 ```
 
-Passes and effects keep the handle, such as `screen.hdr`, and read its current texture each frame. A resize therefore needs no work from you.
+Passes and effects keep the handle, such as `screen.hdr`, and read its current texture each frame, so a resize needs no work from you.
 
 ## Specs and presets
 
@@ -88,13 +82,15 @@ const screen = targets.create(root, surface, {
 
 ## Resizing with the surface
 
-Call `screen.fit()` once a frame, before recording passes that use the targets. It compares the source's size with the set's. When it changed, it destroys every texture, creates new ones and returns `true`. A [pass description](/kit/passes/) throws when it begins a pass into a set that no longer fits.
+Call `screen.fit()` once a frame, before recording passes that use the targets. When the source's size changed, it destroys every texture, creates new ones and returns `true`.
 
-The source can be any `SizeSource`, such as a [canvas surface](/kit/web/), a plain object or a fixed-height getter. A plain object of fixed size makes a texture of your own to [draw into](/kit/passes/#setting-up-a-pass). `screen.destroy()` destroys the textures.
+- A [pass description](/kit/passes/) throws when it begins a pass into a set that no longer fits, and `screen.fitted` reports the same check.
+- The source is any `SizeSource`: a [canvas surface](/kit/web/), a fixed-height getter, or a plain object, which makes a texture of your own to [draw into](/kit/passes/#drawing-into-your-own-texture).
+- `screen.destroy()`, or `using`, destroys the textures.
 
 ## Resolution scale
 
-Draw fewer pixels when the GPU is busy. The `resolution` option sets the fraction of each side to draw, at most 1. `fit()` reads it each time, and `targets.resolution` adjusts it from [GPU timings](/kit/profiler/#following-gpu-time):
+Draw fewer pixels when the GPU is busy. `resolution` is the fraction of each side to draw, read by each `fit()`, and `targets.resolution` adjusts it from [GPU timings](/kit/profiler/#following-gpu-time):
 
 ```ts twoslash
 import { targets, type Frame, type Surface } from '@typegpu/kit';
@@ -103,27 +99,20 @@ import type { TgpuRoot } from 'typegpu';
 declare const root: TgpuRoot, surface: Surface, frame: Frame, gpu: { frame: Timing };
 // ---cut---
 const resolution = targets.resolution(gpu.frame, { budget: 6, fallback: 'frameInterval' });
-const screen = targets.create(
-  root,
-  surface,
-  { hdr: targets.HDR, depth: targets.DEPTH },
-  { resolution },
-);
+const screen = targets.create(root, surface, { hdr: targets.HDR }, { resolution });
 
 // Each frame
 resolution.update(frame);
 screen.fit();
 ```
 
-Textures keep their full source size and passes draw into part of each, so changing resolution during play allocates nothing. [Bloom and finish](/kit/finish/) read only that region. With `fallback: 'frameInterval'` it can follow the interval between frames when timestamps are unavailable.
-
-For a resolution that stays put, `targets.scaled(source, scale)` is a smaller `SizeSource` that target sets and [cameras](/kit/cameras/) can share.
+Textures keep the full size and passes draw into part of each, so changing resolution allocates nothing, and [bloom and finish](/kit/finish/) read only that region. `fallback: 'frameInterval'` follows frame intervals without timestamps. For a fixed resolution, `targets.scaled(source, scale)` is a smaller `SizeSource` that sets and [cameras](/kit/cameras/) share.
 
 ## Following new textures
 
 <Module id="kit/memo" />
 
-Passes and effects follow a resize by themselves. A bind group you make does not: it still refers to the texture it was created with after that texture is destroyed. `memo(fn)` reruns `fn` when an argument's identity changes, so call it each frame with the current texture:
+A bind group you make keeps the texture it was created with after a resize destroys it. `memo(fn)` reruns `fn` when an argument's identity changes, so call it each frame with the current texture:
 
 ```ts twoslash
 import { targets, type Surface } from '@typegpu/kit';
@@ -149,11 +138,7 @@ pass.setBindGroup(hdrGroup(screen.hdr.output));
 
 <Deep title="Transient targets" tag="performance">
 
-A **transient** target is cleared, discarded and never read after its pass, such as MSAA colour or depth. On a tile-based GPU with memoryless attachments, it can live in tile memory during the pass without a backing store in video memory. Elsewhere, discarding the target still avoids storing its samples. Transience is a texture usage and needs no device feature request. `screen.memoryless` reports support.
-
-- Multisampled targets are transient by default unless sampled or stored. Other targets require `transient: true`. `screen.scene.transient` reports whether `scene` is transient.
-- A pass into a transient target clears it and uses `storeOp: 'discard'`, so only what it resolves outlives the pass.
-- [`begin`](/kit/passes/#every-frame) throws when a pass would keep one, such as when a second pass draws over the first. Give that target `transient: false`:
+A **transient** target, such as MSAA colour or depth, is cleared and discarded in its pass, so only what it resolves outlives it. On a tile-based GPU it lives in tile memory with no video memory behind it (`screen.memoryless` reports support); elsewhere discarding still saves storing samples. Multisampled targets are transient unless sampled or stored, others with `transient: true`, and `screen.scene.transient` reports it. [`begin`](/kit/passes/#every-frame) throws when a pass would keep one, as when a second pass draws over the first; give that target `transient: false`:
 
 ```ts twoslash
 import { tgpu } from 'typegpu';
@@ -173,9 +158,7 @@ const screen = targets.create(root, surface, {
 
 <Deep title="Alternating targets (`targets.pair`)" id="alternating-targets" tag="customizing">
 
-A temporal effect, such as a cloud history, writes one target of a pair while it reads the other, and swaps each frame.
-
-Use `const wet = targets.pair(screen.even, screen.odd)` for two distinct persistent targets with matching specs. Read `wet.read` and write `wet.write` in one frame. Register `frame.onSettle(wet.swap)` to exchange their roles only when the encoder submits. The pair borrows both targets.
+A temporal effect, such as a cloud history, writes one target of a pair while it reads the other. `targets.pair` borrows two persistent targets of one spec; read `wet.read`, write `wet.write`, and swap on `frame.onSettle` so roles change only when the encoder submits.
 
 ```ts twoslash
 import { targets, type Frame, type Surface } from '@typegpu/kit';
@@ -196,7 +179,7 @@ function record(frame: Frame) {
 const names = targets.entries(screen).map(([name]) => name);
 ```
 
-One `memo` holds the bind groups of both sides. After a rebuild both sides are new and zeroed, so the effect starts over from an empty history.
+One `memo` holds both sides' bind groups. A rebuild zeroes both, so the history starts over.
 
 </Deep>
 
@@ -208,18 +191,13 @@ For a texture only a compute shader writes, set `storage: true` and `render: fal
 
 <Deep title="What `memo` keeps" id="what-memo-keeps" tag="internals">
 
-`memo` creates a group only when the texture changes. It also works with textures replaced by other modules.
-
-- Up to four arguments, so a call allocates nothing.
-- It keeps its last two results, so arguments that alternate between two textures run `fn` only twice per rebuild.
-- It destroys nothing; keep it for bind groups and the like.
-- `screen.name.levels` is a new array per rebuild, so it works as an argument. `bloom` keys its per-level groups and passes on `chain.glow.levels` this way.
+`memo` takes up to four arguments, so a call allocates nothing, and keeps its last two results, so alternating textures run `fn` twice per rebuild. It destroys nothing. `screen.name.levels` is a new array per rebuild, so it works as an argument, as `bloom` keys its per-level groups on `chain.glow.levels`.
 
 </Deep>
 
 <Deep title="Opening passes without a description" tag="internals">
 
-Read `screen.hdr.output` for the current texture or `screen.hdr.view` for an attachment. Here plain TypeGPU passes draw a multisampled scene into `hdr`, then `hdr` onto the canvas:
+Read `screen.hdr.output` for the current texture or `screen.hdr.view` for an attachment. Plain TypeGPU passes draw a multisampled scene into `hdr`, then `hdr` onto the canvas:
 
 ```ts twoslash
 import { d, tgpu, type TgpuRenderPipeline } from 'typegpu';
@@ -231,18 +209,15 @@ const layout = tgpu.bindGroupLayout({ hdr: { texture: d.texture2d() } });
 declare const tone: TgpuRenderPipeline;
 // ---cut---
 import { memo } from '@typegpu/kit';
-
 const screen = targets.create(root, surface, {
-  scene: { format: 'rgba16float', samples: 4 }, // transient
-  depth: { format: 'depth24plus', samples: 4 }, // transient
+  scene: { format: 'rgba16float', samples: 4 },
+  depth: { format: 'depth24plus', samples: 4 },
   hdr: { format: 'rgba16float', sampled: true },
 });
-
 const hdrGroup = memo((hdr: typeof screen.hdr.output) => root.createBindGroup(layout, { hdr }));
 
 frames.create(root, (frame) => {
-  screen.fit(); // new textures if the canvas changed size
-
+  screen.fit();
   const scene = frame.encoder.beginRenderPass({
     colorAttachments: {
       view: screen.scene.view,
@@ -253,7 +228,6 @@ frames.create(root, (frame) => {
   });
   // draw the scene
   scene.end();
-
   const final = frame.encoder.beginRenderPass({ colorAttachments: { view: surface.view(frame) } });
   final.setPipeline(tone);
   final.setBindGroup(hdrGroup(screen.hdr.output));
@@ -266,9 +240,7 @@ frames.create(root, (frame) => {
 
 <Deep title="Views of levels and layers" id="views" tag="customizing">
 
-Each rebuild fills `screen.name.levels` with one attachment view per mip level. `screen.name.view` is the view of mip 0, the same as `screen.name.levels[0]`. Use these for attachments. TypeGPU's default texture view covers every mip level, which an attachment can't accept. `screen.name.output` is the TypeGPU texture, for bind groups and other views.
-
-`screen.name.layers` holds an attachment view of each layer. For a target without `layers`, it holds one view of its 2D texture. `screen.name.view` is layer 0. To sample every layer, view the whole array:
+Attachments need single-mip views, unlike TypeGPU's default view. Each rebuild fills `screen.name.levels` with one per mip level and `screen.name.layers` with one per layer, or the one 2D view; `screen.name.view` is mip 0 of layer 0. `screen.name.output` is the TypeGPU texture, for bind groups and other views. To sample every layer, view the whole array:
 
 ```ts twoslash
 import { tgpu } from 'typegpu';
@@ -285,35 +257,19 @@ maps.fit();
 const all = maps.depth.output.createView(d.textureDepth2dArray());
 ```
 
-Use `targets.entries(screen)` to visit each name and handle.
+`targets.entries(screen)` visits each name and handle.
 
 </Deep>
 
 <Deep title="Drawing and sampling part of a target" tag="internals">
 
-Passes use a viewport to draw within each target's region when `resolution` is below 1.
-
-- `screen.name.region` describes the drawn region from the target's top-left corner. Its dimensions are the target size multiplied by resolution, rounded up. The objects stay the same for the life of the set, and `fit()` updates them.
-- A clear clears the whole texture; the viewport limits only the drawing.
-- A shader of your own that samples a target reads `uv * region / size`, kept half a texel inside the region, as bloom and finish do.
-
-Sets that follow `targets.scaled` make smaller textures, and a new scale makes new ones at the next `fit()`. `resolution` and `scaled` scale the whole set, while a spec's `scale` is fixed per target.
+Below `resolution` 1, passes draw through a viewport into `screen.name.region`, the top-left size times resolution, rounded up, an object `fit()` updates in place. A clear still clears the whole texture. Your own shaders sample `uv * region / size`, kept half a texel inside, as bloom and finish do. `resolution` and `targets.scaled` scale the whole set, the latter with smaller textures; a spec's `scale` is fixed per target.
 
 </Deep>
 
 <Deep title="Fitting, rounding and failures" tag="internals">
 
-The old set goes first, so a resize never holds two. If creating a texture throws, `fit()` destroys what it made, leaves the set unfitted and rethrows, so the next call rebuilds it.
-
-<Rules>
-
-- **Each frame** Call it once a frame, before recording passes that use the targets. A [pass description](/kit/passes/) throws when it begins a pass into a set whose source size or resolution changed since the last `fit()`. `screen.fitted` reports the same check. A pass recorded with a destroyed texture fails at submit.
-- **Rounding** Sizes round up to whole pixels, at least 1 and at most the device's `maxTextureDimension2D`.
-- **At creation** `create` gives you handles. Call `fit()` before you first read `output` or an attachment view. Reading either before the first fit or after `destroy()` throws.
-- **The source** The source can be any `SizeSource`, such as a [canvas surface](/kit/web/), plain object or fixed-height getter. `fit()` reads it each time. A plain object of fixed size makes a texture of your own to [draw into](/kit/passes/#drawing-into-your-own-texture).
-- **Destroying** `destroy()`, or `[Symbol.dispose]` with `using`, destroys the textures.
-
-</Rules>
+The old set goes first, so a resize never holds two. If creating a texture throws, `fit()` destroys what it made and rethrows, and the next call rebuilds. Sizes round up to whole pixels, from 1 to the device's `maxTextureDimension2D`. Reading `output` or a view before the first `fit()` or after `destroy()` throws, and a pass recorded with a destroyed texture fails at submit.
 
 </Deep>
 
@@ -322,11 +278,10 @@ The old set goes first, so a resize never holds two. If creating a texture throw
 <Rules>
 
 - **Mip levels** A 16 × 9 target has five mip levels, so `screen.bloom.levels` can be shorter than the `mips` asked for. Loop over `levels`.
-- **Errors** `create` checks every spec and throws before making any texture. A transient target can't take `sampled: true`, `storage: true` or more than one mip level. A multisampled target can't take `storage: true` or more than one mip level. A target with `layers` needs one sample and one mip level, and its layer count must be an integer from 1 to the device's `maxTextureArrayLayers`. The check reads the requested `mips` before clamping to the size. Type checking flags `storage` on a format with no storage binding, such as `depth24plus`. It also flags an unknown field such as `smapled`. Both errors point at the field.
-- **Optional targets** A target only sometimes needed, like a depth-of-field buffer, goes in a set of its own, created when the feature turns on. There is no enabled flag.
-- **Depth type** `targets.Depth` types the depth that TAA, depth of field and ambient occlusion read. It is single-sampled and sampled, in `depth16unorm`, `depth24plus` or `depth32float`.
-- **Formats** Take a pipeline's format from `screen.name.format` and its sample count from `screen.name.spec`. Hard-coded formats and sample counts can go stale when the spec changes. The mismatch surfaces when you draw with that pipeline.
-- **Set types** A parameter typed `Targets` takes any set. `Targets<{ hdr: { format: 'rgba16float'; sampled: true } }>` takes a set with that target.
+- **Errors** `create` checks every spec before making any texture. Transient and multisampled targets take no `storage` or extra mips, transient ones no `sampled`, and a layered target needs one sample, one mip and 1 to `maxTextureArrayLayers` layers. Types flag `storage` on a format without it, such as `depth24plus`, and unknown fields such as `smapled`.
+- **Optional targets** A target sometimes needed, like a depth-of-field buffer, goes in its own set, made when the feature turns on.
+- **Depth type** `targets.Depth` types the single-sampled, sampled depth that TAA, depth of field and ambient occlusion read.
+- **Formats** Take a pipeline's format from `screen.name.format` and sample count from `screen.name.spec`, never hard-coded. A parameter typed `Targets` takes any set. `Targets<{ hdr: { format: 'rgba16float'; sampled: true } }>` takes a set with that target.
 
 </Rules>
 
@@ -336,15 +291,11 @@ The old set goes first, so a resize never holds two. If creating a texture throw
 
 <Rules>
 
-- **Drag-resizing** Nothing waits for the size to settle, so a drag-resize rebuilds the set in every frame the size changes. A rotation is one rebuild.
-- **Shared sources** Two sets that follow the same source fit and rebuild separately.
-- **Fixed specs** A spec, such as `samples`, is fixed when the set is made; `fit()` replaces textures and keeps the specs. Another sample count is another set, and a new [description of passes](/kit/passes/#drawings) with new pipelines.
-- **Late sets** A set created when a feature turns on allocates its textures in that frame, mid-game.
-- **React Native** On React Native, transient targets are plain attachments, and `memoryless` reports it. Budget memory for their multisampled colour and depth.
-- **Store operations** Set `storeOp: 'discard'` yourself when opening a pass into a transient target outside `begin`. Memoryless targets reject other store operations. Reading a discarded plain attachment in a later pass or copy produces no validation error.
-- **Mip views** Only single-mip attachment views are made. A sampled view of a range of mips is yours to make and keep, with `memo` if it follows the set.
-- **Resolution memory** With `resolution`, the textures take the full size's memory at any resolution.
-- **Regions** WebGPU has no view of a rectangle, so whatever samples a target crops in the shader. A shader of your own that samples with a full-texture `uv` reads past the region, where the texture holds an older frame or the clear colour.
+- **Resizing** A drag-resize rebuilds the set every frame the size changes. Two sets on one source rebuild separately, and a set made when a feature turns on allocates mid-game.
+- **Fixed specs** `fit()` keeps specs. Another sample count is another set and a new [description of passes](/kit/passes/#drawings).
+- **React Native** Transient targets are plain attachments there, so budget their multisampled memory.
+- **Store operations** Outside `begin`, open passes into transient targets with `storeOp: 'discard'`. Reading a discarded plain attachment later gives no validation error. Only single-mip attachment views are made; a sampled range of mips is yours, with `memo`.
+- **Resolution** The textures take full-size memory at any resolution, and a shader sampling with a full-texture `uv` reads past the region into old pixels.
 
 </Rules>
 

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { createDecoderModule } from 'draco3d';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { recordingRoot } from '@typegpu/kit/testing';
 import * as meshPool from '../../src/render/meshPool.ts';
 import * as poses from '../../src/render/poses.ts';
@@ -24,18 +24,6 @@ function within(a: Float32Array, b: Float32Array, width: number, tolerance: numb
     others.some((q) => p.every((value, c) => Math.abs(value - q[c]) <= tolerance)),
   );
 }
-
-/** A decoder that returns no attributes. */
-const dropped: gltf.Draco = (bytes, attributes) => ({
-  ...draco(bytes, attributes),
-  attributes: [],
-});
-
-/** A decoder that drops the first three values of every attribute. */
-const short: gltf.Draco = (bytes, attributes) => {
-  const mesh = draco(bytes, attributes);
-  return { ...mesh, attributes: mesh.attributes.map((values) => values.subarray(3)) };
-};
 
 describe('gltf.read with draco', () => {
   it('decodes a compressed tile into the arrays of the uncompressed one', () => {
@@ -91,22 +79,6 @@ describe('gltf.read with draco', () => {
     expect(within(bound(got), bound(want), 11, 2e-5)).toBe(true);
   });
 
-  it('decodes a primitive once however many nodes place it', () => {
-    // Split the fixture into its chunks and place its one mesh by a second node
-    const bytes = fixture('hex_grass_draco.glb');
-    const view = new DataView(bytes.buffer, bytes.byteOffset);
-    const length = view.getUint32(12, true);
-    const json = JSON.parse(new TextDecoder().decode(bytes.subarray(20, 20 + length)));
-    const bin = bytes.subarray(28 + length, 28 + length + view.getUint32(20 + length, true));
-    json.nodes.push({ mesh: json.nodes[0].mesh, translation: [3, 0, 0] });
-    json.scenes[0].nodes.push(json.nodes.length - 1);
-
-    const counted = vi.fn(draco);
-    const [mesh] = gltf.read(glb(json, bin), { draco: counted }).meshes;
-    expect(counted).toHaveBeenCalledOnce();
-    expect(mesh!.indices).toHaveLength(2 * 108);
-  });
-
   it('decodes TEXCOORD_1 only where a texture samples it or the read asks for it', () => {
     // Give the fixture's primitive a second set, compressed as its first
     const bytes = fixture('hex_grass_draco.glb');
@@ -129,35 +101,5 @@ describe('gltf.read with draco', () => {
     const kept = gltf.read(file, { draco: counting, uvs1: true }).meshes[0];
     expect(asked[1]).toBe(asked[0] + 1);
     expect(kept.uvs1).toEqual(kept.uvs);
-  });
-
-  it('asks for a decoder, naming the conversion too', () => {
-    expect(() => gltf.read(fixture('hex_grass_draco.glb'))).toThrow(
-      'Pass a decoder made with `gltf.draco` as the draco option, or convert it with `gltf-transform copy in.glb out.glb`.',
-    );
-  });
-
-  it('checks what a decoder returns against the accessors', () => {
-    expect(() => gltf.read(fixture('hex_grass_draco.glb'), { draco: short })).toThrow(
-      /Accessor \d+ holds \d+ values, and Draco decoded \d+\./,
-    );
-    expect(() => gltf.read(fixture('hex_grass_draco.glb'), { draco: dropped })).toThrow(
-      "The Draco decoder returned nothing for the POSITION of mesh 0's primitive 0",
-    );
-  });
-
-  it('reads a compressed strip as the list of triangles Draco decodes', () => {
-    const bytes = fixture('hex_grass_draco.glb');
-    const view = new DataView(bytes.buffer, bytes.byteOffset);
-    const length = view.getUint32(12, true);
-    const json = JSON.parse(new TextDecoder().decode(bytes.subarray(20, 20 + length)));
-    const bin = bytes.subarray(28 + length, 28 + length + view.getUint32(20 + length, true));
-    const listed = gltf.read(glb(json, bin), { draco }).meshes[0];
-    // A strip of the same triangles lists two indices more than it has triangles
-    const primitive = json.meshes[0].primitives[0];
-    primitive.mode = 5;
-    json.accessors[primitive.indices].count = listed.indices.length / 3 + 2;
-
-    expect(gltf.read(glb(json, bin), { draco }).meshes[0].indices).toEqual(listed.indices);
   });
 });

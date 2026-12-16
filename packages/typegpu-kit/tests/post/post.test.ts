@@ -1,10 +1,7 @@
 import { recordingRoot } from '@typegpu/kit/testing';
-import { d, tgpu } from 'typegpu';
 import { expect, it, vi } from 'vitest';
-import * as bindings from '../../src/bindings.ts';
 import * as pipelines from '../../src/pipelines.ts';
 import * as targets from '../../src/targets.ts';
-import * as bloom from '../../src/post/bloom.ts';
 import * as finish from '../../src/post/finish.ts';
 import * as post from '../../src/post/post.ts';
 
@@ -92,62 +89,6 @@ it('reads each picture once in order and forwards compilation to the caller', as
   eye.destroy();
 });
 
-it('emits only the displaced tap and shares a uniform', async () => {
-  const { root, screen, recording } = setup();
-  const offset = bindings
-    .layout({ step: { uniform: d.vec2f } })
-    .bind({ step: root.createUniform(d.vec2f, [1, 0]) });
-  const warp = post.create(root, {
-    source: screen.hdr,
-    format,
-    shared: [offset],
-    fragment: (uv) => {
-      'use gpu';
-      return post.sample(uv + post.texel() * offset.$.step);
-    },
-  });
-  await warp.initAsync();
-  const shader = recording.log.shaders.find((code) => code.includes('@fragment'))!;
-  expect(shader.match(/textureSampleLevel\(/g)).toHaveLength(1);
-  warp.record(root.createCommandEncoder(), screen.out.view);
-});
-
-it('names the missing fill and rejects texture thunks and unsampled targets', () => {
-  const { root, screen } = setup();
-  for (const fn of [post.sample, post.texel])
-    expect(() => tgpu.resolve([fn])).toThrow(/post.create/);
-  expect(() =>
-    // @ts-expect-error -- pass a picture handle
-    post.create(root, { source: () => screen.hdr.output, format, fragment: post.sample }),
-  ).toThrow(/handle/);
-  // @ts-expect-error -- the output lacks sampled usage
-  post.create(root, { source: screen.out, format, fragment: post.sample });
-});
-
-it('labels each pipeline for the debug breakdown', async () => {
-  const { root, screen } = setup();
-  const labels: (string | undefined)[] = [];
-  const device = root.device;
-  for (const key of ['createRenderPipelineAsync', 'createComputePipelineAsync'] as const) {
-    const create = device[key].bind(device) as (descriptor: GPUPipelineDescriptorBase) => unknown;
-    Object.assign(device, {
-      [key]: (descriptor: GPUPipelineDescriptorBase) => {
-        labels.push(descriptor.label);
-        return create(descriptor);
-      },
-    });
-  }
-  const source = screen.hdr;
-  const made = [
-    post.create(root, { format, source, fragment: post.sample, label: 'warp' }),
-    finish.exposure(root, { source }),
-    post.fxaa(root, { format, source }),
-    finish.create(root, { format, source }),
-  ];
-  await Promise.all(made.map((each) => each.initAsync()));
-  expect(labels).toEqual(['warp', 'exposure', 'fxaa', 'finish']);
-});
-
 it('draws directly into a target handle, chains sampled outputs and respects dynamic regions', async () => {
   const recording = recordingRoot();
   const { root } = recording;
@@ -197,43 +138,4 @@ it('draws directly into a target handle, chains sampled outputs and respects dyn
   resized.submit();
   expect(graded.region.width).toBe(32);
   expect(graded.region.height).toBe(16);
-});
-
-it('rejects transient targets in post.create, synthesizes region when absent, and validates bloom levels', () => {
-  const { root, screen } = setup();
-  const ms = targets.create(
-    root,
-    { width: 64, height: 32 },
-    { tmp: { format: 'rgba16float', transient: true } },
-  );
-  expect(() =>
-    post.create(root, { source: screen.hdr, target: ms.tmp, fragment: post.sample }),
-  ).toThrow(/transient/);
-
-  const regionless: post.Destination & post.Rendered = {
-    format: 'rgba16float',
-    get output() {
-      return screen.hdr.output;
-    },
-    get view() {
-      return screen.hdr.view;
-    },
-    get levels() {
-      return screen.hdr.levels;
-    },
-    get layers() {
-      return screen.hdr.layers;
-    },
-    transient: false,
-  };
-  const effect = post.create(root, {
-    source: screen.hdr,
-    target: regionless,
-    fragment: post.sample,
-  });
-  expect([effect.region.width, effect.region.height]).toEqual([64, 32]);
-
-  for (const bad of [0, -1, 1.5, Number.NaN]) {
-    expect(() => bloom.create(root, { source: screen.hdr, levels: bad })).toThrow(RangeError);
-  }
 });

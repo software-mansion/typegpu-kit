@@ -7,13 +7,13 @@ modules: [kit/workgroup]
 import Rules from '../../../components/site/Rules.astro';
 import WorkgroupCombine from '../../../components/viz/WorkgroupCombine.astro';
 
-The invocations of a workgroup often need one answer from all of them: the average brightness of their samples, the box around their points, or where each writes in a packed list. Each answer takes an array in workgroup memory, a loop of steps and a barrier between them. `workgroup.reduce` and `workgroup.scan` write that loop once, for any **monoid**: a schema, an `identity` value and a `combine` function.
+A workgroup often needs one answer from all its invocations: an average brightness, a bounding box, or where each writes in a packed list. `workgroup.reduce` and `workgroup.scan` write the workgroup-memory loop and barriers once, for any **monoid**: a schema, an `identity` and a `combine`.
 
 <WorkgroupCombine />
 
 ```ts twoslash
-import { d, std, tgpu } from 'typegpu';
-const root = await tgpu.init();
+import { d, std, tgpu, type TgpuRoot } from 'typegpu';
+declare const root: TgpuRoot;
 const points = root.createReadonly(d.arrayOf(d.vec3f, 256));
 const kept = root.createMutable(d.arrayOf(d.vec3f, 256));
 // ---cut---
@@ -43,11 +43,7 @@ const pack = tgpu.computeFn({
 
 ## Monoids
 
-- `sum(schema)` adds from zero, per component of a vector. A struct or an array of numbers and vectors adds field by field, so one reduction sums several quantities.
-- `min(schema)` and `max(schema)` compare scalars, and vectors per component, from the highest or lowest value the schema holds.
-- `bounds(schema)` keeps `{ low, high }`, the `min` and `max` of the points it is given.
-
-Write your own as `{ schema, identity, combine }`, with `'use gpu'` functions. This one finds the brightest sample, and the lowest index on a tie:
+`sum(schema)` adds per component, and field by field in a struct or array, so one reduction sums several quantities. `min(schema)` and `max(schema)` compare per component, and `bounds(schema)` keeps `{ low, high }`. Write your own with `'use gpu'` functions, such as the brightest sample, lowest index on a tie:
 
 ```ts twoslash
 import { d, tgpu } from 'typegpu';
@@ -69,20 +65,19 @@ const brightest: workgroup.Monoid<typeof Sample> = {
 };
 ```
 
-`combine` must be associative, and also commutative for `reduce`, which combines the invocations out of order. `identity` and `combine` also run on the CPU, so a test can fold the values the kernel combined and compare.
+`combine` must be associative, and commutative for `reduce`, which combines out of order. Both functions run on the CPU too, so a test can fold the values and compare.
 
 ## Calling the functions
 
 <Rules>
 
-- **Results** `reduce(monoid, size)` and `scan(monoid, size)` return a function of `(value, lid)` for kernels of `size` invocations, with `lid` the `localInvocationIndex`. `reduce` returns the combination of every value to every invocation. `scan` returns the combination of the values before the invocation, and `identity()` to the first. Combine it with `value` to include the invocation's own.
-- **Every invocation** Every invocation of the workgroup calls the function, before any of them returns. Barriers wait for all of them, so one that skips the call stalls or corrupts the rest. An invocation with nothing to add passes `monoid.identity()`.
-- **Workgroup memory** Each call to `reduce` or `scan` declares its own array of `size` values in workgroup memory. The function can run several times in one kernel.
+- **Results** `reduce(monoid, size)` and `scan(monoid, size)` return a function of `(value, lid)`, `lid` being `localInvocationIndex`. `reduce` gives every invocation the whole combination; `scan` the values before it, `identity()` for the first.
+- **Every invocation** calls it before any returns, since barriers wait for all; one with nothing to add passes `monoid.identity()`.
+- **Workgroup memory** Each `reduce` or `scan` declares its own array of `size` values, and can run several times in a kernel.
 
 </Rules>
 
 ## Limits
 
-- `size` is a power of two.
-- The array takes `size` values of the schema from the workgroup memory WebGPU guarantees, 16 384 bytes. `sum` over 64 invocations of nine `vec4f` takes 9 216.
-- The functions combine within one workgroup. Combine the results of several workgroups in a later dispatch, or with atomics.
+- `size` is a power of two, and its array fits the 16 384 guaranteed bytes: `sum` of nine `vec4f` over 64 invocations takes 9 216.
+- They combine within one workgroup; combine workgroups in a later dispatch or with atomics.

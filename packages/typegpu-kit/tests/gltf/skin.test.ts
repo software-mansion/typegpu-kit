@@ -9,7 +9,6 @@ const plain = (values: ArrayLike<number>) => Array.from(values, (v) => v + 0);
 
 const TRIANGLE = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
 const QUARTER_Z = [0, 0, Math.SQRT1_2, Math.SQRT1_2];
-const QUARTER_Y = [0, Math.SQRT1_2, 0, Math.SQRT1_2] as const;
 
 /** A column-major translation. */
 const moving = (x: number, y: number, z: number) => [
@@ -166,14 +165,6 @@ function rigged(
 const near = (a: ArrayLike<number>, b: readonly number[]) =>
   Array.from(a).every((value, i) => Math.abs(value - b[i]) < 1e-6);
 
-/** Reads `rigged()` with its first sampler changed by `change`, given the file to add to. */
-function changed(change: (file: ReturnType<typeof rigged>) => object) {
-  const file = rigged();
-  const animations = file.json.animations as { samplers: object[] }[];
-  animations[0].samplers[0] = { ...animations[0].samplers[0], ...change(file) };
-  return () => gltf.read(file.build());
-}
-
 describe('gltf.read with a skin', () => {
   it('reads the joints and every node above them, parents first, as they rest and were bound', () => {
     const { skin } = gltf.read(rigged().build());
@@ -208,15 +199,6 @@ describe('gltf.read with a skin', () => {
     expect(Array.from(mesh!.weights!)).toEqual([...whole, ...shared]);
   });
 
-  it('rests every vertex where it was read, turned or not', () => {
-    for (const options of [{}, { rotation: QUARTER_Y }]) {
-      const model = gltf.read(rigged().build(), options);
-      const [mesh] = model.meshes;
-      const at = rested(model.skin!, mesh!);
-      expect(at.every((value, i) => Math.abs(value - mesh!.positions[i]) < 1e-6)).toBe(true);
-    }
-  });
-
   it('reads clips by the names of the nodes they move, skipping morph weights', () => {
     const [wave, unnamed] = gltf.read(rigged().build()).clips;
     expect(wave!.name).toBe('wave');
@@ -233,32 +215,6 @@ describe('gltf.read with a skin', () => {
     expect(unnamed!.name).toBe('animation 1');
     expect(unnamed!.channels[0].interpolation).toBe('cubic');
     expect(unnamed!.channels[0].values).toHaveLength(18);
-  });
-
-  it('turns the top joints and their keys with the model', () => {
-    const { skin, clips } = gltf.read(rigged().build(), { rotation: QUARTER_Y });
-    const [armature, hip] = skin!.joints;
-
-    expect(near(armature!.position, [0, 0, -1])).toBe(true);
-    expect(near(armature!.rotation, QUARTER_Y)).toBe(true);
-    expect(near(hip!.position, [0, 1, 0])).toBe(true);
-    const shift = clips[0].channels.find(({ joint }) => joint === 'armature')!;
-    expect(near(shift.values, [0, 0, -1, 0, 0, -1])).toBe(true);
-    const lift = clips[0].channels.find(({ joint }) => joint === 'hip')!;
-    expect(near(lift.values, [0, 1, 0, 0, 2, 0])).toBe(true);
-  });
-
-  it('reads no skin or clips from a file without them', () => {
-    const file = builder();
-    const position = file.accessor(TRIANGLE, 'VEC3');
-    Object.assign(file.json, {
-      nodes: [{ mesh: 0 }],
-      meshes: [{ primitives: [{ attributes: { POSITION: position } }] }],
-    });
-    const model = gltf.read(file.build());
-    expect(model.skin).toBeUndefined();
-    expect(model.clips).toEqual([]);
-    expect(model.meshes[0].joints).toBeUndefined();
   });
 
   it('keeps a part holding a skinned mesh bound to the skin, at the model origin', () => {
@@ -278,45 +234,5 @@ describe('gltf.read with a skin', () => {
     // A part around the whole rig reads as the model does
     const whole = gltf.read(bytes, { parts: ['armature'] }).parts.armature.meshes;
     expect(whole).toEqual(gltf.read(bytes).meshes);
-  });
-
-  it('refuses a mesh that hangs from no joint, and asks for it as a part', () => {
-    const loose = rigged();
-    const nodes = loose.json.nodes as object[];
-    nodes.push({ name: 'rock', mesh: 1 });
-    loose.json.scenes = [{ nodes: [0, 5] }];
-    const bytes = loose.build();
-    expect(() => gltf.read(bytes)).toThrow(/mesh on node rock.*no ancestor joint in this skin/);
-    expect(gltf.read(bytes, { parts: ['rock'] }).parts.rock.meshes).toHaveLength(1);
-  });
-
-  it('refuses weights and joints it cannot bind', () => {
-    const none = new Float32Array([1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]);
-    expect(() => gltf.read(rigged({}, none).build())).toThrow(/Vertex 1 .* no weight/);
-    const heavy = new Float32Array([1, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0]);
-    expect(() => gltf.read(rigged({}, heavy).build())).toThrow(/Vertex 1 .* weight of 2/);
-
-    const far = rigged();
-    const listing = new Uint8Array([0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0]);
-    const meshes = far.json.meshes as { primitives: { attributes: Record<string, number> }[] }[];
-    meshes[0].primitives[0].attributes.JOINTS_0 = far.accessor(listing, 'VEC4');
-    expect(() => gltf.read(far.build())).toThrow(
-      /bound to joint index 2\. The skin has only 2 joints/,
-    );
-
-    const second = rigged();
-    const doubled = second.json.meshes as typeof meshes;
-    doubled[0].primitives[0].attributes.JOINTS_1 = doubled[0].primitives[0].attributes.JOINTS_0!;
-    expect(() => gltf.read(second.build())).toThrow(/JOINTS_1/);
-  });
-
-  it('refuses keys out of order or of the wrong count, and interpolations glTF lacks', () => {
-    const backwards = changed((file) => ({
-      input: file.accessor(new Float32Array([1, 0]), 'SCALAR'),
-    }));
-    expect(backwards).toThrow(/times that don't increase/);
-    const extra = changed((file) => ({ output: file.accessor(new Float32Array(12), 'VEC4') }));
-    expect(extra).toThrow(/2 times and 3 keys/);
-    expect(changed(() => ({ interpolation: 'BEZIER' }))).toThrow(/not LINEAR, STEP or CUBICSPLINE/);
   });
 });

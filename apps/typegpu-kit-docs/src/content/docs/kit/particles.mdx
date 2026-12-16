@@ -11,16 +11,16 @@ import Rules from '../../../components/site/Rules.astro';
 import ParticleRing from '../../../components/viz/ParticleRing.astro';
 import Sparks from '../../../components/viz/Sparks.astro';
 
-Moving thousands of short-lived sparks, dust particles or bubbles on the CPU requires position uploads every frame. On phones, that loop can take the whole frame budget under Hermes. Queue **bursts** on the CPU and use the GPU to spawn, move and draw particles without readback.
+Moving thousands of sparks, dust or bubbles on the CPU means uploading positions every frame, which can take a phone's whole frame under Hermes. Queue **bursts** on the CPU and let the GPU spawn, move and draw particles without readback.
 
 <Hidden card="jellies">
   <Sparks />
 </Hidden>
 
 <Bridge hint="Babylon.js · Unity · Unreal">
-  You can simulate particles on the GPU with `GPUParticleSystem` in Babylon.js, Unity Visual Effect
-  Graph or a GPU Niagara emitter in Unreal Engine. In the kit, record `spawn`, then `step` for each
-  fixed step, then `compact`. The indirect draw reads the live count from the GPU.
+  Like Babylon.js's `GPUParticleSystem`, Unity's Visual Effect Graph or a GPU Niagara emitter, but
+  you record `spawn`, `step` per fixed step and `compact`, and the indirect draw reads the live
+  count on the GPU.
 </Bridge>
 
 ```ts twoslash
@@ -54,7 +54,6 @@ frames.animate(
     for (let steps = sim.update(frame.dt); steps > 0; steps--) sparks.step(compute);
     sparks.compact(compute, sim.ahead);
     compute.end();
-
     canvas.record(frame, drawn);
   }),
 );
@@ -62,33 +61,25 @@ frames.animate(
 
 <Rules>
 
-- **Compiling** `canvas.initAsync()` compiles the drawing pipelines a [pass description](/kit/passes/) built and the particle kernels. For a system without a drawing, call `sparks.initAsync()`.
-- **Each frame** Call `spawn`, then `step` for every fixed step, then `compact`. Particles spawned before the steps move in that frame. Those spawned afterward still appear, but start moving on the next step.
-- **Spawning** Call `spawn(pass, frame)` once per upload. A second burst upload on the same encoder throws, even in a different pass or through `frame.with({ dt })`. Settle the frame before uploading another batch.
-
-- **Capacity** `step` and `compact` each run one thread per slot, including dead slots. Size capacity for the maximum simultaneous live count. Drawing visits only live particles. Each fragment reads its whole particle, 64 bytes for a `Particle`.
-- **Live count** The draw is indirect, so the live count stays on the GPU unless you [read it](#how-many-are-alive).
-- **Between steps** Pass `sim.ahead` to `compact`. It is the time left after the fixed steps, capped at one step. `compact` updates a uniform when the current or previous draw's offset changes. Drawing extrapolates each particle by that time along its velocity, so motion updates on every frame of a 120 Hz display. Pass 0 to draw particles where the last step left them.
-- **Defaults** `particles.defaults` uses Earth's gravity and drag that retains one third of speed after a second. Change drag with `sparks.settings.patch({ drag: 2 })`.
+- **Compiling** `canvas.initAsync()` compiles the [pass description](/kit/passes/)'s drawing pipelines and the particle kernels; a system without a drawing uses `sparks.initAsync()`.
+- **Each frame** Call `spawn`, `step` per fixed step, then `compact`. Particles spawned after the steps appear but move from the next step. One `spawn(pass, frame)` per encoder: a second burst upload throws, even in another pass or through `frame.with({ dt })`.
+- **Capacity** `step` and `compact` run one thread per slot, dead ones included, so size capacity for the most live at once. Drawing visits live particles only, and the live count stays on the GPU unless you [read it](#how-many-are-alive).
+- **Between steps** `compact(compute, sim.ahead)` extrapolates drawing by the time left after the fixed steps, so motion updates every frame of a 120 Hz display. Pass 0 to draw where the last step left them.
+- **Defaults** `particles.defaults` has Earth's gravity and drag keeping a third of speed after a second. Change it with `sparks.settings.patch({ drag: 2 })`.
 
 </Rules>
 
 ## The pool
 
-Use `particles.create` for a pool with its own drawing. Use `particles.pool(root, options)` when another kernel selects the particles to show. Pass the pool to `particles.sprites(pool, options)` with `draws` for an indirect draw or `list` to draw up to capacity and skip unused entries. A `place` function sets each sprite's corners.
+`particles.create` makes a pool with its own drawing. When another kernel selects what to show, make `particles.pool(root, options)` and draw it with `particles.sprites(pool, options)`, given `draws` for an indirect draw or `list` to skip unused entries, and a `place` for each sprite's corners.
 
 <ParticleRing />
 
-A new particle, from a burst or a kernel, takes slot `head++ % capacity`. It is alive while `age < life`.
-
-- Size capacity for the maximum simultaneous live count. A Blockfall piece can clear four layers of 36 blocks, and each block leaves one patch of dust, so its dust pool holds 144.
-- When spawning exceeds capacity, the newest particles replace the oldest, even if alive. Bubbles can disappear before reaching the surface if the pool is too small.
-- Give persistent effects their own system so other bursts cannot overwrite them. The [Benthos](/examples/benthos/) example fills its water with one burst using `life: 1e9`. Its snow stays alive without wrapping the ring.
-- For recurring dust, use one burst with `aged: true`. Random starting ages keep the particles from fading together.
+A new particle takes slot `head++ % capacity` and is alive while `age < life`. Past capacity the newest replace the oldest, alive or not, so size the pool for the most live at once: Blockfall's dust holds 144, one per block a piece can clear. Give persistent effects their own system, as [Benthos](/examples/benthos/) fills its water with one `life: 1e9` burst, and start recurring dust with `aged: true` so it doesn't fade together.
 
 ## Bursts
 
-Queued bursts can start at most `capacity` particles per spawn. `burst` returns false when no capacity remains or the burst queue is full. The queue defaults to 64 bursts. Blockfall uses 144, one per block a piece can clear.
+A spawn starts at most `capacity` particles. `burst` returns false when no capacity remains or the queue, 64 bursts by default, is full.
 
 | Field      | Default   |                                                             |
 | ---------- | --------- | ----------------------------------------------------------- |
@@ -106,11 +97,7 @@ Queued bursts can start at most `capacity` particles per spawn. `burst` returns 
 
 ### A steady stream
 
-For smoke from a chimney or sparks from a torch, emit a number of particles per second. `stream(rate, burst)` counts particles in simulation time. Each `step` adds `rate` times the step length to the total, up to the pool capacity. Each `spawn` queues as many whole particles as fit, discards any excess and keeps the fraction. Below those limits, the stream keeps its rate at any frame rate.
-
-- Change the burst's `position` to make a stream follow a moving torch.
-- Particles counted during one frame's steps spawn at the next frame's `spawn`.
-- Set `rate` to 0 to pause the stream. The fraction already counted stays.
+For smoke from a chimney or sparks from a torch, `stream(rate, burst)` emits `rate` particles per second of simulation time at any frame rate. Each `step` counts, up to capacity, and the next frame's `spawn` queues the whole particles that fit. Move the burst's `position` to follow a torch, and set `rate` to 0 to pause.
 
 ## Update and shade
 
@@ -126,7 +113,7 @@ A **particle** is 64 bytes in the pool:
 | `size`     | World units across its quad.                      |
 | `seed`     | Random in [0, 1), fixed at birth, for variety.    |
 
-`update(particle, dt, slot)` runs on each live particle at the start of a step, before gravity and drag. It is a `'use gpu'` function with `dt` in seconds. Use `slot` to find related data, such as the particle's [trail](/kit/trails/). Copy the argument, change the copy and return it to keep the particle. Set `life` to 0 to end it early. The fish tank's bubbles wobble, grow as they rise and pop at the surface:
+`update(particle, dt, slot)` runs on each live particle at the start of a step, before gravity and drag. Return a changed copy, set `life` to 0 to end it, and use `slot` to find related data such as its [trail](/kit/trails/). The fish tank's bubbles wobble, grow and pop at the surface:
 
 ```ts twoslash
 import { d, std } from 'typegpu';
@@ -139,14 +126,13 @@ const rise = (bubble: Particle, dt: number) => {
   next.velocity.x = bubble.velocity.x + std.sin(bubble.age * 7 + bubble.seed * 40) * 2 * dt;
   next.size = bubble.size * (1 + 0.05 * dt);
   if (bubble.position.y > SURFACE - bubble.size) next.life = 0;
-
   return next;
 };
 ```
 
-`update` first runs on the first simulation step after birth. Use [`born`](#when-one-is-born-or-dies) for initialization at birth. All shader callbacks can read `cameras.current.$`. Fill other module dependencies on the callback, for example `update: tgpu.fn(rise).pipe(noise.inject())` for cached Perlin noise.
+Initialize at birth with [`born`](#when-one-is-born-or-dies). Callbacks read `cameras.current.$`; fill other modules on the callback, as `update: tgpu.fn(rise).pipe(noise.inject())` does for cached Perlin noise.
 
-`shade(particle, local)` returns premultiplied colour for the quad. `local` ranges from -1 to 1 in each direction. The default `particles.softDisc` draws a round blob that fades with age. `particles.glowingDisc` draws a bright core and a soft halo that fade with age. It returns colour with an alpha of 0, so `add` and `over` add its light without covering what's behind it. Use it for embers and sparks, as in the [ember mirror](/examples/ember-mirror/). The platformer uses separate systems for each blend mode:
+`shade(particle, local)` returns premultiplied colour, `local` from -1 to 1. The default `particles.softDisc` is a blob fading with age. `particles.glowingDisc` is a bright core and halo with alpha 0, so both blends add its light, for embers as in the [ember mirror](/examples/ember-mirror/). The platformer keeps one system per blend:
 
 <Tabs>
 <TabItem label="Light with add blending">
@@ -165,7 +151,6 @@ const twinkle = (spark: Particle, local: d.v2f) => {
   const across = std.abs(local);
   const star = std.max(1 - across.x * 4 - across.y, 1 - across.y * 4 - across.x);
   const light = std.saturate(star * 2) * (1 - spark.age / spark.life);
-
   return d.vec4f(spark.color.xyz * light, 0);
 };
 
@@ -196,7 +181,6 @@ const dot = (mote: Particle, local: d.v2f) => {
   'use gpu';
   const left = 1 - mote.age / mote.life;
   if (std.length(local) > left) return d.vec4f();
-
   return d.vec4f(mote.color.xyz * mote.color.w, mote.color.w);
 };
 
@@ -216,47 +200,30 @@ const dust = particles.create(root, {
 
 ### Lit by the scene
 
-Debris, smoke and dust look like part of a scene when the same sun and lamps light them. Pipe a [lighting](/kit/lighting/) into `shade` and call `shading.shade` with a material and a point. A quad has no surface of its own, so give each particle a normal that faces the eye.
-
-- Each particle is lit at its centre, so a whole quad takes one colour of light. Shadows, fog and the lighting's hooks apply as they do to meshes.
-- A normal that faces the eye lights the side of a particle you see. Lamps behind a particle leave it dark; for smoke lit from behind, write a `reflect` hook for the particle alone.
-
-To fill a hook for the particles alone, call `.with` after `light.inject()` on the same `shade`. Your fill then replaces the lighting's. Soft dust lit at its centre flickers as a whole puff when a moving shadow crosses that point, so turn the sun's shadow off for it.
-
-- The particle pipeline binds what the lighting binds, as a lit mesh does. See [bindings per stage](/kit/pipelines/#bindings-per-stage).
+Debris, smoke and dust join a scene when its sun and lamps light them. Pipe a [lighting](/kit/lighting/) into `shade` and call `shading.shade` with a material, a point and a normal facing the eye. Each particle is lit at its centre with the scene's shadows, fog and hooks, and binds what the lighting binds ([bindings per stage](/kit/pipelines/#bindings-per-stage)). Lamps behind leave it dark; for backlit smoke, fill a `reflect` hook for the particles alone with `.with` after `light.inject()`. Turn the sun's shadow off for soft dust, which flickers as a whole puff when a shadow crosses its centre.
 
 ## Solids to bounce off
 
-`particles.collide(solid, { bounce, friction })` makes an `update` that keeps particles out of a solid. A solid supplies a signed distance through `distance(p)`. The value is the distance to the solid's surface, negative inside and positive outside. A particle nearer than half its `size` moves out along the distance's gradient and bounces back the `bounce` share of its speed into the surface. Each step it touches, it loses the `friction` share of its speed along the surface. Pass the result as `update`, or call it from your own.
-
-- `gradient(p)`, when given, returns the direction in which the distance grows, of any length. Without it, `collide` estimates one from 4 more calls of `distance` around the particle.
-- Distances from [`@typegpu/sdf`](https://www.npmjs.com/package/@typegpu/sdf), such as `sdSphere` and `sdBox3d`, make solids too. `std.min` of two distances is their union.
-- `collide` runs at the start of a step, before gravity and motion, so a particle can sink into a surface by its last step's travel before it bounces out.
+`particles.collide(solid, { bounce, friction })` makes an `update`, to pass or call from yours, that keeps particles out of a solid's signed `distance(p)`, negative inside. A particle nearer than half its `size` moves out along the gradient, bouncing back the `bounce` share of its speed and losing the `friction` share along the surface each step it touches. Give `gradient(p)` to save 4 calls of `distance`. Distances from [`@typegpu/sdf`](https://www.npmjs.com/package/@typegpu/sdf) work, and `std.min` of two is their union. It runs before motion, so a particle can sink by one step's travel before bouncing out.
 
 ## Fields of your own
 
-Use `particles.schema(name, fields)` to add fields to the particle struct. Pass the struct as `particle`. Callbacks, `emit` and `particle(i)` then use the extended type. Supply initial values in a burst's `fields`; omitted fields start at zero. Firework shells store their kind and star-burst speed, which also determines flash size.
-
-Custom fields use the final 8 bytes of the standard particle. Beyond that, size grows from 64 bytes in multiples of 16. Reusing a built-in name such as `age` throws.
-
-A system of custom fields needs its schema as `particle`. A parameter typed `particles.System` takes a system of any schema, for its slots, recording and drawing. `Particles` takes a system of plain particles, and `Particles<typeof Shell>` one of that schema, with its fields, `burst`, `emit` and `particle`.
+`particles.schema(name, fields)` extends the particle struct; pass it as `particle`, and callbacks, `emit` and `particle(i)` use the extended type. A burst's `fields` set initial values, zero otherwise. Firework shells store their kind and star-burst speed. Fields fill the standard particle's last 8 bytes, then grow it in steps of 16, and a built-in name such as `age` throws. A parameter typed `particles.System` takes any schema's system, `Particles` plain particles and `Particles<typeof Shell>` that schema's.
 
 ## Shapes
 
-`place(particle, corner)` returns a quad corner in world space. `corner` ranges from -1 to 1 in both directions. The particle position already includes velocity extrapolation for drawing. The default `particles.facing` produces a camera-facing square of width `size`. To stretch sparks along velocity, use the camera to orient their width.
+`place(particle, corner)` returns a quad corner in world space, `corner` from -1 to 1, with the position already extrapolated. The default `particles.facing` is a camera-facing square of width `size`; stretch sparks along velocity by orienting their width with the camera.
 
 ## Outputs
 
-At each pixel, `particles.Seen` supplies world position and premultiplied colour. At each vertex, `particles.Corner` supplies clip `position`, `world` position, `local` quad coordinates and particle `slot`. A pass description can use outputs requiring only these values. Other outputs fail to type-check at `add`; remove them with `without`. See [Passes](/kit/passes/#what-each-target-gets) for target outputs.
+Each pixel gets `particles.Seen`, world position and premultiplied colour, and each vertex `particles.Corner`: clip `position`, `world`, `local` and `slot`. Outputs needing more fail to type-check at `add`; drop them with `without` ([target outputs](/kit/passes/#what-each-target-gets)).
 
-- They blend and test the depth without writing it, so draw them after the opaque renderers. Use `blend: 'over'` for premultiplied-over blending in draw order.
-- `taa.motion` reconstructs the previous corner with the previous camera and `ahead`, subtracting a step for every `step` since that frame. Motion is velocity times the time between frames.
-- For particles born this frame, motion assumes a previous position extrapolated backward along velocity.
-- A system added to several descriptions, such as a scene's and the canvas's, draws the same particles into each.
+- Particles test the depth without writing it, so draw them after opaque renderers.
+- `taa.motion` is velocity times the time between frames, reconstructed backward for particles born this frame. A system added to several descriptions draws the same particles into each.
 
 ## The order they draw in
 
-A system draws its live particles in no set order. Under `blend: 'over'`, a far puff can then cover a near one. The `order` option returns a key for each particle, and the quads draw in ascending key order. It reads the system's camera through `cameras.current`, so drawing back to front keys each particle by its depth in view:
+Live particles draw in no set order, so under `blend: 'over'` a far puff can cover a near one. `order` returns a key per particle, drawn ascending; key by depth in view to draw back to front:
 
 ```ts twoslash
 import { std, tgpu } from 'typegpu';
@@ -282,27 +249,21 @@ const smoke = particles.create(root, {
 });
 ```
 
-`order` sees each particle where the drawing places it this frame. Keys compare as `f32`, and NaN keys draw last. Each `compact` keys the live list and sorts it with [`sorter`](/kit/sorter/) in the same compute pass. That takes a key buffer of `capacity` and the sorter's own buffers, one dispatch and four radix passes. The sort covers the whole capacity, however many particles are alive. A system added to two descriptions with different cameras is sorted for its own camera only.
+Keys are `f32` of where the particle draws this frame, NaN last. Each `compact` sorts the whole capacity with [`sorter`](/kit/sorter/) in its compute pass: a key buffer, one dispatch and four radix passes. A system in two descriptions sorts for its own camera only.
 
 ## Where they meet the scene
 
-Each quad is a flat card, so smoke and dust cut a hard line where they cross the ground. The `soft` option fades a particle as the scene behind it comes near, and drops it where the scene is level with it. Give it the scene's depth, and add its drawing to a description that [tests that depth without writing it](/kit/passes/#sampling-the-depth-you-test).
+Flat cards cut a hard line where smoke crosses the ground. `soft` fades a particle as the scene behind it nears: give it the scene's depth, one layer at the targets' size and viewport, and add the drawing to a description that [tests that depth without writing it](/kit/passes/#sampling-the-depth-you-test). Each pixel loads the depth once.
 
-The depth must have one layer and the size of the targets the description draws into, and both passes need the same viewport. In a description without a depth target, the fade alone hides particles behind the scene. Each pixel of a particle loads the depth once.
-
-## From a kernel
-
-The fish tank's food sheds crumbs with `sparks.emit` from the kernel that counts bites.
+Any kernel can start particles with `sparks.emit`, as the fish tank's food sheds crumbs from the kernel counting bites.
 
 ## When one is born or dies
 
-`born(particle, slot)` runs when a burst or `emit` creates a particle. It returns the particle to keep. Use `slot` to initialize associated data. Firework shells start a trail at their birth position.
-
-`died(particle, slot)` runs at the end of the step where age reaches `life` or `update` sets `life` to 0. It skips live particles overwritten by the ring, particles born at or beyond their lifetime, and particles ended by `clear`. Emit with another system there on death.
+`born(particle, slot)` runs when a burst or `emit` creates a particle and returns the one to keep, as firework shells start a trail. `died(particle, slot)` runs at the end of the step where a particle's age reaches `life` or `update` ends it, not for particles the ring overwrites or `clear` ends; emit into another system there.
 
 ## How many are alive
 
-The draw reads the live count on the GPU without making the CPU wait. To display it, use a [readback](/kit/readback/) of `args`, the indirect draw arguments written by `compact`. Word 1 holds the live count when `compact` ran.
+To show the live count, [read back](/kit/readback/) word 1 of `args`, the indirect draw `compact` writes.
 
 ## What it's made of
 
@@ -323,18 +284,16 @@ Standard particles use 64 bytes each. A 4096-slot pool takes 256 KiB plus live-l
 
 ## Errors
 
-- `burst` throws a `RangeError` on a `NaN` count: `A burst needs a count, got NaN.`
-- `spawn` throws when two burst uploads share an encoder: ``particles: a second `spawn` in one submission would replace the first bursts. Submit between them.``
-- `schema` throws on a field a particle has: `'age' is a built-in particle field. Choose another name.`
+- `burst` with a `NaN` count: `A burst needs a count, got NaN.`
+- Two `spawn` uploads on one encoder: ``particles: a second `spawn` in one submission would replace the first bursts. Submit between them.``
+- `schema` with a built-in name: `'age' is a built-in particle field. Choose another name.`
 
 ## Limits
 
 <Rules>
 
-- **Shape** Particles draw as quads. `place` can move their four corners, but cannot change the shape topology.
-- **Motion** Motion extrapolates backward using velocity at draw time. Gravity and drag between frames make this approximate.
-- **Outputs** Motion and other outputs cover the whole quad. Transparent corners overwrite motion for the objects behind them.
-- **Lit particles** A `shade` that calls `shading.shade` runs the light loop for every pixel of every quad, over all point lights in range. Keep lit particles small or few under many lights.
+- **Motion** Particles are quads; `place` moves their corners only. Motion extrapolates from draw-time velocity, so gravity and drag make it approximate, and it covers the whole quad, transparent corners included.
+- **Lit particles** run the light loop for every pixel of every quad, so keep them small or few under many lights.
 - **Storage buffers** A stage binds at most 8 storage buffers. A system's own kernels and stages leave its callbacks this many:
 
   | Runs in | Binds of its own                           | Left for               |
@@ -346,7 +305,6 @@ Standard particles use 64 bytes each. A 4096-slot pool takes 256 KiB plus live-l
 
   Each system `died` or `update` emits into takes 2, its pool and ring counter. `born` runs in every kernel that emits into the system, so what it reads counts there too. [Bindings per stage](/kit/pipelines/#bindings-per-stage) lists what each module binds.
 
-- **Seeding** Pass a `random` that replays the same values to repeat bursts. Draw order can still differ between runs, which changes pixels under `over` blending.
-- **Forward only** A system steps forward only, so a replay can't jump back to an earlier moment. For effects you scrub, see [Effects you can scrub](/recipes/scrubbed-effects/).
+- **Replays** A replaying `random` repeats bursts, but draw order can differ between runs under `over` blending. A system can't jump back; see [Effects you can scrub](/recipes/scrubbed-effects/).
 
 </Rules>

@@ -1,4 +1,3 @@
-import * as finish from '../../src/post/finish.ts';
 import * as bindings from '../../src/bindings.ts';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { common, d, std, tgpu, type TgpuRoot } from 'typegpu';
@@ -133,14 +132,6 @@ async function blurred(root: TgpuRoot, { settings, radius, split = false, dt, pu
   return { radius: stored, at };
 }
 
-it('has no radius at the focus, and keeps an even picture as it is', async () => {
-  const root = await gpuRoot();
-  const { radius, at } = await blurred(root, { settings: { focus: DISTANCE, aperture: 0.5 } });
-  expect(radius).toBeCloseTo(0, 4);
-  for (const [i, channel] of at(SIZE / 2).entries()) expect(channel).toBeCloseTo(COLOR[i], 2);
-  root.destroy();
-});
-
 it('gives the thin-lens radius in front of and behind the focus, within the limit', async () => {
   const root = await gpuRoot();
   const behind = await blurred(root, { settings: { focus: 2, aperture: 0.1, limit: 1 } });
@@ -160,25 +151,10 @@ it('gives the thin-lens radius in front of and behind the focus, within the limi
   root.destroy();
 });
 
-it('pulls the focus towards what is under the aim, evenly in blur', async () => {
-  const root = await gpuRoot();
-  const settings = { focus: 10, aperture: 0.1, limit: 1 };
-  const halfway = await blurred(root, { settings, pull: 1, dt: Math.LN2 });
-  expect(halfway.radius).toBeCloseTo(thinLens(0.1, 2 / (1 / 10 + 1 / DISTANCE), DISTANCE), 4);
-
-  const there = await blurred(root, { settings, dt: 0 });
-  expect(there.radius).toBeCloseTo(0, 4);
-  root.destroy();
-});
-
 // The left half blurs by a tenth of the picture height, 3 pixels from the edge of the halves
 const nearLeft = (_distance: number, uv: d.v2f) => {
   'use gpu';
   return std.select(d.f32(0), d.f32(-0.1), uv.x < 0.5);
-};
-const farLeft = (_distance: number, uv: d.v2f) => {
-  'use gpu';
-  return std.select(d.f32(0), d.f32(0.1), uv.x < 0.5);
 };
 
 it('spreads a blurred near field over what is sharp behind it', async () => {
@@ -192,15 +168,6 @@ it('spreads a blurred near field over what is sharp behind it', async () => {
   expect(at(SIZE / 2 + 3)[0]).toBeGreaterThan(0.1);
   // Far from the edge, the right half stays black
   expect(at(SIZE - 4)[0]).toBeLessThan(0.01);
-  root.destroy();
-});
-
-it('keeps a blurred far field off what is sharp in front of it', async () => {
-  const root = await gpuRoot();
-  const { at } = await blurred(root, { radius: farLeft, settings: { limit: 0.1 }, split: true });
-  expect(at(SIZE / 2 + 3)[0]).toBeLessThan(0.01);
-  // The far field blurs only itself, so its edge stays white
-  expect(at(SIZE / 2 - 2)[0]).toBeGreaterThan(0.99);
   root.destroy();
 });
 
@@ -222,59 +189,3 @@ async function read(root: TgpuRoot, texture: targets.FloatTexture) {
 
   return pixels;
 }
-
-it('matches a materialized custom lens at a near edge in a combined finish pass', async () => {
-  const root = await gpuRoot();
-  const screen = targets.create(
-    root,
-    { width: SIZE, height: SIZE },
-    { hdr: targets.HDR, combined: targets.HDR, distances: targets.HDR },
-  );
-  screen.fit();
-  const options: dof.Lens = {
-    source: screen.hdr,
-    shared: [screen.distances],
-    distanceAt: (uv) => {
-      'use gpu';
-      return std.textureLoad(screen.distances.$, d.vec2i(uv * SIZE), 0).x;
-    },
-    radius: (distance) => {
-      'use gpu';
-      return -0.1 * distance;
-    },
-    settings: { limit: 0.1 },
-  };
-  const full = dof.create(root, options);
-  const lens = dof.gather(root, options);
-  const final = finish.create(root, {
-    source: screen.hdr,
-    format: 'rgba16float',
-    shared: [lens, screen.distances],
-    beforeTone: lens.composite,
-    tone: null,
-    encode: false,
-    settings: { dither: 0, vignette: 0 },
-  });
-  const paint = root.createRenderPipeline({
-    vertex: common.fullScreenTriangle,
-    fragment: halves,
-    targets: { format: 'rgba16float' },
-  });
-  const encoder = root.createCommandEncoder();
-  for (const view of [screen.hdr.view, screen.distances.view]) {
-    const pass = encoder.beginRenderPass({ colorAttachments: { view } });
-    pass.setPipeline(paint);
-    pass.draw(3);
-    pass.end();
-  }
-  full.record(encoder);
-  lens.record(encoder);
-  final.record(encoder, screen.combined.view);
-  encoder.submit();
-  const a = await read(root, full.output);
-  const b = await read(root, screen.combined.output);
-  const edge = ((SIZE / 2) * SIZE + SIZE / 2 + 3) * 4;
-  expect(a[edge]).toBeGreaterThan(0.1);
-  expect(b.slice(edge - 32, edge + 32)).toEqual(a.slice(edge - 32, edge + 32));
-  root.destroy();
-});

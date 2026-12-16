@@ -44,7 +44,7 @@ interface Preset {
   readonly pitch: number;
 }
 
-/** Curated first-person vantage points inside the Residence penthouse. */
+/** Viewpoints inside the Residence penthouse. */
 const PRESETS: readonly Preset[] = [
   { name: 'living room', eye: [5.97, 1.8, -6.14], yaw: -0.533, pitch: -0.206 },
   { name: 'sofa & skyline', eye: [3.75, 1.45, -4.75], yaw: -0.35, pitch: -0.14 },
@@ -56,8 +56,7 @@ const FOV = 1.05;
 const WALK_SPEED = 2.4;
 const RUN_SPEED = 4.4;
 const VERTICAL_SPEED = 1.35;
-const MIN_EYE_OFFSET = 1.0;
-const MAX_EYE_OFFSET = 2.45;
+const clampOffset = (offset: number) => Math.max(1.0, Math.min(2.45, offset));
 
 const EffectParams = d.struct({
   mode: d.u32,
@@ -68,40 +67,28 @@ const EffectParams = d.struct({
   waveRadius: d.f32,
   waveStrength: d.f32,
   cloudSize: d.f32,
-  pad0: d.f32,
-  pad1: d.f32,
   cloudPos: d.vec3f,
-  pad2: d.f32,
   eye: d.vec3f,
-  pad3: d.f32,
 });
 
 const effectUniform = tgpu.accessor(EffectParams);
 
-/**
- * Daytime sky above the horizon fading to a dark ground floor below, matching the black training
- * background that 3DGS captures rely on where surface shadows have partial opacity.
- */
+/** Daylight above the horizon over the dark ground that captures are trained against. */
 const daylightSky = (dir: d.v3f) => {
   'use gpu';
-  const y = std.saturate(dir.y);
-  const horizon = d.vec3f(0.42, 0.56, 0.74);
-  const zenith = d.vec3f(0.1, 0.24, 0.52);
-  const sky = std.mix(horizon, zenith, std.pow(y, 0.55));
-  const ground = d.vec3f(0.012, 0.012, 0.014);
-  return std.mix(ground, sky, std.smoothstep(-0.02, 0.08, dir.y));
+  const sky = std.mix(
+    d.vec3f(0.42, 0.56, 0.74),
+    d.vec3f(0.1, 0.24, 0.52),
+    std.pow(std.saturate(dir.y), 0.55),
+  );
+  return std.mix(d.vec3f(0.012, 0.012, 0.014), sky, std.smoothstep(-0.02, 0.08, dir.y));
 };
 
-/**
- * Shared `'use gpu'` splat edit hook for LOD inspection, scan waves, height cross-section and
- * Perlin dissolve. Mode 2 (`collision`) is layered per-cloud over its own `CollisionField`.
- */
+/** LOD tiers, the height slice, the Perlin dissolve and the scan wave; collision is per cloud. */
 const editBase = (splat: splats.Splat, level: number) => {
   'use gpu';
   const u = effectUniform.$;
   const out = splats.Splat(splat);
-
-  // Mode 1: live spatial LOD tier inspector (emerald -> gold -> sky -> violet)
   if (u.mode === 1) {
     let tint = d.vec3f(0.16, 0.88, 0.48);
     if (level === 1) tint = d.vec3f(0.96, 0.7, 0.16);
@@ -109,8 +96,6 @@ const editBase = (splat: splats.Splat, level: number) => {
     else if (level >= 3) tint = d.vec3f(0.72, 0.34, 0.94);
     out.color = std.mix(out.color, tint, 0.62);
   }
-
-  // Mode 4: architectural height cross-section with a luminous rim right on the cut plane
   if (u.mode === 4) {
     const dist = out.position.y - u.sliceY;
     if (dist > 0.08) {
@@ -121,8 +106,6 @@ const editBase = (splat: splats.Splat, level: number) => {
     out.color = std.mix(out.color, d.vec3f(1.0, 0.84, 0.52), rim * 0.85);
     out.scale = out.scale * (1 - rim * 0.25);
   }
-
-  // Mode 5: Perlin curl-like lift & dissolve
   if (u.mode === 5 && u.dissolve > 0.001) {
     const p = out.position * 0.28;
     const n1 = perlin3d.sample(p + d.vec3f(0, u.time * 0.18, 0));
@@ -133,77 +116,59 @@ const editBase = (splat: splats.Splat, level: number) => {
     out.scale = out.scale * std.max(0.22, 1 - lift * 0.65);
     out.opacity = out.opacity * std.max(0, 1 - lift * 0.75);
   }
-
-  // Active radial scan wave (triggered by tap, button, or continuous 'scan wave' mode)
   if (u.waveStrength > 0.001) {
-    const dVec = out.position - u.waveOrigin;
-    const dist = std.length(dVec);
-    const band = dist - u.waveRadius;
+    const band = std.length(out.position - u.waveOrigin) - u.waveRadius;
     const ring = std.exp(-band * band * 2.6) * u.waveStrength;
     if (ring > 0.005) {
       out.scale = out.scale * (1 - ring * 0.45);
       out.color = std.mix(out.color, d.vec3f(0.95, 0.98, 1.0), ring * 0.65);
     }
   }
-
   return out;
 };
 
-/** Counts total splats across every manifest leaf's coarsest nonempty LOD range. */
-function countBaseline(node: splats.LodNode): number {
-  if (node.children && node.children.length > 0) {
-    let total = 0;
-    for (const child of node.children) total += countBaseline(child);
-    return total;
+/** `editBase` with the collision view of one cloud's field. */
+const editOver = (field: CollisionField) => (splat: splats.Splat, level: number) => {
+  'use gpu';
+  const out = editBase(splat, level);
+  const u = effectUniform.$;
+  if (u.mode === 2) {
+    out.color = field.shade(out.color, out.position * u.cloudSize + u.cloudPos, u.eye);
   }
-  if (!node.lods) return 0;
-  let coarsest = -1;
-  let count = 0;
-  for (const [key, range] of Object.entries(node.lods)) {
-    const lvl = Number(key);
-    if (range && range.count > 0 && lvl > coarsest) {
-      coarsest = lvl;
-      count = range.count;
-    }
-  }
-  return count;
+  return out;
+};
+
+/** Splats in every leaf's coarsest nonempty LOD. */
+function countBaseline({ children, lods }: splats.LodNode): number {
+  if (children?.length) return children.reduce((sum, child) => sum + countBaseline(child), 0);
+  const levels = Object.entries(lods ?? {}).filter(([, range]) => range && range.count > 0);
+  return levels.reduce(
+    (best, [key, range]) => (Number(key) > best[0] ? [Number(key), range!.count] : best),
+    [-1, 0],
+  )[1];
 }
 
-/** Fits a user-dropped capture into a comfortable viewing volume in front of the walker. */
-function fitDropped(bounds: splats.Bounds) {
-  const cx = (bounds.min[0] + bounds.max[0]) * 0.5;
-  const cy = (bounds.min[1] + bounds.max[1]) * 0.5;
-  const cz = (bounds.min[2] + bounds.max[2]) * 0.5;
-  const span = Math.max(
-    bounds.max[0] - bounds.min[0],
-    bounds.max[1] - bounds.min[1],
-    bounds.max[2] - bounds.min[2],
-    1e-3,
-  );
-  const size = 6 / span;
-  const position: [number, number, number] = [-cx * size, -cy * size + 1.5, -cz * size];
-  const worldBounds: splats.Bounds = {
-    min: [
-      bounds.min[0] * size + position[0],
-      bounds.min[1] * size + position[1],
-      bounds.min[2] * size + position[2],
-    ],
-    max: [
-      bounds.max[0] * size + position[0],
-      bounds.max[1] * size + position[1],
-      bounds.max[2] * size + position[2],
-    ],
-  };
-  return { position, size, worldBounds };
+/** Fits a dropped capture into a 6 m volume in front of the walker. */
+function fitDropped({ min, max }: splats.Bounds) {
+  const size = 6 / Math.max(max[0] - min[0], max[1] - min[1], max[2] - min[2], 1e-3);
+  const position = [0, 1, 2].map(
+    (i) => -((min[i]! + max[i]!) * 0.5) * size + (i === 1 ? 1.5 : 0),
+  ) as [number, number, number];
+  const place = (v: readonly number[]) =>
+    v.map((x, i) => x * size + position[i]!) as [number, number, number];
+  return { position, size, worldBounds: { min: place(min), max: place(max) } };
 }
 
-/** Formats a splat or cell count concisely (`448k`, `1.2M`). */
 const fmt = (n: number) =>
   n >= 1_000_000
     ? `${(n / 1_000_000).toFixed(1)}M`
     : n >= 1000
       ? `${(n / 1000).toFixed(1)}k`
       : `${n}`;
+
+type V3 = [number, number, number];
+
+const input = (plus: boolean, minus: boolean) => (plus ? 1 : 0) - (minus ? 1 : 0);
 
 /**
  * First-person walkthrough of a 5-million-Gaussian sunlit penthouse streamed across four
@@ -219,7 +184,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Spl
     effect: 'none' as Effect,
     slice: 2.2,
   };
-
   const screen = own(
     targets.create(root, surface, {
       hdr: { format: 'rgba16float', sampled: true },
@@ -227,10 +191,9 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Spl
     }),
   );
 
-  // First-person walk camera state
   const first = PRESETS[0]!;
-  const eye: [number, number, number] = [first.eye[0], first.eye[1], first.eye[2]];
-  const vel: [number, number, number] = [0, 0, 0];
+  const eye: V3 = [...first.eye];
+  const vel: V3 = [0, 0, 0];
   let eyeOffset = first.eye[1];
   let yaw = first.yaw;
   let pitch = first.pitch;
@@ -240,18 +203,16 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Spl
   const view = cameras.custom(root);
   const viewMat = mat4.create();
   const projMat = mat4.create();
-  const lookAtTarget = new Float32Array(3);
-  const upVec = [0, 1, 0] as const;
-
+  const target = new Float32Array(3);
+  const up = [0, 1, 0] as const;
   const syncCamera = () => {
     const cp = Math.cos(pitch);
-    const fx = Math.sin(yaw) * cp;
-    const fy = Math.sin(pitch);
-    const fz = Math.cos(yaw) * cp;
-    lookAtTarget[0] = eye[0] + fx;
-    lookAtTarget[1] = eye[1] + fy;
-    lookAtTarget[2] = eye[2] + fz;
-    mat4.lookAt(eye, lookAtTarget, upVec, viewMat);
+    target.set([
+      eye[0] + Math.sin(yaw) * cp,
+      eye[1] + Math.sin(pitch),
+      eye[2] + Math.cos(yaw) * cp,
+    ]);
+    mat4.lookAt(eye, target, up, viewMat);
     const aspect = Math.max(surface.width, 1) / Math.max(surface.height, 1);
     mat4.perspective(FOV, aspect, 0.05, 200, projMat);
     view.write(viewMat, projMat);
@@ -267,52 +228,37 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Spl
     waveRadius: -10,
     waveStrength: 0,
     cloudSize: 1,
-    pad0: 0,
-    pad1: 0,
     cloudPos: d.vec3f(0),
-    pad2: 0,
-    eye: d.vec3f(eye[0], eye[1], eye[2]),
-    pad3: 0,
+    eye: d.vec3f(...eye),
   });
   own({ destroy: () => fxUni.buffer.destroy() });
 
   const baselineCount = countBaseline(options.world.meta.tree);
-  const lod = splats.readLod(options.world.meta, options.world.load, {
-    degree: 2,
-    ...(options.world.decode && { decode: options.world.decode }),
-  });
-
-  // Allocate the persistent GPU collision field first so `world`'s edit hook closes over it directly
+  const decode = options.world.decode && { decode: options.world.decode };
+  const lod = splats.readLod(options.world.meta, options.world.load, { degree: 2, ...decode });
   const worldField = own(createField(root, lod.bounds, 'residence-field'));
-
+  const worldEdit = editOver(worldField);
+  let worldBaked = false;
+  let worldFailed = false;
   const world = own(
     splats.stream(root, lod, {
       camera: view,
       capacity: maxBudget,
       label: 'residence',
       onError: () => {
-        if (!worldBaked) {
-          worldFailed = true;
-          world.setBudget(values.budget);
-          settled?.();
-        }
+        if (worldBaked) return;
+        worldFailed = true;
+        world.setBudget(values.budget);
+        settled?.();
       },
       edit: (s, chunk) => {
         'use gpu';
-        const out = editBase(s, chunk.level);
-        const u = effectUniform.$;
-        if (u.mode === 2) {
-          out.color = worldField.shade(out.color, out.position * u.cloudSize + u.cloudPos, u.eye);
-        }
-        return out;
+        return worldEdit(s, chunk.level);
       },
     }),
   );
-  // Hold at baseline coarsest LOD during initial collision bake, then restore `values.budget`
+  // The coarsest level alone while the collider bakes, then `values.budget`
   world.setBudget(1);
-  let worldBaked = false;
-  let worldFailed = false;
-
   const worldCollider = own(
     createCollider(root, world, worldField, {
       bounds: lod.bounds,
@@ -323,56 +269,48 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Spl
 
   const scenePass = own(
     passes
-      .create(root, {
-        label: 'splat-world',
-        camera: view,
-        color: screen.hdr,
-        depth: screen.depth,
-      })
+      .create(root, { label: 'splat-world', camera: view, color: screen.hdr, depth: screen.depth })
       .beneath((cfg) => cfg.with(effectUniform, fxUni)),
   );
   const skyDraw = scenePass.add(environment.background(tgpu.fn([d.vec3f], d.vec3f)(daylightSky)));
   const worldDraw = scenePass.add(world.drawing);
-
-  // Pure photographic display: `splats` decodes display sRGB -> linear, `finish` encodes linear -> sRGB
+  // `splats` decodes display sRGB to linear and `finish` encodes it back, with no tone curve
   const final = finish.create(root, {
     format: surface.format,
     source: screen.hdr,
     tone: null,
     settings: { vignette: 0.14 },
   });
-
   await pipelines.compile([world, worldCollider, scenePass, final], options);
 
-  // Optional user-dropped custom capture with its own independent collision field + baker
-  interface CustomSlot {
-    readonly cloud: splats.Splats;
-    readonly field: CollisionField;
-    readonly collider: SplatCollider;
-    readonly drawn: passes.Drawn;
-    readonly position: readonly [number, number, number];
-    readonly size: number;
-    readonly destroy: () => void;
-    baked: boolean;
-  }
-  let custom: CustomSlot | undefined;
+  // A dropped capture brings its own field and collider
+  let custom:
+    | {
+        readonly cloud: splats.Splats;
+        readonly collider: SplatCollider;
+        readonly drawn: passes.Drawn;
+        readonly position: V3;
+        readonly size: number;
+        readonly destroy: () => void;
+        baked: boolean;
+      }
+    | undefined;
   let loadSerial = 0;
-
   const clearCustom = () => {
     custom?.destroy();
     custom = undefined;
   };
+  const activeCollider = () => custom?.collider ?? worldCollider;
 
   let time = 0;
   let presetIndex = 0;
   let gliding = false;
-  let glideGoal: [number, number, number] = [first.eye[0], first.eye[1], first.eye[2]];
+  let glideGoal: V3 = [...first.eye];
   let dissolve = 0;
-  let waveOrigin: [number, number, number] = [3.4, 0.8, -1.8];
+  let waveOrigin: V3 = [3.4, 0.8, -1.8];
   let waveAge = 99;
   let blockedFrames = 0;
 
-  // Held walk inputs from keyboard (WASD / Arrows / Q / E / Shift) and mobile pads
   const held = {
     forward: false,
     back: false,
@@ -382,35 +320,42 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Spl
     down: false,
     fast: false,
   };
-  const bindHeld = (key: keyof typeof held) => ({
-    press() {
-      held[key] = true;
-      gliding = false;
-    },
-    release() {
-      held[key] = false;
-    },
-  });
+  const walk = Object.fromEntries(
+    Object.keys(held).map((key) => [
+      key,
+      {
+        press() {
+          held[key as keyof typeof held] = true;
+          gliding = false;
+        },
+        release() {
+          held[key as keyof typeof held] = false;
+        },
+      },
+    ]),
+  ) as Bound<typeof ui>['walk'];
 
   let settled: (() => void) | undefined;
   const ready = new Promise<void>((resolve) => {
     settled = resolve;
   });
 
-  const sendPulse = (origin: [number, number, number]) => {
+  const sendPulse = (origin: V3) => {
     waveOrigin = origin;
     waveAge = 0;
+  };
+  const pulseAhead = () =>
+    sendPulse([eye[0] + Math.sin(yaw) * 2.6, eye[1] - 0.4, eye[2] + Math.cos(yaw) * 2.6]);
+  const settleOffset = (active: SplatCollider, height = eye[1]) => {
+    eyeOffset = clampOffset(height - active.ground(eye[0], eye[2]));
   };
 
   const applyPreset = (idx: number) => {
     presetIndex = idx % PRESETS.length;
     const preset = PRESETS[presetIndex]!;
-    const active = custom?.collider ?? worldCollider;
-    glideGoal = active.ready
-      ? active.findClear(preset.eye)
-      : [preset.eye[0], preset.eye[1], preset.eye[2]];
+    glideGoal = activeCollider().ready ? activeCollider().findClear(preset.eye) : [...preset.eye];
     gliding = true;
-    vel[0] = vel[1] = vel[2] = 0;
+    vel.fill(0);
   };
 
   const settings: Settings<typeof values> = {
@@ -428,44 +373,26 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Spl
       slice: { label: 'slice height', min: -0.5, max: 3.8, step: 0.05 },
     },
     write(key) {
-      if ((key === undefined || key === 'budget') && worldBaked) {
-        world.setBudget(values.budget);
-      }
+      if ((key === undefined || key === 'budget') && worldBaked) world.setBudget(values.budget);
       if (key === undefined || key === 'splatScale') {
         world.settings.patch({ splatScale: values.splatScale });
         custom?.cloud.settings.patch({ splatScale: values.splatScale });
       }
-      if (key === 'collision' && values.collision) {
-        const active = custom?.collider ?? worldCollider;
-        if (active.ready) {
-          eyeOffset = Math.max(
-            MIN_EYE_OFFSET,
-            Math.min(MAX_EYE_OFFSET, eye[1] - active.ground(eye[0], eye[2])),
-          );
-        }
-      }
-      if (key === 'effect' && values.effect === 'scan wave') {
-        const ahead = 2.6;
-        sendPulse([eye[0] + Math.sin(yaw) * ahead, eye[1] - 0.4, eye[2] + Math.cos(yaw) * ahead]);
-      }
+      if (key === 'collision' && values.collision && activeCollider().ready)
+        settleOffset(activeCollider());
+      if (key === 'effect' && values.effect === 'scan wave') pulseAhead();
     },
     actions: {
       'next viewpoint': () => {
-        if (custom) {
-          loadSerial++;
-          clearCustom();
-          applyPreset(0);
-        } else {
-          applyPreset(presetIndex + 1);
-        }
+        if (!custom) return applyPreset(presetIndex + 1);
+        loadSerial++;
+        clearCustom();
+        applyPreset(0);
       },
-      'send scan wave': () => {
-        const ahead = 2.6;
-        sendPulse([eye[0] + Math.sin(yaw) * ahead, eye[1] - 0.4, eye[2] + Math.cos(yaw) * ahead]);
-      },
+      'send scan wave': pulseAhead,
     },
     readouts: {
-      drawn: () => (custom ? fmt(custom.cloud.capacity) : fmt(world.drawn)),
+      drawn: () => fmt(custom ? custom.cloud.capacity : world.drawn),
       resident: () =>
         custom
           ? 'dropped scan'
@@ -475,105 +402,70 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Spl
       tiers: () => (custom ? '—' : world.levels.map(fmt).join(' · ')),
       colliders: () => {
         if (!values.collision) return 'off';
-        const active = custom?.collider ?? worldCollider;
-        if (!active.ready) return 'baking…';
-        const n = fmt(active.solidCount);
-        return blockedFrames > 0 ? `${n} cells · wall` : `${n} cells`;
+        if (!activeCollider().ready) return 'baking…';
+        return `${fmt(activeCollider().solidCount)} cells${blockedFrames > 0 ? ' · wall' : ''}`;
       },
     },
   };
 
-  let lastDragX = 0;
-  let lastDragY = 0;
+  let lastX = 0;
+  let lastY = 0;
   const ray: cameras.CpuRay = { origin: [0, 0, 0], direction: [0, 0, -1] };
-
   const pointing: Pointing = {
     drag(x, y, start) {
-      if (start) {
-        lastDragX = x;
-        lastDragY = y;
-        gliding = false;
-        return;
-      }
-      const dx = x - lastDragX;
-      const dy = y - lastDragY;
-      lastDragX = x;
-      lastDragY = y;
-      goalYaw += dx * 2.8;
-      goalPitch = Math.max(-1.15, Math.min(1.15, goalPitch + dy * 2.0));
+      if (!start) {
+        goalYaw += (x - lastX) * 2.8;
+        goalPitch = Math.max(-1.15, Math.min(1.15, goalPitch + (y - lastY) * 2.0));
+      } else gliding = false;
+      lastX = x;
+      lastY = y;
     },
     zoom(by) {
-      // Wheel / pinch steps smoothly forward/back, capped at RUN_SPEED to bound CPU sweep work
+      // Wheel and pinch push the walker, capped at RUN_SPEED to bound the sweep's work
       gliding = false;
       const step = -Math.log(Math.max(0.25, Math.min(4, by))) * 1.4;
       vel[0] += Math.sin(yaw) * step * 6;
       vel[2] += Math.cos(yaw) * step * 6;
       const speed = Math.hypot(vel[0], vel[2]);
       if (speed > RUN_SPEED) {
-        const scale = RUN_SPEED / speed;
-        vel[0] *= scale;
-        vel[2] *= scale;
+        vel[0] *= RUN_SPEED / speed;
+        vel[2] *= RUN_SPEED / speed;
       }
     },
     press(x, y) {
+      // Where the ray crosses 0.6 m, or 3 m along it
       view.rayAt(x, y, ray);
-      const dy = ray.direction[1]!;
-      if (Math.abs(dy) > 1e-3) {
-        const t = (0.6 - ray.origin[1]!) / dy;
-        if (t > 0.2 && t < 30) {
-          sendPulse([
-            ray.origin[0]! + ray.direction[0]! * t,
-            0.6,
-            ray.origin[2]! + ray.direction[2]! * t,
-          ]);
-          return;
-        }
-      }
-      sendPulse([
-        ray.origin[0]! + ray.direction[0]! * 3,
-        ray.origin[1]! + ray.direction[1]! * 3,
-        ray.origin[2]! + ray.direction[2]! * 3,
-      ]);
+      const { origin: o, direction: r } = ray;
+      const t = Math.abs(r[1]!) > 1e-3 ? (0.6 - o[1]!) / r[1]! : 0;
+      if (t > 0.2 && t < 30) sendPulse([o[0]! + r[0]! * t, 0.6, o[2]! + r[2]! * t]);
+      else sendPulse([o[0]! + r[0]! * 3, o[1]! + r[1]! * 3, o[2]! + r[2]! * 3]);
     },
   };
 
   const boundUi: Bound<typeof ui> = {
-    walk: {
-      forward: bindHeld('forward'),
-      back: bindHeld('back'),
-      left: bindHeld('left'),
-      right: bindHeld('right'),
-      up: bindHeld('up'),
-      down: bindHeld('down'),
-      fast: bindHeld('fast'),
-    },
+    walk,
     splat: async (picked) => {
       const serial = ++loadSerial;
-      const bytes = new Uint8Array(picked.bytes);
-      const data = await splats.read(bytes, {
+      const data = await splats.read(new Uint8Array(picked.bytes), {
         degree: 3,
         maxCount: 1_500_000,
-        ...(options.world.decode && { decode: options.world.decode }),
+        ...decode,
       });
       if (serial !== loadSerial) return;
       const fit = fitDropped(data.bounds);
-      const dropEye: [number, number, number] = [0, 1.6, -6.5];
+      const dropEye: V3 = [0, 1.6, -6.5];
       const slot = owner();
       let adopted = false;
       try {
         const field = slot(createField(root, fit.worldBounds, 'dropped-field'));
+        const droppedEdit = editOver(field);
         const cloud = slot(
           splats.create(root, data, {
             label: 'dropped-splat',
             settings: { position: fit.position, size: fit.size, splatScale: values.splatScale },
             edit: (s) => {
               'use gpu';
-              const out = editBase(s, 0);
-              const u = effectUniform.$;
-              if (u.mode === 2) {
-                out.color = field.shade(out.color, out.position * u.cloudSize + u.cloudPos, u.eye);
-              }
-              return out;
+              return droppedEdit(s, 0);
             },
           }),
         );
@@ -588,22 +480,12 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Spl
         await pipelines.compile([cloud, collider, drawn]);
         if (serial !== loadSerial) return;
         clearCustom();
-        custom = {
-          cloud,
-          field,
-          collider,
-          drawn,
-          position: fit.position,
-          size: fit.size,
-          destroy: slot.destroy,
-          baked: false,
-        };
+        const { position, size } = fit;
+        custom = { cloud, collider, drawn, position, size, destroy: slot.destroy, baked: false };
         adopted = true;
-        eye[0] = dropEye[0];
-        eye[1] = dropEye[1];
-        eye[2] = dropEye[2];
+        eye.splice(0, 3, ...dropEye);
         eyeOffset = dropEye[1];
-        vel[0] = vel[1] = vel[2] = 0;
+        vel.fill(0);
         yaw = goalYaw = 0;
         pitch = goalPitch = -0.05;
         gliding = false;
@@ -613,82 +495,55 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Spl
     },
   };
 
-  const stepWalk = (dt: number, activeCollider: SplatCollider) => {
+  const stepWalk = (dt: number, active: SplatCollider) => {
     if (dt <= 0) return;
-
     if (gliding) {
       const to = PRESETS[presetIndex]!;
       const a = clock.ease(dt, 3.6);
-      eye[0] += (glideGoal[0] - eye[0]) * a;
-      eye[1] += (glideGoal[1] - eye[1]) * a;
-      eye[2] += (glideGoal[2] - eye[2]) * a;
-      // Shortest angular path for yaw
+      for (let i = 0; i < 3; i++) eye[i] += (glideGoal[i]! - eye[i]!) * a;
+      // The shorter way round
       let dyaw = ((to.yaw - yaw + Math.PI) % (Math.PI * 2)) - Math.PI;
       if (dyaw < -Math.PI) dyaw += Math.PI * 2;
       yaw += dyaw * a;
       pitch += (to.pitch - pitch) * a;
       goalYaw = yaw;
       goalPitch = pitch;
-      if (activeCollider.ready) {
-        eyeOffset = Math.max(
-          MIN_EYE_OFFSET,
-          Math.min(MAX_EYE_OFFSET, eye[1] - activeCollider.ground(eye[0], eye[2])),
-        );
-      }
-      if (
-        Math.hypot(glideGoal[0] - eye[0], glideGoal[1] - eye[1], glideGoal[2] - eye[2]) < 0.02 &&
-        Math.abs(dyaw) < 0.005 &&
-        Math.abs(to.pitch - pitch) < 0.005
-      ) {
-        gliding = false;
-      }
+      if (active.ready) settleOffset(active);
+      gliding =
+        Math.hypot(glideGoal[0] - eye[0], glideGoal[1] - eye[1], glideGoal[2] - eye[2]) >= 0.02 ||
+        Math.abs(dyaw) >= 0.005 ||
+        Math.abs(to.pitch - pitch) >= 0.005;
       return;
     }
 
     const lookEase = clock.ease(dt, 18);
     yaw += (goalYaw - yaw) * lookEase;
     pitch += (goalPitch - pitch) * lookEase;
-
-    const fInput = (held.forward ? 1 : 0) - (held.back ? 1 : 0);
-    const rInput = (held.right ? 1 : 0) - (held.left ? 1 : 0);
-    const uInput = (held.up ? 1 : 0) - (held.down ? 1 : 0);
-
+    const forward = input(held.forward, held.back);
+    const right = input(held.right, held.left);
     const speed = held.fast ? RUN_SPEED : WALK_SPEED;
-    const fx = Math.sin(yaw);
-    const fz = Math.cos(yaw);
-    // Right-handed horizontal strafe vector: forward × up = (-cos(yaw), 0, sin(yaw))
-    const rx = -fz;
-    const rz = fx;
-
-    let wantX = fx * fInput + rx * rInput;
-    let wantZ = fz * fInput + rz * rInput;
-    const horizLen = Math.hypot(wantX, wantZ);
-    if (horizLen > 1) {
-      wantX /= horizLen;
-      wantZ /= horizLen;
+    // Strafe along forward × up = (-cos yaw, 0, sin yaw)
+    let wantX = Math.sin(yaw) * forward - Math.cos(yaw) * right;
+    let wantZ = Math.cos(yaw) * forward + Math.sin(yaw) * right;
+    const len = Math.hypot(wantX, wantZ);
+    if (len > 1) {
+      wantX /= len;
+      wantZ /= len;
     }
-
-    const moveEase = clock.ease(dt, 11);
-    vel[0] += (wantX * speed - vel[0]) * moveEase;
-    vel[1] += (uInput * VERTICAL_SPEED - vel[1]) * moveEase;
-    vel[2] += (wantZ * speed - vel[2]) * moveEase;
+    const ease = clock.ease(dt, 11);
+    vel[0] += (wantX * speed - vel[0]) * ease;
+    vel[1] += (input(held.up, held.down) * VERTICAL_SPEED - vel[1]) * ease;
+    vel[2] += (wantZ * speed - vel[2]) * ease;
 
     if (values.collision && (custom || !worldFailed)) {
-      if (!activeCollider.ready) {
-        // Hold horizontal position while the one-shot collision field is baking
-        vel[0] = vel[1] = vel[2] = 0;
-        return;
-      }
-      const hit = activeCollider.move(eye, vel, dt);
-      if (hit) blockedFrames = 8;
+      // Hold still while the field bakes
+      if (!active.ready) return void vel.fill(0);
+      if (active.move(eye, vel, dt)) blockedFrames = 8;
       else if (blockedFrames > 0) blockedFrames--;
-
-      eyeOffset = Math.max(MIN_EYE_OFFSET, Math.min(MAX_EYE_OFFSET, eyeOffset + vel[1] * dt));
-      eye[1] = activeCollider.ground(eye[0], eye[2]) + eyeOffset;
+      eyeOffset = clampOffset(eyeOffset + vel[1] * dt);
+      eye[1] = active.ground(eye[0], eye[2]) + eyeOffset;
     } else {
-      eye[0] += vel[0] * dt;
-      eye[1] += vel[1] * dt;
-      eye[2] += vel[2] * dt;
+      for (let i = 0; i < 3; i++) eye[i] += vel[i]! * dt;
       if (blockedFrames > 0) blockedFrames--;
     }
   };
@@ -698,58 +553,38 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Spl
     pointing,
     ui: boundUi,
     ready,
-
     frame(frame: Frame) {
       const dt = Math.min(frame.dt, 0.05);
       time += dt;
-
-      const activeCollider = custom?.collider ?? worldCollider;
-      stepWalk(dt, activeCollider);
+      stepWalk(dt, activeCollider());
       syncCamera();
       screen.fit();
 
       const mode = EFFECTS.indexOf(values.effect);
       dissolve += ((mode === 5 ? 1 : 0) - dissolve) * clock.ease(dt, 2.5);
-
-      if (mode === 3 && waveAge > 3.8) {
-        waveAge = 0;
-      }
+      if (mode === 3 && waveAge > 3.8) waveAge = 0;
       waveAge += dt;
-      const waveRadius = waveAge * 7.5;
-      const waveStrength =
-        waveAge < 3.4
-          ? Math.sin(Math.min(1, waveAge / 0.25) * Math.PI * 0.5) * Math.max(0, 1 - waveAge / 3.4)
-          : 0;
-
       fxUni.write({
         mode,
         time,
         sliceY: values.slice,
         dissolve,
-        waveOrigin: d.vec3f(waveOrigin[0], waveOrigin[1], waveOrigin[2]),
-        waveRadius,
-        waveStrength,
+        waveOrigin: d.vec3f(...waveOrigin),
+        waveRadius: waveAge * 7.5,
+        waveStrength:
+          waveAge < 3.4
+            ? Math.sin(Math.min(1, waveAge / 0.25) * Math.PI * 0.5) * Math.max(0, 1 - waveAge / 3.4)
+            : 0,
         cloudSize: custom ? custom.size : 1,
-        pad0: 0,
-        pad1: 0,
-        cloudPos: custom
-          ? d.vec3f(custom.position[0], custom.position[1], custom.position[2])
-          : d.vec3f(0),
-        pad2: 0,
-        eye: d.vec3f(eye[0], eye[1], eye[2]),
-        pad3: 0,
+        cloudPos: custom ? d.vec3f(...custom.position) : d.vec3f(0),
+        eye: d.vec3f(...eye),
       });
 
       if (custom) {
-        if (!custom.collider.ready) {
-          custom.collider.record(frame);
-        }
+        if (!custom.collider.ready) custom.collider.record(frame);
         if (custom.collider.ready && !custom.baked) {
           custom.baked = true;
-          eyeOffset = Math.max(
-            MIN_EYE_OFFSET,
-            Math.min(MAX_EYE_OFFSET, eye[1] - custom.collider.ground(eye[0], eye[2])),
-          );
+          settleOffset(custom.collider);
         }
         const cp = frame.encoder.beginComputePass({ label: 'sort dropped splat' });
         custom.cloud.sort(cp);
@@ -757,23 +592,23 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Spl
         scenePass.record(frame, [skyDraw, custom.drawn]);
       } else {
         const moved = world.update(frame);
-        const bakeTarget = Math.min(baselineCount, maxBudget);
-        if (!worldBaked && world.drawn >= bakeTarget && world.drawn > 0 && world.loading === 0) {
+        if (
+          !worldBaked &&
+          world.drawn >= Math.min(baselineCount, maxBudget) &&
+          world.drawn > 0 &&
+          world.loading === 0
+        ) {
           worldCollider.record(frame);
         }
         let bakedThisFrame = false;
         if (worldCollider.ready && !worldBaked) {
-          worldBaked = true;
-          bakedThisFrame = true;
+          worldBaked = bakedThisFrame = true;
           world.setBudget(values.budget);
-          // Snap starting pose to nearest clear ground-supported cell behind loading screen
-          const clear = worldCollider.findClear(PRESETS[0]!.eye);
+          // Starts on the clear ground nearest the first viewpoint, behind the loading screen
+          const clear = worldCollider.findClear(first.eye);
           eye[0] = clear[0];
           eye[2] = clear[2];
-          eyeOffset = Math.max(
-            MIN_EYE_OFFSET,
-            Math.min(MAX_EYE_OFFSET, PRESETS[0]!.eye[1] - worldCollider.ground(eye[0], eye[2])),
-          );
+          settleOffset(worldCollider, first.eye[1]);
           eye[1] = worldCollider.ground(eye[0], eye[2]) + eyeOffset;
           syncCamera();
         }
@@ -785,10 +620,8 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Spl
           settled?.();
         }
       }
-
       final.record(frame, surface.view(frame));
     },
-
     destroy() {
       loadSerial++;
       clearCustom();

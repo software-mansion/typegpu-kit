@@ -16,10 +16,12 @@ import type { Tone } from '../../post/tone.ts';
 import type { List, Live } from '../../table.ts';
 import type { Point } from '../shading.ts';
 
+type V3 = readonly [number, number, number];
+
 /** Axis-aligned bounding box of a splat cloud in its local coordinates. */
 export interface Bounds {
-  readonly min: readonly [number, number, number];
-  readonly max: readonly [number, number, number];
+  readonly min: V3;
+  readonly max: V3;
 }
 
 /** Supported spherical harmonics degree (`0` = view-independent DC only, up to `3`). */
@@ -32,10 +34,7 @@ export type Degree = 0 | 1 | 2 | 3;
 export const Splat = /* @__PURE__ */ d.struct({
   /** Centre of the Gaussian in cloud space. */
   position: d.vec3f,
-  /**
-   * Peak opacity (`>= 0`). Zero or negative culls the splat. Values above `1` widen a solid
-   * plateau core (up to `1.5625`, as emitted by SOG v3 decimated LODs).
-   */
+  /** Peak opacity: `<= 0` culls, above `1` widens a solid plateau core (up to `1.5625`). */
   opacity: d.f32,
   /** Standard deviations along the Gaussian's three local axes. */
   scale: d.vec3f,
@@ -47,12 +46,7 @@ export const Splat = /* @__PURE__ */ d.struct({
 
 export type Splat = d.InferGPU<typeof Splat>;
 
-/**
- * Packed 40-byte GPU splat layout shared by CPU captures, SOG v2/v3 decodes and streamed LOD
- * pools. All fields are scalars so alignment stays 4 bytes with zero padding.
- *
- * @internal
- */
+/** @internal Packed 40-byte GPU splat shared by captures, SOG decodes and streamed pools. */
 export const PackedSplat = /* @__PURE__ */ d.struct({
   x: d.f32,
   y: d.f32,
@@ -121,17 +115,11 @@ export const Corner = /* @__PURE__ */ d.struct({
 export type Corner = d.InferGPU<typeof Corner>;
 
 /** Pixel data produced by a splat drawing for pass outputs such as `reactive`. */
-export const Seen = /* @__PURE__ */ d.struct({
-  world: d.vec3f,
-  color: d.vec4f,
-});
+export const Seen = /* @__PURE__ */ d.struct({ world: d.vec3f, color: d.vec4f });
 
 export type Seen = d.InferGPU<typeof Seen>;
 
-/**
- * Pass output writing a splat's coverage as a TAA reactive mask (`r` channel) so animated or
- * edited splat clouds avoid temporal ghosting.
- */
+/** Pass output writing splat coverage as a TAA reactive mask (`r`) so edited clouds avoid ghosting. */
 export const reactive: passes.Output<{ readonly color: d.v4f }, unknown, 'float'> =
   /* @__PURE__ */ passes.output(d.vec4f, {
     write: (pixel: { readonly color: d.v4f }) => {
@@ -141,9 +129,8 @@ export const reactive: passes.Output<{ readonly color: d.v4f }, unknown, 'float'
   });
 
 /**
- * Returns the shortest local axis of `splat` as a unit world/cloud-space normal. Its sign follows
- * the rotation alone; the `point.normal` that `shade` receives is this axis turned toward the
- * camera.
+ * Returns the shortest local axis of `splat` as a unit normal. Its sign follows the rotation alone;
+ * the `point.normal` that `shade` receives is this axis turned toward the camera.
  */
 export const normalOf = (splat: Splat): d.v3f => {
   'use gpu';
@@ -159,25 +146,30 @@ export const normalOf = (splat: Splat): d.v3f => {
   return std.normalize(local + t * q.w + std.cross(q.xyz, t));
 };
 
-/** Columnar CPU arrays passed to `splats.data(columns)`. */
+/** Columnar CPU arrays passed to `splats.data(columns)`, tightly packed per splat. */
 export interface Columns {
-  /** Tightly packed `[x, y, z]` centres, length `3 * count`. */
+  /** `[x, y, z]` centres. */
   readonly positions: Float32Array;
-  /** Tightly packed `[sx, sy, sz]` positive standard deviations, length `3 * count`. */
+  /** `[sx, sy, sz]` positive standard deviations. */
   readonly scales: Float32Array;
-  /** Tightly packed `[x, y, z, w]` unit quaternions, length `4 * count`. */
+  /** `[x, y, z, w]` unit quaternions. */
   readonly rotations: Float32Array;
-  /** Tightly packed `[r, g, b]` base colours, length `3 * count`. */
+  /** `[r, g, b]` base colours. */
   readonly colors: Float32Array;
-  /** Per-splat peak opacities (`>= 0`), length `count`. */
+  /** Peak opacities (`>= 0`), one per splat. */
   readonly opacities: Float32Array;
-  /**
-   * Optional interleaved higher-order spherical harmonics (`[c0.r, c0.g, c0.b, c1.r, ...]`),
-   * length `count * coeffs * 3` where `coeffs` is 3 (degree 1), 8 (degree 2) or 15 (degree 3).
-   */
+  /** Interleaved higher-order SH (`[c0.r, c0.g, c0.b, c1.r, ...]`), 3, 8 or 15 coefficients each. */
   readonly sh?: Float32Array;
   /** Whether the source was trained with Mip-Splatting / EWA antialiasing. Default `false`. */
   readonly antialiased?: boolean;
+}
+
+interface SogPlane {
+  readonly files?: readonly string[];
+}
+
+interface SogCodebook extends SogPlane {
+  readonly codebook: readonly number[];
 }
 
 /** PlayCanvas SOG v2 or v3 `meta.json` descriptor. */
@@ -185,29 +177,12 @@ export interface SogMeta {
   readonly version: number;
   readonly count: number;
   readonly model?: string;
-  readonly means: {
-    readonly mins: readonly number[];
-    readonly maxs: readonly number[];
-    readonly files?: readonly string[];
-  };
-  readonly scales: {
-    readonly codebook: readonly number[];
-    readonly files?: readonly string[];
-  };
-  readonly quats?: {
-    readonly files?: readonly string[];
-  };
-  readonly sh0: {
-    readonly codebook: readonly number[];
-    readonly files?: readonly string[];
-  };
-  readonly shN?: {
-    readonly count: number;
-    /** Spherical harmonics bands stored in the palette (`1`–`4`). */
-    readonly bands: number;
-    readonly codebook: readonly number[];
-    readonly files?: readonly string[];
-  };
+  readonly means: SogPlane & { readonly mins: readonly number[]; readonly maxs: readonly number[] };
+  readonly scales: SogCodebook;
+  readonly quats?: SogPlane;
+  readonly sh0: SogCodebook;
+  /** Palette of `count` entries holding `bands` (`1`–`4`) spherical harmonics bands. */
+  readonly shN?: SogCodebook & { readonly count: number; readonly bands: number };
 }
 
 /** Decoded SOG v2/v3 texture planes passed to `readSog`. */
@@ -217,10 +192,7 @@ export interface SogPictures {
   readonly quats: images.Picture;
   readonly scales: images.Picture;
   readonly sh0: images.Picture;
-  readonly shN?: {
-    readonly labels: images.Picture;
-    readonly centroids: images.Picture;
-  };
+  readonly shN?: { readonly labels: images.Picture; readonly centroids: images.Picture };
 }
 
 /** PlayCanvas streamed SOG (`lod-meta.json`) leaf level entry. */
@@ -232,10 +204,7 @@ export interface LodRange {
 
 /** Spatial tree node in a PlayCanvas `lod-meta.json` manifest. */
 export interface LodNode {
-  readonly bound: {
-    readonly min: readonly number[];
-    readonly max: readonly number[];
-  };
+  readonly bound: { readonly min: readonly number[]; readonly max: readonly number[] };
   readonly children?: readonly LodNode[];
   readonly lods?: Readonly<Record<string, LodRange | undefined>>;
 }
@@ -255,26 +224,22 @@ export interface LodMeta {
 /** Async file loader supplied to `readLod` (fetch on web, bundle/HTTP on React Native). */
 export type Load = (path: string, signal?: AbortSignal) => Promise<Uint8Array>;
 
-/** Options for `read(bytes, options?)`. */
-export interface ReadOptions {
+/** Options for `readSog(meta, pictures, options?)`. */
+export interface ReadSogOptions {
   /** Clamps spherical harmonics degree kept from the capture (`0`–`3`). Default all present. */
   readonly degree?: Degree;
-  /** Caps splats loaded by uniform subsampling. Default all splats. */
+  /** Caps splats decoded by uniform subsampling. Default all splats. */
   readonly maxCount?: number;
+}
+
+/** Options for `read(bytes, options?)`. */
+export interface ReadOptions extends ReadSogOptions {
   /**
    * Decodes the WebP planes of a `.sog` archive on runtimes without `createImageBitmap`.
    * Default `images.decodeBitmap`.
    * @cpu
    */
   readonly decode?: images.Decode;
-}
-
-/** Options for `readSog(meta, pictures, options?)`. */
-export interface ReadSogOptions {
-  /** Clamps spherical harmonics degree kept from the capture (`0`–`3`). Default all present. */
-  readonly degree?: Degree;
-  /** Caps splats decoded by uniform subsampling. Default `meta.count`. */
-  readonly maxCount?: number;
 }
 
 /** Options for `readLod(meta, load, options?)`. */
@@ -298,48 +263,37 @@ export const LOD = /* @__PURE__ */ Symbol('typegpu-kit:splats-lod');
 export type InternalSource =
   | {
       readonly kind: 'packed';
-      /** Tightly packed `PackedSplat` words (`count * 10` u32s, 40 B/splat). */
+      /** `PackedSplat` words and optional inline SH bytes `(b - 128) / 128`. */
       readonly splats: Uint32Array;
-      /**
-       * Optional inline quantized SH words (`count * SH_WORDS[degree]` u32s, 4 bytes per word,
-       * each coefficient byte `(b - 128) / 128`).
-       */
       readonly sh?: Uint32Array;
-      /** Whether base colour is display-encoded (true for captures, false for `data()`). */
+      /** Whether base colour is display-encoded (captures) rather than linear (`data()`). */
       readonly display: boolean;
       readonly antialiased: boolean;
     }
   | {
       readonly kind: 'sog';
-      readonly sourceCount: number;
       readonly sourceBands: 0 | 1 | 2 | 3 | 4;
       readonly antialiased: boolean;
       readonly meta: SogMeta;
       readonly pictures: SogPictures;
     };
 
-/**
- * Opaque splat dataset returned by `data`, `read` and `readSog`. Drop your reference once
- * `create` has uploaded it.
- */
+/** Opaque splat dataset returned by `data`, `read` and `readSog`. Drop it once `create` uploads it. */
 export interface Data {
   readonly count: number;
   readonly degree: Degree;
-  /** Framing bounding box (4th–96th percentile of opaque splats for CPU captures, SOG range for SOG). */
+  /** Framing box: 4th–96th percentile of opaque splats for CPU captures, the SOG range for SOG. */
   readonly bounds: Bounds;
   /** @hidden */
   readonly [SOURCE]: InternalSource;
 }
 
 /** @hidden */
-export interface LodLeaf {
-  readonly min: readonly [number, number, number];
-  readonly max: readonly [number, number, number];
-  readonly center: readonly [number, number, number];
+export interface LodLeaf extends Bounds {
+  readonly center: V3;
   readonly radius: number;
-  /** Sparse array indexed by LOD level (`0` finest to `levels - 1` coarsest). */
+  /** Ranges by LOD level, `0` finest, and the coarsest level present. */
   readonly lods: readonly (LodRange | undefined)[];
-  /** Coarsest available LOD level present on this leaf. */
   readonly coarsest: number;
 }
 
@@ -352,7 +306,6 @@ export interface InternalLod {
   readonly antialiased: boolean;
   readonly leaves: readonly LodLeaf[];
   readonly coarsestFiles: readonly number[];
-  readonly environment?: string;
 }
 
 /** Opaque multi-LOD manifest returned by `readLod(meta, load, options?)`. */
@@ -368,47 +321,24 @@ export interface Lod {
 /** Options for `splats.create(root, data, options?)`. */
 export interface Options {
   /**
-   * Optional inverse tone curve applied after `srgbToLinear(saturate(color))` when drawing
-   * display-encoded captures into a tone-mapped HDR pass. Default none (decodes display sRGB to
-   * linear directly, matching `finish({ tone: null })`). Pass `null` to skip sRGB decoding too.
+   * Inverse tone curve applied after `srgbToLinear(saturate(color))` for display-encoded captures
+   * in a tone-mapped HDR pass. Default none, matching `finish({ tone: null })`. `null` skips sRGB
+   * decoding too.
    * @gpu
    */
   readonly untone?: Tone | null;
   /**
-   * Enables Mip-Splatting / EWA antialiasing with determinant opacity compensation (`0.1` px²
-   * filter vs `0.3` px² standard dilation). Default follows the capture's metadata (`false` when
-   * undeclared).
+   * Enables Mip-Splatting / EWA antialiasing with determinant opacity compensation. Default
+   * follows the capture's metadata (`false` when undeclared).
    */
   readonly antialias?: boolean;
   /**
-   * Replaces or culls a splat before projection (`opacity <= 0` culls). Runs once per splat in
-   * compute. Default none (zero overhead).
+   * Replaces or culls (`opacity <= 0`) a splat before projection, once per splat. Default none.
    * @gpu
    */
   readonly edit?: (splat: Splat, index: number) => Splat;
   /**
-   * Shades a surviving splat after SH evaluation and decoding. Receives `shading.Point` whose
-   * normal is `normalOf(splat)` turned toward the camera. Default none (zero overhead).
-   * @gpu
-   */
-  readonly shade?: (splat: Splat, point: Point) => d.v3f;
-  /** Initial cloud transform and display settings. Default `splats.defaults`. */
-  readonly settings?: Partial<d.InferInput<typeof Settings>>;
-  /** Labels GPU resources and passes in captures. Default none. */
-  readonly label?: string;
-}
-
-/** Options for `splats.from(root, rows, options)`. */
-export interface FromOptions<R> {
-  /**
-   * Converts one row of `rows` into an unpacked `Splat` in cloud space (pass-space colour).
-   * @gpu
-   */
-  readonly splat: (row: R, index: number) => Splat;
-  /** Optional live-row list restricting which rows are projected and sorted. Default all live rows. */
-  readonly list?: List;
-  /**
-   * Shades a surviving splat. Receives `shading.Point` whose normal is `normalOf(splat)` turned
+   * Shades a surviving splat after SH and decoding; `point.normal` is `normalOf(splat)` turned
    * toward the camera. Default none.
    * @gpu
    */
@@ -419,38 +349,43 @@ export interface FromOptions<R> {
   readonly label?: string;
 }
 
+/** Options for `splats.from(root, rows, options)`. */
+export interface FromOptions<R> extends Pick<Options, 'shade' | 'settings' | 'label'> {
+  /**
+   * Converts one row of `rows` into an unpacked `Splat` in cloud space (pass-space colour).
+   * @gpu
+   */
+  readonly splat: (row: R, index: number) => Splat;
+  /** Live-row list restricting which rows are projected and sorted. Default all live rows. */
+  readonly list?: List;
+}
+
 /** Options for `splats.stream(root, lod, options)`. */
 export interface StreamOptions extends Omit<Options, 'edit'> {
   /** CPU camera view supplying the frustum and eye position for LOD selection. */
   readonly camera: cameras.CpuView;
   /**
    * Maximum splats projected and sorted per frame (rounded up to 256-splat blocks). The resident
-   * GPU pool sizes to `1.5×`–`2×` this budget within device storage limits so refinements decode
-   * before evicting fallbacks.
+   * pool sizes to `1.5×`–`2×` this within device storage limits.
    */
   readonly capacity: number;
   /**
-   * Replaces or culls a streamed splat before projection (`opacity <= 0` culls). Receives the
-   * splat's `Chunk` (`level` and arrival `shown` fade). Default none.
+   * Replaces or culls (`opacity <= 0`) a streamed splat, given its `Chunk`. Default none.
    * @gpu
    */
   readonly edit?: (splat: Splat, chunk: Chunk) => Splat;
   /**
-   * Called when a chunk fetch or decode fails after retries. Intentional aborts on `destroy()` are
-   * omitted. Default none.
+   * Called when a chunk fails after retries; aborts on `destroy()` are not reported. Default none.
    * @cpu
    */
   readonly onError?: (error: unknown, file: string) => void;
 }
 
-/**
- * GPU accessors exposed by a splats instance for `particles`, `picker` and custom kernels. They
- * read splats as stored, before `edit`.
- */
+/** GPU readers for `particles`, `picker` and custom kernels, reading splats as stored. */
 export interface SplatsGpu {
   /** Reads the unpacked cloud-space `Splat` at index `i`. */
   readonly splat: (index: number) => Splat;
-  /** Reads the world-space centre of splat `i` (including `settings` transform). */
+  /** Reads the world-space centre of splat `i`. */
   readonly position: (index: number) => d.v3f;
   /** Reads the maximum world-space radius of splat `i`. */
   readonly radius: (index: number) => number;
@@ -489,27 +424,19 @@ export interface GroupProjection {
 /** @hidden */
 export interface GroupMember {
   readonly capacity: number;
-  readonly destroyed: boolean;
   project(into: passes.Into, target: GroupTarget, offset: number): GroupProjection;
 }
 
-/**
- * Handle returned by `splats.group`: several clouds projected into one buffer and sorted
- * together, so their splats blend in depth order where they overlap.
- */
+/** Several clouds projected into one buffer and sorted together, blending in depth order. */
 export interface Group extends Disposable {
   /** Splats across every member, the length of the shared sort buffers. */
   readonly capacity: number;
   /**
-   * Compound drawing for colour and depth-only pass descriptions. Add it instead of the members'
-   * own drawings: one indirect draw per colour description, each member's own draw in a
-   * depth-only one.
+   * Compound drawing for colour and depth-only descriptions, added instead of the members' own:
+   * one indirect draw per colour description, each member's own draw in a depth-only one.
    */
   readonly drawing: passes.Compound<d.Infer<typeof Seen>, d.Infer<typeof Corner>>;
-  /**
-   * Projects, shades, keys and radix-sorts splats for every enabled colour description holding
-   * `drawing`. Skip on idle frames to reuse the cached sort order.
-   */
+  /** Projects, keys and sorts splats for every enabled colour description. Skip to reuse the order. */
   sort(pass: TgpuComputePass): void;
   /** Compiles projection, sort, count and draw pipelines. */
   initAsync(compile?: pipelines.Compile): Promise<void>;
@@ -519,7 +446,7 @@ export interface Group extends Disposable {
 
 /** Handle returned by `splats.create` and `splats.from`. */
 export interface Splats extends Group {
-  /** Uniform holding cloud translation, scale, rotation, opacity, intensity, solid cutoff and splatScale. */
+  /** Cloud translation, scale, rotation, opacity, intensity, solid cutoff and splatScale. */
   readonly settings: TgpuUniform<typeof Settings>;
   /** Instance-bound `'use gpu'` readers for `picker`, `particles` and custom compute passes. */
   readonly gpu: SplatsGpu;
@@ -532,9 +459,8 @@ export interface Splats extends Group {
 /** Streamed multi-LOD splat cloud returned by `splats.stream`. */
 export interface Streamed extends Splats {
   /**
-   * Frustum-culls leaves, selects LOD levels within the active budget, schedules async chunk
-   * fetches, and records at most one GPU SOG decode into `frame.encoder` when a unit arrives.
-   * Returns `true` when the active drawn set changed (useful to gate shadow redraws).
+   * Culls leaves, picks LOD levels within the budget, schedules fetches and records at most one
+   * SOG decode into `frame.encoder`. Returns `true` when the drawn set changed.
    */
   update(frame: Frame): boolean;
   /** Adjusts the live splat budget up to the `capacity` the stream was created with. */
@@ -543,17 +469,15 @@ export interface Streamed extends Splats {
   readonly drawn: number;
   /** Splats currently resident in the GPU page pool. */
   readonly resident: number;
-  /** Number of chunk files currently fetching or queued for GPU decode (`0` when settled). */
+  /** Chunk files fetching or queued for decode (`0` when settled). */
   readonly loading: number;
   /** Drawn splat counts per LOD level (`0` finest to `levels - 1` coarsest). */
   readonly levels: readonly number[];
 }
 
-/** Number of higher-order SH RGB coefficients per splat for each degree (`0`–`3`). */
+/** Higher-order SH RGB coefficients, and `u32` words of inline `u8` SH, per splat by degree. */
 export const SH_COEFFS = [0, 3, 8, 15] as const;
-
-/** Number of `u32` words holding inline quantized `u8` SH per splat (`0`, `3`, `6`, `12`). */
 export const SH_WORDS = [0, 3, 6, 12] as const;
 
-/** Sign multiplier per SH coefficient (`0..14`) when flipping `(x, y, z) -> (x, -y, -z)`. */
+/** Sign per SH coefficient when flipping `(x, y, z) -> (x, -y, -z)`. */
 export const SH_FLIP_YZ = [-1, -1, 1, -1, 1, 1, -1, 1, -1, 1, -1, -1, 1, -1, 1] as const;

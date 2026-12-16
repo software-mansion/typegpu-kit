@@ -56,31 +56,24 @@ const StudioUniform = d.struct({
   up: d.vec3f,
   shown: d.f32,
   relight: d.f32,
-  pad0: d.f32,
-  pad1: d.f32,
-  pad2: d.f32,
 });
 
-/** Quiet charcoal studio gradient so crisp ivory, chrome and painted scans hold the eye. */
+/** A quiet charcoal gradient, so ivory, chrome and painted scans hold the eye. */
 const studioSky = (dir: d.v3f) => {
   'use gpu';
   const y = std.clamp(dir.y, -1, 1);
-  const low = d.vec3f(0.022, 0.024, 0.028);
-  const horizon = d.vec3f(0.068, 0.072, 0.082);
-  const zenith = d.vec3f(0.026, 0.03, 0.038);
-  return std.mix(
-    low,
-    std.mix(horizon, zenith, std.smoothstep(-0.04, 0.65, y)),
-    std.smoothstep(-0.35, 0.06, y),
+  const above = std.mix(
+    d.vec3f(0.068, 0.072, 0.082),
+    d.vec3f(0.026, 0.03, 0.038),
+    std.smoothstep(-0.04, 0.65, y),
   );
+  return std.mix(d.vec3f(0.022, 0.024, 0.028), above, std.smoothstep(-0.35, 0.06, y));
 };
 
-/** Unit vector toward the studio key light from an azimuth angle in degrees. */
+/** Toward the key light, 0.72 rad up, at an azimuth in degrees. */
 const sunAt = (degrees: number): V3 => {
   const rad = (degrees * Math.PI) / 180;
-  const elev = 0.72;
-  const ring = Math.cos(elev);
-  return [Math.sin(rad) * ring, Math.sin(elev), Math.cos(rad) * ring];
+  return [Math.sin(rad) * Math.cos(0.72), Math.sin(0.72), Math.cos(rad) * Math.cos(0.72)];
 };
 
 /** Stands a scan upright on the plinth (`y = 0`), sized by its `coreBounds`. */
@@ -108,9 +101,8 @@ function fitTo({ min, max }: splats.Bounds, axis: UpAxis) {
 }
 
 /**
- * Focused `@typegpu/kit/splats` studio turntable: loads a crisp 47.8k-Gaussian SH3 cash register
- * (or any dropped `.ply`/`.spz`/`.splat`/`.sog`), casts its shadow onto a lit PBR slate plinth,
- * relights it via `shade` (`point.normal`) and sweeps it in via `edit`.
+ * A 47.8k-Gaussian SH3 cash register, or any dropped `.ply`, `.spz`, `.splat` or `.sog`, on a
+ * slate plinth it casts its shadow onto, relit by `shade` and swept in by `edit`.
  */
 export async function createScene(root: TgpuRoot, surface: Surface, options: TurntableOptions) {
   const own = owner();
@@ -168,16 +160,21 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Tur
       .beneath(light.inject()),
   );
 
-  // Matte slate turntable plinth that receives the splat's real shadow map
+  // A slate plinth that takes the splats' shadow: top, rim and base
   const pool = own(meshPool.create(root, { capacity: 16 }));
-  const topMesh = pool.add(meshes.cylinder({ radius: 0.96, height: 0.08, radialSegments: 64 }));
-  const baseMesh = pool.add(meshes.cylinder({ radius: 0.82, height: 0.36, radialSegments: 64 }));
-  const rimMesh = pool.add(meshes.cylinder({ radius: 0.966, height: 0.012, radialSegments: 64 }));
-
   const plinth = own(instances.create(root, pool, { capacity: 4 }));
-  plinth.add(topMesh, { position: [0, -0.04, 0], ...SLATE });
-  plinth.add(rimMesh, { position: [0, -0.012, 0], ...COLLAR });
-  plinth.add(baseMesh, { position: [0, -0.26, 0], ...PEDESTAL });
+  const parts = [
+    [0.96, 0.08, -0.04, SLATE],
+    [0.82, 0.36, -0.26, PEDESTAL],
+    [0.966, 0.012, -0.012, COLLAR],
+  ] as const;
+  const shapes = parts.map(([radius, height]) =>
+    pool.add(meshes.cylinder({ radius, height, radialSegments: 64 })),
+  );
+  for (const i of [0, 2, 1]) {
+    const [, , y, material] = parts[i]!;
+    plinth.add(shapes[i]!, { position: [0, y, 0], ...material });
+  }
   plinth.flush();
 
   const plinthRenderer = plinth.renderer();
@@ -197,23 +194,15 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Tur
   const studioUni = root.createUniform(StudioUniform);
 
   const bundledData = () => {
-    const texels = options.capture.meansL.width * options.capture.meansL.height;
-    const meta = texels < captureMeta.count ? { ...captureMeta, count: texels } : captureMeta;
+    const { meansL, meansU, quats, scales, sh0, centroids, labels } = options.capture;
+    const count = Math.min(captureMeta.count, meansL.width * meansL.height);
+    const hasSh = centroids.width > 1;
     return splats.readSog(
-      meta,
-      {
-        meansL: options.capture.meansL,
-        meansU: options.capture.meansU,
-        quats: options.capture.quats,
-        scales: options.capture.scales,
-        sh0: options.capture.sh0,
-        ...(options.capture.centroids.width > 1
-          ? { shN: { centroids: options.capture.centroids, labels: options.capture.labels } }
-          : {}),
-      },
+      { ...captureMeta, count },
+      { meansL, meansU, quats, scales, sh0, ...(hasSh && { shN: { centroids, labels } }) },
       {
         ...(options.count !== undefined && { maxCount: options.count }),
-        ...(options.capture.centroids.width === 1 && { degree: 0 }),
+        ...(!hasSh && { degree: 0 }),
       },
     );
   };
@@ -276,10 +265,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Tur
     const capture = await load();
     if (own.destroyed || turn !== swaps) return;
     const next = await stand(capture, axis, isBundled);
-    if (own.destroyed || turn !== swaps) {
-      next.destroy();
-      return;
-    }
+    if (own.destroyed || turn !== swaps) return next.destroy();
     standing.destroy();
     standing = next;
     values.orientation = axis;
@@ -296,24 +282,17 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Tur
       orientation: { label: 'up axis', options: AXES, live: true },
     },
     write(key) {
-      if (key === 'lightAngle') {
-        light.settings.patch({ sunDirection: sunAt(values.lightAngle) });
-      }
-      if (key === 'splatScale') {
-        standing.cloud.settings.patch({ splatScale: values.splatScale });
-      }
+      if (key === 'lightAngle') light.settings.patch({ sunDirection: sunAt(values.lightAngle) });
+      if (key === 'splatScale') standing.cloud.settings.patch({ splatScale: values.splatScale });
       if (key === 'orientation') {
-        const fit = fitTo(standing.bounds, values.orientation);
-        standing.fit = fit;
-        standing.cloud.settings.patch(fit.settings);
+        standing.fit = fitTo(standing.bounds, values.orientation);
+        standing.cloud.settings.patch(standing.fit.settings);
       }
     },
     actions: {
-      materialize: () => {
-        shown = 0;
-      },
+      materialize: () => void (shown = 0),
       'restore register': () => {
-        if (!standing.isBundled) void swap(() => bundledData(), '-Z', true);
+        if (!standing.isBundled) void swap(bundledData, '-Z', true);
       },
     },
     readouts: { splats: () => standing.cloud.capacity },
@@ -341,9 +320,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Tur
         up: d.vec3f(...up),
         shown,
         relight: values.relight,
-        pad0: 0,
-        pad1: 0,
-        pad2: 0,
       });
 
       const compute = frame.encoder.beginComputePass({ label: 'sort splats' });

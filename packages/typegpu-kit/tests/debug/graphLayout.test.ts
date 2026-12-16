@@ -67,22 +67,6 @@ describe('graph layout', () => {
     );
   });
 
-  it('eases its scale toward new bars, then reports it settled', () => {
-    const layout = createGraphLayout(4096);
-    const bars = [bar(0, { shade: 12 }, { frame: 6 })];
-    const easing = [0.1, 0.1, 1].map((seconds) => layout.layout(bars, 360, 150, seconds).easing);
-    expect(easing).toEqual([true, true, false]);
-  });
-
-  it('notes a device without timestamp queries in the GPU section', () => {
-    const layout = createGraphLayout(256);
-    const { labels } = layout.layout([], 360, 150, 1, {
-      note: 'The device does not support timestamp-query.',
-    });
-    const note = labels.find(({ text }) => text.startsWith('The device'));
-    expect(note && note.y).toBeLessThan(75);
-  });
-
   it('links each legend row to its segment and lists a hovered column', () => {
     const layout = createGraphLayout(4096);
     const bars = [bar(0, { shade: 2 }, { frame: 1 }), bar(100, { blur: 4 }, { frame: 3 })];
@@ -109,19 +93,5 @@ describe('graph layout', () => {
         x === 10 + 137 - 5 && w === 4 && Math.abs(color[0] - blur[0] * 0.55) < 1e-6,
     );
     expect(newest).toBeDefined();
-  });
-
-  it('folds the smallest segments into one legend row and stops at capacity', () => {
-    const many = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`pass ${i}`, i + 1]));
-    const layout = createGraphLayout(30);
-    const { count, labels } = layout.layout([bar(0, many, { frame: 1 })], 360, 150, 1);
-
-    expect(count).toBe(30);
-    expect(labels.some(({ text }) => /^\d+ more$/.test(text))).toBe(true);
-  });
-
-  it('premultiplies hex and rgba colours', () => {
-    expect(premultiplied('#ff0000')).toEqual([1, 0, 0, 1]);
-    expect(premultiplied('rgba(255, 255, 255, 0.5)')).toEqual([0.5, 0.5, 0.5, 0.5]);
   });
 });

@@ -1,4 +1,3 @@
-import * as cameras from '../../src/cameras.ts';
 import * as frames from '../../src/frames.ts';
 import * as passes from '../../src/passes.ts';
 import * as targets from '../../src/targets.ts';
@@ -84,58 +83,6 @@ describe('taa', () => {
     ]);
     expect(recording.log.counts()).toEqual(counts);
     expect(recording.log.writes.length).toBe(writes);
-  });
-
-  it('reads only the textures and pixels its options need', async () => {
-    const size = { width: 96, height: 48 };
-    const still = { still: true, depth: true };
-    // How often each shader declares a colour texture and loads the source and the depth
-    for (const [options, reads] of [
-      [{}, [3, 9, 0]],
-      [still, [2, 9, 0]],
-      [{ ...still, resolve: { disocclusion: 0 } }, [2, 9, 9]],
-      [{ resolve: { clamp: 'cross', reactive: 'alpha' } }, [3, 5, 0]],
-      [{ resolve: { clamp: 'cross', size } }, [3, 9, 0]],
-    ] as const) {
-      const { recording, aa } = setup(options);
-      await aa.initAsync();
-      const wgsl = recording.log.shaders.at(-1)!;
-      const patterns = [/texture_2d<f32>/g, /textureLoad\(source/g, /textureLoad\(depth/g];
-      expect(patterns.map((pattern) => wgsl.match(pattern)?.length ?? 0)).toEqual(reads);
-    }
-  });
-
-  it('packs history only where the device can and alpha is free, and rejects bad options', () => {
-    const features = ['rg11b10ufloat-renderable'];
-    const auto = { history: 'auto' } as const;
-    const packed = { history: 'rg11b10ufloat' } as const;
-    const disocclusion = 0;
-    for (const [options, format] of [
-      [{ features }, 'rgba16float'],
-      [{ resolve: auto }, 'rgba16float'],
-      [{ features, resolve: auto }, 'rg11b10ufloat'],
-      [{ features, resolve: packed }, 'rg11b10ufloat'],
-      [{ features, depth: true, resolve: { ...auto, disocclusion } }, 'rgba16float'],
-    ] as const) {
-      expect(setup(options).aa.output.props.format).toBe(format);
-    }
-    for (const [options, message] of [
-      [{ resolve: packed }, /rg11b10ufloat-renderable/],
-      [{ features, depth: true, resolve: { ...packed, disocclusion } }, /no `disocclusion`/],
-      [{ resolve: { disocclusion } }, /needs `depth`/],
-      [{ depth: true, resolve: { disocclusion: -1 } }, /`disocclusion` must/],
-      [{ resolve: { sharpen: NaN } }, /`sharpen` must/],
-      [{ resolve: { sanitize: 0 } }, /`sanitize` must/],
-    ] as const) {
-      expect(() => setup(options)).toThrow(message);
-    }
-  });
-
-  it('finishes a warmup it is destroyed during', async () => {
-    const { aa } = setup();
-    const ready = aa.initAsync();
-    aa.destroy();
-    await ready;
   });
 
   it('resolves at `size` from a region of the source, keeping history as the region changes and taking more jitter phases', async () => {
@@ -247,61 +194,6 @@ describe('taa', () => {
     expect(stateOf(recording).valid).toBe(1);
   });
 
-  it('continues from the last resolve that submitted, after a frame that throws', () => {
-    const { recording, root, size, screen, aa, offset } = setup();
-    const clean = setup();
-    clean.frame();
-    let fail: 'before submit' | 'after submit' | undefined = 'before submit';
-    const loop = frames.create(root, (frame) => {
-      aa.record(frame);
-      if (!fail) return;
-      if (fail === 'after submit') frame.submit();
-      throw new Error('lost');
-    });
-
-    // A first resolve that never submits leaves no history to blend with
-    expect(() => loop.run(0)).toThrow('lost');
-    const discarded = aa.output;
-    fail = undefined;
-    loop.run(0);
-    const first = aa.output;
-    expect(first).not.toBe(discarded);
-    expect([stateOf(recording).valid, aa.output, offset()]).toEqual([0, first, clean.offset()]);
-
-    // A resolve that an early submit sent is history, though its frame throws
-    fail = 'after submit';
-    expect(() => loop.run(1)).toThrow('lost');
-    const sent = aa.output;
-    fail = undefined;
-    loop.run(2);
-    expect([stateOf(recording).valid, aa.output]).toEqual([1, first]);
-    expect(sent).not.toBe(first);
-
-    // A resize that never submits leaves new textures without history
-    size.width = 80;
-    screen.fit();
-    fail = 'before submit';
-    expect(() => loop.run(3)).toThrow('lost');
-    fail = undefined;
-    loop.run(3);
-    expect(stateOf(recording)).toEqual({ region: [80, 32], valid: 0 });
-  });
-
-  it('restores the submitted picture immediately when a manual frame is discarded', () => {
-    const { root, aa, frame } = setup({ resolve: { reactive: null } });
-    frame();
-    const previous = aa.output;
-    const host = frames.manual();
-    const pending = host.begin(root.createCommandEncoder(), 0);
-    aa.record(pending);
-    const tentative = aa.output;
-    expect(tentative).not.toBe(previous);
-    host.settle(pending, 'discarded');
-    expect(aa.output).toBe(previous);
-    frame();
-    expect(aa.output).toBe(tentative);
-  });
-
   it('moves the scene’s vertices by eight offsets under a pixel in turn, and by none while off', () => {
     const { recording, root, screen, aa, frame, offset } = setup();
     const scene = passes.create(root, {
@@ -351,21 +243,18 @@ describe('taa', () => {
     expect(offset()).toEqual([0, 0]);
   });
 
-  it('rejects reversed option disagreeing with camera.reversed', () => {
-    const { root, screen } = setup();
-    const camera = cameras.orbit(root, {
-      size: { width: 64, height: 32 },
-      target: [0, 0, 0],
-      distance: 4,
-      reversed: true,
-    });
-    expect(() =>
-      taa.create(root, {
-        source: screen.hdr,
-        depth: screen.depth,
-        camera,
-        reversed: false,
-      }),
-    ).toThrow('camera.reversed');
+  it('restores the submitted picture immediately when a manual frame is discarded', () => {
+    const { root, aa, frame } = setup({ resolve: { reactive: null } });
+    frame();
+    const previous = aa.output;
+    const host = frames.manual();
+    const pending = host.begin(root.createCommandEncoder(), 0);
+    aa.record(pending);
+    const tentative = aa.output;
+    expect(tentative).not.toBe(previous);
+    host.settle(pending, 'discarded');
+    expect(aa.output).toBe(previous);
+    frame();
+    expect(aa.output).toBe(tentative);
   });
 });

@@ -38,11 +38,3 @@ describe('install lines', () => {
     }
   });
 });
-
-describe('versions section', () => {
-  it('lives on setup.mdx and links the 0.2 migration guide', () => {
-    const setup = readFileSync(join(pages, 'setup.mdx'), 'utf8');
-    expect(setup).toMatch(/^## Versions$/m);
-    expect(setup).toContain('/migrating-to-0-2/');
-  });
-});

@@ -114,35 +114,6 @@ export const fromDisk: Loading = {
   draco: dracoFromDisk,
 };
 
-/** A render pass recording `draws`. */
-export const pass = (...draws: string[]) => ['begin-render', ...draws, 'end-render'];
-
-/** A compute pass recording `count` dispatches. */
-export const compute = (count = 1) => [
-  'begin-compute',
-  ...Array<string>(count).fill('dispatch'),
-  'end-compute',
-];
-
-/** What `bloom.record` records: six levels down and five up, a draw each. */
-export const BLOOM = Array.from({ length: 11 }, () => pass('draw')).flat();
-
-/**
- * What a neighbour grid's `sort` records with its default binning: emptying the last sort's ranges,
- * counting, sizing, reserving, scattering, finding the ranges and copying the items.
- */
-export const SORTING = [
-  'dispatch-indirect',
-  'dispatch',
-  'dispatch',
-  'dispatch-indirect',
-  'dispatch',
-  'dispatch',
-  'dispatch-indirect',
-];
-
-export { recorded } from '../../../typegpu-kit/tests/recorded.ts';
-
 /** Lets readbacks started in a frame map. */
 export const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -222,8 +193,8 @@ export interface Contract<O = object> {
 export function describeExample<O, S extends ExampleScene>(
   key: string,
   createScene: CreateScene<O, S>,
-  body: (build: (options?: Partial<O>) => Promise<Built<S>>) => void,
   contract: Contract<O>,
+  body?: (build: (options?: Partial<O>) => Promise<Built<S>>) => void,
 ) {
   const example = exampleOf(key);
 
@@ -340,19 +311,8 @@ export function describeExample<O, S extends ExampleScene>(
       await run(1);
     });
 
-    body(build);
+    body?.(build);
   });
-}
-
-/** The WGSL of a scene built with the page's defaults on a device with `features`. */
-export async function shadersWith(
-  createScene: (root: TgpuRoot, surface: Surface) => ExampleScene | Promise<ExampleScene>,
-  features: GPUFeatureName[],
-) {
-  const { root, log } = recordingRoot({ features });
-  const surface = offscreenSurface(root, { width: 64, height: 36, format: 'bgra8unorm' });
-  (await createScene(root, surface)).destroy?.();
-  return log.shaders.join('\n');
 }
 
 /**

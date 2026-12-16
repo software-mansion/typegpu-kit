@@ -9,36 +9,18 @@ import Rules from '../../../components/site/Rules.astro';
 import Impostors from '../../../components/viz/Impostors.astro';
 import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 
-Distant models can spend thousands of triangles on a few pixels. An **impostor** draws a model as one camera-facing card, using captures nearest the viewing direction. It receives lighting, casts shadows and supports culling. Its drawing cost depends on covered pixels rather than model triangles.
+Distant models spend thousands of triangles on a few pixels. An **impostor** draws one as a camera-facing card from the captures nearest the view, lit, shadowed and culled, at a cost that follows pixels, not triangles.
 
 <Hidden card="quiver-trees">
   <Impostors />
 </Hidden>
 
 ```ts twoslash
-import { cameras, passes, targets } from '@typegpu/kit';
-import { lighting, meshPool } from '@typegpu/kit';
+import type { TgpuRoot } from 'typegpu';
+import { lighting, passes, type meshPool } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
-import { tgpu } from 'typegpu';
-const root = await tgpu.init();
-const view = cameras.orbit(root, {
-  size: { width: 1, height: 1 },
-  target: [0, 0, 0],
-  distance: 30,
-});
-const screen = targets.create(
-  root,
-  { width: 1, height: 1 },
-  {
-    hdr: { format: 'rgba16float', samples: 4 },
-    depth: { format: 'depth24plus', samples: 4 },
-  },
-);
+declare const root: TgpuRoot, pool: meshPool.MeshPool, scene: passes.Description;
 const light = lighting.create(root, { shadow: {} });
-const scene = passes
-  .create(root, { color: screen.hdr, depth: screen.depth, camera: view })
-  .beneath(light.inject());
-const pool = meshPool.create(root, { capacity: 64 });
 // ---cut---
 import { instances } from '@typegpu/kit';
 import * as impostors from '@typegpu/kit/impostors';
@@ -69,47 +51,34 @@ const drawn = scene.add(renderer);
 const cast = light.shadow.add(renderer);
 ```
 
-The renderer flushes, culls, casts shadows and draws like an [instances](/kit/instances/) renderer. Opaque impostors require pass descriptions with depth.
-
-Import `impostors` from `@typegpu/kit/impostors` as a namespace. To use the same rows as a nearby mesh, call `impostors.cards(root, rows, { atlas, place, draws })`. Use `list` in place of `draws` when you have only a dense list of slots.
+The renderer works like an [instances](/kit/instances/) renderer; opaque impostors need a description with depth. `impostors.cards(root, rows, { atlas, place, draws })`, or `list` for a dense slot list, draws the same rows as a nearby mesh.
 
 ## Capturing
 
 <Rules>
 
-- **Subjects** Capture a mesh, model or list of pieces. Each piece references a pool mesh with `position`, `rotation`, `scale` and a colour that multiplies its textures.
-- **The card** Every atlas draws on one card: add `impostors.CARD` to the pool once and give its mesh to each `impostors.create`, which allocates the atlas and pipelines.
-- **Recording** `atlas.record(frame)` records the bounding-sphere kernels, one pass per view and the atlas's [mipmaps](/kit/images/#mipmaps). The atlas stays blank until you submit that encoder.
-- **Views** Views form a grid with `views` entries per side over the upper hemisphere. Use `hemisphere: false` to cover the whole sphere. Each view stores colour, coverage, normal and depth.
-- **Mesh settings** Captures preserve mesh rendering settings. Double-sided meshes show back faces lit from that side. Masked meshes keep their cutouts.
-- **Timing** Record after shape baking, either in the same encoder or after submitting the bake encoder. Await `model.ready` first to include textures. Record again when the subject changes.
-- **Invalid options** Creation throws if `views` is outside 2 to 16, `size` is not a power of two from 16 to 512, the subject has no meshes, or a mesh or the card belongs to another pool.
+- **Subjects** A mesh, model or list of pieces, each a pool mesh with `position`, `rotation`, `scale` and a colour multiplying its textures. Every atlas shares the one `impostors.CARD` mesh you add to the pool.
+- **Recording** `atlas.record(frame)` records bounding-sphere kernels, a pass per view and [mipmaps](/kit/images/#mipmaps), after shape baking and `model.ready`; record again when the subject changes.
+- **Views** A grid of `views` per side over the upper hemisphere, or the sphere with `hemisphere: false`, each storing colour, coverage, normal and depth. Double-sided and masked meshes keep their look.
+- **Invalid options** `views` outside 2 to 16, `size` not a power of two from 16 to 512, no meshes, or another pool's mesh or card throw.
 
 </Rules>
 
-To capture animation, give a piece a `pose` from `options.poses`, a set of [poses](/kit/poses/). An array of poses creates one atlas phase per pose. A row's `phase` selects which to draw. The stampede captures six phases of a horse gallop.
-
-- Capture bounds include posed vertices from every phase.
-- Poses must be live and meshes must have joints. All pose arrays must have the same nonzero length. A single pose or unposed piece repeats across phases.
+To capture animation, give a piece a `pose` from `options.poses`, a set of [poses](/kit/poses/); an array of live poses, all one length, makes a phase each, which a row's `phase` selects, as the stampede's six gallop phases. A single pose or unposed piece repeats across phases.
 
 ## Drawing
 
 <Rules>
 
-- **Facing** The card faces the camera through the subject centre. Its bounds fit the projected subject box to reduce unused pixels.
-- **Row fields** Cards use instance fields. Row `color` multiplies atlas colour. Roughness, metallic and emission come from the row.
-- **Shading point** Each pixel shades at the captured subject point, so light, fog and shadows use that position. The shadow pass writes its depth 12 atlas texels farther from the light, so a card doesn't shadow itself where its views disagree.
-- **Coverage** The kind's `coverage` reads the captured coverage. With multisampling, coverage selects a fraction of pixel samples. Without it, pixels below half coverage are omitted.
-- **Overlap** Cards that overlap, such as a forest, draw best with `prepass: true` on their renderer: depth first, then each visible pixel shades once. With `blend: 'translucent'`, one draw composites row opacity times captured coverage over the background without writing depth.
-- **Culling** `cull: true` tests the sphere around the captured subject.
+- **Facing** The card faces the camera through the subject centre, fitted to the projected box. Row `color` multiplies the atlas; roughness, metallic and emission come from the row.
+- **Shading point** Each pixel shades at the captured point. Shadow depth sits 12 texels farther from the light, so views that disagree don't self-shadow.
+- **Coverage** selects samples under MSAA, else drops pixels below half. Overlapping cards, such as a forest, draw best with `prepass: true`; `blend: 'translucent'` composites without depth. `cull: true` tests the captured subject's sphere.
 
 </Rules>
 
 ## Moving cards on the device
 
-Use `impostors.define` to add kind fields and choose who writes transforms, as with `instances.define`. Device fields also include `phase`, indexed from 0. Values beyond the atlas phase count select the last phase. Kernels can move cards and select phases.
-
-To read a simulation's own buffer instead, give `define` a [`place`](/kit/instances/#placed-from-your-own-data) that returns the card's transform and a `visible` that hides a card in every pass, as for instances. The card faces the camera from that transform, and culling follows it.
+`impostors.define` adds kind fields and chooses who writes transforms, as `instances.define` does, with a device `phase` (past the last clamps) that kernels can set. A [`place`](/kit/instances/#placed-from-your-own-data) and `visible` read a simulation's own buffer instead.
 
 ## Sampling
 
@@ -121,11 +90,7 @@ Atlas sampling determines pixel cost. `atlas.inject(sampling)` defaults to `'ble
 | `atlas.inject()`           | Blends the three nearest views, weighted by direction.                | 6               |
 | `atlas.inject('parallax')` | Blends three views with depth-based ray correction for close viewing. | 18              |
 
-A renderer with `prepass: true` also reads the coverage in its depth pass: 1, 3 or 3 samples.
-
-The [quiver trees](/examples/quiver-trees/) draw distant trees and boulders as impostors.
-
-Use [`from` and `to`](/kit/instances/#by-distance) to draw near cards with `'parallax'` and far cards with `'nearest'`. Both renderers can share an atlas.
+A `prepass` adds 1, 3 or 3 coverage samples. [`from` and `to`](/kit/instances/#by-distance) let near cards use `'parallax'` and far ones `'nearest'` from one atlas, as the [quiver trees](/examples/quiver-trees/)' distant trees and boulders do.
 
 ## A stampede
 
@@ -136,7 +101,7 @@ Use [`from` and `to`](/kit/instances/#by-distance) to draw near cards with `'par
   caption="Hover a horse to see its name, click it to follow, or click the ground for a thunderclap. Change the hand-off distance or tint cards to see where impostors replace skinned meshes."
 />
 
-The atlas has six gallop phases and four walk phases, each with 25 views at 64 texels. Each horse selects the phase matching its stride. Hovered and followed horses keep skinned meshes. Renderers cull horses outside the camera and sun views.
+Six gallop and four walk phases of 25 views at 64 texels; each horse picks its stride's phase, and hovered or followed ones stay skinned.
 
 ## Memory
 
@@ -145,20 +110,14 @@ The atlas has six gallop phases and four walk phases, each with 25 views at 64 t
 | an atlas  | 8 bytes per texel per view per phase, plus one third for mipmaps. Defaults use 25 MB; 6 views, 6 phases and size 64 use 9 MB. |
 | capturing | Four samples at 12 bytes per texel for one view, retained until `destroy` for recapture. Size 128 uses 786 KB.                |
 
-## Tearing down
-
-Destroy an unused atlas with `atlas.destroy()`. The card stays in the pool for other atlases.
+`atlas.destroy()` frees an atlas; the card stays in the pool.
 
 ## Limits
 
 <Rules>
 
-- **Phases** Phases do not interpolate. Capture phases for deformation too. A one-phase tree stops swaying when it becomes a card.
-- **Layers** `views² × phases` must fit `maxTextureArrayLayers`, at least 256 on WebGPU.
-- **Materials** The atlas keeps colour and normals, not the meshes' roughness, metallic or emission.
-- **From below** A hemisphere atlas seen from below shows its lowest views.
-- **Pipelines** Each sampling mode needs separate colour, depth and shadow pipelines.
-- **Far cards** Small far cards show their edges as dots under 4× multisampling, where few samples are covered.
-- **Small models** Use meshes for low-triangle models. Atlas sampling can cost more than their vertex work.
+- **Phases** don't interpolate, so a one-phase tree stops swaying as a card. `views² × phases` must fit `maxTextureArrayLayers`, at least 256.
+- **Materials** The atlas keeps colour and normals only. A hemisphere atlas seen from below shows its lowest views.
+- **Pipelines** Each sampling mode needs its own colour, depth and shadow pipelines. Small far cards dot their edges under 4× MSAA, and low-triangle models are cheaper as meshes.
 
 </Rules>

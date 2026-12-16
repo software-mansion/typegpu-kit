@@ -1,6 +1,5 @@
 import ecTwoSlash from 'expressive-code-twoslash';
 import ts from 'typescript';
-import { fullSnippetPlugin } from './src/build/full-snippet.mjs';
 import { instrument } from './src/styles/instrument.mjs';
 
 /**
@@ -93,7 +92,6 @@ export default {
     },
   },
   plugins: [
-    fullSnippetPlugin({ theme: instrument }),
     ecTwoSlash({
       twoslashOptions: {
         compilerOptions: {

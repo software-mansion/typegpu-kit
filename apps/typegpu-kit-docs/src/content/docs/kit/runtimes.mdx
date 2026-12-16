@@ -19,7 +19,7 @@ import Rules from '../../../components/site/Rules.astro';
 | `hosting.local(create)`         | The same handle as `own` on the calling thread, without worklets: the JS thread, the web and tests                               |
 | `runtimes.camera(runtime)`      | VisionCamera frames for a [video feed](/kit/video/#sources) on `runtime`, handed over from the camera thread                     |
 
-Start a scene on a worker using these runtime functions:
+Start a scene on a worker:
 
 ```ts twoslash title="blockfall-host.ts"
 // @filename: scene.ts
@@ -80,13 +80,8 @@ export function startBlockfall(start: Start) {
 ```
 
 ```ts title="App.tsx"
-const blockfall = startBlockfall({
-  device,
-  context,
-  size,
-  pixelRatio: PixelRatio.get(),
-  onScore: setScore,
-});
+const pixelRatio = PixelRatio.get();
+const blockfall = startBlockfall({ device, context, size, pixelRatio, onScore: setScore });
 
 blockfall.send(({ scene }) => {
   'worklet';
@@ -96,18 +91,15 @@ blockfall.send(({ scene }) => {
 
 <Rules>
 
-- **Any value** `own` keeps any value returned by `create`. The callback can use the same setup code as a web page.
-- **Named imports** Named imports let worklets load `createScene`, `createFrames`, `animate` and `tgpu` on the worker, including their shaders. Namespace imports such as `import * as frames` copy the namespace instead. Its functions can't be called on that runtime, so the worklet above uses no namespace imports.
-- **Early sends** Calls to `send` made while `create` runs wait for it. `send` is a worklet itself, so a Gesture Handler callback on the UI runtime sends straight to the worker.
-- **Async closures** A promise can't cross runtimes, so `run` awaits an async closure on the value's runtime.
-- **Cached copies** `send` reuses cached argument copies. If you mutate an object and resend it, the receiver gets its first copy. Send another object to transfer changed values.
-- **Errors** Errors from `create`, sent closures or scheduling `send` reach `onError`.
+- **Any value** `own` keeps whatever `create` returns, built with the same setup as a web page.
+- **Named imports** let worklets load `createScene`, `createFrames`, `animate` and `tgpu` with their shaders on the worker; a namespace import is copied and uncallable there.
+- **Sends** made while `create` runs wait for it. `send` is a worklet, so a gesture on the UI runtime sends straight to the worker. It reuses cached argument copies, so send a new object, not a mutated one. `run` awaits an async closure on the value's runtime. Errors from `create`, sent closures or scheduling reach `onError`.
 
 </Rules>
 
 ## Frames on a worker
 
-`vsync(worker)` relays the UI runtime's display link. A worker requests a frame and the next vsync schedules it there. If the previous frame is still running, the relay skips that vsync, which `missed()` counts. A relayed vsync runs only the request it was sent for. If you cancel or replace that request, the relayed frame is dropped and a replacement waits for a later vsync. `destroy` stops delivery. Once no frame is requested and the last one has run, the relay stops asking the display for frames. Pass the relay to `animate` as `schedule`, which defaults to `requestAnimationFrame`. A test passes a schedule it steps by hand.
+`vsync(worker)` relays the UI runtime's display link: a requested frame runs at the next vsync, skipped while the previous one runs, which `missed()` counts. A cancelled or replaced request drops its relayed frame. With nothing requested the relay stops asking the display, and `destroy` stops it. Pass it to `animate` as `schedule`, in place of `requestAnimationFrame`, as a test passes one it steps by hand.
 
 ## Values between runtimes
 
@@ -121,26 +113,17 @@ pointer.write({ x: event.x, y: event.y });
 pointer.read(here);
 ```
 
-- A cell is one fixed-type synchronizable per field, so a read takes no lock and allocates nothing. Fields are read one at a time, so one read can return fields from two different writes.
-- It holds the latest value only. Send events that mustn't be lost, like a tap or a key, through `send`, which queues them in order.
-- `post(fn)` calls React Native code with copied arguments. A reused object arrives with its values at the time of each call.
-- Worklet callbacks run on the calling runtime. Other callbacks run on React Native with copied arguments.
+- A cell is one synchronizable per field, read without a lock or allocation, one field at a time, so a read can mix two writes: fine for pointers and sticks, not for a transform.
+- It holds the latest value only; send taps and keys through `send`, which queues them.
+- `post(fn)` calls React Native code with arguments copied at each call. Worklet callbacks run on the calling runtime.
 
 ## With code you already have
 
-- **A renderer of your own.** `own(worker, createRenderer)` holds it, and `vsync` paces it. Nothing needs `frames` or a TypeGPU Kit scene.
-- **@typegpu/react.** The resources it transfers keep working; `runtimes` registers no serializer of its own.
-- **Reanimated and Gesture Handler.** Gesture worklets write cells or call `send`. A shared value can go in a scene's options, but reading one on a worker waits for the UI thread.
-- **A runtime someone else made.** `own` and `vsync` take any runtime.
-- **Compiling off the frame's runtime.** `own(worker, warm)` compiles pipelines while the UI runtime draws. Dawn shares its pipeline cache across runtimes.
+`own(worker, createRenderer)` and `vsync` hold and pace a renderer of your own, on any runtime, without `frames` or a kit scene, and `own(worker, warm)` compiles pipelines into Dawn's shared cache while the UI runtime draws. @typegpu/react's transferred resources keep working. Gesture worklets write cells or call `send`; a Reanimated shared value read on a worker waits for the UI thread.
 
 ## Testing
 
-In a test, a scene builds on `recordingRoot()` with no worklets. `local` gives the same `Owned` on the test's thread, and a hand-stepped schedule drives `animate`.
-
-- `local`, `Owned` and the scene types live in [`@typegpu/kit/hosting`](/kit/web/#a-host-of-your-own), which imports nothing from React Native. A test or a web page needs no worklets mock.
-- `native/runtimes` and `native/host` import react-native-worklets; only `native/react` imports React.
-- `runtimes.cell` needs worklets, so in its test a scene that reads one takes any object with the same `read` and `write`:
+A test builds the scene on `recordingRoot()`, with `local` for the same `Owned` on its thread and a hand-stepped schedule. `local`, `Owned` and the scene types live in [`@typegpu/kit/hosting`](/kit/web/#a-host-of-your-own), free of React Native, so no worklets mock is needed; `native/runtimes` and `native/host` import worklets, and only `native/react` React. A scene reading a cell takes any object with its `read` and `write`:
 
 ```ts
 const values = { x: 0, active: false };
@@ -152,5 +135,4 @@ const input = {
 
 ## Limits
 
-- A cell has no version a reader can check, so a read can't tell that it mixed two writes. A cell suits pointers and sticks, not a value that must stay whole, such as a transform.
-- Worklets can't destroy runtimes; see [what it costs](/kit/native/#what-it-costs) for worker lifetimes and the timer floor.
+- A cell has no version, so a read can't tell it mixed two writes. Worklets can't destroy runtimes; see [what it costs](/kit/native/#what-it-costs).

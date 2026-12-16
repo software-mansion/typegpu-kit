@@ -6,7 +6,7 @@ modules: [kit/shading]
 
 import Rules from '../../../components/site/Rules.astro';
 
-Call `shading.shade(material, point)` in a shader of your own to light a point by the [lighting](/kit/lighting/) its pipeline fills in. It takes a [material](/kit/lighting/#what-a-surface-is-made-of) and a point, and returns linear light:
+`shading.shade(material, point)` lights a point in your shader by the [lighting](/kit/lighting/) its pipeline fills, from a [material](/kit/lighting/#what-a-surface-is-made-of), returning linear light:
 
 ```ts twoslash
 import { d } from 'typegpu';
@@ -34,17 +34,17 @@ const brick = (world: d.v3f, normal: d.v3f) => {
 
 <Rules>
 
-- **`reflect` and `ambient`** return linear `d.v3f` colours. `direction` is a unit vector toward the light. `radiance` is colour times intensity and attenuation, with the shadow also applied to the sun.
-- **`fog`** returns a `shading.Air`: `added`, the light the air between the eye and the point adds, and `through`, the share of the point's light it lets through, per channel. `shade` returns `color * through + added`. Water that swallows red faster than blue lets less red through.
-- **`sunShadow`** returns 0 for shadow and 1 for full sunlight. Values above 1 can represent focused light. See [your own sun shadow](/kit/lighting/#your-own-sun-shadow).
-- **`attenuation`** returns the share of a light's intensity reaching the point. The loop reads the light's colour and calls `reflect` only where it is above 0. `reaching` multiplies `shading.falloff(distance, range)`, `shading.beamOf(toLight, slot)` and, where that is above 0, `shading.lampShadowed(point, toLight, distance, slot)`. Use `slot` to read data of your own, such as a flicker per light or a cookie texture.
+- **`reflect` and `ambient`** return linear colours; `direction` points to the light and `radiance` is colour × intensity × attenuation, shadowed for the sun.
+- **`fog`** returns a `shading.Air` of the light the air `added` and the per-channel share let `through`, so `shade` returns `color * through + added`, and water can swallow red first.
+- **`sunShadow`** returns 0 in shadow and 1 in sun, more for focused light ([your own](/kit/lighting/#your-own-sun-shadow)).
+- **`attenuation`** returns the share of a light reaching the point, `reflect` running only above 0. `reaching` multiplies `shading.falloff(distance, range)`, `shading.beamOf(toLight, slot)` and `shading.lampShadowed(point, toLight, distance, slot)`; `slot` reads data of your own, such as a flicker or cookie.
 
 </Rules>
 
 ```ts twoslash
-import { d, std, tgpu } from 'typegpu';
+import { d, std, type TgpuRoot } from 'typegpu';
 import { lighting, shading } from '@typegpu/kit';
-const root = await tgpu.init();
+declare const root: TgpuRoot;
 // ---cut---
 const toon: shading.ReflectHook = (material, point, direction, radiance) => {
   'use gpu';
@@ -68,29 +68,25 @@ const light = lighting.create(root, {
 
 <Rules>
 
-- **Haze** `shading.haze(point)` is how much the lighting's height fog hides the point, from 0 to 1. `heightFog` adds `fogColor` by it and lets `1 - haze` through; add a colour of your own, as above.
-- **Settings** `shading.settings()` reads sun, sky and fog values from `light.settings`. Changing a value needs no new pipeline.
-- **Matte shading** `shading.lambert` omits highlights for cheaper shading on phones and flat-shaded art. It tints all reflection with the surface colour, including metals.
-- **Ambient light** `shading.surrounded(material, point, irradiance, reflection)` combines diffuse and reflected light for an ambient hook of your own. It applies the material's `occlusion` to the reflected light only. See [lightmaps](/recipes/light-from-textures/#lightmaps).
-- **Reflection direction** `shading.reflectionOf(point, roughness)` returns the direction to sample reflected light along.
-- **Ambient terms** `shading.reflectance` and `shading.specularOcclusion` are the terms `surrounded` uses.
-- **Parts of shade** `shading.unfogged`, `direct`, `sun` and `towardsSun` are the parts of `shade`, for shaders that combine them differently.
+- **Haze** `shading.haze(point)`, 0 to 1, is how much height fog hides the point; `heightFog` adds `fogColor` by it. `shading.settings()` reads `light.settings` without new pipelines.
+- **Matte shading** `shading.lambert` drops highlights for phones and flat art, tinting all reflection, metals included. `shading.unfogged`, `direct`, `sun` and `towardsSun` are the parts of shade, to combine differently.
+- **Ambient light** `shading.surrounded(material, point, irradiance, reflection)` combines diffuse and reflected light, occluding only the reflection ([lightmaps](/recipes/light-from-textures/#lightmaps)), from `shading.reflectionOf(point, roughness)`, `shading.reflectance` and `shading.specularOcclusion`.
 
 </Rules>
 
 ## A hook for one renderer
 
-Every pipeline built from `light.inject()` binds the resources its hooks read. A hook passed to `lighting.create` reaches every lit renderer. A `fog` that reads a ground paint texture and its uniforms then adds those bindings to every figure and prop pipeline too. Each stage has 8 storage and 12 uniform buffers to share, so give a hook that only some renderers need to those renderers alone:
+A hook passed to `lighting.create` binds its resources in every lit pipeline, against 8 storage and 12 uniform buffers a stage, so give a hook only some renderers need, such as a painted ground fog, to them alone:
 
 ```ts
 const ground = terrain.renderer().pipe((cfg) => cfg.with(shading.fog, paintedFog));
 ```
 
-Renderer `pipe` runs after the lighting, so its fill replaces the lighting's. Fill your own pipelines the same way, `root.pipe(light.inject()).with(shading.reflect, shading.lambert)`. [Pipelines](/kit/pipelines/#bindings-per-stage) lists what each pipeline binds.
+A renderer's `pipe` runs after the lighting and replaces its fill, as `root.pipe(light.inject()).with(shading.reflect, shading.lambert)` does for your pipelines. [Pipelines](/kit/pipelines/#bindings-per-stage) lists the bindings.
 
 ## Clear surfaces
 
-Glass that hides only a tenth of its background can still show full-strength highlights and sky reflections. Use `shading.shadeClear(material, point, opacity)` for this behavior. It returns premultiplied colour for [`pipelines.blend.over`](/kit/pipelines/):
+Glass hiding a tenth of its background still shows full highlights and reflections. `shading.shadeClear(material, point, opacity)` returns premultiplied colour for [`pipelines.blend.over`](/kit/pipelines/):
 
 ```ts twoslash
 import { d } from 'typegpu';
@@ -103,14 +99,8 @@ const pane = (world: d.v3f, normal: d.v3f) => {
 };
 ```
 
-- `opacity` scales the diffuse light, the emission and the light the fog adds; the reflected light is added whole. `w` is `opacity`.
-- A metal reflects all it shows, so `opacity` only fades its fog.
-- An [instances](/kit/instances/#glass) renderer with `blend: 'clear'` shades through it.
+`opacity`, also `w`, scales diffuse, emission and fog, adding reflection whole, so a metal only fades its fog. [Instances](/kit/instances/#glass) with `blend: 'clear'` shade through it; it approximates intermediate metallic values.
 
 ## Deferred shading
 
-For a deferred pass, store a normal in two channels with `shading.octEncode` and recover it with `shading.octDecode`. Use `shading.reconstructWorldPos(uv, depth, invViewProj)` to recover the point. `shading.ggx(nh, alpha2)` gives the GGX distribution for the normal's dot product with the half vector and the squared roughness parameter.
-
-## Limits
-
-- **Clear coat** `shadeClear` is exact for dielectrics and metals. It approximates intermediate metallic values.
+`shading.octEncode` and `shading.octDecode` pack a normal in two channels, `shading.reconstructWorldPos(uv, depth, invViewProj)` recovers the point, and `shading.ggx(nh, alpha2)` gives the GGX distribution.

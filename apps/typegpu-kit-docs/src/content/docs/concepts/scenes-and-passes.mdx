@@ -21,9 +21,7 @@ import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 
 **A frame is not one picture. It is a few pictures of the same things.**
 
-The colour you see is one. Behind it is a depth picture, which decides what is in front. Often there is a motion picture too, which smooths edges over time. The sun keeps a depth picture of its own, and that one is the shadow.
-
-Most scene-graph engines manage these textures behind the scenes. In the kit you name them once, and everything you draw fills them.
+Behind the colour you see is depth, which decides what is in front, often motion, which smooths edges over time, and the sun's own depth, the shadow. Scene-graph engines hide these textures; in the kit you name them once, and everything you draw fills them.
 
 <Bridge hint="Three.js · Unity">
   Three.js can draw the same scene through different cameras, and Unity URP can draw the same
@@ -42,20 +40,13 @@ Most scene-graph engines manage these textures behind the scenes. In the kit you
 [`passes.create`](/kit/passes/) makes a description, and each renderer hands you a drawing:
 
 ```ts twoslash
-import { tgpu } from 'typegpu';
-import { cameras, instances, lighting, meshPool, passes, targets, type Frame } from '@typegpu/kit';
-import * as web from '@typegpu/kit/web';
-const root = await tgpu.init();
-const surface = web.surface(root, document.querySelector('canvas')!);
-const view = cameras.orbit(root, { size: surface, target: [0, 0, 0], distance: 6 });
-const pool = meshPool.create(root, { capacity: 64 });
-const things = instances.create(root, pool, { capacity: 1024 });
-const screen = targets.create(root, surface, {
-  hdr: { format: 'rgba16float', sampled: true },
-  depth: { format: 'depth24plus' },
-});
+import type { TgpuRoot } from 'typegpu';
+import { instances, lighting, passes, targets, type cameras, type Frame } from '@typegpu/kit';
+import type { Surface } from '@typegpu/kit';
+declare const root: TgpuRoot, surface: Surface, view: cameras.View, frame: Frame;
+declare const things: ReturnType<typeof instances.create>;
+const screen = targets.create(root, surface, { hdr: targets.HDR, depth: targets.DEPTH });
 const light = lighting.create(root, { shadow: { extent: 9 } });
-declare const frame: Frame;
 // ---cut---
 const scene = passes
   .create(root, { color: screen.hdr, depth: screen.depth, camera: view })
@@ -68,25 +59,21 @@ const drawn = scene.add(boxes); // draw the boxes here
 scene.record(frame, drawn);
 ```
 
-`scene.add` does the tedious part. It builds the pipeline that writes every target the description lists, so adding a target later changes nothing you drew.
+`scene.add` builds the pipeline that writes every target the description lists, so adding a target later changes nothing you drew.
 
 ## Why split it: the shadow
 
-A shadow is the same boxes, seen from the sun, with only depth kept. The sun's shadow is therefore a description too, and casting one takes the drawing you already have:
+A shadow is the same boxes seen from the sun, depth only, so the sun's shadow is a description too, and casting takes the drawing you have:
 
 ```ts twoslash
-import { tgpu } from 'typegpu';
-import { cameras, instances, lighting, meshPool, passes, type Frame } from '@typegpu/kit';
-import * as web from '@typegpu/kit/web';
-const root = await tgpu.init();
-const surface = web.surface(root, document.querySelector('canvas')!);
-const view = cameras.orbit(root, { size: surface, target: [0, 0, 0], distance: 6 });
-const pool = meshPool.create(root, { capacity: 64 });
-const boxes = instances.create(root, pool, { capacity: 1024 }).renderer();
+import type { TgpuRoot } from 'typegpu';
+import { instances, lighting, passes, type cameras, type Frame } from '@typegpu/kit';
+import type { Surface } from '@typegpu/kit';
+declare const root: TgpuRoot, surface: Surface, view: cameras.View, frame: Frame;
+declare const boxes: ReturnType<ReturnType<typeof instances.create>['renderer']>;
 const light = lighting.create(root, { shadow: { extent: 9 } });
 const scene = passes.create(root, { color: surface, camera: view }).beneath(light.inject());
 const drawn = scene.add(boxes);
-declare const frame: Frame;
 // ---cut---
 const cast = light.shadow.add(boxes); // the same drawing, through the sun's eyes
 
@@ -95,26 +82,19 @@ light.shadow.record(frame, cast); // first, so the scene can read it
 scene.record(frame, drawn);
 ```
 
-You wrote no shadow shader, and the boxes never learned about shadows. That is the reason for the split: **what you draw** and **where it lands** change on their own.
+You wrote no shadow shader, and the boxes never learned about shadows: **what you draw** and **where it lands** change on their own.
 
 <Deep title="The whole frame, shadow included">
 
 ```ts twoslash
-import { tgpu } from 'typegpu';
-import { cameras, frames, instances, lighting, meshPool } from '@typegpu/kit';
-import * as web from '@typegpu/kit/web';
-const root = await tgpu.init();
-const surface = web.surface(root, document.querySelector('canvas')!);
-const view = cameras.orbit(root, { size: surface, target: [0, 0, 0], distance: 6 });
-const pool = meshPool.create(root, { capacity: 64 });
-const things = instances.create(root, pool, { capacity: 1024 });
+import type { TgpuRoot } from 'typegpu';
+import { frames, instances, lighting, type cameras, type Surface } from '@typegpu/kit';
+declare const root: TgpuRoot, surface: Surface, view: cameras.View;
+declare const things: ReturnType<typeof instances.create>;
 // ---cut---
 import { passes, targets } from '@typegpu/kit';
 
-const screen = targets.create(root, surface, {
-  hdr: { format: 'rgba16float', sampled: true },
-  depth: { format: 'depth24plus' },
-});
+const screen = targets.create(root, surface, { hdr: targets.HDR, depth: targets.DEPTH });
 const light = lighting.create(root, { shadow: { extent: 9 } });
 const scene = passes
   .create(root, { color: screen.hdr, depth: screen.depth, camera: view })
@@ -138,52 +118,32 @@ frames.animate(
 
 ## Every renderer is a drawing
 
-[Instances](/kit/instances/), [particles](/kit/particles/), [trails](/kit/trails/), [lines](/kit/lines/) and [text](/kit/text/) each give you a drawing, so you add them all the same way. A drawing holds no pipeline. Each description you add it to builds the ones it needs, for its own targets, sample count and fills.
+[Instances](/kit/instances/), [particles](/kit/particles/), [trails](/kit/trails/), [lines](/kit/lines/) and [text](/kit/text/) each give you a drawing, which holds no pipeline. Each description you add it to builds its own, for its targets, sample count and fills, so one drawing goes into several: particles added to the scene and to the canvas draw into both.
 
-One drawing can go into several descriptions. A particle system added to the scene and to the canvas draws the same particles into both.
+A [compound](/kit/passes/#compound-drawings) drawing holds several pipelines and resources for each view, such as the list of objects a camera sees, so the shadow and the scene cull separately.
 
-<Deep title="One drawing, several pipelines">
-
-A drawing can be a [compound](/kit/passes/#compound-drawings) of several pipelines, with resources for each view, such as the list of objects a camera sees. The shadow and the scene then cull separately.
-
-</Deep>
-
-<Deep title="A drawing of your own">
-
-A drawing says what each vertex carries to its pixels, what a pixel looks like and how to draw. Yours is a plain object, typed `passes.Drawing<Vertex, Pixel>`. [`passes.fullScreen`](/kit/passes/#drawings) gives the vertex for one that covers the screen, such as a sky.
-
-</Deep>
+Your own drawing is a plain `passes.Drawing<Vertex, Pixel>` object: what each vertex carries, what a pixel looks like and how to draw. [`passes.fullScreen`](/kit/passes/#drawings) gives the vertex for one covering the screen, such as a sky.
 
 ## Outputs every drawing writes
 
-Smooth edges need to know where each pixel was last frame. That is an **output**: a value each drawing writes at every pixel, beside its colour. The description runs every output for every drawing, so you add one in the description and touch no renderer.
+An **output** is a value each drawing writes at every pixel beside its colour. The description runs every output for every drawing, so you add one there and touch no renderer:
 
-- **Motion** [TAA](/kit/taa/) reads it. `taa.motion` computes it for every drawing from its vertices this frame and last.
+- **Motion** [TAA](/kit/taa/)'s `taa.motion` computes it from each drawing's vertices this frame and last. [`history`](/kit/history/) keeps last frame's state for `history.previously` to read, so a table made with `history: true` gives instances your kernels move correct motion.
 - **An id** An output whose `write` takes the pixel's `id` serves a pick of your own. The [picker](/kit/picker/) needs none, because it projects candidates instead.
 
-A drawing that lacks the data an output needs fails to type-check in `scene.add`. Add it through `scene.without(scene.outputs.id)`, or give it an output of its own with `scene.instead`.
-
-A [pipeline you build yourself](/kit/passes/#compound-drawings) fits a description too. Give its fragment function `out: pass.out` and spread `...pass.state` into the pipeline. Return the primary colour and each extra field in the order you declared them.
-
-<Deep title="Last frame's vertices">
-
-Motion needs each vertex where it was last frame. State that moves vertices lives in [`history`](/kit/history/), which keeps last frame's copy. A drawing's vertex code runs once more with `history.previously` to read that copy. A table created with `history: true` keeps its rows that way, so instances moved by your kernels write correct motion.
-
-</Deep>
+A drawing that lacks an output's data fails to type-check in `scene.add`. Add it through `scene.without(scene.outputs.id)`, or give it an output of its own with `scene.instead`. A [pipeline of your own](/kit/passes/#compound-drawings) fits with `out: pass.out` on its fragment function and `...pass.state`, returning the colour and each extra field in the order you declared them.
 
 ## Several views
 
-A description draws through its `camera: view`, so another view is another description over the same drawings:
+A description draws through its `camera`, so another view is another description over the same drawings:
 
 - **A reflection** The scene again, through a second camera.
-- **Shadows** The sun's shadow and each point and spot shadow are descriptions of depth alone, seen from the light.
-- **Darker creases** [Ambient occlusion](/kit/ao/) reads a depth prepass, a description of depth alone, often at half resolution.
-- **Layers** A description drawn into [layers](/kit/passes/#layers) draws the same drawings into each layer of one texture, each through its own view. The sun's shadow cascades work this way.
+- **Shadows** The sun's shadow and each lamp's are descriptions of depth alone, seen from the light.
+- **Darker creases** [Ambient occlusion](/kit/ao/) reads a depth prepass, often at half resolution.
+- **Layers** A description drawn into [layers](/kit/passes/#layers) fills each layer of one texture through its own view, as the sun's cascades do.
 
 ## After the passes
 
-The scene is now in textures, so the finishing touches read textures. [Bloom](/kit/finish/#bloom), [TAA](/kit/taa/), [depth of field](/kit/dof/), [FXAA](/kit/post/#fxaa) and [the final pass](/kit/finish/) each take the frame, or its encoder, and open passes of their own.
-
-Each reads a handle such as `source: screen.hdr` or `source: aa` on every `record`, so a target rebuilt on resize keeps working. When the scene draws below full resolution with [dynamic resolution](/kit/targets/#resolution-scale), a `region` option reads part of the source. A module's picture brings its region along.
+[Bloom](/kit/finish/#bloom), [TAA](/kit/taa/), [depth of field](/kit/dof/), [FXAA](/kit/post/#fxaa) and [the final pass](/kit/finish/) read the scene's textures, opening passes of their own on the frame or encoder. Each reads a handle such as `source: screen.hdr` or `source: aa` on every `record`, so a target rebuilt on resize keeps working. Below full [resolution](/kit/targets/#resolution-scale), a `region` reads part of the source, and a module's picture brings its region along.
 
 You can now add a target, a shadow or a second view without touching anything you draw.

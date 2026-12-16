@@ -13,7 +13,7 @@ import MipLevels from '../../../components/viz/MipLevels.astro';
 
 <Module id="kit/images" />
 
-A WebGPU texture holds texels in a format, and an image file holds encoded bytes. Between them sit a decode, a choice of format that says whether the bytes are colour or data, an upload and the smaller copies sampling reads at a distance. `images` does each step, so a texture is two calls: `decode` while loading, then `create`.
+Between an image file's bytes and a texture sit a decode, a format that says colour or data, an upload and the mips sampling reads at a distance. `images` does each step: `decode` while loading, then `create`.
 
 <Hidden card="kinetic">
   <Images />
@@ -39,60 +39,44 @@ const barkAt = (uv: d.v2f) => {
 };
 ```
 
-- `create` makes the texture at the image's size, writes it and generates its mips.
-- `bark.destroy()` frees it. A sampler needs no destroy.
+`create` makes the texture at the image's size, writes it and generates its mips; `bark.destroy()` frees it. A sampler needs no destroy.
 
 ## Colour or data
 
-An 8-bit image holds either colour, which a screen showed in sRGB, or data, such as normals, roughness or height. Colour goes into an `rgba8unorm-srgb` texture, which sampling turns into linear light. Data goes into `rgba8unorm` with `color: 'linear'`, which samples the bytes as they are:
+An 8-bit image holds colour, shown in sRGB, or data such as normals or roughness. Colour goes into `rgba8unorm-srgb`, which samples as linear light; data into `rgba8unorm` with `color: 'linear'`, which samples the bytes as they are:
 
 ```ts twoslash
-import { tgpu } from 'typegpu';
+import type { TgpuRoot } from 'typegpu';
 import { images } from '@typegpu/kit';
-const root = await tgpu.init();
-declare const picture: images.Picture;
-declare const icon: images.Picture;
+declare const root: TgpuRoot, picture: images.Picture, icon: images.Picture;
 // ---cut---
 const normals = images.create(root, picture, { color: 'linear' });
 const sharp = images.create(root, icon, { mips: false });
 ```
 
-Pixels you made yourself are a `{ width, height, pixels }` with 4 bytes per pixel, unpremultiplied, in rows from the top. `create` takes them like a decoded file and throws if the count doesn't match the size.
+`create` also takes your own `{ width, height, pixels }`, 4 unpremultiplied bytes per pixel in rows from the top, and throws if the count doesn't match the size.
 
 ## HDR images
 
-A Radiance `.hdr` file holds light brighter than white, such as a panorama of the sky with the sun in it. `images.decodeHdr(bytes)` decodes it into half floats, and `create` stores them in `rgba16float`.
-
-- `decode` reads a file whose MIME type is `images.HDR`, `image/vnd.radiance`, the same way.
-- An [environment](/kit/environment/) bakes such a panorama into the light around a scene.
-- Values above 65 504, the largest half float, clamp to it. The sun in a photographed sky can be brighter.
-- The decoder reads flat and run-length encoded RGBE rows from the top, as Poly Haven and most tools write them. It throws for other orientations and for XYZE files.
+A Radiance `.hdr` file holds light brighter than white, such as a sky panorama that an [environment](/kit/environment/) bakes into light. `images.decodeHdr(bytes)`, or `decode` with MIME type `images.HDR`, decodes it into half floats, and `create` stores them in `rgba16float`. Values clamp at 65 504, below a photographed sun. The decoder reads flat and run-length RGBE rows from the top, as Poly Haven writes them, and throws for other orientations and XYZE.
 
 ## Packed HDR
 
-Some HDR files store light in 8-bit channels. RGBM, for example, stores `rgb × a × range`. Sampling such a texture interpolates the stored values, which gives the wrong light between texels whose `a` differs. `packed` converts each texel to linear light once, when the texture is created.
-
-- `packed` is any `'use gpu'` function from a stored texel to linear RGBA, and `images.rgbm(range)` is one. It reads the raw values, so it takes no `color`.
-- `'rg11b10ufloat'` takes half the memory and drops alpha. It needs the device feature `'rg11b10ufloat-renderable'`.
-- Mips, arrays and cube maps work as for any image.
+Some HDR files store light in 8-bit channels, such as RGBM's `rgb × a × range`, and sampling them interpolates wrongly where `a` differs. `packed`, a `'use gpu'` function from a raw texel to linear RGBA such as `images.rgbm(range)`, converts each texel once at creation. `'rg11b10ufloat'` halves the memory and drops alpha, given the device feature `'rg11b10ufloat-renderable'`.
 
 ## Arrays and cube maps
 
-`images.array(root, pictures)` makes a 2D array with one image per layer, such as terrain materials or an animation's frames. All layers share a size and a kind. Sample a view of `d.texture2dArray(d.f32)` with the layer index.
-
-`images.cube(root, faces)` makes a cube map from six square faces in WebGPU's order: +x, −x, +y, −y, +z, −z. Sample a view of `d.textureCube(d.f32)` with a direction.
+`images.array(root, pictures)` makes a 2D array, one image per layer, sampled through `d.texture2dArray(d.f32)` with the layer index. `images.cube(root, faces)` makes a cube map from six square faces in WebGPU's order, +x, −x, +y, −y, +z, −z, sampled through `d.textureCube(d.f32)` with a direction.
 
 ## Samplers
 
-`images.sampler(root, options)` filters linearly within and between mip levels and repeats past the edge. `wrap` takes WebGPU's address modes, such as `'clamp-to-edge'`. `anisotropy` sharpens surfaces seen at grazing angles, up to 16 samples. WebGPU allows it only with linear filtering, so `filter: 'nearest'` uses one sample.
+`images.sampler(root, options)` filters linearly across mips and repeats past the edge. `wrap` takes WebGPU's address modes; `anisotropy`, up to 16, sharpens grazing surfaces, and needs linear filtering.
 
 ## On React Native
 
-React Native's `createImageBitmap` runs on the JS thread only, and a scene on a worker has none. Decode PNG, JPEG and WebP files on the JS thread with `images.decodeBitmap`, then pass the bitmaps to the scene, where `create` takes them. A `Decode` of your own, such as one built on Skia, can return `{ width, height, pixels }` instead: pass it to `decode` as its second argument.
+React Native's `createImageBitmap` runs only on the JS thread. Decode there with `images.decodeBitmap` and pass the bitmaps to the scene, or give `decode` a `Decode` of your own, such as Skia's, returning `{ width, height, pixels }`. `decodeHdr` runs on any thread.
 
-React Native's decoder premultiplies alpha and then divides it back, so colour where alpha is near 0 is lost. It also ignores `colorSpaceConversion: 'none'`, so a colour profile in the file can change the bytes. Keep data out of alpha here, or decode to pixels with your own `Decode`. For packed HDR, use an encoding that leaves alpha at 255 rather than RGBM, or a `.hdr` file.
-
-`decodeHdr` is plain JavaScript and runs on any thread, the worker included.
+React Native's decoder premultiplies alpha and divides it back, losing colour near alpha 0, and ignores `colorSpaceConversion: 'none'`. Keep data out of alpha, decode with your own `Decode`, and pack HDR with alpha at 255 rather than RGBM.
 
 ## Limits
 
@@ -106,14 +90,14 @@ React Native's decoder premultiplies alpha and then divides it back, so colour w
 
 ## Baker
 
-Some textures are a function of position: a sunset behind the dominoes, food that a slime mould smells, a slider's distance field, the shadows props cast on a floor. Computing such a function in every shader that reads it costs too much, so you bake it into a texture when its inputs change. `images.baker` takes the function and the texture, and writes every texel in your frame.
+Some textures are a function of position, such as a sunset behind the dominoes or the shadows props cast on a floor. Rather than compute it in every shader, bake it when its inputs change: `images.baker` takes the function and the texture and writes every texel in your frame.
 
 <BakedTexels />
 
 ```ts twoslash
-import { tgpu } from 'typegpu';
-import { frames } from '@typegpu/kit';
-const root = await tgpu.init();
+import type { TgpuRoot } from 'typegpu';
+import type { Frame } from '@typegpu/kit';
+declare const root: TgpuRoot, frame: Frame;
 // ---cut---
 import { d, std } from 'typegpu';
 import { images } from '@typegpu/kit';
@@ -131,33 +115,24 @@ const baking = images.baker(root, rings, {
   },
 });
 
-frames.create(root, (frame) => {
-  baking.record(frame.encoder); // after `sun` moves
-});
+baking.record(frame.encoder); // after `sun` moves
 ```
 
-- `texel` receives `uv` from 0 to 1 across the texture from its top-left corner, at the centre of the texel it returns, and the array layer.
-- It can read buffers, uniforms and textures, and carry fills with `pipe`, as the jelly world's floor reads its props: `tgpu.fn(cast).pipe(world.inject())`.
-- `record` writes the first mip level. Record [`mipmaps`](/kit/images/#mipmaps) after it for the smaller ones.
-
-A texture with `storage` usage fills in a compute pass, the one you give or one of its own on the encoder. A texture without it, such as an `rgba8unorm-srgb` one that no kernel can write, fills in a render pass per array layer, so `record` takes the encoder.
-
-### Limits
-
-- The texture is a single-sampled 2D colour texture that holds floats, and `texel` returns a `vec4f`; a format with fewer channels keeps the first ones. `create` throws on another, naming the property.
+- `texel` receives the texel centre's `uv`, 0 to 1 from the top-left, and the array layer, and returns a `vec4f`, of which a format keeps its channels. It can read resources and carry fills with `pipe`, as in `tgpu.fn(cast).pipe(world.inject())`.
+- `record` writes the first mip level; record [`mipmaps`](/kit/images/#mipmaps) after it. A `storage` texture fills in a compute pass, yours or its own; any other, such as `rgba8unorm-srgb`, in a render pass per layer, so `record` takes the encoder. The texture is a single-sampled 2D float colour texture; `create` throws on another, naming the property.
 
 ## Mipmaps
 
 <Module id="kit/mipmaps" />
 
-A texture you draw into, such as an atlas or a depth buffer, has only its first level. Sampling it small needs the smaller levels averaged from it, and an occlusion test needs each level to keep the farthest depth under it, so one texel answers for a whole block of the screen. `mipmaps.create` fills the levels from your `'use gpu'` function of each 2×2 block, in the encoder or compute pass of your frame.
+A texture you draw into, such as an atlas or a depth buffer, has only its first level. Sampling needs averaged smaller levels, and an occlusion test needs each to keep the farthest depth under it. `mipmaps.create` fills them from your `'use gpu'` function of each 2×2 block, in your frame's encoder or compute pass.
 
 <MipLevels />
 
 ```ts twoslash
-import { tgpu } from 'typegpu';
-import { frames } from '@typegpu/kit';
-const root = await tgpu.init();
+import type { TgpuRoot } from 'typegpu';
+import type { Frame } from '@typegpu/kit';
+declare const root: TgpuRoot, frame: Frame;
 // ---cut---
 import { mipmaps } from '@typegpu/kit';
 
@@ -175,39 +150,22 @@ const pyramid = mipmaps.create(
   { combine: mipmaps.largest, source: { output: depth } },
 );
 
-frames.create(root, (frame) => {
-  // ... the depth prepass
-  const compute = frame.encoder.beginComputePass();
-  pyramid.record(compute);
-  // ... the kernel that culls what the depth hides
-  compute.end();
-});
+// After the depth prepass, before the kernel that culls what it hides
+const compute = frame.encoder.beginComputePass();
+pyramid.record(compute);
+compute.end();
 ```
 
 ### Combining
 
-`combine` takes the block's four texels as `vec4f`, left to right and then top to bottom, and returns the texel below them. The module exports three:
-
-- `mipmaps.mean` averages them, the filter for textures you sample.
-- `mipmaps.largest` and `mipmaps.smallest` keep the largest or smallest per channel, such as the farthest depth with depth that grows away from the eye.
-
-A function of your own can weigh the texels by their alpha, so empty texels around a cutout leave its colour alone.
+`combine` takes the block's four texels as `vec4f`, left to right then top to bottom, and returns the texel below. `mipmaps.mean` averages, for textures you sample; `mipmaps.largest` and `mipmaps.smallest` keep the extreme per channel, such as the farthest depth. Your own can weigh texels by alpha, so empty texels around a cutout leave its colour alone.
 
 ### Odd sizes
 
-By default, halving an odd side drops its last row or column. For an occlusion test this can hide a visible object. Set `coverage: 'conservative'` with `mipmaps.largest` or `mipmaps.smallest` to include every texel whose area overlaps the output texel. A function of your own works too if it gives the same result in any order or grouping and with repeated texels, such as one that keeps the smallest in red and the largest in green. `mipmaps.mean` throws.
-
-When 5 columns shrink to 2, the first result reads columns 0 through 2 and the second reads 2 through 4. The same rule applies to rows, so a 5×3 level gives two 3×3 blocks. With a separate `source`, give level 0 at least half its width and height, rounded down.
+Halving an odd side drops its last row or column, which can make an occlusion test hide a visible object. `coverage: 'conservative'` includes every overlapping texel, so 5 columns shrink to 2 reading columns 0–2 and 2–4. It takes `mipmaps.largest`, `mipmaps.smallest` or your own function that is order-independent and idempotent; `mipmaps.mean` throws. With a separate `source`, give level 0 at least half its size, rounded down.
 
 ### Levels and passes
 
-Level 0 is yours to draw or write, and `record` fills level 1 and on from it. With `source`, `record` fills level 0 too, from that texture's blocks. A source larger than two texels per texel of level 0 leaves its far part out; one smaller repeats its last row and column.
+`record` fills level 1 and on from your level 0, and with `source` level 0 too, from that texture's blocks; a larger source's far part is left out and a smaller one repeats its edge. Levels fill as a [baker](/kit/images/#baker)'s texture does: a dispatch per level with `storage` usage, else a render pass per level and layer, as for the [impostors](/kit/impostors/) atlas.
 
-Levels fill as a [baker](/kit/images/#baker)'s texture does: one dispatch per level for a texture with `storage` usage, and otherwise a render pass per level and array layer, such as for the `rgba8unorm-srgb` atlas of [impostors](/kit/impostors/). Both fill every array layer of a level.
-
-Pass a handle to `mipmaps.create` and to its optional `source`. For a fixed texture wrap it in `{ output: texture }`. For a [target](/kit/targets/) pass the target itself. The next `record` follows its replacement after a resize.
-
-### Limits
-
-- The texture and `source` are single-sampled 2D textures with `sampled` usage that hold floats, and `source` has the texture's array layers. A depth `source` reads its depth. `create` throws on another, naming the property.
-- A level of odd size leaves the last row or column of the level above out, unless you set [`coverage`](#odd-sizes).
+Pass `{ output: texture }` for a fixed texture or a [target](/kit/targets/) itself, which `record` follows after a resize. Both textures are single-sampled 2D float textures with `sampled` usage and the same layers; a depth `source` reads its depth. `create` throws on another, naming the property.

@@ -8,7 +8,7 @@ import StarterScene from '../../components/viz/StarterScene.astro';
 
 <StarterScene scene="lit" />
 
-TypeGPU Kit is a set of GPU modules on [TypeGPU](https://typegpu.com). Each module borrows your root and records into the frame you write, so you stay in control of the loop, the passes and their order. Start with a lit box and its shadow, then plug in more modules as your scene grows.
+TypeGPU Kit is a set of GPU modules on [TypeGPU](https://typegpu.com) that borrow your root and record into the frame you write, so the loop, passes and their order stay yours. Start with a lit box and its shadow and plug in more as the scene grows.
 
 ## Create a project
 
@@ -27,15 +27,13 @@ Pass `--scene <name>` to skip the prompt (with npm, put `--` before it). Adding 
 
 ## Make three edits
 
-Open `src/scene.ts`. Three one-line edits show how the pieces connect:
+Three one-line edits to `src/scene.ts` show how the pieces connect:
 
 ```ts twoslash title="src/scene.ts"
-import { cameras, instances, lighting, meshPool, type Surface } from '@typegpu/kit';
+import { instances, lighting, meshPool } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
 import type { TgpuRoot } from 'typegpu';
 declare const root: TgpuRoot;
-declare const surface: Surface;
-const view = cameras.orbit(root, { size: surface, target: [0, 0, 0], distance: 6 });
 const pool = meshPool.create(root, { capacity: 1 });
 const box = pool.add(meshes.box());
 // ---cut---
@@ -52,40 +50,17 @@ things.add(box, { position: [1.5, 0.35, -0.6], scale: [0.7, 0.7, 0.7], color: [0
 things.add(box, { position: [0, -0.1, 0], scale: [8, 0.2, 8], color: [0.14, 0.15, 0.18] });
 ```
 
-Save the file and Vite reloads. The second box casts its own shadow without any extra shadow code because both boxes share the same renderer.
+Save, and Vite reloads. The second box casts its own shadow because both boxes share one renderer.
 
 ## Read the five lines of a frame
 
 Every frame runs the `frame()` function returned by `createScene`:
 
 ```ts twoslash title="src/scene.ts"
-import {
-  cameras,
-  instances,
-  lighting,
-  meshPool,
-  passes,
-  targets,
-  type Frame,
-  type Surface,
-} from '@typegpu/kit';
-import type { TgpuRoot } from 'typegpu';
-declare const root: TgpuRoot;
-declare const surface: Surface;
-const view = cameras.orbit(root, { size: surface, target: [0, 0, 0], distance: 6 });
-const light = lighting.create(root, { shadow: { extent: 12 } });
-const pool = meshPool.create(root, { capacity: 1 });
-const things = instances.create(root, pool, { capacity: 2 });
-const renderer = things.renderer();
-const screen = targets.create(root, surface, {
-  color: { format: surface.format, samples: 4 },
-  depth: { format: 'depth24plus', samples: 4 },
-});
-const scene = passes
-  .create(root, { color: screen.color, resolve: surface, depth: screen.depth, camera: view })
-  .beneath(light.inject());
-const shown = scene.add(renderer);
-const cast = light.shadow.add(renderer);
+import type { cameras, Frame, instances, Lighting, passes } from '@typegpu/kit';
+declare const view: cameras.OrbitCamera, scene: passes.Description, screen: { fit(): void };
+declare const light: Lighting & { shadow: NonNullable<Lighting['shadow']> };
+declare const things: ReturnType<typeof instances.create>, shown: passes.Drawn, cast: passes.Drawn;
 // ---cut---
 function frame(frame: Frame) {
   view.update(frame.dt);
@@ -98,15 +73,15 @@ function frame(frame: Frame) {
 
 - `view.update(frame.dt)` eases the orbit camera towards where you dragged it.
 - `screen.fit()` resizes the colour and depth targets when the canvas size changes.
-- `things.flush()` uploads any rows that changed since the last frame.
+- `things.flush()` uploads the rows that changed since the last frame.
 - `light.shadow.record(frame, cast)` draws the boxes from the sun into the shadow map.
-- `scene.record(frame, shown)` draws the lit boxes onto the screen, reading that shadow map.
+- `scene.record(frame, shown)` draws the lit boxes, reading that shadow map.
 
-Everything runs in the order you write it, into one command encoder the host submits when `frame` returns.
+Everything runs in the order you write it, into one encoder the host submits when `frame` returns.
 
 ## Host a scene
 
-`src/scene.ts` exports `createScene(root, surface)` and holds no loop or page code, so the same scene runs on the web, on React Native and in tests. `src/index.ts` hands it to `web.host`, which creates the root, surface and animation loop and connects orbit controls:
+`src/scene.ts` exports `createScene(root, surface)` with no loop or page code, so it runs on the web, React Native and in tests. `src/index.ts` hands it to `web.host`, which creates the root, surface and loop and connects orbit controls:
 
 ```ts twoslash title="src/index.ts"
 // @filename: scene.ts
@@ -128,7 +103,7 @@ web.host(createScene, {
 });
 ```
 
-See the [hosting page](/kit/web/#hosting) for passing controls from the page, handling pointer input and hosting on React Native.
+The [hosting page](/kit/web/#hosting) covers page controls, pointer input and React Native.
 
 ## Where to go next
 

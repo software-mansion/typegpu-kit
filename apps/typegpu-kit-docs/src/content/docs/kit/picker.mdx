@@ -9,7 +9,7 @@ import Bridge from '../../../components/site/Bridge.astro';
 import Rules from '../../../components/site/Rules.astro';
 import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 
-Wisps move on the GPU, so the CPU needs their positions to find one under a finger. Reading all positions copies the whole set and adds a frame or two of delay. A picking kernel instead projects every candidate with your camera and selects the nearest within reach. It returns one index. Later kernels can use that index in the same frame, before it reaches the CPU.
+Finding a GPU-moved wisp under a finger by reading every position back copies the set and lags a frame or two. A picking kernel projects every candidate with your camera and returns the nearest within reach as one index, which later kernels use in the same frame.
 
 <Hidden card="star-map">
   <ExampleFigure
@@ -31,13 +31,10 @@ Wisps move on the GPU, so the CPU needs their positions to find one under a fing
 </Bridge>
 
 ```ts twoslash
-import { d, tgpu } from 'typegpu';
-import { cameras, frames, picker } from '@typegpu/kit';
-import * as web from '@typegpu/kit/web';
-const root = await tgpu.init();
-const canvas = document.querySelector('canvas')!;
-const surface = web.surface(root, canvas);
-const view = cameras.orbit(root, { size: surface, target: [0, 0, 0], distance: 12 });
+import { d, type TgpuRoot } from 'typegpu';
+import { picker, type cameras, type Frame, type Surface } from '@typegpu/kit';
+declare const root: TgpuRoot, surface: Surface, view: cameras.View, frame: Frame;
+declare const canvas: HTMLCanvasElement;
 const wisps = root.createReadonly(d.arrayOf(d.vec3f, 512));
 declare function select(wisp: number | null): void;
 // ---cut---
@@ -56,83 +53,53 @@ canvas.addEventListener('pointerup', (event) => {
   tap = [event.offsetX / canvas.clientWidth, event.offsetY / canvas.clientHeight];
 });
 
-frames.create(root, (frame) => {
-  const compute = frame.encoder.beginComputePass();
-  // ... the steps that move the wisps
-  if (tap) hits.pick(compute, ...tap);
-  compute.end();
-  hits.result.capture(frame);
-  tap = undefined;
+// Each frame
+const compute = frame.encoder.beginComputePass();
+if (tap) hits.pick(compute, ...tap); // after the steps that move the wisps
+compute.end();
+hits.result.capture(frame);
+tap = undefined;
 
-  const found = hits.result.take(); // undefined until a pick comes back
-  if (found !== undefined) select(found);
-});
+const found = hits.result.take(); // undefined until a pick comes back
+if (found !== undefined) select(found);
 ```
 
 <Rules>
 
-- **The point** `x` and `y` run from 0 to 1 across the view from its top-left corner, as a host's `pointing` and a camera's `rayAt` take them.
-- **Reach** `settings.reach` is a distance in points. The picker reads `size` and its `pixelRatio` at each pick, as [text](/kit/text/) does, so reach stays the same when a window moves between screens. Without a `pixelRatio`, a point is a pixel.
-- **Candidates** A candidate is within reach when its centre is within `reach` points, plus its `radius` as it looks from the eye. One behind the eye, or one `alive` turns down, is never picked.
-- **One pick** `pick` writes the point and clears the result with queue writes, so a frame picks once. A second pick into the same pass replaces the point and records no second dispatch.
-- **The result** `result` is a [readback](/kit/readback/) of the candidate's index, or `null` for nothing. Capture it after the pass that picks. Without `hz`, each tap comes back once, a frame or two later.
+- **The point** `x` and `y` run 0 to 1 from the view's top-left, as a host's `pointing` and a camera's `rayAt` take them.
+- **Reach** `settings.reach`, in points of `size`'s `pixelRatio` read at each pick, as [text](/kit/text/) does. A candidate is within reach when its centre is, plus its projected `radius`; one behind the eye or turned down by `alive` never is.
+- **One pick** a frame: `pick` queue-writes the point and clears the result, so a second pick in the pass replaces the point.
+- **The result** is a [readback](/kit/readback/) of the index, or `null`, captured after the picking pass; without `hz` each tap comes back once.
 
 </Rules>
 
 ## Which one
 
-Several candidates can be within reach. `rank` is a `'use gpu'` function that maps a `picker.Candidate` to a number from 0 to 1. The lowest rank wins. Ties go to the lower index. A candidate holds.
+`rank` maps a `picker.Candidate` to 0 to 1, lowest winning and ties going to the lower index. A candidate holds its `index`, `gap` from the point as a fraction of the screen diagonal, linear `depth` from near to far, world `position` and the `ray` through the point, as `cameras.rayOf` gives it. `picker.byPointer`, the default, ranks by `gap`, for wisps under a finger; `picker.byEye` by `depth`, for overlapping stars; a rank reading a uniform switches, as the star map's `nearest` does.
 
-- `index`;
-- `gap`, from the point to its centre on the screen, as a fraction of the screen's diagonal;
-- `depth`, 0 at the near plane and 1 at the far, in equal steps of distance;
-- `position`, its centre in the world;
-- `ray`, the ray through the point, as `cameras.rayOf` gives it.
-
-`picker.byPointer`, the default, ranks by `gap`, for wisps a finger covers. `picker.byEye` ranks by `depth`, the one in front, for a hover among stars that overlap on the screen.
-
-A rank that reads a uniform switches between them without a new picker, as the star map's `nearest` does.
-
-`radius`, in world units, makes a big candidate easier to hit, and grows on the screen as it comes closer. One picker spans every kind of object a pointer can land on. Give each kind a range of indices, and the best rank of any kind wins. Here guns follow the wisps and are wider.
-
-The picker kernel compiles these callbacks. They can read `cameras.current.$` and any instance's members, such as `stars.gpu.position`. Candidates in a table take its capacity, `alive` and span from `stars.live()`: `picker.create(root, { camera: view, ...stars.live(), size, position })`.
-
-If you supply `span`, the first pick in a pass reads it once and keeps it between 0 and `capacity`. Only indices below that count reach `alive` and the other callbacks. A span of zero clears the result without a dispatch. Moving the point again in the same pass keeps the first span.
+`radius`, in world units, makes big candidates easier to hit. One picker spans every kind a pointer can land on, each with a range of indices. Callbacks can read `cameras.current.$` and instance members; a table's candidates take `...stars.live()`. The first pick in a pass reads `span` once, clamped to `capacity`, and a zero span clears the result without a dispatch.
 
 ## Exact shapes
 
-A centre and a radius only approximate a tall or long candidate, and reach admits candidates the pointer is only near. A negative rank turns a candidate down, so `rank` can test the real shape against `candidate.ray`. Returning the distance along the ray also puts the nearest hit first. Here each wisp is a ball, picked only where the ray passes through it.
-
-For a box or a capsule, return where the ray enters it, as a fraction of a distance nothing lies beyond. Only candidates within reach are ranked, so `radius` must cover the shape.
-
-For a finger, return half the hit's rank and `0.5 + candidate.gap * 0.5` for a miss in place of the negative number, so hits come first and reach still finds a candidate when the ray meets none. A miss then ranks by the gap to its centre, which suits compact shapes.
+A negative rank turns a candidate down, so `rank` can test the real shape against `candidate.ray`, returning where the ray enters a ball, box or capsule as a fraction of the farthest distance, with `radius` covering the shape. For a finger, return half the hit's rank, and `0.5 + candidate.gap * 0.5` for a miss, so hits come first but a near miss still counts.
 
 ## In the same frame
 
-`hits.found()` is the candidate the last pick found, or `picker.none`, in any shader. `hits.ray()` is the ray of that pick, in a pipeline piped with the camera, for a kernel that needs where the pick landed or which way to push. A kernel after `pick` sees this frame's pick, so a tapped wisp lights up the frame the tap lands.
+`hits.found()` is the last pick's candidate, or `picker.none`, in any shader, and `hits.ray()` its ray, given the camera, so a tapped wisp lights up the frame the tap lands.
 
 ## Hovering
 
-For hovering, pick every frame and set `hz` to control readback. Only captures due at that rate copy the result. The star map reads at 20 Hz. `result.latest` holds the newest completed read, a frame or two behind. `result.latestFrame` identifies the frame that picked it. `take()` returns each completed read once.
-
-When the pointer leaves, call `hits.clear()` and stop picking. `found()` returns `none` from then on, and the next capture reads `null`, without a dispatch.
+Pick every frame and set `hz` for the readback rate, 20 Hz in the star map. `result.latest` holds the newest read, `result.latestFrame` its frame, and `take()` each read once. When the pointer leaves, call `hits.clear()` and stop picking: `found()` gives `none` and the next capture `null`.
 
 ## Many at once
 
-A picker finds one candidate. To select everything inside a dragged box, list the candidates with [live lists](/kit/lists/), whose `alive` can be any test, such as whether a centre lies between two corners of the screen.
-
-Write the corners into `box` and record `selected.compact(pass)` in each frame that drags. `selected.count(0)` and `selected.slot(0, i)` give the selection to any shader, `selected.dispatch` runs a kernel over it, and a readback of `selected.slots`, with its count in `selected.args`, brings it to the CPU.
-
-## On the CPU
-
-For a few candidates already on the CPU, use the camera's [projection](/kit/cameras/#on-the-cpu) to compare their screen positions without a kernel.
+To select everything in a dragged box, list candidates with [live lists](/kit/lists/) whose `alive` tests the centre against the corners, compacting each dragging frame; `selected.count(0)` and `selected.slot(0, i)` serve shaders, and reading back `selected.slots` and `selected.args` the CPU. For a few candidates already on the CPU, compare their [projections](/kit/cameras/#on-the-cpu).
 
 ## Limits
 
 <Rules>
 
-- **Rank precision** Rank and index share one `u32`, which leaves rank about 2^(32 − ceil(log2 `capacity`)) levels, at most 2^24. That is 4 096 levels at a capacity of 2^20 and 256 at 2^24. Closer ranks tie, so a very large capacity ranks coarsely.
-- **Second pointer** A second pointer needs a picker of its own.
-- **Capacity** A pick runs a thread a candidate, 64 to a workgroup, so `create` throws past 64 times the device's `maxComputeWorkgroupsPerDimension`: 4 194 240 candidates at WebGPU's default.
+- **Rank precision** Rank and index share a `u32`, leaving 2^(32 − ceil(log2 `capacity`)) levels, at most 2^24: 4 096 at a capacity of 2^20. Second pointer needs its own picker.
+- **Capacity** `create` throws past 64 × `maxComputeWorkgroupsPerDimension`, 4 194 240 by default.
 
 </Rules>

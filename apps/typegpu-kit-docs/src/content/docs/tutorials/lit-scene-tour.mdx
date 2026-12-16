@@ -9,9 +9,7 @@ readFirst:
 import Beat from '../../../components/viz/Beat.astro';
 import StarterScene from '../../../components/viz/StarterScene.astro';
 
-Walk through a complete shadowed 3D scene from top to bottom, then add HDR light, bloom and a tone curve. Each beat explains the next lines of `src/scene.ts` and introduces one module. You need no WebGPU background.
-
-To edit along, [create a project](/getting-started/#create-a-project) and pick **lit** in the prompt. The starter already renders the complete Part 1 scene below, so every **Try** edits your running `src/scene.ts` right away.
+Walk through a shadowed 3D scene top to bottom, then add HDR light, bloom and a tone curve, one module per beat of `src/scene.ts`, with no WebGPU background needed. To edit along, [create a project](/getting-started/#create-a-project) with **lit**: it already renders Part 1, so every **Try** edits your running scene.
 
 ## Part 1: a lit box with a shadow
 
@@ -27,9 +25,7 @@ To edit along, [create a project](/getting-started/#create-a-project) and pick *
   says="The scene function opens with an orbit camera six units from the origin and a sun that casts shadows."
 >
 
-A scene needs a viewpoint and a light. Both are modules that borrow your `root`, the handle on the GPU device.
-
-[`cameras.orbit`](/kit/cameras/) circles `target` with angles in radians. [`lighting.create`](/kit/lighting/) adds the sun and sky: `sunDirection` points toward the sun, and `extent` sets the shadow width (12 units covers the whole slab).
+A viewpoint and a light are modules borrowing your `root`, the handle on the GPU device. [`cameras.orbit`](/kit/cameras/) circles `target` with angles in radians; [`lighting.create`](/kit/lighting/) adds the sun and sky, with `sunDirection` toward the sun and a 12-unit shadow `extent` covering the slab.
 
 **Try** In `src/scene.ts`, change the first number of `sunDirection` to `0.6` and save: the shadow swings to the other side.
 
@@ -45,9 +41,7 @@ A scene needs a viewpoint and a light. Both are modules that borrow your `root`,
   says="One box mesh is drawn as two instances, an orange box and a wide grey slab under it."
 >
 
-The box and the slab have the same shape, so the GPU stores that shape once. [`meshPool`](/kit/meshes/#mesh-pool) holds its vertices, and [`instances`](/kit/instances/) holds a row for each copy with its position, scale and colour.
-
-The slab is the same box, scaled wide and flat. `things.renderer()` draws every row, so another box is another `add` and no new drawing code.
+The box and the slab share a shape, stored once in a [`meshPool`](/kit/meshes/#mesh-pool), and [`instances`](/kit/instances/) holds a row per copy with position, scale and colour. `things.renderer()` draws every row, so another box is just another `add`.
 
 **Try** Raise the `capacity` of `things` to 3 and add a box at `[1.5, 0.5, 0]`. Its shadow comes with it.
 
@@ -63,9 +57,7 @@ The slab is the same box, scaled wide and flat. `things.renderer()` draws every 
   says="Targets hold colour and depth, a pass description joins them to the camera and the light, and the renderer is added to the pass and to the sun's shadow."
 >
 
-So far nothing says where the picture goes. [`targets`](/kit/targets/) makes the textures to draw into: colour, and depth so near things hide far ones. Four samples a pixel smooth the edges.
-
-[`passes.create`](/kit/passes/) joins those textures, the camera and the light. The renderer is added twice, once to the scene and once to the shadow, which sees the same boxes from the sun.
+[`targets`](/kit/targets/) makes the textures to draw into, colour and depth, four samples a pixel for smooth edges. [`passes.create`](/kit/passes/) joins them to the camera and light, and the renderer is added to the scene and to the shadow, which sees the same boxes from the sun.
 
 **Try** Add `clearColor: [0.02, 0.03, 0.08, 1]` beside `camera`. The background turns deep blue.
 
@@ -81,21 +73,17 @@ So far nothing says where the picture goes. [`targets`](/kit/targets/) makes the
   says="Each frame updates the camera, fits the targets, uploads changed rows, then records the shadow and the scene, and destroy frees what the scene made."
 >
 
-The lines so far run once. `frame` runs for every picture, in the order you write it: move the camera, fit the targets to the canvas, upload changed rows, then draw.
-
-The shadow comes before the scene because the scene reads it. No module hides that order, so you can put a pass of your own anywhere in it. `destroy` [frees what the scene made](/concepts/modules/#freeing-what-a-scene-made).
+`frame` runs for every picture in the order you write: move the camera, fit the targets, upload changed rows, draw the shadow, then the scene that reads it. No module hides that order, so a pass of your own goes anywhere. `destroy` [frees what the scene made](/concepts/modules/#freeing-what-a-scene-made).
 
 **Check** What if you swapped the last two calls of `frame`? The scene would read the shadow from the frame before.
 
 </Beat>
 
-You can now light a scene, shadow it and read its frame from top to bottom.
-
 ## Part 2: light brighter than the screen
 
 <StarterScene scene="finished" />
 
-This is the same scene, with a few lines changed and two modules added. To edit along, replace your `src/scene.ts` with the file under the last beat.
+The same scene with two modules added. To edit along, replace `src/scene.ts` with the file under the last beat.
 
 <Beat
   n={5}
@@ -107,12 +95,7 @@ This is the same scene, with a few lines changed and two modules added. To edit 
   says="The box emits light above 1, the pass resolves into a floating-point target that keeps it, and bloom reads that target."
 >
 
-A screen stops at white, so brighter light is lost unless you keep it. Four changes keep and use it:
-
-- `emission` gives the box light of its own, with red at 2.
-- `color` becomes `rgba16float`, which holds values above 1.
-- The pass resolves into `hdr`, a texture other passes can read, in place of the canvas.
-- [`bloom.create`](/kit/finish/#bloom) blurs what is brighter than 1 into a glow.
+A screen stops at white, so brighter light needs keeping: `emission` gives the box red light at 2, `color` becomes `rgba16float` to hold values above 1, the pass resolves into the readable `hdr` instead of the canvas, and [`bloom.create`](/kit/finish/#bloom) blurs what is brighter than 1 into a glow.
 
 **Try** Change `emission` to `[6, 1.2, 0.3]`. The glow spreads and the box stays the same size.
 
@@ -128,19 +111,12 @@ A screen stops at white, so brighter light is lost unless you keep it. Four chan
   says="The final pass adds the glow, applies a tone curve and writes the canvas, recorded after the scene and the bloom."
 >
 
-The scene now lands in `hdr`, so something has to bring it to the canvas. [`finish.create`](/kit/finish/) makes the last pass. It adds the glow and bends bright light into the range a screen shows through a tone curve, so highlights fade instead of clipping.
-
-The frame gains two lines at its end, and `glow` joins `destroy`.
+[`finish.create`](/kit/finish/) brings `hdr` to the canvas, adding the glow and bending bright light through a tone curve so highlights fade instead of clipping. The frame gains two lines, and `glow` joins `destroy`.
 
 **Try** Import `tone` from `@typegpu/kit` and add `tone: tone.aces` beside `glow`. The brightest colours lean towards white.
 
 </Beat>
 
-You can now take a scene from an empty function to a finished frame, and you know what each line of its file is for.
-
 ## Next
 
-- Add [ambient occlusion](/kit/ao/) for soft contact shadows, or [TAA](/kit/taa/) for smoother edges. Both read the targets you set up here.
-- [Starter scenes](/starter-scenes/) has both files whole, with a full-screen shader and a particle simulation.
-- [Domino run](/tutorials/domino-run/) builds a larger 3D scene whose motion runs on the GPU.
-- [How the kit works](/concepts/how-the-kit-works/) explains the frame loop and how modules connect.
+Add [ambient occlusion](/kit/ao/) or [TAA](/kit/taa/) over these targets, see both files whole in [Starter scenes](/starter-scenes/), build a GPU-driven scene in [Domino run](/tutorials/domino-run/), or read [How the kit works](/concepts/how-the-kit-works/).

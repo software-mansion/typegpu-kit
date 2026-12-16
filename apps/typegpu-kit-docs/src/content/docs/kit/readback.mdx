@@ -9,7 +9,7 @@ import Rules from '../../../components/site/Rules.astro';
 import ReadbackTimeline from '../../../components/viz/ReadbackTimeline.astro';
 import CountersTimeline from '../../../components/viz/CountersTimeline.astro';
 
-The GPU executes commands after the CPU records them. A result such as the object under a cursor therefore reaches the CPU in a later frame. TypeGPU's `buffer.read()` creates a staging buffer, submit and promise per call. A **readback** reuses a ring of staging buffers, records copies in your frame's encoder and maps them after submit.
+The GPU runs commands after the CPU records them, so a result such as the object under a cursor reaches the CPU a frame or more later. Where TypeGPU's `buffer.read()` makes a staging buffer, submit and promise per call, a **readback** reuses a ring of staging buffers, records copies into your frame's encoder and maps them after submit.
 
 <Hidden card="sph-sculpt">
   <ReadbackTimeline />
@@ -49,28 +49,22 @@ function* react() {
 
 <Rules>
 
-- **Busy buffers** While every staging buffer is mapping, it is skipped and tried again next frame.
-- **Cadence** Record the pass that fills the buffer every frame and let `hz` pick the frames that copy; a pass that counts costs microseconds. Gating that pass with a clock of your own makes two cadences that disagree, so a copy can land in a frame the pass skipped.
-- **Once a frame** A frame captures once; a second call does nothing.
-- **Unsubmitted frames** A frame that is never submitted hands its reads to the next capture.
+- **Busy buffers** While every staging buffer is mapping, the capture waits for the next frame. A frame captures once, and an unsubmitted frame hands its reads to the next capture.
+- **Cadence** Record the filling pass every frame and let `hz` pick the copies; gating it with a clock of your own makes two cadences that disagree.
 
 </Rules>
 
 ### With your own encoder
 
-Wrap the encoder with [`frames.manual()`](/kit/frames/#an-encoder-you-own). Call `capture(frame)` after the last write you want to see. Settle the frame after submission or discard so the reader can map or release its slot.
+Wrap it with [`frames.manual()`](/kit/frames/#an-encoder-you-own), capture after the last write you want, and settle the frame after submitting or discarding so the slot maps or frees.
 
 ## Reading
 
-- Reads return the buffer's value transformed by `decode`, if supplied. If `decode` throws, reads waiting on that copy fail with its error.
-- Two callers of `take()` split the values. If both need every value, have each read `latest` and track `latestFrame`.
-- In a [coroutine](/kit/coroutines/), wait for `next()` with `yield* coroutines.until(probe.next())`.
-- A [picker](/kit/picker/)'s `pick` calls `request()` for its own copy.
-- For counters that only increase, compare each read with the last value to handle late or repeated reads. [Counters](#counters) does that for named counters.
+Reads return the value through `decode`, if given, whose throw fails the reads on that copy. Two `take()` callers split values, so each should read `latest` and track `latestFrame` instead. A [picker](/kit/picker/)'s `pick` calls `request()` for its own copy. For counters that only grow, compare reads with the last value, as [counters](#counters) do.
 
 ## Reading bytes
 
-Reads decode the whole schema into JavaScript values, one object per struct, so a large array of structs allocates thousands of objects per read. Pass `bytes: true` to skip decoding. `decode` then receives the copied bytes, which follow the schema's WGSL layout with its padding. They are valid only during the call, so read them into arrays of your own. Without `decode`, reads return a copy as an `ArrayBuffer`, so a result of any other type needs a `decode` that makes it.
+Decoding the schema makes one object per struct, thousands for a large array. `bytes: true` skips it: `decode` gets the copied bytes in WGSL layout, padding included, valid only during the call, and without `decode` reads return an `ArrayBuffer` copy.
 
 ```ts twoslash
 import { d, tgpu } from 'typegpu';
@@ -93,9 +87,7 @@ const field = readback.create(root, cells, {
 
 ### Reading a range
 
-Use `as` to read a typed array or `bytes: true` to read bytes. Each staging buffer holds only the range. Each typed array owns a copy of the range, so you can keep it across captures.
-
-`offset` and `size` count bytes. Both must be multiples of 4 and of the array's element size. Omit `size` to read the rest of the buffer.
+With `as` a typed array, or `bytes: true`, staging buffers hold only the range, and each typed array owns its copy across captures. `offset` and `size` are bytes, multiples of 4 and the element size; omit `size` for the rest.
 
 ```ts twoslash
 import { d, tgpu } from 'typegpu';
@@ -104,13 +96,13 @@ const root = await tgpu.init();
 // ---cut---
 const heights = root.createBuffer(d.arrayOf(d.f32, 256 * 256 + 128 * 128)).$usage('storage');
 
-// The second level, after the first level's 256 × 256 floats
+// the second level, after the first's 256 × 256 floats
 const coarse = readback.create(root, heights, { as: Float32Array, offset: 256 * 256 * 4 });
 ```
 
 ## Reading several buffers together
 
-When a count and its rows must come from the same capture, use `readback.batch`. It records one copy per entry into one staging buffer and maps it once. A whole buffer gives its schema value. A range gives the typed array you name.
+When a count and its rows must come from one capture, `readback.batch` copies each entry, a whole buffer or a typed range, into one staging buffer mapped once:
 
 ```ts twoslash
 import { d, tgpu } from 'typegpu';
@@ -131,28 +123,18 @@ const result = await pending;
 probe.destroy();
 ```
 
-## Rate
+## Rate and staleness
 
-`hz` schedules captures at that rate and updates `latest` without a waiting read. It uses a [cadence](/kit/clock/#cadences), so the first capture is immediate.
+`hz` captures at that rate through a [cadence](/kit/clock/#cadences), first at once, updating `latest` without a waiting read.
 
-## Staleness
+- `reset()` discards earlier copies after a clear or reload; `reset(frame)` beside a clear in a frame drops them when the encoder submits, keeping later captures in it. A late map never replaces a newer `latest`, but a resolved promise keeps its value, so compare a held result with `latest`.
+- A table's changes land at the first submit after its `flush`, so compare `latestFrame` with that frame's index. Device loss rejects every map and later capture, keeping `latest`; recreate the modules on another root.
 
-- Call `reset()` after clearing a buffer or reloading a scene to discard earlier copies.
-- When you clear a buffer in a frame, call `reset(frame)` alongside the clear. It drops earlier copies only when the encoder submits. A later `capture(frame)` in that encoder still counts.
-- A late map never replaces a newer `latest`.
-- A promise that already resolved keeps its value, even if its coroutine resumes after a reset. Compare a held result with `latest`.
-- A table's changes reach the GPU at the first submit after its `flush`. Compare `latestFrame` with that frame's index when a value must be newer than a change.
-
-Device loss rejects every map. Promises waiting on a copy reject with the map's error, later captures also fail, and `latest` keeps its last value. Create the modules again on another root to recover.
-
-## Limits
-
-- A capture placed before the pass that fills the buffer reads the previous frame's value, and nothing catches that.
-- A readback reads a fixed buffer. A varying list read once, on demand, needs code of its own.
+A capture placed before the filling pass reads last frame's value unnoticed, and a readback reads one fixed buffer, not a varying list.
 
 ## Counters
 
-`readback.counters` keeps a **counter** for each kind of event, such as a hit, a kill or a pickup. It carries counts and no details: kernels add to a counter, and the CPU reads how much it grew a frame or two later. That is enough to update a score, play a sound or restart a level, none of which a kernel can do. The details of each event take a queue of your own.
+`readback.counters` keeps a **counter** per kind of event, such as a hit or a pickup. Kernels add to it and the CPU reads how much it grew a frame or two later, enough to update a score, play a sound or restart a level. Details of each event take a queue of your own.
 
 <Hidden card="falling-sand">
   <CountersTimeline />
@@ -177,7 +159,6 @@ const touch = tgpu.computeFn({
 })(({ gid }) => {
   'use gpu';
   if (gid.x >= 64) return;
-
   const offset = hero.$ - critters.$[gid.x];
   if (offset.y > 0.4 && offset.y < 0.8) contacts.add.stomps(1);
 });
@@ -198,18 +179,17 @@ frames.create(root, (frame) => {
 
 <Rules>
 
-- **Adding** `add.stomps(amount)` adds atomically, from any thread of any kernel. The amount can vary, such as a kill's reward of 1, 4 or 1000 gold.
-- **Capturing** `capture` copies counters at `hz`, 30 times per second by default. It uses a [readback](/kit/readback/) with `staging` buffers, 3 by default, and skips a capture while all are mapping. The platformer reads at 60 Hz, so the hero bounces a frame or two after a stomp.
-- **Reading** `take()` returns each counter's increase since the last `take`, once per completed read, and `undefined` between reads. `latest` holds totals since the last `clear`. Each reuses an object and updates it in place. Copy a result to keep it.
-- **Late reads** Counters only increase, so late or repeated reads lose no events. The next difference includes them. Differences use `u32` arithmetic and remain correct across a wrap at 2^32.
+- **Adding** `add.stomps(amount)` adds any amount atomically from any kernel thread.
+- **Capturing** at `hz`, 30 by default, through 3 `staging` buffers. At 60 Hz the platformer's hero bounces a frame or two after a stomp.
+- **Reading** `take()` returns each increase since the last `take`, or `undefined` between reads, and `latest` the totals since `clear`, both objects updated in place. Late or repeated reads lose nothing, and `u32` differences survive the wrap.
 
 </Rules>
 
-Use `{ per: 'frame' }` to count objects in a frame, such as the stampede's skinned horses and cards. `capture` copies when a read is due and clears counters every frame. `latest` and `take()` then return one frame's counts. Call `capture` every frame, after the passes that count.
+`{ per: 'frame' }` counts one frame's objects, such as the stampede's skinned horses: `capture`, every frame after the counting passes, clears the counters.
 
 ### Starting again
 
-`clear(frame)` sets every counter to 0 in the frame and drops earlier reads when the encoder submits. A capture recorded after the clear still counts. If you discard the frame, you keep the previous totals and gains. With a bare encoder, `clear` drops earlier reads immediately. Record it before the passes that add, as at a restart:
+`clear(frame)` zeroes the counters and drops earlier reads when the encoder submits, at once given a bare encoder; a discarded frame keeps the totals. Record it before the passes that add:
 
 ```ts twoslash
 import { tgpu } from 'typegpu';
@@ -225,9 +205,4 @@ frames.create(root, (frame) => {
 });
 ```
 
-Read `latest` to display totals such as enemies spawned, slain or through the gate. The platformer keeps its counters across restarts and ignores damage for 1.5 s, longer than a read takes to complete.
-
-### Limits
-
-- Counters omit event details such as location. Handle immediate effects on the GPU, such as squashing a critter or emitting dust. Let the CPU react to the count.
-- Per-item thresholds need separate counters. The fish tank uses its own counter array to count bites per pellet and decide on the GPU when each is eaten.
+The platformer instead keeps its counters across restarts and ignores damage for 1.5 s, longer than a read takes. Counters carry no location, so handle immediate effects such as dust on the GPU, and per-item thresholds need counters of your own, as the fish tank counts bites per pellet.
