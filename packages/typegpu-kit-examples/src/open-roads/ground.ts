@@ -6,7 +6,6 @@ import type { Aim } from './aim.ts';
 import { CELLS, STEPS, type Grid } from './grid.ts';
 import {
   BORDER,
-  cropAt,
   dusk,
   faceOf,
   groundAt,
@@ -39,8 +38,7 @@ const TileCorner = d.struct({
   position: d.vec4f,
   world: d.vec3f,
   normal: d.vec3f,
-  crop: d.vec3f,
-  state: d.vec3f,
+  state: d.vec4f,
   paint: d.u32,
   share: d.vec3f,
 });
@@ -76,9 +74,8 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
     const angle = std.mix(flip.x, flip.y, ago.$);
     const tipped = std.abs(std.sin(angle));
     const level = std.mix(here.height, here.was, ago.$);
-    const loose = std.saturate(std.max(level * 20, tipped * 4));
     const dry = 1 - std.saturate((middle.w - middle.x) * 12);
-    return d.vec4f(level * dry, angle, tipped, loose);
+    return d.vec4f(level * dry, angle, tipped, std.saturate(std.max(level * 20, tipped * 4)));
   };
 
   const listOf = (name: string, alive: (i: number) => boolean) =>
@@ -103,12 +100,8 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
   const casting = listOf('casting', (i) => {
     'use gpu';
     const h = shown.$[i];
-    return (
-      (h.look & 255) !== 0 ||
-      h.height > 0.02 ||
-      display.flipAt(i).x !== 0 ||
-      relief.steepIn(grid.cellAt(i)) > 0.15
-    );
+    const steep = relief.steepIn(grid.cellAt(i)) > 0.15;
+    return (h.look & 255) !== 0 || h.height > 0.02 || display.flipAt(i).x !== 0 || steep;
   });
   const raised = liveLists.create(root, {
     capacity: CELLS,
@@ -143,18 +136,12 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
       const away = d.vec2f(STEPS.$[here.side & 3]);
       const axis = d.vec3f(-away.y, 0, away.x);
       const flat = local.xz * std.mix(d.f32(1), CUT, card.w);
-      const placed = around(
-        d.vec3f(flat.x, std.max(v.position.y, THIN * card.w) - GROUND, flat.y),
-        axis,
-        card.y,
-      );
-      const base = std.mix(
-        std.mix(surface.x, middle.x, card.z),
-        std.mix(surface.y, middle.y, card.z),
-        ago.$,
-      );
+      const pt = d.vec3f(flat.x, std.max(v.position.y, THIN * card.w) - GROUND, flat.y);
+      const h = std.mix(surface.xy, middle.xy, card.z);
       const at = grid.worldAt(d.vec2f(cell) + 0.5);
-      const world = d.vec3f(at.x, base + card.x + card.z * 0.5, at.y) + placed;
+      const world =
+        d.vec3f(at.x, std.mix(h.x, h.y, ago.$) + card.x + card.z * 0.5, at.y) +
+        around(pt, axis, card.y);
       const n = quarterTurn(v.normal, turn);
       const slope = relief.leanIn(cell, share) * (n.y * (1 - card.z));
       const leant = std.normalize(n - d.vec3f(slope.x, 0, slope.y));
@@ -165,18 +152,12 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
         (here.look & d.u32(255 | PAVED)) === 0 &&
         here.site.farm > 0.5 &&
         middle.w <= middle.x + 0.02;
-      const plot = cropAt(cell);
-      const grow = std.select(
-        d.f32(0),
-        std.saturate((grid.now.$.time - here.at) / 0.8),
-        sown && plot.x > 0,
-      );
+      const farm = std.select(d.f32(0), std.saturate((grid.now.$.time - here.at) / 0.8), sown);
       return TileCorner({
         position: cameras.toClip(world),
         world,
         normal: around(leant, axis, card.y),
-        crop: d.vec3f(plot, grow),
-        state: d.vec3f(guess, surface.z, surface.x - surface.w),
+        state: d.vec4f(guess, surface.z, surface.x - surface.w, farm),
         paint: std.select(pool.extra.paint(vertexIndex), UNDERSIDE, v.normal.y < -0.5),
         share: d.vec3f(share, leant.y),
       });
@@ -190,7 +171,8 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
       const normal = std.normalize(c.normal + d.vec3f(0, liftY, 0));
       let ground = d.vec3f();
       if (kind === KIND.ground) {
-        ground = groundAt(c.world, wide, std.select(c.share.z, 1, bank), c.state.yz, c.crop);
+        const up = std.select(c.share.z, 1, bank);
+        ground = groundAt(c.world, wide, up, c.state.yzw, grid.cellsAt(c.world.xz));
       }
       let light = d.vec3f();
       if (c.state.x > 0.5 || kind === KIND.back) {
@@ -205,15 +187,10 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
         light = waterLit(c.world, normal, RIVER_DEPTH, d.f32(1), c.state.y);
       } else {
         const sw = SWATCHES.$[c.paint & 15];
-        const isGround = kind === KIND.ground;
+        const g = kind === KIND.ground;
         light =
-          lit(
-            std.select(sw.xyz, ground, isGround),
-            std.select(sw.w, 0.92, isGround),
-            c.world,
-            normal,
-            d.f32(1),
-          ) * shade.$;
+          lit(std.select(sw.xyz, ground, g), std.select(sw.w, 0.92, g), c.world, normal, d.f32(1)) *
+          shade.$;
       }
       const ring = aim.markAt(c.world.xz, std.saturate(2 - c.state.x));
       return Seen({ color: d.vec4f(std.mix(light, d.vec3f(1.6), ring), 1) });
@@ -245,20 +222,15 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
       );
       const opt = display.replay.cells.$[i].options;
       const mayRiver = (opt & MAY_RIVER) !== 0;
-      const riverOnly = !mayRiver && shown.$[i].site.rivers !== 0;
+      const dryOnly = !mayRiver && shown.$[i].site.rivers === 0;
+      const riverOnly = !mayRiver && !dryOnly;
       const plain = std.select(d.f32(opt & 1), 0, riverOnly);
       const roads = std.select(d.f32(std.countOneBits(opt & d.u32(ALL_DRY ^ 1))), 0, riverOnly);
       const cuts = d.vec2f(
-        std.select(plain, 1e6, !mayRiver && !riverOnly && roads === 0),
-        std.select(plain + roads, 1e6, !mayRiver && !riverOnly),
+        std.select(plain, 1e6, dryOnly && roads === 0),
+        std.select(plain + roads, 1e6, dryOnly),
       );
-      return DeckCorner({
-        position: cameras.toClip(world),
-        world,
-        normal: v.normal,
-        rise,
-        cuts,
-      });
+      return DeckCorner({ position: cameras.toClip(world), world, normal: v.normal, rise, cuts });
     },
     pixelOf: (c) => {
       'use gpu';

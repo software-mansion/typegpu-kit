@@ -24,19 +24,12 @@ export const SLAB = 0.1;
 export const THIN = GROUND - SLAB - 0.012;
 
 /** Turns a point or normal clockwise by `turn` quarter turns (0..3) without trig. */
-const QUARTERS = tgpu.const(
-  d.arrayOf(d.vec2f, 4),
-  [
-    [1, 0],
-    [0, 1],
-    [-1, 0],
-    [0, -1],
-  ].map(([x, y]) => d.vec2f(x, y)),
-);
 export const quarterTurn = (v: d.v3f, turn: number) => {
   'use gpu';
-  const q = QUARTERS.$[turn & 3];
-  return d.vec3f(v.x * q.x - v.z * q.y, v.y, v.x * q.y + v.z * q.x);
+  const t = turn & 3;
+  const p = std.select(v.xz, d.vec2f(-v.z, v.x), (t & 1) !== 0);
+  const q = std.select(p, -p, t >= 2);
+  return d.vec3f(q.x, v.y, q.y);
 };
 
 /** Turns `v` by an angle around the unit vector `axis`. */

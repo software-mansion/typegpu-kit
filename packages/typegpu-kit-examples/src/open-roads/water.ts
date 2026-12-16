@@ -2,25 +2,13 @@
 
 import { cameras, materials, passes, shading } from '@typegpu/kit';
 import { perlin2d } from '@typegpu/noise';
-import { d, std, tgpu } from 'typegpu';
+import { d, std } from 'typegpu';
 import type { Aim } from './aim.ts';
 import { STEPS, type Grid } from './grid.ts';
 import type { Ground } from './land.ts';
 import { hex, RIVER_DEPTH, waterLit } from './palette.ts';
 import type { Relief } from './relief.ts';
 import { GROUND } from './rules.ts';
-
-const QUAD = tgpu.const(
-  d.arrayOf(d.vec2i, 6),
-  [
-    [0, 0],
-    [0, 1],
-    [1, 0],
-    [1, 0],
-    [0, 1],
-    [1, 1],
-  ].map(([x, y]) => d.vec2i(x, y)),
-);
 
 const Seen = d.struct({ color: d.vec4f });
 const WaterCorner = d.struct({ position: d.vec4f, world: d.vec3f, water: d.vec3f });
@@ -31,6 +19,12 @@ const SideCorner = d.struct({
   top: d.f32,
   water: d.u32,
 });
+
+/** Unit quad corner `(0|1, 0|1)` for triangle vertex `0..5` (CCW). */
+const quadAt = (v: number) => {
+  'use gpu';
+  return d.vec2i(d.i32((d.u32(0b101100) >>> v) & 1), d.i32((d.u32(0b110010) >>> v) & 1));
+};
 
 export function createWaters(
   grid: Grid,
@@ -47,16 +41,11 @@ export function createWaters(
     at: (vertexIndex, instanceIndex) => {
       'use gpu';
       const cell = grid.cellAt(instanceIndex);
-      const q = QUAD.$[vertexIndex];
+      const q = quadAt(vertexIndex);
       let shows = false;
       let mouth = d.f32(0);
-      for (const off of tgpu.unroll([
-        [0, 0],
-        [1, 0],
-        [0, 1],
-        [1, 1],
-      ])) {
-        const near = d.vec2i(off[0], off[1]);
+      for (let k = d.u32(0); k < 4; k++) {
+        const near = d.vec2i(d.i32(k & 1), d.i32(k >>> 1));
         const corner = relief.cornerAt(cell + near);
         if (corner.w > corner.x - 0.35) shows = true;
         const beside = cell + q - near;
@@ -67,14 +56,11 @@ export function createWaters(
       const world = d.vec3f(at.x, here.w, at.y);
       const depth = here.w - here.x;
       const shelf = std.length(relief.slopeAt(cell + q));
+      const d0 = std.select(depth, std.max(depth, RIVER_DEPTH), mouth > 0);
       return WaterCorner({
         position: std.select(d.vec4f(0, 0, -1, 1), cameras.toClip(world), shows),
         world,
-        water: d.vec3f(
-          std.select(depth, std.max(depth, RIVER_DEPTH), mouth > 0),
-          depth / std.max(shelf, 0.04) + mouth,
-          here.z,
-        ),
+        water: d.vec3f(d0, depth / std.max(shelf, 0.04) + mouth, here.z),
       });
     },
     pixelOf: (c) => {
@@ -86,8 +72,9 @@ export function createWaters(
         c.water.y,
         c.water.z,
       );
-      const ring = aim.markAt(c.world.xz, d.f32(0));
-      return Seen({ color: d.vec4f(std.mix(light, d.vec3f(1.6), ring), 1) });
+      return Seen({
+        color: d.vec4f(std.mix(light, d.vec3f(1.6), aim.markAt(c.world.xz, d.f32(0))), 1),
+      });
     },
     color: passes.shaded,
     draw: (pass) => pass.draw(6, across() ** 2),
@@ -99,16 +86,19 @@ export function createWaters(
     at: (vertexIndex, instanceIndex) => {
       'use gpu';
       const side = std.intdiv(instanceIndex, now.$.size);
-      const quad = QUAD.$[vertexIndex % 6];
+      const q = quadAt(vertexIndex % 6);
       const wet = vertexIndex >= 6;
       const out = d.vec2f(STEPS.$[side]);
       const ahead = d.vec2f(STEPS.$[(side + 3) & 3]);
-      const k = d.f32((instanceIndex % now.$.size) + d.u32(quad.x));
+      const k = d.f32((instanceIndex % now.$.size) + d.u32(q.x));
       const at = (out - ahead + 1) * (d.f32(now.$.size) * 0.5) + ahead * k;
       const here = relief.cornerAt(d.vec2i(at));
       const top = std.select(here.x, std.max(here.w, here.x), wet);
-      const hi = std.select(here.x - GROUND * 0.9, top, wet);
-      const y = std.select(hi, std.select(d.f32(-2.4), here.x, wet), quad.y === 1);
+      const y = std.select(
+        std.select(here.x - GROUND * 0.9, top, wet),
+        std.select(d.f32(-2.4), here.x, wet),
+        q.y === 1,
+      );
       const there = grid.worldAt(at);
       const world = d.vec3f(there.x, y, there.y);
       return SideCorner({
