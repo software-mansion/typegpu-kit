@@ -12,8 +12,7 @@ import { CHOSEN, WET, type Ground } from './land.ts';
 import { countIn, has, MAX_VARIANTS, optionOf, Options } from './options.ts';
 import type { Made } from './planner.ts';
 import { createReplay, LASTS, RUNS } from './replay.ts';
-import type { Roads } from './roads.ts';
-import { SIDES } from './rules.ts';
+import { roadsOf, SIDES } from './rules.ts';
 
 /** Seconds a card takes to turn over. */
 export const TURNS = 0.42;
@@ -100,15 +99,20 @@ interface Change {
   readonly least: number;
 }
 
+/** The first option from the `nth` on with just the roads `met` over `sides`, or else the `nth`. */
+const agreeing = (options: d.v2u, count: number, nth: number, sides: number, met: number) => {
+  'use gpu';
+  for (let k = d.u32(0); k < MAX_VARIANTS; k++) {
+    if (k >= count) break;
+    const variant = optionOf(options, (nth + k) % count);
+    if ((roadsOf(variant) & sides) === met) return variant;
+  }
+  return optionOf(options, nth);
+};
+
 export type Display = ReturnType<typeof createDisplay>;
 
-export function createDisplay(
-  root: TgpuRoot,
-  grid: Grid,
-  land: Ground,
-  wave: Collapse,
-  roads: Roads,
-) {
+export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, wave: Collapse) {
   const buffer = root.createBuffer(d.arrayOf(Shown, CELLS)).$usage('storage').$name('shown');
   const choice = root.createBuffer(Choice).$usage('storage').$name('choice');
   const writing = buffer.as('mutable');
@@ -126,9 +130,9 @@ export function createDisplay(
     let beside = false;
     for (let side = d.u32(0); side < SIDES; side++) {
       const next = cellAt(i) + STEPS.$[side];
-      if (inside(next) && roads.$[wave.heldBy(indexOf(next))].sides !== 0) beside = true;
+      if (inside(next) && roadsOf(wave.heldBy(indexOf(next))) !== 0) beside = true;
     }
-    const road = roads.$[held].sides !== 0;
+    const road = roadsOf(held) !== 0;
     const paved = (centre && (road || beside)) || (road && (site.kind & WET) !== 0);
     // What you took since this was planned still stands
     if ((cell.asks & d.u32(CHOSEN)) === 0) cell.next = held | std.select(d.u32(0), PAVED, paved);
@@ -162,22 +166,11 @@ export function createDisplay(
       const beside = cellAt(i) + STEPS.$[side];
       if (!crosses(sides, side) || !inside(beside)) continue;
       // One that turns over in this very frame may be read before or after it has
-      const leaves = roads.$[writing.$[indexOf(beside)].look & 255].sides;
+      const leaves = roadsOf(writing.$[indexOf(beside)].look & 255);
       if (crosses(leaves, opposite(side))) found = found | bitOf(side);
     }
     return found;
   };
-  /** The first option from the `nth` on with just the roads `met` over `sides`, or else the `nth`. */
-  const agreeing = (options: d.v2u, count: number, nth: number, sides: number, met: number) => {
-    'use gpu';
-    for (let k = d.u32(0); k < MAX_VARIANTS; k++) {
-      if (k >= count) break;
-      const variant = optionOf(options, (nth + k) % count);
-      if ((roads.$[variant].sides & sides) === met) return variant;
-    }
-    return optionOf(options, nth);
-  };
-
   const change = kernel('change tiles', (i) => {
     'use gpu';
     const cell = Shown(writing.$[i]);
@@ -225,8 +218,8 @@ export function createDisplay(
       sides = inwards(cellAt(yours.$.cell - 1) - cellAt(i));
       met = roadsTo(i, sides);
       const best = agreeing(options, count, d.u32(0), sides, met);
-      const can = (roads.$[best].sides & sides) === met;
-      if (can && (roads.$[now].sides & sides) !== met) fits = false;
+      const can = (roadsOf(best) & sides) === met;
+      if (can && (roadsOf(now) & sides) !== met) fits = false;
     }
     randf.seed3(d.vec3f(d.vec2f(cellAt(i)), d.f32(cell.look & 255)));
     const rests = BOILS.least + randf.sample() * BOILS.more;
@@ -278,7 +271,7 @@ export function createDisplay(
       'use gpu';
       const cell = shown.$[i];
       if (cell.look !== cell.next || cell.at < 0) return d.u32(0);
-      return roads.$[cell.look & 255].sides;
+      return roadsOf(cell.look & 255);
     },
 
     initAsync: () => pipelines.compile([publish, change, replay]),

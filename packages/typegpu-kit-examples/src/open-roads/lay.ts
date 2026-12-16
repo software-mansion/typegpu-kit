@@ -5,17 +5,15 @@
 import { srgbToLinear } from '@typegpu/color';
 import { perlin2d, randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
-import type { Model } from '../models.ts';
 import { lampOf } from './glow.ts';
 import { CELLS, STEPS, type Grid } from './grid.ts';
 import { WET, type Ground } from './land.ts';
-import { MAX_VARIANTS } from './options.ts';
 import { CROPS } from './palette.ts';
 import { modelOf, NOTHING, nothing, Piece } from './piece.ts';
 import type { Relief } from './relief.ts';
-import { SIDES, type Rules } from './rules.ts';
+import { SIDES, VARIANTS } from './rules.ts';
 import { GUESS, PAVED as IS_PAVED, TURNS, type Display } from './shown.ts';
-import { BUILDINGS, MODELS, PAVED, type ModelName, type TileName } from './tiles.ts';
+import { BUILDINGS, PAVED, type ModelName, type TileName } from './tiles.ts';
 
 /** Things that stand on a cell, at most. Their rows follow those of all the tiles. */
 export const PER_CELL = 2;
@@ -35,9 +33,8 @@ const AUTUMN = 0.045;
 const STRAY = 0.34;
 /** How near a town's centre towers stand, from 0 to 1. */
 const TOWERING = 0.62;
-/** The height of paved ground over the rest, and how far a building stands back from its lot's edge. */
+/** The height of paved ground over the rest. */
 const PAVEMENT = 0.027;
-const SETBACK = 0.05;
 /** Cells a field is long and wide. */
 const FIELD = d.vec2f(5, 3);
 /** How far a lot may slope, in tiles. */
@@ -132,41 +129,22 @@ const buildingOn = (cell: d.v2i, side: number, centre: number, paved: boolean) =
   return row;
 };
 
-export interface LayingOptions {
-  readonly grid: Grid;
-  readonly rules: Rules;
-  readonly land: Ground;
-  readonly display: Display;
-  readonly relief: Relief;
-  readonly models: Readonly<Record<ModelName, Pick<Model, 'meshes'>>>;
-}
+/** Each variant's model, its quarter turns, and its model where the ground is paved. */
+const LOOKS = tgpu.const(
+  d.arrayOf(d.vec3u, VARIANTS.length),
+  VARIANTS.map(({ tile, turn }) => {
+    const paved: Partial<Record<TileName, ModelName>> = PAVED;
+    return d.vec3u(modelOf(tile), turn, modelOf(paved[tile] ?? tile));
+  }),
+);
 
 export function createLaying(
   root: TgpuRoot,
-  { grid, rules, land, display, relief, models }: LayingOptions,
+  grid: Grid,
+  land: Ground,
+  display: Display,
+  relief: Relief,
 ) {
-  /** Each variant's model, its quarter turns, and its model where the ground is paved. */
-  const looks = root.createReadonly(
-    d.arrayOf(d.vec3u, MAX_VARIANTS),
-    Array.from({ length: MAX_VARIANTS }, (_, i) => {
-      const variant = rules.variants[i];
-      if (!variant) return d.vec3u();
-      const { tile, turn } = variant;
-      const paved: Partial<Record<TileName, ModelName>> = PAVED;
-      return d.vec3u(modelOf(tile), turn, modelOf(paved[tile] ?? tile));
-    }),
-  );
-  /** How far each model reaches forwards and back, from its middle. */
-  const depths = root.createReadonly(
-    d.arrayOf(d.f32, MODELS.length),
-    MODELS.map((name) =>
-      models[name].meshes[0].positions.reduce(
-        (most, v, i) => (i % 3 === 2 ? Math.max(most, Math.abs(v)) : most),
-        0,
-      ),
-    ),
-  );
-
   const buffer = root
     .createBuffer(d.arrayOf(Piece, CELLS * (1 + PER_CELL)))
     .$usage('storage')
@@ -272,7 +250,7 @@ export function createLaying(
     const here = shown.$[i];
     const variant = here.look & 255;
     const paved = (here.look & IS_PAVED) !== 0;
-    const look = looks.$[variant];
+    const look = LOOKS.$[variant];
     const surface = relief.surfaceIn(cell, d.vec2f(0.5));
     const slope = relief.slopeIn(cell, d.vec2f(0.5));
     const steep = std.length(slope);
@@ -337,13 +315,8 @@ export function createLaying(
           ),
         );
         if (k === 0 && since > waits && low > surface.w) {
-          const front = d.vec2f(STEPS.$[side]) * (0.5 - SETBACK - depths.$[built.model]);
           row = Piece(built);
-          row.position = d.vec3f(
-            at.x + front.x,
-            low + std.select(d.f32(0), PAVEMENT, paved),
-            at.y + front.y,
-          );
+          row.position = d.vec3f(at.x, low + std.select(d.f32(0), PAVEMENT, paved), at.y);
         }
         takes = GROWS.building;
       } else if (open && wet) {
@@ -393,8 +366,6 @@ export function createLaying(
     /** Moves every piece on by a frame. */
     step: lay.run,
     reset: () => buffer.clear(),
-    destroy() {
-      for (const made of [buffer, looks.buffer, depths.buffer]) made.destroy();
-    },
+    destroy: () => buffer.destroy(),
   };
 }

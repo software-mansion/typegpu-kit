@@ -21,7 +21,6 @@ import {
   type TgpuRoot,
 } from 'typegpu';
 import type { Model } from '../models.ts';
-import { AFAR, seenFromAfar } from './afar.ts';
 import { createCards } from './cards.ts';
 import { createGlow } from './glow.ts';
 import { CELLS, STEPS, type Grid } from './grid.ts';
@@ -32,16 +31,19 @@ import { paintsOf } from './paint.ts';
 import { deckLit, paintedWith, pieceLit, SHINES, tileLit, UNDERSIDE } from './palette.ts';
 import { modelOf, NOTHING, Piece, SLAB, THIN, turned } from './piece.ts';
 import type { Relief } from './relief.ts';
-import type { Roads } from './roads.ts';
-import { GROUND, type Rules } from './rules.ts';
+import { GROUND, riversOf, roadsOf } from './rules.ts';
 import { CARD, type Display } from './shown.ts';
-import { CARS, GROUNDS, PAVED, STANDING, type ModelName } from './tiles.ts';
-import { createTraffic, MOST_CARS } from './traffic.ts';
+import { CARS, GROUNDS, MESHES, PAVED, STANDING, type ModelName } from './tiles.ts';
+import { createTraffic, FIRST_CAR, MOST_CARS } from './traffic.ts';
 
 const GRASS = modelOf('terrain-grass');
 const PAVEMENT = modelOf(PAVED['terrain-grass']);
 const LAMP = modelOf('lamp');
-const FIRST_CAR = modelOf(CARS[0]);
+
+/** How far from the eye the detail is about a pixel that `afar` meshes leave out. */
+const AFAR = 60;
+/** The draws of the first thing that stands on the ground and of the first car. */
+const FIRST_DRAWS = { things: GROUNDS.length, cars: GROUNDS.length + 2 * STANDING.length };
 
 /** How wide a card is that isn't part of the ground yet. */
 const CUT = 0.93;
@@ -49,10 +51,9 @@ const CUT = 0.93;
 const ROOT = 0.2;
 /**
  * How deep the earth lies under a deck, which shows in the gap between two: over the water that
- * reaches under the land by a lake. Its patches along each side keep it under uneven ground.
+ * reaches under the land by a lake.
  */
 const BED = 0.05;
-const PATCHES = 3;
 /** The share of the top card's width those under it have, so that no two walls lie in one plane. */
 const INSET = 0.988;
 
@@ -111,45 +112,13 @@ const tilted = (v: d.v3f, pitch: number) => {
   return d.vec3f(v.x, v.y * c + v.z * s, v.z * c - v.y * s);
 };
 
-const QUAD = [
-  [-1, -1],
-  [1, -1],
-  [1, 1],
-  [-1, 1],
-] as const;
-/** A box a tile across with no bottom, from 0 to 1, and the bed it stands in at -1. */
-const BOX = (() => {
-  const faces = [
-    { normal: [0, 1, 0], u: [0, 0, 1], v: [1, 0, 0] },
-    { normal: [0, 0, -1], u: [0, 1, 0], v: [1, 0, 0] },
-    { normal: [1, 0, 0], u: [0, 1, 0], v: [0, 0, 1] },
-    { normal: [0, 0, 1], u: [0, 1, 0], v: [-1, 0, 0] },
-    { normal: [-1, 0, 0], u: [0, 1, 0], v: [0, 0, -1] },
-  ];
-  const box = faces.flatMap(({ normal, u, v }) =>
-    QUAD.map(([a, b]) => {
-      const [x, y, z] = [0, 1, 2].map((axis) => (normal[axis] + u[axis] * a + v[axis] * b) / 2);
-      return { normal, at: [x, y + 0.5, z] };
-    }),
-  );
-  const along = (patch: number, side: number) => (patch + (side + 1) / 2) / PATCHES - 0.5;
-  const bed = Array.from({ length: PATCHES * PATCHES }, (_, patch) =>
-    QUAD.map(([a, b]) => ({
-      normal: [0, 1, 0],
-      at: [along(patch % PATCHES, b), -1, along(Math.floor(patch / PATCHES), a)],
-    })),
-  ).flat();
-  const corners = [...box, ...bed];
-  const quads = Array.from({ length: corners.length / 4 }, (_, quad) => quad * 4);
-  return {
-    positions: Float32Array.from(corners.flatMap(({ at }) => at)),
-    normals: Float32Array.from(corners.flatMap(({ normal }) => normal)),
-    uvs: new Float32Array(corners.length * 2),
-    indices: Uint32Array.from(
-      quads.flatMap((first) => [0, 1, 2, 0, 2, 3].map((corner) => first + corner)),
-    ),
-  };
-})();
+/** What the card `nth` from the bottom of a deck shows: 0 for open ground, 1 a road, 2 a river. */
+const kindOfCard = (left: d.v2u, nth: number) => {
+  'use gpu';
+  const variant = optionOf(left, std.min(nth, countIn(left) - 1));
+  if (riversOf(variant) !== 0) return d.u32(2);
+  return std.select(d.u32(0), 1, roadsOf(variant) !== 0);
+};
 
 type Row = d.Infer<typeof Piece>;
 
@@ -191,10 +160,8 @@ interface Source {
 }
 
 export interface PiecesOptions {
-  readonly models: Readonly<Record<ModelName, Pick<Model, 'meshes'>>>;
+  readonly models: Readonly<Record<(typeof MESHES)[number], Pick<Model, 'meshes'>>>;
   readonly grid: Grid;
-  readonly rules: Rules;
-  readonly roads: Roads;
   readonly land: Ground;
   readonly display: Display;
   readonly relief: Relief;
@@ -202,57 +169,27 @@ export interface PiecesOptions {
 }
 
 export function createPieces(root: TgpuRoot, options: PiecesOptions) {
-  const { models, grid, rules, roads, land, display, relief, camera } = options;
-  /** Meshes by their number in the pool, which each of their vertices knows as well. */
-  const looksOf = (names: readonly ModelName[]) =>
-    names.map((name) => {
-      const mesh = models[name].meshes[0];
-      return { ...mesh, extra: { paint: paintsOf(mesh, name) } };
-    });
-  const tiles = looksOf(GROUNDS);
-  const things = looksOf(STANDING);
-  const vehicles = looksOf(CARS);
-  const { material } = tiles[0];
-  const looks = [
-    ...tiles,
-    ...things,
-    // The post of a lamp is thinner than the detail that goes
-    ...things.map((mesh, i) => (STANDING[i] === 'lamp' ? mesh : seenFromAfar(mesh))),
-    ...vehicles,
-    ...vehicles.map(seenFromAfar),
-    { ...BOX, material },
-  ];
-  /** The draw of the first thing that stands on the ground, and of the first car. */
-  const firsts = { things: tiles.length, cars: tiles.length + 2 * things.length };
+  const { models, grid, land, display, relief, camera } = options;
+  const looks = MESHES.map((name, draw) => {
+    const mesh = models[name].meshes[0];
+    const paint = paintsOf(mesh.extra!.color!);
+    return { ...mesh, extra: { paint, draw: new Uint32Array(paint.length).fill(draw) } };
+  });
   const pool = meshPool.create(root, {
     ...meshPool.roomFor(looks),
     extra: { draw: d.u32, paint: d.u32 },
   });
-  const { meshes: draws } = pool.add({
-    images: [],
-    meshes: looks.map((mesh, draw) => ({
-      ...mesh,
-      extra: { ...mesh.extra, draw: new Uint32Array(mesh.positions.length / 3).fill(draw) },
-    })),
-  });
+  const { meshes: draws } = pool.add({ images: [], meshes: looks });
 
-  const laying = createLaying(root, { models, grid, rules, land, display, relief });
+  const laying = createLaying(root, grid, land, display, relief);
   const laid = laying.buffer.as('readonly');
   const carRows = root
     .createBuffer(d.arrayOf(Piece, MOST_CARS))
     .$usage('storage')
     .$name('car pieces');
-  const traffic = createTraffic(root, {
-    grid,
-    display,
-    relief,
-    roads,
-    rows: carRows,
-    model: FIRST_CAR,
-    kinds: CARS.length,
-  });
+  const traffic = createTraffic(root, { grid, display, relief, rows: carRows });
   const glow = createGlow(root, { grid, display, cars: carRows });
-  const cards = createCards(root, { rules, camera, pool, meshOf: (tile) => draws[modelOf(tile)] });
+  const cards = createCards(root, { camera, pool, meshOf: (tile) => draws[modelOf(tile)] });
 
   const seen = tgpu
     .fn(
@@ -353,21 +290,21 @@ export function createPieces(root: TgpuRoot, options: PiecesOptions) {
   };
   const shown = {
     ground: sourceOf(cells, { ...visible, draw: 0 }),
-    standing: sourceOf(standing, { ...visible, draw: firsts.things, far: true }),
-    cars: sourceOf(cars, { ...visible, draw: firsts.cars, far: true }),
+    standing: sourceOf(standing, { ...visible, draw: FIRST_DRAWS.things, far: true }),
+    cars: sourceOf(cars, { ...visible, draw: FIRST_DRAWS.cars, far: true }),
   };
   // A shadow is coarser than what casts it
   const casting = {
     ground: sourceOf(cells, { name: 'casting', draw: 0, alive: casts }),
     standing: sourceOf(standing, {
       name: 'casting',
-      draw: firsts.things + things.length,
+      draw: FIRST_DRAWS.things + STANDING.length,
       alive: casts,
     }),
   };
   const raised = liveLists.create(root, {
     capacity: CELLS,
-    draws: [draws[looks.length - 1]],
+    draws: [draws[MESHES.indexOf('deck')]],
     span: () => size * size,
     alive: (i) => {
       'use gpu';
@@ -463,14 +400,6 @@ export function createPieces(root: TgpuRoot, options: PiecesOptions) {
     },
     draw: source.draw,
   });
-
-  /** What the card `nth` from the bottom of a deck shows: 0 for open ground, 1 a road, 2 a river. */
-  const kindOfCard = (left: d.v2u, nth: number) => {
-    'use gpu';
-    const road = roads.$[optionOf(left, std.min(nth, countIn(left) - 1))];
-    if (road.rivers !== 0) return d.u32(2);
-    return std.select(d.u32(0), 1, road.sides !== 0);
-  };
 
   /** The cards under the top one, as one box a cell. */
   const decks: passes.Drawing<typeof DeckCorner, d.Infer<typeof Seen>> = {

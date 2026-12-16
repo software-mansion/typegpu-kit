@@ -8,8 +8,6 @@ import { createCollapse } from './collapse.ts';
 import type { Grid } from './grid.ts';
 import type { Ground } from './land.ts';
 import { createLinks } from './links.ts';
-import type { Roads } from './roads.ts';
-import type { Rules } from './rules.ts';
 
 /** Passes a frame of the water, of the solver and of the links, and how many cells each reaches. */
 const SINKS = { passes: 96, reach: 3 };
@@ -23,15 +21,9 @@ const PATIENCE = 120;
 /** What a map was made for: a land that was painted, or a heap that came down. */
 export type Made = 'land' | 'heap';
 
-export function createPlanner(
-  root: TgpuRoot,
-  grid: Grid,
-  rules: Rules,
-  land: Ground,
-  roads: Roads,
-) {
-  const wave = createCollapse(root, grid, rules, land);
-  const links = createLinks(root, grid, wave, land, roads);
+export function createPlanner(root: TgpuRoot, grid: Grid, land: Ground) {
+  const wave = createCollapse(root, grid, land);
+  const links = createLinks(root, grid, wave, land);
 
   let stage: 'rest' | 'sink' | 'solve' | 'measure' | 'flood' = 'rest';
   let making: Made = 'land';

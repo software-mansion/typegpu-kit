@@ -4,10 +4,10 @@
 
 import { cameras, clock, history, meshPool, passes, type CameraBase } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
-import { kindsOf, REACH, type Offer } from './hand.ts';
+import { KINDS, REACH, type Offer } from './hand.ts';
 import { chosenLit, UNDERSIDE } from './palette.ts';
 import { THIN, turned } from './piece.ts';
-import { GROUND, type Rules } from './rules.ts';
+import { GROUND, VARIANTS } from './rules.ts';
 import type { TileName } from './tiles.ts';
 
 /** How wide the place of a card is, at most and before they take two rows, in halves of the view. */
@@ -187,20 +187,18 @@ export interface Step {
 }
 
 export interface CardsOptions {
-  readonly rules: Rules;
   readonly camera: CameraBase & cameras.CpuView;
   readonly pool: meshPool.MeshPool<{ draw: d.U32; paint: d.U32 }>;
   /** The mesh of a tile in the pool. */
   readonly meshOf: (tile: TileName) => meshPool.Mesh;
 }
 
-export function createCards(root: TgpuRoot, { rules, camera, pool, meshOf }: CardsOptions) {
-  const kinds = kindsOf(rules);
-  const meshes = kinds.map(({ tile }) => meshOf(tile));
-  const buffer = root.createBuffer(d.arrayOf(Card, kinds.length)).$usage('storage').$name('cards');
+export function createCards(root: TgpuRoot, { camera, pool, meshOf }: CardsOptions) {
+  const meshes = KINDS.map(({ tile }) => meshOf(tile));
+  const buffer = root.createBuffer(d.arrayOf(Card, KINDS.length)).$usage('storage').$name('cards');
   const cards = buffer.as('readonly');
 
-  const held = kinds.map(() => ({
+  const held = KINDS.map(() => ({
     shows: 0,
     place: { x: 0, y: 0, wide: 0 },
     at: [0, 0, 0, 1],
@@ -339,7 +337,7 @@ export function createCards(root: TgpuRoot, { rules, camera, pool, meshOf }: Car
           card.turn = Math.min(turn + dt / TURNS.takes, 1);
           if (turn < 0.5 && card.turn >= 0.5) card.shows = offer.variant;
         } else {
-          const { first, count } = kinds[kind];
+          const { first, count } = KINDS[kind];
           if (took !== undefined && took >= first && took < first + count && card.dealt > 0) {
             Object.assign(card, { took: true, shows: took, turn: 1 });
           }
@@ -349,8 +347,7 @@ export function createCards(root: TgpuRoot, { rules, camera, pool, meshOf }: Car
         card.over = std.mix(card.over, points, clock.ease(dt, GROWS));
 
         // It is over the land at once, and grows and slows down on its way
-        const { variants } = rules;
-        const yaw = variants[card.shows].turn * (Math.PI / 2);
+        const yaw = VARIANTS[card.shows].turn * (Math.PI / 2);
         const t = 1 - (1 - card.dealt) ** 3;
         card.at = [
           std.mix(deck.x, card.place.x, t),

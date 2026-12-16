@@ -1,12 +1,9 @@
-import { gltf } from '@typegpu/kit';
 import { describe, expect, it } from 'vitest';
 import { placesOf } from '../src/open-roads/cards.ts';
-import { roadsOf } from '../src/open-roads/collapse.ts';
-import { dealerOf } from '../src/open-roads/hand.ts';
-import { rulesOf } from '../src/open-roads/rules.ts';
+import { deal, KINDS } from '../src/open-roads/hand.ts';
+import { VARIANTS } from '../src/open-roads/rules.ts';
 import { createScene } from '../src/open-roads/scene.ts';
-import { MODELS } from '../src/open-roads/tiles.ts';
-import { describeExample, readFromDisk, recorded } from './utils/examples.ts';
+import { describeExample, recorded } from './utils/examples.ts';
 
 /** Frames until a map is there and at rest: no count comes back here, so the planner waits twice. */
 const RESTS = 600;
@@ -26,6 +23,15 @@ const countsOf = (events: readonly string[]) => ({
   dispatches: events.filter((event) => event === 'dispatch').length,
   passes: events.filter((event) => event === 'begin-render').length,
 });
+
+const tileOf = (variant: number) => VARIANTS[variant].tile;
+const fitting = (fits: (variant: number) => boolean) => {
+  const words = [0, 0];
+  VARIANTS.forEach((_, variant) => {
+    if (fits(variant)) words[variant >>> 5] |= 1 << (variant & 31);
+  });
+  return { x: words[0], y: words[1] };
+};
 
 describe('the cards over a heap', () => {
   const deck = { x: 0.1, top: 0, foot: -0.1, back: 0.2, front: -0.3, tile: 0.09, far: 20 };
@@ -60,30 +66,18 @@ describe('the cards over a heap', () => {
     for (const { y } of placesOf(2, 1.6, high)) expect(y).toBeLessThan(high.front);
   });
 
-  it('are one of each kind of tile, turned to go on with the roads around', async () => {
-    const { parts } = gltf.read(await readFromDisk('open-roads/models/kit.glb'), { parts: MODELS });
-    const rules = rulesOf((name) => parts[name].meshes[0]);
-    const roads = roadsOf(rules);
-    const deal = dealerOf(rules);
-    const tileOf = (variant: number) => rules.variants[variant].tile;
-    const fitting = (fits: (variant: number) => boolean) => {
-      const words = [0, 0];
-      rules.variants.forEach((_, variant) => {
-        if (fits(variant)) words[variant >>> 5] |= 1 << (variant & 31);
-      });
-      return { x: words[0], y: words[1] };
-    };
+  it('are one of each kind of tile, turned to go on with the roads around', () => {
     const every = fitting(() => true);
     const corners = fitting((variant) => tileOf(variant) === 'grass-road-corner');
 
     const all = deal(every, 0, 0);
     expect(new Set(all.map(({ variant }) => tileOf(variant))).size).toBe(all.length);
-    expect(all).toHaveLength(new Set(rules.variants.map(({ tile }) => tile)).size);
+    expect(all).toHaveLength(KINDS.length);
 
     // With roads from the north and the east
     const met = deal(every, 3, 0);
     const corner = met.find(({ variant }) => tileOf(variant) === 'grass-road-corner')!;
-    expect(roads[corner.variant]).toBe(3);
+    expect(VARIANTS[corner.variant].roads).toBe(3);
 
     const seen = new Set([0, 1, 2, 3, 4].map((turns) => deal(corners, 3, turns)[0].variant));
     expect(seen.size, 'ways to turn a corner').toBe(4);

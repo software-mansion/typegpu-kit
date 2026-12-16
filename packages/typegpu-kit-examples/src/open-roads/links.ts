@@ -9,8 +9,7 @@ import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import type { Collapse } from './collapse.ts';
 import { bitOf, CELLS, crosses, LARGEST, NONE, opposite, STEPS, type Grid } from './grid.ts';
 import { CHOSEN, PAINTED, PINNED, RENEW, TOWN, WET, WILD, type Ground } from './land.ts';
-import type { Roads } from './roads.ts';
-import { SIDES } from './rules.ts';
+import { riversOf, roadsOf, SIDES } from './rules.ts';
 
 /** What a road costs over the 1 of open grass: over a river, on water, and each tile it climbs. */
 const BRIDGE = 2;
@@ -66,13 +65,7 @@ const keptIn = (wants: number) => {
   return (wants & KEPT) !== 0;
 };
 
-export function createLinks(
-  root: TgpuRoot,
-  grid: Grid,
-  wave: Collapse,
-  land: Ground,
-  roads: Roads,
-) {
+export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Ground) {
   const shared = (name: string) =>
     root
       .createBuffer(d.arrayOf(d.atomic(d.u32), CELLS))
@@ -97,12 +90,12 @@ export function createLinks(
 
   const sidesAt = (i: number) => {
     'use gpu';
-    return roads.$[wave.heldBy(i)].sides;
+    return roadsOf(wave.heldBy(i));
   };
   /** The sides a river crosses. A road only bridges it straight over. */
   const riverAt = (i: number) => {
     'use gpu';
-    return roads.$[wave.heldBy(i)].rivers;
+    return riversOf(wave.heldBy(i));
   };
 
   const rootOf = (i: number) => {

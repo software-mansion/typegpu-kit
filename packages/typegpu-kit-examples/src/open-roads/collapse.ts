@@ -9,24 +9,19 @@ import { perlin2d, randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { CELLS, opposite, STEPS, type Grid } from './grid.ts';
 import { CHOICE, CHOSEN, PINNED, RENEW, Site, STEEP, WET, WILD, type Ground } from './land.ts';
-import {
-  both,
-  countIn,
-  either,
-  firstOf,
-  has,
-  MAX_VARIANTS,
-  only,
-  Options,
-  without,
-} from './options.ts';
-import { MAX_SOCKETS, SIDES, type Rules, type Variant } from './rules.ts';
-import { TILES, type TileName, type Traits } from './tiles.ts';
+import { both, countIn, either, firstOf, has, only, Options, without } from './options.ts';
+import { SIDES, VARIANTS, type Variant } from './rules.ts';
+import { TILES, type Traits } from './tiles.ts';
+
+/** What a side can have: open ground, a road or a river. */
+const SOCKETS = 3;
+const socketOn = ({ roads, rivers }: Variant, side: number) =>
+  ((roads >>> side) & 1) + 2 * ((rivers >>> side) & 1);
 
 export const Cell = d.struct({
   /** The variants the cell can still hold. */
   options: Options,
-  /** The sockets those leave open, `MAX_SOCKETS` bits a side. None is a cell with no option left. */
+  /** The sockets those leave open, `SOCKETS` bits a side. None is a cell with no option left. */
   open: d.u32,
   /** How undecided the cell is, or `DECIDED` or `UNKNOWN`. The least in its neighbourhood picks. */
   entropy: d.f32,
@@ -57,12 +52,10 @@ const Region = d.struct({
 });
 
 const Tables = d.struct({
-  /** The variants that fit against each socket, on each side. */
-  fitting: d.arrayOf(Options, SIDES * MAX_SOCKETS),
-  /** The variants that have each socket, on each side. */
-  having: d.arrayOf(Options, SIDES * MAX_SOCKETS),
+  /** The variants that have each socket, on each side. They fit against the same one. */
+  having: d.arrayOf(Options, SIDES * SOCKETS),
   /** What each variant's log weight takes from each field of the climate. */
-  traits: d.arrayOf(d.vec3f, MAX_VARIANTS),
+  traits: d.arrayOf(d.vec3f, VARIANTS.length),
   every: Options,
   /** The variants without a road, and those without one towards each side. */
   plain: Options,
@@ -71,19 +64,6 @@ const Tables = d.struct({
   roads: d.arrayOf(Options, 16),
   rivers: d.arrayOf(Options, 16),
 });
-
-/** The sides of each variant that the same thing crosses as crosses `through`, a bit each. */
-function sidesOf(rules: Rules, through: TileName) {
-  const of = (tile: string) =>
-    new Set(rules.variants.filter((v) => v.tile === tile).flatMap(({ sockets }) => sockets));
-  const ground = of('terrain-grass');
-  const crossing = new Set([...of(through)].filter((socket) => !ground.has(socket)));
-  return rules.variants.map(({ sockets }) =>
-    sockets.reduce((mask, socket, side) => mask | (crossing.has(socket) ? 1 << side : 0), 0),
-  );
-}
-export const roadsOf = (rules: Rules) => sidesOf(rules, 'grass-road');
-export const riversOf = (rules: Rules) => sidesOf(rules, 'grass-river');
 
 /**
  * How far a contradiction clears, in cells: one, plus a random draw above 0 and up to 1 to the
@@ -117,49 +97,41 @@ const YIELDING = 1;
  */
 const ORDER = { strength: 2.2, scale: 0.08 };
 
-function tablesOf(rules: Rules): d.InferInput<typeof Tables> {
-  const setOf = (holds: (variant: Variant, i: number) => boolean) => {
-    const words: [number, number] = [0, 0];
-    rules.variants.forEach((variant, i) => {
-      if (holds(variant, i)) words[i >>> 5] |= 1 << (i & 31);
-    });
-    return d.vec2u(...words);
-  };
-  const bySocket = (key: 'sockets' | 'accepts') =>
-    Array.from({ length: SIDES * MAX_SOCKETS }, (_, i) =>
-      setOf((variant) => variant[key][Math.floor(i / MAX_SOCKETS)] === i % MAX_SOCKETS),
-    );
-  const byMask = (masks: readonly number[]) =>
-    Array.from({ length: 16 }, (_, mask) => setOf((_variant, i) => masks[i] === mask));
-
-  const roads = roadsOf(rules);
-  return {
-    fitting: bySocket('accepts'),
-    having: bySocket('sockets'),
-    traits: Array.from({ length: MAX_VARIANTS }, (_, i) => {
-      const variant = rules.variants[i];
-      if (!variant) return d.vec3f();
-      const { weight, town = 0, steep = 0 }: Traits = TILES[variant.tile];
-      return d.vec3f(weight, town, steep);
-    }),
-    every: setOf(() => true),
-    plain: setOf((_, i) => roads[i] === 0),
-    closed: Array.from({ length: SIDES }, (_, side) =>
-      setOf((_variant, i) => (roads[i] & (1 << side)) === 0),
-    ),
-    roads: byMask(roads),
-    rivers: byMask(riversOf(rules)),
-  };
-}
+/** The set of the variants that something holds for. */
+const setOf = (holds: (variant: Variant) => boolean) => {
+  const words: [number, number] = [0, 0];
+  VARIANTS.forEach((variant, i) => {
+    if (holds(variant)) words[i >>> 5] |= 1 << (i & 31);
+  });
+  return d.vec2u(...words);
+};
+const byMask = (key: 'roads' | 'rivers') =>
+  Array.from({ length: 16 }, (_, mask) => setOf((variant) => variant[key] === mask));
+const TABLES: d.InferInput<typeof Tables> = {
+  having: Array.from({ length: SIDES * SOCKETS }, (_, i) =>
+    setOf((variant) => socketOn(variant, Math.floor(i / SOCKETS)) === i % SOCKETS),
+  ),
+  traits: VARIANTS.map(({ tile }) => {
+    const { weight, town = 0, steep = 0 }: Traits = TILES[tile];
+    return d.vec3f(weight, town, steep);
+  }),
+  every: setOf(() => true),
+  plain: setOf(({ roads }) => roads === 0),
+  closed: Array.from({ length: SIDES }, (_, side) =>
+    setOf(({ roads }) => (roads & (1 << side)) === 0),
+  ),
+  roads: byMask('roads'),
+  rivers: byMask('rivers'),
+};
 
 export type Collapse = ReturnType<typeof createCollapse>;
 
-export function createCollapse(root: TgpuRoot, grid: Grid, rules: Rules, ground: Ground) {
+export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground) {
   const cellsOf = (name: string) =>
     root.createBuffer(d.arrayOf(Cell, CELLS)).$usage('storage').$name(name);
   const cellsBuffer = cellsOf('wave cells');
   const narrowedBuffer = cellsOf('wave cells narrowed');
-  const tables = root.createReadonly(Tables, tablesOf(rules));
+  const tables = root.createReadonly(Tables, TABLES);
   // Made here rather than by the first frame that plans a map
   root.unwrap(tables.buffer);
   const region = root.createUniform(Region);
@@ -235,8 +207,8 @@ export function createCollapse(root: TgpuRoot, grid: Grid, rules: Rules, ground:
     next.entropy = d.f32(entropy);
     next.open = 0;
     for (let side = d.u32(0); side < SIDES; side++) {
-      for (let socket = d.u32(0); socket < rules.sockets; socket++) {
-        const at = side * MAX_SOCKETS + socket;
+      for (let socket = d.u32(0); socket < SOCKETS; socket++) {
+        const at = side * SOCKETS + socket;
         const open = countIn(both(options, tables.$.having[at])) > 0;
         if (open) next.open = next.open | (d.u32(1) << at);
       }
@@ -262,11 +234,11 @@ export function createCollapse(root: TgpuRoot, grid: Grid, rules: Rules, ground:
     for (let side = d.u32(0); side < SIDES; side++) {
       const beside = at + STEPS.$[side];
       if (!inside(beside)) continue;
-      const open = Wave.$.before[indexOf(beside)].open >>> (opposite(side) * MAX_SOCKETS);
+      const open = Wave.$.before[indexOf(beside)].open >>> (opposite(side) * SOCKETS);
       let fits = d.vec2u();
-      for (let socket = d.u32(0); socket < rules.sockets; socket++) {
+      for (let socket = d.u32(0); socket < SOCKETS; socket++) {
         if ((open & (d.u32(1) << socket)) === 0) continue;
-        fits = either(fits, tables.$.fitting[side * MAX_SOCKETS + socket]);
+        fits = either(fits, tables.$.having[side * SOCKETS + socket]);
       }
       options = both(options, fits);
     }

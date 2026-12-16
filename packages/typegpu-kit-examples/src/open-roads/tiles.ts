@@ -1,7 +1,10 @@
-// The tiles the map is made of, and how likely each one is where
+// The tiles the map is made of, what crosses each and how likely it is where
 
-/** What a tile's weight adds up from: one number per thing a cell's surroundings ask for. */
+/** What crosses a tile, and what its weight adds up from. */
 export interface Traits {
+  /** The sides its road crosses, a bit each from −z clockwise, and those its river does. Default 0. */
+  readonly roads?: number;
+  readonly rivers?: number;
   /** The natural log of the tile's weight on its own. */
   readonly weight: number;
   /** How much more likely it is where the town is dense. Default 0. */
@@ -20,19 +23,19 @@ const STREET = { town: 2, steep: -5 };
 export const TILES = {
   'terrain-grass': { weight: 2.6 },
 
-  'grass-road': { ...STREET, weight: 1 },
-  'grass-road-pedestrian': { ...STREET, weight: -1.6 },
-  'grass-road-corner': { ...STREET, weight: -1.5 },
-  'grass-road-junction': { ...STREET, weight: -1, town: 2.4 },
-  'grass-road-crossing': { ...STREET, weight: -0.8, town: 2.6 },
-  'grass-road-end-round': { weight: -5, town: -1 },
+  'grass-road': { ...STREET, roads: 0b0101, weight: 1 },
+  'grass-road-pedestrian': { ...STREET, roads: 0b0101, weight: -1.6 },
+  'grass-road-corner': { ...STREET, roads: 0b0110, weight: -1.5 },
+  'grass-road-junction': { ...STREET, roads: 0b1011, weight: -1, town: 2.4 },
+  'grass-road-crossing': { ...STREET, roads: 0b1111, weight: -0.8, town: 2.6 },
+  'grass-road-end-round': { roads: 0b0001, weight: -5, town: -1 },
 
-  'grass-river': { weight: 0 },
-  'grass-river-corner': { weight: 0 },
-  'grass-river-split': { weight: 0 },
-  'grass-river-crossing': { weight: 0 },
-  'grass-river-end-round': { weight: 0 },
-  'grass-river-bridge': { weight: 0.5, town: 1.5 },
+  'grass-river': { rivers: 0b0101, weight: 0 },
+  'grass-river-corner': { rivers: 0b0110, weight: 0 },
+  'grass-river-split': { rivers: 0b1101, weight: 0 },
+  'grass-river-crossing': { rivers: 0b1111, weight: 0 },
+  'grass-river-end-round': { rivers: 0b0001, weight: 0 },
+  'grass-river-bridge': { roads: 0b0101, rivers: 0b1010, weight: 0.5, town: 1.5 },
 } as const satisfies Readonly<Record<string, Traits>>;
 
 export type TileName = keyof typeof TILES;
@@ -95,3 +98,16 @@ export const STANDING = [...PLANTS, ...Object.values(BUILDINGS).flat(), ...PROPS
 /** Every model the scene draws, in the order its rows number them. */
 export const MODELS = [...GROUNDS, ...STANDING, ...CARS];
 export type ModelName = (typeof MODELS)[number];
+
+/** What each draws from afar, with the detail gathered up that is finer than a pixel there. */
+const afar = <N extends string>(names: readonly N[]) =>
+  names.map((name) => `${name} afar` as const);
+/** Every mesh in `kit.glb`, in the order they are drawn from it. The last is the cards of a deck. */
+export const MESHES = [
+  ...GROUNDS,
+  ...STANDING,
+  ...afar(STANDING),
+  ...CARS,
+  ...afar(CARS),
+  'deck',
+] as const;

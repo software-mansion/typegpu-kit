@@ -15,8 +15,6 @@ import { GROWN } from './lay.ts';
 import { createPieces } from './pieces.ts';
 import { createPlanner } from './planner.ts';
 import { createRelief, EASES } from './relief.ts';
-import { createRoads } from './roads.ts';
-import { rulesOf } from './rules.ts';
 import { createDisplay } from './shown.ts';
 import { sky } from './sky.ts';
 import { createWaters } from './water.ts';
@@ -103,14 +101,12 @@ export async function createScene(
   const { models, ...chosen } = options;
   const values = { ...defaults, ...chosen };
 
-  const rules = rulesOf((tile) => models[tile].meshes[0]);
-  const roads = createRoads(root, rules, (tile) => models[tile].meshes[0]);
   const grid = createGrid(root);
   const land = createLand(root, grid);
-  const planner = createPlanner(root, grid, rules, land, roads);
-  const display = createDisplay(root, grid, land, planner.wave, roads);
-  const hand = createHand(root, grid, land, rules, planner.wave, display, roads);
-  const relief = createRelief(root, grid, land, display, roads);
+  const planner = createPlanner(root, grid, land);
+  const display = createDisplay(root, grid, land, planner.wave);
+  const hand = createHand(root, grid, land, planner.wave, display);
+  const relief = createRelief(root, grid, land, display);
   const heights = createHeights(root, relief);
 
   let size = 0;
@@ -127,16 +123,7 @@ export async function createScene(
     far: 900,
   });
 
-  const pieces = createPieces(root, {
-    models,
-    grid,
-    rules,
-    roads,
-    land,
-    display,
-    relief,
-    camera: view,
-  });
+  const pieces = createPieces(root, { models, grid, land, display, relief, camera: view });
   const darkness = root.createUniform(d.f32);
   const shade = root.createUniform(d.f32);
   const fills: Inject = (cfg) =>
@@ -445,8 +432,8 @@ export async function createScene(
       pieces.cards.step(choice && dealt(choice), { now, dt, aspect, over: card, took: hand.took });
       pieces.drive(compute, dt, values.cars);
       if (dark > 0) {
-        if (stirred || lampsAt !== size) pieces.glow.shine(compute, size);
-        pieces.glow.beam(compute, size, values.cars);
+        if (stirred || lampsAt !== size) pieces.glow.shine(compute);
+        pieces.glow.beam(compute, values.cars);
       }
       lampsAt = dark > 0 ? size : 0;
       pieces.cull(compute);
@@ -462,7 +449,7 @@ export async function createScene(
 
     destroy() {
       const made = [look, pieces, heights, relief, hand, display, planner, land, grid];
-      for (const each of [...made, roads.buffer]) each.destroy();
+      for (const each of made) each.destroy();
     },
   };
 }

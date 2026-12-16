@@ -5,15 +5,14 @@
 
 import { pipelines, readback, type Frame } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
-import { Cell, DECIDED, roadsOf, UNKNOWN, type Collapse } from './collapse.ts';
+import { Cell, DECIDED, UNKNOWN, type Collapse } from './collapse.ts';
 import { bitOf, crosses, opposite, STEPS, type Grid } from './grid.ts';
 import { CHOICE, CHOSEN, PINNED, RENEW, WET, WILD, type Ground } from './land.ts';
 import { has, only } from './options.ts';
 import { HELD } from './replay.ts';
-import type { Roads } from './roads.ts';
-import { SIDES, type Rules } from './rules.ts';
+import { roadsOf, SIDES, VARIANTS } from './rules.ts';
 import { deckOf, type Display } from './shown.ts';
-import type { TileName } from './tiles.ts';
+import { TILE_NAMES, type TileName } from './tiles.ts';
 
 /** How far a heap reaches around its middle, in cells. */
 export const REACH = 3;
@@ -42,15 +41,13 @@ export interface Kind {
   readonly count: number;
 }
 
-export function kindsOf({ variants }: Rules): Kind[] {
-  return variants.flatMap(({ tile }, first) =>
-    variants[first - 1]?.tile === tile
-      ? []
-      : [{ tile, first, count: variants.filter((variant) => variant.tile === tile).length }],
-  );
-}
+export const KINDS = TILE_NAMES.map((tile): Kind => ({
+  tile,
+  first: VARIANTS.findIndex((variant) => variant.tile === tile),
+  count: VARIANTS.filter((variant) => variant.tile === tile).length,
+}));
 
-/** A tile to choose: which of `kindsOf` it is, and how it is turned. */
+/** A tile to choose: which of `KINDS` it is, and how it is turned. */
 export interface Offer {
   readonly kind: number;
   readonly variant: number;
@@ -64,24 +61,22 @@ export function countOf(bits: number) {
 }
 
 /**
- * Returns what picks one tile of each kind among `options`, a set of variants. Each is turned as
- * meets the roads on the sides in `meets` best, and `turns` times on from there.
+ * One tile of each kind among `options`, a set of variants. Each is turned as meets the roads on the
+ * sides in `meets` best, and `turns` times on from there.
  */
-export function dealerOf(rules: Rules) {
-  const roads = roadsOf(rules);
-  const kinds = kindsOf(rules);
-  return ({ x, y }: { x: number; y: number }, meets: number, turns: number): Offer[] => {
-    const open = (variant: number) => (((variant < 32 ? x : y) >>> (variant & 31)) & 1) === 1;
-    /** More for each road it goes on with, and less for each it ends in the open. */
-    const joins = (variant: number) =>
-      countOf(roads[variant] & meets) * 4 - countOf(roads[variant] & ~meets);
-    return kinds.flatMap(({ first, count }, kind) => {
-      const fitting = Array.from({ length: count }, (_, k) => first + k).filter(open);
-      if (fitting.length === 0) return [];
-      const best = fitting.reduce((a, b) => (joins(b) > joins(a) ? b : a));
-      return [{ kind, variant: fitting[(fitting.indexOf(best) + turns) % fitting.length] }];
-    });
+export function deal({ x, y }: { x: number; y: number }, meets: number, turns: number): Offer[] {
+  const open = (variant: number) => (((variant < 32 ? x : y) >>> (variant & 31)) & 1) === 1;
+  /** More for each road it goes on with, and less for each it ends in the open. */
+  const joins = (variant: number) => {
+    const { roads } = VARIANTS[variant];
+    return countOf(roads & meets) * 4 - countOf(roads & ~meets);
   };
+  return KINDS.flatMap(({ first, count }, kind) => {
+    const fitting = Array.from({ length: count }, (_, k) => first + k).filter(open);
+    if (fitting.length === 0) return [];
+    const best = fitting.reduce((a, b) => (joins(b) > joins(a) ? b : a));
+    return [{ kind, variant: fitting[(fitting.indexOf(best) + turns) % fitting.length] }];
+  });
 }
 
 /** Whether a cell that far from the middle is in its heap. */
@@ -94,10 +89,8 @@ export function createHand(
   root: TgpuRoot,
   grid: Grid,
   land: Ground,
-  rules: Rules,
   wave: Collapse,
   display: Display,
-  roads: Roads,
 ) {
   const { inside, indexOf, cellAt } = grid;
   const aimed = land.aim.as('readonly');
@@ -106,7 +99,6 @@ export function createHand(
   const choice = display.choice.as('mutable');
   const plan = land.plan.as('mutable');
   const did = root.createUniform(Act);
-  const deal = dealerOf(rules);
 
   /**
    * Puts the cells around `middle` back to everything they could be, but for tiles you took, and
@@ -154,7 +146,7 @@ export function createHand(
         choice.$.tries = 0;
         if (was !== 0 && did.$.kind === TAKE) {
           // Roads spread from a road, and open ground stays open
-          const sides = roads.$[card - 1].sides;
+          const sides = roadsOf(card - 1);
           raise(middle, card, d.u32(0), std.select(d.u32(RENEW), d.u32(RENEW | WILD), sides !== 0));
           cells.$[was - 1].entropy = DECIDED;
           shown.$[was - 1].next = card - 1;
@@ -168,7 +160,7 @@ export function createHand(
         for (let side = d.u32(0); side < SIDES; side++) {
           const beside = at + STEPS.$[side];
           if (!inside(beside)) continue;
-          const leaves = roads.$[shown.$[indexOf(beside)].next & 255].sides;
+          const leaves = roadsOf(shown.$[indexOf(beside)].next & 255);
           if (crosses(leaves, opposite(side))) meets = meets | bitOf(side);
         }
         raise(at, d.u32(0), d.u32(HELD), d.u32(0));

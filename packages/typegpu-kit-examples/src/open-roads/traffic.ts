@@ -13,15 +13,16 @@ import {
   type TgpuComputePass,
   type TgpuRoot,
 } from 'typegpu';
-import { bitOf, CELLS, crosses, opposite, STEPS, type Grid } from './grid.ts';
+import { bitOf, CELLS, crosses, opposite, STEPS, type Grid, type Kernel } from './grid.ts';
 import { optionOf } from './options.ts';
-import { Piece } from './piece.ts';
+import { modelOf, nothing, Piece } from './piece.ts';
 import type { Relief } from './relief.ts';
-import { SAMPLES, type Roads } from './roads.ts';
-import { SIDES } from './rules.ts';
+import { ROAD, SIDES } from './rules.ts';
 import type { Display } from './shown.ts';
+import { CARS } from './tiles.ts';
 
 export const MOST_CARS = 4096;
+export const FIRST_CAR = modelOf(CARS[0]);
 const WORKGROUP = 64;
 /** Places a car can hold in a cell: the near and far half of the lane from each side. */
 const HALVES = 2;
@@ -67,6 +68,28 @@ const Frame = d.struct({
   stamp: d.u32,
   cars: d.u32,
 });
+
+/** Makes a kernel that visits every car. */
+export function carKernel(root: TgpuRoot, name: string, visit: (id: number) => void): Kernel {
+  const pipeline = root
+    .createComputePipeline({
+      compute: tgpu.computeFn({
+        workgroupSize: [WORKGROUP],
+        in: { gid: d.builtin.globalInvocationId },
+      })(({ gid }) => {
+        'use gpu';
+        if (gid.x < MOST_CARS) visit(gid.x);
+      }),
+    })
+    .$name(name);
+  return {
+    run(pass) {
+      pass.setPipeline(pipeline);
+      pass.dispatchWorkgroups(MOST_CARS / WORKGROUP);
+    },
+    initAsync: () => pipeline.initAsync(),
+  };
+}
 
 /** One of the sides a road crosses but the one a car came from, unless the road ends there. */
 const wayFrom = (sides: number, enter: number) => {
@@ -123,17 +146,13 @@ export interface TrafficOptions {
   readonly grid: Grid;
   readonly display: Display;
   readonly relief: Relief;
-  readonly roads: Roads;
   /** Where each car's row goes, from its first on. */
   readonly rows: TgpuBuffer<d.WgslArray<typeof Piece>> & StorageFlag;
-  /** The first car's model, and how many kinds there are. */
-  readonly model: number;
-  readonly kinds: number;
 }
 
 export function createTraffic(
   root: TgpuRoot,
-  { grid, display, relief, roads, rows: rowsBuffer, model, kinds }: TrafficOptions,
+  { grid, display, relief, rows: rowsBuffer }: TrafficOptions,
 ) {
   const carsBuffer = root.createBuffer(d.arrayOf(Car, MOST_CARS)).$usage('storage').$name('cars');
   const places = (name: string) =>
@@ -180,21 +199,7 @@ export function createTraffic(
     return (frame.$.stamp << CAR_BITS) | id;
   };
 
-  const kernel = (name: string, body: (id: number) => void) =>
-    root
-      .createComputePipeline({
-        compute: tgpu.computeFn({
-          workgroupSize: [WORKGROUP],
-          in: { gid: d.builtin.globalInvocationId },
-        })(({ gid }) => {
-          'use gpu';
-          if (gid.x >= MOST_CARS) return;
-          body(gid.x);
-        }),
-      })
-      .$name(name);
-
-  const mark = kernel('mark cars', (id) => {
+  const mark = carKernel(root, 'mark cars', (id) => {
     'use gpu';
     const car = Car(cars.$[id]);
     if (id >= frame.$.cars || car.born <= 0) return;
@@ -207,7 +212,7 @@ export function createTraffic(
   };
 
   // A car without a road claims a place to start from, so that it meets nobody there either
-  const claim = kernel('claim places', (id) => {
+  const claim = carKernel(root, 'claim places', (id) => {
     'use gpu';
     if (id >= frame.$.cars) return;
     const car = Car(cars.$[id]);
@@ -240,20 +245,10 @@ export function createTraffic(
     );
   };
 
-  /** A road's height at a share of the way through its cell. */
-  const heightAt = (variant: number, enter: number, t: number) => {
-    'use gpu';
-    const u = std.select(1 - t, t, enter < 2) * (SAMPLES - 1);
-    const low = d.u32(std.clamp(std.floor(u), 0, SAMPLES - 2));
-    const from = roads.$[variant].heights[low];
-    return std.mix(from, roads.$[variant].heights[low + 1], std.saturate(u - d.f32(low)));
-  };
-
-  const drive = kernel('drive cars', (id) => {
+  const drive = carKernel(root, 'drive cars', (id) => {
     'use gpu';
     const car = Car(cars.$[id]);
-    const row = Piece();
-    row.model = d.u32(model + kinds);
+    const row = nothing();
     seed(id);
 
     const here = sidesOf(car.cell);
@@ -287,14 +282,11 @@ export function createTraffic(
     car.size = std.saturate(car.size + grows * frame.$.dt);
     if (car.size > 0) {
       const way = wayAt(car.enter, car.leave, car.along);
-      const variant = display.shown.$[car.cell].look & 255;
       const at = grid.worldAt(d.vec2f(cellAt(car.cell)) + 0.5) + way.xy;
-      const nose =
-        relief.surfaceAt(at + way.zw * AXLE).x + heightAt(variant, car.enter, car.along + AXLE);
-      const tail =
-        relief.surfaceAt(at - way.zw * AXLE).x + heightAt(variant, car.enter, car.along - AXLE);
-      row.position = d.vec3f(at.x, (nose + tail) / 2, at.y);
-      row.model = d.u32(model) + (id % d.u32(kinds));
+      const nose = relief.surfaceAt(at + way.zw * AXLE).x;
+      const tail = relief.surfaceAt(at - way.zw * AXLE).x;
+      row.position = d.vec3f(at.x, (nose + tail) / 2 + ROAD, at.y);
+      row.model = FIRST_CAR + (id % CARS.length);
       // One that has just started has not come from anywhere
       row.moved = std.select(d.vec3f(), row.position - car.was, now.$.time > car.born);
       car.was = d.vec3f(row.position);
@@ -321,10 +313,7 @@ export function createTraffic(
       stamp = (stamp % (2 ** (32 - CAR_BITS) - 1)) + 1;
       if (stamp === 1) for (const marks of [takenBuffer, claimedBuffer]) marks.clear();
       frame.write({ dt: Math.min(dt, 0.05), stamp, cars: count });
-      for (const pipeline of [mark, claim, drive]) {
-        pass.setPipeline(pipeline);
-        pass.dispatchWorkgroups(MOST_CARS / WORKGROUP);
-      }
+      for (const each of [mark, claim, drive]) each.run(pass);
     },
 
     destroy() {

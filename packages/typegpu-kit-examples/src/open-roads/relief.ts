@@ -6,8 +6,7 @@ import { pipelines } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { LARGEST, STEPS, type Grid } from './grid.ts';
 import { Aim, WET, type Ground } from './land.ts';
-import type { Roads } from './roads.ts';
-import { SIDES } from './rules.ts';
+import { roadsOf, SIDES } from './rules.ts';
 import type { Display } from './shown.ts';
 
 const CORNERS = (LARGEST + 1) * (LARGEST + 1);
@@ -36,13 +35,7 @@ const Ray = d.struct({
 
 export type Relief = ReturnType<typeof createRelief>;
 
-export function createRelief(
-  root: TgpuRoot,
-  grid: Grid,
-  land: Ground,
-  display: Display,
-  roads: Roads,
-) {
+export function createRelief(root: TgpuRoot, grid: Grid, land: Ground, display: Display) {
   /** Height, height a frame before, warmth and water level. */
   const corners = root.createBuffer(d.arrayOf(d.vec4f, CORNERS)).$usage('storage').$name('corners');
   const eased = root.createBuffer(d.arrayOf(d.vec4f, CORNERS)).$usage('storage').$name('eased');
@@ -107,7 +100,8 @@ export function createRelief(
     return d.vec2i(d.i32(i % along), d.i32(std.intdiv(i, along)));
   };
 
-  const perCorner = (name: string, visit: (i: number) => void) => grid.kernel(name, visit, 1);
+  const perCorner = (name: string, visit: (i: number) => void) =>
+    grid.kernel(name, visit, { more: 1 });
 
   const easing = eased.as('mutable');
   const settle = perCorner('ease relief', (i) => {
@@ -136,7 +130,7 @@ export function createRelief(
         if (wet) tide = std.max(tide, site.level);
 
         const here = land.land.$[j];
-        const road = roads.$[shown.$[j].next & 255].sides !== 0;
+        const road = roadsOf(shown.$[j].next & 255) !== 0;
         if (site.rivers !== 0) flows = true;
         // A river runs level over the small hollows in its way
         height += std.select(d.f32(here.height), site.level, site.rivers !== 0 && !wet);

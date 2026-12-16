@@ -1,25 +1,20 @@
-import { frames, gltf, pipelines } from '@typegpu/kit';
+import { frames, pipelines } from '@typegpu/kit';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { d } from 'typegpu';
 import { afterEach, expect, it } from 'vitest';
-import { DECIDED, riversOf, roadsOf } from '../src/open-roads/collapse.ts';
+import { DECIDED } from '../src/open-roads/collapse.ts';
 import { createGrid } from '../src/open-roads/grid.ts';
 import { countOf, createHand } from '../src/open-roads/hand.ts';
 import { Brush, createLand, STEEP, TOWN, WET } from '../src/open-roads/land.ts';
 import { Piece } from '../src/open-roads/piece.ts';
 import { createPlanner, type Made } from '../src/open-roads/planner.ts';
 import { createRelief } from '../src/open-roads/relief.ts';
-import { createRoads } from '../src/open-roads/roads.ts';
-import { rulesOf, SIDES } from '../src/open-roads/rules.ts';
+import { SIDES, VARIANTS } from '../src/open-roads/rules.ts';
 import { createDisplay } from '../src/open-roads/shown.ts';
-import { MODELS } from '../src/open-roads/tiles.ts';
 import { createTraffic, MOST_CARS } from '../src/open-roads/traffic.ts';
-import { readFromDisk } from './utils/examples.ts';
 
-const { parts } = gltf.read(await readFromDisk('open-roads/models/kit.glb'), { parts: MODELS });
-const rules = rulesOf((name) => parts[name].meshes[0]);
-const roads = roadsOf(rules);
-const rivers = riversOf(rules);
+const roads = VARIANTS.map((variant) => variant.roads);
+const rivers = VARIANTS.map((variant) => variant.rivers);
 const SIZE = Number(process.env.ROADS_SIZE ?? 64);
 /** The index of the cell beside another, towards each side, off the rim. */
 const BESIDE = [-SIZE, 1, SIZE, -1];
@@ -45,8 +40,9 @@ function faults({ held }: Plan) {
     for (const side of [1, 2]) {
       const j = beside(i, side);
       if (j === undefined) continue;
-      const { accepts } = rules.variants[held[j]];
-      if (rules.variants[variant].sockets[side] !== accepts[(side + 2) % SIDES]) found++;
+      const meets = (sides: readonly number[]) =>
+        ((sides[variant] >> side) & 1) === ((sides[held[j]] >> ((side + 2) % SIDES)) & 1);
+      if (!meets(roads) || !meets(rivers)) found++;
     }
   });
   return found;
@@ -106,21 +102,12 @@ async function createMap() {
   const root = await gpuRoot();
   const grid = createGrid(root);
   const land = createLand(root, grid);
-  const table = createRoads(root, rules, (tile) => parts[tile].meshes[0]);
-  const planner = createPlanner(root, grid, rules, land, table);
-  const display = createDisplay(root, grid, land, planner.wave, table);
-  const hand = createHand(root, grid, land, rules, planner.wave, display, table);
-  const relief = createRelief(root, grid, land, display, table);
+  const planner = createPlanner(root, grid, land);
+  const display = createDisplay(root, grid, land, planner.wave);
+  const hand = createHand(root, grid, land, planner.wave, display);
+  const relief = createRelief(root, grid, land, display);
   const rows = root.createBuffer(d.arrayOf(Piece, MOST_CARS)).$usage('storage');
-  const traffic = createTraffic(root, {
-    grid,
-    display,
-    relief,
-    roads: table,
-    rows,
-    model: 0,
-    kinds: 1,
-  });
+  const traffic = createTraffic(root, { grid, display, relief, rows });
   await pipelines.compile([land, planner, display, hand, relief, traffic]);
 
   let work: 'paint' | 'plan' | 'show' | 'drive' | 'play' = 'paint';
@@ -187,7 +174,7 @@ async function createMap() {
     begins = { levels: levels || brush.varied === 1 };
     for (pointed of points.length > 0 ? points : [undefined]) await run();
   };
-  made.push(root, grid, land, planner, table.buffer, display, hand, relief, rows, traffic, loop);
+  made.push(root, grid, land, planner, display, hand, relief, rows, traffic, loop);
 
   const read = async () => {
     const cells = (await planner.wave.buffer.read()).slice(0, SIZE * SIZE);

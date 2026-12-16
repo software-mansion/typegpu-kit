@@ -90,8 +90,11 @@ export function createGrid(root: TgpuRoot) {
       return cells - d.f32(now.$.size) / 2;
     },
 
-    /** Makes a kernel that visits every cell, or every corner with 1 `more` along each side. */
-    kernel(name: string, visit: (i: number) => void, more = 0): Kernel {
+    /**
+     * Makes a kernel that visits every cell, or every corner with 1 `more` along each side, or `fine`
+     * points along each side of every cell.
+     */
+    kernel(name: string, visit: (i: number) => void, { more = 0, fine = 1 } = {}): Kernel {
       const pipeline = root
         .pipe(inject)
         .createComputePipeline({
@@ -100,7 +103,7 @@ export function createGrid(root: TgpuRoot) {
             in: { gid: d.builtin.globalInvocationId },
           })(({ gid }) => {
             'use gpu';
-            const across = now.$.size + more;
+            const across = now.$.size * fine + more;
             if (gid.x >= across * across) return;
             visit(gid.x);
           }),
@@ -109,7 +112,7 @@ export function createGrid(root: TgpuRoot) {
       return {
         run(pass) {
           pass.setPipeline(pipeline);
-          pass.dispatchWorkgroups(Math.ceil((size + more) ** 2 / WORKGROUP));
+          pass.dispatchWorkgroups(Math.ceil((size * fine + more) ** 2 / WORKGROUP));
         },
         initAsync: () => pipeline.initAsync(),
       };

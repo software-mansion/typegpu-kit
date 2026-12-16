@@ -5,8 +5,7 @@ import { materials, shading } from '@typegpu/kit';
 import { hexToRgb, srgbToLinear } from '@typegpu/color';
 import { perlin2d, randf } from '@typegpu/noise';
 import { d, std, tgpu } from 'typegpu';
-import { GRASS_SWATCH, colorOf, isSwatch, isTinted } from './paint.ts';
-import { ROAD_SWATCH, WATER_SWATCH } from './rules.ts';
+import { GRASS_SWATCH, ROAD_SWATCH, WATER_SWATCH, colorOf, isSwatch, isTinted } from './paint.ts';
 import { CARD } from './shown.ts';
 
 /** Seconds, for the water and the clouds. */
@@ -37,26 +36,17 @@ const linear = (hex: string) => srgbToLinear(hexToRgb(hex));
 const swatch = (hex: string, roughness = 0.85) => d.vec4f(linear(hex), roughness);
 
 /** Colour by swatch, in the order of the kit's texture. Those no model here uses are grey. */
+const COLORS: Readonly<Record<number, readonly [hex: string, roughness?: number]>> = {
+  0: ['#9c7350'], // paths, trunks and rocks
+  4: ['#d8cab4'], // kerbs
+  5: ['#efeff2'],
+  8: ['#e2c68c'], // sand
+  10: ['#f0eee6'], // road markings
+  [ROAD_SWATCH]: ['#3d4356', 0.7],
+};
 const SWATCHES = tgpu.const(
   d.arrayOf(d.vec4f, 16),
-  Array.from({ length: 16 }, (_, column) => {
-    switch (column) {
-      case 0: // paths, trunks and rocks
-        return swatch('#9c7350');
-      case 4: // kerbs
-        return swatch('#d8cab4');
-      case 5:
-        return swatch('#efeff2');
-      case 8: // sand
-        return swatch('#e2c68c');
-      case 10: // road markings
-        return swatch('#f0eee6');
-      case 12: // roads
-        return swatch('#3d4356', 0.7);
-      default:
-        return swatch('#9a9aa2');
-    }
-  }),
+  Array.from({ length: 16 }, (_, column) => swatch(...(COLORS[column] ?? ['#9a9aa2']))),
 );
 
 const MEADOW = linear('#86a84e');
