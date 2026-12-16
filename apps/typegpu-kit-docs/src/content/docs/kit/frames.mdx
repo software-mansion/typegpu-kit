@@ -4,12 +4,15 @@ description: A frame loop that hands you one command encoder each frame and subm
 modules: [kit/frames]
 ---
 
+import Hidden from '../../../components/album/Hidden.astro';
 import Rules from '../../../components/site/Rules.astro';
 import FrameSteps from '../../../components/viz/FrameSteps.astro';
 
 Modules record into an encoder you hand them. The loop creates one encoder each frame, runs your recorder with it and submits it once, so a GPU capture shows the whole frame.
 
-<FrameSteps />
+<Hidden card="open-roads">
+  <FrameSteps />
+</Hidden>
 
 ```ts twoslash
 import { tgpu } from 'typegpu';
