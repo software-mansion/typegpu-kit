@@ -250,5 +250,5 @@ export const highlights: readonly Example[] = [
   'classroom',
   'falling-sand',
   'ocean',
-  'censer',
+  'open-roads',
 ].map(exampleOf);

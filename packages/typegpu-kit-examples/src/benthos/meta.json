@@ -4,7 +4,7 @@
   "rarity": "common",
   "description": "Light shafts fall through deep, foggy water onto 24 000 flecks of marine snow and a few glowing motes. Move the pointer to stir them.",
   "line": "Light through deep water and marine snow. Stir it with your finger or mouse.",
-  "order": 18,
+  "order": 19,
   "card": {
     "snow": 8000
   },
