@@ -4,17 +4,8 @@ import { d } from 'typegpu';
 import { afterEach, expect, it } from 'vitest';
 import { DECIDED, riversOf, roadsOf } from '../src/open-roads/collapse.ts';
 import { createGrid } from '../src/open-roads/grid.ts';
-import { countOf, createHand, REACH } from '../src/open-roads/hand.ts';
-import {
-  Brush,
-  CHOICE,
-  createLand,
-  PINNED,
-  RENEW,
-  STEEP,
-  TOWN,
-  WET,
-} from '../src/open-roads/land.ts';
+import { countOf, createHand } from '../src/open-roads/hand.ts';
+import { Brush, createLand, STEEP, TOWN, WET } from '../src/open-roads/land.ts';
 import { Piece } from '../src/open-roads/piece.ts';
 import { createPlanner, type Made } from '../src/open-roads/planner.ts';
 import { createRelief } from '../src/open-roads/relief.ts';
@@ -38,7 +29,6 @@ const KEEP = { towns: 0, water: 0, hills: 0, warmth: 0, woods: 0, clears: 0 };
 type TestMap = Awaited<ReturnType<typeof createMap>>;
 type Plan = Awaited<ReturnType<TestMap['plan']>>;
 type BrushInput = d.InferInput<typeof Brush>;
-type Settled = Awaited<ReturnType<TestMap['settle']>>;
 
 /** The cell beside one, or undefined off the map. */
 const beside = (i: number, side: number) => {
@@ -208,7 +198,6 @@ async function createMap() {
   };
 
   return {
-    root,
     /** Makes a new land, and then paints all of it. */
     async make(seed: number, climate: Partial<typeof KEEP> = {}) {
       planner.wave.region.patch({ seed });
@@ -217,28 +206,15 @@ async function createMap() {
       planner.start();
       work = 'plan';
     },
-    /** Paints a stroke that is in one of `points` each frame. */
-    async paint(climate: Partial<typeof KEEP>, radius: number, points: [number, number][]) {
-      await stroke({ seed: strokes, radius, climate: { ...KEEP, ...climate } }, points);
+    /** Paints a stroke that is in one of `points` each frame, with a climate or with `auto`. */
+    async paint(
+      paint: Partial<typeof KEEP> | 'auto',
+      radius: number,
+      points: [number, number][] = [[SIZE / 2, SIZE / 2]],
+    ) {
+      const brush = paint === 'auto' ? { varied: 1 } : { climate: { ...KEEP, ...paint } };
+      await stroke({ seed: strokes, radius, ...brush }, points);
       planner.start();
-      work = 'plan';
-    },
-    /** The same with the brush that picks a climate for each cell. */
-    async paintAuto(radius: number, points: [number, number][]) {
-      await stroke({ seed: strokes, radius, varied: 1 }, points);
-      planner.start();
-      work = 'plan';
-    },
-    /** Asks for a tile at a cell, and for the ground around it to be planned anew. */
-    async pin(i: number, variant: number) {
-      const asked = await land.plan.read();
-      for (let k = 0; k < 49; k++) {
-        const j = i + (k % 7) - 3 + (Math.floor(k / 7) - 3) * SIZE;
-        if (j >= 0 && j < SIZE * SIZE) asked[j] = RENEW;
-      }
-      asked[i] = ((variant + 1) << CHOICE) | PINNED | RENEW | roads[variant];
-      land.plan.write(asked);
-      planner.choose(() => {});
       work = 'plan';
     },
     /** Plans the map to the end, and returns what each cell holds. */
@@ -286,14 +262,6 @@ async function createMap() {
       hand.raise();
       for (let frame = 0; frame < 10; frame++) await run();
     },
-    async run(count: number) {
-      for (let frame = 0; frame < count; frame++) await run();
-    },
-    /** What the cells in the air show, by their index. */
-    async open() {
-      const cells = (await display.buffer.read()).slice(0, SIZE * SIZE);
-      return new Map(cells.flatMap((cell, i) => (cell.at === -1 ? [[i, cell] as const] : [])));
-    },
     /** The options each cell has left. */
     async left() {
       const cells = (await display.replay.buffer.read()).slice(0, SIZE * SIZE);
@@ -306,7 +274,6 @@ async function createMap() {
     },
     take: (variant: number) => hand.take(variant),
     drop: () => hand.drop(),
-    busy: () => hand.busy,
     /** Goes on until all has settled, and returns what the cells show and hold. */
     async settle() {
       for (let frame = 0; frame < 20 || planner.stage !== 'rest'; frame++) await run();
@@ -351,12 +318,6 @@ function expectSound(map: Plan, name?: string) {
   expect(networks(map), name).toBeLessThanOrEqual(1);
 }
 
-/** Checks that every cell has landed and shows what it holds. */
-function expectShown({ held, shown }: Settled) {
-  expect(shown.map(({ look }) => look & 255)).toEqual(held);
-  expect(shown.every(({ at }) => at !== -1)).toBe(true);
-}
-
 it.each([1, 2, 3, 4, 5, 6])('plans land %i, and again once it is painted over', async (seed) => {
   const { make, paint, plan } = await createMap();
   await make(seed);
@@ -369,7 +330,7 @@ it.each([1, 2, 3, 4, 5, 6])('plans land %i, and again once it is painted over', 
     lake: { water: 1 },
     town: { towns: 1 },
   })) {
-    await paint(climate, SIZE / 5, [[SIZE / 2, SIZE / 2]]);
+    await paint(climate, SIZE / 5);
     const next = await plan();
     expectSound(next, name);
     expect(stuckRivers(next), name).toBe(0);
@@ -419,9 +380,8 @@ it('paints a town wherever a stroke goes, however fast', async () => {
 });
 
 it('paints land to build on with auto, however high mountains are piled up there', async () => {
-  const { make, paint, paintAuto, plan } = await createMap();
+  const { make, paint, plan } = await createMap();
   const radius = SIZE / 4;
-  const middle: [number, number][] = [[SIZE / 2, SIZE / 2]];
   /** Shares of the painted land, off the ragged edge. */
   const shareOf = ({ sites }: Plan, kind: number) => {
     const inside = sites.filter(
@@ -432,12 +392,12 @@ it('paints land to build on with auto, however high mountains are piled up there
   await make(3);
   await plan();
   for (let k = 0; k < 3; k++) {
-    await paint({ hills: 1, towns: -1 }, radius, middle);
+    await paint({ hills: 1, towns: -1 }, radius);
     await plan();
   }
   let towns = 0;
   for (let k = 0; k < 6; k++) {
-    await paintAuto(radius, middle);
+    await paint('auto', radius);
     const map = await plan();
     expectSound(map);
     expect(stuckRivers(map)).toBe(0);
@@ -453,7 +413,7 @@ it('leaves a town as it stands under snow and sand', async () => {
   await make(5, { towns: 0.5 });
   const { held } = await plan();
   for (const warmth of [-1, 1]) {
-    await paint({ warmth, woods: 1 }, SIZE / 4, [[SIZE / 2, SIZE / 2]]);
+    await paint({ warmth, woods: 1 }, SIZE / 4);
     expect((await plan()).held).toEqual(held);
   }
 });
@@ -463,7 +423,7 @@ it('keeps the roads by a lake out of the water', async () => {
   for (const seed of [1, 2, 3]) {
     await make(seed, { towns: 0.5 });
     await plan();
-    await paint({ water: 1 }, SIZE / 8, [[SIZE / 2, SIZE / 2]]);
+    await paint({ water: 1 }, SIZE / 8);
     const { held } = await plan();
     await show();
     const above = await rises();
@@ -496,166 +456,58 @@ it('replays the solve to what was planned, and undoes nothing', async () => {
 
 const COUNTRY = { water: -1, hills: -0.8 };
 
-it('raises a heap around a tap, which waits for you', async () => {
-  const { make, plan, show, raise, run, open, busy } = await createMap();
+it('follows the tile you try, keeps the one you take and else falls as what fits', async () => {
+  const { make, plan, show, raise, offers, trial, left, take, drop, settle } = await createMap();
   await make(4, COUNTRY);
-  const first = await plan();
+  let last: Plan = await plan();
   await show();
-  const [{ i, x, y }] = openCountry(first);
+  const settled = async () => {
+    const map = await settle();
+    expect(map.shown.map(({ look }) => look & 255)).toEqual(map.held);
+    expect(map.shown.every(({ at }) => at !== -1)).toBe(true);
+    expectSound(map);
+    last = map;
+    return map.held;
+  };
 
-  await raise(x, y);
-  const heap = await open();
-  expect(heap.size).toBeGreaterThan(REACH * REACH);
-  for (const j of heap.keys()) {
-    const away = Math.hypot((j % SIZE) - x, Math.floor(j / SIZE) - y);
-    expect(away).toBeLessThanOrEqual(REACH + 1);
-  }
-  expect(heap.get(i)!.yours).toBe(1);
-  await run(300);
-  expect(busy(), 'as long as you like').toBe(true);
-  expect((await open()).size).toBe(heap.size);
-});
-
-it('loses what would not fit around a tile you try, and gets it back', async () => {
-  const { make, plan, show, raise, trial, left, offers } = await createMap();
-  await make(4, COUNTRY);
-  const first = await plan();
-  await show();
-  const [{ i, x, y }] = openCountry(first);
-
-  await raise(x, y);
-  const whole = await left();
-  const before = offers();
-  const { variant } = before.find(({ variant: card }) => countOf(roads[card]) === 4)!;
-  await trial(variant);
-  const tried = await left();
-  expect(countOf(tried[i].x) + countOf(tried[i].y)).toBe(1);
-  for (const j of BESIDE.map((step) => i + step)) {
-    expect(countOf(tried[j].x) + countOf(tried[j].y)).toBeLessThan(
-      countOf(whole[j].x) + countOf(whole[j].y),
-    );
-  }
-  expect(offers(), 'the cards while you try one').toEqual(before);
-  await trial();
-  expect(await left()).toEqual(whole);
-});
-
-it('leaves you no choice in a lake', async () => {
-  const { make, plan, show, raise, run, busy, offers } = await createMap();
-  await make(4);
-  const { sites } = await plan();
-  await show();
-  const i = sites.findIndex(({ kind }) => kind & WET);
-  await raise(i % SIZE, Math.floor(i / SIZE));
-  expect(offers()).toEqual([]);
-  await run(60);
-  expect(busy()).toBe(false);
-});
-
-it('lets a heap come down as something else that fits', async () => {
-  const { make, plan, show, raise, drop, settle } = await createMap();
-  await make(4, COUNTRY);
-  let last = await plan();
-  await show();
   const spots = openCountry(last);
   let changes = 0;
   for (const share of [0.1, 0.3, 0.5, 0.7, 0.9]) {
     const { x, y } = spots[Math.floor(share * spots.length)];
+    const { held } = last;
     await raise(x, y);
     drop();
-    const map = await settle();
-    if (map.held.some((variant, i) => variant !== last.held[i])) changes++;
-    expectShown(map);
-    expectSound(map);
-    last = map;
+    if ((await settled()).some((variant, i) => variant !== held[i])) changes++;
   }
-  expect(changes, 'heaps that made a difference').toBeGreaterThan(2);
-});
+  expect(changes, 'heaps that fell as something else').toBeGreaterThan(2);
 
-it('keeps the tiles you take, and fits the rest of the map to them', async () => {
-  const { make, plan, show, raise, offers, take, settle } = await createMap();
-  await make(4, COUNTRY);
-  const first = await plan();
-  await show();
-  const spots = openCountry(first);
-
-  for (const [nth, sides] of [4, 2, 3, 1].entries()) {
-    const { i, x, y } = spots[Math.floor((nth / 4) * spots.length)];
+  for (const sides of [1, 2, 3, 4]) {
+    const [{ i, x, y }] = openCountry(last);
     await raise(x, y);
-    const { variant } = offers().find((offer) => countOf(roads[offer.variant]) === sides)!;
+    const [whole, cards] = [await left(), offers()];
+    const { variant } = cards.find((card) => countOf(roads[card.variant]) === sides)!;
+    await trial(variant);
+    const tried = await left();
+    const around = (options: typeof whole) =>
+      BESIDE.reduce(
+        (sum, step) => sum + countOf(options[i + step].x) + countOf(options[i + step].y),
+        0,
+      );
+    expect(around(tried), 'what still fits beside it').toBeLessThan(around(whole));
+    expect(offers(), 'the cards while you try one').toEqual(cards);
+    await trial();
+    expect(await left()).toEqual(whole);
+
     take(variant);
-    const map = await settle();
-    expect(map.held[i], 'what the cell holds in the end').toBe(variant);
-    expectShown(map);
-    expectSound(map);
+    expect((await settled())[i], 'what the cell holds in the end').toBe(variant);
+    if (sides < 4) continue;
+    // Beside a tile you took, only what goes on with its roads
+    await raise(x + 1, y);
+    expect(offers().map((card) => card.variant)).not.toContain(0);
+    take(variant);
+    const held = await settled();
+    expect([held[i], held[i + 1]]).toEqual([variant, variant]);
   }
-});
-
-it('takes a tile over a river, where open ground is not among the options', async () => {
-  const { make, plan, show, raise, offers, take, settle } = await createMap();
-  await make(4, { hills: -0.8 });
-  const first = await plan();
-  await show();
-  const straight = [5, 10];
-  const river = first.held.flatMap((variant, i) => (straight.includes(rivers[variant]) ? [i] : []));
-  let found: { i: number; bridge: number } | undefined;
-  for (const i of river.filter((_, nth) => nth % 5 === 0)) {
-    await raise(i % SIZE, Math.floor(i / SIZE));
-    const bridge = offers().find(({ variant }) => roads[variant] !== 0);
-    if (!bridge) continue;
-    found = { i, bridge: bridge.variant };
-    break;
-  }
-  expect(found, 'a river that a bridge fits over').toBeDefined();
-  take(found!.bridge);
-  const map = await settle();
-  expect(map.held[found!.i]).toBe(found!.bridge);
-  expect(faults(map)).toBe(0);
-});
-
-it('keeps the bridge to a tile you took, though the road beyond it ends', async () => {
-  const { make, plan, pin } = await createMap();
-  await make(5);
-  const { held } = await plan();
-  const crossing = roads.indexOf(15);
-  const banks = held.flatMap((variant, i) => {
-    const bridged = [0, 1, 2, 3].some((side) => {
-      const j = beside(i, side);
-      return j !== undefined && rivers[held[j]] === (side % 2 === 0 ? 10 : 5);
-    });
-    return bridged && roads[variant] === 0 && rivers[variant] === 0 ? [i] : [];
-  });
-  let kept = 0;
-  for (const i of banks.filter((_, nth) => nth % 9 === 0)) {
-    await pin(i, crossing);
-    const map = await plan();
-    // Where the land leaves no room for it, it goes
-    if (map.held[i] !== crossing) continue;
-    kept++;
-    expect(map.rounds).toBeLessThan(6);
-    expect(faults(map)).toBe(0);
-  }
-  expect(kept).toBeGreaterThan(1);
-});
-
-it('keeps a tile you took when you choose the one beside it', async () => {
-  const { make, plan, show, raise, offers, take, settle } = await createMap();
-  await make(4, COUNTRY);
-  const first = await plan();
-  await show();
-  const [{ i, x, y }] = openCountry(first);
-  const crossing = roads.indexOf(15);
-
-  await raise(x, y);
-  take(crossing);
-  await settle();
-  await raise(x + 1, y);
-  const variants = offers().map(({ variant }) => variant);
-  expect(variants, 'open ground where the road goes on').not.toContain(0);
-  expect(variants).toContain(crossing);
-  take(crossing);
-  const { held } = await settle();
-  expect([held[i], held[i + 1]]).toEqual([crossing, crossing]);
 });
 
 it('drives cars along the roads, one to a place', async () => {

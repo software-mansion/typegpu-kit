@@ -4,15 +4,12 @@ description: Shapes and glTF models in shared buffers, so one pipeline draws any
 modules: [kit/meshPool]
 ---
 
-import Hidden from '../../../components/album/Hidden.astro';
 import Rules from '../../../components/site/Rules.astro';
 import MeshPool from '../../../components/viz/MeshPool.astro';
 
 Separate mesh buffers require rebinding between draws. A **mesh pool** stores vertices in shared storage buffers and indices in one index buffer. One pipeline can then draw any mesh by its range. [Instances](/kit/instances/) use a pool, and [custom shaders](#in-your-own-shaders) can too.
 
-<Hidden card="wave-collapse">
-  <MeshPool />
-</Hidden>
+<MeshPool />
 
 ```ts twoslash
 import { tgpu } from 'typegpu';
