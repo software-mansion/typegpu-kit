@@ -59,6 +59,8 @@ const Shown = d.struct({
   /** How high the deck stands, in tiles, and how fast that grows. */
   height: d.f32,
   speed: d.f32,
+  /** Its height a frame before. */
+  was: d.f32,
   /** What the cell's site was when this was published. */
   town: d.f32,
   centre: d.f32,
@@ -182,6 +184,7 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, wave: Co
     const only = optionOf(options, d.u32(0));
     const now = cell.look & 255;
     const mine = !decided && yours.$.cell === i + 1;
+    cell.was = cell.height;
     if (mine && yours.$.tries === 0) yours.$.options = d.vec2u(options);
     const goal = std.select(only, cell.next, (cell.next & 255) === only);
     cell.yours = std.select(d.u32(0), 1, mine);
@@ -265,6 +268,17 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, wave: Co
     /** Whether cells are still open. */
     get playing() {
       return played < LASTS;
+    },
+    /**
+     * How far the top card of a cell has turned over, in radians, and how far a frame before. The
+     * old card leaves, and from halfway the new one arrives from the other side.
+     */
+    flipAt: (i: number) => {
+      'use gpu';
+      const turn = shown.$[i].turn;
+      const arrives = std.select(d.f32(0), 1, turn >= 0.5);
+      const before = std.smoothstep(0, 1, turn - grid.now.$.dt / TURNS);
+      return d.vec2f(std.smoothstep(0, 1, turn) - arrives, before - arrives) * Math.PI;
     },
     /** The sides of a cell that its road crosses, or none until the road is there. */
     openAt: (i: number) => {

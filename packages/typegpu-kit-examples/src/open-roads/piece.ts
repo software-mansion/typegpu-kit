@@ -1,6 +1,22 @@
-import { d, std } from 'typegpu';
+import { history, passes, type meshPool } from '@typegpu/kit';
+import type { Inject } from '@typegpu/kit/inject';
+import { d, std, tgpu } from 'typegpu';
 import { GROUND } from './rules.ts';
 import { MODELS, type ModelName } from './tiles.ts';
+
+/** Every model's meshes, each vertex with its paint and the draw it belongs to. */
+export type Pool = meshPool.MeshPool<{ draw: d.U32; paint: d.U32 }>;
+
+/** 0, or 1 where a pass asks where a vertex was last frame. */
+export const ago = tgpu.accessor(d.f32);
+
+/** What every drawing of the pool's meshes shares. */
+export const drawnFrom = (pool: Pool) => ({
+  color: passes.shaded,
+  primitive: { cullMode: 'back' } as const,
+  inject: (): Inject => (cfg) => pool.inject()(cfg).with(ago, history.temporal(0, 1)),
+  indices: pool.indices,
+});
 
 export const modelOf = (name: ModelName) => MODELS.indexOf(name);
 /** The model of a row that draws nothing. */
@@ -20,25 +36,22 @@ export const turned = (v: d.v3f, yaw: number) => {
   return d.vec3f(v.x * c - v.z * s, v.y, v.x * s + v.z * c);
 };
 
-/** One model where it stands: a tile, a building, a plant or a car. */
+/** One model where it stands: a building, a plant, a prop or a car. */
 export const Piece = d.struct({
   position: d.vec3f,
   model: d.u32,
-  /**
-   * The colour of its tinted parts. On a tile, the crop that grows there, whether its rows run
-   * along z, and how far it has grown.
-   */
+  /** The colour of its tinted parts. */
   tint: d.vec3f,
   yaw: d.f32,
   /** How far its nose points up, in radians. */
   pitch: d.f32,
   across: d.f32,
   up: d.f32,
-  /** How far it has grown, or how far a tile's road is out of the grass, from 0 to 1. */
+  /** How far it has grown, from 0 to 1. */
   grown: d.f32,
   /** How far it has come since the last frame, for the motion that TAA follows. */
   moved: d.vec3f,
-  /** How wide it is once grown. On a tile, how steep the ground is. */
+  /** How wide it is once grown. */
   size: d.f32,
 });
 

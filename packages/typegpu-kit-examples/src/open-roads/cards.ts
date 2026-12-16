@@ -2,11 +2,11 @@
 // its middle one after another and turn over on the way, each turned as its tile would lie on the
 // land. The one you take flies back to its place, and the others go back into the deck
 
-import { cameras, clock, history, meshPool, passes, type CameraBase } from '@typegpu/kit';
-import { d, std, tgpu, type TgpuRoot } from 'typegpu';
+import { cameras, clock, meshPool, type CameraBase, type passes } from '@typegpu/kit';
+import { d, std, type TgpuRoot } from 'typegpu';
 import { KINDS, REACH, type Offer } from './hand.ts';
 import { chosenLit, UNDERSIDE } from './palette.ts';
-import { THIN, turned } from './piece.ts';
+import { ago, drawnFrom, THIN, turned, type Pool } from './piece.ts';
 import { GROUND, VARIANTS } from './rules.ts';
 import type { TileName } from './tiles.ts';
 
@@ -115,9 +115,6 @@ const Corner = d.struct({
 });
 const Seen = d.struct({ color: d.vec4f });
 
-/** 0, or 1 where a pass asks where a card was last frame. */
-const ago = tgpu.accessor(d.f32);
-
 /** Turns `v` by an angle around the unit vector `axis`. */
 const around = (v: d.v3f, axis: d.v3f, angle: number) => {
   'use gpu';
@@ -188,7 +185,7 @@ export interface Step {
 
 export interface CardsOptions {
   readonly camera: CameraBase & cameras.CpuView;
-  readonly pool: meshPool.MeshPool<{ draw: d.U32; paint: d.U32 }>;
+  readonly pool: Pool;
   /** The mesh of a tile in the pool. */
   readonly meshOf: (tile: TileName) => meshPool.Mesh;
 }
@@ -218,10 +215,7 @@ export function createCards(root: TgpuRoot, { camera, pool, meshOf }: CardsOptio
   let laid: { deck: Deck; offers: readonly Offer[]; places: Place[]; aspect: number } | undefined;
 
   const drawing: passes.Drawing<typeof Corner, d.Infer<typeof Seen>> = {
-    color: passes.shaded,
-    primitive: { cullMode: 'back' },
-    inject: () => (cfg) => pool.inject()(cfg).with(ago, history.temporal(0, 1)),
-    indices: pool.indices,
+    ...drawnFrom(pool),
     label: 'cards',
     Vertex: Corner,
     at: (vertexIndex, instanceIndex) => {

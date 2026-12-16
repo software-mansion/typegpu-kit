@@ -1,6 +1,6 @@
-// What stands where: each cell's tile as it turns, bends and rises, a building on the lots beside
-// its roads, and plants on the rest. Every piece keeps its own size, so whatever changes shrinks
-// away and what takes its place grows in
+// What stands where: a building on the lots beside the roads, plants on the rest and crops on the
+// fields. Every piece keeps its own size, so whatever changes shrinks away and what takes its place
+// grows in
 
 import { srgbToLinear } from '@typegpu/color';
 import { perlin2d, randf } from '@typegpu/noise';
@@ -11,11 +11,11 @@ import { WET, type Ground } from './land.ts';
 import { CROPS } from './palette.ts';
 import { modelOf, NOTHING, nothing, Piece } from './piece.ts';
 import type { Relief } from './relief.ts';
-import { SIDES, VARIANTS } from './rules.ts';
-import { GUESS, PAVED as IS_PAVED, TURNS, type Display } from './shown.ts';
-import { BUILDINGS, PAVED, type ModelName, type TileName } from './tiles.ts';
+import { SIDES } from './rules.ts';
+import { PAVED, type Display } from './shown.ts';
+import { BUILDINGS, type ModelName } from './tiles.ts';
 
-/** Things that stand on a cell, at most. Their rows follow those of all the tiles. */
+/** Things that stand on a cell, at most. */
 export const PER_CELL = 2;
 
 /** Seconds a piece takes to go, and a plant, a crop and a building to grow. */
@@ -75,13 +75,6 @@ const overshoot = (t: number) => {
   return 1 + u * u * (2.6 * u + 1.6);
 };
 
-/** The angle of a card that has turned that far: the old one leaves, and the new one arrives. */
-const angleOf = (turn: number, arrives: boolean) => {
-  'use gpu';
-  const eased = std.smoothstep(0, 1, turn);
-  return (eased - std.select(d.f32(0), 1, arrives)) * Math.PI;
-};
-
 /** The first model of each district and how many it has. */
 const districtOf = (names: readonly ModelName[]) => ({
   first: modelOf(names[0]),
@@ -129,15 +122,6 @@ const buildingOn = (cell: d.v2i, side: number, centre: number, paved: boolean) =
   return row;
 };
 
-/** Each variant's model, its quarter turns, and its model where the ground is paved. */
-const LOOKS = tgpu.const(
-  d.arrayOf(d.vec3u, VARIANTS.length),
-  VARIANTS.map(({ tile, turn }) => {
-    const paved: Partial<Record<TileName, ModelName>> = PAVED;
-    return d.vec3u(modelOf(tile), turn, modelOf(paved[tile] ?? tile));
-  }),
-);
-
 export function createLaying(
   root: TgpuRoot,
   grid: Grid,
@@ -146,10 +130,13 @@ export function createLaying(
   relief: Relief,
 ) {
   const buffer = root
-    .createBuffer(d.arrayOf(Piece, CELLS * (1 + PER_CELL)))
+    .createBuffer(d.arrayOf(Piece, CELLS * PER_CELL))
     .$usage('storage')
     .$name('pieces');
+  /** What grows on each cell's field, whether its rows run along z, and how far it has grown. */
+  const cropsBuffer = root.createBuffer(d.arrayOf(d.vec3f, CELLS)).$usage('storage').$name('crops');
   const rows = buffer.as('mutable');
+  const crops = cropsBuffer.as('mutable');
   const { now } = grid;
   const { shown } = display;
   const lampAt = lampOf(display);
@@ -249,8 +236,7 @@ export function createLaying(
     const at = grid.worldAt(d.vec2f(cell) + 0.5);
     const here = shown.$[i];
     const variant = here.look & 255;
-    const paved = (here.look & IS_PAVED) !== 0;
-    const look = LOOKS.$[variant];
+    const paved = (here.look & PAVED) !== 0;
     const surface = relief.surfaceIn(cell, d.vec2f(0.5));
     const slope = relief.slopeIn(cell, d.vec2f(0.5));
     const steep = std.length(slope);
@@ -267,28 +253,15 @@ export function createLaying(
     const runs = std.select(d.f32(0), 1, randf.sample() > 0.5);
     const sown = open && !paved && !wet && crop > 0 && here.farm > 0.5 && steep < 0.45;
 
-    const tile = Piece();
-    const before = Piece(rows.$[i]);
-    tile.position = d.vec3f(at.x, surface.x, at.y);
-    tile.model = std.select(look.x, look.z, paved);
-    tile.yaw = d.f32(look.y) * (Math.PI / 2);
-    tile.grown = std.select(d.f32(1), 0 - d.f32(here.yours), (here.look & GUESS) !== 0);
-    tile.size = steep;
-    // How high its deck is, and how it turns over, now and a frame ago
-    tile.up = here.height;
-    tile.across = before.up;
-    const arrives = here.turn >= 0.5;
-    tile.pitch = angleOf(here.turn, arrives);
-    tile.moved = d.vec3f(angleOf(here.turn - now.$.dt / TURNS, arrives), d.f32(here.side), 0);
-    tile.tint = d.vec3f(before.tint);
-    const step = now.$.dt / GROWS.crop;
-    if (sown && before.tint.x === d.f32(crop) && before.tint.y === runs) {
-      tile.tint.z = std.min(before.tint.z + step, 1);
+    let sowing = d.vec3f(crops.$[i]);
+    const grows = now.$.dt / GROWS.crop;
+    if (sown && sowing.x === d.f32(crop) && sowing.y === runs) {
+      sowing.z = std.min(sowing.z + grows, 1);
     } else {
-      tile.tint.z = std.max(before.tint.z - step * 2, 0);
-      if (tile.tint.z <= 0) tile.tint = d.vec3f(d.f32(crop), runs, 0);
+      sowing.z = std.max(sowing.z - grows * 2, 0);
+      if (sowing.z <= 0) sowing = d.vec3f(d.f32(crop), runs, 0);
     }
-    rows.$[i] = Piece(tile);
+    crops.$[i] = d.vec3f(sowing);
 
     const lamp = lampAt(i, cell);
     randf.seed2(d.vec2f(cell) + 0.71);
@@ -299,7 +272,7 @@ export function createLaying(
     const since = now.$.time - here.at;
 
     for (let k = d.u32(0); k < PER_CELL; k++) {
-      const slot = CELLS + i * PER_CELL + k;
+      const slot = i * PER_CELL + k;
       let row = nothing();
       let takes = d.f32(GROWS.plant);
       randf.seed3(d.vec3f(d.vec2f(cell), d.f32(k) + 1));
@@ -350,7 +323,7 @@ export function createLaying(
       const was = Piece(rows.$[slot]);
       const next = towards(was, row, takes);
       // It rides the ground, whether it is coming or going
-      next.moved = d.vec3f(0, surface.x - surface.y + tile.up - tile.across, 0);
+      next.moved = d.vec3f(0, surface.x - surface.y + here.height - here.was, 0);
       if (next.model < NOTHING && next.model !== row.model) next.position.y += next.moved.y;
       const tall = overshoot(std.max(next.grown, 0));
       next.across =
@@ -362,10 +335,15 @@ export function createLaying(
 
   return {
     buffer,
+    crops: cropsBuffer,
     initAsync: lay.initAsync,
     /** Moves every piece on by a frame. */
     step: lay.run,
-    reset: () => buffer.clear(),
-    destroy: () => buffer.destroy(),
+    reset() {
+      for (const made of [buffer, cropsBuffer]) made.clear();
+    },
+    destroy() {
+      for (const made of [buffer, cropsBuffer]) made.destroy();
+    },
   };
 }
