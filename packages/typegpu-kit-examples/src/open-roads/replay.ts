@@ -8,15 +8,11 @@ import { STEEP, WET, type Ground } from './land.ts';
 import { both, countIn, has, only } from './options.ts';
 import { CHOSEN, type Plan } from './plan.ts';
 import { SIDES } from './rules.ts';
+import type { ShownReadonly } from './shown.ts';
 
 export const RUNS = 14;
 export const LASTS = 80;
 export const HELD = 1;
-
-interface Answers {
-  readonly answerOf: (i: number) => number;
-  readonly strokeOf: (i: number) => number;
-}
 
 const Play = d.struct({ played: d.f32, asks: d.u32 });
 
@@ -26,7 +22,7 @@ export function createReplay(
   wave: Collapse,
   land: Ground,
   plan: Plan,
-  { answerOf, strokeOf }: Answers,
+  shown: ShownReadonly,
 ) {
   const copy = wave.another('replay cells');
   const play = root.createUniform(Play);
@@ -40,10 +36,10 @@ export function createReplay(
     'use gpu';
     const at = cellAt(i);
     let cell = Cell(narrowed.$[i]);
-    const answer = answerOf(i);
+    const answer = shown.$[i].next & 255;
     const asks = play.$.asks !== 0;
     const last = play.$.played >= LASTS;
-    const waits = strokeOf(i) !== land.land.$[i].stroke;
+    const waits = shown.$[i].site.stroke !== land.land.$[i].stroke;
     const site = land.sites.$[i];
     const due = (1 - std.saturate(site.level / 7)) * RUNS;
     let options = d.vec2u(cell.options);

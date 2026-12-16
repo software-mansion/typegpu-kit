@@ -1,6 +1,4 @@
-// The ground as it is drawn: a height at every corner of every cell, which eases to what the land
-// asks for, so painting it lifts and lowers everything on it. Roads and streets smooth the ground
-// they lie on, as cuttings and banks do. Water has a height of its own there
+// The ground as it is drawn: eased corner heights, warmth, water level and Sobel slopes
 
 import { pipelines } from '@typegpu/kit';
 import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
@@ -10,19 +8,7 @@ import { roadsOf, SIDES } from './rules.ts';
 import type { Display } from './shown.ts';
 
 const CORNERS = (LARGEST + 1) * (LARGEST + 1);
-/** How fast the ground and the water come to where they should be, in shares a second. */
-const EASE_RATE = 6;
-/** Seconds until the ground is as good as there. */
 export const EASES = 2.4;
-/** How much of its height a corner takes from those around it, by a road and in a town. */
-const GRADED = { road: 0.86, town: 0.7 };
-/** How far a causeway stands out of the water. */
-const CAUSEWAY_RISE = 0.16;
-/** How far the banks of a river go under where it meets a lake. */
-const MOUTH = 0.24;
-/** How far below the ground water waits where there is none. */
-const DRY = 0.6;
-const RIM = 0.06;
 
 export type Relief = ReturnType<typeof createRelief>;
 
@@ -30,12 +16,11 @@ export function createRelief(root: TgpuRoot, grid: Grid, land: Ground, display: 
   /** Height, height a frame before, warmth and water level. */
   const corners = root.createBuffer(d.arrayOf(d.vec4f, CORNERS)).$usage('storage').$name('corners');
   const eased = root.createBuffer(d.arrayOf(d.vec4f, CORNERS)).$usage('storage').$name('eased');
-  /** How much the ground rises along x and z at each corner, so that light runs smoothly over cells. */
   const slopes = root.createBuffer(d.arrayOf(d.vec2f, CORNERS)).$usage('storage').$name('slopes');
   const reading = corners.as('readonly');
+  const leaning = slopes.as('readonly');
   const { shown } = display;
 
-  /** The index of a corner, or of the nearest one on the map. */
   const indexOf = (at: d.v2i) => {
     'use gpu';
     const c = std.clamp(at, d.vec2i(0), d.vec2i(d.i32(grid.now.$.size)));
@@ -45,15 +30,12 @@ export function createRelief(root: TgpuRoot, grid: Grid, land: Ground, display: 
     'use gpu';
     return d.vec4f(reading.$[indexOf(at)]);
   };
-
-  /** What the corners hold, across a cell: `share` runs from 0 to 1 along x and z. */
-  const surfaceIn = (cell: d.v2i, share: d.v2f) => {
+  const surfaceIn = (cell: d.v2i, s: d.v2f) => {
     'use gpu';
-    const near = std.mix(cornerAt(cell), cornerAt(cell + d.vec2i(1, 0)), share.x);
-    const far = std.mix(cornerAt(cell + d.vec2i(0, 1)), cornerAt(cell + d.vec2i(1, 1)), share.x);
-    return std.mix(near, far, share.y);
+    const a = std.mix(cornerAt(cell), cornerAt(cell + d.vec2i(1, 0)), s.x);
+    const b = std.mix(cornerAt(cell + d.vec2i(0, 1)), cornerAt(cell + d.vec2i(1, 1)), s.x);
+    return std.mix(a, b, s.y);
   };
-  /** The same at a point of the world. */
   const surfaceAt = (world: d.v2f) => {
     'use gpu';
     const size = d.f32(grid.now.$.size);
@@ -61,32 +43,19 @@ export function createRelief(root: TgpuRoot, grid: Grid, land: Ground, display: 
     const cell = std.min(std.floor(at), d.vec2f(size - 1));
     return surfaceIn(d.vec2i(cell), at - cell);
   };
-  const leaning = slopes.as('readonly');
-  /** How much the ground rises along x and z across a cell, without the steps from cell to cell. */
-  const leanIn = (cell: d.v2i, share: d.v2f) => {
+  const leanIn = (cell: d.v2i, s: d.v2f) => {
     'use gpu';
-    const near = std.mix(
-      leaning.$[indexOf(cell)],
-      leaning.$[indexOf(cell + d.vec2i(1, 0))],
-      share.x,
-    );
-    const far = std.mix(
+    const a = std.mix(leaning.$[indexOf(cell)], leaning.$[indexOf(cell + d.vec2i(1, 0))], s.x);
+    const b = std.mix(
       leaning.$[indexOf(cell + d.vec2i(0, 1))],
       leaning.$[indexOf(cell + d.vec2i(1, 1))],
-      share.x,
+      s.x,
     );
-    return std.mix(near, far, share.y);
+    return std.mix(a, b, s.y);
   };
-  /** How steep a cell's ground is across its middle, in tiles of height a tile. */
   const steepIn = (cell: d.v2i) => {
     'use gpu';
     return std.length(leanIn(cell, d.vec2f(0.5)));
-  };
-
-  const placeOf = (i: number) => {
-    'use gpu';
-    const along = grid.now.$.size + 1;
-    return d.vec2i(d.i32(i % along), d.i32(std.intdiv(i, along)));
   };
 
   const easing = eased.as('mutable');
@@ -94,16 +63,13 @@ export function createRelief(root: TgpuRoot, grid: Grid, land: Ground, display: 
     'ease relief',
     (i) => {
       'use gpu';
-      const at = placeOf(i);
+      const along = grid.now.$.size + 1;
+      const at = d.vec2i(d.i32(i % along), d.i32(std.intdiv(i, along)));
       const was = reading.$[i];
-
-      let height = d.f32(0);
-      let warmth = d.f32(0);
-      let count = d.f32(0);
+      let sum = d.vec3f();
       let graded = d.f32(0);
       let paved = false;
       let flows = false;
-      // How high water stands at the corner, and within two cells
       let tide = d.f32(-1e6);
       let nearby = d.f32(-1e6);
       for (let y = -2; y <= 1; y++) {
@@ -117,39 +83,28 @@ export function createRelief(root: TgpuRoot, grid: Grid, land: Ground, display: 
           if (x < -1 || x > 0 || y < -1 || y > 0) continue;
           if (wet) tide = std.max(tide, site.level);
           const road = roadsOf(shown.$[j].next & 255) !== 0;
-          const town = std.smoothstep(0.1, 0.5, shown.$[j].site.town) * GRADED.town;
-          graded = std.max(graded, std.select(town, GRADED.road, road));
+          const town = std.smoothstep(0.1, 0.5, shown.$[j].site.town) * 0.7;
+          graded = std.max(graded, std.select(town, 0.86, road));
           paved = paved || road;
           flows = flows || site.rivers !== 0;
-          // A river runs level over the small hollows in its way
-          height += std.select(land.land.$[j].height, site.level, site.rivers !== 0 && !wet);
-          warmth += land.land.$[j].warmth;
-          count += 1;
+          const h = std.select(land.land.$[j].height, site.level, site.rivers !== 0 && !wet);
+          sum += d.vec3f(h, land.land.$[j].warmth, 1);
         }
       }
-      height /= count;
-      warmth /= count;
-
       let around = d.f32(0);
-      for (let side = d.u32(0); side < SIDES; side++) {
-        // Over a lake's water rather than its bed, which would pull a road on the shore under
-        const beside = cornerAt(at + STEPS.$[side]);
-        around += std.max(beside.x, beside.w) * 0.25;
+      for (let s = d.u32(0); s < SIDES; s++) {
+        const b = cornerAt(at + STEPS.$[s]);
+        around += std.max(b.x, b.w) * 0.25;
       }
-      let target = std.mix(height, around, graded);
-      if (paved) target = std.max(target, tide + CAUSEWAY_RISE);
-      else if (flows && tide > -1e5) target = std.min(target, tide - MOUTH);
-      const share = 1 - std.exp(-grid.now.$.dt * EASE_RATE);
-      // Water reaches under the ground around it, but never over a rim and down the other side
-      let level = target - DRY;
+      let target = std.mix(sum.x / sum.z, around, graded);
+      if (paved) target = std.max(target, tide + 0.16);
+      else if (flows && tide > -1e5) target = std.min(target, tide - 0.24);
+      let level = target - 0.6;
       if (tide > -1e5) level = tide;
-      else if (nearby > -1e5) level = std.min(nearby, target - RIM);
-      easing.$[i] = d.vec4f(
-        std.mix(was.x, target, share),
-        was.x,
-        std.mix(was.z, warmth, share),
-        std.mix(was.w, level, share),
-      );
+      else if (nearby > -1e5) level = std.min(nearby, target - 0.06);
+      const goal = d.vec4f(target, was.x, sum.y / sum.z, level);
+      const mixed = std.mix(was, goal, 1 - std.exp(-grid.now.$.dt * 6));
+      easing.$[i] = d.vec4f(mixed.x, was.x, mixed.z, mixed.w);
     },
     { more: 1 },
   );
@@ -157,22 +112,20 @@ export function createRelief(root: TgpuRoot, grid: Grid, land: Ground, display: 
   const settled = eased.as('readonly');
   const writing = corners.as('mutable');
   const tilting = slopes.as('mutable');
-  const settledAt = (at: d.v2i) => {
-    'use gpu';
-    return settled.$[indexOf(at)].x;
-  };
   const commit = grid.kernel(
     'keep relief',
     (i) => {
       'use gpu';
-      const at = placeOf(i);
-      // Sobel's weights, which keep a ridge that runs across the cells from turning into teeth
+      const along = grid.now.$.size + 1;
+      const at = d.vec2i(d.i32(i % along), d.i32(std.intdiv(i, along)));
       let lean = d.vec2f();
       for (let k = -1; k <= 1; k++) {
-        const weight = d.f32(2 - std.abs(k)) / 8;
-        const across = settledAt(at + d.vec2i(1, k)) - settledAt(at + d.vec2i(-1, k));
-        const down = settledAt(at + d.vec2i(k, 1)) - settledAt(at + d.vec2i(k, -1));
-        lean += d.vec2f(across, down) * weight;
+        const w = d.f32(2 - std.abs(k)) / 8;
+        const dx =
+          settled.$[indexOf(at + d.vec2i(1, k))].x - settled.$[indexOf(at + d.vec2i(-1, k))].x;
+        const dy =
+          settled.$[indexOf(at + d.vec2i(k, 1))].x - settled.$[indexOf(at + d.vec2i(k, -1))].x;
+        lean += d.vec2f(dx, dy) * w;
       }
       tilting.$[i] = d.vec2f(lean);
       writing.$[i] = d.vec4f(settled.$[i]);
@@ -190,7 +143,6 @@ export function createRelief(root: TgpuRoot, grid: Grid, land: Ground, display: 
 
     initAsync: () => pipelines.compile([settle, commit]),
 
-    /** Eases every corner on by a frame. */
     step(pass: TgpuComputePass) {
       settle.run(pass);
       commit.run(pass);

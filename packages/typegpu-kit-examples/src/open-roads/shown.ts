@@ -1,93 +1,40 @@
-// What the map shows. Once the solver and the links are done, each cell learns its tile, and the
-// replay of the solve says when it takes it. Until then the cell is a deck of cards, one for every
-// tile it may still get, with a guess on top. The guess turns over when it is ruled out, the deck
-// shrinks as options go, and the last card lands as the ground
+// What the map shows: each cell's tile, flipping guess card and deck height during the solve
 
 import { pipelines } from '@typegpu/kit';
 import { randf } from '@typegpu/noise';
 import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
-import { bitOf, CELLS, crosses, opposite, STEPS, type Grid } from './grid.ts';
+import { DECIDED } from './collapse.ts';
+import { CELLS, crosses, STEPS, type Grid } from './grid.ts';
 import { Site, WET, type Ground } from './land.ts';
-import { CHOSEN } from './plan.ts';
 import { countIn, has, MAX_VARIANTS, optionOf, Options } from './options.ts';
+import { CHOSEN } from './plan.ts';
 import type { Made, Planner } from './planner.ts';
 import { createReplay, HELD, LASTS, RUNS } from './replay.ts';
-import { DECIDED } from './collapse.ts';
 import { roadsOf, SIDES } from './rules.ts';
 
-/** Seconds a card takes to turn over. */
 export const TURNS = 0.42;
-/** How thick a card is, in tiles. */
 export const CARD = 0.03;
-/** How fast a deck rises, and how it falls and bounces. */
-const SPRING = { pull: 210, drag: 21 };
-const GRAVITY = 13;
-const BOUNCE = 0.24;
-/** How high over its cards the deck you are choosing for stands, and how much faster it turns over. */
-const YOURS = { lifts: 0.42, faster: 1.7 };
-/** How high the deck of the cell you are choosing for stands with `count` cards, in tiles. */
-export const deckOf = (count: number) => {
-  'use gpu';
-  return d.f32(count) * CARD + YOURS.lifts;
-};
-/** How long the cards of a heap lie still, in turns: at least, and up to how much more. */
-const BOILS = { least: 6, more: 16 };
-/** Passes a frame, at most. */
 const MOST = 8;
-/** How near a town's centre the ground is paved, from 0 to 1. */
-const PAVING = 0.4;
-
-/** Set on a look where the ground is paved. */
 export const PAVED = 1 << 8;
-/** Set on a look that is a guess. */
 export const GUESS = 1 << 9;
 
+export const deckOf = (count: number) => count * CARD + 0.42;
+
 const Shown = d.struct({
-  /** The variant on top, with `PAVED` or `GUESS`. */
   look: d.u32,
-  /** What it turns to once it is decided. */
   next: d.u32,
-  /** When its last card landed, in seconds, or -1 while it is in the air. */
   at: d.f32,
-  /** What you did there asks of the next plan, in the plan's own bits, or 0. */
   asks: d.u32,
-  /** How far the top card has turned over, from 0 to 1. It is another card from 0.5 on. */
   turn: d.f32,
-  /** The side it turns towards. */
   side: d.u32,
-  /** 1 while you are choosing its tile. */
   yours: d.u32,
-  /** How high the deck stands, in tiles, and how fast that grows. */
   height: d.f32,
   speed: d.f32,
-  /** Its height a frame before. */
   was: d.f32,
-  /** What the cell's site was when this was published, with the last stroke `next` knows of. */
   site: Site,
 });
 
-/** The cell you are choosing a tile for, in the middle of its heap. */
-const Choice = d.struct({
-  /** What fits there while you try none. */
-  options: Options,
-  /** 1 more than the cell, or 0 with none. */
-  cell: d.u32,
-  /** 1 more than the variant you try there, or 0. */
-  tries: d.u32,
-  /** The sides a road came to it from as you raised the heap, a bit each. */
-  meets: d.u32,
-});
-
-/** The sides of a cell that lie towards the middle of its heap, which is `away` from it. */
-const inwards = (away: d.v2i) => {
-  'use gpu';
-  let sides = d.u32(0);
-  for (let side = d.u32(0); side < SIDES; side++) {
-    const step = STEPS.$[side];
-    if (step.x * away.x + step.y * away.y > 0) sides = sides | bitOf(side);
-  }
-  return sides;
-};
+const Choice = d.struct({ options: Options, cell: d.u32, tries: d.u32, meets: d.u32 });
 
 interface Change {
   readonly waits: boolean;
@@ -95,18 +42,18 @@ interface Change {
   readonly least: number;
 }
 
-/** The first option from the `nth` on with just the roads `met` over `sides`, or else the `nth`. */
 const agreeing = (options: d.v2u, count: number, nth: number, sides: number, met: number) => {
   'use gpu';
   for (let k = d.u32(0); k < MAX_VARIANTS; k++) {
     if (k >= count) break;
-    const variant = optionOf(options, (nth + k) % count);
-    if ((roadsOf(variant) & sides) === met) return variant;
+    const v = optionOf(options, (nth + k) % count);
+    if ((roadsOf(v) & sides) === met) return v;
   }
   return optionOf(options, nth);
 };
 
 export type Display = ReturnType<typeof createDisplay>;
+export type ShownReadonly = Display['shown'];
 
 export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner: Planner) {
   const { wave } = planner;
@@ -119,60 +66,35 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
     'use gpu';
     const cell = Shown(writing.$[i]);
     const site = land.sites.$[i];
+    const at = cellAt(i);
     const answer = wave.heldBy(i);
-    const at = d.vec2f(cellAt(i));
-    // Ragged edges rather than a ring
-    randf.seed2(at + 3.1);
-    const centre = site.centre + (randf.sample() - 0.5) * 0.12 > PAVING;
-    let beside = false;
-    for (let side = d.u32(0); side < SIDES; side++) {
-      const next = cellAt(i) + STEPS.$[side];
-      if (inside(next) && roadsOf(wave.heldBy(indexOf(next))) !== 0) beside = true;
-    }
+    randf.seed2(d.vec2f(at) + 3.1);
+    const centre = site.centre + (randf.sample() - 0.5) * 0.12 > 0.4;
     const road = roadsOf(answer) !== 0;
-    const paved = (centre && (road || beside)) || (road && (site.kind & WET) !== 0);
-    // What you took since this was planned still stands
+    let beside = road;
+    for (let s = d.u32(0); s < SIDES; s++) {
+      const p = at + STEPS.$[s];
+      if (inside(p) && roadsOf(wave.heldBy(indexOf(p))) !== 0) beside = true;
+    }
+    const paved = (centre && beside) || (road && (site.kind & WET) !== 0);
     if ((cell.asks & d.u32(CHOSEN)) === 0) cell.next = answer | std.select(d.u32(0), PAVED, paved);
     cell.site = Site(site);
     writing.$[i] = Shown(cell);
   });
 
   const shown = buffer.as('readonly');
-  const replay = createReplay(root, grid, wave, land, planner.plan, {
-    answerOf: (i) => {
-      'use gpu';
-      return shown.$[i].next & 255;
-    },
-    strokeOf: (i) => {
-      'use gpu';
-      return shown.$[i].site.stroke;
-    },
-  });
-
+  const replay = createReplay(root, grid, wave, land, planner.plan, shown);
   const choosing = choice.as('mutable');
 
-  /** The roads that come to a cell over `sides`, by what its neighbours there show. */
-  const roadsTo = (i: number, sides: number) => {
-    'use gpu';
-    let met = d.u32(0);
-    for (let side = d.u32(0); side < SIDES; side++) {
-      const beside = cellAt(i) + STEPS.$[side];
-      if (!crosses(sides, side) || !inside(beside)) continue;
-      // One that turns over in this very frame may be read before or after it has
-      const leaves = roadsOf(writing.$[indexOf(beside)].look & 255);
-      if (crosses(leaves, opposite(side))) met = met | bitOf(side);
-    }
-    return met;
-  };
   const change = kernel('change tiles', (i) => {
     'use gpu';
     const cell = Shown(writing.$[i]);
+    const at = cellAt(i);
     const dt = grid.now.$.dt;
     const rc = replay.cells.$[i];
     const options = d.vec2u(rc.options);
     const count = countIn(options);
     const decided = count > 0 && rc.entropy === DECIDED && rc.clearing !== HELD;
-    // The last option, which a plan on its way may not know of yet
     const only = optionOf(options, d.u32(0));
     const now = cell.look & 255;
     const yours = !decided && choosing.$.cell === i + 1;
@@ -180,69 +102,74 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
     if (yours && choosing.$.tries === 0) choosing.$.options = d.vec2u(options);
     const goal = std.select(only, cell.next, (cell.next & 255) === only);
     cell.yours = std.select(d.u32(0), 1, yours);
-    // The card you try, or else the one that is there
     const wanted = std.select(only, now, count === 0 || has(options, now));
 
-    // The deck follows its cards: up on a spring, and down as they fall
     if (!decided) {
-      let high = d.f32(std.max(count, 1)) * CARD;
-      if (yours) high = deckOf(countIn(choosing.$.options));
-      const pull = high - cell.height;
-      cell.speed += (pull * SPRING.pull - cell.speed * SPRING.drag) * dt;
+      const high = std.select(
+        d.f32(std.max(count, 1)) * CARD,
+        d.f32(countIn(choosing.$.options)) * CARD + 0.42,
+        yours,
+      );
+      cell.speed += ((high - cell.height) * 210 - cell.speed * 21) * dt;
       cell.height += cell.speed * dt;
     } else if (cell.height > 0) {
       if (cell.at < 0 && cell.look !== goal) cell.speed = std.min(cell.speed, 0);
-      cell.speed -= GRAVITY * dt;
+      cell.speed -= 13 * dt;
       cell.height += cell.speed * dt;
       if (cell.height <= 0) {
-        cell.height = 0;
-        cell.speed = std.select(d.f32(0), -cell.speed * BOUNCE, cell.speed < -0.9);
+        cell.speed = std.select(d.f32(0), -cell.speed * 0.24, cell.speed < -0.9);
         cell.height = std.max(cell.speed * dt, 0);
       }
     }
 
-    // What shows turns over once it is ruled out, and for good once the cell is decided
-    let fits = (cell.look & GUESS) !== 0 && has(options, now);
-    if (decided) fits = cell.look === goal;
-    else if (yours) fits = cell.look === (wanted | GUESS);
-    // In a heap the cards agree from its middle outwards, and keep turning over
+    let fits = std.select(
+      (cell.look & GUESS) !== 0 && has(options, now),
+      cell.look === goal,
+      decided,
+    );
+    if (yours) fits = cell.look === (wanted | GUESS);
     const boils = !decided && !yours && count > 0 && rc.clearing === HELD;
     let sides = d.u32(0);
     let met = d.u32(0);
     if (boils && choosing.$.cell !== 0) {
-      sides = inwards(cellAt(choosing.$.cell - 1) - cellAt(i));
-      met = roadsTo(i, sides);
+      const diff = cellAt(choosing.$.cell - 1) - at;
+      sides =
+        std.select(d.u32(0), 1, diff.y < 0) |
+        std.select(d.u32(0), 2, diff.x > 0) |
+        std.select(d.u32(0), 4, diff.y > 0) |
+        std.select(d.u32(0), 8, diff.x < 0);
+      for (let s = d.u32(0); s < SIDES; s++) {
+        const p = at + STEPS.$[s];
+        if (!crosses(sides, s) || !inside(p)) continue;
+        if (crosses(roadsOf(writing.$[indexOf(p)].look & 255), s ^ 2)) met = met | (d.u32(1) << s);
+      }
       const best = agreeing(options, count, d.u32(0), sides, met);
-      const can = (roadsOf(best) & sides) === met;
-      if (can && (roadsOf(now) & sides) !== met) fits = false;
+      if ((roadsOf(best) & sides) === met && (roadsOf(now) & sides) !== met) fits = false;
     }
-    randf.seed3(d.vec3f(d.vec2f(cellAt(i)), d.f32(cell.look & 255)));
-    const rests = BOILS.least + randf.sample() * BOILS.more;
+    randf.seed3(d.vec3f(d.vec2f(at), d.f32(now)));
     const before = d.f32(cell.turn);
-    if (before < 1 || (boils && fits && before < rests)) {
-      cell.turn = before + (dt / TURNS) * std.select(d.f32(1), YOURS.faster, yours);
+    if (before < 1 || (boils && fits && before < 6 + randf.sample() * 16)) {
+      cell.turn = before + (dt / TURNS) * std.select(d.f32(1), 1.7, yours);
     } else if (!fits || boils) {
       cell.turn = 0;
-      // Away from a neighbour that has settled, which is what rules things out
-      randf.seed3(d.vec3f(d.vec2f(cellAt(i)), grid.now.$.time));
+      randf.seed3(d.vec3f(d.vec2f(at), grid.now.$.time));
       cell.side = d.u32(randf.sample() * 4) & 3;
-      for (let side = d.u32(0); side < SIDES; side++) {
-        const beside = cellAt(i) + STEPS.$[side];
-        if (!inside(beside)) continue;
-        const nb = replay.cells.$[indexOf(beside)];
-        if (nb.entropy === DECIDED && nb.clearing !== HELD) cell.side = opposite(side);
+      for (let s = d.u32(0); s < SIDES; s++) {
+        const p = at + STEPS.$[s];
+        if (!inside(p)) continue;
+        const nb = replay.cells.$[indexOf(p)];
+        if (nb.entropy === DECIDED && nb.clearing !== HELD) cell.side = s ^ 2;
       }
     }
     if (before < 0.5 && cell.turn >= 0.5) {
       if (decided) cell.look = goal;
       else if (yours) cell.look = wanted | GUESS;
       else if (count > 0) {
-        randf.seed3(d.vec3f(d.vec2f(cellAt(i)) + 0.5, grid.now.$.time));
+        randf.seed3(d.vec3f(d.vec2f(at) + 0.5, grid.now.$.time));
         const pick = std.min(d.u32(randf.sample() * d.f32(count)), count - 1);
         cell.look = agreeing(options, count, pick, sides, met) | GUESS;
       }
     }
-
     if (!decided) cell.at = -1;
     else if (cell.at < 0 && cell.look === goal && cell.turn >= 1 && cell.height < 0.02) {
       cell.at = grid.now.$.time;
@@ -250,7 +177,6 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
     writing.$[i] = Shown(cell);
   });
 
-  /** Passes played since the last news, and what is owed of the next. */
   let played = LASTS;
   let owed = 0;
 
@@ -259,14 +185,9 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
     buffer,
     choice,
     replay,
-    /** Whether cells are still open. */
     get playing() {
       return played < LASTS;
     },
-    /**
-     * How far the top card of a cell has turned over, in radians, and how far a frame before. The
-     * old card leaves, and from halfway the new one arrives from the other side.
-     */
     flipAt: (i: number) => {
       'use gpu';
       const turn = shown.$[i].turn;
@@ -274,7 +195,6 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
       const before = std.smoothstep(0, 1, turn - grid.now.$.dt / TURNS);
       return d.vec2f(std.smoothstep(0, 1, turn) - arrives, before - arrives) * Math.PI;
     },
-    /** The sides of a cell that its road crosses, or none until the road is there. */
     openAt: (i: number) => {
       'use gpu';
       const cell = shown.$[i];
@@ -284,19 +204,12 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
 
     initAsync: () => pipelines.compile([publish, change, replay]),
 
-    /** Keeps the cells that were painted open, until a map that knows of the paint is published. */
     open: () => (played = 0),
-    /** Goes on with the cells of a heap, whose land has told its own rules already. */
     reopen: () => (played = Math.min(played, RUNS)),
-    /** Takes over the map the planner has made, for the replay to come to. */
     publish(pass: TgpuComputePass, made: Made) {
       played = made === 'heap' ? Math.min(played, RUNS) : 0;
       publish.run(pass);
     },
-    /**
-     * Plays the solve on by a frame, at `pace` passes in a 60th of a second but at least `least`. It
-     * comes to no end while a heap `waits` or the planner is `asked` for one.
-     */
     change(pass: TgpuComputePass, dt: number, pace: number, { waits, asked, least }: Change) {
       owed = Math.min(owed + dt * 60 * pace, MOST);
       const passes = played < LASTS ? Math.max(Math.floor(owed), least) : 0;

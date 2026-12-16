@@ -1,38 +1,27 @@
-// The heaps you raise. A tap puts the tiles around a cell back to everything they could be, and they
-// wait for you there. The cell in the middle takes the tile you choose, and as you try one the heap
-// loses what would not fit around it. Once you take it, or leave, the heap comes down and the planner
-// works out new tiles for it
+// The heaps you raise: tapping puts surrounding tiles back to open options, hovering tries a card,
+// and taking or leaving hands the heap back to the planner
 
 import { pipelines, readback, type Frame } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { Cell, DECIDED, UNKNOWN } from './collapse.ts';
-import { bitOf, crosses, opposite, STEPS, type Grid } from './grid.ts';
+import { crosses, STEPS, type Grid } from './grid.ts';
 import { WET, type Ground } from './land.ts';
+import { has, only } from './options.ts';
 import { CHOICE, CHOSEN, PINNED, RENEW, WILD } from './plan.ts';
 import type { Planner } from './planner.ts';
-import { has, only } from './options.ts';
 import { HELD } from './replay.ts';
 import { roadsOf, SIDES, VARIANTS } from './rules.ts';
 import { deckOf, type Display } from './shown.ts';
 import { TILE_NAMES, type TileName } from './tiles.ts';
 
-/** How far a heap reaches around its middle, in cells. */
 export const HEAP_REACH = 3;
-/** Seconds a heap waits that has nothing to choose in its middle. */
 const SHRUGS = 0.5;
-
-/** What you did: raised a heap, took a tile, let the heap come down or tried a tile. */
 const RAISE = 1;
 const TAKE = 2;
 const DROP = 3;
 const TRY = 4;
-const Act = d.struct({
-  kind: d.u32,
-  /** 1 more than the variant you took or try, or 0. */
-  card: d.u32,
-});
+const Act = d.struct({ kind: d.u32, card: d.u32 });
 
-/** A tile in every way it can be turned: its variants follow each other from `first`. */
 export interface Kind {
   readonly tile: TileName;
   readonly first: number;
@@ -45,26 +34,19 @@ export const KINDS = TILE_NAMES.map((tile): Kind => ({
   count: VARIANTS.filter((variant) => variant.tile === tile).length,
 }));
 
-/** A tile to choose: which of `KINDS` it is, and how it is turned. */
 export interface Offer {
   readonly kind: number;
   readonly variant: number;
 }
 
-/** How many bits are set. */
 export function countOf(bits: number) {
   let count = 0;
   for (let left = bits; left !== 0; left &= left - 1) count++;
   return count;
 }
 
-/**
- * One tile of each kind among `options`, a set of variants. Each is turned as meets the roads on the
- * sides in `meets` best, and `turns` times on from there.
- */
 export function deal({ x, y }: { x: number; y: number }, meets: number, turns: number): Offer[] {
   const open = (variant: number) => (((variant < 32 ? x : y) >>> (variant & 31)) & 1) === 1;
-  /** More for each road it goes on with, and less for each it ends in the open. */
   const joins = (variant: number) => {
     const { roads } = VARIANTS[variant];
     return countOf(roads & meets) * 4 - countOf(roads & ~meets);
@@ -76,12 +58,6 @@ export function deal({ x, y }: { x: number; y: number }, meets: number, turns: n
     return [{ kind, variant: fitting[(fitting.indexOf(best) + turns) % fitting.length] }];
   });
 }
-
-/** Whether a cell that far from the middle is in its heap. */
-const within = (x: number, y: number) => {
-  'use gpu';
-  return x * x + y * y <= HEAP_REACH * HEAP_REACH + 1;
-};
 
 export function createHand(
   root: TgpuRoot,
@@ -99,26 +75,19 @@ export function createHand(
   const plan = planner.plan.as('mutable');
   const did = root.createUniform(Act);
 
-  /**
-   * Puts the cells around `middle` back to everything they could be, but for tiles you took, and
-   * asks `asks` of the plan for them, unless that is 0. The middle has only `card` left, 1 more than
-   * its variant, unless that is 0. `state` is `HELD` while the heap waits.
-   */
   const raise = (middle: d.v2i, card: number, state: number, asks: number) => {
     'use gpu';
     for (let y = -HEAP_REACH; y <= HEAP_REACH; y++) {
       for (let x = -HEAP_REACH; x <= HEAP_REACH; x++) {
-        const beside = middle + d.vec2i(x, y);
-        if (!within(x, y) || !inside(beside)) continue;
-        const j = indexOf(beside);
+        const p = middle + d.vec2i(x, y);
+        if (x * x + y * y > HEAP_REACH * HEAP_REACH + 1 || !inside(p)) continue;
+        const j = indexOf(p);
         const centre = x === 0 && y === 0;
         const chosen = ((plan.$[j] | shown.$[j].asks) & d.u32(CHOSEN)) !== 0;
         if (chosen && !centre) continue;
         if (asks !== 0 && !chosen) shown.$[j].asks = asks;
-        // Nothing but its bed fits in a lake
         if ((land.sites.$[j].kind & WET) !== 0) continue;
-        let options = wave.everyAt(beside);
-        if (centre && card !== 0) options = only(card - 1);
+        const options = std.select(wave.everyAt(p), only(card - 1), centre && card !== 0);
         const cell = wave.holding(cells.$[j], options, UNKNOWN);
         cell.clearing = state;
         cells.$[j] = Cell(cell);
@@ -139,11 +108,9 @@ export function createHand(
           choice.$.tries = card;
           return;
         }
-
         choice.$.cell = 0;
         choice.$.tries = 0;
         if (was !== 0 && did.$.kind === TAKE) {
-          // Roads spread from a road, and open ground stays open
           const sides = roadsOf(card - 1);
           raise(middle, card, d.u32(0), std.select(d.u32(RENEW), d.u32(RENEW | WILD), sides !== 0));
           cells.$[was - 1].entropy = DECIDED;
@@ -151,15 +118,14 @@ export function createHand(
           shown.$[was - 1].asks = (card << CHOICE) | d.u32(PINNED | RENEW) | sides;
         } else if (was !== 0) raise(middle, d.u32(0), d.u32(0), d.u32(RENEW | WILD));
         if (did.$.kind !== RAISE) return;
-
         const at = d.vec2i(std.floor(aimed.$.now));
         if (aimed.$.on === 0 || !inside(at)) return;
         let meets = d.u32(0);
-        for (let side = d.u32(0); side < SIDES; side++) {
-          const beside = at + STEPS.$[side];
-          if (!inside(beside)) continue;
-          const leaves = roadsOf(shown.$[indexOf(beside)].next & 255);
-          if (crosses(leaves, opposite(side))) meets = meets | bitOf(side);
+        for (let s = d.u32(0); s < SIDES; s++) {
+          const p = at + STEPS.$[s];
+          if (inside(p) && crosses(roadsOf(shown.$[indexOf(p)].next & 255), s ^ 2)) {
+            meets = meets | (d.u32(1) << s);
+          }
         }
         raise(at, d.u32(0), d.u32(HELD), d.u32(0));
         choice.$.options = d.vec2u();
@@ -175,16 +141,12 @@ export function createHand(
     if (asks !== 0) {
       plan.$[i] = asks;
       shown.$[i].asks = 0;
-      return;
+    } else if (!has(cells.$[i].options, shown.$[i].next & 255) && cells.$[i].clearing !== HELD) {
+      plan.$[i] = plan.$[i] | RENEW;
     }
-    // What has been ruled out can't stay
-    const fits = has(cells.$[i].options, shown.$[i].next & 255);
-    if (!fits && cells.$[i].clearing !== HELD) plan.$[i] = plan.$[i] | RENEW;
   });
 
-  // What the GPU has made of it, a few frames late
   const reader = readback.create(root, display.choice, { hz: 1000 });
-  /** Whether you did anything since the last reset. Each time, the reader forgets what it read. */
   let acted = false;
   let raisedAt = 0;
   let next: { kind: number; card: number } | undefined;
@@ -192,7 +154,6 @@ export function createHand(
   let turns = 0;
   let took: number | undefined;
   const heard = () => !acted || reader.latest !== undefined;
-  /** The cell you are choosing for, as far as is known. */
   const opened = () => (heard() && reader.latest?.cell ? reader.latest : undefined);
   const busy = () => next !== undefined || !heard() || opened() !== undefined;
   const left = ({ options: { x, y } }: NonNullable<typeof reader.latest>) =>
@@ -201,15 +162,10 @@ export function createHand(
   return {
     initAsync: () => pipelines.compile([act, adopt]),
 
-    /** Whether a heap waits for you, or may as far as is known. */
     get busy() {
       return busy();
     },
 
-    /**
-     * The index of the cell in the middle of the heap, how high its deck stands and the tiles for it,
-     * or undefined with nothing to choose.
-     */
     get choice() {
       const choosing = opened();
       if (!choosing || (next && next.kind !== TRY)) return undefined;
@@ -218,44 +174,33 @@ export function createHand(
       if (count < 2) return undefined;
       return { cell: cell - 1, high: deckOf(count), offers: deal(options, meets, turns) };
     },
-    /** The variant you took last, until you raise a heap again. */
     get took() {
       return took;
     },
 
-    /** Raises a heap around the cell under the pointer, and lets the last one come down. */
     raise() {
       next = { kind: RAISE, card: 0 };
       took = undefined;
     },
-    /** Takes a tile for the middle. */
     take(variant: number) {
       next = { kind: TAKE, card: variant + 1 };
       took = variant;
     },
-    /** Lets the heap come down by chance. */
     drop() {
       if (busy()) next = { kind: DROP, card: 0 };
     },
-    /** Shows what the heap would lose around a tile, or around none. */
     try(variant?: number) {
       const card = variant === undefined ? 0 : variant + 1;
       if (!next && card !== tried && opened()) next = { kind: TRY, card };
     },
-    /** Turns every tile to choose on to the next way it fits. */
     turn() {
       turns++;
     },
 
-    /**
-     * Does what you did since the last frame. Returns whether the heap `changed`, and whether one
-     * `fell`, which is for the planner to fill.
-     */
     act(pass: TgpuComputePass, now: number) {
       const choosing = opened();
-      // The land leaves no choice in a lake or on a cliff
-      const shrugs = choosing && now - raisedAt > SHRUGS && left(choosing) < 2;
-      if (shrugs) next ??= { kind: DROP, card: 0 };
+      if (choosing && now - raisedAt > SHRUGS && left(choosing) < 2)
+        next ??= { kind: DROP, card: 0 };
       if (!next) return { changed: false, fell: false };
       const { kind, card } = next;
       const fell = kind !== TRY && (kind !== RAISE || choosing !== undefined || !heard());
@@ -274,15 +219,12 @@ export function createHand(
       return { changed: true, fell };
     },
 
-    /** Writes what came down since the last plan into the next one. */
     plan: adopt.run,
 
-    /** Reads back what there is to choose from, after the frame's compute pass. */
     capture(frame: Frame) {
       if (busy()) reader.capture(frame);
     },
 
-    /** Forgets the heap, as the display has. */
     reset() {
       reader.reset();
       next = undefined;
