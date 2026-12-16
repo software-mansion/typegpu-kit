@@ -24,7 +24,7 @@ export const STEPS = tgpu.const(d.arrayOf(d.vec2i, SIDES), [
 
 export const opposite = (side: number) => {
   'use gpu';
-  return (side + 2) & 3;
+  return side ^ 2;
 };
 
 /** A side as a bit, for a set of them. */
@@ -36,7 +36,7 @@ export const bitOf = (side: number) => {
 /** Whether a set of sides has this one. */
 export const crosses = (sides: number, side: number) => {
   'use gpu';
-  return (sides & bitOf(side)) !== 0;
+  return ((sides >>> side) & 1) !== 0;
 };
 
 const Now = d.struct({
@@ -75,8 +75,7 @@ export function createGrid(root: TgpuRoot) {
 
     inside: (at: d.v2i) => {
       'use gpu';
-      const most = d.i32(now.$.size);
-      return at.x >= 0 && at.y >= 0 && at.x < most && at.y < most;
+      return d.u32(at.x) < now.$.size && d.u32(at.y) < now.$.size;
     },
     indexOf: (at: d.v2i) => {
       'use gpu';
@@ -89,11 +88,11 @@ export function createGrid(root: TgpuRoot) {
     /** A point of the world in cells from the map's corner, and back. */
     cellsAt: (world: d.v2f) => {
       'use gpu';
-      return world + d.f32(now.$.size) / 2;
+      return world + d.f32(now.$.size) * 0.5;
     },
     worldAt: (cells: d.v2f) => {
       'use gpu';
-      return cells - d.f32(now.$.size) / 2;
+      return cells - d.f32(now.$.size) * 0.5;
     },
 
     /**
@@ -102,11 +101,6 @@ export function createGrid(root: TgpuRoot) {
      */
     kernel(name: string, visit: (i: number) => void, options: KernelOptions = {}): Kernel {
       const { more = 0, fine = 1, count = 0 } = options;
-      const bound = () => {
-        'use gpu';
-        const across = now.$.size * fine + more;
-        return std.select(across * across, d.u32(count), count > 0);
-      };
       const pipeline = root
         .pipe(inject)
         .createComputePipeline({
@@ -115,7 +109,8 @@ export function createGrid(root: TgpuRoot) {
             in: { gid: d.builtin.globalInvocationId },
           })(({ gid }) => {
             'use gpu';
-            if (gid.x >= bound()) return;
+            const across = now.$.size * fine + more;
+            if (gid.x >= std.select(across * across, d.u32(count), count > 0)) return;
             visit(gid.x);
           }),
         })

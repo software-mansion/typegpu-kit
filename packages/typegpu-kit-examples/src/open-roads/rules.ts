@@ -35,18 +35,18 @@ export const VARIANTS = TILE_NAMES.flatMap((tile) => {
 });
 
 const CROSSED = tgpu.const(
-  d.arrayOf(d.vec2u, VARIANTS.length),
-  VARIANTS.map(({ roads, rivers }) => d.vec2u(roads, rivers)),
+  d.arrayOf(d.u32, VARIANTS.length),
+  VARIANTS.map(({ roads, rivers }) => roads | (rivers << 4)),
 );
 
 /** The sides that a variant's road crosses, a bit each. */
 export const roadsOf = (variant: number) => {
   'use gpu';
-  return CROSSED.$[variant].x;
+  return CROSSED.$[variant] & 15;
 };
 
 /** The sides that a variant's river crosses, a bit each. */
 export const riversOf = (variant: number) => {
   'use gpu';
-  return CROSSED.$[variant].y;
+  return CROSSED.$[variant] >>> 4;
 };

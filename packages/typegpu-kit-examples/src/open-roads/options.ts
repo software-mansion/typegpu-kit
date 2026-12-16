@@ -32,7 +32,7 @@ export const without = (options: d.v2u, variant: number) => {
 
 export const has = (options: d.v2u, variant: number) => {
   'use gpu';
-  return std.any(std.ne(both(options, only(variant)), d.vec2u()));
+  return ((std.select(options.x, options.y, variant >= 32) >>> (variant & 31)) & 1) !== 0;
 };
 
 export const countIn = (options: d.v2u) => {
@@ -40,20 +40,15 @@ export const countIn = (options: d.v2u) => {
   return std.countOneBits(options.x) + std.countOneBits(options.y);
 };
 
-/** The variant that comes `nth` from 0. */
+/** The variant that comes `nth` from 0, or 0 when empty. */
 export const optionOf = (options: d.v2u, nth: number) => {
   'use gpu';
-  const below = std.countOneBits(options.x);
-  const high = nth >= below;
-  let bits = std.select(options.x, options.y, high);
-  let left = std.select(nth, nth - below, high);
-  // Bounded, as an `nth` past the last one would hang the GPU
-  for (let k = d.u32(0); k < 32; k++) {
-    if (left === 0) break;
-    bits = bits & (bits - 1);
-    left--;
-  }
-  return std.firstTrailingBit(bits) + std.select(d.u32(0), 32, high);
+  const lo = std.countOneBits(options.x);
+  const hi = nth >= lo;
+  let bits = std.select(options.x, options.y, hi);
+  for (let k = std.select(nth, nth - lo, hi); k > 0 && bits !== 0; k--) bits = bits & (bits - 1);
+  if (bits === 0) return d.u32(0);
+  return std.firstTrailingBit(bits) + std.select(d.u32(0), 32, hi);
 };
 
 /** The first variant, which is the only one once a cell is decided, or 0 with none. */
