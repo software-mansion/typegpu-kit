@@ -105,10 +105,7 @@ export async function createScene(
   const fills: Inject = (cfg) =>
     grid
       .inject(cfg)
-      .with(time, () => {
-        'use gpu';
-        return grid.now.$.time;
-      })
+      .with(time, () => grid.now.$.time)
       .with(dusk, darkness)
       .with(shade, kept)
       .with(lamplight, pieces.glow.at);

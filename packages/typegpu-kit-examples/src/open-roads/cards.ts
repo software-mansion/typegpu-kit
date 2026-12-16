@@ -217,39 +217,41 @@ export function createCards(root: TgpuRoot, { camera, pool, meshOf }: CardsOptio
     at: (vertexIndex, instanceIndex) => {
       'use gpu';
       const card = cards.$[instanceIndex];
-      const vertex = meshPool.vertexAt(vertexIndex);
+      const v = meshPool.vertexAt(vertexIndex);
       const view = cameras.current.$;
       const forward = cameras.forwardOf(view);
       const lens = cameras.lensOf(view);
       const at = std.mix(card.at, card.before, ago.$);
-      const local = quarterTurn(vertex.position, card.turn);
+      const local = quarterTurn(v.position, card.turn);
       const angle = std.mix(card.angle.x, card.angle.y, ago.$);
-      const point = around(
+      const pt = around(
         d.vec3f(local.x, std.max(local.y, THIN) - GROUND, local.z),
         view.right,
         angle,
       );
-      // Every card looks as if it lay in the middle of the view
-      const x = at.x + std.dot(point, view.right) * at.z;
-      const y = at.y + std.dot(point, view.up) * at.z;
-      const away = at.w + (std.dot(point, forward) * at.z * at.w) / lens.y;
+      const away = at.w + (std.dot(pt, forward) * at.z * at.w) / lens.y;
       const behind = cameras.toClip(view.position + forward * away);
       return Corner({
-        position: d.vec4f((x * lens.x) / lens.y, y, behind.z / behind.w, 1) * at.w,
-        normal: around(quarterTurn(vertex.normal, card.turn), view.right, angle),
-        paint: std.select(pool.extra.paint(vertexIndex), UNDERSIDE, vertex.normal.y < -0.5),
-        share: vertex.position.xz + 0.5,
+        position:
+          d.vec4f(
+            ((at.x + std.dot(pt, view.right) * at.z) * lens.x) / lens.y,
+            at.y + std.dot(pt, view.up) * at.z,
+            behind.z / behind.w,
+            1,
+          ) * at.w,
+        normal: around(quarterTurn(v.normal, card.turn), view.right, angle),
+        paint: std.select(pool.extra.paint(vertexIndex), UNDERSIDE, v.normal.y < -0.5),
+        share: v.position.xz + 0.5,
         over: card.over,
       });
     },
-    pixelOf: (corner) => {
+    pixelOf: (c) => {
       'use gpu';
-      const kind = kindOf(corner.paint);
-      const face = faceOf(kind, corner.share, INK.$[KIND.ground] * 0.8);
-      // The cards you choose from print darker than the heap, to stand out from it
+      const kind = kindOf(c.paint);
+      const face = faceOf(kind, c.share, INK.$[KIND.ground] * 0.8);
       const color = face.xyz * std.select(d.f32(1), 0.45, kind === KIND.road);
-      const light = 0.62 + 0.5 * std.saturate(std.dot(std.normalize(corner.normal), CARD_LIGHT));
-      const rim = std.smoothstep(BORDER, BORDER * 0.7, face.w) * corner.over;
+      const light = 0.62 + 0.5 * std.saturate(std.dot(std.normalize(c.normal), CARD_LIGHT));
+      const rim = std.smoothstep(BORDER, BORDER * 0.7, face.w) * c.over;
       return Seen({ color: d.vec4f(std.mix(color * light * (1 - dusk.$ * 0.35), RIM, rim), 1) });
     },
     draw(pass) {

@@ -27,7 +27,7 @@ const DAY = {
   skyTop: [0.42, 0.55, 0.78],
   skyBottom: [0.2, 0.18, 0.15],
   skyIntensity: 0.7,
-  fogColor: [...AIR],
+  fogColor: AIR,
 } as const;
 const NIGHT = {
   sunColor: [0.62, 0.74, 1],
@@ -35,7 +35,7 @@ const NIGHT = {
   skyTop: [0.2, 0.26, 0.4],
   skyBottom: [0.085, 0.085, 0.11],
   skyIntensity: 0.72,
-  fogColor: [...NIGHT_AIR],
+  fogColor: NIGHT_AIR,
 } as const;
 const GLOW = { day: 0.12, night: 0.34 };
 
@@ -103,7 +103,7 @@ export function createLook(
       root,
       screen,
       { hdr: passes.color, motion: taa.motion, depth: passes.depth },
-      { jitter: aa.jitter, shared: { ao: occlusion.part }, clear: [...AIR, 1] },
+      { jitter: aa.jitter, shared: { ao: occlusion.part }, clear: [AIR.x, AIR.y, AIR.z, 1] },
     )
     .pipe(view.inject())
     .pipe(fills)
@@ -136,7 +136,7 @@ export function createLook(
     darken(dark: number) {
       const between = (day: number, night: number) => day + (night - day) * dark;
       const blend = (day: readonly number[], night: readonly number[]) =>
-        day.map((value, i) => between(value, night[i])) as [number, number, number];
+        [0, 1, 2].map((i) => between(day[i], night[i])) as [number, number, number];
       light.settings.patch({
         sunColor: blend(DAY.sunColor, NIGHT.sunColor),
         sunIntensity: between(DAY.sunIntensity, NIGHT.sunIntensity),
