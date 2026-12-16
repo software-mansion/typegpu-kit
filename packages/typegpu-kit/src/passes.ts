@@ -595,6 +595,8 @@ interface DrawingPass<A, W> extends Injectable {
   readonly reversed: boolean;
   /** Reports the number of samples per pixel for every target. */
   readonly samples: number;
+  /** Reports the live pixel dimensions of the pass targets. */
+  readonly region: SizeSource;
   /**
    * Reports whether this description draws in the current frame, from `enabled`. Compound drawings
    * skip work such as culling when false.
@@ -877,6 +879,7 @@ function describe(
     depthCompare: layout.depthCompare,
     reversed: layout.reversed,
     samples,
+    region: layout.region,
 
     get enabled() {
       return layout.enabled();

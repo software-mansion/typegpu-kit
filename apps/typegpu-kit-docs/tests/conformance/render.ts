@@ -13,6 +13,7 @@ import {
 } from '@typegpu/kit';
 import * as poses from '@typegpu/kit/poses';
 import * as impostors from '@typegpu/kit/impostors';
+import * as splats from '@typegpu/kit/splats';
 import * as gltf from '@typegpu/kit/gltf';
 import { meshes } from '@typegpu/kit/geometry';
 import { decoded } from 'typegpu-kit-examples/models.ts';
@@ -79,6 +80,48 @@ export const fixtures: Fixtures = {
             destroy: () => {
               paths.destroy();
               canvas.destroy();
+            },
+          };
+        },
+      };
+    },
+  },
+
+  'kit/splats': {
+    setup: (root) => {
+      const view = cameras.orbit(root, { size, target: [0, 0, 0], distance: 4 });
+      const screen = targets.create(root, size, {
+        hdr: { format: 'rgba16float', sampled: true },
+        depth: { format: 'depth24plus' },
+      });
+      screen.fit();
+      const pass = passes.create(root, {
+        camera: view,
+        color: screen.hdr,
+        depthTest: screen.depth,
+      });
+      const data = splats.data({
+        positions: new Float32Array([0, 0, 0, 0.5, 0, 0]),
+        scales: new Float32Array([0.1, 0.1, 0.1, 0.1, 0.1, 0.1]),
+        rotations: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1]),
+        colors: new Float32Array([1, 0.5, 0.2, 0.2, 0.5, 1]),
+        opacities: new Float32Array([0.9, 0.8]),
+      });
+      return {
+        create: () => {
+          const cloud = splats.create(root, data);
+          const drawn = pass.add(cloud.drawing);
+          return {
+            frame: (frame) => {
+              const cp = frame.encoder.beginComputePass();
+              cloud.sort(cp);
+              cp.end();
+              pass.record(frame, [drawn], { clear: false });
+            },
+            destroy: () => {
+              drawn.destroy();
+              cloud.destroy();
+              screen.destroy();
             },
           };
         },

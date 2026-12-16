@@ -1568,7 +1568,7 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
           // Dependencies can submit in modes this module never exposes
           submits ||= SUBMITS.has(text) && publicFiles.has(node.getSourceFile().fileName);
           creates ||= text.startsWith('create');
-          if (CREATES[text]) made.add(CREATES[text]);
+          if (Object.hasOwn(CREATES, text)) made.add(CREATES[text]!);
         }
 
         const rooted = !!signature?.parameters.some((each) =>

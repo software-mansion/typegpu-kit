@@ -40,6 +40,52 @@ export const reinhard = (color: d.v3f) => {
   return color / (1 + luminance(color));
 };
 
+const INVERSE_MAX = 0.995;
+
+/**
+ * Inverts `aces` from display-linear colour back to scene-linear radiance. Inputs above `0.995`
+ * clamp so highlights stay finite.
+ */
+export const acesInverse = (color: d.v3f) => {
+  'use gpu';
+  const y = std.clamp(color, d.vec3f(0), d.vec3f(INVERSE_MAX));
+  const a = 2.51 - 2.43 * y;
+  const b = 0.59 * y - 0.03;
+  return (b + std.sqrt(std.max(b * b + 0.56 * a * y, d.vec3f(0)))) / (2 * a);
+};
+
+/**
+ * Inverts `neutral` (Khronos PBR Neutral) from display-linear colour back to scene-linear
+ * radiance. Inputs above `0.995` clamp so highlights stay finite.
+ */
+export const neutralInverse = (color: d.v3f) => {
+  'use gpu';
+  const y = std.clamp(color, d.vec3f(0), d.vec3f(INVERSE_MAX));
+  const start = 0.76;
+  const dVal = 1 - start;
+  const peak = std.max(y.x, std.max(y.y, y.z));
+  let uncomp = d.vec3f(y);
+  if (peak >= start) {
+    const origPeak = start - dVal + (dVal * dVal) / (1 - peak);
+    const g = 1 - 1 / (1 + 0.15 * (origPeak - peak));
+    uncomp = (std.max(y - g * peak, d.vec3f(0)) / (1 - g)) * (origPeak / peak);
+  }
+  const m = std.min(uncomp.x, std.min(uncomp.y, uncomp.z));
+  const offset = std.select(0.04, 0.4 * std.sqrt(std.max(m, 0)) - m, m < 0.04);
+  return uncomp + offset;
+};
+
+/**
+ * Inverts `reinhard` from display-linear colour back to scene-linear radiance. Luminance clamps
+ * below `0.995` so highlights stay finite.
+ */
+export const reinhardInverse = (color: d.v3f) => {
+  'use gpu';
+  const c = std.max(color, d.vec3f(0));
+  const l = std.min(luminance(c), INVERSE_MAX);
+  return c / (1 - l);
+};
+
 // AgX base inset and outset matrices and log range, from Blender 4.0's AgX configuration
 const AGX_INSET = /* @__PURE__ */ d.mat3x3f(
   0.842479062253094,
