@@ -47,6 +47,12 @@ const Now = d.struct({
   dt: d.f32,
 });
 
+interface KernelOptions {
+  readonly more?: number;
+  readonly fine?: number;
+  readonly count?: number;
+}
+
 /** A kernel that visits every cell. */
 export interface Kernel {
   run(pass: TgpuComputePass): void;
@@ -91,10 +97,23 @@ export function createGrid(root: TgpuRoot) {
     },
 
     /**
-     * Makes a kernel that visits every cell, or every corner with 1 `more` along each side, or `fine`
-     * points along each side of every cell.
+     * Makes a kernel that visits every cell, or every corner with 1 `more` along each side, `fine`
+     * points along each side of every cell, or `count` rows.
      */
-    kernel(name: string, visit: (i: number) => void, { more = 0, fine = 1 } = {}): Kernel {
+    kernel(name: string, visit: (i: number) => void, options: KernelOptions = {}): Kernel {
+      const { more = 0, fine = 1, count } = options;
+      const rows = count ?? 0;
+      const bound =
+        count === undefined
+          ? () => {
+              'use gpu';
+              const across = now.$.size * fine + more;
+              return across * across;
+            }
+          : () => {
+              'use gpu';
+              return d.u32(rows);
+            };
       const pipeline = root
         .pipe(inject)
         .createComputePipeline({
@@ -103,8 +122,7 @@ export function createGrid(root: TgpuRoot) {
             in: { gid: d.builtin.globalInvocationId },
           })(({ gid }) => {
             'use gpu';
-            const across = now.$.size * fine + more;
-            if (gid.x >= across * across) return;
+            if (gid.x >= bound()) return;
             visit(gid.x);
           }),
         })
@@ -112,7 +130,7 @@ export function createGrid(root: TgpuRoot) {
       return {
         run(pass) {
           pass.setPipeline(pipeline);
-          pass.dispatchWorkgroups(Math.ceil((size * fine + more) ** 2 / WORKGROUP));
+          pass.dispatchWorkgroups(Math.ceil((count ?? (size * fine + more) ** 2) / WORKGROUP));
         },
         initAsync: () => pipeline.initAsync(),
       };

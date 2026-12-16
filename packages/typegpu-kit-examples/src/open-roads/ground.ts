@@ -115,7 +115,7 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
     'use gpu';
     const here = shown.$[i];
     const flat = (here.look & 255) === 0;
-    const steep = std.length(relief.slopeIn(grid.cellAt(i), d.vec2f(0.5)));
+    const steep = relief.steepIn(grid.cellAt(i));
     return !flat || steep > 0.15 || here.height > 0.02 || display.flipAt(i).x !== 0;
   });
   const raised = liveLists.create(root, {

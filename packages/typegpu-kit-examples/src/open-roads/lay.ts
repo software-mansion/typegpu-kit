@@ -158,7 +158,7 @@ export function createLaying(
     const here = land.land.$[i];
     const cold = here.warmth < -0.34;
     const hot = here.warmth > 0.42;
-    const town = shown.$[i].town;
+    const town = shown.$[i].site.town;
     const row = nothing();
     const chance = randf.sample();
     const rare = randf.sample();
@@ -238,11 +238,10 @@ export function createLaying(
     const variant = here.look & 255;
     const paved = (here.look & PAVED) !== 0;
     const surface = relief.surfaceIn(cell, d.vec2f(0.5));
-    const slope = relief.slopeIn(cell, d.vec2f(0.5));
-    const steep = std.length(slope);
+    const steep = relief.steepIn(cell);
     const steady = here.look === here.next && here.at >= 0;
     const open = steady && variant === 0;
-    const wet = (here.kind & WET) !== 0 || surface.w > surface.x + 0.02;
+    const wet = (here.site.kind & WET) !== 0 || surface.w > surface.x + 0.02;
 
     // Fields lie in strips around the towns, each of one crop
     const strip = std.floor(d.f32(cell.y) / FIELD.y);
@@ -251,7 +250,7 @@ export function createLaying(
     randf.seed2(field + 0.37);
     const crop = d.u32(randf.sample() * (CROPS + 0.99));
     const runs = std.select(d.f32(0), 1, randf.sample() > 0.5);
-    const sown = open && !paved && !wet && crop > 0 && here.farm > 0.5 && steep < 0.45;
+    const sown = open && !paved && !wet && crop > 0 && here.site.farm > 0.5 && steep < 0.45;
 
     let sowing = d.vec3f(crops.$[i]);
     const grows = now.$.dt / GROWS.crop;
@@ -267,7 +266,7 @@ export function createLaying(
     randf.seed2(d.vec2f(cell) + 0.71);
     let side = d.u32(SIDES);
     if (open && !wet && steep < LEVEL) side = frontOf(cell, d.u32(randf.sample() * 4));
-    const wanted = std.mix(d.f32(0.07), 0.94, std.sqrt(here.town));
+    const wanted = std.mix(d.f32(0.07), 0.94, std.sqrt(here.site.town));
     const lot = side < SIDES && randf.sample() < wanted;
     const since = now.$.time - here.at;
 
@@ -278,7 +277,7 @@ export function createLaying(
       randf.seed3(d.vec3f(d.vec2f(cell), d.f32(k) + 1));
       if (lot) {
         const waits = randf.sample() * WAITS.building;
-        const built = buildingOn(cell, side, here.centre, paved);
+        const built = buildingOn(cell, side, here.site.centre, paved);
         // It stands on its lowest corner, so none of it hangs over a slope
         const low = std.min(
           std.min(relief.surfaceIn(cell, d.vec2f(0.2)).x, relief.surfaceIn(cell, d.vec2f(0.8)).x),
@@ -295,7 +294,13 @@ export function createLaying(
       } else if (open && wet) {
         const deep = surface.w - surface.x > 0.5;
         const berth = randf.sample();
-        if (k === 0 && deep && berth < 0.008 && here.kind !== 0 && land.land.$[i].warmth > -0.4) {
+        if (
+          k === 0 &&
+          deep &&
+          berth < 0.008 &&
+          here.site.kind !== 0 &&
+          land.land.$[i].warmth > -0.4
+        ) {
           row.model = SLOOP + std.select(d.u32(0), 1, randf.sample() > 0.5);
           row.position = d.vec3f(at.x, surface.w, at.y);
           row.yaw = randf.sample() * Math.PI * 2;

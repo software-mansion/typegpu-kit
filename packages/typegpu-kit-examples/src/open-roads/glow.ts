@@ -42,7 +42,7 @@ export const lampOf = (display: Display) => (i: number, cell: d.v2i) => {
   const road = display.openAt(i);
   const along = road === 5;
   const straight = along || road === 10;
-  const stands = straight && display.shown.$[i].town > 0.3 && ((cell.x + cell.y) & 1) === 0;
+  const stands = straight && display.shown.$[i].site.town > 0.3 && ((cell.x + cell.y) & 1) === 0;
   const off = d.vec2f(STEPS.$[std.select(d.u32(0), 1, along)]) * KERB;
   return d.vec3f(off, std.select(d.f32(0), 1, stands));
 };
@@ -98,7 +98,7 @@ export function createGlow(root: TgpuRoot, { grid, display, cars }: GlowOptions)
 
   const beams = beamsBuffer.as('mutable');
   const rows = cars.as('readonly');
-  const beam = carKernel(root, 'light beams', (id) => {
+  const beam = carKernel(grid, 'light beams', (id) => {
     'use gpu';
     const size = d.f32(rows.$[id].across);
     if (id >= driving.$ || size <= 0) return;

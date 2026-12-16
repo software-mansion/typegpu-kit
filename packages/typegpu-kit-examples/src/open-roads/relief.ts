@@ -61,14 +61,14 @@ export function createRelief(root: TgpuRoot, grid: Grid, land: Ground, display: 
     const cell = std.min(std.floor(at), d.vec2f(size - 1));
     return surfaceIn(d.vec2i(cell), at - cell);
   };
-  /** How much the ground rises along x and z, across a cell. */
-  const slopeIn = (cell: d.v2i, share: d.v2f) => {
+  /** How steep a cell's ground is across its middle, in tiles of height a tile. */
+  const steepIn = (cell: d.v2i) => {
     'use gpu';
     const a = cornerAt(cell).x;
     const b = cornerAt(cell + d.vec2i(1, 0)).x;
     const c = cornerAt(cell + d.vec2i(0, 1)).x;
     const e = cornerAt(cell + d.vec2i(1, 1)).x;
-    return d.vec2f(std.mix(b - a, e - c, share.y), std.mix(c - a, e - b, share.x));
+    return std.length(d.vec2f(std.mix(b - a, e - c, 0.5), std.mix(c - a, e - b, 0.5)));
   };
 
   const leaning = slopes.as('readonly');
@@ -126,7 +126,7 @@ export function createRelief(root: TgpuRoot, grid: Grid, land: Ground, display: 
         height += std.select(d.f32(here.height), site.level, site.rivers !== 0 && !wet);
         warmth += here.warmth;
         count += 1;
-        graded = std.max(graded, std.smoothstep(0.1, 0.5, shown.$[j].town) * GRADED.town);
+        graded = std.max(graded, std.smoothstep(0.1, 0.5, shown.$[j].site.town) * GRADED.town);
         if (road) {
           graded = std.max(graded, GRADED.road);
           paved = true;
@@ -185,7 +185,7 @@ export function createRelief(root: TgpuRoot, grid: Grid, land: Ground, display: 
     cornerAt,
     surfaceIn,
     surfaceAt,
-    slopeIn,
+    steepIn,
     leanIn,
 
     initAsync: () => pipelines.compile([settle, commit]),

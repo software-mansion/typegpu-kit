@@ -7,7 +7,7 @@ import { pipelines } from '@typegpu/kit';
 import { randf } from '@typegpu/noise';
 import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { bitOf, CELLS, crosses, opposite, STEPS, type Grid } from './grid.ts';
-import { WET, type Ground } from './land.ts';
+import { Site, WET, type Ground } from './land.ts';
 import { CHOSEN } from './plan.ts';
 import { countIn, has, MAX_VARIANTS, optionOf, Options } from './options.ts';
 import type { Made, Planner } from './planner.ts';
@@ -61,13 +61,8 @@ const Shown = d.struct({
   speed: d.f32,
   /** Its height a frame before. */
   was: d.f32,
-  /** What the cell's site was when this was published. */
-  town: d.f32,
-  centre: d.f32,
-  farm: d.f32,
-  kind: d.u32,
-  /** The last stroke over the cell that `next` knows of. */
-  stroke: d.u32,
+  /** What the cell's site was when this was published, with the last stroke `next` knows of. */
+  site: Site,
 });
 
 /** The cell you are choosing a tile for, in the middle of its heap. */
@@ -137,11 +132,7 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
     const paved = (centre && (road || beside)) || (road && (site.kind & WET) !== 0);
     // What you took since this was planned still stands
     if ((cell.asks & d.u32(CHOSEN)) === 0) cell.next = held | std.select(d.u32(0), PAVED, paved);
-    cell.stroke = site.stroke;
-    cell.town = site.town;
-    cell.centre = site.centre;
-    cell.farm = site.farm;
-    cell.kind = site.kind;
+    cell.site = Site(site);
     writing.$[i] = Shown(cell);
   });
 
@@ -153,7 +144,7 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
     },
     strokeOf: (i) => {
       'use gpu';
-      return shown.$[i].stroke;
+      return shown.$[i].site.stroke;
     },
   });
 

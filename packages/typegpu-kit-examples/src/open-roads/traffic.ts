@@ -7,13 +7,12 @@ import { randf } from '@typegpu/noise';
 import {
   d,
   std,
-  tgpu,
   type StorageFlag,
   type TgpuBuffer,
   type TgpuComputePass,
   type TgpuRoot,
 } from 'typegpu';
-import { bitOf, CELLS, crosses, opposite, STEPS, type Grid, type Kernel } from './grid.ts';
+import { bitOf, CELLS, crosses, opposite, STEPS, type Grid } from './grid.ts';
 import { optionOf } from './options.ts';
 import { modelOf, nothing, Piece } from './piece.ts';
 import type { Relief } from './relief.ts';
@@ -23,7 +22,7 @@ import { CARS } from './tiles.ts';
 
 export const MOST_CARS = 4096;
 export const FIRST_CAR = modelOf(CARS[0]);
-const WORKGROUP = 64;
+
 /** Places a car can hold in a cell: the near and far half of the lane from each side. */
 const HALVES = 2;
 const PLACES = SIDES * HALVES;
@@ -70,26 +69,8 @@ const Frame = d.struct({
 });
 
 /** Makes a kernel that visits every car. */
-export function carKernel(root: TgpuRoot, name: string, visit: (id: number) => void): Kernel {
-  const pipeline = root
-    .createComputePipeline({
-      compute: tgpu.computeFn({
-        workgroupSize: [WORKGROUP],
-        in: { gid: d.builtin.globalInvocationId },
-      })(({ gid }) => {
-        'use gpu';
-        if (gid.x < MOST_CARS) visit(gid.x);
-      }),
-    })
-    .$name(name);
-  return {
-    run(pass) {
-      pass.setPipeline(pipeline);
-      pass.dispatchWorkgroups(MOST_CARS / WORKGROUP);
-    },
-    initAsync: () => pipeline.initAsync(),
-  };
-}
+export const carKernel = (grid: Grid, name: string, visit: (id: number) => void) =>
+  grid.kernel(name, visit, { count: MOST_CARS });
 
 /** One of the sides a road crosses but the one a car came from, unless the road ends there. */
 const wayFrom = (sides: number, enter: number) => {
@@ -199,7 +180,7 @@ export function createTraffic(
     return (frame.$.stamp << CAR_BITS) | id;
   };
 
-  const mark = carKernel(root, 'mark cars', (id) => {
+  const mark = carKernel(grid, 'mark cars', (id) => {
     'use gpu';
     const car = Car(cars.$[id]);
     if (id >= frame.$.cars || car.born <= 0) return;
@@ -212,7 +193,7 @@ export function createTraffic(
   };
 
   // A car without a road claims a place to start from, so that it meets nobody there either
-  const claim = carKernel(root, 'claim places', (id) => {
+  const claim = carKernel(grid, 'claim places', (id) => {
     'use gpu';
     if (id >= frame.$.cars) return;
     const car = Car(cars.$[id]);
@@ -245,7 +226,7 @@ export function createTraffic(
     );
   };
 
-  const drive = carKernel(root, 'drive cars', (id) => {
+  const drive = carKernel(grid, 'drive cars', (id) => {
     'use gpu';
     const car = Car(cars.$[id]);
     const row = nothing();
