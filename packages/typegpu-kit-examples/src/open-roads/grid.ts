@@ -101,19 +101,12 @@ export function createGrid(root: TgpuRoot) {
      * points along each side of every cell, or `count` rows.
      */
     kernel(name: string, visit: (i: number) => void, options: KernelOptions = {}): Kernel {
-      const { more = 0, fine = 1, count } = options;
-      const rows = count ?? 0;
-      const bound =
-        count === undefined
-          ? () => {
-              'use gpu';
-              const across = now.$.size * fine + more;
-              return across * across;
-            }
-          : () => {
-              'use gpu';
-              return d.u32(rows);
-            };
+      const { more = 0, fine = 1, count = 0 } = options;
+      const bound = () => {
+        'use gpu';
+        const across = now.$.size * fine + more;
+        return std.select(across * across, d.u32(count), count > 0);
+      };
       const pipeline = root
         .pipe(inject)
         .createComputePipeline({
@@ -130,7 +123,7 @@ export function createGrid(root: TgpuRoot) {
       return {
         run(pass) {
           pass.setPipeline(pipeline);
-          pass.dispatchWorkgroups(Math.ceil((count ?? (size * fine + more) ** 2) / WORKGROUP));
+          pass.dispatchWorkgroups(Math.ceil((count || (size * fine + more) ** 2) / WORKGROUP));
         },
         initAsync: () => pipeline.initAsync(),
       };
