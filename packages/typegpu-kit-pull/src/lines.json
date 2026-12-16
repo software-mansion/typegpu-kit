@@ -20,7 +20,7 @@
   "lattice": 433,
   "night-market": 1573,
   "ocean": 2747,
-  "platformer": 1482,
+  "platformer": 1489,
   "quiver-trees": 443,
   "raymarch": 259,
   "robot-arm": 1170,
@@ -29,7 +29,9 @@
   "solar-system": 1246,
   "sph-sculpt": 2025,
   "spider": 664,
+  "splat-world": 1764,
   "stampede": 1907,
   "star-map": 598,
-  "survey-model": 578
+  "survey-model": 578,
+  "turntable": 351
 }

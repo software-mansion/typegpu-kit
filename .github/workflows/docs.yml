@@ -25,6 +25,7 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm fetch:splats
       - run: pnpm build
         env:
           DOCS_SITE: https://docs.swmansion.com

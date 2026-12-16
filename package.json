@@ -8,6 +8,7 @@
     "dev": "pnpm run --filter typegpu-kit-docs dev",
     "dev:host": "pnpm run --filter typegpu-kit-docs dev:host",
     "build": "pnpm run --filter typegpu-kit-docs build",
+    "fetch:splats": "node scripts/fetch-splats.ts",
     "preview": "pnpm run --filter typegpu-kit-docs preview",
     "fix": "pnpm --filter typegpu-kit-pull lines && oxlint -c oxlint.config.ts --fix && oxfmt",
     "test": "pnpm run test:types && pnpm run test:style && pnpm run test:unit && pnpm run test:gpu && pnpm run test:docs && pnpm run test:pack",

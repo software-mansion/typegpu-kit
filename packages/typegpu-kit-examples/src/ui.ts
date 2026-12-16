@@ -74,7 +74,22 @@ export interface CameraKind {
   readonly selfie?: boolean;
 }
 
-export type UiElement = TextKind | AnyButtonsKind | ImageKind | CameraKind;
+/** A binary file picked or dropped by the reader, such as a `.ply`, `.spz` or `.splat` capture. */
+export interface PickedFile {
+  readonly name: string;
+  readonly bytes: Uint8Array;
+}
+
+/** A file the reader picks from a panel button or drops on the canvas. */
+export interface FileKind {
+  readonly kind: 'file';
+  /** The button's text, such as `load splat`. */
+  readonly label: string;
+  /** Accepted file extensions or MIME types, such as `['.ply', '.spz', '.splat']`. */
+  readonly accept?: readonly string[];
+}
+
+export type UiElement = TextKind | AnyButtonsKind | ImageKind | FileKind | CameraKind;
 export type Ui = Readonly<Record<string, UiElement>>;
 
 export function text(options: { readonly corner: Corner }): TextKind {
@@ -90,6 +105,13 @@ export function buttons<const B extends Buttons>(
 
 export function image(label: string): ImageKind {
   return { kind: 'image', label };
+}
+
+export function file(
+  label: string,
+  options: { readonly accept?: readonly string[] } = {},
+): FileKind {
+  return { kind: 'file', label, ...options };
 }
 
 export function camera(label: string, options: { readonly selfie?: boolean } = {}): CameraKind {
@@ -122,6 +144,8 @@ export type Handler<E extends UiElement> = E extends TextKind
     ? { readonly [N in keyof B]: B[N] extends { readonly held: true } ? Held : Tap }
     : E extends ImageKind
       ? (picture: Picture) => void
-      : E extends CameraKind
-        ? Camera
-        : never;
+      : E extends FileKind
+        ? (picked: PickedFile) => void | Promise<void>
+        : E extends CameraKind
+          ? Camera
+          : never;

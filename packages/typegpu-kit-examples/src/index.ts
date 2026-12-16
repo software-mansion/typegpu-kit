@@ -17,6 +17,10 @@ import censer from './censer/meta.json';
 import { ui as blockfallUi } from './blockfall/ui.ts';
 import cloister from './cloister/meta.json';
 import classroom from './classroom/meta.json';
+import splatWorld from './splat-world/meta.json';
+import { ui as splatWorldUi } from './splat-world/ui.ts';
+import turntable from './turntable/meta.json';
+import { ui as turntableUi } from './turntable/ui.ts';
 import benthos from './benthos/meta.json';
 import dominoes from './dominoes/meta.json';
 import { ui as dominoesUi } from './dominoes/ui.ts';
@@ -163,6 +167,14 @@ const list: Example[] = [
   example('classroom', classroom, () => import('./classroom/scene.ts'), {
     assets: () => import('./classroom/assets.ts'),
   }),
+  example('splat-world', splatWorld, () => import('./splat-world/scene.ts'), {
+    assets: () => import('./splat-world/assets.ts'),
+    ui: splatWorldUi,
+  }),
+  example('turntable', turntable, () => import('./turntable/scene.ts'), {
+    assets: () => import('./turntable/assets.ts'),
+    ui: turntableUi,
+  }),
   example('fishtank', fishtank, () => import('./fishtank/scene.ts'), {
     ui: fishtankUi,
   }),
@@ -240,9 +252,9 @@ export function exampleOf(key: string): Example {
 
 /** The examples the galleries show first, the first of them largest. */
 export const highlights: readonly Example[] = [
+  'splat-world',
   'jelly-world',
   'classroom',
   'falling-sand',
   'ocean',
-  'censer',
 ].map(exampleOf);

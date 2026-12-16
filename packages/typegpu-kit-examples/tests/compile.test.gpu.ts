@@ -8,6 +8,8 @@ import { fromDisk } from './utils/examples.ts';
 
 /** Fewer of what these make many of: still enough to cull and pose over several workgroups. */
 const fewer: Record<string, object> = {
+  'splat-world': { capacity: 120_000 },
+  turntable: { count: 4096 },
   forest: { trees: 2000 },
   'quiver-trees': { count: 400 },
   skeletons: { count: 100 },

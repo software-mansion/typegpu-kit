@@ -21,6 +21,8 @@ const ROWS: Readonly<Record<string, readonly [string, string, string]>> = {
   censer: ['/kit/targets/', 'Render targets', 'textures that share a size'],
   classroom: ['/kit/history/#a-buffers-history', 'History', "last frame's state"],
   cloister: ['/kit/bindings/', 'Shared bindings', 'resources that modules share'],
+  turntable: ['/kit/splats/', 'Gaussian splats', 'splats sorted on the GPU'],
+  'splat-world': ['/kit/sorter/', 'Sorter', 'sorting keys and payloads on the GPU'],
   dominoes: [
     '/tutorials/domino-run/#going-further-with-a-portrait',
     'Domino run',
