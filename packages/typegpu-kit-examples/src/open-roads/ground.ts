@@ -233,9 +233,7 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
           lit(color, std.select(swatch.w, 0.92, kind === KIND.ground), world, normal, d.f32(1)) *
           shade.$;
       }
-      // Yours has a rim of its own
-      const frame = aim.frameAt(world.xz) * std.saturate(2 - corner.state.x);
-      const ring = std.max(aim.ringAt(world.xz), frame);
+      const ring = aim.markAt(world.xz, std.saturate(2 - corner.state.x));
       return Seen({ color: d.vec4f(std.mix(light, d.vec3f(1.6), ring), 1) });
     },
     draw(pass) {

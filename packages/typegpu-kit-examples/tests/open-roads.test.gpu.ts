@@ -237,7 +237,6 @@ async function testMap() {
         now: [x + 0.5, y + 0.5],
         on: 1,
         rim: 0,
-        low: 0,
       });
       work = 'play';
       hand.raise();

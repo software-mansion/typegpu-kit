@@ -100,7 +100,7 @@ export function createWaters(
         corner.water.y,
         corner.water.z,
       );
-      const ring = aim.ringAt(corner.world.xz);
+      const ring = aim.markAt(corner.world.xz, d.f32(0));
       return Seen({ color: d.vec4f(std.mix(light, d.vec3f(1.6), ring), 1) });
     },
     color: passes.shaded,
