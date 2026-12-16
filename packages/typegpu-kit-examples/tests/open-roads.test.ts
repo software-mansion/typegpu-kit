@@ -8,8 +8,8 @@ import { describeExample, recorded } from './utils/examples.ts';
 /** Frames until a map has been shown and has come to rest. */
 const RESTS = 300;
 
-/** What traffic records each frame: marking, claiming and driving. */
-const TRAFFIC = 3;
+/** What traffic records each frame: claiming and driving. */
+const TRAFFIC = 2;
 /** The ground, what stands on it and the cars each have a list, which takes two kernels. */
 const CULLING = 3 * 2;
 /**
@@ -189,11 +189,11 @@ describeExample(
   },
   {
     options: { size: 32 },
-    // The noise's gradients, the land's 10, the solver's 2, the links' 10, the tiles' 2, the replay's
-    // answers, the hand's 2, the cards, the ground's 3, the pieces' laying, the traffic's 3 and the lamps' 3;
+    // The noise's gradients, the land's 8, the solver's 2, the links' 8, the tiles' 2,
+    // the hand's 2, the cards, the ground's 3, the pieces' laying, the traffic's 2 and the lamps' 3;
     // 2 for each of 6 lists; the depth and colour of the tiles, the decks, the water, the land's
     // sides, what stands on it and the cars, and the shadows of 3; the sky, the occlusion's 2, the
     // resolve, the bloom's 3 and the finish
-    pipelines: 74,
+    pipelines: 68,
   },
 );
