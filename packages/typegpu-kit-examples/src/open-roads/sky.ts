@@ -19,18 +19,15 @@ export const NIGHT_AIR = [0.018, 0.034, 0.075] as const;
 const NIGHT_HORIZON = d.vec3f(...NIGHT_AIR);
 const NIGHT_ZENITH = d.vec3f(0.004, 0.008, 0.026);
 const NIGHT_BELOW = d.vec3f(0.008, 0.016, 0.04);
-/** Stars' grid, in cells across the sky, and the share of it that has one. */
-const STARS = { cells: 70, share: 0.06 };
-
+/** Stars, in a grid of 70 cells across the sky that 6 in a hundred have one of. */
 const starsIn = (look: d.v3f) => {
   'use gpu';
-  const at = look * STARS.cells;
+  const at = look * 70;
   randf.seed3(std.floor(at));
-  const twinkle = randf.sample();
+  const star = randf.sample();
   const middle = d.vec3f(randf.sample(), randf.sample(), randf.sample()) * 0.6 + 0.2;
-  const away = std.distance(std.fract(at), middle);
-  const there = std.select(d.f32(0), 1, twinkle < STARS.share);
-  return there * std.smoothstep(0.13, 0.03, away) * (0.3 + twinkle / STARS.share);
+  const shine = std.select(d.f32(0), 0.3 + star / 0.06, star < 0.06);
+  return shine * std.smoothstep(0.13, 0.03, std.distance(std.fract(at), middle));
 };
 
 /** The sky in a direction, for `environment.background`. */
