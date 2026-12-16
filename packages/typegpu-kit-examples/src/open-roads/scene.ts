@@ -5,6 +5,7 @@ import type { Loaded } from '../assets.ts';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import type { assets } from './assets.ts';
+import { createAim } from './aim.ts';
 import { createHand } from './hand.ts';
 import { createHeights } from './heights.ts';
 import { createGrid } from './grid.ts';
@@ -104,9 +105,10 @@ export async function createScene(
   const grid = createGrid(root);
   const land = createLand(root, grid);
   const planner = createPlanner(root, grid, land);
-  const display = createDisplay(root, grid, land, planner.wave);
-  const hand = createHand(root, grid, land, planner.wave, display);
+  const display = createDisplay(root, grid, land, planner);
+  const hand = createHand(root, grid, land, planner, display);
   const relief = createRelief(root, grid, land, display);
+  const aim = createAim(root, grid, land, relief, display);
   const heights = createHeights(root, relief);
 
   let size = 0;
@@ -123,7 +125,7 @@ export async function createScene(
     far: 900,
   });
 
-  const pieces = createPieces(root, { models, grid, land, display, relief, camera: view });
+  const pieces = createPieces(root, { models, grid, land, aim, display, relief, camera: view });
   const darkness = root.createUniform(d.f32);
   const shade = root.createUniform(d.f32);
   const fills: Inject = (cfg) =>
@@ -137,7 +139,7 @@ export async function createScene(
       .with(focus, shade)
       .with(lamplight, pieces.glow.at);
   const look = createLook(root, surface, view, fills);
-  const { water, sides } = createWaters(grid, land, relief, () => values.size);
+  const { water, sides } = createWaters(grid, land, aim, relief, () => values.size);
   const { prepass, scene } = look;
   const { shadow } = look.light;
   look.shapes.push(prepass.add(pieces.tiles), prepass.add(pieces.decks));
@@ -151,7 +153,7 @@ export async function createScene(
   const { tiles, standing } = pieces.casters;
   look.casters.push(shadow.add(tiles), shadow.add(pieces.decks), shadow.add(standing));
   look.drawn.push(scene.add(environment.background(sky)), scene.add(pieces.cards.drawing));
-  await pipelines.compile([land, planner, display, hand, relief, pieces, look]);
+  await pipelines.compile([land, planner, display, hand, relief, aim, pieces, look]);
 
   let now = 0;
   /** The size of the map the lamps were last lit for, or 0 by day. */
@@ -392,7 +394,7 @@ export async function createScene(
       if (pointed) {
         view.rayAt(pointed[0], pointed[1], ray);
         const { origin, direction } = ray;
-        relief.aim(compute, {
+        aim.cast(compute, {
           origin: [origin[0], origin[1], origin[2]],
           direction: [direction[0], direction[1], direction[2]],
           start: begins ? 1 : 0,

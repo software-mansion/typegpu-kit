@@ -3,8 +3,8 @@
 
 import { cameras, liveLists, meshPool, passes } from '@typegpu/kit';
 import { d, std, tgpu, type StorageFlag, type TgpuBuffer, type TgpuRoot } from 'typegpu';
+import type { Aim } from './aim.ts';
 import { CELLS, STEPS, type Grid } from './grid.ts';
-import type { Ground } from './land.ts';
 import { countIn, optionOf } from './options.ts';
 import { deckLit, tileLit, UNDERSIDE } from './palette.ts';
 import { drawnFrom, modelOf, SLAB, THIN, turned, ago, type Pool } from './piece.ts';
@@ -72,7 +72,7 @@ export interface GroundOptions {
   /** The pool's meshes, in the order of `MESHES`. */
   readonly draws: readonly meshPool.Mesh[];
   readonly grid: Grid;
-  readonly land: Ground;
+  readonly aim: Aim;
   readonly display: Display;
   readonly relief: Relief;
   readonly crops: TgpuBuffer<d.WgslArray<d.Vec3f>> & StorageFlag;
@@ -83,7 +83,7 @@ export interface GroundOptions {
 }
 
 export function createGround(root: TgpuRoot, options: GroundOptions) {
-  const { pool, draws, grid, land, display, relief, seen, cells } = options;
+  const { pool, draws, grid, aim, display, relief, seen, cells } = options;
   const { shown } = display;
   const crops = options.crops.as('readonly');
   const middleOf = (i: number) => {
@@ -207,8 +207,8 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
         corner.share.z,
       );
       // Yours has a rim of its own
-      const frame = land.frameAt(corner.world.xz) * std.saturate(2 - corner.state.x);
-      const ring = std.max(land.ringAt(corner.world.xz), frame);
+      const frame = aim.frameAt(corner.world.xz) * std.saturate(2 - corner.state.x);
+      const ring = std.max(aim.ringAt(corner.world.xz), frame);
       return Seen({ color: d.vec4f(std.mix(light, d.vec3f(1.6), ring), 1) });
     },
     draw(pass) {

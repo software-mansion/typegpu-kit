@@ -6,11 +6,11 @@
 import { pipelines } from '@typegpu/kit';
 import { randf } from '@typegpu/noise';
 import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
-import type { Collapse } from './collapse.ts';
 import { bitOf, CELLS, crosses, opposite, STEPS, type Grid } from './grid.ts';
-import { CHOSEN, WET, type Ground } from './land.ts';
+import { WET, type Ground } from './land.ts';
+import { CHOSEN } from './plan.ts';
 import { countIn, has, MAX_VARIANTS, optionOf, Options } from './options.ts';
-import type { Made } from './planner.ts';
+import type { Made, Planner } from './planner.ts';
 import { createReplay, LASTS, RUNS } from './replay.ts';
 import { roadsOf, SIDES } from './rules.ts';
 
@@ -112,7 +112,8 @@ const agreeing = (options: d.v2u, count: number, nth: number, sides: number, met
 
 export type Display = ReturnType<typeof createDisplay>;
 
-export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, wave: Collapse) {
+export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner: Planner) {
+  const { wave } = planner;
   const buffer = root.createBuffer(d.arrayOf(Shown, CELLS)).$usage('storage').$name('shown');
   const choice = root.createBuffer(Choice).$usage('storage').$name('choice');
   const writing = buffer.as('mutable');
@@ -145,7 +146,7 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, wave: Co
   });
 
   const shown = buffer.as('readonly');
-  const replay = createReplay(root, grid, wave, land, {
+  const replay = createReplay(root, grid, wave, land, planner.plan, {
     answerOf: (i) => {
       'use gpu';
       return shown.$[i].next & 255;

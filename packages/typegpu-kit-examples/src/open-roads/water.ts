@@ -6,6 +6,7 @@ import { srgbToLinear } from '@typegpu/color';
 import { perlin2d } from '@typegpu/noise';
 import { d, std, tgpu } from 'typegpu';
 import type { Grid } from './grid.ts';
+import type { Aim } from './aim.ts';
 import type { Ground } from './land.ts';
 import { RIVER_DEPTH, waterLit } from './palette.ts';
 import type { Relief } from './relief.ts';
@@ -52,7 +53,13 @@ const SideCorner = d.struct({
   water: d.u32,
 });
 
-export function createWaters(grid: Grid, land: Ground, relief: Relief, across: () => number) {
+export function createWaters(
+  grid: Grid,
+  land: Ground,
+  aim: Aim,
+  relief: Relief,
+  across: () => number,
+) {
   const { now } = grid;
 
   /** 1 at a corner where a river comes in, or 0. */
@@ -105,7 +112,7 @@ export function createWaters(grid: Grid, land: Ground, relief: Relief, across: (
         corner.depth / std.max(corner.shelf, 0.04) + corner.mouth,
         corner.warmth,
       );
-      const ring = land.ringAt(corner.world.xz);
+      const ring = aim.ringAt(corner.world.xz);
       return Seen({ color: d.vec4f(std.mix(light, d.vec3f(1.6), ring), 1) });
     },
     color: passes.shaded,

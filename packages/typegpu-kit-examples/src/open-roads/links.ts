@@ -8,7 +8,8 @@ import { randf } from '@typegpu/noise';
 import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import type { Collapse } from './collapse.ts';
 import { bitOf, CELLS, crosses, LARGEST, NONE, opposite, STEPS, type Grid } from './grid.ts';
-import { CHOSEN, PAINTED, PINNED, RENEW, TOWN, WET, WILD, type Ground } from './land.ts';
+import { TOWN, WET, type Ground } from './land.ts';
+import { CHOSEN, PINNED, RENEW, REPAINTED, ROADS, WILD, type Plan } from './plan.ts';
 import { riversOf, roadsOf, SIDES } from './rules.ts';
 
 /** What a road costs over the 1 of open grass: over a river, on water, and each tile it climbs. */
@@ -65,7 +66,7 @@ const keptIn = (wants: number) => {
   return (wants & KEPT) !== 0;
 };
 
-export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Ground) {
+export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Ground, plan: Plan) {
   const shared = (name: string) =>
     root
       .createBuffer(d.arrayOf(d.atomic(d.u32), CELLS))
@@ -79,7 +80,7 @@ export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Gr
   const sizes = sizesBuffer.as('mutable');
   const best = bestBuffer.as('mutable');
   const wants = wantsBuffer.as('mutable');
-  const plan = land.plan.as('mutable');
+  const planned = plan.as('mutable');
   /** 1 while streets may start in the bare parts of a town. */
   const seeds = root.createUniform(d.u32);
   const counts = counters.create(root, ['networks', 'pruned'], { per: 'frame', hz: 1000 });
@@ -132,7 +133,7 @@ export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Gr
   /** Whether a cell lies in a town that has just been painted, with no road near it. */
   const bareAt = (i: number) => {
     'use gpu';
-    const asked = plan.$[i] & d.u32(PAINTED);
+    const asked = planned.$[i] & d.u32(REPAINTED);
     if (seeds.$ === 0 || asked === 0 || (sites.$[i].kind & TOWN) === 0 || riverAt(i) !== 0) {
       return false;
     }
@@ -149,7 +150,7 @@ export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Gr
     'use gpu';
     std.atomicStore(sizes.$[i], 0);
     std.atomicStore(best.$[i], NONE);
-    const kept = std.select(d.u32(0), KEPT, (plan.$[i] & d.u32(CHOSEN)) !== 0);
+    const kept = std.select(d.u32(0), KEPT, (planned.$[i] & d.u32(CHOSEN)) !== 0);
     const bare = std.select(d.u32(0), BARE, bareAt(i));
     std.atomicStore(wants.$[i], sidesAt(i) | kept | bare);
   });
@@ -161,9 +162,9 @@ export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Gr
   const prune = kernel('prune roads', (i) => {
     'use gpu';
     const held = std.atomicLoad(wants.$[i]);
-    const sides = held & 15;
+    const sides = held & ROADS;
     if (std.countOneBits(sides) !== 1 || keptIn(held)) return;
-    const ends = (sites.$[i].kind & TOWN) !== 0 || (plan.$[i] & WILD) !== 0;
+    const ends = (sites.$[i].kind & TOWN) !== 0 || (planned.$[i] & WILD) !== 0;
     if (ends && riverAt(i) === 0) return;
     const side = std.firstTrailingBit(sides);
     const beside = cellAt(i) + STEPS.$[side];
@@ -200,7 +201,10 @@ export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Gr
   const start = kernel('start links', (i) => {
     'use gpu';
     const held = std.atomicLoad(wants.$[i]);
-    std.atomicStore(parents.$[i], std.select(d.u32(NONE), i, (held & 15) !== 0 || leads(i, held)));
+    std.atomicStore(
+      parents.$[i],
+      std.select(d.u32(NONE), i, (held & ROADS) !== 0 || leads(i, held)),
+    );
   });
 
   const unify = kernel('unite roads', (i) => {
@@ -336,7 +340,7 @@ export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Gr
   const apply = kernel('plan links', (i) => {
     'use gpu';
     const at = cellAt(i);
-    let asked = (std.atomicLoad(wants.$[i]) & 15) | PINNED;
+    let asked = (std.atomicLoad(wants.$[i]) & ROADS) | PINNED;
     for (let y = -MARGIN; y <= MARGIN; y++) {
       for (let x = -MARGIN; x <= MARGIN; x++) {
         const beside = at + d.vec2i(x, y);
@@ -344,7 +348,7 @@ export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Gr
         if ((std.atomicLoad(wants.$[indexOf(beside)]) & CHANGED) !== 0) asked = asked | RENEW;
       }
     }
-    plan.$[i] = asked | (plan.$[i] & d.u32(CHOSEN | WILD));
+    planned.$[i] = asked | (planned.$[i] & d.u32(CHOSEN | WILD));
   });
 
   return {

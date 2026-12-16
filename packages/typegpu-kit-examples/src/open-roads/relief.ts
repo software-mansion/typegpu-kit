@@ -3,9 +3,9 @@
 // they lie on, as cuttings and banks do. Water has a height of its own there
 
 import { pipelines } from '@typegpu/kit';
-import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { LARGEST, STEPS, type Grid } from './grid.ts';
-import { Aim, WET, type Ground } from './land.ts';
+import { WET, type Ground } from './land.ts';
 import { roadsOf, SIDES } from './rules.ts';
 import type { Display } from './shown.ts';
 
@@ -24,15 +24,6 @@ const MOUTH = 0.24;
 const DRY = 0.6;
 const RIM = 0.06;
 
-const Ray = d.struct({
-  origin: d.vec3f,
-  /** 1 as the stroke starts, which comes from nowhere. */
-  start: d.u32,
-  direction: d.vec3f,
-  /** 1 while a stroke goes on, which keeps to the land as it found it. */
-  strokes: d.u32,
-});
-
 export type Relief = ReturnType<typeof createRelief>;
 
 export function createRelief(root: TgpuRoot, grid: Grid, land: Ground, display: Display) {
@@ -41,7 +32,6 @@ export function createRelief(root: TgpuRoot, grid: Grid, land: Ground, display: 
   const eased = root.createBuffer(d.arrayOf(d.vec4f, CORNERS)).$usage('storage').$name('eased');
   /** How much the ground rises along x and z at each corner, so that light runs smoothly over cells. */
   const slopes = root.createBuffer(d.arrayOf(d.vec2f, CORNERS)).$usage('storage').$name('slopes');
-  const ray = root.createUniform(Ray);
   const reading = corners.as('readonly');
   const { shown } = display;
 
@@ -190,49 +180,6 @@ export function createRelief(root: TgpuRoot, grid: Grid, land: Ground, display: 
     writing.$[i] = d.vec4f(settled.$[i]);
   });
 
-  const aimed = land.aim.as('mutable');
-  /** Follows the pointer's ray down to the ground or the water. */
-  const aim = root
-    .createComputePipeline({
-      compute: tgpu.computeFn({ workgroupSize: [1] })(() => {
-        'use gpu';
-        const half = d.f32(grid.now.$.size) / 2;
-        let hit = d.vec3f(ray.$.origin);
-        let found = false;
-        let t = d.f32(0);
-        for (let k = 0; k < 320; k++) {
-          hit = ray.$.origin + ray.$.direction * t;
-          const over = std.max(std.abs(hit.x), std.abs(hit.z)) < half;
-          let top = d.f32(0);
-          if (ray.$.strokes !== 0) top = land.heightAt(hit.xz + half);
-          else {
-            const there = surfaceAt(hit.xz);
-            top = std.max(there.x, there.w);
-            if (over) top += shown.$[grid.indexOf(d.vec2i(std.floor(hit.xz + half)))].height;
-          }
-          const gap = hit.y - top;
-          if (gap < 0.02) {
-            found = over;
-            break;
-          }
-          t += std.max(gap * 0.45, 0.04);
-        }
-        const next = Aim();
-        next.on = std.select(d.u32(0), 1, found);
-        next.now = hit.xz + half;
-        next.before = d.vec2f(aimed.$.now);
-        if (ray.$.start !== 0 || aimed.$.on === 0) next.before = d.vec2f(next.now);
-        next.rim = std.select(aimed.$.rim, d.f32(1e6), ray.$.start !== 0);
-        next.low = std.select(aimed.$.low, d.f32(1e6), ray.$.start !== 0);
-        if (found && ray.$.strokes !== 0) {
-          next.rim = std.min(next.rim, land.rimAt(next.now, d.f32(1)));
-          next.low = std.min(next.low, land.lowAt(next.now));
-        }
-        aimed.$ = Aim(next);
-      }),
-    })
-    .$name('aim');
-
   return {
     buffer: corners,
     cornerAt,
@@ -241,19 +188,12 @@ export function createRelief(root: TgpuRoot, grid: Grid, land: Ground, display: 
     slopeIn,
     leanIn,
 
-    initAsync: () => pipelines.compile([settle, commit, aim]),
+    initAsync: () => pipelines.compile([settle, commit]),
 
     /** Eases every corner on by a frame. */
     step(pass: TgpuComputePass) {
       settle.run(pass);
       commit.run(pass);
-    },
-
-    /** Finds where a ray meets the ground, for the brush. */
-    aim(pass: TgpuComputePass, along: d.InferInput<typeof Ray>) {
-      ray.write(along);
-      pass.setPipeline(aim);
-      pass.dispatchWorkgroups(1);
     },
 
     reset: () => corners.clear(),

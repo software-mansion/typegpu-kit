@@ -8,7 +8,8 @@ import { counters, pipelines } from '@typegpu/kit';
 import { perlin2d, randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { CELLS, opposite, STEPS, type Grid } from './grid.ts';
-import { CHOICE, CHOSEN, PINNED, RENEW, Site, STEEP, WET, WILD, type Ground } from './land.ts';
+import { Site, STEEP, WET, type Ground } from './land.ts';
+import { CHOICE, CHOSEN, PINNED, RENEW, ROADS, WILD, type Plan } from './plan.ts';
 import { both, countIn, either, firstOf, has, only, Options, without } from './options.ts';
 import { SIDES, VARIANTS, type Variant } from './rules.ts';
 import { TILES, type Traits } from './tiles.ts';
@@ -120,7 +121,7 @@ const TABLES: d.InferInput<typeof Tables> = {
 
 export type Collapse = ReturnType<typeof createCollapse>;
 
-export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground) {
+export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground, plan: Plan) {
   const cellsOf = (name: string) =>
     root.createBuffer(d.arrayOf(Cell, CELLS)).$usage('storage').$name(name);
   const cellsBuffer = cellsOf('wave cells');
@@ -135,7 +136,7 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground) {
 
   const { inside, indexOf, cellAt, kernel } = grid;
   const { sites } = ground;
-  const planned = ground.plan.as('mutable');
+  const planned = plan.as('mutable');
   const cells = cellsBuffer.as('readonly');
 
   /** What a cell's surroundings ask for, less of it the more often it has been cleared. */
@@ -300,7 +301,7 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground) {
       const keeps = choice !== 0 && cell.trouble < STUBBORN;
       if (choice !== 0 && !keeps) planned.$[i] = planned.$[i] & ~d.u32(CHOSEN);
       const pinned = (asked & PINNED) !== 0 && (keeps || cell.trouble < DETOUR);
-      const roads = d.vec2u(tables.$.roads[asked & 15]);
+      const roads = d.vec2u(tables.$.roads[asked & ROADS]);
       let options = everyAt(at);
       if (cell.trouble < DROUGHT) options = both(options, tables.$.rivers[site.rivers]);
       if (pinned) options = both(options, roads);

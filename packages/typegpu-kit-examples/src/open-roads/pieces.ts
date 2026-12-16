@@ -17,6 +17,7 @@ import { createCards } from './cards.ts';
 import { createGlow } from './glow.ts';
 import type { Grid } from './grid.ts';
 import { createGround } from './ground.ts';
+import type { Aim } from './aim.ts';
 import type { Ground } from './land.ts';
 import { createLaying, isBuilding, PER_CELL } from './lay.ts';
 import { paintsOf } from './paint.ts';
@@ -88,13 +89,14 @@ export interface PiecesOptions {
   readonly models: Readonly<Record<(typeof MESHES)[number], Pick<Model, 'meshes'>>>;
   readonly grid: Grid;
   readonly land: Ground;
+  readonly aim: Aim;
   readonly display: Display;
   readonly relief: Relief;
   readonly camera: CameraBase & cameras.CpuView;
 }
 
 export function createPieces(root: TgpuRoot, options: PiecesOptions) {
-  const { models, grid, land, display, relief, camera } = options;
+  const { models, grid, land, aim, display, relief, camera } = options;
   const looks = MESHES.map((name, draw) => {
     const mesh = models[name].meshes[0];
     const paint = paintsOf(mesh.extra!.color!);
@@ -209,7 +211,7 @@ export function createPieces(root: TgpuRoot, options: PiecesOptions) {
     pool,
     draws,
     grid,
-    land,
+    aim,
     display,
     relief,
     crops: laying.crops,

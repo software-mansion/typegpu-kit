@@ -2,6 +2,7 @@ import { frames, pipelines } from '@typegpu/kit';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { d } from 'typegpu';
 import { afterEach, expect, it } from 'vitest';
+import { createAim } from '../src/open-roads/aim.ts';
 import { DECIDED } from '../src/open-roads/collapse.ts';
 import { createGrid } from '../src/open-roads/grid.ts';
 import { countOf, createHand } from '../src/open-roads/hand.ts';
@@ -103,12 +104,13 @@ async function createMap() {
   const grid = createGrid(root);
   const land = createLand(root, grid);
   const planner = createPlanner(root, grid, land);
-  const display = createDisplay(root, grid, land, planner.wave);
-  const hand = createHand(root, grid, land, planner.wave, display);
+  const display = createDisplay(root, grid, land, planner);
+  const hand = createHand(root, grid, land, planner, display);
   const relief = createRelief(root, grid, land, display);
+  const aim = createAim(root, grid, land, relief, display);
   const rows = root.createBuffer(d.arrayOf(Piece, MOST_CARS)).$usage('storage');
   const traffic = createTraffic(root, { grid, display, relief, rows });
-  await pipelines.compile([land, planner, display, hand, relief, traffic]);
+  await pipelines.compile([land, planner, display, hand, relief, aim, traffic]);
 
   let work: 'paint' | 'plan' | 'show' | 'drive' | 'play' = 'paint';
   const state: { made: Made | undefined } = { made: undefined };
@@ -127,7 +129,7 @@ async function createMap() {
       if (pointed) {
         const [x, z] = pointed.map((at) => at - SIZE / 2);
         const start = begins ? 1 : 0;
-        relief.aim(pass, { origin: [x, 60, z], direction: [0, -1, 0], start, strokes: 1 });
+        aim.cast(pass, { origin: [x, 60, z], direction: [0, -1, 0], start, strokes: 1 });
       }
       begins = undefined;
       land.paint(pass);

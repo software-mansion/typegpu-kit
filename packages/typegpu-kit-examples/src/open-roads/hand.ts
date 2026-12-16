@@ -5,9 +5,11 @@
 
 import { pipelines, readback, type Frame } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
-import { Cell, DECIDED, UNKNOWN, type Collapse } from './collapse.ts';
+import { Cell, DECIDED, UNKNOWN } from './collapse.ts';
 import { bitOf, crosses, opposite, STEPS, type Grid } from './grid.ts';
-import { CHOICE, CHOSEN, PINNED, RENEW, WET, WILD, type Ground } from './land.ts';
+import { WET, type Ground } from './land.ts';
+import { CHOICE, CHOSEN, PINNED, RENEW, WILD } from './plan.ts';
+import type { Planner } from './planner.ts';
 import { has, only } from './options.ts';
 import { HELD } from './replay.ts';
 import { roadsOf, SIDES, VARIANTS } from './rules.ts';
@@ -85,15 +87,16 @@ export function createHand(
   root: TgpuRoot,
   grid: Grid,
   land: Ground,
-  wave: Collapse,
+  planner: Planner,
   display: Display,
 ) {
+  const { wave } = planner;
   const { inside, indexOf, cellAt } = grid;
   const aimed = land.aim.as('readonly');
   const cells = display.replay.buffer.as('mutable');
   const shown = display.buffer.as('mutable');
   const choice = display.choice.as('mutable');
-  const plan = land.plan.as('mutable');
+  const plan = planner.plan.as('mutable');
   const did = root.createUniform(Act);
 
   /**

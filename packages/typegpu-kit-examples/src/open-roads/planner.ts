@@ -8,6 +8,8 @@ import { createCollapse } from './collapse.ts';
 import type { Grid } from './grid.ts';
 import type { Ground } from './land.ts';
 import { createLinks } from './links.ts';
+import { createPlan } from './plan.ts';
+import { createSurvey } from './survey.ts';
 
 /** Passes a frame of the water, of the solver and of the links, and how many cells each reaches. */
 const SINKS = { passes: 96, reach: 3 };
@@ -19,9 +21,13 @@ const MOST_ROUNDS = 12;
 /** What a map was made for: a land that was painted, or a heap that came down. */
 export type Made = 'land' | 'heap';
 
+export type Planner = ReturnType<typeof createPlanner>;
+
 export function createPlanner(root: TgpuRoot, grid: Grid, land: Ground) {
-  const wave = createCollapse(root, grid, land);
-  const links = createLinks(root, grid, wave, land);
+  const plan = createPlan(root);
+  const survey = createSurvey(root, grid, land, plan);
+  const wave = createCollapse(root, grid, land, plan);
+  const links = createLinks(root, grid, wave, land, plan);
 
   let stage: 'rest' | 'sink' | 'solve' | 'measure' | 'flood' = 'rest';
   let making: Made = 'land';
@@ -43,6 +49,7 @@ export function createPlanner(root: TgpuRoot, grid: Grid, land: Ground) {
   };
 
   return {
+    plan,
     wave,
     links,
     get stage() {
@@ -53,7 +60,7 @@ export function createPlanner(root: TgpuRoot, grid: Grid, land: Ground) {
       return choices !== undefined || (stage !== 'rest' && making === 'heap');
     },
 
-    initAsync: () => pipelines.compile([wave, links]),
+    initAsync: () => pipelines.compile([survey, wave, links]),
 
     /** Plans the map again, as the land has changed. */
     start() {
@@ -72,7 +79,7 @@ export function createPlanner(root: TgpuRoot, grid: Grid, land: Ground) {
           making = 'land';
           painted = false;
           enter('sink');
-          land.brim(pass);
+          survey.brim(pass);
         } else if (choices) {
           making = 'heap';
           choices(pass);
@@ -83,10 +90,10 @@ export function createPlanner(root: TgpuRoot, grid: Grid, land: Ground) {
       }
 
       if (stage === 'sink') {
-        land.sink(pass, SINKS.passes);
+        survey.sink(pass, SINKS.passes);
         passes += SINKS.passes;
         if (passes >= size * SINKS.reach) {
-          land.survey(pass);
+          survey.survey(pass);
           enter('solve');
         }
       } else if (stage === 'solve') {
@@ -133,13 +140,14 @@ export function createPlanner(root: TgpuRoot, grid: Grid, land: Ground) {
     },
 
     reset() {
+      plan.clear();
       wave.reset();
       enter('rest');
       choices = undefined;
     },
 
     destroy() {
-      for (const made of [links, wave]) made.destroy();
+      for (const made of [links, wave, survey, plan]) made.destroy();
     },
   };
 }

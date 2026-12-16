@@ -7,7 +7,8 @@ import { pipelines } from '@typegpu/kit';
 import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { Cell, DECIDED, UNKNOWN, type Collapse } from './collapse.ts';
 import type { Grid } from './grid.ts';
-import { CHOSEN, STEEP, WET, type Ground } from './land.ts';
+import { STEEP, WET, type Ground } from './land.ts';
+import { CHOSEN, type Plan } from './plan.ts';
 import { both, countIn, either, has, only } from './options.ts';
 
 /** Passes that the rivers take to run through the open cells, from the highest to the sea. */
@@ -38,6 +39,7 @@ export function createReplay(
   grid: Grid,
   wave: Collapse,
   land: Ground,
+  plan: Plan,
   { answerOf, strokeOf }: Answers,
 ) {
   const copy = wave.another('replay cells');
@@ -47,7 +49,7 @@ export function createReplay(
 
   const narrowed = copy.narrowed.as('readonly');
   const writing = copy.cells.as('mutable');
-  const plan = land.plan.as('readonly');
+  const planned = plan.as('readonly');
   const take = grid.kernel('take answers', (i) => {
     'use gpu';
     const at = cellAt(i);
@@ -69,7 +71,7 @@ export function createReplay(
     }
     // What you chose is decided as soon as the rest of the map fits it
     const held = cell.clearing === HELD && !last;
-    const yours = !asks && !held && (plan.$[i] & d.u32(CHOSEN)) !== 0;
+    const yours = !asks && !held && (planned.$[i] & d.u32(CHOSEN)) !== 0;
     if (waits || (!held && !asks && !has(options, answer))) {
       cell = holding(cell, everyAt(at), UNKNOWN);
     } else if (countIn(options) < countIn(cell.options)) {
