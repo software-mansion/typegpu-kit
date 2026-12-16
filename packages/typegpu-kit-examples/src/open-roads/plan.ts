@@ -18,8 +18,6 @@ export const PINNED = 1 << 4;
 export const RENEW = 1 << 5;
 /** A heap came down by chance there: anything goes, and roads may end. */
 export const WILD = 1 << 6;
-/** The land has just changed there, and a town on it fills up with streets. */
-export const REPAINTED = 1 << 7;
 export const CHOSEN = 0xff00;
 export const CHOICE = 8;
 

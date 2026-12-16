@@ -207,7 +207,7 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground, plan:
       const s = sites.$[i];
       let wish = d.vec3f(
         1,
-        std.mix(-4.5, 0.6, s.town) + s.centre * 0.45,
+        std.mix(-4.5, 0.85, s.town) + s.centre * 0.45,
         std.saturate(s.steep * 2),
       );
       if ((asked & WILD) !== 0) wish = d.vec3f(0.45, 0.25, wish.z * 0.45);
