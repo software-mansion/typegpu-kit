@@ -2,12 +2,30 @@
 // undecided. Both draw straight from what each cell shows
 
 import { cameras, liveLists, meshPool, passes } from '@typegpu/kit';
+import { srgbToLinear } from '@typegpu/color';
 import { d, std, tgpu, type StorageFlag, type TgpuBuffer, type TgpuRoot } from 'typegpu';
 import type { Aim } from './aim.ts';
 import { CELLS, STEPS, type Grid } from './grid.ts';
 import { countIn, optionOf } from './options.ts';
-import { deckLit, tileLit, UNDERSIDE } from './palette.ts';
-import { drawnFrom, modelOf, SLAB, THIN, turned, ago, type Pool } from './piece.ts';
+import {
+  BORDER,
+  CARDBOARD,
+  dusk,
+  faceOf,
+  groundAt,
+  INK,
+  KIND,
+  kindOf,
+  lit,
+  RIM,
+  RIVER_DEPTH,
+  shade,
+  SHINE,
+  SWATCHES,
+  UNDERSIDE,
+  waterLit,
+} from './palette.ts';
+import { ago, around, drawnFrom, modelOf, SLAB, THIN, turned, type Pool } from './piece.ts';
 import type { Relief } from './relief.ts';
 import { GROUND, riversOf, roadsOf, VARIANTS } from './rules.ts';
 import { CARD, GUESS, PAVED, type Display } from './shown.ts';
@@ -17,13 +35,9 @@ import { GROUNDS, MESHES, PAVED_TILES } from './tiles.ts';
 const CUT = 0.93;
 /** How far a deck reaches into the ground, so that none hangs over a slope. */
 const ROOT = 0.2;
-/**
- * How deep the earth lies under a deck, which shows in the gap between two: over the water that
- * reaches under the land by a lake.
- */
+/** How deep the earth lies under a deck, which shows in the gap between two, and its colour. */
 const EARTH_DEPTH = 0.05;
-/** The share of the top card's width those under it have, so that no two walls lie in one plane. */
-const INSET = 0.988;
+const EARTH = srgbToLinear(d.vec3f(0.54, 0.416, 0.3));
 
 /** Each variant's model, its quarter turns, and its model where the ground is paved. */
 const LOOKS = tgpu.const(
@@ -37,12 +51,12 @@ const looseAt = (level: number, tipped: number) => {
   return std.saturate(std.max(level * 20, tipped * 4));
 };
 
-/** What the card `nth` from the bottom of a deck shows: 0 for open ground, 1 a road, 2 a river. */
+/** What the card `nth` from the bottom of a deck shows: open ground, a road or a river. */
 const kindOfCard = (left: d.v2u, nth: number) => {
   'use gpu';
   const variant = optionOf(left, std.min(nth, countIn(left) - 1));
-  if (riversOf(variant) !== 0) return d.u32(2);
-  return std.select(d.u32(0), 1, roadsOf(variant) !== 0);
+  if (riversOf(variant) !== 0) return d.u32(KIND.river);
+  return std.select(d.u32(KIND.ground), KIND.road, roadsOf(variant) !== 0);
 };
 
 const TileCorner = d.struct({
@@ -148,67 +162,80 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
       const share = std.saturate(local.xz + 0.5);
       const surface = relief.surfaceIn(cell, share);
       const middle = relief.surfaceIn(cell, d.vec2f(0.5));
-      const slope = relief.leanIn(cell, share);
 
       const flip = display.flipAt(i);
       const angle = std.mix(flip.x, flip.y, ago.$);
-      const c = std.cos(angle);
-      const s = std.sin(angle);
-      const tipped = std.abs(s);
+      const tipped = std.abs(std.sin(angle));
       const away = d.vec2f(STEPS.$[here.side & 3]);
+      const axis = d.vec3f(-away.y, 0, away.x);
       const level = std.mix(here.height, here.was, ago.$);
       const loose = looseAt(level, tipped);
+      // A card is narrower and thinner than the tile it turns into
       const flat = local.xz * std.mix(d.f32(1), CUT, loose);
-      const along = std.dot(flat, away);
-      // A card is thinner than the tile it turns into
-      const over = std.max(vertex.position.y, THIN * loose) - GROUND;
-      const aside = flat - away * along;
-      const placed = aside + away * (along * c - over * s);
+      const placed = around(
+        d.vec3f(flat.x, std.max(vertex.position.y, THIN * loose) - GROUND, flat.y),
+        axis,
+        angle,
+      );
+      const now = std.mix(surface.x, middle.x, tipped);
+      const base = std.mix(now, std.mix(surface.y, middle.y, tipped), ago.$);
       // A lake's bed stays under it
       const dry = 1 - std.saturate((middle.w - middle.x) * 12);
-      const base = std.mix(
-        std.mix(surface.x, surface.y, ago.$),
-        std.mix(middle.x, middle.y, ago.$),
-        tipped,
-      );
       const at = middleOf(i);
-      const world = d.vec3f(
-        at.x + placed.x,
-        base + level * dry + along * s + over * c + tipped * 0.5,
-        at.y + placed.y,
-      );
+      const world = d.vec3f(at.x, base + level * dry + tipped * 0.5, at.y) + placed;
       const n = turned(vertex.normal, yaw);
-      const leant = d.vec3f(n.x - slope.x * n.y * c, n.y, n.z - slope.y * n.y * c);
-      const toward = std.dot(leant.xz, away);
-      const across = leant.xz - away * toward;
-      const normal = across + away * (toward * c - leant.y * s);
+      const slope = relief.leanIn(cell, share) * (n.y * (1 - tipped));
+      const leant = std.normalize(n - d.vec3f(slope.x, 0, slope.y));
       const guess = std.select(d.f32(0), 1 + d.f32(here.yours), (here.look & GUESS) !== 0);
       return TileCorner({
         position: cameras.toClip(world),
         world,
-        normal: d.vec3f(normal.x, toward * s + leant.y * c, normal.y),
+        normal: around(leant, axis, angle),
         crop: crops.$[i],
         state: d.vec3f(guess, surface.z, surface.x - surface.w),
         paint: std.select(pool.extra.paint(vertexIndex), UNDERSIDE, vertex.normal.y < -0.5),
-        share: d.vec3f(share, std.normalize(leant).y),
+        share: d.vec3f(share, leant.y),
       });
     },
     pixelOf: (corner) => {
       'use gpu';
-      const light = tileLit(
-        corner.world,
-        corner.normal,
-        corner.paint,
-        corner.state.x,
-        corner.state.y,
-        corner.state.z,
-        corner.crop,
-        corner.share.xy,
-        corner.share.z,
-      );
+      const world = corner.world;
+      const wide = std.fwidth(world.xz);
+      const kind = kindOf(corner.paint);
+      // The banks of a river are walls of grass, which the ground around lights
+      const bank = std.abs(corner.normal.y) < 0.15;
+      let normal = std.normalize(corner.normal + d.vec3f(0, std.select(d.f32(0), 1, bank), 0));
+      let ground = d.vec3f();
+      if (kind === KIND.ground) {
+        const upright = std.select(corner.share.z, 1, bank);
+        ground = groundAt(world, wide, upright, corner.state.y, corner.state.z, corner.crop);
+      }
+      let light = d.vec3f();
+      if (corner.state.x > 0.5 || kind === KIND.back) {
+        // A card, out of the shade, which is for the land. Its back is lit from around, as thin
+        // card is, and the rim of yours lights up
+        if (kind === KIND.back) normal = std.normalize(corner.normal + d.vec3f(0, 1.4, 0));
+        const face = faceOf(kind, corner.share.xy, std.mix(CARDBOARD, ground, 0.4));
+        const rim =
+          std.smoothstep(BORDER * 1.9, BORDER * 1.6, face.w) * std.smoothstep(0.3, 0.6, normal.y);
+        light = std.mix(
+          lit(face.xyz, 0.7, world, normal, d.f32(1)),
+          RIM,
+          rim * std.saturate(corner.state.x - 1),
+        );
+        light += SHINE.$[kind] * (dusk.$ * (0.45 + std.max(normal.y, 0) * 0.55));
+      } else if (kind === KIND.river) {
+        light = waterLit(world, normal, RIVER_DEPTH, d.f32(1), corner.state.y);
+      } else {
+        const swatch = SWATCHES.$[corner.paint & 15];
+        const color = std.select(swatch.xyz, ground, kind === KIND.ground);
+        light =
+          lit(color, std.select(swatch.w, 0.92, kind === KIND.ground), world, normal, d.f32(1)) *
+          shade.$;
+      }
       // Yours has a rim of its own
-      const frame = aim.frameAt(corner.world.xz) * std.saturate(2 - corner.state.x);
-      const ring = std.max(aim.ringAt(corner.world.xz), frame);
+      const frame = aim.frameAt(world.xz) * std.saturate(2 - corner.state.x);
+      const ring = std.max(aim.ringAt(world.xz), frame);
       return Seen({ color: d.vec4f(std.mix(light, d.vec3f(1.6), ring), 1) });
     },
     draw(pass) {
@@ -229,20 +256,23 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
       const level = std.mix(here.height, here.was, ago.$);
       const flip = display.flipAt(i);
       const tipped = std.abs(std.sin(std.mix(flip.x, flip.y, ago.$)));
-      const cut = std.mix(d.f32(1), CUT, looseAt(level, tipped)) * INSET;
-      // The bed is as wide as the cell, so that the beds of two decks meet
+      // The bed is as wide as the cell, so that the beds of two decks meet, and the cards under the
+      // top one a little narrower than it, so that no two walls lie in one plane
       const bed = vertex.position.y < -0.5;
+      const cut = std.mix(d.f32(1), CUT, looseAt(level, tipped)) * 0.988;
       const local = vertex.position.xz * std.select(cut, 1, bed);
       const cell = grid.cellAt(i);
       // Bent to the ground as the tile on top is
       const surface = relief.surfaceIn(cell, vertex.position.xz + 0.5);
       const middle = relief.surfaceIn(cell, d.vec2f(0.5));
-      const dry = 1 - std.saturate((middle.w - middle.x) * 12);
-      const top = level * dry - SLAB;
+      const top = level * (1 - std.saturate((middle.w - middle.x) * 12)) - SLAB;
       const rise = std.select(std.mix(d.f32(-ROOT), top, vertex.position.y), -EARTH_DEPTH, bed);
-      const ground = std.mix(surface.x, surface.y, ago.$);
       const at = middleOf(i);
-      const world = d.vec3f(at.x + local.x, ground + rise, at.y + local.y);
+      const world = d.vec3f(
+        at.x + local.x,
+        std.mix(surface.x, surface.y, ago.$) + rise,
+        at.y + local.y,
+      );
       return DeckCorner({
         position: cameras.toClip(world),
         world,
@@ -253,12 +283,20 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
     },
     pixelOf: (corner) => {
       'use gpu';
-      const light = deckLit(
-        corner.world,
-        corner.normal,
-        corner.rise,
-        kindOfCard(corner.options, d.u32(std.max(corner.rise, 0) / CARD)),
-      );
+      const card = corner.rise / CARD;
+      // The gaps between the cards go before they are finer than pixels
+      const sharp = std.saturate(1.6 - std.fwidth(card) * 3.2);
+      // Under the last card is the earth
+      let color = std.select(INK.$[KIND.back], EARTH, corner.rise < 0);
+      let shine = d.vec3f();
+      if (corner.normal.y < 0.5 && corner.rise >= 0) {
+        const kind = kindOfCard(corner.options, d.u32(card));
+        const part = std.fract(card);
+        const gap = std.smoothstep(0.34, 0.1, std.min(part, 1 - part)) * sharp;
+        color = std.mix(std.mix(INK.$[kind], CARDBOARD, 0.18), CARDBOARD, gap);
+        shine = SHINE.$[kind] * ((1 - gap) * 0.35);
+      }
+      const light = lit(color, 0.8, corner.world, corner.normal, d.f32(1)) + shine * dusk.$;
       return Seen({ color: d.vec4f(light, 1) });
     },
     draw: (pass) => raised.draw(pass, 0),

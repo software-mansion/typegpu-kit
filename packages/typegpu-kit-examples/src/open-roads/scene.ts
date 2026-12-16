@@ -7,7 +7,7 @@ import type { Settings } from '../settings.ts';
 import type { assets } from './assets.ts';
 import { createLook } from './look.ts';
 import { createMap } from './map.ts';
-import { dusk, focus, lamplight, time } from './palette.ts';
+import { dusk, lamplight, shade, time } from './palette.ts';
 import { createPieces } from './pieces.ts';
 import { sky } from './sky.ts';
 import { createWaters } from './water.ts';
@@ -101,7 +101,7 @@ export async function createScene(
 
   const pieces = createPieces(root, { models, grid, land, aim, display, relief, camera: view });
   const darkness = root.createUniform(d.f32);
-  const shade = root.createUniform(d.f32);
+  const kept = root.createUniform(d.f32, 1);
   const fills: Inject = (cfg) =>
     grid
       .inject(cfg)
@@ -110,7 +110,7 @@ export async function createScene(
         return grid.now.$.time;
       })
       .with(dusk, darkness)
-      .with(focus, shade)
+      .with(shade, kept)
       .with(lamplight, pieces.glow.at);
   const look = createLook(root, surface, view, fills);
   const { water, sides } = createWaters(grid, land, aim, relief, () => values.size);
@@ -305,7 +305,7 @@ export async function createScene(
       const shades = choice ? 1 : 0;
       if (shaded !== shades) {
         shaded = towards(shaded, shades, dt / SHADES);
-        shade.write(std.smoothstep(0, 1, shaded));
+        kept.write(1 - std.smoothstep(0, 1, shaded) * 0.34);
       }
 
       const compute = frame.encoder.beginComputePass();

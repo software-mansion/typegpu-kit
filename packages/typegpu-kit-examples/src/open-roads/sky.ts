@@ -2,7 +2,7 @@
 
 import { perlin2d, randf } from '@typegpu/noise';
 import { d, std } from 'typegpu';
-import { dusk, shaded, time } from './palette.ts';
+import { dusk, shade, time } from './palette.ts';
 
 /** What far land fades into, linear. */
 export const AIR = [0.72, 0.84, 0.93] as const;
@@ -40,7 +40,7 @@ export const sky = (look: d.v3f) => {
   const horizon = std.mix(HORIZON, NIGHT_HORIZON, dusk.$);
   if (up <= 0) {
     const below = std.mix(BELOW, NIGHT_BELOW, dusk.$);
-    return std.mix(horizon, below, std.smoothstep(0, -0.55, up)) * shaded();
+    return std.mix(horizon, below, std.smoothstep(0, -0.55, up)) * shade.$;
   }
 
   const zenith = std.mix(ZENITH, NIGHT_ZENITH, dusk.$);
@@ -49,5 +49,5 @@ export const sky = (look: d.v3f) => {
   const billows =
     perlin2d.sample(at) + perlin2d.sample(at * 2.3 + 9.1) * 0.5 + perlin2d.sample(at * 5.1) * 0.22;
   const cover = std.smoothstep(0.1, 0.34, billows) * std.smoothstep(0.02, 0.16, up);
-  return std.mix(clear, CLOUD * (1 - dusk.$ * 0.97), cover * 0.75) * shaded();
+  return std.mix(clear, CLOUD * (1 - dusk.$ * 0.97), cover * 0.75) * shade.$;
 };

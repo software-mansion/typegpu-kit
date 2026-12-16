@@ -36,6 +36,13 @@ export const turned = (v: d.v3f, yaw: number) => {
   return d.vec3f(v.x * c - v.z * s, v.y, v.x * s + v.z * c);
 };
 
+/** Turns `v` by an angle around the unit vector `axis`. */
+export const around = (v: d.v3f, axis: d.v3f, angle: number) => {
+  'use gpu';
+  const c = std.cos(angle);
+  return v * c + std.cross(axis, v) * std.sin(angle) + axis * (std.dot(axis, v) * (1 - c));
+};
+
 /** One model where it stands: a building, a plant, a prop or a car. */
 export const Piece = d.struct({
   position: d.vec3f,

@@ -5,8 +5,8 @@
 import { cameras, clock, meshPool, type CameraBase, type passes } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
 import { KINDS, HEAP_REACH, type Offer } from './hand.ts';
-import { chosenLit, UNDERSIDE } from './palette.ts';
-import { ago, drawnFrom, THIN, turned, type Pool } from './piece.ts';
+import { BORDER, dusk, faceOf, INK, KIND, kindOf, RIM, UNDERSIDE } from './palette.ts';
+import { ago, around, drawnFrom, THIN, turned, type Pool } from './piece.ts';
 import { GROUND, VARIANTS } from './rules.ts';
 import type { TileName } from './tiles.ts';
 
@@ -42,6 +42,8 @@ const HOVER_RATE = 18;
 const LARGER = 0.26;
 /** How far from the eye they lie, clear of any ground. */
 const NEAR = 0.64;
+/** Where the light on the cards comes from, whichever way the sun stands. */
+const CARD_LIGHT = std.normalize(d.vec3f(-0.5, 1, 0.45));
 
 /** Where the deck in the middle of a heap stands in the view, in halves of its height. */
 export interface Deck {
@@ -114,13 +116,6 @@ const Corner = d.struct({
   over: d.f32,
 });
 const Seen = d.struct({ color: d.vec4f });
-
-/** Turns `v` by an angle around the unit vector `axis`. */
-const around = (v: d.v3f, axis: d.v3f, angle: number) => {
-  'use gpu';
-  const c = std.cos(angle);
-  return v * c + std.cross(axis, v) * std.sin(angle) + axis * (std.dot(axis, v) * (1 - c));
-};
 
 const dot = (a: readonly number[], b: readonly number[]) =>
   a.reduce((sum, value, axis) => sum + value * b[axis], 0);
@@ -252,8 +247,10 @@ export function createCards(root: TgpuRoot, { camera, pool, meshOf }: CardsOptio
     },
     pixelOf: (corner) => {
       'use gpu';
-      const light = chosenLit(corner.normal, corner.paint, corner.share, corner.over);
-      return Seen({ color: d.vec4f(light, 1) });
+      const face = faceOf(kindOf(corner.paint), corner.share, INK.$[KIND.ground]);
+      const light = 0.62 + 0.5 * std.saturate(std.dot(std.normalize(corner.normal), CARD_LIGHT));
+      const rim = std.smoothstep(BORDER, BORDER * 0.7, face.w) * corner.over;
+      return Seen({ color: d.vec4f(std.mix(face.xyz * light * (1 - dusk.$ * 0.35), RIM, rim), 1) });
     },
     draw(pass) {
       meshes.forEach(({ indexCount, firstIndex, baseVertex }, kind) => {

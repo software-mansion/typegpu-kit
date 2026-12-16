@@ -2,6 +2,7 @@
 // however the map turns out, and those far from the eye by a coarser one
 
 import { cameras, liveLists, meshPool, passes, pipelines, type CameraBase } from '@typegpu/kit';
+import { randf } from '@typegpu/noise';
 import {
   d,
   std,
@@ -21,8 +22,8 @@ import type { Aim } from './aim.ts';
 import type { Ground } from './land.ts';
 import { createLaying, isBuilding, LAMP, PER_CELL } from './lay.ts';
 import { paintsOf } from './paint.ts';
-import { paintedWith, pieceLit, SHINES } from './palette.ts';
-import { ago, drawnFrom, modelOf, NOTHING, Piece, turned } from './piece.ts';
+import { dusk, lit, paintedWith, shade } from './palette.ts';
+import { ago, around, drawnFrom, modelOf, NOTHING, Piece, turned } from './piece.ts';
 import type { Relief } from './relief.ts';
 import type { Display } from './shown.ts';
 import { CARS, GROUNDS, MESHES, STANDING, type ModelName } from './tiles.ts';
@@ -38,7 +39,7 @@ const Corner = d.struct({
   world: d.vec3f,
   normal: d.vec3f,
   color: d.vec4f,
-  /** The same on the model itself, which of `SHINES` it has, and its own number. */
+  /** The same on the model itself, which of `SHINES` it has, and a number of its own for each face. */
   at: d.vec3f,
   facing: d.vec3f,
   shines: d.u32,
@@ -46,18 +47,13 @@ const Corner = d.struct({
 });
 const Seen = d.struct({ color: d.vec4f });
 
-/** A number of its own for each row, from 0 to 1. */
-const slotSeed = (slot: number) => {
-  'use gpu';
-  return d.f32(slot % 4096) * 0.618034;
-};
-
-const tilted = (v: d.v3f, pitch: number) => {
-  'use gpu';
-  const c = std.cos(pitch);
-  const s = std.sin(pitch);
-  return d.vec3f(v.x, v.y * c + v.z * s, v.z * c - v.y * s);
-};
+/** What shines on a piece at night. */
+const SHINES = { nothing: 0, windows: 1, headlights: 2, lamp: 3 };
+const WARM = d.vec3f(1, 0.62, 0.26);
+const PALE = d.vec3f(0.85, 0.92, 1);
+const RED = d.vec3f(1, 0.06, 0.03);
+/** The top of a ground floor, which has shop windows where its walls are dark. */
+const SHOPFRONT = 0.3;
 
 type Row = d.Infer<typeof Piece>;
 
@@ -234,30 +230,49 @@ export function createPieces(root: TgpuRoot, options: PiecesOptions) {
       if (row.model >= FIRST_CAR) shines = SHINES.headlights;
       else if (row.model === LAMP) shines = SHINES.lamp;
       else if (isBuilding(row.model)) shines = SHINES.windows;
-      const world = turned(tilted(vertex.position * scale, row.pitch), row.yaw) + at;
+      const pitch = d.vec3f(1, 0, 0);
+      const world = turned(around(vertex.position * scale, pitch, -row.pitch), row.yaw) + at;
+      const face = std.dot(std.round(vertex.normal.xz), d.vec2f(3, 1));
       return Corner({
         position: cameras.toClip(world),
         world,
-        normal: turned(tilted(vertex.normal, row.pitch), row.yaw),
+        normal: turned(around(vertex.normal, pitch, -row.pitch), row.yaw),
         color: paintedWith(pool.extra.paint(vertexIndex), row.tint),
         at: vertex.position,
         facing: vertex.normal,
         shines,
-        seed: std.fract(slotSeed(slot)) * 97,
+        seed: std.fract(d.f32(slot % 4096) * 0.618034) * 97 + face,
       });
     },
     pixelOf: (corner) => {
       'use gpu';
-      const light = pieceLit(
-        corner.world,
-        corner.normal,
-        corner.color,
-        corner.at,
-        corner.facing,
-        corner.shines,
-        corner.seed,
+      const at = corner.at;
+      const facing = corner.facing;
+      const color = corner.color.xyz;
+      // Windows, seven a tile along a wall and up it
+      const panes =
+        d.vec2f(std.select(at.x, at.z, std.abs(facing.x) > std.abs(facing.z)), at.y - SHOPFRONT) *
+        7;
+      const soft = std.max(std.fwidth(panes), d.vec2f(1e-4));
+      const inside = std.saturate(
+        (d.vec2f(0.28, 0.3) - std.abs(std.fract(panes) - 0.5)) / soft + 0.5,
       );
-      return Seen({ color: d.vec4f(light, 1) });
+      const near = std.exp(at.y * -2);
+      const light = lit(color, corner.color.w, corner.world, std.normalize(corner.normal), near);
+      let shine = d.vec3f();
+      if (corner.shines === SHINES.windows && dusk.$ > 0 && std.abs(facing.y) < 0.3) {
+        randf.seed3(d.vec3f(std.floor(panes), corner.seed));
+        const awake = std.select(d.f32(0), 1, randf.sample() < 0.55);
+        const tone = std.mix(WARM, PALE, randf.sample() ** 4) * (0.6 + randf.sample());
+        // Walls of glass are lit all over, dark ground floors are shops, and pale walls have windows
+        if (color.z > color.x * 1.9) shine = tone * (0.12 + awake * 0.5);
+        else if (color.x < 0.1 && at.y < SHOPFRONT && color.z < color.x * 1.6) shine = WARM * 0.75;
+        else if (color.x > 0.45 && at.y > 0.08) shine = tone * (inside.x * inside.y * awake * 1.5);
+      } else if (corner.shines === SHINES.headlights) {
+        const band = std.abs(at.y - 0.06) < 0.025 && std.abs(facing.z) > 0.6;
+        if (band) shine = std.select(RED * 2.2, PALE * 3, facing.z > 0);
+      } else if (corner.shines === SHINES.lamp && at.y > 0.55 && at.z < -0.05) shine = WARM * 6;
+      return Seen({ color: d.vec4f(light * shade.$ + shine * dusk.$, 1) });
     },
     draw: source.draw,
   });
