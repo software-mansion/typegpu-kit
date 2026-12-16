@@ -38,23 +38,19 @@ const Wave = tgpu.bindGroupLayout({
 export const DECIDED = 1e9;
 export const UNKNOWN = 2e9;
 
-const DRY = VARIANTS.slice(0, DRY_COUNT);
-const maskOf = (fn: (v: (typeof DRY)[number]) => boolean) =>
-  DRY.reduce((m, v, i) => (fn(v) ? m | (1 << i) : m), 0);
-
-/** For each side, the bitmask of road states (0..17) that have a road on that side. */
+const dryMask = (f: (r: number) => boolean) =>
+  VARIANTS.slice(0, DRY_COUNT).reduce((m, { roads }, i) => (f(roads) ? m | (1 << i) : m), 0);
 const HAS_ROAD = tgpu.const(
-  d.arrayOf(d.u32, SIDES),
-  Array.from({ length: SIDES }, (_, s) => maskOf(({ roads }) => ((roads >>> s) & 1) !== 0)),
+  d.arrayOf(d.u32, 4),
+  [0, 1, 2, 3].map((s) => dryMask((r) => ((r >>> s) & 1) !== 0)),
 );
-/** For each 4-bit road mask (0..15), the bitmask of matching road states (0..17). */
 const ROADS_OF = tgpu.const(
   d.arrayOf(d.u32, 16),
-  Array.from({ length: 16 }, (_, mask) => maskOf(({ roads }) => roads === mask)),
+  Array.from({ length: 16 }, (_, k) => dryMask((r) => r === k)),
 );
 const TRAITS = tgpu.const(
   d.arrayOf(d.vec3f, DRY_COUNT),
-  DRY.map(({ tile }) => {
+  VARIANTS.slice(0, DRY_COUNT).map(({ tile }) => {
     const { weight, town = 0, steep = 0 }: Traits = TILES[tile];
     return d.vec3f(weight, town, steep);
   }),
@@ -75,15 +71,12 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground, plan:
   const planned = plan.as('mutable');
   const cells = cellsBuffer.as('readonly');
 
-  /** All road states that do not send a road off the edge of the map. */
   const everyAt = (at: d.v2i) => {
     'use gpu';
     let opt = d.u32(ALL_DRY);
-    const edge = d.i32(grid.now.$.size) - 1;
-    if (at.y === 0) opt = opt & ~HAS_ROAD.$[0];
-    if (at.x === edge) opt = opt & ~HAS_ROAD.$[1];
-    if (at.y === edge) opt = opt & ~HAS_ROAD.$[2];
-    if (at.x === 0) opt = opt & ~HAS_ROAD.$[3];
+    for (let s = d.u32(0); s < SIDES; s++) {
+      if (!inside(at + STEPS.$[s])) opt = opt & ~HAS_ROAD.$[s];
+    }
     return opt;
   };
 
@@ -148,13 +141,10 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground, plan:
 
     randf.seed4(d.vec4f(d.vec2f(at), seed.$ + 0.5, d.f32(cell.passes)));
     const bad = !open && !renewed;
-    if (bad) {
-      const tail = std.min(0.25 + d.f32(cell.trouble) * 0.01, 0.5);
-      clearing = std.max(clearing, d.u32(std.min(1 + std.pow(randf.sampleExclusive(), -tail), 24)));
-    }
+    if (bad)
+      clearing = std.max(clearing, d.u32(std.min(1 + std.pow(randf.sampleExclusive(), -0.35), 24)));
     if (askRenew) clearing = std.max(clearing, 2);
     if (cell.entropy !== DECIDED || bad) counts.add.open(1);
-    // Count only contradiction ripples (askRenew starts at 2 -> neighbour sees 1), not clean edits
     if (bad || (clearing > 1 && clearing > cell.clearing && !askRenew)) cell.trouble++;
     if (renewed) cell.trouble = 0;
     cell.clearing = clearing;
@@ -168,10 +158,8 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground, plan:
       let opt = everyAt(at) & riverMask(site.rivers);
       if ((asked & PINNED) !== 0 && (keeps || cell.trouble < 4)) opt = opt & roads;
       else if ((site.kind & d.u32(WET | STEEP)) !== 0) opt = opt & 1;
-      if (keeps) {
-        const st = stateOf(choice - 1);
-        if (((roads >>> st) & 1) !== 0) opt = d.u32(1) << st;
-      }
+      if (keeps && ((roads >>> stateOf(choice - 1)) & 1) !== 0)
+        opt = d.u32(1) << stateOf(choice - 1);
       cell.options = opt;
       cell.entropy = UNKNOWN;
       cell.still = 0;
@@ -182,8 +170,9 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground, plan:
         std.mix(-4.5, 0.72, s.town) + s.centre * 0.45,
         std.saturate(s.steep * 2),
       );
-      const wish = std.select(raw, d.vec3f(0.45, 0.25, raw.z * 0.45), (asked & WILD) !== 0);
-      const climate = wish / (1 + d.f32(cell.trouble));
+      const climate =
+        std.select(raw, d.vec3f(0.45, 0.25, raw.z * 0.45), (asked & WILD) !== 0) /
+        (1 + d.f32(cell.trouble));
       let best = d.f32(-1e9);
       let drawn = d.u32(0);
       for (let v = d.u32(0); v < DRY_COUNT; v++) {
@@ -212,12 +201,12 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground, plan:
     heldBy: (i: number) => {
       'use gpu';
       const dry = cells.$[i].options & ALL_DRY;
-      const st = std.select(d.u32(0), std.firstTrailingBit(dry), dry !== 0);
-      return variantOf(st, sites.$[i].rivers);
+      return variantOf(
+        std.select(d.u32(0), std.firstTrailingBit(dry), dry !== 0),
+        sites.$[i].rivers,
+      );
     },
-
     initAsync: () => pipelines.compile([narrow, decide]),
-
     step(pass: TgpuComputePass, passes: number) {
       pass.setBindGroup(Wave, own);
       for (let i = 0; i < passes; i++) {
@@ -225,7 +214,6 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground, plan:
         decide.run(pass);
       }
     },
-
     another(name: string) {
       const before = cellsOf(name);
       const after = cellsOf(`${name} narrowed`);
@@ -243,9 +231,7 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground, plan:
         },
       };
     },
-
     reset: () => cellsBuffer.clear(),
-
     destroy() {
       for (const made of [cellsBuffer, narrowedBuffer, counts]) made.destroy();
     },

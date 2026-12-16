@@ -114,11 +114,9 @@ export function createWaters(
       const along = c.world.x + c.world.z;
       const grain = perlin2d.sample(d.vec2f(along * 0.9, c.world.y * 2.6)) * 0.25;
       const under = c.top - c.world.y;
-      const band = std.fract(
-        c.world.y * 0.65 + perlin2d.sample(d.vec2f(along * 0.11, 3.7)) * 0.55 + grain * 0.25,
-      );
-      let color = std.mix(hex('#9e7352'), hex('#787373'), std.smoothstep(0.35, 0.45, band));
-      color = std.mix(color, hex('#4d4f5c'), std.smoothstep(0.72, 0.78, band));
+      const strata = perlin2d.sample(d.vec2f(along * 0.11, 3.7)) * 0.55 + grain * 0.25;
+      const band = std.sin((c.world.y * 0.65 + strata) * (Math.PI * 2)) * 0.5 + 0.5;
+      let color = std.mix(hex('#9e7352'), hex('#4d4f5c'), std.smoothstep(0.25, 0.75, band));
       color =
         std.mix(hex('#6b4a33'), color, std.smoothstep(0.35, 0.5, under + grain)) *
         (1 + grain * 0.5);

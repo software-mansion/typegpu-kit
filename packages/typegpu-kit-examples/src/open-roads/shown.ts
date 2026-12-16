@@ -2,7 +2,7 @@
 
 import { pipelines } from '@typegpu/kit';
 import { randf } from '@typegpu/noise';
-import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { DECIDED } from './collapse.ts';
 import { CELLS, STEPS, type Grid } from './grid.ts';
 import { Site, WET, type Ground } from './land.ts';
@@ -16,6 +16,7 @@ import {
   nthBit,
   RIVER_COUNT,
   roadsOf,
+  SIDES,
   stateOf,
   variantOf,
 } from './rules.ts';
@@ -41,7 +42,6 @@ const Shown = d.struct({
   was: d.f32,
   site: Site,
 });
-
 const Choice = d.struct({ options: d.u32, rivers: d.u32, cell: d.u32, tries: d.u32, meets: d.u32 });
 
 interface Change {
@@ -66,16 +66,14 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
     const site = land.sites.$[i];
     const at = cellAt(i);
     const answer = wave.heldBy(i);
-    randf.seed2(d.vec2f(at) + 3.1);
-    const centre = site.centre + (randf.sample() - 0.5) * 0.12 > 0.4;
     const road = roadsOf(answer) !== 0;
     let beside = road;
-    for (const s of tgpu.unroll(std.range(4))) {
+    for (let s = d.u32(0); s < SIDES; s++) {
       const p = at + STEPS.$[s];
       if (inside(p) && roadsOf(wave.heldBy(indexOf(p))) !== 0) beside = true;
     }
-    const paved = (centre && beside) || (road && (site.kind & WET) !== 0);
-    if ((cell.asks & d.u32(CHOSEN)) === 0) cell.next = answer | std.select(d.u32(0), PAVED, paved);
+    const paved = (site.centre > 0.4 && beside) || (road && (site.kind & WET) !== 0);
+    if ((cell.asks & d.u32(CHOSEN)) === 0) cell.next = answer | (d.u32(paved) * PAVED);
     cell.site = Site(site);
     writing.$[i] = Shown(cell);
   });
@@ -93,7 +91,7 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
     const dry = rc.options & ALL_DRY;
     const dryCount = std.countOneBits(dry);
     const mayRiver = (rc.options & MAY_RIVER) !== 0;
-    const count = dryCount + std.select(d.u32(0), RIVER_COUNT, mayRiver);
+    const count = dryCount + d.u32(mayRiver) * RIVER_COUNT;
     const decided = dryCount > 0 && !mayRiver && rc.entropy === DECIDED && rc.clearing !== HELD;
     const rivers = cell.site.rivers;
     const only = variantOf(std.select(d.u32(0), std.firstTrailingBit(dry), dry !== 0), rivers);
@@ -112,11 +110,12 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
     const wanted = std.select(only, now, count === 0 || hasNow);
 
     if (!decided) {
-      const high = std.select(
-        d.f32(std.max(count, 1)) * CARD,
-        d.f32(std.countOneBits(choosing.$.options)) * CARD + 0.42,
-        yours,
-      );
+      const high =
+        std.select(
+          d.f32(std.max(count, 1)),
+          d.f32(std.countOneBits(choosing.$.options)) + 14,
+          yours,
+        ) * CARD;
       cell.speed += ((high - cell.height) * 210 - cell.speed * 21) * dt;
       cell.height += cell.speed * dt;
     } else if (cell.height > 0) {
@@ -140,12 +139,11 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
       cell.turn = 0;
       randf.seed3(d.vec3f(d.vec2f(at), grid.now.$.time));
       cell.side = d.u32(randf.sample() * 4) & 3;
-      for (const s of tgpu.unroll(std.range(4))) {
+      for (let s = d.u32(0); s < SIDES; s++) {
         const p = at + STEPS.$[s];
-        if (inside(p)) {
-          const nb = replay.cells.$[indexOf(p)];
-          if (nb.entropy === DECIDED && nb.clearing !== HELD) cell.side = d.u32(s ^ 2);
-        }
+        if (!inside(p)) continue;
+        const nb = replay.cells.$[indexOf(p)];
+        if (nb.entropy === DECIDED && nb.clearing !== HELD) cell.side = s ^ 2;
       }
     }
     if (before < 0.5 && cell.turn >= 0.5) {
@@ -155,9 +153,8 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
         randf.seed3(d.vec3f(d.vec2f(at) + 0.5, grid.now.$.time));
         const pick = std.min(d.u32(randf.sample() * d.f32(count)), count - 1);
         let guess = d.u32(DRY_COUNT) + (pick - dryCount);
-        if (pick < dryCount) {
+        if (pick < dryCount)
           guess = variantOf(nthBit(dry, pick), std.select(rivers, d.u32(0), mayRiver));
-        }
         cell.look = guess | GUESS;
       }
     }
@@ -182,7 +179,7 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
     flipAt: (i: number) => {
       'use gpu';
       const turn = shown.$[i].turn;
-      const arrives = std.select(d.f32(0), 1, turn >= 0.5);
+      const arrives = d.f32(turn >= 0.5);
       const before = std.smoothstep(0, 1, turn - grid.now.$.dt / TURNS);
       return d.vec2f(std.smoothstep(0, 1, turn) - arrives, before - arrives) * Math.PI;
     },
@@ -192,9 +189,7 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
       if (cell.look !== cell.next || cell.at < 0) return d.u32(0);
       return roadsOf(cell.look & 255);
     },
-
     initAsync: () => pipelines.compile([publish, change, replay]),
-
     open: () => (played = 0),
     reopen: () => (played = Math.min(played, RUNS)),
     publish(pass: TgpuComputePass, made: Made) {
@@ -210,7 +205,6 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
       replay.step(pass, passes);
       change.run(pass);
     },
-
     reset() {
       buffer.clear();
       choice.clear();

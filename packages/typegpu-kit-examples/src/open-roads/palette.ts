@@ -89,10 +89,8 @@ export const groundAt = (
   color *= 1 + fine * 0.14 + std.clamp(grain, -0.1, 0.1) * 0.5;
   color = std.mix(color, hex('#e3cf9f'), std.smoothstep(0.2, 0.06, info.y + fine * 0.05));
   const slope = upright + fine * 0.09 + grain * 0.06;
-  const layer = std.fract(world.y * 1.15 + broad * 1.4 + fine * 0.35);
-  const bands = std.smoothstep(0.1, 0.18, layer) - std.smoothstep(0.55, 0.62, layer) * 0.6;
-  const stone =
-    std.mix(hex('#8b8880'), hex('#b0714a'), std.smoothstep(0, 0.5, warm)) * (0.82 + bands * 0.3);
+  const bands = std.sin((world.y * 1.15 + broad * 1.4 + fine * 0.35) * (Math.PI * 2)) * 0.16 + 0.92;
+  const stone = std.mix(hex('#8b8880'), hex('#b0714a'), std.smoothstep(0, 0.5, warm)) * bands;
   color = std.mix(color, stone, std.smoothstep(0.82, 0.77, slope));
   const cold = std.max((-0.46 - warm) * 5, (world.y - 6 - warm * 3.4 - fine * 0.7) * 1.1);
   const snow = std.smoothstep(0.4, 0.58, std.saturate(cold) + grain * 0.35 + fine * 0.12);
@@ -126,13 +124,9 @@ export const waterLit = (
     );
     rapid = std.saturate((1 - surface.y) * 3.2) * std.smoothstep(-0.25, 0.3, perlin2d.sample(uv));
   }
-  const shore = std.smoothstep(
-    0.22,
-    0.12,
-    out + tilt.y * 0.22 + std.sin(time.$ * 1.1 + tilt.x * 5) * 0.04,
-  );
-  const floes =
-    perlin2d.sample(world.xz * 0.45 + 31.7) * 0.2 + perlin2d.sample(world.xz * 1.7) * 0.05;
+  const lap = std.sin(time.$ * 1.1 + tilt.x * 5) * 0.04;
+  const shore = std.smoothstep(0.22, 0.12, out + tilt.y * 0.22 + lap);
+  const floes = perlin2d.sample(world.xz * 0.55 + 31.7) * 0.22;
   const frozen = std.smoothstep(0.012, -0.012, warmth + 0.62 + floes);
   let color = std.mix(hex('#6fc3bf'), hex('#14507c'), 1 - std.exp(-depth * 1.5));
   color = std.mix(color, hex('#f4fbff'), std.max(rapid * 0.85, shore * 0.7));
@@ -143,7 +137,7 @@ export const waterLit = (
   const peak = std.max(light.x, std.max(light.y, light.z));
   const from = 0.7 - dusk.$ * 0.56;
   const over = std.max(peak - from, 0);
-  const kept = from + over / (1 + over / (0.75 - dusk.$ * 0.525));
+  const kept = from + over / (1 + over / (from + 0.05));
   return ((light * kept) / std.max(peak, from)) * shade.$;
 };
 
