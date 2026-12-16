@@ -1,8 +1,7 @@
-// What the land asks of its tiles. Water fills every hollow to its brim and runs down from there,
-// so a ridge across a valley makes a lake, and the river finds another way out
+// Hydrological survey: Planchon-Darboux depression fill, pointer-doubling flow accumulation and sites
 
 import { pipelines } from '@typegpu/kit';
-import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { CELLS, NONE, STEPS, type Grid } from './grid.ts';
 import { Land, SEA, Site, STEEP, TOWN, WET, type Ground } from './land.ts';
 import { RENEW, type Plan } from './plan.ts';
@@ -41,7 +40,7 @@ export function createSurvey(root: TgpuRoot, grid: Grid, land: Ground, plan: Pla
     'use gpu';
     const at = cellAt(i);
     let lowest = d.f32(1e6);
-    for (let s = d.u32(0); s < SIDES; s++) {
+    for (const s of tgpu.unroll(std.range(4))) {
       const p = at + STEPS.$[s];
       if (inside(p)) lowest = std.min(lowest, Flood.$.before[indexOf(p)]);
     }
@@ -58,19 +57,20 @@ export function createSurvey(root: TgpuRoot, grid: Grid, land: Ground, plan: Pla
     const level = Flood.$.before[i];
     let lowest = level;
     let way = d.u32(SIDES);
-    let next = d.u32(NONE);
-    for (let s = d.u32(0); s < SIDES; s++) {
+    for (const s of tgpu.unroll(std.range(4))) {
       const p = at + STEPS.$[s];
-      if (!inside(p)) continue;
-      const j = indexOf(p);
-      if (Flood.$.before[j] < lowest) {
-        lowest = Flood.$.before[j];
-        way = s;
-        next = j;
+      if (inside(p)) {
+        const h = Flood.$.before[indexOf(p)];
+        if (h < lowest) {
+          lowest = h;
+          way = s;
+        }
       }
     }
-    downs.$[i] = way | std.select(d.u32(0), DROWNED, level - ground.$[i].height > 0.08);
+    downs.$[i] = way | std.select(d.u32(0), DROWNED, level - ground.$[i].height > 0.12);
     sums.$[i] = d.u32(ground.$[i].rain * 16 + 0.5);
+    let next = d.u32(NONE);
+    if (way < SIDES) next = indexOf(at + STEPS.$[way]);
     Ways.$.after[i] = next;
   });
 
@@ -100,22 +100,23 @@ export function createSurvey(root: TgpuRoot, grid: Grid, land: Ground, plan: Pla
     let way = d0 & 7;
     let steep = d.f32(0);
     let rivers = d.u32(0);
-    for (let s = d.u32(0); s < SIDES; s++) {
+    for (const s of tgpu.unroll(std.range(4))) {
       const p = at + STEPS.$[s];
       if (!inside(p)) {
         if (way === SIDES && !wet && sums.$[i] > RIVER) {
-          rivers = rivers | (d.u32(1) << s);
-          way = s;
+          rivers = rivers | d.u32(1 << s);
+          way = d.u32(s);
         }
-        continue;
+      } else {
+        const j = indexOf(p);
+        steep = std.max(steep, std.abs(Flood.$.before[j] - level));
+        const d1 = downs.$[j];
+        if ((d0 & d1 & DROWNED) === 0) {
+          const out = way === d.u32(s) && sums.$[i] > RIVER;
+          const inn = (d1 & 7) === d.u32(s ^ 2) && sums.$[j] > RIVER;
+          if (out || inn) rivers = rivers | d.u32(1 << s);
+        }
       }
-      const j = indexOf(p);
-      steep = std.max(steep, std.abs(Flood.$.before[j] - level));
-      const d1 = downs.$[j];
-      if ((d0 & d1 & DROWNED) !== 0) continue;
-      const out = way === s && sums.$[i] > RIVER;
-      const inn = (d1 & 7) === (s ^ 2) && sums.$[j] > RIVER;
-      if (out || inn) rivers = rivers | (d.u32(1) << s);
     }
     const fits = std.select(1 - std.smoothstep(0.3, 0.55, steep), d.f32(0), wet);
     const town = std.smoothstep(0.06, 0.24, here.town) * fits;

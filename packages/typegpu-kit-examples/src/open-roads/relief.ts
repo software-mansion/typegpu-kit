@@ -1,14 +1,15 @@
 // The ground as it is drawn: eased corner heights, warmth, water level and Sobel slopes
 
 import { pipelines } from '@typegpu/kit';
-import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
-import { LARGEST, STEPS, type Grid } from './grid.ts';
+import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+import { bilerp, LARGEST, STEPS, type Grid } from './grid.ts';
 import { WET, type Ground } from './land.ts';
-import { roadsOf, SIDES } from './rules.ts';
+import { roadsOf } from './rules.ts';
 import type { Display } from './shown.ts';
 
 const CORNERS = (LARGEST + 1) * (LARGEST + 1);
 export const EASES = 2.4;
+const BOX16 = [-2, -1, 0, 1].flatMap((y) => [-2, -1, 0, 1].map((x) => [x, y] as const));
 
 export type Relief = ReturnType<typeof createRelief>;
 
@@ -16,9 +17,7 @@ export function createRelief(root: TgpuRoot, grid: Grid, land: Ground, display: 
   /** Height, height a frame before, warmth and water level. */
   const corners = root.createBuffer(d.arrayOf(d.vec4f, CORNERS)).$usage('storage').$name('corners');
   const eased = root.createBuffer(d.arrayOf(d.vec4f, CORNERS)).$usage('storage').$name('eased');
-  const slopes = root.createBuffer(d.arrayOf(d.vec2f, CORNERS)).$usage('storage').$name('slopes');
   const reading = corners.as('readonly');
-  const leaning = slopes.as('readonly');
   const { shown } = display;
 
   const indexOf = (at: d.v2i) => {
@@ -30,28 +29,20 @@ export function createRelief(root: TgpuRoot, grid: Grid, land: Ground, display: 
     'use gpu';
     return d.vec4f(reading.$[indexOf(at)]);
   };
-  const surfaceIn = (cell: d.v2i, s: d.v2f) => {
+  const slopeAt = (at: d.v2i) => {
     'use gpu';
-    const a = std.mix(cornerAt(cell), cornerAt(cell + d.vec2i(1, 0)), s.x);
-    const b = std.mix(cornerAt(cell + d.vec2i(0, 1)), cornerAt(cell + d.vec2i(1, 1)), s.x);
-    return std.mix(a, b, s.y);
+    const dx = cornerAt(at + d.vec2i(1, 0)).x - cornerAt(at - d.vec2i(1, 0)).x;
+    const dy = cornerAt(at + d.vec2i(0, 1)).x - cornerAt(at - d.vec2i(0, 1)).x;
+    return d.vec2f(dx, dy) * 0.5;
   };
+  const surfaceIn = bilerp(cornerAt);
+  const leanIn = bilerp(slopeAt);
   const surfaceAt = (world: d.v2f) => {
     'use gpu';
     const size = d.f32(grid.now.$.size);
     const at = std.clamp(grid.cellsAt(world), d.vec2f(0), d.vec2f(size));
     const cell = std.min(std.floor(at), d.vec2f(size - 1));
     return surfaceIn(d.vec2i(cell), at - cell);
-  };
-  const leanIn = (cell: d.v2i, s: d.v2f) => {
-    'use gpu';
-    const a = std.mix(leaning.$[indexOf(cell)], leaning.$[indexOf(cell + d.vec2i(1, 0))], s.x);
-    const b = std.mix(
-      leaning.$[indexOf(cell + d.vec2i(0, 1))],
-      leaning.$[indexOf(cell + d.vec2i(1, 1))],
-      s.x,
-    );
-    return std.mix(a, b, s.y);
   };
   const steepIn = (cell: d.v2i) => {
     'use gpu';
@@ -72,27 +63,27 @@ export function createRelief(root: TgpuRoot, grid: Grid, land: Ground, display: 
       let flows = false;
       let tide = d.f32(-1e6);
       let nearby = d.f32(-1e6);
-      for (let y = -2; y <= 1; y++) {
-        for (let x = -2; x <= 1; x++) {
-          const cell = at + d.vec2i(x, y);
-          if (!grid.inside(cell)) continue;
+      for (const off of tgpu.unroll(BOX16)) {
+        const cell = at + d.vec2i(off[0], off[1]);
+        if (grid.inside(cell)) {
           const j = grid.indexOf(cell);
           const site = land.sites.$[j];
           const wet = (site.kind & WET) !== 0;
           if (wet) nearby = std.max(nearby, site.level);
-          if (x < -1 || x > 0 || y < -1 || y > 0) continue;
-          if (wet) tide = std.max(tide, site.level);
-          const road = roadsOf(shown.$[j].next & 255) !== 0;
-          const town = std.smoothstep(0.1, 0.5, shown.$[j].site.town) * 0.7;
-          graded = std.max(graded, std.select(town, 0.86, road));
-          paved = paved || road;
-          flows = flows || site.rivers !== 0;
-          const h = std.select(land.land.$[j].height, site.level, site.rivers !== 0 && !wet);
-          sum += d.vec3f(h, land.land.$[j].warmth, 1);
+          if (off[0] >= -1 && off[0] <= 0 && off[1] >= -1 && off[1] <= 0) {
+            if (wet) tide = std.max(tide, site.level);
+            const road = roadsOf(shown.$[j].next & 255) !== 0;
+            const town = std.smoothstep(0.1, 0.5, shown.$[j].site.town) * 0.7;
+            graded = std.max(graded, std.select(town, 0.86, road));
+            paved = paved || road;
+            flows = flows || site.rivers !== 0;
+            const h = std.select(land.land.$[j].height, site.level, site.rivers !== 0 && !wet);
+            sum += d.vec3f(h, land.land.$[j].warmth, 1);
+          }
         }
       }
       let around = d.f32(0);
-      for (let s = d.u32(0); s < SIDES; s++) {
+      for (const s of tgpu.unroll(std.range(4))) {
         const b = cornerAt(at + STEPS.$[s]);
         around += std.max(b.x, b.w) * 0.25;
       }
@@ -102,8 +93,11 @@ export function createRelief(root: TgpuRoot, grid: Grid, land: Ground, display: 
       let level = target - 0.6;
       if (tide > -1e5) level = tide;
       else if (nearby > -1e5) level = std.min(nearby, target - 0.06);
-      const goal = d.vec4f(target, was.x, sum.y / sum.z, level);
-      const mixed = std.mix(was, goal, 1 - std.exp(-grid.now.$.dt * 6));
+      const mixed = std.mix(
+        was,
+        d.vec4f(target, was.x, sum.y / sum.z, level),
+        1 - std.exp(-grid.now.$.dt * 6),
+      );
       easing.$[i] = d.vec4f(mixed.x, was.x, mixed.z, mixed.w);
     },
     { more: 1 },
@@ -111,23 +105,10 @@ export function createRelief(root: TgpuRoot, grid: Grid, land: Ground, display: 
 
   const settled = eased.as('readonly');
   const writing = corners.as('mutable');
-  const tilting = slopes.as('mutable');
   const commit = grid.kernel(
     'keep relief',
     (i) => {
       'use gpu';
-      const along = grid.now.$.size + 1;
-      const at = d.vec2i(d.i32(i % along), d.i32(std.intdiv(i, along)));
-      let lean = d.vec2f();
-      for (let k = -1; k <= 1; k++) {
-        const w = d.f32(2 - std.abs(k)) / 8;
-        const dx =
-          settled.$[indexOf(at + d.vec2i(1, k))].x - settled.$[indexOf(at + d.vec2i(-1, k))].x;
-        const dy =
-          settled.$[indexOf(at + d.vec2i(k, 1))].x - settled.$[indexOf(at + d.vec2i(k, -1))].x;
-        lean += d.vec2f(dx, dy) * w;
-      }
-      tilting.$[i] = d.vec2f(lean);
       writing.$[i] = d.vec4f(settled.$[i]);
     },
     { more: 1 },
@@ -150,7 +131,7 @@ export function createRelief(root: TgpuRoot, grid: Grid, land: Ground, display: 
 
     reset: () => corners.clear(),
     destroy() {
-      for (const made of [corners, eased, slopes]) made.destroy();
+      for (const made of [corners, eased]) made.destroy();
     },
   };
 }

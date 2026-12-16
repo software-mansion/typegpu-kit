@@ -4,12 +4,13 @@ import { pipelines } from '@typegpu/kit';
 import {
   d,
   std,
+  tgpu,
   type StorageFlag,
   type TgpuBuffer,
   type TgpuComputePass,
   type TgpuRoot,
 } from 'typegpu';
-import { CELLS, STEPS, type Grid } from './grid.ts';
+import { bilerp, BOX9, CELLS, STEPS, type Grid } from './grid.ts';
 import { dusk } from './palette.ts';
 import type { Piece } from './piece.ts';
 import type { Display } from './shown.ts';
@@ -17,8 +18,6 @@ import { carKernel } from './traffic.ts';
 
 const FINE = 4;
 const POINTS = CELLS * FINE * FINE;
-const LAMP_LIGHT = d.vec3f(2.4, 1.44, 0.576);
-const BEAM_LIGHT = d.vec3f(1, 0.9, 0.7);
 
 export interface GlowOptions {
   readonly grid: Grid;
@@ -26,15 +25,16 @@ export interface GlowOptions {
   readonly cars: TgpuBuffer<d.WgslArray<typeof Piece>> & StorageFlag;
 }
 
-/** Where a cell's lamp stands from its middle, and 1 if it has one. */
 export const lampOf = (display: Display) => (i: number, cell: d.v2i) => {
   'use gpu';
   const road = display.openAt(i);
   const along = road === 5;
   const stands =
     (along || road === 10) && display.shown.$[i].site.town > 0.3 && ((cell.x + cell.y) & 1) === 0;
-  const off = d.vec2f(STEPS.$[std.select(d.u32(0), 1, along)]) * 0.32;
-  return d.vec3f(off, std.select(d.f32(0), 1, stands));
+  return d.vec3f(
+    d.vec2f(STEPS.$[std.select(d.u32(0), 1, along)]) * 0.32,
+    std.select(d.f32(0), 1, stands),
+  );
 };
 
 export function createGlow(root: TgpuRoot, { grid, display, cars }: GlowOptions) {
@@ -68,10 +68,9 @@ export function createGlow(root: TgpuRoot, { grid, display, cars }: GlowOptions)
       const at = (d.vec2f(d.f32(i % across), d.f32(std.intdiv(i, across))) + 0.5) / FINE;
       const cell = d.vec2i(std.floor(at));
       let light = d.f32(0);
-      for (let y = -1; y <= 1; y++) {
-        for (let x = -1; x <= 1; x++) {
-          const p = cell + d.vec2i(x, y);
-          if (!inside(p)) continue;
+      for (const off of tgpu.unroll(BOX9)) {
+        const p = cell + d.vec2i(off[0], off[1]);
+        if (inside(p)) {
           const lamp = lampAt(indexOf(p), p);
           const diff = at - (d.vec2f(p) + 0.5 + lamp.xy * 0.45);
           const falls = std.saturate(1 - std.dot(diff, diff) / (1.15 * 1.15));
@@ -125,19 +124,18 @@ export function createGlow(root: TgpuRoot, { grid, display, cars }: GlowOptions)
   const litAt = (at: d.v2i) => {
     'use gpu';
     const both = std.unpack2x16float(light.$[pointIn(at)]);
-    return LAMP_LIGHT * both.x + BEAM_LIGHT * both.y;
+    return d.vec3f(2.4, 1.44, 0.576) * both.x + d.vec3f(1, 0.9, 0.7) * both.y;
   };
+
+  const litIn = bilerp(litAt);
 
   return {
     at: (world: d.v3f) => {
       'use gpu';
       if (dusk.$ <= 0) return d.vec3f();
       const at = grid.cellsAt(world.xz) * FINE - 0.5;
-      const c = d.vec2i(std.floor(at));
-      const s = at - std.floor(at);
-      const a = std.mix(litAt(c), litAt(c + d.vec2i(1, 0)), s.x);
-      const b = std.mix(litAt(c + d.vec2i(0, 1)), litAt(c + d.vec2i(1, 1)), s.x);
-      return std.mix(a, b, s.y) * dusk.$;
+      const c = std.floor(at);
+      return litIn(d.vec2i(c), at - c) * dusk.$;
     },
 
     initAsync: () => pipelines.compile([shine, beam, gather]),

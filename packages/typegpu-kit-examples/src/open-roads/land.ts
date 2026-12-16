@@ -1,12 +1,10 @@
-// The land under the tiles, which the pointer paints. Every cell keeps a height and a climate of its
-// own, and a stroke makes something of them that depends on how near it has come
+// The land under the tiles: height and climate per cell, painted by brushes or noise
 
 import { pipelines } from '@typegpu/kit';
 import { perlin2d } from '@typegpu/noise';
-import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { Hit } from './aim.ts';
 import { CELLS, STEPS, type Grid } from './grid.ts';
-import { SIDES } from './rules.ts';
 
 export const Climate = d.struct({
   towns: d.f32,
@@ -100,11 +98,12 @@ export function createLand(root: TgpuRoot, grid: Grid) {
     const at = cellAt(i);
     const here = Levels.$.before[i];
     let slides = d.f32(0);
-    for (let side = d.u32(0); side < SIDES; side++) {
-      const beside = at + STEPS.$[side];
-      if (!inside(beside)) continue;
-      const rise = Levels.$.before[indexOf(beside)] - here;
-      slides += std.sign(rise) * std.max(std.abs(rise) - 0.14, 0);
+    for (const s of tgpu.unroll(std.range(4))) {
+      const p = at + STEPS.$[s];
+      if (inside(p)) {
+        const rise = Levels.$.before[indexOf(p)] - here;
+        slides += std.sign(rise) * std.max(std.abs(rise) - 0.14, 0);
+      }
     }
     Levels.$.after[i] = here + slides * 0.24;
   });
@@ -115,11 +114,13 @@ export function createLand(root: TgpuRoot, grid: Grid) {
     const at = d.vec2f(cellAt(i)) + 0.5;
     let near = found.$[i].near;
     if (brush.$.reach > 0) {
-      near = std.max(near, std.step(std.distance(at, brush.$.middle), brush.$.reach));
+      const d2 = at - brush.$.middle;
+      if (std.dot(d2, d2) <= brush.$.reach * brush.$.reach) near = 1;
     } else if (aimed.$.on !== 0) {
       const along = aimed.$.now - aimed.$.before;
-      const denom = std.max(std.dot(along, along), 1e-6);
-      const t = std.saturate(std.dot(at - aimed.$.before, along) / denom);
+      const t = std.saturate(
+        std.dot(at - aimed.$.before, along) / std.max(std.dot(along, along), 1e-6),
+      );
       near = std.max(near, 1 - std.distance(at, aimed.$.before + along * t) / brush.$.radius);
     }
     if (near <= 0) return;
@@ -133,9 +134,9 @@ export function createLand(root: TgpuRoot, grid: Grid) {
       const height = 1.1 + low + rough * 0.45 + grain * 0.14 + peaks * peakAt(at, rough, 1.6);
       const town =
         noiseAt(at, 0.05, 17.3) - peaks * 0.4 - std.smoothstep(3.5, 5, height) * 2 + 0.02;
+      const rain = 0.5 + peaks * 1.6;
       const warmth = noiseAt(at, 0.015, 91.7) * 1.5;
       const woods = noiseAt(at, 0.06, 113.9) * 2;
-      const rain = 0.5 + peaks * 1.6;
       land.$[i] = Land({ height, town, rain, warmth, woods, stroke: brush.$.stroke });
       return;
     }
@@ -178,8 +179,14 @@ export function createLand(root: TgpuRoot, grid: Grid) {
     const fresh =
       std.abs(height - was.height) > 0.06 ||
       (std.abs(town - was.town) > 0.06 && std.max(town, was.town) > 0);
-    const stroke = std.select(was.stroke, brush.$.stroke, fresh);
-    land.$[i] = Land({ height, town, rain, warmth, woods, stroke });
+    land.$[i] = Land({
+      height,
+      town,
+      rain,
+      warmth,
+      woods,
+      stroke: std.select(was.stroke, brush.$.stroke, fresh),
+    });
   });
 
   const asFound = foundBuffer.as('readonly');

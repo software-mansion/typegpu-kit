@@ -5,33 +5,25 @@ import { perlin2d } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { SIDES } from './rules.ts';
 
-/** Cells across the largest map. */
 export const LARGEST = 256;
 export const CELLS = LARGEST * LARGEST;
-/** The index of no cell. */
 export const NONE = 0xffffffff;
 const WORKGROUP = 64;
-/** Noise cells the gradients are kept for, along each side, before the noise repeats. */
 const GRADIENTS = 64;
 
 /** The way to the cell on each side. */
-export const STEPS = tgpu.const(d.arrayOf(d.vec2i, SIDES), [
-  d.vec2i(0, -1),
-  d.vec2i(1, 0),
-  d.vec2i(0, 1),
-  d.vec2i(-1, 0),
-]);
+export const STEPS = tgpu.const(
+  d.arrayOf(d.vec2i, SIDES),
+  [
+    [0, -1],
+    [1, 0],
+    [0, 1],
+    [-1, 0],
+  ].map(([x, y]) => d.vec2i(x, y)),
+);
 
-export const opposite = (side: number) => {
-  'use gpu';
-  return side ^ 2;
-};
-
-/** A side as a bit, for a set of them. */
-export const bitOf = (side: number) => {
-  'use gpu';
-  return d.u32(1) << side;
-};
+/** 3x3 integer neighbour offsets for `tgpu.unroll`. */
+export const BOX9 = [-1, 0, 1].flatMap((y) => [-1, 0, 1].map((x) => [x, y] as const));
 
 /** Whether a set of sides has this one. */
 export const crosses = (sides: number, side: number) => {
@@ -39,13 +31,17 @@ export const crosses = (sides: number, side: number) => {
   return ((sides >>> side) & 1) !== 0;
 };
 
-const Now = d.struct({
-  /** Cells along each side of the map. */
-  size: d.u32,
-  /** Seconds. */
-  time: d.f32,
-  dt: d.f32,
-});
+/** Builds a bilinear sampler over any vector-valued corner lookup. */
+export const bilerp =
+  <T extends d.v2f | d.v3f | d.v4f>(at: (c: d.v2i) => T) =>
+  (c: d.v2i, s: d.v2f): T => {
+    'use gpu';
+    const a = std.mix(at(c) as d.v4f, at(c + d.vec2i(1, 0)) as d.v4f, s.x);
+    const b = std.mix(at(c + d.vec2i(0, 1)) as d.v4f, at(c + d.vec2i(1, 1)) as d.v4f, s.x);
+    return std.mix(a, b, s.y) as T;
+  };
+
+const Now = d.struct({ size: d.u32, time: d.f32, dt: d.f32 });
 
 interface KernelOptions {
   readonly more?: number;
@@ -53,7 +49,6 @@ interface KernelOptions {
   readonly count?: number;
 }
 
-/** A kernel that visits every cell. */
 export interface Kernel {
   run(pass: TgpuComputePass): void;
   initAsync(): Promise<unknown>;
@@ -70,7 +65,6 @@ export function createGrid(root: TgpuRoot) {
 
   return {
     now,
-    /** Fills the gradients that everything with Perlin noise reads. */
     inject,
 
     inside: (at: d.v2i) => {
@@ -85,7 +79,6 @@ export function createGrid(root: TgpuRoot) {
       'use gpu';
       return d.vec2i(d.i32(i % now.$.size), d.i32(std.intdiv(i, now.$.size)));
     },
-    /** A point of the world in cells from the map's corner, and back. */
     cellsAt: (world: d.v2f) => {
       'use gpu';
       return world + d.f32(now.$.size) * 0.5;
@@ -95,10 +88,6 @@ export function createGrid(root: TgpuRoot) {
       return cells - d.f32(now.$.size) * 0.5;
     },
 
-    /**
-     * Makes a kernel that visits every cell, or every corner with 1 `more` along each side, `fine`
-     * points along each side of every cell, or `count` rows.
-     */
     kernel(name: string, visit: (i: number) => void, options: KernelOptions = {}): Kernel {
       const { more = 0, fine = 1, count = 0 } = options;
       const pipeline = root
@@ -124,7 +113,6 @@ export function createGrid(root: TgpuRoot) {
       };
     },
 
-    /** Makes two buffers with a value for each cell, which passes read and write in turns. */
     pair<S extends d.AnyWgslData>(name: string, schema: S) {
       const room = d.arrayOf(d.u32, d.sizeOf(d.arrayOf(schema, CELLS)) / 4);
       const buffers = [0, 1].map((n) =>
@@ -143,16 +131,13 @@ export function createGrid(root: TgpuRoot) {
       let latest = 0;
       return {
         layout,
-        /** Binds the pair for a pass that only writes it. */
         start(pass: TgpuComputePass) {
           latest = 0;
           pass.setBindGroup(layout, groups[1]);
         },
-        /** Binds what the last pass wrote, to read, and the other, to write. */
         bind(pass: TgpuComputePass) {
           pass.setBindGroup(layout, groups[latest]);
         },
-        /** Makes what the pass just recorded wrote the one to read. */
         swap() {
           latest = 1 - latest;
         },
@@ -162,7 +147,6 @@ export function createGrid(root: TgpuRoot) {
       };
     },
 
-    /** Starts a frame, on a map `across` cells wide. */
     begin(across: number, time: number, dt: number) {
       size = across;
       now.write({ size, time, dt });
