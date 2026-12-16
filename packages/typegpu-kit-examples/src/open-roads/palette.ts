@@ -24,6 +24,8 @@ export const lit = (color: d.v3f, roughness: number, world: d.v3f, normal: d.v3f
 };
 
 const linear = (hex: string) => srgbToLinear(hexToRgb(hex));
+/** Compile-time sRGB hex to linear vec3f for shaders. */
+export const hex = tgpu.comptime((s: string) => srgbToLinear(hexToRgb(s)));
 
 /** Colour and roughness by swatch, in the order of the kit's texture. Those no model uses are grey. */
 const COLORS: Readonly<Record<number, readonly [hex: string, roughness?: number]>> = {
@@ -37,8 +39,8 @@ const COLORS: Readonly<Record<number, readonly [hex: string, roughness?: number]
 export const SWATCHES = tgpu.const(
   d.arrayOf(d.vec4f, 16),
   Array.from({ length: 16 }, (_, column) => {
-    const [hex, roughness = 0.85] = COLORS[column] ?? ['#9a9aa2'];
-    return d.vec4f(linear(hex), roughness);
+    const [code, roughness = 0.85] = COLORS[column] ?? ['#9a9aa2'];
+    return d.vec4f(linear(code), roughness);
   }),
 );
 

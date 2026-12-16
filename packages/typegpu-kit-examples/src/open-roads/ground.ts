@@ -25,7 +25,7 @@ import {
   UNDERSIDE,
   waterLit,
 } from './palette.ts';
-import { ago, around, drawnFrom, modelOf, SLAB, THIN, turned, type Pool } from './piece.ts';
+import { ago, around, drawnFrom, modelOf, quarterTurn, SLAB, THIN, type Pool } from './piece.ts';
 import type { Relief } from './relief.ts';
 import { GROUND, riversOf, roadsOf, VARIANTS } from './rules.ts';
 import { CARD, GUESS, PAVED, type Display } from './shown.ts';
@@ -157,8 +157,8 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
       const here = shown.$[i];
       const cell = grid.cellAt(i);
       const vertex = meshPool.vertexAt(vertexIndex);
-      const yaw = d.f32(LOOKS.$[here.look & 255].y) * (Math.PI / 2);
-      const local = turned(vertex.position, yaw);
+      const turn = LOOKS.$[here.look & 255].y;
+      const local = quarterTurn(vertex.position, turn);
       const share = std.saturate(local.xz + 0.5);
       const surface = relief.surfaceIn(cell, share);
       const middle = relief.surfaceIn(cell, d.vec2f(0.5));
@@ -183,7 +183,7 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
       const dry = 1 - std.saturate((middle.w - middle.x) * 12);
       const at = middleOf(i);
       const world = d.vec3f(at.x, base + level * dry + tipped * 0.5, at.y) + placed;
-      const n = turned(vertex.normal, yaw);
+      const n = quarterTurn(vertex.normal, turn);
       const slope = relief.leanIn(cell, share) * (n.y * (1 - tipped));
       const leant = std.normalize(n - d.vec3f(slope.x, 0, slope.y));
       const guess = std.select(d.f32(0), 1 + d.f32(here.yours), (here.look & GUESS) !== 0);

@@ -6,7 +6,7 @@ import { cameras, clock, meshPool, type CameraBase, type passes } from '@typegpu
 import { d, std, type TgpuRoot } from 'typegpu';
 import { KINDS, HEAP_REACH, type Offer } from './hand.ts';
 import { BORDER, dusk, faceOf, INK, KIND, kindOf, RIM, UNDERSIDE } from './palette.ts';
-import { ago, around, drawnFrom, THIN, turned, type Pool } from './piece.ts';
+import { ago, around, drawnFrom, quarterTurn, THIN, type Pool } from './piece.ts';
 import { GROUND, VARIANTS } from './rules.ts';
 import type { TileName } from './tiles.ts';
 
@@ -100,8 +100,7 @@ const Card = d.struct({
   before: d.vec4f,
   /** How far it has turned over and towards you, in radians, now and a frame ago. */
   angle: d.vec2f,
-  yaw: d.f32,
-  /** How much the pointer is on it, from 0 to 1. */
+  turn: d.u32,
   over: d.f32,
 });
 
@@ -223,7 +222,7 @@ export function createCards(root: TgpuRoot, { camera, pool, meshOf }: CardsOptio
       const forward = cameras.forwardOf(view);
       const lens = cameras.lensOf(view);
       const at = std.mix(card.at, card.before, ago.$);
-      const local = turned(vertex.position, card.yaw);
+      const local = quarterTurn(vertex.position, card.turn);
       const angle = std.mix(card.angle.x, card.angle.y, ago.$);
       const point = around(
         d.vec3f(local.x, std.max(local.y, THIN) - GROUND, local.z),
@@ -237,7 +236,7 @@ export function createCards(root: TgpuRoot, { camera, pool, meshOf }: CardsOptio
       const behind = cameras.toClip(view.position + forward * away);
       return Corner({
         position: d.vec4f((x * lens.x) / lens.y, y, behind.z / behind.w, 1) * at.w,
-        normal: around(turned(vertex.normal, card.yaw), view.right, angle),
+        normal: around(quarterTurn(vertex.normal, card.turn), view.right, angle),
         paint: std.select(pool.extra.paint(vertexIndex), UNDERSIDE, vertex.normal.y < -0.5),
         share: vertex.position.xz + 0.5,
         over: card.over,
@@ -343,7 +342,7 @@ export function createCards(root: TgpuRoot, { camera, pool, meshOf }: CardsOptio
         card.over = std.mix(card.over, points, clock.ease(dt, HOVER_RATE));
 
         // It is over the land at once, and grows and slows down on its way
-        const yaw = VARIANTS[card.shows].turn * (Math.PI / 2);
+        const turn = VARIANTS[card.shows].turn;
         const t = 1 - (1 - card.dealt) ** 3;
         card.at = [
           std.mix(deck.x, card.place.x, t),
@@ -365,7 +364,7 @@ export function createCards(root: TgpuRoot, { camera, pool, meshOf }: CardsOptio
             card.angle + leans * card.dealt,
             flips ? card.angle + leans * card.dealt : before.angle + leant * before.dealt,
           ),
-          yaw,
+          turn,
           over: card.over,
         };
       });

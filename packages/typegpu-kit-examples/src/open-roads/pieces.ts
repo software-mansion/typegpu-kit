@@ -20,10 +20,10 @@ import type { Grid } from './grid.ts';
 import { createGround } from './ground.ts';
 import type { Aim } from './aim.ts';
 import type { Ground } from './land.ts';
-import { createLaying, isBuilding, LAMP, PER_CELL } from './lay.ts';
+import { createLaying, isBuilding, PER_CELL } from './lay.ts';
 import { paintsOf } from './paint.ts';
 import { dusk, lit, paintedWith, shade } from './palette.ts';
-import { ago, around, drawnFrom, modelOf, NOTHING, Piece, turned } from './piece.ts';
+import { ago, drawnFrom, model, modelOf, NOTHING, Piece } from './piece.ts';
 import type { Relief } from './relief.ts';
 import type { Display } from './shown.ts';
 import { CARS, GROUNDS, MESHES, STANDING, type ModelName } from './tiles.ts';
@@ -145,7 +145,7 @@ export function createPieces(root: TgpuRoot, options: PiecesOptions) {
   ): Source => {
     const label = `${kind} ${name}`;
     const listed = from.as('readonly');
-    const model = modelOf(names[0]);
+    const base = modelOf(names[0]);
     const groups = names.length * (far ? 2 : 1);
     const rowOf = (slot: number) => {
       'use gpu';
@@ -159,7 +159,7 @@ export function createPieces(root: TgpuRoot, options: PiecesOptions) {
         'use gpu';
         const row = rowOf(i);
         const coarse = far && isFar(row.position);
-        return row.model - model + std.select(d.u32(0), names.length, coarse);
+        return row.model - base + std.select(d.u32(0), names.length, coarse);
       },
       alive: (i) => {
         'use gpu';
@@ -228,15 +228,18 @@ export function createPieces(root: TgpuRoot, options: PiecesOptions) {
       const at = row.position - row.moved * ago.$;
       let shines = d.u32(SHINES.nothing);
       if (row.model >= FIRST_CAR) shines = SHINES.headlights;
-      else if (row.model === LAMP) shines = SHINES.lamp;
+      else if (row.model === model('lamp')) shines = SHINES.lamp;
       else if (isBuilding(row.model)) shines = SHINES.windows;
-      const pitch = d.vec3f(1, 0, 0);
-      const world = turned(around(vertex.position * scale, pitch, -row.pitch), row.yaw) + at;
+      const fwd = row.forward;
+      const right = std.normalize(d.vec3f(fwd.z, 0, -fwd.x));
+      const up = std.cross(fwd, right);
+      const p = vertex.position * scale;
+      const world = right * p.x + up * p.y + fwd * p.z + at;
       const face = std.dot(std.round(vertex.normal.xz), d.vec2f(3, 1));
       return Corner({
         position: cameras.toClip(world),
         world,
-        normal: turned(around(vertex.normal, pitch, -row.pitch), row.yaw),
+        normal: right * vertex.normal.x + up * vertex.normal.y + fwd * vertex.normal.z,
         color: paintedWith(pool.extra.paint(vertexIndex), row.tint),
         at: vertex.position,
         facing: vertex.normal,
