@@ -2,11 +2,11 @@
 // its middle one after another and turn over on the way, each turned as its tile would lie on the
 // land. The one you take flies back to its place, and the others go back into the deck
 
-import { cameras, clock, history, meshPool, passes, type CameraBase } from '@typegpu/kit';
-import { d, std, tgpu, type TgpuRoot } from 'typegpu';
-import { KINDS, REACH, type Offer } from './hand.ts';
-import { chosenLit, UNDERSIDE } from './palette.ts';
-import { THIN, turned } from './piece.ts';
+import { cameras, clock, meshPool, type CameraBase, type passes } from '@typegpu/kit';
+import { d, std, type TgpuRoot } from 'typegpu';
+import { KINDS, HEAP_REACH, type Offer } from './hand.ts';
+import { BORDER, dusk, faceOf, INK, KIND, kindOf, RIM, UNDERSIDE } from './palette.ts';
+import { ago, around, drawnFrom, quarterTurn, THIN, type Pool } from './piece.ts';
 import { GROUND, VARIANTS } from './rules.ts';
 import type { TileName } from './tiles.ts';
 
@@ -15,7 +15,7 @@ const WIDEST = 0.23;
 const NARROWEST = 0.15;
 /** The share of the view's width they may take, and how far they keep from its edges. */
 const SPREAD = 0.94;
-const MARGIN = 0.07;
+const KEEP_OFF = 0.07;
 /** How high the place of a card is, as a share of its width, and how much of it the card fills. */
 const LEAN = 0.86;
 const FILLS = 0.8;
@@ -34,14 +34,16 @@ const DEALS = { waits: 0.1, next: 0.035, takes: 0.36 };
 const RETURNS = 0.2;
 const LANDS = 0.34;
 /** Seconds a card takes to turn over to its next way, and between one and the next. */
-const TURNS = { takes: 0.34, next: 0.03 };
+const FLIPS = { takes: 0.34, next: 0.03 };
 /** How fast a card goes to its place, and grows under the pointer, a second. */
 const SHIFTS = 16;
-const GROWS = 18;
+const HOVER_RATE = 18;
 /** How much larger the card under the pointer is. */
 const LARGER = 0.26;
 /** How far from the eye they lie, clear of any ground. */
 const NEAR = 0.64;
+/** Where the light on the cards comes from, whichever way the sun stands. */
+const CARD_LIGHT = std.normalize(d.vec3f(-0.5, 1, 0.45));
 
 /** Where the deck in the middle of a heap stands in the view, in halves of its height. */
 export interface Deck {
@@ -72,7 +74,7 @@ export function placesOf(count: number, aspect: number, deck: Deck): Place[] {
 
   const aside = (room - per * wide) / 2;
   const x = Math.min(Math.max(deck.x, -aside), aside);
-  const most = 1 - MARGIN;
+  const most = 1 - KEEP_OFF;
   const above = Math.max(deck.back, deck.top) + CLEAR;
   const below = Math.min(deck.front, deck.foot) - CLEAR;
   const under = above + high > most && below - high > -most;
@@ -96,12 +98,9 @@ const Card = d.struct({
   /** Where it is, in halves of the view's height, how wide its tile is there, and how far away. */
   at: d.vec4f,
   before: d.vec4f,
-  /** How far it has come from the deck, from 0 to 1, now and a frame ago. */
-  dealt: d.vec2f,
-  /** How far it has turned over, in radians, now and a frame ago. */
+  /** How far it has turned over and towards you, in radians, now and a frame ago. */
   angle: d.vec2f,
-  yaw: d.f32,
-  /** How much the pointer is on it, from 0 to 1. */
+  turn: d.u32,
   over: d.f32,
 });
 
@@ -114,16 +113,6 @@ const Corner = d.struct({
   over: d.f32,
 });
 const Seen = d.struct({ color: d.vec4f });
-
-/** 0, or 1 where a pass asks where a card was last frame. */
-const ago = tgpu.accessor(d.f32);
-
-/** Turns `v` by an angle around the unit vector `axis`. */
-const around = (v: d.v3f, axis: d.v3f, angle: number) => {
-  'use gpu';
-  const c = std.cos(angle);
-  return v * c + std.cross(axis, v) * std.sin(angle) + axis * (std.dot(axis, v) * (1 - c));
-};
 
 const dot = (a: readonly number[], b: readonly number[]) =>
   a.reduce((sum, value, axis) => sum + value * b[axis], 0);
@@ -151,7 +140,7 @@ function deckIn(
   const cos = dot(middle.direction, edge.direction);
   const tile = cos / Math.sqrt(1 - cos * cos) / far;
   const [dx, , dz] = middle.direction;
-  const ahead = (REACH + 0.5) / Math.max(Math.hypot(dx, dz), 1e-3);
+  const ahead = (HEAP_REACH + 0.5) / Math.max(Math.hypot(dx, dz), 1e-3);
   const heightAt = (along: number) => {
     const at = [0, 0, 0];
     const point = [foot[0] + dx * along, foot[1] + high / 2, foot[2] + dz * along];
@@ -188,7 +177,7 @@ export interface Step {
 
 export interface CardsOptions {
   readonly camera: CameraBase & cameras.CpuView;
-  readonly pool: meshPool.MeshPool<{ draw: d.U32; paint: d.U32 }>;
+  readonly pool: Pool;
   /** The mesh of a tile in the pool. */
   readonly meshOf: (tile: TileName) => meshPool.Mesh;
 }
@@ -198,7 +187,7 @@ export function createCards(root: TgpuRoot, { camera, pool, meshOf }: CardsOptio
   const buffer = root.createBuffer(d.arrayOf(Card, KINDS.length)).$usage('storage').$name('cards');
   const cards = buffer.as('readonly');
 
-  const held = KINDS.map(() => ({
+  const states = KINDS.map(() => ({
     shows: 0,
     place: { x: 0, y: 0, wide: 0 },
     at: [0, 0, 0, 1],
@@ -214,56 +203,60 @@ export function createCards(root: TgpuRoot, { camera, pool, meshOf }: CardsOptio
   let since = 0;
   let turnedAt = 0;
   let ways = '';
+  /** How far the cards lean towards you once they are dealt, now and a frame ago. */
+  let leans = 0;
+  let leant = 0;
+  const middle = { origin: [0, 0, 0], direction: [0, 0, 0] };
   /** Where the deck and the cards to choose from are in the view, or undefined with none. */
   let laid: { deck: Deck; offers: readonly Offer[]; places: Place[]; aspect: number } | undefined;
 
   const drawing: passes.Drawing<typeof Corner, d.Infer<typeof Seen>> = {
-    color: passes.shaded,
-    primitive: { cullMode: 'back' },
-    inject: () => (cfg) => pool.inject()(cfg).with(ago, history.temporal(0, 1)),
-    indices: pool.indices,
+    ...drawnFrom(pool),
     label: 'cards',
     Vertex: Corner,
     at: (vertexIndex, instanceIndex) => {
       'use gpu';
       const card = cards.$[instanceIndex];
-      const vertex = meshPool.vertexAt(vertexIndex);
+      const v = meshPool.vertexAt(vertexIndex);
       const view = cameras.current.$;
       const forward = cameras.forwardOf(view);
       const lens = cameras.lensOf(view);
       const at = std.mix(card.at, card.before, ago.$);
-      const dealt = std.mix(card.dealt.x, card.dealt.y, ago.$);
-
-      // Flat on the deck, then towards you
-      const local = turned(vertex.position, card.yaw);
-      const lean = std.max(FACING + std.asin(std.clamp(forward.y, -1, 1)), 0) * dealt;
-      const angle = lean + std.mix(card.angle.x, card.angle.y, ago.$);
-      const point = around(
+      const local = quarterTurn(v.position, card.turn);
+      const angle = std.mix(card.angle.x, card.angle.y, ago.$);
+      const pt = around(
         d.vec3f(local.x, std.max(local.y, THIN) - GROUND, local.z),
         view.right,
         angle,
       );
-      // Every card looks as if it lay in the middle of the view
-      const x = at.x + std.dot(point, view.right) * at.z;
-      const y = at.y + std.dot(point, view.up) * at.z;
-      const away = at.w + (std.dot(point, forward) * at.z * at.w) / lens.y;
+      const away = at.w + (std.dot(pt, forward) * at.z * at.w) / lens.y;
       const behind = cameras.toClip(view.position + forward * away);
       return Corner({
-        position: d.vec4f((x * lens.x) / lens.y, y, behind.z / behind.w, 1) * at.w,
-        normal: around(turned(vertex.normal, card.yaw), view.right, angle),
-        paint: std.select(pool.extra.paint(vertexIndex), UNDERSIDE, vertex.normal.y < -0.5),
-        share: vertex.position.xz + 0.5,
+        position:
+          d.vec4f(
+            ((at.x + std.dot(pt, view.right) * at.z) * lens.x) / lens.y,
+            at.y + std.dot(pt, view.up) * at.z,
+            behind.z / behind.w,
+            1,
+          ) * at.w,
+        normal: around(quarterTurn(v.normal, card.turn), view.right, angle),
+        paint: std.select(pool.extra.paint(vertexIndex), UNDERSIDE, v.normal.y < -0.5),
+        share: v.position.xz + 0.5,
         over: card.over,
       });
     },
-    pixelOf: (corner) => {
+    pixelOf: (c) => {
       'use gpu';
-      const light = chosenLit(corner.normal, corner.paint, corner.share, corner.over);
-      return Seen({ color: d.vec4f(light, 1) });
+      const kind = kindOf(c.paint);
+      const face = faceOf(kind, c.share, INK.$[KIND.ground] * 0.8);
+      const color = face.xyz * std.select(d.f32(1), 0.45, kind === KIND.road);
+      const light = 0.62 + 0.5 * std.saturate(std.dot(std.normalize(c.normal), CARD_LIGHT));
+      const rim = std.smoothstep(BORDER, BORDER * 0.7, face.w) * c.over;
+      return Seen({ color: d.vec4f(std.mix(color * light * (1 - dusk.$ * 0.35), RIM, rim), 1) });
     },
     draw(pass) {
       meshes.forEach(({ indexCount, firstIndex, baseVertex }, kind) => {
-        if (held[kind].dealt > 0) pass.drawIndexed(indexCount, 1, firstIndex, baseVertex, kind);
+        if (states[kind].dealt > 0) pass.drawIndexed(indexCount, 1, firstIndex, baseVertex, kind);
       });
     },
   };
@@ -290,7 +283,7 @@ export function createCards(root: TgpuRoot, { camera, pool, meshOf }: CardsOptio
       const half = Math.max(deck.tile * 0.6, 0.03);
       const aside = Math.abs(px - deck.x);
       if (aside < half && py < deck.top + half && py > deck.foot - half) return 'deck';
-      const heap = Math.hypot(px - deck.x, py - deck.foot) - deck.tile * (REACH + 1);
+      const heap = Math.hypot(px - deck.x, py - deck.foot) - deck.tile * (HEAP_REACH + 1);
       const cardsAway = Math.min(
         ...places.map((place) => Math.hypot(px - place.x, py - place.y) - place.wide / 2),
       );
@@ -301,21 +294,25 @@ export function createCards(root: TgpuRoot, { camera, pool, meshOf }: CardsOptio
     step(dealt: Dealt | undefined, { now, dt, aspect, over, took }: Step) {
       if (dealt && (dealt.foot[0] !== from?.foot[0] || dealt.foot[2] !== from.foot[2])) {
         since = now;
-        for (const card of held) card.dealt = 0;
+        for (const card of states) card.dealt = 0;
       }
       from = dealt ?? from;
       laid = undefined;
-      if (!from || (!dealt && held.every((card) => card.dealt <= 0))) return;
+      if (!from || (!dealt && states.every((card) => card.dealt <= 0))) return;
       const deck = deckIn(camera, aspect, from);
       if (!deck) return;
       const offers = dealt?.offers ?? [];
       const places = placesOf(offers.length, aspect, deck);
       if (dealt && offers.length > 0) laid = { deck, offers, places, aspect };
+      // Flat on the deck, then towards you
+      camera.ray(0, 0, middle);
+      leant = leans;
+      leans = Math.max(FACING + Math.asin(middle.direction[1]), 0);
       const asked = offers.map(({ variant }) => variant).join();
       if (asked !== ways) turnedAt = now;
       ways = asked;
 
-      const rows = held.map((card, kind) => {
+      const rows = states.map((card, kind) => {
         const before = { at: card.at, dealt: card.dealt, angle: card.angle };
         const nth = offers.findIndex((offer) => offer.kind === kind);
         const offer = nth < 0 ? undefined : offers[nth];
@@ -331,10 +328,10 @@ export function createCards(root: TgpuRoot, { camera, pool, meshOf }: CardsOptio
             wide: std.mix(card.place.wide, place.wide, share),
           };
           card.dealt = Math.min(card.dealt + dt / DEALS.takes, 1);
-          const turns = now - turnedAt > nth * TURNS.next;
+          const turns = now - turnedAt > nth * FLIPS.next;
           if (card.turn >= 1 && card.shows !== offer.variant && turns) card.turn = 0;
           const turn = card.turn;
-          card.turn = Math.min(turn + dt / TURNS.takes, 1);
+          card.turn = Math.min(turn + dt / FLIPS.takes, 1);
           if (turn < 0.5 && card.turn >= 0.5) card.shows = offer.variant;
         } else {
           const { first, count } = KINDS[kind];
@@ -344,10 +341,10 @@ export function createCards(root: TgpuRoot, { camera, pool, meshOf }: CardsOptio
           card.dealt = Math.max(card.dealt - dt / (card.took ? LANDS : RETURNS), 0);
         }
         const points = over !== undefined && offer?.variant === over ? 1 : 0;
-        card.over = std.mix(card.over, points, clock.ease(dt, GROWS));
+        card.over = std.mix(card.over, points, clock.ease(dt, HOVER_RATE));
 
         // It is over the land at once, and grows and slows down on its way
-        const yaw = VARIANTS[card.shows].turn * (Math.PI / 2);
+        const turn = VARIANTS[card.shows].turn;
         const t = 1 - (1 - card.dealt) ** 3;
         card.at = [
           std.mix(deck.x, card.place.x, t),
@@ -365,9 +362,11 @@ export function createCards(root: TgpuRoot, { camera, pool, meshOf }: CardsOptio
         return {
           at: d.vec4f(x, y, wide, far),
           before: d.vec4f(last[0], last[1], last[2], last[3]),
-          dealt: d.vec2f(card.dealt, before.dealt),
-          angle: d.vec2f(card.angle, flips ? card.angle : before.angle),
-          yaw,
+          angle: d.vec2f(
+            card.angle + leans * card.dealt,
+            flips ? card.angle + leans * card.dealt : before.angle + leant * before.dealt,
+          ),
+          turn,
           over: card.over,
         };
       });
@@ -377,7 +376,7 @@ export function createCards(root: TgpuRoot, { camera, pool, meshOf }: CardsOptio
     reset() {
       from = undefined;
       laid = undefined;
-      for (const card of held) card.dealt = 0;
+      for (const card of states) card.dealt = 0;
     },
 
     destroy: () => buffer.destroy(),

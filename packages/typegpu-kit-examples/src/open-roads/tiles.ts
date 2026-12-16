@@ -41,7 +41,7 @@ export const TILES = {
 export type TileName = keyof typeof TILES;
 
 /** The tiles drawn in place of others where a town is dense, which have the same road on them. */
-export const PAVED = {
+export const PAVED_TILES = {
   'terrain-grass': 'terrain-sand',
   'grass-road': 'pavement-road',
   'grass-road-pedestrian': 'pavement-road-pedestrian',
@@ -55,7 +55,7 @@ export const PAVED = {
   'grass-river-crossing': 'pavement-river-crossing',
   'grass-river-end-round': 'pavement-river-end-round',
   'grass-river-bridge': 'pavement-river-bridge',
-} as const satisfies Partial<Record<TileName, string>>;
+} as const satisfies Record<TileName, string>;
 
 /** What grows on open ground: leaves, pines, what lies between, and what stands the heat. */
 export const PLANTS = [
@@ -92,7 +92,7 @@ export const CARS = [
 ] as const;
 
 export const TILE_NAMES = Object.keys(TILES) as TileName[];
-export const GROUNDS = [...TILE_NAMES, ...Object.values(PAVED)];
+export const GROUNDS = [...TILE_NAMES, ...Object.values(PAVED_TILES)];
 export const STANDING = [...PLANTS, ...Object.values(BUILDINGS).flat(), ...PROPS];
 
 /** Every model the scene draws, in the order its rows number them. */
