@@ -111,6 +111,10 @@ export async function gpuRoot(options: GpuRootOptions = {}): Promise<GpuRoot> {
   device.addEventListener('uncapturederror', (event) => {
     errors.push((event as GPUUncapturedErrorEvent).error.message);
   });
+  // Destroying the device at test completion resolves `lost` with 'destroyed', which is expected
+  void device.lost.then((lost) => {
+    if (lost.reason !== 'destroyed') errors.push(`device lost: ${lost.reason}: ${lost.message}`);
+  });
 
   const takeErrors = async () => {
     await device.queue.onSubmittedWorkDone();

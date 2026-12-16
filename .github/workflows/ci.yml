@@ -1,6 +1,7 @@
 name: CI
 
-# Types, lint and unit tests. GPU tests and the docs build run locally with `pnpm test`.
+# Types, lint and unit tests. The docs build runs locally with `pnpm test`. The GPU tests are slow, so
+# they run by hand from the GPU workflow.
 on:
   push:
     branches: [main]

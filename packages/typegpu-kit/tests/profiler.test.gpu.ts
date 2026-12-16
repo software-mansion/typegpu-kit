@@ -34,6 +34,7 @@ it('measures named passes on the GPU', async () => {
 
   for (let i = 0; i < 5; i++) {
     loop.run(i);
+    await root.device.queue.onSubmittedWorkDone();
     await settle();
   }
 
@@ -77,6 +78,7 @@ it('times the frame from its first timed pass to its last', async () => {
   for (let round = 0; round < 8 && tightest > 3; round++) {
     for (let i = 0; i < 5; i++) {
       loop.run(round * 5 + i);
+      await root.device.queue.onSubmittedWorkDone();
       await settle();
     }
     expect(timer.frame.ms).toBeGreaterThanOrEqual(Math.max(first.ms!, last.ms!));

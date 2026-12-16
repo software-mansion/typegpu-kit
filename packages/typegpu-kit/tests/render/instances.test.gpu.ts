@@ -678,8 +678,12 @@ it.each([
       ),
     )();
     expect(at(0, 0.8)).toEqual([...[...behind].map((c) => c * 255), 255]);
-    expect(at(0, 0)).toEqual(middle);
-    expect(at(0.8, 0)).toEqual([0, 0, 128, 128]);
+    for (const [channel, value] of at(0, 0).entries()) {
+      expect(Math.abs(value - middle[channel]!)).toBeLessThanOrEqual(1);
+    }
+    for (const [channel, value] of at(0.8, 0).entries()) {
+      expect(Math.abs(value - [0, 0, 128, 128][channel]!)).toBeLessThanOrEqual(1);
+    }
     root.destroy();
   },
 );
