@@ -28,11 +28,8 @@ const LINK_MARGIN = 1;
 /** The longest way back from a meeting to its network, in cells. */
 const LONGEST = LARGEST * 2;
 
-/** Costs are compared in steps this fine, in the bits a cell's index and side leave. */
-const COST_STEPS = 4;
+/** Costs are compared in quarters, in the bits a cell's index and side leave. */
 const PLACE_BITS = 17;
-const DEAREST = 2 ** (32 - PLACE_BITS) - 2;
-const PLACE_MASK = (1 << PLACE_BITS) - 1;
 /** How many cells of river in a row a bridge to one of your tiles may cross. */
 const RIVER_SPAN = 4;
 
@@ -89,10 +86,6 @@ export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Gr
   const { cellAt, indexOf, inside, kernel } = grid;
   const { sites } = land;
 
-  const sidesAt = (i: number) => {
-    'use gpu';
-    return roadsOf(wave.heldBy(i));
-  };
   /** The sides a river crosses. A road only bridges it straight over. */
   const riverAt = (i: number) => {
     'use gpu';
@@ -140,7 +133,7 @@ export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Gr
     for (let y = -SERVED; y <= SERVED; y++) {
       for (let x = -SERVED; x <= SERVED; x++) {
         const beside = cellAt(i) + d.vec2i(x, y);
-        if (inside(beside) && sidesAt(indexOf(beside)) !== 0) return false;
+        if (inside(beside) && roadsOf(wave.heldBy(indexOf(beside))) !== 0) return false;
       }
     }
     return true;
@@ -152,7 +145,7 @@ export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Gr
     std.atomicStore(best.$[i], NONE);
     const kept = std.select(d.u32(0), KEPT, (planned.$[i] & d.u32(CHOSEN)) !== 0);
     const bare = std.select(d.u32(0), BARE, bareAt(i));
-    std.atomicStore(wants.$[i], sidesAt(i) | kept | bare);
+    std.atomicStore(wants.$[i], roadsOf(wave.heldBy(i)) | kept | bare);
   });
 
   /**
@@ -256,13 +249,12 @@ export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Gr
     const here = Reach(layout.$.before[i]);
     const at = cellAt(i);
     if (here.back !== SIDES || here.owner === NONE) {
-      const trouble = d.f32(std.min(cells.$[i].trouble, 16));
       const river = riverAt(i);
       const level = sites.$[i].level;
-      const wet = std.select(d.f32(0), CAUSEWAY, (sites.$[i].kind & WET) !== 0);
-      const over = std.select(d.f32(0), BRIDGE, river !== 0);
-      const kept = std.select(d.f32(0), MEDDLING, keptIn(std.atomicLoad(wants.$[i])));
-      const toll = 1 + trouble * GRIEF + wet + over + kept;
+      let toll = 1 + d.f32(std.min(cells.$[i].trouble, 16)) * GRIEF;
+      if ((sites.$[i].kind & WET) !== 0) toll += CAUSEWAY;
+      if (river !== 0) toll += BRIDGE;
+      if (keptIn(std.atomicLoad(wants.$[i]))) toll += MEDDLING;
       const straight = river === 0 || river === 5 || river === 10;
       for (let side = d.u32(0); side < SIDES; side++) {
         const beside = at + STEPS.$[side];
@@ -304,7 +296,7 @@ export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Gr
       const there = Reach(layout.$.before[indexOf(beside)]);
       if (there.owner === NONE || there.owner === here.owner) continue;
       if (!meets(i, here, side) || !meets(indexOf(beside), there, opposite(side))) continue;
-      const cost = d.u32(std.min((here.cost + there.cost) * COST_STEPS, DEAREST));
+      const cost = d.u32(std.min((here.cost + there.cost) * 4, 2 ** (32 - PLACE_BITS) - 2));
       const key = (cost << PLACE_BITS) | (i << 1) | (side - 1);
       std.atomicMin(best.$[here.owner], key);
       std.atomicMin(best.$[there.owner], key);
@@ -328,7 +320,7 @@ export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Gr
     'use gpu';
     const key = std.atomicLoad(best.$[i]);
     if (key === NONE) return;
-    const a = (key & d.u32(PLACE_MASK)) >>> 1;
+    const a = (key & d.u32((1 << PLACE_BITS) - 1)) >>> 1;
     const side = (key & 1) + 1;
     const b = indexOf(cellAt(a) + STEPS.$[side]);
     std.atomicOr(wants.$[a], CHANGED | bitOf(side));
