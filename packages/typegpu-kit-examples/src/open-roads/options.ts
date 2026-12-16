@@ -38,11 +38,3 @@ export const optionOf = (options: d.v2u, nth: number) => {
   if (bits === 0) return d.u32(0);
   return std.firstTrailingBit(bits) + std.select(d.u32(0), 32, hi);
 };
-
-/** The first variant, which is the only one once a cell is decided, or 0 with none. */
-export const firstOf = (options: d.v2u) => {
-  'use gpu';
-  if (options.x !== 0) return std.firstTrailingBit(options.x);
-  if (options.y !== 0) return std.firstTrailingBit(options.y) + 32;
-  return d.u32(0);
-};

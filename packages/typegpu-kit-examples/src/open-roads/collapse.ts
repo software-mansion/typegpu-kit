@@ -7,7 +7,7 @@ import { perlin2d, randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { CELLS, STEPS, type Grid } from './grid.ts';
 import { STEEP, WET, type Ground } from './land.ts';
-import { both, countIn, firstOf, has, only, Options } from './options.ts';
+import { both, countIn, has, only, optionOf, Options } from './options.ts';
 import { CHOICE, CHOSEN, PINNED, RENEW, ROADS, WILD, type Plan } from './plan.ts';
 import { SIDES, VARIANTS, type Variant } from './rules.ts';
 import { TILES, type Traits } from './tiles.ts';
@@ -119,7 +119,7 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground, plan:
   const everyAt = (at: d.v2i) => {
     'use gpu';
     let options = d.vec2u(tables.$.every);
-    for (let s = d.u32(0); s < SIDES; s++) {
+    for (const s of tgpu.unroll(std.range(4))) {
       if (!inside(at + STEPS.$[s])) options = both(options, tables.$.closed[s]);
     }
     return options;
@@ -130,11 +130,12 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground, plan:
     const at = cellAt(i);
     let cell = Cell(Wave.$.before[i]);
     let options = d.vec2u(cell.options);
-    for (let s = d.u32(0); s < SIDES; s++) {
+    for (const s of tgpu.unroll(std.range(4))) {
       const p = at + STEPS.$[s];
-      if (!inside(p)) continue;
-      const mask = (Wave.$.before[indexOf(p)].open >>> ((s ^ 2) * SOCKETS)) & 7;
-      options = both(options, tables.$.fits[s * 8 + mask]);
+      if (inside(p)) {
+        const mask = (Wave.$.before[indexOf(p)].open >>> d.u32((s ^ 2) * SOCKETS)) & 7;
+        options = both(options, tables.$.fits[d.u32(s * 8) + mask]);
+      }
     }
     cell.passes++;
     cell.still++;
@@ -167,14 +168,15 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground, plan:
     let clearing = cell.clearing;
     let calm = cell.still > 0 && cell.open !== 0;
     let least = true;
-    for (let s = d.u32(0); s < SIDES; s++) {
+    for (const s of tgpu.unroll(std.range(4))) {
       const p = at + STEPS.$[s];
-      if (!inside(p)) continue;
-      const j = indexOf(p);
-      const o = settled.$[j];
-      if (o.still === 0 || o.open === 0) calm = false;
-      clearing = std.max(clearing, o.clearing);
-      if (o.entropy < cell.entropy || (o.entropy === cell.entropy && j < i)) least = false;
+      if (inside(p)) {
+        const j = indexOf(p);
+        const o = settled.$[j];
+        if (o.still === 0 || o.open === 0) calm = false;
+        clearing = std.max(clearing, o.clearing);
+        if (o.entropy < cell.entropy || (o.entropy === cell.entropy && j < i)) least = false;
+      }
     }
     if (clearing > 0) clearing--;
 
@@ -205,12 +207,12 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground, plan:
       cell.still = 0;
     } else if (calm && least && cell.entropy < DECIDED) {
       const s = sites.$[i];
-      let wish = d.vec3f(
+      const raw = d.vec3f(
         1,
-        std.mix(-4.5, 0.85, s.town) + s.centre * 0.45,
+        std.mix(-4.5, 0.72, s.town) + s.centre * 0.45,
         std.saturate(s.steep * 2),
       );
-      if ((asked & WILD) !== 0) wish = d.vec3f(0.45, 0.25, wish.z * 0.45);
+      const wish = std.select(raw, d.vec3f(0.45, 0.25, raw.z * 0.45), (asked & WILD) !== 0);
       const climate = wish / (1 + d.f32(cell.trouble));
       let best = d.f32(-1e9);
       let drawn = d.u32(0);
@@ -241,7 +243,7 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground, plan:
     holding,
     heldBy: (i: number) => {
       'use gpu';
-      return firstOf(cells.$[i].options);
+      return optionOf(cells.$[i].options, d.u32(0));
     },
 
     initAsync: () => pipelines.compile([narrow, decide]),

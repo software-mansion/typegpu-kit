@@ -2,15 +2,15 @@
 
 import { pipelines } from '@typegpu/kit';
 import { randf } from '@typegpu/noise';
-import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { DECIDED } from './collapse.ts';
-import { CELLS, crosses, STEPS, type Grid } from './grid.ts';
+import { CELLS, STEPS, type Grid } from './grid.ts';
 import { Site, WET, type Ground } from './land.ts';
-import { countIn, has, MAX_VARIANTS, optionOf, Options } from './options.ts';
+import { countIn, has, optionOf, Options } from './options.ts';
 import { CHOSEN } from './plan.ts';
 import type { Made, Planner } from './planner.ts';
 import { createReplay, HELD, LASTS, RUNS } from './replay.ts';
-import { roadsOf, SIDES } from './rules.ts';
+import { roadsOf } from './rules.ts';
 
 export const TURNS = 0.42;
 export const CARD = 0.03;
@@ -42,16 +42,6 @@ interface Change {
   readonly least: number;
 }
 
-const agreeing = (options: d.v2u, count: number, nth: number, sides: number, met: number) => {
-  'use gpu';
-  for (let k = d.u32(0); k < MAX_VARIANTS; k++) {
-    if (k >= count) break;
-    const v = optionOf(options, (nth + k) % count);
-    if ((roadsOf(v) & sides) === met) return v;
-  }
-  return optionOf(options, nth);
-};
-
 export type Display = ReturnType<typeof createDisplay>;
 export type ShownReadonly = Display['shown'];
 
@@ -72,7 +62,7 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
     const centre = site.centre + (randf.sample() - 0.5) * 0.12 > 0.4;
     const road = roadsOf(answer) !== 0;
     let beside = road;
-    for (let s = d.u32(0); s < SIDES; s++) {
+    for (const s of tgpu.unroll(std.range(4))) {
       const p = at + STEPS.$[s];
       if (inside(p) && roadsOf(wave.heldBy(indexOf(p))) !== 0) beside = true;
     }
@@ -129,23 +119,6 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
     );
     if (yours) fits = cell.look === (wanted | GUESS);
     const boils = !decided && !yours && count > 0 && rc.clearing === HELD;
-    let sides = d.u32(0);
-    let met = d.u32(0);
-    if (boils && choosing.$.cell !== 0) {
-      const diff = cellAt(choosing.$.cell - 1) - at;
-      sides =
-        std.select(d.u32(0), 1, diff.y < 0) |
-        std.select(d.u32(0), 2, diff.x > 0) |
-        std.select(d.u32(0), 4, diff.y > 0) |
-        std.select(d.u32(0), 8, diff.x < 0);
-      for (let s = d.u32(0); s < SIDES; s++) {
-        const p = at + STEPS.$[s];
-        if (!crosses(sides, s) || !inside(p)) continue;
-        if (crosses(roadsOf(writing.$[indexOf(p)].look & 255), s ^ 2)) met = met | (d.u32(1) << s);
-      }
-      const best = agreeing(options, count, d.u32(0), sides, met);
-      if ((roadsOf(best) & sides) === met && (roadsOf(now) & sides) !== met) fits = false;
-    }
     randf.seed3(d.vec3f(d.vec2f(at), d.f32(now)));
     const before = d.f32(cell.turn);
     if (before < 1 || (boils && fits && before < 6 + randf.sample() * 16)) {
@@ -154,11 +127,12 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
       cell.turn = 0;
       randf.seed3(d.vec3f(d.vec2f(at), grid.now.$.time));
       cell.side = d.u32(randf.sample() * 4) & 3;
-      for (let s = d.u32(0); s < SIDES; s++) {
+      for (const s of tgpu.unroll(std.range(4))) {
         const p = at + STEPS.$[s];
-        if (!inside(p)) continue;
-        const nb = replay.cells.$[indexOf(p)];
-        if (nb.entropy === DECIDED && nb.clearing !== HELD) cell.side = s ^ 2;
+        if (inside(p)) {
+          const nb = replay.cells.$[indexOf(p)];
+          if (nb.entropy === DECIDED && nb.clearing !== HELD) cell.side = d.u32(s ^ 2);
+        }
       }
     }
     if (before < 0.5 && cell.turn >= 0.5) {
@@ -167,7 +141,7 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
       else if (count > 0) {
         randf.seed3(d.vec3f(d.vec2f(at) + 0.5, grid.now.$.time));
         const pick = std.min(d.u32(randf.sample() * d.f32(count)), count - 1);
-        cell.look = agreeing(options, count, pick, sides, met) | GUESS;
+        cell.look = optionOf(options, pick) | GUESS;
       }
     }
     if (!decided) cell.at = -1;

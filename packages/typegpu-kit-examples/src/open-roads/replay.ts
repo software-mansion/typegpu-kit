@@ -1,13 +1,12 @@
 // The collapse you see: plays the solve again towards the planned answer so options only ever go
 
 import { pipelines } from '@typegpu/kit';
-import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { Cell, DECIDED, UNKNOWN, type Collapse } from './collapse.ts';
 import { STEPS, type Grid } from './grid.ts';
 import { STEEP, WET, type Ground } from './land.ts';
 import { both, countIn, has, only } from './options.ts';
 import { CHOSEN, type Plan } from './plan.ts';
-import { SIDES } from './rules.ts';
 import type { ShownReadonly } from './shown.ts';
 
 export const RUNS = 14;
@@ -57,16 +56,17 @@ export function createReplay(
       cell = holding(cell, options, UNKNOWN);
     } else if (cell.entropy < DECIDED || last) {
       let least = !asks && !inHeap;
-      for (let s = d.u32(0); s < SIDES; s++) {
+      for (const s of tgpu.unroll(std.range(4))) {
         const p = at + STEPS.$[s];
-        if (!inside(p)) continue;
-        const j = indexOf(p);
-        const o = narrowed.$[j];
-        if (
-          o.clearing !== HELD &&
-          (o.entropy < cell.entropy || (o.entropy === cell.entropy && j < i))
-        ) {
-          least = false;
+        if (inside(p)) {
+          const j = indexOf(p);
+          const o = narrowed.$[j];
+          if (
+            o.clearing !== HELD &&
+            (o.entropy < cell.entropy || (o.entropy === cell.entropy && j < i))
+          ) {
+            least = false;
+          }
         }
       }
       if (least || chosen || last) cell = holding(cell, only(answer), DECIDED);

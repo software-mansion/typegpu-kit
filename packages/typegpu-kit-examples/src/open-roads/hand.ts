@@ -10,11 +10,20 @@ import { has, only } from './options.ts';
 import { CHOICE, CHOSEN, PINNED, RENEW, WILD } from './plan.ts';
 import type { Planner } from './planner.ts';
 import { HELD } from './replay.ts';
-import { roadsOf, SIDES, VARIANTS } from './rules.ts';
+import { roadsOf, VARIANTS } from './rules.ts';
 import { deckOf, type Display } from './shown.ts';
 import { TILE_NAMES, type TileName } from './tiles.ts';
 
 export const HEAP_REACH = 3;
+const HEAP_POINTS: d.v2i[] = [d.vec2i(0, 0)];
+for (let y = -HEAP_REACH; y <= HEAP_REACH; y++) {
+  for (let x = -HEAP_REACH; x <= HEAP_REACH; x++) {
+    if ((x !== 0 || y !== 0) && x * x + y * y <= HEAP_REACH * HEAP_REACH + 1) {
+      HEAP_POINTS.push(d.vec2i(x, y));
+    }
+  }
+}
+const HEAP = tgpu.const(d.arrayOf(d.vec2i, HEAP_POINTS.length), HEAP_POINTS);
 const SHRUGS = 0.5;
 const RAISE = 1;
 const TAKE = 2;
@@ -77,21 +86,18 @@ export function createHand(
 
   const raise = (middle: d.v2i, card: number, state: number, asks: number) => {
     'use gpu';
-    for (let y = -HEAP_REACH; y <= HEAP_REACH; y++) {
-      for (let x = -HEAP_REACH; x <= HEAP_REACH; x++) {
-        const p = middle + d.vec2i(x, y);
-        if (x * x + y * y > HEAP_REACH * HEAP_REACH + 1 || !inside(p)) continue;
-        const j = indexOf(p);
-        const centre = x === 0 && y === 0;
-        const chosen = ((plan.$[j] | shown.$[j].asks) & d.u32(CHOSEN)) !== 0;
-        if (chosen && !centre) continue;
-        if (asks !== 0 && !chosen) shown.$[j].asks = asks;
-        if ((land.sites.$[j].kind & WET) !== 0) continue;
-        const options = std.select(wave.everyAt(p), only(card - 1), centre && card !== 0);
-        const cell = wave.holding(cells.$[j], options, UNKNOWN);
-        cell.clearing = state;
-        cells.$[j] = Cell(cell);
-      }
+    for (let k = d.u32(0); k < HEAP_POINTS.length; k++) {
+      const p = middle + HEAP.$[k];
+      if (!inside(p)) continue;
+      const j = indexOf(p);
+      const chosen = ((plan.$[j] | shown.$[j].asks) & d.u32(CHOSEN)) !== 0;
+      if (chosen && k !== 0) continue;
+      if (asks !== 0 && !chosen) shown.$[j].asks = asks;
+      if ((land.sites.$[j].kind & WET) !== 0) continue;
+      const options = std.select(wave.everyAt(p), only(card - 1), k === 0 && card !== 0);
+      const cell = wave.holding(cells.$[j], options, UNKNOWN);
+      cell.clearing = state;
+      cells.$[j] = Cell(cell);
     }
   };
 
@@ -121,10 +127,10 @@ export function createHand(
         const at = d.vec2i(std.floor(aimed.$.now));
         if (aimed.$.on === 0 || !inside(at)) return;
         let meets = d.u32(0);
-        for (let s = d.u32(0); s < SIDES; s++) {
+        for (const s of tgpu.unroll(std.range(4))) {
           const p = at + STEPS.$[s];
-          if (inside(p) && crosses(roadsOf(shown.$[indexOf(p)].next & 255), s ^ 2)) {
-            meets = meets | (d.u32(1) << s);
+          if (inside(p) && crosses(roadsOf(shown.$[indexOf(p)].next & 255), d.u32(s ^ 2))) {
+            meets = meets | d.u32(1 << s);
           }
         }
         raise(at, d.u32(0), d.u32(HELD), d.u32(0));
