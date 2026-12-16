@@ -10,20 +10,17 @@ import { hex, RIVER_DEPTH, waterLit } from './palette.ts';
 import type { Relief } from './relief.ts';
 import { GROUND } from './rules.ts';
 
-const QUAD = tgpu.const(d.arrayOf(d.vec2i, 6), [
-  d.vec2i(0, 0),
-  d.vec2i(0, 1),
-  d.vec2i(1, 0),
-  d.vec2i(1, 0),
-  d.vec2i(0, 1),
-  d.vec2i(1, 1),
-]);
-const CORNERS_4 = [
-  [0, 0],
-  [1, 0],
-  [0, 1],
-  [1, 1],
-] as const;
+const QUAD = tgpu.const(
+  d.arrayOf(d.vec2i, 6),
+  [
+    [0, 0],
+    [0, 1],
+    [1, 0],
+    [1, 0],
+    [0, 1],
+    [1, 1],
+  ].map(([x, y]) => d.vec2i(x, y)),
+);
 
 const Seen = d.struct({ color: d.vec4f });
 const WaterCorner = d.struct({ position: d.vec4f, world: d.vec3f, water: d.vec3f });
@@ -53,7 +50,12 @@ export function createWaters(
       const q = QUAD.$[vertexIndex];
       let shows = false;
       let mouth = d.f32(0);
-      for (const off of tgpu.unroll(CORNERS_4)) {
+      for (const off of tgpu.unroll([
+        [0, 0],
+        [1, 0],
+        [0, 1],
+        [1, 1],
+      ])) {
         const near = d.vec2i(off[0], off[1]);
         const corner = relief.cornerAt(cell + near);
         if (corner.w > corner.x - 0.35) shows = true;
@@ -84,9 +86,8 @@ export function createWaters(
         c.water.y,
         c.water.z,
       );
-      return Seen({
-        color: d.vec4f(std.mix(light, d.vec3f(1.6), aim.markAt(c.world.xz, d.f32(0))), 1),
-      });
+      const ring = aim.markAt(c.world.xz, d.f32(0));
+      return Seen({ color: d.vec4f(std.mix(light, d.vec3f(1.6), ring), 1) });
     },
     color: passes.shaded,
     draw: (pass) => pass.draw(6, across() ** 2),
@@ -106,11 +107,8 @@ export function createWaters(
       const at = (out - ahead + 1) * (d.f32(now.$.size) * 0.5) + ahead * k;
       const here = relief.cornerAt(d.vec2i(at));
       const top = std.select(here.x, std.max(here.w, here.x), wet);
-      const y = std.select(
-        std.select(here.x - GROUND * 0.9, d.f32(-2.4), quad.y === 1),
-        std.select(top, here.x, quad.y === 1),
-        wet,
-      );
+      const hi = std.select(here.x - GROUND * 0.9, top, wet);
+      const y = std.select(hi, std.select(d.f32(-2.4), here.x, wet), quad.y === 1);
       const there = grid.worldAt(at);
       const world = d.vec3f(there.x, y, there.y);
       return SideCorner({
@@ -118,7 +116,7 @@ export function createWaters(
         world,
         normal: d.vec3f(out.x, 0, out.y),
         top,
-        water: std.select(d.u32(0), 1, wet),
+        water: d.u32(wet),
       });
     },
     pixelOf: (c) => {

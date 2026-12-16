@@ -69,6 +69,19 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
   const { pool, draws, grid, aim, display, relief, seen, cells } = options;
   const { shown } = display;
 
+  /** Lift over relief (`level * dry`), flip angle, sin-tip and card looseness for cell `i`. */
+  const cardOf = (i: number, middle: d.v4f) => {
+    'use gpu';
+    const here = shown.$[i];
+    const flip = display.flipAt(i);
+    const angle = std.mix(flip.x, flip.y, ago.$);
+    const tipped = std.abs(std.sin(angle));
+    const level = std.mix(here.height, here.was, ago.$);
+    const loose = std.saturate(std.max(level * 20, tipped * 4));
+    const dry = 1 - std.saturate((middle.w - middle.x) * 12);
+    return d.vec4f(level * dry, angle, tipped, loose);
+  };
+
   const listOf = (name: string, alive: (i: number) => boolean) =>
     liveLists.create(root, {
       capacity: CELLS,
@@ -93,9 +106,9 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
     const h = shown.$[i];
     return (
       (h.look & 255) !== 0 ||
-      relief.steepIn(grid.cellAt(i)) > 0.15 ||
       h.height > 0.02 ||
-      display.flipAt(i).x !== 0
+      display.flipAt(i).x !== 0 ||
+      relief.steepIn(grid.cellAt(i)) > 0.15
     );
   });
   const raised = liveLists.create(root, {
@@ -127,29 +140,24 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
       const share = std.saturate(local.xz + 0.5);
       const surface = relief.surfaceIn(cell, share);
       const middle = relief.surfaceIn(cell, d.vec2f(0.5));
-      const flip = display.flipAt(i);
-      const angle = std.mix(flip.x, flip.y, ago.$);
-      const tipped = std.abs(std.sin(angle));
+      const card = cardOf(i, middle);
       const away = d.vec2f(STEPS.$[here.side & 3]);
       const axis = d.vec3f(-away.y, 0, away.x);
-      const level = std.mix(here.height, here.was, ago.$);
-      const loose = std.saturate(std.max(level * 20, tipped * 4));
-      const flat = local.xz * std.mix(d.f32(1), CUT, loose);
+      const flat = local.xz * std.mix(d.f32(1), CUT, card.w);
       const placed = around(
-        d.vec3f(flat.x, std.max(v.position.y, THIN * loose) - GROUND, flat.y),
+        d.vec3f(flat.x, std.max(v.position.y, THIN * card.w) - GROUND, flat.y),
         axis,
-        angle,
+        card.y,
       );
       const base = std.mix(
-        std.mix(surface.x, middle.x, tipped),
-        std.mix(surface.y, middle.y, tipped),
+        std.mix(surface.x, middle.x, card.z),
+        std.mix(surface.y, middle.y, card.z),
         ago.$,
       );
-      const dry = 1 - std.saturate((middle.w - middle.x) * 12);
       const at = grid.worldAt(d.vec2f(cell) + 0.5);
-      const world = d.vec3f(at.x, base + level * dry + tipped * 0.5, at.y) + placed;
+      const world = d.vec3f(at.x, base + card.x + card.z * 0.5, at.y) + placed;
       const n = quarterTurn(v.normal, turn);
-      const slope = relief.leanIn(cell, share) * (n.y * (1 - tipped));
+      const slope = relief.leanIn(cell, share) * (n.y * (1 - card.z));
       const leant = std.normalize(n - d.vec3f(slope.x, 0, slope.y));
       const guess = std.select(d.f32(0), 1 + d.f32(here.yours), (here.look & GUESS) !== 0);
       const sown =
@@ -159,15 +167,16 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
         here.site.farm > 0.5 &&
         middle.w <= middle.x + 0.02;
       const plot = cropAt(cell);
-      const crop = d.vec3f(
-        plot,
-        std.select(d.f32(0), std.saturate((grid.now.$.time - here.at) / 0.8), sown && plot.x > 0),
+      const grow = std.select(
+        d.f32(0),
+        std.saturate((grid.now.$.time - here.at) / 0.8),
+        sown && plot.x > 0,
       );
       return TileCorner({
         position: cameras.toClip(world),
         world,
-        normal: around(leant, axis, angle),
-        crop,
+        normal: around(leant, axis, card.y),
+        crop: d.vec3f(plot, grow),
         state: d.vec3f(guess, surface.z, surface.x - surface.w),
         paint: std.select(pool.extra.paint(vertexIndex), UNDERSIDE, v.normal.y < -0.5),
         share: d.vec3f(share, leant.y),
@@ -178,39 +187,34 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
       const wide = std.fwidth(c.world.xz);
       const kind = kindOf(c.paint);
       const bank = std.abs(c.normal.y) < 0.15;
-      let normal = std.normalize(c.normal + d.vec3f(0, std.select(d.f32(0), 1, bank), 0));
+      const liftY = std.select(std.select(d.f32(0), 1, bank), 1.4, kind === KIND.back);
+      const normal = std.normalize(c.normal + d.vec3f(0, liftY, 0));
       let ground = d.vec3f();
       if (kind === KIND.ground) {
-        ground = groundAt(
-          c.world,
-          wide,
-          std.select(c.share.z, 1, bank),
-          c.state.y,
-          c.state.z,
-          c.crop,
-        );
+        ground = groundAt(c.world, wide, std.select(c.share.z, 1, bank), c.state.yz, c.crop);
       }
       let light = d.vec3f();
       if (c.state.x > 0.5 || kind === KIND.back) {
-        if (kind === KIND.back) normal = std.normalize(c.normal + d.vec3f(0, 1.4, 0));
         const face = faceOf(kind, c.share.xy, std.mix(hex('#f7efdf'), ground, 0.4));
         const rim =
           std.smoothstep(BORDER * 1.9, BORDER * 1.6, face.w) * std.smoothstep(0.3, 0.6, normal.y);
+        const shaded = lit(face.xyz, 0.7, c.world, normal, d.f32(1));
         light =
-          std.mix(
-            lit(face.xyz, 0.7, c.world, normal, d.f32(1)),
-            RIM,
-            rim * std.saturate(c.state.x - 1),
-          ) +
+          std.mix(shaded, RIM, rim * std.saturate(c.state.x - 1)) +
           SHINE.$[kind] * (dusk.$ * (0.45 + std.max(normal.y, 0) * 0.55));
       } else if (kind === KIND.river) {
         light = waterLit(c.world, normal, RIVER_DEPTH, d.f32(1), c.state.y);
       } else {
         const sw = SWATCHES.$[c.paint & 15];
-        const color = std.select(sw.xyz, ground, kind === KIND.ground);
+        const isGround = kind === KIND.ground;
         light =
-          lit(color, std.select(sw.w, 0.92, kind === KIND.ground), c.world, normal, d.f32(1)) *
-          shade.$;
+          lit(
+            std.select(sw.xyz, ground, isGround),
+            std.select(sw.w, 0.92, isGround),
+            c.world,
+            normal,
+            d.f32(1),
+          ) * shade.$;
       }
       const ring = aim.markAt(c.world.xz, std.saturate(2 - c.state.x));
       return Seen({ color: d.vec4f(std.mix(light, d.vec3f(1.6), ring), 1) });
@@ -227,19 +231,13 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
     at: (vertexIndex, instanceIndex) => {
       'use gpu';
       const i = raised.slot(d.u32(0), instanceIndex);
-      const here = shown.$[i];
       const v = meshPool.vertexAt(vertexIndex);
-      const level = std.mix(here.height, here.was, ago.$);
-      const flip = display.flipAt(i);
-      const tipped = std.abs(std.sin(std.mix(flip.x, flip.y, ago.$)));
-      const bed = v.position.y < -0.5;
-      const loose = std.saturate(std.max(level * 20, tipped * 4));
-      const local = v.position.xz * std.select(std.mix(d.f32(1), CUT, loose) * 0.988, 1, bed);
       const cell = grid.cellAt(i);
       const surface = relief.surfaceIn(cell, v.position.xz + 0.5);
-      const middle = relief.surfaceIn(cell, d.vec2f(0.5));
-      const top = level * (1 - std.saturate((middle.w - middle.x) * 12)) - SLAB;
-      const rise = std.select(std.mix(d.f32(-0.2), top, v.position.y), -0.05, bed);
+      const card = cardOf(i, relief.surfaceIn(cell, d.vec2f(0.5)));
+      const bed = v.position.y < -0.5;
+      const local = v.position.xz * std.select(std.mix(d.f32(1), CUT, card.w) * 0.988, 1, bed);
+      const rise = std.select(std.mix(d.f32(-0.2), card.x - SLAB, v.position.y), -0.05, bed);
       const at = grid.worldAt(d.vec2f(cell) + 0.5);
       const world = d.vec3f(
         at.x + local.x,
@@ -262,8 +260,11 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
       let shine = d.vec3f();
       if (c.normal.y < 0.5 && c.rise >= 0) {
         const v = optionOf(c.options, std.min(d.u32(card), countIn(c.options) - 1));
-        let kind = std.select(d.u32(KIND.ground), KIND.road, roadsOf(v) !== 0);
-        if (riversOf(v) !== 0) kind = KIND.river;
+        const kind = std.select(
+          std.select(d.u32(KIND.ground), KIND.road, roadsOf(v) !== 0),
+          KIND.river,
+          riversOf(v) !== 0,
+        );
         const part = std.fract(card);
         const gap = std.smoothstep(0.34, 0.1, std.min(part, 1 - part)) * sharp;
         color = std.mix(INK.$[kind], hex('#f7efdf'), 0.18 + gap * 0.82);

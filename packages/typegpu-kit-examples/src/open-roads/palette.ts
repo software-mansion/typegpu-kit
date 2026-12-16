@@ -23,18 +23,18 @@ const linear = (code: string) => srgbToLinear(hexToRgb(code));
 /** Compile-time sRGB hex to linear vec3f for shaders. */
 export const hex = tgpu.comptime((s: string) => srgbToLinear(hexToRgb(s)));
 
-const COLORS: Readonly<Record<number, readonly [string, number?]>> = {
-  0: ['#9c7350'],
-  4: ['#d8cab4'],
-  5: ['#efeff2'],
-  8: ['#e2c68c'],
-  10: ['#f0eee6'],
-  [ROAD_SWATCH]: ['#3d4356', 0.7],
-};
 export const SWATCHES = tgpu.const(
   d.arrayOf(d.vec4f, 16),
   Array.from({ length: 16 }, (_, i) => {
-    const [code, r = 0.85] = COLORS[i] ?? ['#9a9aa2'];
+    const map: Record<number, readonly [string, number?]> = {
+      0: ['#9c7350'],
+      4: ['#d8cab4'],
+      5: ['#efeff2'],
+      8: ['#e2c68c'],
+      10: ['#f0eee6'],
+      [ROAD_SWATCH]: ['#3d4356', 0.7],
+    };
+    const [code, r = 0.85] = map[i] ?? ['#9a9aa2'];
     return d.vec4f(linear(code), r);
   }),
 );
@@ -48,7 +48,7 @@ export const paintedWith = (paint: number, tint: d.v3f) => {
   return d.vec4f(rgb * std.select(d.vec3f(1), tint, low === TINTED), 0.75);
 };
 
-export const CROPS = 5;
+const CROPS = 5;
 const CROP = tgpu.const(d.arrayOf(d.vec3f, CROPS + 1), [
   d.vec3f(),
   ...['#dcb552', '#6ea24a', '#9a7fc4', '#e6cf3e', '#8d6544'].map(linear),
@@ -63,31 +63,29 @@ export const cropAt = (cell: d.v2i) => {
   return d.vec2f(std.floor(randf.sample() * (CROPS + 0.99)), randf.sample());
 };
 
+/** Ground albedo from world position, filter width, uprightness, `(warmth, above)` and crop. */
 export const groundAt = (
   world: d.v3f,
   wide: d.v2f,
   upright: number,
-  warmth: number,
-  above: number,
+  climate: d.v2f,
   crop: d.v3f,
 ) => {
   'use gpu';
   const broad = perlin2d.sample(world.xz * 0.11 + 5.3);
   const fine = perlin2d.sample(world.xz * 0.63 + 17.9);
   const grain = perlin2d.sample(world.xz * 3.1 + 7.7) * std.saturate(1.3 - std.length(wide) * 5);
-  const warm = warmth + fine * 0.12 + broad * 0.15;
+  const warm = climate.x + fine * 0.12 + broad * 0.15;
   let color = std.mix(hex('#86a84e'), hex('#5f8a3f'), std.saturate(broad * 1.3 + 0.5));
   color = std.mix(color, hex('#c2ab5c'), std.smoothstep(0.12, 0.5, warm));
   color = std.mix(color, hex('#dfb878'), std.smoothstep(0.45, 0.8, warm));
   color = std.mix(color, hex('#98a07a'), std.smoothstep(-0.12, -0.4, warm));
-
   const along = crop.y > 0.5;
   const sharp = std.saturate(1.4 - std.select(wide.y, wide.x, along) * 10);
   const furrow = std.sin(std.select(world.z, world.x, along) * (Math.PI * 10)) * sharp;
   color = std.mix(color, CROP.$[d.u32(crop.x)] * (0.84 - furrow * 0.21), crop.z);
   color *= 1 + fine * 0.14 + std.clamp(grain, -0.1, 0.1) * 0.5;
-  color = std.mix(color, hex('#e3cf9f'), std.smoothstep(0.2, 0.06, above + fine * 0.05));
-
+  color = std.mix(color, hex('#e3cf9f'), std.smoothstep(0.2, 0.06, climate.y + fine * 0.05));
   const slope = upright + fine * 0.09 + grain * 0.06;
   const layer = std.fract(world.y * 1.15 + broad * 1.4 + fine * 0.35);
   const bands = std.smoothstep(0.1, 0.18, layer) - std.smoothstep(0.55, 0.62, layer) * 0.6;
@@ -96,7 +94,7 @@ export const groundAt = (
   color = std.mix(color, stone, std.smoothstep(0.82, 0.77, slope));
   const cold = std.max((-0.46 - warm) * 5, (world.y - 6 - warm * 3.4 - fine * 0.7) * 1.1);
   const snow = std.smoothstep(0.4, 0.58, std.saturate(cold) + grain * 0.35 + fine * 0.12);
-  const holds = std.smoothstep(0.7, 0.74, slope) * std.smoothstep(0, 0.12, above);
+  const holds = std.smoothstep(0.7, 0.74, slope) * std.smoothstep(0, 0.12, climate.y);
   return std.mix(color, d.vec3f(0.88, 0.91, 0.96), snow * holds);
 };
 
@@ -117,22 +115,20 @@ export const waterLit = (
     perlin2d.sample(at.yx + d.vec2f(7.3, drift)),
   );
   let rapid = d.f32(0);
-  if (surface.y < 0.999) {
-    const down = surface.xz * std.inverseSqrt(std.dot(surface.xz, surface.xz) + 1e-8);
-    const streaks = perlin2d.sample(
-      d.vec2f(
-        std.dot(world.xz, down) * 2.2 - time.$ * 2.4,
-        std.dot(world.xz, d.vec2f(-down.y, down.x)) * 9,
-      ),
+  const slopeLen = std.length(surface.xz);
+  if (slopeLen > 0.04) {
+    const down = surface.xz / slopeLen;
+    const uv = d.vec2f(
+      std.dot(world.xz, down) * 2.2 - time.$ * 2.4,
+      std.dot(world.xz, d.vec2f(-down.y, down.x)) * 9,
     );
-    rapid = std.saturate((1 - surface.y) * 3.2) * std.smoothstep(-0.25, 0.3, streaks);
+    rapid = std.saturate((1 - surface.y) * 3.2) * std.smoothstep(-0.25, 0.3, perlin2d.sample(uv));
   }
   const lap = std.sin(time.$ * 1.1 + tilt.x * 5) * 0.04;
   const shore = std.smoothstep(0.22, 0.12, out + tilt.y * 0.22 + lap);
   const floes =
     perlin2d.sample(world.xz * 0.45 + 31.7) * 0.2 + perlin2d.sample(world.xz * 1.7) * 0.05;
   const frozen = std.smoothstep(0.012, -0.012, warmth + 0.62 + floes);
-
   let color = std.mix(hex('#6fc3bf'), hex('#14507c'), 1 - std.exp(-depth * 1.5));
   color = std.mix(color, hex('#f4fbff'), std.max(rapid * 0.85, shore * 0.7));
   color = std.mix(color, hex('#cfe6f2') * (1 + tilt.y * 0.25), frozen) * (1 - dusk.$ * 0.5);
@@ -154,13 +150,16 @@ export const INK = tgpu.const(
   d.arrayOf(d.vec3f, 5),
   ['#9dbb62', '#6f7286', '#62b4cf', '#f7efdf', '#e6d5b4'].map(linear),
 );
-export const SHINE = tgpu.const(d.arrayOf(d.vec3f, 5), [
-  d.vec3f(),
-  d.vec3f(0.62, 0.25, 0.05),
-  d.vec3f(0.035, 0.29, 0.56),
-  d.vec3f(),
-  d.vec3f(),
-]);
+export const SHINE = tgpu.const(
+  d.arrayOf(d.vec3f, 5),
+  [
+    [0, 0, 0],
+    [0.62, 0.25, 0.05],
+    [0.035, 0.29, 0.56],
+    [0, 0, 0],
+    [0, 0, 0],
+  ].map(([r, g, b]) => d.vec3f(r, g, b)),
+);
 
 export const kindOf = (paint: number) => {
   'use gpu';

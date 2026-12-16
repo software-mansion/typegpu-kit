@@ -116,30 +116,27 @@ export function createPieces(root: TgpuRoot, options: PiecesOptions) {
     const listed = from.as('readonly');
     const base = modelOf(names[0]);
     const groups = names.length * (far ? 2 : 1);
+    const groupFn = tgpu
+      .fn(
+        [d.u32],
+        d.u32,
+      )((i) => {
+        'use gpu';
+        const row = listed.$[i];
+        const diff = row.position - cameras.current.$.position;
+        const coarse = far && std.dot(diff, diff) > AFAR2;
+        return row.model - base + std.select(d.u32(0), names.length, coarse);
+      })
+      .pipe(camera.inject());
     const lists = liveLists.create(root, {
       capacity: from.dataType.elementCount,
       draws: draws.slice(start, start + groups),
       span,
-      group: tgpu
-        .fn(
-          [d.u32],
-          d.u32,
-        )((i) => {
-          'use gpu';
-          const row = listed.$[i];
-          let coarse = false;
-          if (far) {
-            const diff = row.position - cameras.current.$.position;
-            coarse = std.dot(diff, diff) > AFAR2;
-          }
-          return row.model - base + std.select(d.u32(0), names.length, coarse);
-        })
-        .pipe(camera.inject()),
+      group: groupFn,
       alive: (i) => {
         'use gpu';
         const row = listed.$[i];
-        if (row.model >= NOTHING) return false;
-        return cull ? seen(row.position) : true;
+        return row.model < NOTHING && (!cull || seen(row.position));
       },
       label,
     });
@@ -215,15 +212,6 @@ export function createPieces(root: TgpuRoot, options: PiecesOptions) {
       },
       pixelOf: (c) => {
         'use gpu';
-        const panes =
-          d.vec2f(
-            std.select(c.at.x, c.at.z, std.abs(c.facing.x) > std.abs(c.facing.z)),
-            c.at.y - 0.3,
-          ) * 7;
-        const soft = std.max(std.fwidth(panes), d.vec2f(1e-4));
-        const inside = std.saturate(
-          (d.vec2f(0.28, 0.3) - std.abs(std.fract(panes) - 0.5)) / soft + 0.5,
-        );
         const light = lit(
           c.color.xyz,
           c.color.w,
@@ -233,27 +221,29 @@ export function createPieces(root: TgpuRoot, options: PiecesOptions) {
         );
         let shine = d.vec3f();
         if (dusk.$ > 0) {
-          switch (c.shines) {
-            case SHINES.windows:
-              if (std.abs(c.facing.y) < 0.3) {
-                randf.seed3(d.vec3f(std.floor(panes), c.seed));
-                const awake = std.select(d.f32(0), 1, randf.sample() < 0.55);
-                const tone = std.mix(WARM, PALE, randf.sample() ** 4) * (0.6 + randf.sample());
-                if (c.color.z > c.color.x * 1.9) shine = tone * (0.12 + awake * 0.5);
-                else if (c.color.x < 0.1 && c.at.y < 0.3 && c.color.z < c.color.x * 1.6)
-                  shine = WARM * 0.75;
-                else if (c.color.x > 0.45 && c.at.y > 0.08)
-                  shine = tone * (inside.x * inside.y * awake * 1.5);
-              }
-              break;
-            case SHINES.headlights:
-              if (std.abs(c.at.y - 0.06) < 0.025 && std.abs(c.facing.z) > 0.6) {
-                shine = std.select(d.vec3f(2.2, 0.132, 0.066), PALE * 3, c.facing.z > 0);
-              }
-              break;
-            case SHINES.lamp:
-              if (c.at.y > 0.55 && c.at.z < -0.05) shine = WARM * 6;
-              break;
+          const wall = std.select(c.at.x, c.at.z, std.abs(c.facing.x) > std.abs(c.facing.z));
+          const panes = d.vec2f(wall, c.at.y - 0.3) * 7;
+          const soft = std.max(std.fwidth(panes), d.vec2f(1e-4));
+          const inside = std.saturate(
+            (d.vec2f(0.28, 0.3) - std.abs(std.fract(panes) - 0.5)) / soft + 0.5,
+          );
+          if (c.shines === SHINES.windows && std.abs(c.facing.y) < 0.3) {
+            randf.seed3(d.vec3f(std.floor(panes), c.seed));
+            const awake = d.f32(randf.sample() < 0.55);
+            const tone = std.mix(WARM, PALE, randf.sample() ** 4) * (0.6 + randf.sample());
+            if (c.color.z > c.color.x * 1.9) shine = tone * (0.12 + awake * 0.5);
+            else if (c.color.x < 0.1 && c.at.y < 0.3 && c.color.z < c.color.x * 1.6)
+              shine = WARM * 0.75;
+            else if (c.color.x > 0.45 && c.at.y > 0.08)
+              shine = tone * (inside.x * inside.y * awake * 1.5);
+          } else if (
+            c.shines === SHINES.headlights &&
+            std.abs(c.at.y - 0.06) < 0.025 &&
+            std.abs(c.facing.z) > 0.6
+          ) {
+            shine = std.select(d.vec3f(2.2, 0.132, 0.066), PALE * 3, c.facing.z > 0);
+          } else if (c.shines === SHINES.lamp && c.at.y > 0.55 && c.at.z < -0.05) {
+            shine = WARM * 6;
           }
         }
         return Seen({ color: d.vec4f(light * shade.$ + shine * dusk.$, 1) });
