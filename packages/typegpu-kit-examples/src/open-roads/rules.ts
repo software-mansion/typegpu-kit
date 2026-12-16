@@ -41,6 +41,20 @@ const ROADS = tgpu.const(
   VARIANTS.map(({ roads }) => roads),
 );
 
+const dryMask = (f: (r: number) => boolean) =>
+  VARIANTS.slice(0, DRY_COUNT).reduce((m, { roads }, i) => (f(roads) ? m | (1 << i) : m), 0);
+
+/** For each side, the 18-bit mask of dry road states that have a road on that side. */
+export const HAS_ROAD = tgpu.const(
+  d.arrayOf(d.u32, SIDES),
+  [0, 1, 2, 3].map((s) => dryMask((r) => ((r >>> s) & 1) !== 0)),
+);
+/** For each 4-bit road mask (0..15), the 18-bit mask of matching dry road states. */
+export const ROADS_OF = tgpu.const(
+  d.arrayOf(d.u32, 16),
+  Array.from({ length: 16 }, (_, k) => dryMask((r) => r === k)),
+);
+
 export const roadsOf = (variant: number) => {
   'use gpu';
   return ROADS.$[variant];
@@ -69,4 +83,14 @@ export const stateOf = (variant: number) => {
   'use gpu';
   if (variant < DRY_COUNT) return variant;
   return std.select(d.u32(0), variant - d.u32(BRIDGE_FIRST) + 1, variant >= BRIDGE_FIRST);
+};
+
+/** Narrows `opt` against a neighbour's 18-bit mask `nb` on side `s`. */
+export const narrowEdge = (opt: number, nb: number, s: number) => {
+  'use gpu';
+  const opp = HAS_ROAD.$[s ^ 2];
+  let next = d.u32(opt);
+  if ((nb & opp) === 0) next = next & ~HAS_ROAD.$[s];
+  if ((nb & (ALL_DRY ^ opp)) === 0) next = next & HAS_ROAD.$[s];
+  return next;
 };

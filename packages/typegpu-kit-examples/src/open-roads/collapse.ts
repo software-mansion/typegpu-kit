@@ -11,9 +11,10 @@ import { CHOICE, CHOSEN, PINNED, RENEW, ROADS, WILD, type Plan } from './plan.ts
 import {
   ALL_DRY,
   DRY_COUNT,
-  MAY_RIVER,
-  RIVER_COUNT,
+  HAS_ROAD,
+  narrowEdge,
   riverMask,
+  ROADS_OF,
   SIDES,
   stateOf,
   variantOf,
@@ -30,24 +31,9 @@ export const Cell = d.struct({
   clearing: d.u32,
 });
 
-const Wave = tgpu.bindGroupLayout({
-  before: { storage: d.arrayOf(Cell) },
-  after: { storage: d.arrayOf(Cell), access: 'mutable' },
-});
-
 export const DECIDED = 1e9;
 export const UNKNOWN = 2e9;
 
-const dryMask = (f: (r: number) => boolean) =>
-  VARIANTS.slice(0, DRY_COUNT).reduce((m, { roads }, i) => (f(roads) ? m | (1 << i) : m), 0);
-const HAS_ROAD = tgpu.const(
-  d.arrayOf(d.u32, 4),
-  [0, 1, 2, 3].map((s) => dryMask((r) => ((r >>> s) & 1) !== 0)),
-);
-const ROADS_OF = tgpu.const(
-  d.arrayOf(d.u32, 16),
-  Array.from({ length: 16 }, (_, k) => dryMask((r) => r === k)),
-);
 const TRAITS = tgpu.const(
   d.arrayOf(d.vec3f, DRY_COUNT),
   VARIANTS.slice(0, DRY_COUNT).map(({ tile }) => {
@@ -59,10 +45,11 @@ const TRAITS = tgpu.const(
 export type Collapse = ReturnType<typeof createCollapse>;
 
 export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground, plan: Plan) {
-  const cellsOf = (name: string) =>
-    root.createBuffer(d.arrayOf(Cell, CELLS)).$usage('storage').$name(name);
-  const cellsBuffer = cellsOf('wave cells');
-  const narrowedBuffer = cellsOf('wave cells narrowed');
+  const cellsBuffer = root.createBuffer(d.arrayOf(Cell, CELLS)).$usage('storage').$name('wave');
+  const narrowedBuffer = root
+    .createBuffer(d.arrayOf(Cell, CELLS))
+    .$usage('storage')
+    .$name('wave narrowed');
   const seed = root.createUniform(d.f32);
   const counts = counters.create(root, ['open'], { per: 'frame', hz: 1000 });
 
@@ -70,6 +57,9 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground, plan:
   const { sites } = ground;
   const planned = plan.as('mutable');
   const cells = cellsBuffer.as('readonly');
+  const narrowed = narrowedBuffer.as('mutable');
+  const settled = narrowedBuffer.as('readonly');
+  const decided = cellsBuffer.as('mutable');
 
   const everyAt = (at: d.v2i) => {
     'use gpu';
@@ -83,23 +73,17 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground, plan:
   const narrow = kernel('narrow', (i) => {
     'use gpu';
     const at = cellAt(i);
-    const cell = Cell(Wave.$.before[i]);
+    const cell = Cell(cells.$[i]);
     let opt = d.u32(cell.options);
     for (let s = d.u32(0); s < SIDES; s++) {
       const p = at + STEPS.$[s];
-      if (!inside(p)) continue;
-      const nb = Wave.$.before[indexOf(p)].options;
-      const opp = HAS_ROAD.$[s ^ 2];
-      if ((nb & opp) === 0) opt = opt & ~HAS_ROAD.$[s];
-      if ((nb & (ALL_DRY ^ opp)) === 0) opt = opt & (HAS_ROAD.$[s] | MAY_RIVER);
+      if (inside(p)) opt = narrowEdge(opt, cells.$[indexOf(p)].options, s);
     }
     cell.passes++;
     cell.still++;
     const changed = opt !== cell.options;
     if (changed || cell.entropy === UNKNOWN) {
-      const n =
-        std.countOneBits(opt & ALL_DRY) +
-        std.select(d.u32(0), RIVER_COUNT, (opt & MAY_RIVER) !== 0);
+      const n = std.countOneBits(opt);
       let entropy = d.f32(DECIDED);
       if (n > 1) {
         randf.seed4(d.vec4f(d.vec2f(at), seed.$, d.f32(cell.passes)));
@@ -110,11 +94,9 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground, plan:
       cell.entropy = entropy;
       if (changed) cell.still = 0;
     }
-    Wave.$.after[i] = Cell(cell);
+    narrowed.$[i] = Cell(cell);
   });
 
-  const settled = narrowedBuffer.as('readonly');
-  const decided = cellsBuffer.as('mutable');
   const decide = kernel('decide', (i) => {
     'use gpu';
     const at = cellAt(i);
@@ -125,7 +107,7 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground, plan:
     planned.$[i] = asked & ~d.u32(RENEW);
 
     let clearing = cell.clearing;
-    const open = (cell.options & ALL_DRY) !== 0;
+    const open = cell.options !== 0;
     let calm = cell.still > 0 && open;
     let least = true;
     for (let s = d.u32(0); s < SIDES; s++) {
@@ -133,7 +115,7 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground, plan:
       if (!inside(p)) continue;
       const j = indexOf(p);
       const o = settled.$[j];
-      if (o.still === 0 || (o.options & ALL_DRY) === 0) calm = false;
+      if (o.still === 0 || o.options === 0) calm = false;
       clearing = std.max(clearing, o.clearing);
       if (o.entropy < cell.entropy || (o.entropy === cell.entropy && j < i)) least = false;
     }
@@ -141,8 +123,9 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground, plan:
 
     randf.seed4(d.vec4f(d.vec2f(at), seed.$ + 0.5, d.f32(cell.passes)));
     const bad = !open && !renewed;
-    if (bad)
+    if (bad) {
       clearing = std.max(clearing, d.u32(std.min(1 + std.pow(randf.sampleExclusive(), -0.35), 24)));
+    }
     if (askRenew) clearing = std.max(clearing, 2);
     if (cell.entropy !== DECIDED || bad) counts.add.open(1);
     if (bad || (clearing > 1 && clearing > cell.clearing && !askRenew)) cell.trouble++;
@@ -158,8 +141,10 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground, plan:
       let opt = everyAt(at) & riverMask(site.rivers);
       if ((asked & PINNED) !== 0 && (keeps || cell.trouble < 4)) opt = opt & roads;
       else if ((site.kind & d.u32(WET | STEEP)) !== 0) opt = opt & 1;
-      if (keeps && ((roads >>> stateOf(choice - 1)) & 1) !== 0)
-        opt = d.u32(1) << stateOf(choice - 1);
+      if (keeps) {
+        const st = stateOf(choice - 1);
+        if (((roads >>> st) & 1) !== 0) opt = d.u32(1) << st;
+      }
       cell.options = opt;
       cell.entropy = UNKNOWN;
       cell.still = 0;
@@ -170,9 +155,8 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground, plan:
         std.mix(-4.5, 0.72, s.town) + s.centre * 0.45,
         std.saturate(s.steep * 2),
       );
-      const climate =
-        std.select(raw, d.vec3f(0.45, 0.25, raw.z * 0.45), (asked & WILD) !== 0) /
-        (1 + d.f32(cell.trouble));
+      const wish = std.select(raw, d.vec3f(0.45, 0.25, raw.z * 0.45), (asked & WILD) !== 0);
+      const climate = wish / (1 + d.f32(cell.trouble));
       let best = d.f32(-1e9);
       let drawn = d.u32(0);
       for (let v = d.u32(0); v < DRY_COUNT; v++) {
@@ -190,8 +174,6 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground, plan:
     decided.$[i] = Cell(cell);
   });
 
-  const own = root.createBindGroup(Wave, { before: cellsBuffer, after: narrowedBuffer });
-
   return {
     cells,
     buffer: cellsBuffer,
@@ -200,36 +182,18 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground, plan:
     everyAt,
     heldBy: (i: number) => {
       'use gpu';
-      const dry = cells.$[i].options & ALL_DRY;
+      const opt = cells.$[i].options;
       return variantOf(
-        std.select(d.u32(0), std.firstTrailingBit(dry), dry !== 0),
+        std.select(d.u32(0), std.firstTrailingBit(opt), opt !== 0),
         sites.$[i].rivers,
       );
     },
     initAsync: () => pipelines.compile([narrow, decide]),
     step(pass: TgpuComputePass, passes: number) {
-      pass.setBindGroup(Wave, own);
       for (let i = 0; i < passes; i++) {
         narrow.run(pass);
         decide.run(pass);
       }
-    },
-    another(name: string) {
-      const before = cellsOf(name);
-      const after = cellsOf(`${name} narrowed`);
-      const group = root.createBindGroup(Wave, { before, after });
-      root.unwrap(group);
-      return {
-        cells: before,
-        narrowed: after,
-        narrow(pass: TgpuComputePass) {
-          pass.setBindGroup(Wave, group);
-          narrow.run(pass);
-        },
-        destroy() {
-          for (const made of [before, after]) made.destroy();
-        },
-      };
     },
     reset: () => cellsBuffer.clear(),
     destroy() {

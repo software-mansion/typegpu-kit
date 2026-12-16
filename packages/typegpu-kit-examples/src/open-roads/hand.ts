@@ -1,17 +1,16 @@
-// The heaps you raise: tapping puts surrounding tiles back to open options, hovering tries a card,
-// and taking or leaving hands the heap back to the planner
+// The heaps you raise: tapping narrows the surrounding 7x7 patch in workgroup shared memory,
+// hovering tries a card instantly, and taking or leaving hands the heap back to the planner
 
 import { pipelines, readback, type Frame } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
-import { DECIDED, UNKNOWN } from './collapse.ts';
 import { crosses, STEPS, type Grid } from './grid.ts';
 import { WET, type Ground } from './land.ts';
 import { CHOICE, CHOSEN, PINNED, RENEW, WILD } from './plan.ts';
 import type { Planner } from './planner.ts';
-import { HELD } from './replay.ts';
 import {
   BRIDGE_FIRST,
   DRY_COUNT,
+  narrowEdge,
   RIVER_VARIANT,
   riverMask,
   roadsOf,
@@ -19,10 +18,11 @@ import {
   stateOf,
   VARIANTS,
 } from './rules.ts';
-import { deckOf, type Display } from './shown.ts';
+import { deckOf, HELD, type Display } from './shown.ts';
 import { TILE_NAMES, type TileName } from './tiles.ts';
 
 export const HEAP_REACH = 3;
+const PATCH = HEAP_REACH * 2 + 1;
 const SHRUGS = 0.5;
 const RAISE = 1;
 const TAKE = 2;
@@ -83,70 +83,115 @@ export function createHand(
   const { wave } = planner;
   const { inside, indexOf, cellAt } = grid;
   const aimed = land.aim.as('readonly');
-  const cells = display.replay.buffer.as('mutable');
   const shown = display.buffer.as('mutable');
   const choice = display.choice.as('mutable');
   const plan = planner.plan.as('mutable');
   const did = root.createUniform(Act);
 
-  const raise = (middle: d.v2i, card: number, state: number, asks: number) => {
+  const isChosen = (j: number) => {
     'use gpu';
-    for (let y = -HEAP_REACH; y <= HEAP_REACH; y++) {
-      for (let x = -HEAP_REACH; x <= HEAP_REACH; x++) {
-        const p = middle + d.vec2i(x, y);
-        if (x * x + y * y > HEAP_REACH * HEAP_REACH + 1 || !inside(p)) continue;
-        const j = indexOf(p);
-        const centre = x === 0 && y === 0;
-        const chosen = ((plan.$[j] | shown.$[j].asks) & d.u32(CHOSEN)) !== 0;
-        if (chosen && !centre) continue;
-        if (asks !== 0 && !chosen) shown.$[j].asks = asks;
-        const site = land.sites.$[j];
-        if ((site.kind & WET) !== 0) continue;
-        let opt = wave.everyAt(p) & riverMask(site.rivers);
-        if (centre && card !== 0) opt = d.u32(1) << stateOf(card - 1);
-        cells.$[j].options = opt;
-        cells.$[j].entropy = UNKNOWN;
-        cells.$[j].clearing = state;
-      }
-    }
+    return ((plan.$[j] | shown.$[j].asks) & d.u32(CHOSEN)) !== 0;
   };
 
+  // One [7, 7] workgroup runs 8 passes of local WFC narrowing in shared memory in a single dispatch
+  const opts = tgpu.workgroupVar(d.arrayOf(d.u32, PATCH * PATCH));
   const act = root
     .createComputePipeline({
-      compute: tgpu.computeFn({ workgroupSize: [1] })(() => {
+      compute: tgpu.computeFn({
+        workgroupSize: [PATCH, PATCH],
+        in: { lid: d.builtin.localInvocationId },
+      })(({ lid }) => {
         'use gpu';
+        const dx = d.i32(lid.x) - HEAP_REACH;
+        const dy = d.i32(lid.y) - HEAP_REACH;
+        const idx = lid.y * PATCH + lid.x;
+        const inCircle = dx * dx + dy * dy <= HEAP_REACH * HEAP_REACH + 1;
+        const centre = dx === 0 && dy === 0;
         const was = d.u32(choice.$.cell);
+        const kind = did.$.kind;
         const card = did.$.card;
-        const middle = cellAt(std.max(was, 1) - 1);
-        if (did.$.kind === TRY) {
-          if (was === 0) return;
-          raise(middle, card, d.u32(HELD), d.u32(0));
-          choice.$.tries = card;
-          return;
-        }
-        choice.$.cell = 0;
-        choice.$.tries = 0;
-        if (was !== 0 && did.$.kind === TAKE) {
-          const sides = roadsOf(card - 1);
-          raise(middle, card, d.u32(0), std.select(d.u32(RENEW), d.u32(RENEW | WILD), sides !== 0));
-          cells.$[was - 1].entropy = DECIDED;
-          shown.$[was - 1].next = card - 1;
-          shown.$[was - 1].asks = (card << CHOICE) | d.u32(PINNED | RENEW) | sides;
-        } else if (was !== 0) raise(middle, d.u32(0), d.u32(0), d.u32(RENEW | WILD));
-        if (did.$.kind !== RAISE) return;
-        const at = d.vec2i(std.floor(aimed.$.now));
-        if (aimed.$.on === 0 || !inside(at)) return;
-        let meets = d.u32(0);
-        for (let s = d.u32(0); s < SIDES; s++) {
-          const p = at + STEPS.$[s];
-          if (inside(p) && crosses(roadsOf(shown.$[indexOf(p)].next & 255), s ^ 2)) {
-            meets = meets | (d.u32(1) << s);
+        const oldMid = cellAt(std.max(was, 1) - 1);
+        const aimedAt = d.vec2i(std.floor(aimed.$.now));
+        const raising = kind === RAISE && aimed.$.on !== 0 && inside(aimedAt);
+        const trying = kind === TRY && was !== 0;
+
+        if (was !== 0 && kind !== TRY && inCircle) {
+          const p = oldMid + d.vec2i(dx, dy);
+          if (inside(p)) {
+            const j = indexOf(p);
+            const chosen = isChosen(j);
+            if (kind === TAKE && centre) {
+              const sides = roadsOf(card - 1);
+              shown.$[j].next = card - 1;
+              shown.$[j].options = d.u32(1) << stateOf(card - 1);
+              shown.$[j].wait = 0;
+              shown.$[j].asks = (card << CHOICE) | d.u32(PINNED | RENEW) | sides;
+            } else if (!chosen || centre) {
+              const keep = kind === TAKE && roadsOf(card - 1) === 0;
+              if (!chosen) shown.$[j].asks = std.select(d.u32(RENEW | WILD), d.u32(RENEW), keep);
+              if (shown.$[j].wait < 0) shown.$[j].wait = 0.01;
+            }
           }
         }
-        raise(at, d.u32(0), d.u32(HELD), d.u32(0));
-        choice.$.options = 0;
-        choice.$.meets = meets;
-        choice.$.cell = indexOf(at) + 1;
+        std.workgroupBarrier();
+
+        const p = std.select(oldMid, aimedAt, raising) + d.vec2i(dx, dy);
+        let myOpt = d.u32(1);
+        let free = false;
+        if ((raising || trying) && inside(p)) {
+          const j = indexOf(p);
+          const site = land.sites.$[j];
+          const locked = !inCircle || (site.kind & WET) !== 0 || (isChosen(j) && !centre);
+          if (locked) myOpt = d.u32(1) << stateOf(shown.$[j].next & 255);
+          else if (trying && centre && card !== 0) myOpt = d.u32(1) << stateOf(card - 1);
+          else {
+            myOpt = wave.everyAt(p) & riverMask(site.rivers);
+            free = true;
+          }
+        }
+        opts.$[idx] = myOpt;
+
+        for (let pass = d.u32(0); pass < 8; pass++) {
+          std.workgroupBarrier();
+          if (free) {
+            if (lid.y > 0) myOpt = narrowEdge(myOpt, opts.$[idx - PATCH], d.u32(0));
+            if (lid.x < PATCH - 1) myOpt = narrowEdge(myOpt, opts.$[idx + 1], d.u32(1));
+            if (lid.y < PATCH - 1) myOpt = narrowEdge(myOpt, opts.$[idx + PATCH], d.u32(2));
+            if (lid.x > 0) myOpt = narrowEdge(myOpt, opts.$[idx - 1], d.u32(3));
+          }
+          std.workgroupBarrier();
+          opts.$[idx] = myOpt;
+        }
+        std.workgroupBarrier();
+
+        if ((raising || trying) && inCircle && inside(p)) {
+          const j = indexOf(p);
+          if ((land.sites.$[j].kind & WET) === 0 && (!isChosen(j) || centre)) {
+            shown.$[j].options = myOpt;
+            shown.$[j].wait = HELD;
+          }
+        }
+        if (centre) {
+          if (trying) choice.$.tries = card;
+          else if (raising) {
+            let meets = d.u32(0);
+            for (let s = d.u32(0); s < SIDES; s++) {
+              const nb = aimedAt + STEPS.$[s];
+              if (inside(nb) && crosses(roadsOf(shown.$[indexOf(nb)].next & 255), s ^ 2)) {
+                meets = meets | (d.u32(1) << s);
+              }
+            }
+            const j = indexOf(aimedAt);
+            choice.$.options = myOpt;
+            choice.$.rivers = shown.$[j].site.rivers;
+            choice.$.meets = meets;
+            choice.$.tries = 0;
+            choice.$.cell = j + 1;
+          } else {
+            choice.$.cell = 0;
+            choice.$.tries = 0;
+          }
+        }
       }),
     })
     .$name('raise a heap');
@@ -157,11 +202,6 @@ export function createHand(
     if (asks !== 0) {
       plan.$[i] = asks;
       shown.$[i].asks = 0;
-    } else if (
-      ((cells.$[i].options >>> stateOf(shown.$[i].next & 255)) & 1) === 0 &&
-      cells.$[i].clearing !== HELD
-    ) {
-      plan.$[i] = plan.$[i] | RENEW;
     }
   });
 

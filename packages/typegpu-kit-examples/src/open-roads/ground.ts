@@ -220,7 +220,7 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
         std.mix(surface.x, surface.y, ago.$) + rise,
         at.y + local.y,
       );
-      const opt = display.replay.cells.$[i].options;
+      const opt = shown.$[i].options;
       const mayRiver = (opt & MAY_RIVER) !== 0;
       const dryOnly = !mayRiver && shown.$[i].site.rivers === 0;
       const riverOnly = !mayRiver && !dryOnly;

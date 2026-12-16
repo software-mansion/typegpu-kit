@@ -2,7 +2,6 @@ import { frames, pipelines } from '@typegpu/kit';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { d } from 'typegpu';
 import { afterEach, expect, it } from 'vitest';
-import { DECIDED } from '../src/open-roads/collapse.ts';
 import { countOf } from '../src/open-roads/hand.ts';
 import { Brush, STEEP, TOWN, WET } from '../src/open-roads/land.ts';
 import { createMap } from '../src/open-roads/map.ts';
@@ -129,15 +128,15 @@ async function testMap() {
     else if (work === 'show') {
       if (!published) display.publish(pass, 'land');
       published = true;
-      display.change(pass, dt, 4, { waits: false, asked: false, least: 0 });
+      display.change(pass, dt, 4, { waits: false, asked: false });
       relief.step(pass);
     } else if (work === 'play') {
-      const { changed, fell } = hand.act(pass, now);
+      const { fell } = hand.act(pass, now);
       if (fell) planner.choose(hand.plan);
       const planned = planner.step(pass, SIZE);
       if (planned) display.publish(pass, planned);
       const { asked } = planner;
-      display.change(pass, dt, 1, { waits: hand.busy, asked, least: changed ? 8 : 0 });
+      display.change(pass, dt, 1, { waits: hand.busy, asked });
     } else traffic.step(pass, dt, CARS);
     pass.end();
     planner.capture(frame);
@@ -226,9 +225,7 @@ async function testMap() {
       for (let frame = 0; frame < 400 && (display.playing || flying); frame++) {
         await run();
         const cells = (await display.buffer.read()).slice(0, SIZE * SIZE);
-        const open = (await display.replay.buffer.read())
-          .slice(0, SIZE * SIZE)
-          .filter(({ entropy }) => entropy !== DECIDED).length;
+        const open = cells.filter(({ wait }) => wait !== 0).length;
         flying = cells.some(({ at }) => at === -1);
         yield { cells, open, playing: display.playing };
       }
@@ -247,7 +244,7 @@ async function testMap() {
     },
     /** The options each cell has left. */
     async left() {
-      const cells = (await display.replay.buffer.read()).slice(0, SIZE * SIZE);
+      const cells = (await display.buffer.read()).slice(0, SIZE * SIZE);
       return cells.map(({ options }) => options & ALL_DRY);
     },
     offers: () => hand.choice?.offers ?? [],

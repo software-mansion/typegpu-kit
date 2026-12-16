@@ -18,8 +18,6 @@ import { createDisplay } from './shown.ts';
 const FIRST = 5;
 /** Seconds a new land takes to rise across the map. */
 const RISES = 0.9;
-/** Passes of the collapse at once as a heap changes, which tell what fits there in the same frame. */
-const SORTS = 8;
 /** The share of the collapse's speed that a heap comes down with, which is there to be watched. */
 const FALL_PACE = 0.42;
 /** Seconds after the last change until nothing but cars and water moves. */
@@ -163,7 +161,7 @@ export function createMap(root: TgpuRoot) {
         });
       }
       begins = false;
-      const { changed, fell } = hand.act(pass, now);
+      const { fell } = hand.act(pass, now);
       if (fell) planner.choose(hand.plan);
       falling = (falling || fell) && !paints;
       if (choosing) changedAt = now;
@@ -185,8 +183,7 @@ export function createMap(root: TgpuRoot) {
       const stirred = now - changedAt < SETTLES;
       if (stirred) {
         const pace = falling ? brushing.pace * FALL_PACE : brushing.pace;
-        const least = changed ? SORTS : 0;
-        display.change(pass, dt, pace, { waits: choosing, asked: planner.asked, least });
+        display.change(pass, dt, pace, { waits: choosing, asked: planner.asked });
         relief.step(pass);
       }
       return stirred;
