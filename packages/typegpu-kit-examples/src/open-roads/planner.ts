@@ -8,6 +8,8 @@ import { createCollapse } from './collapse.ts';
 import type { Grid } from './grid.ts';
 import type { Ground } from './land.ts';
 import { createLinks } from './links.ts';
+import { createPlan } from './plan.ts';
+import { createSurvey } from './survey.ts';
 
 /** Passes a frame of the water, of the solver and of the links, and how many cells each reaches. */
 const SINKS = { passes: 96, reach: 3 };
@@ -15,56 +17,54 @@ const SOLVES = 12;
 const FLOODS = { passes: 64, reach: 1.5 };
 /** Rounds of links after which the map is shown as it is. A land needs four or so. */
 const MOST_ROUNDS = 12;
-/** Frames after which a stage that hears nothing back goes on. */
-const PATIENCE = 120;
 
 /** What a map was made for: a land that was painted, or a heap that came down. */
 export type Made = 'land' | 'heap';
 
+export type Planner = ReturnType<typeof createPlanner>;
+
 export function createPlanner(root: TgpuRoot, grid: Grid, land: Ground) {
-  const wave = createCollapse(root, grid, land);
-  const links = createLinks(root, grid, wave, land);
+  const plan = createPlan(root);
+  const survey = createSurvey(root, grid, land, plan);
+  const wave = createCollapse(root, grid, land, plan);
+  const links = createLinks(root, grid, wave, land, plan);
 
   let stage: 'rest' | 'sink' | 'solve' | 'measure' | 'flood' = 'rest';
   let making: Made = 'land';
-  let stale = false;
+  let painted = false;
   /** Writes what came down into the plan, or undefined with nothing new. */
   let choices: ((pass: TgpuComputePass) => void) | undefined;
-  let tick = 0;
-  /** The first frame whose counts speak for the stage. */
-  let since = 0;
   let passes = 0;
   let rounds = 0;
+  /** What this frame counted, and what was counted for a stage that is over. */
+  let solved = false;
+  let measured = false;
+  const stale = new Set<typeof wave.counts | typeof links.counts>();
 
   const enter = (next: typeof stage) => {
+    if (stage === 'solve') stale.add(wave.counts);
+    if (stage === 'measure') stale.add(links.counts);
     stage = next;
-    since = tick + 1;
     passes = 0;
   };
-  /** Whether counts from a frame of this stage have come back, `each` of them a frame. */
-  const heard = (counted: { readonly tick: number } | undefined, each: number) =>
-    counted !== undefined && counted.tick / each >= since;
-  const waited = () => tick - since > PATIENCE;
 
   return {
+    plan,
     wave,
     links,
     get stage() {
       return stage;
-    },
-    get rounds() {
-      return rounds;
     },
     /** Whether a heap has come down that no map knows of yet. */
     get asked() {
       return choices !== undefined || (stage !== 'rest' && making === 'heap');
     },
 
-    initAsync: () => pipelines.compile([wave, links]),
+    initAsync: () => pipelines.compile([survey, wave, links]),
 
     /** Plans the map again, as the land has changed. */
     start() {
-      stale = true;
+      painted = true;
     },
 
     /** Plans again where a heap came down, which `write` puts into the plan once its turn comes. */
@@ -74,14 +74,12 @@ export function createPlanner(root: TgpuRoot, grid: Grid, land: Ground) {
 
     /** Goes on by a frame, and returns what it has made a map for once there is one to show. */
     step(pass: TgpuComputePass, size: number): Made | undefined {
-      tick++;
-      wave.region.patch({ tick });
       if (stage === 'rest') {
-        if (stale) {
+        if (painted) {
           making = 'land';
-          stale = false;
+          painted = false;
           enter('sink');
-          land.brim(pass);
+          survey.brim(pass);
         } else if (choices) {
           making = 'heap';
           choices(pass);
@@ -92,24 +90,26 @@ export function createPlanner(root: TgpuRoot, grid: Grid, land: Ground) {
       }
 
       if (stage === 'sink') {
-        land.sink(pass, SINKS.passes);
+        survey.sink(pass, SINKS.passes);
         passes += SINKS.passes;
         if (passes >= size * SINKS.reach) {
-          land.survey(pass);
+          survey.survey(pass);
           enter('solve');
         }
       } else if (stage === 'solve') {
-        const { latest } = wave.counts;
-        if ((heard(latest, SOLVES) && latest?.open === 0) || waited()) {
+        if (wave.counts.latest?.open === 0) {
           links.measure(pass, size, making === 'land' && rounds === 0);
+          measured = true;
           enter('measure');
-          since = tick;
-        } else wave.step(pass, SOLVES);
+        } else {
+          wave.step(pass, SOLVES);
+          solved = true;
+        }
       } else if (stage === 'measure') {
         const { latest } = links.counts;
-        if (!heard(latest, 1) && !waited()) return undefined;
-        const joined = (latest?.networks ?? 0) <= 1;
-        if ((joined && latest?.pruned === 0) || rounds >= MOST_ROUNDS || waited()) {
+        if (!latest) return undefined;
+        const joined = latest.networks <= 1;
+        if ((joined && latest.pruned === 0) || rounds >= MOST_ROUNDS) {
           enter('rest');
           return making;
         }
@@ -130,21 +130,24 @@ export function createPlanner(root: TgpuRoot, grid: Grid, land: Ground) {
       return undefined;
     },
 
-    /** Reads this frame's counts back. */
+    /** Reads this frame's counts back, and forgets those of a stage that is over. */
     capture(frame: Frame) {
-      if (stage === 'solve') wave.counts.capture(frame);
-      // Measured once, in the stage's first frame
-      if (stage === 'measure' && tick === since) links.counts.capture(frame);
+      if (solved) wave.counts.capture(frame);
+      if (measured) links.counts.capture(frame);
+      for (const counts of stale) counts.clear(frame);
+      stale.clear();
+      solved = measured = false;
     },
 
     reset() {
+      plan.clear();
       wave.reset();
-      stage = 'rest';
+      enter('rest');
       choices = undefined;
     },
 
     destroy() {
-      for (const made of [links, wave]) made.destroy();
+      for (const made of [links, wave, survey, plan]) made.destroy();
     },
   };
 }

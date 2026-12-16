@@ -2,15 +2,12 @@ import { frames, pipelines } from '@typegpu/kit';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { d } from 'typegpu';
 import { afterEach, expect, it } from 'vitest';
-import { DECIDED } from '../src/open-roads/collapse.ts';
-import { createGrid } from '../src/open-roads/grid.ts';
-import { countOf, createHand } from '../src/open-roads/hand.ts';
-import { Brush, createLand, STEEP, TOWN, WET } from '../src/open-roads/land.ts';
+import { countOf } from '../src/open-roads/hand.ts';
+import { Brush, STEEP, TOWN, WET } from '../src/open-roads/land.ts';
+import { createMap } from '../src/open-roads/map.ts';
 import { Piece } from '../src/open-roads/piece.ts';
-import { createPlanner, type Made } from '../src/open-roads/planner.ts';
-import { createRelief } from '../src/open-roads/relief.ts';
-import { SIDES, VARIANTS } from '../src/open-roads/rules.ts';
-import { createDisplay } from '../src/open-roads/shown.ts';
+import type { Made } from '../src/open-roads/planner.ts';
+import { ALL_DRY, BRIDGE_FIRST, RIVER_VARIANT, SIDES, VARIANTS } from '../src/open-roads/rules.ts';
 import { createTraffic, MOST_CARS } from '../src/open-roads/traffic.ts';
 
 const roads = VARIANTS.map((variant) => variant.roads);
@@ -21,7 +18,7 @@ const BESIDE = [-SIZE, 1, SIZE, -1];
 const CARS = 150;
 const KEEP = { towns: 0, water: 0, hills: 0, warmth: 0, woods: 0, clears: 0 };
 
-type TestMap = Awaited<ReturnType<typeof createMap>>;
+type TestMap = Awaited<ReturnType<typeof testMap>>;
 type Plan = Awaited<ReturnType<TestMap['plan']>>;
 type BrushInput = d.InferInput<typeof Brush>;
 
@@ -98,17 +95,13 @@ afterEach(() => {
   for (const each of made.splice(0).toReversed()) each.destroy();
 });
 
-async function createMap() {
+async function testMap() {
   const root = await gpuRoot();
-  const grid = createGrid(root);
-  const land = createLand(root, grid);
-  const planner = createPlanner(root, grid, land);
-  const display = createDisplay(root, grid, land, planner.wave);
-  const hand = createHand(root, grid, land, planner.wave, display);
-  const relief = createRelief(root, grid, land, display);
+  const map = createMap(root);
+  const { grid, land, planner, display, hand, relief, aim } = map;
   const rows = root.createBuffer(d.arrayOf(Piece, MOST_CARS)).$usage('storage');
   const traffic = createTraffic(root, { grid, display, relief, rows });
-  await pipelines.compile([land, planner, display, hand, relief, traffic]);
+  await pipelines.compile([map, traffic]);
 
   let work: 'paint' | 'plan' | 'show' | 'drive' | 'play' = 'paint';
   const state: { made: Made | undefined } = { made: undefined };
@@ -127,7 +120,7 @@ async function createMap() {
       if (pointed) {
         const [x, z] = pointed.map((at) => at - SIZE / 2);
         const start = begins ? 1 : 0;
-        relief.aim(pass, { origin: [x, 60, z], direction: [0, -1, 0], start, strokes: 1 });
+        aim.cast(pass, { origin: [x, 60, z], direction: [0, -1, 0], start, strokes: 1 });
       }
       begins = undefined;
       land.paint(pass);
@@ -135,15 +128,15 @@ async function createMap() {
     else if (work === 'show') {
       if (!published) display.publish(pass, 'land');
       published = true;
-      display.change(pass, dt, 4, { waits: false, asked: false, least: 0 });
+      display.change(pass, dt, 4, { waits: false, asked: false });
       relief.step(pass);
     } else if (work === 'play') {
-      const { changed, fell } = hand.act(pass, now);
+      const { fell } = hand.act(pass, now);
       if (fell) planner.choose(hand.plan);
-      const map = planner.step(pass, SIZE);
-      if (map) display.publish(pass, map);
+      const planned = planner.step(pass, SIZE);
+      if (planned) display.publish(pass, planned);
       const { asked } = planner;
-      display.change(pass, dt, 1, { waits: hand.busy, asked, least: changed ? 8 : 0 });
+      display.change(pass, dt, 1, { waits: hand.busy, asked });
     } else traffic.step(pass, dt, CARS);
     pass.end();
     planner.capture(frame);
@@ -174,20 +167,23 @@ async function createMap() {
     begins = { levels: levels || brush.varied === 1 };
     for (pointed of points.length > 0 ? points : [undefined]) await run();
   };
-  made.push(root, grid, land, planner, display, hand, relief, rows, traffic, loop);
+  made.push(root, map, rows, traffic, loop);
 
   const read = async () => {
     const cells = (await planner.wave.buffer.read()).slice(0, SIZE * SIZE);
-    const held = cells.map(({ options: { x, y } }) =>
-      x === 0 ? 63 - Math.clz32(y) : 31 - Math.clz32(x),
-    );
-    return { held, sites: (await land.sitesBuffer.read()).slice(0, SIZE * SIZE) };
+    const sites = (await land.sitesBuffer.read()).slice(0, SIZE * SIZE);
+    const held = cells.map(({ options }, i) => {
+      const st = 31 - Math.clz32(options & ALL_DRY);
+      const r = sites[i].rivers;
+      return r === 0 ? st : st === 0 ? RIVER_VARIANT[r] : BRIDGE_FIRST + (st === 2 ? 1 : 0);
+    });
+    return { held, sites };
   };
 
   return {
     /** Makes a new land, and then paints all of it. */
     async make(seed: number, climate: Partial<typeof KEEP> = {}) {
-      planner.wave.region.patch({ seed });
+      planner.wave.seed.write(seed);
       await stroke({ seed, reach: 1e3, fresh: 1 });
       await stroke({ seed, reach: 1e3, climate: { ...KEEP, ...climate } });
       planner.start();
@@ -211,7 +207,7 @@ async function createMap() {
         if (count > 3000) throw new Error(`The map is stuck: ${planner.stage}.`);
         await run();
       }
-      return { ...(await read()), rounds: planner.rounds };
+      return read();
     },
     /** Shows the planned map, until every road is open. */
     async show() {
@@ -229,9 +225,7 @@ async function createMap() {
       for (let frame = 0; frame < 400 && (display.playing || flying); frame++) {
         await run();
         const cells = (await display.buffer.read()).slice(0, SIZE * SIZE);
-        const open = (await display.replay.buffer.read())
-          .slice(0, SIZE * SIZE)
-          .filter(({ entropy }) => entropy !== DECIDED).length;
+        const open = cells.filter(({ wait }) => wait !== 0).length;
         flying = cells.some(({ at }) => at === -1);
         yield { cells, open, playing: display.playing };
       }
@@ -243,7 +237,6 @@ async function createMap() {
         now: [x + 0.5, y + 0.5],
         on: 1,
         rim: 0,
-        low: 0,
       });
       work = 'play';
       hand.raise();
@@ -251,8 +244,8 @@ async function createMap() {
     },
     /** The options each cell has left. */
     async left() {
-      const cells = (await display.replay.buffer.read()).slice(0, SIZE * SIZE);
-      return cells.map(({ options: { x, y } }) => ({ x, y }));
+      const cells = (await display.buffer.read()).slice(0, SIZE * SIZE);
+      return cells.map(({ options }) => options & ALL_DRY);
     },
     offers: () => hand.choice?.offers ?? [],
     async trial(variant?: number) {
@@ -268,7 +261,7 @@ async function createMap() {
       for (let frame = 0; frame < 90; frame++) await run();
       const { held, sites } = await read();
       const shown = (await display.buffer.read()).slice(0, SIZE * SIZE);
-      return { held, sites, rounds: planner.rounds, shown };
+      return { held, sites, shown };
     },
     /** How far the ground stands over the water at each corner of the shown map. */
     async rises() {
@@ -306,7 +299,7 @@ function expectSound(map: Plan, name?: string) {
 }
 
 it.each([1, 2, 3, 4, 5, 6])('plans land %i, and again once it is painted over', async (seed) => {
-  const { make, paint, plan } = await createMap();
+  const { make, paint, plan } = await testMap();
   await make(seed);
   const first = await plan();
   expectSound(first);
@@ -348,7 +341,7 @@ it('paints a town wherever a stroke goes, however fast', async () => {
     ]);
   const kinds: number[][] = [];
   for (const count of [4, 60]) {
-    const { make, paint, plan } = await createMap();
+    const { make, paint, plan } = await testMap();
     await make(7);
     await plan();
     for (const before of [{}, { hills: 1 }, { water: 1 }]) {
@@ -367,7 +360,7 @@ it('paints a town wherever a stroke goes, however fast', async () => {
 });
 
 it('paints land to build on with auto, however high mountains are piled up there', async () => {
-  const { make, paint, plan } = await createMap();
+  const { make, paint, plan } = await testMap();
   const radius = SIZE / 4;
   /** Shares of the painted land, off the ragged edge. */
   const shareOf = ({ sites }: Plan, kind: number) => {
@@ -396,7 +389,7 @@ it('paints land to build on with auto, however high mountains are piled up there
 });
 
 it('leaves a town as it stands under snow and sand', async () => {
-  const { make, paint, plan } = await createMap();
+  const { make, paint, plan } = await testMap();
   await make(5, { towns: 0.5 });
   const { held } = await plan();
   for (const warmth of [-1, 1]) {
@@ -406,7 +399,7 @@ it('leaves a town as it stands under snow and sand', async () => {
 });
 
 it('keeps the roads by a lake out of the water', async () => {
-  const { make, paint, plan, show, rises } = await createMap();
+  const { make, paint, plan, show, rises } = await testMap();
   for (const seed of [1, 2, 3]) {
     await make(seed, { towns: 0.5 });
     await plan();
@@ -424,7 +417,7 @@ it('keeps the roads by a lake out of the water', async () => {
 });
 
 it('replays the solve to what was planned, and undoes nothing', async () => {
-  const { make, plan, watch } = await createMap();
+  const { make, plan, watch } = await testMap();
   await make(5, { towns: 0.5 });
   const { held } = await plan();
   const settled = new Set<number>();
@@ -444,7 +437,7 @@ it('replays the solve to what was planned, and undoes nothing', async () => {
 const COUNTRY = { water: -1, hills: -0.8 };
 
 it('follows the tile you try, keeps the one you take and else falls as what fits', async () => {
-  const { make, plan, show, raise, offers, trial, left, take, drop, settle } = await createMap();
+  const { make, plan, show, raise, offers, trial, left, take, drop, settle } = await testMap();
   await make(4, COUNTRY);
   let last: Plan = await plan();
   await show();
@@ -476,10 +469,7 @@ it('follows the tile you try, keeps the one you take and else falls as what fits
     await trial(variant);
     const tried = await left();
     const around = (options: typeof whole) =>
-      BESIDE.reduce(
-        (sum, step) => sum + countOf(options[i + step].x) + countOf(options[i + step].y),
-        0,
-      );
+      BESIDE.reduce((sum, step) => sum + countOf(options[i + step]), 0);
     expect(around(tried), 'what still fits beside it').toBeLessThan(around(whole));
     expect(offers(), 'the cards while you try one').toEqual(cards);
     await trial();
@@ -498,7 +488,7 @@ it('follows the tile you try, keeps the one you take and else falls as what fits
 });
 
 it('drives cars along the roads, one to a place', async () => {
-  const { make, plan, show, drive } = await createMap();
+  const { make, plan, show, drive } = await testMap();
   await make(3, { towns: 0.5 });
   const { held } = await plan();
   await show();

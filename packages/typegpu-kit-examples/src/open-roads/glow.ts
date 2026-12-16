@@ -1,34 +1,23 @@
-// What lights the land at night: the street lamps and the headlights of every car. Each adds its
-// light to a fine grid over the map, so the ground reads thousands of them in one place
+// Night lighting grid: street lamps and car headlights summed onto a 4x4 subcell grid
 
 import { pipelines } from '@typegpu/kit';
 import {
   d,
   std,
+  tgpu,
   type StorageFlag,
   type TgpuBuffer,
   type TgpuComputePass,
   type TgpuRoot,
 } from 'typegpu';
-import { CELLS, STEPS, type Grid } from './grid.ts';
+import { bilerp, BOX9, CELLS, STEPS, type Grid } from './grid.ts';
 import { dusk } from './palette.ts';
 import type { Piece } from './piece.ts';
 import type { Display } from './shown.ts';
 import { carKernel } from './traffic.ts';
 
-/** Points of the grid along each side of a cell. */
 const FINE = 4;
 const POINTS = CELLS * FINE * FINE;
-/** Beams are summed in steps this fine. */
-const STEPS_OF_LIGHT = 1024;
-
-/** How far from the middle of the road its lamps stand, and how far their light reaches. */
-const KERB = 0.32;
-const REACH = 1.15;
-const LAMP_LIGHT = d.vec3f(1, 0.6, 0.24).mul(2.4);
-/** How far a headlight reaches, and how fast its beam widens. */
-const BEAM = { reach: 1.5, spread: 0.42, power: 1.6 };
-const BEAM_LIGHT = d.vec3f(1, 0.9, 0.7);
 
 export interface GlowOptions {
   readonly grid: Grid;
@@ -36,15 +25,12 @@ export interface GlowOptions {
   readonly cars: TgpuBuffer<d.WgslArray<typeof Piece>> & StorageFlag;
 }
 
-/** Where the lamp of a cell stands from its middle, and 1 if it has one: every other straight. */
 export const lampOf = (display: Display) => (i: number, cell: d.v2i) => {
   'use gpu';
-  const road = display.openAt(i);
-  const along = road === 5;
-  const straight = along || road === 10;
-  const stands = straight && display.shown.$[i].town > 0.3 && ((cell.x + cell.y) & 1) === 0;
-  const off = d.vec2f(STEPS.$[std.select(d.u32(0), 1, along)]) * KERB;
-  return d.vec3f(off, std.select(d.f32(0), 1, stands));
+  const r = display.openAt(i);
+  const ok =
+    (r === 5 || r === 10) && display.shown.$[i].site.town > 0.3 && ((cell.x + cell.y) & 1) === 0;
+  return d.vec3f(d.vec2f(STEPS.$[d.u32(r === 5)]) * 0.32, d.f32(ok));
 };
 
 export function createGlow(root: TgpuRoot, { grid, display, cars }: GlowOptions) {
@@ -53,13 +39,11 @@ export function createGlow(root: TgpuRoot, { grid, display, cars }: GlowOptions)
     .createBuffer(d.arrayOf(d.atomic(d.u32), POINTS))
     .$usage('storage')
     .$name('beams');
-  /** Both, as two halves. */
   const gatheredBuffer = root
     .createBuffer(d.arrayOf(d.u32, POINTS))
     .$usage('storage')
     .$name('gathered light');
   const gathered = gatheredBuffer.as('mutable');
-  /** How many cars there are. */
   const driving = root.createUniform(d.u32);
   const { now, inside, indexOf } = grid;
   const lampAt = lampOf(display);
@@ -80,14 +64,12 @@ export function createGlow(root: TgpuRoot, { grid, display, cars }: GlowOptions)
       const at = (d.vec2f(d.f32(i % across), d.f32(std.intdiv(i, across))) + 0.5) / FINE;
       const cell = d.vec2i(std.floor(at));
       let light = d.f32(0);
-      for (let y = -1; y <= 1; y++) {
-        for (let x = -1; x <= 1; x++) {
-          const beside = cell + d.vec2i(x, y);
-          if (!inside(beside)) continue;
-          const lamp = lampAt(indexOf(beside), beside);
-          // It hangs over the road rather than over its post
-          const away = std.distance(at, d.vec2f(beside) + 0.5 + lamp.xy * 0.45) / REACH;
-          const falls = std.saturate(1 - away * away);
+      for (const off of tgpu.unroll(BOX9)) {
+        const p = cell + d.vec2i(off[0], off[1]);
+        if (inside(p)) {
+          const lamp = lampAt(indexOf(p), p);
+          const diff = at - (d.vec2f(p) + 0.5 + lamp.xy * 0.45);
+          const falls = std.saturate(1 - std.dot(diff, diff) / (1.15 * 1.15));
           light += falls * falls * lamp.z;
         }
       }
@@ -98,26 +80,26 @@ export function createGlow(root: TgpuRoot, { grid, display, cars }: GlowOptions)
 
   const beams = beamsBuffer.as('mutable');
   const rows = cars.as('readonly');
-  const beam = carKernel(root, 'light beams', (id) => {
+  const beam = carKernel(grid, 'light beams', (id) => {
     'use gpu';
     const size = d.f32(rows.$[id].across);
     if (id >= driving.$ || size <= 0) return;
-    const yaw = rows.$[id].yaw;
-    const ahead = d.vec2f(-std.sin(yaw), std.cos(yaw));
+    const ahead = std.normalize(rows.$[id].forward.xz);
+    const side = d.vec2f(-ahead.y, ahead.x);
     const nose = grid.cellsAt(rows.$[id].position.xz) + ahead * 0.16;
-    const reach = d.i32(Math.ceil(BEAM.reach * FINE));
     const middle = d.vec2i(std.floor(nose * FINE));
-    for (let y = -reach; y <= reach; y++) {
-      for (let x = -reach; x <= reach; x++) {
+    for (let y = -6; y <= 6; y++) {
+      for (let x = -6; x <= 6; x++) {
         const at = middle + d.vec2i(x, y);
-        const apart = (d.vec2f(at) + 0.5) / FINE - nose;
+        const pt = (d.vec2f(at) + 0.5) / FINE;
+        const apart = pt - nose;
         const along = std.dot(apart, ahead);
-        if (along < -0.05 || along > BEAM.reach) continue;
-        if (!inside(d.vec2i(std.floor((d.vec2f(at) + 0.5) / FINE)))) continue;
-        const aside = std.length(apart - ahead * along) / (0.1 + along * BEAM.spread);
-        const fades = 1 - along / BEAM.reach;
-        const light = std.saturate(1 - aside * aside) * fades * fades * BEAM.power * size;
-        if (light > 0) std.atomicAdd(beams.$[pointIn(at)], d.u32(light * STEPS_OF_LIGHT));
+        if (along < -0.05 || along > 1.5 || !inside(d.vec2i(std.floor(pt)))) continue;
+        const cross = std.dot(apart, side);
+        const w = 0.1 + along * 0.42;
+        const fades = 1 - along / 1.5;
+        const light = std.saturate(1 - (cross * cross) / (w * w)) * fades * fades * 1.6 * size;
+        if (light > 0) std.atomicAdd(beams.$[pointIn(at)], d.u32(light * 1024));
       }
     }
   });
@@ -126,45 +108,35 @@ export function createGlow(root: TgpuRoot, { grid, display, cars }: GlowOptions)
     'gather light',
     (i) => {
       'use gpu';
-      const beamed = d.f32(std.atomicLoad(beams.$[i])) / STEPS_OF_LIGHT;
-      gathered.$[i] = std.pack2x16float(d.vec2f(lamps.$[i], beamed));
+      const b = d.f32(std.atomicLoad(beams.$[i])) / 1024;
+      gathered.$[i] = std.pack2x16float(d.vec2f(lamps.$[i], b));
       std.atomicStore(beams.$[i], 0);
     },
     { fine: FINE },
   );
 
   const light = gatheredBuffer.as('readonly');
-  const litAt = (at: d.v2i) => {
+  const litIn = bilerp((at: d.v2i) => {
     'use gpu';
     const both = std.unpack2x16float(light.$[pointIn(at)]);
-    return LAMP_LIGHT * both.x + BEAM_LIGHT * both.y;
-  };
+    return d.vec3f(2.4, 1.44, 0.576) * both.x + d.vec3f(1, 0.9, 0.7) * both.y;
+  });
 
   return {
-    /** The light of lamps and cars over a point of the world. */
     at: (world: d.v3f) => {
       'use gpu';
       if (dusk.$ <= 0) return d.vec3f();
       const at = grid.cellsAt(world.xz) * FINE - 0.5;
-      const corner = d.vec2i(std.floor(at));
-      const share = at - std.floor(at);
-      const near = std.mix(litAt(corner), litAt(corner + d.vec2i(1, 0)), share.x);
-      const far = std.mix(litAt(corner + d.vec2i(0, 1)), litAt(corner + d.vec2i(1, 1)), share.x);
-      return std.mix(near, far, share.y) * dusk.$;
+      const c = std.floor(at);
+      return litIn(d.vec2i(c), at - c) * dusk.$;
     },
-
     initAsync: () => pipelines.compile([shine, beam, gather]),
-
-    /** Lights the lamps of a map that changes. */
     shine: shine.run,
-
-    /** Lights the road ahead of the first `count` cars, and gathers all the light there is. */
     beam(pass: TgpuComputePass, count: number) {
       driving.write(count);
       beam.run(pass);
       gather.run(pass);
     },
-
     destroy() {
       for (const made of [lampsBuffer, beamsBuffer, gatheredBuffer]) made.destroy();
     },

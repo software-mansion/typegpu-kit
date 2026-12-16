@@ -1,15 +1,7 @@
-// Draws what stands on the map. The GPU lists every piece by its model, each one indirect draw
-// however the map turns out, and those far from the eye by a coarser one
+// Draws what stands on the map via GPU-compacted indirect draw lists with distance LOD
 
-import {
-  cameras,
-  history,
-  liveLists,
-  meshPool,
-  passes,
-  pipelines,
-  type CameraBase,
-} from '@typegpu/kit';
+import { cameras, liveLists, meshPool, passes, pipelines, type CameraBase } from '@typegpu/kit';
+import { randf } from '@typegpu/noise';
 import {
   d,
   std,
@@ -21,74 +13,29 @@ import {
   type TgpuRoot,
 } from 'typegpu';
 import type { Model } from '../models.ts';
+import type { Aim } from './aim.ts';
 import { createCards } from './cards.ts';
 import { createGlow } from './glow.ts';
-import { CELLS, STEPS, type Grid } from './grid.ts';
+import type { Grid } from './grid.ts';
+import { createGround } from './ground.ts';
 import type { Ground } from './land.ts';
 import { createLaying, isBuilding, PER_CELL } from './lay.ts';
-import { countIn, optionOf } from './options.ts';
 import { paintsOf } from './paint.ts';
-import { deckLit, paintedWith, pieceLit, SHINES, tileLit, UNDERSIDE } from './palette.ts';
-import { modelOf, NOTHING, Piece, SLAB, THIN, turned } from './piece.ts';
+import { dusk, lit, paintedWith, shade } from './palette.ts';
+import { ago, drawnFrom, model, modelOf, NOTHING, Piece } from './piece.ts';
 import type { Relief } from './relief.ts';
-import { GROUND, riversOf, roadsOf } from './rules.ts';
-import { CARD, type Display } from './shown.ts';
-import { CARS, GROUNDS, MESHES, PAVED, STANDING, type ModelName } from './tiles.ts';
+import type { Display } from './shown.ts';
+import { CARS, GROUNDS, MESHES, STANDING, type ModelName } from './tiles.ts';
 import { createTraffic, FIRST_CAR, MOST_CARS } from './traffic.ts';
 
-const GRASS = modelOf('terrain-grass');
-const PAVEMENT = modelOf(PAVED['terrain-grass']);
-const LAMP = modelOf('lamp');
-
-/** How far from the eye the detail is about a pixel that `afar` meshes leave out. */
-const AFAR = 60;
-/** The draws of the first thing that stands on the ground and of the first car. */
+const AFAR2 = 60 * 60;
 const FIRST_DRAWS = { things: GROUNDS.length, cars: GROUNDS.length + 2 * STANDING.length };
 
-/** How wide a card is that isn't part of the ground yet. */
-const CUT = 0.93;
-/** How far a deck reaches into the ground, so that none hangs over a slope. */
-const ROOT = 0.2;
-/**
- * How deep the earth lies under a deck, which shows in the gap between two: over the water that
- * reaches under the land by a lake.
- */
-const BED = 0.05;
-/** The share of the top card's width those under it have, so that no two walls lie in one plane. */
-const INSET = 0.988;
-
-/** From 0 for a tile in the ground to 1 for a card, on a deck `level` high or `tipped` over. */
-const looseAt = (level: number, tipped: number) => {
-  'use gpu';
-  return std.saturate(std.max(level * 20, tipped * 4));
-};
-
-const TileCorner = d.struct({
-  position: d.vec4f,
-  world: d.vec3f,
-  normal: d.vec3f,
-  crop: d.vec3f,
-  /** 1 for a guess and 2 for one under the pointer, its warmth, and its height over the water nearby. */
-  state: d.vec3f,
-  paint: d.u32,
-  /** Where in its tile it is, and how much its ground faces up once it lies flat. */
-  share: d.vec3f,
-});
-const DeckCorner = d.struct({
-  position: d.vec4f,
-  world: d.vec3f,
-  normal: d.vec3f,
-  /** How far up the deck it is, in tiles. */
-  rise: d.f32,
-  /** The cards in it, as bits. */
-  options: d.vec2u,
-});
 const Corner = d.struct({
   position: d.vec4f,
   world: d.vec3f,
   normal: d.vec3f,
   color: d.vec4f,
-  /** The same on the model itself, which of `SHINES` it has, and its own number. */
   at: d.vec3f,
   facing: d.vec3f,
   shines: d.u32,
@@ -96,66 +43,22 @@ const Corner = d.struct({
 });
 const Seen = d.struct({ color: d.vec4f });
 
-/** A number of its own for each row, from 0 to 1. */
-const slotSeed = (slot: number) => {
-  'use gpu';
-  return d.f32(slot % 4096) * 0.618034;
-};
+const SHINES = { nothing: 0, windows: 1, headlights: 2, lamp: 3 };
+const WARM = d.vec3f(1, 0.62, 0.26);
+const PALE = d.vec3f(0.85, 0.92, 1);
 
-/** 0, or 1 where a pass asks where a piece was last frame. */
-const ago = tgpu.accessor(d.f32);
-
-const tilted = (v: d.v3f, pitch: number) => {
-  'use gpu';
-  const c = std.cos(pitch);
-  const s = std.sin(pitch);
-  return d.vec3f(v.x, v.y * c + v.z * s, v.z * c - v.y * s);
-};
-
-/** What the card `nth` from the bottom of a deck shows: 0 for open ground, 1 a road, 2 a river. */
-const kindOfCard = (left: d.v2u, nth: number) => {
-  'use gpu';
-  const variant = optionOf(left, std.min(nth, countIn(left) - 1));
-  if (riversOf(variant) !== 0) return d.u32(2);
-  return std.select(d.u32(0), 1, roadsOf(variant) !== 0);
-};
-
-type Row = d.Infer<typeof Piece>;
-
-/** Whether a row may cast a shadow on others. Flat ground can't. */
-const casts = (row: Row) => {
-  'use gpu';
-  const flat = row.model === GRASS || row.model === PAVEMENT;
-  return !flat || row.size > 0.15 || row.up > 0.02 || row.pitch !== 0;
-};
-
-/** `capacity` rows of `from`, from `first` on, each with one of the models `names`. */
 interface Kind {
   readonly label: string;
   readonly names: readonly ModelName[];
   readonly from: TgpuBuffer<d.WgslArray<typeof Piece>> & StorageFlag;
-  readonly first: number;
-  readonly capacity: number;
-  /** How many of them there are now. */
   readonly span: () => number;
 }
 
-/** Which rows of a kind to list, and what to draw them with. */
-interface Listing {
-  readonly name: string;
-  /** The draw of the kind's first model. */
-  readonly draw: number;
-  /** Whether as many draws follow, of how the models look from afar. */
-  readonly far?: boolean;
-  readonly alive: (row: Row) => boolean;
-}
-
-/** The rows that a drawing draws. */
 interface Source {
   readonly label: string;
   readonly lists: liveLists.LiveLists;
-  readonly slotOf: (vertexIndex: number, instanceIndex: number) => number;
-  readonly rowOf: (slot: number) => Row;
+  readonly from: TgpuBuffer<d.WgslArray<typeof Piece>> & StorageFlag;
+  readonly start: number;
   readonly draw: (pass: TgpuRenderCommands) => void;
 }
 
@@ -163,13 +66,14 @@ export interface PiecesOptions {
   readonly models: Readonly<Record<(typeof MESHES)[number], Pick<Model, 'meshes'>>>;
   readonly grid: Grid;
   readonly land: Ground;
+  readonly aim: Aim;
   readonly display: Display;
   readonly relief: Relief;
   readonly camera: CameraBase & cameras.CpuView;
 }
 
 export function createPieces(root: TgpuRoot, options: PiecesOptions) {
-  const { models, grid, land, display, relief, camera } = options;
+  const { models, grid, land, aim, display, relief, camera } = options;
   const looks = MESHES.map((name, draw) => {
     const mesh = models[name].meshes[0];
     const paint = paintsOf(mesh.extra!.color!);
@@ -182,7 +86,6 @@ export function createPieces(root: TgpuRoot, options: PiecesOptions) {
   const { meshes: draws } = pool.add({ images: [], meshes: looks });
 
   const laying = createLaying(root, grid, land, display, relief);
-  const laid = laying.buffer.as('readonly');
   const carRows = root
     .createBuffer(d.arrayOf(Piece, MOST_CARS))
     .$usage('storage')
@@ -197,58 +100,51 @@ export function createPieces(root: TgpuRoot, options: PiecesOptions) {
       d.bool,
     )((position) => {
       'use gpu';
-      // Room for the tallest tower
       return cameras.sees(cameras.current.$, position + d.vec3f(0, 1.1, 0), d.f32(2));
     })
     .$name('seen')
     .pipe(camera.inject());
-  const isFar = tgpu
-    .fn(
-      [d.vec3f],
-      d.bool,
-    )((position) => {
-      'use gpu';
-      return std.distance(position, cameras.current.$.position) > AFAR;
-    })
-    .$name('is far')
-    .pipe(camera.inject());
+
   const sourceOf = (
-    { label: kind, names, from, first, capacity, span }: Kind,
-    { name, draw: start, far = false, alive }: Listing,
+    { label: kind, names, from, span }: Kind,
+    name: string,
+    start: number,
+    cull: boolean,
+    far = false,
   ): Source => {
     const label = `${kind} ${name}`;
     const listed = from.as('readonly');
-    const model = modelOf(names[0]);
+    const base = modelOf(names[0]);
     const groups = names.length * (far ? 2 : 1);
-    const rowOf = (slot: number) => {
-      'use gpu';
-      return Piece(listed.$[first + slot]);
-    };
+    const groupFn = tgpu
+      .fn(
+        [d.u32],
+        d.u32,
+      )((i) => {
+        'use gpu';
+        const row = listed.$[i];
+        const diff = row.position - cameras.current.$.position;
+        const coarse = far && std.dot(diff, diff) > AFAR2;
+        return row.model - base + std.select(d.u32(0), names.length, coarse);
+      })
+      .pipe(camera.inject());
     const lists = liveLists.create(root, {
-      capacity,
+      capacity: from.dataType.elementCount,
       draws: draws.slice(start, start + groups),
       span,
-      group: (i) => {
-        'use gpu';
-        const row = rowOf(i);
-        const coarse = far && isFar(row.position);
-        return row.model - model + std.select(d.u32(0), names.length, coarse);
-      },
+      group: groupFn,
       alive: (i) => {
         'use gpu';
-        const row = rowOf(i);
-        return row.model < NOTHING && alive(row);
+        const row = listed.$[i];
+        return row.model < NOTHING && (!cull || seen(row.position));
       },
       label,
     });
     return {
       label,
       lists,
-      rowOf,
-      slotOf: (vertexIndex, instanceIndex) => {
-        'use gpu';
-        return lists.slot(pool.extra.draw(vertexIndex) - start, instanceIndex);
-      },
+      from,
+      start,
       draw(pass) {
         for (let group = 0; group < groups; group++) lists.draw(pass, group);
       },
@@ -257,263 +153,126 @@ export function createPieces(root: TgpuRoot, options: PiecesOptions) {
 
   let size = 0;
   let driving = 0;
-  const cells: Kind = {
-    label: 'ground',
-    names: GROUNDS,
-    from: laying.buffer,
-    first: 0,
-    capacity: CELLS,
-    span: () => size * size,
-  };
   const standing: Kind = {
     label: 'standing',
     names: STANDING,
     from: laying.buffer,
-    first: CELLS,
-    capacity: CELLS * PER_CELL,
     span: () => size * size * PER_CELL,
   };
-  const cars: Kind = {
-    label: 'cars',
-    names: CARS,
-    from: carRows,
-    first: 0,
-    capacity: MOST_CARS,
-    span: () => driving,
-  };
-  const visible = {
-    name: 'shown',
-    alive: (row: Row) => {
-      'use gpu';
-      return seen(row.position);
-    },
-  };
+  const cars: Kind = { label: 'cars', names: CARS, from: carRows, span: () => driving };
   const shown = {
-    ground: sourceOf(cells, { ...visible, draw: 0 }),
-    standing: sourceOf(standing, { ...visible, draw: FIRST_DRAWS.things, far: true }),
-    cars: sourceOf(cars, { ...visible, draw: FIRST_DRAWS.cars, far: true }),
+    standing: sourceOf(standing, 'shown', FIRST_DRAWS.things, true, true),
+    cars: sourceOf(cars, 'shown', FIRST_DRAWS.cars, true, true),
   };
-  // A shadow is coarser than what casts it
-  const casting = {
-    ground: sourceOf(cells, { name: 'casting', draw: 0, alive: casts }),
-    standing: sourceOf(standing, {
-      name: 'casting',
-      draw: FIRST_DRAWS.things + STANDING.length,
-      alive: casts,
-    }),
+  const casting = sourceOf(standing, 'casting', FIRST_DRAWS.things + STANDING.length, false);
+  const ground = createGround(root, {
+    pool,
+    draws,
+    grid,
+    aim,
+    display,
+    relief,
+    seen,
+    cells: () => size * size,
+  });
+  const culled = [...ground.culled, shown.standing.lists, shown.cars.lists];
+  const settled = [...ground.settled, casting.lists];
+
+  const solidsOf = (source: Source): passes.Drawing<typeof Corner, d.Infer<typeof Seen>> => {
+    const listed = source.from.as('readonly');
+    return {
+      ...drawnFrom(pool),
+      label: source.label,
+      Vertex: Corner,
+      at: (vertexIndex, instanceIndex) => {
+        'use gpu';
+        const slot = source.lists.slot(pool.extra.draw(vertexIndex) - source.start, instanceIndex);
+        const row = listed.$[slot];
+        const v = meshPool.vertexAt(vertexIndex);
+        const fwd = row.forward;
+        const right = std.normalize(d.vec3f(fwd.z, 0, -fwd.x));
+        const up = std.cross(fwd, right);
+        const p = v.position * d.vec3f(row.across, row.up, row.across);
+        const world = right * p.x + up * p.y + fwd * p.z + row.position - row.moved * ago.$;
+        let shines = d.u32(SHINES.nothing);
+        if (row.model >= FIRST_CAR) shines = SHINES.headlights;
+        else if (row.model === model('lamp')) shines = SHINES.lamp;
+        else if (isBuilding(row.model)) shines = SHINES.windows;
+        const face = std.dot(std.round(v.normal.xz), d.vec2f(3, 1));
+        return Corner({
+          position: cameras.toClip(world),
+          world,
+          normal: right * v.normal.x + up * v.normal.y + fwd * v.normal.z,
+          color: paintedWith(pool.extra.paint(vertexIndex), row.tint),
+          at: v.position,
+          facing: v.normal,
+          shines,
+          seed: std.fract(d.f32(slot % 4096) * 0.618034) * 97 + face,
+        });
+      },
+      pixelOf: (c) => {
+        'use gpu';
+        const light = lit(
+          c.color.xyz,
+          c.color.w,
+          c.world,
+          std.normalize(c.normal),
+          std.exp(c.at.y * -2),
+        );
+        let shine = d.vec3f();
+        if (dusk.$ > 0) {
+          const wall = std.select(c.at.x, c.at.z, std.abs(c.facing.x) > std.abs(c.facing.z));
+          const panes = d.vec2f(wall, c.at.y - 0.3) * 7;
+          const soft = std.max(std.fwidth(panes), d.vec2f(1e-4));
+          const inside = std.saturate(
+            (d.vec2f(0.28, 0.3) - std.abs(std.fract(panes) - 0.5)) / soft + 0.5,
+          );
+          if (c.shines === SHINES.windows && std.abs(c.facing.y) < 0.3) {
+            randf.seed3(d.vec3f(std.floor(panes), c.seed));
+            const awake = d.f32(randf.sample() < 0.55);
+            const tone = std.mix(WARM, PALE, randf.sample() ** 4) * (0.6 + randf.sample());
+            if (c.color.z > c.color.x * 1.9) shine = tone * (0.12 + awake * 0.5);
+            else if (c.color.x < 0.1 && c.at.y < 0.3 && c.color.z < c.color.x * 1.6)
+              shine = WARM * 0.75;
+            else if (c.color.x > 0.45 && c.at.y > 0.08)
+              shine = tone * (inside.x * inside.y * awake * 1.5);
+          } else if (
+            c.shines === SHINES.headlights &&
+            std.abs(c.at.y - 0.06) < 0.025 &&
+            std.abs(c.facing.z) > 0.6
+          ) {
+            shine = std.select(d.vec3f(2.2, 0.132, 0.066), PALE * 3, c.facing.z > 0);
+          } else if (c.shines === SHINES.lamp && c.at.y > 0.55 && c.at.z < -0.05) {
+            shine = WARM * 6;
+          }
+        }
+        return Seen({ color: d.vec4f(light * shade.$ + shine * dusk.$, 1) });
+      },
+      draw: source.draw,
+    };
   };
-  const raised = liveLists.create(root, {
-    capacity: CELLS,
-    draws: [draws[MESHES.indexOf('deck')]],
-    span: () => size * size,
-    alive: (i) => {
-      'use gpu';
-      const row = laid.$[i];
-      return row.up > 0 || row.pitch !== 0;
-    },
-    label: 'decks',
-  });
-  const culled = Object.values(shown).map(({ lists }) => lists);
-  const settled = [...Object.values(casting).map(({ lists }) => lists), raised];
-
-  const drawn = {
-    color: passes.shaded,
-    primitive: { cullMode: 'back' },
-    inject: () => (cfg) => pool.inject()(cfg).with(ago, history.temporal(0, 1)),
-    indices: pool.indices,
-  } satisfies Partial<passes.Drawing<typeof Corner>>;
-
-  /** Tiles bend to the ground. On a deck they are cards, which turn over towards a side. */
-  const tilesOf = (source: Source): passes.Drawing<typeof TileCorner, d.Infer<typeof Seen>> => ({
-    ...drawn,
-    label: source.label,
-    Vertex: TileCorner,
-    at: (vertexIndex, instanceIndex) => {
-      'use gpu';
-      const slot = source.slotOf(vertexIndex, instanceIndex);
-      const row = source.rowOf(slot);
-      const vertex = meshPool.vertexAt(vertexIndex);
-      const local = turned(vertex.position, row.yaw);
-      const cell = d.vec2i(std.floor(grid.cellsAt(row.position.xz)));
-      const share = std.saturate(local.xz + 0.5);
-      const surface = relief.surfaceIn(cell, share);
-      const middle = relief.surfaceIn(cell, d.vec2f(0.5));
-      const slope = relief.leanIn(cell, share);
-
-      const angle = std.mix(row.pitch, row.moved.x, ago.$);
-      const c = std.cos(angle);
-      const s = std.sin(angle);
-      const tipped = std.abs(s);
-      const away = d.vec2f(STEPS.$[d.u32(row.moved.y) & 3]);
-      const level = std.mix(row.up, row.across, ago.$);
-      const loose = looseAt(level, tipped);
-      const flat = local.xz * std.mix(d.f32(1), CUT, loose);
-      const along = std.dot(flat, away);
-      // A card is thinner than the tile it turns into
-      const over = std.max(vertex.position.y, THIN * loose) - GROUND;
-      const aside = flat - away * along;
-      const placed = aside + away * (along * c - over * s);
-      // A lake's bed stays under it
-      const dry = 1 - std.saturate((middle.w - middle.x) * 12);
-      const base = std.mix(
-        std.mix(surface.x, surface.y, ago.$),
-        std.mix(middle.x, middle.y, ago.$),
-        tipped,
-      );
-      const world = d.vec3f(
-        row.position.x + placed.x,
-        base + level * dry + along * s + over * c + tipped * 0.5,
-        row.position.z + placed.y,
-      );
-      const n = turned(vertex.normal, row.yaw);
-      const leant = d.vec3f(n.x - slope.x * n.y * c, n.y, n.z - slope.y * n.y * c);
-      const toward = std.dot(leant.xz, away);
-      const across = leant.xz - away * toward;
-      const normal = across + away * (toward * c - leant.y * s);
-      return TileCorner({
-        position: cameras.toClip(world),
-        world,
-        normal: d.vec3f(normal.x, toward * s + leant.y * c, normal.y),
-        crop: row.tint,
-        state: d.vec3f(1 - row.grown, surface.z, surface.x - surface.w),
-        paint: std.select(pool.extra.paint(vertexIndex), UNDERSIDE, vertex.normal.y < -0.5),
-        share: d.vec3f(share, std.normalize(leant).y),
-      });
-    },
-    pixelOf: (corner) => {
-      'use gpu';
-      const light = tileLit(
-        corner.world,
-        corner.normal,
-        corner.paint,
-        corner.state.x,
-        corner.state.y,
-        corner.state.z,
-        corner.crop,
-        corner.share.xy,
-        corner.share.z,
-      );
-      // Yours has a rim of its own
-      const frame = land.frameAt(corner.world.xz) * std.saturate(2 - corner.state.x);
-      const ring = std.max(land.ringAt(corner.world.xz), frame);
-      return Seen({ color: d.vec4f(std.mix(light, d.vec3f(1.6), ring), 1) });
-    },
-    draw: source.draw,
-  });
-
-  /** The cards under the top one, as one box a cell. */
-  const decks: passes.Drawing<typeof DeckCorner, d.Infer<typeof Seen>> = {
-    ...drawn,
-    label: 'decks',
-    Vertex: DeckCorner,
-    at: (vertexIndex, instanceIndex) => {
-      'use gpu';
-      const slot = raised.slot(d.u32(0), instanceIndex);
-      const row = laid.$[slot];
-      const vertex = meshPool.vertexAt(vertexIndex);
-      const level = std.mix(row.up, row.across, ago.$);
-      const tipped = std.abs(std.sin(std.mix(row.pitch, row.moved.x, ago.$)));
-      const cut = std.mix(d.f32(1), CUT, looseAt(level, tipped)) * INSET;
-      // The bed is as wide as the cell, so that the beds of two decks meet
-      const bed = vertex.position.y < -0.5;
-      const local = vertex.position.xz * std.select(cut, 1, bed);
-      const cell = grid.cellAt(slot);
-      // Bent to the ground as the tile on top is
-      const surface = relief.surfaceIn(cell, vertex.position.xz + 0.5);
-      const middle = relief.surfaceIn(cell, d.vec2f(0.5));
-      const dry = 1 - std.saturate((middle.w - middle.x) * 12);
-      const top = level * dry - SLAB;
-      const rise = std.select(std.mix(d.f32(-ROOT), top, vertex.position.y), -BED, bed);
-      const ground = std.mix(surface.x, surface.y, ago.$);
-      const world = d.vec3f(row.position.x + local.x, ground + rise, row.position.z + local.y);
-      return DeckCorner({
-        position: cameras.toClip(world),
-        world,
-        normal: vertex.normal,
-        rise,
-        options: display.replay.optionsAt(slot),
-      });
-    },
-    pixelOf: (corner) => {
-      'use gpu';
-      const light = deckLit(
-        corner.world,
-        corner.normal,
-        corner.rise,
-        kindOfCard(corner.options, d.u32(std.max(corner.rise, 0) / CARD)),
-      );
-      return Seen({ color: d.vec4f(light, 1) });
-    },
-    draw: (pass) => raised.draw(pass, 0),
-  };
-
-  const solidsOf = (source: Source): passes.Drawing<typeof Corner, d.Infer<typeof Seen>> => ({
-    ...drawn,
-    label: source.label,
-    Vertex: Corner,
-    at: (vertexIndex, instanceIndex) => {
-      'use gpu';
-      const slot = source.slotOf(vertexIndex, instanceIndex);
-      const row = source.rowOf(slot);
-      const vertex = meshPool.vertexAt(vertexIndex);
-      const scale = d.vec3f(row.across, row.up, row.across);
-      const at = row.position - row.moved * ago.$;
-      let shines = d.u32(SHINES.nothing);
-      if (row.model >= FIRST_CAR) shines = SHINES.headlights;
-      else if (row.model === LAMP) shines = SHINES.lamp;
-      else if (isBuilding(row.model)) shines = SHINES.windows;
-      const world = turned(tilted(vertex.position * scale, row.pitch), row.yaw) + at;
-      return Corner({
-        position: cameras.toClip(world),
-        world,
-        normal: turned(tilted(vertex.normal, row.pitch), row.yaw),
-        color: paintedWith(pool.extra.paint(vertexIndex), row.tint),
-        at: vertex.position,
-        facing: vertex.normal,
-        shines,
-        seed: std.fract(slotSeed(slot)) * 97,
-      });
-    },
-    pixelOf: (corner) => {
-      'use gpu';
-      const light = pieceLit(
-        corner.world,
-        corner.normal,
-        corner.color,
-        corner.at,
-        corner.facing,
-        corner.shines,
-        corner.seed,
-      );
-      return Seen({ color: d.vec4f(light, 1) });
-    },
-    draw: source.draw,
-  });
 
   return {
-    tiles: tilesOf(shown.ground),
-    decks,
+    tiles: ground.tiles,
+    decks: ground.decks,
     solids: [solidsOf(shown.standing), solidsOf(shown.cars)],
-    casters: { tiles: tilesOf(casting.ground), standing: solidsOf(casting.standing) },
+    casters: { tiles: ground.casters, standing: solidsOf(casting) },
     glow,
     cards,
 
     initAsync: () => pipelines.compile([laying, traffic, glow, ...culled, ...settled]),
 
-    /** Moves the pieces of a map `across` cells wide, and lists the decks and what casts shadows. */
     lay(pass: TgpuComputePass, across: number) {
       size = across;
       laying.step(pass);
       for (const lists of settled) lists.compact(pass);
     },
 
-    /** Drives `count` cars on for a frame. */
     drive(pass: TgpuComputePass, dt: number, count: number) {
       driving = count;
       traffic.step(pass, dt, count);
     },
 
-    /** Lists the pieces the camera sees. */
     cull(pass: TgpuComputePass) {
       for (const lists of culled) lists.compact(pass);
     },
