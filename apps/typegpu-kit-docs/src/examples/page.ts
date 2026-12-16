@@ -64,22 +64,31 @@ function padButton(pad: Pad): HTMLButtonElement {
   return button;
 }
 
+/** A button that shows whether it is the one in use. */
+interface Mark {
+  readonly button: HTMLElement;
+  readonly chosen: () => boolean;
+}
+
 /**
- * On a touch screen, buttons over the example's foot, on the `left` and on the `right`. Returns
- * the blocks it adds.
+ * Buttons over the example's foot, on the `left` and on the `right`. Returns the blocks it adds,
+ * and adds to `marks` the buttons that show whether they are in use.
  */
-function pads(sides: {
-  readonly left?: PadRows;
-  readonly right?: PadRows;
-}): readonly HTMLElement[] {
-  if (!matchMedia('(pointer: coarse)').matches) return [];
+function pads(
+  sides: { readonly left?: PadRows; readonly right?: PadRows },
+  marks: Mark[],
+): readonly HTMLElement[] {
   const blocks: HTMLElement[] = [];
   for (const [side, rows] of Object.entries(sides)) {
     const block = document.createElement('div');
     block.className = `pads ${side}`;
     for (const row of rows) {
       const line = document.createElement('div');
-      for (const pad of row) line.append(pad ? padButton(pad) : document.createElement('span'));
+      for (const pad of row) {
+        const button = pad ? padButton(pad) : document.createElement('span');
+        if (pad?.chosen) marks.push({ button, chosen: pad.chosen });
+        line.append(button);
+      }
       block.append(line);
     }
     document.body.append(block);
@@ -148,13 +157,13 @@ function cameras(part: CameraKind, camera: Camera, gui: GUI | undefined, signal:
 
 /** What `ui` connected. */
 interface Shown extends Disposable {
-  /** Writes texts that changed; call it each frame. */
+  /** Writes texts and marks that changed; call it each frame. */
   update(): void;
 }
 
 /**
  * Shows the example's declared UI and connects it to the scene's bindings: texts at the canvas's
- * corners, keys and touch pads pressing buttons, an image picker in `gui` with drops on the
+ * corners, keys and pads pressing buttons, an image picker in `gui` with drops on the
  * canvas, and a camera button in `gui`. Throws if the scene binds no handler for a declared element.
  */
 function ui(declared: Ui | undefined, scene: ExampleScene, gui?: GUI): Shown {
@@ -163,6 +172,7 @@ function ui(declared: Ui | undefined, scene: ExampleScene, gui?: GUI): Shown {
   const bound = (scene.ui ?? {}) as Readonly<Record<string, unknown>>;
   const added: HTMLElement[] = [];
   const texts: { readonly box: HTMLElement; readonly read: () => string }[] = [];
+  const marks: Mark[] = [];
 
   for (const [name, part] of Object.entries(declared ?? {})) {
     const binding = bound[name];
@@ -181,7 +191,9 @@ function ui(declared: Ui | undefined, scene: ExampleScene, gui?: GUI): Shown {
       case 'buttons': {
         const handlers = binding as Pressed;
         listenKeys(part, handlers, window, signal);
-        added.push(...pads(padsOf(part, handlers)));
+        if (part.mouse || matchMedia('(pointer: coarse)').matches) {
+          added.push(...pads(padsOf(part, handlers), marks));
+        }
         break;
       }
 
@@ -200,6 +212,10 @@ function ui(declared: Ui | undefined, scene: ExampleScene, gui?: GUI): Shown {
       for (const { box, read } of texts) {
         const text = read();
         if (box.textContent !== text) box.textContent = text;
+      }
+      for (const { button, chosen } of marks) {
+        const pressed = String(chosen());
+        if (button.ariaPressed !== pressed) button.ariaPressed = pressed;
       }
     },
     [Symbol.dispose]() {
