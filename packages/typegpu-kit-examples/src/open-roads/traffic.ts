@@ -12,10 +12,9 @@ import {
   type TgpuRoot,
 } from 'typegpu';
 import { CELLS, crosses, STEPS, type Grid } from './grid.ts';
-import { optionOf } from './options.ts';
 import { modelOf, nothing, Piece } from './piece.ts';
 import type { Relief } from './relief.ts';
-import { ROAD, SIDES } from './rules.ts';
+import { nthBit, ROAD, SIDES } from './rules.ts';
 import type { Display } from './shown.ts';
 import { CARS } from './tiles.ts';
 
@@ -49,7 +48,7 @@ const wayFrom = (sides: number, enter: number) => {
   const others = sides & ~(d.u32(1) << enter);
   if (others === 0) return enter;
   if (crosses(others, ahead) && randf.sample() < 0.55) return ahead;
-  return optionOf(d.vec2u(others, 0), d.u32(randf.sample() * d.f32(std.countOneBits(others))));
+  return nthBit(others, d.u32(randf.sample() * d.f32(std.countOneBits(others))));
 };
 
 /** Arc length (x) and Bézier handle length (y) by quarter turns (0 = U-turn, 1 = left, 2 = straight, 3 = right). */

@@ -4,7 +4,6 @@ import { cameras, liveLists, meshPool, passes } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import type { Aim } from './aim.ts';
 import { CELLS, STEPS, type Grid } from './grid.ts';
-import { countIn, optionOf } from './options.ts';
 import {
   BORDER,
   cropAt,
@@ -26,7 +25,7 @@ import {
 } from './palette.ts';
 import { ago, around, drawnFrom, modelOf, quarterTurn, SLAB, THIN, type Pool } from './piece.ts';
 import type { Relief } from './relief.ts';
-import { GROUND, riversOf, roadsOf, VARIANTS } from './rules.ts';
+import { ALL_DRY, GROUND, MAY_RIVER, VARIANTS } from './rules.ts';
 import { CARD, GUESS, PAVED, type Display } from './shown.ts';
 import { GROUNDS, MESHES, PAVED_TILES } from './tiles.ts';
 
@@ -50,7 +49,7 @@ const DeckCorner = d.struct({
   world: d.vec3f,
   normal: d.vec3f,
   rise: d.f32,
-  options: d.vec2u,
+  cuts: d.vec2f,
 });
 const Seen = d.struct({ color: d.vec4f });
 
@@ -244,12 +243,21 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
         std.mix(surface.x, surface.y, ago.$) + rise,
         at.y + local.y,
       );
+      const opt = display.replay.cells.$[i].options;
+      const mayRiver = (opt & MAY_RIVER) !== 0;
+      const riverOnly = !mayRiver && shown.$[i].site.rivers !== 0;
+      const plain = std.select(d.f32(opt & 1), 0, riverOnly);
+      const roads = std.select(d.f32(std.countOneBits(opt & d.u32(ALL_DRY ^ 1))), 0, riverOnly);
+      const cuts = d.vec2f(
+        std.select(plain, 1e6, !mayRiver && !riverOnly && roads === 0),
+        std.select(plain + roads, 1e6, !mayRiver && !riverOnly),
+      );
       return DeckCorner({
         position: cameras.toClip(world),
         world,
         normal: v.normal,
         rise,
-        options: display.replay.cells.$[i].options,
+        cuts,
       });
     },
     pixelOf: (c) => {
@@ -259,12 +267,10 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
       let color = std.select(INK.$[KIND.back], hex('#8a6a4d'), c.rise < 0);
       let shine = d.vec3f();
       if (c.normal.y < 0.5 && c.rise >= 0) {
-        const v = optionOf(c.options, std.min(d.u32(card), countIn(c.options) - 1));
-        const kind = std.select(
-          std.select(d.u32(KIND.ground), KIND.road, roadsOf(v) !== 0),
-          KIND.river,
-          riversOf(v) !== 0,
-        );
+        const idx = std.floor(card);
+        let kind = d.u32(KIND.river);
+        if (idx < c.cuts.y) kind = KIND.road;
+        if (idx < c.cuts.x) kind = KIND.ground;
         const part = std.fract(card);
         const gap = std.smoothstep(0.34, 0.1, std.min(part, 1 - part)) * sharp;
         color = std.mix(INK.$[kind], hex('#f7efdf'), 0.18 + gap * 0.82);

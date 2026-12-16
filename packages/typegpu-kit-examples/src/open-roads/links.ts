@@ -7,7 +7,7 @@ import type { Collapse } from './collapse.ts';
 import { CELLS, crosses, LARGEST, NONE, STEPS, type Grid } from './grid.ts';
 import { TOWN, WET, type Ground } from './land.ts';
 import { CHOSEN, PINNED, RENEW, ROADS, WILD, type Plan } from './plan.ts';
-import { riversOf, roadsOf, SIDES } from './rules.ts';
+import { roadsOf, SIDES } from './rules.ts';
 
 const CHANGED = 1 << 4;
 const KEPT = 1 << 5;
@@ -62,10 +62,17 @@ export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Gr
     const sides = wanted & ROADS;
     if (std.countOneBits(sides) !== 1 || (wanted & KEPT) !== 0) return;
     const keep = (sites.$[i].kind & TOWN) !== 0 || (planned.$[i] & WILD) !== 0;
-    if (keep && riversOf(wave.heldBy(i)) === 0) return;
+    if (keep && sites.$[i].rivers === 0) return;
     const side = std.firstTrailingBit(sides);
     const beside = cellAt(i) + STEPS.$[side];
-    if (inside(beside) && (std.atomicLoad(wants.$[indexOf(beside)]) & KEPT) !== 0) return;
+    let next = d.vec2i(beside);
+    for (let k = d.u32(0); k < 4; k++) {
+      if (!inside(next)) break;
+      const j = indexOf(next);
+      if ((std.atomicLoad(wants.$[j]) & KEPT) !== 0) return;
+      if (sites.$[j].rivers === 0) break;
+      next += STEPS.$[side];
+    }
     std.atomicStore(wants.$[i], CHANGED);
     if (!inside(beside)) return;
     const nb = indexOf(beside);
@@ -103,7 +110,7 @@ export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Gr
       owner = rootOf(i);
       if (owner === i) counts.add.networks(1);
       cost =
-        std.select(d.f32(0), 6, riversOf(wave.heldBy(i)) !== 0) +
+        std.select(d.f32(0), 6, sites.$[i].rivers !== 0) +
         std.select(d.f32(0), 40, (w & KEPT) !== 0);
     }
     layout.$.after[i] = Reach({ cost, owner, back: SIDES });
@@ -112,11 +119,11 @@ export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Gr
   const flood = kernel('flood links', (i) => {
     'use gpu';
     let here = Reach(layout.$.before[i]);
-    const river = riversOf(wave.heldBy(i));
+    const site = sites.$[i];
+    const river = site.rivers;
     const straight = river === 0 || river === 5 || river === 10;
     if (straight && (here.back !== SIDES || here.owner === NONE)) {
       const at = cellAt(i);
-      const site = sites.$[i];
       const toll =
         1 +
         d.f32(std.min(wave.cells.$[i].trouble, 16)) * 0.5 +
@@ -129,7 +136,7 @@ export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Gr
         const j = indexOf(p);
         const next = layout.$.before[j];
         // Straight rivers (0/5/10) are symmetric under s^2, so (r0 | r1) blocks along-bank steps on both sides
-        if (next.owner === NONE || crosses(river | riversOf(wave.heldBy(j)), s)) continue;
+        if (next.owner === NONE || crosses(river | sites.$[j].rivers, s)) continue;
         const bends = next.back !== SIDES && next.back !== s;
         const cost =
           next.cost + toll + std.abs(sites.$[j].level - site.level) * 7 + std.select(0, 1.5, bends);
@@ -144,7 +151,7 @@ export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Gr
     const here = layout.$.before[i];
     if (here.owner === NONE) return;
     const at = cellAt(i);
-    const r0 = riversOf(wave.heldBy(i));
+    const r0 = sites.$[i].rivers;
     for (let s = d.u32(1); s <= 2; s++) {
       const p = at + STEPS.$[s];
       if (!inside(p)) continue;
@@ -153,7 +160,7 @@ export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Gr
       if (there.owner === NONE || there.owner === here.owner) continue;
       // SIDES=4 has bit 2 set, so (back ^ s) === 2 guarantees straight bridge crossing and back !== SIDES
       if (r0 !== 0 && (here.back ^ s) !== 2) continue;
-      const r1 = riversOf(wave.heldBy(j));
+      const r1 = sites.$[j].rivers;
       if (r1 !== 0 && (there.back ^ (s ^ 2)) !== 2) continue;
       const cost = d.u32(std.min((here.cost + there.cost) * 4, 32766));
       const key = (cost << 17) | (i << 1) | (s - 1);

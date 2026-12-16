@@ -8,7 +8,7 @@ import { Brush, STEEP, TOWN, WET } from '../src/open-roads/land.ts';
 import { createMap } from '../src/open-roads/map.ts';
 import { Piece } from '../src/open-roads/piece.ts';
 import type { Made } from '../src/open-roads/planner.ts';
-import { SIDES, VARIANTS } from '../src/open-roads/rules.ts';
+import { ALL_DRY, BRIDGE_FIRST, RIVER_VARIANT, SIDES, VARIANTS } from '../src/open-roads/rules.ts';
 import { createTraffic, MOST_CARS } from '../src/open-roads/traffic.ts';
 
 const roads = VARIANTS.map((variant) => variant.roads);
@@ -172,10 +172,13 @@ async function testMap() {
 
   const read = async () => {
     const cells = (await planner.wave.buffer.read()).slice(0, SIZE * SIZE);
-    const held = cells.map(({ options: { x, y } }) =>
-      x === 0 ? 63 - Math.clz32(y) : 31 - Math.clz32(x),
-    );
-    return { held, sites: (await land.sitesBuffer.read()).slice(0, SIZE * SIZE) };
+    const sites = (await land.sitesBuffer.read()).slice(0, SIZE * SIZE);
+    const held = cells.map(({ options }, i) => {
+      const st = 31 - Math.clz32(options & ALL_DRY);
+      const r = sites[i].rivers;
+      return r === 0 ? st : st === 0 ? RIVER_VARIANT[r] : BRIDGE_FIRST + (st === 2 ? 1 : 0);
+    });
+    return { held, sites };
   };
 
   return {
@@ -245,7 +248,7 @@ async function testMap() {
     /** The options each cell has left. */
     async left() {
       const cells = (await display.replay.buffer.read()).slice(0, SIZE * SIZE);
-      return cells.map(({ options: { x, y } }) => ({ x, y }));
+      return cells.map(({ options }) => options & ALL_DRY);
     },
     offers: () => hand.choice?.offers ?? [],
     async trial(variant?: number) {
@@ -469,10 +472,7 @@ it('follows the tile you try, keeps the one you take and else falls as what fits
     await trial(variant);
     const tried = await left();
     const around = (options: typeof whole) =>
-      BESIDE.reduce(
-        (sum, step) => sum + countOf(options[i + step].x) + countOf(options[i + step].y),
-        0,
-      );
+      BESIDE.reduce((sum, step) => sum + countOf(options[i + step]), 0);
     expect(around(tried), 'what still fits beside it').toBeLessThan(around(whole));
     expect(offers(), 'the cards while you try one').toEqual(cards);
     await trial();

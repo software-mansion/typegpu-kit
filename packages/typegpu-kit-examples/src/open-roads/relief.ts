@@ -117,6 +117,7 @@ export function createRelief(root: TgpuRoot, grid: Grid, land: Ground, display: 
   return {
     buffer: corners,
     cornerAt,
+    slopeAt,
     surfaceIn,
     surfaceAt,
     steepIn,

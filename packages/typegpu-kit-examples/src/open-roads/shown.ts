@@ -6,11 +6,19 @@ import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { DECIDED } from './collapse.ts';
 import { CELLS, STEPS, type Grid } from './grid.ts';
 import { Site, WET, type Ground } from './land.ts';
-import { countIn, has, optionOf, Options } from './options.ts';
 import { CHOSEN } from './plan.ts';
 import type { Made, Planner } from './planner.ts';
 import { createReplay, HELD, LASTS, RUNS } from './replay.ts';
-import { roadsOf } from './rules.ts';
+import {
+  ALL_DRY,
+  DRY_COUNT,
+  MAY_RIVER,
+  nthBit,
+  RIVER_COUNT,
+  roadsOf,
+  stateOf,
+  variantOf,
+} from './rules.ts';
 
 export const TURNS = 0.42;
 export const CARD = 0.03;
@@ -34,7 +42,7 @@ const Shown = d.struct({
   site: Site,
 });
 
-const Choice = d.struct({ options: Options, cell: d.u32, tries: d.u32, meets: d.u32 });
+const Choice = d.struct({ options: d.u32, rivers: d.u32, cell: d.u32, tries: d.u32, meets: d.u32 });
 
 interface Change {
   readonly waits: boolean;
@@ -82,22 +90,31 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
     const at = cellAt(i);
     const dt = grid.now.$.dt;
     const rc = replay.cells.$[i];
-    const options = d.vec2u(rc.options);
-    const count = countIn(options);
-    const decided = count > 0 && rc.entropy === DECIDED && rc.clearing !== HELD;
-    const only = optionOf(options, d.u32(0));
+    const dry = rc.options & ALL_DRY;
+    const dryCount = std.countOneBits(dry);
+    const mayRiver = (rc.options & MAY_RIVER) !== 0;
+    const count = dryCount + std.select(d.u32(0), RIVER_COUNT, mayRiver);
+    const decided = dryCount > 0 && !mayRiver && rc.entropy === DECIDED && rc.clearing !== HELD;
+    const rivers = cell.site.rivers;
+    const only = variantOf(std.select(d.u32(0), std.firstTrailingBit(dry), dry !== 0), rivers);
     const now = cell.look & 255;
     const yours = !decided && choosing.$.cell === i + 1;
     cell.was = cell.height;
-    if (yours && choosing.$.tries === 0) choosing.$.options = d.vec2u(options);
+    if (yours && choosing.$.tries === 0) {
+      choosing.$.options = dry;
+      choosing.$.rivers = rivers;
+    }
     const goal = std.select(only, cell.next, (cell.next & 255) === only);
-    cell.yours = std.select(d.u32(0), 1, yours);
-    const wanted = std.select(only, now, count === 0 || has(options, now));
+    cell.yours = d.u32(yours);
+    const stNow = stateOf(now);
+    let hasNow = ((dry >>> stNow) & 1) !== 0 && variantOf(stNow, rivers) === now;
+    if (mayRiver) hasNow = now >= DRY_COUNT || ((dry >>> now) & 1) !== 0;
+    const wanted = std.select(only, now, count === 0 || hasNow);
 
     if (!decided) {
       const high = std.select(
         d.f32(std.max(count, 1)) * CARD,
-        d.f32(countIn(choosing.$.options)) * CARD + 0.42,
+        d.f32(std.countOneBits(choosing.$.options)) * CARD + 0.42,
         yours,
       );
       cell.speed += ((high - cell.height) * 210 - cell.speed * 21) * dt;
@@ -112,11 +129,7 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
       }
     }
 
-    let fits = std.select(
-      (cell.look & GUESS) !== 0 && has(options, now),
-      cell.look === goal,
-      decided,
-    );
+    let fits = std.select((cell.look & GUESS) !== 0 && hasNow, cell.look === goal, decided);
     if (yours) fits = cell.look === (wanted | GUESS);
     const boils = !decided && !yours && count > 0 && rc.clearing === HELD;
     randf.seed3(d.vec3f(d.vec2f(at), d.f32(now)));
@@ -141,7 +154,11 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
       else if (count > 0) {
         randf.seed3(d.vec3f(d.vec2f(at) + 0.5, grid.now.$.time));
         const pick = std.min(d.u32(randf.sample() * d.f32(count)), count - 1);
-        cell.look = optionOf(options, pick) | GUESS;
+        let guess = d.u32(DRY_COUNT) + (pick - dryCount);
+        if (pick < dryCount) {
+          guess = variantOf(nthBit(dry, pick), std.select(rivers, d.u32(0), mayRiver));
+        }
+        cell.look = guess | GUESS;
       }
     }
     if (!decided) cell.at = -1;

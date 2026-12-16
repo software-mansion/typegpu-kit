@@ -5,9 +5,8 @@ import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { Cell, DECIDED, UNKNOWN, type Collapse } from './collapse.ts';
 import { STEPS, type Grid } from './grid.ts';
 import { STEEP, WET, type Ground } from './land.ts';
-import { both, countIn, has, only } from './options.ts';
 import { CHOSEN, type Plan } from './plan.ts';
-import { SIDES } from './rules.ts';
+import { ALL_DRY, MAY_RIVER, riverMask, SIDES, stateOf } from './rules.ts';
 import type { ShownReadonly } from './shown.ts';
 
 export const RUNS = 14;
@@ -26,35 +25,36 @@ export function createReplay(
 ) {
   const copy = wave.another('replay cells');
   const play = root.createUniform(Play);
-  const { tables, everyAt, holding } = wave;
   const { inside, indexOf, cellAt } = grid;
-
   const narrowed = copy.narrowed.as('readonly');
   const writing = copy.cells.as('mutable');
   const planned = plan.as('readonly');
+
   const take = grid.kernel('take answers', (i) => {
     'use gpu';
     const at = cellAt(i);
-    let cell = Cell(narrowed.$[i]);
-    const answer = shown.$[i].next & 255;
+    const cell = Cell(narrowed.$[i]);
+    const ans = stateOf(shown.$[i].next & 255);
+    const ansBit = d.u32(1) << ans;
     const asks = play.$.asks !== 0;
     const last = play.$.played >= LASTS;
-    const waits = shown.$[i].site.stroke !== land.land.$[i].stroke;
-    const site = land.sites.$[i];
+    const site = shown.$[i].site;
+    const waits = site.stroke !== land.land.$[i].stroke;
     const due = (1 - std.saturate(site.level / 7)) * RUNS;
-    let options = d.vec2u(cell.options);
+    let opt = d.u32(cell.options);
     if (!waits && cell.entropy !== DECIDED && play.$.played >= due) {
-      let fits = d.vec2u(tables.$.rivers[site.rivers]);
-      if ((site.kind & d.u32(WET | STEEP)) !== 0) fits = both(fits, tables.$.plain);
-      const ans = only(answer);
-      options = both(options, d.vec2u(fits.x | ans.x, fits.y | ans.y));
+      let fits = riverMask(site.rivers);
+      if ((site.kind & d.u32(WET | STEEP)) !== 0) fits = fits & 1;
+      opt = opt & ALL_DRY & (fits | ansBit);
     }
     const inHeap = cell.clearing === HELD && !last;
     const chosen = !asks && !inHeap && (planned.$[i] & d.u32(CHOSEN)) !== 0;
-    if (waits || (!inHeap && !asks && !has(options, answer))) {
-      cell = holding(cell, everyAt(at), UNKNOWN);
-    } else if (countIn(options) < countIn(cell.options)) {
-      cell = holding(cell, options, UNKNOWN);
+    if (waits || (!inHeap && !asks && (opt & ansBit) === 0)) {
+      cell.options = wave.everyAt(at) | MAY_RIVER;
+      cell.entropy = UNKNOWN;
+    } else if (opt !== cell.options) {
+      cell.options = opt;
+      cell.entropy = UNKNOWN;
     } else if (cell.entropy < DECIDED || last) {
       let least = !asks && !inHeap;
       for (let s = d.u32(0); s < SIDES; s++) {
@@ -69,7 +69,10 @@ export function createReplay(
           least = false;
         }
       }
-      if (least || chosen || last) cell = holding(cell, only(answer), DECIDED);
+      if (least || chosen || last) {
+        cell.options = ansBit;
+        cell.entropy = DECIDED;
+      }
     }
     if (!inHeap) cell.clearing = 0;
     writing.$[i] = Cell(cell);

@@ -69,7 +69,8 @@ export function createSurvey(root: TgpuRoot, grid: Grid, land: Ground, plan: Pla
     let p = cellAt(i);
     let cur = d.u32(i);
     for (let k = d.u32(0); k < LARGEST * 4; k++) {
-      std.atomicAdd(sums.$[cur], rain);
+      // Once a cell already exceeds RIVER, every cell downstream of it already does too
+      if (std.atomicAdd(sums.$[cur], rain) > RIVER) break;
       const w = downs.$[cur] & 7;
       if (w >= SIDES) break;
       p += STEPS.$[w];

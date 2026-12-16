@@ -66,7 +66,7 @@ export function createWaters(
       const at = grid.worldAt(d.vec2f(cell + q));
       const world = d.vec3f(at.x, here.w, at.y);
       const depth = here.w - here.x;
-      const shelf = std.length(relief.leanIn(cell, d.vec2f(q)));
+      const shelf = std.length(relief.slopeAt(cell + q));
       return WaterCorner({
         position: std.select(d.vec4f(0, 0, -1, 1), cameras.toClip(world), shows),
         world,

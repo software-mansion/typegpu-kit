@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { placesOf } from '../src/open-roads/cards.ts';
 import { deal, KINDS } from '../src/open-roads/hand.ts';
-import { VARIANTS } from '../src/open-roads/rules.ts';
+import { DRY_COUNT, VARIANTS } from '../src/open-roads/rules.ts';
 import { createScene } from '../src/open-roads/scene.ts';
 import { describeExample, recorded } from './utils/examples.ts';
 
@@ -26,11 +26,11 @@ const countsOf = (events: readonly string[]) => ({
 
 const tileOf = (variant: number) => VARIANTS[variant].tile;
 const fitting = (fits: (variant: number) => boolean) => {
-  const words = [0, 0];
-  VARIANTS.forEach((_, variant) => {
-    if (fits(variant)) words[variant >>> 5] |= 1 << (variant & 31);
-  });
-  return { x: words[0], y: words[1] };
+  let mask = 0;
+  for (let variant = 0; variant < DRY_COUNT; variant++) {
+    if (fits(variant)) mask |= 1 << variant;
+  }
+  return mask;
 };
 
 describe('the cards over a heap', () => {
@@ -70,16 +70,16 @@ describe('the cards over a heap', () => {
     const every = fitting(() => true);
     const corners = fitting((variant) => tileOf(variant) === 'grass-road-corner');
 
-    const all = deal(every, 0, 0);
+    const all = deal(every, 0, 0, 0);
     expect(new Set(all.map(({ variant }) => tileOf(variant))).size).toBe(all.length);
-    expect(all).toHaveLength(KINDS.length);
+    expect(all).toHaveLength(KINDS.filter(({ first }) => first < DRY_COUNT).length);
 
     // With roads from the north and the east
-    const met = deal(every, 3, 0);
+    const met = deal(every, 0, 3, 0);
     const corner = met.find(({ variant }) => tileOf(variant) === 'grass-road-corner')!;
     expect(VARIANTS[corner.variant].roads).toBe(3);
 
-    const seen = new Set([0, 1, 2, 3, 4].map((turns) => deal(corners, 3, turns)[0].variant));
+    const seen = new Set([0, 1, 2, 3, 4].map((turns) => deal(corners, 0, 3, turns)[0].variant));
     expect(seen.size, 'ways to turn a corner').toBe(4);
   });
 });
