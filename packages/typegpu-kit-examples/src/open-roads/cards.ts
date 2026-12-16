@@ -245,10 +245,13 @@ export function createCards(root: TgpuRoot, { camera, pool, meshOf }: CardsOptio
     },
     pixelOf: (corner) => {
       'use gpu';
-      const face = faceOf(kindOf(corner.paint), corner.share, INK.$[KIND.ground]);
+      const kind = kindOf(corner.paint);
+      const face = faceOf(kind, corner.share, INK.$[KIND.ground] * 0.8);
+      // The cards you choose from print darker than the heap, to stand out from it
+      const color = face.xyz * std.select(d.f32(1), 0.45, kind === KIND.road);
       const light = 0.62 + 0.5 * std.saturate(std.dot(std.normalize(corner.normal), CARD_LIGHT));
       const rim = std.smoothstep(BORDER, BORDER * 0.7, face.w) * corner.over;
-      return Seen({ color: d.vec4f(std.mix(face.xyz * light * (1 - dusk.$ * 0.35), RIM, rim), 1) });
+      return Seen({ color: d.vec4f(std.mix(color * light * (1 - dusk.$ * 0.35), RIM, rim), 1) });
     },
     draw(pass) {
       meshes.forEach(({ indexCount, firstIndex, baseVertex }, kind) => {
