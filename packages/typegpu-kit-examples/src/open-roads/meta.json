@@ -1,0 +1,18 @@
+{
+  "title": "Open roads",
+  "category": "simulations",
+  "rarity": "legendary",
+  "description": "A land you paint and can drive right across. Drag, and the auto brush paints new land with towns, lakes, hills and woods from a map of noise, or pick one thing to paint. Water fills the hollows and runs down as rivers, towns take the level ground, and roads link them all into one network. Wave function collapse on the GPU lays the streets and riverbeds, shown as stacks with a card for every tile that still fits. Stacks sink as their options go, and the last card lands as the ground. Click to raise a heap that is undecided again, then pick the tile for its middle and the heap follows. The models are from Kenney's Road Block, City, Car, Mini Forest, Nature and Watercraft kits (CC0).",
+  "line": "Paint mountains, lakes and towns, and the rivers and roads find new ways.",
+  "order": 35,
+  "card": {
+    "size": 64,
+    "again": 6,
+    "pace": 0.2,
+    "cars": 400
+  },
+  "hint": "drag to paint new land · click to raise a heap, then pick a card or move away · 1 to 8 pick the paint, [ and ] its width · right-drag to orbit · wheel to zoom",
+  "poster": {
+    "seconds": 5
+  }
+}

@@ -20,6 +20,7 @@
   "lattice": 434,
   "night-market": 1569,
   "ocean": 2746,
+  "open-roads": 6174,
   "platformer": 1489,
   "quiver-trees": 443,
   "raymarch": 259,
@@ -31,5 +32,6 @@
   "spider": 664,
   "stampede": 1913,
   "star-map": 601,
-  "survey-model": 578
+  "survey-model": 578,
+  "wave-collapse": 1424
 }

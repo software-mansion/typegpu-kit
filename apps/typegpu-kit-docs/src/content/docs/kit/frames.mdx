@@ -4,12 +4,15 @@ description: A frame loop with a clock, a command encoder on demand and callback
 modules: [kit/frames]
 ---
 
+import Hidden from '../../../components/album/Hidden.astro';
 import Rules from '../../../components/site/Rules.astro';
 import FrameSteps from '../../../components/viz/FrameSteps.astro';
 
 Modules record into an encoder you hand them. The loop creates an encoder the first time you read `frame.encoder` and submits it when your recorder returns. If you skip drawing and never read the encoder, the clock still advances without a GPU submission.
 
-<FrameSteps />
+<Hidden card="open-roads">
+  <FrameSteps />
+</Hidden>
 
 ```ts twoslash
 import { tgpu } from 'typegpu';

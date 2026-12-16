@@ -35,6 +35,8 @@ import lattice from './lattice/meta.json';
 import nightMarket from './night-market/meta.json';
 import ocean from './ocean/meta.json';
 import quiverTrees from './quiver-trees/meta.json';
+import openRoads from './open-roads/meta.json';
+import { ui as openRoadsUi } from './open-roads/ui.ts';
 import raymarch from './raymarch/meta.json';
 import robotArm from './robot-arm/meta.json';
 import skeletons from './skeletons/meta.json';
@@ -46,6 +48,7 @@ import spider from './spider/meta.json';
 import stampede from './stampede/meta.json';
 import starMap from './star-map/meta.json';
 import surveyModel from './survey-model/meta.json';
+import waveCollapse from './wave-collapse/meta.json';
 
 /** The gallery's sections, in order. */
 export const categories = [
@@ -225,6 +228,13 @@ const list: Example[] = [
     assets: () => import('./star-map/assets.ts'),
   }),
   example('survey-model', surveyModel, () => import('./survey-model/scene.ts')),
+  example('open-roads', openRoads, () => import('./open-roads/scene.ts'), {
+    assets: () => import('./open-roads/assets.ts'),
+    ui: openRoadsUi,
+  }),
+  example('wave-collapse', waveCollapse, () => import('./wave-collapse/scene.ts'), {
+    assets: () => import('./wave-collapse/assets.ts'),
+  }),
 ];
 // Hermes lacks `toSorted`
 list.sort((a, b) => a.order - b.order);

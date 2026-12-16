@@ -1,0 +1,16 @@
+{
+  "title": "Wave collapse",
+  "category": "simulations",
+  "rarity": "rare",
+  "description": "A town of roads, rivers, coasts and hills solved by wave function collapse, with every cell of the map working at once on the GPU. Each cell starts able to hold any of 202 turned and raised tiles. It drops those its neighbours rule out, and the most certain cell of each neighbourhood picks one. A cell left with nothing clears a patch around it and tries again. Which tiles fit together is read from the edges of their meshes. Tap to start a new map from there, or drag to tear a hole and watch it heal. The tiles are from Kenney's Road Block Kit (CC0).",
+  "line": "Every cell of a town solves itself at once, and heals where you tear it.",
+  "order": 34,
+  "card": {
+    "size": 64,
+    "again": 6
+  },
+  "hint": "drag to tear · tap for a new map · right-drag to orbit · wheel to zoom",
+  "poster": {
+    "seconds": 1.7
+  }
+}

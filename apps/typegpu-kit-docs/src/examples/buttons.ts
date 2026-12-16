@@ -12,6 +12,8 @@ export interface Pad {
   readonly release?: () => void;
   /** A tap presses it and the next tap releases it. */
   readonly latch?: boolean;
+  /** Whether it is the one in use among others to pick from. */
+  readonly chosen?: () => boolean;
 }
 
 /** A side of a touch pad: rows of buttons, `null` leaving a gap. */
@@ -140,6 +142,7 @@ export function padsOf(
           label,
           ...(spoken ? { name: spoken } : {}),
           press: () => handler.press(),
+          ...('chosen' in handler && handler.chosen ? { chosen: handler.chosen } : {}),
           ...(held ? { release: () => (handler as Held).release() } : {}),
           ...(held && latch ? { latch: true } : {}),
         };

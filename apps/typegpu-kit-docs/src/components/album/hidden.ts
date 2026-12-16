@@ -40,6 +40,7 @@ const ROWS: Readonly<Record<string, readonly [string, string, string]>> = {
   lattice: ['/kit/taa/', 'Temporal antialiasing', 'smoothing over several frames'],
   'night-market': ['/kit/dof/', 'Depth of field', 'what the focus leaves soft'],
   ocean: ['/kit/cameras/', 'Cameras', 'where the eye looks from'],
+  'open-roads': ['/kit/frames/', 'Frames', 'many steps in one frame'],
   platformer: ['/kit/live-lists/', 'Live lists', 'who is still alive'],
   'quiver-trees': ['/kit/impostors/', 'Impostors', 'models as flat cards'],
   raymarch: ['/kit/fxaa/', 'FXAA', 'smoothing in one pass'],
@@ -52,6 +53,7 @@ const ROWS: Readonly<Record<string, readonly [string, string, string]>> = {
   stampede: ['/kit/machines/', 'State machines', 'states and the ways between them'],
   'star-map': ['/kit/picker/', 'Picker', 'what is under the pointer'],
   'survey-model': ['/kit/lines/', 'Lines', 'strokes with joins and caps'],
+  'wave-collapse': ['/kit/mesh-pool/', 'Mesh pool', 'many shapes in one place'],
 };
 
 /** Every card's hiding place, by example key. */
