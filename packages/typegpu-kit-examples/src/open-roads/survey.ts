@@ -1,32 +1,27 @@
-// Hydrological survey: Planchon-Darboux depression fill, pointer-doubling flow accumulation and sites
+// Hydrological survey: Planchon-Darboux depression fill, downhill flow accumulation and sites
 
 import { pipelines } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
-import { CELLS, NONE, STEPS, type Grid } from './grid.ts';
+import { CELLS, LARGEST, STEPS, type Grid } from './grid.ts';
 import { Land, SEA, Site, STEEP, TOWN, WET, type Ground } from './land.ts';
 import { RENEW, type Plan } from './plan.ts';
 import { SIDES } from './rules.ts';
 
-const DOUBLINGS = 11;
 const RIVER = 70 * 16;
 const DROWNED = 8;
 
 export function createSurvey(root: TgpuRoot, grid: Grid, land: Ground, plan: Plan) {
   const { inside, indexOf, cellAt, kernel } = grid;
-  const whole = (name: string) =>
-    root.createBuffer(d.arrayOf(d.u32, CELLS)).$usage('storage').$name(name);
-  const downsBuffer = whole('ways down');
-  const sumsBuffer = whole('rain sums');
-  const gainsBuffer = root
+  const downsBuffer = root.createBuffer(d.arrayOf(d.u32, CELLS)).$usage('storage').$name('downs');
+  const sumsBuffer = root
     .createBuffer(d.arrayOf(d.atomic(d.u32), CELLS))
     .$usage('storage')
-    .$name('rain gains');
-
+    .$name('rain sums');
   const water = grid.pair('water level', d.f32);
-  const ways = grid.pair('way down', d.u32);
   const Flood = water.layout;
-  const Ways = ways.layout;
   const ground = land.land;
+  const downs = downsBuffer.as('mutable');
+  const sums = sumsBuffer.as('mutable');
 
   const brim = kernel('brim', (i) => {
     'use gpu';
@@ -47,10 +42,6 @@ export function createSurvey(root: TgpuRoot, grid: Grid, land: Ground, plan: Pla
     Flood.$.after[i] = std.min(Flood.$.before[i], std.max(ground.$[i].height, lowest + 2e-4));
   });
 
-  const downs = downsBuffer.as('mutable');
-  const sums = sumsBuffer.as('mutable');
-  const gains = gainsBuffer.as('mutable');
-
   const drain = kernel('drain', (i) => {
     'use gpu';
     const at = cellAt(i);
@@ -68,23 +59,22 @@ export function createSurvey(root: TgpuRoot, grid: Grid, land: Ground, plan: Pla
       }
     }
     downs.$[i] = way | std.select(d.u32(0), DROWNED, level - ground.$[i].height > 0.12);
-    sums.$[i] = d.u32(ground.$[i].rain * 16 + 0.5);
-    let next = d.u32(NONE);
-    if (way < SIDES) next = indexOf(at + STEPS.$[way]);
-    Ways.$.after[i] = next;
+    std.atomicStore(sums.$[i], 0);
   });
 
-  const push = kernel('push rain', (i) => {
+  // Walk downhill from each cell, adding its rain along its strictly descending path to water/edge
+  const flow = kernel('flow rain', (i) => {
     'use gpu';
-    const next = Ways.$.before[i];
-    if (next !== NONE) std.atomicAdd(gains.$[next], sums.$[i]);
-  });
-  const pull = kernel('pull rain', (i) => {
-    'use gpu';
-    sums.$[i] = sums.$[i] + std.atomicLoad(gains.$[i]);
-    std.atomicStore(gains.$[i], 0);
-    const next = Ways.$.before[i];
-    Ways.$.after[i] = next === NONE ? d.u32(NONE) : Ways.$.before[next];
+    const rain = d.u32(ground.$[i].rain * 16 + 0.5);
+    let p = cellAt(i);
+    let cur = d.u32(i);
+    for (let k = d.u32(0); k < LARGEST * 4; k++) {
+      std.atomicAdd(sums.$[cur], rain);
+      const w = downs.$[cur] & 7;
+      if (w >= SIDES) break;
+      p += STEPS.$[w];
+      cur = indexOf(p);
+    }
   });
 
   const sites = land.sitesBuffer.as('mutable');
@@ -97,13 +87,14 @@ export function createSurvey(root: TgpuRoot, grid: Grid, land: Ground, plan: Pla
     const level = Flood.$.before[i];
     const d0 = downs.$[i];
     const wet = (d0 & DROWNED) !== 0;
+    const sum0 = std.atomicLoad(sums.$[i]);
     let way = d0 & 7;
     let steep = d.f32(0);
     let rivers = d.u32(0);
     for (const s of tgpu.unroll(std.range(4))) {
       const p = at + STEPS.$[s];
       if (!inside(p)) {
-        if (way === SIDES && !wet && sums.$[i] > RIVER) {
+        if (way === SIDES && !wet && sum0 > RIVER) {
           rivers = rivers | d.u32(1 << s);
           way = d.u32(s);
         }
@@ -112,8 +103,8 @@ export function createSurvey(root: TgpuRoot, grid: Grid, land: Ground, plan: Pla
         steep = std.max(steep, std.abs(Flood.$.before[j] - level));
         const d1 = downs.$[j];
         if ((d0 & d1 & DROWNED) === 0) {
-          const out = way === d.u32(s) && sums.$[i] > RIVER;
-          const inn = (d1 & 7) === d.u32(s ^ 2) && sums.$[j] > RIVER;
+          const out = way === d.u32(s) && sum0 > RIVER;
+          const inn = (d1 & 7) === d.u32(s ^ 2) && std.atomicLoad(sums.$[j]) > RIVER;
           if (out || inn) rivers = rivers | d.u32(1 << s);
         }
       }
@@ -132,7 +123,7 @@ export function createSurvey(root: TgpuRoot, grid: Grid, land: Ground, plan: Pla
   });
 
   return {
-    initAsync: () => pipelines.compile([brim, sink, drain, push, pull, survey]),
+    initAsync: () => pipelines.compile([brim, sink, drain, flow, survey]),
 
     brim(pass: TgpuComputePass) {
       water.start(pass);
@@ -149,19 +140,11 @@ export function createSurvey(root: TgpuRoot, grid: Grid, land: Ground, plan: Pla
 
     survey(pass: TgpuComputePass) {
       water.bind(pass);
-      ways.start(pass);
-      drain.run(pass);
-      for (let k = 0; k < DOUBLINGS; k++) {
-        ways.bind(pass);
-        push.run(pass);
-        pull.run(pass);
-        ways.swap();
-      }
-      survey.run(pass);
+      for (const each of [drain, flow, survey]) each.run(pass);
     },
 
     destroy() {
-      for (const made of [downsBuffer, sumsBuffer, gainsBuffer, water, ways]) made.destroy();
+      for (const made of [downsBuffer, sumsBuffer, water]) made.destroy();
     },
   };
 }
