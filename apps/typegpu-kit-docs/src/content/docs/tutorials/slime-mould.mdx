@@ -728,10 +728,10 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), and 
    Three rules drive foraging:
 
    - **Hunger:** standing on a flake resets `fed` to `1`; otherwise it drops by `hunger` (`STEP / 6`, so 6 seconds without food). At `0`, the agent sleeps and unfed branches die back while agents wake near fed ones.
-   - **Smell:** below half fed, agents add food scent to their sensor readings — the hungrier they are, the stronger the pull.
+   - **Smell:** below half fed, agents add food scent to their sensor readings; the hungrier they are, the stronger the pull.
    - **Deposit:** drop size scales from `0.3×` when starving to `2×` when fully fed, thickening paths between food sources.
 
-   In `veins`, add `oats.glowAt(uv)` to draw each food marker's core and halo. In `scene.ts`, call `oats.paint(frame.encoder)` after `scatter` — the baker records work only when the flakes change.
+   In `veins`, add `oats.glowAt(uv)` to draw each food marker's core and halo. In `scene.ts`, call `oats.paint(frame.encoder)` after `scatter`: the baker records work only when the flakes change.
 
    Return `settings` (panel values, `write`, and `regrow`) alongside `pointing.press(x, y)` to drop food at a tap using `sheetAt`. Track the last reset in `born` so `agents.grow(sim.time - born, 2)` restarts cleanly on `regrow`.
 

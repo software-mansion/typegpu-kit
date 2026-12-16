@@ -163,7 +163,7 @@ export const areas: readonly Area[] = [
       {
         label: 'Models & characters',
         concept: 'concepts/modules#lifecycle',
-        modules: ['kit/gltf', 'kit/poses', 'kit/impostors'],
+        modules: ['kit/gltf', 'kit/poses', 'kit/impostors', 'kit/splats'],
       },
       {
         label: 'Particles, lines & text',

@@ -1,6 +1,6 @@
 import { d, tgpu } from 'typegpu';
 import { expect, expectTypeOf, it } from 'vitest';
-import { byStage, type Accept, type Checked, type Handle } from '../src/inject.ts';
+import { byStage, type Accept, type Checked, type Produces } from '../src/inject.ts';
 import { recordingRoot } from '../src/testing.ts';
 
 const Rows = d.arrayOf(d.f32);
@@ -35,7 +35,7 @@ it('binds storage read-write in compute and read-only in a vertex stage', () => 
 });
 
 it('keeps accepted inputs and reports every error in a mixed union', () => {
-  type Input = Handle<number>;
+  type Input = Produces<number>;
   type Check<T> = T extends Input ? never : 'supply a handle';
   expectTypeOf<Accept<Input, Check<Input>>>().toEqualTypeOf<Input>();
   expectTypeOf<Accept<Input | number, Check<Input | number>>>().toEqualTypeOf<'supply a handle'>();

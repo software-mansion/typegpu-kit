@@ -58,13 +58,19 @@ it('names the kit constraint at the mistake and contextually types inline hooks'
   }
   expect(found['inputs.ts']).toHaveLength(11);
   expect(found['inputs.ts'][0].message).toContain('sampled: true');
-  expect(found['inputs.ts'][1].message).toContain('Pass a handle with an output getter');
+  expect(found['inputs.ts'][1].message).toContain(
+    'Pass a target or { output } instead of a function',
+  );
   expect(found['inputs.ts'][2].message).toContain('sampled: true');
-  expect(found['inputs.ts'][3].message).toContain('Pass a handle with an output getter');
+  expect(found['inputs.ts'][3].message).toContain(
+    'Pass a target or { output } instead of a function',
+  );
   expect(found['inputs.ts'][4].message).toContain('sampled: true');
   expect(found['inputs.ts'][5].message).toContain('sampled: true');
   expect(found['inputs.ts'][6].message).toContain('sampled: true');
-  expect(found['inputs.ts'][7].message).toContain('Pass a handle with an output getter');
+  expect(found['inputs.ts'][7].message).toContain(
+    'Pass a target or { output } instead of a function',
+  );
   expect(found['inputs.ts'][8].message).toContain('sampled: true');
   expect(found['inputs.ts'][9].message).toContain('"other"');
   expect(found['inputs.ts'][10].message).toContain('"depth24plus"');

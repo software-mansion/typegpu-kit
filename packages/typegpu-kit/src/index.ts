@@ -5,6 +5,7 @@
  * - `@typegpu/kit/gltf` — glTF 2.0 / GLB model reader
  * - `@typegpu/kit/poses` — skeletal animation clip sampling and blending
  * - `@typegpu/kit/impostors` — octahedral billboard impostor baking and drawing
+ * - `@typegpu/kit/splats` — 3D Gaussian splats, SOG v2/v3 and streamed multi-LOD rendering
  * - `@typegpu/kit/coroutines` — frame-driven async coroutines
  * - `@typegpu/kit/video` — video frame textures
  * - `@typegpu/kit/geometry` — procedural meshes and curves
@@ -41,9 +42,9 @@ export {
   unfilled,
   type Accept,
   type Checked,
-  type Handle,
   type Inject,
   type Injectable,
+  type Produces,
 } from './inject.ts';
 
 export * as machines from './machines.ts';

@@ -43,7 +43,7 @@ Give the description `shared` or the parts themselves. For a pipeline of your ow
 
 ## Resources that change
 
-Bind a `Handle<T>` to follow a replacement. A fixed texture uses `{ output: texture }`. For a choice that changes between frames, use `{ get output() { return current; } }`. The group follows the current resources. Switching back to a previous combination reuses its group.
+Bind a `Produces<T>` to follow a replacement. A fixed texture uses `{ output: texture }`. For a choice that changes between frames, use `{ get output() { return current; } }`. The group follows the current resources. Switching back to a previous combination reuses its group.
 
 ## Parts from other packages
 

@@ -5,7 +5,7 @@ import * as passes from '../passes.ts';
 import * as targets from '../targets.ts';
 import type * as profiler from '../profiler.ts';
 import { memo, passInto } from '../memo.ts';
-import type { Handle } from '../inject.ts';
+import type { Produces } from '../inject.ts';
 import { type Depth, type DepthInput, type RenderedInput, type SizeSource } from '../targets.ts';
 import {
   common,
@@ -48,14 +48,14 @@ export interface Options {
    * minus the current UV position. `record` reads it on every call. Default none, which moves
    * every pixel as `camera` moves `depth`, or keeps it in place without both.
    */
-  readonly motion?: Handle<FloatTexture>;
+  readonly motion?: Produces<FloatTexture>;
   /**
    * Supplies sampled scene depth without stencil, or `null` for a picture drawn without depth.
    * Motion then follows the nearest surrounding surface to avoid smearing moving edges over the
    * background. With `null`, motion is read at each pixel. `record` reads depth on every call
    * when you supply `motion`, `camera` or `disocclusion`.
    */
-  readonly depth: (Handle<Depth> & { readonly region?: SizeSource }) | null;
+  readonly depth: (Produces<Depth> & { readonly region?: SizeSource }) | null;
   /**
    * Supplies the scene camera with its preceding view, such as `cameras.orbit`. With `depth`,
    * pixels without renderer-written motion reconstruct motion from depth and camera movement.
@@ -86,7 +86,7 @@ export interface Options {
    * own, or `'alpha'` to read the source's alpha. 0 accumulates as usual; values above 0.9 count
    * as 0.9, so history never drops out. `record` reads it on every call. Default none.
    */
-  readonly reactive?: Handle<FloatTexture> | 'alpha' | null;
+  readonly reactive?: Produces<FloatTexture> | 'alpha' | null;
   /**
    * Sets the format of both histories. `'auto'` takes `'rg11b10ufloat'`, half the size, on a
    * device with `'rg11b10ufloat-renderable'` and without `disocclusion`. Default `'rgba16float'`.
@@ -768,7 +768,7 @@ export function create(root: TgpuRoot, options: Options): Taa {
     get output() {
       if (!enabled) return source.output;
       latest = source.output;
-      screen.fit();
+      if (screen.fit()) fresh = true;
       return parity === 1 ? screen.even.output : screen.odd.output;
     },
 

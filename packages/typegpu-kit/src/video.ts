@@ -11,7 +11,7 @@
 import { common, d, std, tgpu, type TgpuRoot } from 'typegpu';
 import * as bindings from './bindings.ts';
 import { encoderOf, onSettle, type Frame, type Outcome } from './frames.ts';
-import { unfilled, type Handle, type Inject } from './inject.ts';
+import { unfilled, type Inject, type Produces } from './inject.ts';
 import * as pipelines from './pipelines.ts';
 
 /** How a frame of another shape fills the texture. */
@@ -71,7 +71,7 @@ export interface Options {
   readonly fit?: Fit;
 }
 
-export interface Feed extends Handle<ReturnType<typeof createTexture>>, Disposable {
+export interface Feed extends Produces<ReturnType<typeof createTexture>>, Disposable {
   /**
    * Holds the last frame as sRGB-encoded `rgba8unorm`, so a model reads byte values and a lit
    * shader decodes with `srgbToLinear`. Uncovered texels of `'contain'` are transparent black.
@@ -402,7 +402,7 @@ export function live(root: TgpuRoot, options: LiveOptions = {}): LiveView {
   const state = root.createUniform(Orientation, oriented.value);
   const sampler = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
   let bound: GPUExternalTexture | GPUTextureView = nothing;
-  const imported: Handle<GPUExternalTexture | GPUTextureView> = {
+  const imported: Produces<GPUExternalTexture | GPUTextureView> = {
     get output() {
       return bound;
     },

@@ -12,7 +12,7 @@ import * as passes from '../passes.ts';
 import * as pipelines from '../pipelines.ts';
 import type * as profiler from '../profiler.ts';
 
-import { unfilled, type Handle, type Inject } from '../inject.ts';
+import { unfilled, type Inject, type Produces } from '../inject.ts';
 import { memo } from '../memo.ts';
 import { randf } from '@typegpu/noise';
 import * as workgroup from '../workgroup.ts';
@@ -58,7 +58,7 @@ export type LightFrom = (direction: d.v3f) => d.v3f;
  * its centre facing +X and its left quarter facing −Z, as Blender writes it. Its format must be
  * filterable, such as `rgba16float`.
  */
-export type Source = FloatTexture | Handle<FloatTexture> | LightFrom;
+export type Source = FloatTexture | Produces<FloatTexture> | LightFrom;
 
 /** This is a source made ready to bake by `add`. */
 export interface Prepared {

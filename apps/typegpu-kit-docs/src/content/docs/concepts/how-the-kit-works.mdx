@@ -385,7 +385,7 @@ The **seventh rule** is that scenes are described once. Every renderer, the kit'
 
 ## The smallest protocol
 
-The **eighth rule** is to ask for the smallest protocol that does the job, so your own texture, camera or list works wherever the kit's does. A blur reads a `Handle<T>` through `output`. The same blur can read a fixed texture in `{ output: texture }` or a [target](/kit/targets/) such as `screen.hdr` that replaces its texture on resize.
+The **eighth rule** is to ask for the smallest protocol that does the job, so your own texture, camera or list works wherever the kit's does. A blur reads a `Produces<T>` through `output`. The same blur can read a fixed texture in `{ output: texture }` or a [target](/kit/targets/) such as `screen.hdr` that replaces its texture on resize.
 
 <Deep title="Protocols you can hand over">
 

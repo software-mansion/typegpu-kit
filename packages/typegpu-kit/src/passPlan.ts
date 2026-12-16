@@ -1,7 +1,7 @@
 import { d, isTexture, type TgpuRoot, type TgpuCommandEncoder, type TgpuTexture } from 'typegpu';
 import { share, type Shared, type Shareable } from './bindings.ts';
 import { encoderOf, type Frame } from './frames.ts';
-import type { Accept, Handle } from './inject.ts';
+import type { Accept, Produces } from './inject.ts';
 import { textureOfView, type Attachable, type SizeSource, type Spec } from './targets.ts';
 import type {
   AttachmentRef,
@@ -16,7 +16,7 @@ import { recordOf } from './passShaders.ts';
 
 export const token = /* @__PURE__ */ Symbol('output');
 const FITTED = /* @__PURE__ */ Symbol.for('typegpu-kit:target-fitted');
-export interface TargetHandle extends Handle<TgpuTexture> {
+export interface TargetHandle extends Produces<TgpuTexture> {
   readonly name: string;
   readonly spec: Spec;
   readonly format: GPUTextureFormat;
@@ -39,7 +39,7 @@ export type Input = {
   readonly shared?: Shared | readonly (Shareable | Candidate)[];
 };
 type Check<T, Depth extends boolean> = T extends (...args: never[]) => unknown
-  ? 'Pass the attachment handle directly, without a thunk'
+  ? 'Pass a target instead of a function'
   : T extends TargetHandle
     ? T['spec'] extends { render: false }
       ? 'a storage-only target is not an attachment'

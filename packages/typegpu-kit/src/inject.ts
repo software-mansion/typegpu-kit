@@ -17,7 +17,7 @@ import {
 } from 'typegpu';
 
 /** Supplies the current resource when an operation reads `output`. */
-export interface Handle<T> {
+export interface Produces<T> {
   readonly output: T;
 }
 

@@ -19,7 +19,7 @@ import {
 } from 'typegpu';
 import * as bindings from './bindings.ts';
 import type { Timing } from './profiler.ts';
-import type { Accept, Checked, Handle } from './inject.ts';
+import type { Accept, Checked, Produces } from './inject.ts';
 import type { Frame, Outcome } from './frames.ts';
 
 interface Common {
@@ -205,13 +205,13 @@ type DepthFormat = 'depth16unorm' | 'depth24plus' | 'depth32float';
 export type Depth = TgpuTexture<{ size: readonly number[]; format: DepthFormat; sampleCount?: 1 }> &
   SampledFlag;
 
-export type Rendered = Handle<FloatTexture> & { readonly region?: SizeSource | undefined };
+export type Rendered = Produces<FloatTexture> & { readonly region?: SizeSource | undefined };
 
 /** @hidden */
 export type RenderedInput<T> = Accept<
   Rendered,
   T extends (...args: never[]) => unknown
-    ? 'Pass a handle with an output getter instead of a function'
+    ? 'Pass a target or { output } instead of a function'
     : T extends { readonly output: unknown }
       ? T extends Rendered
         ? never
@@ -225,11 +225,11 @@ export type RenderedInput<T> = Accept<
 
 /** @hidden */
 export type DepthInput<T> = Accept<
-  Handle<Depth> & { readonly region?: SizeSource | undefined },
+  Produces<Depth> & { readonly region?: SizeSource | undefined },
   T extends (...args: never[]) => unknown
-    ? 'Pass a handle with an output getter instead of a function'
+    ? 'Pass a target or { output } instead of a function'
     : T extends { readonly output: unknown }
-      ? T extends Handle<Depth>
+      ? T extends Produces<Depth>
         ? never
         : T extends { readonly spec: { readonly sampled: true } }
           ? 'Use a sampled single-sample depth target without stencil'
@@ -297,7 +297,7 @@ export interface Attachable {
   readonly transient: boolean;
 }
 
-export type Target<S extends Spec = Spec, N extends string = string> = Handle<Texture<S>> & {
+export type Target<S extends Spec = Spec, N extends string = string> = Produces<Texture<S>> & {
   /** Key of this target in its `targets.create` declaration. */
   readonly name: N;
   /** Specification passed to `targets.create`. */

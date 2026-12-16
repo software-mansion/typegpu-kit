@@ -1,4 +1,11 @@
-import { passes, pipelines, targets, type Frame, type Handle, type SizeSource } from '@typegpu/kit';
+import {
+  passes,
+  pipelines,
+  targets,
+  type Frame,
+  type Produces,
+  type SizeSource,
+} from '@typegpu/kit';
 import { memo } from '@typegpu/kit/memo';
 import { d, std, tgpu, type TgpuRoot, type TgpuTexture } from 'typegpu';
 import { CARDS, cardOf, Seen } from './sprites.ts';
@@ -151,7 +158,7 @@ const pixelOf = (screen: d.Infer<typeof passes.ScreenVertex>) => {
  * on the cards behind, its cut edges catch the light, and the lamp leaves a warm pool. The
  * shadows blur at the art's resolution, so the print reads two texels a pixel.
  */
-export function createPaper(root: TgpuRoot, options: { art: Handle<Picture>; size: SizeSource }) {
+export function createPaper(root: TgpuRoot, options: { art: Produces<Picture>; size: SizeSource }) {
   const { art, size } = options;
   const mask = { format: 'rgba16float', sampled: true } as const;
   const across = targets.create(root, size, { color: mask });
@@ -162,7 +169,7 @@ export function createPaper(root: TgpuRoot, options: { art: Handle<Picture>; siz
   const blur = (
     label: string,
     shade: (screen: d.Infer<typeof passes.ScreenVertex>) => Seen,
-    read: Handle<Picture>,
+    read: Produces<Picture>,
   ): passes.Drawing<typeof passes.ScreenVertex, Seen> => ({
     label,
     ...passes.fullScreen,

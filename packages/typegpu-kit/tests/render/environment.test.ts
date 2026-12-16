@@ -82,7 +82,7 @@ describe('environment', () => {
     const encoder = root.createCommandEncoder();
     expect(() => sky.bake(encoder, other)).toThrow('this environment');
 
-    // Accepts a Handle<FloatTexture> such as a sampled target and follows resizes without baking eagerly
+    // Accepts a Produces<FloatTexture> such as a sampled target and follows resizes without baking eagerly
     const size = { width: 8, height: 4 };
     const skyTargets = targets.create(root, size, {
       pano: { format: 'rgba16float', sampled: true },

@@ -86,6 +86,7 @@ export type Destination = Attachable & {
   readonly format: FloatFormat;
   readonly output?: { readonly props: { readonly size: readonly number[] } };
   readonly region?: SizeSource;
+  readonly spec?: { readonly format: GPUTextureFormat; readonly samples?: number };
 };
 
 interface CommonOptions {
@@ -209,6 +210,11 @@ export function create(
     if (destination.transient) {
       throw new Error(
         'post.create cannot draw into a transient target. Set transient: false to preserve it.',
+      );
+    }
+    if ((destination.spec?.samples ?? 1) > 1) {
+      throw new Error(
+        'post.create draws into single-sampled targets only; resolve multisampled targets first.',
       );
     }
     const base = effect(root, { ...rest, format: destination.format });

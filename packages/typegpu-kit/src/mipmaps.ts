@@ -19,7 +19,7 @@ import {
 } from 'typegpu';
 import { fill, floatLayers, one, type Filled } from './fill.ts';
 import type { Frame } from './frames.ts';
-import type { Accept, Handle } from './inject.ts';
+import type { Accept, Produces } from './inject.ts';
 import * as pipelines from './pipelines.ts';
 
 /** This type combines four texels, left to right and then top to bottom, into one. */
@@ -57,7 +57,7 @@ export interface Options {
    * depths starts from. It has as many array layers, and blocks past its edge repeat its last
    * texels. Default leaving level 0 to you.
    */
-  source?: Handle<TgpuTexture>;
+  source?: Produces<TgpuTexture>;
 }
 
 /** This type fills a texture's mip levels each time it records. */
@@ -72,16 +72,16 @@ export interface Mipmaps {
 }
 
 type Input<T> = Accept<
-  Handle<TgpuTexture>,
+  Produces<TgpuTexture>,
   T extends (...args: never[]) => unknown
-    ? 'Pass a handle with an output getter instead of a function'
+    ? 'Pass a target or { output } instead of a function'
     : never
 >;
 
-function checkHandle(input: Handle<TgpuTexture>) {
+function checkProduces(input: Produces<TgpuTexture>) {
   if (typeof input !== 'object' || input === null || !('output' in input)) {
     throw new Error(
-      'Pass a texture handle such as { output: texture } or a handle with an output getter.',
+      'Pass a texture producer such as { output: texture } or a target with an output getter.',
     );
   }
 }
@@ -104,15 +104,15 @@ function sampled(from: TgpuTexture, what: string): asserts from is TgpuTexture &
  * @param texture a handle to a 2D float colour texture with `storage` or `render` usage, and `sampled` usage
  * @returns mipmaps that record into the texture
  */
-export function create<T, S = Handle<TgpuTexture>>(
+export function create<T, S = Produces<TgpuTexture>>(
   root: TgpuRoot,
   texture: T & Input<T>,
   options: Options & { source?: S & Input<S> },
 ): Mipmaps;
-export function create(root: TgpuRoot, texture: Handle<TgpuTexture>, options: Options): Mipmaps {
+export function create(root: TgpuRoot, texture: Produces<TgpuTexture>, options: Options): Mipmaps {
   const { combine, source } = options;
-  checkHandle(texture);
-  if (source !== undefined) checkHandle(source);
+  checkProduces(texture);
+  if (source !== undefined) checkProduces(source);
   const conservative = options.coverage === 'conservative';
   if (conservative && combine === mean) {
     throw new Error(

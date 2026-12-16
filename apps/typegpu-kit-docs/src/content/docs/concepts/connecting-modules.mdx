@@ -107,9 +107,9 @@ Particles' `update`, `born`, `died` and `place`, a trail's `width` and `shade`, 
 
 </Deep>
 
-## Handles stay current
+## Live outputs stay current
 
-A canvas resize replaces every texture that follows its size. If a module kept the texture itself, it would go on reading the old one. So a module takes a **handle**, a `Handle<T>`, and reads its `output` each time it records. A [target](/kit/targets/) such as `screen.hdr` is one, and so is another module's result:
+A canvas resize replaces every texture that follows its size. If a module kept the texture itself, it would go on reading the old one. So a module takes a `Produces<T>` and reads its `output` each time it records. A [target](/kit/targets/) such as `screen.hdr` implements it, and so does another module's result:
 
 ```ts twoslash
 import { tgpu } from 'typegpu';

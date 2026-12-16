@@ -39,11 +39,11 @@ Look up each feature here before writing it. Each line names its modules and a f
   - Smooth edges for less work: `post.fxaa`; [fxaa](../../docs/kit/post.md#fxaa), [robot-arm](../../docs/examples/robot-arm/).
   - Glow, tone, colour and `beforeTone`: `bloom`, `tone`, `finish` and its `grade`; [finish](../../docs/kit/finish.md).
   - Light that adapts to the picture: `finish.exposure`; [adapting exposure](../../docs/kit/finish.md#adapting-exposure).
-  - An effect of your own between them: `post.create` with `post.sample` and `post.texel`; [an effect of your own](../../docs/kit/finish.md#an-effect-of-your-own).
+  - An effect of your own between them: `post.create` with `post.sample` and `post.texel`; [post](../../docs/kit/post.md).
   - What surfaces are made of: `materials`, from colours or a model's textures.
   - Sky, stars, light from the surroundings, pure `environment.sky`: `environment`, `environment.sunShown`; [kinetic](../../docs/examples/kinetic/).
   - Lamps, headlights, many small lights and custom `lighting.local`: `lighting` points; [night-market](../../docs/examples/night-market/), [dark scenes](../../docs/recipes/dark-scenes.md).
-  - Pure GPU shading helpers (`octEncode`, `octDecode`, `reconstructWorldPos`, `ggx`): `shading`; [lighting](../../docs/kit/lighting.md).
+  - Pure GPU shading helpers (`octEncode`, `octDecode`, `reconstructWorldPos`, `ggx`): `shading`; [shading](../../docs/kit/shading.md).
   - A lighting hook for only the renderers that read it: `renderer.pipe((cfg) => cfg.with(shading.fog, fog))`.
   - Depth of field: `dof`, or `dof.gather` folded into `finish.create` via `beforeTone`; [a single final pass](../../docs/kit/dof.md#a-single-final-pass), [hex-isle](../../docs/examples/hex-isle/).
   - Water: [fireworks/lake.ts](../../docs/examples/fireworks/lake.ts).
@@ -54,6 +54,8 @@ Look up each feature here before writing it. Each line names its modules and a f
   - Meshes that grow, sway or topple: a kind's `deform`, with `bounds` when culling; [forest/trees.ts](../../docs/examples/forest/trees.ts).
   - Thousands of objects, most off screen: `renderer({ cull: true })`; [forest](../../docs/examples/forest/).
   - Distant trees, crowds or props as cards: `impostors` (`@typegpu/kit/impostors`); [impostors](../../docs/kit/impostors.md), [quiver-trees](../../docs/examples/quiver-trees/).
+  - Gaussian splats (SOG v2/v3, PLY, SPZ, `.splat`, `splats.from`, `splats.group`, GPU `edit`/`shade`): `splats` (`@typegpu/kit/splats`); [splats](../../docs/kit/splats.md), [turntable](../../docs/examples/turntable/).
+  - Streamed multi-LOD Gaussian splats (`lod-meta.json`): `splats.readLod`, `splats.stream`; [streaming multi-LOD](../../docs/kit/splats.md#streaming-multi-lod-scenes), [splat-world](../../docs/examples/splat-world/).
   - A model whose files sit beside it: `gltf.load` (`@typegpu/kit/gltf`); [models in several files](../../docs/kit/gltf.md#models-in-several-files).
   - People, animals, walking characters, and a joint's position on the CPU: `poses` (`@typegpu/kit/poses`); [poses](../../docs/kit/poses.md), [night-market/people.ts](../../docs/examples/night-market/people.ts).
   - Wires, cables, outlines, paths: `lines`; [survey-model/contours.ts](../../docs/examples/survey-model/contours.ts).
@@ -134,14 +136,14 @@ Split by system into files of 100 to 400 lines, as the examples do.
 - Put things that shade alike in one instance set, with per-object values in its kind's fields.
 - Type a fill that several renderers share as `Inject`: `const fill: Inject = (cfg) => cfg.with(dayTime, timeUniform)`.
 
-A module others reuse borrows the root, asks for the smallest protocol (`Handle<T>`, `Frame`, `cameras.View`, `table.List`, `Compile`), and frees only what it made. Accessors made in `create` close over the instance's own resources; `inject()` fills placeholders with `unfilled` defaults; swappable resources go in `bindings.layout(entries).bind(resources)` parts or sampled targets' own `$` and `part`. [Write a module](../../docs/tutorials/write-a-module.md) builds one.
+A module others reuse borrows the root, asks for the smallest protocol (`Produces<T>`, `Frame`, `cameras.View`, `table.List`, `Compile`), and frees only what it made. Accessors made in `create` close over the instance's own resources; `inject()` fills placeholders with `unfilled` defaults; swappable resources go in `bindings.layout(entries).bind(resources)` parts or sampled targets' own `$` and `part`. [Write a module](../../docs/tutorials/write-a-module.md) builds one.
 
 ## GPU code
 
 - Write kernels as `tgpu.computeFn` with `workgroupSize` and a bounds check, then `createComputePipeline` and `dispatchWorkgroups`, rather than guarded compute pipelines.
 - Your recording methods read `frame.encoder` on each call.
 - Factories allocate, `pipelines.compile` compiles (thread `compile` through `initAsync(compile)`), frames record.
-- Pass live textures as handles (`screen.hdr`, `pair.write`, `{ output: tex }`), never functions; call `screen.fit()` before `begin` or `record`.
+- Pass live textures as `Produces<T>` (`screen.hdr`, `pair.write`, `{ output: tex }`), never functions; call `screen.fit()` before `begin` or `record`.
 - Take randomness and noise from `@typegpu/noise` (`randf`, `perlin2d`, `perlin3d`); never hand-write a hash.
 - Store per-object values in buffers; captured constants create separate pipelines.
 - Split uniforms by update rate and write settings only when they change. Keep evolving state on the GPU.
@@ -161,7 +163,7 @@ A module others reuse borrows the root, asks for the smallest protocol (`Handle<
 
 ## Platforms
 
-Before writing code for Safari, Firefox or React Native, read [platforms](../../docs/platforms.md). On React Native, import subpaths such as `@typegpu/kit/frames`, and flat helpers from theirs, such as `@typegpu/kit/inject`. Specialist modules live on subpaths: `@typegpu/kit/gltf`, `@typegpu/kit/video`, `@typegpu/kit/impostors`, `@typegpu/kit/coroutines`, `@typegpu/kit/poses`, `@typegpu/kit/geometry`, `@typegpu/kit/debug`.
+Before writing code for Safari, Firefox or React Native, read [platforms](../../docs/platforms.md). On React Native, import subpaths such as `@typegpu/kit/frames`, and flat helpers from theirs, such as `@typegpu/kit/inject`. Specialist modules live on subpaths: `@typegpu/kit/gltf`, `@typegpu/kit/video`, `@typegpu/kit/impostors`, `@typegpu/kit/splats`, `@typegpu/kit/coroutines`, `@typegpu/kit/poses`, `@typegpu/kit/geometry`, `@typegpu/kit/debug`.
 
 ## Testing
 

@@ -3,7 +3,7 @@ import * as cameras from '../cameras.ts';
 import * as pipelines from '../pipelines.ts';
 import * as targets from '../targets.ts';
 import * as profiler from '../profiler.ts';
-import type { Handle, Inject } from '../inject.ts';
+import type { Inject, Produces } from '../inject.ts';
 import { memo, passInto } from '../memo.ts';
 import { type SizeSource, type Depth, type DepthInput, type RenderedInput } from '../targets.ts';
 import {
@@ -72,7 +72,7 @@ export type Lens = LensBase &
   (
     | {
         readonly camera: cameras.View;
-        readonly depth: Handle<Depth> & { readonly region?: SizeSource };
+        readonly depth: Produces<Depth> & { readonly region?: SizeSource };
         readonly radius?: Radius;
         /** Enables `aim` and sets its pull per second. Default false. */
         readonly autofocus?: boolean | { readonly pull?: number };
@@ -374,11 +374,11 @@ type CheckedLens<S, D> = Omit<LensBase, 'source'> & { readonly source: S & Rende
  * preparation passes. Only `create` records a separate composite.
  * @returns depth of field you record every frame and destroy
  */
-export function create<S, D = Handle<Depth>>(
+export function create<S, D = Produces<Depth>>(
   root: TgpuRoot,
   options: CheckedLens<S, D> & { autofocus: true | object },
 ): Dof & Autofocus;
-export function create<S, D = Handle<Depth>>(root: TgpuRoot, options: CheckedLens<S, D>): Dof;
+export function create<S, D = Produces<Depth>>(root: TgpuRoot, options: CheckedLens<S, D>): Dof;
 export function create(root: TgpuRoot, options: Lens): Dof {
   return build(root, options, true);
 }
@@ -388,11 +388,11 @@ export function create(root: TgpuRoot, options: Lens): Dof {
  *
  * @returns a lens you record before the final pass and destroy after use
  */
-export function gather<S, D = Handle<Depth>>(
+export function gather<S, D = Produces<Depth>>(
   root: TgpuRoot,
   options: CheckedLens<S, D> & { autofocus: true | object },
 ): Gather & Autofocus;
-export function gather<S, D = Handle<Depth>>(root: TgpuRoot, options: CheckedLens<S, D>): Gather;
+export function gather<S, D = Produces<Depth>>(root: TgpuRoot, options: CheckedLens<S, D>): Gather;
 export function gather(root: TgpuRoot, options: Lens): Gather {
   return build(root, options, false);
 }

@@ -1,4 +1,4 @@
-import { cameras, type Frame, type Handle, type targets } from '@typegpu/kit';
+import { cameras, type Frame, type Produces, type targets } from '@typegpu/kit';
 import { memo } from '@typegpu/kit/memo';
 import { common, d, std, tgpu, type TgpuRoot } from 'typegpu';
 
@@ -11,7 +11,7 @@ const BRIGHT = 4;
 export function createDepthView(
   root: TgpuRoot,
   view: cameras.View,
-  options: { format: GPUTextureFormat; depth: Handle<targets.Depth> },
+  options: { format: GPUTextureFormat; depth: Produces<targets.Depth> },
 ) {
   const { format, depth } = options;
   const fragment = tgpu.fragmentFn({

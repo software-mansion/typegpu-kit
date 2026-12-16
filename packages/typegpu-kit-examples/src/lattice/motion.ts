@@ -1,4 +1,4 @@
-import { taa, type Frame, type Handle } from '@typegpu/kit';
+import { taa, type Frame, type Produces } from '@typegpu/kit';
 import { memo } from '@typegpu/kit/memo';
 import { common, d, std, tgpu, type TgpuRoot, type TgpuTexture } from 'typegpu';
 
@@ -13,7 +13,7 @@ const SCALE = 1;
  */
 export function createMotionView(
   root: TgpuRoot,
-  options: { format: GPUTextureFormat; motion: Handle<TgpuTexture & { usableAsSampled: true }> },
+  options: { format: GPUTextureFormat; motion: Produces<TgpuTexture & { usableAsSampled: true }> },
 ) {
   const { format, motion } = options;
   const fragment = tgpu.fragmentFn({

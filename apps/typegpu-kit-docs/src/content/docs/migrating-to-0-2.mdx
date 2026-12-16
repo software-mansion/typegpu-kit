@@ -18,8 +18,8 @@ TypeGPU Kit 0.2 trims the root `@typegpu/kit` barrel from 49 namespaces to 36, m
 | `fxaa`                                 | [`post.fxaa`](/kit/post/#fxaa)                                                     | Merged into `post`.                                                   |
 | `pointShadow`                          | [`lighting.pointShadow`](/kit/lighting/#point-and-spot-shadows)                    | `lighting.create` also accepts inline `pointShadow: { count, size }`. |
 | `font`, `typeset`                      | [`text`](/kit/text/) (`text.font`, `text.read`, `text.metrics`, `text.typesetter`) | `@typegpu/kit/fontBaker` stays a separate build-time entry.           |
-| `@typegpu/kit/render/octahedral`       | [`shading.octEncode`](/kit/lighting/), `shading.octDecode`                         | Moved into `shading`.                                                 |
 | `liveLists` (`@typegpu/kit/liveLists`) | [`lists`](/kit/lists/) (`@typegpu/kit/lists`)                                      | Adds `mode: 'append'`, input-list filtering and `Draws` views.        |
+| `CameraBase` (on `cameras`)            | [`cameras.View`](/kit/cameras/)                                                    | Renamed camera base interface.                                        |
 
 ### Specialist subpaths moved off root
 
@@ -35,27 +35,28 @@ These modules keep their APIs and now import from their dedicated subpaths:
 
 ### Removed helpers
 
-- **Translucency WBOIT helper on `passes`** — replaced by composable MRT `outputs` on [`passes.create`](/kit/passes/#outputs).
-- **`encoderSubmit` and `pump()`** — replaced by [`frames.manual()`](/kit/frames/#an-encoder-you-own) and mandatory `frame.onSettle(...)`.
-- **`compileLimit`** — replaced by scoped [`pipelines.compile`](/kit/pipelines/#compiling) with `maxInFlight` and `signal`.
-- **`post/source`** — folded into [`post`](/kit/finish/#an-effect-of-your-own) and [`targets`](/kit/targets/) (`Rendered`, `Handle<T>`).
+- **Weighted-blended OIT (`Description.composite`, `accumulation` and `revealage` on `passes`):** removed with no built-in replacement. Build custom multi-output transparency with MRT `outputs` on [`passes.create`](/kit/passes/#outputs), or sort translucent geometry with [`sorter`](/kit/sorter/).
+- **`encoderSubmit` and `pump()`:** replaced by [`frames.manual()`](/kit/frames/#an-encoder-you-own) and mandatory `frame.onSettle(...)`.
+- **`of` on `mipmaps`:** removed; pass a target handle directly to [`mipmaps.create`](/kit/images/#mipmaps).
+- **`post/source`:** folded into [`post`](/kit/post/) and [`targets`](/kit/targets/) (`Rendered`, `Produces<T>`).
 
 ## Targets
 
-Every key in `targets.create` is now a stable target handle (`screen.hdr`) carrying `.view`, `.output`, `.format`, `.revision`, `.region`, `.part` and `.$`. Use `targets.HDR` and `targets.DEPTH` for common sampled specs, `targets.pair` for ping-pong buffers and `targets.resolution` for dynamic resolution.
+Every key in `targets.create` is now a stable target handle (`screen.hdr`) carrying `.view`, `.output`, `.format`, `.revision`, `.region`, `.part`, `.levels`, `.layers`, `.spec`, `.transient` and `.$`. The old grouped records (`screen.views`, `screen.textures`, `screen.levels`, `screen.layers`, `screen.regions`, `screen.specs`, `screen.transient`) are removed. Use `targets.HDR` and `targets.DEPTH` for common sampled specs, `targets.pair` for ping-pong buffers and `targets.resolution` for dynamic resolution.
 
 ```ts title="0.1"
 const screen = targets.create(root, surface, {
   hdr: { format: 'rgba16float', sampled: true },
   depth: { format: 'depth24plus', sampled: true },
 });
-const view = screen.view('hdr');
-const tex = screen.texture('hdr');
+const view = screen.views.hdr;
+const tex = screen.textures.hdr;
+const mips = mipmaps.create(root, () => screen.textures.hdr, { combine: mipmaps.mean });
 const res = dynamicResolution.create(timer, { budget: 8 });
 ```
 
 ```ts twoslash title="0.2"
-import { profiler, targets, type Frame, type Surface } from '@typegpu/kit';
+import { mipmaps, profiler, targets, type Frame, type Surface } from '@typegpu/kit';
 import type { TgpuRoot } from 'typegpu';
 declare const root: TgpuRoot;
 declare const surface: Surface;
@@ -72,6 +73,7 @@ const screen = targets.create(root, surface, {
 
 const view = screen.hdr.view;
 const tex = screen.hdr.output;
+const mips = mipmaps.create(root, screen.hdr, { combine: mipmaps.mean });
 const ping = targets.pair(screen.a, screen.b);
 frame.onSettle(ping.swap);
 const res = targets.resolution(timer, { budget: 8 });
@@ -79,26 +81,26 @@ const res = targets.resolution(timer, { budget: 8 });
 
 ## Passes
 
-`passes.create` now takes a single declarative plan object instead of `(root, targets, attachments, options)`. Passing `camera: view` injects the camera and derives reversed depth automatically. Use `depthTest` for read-only depth, `scene.outputs.<name>` tokens with `without` and `instead`, and `scene.out` plus `...scene.state` for native pipelines.
+`passes.create` now takes a single declarative plan object instead of `(root, targets, writes, options)`. Passing `camera: view` injects the camera and derives reversed depth automatically. Use `depthTest` for read-only depth, `scene.outputs.<name>` tokens with `without(ref)` and `instead(ref, write)` (replacing the old record form and `into.writes`), and `scene.out` plus `...scene.state` for native pipelines.
 
 ```ts title="0.1"
 const scene = passes
   .create(
     root,
     screen,
-    [
-      passes.color('hdr', { clear: [0, 0, 0, 1] }),
-      passes.depth('depth', { clear: 0, compare: 'greater' }),
-      passes.output('motion', taa.motion),
-    ],
-    { shared: [occlusion.part], jitter: aa.jitter },
+    { color: passes.color, depth: passes.depth, motion: taa.motion },
+    {
+      clearColor: [0, 0, 0, 1],
+      shared: { ao: occlusion.part },
+      jitter: aa.jitter,
+    },
   )
   .pipe(view.inject())
   .pipe(occlusion.inject())
   .beneath(light.inject());
 
 const overlay = passes
-  .create(root, screen, [passes.color('hdr'), passes.depthTest('depth')])
+  .create(root, screen, { color: passes.color }, { depthTest: 'depth' })
   .pipe(view.inject());
 
 const noMotion = scene.without('motion');
@@ -158,15 +160,14 @@ const native = root.pipe(scene.inject()).createRenderPipeline({
 
 ## Bindings and shared parts
 
-Mutating bind-group registries are replaced by immutable `bindings.layout(entries).bind(resources)` parts composed with `bindings.share`. Passing a module with `{ part, inject }` (such as `ao`, `dof.gather` or a sampled target) in `shared` binds its resources and composes its `inject()` in one step.
+`Part.bind(resources, message?)` now takes an optional error string instead of `{ unshared }`, and `bindings.share(root, list)` takes an array of parts or shareable modules instead of a keyed record. Passing a module with `{ part, inject }` (such as `ao`, `dof.gather` or a sampled target) in `shared` binds its resources and composes its `inject()` in one step.
 
 ```ts title="0.1"
-const group = bindings.create(root, {
-  depth: { texture: d.textureDepth2d() },
-});
-const scene = passes
-  .create(root, screen, [...], { shared: [occlusion.part] })
-  .pipe(occlusion.inject());
+const part = bindings
+  .layout({ params: { uniform: Params } })
+  .bind({ params: uniform }, { unshared: 'params not shared' });
+
+const shared = bindings.share(root, { ao: occlusion.part, params: part });
 ```
 
 ```ts twoslash title="0.2"
@@ -189,15 +190,15 @@ const shared = bindings.share(root, [screen.depth, occlusion, part]);
 
 ## Uniform `camera` option and handle-only texture inputs
 
-Every camera-taking factory (`ao`, `picker`, `taa`, `dof`, `particles`, `trails`, `lines` and `passes`) now takes `camera` in its options object instead of positionally. Every texture input takes a `Handle` (`screen.hdr`, `screen.depth`, `aa`, `feed`) directly — passing a `() => texture` thunk is a compile-time error.
+Every camera-taking factory (`ao`, `picker`, `taa`, `dof`, `particles`, `trails`, `lines` and `passes`) now takes `camera` in its options object instead of positionally. Every texture input takes a `Produces<T>` (`screen.hdr`, `screen.depth`, `aa`, `feed` or `{ output: tex }`) directly: passing a `() => texture` thunk is a compile-time error.
 
 ```ts title="0.1"
-const occlusion = ao.create(root, view, { depth: () => early.texture('depth') });
+const occlusion = ao.create(root, view, { depth: () => early.textures.depth });
 const hits = picker.create(root, view, { capacity: 64, size, position });
 const aa = taa.create(root, {
-  source: () => screen.texture('hdr'),
-  depth: () => screen.texture('depth'),
-  motion: () => screen.texture('motion'),
+  source: () => screen.textures.hdr,
+  depth: () => screen.textures.depth,
+  motion: () => screen.textures.motion,
 });
 ```
 
@@ -233,42 +234,47 @@ const aa = taa.create(root, {
 });
 ```
 
-## Frames and compilation
+## Frames, settlement and `Frame`-only recording methods
 
-`frames.manual()` replaces `encoderSubmit` and `pump()` when your own code owns the command encoder, and `pipelines.compile` replaces global `compileLimit` with per-call concurrency and cancellation.
+- **`frames.manual()`** replaces `encoderSubmit` and `pump()` when your own code owns the command encoder. Pass running time in seconds (for example `performance.now() / 1000`), not `dt`.
+- **`Frame` vs `LoopFrame`:** `submit()` moved onto `LoopFrame`; `frames.create`'s old `Recorder` type is gone. Custom `Frame` implementations must now provide `onSettle` and `with`.
+- **Instance methods that now require a `Frame` (no bare encoder):** `read.capture(frame)`, `timer.capture(frame)`, `timer.writes(frame)`, `feed.record(frame)`, `sparks.spawn(pass, frame)`, `flight.flush(frame)` and `flight.step(pass, frame)`.
 
 ```ts title="0.1"
 const encoder = root.createCommandEncoder();
 read.capture(encoder);
+timer.capture(encoder);
 encoder.submit();
 read.pump();
+timer.pump();
 
-await Promise.all([a.initAsync(), b.initAsync()]);
+sparks.spawn(compute);
+flight.flush();
+flight.step(compute);
+const timing = pass.writes();
 ```
 
 ```ts twoslash title="0.2"
-import { frames, pipelines, readback } from '@typegpu/kit';
+import { frames, profiler, readback } from '@typegpu/kit';
 import { d, type TgpuRoot } from 'typegpu';
 declare const root: TgpuRoot;
-declare const dt: number;
-declare const a: { initAsync(): Promise<void> };
-declare const b: { initAsync(): Promise<void> };
 const buf = root.createBuffer(d.arrayOf(d.f32, 4)).$usage('storage');
 const read = readback.create(root, buf);
-const abort = new AbortController();
+const timer = profiler.create(root, { capacity: 1 });
+const pass = timer.timer('scene');
 // ---cut---
 const host = frames.manual();
-const frame = host.begin(root.createCommandEncoder(), dt);
+const frame = host.begin(root.createCommandEncoder(), performance.now() / 1000);
+const timing = pass.writes(frame);
 read.capture(frame);
+timer.capture(frame);
 frame.encoder.submit();
 host.settle(frame, 'submitted'); // pass 'discarded' if the encoder is abandoned
-
-await pipelines.compile([a, b], { maxInFlight: 2, signal: abort.signal });
 ```
 
 ## Tables, lists, machines and borrowed rendering
 
-`table` no longer exposes a top-level `alive` property; always spread `...rows.live()`. `lists` replaces `liveLists` and adds `mode: 'append'` and input-list filtering via `list: upstream.group(0)`. State machines expose `lists.<state>` directly with optional per-state indirect `draws`. Borrowed rendering connects `instances.from` with `meshPool.source`, and trails use `trails.Paths` and `trails.drawOf`.
+`table` no longer exposes a top-level `alive` property; always spread `...rows.live()`. `lists` replaces `liveLists` and adds `mode: 'append'` and input-list filtering via `list: upstream.group(0)`. State machines rename `listed` to `lists` with optional per-state indirect `draws`. Borrowed rendering connects `instances.from` with `meshPool.source`, and trails use `trails.Paths` and `trails.drawOf`.
 
 ```ts title="0.1"
 const live = liveLists.create(root, {
@@ -280,7 +286,7 @@ const flight = machines.create(root, Flight, {
   step: 1 / 60,
   lists: [Flight.flying],
 });
-flight.list(Flight.flying).dispatch(pass);
+flight.listed.flying.dispatch(pass);
 ```
 
 ```ts twoslash title="0.2"
@@ -338,20 +344,28 @@ const birds = instances.from(root, boids, {
 
 - **`post.create({ target })`** draws straight into a colour target handle (no manual format or view argument) and chains as `Rendered`.
 - **`dof.gather`** fuses depth-of-field compositing into `finish.create` through `shared: [lens]` and `beforeTone: lens.composite`, avoiding an extra full-resolution target and pass. Autofocus is now opt-in (`autofocus: true`).
-- **`ao.from`** lets you supply custom depth and projection functions; `occlusion.sampleAt(uv, distance)` replaces the old `at` method on an AO instance so it no longer collides with `ao.at(position)`.
+- **`ao.from`** lets you supply custom depth and projection functions, and `occlusion.sampleAt(uv, distance)` reads screen-space occlusion directly.
+- **`shading.octEncode` and `shading.octDecode`** live on [`shading`](/kit/shading/#deferred-shading) for deferred normal packing.
 - **`sky.occluded`** is instance-bound on the environment handle, so ambient hooks no longer need `pipe(sky.inject())`.
-- **`lighting.create`** accepts `pointShadow: { count, size }` inline, matching `shadow`.
+- **`lighting.create`** accepts `pointShadow: { count, size }` inline (replacing `pointShadow.define`), and the point shadow handle's `resize` is now `setSize`.
 - **Blend strings** on `particles`, `trails`, `lines` and `text` use Porter-Duff names (`'over' | 'add' | 'opaque'`) in place of `'translucent'`. `instances` keeps `'opaque' | 'translucent' | 'clear'`.
 
 ```ts title="0.1"
-const blur = dof.create(root, { source: aa, depth: () => screen.texture('depth'), camera: view });
-const eye = exposure.create(root, { source: blur });
-const final = finish.create(root, { format: 'rgba8unorm', source: blur, exposure: eye });
-const smooth = fxaa.create(root, { format: surface.format, source: () => screen.texture('ldr') });
+const blur = dof.create(root, view, {
+  source: () => aa.output,
+  depth: () => screen.textures.depth,
+});
+const eye = exposure.create(root, { source: () => blur.output });
+const final = finish.create(root, {
+  format: 'rgba8unorm',
+  source: () => blur.output,
+  exposure: eye,
+});
+const smooth = fxaa.create(root, { format: surface.format, source: () => screen.textures.ldr });
 
 const light = lighting.create(root, {
   points: { table: lamps },
-  pointShadow: pointShadow.create({ count: 2, size: 512 }),
+  pointShadow: pointShadow.define({ count: 2, size: 512 }),
   shading: {
     ambient: tgpu
       .fn((m, p) => {
@@ -361,8 +375,13 @@ const light = lighting.create(root, {
       .pipe(sky.inject()),
   },
 });
+light.pointShadow.resize(1024);
 
-const sparks = particles.create(root, { capacity: 1024, step: 1 / 60, blend: 'translucent' });
+const sparks = particles.create(root, view, {
+  capacity: 1024,
+  step: 1 / 60,
+  blend: 'translucent',
+});
 ```
 
 ```ts twoslash title="0.2"
@@ -425,7 +444,7 @@ const smooth = post.fxaa(root, { format: surface.format, source: screen.ldr });
 
 const light = lighting.create(root, {
   points: { table: lamps },
-  pointShadow: { count: 2, size: 512 },
+  pointShadow: { count: 2, size: 512, resizable: true },
   shading: {
     ambient: (m, p) => {
       'use gpu';
@@ -433,6 +452,7 @@ const light = lighting.create(root, {
     },
   },
 });
+light.pointShadow.setSize(1024);
 
 const customAo = ao.from(root, {
   region: screen.depth.region,
@@ -455,6 +475,7 @@ const customAo = ao.from(root, {
 });
 
 const sparks = particles.create(root, {
+  camera: view,
   capacity: 1024,
   step: 1 / 60,
   blend: 'over',

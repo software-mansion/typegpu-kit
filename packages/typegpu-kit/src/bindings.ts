@@ -22,13 +22,13 @@ import {
   type TgpuComputePass,
   type TgpuRenderCommands,
 } from 'typegpu';
-import type { Handle, Inject } from './inject.ts';
+import type { Inject, Produces } from './inject.ts';
 
 export type Entries = Record<string, TgpuLayoutEntry>;
 
 /** Takes each resource directly or through a handle that supplies its current value. */
 export type Inputs<E extends Entries> = {
-  readonly [K in keyof E]: LayoutEntryToInput<E[K]> | Handle<LayoutEntryToInput<E[K]>>;
+  readonly [K in keyof E]: LayoutEntryToInput<E[K]> | Produces<LayoutEntryToInput<E[K]>>;
 };
 
 /** Provides shader access to the entries of a layout. */

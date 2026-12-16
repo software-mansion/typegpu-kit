@@ -495,6 +495,12 @@ it.runIf(guided.length > 0).each(guided)(
   'labels the steps of %s, which all set the same settings',
   (_name, attributes) => {
     const steps = attributes.steps as SceneStep[];
+    const allowed = new Set(['label', 'values', 'note', 'code']);
+    for (const step of steps) {
+      for (const key of Object.keys(step)) {
+        expect(allowed.has(key), `unexpected step key '${key}'`).toBe(true);
+      }
+    }
     const labels = steps.map((step) => step.label);
     expect(labels.every(Boolean)).toBe(true);
     expect(new Set(labels).size).toBe(labels.length);

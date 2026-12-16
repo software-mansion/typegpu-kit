@@ -4,11 +4,14 @@ description: Sort a buffer of keys on the GPU, carrying a payload such as indice
 modules: [kit/sorter]
 ---
 
+import Hidden from '../../../components/album/Hidden.astro';
 import RadixPasses from '../../../components/viz/RadixPasses.astro';
 
 Blended splats and particles draw back to front, so their order changes whenever the camera moves. A list drawn by depth, or rows grouped by a cell or a material, needs the same thing: keys a kernel wrote, sorted, with the index of each key's row beside it. `sorter.create` sorts a buffer of keys in a compute pass of your frame, and moves a payload buffer with them. Keys that compare equal keep their order.
 
-<RadixPasses />
+<Hidden card="splat-world">
+  <RadixPasses />
+</Hidden>
 
 ```ts twoslash
 import { d, tgpu, type TgpuComputePipeline } from 'typegpu';

@@ -60,7 +60,7 @@ A few entries need optional peers:
 
 The packages ship built JavaScript, so leave them to Vite's dependency prebundling, and add no `resolve.dedupe`. If you exclude them from `optimizeDeps` while TypeGPU stays prebundled, the page loads two copies of TypeGPU. It warns "Found duplicate TypeGPU version", then fails on its first schema.
 
-Import [glTF](/kit/gltf/), [video](/kit/video/), [impostors](/kit/impostors/), [poses](/kit/poses/) and [coroutines](/kit/coroutines/) from their own subpaths. For example, use `import * as gltf from '@typegpu/kit/gltf'`.
+Import [glTF](/kit/gltf/), [video](/kit/video/), [impostors](/kit/impostors/), [poses](/kit/poses/), [splats](/kit/splats/) and [coroutines](/kit/coroutines/) from their own subpaths. For example, use `import * as gltf from '@typegpu/kit/gltf'`.
 
 Vite leaves out the members of a kit namespace that your code never reads. esbuild keeps every member of a namespace you import from `@typegpu/kit`. In an esbuild build, import members from the module's subpath instead:
 
@@ -136,16 +136,16 @@ The [surface page](/kit/web/) draws the same first frame on a React Native canva
 
 0.2.0 is a pre-1.0 breaking release that consolidates namespaces, unifies options and updates the pass and frame contracts. Upgrading from 0.1.x? See [Migrating to 0.2](/migrating-to-0-2/) for the complete import map and before-and-after code.
 
-Each kit minor runs on one TypeGPU minor, the one its peer range names. A patch release changes nothing you call. Across 0.x minors from 0.2 onwards, the kit aims to change only in three ways, and each release lists every change:
+Each kit minor runs on one TypeGPU minor, the one its peer range names. A patch release is additive and changes nothing you call. While on 0.x, minor releases may still reshape APIs when it makes the kit cleaner, and each release lists its changes:
 
-- **The contract changes only by addition.** Your own modules and scenes are written against it:
+- **Core protocols:** tracked in the contract snapshot so changes stay deliberate:
   - [`frames`](/kit/frames/), `Frame`, `LoopFrame`, `Outcome` and `owner`, with the helpers `Inject`, `Injectable`, `byStage`, `unfilled`, `Checked` and `Accept`
   - the [drawing contract](/kit/passes/#drawings) of `passes`, including `Drawing`, `Compound`, `Into`, `Built`, `Drawn`, `Output`, `OutputRef` and `passes.output`
-  - `cameras.View`, `cameras.current`, `cameras.project` and the `Camera` schema, along with `Handle`, `FloatTexture`, `Rendered` and `post.Pixel`
+  - `cameras.View`, `cameras.current`, `cameras.project` and the `Camera` schema, along with `Produces`, `FloatTexture`, `Rendered` and `post.Pixel`
   - `table.Live`, `table.List`, `table.Rows`, `Compile` and `Warmable`, the [hosting](/kit/web/#hosting) types `Scene`, `CreateScene` and `Surface`, and the recorder in [`@typegpu/kit/testing`](/kit/testing/)
   - how every module behaves: the root comes first and is borrowed, `destroy()` frees only what the factory made, `initAsync()` is optional, and `inject()` can be called any number of times
-- **A module keeps its import path, namespace, factory names and recording methods.** Its options, defaults, other members and looks can change. So can the shader-side hooks of `shading` and `lighting`. A lit module of your own therefore targets one kit minor.
-- **A module whose card says `unstable` can change in any way**, as can `@typegpu/kit/geometry` and `@typegpu/kit/debug`.
+- **Modules:** a module's options, defaults, helpers and shader-side hooks of `shading` and `lighting` can evolve between 0.x minors. A lit module of your own targets one kit minor.
+- **Unstable modules:** a module whose card says `unstable` can change in any way, as can `@typegpu/kit/geometry` and `@typegpu/kit/debug`.
 
 Generated WGSL, the exact commands a frame records and how a picture looks can change in any release.
 

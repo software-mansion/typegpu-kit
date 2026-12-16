@@ -22,16 +22,15 @@ import * as web from '@typegpu/kit/web';
 const root = await tgpu.init();
 const surface = web.surface(root, document.querySelector('canvas')!);
 const screen = targets.create(root, surface, { hdr: { format: 'rgba16float', sampled: true } });
-const source = () => screen.textures.hdr;
 
-const glow = bloom.create(root, { source });
-const final = finish.create(root, { format: surface.format, source, glow });
+const glow = bloom.create(root, { source: screen.hdr });
+const final = finish.create(root, { format: surface.format, source: screen.hdr, glow });
 
 frames.animate(
   frames.create(root, (frame) => {
     screen.fit();
 
-    const scene = frame.encoder.beginRenderPass({ colorAttachments: { view: screen.views.hdr } });
+    const scene = frame.encoder.beginRenderPass({ colorAttachments: { view: screen.hdr.view } });
     // the scene, in linear colour
     scene.end();
 
@@ -61,8 +60,9 @@ tsover, TypeGPU's fork of TypeScript, is optional. It type-checks vector operato
 in your `'use gpu'` functions. With plain TypeScript, write them as functions, such as
 `std.mul(a, b)`. The web entries need neither tsover nor React.
 
-[Setting up a project](https://docs.swmansion.com/typegpu-kit/getting-started/#setting-up-a-project)
-covers the bundler plugin and React Native.
+[Setting up a project](https://docs.swmansion.com/typegpu-kit/setup/#setting-up-a-project)
+covers the bundler plugin and React Native. Upgrading from 0.1? See
+[Migrating to 0.2](https://docs.swmansion.com/typegpu-kit/migrating-to-0-2/).
 
 ## A frame
 
@@ -82,9 +82,10 @@ the final pass. Then it submits once.
 - **Data on the GPU:** tables of rows, live lists, state machines, a neighbour grid, workgroup
   reduce and scan, and a radix sort.
 - **Reading back:** buffer readback, event counters, a picker and dynamic resolution.
-- **Rendering:** shapes, a mesh pool that holds them and glTF models, instances, impostors, skinned
-  poses, lines with joins, caps and dashes, lighting with a sun, sky, fog, point lights and
-  shadows, environment light, physically based shading and materials, and ambient occlusion.
+- **Rendering:** shapes, a mesh pool that holds them and glTF models, instances, Gaussian splats
+  (PLY, SPZ, SOG v2/v3 and streamed multi-LOD), impostors, skinned poses, lines with joins, caps
+  and dashes, lighting with a sun, sky, fog, point lights and shadows, environment light, physically
+  based shading and materials, and ambient occlusion.
 - **Post-processing:** bloom, auto exposure, FXAA, TAA, depth of field, and a final pass with
   tone curves, grading, a vignette and dither.
 - **Particles and text:** particles with your own update and shading, trails, and MSDF text from

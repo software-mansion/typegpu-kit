@@ -5,7 +5,7 @@ import * as pipelines from '../pipelines.ts';
 import * as targets from '../targets.ts';
 import * as profiler from '../profiler.ts';
 import { type Depth, type DepthInput, type SizeSource } from '../targets.ts';
-import type { Accept, Handle, Inject } from '../inject.ts';
+import type { Accept, Inject, Produces } from '../inject.ts';
 import { memo, passInto } from '../memo.ts';
 import { onSettle, encoderOf, type Frame, type Outcome } from '../frames.ts';
 import { octDecode, octEncode } from './shading.ts';
@@ -47,11 +47,11 @@ export type Occlusion = TgpuTexture<{ size: [number, number]; format: 'rg16float
 
 /** @hidden */
 type NormalInput<T> = Accept<
-  Handle<Normal> | undefined,
+  Produces<Normal> | undefined,
   T extends (...args: never[]) => unknown
-    ? 'Pass a handle with an output getter instead of a function'
+    ? 'Pass a target or { output } instead of a function'
     : T extends { readonly output: unknown }
-      ? T extends Handle<Normal>
+      ? T extends Produces<Normal>
         ? never
         : T extends { readonly spec: { readonly sampled: true } }
           ? 'Use a sampled single-sample rg16float target'
@@ -68,12 +68,12 @@ export interface Options extends CommonOptions {
    * Supplies a sampled depth texture drawn before shading, such as a half-resolution prepass.
    * `record` reads it on every call. Its size sets the size of the occlusion.
    */
-  readonly depth: Handle<Depth> & { readonly region?: SizeSource };
+  readonly depth: Produces<Depth> & { readonly region?: SizeSource };
   /**
    * Supplies the texture written by the `ao.normal` output in the same pass as `depth`.
    * `record` reads it on every call. Default none, which takes normals from depth.
    */
-  readonly normal?: Handle<Normal>;
+  readonly normal?: Produces<Normal>;
 }
 
 export interface FromOptions extends CommonOptions {

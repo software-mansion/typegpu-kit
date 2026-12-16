@@ -98,6 +98,7 @@ const whole = /* @__PURE__ */ Symbol('whole');
 /**
  * Identifies views that belong to the same batch.
  *
+ * @hidden
  * @param target a frame, a view of it or an encoder
  * @returns the original frame or the bare encoder unchanged
  */
@@ -118,6 +119,7 @@ let active: { encoder: TgpuCommandEncoder | undefined } | undefined;
 /**
  * Guards queue writes against changing data a pass in the same batch already reads.
  *
+ * @hidden
  * @param message the error to throw on a conflicting write
  * @returns a function that tracks reads and rejects conflicting uploads
  */

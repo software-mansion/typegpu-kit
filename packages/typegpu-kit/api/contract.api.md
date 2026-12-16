@@ -1,8 +1,8 @@
 # The contract
 
-These declarations change only by addition. A release can add an optional member, an overload or
-a name, and removes or changes nothing here. `tests/contract.test.ts` prints them from the source
-and fails on any difference. Accept an addition with
+Snapshot of the kit's core protocols. `tests/contract.test.ts` prints them from the source
+and fails on any unexpected diff so public surface changes stay deliberate in review. Patch
+releases stay additive; 0.x minors may reshape APIs. Update the snapshot with
 `pnpm vitest run --project='!*(gpu)' -u packages/typegpu-kit/tests/contract.test.ts`.
 
 ## frames.ts
@@ -80,9 +80,13 @@ export declare const unfilled: (what: string, instance: string, origin: string) 
 
 export type Checked<O, S> = O extends S ? O extends KnownOptions<O, S> ? O : KnownOptions<O, S> : S;
 
+type KnownOptions<T, S> = {
+    readonly [K in keyof T]: K extends KeysOf<NonNullable<S>> ? Known<T[K], PropOf<NonNullable<S>, K>> : `${K & string} is not an option here`;
+};
+
 export type Accept<T, E> = [E] extends [never] ? T : E;
 
-export interface Handle<T> {
+export interface Produces<T> {
     readonly output: T;
 }
 ```
@@ -104,6 +108,75 @@ export interface Compound<P = never, X = never> {
 
 export type Into<A = Plan, W = Writes> = Native<A> & DrawingPass<A, W>;
 
+interface DrawingPass<A, W> extends Injectable {
+    readonly outputs: Plan extends A ? Readonly<Record<string, OutputRef>> : Tokens<A>;
+    readonly depthFormat: GPUTextureFormat | undefined;
+    readonly depthOnly: boolean;
+    readonly depthCompare: GPUCompareFunction;
+    readonly reversed: boolean;
+    readonly samples: number;
+    readonly region: SizeSource;
+    readonly enabled: boolean;
+    active(layer: number): boolean;
+    readonly layers: number;
+    inject(): Inject;
+    add<V extends VertexStruct, P>(drawing: Drawing<V, P> & Fits<W, P, d.Infer<V>>): Drawn;
+    add<P, X>(drawing: Compound<P, X> & Fits<W, P, X>): Drawn;
+    pipeline<V extends VertexStruct, P>(drawing: Shaders<V, P>, from?: WithBinding): TgpuRenderPipeline;
+    without<K extends keyof W & string>(...refs: OutputRef<K>[]): Description<A, Omit<W, K>>;
+    instead<K extends keyof W & string, V extends Write>(ref: OutputRef<K>, write: V): Description<A, Omit<W, K> & Record<K, V>>;
+}
+
+type Native<A> = Plan extends A ? {
+    readonly out?: Readonly<Record<string, d.Vec4f | d.Vec4u | d.Vec4i>>;
+    readonly state: PipelineState & {
+        readonly targets?: Readonly<Record<string, GPUColorTargetState>>;
+    };
+} : {
+    readonly state: PipelineState & (keyof Out<A> extends never ? {} : {
+        readonly targets: {
+            readonly [K in keyof Out<A>]: GPUColorTargetState;
+        };
+    });
+} & (keyof Out<A> extends never ? {} : {
+    readonly out: Out<A>;
+});
+
+export type Plan = ({
+    readonly depth?: DepthAttachment;
+    readonly depthTest?: never;
+} | {
+    readonly depth?: never;
+    readonly depthTest: DepthAttachment;
+}) & {
+    readonly color?: ColorAttachment | Screen;
+    readonly resolve?: ColorAttachment | Screen;
+    readonly clearColor?: GPUColor;
+    readonly outputs?: Readonly<Record<string, {
+        readonly target: ColorAttachment;
+        readonly write?: Write;
+        readonly resolve?: ColorAttachment | Screen;
+        readonly blend?: GPUBlendState;
+        readonly clearColor?: GPUColor;
+    }>>;
+    readonly shared?: readonly Shareable[] | Shared;
+    readonly camera?: View;
+    readonly jitter?: (p: d.v4f) => d.v4f;
+    readonly reversed?: boolean;
+    readonly depthCompare?: GPUCompareFunction;
+    readonly depthClear?: number;
+    readonly stencilClear?: number;
+    readonly bias?: {
+        readonly constant?: number;
+        readonly slope?: number;
+    };
+    readonly label?: string;
+    readonly enabled?: () => boolean;
+    readonly active?: (layer: number) => boolean;
+};
+
+type Writes = Readonly<Record<string, Write | undefined>>;
+
 export interface Built {
     draw(pass: TgpuRenderCommands, layer: number): void;
     initAsync(compile?: pipelines.Compile): Promise<void>;
@@ -120,6 +193,10 @@ export interface Output<in P = unknown, in X = unknown, out K extends OutputKind
     readonly '~reads'?: (pixel: P, vertex: X) => void;
     readonly '~kind'?: K;
 }
+
+export type OutputKind = 'float' | 'uint' | 'sint';
+
+type KindOf<V extends Held> = V extends d.U32 | d.Vec2u | d.Vec3u | d.Vec4u ? 'uint' : V extends d.I32 | d.Vec2i | d.Vec3i | d.Vec4i ? 'sint' : 'float';
 
 export interface OutputRef<K extends string = string> {
     readonly [token]: K;
@@ -168,7 +245,7 @@ export type FloatTexture = TgpuTexture<{
     sampleCount?: 1;
 }> & SampledFlag;
 
-export type Rendered = Handle<FloatTexture> & {
+export type Rendered = Produces<FloatTexture> & {
     readonly region?: SizeSource | undefined;
 };
 

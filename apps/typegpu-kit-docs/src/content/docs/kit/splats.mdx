@@ -1,0 +1,230 @@
+---
+title: Gaussian splats
+description: Load SOG v2/v3, PlayCanvas streamed multi-LOD (lod-meta.json), PLY, SPZ and .splat captures or GPU table rows, deform and shade splats in shaders, and draw them depth-tested beside meshes.
+modules: [kit/splats]
+---
+
+import Hidden from '../../../components/album/Hidden.astro';
+import Bridge from '../../../components/site/Bridge.astro';
+import Deep from '../../../components/site/Deep.astro';
+import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
+
+<Hidden card="turntable">
+  <ExampleFigure
+    example="turntable"
+    controls={['lightAngle', 'relight', 'splatScale']}
+    steps={[
+      {
+        label: 'Lit turntable',
+        values: { lightAngle: 58, relight: 0.45, splatScale: 1 },
+        note: 'A 47 819-Gaussian third-order SH cash register casts a real shadow onto a PBR slate plinth and takes directional studio key light through point.normal.',
+        code: 'light.shadow.add(cloud.drawing)',
+      },
+      {
+        label: 'Swung key light',
+        values: { lightAngle: 215, relight: 0.85, splatScale: 1 },
+        note: 'Swinging the azimuth rotates both the shadow map across the slate plinth and the raking studio highlight computed from point.normal in shade.',
+        code: 'shade: (splat, point) => …',
+      },
+      {
+        label: 'Ellipsoid cloud',
+        values: { lightAngle: 42, relight: 0.45, splatScale: 0.34 },
+        note: 'Scaling every Gaussian down to 0.34 exposes the 47 819 oriented 3D ellipsoids that form the casing, numbered keys and chrome drawer.',
+        code: 'cloud.settings.patch({ splatScale: 0.34 })',
+      },
+      {
+        label: 'Original capture',
+        values: { lightAngle: 42, relight: 0, splatScale: 1 },
+        note: 'Setting relight to zero shows the unmodified SH3 capture colors straight from SOG v2 before studio shading.',
+        code: 'splats.readSog(meta, images)',
+      },
+    ]}
+    says="A 47 819-Gaussian third-order SH vintage cash register stands on a dark slate turntable, casting a soft shadow across the plinth as directional studio light highlights the enamel casing, keys and open chrome drawer."
+    caption="Orbit to inspect SH3 reflections, swing the studio key light, pull down ellipsoid scale, or open the full example to replay materialize and drop your own .ply, .spz, .splat or .sog capture onto the plinth."
+  />
+</Hidden>
+
+`@typegpu/kit/splats` projects, frustum-culls, radix-sorts and draws 3D Gaussian splats entirely on the GPU. Add its `drawing` to any pass description so opaque meshes occlude the cloud, shadow maps receive its cutout, and bloom or tone mapping finish the combined frame.
+
+<Bridge hint="Three.js · Spark · PlayCanvas">
+
+- **Three.js + Spark / GaussianSplats3D:** manages a dedicated `SplatMesh` node and often sorts on a CPU worker. Kit sorts in your compute pass via [`sorter`](/kit/sorter/) and depth-tests against your pass's depth buffer.
+- **PlayCanvas:** streams SOG v2/v3 and `lod-meta.json` through an engine `gsplat` component. Kit decodes the same SOG v2/v3 and `lod-meta.json` streamed multi-LOD trees directly into a `passes.Compound` `drawing` that composes beside [`instances`](/kit/instances/), [`lighting`](/kit/lighting/) and [`finish`](/kit/finish/).
+
+</Bridge>
+
+```ts twoslash
+import { cameras, finish, frames, passes, pipelines, targets, tone } from '@typegpu/kit';
+import * as splats from '@typegpu/kit/splats';
+import * as web from '@typegpu/kit/web';
+import { tgpu } from 'typegpu';
+
+const root = await tgpu.init();
+const surface = web.surface(root, document.querySelector('canvas')!);
+const screen = targets.create(root, surface, {
+  hdr: { format: 'rgba16float', sampled: true },
+  depth: { format: 'depth24plus' },
+});
+const view = cameras.orbit(root, { size: surface, target: [0, 1, 0], distance: 4 });
+const scene = passes.create(root, {
+  camera: view,
+  color: screen.hdr,
+  depth: screen.depth,
+});
+const final = finish.create(root, {
+  format: surface.format,
+  source: screen.hdr,
+  tone: null,
+});
+const plyBytes = new Uint8Array(await (await fetch('/scan.ply')).arrayBuffer());
+// ---cut---
+const data = await splats.read(plyBytes);
+const cloud = splats.create(root, data, {
+  settings: { position: [0, 0, 0], solid: 0.4 },
+});
+
+const drawn = scene.add(cloud.drawing);
+await pipelines.compile([cloud, scene, final]);
+
+const loop = frames.create(root, (frame) => {
+  view.update(frame.dt);
+  screen.fit();
+
+  const compute = frame.encoder.beginComputePass();
+  cloud.sort(compute);
+  compute.end();
+
+  scene.record(frame, [drawn]);
+  final.record(frame, surface.view(frame));
+});
+frames.animate(loop);
+```
+
+Import `splats` from `@typegpu/kit/splats`. Its `drawing` is a [`passes.Compound`](/kit/passes/), so it takes no camera or viewport argument: each pass description supplies its own camera, depth convention, jitter and `beneath` lighting.
+
+## Loading captures
+
+All supported formats decode to the same opaque Y-up `Data` value with zero runtime dependencies:
+
+| Format             | Reader                                     | Notes                                                                                                                                                                     |
+| ------------------ | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| SOG v2 & v3        | `splats.readSog(meta, pictures, options?)` | Lossless WebP planes + `meta.json`, or a single `.sog` ZIP archive via `splats.read(bytes)`. Supports v3 exponential-map rotations, 24-bit SH labels and plateau opacity. |
+| Streamed multi-LOD | `splats.readLod(meta, load, options?)`     | PlayCanvas `lod-meta.json` spatial tree streamed into a fixed paged GPU pool by `splats.stream(root, lod, options)`.                                                      |
+| Binary PLY         | `splats.read(bytes, options?)`             | Standard little-endian 3DGS `.ply` with SH degrees 0–3 (auto-sniffed).                                                                                                    |
+| SPZ v2 & v3        | `splats.read(bytes, options?)`             | Niantic gzipped or raw `.spz` (pass already-inflated bytes on runtimes without `DecompressionStream`).                                                                    |
+| Legacy `.splat`    | `splats.read(bytes, options?)`             | 32-byte records without higher-order SH (auto-sniffed when finite).                                                                                                       |
+
+`splats.read(bytes, options?)` sniffs PLY, SPZ, `.sog` ZIP archives and `.splat` records automatically (pass `options.decode` for `.sog` outside a browser). Pass `maxCount` to uniformly subsample heavy captures for mobile or gallery cards, and `degree` (`0`–`3`) to clamp spherical harmonics bandwidth. `data.bounds` is a framing box (4th–96th percentile of opaque splats for CPU captures, SOG range for SOG); drop your reference to `Data` once `create` has uploaded it.
+
+On React Native / Hermes, prefer raw `.spz` (inflated via `fflate`), `.ply`, or SOG decoded to unpremultiplied `DecodedImage` pixels: `images.decodeBitmap` premultiplies alpha and can alter low-opacity colours stored in `sh0.webp`.
+
+## Streaming multi-LOD scenes
+
+For large architectural or outdoor captures packed with PlayCanvas `splat-transform ... lod-meta.json`, pair the parsed manifest with a file loader `load(path, signal)` and pass it to `splats.stream`:
+
+```ts twoslash
+import { cameras, finish, frames, passes, pipelines, targets, tone } from '@typegpu/kit';
+import * as splats from '@typegpu/kit/splats';
+import * as web from '@typegpu/kit/web';
+import { tgpu } from 'typegpu';
+
+const root = await tgpu.init();
+const surface = web.surface(root, document.querySelector('canvas')!);
+const screen = targets.create(root, surface, {
+  hdr: { format: 'rgba16float', sampled: true },
+  depth: { format: 'depth24plus' },
+});
+const view = cameras.orbit(root, { size: surface, target: [0, 1, 0], distance: 8 });
+const scene = passes.create(root, { camera: view, color: screen.hdr, depth: screen.depth });
+const final = finish.create(root, {
+  format: surface.format,
+  source: screen.hdr,
+  tone: tone.neutral,
+});
+const lodMeta = (await (await fetch('/world/lod-meta.json')).json()) as splats.LodMeta;
+const loadFile: splats.Load = async (path, signal) =>
+  new Uint8Array(await (await fetch(`/world/${path}`, { signal })).arrayBuffer());
+// ---cut---
+const lod = splats.readLod(lodMeta, loadFile, { degree: 1 });
+const world = splats.stream(root, lod, { camera: view, capacity: 500_000 });
+const drawn = scene.add(world.drawing);
+await pipelines.compile([world, scene, final]);
+
+const loop = frames.create(root, (frame) => {
+  view.update(frame.dt);
+  screen.fit();
+
+  world.update(frame);
+  const compute = frame.encoder.beginComputePass();
+  world.sort(compute);
+  compute.end();
+
+  scene.record(frame, [drawn]);
+  final.record(frame, surface.view(frame));
+});
+frames.animate(loop);
+```
+
+- **Fixed memory, zero holes:** `stream` pre-allocates a 4 096-splat paged GPU pool (`1.5×`–`2×` capacity headroom within the device storage-buffer limit), pins the coarsest baseline so panning never leaves gaps, and LRU-evicts distant refinements automatically.
+- **Projected-size LOD selection:** Leaves refine a level at a time, largest on screen first, until the budget (`world.setBudget(count)`) or pool fills. Off-screen leaves remain at their coarsest level so cast shadows do not disappear.
+- **Rule-1 decoding:** `world.update(frame)` records at most one newly arrived SOG decode into `frame.encoder` and commits or rolls back via `frames.onSettle`, with zero hidden submits and zero GPU allocations once settled (`world.loading === 0`).
+- **Chunk hooks:** `stream`'s `edit(splat, chunk)` receives `splats.Chunk` (`level` and arrival fade `shown`), so shaders can animate arriving detail or tint LOD tiers.
+
+## Drawing beside meshes and shadows
+
+Draw opaque meshes into `screen.depth` first, then draw `cloud.drawing` in a pass description using `depthTest: screen.depth`. Splats render back to front with premultiplied alpha and hardware depth testing (`depthWrite: false`), inheriting standard or reversed-Z automatically.
+
+Add the same `cloud.drawing` to a depth-only pass such as `light.shadow.add(cloud.drawing)` to cast shadows from the capture. Depth-only passes draw an unsorted cutout at `settings.solid` without requiring a separate radix sort; pass `{ redraw: () => changed }` (using `world.update(frame)`'s return value for streams) so shadows redraw only when the scene or streamed set changes.
+
+## Budget and mobile
+
+- **Overdraw dominates draw time:** Fill rate scales with covered screen area and depth overlap, so close-up macro views cost several times more than framed views. Clamp `distanceRange` or scale render resolution with [`targets.resolution`](/kit/targets/#resolution-scale).
+- **Size captures on load:** Pass `maxCount` (or `capacity` on `splats.stream`) and `degree: 0` or `1` when view-dependent sheen is unneeded; halving splat count roughly halves mobile draw cost.
+- **Match `antialias` to training:** Antialiasing defaults strictly to what the capture declares (`model: 'antialiased'`, SPZ flag, or PLY comment) and `false` otherwise, using `0.1 px²` dilation with opacity compensation when enabled and `0.3 px²` when disabled.
+- **Skip idle sorts:** The sorted order and indirect draw count remain on the GPU between frames; skip `cloud.sort(pass)` while the camera, settings and `edit` inputs are still.
+
+## Colour space and tone mapping
+
+Captured splats are trained in display sRGB. By default, `splats.create` and `splats.stream` clamp display captures to `[0, 1]` and decode them with `srgbToLinear` directly, matching [`finish`](/kit/finish/) with `tone: null` bit-for-bit and keeping highlights clean under `tone.neutral` without amplifying low-opacity splats.
+
+- Pass `untone` (such as `tone.neutralInverse`, `tone.acesInverse` or `tone.reinhardInverse`) only when matching bright specular highlights inside a tone-mapped HDR pass, or pass `untone: null` to skip sRGB decoding completely.
+- `splats.data` and `splats.from` treat colours as pass-space linear directly.
+
+## Deforming and shading on the GPU
+
+Pass `'use gpu'` `edit` (`create`, `stream`) and `shade` (`create`, `stream`, `from`) hooks to customize splats per frame. Omitted hooks compile nothing.
+
+- **`edit(splat, index)`** (or **`edit(splat, chunk)`** on `stream`) runs once per splat before EWA projection. Copy with `splats.Splat(splat)`, modify `position`, `scale`, `rotation`, `opacity` or `color`, and return `opacity <= 0` to cull.
+- **`shade(splat, point)`** runs once per surviving splat after SH evaluation and colour decoding, with `point.normal` set to the camera-facing shortest local axis from `splats.normalOf(splat)`. It reads lighting injected via `pass.beneath(light.inject())`.
+- **`cloud.gpu`** exposes `splat(i)`, `position(i)` and `radius(i)` so [`particles`](/kit/particles/) or [`picker`](/kit/picker/) can read splat centres and radii directly.
+
+## Interleaving multiple clouds
+
+When two translucent splat clouds overlap (for example, a streamed world and a [`splats.from`](#procedural-splats-from-tables) particle field), pass them to `splats.group(root, [cloudA, cloudB])`. The group projects every member into a shared buffer, runs one unified 16-bit GPU radix sort across all splats in `group.sort(pass)`, and draws the interleaved order through `group.drawing` in a single indirect draw call. Each member keeps its own `settings`, `edit`, `shade` and depth-only `drawing` for shadows. Streamed members still need their own `update(frame)` call before `group.sort(pass)`.
+
+<Deep title="Procedural splats from tables">
+
+Call `splats.from(root, rows, { splat, list? })` to render rows of any [`table`](/kit/table/) as 3D Gaussians without copying to the CPU. `splat(row, index)` returns a `splats.Splat` in cloud space with pass-space colour, and `list` restricts projection to a dense [`lists`](/kit/lists/) output or `lists.Draws`.
+
+</Deep>
+
+<Deep title="Fill rate, projection and sorting">
+
+Each `sort(pass)` runs one compute projection dispatch per member, a 16-bit log-depth GPU radix sort via [`sorter`](/kit/sorter/) (mapped across `[0.02, 1000]` view-space units), and a single-thread binary search writing the indirect draw count (`8` vertices × visible instances) with zero atomic contention.
+
+- **Normalized plateau profile:** Every source uses PlayCanvas's plateau falloff reaching zero at `√8 ≈ 2.83σ`. Opacity above `1` (up to `1.5625` in SOG v3 coarse LODs) widens a solid core while keeping alpha in `[0, 1]`.
+- **Half-resolution compositing:** Scale the whole scene with [`targets.resolution`](/kit/targets/#resolution-scale), or downsample `screen.depth` to `scale: 0.5`, draw `cloud.drawing` into a cleared `rgba16float` half-res target, and composite premultiplied over `screen.hdr`.
+- **Culling and octagons:** Jacobian coordinates clamp to `±1.3 tan(fov / 2)` to stop edge streaks; exact ellipse bounds cull off-screen splats; surviving splats draw as an 8-vertex octagon strip (17.2% less area than a quad).
+- **TAA:** Attach `splats.reactive` as an extra output on the splat pass and feed that target to [`taa`](/kit/taa/)'s `reactive` option on animated or edited clouds.
+
+</Deep>
+
+<Deep title="Memory, asset conversion and React Native">
+
+- **Unified storage:** Static and streamed captures share a 40 B `PackedSplat` layout, inline `u8` SH (`0`/`12`/`24`/`48` B for degrees `0`–`3`), and 48 B per projected slot. Static staging frees in `create`; streamed staging reuses one set.
+- **Bindings:** Projection uses 4–6 storage buffers and 3 uniforms for `create` and `stream` (leaving 2–4 storage slots for hooks), or up to 7 for `from` with a table and live list; draws use 2.
+- **Converting captures to SOG v3 & multi-LOD:** `npx @playcanvas/splat-transform input.ply output/meta.json` writes a SOG v3 capture directly; stack decimated levels with `-l 0 ... -l 1 ... lod-meta.json` for `splats.readLod` and `splats.stream`.
+- **SPZ on React Native / Hermes:** Inflate gzipped `.spz` bytes with `fflate` (`gunzipSync`) before calling `splats.read(rawBytes)`.
+- **Sorting order:** Individual clouds sort by centre depth and composite in pass-add order; combine overlapping clouds with `splats.group(root, members)` to interleave them in one GPU radix sort.
+
+</Deep>

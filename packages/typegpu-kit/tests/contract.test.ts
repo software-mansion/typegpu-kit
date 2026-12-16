@@ -25,15 +25,15 @@ const CONTRACT: Record<string, readonly [file: string, ...names: string[]]> = {
   Injectable: ['inject.ts', 'Injectable'],
   byStage: ['inject.ts', 'byStage'],
   unfilled: ['inject.ts', 'unfilled'],
-  Checked: ['inject.ts', 'Checked'],
+  Checked: ['inject.ts', 'Checked', 'KnownOptions'],
   Accept: ['inject.ts', 'Accept'],
-  Handle: ['inject.ts', 'Handle'],
+  Produces: ['inject.ts', 'Produces'],
   Drawing: ['passes.ts', 'Drawing'],
   Compound: ['passes.ts', 'Compound'],
-  Into: ['passes.ts', 'Into'],
+  Into: ['passes.ts', 'Into', 'DrawingPass', 'Native', 'Plan', 'Writes'],
   Built: ['passes.ts', 'Built'],
   Drawn: ['passes.ts', 'Drawn'],
-  Output: ['passes.ts', 'Output'],
+  Output: ['passes.ts', 'Output', 'OutputKind', 'KindOf'],
   OutputRef: ['passes.ts', 'OutputRef'],
   'passes.output': ['passes.ts', 'output'],
   'cameras.View': ['cameras.ts', 'View'],
@@ -63,9 +63,9 @@ const CONTRACT: Record<string, readonly [file: string, ...names: string[]]> = {
 
 const INTRO = `# The contract
 
-These declarations change only by addition. A release can add an optional member, an overload or
-a name, and removes or changes nothing here. \`tests/contract.test.ts\` prints them from the source
-and fails on any difference. Accept an addition with
+Snapshot of the kit's core protocols. \`tests/contract.test.ts\` prints them from the source
+and fails on any unexpected diff so public surface changes stay deliberate in review. Patch
+releases stay additive; 0.x minors may reshape APIs. Update the snapshot with
 \`pnpm vitest run --project='!*(gpu)' -u packages/typegpu-kit/tests/contract.test.ts\`.
 `;
 

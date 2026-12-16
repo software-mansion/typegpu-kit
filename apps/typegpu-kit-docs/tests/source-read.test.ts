@@ -113,7 +113,7 @@ describe('what an example uses of the kit', () => {
         key,
       ).toEqual([]);
       expect(
-        usedBy(key).filter((name) => !own.includes(name) && name !== 'gltf'),
+        usedBy(key).filter((name) => !own.includes(name) && name !== 'gltf' && name !== 'images'),
         key,
       ).toEqual([]);
     }

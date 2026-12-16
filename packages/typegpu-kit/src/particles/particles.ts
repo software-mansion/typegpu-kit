@@ -5,7 +5,7 @@ import * as history from '../history.ts';
 import * as passes from '../passes.ts';
 import * as pipelines from '../pipelines.ts';
 import * as sorter from '../sorter.ts';
-import { byStage, checkDispatch, checkStorage, type Handle, type Inject } from '../inject.ts';
+import { byStage, checkDispatch, checkStorage, type Inject, type Produces } from '../inject.ts';
 import { memo } from '../memo.ts';
 import { type Depth, type DepthInput } from '../targets.ts';
 import { type Live, type List } from '../table.ts';
@@ -244,7 +244,7 @@ export interface SoftOptions {
    * as `screen.depth`. Each draw reads its current texture, and a new texture rebuilds the bind
    * group.
    */
-  readonly depth: Handle<Depth>;
+  readonly depth: Produces<Depth>;
   /**
    * Sets how far in front of the scene a particle starts to fade, as a share of its `size`. It
    * disappears where the scene is level with it. Default 0.5.
@@ -863,7 +863,7 @@ export function pool<S extends Schema = typeof Particle>(
  * @param source the pool that supplies the particle data
  * @returns a drawing you add to a pass
  */
-export function sprites<S extends Schema, D = Handle<Depth>>(
+export function sprites<S extends Schema, D = Produces<Depth>>(
   source: Pick<Pool<S>, 'root' | 'particle' | 'drawnParticle'>,
   options: Pick<Options<S>, 'camera' | 'blend' | 'place' | 'shade' | 'label'> & {
     readonly soft?: Omit<SoftOptions, 'depth'> & { readonly depth: D & DepthInput<D> };
@@ -982,7 +982,7 @@ export function sprites<S extends Schema>(
  * they read beside the camera, such as `tgpu.fn(rise).pipe(noise.inject())`
  * @returns a system you destroy
  */
-export function create<S extends Schema = typeof Particle, D = Handle<Depth>>(
+export function create<S extends Schema = typeof Particle, D = Produces<Depth>>(
   root: TgpuRoot,
   options: {
     readonly [K in keyof Options<S>]: K extends 'soft'
