@@ -1,12 +1,13 @@
 // The ground: each cell's tile bent to the relief, and the deck of cards under undecided cells
 
 import { cameras, liveLists, meshPool, passes } from '@typegpu/kit';
-import { d, std, tgpu, type StorageFlag, type TgpuBuffer, type TgpuRoot } from 'typegpu';
+import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import type { Aim } from './aim.ts';
 import { CELLS, STEPS, type Grid } from './grid.ts';
 import { countIn, optionOf } from './options.ts';
 import {
   BORDER,
+  cropAt,
   dusk,
   faceOf,
   groundAt,
@@ -60,7 +61,6 @@ export interface GroundOptions {
   readonly aim: Aim;
   readonly display: Display;
   readonly relief: Relief;
-  readonly crops: TgpuBuffer<d.WgslArray<d.Vec3f>> & StorageFlag;
   readonly seen: (position: d.v3f) => boolean;
   readonly cells: () => number;
 }
@@ -68,7 +68,6 @@ export interface GroundOptions {
 export function createGround(root: TgpuRoot, options: GroundOptions) {
   const { pool, draws, grid, aim, display, relief, seen, cells } = options;
   const { shown } = display;
-  const crops = options.crops.as('readonly');
 
   const listOf = (name: string, alive: (i: number) => boolean) =>
     liveLists.create(root, {
@@ -153,11 +152,22 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
       const slope = relief.leanIn(cell, share) * (n.y * (1 - tipped));
       const leant = std.normalize(n - d.vec3f(slope.x, 0, slope.y));
       const guess = std.select(d.f32(0), 1 + d.f32(here.yours), (here.look & GUESS) !== 0);
+      const sown =
+        here.look === here.next &&
+        here.at >= 0 &&
+        (here.look & d.u32(255 | PAVED)) === 0 &&
+        here.site.farm > 0.5 &&
+        middle.w <= middle.x + 0.02;
+      const plot = cropAt(cell);
+      const crop = d.vec3f(
+        plot,
+        std.select(d.f32(0), std.saturate((grid.now.$.time - here.at) / 0.8), sown && plot.x > 0),
+      );
       return TileCorner({
         position: cameras.toClip(world),
         world,
         normal: around(leant, axis, angle),
-        crop: crops.$[i],
+        crop,
         state: d.vec3f(guess, surface.z, surface.x - surface.w),
         paint: std.select(pool.extra.paint(vertexIndex), UNDERSIDE, v.normal.y < -0.5),
         share: d.vec3f(share, leant.y),

@@ -23,6 +23,8 @@ export const MOST_CARS = 4096;
 export const FIRST_CAR = modelOf(CARS[0]);
 const PLACES = SIDES * 2;
 const CAR_BITS = 12;
+const HELD = 1 << CAR_BITS;
+const STAMP_SHIFT = CAR_BITS + 1;
 
 const Car = d.struct({
   cell: d.u32,
@@ -85,25 +87,22 @@ export function createTraffic(
   { grid, display, relief, rows: rowsBuffer }: TrafficOptions,
 ) {
   const carsBuffer = root.createBuffer(d.arrayOf(Car, MOST_CARS)).$usage('storage').$name('cars');
-  const places = (name: string) =>
-    root
-      .createBuffer(d.arrayOf(d.atomic(d.u32), CELLS * PLACES))
-      .$usage('storage')
-      .$name(name);
-  const takenBuffer = places('places taken');
-  const claimedBuffer = places('places claimed');
+  // One atomic per half-lane: bit 12 marks occupancy so occupied cars strictly beat claimants under atomicMax
+  const lanesBuffer = root
+    .createBuffer(d.arrayOf(d.atomic(d.u32), CELLS * PLACES))
+    .$usage('storage')
+    .$name('lanes');
   const frame = root.createUniform(Frame);
   const { now, inside, indexOf, cellAt } = grid;
   const sidesOf = display.openAt;
 
   const cars = carsBuffer.as('mutable');
-  const taken = takenBuffer.as('mutable');
-  const claimed = claimedBuffer.as('mutable');
+  const lanes = lanesBuffer.as('mutable');
   const rows = rowsBuffer.as('mutable');
 
   const placeOf = (car: d.Infer<typeof Car>) => {
     'use gpu';
-    return car.cell * PLACES + car.enter * 2 + std.select(d.u32(0), 1, car.along >= 0.5);
+    return car.cell * PLACES + car.enter * 2 + d.u32(car.along >= 0.5);
   };
 
   const aheadOf = (car: d.Infer<typeof Car>) => {
@@ -123,15 +122,14 @@ export function createTraffic(
     return next * PLACES + enter * 2;
   };
 
-  // Marks occupied lanes and claims the next lane (or spawns an idle car) in one pass
   const prepare = carKernel(grid, 'claim places', (id) => {
     'use gpu';
     if (id >= frame.$.cars) return;
     const car = Car(cars.$[id]);
-    const tag = (frame.$.stamp << CAR_BITS) | id;
+    const tag = (frame.$.stamp << STAMP_SHIFT) | id;
     if (car.born > 0) {
-      std.atomicMax(taken.$[placeOf(car)], tag);
-      std.atomicMax(claimed.$[aheadOf(car)], tag);
+      std.atomicMax(lanes.$[placeOf(car)], tag | HELD);
+      std.atomicMax(lanes.$[aheadOf(car)], tag);
       return;
     }
     randf.seed2(d.vec2f(d.f32(id) * 0.37, d.f32(frame.$.stamp % 65536) * 0.013));
@@ -139,18 +137,24 @@ export function createTraffic(
     const cell = d.u32(randf.sample() * d.f32(now.$.size * now.$.size));
     const sides = sidesOf(cell);
     if (std.countOneBits(sides) !== 2) return;
-    car.cell = cell;
-    car.enter = std.select(
+    const enter = std.select(
       std.firstTrailingBit(sides),
       std.firstLeadingBit(sides),
       randf.sample() > 0.5,
     );
-    car.leave = wayFrom(sides, car.enter);
-    car.along = 0.25;
-    car.speed = 0;
-    car.waited = 0;
-    cars.$[id] = Car(car);
-    std.atomicMax(claimed.$[placeOf(car)], tag);
+    const spawned = Car({
+      cell,
+      enter,
+      leave: wayFrom(sides, enter),
+      along: 0.25,
+      speed: 0,
+      waited: 0,
+      born: 0,
+      size: 0,
+      was: d.vec3f(),
+    });
+    cars.$[id] = Car(spawned);
+    std.atomicMax(lanes.$[placeOf(spawned)], tag);
   });
 
   const drive = carKernel(grid, 'drive cars', (id) => {
@@ -158,24 +162,14 @@ export function createTraffic(
     const car = Car(cars.$[id]);
     const row = nothing();
     randf.seed2(d.vec2f(d.f32(id) * 0.37, d.f32(frame.$.stamp % 65536) * 0.013));
-    const tag = (frame.$.stamp << CAR_BITS) | id;
+    const tag = (frame.$.stamp << STAMP_SHIFT) | id;
     const here = sidesOf(car.cell);
     const holds = crosses(here, car.enter) && crosses(here, car.leave);
     if (id >= frame.$.cars || !holds || car.cell >= now.$.size * now.$.size) car.born = 0;
     else if (car.born <= 0) {
-      const p = placeOf(car);
-      if (
-        std.atomicLoad(taken.$[p]) >>> CAR_BITS !== frame.$.stamp &&
-        std.atomicLoad(claimed.$[p]) === tag
-      ) {
-        car.born = now.$.time;
-      }
+      if (std.atomicLoad(lanes.$[placeOf(car)]) === tag) car.born = now.$.time;
     } else {
-      const p = aheadOf(car);
-      const free =
-        p !== placeOf(car) &&
-        std.atomicLoad(taken.$[p]) >>> CAR_BITS !== frame.$.stamp &&
-        std.atomicLoad(claimed.$[p]) === tag;
+      const free = std.atomicLoad(lanes.$[aheadOf(car)]) === tag;
       const cruise = std.mix(0.9, 1.5, std.fract(d.f32(id) * 0.618));
       car.speed = std.min(car.speed + 1.6 * frame.$.dt, cruise);
       const edge = std.select(d.f32(1), 0.5, car.along < 0.5);
@@ -208,7 +202,6 @@ export function createTraffic(
       row.forward = std.normalize(d.vec3f(way.z * 0.24, nose - tail, way.w * 0.24));
       row.across = car.size;
       row.up = car.size;
-      row.tint = d.vec3f(1);
     }
     cars.$[id] = Car(car);
     rows.$[id] = Piece(row);
@@ -218,19 +211,18 @@ export function createTraffic(
 
   return {
     buffer: carsBuffer,
-
     initAsync: () => pipelines.compile([prepare, drive]),
 
     step(pass: TgpuComputePass, dt: number, count: number) {
-      stamp = (stamp % (2 ** (32 - CAR_BITS) - 1)) + 1;
-      if (stamp === 1) for (const marks of [takenBuffer, claimedBuffer]) marks.clear();
+      stamp = (stamp % (2 ** (32 - STAMP_SHIFT) - 1)) + 1;
+      if (stamp === 1) lanesBuffer.clear();
       frame.write({ dt: Math.min(dt, 0.05), stamp, cars: count });
       prepare.run(pass);
       drive.run(pass);
     },
 
     destroy() {
-      for (const made of [carsBuffer, takenBuffer, claimedBuffer]) made.destroy();
+      for (const made of [carsBuffer, lanesBuffer]) made.destroy();
     },
   };
 }

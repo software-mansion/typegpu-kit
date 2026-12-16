@@ -175,7 +175,6 @@ export function createPieces(root: TgpuRoot, options: PiecesOptions) {
     aim,
     display,
     relief,
-    crops: laying.crops,
     seen,
     cells: () => size * size,
   });

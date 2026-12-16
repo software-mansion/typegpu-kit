@@ -2,7 +2,7 @@
 
 import { hexToRgb, srgbToLinear } from '@typegpu/color';
 import { materials, shading } from '@typegpu/kit';
-import { perlin2d } from '@typegpu/noise';
+import { perlin2d, randf } from '@typegpu/noise';
 import { d, std, tgpu } from 'typegpu';
 import { GRASS_SWATCH, PAINTED, ROAD_SWATCH, TINTED, WATER_SWATCH } from './paint.ts';
 
@@ -53,6 +53,15 @@ const CROP = tgpu.const(d.arrayOf(d.vec3f, CROPS + 1), [
   d.vec3f(),
   ...['#dcb552', '#6ea24a', '#9a7fc4', '#e6cf3e', '#8d6544'].map(linear),
 ]);
+
+/** Deterministic crop plot index (0..CROPS) and furrow orientation (0..1) for a cell. */
+export const cropAt = (cell: d.v2i) => {
+  'use gpu';
+  const strip = std.floor(d.f32(cell.y) / 3);
+  randf.seed2(d.vec2f(strip, 7.7));
+  randf.seed2(d.vec2f(std.floor(d.f32(cell.x) / 5 + randf.sample()), strip) + 0.37);
+  return d.vec2f(std.floor(randf.sample() * (CROPS + 0.99)), randf.sample());
+};
 
 export const groundAt = (
   world: d.v3f,
