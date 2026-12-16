@@ -19,7 +19,7 @@ import type { Grid } from './grid.ts';
 import { createGround } from './ground.ts';
 import type { Aim } from './aim.ts';
 import type { Ground } from './land.ts';
-import { createLaying, isBuilding, PER_CELL } from './lay.ts';
+import { createLaying, isBuilding, LAMP, PER_CELL } from './lay.ts';
 import { paintsOf } from './paint.ts';
 import { paintedWith, pieceLit, SHINES } from './palette.ts';
 import { ago, drawnFrom, modelOf, NOTHING, Piece, turned } from './piece.ts';
@@ -27,8 +27,6 @@ import type { Relief } from './relief.ts';
 import type { Display } from './shown.ts';
 import { CARS, GROUNDS, MESHES, STANDING, type ModelName } from './tiles.ts';
 import { createTraffic, FIRST_CAR, MOST_CARS } from './traffic.ts';
-
-const LAMP = modelOf('lamp');
 
 /** How far from the eye the detail is about a pixel that `afar` meshes leave out. */
 const AFAR = 60;

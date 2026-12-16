@@ -17,14 +17,14 @@ import type { Display } from './shown.ts';
 import { carKernel } from './traffic.ts';
 
 /** Points of the grid along each side of a cell. */
-const FINE = 4;
-const POINTS = CELLS * FINE * FINE;
+const LIGHT_POINTS = 4;
+const POINTS = CELLS * LIGHT_POINTS * LIGHT_POINTS;
 /** Beams are summed in steps this fine. */
 const STEPS_OF_LIGHT = 1024;
 
 /** How far from the middle of the road its lamps stand, and how far their light reaches. */
 const KERB = 0.32;
-const REACH = 1.15;
+const LAMP_REACH = 1.15;
 const LAMP_LIGHT = d.vec3f(1, 0.6, 0.24).mul(2.4);
 /** How far a headlight reaches, and how fast its beam widens. */
 const BEAM = { reach: 1.5, spread: 0.42, power: 1.6 };
@@ -66,7 +66,7 @@ export function createGlow(root: TgpuRoot, { grid, display, cars }: GlowOptions)
 
   const pointIn = (at: d.v2i) => {
     'use gpu';
-    const across = now.$.size * FINE;
+    const across = now.$.size * LIGHT_POINTS;
     const c = std.clamp(at, d.vec2i(0), d.vec2i(d.i32(across) - 1));
     return d.u32(c.y) * across + d.u32(c.x);
   };
@@ -76,8 +76,8 @@ export function createGlow(root: TgpuRoot, { grid, display, cars }: GlowOptions)
     'light lamps',
     (i) => {
       'use gpu';
-      const across = now.$.size * FINE;
-      const at = (d.vec2f(d.f32(i % across), d.f32(std.intdiv(i, across))) + 0.5) / FINE;
+      const across = now.$.size * LIGHT_POINTS;
+      const at = (d.vec2f(d.f32(i % across), d.f32(std.intdiv(i, across))) + 0.5) / LIGHT_POINTS;
       const cell = d.vec2i(std.floor(at));
       let light = d.f32(0);
       for (let y = -1; y <= 1; y++) {
@@ -86,14 +86,14 @@ export function createGlow(root: TgpuRoot, { grid, display, cars }: GlowOptions)
           if (!inside(beside)) continue;
           const lamp = lampAt(indexOf(beside), beside);
           // It hangs over the road rather than over its post
-          const away = std.distance(at, d.vec2f(beside) + 0.5 + lamp.xy * 0.45) / REACH;
+          const away = std.distance(at, d.vec2f(beside) + 0.5 + lamp.xy * 0.45) / LAMP_REACH;
           const falls = std.saturate(1 - away * away);
           light += falls * falls * lamp.z;
         }
       }
       lamps.$[i] = light;
     },
-    { fine: FINE },
+    { fine: LIGHT_POINTS },
   );
 
   const beams = beamsBuffer.as('mutable');
@@ -105,15 +105,15 @@ export function createGlow(root: TgpuRoot, { grid, display, cars }: GlowOptions)
     const yaw = rows.$[id].yaw;
     const ahead = d.vec2f(-std.sin(yaw), std.cos(yaw));
     const nose = grid.cellsAt(rows.$[id].position.xz) + ahead * 0.16;
-    const reach = d.i32(Math.ceil(BEAM.reach * FINE));
-    const middle = d.vec2i(std.floor(nose * FINE));
+    const reach = d.i32(Math.ceil(BEAM.reach * LIGHT_POINTS));
+    const middle = d.vec2i(std.floor(nose * LIGHT_POINTS));
     for (let y = -reach; y <= reach; y++) {
       for (let x = -reach; x <= reach; x++) {
         const at = middle + d.vec2i(x, y);
-        const apart = (d.vec2f(at) + 0.5) / FINE - nose;
+        const apart = (d.vec2f(at) + 0.5) / LIGHT_POINTS - nose;
         const along = std.dot(apart, ahead);
         if (along < -0.05 || along > BEAM.reach) continue;
-        if (!inside(d.vec2i(std.floor((d.vec2f(at) + 0.5) / FINE)))) continue;
+        if (!inside(d.vec2i(std.floor((d.vec2f(at) + 0.5) / LIGHT_POINTS)))) continue;
         const aside = std.length(apart - ahead * along) / (0.1 + along * BEAM.spread);
         const fades = 1 - along / BEAM.reach;
         const light = std.saturate(1 - aside * aside) * fades * fades * BEAM.power * size;
@@ -130,7 +130,7 @@ export function createGlow(root: TgpuRoot, { grid, display, cars }: GlowOptions)
       gathered.$[i] = std.pack2x16float(d.vec2f(lamps.$[i], beamed));
       std.atomicStore(beams.$[i], 0);
     },
-    { fine: FINE },
+    { fine: LIGHT_POINTS },
   );
 
   const light = gatheredBuffer.as('readonly');
@@ -145,7 +145,7 @@ export function createGlow(root: TgpuRoot, { grid, display, cars }: GlowOptions)
     at: (world: d.v3f) => {
       'use gpu';
       if (dusk.$ <= 0) return d.vec3f();
-      const at = grid.cellsAt(world.xz) * FINE - 0.5;
+      const at = grid.cellsAt(world.xz) * LIGHT_POINTS - 0.5;
       const corner = d.vec2i(std.floor(at));
       const share = at - std.floor(at);
       const near = std.mix(litAt(corner), litAt(corner + d.vec2i(1, 0)), share.x);

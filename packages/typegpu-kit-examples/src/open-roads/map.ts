@@ -21,7 +21,7 @@ const RISES = 0.9;
 /** Passes of the collapse at once as a heap changes, which tell what fits there in the same frame. */
 const SORTS = 8;
 /** The share of the collapse's speed that a heap comes down with, which is there to be watched. */
-const FALLS = 0.42;
+const FALL_PACE = 0.42;
 /** Seconds after the last change until nothing but cars and water moves. */
 const SETTLES = Math.max(GROWN, EASES);
 /** How bright the brush's ring is. */
@@ -113,7 +113,7 @@ export function createMap(root: TgpuRoot) {
     /** Starts a map `across` cells wide. */
     resize(across: number) {
       size = across;
-      for (const held of [land, planner, display, hand, relief]) held.reset();
+      for (const each of [land, planner, display, hand, relief]) each.reset();
       strokes = 0;
       sweep(true);
     },
@@ -184,7 +184,7 @@ export function createMap(root: TgpuRoot) {
       if (display.playing) changedAt = now;
       const stirred = now - changedAt < SETTLES;
       if (stirred) {
-        const pace = falling ? brushing.pace * FALLS : brushing.pace;
+        const pace = falling ? brushing.pace * FALL_PACE : brushing.pace;
         const least = changed ? SORTS : 0;
         display.change(pass, dt, pace, { waits: choosing, asked: planner.asked, least });
         relief.step(pass);

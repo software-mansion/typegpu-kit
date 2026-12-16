@@ -14,7 +14,7 @@ import { both, countIn, either, has, only } from './options.ts';
 /** Passes that the rivers take to run through the open cells, from the highest to the sea. */
 export const RUNS = 14;
 /** The height the first of them start from. */
-const PEAK = 7;
+const SOURCE_HEIGHT = 7;
 /** Passes after which every cell takes its answer, whatever is around it. */
 export const LASTS = 80;
 
@@ -62,7 +62,7 @@ export function createReplay(
     const waits = strokeOf(i) !== land.land.$[i].stroke;
     // The land decides first: what a river crosses, and what is too steep or wet to build on
     const site = land.sites.$[i];
-    const due = (1 - std.saturate(site.level / PEAK)) * RUNS;
+    const due = (1 - std.saturate(site.level / SOURCE_HEIGHT)) * RUNS;
     let options = d.vec2u(cell.options);
     if (!waits && cell.entropy !== DECIDED && play.$.played >= due) {
       let fits = d.vec2u(tables.$.rivers[site.rivers]);
@@ -70,14 +70,14 @@ export function createReplay(
       options = both(options, either(fits, only(answer)));
     }
     // What you chose is decided as soon as the rest of the map fits it
-    const held = cell.clearing === HELD && !last;
-    const yours = !asks && !held && (planned.$[i] & d.u32(CHOSEN)) !== 0;
-    if (waits || (!held && !asks && !has(options, answer))) {
+    const inHeap = cell.clearing === HELD && !last;
+    const chosen = !asks && !inHeap && (planned.$[i] & d.u32(CHOSEN)) !== 0;
+    if (waits || (!inHeap && !asks && !has(options, answer))) {
       cell = holding(cell, everyAt(at), UNKNOWN);
     } else if (countIn(options) < countIn(cell.options)) {
       cell = holding(cell, options, UNKNOWN);
     } else if (cell.entropy < DECIDED || last) {
-      let least = !asks && !held;
+      let least = !asks && !inHeap;
       for (let y = -1; y <= 1; y++) {
         for (let x = -1; x <= 1; x++) {
           const beside = at + d.vec2i(x, y);
@@ -88,9 +88,9 @@ export function createReplay(
           if (j !== i && (other < cell.entropy || (other === cell.entropy && j < i))) least = false;
         }
       }
-      if (least || yours || last) cell = holding(cell, only(answer), DECIDED);
+      if (least || chosen || last) cell = holding(cell, only(answer), DECIDED);
     }
-    if (!held) cell.clearing = 0;
+    if (!inHeap) cell.clearing = 0;
     writing.$[i] = Cell(cell);
   });
 

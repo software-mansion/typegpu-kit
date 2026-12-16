@@ -4,7 +4,7 @@
 
 import { cameras, clock, meshPool, type CameraBase, type passes } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
-import { KINDS, REACH, type Offer } from './hand.ts';
+import { KINDS, HEAP_REACH, type Offer } from './hand.ts';
 import { chosenLit, UNDERSIDE } from './palette.ts';
 import { ago, drawnFrom, THIN, turned, type Pool } from './piece.ts';
 import { GROUND, VARIANTS } from './rules.ts';
@@ -15,7 +15,7 @@ const WIDEST = 0.23;
 const NARROWEST = 0.15;
 /** The share of the view's width they may take, and how far they keep from its edges. */
 const SPREAD = 0.94;
-const MARGIN = 0.07;
+const KEEP_OFF = 0.07;
 /** How high the place of a card is, as a share of its width, and how much of it the card fills. */
 const LEAN = 0.86;
 const FILLS = 0.8;
@@ -34,10 +34,10 @@ const DEALS = { waits: 0.1, next: 0.035, takes: 0.36 };
 const RETURNS = 0.2;
 const LANDS = 0.34;
 /** Seconds a card takes to turn over to its next way, and between one and the next. */
-const TURNS = { takes: 0.34, next: 0.03 };
+const FLIPS = { takes: 0.34, next: 0.03 };
 /** How fast a card goes to its place, and grows under the pointer, a second. */
 const SHIFTS = 16;
-const GROWS = 18;
+const HOVER_RATE = 18;
 /** How much larger the card under the pointer is. */
 const LARGER = 0.26;
 /** How far from the eye they lie, clear of any ground. */
@@ -72,7 +72,7 @@ export function placesOf(count: number, aspect: number, deck: Deck): Place[] {
 
   const aside = (room - per * wide) / 2;
   const x = Math.min(Math.max(deck.x, -aside), aside);
-  const most = 1 - MARGIN;
+  const most = 1 - KEEP_OFF;
   const above = Math.max(deck.back, deck.top) + CLEAR;
   const below = Math.min(deck.front, deck.foot) - CLEAR;
   const under = above + high > most && below - high > -most;
@@ -148,7 +148,7 @@ function deckIn(
   const cos = dot(middle.direction, edge.direction);
   const tile = cos / Math.sqrt(1 - cos * cos) / far;
   const [dx, , dz] = middle.direction;
-  const ahead = (REACH + 0.5) / Math.max(Math.hypot(dx, dz), 1e-3);
+  const ahead = (HEAP_REACH + 0.5) / Math.max(Math.hypot(dx, dz), 1e-3);
   const heightAt = (along: number) => {
     const at = [0, 0, 0];
     const point = [foot[0] + dx * along, foot[1] + high / 2, foot[2] + dz * along];
@@ -195,7 +195,7 @@ export function createCards(root: TgpuRoot, { camera, pool, meshOf }: CardsOptio
   const buffer = root.createBuffer(d.arrayOf(Card, KINDS.length)).$usage('storage').$name('cards');
   const cards = buffer.as('readonly');
 
-  const held = KINDS.map(() => ({
+  const states = KINDS.map(() => ({
     shows: 0,
     place: { x: 0, y: 0, wide: 0 },
     at: [0, 0, 0, 1],
@@ -257,7 +257,7 @@ export function createCards(root: TgpuRoot, { camera, pool, meshOf }: CardsOptio
     },
     draw(pass) {
       meshes.forEach(({ indexCount, firstIndex, baseVertex }, kind) => {
-        if (held[kind].dealt > 0) pass.drawIndexed(indexCount, 1, firstIndex, baseVertex, kind);
+        if (states[kind].dealt > 0) pass.drawIndexed(indexCount, 1, firstIndex, baseVertex, kind);
       });
     },
   };
@@ -284,7 +284,7 @@ export function createCards(root: TgpuRoot, { camera, pool, meshOf }: CardsOptio
       const half = Math.max(deck.tile * 0.6, 0.03);
       const aside = Math.abs(px - deck.x);
       if (aside < half && py < deck.top + half && py > deck.foot - half) return 'deck';
-      const heap = Math.hypot(px - deck.x, py - deck.foot) - deck.tile * (REACH + 1);
+      const heap = Math.hypot(px - deck.x, py - deck.foot) - deck.tile * (HEAP_REACH + 1);
       const cardsAway = Math.min(
         ...places.map((place) => Math.hypot(px - place.x, py - place.y) - place.wide / 2),
       );
@@ -295,11 +295,11 @@ export function createCards(root: TgpuRoot, { camera, pool, meshOf }: CardsOptio
     step(dealt: Dealt | undefined, { now, dt, aspect, over, took }: Step) {
       if (dealt && (dealt.foot[0] !== from?.foot[0] || dealt.foot[2] !== from.foot[2])) {
         since = now;
-        for (const card of held) card.dealt = 0;
+        for (const card of states) card.dealt = 0;
       }
       from = dealt ?? from;
       laid = undefined;
-      if (!from || (!dealt && held.every((card) => card.dealt <= 0))) return;
+      if (!from || (!dealt && states.every((card) => card.dealt <= 0))) return;
       const deck = deckIn(camera, aspect, from);
       if (!deck) return;
       const offers = dealt?.offers ?? [];
@@ -309,7 +309,7 @@ export function createCards(root: TgpuRoot, { camera, pool, meshOf }: CardsOptio
       if (asked !== ways) turnedAt = now;
       ways = asked;
 
-      const rows = held.map((card, kind) => {
+      const rows = states.map((card, kind) => {
         const before = { at: card.at, dealt: card.dealt, angle: card.angle };
         const nth = offers.findIndex((offer) => offer.kind === kind);
         const offer = nth < 0 ? undefined : offers[nth];
@@ -325,10 +325,10 @@ export function createCards(root: TgpuRoot, { camera, pool, meshOf }: CardsOptio
             wide: std.mix(card.place.wide, place.wide, share),
           };
           card.dealt = Math.min(card.dealt + dt / DEALS.takes, 1);
-          const turns = now - turnedAt > nth * TURNS.next;
+          const turns = now - turnedAt > nth * FLIPS.next;
           if (card.turn >= 1 && card.shows !== offer.variant && turns) card.turn = 0;
           const turn = card.turn;
-          card.turn = Math.min(turn + dt / TURNS.takes, 1);
+          card.turn = Math.min(turn + dt / FLIPS.takes, 1);
           if (turn < 0.5 && card.turn >= 0.5) card.shows = offer.variant;
         } else {
           const { first, count } = KINDS[kind];
@@ -338,7 +338,7 @@ export function createCards(root: TgpuRoot, { camera, pool, meshOf }: CardsOptio
           card.dealt = Math.max(card.dealt - dt / (card.took ? LANDS : RETURNS), 0);
         }
         const points = over !== undefined && offer?.variant === over ? 1 : 0;
-        card.over = std.mix(card.over, points, clock.ease(dt, GROWS));
+        card.over = std.mix(card.over, points, clock.ease(dt, HOVER_RATE));
 
         // It is over the land at once, and grows and slows down on its way
         const yaw = VARIANTS[card.shows].turn * (Math.PI / 2);
@@ -371,7 +371,7 @@ export function createCards(root: TgpuRoot, { camera, pool, meshOf }: CardsOptio
     reset() {
       from = undefined;
       laid = undefined;
-      for (const card of held) card.dealt = 0;
+      for (const card of states) card.dealt = 0;
     },
 
     destroy: () => buffer.destroy(),

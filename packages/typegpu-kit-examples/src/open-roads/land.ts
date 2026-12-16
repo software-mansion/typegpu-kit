@@ -98,7 +98,7 @@ const ASHORE = 0.3;
 /** How much a cell may rise over the next where the land is levelled, which is fit for streets. */
 const GRADE = 0.14;
 /** What is left of the land's slopes where it is made a plain. */
-const FALLS = 0.15;
+const PLAIN_TILT = 0.15;
 /** Points around the brush that are asked for the lowest, and rings of them within it. */
 const RIMS = 24;
 const RINGS = 4;
@@ -107,7 +107,7 @@ const LEVELS = 96;
 /** How far in from the brush's edge its paint is whole, as a share of the radius. */
 const EDGE = 0.45;
 /** What paint makes of the warmth and the woods, at most. */
-const PAINTS = { warmth: 1.2, woods: 1.3 };
+const PAINT_STRENGTH = { warmth: 1.2, woods: 1.3 };
 /** What it makes of a town at its edge, in its middle and where it takes one away. */
 const TOWNS = { edge: 0.28, middle: 0.42, none: -0.45 };
 
@@ -234,7 +234,7 @@ export function createLand(root: TgpuRoot, grid: Grid) {
     const graded = Levels.$.before[i];
     here.height = std.mix(here.height, graded, share * levels);
     // A plain falls a little the way the land did, so that it drains
-    const low = rim + ASHORE + (graded - rim) * FALLS + rough * 0.1;
+    const low = rim + ASHORE + (graded - rim) * PLAIN_TILT + rough * 0.1;
     here.height = std.mix(here.height, low, clear);
     if (climate.hills > 0) {
       const grand = std.select(std.saturate(brush.$.radius / MOUNTAINOUS), 1, brush.$.reach > 0);
@@ -254,9 +254,10 @@ export function createLand(root: TgpuRoot, grid: Grid) {
     const town = dense + noiseAt(at, 0.05, 17.3) * (0.1 + near * 0.4);
     const towns = std.select(TOWNS.none, town, climate.towns > 0);
     here.town = std.mix(std.mix(was.town, -0.2, clear), towns, share * std.abs(climate.towns));
-    const warmth = std.sign(climate.warmth) * PAINTS.warmth + noiseAt(at, 0.015, 91.7) * 0.5;
+    const warmth =
+      std.sign(climate.warmth) * PAINT_STRENGTH.warmth + noiseAt(at, 0.015, 91.7) * 0.5;
     here.warmth = std.mix(was.warmth * (1 - clear), warmth, share * std.abs(climate.warmth));
-    const woods = std.sign(climate.woods) * PAINTS.woods + noiseAt(at, 0.06, 113.9);
+    const woods = std.sign(climate.woods) * PAINT_STRENGTH.woods + noiseAt(at, 0.06, 113.9);
     here.woods = std.mix(was.woods * (1 - clear), woods, share * std.abs(climate.woods));
 
     // A climate leaves the tiles as they lie
@@ -284,10 +285,10 @@ export function createLand(root: TgpuRoot, grid: Grid) {
     else land.$[i] = paintedAt(i, at, near);
   });
 
-  const start = foundBuffer.as('readonly');
+  const asFound = foundBuffer.as('readonly');
   const dryAt = (at: d.v2i) => {
     'use gpu';
-    return start.$[indexOf(std.clamp(at, d.vec2i(0), d.vec2i(d.i32(grid.now.$.size) - 1)))].dry;
+    return asFound.$[indexOf(std.clamp(at, d.vec2i(0), d.vec2i(d.i32(grid.now.$.size) - 1)))].dry;
   };
   /** The height of the land as the stroke found it, at a point in cells. */
   const heightAt = (at: d.v2f) => {

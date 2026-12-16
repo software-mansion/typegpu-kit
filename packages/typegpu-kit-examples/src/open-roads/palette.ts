@@ -206,7 +206,7 @@ const ROAD_SHINE = d.vec3f(0.62, 0.25, 0.05);
 const RIVER_SHINE = d.vec3f(0.035, 0.29, 0.56);
 const TINT = 0.4;
 /** The rim of the card you point at. */
-const YOURS = d.vec3f(1.3, 0.8, 0.17);
+const RIM = d.vec3f(1.3, 0.8, 0.17);
 /** How wide the border of a card is, in tiles. */
 const BORDER = 0.05;
 
@@ -238,14 +238,14 @@ const cardLit = (
   const edge =
     yours * std.smoothstep(BORDER * 1.9, BORDER * 1.6, rim) * std.smoothstep(0.3, 0.6, normal.y);
   // The shade is for the land, not for the heap
-  const light = std.mix(lit(color, 0.7, world, normal, d.f32(1)) / shaded(), YOURS, edge);
+  const light = std.mix(lit(color, 0.7, world, normal, d.f32(1)) / shaded(), RIM, edge);
   return light + shine * (dusk.$ * (0.45 + std.max(normal.y, 0) * 0.55));
 };
 
 /** What a card to choose shows: its tile as it will be, on board. */
 const PRINT = { ground: linear('#8fb252'), road: linear('#4a4f63'), mark: linear('#f6f3ea') };
 /** Where the light on the cards comes from, whichever way the sun stands. */
-const LAMP = std.normalize(d.vec3f(-0.5, 1, 0.45));
+const CARD_LIGHT = std.normalize(d.vec3f(-0.5, 1, 0.45));
 
 /** The light from a card to choose, under the pointer with `over` at 1. */
 export const chosenLit = (normal: d.v3f, paint: number, share: d.v2f, over: number) => {
@@ -258,9 +258,9 @@ export const chosenLit = (normal: d.v3f, paint: number, share: d.v2f, over: numb
   else if (paint === WATER_SWATCH) color = d.vec3f(RIVER_INK);
   else if ((paint & 15) === ROAD_SWATCH) color = d.vec3f(PRINT.road);
   else if (paint === GRASS_SWATCH) color = std.mix(CARDBOARD, PRINT.ground, printed);
-  const light = 0.62 + 0.5 * std.saturate(std.dot(std.normalize(normal), LAMP));
+  const light = 0.62 + 0.5 * std.saturate(std.dot(std.normalize(normal), CARD_LIGHT));
   const shown = color * light * (1 - dusk.$ * 0.35);
-  return std.mix(shown, YOURS, (1 - printed) * over);
+  return std.mix(shown, RIM, (1 - printed) * over);
 };
 
 /**

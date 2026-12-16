@@ -11,13 +11,13 @@ import type { Display } from './shown.ts';
 
 const CORNERS = (LARGEST + 1) * (LARGEST + 1);
 /** How fast the ground and the water come to where they should be, in shares a second. */
-const RATE = 6;
+const EASE_RATE = 6;
 /** Seconds until the ground is as good as there. */
 export const EASES = 2.4;
 /** How much of its height a corner takes from those around it, by a road and in a town. */
 const GRADED = { road: 0.86, town: 0.7 };
 /** How far a causeway stands out of the water. */
-const CAUSEWAY = 0.16;
+const CAUSEWAY_RISE = 0.16;
 /** How far the banks of a river go under where it meets a lake. */
 const MOUTH = 0.24;
 /** How far below the ground water waits where there is none. */
@@ -143,9 +143,9 @@ export function createRelief(root: TgpuRoot, grid: Grid, land: Ground, display: 
       around += std.max(beside.x, beside.w) * 0.25;
     }
     let target = std.mix(height, around, graded);
-    if (paved) target = std.max(target, tide + CAUSEWAY);
+    if (paved) target = std.max(target, tide + CAUSEWAY_RISE);
     else if (flows && tide > -1e5) target = std.min(target, tide - MOUTH);
-    const share = 1 - std.exp(-grid.now.$.dt * RATE);
+    const share = 1 - std.exp(-grid.now.$.dt * EASE_RATE);
     // Water reaches under the ground around it, but never over a rim and down the other side
     let level = target - DRY;
     if (tide > -1e5) level = tide;

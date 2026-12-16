@@ -13,7 +13,7 @@ import { SIDES } from './rules.ts';
 /** What water falls from cell to cell, so that it always knows the way out. */
 const FALL = 2e-4;
 /** How deep water stands before a cell is a lake. */
-const DEEP = 0.12;
+const LAKE_DEPTH = 0.12;
 /** How much higher than a lake beside it water may stand and still be the lake's shallows. */
 const SHELF = 0.02;
 /** Doublings that add up the rain, which reach this many cells upstream as a power of 2. */
@@ -21,7 +21,7 @@ const DOUBLINGS = 11;
 /** Rain is summed in steps this fine. */
 const DROPS = 16;
 /** The rain that makes a river, in cells of it. */
-const SPRING = 70;
+const RIVER_RAIN = 70;
 /** How steep is too steep for a street. */
 const CLIFF = 0.55;
 /** Set beside a cell's way down where it lies under a lake. */
@@ -71,7 +71,7 @@ export function createSurvey(root: TgpuRoot, grid: Grid, land: Ground, plan: Pla
 
   const wetAt = (i: number) => {
     'use gpu';
-    return Flood.$.before[i] - ground.$[i].height > DEEP;
+    return Flood.$.before[i] - ground.$[i].height > LAKE_DEPTH;
   };
 
   const drain = kernel('drain', (i) => {
@@ -135,7 +135,7 @@ export function createSurvey(root: TgpuRoot, grid: Grid, land: Ground, plan: Pla
       const beside = cellAt(i) + STEPS.$[side];
       if (!inside(beside)) continue;
       const j = indexOf(beside);
-      if ((downs.$[j] & 7) === opposite(side) && sums.$[j] > SPRING * DROPS) return true;
+      if ((downs.$[j] & 7) === opposite(side) && sums.$[j] > RIVER_RAIN * DROPS) return true;
     }
     return false;
   };
@@ -145,7 +145,7 @@ export function createSurvey(root: TgpuRoot, grid: Grid, land: Ground, plan: Pla
    */
   const runs = (i: number, next: number) => {
     'use gpu';
-    if (sums.$[i] <= SPRING * DROPS) return false;
+    if (sums.$[i] <= RIVER_RAIN * DROPS) return false;
     return !drownedAt(next) || (!drownedAt(i) && fedAt(i));
   };
 
@@ -166,7 +166,7 @@ export function createSurvey(root: TgpuRoot, grid: Grid, land: Ground, plan: Pla
       const beside = at + STEPS.$[side];
       if (!inside(beside)) {
         // It falls off the edge of the map
-        if (way === SIDES && !wet && sums.$[i] > SPRING * DROPS) {
+        if (way === SIDES && !wet && sums.$[i] > RIVER_RAIN * DROPS) {
           rivers = rivers | bitOf(side);
           way = side;
         }
@@ -189,13 +189,13 @@ export function createSurvey(root: TgpuRoot, grid: Grid, land: Ground, plan: Pla
       std.smoothstep(-0.16, -0.06, here.town) * (1 - std.smoothstep(0.02, 0.1, here.town)) * fits;
 
     // A kind holds on a little past where it began, so that it does not come and go
-    const held = d.vec2f(
+    const holds = d.vec2f(
       std.select(d.f32(0.5), 0.35, (was.kind & TOWN) !== 0),
       std.select(d.f32(0.6), 0.4, (was.kind & FARM) !== 0),
     );
     let kind = d.u32(0);
-    if (site.town > held.x) kind = kind | TOWN;
-    if (site.farm > held.y) kind = kind | FARM;
+    if (site.town > holds.x) kind = kind | TOWN;
+    if (site.farm > holds.y) kind = kind | FARM;
     if (wet) kind = kind | WET;
     if (steep > std.select(d.f32(CLIFF), CLIFF * 0.85, (was.kind & STEEP) !== 0)) {
       kind = kind | STEEP;
@@ -208,7 +208,7 @@ export function createSurvey(root: TgpuRoot, grid: Grid, land: Ground, plan: Pla
   });
 
   const planned = plan.as('mutable');
-  const known = land.sites;
+  const surveyed = land.sites;
   /** Marks what is fresh, and the cells around it, which may have to make way. */
   const mark = kernel('mark fresh', (i) => {
     'use gpu';
@@ -217,11 +217,11 @@ export function createSurvey(root: TgpuRoot, grid: Grid, land: Ground, plan: Pla
     for (let y = -1; y <= 1; y++) {
       for (let x = -1; x <= 1; x++) {
         const beside = at + d.vec2i(x, y);
-        if (inside(beside) && (known.$[indexOf(beside)].kind & FRESH) !== 0) near = true;
+        if (inside(beside) && (surveyed.$[indexOf(beside)].kind & FRESH) !== 0) near = true;
       }
     }
     const asked = planned.$[i] & ~d.u32(REPAINTED);
-    if ((known.$[i].kind & FRESH) !== 0) planned.$[i] = d.u32(RENEW | REPAINTED);
+    if ((surveyed.$[i].kind & FRESH) !== 0) planned.$[i] = d.u32(RENEW | REPAINTED);
     else planned.$[i] = asked | std.select(d.u32(0), RENEW, near);
   });
 

@@ -38,7 +38,7 @@ const PAVEMENT = 0.027;
 /** Cells a field is long and wide. */
 const FIELD = d.vec2f(5, 3);
 /** How far a lot may slope, in tiles. */
-const LEVEL = 0.5;
+const LOT_SLOPE = 0.5;
 
 const linear = (r: number, g: number, b: number) => srgbToLinear(d.vec3f(r, g, b));
 /** Roofs, which each house picks one of. */
@@ -90,7 +90,7 @@ const TUFTS = modelOf('grass');
 const ROCKS = modelOf('rocks');
 const CACTUS = modelOf('cactus');
 const PALM = modelOf('palm');
-const LAMP = modelOf('lamp');
+export const LAMP = modelOf('lamp');
 const WINDMILL = modelOf('windmill');
 const TENT = modelOf('tent');
 const SLOOP = modelOf('sloop');
@@ -265,7 +265,7 @@ export function createLaying(
     const lamp = lampAt(i, cell);
     randf.seed2(d.vec2f(cell) + 0.71);
     let side = d.u32(SIDES);
-    if (open && !wet && steep < LEVEL) side = frontOf(cell, d.u32(randf.sample() * 4));
+    if (open && !wet && steep < LOT_SLOPE) side = frontOf(cell, d.u32(randf.sample() * 4));
     const wanted = std.mix(d.f32(0.07), 0.94, std.sqrt(here.site.town));
     const lot = side < SIDES && randf.sample() < wanted;
     const since = now.$.time - here.at;

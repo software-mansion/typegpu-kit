@@ -118,7 +118,7 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
     'use gpu';
     const cell = Shown(writing.$[i]);
     const site = land.sites.$[i];
-    const held = wave.heldBy(i);
+    const answer = wave.heldBy(i);
     const at = d.vec2f(cellAt(i));
     // Ragged edges rather than a ring
     randf.seed2(at + 3.1);
@@ -128,10 +128,10 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
       const next = cellAt(i) + STEPS.$[side];
       if (inside(next) && roadsOf(wave.heldBy(indexOf(next))) !== 0) beside = true;
     }
-    const road = roadsOf(held) !== 0;
+    const road = roadsOf(answer) !== 0;
     const paved = (centre && (road || beside)) || (road && (site.kind & WET) !== 0);
     // What you took since this was planned still stands
-    if ((cell.asks & d.u32(CHOSEN)) === 0) cell.next = held | std.select(d.u32(0), PAVED, paved);
+    if ((cell.asks & d.u32(CHOSEN)) === 0) cell.next = answer | std.select(d.u32(0), PAVED, paved);
     cell.site = Site(site);
     writing.$[i] = Shown(cell);
   });
@@ -148,20 +148,20 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
     },
   });
 
-  const yours = choice.as('mutable');
+  const choosing = choice.as('mutable');
 
   /** The roads that come to a cell over `sides`, by what its neighbours there show. */
   const roadsTo = (i: number, sides: number) => {
     'use gpu';
-    let found = d.u32(0);
+    let met = d.u32(0);
     for (let side = d.u32(0); side < SIDES; side++) {
       const beside = cellAt(i) + STEPS.$[side];
       if (!crosses(sides, side) || !inside(beside)) continue;
       // One that turns over in this very frame may be read before or after it has
       const leaves = roadsOf(writing.$[indexOf(beside)].look & 255);
-      if (crosses(leaves, opposite(side))) found = found | bitOf(side);
+      if (crosses(leaves, opposite(side))) met = met | bitOf(side);
     }
-    return found;
+    return met;
   };
   const change = kernel('change tiles', (i) => {
     'use gpu';
@@ -173,18 +173,18 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
     // The last option, which a plan on its way may not know of yet
     const only = optionOf(options, d.u32(0));
     const now = cell.look & 255;
-    const mine = !decided && yours.$.cell === i + 1;
+    const yours = !decided && choosing.$.cell === i + 1;
     cell.was = cell.height;
-    if (mine && yours.$.tries === 0) yours.$.options = d.vec2u(options);
+    if (yours && choosing.$.tries === 0) choosing.$.options = d.vec2u(options);
     const goal = std.select(only, cell.next, (cell.next & 255) === only);
-    cell.yours = std.select(d.u32(0), 1, mine);
+    cell.yours = std.select(d.u32(0), 1, yours);
     // The card you try, or else the one that is there
     const wanted = std.select(only, now, count === 0 || has(options, now));
 
     // The deck follows its cards: up on a spring, and down as they fall
     if (!decided) {
       let high = d.f32(std.max(count, 1)) * CARD;
-      if (mine) high = deckOf(countIn(yours.$.options));
+      if (yours) high = deckOf(countIn(choosing.$.options));
       const pull = high - cell.height;
       cell.speed += (pull * SPRING.pull - cell.speed * SPRING.drag) * dt;
       cell.height += cell.speed * dt;
@@ -202,13 +202,13 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
     // What shows turns over once it is ruled out, and for good once the cell is decided
     let fits = (cell.look & GUESS) !== 0 && has(options, now);
     if (decided) fits = cell.look === goal;
-    else if (mine) fits = cell.look === (wanted | GUESS);
+    else if (yours) fits = cell.look === (wanted | GUESS);
     // In a heap the cards agree from its middle outwards, and keep turning over
-    const boils = !decided && !mine && count > 0 && replay.heldAt(i);
+    const boils = !decided && !yours && count > 0 && replay.heldAt(i);
     let sides = d.u32(0);
     let met = d.u32(0);
-    if (boils && yours.$.cell !== 0) {
-      sides = inwards(cellAt(yours.$.cell - 1) - cellAt(i));
+    if (boils && choosing.$.cell !== 0) {
+      sides = inwards(cellAt(choosing.$.cell - 1) - cellAt(i));
       met = roadsTo(i, sides);
       const best = agreeing(options, count, d.u32(0), sides, met);
       const can = (roadsOf(best) & sides) === met;
@@ -218,7 +218,7 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
     const rests = BOILS.least + randf.sample() * BOILS.more;
     const before = d.f32(cell.turn);
     if (before < 1 || (boils && fits && before < rests)) {
-      cell.turn = before + (dt / TURNS) * std.select(d.f32(1), YOURS.faster, mine);
+      cell.turn = before + (dt / TURNS) * std.select(d.f32(1), YOURS.faster, yours);
     } else if (!fits || boils) {
       cell.turn = 0;
       // Away from a neighbour that has settled, which is what rules things out
@@ -231,7 +231,7 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
     }
     if (before < 0.5 && cell.turn >= 0.5) {
       if (decided) cell.look = goal;
-      else if (mine) cell.look = wanted | GUESS;
+      else if (yours) cell.look = wanted | GUESS;
       else if (count > 0) {
         randf.seed3(d.vec3f(d.vec2f(cellAt(i)) + 0.5, grid.now.$.time));
         const pick = std.min(d.u32(randf.sample() * d.f32(count)), count - 1);

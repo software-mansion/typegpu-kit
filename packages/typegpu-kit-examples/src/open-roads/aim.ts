@@ -52,7 +52,7 @@ export function createAim(
         'use gpu';
         const half = d.f32(grid.now.$.size) / 2;
         let hit = d.vec3f(ray.$.origin);
-        let found = false;
+        let hits = false;
         let t = d.f32(0);
         for (let k = 0; k < 320; k++) {
           hit = ray.$.origin + ray.$.direction * t;
@@ -66,19 +66,19 @@ export function createAim(
           }
           const gap = hit.y - top;
           if (gap < 0.02) {
-            found = over;
+            hits = over;
             break;
           }
           t += std.max(gap * 0.45, 0.04);
         }
         const next = Hit();
-        next.on = std.select(d.u32(0), 1, found);
+        next.on = std.select(d.u32(0), 1, hits);
         next.now = hit.xz + half;
         next.before = d.vec2f(writing.$.now);
         if (ray.$.start !== 0 || writing.$.on === 0) next.before = d.vec2f(next.now);
         next.rim = std.select(writing.$.rim, d.f32(1e6), ray.$.start !== 0);
         next.low = std.select(writing.$.low, d.f32(1e6), ray.$.start !== 0);
-        if (found && ray.$.strokes !== 0) {
+        if (hits && ray.$.strokes !== 0) {
           next.rim = std.min(next.rim, land.rimAt(next.now, d.f32(1)));
           next.low = std.min(next.low, land.lowAt(next.now));
         }

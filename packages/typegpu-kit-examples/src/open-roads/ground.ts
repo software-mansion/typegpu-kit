@@ -21,7 +21,7 @@ const ROOT = 0.2;
  * How deep the earth lies under a deck, which shows in the gap between two: over the water that
  * reaches under the land by a lake.
  */
-const EARTH = 0.05;
+const EARTH_DEPTH = 0.05;
 /** The share of the top card's width those under it have, so that no two walls lie in one plane. */
 const INSET = 0.988;
 
@@ -239,7 +239,7 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
       const middle = relief.surfaceIn(cell, d.vec2f(0.5));
       const dry = 1 - std.saturate((middle.w - middle.x) * 12);
       const top = level * dry - SLAB;
-      const rise = std.select(std.mix(d.f32(-ROOT), top, vertex.position.y), -EARTH, bed);
+      const rise = std.select(std.mix(d.f32(-ROOT), top, vertex.position.y), -EARTH_DEPTH, bed);
       const ground = std.mix(surface.x, surface.y, ago.$);
       const at = middleOf(i);
       const world = d.vec3f(at.x + local.x, ground + rise, at.y + local.y);

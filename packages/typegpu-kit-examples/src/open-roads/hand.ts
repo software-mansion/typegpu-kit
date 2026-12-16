@@ -17,7 +17,7 @@ import { deckOf, type Display } from './shown.ts';
 import { TILE_NAMES, type TileName } from './tiles.ts';
 
 /** How far a heap reaches around its middle, in cells. */
-export const REACH = 3;
+export const HEAP_REACH = 3;
 /** Seconds a heap waits that has nothing to choose in its middle. */
 const SHRUGS = 0.5;
 
@@ -80,7 +80,7 @@ export function deal({ x, y }: { x: number; y: number }, meets: number, turns: n
 /** Whether a cell that far from the middle is in its heap. */
 const within = (x: number, y: number) => {
   'use gpu';
-  return x * x + y * y <= REACH * REACH + 1;
+  return x * x + y * y <= HEAP_REACH * HEAP_REACH + 1;
 };
 
 export function createHand(
@@ -106,15 +106,15 @@ export function createHand(
    */
   const raise = (middle: d.v2i, card: number, state: number, asks: number) => {
     'use gpu';
-    for (let y = -REACH; y <= REACH; y++) {
-      for (let x = -REACH; x <= REACH; x++) {
+    for (let y = -HEAP_REACH; y <= HEAP_REACH; y++) {
+      for (let x = -HEAP_REACH; x <= HEAP_REACH; x++) {
         const beside = middle + d.vec2i(x, y);
         if (!within(x, y) || !inside(beside)) continue;
         const j = indexOf(beside);
         const centre = x === 0 && y === 0;
-        const yours = ((plan.$[j] | shown.$[j].asks) & d.u32(CHOSEN)) !== 0;
-        if (yours && !centre) continue;
-        if (asks !== 0 && !yours) shown.$[j].asks = asks;
+        const chosen = ((plan.$[j] | shown.$[j].asks) & d.u32(CHOSEN)) !== 0;
+        if (chosen && !centre) continue;
+        if (asks !== 0 && !chosen) shown.$[j].asks = asks;
         // Nothing but its bed fits in a lake
         if ((land.sites.$[j].kind & WET) !== 0) continue;
         let options = wave.everyAt(beside);

@@ -24,17 +24,17 @@ const GRIEF = 0.5;
 /** Networks of this many cells or fewer are cleared away rather than joined. */
 const TINY = 3;
 /** Cells around a link that solve again, so the ground can make way for it. */
-const MARGIN = 1;
+const LINK_MARGIN = 1;
 /** The longest way back from a meeting to its network, in cells. */
 const LONGEST = LARGEST * 2;
 
 /** Costs are compared in steps this fine, in the bits a cell's index and side leave. */
-const FINE = 4;
+const COST_STEPS = 4;
 const PLACE_BITS = 17;
 const DEAREST = 2 ** (32 - PLACE_BITS) - 2;
 const PLACE_MASK = (1 << PLACE_BITS) - 1;
 /** How many cells of river in a row a bridge to one of your tiles may cross. */
-const WIDEST = 4;
+const RIVER_SPAN = 4;
 
 /** Marks a cell whose roads change. */
 const CHANGED = 1 << 4;
@@ -161,15 +161,15 @@ export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Gr
    */
   const prune = kernel('prune roads', (i) => {
     'use gpu';
-    const held = std.atomicLoad(wants.$[i]);
-    const sides = held & ROADS;
-    if (std.countOneBits(sides) !== 1 || keptIn(held)) return;
+    const wanted = std.atomicLoad(wants.$[i]);
+    const sides = wanted & ROADS;
+    if (std.countOneBits(sides) !== 1 || keptIn(wanted)) return;
     const ends = (sites.$[i].kind & TOWN) !== 0 || (planned.$[i] & WILD) !== 0;
     if (ends && riverAt(i) === 0) return;
     const side = std.firstTrailingBit(sides);
     const beside = cellAt(i) + STEPS.$[side];
     let next = d.vec2i(beside);
-    for (let k = d.u32(0); k < WIDEST; k++) {
+    for (let k = d.u32(0); k < RIVER_SPAN; k++) {
       if (!inside(next)) break;
       if (keptIn(std.atomicLoad(wants.$[indexOf(next)]))) return;
       if (riverAt(indexOf(next)) === 0) break;
@@ -182,9 +182,9 @@ export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Gr
   });
 
   /** Whether a street starts at a cell, which is the first of the bare ones around it. */
-  const leads = (i: number, held: number) => {
+  const leads = (i: number, wanted: number) => {
     'use gpu';
-    if ((held & BARE) === 0) return false;
+    if ((wanted & BARE) === 0) return false;
     const at = cellAt(i);
     const turn = turnOf(at);
     for (let y = -SERVED; y <= SERVED; y++) {
@@ -200,20 +200,20 @@ export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Gr
 
   const start = kernel('start links', (i) => {
     'use gpu';
-    const held = std.atomicLoad(wants.$[i]);
+    const wanted = std.atomicLoad(wants.$[i]);
     std.atomicStore(
       parents.$[i],
-      std.select(d.u32(NONE), i, (held & ROADS) !== 0 || leads(i, held)),
+      std.select(d.u32(NONE), i, (wanted & ROADS) !== 0 || leads(i, wanted)),
     );
   });
 
   const unify = kernel('unite roads', (i) => {
     'use gpu';
-    const held = std.atomicLoad(wants.$[i]);
+    const wanted = std.atomicLoad(wants.$[i]);
     const at = cellAt(i);
     for (let side = d.u32(1); side <= 2; side++) {
       const beside = at + STEPS.$[side];
-      if (crosses(held, side) && inside(beside)) unite(i, indexOf(beside));
+      if (crosses(wanted, side) && inside(beside)) unite(i, indexOf(beside));
     }
   });
 
@@ -304,7 +304,7 @@ export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Gr
       const there = Reach(layout.$.before[indexOf(beside)]);
       if (there.owner === NONE || there.owner === here.owner) continue;
       if (!meets(i, here, side) || !meets(indexOf(beside), there, opposite(side))) continue;
-      const cost = d.u32(std.min((here.cost + there.cost) * FINE, DEAREST));
+      const cost = d.u32(std.min((here.cost + there.cost) * COST_STEPS, DEAREST));
       const key = (cost << PLACE_BITS) | (i << 1) | (side - 1);
       std.atomicMin(best.$[here.owner], key);
       std.atomicMin(best.$[there.owner], key);
@@ -341,8 +341,8 @@ export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Gr
     'use gpu';
     const at = cellAt(i);
     let asked = (std.atomicLoad(wants.$[i]) & ROADS) | PINNED;
-    for (let y = -MARGIN; y <= MARGIN; y++) {
-      for (let x = -MARGIN; x <= MARGIN; x++) {
+    for (let y = -LINK_MARGIN; y <= LINK_MARGIN; y++) {
+      for (let x = -LINK_MARGIN; x <= LINK_MARGIN; x++) {
         const beside = at + d.vec2i(x, y);
         if (!inside(beside)) continue;
         if ((std.atomicLoad(wants.$[indexOf(beside)]) & CHANGED) !== 0) asked = asked | RENEW;
