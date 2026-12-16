@@ -2,16 +2,13 @@ import { frames, pipelines } from '@typegpu/kit';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { d } from 'typegpu';
 import { afterEach, expect, it } from 'vitest';
-import { createAim } from '../src/open-roads/aim.ts';
 import { DECIDED } from '../src/open-roads/collapse.ts';
-import { createGrid } from '../src/open-roads/grid.ts';
-import { countOf, createHand } from '../src/open-roads/hand.ts';
-import { Brush, createLand, STEEP, TOWN, WET } from '../src/open-roads/land.ts';
+import { countOf } from '../src/open-roads/hand.ts';
+import { Brush, STEEP, TOWN, WET } from '../src/open-roads/land.ts';
+import { createMap } from '../src/open-roads/map.ts';
 import { Piece } from '../src/open-roads/piece.ts';
-import { createPlanner, type Made } from '../src/open-roads/planner.ts';
-import { createRelief } from '../src/open-roads/relief.ts';
+import type { Made } from '../src/open-roads/planner.ts';
 import { SIDES, VARIANTS } from '../src/open-roads/rules.ts';
-import { createDisplay } from '../src/open-roads/shown.ts';
 import { createTraffic, MOST_CARS } from '../src/open-roads/traffic.ts';
 
 const roads = VARIANTS.map((variant) => variant.roads);
@@ -22,7 +19,7 @@ const BESIDE = [-SIZE, 1, SIZE, -1];
 const CARS = 150;
 const KEEP = { towns: 0, water: 0, hills: 0, warmth: 0, woods: 0, clears: 0 };
 
-type TestMap = Awaited<ReturnType<typeof createMap>>;
+type TestMap = Awaited<ReturnType<typeof testMap>>;
 type Plan = Awaited<ReturnType<TestMap['plan']>>;
 type BrushInput = d.InferInput<typeof Brush>;
 
@@ -99,18 +96,13 @@ afterEach(() => {
   for (const each of made.splice(0).toReversed()) each.destroy();
 });
 
-async function createMap() {
+async function testMap() {
   const root = await gpuRoot();
-  const grid = createGrid(root);
-  const land = createLand(root, grid);
-  const planner = createPlanner(root, grid, land);
-  const display = createDisplay(root, grid, land, planner);
-  const hand = createHand(root, grid, land, planner, display);
-  const relief = createRelief(root, grid, land, display);
-  const aim = createAim(root, grid, land, relief, display);
+  const map = createMap(root);
+  const { grid, land, planner, display, hand, relief, aim } = map;
   const rows = root.createBuffer(d.arrayOf(Piece, MOST_CARS)).$usage('storage');
   const traffic = createTraffic(root, { grid, display, relief, rows });
-  await pipelines.compile([land, planner, display, hand, relief, aim, traffic]);
+  await pipelines.compile([map, traffic]);
 
   let work: 'paint' | 'plan' | 'show' | 'drive' | 'play' = 'paint';
   const state: { made: Made | undefined } = { made: undefined };
@@ -142,8 +134,8 @@ async function createMap() {
     } else if (work === 'play') {
       const { changed, fell } = hand.act(pass, now);
       if (fell) planner.choose(hand.plan);
-      const map = planner.step(pass, SIZE);
-      if (map) display.publish(pass, map);
+      const planned = planner.step(pass, SIZE);
+      if (planned) display.publish(pass, planned);
       const { asked } = planner;
       display.change(pass, dt, 1, { waits: hand.busy, asked, least: changed ? 8 : 0 });
     } else traffic.step(pass, dt, CARS);
@@ -176,7 +168,7 @@ async function createMap() {
     begins = { levels: levels || brush.varied === 1 };
     for (pointed of points.length > 0 ? points : [undefined]) await run();
   };
-  made.push(root, grid, land, planner, display, hand, relief, rows, traffic, loop);
+  made.push(root, map, rows, traffic, loop);
 
   const read = async () => {
     const cells = (await planner.wave.buffer.read()).slice(0, SIZE * SIZE);
@@ -308,7 +300,7 @@ function expectSound(map: Plan, name?: string) {
 }
 
 it.each([1, 2, 3, 4, 5, 6])('plans land %i, and again once it is painted over', async (seed) => {
-  const { make, paint, plan } = await createMap();
+  const { make, paint, plan } = await testMap();
   await make(seed);
   const first = await plan();
   expectSound(first);
@@ -350,7 +342,7 @@ it('paints a town wherever a stroke goes, however fast', async () => {
     ]);
   const kinds: number[][] = [];
   for (const count of [4, 60]) {
-    const { make, paint, plan } = await createMap();
+    const { make, paint, plan } = await testMap();
     await make(7);
     await plan();
     for (const before of [{}, { hills: 1 }, { water: 1 }]) {
@@ -369,7 +361,7 @@ it('paints a town wherever a stroke goes, however fast', async () => {
 });
 
 it('paints land to build on with auto, however high mountains are piled up there', async () => {
-  const { make, paint, plan } = await createMap();
+  const { make, paint, plan } = await testMap();
   const radius = SIZE / 4;
   /** Shares of the painted land, off the ragged edge. */
   const shareOf = ({ sites }: Plan, kind: number) => {
@@ -398,7 +390,7 @@ it('paints land to build on with auto, however high mountains are piled up there
 });
 
 it('leaves a town as it stands under snow and sand', async () => {
-  const { make, paint, plan } = await createMap();
+  const { make, paint, plan } = await testMap();
   await make(5, { towns: 0.5 });
   const { held } = await plan();
   for (const warmth of [-1, 1]) {
@@ -408,7 +400,7 @@ it('leaves a town as it stands under snow and sand', async () => {
 });
 
 it('keeps the roads by a lake out of the water', async () => {
-  const { make, paint, plan, show, rises } = await createMap();
+  const { make, paint, plan, show, rises } = await testMap();
   for (const seed of [1, 2, 3]) {
     await make(seed, { towns: 0.5 });
     await plan();
@@ -426,7 +418,7 @@ it('keeps the roads by a lake out of the water', async () => {
 });
 
 it('replays the solve to what was planned, and undoes nothing', async () => {
-  const { make, plan, watch } = await createMap();
+  const { make, plan, watch } = await testMap();
   await make(5, { towns: 0.5 });
   const { held } = await plan();
   const settled = new Set<number>();
@@ -446,7 +438,7 @@ it('replays the solve to what was planned, and undoes nothing', async () => {
 const COUNTRY = { water: -1, hills: -0.8 };
 
 it('follows the tile you try, keeps the one you take and else falls as what fits', async () => {
-  const { make, plan, show, raise, offers, trial, left, take, drop, settle } = await createMap();
+  const { make, plan, show, raise, offers, trial, left, take, drop, settle } = await testMap();
   await make(4, COUNTRY);
   let last: Plan = await plan();
   await show();
@@ -500,7 +492,7 @@ it('follows the tile you try, keeps the one you take and else falls as what fits
 });
 
 it('drives cars along the roads, one to a place', async () => {
-  const { make, plan, show, drive } = await createMap();
+  const { make, plan, show, drive } = await testMap();
   await make(3, { towns: 0.5 });
   const { held } = await plan();
   await show();

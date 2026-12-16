@@ -5,18 +5,10 @@ import type { Loaded } from '../assets.ts';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import type { assets } from './assets.ts';
-import { createAim } from './aim.ts';
-import { createHand } from './hand.ts';
-import { createHeights } from './heights.ts';
-import { createGrid } from './grid.ts';
-import { createLand } from './land.ts';
 import { createLook } from './look.ts';
+import { createMap } from './map.ts';
 import { dusk, focus, lamplight, time } from './palette.ts';
-import { GROWN } from './lay.ts';
 import { createPieces } from './pieces.ts';
-import { createPlanner } from './planner.ts';
-import { createRelief, EASES } from './relief.ts';
-import { createDisplay } from './shown.ts';
 import { sky } from './sky.ts';
 import { createWaters } from './water.ts';
 
@@ -26,16 +18,8 @@ const BRUSHES = { min: 3, max: 48 };
 const WIDENS = 1.25;
 /** Share of the camera's distance per cell across the map that shows most of it. */
 const FRAMING = 0.62;
-/** The first land's seed. */
-const FIRST = 5;
 /** How far over the ground the camera keeps. */
 const CLEARANCE = 0.8;
-/** Seconds a new land takes to rise across the map. */
-const RISES = 0.9;
-/** Passes of the collapse at once as a heap changes, which tell what fits there in the same frame. */
-const SORTS = 8;
-/** The share of the collapse's speed that a heap comes down with, which is there to be watched. */
-const FALLS = 0.42;
 /** How far the pointer moves until a press is a stroke, as a share of the view, or how long it rests. */
 const SLIP = 0.008;
 const RESTS = 0.22;
@@ -43,8 +27,6 @@ const RESTS = 0.22;
 const NIGHTFALL = 1.4;
 /** Seconds the land takes into the shade around a heap, and out. */
 const SHADES = 0.45;
-/** Seconds after the last change until nothing but cars and water moves. */
-const SETTLES = Math.max(GROWN, EASES);
 
 /** What a stroke changes, from -1 to 1 each. At 0 it leaves the land as it is. */
 const KEEP = { towns: 0, water: 0, hills: 0, warmth: 0, woods: 0, clears: false };
@@ -102,20 +84,12 @@ export async function createScene(
   const { models, ...chosen } = options;
   const values = { ...defaults, ...chosen };
 
-  const grid = createGrid(root);
-  const land = createLand(root, grid);
-  const planner = createPlanner(root, grid, land);
-  const display = createDisplay(root, grid, land, planner);
-  const hand = createHand(root, grid, land, planner, display);
-  const relief = createRelief(root, grid, land, display);
-  const aim = createAim(root, grid, land, relief, display);
-  const heights = createHeights(root, relief);
-
-  let size = 0;
+  const map = createMap(root);
+  const { grid, land, display, hand, relief, aim, heights } = map;
   const view = cameras.orbit(root, {
     size: surface,
     target: [0, 0, 0],
-    floor: (x, z) => heights.at(size, x, z) + CLEARANCE,
+    floor: (x, z) => heights.at(map.size, x, z) + CLEARANCE,
     distance: values.size * FRAMING,
     yaw: 0.7,
     pitch: 0.6,
@@ -153,7 +127,7 @@ export async function createScene(
   const { tiles, standing } = pieces.casters;
   look.casters.push(shadow.add(tiles), shadow.add(pieces.decks), shadow.add(standing));
   look.drawn.push(scene.add(environment.background(sky)), scene.add(pieces.cards.drawing));
-  await pipelines.compile([land, planner, display, hand, relief, aim, pieces, look]);
+  await pipelines.compile([map, pieces, look]);
 
   let now = 0;
   /** The size of the map the lamps were last lit for, or 0 by day. */
@@ -162,37 +136,12 @@ export async function createScene(
   let dark = -1;
   /** How far the land has gone into the shade around a heap, from 0 to 1. */
   let shaded = 0;
-  /** How many strokes and new lands there have been, each with a seed of its own. */
-  let stroke = 0;
-  const seedOf = () => FIRST + stroke - 1;
-  /** How far from `middle` a new land has risen, or undefined once it has. */
-  let reach: number | undefined;
-  let middle: [number, number] = [0, 0];
-  /** Whether the whole map is made new, rather than painted over. */
-  let fresh = true;
-  /** Whether a stroke has started that the land does not know of. */
-  let begins = false;
-  let changedAt = 0;
-  /** Whether it is a heap that comes down, rather than painted ground. */
-  let falling = false;
 
-  /** Makes a new land, or paints all of this one. */
-  const sweep = (anew: boolean) => {
-    fresh = anew;
-    begins = true;
-    stroke++;
-    reach = 0;
-    hand.drop();
-    middle = [size / 2, size / 2];
-    planner.wave.seed.write(seedOf());
-  };
   const resize = () => {
-    size = values.size;
-    for (const held of [land, planner, display, hand, relief, pieces]) held.reset();
-    shadow.setExtent(size * 1.5);
-    view.goal.distance = size * FRAMING;
-    stroke = 0;
-    sweep(true);
+    map.resize(values.size);
+    pieces.reset();
+    shadow.setExtent(values.size * 1.5);
+    view.goal.distance = values.size * FRAMING;
   };
 
   // Where the pointer is, and whether it paints. A press is a tap until it moves or rests
@@ -200,18 +149,12 @@ export async function createScene(
   let pressed: { x: number; y: number; at: number } | undefined;
   /** Whether it was pressed on the cards, where no stroke starts. */
   let dealing = false;
-  let painting = false;
-  let lifted = false;
   let gone = false;
   /** Whether the pointer has moved since the last frame with no button down. */
   let moved = false;
   const startStroke = () => {
     pressed = undefined;
-    painting = true;
-    begins = true;
-    lifted = false;
-    hand.drop();
-    stroke++;
+    map.stroke();
   };
   const pointing: Pointing = {
     move(x, y) {
@@ -224,7 +167,7 @@ export async function createScene(
       const on = pieces.cards.at(x, y);
       if (typeof on === 'number') hand.take(on);
       else if (on === 'deck') hand.turn();
-      else if (on !== 'between' && pressed && reach === undefined) hand.raise();
+      else if (on !== 'between' && pressed && !map.rising) hand.raise();
       pressed = undefined;
       moved = false;
     },
@@ -237,35 +180,32 @@ export async function createScene(
         const on = pieces.cards.at(x, y);
         dealing = typeof on === 'number' || on === 'deck' || on === 'between';
       }
-      if (dealing || reach !== undefined || painting) return;
+      if (dealing || map.rising || map.painting) return;
       if (start) pressed = { x, y, at: now };
       else if (!pressed || Math.hypot(x - pressed.x, y - pressed.y) > SLIP) startStroke();
     },
     end() {
       pressed = undefined;
       dealing = false;
-      lifted = true;
+      map.lift();
     },
   };
 
   /** What there is to choose from, on the deck it belongs to. */
   const dealt = ({ cell, high, offers }: NonNullable<typeof hand.choice>) => {
+    const { size } = map;
     const x = (cell % size) + 0.5 - size / 2;
     const z = Math.floor(cell / size) + 0.5 - size / 2;
     return { foot: [x, heights.at(size, x, z), z], high, offers };
   };
 
   const ray = { origin: [0, 0, 0], direction: [0, 0, 0] };
-  /** The climate the sliders hold. */
-  const held = (): Climate => {
-    const { towns, water: wet, hills, warmth, woods, clears } = values;
-    return { towns, water: wet, hills, warmth, woods, clears };
-  };
 
   // Zooming in goes to what is under the pointer, and zooming out back to the middle of the map
   let zoomed = view.goal.distance;
   const follow = () => {
     const { goal } = view;
+    const { size } = map;
     const [x, , z] = goal.target;
     let to = [x, z];
     if (goal.distance < zoomed && pointed) {
@@ -311,12 +251,12 @@ export async function createScene(
     write(key) {
       if (key === 'paint' && isPaint(values.paint)) pick(values.paint);
       else if (key !== undefined && key in KEEP) values.paint = OWN;
-      if (size !== values.size) resize();
+      if (map.size !== values.size) resize();
     },
-    actions: { 'new land': () => sweep(true), 'paint it all': () => sweep(false) },
+    actions: { 'new land': () => map.sweep(true), 'paint it all': () => map.sweep(false) },
     readouts: {
-      planning: () => planner.stage,
-      'road networks': () => planner.links.counts.latest?.networks ?? 0,
+      planning: () => map.planner.stage,
+      'road networks': () => map.planner.links.counts.latest?.networks ?? 0,
     },
   };
 
@@ -343,7 +283,6 @@ export async function createScene(
     frame(frame: Frame) {
       const { dt } = frame;
       now = frame.time;
-      grid.begin(size, now, dt);
       follow();
       view.update(dt);
 
@@ -357,79 +296,33 @@ export async function createScene(
 
       if (pressed && now - pressed.at > RESTS) startStroke();
       // Over the cards the pointer is not on the land, and away from them the heap falls
-      const on = pointed && !painting ? pieces.cards.at(...pointed) : undefined;
+      const on = pointed && !map.painting ? pieces.cards.at(...pointed) : undefined;
       const card = typeof on === 'number' ? on : undefined;
       if (on === 'far' && moved) hand.drop();
       else if (on !== 'between') hand.try(card);
       moved = false;
-      const onLand = on === undefined || on === 'near' || on === 'far';
-      const choosing = hand.busy;
       const { choice } = hand;
       const shades = choice ? 1 : 0;
       if (shaded !== shades) {
         shaded = towards(shaded, shades, dt / SHADES);
         shade.write(std.smoothstep(0, 1, shaded));
       }
-      const rising = reach !== undefined;
-      if (reach !== undefined) reach += (size * Math.SQRT1_2 * dt) / RISES + 0.01;
-      const paints = rising || painting;
-      land.brush.write({
-        radius: values.brush,
-        seed: seedOf(),
-        stroke,
-        fresh: rising && fresh ? 1 : 0,
-        reach: reach ?? 0,
-        middle,
-        ring: pointed && !choosing ? 0.7 : 0,
-        frame: pointed && !painting && onLand && !rising ? 1 : 0,
-        varied: values.paint === 'auto' ? 1 : 0,
-        climate: { ...held(), clears: values.clears ? 1 : 0 },
-      });
 
       const compute = frame.encoder.beginComputePass();
-      if (begins) {
-        const levels = values.towns > 0 || values.hills < 0 || values.clears;
-        land.begin(compute, levels || values.paint === 'auto');
-      }
-      if (pointed) {
-        view.rayAt(pointed[0], pointed[1], ray);
-        const { origin, direction } = ray;
-        aim.cast(compute, {
-          origin: [origin[0], origin[1], origin[2]],
-          direction: [direction[0], direction[1], direction[2]],
-          start: begins ? 1 : 0,
-          strokes: painting ? 1 : 0,
-        });
-      }
-      begins = false;
-      const { changed, fell } = hand.act(compute, now);
-      if (fell) planner.choose(hand.plan);
-      falling = (falling || fell) && !paints;
-      if (choosing) changedAt = now;
-      if (paints) {
-        land.paint(compute);
-        display.open();
-        changedAt = now;
-        if (reach !== undefined && reach > size * Math.SQRT1_2) reach = undefined;
-        if (reach === undefined) planner.start();
-      }
-      if (lifted) painting = false;
-      if (gone && !painting) pointed = undefined;
-
-      const made = planner.step(compute, size);
-      if (made) {
-        display.publish(compute, made);
-        changedAt = now;
-      }
-      if (display.playing) changedAt = now;
-      const stirred = now - changedAt < SETTLES;
-      if (stirred) {
-        const pace = falling ? values.pace * FALLS : values.pace;
-        const least = changed ? SORTS : 0;
-        display.change(compute, dt, pace, { waits: choosing, asked: planner.asked, least });
-        relief.step(compute);
-        pieces.lay(compute, size);
-      }
+      if (pointed) view.rayAt(pointed[0], pointed[1], ray);
+      const { towns, water: wet, hills, warmth, woods, clears } = values;
+      const stirred = map.record(compute, frame, {
+        ray: pointed && ray,
+        onLand: on === undefined || on === 'near' || on === 'far',
+        radius: values.brush,
+        varied: values.paint === 'auto',
+        climate: { towns, water: wet, hills, warmth, woods, clears: clears ? 1 : 0 },
+        levels: towns > 0 || hills < 0 || clears || values.paint === 'auto',
+        pace: values.pace,
+      });
+      if (gone && !map.painting) pointed = undefined;
+      const { size } = map;
+      if (stirred) pieces.lay(compute, size);
       const aspect = surface.width / surface.height;
       pieces.cards.step(choice && dealt(choice), { now, dt, aspect, over: card, took: hand.took });
       pieces.drive(compute, dt, values.cars);
@@ -440,18 +333,15 @@ export async function createScene(
       lampsAt = dark > 0 ? size : 0;
       pieces.cull(compute);
       compute.end();
-      planner.capture(frame);
-      hand.capture(frame);
-      if (stirred) heights.capture(frame);
+      map.capture(frame, stirred);
 
       look.record(frame, stirred);
 
-      if (values.again > 0 && now - changedAt > values.again) sweep(true);
+      if (values.again > 0 && map.still > values.again) map.sweep(true);
     },
 
     destroy() {
-      const made = [look, pieces, heights, relief, hand, display, planner, land, grid];
-      for (const each of made) each.destroy();
+      for (const each of [look, pieces, map]) each.destroy();
     },
   };
 }
