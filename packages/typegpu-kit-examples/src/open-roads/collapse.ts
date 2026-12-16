@@ -151,48 +151,31 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground, plan:
     return wish / (1 + d.f32(trouble) * YIELDING);
   };
 
-  const logWeight = (variant: number, climate: d.v3f) => {
+  /**
+   * The Shannon entropy of the options left, or `DECIDED` with one, and one of them drawn by weight:
+   * the largest of Gumbel-distributed keys falls on each as often as its weight says.
+   */
+  const weigh = (options: d.v2u, climate: d.v3f) => {
     'use gpu';
-    return std.dot(tables.$.traits[variant], climate);
-  };
-
-  /** The Shannon entropy of the options left, or `DECIDED` with one. */
-  const entropyOf = (options: d.v2u, climate: d.v3f) => {
-    'use gpu';
-    const count = countIn(options);
-    if (count <= 1) return d.f32(DECIDED);
     let left = d.vec2u(options);
     let total = d.f32(0);
     let spread = d.f32(0);
-    for (let k = d.u32(0); k < count; k++) {
-      const variant = firstOf(left);
-      left = without(left, variant);
-      const log = logWeight(variant, climate);
-      const weight = std.exp(log);
-      total += weight;
-      spread += weight * log;
-    }
-    return std.log(total) - spread / total;
-  };
-
-  /** One of the options left, drawn by weight. */
-  const drawFrom = (options: d.v2u, climate: d.v3f) => {
-    'use gpu';
-    const count = countIn(options);
-    let left = d.vec2u(options);
     let best = d.f32(-1e9);
     let drawn = d.u32(0);
+    const count = countIn(options);
     for (let k = d.u32(0); k < count; k++) {
       const variant = firstOf(left);
       left = without(left, variant);
-      // The largest of Gumbel-distributed keys falls on each option as often as its weight says
-      const key = logWeight(variant, climate) - std.log(-std.log(randf.sampleExclusive()));
+      const log = std.dot(tables.$.traits[variant], climate);
+      total += std.exp(log);
+      spread += std.exp(log) * log;
+      const key = log - std.log(-std.log(randf.sampleExclusive()));
       if (key > best) {
         best = key;
         drawn = variant;
       }
     }
-    return drawn;
+    return d.vec2f(std.select(std.log(total) - spread / total, DECIDED, count <= 1), d.f32(drawn));
   };
 
   /** A cell that has these options left, with an entropy of `UNKNOWN` for the next pass to find. */
@@ -243,7 +226,7 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground, plan:
     cell.still++;
     const changed = !std.allEq(options, cell.options);
     if (changed || cell.entropy === UNKNOWN) {
-      cell = holding(cell, options, entropyOf(options, wishOf(i, cell.trouble)));
+      cell = holding(cell, options, weigh(options, wishOf(i, cell.trouble)).x);
       const order = perlin2d.sample(d.vec2f(at) * ORDER.scale + seed.$ * 3.31 + 40.7);
       randf.seed4(d.vec4f(d.vec2f(at), seed.$, d.f32(cell.passes)));
       if (cell.entropy < DECIDED) cell.entropy += randf.sample() * JITTER + order * ORDER.strength;
@@ -312,7 +295,7 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground, plan:
       cell.still = 0;
     } else if (calm && least && cell.entropy < DECIDED) {
       randf.seed4(d.vec4f(d.vec2f(at), seed.$ + 0.25, d.f32(cell.passes)));
-      const drawn = drawFrom(cell.options, wishOf(i, cell.trouble));
+      const drawn = d.u32(weigh(cell.options, wishOf(i, cell.trouble)).y);
       cell = holding(cell, only(drawn), DECIDED);
       cell.still = 0;
     }
