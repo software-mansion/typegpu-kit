@@ -98,7 +98,7 @@ export function createPlanner(root: TgpuRoot, grid: Grid, land: Ground) {
         }
       } else if (stage === 'solve') {
         if (wave.counts.latest?.open === 0) {
-          links.measure(pass, size);
+          links.measure(pass, size, making === 'land' && rounds === 0);
           measured = true;
           enter('measure');
         } else {

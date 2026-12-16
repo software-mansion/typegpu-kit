@@ -34,6 +34,8 @@ export const Cell = d.struct({
 export const DECIDED = 1e9;
 export const UNKNOWN = 2e9;
 
+const BRIDGE = d.vec3f(TILES['grass-river-bridge'].weight, TILES['grass-river-bridge'].town, 0);
+
 const TRAITS = tgpu.const(
   d.arrayOf(d.vec3f, DRY_COUNT),
   VARIANTS.slice(0, DRY_COUNT).map(({ tile }) => {
@@ -41,6 +43,11 @@ const TRAITS = tgpu.const(
     return d.vec3f(weight, town, steep);
   }),
 );
+
+const traitOf = (v: number, rivers: number) => {
+  'use gpu';
+  return std.select(TRAITS.$[v], std.select(BRIDGE, d.vec3f(0), v === 0), rivers !== 0);
+};
 
 export type Collapse = ReturnType<typeof createCollapse>;
 
@@ -70,6 +77,14 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground, plan:
     return opt;
   };
 
+  const climateOf = (i: number, asked: number, trouble: number) => {
+    'use gpu';
+    const s = sites.$[i];
+    const raw = d.vec3f(1, std.mix(-4.5, 0.6, s.town) + s.centre * 0.45, std.saturate(s.steep * 2));
+    const wish = std.select(raw, d.vec3f(0.45, 0.25, raw.z * 0.45), (asked & WILD) !== 0);
+    return wish / (1 + d.f32(trouble));
+  };
+
   const narrow = kernel('narrow', (i) => {
     'use gpu';
     const at = cellAt(i);
@@ -83,12 +98,24 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground, plan:
     cell.still++;
     const changed = opt !== cell.options;
     if (changed || cell.entropy === UNKNOWN) {
-      const n = std.countOneBits(opt);
       let entropy = d.f32(DECIDED);
-      if (n > 1) {
+      if (std.countOneBits(opt) > 1) {
+        const climate = climateOf(i, planned.$[i], cell.trouble);
+        const rivers = sites.$[i].rivers;
+        let total = d.f32(0);
+        let spread = d.f32(0);
+        let left = d.u32(opt);
+        while (left !== 0) {
+          const v = std.firstTrailingBit(left);
+          left = left & (left - 1);
+          const log = std.dot(traitOf(v, rivers), climate);
+          const w = std.exp(log);
+          total += w;
+          spread += w * log;
+        }
         randf.seed4(d.vec4f(d.vec2f(at), seed.$, d.f32(cell.passes)));
         const order = perlin2d.sample(d.vec2f(at) * 0.08 + seed.$ * 3.31 + 40.7);
-        entropy = std.log(d.f32(n)) + randf.sample() * 0.4 + order * 2.2;
+        entropy = std.log(total) - spread / total + randf.sample() * 0.4 + order * 2.2;
       }
       cell.options = opt;
       cell.entropy = entropy;
@@ -106,18 +133,21 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground, plan:
     const renewed = cell.passes === 1 || askRenew;
     planned.$[i] = asked & ~d.u32(RENEW);
 
-    let clearing = cell.clearing;
+    let clearing = d.u32(0);
     const open = cell.options !== 0;
-    let calm = cell.still > 0 && open;
+    let calm = true;
     let least = true;
-    for (let s = d.u32(0); s < SIDES; s++) {
-      const p = at + STEPS.$[s];
-      if (!inside(p)) continue;
-      const j = indexOf(p);
-      const o = settled.$[j];
-      if (o.still === 0 || o.options === 0) calm = false;
-      clearing = std.max(clearing, o.clearing);
-      if (o.entropy < cell.entropy || (o.entropy === cell.entropy && j < i)) least = false;
+    for (let y = d.i32(-1); y <= 1; y++) {
+      for (let x = d.i32(-1); x <= 1; x++) {
+        const p = at + d.vec2i(x, y);
+        if (!inside(p)) continue;
+        const j = indexOf(p);
+        const o = settled.$[j];
+        if (o.still === 0 || o.options === 0) calm = false;
+        clearing = std.max(clearing, o.clearing);
+        if (j !== i && (o.entropy < cell.entropy || (o.entropy === cell.entropy && j < i)))
+          least = false;
+      }
     }
     if (clearing > 0) clearing--;
 
@@ -149,19 +179,16 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground, plan:
       cell.entropy = UNKNOWN;
       cell.still = 0;
     } else if (calm && least && cell.entropy < DECIDED) {
-      const s = sites.$[i];
-      const raw = d.vec3f(
-        1,
-        std.mix(-4.5, 0.72, s.town) + s.centre * 0.45,
-        std.saturate(s.steep * 2),
-      );
-      const wish = std.select(raw, d.vec3f(0.45, 0.25, raw.z * 0.45), (asked & WILD) !== 0);
-      const climate = wish / (1 + d.f32(cell.trouble));
+      const climate = climateOf(i, asked, cell.trouble);
+      const rivers = sites.$[i].rivers;
       let best = d.f32(-1e9);
       let drawn = d.u32(0);
-      for (let v = d.u32(0); v < DRY_COUNT; v++) {
-        if (((cell.options >>> v) & 1) === 0) continue;
-        const key = std.dot(TRAITS.$[v], climate) - std.log(-std.log(randf.sampleExclusive()));
+      let left = d.u32(cell.options);
+      while (left !== 0) {
+        const v = std.firstTrailingBit(left);
+        left = left & (left - 1);
+        const key =
+          std.dot(traitOf(v, rivers), climate) - std.log(-std.log(randf.sampleExclusive()));
         if (key > best) {
           best = key;
           drawn = v;

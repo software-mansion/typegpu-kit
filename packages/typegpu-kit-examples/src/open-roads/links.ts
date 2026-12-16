@@ -1,17 +1,26 @@
-// Makes the roads one network: prunes country dead ends, labels connected networks with union-find,
-// floods costs outwards from every network, and plans the cheapest links to join them all
+// Makes the roads one network: prunes country dead ends, seeds bare town blocks, labels networks,
+// floods costs outwards from each, and plans the cheapest links to join them all
 
 import { counters, pipelines } from '@typegpu/kit';
+import { randf } from '@typegpu/noise';
 import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import type { Collapse } from './collapse.ts';
 import { CELLS, crosses, LARGEST, NONE, STEPS, type Grid } from './grid.ts';
 import { TOWN, WET, type Ground } from './land.ts';
-import { CHOSEN, PINNED, RENEW, ROADS, WILD, type Plan } from './plan.ts';
+import { CHOSEN, PINNED, RENEW, REPAINTED, ROADS, WILD, type Plan } from './plan.ts';
 import { roadsOf, SIDES } from './rules.ts';
 
 const CHANGED = 1 << 4;
 const KEPT = 1 << 5;
+const BARE = 1 << 6;
+const SERVED = 2;
 const Reach = d.struct({ cost: d.f32, owner: d.u32, back: d.u32 });
+
+const turnOf = (cell: d.v2i) => {
+  'use gpu';
+  randf.seed2(d.vec2f(cell) + 0.29);
+  return randf.sample();
+};
 
 export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Ground, plan: Plan) {
   const shared = (name: string) =>
@@ -26,11 +35,51 @@ export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Gr
   const best = bestBuffer.as('mutable');
   const wants = wantsBuffer.as('mutable');
   const planned = plan.as('mutable');
+  const seeds = root.createUniform(d.u32);
   const counts = counters.create(root, ['networks', 'pruned'], { per: 'frame', hz: 1000 });
   const reaches = grid.pair('link reach', Reach);
   const { layout } = reaches;
   const { cellAt, indexOf, inside, kernel } = grid;
   const { sites } = land;
+
+  const bareAt = (i: number) => {
+    'use gpu';
+    if (
+      seeds.$ === 0 ||
+      (planned.$[i] & REPAINTED) === 0 ||
+      (sites.$[i].kind & TOWN) === 0 ||
+      sites.$[i].rivers !== 0
+    ) {
+      return false;
+    }
+    const at = cellAt(i);
+    for (let y = d.i32(-SERVED); y <= SERVED; y++) {
+      for (let x = d.i32(-SERVED); x <= SERVED; x++) {
+        const p = at + d.vec2i(x, y);
+        if (inside(p) && roadsOf(wave.heldBy(indexOf(p))) !== 0) return false;
+      }
+    }
+    return true;
+  };
+
+  const leads = (i: number, w: number) => {
+    'use gpu';
+    if ((w & BARE) === 0) return false;
+    const at = cellAt(i);
+    const turn = turnOf(at);
+    for (let y = d.i32(-SERVED); y <= SERVED; y++) {
+      for (let x = d.i32(-SERVED); x <= SERVED; x++) {
+        const p = at + d.vec2i(x, y);
+        if (!inside(p) || (x === 0 && y === 0)) continue;
+        const j = indexOf(p);
+        if ((std.atomicLoad(wants.$[j]) & BARE) !== 0) {
+          const other = turnOf(p);
+          if (other > turn || (other === turn && j < i)) return false;
+        }
+      }
+    }
+    return true;
+  };
 
   const rootOf = (i: number) => {
     'use gpu';
@@ -52,7 +101,8 @@ export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Gr
     std.atomicStore(parents.$[i], i);
     std.atomicStore(best.$[i], NONE);
     const kept = d.u32((planned.$[i] & d.u32(CHOSEN)) !== 0) * KEPT;
-    std.atomicStore(wants.$[i], roadsOf(wave.heldBy(i)) | kept);
+    const bare = d.u32(bareAt(i)) * BARE;
+    std.atomicStore(wants.$[i], roadsOf(wave.heldBy(i)) | kept | bare);
   });
 
   const prune = kernel('prune roads', (i) => {
@@ -104,7 +154,7 @@ export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Gr
     if ((w & CHANGED) !== 0) counts.add.pruned(1);
     let cost = d.f32(1e9);
     let owner = d.u32(NONE);
-    if ((w & ROADS) !== 0) {
+    if ((w & ROADS) !== 0 || leads(i, w)) {
       owner = rootOf(i);
       if (owner === i) counts.add.networks(1);
       cost = d.f32(sites.$[i].rivers !== 0) * 6 + d.f32((w & KEPT) !== 0) * 40;
@@ -188,7 +238,8 @@ export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Gr
   return {
     counts,
     initAsync: () => pipelines.compile([gather, prune, unify, seed, flood, choose, pick, apply]),
-    measure(pass: TgpuComputePass, size: number) {
+    measure(pass: TgpuComputePass, size: number, streets: boolean) {
+      seeds.write(streets ? 1 : 0);
       gather.run(pass);
       for (let k = 0; k < size; k++) prune.run(pass);
       unify.run(pass);

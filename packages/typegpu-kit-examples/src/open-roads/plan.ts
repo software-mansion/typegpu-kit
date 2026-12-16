@@ -7,7 +7,7 @@
 // In a plan's frame order: the survey marks what the paint changed, and a heap that comes down hands
 // over what you did there, held until then in `Shown.asks`. The solver renews what is marked and
 // keeps to pins and choices, dropping a choice it can't keep. The links read the towns just painted
-// and your choices, and pin the roads they add. The replay and the next heap read your choices
+// and your choices, and pin the roads they add. The next heap reads your choices
 
 import { d, type TgpuRoot } from 'typegpu';
 import { CELLS } from './grid.ts';
@@ -18,6 +18,8 @@ export const PINNED = 1 << 4;
 export const RENEW = 1 << 5;
 /** A heap came down by chance there: anything goes, and roads may end. */
 export const WILD = 1 << 6;
+/** The land has just changed there, and a town on it fills up with streets. */
+export const REPAINTED = 1 << 7;
 export const CHOSEN = 0xff00;
 export const CHOICE = 8;
 

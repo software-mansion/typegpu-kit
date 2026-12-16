@@ -4,7 +4,7 @@ import { pipelines } from '@typegpu/kit';
 import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { CELLS, LARGEST, STEPS, type Grid } from './grid.ts';
 import { Land, SEA, Site, STEEP, TOWN, WET, type Ground } from './land.ts';
-import { RENEW, type Plan } from './plan.ts';
+import { RENEW, REPAINTED, type Plan } from './plan.ts';
 import { SIDES } from './rules.ts';
 
 const RIVER = 70 * 16;
@@ -114,7 +114,8 @@ export function createSurvey(root: TgpuRoot, grid: Grid, land: Ground, plan: Pla
     const kind = (d.u32(wet) * WET) | (d.u32(town > 0.42) * TOWN) | (d.u32(steep > 0.55) * STEEP);
     sites.$[i] = Site({ level, rivers, kind, town, centre, farm, steep, stroke: here.stroke });
     if (kind !== was.kind || rivers !== was.rivers || here.stroke !== was.stroke)
-      planned.$[i] = RENEW;
+      planned.$[i] = d.u32(RENEW | REPAINTED);
+    else planned.$[i] = planned.$[i] & ~d.u32(REPAINTED);
   });
 
   return {
