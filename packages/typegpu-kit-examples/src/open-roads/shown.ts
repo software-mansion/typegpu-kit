@@ -85,11 +85,12 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
     if (changed && cell.wait >= 0) {
       randf.seed2(d.vec2f(at) + 3.1);
       const order = perlin2d.sample(d.vec2f(at) * 0.08 + wave.seed.$ * 3.31 + 40.7);
-      const waveDelay =
-        (1 - std.saturate(site.level / 7)) * 1.9 +
-        std.max(order + 0.5, 0) * 1.3 +
-        randf.sample() * 0.35;
-      cell.wait = std.select(waveDelay, 0.2 + randf.sample() * 0.7, play.$.heap !== 0);
+      const fall = (1 - std.saturate(site.level / 7)) * 1.9 + std.max(order + 0.5, 0) * 1.3;
+      cell.wait = std.select(
+        fall + randf.sample() * 0.35,
+        0.2 + randf.sample() * 0.7,
+        play.$.heap !== 0,
+      );
       if (play.$.heap === 0) cell.options = wave.everyAt(at) | MAY_RIVER;
     }
     writing.$[i] = Shown(cell);
@@ -106,19 +107,16 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
     const waits = cell.site.stroke !== land.land.$[i].stroke;
     const inHeap = cell.wait < 0;
     const rivers = cell.site.rivers;
-    const ans = stateOf(cell.next & 255);
-    const ansBit = d.u32(1) << ans;
+    const ansBit = d.u32(1) << stateOf(cell.next & 255);
     if (waits) {
       cell.options = wave.everyAt(at) | MAY_RIVER;
       cell.wait = 2.8;
     } else if (cell.wait > 0) {
       cell.wait = std.max(cell.wait - play.$.step, 0);
-      if (cell.wait <= 0) {
-        cell.options = ansBit;
-      } else if (cell.wait < 1.5) {
+      if (cell.wait <= 0) cell.options = ansBit;
+      else if (cell.wait < 1.5) {
         let fits = wave.everyAt(at) & riverMask(rivers);
         if ((cell.site.kind & d.u32(WET | STEEP)) !== 0) fits = fits & 1;
-        // Shrink dry stacks smoothly as the wave closes in on the cell
         if (cell.wait < 0.75 && rivers === 0) fits = fits & d.u32(0x01ff);
         if (cell.wait < 0.35 && rivers === 0) fits = fits & d.u32(0x001f);
         cell.options = fits | ansBit;
@@ -130,28 +128,20 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
     const mayRiver = (cell.options & MAY_RIVER) !== 0;
     const count = dryCount + d.u32(mayRiver) * RIVER_COUNT;
     const decided = !waits && !inHeap && cell.wait <= 0;
-    const only = variantOf(std.select(d.u32(0), std.firstTrailingBit(dry), dry !== 0), rivers);
-    const now = cell.look & 255;
     const yours = inHeap && chosen.$.cell === i + 1;
     cell.was = cell.height;
-    const goal = std.select(only, cell.next, (cell.next & 255) === only);
     cell.yours = d.u32(yours);
-    const stNow = stateOf(now);
-    let hasNow = ((dry >>> stNow) & 1) !== 0 && variantOf(stNow, rivers) === now;
-    if (mayRiver) hasNow = now >= DRY_COUNT || ((dry >>> now) & 1) !== 0;
-    const wanted = std.select(only, now, count === 0 || hasNow);
 
     if (!decided) {
-      const high =
-        std.select(
-          d.f32(std.max(count, 1)),
-          d.f32(std.countOneBits(chosen.$.options)) + 14,
-          yours,
-        ) * CARD;
-      cell.speed += ((high - cell.height) * 210 - cell.speed * 21) * dt;
+      const cards = std.select(
+        d.f32(std.max(count, 1)),
+        d.f32(std.countOneBits(chosen.$.options)) + 14,
+        yours,
+      );
+      cell.speed += ((cards * CARD - cell.height) * 210 - cell.speed * 21) * dt;
       cell.height += cell.speed * dt;
     } else if (cell.height > 0) {
-      if (cell.at < 0 && cell.look !== goal) cell.speed = std.min(cell.speed, 0);
+      if (cell.at < 0 && cell.look !== cell.next) cell.speed = std.min(cell.speed, 0);
       cell.speed -= 13 * dt;
       cell.height += cell.speed * dt;
       if (cell.height <= 0) {
@@ -160,8 +150,17 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
       }
     }
 
-    let fits = std.select((cell.look & GUESS) !== 0 && hasNow, cell.look === goal, decided);
-    if (yours) fits = cell.look === (wanted | GUESS);
+    const now = cell.look & 255;
+    const stNow = stateOf(now);
+    const inDry = ((dry >>> stNow) & 1) !== 0 && variantOf(stNow, rivers) === now;
+    const hasNow = std.select(inDry, now >= DRY_COUNT || ((dry >>> now) & 1) !== 0, mayRiver);
+    const first = variantOf(std.select(d.u32(0), std.firstTrailingBit(dry), dry !== 0), rivers);
+    const wanted = std.select(first, now, count === 0 || hasNow);
+    const fits = std.select(
+      std.select((cell.look & GUESS) !== 0 && hasNow, cell.look === (wanted | GUESS), yours),
+      cell.look === cell.next,
+      decided,
+    );
     const boils = inHeap && !yours && count > 0;
     randf.seed3(d.vec3f(d.vec2f(at), d.f32(now)));
     const before = d.f32(cell.turn);
@@ -177,7 +176,7 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
       }
     }
     if (before < 0.5 && cell.turn >= 0.5) {
-      if (decided) cell.look = goal;
+      if (decided) cell.look = cell.next;
       else if (yours) cell.look = wanted | GUESS;
       else if (count > 0) {
         randf.seed3(d.vec3f(d.vec2f(at) + 0.5, grid.now.$.time));
@@ -189,7 +188,7 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
       }
     }
     if (!decided) cell.at = -1;
-    else if (cell.at < 0 && cell.look === goal && cell.turn >= 1 && cell.height < 0.02) {
+    else if (cell.at < 0 && cell.look === cell.next && cell.turn >= 1 && cell.height < 0.02) {
       cell.at = grid.now.$.time;
     }
     writing.$[i] = Shown(cell);

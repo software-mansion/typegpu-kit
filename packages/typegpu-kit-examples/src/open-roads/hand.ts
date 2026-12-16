@@ -137,12 +137,14 @@ export function createHand(
 
         const p = std.select(oldMid, aimedAt, raising) + d.vec2i(dx, dy);
         let myOpt = d.u32(1);
+        let j = d.u32(0);
         let free = false;
+        let editable = false;
         if ((raising || trying) && inside(p)) {
-          const j = indexOf(p);
+          j = indexOf(p);
           const site = land.sites.$[j];
-          const locked = !inCircle || (site.kind & WET) !== 0 || (isChosen(j) && !centre);
-          if (locked) myOpt = d.u32(1) << stateOf(shown.$[j].next & 255);
+          editable = inCircle && (site.kind & WET) === 0 && (!isChosen(j) || centre);
+          if (!editable) myOpt = d.u32(1) << stateOf(shown.$[j].next & 255);
           else if (trying && centre && card !== 0) myOpt = d.u32(1) << stateOf(card - 1);
           else {
             myOpt = wave.everyAt(p) & riverMask(site.rivers);
@@ -164,12 +166,9 @@ export function createHand(
         }
         std.workgroupBarrier();
 
-        if ((raising || trying) && inCircle && inside(p)) {
-          const j = indexOf(p);
-          if ((land.sites.$[j].kind & WET) === 0 && (!isChosen(j) || centre)) {
-            shown.$[j].options = myOpt;
-            shown.$[j].wait = HELD;
-          }
+        if (editable) {
+          shown.$[j].options = myOpt;
+          shown.$[j].wait = HELD;
         }
         if (centre) {
           if (trying) choice.$.tries = card;
@@ -181,7 +180,6 @@ export function createHand(
                 meets = meets | (d.u32(1) << s);
               }
             }
-            const j = indexOf(aimedAt);
             choice.$.options = myOpt;
             choice.$.rivers = shown.$[j].site.rivers;
             choice.$.meets = meets;
