@@ -18,7 +18,6 @@ export const Climate = d.struct({
 export const Land = d.struct({
   height: d.f32,
   town: d.f32,
-  rain: d.f32,
   warmth: d.f32,
   woods: d.f32,
   stroke: d.u32,
@@ -117,11 +116,9 @@ export function createLand(root: TgpuRoot, grid: Grid) {
       const d2 = at - brush.$.middle;
       if (std.dot(d2, d2) <= brush.$.reach * brush.$.reach) near = 1;
     } else if (aimed.$.on !== 0) {
-      const along = aimed.$.now - aimed.$.before;
-      const t = std.saturate(
-        std.dot(at - aimed.$.before, along) / std.max(std.dot(along, along), 1e-6),
-      );
-      near = std.max(near, 1 - std.distance(at, aimed.$.before + along * t) / brush.$.radius);
+      const a = aimed.$.now - aimed.$.before;
+      const t = std.saturate(std.dot(at - aimed.$.before, a) / std.max(std.dot(a, a), 1e-6));
+      near = std.max(near, 1 - std.distance(at, aimed.$.before + a * t) / brush.$.radius);
     }
     if (near <= 0) return;
     found.$[i].near = near;
@@ -134,10 +131,9 @@ export function createLand(root: TgpuRoot, grid: Grid) {
       const height = 1.1 + low + rough * 0.45 + grain * 0.14 + peaks * peakAt(at, rough, 1.6);
       const town =
         noiseAt(at, 0.05, 17.3) - peaks * 0.4 - std.smoothstep(3.5, 5, height) * 2 + 0.02;
-      const rain = 0.5 + peaks * 1.6;
       const warmth = noiseAt(at, 0.015, 91.7) * 1.5;
       const woods = noiseAt(at, 0.06, 113.9) * 2;
-      land.$[i] = Land({ height, town, rain, warmth, woods, stroke: brush.$.stroke });
+      land.$[i] = Land({ height, town, warmth, woods, stroke: brush.$.stroke });
       return;
     }
 
@@ -167,8 +163,6 @@ export function createLand(root: TgpuRoot, grid: Grid) {
       height += peakAt(at, rough, 4.2) * c.hills * grand * room * std.smoothstep(0, 1, near);
     }
     if (c.water > 0) height = std.mix(height, std.min(height, rim - 2.2 - rough), share * c.water);
-    let rain = std.mix(was.rain, 2.1, share * std.max(c.hills, 0));
-    rain = std.mix(rain, std.select(d.f32(0.3), 1.5, c.water > 0), share * std.abs(c.water));
     const dense = std.mix(0.28, 0.42, near) + noiseAt(at, 0.05, 17.3) * (0.1 + near * 0.4);
     const tGoal = std.select(-0.45, dense, c.towns > 0);
     const town = std.mix(std.mix(was.town, -0.2, clear), tGoal, share * std.abs(c.towns));
@@ -179,14 +173,8 @@ export function createLand(root: TgpuRoot, grid: Grid) {
     const fresh =
       std.abs(height - was.height) > 0.06 ||
       (std.abs(town - was.town) > 0.06 && std.max(town, was.town) > 0);
-    land.$[i] = Land({
-      height,
-      town,
-      rain,
-      warmth,
-      woods,
-      stroke: std.select(was.stroke, brush.$.stroke, fresh),
-    });
+    const stroke = std.select(was.stroke, brush.$.stroke, fresh);
+    land.$[i] = Land({ height, town, warmth, woods, stroke });
   });
 
   const asFound = foundBuffer.as('readonly');

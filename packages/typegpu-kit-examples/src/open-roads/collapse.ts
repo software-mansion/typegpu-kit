@@ -130,12 +130,11 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground, plan:
     const at = cellAt(i);
     let cell = Cell(Wave.$.before[i]);
     let options = d.vec2u(cell.options);
-    for (const s of tgpu.unroll(std.range(4))) {
+    for (let s = d.u32(0); s < SIDES; s++) {
       const p = at + STEPS.$[s];
-      if (inside(p)) {
-        const mask = (Wave.$.before[indexOf(p)].open >>> d.u32((s ^ 2) * SOCKETS)) & 7;
-        options = both(options, tables.$.fits[d.u32(s * 8) + mask]);
-      }
+      if (!inside(p)) continue;
+      const mask = (Wave.$.before[indexOf(p)].open >>> ((s ^ 2) * SOCKETS)) & 7;
+      options = both(options, tables.$.fits[s * 8 + mask]);
     }
     cell.passes++;
     cell.still++;
@@ -168,15 +167,14 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground, plan:
     let clearing = cell.clearing;
     let calm = cell.still > 0 && cell.open !== 0;
     let least = true;
-    for (const s of tgpu.unroll(std.range(4))) {
+    for (let s = d.u32(0); s < SIDES; s++) {
       const p = at + STEPS.$[s];
-      if (inside(p)) {
-        const j = indexOf(p);
-        const o = settled.$[j];
-        if (o.still === 0 || o.open === 0) calm = false;
-        clearing = std.max(clearing, o.clearing);
-        if (o.entropy < cell.entropy || (o.entropy === cell.entropy && j < i)) least = false;
-      }
+      if (!inside(p)) continue;
+      const j = indexOf(p);
+      const o = settled.$[j];
+      if (o.still === 0 || o.open === 0) calm = false;
+      clearing = std.max(clearing, o.clearing);
+      if (o.entropy < cell.entropy || (o.entropy === cell.entropy && j < i)) least = false;
     }
     if (clearing > 0) clearing--;
 

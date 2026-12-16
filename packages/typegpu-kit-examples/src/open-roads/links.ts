@@ -2,7 +2,7 @@
 // floods costs outwards from every network, and plans the cheapest links to join them all
 
 import { counters, pipelines } from '@typegpu/kit';
-import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import type { Collapse } from './collapse.ts';
 import { CELLS, crosses, LARGEST, NONE, STEPS, type Grid } from './grid.ts';
 import { TOWN, WET, type Ground } from './land.ts';
@@ -43,6 +43,11 @@ export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Gr
     return at;
   };
 
+  const mark = (u: number, s: number) => {
+    'use gpu';
+    std.atomicOr(wants.$[u], CHANGED | (d.u32(1) << s));
+  };
+
   const gather = kernel('gather roads', (i) => {
     'use gpu';
     std.atomicStore(parents.$[i], i);
@@ -72,19 +77,18 @@ export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Gr
     'use gpu';
     const w = std.atomicLoad(wants.$[i]);
     const at = cellAt(i);
-    for (const s of tgpu.unroll([1, 2])) {
+    for (let s = d.u32(1); s <= 2; s++) {
       const p = at + STEPS.$[s];
-      if (crosses(w, d.u32(s)) && inside(p)) {
-        let a = rootOf(i);
-        let b = rootOf(indexOf(p));
-        while (a !== b) {
-          const hi = std.max(a, b);
-          const lo = std.min(a, b);
-          const was = std.atomicMin(parents.$[hi], lo);
-          if (was === hi) break;
-          a = rootOf(was);
-          b = rootOf(lo);
-        }
+      if (!crosses(w, s) || !inside(p)) continue;
+      let a = rootOf(i);
+      let b = rootOf(indexOf(p));
+      while (a !== b) {
+        const hi = std.max(a, b);
+        const lo = std.min(a, b);
+        const was = std.atomicMin(parents.$[hi], lo);
+        if (was === hi) break;
+        a = rootOf(was);
+        b = rootOf(lo);
       }
     }
   });
@@ -119,18 +123,17 @@ export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Gr
         std.select(d.f32(0), 12, (site.kind & WET) !== 0) +
         std.select(d.f32(0), 2, river !== 0) +
         std.select(d.f32(0), 40, (std.atomicLoad(wants.$[i]) & KEPT) !== 0);
-      for (const s of tgpu.unroll(std.range(4))) {
+      for (let s = d.u32(0); s < SIDES; s++) {
         const p = at + STEPS.$[s];
-        if (inside(p) && !crosses(river, d.u32(s))) {
-          const j = indexOf(p);
-          const next = layout.$.before[j];
-          const bends = next.back !== SIDES && next.back !== d.u32(s);
-          if (next.owner !== NONE && (!bends || riversOf(wave.heldBy(j)) === 0)) {
-            const climb = std.abs(sites.$[j].level - site.level) * 7;
-            const cost = next.cost + toll + climb + std.select(0, 1.5, bends);
-            if (cost < here.cost) here = Reach({ cost, owner: next.owner, back: d.u32(s) });
-          }
-        }
+        if (!inside(p)) continue;
+        const j = indexOf(p);
+        const next = layout.$.before[j];
+        // Straight rivers (0/5/10) are symmetric under s^2, so (r0 | r1) blocks along-bank steps on both sides
+        if (next.owner === NONE || crosses(river | riversOf(wave.heldBy(j)), s)) continue;
+        const bends = next.back !== SIDES && next.back !== s;
+        const cost =
+          next.cost + toll + std.abs(sites.$[j].level - site.level) * 7 + std.select(0, 1.5, bends);
+        if (cost < here.cost) here = Reach({ cost, owner: next.owner, back: s });
       }
     }
     layout.$.after[i] = Reach(here);
@@ -142,21 +145,20 @@ export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Gr
     if (here.owner === NONE) return;
     const at = cellAt(i);
     const r0 = riversOf(wave.heldBy(i));
-    for (const s of tgpu.unroll([1, 2])) {
+    for (let s = d.u32(1); s <= 2; s++) {
       const p = at + STEPS.$[s];
-      if (inside(p)) {
-        const j = indexOf(p);
-        const there = layout.$.before[j];
-        const ok0 = r0 === 0 || (here.back !== SIDES && (here.back ^ d.u32(s)) === 2);
-        const r1 = riversOf(wave.heldBy(j));
-        const ok1 = r1 === 0 || (there.back !== SIDES && (there.back ^ d.u32(s ^ 2)) === 2);
-        if (there.owner !== NONE && there.owner !== here.owner && ok0 && ok1) {
-          const cost = d.u32(std.min((here.cost + there.cost) * 4, 32766));
-          const key = (cost << 17) | (i << 1) | d.u32(s - 1);
-          std.atomicMin(best.$[here.owner], key);
-          std.atomicMin(best.$[there.owner], key);
-        }
-      }
+      if (!inside(p)) continue;
+      const j = indexOf(p);
+      const there = layout.$.before[j];
+      if (there.owner === NONE || there.owner === here.owner) continue;
+      // SIDES=4 has bit 2 set, so (back ^ s) === 2 guarantees straight bridge crossing and back !== SIDES
+      if (r0 !== 0 && (here.back ^ s) !== 2) continue;
+      const r1 = riversOf(wave.heldBy(j));
+      if (r1 !== 0 && (there.back ^ (s ^ 2)) !== 2) continue;
+      const cost = d.u32(std.min((here.cost + there.cost) * 4, 32766));
+      const key = (cost << 17) | (i << 1) | (s - 1);
+      std.atomicMin(best.$[here.owner], key);
+      std.atomicMin(best.$[there.owner], key);
     }
   });
 
@@ -164,19 +166,19 @@ export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Gr
     'use gpu';
     const key = std.atomicLoad(best.$[i]);
     if (key === NONE) return;
-    const a = (key & d.u32((1 << 17) - 1)) >>> 1;
+    let c = (key & d.u32((1 << 17) - 1)) >>> 1;
     const side = (key & 1) + 1;
-    const b = indexOf(cellAt(a) + STEPS.$[side]);
-    std.atomicOr(wants.$[a], CHANGED | (d.u32(1) << side));
-    std.atomicOr(wants.$[b], CHANGED | (d.u32(1) << (side ^ 2)));
+    const b = indexOf(cellAt(c) + STEPS.$[side]);
+    mark(c, side);
+    mark(b, side ^ 2);
     for (let end = d.u32(0); end < 2; end++) {
-      let c = std.select(a, b, end === 1);
+      if (end === 1) c = b;
       for (let k = d.u32(0); k < LARGEST * 2; k++) {
         const s = layout.$.before[c].back;
         if (s === SIDES) break;
-        std.atomicOr(wants.$[c], CHANGED | (d.u32(1) << s));
+        mark(c, s);
         c = indexOf(cellAt(c) + STEPS.$[s]);
-        std.atomicOr(wants.$[c], CHANGED | (d.u32(1) << (s ^ 2)));
+        mark(c, s ^ 2);
       }
     }
   });

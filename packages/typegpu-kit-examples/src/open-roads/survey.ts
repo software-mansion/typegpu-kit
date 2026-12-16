@@ -62,10 +62,10 @@ export function createSurvey(root: TgpuRoot, grid: Grid, land: Ground, plan: Pla
     std.atomicStore(sums.$[i], 0);
   });
 
-  // Walk downhill from each cell, adding its rain along its strictly descending path to water/edge
+  // Walk downhill from each cell, accumulating elevation-driven rainfall along its path
   const flow = kernel('flow rain', (i) => {
     'use gpu';
-    const rain = d.u32(ground.$[i].rain * 16 + 0.5);
+    const rain = d.u32(8 + std.smoothstep(1.5, 5.5, ground.$[i].height) * 26);
     let p = cellAt(i);
     let cur = d.u32(i);
     for (let k = d.u32(0); k < LARGEST * 4; k++) {
