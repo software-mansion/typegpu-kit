@@ -51,7 +51,7 @@ const wayFrom = (sides: number, enter: number) => {
   return nthBit(others, d.u32(randf.sample() * d.f32(std.countOneBits(others))));
 };
 
-/** Arc length (x) and Bézier handle length (y) by quarter turns (0 = U-turn, 1 = left, 2 = straight, 3 = right). */
+/** Arc length (x) and Bézier handle length (y) by quarter turns (U, left, straight, right). */
 const TURNS = tgpu.const(d.arrayOf(d.vec2f, 4), [
   d.vec2f(1.3, 2),
   d.vec2f(0.98, 1.04),
@@ -94,16 +94,18 @@ export function createTraffic(
   const frame = root.createUniform(Frame);
   const { now, inside, indexOf, cellAt } = grid;
   const sidesOf = display.openAt;
-
   const cars = carsBuffer.as('mutable');
   const lanes = lanesBuffer.as('mutable');
   const rows = rowsBuffer.as('mutable');
 
+  const seed = (id: number) => {
+    'use gpu';
+    randf.seed2(d.vec2f(d.f32(id) * 0.37, d.f32(frame.$.stamp % 65536) * 0.013));
+  };
   const placeOf = (car: d.Infer<typeof Car>) => {
     'use gpu';
     return car.cell * PLACES + car.enter * 2 + d.u32(car.along >= 0.5);
   };
-
   const aheadOf = (car: d.Infer<typeof Car>) => {
     'use gpu';
     const here = placeOf(car);
@@ -114,10 +116,8 @@ export function createTraffic(
     const enter = car.leave ^ 2;
     const sides = sidesOf(next);
     if (!crosses(sides, enter)) return here;
-    if (std.countOneBits(sides) > 2) {
-      const turn = d.u32(now.$.time / 2.2 + std.fract(d.f32(next) * 0.618));
-      if (((turn ^ enter) & 1) !== 0) return here;
-    }
+    const turn = d.u32(now.$.time / 2.2 + std.fract(d.f32(next) * 0.618));
+    if (std.countOneBits(sides) > 2 && ((turn ^ enter) & 1) !== 0) return here;
     return next * PLACES + enter * 2;
   };
 
@@ -131,36 +131,30 @@ export function createTraffic(
       std.atomicMax(lanes.$[aheadOf(car)], tag);
       return;
     }
-    randf.seed2(d.vec2f(d.f32(id) * 0.37, d.f32(frame.$.stamp % 65536) * 0.013));
+    seed(id);
     if (car.size > 0 || randf.sample() >= frame.$.dt * 16) return;
     const cell = d.u32(randf.sample() * d.f32(now.$.size * now.$.size));
     const sides = sidesOf(cell);
     if (std.countOneBits(sides) !== 2) return;
-    const enter = std.select(
+    car.cell = cell;
+    car.enter = std.select(
       std.firstTrailingBit(sides),
       std.firstLeadingBit(sides),
       randf.sample() > 0.5,
     );
-    const spawned = Car({
-      cell,
-      enter,
-      leave: wayFrom(sides, enter),
-      along: 0.25,
-      speed: 0,
-      waited: 0,
-      born: 0,
-      size: 0,
-      was: d.vec3f(),
-    });
-    cars.$[id] = Car(spawned);
-    std.atomicMax(lanes.$[placeOf(spawned)], tag);
+    car.leave = wayFrom(sides, car.enter);
+    car.along = 0.25;
+    car.speed = 0;
+    car.waited = 0;
+    cars.$[id] = Car(car);
+    std.atomicMax(lanes.$[placeOf(car)], tag);
   });
 
   const drive = carKernel(grid, 'drive cars', (id) => {
     'use gpu';
     const car = Car(cars.$[id]);
     const row = nothing();
-    randf.seed2(d.vec2f(d.f32(id) * 0.37, d.f32(frame.$.stamp % 65536) * 0.013));
+    seed(id);
     const tag = (frame.$.stamp << STAMP_SHIFT) | id;
     const here = sidesOf(car.cell);
     const holds = crosses(here, car.enter) && crosses(here, car.leave);
@@ -169,8 +163,10 @@ export function createTraffic(
       if (std.atomicLoad(lanes.$[placeOf(car)]) === tag) car.born = now.$.time;
     } else {
       const free = std.atomicLoad(lanes.$[aheadOf(car)]) === tag;
-      const cruise = std.mix(0.9, 1.5, std.fract(d.f32(id) * 0.618));
-      car.speed = std.min(car.speed + 1.6 * frame.$.dt, cruise);
+      car.speed = std.min(
+        car.speed + 1.6 * frame.$.dt,
+        std.mix(0.9, 1.5, std.fract(d.f32(id) * 0.618)),
+      );
       const edge = std.select(d.f32(1), 0.5, car.along < 0.5);
       let next = car.along + (car.speed * frame.$.dt) / TURNS.$[(car.leave - car.enter) & 3].x;
       car.waited += frame.$.dt;

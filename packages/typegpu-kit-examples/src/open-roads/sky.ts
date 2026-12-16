@@ -21,8 +21,8 @@ export const sky = (look: d.v3f) => {
     const g = look * 70;
     randf.seed3(std.floor(g));
     const s = randf.sample();
-    const mid = d.vec3f(randf.sample(), randf.sample(), randf.sample()) * 0.6 + 0.2;
-    const diff = std.fract(g) - mid;
+    const diff =
+      std.fract(g) - (d.vec3f(randf.sample(), randf.sample(), randf.sample()) * 0.6 + 0.2);
     stars =
       std.select(d.f32(0), 0.3 + s / 0.06, s < 0.06) *
       std.smoothstep(0.017, 0.001, std.dot(diff, diff));

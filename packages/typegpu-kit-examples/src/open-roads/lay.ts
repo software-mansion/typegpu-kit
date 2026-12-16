@@ -17,17 +17,14 @@ import { BUILDINGS } from './tiles.ts';
 export const PER_CELL = 2;
 export const GROWN = 1.6 + 0.7 + 0.25;
 
+const hexes = (cs: string[], scale = 1) => cs.map((c) => srgbToLinear(hexToRgb(c)).mul(scale));
 const ROOFS = tgpu.const(
   d.arrayOf(d.vec3f, 6),
-  ['#db664a', '#a85447', '#6b80a1', '#d69e57', '#739175', '#b3a899'].map((c) =>
-    srgbToLinear(hexToRgb(c)).mul(1.5),
-  ),
+  hexes(['#db664a', '#a85447', '#6b80a1', '#d69e57', '#739175', '#b3a899'], 1.5),
 );
 const LEAVES = tgpu.const(
   d.arrayOf(d.vec3f, 6),
-  ['#6e993d', '#578742', '#8fa340', '#e3ab38', '#de7530', '#b84a33'].map((c) =>
-    srgbToLinear(hexToRgb(c)),
-  ),
+  hexes(['#6e993d', '#578742', '#8fa340', '#e3ab38', '#de7530', '#b84a33']),
 );
 const DISTRICTS = tgpu.const(
   d.arrayOf(d.vec2u, 4),
@@ -57,37 +54,36 @@ export function createLaying(
 
   const plantOn = (cell: d.v2i, i: number, surface: d.v4f, steep: number, first: boolean) => {
     'use gpu';
-    const warmth = land.land.$[i].warmth;
-    const hot = warmth > 0.42;
-    const cold = warmth < -0.34;
+    const w = land.land.$[i].warmth;
+    const hot = w > 0.42;
+    const cold = w < -0.34;
     const town = shown.$[i].site.town;
     const chance = randf.sample();
     const rare = randf.sample();
     const kind = randf.sample();
     const pos = d.vec3f(randf.sample() - 0.5, 0, randf.sample() - 0.5) * 0.68;
-    const angle = randf.sample() * (Math.PI * 2);
+    const a = randf.sample() * (Math.PI * 2);
     const row = nothing();
-    row.forward = d.vec3f(-std.sin(angle), 0, std.cos(angle));
-    row.size = std.mix(0.65, 1.1, randf.sample());
+    row.forward = d.vec3f(-std.sin(a), 0, std.cos(a));
     if (first && town < 0.05 && rare < 0.008 && steep < 0.25) {
       row.model = std.select(d.u32(model('tent')), model('windmill'), surface.x > 2.2);
-      row.size = 1;
       return row;
     }
     if (steep > 1.1) return nothing();
+    row.size = std.mix(0.65, 1.1, randf.sample());
     row.position = d.vec3f(pos);
     const damp = surface.x - surface.w < 0.45;
     let wooded =
       std.saturate(land.land.$[i].woods * 0.8 + 0.12 - town * 0.9) *
-      (1 - std.smoothstep(3.4, 5.2, surface.x - warmth * 2));
+      (1 - std.smoothstep(3.4, 5.2, surface.x - w * 2));
     if (hot) wooded = std.select(wooded * 0.18 + 0.03, 0.4, damp);
     if (chance < wooded) {
       if (hot) {
         row.model = std.select(d.u32(model('cactus')), model('palm'), damp) + d.u32(kind > 0.5);
-      } else if (cold || std.saturate(surface.x * 0.22 - 0.35 - warmth * 0.6) > kind) {
+      } else if (cold || std.saturate(surface.x * 0.22 - 0.35 - w * 0.6) > kind) {
         row.model = model('tree-pine') + d.u32(kind > 0.4);
         const frost = std.max(
-          std.smoothstep(-0.3, -0.6, warmth) * 0.8,
+          std.smoothstep(-0.3, -0.6, w) * 0.8,
           std.smoothstep(2.8, 4.6, surface.x) * 0.6,
         );
         row.tint = std.mix(hex('#386b4d'), hex('#dbebf5'), frost * (0.6 + rare * 0.4));
@@ -99,7 +95,7 @@ export function createLaying(
     } else if (chance > 0.92 && !cold) {
       const rocky = hot || kind > 0.88 || steep > 0.6;
       row.model = std.select(d.u32(model('grass')), model('rocks'), rocky);
-      const rock = std.mix(hex('#999691'), hex('#bf855c'), std.smoothstep(0, 0.5, warmth));
+      const rock = std.mix(hex('#999691'), hex('#bf855c'), std.smoothstep(0, 0.5, w));
       row.tint = std.select(hex('#80a84d'), rock, rocky);
       if (rocky) row.size *= 0.35 + rare * 0.55;
     }
@@ -122,10 +118,13 @@ export function createLaying(
     const first = d.u32(randf.sample() * 4);
     let side = d.u32(SIDES);
     if (open && !wet && steep < 0.5) {
-      for (const k of tgpu.unroll(std.range(4))) {
-        const t = (first + d.u32(k)) & 3;
+      for (let k = d.u32(0); k < SIDES; k++) {
+        const t = (first + k) & 3;
         const p = cell + STEPS.$[t];
-        if (side === SIDES && grid.inside(p) && display.openAt(grid.indexOf(p)) !== 0) side = t;
+        if (grid.inside(p) && display.openAt(grid.indexOf(p)) !== 0) {
+          side = t;
+          break;
+        }
       }
     }
     const lot =
@@ -160,8 +159,11 @@ export function createLaying(
         }
       } else if (open && !paved && !sown && since > randf.sample() * 0.5) {
         row = plantOn(cell, i, surface, steep, k === 0);
-        const foot = relief.surfaceIn(cell, row.position.xz + 0.5).x;
-        row.position = d.vec3f(at.x + row.position.x, foot, at.y + row.position.z);
+        row.position = d.vec3f(
+          at.x + row.position.x,
+          relief.surfaceIn(cell, row.position.xz + 0.5).x,
+          at.y + row.position.z,
+        );
       } else if (k === 0 && lamp.z > 0) {
         row.model = model('lamp');
         row.position = d.vec3f(
@@ -174,16 +176,12 @@ export function createLaying(
 
       const slot = i * PER_CELL + k;
       const was = Piece(rows.$[slot]);
-      let next = Piece(row);
-      next.grown = std.min(was.grown + now.$.dt / takes, 1);
       const same = was.model === row.model && std.dot(was.forward, row.forward) > 0.99;
-      if (!same) {
+      let next = Piece(row);
+      if (same) next.grown = std.min(was.grown + now.$.dt / takes, 1);
+      else if (was.model < NOTHING && was.grown > now.$.dt / 0.25) {
         next = Piece(was);
         next.grown = was.grown - now.$.dt / 0.25;
-        if (was.model >= NOTHING || next.grown <= 0) {
-          next = Piece(row);
-          next.grown = 0;
-        }
       }
       next.moved = d.vec3f(0, surface.x - surface.y + here.height - here.was, 0);
       if (next.model < NOTHING && next.model !== row.model) next.position.y += next.moved.y;

@@ -27,14 +27,10 @@ export interface GlowOptions {
 
 export const lampOf = (display: Display) => (i: number, cell: d.v2i) => {
   'use gpu';
-  const road = display.openAt(i);
-  const along = road === 5;
-  const stands =
-    (along || road === 10) && display.shown.$[i].site.town > 0.3 && ((cell.x + cell.y) & 1) === 0;
-  return d.vec3f(
-    d.vec2f(STEPS.$[std.select(d.u32(0), 1, along)]) * 0.32,
-    std.select(d.f32(0), 1, stands),
-  );
+  const r = display.openAt(i);
+  const ok =
+    (r === 5 || r === 10) && display.shown.$[i].site.town > 0.3 && ((cell.x + cell.y) & 1) === 0;
+  return d.vec3f(d.vec2f(STEPS.$[d.u32(r === 5)]) * 0.32, d.f32(ok));
 };
 
 export function createGlow(root: TgpuRoot, { grid, display, cars }: GlowOptions) {
@@ -112,22 +108,19 @@ export function createGlow(root: TgpuRoot, { grid, display, cars }: GlowOptions)
     'gather light',
     (i) => {
       'use gpu';
-      gathered.$[i] = std.pack2x16float(
-        d.vec2f(lamps.$[i], d.f32(std.atomicLoad(beams.$[i])) / 1024),
-      );
+      const b = d.f32(std.atomicLoad(beams.$[i])) / 1024;
+      gathered.$[i] = std.pack2x16float(d.vec2f(lamps.$[i], b));
       std.atomicStore(beams.$[i], 0);
     },
     { fine: FINE },
   );
 
   const light = gatheredBuffer.as('readonly');
-  const litAt = (at: d.v2i) => {
+  const litIn = bilerp((at: d.v2i) => {
     'use gpu';
     const both = std.unpack2x16float(light.$[pointIn(at)]);
     return d.vec3f(2.4, 1.44, 0.576) * both.x + d.vec3f(1, 0.9, 0.7) * both.y;
-  };
-
-  const litIn = bilerp(litAt);
+  });
 
   return {
     at: (world: d.v3f) => {
@@ -137,16 +130,13 @@ export function createGlow(root: TgpuRoot, { grid, display, cars }: GlowOptions)
       const c = std.floor(at);
       return litIn(d.vec2i(c), at - c) * dusk.$;
     },
-
     initAsync: () => pipelines.compile([shine, beam, gather]),
     shine: shine.run,
-
     beam(pass: TgpuComputePass, count: number) {
       driving.write(count);
       beam.run(pass);
       gather.run(pass);
     },
-
     destroy() {
       for (const made of [lampsBuffer, beamsBuffer, gatheredBuffer]) made.destroy();
     },
