@@ -187,7 +187,7 @@ async function createMap() {
   return {
     /** Makes a new land, and then paints all of it. */
     async make(seed: number, climate: Partial<typeof KEEP> = {}) {
-      planner.wave.region.patch({ seed });
+      planner.wave.seed.write(seed);
       await stroke({ seed, reach: 1e3, fresh: 1 });
       await stroke({ seed, reach: 1e3, climate: { ...KEEP, ...climate } });
       planner.start();
@@ -211,7 +211,7 @@ async function createMap() {
         if (count > 3000) throw new Error(`The map is stuck: ${planner.stage}.`);
         await run();
       }
-      return { ...(await read()), rounds: planner.rounds };
+      return read();
     },
     /** Shows the planned map, until every road is open. */
     async show() {
@@ -268,7 +268,7 @@ async function createMap() {
       for (let frame = 0; frame < 90; frame++) await run();
       const { held, sites } = await read();
       const shown = (await display.buffer.read()).slice(0, SIZE * SIZE);
-      return { held, sites, rounds: planner.rounds, shown };
+      return { held, sites, shown };
     },
     /** How far the ground stands over the water at each corner of the shown map. */
     async rises() {

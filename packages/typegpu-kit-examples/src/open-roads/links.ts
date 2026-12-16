@@ -82,7 +82,7 @@ export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Gr
   const plan = land.plan.as('mutable');
   /** 1 while streets may start in the bare parts of a town. */
   const seeds = root.createUniform(d.u32);
-  const counts = counters.create(root, ['networks', 'pruned', 'tick'], { per: 'frame', hz: 1000 });
+  const counts = counters.create(root, ['networks', 'pruned'], { per: 'frame', hz: 1000 });
 
   const { cells } = wave;
   const { cellAt, indexOf, inside, kernel } = grid;
@@ -147,7 +147,6 @@ export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Gr
 
   const gather = kernel('gather roads', (i) => {
     'use gpu';
-    if (i === 0) counts.add.tick(wave.region.$.tick);
     std.atomicStore(sizes.$[i], 0);
     std.atomicStore(best.$[i], NONE);
     const kept = std.select(d.u32(0), KEPT, (plan.$[i] & d.u32(CHOSEN)) !== 0);

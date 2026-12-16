@@ -182,7 +182,7 @@ export async function createScene(
     reach = 0;
     hand.drop();
     middle = [size / 2, size / 2];
-    planner.wave.region.patch({ seed: seedOf() });
+    planner.wave.seed.write(seedOf());
   };
   const resize = () => {
     size = values.size;

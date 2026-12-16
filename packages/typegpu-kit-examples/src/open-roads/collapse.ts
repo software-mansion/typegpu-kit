@@ -45,12 +45,6 @@ const Wave = tgpu.bindGroupLayout({
 export const DECIDED = 1e9;
 export const UNKNOWN = 2e9;
 
-const Region = d.struct({
-  seed: d.f32,
-  /** Counts frames, so the counts read back tell which frame they are from. */
-  tick: d.u32,
-});
-
 const Tables = d.struct({
   /** The variants that have each socket, on each side. They fit against the same one. */
   having: d.arrayOf(Options, SIDES * SOCKETS),
@@ -134,9 +128,10 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground) {
   const tables = root.createReadonly(Tables, TABLES);
   // Made here rather than by the first frame that plans a map
   root.unwrap(tables.buffer);
-  const region = root.createUniform(Region);
+  /** Varies the map that a land makes. */
+  const seed = root.createUniform(d.f32);
   // Summed over a frame's passes
-  const counts = counters.create(root, ['open', 'tick'], { per: 'frame', hz: 1000 });
+  const counts = counters.create(root, ['open'], { per: 'frame', hz: 1000 });
 
   const { inside, indexOf, cellAt, kernel } = grid;
   const { sites } = ground;
@@ -248,8 +243,8 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground) {
     const changed = !std.allEq(options, cell.options);
     if (changed || cell.entropy === UNKNOWN) {
       cell = holding(cell, options, entropyOf(options, wishOf(i, cell.trouble)));
-      const order = perlin2d.sample(d.vec2f(at) * ORDER.scale + region.$.seed * 3.31 + 40.7);
-      randf.seed4(d.vec4f(d.vec2f(at), region.$.seed, d.f32(cell.passes)));
+      const order = perlin2d.sample(d.vec2f(at) * ORDER.scale + seed.$ * 3.31 + 40.7);
+      randf.seed4(d.vec4f(d.vec2f(at), seed.$, d.f32(cell.passes)));
       if (cell.entropy < DECIDED) cell.entropy += randf.sample() * JITTER + order * ORDER.strength;
       if (changed) cell.still = 0;
     }
@@ -263,7 +258,6 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground) {
     const at = cellAt(i);
     let cell = Cell(settled.$[i]);
     const asked = d.u32(planned.$[i]);
-    if (i === 0) counts.add.tick(region.$.tick);
     const renewed = cell.passes === 1 || (asked & RENEW) !== 0;
     planned.$[i] = asked & ~d.u32(RENEW);
 
@@ -284,7 +278,7 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground) {
     }
     if (clearing > 0) clearing--;
 
-    randf.seed4(d.vec4f(d.vec2f(at), region.$.seed + 0.5, d.f32(cell.passes)));
+    randf.seed4(d.vec4f(d.vec2f(at), seed.$ + 0.5, d.f32(cell.passes)));
     const contradicted = cell.open === 0 && !renewed;
     if (contradicted) {
       const tail = std.min(TAIL.least + d.f32(cell.trouble) * TAIL.grows, TAIL.most);
@@ -316,7 +310,7 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground) {
       cell = holding(cell, options, UNKNOWN);
       cell.still = 0;
     } else if (calm && least && cell.entropy < DECIDED) {
-      randf.seed4(d.vec4f(d.vec2f(at), region.$.seed + 0.25, d.f32(cell.passes)));
+      randf.seed4(d.vec4f(d.vec2f(at), seed.$ + 0.25, d.f32(cell.passes)));
       const drawn = drawFrom(cell.options, wishOf(i, cell.trouble));
       cell = holding(cell, only(drawn), DECIDED);
       cell.still = 0;
@@ -329,7 +323,7 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground) {
   return {
     cells,
     buffer: cellsBuffer,
-    region,
+    seed,
     counts,
     tables,
     everyAt,

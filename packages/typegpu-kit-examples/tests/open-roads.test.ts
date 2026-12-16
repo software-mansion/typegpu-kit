@@ -5,8 +5,8 @@ import { VARIANTS } from '../src/open-roads/rules.ts';
 import { createScene } from '../src/open-roads/scene.ts';
 import { describeExample, recorded } from './utils/examples.ts';
 
-/** Frames until a map is there and at rest: no count comes back here, so the planner waits twice. */
-const RESTS = 600;
+/** Frames until a map has been shown and has come to rest. */
+const RESTS = 300;
 
 /** What traffic records each frame: marking, claiming and driving. */
 const TRAFFIC = 3;

@@ -16,8 +16,6 @@ import { TILE_NAMES, type TileName } from './tiles.ts';
 
 /** How far a heap reaches around its middle, in cells. */
 export const REACH = 3;
-/** Frames after which something you did that nothing is heard of is taken for done. */
-const PATIENCE = 60;
 /** Seconds a heap waits that has nothing to choose in its middle. */
 const SHRUGS = 0.5;
 
@@ -30,8 +28,6 @@ const Act = d.struct({
   kind: d.u32,
   /** 1 more than the variant you took or try, or 0. */
   card: d.u32,
-  /** How many acts there have been, with this one. A try is not counted. */
-  acts: d.u32,
 });
 
 /** A tile in every way it can be turned: its variants follow each other from `first`. */
@@ -141,7 +137,6 @@ export function createHand(
           return;
         }
 
-        choice.$.acts = did.$.acts;
         choice.$.cell = 0;
         choice.$.tries = 0;
         if (was !== 0 && did.$.kind === TAKE) {
@@ -186,18 +181,17 @@ export function createHand(
 
   // What the GPU has made of it, a few frames late
   const reader = readback.create(root, display.choice, { hz: 1000 });
-  let acts = 0;
-  let waited = 0;
+  /** Whether you did anything since the last reset. Each time, the reader forgets what it read. */
+  let acted = false;
   let raisedAt = 0;
   let next: { kind: number; card: number } | undefined;
   let tried = 0;
   let turns = 0;
   let took: number | undefined;
-  const heard = () => (reader.latest?.acts ?? 0) === acts;
+  const heard = () => !acted || reader.latest !== undefined;
   /** The cell you are choosing for, as far as is known. */
   const opened = () => (heard() && reader.latest?.cell ? reader.latest : undefined);
-  const busy = () =>
-    next !== undefined || (!heard() && waited < PATIENCE) || opened() !== undefined;
+  const busy = () => next !== undefined || !heard() || opened() !== undefined;
   const left = ({ options: { x, y } }: NonNullable<typeof reader.latest>) =>
     countOf(x) + countOf(y);
 
@@ -255,7 +249,6 @@ export function createHand(
      * `fell`, which is for the planner to fill.
      */
     act(pass: TgpuComputePass, now: number) {
-      waited++;
       const choosing = opened();
       // The land leaves no choice in a lake or on a cliff
       const shrugs = choosing && now - raisedAt > SHRUGS && left(choosing) < 2;
@@ -266,12 +259,12 @@ export function createHand(
       next = undefined;
       tried = kind === TRY ? card : 0;
       if (kind !== TRY) {
-        acts++;
-        waited = 0;
+        reader.reset();
+        acted = true;
         turns = 0;
         raisedAt = now;
       }
-      did.write({ kind, card, acts });
+      did.write({ kind, card });
       display.reopen();
       pass.setPipeline(act);
       pass.dispatchWorkgroups(1);
@@ -291,7 +284,7 @@ export function createHand(
       reader.reset();
       next = undefined;
       took = undefined;
-      acts = 0;
+      acted = false;
       tried = 0;
     },
 

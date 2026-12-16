@@ -80,8 +80,6 @@ const Choice = d.struct({
   tries: d.u32,
   /** The sides a road came to it from as you raised the heap, a bit each. */
   meets: d.u32,
-  /** How many of the things you did this knows of. */
-  acts: d.u32,
 });
 
 /** The sides of a cell that lie towards the middle of its heap, which is `away` from it. */
