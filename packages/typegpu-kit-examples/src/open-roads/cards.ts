@@ -98,9 +98,7 @@ const Card = d.struct({
   /** Where it is, in halves of the view's height, how wide its tile is there, and how far away. */
   at: d.vec4f,
   before: d.vec4f,
-  /** How far it has come from the deck, from 0 to 1, now and a frame ago. */
-  dealt: d.vec2f,
-  /** How far it has turned over, in radians, now and a frame ago. */
+  /** How far it has turned over and towards you, in radians, now and a frame ago. */
   angle: d.vec2f,
   yaw: d.f32,
   /** How much the pointer is on it, from 0 to 1. */
@@ -206,6 +204,10 @@ export function createCards(root: TgpuRoot, { camera, pool, meshOf }: CardsOptio
   let since = 0;
   let turnedAt = 0;
   let ways = '';
+  /** How far the cards lean towards you once they are dealt, now and a frame ago. */
+  let leans = 0;
+  let leant = 0;
+  const middle = { origin: [0, 0, 0], direction: [0, 0, 0] };
   /** Where the deck and the cards to choose from are in the view, or undefined with none. */
   let laid: { deck: Deck; offers: readonly Offer[]; places: Place[]; aspect: number } | undefined;
 
@@ -221,12 +223,8 @@ export function createCards(root: TgpuRoot, { camera, pool, meshOf }: CardsOptio
       const forward = cameras.forwardOf(view);
       const lens = cameras.lensOf(view);
       const at = std.mix(card.at, card.before, ago.$);
-      const dealt = std.mix(card.dealt.x, card.dealt.y, ago.$);
-
-      // Flat on the deck, then towards you
       const local = turned(vertex.position, card.yaw);
-      const lean = std.max(FACING + std.asin(std.clamp(forward.y, -1, 1)), 0) * dealt;
-      const angle = lean + std.mix(card.angle.x, card.angle.y, ago.$);
+      const angle = std.mix(card.angle.x, card.angle.y, ago.$);
       const point = around(
         d.vec3f(local.x, std.max(local.y, THIN) - GROUND, local.z),
         view.right,
@@ -302,6 +300,10 @@ export function createCards(root: TgpuRoot, { camera, pool, meshOf }: CardsOptio
       const offers = dealt?.offers ?? [];
       const places = placesOf(offers.length, aspect, deck);
       if (dealt && offers.length > 0) laid = { deck, offers, places, aspect };
+      // Flat on the deck, then towards you
+      camera.ray(0, 0, middle);
+      leant = leans;
+      leans = Math.max(FACING + Math.asin(middle.direction[1]), 0);
       const asked = offers.map(({ variant }) => variant).join();
       if (asked !== ways) turnedAt = now;
       ways = asked;
@@ -356,8 +358,10 @@ export function createCards(root: TgpuRoot, { camera, pool, meshOf }: CardsOptio
         return {
           at: d.vec4f(x, y, wide, far),
           before: d.vec4f(last[0], last[1], last[2], last[3]),
-          dealt: d.vec2f(card.dealt, before.dealt),
-          angle: d.vec2f(card.angle, flips ? card.angle : before.angle),
+          angle: d.vec2f(
+            card.angle + leans * card.dealt,
+            flips ? card.angle + leans * card.dealt : before.angle + leant * before.dealt,
+          ),
           yaw,
           over: card.over,
         };
