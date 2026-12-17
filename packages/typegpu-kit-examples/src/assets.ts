@@ -3,7 +3,7 @@
 // what the export describes runs, which the docs count for the examples that import it
 
 import { font as fonts, gltf, images, type Baked } from '@typegpu/kit';
-import type { FontName, Loading, Picture } from './contract.ts';
+import type { FontName, Loading, Parse, Picture } from './contract.ts';
 import { decoded, type Model } from './models.ts';
 
 /** A glTF binary, read with its images decoded where the scene can't decode them. */
@@ -146,13 +146,7 @@ export async function resolve<M extends Manifest>(
 ): Promise<Loaded<M>> {
   const { read } = loading;
   const decode = loading.decode && once(loading.decode);
-  /** The read options for a model, with the host's Draco decoder when it needs one. */
-  const decoding = async (asset: Glb | Parts<string>): Promise<{ readonly draco?: gltf.Draco }> => {
-    if (!asset.draco) return {};
-    if (!loading.draco)
-      throw new Error(`${key}/${asset.path} is Draco, and the host has no decoder.`);
-    return { draco: await loading.draco() };
-  };
+  const parse = loading.parse ?? here(key, loading);
   const leaves = (part: Manifest): Asset[] =>
     Object.values(part).flatMap((value) => (isAsset(value) ? [value] : leaves(value)));
   const kinds = new Set(leaves(manifest).map((asset) => asset.kind));
@@ -171,12 +165,10 @@ export async function resolve<M extends Manifest>(
     }
 
     const bytes = await read(`${key}/${asset.path}`);
-    if (asset.kind === 'hdr') return images.decodeHdr(new Uint8Array(bytes));
-    if (asset.kind === 'glb') {
-      return decoded(gltf.read(bytes, await decoding(asset)), decode);
-    }
+    if (asset.kind === 'hdr') return parse.hdr(bytes);
+    if (asset.kind === 'glb') return decoded(await parse.glb(bytes, asset), decode);
     if (asset.kind === 'parts') {
-      const file = gltf.read(bytes, { ...(await decoding(asset)), parts: asset.parts });
+      const file = await parse.glb(bytes, asset);
       const { images: pictures } = await decoded(file, decode);
       return Object.fromEntries(
         asset.parts.map((name) => [name, { meshes: file.parts[name].meshes, images: pictures }]),
@@ -199,4 +191,18 @@ export async function resolve<M extends Manifest>(
   };
 
   return (await walk(manifest)) as Loaded<M>;
+}
+
+/** Parses on the loading thread, with the host's Draco decoder for the models that need it. */
+function here(key: string, loading: Loading): Parse {
+  return {
+    async glb(bytes, asset) {
+      const parts = asset.kind === 'parts' ? { parts: asset.parts } : {};
+      if (!asset.draco) return gltf.read(bytes, parts);
+      if (!loading.draco)
+        throw new Error(`${key}/${asset.path} is Draco, and the host has no decoder.`);
+      return gltf.read(bytes, { ...parts, draco: await loading.draco() });
+    },
+    hdr: async (bytes) => images.decodeHdr(new Uint8Array(bytes)),
+  };
 }

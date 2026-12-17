@@ -1,10 +1,14 @@
 // The native index over the examples package's files: Metro bundles every model, texture and
-// poster as an asset, and `loading` reads and decodes them on the JS thread
+// poster as an asset, and `loading` reads them and decodes images on the JS thread, and parses
+// models and HDR images on a runtime of their own
 
 import { gltf, images } from '@typegpu/kit';
+import * as runtimes from '@typegpu/kit/native/runtimes';
 import { Asset } from 'expo-asset';
 import { File } from 'expo-file-system';
-import type { Loading, Say } from 'typegpu-kit-examples/contract';
+import { createWorkletRuntime, type WorkletRuntime } from 'react-native-worklets';
+import type { Glb, Parts } from 'typegpu-kit-examples/assets.ts';
+import type { Loading, Parse, Say } from 'typegpu-kit-examples/contract';
 
 const files = require.context(
   '../../../packages/typegpu-kit-examples/src',
@@ -74,21 +78,47 @@ export const cardFontsOf = () =>
     throw error;
   }));
 
-let decoder: Promise<gltf.Draco> | undefined;
+// Worklets holds a runtime weakly, so the parser keeps it alive
+let parser:
+  | { readonly runtime: WorkletRuntime; readonly draco: runtimes.Owned<gltf.Draco> }
+  | undefined;
 
 /**
- * Makes a Draco decoder from Google's JavaScript build of it, once and again after a failure, since
- * Hermes has no WebAssembly. Requiring it here leaves its code unrun until the first Draco model.
+ * The runtime that parses, made on first use, with a Draco decoder from Google's JavaScript build
+ * of it, since Hermes has no WebAssembly. Without a JIT it takes seconds on a large model, which
+ * would hold the JS thread.
  */
-const draco = () =>
-  (decoder ??= (
-    require('../vendor/draco/draco_decoder_gltf.js') as () => Promise<gltf.DracoModule>
-  )()
-    .then((module) => gltf.draco(module))
-    .catch((error: unknown) => {
-      decoder = undefined;
-      throw error;
-    }));
+function parsing() {
+  if (!parser) {
+    const runtime = createWorkletRuntime({ name: 'Files' });
+    const draco = runtimes.own(runtime, () => {
+      'worklet';
+      const create =
+        require('../vendor/draco/draco_decoder_gltf.js') as () => Promise<gltf.DracoModule>;
+      return create().then((module) => gltf.draco(module));
+    });
+    parser = { runtime, draco };
+  }
+  return parser.draco;
+}
+
+/** Reads a model on the parser's runtime. */
+function readModel(draco: gltf.Draco, bytes: ArrayBuffer, asset: Glb | Parts<string>) {
+  'worklet';
+  const parts = asset.kind === 'parts' ? { parts: asset.parts } : {};
+  return gltf.read(bytes, asset.draco ? { ...parts, draco } : parts);
+}
+
+/** Decodes a Radiance image on the parser's runtime. */
+function readHdr(_: gltf.Draco, bytes: ArrayBuffer) {
+  'worklet';
+  return images.decodeHdr(new Uint8Array(bytes));
+}
+
+const parse: Parse = {
+  glb: (bytes, asset) => parsing().run(readModel, bytes, asset),
+  hdr: (bytes) => parsing().run(readHdr, bytes),
+};
 
 /**
  * Reads the package's files and the kit's fonts, saying what it loads through `say`. Images decode
@@ -98,6 +128,6 @@ export const loading = (say?: Say): Loading => ({
   read,
   font,
   decode: images.decodeBitmap,
-  draco,
+  parse,
   ...(say && { say }),
 });
