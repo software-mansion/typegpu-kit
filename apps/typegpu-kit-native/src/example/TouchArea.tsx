@@ -43,7 +43,12 @@ export function TouchArea({ example, hosted }: TouchAreaProps) {
 
   return (
     <View style={StyleSheet.absoluteFill}>
-      <Canvas {...hosted.canvas} style={StyleSheet.absoluteFill} />
+      {/* A SurfaceView asks Android for the display's top rate, a TextureView may get 60 Hz */}
+      <Canvas
+        {...hosted.canvas}
+        android={{ backingView: 'SurfaceView' }}
+        style={StyleSheet.absoluteFill}
+      />
       {/* Recreate the recognizer on foreground after iOS cancels touches in the background. */}
       <TouchControls
         key={foregrounds}
