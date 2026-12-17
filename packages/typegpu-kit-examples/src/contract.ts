@@ -79,7 +79,7 @@ export interface Loading {
   readonly parse?: Parse;
 }
 
-/** Turns the bytes of a model or an HDR image into what `resolve` returns for them. */
+/** Parses the bytes of a model or an HDR image for `resolve`. */
 export interface Parse {
   /** Reads a glTF binary as `gltf.read` does, with the parts and Draco decoding `asset` names. */
   readonly glb: (bytes: ArrayBuffer, asset: Glb | Parts<string>) => Promise<gltf.ModelData<string>>;

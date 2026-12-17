@@ -78,45 +78,83 @@ export const cardFontsOf = () =>
     throw error;
   }));
 
+/** What the parser's runtime keeps between files. */
+interface Decoders {
+  draco: Promise<gltf.Draco> | undefined;
+}
+
 // Worklets holds a runtime weakly, so the parser keeps it alive
 let parser:
-  | { readonly runtime: WorkletRuntime; readonly draco: runtimes.Owned<gltf.Draco> }
+  | { readonly runtime: WorkletRuntime; readonly decoders: runtimes.Owned<Decoders> }
   | undefined;
 
 /**
- * The runtime that parses, made on first use, with a Draco decoder from Google's JavaScript build
- * of it, since Hermes has no WebAssembly. Without a JIT it takes seconds on a large model, which
- * would hold the JS thread.
+ * The runtime that parses, made on first use. Google's JavaScript build of Draco, which Hermes
+ * needs for lack of WebAssembly, takes seconds on a large model without a JIT, which would hold the
+ * JS thread.
  */
 function parsing() {
   if (!parser) {
     const runtime = createWorkletRuntime({ name: 'Files' });
-    const draco = runtimes.own(runtime, () => {
+    const decoders = runtimes.own(runtime, (): Decoders => {
       'worklet';
-      const create =
-        require('../vendor/draco/draco_decoder_gltf.js') as () => Promise<gltf.DracoModule>;
-      return create().then((module) => gltf.draco(module));
+      return { draco: undefined };
     });
-    parser = { runtime, draco };
+    parser = { runtime, decoders };
   }
-  return parser.draco;
+  return parser.decoders;
 }
 
-/** Reads a model on the parser's runtime. */
-function readModel(draco: gltf.Draco, bytes: ArrayBuffer, asset: Glb | Parts<string>) {
+/**
+ * Makes the Draco decoder once, and again after a failure. Requiring it here leaves its code unrun
+ * until the first Draco model.
+ */
+function dracoOf(decoders: Decoders) {
   'worklet';
-  const parts = asset.kind === 'parts' ? { parts: asset.parts } : {};
-  return gltf.read(bytes, asset.draco ? { ...parts, draco } : parts);
+  decoders.draco ??= (
+    require('../vendor/draco/draco_decoder_gltf.js') as () => Promise<gltf.DracoModule>
+  )()
+    .then((module) => gltf.draco(module))
+    .catch((error: unknown) => {
+      decoders.draco = undefined;
+      throw error;
+    });
+  return decoders.draco;
+}
+
+/**
+ * Reads a model on the parser's runtime. Its parts leave out the model's images they share, which
+ * would otherwise cross to the JS thread once per part, and `parse` puts them back.
+ */
+function readModel(decoders: Decoders, bytes: ArrayBuffer, asset: Glb | Parts<string>) {
+  'worklet';
+  const options = asset.kind === 'parts' ? { parts: asset.parts } : {};
+  const model = asset.draco
+    ? dracoOf(decoders).then((draco) => gltf.read(bytes, { ...options, draco }))
+    : Promise.resolve(gltf.read(bytes, options));
+  return model.then(({ parts, ...rest }) => ({
+    ...rest,
+    parts: Object.fromEntries(
+      Object.entries(parts).map(([name, part]) => [name, { ...part, images: [] }]),
+    ),
+  }));
 }
 
 /** Decodes a Radiance image on the parser's runtime. */
-function readHdr(_: gltf.Draco, bytes: ArrayBuffer) {
+function readHdr(_: Decoders, bytes: ArrayBuffer) {
   'worklet';
   return images.decodeHdr(new Uint8Array(bytes));
 }
 
 const parse: Parse = {
-  glb: (bytes, asset) => parsing().run(readModel, bytes, asset),
+  async glb(bytes, asset) {
+    const { parts, ...model } = await parsing().run(readModel, bytes, asset);
+    const shared = Object.entries(parts).map(([name, part]) => [
+      name,
+      { ...part, images: model.images },
+    ]);
+    return { ...model, parts: Object.fromEntries(shared) };
+  },
   hdr: (bytes) => parsing().run(readHdr, bytes),
 };
 
