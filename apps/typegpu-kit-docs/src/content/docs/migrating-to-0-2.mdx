@@ -25,16 +25,18 @@ TypeGPU Kit 0.2 trims the root barrel from 49 namespaces to 36, moves five speci
 
 - **Weighted-blended OIT** (`Description.composite`, and `accumulation` and `revealage` on `passes`) has no replacement. Build your own with MRT [`outputs`](/kit/passes/#outputs), or sort translucent geometry with [`sorter`](/kit/sorter/).
 - **`encoderSubmit` and `pump()`** give way to [`frames.manual()`](/kit/frames/#an-encoder-you-own).
-- **`of` on `mipmaps`**: pass the target handle to [`mipmaps.create`](/kit/images/#mipmaps) directly.
+- **`of` on `mipmaps`**: pass a target handle or `{ output: texture }` to [`mipmaps.create`](/kit/images/#mipmaps) directly.
 - **`post/source`** folds into [`post`](/kit/post/) and `Produces<T>`.
 
-## Targets, passes and texture inputs
+## Targets, passes, cameras and bindings
 
-- **Targets:** `targets.create` keys (`screen.hdr`) carry `.view`, `.output`, `.format`, `.revision`, `.region`, `.part`, `.levels`, `.layers`, `.spec`, `.transient` and `.$`. Grouped records (`screen.views`, `screen.textures`, ...) are gone. Use `targets.HDR`, `targets.DEPTH` and `targets.pair`.
-- **No thunk inputs:** every texture input takes a `Produces<T>` (`screen.hdr`, `aa`, `feed`, `{ output: tex }`), never `() => texture`.
-- **Uniform `camera` option:** `ao`, `picker`, `taa`, `dof`, `particles`, `trails`, `lines` and `passes` take `camera` inside options instead of positionally.
-- **Declarative `passes.create`:** takes one plan object `{ color, depth, depthTest, outputs, camera, jitter, shared }` in place of `(root, targets, writes, options)`. Passing `camera` injects it and derives reversed depth, and `depthTest` tests against a depth target without writing it. `scene.outputs.<name>` tokens replace string names in `without` and `instead`, and `scene.out` with `...scene.state` builds native pipelines.
-- **Bindings:** `Part.bind(resources, message?)` takes a string instead of `{ unshared }`, and `bindings.share(root, list)` takes an array instead of a record. A module with a `part` and `inject()`, such as `ao` or a sampled target, binds and fills in one step, so `shared: [occlusion]` replaces `.pipe(occlusion.inject())`.
+- **Lazy `targets.create`:** `targets.create` no longer calls `fit()` at creation, so reading `.output`, `.view`, `.levels` or `.layers` during setup throws until the first `fit()`. Call `set.fit()` after `create` if setup code reads textures or views before the first frame.
+- **Target handles:** grouped records are gone (`set.textures.x` → `set.x.output`, `set.views.x` → `set.x.view`, `set.transient.x` → `set.x.transient`). Each target key also carries `.format`, `.revision`, `.region`, `.part`, `.levels`, `.layers`, `.spec` and `.$`. Use `targets.HDR`, `targets.DEPTH` and `targets.pair`.
+- **No thunk inputs:** every texture input takes a `Produces<T>`, never `() => texture`. Pass a target or module handle directly, wrap a plain texture as `{ output: texture }` (such as `mipmaps.create(root, { output: texture }, …)`), or use a getter for a conditional source: `{ get output() { return cond ? a.output : b.output; } }`.
+- **Declarative `passes.create`:** `color`, `depth` and `Writes` on `passes` are gone. `passes.create` takes one plan `{ color, depth, depthTest, outputs, resolve, clearColor, camera, jitter, shared }` in place of `(root, targets, writes, options)`. `resolve` takes a target handle instead of `{ scene: 'hdr' }`, `clear` is renamed `clearColor` (read live each pass open), depth-only passes take `{ depth: set.depth }`, `depthTest` tests without writing, and `camera` sets `reversed` (a disagreeing `reversed` option throws). `scene.outputs.<name>` tokens replace string names in `without` and `instead`, and `scene.out` with `...scene.state` builds native pipelines.
+- **Camera options and precedence:** `ao`, `picker`, `taa`, `dof`, `particles`, `trails`, `lines` and `passes` take `camera` in options instead of positionally. `passes.create(root, { camera })` injects `camera` beneath a drawing's own `camera`, whereas 0.1's `.pipe(view.inject())` sat above it. Remove placeholder `camera` options on drawings such as `particles.create`, where `camera` is now optional and overrides the pass camera.
+- **Camera types and rays:** `CameraBase` becomes `cameras.View`, which has no `uniform`; hand-built cameras use `cameras.define({ current })`. `cameras.rayOf` and `rayAt` now intersect view planes directly, which produces the same rays with minor float rounding differences in TAA or ray-driven physics.
+- **Bindings:** `bindings.layout()` no longer exposes `$`, `entries` or `Layout`, and `Bound.replace` is gone; handles follow resizes through `Produces<T>`, `shared: [target]` or a bound part passed in. `bindings.layout(entries).bind(resources, message?)` takes a string instead of `{ unshared }`, `bindings.share(root, list)` takes an array instead of a record, and `shared: [occlusion]` replaces `.pipe(occlusion.inject())`.
 
 ```ts title="0.1"
 const screen = targets.create(root, surface, {
@@ -47,7 +49,7 @@ const scene = passes
     root,
     screen,
     { color: passes.color, depth: passes.depth, motion: taa.motion },
-    { clearColor: [0, 0, 0, 1], shared: { ao: occlusion.part }, jitter: aa.jitter },
+    { clear: [0, 0, 0, 1], shared: { ao: occlusion.part }, jitter: aa.jitter },
   )
   .pipe(view.inject())
   .pipe(occlusion.inject())
@@ -93,21 +95,21 @@ const noMotion = scene.without(scene.outputs.motion);
 
 - With `frames.manual()`, pass running time in seconds (`performance.now() / 1000`), not `dt`. Captures and swaps wait on `onSettle`, so settle every frame with `host.settle(frame, 'submitted')`, or `'discarded'` for an abandoned encoder.
 - `submit()` moved to `LoopFrame`; custom `Frame` objects must implement `onSettle` and `with`.
-- `read.capture(frame)`, `timer.capture(frame)`, `pass.writes(frame)`, `feed.record(frame)`, `sparks.spawn(pass, frame)`, `flight.flush(frame)` and `flight.step(pass, frame)` now require a `Frame`.
+- `read.capture(frame)`, `gpu.capture(frame)`, `timer.writes(frame)`, `feed.record(frame)`, `sparks.spawn(pass, frame)`, `flight.flush(frame)` and `flight.step(pass, frame)` now require a `Frame`.
 
 ```ts twoslash title="0.2"
 import { frames, profiler, readback } from '@typegpu/kit';
 import { d, type TgpuRoot } from 'typegpu';
 declare const root: TgpuRoot;
 const read = readback.create(root, root.createBuffer(d.arrayOf(d.f32, 4)).$usage('storage'));
-const timer = profiler.create(root, { capacity: 1 });
-const pass = timer.timer('scene');
+const gpu = profiler.create(root, { capacity: 1 });
+const timer = gpu.timer('scene');
 // ---cut---
 const host = frames.manual();
 const frame = host.begin(root.createCommandEncoder(), performance.now() / 1000);
-const timing = pass.writes(frame);
+const timing = timer.writes(frame);
 read.capture(frame);
-timer.capture(frame);
+gpu.capture(frame);
 frame.encoder.submit();
 host.settle(frame, 'submitted');
 ```

@@ -276,7 +276,7 @@ export type Plan = (
   /** Resolves a multisampled `color` target into this persistent single-sample target or surface. Default none. */
   readonly resolve?: ColorAttachment | Screen;
   /** Sets the clear colour for `color` when cleared. Default `[0, 0, 0, 0]`. */
-  readonly clearColor?: GPUColor;
+  readonly clearColor?: readonly [number, number, number, number] | GPUColor;
   /**
    * Attaches additional colour targets keyed by output name, with optional `write`, `resolve`,
    * `blend` and `clearColor` per target. Default none.
@@ -289,7 +289,7 @@ export type Plan = (
         readonly write?: Write;
         readonly resolve?: ColorAttachment | Screen;
         readonly blend?: GPUBlendState;
-        readonly clearColor?: GPUColor;
+        readonly clearColor?: readonly [number, number, number, number] | GPUColor;
       }
     >
   >;

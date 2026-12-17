@@ -101,12 +101,12 @@ function sampled(from: TgpuTexture, what: string): asserts from is TgpuTexture &
  * @owns a pipeline, bind groups per level: the kernel or the draw that fills a level, and the
  * views each level reads and writes
  * @records `record` after whatever writes level 0 or `source`, before what reads the levels
- * @param texture a handle to a 2D float colour texture with `storage` or `render` usage, and `sampled` usage
+ * @param target a target handle or `{ output: texture }` for a 2D float colour texture with `storage` or `render` usage, and `sampled` usage
  * @returns mipmaps that record into the texture
  */
 export function create<T, S = Produces<TgpuTexture>>(
   root: TgpuRoot,
-  texture: T & Input<T>,
+  target: T & Input<T>,
   options: Options & { source?: S & Input<S> },
 ): Mipmaps;
 export function create(root: TgpuRoot, texture: Produces<TgpuTexture>, options: Options): Mipmaps {

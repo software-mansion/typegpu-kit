@@ -31,28 +31,32 @@ type ExtraInput = Omit<Extra, 'target' | 'resolve'> & {
   readonly resolve?: Candidate | Screen;
 };
 export type Input = {
-  readonly color?: Candidate | Screen;
-  readonly resolve?: Candidate | Screen;
-  readonly depth?: Candidate;
-  readonly depthTest?: Candidate;
-  readonly outputs?: Readonly<Record<string, ExtraInput>>;
-  readonly shared?: Shared | readonly (Shareable | Candidate)[];
+  readonly color?: Candidate | Screen | undefined;
+  readonly resolve?: Candidate | Screen | undefined;
+  readonly depth?: Candidate | undefined;
+  readonly depthTest?: Candidate | undefined;
+  readonly outputs?: Readonly<Record<string, ExtraInput>> | undefined;
+  readonly shared?: Shared | readonly (Shareable | Candidate)[] | undefined;
 };
-type Check<T, Depth extends boolean> = T extends (...args: never[]) => unknown
-  ? 'Pass a target instead of a function'
-  : T extends TargetHandle
-    ? T['spec'] extends { render: false }
-      ? 'a storage-only target is not an attachment'
-      : T['format'] extends `depth${string}` | 'stencil8'
-        ? Depth extends true
-          ? never
-          : 'color needs a color format'
-        : Depth extends true
-          ? GPUTextureFormat extends T['format']
-            ? never
-            : 'depth needs a depth format'
-          : never
-    : never;
+type Check<T, Depth extends boolean> = [T] extends [never]
+  ? never
+  : Candidate extends T
+    ? never
+    : T extends (...args: never[]) => unknown
+      ? 'Pass a target instead of a function'
+      : T extends TargetHandle
+        ? T['spec'] extends { render: false }
+          ? 'a storage-only target is not an attachment'
+          : T['format'] extends `depth${string}` | 'stencil8'
+            ? Depth extends true
+              ? never
+              : 'color needs a color format'
+            : Depth extends true
+              ? GPUTextureFormat extends T['format']
+                ? never
+                : 'depth needs a depth format'
+              : never
+        : never;
 type FormatKind<F> = GPUTextureFormat extends F
   ? OutputKind
   : F extends `${string}uint`
@@ -219,7 +223,7 @@ export function normalize(root: TgpuRoot, plan: Plan) {
     key: string,
     target: AttachmentRef,
     resolve: AttachmentRef | undefined,
-    clear: GPUColor | undefined,
+    clear: readonly [number, number, number, number] | GPUColor | undefined,
     write?: Write,
     blend?: GPUBlendState,
   ) {

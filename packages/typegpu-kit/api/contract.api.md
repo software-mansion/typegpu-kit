@@ -151,13 +151,13 @@ export type Plan = ({
 }) & {
     readonly color?: ColorAttachment | Screen;
     readonly resolve?: ColorAttachment | Screen;
-    readonly clearColor?: GPUColor;
+    readonly clearColor?: readonly [number, number, number, number] | GPUColor;
     readonly outputs?: Readonly<Record<string, {
         readonly target: ColorAttachment;
         readonly write?: Write;
         readonly resolve?: ColorAttachment | Screen;
         readonly blend?: GPUBlendState;
-        readonly clearColor?: GPUColor;
+        readonly clearColor?: readonly [number, number, number, number] | GPUColor;
     }>>;
     readonly shared?: readonly Shareable[] | Shared;
     readonly camera?: View;

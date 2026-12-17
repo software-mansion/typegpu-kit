@@ -265,7 +265,9 @@ export interface Options {
 }
 
 /** Keeps every key of a specs literal, as the general `Spec` where the literal is not one. */
-type Specs<S> = { readonly [K in keyof S]: S[K] extends Spec ? S[K] : Spec };
+type Specs<S> = {
+  readonly [K in keyof S]: NonNullable<S[K]> extends Spec ? NonNullable<S[K]> : Spec;
+};
 
 type Channel<F> = F extends `${string}uint` | 'stencil8'
   ? d.U32
@@ -329,8 +331,8 @@ interface SetMembers extends SizeSource, Disposable {
   destroy(): void;
 }
 
-export type Targets<S extends Record<string, Spec> = Record<never, never>> = SetMembers & {
-  readonly [K in keyof S]: Target<S[K], K & string>;
+export type Targets<S extends Partial<Record<string, Spec>> = Record<never, never>> = SetMembers & {
+  readonly [K in keyof S]: Target<NonNullable<S[K]>, K & string>;
 };
 
 const reserved = [
@@ -347,9 +349,9 @@ type ValidSpecs<S> = {
     S[K],
     K extends (typeof reserved)[number]
       ? `'${K}' is a member of every set; rename the target`
-      : S[K] extends Checked<S[K], Spec>
+      : NonNullable<S[K]> extends Checked<NonNullable<S[K]>, Spec>
         ? never
-        : Checked<S[K], Spec>
+        : Checked<NonNullable<S[K]>, Spec>
   >;
 };
 
@@ -579,7 +581,7 @@ function checkResolution(value: number) {
  * @param specs the format, usage and size rules for each named target
  * @returns a set of targets you fit before drawing and destroy after use
  */
-export function create<const S extends Record<string, object>>(
+export function create<const S extends Partial<Record<string, object>>>(
   root: TgpuRoot,
   source: SizeSource,
   specs: ValidSpecs<S>,
@@ -588,7 +590,7 @@ export function create<const S extends Record<string, object>>(
 export function create(
   root: TgpuRoot,
   source: SizeSource,
-  specs: Record<string, Spec>,
+  specs: Partial<Record<string, Spec>>,
   options: Options = {},
 ): Targets {
   const memoryless = 'TRANSIENT_ATTACHMENT' in GPUTextureUsage;
@@ -627,7 +629,8 @@ export function create(
     destroy,
     [Symbol.dispose]: destroy,
   };
-  const slots = Object.entries(specs).map(([name, spec]) => {
+  const slots = Object.entries(specs).flatMap(([name, spec]) => {
+    if (!spec) return [];
     validate(root, name, spec);
     const slot = {
       root,
@@ -653,7 +656,7 @@ export function create(
       },
     };
     Object.defineProperty(set, name, { enumerable: true, value: handle(name, spec, slot) });
-    return slot;
+    return [slot];
   });
   function release() {
     for (const slot of slots) {

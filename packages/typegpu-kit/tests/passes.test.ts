@@ -739,6 +739,15 @@ describe('pass attachments', () => {
     pass.without(pass.outputs.ids).add(flat);
     pass.instead(pass.outputs.ids, id).add(flat);
     await pass.initAsync();
+
+    // Readonly clear tuples and conditional target keys both typecheck cleanly.
+    const clear = [0, 0, 0, 1] as const;
+    const cond = true as boolean;
+    const opt = targets.create(root, size, {
+      depth: { format: 'depth32float' },
+      ...(cond ? { probe: { format: 'rgba16float', sampled: true } } : {}),
+    });
+    passes.create(root, { color: opt.probe, depth: opt.depth, clearColor: clear });
   });
 });
 

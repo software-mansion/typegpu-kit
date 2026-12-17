@@ -119,7 +119,7 @@ baking.record(frame.encoder); // after `sun` moves
 ```
 
 - `texel` receives the texel centre's `uv`, 0 to 1 from the top-left, and the array layer, and returns a `vec4f`, of which a format keeps its channels. It can read resources and carry fills with `pipe`, as in `tgpu.fn(cast).pipe(world.inject())`.
-- `record` writes the first mip level; record [`mipmaps`](/kit/images/#mipmaps) after it. A `storage` texture fills in a compute pass, yours or its own; any other, such as `rgba8unorm-srgb`, in a render pass per layer, so `record` takes the encoder. The texture is a single-sampled 2D float colour texture; `create` throws on another, naming the property.
+- `record` writes the first mip level; record [`mipmaps`](/kit/images/#mipmaps) after it. A `storage` texture fills in a compute pass, yours or its own; any other, such as `rgba8unorm-srgb`, in a render pass per layer, so `record` takes the encoder. The texture is a single-sampled 2D float colour texture; `baker` throws on another, naming the property.
 
 ## Mipmaps
 
@@ -168,4 +168,4 @@ Halving an odd side drops its last row or column, which can make an occlusion te
 
 `record` fills level 1 and on from your level 0, and with `source` level 0 too, from that texture's blocks; a larger source's far part is left out and a smaller one repeats its edge. Levels fill as a [baker](/kit/images/#baker)'s texture does: a dispatch per level with `storage` usage, else a render pass per level and layer, as for the [impostors](/kit/impostors/) atlas.
 
-Pass `{ output: texture }` for a fixed texture or a [target](/kit/targets/) itself, which `record` follows after a resize. Both textures are single-sampled 2D float textures with `sampled` usage and the same layers; a depth `source` reads its depth. `create` throws on another, naming the property.
+Pass `{ output: texture }` for a fixed texture or a [target](/kit/targets/) itself, which `record` follows after a resize. Both textures are single-sampled 2D float textures with `sampled` usage and the same layers; a depth `source` reads its depth. `initAsync` and `record` throw on another, naming the property.
