@@ -2,6 +2,7 @@
 
 import type { Scene } from '@typegpu/kit/hosting';
 import type { gltf, images } from '@typegpu/kit';
+import type { Glb, Parts } from './assets.ts';
 import type { Settings } from './settings.ts';
 import type { Bound, Ui } from './ui.ts';
 
@@ -66,11 +67,24 @@ export interface Loading {
    */
   readonly decode?: images.Decode;
   /**
-   * Makes the decoder for models the manifest marks as Draco, once. The web host and tests use
-   * `draco3d`'s WebAssembly decoder; the native host Google's JavaScript build, since Hermes has no
-   * WebAssembly.
+   * Makes the decoder for models the manifest marks as Draco, once, for parsing on the loading
+   * thread. The web host and tests use `draco3d`'s WebAssembly decoder.
    */
   readonly draco?: () => Promise<gltf.Draco>;
+  /**
+   * Parses models and HDR images off the loading thread. The native host parses on a worker
+   * runtime, since Google's JavaScript Draco build, which Hermes needs for lack of WebAssembly,
+   * takes seconds on a large model without a JIT.
+   */
+  readonly parse?: Parse;
+}
+
+/** Parses the bytes of a model or an HDR image for `resolve`. */
+export interface Parse {
+  /** Reads a glTF binary as `gltf.read` does, with the parts and Draco decoding `asset` names. */
+  readonly glb: (bytes: ArrayBuffer, asset: Glb | Parts<string>) => Promise<gltf.ModelData<string>>;
+  /** Decodes a Radiance image as `images.decodeHdr` does. */
+  readonly hdr: (bytes: ArrayBuffer) => Promise<images.HdrImage>;
 }
 
 /** A picked or loaded image: an `ImageBitmap` on the web and on native, unpremultiplied pixels in tests. */

@@ -59,6 +59,8 @@ export interface ExampleHandle {
   readonly readings: Readings | undefined;
   /** Compilation status, then undefined once the scene is ready and has drawn its warm-up frames. */
   readonly status: string | undefined;
+  /** Compilation progress from 0 to 1 while `status` shows it, once the scene reports it. */
+  readonly progress: number | undefined;
   readonly error: Error | undefined;
   write(key: string, value: Value): void;
   act(name: string): void;
@@ -72,7 +74,7 @@ export interface ExampleHandle {
  */
 export function useExample(example: Example, files: object | undefined): ExampleHandle {
   const { device, worker } = useGpu();
-  const [progress, setProgress] = useState<string>('compiling');
+  const [done, setDone] = useState<number>();
   const [shape, setShape] = useState<Shape>();
   const [readings, setReadings] = useState<Readings>();
   const [failure, setFailure] = useState<Error>();
@@ -84,7 +86,7 @@ export function useExample(example: Example, files: object | undefined): Example
   const options: ExampleOptions & { onProgress: (done: number) => void } = {
     ...files,
     key: example.key,
-    onProgress: (done) => setProgress(compiling(done)),
+    onProgress: setDone,
   };
   const warm = useDrawn(WARMUP_FRAMES);
   const { pixelRatio } = useSettings();
@@ -185,12 +187,14 @@ export function useExample(example: Example, files: object | undefined): Example
     [scene, fail],
   );
 
+  const status = done === undefined ? 'compiling' : compiling(done);
   return {
     canvas,
     scene,
     shape,
     readings,
-    status: warm.drawn ? undefined : progress,
+    status: warm.drawn ? undefined : status,
+    progress: warm.drawn ? undefined : done,
     error: error ?? failure,
     write,
     act,

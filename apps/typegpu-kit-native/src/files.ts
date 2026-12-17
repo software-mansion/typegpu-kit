@@ -1,10 +1,14 @@
 // The native index over the examples package's files: Metro bundles every model, texture and
-// poster as an asset, and `loading` reads and decodes them on the JS thread
+// poster as an asset, and `loading` reads them and decodes images on the JS thread, and parses
+// models and HDR images on a runtime of their own
 
 import { gltf, images } from '@typegpu/kit';
+import * as runtimes from '@typegpu/kit/native/runtimes';
 import { Asset } from 'expo-asset';
 import { File } from 'expo-file-system';
-import type { Loading, Say } from 'typegpu-kit-examples/contract';
+import { createWorkletRuntime, type WorkletRuntime } from 'react-native-worklets';
+import type { Glb, Parts } from 'typegpu-kit-examples/assets.ts';
+import type { Loading, Parse, Say } from 'typegpu-kit-examples/contract';
 
 const files = require.context(
   '../../../packages/typegpu-kit-examples/src',
@@ -74,21 +78,85 @@ export const cardFontsOf = () =>
     throw error;
   }));
 
-let decoder: Promise<gltf.Draco> | undefined;
+/** What the parser's runtime keeps between files. */
+interface Decoders {
+  draco: Promise<gltf.Draco> | undefined;
+}
+
+// Worklets holds a runtime weakly, so the parser keeps it alive
+let parser:
+  | { readonly runtime: WorkletRuntime; readonly decoders: runtimes.Owned<Decoders> }
+  | undefined;
 
 /**
- * Makes a Draco decoder from Google's JavaScript build of it, once and again after a failure, since
- * Hermes has no WebAssembly. Requiring it here leaves its code unrun until the first Draco model.
+ * The runtime that parses, made on first use. Google's JavaScript build of Draco, which Hermes
+ * needs for lack of WebAssembly, takes seconds on a large model without a JIT, which would hold the
+ * JS thread.
  */
-const draco = () =>
-  (decoder ??= (
+function parsing() {
+  if (!parser) {
+    const runtime = createWorkletRuntime({ name: 'Files' });
+    const decoders = runtimes.own(runtime, (): Decoders => {
+      'worklet';
+      return { draco: undefined };
+    });
+    parser = { runtime, decoders };
+  }
+  return parser.decoders;
+}
+
+/**
+ * Makes the Draco decoder once, and again after a failure. Requiring it here leaves its code unrun
+ * until the first Draco model.
+ */
+function dracoOf(decoders: Decoders) {
+  'worklet';
+  decoders.draco ??= (
     require('../vendor/draco/draco_decoder_gltf.js') as () => Promise<gltf.DracoModule>
   )()
     .then((module) => gltf.draco(module))
     .catch((error: unknown) => {
-      decoder = undefined;
+      decoders.draco = undefined;
       throw error;
-    }));
+    });
+  return decoders.draco;
+}
+
+/**
+ * Reads a model on the parser's runtime. Its parts leave out the model's images they share, which
+ * would otherwise cross to the JS thread once per part, and `parse` puts them back.
+ */
+function readModel(decoders: Decoders, bytes: ArrayBuffer, asset: Glb | Parts<string>) {
+  'worklet';
+  const options = asset.kind === 'parts' ? { parts: asset.parts } : {};
+  const model = asset.draco
+    ? dracoOf(decoders).then((draco) => gltf.read(bytes, { ...options, draco }))
+    : Promise.resolve(gltf.read(bytes, options));
+  return model.then(({ parts, ...rest }) => ({
+    ...rest,
+    parts: Object.fromEntries(
+      Object.entries(parts).map(([name, part]) => [name, { ...part, images: [] }]),
+    ),
+  }));
+}
+
+/** Decodes a Radiance image on the parser's runtime. */
+function readHdr(_: Decoders, bytes: ArrayBuffer) {
+  'worklet';
+  return images.decodeHdr(new Uint8Array(bytes));
+}
+
+const parse: Parse = {
+  async glb(bytes, asset) {
+    const { parts, ...model } = await parsing().run(readModel, bytes, asset);
+    const shared = Object.entries(parts).map(([name, part]) => [
+      name,
+      { ...part, images: model.images },
+    ]);
+    return { ...model, parts: Object.fromEntries(shared) };
+  },
+  hdr: (bytes) => parsing().run(readHdr, bytes),
+};
 
 /**
  * Reads the package's files and the kit's fonts, saying what it loads through `say`. Images decode
@@ -98,6 +166,6 @@ export const loading = (say?: Say): Loading => ({
   read,
   font,
   decode: images.decodeBitmap,
-  draco,
+  parse,
   ...(say && { say }),
 });
