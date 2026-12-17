@@ -1,0 +1,11 @@
+{
+  "title": "Splat world",
+  "category": "worlds",
+  "rarity": "legendary",
+  "description": "Walk through a 5-million-Gaussian sunlit penthouse streamed across four antialiased SOG v3 LOD tiers into a paged GPU pool with `splats.stream`. A one-shot GPU baker reads splats through `world.gpu` to extract the walkable floor heightfield and an oriented-ellipsoid 2D clearance field for continuous, zero-rubberband sliding around low furniture and walls without hand-authored hitboxes. Switch shader modes inside the `'use gpu'` `edit` hook to inspect live LOD tiers, the baked collision field and clearance contour, scan waves, height slices or Perlin dissolve, or drop in your own .ply, .spz, .splat or .sog capture. Residence capture by Mike Gezin (CC BY 4.0) via SuperSplat.",
+  "line": "Walk a 5-million-Gaussian penthouse with GPU-streamed LODs and splat collision.",
+  "order": 0,
+  "hint": "WASD to walk · drag to look · wheel to step · Q/E height · tap for scan wave · drop a splat",
+  "card": { "capacity": 650000 },
+  "poster": { "seconds": 0.4 }
+}

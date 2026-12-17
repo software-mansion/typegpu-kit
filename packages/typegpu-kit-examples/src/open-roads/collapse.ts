@@ -2,7 +2,7 @@
 // narrows every cell from its 4 neighbours' road bits, then local entropy minima collapse.
 // Contradictions clear a patch around them and retry
 
-import { counters, pipelines } from '@typegpu/kit';
+import { pipelines, readback } from '@typegpu/kit';
 import { perlin2d, randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { CELLS, STEPS, type Grid } from './grid.ts';
@@ -58,7 +58,7 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground, plan:
     .$usage('storage')
     .$name('wave narrowed');
   const seed = root.createUniform(d.f32);
-  const counts = counters.create(root, ['open'], { per: 'frame', hz: 1000 });
+  const counts = readback.counters(root, ['open'], { per: 'frame', hz: 1000 });
 
   const { inside, indexOf, cellAt, kernel } = grid;
   const { sites } = ground;

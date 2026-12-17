@@ -93,6 +93,14 @@ const option = z.strictObject({
   gpu: z.literal(true).optional(),
 });
 
+/** One way to fill an options type whose fields exclude each other. */
+const alternative = z.strictObject({
+  /** The fields that pick it, all required: `camera` and `depth`. */
+  needs: names,
+  /** Optional fields that only some of the alternatives take: `autofocus`. */
+  takes: names,
+});
+
 /** An options type that factories or methods take, with every field. */
 const options = z.strictObject({
   /** The type's name: `Options`, `SurfaceOptions`. */
@@ -104,11 +112,16 @@ const options = z.strictObject({
   takenBy: names,
   parameter: z.string(),
   fields: z.array(option),
+  /** The ways to fill it, when each needs fields the others refuse: exactly one applies. */
+  alternatives: z.array(alternative).optional(),
+  /** The types the parameter takes one of, this one among them: `ScanOptions`, `AppendOptions`. */
+  variants: names.optional(),
 });
 
 /** A member of a handle: a method by its short signature, or a value by its type. */
 const member = z.strictObject({
   name: z.string(),
+  /** Some results lack it, such as a description's `out` without a colour target. */
   optional: z.boolean().optional(),
   /** A method's short signature, as factories show theirs: `record(target, view, options?)`. */
   signature: z.string().optional(),
@@ -128,7 +141,7 @@ const struct = z.strictObject({
 const handle = z.strictObject({
   /** `Finish`, `Particles`. */
   name: z.string(),
-  /** The factories that return it. */
+  /** The factories that return it. One that returns `Scan | Append` returns either. */
   from: names,
   members: z.array(member),
 });
@@ -233,6 +246,7 @@ export type Parameter = Factory['parameters'][number];
 export type Field = NonNullable<Parameter['fields']>[number];
 export type Options = ModuleContract['options'][number];
 export type OptionField = Options['fields'][number];
+export type Alternative = NonNullable<Options['alternatives']>[number];
 export type Handle = ModuleContract['handles'][number];
 export type Struct = ModuleContract['structs'][number];
 export type Member = Handle['members'][number];
@@ -246,3 +260,42 @@ export type TagFacts = Pick<
   flat: boolean;
   unstable: boolean;
 };
+
+const codes = (fields: readonly string[]) => fields.map((name) => `\`${name}\``);
+const either = new Intl.ListFormat('en', { type: 'disjunction' });
+const both = new Intl.ListFormat('en', { type: 'conjunction' });
+
+/** What to fill of options with alternatives: "Give exactly one of `list` and `draws`." */
+export function choiceText(alternatives: readonly Alternative[]) {
+  if (alternatives.length < 2 || alternatives.some((way) => way.needs.length === 0)) {
+    return undefined;
+  }
+  return alternatives.every((way) => way.needs.length === 1)
+    ? `Give exactly one of ${both.format(codes(alternatives.flatMap((way) => way.needs)))}.`
+    : `Give either ${alternatives.map((way) => both.format(codes(way.needs))).join(', or ')}.`;
+}
+
+/** What a field's alternatives say of it, when some refuse it or only some require it. */
+export function choiceOf(name: string, alternatives: readonly Alternative[]) {
+  const has = (way: Alternative) => way.needs.includes(name) || way.takes.includes(name);
+  const own = alternatives.filter(has);
+  if (own.length === 0) return undefined;
+
+  const needing = own.filter((way) => way.needs.includes(name));
+  if (own.length === alternatives.length) {
+    const beside = needing.flatMap((way) => way.needs.filter((each) => each !== name));
+    return beside.length > 0 ? `Required with ${both.format(codes(beside))}.` : undefined;
+  }
+
+  if (needing.length === 0 && own.every((way) => way.needs.length > 0)) {
+    return `Only with ${either.format(own.map((way) => both.format(codes(way.needs))))}.`;
+  }
+  if (needing.length > 0) {
+    const choice = choiceText(alternatives);
+    if (choice) return choice;
+  }
+  const refused = alternatives
+    .filter((way) => !has(way))
+    .flatMap((way) => (way.needs.length > 0 ? way.needs : way.takes));
+  return refused.length > 0 ? `Not with ${either.format(codes(refused))}.` : undefined;
+}

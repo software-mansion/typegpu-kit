@@ -1,9 +1,16 @@
 ---
 import Choice from './Choice.astro';
 import Slider from './Slider.astro';
+
+interface Props {
+  /** What the figure proves, for a reader who can't see it and for the page's Markdown. */
+  says?: string;
+}
+
+const { says } = Astro.props;
 ---
 
-<figure class="viz" data-viz="targets-resize">
+<figure class="viz" data-viz="targets-resize" aria-description={says}>
   <p class="viz-title">Targets that follow the canvas, and two bind groups that read <code>hdr</code></p>
   <svg
     viewBox="0 0 760 340"
@@ -161,7 +168,7 @@ import Slider from './Slider.astro';
         class: 'strong',
       });
       if (settings.resolution < 1) {
-        const region = screen.regions.hdr;
+        const region = screen.hdr.region;
         text(dynamic, 0, below + 38, `drawn ${format([region.width, region.height])} at ${settings.resolution}`);
       }
 
@@ -206,19 +213,19 @@ import Slider from './Slider.astro';
         return { x, y, width: across, height: down };
       };
 
-      const target = (name: keyof typeof screen.textures, i: number, y: number): Box => {
-        const texture = screen.textures[name];
+      const target = (name: 'scene' | 'depth' | 'hdr' | 'bloom' | 'blur', i: number, y: number): Box => {
+        const texture = screen[name].output;
         const size = sizeOf(texture);
-        const region = screen.regions[name];
+        const region = screen[name].region;
         const x = column(i);
         text(dynamic, x, y - 24, name, { class: 'strong' });
         const samples = (texture.props as { sampleCount?: number }).sampleCount ?? 1;
         if (samples > 1) text(dynamic, x + (name.length + 1) * CHAR, y - 24, `×${samples}`);
         text(dynamic, x, y - 10, format(size), flashed ? { fill: NEW } : {});
         const drawn: Size = [region.width, region.height];
-        const box = slab(x, y, size, drawn, screen.transient[name]);
+        const box = slab(x, y, size, drawn, screen[name].transient);
         const whole = drawn[0] === size[0] && drawn[1] === size[1];
-        if (screen.transient[name] && whole && box.width >= 10 * CHAR && box.height >= 18) {
+        if (screen[name].transient && whole && box.width >= 10 * CHAR && box.height >= 18) {
           text(dynamic, x + box.width / 2, y + box.height / 2 + 4, 'transient', { 'text-anchor': 'middle' });
         }
         return box;
@@ -231,10 +238,10 @@ import Slider from './Slider.astro';
       target('blur', 1, rowB);
 
       // The rest of bloom's mip chain, the first level beside it and each smaller one under the last
-      const [bloomWidth, bloomHeight] = sizeOf(screen.textures.bloom);
+      const [bloomWidth, bloomHeight] = sizeOf(screen.bloom.output);
       const mipX = bloom.x + bloom.width + DEPTH + 3;
       let mipY = rowB;
-      for (let level = 1; level < screen.levels.bloom.length; level++) {
+      for (let level = 1; level < screen.bloom.levels.length; level++) {
         const size: Size = [Math.max(1, bloomWidth >> level), Math.max(1, bloomHeight >> level)];
         mipY += slab(mipX, mipY, size, size, false, 2).height + 4;
       }

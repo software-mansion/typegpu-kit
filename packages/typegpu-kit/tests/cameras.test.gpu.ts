@@ -2,7 +2,7 @@ import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { d, tgpu } from 'typegpu';
 import { expect, it } from 'vitest';
 import { mat4 } from 'wgpu-matrix';
-import { cameras } from '../src/index.ts';
+import { cameras, history } from '../src/index.ts';
 
 it('casts the rays of the CPU on the GPU, off axis and sheared, and looks back along them', async () => {
   const root = await gpuRoot();
@@ -29,5 +29,45 @@ it('casts the rays of the CPU on the GPU, off axis and sheared, and looks back a
     const seen = (await out.read()).flatMap((each) => [...each]);
     seen.forEach((each, i) => expect(each).toBeCloseTo(expected[i], 4));
   }
+  root.destroy();
+});
+
+it('projects with a defined view and reads its previous eye both ways', async () => {
+  const root = await gpuRoot();
+  const camera = cameras.custom(root);
+  const projection = mat4.identity();
+  camera.write(mat4.translation([-2, 0, 0]), projection);
+  camera.write(mat4.translation([-5, 0, 0]), projection);
+  const view = cameras.define({
+    current: () => {
+      'use gpu';
+      return cameras.Camera(camera.uniform.$);
+    },
+    previous: () => {
+      'use gpu';
+      return cameras.Camera(camera.previous.$);
+    },
+    project: (world) => {
+      'use gpu';
+      return d.vec4f(world + cameras.current.$.position, 1);
+    },
+    reversed: true,
+  });
+  const before = history.previously(cameras.toClip);
+  const out = root.createMutable(d.vec4f);
+  const compute = tgpu.computeFn({ workgroupSize: [1] })(() => {
+    'use gpu';
+    const point = d.vec3f(1);
+    out.$ = d.vec4f(
+      cameras.toClip(point).x,
+      before(point).x,
+      cameras.previous.$.position.x,
+      cameras.farDepth(),
+    );
+  });
+  const encoder = root.createCommandEncoder();
+  root.pipe(view.inject()).createComputePipeline({ compute }).with(encoder).dispatchWorkgroups(1);
+  encoder.submit();
+  expect([...(await out.read())]).toEqual([6, 3, 2, 0]);
   root.destroy();
 });

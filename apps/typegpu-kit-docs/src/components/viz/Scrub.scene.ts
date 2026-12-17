@@ -71,7 +71,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     distance: 8,
     pitch: 0.15,
   });
-  const canvas = passes.create(root, surface, { clear: CLEAR }).pipe(view.inject());
+  const canvas = passes.create(root, { color: surface, clearColor: [...CLEAR], camera: view });
   const { since, drawing } = createSparks(root);
   const drawn = canvas.add(drawing);
   await canvas.initAsync();

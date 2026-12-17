@@ -35,13 +35,12 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     depth: { format: 'depth24plus', samples: 4 },
   });
   const scene = passes
-    .create(
-      root,
-      screen,
-      { color: passes.color, depth: passes.depth },
-      { resolve: { color: surface } },
-    )
-    .pipe(view.inject())
+    .create(root, {
+      color: screen.color,
+      resolve: surface,
+      depth: screen.depth,
+      camera: view,
+    })
     .beneath(light.inject());
   const shown = scene.add(renderer);
   const cast = light.shadow.add(renderer);

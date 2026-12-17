@@ -5,7 +5,7 @@ import {
   pipelines,
   targets,
   bloom,
-  font,
+  text,
   finish,
   tone,
   type Baked,
@@ -82,7 +82,8 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   };
 
   const byEye = root.createUniform(d.u32, values.nearest === 'eye' ? 1 : 0);
-  const picks = picker.create(root, view, {
+  const picks = picker.create(root, {
+    camera: view,
     capacity: count,
     size: surface,
     position: (i) => {
@@ -113,17 +114,17 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   });
 
   const glow = bloom.create(root, {
-    source: () => screen.textures.hdr,
+    source: screen.hdr,
     settings: { threshold: 0.9, spread: 1.2 },
   });
-  const sans = font.create(root, options.font);
-  const label = createLabel(root, sans, view);
-  const overlay = passes.create(root, surface);
+  const sans = text.font(root, options.font);
+  const label = createLabel(root, sans);
+  const overlay = passes.create(root, { color: surface, camera: view });
   const callout = overlay.add(label.shapes);
   const labelled = overlay.add(label.text);
   const final = finish.create(root, {
     format: surface.format,
-    source: () => screen.textures.hdr,
+    source: screen.hdr,
     tone: tone.aces,
     settings: { glowIntensity: 0.35, vignette: 0.45 },
     glow,
@@ -223,7 +224,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       picks.result.capture(frame);
 
       const scene = frame.encoder.beginRenderPass({
-        colorAttachments: { view: screen.views.hdr, clearValue: SPACE },
+        colorAttachments: { view: screen.hdr.view, clearValue: SPACE },
       });
       field.draw(scene);
       scene.end();

@@ -1,4 +1,4 @@
-import { cameras, pipelines, type CameraBase } from '@typegpu/kit';
+import { cameras, pipelines, type OrbitCamera } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuReadonly, type TgpuRenderCommands, type TgpuRoot } from 'typegpu';
 
 export const Star = d.struct({
@@ -75,7 +75,7 @@ export function galaxy(count: number): StarData[] {
  */
 export function createStars(
   root: TgpuRoot,
-  view: CameraBase,
+  view: OrbitCamera,
   options: {
     stars: TgpuReadonly<d.WgslArray<typeof Star>>;
     format: GPUTextureFormat;

@@ -1,5 +1,6 @@
 ---
 import { categories } from 'typegpu-kit-examples';
+import { modulesUsedBy } from '../../contracts/usage.ts';
 import { examples } from '../../examples/examples.ts';
 import { exampleHref } from './urls.ts';
 import { loadModules } from './load.ts';
@@ -29,7 +30,11 @@ const cards = keys.map((key, index) => {
   if (!example) throw new Error(`No example ${key}.`);
   const category = categories.find(({ name }) => name === example.category)?.title;
   const number = String(index + 1).padStart(2, '0');
-  return { example, tags: distinctOf(modules, key, every), category, number };
+  const used = modulesUsedBy(modules, key).map((module) => module.namespace);
+  const search = [example.title, example.line, example.description, example.category, category ?? '', ...used]
+    .join(' ')
+    .toLowerCase();
+  return { example, tags: distinctOf(modules, key, every), used, search, category, number };
 });
 ---
 
@@ -41,10 +46,12 @@ const cards = keys.map((key, index) => {
   data-feature={feature ? '' : undefined}
 >
   {
-    cards.map(({ example, tags, category, number }) => (
+    cards.map(({ example, tags, used, search, category, number }) => (
       <article
         class="example"
         data-live={example.key}
+        data-modules={used.join(' ')}
+        data-search={search}
         data-options={JSON.stringify(example.card ?? {})}
       >
         <div class="screen">
@@ -227,6 +234,10 @@ const cards = keys.map((key, index) => {
     border-radius: 2px;
     overflow: hidden;
     transition: border-color 0.15s ease;
+  }
+
+  .example[hidden] {
+    display: none;
   }
 
   .screen {

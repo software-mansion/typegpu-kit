@@ -3,19 +3,91 @@ title: Data on the GPU
 description: Keep objects as rows in buffers, move them on the GPU on a fixed step, and read results back without waiting.
 readFirst:
   page: concepts/how-the-kit-works
-  for: for the frame and the seven rules every module follows
+  for: for the frame and the eight rules every module follows
 ---
 
+import Bridge from '../../../components/site/Bridge.astro';
+import Deep from '../../../components/site/Deep.astro';
 import TableParts from '../../../components/viz/TableParts.astro';
 
-A game with four thousand enemies can't upload each one's position every frame. The kit keeps every object as a row in a GPU buffer. The CPU writes the few fields it owns when they change, kernels move the rest, and one pipeline draws them all. What the CPU needs to know comes back a frame or two later, without stalling the frame.
+You want four thousand enemies on screen. Move them from JavaScript and every frame loops over them and uploads every position. Keep each as a row in a GPU buffer instead: one kernel moves every row and one pipeline draws them, so the CPU records the same few commands for 4 000 enemies as for 10.
+
+<Bridge hint="Three.js">
+  In Three.js you can move a copy of a mesh with `mesh.setMatrixAt` on an `InstancedMesh`. In the
+  kit, put positions in the `device` fields of a table so a compute shader can move the rows
+  directly.
+</Bridge>
 
 ```ts twoslash
-import { d, tgpu } from 'typegpu';
-const root = await tgpu.init();
+import { d, tgpu, type TgpuRoot } from 'typegpu';
+declare const root: TgpuRoot;
+// ---cut---
+import { table } from '@typegpu/kit';
+
+const STEP = 1 / 60;
+const Enemy = table.define('Enemy', {
+  host: { radius: d.f32 }, // written by the CPU
+  device: { position: d.vec3f, velocity: d.vec3f }, // by kernels
+});
+const enemies = table.create(root, Enemy, { capacity: 4096, defaults: { radius: 0.5 } });
+
+const move = tgpu.computeFn({ workgroupSize: [64], in: { gid: d.builtin.globalInvocationId } })(({
+  gid,
+}) => {
+  'use gpu';
+  if (!enemies.gpu.alive(gid.x)) return;
+  const enemy = enemies.gpu.device.$[gid.x];
+  enemy.position += enemy.velocity * STEP;
+});
+```
+
+## Rows
+
+A [table](/kit/table/) splits each row between its two writers, each part in its own buffer. The CPU writes **host** fields, such as a colour that changes on a hit, and kernels write **device** fields, such as a position.
+
+The CPU keeps a copy of the host fields, so writing one costs no GPU call, and `flush` uploads only the rows that changed, once a frame. That copy is why a field kernels move belongs in the device part: in the host part, the next flush of its row would put the stale copy over the kernel's motion.
+
+<TableParts />
+
+Shaders read either part through `enemies.gpu.position(i)`, or `Enemy.position(i)` in code serving any table of `Enemy` ([which to use](/concepts/connecting-modules/#members-and-placeholders)). The kit keeps its own pools the same way:
+
+- Every object [instances](/kit/instances/) draw is a row of its kind's table, which your kernels can read and move.
+- [Particles](/kit/particles/) live in a pool that CPU bursts and any kernel's `emit` start.
+- [Machines](/kit/machines/) run a state machine for each row, with the state in the rows.
+- [Point and spot lights](/kit/lighting/#point-lights) are rows of a table the lighting reads.
+
+## Only what is alive
+
+Enemies die and arrive, leaving gaps. [Live lists](/kit/lists/) compact each group's live rows on the GPU and write the count into an indirect draw, with no readback, as particles do and your tables can, grouped by a field such as `species`.
+
+## A fixed step
+
+A jump should reach the same height at 30 or 144 frames a second, so evolving state advances in fixed steps. [`clock.fixedStep`](/kit/clock/) turns each frame's time into a whole number of steps, and a kernel that captures the step length needs no time uploaded, as particles, machines and [Write a module](/tutorials/write-a-module/)'s flow field do. The full example below steps this way.
+
+## Settings that change
+
+A module's settings live in a uniform it returns, such as `glow.settings`, uploaded when one changes: `patch` uploads the fields you pass, as in `glow.settings.patch({ threshold: 0.8 })`, and `write` all of them. Values that change every frame, such as a camera's, get a uniform of their own, so a change of exposure doesn't upload the view again.
+
+## Results back
+
+Only the GPU knows how many enemies fell, and waiting would stall the frame, so a read is copied to a staging buffer and mapped a frame or two later:
+
+- [Counters](/kit/readback/#counters) count what kernels report, such as kills. They only increase, so a late read loses nothing.
+- [Readback](/kit/readback/) returns a buffer's contents.
+- The [picker](/kit/picker/) returns what is under the pointer.
+
+You can now keep a crowd on the GPU, move it at a steady pace and still hear about it on the CPU.
+
+<Deep title="The whole crowd, with a score">
+
+The kernel counts each enemy that falls below the floor, and the frame takes earlier frames' counts before recording:
+
+```ts twoslash
+import { d, tgpu, type TgpuRoot } from 'typegpu';
+declare const root: TgpuRoot;
 declare function score(points: number): void;
 // ---cut---
-import { clock, counters, frames, table } from '@typegpu/kit';
+import { clock, readback, frames, table } from '@typegpu/kit';
 
 const STEP = 1 / 60;
 const sim = clock.fixedStep({ step: STEP });
@@ -23,11 +95,9 @@ const Enemy = table.define('Enemy', {
   host: { radius: d.f32 }, // written by the CPU
   device: { position: d.vec3f, velocity: d.vec3f, health: d.f32 }, // by kernels
 });
-const enemies = table.create(root, Enemy, {
-  capacity: 4096,
-  defaults: { radius: 0.5, health: 10 },
-});
-const falls = counters.create(root, ['falls']);
+const defaults = { radius: 0.5, health: 10 };
+const enemies = table.create(root, Enemy, { capacity: 4096, defaults });
+const falls = readback.counters(root, ['falls']);
 
 const crowd = tgpu.computeFn({ workgroupSize: [64], in: { gid: d.builtin.globalInvocationId } })(({
   gid,
@@ -58,37 +128,4 @@ frames.create(root, (frame) => {
 });
 ```
 
-## Rows
-
-A [table](/kit/table/) splits each row into the fields the CPU writes and the fields kernels write. The CPU's fields have a mirror on the CPU, so a write costs no GPU call, and `flush` uploads only the rows that changed. Shaders read either part through the table's `gpu` members, as in `enemies.gpu.position(i)`. Code that serves any table of `Enemy` reads them through the definition instead, as in `Enemy.position(i)`.
-
-A field kernels move belongs in the device part. In the host part, the next flush of its row would overwrite the kernel's motion with the CPU's stale copy:
-
-<TableParts />
-
-The kit's own pools are tables or work the same way:
-
-- Every object [instances](/kit/instances/) draw is a row of its kind's table, which your kernels can read and move.
-- A [particle](/kit/particles/) system keeps its particles in a pool. CPU bursts start them, and so does `emit` from any kernel.
-- [Machines](/kit/machines/) run a state machine for each row on the GPU, with the state in the rows.
-- [Point and spot lights](/kit/lighting/#point-lights) are rows of a table that the lighting reads.
-
-## Only what is alive
-
-Rows come and go, so a buffer has gaps. [Live lists](/kit/live-lists/) compact the live rows of each group into a list on the GPU. They write the count into an indirect draw, so a draw covers only the live rows, with no CPU readback. Particles draw through them, and so can your own tables, grouped by a field such as `species`.
-
-## A fixed step
-
-State that evolves, such as positions and velocities, stays on the GPU and advances in fixed steps. [`clock.fixedStep`](/kit/clock/) turns each frame's time into a whole number of steps. A kernel that captures the step length then needs no time uploaded. The result is the same at 30 or 144 frames a second. Particles, machines and the flow field in [Write a module](/tutorials/write-a-module/) step this way.
-
-## Settings that change
-
-A module's settings live in a uniform it returns, such as `glow.settings`. Upload them when a setting changes, not every frame. `patch` uploads only the fields you pass, as in `glow.settings.patch({ threshold: 0.8 })`; `write` uploads every field. Values that change every frame, such as a camera's, go in a uniform of their own, so a change of exposure doesn't upload the view again.
-
-## Results back
-
-The CPU reads GPU results without waiting for them. A read is copied into a staging buffer during a frame and mapped later, so the answer arrives a frame or two after the work:
-
-- [Counters](/kit/counters/) count what kernels report, such as kills or contacts. They only increase, so a late read loses nothing.
-- [Readback](/kit/readback/) returns a buffer's contents, such as the fish tank's bites.
-- The [picker](/kit/picker/) returns what is under the pointer.
+</Deep>

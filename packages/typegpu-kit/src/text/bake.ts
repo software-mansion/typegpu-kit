@@ -23,7 +23,14 @@ import { parseArgs } from 'node:util';
 import { glyph, msdf } from '@pmndrs/glyph';
 import { bakeFont } from '@pmndrs/glyph/bake';
 import { msdfBaker } from '@pmndrs/glyph/bakers/msdf';
-import { defineTypeGpuConfig } from '@pmndrs/glyph/typegpu';
+import {
+  id as codecId,
+  defineGlyphConfig,
+  msdfCodec,
+  createRasterCodecProgram,
+  defineCodecBuffers,
+  type CodecCapabilitySet,
+} from '@pmndrs/glyph/core';
 import type { Baked, FontData, GlyphData } from './data.ts';
 
 /** This string contains printable ASCII from space through tilde, included in every bake. */
@@ -108,36 +115,90 @@ function ktxPixels(ktx: Uint8Array) {
   return ktx.slice(offset, offset + length);
 }
 
-/** The glyph TypeGPU config requires a uniform, but this shaping-only path does not draw. */
-const standIn = { createUniform: () => ({ write() {}, buffer: { destroy() {} } }) } as never;
+// Shaping uses Glyph's CPU layout service. No display list is ever published.
+function noDrawing(): never {
+  throw new Error('The font baker only measures text.');
+}
 
-/** Use a stand-in root because shaping needs text layout without GPU drawing. */
+const measurements = defineGlyphConfig({
+  fonts: { default: 'msdf', formats: { msdf } },
+  schema: {
+    program: noDrawing,
+    buffer: noDrawing,
+    material: noDrawing,
+    transform: noDrawing,
+    batch: noDrawing,
+    instance: noDrawing,
+    instanceSpan: noDrawing,
+  },
+  encode({ ids }) {
+    const capabilitySet: CodecCapabilitySet = {
+      capabilities: ['storage-buffers', 'alias-vec2', 'alias-vec4', 'ordered-direct'],
+      maxBufferBytes: 16 * 1024 * 1024,
+      updateAlignment: 4,
+      coalesceGapBytes: 128,
+      rangeCallPenaltyBytes: 256,
+      maxBuffersPerDraw: 8,
+      maxResourcesPerDraw: 4,
+      maxIndirectDraws: 0,
+      fragmentationBudget: 8,
+      wholeBufferThresholdBasisPoints: 7500,
+    };
+    const system = defineCodecBuffers({
+      stableGlyphId: {
+        id: codecId.buffer('bake/stable-glyph'),
+        scalar: 'u32',
+        lanes: ['stableGlyphId'],
+      },
+      placementSlot: {
+        id: codecId.buffer('bake/placement-slot'),
+        scalar: 'u32',
+        lanes: ['placementSlot'],
+      },
+    });
+    const program = createRasterCodecProgram(msdfCodec, {
+      namespace: 'bake',
+      ids,
+      capabilitySet,
+      system,
+      transformMode: 'direct',
+    });
+    return { descriptor: { capabilitySets: [capabilitySet], programs: [program] } };
+  },
+  resolve: noDrawing,
+  renderer: () => ({ decode: noDrawing, syncTransforms: noDrawing, dispose() {} }),
+  root: {
+    create({ create, services, fonts }) {
+      return create({ services, fonts }, { boundary: undefined });
+    },
+  },
+});
+
 async function shaper(font: Uint8Array, unitsPerEm: number, raster: ReturnType<typeof msdf>) {
   const wasm = glyphFile('text-shaper.wasm');
   await glyph.init({ wasm: await readFile(wasm) });
 
-  const handle = glyph.handle(
-    `typegpu-kit-bake-font ${Math.random()}`,
-    defineTypeGpuConfig({ root: standIn, format: 'rgba8unorm' }),
-  );
+  const handle = glyph.handle(`typegpu-kit-bake-font ${Math.random()}`, measurements);
 
   const face = glyph.fontFace(new Blob([font as Uint8Array<ArrayBuffer>]), { format: raster });
   await face.load();
+  const selected = handle.fonts!.acquire(face);
 
   // Use one em in font units so the shaper returns positions in font units
   const style = { fontSize: unitsPerEm, features: FEATURES };
 
   return {
     shape(text: string) {
-      const shaped = handle.createText({ font: face, text, style });
+      const shaped = handle.services.createText({ font: selected, text, style, transform: {} });
       try {
-        const { glyphIds, x, glyphAdvances } = shaped.glyphs();
+        const { glyphIds, x, glyphAdvances } = shaped.inspect();
         return { ids: [...glyphIds], x: [...x], advances: [...glyphAdvances] };
       } finally {
         shaped.dispose();
       }
     },
     dispose() {
+      selected.dispose();
       face.dispose();
       handle.dispose();
     },
@@ -155,7 +216,7 @@ export interface Bake extends Baked {
  * 24.2 or later, a static font and a single uncompressed RGBA8 atlas page, and throws otherwise.
  *
  * @param options the font file, and what to bake beside ASCII
- * @returns the JSON `font.create` reads, the atlas's RGBA bytes, and the characters the font lacks
+ * @returns the JSON `text.font` reads, the atlas's RGBA bytes, and the characters the font lacks
  */
 export async function bake(options: BakeOptions): Promise<Bake> {
   const [major = 0, minor = 0] = process.versions.node.split('.').map(Number);

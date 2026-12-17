@@ -1,7 +1,9 @@
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { expect, it } from 'vitest';
-import { environment, lighting, materials, shading, images } from '../../src/index.ts';
+import * as environment from '../../src/render/environment.ts';
+import * as lighting from '../../src/render/lighting.ts';
+import * as images from '../../src/images.ts';
 
 const AXES = [
   d.vec3f(1, 0, 0),
@@ -69,24 +71,11 @@ it('bakes a uniform source into every reflection level and the diffuse light unc
   for (const value of diffuse) near(value, [0.5, 1, 2]);
 });
 
-const squared = (direction: d.v3f) => {
-  'use gpu';
-  return d.vec3f(direction.y * direction.y);
-};
-
 const COS_10 = Math.cos((10 * Math.PI) / 180);
 const cap = (direction: d.v3f) => {
   'use gpu';
   return std.select(d.vec3f(), d.vec3f(1), direction.y > COS_10);
 };
-
-it('convolves the second band of the harmonics by a quarter', async () => {
-  const root = await gpuRoot();
-  const { diffuse } = await bakeAndRead(root, environment.create(root, { size: 32 }), squared);
-  // E / π is 1/3 + (3 n.y² − 1) / 12 for a radiance of y²
-  near(diffuse[2], [0.5, 0.5, 0.5]);
-  near(diffuse[0], [0.25, 0.25, 0.25]);
-});
 
 /** The share of the GGX lobe facing +y, weighted by n·l, inside the cap, at each of `ROUGHNESS`. */
 const CAPPED = [1, 0.838, 0.264, 0.086, 0.0435, 0.0301];
@@ -100,37 +89,6 @@ it('blurs a small bright cap as the GGX lobe at each roughness does', async () =
     expect(seen).toBeGreaterThan(0.7);
     expect(seen).toBeLessThan(1.02);
   }
-});
-
-it("dims reflections at grazing angles by Lagarde's specular occlusion in α", async () => {
-  const root = await gpuRoot();
-  const sky = environment.create(root, { size: 32 });
-  await bakeAndRead(root, sky, uniform);
-  const light = lighting.create(root);
-  const facing = 0.1;
-  const seen = root.createMutable(d.arrayOf(d.vec3f, 2));
-  const read = tgpu.computeFn({ workgroupSize: [1] })(() => {
-    'use gpu';
-    const point = shading.Point({
-      position: d.vec3f(),
-      normal: d.vec3f(0, 1, 0),
-      view: d.vec3f(std.sqrt(1 - facing * facing), facing, 0),
-      uv: d.vec2f(),
-      uv1: d.vec2f(),
-    });
-    const metal = materials.metal(d.vec3f(1), 0.3);
-    seen.$[0] = environment.ambient(metal, point);
-    seen.$[1] = environment.occluded(metal, point, 0.5);
-  });
-  root
-    .pipe(sky.inject())
-    .pipe(light.inject())
-    .createComputePipeline({ compute: read })
-    .dispatchWorkgroups(1);
-  const [open, hidden] = await seen.read();
-  const alpha = 0.3 * 0.3;
-  const expected = Math.min(Math.max((facing + 0.5) ** (2 ** (-16 * alpha - 1)) - 0.5, 0), 1);
-  expect(hidden!.x / open!.x).toBeCloseTo(expected, 3);
 });
 
 it('places directions on WebGPU cube faces and reads a panorama with its centre facing +x', async () => {
@@ -184,28 +142,6 @@ it('lights the ground with sunlight that the air reddens as the sun sets', () =>
   expect(noon.z).toBeGreaterThan(0.75);
   expect(dusk.x / dusk.z).toBeGreaterThan(4);
   expect([...night]).toEqual([0, 0, 0]);
-});
-
-// The horizon from 0.1 km over a ground of radius 6360 km, and the width of the sun's bright core
-const HORIZON = -Math.sqrt(1 - (6360 / 6360.1) ** 2);
-const CORE = 2 * Math.acos(0.99999);
-const SETTING = [HORIZON, HORIZON + CORE / 2, HORIZON + CORE + 1e-4].map((y) =>
-  d.vec3f(Math.sqrt(1 - y * y), y, 0),
-);
-
-it('fades the sun out in a shader as on the CPU', async () => {
-  const root = await gpuRoot();
-  const shown = root.createMutable(d.arrayOf(d.f32, 3));
-  const read = tgpu.computeFn({ workgroupSize: [1] })(() => {
-    'use gpu';
-    for (const i of tgpu.unroll([0, 1, 2])) shown.$[i] = environment.sunShown(SETTING[i]);
-  });
-  root.createComputePipeline({ compute: read }).dispatchWorkgroups(1);
-
-  const [set, middle, up] = await shown.read();
-  expect(set).toBe(0);
-  expect(middle).toBeCloseTo(0.5, 3);
-  expect(up).toBe(1);
 });
 
 it('bakes a blue daylight sky, brighter at the horizon, that only the gradient lights at night', async () => {

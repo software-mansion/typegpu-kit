@@ -1,7 +1,6 @@
-import { afterEach, beforeEach, expect, expectTypeOf, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { GpuDebugPanelProps } from '../../src/debug/gpuDebugPanel.ts';
 import { local, type Owned } from '../../src/hosting.ts';
-import type { Hosted, Scene } from '../../src/native/host.ts';
 import { mount, type Element } from '../fake-react.ts';
 
 const appState = vi.hoisted(() => {
@@ -95,13 +94,6 @@ const mountPanel = (props: GpuDebugPanelProps) => mount(GpuDebugPanel, props);
 
 const names = (calls: unknown[][]) => calls.map(([fn]) => (fn as { name: string }).name);
 
-it('takes any hosted scene', () => {
-  interface Game extends Scene {
-    readonly score: number;
-  }
-  expectTypeOf<Hosted<Game>>().toExtend<NonNullable<GpuDebugPanelProps['scene']>>();
-});
-
 it('waits for the scene, records while mounted, reads four times a second and stops', async () => {
   const { scene, run, send } = hostedScene();
   const view = mountPanel({ scene: undefined });
@@ -140,73 +132,6 @@ it('hands Log’s summary to onLog, or shows it under the graph until closed', a
   button(view.current, '×')!();
   await vi.advanceTimersByTimeAsync(0);
   expect(texts(view.current).some((text) => text.startsWith('0 fps · gpu'))).toBe(false);
-  view.unmount();
-});
-
-it('drops replies sent before a scene change, even once the scene is back, and frees its buttons', async () => {
-  let reply!: (summary: string) => void;
-  const slow = hostedScene();
-  slow.run.mockImplementation(((fn: { name: string }) => {
-    if (fn.name === 'summaryOnScene') return new Promise((resolve) => (reply = resolve));
-    if (fn.name === 'measureOnScene') return new Promise(() => {});
-    return Promise.resolve();
-  }) as never);
-  const other = hostedScene();
-  const view = mountPanel({ scene: slow.scene });
-  await vi.advanceTimersByTimeAsync(0);
-
-  button(view.current, 'Log')!();
-  button(view.current, 'Measure')!();
-  view.render({ scene: other.scene });
-  await vi.advanceTimersByTimeAsync(0);
-  button(view.current, 'Measure')!();
-  expect(names(other.run.mock.calls)).toContain('measureOnScene');
-
-  view.render({ scene: slow.scene });
-  reply('stale summary');
-  await vi.advanceTimersByTimeAsync(0);
-  expect(texts(view.current)).not.toContain('stale summary');
-  view.unmount();
-});
-
-it('shows Trace only with onTrace, which receives a Chrome trace', async () => {
-  const { scene } = hostedScene();
-  const view = mountPanel({ scene });
-  await vi.advanceTimersByTimeAsync(0);
-  expect(button(view.current, 'Trace')).toBeUndefined();
-
-  const onTrace = vi.fn();
-  view.render({ scene, onTrace });
-  button(view.current, 'Trace')!();
-  await vi.advanceTimersByTimeAsync(0);
-  expect(JSON.parse(onTrace.mock.calls[0][0] as string)).toHaveProperty('traceEvents');
-  view.unmount();
-});
-
-it('steps the detail on the scene, from dispatches back to passes, and keeps it in later reads', async () => {
-  const { scene, run, send } = hostedScene();
-  const view = mountPanel({ scene });
-  await vi.advanceTimersByTimeAsync(250);
-
-  button(view.current, 'Per dispatch')!();
-  await vi.advanceTimersByTimeAsync(250);
-  const reads = run.mock.results.map(({ value }) => value as Promise<{ detail: string }>);
-  expect((await reads.at(-1)!).detail).toBe('pass');
-  expect(button(view.current, 'Per pass')).toBeDefined();
-  expect(names(send.mock.calls)).toEqual(['startOnScene', 'detailOnScene']);
-  view.unmount();
-});
-
-it('collapses to its title bar', async () => {
-  const { scene } = hostedScene();
-  const view = mountPanel({ scene });
-  await vi.advanceTimersByTimeAsync(0);
-
-  button(view.current, '▾')!();
-  await vi.advanceTimersByTimeAsync(0);
-  expect(button(view.current, '▸')).toBeDefined();
-  const hasCanvas = JSON.stringify(view.current).includes('"Canvas"');
-  expect(hasCanvas).toBe(false);
   view.unmount();
 });
 

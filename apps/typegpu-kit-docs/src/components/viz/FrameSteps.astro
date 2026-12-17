@@ -1,4 +1,11 @@
 ---
+interface Props {
+  /** What the figure proves, for a reader who can't see it and for the page's Markdown. */
+  says?: string;
+}
+
+const { says } = Astro.props;
+
 /** A line of the recorder and the events it stands for: a module's call by its `by`, the program's own by their `kind`. */
 interface Line {
   code: string;
@@ -9,7 +16,7 @@ interface Line {
 const LINES: Line[] = [
   { code: 'frames.create(root, (frame) => {', kind: 'start' },
   { code: '  const compute = frame.encoder.beginComputePass();', kind: 'begin-compute' },
-  { code: '  sparks.spawn(compute);', by: 'particles.spawn' },
+  { code: '  sparks.spawn(compute, frame);', by: 'particles.spawn' },
   { code: '  field.step(compute);', by: 'field.step' },
   { code: '  sparks.step(compute);', by: 'particles.step' },
   { code: '  sparks.compact(compute, sim.ahead);', by: 'particles.compact' },
@@ -26,7 +33,7 @@ const LINES: Line[] = [
 ];
 ---
 
-<figure class="viz" data-viz="frame-steps">
+<figure class="viz" data-viz="frame-steps" aria-description={says}>
   <p class="viz-title">What each line of a frame records, and what it sends at once</p>
   <div class="frame-steps not-content">
     <div class="stage">

@@ -131,13 +131,13 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   });
 
   const scene = passes
-    .create(
-      root,
-      screen,
-      { scene: passes.color, depth: passes.depth },
-      { resolve: { scene: 'hdr' }, clear: [...HAZE, 1] },
-    )
-    .pipe(view.inject())
+    .create(root, {
+      color: screen.scene,
+      depth: screen.depth,
+      camera: view,
+      resolve: screen.hdr,
+      clearColor: [...HAZE, 1],
+    })
     .beneath(light.inject());
 
   const pool = meshPool.create(root, { capacity: 64 });
@@ -175,10 +175,10 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   });
   const marker = things.add(ring, MARKER);
 
-  const glow = bloom.create(root, { source: () => screen.textures.hdr });
+  const glow = bloom.create(root, { source: screen.hdr });
   const final = finish.create(root, {
     format: surface.format,
-    source: () => screen.textures.hdr,
+    source: screen.hdr,
     glow,
     settings: { exposure: 0.8, glowIntensity: 0.05 },
   });

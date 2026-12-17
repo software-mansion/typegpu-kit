@@ -1,4 +1,4 @@
-import { cameras, clock, environment, particles, type CameraBase } from '@typegpu/kit';
+import { cameras, clock, environment, particles } from '@typegpu/kit';
 import { perlin2d, randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuRoot, type TgpuUniform } from 'typegpu';
 
@@ -121,7 +121,7 @@ export const WATER = {
  */
 export function createAbyss(
   root: TgpuRoot,
-  options: { camera: CameraBase; time: TgpuUniform<d.F32>; step: number; count: number },
+  options: { camera: cameras.View; time: TgpuUniform<d.F32>; step: number; count: number },
 ) {
   const { camera, time, step, count } = options;
   const settings = root.createUniform(Water, WATER);
@@ -229,7 +229,8 @@ export function createAbyss(
     });
   };
 
-  const snow = particles.create(root, camera, {
+  const snow = particles.create(root, {
+    camera,
     capacity: count,
     particle: Fleck,
     step,

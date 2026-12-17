@@ -9,7 +9,8 @@
  * @binds 1 storage: the subject's sphere, in the impostors' renderer's pipelines
  * @binds 1 storage: the kind's device rows, where its surface reads the captured `phase`, beside
  * the host rows its transform reads
- * @owns 5 textures, 3 buffers, 1 or 2 samplers, 5 to 8 pipelines, mipmaps: the atlas's colours
+ * @owns 5 textures, 3 buffers, 1 or 2 samplers, 5 to 8 pipelines, mipmaps, instances with `cards`:
+ * the atlas's colours
  * and its normals with depth, the multisampled targets that draw them, the subject's sphere, the
  * extents it is fitted from and its pieces; the atlas's sampler, and the pool's the first time a
  * capture binds its textures; four kernels that fit the sphere, a pipeline for each look of the
@@ -25,7 +26,8 @@ import * as passes from '../passes.ts';
 
 import { encoderOf, type Frame } from '../frames.ts';
 import { unfilled, type Inject } from '../inject.ts';
-import { type Props } from '../table.ts';
+import type { AnyTableDef, List, Props, RowOf, Rows } from '../table.ts';
+import type { Draws } from '../lists.ts';
 import {
   d,
   std,
@@ -36,6 +38,9 @@ import {
 } from 'typegpu';
 import {
   define as defineInstances,
+  from,
+  type Borrowed,
+  type RendererOptions,
   Placement,
   rotate,
   Sphere,
@@ -49,6 +54,8 @@ import {
 } from './instances.ts';
 import { mappedNormal, masked, matte, textured } from './materials.ts';
 import {
+  source as geometryOf,
+  type Geometry,
   boundsOf,
   uv1At,
   vertexAt,
@@ -57,9 +64,9 @@ import {
   type Model,
   type ModelData,
 } from './meshPool.ts';
-import * as octahedral from './octahedral.ts';
+import * as pipelines from '../pipelines.ts';
 import { ordered, unordered } from './ordered.ts';
-import { Material, Point } from './shading.ts';
+import { Material, Point, octEncode, octDecode } from './shading.ts';
 import { skinned, skinnedPosition, type Id, type Poses } from './poses.ts';
 
 type Triple = readonly [number, number, number];
@@ -128,6 +135,9 @@ export type Sampling = 'nearest' | 'blended' | 'parallax';
 
 /** This atlas stores the captured views used by `Impostor` or a kind created with `define`. */
 export interface Atlas extends Disposable {
+  /** Borrows the card range to match the draw command. */
+  readonly geometry: Geometry;
+  initAsync(compile?: pipelines.Compile): Promise<void>;
   /** Gives the number of views per side of the grid. */
   readonly views: number;
   /** Gives the width and height of each view in texels. */
@@ -228,7 +238,7 @@ const encode = (direction: d.v3f) => {
     const n = above / std.max(std.abs(above.x) + above.y + std.abs(above.z), 1e-6);
     return d.vec2f(n.x + n.z, n.z - n.x) * 0.5 + 0.5;
   }
-  return octahedral.encode(direction.xzy) * 0.5 + 0.5;
+  return octEncode(direction.xzy) * 0.5 + 0.5;
 };
 
 const decode = (uv: d.v2f) => {
@@ -239,7 +249,7 @@ const decode = (uv: d.v2f) => {
     const z = (f.x + f.y) * 0.5;
     return std.normalize(d.vec3f(x, 1 - std.abs(x) - std.abs(z), z));
   }
-  return octahedral.decode(f).xzy;
+  return octDecode(f).xzy;
 };
 
 const directionOf = (cell: d.v2f) => {
@@ -467,10 +477,23 @@ export function define<
       scale: impostor.scale,
     });
   };
-  const hooks = {
+  const hooks = cardHooks(placementOf, (row: Placed & { phase: number }) => {
+    'use gpu';
+    return row.phase;
+  });
+  // The merge preserves base fields that generic conditional types cannot establish
+  return defineInstances<N, H, D & Phased, M>(name, {
+    ...options,
+    ...hooks,
+    device: { ...options.device, phase: d.u32 },
+  } as unknown as InstanceKindOptions<H, D & Phased, M> & { readonly transform: M });
+}
+
+function cardHooks<I>(placementOf: (row: I) => Placement, phaseOf: (row: I) => number) {
+  return {
     // Project the subject box corners onto a camera-facing plane through its centre to size the
     // card
-    deform: (vertex: Vertex, row: Placed) => {
+    deform: (vertex: Vertex, row: I) => {
       'use gpu';
       const impostor = placementOf(row);
       const shape = subjectShape.$;
@@ -493,7 +516,7 @@ export function define<
 
     // The surface and its coverage from one set of samples. Depth-only passes read both; colour
     // passes discard by `coverage` first, then read the surface
-    '~covered': (pixel: Pixel<Placed & { phase: number }>, base: Material) => {
+    '~covered': (pixel: Pixel<I>, base: Material) => {
       'use gpu';
       const point = pixel.point;
       const row = pixel.instance;
@@ -512,7 +535,7 @@ export function define<
       if (blending.$) {
         const around = viewsAround(toward);
         for (const k of tgpu.unroll([0, 1, 2])) {
-          const seen = seenIn(around.cells[k], start, ray, row.phase);
+          const seen = seenIn(around.cells[k], start, ray, phaseOf(row));
           const weight = around.weights[k];
           color += seen.color * weight;
           encoded += seen.shape * weight;
@@ -520,7 +543,7 @@ export function define<
           coverage += seen.covered * weight;
         }
       } else {
-        const seen = seenIn(nearestTo(toward), start, ray, row.phase);
+        const seen = seenIn(nearestTo(toward), start, ray, phaseOf(row));
         color = d.vec4f(seen.color);
         encoded = d.vec4f(seen.shape);
         shown = seen.at * seen.color.a;
@@ -539,7 +562,7 @@ export function define<
         // Views of a point disagree on its depth by a few texels, so a card casts that far behind
         // what it shows and doesn't shadow itself
         const texel = (2 * subjectShape.$.radius) / d.f32(std.textureDimensions(albedoAtlas.$).x);
-        const widest = std.max(std.max(scale.x, scale.y), scale.z);
+        const widest = std.max(std.max(std.abs(scale.x), std.abs(scale.y)), std.abs(scale.z));
         position = position - point.view * (texel * widest * LAG);
       }
       const moved = Point(point);
@@ -549,7 +572,7 @@ export function define<
     },
 
     // The coverage alone, which colour passes discard by before the surface
-    coverage: (pixel: Pixel<Placed & { phase: number }>) => {
+    coverage: (pixel: Pixel<I>) => {
       'use gpu';
       const row = pixel.instance;
       const sight = sightOf(placementOf(row), pixel.point);
@@ -560,30 +583,85 @@ export function define<
         const around = viewsAround(toward);
         let coverage = d.f32(0);
         for (const k of tgpu.unroll([0, 1, 2])) {
-          coverage += coveredIn(around.cells[k], start, ray, row.phase) * around.weights[k];
+          coverage += coveredIn(around.cells[k], start, ray, phaseOf(row)) * around.weights[k];
         }
         return coverage;
       }
-      return coveredIn(nearestTo(toward), start, ray, row.phase);
+      return coveredIn(nearestTo(toward), start, ray, phaseOf(row));
     },
 
-    bounds: (row: Placed, _base: Sphere) => {
+    bounds: (row: I, _base: Sphere) => {
       'use gpu';
       const impostor = placementOf(row);
       const shape = subjectShape.$;
       const scale = impostor.scale;
       return Sphere({
         center: impostor.position + rotate(impostor.rotation, shape.center * scale),
-        radius: shape.radius * std.max(std.max(scale.x, scale.y), scale.z),
+        radius:
+          shape.radius * std.max(std.max(std.abs(scale.x), std.abs(scale.y)), std.abs(scale.z)),
       });
     },
   };
-  // The merge preserves base fields that generic conditional types cannot establish
-  return defineInstances<N, H, D & Phased, M>(name, {
+}
+
+export type CardsOptions<I> = RendererOptions & {
+  /** Supplies the card geometry and captured views. */
+  readonly atlas: Pick<Atlas, 'geometry' | 'inject'>;
+  /**
+   * Places a card in world space.
+   * @gpu
+   */
+  readonly place: (row: I) => Placement;
+  /**
+   * Selects the captured phase for a row. Default 0.
+   * @gpu
+   */
+  readonly phase?: (row: I) => number;
+  /**
+   * Tests whether to draw a card. Default true.
+   * @gpu
+   */
+  readonly visible?: (row: I) => boolean;
+  /** Selects how to combine atlas views. Default `'blended'`. */
+  readonly sampling?: Sampling;
+} & (
+    | {
+        /** Selects source slots with an indirect draw. Default none, which requires `list`. */
+        readonly draws: Draws;
+        readonly list?: never;
+      }
+    | {
+        /** Selects source slots in list order. Default none, which requires `draws`. */
+        readonly list: List;
+        readonly draws?: never;
+      }
+  );
+
+/**
+ * Draws an atlas over borrowed rows. The list or indexed command selects the cards to show.
+ *
+ * @param rows the table rows that supply each card
+ * @returns a renderer you destroy before releasing the atlas and rows
+ */
+export function cards<T extends AnyTableDef>(
+  root: TgpuRoot,
+  rows: Rows<T>,
+  options: CardsOptions<RowOf<T>>,
+): Borrowed {
+  const {
+    atlas,
+    place,
+    sampling,
+    phase = () => {
+      'use gpu';
+      return d.u32(0);
+    },
+  } = options;
+  return from(root, rows, {
     ...options,
-    ...hooks,
-    device: { ...options.device, phase: d.u32 },
-  } as unknown as InstanceKindOptions<H, D & Phased, M> & { readonly transform: M });
+    geometry: atlas.geometry,
+    ...cardHooks(place, phase),
+  }).pipe(atlas.inject(sampling));
 }
 
 /**
@@ -935,7 +1013,7 @@ export function create(
     Array.from({ length: layers }, (_, layer) => texture.createView('render', oneLayer(layer))),
   );
   const mipmapping = atlases.map((texture) =>
-    mipmaps.create(root, texture, { combine: mipmaps.mean }),
+    mipmaps.create(root, { output: texture }, { combine: mipmaps.mean }),
   );
 
   const record = (into: Frame | TgpuCommandEncoder) => {
@@ -1005,6 +1083,9 @@ export function create(
   };
 
   return {
+    geometry: geometryOf(pool, options.card),
+    initAsync: (compile = pipelines.compile) =>
+      compile([...fitters, ...looks.values(), ...mipmapping]),
     views: count,
     size,
     phases: phaseCount,

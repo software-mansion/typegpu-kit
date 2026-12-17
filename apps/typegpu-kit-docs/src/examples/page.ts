@@ -6,7 +6,7 @@ import type GUI from 'lil-gui';
 import { exampleOf } from 'typegpu-kit-examples';
 import type { ExampleScene, Picture, Say } from 'typegpu-kit-examples/contract';
 import { WARMUP_FRAMES } from 'typegpu-kit-examples/hosts';
-import type { Camera, CameraKind, Ui } from 'typegpu-kit-examples/ui.ts';
+import type { Camera, CameraKind, FileKind, PickedFile, Ui } from 'typegpu-kit-examples/ui.ts';
 import { posterOf } from '../components/site/posters.ts';
 import { reducedMotion } from '../components/viz/figure.ts';
 import { veil } from '../components/site/veil.ts';
@@ -147,6 +147,62 @@ function images(
   );
 }
 
+/**
+ * Opens a file picker from the panel's button and accepts matching files dropped on the canvas.
+ * Runs only the latest pick unless `signal` aborted first.
+ */
+function files(
+  part: FileKind,
+  load: (picked: PickedFile) => void | Promise<void>,
+  gui: GUI | undefined,
+  signal: AbortSignal,
+) {
+  if (!gui) throw new Error(`The file element ${part.label} needs a panel.`);
+  let picks = 0;
+  const accepted = (part.accept ?? []).map((ext) => ext.toLowerCase());
+  const matches = (file: File) =>
+    accepted.length === 0 || accepted.some((ext) => file.name.toLowerCase().endsWith(ext));
+
+  const take = (file: File) => {
+    const pick = ++picks;
+    const latest = () => pick === picks && !signal.aborted;
+    void file
+      .arrayBuffer()
+      .then((buffer) => {
+        if (!latest()) return;
+        return load({ name: file.name, bytes: new Uint8Array(buffer) });
+      })
+      .catch((error: unknown) => {
+        if (latest()) fail(error);
+      });
+  };
+
+  const chooser = document.createElement('input');
+  chooser.type = 'file';
+  if (part.accept?.length) chooser.accept = part.accept.join(',');
+  chooser.addEventListener(
+    'change',
+    () => {
+      const file = chooser.files?.[0];
+      chooser.value = '';
+      if (file) take(file);
+    },
+    { signal },
+  );
+  gui.add({ [part.label]: () => chooser.click() }, part.label);
+
+  canvas.addEventListener('dragover', (event) => event.preventDefault(), { signal });
+  canvas.addEventListener(
+    'drop',
+    (event) => {
+      event.preventDefault();
+      const file = event.dataTransfer?.files[0];
+      if (file && matches(file)) take(file);
+    },
+    { signal },
+  );
+}
+
 /** Shows the camera in a panel button that turns it off and on. */
 function cameras(part: CameraKind, camera: Camera, gui: GUI | undefined, signal: AbortSignal) {
   if (!gui) throw new Error(`The camera element ${part.label} needs a panel.`);
@@ -201,6 +257,10 @@ function ui(declared: Ui | undefined, scene: ExampleScene, gui?: GUI): Shown {
         images(part.label, binding as (picture: Picture) => void, gui, signal);
         break;
 
+      case 'file':
+        files(part, binding as (picked: PickedFile) => void | Promise<void>, gui, signal);
+        break;
+
       case 'camera':
         cameras(part, binding as Camera, gui, signal);
         break;
@@ -233,7 +293,7 @@ function ui(declared: Ui | undefined, scene: ExampleScene, gui?: GUI): Shown {
 export function run(key: string): Hosted<ExampleScene> {
   const example = exampleOf(key);
   const picks = Object.values(example.ui ?? {}).some(
-    (part) => part.kind === 'image' || part.kind === 'camera',
+    (part) => part.kind === 'image' || part.kind === 'file' || part.kind === 'camera',
   );
   let shown: Shown | undefined;
   let drawn = 0;

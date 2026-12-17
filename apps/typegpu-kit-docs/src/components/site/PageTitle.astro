@@ -25,7 +25,10 @@ const sections = (toc?.items ?? []).filter((item) => item.slug !== PAGE_TITLE_ID
       <p class="kind" data-pagefind-ignore>
         <b>{label.kind}</b>
         {label.place && <span>{label.place}</span>}
-        {only.length === 1 && only[0] && <span class="only">{only[0]} only</span>}
+        {/* A single module's strip says so itself */}
+        {shown.length > 1 && only.length === 1 && only[0] && (
+          <span class="only">{only[0]} only</span>
+        )}
         {label.concept && (
           <a class="concept" href={label.concept.href}>
             Concept: {label.concept.label}

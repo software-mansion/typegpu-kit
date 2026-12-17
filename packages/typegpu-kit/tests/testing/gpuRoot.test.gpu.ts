@@ -48,3 +48,12 @@ it('leaves out an optional feature the adapter lacks', async () => {
   expect(root.device.features.has('no-such-feature')).toBe(false);
   root.destroy();
 });
+
+it.runIf(process.env.TGPU_GPU_EXPECT)('runs on the pinned adapter', async () => {
+  const root = await gpuRoot();
+  const { vendor, architecture, device, description } = root.device.adapterInfo;
+  expect(`${vendor} ${architecture} ${device} ${description}`.toLowerCase()).toContain(
+    process.env.TGPU_GPU_EXPECT!.toLowerCase(),
+  );
+  root.destroy();
+});

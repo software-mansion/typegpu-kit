@@ -1,4 +1,4 @@
-import { poses } from '@typegpu/kit';
+import * as poses from '@typegpu/kit/poses';
 import { quatn, vec3n } from 'wgpu-matrix';
 
 type Vec3 = readonly [number, number, number];

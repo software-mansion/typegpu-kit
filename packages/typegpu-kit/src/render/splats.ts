@@ -1,0 +1,1157 @@
+/*
+ * Portions of the SOG GPU decode, octagon expansion and radix-sorted splat projection are
+ * adapted from TypeGPU's Gaussian splatting example (feat/gaussian-splatting@135004078).
+ *
+ * MIT License — Copyright (c) 2025 Software Mansion <swmansion.com>
+ */
+
+/**
+ * Renders 3D Gaussian splats from SOG v2/v3, PlayCanvas streamed multi-LOD (`lod-meta.json`),
+ * binary PLY, SPZ v2/v3, `.splat`, CPU columns or live GPU tables, with Mip-Splatting
+ * antialiasing, degree-3 spherical harmonics, normalized plateau opacity, GPU radix sorting and
+ * native pass compositing.
+ *
+ * @module
+ * @unstable
+ * @submits setup Static SOG data in `create` decodes in one setup compute pass; its staging
+ * textures and decode pipeline are freed there. `stream` never submits — it records decodes into
+ * the caller's `frame.encoder` during `update(frame)`.
+ * @allocates when a streamed chunk is larger than any before it: reusable staging textures and
+ * their bind group in `stream.update(frame)`
+ * @binds 6 storage, 3 uniform: the projection kernel for `create` and `stream` (up to 3 source or
+ * block buffers plus projected, keys and order; camera, cloud settings and view uniforms)
+ * @binds 7 storage, 3 uniform: the projection kernel for `from` with a host+device table and live
+ * list (up to 4 table/list buffers plus projected, keys and order)
+ * @binds 3 storage, 1 uniform: SOG decode pass in `create` and `stream.update` (with 7 sampled
+ * plane textures)
+ * @binds 5 storage, 1 uniform: `sorter` radix scatter inside `sort(pass)`
+ * @binds 2 storage: the colour drawing's vertex stage (`projected` and `order`); 0 in fragment
+ * @binds 2 storage, 2 uniform: depth-only shadow/cutout vertex stage for packed/stream clouds; 0 in fragment
+ * @owns buffers, textures, pipelines, bind groups, a sorter: the packed splat and inline SH
+ * storage (or paged pools and block table for `stream`), cloud settings, and for each colour pass
+ * description the projected splats, keys, order, draw arguments, view uniform, kernels, draw
+ * pipeline and sorter. A `group` owns one shared projected/sort/draw set sized across all members.
+ * @records `stream.update(frame)` records at most one SOG decode compute pass into `frame.encoder`
+ * when a fetched unit arrives. `sort(pass)` records a projection per member, one 16-bit radix
+ * sort and one count dispatch per enabled colour description. `drawing` records one indirect draw
+ * of 8 vertices per visible splat in a colour pass, and one instanced 4-vertex draw per active
+ * splat in a depth-only pass.
+ */
+
+import { srgbToLinear } from '@typegpu/color';
+import {
+  d,
+  std,
+  tgpu,
+  type StorageFlag,
+  type TgpuBuffer,
+  type TgpuComputePass,
+  type TgpuRenderCommands,
+  type TgpuRoot,
+  type TgpuUniform,
+} from 'typegpu';
+import * as cameras from '../cameras.ts';
+import * as passes from '../passes.ts';
+import * as pipelines from '../pipelines.ts';
+import * as sorter from '../sorter.ts';
+import type { AnyTableDef, Live, RowOf, Rows } from '../table.ts';
+import * as shading from './shading.ts';
+import { ActiveBlock, createStreamState, decodeStaticSog, THREADS } from './splats/stream.ts';
+import {
+  Chunk,
+  Corner,
+  defaults,
+  GROUP_MEMBER,
+  normalOf,
+  PackedSplat,
+  ProjectedSplat,
+  Seen,
+  Settings,
+  SH_WORDS,
+  SOURCE,
+  Splat,
+  type Data,
+  type Degree,
+  type FromOptions,
+  type Group,
+  type GroupMember,
+  type GroupProjection,
+  type GroupTarget,
+  type Lod,
+  type Options,
+  type Splats,
+  type Streamed,
+  type StreamOptions,
+} from './splats/types.ts';
+
+export { data, read, readLod, readSog } from './splats/readers.ts';
+export {
+  Chunk,
+  Corner,
+  defaults,
+  normalOf,
+  reactive,
+  Seen,
+  Settings,
+  Splat,
+  type Bounds,
+  type Columns,
+  type Data,
+  type Degree,
+  type FromOptions,
+  type Group,
+  type Load,
+  type Lod,
+  type LodMeta,
+  type LodNode,
+  type LodRange,
+  type Options,
+  type ReadLodOptions,
+  type ReadOptions,
+  type ReadSogOptions,
+  type SogMeta,
+  type SogPictures,
+  type Splats,
+  type SplatsGpu,
+  type Streamed,
+  type StreamOptions,
+} from './splats/types.ts';
+
+const ALPHA_CUTOFF = 1 / 255;
+/** Outer Gaussian truncation in σ (`exp(-4)` floor). */
+const RADIUS_CAP = Math.sqrt(8);
+const GAUSS_FLOOR = Math.exp(-4);
+const GAUSS_INV_SPAN = 1 / (1 - GAUSS_FLOOR);
+const SORT_NEAR = 0.02;
+const SORT_RANGE = Math.log2(1000 / SORT_NEAR);
+const KEY_BITS = 16;
+const CULLED_KEY = 2 ** KEY_BITS - 1;
+
+// Spherical harmonics basis constants (degrees 1–3)
+const SH_C1 = 0.4886025119029199;
+const SH_C2_0 = 1.0925484305920792;
+const SH_C2_1 = -1.0925484305920792;
+const SH_C2_2 = 0.31539156525252005;
+const SH_C2_3 = -1.0925484305920792;
+const SH_C2_4 = 0.5462742152960396;
+const SH_C3_0 = -0.5900435899266435;
+const SH_C3_1 = 2.890611442640554;
+const SH_C3_2 = -0.4570457994644658;
+const SH_C3_3 = 0.3731763325901154;
+const SH_C3_4 = -0.4570457994644658;
+const SH_C3_5 = 1.445305721320277;
+const SH_C3_6 = -0.5900435899266435;
+
+/** Circumscribed octagon triangle strip (saves 17.2% area over an enclosing quad). */
+const OCTAGON = /* @__PURE__ */ tgpu.const(d.arrayOf(d.vec2f, 8), [
+  d.vec2f(1 - Math.SQRT2, -1),
+  d.vec2f(Math.SQRT2 - 1, -1),
+  d.vec2f(-1, 1 - Math.SQRT2),
+  d.vec2f(1, 1 - Math.SQRT2),
+  d.vec2f(-1, Math.SQRT2 - 1),
+  d.vec2f(1, Math.SQRT2 - 1),
+  d.vec2f(1 - Math.SQRT2, 1),
+  d.vec2f(Math.SQRT2 - 1, 1),
+]);
+
+const QUAD = /* @__PURE__ */ tgpu.const(d.arrayOf(d.vec2f, 4), [
+  d.vec2f(-1, -1),
+  d.vec2f(1, -1),
+  d.vec2f(-1, 1),
+  d.vec2f(1, 1),
+]);
+
+const DrawArgs = /* @__PURE__ */ d.struct({
+  vertexCount: d.u32,
+  instanceCount: d.u32,
+  firstVertex: d.u32,
+  firstInstance: d.u32,
+});
+
+const ViewInfo = /* @__PURE__ */ d.struct({ viewport: d.vec2f, activeCount: d.u32 });
+
+const countLayout = /* @__PURE__ */ tgpu.bindGroupLayout({
+  keys: { storage: d.arrayOf(d.u32), access: 'readonly' },
+  args: { storage: DrawArgs, access: 'mutable' },
+});
+
+const alwaysAlive = () => {
+  'use gpu';
+  return true;
+};
+
+const rotateVec = (q: d.v4f, v: d.v3f) => {
+  'use gpu';
+  const t = std.cross(q.xyz, v) * 2;
+  return v + t * q.w + std.cross(q.xyz, t);
+};
+
+const mulQuat = (a: d.v4f, b: d.v4f) => {
+  'use gpu';
+  return d.vec4f(
+    a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+    a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+    a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+    a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+  );
+};
+
+const rotationMatrix = (q: d.v4f) => {
+  'use gpu';
+  const x2 = q.x + q.x;
+  const y2 = q.y + q.y;
+  const z2 = q.z + q.z;
+  const xx = q.x * x2;
+  const xy = q.x * y2;
+  const xz = q.x * z2;
+  const yy = q.y * y2;
+  const yz = q.y * z2;
+  const zz = q.z * z2;
+  const wx = q.w * x2;
+  const wy = q.w * y2;
+  const wz = q.w * z2;
+  return d.mat3x3f(
+    1 - (yy + zz),
+    xy + wz,
+    xz - wy,
+    xy - wz,
+    1 - (xx + zz),
+    yz + wx,
+    xz + wy,
+    yz - wx,
+    1 - (xx + yy),
+  );
+};
+
+const unpackSplat = (p: PackedSplat) => {
+  'use gpu';
+  const rxy = std.unpack2x16snorm(p.rotXY);
+  const rzw = std.unpack2x16snorm(p.rotZW);
+  const crg = std.unpack2x16float(p.colorRG);
+  const cba = std.unpack2x16float(p.colorBA);
+  return Splat({
+    position: d.vec3f(p.x, p.y, p.z),
+    opacity: cba.y,
+    scale: d.vec3f(p.sx, p.sy, p.sz),
+    rotation: d.vec4f(rxy, rzw),
+    color: d.vec3f(crg, cba.x),
+  });
+};
+
+const emptySplat = () => {
+  'use gpu';
+  return Splat({
+    position: d.vec3f(0),
+    opacity: 0,
+    scale: d.vec3f(0),
+    rotation: d.vec4f(0, 0, 0, 1),
+    color: d.vec3f(0),
+  });
+};
+
+/** PlayCanvas normalized plateau core radius fraction (0 when opacity <= 1, widens up to 1.5625). */
+const plateauCore = (opacity: number) => {
+  'use gpu';
+  const t = std.clamp(opacity - 1, 0, 0.5625);
+  return std.max(0, std.sqrt(0.28986718 + 0.62504992 * t) - 0.53839315);
+};
+
+/** Exact σ radius where the normalized plateau Gaussian falls to `threshold`. */
+const profileRadius = (peak: number, core: number, threshold: number) => {
+  'use gpu';
+  const ratio = std.clamp(threshold / peak, 0, 1);
+  const tail = std.sqrt(std.max(0, -2 * std.log(GAUSS_FLOOR + (1 - GAUSS_FLOOR) * ratio)));
+  return RADIUS_CAP * core + (1 - core) * tail;
+};
+
+const Ellipse2D = /* @__PURE__ */ d.struct({
+  major: d.vec2f,
+  minor: d.vec2f,
+  sig1: d.f32,
+  sig2: d.f32,
+  aaComp: d.f32,
+});
+
+/** Camera Jacobian, screen covariance and its eigensystem, shared by colour and depth passes. */
+const projectEllipse = (
+  cam: d.InferGPU<typeof cameras.Camera>,
+  rel: d.v3f,
+  fwd: d.v3f,
+  eyeDepth: number,
+  ortho: boolean,
+  scaleX: number,
+  scaleY: number,
+  wq: d.v4f,
+  ws: d.v3f,
+  filterPx2: number,
+  compensate: boolean,
+) => {
+  'use gpu';
+  const lens = cameras.lensOf(cam);
+  const rot = rotationMatrix(wq);
+  let r0 = cam.right * (lens.x * scaleX);
+  let r1 = cam.up * (lens.y * scaleY);
+  if (!ortho) {
+    const lim = d.vec2f(1.3) / lens;
+    const u = std.clamp(std.dot(rel, cam.right) / eyeDepth, -lim.x, lim.x);
+    const v = std.clamp(std.dot(rel, cam.up) / eyeDepth, -lim.y, lim.y);
+    r0 = (cam.right - fwd * u) * ((lens.x * scaleX) / eyeDepth);
+    r1 = (cam.up - fwd * v) * ((lens.y * scaleY) / eyeDepth);
+  }
+  const a = r0 * rot * ws;
+  const b = r1 * rot * ws;
+  const c00 = std.dot(a, a);
+  const c01 = std.dot(a, b);
+  const c11 = std.dot(b, b);
+  // `|a × b|²` equals `c00 c11 - c01²` without cancellation on thin splats
+  const crossAB = std.cross(a, b);
+  const detRaw = std.dot(crossAB, crossAB);
+  const covX = c00 + filterPx2;
+  const covZ = c11 + filterPx2;
+  const detFilt = detRaw + filterPx2 * (c00 + c11) + filterPx2 * filterPx2;
+  const aaComp = std.select(
+    d.f32(1),
+    std.sqrt(std.max(detRaw / std.max(detFilt, 1e-12), 0)),
+    compensate,
+  );
+
+  const mid = 0.5 * (covX + covZ);
+  const diff = 0.5 * (covX - covZ);
+  const rad = std.length(d.vec2f(diff, c01));
+  const lam1 = mid + rad;
+  const lam2 = std.max(detFilt / std.max(lam1, 1e-12), 0);
+  let major = d.vec2f(1, 0);
+  if (rad >= 1e-10) {
+    major =
+      diff >= 0 ? std.normalize(d.vec2f(diff + rad, c01)) : std.normalize(d.vec2f(c01, rad - diff));
+  }
+  return Ellipse2D({
+    major,
+    minor: d.vec2f(-major.y, major.x),
+    sig1: std.sqrt(lam1),
+    sig2: std.sqrt(lam2),
+    aaComp,
+  });
+};
+
+/** Evaluates degree 1–3 SH from word-aligned inline quantized `u8` coefficients `(b - 128) / 128`. */
+function makeShEvaluator(
+  shBuf: (TgpuBuffer<d.WgslArray<d.U32>> & StorageFlag) | undefined,
+  degree: Degree,
+): (rowIdx: number, dir: d.v3f) => d.v3f {
+  if (!shBuf || degree === 0) {
+    return () => {
+      'use gpu';
+      return d.vec3f(0);
+    };
+  }
+  const shRead = shBuf.as('readonly');
+  const words = SH_WORDS[degree];
+  const coeffAt = (baseByte: number, k: number) => {
+    'use gpu';
+    const b0 = d.u32(baseByte) + d.u32(k) * d.u32(3);
+    const b1 = b0 + d.u32(1);
+    const b2 = b0 + d.u32(2);
+    const r = (shRead.$[b0 >>> 2]! >>> ((b0 & 3) * 8)) & 255;
+    const g = (shRead.$[b1 >>> 2]! >>> ((b1 & 3) * 8)) & 255;
+    const b = (shRead.$[b2 >>> 2]! >>> ((b2 & 3) * 8)) & 255;
+    return (d.vec3f(d.f32(r), d.f32(g), d.f32(b)) - 128) / 128;
+  };
+  return (rowIdx: number, dir: d.v3f) => {
+    'use gpu';
+    const base = rowIdx * (words * 4);
+    const x = dir.x;
+    const y = dir.y;
+    const z = dir.z;
+    let out =
+      coeffAt(base, 0) * (-SH_C1 * y) +
+      coeffAt(base, 1) * (SH_C1 * z) +
+      coeffAt(base, 2) * (-SH_C1 * x);
+    if (degree >= 2) {
+      const xx = x * x;
+      const yy = y * y;
+      const zz = z * z;
+      const xy = x * y;
+      out =
+        out +
+        coeffAt(base, 3) * (SH_C2_0 * xy) +
+        coeffAt(base, 4) * (SH_C2_1 * y * z) +
+        coeffAt(base, 5) * (SH_C2_2 * (2 * zz - xx - yy)) +
+        coeffAt(base, 6) * (SH_C2_3 * x * z) +
+        coeffAt(base, 7) * (SH_C2_4 * (xx - yy));
+      if (degree >= 3) {
+        out =
+          out +
+          coeffAt(base, 8) * (SH_C3_0 * y * (3 * xx - yy)) +
+          coeffAt(base, 9) * (SH_C3_1 * xy * z) +
+          coeffAt(base, 10) * (SH_C3_2 * y * (4 * zz - xx - yy)) +
+          coeffAt(base, 11) * (SH_C3_3 * z * (2 * zz - 3 * xx - 3 * yy)) +
+          coeffAt(base, 12) * (SH_C3_4 * x * (4 * zz - xx - yy)) +
+          coeffAt(base, 13) * (SH_C3_5 * z * (xx - yy)) +
+          coeffAt(base, 14) * (SH_C3_6 * x * (xx - 3 * yy));
+      }
+    }
+    return out;
+  };
+}
+
+/** Counts visible splats after the sort: the first key equal to `CULLED_KEY`, by binary search. */
+const countVisibleKernel = /* @__PURE__ */ tgpu.computeFn({ workgroupSize: [1] })(() => {
+  'use gpu';
+  let lo = d.u32(0);
+  let hi = countLayout.$.keys.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (countLayout.$.keys[mid]! < CULLED_KEY) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  countLayout.$.args = DrawArgs({
+    vertexCount: 8,
+    instanceCount: lo,
+    firstVertex: 0,
+    firstInstance: 0,
+  });
+});
+
+function checkStorageLimit(root: TgpuRoot, bytes: number, what: string) {
+  const { maxStorageBufferBindingSize, maxBufferSize } = root.device.limits;
+  const limit = Math.min(maxStorageBufferBindingSize, maxBufferSize);
+  if (bytes > limit) {
+    throw new RangeError(
+      `splats: ${what} (${bytes} B) exceeds device storage buffer limit (${limit} B). Lower count, capacity or SH degree.`,
+    );
+  }
+}
+
+/** Shared projected splats, sort, visible count and indirect draw for one colour description. */
+function buildColor(root: TgpuRoot, into: passes.Into, capacity: number, label?: string) {
+  if (into.layers > 1) {
+    throw new Error('splats: draw splats into a single-layer colour pass, not a layered one.');
+  }
+  const projected = root.createBuffer(d.arrayOf(ProjectedSplat, capacity)).$usage('storage');
+  const keys = root.createBuffer(d.arrayOf(d.u32, capacity)).$usage('storage');
+  const order = root.createBuffer(d.arrayOf(d.u32, capacity)).$usage('storage');
+  const args = root
+    .createBuffer(DrawArgs, { vertexCount: 8, instanceCount: 0, firstVertex: 0, firstInstance: 0 })
+    .$usage('storage', 'indirect');
+  const sort = sorter.create(root, keys, {
+    values: order,
+    keyBits: KEY_BITS,
+    ...(label && { label: `${label}-sort` }),
+  });
+  const countPipe = root
+    .createComputePipeline({ compute: countVisibleKernel })
+    .$name(label ? `${label}-count` : 'splats-count');
+  const countBg = root.createBindGroup(countLayout, { keys, args });
+  const projRead = projected.as('readonly');
+  const orderRead = order.as('readonly');
+
+  const renderPipe = into.pipeline(
+    {
+      ...(label && { label: `${label}-draw` }),
+      Vertex: Corner,
+      color: passes.shaded,
+      primitive: { topology: 'triangle-strip' },
+      translucent: true,
+      at: (vertexIndex: number, instanceIndex: number) => {
+        'use gpu';
+        const p = projRead.$[orderRead.$[instanceIndex]!]!;
+        const c = OCTAGON.$[vertexIndex]!;
+        const pos =
+          p.center + std.unpack2x16float(p.axes.x) * c.x + std.unpack2x16float(p.axes.y) * c.y;
+        return Corner({
+          position: d.vec4f(pos, p.depth, 1),
+          gauss: c * p.radius,
+          color: d.vec4f(std.unpack2x16float(p.color.x), std.unpack2x16float(p.color.y)),
+          world: p.world,
+          core: p.core,
+        });
+      },
+      pixelOf: (v) => {
+        'use gpu';
+        const r2 = std.dot(v.gauss, v.gauss);
+        if (r2 > 8) std.discard();
+        let s2 = r2;
+        if (v.core > 0) {
+          const s = std.max(0, std.sqrt(r2) - RADIUS_CAP * v.core) / (1 - v.core);
+          s2 = s * s;
+        }
+        const alpha = v.color.w * std.max(0, std.exp(-0.5 * s2) - GAUSS_FLOOR) * GAUSS_INV_SPAN;
+        if (alpha < ALPHA_CUTOFF) std.discard();
+        return Seen({ world: v.world, color: d.vec4f(v.color.xyz * alpha, alpha) });
+      },
+    },
+    root.pipe(into.inject()),
+  );
+
+  return {
+    target: { projected, keys, order } satisfies GroupTarget,
+    sort,
+    countPipe,
+    countBg,
+    warm: [sort, countPipe, renderPipe] as pipelines.Warmable[],
+    draw(pass: TgpuRenderCommands) {
+      pass.setPipeline(renderPipe);
+      pass.drawIndirect(args, 0);
+    },
+    destroy() {
+      sort.destroy();
+      for (const buffer of [projected, keys, order, args]) buffer.destroy();
+    },
+  };
+}
+
+type Drawing = passes.Compound<d.Infer<typeof Seen>, d.Infer<typeof Corner>>;
+
+/** Colour and depth drawing shared by single clouds and multi-cloud `group`. */
+function buildGroup(
+  root: TgpuRoot,
+  members: readonly GroupMember[],
+  depthSources: readonly Drawing[],
+  label: string | undefined,
+): Group {
+  const offsets: number[] = [];
+  let capacity = 0;
+  for (const m of members) {
+    offsets.push(capacity);
+    capacity += m.capacity;
+  }
+  checkStorageLimit(root, capacity * d.sizeOf(ProjectedSplat), `projected buffer (${capacity})`);
+
+  const colors = new Set<{
+    readonly into: passes.Into;
+    readonly color: ReturnType<typeof buildColor>;
+    readonly projections: readonly GroupProjection[];
+    readonly warm: pipelines.Warmable[];
+  }>();
+  const builts = new Set<passes.Built>();
+  const track = (built: passes.Built, forget: () => void): passes.Built => {
+    const tracked = {
+      ...built,
+      destroy() {
+        forget();
+        builts.delete(tracked);
+        built.destroy?.();
+      },
+    };
+    builts.add(tracked);
+    return tracked;
+  };
+
+  const handle: Group = {
+    capacity,
+    drawing: {
+      build(into) {
+        if (into.depthOnly) {
+          const depths = depthSources.map((src) => src.build(into));
+          return track(
+            {
+              draw(pass: TgpuRenderCommands, layer: number) {
+                for (const each of depths) each.draw(pass, layer);
+              },
+              async initAsync(compile = pipelines.compile) {
+                await Promise.all(depths.map((each) => each.initAsync(compile)));
+              },
+              destroy() {
+                for (const each of depths) each.destroy?.();
+              },
+            },
+            () => {},
+          );
+        }
+        const color = buildColor(root, into, capacity, label);
+        const projections = members.map((m, k) => m.project(into, color.target, offsets[k]!));
+        const warm = [...projections.map((p) => p.pipeline), ...color.warm];
+        const entry = { into, color, projections, warm };
+        colors.add(entry);
+        return track(
+          {
+            draw: color.draw,
+            initAsync: (compile = pipelines.compile) => compile(warm),
+            destroy: color.destroy,
+          },
+          () => colors.delete(entry),
+        );
+      },
+    },
+    sort(pass: TgpuComputePass) {
+      for (const { into, color, projections } of colors) {
+        if (!into.enabled) continue;
+        for (const projection of projections) {
+          projection.place();
+          pass.setPipeline(projection.pipeline);
+          pass.dispatchWorkgroups(projection.groups);
+        }
+        color.sort.sort(pass);
+        pass.setPipeline(color.countPipe);
+        pass.setBindGroup(countLayout, color.countBg);
+        pass.dispatchWorkgroups(1);
+      }
+    },
+    async initAsync(compile = pipelines.compile) {
+      await Promise.all([...builts].map((built) => built.initAsync(compile)));
+    },
+    destroy() {
+      for (const built of builts) built.destroy?.();
+    },
+    [Symbol.dispose]() {
+      handle.destroy();
+    },
+  };
+  return handle;
+}
+
+/** What a cloud projects: static captures, GPU table rows or a streamed pool. */
+interface Source {
+  readonly capacity: number;
+  /** Whether colours are display-encoded and decode to linear before shading. */
+  readonly display: boolean;
+  readonly readSplat: (index: number) => Splat;
+  readonly evalSh: (index: number, dir: d.v3f) => d.v3f;
+  readonly live: () => Live;
+  /** A streamed pool's active-block table and the blocks in it. */
+  readonly stream?: {
+    readonly blocks: TgpuBuffer<d.WgslArray<typeof ActiveBlock>> & StorageFlag;
+    readonly active: TgpuUniform<d.U32>;
+    readonly count: () => number;
+  };
+  /** Table rows: a live list's count and slots, or the rows alive and their CPU span. */
+  readonly gpuCount?: () => number;
+  readonly listIndex?: (i: number) => number;
+  readonly gpuAlive?: (i: number) => boolean;
+  readonly cpuSpan?: () => number;
+  readonly destroy: () => void;
+}
+
+type Hooks = { readonly [K in Exclude<keyof Options, 'antialias'>]?: Options[K] | undefined } & {
+  readonly antialias: boolean;
+  readonly editChunk?: ((splat: Splat, chunk: Chunk) => Splat) | undefined;
+};
+
+function buildCloud(
+  root: TgpuRoot,
+  source: Source,
+  hooks: Hooks,
+  warmables: readonly pipelines.Warmable[] = [],
+): Splats {
+  const { capacity, readSplat, evalSh, stream: pool, listIndex, gpuCount, gpuAlive } = source;
+  const { edit, editChunk, shade, untone, label, antialias } = hooks;
+  // Comptime switches: a shader prunes the branches of hooks a cloud leaves out
+  const isStream = pool !== undefined;
+  const [hasEdit, hasEditChunk, hasShade] = [!!edit, !!editChunk, !!shade];
+  const [hasList, hasGpuCount, hasGpuAlive] = [!!listIndex, !!gpuCount, !!gpuAlive];
+  const decodeDisplay = source.display && untone !== null;
+  const hasUntone = decodeDisplay && untone !== undefined;
+  const filterPx2 = antialias ? 0.1 : 0.3;
+  const settingsUni = root.createUniform(Settings, { ...defaults, ...hooks.settings });
+  const blocksRead = pool?.blocks.as('readonly');
+  // Splats a pass may read: whole blocks of a stream, else the rows the CPU knows are in use
+  const active = () =>
+    pool ? pool.count() * THREADS : Math.min(capacity, source.cpuSpan?.() ?? capacity);
+  let destroyed = false;
+
+  const project: GroupMember['project'] = (into, target, offset) => {
+    const viewInfo = root.createUniform(ViewInfo, {
+      viewport: d.vec2f(1, 1),
+      activeCount: isStream ? 0 : capacity,
+    });
+    const projMut = target.projected.as('mutable');
+    const keysMut = target.keys.as('mutable');
+    const orderMut = target.order.as('mutable');
+    const reversed = into.reversed;
+    let last = [-1, -1, -1];
+
+    const kernel = tgpu.computeFn({
+      workgroupSize: [THREADS],
+      in: { gid: d.builtin.globalInvocationId },
+    })(({ gid }) => {
+      'use gpu';
+      const idx = gid.x;
+      if (idx >= capacity) return;
+      const slot = offset + idx;
+      // Every slot is rewritten so the sort never sees a stale key from an earlier frame
+      keysMut.$[slot] = CULLED_KEY;
+      orderMut.$[slot] = slot;
+      const vi = viewInfo.$;
+      if (idx >= vi.activeCount) return;
+
+      let phys = idx;
+      let level = d.u32(0);
+      let shown = d.f32(1);
+      if (isStream) {
+        const blk = blocksRead!.$[idx >>> 8]!;
+        if ((idx & 255) >= blk.count) return;
+        phys = blk.first + (idx & 255);
+        level = blk.level;
+        shown = blk.shown;
+      } else {
+        if (hasGpuCount && idx >= gpuCount!()) return;
+        if (hasList) phys = listIndex!(idx);
+        if (hasGpuAlive && !gpuAlive!(phys)) return;
+      }
+      let s = readSplat(phys);
+      if (isStream) {
+        // An arriving or leaving level fades by transmittance, its plateau above 0.995 linearly
+        if (shown < 0.999) {
+          const t = std.smoothstep(0, 1, std.saturate(shown));
+          const base = std.min(s.opacity, 0.995);
+          s.opacity = 1 - std.pow(1 - base, t) + std.max(s.opacity - 0.995, 0) * t;
+        }
+        if (hasEditChunk) s = editChunk!(s, Chunk({ level, shown }));
+      } else if (hasEdit) {
+        s = edit!(s, phys);
+      }
+
+      const cfg = settingsUni.$;
+      const baseAlpha = s.opacity * cfg.opacity;
+      if (baseAlpha <= ALPHA_CUTOFF) return;
+
+      const cq = std.normalize(cfg.rotation);
+      const worldPos = rotateVec(cq, s.position * cfg.size) + cfg.position;
+      const clip = cameras.toClip(worldPos);
+      if (clip.w <= 1e-6 || clip.z < 0 || clip.z > clip.w) return;
+
+      const cam = cameras.current.$;
+      const fwd = cameras.forwardOf(cam);
+      const rel = worldPos - cam.position;
+      const eyeDepth = std.dot(rel, fwd);
+      const m = cam.viewProjection;
+      const ortho =
+        std.abs(m.columns[0].w) + std.abs(m.columns[1].w) + std.abs(m.columns[2].w) < 1e-6;
+      if (!ortho && eyeDepth <= 1e-5) return;
+
+      const vp = vi.viewport;
+      const wq = mulQuat(cq, std.normalize(s.rotation));
+      const ws = std.max(s.scale * (cfg.size * cfg.splatScale), d.vec3f(1e-6));
+      const half = vp * 0.5;
+      const el = projectEllipse(
+        cam,
+        rel,
+        fwd,
+        eyeDepth,
+        ortho,
+        half.x,
+        half.y,
+        wq,
+        ws,
+        filterPx2,
+        antialias,
+      );
+
+      const effAlpha = baseAlpha * el.aaComp;
+      const peak = std.min(effAlpha, 1);
+      if (peak <= ALPHA_CUTOFF) return;
+      const core = plateauCore(effAlpha);
+      const radius = profileRadius(peak, core, ALPHA_CUTOFF);
+
+      const center = clip.xy / clip.w;
+      const extent = (std.abs(el.major) * el.sig1 + std.abs(el.minor) * el.sig2) * radius;
+      if (std.any(std.gt(std.abs(center) - extent * (d.vec2f(2) / vp), d.vec2f(1)))) return;
+
+      const worldDir = std.normalize(cameras.towards(cam, worldPos) * -1);
+      const localDir = rotateVec(cq * d.vec4f(-1, -1, -1, 1), worldDir);
+      let rgb = std.max(s.color + evalSh(phys, localDir), d.vec3f(0));
+      if (decodeDisplay) {
+        rgb = srgbToLinear(std.saturate(rgb));
+        if (hasUntone) rgb = untone!(rgb);
+      }
+      rgb = rgb * cfg.intensity;
+      if (hasShade) {
+        const lit = Splat({
+          position: worldPos,
+          opacity: effAlpha,
+          scale: ws,
+          rotation: wq,
+          color: rgb,
+        });
+        const normal = normalOf(lit);
+        const facing = std.select(normal * -1, normal, std.dot(normal, worldDir) <= 0);
+        rgb = std.max(shade!(lit, shading.pointAt(worldPos, facing)), d.vec3f(0));
+      }
+
+      const ndcDepth = clip.z / clip.w;
+      projMut.$[slot] = ProjectedSplat({
+        center,
+        depth: ndcDepth,
+        radius,
+        axes: d.vec2u(
+          std.pack2x16float((el.major * (el.sig1 * radius * 2)) / vp),
+          std.pack2x16float((el.minor * (el.sig2 * radius * 2)) / vp),
+        ),
+        color: d.vec2u(std.pack2x16float(rgb.xy), std.pack2x16float(d.vec2f(rgb.z, peak))),
+        world: worldPos,
+        core,
+      });
+      // Back to front: orthographic views by depth, perspective views by log eye distance
+      if (ortho) {
+        keysMut.$[slot] = d.u32(
+          std.saturate(std.select(1 - ndcDepth, ndcDepth, reversed)) * (CULLED_KEY - 1),
+        );
+      } else {
+        const norm = std.saturate(std.log2(eyeDepth / SORT_NEAR) / SORT_RANGE);
+        keysMut.$[slot] = d.u32((1 - norm) * (CULLED_KEY - 1));
+      }
+    });
+
+    return {
+      pipeline: root
+        .pipe(into.inject())
+        .createComputePipeline({ compute: kernel })
+        .$name(label ? `${label}-project` : 'splats-project'),
+      groups: Math.ceil(capacity / THREADS),
+      place() {
+        const next = [into.region.width, into.region.height, active()];
+        if (next.every((v, i) => v === last[i])) return;
+        last = next;
+        viewInfo.write({ viewport: d.vec2f(next[0]!, next[1]!), activeCount: next[2]! });
+      },
+    };
+  };
+
+  const DepthCorner = d.struct({ position: d.vec4f, gauss: d.vec2f });
+  const depth: Drawing = {
+    build(into) {
+      const pipe = into.pipeline(
+        {
+          ...(label && { label: `${label}-depth` }),
+          Vertex: DepthCorner,
+          primitive: { topology: 'triangle-strip' },
+          at: (vertexIndex: number, instanceIndex: number) => {
+            'use gpu';
+            const hidden = DepthCorner({ position: d.vec4f(0, 0, 2, 1), gauss: d.vec2f(0) });
+            let phys = instanceIndex;
+            let level = d.u32(0);
+            let shown = d.f32(1);
+            if (isStream) {
+              const blk = blocksRead!.$[instanceIndex >>> 8]!;
+              if ((instanceIndex & 255) >= blk.count) return hidden;
+              phys = blk.first + (instanceIndex & 255);
+              level = blk.level;
+              shown = blk.shown;
+            } else {
+              if (hasGpuCount && instanceIndex >= gpuCount!()) return hidden;
+              if (hasList) phys = listIndex!(instanceIndex);
+              if (hasGpuAlive && !gpuAlive!(phys)) return hidden;
+            }
+            let s = readSplat(phys);
+            if (isStream) {
+              s.opacity = s.opacity * shown;
+              if (hasEditChunk) s = editChunk!(s, Chunk({ level, shown }));
+            } else if (hasEdit) {
+              s = edit!(s, phys);
+            }
+
+            const cfg = settingsUni.$;
+            const effAlpha = s.opacity * cfg.opacity;
+            const peak = std.min(effAlpha, 1);
+            const solid = std.max(cfg.solid, ALPHA_CUTOFF);
+            if (peak <= solid) return hidden;
+
+            const cq = std.normalize(cfg.rotation);
+            const worldPos = rotateVec(cq, s.position * cfg.size) + cfg.position;
+            const clip = cameras.toClip(worldPos);
+            if (clip.w <= 1e-6 || clip.z < 0 || clip.z > clip.w) return hidden;
+
+            const cam = cameras.current.$;
+            const fwd = cameras.forwardOf(cam);
+            const rel = worldPos - cam.position;
+            const eyeDepth = std.dot(rel, fwd);
+            const m = cam.viewProjection;
+            const ortho =
+              std.abs(m.columns[0].w) + std.abs(m.columns[1].w) + std.abs(m.columns[2].w) < 1e-6;
+            if (!ortho && eyeDepth <= 1e-5) return hidden;
+
+            const wq = mulQuat(cq, std.normalize(s.rotation));
+            const ws = std.max(s.scale * (cfg.size * cfg.splatScale), d.vec3f(1e-6));
+            const el = projectEllipse(
+              cam,
+              rel,
+              fwd,
+              eyeDepth,
+              ortho,
+              d.f32(1),
+              d.f32(1),
+              wq,
+              ws,
+              d.f32(0),
+              false,
+            );
+            const cut = profileRadius(peak, plateauCore(effAlpha), solid);
+            const c = QUAD.$[vertexIndex]!;
+            const pos =
+              clip.xy / clip.w +
+              el.major * (el.sig1 * cut * c.x) +
+              el.minor * (el.sig2 * cut * c.y);
+            return DepthCorner({ position: d.vec4f(pos, clip.z / clip.w, 1), gauss: c });
+          },
+          cutout: (v) => {
+            'use gpu';
+            return std.dot(v.gauss, v.gauss) > 1;
+          },
+        },
+        root.pipe(into.inject()),
+      );
+      return {
+        draw(pass: TgpuRenderCommands) {
+          const count = active();
+          if (count <= 0) return;
+          pass.setPipeline(pipe);
+          pass.draw(4, count);
+        },
+        initAsync: (compile = pipelines.compile) => compile([pipe]),
+      };
+    },
+  };
+
+  const member: GroupMember = { capacity, project };
+  const shared = buildGroup(root, [member], [depth], label);
+
+  const readPublic = (index: number) => {
+    'use gpu';
+    if (isStream) {
+      if (index >>> 8 >= pool!.active.$) return emptySplat();
+      const blk = blocksRead!.$[index >>> 8]!;
+      if ((index & 255) >= blk.count) return emptySplat();
+      return readSplat(blk.first + (index & 255));
+    }
+    return readSplat(index);
+  };
+  const handle: Splats = {
+    capacity,
+    settings: settingsUni,
+    drawing: shared.drawing,
+    sort: shared.sort,
+    gpu: {
+      splat: (index: number) => {
+        'use gpu';
+        return readPublic(index);
+      },
+      position: (index: number) => {
+        'use gpu';
+        const cfg = settingsUni.$;
+        return (
+          rotateVec(std.normalize(cfg.rotation), readPublic(index).position * cfg.size) +
+          cfg.position
+        );
+      },
+      radius: (index: number) => {
+        'use gpu';
+        const s = readPublic(index).scale;
+        const cfg = settingsUni.$;
+        return std.max(s.x, std.max(s.y, s.z)) * cfg.size * cfg.splatScale;
+      },
+    },
+    live: source.live,
+    async initAsync(compile = pipelines.compile) {
+      await Promise.all([shared.initAsync(compile), compile([...warmables])]);
+    },
+    destroy() {
+      if (destroyed) return;
+      destroyed = true;
+      shared.destroy();
+      source.destroy();
+    },
+    [Symbol.dispose]() {
+      handle.destroy();
+    },
+    [GROUP_MEMBER]: member,
+  };
+  return handle;
+}
+
+/**
+ * Allocates GPU storage for `source` (`data`, `read` or `readSog`). Drop `source` afterwards.
+ * @param source splat data from `data`, `read` or `readSog`
+ * @returns a `Splats` handle whose `drawing` composes into Kit render passes
+ */
+export function create(root: TgpuRoot, source: Data, options: Options = {}): Splats {
+  const internal = source[SOURCE];
+  const { count, degree } = source;
+  const shWords = SH_WORDS[degree];
+  checkStorageLimit(root, count * d.sizeOf(PackedSplat), `splat buffer (${count} splats)`);
+  checkStorageLimit(root, count * shWords * 4, `SH buffer (${count} splats, degree ${degree})`);
+  checkStorageLimit(root, count * d.sizeOf(ProjectedSplat), `projected buffer (${count} splats)`);
+
+  let splatsBuf: TgpuBuffer<d.WgslArray<typeof PackedSplat>> & StorageFlag;
+  let shBuf: (TgpuBuffer<d.WgslArray<d.U32>> & StorageFlag) | undefined;
+  if (internal.kind === 'sog') {
+    const enc = root.createCommandEncoder();
+    const { meta, pictures, sourceBands } = internal;
+    const decoded = decodeStaticSog(root, enc, meta, pictures, count, sourceBands, degree);
+    enc.submit();
+    decoded.release();
+    ({ splats: splatsBuf, sh: shBuf } = decoded);
+  } else {
+    const write = (buffer: typeof splatsBuf | NonNullable<typeof shBuf>, words: Uint32Array) =>
+      root.device.queue.writeBuffer(root.unwrap(buffer), 0, words as Uint32Array<ArrayBuffer>);
+    splatsBuf = root.createBuffer(d.arrayOf(PackedSplat, count)).$usage('storage');
+    write(splatsBuf, internal.splats);
+    if (internal.sh && shWords > 0) {
+      shBuf = root.createBuffer(d.arrayOf(d.u32, count * shWords)).$usage('storage');
+      write(shBuf, internal.sh);
+    }
+  }
+
+  const splatsRead = splatsBuf.as('readonly');
+  return buildCloud(
+    root,
+    {
+      capacity: count,
+      display: internal.kind === 'sog' || internal.display,
+      readSplat: (index: number) => {
+        'use gpu';
+        return unpackSplat(splatsRead.$[index]!);
+      },
+      evalSh: makeShEvaluator(shBuf, degree),
+      live: () => ({ capacity: count, alive: alwaysAlive }),
+      destroy() {
+        splatsBuf.destroy();
+        shBuf?.destroy();
+      },
+    },
+    { ...options, antialias: options.antialias ?? internal.antialiased },
+  );
+}
+
+/**
+ * Borrows a GPU `table.Rows` collection and draws each row as a 3D Gaussian via `splat(row, index)`.
+ * @param rows GPU table rows to borrow without freeing
+ * @returns a `Splats` handle over `rows`
+ */
+export function from<T extends AnyTableDef>(
+  root: TgpuRoot,
+  rows: Rows<T>,
+  options: FromOptions<RowOf<T>>,
+): Splats {
+  const { list, splat } = options;
+  const live = rows.live();
+  return buildCloud(
+    root,
+    {
+      capacity: list ? list.capacity : rows.capacity,
+      display: false,
+      readSplat: (index: number) => {
+        'use gpu';
+        return splat(rows.gpu.row(index), index);
+      },
+      evalSh: makeShEvaluator(undefined, 0),
+      live: () => live,
+      ...(list
+        ? { gpuCount: list.count, listIndex: list.slot }
+        : { ...(live.span && { cpuSpan: live.span }), gpuAlive: live.alive }),
+      destroy() {},
+    },
+    {
+      shade: options.shade,
+      settings: options.settings,
+      label: options.label,
+      untone: null,
+      antialias: true,
+    },
+  );
+}
+
+/**
+ * Streams a PlayCanvas multi-LOD (`lod-meta.json`) scene into a fixed-capacity paged GPU pool.
+ * Call `update(frame)` before `sort(pass)` each frame to cull, pick LODs and decode arrived units.
+ * @param lod manifest and loader from `readLod`
+ * @returns a `Streamed` handle with `update(frame)` and `setBudget(count)`
+ */
+export function stream(root: TgpuRoot, lod: Lod, options: StreamOptions): Streamed {
+  let settings = new Float32Array(12);
+  const state = createStreamState(
+    root,
+    lod,
+    options.camera,
+    options.capacity,
+    () => ({
+      position: [settings[0]!, settings[1]!, settings[2]!],
+      size: settings[3]!,
+      rotation: [settings[4]!, settings[5]!, settings[6]!, settings[7]!],
+      splatScale: settings[11]!,
+    }),
+    options.label,
+    options.onError,
+  );
+  const splatsRead = state.splatsBuf.as('readonly');
+  const blocksRead = state.blocksBuf.as('readonly');
+  const { activeBlocksUni } = state;
+  const alive = (index: number) => {
+    'use gpu';
+    if (index >>> 8 >= activeBlocksUni.$) return false;
+    return (index & 255) < blocksRead.$[index >>> 8]!.count;
+  };
+
+  const { edit, ...rest } = options;
+  const base = buildCloud(
+    root,
+    {
+      capacity: state.capacity,
+      display: true,
+      readSplat: (index: number) => {
+        'use gpu';
+        return unpackSplat(splatsRead.$[index]!);
+      },
+      evalSh: makeShEvaluator(state.shBuf, state.degree),
+      live: () => ({ capacity: state.capacity, alive }),
+      stream: { blocks: state.blocksBuf, active: activeBlocksUni, count: () => state.activeBlocks },
+      destroy: state.destroy,
+    },
+    {
+      ...rest,
+      ...(edit && { editChunk: edit }),
+      antialias: options.antialias ?? state.antialiased,
+    },
+    [state.decodePipe],
+  );
+
+  // The uniform's CPU copy keeps LOD selection in step with `settings.patch`; the initial values
+  // went straight to the GPU, so they are copied in once
+  settings = new Float32Array(base.settings.buffer.arrayBuffer, 0, 12);
+  const initial = { ...defaults, ...options.settings };
+  settings.set(initial.position);
+  settings[3] = initial.size;
+  settings.set(initial.rotation, 4);
+  settings[11] = initial.splatScale;
+
+  return {
+    ...base,
+    update: state.update,
+    setBudget: state.setBudget,
+    get drawn() {
+      return state.drawn;
+    },
+    get resident() {
+      return state.resident;
+    },
+    get loading() {
+      return state.loading;
+    },
+    get levels() {
+      return state.levels;
+    },
+  };
+}
+
+/**
+ * Sorts several clouds (`create`, `from` or `stream`) together so overlapping splats blend in order.
+ * Destroy the group before its members.
+ * @param members clouds to project and sort into one draw call
+ * @returns a `Group` handle with unified `sort(pass)` and `drawing`
+ */
+export function group(
+  root: TgpuRoot,
+  members: readonly Splats[],
+  options: { readonly label?: string } = {},
+): Group {
+  if (members.length < 1) throw new RangeError('splats.group: expected at least one member.');
+  return buildGroup(
+    root,
+    members.map((m) => m[GROUP_MEMBER]),
+    members.map((m) => m.drawing),
+    options.label,
+  );
+}

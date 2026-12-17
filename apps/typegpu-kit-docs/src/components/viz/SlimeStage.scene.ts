@@ -38,7 +38,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
   const screen = targets.create(root, surface, { hdr: { format: HDR, sampled: true } });
   const final = finish.create(root, {
     format: surface.format,
-    source: () => screen.textures.hdr,
+    source: screen.hdr,
     tone: null,
     settings: { vignette: 0 },
   });
@@ -123,7 +123,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
         pass.end();
       }
 
-      const pass = frame.encoder.beginRenderPass({ colorAttachments: { view: screen.views.hdr } });
+      const pass = frame.encoder.beginRenderPass({ colorAttachments: { view: screen.hdr.view } });
       agar.draw(pass);
       pass.setPipeline(veins);
       pass.draw(3);

@@ -64,7 +64,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   agents.set(agentValues());
   oats.set(values.food);
   const veins = createVeins(root, world, { trail, oats, format: HDR });
-  const hdr = () => screen.textures.hdr;
+  const hdr = screen.hdr;
   const glow = bloom.create(root, { source: hdr, settings: { threshold: 1, knee: 0.5 } });
   const final = finish.create(root, {
     format: surface.format,
@@ -150,7 +150,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
         pass.end();
       }
 
-      const pass = frame.encoder.beginRenderPass({ colorAttachments: { view: screen.views.hdr } });
+      const pass = frame.encoder.beginRenderPass({ colorAttachments: { view: screen.hdr.view } });
       agar.draw(pass);
       veins.draw(pass);
       pass.end();

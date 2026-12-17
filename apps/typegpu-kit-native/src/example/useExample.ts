@@ -2,8 +2,10 @@ import { useScene, type Hosted, type SceneHandle } from '@typegpu/kit/native/rea
 import { File } from 'expo-file-system';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { launchImageLibraryAsync } from 'expo-image-picker';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createShareable, scheduleOnRN, scheduleOnRuntimeWithId } from 'react-native-worklets';
 import type { Example } from 'typegpu-kit-examples';
+import type { LodSource } from 'typegpu-kit-examples/assets.ts';
 import type { ExampleScene } from 'typegpu-kit-examples/contract';
 import {
   compiling,
@@ -68,6 +70,69 @@ export interface ExampleHandle {
   pick(element: string): void;
 }
 
+/** Wraps an async JS-thread function so a worker scene can await its result. */
+function bridgeAsync<Arg, Out>(
+  runtimeId: number,
+  fn: (arg: Arg) => Promise<Out>,
+): (arg: Arg) => Promise<Out> {
+  type Pending = { resolve: (value: Out) => void; reject: (error: unknown) => void };
+  const table = createShareable(runtimeId, { next: 1, pending: new Map<number, Pending>() });
+  const finish = (id: number, ok: boolean, value: unknown) => {
+    'worklet';
+    const state = table.value;
+    const entry = state?.pending.get(id);
+    if (!state || !entry) return;
+    state.pending.delete(id);
+    if (ok) entry.resolve(value as Out);
+    else entry.reject(value);
+  };
+  const runOnJs = (id: number, arg: Arg) => {
+    fn(arg).then(
+      (value) => scheduleOnRuntimeWithId(runtimeId, finish, id, true, value),
+      (error: unknown) => scheduleOnRuntimeWithId(runtimeId, finish, id, false, toError(error)),
+    );
+  };
+  return (arg: Arg) => {
+    'worklet';
+    return new Promise<Out>((resolve, reject) => {
+      const state = table.value;
+      if (!state) {
+        reject(new Error('LOD loader called off its worker runtime.'));
+        return;
+      }
+      const id = state.next++;
+      state.pending.set(id, { resolve, reject });
+      scheduleOnRN(runOnJs, id, arg);
+    });
+  };
+}
+
+function isLodSource(value: unknown): value is LodSource {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'meta' in value &&
+    typeof (value as { load?: unknown }).load === 'function'
+  );
+}
+
+function bridgeFiles(files: object | undefined, runtimeId: number): object | undefined {
+  if (!files) return files;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(files)) {
+    if (isLodSource(value)) {
+      out[key] = {
+        meta: value.meta,
+        load: bridgeAsync(runtimeId, (path: string) => value.load(path)),
+        ...(value.decode && { decode: bridgeAsync(runtimeId, value.decode) }),
+      };
+    } else {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
 /**
  * Hosts an example with its loaded files on the app's worker, and reads it while it runs. The
  * scene starts once its canvas is laid out, so mount the canvas only after `files` arrive.
@@ -83,8 +148,10 @@ export function useExample(example: Example, files: object | undefined): Example
     [],
   );
 
+  const bridged = useMemo(() => bridgeFiles(files, worker.runtimeId), [files, worker.runtimeId]);
   const options: ExampleOptions & { onProgress: (done: number) => void } = {
-    ...files,
+    ...bridged,
+    ...(example.key === 'splat-world' ? { capacity: 700_000 } : {}),
     key: example.key,
     onProgress: setDone,
   };

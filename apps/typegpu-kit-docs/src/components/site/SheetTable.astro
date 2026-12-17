@@ -12,6 +12,8 @@ import SheetParts from './SheetParts.astro';
 export interface Row {
   readonly id: string;
   readonly name: string;
+  /** A method's other signatures, after the one in `name`. */
+  readonly overloads?: readonly string[] | undefined;
   readonly optional?: boolean | undefined;
   readonly type?: string | undefined;
   readonly default?: string | undefined;
@@ -29,13 +31,34 @@ interface Props {
   /** Where it is taken and how many rows it has. */
   aside: string;
   rows: readonly Row[];
+  /** Rows few programs need, folded under the others. */
+  advanced?: readonly Row[];
+  /** What to fill, when the fields exclude each other, above them. */
+  choice?: string | undefined;
   open?: boolean;
   links: Links;
   /** Where type names lead, as `typeHrefs` gives them. */
   types: ReadonlyMap<string, string>;
 }
 
-const { id, what, name, aside, rows, open = false, links, types } = Astro.props;
+const {
+  id,
+  what,
+  name,
+  aside,
+  rows,
+  advanced = [],
+  choice,
+  open = false,
+  links,
+  types,
+} = Astro.props;
+
+/** The rows as shown, then the folded ones, whose group opens by itself. */
+const groups = [
+  { Tag: 'div', rows, folded: false },
+  ...(advanced.length > 0 ? [{ Tag: 'details', rows: advanced, folded: true }] : []),
+];
 
 /**
  * A type as a reader needs it: without TypeGPU's and TypeScript's plumbing, `typeof` before a
@@ -107,56 +130,74 @@ const typeOnly = (): Transformer => {
     </h4>
     <span class="aside" data-pagefind-ignore>{aside}</span>
   </summary>
-  <dl>
-    {
-      rows.map((row) => (
-        <div class="row" id={row.id}>
-          <dt>
-            <code>
-              {(row.opens ? row.name.split(/(\boptions\??)/) : [row.name]).map((part) =>
-                part.startsWith('options') && row.opens ? (
-                  <a class="opens" href={`#${row.opens}`}>
-                    {part}
-                  </a>
-                ) : (
-                  part && <a href={`#${row.id}`}>{part}</a>
-                ),
-              )}
-              {row.optional && <span class="optional">?</span>}
-            </code>
-          </dt>
-          <dd>
-            {row.type && (
-              <p class="row-type">
-                <Code
-                  code={`${ALIAS}${shown(row.type)}`}
-                  lang="ts"
-                  theme={instrument}
-                  inline
-                  transformers={[typeOnly()]}
-                />
-                {row.gpu && (
-                  <span class="gpu" title="Takes a 'use gpu' function, which runs in a shader">
-                    'use gpu'
-                  </span>
+  {
+    choice && (
+      <p class="choice">
+        <SheetParts parts={prose(choice)!} links={links} />
+      </p>
+    )
+  }
+  {
+    groups.map((group) => (
+      <group.Tag class:list={['group', { more: group.folded }]}>
+        {group.folded && (
+          <summary data-pagefind-ignore>
+            Advanced options <span class="count">(+{group.rows.length})</span>
+          </summary>
+        )}
+        <dl>
+          {group.rows.map((row) => (
+            <div class="row" id={row.id}>
+              <dt>
+                {[row.name, ...(row.overloads ?? [])].map((written) => (
+                  <code>
+                    {(row.opens ? written.split(/(\boptions\??)/) : [written]).map((part) =>
+                      part.startsWith('options') && row.opens ? (
+                        <a class="opens" href={`#${row.opens}`}>
+                          {part}
+                        </a>
+                      ) : (
+                        part && <a href={`#${row.id}`}>{part}</a>
+                      ),
+                    )}
+                    {row.optional && <span class="optional">?</span>}
+                  </code>
+                ))}
+              </dt>
+              <dd>
+                {row.type && (
+                  <p class="row-type">
+                    <Code
+                      code={`${ALIAS}${shown(row.type)}`}
+                      lang="ts"
+                      theme={instrument}
+                      inline
+                      transformers={[typeOnly()]}
+                    />
+                    {row.gpu && (
+                      <span class="gpu" title="Takes a 'use gpu' function, which runs in a shader">
+                        'use gpu'
+                      </span>
+                    )}
+                  </p>
                 )}
-              </p>
-            )}
-            {(row.doc || row.default) && (
-              <p class="note">
-                {row.doc && <SheetParts parts={prose(row.doc)!} links={links} />}
-                {row.default && (
-                  <span class="default">
-                    Default <SheetParts parts={prose(row.default)!} links={links} />.
-                  </span>
+                {(row.doc || row.default) && (
+                  <p class="note">
+                    {row.doc && <SheetParts parts={prose(row.doc)!} links={links} />}
+                    {row.default && (
+                      <span class="default">
+                        Default <SheetParts parts={prose(row.default)!} links={links} />.
+                      </span>
+                    )}
+                  </p>
                 )}
-              </p>
-            )}
-          </dd>
-        </div>
-      ))
-    }
-  </dl>
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </group.Tag>
+    ))
+  }
   <slot />
 </details>
 
@@ -209,6 +250,46 @@ const typeOnly = (): Transformer => {
     color: var(--accent-high);
   }
 
+  /* The fields that exclude each other, above the rows they are among. */
+  .choice {
+    margin: 0;
+    padding: var(--s-2) var(--s-4) 0;
+    border-top: 1px solid var(--rule);
+    color: var(--text-2);
+    font: 400 14px/22px var(--font-sans);
+  }
+
+  .choice :global(code) {
+    color: var(--text);
+    font: 12.5px var(--font-mono);
+  }
+
+  .choice + .group > dl {
+    border-top: 0;
+  }
+
+  /* The rows few programs need: a fold in the table, not a box inside it. */
+  details.more {
+    margin: 0;
+    border: 0;
+    border-top: 1px solid var(--rule);
+    border-radius: 0;
+  }
+
+  .more > summary {
+    color: var(--text-2);
+    font: 400 13px/22px var(--font-sans);
+  }
+
+  .more > summary:hover {
+    color: var(--accent-high);
+  }
+
+  .count {
+    color: var(--muted);
+    font: 400 12.5px/20px var(--font-mono);
+  }
+
   .what {
     width: 3.6rem;
     color: var(--role);
@@ -247,6 +328,8 @@ const typeOnly = (): Transformer => {
   }
 
   dt {
+    display: grid;
+    align-content: start;
     color: var(--text);
     font: 400 13.5px/22px var(--font-mono);
   }

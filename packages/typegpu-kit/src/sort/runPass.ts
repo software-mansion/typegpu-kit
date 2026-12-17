@@ -58,6 +58,8 @@ export function beginRunPass(device: GPUDevice, options?: RunOptions): RunRecord
 
 export function stepRunner(device: GPUDevice, steps: DispatchStep[]) {
   return {
+    pipelines: steps.map((step) => step.pipeline),
+
     initSync(): void {
       for (const step of steps) {
         step.pipeline.initSync();

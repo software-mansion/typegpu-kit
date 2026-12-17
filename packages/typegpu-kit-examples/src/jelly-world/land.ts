@@ -1,4 +1,4 @@
-import { baker, cameras, pipelines, type CameraBase } from '@typegpu/kit';
+import { images, cameras, pipelines } from '@typegpu/kit';
 import type { Injectable } from '@typegpu/kit/inject';
 import { perlin2d, randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot, type TgpuUniform } from 'typegpu';
@@ -200,7 +200,7 @@ export function createLand(
   root: TgpuRoot,
   options: {
     /** The camera the march sees through, whose tiles list what they may show. */
-    readonly camera: CameraBase;
+    readonly camera: cameras.View;
     /** The jelly world's props, from `createWorld`, whose shadows the land bakes. */
     readonly world: Injectable;
     /** The critters, from `createCritters`, which stand on it. */
@@ -395,7 +395,7 @@ export function createLand(
     );
     return castAt(p, look.$.light);
   };
-  const baking = baker.create(root, shadows, {
+  const baking = images.baker(root, shadows, {
     texel: tgpu.fn(cast).pipe(world.inject()),
   });
 

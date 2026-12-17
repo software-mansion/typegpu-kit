@@ -38,12 +38,12 @@ it('names the kit constraint at the mistake and contextually types inline hooks'
   const found = diagnose();
   expect(found['bare.ts']).toEqual([]);
   expect(found['hooks.ts'].map(({ line, code }) => [line, code])).toEqual([
-    [15, 2339],
-    [24, 2339],
-    [32, 2339],
+    [14, 2339],
+    [23, 2339],
+    [31, 2339],
   ]);
-  expect(found['descriptions.ts'].map(({ line }) => line)).toEqual([22, 54, 66]);
-  expect(found['descriptions.ts'][0].message).toContain('is not a target of this set, which has');
+  expect(found['descriptions.ts'].map(({ line }) => line)).toEqual([23, 52, 64]);
+  expect(found['descriptions.ts'][0].message).toContain('render: false');
   expect(found['descriptions.ts'][1].message).toContain("target 'id' needs");
   expect(found['descriptions.ts'][2].message).toContain("'uv'");
   expect(found['rows.ts']).toHaveLength(1);
@@ -56,4 +56,22 @@ it('names the kit constraint at the mistake and contextually types inline hooks'
     expect(found[file]).toHaveLength(2);
     expect(found[file][0].message).toContain(`"${key} is not an option here"`);
   }
+  expect(found['inputs.ts']).toHaveLength(11);
+  expect(found['inputs.ts'][0].message).toContain('sampled: true');
+  expect(found['inputs.ts'][1].message).toContain(
+    'Pass a target or { output } instead of a function',
+  );
+  expect(found['inputs.ts'][2].message).toContain('sampled: true');
+  expect(found['inputs.ts'][3].message).toContain(
+    'Pass a target or { output } instead of a function',
+  );
+  expect(found['inputs.ts'][4].message).toContain('sampled: true');
+  expect(found['inputs.ts'][5].message).toContain('sampled: true');
+  expect(found['inputs.ts'][6].message).toContain('sampled: true');
+  expect(found['inputs.ts'][7].message).toContain(
+    'Pass a target or { output } instead of a function',
+  );
+  expect(found['inputs.ts'][8].message).toContain('sampled: true');
+  expect(found['inputs.ts'][9].message).toContain('"other"');
+  expect(found['inputs.ts'][10].message).toContain('"depth24plus"');
 }, 60_000);

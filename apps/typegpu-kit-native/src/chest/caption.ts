@@ -2,7 +2,7 @@
 // lays it out: the kicker, the title in up to two lines, the example's line in up to three, and the
 // foot with the rarity's gem, its name and the line count. The card's scene draws it.
 
-import { typeset, type Metrics } from '@typegpu/kit';
+import { text as kitText, type Metrics } from '@typegpu/kit';
 import { rgbOf, type Rgb01 } from 'typegpu-kit-pull/dither.ts';
 import { colors } from '../theme.ts';
 import type { Entry } from './cards.ts';
@@ -80,7 +80,7 @@ export function captionOf(
 ): Caption {
   const u = width / 340;
   const number = String(entry.number).padStart(2, '0');
-  const set = typeset.create(128);
+  const set = kitText.typesetter(128);
   const measure = (font: Metrics, text: string, em: number, tracking: number) =>
     set.set(font, text, { em, tracking, align: 'left' }).width;
 

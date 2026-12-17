@@ -3,11 +3,10 @@ import {
   clock,
   pipelines,
   profiler,
-  dynamicResolution,
   targets,
   type Frame,
   type Surface,
-  font,
+  text,
   finish,
   taa,
   type Baked,
@@ -25,7 +24,7 @@ import { createCamera } from './camera.ts';
 import type { V3 } from './tray.ts';
 
 export interface SceneOptions {
-  /** The font of the value under the jelly, as `font.create` takes it. */
+  /** The font of the value under the jelly, as `text.font` takes it. */
   readonly font: Baked;
 }
 
@@ -80,7 +79,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   const gpu = profiler.create(root);
   const marchTime = gpu.timer('march');
   const outputTime = gpu.timer('output');
-  const resolution = dynamicResolution.create(gpu.frame, {
+  const resolution = targets.resolution(gpu.frame, {
     budget: (interval) => DETAIL.share * interval,
     range: DETAIL.range,
   });
@@ -114,12 +113,11 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     },
     { resolution: () => resolution.scale },
   );
-  const region = screen.regions.color;
+  const region = screen.color.region;
   const aa = taa.create(root, {
-    source: () => screen.textures.color,
-    motion: () => screen.textures.motion,
-    depth: () => screen.textures.depth,
-    region,
+    source: screen.color,
+    motion: screen.motion,
+    depth: screen.depth,
     camera: view,
   });
   const final = finish.create(root, {
@@ -138,7 +136,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   let goal = swayed(0.5);
   let at = goal;
   const slider = createSlider(root, { start: at });
-  const sans = font.create(root, options.font);
+  const sans = text.font(root, options.font);
   const label = createLabel(root, sans);
   /** The jelly's colour, easing to the flavour's. */
   const colour = d.vec4f(...FLAVOURS[values.flavour], 1);
@@ -333,21 +331,21 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       compute.end();
 
       const march = frame.encoder.beginRenderPass({
-        colorAttachments: [{ view: screen.views.color }, { view: screen.views.motion }],
+        colorAttachments: [{ view: screen.color.view }, { view: screen.motion.view }],
         depthStencilAttachment: {
-          view: screen.views.depth,
+          view: screen.depth.view,
           depthClearValue: 1,
           depthLoadOp: 'clear',
           depthStoreOp: 'store',
         },
-        timestampWrites: marchTime.writes(),
+        timestampWrites: marchTime.writes(frame),
       });
       march.setViewport(0, 0, region.width, region.height, 0, 1);
       jelly.draw(march);
       march.end();
       aa.record(frame);
 
-      final.record(frame, surface.view(frame), { timestampWrites: outputTime.writes() });
+      final.record(frame, surface.view(frame), { timestampWrites: outputTime.writes(frame) });
       gpu.capture(frame);
     },
 

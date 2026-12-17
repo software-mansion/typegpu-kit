@@ -21,7 +21,7 @@ Export `createScene(root, surface, options?)` from `scene.ts`, returning the `Ex
 
 One host runs every example page, gallery card and figure, so examples carry no page code. Test each example with `describeExample` from `tests/utils/examples.ts`, which checks its steady frames and settings on `recordingRoot()`, and pin its passes and pipeline count.
 
-An example that ships models or textures names their CC0 source in its description. Lint rejects `console`, TODO comments and `any` in examples.
+An example that ships models, textures or captures credits its source and licence (CC0 or CC BY 4.0) in its description. Lint rejects `console`, TODO comments and `any` in examples.
 
 ## Commands
 
@@ -40,7 +40,7 @@ A push to `release` deploys the docs to https://docs.swmansion.com/typegpu-kit/ 
 
 The docs build keeps every address in `apps/typegpu-kit-docs/src/build/addresses.json`, the pages and module cards the site has published. A page that moves names where it is in `src/build/moved.ts`, which leaves a redirect and a Markdown pointer at its old address, and a card that moves leaves its anchor. Local builds record new pages and cards automatically; CI leaves the list unchanged. The build rejects a missing address; accept its removal with `ADDRESSES=record pnpm build`. The build also fails on a page without one description.
 
-The kit ships the React Native patches in `packages/typegpu-kit/patches/`. "Setting up a project" on the getting-started page, between `BEGIN:setup` and `END:setup`, names exactly those files; the gate checks that they match.
+The kit ships the React Native patches in `packages/typegpu-kit/patches/`. "Setting up a project" on `apps/typegpu-kit-docs/src/content/docs/setup.mdx`, between `BEGIN:setup` and `END:setup`, names those files; the gate checks that they match.
 
 Run `pnpm --filter typegpu-kit-docs agents` to regenerate the untracked `packages/typegpu-kit/docs/`. Write the kit's agent guide, the skill `packages/typegpu-kit/skills/typegpu-kit/SKILL.md`, by hand, in two parts:
 
@@ -51,15 +51,16 @@ The gate checks both sizes and rejects a module the skill never names, a `namesp
 
 ## Module rules
 
-Follow these rules when you add GPU functionality or change a public API. [How the kit works](apps/typegpu-kit-docs/src/content/docs/concepts/how-the-kit-works.mdx) teaches the same seven.
+Follow these rules when you add GPU functionality or change a public API. [How the kit works](apps/typegpu-kit-docs/src/content/docs/concepts/how-the-kit-works.mdx) teaches the same eight.
 
-1. The program owns the frame: the device, loop, encoder, passes and submit. Modules hold no frame state, encoder or pass, and never submit. A recording method takes the smallest piece of the frame it needs: the pass it adds to; `Frame | TgpuCommandEncoder`, through `encoderOf`, when it records passes or copies of its own; the `Frame` when it works after the submit, or an encoder whose submit you report with `pump`; numbers for maths on the CPU. It reads `frame.encoder` on each call.
+1. The program owns the frame: the device, loop, encoder, passes and submit. Modules hold no frame state, encoder or pass, and never submit. A recording method takes the smallest piece of the frame it needs: the pass it adds to; `Frame | TgpuCommandEncoder`, through `encoderOf`, when it records passes or copies of its own; a `Frame` (from `frames.create` or `frames.manual()`) when it works after the submit; numbers for maths on the CPU. It reads `frame.encoder` on each call.
 2. A module is a factory that borrows the root, takes options and returns its TypeGPU resources, `'use gpu'` functions, recording methods and, if it draws the scene, a drawing. It destroys only what it allocated.
-3. Costs are stated and checked. Factories allocate, `initAsync` compiles, frames record. A steady frame creates no GPU objects except those a header's `@allocates` names. A module's header lists what it owns, binds and records, and the gate checks it on `recordingRoot()`.
-4. Modules connect through TypeGPU's functions, slots, accessors and `pipe`, and return TypeGPU types. An instance's members carry their fill: make them in `create` over that instance's resources, so one shader reads two instances and a pipeline that reads them needs no fill. A placeholder is filled by the pipeline: keep a definition's members and hooks that pipelines fill differently, such as cameras and shading slots, at module scope, filled by the instance's `inject()` or with `cfg.with`, each with an `unfilled` default naming what fills it. Put a resource that is replaced, such as a resizing map, in a `bindings.layout` part.
+3. Costs are stated and checked. Factories allocate, `initAsync(compile)` compiles, frames record. A steady frame creates no GPU objects except those a header's `@allocates` names. A module's header lists what it owns, binds and records, and the gate checks it on `recordingRoot()`.
+4. Modules connect through TypeGPU's functions, slots, accessors and `pipe`, and return TypeGPU types. An instance's members carry their fill: make them in `create` over that instance's resources, so one shader reads two instances and a pipeline that reads them needs no fill. A placeholder is filled by the pipeline: keep a definition's members and hooks that pipelines fill differently, such as cameras and shading slots, at module scope, filled by the instance's `inject()` or with `cfg.with`, each with an `unfilled` default naming what fills it. Put a resource that is replaced, such as a resizing map, in a `bindings.layout(entries).bind(resources)` part (or a sampled target's own `$` and `part`), and keep fixed uniforms out of parts.
 5. Identity is JS identity. A definition's name, as in `table.define('Enemy', …)`, only labels types and WGSL. Module scope holds schemas, hooks and pure functions, never resources, registries or string keys. The kit has no build transforms of its own. Only the tools that watch a program, `@typegpu/kit/debug` and `@typegpu/kit/testing/dawn`, and the worker runtime's timer workaround may patch globals, one at a time, undone when disposed.
 6. Many of a thing are rows in a buffer with stable ids, not objects on the CPU.
 7. A module that draws returns a `Drawing` or a `Compound`, and descriptions compile the pipelines. A module never creates a render pipeline for a target it was not handed.
+8. Ask for the smallest protocol, never another module's handle type: `Produces<T>` / `Rendered` for live textures, `Frame` for settlement, `cameras.View` for cameras, `table.List` / `table.Rows` / `lists.Draws` / `lists.Dispatches` for traversals and populations, and `Compile` for warmup.
 
 ### How we build
 
@@ -67,13 +68,12 @@ Follow these rules when you add GPU functionality or change a public API. [How t
 - Check on `recordingRoot()` what a module allocates, uploads and records, and that a steady frame creates no GPU objects. Pin exact commands only where their order or count is the contract.
 - Compile a module's WGSL on dawn.node with `gpuRoot()` from `@typegpu/kit/testing/dawn`, and assert a result where correctness depends on execution.
 
-### What a release keeps
+### Versioning and contract
 
-"Versions" on the getting-started page states it for users.
-
-- The contract changes only by addition. `packages/typegpu-kit/tests/contract.test.ts` prints its declarations and fails when they differ from `api/contract.api.md`. Update the report only for an addition.
-- A module keeps its import path, namespace, factory names and recording methods through a minor release.
-- Tag a module `@unstable` in its header while its names or shape may still change.
+- `packages/typegpu-kit/tests/contract.test.ts` snapshots the core declarations in `api/contract.api.md` so public surface changes stay deliberate and visible in review.
+- Keep patch releases additive. While on `0.x`, minor releases may break or reshape APIs when it makes the kit cleaner; update `api/contract.api.md` when they do.
+- Never keep shims, aliases or backwards compatibility for unreleased APIs or in-progress branches: change them cleanly in place.
+- Tag a module `@unstable` in its header while its names or shape are still moving.
 
 ### API shape
 
@@ -81,13 +81,13 @@ Follow these rules when you add GPU functionality or change a public API. [How t
 - Factories allocate and are the only members that take a root, first: `create(root, …)`, or a name for the variant one makes, such as `cameras.orbit(root, …)`. `define(…)` holds code, the hooks. Every other member is a value or a `'use gpu'` function.
 - A factory takes at most three inputs by position after the root, then one options object of values. Only a group that switches a feature on, such as a lighting's `shadow`, or a pair that is one value, such as a pass's `bias`, nests, one level deep. Inputs that read better by name, such as a capacity or a callback, are required fields.
 - An invalid option never changes the type of what a factory returns. A factory that infers its options literal types the parameter with `Checked`, so the mistake is one error at the literal.
-- A module the factory's own code reads comes by position, as a camera does, or as an option field, never in a list; a callback carries its own fills. A drawing reads what its pass description supplies, such as the camera and the lighting given to `beneath`, from the description's `inject()`, and takes an option field only to override it.
+- A module the factory's own code reads comes as an option field (such as `camera`) or by position for a single primary subject, never in a list; a callback carries its own fills. A drawing reads what its pass description supplies, such as the camera and the lighting given to `beneath`, from the description's `inject()`, and takes an option field only to override it.
 
 ### Names
 
 - Name a namespace for what `create` gives you, in a graphics programmer's word: `bloom`, `picker` rather than `picking`. Use the plural for many rows or kinds, such as `particles` and `cameras`, and the singular for one facility, such as `grid`. Name a library of `'use gpu'` functions for its field, such as `shading`, and a platform module for its platform or role, such as `web`.
 - Use a word WebGPU or TypeGPU defines, such as pass, pipeline, buffer or binding, only for exactly that thing. Abbreviate only as graphics programmers do, as in `taa` and `gltf`.
-- PascalCase values are TypeGPU schemas and table definitions, named for their record, such as `PointLight`, and React components. Fixed specs are capitals, such as `HDR` and `WORKGROUP`; settings `defaults` and descriptions such as `passes.color` stay lowercase values. Handle types, such as `Lighting`, are types only and name what the factory gives you. The kit has no classes.
+- PascalCase values are TypeGPU schemas and table definitions, named for their record, such as `PointLight`, and React components. Fixed specs are capitals, such as `HDR` and `WORKGROUP`; settings `defaults` and outputs such as `passes.shaded` stay lowercase values. Handle types, such as `Lighting`, are types only and name what the factory gives you. The kit has no classes.
 - A name means one thing across the kit, never a schema in one module and a handle type in another. Two values never differ only in case, so a `Camera` accessor is `cameras.current`, not `camera`, but a type may share its maker's word: `bloom` gives a `Bloom`.
 - Name an instance for what it holds, such as `const glow = bloom.create(…)`, and import namespaces under their own names.
 - A verb means one thing too:
@@ -105,7 +105,6 @@ Follow these rules when you add GPU functionality or change a public API. [How t
   | `draw`                        | draws into a render pass you opened                                                      |
   | `record`                      | records passes or copies of its own                                                      |
   | `capture`                     | copies to the CPU after the submit                                                       |
-  | `pump`                        | finishes a `capture` on an encoder of yours, after you submit or abandon it              |
   | `bake`                        | precomputes a texture from a source, as the baker, environment light and font atlases do |
   | `update`                      | advances the module once a frame, from `dt` or the frame                                 |
   | `inject`                      | returns the fills a pipeline needs to read the module                                    |

@@ -1,7 +1,8 @@
 ---
 import { examples } from '../../examples/examples.ts';
 import { exampleHref } from '../site/urls.ts';
-import { optionsOf, type Embed } from './example.ts';
+import { optionsOf, stepsOf, type Embed, type SceneStep } from './example.ts';
+import { uniqueName } from './figure.ts';
 import Loupe from './Loupe.astro';
 import type { Placement } from './loupe.ts';
 
@@ -12,25 +13,59 @@ interface Props {
   controls?: readonly string[];
   /** Settings it starts from, by name, such as `{ view: 'motion' }`. */
   values?: Record<string, number | boolean | string>;
+  /**
+   * Guided steps, as numbered buttons under the canvas. Each sets its `values` over the figure's
+   * and shows its `note` and `code`. The figure starts at the first, and its `controls` wait behind
+   * an "All controls" button.
+   */
+  steps?: readonly SceneStep[];
   /** What to try. The figure's children make the caption instead, for one with code or links. */
   caption?: string;
+  /**
+   * What the figure proves, in a sentence or two, for a reader who can't see it. It describes the
+   * figure to a screen reader and stands for it in the page's Markdown.
+   */
+  says?: string;
   /** The canvas's width over its height, as CSS writes it. Default `16 / 10`. */
   aspect?: string;
   /** A magnifier over the canvas: `true`, or what Loupe.astro takes. */
   loupe?: boolean | Partial<Placement>;
 }
 
-const { example: key, controls = [], values = {}, caption, aspect = '16 / 10', loupe } = Astro.props;
+const {
+  example: key,
+  controls = [],
+  values = {},
+  steps = [],
+  caption,
+  says,
+  aspect = '16 / 10',
+  loupe,
+} = Astro.props;
 const example = examples.find((each) => each.key === key);
 if (!example) {
   throw new Error(`No example ${key}; there are ${examples.map((each) => each.key).join(', ')}.`);
 }
 
-const embed: Embed = { key, options: optionsOf(example.card, Astro.props.options), controls, values };
+const stepped = stepsOf(values, steps);
+const embed: Embed = {
+  key,
+  options: optionsOf(example.card, Astro.props.options),
+  controls,
+  values: stepped[0] ?? values,
+  ...(stepped.length > 0 ? { steps: stepped } : {}),
+};
+const guided = steps.length > 0;
+const strip = guided && controls.length > 0 ? uniqueName('controls') : undefined;
 const captioned = caption !== undefined || Astro.slots.has('default');
 ---
 
-<figure class="viz example" data-viz="example" data-example={JSON.stringify(embed)}>
+<figure
+  class="viz example"
+  data-viz="example"
+  data-example={JSON.stringify(embed)}
+  aria-description={says}
+>
   <div class="heading"><span>{key}</span><span>{example.line}</span></div>
   <div class="viz-screen screen" style={`aspect-ratio: ${aspect}`}>
     <canvas aria-label={`${example.title}. ${example.line}`}></canvas>
@@ -38,6 +73,42 @@ const captioned = caption !== undefined || Astro.slots.has('default');
     <span class="reach" data-reach hidden></span>
     {loupe && <Loupe {...(loupe === true ? {} : loupe)} />}
   </div>
+  {
+    guided && (
+      <div class="steps" role="group" aria-label="Scene steps" data-pagefind-ignore>
+        {steps.map((step, i) => (
+          <button type="button" data-step={i} aria-pressed={i === 0 ? 'true' : 'false'}>
+            <span class="number">{i + 1}</span>
+            {step.label}
+          </button>
+        ))}
+        {strip && (
+          <button
+            type="button"
+            class="more"
+            data-action="controls"
+            aria-expanded="false"
+            aria-controls={strip}
+          >
+            All controls
+          </button>
+        )}
+      </div>
+    )
+  }
+  {
+    steps.some((step) => step.note || step.code) && (
+      <div class="notes" aria-live="polite">
+        {steps.map((step, i) => (
+          <p class:list={['note', { on: i === 0 }]} data-note>
+            {step.note}{' '}
+            {step.code && <code>{step.code}</code>}
+          </p>
+        ))}
+      </div>
+    )
+  }
+  {strip && <div class="viz-controls strip" id={strip} data-controls data-pagefind-ignore hidden />}
   <div class="viz-controls" data-pagefind-ignore>
     <button data-action="play" aria-pressed="true">Pause</button>
     <a class="open" href={exampleHref(key)}>Open the full example</a>
@@ -140,8 +211,109 @@ const captioned = caption !== undefined || Astro.slots.has('default');
     font: var(--type-label) / 1.5 var(--font-mono);
   }
 
+  /* Flush under the canvas, whose lower rule it shares */
+  .steps {
+    display: flex;
+    flex-wrap: wrap;
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .steps > button {
+    display: inline-flex;
+    gap: var(--s-2);
+    align-items: center;
+    min-height: 36px;
+    margin: 0 0 -1px;
+    padding: var(--s-1) var(--s-3);
+    border: 0;
+    border-right: 1px solid var(--rule);
+    border-bottom: 1px solid var(--rule);
+    border-radius: 0;
+    background: none;
+    color: var(--text-2);
+    font: var(--type-label) / 1.5 var(--font-mono);
+    cursor: pointer;
+    transition:
+      border-color 0.12s,
+      color 0.12s;
+  }
+
+  .steps > .more {
+    margin-left: auto;
+    border-right: 0;
+    color: var(--muted);
+  }
+
+  .steps > button:hover {
+    color: var(--text);
+  }
+
+  .steps > button[aria-pressed='true'] {
+    border-bottom-color: var(--accent);
+    color: var(--link);
+  }
+
+  .steps > button[aria-expanded='true'] {
+    color: var(--link);
+  }
+
+  .steps > button:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: -3px;
+  }
+
+  .number {
+    min-width: 16px;
+    border: 1px solid var(--rule-strong);
+    border-radius: 2px;
+    line-height: 14px;
+    text-align: center;
+    transition: border-color 0.12s;
+  }
+
+  .steps > [aria-pressed='true'] > .number {
+    border-color: var(--accent);
+  }
+
+  /* Every note in one cell, so the tallest sets the height and a step moves nothing below */
+  .notes {
+    display: grid;
+    margin: var(--s-3) 0 0;
+  }
+
+  .notes > .note {
+    grid-area: 1 / 1;
+    min-width: 0;
+    max-width: var(--measure);
+    margin: 0;
+    color: var(--text-2);
+    font: var(--type-body) / 1.55 var(--font-sans);
+    visibility: hidden;
+  }
+
+  .notes > .note.on {
+    visibility: visible;
+  }
+
+  .note > code {
+    display: inline-block;
+    max-width: 100%;
+    padding: 0 var(--s-1);
+    border: 1px solid var(--rule-strong);
+    border-radius: 2px;
+    color: var(--text);
+    font: var(--type-label) / 1.6 var(--font-mono);
+    overflow-wrap: anywhere;
+  }
+
+  .strip[hidden] {
+    display: none;
+  }
+
   @media (prefers-reduced-motion: reduce) {
-    .cover {
+    .cover,
+    .steps > button,
+    .number {
       transition: none;
     }
   }

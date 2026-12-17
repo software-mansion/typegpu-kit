@@ -20,6 +20,7 @@ const guaranteed = {
   maxStorageTexturesPerShaderStage: 4,
 };
 
+const stages: readonly ShaderStage[] = ['vertex', 'fragment', 'compute'];
 const limited = Object.keys(limitNames) as Overflow['kind'][];
 
 /** How many of each limited kind a binding takes. An external texture takes four planes' worth. */
@@ -47,11 +48,10 @@ export const weight = (binding: Binding, kind: Overflow['kind']) =>
 /** Lists each stage and kind over its limit. */
 export function overflowing(
   bindings: readonly Binding[],
-  pipelineStages: readonly ShaderStage[],
   limits: BindingsOptions['limits'] = {},
 ): Overflow[] {
   const over: Overflow[] = [];
-  for (const stage of pipelineStages) {
+  for (const stage of stages) {
     for (const kind of limited) {
       const limit = limits[limitNames[kind]] ?? guaranteed[limitNames[kind]];
       let count = 0;
@@ -72,12 +72,9 @@ export function declaredNames(wgsl: string, into = new Map<string, string>()) {
   return into;
 }
 
-/** Turns a visibility bit set into the pipeline's stages it names. */
-export function stagesIn(
-  visibility: number,
-  pipelineStages: readonly ShaderStage[],
-): ShaderStage[] {
-  return pipelineStages.filter(
+/** Turns a visibility bit set into all the stages it names. */
+export function stagesIn(visibility: number): ShaderStage[] {
+  return stages.filter(
     (stage) => (visibility & (stage === 'vertex' ? 1 : stage === 'fragment' ? 2 : 4)) !== 0,
   );
 }

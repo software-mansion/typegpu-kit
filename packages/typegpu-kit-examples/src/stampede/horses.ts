@@ -1,10 +1,10 @@
+import * as impostors from '@typegpu/kit/impostors';
+import * as poses from '@typegpu/kit/poses';
 import {
-  counters,
-  impostors,
+  readback,
   instances,
-  poses,
   shading,
-  type CameraBase,
+  type OrbitCamera,
   type MeshPool,
   type meshPool,
   type Picker,
@@ -151,7 +151,7 @@ interface LevelsOptions {
   readonly posed: Posed;
   readonly herd: Herd;
   readonly picked: Picker;
-  readonly view: CameraBase;
+  readonly view: OrbitCamera;
   /** Original model for material-name lookup. */
   readonly model: Model;
 }
@@ -299,7 +299,7 @@ export function createLevels(root: TgpuRoot, pool: MeshPool, options: LevelsOpti
       eye: view,
     })
     .pipe(atlas.inject('nearest'));
-  const tally = counters.create(root, ['skinned', 'impostors'], { hz: COUNTS_HZ, per: 'frame' });
+  const tally = readback.counters(root, ['skinned', 'impostors'], { hz: COUNTS_HZ, per: 'frame' });
 
   // Picks each card's captured phase and counts the horses drawn each way
   const phaseCards = tgpu.computeFn({

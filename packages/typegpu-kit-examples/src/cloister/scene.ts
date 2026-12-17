@@ -8,7 +8,6 @@ import {
   meshPool,
   passes,
   pipelines,
-  pointShadow,
   shading,
   table,
   taa,
@@ -149,7 +148,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   const light = lighting.create(root, {
     settings: DUSK,
     points: { table: lamps },
-    pointShadow: pointShadow.define({
+    pointShadow: lighting.pointShadow({
       count: LANTERNS.length,
       filter: 9,
       enabled: () => values.shadows,
@@ -159,19 +158,19 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   light.pointShadow.cast(flames);
 
   const aa = taa.create(root, {
-    source: () => screen.textures.hdr,
-    motion: () => screen.textures.motion,
-    depth: () => screen.textures.depth,
+    source: screen.hdr,
+    motion: screen.motion,
+    depth: screen.depth,
     camera: view,
   });
   const scene = passes
-    .create(
-      root,
-      screen,
-      { hdr: passes.color, motion: taa.motion, depth: passes.depth },
-      { jitter: aa.jitter, shared: { pointShadow: light.pointShadow.part } },
-    )
-    .pipe(view.inject())
+    .create(root, {
+      camera: view,
+      color: screen.hdr,
+      depth: screen.depth,
+      outputs: { motion: { target: screen.motion, write: taa.motion } },
+      jitter: aa.jitter,
+    })
     .beneath(light.inject());
 
   const lookValues = () => ({

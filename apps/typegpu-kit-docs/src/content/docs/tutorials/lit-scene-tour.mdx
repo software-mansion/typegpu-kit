@@ -1,0 +1,122 @@
+---
+title: Build a lit scene
+description: Build a shadowed 3D scene, then add HDR light, bloom and a tone curve, in six short beats over the starter files.
+readFirst:
+  page: getting-started
+  for: for the project these beats edit
+---
+
+import Beat from '../../../components/viz/Beat.astro';
+import StarterScene from '../../../components/viz/StarterScene.astro';
+
+Walk through a shadowed 3D scene top to bottom, then add HDR light, bloom and a tone curve, one module per beat of `src/scene.ts`, with no WebGPU background needed. To edit along, [create a project](/getting-started/#create-a-project) with **lit**: it already renders Part 1, so every **Try** edits your running scene.
+
+## Part 1: a lit box with a shadow
+
+<StarterScene scene="lit" />
+
+<Beat
+  n={1}
+  of={6}
+  title="Place a camera and a sun"
+  scene="lit"
+  from="export async function createScene"
+  to="const light ="
+  says="The scene function opens with an orbit camera six units from the origin and a sun that casts shadows."
+>
+
+A viewpoint and a light are modules borrowing your `root`, the handle on the GPU device. [`cameras.orbit`](/kit/cameras/) circles `target` with angles in radians; [`lighting.create`](/kit/lighting/) adds the sun and sky, with `sunDirection` toward the sun and a 12-unit shadow `extent` covering the slab.
+
+**Try** In `src/scene.ts`, change the first number of `sunDirection` to `0.6` and save: the shadow swings to the other side.
+
+</Beat>
+
+<Beat
+  n={2}
+  of={6}
+  title="Add a box and a slab"
+  scene="lit"
+  from="const pool ="
+  to="const renderer ="
+  says="One box mesh is drawn as two instances, an orange box and a wide grey slab under it."
+>
+
+The box and the slab share a shape, stored once in a [`meshPool`](/kit/meshes/#mesh-pool), and [`instances`](/kit/instances/) holds a row per copy with position, scale and colour. `things.renderer()` draws every row, so another box is just another `add`.
+
+**Try** Raise the `capacity` of `things` to 3 and add a box at `[1.5, 0.5, 0]`. Its shadow comes with it.
+
+</Beat>
+
+<Beat
+  n={3}
+  of={6}
+  title="Connect them in a pass"
+  scene="lit"
+  from="const screen ="
+  to="await pipelines.compile"
+  says="Targets hold colour and depth, a pass description joins them to the camera and the light, and the renderer is added to the pass and to the sun's shadow."
+>
+
+[`targets`](/kit/targets/) makes the textures to draw into, colour and depth, four samples a pixel for smooth edges. [`passes.create`](/kit/passes/) joins them to the camera and light, and the renderer is added to the scene and to the shadow, which sees the same boxes from the sun.
+
+**Try** Add `clearColor: [0.02, 0.03, 0.08, 1]` beside `camera`. The background turns deep blue.
+
+</Beat>
+
+<Beat
+  n={4}
+  of={6}
+  title="Record the frame"
+  scene="lit"
+  from="return {"
+  to="return {"
+  says="Each frame updates the camera, fits the targets, uploads changed rows, then records the shadow and the scene, and destroy frees what the scene made."
+>
+
+`frame` runs for every picture in the order you write: move the camera, fit the targets, upload changed rows, draw the shadow, then the scene that reads it. No module hides that order, so a pass of your own goes anywhere. `destroy` [frees what the scene made](/concepts/modules/#freeing-what-a-scene-made).
+
+**Check** What if you swapped the last two calls of `frame`? The scene would read the shadow from the frame before.
+
+</Beat>
+
+## Part 2: light brighter than the screen
+
+<StarterScene scene="finished" />
+
+The same scene with two modules added. To edit along, replace `src/scene.ts` with the file under the last beat.
+
+<Beat
+  n={5}
+  of={6}
+  title="Make the box glow"
+  scene="finished"
+  from="emission:"
+  to="const glow ="
+  says="The box emits light above 1, the pass resolves into a floating-point target that keeps it, and bloom reads that target."
+>
+
+A screen stops at white, so brighter light needs keeping: `emission` gives the box red light at 2, `color` becomes `rgba16float` to hold values above 1, the pass resolves into the readable `hdr` instead of the canvas, and [`bloom.create`](/kit/finish/#bloom) blurs what is brighter than 1 into a glow.
+
+**Try** Change `emission` to `[6, 1.2, 0.3]`. The glow spreads and the box stays the same size.
+
+</Beat>
+
+<Beat
+  n={6}
+  of={6}
+  title="Finish for the screen"
+  scene="finished"
+  from="const final ="
+  to="destroy() {"
+  says="The final pass adds the glow, applies a tone curve and writes the canvas, recorded after the scene and the bloom."
+>
+
+[`finish.create`](/kit/finish/) brings `hdr` to the canvas, adding the glow and bending bright light through a tone curve so highlights fade instead of clipping. The frame gains two lines, and `glow` joins `destroy`.
+
+**Try** Import `tone` from `@typegpu/kit` and add `tone: tone.aces` beside `glow`. The brightest colours lean towards white.
+
+</Beat>
+
+## Next
+
+Add [ambient occlusion](/kit/ao/) or [TAA](/kit/taa/) over these targets, see both files whole in [Starter scenes](/starter-scenes/), build a GPU-driven scene in [Domino run](/tutorials/domino-run/), or read [How the kit works](/concepts/how-the-kit-works/).

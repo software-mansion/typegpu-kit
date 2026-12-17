@@ -5,7 +5,7 @@ description: Browser and React Native requirements for running TypeGPU Kit.
 
 ## WebGPU
 
-The kit requires core WebGPU. The kit's renderers can read vertices from storage buffers in the vertex stage. A compatibility-mode device can have a limit of zero for those buffers. A description of passes uses up to three of the four bind groups, as its [limits](/kit/passes/#limits) say.
+The kit requires core WebGPU. The kit's renderers can read vertices from storage buffers in the vertex stage. A compatibility-mode device can have a limit of zero for those buffers. A description of [passes](/kit/passes/) uses up to three of the four bind groups.
 
 ## Chrome and Edge
 
@@ -21,7 +21,7 @@ Reuse texture views and bind groups across frames because Firefox retains them u
 
 ## React Native on iOS and Android
 
-Use `react-native-webgpu`. [Setting up a project](/getting-started/#setting-up-a-project) gives the versions, and the Babel, Metro and worklets configuration for [hosted scenes](/kit/hosting/#on-react-native).
+Use `react-native-webgpu`. [Setting up a project](/setup/#setting-up-a-project) gives the versions, and the Babel, Metro and worklets configuration for [hosted scenes](/kit/native/#hosting-a-scene).
 
 - Hermes lacks `Array.prototype.toSorted`. Copy an array before sorting it.
 - Each draw costs JavaScript time on Hermes, so use fewer, larger draws. Set the pipeline on the pass once with `pass.setPipeline(pipeline)` and draw through the pass.
@@ -31,7 +31,7 @@ Use `react-native-webgpu`. [Setting up a project](/getting-started/#setting-up-a
 
 ## Device features
 
-Indirect draws that use `firstInstance` require the `indirect-first-instance` feature. Request it, and check `device.features.has` after creating the device. [Live lists](/kit/live-lists/) with `firstInstance: true` throw without it. Direct draws need no feature.
+Indirect draws that use `firstInstance` require the `indirect-first-instance` feature. Request it, and check `device.features.has` after creating the device. [Live lists](/kit/lists/) with `firstInstance: true` throw without it. Direct draws need no feature.
 
 ## iOS simulator and older iPhones
 

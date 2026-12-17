@@ -1,0 +1,127 @@
+---
+// Folded by default: a brief mental-model note grounding a concept in other 3D libraries (Three.js,
+// Babylon.js, Unity/Godot, raw WebGPU) before the reader dives into the API. Readers who already
+// know WebGPU/TypeGPU skip past one quiet line; agent Markdown strips it (src/contracts/markdown.ts).
+interface Props {
+  /** Label on the summary line. Default `In other libraries`. */
+  title?: string;
+  /** Optional muted cue on the right, such as `Three.js · Babylon.js`. */
+  hint?: string;
+  /** Whether it starts open. Default `false`. */
+  open?: boolean;
+}
+
+const { title = 'In other libraries', hint, open = false } = Astro.props;
+---
+
+<details class="bridge" open={open || undefined} data-pagefind-ignore>
+  <summary>
+    <i class="mark" aria-hidden="true"></i>
+    <span class="label">{title}</span>
+    {hint && <span class="hint">{hint}</span>}
+  </summary>
+  <div class="body"><slot /></div>
+</details>
+
+<style>
+  .bridge.bridge.bridge {
+    max-width: var(--measure);
+    margin-top: var(--s-4);
+    padding: 0;
+    border: 0;
+    border-inline-start: 2px solid var(--rule);
+    padding-inline-start: var(--s-3);
+    transition: border-color 0.15s;
+  }
+
+  .bridge.bridge.bridge[open],
+  .bridge.bridge.bridge:hover {
+    border-inline-start-color: var(--rule-strong);
+  }
+
+  .bridge.bridge.bridge > summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 var(--s-2);
+    margin: 0;
+    padding: 4px 0;
+    color: var(--muted);
+    font: 500 var(--type-status) / 20px var(--font-mono);
+    text-indent: 0;
+    cursor: pointer;
+    list-style: none;
+    transition: color 0.15s;
+  }
+
+  .bridge.bridge.bridge > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .bridge.bridge.bridge > summary::before {
+    content: none;
+  }
+
+  .bridge.bridge.bridge > summary:hover,
+  .bridge.bridge.bridge[open] > summary {
+    color: var(--link);
+  }
+
+  .mark {
+    position: relative;
+    align-self: center;
+    flex: none;
+    width: 9px;
+    height: 9px;
+    color: currentColor;
+  }
+
+  .mark::before,
+  .mark::after {
+    content: '';
+    position: absolute;
+    background: currentColor;
+  }
+
+  .mark::before {
+    top: 4px;
+    left: 0;
+    width: 9px;
+    height: 1px;
+  }
+
+  .mark::after {
+    top: 0;
+    left: 4px;
+    width: 1px;
+    height: 9px;
+    transition: transform 0.2s ease-out;
+  }
+
+  .bridge[open] > summary > .mark::after {
+    transform: scaleY(0);
+  }
+
+  .hint {
+    margin-inline-start: auto;
+    color: var(--muted);
+    font: 400 11px/20px var(--font-mono);
+    opacity: 0.78;
+  }
+
+  .body {
+    margin: 0;
+    padding: var(--s-2) 0 var(--s-1);
+    color: var(--text-2);
+    font-size: 14px;
+    line-height: 1.6;
+  }
+
+  .body > :global(:first-child) {
+    margin-top: 0;
+  }
+
+  .body > :global(:last-child) {
+    margin-bottom: 0;
+  }
+</style>

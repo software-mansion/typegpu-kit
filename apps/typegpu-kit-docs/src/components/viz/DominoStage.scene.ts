@@ -50,7 +50,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
     stage === 'floor' ? undefined : createDominoes(root, { pool, layout: 'run', share });
 
   const sim = clock.fixedStep({ step: STEP, maxSteps: 8 });
-  const dust = falling && particles.create(root, view, { capacity: 64, step: STEP });
+  const dust = falling && particles.create(root, { capacity: 64, step: STEP });
   const topple =
     dominoes && dust ? createTopple(root, { view, surface, dominoes, dust }) : undefined;
 

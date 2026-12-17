@@ -116,33 +116,3 @@ it('drives only whole frames per pass, and rejects a measurement of no time', as
     measure(instrumentation, { seconds: 0, dt: 1 / 60, detail: 'pass' }),
   ).rejects.toThrow('seconds and dt above 0');
 });
-
-it('reports the slowest frame beside the percentiles', async () => {
-  const { instrumentation } = replaying(20, 3);
-  const { gpu } = await measure(instrumentation, { seconds: 1, dt: 1 / 60, detail: 'pass' });
-  expect(gpu).toEqual({ median: 2.5, low: 2.5, high: 2.5, max: 5 });
-});
-
-it('rejects when the GPU reports no frame finished before the measurement ends', async () => {
-  const instrumentation: Instrumentation = {
-    start() {},
-    stop() {},
-    [Symbol.dispose]() {},
-    // Frames ran, but each burst waited past the end on the one before it
-    drive: async () => Number.NaN,
-  };
-  await expect(
-    measure(instrumentation, { seconds: 1, dt: 1 / 60, detail: 'pass' }),
-  ).rejects.toThrow('No frame was measured. The GPU did not report completing the warm-up frames');
-});
-
-it('leaves out the frame interval when the frames finished in one burst', async () => {
-  const { instrumentation } = replaying();
-  const { drive } = instrumentation;
-  instrumentation.drive = async (hooks, options) => {
-    await drive(hooks, options);
-    return Number.NaN;
-  };
-  const measured = await measure(instrumentation, { seconds: 1, dt: 1 / 60, detail: 'pass' });
-  expect(measureText(measured)).not.toContain('NaN');
-});

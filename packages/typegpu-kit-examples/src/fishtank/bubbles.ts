@@ -1,4 +1,4 @@
-import { clock, Particle, particles, type CameraBase } from '@typegpu/kit';
+import { clock, Particle, particles } from '@typegpu/kit';
 import { random } from 'math/random';
 import { d, std, type TgpuRoot } from 'typegpu';
 import { TANK } from './water.ts';
@@ -58,9 +58,9 @@ const rise = (bubble: Particle, dt: number) => {
  * Bubbles that puff from vents in the sand, wobble and grow as they rise, and burst at the top.
  * `step` is the length of a step in seconds; see `particles.Options.step`.
  */
-export function createBubbles(root: TgpuRoot, camera: CameraBase, options: { step: number }) {
+export function createBubbles(root: TgpuRoot, options: { step: number }) {
   const { step } = options;
-  const bubbles = particles.create(root, camera, {
+  const bubbles = particles.create(root, {
     step,
     capacity: 1024,
     blend: 'add',

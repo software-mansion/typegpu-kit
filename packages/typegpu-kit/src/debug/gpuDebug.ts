@@ -74,6 +74,7 @@ export function install(): GpuDebug {
   const instrumentation = instrument();
   let unmount: (() => void) | undefined;
   let recorder: Recorder | undefined;
+  let destroyed = false;
 
   const started = () => {
     if (!recorder) {
@@ -91,15 +92,20 @@ export function install(): GpuDebug {
   };
 
   const destroy = () => {
-    if (installed !== debug) return;
-
-    installed = undefined;
+    if (destroyed) return;
+    destroyed = true;
+    if (installed === debug) installed = undefined;
     stop();
     instrumentation[Symbol.dispose]();
   };
 
   const debug: GpuDebug = {
     start() {
+      if (destroyed) {
+        throw new Error(
+          'Cannot start a destroyed gpuDebug instance. Call gpuDebug.install() again.',
+        );
+      }
       if (recorder) return;
 
       recorder = createRecorder();

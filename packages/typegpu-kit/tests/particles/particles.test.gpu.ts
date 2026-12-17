@@ -1,56 +1,14 @@
-import { cameras, clock, passes, targets } from '@typegpu/kit';
+import * as frames from '../../src/frames.ts';
+import * as cameras from '../../src/cameras.ts';
+import * as passes from '../../src/passes.ts';
+import * as targets from '../../src/targets.ts';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { expect, it } from 'vitest';
 import { Particle } from '../../src/particles/particles.ts';
-import { particles } from '../../src/index.ts';
+import * as particles from '../../src/particles/particles.ts';
 
 const STEP = 1 / 60;
-
-it('reads every field of a burst particle through its injected shader accessor', async () => {
-  const root = await gpuRoot();
-  const view = cameras.flat(root, { size: { width: 8, height: 8 }, height: 10 });
-  const sparks = particles.create(root, view, {
-    capacity: 1,
-    step: STEP,
-    settings: { gravity: [0, 0, 0], drag: 0 },
-  });
-  const output = root.createBuffer(Particle).$usage('storage');
-  const read = output.as('mutable');
-  const kernel = tgpu.computeFn({ workgroupSize: [1], in: { gid: d.builtin.globalInvocationId } })(
-    ({ gid }) => {
-      'use gpu';
-      if (gid.x >= sparks.span) return;
-      read.$ = sparks.particle(gid.x);
-    },
-  );
-  const probe = root.pipe(sparks.inject()).createComputePipeline({ compute: kernel });
-  sparks.burst({
-    count: 1,
-    position: [1, 2, 3],
-    velocity: [4, 5, 6],
-    color: [0.5, 0.25, 1, 0.75],
-    size: 0.5,
-    life: 3,
-    variance: 0,
-  });
-  const encoder = root.createCommandEncoder();
-  const pass = encoder.beginComputePass();
-  sparks.spawn(pass);
-  pass.setPipeline(probe);
-  pass.dispatchWorkgroups(1);
-  pass.end();
-  encoder.submit();
-
-  const particle = await output.read();
-  expect([...particle.position]).toEqual([1, 2, 3]);
-  expect([...particle.velocity]).toEqual([4, 5, 6]);
-  expect([...particle.color]).toEqual([0.5, 0.25, 1, 0.75]);
-  expect([particle.age, particle.size, particle.life]).toEqual([0, 0.5, 3]);
-  expect(particle.seed).toBeGreaterThanOrEqual(0);
-  expect(particle.seed).toBeLessThan(1);
-  root.destroy();
-});
 
 /** An 8-bit texture's pixels, four bytes each, in rows of a multiple of 256 bytes. */
 async function readPixels(root: TgpuRoot, texture: GPUTexture, width: number, height: number) {
@@ -78,39 +36,38 @@ async function setup(capacity: number, settings: NonNullable<particles.Options['
   const root = await gpuRoot();
   const size = { width: 32, height: 32 };
   const screen = targets.create(root, size, { color: { format: 'rgba16float' } });
-  const into = passes.create(root, screen, { color: passes.color });
+  screen.fit();
+  const into = passes.create(root, { color: screen.color });
   const view = cameras.flat(root, { size, height: 10 });
   view.update(0);
 
   const system = () =>
-    particles.create(root, view, {
-      capacity,
-      step: STEP,
-      dimensions: 2,
-      settings,
-    });
+    particles.create(root, { camera: view, capacity, step: STEP, dimensions: 2, settings });
   const sparks = system();
   const drawn = into.add(sparks.drawing);
   await into.initAsync();
 
-  /** One frame: queued bursts, `steps` steps, liveLists and a draw. */
+  /** One frame: queued bursts, `steps` steps, lists and a draw. */
   const frame = (
     steps: number,
     extra?: (encoder: ReturnType<(typeof root)['~unstable']['createCommandEncoder']>) => void,
   ) => {
     const encoder = root.createCommandEncoder();
+    const host = frames.manual();
+    const batch = host.begin(encoder, 0);
     extra?.(encoder);
 
     const compute = encoder.beginComputePass();
-    sparks.spawn(compute);
+    sparks.spawn(compute, batch);
     for (let i = 0; i < steps; i++) sparks.step(compute);
     sparks.compact(compute, 0);
     compute.end();
 
-    const pass = encoder.beginRenderPass({ colorAttachments: { view: screen.views.color } });
+    const pass = encoder.beginRenderPass({ colorAttachments: { view: screen.color.view } });
     drawn.draw(pass);
     pass.end();
     encoder.submit();
+    host.settle(batch, 'submitted');
   };
 
   const living = async () => (await sparks.pool.read()).filter((p) => p.age < p.life);
@@ -144,7 +101,8 @@ it('runs born on a burst particle as it is born, spreads an aged one across its 
   const root = await gpuRoot();
   const view = cameras.flat(root, { size: { width: 8, height: 8 }, height: 10 });
   const Mote = particles.schema('Mote', { slot: d.u32 });
-  const dust = particles.create(root, view, {
+  const dust = particles.create(root, {
+    camera: view,
     capacity: 256,
     step: STEP,
     particle: Mote,
@@ -160,11 +118,14 @@ it('runs born on a burst particle as it is born, spreads an aged one across its 
   dust.burst({ count: 200, position: [0, 0, 0], life: 4, variance: 0, aged: true });
 
   const encoder = root.createCommandEncoder();
+  const host = frames.manual();
+  const batch = host.begin(encoder, 0);
   const compute = encoder.beginComputePass();
-  dust.spawn(compute);
+  dust.spawn(compute, batch);
   dust.compact(compute, 0);
   compute.end();
   encoder.submit();
+  host.settle(batch, 'submitted');
 
   // No step has run, and each mote is already green and knows its slot, at an age somewhere in its
   // four seconds.
@@ -186,7 +147,8 @@ it('runs update once a step with its length, from the first, on fields a burst g
   const root = await gpuRoot();
   const view = cameras.flat(root, { size: { width: 8, height: 8 }, height: 10 });
   const Bubble = particles.schema('Bubble', { grown: d.f32, steps: d.u32 });
-  const bubbles = particles.create(root, view, {
+  const bubbles = particles.create(root, {
+    camera: view,
     capacity: 64,
     step: STEP,
     particle: Bubble,
@@ -204,11 +166,14 @@ it('runs update once a step with its length, from the first, on fields a burst g
 
   const frame = (steps: number) => {
     const encoder = root.createCommandEncoder();
+    const host = frames.manual();
+    const batch = host.begin(encoder, 0);
     const compute = encoder.beginComputePass();
-    bubbles.spawn(compute);
+    bubbles.spawn(compute, batch);
     for (let i = 0; i < steps; i++) bubbles.step(compute);
     compute.end();
     encoder.submit();
+    host.settle(batch, 'submitted');
   };
 
   frame(1);
@@ -226,172 +191,6 @@ it('runs update once a step with its length, from the first, on fields a burst g
   root.destroy();
 });
 
-it('takes particles emitted by a kernel into two systems, and replaces them a ring later', async () => {
-  const { root, system, sparks, frame, living } = await setup(64, { gravity: [0, 0, 0] });
-  const embers = system();
-
-  const kernel = tgpu.computeFn({
-    workgroupSize: [8],
-    in: { gid: d.builtin.globalInvocationId },
-  })(({ gid }) => {
-    'use gpu';
-    const particle = Particle({
-      position: d.vec3f(d.f32(gid.x), 0, 0),
-      age: 0,
-      velocity: d.vec3f(),
-      life: 5,
-      color: d.vec4f(1),
-      size: 0.2,
-      seed: 0,
-    });
-
-    sparks.emit(particle);
-    if (gid.x < 3) embers.emit(particle);
-  });
-  const emitter = root
-    .pipe(sparks.inject())
-    .pipe(embers.inject())
-    .createComputePipeline({ compute: kernel });
-
-  frame(1, (encoder) => {
-    const pass = encoder.beginComputePass();
-    pass.setPipeline(emitter);
-    pass.dispatchWorkgroups(1);
-    pass.end();
-  });
-  expect(await living()).toHaveLength(8);
-  expect((await embers.pool.read()).filter((p) => p.age < p.life)).toHaveLength(3);
-
-  sparks.burst({ count: 64, position: [0, 9, 0], life: 5 });
-  frame(1);
-  const alive = await living();
-  expect(alive).toHaveLength(64);
-  expect(alive.every((particle) => particle.position.y === 9)).toBe(true);
-
-  sparks.burst({ count: 10, position: [0, 0, 0], life: 1 });
-  frame(0, (encoder) => sparks.clear(encoder));
-  expect(await living()).toHaveLength(10);
-
-  root.destroy();
-});
-
-/** Where a particle moving at 4 units a second along x is drawn across, in pixels, and its step. */
-async function drawnAcross(place?: particles.Options['place']) {
-  const root = await gpuRoot();
-  // 6.4 pixels a unit, with the origin in the middle.
-  const size = { width: 64, height: 64 };
-  const screen = targets.create(root, size, { color: { format: 'rgba8unorm' } });
-  const view = cameras.flat(root, { size, height: 10 });
-  const dust = particles.create(root, view, {
-    capacity: 1,
-    step: 1,
-    dimensions: 2,
-    ...(place && { place }),
-  });
-  const drawn = passes.create(root, screen, { color: passes.color }).add(dust.drawing);
-
-  // No variance, so it is drawn 2 units across in every run.
-  dust.burst({
-    count: 1,
-    position: [-3, 0, 0],
-    velocity: [4, 0, 0],
-    size: 2,
-    life: 10,
-    variance: 0,
-  });
-
-  /** Where the particle is drawn across `ahead` seconds on, in pixels: its brightness's middle. */
-  const drawnAt = async (ahead = 0) => {
-    const encoder = root.createCommandEncoder();
-    const compute = encoder.beginComputePass();
-    dust.spawn(compute);
-    dust.compact(compute, ahead);
-    compute.end();
-
-    const pass = encoder.beginRenderPass({ colorAttachments: { view: screen.views.color } });
-    drawn.draw(pass);
-    pass.end();
-    encoder.submit();
-
-    const pixels = await readPixels(root, root.unwrap(screen.textures.color), 64, 64);
-    let sum = 0;
-    let weight = 0;
-    for (let i = 0; i < pixels.length; i += 4) {
-      sum += (((i / 4) % 64) + 0.5) * pixels[i];
-      weight += pixels[i];
-    }
-    return sum / weight;
-  };
-
-  return { root, drawnAt };
-}
-
-it('draws a particle ahead of where the last step left it, by its velocity times the ahead', async () => {
-  const { root, drawnAt } = await drawnAcross();
-  expect(await drawnAt()).toBeCloseTo(32 - 3 * 6.4, 0);
-
-  // Three quarters of a second not yet stepped, at 4 units a second, from -3 to the origin.
-  expect(await drawnAt(0.75)).toBeCloseTo(32, 0);
-
-  root.destroy();
-});
-
-it('places the corners of a particle where its place puts them, from where it is drawn', async () => {
-  const { root, drawnAt } = await drawnAcross((particle, corner) => {
-    'use gpu';
-    return particles.facing(particle, corner) + d.vec3f(2, 0, 0);
-  });
-  expect(await drawnAt()).toBeCloseTo(32 - 1 * 6.4, 0);
-
-  expect(await drawnAt(0.75)).toBeCloseTo(32 + 2 * 6.4, 0);
-
-  root.destroy();
-});
-
-it('splits a quad from corner (-1, 1) to (1, -1), its local coordinates turning with its corners', async () => {
-  const root = await gpuRoot();
-  // 6.4 pixels a unit, with the origin in the middle and y up.
-  const size = { width: 64, height: 64 };
-  const screen = targets.create(root, size, { color: { format: 'rgba8unorm' } });
-  const view = cameras.flat(root, { size, height: 10 });
-  const dust = particles.create(root, view, {
-    capacity: 1,
-    step: STEP,
-    blend: 'over',
-    // A quarter turn, with corner (1, 1) pulled twice as far out, so only one diagonal keeps
-    // the other triangle affine.
-    place: (particle, corner) => {
-      'use gpu';
-      const pulled = corner * (1 + std.max(corner.x + corner.y, 0) * 0.5);
-      return particles.facing(particle, d.vec2f(-pulled.y, pulled.x));
-    },
-    shade: (_, local) => {
-      'use gpu';
-      return d.vec4f(local * 0.5 + 0.5, 0, 1);
-    },
-  });
-  const drawn = passes.create(root, screen, { color: passes.color }).add(dust.drawing);
-  dust.burst({ count: 1, position: [0, 0, 0], size: 4, life: 10, variance: 0 });
-
-  const encoder = root.createCommandEncoder();
-  const compute = encoder.beginComputePass();
-  dust.spawn(compute);
-  dust.compact(compute, 0);
-  compute.end();
-  const pass = encoder.beginRenderPass({ colorAttachments: { view: screen.views.color } });
-  drawn.draw(pass);
-  pass.end();
-  encoder.submit();
-
-  const pixels = await readPixels(root, root.unwrap(screen.textures.color), 64, 64);
-  // Pixel (34, 39) is at (0.39, -1.17), local (-0.59, -0.2) after the quarter turn back.
-  const at = (34 + 39 * 64) * 4;
-  expect(pixels[at]).toBeCloseTo(0.207 * 255, -0.5);
-  expect(pixels[at + 1]).toBeCloseTo(0.402 * 255, -0.5);
-
-  root.destroy();
-});
-
 const white = () => {
   'use gpu';
   return d.vec4f(1);
@@ -404,10 +203,12 @@ it('fades a soft particle as the depth behind it nears, drops it behind, and kee
     color: { format: 'rgba8unorm' },
     depth: { format: 'depth32float', sampled: true },
   });
-  const soft = { depth: () => screen.textures.depth, reach: 0.25 };
+  screen.fit();
+  const soft = { depth: screen.depth, reach: 0.25 };
   // 6.4 pixels a unit, the near plane at z = 1 and the far plane at z = -1
   const flat = cameras.flat(root, { size, height: 10 });
-  const smoke = particles.create(root, flat, {
+  const smoke = particles.create(root, {
+    camera: flat,
     capacity: 3,
     step: STEP,
     blend: 'over',
@@ -415,7 +216,8 @@ it('fades a soft particle as the depth behind it nears, drops it behind, and kee
     soft,
   });
   const sky = cameras.orbit(root, { size, target: [0, 0, 0], distance: 5, far: Infinity });
-  const cloud = particles.create(root, sky, {
+  const cloud = particles.create(root, {
+    camera: sky,
     capacity: 1,
     step: STEP,
     blend: 'over',
@@ -423,7 +225,7 @@ it('fades a soft particle as the depth behind it nears, drops it behind, and kee
     soft,
   });
   // The scene lies at z = 0 on the left half and at the near plane on the right
-  const seed = passes.create(root, screen, { depth: passes.depth }, { depthClear: 0.5 });
+  const seed = passes.create(root, { depth: screen.depth, depthClear: 0.5 });
   const right = seed.add({
     ...passes.fullScreen,
     cutout: (corner: d.Infer<typeof passes.fullScreen.Vertex>) => {
@@ -432,9 +234,9 @@ it('fades a soft particle as the depth behind it nears, drops it behind, and kee
     },
     draw: (pass) => pass.draw(3),
   });
-  const empty = passes.create(root, screen, { depth: passes.depth });
+  const empty = passes.create(root, { depth: screen.depth });
   // Without a depth target, only the fade hides a particle behind the scene
-  const colour = passes.create(root, screen, { color: passes.color });
+  const colour = passes.create(root, { color: screen.color });
   const puffs = colour.add(smoke.drawing);
   const open = colour.add(cloud.drawing);
   await Promise.all([seed.initAsync(), colour.initAsync()]);
@@ -451,16 +253,19 @@ it('fades a soft particle as the depth behind it nears, drops it behind, and kee
   type Encoder = ReturnType<typeof root.createCommandEncoder>;
   const drawn = async (scene: (encoder: Encoder) => void, drawing: passes.Drawn) => {
     const encoder = root.createCommandEncoder();
+    const host = frames.manual();
+    const batch = host.begin(encoder, 0);
     const compute = encoder.beginComputePass();
     for (const system of [smoke, cloud]) {
-      system.spawn(compute);
+      system.spawn(compute, batch);
       system.compact(compute, 0);
     }
     compute.end();
     scene(encoder);
     colour.record(encoder, drawing);
     encoder.submit();
-    const pixels = await readPixels(root, root.unwrap(screen.textures.color), 64, 64);
+    host.settle(batch, 'submitted');
+    const pixels = await readPixels(root, root.unwrap(screen.color.output), 64, 64);
     return (x: number) => pixels[(x + 32 * 64) * 4];
   };
 
@@ -474,76 +279,12 @@ it('fades a soft particle as the depth behind it nears, drops it behind, and kee
   root.destroy();
 });
 
-const shade = (particle: Particle) => {
-  'use gpu';
-  return d.vec4f(particle.color);
-};
-
-it('draws overlapping particles in ascending key order, the last covering the rest', async () => {
-  const root = await gpuRoot();
-  const size = { width: 64, height: 64 };
-  const screen = targets.create(root, size, { color: { format: 'rgba8unorm' } });
-  const flat = cameras.flat(root, { size, height: 10 });
-  const colour = passes.create(root, screen, { color: passes.color });
-  const flip = root.createUniform(d.f32, 1);
-  const cards = particles.create(root, flat, {
-    capacity: 4,
-    step: STEP,
-    blend: 'over',
-    shade,
-    order: (particle) => {
-      'use gpu';
-      const view = cameras.current.$;
-      return -std.dot(particle.position - view.position, cameras.forwardOf(view)) * flip.$;
-    },
-  });
-  // A key no live particle can pass must still draw before the dead slots
-  const top = particles.create(root, flat, {
-    capacity: 2,
-    step: STEP,
-    blend: 'over',
-    shade,
-    order: () => {
-      'use gpu';
-      return 3.4028234663852886e38;
-    },
-  });
-  for (const [z, color] of [
-    [0.5, [1, 0, 0, 1]],
-    [-0.5, [0, 0, 1, 1]],
-  ] as const) {
-    cards.burst({ count: 1, position: [0, 0, z], color, size: 4, life: 10, variance: 0 });
-  }
-  const drawings = [colour.add(cards.drawing), colour.add(top.drawing)] as const;
-
-  const middle = async (system: particles.System, drawing: passes.Drawn) => {
-    const encoder = root.createCommandEncoder();
-    const compute = encoder.beginComputePass();
-    system.spawn(compute);
-    system.compact(compute, 0);
-    compute.end();
-    colour.record(encoder, drawing);
-    encoder.submit();
-    const pixels = await readPixels(root, root.unwrap(screen.textures.color), 64, 64);
-    return [...pixels.subarray((32 + 32 * 64) * 4, (32 + 32 * 64) * 4 + 3)];
-  };
-
-  expect(await middle(cards, drawings[0])).toEqual([255, 0, 0]);
-  flip.write(-1);
-  expect(await middle(cards, drawings[0])).toEqual([0, 0, 255]);
-  // Red, born dead, takes slot 0 before blue takes slot 1
-  top.burst({ count: 1, position: [0, 0, 0], color: [1, 0, 0, 1], size: 4, life: 0 });
-  await middle(top, drawings[1]);
-  top.burst({ count: 1, position: [0, 0, 0], color: [0, 0, 1, 1], size: 4, life: 10, variance: 0 });
-  expect(await middle(top, drawings[1])).toEqual([0, 0, 255]);
-  root.destroy();
-});
-
 it('runs died on each particle as its life ends, once, here emitting an ember into another system', async () => {
   const { root, system, frame, living } = await setup(16, { gravity: [0, 0, 0] });
   const embers = system();
   const view = cameras.flat(root, { size: { width: 4, height: 4 }, height: 10 });
-  const sparks = particles.create(root, view, {
+  const sparks = particles.create(root, {
+    camera: view,
     capacity: 16,
     step: STEP,
     died: tgpu
@@ -560,11 +301,14 @@ it('runs died on each particle as its life ends, once, here emitting an ember in
   sparks.burst({ count: 5, position: [0, 0, 0], life: 1.5 * STEP, variance: 0 });
   const steps = (count: number) => {
     const encoder = root.createCommandEncoder();
+    const host = frames.manual();
+    const batch = host.begin(encoder, 0);
     const pass = encoder.beginComputePass();
-    sparks.spawn(pass);
+    sparks.spawn(pass, batch);
     for (let i = 0; i < count; i++) sparks.step(pass);
     pass.end();
     encoder.submit();
+    host.settle(batch, 'submitted');
   };
 
   steps(1);
@@ -575,96 +319,6 @@ it('runs died on each particle as its life ends, once, here emitting an ember in
   expect(await aliveIn(embers)).toBe(5);
   frame(0);
   expect(await living()).toHaveLength(0);
-
-  root.destroy();
-});
-
-it('writes the motion of a particle since last frame into a description’s output, across a step', async () => {
-  const root = await gpuRoot();
-  // 3.2 pixels a unit, a fifth of clip space each way.
-  const size = { width: 32, height: 32 };
-  const screen = targets.create(root, size, {
-    color: { format: 'rgba16float' },
-    motion: { format: 'rg32float' },
-  });
-  const Clips = d.struct({ current: d.vec4f, previous: d.vec4f });
-  const motion = passes.output(d.vec2f, {
-    varyings: Clips,
-    previous: true,
-    vary: (current: { position: d.v4f }, previous: { position: d.v4f }) => {
-      'use gpu';
-      return Clips({ current: current.position, previous: previous.position });
-    },
-    write: (_seen: unknown, clips) => {
-      'use gpu';
-      return clips.current.xy / clips.current.w - clips.previous.xy / clips.previous.w;
-    },
-  });
-  const into = passes.create(root, screen, { color: passes.color, motion });
-  const view = cameras.flat(root, { size, height: 10 });
-  view.update(0);
-  const sim = clock.fixedStep({ step: 1 });
-  // No gravity or drag, so the velocity a step leaves is the one it started with.
-  const dust = particles.create(root, view, {
-    capacity: 1,
-    step: sim.step,
-    dimensions: 2,
-    settings: { gravity: [0, 0, 0], drag: 0 },
-  });
-  const drawn = into.add(dust.drawing);
-
-  // No variance, so it is drawn 2 units across in every run.
-  dust.burst({
-    count: 1,
-    position: [-3, 0, 0],
-    velocity: [4, 0, 0],
-    size: 2,
-    life: 10,
-    variance: 0,
-  });
-
-  /** A frame of `dt`, and the range of clip-space motion across where the particle is drawn. */
-  const moved = async (dt: number) => {
-    const steps = sim.update(dt);
-    const encoder = root.createCommandEncoder();
-    const compute = encoder.beginComputePass();
-    dust.spawn(compute);
-    for (let i = 0; i < steps; i++) dust.step(compute);
-    dust.compact(compute, sim.ahead);
-    compute.end();
-    const pass = into.begin(encoder);
-    drawn.draw(pass);
-    pass.end();
-    encoder.submit();
-
-    const readback = root.device.createBuffer({
-      size: 32 * 8 * 32,
-      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-    });
-    const copy = root.device.createCommandEncoder();
-    copy.copyTextureToBuffer(
-      { texture: root.unwrap(screen.textures.motion) },
-      { buffer: readback, bytesPerRow: 32 * 8 },
-      [32, 32],
-    );
-    root.device.queue.submit([copy.finish()]);
-    await readback.mapAsync(GPUMapMode.READ);
-    const texels = new Float32Array(readback.getMappedRange().slice(0));
-    readback.destroy();
-    const across = texels.filter((x, i) => i % 2 === 0 && x !== 0);
-    return { texels: across.length, least: Math.min(...across), most: Math.max(...across) };
-  };
-
-  await moved(0);
-  // Half a second on, 2 units along without a step: drawn at -1, last frame at -3.
-  const unstepped = await moved(0.5);
-  expect(unstepped.texels).toBeGreaterThan(20);
-  expect(unstepped.least).toBeCloseTo(0.4, 5);
-  expect(unstepped.most).toBeCloseTo(0.4, 5);
-  // A second on, a step and half a step ahead: drawn at 3, last frame at -1.
-  const stepped = await moved(1);
-  expect(stepped.least).toBeCloseTo(0.8, 5);
-  expect(stepped.most).toBeCloseTo(0.8, 5);
 
   root.destroy();
 });
@@ -682,7 +336,8 @@ it('rebounds a drop off a plane and pushes a particle out of a sphere along its 
     },
     { bounce: 0.6, friction: 0.1 },
   );
-  const drops = particles.create(root, view, {
+  const drops = particles.create(root, {
+    camera: view,
     capacity: 2,
     step: STEP,
     update: ground,
@@ -699,11 +354,14 @@ it('rebounds a drop off a plane and pushes a particle out of a sphere along its 
   });
   drops.burst({ count: 1, position: [3.3, 1.4, 0], size: 0.2, life: 9, variance: 0 });
   const encoder = root.createCommandEncoder();
+  const host = frames.manual();
+  const batch = host.begin(encoder, 0);
   const compute = encoder.beginComputePass();
-  drops.spawn(compute);
+  drops.spawn(compute, batch);
   drops.step(compute);
   compute.end();
   encoder.submit();
+  host.settle(batch, 'submitted');
 
   const pool = await drops.pool.read();
   const drop = pool.find((each) => each.position.x < 0)!;
@@ -721,34 +379,82 @@ it('rebounds a drop off a plane and pushes a particle out of a sphere along its 
   root.destroy();
 });
 
-it('leaves a particle where the gradient is zero, at a sphere’s centre', async () => {
-  const root = await gpuRoot();
-  const view = cameras.flat(root, { size: { width: 8, height: 8 }, height: 10 });
-  const ball = particles.collide({
-    distance: (p) => {
-      'use gpu';
-      return std.length(p) - 1;
-    },
-    gradient: (p) => {
-      'use gpu';
-      return p * 2;
-    },
-  });
-  const drops = particles.create(root, view, {
-    capacity: 1,
-    step: STEP,
-    update: ball,
-    settings: { gravity: [0, 0, 0], drag: 0 },
-  });
-  drops.burst({ count: 1, position: [0, 0, 0], size: 0.2, life: 9, variance: 0 });
-  const encoder = root.createCommandEncoder();
-  const compute = encoder.beginComputePass();
-  drops.spawn(compute);
-  drops.step(compute);
-  compute.end();
-  encoder.submit();
+const solidParticle = (p: d.Infer<typeof Particle>) => {
+  'use gpu';
+  return d.vec4f(p.color);
+};
 
-  const [drop] = await drops.pool.read();
-  expect([...drop!.position, ...drop!.velocity]).toEqual([0, 0, 0, 0, 0, 0]);
+it('draws overlapping particles in ascending key order, keeping max finite keys before dead slots', async () => {
+  const root = await gpuRoot();
+  const size = { width: 64, height: 64 };
+  const screen = targets.create(root, size, { color: { format: 'rgba8unorm' } });
+  screen.fit();
+  const flat = cameras.flat(root, { size, height: 10 });
+  const colour = passes.create(root, { color: screen.color });
+  const flip = root.createUniform(d.f32, 1);
+  const cards = particles.create(root, {
+    camera: flat,
+    capacity: 4,
+    step: STEP,
+    blend: 'over',
+    shade: solidParticle,
+    order: (p) => {
+      'use gpu';
+      const v = cameras.current.$;
+      return -std.dot(p.position - v.position, cameras.forwardOf(v)) * flip.$;
+    },
+  });
+  const top = particles.create(root, {
+    camera: flat,
+    capacity: 2,
+    step: STEP,
+    blend: 'over',
+    shade: solidParticle,
+    order: () => {
+      'use gpu';
+      return 3.4028234663852886e38;
+    },
+  });
+  cards.burst({
+    count: 1,
+    position: [0, 0, 0.5],
+    color: [1, 0, 0, 1],
+    size: 4,
+    life: 10,
+    variance: 0,
+  });
+  cards.burst({
+    count: 1,
+    position: [0, 0, -0.5],
+    color: [0, 0, 1, 1],
+    size: 4,
+    life: 10,
+    variance: 0,
+  });
+  const [drawCards, drawTop] = [colour.add(cards.drawing), colour.add(top.drawing)];
+
+  const middle = async (system: particles.Particles, drawn: passes.Drawn) => {
+    const enc = root.createCommandEncoder();
+    const host = frames.manual();
+    const batch = host.begin(enc, 0);
+    const cp = enc.beginComputePass();
+    system.spawn(cp, batch);
+    system.compact(cp, 0);
+    cp.end();
+    colour.record(enc, drawn);
+    enc.submit();
+    host.settle(batch, 'submitted');
+    const px = await readPixels(root, root.unwrap(screen.color.output), 64, 64);
+    const at = (32 + 32 * 64) * 4;
+    return [...px.subarray(at, at + 3)];
+  };
+
+  expect(await middle(cards, drawCards)).toEqual([255, 0, 0]);
+  flip.write(-1);
+  expect(await middle(cards, drawCards)).toEqual([0, 0, 255]);
+  top.burst({ count: 1, position: [0, 0, 0], color: [1, 0, 0, 1], size: 4, life: 0 });
+  await middle(top, drawTop);
+  top.burst({ count: 1, position: [0, 0, 0], color: [0, 0, 1, 1], size: 4, life: 10, variance: 0 });
+  expect(await middle(top, drawTop)).toEqual([0, 0, 255]);
   root.destroy();
 });

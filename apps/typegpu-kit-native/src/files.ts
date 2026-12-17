@@ -2,7 +2,8 @@
 // poster as an asset, and `loading` reads them and decodes images on the JS thread, and parses
 // models and HDR images on a runtime of their own
 
-import { gltf, images } from '@typegpu/kit';
+import { images } from '@typegpu/kit';
+import * as gltf from '@typegpu/kit/gltf';
 import * as runtimes from '@typegpu/kit/native/runtimes';
 import { Asset } from 'expo-asset';
 import { File } from 'expo-file-system';
@@ -16,8 +17,19 @@ const files = require.context(
   /\.(glb|webp|hdr)$/,
 );
 
+const manifests = require.context(
+  '../../../packages/typegpu-kit-examples/src',
+  true,
+  /\/capture\/.*\.json$/,
+);
+
 /** Asset module ids by path from the package's `src`, such as `blockfall/poster.webp`. */
 const ids = new Map(files.keys().map((key) => [key.replace(/^\.\//, ''), files(key) as number]));
+
+/** Parsed JSON capture manifests by path from `src`, encoded back to UTF-8 bytes on read. */
+const jsonFiles = new Map(
+  manifests.keys().map((key) => [key.replace(/^\.\//, ''), manifests(key) as unknown]),
+);
 
 /** The poster of example `key`, as an image source. */
 export function posterOf(key: string): number | undefined {
@@ -43,10 +55,23 @@ async function bytesOf(id: number): Promise<ArrayBuffer> {
   return new File(asset.localUri).arrayBuffer();
 }
 
-const read: Loading['read'] = (path) => {
+const DOCS_ORIGIN = 'https://docs.swmansion.com/typegpu-kit';
+
+const read: Loading['read'] = async (path) => {
+  if (path.startsWith('/') || /^https?:\/\//.test(path)) {
+    const url = path.startsWith('/') ? `${DOCS_ORIGIN}${path}` : path;
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`${url}: ${response.status} ${response.statusText}`);
+    return response.arrayBuffer();
+  }
   const id = ids.get(path);
-  if (id === undefined) throw new Error(`The app bundles no ${path}.`);
-  return bytesOf(id);
+  if (id !== undefined) return bytesOf(id);
+  const json = jsonFiles.get(path);
+  if (json !== undefined) {
+    const bytes = new TextEncoder().encode(JSON.stringify(json));
+    return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+  }
+  throw new Error(`The app bundles no ${path}.`);
 };
 
 const font: Loading['font'] = async (name) => {

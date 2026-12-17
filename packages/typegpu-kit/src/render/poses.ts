@@ -18,17 +18,25 @@
  * @owns a table, 4 buffers, a uniform, a pipeline: the plays, the clips' keys and spans, the joints'
  * parents, inverse binds, bind origins and masks, every pose's joints in two halves, the clock,
  * and the kernel that finds them
- * @records `animate(pass, time)` once a frame in a compute pass, after the kernels that call the
+ * @records `animate(target, time)` once a frame in a compute pass, after the kernels that call the
  * verbs and before the passes that draw the poses: it uploads what changed and finds every pose's
  * joints.
  */
 
 import * as pipelines from '../pipelines.ts';
 import * as table from '../table.ts';
+import { encoderOf, onSettle, type Frame, type Outcome } from '../frames.ts';
 import { temporal } from '../history.ts';
 import { unfilled, type Inject } from '../inject.ts';
 import { type RowId } from '../table.ts';
-import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+import {
+  d,
+  std,
+  tgpu,
+  type TgpuCommandEncoder,
+  type TgpuComputePass,
+  type TgpuRoot,
+} from 'typegpu';
 import { mat4d, quatd } from 'wgpu-matrix';
 import type { ModelData } from './meshPool.ts';
 import {
@@ -256,18 +264,17 @@ export interface Poses<C extends string = string, L extends string = string> ext
   slotOf(id: Id): number;
   /**
    * Uploads changes and computes every pose joint at `time`, with one workgroup per pose and one
-   * thread per joint. Record
-   * this once per frame in a compute pass before drawing, also while paused, so last frame's
-   * joints stay one frame old.
+   * thread per joint. Record once per frame before drawing, even while paused. A frame keeps
+   * the previous joints if discarded. Submit a bare encoder or the pass's encoder yourself.
    */
-  animate(pass: TgpuComputePass, time: number): void;
+  animate(target: Frame | TgpuCommandEncoder | TgpuComputePass, time: number): void;
   /**
    * Fills joint and play resources for pipelines created from the configuration you pipe it
    * into. Apply this to the renderer of a kind with `pose`, and to kernels calling the verbs.
    */
   inject(): Inject;
   /** Compiles the kernel that finds the joints. Calling it is optional. */
-  initAsync(): Promise<void>;
+  initAsync(compile?: pipelines.Compile): Promise<void>;
   /** Destroys the table and the key, span, rig and joint buffers. */
   destroy(): void;
 }
@@ -1520,6 +1527,9 @@ export function create<const C extends string, const L extends string = never>(
   };
 
   let flip = 0;
+  const settle = (outcome: Outcome) => {
+    if (outcome === 'discarded') flip ^= 1;
+  };
 
   const destroy = () => {
     plays.destroy();
@@ -1658,21 +1668,24 @@ export function create<const C extends string, const L extends string = never>(
 
     slotOf: (id) => plays.slotOf(id),
 
-    animate(pass, time) {
+    animate(target, time) {
       plays.flush();
       if (plays.span === 0) return;
+      if ('onSettle' in target) onSettle(target, settle);
       flip ^= 1;
       clockTime[0] = time;
       clockHalves[0] = flip * half;
       clockHalves[1] = (1 - flip) * half;
       queue.writeBuffer(clockGpu, 0, clockData);
+      const pass = 'setPipeline' in target ? target : encoderOf(target).beginComputePass();
       pass.setPipeline(finding);
       pass.dispatchWorkgroups(plays.span);
+      if (pass !== target) pass.end();
     },
 
     inject: () => inject,
 
-    initAsync: () => pipelines.compile([finding]),
+    initAsync: (compile = pipelines.compile) => compile([finding]),
 
     destroy,
     [Symbol.dispose]: destroy,

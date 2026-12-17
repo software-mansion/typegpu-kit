@@ -1,7 +1,7 @@
 import {
   cameras,
-  counters,
-  liveLists,
+  readback,
+  lists,
   Particle,
   passes,
   pipelines,
@@ -128,11 +128,11 @@ export function createCritters(root: TgpuRoot, options: CrittersOptions) {
     capacity,
     defaults: { heading: 1, squashedAt: -1 },
   });
-  const live = liveLists.create(root, { ...critters.live(), draws: [quad] });
+  const live = lists.create(root, { ...critters.live(), draws: [quad] });
   const critter = critters.gpu;
 
   // Read contacts every frame to minimise stomp-bounce latency
-  const contacts = counters.create(root, ['stomps', 'hurts'], { hz: 60 });
+  const contacts = readback.counters(root, ['stomps', 'hurts'], { hz: 60 });
 
   /** Emits stomp dust at `at`, seeded by the critter's index. */
   const kickUp = (at: d.v2f, index: number) => {

@@ -1,4 +1,4 @@
-import { cameras, type CameraBase } from '@typegpu/kit';
+import { cameras, type OrbitCamera } from '@typegpu/kit';
 import { common, d, std, tgpu, type TgpuRenderCommands, type TgpuRoot } from 'typegpu';
 
 /** Signed distance from the nearest surface, negative inside. Runs on the GPU. */
@@ -47,7 +47,7 @@ export const UNSHADED = SHADOW_REACH / PENUMBRA;
  */
 export function createRaymarch(
   root: TgpuRoot,
-  options: { camera: CameraBase; format: GPUTextureFormat; field: Field; paint: Paint },
+  options: { camera: OrbitCamera; format: GPUTextureFormat; field: Field; paint: Paint },
 ) {
   const { camera, format, field, paint } = options;
   /** Estimates the normal from field differences at tetrahedron corners. */

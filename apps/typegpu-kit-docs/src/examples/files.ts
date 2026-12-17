@@ -1,15 +1,19 @@
 import interAtlas from '@typegpu/kit/fonts/inter.rgba?url';
 import interJson from '@typegpu/kit/fonts/inter.json?url';
-import type { gltf } from '@typegpu/kit';
+import type * as gltf from '@typegpu/kit/gltf';
 import type { FontName, Loading, Read, Say } from 'typegpu-kit-examples/contract';
+import { rooted } from '../components/site/urls.ts';
 
 const PACKAGE = '../../../../packages/typegpu-kit-examples/src/';
 
-/** Vite's URL of every model, texture and HDR image the examples ship, by path from the package's `src/`. */
+/** Vite's URL of every model, texture, capture and HDR image the examples ship, by path from the package's `src/`. */
 const urls = Object.fromEntries(
   Object.entries(
     import.meta.glob<string>(
-      '../../../../packages/typegpu-kit-examples/src/*/{models,textures}/*.{glb,webp,hdr}',
+      [
+        '../../../../packages/typegpu-kit-examples/src/*/{models,textures,capture}/*.{glb,webp,hdr}',
+        '../../../../packages/typegpu-kit-examples/src/*/capture/**/*.{webp,json}',
+      ],
       { query: '?url', import: 'default', eager: true },
     ),
   ).map(([path, url]) => [path.slice(PACKAGE.length), url]),
@@ -26,8 +30,10 @@ const fetchFile: Read = async (url) => {
   return response.arrayBuffer();
 };
 
-/** Reads a file the examples package ships, by path from its `src/`. */
+/** Reads a file the examples package ships, by path from its `src/`, or an absolute/remote URL. */
 const fetchExampleFile: Read = (path) => {
+  if (path.startsWith('/')) return fetchFile(rooted(path));
+  if (/^https?:\/\//.test(path)) return fetchFile(path);
   const url = urls[path];
   if (!url) throw new Error(`The examples ship no ${path}.`);
   return fetchFile(url);

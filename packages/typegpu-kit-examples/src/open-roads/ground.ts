@@ -1,6 +1,6 @@
 // The ground: each cell's tile bent to the relief, and the deck of cards under undecided cells
 
-import { cameras, liveLists, meshPool, passes } from '@typegpu/kit';
+import { cameras, lists, meshPool, passes } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import type { Aim } from './aim.ts';
 import { CELLS, STEPS, type Grid } from './grid.ts';
@@ -79,7 +79,7 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
   };
 
   const listOf = (name: string, alive: (i: number) => boolean) =>
-    liveLists.create(root, {
+    lists.create(root, {
       capacity: CELLS,
       draws: draws.slice(0, GROUNDS.length),
       span: cells,
@@ -103,7 +103,7 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
     const steep = relief.steepIn(grid.cellAt(i)) > 0.15;
     return (h.look & 255) !== 0 || h.height > 0.02 || display.flipAt(i).x !== 0 || steep;
   });
-  const raised = liveLists.create(root, {
+  const raised = lists.create(root, {
     capacity: CELLS,
     draws: [draws[MESHES.indexOf('deck')]],
     span: cells,
@@ -116,14 +116,14 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
 
   const tilesOf = (
     label: string,
-    lists: liveLists.LiveLists,
+    listed: lists.Lists,
   ): passes.Drawing<typeof TileCorner, d.Infer<typeof Seen>> => ({
     ...drawnFrom(pool),
     label,
     Vertex: TileCorner,
     at: (vertexIndex, instanceIndex) => {
       'use gpu';
-      const i = lists.slot(pool.extra.draw(vertexIndex), instanceIndex);
+      const i = listed.slot(pool.extra.draw(vertexIndex), instanceIndex);
       const here = shown.$[i];
       const cell = grid.cellAt(i);
       const v = meshPool.vertexAt(vertexIndex);
@@ -196,7 +196,7 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
       return Seen({ color: d.vec4f(std.mix(light, d.vec3f(1.6), ring), 1) });
     },
     draw(pass) {
-      for (let group = 0; group < GROUNDS.length; group++) lists.draw(pass, group);
+      for (let group = 0; group < GROUNDS.length; group++) listed.draw(pass, group);
     },
   });
 

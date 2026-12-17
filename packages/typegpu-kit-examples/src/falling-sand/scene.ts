@@ -1,7 +1,7 @@
 import {
   cameras,
   clock,
-  counters,
+  readback,
   passes,
   pipelines,
   targets,
@@ -65,7 +65,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     /** Pauses cells and embers. Edits still update the light field. */
     paused: false,
   };
-  const counts = counters.create(root, ['cooled', 'burnt'], { hz: COUNTERS_HZ });
+  const counts = readback.counters(root, ['cooled', 'burnt'], { hz: COUNTERS_HZ });
   const cells = createCells(root);
   const cave = createCave(root, cells);
 
@@ -78,7 +78,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   const cadence = clock.cadence({ hz: FIELD_HZ });
   const seconds = root.createUniform(d.f32);
   const { sparks: embers, spark } = createEmbers(root, {
-    camera: view,
     step: STEP_SECONDS,
     cells,
     counts,
@@ -87,27 +86,31 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   const rules = createRules(root, { cells, counts, spark });
 
   const glows = targets.create(root, FIELD, { emission: SAMPLED });
-  const emission = passes
-    .create(root, glows, { emission: passes.color }, { clear: [0, 0, 0, 0] })
-    .pipe(view.inject());
+  glows.fit();
+  const emission = passes.create(root, {
+    camera: view,
+    color: glows.emission,
+    clearColor: [0, 0, 0, 0],
+  });
   const emitting = emission.add({ ...embers.drawing, label: 'ember light' });
 
   const densities = createDensities(root, cells);
   const light = createLight(root, {
     cells,
     densities,
-    embers: glows.textures.emission,
+    embers: glows.emission.output,
     seconds,
     bounce: values.bounce,
   });
 
   const screen = targets.create(root, PICTURE, { hdr: SAMPLED });
+  screen.fit();
   const picture = createDrawing(root, { cells, light, densities, seconds });
-  const scene = passes.create(root, screen, { hdr: passes.color }).pipe(view.inject());
+  const scene = passes.create(root, { camera: view, color: screen.hdr });
   const cavern = scene.add(picture.drawing);
   const sparks = scene.add(embers.drawing);
 
-  const hdr = () => screen.textures.hdr;
+  const hdr = screen.hdr;
   const glow = bloom.create(root, { source: hdr, ...BLOOM });
   const finalOptions = { format: surface.format, source: hdr, filter: 'sharp' } as const;
   const final = finish.create(root, { ...finalOptions, tone: reinhard, glow, settings: LOOK });
@@ -235,7 +238,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
         rules.step(compute);
         embers.step(compute);
       }
-      embers.spawn(compute);
+      embers.spawn(compute, frame);
       embers.compact(compute, sim.ahead);
       cells.shape(compute);
       densities.measure(compute);

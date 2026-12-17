@@ -1,7 +1,7 @@
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { d } from 'typegpu';
 import { describe, expect, it } from 'vitest';
-import { passes } from '../../src/index.ts';
+import * as passes from '../../src/passes.ts';
 import { createCulling } from '../../src/render/culling.ts';
 
 const MESHES = 4;
@@ -51,6 +51,8 @@ async function setup(
     seen,
     active: (layer) => active(layer),
   });
+
+  await culling.initAsync();
 
   const frame = async () => {
     const encoder = root.createCommandEncoder();

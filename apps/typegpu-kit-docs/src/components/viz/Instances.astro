@@ -1,9 +1,16 @@
 ---
 import { MAX } from './Instances.scene.ts';
 import Slider from './Slider.astro';
+
+interface Props {
+  /** What the figure proves, for a reader who can't see it and for the page's Markdown. */
+  says?: string;
+}
+
+const { says } = Astro.props;
 ---
 
-<figure class="viz" data-viz="instances">
+<figure class="viz" data-viz="instances" aria-description={says}>
   <p class="viz-title">Boxes and spheres in two draws, whatever the count</p>
   <canvas aria-label="Boxes and spheres moving in a wave across a grid"></canvas>
   <div class="viz-controls" data-pagefind-ignore>

@@ -28,7 +28,24 @@ export interface Embed {
   readonly controls: readonly string[];
   /** Settings the scene starts from, by name. */
   readonly values: Values;
+  /** The settings each guided step sets, from `stepsOf`. */
+  readonly steps?: readonly Values[];
 }
+
+/** A guided step of an ExampleFigure: a button that sets several settings at once. */
+export interface SceneStep {
+  readonly label: string;
+  /** Settings it sets, by name, over the figure's `values`. */
+  readonly values: Values;
+  /** What to see in this step. */
+  readonly note?: string;
+  /** The call behind the step, such as `scene.without(scene.outputs.motion)`. */
+  readonly code?: string;
+}
+
+/** The settings each step sets: its own over the figure's `values`. */
+export const stepsOf = (values: Values, steps: readonly SceneStep[]): Values[] =>
+  steps.map((step) => ({ ...values, ...step.values }));
 
 /** Merges figure options over the example card options. */
 export const optionsOf = (
@@ -127,6 +144,18 @@ export async function start(key: string, settings: Settings | undefined, values:
     if (knob?.disabled) continue;
     settings.values[name] = value;
     await settings.write?.(name);
+  }
+}
+
+/** Sends `write` each of `values` that `settings` doesn't hold yet, leaving a disabled knob's as it is. */
+export function apply(
+  settings: Settings,
+  values: Values,
+  write: (name: string, value: Value) => void,
+) {
+  for (const [name, value] of Object.entries(values)) {
+    if (settings.knobs[name]?.disabled || settings.values[name] === value) continue;
+    write(name, value);
   }
 }
 
@@ -277,44 +306,56 @@ export function writerFor(
   return write;
 }
 
+interface Panel {
+  /** Updates the readouts and the settings that the scene can change, once a frame. */
+  readonly follow: (() => void)[];
+  /** Shows the scene's value on every control, after something else set it. */
+  sync(): void;
+}
+
 /**
- * Inserts controls after `after`, showing the values of `first`, the first scene's settings. A
- * change writes the settings `settingsOf` gives, those of the scene the figure holds, and calls
- * `changed`; failures call `onError`. Returns updaters for readouts and settings that the scene
- * can change.
+ * Hands `insert` the controls, showing the values of `first`, the first scene's settings. A change
+ * goes to `write`. An action runs on the settings `settingsOf` gives, those of the scene the figure
+ * holds, then calls `changed`.
  */
 function controlsFor(
   figure: HTMLElement,
-  after: HTMLElement,
+  insert: (...made: HTMLElement[]) => void,
   controls: readonly Control[],
   first: Settings | undefined,
   settingsOf: () => Settings | undefined,
   changed: () => void,
-  onError: (error: unknown) => void,
-): (() => void)[] {
-  const write = writerFor(settingsOf, changed, onError);
+  write: (name: string, value: Value) => void,
+): Panel {
   const valueOf = (name: string) => settingsOf()?.values[name];
+  const follow: (() => void)[] = [];
+  const syncs: (() => void)[] = [];
 
   const shown = controls.map((control) => render(control, first?.values[control.name]));
-  after.after(...shown);
+  insert(...shown);
 
-  return controls.flatMap((control, i) => {
+  controls.forEach((control, i) => {
     const made = shown[i];
     switch (control.kind) {
       case 'slider': {
         const decimals = decimalsOf(control.step);
         const format = (value: number) => value.toFixed(decimals);
         const input = slider(figure, control.name, (value) => write(control.name, value), format);
-        if (!control.live) return [];
         const output = made.querySelector('output')!;
-        return [
-          () => {
-            const value = valueOf(control.name) as number;
-            if (input.valueAsNumber === value || document.activeElement === input) return;
-            input.valueAsNumber = value;
-            output.textContent = format(value);
-          },
-        ];
+        const sync = () => {
+          const value = valueOf(control.name) as number;
+          if (input.valueAsNumber === value) return;
+          input.valueAsNumber = value;
+          output.textContent = format(value);
+          input.setAttribute('aria-valuetext', format(value));
+        };
+        syncs.push(sync);
+        if (control.live) {
+          follow.push(() => {
+            if (document.activeElement !== input) sync();
+          });
+        }
+        return;
       }
 
       case 'choice': {
@@ -322,19 +363,22 @@ function controlsFor(
         const optionOf = (text: string) =>
           control.options.find((option) => String(option) === text) ?? text;
         choice<string>(figure, control.name, (text) => write(control.name, optionOf(text)));
-        if (!control.live) return [];
         const inputs = [...made.querySelectorAll('input')];
-        return [
-          () => {
-            const current = String(valueOf(control.name));
-            for (const input of inputs) input.checked = input.value === current;
-          },
-        ];
+        const sync = () => {
+          const current = String(valueOf(control.name));
+          for (const input of inputs) input.checked = input.value === current;
+        };
+        syncs.push(sync);
+        if (control.live) follow.push(sync);
+        return;
       }
 
       case 'toggle': {
         const state = toggle(made as HTMLButtonElement, (on) => write(control.name, on));
-        return control.live ? [() => (state.on = valueOf(control.name) === true)] : [];
+        const sync = () => (state.on = valueOf(control.name) === true);
+        syncs.push(sync);
+        if (control.live) follow.push(sync);
+        return;
       }
 
       case 'action':
@@ -342,7 +386,7 @@ function controlsFor(
           settingsOf()?.actions?.[control.name]?.();
           changed();
         });
-        return [];
+        return;
 
       case 'readout': {
         const output = made.querySelector('output')!;
@@ -353,10 +397,52 @@ function controlsFor(
           if (output.textContent !== text) output.textContent = text;
         };
         show();
-        return [show];
+        follow.push(show);
       }
     }
   });
+
+  return {
+    follow,
+    sync() {
+      for (const each of syncs) each();
+    },
+  };
+}
+
+/**
+ * Connects the step buttons of `figure` and the button that shows its controls. A click presses its
+ * step, shows that step's note and calls `choose` with its index. Returns what leaves the pressed
+ * step once the reader sets one of its settings by hand.
+ */
+function stepsFor(figure: HTMLElement, steps: readonly Values[], choose: (step: number) => void) {
+  const buttons = [...figure.querySelectorAll<HTMLButtonElement>('[data-step]')];
+  const notes = [...figure.querySelectorAll<HTMLElement>('[data-note]')];
+  let pressed: number | undefined = 0;
+
+  const press = (step: number | undefined) => {
+    pressed = step;
+    buttons.forEach((button, i) => button.setAttribute('aria-pressed', String(i === step)));
+  };
+  buttons.forEach((button, i) =>
+    button.addEventListener('click', () => {
+      press(i);
+      notes.forEach((each, at) => each.classList.toggle('on', at === i));
+      choose(i);
+    }),
+  );
+
+  const more = figure.querySelector<HTMLButtonElement>('[data-action=controls]');
+  const strip = figure.querySelector<HTMLElement>('[data-controls]');
+  more?.addEventListener('click', () => {
+    if (!strip) return;
+    strip.hidden = !strip.hidden;
+    more.setAttribute('aria-expanded', String(!strip.hidden));
+  });
+
+  return (name: string) => {
+    if (pressed !== undefined && name in steps[pressed]) press(undefined);
+  };
 }
 
 /**
@@ -388,7 +474,8 @@ function camerasFor(key: string, after: HTMLElement, onError: (error: unknown) =
 /**
  * Runs an ExampleFigure scene behind a cover until ready and warmed for `WARMUP_FRAMES`. Then
  * connects controls, pointer input and playback. Pauses off screen and starts paused under reduced
- * motion. A scene built again, after the figure let it go, starts from the values the reader set.
+ * motion. A scene built again, after the figure let it go, starts from the values the reader set,
+ * by a step or by hand.
  */
 export async function mount(figure: HTMLElement) {
   const embed = JSON.parse(figure.dataset.example ?? '{}') as Embed;
@@ -398,6 +485,25 @@ export async function mount(figure: HTMLElement) {
   const ring = figure.querySelector<HTMLElement>('[data-reach]');
   if (!canvas || !cover || !play)
     throw new Error('The example figure has no canvas, cover or play.');
+
+  const { steps } = embed;
+  let values = embed.values;
+  let held: Built | undefined;
+  let panel: Panel | undefined;
+  /** Gives the held scene the values it lacks, and shows them on the controls. */
+  const restore = () => {
+    const settings = held?.scene.settings;
+    if (!settings) return;
+    apply(settings, values, write);
+    panel?.sync();
+  };
+  // Before the scene is there, a step chooses what it starts from
+  const leave =
+    steps &&
+    stepsFor(figure, steps, (step) => {
+      values = { ...values, ...steps[step] };
+      restore();
+    });
 
   const curtain = veil(canvas.parentElement ?? figure, {
     owner: figure,
@@ -410,14 +516,13 @@ export async function mount(figure: HTMLElement) {
     note(figure, gpu.why);
     cover.textContent = '';
     curtain.rest();
+    // Without a scene there are no controls to show
+    figure.querySelector('[data-action=controls]')?.remove();
     return;
   }
 
   const loading = pageLoading((text) => (cover.textContent = text));
   let drawn = 0;
-  let values = embed.values;
-  let held: Built | undefined;
-  let follow: (() => void)[] | undefined;
   let filmFor: ReturnType<typeof camerasFor> | undefined;
 
   const stop = (error: unknown) => {
@@ -427,6 +532,7 @@ export async function mount(figure: HTMLElement) {
     fail(figure, error);
   };
   const again = () => shown.redraw();
+  const write = writerFor(() => held?.scene.settings, again, stop);
 
   const shown = live(
     figure,
@@ -455,28 +561,34 @@ export async function mount(figure: HTMLElement) {
           } else again();
           return;
         }
-        for (const each of follow ?? []) each();
+        for (const each of panel?.follow ?? []) each();
       },
 
       ready({ built }) {
         held = built;
         const { scene, controls } = built;
-        if (!follow) {
-          follow = controlsFor(
+        if (!panel) {
+          const strip = figure.querySelector<HTMLElement>('[data-controls]');
+          panel = controlsFor(
             figure,
-            play,
+            (...made) => (strip ? strip.append(...made) : play.after(...made)),
             controls,
             scene.settings,
             () => held?.scene.settings,
             again,
-            stop,
+            (name, value) => {
+              leave?.(name);
+              write(name, value);
+            },
           );
           filmFor = camerasFor(embed.key, play, stop);
           const { pointing } = scene;
           if (ring && pointing?.reach !== undefined) {
-            follow.push(() => fitRing(ring, held?.scene.pointing?.reach ?? 0));
+            panel.follow.push(() => fitRing(ring, held?.scene.pointing?.reach ?? 0));
           }
         }
+        // A step the reader chose while this scene was being built
+        if (steps) restore();
         const filming = new AbortController();
         let listening: Disposable;
         try {

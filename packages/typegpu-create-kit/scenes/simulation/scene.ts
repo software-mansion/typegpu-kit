@@ -59,7 +59,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     pitch: 0.6,
   });
   const sim = clock.fixedStep({ step: 1 / 60 });
-  const motes = particles.create(root, view, {
+  const motes = particles.create(root, {
     capacity: MOTES,
     step: sim.step,
     update: swirl,
@@ -67,17 +67,19 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     settings: { gravity: [0, 0, 0], drag: 0 },
   });
   motes.burst({ count: MOTES, position: [0, 0, 0], size: 0.05, life: 1e9 });
-  const scene = passes
-    .create(root, surface, { clear: [0.004, 0.006, 0.016, 1] })
-    .pipe(view.inject());
+  const scene = passes.create(root, {
+    color: surface,
+    clearColor: [0.004, 0.006, 0.016, 1],
+    camera: view,
+  });
   const shown = scene.add(motes.drawing);
-  await pipelines.compile([scene]);
+  await pipelines.compile([motes, scene]);
   return {
     view,
     frame(frame: Frame) {
       view.update(frame.dt);
       const compute = frame.encoder.beginComputePass();
-      motes.spawn(compute);
+      motes.spawn(compute, frame);
       for (let steps = sim.update(frame.dt); steps > 0; steps--) motes.step(compute);
       motes.compact(compute, sim.ahead);
       compute.end();

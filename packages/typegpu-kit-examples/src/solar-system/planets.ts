@@ -1,7 +1,7 @@
 import {
   cameras,
   pipelines,
-  type CameraBase,
+  type OrbitCamera,
   instances,
   lines,
   materials,
@@ -252,7 +252,7 @@ const sunlit = (material: shading.Material, point: shading.Point) => {
  * Draws the sun, the planets, Saturn's ring, the Moon and each planet's orbit. One kernel a frame
  * moves the bodies, which other modules read through `inject()`.
  */
-export function createPlanets(root: TgpuRoot, view: CameraBase, size: SizeSource) {
+export function createPlanets(root: TgpuRoot, view: OrbitCamera, size: SizeSource) {
   const placed = root.createBuffer(d.arrayOf(Body, BODIES)).$usage('storage');
   const placement = byStage(placed);
   const inject: Inject = (cfg) => cfg.with(bodies, placement);
@@ -330,7 +330,8 @@ export function createPlanets(root: TgpuRoot, view: CameraBase, size: SizeSource
   });
   const moving = root.pipe(inject).createComputePipeline({ compute: move });
 
-  const picks = picker.create(root, view, {
+  const picks = picker.create(root, {
+    camera: view,
     capacity: PLANETS.length,
     size,
     position: (i) => {

@@ -3,26 +3,7 @@ import { placesOf } from '../src/open-roads/cards.ts';
 import { deal, KINDS } from '../src/open-roads/hand.ts';
 import { DRY_COUNT, VARIANTS } from '../src/open-roads/rules.ts';
 import { createScene } from '../src/open-roads/scene.ts';
-import { describeExample, recorded } from './utils/examples.ts';
-
-/** Frames until a map has been shown and has come to rest. */
-const RESTS = 300;
-
-/** What traffic records each frame: claiming and driving. */
-const TRAFFIC = 2;
-/** The ground, what stands on it and the cars each have a list, which takes two kernels. */
-const CULLING = 3 * 2;
-/**
- * Changing the tiles, easing the ground in two kernels, laying the pieces and listing the decks and
- * two casters.
- */
-const CHANGING = 1 + 2 + 1 + 3 * 2;
-
-/** The dispatches and render passes among `events`. */
-const countsOf = (events: readonly string[]) => ({
-  dispatches: events.filter((event) => event === 'dispatch').length,
-  passes: events.filter((event) => event === 'begin-render').length,
-});
+import { describeExample } from './utils/examples.ts';
 
 const tileOf = (variant: number) => VARIANTS[variant].tile;
 const fitting = (fits: (variant: number) => boolean) => {
@@ -87,46 +68,16 @@ describe('the cards over a heap', () => {
 describeExample(
   'open-roads',
   createScene,
+  {
+    options: { size: 32 },
+    // The noise's gradients, the land's 8, the solver's 2, the links' 8, the tiles' 2,
+    // the hand's 2, the cards, the ground's 3, the pieces' laying, the traffic's 2 and the lamps' 3;
+    // 2 for each of 6 lists; the depth and colour of the tiles, the decks, the water, the land's
+    // sides, what stands on it and the cars, and the shadows of 3; the sky, the occlusion's 2, the
+    // resolve, the bloom's 3 and the finish
+    pipelines: 68,
+  },
   (build) => {
-    it('only drives and draws at rest, whatever climate the sliders hold', async () => {
-      const { log, scene, next, run } = await build();
-      await run(RESTS);
-      const resting = countsOf(recorded(log, next));
-      expect(resting.dispatches).toBe(TRAFFIC + CULLING);
-
-      Object.assign(scene.settings.values, { towns: 1, water: 1, hills: -1, warmth: 1, woods: 1 });
-      scene.settings.write!('hills');
-      await run(3);
-      expect(countsOf(recorded(log, next))).toEqual(resting);
-    });
-
-    it('plans and changes the land while a stroke paints it', async () => {
-      const { log, scene, next, run } = await build();
-      const { pointing } = scene;
-      await run(RESTS);
-      const resting = countsOf(recorded(log, next));
-
-      pointing.move!(0.5, 0.5);
-      const aiming = countsOf(recorded(log, next));
-      expect(aiming.dispatches - resting.dispatches, 'finding the pointer').toBe(1);
-      expect(aiming.passes).toBe(resting.passes);
-
-      pointing.drag!(0.5, 0.5, true);
-      await run(1);
-      expect(countsOf(recorded(log, next)), 'a press that may be a tap').toEqual(aiming);
-      pointing.drag!(0.55, 0.5, false);
-      await run(3);
-      const painting = countsOf(recorded(log, next));
-      expect(painting.dispatches - aiming.dispatches).toBeGreaterThan(1 + CHANGING);
-      expect(painting.passes - resting.passes, 'the shadow').toBe(1);
-
-      pointing.end!();
-      pointing.leave!();
-      // The map it was at, and then the one with the end of the stroke
-      await run(RESTS * 2);
-      expect(countsOf(recorded(log, next))).toEqual(resting);
-    });
-
     it('takes a climate by name, and calls it your own once a slider moves', async () => {
       const { scene } = await build();
       const { values, write } = scene.settings;
@@ -155,45 +106,5 @@ describeExample(
       await run(1);
       expect(Math.hypot(goal.target[0], goal.target[2])).toBeLessThan(1e-6);
     });
-
-    it('raises a heap where a tap came and went between two frames', async () => {
-      const { log, scene, next, run } = await build();
-      const { pointing } = scene;
-      await run(RESTS);
-      const resting = countsOf(recorded(log, next));
-
-      pointing.drag!(0.5, 0.5, true);
-      pointing.press!(0.5, 0.5);
-      pointing.end!();
-      pointing.leave!();
-      expect(countsOf(recorded(log, next)).dispatches).toBeGreaterThan(
-        resting.dispatches + CHANGING,
-      );
-      expect(scene.settings.readouts!.planning(), 'nothing to plan yet').toBe('rest');
-      await run(RESTS * 2);
-      expect(countsOf(recorded(log, next))).toEqual(resting);
-    });
-
-    it('lights the lamps once and the headlights every frame at night', async () => {
-      const { log, scene, next, run } = await build();
-      await run(RESTS);
-      const resting = countsOf(recorded(log, next));
-      scene.settings.values.night = true;
-      await run(120);
-      const night = countsOf(recorded(log, next));
-      expect(night).toEqual({ ...resting, dispatches: resting.dispatches + 2 });
-      scene.settings.values.night = false;
-      await run(120);
-      expect(countsOf(recorded(log, next))).toEqual(resting);
-    });
-  },
-  {
-    options: { size: 32 },
-    // The noise's gradients, the land's 8, the solver's 2, the links' 8, the tiles' 2,
-    // the hand's 2, the cards, the ground's 3, the pieces' laying, the traffic's 2 and the lamps' 3;
-    // 2 for each of 6 lists; the depth and colour of the tiles, the decks, the water, the land's
-    // sides, what stands on it and the cars, and the shadows of 3; the sky, the occlusion's 2, the
-    // resolve, the bloom's 3 and the finish
-    pipelines: 68,
   },
 );

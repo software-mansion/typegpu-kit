@@ -2,10 +2,26 @@ import * as cameras from '../cameras.ts';
 import * as passes from '../passes.ts';
 import * as pipelines from '../pipelines.ts';
 import { byStage, type Inject } from '../inject.ts';
-import { type CameraBase } from '../cameras.ts';
 import { d, std, tgpu, type StorageFlag, type TgpuBuffer, type TgpuRoot } from 'typegpu';
 import type { Font } from './font.ts';
 import * as typeset from './typeset.ts';
+export {
+  create as font,
+  Glyph,
+  metrics,
+  read,
+  type Baked,
+  type Font,
+  type FontData,
+  type GlyphData,
+  type Metrics,
+} from './font.ts';
+export {
+  create as typesetter,
+  type Layout,
+  type Options as TypesetOptions,
+  type Typesetter,
+} from './typeset.ts';
 
 /**
  * This schema holds a label anchor and colour. The CPU and kernels can change both without
@@ -14,7 +30,7 @@ import * as typeset from './typeset.ts';
 export const Label = d.struct({
   /**
    * Holds the world-space anchor. For screen text, x and y use pixels from the top-left of the
-   * region the pass draws, and z is depth from 0 to 1.
+   * region the pass draws. Depth z runs from 0 (nearest) to 1 (farthest), even with reversed depth.
    */
   position: d.vec3f,
   /** Holds linear colour and opacity. */
@@ -101,7 +117,8 @@ export const screen = (position: d.v3f, offset: d.v2f): d.v4f => {
   'use gpu';
   const view = passes.viewport.$;
   const pixel = position.xy + d.vec2f(offset.x, -offset.y) * view.pixelRatio;
-  return d.vec4f((pixel / view.size) * d.vec2f(2, -2) + d.vec2f(-1, 1), position.z, 1);
+  const z = passes.reversed.$ ? 1 - position.z : position.z;
+  return d.vec4f((pixel / view.size) * d.vec2f(2, -2) + d.vec2f(-1, 1), z, 1);
 };
 
 /** Places text at a world point with constant screen size. `em` uses points. */
@@ -163,7 +180,7 @@ export interface Options {
    * its own. Screen text needs no camera. Default none, which requires camera-dependent text to
    * use a description that injects a camera.
    */
-  readonly camera?: CameraBase;
+  readonly camera?: cameras.View;
   /**
    * Returns premultiplied colour for a fragment. Default the label colour over the glyph with
    * one pixel of antialiasing at its edge.
@@ -171,10 +188,10 @@ export interface Options {
    */
   readonly shade?: (fragment: Fragment) => d.v4f;
   /**
-   * Selects `over` for text that covers the background, `add` for glowing text, `translucent` for
-   * the passes' translucency targets, or a custom blend state. Default `over`.
+   * Selects `over` for text that covers the background, `add` for glowing text, or a custom blend
+   * state. Default `over`.
    */
-  readonly blend?: 'over' | 'add' | 'translucent' | GPUBlendState;
+  readonly blend?: 'over' | 'add' | GPUBlendState;
   /** Sets the drawing pipeline label. Default `text`. */
   readonly label?: string;
 }
@@ -230,7 +247,6 @@ export interface TextSet extends Disposable {
  *
  * @injects member `move`, `setLabel`, `setQuad`, `quadAt` and `erase`, which write its own
  * buffers in any pipeline
- * @owns 2 buffers, a sampler: the quads and the labels
  * @binds 3 storage, 1 uniform: the drawing, the quads, the labels and the font's glyphs, and
  * `passes.viewport` with `text.screen` or `text.pinned`
  * @binds 1 storage: `move` or `setLabel`, the labels
@@ -441,9 +457,7 @@ export function create(root: TgpuRoot, font: Font, options: Options): TextSet {
       at,
       pixelOf,
       color: passes.shaded,
-      ...(blend === 'translucent'
-        ? { translucent: true }
-        : { blend: typeof blend === 'string' ? pipelines.blend[blend] : blend }),
+      blend: typeof blend === 'string' ? pipelines.blend[blend] : blend,
       depthStencil: { depthWriteEnabled: false },
       flat: ['bounds', 'color'],
       primitive: { topology: 'triangle-strip' },

@@ -6,7 +6,12 @@ import { recordingRoot } from '../src/testing.ts';
 
 const Item = d.struct({ position: d.vec3f });
 
-function setup(options: Partial<grid.Options<typeof Item>> = {}, workgroups?: number) {
+function setup(
+  options: Partial<
+    Extract<grid.Options<typeof Item>, { capacity: number; item: typeof Item }>
+  > = {},
+  workgroups?: number,
+) {
   const recording = recordingRoot({
     limits: workgroups ? { maxComputeWorkgroupsPerDimension: workgroups } : {},
   });
@@ -80,6 +85,32 @@ describe('grid', () => {
     expect(sorted.recording.log.events).toEqual(around(...Array<string>(4).fill('dispatch')));
   });
 
+  it('allocates the four block buffers only on request', () => {
+    const plain = setup();
+    const blocked = setup({ blocks: true });
+    step(plain.root, plain.cells);
+    step(blocked.root, blocked.cells);
+    expect(blocked.recording.log.counts().buffers - plain.recording.log.counts().buffers).toBe(4);
+    expect(() => plain.cells.dispatchBlocks({ dispatchWorkgroupsIndirect() {} })).toThrow('blocks');
+    expect(plain.cells.sorted.capacity).toBe(256);
+    expect(plain.cells.sorted.workgroupSize).toBe(64);
+  });
+
+  it('accepts one live source or dense list and rejects mixed inputs', () => {
+    const { root } = recordingRoot();
+    const common = { low: d.vec3f(), size: d.vec3f(2), sight: 1, position: () => d.vec3f() };
+    const list = { capacity: 2, count: () => 1, slot: () => 99 };
+    const live = { capacity: 100, alive: () => true };
+    expect(() => {
+      // @ts-expect-error -- a list supplies its own capacity and slots
+      grid.create(root, { ...common, list, ...live });
+    }).toThrow('either list or a live source');
+    expect(() => {
+      // @ts-expect-error -- dense inputs use list
+      grid.create(root, { ...common, rows: list });
+    }).toThrow('spread `...table.live()`');
+  });
+
   it('lets a kernel walk it with nothing piped', () => {
     const { root, cells } = setup();
     const probe = tgpu.computeFn({ workgroupSize: [1] })(() => {
@@ -100,6 +131,10 @@ describe('grid', () => {
     const places = root.createReadonly(d.arrayOf(d.vec3f, 256));
     const cells = grid.create(root, {
       capacity: 256,
+      alive: () => {
+        'use gpu';
+        return true;
+      },
       low: d.vec3f(-4, 0, -4),
       size: d.vec3f(8, 2, 8),
       sight: 1,
@@ -181,8 +216,29 @@ describe('grid', () => {
   it('refuses a sight of 0 and a capacity past the device, but sorts a box of more cells', () => {
     expect(() => setup({ sight: 0 })).toThrow('grid.create: `sight` must be above 0, got 0.');
     expect(() => setup({ capacity: 257 }, 4)).toThrow('The largest capacity it allows is 256.');
-    // 16 lines and 16 blocks, while only those holding items are dispatched
-    const { root, cells } = setup({ size: d.vec3f(16, 2, 16) }, 4);
+    const size = d.vec3f(16, 2, 16);
+    expect(() => setup({ size }, 4)).toThrow('occupied lines');
+    expect(() => setup({ size, blocks: true, binning: grid.radix }, 4)).toThrow('listed blocks');
+    // At most four lines can hold items, even in a box of many more cells.
+    const { root, cells } = setup({ size, capacity: 4 }, 4);
     step(root, cells);
   });
+});
+
+it('checks cell storage and the aligned item copies before allocating buffers', () => {
+  const { root, log } = recordingRoot({ limits: { maxStorageBufferBindingSize: 100 } });
+  const options = {
+    capacity: 8,
+    low: d.vec3f(),
+    sight: 1,
+    position: () => d.vec3f(),
+    alive: () => true,
+  };
+  expect(() => grid.create(root, { ...options, size: d.vec3f(3) })).toThrow(
+    'cell ranges takes 216 bytes',
+  );
+  expect(() =>
+    grid.create(root, { ...options, size: d.vec3f(1), item: d.vec3f, itemOf: options.position }),
+  ).toThrow('item copies takes 128 bytes');
+  expect(log.counts().buffers).toBe(0);
 });

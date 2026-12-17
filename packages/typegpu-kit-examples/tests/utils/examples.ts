@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { frames, gltf, type Frames, type Surface, type images } from '@typegpu/kit';
+import { frames, type Frames, type Surface, type images } from '@typegpu/kit';
+import * as gltf from '@typegpu/kit/gltf';
 import {
   offscreenSurface,
   recordingRoot,
@@ -20,10 +21,64 @@ import type { Camera, Ui } from '../../src/ui.ts';
 const packageRoot = fileURLToPath(new URL('../../', import.meta.url));
 const require = createRequire(import.meta.url);
 
-/** Reads a file the package ships from disk, by path from its `src/`. */
+const OFFLINE_LOD_META = JSON.stringify({
+  lodLevels: 1,
+  filenames: ['0_0/meta.json'],
+  tree: {
+    bound: { min: [-6, -6, -3], max: [18, 6, 15] },
+    lods: { 0: { file: 0, offset: 0, count: 1 } },
+  },
+});
+
+const OFFLINE_UNIT_META = JSON.stringify({
+  version: 3,
+  count: 1,
+  means: { mins: [-1, -1, -1], maxs: [1, 1, 1], files: ['means_l.webp', 'means_u.webp'] },
+  scales: { codebook: Array.from({ length: 256 }, () => -3), files: ['scales.webp'] },
+  quats: { files: ['quats.webp'] },
+  sh0: { codebook: Array.from({ length: 256 }, () => 0), files: ['sh0.webp'] },
+});
+
+/** Reads a file the package ships from disk, or a local `/splats/...` asset from docs `public/`. */
 export const readFromDisk: Read = async (path) => {
-  const bytes = await readFile(`${packageRoot}src/${path}`);
-  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+  const file = path.startsWith('/')
+    ? `${packageRoot}../../apps/typegpu-kit-docs/public${path}`
+    : `${packageRoot}src/${path}`;
+  try {
+    const bytes = await readFile(file);
+    return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+  } catch (error) {
+    if (
+      path.startsWith('/splats/') &&
+      error instanceof Error &&
+      'code' in error &&
+      error.code === 'ENOENT'
+    ) {
+      // Allow headless CI unit tests to run streamed examples end-to-end without downloading 200 MB of captures
+      if (path.endsWith('/lod-meta.json')) {
+        const bytes = new TextEncoder().encode(OFFLINE_LOD_META);
+        return bytes.buffer.slice(
+          bytes.byteOffset,
+          bytes.byteOffset + bytes.byteLength,
+        ) as ArrayBuffer;
+      }
+      if (path.endsWith('/meta.json')) {
+        const bytes = new TextEncoder().encode(OFFLINE_UNIT_META);
+        return bytes.buffer.slice(
+          bytes.byteOffset,
+          bytes.byteOffset + bytes.byteLength,
+        ) as ArrayBuffer;
+      }
+      if (path.endsWith('.webp')) {
+        return new ArrayBuffer(1);
+      }
+      throw new Error(
+        `Missing local splat asset ${path}. Run \`pnpm fetch:splats\` to download it.`,
+        { cause: error },
+      );
+    }
+    throw error;
+  }
 };
 
 /** Reads a font the kit ships from its package. */
@@ -58,35 +113,6 @@ export const fromDisk: Loading = {
   decode: white,
   draco: dracoFromDisk,
 };
-
-/** A render pass recording `draws`. */
-export const pass = (...draws: string[]) => ['begin-render', ...draws, 'end-render'];
-
-/** A compute pass recording `count` dispatches. */
-export const compute = (count = 1) => [
-  'begin-compute',
-  ...Array<string>(count).fill('dispatch'),
-  'end-compute',
-];
-
-/** What `bloom.record` records: six levels down and five up, a draw each. */
-export const BLOOM = Array.from({ length: 11 }, () => pass('draw')).flat();
-
-/**
- * What a neighbour grid's `sort` records with its default binning: emptying the last sort's ranges,
- * counting, sizing, reserving, scattering, finding the ranges and copying the items.
- */
-export const SORTING = [
-  'dispatch-indirect',
-  'dispatch',
-  'dispatch',
-  'dispatch-indirect',
-  'dispatch',
-  'dispatch',
-  'dispatch-indirect',
-];
-
-export { recorded } from '../../../typegpu-kit/tests/recorded.ts';
 
 /** Lets readbacks started in a frame map. */
 export const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -167,8 +193,8 @@ export interface Contract<O = object> {
 export function describeExample<O, S extends ExampleScene>(
   key: string,
   createScene: CreateScene<O, S>,
-  body: (build: (options?: Partial<O>) => Promise<Built<S>>) => void,
   contract: Contract<O>,
+  body?: (build: (options?: Partial<O>) => Promise<Built<S>>) => void,
 ) {
   const example = exampleOf(key);
 
@@ -285,19 +311,8 @@ export function describeExample<O, S extends ExampleScene>(
       await run(1);
     });
 
-    body(build);
+    body?.(build);
   });
-}
-
-/** The WGSL of a scene built with the page's defaults on a device with `features`. */
-export async function shadersWith(
-  createScene: (root: TgpuRoot, surface: Surface) => ExampleScene | Promise<ExampleScene>,
-  features: GPUFeatureName[],
-) {
-  const { root, log } = recordingRoot({ features });
-  const surface = offscreenSurface(root, { width: 64, height: 36, format: 'bgra8unorm' });
-  (await createScene(root, surface)).destroy?.();
-  return log.shaders.join('\n');
 }
 
 /**
@@ -315,6 +330,26 @@ async function checkUi(ui: Ui, bound: Readonly<Record<string, unknown>>, next: (
       expect(typeof (handler as () => unknown)(), name).toBe('string');
     } else if (element.kind === 'image') {
       (handler as (picture: object) => void)({ width: 2, height: 2, pixels });
+      next();
+      await settle();
+    } else if (element.kind === 'file') {
+      const sample = new Uint8Array(32);
+      const view = new DataView(sample.buffer);
+      view.setFloat32(12, 0.05, true);
+      view.setFloat32(16, 0.05, true);
+      view.setFloat32(20, 0.05, true);
+      sample[24] = 180;
+      sample[25] = 200;
+      sample[26] = 140;
+      sample[27] = 240;
+      sample[28] = 255;
+      sample[29] = 128;
+      sample[30] = 128;
+      sample[31] = 128;
+      await (handler as (picked: { name: string; bytes: Uint8Array }) => void | Promise<void>)({
+        name: 'sample.splat',
+        bytes: sample,
+      });
       next();
       await settle();
     } else if (element.kind === 'camera') {

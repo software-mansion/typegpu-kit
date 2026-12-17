@@ -7,12 +7,13 @@ const TINT = d.vec4f(0.6, 1.8, 3, 1);
 /** The ripple How the kit works builds, drawn with or without the glow it adds. */
 export async function createScene(root: TgpuRoot, surface: Surface) {
   const screen = targets.create(root, surface, { hdr: { format: 'rgba16float', sampled: true } });
-  const hdr = () => screen.textures.hdr;
+  const hdr = screen.hdr;
   const aspect = root.createUniform(d.f32);
   const measure = () => {
-    const [width, height] = screen.textures.hdr.props.size;
+    const [width, height] = screen.hdr.output.props.size;
     aspect.write(width! / height!);
   };
+  screen.fit();
   measure();
   const phase = root.createMutable(d.f32);
 
@@ -67,7 +68,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
         compute.end();
       }
 
-      const pass = frame.encoder.beginRenderPass({ colorAttachments: { view: screen.views.hdr } });
+      const pass = frame.encoder.beginRenderPass({ colorAttachments: { view: screen.hdr.view } });
       pass.setPipeline(drawing);
       pass.draw(3);
       pass.end();

@@ -1,7 +1,7 @@
 import {
   clock,
   finish,
-  fxaa,
+  post,
   pipelines,
   readback,
   targets,
@@ -44,7 +44,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     tone: tone.neutral,
     settings: { exposure: 0.85, vignette: 0.2 },
   });
-  const smooth = fxaa.create(root, { format: surface.format, source: () => display.textures.ldr });
+  const smooth = post.fxaa(root, { format: surface.format, source: display.ldr });
   const sim = clock.fixedStep({ step: STEP, maxSteps: 2 });
   const alive = readback.create(root, water.sim.buffer, { hz: 4, decode: (s) => s.alive });
 
@@ -188,7 +188,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       render.record(pass);
       pass.end();
       display.fit();
-      final.record(frame, display.views.ldr);
+      final.record(frame, display.ldr.view);
       smooth.record(frame, surface.view(frame));
       alive.capture(frame);
       restarting = false;

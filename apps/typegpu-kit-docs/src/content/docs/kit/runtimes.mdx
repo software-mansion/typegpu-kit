@@ -1,0 +1,138 @@
+---
+title: Runtimes
+description: Worker runtimes, display vsync relays and cross-runtime values for running WebGPU scenes off the React Native JS thread.
+modules: [kit/runtimes]
+---
+
+import Rules from '../../../components/site/Rules.astro';
+
+`@typegpu/kit/native/runtimes` provides runtime creation, scheduling and cross-runtime calls. Hosted code uses the kit's normal API on its own runtime.
+
+| Piece                           | What it does                                                                                                                     |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `runtimes.worker()`             | A runtime with WebGPU, whose zero-delay timers wait 2 ms, so react-native-webgpu's pump can't spin it                            |
+| `runtimes.vsync(runtime)`       | Frames for a worker at the display's vsync, relayed from the UI runtime; a worker's own `requestAnimationFrame` is a 16 ms timer |
+| `runtimes.own(runtime, create)` | Keeps a value on its runtime, reached by closures that run there, and catches what they throw                                    |
+| `runtimes.cell(fields)`         | Numbers and flags any runtime writes and reads without a lock or a wait for the UI thread                                        |
+| `runtimes.post(fn)`             | Calls `fn` on React Native with its arguments copied first                                                                       |
+| `runtimes.callable(fn)`         | Runs a worklet where it is called, and any other function through `post`                                                         |
+| `hosting.local(create)`         | The same handle as `own` on the calling thread, without worklets: the JS thread, the web and tests                               |
+| `runtimes.camera(runtime)`      | VisionCamera frames for a [video feed](/kit/video/#sources) on `runtime`, handed over from the camera thread                     |
+
+Start a scene on a worker:
+
+```ts twoslash title="blockfall-host.ts"
+// @filename: scene.ts
+import type { Frame, Surface } from '@typegpu/kit';
+import type { TgpuRoot } from 'typegpu';
+export declare function createScene(
+  root: TgpuRoot,
+  surface: Surface,
+  options: { onScore: (score: number) => void },
+): Promise<{ frame(frame: Frame): void; destroy?(): void; game: { drop(): void } }>;
+// @filename: blockfall-host.ts
+// ---cut---
+import { animate, create as createFrames } from '@typegpu/kit/frames';
+import { surface as canvasSurface } from '@typegpu/kit/native';
+import * as runtimes from '@typegpu/kit/native/runtimes';
+import { tgpu } from 'typegpu';
+import { createScene } from './scene.ts';
+
+const worker = runtimes.worker();
+const display = runtimes.vsync(worker);
+
+export interface Start {
+  readonly device: GPUDevice;
+  readonly context: GPUCanvasContext & { present(): void };
+  readonly size: { readonly width: number; readonly height: number };
+  readonly pixelRatio: number;
+  readonly onScore: (score: number) => void;
+}
+
+export function startBlockfall(start: Start) {
+  const { device, context, size, pixelRatio } = start;
+  const options = { onScore: runtimes.post(start.onScore) };
+
+  return runtimes.own(
+    worker,
+    async () => {
+      'worklet';
+      const root = tgpu.initFromDevice({ device });
+      const surface = canvasSurface(root, { getContext: () => context }, { pixelRatio });
+      surface.resize(size.width, size.height);
+
+      const scene = await createScene(root, surface, options);
+      const loop = createFrames(root, (frame) => scene.frame(frame));
+      const animation = animate(loop, { surface, schedule: display, onError: console.error });
+
+      const destroy = () => {
+        animation.destroy();
+        loop.destroy();
+        scene.destroy?.();
+        surface.destroy();
+        root.destroy();
+      };
+      return { scene, surface, destroy };
+    },
+    { onError: console.error },
+  );
+}
+```
+
+```ts title="App.tsx"
+const pixelRatio = PixelRatio.get();
+const blockfall = startBlockfall({ device, context, size, pixelRatio, onScore: setScore });
+
+blockfall.send(({ scene }) => {
+  'worklet';
+  scene.game.drop();
+});
+```
+
+<Rules>
+
+- **Any value** `own` keeps whatever `create` returns, built with the same setup as a web page.
+- **Named imports** let worklets load `createScene`, `createFrames`, `animate` and `tgpu` with their shaders on the worker; a namespace import is copied and uncallable there.
+- **Sends** made while `create` runs wait for it. `send` is a worklet, so a gesture on the UI runtime sends straight to the worker. It reuses cached argument copies, so send a new object, not a mutated one. `run` awaits an async closure on the value's runtime. Errors from `create`, sent closures or scheduling reach `onError`.
+
+</Rules>
+
+## Frames on a worker
+
+`vsync(worker)` relays the UI runtime's display link: a requested frame runs at the next vsync, skipped while the previous one runs, which `missed()` counts. A cancelled or replaced request drops its relayed frame. With nothing requested the relay stops asking the display, and `destroy` stops it. Pass it to `animate` as `schedule`, in place of `requestAnimationFrame`, as a test passes one it steps by hand.
+
+## Values between runtimes
+
+```ts
+const pointer = runtimes.cell({ x: 0, y: 0, down: false });
+
+// a gesture on the UI runtime
+pointer.write({ x: event.x, y: event.y });
+
+// the scene's frame, on the worker; `here` is an object the scene made once
+pointer.read(here);
+```
+
+- A cell is one synchronizable per field, read without a lock or allocation, one field at a time, so a read can mix two writes: fine for pointers and sticks, not for a transform.
+- It holds the latest value only; send taps and keys through `send`, which queues them.
+- `post(fn)` calls React Native code with arguments copied at each call. Worklet callbacks run on the calling runtime.
+
+## With code you already have
+
+`own(worker, createRenderer)` and `vsync` hold and pace a renderer of your own, on any runtime, without `frames` or a kit scene, and `own(worker, warm)` compiles pipelines into Dawn's shared cache while the UI runtime draws. @typegpu/react's transferred resources keep working. Gesture worklets write cells or call `send`; a Reanimated shared value read on a worker waits for the UI thread.
+
+## Testing
+
+A test builds the scene on `recordingRoot()`, with `local` for the same `Owned` on its thread and a hand-stepped schedule. `local`, `Owned` and the scene types live in [`@typegpu/kit/hosting`](/kit/web/#a-host-of-your-own), free of React Native, so no worklets mock is needed; `native/runtimes` and `native/host` import worklets, and only `native/react` React. A scene reading a cell takes any object with its `read` and `write`:
+
+```ts
+const values = { x: 0, active: false };
+const input = {
+  read: (into: typeof values) => Object.assign(into, values),
+  write: (next: Partial<typeof values>) => void Object.assign(values, next),
+};
+```
+
+## Limits
+
+- A cell has no version, so a read can't tell it mixed two writes. Worklets can't destroy runtimes; see [what it costs](/kit/native/#what-it-costs).

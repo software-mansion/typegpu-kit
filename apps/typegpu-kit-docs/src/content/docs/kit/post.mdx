@@ -1,0 +1,69 @@
+---
+title: Post effects
+description: Full-screen passes that read a picture, for an effect of your own or FXAA on stepped edges.
+modules: [kit/post]
+---
+
+import Hidden from '../../../components/album/Hidden.astro';
+import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
+
+Use `post.create` for a full-screen effect that chooses its own samples. Inside `fragment`, `post.texel()` gives one pixel in active picture coordinates. `post.sample(uv)` stops at the picture's edges.
+
+```ts twoslash
+import { d, type TgpuRoot } from 'typegpu';
+import { post, type Rendered } from '@typegpu/kit';
+declare const root: TgpuRoot, source: Rendered;
+// ---cut---
+const soften = post.create(root, {
+  source,
+  format: 'rgba16float',
+  fragment: (uv) => {
+    'use gpu';
+    const offset = d.vec2f(post.texel().x, 0);
+    return (post.sample(uv - offset) + post.sample(uv + offset)) * 0.5;
+  },
+});
+```
+
+Record it into a view with `soften.record(frame, view)`, or pass `target: screen.soft` instead of `format` and call `soften.record(frame)`, which follows the [target](/kit/targets/) and its region and, sampled, chains `soften` as a later `source`. Neither `post.create` nor `post.fxaa` needs `destroy()`. An effect needing only this pixel's colour fits in the [final pass](/kit/finish/#another-target) as a `post.Pixel`.
+
+## FXAA
+
+Where [MSAA](/kit/targets/) samples more per pass and [TAA](/kit/taa/) over frames, Timothy Lottes' FXAA 3.11 smooths the finished image's stepped edges in one full-screen pass.
+
+<Hidden card="raymarch">
+  <ExampleFigure
+    example="raymarch"
+    controls={['fxaa', 'speed']}
+    loupe
+    caption="Hold the pointer over an edge against the floor and toggle FXAA. The loupe shows stepped edges on the raymarched balls and cube, then the smoothed pixels."
+  />
+</Hidden>
+
+Draw the final pass into an `rgba8unorm` target, then draw it to the screen with FXAA:
+
+```ts twoslash
+import type { TgpuRoot } from 'typegpu';
+import { targets, type Frame, type Surface } from '@typegpu/kit';
+declare const root: TgpuRoot, surface: Surface, frame: Frame;
+// ---cut---
+import { post, finish } from '@typegpu/kit';
+
+const ldr = { format: 'rgba8unorm', sampled: true } as const;
+const screen = targets.create(root, surface, { hdr: targets.HDR, ldr });
+const final = finish.create(root, { format: 'rgba8unorm', source: screen.hdr });
+const smooth = post.fxaa(root, { format: surface.format, source: screen.ldr });
+
+screen.fit();
+// Draw the scene into screen.hdr here.
+final.record(frame, screen.ldr.view);
+smooth.record(frame, surface.view(frame));
+```
+
+- `record(frame, view)` takes the frame or an encoder; `smooth.draw(pass)` draws into a pass you opened, so a HUD drawn after it stays sharp.
+- FXAA reads display-range colour, so an `-srgb` source throws; an `-srgb` output works.
+- A source's `region`, below full [resolution](/kit/targets/#resolution-scale), comes along or can be overridden, stretched over the output.
+
+### Settings
+
+`smooth.settings` is a uniform to `patch`, as the [final pass](/kit/finish/#settings)'s is. Raise `edge` and `floor`, the least contrast FXAA smooths, to keep fine texture edges, and set `subpixel` to 0 to keep sub-pixel detail. Edge-search quality is FXAA 3.11's default.

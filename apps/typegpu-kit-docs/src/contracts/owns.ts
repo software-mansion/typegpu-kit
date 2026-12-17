@@ -22,7 +22,7 @@ const counting = new RegExp(
 );
 /** `targets`, `culling pipelines`: some, uncounted. */
 const some = new RegExp(`^(?:\\w+ )?(${noun})s$`);
-/** `a readback`, `a passes description`, `liveLists with \`lists\``. */
+/** `a readback`, `a passes description`, `lists with \`lists\``. */
 const naming = /^(?:an? )?([\w.]+)(?: description)?(?: ((?:when|unless|with) .+))?$/;
 
 /** One part of an `@owns` item, read. */

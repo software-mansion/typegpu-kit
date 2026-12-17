@@ -1,8 +1,9 @@
 import {
   cameras,
-  liveLists,
-  counters,
-  baker,
+  frames,
+  passes,
+  lists,
+  bindings,
   history,
   machines,
   mipmaps,
@@ -11,10 +12,10 @@ import {
   readback,
   sorter,
   table,
-  video,
   targets,
   images,
 } from '@typegpu/kit';
+import * as video from '@typegpu/kit/video';
 import * as grid from '@typegpu/kit/grid';
 import { d } from 'typegpu';
 import type { Fixtures } from './harness.ts';
@@ -37,7 +38,17 @@ const origin = () => {
 
 export const kit: Fixtures = {
   'kit/bindings': {
-    skip: 'its one bind group comes from `group()` on a pass; bindings.test counts it',
+    setup: (root) => {
+      const layout = bindings.layout({ count: { uniform: d.u32 } });
+      const count = root.createUniform(d.u32, 1);
+      root.unwrap(count.buffer);
+      return {
+        create: () => {
+          const shared = bindings.share(root, [layout.bind({ count })]);
+          return { frame: () => void root.unwrap(shared.group()) };
+        },
+      };
+    },
   },
 
   'kit/cameras': {
@@ -49,13 +60,13 @@ export const kit: Fixtures = {
     }),
   },
 
-  'kit/liveLists': {
+  'kit/lists': {
     setup: (root) => {
       const rows = table.create(root, Block, { capacity: 64 });
       rows.add(); // a live row, so compact has slots to test
       return {
         create: () => {
-          const live = liveLists.create(root, { ...rows.live(), draws: [{ vertexCount: 6 }] });
+          const live = lists.create(root, { ...rows.live(), draws: [{ vertexCount: 6 }] });
           return {
             frame: ({ encoder }) => {
               rows.flush();
@@ -70,10 +81,10 @@ export const kit: Fixtures = {
     },
   },
 
-  'kit/counters': {
+  'kit/readback.counters': {
     setup: (root) => ({
       create: () => {
-        const counts = counters.create(root, ['hit', 'miss']);
+        const counts = readback.counters(root, ['hit', 'miss']);
         return {
           frame: (frame) => {
             counts.capture(frame);
@@ -85,7 +96,16 @@ export const kit: Fixtures = {
     }),
   },
 
-  'kit/frames': { skip: "the checks' own loop; frames.test counts its submits" },
+  'kit/frames': {
+    setup: (root) => ({
+      create: () => {
+        const loop = frames.create(root, (frame) => {
+          frame.encoder.beginComputePass().end();
+        });
+        return { frame: (frame) => loop.run(frame.time), destroy: () => loop.destroy() };
+      },
+    }),
+  },
 
   'kit/grid': {
     setup: (root) => ({
@@ -141,7 +161,7 @@ export const kit: Fixtures = {
     },
   },
 
-  'kit/baker': {
+  'kit/images.baker': {
     setup: (root) => {
       const texture = root
         .createTexture({ size: [16, 16], format: 'rgba16float' })
@@ -149,7 +169,7 @@ export const kit: Fixtures = {
       root.unwrap(texture);
       return {
         create: () => {
-          const baking = baker.create(root, texture, {
+          const baking = images.baker(root, texture, {
             texel: (uv) => {
               'use gpu';
               return d.vec4f(uv, 0, 1);
@@ -186,10 +206,10 @@ export const kit: Fixtures = {
         });
         herd.start(3, Herd.graze);
         return {
-          frame: ({ encoder }) => {
+          frame: (frame) => {
             herd.send.startle(3);
-            const pass = encoder.beginComputePass();
-            herd.step(pass);
+            const pass = frame.encoder.beginComputePass();
+            herd.step(pass, frame);
             pass.end();
           },
           destroy: () => herd.destroy(),
@@ -199,7 +219,33 @@ export const kit: Fixtures = {
   },
 
   'kit/passes': {
-    skip: 'owns only the pipelines `add` builds; passes.test checks them with each renderer',
+    setup: (root, surface) => ({
+      create: () => {
+        const canvas = passes.create(root, { color: surface });
+        const triangle = canvas.add({
+          ...passes.fullScreen,
+          pixelOf: () => {
+            'use gpu';
+            return d.vec4f(1);
+          },
+          color: passes.output(d.vec4f, {
+            write: (pixel: d.v4f) => {
+              'use gpu';
+              return d.vec4f(pixel);
+            },
+          }),
+          draw: (pass) => pass.draw(3),
+        });
+        return {
+          frame: (frame) => {
+            const pass = canvas.begin(frame);
+            triangle.draw(pass);
+            pass.end();
+          },
+          destroy: () => canvas.destroy(),
+        };
+      },
+    }),
   },
 
   'kit/mipmaps': {
@@ -211,7 +257,7 @@ export const kit: Fixtures = {
       root.unwrap(texture);
       return {
         create: () => {
-          const smaller = mipmaps.create(root, texture, { combine: mipmaps.mean });
+          const smaller = mipmaps.create(root, { output: texture }, { combine: mipmaps.mean });
           return { frame: ({ encoder }) => smaller.record(encoder), destroy: () => {} };
         },
       };
@@ -223,7 +269,7 @@ export const kit: Fixtures = {
       const view = cameras.orbit(root, { size, target: [0, 0, 0], distance: 5 });
       return {
         create: () => {
-          const hits = picker.create(root, view, { capacity: 64, size, position: origin });
+          const hits = picker.create(root, { camera: view, capacity: 64, size, position: origin });
           return {
             frame: (frame) => {
               const pass = frame.encoder.beginComputePass();
@@ -246,7 +292,7 @@ export const kit: Fixtures = {
         const scene = timer.timer('scene');
         return {
           frame: (frame) => {
-            const pass = frame.encoder.beginComputePass({ timestampWrites: scene.writes() });
+            const pass = frame.encoder.beginComputePass({ timestampWrites: scene.writes(frame) });
             pass.end();
             timer.capture(frame);
           },

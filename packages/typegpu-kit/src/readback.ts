@@ -1,13 +1,16 @@
 import {
   d,
   readFromArrayBuffer,
+  std,
+  tgpu,
+  type StorageFlag,
   type TgpuBuffer,
   type TgpuCommandEncoder,
   type TgpuRoot,
 } from 'typegpu';
 import { cadence } from './clock.ts';
-import { onSettle } from './encoderSubmit.ts';
-import type { Frame, Outcome } from './frames.ts';
+import { encoderOf, identityOf, onSettle, type Frame, type Outcome } from './frames.ts';
+import type { Inject } from './inject.ts';
 import { staging } from './staging.ts';
 
 export interface Options {
@@ -18,7 +21,7 @@ export interface Options {
   readonly staging?: number;
   /**
    * Also captures for `latest` this many times per second on average, in the frame closest to each
-   * tick. An encoder alone has no clock, so each of its captures is due. Without a rate, only
+   * tick. Without a rate, only
    * `next()` and `request` cause captures. Default none.
    */
   readonly hz?: number;
@@ -67,7 +70,7 @@ export interface BytesOptions<T = ArrayBuffer> extends Options, Range {
 export interface Readback<T> extends Disposable {
   /** Reports the latest value read, or undefined before the first read and after `reset`. */
   readonly latest: T | undefined;
-  /** Gives the frame index or zero-based raw encoder number for `latest`, or -1 before a read. */
+  /** Gives the frame index for `latest`, or -1 before a read. */
   readonly latestFrame: number;
   /**
    * Returns `latest` once per completed copy, then undefined until the next copy completes. Each
@@ -92,9 +95,7 @@ export interface Readback<T> extends Disposable {
    * the copy after submission. Call after the pass that writes the buffer. A second call in the
    * same frame does nothing.
    */
-  capture(frame: Frame | TgpuCommandEncoder): void;
-  /** Maps a raw encoder's capture after you submit it. Pass `'discarded'` to retry its reads. */
-  pump(outcome?: Outcome): void;
+  capture(frame: Frame): void;
   /**
    * Clears `latest` and discards results from copies already recorded, such as after resetting the
    * source buffer. Reads waiting on those copies move to the next capture. With a frame, applies
@@ -125,8 +126,10 @@ const destroyedError = () => new Error('The readback was destroyed.');
  * buffers. Records one copy per capture. Throws unless `staging` is an integer above 0, `hz`, when
  * set, is finite and above 0, and `offset` and `size` are multiples of 4 that fit the buffer.
  *
- * @owns 3 buffers: staging buffers mapped in turn, as many as `staging`, each the size of the copy
- * @records one copy per source and one map after submit, even for a batch
+ * @owns staging buffers, a buffer with counters: one buffer per staging slot, three by default,
+ * plus the counters when you create them
+ * @records One copy per source and one map after submission. Capture counters after adding to
+ * them. In frame mode each capture clears the counters after copying.
  * @param source the buffer it copies
  * @returns a reader you capture into and destroy
  */
@@ -262,12 +265,11 @@ function createReader<T>(
   let latestSequence = -1;
   let takenSequence = -1;
   let sequence = 0;
-  // The first copy recorded after the last reset, and after one waiting for its submit
+  // The first copy recorded after the last reset
   let valid = 0;
-  let resetting = 0;
   let requested = false;
-  // Whether a scheduled copy was discarded, so the next capture is due early
-  let retry = false;
+  // The newest discarded copy still due, unless a later reset invalidates it
+  let retry = -1;
   let destroyed = false;
   // Count frame time even when captures are skipped
   let counted = 0;
@@ -320,17 +322,17 @@ function createReader<T>(
       // A copy from before a reset was not going to count, so there is nothing to recapture
       if (copy.sequence < valid) return;
       if (copy.requested) requested = true;
-      retry = rate !== undefined;
+      if (rate) retry = Math.max(retry, copy.sequence);
     },
   });
 
-  const reset = (outcome: Outcome = 'submitted') => {
-    if (outcome === 'discarded') return;
-    valid = resetting;
-    retry = false;
+  const reset = (boundary: number, outcome: Outcome) => {
+    if (outcome === 'discarded' || boundary < valid) return;
+    valid = boundary;
+    for (const copy of copies) if (copy.sequence < valid) handBack(copy);
+    if (latestSequence >= valid) return;
     latest = undefined;
     latestFrame = -1;
-    for (const copy of copies) if (copy.sequence < valid) handBack(copy);
   };
 
   const destroy = () => {
@@ -377,30 +379,183 @@ function createReader<T>(
       const i = ring.take(frame);
       if (i < 0) return;
 
-      let scheduled = rate !== undefined;
-      if (rate && 'encoder' in frame) {
+      let scheduled = false;
+      if (rate) {
         scheduled = rate.due(Math.max(0, frame.time - counted));
         counted = frame.time;
       }
-      if (!scheduled && !retry && !requested && waiting.length === 0) return;
+      if (!scheduled && retry < valid && !requested && waiting.length === 0) return;
 
       ring.copy(frame, i);
       const copy = copies[i];
       copy.sequence = sequence++;
-      copy.frame = ring.index;
+      copy.frame = frame.index;
       copy.requested = requested;
-      requested = retry = false;
+      requested = false;
+      retry = -1;
 
       for (let k = 0; k < waiting.length; k++) copy.readers.push(waiting[k]);
       waiting.length = 0;
     },
 
-    pump: ring.pump,
-
     reset(frame) {
-      resetting = sequence;
-      if (frame) onSettle(frame, reset);
-      else reset();
+      const boundary = sequence;
+      if (frame) onSettle(frame, (outcome) => reset(boundary, outcome));
+      else reset(boundary, 'submitted');
+    },
+
+    destroy,
+    [Symbol.dispose]: destroy,
+  };
+}
+
+export type CounterSchema = d.WgslArray<d.Atomic<d.U32>>;
+
+export interface CountersOptions {
+  /** Selects accumulated counters or counters for individual frames. Default `'total'`. */
+  readonly per?: 'total' | 'frame';
+  /** Reads counters for `take` and `latest` this many times per second on average. Default 30. */
+  readonly hz?: number;
+  /** Sets the number of readback staging buffers. Default 3. */
+  readonly staging?: number;
+}
+
+/** Maps each counter name to its count. */
+export type Counts<K extends string> = { readonly [name in K]: number };
+
+export interface Counters<K extends string> extends Disposable {
+  /** Lists the counter names in the order they were given. */
+  readonly names: readonly K[];
+  /** Fills `add` with these counters, as its default does. */
+  inject(): Inject;
+  /**
+   * Adds `amount` to a counter atomically in any shader, such as `contacts.add.stomps(1)`.
+   */
+  readonly add: { readonly [name in K]: (amount: number) => void };
+  /** Stores one `u32` per counter, in the order of `names`. */
+  readonly buffer: TgpuBuffer<CounterSchema> & StorageFlag;
+  /**
+   * Reports the latest counts read back. In total mode, these are totals since the last `clear`.
+   * In frame mode, they are counts from one captured frame. Undefined before the first read.
+   * Reuses one object and updates it in place.
+   */
+  readonly latest: Counts<K> | undefined;
+  /**
+   * Copies counters when a read is due, then clears them in frame mode. Record after the passes
+   * that add.
+   */
+  capture(frame: Frame): void;
+  /**
+   * Returns the increase in each counter since the last `take`, or the captured counts in frame
+   * mode. Returns each read once, then undefined until the next read arrives. Reuses one object
+   * and updates it in place.
+   */
+  take(): Counts<K> | undefined;
+  /**
+   * Resets all counters to 0, recorded into `target`, a frame or an encoder. Record before the
+   * passes that add. A frame drops earlier reads when its encoder submits.
+   */
+  clear(target: Frame | TgpuCommandEncoder): void;
+  /** Destroys the counters and readback. */
+  destroy(): void;
+}
+
+/**
+ * Keeps a counter for each named kind of event, and no details of one. Kernels add hits, kills,
+ * pickups or other events, and the CPU receives the increases a frame or two later. Requires at
+ * least one name, with no duplicates. Throws if names are invalid, `hz` is not finite and above 0, or
+ * `staging` is not an integer above 0.
+ *
+ * @injects member `add`, which adds to its own counters in any pipeline
+ * @binds 1 storage: `add`, the counters
+ * @param names one counter each
+ * @returns a set of counters you destroy
+ */
+export function counters<const K extends string>(
+  root: TgpuRoot,
+  names: readonly K[],
+  options: CountersOptions = {},
+): Counters<K> {
+  const { hz = 30, staging: slots = 3, per = 'total' } = options;
+  if (names.length === 0 || new Set(names).size !== names.length) {
+    throw new RangeError(
+      `readback.counters requires at least one name, with no duplicates. Got ${names.join(', ') || 'none'}.`,
+    );
+  }
+
+  const countersBuffer = root
+    .createBuffer(d.arrayOf(d.atomic(d.u32), names.length))
+    .$usage('storage');
+
+  // An accessor per set, filled with its own counters, so one kernel can add to several sets
+  const counting = countersBuffer.as('mutable');
+  const counts = tgpu.mutableAccessor(d.arrayOf(d.atomic(d.u32)), counting);
+  const inject: Inject = (cfg) => cfg.with(counts, counting);
+
+  const adder = (index: number) => {
+    const add = (amount: number) => {
+      'use gpu';
+      std.atomicAdd(counts.$[index], d.u32(amount));
+    };
+
+    return add;
+  };
+  const add = Object.fromEntries(names.map((name, i) => [name, adder(i)])) as Counters<K>['add'];
+
+  const result = create(root, countersBuffer, { hz, staging: slots });
+
+  const seen = new Uint32Array(names.length);
+  const gains = Object.fromEntries(names.map((name) => [name, 0])) as Record<K, number>;
+  const totals = Object.fromEntries(names.map((name) => [name, 0])) as Record<K, number>;
+  const captured = new WeakSet<object>();
+  const restart = (outcome: Outcome = 'submitted') => {
+    if (outcome === 'submitted') seen.fill(0);
+  };
+
+  const destroy = () => {
+    countersBuffer.destroy();
+    result.destroy();
+  };
+
+  return {
+    names,
+    inject: () => inject,
+    add,
+    buffer: countersBuffer,
+
+    get latest() {
+      const read = result.latest;
+      if (!read) return undefined;
+
+      for (let i = 0; i < names.length; i++) totals[names[i]] = read[i];
+      return totals;
+    },
+
+    capture(frame) {
+      const tick = identityOf(frame);
+      if (captured.has(tick)) return;
+      captured.add(tick);
+      result.capture(frame);
+      if (per === 'frame') countersBuffer.clear(frame.encoder);
+    },
+
+    take() {
+      const latest = result.take();
+      if (!latest) return undefined;
+
+      // Counter differences must wrap like the u32 totals
+      for (let i = 0; i < names.length; i++) {
+        gains[names[i]] = per === 'frame' ? latest[i] : (latest[i] - seen[i]) >>> 0;
+        seen[i] = latest[i];
+      }
+
+      return gains;
+    },
+
+    clear(target) {
+      countersBuffer.clear(encoderOf(target));
+      result.reset('encoder' in target ? target : undefined);
+      onSettle(target, restart);
     },
 
     destroy,

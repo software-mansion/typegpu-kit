@@ -189,7 +189,8 @@ export function cadence(options: CadenceOptions): Cadence {
       return dt;
     },
 
-    due(frameDt) {
+    due(seconds) {
+      const frameDt = Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
       clock += frameDt;
       frames += 1;
 

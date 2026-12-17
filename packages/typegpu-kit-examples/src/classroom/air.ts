@@ -7,14 +7,10 @@ import {
   pipelines,
   shading,
   targets,
-  type CameraBase,
-  type Depth,
   type Frame,
   type Lighting,
-  type SharedBindings,
   type Targets,
 } from '@typegpu/kit';
-import { memo } from '@typegpu/kit/memo';
 import { perlin3d, randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 
@@ -69,11 +65,6 @@ const ScatterLayout = tgpu.bindGroupLayout({
 const SumLayout = tgpu.bindGroupLayout({
   scattered: { texture: d.texture3d(d.f32) },
   summed: { storageTexture: d.textureStorage3d('rgba16float', 'write-only') },
-});
-const BeamsLayout = tgpu.bindGroupLayout({
-  summed: { texture: d.texture3d(d.f32) },
-  depth: { texture: d.textureDepth2d() },
-  smooth: { sampler: 'filtering' },
 });
 const Seen = d.struct({ color: d.vec4f });
 
@@ -176,28 +167,6 @@ const sum = tgpu.computeFn({
   }
 });
 
-/** Adds the light the air scatters in front of each pixel's surface onto the scene. */
-const over: passes.Drawing<typeof passes.ScreenVertex, d.Infer<typeof Seen>> = {
-  ...passes.fullScreen,
-  label: 'sunbeams',
-  pixelOf: (corner) => {
-    'use gpu';
-    const size = std.textureDimensions(BeamsLayout.$.depth);
-    const texel = std.min(d.vec2u(corner.uv * d.vec2f(size)), size - 1);
-    const depth = std.textureLoad(BeamsLayout.$.depth, d.vec2i(texel), 0);
-    // A cell's centre holds the light up to its far side
-    const slice = sliceAt(cameras.distanceOf(cameras.current.$, depth)) - 0.5 / GRID[2];
-    const at = d.vec3f(corner.uv, std.max(slice, 0.5 / GRID[2]));
-    const light = std.textureSampleLevel(BeamsLayout.$.summed, BeamsLayout.$.smooth, at, 0).xyz;
-    return Seen({ color: d.vec4f(light, 0) });
-  },
-  color: passes.shaded,
-  blend: pipelines.blend.add,
-  draw(pass) {
-    pass.draw(3);
-  },
-};
-
 /** A mote turns slowly on the air, a different eddy for each. */
 const drift = (mote: Particle, dt: number) => {
   'use gpu';
@@ -227,14 +196,10 @@ const glint = (mote: Particle, local: d.v2f) => {
 };
 
 export interface AirOptions {
-  readonly camera: CameraBase;
+  readonly camera: cameras.View;
   readonly light: Lighting;
   /** The targets the scene drew, whose `hdr` takes the beams. */
-  readonly screen: Targets<{ hdr: targets.Spec }>;
-  /** The scene's depth, where each pixel's view of the air ends. */
-  readonly depth: () => Depth;
-  /** The bindings the scene shares, which hold the sun's shadow. */
-  readonly shared: SharedBindings;
+  readonly screen: Targets<{ hdr: typeof targets.HDR; depth: typeof targets.DEPTH }>;
   /** The length of a simulation step in seconds. */
   readonly step: number;
 }
@@ -244,7 +209,7 @@ export interface AirOptions {
  * windows, gathered in a grid along the view, and motes drifting through them.
  */
 export function createAir(root: TgpuRoot, options: AirOptions) {
-  const { camera: view, light, screen, depth, shared, step } = options;
+  const { camera: view, light, screen, step } = options;
   const settings = root.createUniform(Air, { low: LOW, frame: 0, high: HIGH, blend: 1 });
 
   const volume = () =>
@@ -272,26 +237,38 @@ export function createAir(root: TgpuRoot, options: AirOptions) {
   const scattering = lit.createComputePipeline({ compute: scatter });
   const summing = lit.createComputePipeline({ compute: sum });
 
-  const adding = passes
-    .create(root, screen, { hdr: passes.color }, { label: 'sunbeams' })
-    .pipe(view.inject());
+  const adding = passes.create(root, {
+    camera: view,
+    color: screen.hdr,
+    shared: [screen.depth],
+    label: 'sunbeams',
+  });
   const summedView = sampled(summed);
-  const beamsOf = memo((deep: Depth) =>
-    root.createBindGroup(BeamsLayout, {
-      summed: summedView,
-      depth: deep.createView(d.textureDepth2d()),
-      smooth,
-    }),
-  );
-  const added = adding.add({
-    ...over,
+  /** Adds the light the air scatters in front of each pixel's surface onto the scene. */
+  const over: passes.Drawing<typeof passes.ScreenVertex, d.Infer<typeof Seen>> = {
+    ...passes.fullScreen,
+    label: 'sunbeams',
+    pixelOf: (corner) => {
+      'use gpu';
+      const size = std.textureDimensions(screen.depth.$);
+      const texel = std.min(d.vec2u(corner.uv * d.vec2f(size)), size - 1);
+      const depth = std.textureLoad(screen.depth.$, d.vec2i(texel), 0);
+      // A cell's centre holds the light up to its far side
+      const slice = sliceAt(cameras.distanceOf(cameras.current.$, depth)) - 0.5 / GRID[2];
+      const at = d.vec3f(corner.uv, std.max(slice, 0.5 / GRID[2]));
+      const beam = std.textureSampleLevel(summedView.$, smooth.$, at, 0).xyz;
+      return Seen({ color: d.vec4f(beam, 0) });
+    },
+    color: passes.shaded,
+    blend: pipelines.blend.add,
     draw(pass) {
-      pass.setBindGroup(BeamsLayout, beamsOf(depth()));
       pass.draw(3);
     },
-  });
+  };
 
-  const motes = particles.create(root, view, {
+  const added = adding.add(over);
+
+  const motes = particles.create(root, {
     label: 'motes',
     capacity: MOTES,
     step,
@@ -316,8 +293,8 @@ export function createAir(root: TgpuRoot, options: AirOptions) {
     /** The motes, for the scene's pass. */
     drawing: motes.drawing,
     /** Spawns, moves and lists the motes, `steps` fixed steps, then shows them `ahead` seconds on. */
-    simulate(pass: TgpuComputePass, steps: number, ahead: number) {
-      motes.spawn(pass);
+    simulate(pass: TgpuComputePass, frame: Frame, steps: number, ahead: number) {
+      motes.spawn(pass, frame);
       for (let i = 0; i < steps; i++) motes.step(pass);
       motes.compact(pass, ahead);
     },
@@ -328,7 +305,6 @@ export function createAir(root: TgpuRoot, options: AirOptions) {
       settings.patch({ frame: frame.index % 1024, blend: kept ? BLEND : 1 });
       const into = frame.index % 2;
       const pass = frame.encoder.beginComputePass();
-      pass.setBindGroup(shared.layout, shared.group());
       pass.setPipeline(scattering);
       pass.setBindGroup(ScatterLayout, scatterings[into]);
       pass.dispatchWorkgroups(...groups);

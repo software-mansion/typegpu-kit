@@ -232,7 +232,7 @@ export async function startBinder(canvas: HTMLCanvasElement, options: BinderOpti
     const pass = frame.encoder.beginRenderPass({
       colorAttachments: { view: surface.view(frame), clearValue: [0, 0, 0, 0] },
       depthStencilAttachment: {
-        view: depth.views.depth,
+        view: depth.depth.view,
         depthClearValue: 1,
         depthLoadOp: 'clear',
         depthStoreOp: 'discard',

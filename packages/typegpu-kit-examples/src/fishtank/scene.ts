@@ -64,13 +64,13 @@ export function createScene(root: TgpuRoot, surface: Surface, options: SceneOpti
     shadow: { extent: 18, center: MIDDLE },
   });
   const scene = passes
-    .create(
-      root,
-      screen,
-      { scene: passes.color, depth: passes.depth },
-      { resolve: { scene: 'hdr' }, clear: CLEAR },
-    )
-    .pipe(view.inject())
+    .create(root, {
+      camera: view,
+      color: screen.scene,
+      depth: screen.depth,
+      resolve: screen.hdr,
+      clearColor: [...CLEAR],
+    })
     .beneath(light.inject());
 
   /** The settings bloom and the final pass share, which the panel's look folder tunes. */
@@ -80,17 +80,16 @@ export function createScene(root: TgpuRoot, surface: Surface, options: SceneOpti
     glowIntensity: finish.defaults.glowIntensity,
     vignette: finish.defaults.vignette,
   };
-  const glow = bloom.create(root, { source: () => screen.textures.hdr, settings: look });
+  const glow = bloom.create(root, { source: screen.hdr, settings: look });
   const final = finish.create(root, {
     format: surface.format,
-    source: () => screen.textures.hdr,
+    source: screen.hdr,
     settings: look,
     glow,
   });
 
   const food = createFood(root, {
     time,
-    camera: view,
     water,
     step: sim.step,
     capacity: 64,
@@ -108,7 +107,7 @@ export function createScene(root: TgpuRoot, surface: Surface, options: SceneOpti
     water,
   });
   const floor = createFloor(root, water);
-  const { bubbles, vent } = createBubbles(root, view, { step: sim.step });
+  const { bubbles, vent } = createBubbles(root, { step: sim.step });
 
   // Only the fish cast shadows, and crumbs blend over the opaque drawings before them
   const drawn = [
@@ -192,7 +191,7 @@ export function createScene(root: TgpuRoot, surface: Surface, options: SceneOpti
       floor.flush();
 
       const compute = frame.encoder.beginComputePass();
-      bubbles.spawn(compute);
+      bubbles.spawn(compute, frame);
       for (let steps = sim.update(frame.dt); steps > 0; steps--) {
         school.step(compute);
         food.step(compute);

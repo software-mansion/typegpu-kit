@@ -1,0 +1,106 @@
+---
+title: Shading
+description: Light surfaces in your own shaders, and replace the reflection, sky light, fog or shadows they get.
+modules: [kit/shading]
+---
+
+import Rules from '../../../components/site/Rules.astro';
+
+`shading.shade(material, point)` lights a point in your shader by the [lighting](/kit/lighting/) its pipeline fills, from a [material](/kit/lighting/#what-a-surface-is-made-of), returning linear light:
+
+```ts twoslash
+import { d } from 'typegpu';
+// ---cut---
+import { materials, shading } from '@typegpu/kit';
+
+const brick = (world: d.v3f, normal: d.v3f) => {
+  'use gpu';
+  const surface = materials.glossy(d.vec3f(0.62, 0.24, 0.16), 0.4);
+  return shading.shade(surface, shading.pointAt(world, normal));
+};
+```
+
+## Your own shading
+
+`shade` calls five functions, which the `shading` options of `lighting.create` replace:
+
+| Slot                  | Called                             | Type                      | Its arguments                           | Default               |
+| --------------------- | ---------------------------------- | ------------------------- | --------------------------------------- | --------------------- |
+| `shading.reflect`     | For the sun and each point light   | `shading.ReflectHook`     | `material, point, direction, radiance`  | `shading.pbr`         |
+| `shading.ambient`     | Once, for the light from elsewhere | `shading.AmbientHook`     | `material, point`                       | `shading.hemisphere`  |
+| `shading.fog`         | Last, for the air before the eye   | `shading.FogHook`         | `point`                                 | `shading.heightFog`   |
+| `shading.sunShadow`   | Once, for how much sun reaches     | `shading.SunShadowHook`   | `point`                                 | `shading.sunShadowed` |
+| `shading.attenuation` | For each point light in range      | `shading.AttenuationHook` | `point, toLight, distance, range, slot` | `shading.reaching`    |
+
+<Rules>
+
+- **`reflect` and `ambient`** return linear colours; `direction` points to the light and `radiance` is colour × intensity × attenuation, shadowed for the sun.
+- **`fog`** returns a `shading.Air` of the light the air `added` and the per-channel share let `through`, so `shade` returns `color * through + added`, and water can swallow red first.
+- **`sunShadow`** returns 0 in shadow and 1 in sun, more for focused light ([your own](/kit/lighting/#your-own-sun-shadow)).
+- **`attenuation`** returns the share of a light reaching the point, `reflect` running only above 0. `reaching` multiplies `shading.falloff(distance, range)`, `shading.beamOf(toLight, slot)` and `shading.lampShadowed(point, toLight, distance, slot)`; `slot` reads data of your own, such as a flicker or cookie.
+
+</Rules>
+
+```ts twoslash
+import { d, std, type TgpuRoot } from 'typegpu';
+import { lighting, shading } from '@typegpu/kit';
+declare const root: TgpuRoot;
+// ---cut---
+const toon: shading.ReflectHook = (material, point, direction, radiance) => {
+  'use gpu';
+  const lit = std.step(0.3, std.dot(point.normal, direction));
+  return material.color * radiance * lit;
+};
+
+const horizon: shading.FogHook = (point) => {
+  'use gpu';
+  const away = std.saturate(point.view.y * -4 + 0.5);
+  const air = std.mix(d.vec3f(0.9, 0.6, 0.4), d.vec3f(0.4, 0.55, 0.8), away);
+  const hidden = shading.haze(point);
+  return shading.Air({ added: air * hidden, through: d.vec3f(1 - hidden) });
+};
+
+const light = lighting.create(root, {
+  shading: { reflect: toon, fog: horizon },
+  settings: { fogDensity: 0.02, fogFalloff: 0.2 },
+});
+```
+
+<Rules>
+
+- **Haze** `shading.haze(point)`, 0 to 1, is how much height fog hides the point; `heightFog` adds `fogColor` by it. `shading.settings()` reads `light.settings` without new pipelines.
+- **Matte shading** `shading.lambert` drops highlights for phones and flat art, tinting all reflection, metals included. `shading.unfogged`, `direct`, `sun` and `towardsSun` are the parts of shade, to combine differently.
+- **Ambient light** `shading.surrounded(material, point, irradiance, reflection)` combines diffuse and reflected light, occluding only the reflection ([lightmaps](/recipes/light-from-textures/#lightmaps)), from `shading.reflectionOf(point, roughness)`, `shading.reflectance` and `shading.specularOcclusion`.
+
+</Rules>
+
+## A hook for one renderer
+
+A hook passed to `lighting.create` binds its resources in every lit pipeline, against 8 storage and 12 uniform buffers a stage, so give a hook only some renderers need, such as a painted ground fog, to them alone:
+
+```ts
+const ground = terrain.renderer().pipe((cfg) => cfg.with(shading.fog, paintedFog));
+```
+
+A renderer's `pipe` runs after the lighting and replaces its fill, as `root.pipe(light.inject()).with(shading.reflect, shading.lambert)` does for your pipelines. [Pipelines](/kit/pipelines/#bindings-per-stage) lists the bindings.
+
+## Clear surfaces
+
+Glass hiding a tenth of its background still shows full highlights and reflections. `shading.shadeClear(material, point, opacity)` returns premultiplied colour for [`pipelines.blend.over`](/kit/pipelines/):
+
+```ts twoslash
+import { d } from 'typegpu';
+import { materials, shading } from '@typegpu/kit';
+// ---cut---
+const pane = (world: d.v3f, normal: d.v3f) => {
+  'use gpu';
+  const glass = materials.glossy(d.vec3f(0.8, 0.9, 1), 0.05);
+  return shading.shadeClear(glass, shading.pointAt(world, normal), 0.1);
+};
+```
+
+`opacity`, also `w`, scales diffuse, emission and fog, adding reflection whole, so a metal only fades its fog. [Instances](/kit/instances/#glass) with `blend: 'clear'` shade through it; it approximates intermediate metallic values.
+
+## Deferred shading
+
+`shading.octEncode` and `shading.octDecode` pack a normal in two channels, `shading.reconstructWorldPos(uv, depth, invViewProj)` recovers the point, and `shading.ggx(nh, alpha2)` gives the GGX distribution.

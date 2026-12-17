@@ -32,7 +32,7 @@ export interface Owner extends Disposable {
   /** Reports whether `destroy` has run. */
   readonly destroyed: boolean;
   /**
-   * Lists what it took that has `initAsync`, in the order taken, until `destroy`.
+   * Lists what it took that has `initAsync`, including what nested owners take, until `destroy`.
    * `pipelines.compile(own)` compiles them.
    */
   readonly warmables: readonly Warmable[];
@@ -65,7 +65,7 @@ export interface Owner extends Disposable {
  *   for (const buffer of reads) buffer.destroy();
  * });
  * return {
- *   initAsync: () => pipelines.compile(own),
+ *   initAsync: (compile = pipelines.compile) => compile(own),
  *   step(pass) { own.usable(); … },
  *   destroy: own.destroy,
  *   [Symbol.dispose]: own.destroy,
@@ -77,7 +77,7 @@ export interface Owner extends Disposable {
  */
 export function owner(message = 'It was destroyed.'): Owner {
   const items: Ownable[] = [];
-  const warmables: Warmable[] = [];
+  const warmables: (Warmable | Owner)[] = [];
   let destroyed = false;
 
   const own = <T extends Ownable | undefined>(item: T): T => {
@@ -87,6 +87,8 @@ export function owner(message = 'It was destroyed.'): Owner {
       items.push(item);
       if (typeof (item as Partial<Warmable>).initAsync === 'function') {
         warmables.push(item as Warmable);
+      } else if (isOwner(item)) {
+        warmables.push(item);
       }
     }
     return item;
@@ -108,7 +110,9 @@ export function owner(message = 'It was destroyed.'): Owner {
 
   return Object.defineProperties(own, {
     destroyed: { get: () => destroyed },
-    warmables: { value: warmables },
+    warmables: {
+      get: () => warmables.flatMap((item) => (isOwner(item) ? item.warmables : item)),
+    },
     usable: {
       value: () => {
         if (destroyed) throw new Error(message);
@@ -118,6 +122,8 @@ export function owner(message = 'It was destroyed.'): Owner {
     [Symbol.dispose]: { value: destroy },
   }) as Owner;
 }
+
+const isOwner = (item: Ownable): item is Owner => typeof item === 'function' && 'warmables' in item;
 
 // An owner is itself a function with `destroy`, so `destroy` comes before the call
 const free = (item: Ownable) => {

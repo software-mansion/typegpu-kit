@@ -1,7 +1,7 @@
 ---
 title: GPU debug panel
 description: A panel that profiles any WebGPU page without changing its program.
-modules: [kit/gpuDebug, kit/recording, kit/gpuDebugPanel]
+modules: [kit/gpuDebug, kit/gpuDebugPanel, kit/recording]
 ---
 
 import Module from '../../../components/site/Module.astro';
@@ -12,7 +12,7 @@ import SplitPasses from '../../../components/viz/SplitPasses.astro';
 
 <Module id="kit/gpuDebug" />
 
-A missed frame budget does not identify the slow pass. Install the panel before requesting the device. It patches WebGPU to add timestamp queries without changing module code. Start profiling to time and name each pass and dispatch, with results overlaid on the page.
+A missed frame budget doesn't name the slow pass. Installed before the device is requested, the panel patches WebGPU with timestamp queries, without code changes, and overlays the time of each named pass and dispatch on the page.
 
 <DebugPanel />
 
@@ -21,29 +21,21 @@ declare const button: HTMLButtonElement;
 // ---cut---
 import { gpuDebug } from '@typegpu/kit/debug';
 
-// Install before requesting the device, including before tgpu.init()
 const debug = gpuDebug.install();
 
-button.addEventListener('click', () => {
-  if (debug.running) debug.stop();
-  else debug.start();
-});
+button.addEventListener('click', () => (debug.running ? debug.stop() : debug.start()));
 ```
 
-- `start()` mounts the panel. `stop()` removes it while the page keeps running. `destroy()` also removes the WebGPU patches. Installing again destroys the previous installation.
-- To profile from the first frame, call `start()` right after `install()`. The examples on this site do so when the address ends in `?debug`, such as the [fish tank](/examples/fishtank/?debug).
+`start()` mounts the panel and `stop()` removes it; `destroy()` also removes the patches, as installing again does. Call `start()` right after `install()` to profile from the first frame, as this site's examples do for `?debug`, such as the [fish tank](/examples/fishtank/?debug).
 
 ## Profiling from the address
 
-To profile a page you host with [`web.host`](/kit/hosting/#on-the-web), install the panel before the host requests its device, and only when the address asks for it:
+For a page [`web.host`](/kit/web/#on-the-web) runs, install the panel before the host's device, only when the address asks:
 
 ```ts twoslash
 import type { Frame, Surface } from '@typegpu/kit';
 import type { TgpuRoot } from 'typegpu';
-declare function createScene(
-  root: TgpuRoot,
-  surface: Surface,
-): { frame(frame: Frame): void; destroy(): void };
+declare function createScene(root: TgpuRoot, surface: Surface): { frame(frame: Frame): void };
 declare const canvas: HTMLCanvasElement;
 // ---cut---
 import * as web from '@typegpu/kit/web';
@@ -56,26 +48,16 @@ if (new URLSearchParams(location.search).has('profile')) {
 web.host(createScene, { canvas });
 ```
 
-- `install()` adds `timestamp-query` to every device requested after it when the adapter has the feature, so the host's device times each pass. A root or device created before `install()` times nothing.
-- The dynamic import loads the panel only on `?profile`, so pages opened without it don't download it.
+`install()` adds `timestamp-query` to every later device whose adapter has it; earlier ones time nothing. The dynamic import downloads the panel only on `?profile`.
 
 ## Reading a frame
 
 <Rules>
 
-- **Graphs** The graphs show GPU and CPU milliseconds per frame. Each column covers 100 ms, with reference lines at 8.33 and 16.67 ms. Legends list the largest contributors over the last five columns. GPU timings can arrive half a second after the frame.
-
-  The GPU graph's title reads `gpu 4.00ms at vsync`. Timings under vsync include clock scaling; compare passes within a frame, and use **Measure** for what a frame costs.
-
-- **Freezing** Hover a column to freeze the graphs on it. On a touch screen, tap a column to pin it, then tap it again or anywhere else to let go.
-
-- **Capture** records the next frame's passes, copies and uploads, including timings and resource reads and writes. Each read identifies the last command that wrote that resource in the frame, such as `#2`, or `earlier frame`. The console receives both a line per command and structured data.
-
-- **Save trace** downloads recent frames as a Chrome trace for [Perfetto](https://ui.perfetto.dev).
-
-- **Measure** runs the scene's frames back to back for a second at full clock and prints the result under the graph and to the console. See [measuring](#measuring).
-
-- **Log** prints mean frame times over the last second under the graph and to the console. It lists totals, then GPU and CPU contributors from largest to smallest. Passes that write their own timestamps follow the GPU contributors as `untimed`.
+- **Graphs** GPU and CPU milliseconds per frame, 100 ms a column, with lines at 8.33 and 16.67 ms and legends of the largest contributors over five columns. GPU timings can lag half a second. Under vsync, `gpu 4.00ms at vsync` includes clock scaling, so compare passes within a frame and **Measure** a frame's cost. Hover a column to freeze the graphs, or tap one to pin it on a touch screen.
+- **Capture** records the next frame's passes, copies and uploads with timings and resource reads and writes, each read naming its last writer, such as `#2` or `earlier frame`, to the console as lines and data.
+- **Save trace** downloads recent frames as a Chrome trace for [Perfetto](https://ui.perfetto.dev), and Measure runs frames back to back for a second at full clock ([measuring](#measuring)).
+- **Log** prints the last second's mean frame times, totals then contributors, with self-timed passes as `untimed`:
 
   ```
   [gpu debug]
@@ -87,13 +69,13 @@ web.host(createScene, { canvas });
 
 </Rules>
 
-Drag the title bar to move the panel or drag its corner to resize it. The panel remembers its position.
+Drag the title bar to move the panel and its corner to resize it.
 
 ## From code
 
 <Module id="kit/recording" />
 
-Call `debug.capture()`, `debug.trace()`, `debug.summary()` or `debug.measure()` from scripts such as smoke tests. They perform the same actions as the Capture, Save trace, Log and Measure buttons:
+Scripts such as smoke tests call the buttons' actions as `debug.capture()`, `debug.trace()`, `debug.summary()` and `debug.measure()`:
 
 ```ts twoslash
 import { gpuDebug } from '@typegpu/kit/debug';
@@ -112,32 +94,13 @@ if (frame.timings === 'complete') {
 report(debug.summary());
 ```
 
-These methods throw synchronously while the panel is idle with `Call gpuDebug.start() before capture(), trace(), summary() or measure().`. Calls to `capture` share the pending capture until it resolves. `stop()` rejects it.
+They throw while idle, `Call gpuDebug.start() before capture(), trace(), summary() or measure().`, and concurrent `capture` calls share one, which `stop()` rejects. A `FrameCapture` serializes with `JSON.stringify` and has a `frame`, `commands` in submission order and `timings`: `'complete'`, `'dropped'` when query sets were busy or reads failed, `'late'` after two seconds, or `'none'` without timed commands. Each command has `index`, `kind` (`'render'`, `'compute'`, `'copy'` or `'upload'`), `displayName`, `label`, `pipelines`, `ms` as charged in the graph, `start` and `end` from the first timed command, `uses` with `access` modes, and `after`, each read's last writer in `from`.
 
-A capture is a `FrameCapture` that you can serialize with `JSON.stringify`. It has a `frame`, `commands` in submission order and `timings`. The timing status is `'complete'` or one of:
-
-- `'dropped'` when every query set was still waiting for its readback, or reading the timestamps failed;
-- `'late'` when some timestamps weren't back after two seconds;
-- `'none'` when no command was timed, because `timestamp-query` is unavailable, passes write their own timestamps or the frame only copies.
-
-Each command has `index`, `kind`, `displayName`, `label` and `pipelines`. Its `kind` is `'render'`, `'compute'`, `'copy'` or `'upload'`. It also has:
-
-- `ms`, the time charged to it in the graph;
-- `start` and `end`, in milliseconds from the start of the frame's first timed command;
-- `uses`, the resources and their `access` modes;
-- `after`, the last writer for each read in `from`, or `undefined` for an earlier frame.
-
-`debug.detail` reads or sets the [detail](#detail), as the detail button does.
-
-`trace()` returns the last two seconds of frames as a Chrome trace object. Its clock starts at the first timestamp after `start()`, so traces from one profiling session align. Stopping and starting resets that clock.
+`debug.detail` reads or sets the [detail](#detail). `trace()` returns the last two seconds as a Chrome trace object, its clock aligned across one profiling session.
 
 ## What it measures
 
-- **GPU time.** The panel adds `timestamp-query` to the device and timestamps each pass.
-- **CPU time.** The panel times each animation frame callback and uses its name.
-- **Names.** A pass uses its label or the names of its pipelines. A pipeline uses its label, which TypeGPU derives from its variable, or its entry point. The kit's modules name their pipelines, such as `taa`, `exposure` and `finish`.
-
-Pass timestamps can overlap. Tile-based GPUs, including Apple GPUs and most phone GPUs, can begin vertex work while an earlier pass finishes fragment work. See [what a timing means](/kit/profiler/#what-a-timing-means). The panel charges each pass only for time not covered by an earlier pass, so each column totals the GPU's busy time.
+GPU time comes from each pass's timestamps and CPU time from each animation frame callback. A pass is named by its label or its pipelines', which TypeGPU derives from variables, as the kit's `taa`, `exposure` and `finish`. Tile-based GPUs, Apple's and most phones', overlap passes ([what a timing means](/kit/profiler/#what-a-timing-means)), so the panel charges each pass only time no earlier pass covers, and columns total the GPU's busy time.
 
 <OwnTime />
 
@@ -145,21 +108,11 @@ The trace preserves each pass's start and end.
 
 ## Detail
 
-The detail button in the title bar sets what GPU time is split into:
-
-- **Per pass**, each pass by its label or pipelines.
-- **Per group**, each pass by the debug groups around it, so many passes read as one step such as `sim`.
-- **Per dispatch**, each compute dispatch on its own, under its groups. This is the default.
-
-A compute pass has one pair of timestamps, which can hide a slow dispatch among others. To see the dispatches, the panel splits it into one pass per dispatch. A stand-in pass remembers `setPipeline` and `setBindGroup` calls. Each dispatch opens a real pass, restores that state, dispatches and ends.
+The detail button splits GPU time **per pass**, **per group** of debug groups, so many passes read as one step such as `sim`, or **per dispatch** under its groups, the default. A compute pass has one pair of timestamps, so the panel splits it into one real pass per dispatch, replaying the `setPipeline` and `setBindGroup` calls a stand-in pass remembered.
 
 <SplitPasses />
 
-Splitting drains the GPU between dispatches, so a split frame takes longer than the frame it splits. The panel splits only every eighth frame and the next capture. It times the other frames whole, and divides each pass's time between its dispatches by their shares in the latest split frames. The graph's total comes from whole frames only.
-
-The panel matches a compute pass by its encoder's debug groups, its label and the pipelines it dispatches in order. A pass can move or skip a frame. Two pipelines with the same name still count as different pipelines. Passes that match in all three are told apart by their order in the frame. Until the panel sees a matching split, it shows the pass whole.
-
-Debug groups name a step that spans several passes or dispatches. Push them on the encoder or on a pass, through `root.unwrap` for TypeGPU objects:
+Splitting drains the GPU between dispatches, so only every eighth frame and captures split; other frames are timed whole and divided by the latest split shares, and totals come from whole frames. Passes match by debug groups, label and pipelines in order, then by order in the frame, and show whole until a match is split. Push debug groups on an encoder or pass, through `root.unwrap`:
 
 ```ts
 const encoder = root.createCommandEncoder();
@@ -169,11 +122,11 @@ raw.pushDebugGroup('sim');
 raw.popDebugGroup();
 ```
 
-A name joins its groups with `›`, such as `sim › advect`. Repeated dispatches with one name add up into one entry, counted as `×5`.
+Names join groups with `›`, as `sim › advect`, and repeats add into one entry counted as `×5`.
 
 ## Measuring
 
-Under vsync the GPU idles between frames and lowers its clock, so live timings depend on the clock the GPU chose. **Measure**, or `debug.measure()`, runs the scene's frames back to back, unpaced by the display, so the GPU stays at full clock.
+Under vsync the GPU idles and lowers its clock. **Measure**, or `debug.measure()`, runs frames back to back, unpaced, at full clock:
 
 ```ts twoslash
 import { gpuDebug } from '@typegpu/kit/debug';
@@ -195,63 +148,29 @@ gpu   0.30ms  post
 
 <Rules>
 
-- **Duration** It warms up for a quarter second, then measures for `seconds`, 1 by default.
-- **Scene time** Each frame advances scene time by `dt` seconds, so it does a displayed frame's work. It defaults to the live frame interval. A scene with a fixed step, such as 1/120 s, does one step per frame at `dt: 1 / 120`.
-- **Readings** `gpu` is the median busy time per frame with the 10th and 90th percentiles and the slowest frame's `max`, from the first timed pass's start to the last one's end, without the gaps between frames. `wall` is the interval between frames finishing, the frame rate's interval with no display to wait for, and `NaN` when every frame finished in one burst, which `measureText` then leaves out. `cpu` is the mean of the frame callbacks.
-- **Parts** `parts` splits `gpu` at `detail`, the panel's by default. With per group or per dispatch detail, it then runs a quarter second of split frames to learn the shares.
-- **Untimed passes** `untimed` names the passes that write their own timestamps, which `measureText` lists after the parts.
-- **Page callbacks** The page's animation frame callbacks run in the measured frames with one timestamp each, `dt` apart. `animate` loops run there too. Live frames wait and resume with time continuing from the last measured frame.
-- **Canvases** While it measures, each canvas returns a stand-in texture of its size and format, so frames don't wait for the display. The page shows the last live frame.
-- **Failure** It rejects if no frame runs within two seconds, the GPU reports no frame finished before the measurement ends, a frame throws or the panel stops.
+- **Timing** A quarter second of warm-up, then `seconds`, 1 by default, each frame advancing scene time by `dt`, the live interval by default, so a 1/120 s fixed step does one step at `dt: 1 / 120`.
+- **Readings** `gpu` is the median busy time per frame, first timed pass to last, with 10th and 90th percentiles and `max`. `wall` is the interval between finished frames, `NaN` for one burst. `cpu` is the mean callback. `parts` splits `gpu` at `detail`, running split frames to learn shares, and `untimed` lists self-timed passes.
+- **The page** Its frame callbacks and `animate` loops run in the measured frames, while canvases return stand-in textures and the page shows its last live frame; live frames resume after.
+- **Failure** It rejects if no frame runs or finishes in time, a frame throws or the panel stops.
 
 </Rules>
 
 ## Idle
 
-While idle, the panel adds `timestamp-query` to the device and records WebGPU object metadata as objects are created. This includes pipeline names, bind-group resources, view textures, canvas textures and shader code. A recording collects the shader code and the resources each command uses only for a captured frame. `finish` and `submit` look up command buffers so timings begun before a stop can still resolve. Other patched calls check a flag and call the original without query sets, timestamp writes or readbacks.
-
-- Profiling starts with the next command encoder, so the first frame after `start()` is missing from the graphs.
-- Passes begun before a stop keep their timestamps, and their query sets come back once their encoders are submitted.
+Idle, the panel still adds `timestamp-query` and records object metadata as objects are created: pipeline names, bind-group resources, view and canvas textures, shader code. Other patched calls check a flag and call through. Profiling starts with the next encoder, so the first frame after `start()` is missing, and passes begun before a stop still resolve.
 
 ## React Native
 
 <Module id="kit/gpuDebugPanel" />
 
-`<GpuDebugPanel>` shows the same graphs over a scene hosted with [`useScene`](/kit/hosting/#on-react-native). It records while it is mounted and times frames on the scene's runtime, including a worker. While the app is in the background, it stops reading the scene and drawing its graph, as the hosted scene stops its frames. Request `timestamp-query` with the scene's device. Without it, the panel shows CPU times only.
+`<GpuDebugPanel>` shows the same graphs over a scene hosted with [`useScene`](/kit/native/#a-react-component), recording while mounted and timing frames on the scene's runtime, worker included, paused in the background. Request `timestamp-query` with the scene's device, or it shows CPU times only.
 
-```tsx
-import { GpuDebugPanel } from '@typegpu/kit/debug/gpuDebugPanel';
-import { useScene } from '@typegpu/kit/native/react';
-import { Share, View } from 'react-native';
-import { Canvas } from 'react-native-webgpu';
-import { blockfall } from './blockfall.ts';
-
-export function BlockfallScreen() {
-  const { canvas, scene } = useScene(blockfall, {}, { optionalFeatures: ['timestamp-query'] });
-  return (
-    <View style={{ flex: 1 }}>
-      <Canvas {...canvas} style={{ flex: 1 }} />
-      <GpuDebugPanel
-        scene={scene}
-        onLog={(message) => Share.share({ message })}
-        onTrace={(message) => Share.share({ message })}
-        style={{ position: 'absolute', left: 8, right: 8, bottom: 8 }}
-      />
-    </View>
-  );
-}
-```
-
-- The title bar has the detail button, **Measure**, **Capture** and **Log**. Their text appears under the graph. `onLog` receives the log instead, such as to share it. `onTrace` adds **Trace**, which passes the Chrome trace as JSON.
-- Tap the arrow to collapse the panel to its title bar. On a narrow screen, the title bar drops its title.
-- The panel draws its graph with `device`, the nearest `<GPUDeviceProvider>` device or a device it requests. It does not record its own draws.
-- Mounting the panel patches WebGPU on the scene's runtime, and the patches stay until the runtime ends. A pipeline created before that is named by its label.
+- Its title bar has detail, **Measure**, **Capture** and **Log**, printing under the graph or to `onLog`; `onTrace` adds **Trace** with the Chrome trace as JSON. The arrow collapses it.
+- It draws with `device`, the nearest `<GPUDeviceProvider>`'s or its own, without recording itself. Its patches stay until the runtime ends, so earlier pipelines are named by label.
 
 ## Without the panel
 
-`@typegpu/kit/debug/recording` provides the instrumentation the panel uses. `instrument()` patches WebGPU in an idle state and allows one installation at a time. It returns `start(hooks)`, `stop()` and `[Symbol.dispose]()`. `createRecorder()` creates the hooks used by the panel. Its `stop()` rejects a pending capture; call it when you stop recording. Without `window`, frames are those that the kit's `animate` runs. Pass `frames` to choose.
-
-`watchFrames` wraps every frame that `animate` runs on the current runtime, such as a React Native worker, which has no `requestAnimationFrame` to patch. The watch receives the frame's timestamp and `run`. Call `run` once to run the frame, or several times with later timestamps to run frames back to back:
+`@typegpu/kit/debug/recording` is the panel's instrumentation. `instrument()` patches WebGPU idle, one installation at a time, returning `start(hooks)`, `stop()` and `[Symbol.dispose]()`; `createRecorder()` makes the panel's hooks, whose `stop()` rejects a pending capture. Without `window`, frames are what `animate` runs, or pass `frames`. `watchFrames` wraps every frame `animate` runs on the runtime, such as a worker without `requestAnimationFrame`, calling the watch with the timestamp and `run`, once or several times to run frames back to back:
 
 ```ts twoslash
 declare function report(ms: number): void;
@@ -263,24 +182,19 @@ watchFrames((milliseconds, run) => {
   run(milliseconds);
   report(performance.now() - start);
 });
-
-// Stop watching
-watchFrames(undefined);
+watchFrames(undefined); // stop
 ```
 
-A runtime holds one watch, and a later call replaces it. `instrument()` with `frames: 'animate'` holds the watch until it is disposed.
+A runtime holds one watch, held by `instrument()` with `frames: 'animate'` until disposed.
 
 ## Limits
 
 <Rules>
 
-- **Late install** Installing after device creation cannot add `timestamp-query`. Pipelines and bind groups created before installation lack recorded names or resource metadata.
-- **Own timers** On the web, a frame is an animation or video frame callback. A loop driven by its own timer produces empty graphs and captures that never resolve.
-- **Overlap** Overlapping time goes to the pass submitted first. This undercounts passes with heavy vertex work and independent passes that run together. The trace shows their full intervals.
-- **Own timestamps** Passes with their own timestamps, such as the kit [profiler](/kit/profiler/), keep them and appear untimed in captures, the log and measurements.
-- **Query sets** Encoders submitted in one task share a query set with room for 256 timed passes. A frame uses one set per 256 passes, counting each split dispatch as a pass. An encoder that begins a timed pass and is finished but never submitted retains its set. One never finished, as in a frame that threw, gives its set back once every set is taken. A set whose read fails comes back too, and its frames are dropped.
-- **Chrome rounding** Chrome rounds timestamps to 100 µs unless `chrome://flags/#enable-webgpu-developer-features` is enabled. Shorter passes can measure zero and do not appear.
-- **Wall clock** Measuring runs the page's own frames, so a scene that reads the wall clock rather than its frame time does more or less work per frame than live.
-- **Without vsync** Without vsync, frames can outrun timestamp readbacks. With 16 query sets, the panel times only some frames. A timed frame can include overlapping work from untimed frames. Count frames to measure throughput.
+- **Late install** A device created first gets no `timestamp-query`, and earlier objects no names or metadata. A frame is an animation or video frame callback; a loop on its own timer graphs nothing.
+- **Overlap** goes to the earlier pass, undercounting heavy vertex work and concurrent passes; the trace shows full intervals. Self-timed passes, such as the [profiler](/kit/profiler/)'s, appear untimed.
+- **Query sets** hold 256 timed passes, split dispatches included, per set. A finished but unsubmitted encoder keeps its set; unfinished ones and failed reads return theirs, dropping frames.
+- **Chrome rounding** Timestamps round to 100 µs without `chrome://flags/#enable-webgpu-developer-features`, so short passes vanish. A scene reading the wall clock rather than frame time measures wrong.
+- **Without vsync** Frames outrun the 16 query sets' readbacks, so only some are timed; count frames for throughput.
 
 </Rules>

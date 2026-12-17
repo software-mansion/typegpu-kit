@@ -8,6 +8,7 @@ const screen = targets.create(
   {
     hdr: { format: 'rgba16float' },
     id: { format: 'r32uint' },
+    scratch: { format: 'rgba16float', storage: true, render: false },
     depth: { format: 'depth24plus' },
   },
 );
@@ -19,16 +20,13 @@ const id = passes.output(d.u32, {
   },
 });
 
-export const unknown = passes.create(root, screen, { hdr: passes.color, deep: passes.depth });
+export const storage = passes.create(root, { color: screen.scratch, depth: screen.depth });
 
-const scene = passes.create(root, screen, { hdr: passes.color, id, depth: passes.depth });
-
-// The description keeps exactly the writes it was given
-export const writes: {
-  readonly hdr: typeof passes.color;
-  readonly id: typeof id;
-  readonly depth: typeof passes.depth;
-} = scene.writes;
+const scene = passes.create(root, {
+  color: screen.hdr,
+  depth: screen.depth,
+  outputs: { id: { target: screen.id, write: id } },
+});
 
 const Corner = d.struct({ position: d.vec4f });
 const Glow = d.struct({ color: d.vec4f });
@@ -52,7 +50,7 @@ export const any: passes.AnyDrawing = embers;
 
 // Embers carry no id for the `id` target
 export const missing = scene.add(embers);
-export const left = scene.without('id').add(embers);
+export const left = scene.without(scene.outputs.id).add(embers);
 
 // A field the vertex lacks is an error where it is read
 export const lacking = passes.drawing({

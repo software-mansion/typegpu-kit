@@ -1,4 +1,4 @@
-import { taa, type Frame } from '@typegpu/kit';
+import { taa, type Frame, type Produces } from '@typegpu/kit';
 import { memo } from '@typegpu/kit/memo';
 import { common, d, std, tgpu, type TgpuRoot, type TgpuTexture } from 'typegpu';
 
@@ -13,7 +13,7 @@ const SCALE = 1;
  */
 export function createMotionView(
   root: TgpuRoot,
-  options: { format: GPUTextureFormat; motion: () => TgpuTexture & { usableAsSampled: true } },
+  options: { format: GPUTextureFormat; motion: Produces<TgpuTexture & { usableAsSampled: true }> },
 ) {
   const { format, motion } = options;
   const fragment = tgpu.fragmentFn({
@@ -43,7 +43,7 @@ export function createMotionView(
     /** Draws into a pass of its own on `view`, such as `surface.view(frame)`. */
     record(frame: Frame, view: GPUTextureView) {
       const pass = frame.encoder.beginRenderPass({ colorAttachments: { view } });
-      pass.setPipeline(bound(motion()));
+      pass.setPipeline(bound(motion.output));
       pass.draw(3);
       pass.end();
     },

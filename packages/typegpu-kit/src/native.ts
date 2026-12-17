@@ -14,7 +14,7 @@
 
 import type { TgpuRoot } from 'typegpu';
 import { checkSize, configuration } from './canvases.ts';
-import type { Frame } from './frames.ts';
+import { identityOf } from './frames.ts';
 import type { CanvasOptions } from './hosting.ts';
 import type { Surface as Base, FixedSize } from './targets.ts';
 
@@ -35,6 +35,8 @@ export interface SurfaceOptions extends CanvasOptions {
    * Default the layout size in points multiplied by the capped pixel ratio.
    */
   readonly size?: FixedSize;
+  /** Starts the surface paused, so `animate` skips frames until `resume`. Default false. */
+  readonly paused?: boolean;
 }
 
 export interface Surface extends Base {
@@ -74,7 +76,9 @@ export interface Surface extends Base {
  * @returns a surface you resize, pause, resume and destroy
  */
 export function surface(root: TgpuRoot, canvas: Canvas, options: SurfaceOptions): Surface {
-  const { pixelRatio } = options;
+  const pixelRatio = checkRatio(options.pixelRatio, 'pixelRatio');
+  const capped = (max = 2) => Math.min(pixelRatio, checkRatio(max, 'maxPixelRatio'));
+  let ratio = capped(options.maxPixelRatio);
   const format = options.format ?? navigator.gpu.getPreferredCanvasFormat();
   const maxSize = root.device.limits.maxTextureDimension2D;
   let fixed = options.size && checkSize(options.size, maxSize, 'native.surface');
@@ -87,8 +91,6 @@ export function surface(root: TgpuRoot, canvas: Canvas, options: SurfaceOptions)
   const configure = () => context.configure(configured);
   configure();
 
-  const capped = (max = 2) => Math.min(pixelRatio, max);
-  let ratio = capped(options.maxPixelRatio);
   const side = (length: number) => Math.max(1, Math.min(maxSize, Math.round(length * ratio)));
   const layout = { width: buffer.width, height: buffer.height };
   // The layout size in points, once known, so a new cap can size the buffer again
@@ -110,8 +112,8 @@ export function surface(root: TgpuRoot, canvas: Canvas, options: SurfaceOptions)
   let texture: GPUTexture | undefined;
   let current: GPUTextureView | undefined;
   let acquired = false;
-  let scheduled: Frame | undefined;
-  let paused = false;
+  let scheduled: object | undefined;
+  let paused = options.paused ?? false;
 
   // Present only after the frame has acquired the canvas texture
   const present = () => {
@@ -168,8 +170,9 @@ export function surface(root: TgpuRoot, canvas: Canvas, options: SurfaceOptions)
       }
 
       acquired = true;
-      if (scheduled !== frame) {
-        scheduled = frame; // a frame that was never submitted dropped its callback
+      const id = identityOf(frame);
+      if (scheduled !== id) {
+        scheduled = id; // a frame that was never submitted dropped its callback
         frame.afterSubmit(present);
       }
 
@@ -208,3 +211,12 @@ export function checkDevice(device: GPUDevice): GPUDevice {
 }
 
 const sync = 'implicit-device-synchronization' as GPUFeatureName;
+
+function checkRatio(value: number, name: string): number {
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new RangeError(
+      `native.surface requires ${name} to be a finite number above 0, got ${value}.`,
+    );
+  }
+  return value;
+}

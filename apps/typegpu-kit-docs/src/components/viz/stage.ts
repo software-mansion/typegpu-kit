@@ -53,7 +53,6 @@ interface LitStageOptions {
 export function litStage(root: TgpuRoot, surface: Surface, options: LitStageOptions) {
   const { samples = 1, clear = [0, 0, 0, 1] } = options;
   const view = cameras.orbit(root, { size: surface, ...options.camera });
-  const writes = { color: passes.color, depth: passes.depth } as const;
 
   const resolved =
     samples > 1
@@ -70,7 +69,7 @@ export function litStage(root: TgpuRoot, surface: Surface, options: LitStageOpti
         depth: { format: 'depth24plus', transient: true },
       });
   const screen = resolved ?? single!;
-  const hdr = () => (resolved ? resolved.textures.hdr : single!.textures.color);
+  const hdr = resolved ? resolved.hdr : single!.color;
   const glow = options.glow ? bloom.create(root, { source: hdr }) : undefined;
   const final = finish.create(root, {
     format: surface.format,
@@ -89,10 +88,15 @@ export function litStage(root: TgpuRoot, surface: Surface, options: LitStageOpti
 
     /** Passes through the stage's camera, lit by `light`. A new lighting needs new passes. */
     lit(light: Injectable) {
-      const described = resolved
-        ? passes.create(root, resolved, writes, { resolve: { color: 'hdr' }, clear })
-        : passes.create(root, single!, writes, { clear });
-      return described.pipe(view.inject()).beneath(light.inject());
+      return passes
+        .create(root, {
+          color: screen.color,
+          depth: screen.depth,
+          camera: view,
+          clearColor: [...clear],
+          ...(resolved && { resolve: resolved.hdr }),
+        })
+        .beneath(light.inject());
     },
 
     /** Records the glow, if any, and draws the finish onto the surface. */

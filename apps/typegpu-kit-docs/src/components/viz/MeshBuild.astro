@@ -1,9 +1,16 @@
 ---
 import { SHAPES } from './MeshBuild.program.ts';
 import Slider from './Slider.astro';
+
+interface Props {
+  /** What the figure proves, for a reader who can't see it and for the page's Markdown. */
+  says?: string;
+}
+
+const { says } = Astro.props;
 ---
 
-<figure class="viz" data-viz="mesh-build">
+<figure class="viz" data-viz="mesh-build" aria-description={says}>
   <p class="viz-title">A shape built one triangle at a time from its indices</p>
   <p class="readout" data-out="shape"></p>
   <svg viewBox="0 0 384 214" role="img" aria-label="Shape built one triangle at a time from vertex indices"></svg>

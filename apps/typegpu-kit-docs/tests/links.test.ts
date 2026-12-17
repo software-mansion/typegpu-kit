@@ -68,6 +68,29 @@ it('reports links to missing pages and anchors, and pages no link reaches', () =
   ]);
 });
 
+it('reports an id a page has twice, which a link can only reach once', () => {
+  const pages = new Map([
+    ['/', '<a href="/kit/grid/#reference-grid-BinningOptions">grid</a>'],
+    [
+      '/kit/grid/',
+      `<h4 id="reference-grid-BinningOptions">create</h4>
+       <h4 id="reference-grid-BinningOptions">radix</h4>
+       <h4 id='reference-grid-BinningOptions'>counting</h4>
+       <h2 id="reference">Reference</h2>
+       <template><i id="reference"></i></template>`,
+    ],
+  ]);
+
+  expect([...scan(pages.get('/kit/grid/')!).repeated]).toEqual(['reference-grid-BinningOptions']);
+  const report = checkLinks(pages);
+  expect(report.problems).toEqual([
+    { kind: 'id', href: '#reference-grid-BinningOptions', from: ['/kit/grid/'] },
+  ]);
+  expect(describe(report)).toEqual([
+    'Two elements have the id #reference-grid-BinningOptions on /kit/grid/',
+  ]);
+});
+
 it('keeps every published page and module card, and allows new addresses', () => {
   const pages = new Map([
     ['/kit/', '<h1 id="_top">Home</h1>'],

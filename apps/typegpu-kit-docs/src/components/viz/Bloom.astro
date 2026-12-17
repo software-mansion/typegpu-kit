@@ -2,10 +2,17 @@
 import { DISCS } from './Bloom.scene.ts';
 import Slider from './Slider.astro';
 
+interface Props {
+  /** What the figure proves, for a reader who can't see it and for the page's Markdown. */
+  says?: string;
+}
+
+const { says } = Astro.props;
+
 const lights = Array.from({ length: DISCS }, (_, i) => (i === 0 ? '½' : String(2 ** (i - 1))));
 ---
 
-<figure class="viz" data-viz="bloom">
+<figure class="viz" data-viz="bloom" aria-description={says}>
   <p class="viz-title">Bloom on six discs, each twice as bright as the last</p>
   <canvas aria-label="Six discs doubling in brightness, with bloom around bright discs"></canvas>
   <ol class="lights" aria-hidden="true" style={`--discs: ${DISCS}`}>{lights.map((light) => <li><span>{light}×</span></li>)}</ol>

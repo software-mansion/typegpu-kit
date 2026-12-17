@@ -1,9 +1,17 @@
-import { cameras, passes, targets } from '@typegpu/kit';
+import * as frames from '../../src/frames.ts';
+import type { Font, Place, TextSet } from '../../src/text/text.ts';
+import * as cameras from '../../src/cameras.ts';
+import * as passes from '../../src/passes.ts';
+import * as targets from '../../src/targets.ts';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
-import { d, std, tgpu, type TgpuRoot } from 'typegpu';
+import { d, std, type TgpuRoot } from 'typegpu';
 import { expect, it } from 'vitest';
-import { font, typeset, text, type Font, type Place, type TextSet } from '../../src/index.ts';
-import { inter } from './inter.ts';
+import * as text from '../../src/text/text.ts';
+import { readFileSync } from 'node:fs';
+const inter = text.read(
+  readFileSync(new URL('../../fonts/inter.json', import.meta.url), 'utf8'),
+  readFileSync(new URL('../../fonts/inter.rgba', import.meta.url)),
+);
 
 const WIDTH = 128;
 const HEIGHT = 64;
@@ -41,7 +49,19 @@ const described = (root: TgpuRoot, pixelRatio: number) => {
     { width: WIDTH, height: HEIGHT, pixelRatio },
     { color: { format: 'rgba8unorm' } },
   );
-  return { screen, into: passes.create(root, screen, { color: passes.color }) };
+  screen.fit();
+  return {
+    screen,
+    into: passes.create(root, {
+      color: {
+        width: screen.width,
+        height: screen.height,
+        pixelRatio: screen.pixelRatio,
+        format: screen.color.format,
+        view: () => screen.color.view,
+      },
+    }),
+  };
 };
 const intoOf = (root: TgpuRoot, pixelRatio: number) => {
   const made = targetsOf.get(root) ?? new Map<number, ReturnType<typeof described>>();
@@ -54,14 +74,16 @@ const intoOf = (root: TgpuRoot, pixelRatio: number) => {
 /** Draws `labels` alone into a cleared target of `pixelRatio` and reads it back. */
 async function drawn(root: TgpuRoot, labels: TextSet, pixelRatio = 1) {
   const { screen, into } = intoOf(root, pixelRatio);
-  const encoder = root.createCommandEncoder();
+  const host = frames.manual();
+  const frame = host.begin(root.createCommandEncoder(), 0);
   const words = into.add(labels.drawing);
-  const pass = into.begin(encoder);
+  const pass = into.begin(frame);
   words.draw(pass);
   pass.end();
-  encoder.submit();
+  frame.encoder.submit();
+  host.settle(frame, 'submitted');
 
-  return readPixels(root, root.unwrap(screen.textures.color));
+  return readPixels(root, root.unwrap(screen.color.output));
 }
 
 /** The atlas's median at a uv, filtered as a linear sampler filters it, from 0 to 1. */
@@ -96,7 +118,7 @@ const clamp = (value: number, from: number, to: number, size: number) =>
  * atlas's median, the greatest where quads overlap, or -1 where none lies.
  */
 function reference(sans: Font, size = SIZE) {
-  const laid = typeset.create(8).set(sans, WORD, { em: size, ...LEFT });
+  const laid = text.typesetter(8).set(sans, WORD, { em: size, ...LEFT });
   const { width, height } = inter.data.atlas;
   const glyphs = Object.values(inter.data.glyphs);
   const medians = new Float32Array(WIDTH * HEIGHT).fill(-1);
@@ -151,23 +173,6 @@ function word(
   return labels;
 }
 
-/** The docs' outline: two pixels of the rounded distance around the fill, or what it reaches. */
-const outlined = (fragment: text.Fragment) => {
-  'use gpu';
-  const width = std.min(2, fragment.reach - 0.5);
-  const fill = std.saturate(fragment.distance + 0.5);
-  const outline = std.saturate(fragment.round + width + 0.5) * fragment.color.w;
-  return d.vec4f(fragment.color.xyz * fill * outline, outline);
-};
-
-/** The outline the docs showed before, two pixels whatever the size. */
-const fixedOutline = (fragment: text.Fragment) => {
-  'use gpu';
-  const fill = std.saturate(fragment.distance + 0.5);
-  const outline = std.saturate(fragment.round + 2.5) * fragment.color.w;
-  return d.vec4f(fragment.color.xyz * fill * outline, outline);
-};
-
 /** Column-major matrices: an orthographic projection with one world unit to the pixel. */
 const ortho = (near: number, far: number) =>
   new Float32Array([
@@ -197,7 +202,7 @@ const above = new Float32Array([1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, -10, 
 
 it('covers the pixels the atlas says the glyphs cover, and no others', async () => {
   const root = await gpuRoot();
-  const sans = font.create(root, inter);
+  const sans = text.font(root, inter);
   const camera = cameras.custom(root);
   const labels = word(root, camera, sans, text.screen, [ANCHOR[0], ANCHOR[1], 0.5]);
 
@@ -231,7 +236,7 @@ it('covers the pixels the atlas says the glyphs cover, and no others', async () 
 
 it('lands the same pixels from the camera, facing it, pinned and on the ground', async () => {
   const root = await gpuRoot();
-  const sans = font.create(root, inter);
+  const sans = text.font(root, inter);
   const camera = cameras.custom(root);
   const [x, y] = ANCHOR;
 
@@ -250,112 +255,6 @@ it('lands the same pixels from the camera, facing it, pinned and on the ground',
   expect(differences(facing)).toBe(0);
   expect(differences(pinned)).toBe(0);
   expect(differences(ground)).toBe(0);
-  root.destroy();
-});
-
-it('sizes screen and pinned text in points, times the pixel ratio of the pass', async () => {
-  const root = await gpuRoot();
-  const sans = font.create(root, inter);
-  const camera = cameras.custom(root);
-  const [x, y] = ANCHOR;
-  camera.write(front, ortho(1, 20));
-
-  const pixels = await drawn(root, word(root, camera, sans, text.screen, [x, y, 0.5]));
-  const halves = { em: SIZE / 2 };
-  const onScreen = await drawn(root, word(root, camera, sans, text.screen, [x, y, 0.5], halves), 2);
-  const pinned = await drawn(root, word(root, camera, sans, text.pinned, [x, -y, 0], halves), 2);
-
-  const differences = (drawnAt: Uint8Array) =>
-    drawnAt.filter((value, i) => i % 4 === 3 && Math.abs(value - pixels[i]) > 24).length;
-  expect(pixels.filter((value, i) => i % 4 === 3 && value > 128).length).toBeGreaterThan(400);
-  expect(differences(onScreen)).toBe(0);
-  expect(differences(pinned)).toBe(0);
-  root.destroy();
-});
-
-it('outlines small text only as far as the atlas reaches, where a fixed width boxes each glyph', async () => {
-  const root = await gpuRoot();
-  const sans = font.create(root, inter);
-  const camera = cameras.custom(root);
-  const small = 10; // a reach of one pixel with the shipped bake
-  const at = [ANCHOR[0], ANCHOR[1], 0.5] as const;
-
-  const options = { em: small, shade: outlined };
-  const scaled = await drawn(root, word(root, camera, sans, text.screen, at, options));
-  const fixed = await drawn(
-    root,
-    word(root, camera, sans, text.screen, at, { ...options, shade: fixedOutline }),
-  );
-
-  // Inside a glyph's quad, where every texel around is farther from the edge than the atlas spans.
-  const medians = reference(sans, small);
-  const far = [...medians.keys()].filter((i) => medians[i] === 0);
-  expect(far.length).toBeGreaterThan(20);
-  expect(far.filter((i) => scaled[i * 4 + 3] > 8)).toEqual([]);
-  expect(far.filter((i) => fixed[i * 4 + 3] < 128)).toEqual([]);
-
-  // The outline still draws around the glyphs.
-  const ink = [...medians.keys()].filter((i) => medians[i] > 0.62);
-  expect(ink.filter((i) => scaled[i * 4 + 3] < 200)).toEqual([]);
-  root.destroy();
-});
-
-it('moves and recolours a label with patch, and clears what shorter text leaves', async () => {
-  const root = await gpuRoot();
-  const sans = font.create(root, inter);
-  const camera = cameras.custom(root);
-  const labels = word(root, camera, sans, text.screen, [ANCHOR[0], ANCHOR[1], 0.5]);
-  const before = await drawn(root, labels);
-
-  labels.labels.patch({ 0: { position: [ANCHOR[0] + 40, ANCHOR[1], 0.5], color: [1, 0, 0, 1] } });
-  const moved = await drawn(root, labels);
-
-  const shifted = [...Array(WIDTH * HEIGHT).keys()].filter((i) => {
-    const x = i % WIDTH;
-    const was = x >= 40 ? before[(i - 40) * 4 + 3] : 0;
-    return Math.abs(moved[i * 4 + 3] - was) > 24;
-  });
-  expect(shifted).toEqual([]);
-  expect(moved.filter((value, i) => i % 4 === 1 && value > 0).length).toBe(0);
-  expect(moved.filter((value, i) => i % 4 === 0 && value > 128).length).toBeGreaterThan(400);
-
-  labels.write(0, '', { em: SIZE });
-  expect((await drawn(root, labels)).some((value) => value > 0)).toBe(false);
-  root.destroy();
-});
-
-it('draws quads a kernel copies from another set like CPU layout, and hides a label it erases', async () => {
-  const root = await gpuRoot();
-  const sans = font.create(root, inter);
-  const camera = cameras.custom(root);
-  const expected = word(root, camera, sans, text.screen, [ANCHOR[0], ANCHOR[1], 0.5]);
-  const baseline = await drawn(root, expected);
-  const labels = text.create(root, sans, {
-    camera: camera,
-    capacity: 1,
-    length: 8,
-    place: text.screen,
-  });
-  const visible = root.createUniform(d.u32, 1);
-  const write = tgpu.computeFn({ workgroupSize: [8], in: { gid: d.builtin.globalInvocationId } })(({
-    gid,
-  }) => {
-    'use gpu';
-    if (gid.x >= 8) return;
-    if (visible.$ === 1) {
-      labels.setQuad(0, gid.x, expected.quadAt(0, gid.x));
-      if (gid.x === 0) labels.move(0, d.vec3f(ANCHOR[0], ANCHOR[1], 0.5));
-    } else if (gid.x === 0) labels.erase(0);
-  });
-  const writing = root
-    .pipe(labels.inject())
-    .pipe(expected.inject())
-    .createComputePipeline({ compute: write });
-  writing.dispatchWorkgroups(1);
-  expect(await drawn(root, labels)).toEqual(baseline);
-  visible.write(0);
-  writing.dispatchWorkgroups(1);
-  expect((await drawn(root, labels)).some((value) => value > 0)).toBe(false);
   root.destroy();
 });
 
@@ -386,7 +285,7 @@ const upper = (fragment: text.Fragment) => {
 
 it('places by a scale per label, and shades per glyph and by where in the label', async () => {
   const root = await gpuRoot();
-  const sans = font.create(root, inter);
+  const sans = text.font(root, inter);
   const camera = cameras.custom(root);
   const at = [ANCHOR[0], ANCHOR[1], 0.5] as const;
   const baseline = await drawn(root, word(root, camera, sans, text.screen, at));

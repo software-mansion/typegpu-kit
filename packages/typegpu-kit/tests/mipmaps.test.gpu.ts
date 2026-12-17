@@ -1,3 +1,4 @@
+import type { TgpuTexture } from 'typegpu';
 import { gpuRoot, type GpuRoot } from '@typegpu/kit/testing/dawn';
 import { expect, it, vi } from 'vitest';
 import * as mipmaps from '../src/mipmaps.ts';
@@ -88,7 +89,23 @@ it.each([false, true])(
     const root = await gpuRoot();
     const made = vi.spyOn(root.device, 'createComputePipeline');
     const coverage = conservative ? ({ coverage: 'conservative' } as const) : {};
-    let farthest: mipmaps.Mipmaps | undefined;
+    let destinationTexture: TgpuTexture;
+    let inputTexture: TgpuTexture;
+    const destination = {
+      get output() {
+        return destinationTexture;
+      },
+    };
+    const input = {
+      get output() {
+        return inputTexture;
+      },
+    };
+    const farthest = mipmaps.create(root, destination, {
+      combine: mipmaps.largest,
+      source: input,
+      ...coverage,
+    });
     for (const [depth, size, levels] of [
       [pattern(13, 9, 5), 8, 4],
       [pattern(21, 30, 2), 15, 4],
@@ -100,10 +117,8 @@ it.each([false, true])(
       const pyramid = root
         .createTexture({ size: [size, size], format: 'r32float', mipLevelCount: levels })
         .$usage('sampled', 'storage');
-      farthest = farthest
-        ? farthest.of(pyramid, source)
-        : mipmaps.create(root, pyramid, { combine: mipmaps.largest, source, ...coverage });
-
+      destinationTexture = pyramid;
+      inputTexture = source;
       const encoder = root.createCommandEncoder();
       const pass = encoder.beginComputePass();
       farthest.record(pass);
@@ -129,7 +144,7 @@ it('averages every layer below level 0 in render passes', async () => {
   firsts.forEach((first, layer) => write(root, root.unwrap(texture), layer, first));
 
   const encoder = root.createCommandEncoder();
-  mipmaps.create(root, texture, { combine: mipmaps.mean }).record(encoder);
+  mipmaps.create(root, { output: texture }, { combine: mipmaps.mean }).record(encoder);
   encoder.submit();
 
   for (const [layer, first] of firsts.entries()) {
@@ -160,7 +175,9 @@ it('reads the depth of a depth-stencil source', async () => {
     stencilStoreOp: 'store',
   } as const;
   encoder.beginRenderPass({ colorAttachments: [], depthStencilAttachment }).end();
-  mipmaps.create(root, texture, { source, combine: mipmaps.largest }).record(encoder);
+  mipmaps
+    .create(root, { output: texture }, { source: { output: source }, combine: mipmaps.largest })
+    .record(encoder);
   encoder.submit();
 
   const [level] = await read(root, root.unwrap(texture), 0);

@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { frames, profiler } from '../src/index.ts';
+import * as frames from '../src/frames.ts';
+import * as profiler from '../src/profiler.ts';
 import { recordingRoot } from '../src/testing.ts';
 
 afterEach(() => {
@@ -10,12 +11,15 @@ it('is inert without timestamp queries', () => {
   const { root, log } = recordingRoot();
   const timer = profiler.create(root);
   const scene = timer.timer('scene');
-  const loop = frames.create(root, (frame) => timer.capture(frame));
+  const loop = frames.create(root, (frame) => {
+    expect(scene.writes(frame)).toBeUndefined();
+    timer.capture(frame);
+  });
 
   loop.run(0);
 
   expect([timer, scene, timer.frame].map((each) => each.available)).toEqual([false, false, false]);
-  expect(scene.writes()).toBeUndefined();
+
   expect(scene.ms).toBeUndefined();
   expect(timer.frame.ms).toBeUndefined();
   expect([scene.count, scene.last, timer.frame.count]).toEqual([0, undefined, 0]);
@@ -54,16 +58,16 @@ it('gives each timer two queries and resolves only frames that recorded a pass',
   let timed = true;
   const loop = frames.create(root, (frame) => {
     if (timed) {
-      const pass = frame.encoder.beginComputePass({ timestampWrites: post.writes() });
+      expect(post.writes(frame)).toMatchObject({
+        beginningOfPassWriteIndex: 2,
+        endOfPassWriteIndex: 3,
+      });
+
+      const pass = frame.encoder.beginComputePass({ timestampWrites: post.writes(frame) });
       pass.end();
     }
 
     timer.capture(frame);
-  });
-
-  expect(post.writes()).toMatchObject({
-    beginningOfPassWriteIndex: 2,
-    endOfPassWriteIndex: 3,
   });
 
   loop.run(0);
@@ -103,7 +107,7 @@ it('times passes from their timestamps without BigInts, and hands every sample o
 
   const loop = frames.create(root, (frame) => {
     for (const each of [scene, post]) {
-      frame.encoder.beginComputePass({ timestampWrites: each.writes() }).end();
+      frame.encoder.beginComputePass({ timestampWrites: each.writes(frame) }).end();
     }
     timer.capture(frame);
   });
@@ -133,7 +137,7 @@ it('counts samples after the skipped ones, and reports the newest beside the med
   const words = new Uint32Array(bytes(resolved).buffer);
 
   const loop = frames.create(root, (frame) => {
-    frame.encoder.beginComputePass({ timestampWrites: scene.writes() }).end();
+    frame.encoder.beginComputePass({ timestampWrites: scene.writes(frame) }).end();
     timer.capture(frame);
   });
   // A beginning at frame i's second and an end this many milliseconds later, each frame read back
@@ -171,7 +175,7 @@ it('shares the frame out to the earliest recorded pass running at each moment', 
 
   const loop = frames.create(root, (frame) => {
     for (const each of passes) {
-      frame.encoder.beginComputePass({ timestampWrites: each.writes() }).end();
+      frame.encoder.beginComputePass({ timestampWrites: each.writes(frame) }).end();
     }
     timer.capture(frame);
   });
@@ -201,8 +205,8 @@ it('starts a timing no earlier than the pass timed before it, which also bounds 
   words.set([0, 0, 23_000_000, 0, 20_000_000, 0, 22_000_000, 0]);
 
   const loop = frames.create(root, (frame) => {
-    frame.encoder.beginComputePass({ timestampWrites: scene.writes() }).end();
-    frame.encoder.beginComputePass({ timestampWrites: canvas.writes() }).end();
+    frame.encoder.beginComputePass({ timestampWrites: scene.writes(frame) }).end();
+    frame.encoder.beginComputePass({ timestampWrites: canvas.writes(frame) }).end();
     timer.capture(frame);
   });
   loop.run(0);
@@ -225,9 +229,9 @@ it('skips warm-up frames, not samples, so a pass timed now and then still report
   let loading = false;
   let marking = false;
   const loop = frames.create(root, (frame) => {
-    if (marking) load.writes(); // marked first, with its pass left out
-    frame.encoder.beginComputePass({ timestampWrites: scene.writes() }).end();
-    if (loading) frame.encoder.beginComputePass({ timestampWrites: load.writes() }).end();
+    if (marking) load.writes(frame); // marked first, with its pass left out
+    frame.encoder.beginComputePass({ timestampWrites: scene.writes(frame) }).end();
+    if (loading) frame.encoder.beginComputePass({ timestampWrites: load.writes(frame) }).end();
     timer.capture(frame);
   });
   for (let i = 0; i < 4; i++) {
@@ -258,7 +262,7 @@ it('maps only the timers it has, and sorts a median only when read', async () =>
   const words = new Uint32Array(bytes(resolved).buffer);
 
   const loop = frames.create(root, (frame) => {
-    frame.encoder.beginComputePass({ timestampWrites: scene.writes() }).end();
+    frame.encoder.beginComputePass({ timestampWrites: scene.writes(frame) }).end();
     timer.capture(frame);
   });
   for (let i = 0; i < 3; i++) {
@@ -289,8 +293,8 @@ it('drops timestamps a frame left before it threw, and captures nothing once des
   let posting = true;
   let failing = false;
   const loop = frames.create(root, (frame) => {
-    frame.encoder.beginComputePass({ timestampWrites: scene.writes() }).end();
-    if (posting) frame.encoder.beginComputePass({ timestampWrites: post.writes() }).end();
+    frame.encoder.beginComputePass({ timestampWrites: scene.writes(frame) }).end();
+    if (posting) frame.encoder.beginComputePass({ timestampWrites: post.writes(frame) }).end();
     if (failing) throw new Error('lost');
     timer.capture(frame);
   });
@@ -316,7 +320,7 @@ it('drops timestamps a frame left before it threw, and captures nothing once des
   expect(log.events.slice(before)).toEqual(['begin-compute', 'end-compute', 'submit']);
 });
 
-it('times a raw encoder once pumped, and drops what was discarded or found no free buffer', async () => {
+it('times a manual frame, and drops what was discarded or found no free buffer', async () => {
   const { root, bytes, log } = recordingRoot({ features: ['timestamp-query'] });
   const created = vi.spyOn(root.device, 'createBuffer');
   const gpu = profiler.create(root, { staging: 1, skip: 0 });
@@ -325,23 +329,23 @@ it('times a raw encoder once pumped, and drops what was discarded or found no fr
     ({ value }) => value.usage & GPUBufferUsage.QUERY_RESOLVE,
   )!.value;
   new Uint32Array(bytes(resolved).buffer).set([0, 0, 1_000_000, 0, 0, 0, 2_000_000, 0]);
-  const capture = (timer: profiler.Timer) => {
+  const host = frames.manual();
+  const capture = (timer: profiler.Timer, outcome: frames.Outcome = 'submitted') => {
     const encoder = root.createCommandEncoder();
-    timer.writes();
-    gpu.capture(encoder);
-    gpu.capture(encoder);
-    encoder.submit();
+    const frame = host.begin(encoder, 0);
+    timer.writes(frame.with({ dt: 0 }));
+    gpu.capture(frame);
+    gpu.capture(frame);
+    if (outcome === 'submitted') encoder.submit();
+    host.settle(frame, outcome);
   };
 
-  capture(skipped);
-  expect(() => capture(skipped)).toThrow(/pump/);
-  gpu.pump('discarded');
+  capture(skipped, 'discarded');
   capture(scene);
-  gpu.pump();
   capture(skipped); // the one buffer is still mapping
   await new Promise((resolve) => setTimeout(resolve, 0));
 
-  expect([scene.count, scene.lastFrame, skipped.count]).toEqual([1, 1, 0]);
+  expect([scene.count, scene.lastFrame, skipped.count]).toEqual([1, 0, 0]);
   expect(log.events.filter((event) => event === 'copy-buffer')).toHaveLength(2);
 });
 
@@ -356,4 +360,17 @@ it('splits writes between a first and a last pass, the same objects for the same
   expect(closing).toEqual({ querySet: writes.querySet, endOfPassWriteIndex: 3 });
   expect(profiler.split(writes).opening).toBe(opening);
   expect(profiler.split(undefined)).toEqual({ opening: undefined, closing: undefined });
+});
+
+it('drops marks when recording fails before capture', () => {
+  const { root, log } = recordingRoot({ features: ['timestamp-query'] });
+  const gpu = profiler.create(root);
+  const timer = gpu.timer('interrupted');
+  const loop = frames.create(root, (frame) => {
+    timer.writes(frame);
+    throw new Error('interrupted');
+  });
+  expect(() => loop.run(0)).toThrow('interrupted');
+  frames.create(root, (frame) => gpu.capture(frame)).run(0);
+  expect(log.events).not.toContain('resolve-queries');
 });

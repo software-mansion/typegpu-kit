@@ -66,13 +66,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     shadow: { extent: 80 },
   });
   const scene = passes
-    .create(
-      root,
-      screen,
-      { scene: passes.color, depth: passes.depth },
-      { resolve: { scene: 'hdr' } },
-    )
-    .pipe(view.inject())
+    .create(root, { camera: view, color: screen.scene, depth: screen.depth, resolve: screen.hdr })
     .beneath(light.inject());
 
   const pool = meshPool.create(root, { capacity: 4 });
@@ -97,10 +91,10 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   };
   const unculled = { shown: [floor, scene.add(plain), skyDrawn], cast: [light.shadow.add(plain)] };
 
-  const glow = bloom.create(root, { source: () => screen.textures.hdr });
+  const glow = bloom.create(root, { source: screen.hdr });
   const final = finish.create(root, {
     format: surface.format,
-    source: () => screen.textures.hdr,
+    source: screen.hdr,
     glow,
     settings: { exposure: 1.15 },
   });

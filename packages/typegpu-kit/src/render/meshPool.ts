@@ -1,4 +1,4 @@
-import { encoderOf, type Frame } from '../frames.ts';
+import { encoderOf, onSettle, type Frame } from '../frames.ts';
 import { unfilled, type Inject } from '../inject.ts';
 import * as pipelines from '../pipelines.ts';
 import { meshes } from '../geometry/index.ts';
@@ -14,12 +14,15 @@ import {
   type TgpuComputePipeline,
   type TgpuReadonly,
   type TgpuRoot,
+  type TgpuRenderCommands,
 } from 'typegpu';
-import { decode as fromOctahedral, encode as octahedral } from './octahedral.ts';
+import { octDecode, octEncode } from './shading.ts';
 import { ordered, orderedOnCpu, unordered } from './ordered.ts';
 import * as workgroup from '../workgroup.ts';
 import { createTextures, keepsSecondSet, type layout, type TexturesData } from './textures.ts';
 import { decodesItself, HDR, type Decode, type ImageSource } from '../images.ts';
+
+export type { Decode };
 
 /**
  * This layout binds mesh textures, a sampler and sampling settings through
@@ -246,7 +249,8 @@ export interface MeshPool<E extends Extras = {}> extends Disposable {
   readonly indices: TgpuBuffer<d.WgslArray<d.U32>> & IndexFlag & StorageFlag;
   /**
    * Bakes a shape into the next free ranges in a compute pass. Given a frame or an encoder, it
-   * records there; otherwise, it submits at once. The bake's pipeline inlines the shape's
+   * records there. Submit a bare encoder yourself. If the frame is discarded or you omit the
+   * target, the pool submits the bake on its own encoder. The bake's pipeline inlines the shape's
    * `vertexAt` and `indexAt`, and compiles, blocking, the first time the pool bakes those
    * functions, unless `initAsync` compiled it for the `shapes` option. Throws when the pool is
    * full.
@@ -256,7 +260,7 @@ export interface MeshPool<E extends Extras = {}> extends Disposable {
    * Uploads each mesh into the next free ranges and decodes images in the background. Each image
    * decodes once per pool and format, and pixels and bitmaps upload during the call. The first skinned mesh allocates a joint-and-weight buffer
    * for the full vertex capacity. Throws if the pool is full, the model has no meshes, its
-   * arrays disagree or encoded images other than HDR have no decoder.
+   * arrays disagree, a texture names a missing image or encoded images other than HDR have no decoder.
    */
   add(model: ModelData<E>): Model;
   /** Reads this pool's extra attributes at vertex `i` without a pipeline fill. */
@@ -267,7 +271,7 @@ export interface MeshPool<E extends Extras = {}> extends Disposable {
    * Compiles the bakes of the `shapes` option. Add those shapes once it resolves, as TypeGPU
    * throws for a pipeline still compiling. Resolves at once without them.
    */
-  initAsync(): Promise<void>;
+  initAsync(compile?: pipelines.Compile): Promise<void>;
   /**
    * Returns the texture bind group for mesh `index`. Bind it in the pass before calling
    * `materials.textured`. Untextured meshes and pending uploads share the fallback group.
@@ -275,6 +279,57 @@ export interface MeshPool<E extends Extras = {}> extends Disposable {
   texturesOf(index: number): TgpuBindGroup<(typeof layout)['entries']>;
   /** Destroys the buffers and textures. */
   destroy(): void;
+}
+
+/** Borrows indexed geometry. The vertex index already includes `baseVertex`. */
+export interface Geometry {
+  readonly indices: MeshPool['indices'];
+  readonly firstIndex: number;
+  readonly indexCount: number;
+  readonly baseVertex: number;
+  readonly vertexCount: number;
+  readonly positionAt: typeof positionAt;
+  readonly vertexAt: typeof vertexAt;
+  inject(): Inject;
+  /** Sets the index buffer before a direct or indirect draw. */
+  bind(pass: TgpuRenderCommands): void;
+}
+
+const sources = /* @__PURE__ */ new WeakMap<
+  Geometry,
+  { readonly pool: MeshPool; readonly mesh: Mesh }
+>();
+
+/** @hidden */
+export function sourceOf(geometry: Geometry) {
+  return sources.get(geometry);
+}
+
+/**
+ * Borrows one mesh for as long as its pool lives. Pipe `geometry.inject()` into the pipeline.
+ * Carries its pool and mesh metadata so `instances.from` derives materials, textures and bounds
+ * automatically.
+ *
+ * @param pool the pool that owns the vertex and index buffers
+ * @param mesh the mesh whose index range to draw
+ * @returns indexed geometry that reads the mesh from its pool
+ */
+export function source(pool: MeshPool, mesh: Mesh): Geometry {
+  if (pool.meshes[mesh.index] !== mesh) throw new Error('The mesh belongs to another pool.');
+  const { indices } = pool;
+  const made: Geometry = {
+    indices,
+    firstIndex: mesh.firstIndex,
+    indexCount: mesh.indexCount,
+    baseVertex: mesh.baseVertex,
+    vertexCount: mesh.vertexCount,
+    positionAt,
+    vertexAt,
+    inject: pool.inject,
+    bind: (pass) => pass.setIndexBuffer(indices, 'uint32'),
+  };
+  sources.set(made, { pool, mesh });
+  return made;
 }
 
 const WORKGROUP = 64;
@@ -360,7 +415,13 @@ function layoutOf(type: ExtraType) {
  * Validate indices before upload because an out-of-range index could draw vertices from another
  * mesh.
  */
-function check(mesh: MeshData<Extras>, i: number, extra: Extras, keepsUvs1: boolean) {
+function check(
+  mesh: MeshData<Extras>,
+  i: number,
+  extra: Extras,
+  keepsUvs1: boolean,
+  images: readonly ImageSource[],
+) {
   const vertexCount = mesh.positions.length / 3;
   const what = `Mesh ${i} of the model`;
 
@@ -385,6 +446,11 @@ function check(mesh: MeshData<Extras>, i: number, extra: Extras, keepsUvs1: bool
     );
   }
   for (const [slot, texture] of Object.entries(mesh.material.textures)) {
+    if (texture && (!Number.isInteger(texture.image) || !images[texture.image])) {
+      throw new RangeError(
+        `${what} uses image ${texture.image} for ${slot}, but the model has ${images.length} images.`,
+      );
+    }
     if (texture?.uvSet !== 1) continue;
     const reads = `${what} reads uv set 1 in its ${slot} texture`;
     if (!mesh.uvs1) throw new Error(`${reads}. Supply \`uvs1\` on the mesh.`);
@@ -566,7 +632,7 @@ export const vertexAt = (i: number) => {
 
   return meshes.Vertex({
     position: positionAt(i),
-    normal: fromOctahedral(std.unpack2x16snorm(packed.x)),
+    normal: octDecode(std.unpack2x16snorm(packed.x)),
     uv: std.unpack2x16float(packed.y),
   });
 };
@@ -719,8 +785,8 @@ export function roomFor(items: readonly (ModelData | MeshData | Shape | Room)[])
  * @binds 1 storage: `pool.extra`, every vertex's extras
  * @binds 1 uniform: `pool.texturesOf(index)` for `materials`, beside its textures and sampler, in
  * the fragment stage
- * @submits setup a shape added without an encoder bakes in a compute pass of its own, submitted at
- * once, and a model's images generate their mips as they decode
+ * @submits setup a shape added without an encoder or in a discarded frame bakes in a compute
+ * pass of its own, submitted at once. A model's images generate their mips as they decode
  * @owns 5 to 7 buffers, a uniform per way of reading textures, a uniform per shape added, a
  * pipeline per pair of shape functions, textures, samplers, bind groups, what `images` makes:
  * positions, normals and uvs, indices and boxes, second uvs with `uvs1`, joints and weights once a
@@ -852,7 +918,7 @@ export function create<E extends Extras = {}>(root: TgpuRoot, options: Options<E
         written.positions.$[at + 1] = vertex.position.y;
         written.positions.$[at + 2] = vertex.position.z;
 
-        const normal = std.pack2x16snorm(octahedral(std.normalize(vertex.normal)));
+        const normal = std.pack2x16snorm(octEncode(std.normalize(vertex.normal)));
         written.attributes.$[bake.baseVertex + i] = d.vec2u(normal, std.pack2x16float(vertex.uv));
 
         point = boxes.schema({ low: vertex.position, high: vertex.position });
@@ -884,6 +950,7 @@ export function create<E extends Extras = {}>(root: TgpuRoot, options: Options<E
   };
   const ahead = (options.shapes ?? []).map(bakeOf);
 
+  let destroyed = false;
   const addShape = (shape: Shape, into?: Frame | TgpuCommandEncoder): Mesh => {
     const indexed = meshes.isIndexed(shape);
     const { vertexCount } = shape;
@@ -903,20 +970,34 @@ export function create<E extends Extras = {}>(root: TgpuRoot, options: Options<E
       .createBuffer(Bake, { baseVertex, firstIndex, vertexCount, indexCount, box })
       .$usage('uniform');
 
-    const encoder = into ? encoderOf(into) : root.createCommandEncoder();
-    const pass = encoder.beginComputePass();
-    pass.setPipeline(pipeline);
-    pass.setBindGroup(root.createBindGroup(baking, { bake: ranges }));
-    pass.dispatchWorkgroups(Math.ceil(Math.max(vertexCount, indexCount) / WORKGROUP));
-    pass.end();
-    if (!into) encoder.submit();
+    const group = root.createBindGroup(baking, { bake: ranges });
+    const bake = (encoder: TgpuCommandEncoder) => {
+      const pass = encoder.beginComputePass();
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(group);
+      pass.dispatchWorkgroups(Math.ceil(Math.max(vertexCount, indexCount) / WORKGROUP));
+      pass.end();
+    };
+    const submit = () => {
+      const encoder = root.createCommandEncoder();
+      bake(encoder);
+      encoder.submit();
+    };
+    if (into) {
+      bake(encoderOf(into));
+      if ('onSettle' in into) {
+        onSettle(into, (outcome) => {
+          if (outcome === 'discarded' && !destroyed) submit();
+        });
+      }
+    } else submit();
 
     return mesh;
   };
 
   const addModel = (model: ModelData<Extras>): Model => {
     if (model.meshes.length === 0) throw new Error('The model has no meshes.');
-    model.meshes.forEach((each, i) => check(each, i, extra, keepsUvs1));
+    model.meshes.forEach((each, i) => check(each, i, extra, keepsUvs1, model.images));
     if (
       !options.decode &&
       !decodesItself() &&
@@ -1012,11 +1093,12 @@ export function create<E extends Extras = {}>(root: TgpuRoot, options: Options<E
 
   function add(shape: Shape, target?: Frame | TgpuCommandEncoder): Mesh;
   function add(model: ModelData<E>): Model;
-  function add(source: Shape | ModelData<E>, target?: Frame | TgpuCommandEncoder) {
-    return 'meshes' in source ? addModel(source) : addShape(source, target);
+  function add(input: Shape | ModelData<E>, target?: Frame | TgpuCommandEncoder) {
+    return 'meshes' in input ? addModel(input) : addShape(input, target);
   }
 
   const destroy = () => {
+    destroyed = true;
     kept?.data.destroy();
     positionData.destroy();
     attributeData.destroy();
@@ -1038,7 +1120,7 @@ export function create<E extends Extras = {}>(root: TgpuRoot, options: Options<E
 
     inject: () => inject,
 
-    initAsync: () => pipelines.compile(ahead),
+    initAsync: (compile = pipelines.compile) => compile(ahead),
 
     texturesOf(index) {
       const group = groups[index];

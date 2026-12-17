@@ -1,3 +1,4 @@
+import { encoderOf, type Frame } from './frames.ts';
 import * as pipelines from './pipelines.ts';
 import {
   d,
@@ -14,8 +15,8 @@ import {
 
 /** This type writes a texture's texels each time it records. */
 export interface Filled {
-  record(target: TgpuCommandEncoder | TgpuComputePass): void;
-  initAsync(): Promise<void>;
+  record(target: Frame | TgpuCommandEncoder | TgpuComputePass): void;
+  initAsync(compile?: pipelines.Compile): Promise<void>;
 }
 
 /** One mip level `fill` writes, with the bind group its texels read. */
@@ -90,8 +91,6 @@ export function fill(
     const [width, height = 1] = other.props.size as readonly number[];
     return { width, height, layers };
   };
-  const size = writable(texture);
-  const sized = (filled: TgpuTexture) => (filled === texture ? size : writable(filled));
 
   if (storage) {
     const write = tgpu.bindGroupLayout({
@@ -109,9 +108,9 @@ export function fill(
     const pipeline = root.createComputePipeline({ compute: kernel }).$name('fill');
 
     return (filled, stepsFor) => {
-      const { width, height, layers } = sized(filled);
+      const { width, height, layers } = writable(filled);
       const dispatches = stepsFor(layers).map(({ level, group }) => {
-        // `sized` checked the storage usage and the layout's format
+        // `writable` checked the storage usage and the layout's format
         const below = (filled as TgpuTexture & StorageFlag).createView(
           write.entries.below.storageTexture,
           one(level),
@@ -132,14 +131,16 @@ export function fill(
         record(target) {
           if (dispatches.length === 0) return;
           const pass =
-            target.resourceType === 'command-encoder' ? target.beginComputePass() : target;
+            'resourceType' in target && target.resourceType === 'compute-pass'
+              ? target
+              : encoderOf(target).beginComputePass();
           for (const dispatch of dispatches) {
             pass.setPipeline(dispatch.pipeline);
             pass.dispatchWorkgroups(dispatch.x, dispatch.y, layers);
           }
           if (pass !== target) pass.end();
         },
-        initAsync: () => pipelines.compile([pipeline]),
+        initAsync: (compile = pipelines.compile) => compile([pipeline]),
       };
     };
   }
@@ -156,7 +157,7 @@ export function fill(
     .$name('fill');
 
   return (filled, stepsFor) => {
-    const { layers } = sized(filled);
+    const { layers } = writable(filled);
     const passes = stepsFor(layers).flatMap(({ level, group }) =>
       Array.from({ length: layers }, (_, layer) => {
         const view = filled.createView('render', {
@@ -179,20 +180,22 @@ export function fill(
 
     return {
       record(target) {
-        if (target.resourceType !== 'command-encoder') {
+        if ('resourceType' in target && target.resourceType === 'compute-pass') {
           throw new Error(
             'Pass a command encoder to `record` when the texture lacks `storage` usage. The fill needs to open render passes.',
           );
         }
+        if (!passes.length) return;
+        const encoder = encoderOf(target);
         for (const { group, layer, descriptor } of passes) {
-          const pass = target.beginRenderPass(descriptor);
+          const pass = encoder.beginRenderPass(descriptor);
           pass.setPipeline(pipeline);
           if (group) pass.setBindGroup(group);
           pass.draw(3, 1, 0, layer);
           pass.end();
         }
       },
-      initAsync: () => pipelines.compile([pipeline]),
+      initAsync: (compile = pipelines.compile) => compile([pipeline]),
     };
   };
 }

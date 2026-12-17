@@ -7,8 +7,7 @@
 // `print.ts` shrinks it on a 2D canvas.
 
 import {
-  baker,
-  font,
+  images,
   passes,
   pipelines,
   text,
@@ -238,7 +237,7 @@ export function create(root: TgpuRoot, surface: Surface, options: FaceOptions): 
   const scale = Math.max(across / posterWidth, down / posterHeight);
   const drawn = d.vec2f(posterWidth * scale, posterHeight * scale);
   const offset = d.vec2f((across - drawn.x) / 2, (down - drawn.y) / 2);
-  const shrink = baker.create(root, foil.cells, {
+  const shrink = images.baker(root, foil.cells, {
     texel: (uv) => {
       'use gpu';
       const corner = std.floor(uv * MAX_CELLS);
@@ -271,8 +270,8 @@ export function create(root: TgpuRoot, surface: Surface, options: FaceOptions): 
 
   // The caption, laid out once in the card's points
   const { display: shown, mono: typed } = options.fonts;
-  const display = font.create(root, font.read(shown.json, shown.atlas));
-  const mono = font.create(root, font.read(typed.json, typed.atlas));
+  const display = text.font(root, text.read(shown.json, shown.atlas));
+  const mono = text.font(root, text.read(typed.json, typed.atlas));
   const caption = captionOf(entry, width, height, hair, display, mono);
   const rule = rgbOf(colors.ruleStrong);
 
@@ -404,7 +403,7 @@ export function create(root: TgpuRoot, surface: Surface, options: FaceOptions): 
   const titles = setOf(display, caption.display);
   const lines = setOf(mono, caption.mono);
 
-  const paint = passes.create(root, surface);
+  const paint = passes.create(root, { color: surface });
   const drawnCard = paint.add(drawing);
   const faceUp = [drawnCard, paint.add(titles.drawing), paint.add(lines.drawing)];
   const backUp = [drawnCard];

@@ -1,0 +1,162 @@
+---
+title: Project setup
+description: Install TypeGPU Kit in an existing Vite or React Native project, read what releases keep and configure coding agents.
+---
+
+import { TabItem, Tabs } from '@astrojs/starlight/components';
+import Install from '../../components/site/Install.astro';
+
+[Getting started](/getting-started/#create-a-project)'s initializer writes a ready Vite project. This page adds the kit to an existing project or React Native, states what releases keep and points coding agents at the docs.
+
+## Install
+
+In a [Vite](https://vite.dev) project, install the kit, TypeGPU and its noise and colour packages, and as dev dependencies Vite, the TypeGPU plugin, WebGPU's types and, optionally, [tsover](#setting-up-a-project) as TypeScript:
+
+<Install
+  add="@typegpu/kit typegpu @typegpu/noise @typegpu/color"
+  dev="vite unplugin-typegpu typescript@npm:tsover@6.0.2 @webgpu/types"
+/>
+
+The plugin compiles your `'use gpu'` functions:
+
+```ts title="vite.config.ts"
+import typegpu from 'unplugin-typegpu/vite';
+import { defineConfig } from 'vite';
+
+export default defineConfig({ plugins: [typegpu()] });
+```
+
+Give TypeScript WebGPU's types and the disposable types kit objects implement for `using`:
+
+```json title="tsconfig.json"
+{
+  "compilerOptions": {
+    "types": ["@webgpu/types", "vite/client"],
+    "lib": ["ES2024", "DOM", "DOM.Iterable", "ESNext.Disposable"]
+  }
+}
+```
+
+This site imports files by their `.ts` names, which needs `allowImportingTsExtensions` with `noEmit`, as Vite's templates set.
+
+## Setting up a project
+
+{/* BEGIN:setup, whose patches tests/setup.test.ts checks against packages/typegpu-kit/patches */}
+
+The packages ship built JavaScript with their `'use gpu'` functions already transformed, and the plugin transforms yours. Vector operators such as `a * b` type-check only under tsover, TypeGPU's fork of TypeScript, which installs as `typescript`. The kit works without it: with plain TypeScript, write `std.mul(a, b)`.
+
+A few entries need optional peers:
+
+| Import                                                                                | Needs                                                                                                                                        |
+| ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| [text](/kit/text/)'s font baker, `@typegpu/kit/fontBaker` and `typegpu-kit-bake-font` | `@pmndrs/glyph` and Node 24.2 or later, at build time. On React Native, add `rgba` to Metro's `assetExts` for the atlas.                     |
+| `@typegpu/kit/native/host`, `/native/react` and `/native/runtimes`                    | React 19, React Native 0.88.1, react-native-webgpu 0.21.1 and react-native-worklets 0.13.1 or later. Only `/native/react` imports React.     |
+| [`@typegpu/kit/testing/dawn`](/kit/testing/#in-your-own-project)                      | `webgpu` (dawn.node) and `vitest`. With pnpm 11, add `webgpu: false` to `allowBuilds`. Its build script only clears macOS's quarantine flag. |
+| `@typegpu/kit/testing/warnings`                                                       | `vitest`, for the warning checks in a test setup.                                                                                            |
+
+<Tabs syncKey="platform">
+
+<TabItem label="Web">
+
+Leave the packages to Vite's prebundling, with no `resolve.dedupe`: excluding them from `optimizeDeps` while TypeGPU stays prebundled loads two TypeGPUs, which warns "Found duplicate TypeGPU version" and fails on the first schema.
+
+Import [glTF](/kit/gltf/), [video](/kit/video/), [impostors](/kit/impostors/), [poses](/kit/poses/), [splats](/kit/splats/) and [coroutines](/kit/coroutines/) from their subpaths, as `import * as gltf from '@typegpu/kit/gltf'`. Vite drops namespace members you never read, but esbuild keeps them all, so there import members from the subpath:
+
+```ts twoslash
+import { fixedStep } from '@typegpu/kit/clock';
+
+const sim = fixedStep({ step: 1 / 120 });
+```
+
+</TabItem>
+
+<TabItem label="React Native">
+
+A hosted scene runs on a worklet runtime, which needs react-native-worklets' Bundle Mode, where a worklet's named imports load again on its runtime. These configs are for Expo 58, with Metro 0.87.1, and the versions the table lists.
+
+```js title="babel.config.js"
+const worklets = {
+  bundleMode: true,
+  strictGlobal: true,
+  importForwarding: {
+    // Packages a worklet imports from, with their subpaths, loaded again on the runtime it runs on.
+    moduleNames: ['typegpu', '@typegpu/noise', '@typegpu/color', '@typegpu/kit'],
+    // The kit's files, and the file of your scene worklets.
+    relativePaths: ['@typegpu/kit', 'src/hosts.ts'],
+  },
+};
+
+module.exports = function (api) {
+  api.cache(true);
+  return {
+    presets: [['babel-preset-expo', { worklets: false, reanimated: false }]],
+    plugins: ['unplugin-typegpu/babel', ['react-native-worklets/plugin', worklets]],
+  };
+};
+```
+
+```js title="metro.config.js"
+const { getDefaultConfig } = require('expo/metro-config');
+const { getBundleModeMetroConfig } = require('react-native-worklets/bundleMode');
+
+module.exports = getBundleModeMetroConfig(getDefaultConfig(__dirname));
+```
+
+Bundle Mode needs two Metro patches, shipped in `node_modules/@typegpu/kit/patches/`. With pnpm, copy them in, list them in `pnpm-workspace.yaml` and install again:
+
+```sh
+mkdir -p patches && cp node_modules/@typegpu/kit/patches/*.patch patches/
+```
+
+```yaml title="pnpm-workspace.yaml"
+patchedDependencies:
+  metro@0.87.1: patches/metro@0.87.1.patch
+  metro-runtime@0.87.1: patches/metro-runtime@0.87.1.patch
+```
+
+With npm or Yarn, use worklets' own [Bundle Mode patches](https://github.com/software-mansion/react-native-reanimated/tree/main/packages/react-native-worklets/bundleMode/patches), which cover other Metro versions too. The `metro` patch, for the one inside `@expo/metro`, fixes "Failed to get the SHA-1" for files in `react-native-worklets/.worklets`; `metro-runtime` carries Fast Refresh to worklet runtimes.
+
+- `moduleNames` lists every package worklets import from, subpaths included. `relativePaths`, matched after the last `node_modules`, lists the kit and your file of one-line [hosted scene](/kit/native/#hosting-a-scene) worklets; a bare `src` would also forward Reanimated's imports and crash its animations.
+- Import `'react-native-webgpu'` first in `index.ts`, since Bundle Mode's inline requires would otherwise install `navigator.gpu` late.
+- Import kit subpaths, such as `@typegpu/kit/frames`, since Metro keeps every file it reaches; the flat helpers live at `@typegpu/kit/inject` (`byStage`, `unfilled`, `Checked`, `Inject`), `@typegpu/kit/owner` and `@typegpu/kit/memo`.
+
+The [surface page](/kit/web/) draws the first frame on a React Native canvas, and [Platforms](/platforms/) lists requirements.
+
+</TabItem>
+
+</Tabs>
+
+{/* END:setup */}
+
+## Versions
+
+0.2.0 is a breaking pre-1.0 release that consolidates namespaces, unifies options and updates the pass and frame contracts. [Migrating to 0.2](/migrating-to-0-2/) maps every import and change.
+
+Each kit minor runs on the TypeGPU minor its peer range names. A patch release is additive and changes nothing you call. While on 0.x, a minor release may still reshape APIs, and each release lists its changes:
+
+- **Core protocols:** tracked in the contract snapshot so changes stay deliberate:
+  - [`frames`](/kit/frames/), `Frame`, `LoopFrame`, `Outcome` and `owner`, with the helpers `Inject`, `Injectable`, `byStage`, `unfilled`, `Checked` and `Accept`
+  - the [drawing contract](/kit/passes/#drawings) of `passes`, including `Drawing`, `Compound`, `Into`, `Built`, `Drawn`, `Output`, `OutputRef` and `passes.output`
+  - `cameras.View`, `cameras.current`, `cameras.project` and the `Camera` schema, along with `Produces`, `FloatTexture`, `Rendered` and `post.Pixel`
+  - `table.Live`, `table.List`, `table.Rows`, `Compile` and `Warmable`, the [hosting](/kit/web/#hosting) types `Scene`, `CreateScene` and `Surface`, and the recorder in [`@typegpu/kit/testing`](/kit/testing/)
+  - how every module behaves: the root comes first and is borrowed, `destroy()` frees only what the factory made, `initAsync()` is optional, and `inject()` can be called any number of times
+- **Modules:** a module's options, defaults, helpers and shader-side hooks of `shading` and `lighting` can evolve between 0.x minors. A lit module of your own targets one kit minor.
+- **Unstable modules:** a module whose card says `unstable` can change in any way, as can `@typegpu/kit/geometry` and `@typegpu/kit/debug`.
+
+Generated WGSL, the exact commands a frame records and how a picture looks can change in any release.
+
+## Coding agents
+
+The kit ships a guide for coding agents, the skill `skills/typegpu-kit/SKILL.md`. It lists the kit's rules and links these pages as Markdown in the package's `docs/`, with every module's contract and the examples' source. `typegpu` ships its own `skills/typegpu/SKILL.md`, and each skill matches its package's installed version.
+
+The site serves each page as Markdown at its address with `.md`, listed in `llms.txt` and naming the kit version, and both send an agent in a project with the kit installed to the package's `docs/`. The skill, `docs/index.md` and `docs/modules.md` are package exports, so `import.meta.resolve('@typegpu/kit/docs/index.md')` finds the index.
+
+- [TanStack Intent](https://www.npmjs.com/package/@tanstack/intent) points the project's agent config at both skills. Run it once:
+
+  <Install dlx="@tanstack/intent@latest install" />
+
+- Or point to both skills from the project's `AGENTS.md`:
+
+  ```md title="AGENTS.md"
+  Read node_modules/@typegpu/kit/skills/typegpu-kit/SKILL.md and node_modules/typegpu/skills/typegpu/SKILL.md before writing GPU code.
+  ```

@@ -1,6 +1,13 @@
 ---
-import { isCurrent, type IndexGroup, type IndexLink, type IndexSection } from './nav.ts';
-import { holds } from './sidebar.ts';
+import {
+  ESSENTIALS,
+  halfOf,
+  isCurrent,
+  rowsOf,
+  type IndexGroup,
+  type IndexLink,
+  type IndexSection,
+} from './nav.ts';
 
 interface Props {
   links?: readonly IndexLink[];
@@ -26,8 +33,8 @@ const {
   labelledBy,
 } = Astro.props;
 
-/** On a module's page only its area stays open; anywhere else the guides do. */
-const inArea = groups.some((group) => group.kind === undefined && holds(group, current));
+/** The groups open until a reader folds them, beside the one with the page's own row. */
+const opened = ['Start', ESSENTIALS];
 
 const idOf = (label: string) =>
   `index-${[...path, label].join(' ').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`;
@@ -70,30 +77,74 @@ const idOf = (label: string) =>
     ))
   }
   {
-    groups.map((group) => {
-      const here = holds(group, current);
+    groups.map((group, at) => {
+      const half = halfOf(group);
+      const first = at === 0 || halfOf(groups[at - 1]) !== half;
+      const here = rowsOf(group).some((link) => isCurrent(link, current));
       return (
-        <li>
-          <details
-            class="group"
-            open={here || (group.kind !== undefined && !inArea)}
-          >
-            <summary>
-              <span class="label">{group.label}</span>
-            </summary>
-            <Astro.self
-              links={group.links}
-              sections={group.sections ?? []}
-              current={current}
-              depth={depth + 1}
-              path={[...path, group.label]}
-            />
-          </details>
-        </li>
+        <Fragment>
+          {first && <li class="half">{half}</li>}
+          <li>
+            <details
+              class="group"
+              data-group={group.label}
+              open={here || opened.includes(group.label)}
+            >
+              <summary>
+                <span class="label">{group.label}</span>
+              </summary>
+              <Astro.self
+                links={group.links}
+                sections={group.sections ?? []}
+                current={current}
+                depth={depth + 1}
+                path={[...path, group.label]}
+              />
+            </details>
+          </li>
+        </Fragment>
       );
     })
   }
 </ul>
+{
+  groups.length > 0 && (
+    <script is:inline aria-hidden="true">
+      // Fold the groups as the reader left them, before first paint and before Sidebar.astro
+      // restores the scroll. The group with the current page stays open
+      {
+        const KEY = 'typegpu-kit:index-open';
+        const read = () => {
+          try {
+            return JSON.parse(sessionStorage.getItem(KEY) ?? 'null') ?? {};
+          } catch {
+            // A blocked or corrupt store leaves the index as built
+            return {};
+          }
+        };
+
+        const chosen = read();
+        for (const group of document.querySelectorAll('[data-index] details[data-group]')) {
+          const open = chosen[group.dataset.group];
+          if (typeof open === 'boolean' && !group.querySelector('[aria-current="page"]')) {
+            group.open = open;
+          }
+
+          // A click, which the keyboard sends too, comes before the group folds or unfolds. `toggle`
+          // would also report the groups that open as the page loads
+          group.querySelector('summary').addEventListener('click', () => {
+            try {
+              const next = { ...read(), [group.dataset.group]: !group.open };
+              sessionStorage.setItem(KEY, JSON.stringify(next));
+            } catch {
+              // Without a store, the next page's index starts as built
+            }
+          });
+        }
+      }
+    </script>
+  )
+}
 
 <style>
   .list {
@@ -105,6 +156,21 @@ const idOf = (label: string) =>
 
   .list:not(.nested) > li + li {
     margin-top: var(--s-3);
+  }
+
+  /* The index's halves, guides and modules, each under a rule but the first. */
+  .half {
+    padding: var(--s-1) var(--s-4);
+    color: var(--muted);
+    font: 400 11px/16px var(--font-mono);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  .list:not(.nested) > li + .half {
+    margin-top: var(--s-5);
+    padding-top: var(--s-5);
+    border-top: 1px solid var(--rule);
   }
 
   summary {

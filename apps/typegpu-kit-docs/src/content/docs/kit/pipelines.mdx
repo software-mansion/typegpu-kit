@@ -11,13 +11,13 @@ import WarmupBudget from '../../../components/viz/WarmupBudget.astro';
 
 <Module id="kit/pipelines" />
 
-A pipeline compiles at first use. That frame waits while TypeGPU resolves WGSL and the browser compiles it. Compile pipelines before rendering to avoid that stall.
+A pipeline compiles at first use, stalling that frame. Compile them before rendering instead.
 
 <Hidden card="flow-field">
   <WarmupBudget />
 </Hidden>
 
-Use `pipelines.compile` to warm up before the frame loop. It yields to the page between batches so a loading screen can keep drawing:
+`pipelines.compile` warms up before the loop, yielding between batches so a loading screen keeps drawing:
 
 ```ts twoslash
 declare const root: import('typegpu').TgpuRoot;
@@ -43,26 +43,24 @@ await Promise.all([
 
 <Rules>
 
-- **The list** `compile([field, final])` copies the list when you call it. It calls `initAsync()` on each item in that copy and resolves once all of them compile. An item is a TypeGPU pipeline, a pass description, or a module that compiles its own pipelines.
-- **Budget** Each start resolves WGSL and creates a shader module on the main thread. The browser compiles in the background. `budget` limits how long `compile` keeps starting compiles before it yields to the event loop. Each stretch starts at least one item. The default is 8 ms, about half a 60 Hz frame. A larger budget can make frames late without increasing compiler throughput.
-- **In flight** `maxInFlight` limits how many pipelines compile at once. A module shares your `maxInFlight` when its `initAsync` calls `pipelines.compile` before awaiting. A lower nested limit still applies. Pipelines that compile at first use fall outside the cap, and so do those of `sorter` and a grid's `radix` binning.
-- **Progress** `onProgress(fraction)` runs as each item finishes; every item counts the same. If `onProgress` throws, `compile` stops calling it and waits for every item to finish. `compile` rejects with that error alone if all items compiled, or includes it with the compile errors in an `AggregateError`.
-- **Failures** The promise rejects after every item finishes. Multiple failures produce an `AggregateError`. A missing `inject()` fails with an error that names the fill, and a stage over its binding limit with an error that [lists its bindings](#bindings-per-stage).
-- **Before recording** Wait for the promise before recording. TypeGPU throws if a pipeline's `initAsync` is pending. If the frame loop starts earlier, return from its recorder until then. A [coroutine](/kit/coroutines/) waits with `yield* coroutines.until(compiled)`.
+- **The list** `compile([field, final])` calls `initAsync()` on a copy of the list, TypeGPU pipelines, pass descriptions or modules, and resolves when all compile.
+- **Budget** Starting a compile resolves WGSL on the main thread; `budget`, 8 ms by default, bounds how long `compile` starts them, at least one, before yielding. More budget makes frames late without compiling faster.
+- **In flight** `maxInFlight` caps concurrent pipelines. A composite `Warmable` takes the scoped `Compile` as `initAsync(compile = pipelines.compile)` and passes it to nested warmups, even after an `await`. `sorter`, a grid's `radix` binning and first-use pipelines fall outside the cap.
+- **Progress** `onProgress(fraction)` runs per finished item; if it throws, `compile` stops calling it and adds its error to the rejection.
+- **Failures** reject after every item finishes, several as an `AggregateError`. A missing `inject()` names the fill, and a stage over its limit [lists its bindings](#bindings-per-stage).
+- **Before recording** TypeGPU throws while a pipeline's `initAsync` is pending, so return from the recorder until the promise settles, or wait in a [coroutine](/kit/coroutines/) with `yield* coroutines.until(compiled)`.
 
 </Rules>
 
 :::caution[WebKit compiles at the first draw]
-WebKit builds Metal state at the first draw or dispatch even after async compilation. WebKit compiles one pipeline at a time and presents nothing during compilation, so a budget can't keep its loading screen moving. Draw frames behind the loading screen until frame times settle.
+WebKit builds Metal state at the first draw, one pipeline at a time, presenting nothing meanwhile. Draw frames behind the loading screen until frame times settle.
 :::
 
 ## Bindings per stage
 
-WebGPU guarantees each shader stage 8 storage buffers, 12 uniform buffers, 16 textures, 16 samplers and 4 storage textures. A binding counts in every stage its layout entry is visible to, whether or not that stage reads it. TypeGPU shows a resource in the automatic group only to the stages that read it. An entry of a `tgpu.bindGroupLayout`, such as a [shared layout](/kit/bindings/)'s, is visible to every stage that can use it unless it sets `visibility`. A lit renderer adds up the camera, the lighting, its shadows and every lighting hook's resources.
+WebGPU guarantees each stage 8 storage buffers, 12 uniform buffers, 16 textures, 16 samplers and 4 storage textures, and a device can allow more if requested. A binding counts in every stage its entry is visible to: TypeGPU's automatic group shows it only to stages that read it, while a `tgpu.bindGroupLayout` entry, such as a [shared layout](/kit/bindings/)'s, shows it to all unless it sets `visibility`. A lit renderer adds up the camera, lighting, shadows and hooks.
 
-A device can allow more. For example, a pipeline with 9 storage buffers in one stage can compile if you requested that limit when you created the device. Only the device decides whether compilation succeeds.
-
-Pass `{ limits: root.device.limits }` to `pipelines.compile` to explain failures against your device's limits. A module inherits them when its `initAsync` calls `compile` before awaiting. Without them, the error flags portability issues. In either case, `compile` inspects bindings only after a failure. If the bindings fit, you get the original error. Otherwise the error lists the bindings by name, which TypeGPU takes from each resource's label.
+With `{ limits: root.device.limits }`, which modules inherit, `compile` explains a failure against the device, else against portability, listing the bindings by label when they don't fit:
 
 ```txt
 The pipeline 'figure' binds more than the given limits per stage:
@@ -74,25 +72,20 @@ Its uniform buffers:
   …
 ```
 
-`pipelines.bindingsOf(pipeline)` reports the same bindings before and after compilation. Its `bindings` list each bind group layout entry with its group, binding, name, kind and the stages that count it. Its `overPortable` lists each stage and resource kind over the WebGPU minimums. With `pipelines.bindingsOf(pipeline, { limits: root.device.limits })`, `over` lists only what exceeds the device limits. Without `limits`, both lists match. It counts entries the shader never reads, such as the other parts of a [shared layout](/kit/bindings/). An external texture counts as 4 textures, a sampler and a uniform buffer.
+`pipelines.bindingsOf(pipeline, { limits? })` reports them any time: `bindings` per layout entry with group, binding, name, kind and counting stages, `overPortable` over the WebGPU minimums and `over` over `limits`. Unread entries count, and an external texture is 4 textures, a sampler and a uniform buffer.
 
-To make room:
-
-- Fill a lighting hook on just the renderers that need it, with `things.renderer().pipe((cfg) => cfg.with(shading.fog, fogged))`. A hook filled in `lighting.create` applies wherever a pipeline uses that lighting and reads the hook.
-- Pack uniforms that change together into one struct.
-- Keep per-object values in a buffer the pipeline already binds, such as an instance kind's host fields.
+To make room, fill a lighting hook only on renderers that need it, as `things.renderer().pipe((cfg) => cfg.with(shading.fog, fogged))`, pack uniforms that change together, and keep per-object values in a buffer already bound, such as a kind's host fields.
 
 ## Census
 
 <Module id="kit/census" />
 
-A census from `@typegpu/kit/debug` finds what warm-up missed. Create it right after the root, in development only, and call `warm()` once warm-up is done:
+A census from `@typegpu/kit/debug` finds what warm-up missed. Create it in development right after the root, and call `warm()` after warm-up:
 
 ```ts twoslash
-import { tgpu } from 'typegpu';
+import type { TgpuRoot } from 'typegpu';
 import { pipelines } from '@typegpu/kit';
-const root = await tgpu.init();
-declare const field: { initAsync(): Promise<unknown> };
+declare const root: TgpuRoot, field: { initAsync(): Promise<unknown> };
 // ---cut---
 import { census } from '@typegpu/kit/debug';
 
@@ -101,15 +94,12 @@ await pipelines.compile([field]);
 counted.warm(); // a compile from now on is late
 ```
 
-- It wraps the device's `createShaderModule`, `createBindGroupLayout`, `createPipelineLayout` and four pipeline methods. `destroy()`, or `using`, restores them.
-- `late` lists the pipelines created synchronously after `warm()`. It can reveal compiles that happen during a frame. Play through the game to catch an effect or a menu that compiles on first use.
-- Each entry of `pipelines` describes one pipeline. Its `bindings` list the layout entries, counted as `bindingsOf` counts them. `groups` counts its bind groups, including TypeGPU's automatic group, and `over` lists the stages over a limit.
-- `overBudget` lists the pipelines with a stage over a limit or more bind groups than `maxBindGroups`. The limits default to the minimums WebGPU guarantees on every device.
-- `modules` and `wgslBytes` count the shader modules and their WGSL.
+- It wraps the device's shader-module, layout and pipeline methods until `destroy()` or `using` restores them.
+- `late` lists pipelines created synchronously after `warm()`; play through to catch effects and menus. Each `pipelines` entry has `bindings`, as `bindingsOf` counts them, `groups` and `over`; `overBudget` lists pipelines over a limit or `maxBindGroups`, by default WebGPU's minimums. `modules` and `wgslBytes` count shader modules and WGSL.
 
 ## Blend states
 
-`pipelines.blend.add` adds light, for sparks, glow and bloom. `pipelines.blend.over` lays premultiplied colour over what is there, for a fragment that returns `vec4f(rgb * a, a)`. `pipelines.blend.straight` lays straight colour, for one that returns `vec4f(rgb, a)`. Give any of them to a pipeline's target:
+`pipelines.blend.add` adds light, for sparks and glow; `pipelines.blend.over` lays premultiplied `vec4f(rgb * a, a)` over what is there, and `pipelines.blend.straight` straight `vec4f(rgb, a)`:
 
 ```ts
 root.createRenderPipeline({ vertex, fragment, targets: { format, blend: pipelines.blend.add } });
@@ -117,8 +107,5 @@ root.createRenderPipeline({ vertex, fragment, targets: { format, blend: pipeline
 
 ## Limits
 
-- The budget covers only compilation starts. Allow time for the rest of your frame. At 120 Hz a frame lasts about 8 ms, so use a smaller budget.
-- Progress counts items, so a module of six pipelines moves the bar as much as one pipeline. Pass a module's pipelines one by one to count each.
-- Started compiles can't be cancelled, so a typo in the first item is reported only after the slowest compile.
-- Nothing warms a pipeline the first frames don't use, such as an effect that fires later. On WebKit it stalls the first time it draws.
-- Only pipelines compiled through `compile`, directly or inside a module, fail with the binding list. A pipeline that compiles at its first draw reports the device's error.
+- The budget covers only compile starts; use less at 120 Hz. Progress counts items, so pass a module's pipelines singly to count each.
+- Started compiles can't be cancelled, so an early typo surfaces after the slowest compile. Nothing warms pipelines the first frames don't use, and only pipelines compiled through `compile` fail with the binding list.

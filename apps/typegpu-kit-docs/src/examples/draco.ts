@@ -1,4 +1,4 @@
-import { gltf } from '@typegpu/kit';
+import * as gltf from '@typegpu/kit/gltf';
 // draco3d's entry also loads its encoder, so take the decoder alone
 import createDecoderModule from 'draco3d/draco_decoder_nodejs.js';
 import wasm from 'draco3d/draco_decoder.wasm?url';

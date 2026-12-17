@@ -1,4 +1,4 @@
-import { machines, picker, pipelines } from '@typegpu/kit';
+import { type Frame, machines, picker, pipelines } from '@typegpu/kit';
 import { byStage } from '@typegpu/kit/inject';
 import * as grid from '@typegpu/kit/grid';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
@@ -552,11 +552,11 @@ export function createHerd(root: TgpuRoot, options: HerdOptions) {
       clock.ahead = ahead;
       controls.patch(clock);
     },
-    step(pass: TgpuComputePass) {
+    step(pass: TgpuComputePass, frame: Frame) {
       cells.sort(pass);
       pass.setPipeline(stepping);
       pass.dispatchWorkgroups(Math.ceil(count / WORKGROUP));
-      gaits.step(pass);
+      gaits.step(pass, frame);
     },
     /** The horses, which kernels write and renderers read. */
     horses,

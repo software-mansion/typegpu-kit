@@ -7,25 +7,47 @@ import { expect, it } from 'vitest';
 const kit = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 const CONTRACT: Record<string, readonly [file: string, ...names: string[]]> = {
-  frames: ['frames.ts', 'Frames', 'create', 'encoderOf', 'dtOf'],
-  Frame: ['frames.ts', 'Outcome', 'Frame'],
+  frames: [
+    'frames.ts',
+    'Frames',
+    'ManualFrames',
+    'create',
+    'manual',
+    'encoderOf',
+    'dtOf',
+    'onSettle',
+  ],
+  Frame: ['frames.ts', 'Frame'],
+  LoopFrame: ['frames.ts', 'LoopFrame'],
+  Outcome: ['frames.ts', 'Outcome'],
   owner: ['owner.ts', 'Owner', 'owner'],
   Inject: ['inject.ts', 'Inject'],
   Injectable: ['inject.ts', 'Injectable'],
   byStage: ['inject.ts', 'byStage'],
   unfilled: ['inject.ts', 'unfilled'],
-  Checked: ['inject.ts', 'Checked'],
+  Checked: ['inject.ts', 'Checked', 'KnownOptions'],
+  Accept: ['inject.ts', 'Accept'],
+  Produces: ['inject.ts', 'Produces'],
   Drawing: ['passes.ts', 'Drawing'],
   Compound: ['passes.ts', 'Compound'],
-  Into: ['passes.ts', 'Into'],
+  Into: ['passes.ts', 'Into', 'DrawingPass', 'Native', 'Plan', 'Writes'],
   Built: ['passes.ts', 'Built'],
   Drawn: ['passes.ts', 'Drawn'],
-  Output: ['passes.ts', 'Output'],
+  Output: ['passes.ts', 'Output', 'OutputKind', 'KindOf'],
+  OutputRef: ['passes.ts', 'OutputRef'],
   'passes.output': ['passes.ts', 'output'],
+  'cameras.View': ['cameras.ts', 'View'],
   'cameras.current': ['cameras.ts', 'current'],
+  'cameras.project': ['cameras.ts', 'project'],
   Camera: ['cameras.ts', 'Camera'],
   FloatTexture: ['targets.ts', 'FloatTexture'],
-  post: ['post/post.ts', 'Rendered', 'Source'],
+  Rendered: ['targets.ts', 'Rendered'],
+  'post.Pixel': ['post/post.ts', 'Pixel'],
+  'table.Live': ['table.ts', 'Live'],
+  'table.List': ['table.ts', 'List'],
+  'table.Rows': ['table.ts', 'Rows'],
+  Compile: ['pipelines.ts', 'Compile'],
+  Warmable: ['pipelines.ts', 'Warmable'],
   Scene: ['hosting.ts', 'Scene'],
   CreateScene: ['hosting.ts', 'CreateScene'],
   Surface: ['targets.ts', 'Surface'],
@@ -41,9 +63,9 @@ const CONTRACT: Record<string, readonly [file: string, ...names: string[]]> = {
 
 const INTRO = `# The contract
 
-These declarations change only by addition. A release can add an optional member, an overload or
-a name, and removes or changes nothing here. \`tests/contract.test.ts\` prints them from the source
-and fails on any difference. Accept an addition with
+Snapshot of the kit's core protocols. \`tests/contract.test.ts\` prints them from the source
+and fails on any unexpected diff so public surface changes stay deliberate in review. Patch
+releases stay additive; 0.x minors may reshape APIs. Update the snapshot with
 \`pnpm vitest run --project='!*(gpu)' -u packages/typegpu-kit/tests/contract.test.ts\`.
 `;
 
@@ -106,7 +128,7 @@ it('prints the contract declarations for review of changes', async () => {
 
 it('names the same contract as the Versions list', () => {
   const page = readFileSync(
-    join(kit, '../../apps/typegpu-kit-docs/src/content/docs/getting-started.mdx'),
+    join(kit, '../../apps/typegpu-kit-docs/src/content/docs/setup.mdx'),
     'utf8',
   );
   const list = page.split('## Versions')[1].split('  - how every module behaves')[0];

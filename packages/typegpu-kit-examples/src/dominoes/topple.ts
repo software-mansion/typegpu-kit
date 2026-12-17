@@ -1,10 +1,10 @@
 import {
-  counters,
+  readback,
   Particle,
   picker,
   pipelines,
   shading,
-  type CameraBase,
+  type cameras,
   type Particles,
   type Surface,
 } from '@typegpu/kit';
@@ -111,7 +111,7 @@ const DUST = d.vec4f(0.85, 0.78, 0.68, 0.14);
 export function createTopple(
   root: TgpuRoot,
   options: {
-    view: CameraBase;
+    view: cameras.View;
     surface: Surface;
     dominoes: Dominoes;
     dust: Particles<typeof Particle>;
@@ -124,7 +124,7 @@ export function createTopple(
   const motion = root.createMutable(d.arrayOf(Motion, capacity));
   /** Seconds since reset began, or -1 when inactive. */
   const rising = root.createUniform(d.f32, -1);
-  const counts = counters.create(root, ['fallen'], { hz: 10 });
+  const counts = readback.counters(root, ['fallen'], { hz: 10 });
 
   const domino = set.gpu;
 
@@ -262,7 +262,8 @@ export function createTopple(
     row.position = middleOf(i, moved.angle);
   });
 
-  const hits = picker.create(root, view, {
+  const hits = picker.create(root, {
+    camera: view,
     capacity,
     size: surface,
     position: domino.position,

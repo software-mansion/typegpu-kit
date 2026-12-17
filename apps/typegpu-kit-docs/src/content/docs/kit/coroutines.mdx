@@ -7,14 +7,14 @@ modules: [kit/coroutines]
 import CoroutineSteps from '../../../components/viz/CoroutineSteps.astro';
 import CoroutineTimeline from '../../../components/viz/CoroutineTimeline.astro';
 
-A door may open half a second after its switch, a level may load while the game draws, or a pick may wait for the GPU. A frame loop needs flags and timers to track these tasks. A **coroutine** pauses at `yield*` and resumes when your frame calls the scheduler. An `async` function can resume between frames.
+A door opening half a second after its switch, a level loading while the game draws, a pick waiting for the GPU: a frame loop tracks these with flags and timers. A **coroutine** pauses at `yield*` and resumes when your frame calls the scheduler, never between frames as an `async` function can.
 
 <CoroutineSteps />
 
 ```ts twoslash
-import { tgpu } from 'typegpu';
-import { coroutines, frames } from '@typegpu/kit';
-const root = await tgpu.init();
+import type { Frame } from '@typegpu/kit';
+import * as coroutines from '@typegpu/kit/coroutines';
+declare const frame: Frame;
 declare function onSwitch(press: () => void): void;
 // ---cut---
 const door = { open: 0 };
@@ -31,13 +31,9 @@ function* openDoor() {
 
 onSwitch(() => scheduler.start(openDoor()));
 
-frames.create(root, (frame) => {
-  scheduler.run(frame); // resumes every coroutine whose wait is over
-  // ... your passes draw the door at door.open
-});
+// In the frame, where the coroutines' work belongs, before drawing the door
+scheduler.run(frame); // resumes every coroutine whose wait is over
 ```
-
-Coroutines run only when you call `scheduler.run(frame)`. Place the call where their work belongs in the frame.
 
 ## Waits
 
@@ -50,24 +46,22 @@ Coroutines run only when you call `scheduler.run(frame)`. Place the call where t
 | a coroutine             | its return value | when it finishes; its error is thrown here                                      |
 | `coroutines.until(p)`   | `p`'s value      | at the first `run` after promise `p` settles; a rejection is thrown here        |
 
-- A wait that could never resume, such as `coroutines.seconds(NaN)`, throws when you make it.
-- Each `frames(n)`, `seconds(s)` or `budget(ms)` call allocates a wait. Create it outside a hot loop. Resuming through a shared wait allocates nothing.
-- `seconds` counts `frame.time` unless you pass `coroutines.create({ time })`. Pass `time: () => sim.time` to count a [fixed step's](/kit/clock/#fixed-step) time, so timed waits stop while the game is paused.
-- `budget` measures the wall clock, `performance.now()` unless you pass `now`.
+- A wait that could never resume, such as `coroutines.seconds(NaN)`, throws when made. `frames(n)`, `seconds(s)` and `budget(ms)` allocate, so make them outside hot loops.
+- `seconds` counts `frame.time`, or `coroutines.create({ time: () => sim.time })` for a [fixed step's](/kit/clock/#fixed-step), pausing with the game. `budget` uses `performance.now()`, or your `now`.
 
 :::caution[Always `yield*`]
-`yield* fetch(url)` is a type error because a promise is not a wait. Wrap it: `yield* coroutines.until(fetch(url))`. A bare `yield` is also a type error.
+`yield* fetch(url)` and a bare `yield` are type errors; write `yield* coroutines.until(fetch(url))`.
 :::
 
 ## Coroutines that wait on coroutines
 
-A started coroutine is also a wait. `yield* scheduler.child(pick(x, y))` starts `pick` as a child of the running coroutine and resumes with what `pick` returns, as `await` does. Here `pick` asks the [picker](/kit/picker/) for the candidate under a point and waits for its [readback](/kit/readback/):
+A started coroutine is also a wait. `yield* scheduler.child(pick(x, y))` starts `pick` as a child and resumes with its return, as `await` does. Here `pick` asks the [picker](/kit/picker/) for the candidate under a point and waits for its [readback](/kit/readback/):
 
 ```ts twoslash
-import { tgpu } from 'typegpu';
-import { coroutines, frames, type picker } from '@typegpu/kit';
-const root = await tgpu.init();
-declare const hits: picker.Picker;
+import type { TgpuRoot } from 'typegpu';
+import { frames, type picker } from '@typegpu/kit';
+import * as coroutines from '@typegpu/kit/coroutines';
+declare const root: TgpuRoot, hits: picker.Picker;
 declare function select(candidate: number): void;
 // ---cut---
 const scheduler = coroutines.create();
@@ -100,10 +94,7 @@ const main = scheduler.start(game());
 main.cancel(); // runs finally blocks and disposes `using` resources
 ```
 
-- `start` and `child` return a coroutine with `status`, `result`, `error` and `cancel()`. Its status is `running`, `done`, `failed` or `cancelled`.
-- `child` works only inside a running coroutine. `start` starts one that runs on its own, from anywhere.
-- A coroutine started by a running one starts in the same frame, at once if its starter yields it, as `game` does.
-- One waiting on another resumes in the frame the other finishes.
+`start`, from anywhere, and `child`, inside a running coroutine, return a coroutine with `status` (`running`, `done`, `failed` or `cancelled`), `result`, `error` and `cancel()`. One started by a running coroutine starts in the same frame, at once if yielded, and a waiter resumes in the frame its awaited coroutine finishes.
 
 <CoroutineTimeline />
 
@@ -118,12 +109,10 @@ main.cancel(); // runs finally blocks and disposes `using` resources
 | `begin(frame)`        | optionally, in the frame a coroutine yields it, once per coroutine                               |
 | `leave()`             | optionally, when a coroutine waiting on it is cancelled before it is ready                       |
 
-A coroutine cancelled from `ready` or `value` stops there: it gets no `value` call after `leave`, and no `leave` once `ready` returned true.
-
-`since` holds the `index` of the frame where the coroutine yielded and the scheduler's `time` then, which `clock(frame)` reads for a later frame. It also holds `resumedAt`, the start of its last resume, and `now()`, the wall clock. One wait can serve many coroutines, as `nextFrame` does, and resuming through it allocates nothing:
+A coroutine cancelled from `ready` or `value` stops there, with no `value` after `leave` and no `leave` after ready. `since` holds the yielding frame's `index` and scheduler `time`, which `clock(frame)` reads later, plus `resumedAt` and `now()`. One wait can serve many coroutines without allocating:
 
 ```ts twoslash
-import { coroutines } from '@typegpu/kit';
+import * as coroutines from '@typegpu/kit/coroutines';
 // ---cut---
 const flag = { set: false };
 const raised = coroutines.wait({ ready: () => flag.set });
@@ -131,31 +120,21 @@ const raised = coroutines.wait({ ready: () => flag.set });
 
 ## Errors
 
-If a coroutine throws, the frame and other coroutines continue. `run` doesn't throw.
-
-- A coroutine waiting on it gets the error at its `yield*`, as `await` does.
-- If no coroutine waits on it, `onError` reports the error. It defaults to `reportError`, which reports an uncaught error without throwing, or to `console.error` where `reportError` is missing.
-- A wait that throws, in `begin`, `ready` or `value`, throws at the coroutine's `yield*`, and so does a bare `yield` of something that isn't a wait.
-- A `yield*` of a coroutine that waits, directly or through others, on the one yielding it throws there too, since neither could finish. So does a coroutine yielding itself.
+A throwing coroutine leaves the frame and the others running; `run` never throws. A waiter gets the error at its `yield*`, as `await` does, and otherwise `onError` reports it, `reportError` or `console.error` by default. A wait throwing in `begin`, `ready` or `value`, a bare `yield` of a non-wait, and a `yield*` of a coroutine that waits on the yielder, itself included, throw at the `yield*`.
 
 ## Cancelling
 
-- `coroutine.cancel()` closes the generator at once. It runs `finally` blocks and disposes `using` resources. Its wait gets a `leave` call, and coroutines waiting on it get an error.
-- `scheduler.destroy()` cancels everything. A coroutine started after that comes back cancelled.
-- A child from `scheduler.child` ends with its owner. Cancelling a coroutine first cancels its children, waited on or not, and one that returns or fails cancels those still running. In the figure, cancelling `game` runs `pick`'s `finally`, then `game`'s.
-- A coroutine from `scheduler.start` keeps running when one waiting on it is cancelled. Cancelling a coroutine that waits on a promise leaves the promise's work running.
+- `coroutine.cancel()` closes the generator at once, running `finally` and `using` disposal; its wait gets `leave`, and its waiters an error. `scheduler.destroy()` cancels all, and later starts come back cancelled.
+- Children end with their owner, cancelled first, as cancelling `game` runs `pick`'s `finally` before its own. A `start`ed coroutine outlives a cancelled waiter, and a promise's work outlives its.
 
 :::caution[No `yield*` in a `finally` that cancelling runs]
-A cancelled coroutine never resumes, so a `yield*` in a `finally` ends that block there. The scheduler reports it through `onError`, skips the rest of the block, and still runs the cleanup around it.
+A cancelled coroutine never resumes, so the scheduler reports such a `yield*` through `onError`, skips the rest of that block and runs the cleanup around it.
 :::
 
 ## What coroutines are not for
 
-- Order work inside a frame with call order.
-- Check a [cadence](/kit/clock/#cadences) beside a pass for work such as GI every fourth frame. A coroutine can't reach a pass opened later.
-- Connect modules through their arguments. No module requires coroutines.
+Order work inside a frame by call order, check a [cadence](/kit/clock/#cadences) beside a pass for work such as GI every fourth frame, and connect modules through arguments; no module requires coroutines.
 
 ## Limits
 
-- A stack trace from a resumed coroutine shows the scheduler's `run`, not where the coroutine was started.
-- Copies in a coroutine read last frame's results if `run` comes before the passes, or this frame's results if it comes after them. Nothing warns if placing `run` earlier adds a frame of delay.
+- A resumed coroutine's stack trace shows `run`, not where it started. Copies read last frame's results when `run` precedes the passes, and nothing warns of that frame of delay.

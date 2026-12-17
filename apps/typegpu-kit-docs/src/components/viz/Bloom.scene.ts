@@ -48,7 +48,7 @@ export interface Options {
 
 export function createScene(root: TgpuRoot, surface: Surface, options: Options = {}) {
   const screen = targets.create(root, surface, { hdr: { format: 'rgba16float', sampled: true } });
-  const source = () => screen.textures.hdr;
+  const source = screen.hdr;
 
   const extent = root.createUniform(d.vec2f);
   const ground = root.with(pixels, extent).createRenderPipeline({
@@ -96,14 +96,14 @@ export function createScene(root: TgpuRoot, surface: Surface, options: Options =
     /** Draws the discs, their glow and the final pass. */
     frame(frame: Frame) {
       screen.fit();
-      const [width, height] = screen.textures.hdr.props.size;
+      const [width, height] = screen.hdr.output.props.size;
       if (written[0] !== width || written[1] !== height) {
         written[0] = width!;
         written[1] = height!;
         extent.write(d.vec2f(width!, height!));
       }
 
-      const scene = frame.encoder.beginRenderPass({ colorAttachments: { view: screen.views.hdr } });
+      const scene = frame.encoder.beginRenderPass({ colorAttachments: { view: screen.hdr.view } });
       scene.setPipeline(ground);
       scene.draw(3);
       scene.end();

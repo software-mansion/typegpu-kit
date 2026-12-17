@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import ts from 'typescript';
+import type { ModuleContract } from './contract.ts';
 
 /** Map import specifiers and exported names to module ids. `*` represents a specifier that exports one module. */
 export type Imports = ReadonlyMap<string, Names>;
@@ -8,6 +9,18 @@ type Names = ReadonlyMap<string, string>;
 
 /** Per example key, or host key such as `hosts/web`, the ids of the modules its code uses, sorted. */
 export type Usage = Record<string, string[]>;
+
+/**
+ * The modules an example uses, by the contracts' `usedBy`, which the site's cards and the Markdown
+ * both show, in order of name.
+ */
+export const modulesUsedBy = <M extends Pick<ModuleContract, 'namespace' | 'usedBy'>>(
+  contracts: readonly M[],
+  key: string,
+): M[] =>
+  contracts
+    .filter((contract) => contract.usedBy.includes(key))
+    .toSorted((a, b) => a.namespace.localeCompare(b.namespace, 'en', { sensitivity: 'base' }));
 
 const directories = (dir: string) =>
   readdirSync(dir, { withFileTypes: true })

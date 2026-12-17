@@ -1,13 +1,6 @@
-import {
-  gltf,
-  instances,
-  lighting,
-  materials,
-  meshPool,
-  poses,
-  type Frame,
-  type Surface,
-} from '@typegpu/kit';
+import * as gltf from '@typegpu/kit/gltf';
+import * as poses from '@typegpu/kit/poses';
+import { instances, lighting, materials, meshPool, type Frame, type Surface } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
 import { d, type TgpuRoot } from 'typegpu';
 import { mat4 } from 'wgpu-matrix';

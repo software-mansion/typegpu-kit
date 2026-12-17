@@ -1,4 +1,5 @@
-import { instances, machines, meshPool, poses } from '@typegpu/kit';
+import { instances, machines, meshPool } from '@typegpu/kit';
+import * as poses from '@typegpu/kit/poses';
 import { clamp } from 'math';
 import { mat4n, quat, quatn, vec3n, type QuatArg } from 'wgpu-matrix';
 import { d, type TgpuRoot } from 'typegpu';

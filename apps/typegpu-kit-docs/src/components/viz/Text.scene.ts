@@ -1,4 +1,4 @@
-import { cameras, passes, type Frame, type Surface, font, text, type Baked } from '@typegpu/kit';
+import { cameras, passes, type Frame, type Surface, text, type Baked } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
 import type { Loading } from 'typegpu-kit-examples/contract';
 
@@ -41,12 +41,12 @@ export interface Options {
 /** The label's font: Inter as the kit ships it baked, read as the solar system example does. */
 export async function load(loading: Pick<Loading, 'font'>): Promise<Options> {
   const { json, atlas } = await loading.font('inter');
-  return { font: font.read(json, atlas) };
+  return { font: text.read(json, atlas) };
 }
 
 /** A label for the text page, in Inter, with its shades and the distances they read. */
 export function createScene(root: TgpuRoot, surface: Surface, options: Options) {
-  const sans = font.create(root, options.font);
+  const sans = text.font(root, options.font);
   const view = cameras.flat(root, { size: surface, height: 2 });
   const look = root.createUniform(Look, {
     shade: SHADES.indexOf(START.shade),
@@ -90,7 +90,7 @@ export function createScene(root: TgpuRoot, surface: Surface, options: Options) 
     place: text.pinned,
     shade,
   });
-  const canvas = passes.create(root, surface).pipe(view.inject());
+  const canvas = passes.create(root, { color: surface, camera: view });
   const drawn = canvas.add(label.drawing);
   label.labels.patch({ 0: { color: d.vec4f(INK, 1) } });
 

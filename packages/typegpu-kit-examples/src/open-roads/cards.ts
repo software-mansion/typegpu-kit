@@ -2,7 +2,7 @@
 // its middle one after another and turn over on the way, each turned as its tile would lie on the
 // land. The one you take flies back to its place, and the others go back into the deck
 
-import { cameras, clock, meshPool, type CameraBase, type passes } from '@typegpu/kit';
+import { cameras, clock, meshPool, type passes } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
 import { KINDS, HEAP_REACH, type Offer } from './hand.ts';
 import { BORDER, dusk, faceOf, INK, KIND, kindOf, RIM, UNDERSIDE } from './palette.ts';
@@ -176,7 +176,7 @@ export interface Step {
 }
 
 export interface CardsOptions {
-  readonly camera: CameraBase & cameras.CpuView;
+  readonly camera: cameras.View & cameras.CpuView;
   readonly pool: Pool;
   /** The mesh of a tile in the pool. */
   readonly meshOf: (tile: TileName) => meshPool.Mesh;

@@ -3,6 +3,7 @@
  * textures.
  *
  * @module
+ * @binds 1 uniform: mesh texture settings in the fragment stage for textured or masked materials
  */
 
 import { d, std } from 'typegpu';

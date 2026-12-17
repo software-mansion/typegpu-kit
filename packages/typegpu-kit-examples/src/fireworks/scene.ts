@@ -2,8 +2,8 @@ import {
   bloom,
   cameras,
   clock,
-  exposure,
   finish,
+  frames,
   type Frame,
   lighting,
   type meshPool,
@@ -138,7 +138,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   const time = root.createUniform(d.f32);
   const sim = clock.fixedStep({ step: STEP_SECONDS });
   const noise = perlin2d.staticCache({ root, size: d.vec2u(NOISE_CELLS, NOISE_CELLS) });
-  const flashes = createFlashes(root, view, { step: STEP_SECONDS });
+  const flashes = createFlashes(root, { step: STEP_SECONDS });
   const show = createShow(options.random);
 
   const light = lighting.create(root, {
@@ -151,25 +151,24 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     points: { count: flashes.capacity, light: flashes.light },
   });
   const fireworks = createFireworks(root, flashes, light, {
-    camera: view,
     step: STEP_SECONDS,
     noise,
     capacity: CAPACITY,
   });
-  const scene = passes
-    .create(
-      root,
-      screen,
-      { color: passes.color, depth: passes.depth },
-      { resolve: { color: 'hdr' } },
-    )
-    .pipe(view.inject())
-    .beneath(light.inject());
   const lake = createLake(root, { view, light, size: surface, time, noise });
   const castle = createCastle(root, options.models);
   const sky = nightSky(time);
   const land = createLand(root);
   const lowRes = createLowRes(root, view, { size: surface, scale: SMOKE_SCALE });
+  const scene = passes
+    .create(root, {
+      camera: view,
+      color: screen.color,
+      depth: screen.depth,
+      resolve: screen.hdr,
+      shared: [lake.picture, lowRes.picture],
+    })
+    .beneath(light.inject());
   const landRenderer = land.renderer;
   const castleRenderer = castle.renderer;
   const occluding = [lowRes.occluders.add(landRenderer), lowRes.occluders.add(castleRenderer)];
@@ -194,11 +193,11 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     ...fireworks.streaks.map((drawing) => lake.reflection.add(drawing)),
   ];
 
-  const glow = bloom.create(root, { source: () => screen.textures.hdr, settings: BLOOM });
-  const eye = exposure.create(root, { source: () => screen.textures.hdr, settings: EYE });
+  const glow = bloom.create(root, { source: screen.hdr, settings: BLOOM });
+  const eye = finish.exposure(root, { source: screen.hdr, settings: EYE });
   const final = finish.create(root, {
     format: surface.format,
-    source: () => screen.textures.hdr,
+    source: screen.hdr,
     tone: tone.aces,
     glow,
     exposure: eye,
@@ -249,7 +248,8 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   ]);
 
   // A spawn's bursts upload before its submission runs, so each launch gets a submission
-  let prewarm = root.createCommandEncoder();
+  const warmup = frames.manual();
+  let prewarm = warmup.begin(root.createCommandEncoder(), 0);
   let launched = false;
   const launch: typeof fireworks.launch = (shell) => {
     fireworks.launch(shell);
@@ -257,15 +257,17 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   };
   for (let t = 0; t < PREWARM_SECONDS; t += STEP_SECONDS) {
     show.advance(STEP_SECONDS, values.rate * PREWARM_PACE, true, launch);
-    const warming = prewarm.beginComputePass();
-    fireworks.record(warming, 1, 0);
+    const warming = prewarm.encoder.beginComputePass();
+    fireworks.record(warming, prewarm, 1, 0);
     warming.end();
     if (!launched) continue;
-    prewarm.submit();
-    prewarm = root.createCommandEncoder();
+    prewarm.encoder.submit();
+    warmup.settle(prewarm, 'submitted');
+    prewarm = warmup.begin(root.createCommandEncoder(), t + STEP_SECONDS);
     launched = false;
   }
-  prewarm.submit();
+  prewarm.encoder.submit();
+  warmup.settle(prewarm, 'submitted');
 
   const next = { distance: 0, height: 0 };
   /** Refits the opening view to a turned or resized screen, keeping how far it was zoomed. */
@@ -294,7 +296,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       castle.flush();
 
       const compute = frame.encoder.beginComputePass();
-      fireworks.record(compute, steps, sim.ahead);
+      fireworks.record(compute, frame, steps, sim.ahead);
       compute.end();
       lights.capture(frame);
 

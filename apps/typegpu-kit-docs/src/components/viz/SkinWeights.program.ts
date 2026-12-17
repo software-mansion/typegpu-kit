@@ -1,4 +1,6 @@
-import { gltf, type meshPool, type poses } from '@typegpu/kit';
+import * as gltf from '@typegpu/kit/gltf';
+import type * as poses from '@typegpu/kit/poses';
+import { type meshPool } from '@typegpu/kit';
 import { mat4, quat, vec3 } from 'wgpu-matrix';
 import { clamp } from '../home/geometry.ts';
 

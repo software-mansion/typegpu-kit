@@ -1,7 +1,8 @@
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { d, tgpu } from 'typegpu';
 import { expect, it } from 'vitest';
-import { frames, history } from '../src/index.ts';
+import * as frames from '../src/frames.ts';
+import * as history from '../src/history.ts';
 
 const COUNT = 64;
 const Positions = d.arrayOf(d.f32, COUNT);
@@ -60,5 +61,23 @@ it('keeps last frame of state that kernels move, for code that reads both', asyn
   expect((await moved.read()).slice(0, 4)).toEqual([100, 99, 98, 97]);
   expect((await state.current.read()).slice(0, 4)).toEqual([100, 101, 102, 103]);
   expect((await state.previous.read()).slice(0, 4)).toEqual([0, 2, 4, 6]);
+  root.destroy();
+});
+
+it('applies the newest write after discarding a manual frame', async () => {
+  const root = await gpuRoot();
+  const state = history.create(root, d.f32, { usage: 'uniform', initial: 1 });
+  const host = frames.manual();
+  state.write(2);
+  const dropped = host.begin(root.createCommandEncoder(), 0);
+  state.record(dropped);
+  state.write(3);
+  host.settle(dropped, 'discarded');
+  const retry = host.begin(root.createCommandEncoder(), 0);
+  state.record(retry);
+  retry.encoder.submit();
+  host.settle(retry, 'submitted');
+  expect(await state.current.read()).toBe(3);
+  expect(await state.previous.read()).toBe(1);
   root.destroy();
 });

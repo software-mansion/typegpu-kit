@@ -1,5 +1,5 @@
 import { sdBezier } from '@typegpu/sdf';
-import { baker } from '@typegpu/kit';
+import { images } from '@typegpu/kit';
 import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { vec3n } from 'wgpu-matrix';
 import type { V3 } from './tray.ts';
@@ -124,7 +124,7 @@ export function createSlider(root: TgpuRoot, options: { start?: number } = {}) {
     .createTexture({ size: [BAKE.width, BAKE.height], format: 'rgba16float' })
     .$usage('sampled', 'storage');
 
-  const baking = baker.create(root, texture, {
+  const baking = images.baker(root, texture, {
     texel: (uv) => {
       'use gpu';
       const at = d.vec2f(

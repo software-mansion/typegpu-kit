@@ -1,4 +1,4 @@
-import { cameras, environment, pipelines, type CameraBase, type Environment } from '@typegpu/kit';
+import { cameras, environment, pipelines, type Environment } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuRenderCommands, type TgpuRoot } from 'typegpu';
 import { fresnelWater, meanFresnel, roughFresnel, smithLambda, sunGlint } from './shading.ts';
 import type { Waves } from './waves.ts';
@@ -144,7 +144,7 @@ const skyAlong = (direction: d.v3f, roughness: number) => {
 export function createSurface(
   root: TgpuRoot,
   options: {
-    view: CameraBase;
+    view: cameras.View;
     waves: Waves;
     atmosphere: Atmosphere;
     clouds: Clouds;

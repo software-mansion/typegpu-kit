@@ -1,7 +1,8 @@
 // What an example's scene implements, and what a host gives it while it loads
 
 import type { Scene } from '@typegpu/kit/hosting';
-import type { gltf, images } from '@typegpu/kit';
+import type { images } from '@typegpu/kit';
+import type * as gltf from '@typegpu/kit/gltf';
 import type { Glb, Parts } from './assets.ts';
 import type { Settings } from './settings.ts';
 import type { Bound, Ui } from './ui.ts';

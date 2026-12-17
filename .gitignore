@@ -4,3 +4,4 @@ dist/
 .astro/
 .claude/
 packages/typegpu-kit/docs/
+apps/typegpu-kit-docs/public/splats/

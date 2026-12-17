@@ -38,7 +38,7 @@ export async function createScene(
     distanceRange: [1, 12],
     damping: 4,
   });
-  const scene = passes.create(root, screen, { hdr: passes.color }).pipe(view.inject());
+  const scene = passes.create(root, { camera: view, color: screen.hdr });
 
   const values = {
     ...WATER,
@@ -49,10 +49,10 @@ export async function createScene(
     vignette: 0.55,
     paused: false,
   };
-  const glow = bloom.create(root, { source: () => screen.textures.hdr, settings: values });
+  const glow = bloom.create(root, { source: screen.hdr, settings: values });
   const final = finish.create(root, {
     format: surface.format,
-    source: () => screen.textures.hdr,
+    source: screen.hdr,
     tone: tone.aces,
     settings: values,
     glow,
@@ -109,7 +109,7 @@ export async function createScene(
       screen.fit();
 
       const compute = frame.encoder.beginComputePass();
-      abyss.snow.spawn(compute);
+      abyss.snow.spawn(compute, frame);
       for (let steps = sim.update(frame.dt); steps > 0; steps--) abyss.snow.step(compute);
       abyss.snow.compact(compute, sim.ahead);
       compute.end();

@@ -68,7 +68,7 @@ export const terms: readonly Term[] = [
     term: 'cadence',
     also: ['cadences'],
     means: 'A cadence tells you on which frames work that runs less often than every frame is due.',
-    home: '/kit/clock/#cadences',
+    home: '/kit/clock/',
   },
   {
     term: 'capture',
@@ -167,7 +167,7 @@ export const terms: readonly Term[] = [
     also: ['hosts'],
     means:
       'A host runs a scene for you, which means it makes the device, the surface and the frame loop and frees them in order.',
-    home: '/kit/hosting/',
+    home: '/kit/web/#hosting',
   },
   {
     term: 'impostor',
@@ -237,7 +237,7 @@ export const terms: readonly Term[] = [
     also: ['mesh pools'],
     means:
       "A mesh pool stores every mesh's vertices in shared buffers, so one pipeline can draw any mesh.",
-    home: '/kit/mesh-pool/',
+    home: '/kit/meshes/#mesh-pool',
   },
   {
     term: 'module',
@@ -350,7 +350,7 @@ export const terms: readonly Term[] = [
     alone: false,
     means:
       'A scene is the function a scene file exports, which creates its modules and returns the function that records each frame.',
-    home: '/kit/hosting/',
+    home: '/kit/web/#hosting',
   },
   {
     term: 'slot',

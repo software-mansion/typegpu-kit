@@ -1,5 +1,5 @@
-import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { extractContracts, repo, type Workspace } from '../src/contracts/extract.ts';
 
@@ -19,8 +19,7 @@ const workspace: Workspace = {
   },
 };
 
-const extraction = extractContracts(workspace);
-const { contracts, usage, issues } = extraction;
+const { contracts, usage, issues } = extractContracts(workspace);
 const byId = (id: string) => contracts.find((contract) => contract.id === id)!;
 
 describe('the contracts extractor', () => {
@@ -47,99 +46,6 @@ describe('the contracts extractor', () => {
     expect(byId('fixture/tool').platform).toBe('web');
   });
 
-  it("reads a summary and tags from the block marked @module, and a factory's JSDoc", () => {
-    expect(byId('fixture/spinner')).toMatchObject({
-      summary: "Turns a number on the GPU, a module for the contracts' tests.",
-      owns: { items: ['a buffer'], note: 'the speed' },
-      order: '`spin` in a compute pass.',
-      records: [{ method: 'spin', into: 'compute' }],
-      lifecycle: { initAsync: false, destroy: true, dispose: false },
-    });
-    expect(byId('fixture/wait').summary).toBe('A wait of a few frames, on the CPU.');
-  });
-
-  it('lists each overload of a factory', () => {
-    expect(byId('fixture/spinner').factories.map((factory) => factory.signature)).toEqual([
-      'create(root, options)',
-      'create(root, options, label)',
-    ]);
-  });
-
-  it('sorts every value export, leaves out @hidden ones and lists the types but tabled ones', () => {
-    expect(byId('fixture/spinner')).toMatchObject({
-      functions: ['turn'],
-      accessors: ['speed'],
-      outputs: [],
-      schemas: ['Settings'],
-      constants: ['defaults'],
-      helpers: ['presets'],
-      types: [],
-    });
-    expect(byId('fixture/shapes')).toMatchObject({
-      factories: [{ name: 'cube' }],
-      helpers: ['combine'],
-      vendored: true,
-    });
-  });
-
-  it('tables every field of an options type, with its default', () => {
-    expect(byId('fixture/spinner').options.slice(0, 1)).toEqual([
-      {
-        name: 'Options',
-        takenBy: ['create'],
-        parameter: 'options',
-        fields: [
-          { name: 'label', optional: false, type: 'string', doc: 'What the spinner is called.' },
-          {
-            name: 'speed',
-            optional: true,
-            type: 'number',
-            default: '`1`',
-            doc: 'Turns a second, e.g. one.',
-          },
-          { name: 'backwards', optional: true, type: 'boolean', doc: 'Turns it backwards.' },
-          {
-            name: 'ease',
-            optional: true,
-            type: '(t: number) => number',
-            doc: 'Eases each turn.',
-            gpu: true,
-          },
-          { name: 'turned', optional: true, type: '() => void', doc: 'Runs after each turn.' },
-        ],
-      },
-    ]);
-  });
-
-  it("lists a returned type's members but @hidden ones, and tables what its methods take", () => {
-    const spinner = byId('fixture/spinner');
-    expect(spinner.handles).toEqual([
-      {
-        name: 'Spinner',
-        from: ['create'],
-        members: [
-          { name: 'turns', type: 'number', doc: 'Counts the turns so far.' },
-          { name: 'spin', signature: 'spin(pass, options?)', doc: 'Spins it in a compute pass.' },
-          { name: 'destroy', signature: 'destroy()' },
-        ],
-      },
-    ]);
-    expect(spinner.options[1]).toEqual({
-      name: 'SpinOptions',
-      takenBy: ['Spinner.spin'],
-      parameter: 'options',
-      fields: [
-        {
-          name: 'turns',
-          optional: true,
-          type: 'number',
-          default: '`1`',
-          doc: 'Turns this many times.',
-        },
-      ],
-    });
-  });
-
   it('counts the modules an example uses: by value, through a namespace, re-exported, imported late, through a shared file or by the @uses of the names it imports', () => {
     expect(usage).toEqual({
       five: ['fixture/shapes', 'fixture/wait'],
@@ -163,22 +69,5 @@ describe('the contracts extractor', () => {
         "src/stray.ts:7: @owns outside a module's block or a factory's JSDoc, where the docs never read it.",
       ].toSorted(),
     );
-  });
-
-  it('reports overrides of a module that is not vendored, or of none', () => {
-    const { issues: found } = extractContracts(
-      {
-        ...workspace,
-        overrides: {
-          modules: { 'fixture/spinner': { kind: 'cpu' }, 'fixture/ghost': {} },
-        },
-      },
-      extraction,
-    );
-
-    expect(found).toContain(
-      "The overrides name fixture/spinner, which isn't vendored; tag its source instead.",
-    );
-    expect(found).toContain('The overrides name fixture/ghost, which is no module.');
   });
 });

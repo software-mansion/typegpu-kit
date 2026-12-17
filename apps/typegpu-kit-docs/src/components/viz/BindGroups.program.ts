@@ -42,61 +42,86 @@ export interface Placement {
   readonly swaps: Readonly<Record<Owner | 'output', Swap>>;
 }
 
-const shadow = bindings.layout({ map: { texture: d.textureDepth2d() } });
-const fog = bindings.layout({
+const shadowLayout = bindings.layout({ map: { texture: d.textureDepth2d() } });
+const fogLayout = bindings.layout({
   volume: { texture: d.texture3d(d.f32) },
   density: { uniform: d.f32 },
 });
-const palette = bindings.layout({ colors: { storage: d.arrayOf(d.vec4f), access: 'readonly' } });
-const tint = bindings.layout({ tint: { uniform: d.vec4f } });
+const paletteLayout = bindings.layout({
+  colors: { storage: d.arrayOf(d.vec4f), access: 'readonly' },
+});
+const tintLayout = bindings.layout({ tint: { uniform: d.vec4f } });
 const output = tgpu.mutableAccessor(d.vec4f);
 
-const kernel = tgpu.computeFn({ workgroupSize: [1] })(() => {
-  'use gpu';
-  const lit = std.textureLoad(shadow.$.map, d.vec2i(), 0);
-  const haze = std.textureLoad(fog.$.volume, d.vec3i(), 0) * fog.$.density;
-  output.$ = haze * palette.$.colors[0] * tint.$.tint * lit;
-});
-
-/** A part of `layout` over what `resources` makes, which can make its resources again. */
-function own<E extends bindings.Entries>(
-  layout: bindings.Layout<E>,
-  resources: () => bindings.Resources<E>,
-) {
-  const part = layout.bind(resources());
+function handle<T>(make: () => T) {
   return {
-    part,
-    /** Swaps in new resources, which throws once a pipeline holds the part as fixed bindings. */
-    replace: () => part.replace(resources()),
-    /** A part of new resources, for a pipeline of its own. */
-    again: () => layout.bind(resources()),
+    output: make(),
+    swap() {
+      this.output = make();
+    },
   };
 }
 
-/** Each owner's part, its resources named after it so the WGSL says whose a binding is. */
 function partsOf(root: TgpuRoot) {
+  const map = handle(() =>
+    root
+      .createTexture({ size: [4, 4], format: 'depth16unorm' })
+      .$usage('sampled')
+      .createView(d.textureDepth2d())
+      .$name('shadow'),
+  );
+  const volume = handle(() =>
+    root
+      .createTexture({ size: [2, 2, 2], dimension: '3d', format: 'rgba8unorm' })
+      .$usage('sampled')
+      .createView(d.texture3d(d.f32))
+      .$name('fog'),
+  );
+  const density = root.createUniform(d.f32).$name('fog');
+  const colors = handle(() =>
+    root.createBuffer(d.arrayOf(d.vec4f, 2)).$usage('storage').$name('palette'),
+  );
+  const color = handle(() => root.createUniform(d.vec4f).$name('tint'));
   return {
-    shadow: own(shadow, () => ({
-      map: root
-        .createTexture({ size: [4, 4], format: 'depth16unorm' })
-        .$usage('sampled')
-        .createView(d.textureDepth2d())
-        .$name('shadow'),
-    })),
-    fog: own(fog, () => ({
-      volume: root
-        .createTexture({ size: [2, 2, 2], dimension: '3d', format: 'rgba8unorm' })
-        .$usage('sampled')
-        .createView(d.texture3d(d.f32))
-        .$name('fog'),
-      density: root.createBuffer(d.f32).$usage('uniform').$name('fog'),
-    })),
-    palette: own(palette, () => ({
-      colors: root.createBuffer(d.arrayOf(d.vec4f, 2)).$usage('storage').$name('palette'),
-    })),
-    tint: own(tint, () => ({
-      tint: root.createBuffer(d.vec4f).$usage('uniform').$name('tint'),
-    })),
+    shadow: {
+      part: shadowLayout.bind({ map }),
+      swap: () => map.swap(),
+      fixed: {
+        get map() {
+          return map.output.$;
+        },
+      },
+    },
+    fog: {
+      part: fogLayout.bind({ volume, density }),
+      swap: () => volume.swap(),
+      fixed: {
+        get volume() {
+          return volume.output.$;
+        },
+        get density() {
+          return density.$;
+        },
+      },
+    },
+    palette: {
+      part: paletteLayout.bind({ colors }),
+      swap: () => colors.swap(),
+      fixed: {
+        get colors() {
+          return colors.output.as('readonly').$;
+        },
+      },
+    },
+    tint: {
+      part: tintLayout.bind({ tint: color }),
+      swap: () => color.swap(),
+      fixed: {
+        get tint() {
+          return color.output.$;
+        },
+      },
+    },
   };
 }
 
@@ -107,29 +132,37 @@ export function createProgram(shares: Shares = OPENING): Placement {
   const counted = census.create(root, { limits: { maxBindGroups: limit } });
 
   const owned = partsOf(root);
-  const holder = new Map<Owner, bindings.Shared>();
-  for (const owners of shares) {
-    const shared = bindings.share(
+  const groupsOfParts = shares.map((owners) =>
+    bindings.share(
       root,
-      Object.fromEntries(owners.map((owner) => [owner, owned[owner].part])),
-    );
-    for (const owner of owners) holder.set(owner, shared);
-  }
+      owners.map((owner) => owned[owner].part),
+    ),
+  );
+  const shared = new Set(shares.flat());
+  const { shadow, fog, palette, tint } = owned;
+  const kernel = tgpu.computeFn({ workgroupSize: [1] })(() => {
+    'use gpu';
+    const lit = std.textureLoad(shadow.part.$.map, d.vec2i(), 0);
+    const haze = std.textureLoad(fog.part.$.volume, d.vec3i(), 0) * fog.part.$.density;
+    output.$ = haze * palette.part.$.colors[0] * tint.part.$.tint * lit;
+  });
 
-  // Only the modules' own fills, as a renderer pipes them: a shared part follows its owner
   const written = () => root.createMutable(d.vec4f).$name('output');
   const first = written();
-  const build = (replaced?: Owner | 'output') =>
-    OWNERS.reduce(
-      (cfg, owner) =>
-        cfg.pipe((owner === replaced ? owned[owner].again() : owned[owner].part).inject()),
-      root.with(output, replaced === 'output' ? written() : first),
-    ).createComputePipeline({ compute: kernel });
+  const build = (replaced?: Owner | 'output') => {
+    let cfg = root.with(output, replaced === 'output' ? written() : first);
+    for (const group of groupsOfParts) cfg = cfg.pipe(group.inject());
+    if (!shared.has('shadow')) cfg = cfg.pipe(shadow.part.inject(shadow.fixed));
+    if (!shared.has('fog')) cfg = cfg.pipe(fog.part.inject(fog.fixed));
+    if (!shared.has('palette')) cfg = cfg.pipe(palette.part.inject(palette.fixed));
+    if (!shared.has('tint')) cfg = cfg.pipe(tint.part.inject(tint.fixed));
+    return cfg.createComputePipeline({ compute: kernel });
+  };
 
   /** One frame's pass, with every shared group set. */
   const dispatch = (pipeline: ReturnType<typeof build>) =>
-    [...new Set(holder.values())]
-      .reduce((bound, shared) => bound.with(shared.group()), pipeline)
+    groupsOfParts
+      .reduce((bound, group) => bound.with(group.group()), pipeline)
       .dispatchWorkgroups(1);
 
   const pipeline = build();
@@ -141,7 +174,11 @@ export function createProgram(shares: Shares = OPENING): Placement {
     .join('\n')
     .matchAll(/@group\((\d+)\) @binding\(\d+\) var(?:<[^>]+>)? (\w+)/g);
   for (const [, group, name] of declarations) {
-    const owner = named.find((each) => name!.startsWith(each))!;
+    const owner =
+      named.find((each) => name!.startsWith(each)) ??
+      OWNERS.find((each) =>
+        Object.keys(owned[each].part.entries).some((key) => name!.includes('_' + key)),
+      )!;
     const holds = (groups[Number(group)] ??= []);
     if (!holds.includes(owner)) holds.push(owner);
   }
@@ -152,14 +189,8 @@ export function createProgram(shares: Shares = OPENING): Placement {
   const swaps = {} as Record<Owner | 'output', Swap>;
   for (const owner of named) {
     const before = log.counts();
-    try {
-      // The pipeline's own uniform is fixed, as is a part that a pipeline holds unshared
-      if (owner === 'output') throw new Error('A fixed resource has no `replace`.');
-      owned[owner].replace();
-      dispatch(pipeline);
-    } catch {
-      dispatch(build(owner));
-    }
+    if (owner !== 'output') owned[owner].swap();
+    dispatch(owner !== 'output' && shared.has(owner) ? pipeline : build(owner));
     const after = log.counts();
     swaps[owner] = {
       pipelines: after.pipelines - before.pipelines,

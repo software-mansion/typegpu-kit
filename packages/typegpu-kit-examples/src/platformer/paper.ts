@@ -1,4 +1,11 @@
-import { passes, pipelines, targets, type Frame, type SizeSource } from '@typegpu/kit';
+import {
+  passes,
+  pipelines,
+  targets,
+  type Frame,
+  type Produces,
+  type SizeSource,
+} from '@typegpu/kit';
 import { memo } from '@typegpu/kit/memo';
 import { d, std, tgpu, type TgpuRoot, type TgpuTexture } from 'typegpu';
 import { CARDS, cardOf, Seen } from './sprites.ts';
@@ -151,7 +158,7 @@ const pixelOf = (screen: d.Infer<typeof passes.ScreenVertex>) => {
  * on the cards behind, its cut edges catch the light, and the lamp leaves a warm pool. The
  * shadows blur at the art's resolution, so the print reads two texels a pixel.
  */
-export function createPaper(root: TgpuRoot, options: { art: () => Picture; size: SizeSource }) {
+export function createPaper(root: TgpuRoot, options: { art: Produces<Picture>; size: SizeSource }) {
   const { art, size } = options;
   const mask = { format: 'rgba16float', sampled: true } as const;
   const across = targets.create(root, size, { color: mask });
@@ -162,24 +169,24 @@ export function createPaper(root: TgpuRoot, options: { art: () => Picture; size:
   const blur = (
     label: string,
     shade: (screen: d.Infer<typeof passes.ScreenVertex>) => Seen,
-    read: () => Picture,
+    read: Produces<Picture>,
   ): passes.Drawing<typeof passes.ScreenVertex, Seen> => ({
     label,
     ...passes.fullScreen,
     pixelOf: shade,
     color: passes.shaded,
     draw(pass) {
-      pass.setBindGroup(sourceOf(read()));
+      pass.setBindGroup(sourceOf(read.output));
       pass.draw(3);
     },
   });
   const blurs = [
-    passes.create(root, across, { color: passes.color }),
-    passes.create(root, down, { color: passes.color }),
+    passes.create(root, { color: across.color }),
+    passes.create(root, { color: down.color }),
   ];
   const drawn = [
     [blurs[0].add(blur('shadows across', castersAcross, art))],
-    [blurs[1].add(blur('shadows down', castersDown, () => across.textures.color))],
+    [blurs[1].add(blur('shadows down', castersDown, across.color))],
   ];
 
   const printOf = memo((picture: Picture, shadows: Picture) =>
@@ -191,7 +198,7 @@ export function createPaper(root: TgpuRoot, options: { art: () => Picture; size:
     pixelOf,
     color: passes.shaded,
     draw(pass) {
-      pass.setBindGroup(printOf(art(), down.textures.color));
+      pass.setBindGroup(printOf(art.output, down.color.output));
       pass.draw(3);
     },
   };

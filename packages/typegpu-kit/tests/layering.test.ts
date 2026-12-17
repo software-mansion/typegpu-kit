@@ -24,7 +24,7 @@ const entries = new Set(
 /** Lines read the miter join limit, which the geometry's entry does not export. */
 const reached = new Set([join(src, 'geometry/lines/joins/miter.ts')]);
 /** Private core files that areas reach, which the package entry keeps out of the API. */
-const shared = [join(src, 'encoderSubmit.ts')];
+const shared: string[] = [];
 const publicCore = new Set([...entries].filter((file) => dirname(file) === src).concat(shared));
 for (const statement of index.statements) {
   if (

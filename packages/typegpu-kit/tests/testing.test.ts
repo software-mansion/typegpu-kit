@@ -217,13 +217,13 @@ describe('recordingRoot', () => {
       ),
       targets: { format: 'rgba8unorm' },
     });
-    const group = memo((hdr: typeof screen.textures.hdr) => root.createBindGroup(layout, { hdr }));
+    const group = memo((hdr: typeof screen.hdr.output) => root.createBindGroup(layout, { hdr }));
 
     const loop = frames.create(root, ({ encoder }) => {
       screen.fit();
-      const pass = encoder.beginRenderPass({ colorAttachments: { view: screen.views.output } });
+      const pass = encoder.beginRenderPass({ colorAttachments: { view: screen.output.view } });
       pass.setPipeline(blit);
-      pass.setBindGroup(group(screen.textures.hdr));
+      pass.setBindGroup(group(screen.hdr.output));
       pass.draw(3);
       pass.end();
     });
@@ -330,6 +330,15 @@ describe('recordingRoot', () => {
     expect(() => device.importExternalTexture).toThrow(
       "recordingRoot doesn't implement GPUDevice.importExternalTexture; run this test on gpuRoot from @typegpu/kit/testing/dawn.",
     );
+  });
+
+  it('supports debug groups and markers on command encoders', () => {
+    const { device } = recordingRoot().root;
+    const encoder = device.createCommandEncoder();
+    encoder.pushDebugGroup('frame');
+    encoder.insertDebugMarker('step');
+    encoder.popDebugGroup();
+    device.queue.submit([encoder.finish()]);
   });
 });
 

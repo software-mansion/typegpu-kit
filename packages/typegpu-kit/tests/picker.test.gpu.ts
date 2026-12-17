@@ -1,7 +1,9 @@
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { expect, it } from 'vitest';
-import { cameras, frames, picker } from '../src/index.ts';
+import * as cameras from '../src/cameras.ts';
+import * as frames from '../src/frames.ts';
+import * as picker from '../src/picker.ts';
 
 const COUNT = 300;
 const size = { width: 200, height: 100 };
@@ -25,7 +27,8 @@ async function setup(
     positions.map((_, i) => i / 100),
   );
 
-  const hits = picker.create(root, view, {
+  const hits = picker.create(root, {
+    camera: view,
     capacity: COUNT,
     size,
     position: (i) => {
@@ -227,3 +230,21 @@ it.each([undefined, 120])(
     root.destroy();
   },
 );
+
+it('evaluates a discarded tap again before delivering its result', async () => {
+  const { root, hits } = await setup({ 42: [0, 0, 0] });
+  const host = frames.manual();
+  const found = hits.result.next();
+  const first = host.begin(root.createCommandEncoder(), 0);
+  const pass = first.encoder.beginComputePass();
+  hits.pick(pass, 0.5, 0.5);
+  pass.end();
+  hits.result.capture(first);
+  host.settle(first, 'discarded');
+  const retry = host.begin(root.createCommandEncoder(), 1);
+  hits.result.capture(retry);
+  retry.encoder.submit();
+  host.settle(retry, 'submitted');
+  await expect(found).resolves.toBe(42);
+  root.destroy();
+});

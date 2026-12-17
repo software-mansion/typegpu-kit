@@ -65,7 +65,7 @@ export function createScene(root: TgpuRoot, surface: Surface) {
     yaw: 0,
     fov: FOV,
   });
-  const canvas = passes.create(root, surface).pipe(view.inject());
+  const canvas = passes.create(root, { color: surface, camera: view });
   const shape = root.createUniform(Shape, { dashed: START.dashed ? 1 : 0 });
 
   const ink = (fragment: lines.Fragment) => {

@@ -3,7 +3,9 @@ import { basename, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import {
+  choiceOf,
   objects,
+  type Alternative,
   type ExportGroup,
   type Field,
   type GpuObject,
@@ -75,6 +77,20 @@ export interface Workspace {
    */
   readonly vendored?: readonly string[];
   readonly overrides: Overrides;
+  /**
+   * Words for fields and members whose source leaves them out, by module id and `Type.member`. They
+   * follow the source's own, and one that names no field or member, or tags a field the source tags,
+   * is an issue.
+   */
+  readonly notes?: Readonly<Record<string, Readonly<Record<string, Note>>>>;
+}
+
+/** What the docs add to a field or member. */
+export interface Note {
+  readonly doc?: string;
+  readonly default?: string;
+  /** The field takes a `'use gpu'` function its source doesn't tag with `@gpu`. */
+  readonly gpu?: true;
 }
 
 export const repo: Workspace = {
@@ -86,6 +102,31 @@ export const repo: Workspace = {
   skipped: ['./testing/dawn', './testing/warnings', './testing/failOnWarnings'],
   vendored: ['./geometry'],
   overrides: repoOverrides,
+  notes: {
+    'kit/passes': {
+      'Description.out': {
+        doc: 'Holds the fragment output schema of `color` and of each extra output, for the `out` of a pipeline of your own. A description of depth alone has no fragment output and leaves it out.',
+      },
+      'Description.state': {
+        doc: 'Holds the multisample, depth and colour target state for a pipeline of your own.',
+      },
+    },
+    'kit/lists': {
+      'ScanOptions.span': { doc: 'Needs `alive`.' },
+      'Scan.group': { doc: 'With `draws`, it draws the group too.' },
+      'Append.group': { doc: 'With `draws`, it draws the group too.' },
+    },
+    'kit/dof': {
+      'Lens.camera': { doc: 'Supplies the camera that turns `depth` into eye distance.' },
+      'Lens.depth': { doc: "Supplies the scene's sampled depth handle." },
+      'Lens.distanceAt': { gpu: true },
+      'Lens.radius': {
+        doc: 'Returns the signed blur radius at an eye distance and UV, as a fraction of the picture height.',
+        default: '`dof.thinLens` at `dof.focus()`',
+        gpu: true,
+      },
+    },
+  },
 };
 
 export interface Extraction {
@@ -135,7 +176,12 @@ interface Taken {
 }
 
 interface Analysis {
-  readonly factories: { name: string; signature: string; declared: ts.Signature }[];
+  readonly factories: {
+    name: string;
+    symbol: ts.Symbol;
+    signature: string;
+    declared: ts.Signature;
+  }[];
   readonly returns: ts.Type[];
   /** Whether some of its factories take the root, and whether all of them do. */
   readonly takesRoot: boolean;
@@ -224,6 +270,10 @@ const own = (type: ts.Type) =>
   type.getCallSignatures().length === 0 &&
   parts(type).some((part) => (part.flags & ts.TypeFlags.Object) !== 0);
 
+const isExported = (node: ts.Node) =>
+  ts.canHaveModifiers(node) &&
+  !!ts.getModifiers(node)?.some((each) => each.kind === ts.SyntaxKind.ExportKeyword);
+
 const isGpu = (body: ts.Node | undefined) => {
   const first = body && ts.isBlock(body) ? body.statements[0] : undefined;
   return (
@@ -253,6 +303,15 @@ function functionOf(symbol: ts.Symbol) {
 
   return undefined;
 }
+
+/** A parameter's type as its declaration writes it. */
+const writtenTypeOf = (parameter: ts.Symbol | undefined) => {
+  const declaration = parameter?.valueDeclaration;
+  return declaration && ts.isParameter(declaration) ? declaration.type : undefined;
+};
+
+/** Whether `b` has every name in `a`. */
+const within = (a: readonly string[], b: readonly string[]) => a.every((name) => b.includes(name));
 
 /** Where a field's function runs, from its `@gpu` or `@cpu` tag where it is typed. */
 const runsOf = (property: ts.Symbol) =>
@@ -295,6 +354,13 @@ function jsdocsOf(source: ts.SourceFile) {
   return found;
 }
 
+/** Sentences as one text, those given. */
+const wordsOf = (...sentences: readonly (string | undefined)[]) =>
+  sentences
+    .filter((each) => !!each)
+    .map((each, i, all) => (i < all.length - 1 && !/[.!?]$/.test(each!) ? `${each}.` : each))
+    .join(' ') || undefined;
+
 const hasTag = (doc: Doc, name: string) => doc.tags.some((tag) => tag.name === name);
 
 /**
@@ -323,6 +389,7 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
   };
   const typegpuFile = resolved('typegpu');
   const kitFile = resolved('@typegpu/kit');
+  const coroutinesFile = resolved('@typegpu/kit/coroutines');
 
   // A file whose text hasn't changed keeps the source the previous program parsed
   const host = ts.createCompilerHost(compilerOptions);
@@ -339,6 +406,7 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
       ...packages.flatMap((pkg) => pkg.entries.map((entry) => entry.file)),
       typegpuFile,
       kitFile,
+      coroutinesFile,
     ],
     options: compilerOptions,
     host,
@@ -386,8 +454,9 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
 
   const rootSymbol = tgpu('TgpuRoot');
   const frame = kitPart('frames', 'Frame');
-  const wait = kitPart('coroutines', 'Wait');
-  const layoutSymbol = kitPart('bindings', 'Layout');
+  const wait = exported(moduleSymbolOf(coroutinesFile), 'Wait', '@typegpu/kit/coroutines');
+  const partSymbol = kitPart('bindings', 'Part');
+  const boundSymbol = kitPart('bindings', 'Bound');
   const outputSymbol = kitPart('passes', 'Output');
   const renderPass = checker.getDeclaredTypeOfSymbol(tgpu('TgpuRenderPass'));
   const computePass = checker.getDeclaredTypeOfSymbol(tgpu('TgpuComputePass'));
@@ -407,7 +476,12 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
     tgpu('TgpuMutableAccessor'),
     tgpu('TgpuSlot'),
   ]);
-  const filledSymbols = new Set([...accessorSymbols, tgpu('TgpuBindGroupLayout'), layoutSymbol]);
+  const filledSymbols = new Set([
+    ...accessorSymbols,
+    tgpu('TgpuBindGroupLayout'),
+    partSymbol,
+    boundSymbol,
+  ]);
 
   /** Whether a type, or a part of it, is one of `symbols`. */
   const isOneOf = (type: ts.Type, symbols: ReadonlySet<ts.Symbol>) =>
@@ -840,11 +914,39 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
     return undefined;
   };
 
-  /** The type an options parameter names, `Options` or `…Options`, when the module declares it. */
-  const optionsTypeOf = (parameter: ts.Symbol, files: ReadonlySet<string>) => {
-    const declaration = parameter.valueDeclaration;
-    if (!declaration || !ts.isParameter(declaration) || !declaration.type) return undefined;
-    return optionsTypeIn(declaration.type, files);
+  /**
+   * The type an options parameter names, `Options` or `…Options`, when the module declares it. An
+   * overload that spells out a checked shape instead, such as a `Pick` of other options, is
+   * documented by the exported type its `implementation` takes, which the checker holds it to.
+   */
+  const optionsTypeOf = (
+    parameter: ts.Symbol,
+    files: ReadonlySet<string>,
+    implementation?: ts.Symbol,
+  ) => {
+    const type = writtenTypeOf(parameter);
+    if (!type) return undefined;
+
+    const found = optionsTypeIn(type, files);
+    const named = writtenTypeOf(implementation);
+    if (!named || !ts.isTypeReferenceNode(named) || parameter.name !== 'options') return found;
+
+    const namesIt = (node: ts.TypeNode): boolean =>
+      ts.isIntersectionTypeNode(node) || ts.isUnionTypeNode(node)
+        ? node.types.some(namesIt)
+        : ts.isTypeReferenceNode(node) && symbolAt(node.typeName) === found;
+    if (found && namesIt(type)) return found;
+
+    const target = symbolAt(named.typeName);
+    const declaration = target?.declarations?.[0];
+    return declaration && files.has(declaration.getSourceFile().fileName) && isExported(declaration)
+      ? target
+      : found;
+  };
+
+  const symbolAt = (name: ts.EntityName) => {
+    const symbol = checker.getSymbolAtLocation(name);
+    return symbol && resolve(symbol);
   };
 
   /** The `Options` or `…Options` type a type node names, when the module declares it. */
@@ -854,7 +956,9 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
       if (found) return;
       if (ts.isTypeReferenceNode(node)) {
         const name = ts.isIdentifier(node.typeName) ? node.typeName : node.typeName.right;
-        const symbol = name.text.endsWith('Options') && checker.getSymbolAtLocation(name);
+        const symbol =
+          (name.text.endsWith('Options') || name.text === 'Plan') &&
+          checker.getSymbolAtLocation(name);
         const target = symbol && resolve(symbol);
         const file = target && target.declarations?.[0]?.getSourceFile().fileName;
         const typeParameter = target && target.flags & ts.SymbolFlags.TypeParameter;
@@ -886,12 +990,12 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
    * Requires a field of an options type that takes a function, other than TypeGPU's such as a
    * schema, to say where it runs. The vendored geometry keeps its upstream docs.
    */
-  const checkRuns = (owner: ts.Symbol, property: ts.Symbol, given: ts.Type) => {
+  const checkRuns = (owner: ts.Symbol, property: ts.Symbol, given: ts.Type, note?: Note) => {
     const declared = property.valueDeclaration ?? property.declarations?.[0];
     const file = declared?.getSourceFile();
     if (!declared || !file || file.fileName.includes('/src/geometry/')) return;
 
-    const runs = runsOf(property);
+    const runs = [...runsOf(property), ...(note?.gpu ? ['gpu'] : [])];
     // A signature declared in the packages, not one of TypeGPU's, such as a schema's
     const callable = parts(given).some((part) =>
       (part.isTypeParameter() ? (checker.getBaseConstraintOfType(part) ?? part) : part)
@@ -911,11 +1015,19 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
     if (issue && !issues.includes(issue)) issues.push(issue);
   };
 
+  /** The notes used so far, as `module Type.member`, to report the rest. */
+  const noted = new Set<string>();
+  const noteOf = (module: Module, owner: string, name: string): Note | undefined => {
+    const note = workspace.notes?.[module.id]?.[`${owner}.${name}`];
+    if (note) noted.add(`${module.id} ${owner}.${name}`);
+    return note;
+  };
+
   /**
    * A field of an object type, with its type as written, its default and its doc. A field of an
    * options type `owner` that takes a function says where it runs.
    */
-  const fieldOf = (property: ts.Symbol, owner?: ts.Symbol): OptionField[] => {
+  const fieldOf = (property: ts.Symbol, owner?: ts.Symbol, note?: Note): OptionField[] => {
     const type = checker.getTypeOfSymbol(property);
     const given = checker.getNonNullableType(type);
     if (given.flags & ts.TypeFlags.Never) return [];
@@ -933,10 +1045,10 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
         : [],
     );
     const written = typed[0] ?? checker.typeToString(type);
-    if (owner) checkRuns(owner, property, given);
-    const { doc, default: fallback } = splitDefault(
-      ts.displayPartsToString(property.getDocumentationComment(checker)),
-    );
+    if (owner) checkRuns(owner, property, given, note);
+    const said = splitDefault(ts.displayPartsToString(property.getDocumentationComment(checker)));
+    const doc = wordsOf(said.doc, note?.doc);
+    const fallback = said.default ?? note?.default;
 
     return [
       {
@@ -949,7 +1061,7 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
           .replace(/;\s*}/g, ' }'),
         ...(fallback ? { default: fallback } : {}),
         ...(doc ? { doc } : {}),
-        ...(runsOf(property).includes('gpu') ? { gpu: true as const } : {}),
+        ...(note?.gpu || runsOf(property).includes('gpu') ? { gpu: true as const } : {}),
       },
     ];
   };
@@ -976,11 +1088,90 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
     return [{ name, fields }];
   };
 
-  /** Every field of an options type. */
-  const fieldsOf = (symbol: ts.Symbol): OptionField[] =>
+  /**
+   * Every field of an options type. One that other alternatives refuse says which it belongs to,
+   * as its type alone, optional in their union, can't.
+   */
+  const fieldsOf = (module: Module, symbol: ts.Symbol, choices: readonly Alternative[]) =>
     checker
       .getPropertiesOfType(checker.getDeclaredTypeOfSymbol(symbol))
-      .flatMap((property) => fieldOf(property, symbol));
+      .flatMap((property) => fieldOf(property, symbol, noteOf(module, symbol.name, property.name)))
+      .map((field): OptionField => {
+        const doc = wordsOf(field.doc, choiceOf(field.name, choices));
+        return doc ? { ...field, doc } : field;
+      });
+
+  /**
+   * The ways to fill an options type that is a union, whose fields refuse each other with `never`.
+   * A way that another covers, such as a capacity alone beside a capacity with `alive`, is that
+   * other with its further fields optional.
+   */
+  const alternativesOf = (symbol: ts.Symbol): Alternative[] => {
+    const type = checker.getDeclaredTypeOfSymbol(symbol);
+    if (!type.isUnion()) return [];
+
+    interface Way {
+      needs: string[];
+      all: string[];
+    }
+    const covers = (a: Way, b: Way) => within(b.needs, a.needs) && within(b.all, a.all);
+    const ways: Way[] = [];
+    for (const part of type.types) {
+      const way: Way = { needs: [], all: [] };
+      for (const property of checker.getPropertiesOfType(part)) {
+        const held = checker.getNonNullableType(checker.getTypeOfSymbol(property));
+        if (held.flags & ts.TypeFlags.Never) continue;
+        way.all.push(property.name);
+        if (!(property.flags & ts.SymbolFlags.Optional)) way.needs.push(property.name);
+      }
+      const twin = ways.find((other) => covers(other, way) || covers(way, other));
+      if (!twin) ways.push(way);
+      else {
+        twin.needs = twin.needs.filter((name) => way.needs.includes(name));
+        twin.all = [...new Set([...twin.all, ...way.all])];
+      }
+    }
+    if (ways.length < 2) return [];
+
+    const shared = (key: keyof Way, name: string) => ways.every((way) => way[key].includes(name));
+    return ways.map(({ needs, all }) => ({
+      needs: needs.filter((name) => !shared('needs', name)),
+      takes: all.filter(
+        (name) =>
+          !needs.includes(name) &&
+          !(shared('all', name) && ways.every((way) => !way.needs.includes(name))),
+      ),
+    }));
+  };
+
+  /**
+   * The named types an options type is a union of, when a field picks one by its value, such as
+   * `lists`' scan and append options by `mode`. Each has a table of its own.
+   */
+  const variantsOf = (symbol: ts.Symbol, files: ReadonlySet<string>) => {
+    const declaration = symbol.declarations?.find(ts.isTypeAliasDeclaration);
+    if (!declaration || !ts.isUnionTypeNode(declaration.type)) return [];
+    const members = declaration.type.types.map((each) =>
+      ts.isTypeReferenceNode(each) ? optionsTypeIn(each, files) : undefined,
+    );
+    if (!members.every((each) => each !== undefined)) return [];
+
+    const literals = (member: ts.Symbol, name: string) => {
+      const property = checker.getPropertyOfType(checker.getDeclaredTypeOfSymbol(member), name);
+      const held = property && checker.getNonNullableType(checker.getTypeOfSymbol(property));
+      return held && parts(held).every((part) => part.isStringLiteral())
+        ? checker.typeToString(held)
+        : undefined;
+    };
+    const [first] = members;
+    const picks = checker
+      .getPropertiesOfType(checker.getDeclaredTypeOfSymbol(first))
+      .some(({ name }) => {
+        const values = members.map((member) => literals(member, name));
+        return !values.includes(undefined) && new Set(values).size === members.length;
+      });
+    return picks ? members : [];
+  };
 
   /**
    * A handle's members in declaration order, but those `@hidden`, internal ones marked `~`, and
@@ -989,11 +1180,14 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
    * a lighting's `shadow.record`. `method` sees each method's signatures, by its path.
    */
   const membersOf = (
+    module: Module,
+    owner: string,
     type: ts.Type,
     method: (path: string, signatures: readonly ts.Signature[]) => void,
     prefix = '',
-  ): Member[] =>
-    checker.getPropertiesOfType(type).flatMap((property): Member[] => {
+  ): Member[] => {
+    const { known, some } = propertiesOf(type);
+    return [...some, ...known].flatMap((property): Member[] => {
       if (skipped(property) || hidden(property) || isDispose(property)) return [];
       if (property.name.startsWith('~')) return [];
 
@@ -1003,11 +1197,12 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
       if (signatures.length === 0) {
         if (prefix) return [];
         const recorders = own(held)
-          ? membersOf(held, method, `${path}.`).filter((member) => member.signature)
+          ? membersOf(module, owner, held, method, `${path}.`).filter((member) => member.signature)
           : [];
-        const values = fieldOf(property).map((field) => ({
+        const note = noteOf(module, owner, path);
+        const values = fieldOf(property, undefined, note).map((field) => ({
           name: field.name,
-          ...(field.optional ? { optional: true } : {}),
+          ...(field.optional || some.includes(property) ? { optional: true } : {}),
           type: field.type,
           ...(field.doc ? { doc: field.doc } : {}),
         }));
@@ -1016,7 +1211,10 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
       if (prefix && !methodRecording(signatures)) return [];
 
       method(path, signatures);
-      const doc = firstSentence(ts.displayPartsToString(property.getDocumentationComment(checker)));
+      const doc = wordsOf(
+        firstSentence(ts.displayPartsToString(property.getDocumentationComment(checker))),
+        noteOf(module, owner, path)?.doc,
+      );
       const texts = new Set(
         signatures.map(
           (signature) => `${path}(${signature.parameters.map(parameterText).join(', ')})`,
@@ -1028,6 +1226,43 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
         ...(doc ? { doc } : {}),
       }));
     });
+  };
+
+  /** The signature of an overloaded function's body, whose types every overload fits. */
+  const implementationOf = (factory: ts.Symbol) => {
+    const functions = (factory.declarations ?? []).filter(ts.isFunctionDeclaration);
+    const body = functions.length > 1 ? functions.find((each) => each.body) : undefined;
+    return body && checker.getSignatureFromDeclaration(body);
+  };
+
+  /** What a type may be where it is conditional: both its branches, each condition read once. */
+  const branchesOf = (type: ts.Type, seen = new Set<ts.Node>()): ts.Type[] => {
+    if (!(type.flags & ts.TypeFlags.Conditional)) return [type];
+    const { node } = (type as ts.ConditionalType).root;
+    if (seen.has(node)) return [];
+    seen.add(node);
+    return [node.trueType, node.falseType].flatMap((branch) => {
+      const held = checker.getTypeFromTypeNode(branch);
+      return (held.isIntersection() ? held.types : [held]).flatMap((part) =>
+        branchesOf(part, seen),
+      );
+    });
+  };
+
+  /**
+   * A result's members, and before them those only some branches of a conditional part of it have,
+   * such as a description's `out`.
+   */
+  const propertiesOf = (type: ts.Type) => {
+    const known = checker.getPropertiesOfType(type);
+    const names = new Set(known.map((property) => property.name));
+    const some = parts(type)
+      .filter((part) => part.flags & ts.TypeFlags.Conditional)
+      .flatMap((part) => branchesOf(part))
+      .flatMap((branch) => checker.getPropertiesOfType(branch))
+      .filter((property) => !names.has(property.name) && names.add(property.name));
+    return { known, some };
+  };
 
   /**
    * A name for what a factory returns: the type's own, or that of a type the module exports for
@@ -1035,27 +1270,54 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
    * to an exported type by its options, such as `LightingOf<O> = Lighting & …`, is named after
    * that type.
    */
-  const returnName = (module: Module, signature: ts.Signature) => {
-    const returned = checker.getReturnTypeOfSignature(signature);
-    const awaited = checker.getAwaitedType(returned) ?? returned;
-    if (foreign(awaited)) return undefined;
+  const nameOf = (module: Module, type: ts.Type) => {
+    if (foreign(type)) return undefined;
 
-    const exportedAs = (type: ts.Type) =>
-      [...module.exports.values()].find(
-        (symbol) =>
-          symbol.flags & (ts.SymbolFlags.TypeAlias | ts.SymbolFlags.Interface) &&
-          checker.getDeclaredTypeOfSymbol(symbol) === type,
-      );
     const refined =
-      awaited.aliasTypeArguments && awaited.isIntersection()
-        ? awaited.types.map(exportedAs).find((each) => each !== undefined)
+      type.aliasTypeArguments && type.isIntersection()
+        ? type.types.map((part) => exportedAs(module, part)).find((each) => each !== undefined)
         : undefined;
-    const named = awaited.aliasSymbol ?? awaited.getSymbol();
-    const exportedType = exportedAs(awaited);
-    const name = [refined?.name, named?.name, exportedType?.name].find(
+    const named = type.aliasSymbol ?? type.getSymbol();
+    return [refined?.name, named?.name, exportedAs(module, type)?.name].find(
       (each) => each && /^[A-Z]\w*$/.test(each),
     );
-    if (!name) return undefined;
+  };
+
+  const exportedAs = (module: Module, type: ts.Type) =>
+    [...module.exports.values()].find(
+      (symbol) =>
+        symbol.flags & (ts.SymbolFlags.TypeAlias | ts.SymbolFlags.Interface) &&
+        checker.getDeclaredTypeOfSymbol(symbol) === type,
+    );
+
+  /**
+   * What a factory returns, by name. A conditional type the module doesn't export, such as `lists`'
+   * scan or append by its options' mode, is the exported types it picks from, in source order.
+   */
+  const resultsOf = (module: Module, signature: ts.Signature) => {
+    const returned = checker.getReturnTypeOfSignature(signature);
+    const awaited = checker.getAwaitedType(returned) ?? returned;
+    const known = [...module.exports.values()];
+    const picked =
+      awaited.aliasSymbol && known.includes(awaited.aliasSymbol)
+        ? []
+        : parts(awaited)
+            .filter((part) => part.flags & ts.TypeFlags.Conditional)
+            .flatMap((part) => branchesOf(part))
+            .filter((branch) => exportedAs(module, branch))
+            .toSorted((a, b) => known.indexOf(symbolOf(a)!) - known.indexOf(symbolOf(b)!));
+    return (picked.length > 0 ? picked : [awaited]).map((type) => ({
+      type,
+      name: nameOf(module, type),
+    }));
+  };
+
+  const returnName = (module: Module, signature: ts.Signature) => {
+    const names = resultsOf(module, signature).flatMap(({ name }) => name ?? []);
+    if (names.length === 0) return undefined;
+    const returned = checker.getReturnTypeOfSignature(signature);
+    const awaited = checker.getAwaitedType(returned) ?? returned;
+    const name = names.join(' | ');
     return awaited === returned ? name : `Promise<${name}>`;
   };
 
@@ -1124,7 +1386,7 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
         const listed = (factory: (typeof factories)[number]) =>
           `${factory.name}${checker.signatureToString(factory.declared)}` === typed;
         if (!factories.some(listed)) {
-          factories.push({ name, signature: text, declared: signature });
+          factories.push({ name, symbol, signature: text, declared: signature });
         }
 
         let rooted = false;
@@ -1136,8 +1398,7 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
         takesRoot ||= rooted;
         allTakeRoot &&= rooted;
 
-        const returned = checker.getReturnTypeOfSignature(signature);
-        returns.push(checker.getAwaitedType(returned) ?? returned);
+        returns.push(...resultsOf(module, signature).map((result) => result.type));
       }
     }
 
@@ -1145,51 +1406,68 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
     // their fields take, such as a lighting's `shadow`
     const files = filesOf(module);
     const tables = new Map<ts.Symbol, Options>();
-    const tabulate = (symbol: ts.Symbol, name: string, parameter: string) => {
+    const tabulate = (
+      symbol: ts.Symbol,
+      name: string,
+      parameter: string,
+      variants?: readonly string[],
+    ) => {
+      const several = variantsOf(symbol, files);
+      if (several.length > 0) {
+        const names = several.map((each) => each.name);
+        for (const each of several) tabulate(each, name, parameter, names);
+        return;
+      }
+
       const known = tables.get(symbol);
       if (known && !known.takenBy.includes(name)) known.takenBy.push(name);
-      if (known) return;
-
-      tables.set(symbol, {
-        name: symbol.name,
-        takenBy: [name],
-        parameter,
-        fields: fieldsOf(symbol),
-      });
+      if (!known) {
+        const alternatives = alternativesOf(symbol);
+        tables.set(symbol, {
+          name: symbol.name,
+          takenBy: [name],
+          parameter,
+          fields: fieldsOf(module, symbol, alternatives),
+          ...(alternatives.length > 0 ? { alternatives } : {}),
+          ...(variants ? { variants: [...variants] } : {}),
+        });
+      }
       for (const nested of nestedOptionsOf(symbol, files)) {
+        // One that holds itself is tabled already
+        if (tables.get(nested.symbol)?.takenBy.includes(name)) continue;
         tabulate(nested.symbol, name, `${parameter}.${nested.field}`);
       }
     };
-    for (const { name, declared: signature } of factories) {
-      for (const parameter of signature.parameters) {
-        const symbol = optionsTypeOf(parameter, files);
+    for (const { name, symbol: factory, declared: signature } of factories) {
+      const implementation = implementationOf(factory);
+      signature.parameters.forEach((parameter, at) => {
+        const symbol = optionsTypeOf(parameter, files, implementation?.parameters[at]);
         if (symbol) tabulate(symbol, name, parameterName(parameter));
-      }
+      });
     }
 
     // What the factories return, each named type once with its members, and the options types
     // its methods take, as `Finish.record`
     const handles = new Map<string, Handle>();
     for (const { name, declared: signature } of factories) {
-      const returned = checker.getReturnTypeOfSignature(signature);
-      const type = checker.getAwaitedType(returned) ?? returned;
-      const handle = returnName(module, signature)?.replace(/^Promise<(.*)>$/, '$1');
-      // Callable ones too, such as an owner, by their members
-      const object = parts(type).some((part) => (part.flags & ts.TypeFlags.Object) !== 0);
-      if (!handle || !object) continue;
+      for (const { name: handle, type } of resultsOf(module, signature)) {
+        // Callable ones too, such as an owner, by their members
+        const object = parts(type).some((part) => (part.flags & ts.TypeFlags.Object) !== 0);
+        if (!handle || !object) continue;
 
-      const known = handles.get(handle);
-      if (known) {
-        if (!known.from.includes(name)) known.from.push(name);
-        continue;
-      }
-      const members = membersOf(type, (path, signatures) => {
-        for (const parameter of signatures.flatMap((each) => each.parameters)) {
-          const symbol = optionsTypeOf(parameter, files);
-          if (symbol) tabulate(symbol, `${handle}.${path}`, parameterName(parameter));
+        const known = handles.get(handle);
+        if (known) {
+          if (!known.from.includes(name)) known.from.push(name);
+          continue;
         }
-      });
-      if (members.length > 0) handles.set(handle, { name: handle, from: [name], members });
+        const members = membersOf(module, handle, type, (path, signatures) => {
+          for (const parameter of signatures.flatMap((each) => each.parameters)) {
+            const symbol = optionsTypeOf(parameter, files);
+            if (symbol) tabulate(symbol, `${handle}.${path}`, parameterName(parameter));
+          }
+        });
+        if (members.length > 0) handles.set(handle, { name: handle, from: [name], members });
+      }
     }
     const options = [...tables.values()];
 
@@ -1290,7 +1568,7 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
           // Dependencies can submit in modes this module never exposes
           submits ||= SUBMITS.has(text) && publicFiles.has(node.getSourceFile().fileName);
           creates ||= text.startsWith('create');
-          if (CREATES[text]) made.add(CREATES[text]);
+          if (Object.hasOwn(CREATES, text)) made.add(CREATES[text]!);
         }
 
         const rooted = !!signature?.parameters.some((each) =>
@@ -1361,6 +1639,13 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
   };
 
   const analyses = new Map(modules.map((module) => [module, analyze(module)]));
+  for (const [id, notes] of Object.entries(workspace.notes ?? {})) {
+    for (const path of Object.keys(notes)) {
+      if (!noted.has(`${id} ${path}`)) {
+        issues.push(`${id}: the docs' notes name ${path}, which is no field or member it tables.`);
+      }
+    }
+  }
 
   // Contract tags are read only in a module's block or on a factory; anywhere else they say nothing
   const readAt = new Map<string, Set<number>>();

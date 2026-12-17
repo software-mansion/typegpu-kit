@@ -1,0 +1,48 @@
+---
+// The examples to read first for a module: of those that use it, the ones that use the fewest
+// modules. Nothing for a module no example uses
+import { examples } from '../../examples/examples.ts';
+import LiveGrid from './LiveGrid.astro';
+import type { Module } from './modules.ts';
+
+interface Props {
+  module: Module;
+  /** Every module, which says how many an example uses. */
+  modules: readonly Module[];
+}
+
+const { module, modules } = Astro.props;
+
+const sizeOf = (key: string) => modules.filter((each) => each.usedBy.includes(key)).length;
+// `usedBy` also names hosts, which have no card
+const keys = examples
+  .map((example) => example.key)
+  .filter((key) => module.usedBy.includes(key))
+  .toSorted((a, b) => sizeOf(a) - sizeOf(b))
+  .slice(0, 3);
+---
+
+{
+  keys.length > 0 && (
+    <Fragment>
+      <h2 id="seen-in" data-pagefind-ignore>
+        Seen in
+      </h2>
+      <div class="seen" data-pagefind-ignore>
+        <LiveGrid ask keys={keys} />
+      </div>
+    </Fragment>
+  )
+}
+
+<style>
+  .seen {
+    margin-top: var(--s-4);
+  }
+
+  /* Three cards fit the width of the text. */
+  .seen :global([data-live-grid]) {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr));
+    gap: var(--s-5) var(--s-4);
+  }
+</style>

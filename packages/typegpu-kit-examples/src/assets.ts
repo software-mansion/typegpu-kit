@@ -2,7 +2,9 @@
 // decodes them through a host's `Loading`. Each `@uses` tag names the kit modules that loading
 // what the export describes runs, which the docs count for the examples that import it
 
-import { font as fonts, gltf, images, type Baked } from '@typegpu/kit';
+import { images, text, type Baked } from '@typegpu/kit';
+import * as gltf from '@typegpu/kit/gltf';
+import type * as splats from '@typegpu/kit/splats';
 import type { FontName, Loading, Parse, Picture } from './contract.ts';
 import { decoded, type Model } from './models.ts';
 
@@ -47,7 +49,20 @@ export interface Font {
   readonly name: FontName;
 }
 
-export type Asset = Glb | Parts<string> | Image | Hdr | Font;
+/** A PlayCanvas streamed multi-LOD manifest (`lod-meta.json`) whose chunks load on demand. */
+export interface Lod {
+  readonly kind: 'lod';
+  readonly path: string;
+}
+
+/** A resolved streamed LOD manifest paired with its lazy chunk reader and optional decoder. */
+export interface LodSource {
+  readonly meta: splats.LodMeta;
+  readonly load: splats.Load;
+  readonly decode?: images.Decode;
+}
+
+export type Asset = Glb | Parts<string> | Image | Hdr | Font | Lod;
 
 export interface Manifest {
   readonly [name: string]: Asset | Manifest;
@@ -73,9 +88,14 @@ export function hdr(path: string): Hdr {
   return { kind: 'hdr', path };
 }
 
-/** @uses kit/font */
+/** @uses kit/text */
 export function font(name: FontName): Font {
   return { kind: 'font', name };
+}
+
+/** @uses kit/splats */
+export function lod(path: string): Lod {
+  return { kind: 'lod', path };
 }
 
 /** One asset per name, such as a model per piece of a castle. */
@@ -101,7 +121,9 @@ export type Loaded<M> = {
           ? images.HdrImage
           : M[K] extends Font
             ? Baked
-            : Loaded<M[K]>;
+            : M[K] extends Lod
+              ? LodSource
+              : Loaded<M[K]>;
 };
 
 const MIME_TYPES: Readonly<Record<string, string>> = {
@@ -137,7 +159,7 @@ function once(decode: images.Decode): images.Decode {
 /**
  * Reads and decodes every asset in `manifest`, the example `key`'s, through `loading`.
  *
- * @uses kit/font kit/gltf kit/images
+ * @uses kit/text kit/gltf kit/images
  */
 export async function resolve<M extends Manifest>(
   key: string,
@@ -153,18 +175,33 @@ export async function resolve<M extends Manifest>(
   loading.say?.(
     kinds.has('glb') || kinds.has('parts')
       ? 'loading models'
-      : kinds.has('image') || kinds.has('hdr')
-        ? 'loading textures'
-        : 'loading the font',
+      : kinds.has('lod')
+        ? 'loading scene'
+        : kinds.has('image') || kinds.has('hdr')
+          ? 'loading textures'
+          : 'loading the font',
   );
 
   const load = async (asset: Asset): Promise<unknown> => {
     if (asset.kind === 'font') {
       const { json, atlas } = await loading.font(asset.name);
-      return fonts.read(json, atlas);
+      return text.read(json, atlas);
     }
 
-    const bytes = await read(`${key}/${asset.path}`);
+    const isExternal = asset.path.startsWith('/') || /^https?:\/\//.test(asset.path);
+    const target = isExternal ? asset.path : `${key}/${asset.path}`;
+    const bytes = await read(target);
+    if (asset.kind === 'lod') {
+      const meta = JSON.parse(new TextDecoder().decode(bytes)) as splats.LodMeta;
+      const slash = target.lastIndexOf('/');
+      const dir = slash >= 0 ? target.slice(0, slash + 1) : '';
+      const loadChunk: splats.Load = async (rel) => new Uint8Array(await read(`${dir}${rel}`));
+      return {
+        meta,
+        load: loadChunk,
+        ...(loading.decode && { decode: loading.decode }),
+      } satisfies LodSource;
+    }
     if (asset.kind === 'hdr') return parse.hdr(bytes);
     if (asset.kind === 'glb') return decoded(await parse.glb(bytes, asset), decode);
     if (asset.kind === 'parts') {

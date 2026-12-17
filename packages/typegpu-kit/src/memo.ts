@@ -22,7 +22,7 @@ const entry = <R>(): Entry<R> => ({
 /**
  * Caches the last two results of `fn`, comparing arguments by identity. Calls `fn` only when
  * neither cached argument list matches. For example, create a bind group with `const group =
- * memo((hdr) => root.createBindGroup(layout, { hdr }))`, then call `group(screen.textures.hdr)`
+ * memo((hdr) => root.createBindGroup(layout, { hdr }))`, then call `group(screen.hdr.output)`
  * each frame. Alternating between two textures, such as a history pair, calls `fn` only twice.
  * Does not destroy cached results.
  *

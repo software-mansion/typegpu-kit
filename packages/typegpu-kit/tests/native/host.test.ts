@@ -229,3 +229,67 @@ it.each([
     expect(fake.requestedFrames()).toBe(0);
   },
 );
+
+it('accepts two arguments for a scene with optional options, starts paused, and tags stage errors with the runtime', async () => {
+  const onError = vi.fn();
+  const { context, options } = hosting('worker', onError);
+  const failing = fake.worklet(function failing(
+    _root: TgpuRoot,
+    _surface: Surface,
+    opts: { fail?: boolean } = {},
+  ) {
+    return {
+      frame() {
+        if (opts.fail ?? true) throw new Error('frame boom');
+      },
+    };
+  });
+
+  const hosted = host(failing, { ...options, paused: true });
+  await fake.settle();
+  await display(0);
+  expect(onError).not.toHaveBeenCalled();
+  expect(context.present).not.toHaveBeenCalled();
+
+  hosted.resume();
+  await fake.settle();
+  await display(16);
+  expect(onError.mock.calls).toEqual([
+    [expect.objectContaining({ message: 'frame boom (on failing)' })],
+  ]);
+});
+
+it('forwards onUncaptured on the JS thread and keeps frames running', async () => {
+  const events = new EventTarget();
+  const { root } = recordingRoot({ features: ['implicit-device-synchronization'] });
+  const device = Object.assign(Object.create(root.device) as GPUDevice, {
+    addEventListener: events.addEventListener.bind(events),
+    removeEventListener: events.removeEventListener.bind(events),
+  });
+  const context = fakeContext();
+  const onError = vi.fn();
+  const onUncaptured = vi.fn();
+  const onFrame = vi.fn();
+
+  host(
+    counting,
+    { onFrame },
+    {
+      on: 'js',
+      device,
+      context: context as unknown as GPUCanvasContext & { present(): void },
+      width: 100,
+      height: 50,
+      pixelRatio: 2,
+      onError,
+      onUncaptured,
+    },
+  );
+  await fake.settle();
+  events.dispatchEvent(Object.assign(new Event('uncapturederror'), { error: { message: 'soft' } }));
+  fake.display(0);
+
+  expect(onUncaptured.mock.calls).toEqual([[expect.objectContaining({ message: 'soft' })]]);
+  expect(onError).not.toHaveBeenCalled();
+  expect(onFrame).toHaveBeenCalledOnce();
+});

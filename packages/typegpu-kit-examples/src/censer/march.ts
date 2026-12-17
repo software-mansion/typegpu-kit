@@ -3,13 +3,11 @@ import {
   pipelines,
   shading,
   targets,
-  type CameraBase,
   type Frame,
   type Lighting,
   type SizeSource,
-  type post,
+  passes,
 } from '@typegpu/kit';
-import { memo } from '@typegpu/kit/memo';
 import { randf } from '@typegpu/noise';
 import { common, d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import type { Censer } from './censer.ts';
@@ -70,16 +68,6 @@ const EMBER_REACH = 0.2;
 const REDUCE = 2;
 const MATCH = 0.03;
 
-const marchLayout = tgpu.bindGroupLayout({
-  depth: { texture: d.textureDepth2d() },
-});
-const compositeLayout = tgpu.bindGroupLayout({
-  picture: { texture: d.texture2d(d.f32) },
-  depth: { texture: d.textureDepth2d() },
-  marched: { texture: d.texture2d(d.f32) },
-  nearest: { texture: d.texture2d(d.f32), sampleType: 'unfilterable-float' },
-});
-
 /** Henyey and Greenstein's phase function, times 4π so light scattered evenly is 1. */
 const lobe = (cosine: number, g: number) => {
   'use gpu';
@@ -104,11 +92,11 @@ export function createMarch(
   smoke: Smoke,
   censer: Censer,
   options: {
-    view: CameraBase;
+    view: cameras.View;
     light: Lighting;
     size: SizeSource;
-    picture: () => post.FloatTexture;
-    depth: () => targets.Depth;
+    picture: targets.Target<typeof targets.HDR>;
+    depth: targets.Target<typeof targets.DEPTH>;
   },
 ) {
   const { view, light, size, picture, depth } = options;
@@ -205,24 +193,37 @@ export function createMarch(
   /** The view distance of the nearest surface among the output pixels a reduced one covers. */
   const nearestOf = (reducedPixel: d.v2i) => {
     'use gpu';
-    const last = d.vec2i(std.textureDimensions(marchLayout.$.depth)) - 1;
+    const last = d.vec2i(std.textureDimensions(depth.$)) - 1;
     let nearest = d.f32(3.4e38);
     for (const y of tgpu.unroll([0, 1])) {
       for (const x of tgpu.unroll([0, 1])) {
         const pixel = std.min(reducedPixel * REDUCE + d.vec2i(x, y), last);
         nearest = std.min(
           nearest,
-          cameras.distanceOf(cameras.current.$, std.textureLoad(marchLayout.$.depth, pixel, 0)),
+          cameras.distanceOf(cameras.current.$, std.textureLoad(depth.$, pixel, 0)),
         );
       }
     }
     return nearest;
   };
 
+  const marching = passes
+    .create(root, {
+      camera: view,
+      color: reduced.hdr,
+      outputs: { nearest: { target: reduced.nearest } },
+      shared: [depth],
+    })
+    .beneath(light.inject());
+  const compositing = passes.create(root, {
+    camera: view,
+    color: output.hdr,
+    shared: [picture, depth, reduced.hdr, reduced.nearest],
+  });
   const march = tgpu.fragmentFn({
     in: { uv: d.vec2f, position: d.builtin.position },
     // The smoke a reduced pixel marched, and the view distance it marched up to in `x`
-    out: { smoke: d.vec4f, nearest: d.vec4f },
+    out: marching.out,
   })(({ uv, position }) => {
     'use gpu';
     const camera = cameras.current.$;
@@ -242,7 +243,7 @@ export function createMarch(
       std.min(std.max(near.x, far.x), std.max(near.y, far.y)),
       std.min(std.max(near.z, far.z), end),
     );
-    if (exit <= enter) return { smoke: d.vec4f(0, 0, 0, 1), nearest: d.vec4f(nearest, 0, 0, 0) };
+    if (exit <= enter) return { color: d.vec4f(0, 0, 0, 1), nearest: d.vec4f(nearest, 0, 0, 0) };
 
     randf.seed2(std.floor(position.xy));
     const offset = randf.sample();
@@ -290,22 +291,19 @@ export function createMarch(
       }
       t += step;
     }
-    return { smoke: d.vec4f(gathered, through), nearest: d.vec4f(nearest, 0, 0, 0) };
+    return { color: d.vec4f(gathered, through), nearest: d.vec4f(nearest, 0, 0, 0) };
   });
 
   /** The smoke marched at the reduced size over the picture, at the output's. */
   const composite = tgpu.fragmentFn({
     in: { position: d.builtin.position },
-    out: d.vec4f,
+    out: compositing.out,
   })(({ position }) => {
     'use gpu';
     const pixel = d.vec2i(position.xy);
-    const seen = std.textureLoad(compositeLayout.$.picture, pixel, 0).xyz;
-    const own = cameras.distanceOf(
-      cameras.current.$,
-      std.textureLoad(compositeLayout.$.depth, pixel, 0),
-    );
-    const last = d.vec2i(std.textureDimensions(compositeLayout.$.marched)) - 1;
+    const seen = std.textureLoad(picture.$, pixel, 0).xyz;
+    const own = cameras.distanceOf(cameras.current.$, std.textureLoad(depth.$, pixel, 0));
+    const last = d.vec2i(std.textureDimensions(reduced.hdr.$)) - 1;
     const at = position.xy / REDUCE - 0.5;
     const base = d.vec2i(std.floor(at));
     const f = at - std.floor(at);
@@ -316,8 +314,8 @@ export function createMarch(
     for (const y of tgpu.unroll([0, 1])) {
       for (const x of tgpu.unroll([0, 1])) {
         const marched = std.clamp(base + d.vec2i(x, y), d.vec2i(), last);
-        const gap = std.abs(std.textureLoad(compositeLayout.$.nearest, marched, 0).x - own);
-        const value = std.textureLoad(compositeLayout.$.marched, marched, 0);
+        const gap = std.abs(std.textureLoad(reduced.nearest.$, marched, 0).x - own);
+        const value = std.textureLoad(reduced.hdr.$, marched, 0);
         const near = std.mix(1 - f, f, d.vec2f(x, y));
         const w = near.x * near.y * std.exp(-gap / (MATCH * own));
         sum += value * w;
@@ -329,48 +327,30 @@ export function createMarch(
       }
     }
     const laid = std.select(best, sum / weight, weight > 1e-4);
-    return d.vec4f(seen * laid.w + laid.xyz, 1);
+    return { color: d.vec4f(seen * laid.w + laid.xyz, 1) };
   });
 
   const lit3d = root.pipe(view.inject()).pipe(light.inject());
   const kernels = {
     light: lit3d.createComputePipeline({ compute: lightCells }),
     occupancy: root.createComputePipeline({ compute: occupancy }),
-    march: lit3d.createRenderPipeline({
+    march: root.pipe(marching.inject()).createRenderPipeline({
       vertex: common.fullScreenTriangle,
       fragment: march,
-      targets: { smoke: { format: 'rgba16float' }, nearest: { format: 'r32float' } },
+      ...marching.state,
     }),
-    composite: root.pipe(view.inject()).createRenderPipeline({
+    composite: root.pipe(compositing.inject()).createRenderPipeline({
       vertex: common.fullScreenTriangle,
       fragment: composite,
-      targets: { format: 'rgba16float' },
+      ...compositing.state,
     }),
-  };
-  const marching = memo((deep: targets.Depth, matter: Smoke['matter']) =>
-    kernels.march.with(root.createBindGroup(marchLayout, { depth: deep })).with(matter),
-  );
-  const compositing = memo(
-    (color: post.FloatTexture, deep: targets.Depth, marched: typeof reduced.textures) =>
-      kernels.composite.with(
-        root.createBindGroup(compositeLayout, {
-          picture: color,
-          depth: deep,
-          marched: marched.hdr,
-          nearest: marched.nearest,
-        }),
-      ),
-  );
-  const attachments = { colorAttachments: { view: output.views.hdr } };
-  const reducedAttachments = {
-    colorAttachments: [{ view: reduced.views.hdr }, { view: reduced.views.nearest }],
   };
   const cellGroups = groups(smoke.cells);
   const brickGroups = groups(bricks);
 
   return {
     get output() {
-      return output.textures.hdr;
+      return output.hdr.output;
     },
     initAsync: () => pipelines.compile(Object.values(kernels)),
     /** Records finding the bricks the smoke fills and lighting it, after the smoke's `advect`. */
@@ -384,15 +364,13 @@ export function createMarch(
     record(frame: Frame) {
       reduced.fit();
       output.fit();
-      reducedAttachments.colorAttachments[0].view = reduced.views.hdr;
-      reducedAttachments.colorAttachments[1].view = reduced.views.nearest;
-      const marchPass = frame.encoder.beginRenderPass(reducedAttachments);
-      marchPass.setPipeline(marching(depth(), smoke.matter));
+      const marchPass = marching.begin(frame);
+      marchPass.setPipeline(kernels.march);
+      marchPass.setBindGroup(smoke.matter);
       marchPass.draw(3);
       marchPass.end();
-      attachments.colorAttachments.view = output.views.hdr;
-      const pass = frame.encoder.beginRenderPass(attachments);
-      pass.setPipeline(compositing(picture(), depth(), reduced.textures));
+      const pass = compositing.begin(frame);
+      pass.setPipeline(kernels.composite);
       pass.draw(3);
       pass.end();
     },

@@ -6,18 +6,22 @@
  * @submits setup `create`, `array` and `cube` generate mips with TypeGPU's `generateMipmaps`,
  * which submits its own commands, unless `mips` is false. With `packed`, or a `format` other than
  * the image's, they first draw each layer through a pipeline of their own and submit it
- * @owns textures, samplers, a baker with `packed` or a narrower `format`: the textures and
- * samplers each call returns, of which you destroy the textures; a staging texture it destroys and
- * a baker that draws it into the texture, used once while creating
+ * @owns textures, samplers, a pipeline per baker, 0 or 1 bind groups per baker: a compute
+ * baker binds the storage view. Packing or converting the image uses a temporary staging
+ * texture and a render pipeline.
  * @requires rg11b10ufloat-renderable option `format: 'rg11b10ufloat'` needs it
  */
 
-import * as baker from './baker.ts';
+import { fill } from './fill.ts';
+import type { Frame } from './frames.ts';
+import type * as pipelines from './pipelines.ts';
 import {
   d,
   std,
   type RenderFlag,
   type SampledFlag,
+  type TgpuCommandEncoder,
+  type TgpuComputePass,
   type TgpuRoot,
   type TgpuSampler,
   type TgpuTexture,
@@ -427,7 +431,7 @@ function upload(texture: Layers, pictures: readonly Picture[]) {
  */
 function unpack(root: TgpuRoot, raw: Layers, texture: Layers, packed: Unpack | undefined) {
   const stored = raw.createView(d.texture2dArray(d.f32));
-  const unpacked = baker.create(root, texture, {
+  const unpacked = baker(root, texture, {
     texel: (uv, layer) => {
       'use gpu';
       const at = d.vec2i(uv * d.vec2f(std.textureDimensions(stored.$)));
@@ -524,4 +528,42 @@ export function sampler(root: TgpuRoot, options: SamplerOptions = {}): TgpuSampl
       maxAnisotropy: samples,
     })
     .$name('imageSampler');
+}
+
+export interface BakerOptions {
+  /**
+   * Returns the texel at `uv`, from 0 to 1 across the texture from its top-left corner, at texel
+   * centres, and of array layer `layer`.
+   * @gpu
+   */
+  texel: (uv: d.v2f, layer: number) => d.v4f;
+}
+
+/** This type writes a texture's texels each time it records. */
+export interface Baker {
+  /**
+   * Records the texels. A texture with `storage` usage fills in a compute pass, the pass given or
+   * one of its own on the encoder. Another fills in a render pass per array layer on the encoder.
+   */
+  record(target: Frame | TgpuCommandEncoder | TgpuComputePass): void;
+  /** Compiles the pipeline. Calling it is optional. */
+  initAsync(compile?: pipelines.Compile): Promise<void>;
+}
+
+/**
+ * Creates what writes `texel` into the first mip level of a texture, every array layer of it.
+ *
+ * @records `record` before what reads the texture, each time what `texel` reads changes
+ * @param texture a 2D float colour texture with `storage` usage, or `render` usage
+ * @returns a baker that records into the texture
+ */
+export function baker(root: TgpuRoot, texture: TgpuTexture, options: BakerOptions): Baker {
+  const { texel } = options;
+  const size: readonly number[] = texture.props.size;
+  const [width, height = 1] = size;
+  const centred = (at: d.v2u, layer: number) => {
+    'use gpu';
+    return texel((d.vec2f(at) + 0.5) / d.vec2f(width, height), layer);
+  };
+  return fill(root, texture, centred)(texture, () => [{ level: 0 }]);
 }

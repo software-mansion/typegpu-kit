@@ -105,7 +105,7 @@ export function createProgram({ width = 1920, height = 1080, levels = 6 }: Optio
   const screen = targets.create(root, size, {
     hdr: { format: 'rgba16float', sampled: true },
   });
-  const glow = bloom.create(root, { source: () => screen.textures.hdr, levels });
+  const glow = bloom.create(root, { source: screen.hdr, levels });
 
   return {
     /** The source's size; the next frame fits the chain to it. */
@@ -120,7 +120,7 @@ export function createProgram({ width = 1920, height = 1080, levels = 6 }: Optio
       glow.record(encoder);
       encoder.submit();
 
-      const source = root.unwrap(screen.textures.hdr);
+      const source = root.unwrap(screen.hdr.output);
       const passes = [...gpu.passes];
       const chain = passes[0]?.writes?.texture;
       const sourceSize = gpu.sizes.get(source)!;

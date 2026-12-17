@@ -3,6 +3,7 @@
  * read its shadows.
  *
  * @module
+ * @binds 0 storage: `octEncode`, `octDecode`, `reconstructWorldPos`, `ggx`, `pbr` and `lambert`
  */
 
 import * as cameras from '../cameras.ts';
@@ -16,10 +17,39 @@ import {
   pointLights,
   pointsArriving,
   pointShadowing,
-  shadowMap,
+  shadowDepth,
   shadowShape,
   shadowView,
 } from './shared.ts';
+
+const signs = (v: d.v2f) => {
+  'use gpu';
+  return std.select(d.vec2f(-1), d.vec2f(1), std.ge(v, d.vec2f()));
+};
+
+/** Folds a unit vector onto the octahedron, then the lower half over the upper. */
+export const octEncode = (n: d.v3f): d.v2f => {
+  'use gpu';
+  const flat = n.xy / (std.abs(n.x) + std.abs(n.y) + std.abs(n.z));
+  const folded = (1 - std.abs(flat.yx)) * signs(flat);
+  return std.select(flat, folded, n.z < 0);
+};
+
+/** Unfolds a point of the square back into a unit vector. */
+export const octDecode = (e: d.v2f): d.v3f => {
+  'use gpu';
+  const z = 1 - std.abs(e.x) - std.abs(e.y);
+  const fold = std.saturate(-z);
+  return std.normalize(d.vec3f(e - signs(e) * fold, z));
+};
+
+/** Reconstructs a world position from top-left UV coordinates and WebGPU depth in [0, 1]. */
+export const reconstructWorldPos = (uv: d.v2f, depth: number, invViewProj: d.m4x4f): d.v3f => {
+  'use gpu';
+  const clip = d.vec4f(uv.x * 2 - 1, 1 - uv.y * 2, depth, 1);
+  const world = invViewProj * clip;
+  return world.xyz / world.w;
+};
 
 /**
  * This schema describes a surface with the glTF metallic-roughness model. New fields are only
@@ -141,6 +171,13 @@ export const beamOf = (toLight: d.v3f, slot: number) => {
   return beams.$(toLight, slot);
 };
 
+/** Returns the GGX normal distribution times π, as in `pbr`. Pass N·H in [0, 1] and α² > 0. */
+export const ggx = (nh: number, alpha2: number): number => {
+  'use gpu';
+  const spread = (nh * alpha2 - nh) * nh + 1;
+  return alpha2 / (spread * spread);
+};
+
 /**
  * Computes reflected light with the glTF metallic-roughness model, using GGX specular and
  * diffuse lobes. Both lobes omit the 1/π factor, so a white matte surface facing a light with
@@ -160,8 +197,7 @@ export const pbr = (material: Material, point: Point, direction: d.v3f, radiance
   const alpha2 = alpha * alpha;
 
   // Use the Trowbridge-Reitz distribution and height-correlated Smith visibility from Filament
-  const spread = (nh * alpha2 - nh) * nh + 1;
-  const distribution = alpha2 / (spread * spread);
+  const distribution = ggx(nh, alpha2);
   const visibility =
     0.5 /
     (cosine * std.sqrt(facing * facing * (1 - alpha2) + alpha2) +
@@ -376,7 +412,7 @@ export const cascadeShadowed = (point: Point, index: number) => {
 
   const uv = clip.xy * d.vec2f(0.5, -0.5) + 0.5;
   const step = cascade.texel * cascade.scale.x * 0.5;
-  return pcf(shadowShape.$.side)(shadowMap.$.map, uv, index, clip.z, step);
+  return pcf(shadowShape.$.side)(shadowDepth.$, uv, index, clip.z, step);
 };
 
 /**

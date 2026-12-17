@@ -78,7 +78,7 @@ export function createPrint(root: TgpuRoot, target: Surface, cell = 1, colors: C
   const grade = plain ? gradeSmooth : gradeCells;
   const final = finish.create(root, {
     format: target.format,
-    source: () => screen.textures.picture,
+    source: screen.picture,
     tone: null,
     encode: false,
     alpha: 'premultiplied',
@@ -110,7 +110,7 @@ export function createPrint(root: TgpuRoot, target: Surface, cell = 1, colors: C
         written[1] = height;
         size.write(d.vec2f(width, height));
       }
-      return screen.views.picture;
+      return screen.picture.view;
     },
     destroy,
     [Symbol.dispose]: destroy,

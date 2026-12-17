@@ -142,12 +142,14 @@ export function createStacks(
     accent: colors.accent.map(toSrgb),
   });
   const { screen, glow, light, birds } = subject;
-  const finalView = screen.textures.final.createView(d.texture2d(d.f32));
-  const litView = screen.textures.hdr.createView(d.texture2d(d.f32));
-  const normalView = screen.textures.normals.createView(d.texture2d(d.f32));
-  const ruleView = subject.ruleMap.textures.strokes.createView(d.texture2d(d.f32));
+  const finalView = screen.final.output.createView(d.texture2d(d.f32));
+  const litView = screen.hdr.output.createView(d.texture2d(d.f32));
+  const normalView = screen.normals.output.createView(d.texture2d(d.f32));
+  const ruleView = subject.ruleMap.strokes.output.createView(d.texture2d(d.f32));
   const glowView = glow.output.createView(d.texture2d(d.f32));
-  const shadowView = light.shadow.part.resources.map as TgpuTextureView<d.WgslTextureDepth2dArray>;
+  const shadowView = (
+    light.shadow.part.resources.map as { output: TgpuTextureView<d.WgslTextureDepth2dArray> }
+  ).output;
   const columns = subject.columns;
   const walk = subject.walk;
   const smooth = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
@@ -507,7 +509,8 @@ export function createStacks(
       const full = targets.create(root, surface, {
         depth: { format: 'depth24plus', transient: true },
       });
-      let cellsGroup = root.createBindGroup(cellsLayout, { cells: cells.textures.color });
+      cells.fit();
+      let cellsGroup = root.createBindGroup(cellsLayout, { cells: cells.color.output });
 
       const matrix = mat4.identity();
       const flat = d.mat4x4f();
@@ -618,14 +621,14 @@ export function createStacks(
          */
         record(frame: Frame, count: number, after?: (pass: TgpuRenderPass) => void) {
           if (cells.fit())
-            cellsGroup = root.createBindGroup(cellsLayout, { cells: cells.textures.color });
+            cellsGroup = root.createBindGroup(cellsLayout, { cells: cells.color.output });
           full.fit();
 
           const pass = frame.encoder.beginRenderPass({
             label: 'stack cells',
-            colorAttachments: { view: cells.views.color, clearValue: [0, 0, 0, 0] },
+            colorAttachments: { view: cells.color.view, clearValue: [0, 0, 0, 0] },
             depthStencilAttachment: {
-              view: cells.views.depth,
+              view: cells.depth.view,
               depthClearValue: 1,
               depthLoadOp: 'clear',
               depthStoreOp: 'discard',
@@ -640,7 +643,7 @@ export function createStacks(
             label: 'stack',
             colorAttachments: { view: surface.view(frame), clearValue: [0, 0, 0, 0] },
             depthStencilAttachment: {
-              view: full.views.depth,
+              view: full.depth.view,
               depthClearValue: 1,
               depthLoadOp: 'clear',
               depthStoreOp: 'discard',

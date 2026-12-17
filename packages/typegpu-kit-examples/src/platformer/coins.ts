@@ -1,12 +1,5 @@
-import {
-  cameras,
-  coroutines,
-  liveLists,
-  passes,
-  table,
-  type Coroutines,
-  type RowId,
-} from '@typegpu/kit';
+import * as coroutines from '@typegpu/kit/coroutines';
+import { cameras, lists, passes, table, type RowId } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
 import { HALF } from './hero.ts';
 import type { Level } from './level.ts';
@@ -43,7 +36,7 @@ const Corner = d.struct({ position: d.vec4f, local: d.vec2f });
 export interface CoinsOptions extends ArtOptions {
   readonly capacity: number;
   /** Runs taken coins' flights. */
-  readonly scheduler: Coroutines;
+  readonly scheduler: coroutines.Coroutines;
 }
 
 /** Stores coins in a CPU-written table and lists them with live lists. */
@@ -51,7 +44,7 @@ export function createCoins(root: TgpuRoot, options: CoinsOptions) {
   const { capacity, time, scheduler } = options;
 
   const coins = table.create(root, Coin, { capacity, defaults: { takenAt: -1 } });
-  const live = liveLists.create(root, { ...coins.live(), draws: [quad] });
+  const live = lists.create(root, { ...coins.live(), draws: [quad] });
   const coin = coins.gpu;
   const taken = coins.fields.takenAt;
 

@@ -1,6 +1,7 @@
 import { dirname, posix } from 'node:path';
 import { linesOf, MANAGERS } from '../components/site/managers.ts';
 import { terms } from '../components/site/terms.ts';
+import { sliceStarter } from '../components/viz/beat.ts';
 
 export interface PageOptions {
   /** A module's card where the page shows one, as Markdown. */
@@ -37,6 +38,12 @@ export function slugger() {
     return count === 0 ? base : `${base}-${count}`;
   };
 }
+
+/**
+ * The anchor of a `<Deep>` or a `<Beat>`, on the site and in Markdown: its `id`, or its title's as a
+ * heading.
+ */
+export const deepAnchor = (title: string, id?: string) => id ?? slugger()(title);
 
 /** A heading's text as it renders: no code marks, emphasis or link targets. */
 const plainText = (markdown: string) =>
@@ -106,46 +113,118 @@ function relinkLine(line: string, from: string, options: PageOptions) {
   });
 }
 
-/** An opening tag's name and attributes, the raw text of each value, from `<` to its `>`. */
+/** An opening tag's name and attributes, from `<` to its `>`. */
 interface Tag {
   readonly name: string;
+  /** Each value: the text of a string, the source of any other expression, `true` without one. */
   readonly attributes: ReadonlyMap<string, string>;
+  /** The attributes that are no string, whose values are source. */
+  readonly expressions: ReadonlySet<string>;
   readonly selfClosing: boolean;
   /** Where in the text the tag ends, after its `>`. */
   readonly end: number;
 }
 
-function readTag(text: string, start: number): Tag {
-  const name = /^<([A-Z][\w.]*)/.exec(text.slice(start))![1];
-  let quote = '';
+/** Where the braces opening at `start` end, after their `}`, past strings and comments in them. */
+function bracesEnd(text: string, start: number) {
   let depth = 0;
-  let i = start + name.length + 1;
-
-  for (; i < text.length; i++) {
+  let quote = '';
+  for (let i = start; i < text.length; i++) {
     const char = text[i];
     if (quote) {
-      if (char === quote) quote = '';
+      if (char === '\\') i++;
+      else if (char === quote) quote = '';
+    } else if (text.startsWith('/*', i)) {
+      const end = text.indexOf('*/', i + 2);
+      if (end < 0) return -1;
+      i = end + 1;
     } else if (char === '"' || char === "'" || char === '`') {
       quote = char;
     } else if (char === '{') {
       depth++;
-    } else if (char === '}') {
-      depth--;
-    } else if (char === '>' && depth === 0) {
-      break;
+    } else if (char === '}' && --depth === 0) {
+      return i + 1;
     }
   }
-  if (i >= text.length) throw new Error(`<${name}> has no end: ${text.slice(start, start + 80)}`);
+  return -1;
+}
 
-  const inner = text.slice(start + name.length + 1, i);
+/** The text of an expression that is one string, or `undefined`. */
+function stringIn(expression: string) {
+  const match = /^\s*(["'`])((?:\\[\s\S]|(?!\1)[^\\])*)\1\s*$/.exec(expression);
+  if (!match || (match[1] === '`' && match[2].includes('${'))) return undefined;
+  return match[2].replace(/\\([\s\S])/g, (_, char: string) => (char === 'n' ? '\n' : char));
+}
+
+function readTag(text: string, start: number): Tag {
+  const name = /^<([A-Z][\w.]*)/.exec(text.slice(start))![1];
   const attributes = new Map<string, string>();
-  for (const [, key, quoted, braced] of inner.matchAll(
-    /([\w-]+)(?:=(?:"([^"]*)"|\{((?:[^{}]|\{[^{}]*\})*)\}))?/g,
-  )) {
-    attributes.set(key!, quoted ?? braced ?? 'true');
-  }
+  const expressions = new Set<string>();
+  const unended = () =>
+    new Error(`<${name}> has no end: ${text.slice(start, start + 80).replace(/\s+/g, ' ')}`);
 
-  return { name, attributes, selfClosing: inner.trimEnd().endsWith('/'), end: i + 1 };
+  let i = start + name.length + 1;
+  for (;;) {
+    while (/\s/.test(text[i] ?? '')) i++;
+    if (i >= text.length) throw unended();
+    if (text[i] === '>') return { name, attributes, expressions, selfClosing: false, end: i + 1 };
+    if (text.startsWith('/>', i))
+      return { name, attributes, expressions, selfClosing: true, end: i + 2 };
+
+    // A comment or a spread names no attribute
+    if (text[i] === '{') {
+      i = bracesEnd(text, i);
+      if (i < 0) throw unended();
+      continue;
+    }
+
+    const key = /^[\w:-]+/.exec(text.slice(i, i + 80))?.[0];
+    if (!key) throw new Error(`<${name}> can't be read at: ${text.slice(i, i + 40)}`);
+    i += key.length;
+    if (text[i] !== '=') {
+      attributes.set(key, 'true');
+      expressions.add(key);
+      continue;
+    }
+
+    const open = text[++i];
+    const braced = open === '{';
+    const end = braced
+      ? bracesEnd(text, i)
+      : open === '"' || open === "'"
+        ? text.indexOf(open, i + 1) + 1
+        : 0;
+    if (end <= 0) throw unended();
+    const value = text.slice(i + 1, end - 1);
+    const string = braced ? stringIn(value) : value;
+    attributes.set(key, string ?? value);
+    if (string === undefined) expressions.add(key);
+    i = end;
+  }
+}
+
+/**
+ * The line that closes the `<name>` whose opening tag ends on line `from`, past code blocks and
+ * components of the same name inside it, or -1.
+ */
+function closeOf(lines: readonly string[], name: string, from: number) {
+  const opening = new RegExp(`^\\s*<${name}(?![\\w.])`);
+  let depth = 1;
+  for (let i = from + 1; i < lines.length; i++) {
+    const fence = FENCE.exec(lines[i]);
+    if (fence) {
+      i = fenceEnd(lines, i, fence[2]);
+      if (i < 0) return -1;
+    } else if (lines[i].trim() === `</${name}>`) {
+      if (--depth === 0) return i;
+    } else if (opening.test(lines[i])) {
+      const rest = lines.slice(i).join('\n');
+      const tag = readTag(rest, rest.indexOf('<'));
+      if (!tag.selfClosing && !rest.slice(tag.end).split('\n')[0].trim()) depth++;
+      i += rest.slice(0, tag.end).split('\n').length - 1;
+    }
+  }
+  return -1;
 }
 
 const asides: Record<string, string> = {
@@ -164,12 +243,34 @@ const containers = new Set([
   'Aside',
   'Rules',
   'Highlights',
+  'Hidden',
+  'Deep',
+  'Beat',
 ]);
+
+/** Containers under a heading of their own, which their `title` gives. */
+const titled = new Set(['Deep', 'Beat']);
+
+/**
+ * Components whose children go with them: a callout for readers of the site alone, and a figure's
+ * caption, which addresses someone watching. A page's other figures are those it imports from
+ * `components/viz/`. Any other component that holds content is an error, so none is lost unseen.
+ */
+const decorative: readonly string[] = ['Bridge', 'ExampleFigure'];
 
 /** Components that show every module, standing for the index beside the pages. */
 const indexes = new Set(['ModuleMap', 'ModuleTable']);
 
 const FENCE = /^(\s*)(`{3,}|~{3,})(.*)$/;
+
+/** What closes a code block that `marks` opened. */
+const closingFence = (marks: string) => new RegExp(`^\\s*${marks[0]}{${marks.length},}\\s*$`);
+
+/** The line that closes the code block `marks` opened on line `open`, or -1. */
+const fenceEnd = (lines: readonly string[], open: number, marks: string) => {
+  const close = closingFence(marks);
+  return lines.findIndex((line, i) => i > open && close.test(line));
+};
 
 /**
  * A code block's opening line and lines as Markdown shows them: twoslash's hidden lines and
@@ -223,7 +324,11 @@ function codeBlock(open: string, lines: readonly string[]) {
   return [head, ...body];
 }
 
-/** Convert MDX to Markdown, without figures, and reject malformed components. */
+/**
+ * Convert MDX to Markdown and reject malformed components. A `<Deep>` becomes a heading over all it
+ * holds, a `<Beat>` one over its `says`, the code it cuts and its prose, a `<Bridge>` goes, and a
+ * figure leaves what its `says` states and a link to its example.
+ */
 export function convertPage(id: string, source: string, options: PageOptions): ConvertedPage {
   const path = markdownPath(id);
   const { fields, body } = frontmatterOf(source);
@@ -232,12 +337,21 @@ export function convertPage(id: string, source: string, options: PageOptions): C
   const out: string[] = [];
   const modules = new Map<string, string>();
   const slug = slugger();
+  /** Anchors as the site makes them, where a `<Deep>` or a `<Beat>` is no heading. */
+  const siteSlug = slugger();
+  const sections = new Set<string>();
+  /** Each `<Deep>` and `<Beat>` by its anchor, with the anchor its title makes. */
+  const deeps = new Map<string, { tag: string; named: string; byTitle: string }>();
+  const dropped = new Set(decorative);
 
   const title = fields.get('title') ?? id;
   slug(title);
 
   let anchor = '';
   let indexed = false;
+  /** The level of the heading the line is under, and for each open `titled` the one it is under. */
+  let level = 1;
+  const outer: number[] = [];
   /** Open blockquotes, `:::` asides and `<Aside>`s, each with the indent of its content. */
   const quotes: { indent: string; strip: number | undefined; directive: boolean }[] = [];
 
@@ -255,6 +369,19 @@ export function convertPage(id: string, source: string, options: PageOptions): C
     emit('');
     emit(`${indent}${text}`);
     emit('');
+  };
+  /** The line that closes `tag`, which line `from` ends. */
+  const closing = (tag: Tag, from: number) => {
+    const close = closeOf(lines, tag.name, from);
+    if (close < 0) throw new Error(`${id}: <${tag.name}> at line ${from + 1} has no end.`);
+    return close;
+  };
+  /** Moves the lines between `from` and `to` left to `indent`, where their component's tag was. */
+  const dedent = (from: number, to: number, indent: string) => {
+    const held = lines.slice(from + 1, to).filter((line) => line.trim());
+    const extra = Math.min(...held.map((line) => /^ */.exec(line)![0].length)) - indent.length;
+    if (held.length === 0 || extra <= 0) return;
+    for (let i = from + 1; i < to; i++) lines[i] = lines[i].slice(extra);
   };
   /** A module's card, quoted, its links relinked. */
   const card = (indent: string, module: string) =>
@@ -276,8 +403,7 @@ export function convertPage(id: string, source: string, options: PageOptions): C
 
     const fence = FENCE.exec(line);
     if (fence) {
-      const close = new RegExp(`^\\s*${fence[2][0]}{${fence[2].length},}\\s*$`);
-      const end = lines.findIndex((each, j) => j > i && close.test(each));
+      const end = fenceEnd(lines, i, fence[2]);
       if (end < 0) throw new Error(`${id}: a code block at line ${i + 1} has no end.`);
       for (const each of codeBlock(line, lines.slice(i + 1, end))) emit(each);
       emit(lines[end]);
@@ -287,6 +413,8 @@ export function convertPage(id: string, source: string, options: PageOptions): C
 
     if (/^import\s/.test(line)) {
       while (!/(^import\s+['"]|\bfrom\s+['"][^'"]+['"]);?\s*$/.test(lines[i])) i++;
+      const figure = /^import\s+(\w+)\s+from\s+['"][^'"]*\/components\/viz\//.exec(line);
+      if (figure) dropped.add(figure[1]);
       continue;
     }
 
@@ -309,9 +437,10 @@ export function convertPage(id: string, source: string, options: PageOptions): C
       continue;
     }
 
-    const closing = /^<\/([A-Z][\w.]*)>$/.exec(trimmed);
-    if (closing) {
-      if (closing[1] === 'Aside') quotes.pop();
+    const closed = /^<\/([A-Z][\w.]*)>$/.exec(trimmed)?.[1];
+    if (closed) {
+      if (closed === 'Aside') quotes.pop();
+      if (titled.has(closed)) level = outer.pop() ?? level;
       emit('');
       continue;
     }
@@ -322,10 +451,20 @@ export function convertPage(id: string, source: string, options: PageOptions): C
       const tag = readTag(rest, start);
       const used = rest.slice(0, tag.end).split('\n').length - 1;
       const after = rest.slice(tag.end).split('\n')[0].trim();
-      if (after) throw new Error(`${id}: text after <${tag.name}> on its line: ${after}`);
+      const drops = dropped.has(tag.name);
+      /** Whether the tag, what it holds and its closing tag share a line. */
+      const inline = !tag.selfClosing && drops && after.endsWith(`</${tag.name}>`);
+      if (after && !inline)
+        throw new Error(`${id}: text after <${tag.name}> on its line: ${after}`);
       i += used;
 
       const attribute = (key: string) => tag.attributes.get(key);
+      /** An attribute whose words go into the Markdown, on one line. */
+      const words = (key: string) => {
+        if (tag.expressions.has(key))
+          throw new Error(`${id}: write ${key} on <${tag.name}> as a string, not an expression.`);
+        return attribute(key)?.replace(/\s+/g, ' ').trim();
+      };
 
       if (containers.has(tag.name)) {
         // A tab's label is no heading on the site, so it takes no anchor here either
@@ -335,17 +474,63 @@ export function convertPage(id: string, source: string, options: PageOptions): C
           const kind = asides[attribute('type') ?? 'note'] ?? 'Note';
           const named = attribute('title');
           openQuote(indent, named ? `${kind}: ${named}` : kind, false);
+        } else if (tag.name === 'Hidden') {
+          dedent(i, closing(tag, i), indent);
+        } else if (titled.has(tag.name)) {
+          const named = words('title');
+          if (!named || tag.selfClosing)
+            throw new Error(`${id}: <${tag.name}> at line ${i + 1} needs a title and content.`);
+          dedent(i, closing(tag, i), indent);
+
+          const own = deepAnchor(named, words('id'));
+          if (deeps.has(own))
+            throw new Error(`${id}: two <${tag.name}>s have the anchor "${own}"; give one an id.`);
+          deeps.set(own, { tag: tag.name, named, byTitle: slugger()(named) });
+          outer.push(level);
+          level = Math.min(6, Math.max(3, level + 1));
+          anchor = slug(named);
+          emit('');
+          // Where the title makes another anchor than the site's, one that links still reach
+          if (anchor !== own) emit(`${indent}<a id="${own}"></a>`);
+          if (anchor !== own) emit('');
+          emit(`${indent}${'#'.repeat(level)} ${named}`);
+          emit('');
+
+          if (tag.name === 'Beat') {
+            const [scene, from, to, says] = ['scene', 'from', 'to', 'says'].map(words);
+            if (!scene || !from || !to || !says)
+              throw new Error(`${id}: <Beat title="${named}"> needs a scene, from, to and says.`);
+            paragraph(indent, relinkLine(says, path, options));
+            for (const each of [
+              '```ts title="src/scene.ts"',
+              ...sliceStarter(scene, from, to).split('\n'),
+              '```',
+            ])
+              emit(`${indent}${each}`);
+            emit('');
+          }
         }
         continue;
       }
 
       if (!tag.selfClosing) {
-        const close = lines.findIndex((each, j) => j > i && each.trim() === `</${tag.name}>`);
-        if (close < 0) throw new Error(`${id}: <${tag.name}> at line ${i + 1} has no end.`);
-        i = close;
+        if (!drops) {
+          throw new Error(
+            `${id}: <${tag.name}> at line ${i + 1} holds content that Markdown would lose. List it in markdown.ts as a container or as decorative.`,
+          );
+        }
+        if (!inline) i = closing(tag, i);
       }
 
-      if (tag.name === 'Install') {
+      const says = words('says');
+      if (says) paragraph(indent, relinkLine(says, path, options));
+
+      if (tag.name === 'ExampleFigure') {
+        const key = words('example');
+        if (!key) throw new Error(`${id}: <ExampleFigure> at line ${i + 1} names no example.`);
+        const href = relink(`/examples/${key}/`, path, options.index, options.example);
+        paragraph(indent, `Example: [${key}](${href}).`);
+      } else if (tag.name === 'Install') {
         const commands = Object.fromEntries(tag.attributes);
         emit('');
         for (const each of ['```sh', ...linesOf(MANAGERS[0], commands), '```'])
@@ -376,17 +561,28 @@ export function convertPage(id: string, source: string, options: PageOptions): C
         }
         indexed = true;
       }
-      // Figures and other components go with their captions, which address someone watching
+      // Other figures and components leave nothing more
       continue;
     }
 
-    const section = /^#{1,6}\s+(.*)$/.exec(line);
-    if (section) anchor = slug(section[1]);
+    const section = /^\s*(#{1,6})\s+(.*)$/.exec(line);
+    if (section) {
+      anchor = slug(section[2]);
+      level = section[1].length;
+      sections.add(siteSlug(section[2]));
+    }
 
     emit(relinkLine(line, path, options));
   }
 
   if (quotes.length > 0) throw new Error(`${id}: an aside has no end.`);
+  for (const [own, { tag, named, byTitle }] of deeps) {
+    const taken = [own, byTitle].find((each) => sections.has(each));
+    if (taken)
+      throw new Error(
+        `${id}: <${tag} title="${named}"> shares "${taken}" with a heading; rename it.`,
+      );
+  }
 
   const head = [`# ${title}`];
   const description = fields.get('description');
@@ -424,7 +620,7 @@ function emptyHeading(markdown: string) {
       continue;
     }
     const open = FENCE.exec(text);
-    if (open) fence = new RegExp(`^\\s*${open[2][0]}{${open[2].length},}\\s*$`);
+    if (open) fence = closingFence(open[2]);
     const level = open ? undefined : /^(#{1,6})\s/.exec(text)?.[1].length;
     lines.push(level ? { text, level } : { text });
   }
@@ -448,7 +644,7 @@ export function proseOf(markdown: string) {
     }
     const open = FENCE.exec(quoted);
     if (open) {
-      fence = new RegExp(`^\\s*${open[2][0]}{${open[2].length},}\\s*$`);
+      fence = closingFence(open[2]);
       continue;
     }
     prose.push(line.replace(/(`+)[\s\S]*?\1/g, (code) => ' '.repeat(code.length)));
@@ -456,21 +652,44 @@ export function proseOf(markdown: string) {
   return prose;
 }
 
-/** The headings in `markdown` by their anchors, as GitHub makes them, each with its text. */
+/**
+ * The headings in `markdown` by their anchors, as GitHub makes them, each with its text. An
+ * `<a id="…"></a>` is another anchor of the heading after it, and in a page's MDX a `<Deep>` or a
+ * `<Beat>` is a heading by its title.
+ */
 export function headingsOf(markdown: string) {
   const slug = slugger();
   const headings = new Map<string, string>();
+  const lines = markdown.split('\n');
+  let named: string[] = [];
   let fence: RegExp | undefined;
 
-  for (const line of markdown.split('\n')) {
+  for (const [i, raw] of lines.entries()) {
+    const line = raw.replace(/^(\s*>)+/, '');
     if (fence) {
       if (fence.test(line)) fence = undefined;
       continue;
     }
     const open = FENCE.exec(line);
-    if (open) fence = new RegExp(`^\\s*${open[2][0]}{${open[2].length},}\\s*$`);
-    const heading = /^#{1,6}\s+(.*)$/.exec(line);
-    if (!open && heading) headings.set(slug(heading[1]), plainText(heading[1]));
+    if (open) {
+      fence = closingFence(open[2]);
+      continue;
+    }
+    const id = /^\s*<a id="([^"]+)"><\/a>\s*$/.exec(line);
+    if (id) named.push(id[1]);
+
+    if (/^\s*<(?:Deep|Beat)(?![\w.])/.test(line)) {
+      const rest = lines.slice(i).join('\n');
+      const { attributes } = readTag(rest, rest.indexOf('<'));
+      const title = attributes.get('title') ?? '';
+      headings.set(deepAnchor(title, attributes.get('id')), plainText(title));
+    }
+
+    const heading = /^\s*#{1,6}\s+(.*)$/.exec(line);
+    if (!heading) continue;
+    const text = plainText(heading[1]);
+    for (const each of [slug(heading[1]), ...named]) headings.set(each, text);
+    named = [];
   }
   return headings;
 }

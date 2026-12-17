@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -102,7 +103,7 @@ describe("the runtime's imports", () => {
     }
   });
 
-  it('keep the text entry in typeset and text, with core and TypeGPU', () => {
+  it('load the font and typesetter with text, without the baker', () => {
     const own = [...files].filter(([file]) =>
       file.startsWith(fileURLToPath(new URL('../../src/text/', import.meta.url))),
     );
@@ -110,7 +111,33 @@ describe("the runtime's imports", () => {
       specifiers.filter((specifier) => !specifier.startsWith('.')),
     );
 
-    expect(own.map(([file]) => path.basename(file)).toSorted()).toEqual(['text.ts', 'typeset.ts']);
+    expect(own.map(([file]) => path.basename(file)).toSorted()).toEqual([
+      'font.ts',
+      'text.ts',
+      'typeset.ts',
+    ]);
     expect([...new Set(bare)].toSorted()).toEqual(['typegpu']);
   });
+});
+
+it('loads the CPU entry points without TypeGPU or WebGPU, including transitive dependencies', () => {
+  const sources = new URL('../../src/text/', import.meta.url);
+  execFileSync(process.execPath, [
+    '--input-type=module',
+    '-e',
+    `
+    import { registerHooks } from 'node:module';
+    registerHooks({
+      resolve(name, context, next) {
+        if (/^(?:typegpu|@typegpu|@webgpu|webgpu)(?:\\/|$)/.test(name)) {
+          throw new Error(context.parentURL + ' imports ' + name);
+        }
+        return next(name, context);
+      },
+    });
+    for (const name of ['data', 'typeset', 'bake']) {
+      await import(new URL(name + '.ts', ${JSON.stringify(sources.href)}));
+    }
+  `,
+  ]);
 });

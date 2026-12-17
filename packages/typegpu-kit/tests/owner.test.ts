@@ -1,6 +1,8 @@
 import { d } from 'typegpu';
 import { describe, expect, it } from 'vitest';
-import { owner, pipelines, targets } from '../src/index.ts';
+import { owner } from '../src/owner.ts';
+import * as pipelines from '../src/pipelines.ts';
+import * as targets from '../src/targets.ts';
 import { recordingRoot } from '../src/testing.ts';
 
 describe('owner', () => {
@@ -106,4 +108,38 @@ describe('owner', () => {
     expect(freed).toEqual(['last', 'first']);
     expect(() => own.destroy()).not.toThrow();
   });
+});
+
+it('forwards the scoped compiler through an owner after an await', async () => {
+  const own = owner();
+  const seen: string[] = [];
+  own({
+    async initAsync(compile = pipelines.compile) {
+      await Promise.resolve();
+      await compile({
+        warmables: [
+          {
+            async initAsync() {
+              seen.push('leaf');
+            },
+          },
+        ],
+      });
+    },
+  });
+  await pipelines.compile(own);
+  expect(seen).toEqual(['leaf']);
+  own.destroy();
+});
+
+it('compiles what a nested owner took before and after it was added', async () => {
+  const own = owner();
+  const inner = owner();
+  const seen: string[] = [];
+  const first = inner({ initAsync: async () => void seen.push('first') });
+  own(inner);
+  const second = inner({ initAsync: async () => void seen.push('second') });
+  expect(own.warmables).toEqual([first, second]);
+  await pipelines.compile(own, { maxInFlight: 1 });
+  expect(seen).toEqual(['first', 'second']);
 });

@@ -18,6 +18,7 @@ import {
   stamped,
 } from '../contracts/agents.ts';
 import type { ModuleContract } from '../contracts/contract.ts';
+import { modulesUsedBy } from '../contracts/usage.ts';
 import { read, type Source } from '../source/read.ts';
 
 export function markdownIntegration(): AstroIntegration {
@@ -107,7 +108,7 @@ const fence = (code: string) =>
   '`'.repeat(Math.max(3, ...[...code.matchAll(/`+/g)].map(([run]) => run.length + 1)));
 
 /**
- * The site's `examples/<name>.md`: an example's description, the kit modules it imports, linked
+ * The site's `examples/<name>.md`: an example's description, the kit modules it uses, linked
  * where `sections` has them, and its files in reading order, whole.
  */
 export function renderExample(
@@ -116,12 +117,10 @@ export function renderExample(
   contracts: readonly ModuleContract[],
   sections: ReadonlyMap<string, string>,
 ) {
-  // Of what it imports from the kit, the modules: `particles` and `memo`, not `Particle`
-  const modules = source.kit.flatMap((name) => {
-    const contract = contracts.find((each) => each.namespace === name);
-    if (!contract) return [];
-    const section = sections.get(contract.id);
-    return [section ? `[\`${name}\`](${posix.relative('examples', section)})` : `\`${name}\``];
+  const modules = modulesUsedBy(contracts, example.key).map(({ id, namespace }) => {
+    const section = sections.get(id);
+    const name = `\`${namespace}\``;
+    return section ? `[${name}](${posix.relative('examples', section)})` : name;
   });
   return [
     `# ${example.title}`,

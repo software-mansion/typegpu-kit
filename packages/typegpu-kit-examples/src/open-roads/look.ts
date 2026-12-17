@@ -69,11 +69,11 @@ export function createLook(
     depth: { format: 'depth32float', scale: 0.5, sampled: true },
   });
   const prepass = passes
-    .create(root, early, { depth: passes.depth }, { label: 'prepass' })
-    .pipe(view.inject())
+    .create(root, { depth: early.depth, camera: view, label: 'prepass' })
     .pipe(fills);
-  const occlusion = ao.create(root, view, {
-    depth: () => early.textures.depth,
+  const occlusion = ao.create(root, {
+    camera: view,
+    depth: early.depth,
     temporal: true,
     settings: { radius: CREASE, power: 2 },
   });
@@ -93,19 +93,21 @@ export function createLook(
     depth: { format: 'depth24plus', sampled: true },
   });
   const aa = taa.create(root, {
-    source: () => screen.textures.hdr,
-    motion: () => screen.textures.motion,
-    depth: () => screen.textures.depth,
+    source: screen.hdr,
+    motion: screen.motion,
+    depth: screen.depth,
     camera: view,
   });
   const scene = passes
-    .create(
-      root,
-      screen,
-      { hdr: passes.color, motion: taa.motion, depth: passes.depth },
-      { jitter: aa.jitter, shared: { ao: occlusion.part }, clear: [AIR.x, AIR.y, AIR.z, 1] },
-    )
-    .pipe(view.inject())
+    .create(root, {
+      color: screen.hdr,
+      depth: screen.depth,
+      camera: view,
+      outputs: { motion: { target: screen.motion, write: taa.motion } },
+      jitter: aa.jitter,
+      shared: [occlusion],
+      clearColor: [AIR.x, AIR.y, AIR.z, 1],
+    })
     .pipe(fills)
     .beneath(light.inject());
   const glow = bloom.create(root, { source: aa });

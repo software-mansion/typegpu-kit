@@ -14,16 +14,15 @@ import * as web from '@typegpu/kit/web';
 const root = await tgpu.init();
 const surface = web.surface(root, document.querySelector('canvas')!);
 const screen = targets.create(root, surface, { hdr: { format: 'rgba16float', sampled: true } });
-const source = () => screen.textures.hdr;
 
-const glow = bloom.create(root, { source });
-const final = finish.create(root, { format: surface.format, source, glow });
+const glow = bloom.create(root, { source: screen.hdr });
+const final = finish.create(root, { format: surface.format, source: screen.hdr, glow });
 
 frames.animate(
   frames.create(root, (frame) => {
     screen.fit();
 
-    const scene = frame.encoder.beginRenderPass({ colorAttachments: { view: screen.views.hdr } });
+    const scene = frame.encoder.beginRenderPass({ colorAttachments: { view: screen.hdr.view } });
     // the scene, in linear colour
     scene.end();
 
@@ -50,14 +49,14 @@ pnpm add -D vite unplugin-typegpu typescript@npm:tsover@6.0.2 @webgpu/types
 
 tsover, TypeGPU's fork of TypeScript, is optional. It type-checks vector operators such as `a * b` in your `'use gpu'` functions. With plain TypeScript, write them as functions, such as `std.mul(a, b)`. The web entries need neither tsover nor React.
 
-[Setting up a project](https://docs.swmansion.com/typegpu-kit/getting-started/#setting-up-a-project) covers the bundler plugin and React Native.
+[Setting up a project](https://docs.swmansion.com/typegpu-kit/setup/#setting-up-a-project) covers the bundler plugin and React Native.
 
 ## Entries
 
 | Entry | Contents |
 | --- | --- |
-| `@typegpu/kit` | Every module as a namespace, such as `frames`, `passes`, `lighting` and `bloom`, and the helpers `byStage`, `unfilled`, `owner` and `memo` exported flat. |
-| `@typegpu/kit/<module>` | One module, such as `@typegpu/kit/frames`. On React Native, import from these. |
+| `@typegpu/kit` | Core modules as namespaces, such as `frames`, `passes`, `lighting` and `bloom`, and the helpers `byStage`, `unfilled`, `owner` and `memo` exported flat. |
+| `@typegpu/kit/<module>` | One module, including specialist entries (`splats`, `gltf`, `poses`, `impostors`, `coroutines`, `video`). On React Native, import from these. |
 | `@typegpu/kit/inject`, `@typegpu/kit/owner`, `@typegpu/kit/memo` | The flat helpers, by subpath for React Native. |
 | `@typegpu/kit/geometry` | TypeGPU's geometry: meshes, lines, joins and caps. |
 | `@typegpu/kit/web` | A canvas surface, pointer input, orbit controls, video elements, and `web.host` for running a scene on a canvas. |
@@ -66,7 +65,7 @@ tsover, TypeGPU's fork of TypeScript, is optional. It type-checks vector operato
 | `@typegpu/kit/testing`, `@typegpu/kit/testing/dawn`, `@typegpu/kit/testing/warnings`, `@typegpu/kit/testing/failOnWarnings` | A recording root and an offscreen surface for tests without a GPU, Dawn roots for GPU tests, and test setup that fails on TypeGPU warnings. |
 | `@typegpu/kit/debug`, `@typegpu/kit/debug/recording`, `@typegpu/kit/debug/gpuDebugPanel` | The GPU debug panel for any WebGPU page, also as a React Native component, its frame recorder, and a pipeline census. |
 | `@typegpu/kit/fontBaker` | The font baker, also the `typegpu-kit-bake-font` command. |
-| `@typegpu/kit/fonts/*` | Inter Display SemiBold, baked for `font`. |
+| `@typegpu/kit/fonts/*` | Inter Display SemiBold, baked for `text`. |
 
 Required peers are `typegpu`, `@typegpu/noise` and `@typegpu/color`. Optional peers belong to single entries: React Native hosts need `react-native`, `react-native-webgpu` and `react-native-worklets`, `useScene` needs `react`, the font baker `@pmndrs/glyph`, and Dawn tests `webgpu` and `vitest`.
 

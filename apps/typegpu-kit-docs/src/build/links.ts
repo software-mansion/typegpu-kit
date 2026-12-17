@@ -1,4 +1,5 @@
-// Fails the build on a link to a page or an anchor that isn't there, on a page no link reaches,
+// Fails the build on a link to a page or an anchor that isn't there, on an id a page has twice, whose
+// links all land on the first, on a page no link reaches,
 // and on a published address that no longer resolves. It reads the built pages, so it sees the
 // links components make (the index, the module headers, the map, the example cards) as well as
 // those written in the pages.
@@ -44,10 +45,13 @@ export const baseLinks = (base: string): HastPlugin => {
 };
 
 export interface LinkProblem {
-  /** `page` when nothing is built at the address, `anchor` when the page has no such id. */
-  readonly kind: 'page' | 'anchor';
+  /**
+   * `page` when nothing is built at the address, `anchor` when the page has no such id, and `id`
+   * when a page has the id more than once.
+   */
+  readonly kind: 'page' | 'anchor' | 'id';
   readonly href: string;
-  /** The pages that link it, as addresses: `/kit/frames/`. */
+  /** The pages that link it, or have the id twice, as addresses: `/kit/frames/`. */
   readonly from: readonly string[];
 }
 
@@ -80,12 +84,13 @@ const decode = (text: string) =>
 const unquote = (raw: string) => decode(/^["']/.test(raw) ? raw.slice(1, -1) : raw);
 
 /**
- * The `href` of every `<a>` and every `id` in a page, and its parts as selectors: each tag
+ * The `href` of every `<a>` and every `id` in a page, the ids it repeats, and its parts as selectors: each tag
  * (`site-search`), class (`.header`), id (`#_top`) and attribute name (`[data-has-sidebar]`).
  */
 export function scan(html: string) {
   const hrefs: string[] = [];
   const ids = new Set<string>();
+  const repeated = new Set<string>();
   const parts = new Set<string>();
 
   for (const [, tag, attributes = ''] of html.replace(opaque, '').matchAll(startTag)) {
@@ -98,8 +103,10 @@ export function scan(html: string) {
       if (raw === undefined) continue;
 
       if (lower === 'id') {
-        ids.add(unquote(raw));
-        parts.add(`#${unquote(raw)}`);
+        const id = unquote(raw);
+        if (ids.has(id)) repeated.add(id);
+        ids.add(id);
+        parts.add(`#${id}`);
       } else if (lower === 'class') {
         for (const each of unquote(raw).split(/\s+/)) if (each) parts.add(`.${each}`);
       } else if (lower === 'href' && element === 'a') {
@@ -108,7 +115,7 @@ export function scan(html: string) {
     }
   }
 
-  return { hrefs, ids, parts };
+  return { hrefs, ids, repeated, parts };
 }
 
 /** The address a built file is served at under `base`: `kit/frames/index.html` is `/kit/frames/`. */
@@ -144,9 +151,17 @@ export function checkLinks(
   >();
   const links = new Map<string, Set<string>>();
 
-  for (const [address, { hrefs }] of scanned) {
+  const report = (kind: LinkProblem['kind'], href: string, address: string) => {
+    const key = `${kind} ${href}`;
+    const problem = problems.get(key) ?? { kind, href, from: new Set<string>() };
+    problem.from.add(address);
+    problems.set(key, problem);
+  };
+
+  for (const [address, { hrefs, repeated }] of scanned) {
     const out = new Set<string>();
     links.set(address, out);
+    for (const id of repeated) report('id', `#${id}`, address);
 
     for (const href of hrefs) {
       if (href === '' || href === '#') continue;
@@ -161,12 +176,7 @@ export function checkLinks(
       if (target === undefined) kind = isFile(pathname) ? undefined : 'page';
       else if (fragment && !scanned.get(target)!.ids.has(fragment)) kind = 'anchor';
       if (target !== undefined) out.add(target);
-      if (!kind) continue;
-
-      const key = `${kind} ${href}`;
-      const problem = problems.get(key) ?? { kind, href, from: new Set<string>() };
-      problem.from.add(address);
-      problems.set(key, problem);
+      if (kind) report(kind, href, address);
     }
   }
 
@@ -192,17 +202,16 @@ export function checkLinks(
 const listOf = (from: readonly string[]) =>
   from.length > 3 ? `${from.slice(0, 3).join(', ')} and ${from.length - 3} more` : from.join(', ');
 
-const problemOf: Record<LinkProblem['kind'], string> = {
-  page: 'No page at',
-  anchor: 'No such anchor:',
+const problemOf: Record<LinkProblem['kind'], (href: string, from: string) => string> = {
+  page: (href, from) => `No page at ${href}, linked from ${from}`,
+  anchor: (href, from) => `No such anchor: ${href}, linked from ${from}`,
+  id: (href, from) => `Two elements have the id ${href} on ${from}`,
 };
 
 /** The report as lines for the build's log, or none when there's nothing to fix. */
 export function describe({ problems, unreachable }: LinkReport) {
   return [
-    ...problems.map(
-      ({ kind, href, from }) => `${problemOf[kind]} ${href}, linked from ${listOf(from)}`,
-    ),
+    ...problems.map(({ kind, href, from }) => problemOf[kind](href, listOf(from))),
     ...unreachable.map((address) => `No link reaches ${address}`),
   ];
 }
@@ -320,7 +329,9 @@ export function linksIntegration(): AstroIntegration {
           return;
         }
         for (const line of lines) logger.error(line);
-        throw new Error(`${lines.length} broken links or missing addresses; see above.`);
+        throw new Error(
+          `${lines.length} broken links, repeated ids or missing addresses; see above.`,
+        );
       },
     },
   };

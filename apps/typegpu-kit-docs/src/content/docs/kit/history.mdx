@@ -4,11 +4,11 @@ description: Write a shader function once and run it with this frame's values or
 modules: [kit/history]
 ---
 
-import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 import Hidden from '../../../components/album/Hidden.astro';
+import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 import HistoryBuffers from '../../../components/viz/HistoryBuffers.astro';
 
-Motion vectors and reprojection need last frame's camera and object positions. Maintaining separate shader functions for current and previous state risks differences between them.
+Motion vectors and reprojection need last frame's camera and positions, and separate shader functions for each frame drift apart.
 
 <ExampleFigure
   example="lattice"
@@ -22,14 +22,12 @@ Motion vectors and reprojection need last frame's camera and object positions. M
   they turn. Raise the speed to see the effect.
 </ExampleFigure>
 
-`history.previously(fn)` compiles `fn` a second time. In that copy, accessors filled with `history.temporal(current, previous)` read `previous`. `history.create` stores last frame's buffer state for that fill. The kit's [cameras](/kit/cameras/#last-frames-view) store their own previous views, and a [table](/kit/table/#last-frames-rows) or a set of [instances](/kit/instances/#motion) created with `history: true` keeps its own rows. [Passes](/kit/passes/) use `previously` to compute last frame's vertex for outputs such as motion.
+`history.previously(fn)` compiles `fn` again with accessors filled by `history.temporal(current, previous)` reading `previous`, which `history.create` stores. [Cameras](/kit/cameras/#last-frames-view), and [tables](/kit/table/#last-frames-rows) or [instances](/kit/instances/#motion) made with `history: true`, keep their own, and [passes](/kit/passes/) use it for last frame's vertex in outputs such as motion.
 
 ```ts twoslash
-import { d, std, tgpu } from 'typegpu';
-import { frames } from '@typegpu/kit';
-import * as web from '@typegpu/kit/web';
-const root = await tgpu.init();
-declare const next: d.v3f[];
+import { d, std, tgpu, type TgpuRoot } from 'typegpu';
+import type { Frame } from '@typegpu/kit';
+declare const root: TgpuRoot, frame: Frame, next: d.v3f[];
 // ---cut---
 import { history } from '@typegpu/kit';
 
@@ -54,30 +52,26 @@ const measure = tgpu.computeFn({
 const measuring = root.with(offsets, placed.reading).createComputePipeline({ compute: measure });
 
 placed.write(next); // lands at the next record
-frames.animate(
-  frames.create(root, (frame) => {
-    placed.record(frame);
-    const pass = frame.encoder.beginComputePass();
-    pass.setPipeline(measuring);
-    pass.dispatchWorkgroups(1);
-    pass.end();
-  }),
-);
+
+// Each frame
+placed.record(frame);
+const pass = frame.encoder.beginComputePass();
+pass.setPipeline(measuring);
+pass.dispatchWorkgroups(1);
+pass.end();
 ```
 
 ## Last frame's code
 
-- `history.epoch` is a slot, `'current'` or `'previous'`, and `previously` resolves its function with `'previous'`. Call what it returns from any `'use gpu'` function, in any stage.
-- `history.temporal(current, previous)` fills an accessor with any values it accepts. You can use two uniforms, two buffers, or a current constant and a previous uniform.
-- Code that never calls a `previously` function binds `current` only.
+`previously` resolves its function with the slot `history.epoch` at `'previous'`, callable from any `'use gpu'` function in any stage. `history.temporal(current, previous)` takes any values the accessor accepts, such as two uniforms or a constant and a uniform, and code that never calls a `previously` function binds `current` only.
 
 ## A buffer's history
 
-`history.create(root, schema, options)` owns three buffers, for current state, previous state and the next write.
+`history.create(root, schema, options)` owns three buffers: current, previous and the next write.
 
-- The default storage `usage` binds `reading` read-only in render pipelines and read-write in compute pipelines, so it can fill a mutable accessor for kernels that update the state. `usage: 'uniform'` suits small state written by the CPU.
-- Write through `write`, not straight into `current`. A queue write lands before everything the frame submits, so it would be copied aside as last frame's too.
-- Call `record` once a frame, before what reads or moves the state. A write shows from the first `record` after it in a frame that submits, so a frame that throws leaves the write for the next.
+- Storage `usage`, the default, binds `reading` read-only for rendering and read-write for kernels that update the state; `usage: 'uniform'` suits small CPU state.
+- Write through `write`, never into `current`, which a queue write would also reach as last frame's.
+- `record` once a frame, before what reads or moves the state; a write shows from the first `record` of a frame that submits.
 
 <Hidden card="classroom">
   <HistoryBuffers />
@@ -85,23 +79,22 @@ frames.animate(
 
 ## In a drawing
 
-Store state that moves a drawing, such as the lattice's turn angle, in a history. Read it through a vertex-code accessor filled with `reading` by the [drawing](/kit/passes/#drawings). Outputs that compute last frame's vertex then include the object's motion:
+State that moves a drawing, such as the lattice's turn, goes in a history read through an accessor the [drawing](/kit/passes/#drawings) fills with `reading`, so last frame's vertex includes the object's motion. With a plain uniform, motion sees only the camera:
 
 ```ts twoslash
-import { d, std, tgpu } from 'typegpu';
-import { cameras, passes, targets, type Frame } from '@typegpu/kit';
-import * as web from '@typegpu/kit/web';
-declare const canvas: HTMLCanvasElement;
-declare const frame: Frame;
+import { d, std, tgpu, type TgpuRoot } from 'typegpu';
+import { cameras, passes, targets, type Frame, type Surface } from '@typegpu/kit';
+declare const root: TgpuRoot, surface: Surface, view: cameras.View, frame: Frame;
 declare const motion: passes.Output<unknown, { readonly position: d.v4f }>;
-const root = await tgpu.init();
-const surface = web.surface(root, canvas);
-const view = cameras.orbit(root, { size: surface, target: [0, 0, 0], distance: 6 });
 const screen = targets.create(root, surface, {
   hdr: { format: 'rgba16float', sampled: true },
   motion: { format: 'rg16float', sampled: true },
 });
-const scene = passes.create(root, screen, { hdr: passes.color, motion }).pipe(view.inject());
+const scene = passes.create(root, {
+  color: screen.hdr,
+  camera: view,
+  outputs: { motion: { target: screen.motion, write: motion } },
+});
 const Corner = d.struct({ position: d.vec4f });
 const Seen = d.struct({ color: d.vec4f });
 const pixelOf = (_corner: d.Infer<typeof Corner>) => {
@@ -135,10 +128,6 @@ turned.write(frame.time);
 turned.record(frame);
 ```
 
-Filled with a plain uniform, last frame's code reads this frame's turn, and the motion output sees only the camera move.
-
 ## Limits
 
-- History stores only one previous frame.
-- `record` copies the whole state every frame, and again in a frame with a write.
-- A write that jumps the state, such as a teleport, reads as motion for a frame.
+- One previous frame only, copied whole every frame, and again with a write. A jump such as a teleport reads as motion for a frame.

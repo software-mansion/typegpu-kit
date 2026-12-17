@@ -2,7 +2,7 @@ import * as pipelines from '../pipelines.ts';
 import * as targets from '../targets.ts';
 import * as profiler from '../profiler.ts';
 import { memo, type PassDescriptor } from '../memo.ts';
-import { type SizeSource } from '../targets.ts';
+import { type RenderedInput, type SizeSource } from '../targets.ts';
 import {
   common,
   d,
@@ -13,14 +13,13 @@ import {
   type TgpuUniform,
 } from 'typegpu';
 import { encoderOf, type Frame } from '../frames.ts';
-import { fitRegion, within, type FloatTexture, type Rendered, type Source } from './post.ts';
-import { sourceOf } from './source.ts';
+import { fitRegion, within, type FloatTexture, type Rendered, sourceOf } from './post.ts';
 import { luminance } from './tone.ts';
 
 /** WebGPU guarantees render, filter and blend support for this format. */
 const FORMAT = 'rgba16float';
 
-export const Settings = d.struct({
+export const Settings = /* @__PURE__ */ d.struct({
   /** Sets the brightness threshold for glow. At 0, every colour contributes some glow. */
   threshold: d.f32,
   /** Sets how far below the threshold glow begins, as a fraction of the threshold. */
@@ -37,14 +36,11 @@ export const defaults: d.Infer<typeof Settings> = {
 
 export interface Options {
   /**
-   * Provides the HDR picture: a rendered picture, such as `aa`, or a function returning a
-   * texture, such as `() => screen.textures.hdr`. `record` reads it on every call, so the texture
-   * can be rebuilt.
-   * @cpu
+   * Provides the HDR picture. Each `record` reads the current texture from its handle.
    */
-  readonly source: Source;
+  readonly source: Rendered;
   /**
-   * Selects the source region from its top-left corner, such as `regions.hdr` when drawing below
+   * Selects the source region from its top-left corner, such as `screen.hdr.region` when drawing below
    * full resolution. `record` reads it on every call. Default the region of a rendered `source`,
    * else the whole texture.
    */
@@ -84,7 +80,7 @@ export interface Bloom extends Rendered, Disposable {
    */
   readonly region: SizeSource;
   /** Compiles the bloom pipelines. Calling it is optional. */
-  initAsync(): Promise<void>;
+  initAsync(compile?: pipelines.Compile): Promise<void>;
   /**
    * Records bloom passes after the source is written. Optional timer writes measure the passes
    * together.
@@ -94,19 +90,19 @@ export interface Bloom extends Rendered, Disposable {
   destroy(): void;
 }
 
-const layout = tgpu.bindGroupLayout({
+const layout = /* @__PURE__ */ tgpu.bindGroupLayout({
   source: { texture: d.texture2d(d.f32) },
   sampler: { sampler: 'filtering' },
   /** Measures the source region in texels; `uv` spans that region. */
   region: { uniform: d.vec2f },
 });
 
-const settings = tgpu.accessor(Settings, (): never => {
+const settings = /* @__PURE__ */ tgpu.accessor(Settings, (): never => {
   throw new Error(
     'Call `bloom.threshold` only from the `bright` callback of `bloom.create` so it can read bloom settings.',
   );
 });
-const brightOf = tgpu.slot<(color: d.v3f) => d.v3f>();
+const brightOf = /* @__PURE__ */ tgpu.slot<(color: d.v3f) => d.v3f>();
 
 const tap = (uv: d.v2f, offset: d.v2f) => {
   'use gpu';
@@ -117,7 +113,7 @@ const tap = (uv: d.v2f, offset: d.v2f) => {
   return std.textureSampleLevel(layout.$.source, layout.$.sampler, at, 0).xyz;
 };
 
-const Boxes = d.struct({
+const Boxes = /* @__PURE__ */ d.struct({
   inner: d.vec3f,
   topLeft: d.vec3f,
   topRight: d.vec3f,
@@ -235,18 +231,29 @@ const upsample = /* @__PURE__ */ tgpu.fragmentFn({ in: { uv: d.vec2f }, out: d.v
  * @param options.region the part of the source that holds the picture, read at every `record`
  * @returns a bloom you record every frame and destroy
  */
+export function create<T>(
+  root: TgpuRoot,
+  options: {
+    readonly [K in keyof Options]: K extends 'source' ? T & RenderedInput<T> : Options[K];
+  },
+): Bloom;
 export function create(root: TgpuRoot, options: Options): Bloom {
   const { levels = 6 } = options;
+  if (!Number.isInteger(levels) || levels < 1) {
+    throw new RangeError(
+      `bloom.create requires levels to be a whole number from 1, got ${levels}.`,
+    );
+  }
   const source = sourceOf(options);
   // The source texture as `record` or `output` last took it, which the chain follows
-  let picture = source.output;
+  let picture: FloatTexture | undefined;
 
   const half: SizeSource = {
     get width() {
-      return picture.props.size[0] / 2;
+      return picture!.props.size[0] / 2;
     },
     get height() {
-      return (picture.props.size[1] ?? 1) / 2;
+      return (picture!.props.size[1] ?? 1) / 2;
     },
   };
 
@@ -294,7 +301,7 @@ export function create(root: TgpuRoot, options: Options): Bloom {
   }));
 
   const measure = (count: number) => {
-    fitRegion(drawn[0], picture, source.region);
+    fitRegion(drawn[0], picture!, source.region);
 
     for (let level = 0; level < count; level++) {
       const parent = drawn[level];
@@ -318,7 +325,7 @@ export function create(root: TgpuRoot, options: Options): Bloom {
   const fitted = () => {
     picture = source.output;
     chain.fit();
-    return chain.levels.glow;
+    return chain.glow.levels;
   };
 
   const follow = () => {
@@ -326,8 +333,6 @@ export function create(root: TgpuRoot, options: Options): Bloom {
     measure(views.length);
     return chainOf(views);
   };
-  follow();
-  prefilterOf(picture);
 
   const destroy = () => chain.destroy();
 
@@ -346,18 +351,18 @@ export function create(root: TgpuRoot, options: Options): Bloom {
 
     get output() {
       fitted();
-      return chain.textures.glow;
+      return chain.glow.output;
     },
 
     region: glowRegion,
 
-    initAsync: () => pipelines.compile([first, down, up]),
+    initAsync: (compile = pipelines.compile) => compile([first, down, up]),
 
     record(target, timing) {
       const encoder = encoderOf(target);
       const timestampWrites = timing?.timestampWrites;
       const { downPipelines, upPipelines, downPasses, upPasses } = follow();
-      const fromSource = prefilterOf(picture);
+      const fromSource = prefilterOf(picture!);
       const { opening, closing } = profiler.split(timestampWrites);
 
       // Place timer writes only on the first and last passes. A single-level chain needs both

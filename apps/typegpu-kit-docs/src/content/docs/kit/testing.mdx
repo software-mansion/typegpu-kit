@@ -7,37 +7,39 @@ modules: [kit/testing]
 import Rules from '../../../components/site/Rules.astro';
 import RecordingLog from '../../../components/viz/RecordingLog.astro';
 
-A GPU module can record a dispatch in the wrong pass, submit unexpectedly or generate invalid WGSL. `recordingRoot()` lets a test inspect recorded commands in Node. It creates a TypeGPU root on a stand-in device that stores WGSL and logs commands without executing them.
+A GPU module can record a dispatch in the wrong pass, submit unexpectedly or generate invalid WGSL. `recordingRoot()` gives a test, in plain Node, a TypeGPU root on a stand-in device that stores WGSL and logs commands without running them.
 
 <RecordingLog />
 
 ```ts twoslash
 import { recordingRoot } from '@typegpu/kit/testing';
 
-const { root, log, bytes } = recordingRoot();
-//            ^?
+const { root, log } = recordingRoot();
+const encoder = root.createCommandEncoder();
+const pass = encoder.beginComputePass();
+pass.end();
+encoder.submit();
+
+const commands = log.events;
+const submits = log.submissions;
+root.destroy();
 ```
 
 ## The log
 
 <Rules>
 
-- **`shaders`** The WGSL of every shader module, in creation order.
-- **`shadersOf?.(label)`** The WGSL of the pipelines with that label, each text once, in creation order. A label with no pipelines gives an empty array.
-- **`events`** `begin-compute`, `dispatch`, `end-compute`, `begin-render`, `draw`, `copy-buffer`, `copy-buffer-to-texture`, `submit` and more.
-- **`state`** `set-pipeline` and `set-bind-group` for each `setPipeline` and `setBindGroup` a pass receives, in order. A draw with the same pipeline as the draw before it adds none.
-- **`writes`** Every `queue.writeBuffer`, in order, with its buffer, offset and size in bytes.
-- **Counts** `buffers`, `textures`, `views`, `bindGroups`, `samplers`, `querySets` and `pipelines`: how many of each the device created, and `counts()` all seven at once. `submissions`: the queue submissions.
-- **`blocking`** The pipelines created without `…Async`, each of which holds the thread until it compiles. A frame that adds one compiled what [`pipelines.compile`](/kit/pipelines/) should have while loading.
-- **`alive()`** The buffers, textures and query sets created and not yet destroyed, as `[Buffer "label"]`, in creation order. Pass `{ uniforms: false }` to omit uniform buffers.
-- **`bytes(buffer)`** A TypeGPU buffer's or `GPUBuffer`'s contents after the queue writes and the copies and clears submitted so far. It returns the bytes themselves, so a test can write into them what a kernel would have, such as a counter.
-- **First use** TypeGPU makes GPU objects the first time something uses them, so the counts grow when a module first records, not when you create it.
-- **Features** `recordingRoot({ features: ['timestamp-query'] })` reports device features, for code that branches on them.
-- **Errors** Resolution errors, including missing fills, throw as usual. The recording device also throws immediately for errors a GPU reports later. These include missing usage flags, writes or buffer-to-buffer copies out of bounds of either side or not aligned to 4 bytes, a buffer from another device, a second pending `mapAsync`, submitting with an open pass and submitting a destroyed buffer.
+- **`shaders`** Every shader module's WGSL in creation order, and **`shadersOf?.(label)`** the WGSL of the pipelines with that label, each once.
+- **`events`** `begin-compute`, `dispatch`, `end-compute`, `begin-render`, `draw`, `copy-buffer`, `copy-buffer-to-texture`, `submit` and more. **`state`** holds each `set-pipeline` and `set-bind-group` a pass receives, skipping a repeated pipeline.
+- **`writes`** Every `queue.writeBuffer`, with its buffer, offset and size.
+- **Counts** `buffers`, `textures`, `views`, `bindGroups`, `samplers`, `querySets` and `pipelines` created, all seven from `counts()`, and `submissions`. TypeGPU makes objects on first use, so counts grow when a module first records.
+- **`blocking`** Pipelines created without `…Async`, each blocking until compiled; one added in a frame should have been in [`pipelines.compile`](/kit/pipelines/).
+- **`alive()`** Buffers, textures and query sets not yet destroyed, as `[Buffer "label"]`, without uniforms given `{ uniforms: false }`.
+- **`bytes(buffer)`** A buffer's contents after the writes, copies and clears submitted so far, as the bytes themselves, so a test can write what a kernel would have.
+- **Features** `recordingRoot({ features: ['timestamp-query'] })` reports device features.
+- **Errors** Resolution errors throw as usual, and the device throws at once for what a GPU reports later: missing usages, out-of-bounds or unaligned writes and copies, foreign or destroyed buffers, a second pending `mapAsync`, a submit with an open pass. `copyBufferToTexture` checks resources and usages but not texel layout, and stores no pixels.
 
 </Rules>
-
-For `copyBufferToTexture`, the device checks that both resources belong to it, have the required copy usages and are alive at submission. It records the copy without checking the texel layout or storing pixels.
 
 ## A test
 
@@ -45,28 +47,17 @@ For `copyBufferToTexture`, the device checks that both resources belong to it, h
 import { recordingRoot } from '@typegpu/kit/testing';
 import type { TgpuComputePass, TgpuRenderCommands, TgpuRoot } from 'typegpu';
 import { expect, it } from 'vitest';
+type Field = { initAsync(): Promise<void>; step(pass: TgpuComputePass): void };
 declare function createFlowField(
   root: TgpuRoot,
-  options: {
-    count: number;
-    step: number;
-    format: GPUTextureFormat;
-    size: { width: number; height: number };
-  },
-): {
-  initAsync(): Promise<void>;
-  step(pass: TgpuComputePass): void;
+  options: object,
+): Field & {
   draw(pass: TgpuRenderCommands): void;
 };
 // ---cut---
 it('records steps and a draw into the caller’s passes', async () => {
   const { root, log } = recordingRoot();
-  const field = createFlowField(root, {
-    count: 1000,
-    step: 1 / 60,
-    format: 'bgra8unorm',
-    size: { width: 64, height: 32 },
-  });
+  const field = createFlowField(root, { count: 1000, format: 'bgra8unorm' });
   await field.initAsync();
   expect(log.pipelines).toBe(3);
 
@@ -95,7 +86,7 @@ it('records steps and a draw into the caller’s passes', async () => {
 });
 ```
 
-Also check `log.shaders` for unwanted WGSL, such as `read_write` storage in a vertex shader. Inspect upload sizes in `log.writes` or contents through `bytes`. Use `log.submissions` to check that only your frame submits:
+Check `log.shaders` for unwanted WGSL, such as `read_write` storage in a vertex shader, uploads in `log.writes` and `bytes`, and that only your frame submits:
 
 ```ts twoslash
 import { d } from 'typegpu';
@@ -119,15 +110,13 @@ it('uploads a radius at flush, without a submit', () => {
 
 ## A frame without a canvas
 
-Code that draws to the screen takes a [`Surface`](/kit/web/#drawing-to-it). `offscreenSurface(root, { width, height, format })` provides one backed by a texture on a recording or real root. Tests can run the same scene frames without a canvas.
+Code that draws to the screen takes a [`Surface`](/kit/web/#drawing-to-it). `offscreenSurface(root, { width, height, format })` backs one with a texture on a recording or real root, so tests run scene frames without a canvas.
 
 ```ts twoslash
 import { frames, type Frame, type Surface } from '@typegpu/kit';
 import type { TgpuRoot } from 'typegpu';
-declare function createScene(
-  root: TgpuRoot,
-  surface: Surface,
-): Promise<{ frame(frame: Frame): void }>;
+type Scene = { frame(frame: Frame): void };
+declare function createScene(root: TgpuRoot, surface: Surface): Promise<Scene>;
 // ---cut---
 import { offscreenSurface, recordingRoot } from '@typegpu/kit/testing';
 
@@ -138,14 +127,11 @@ const scene = await createScene(root, surface);
 frames.create(root, (frame) => scene.frame(frame)).run(0);
 ```
 
-- `setSize({ width, height })` replaces the texture, as a canvas does on a new layout; [targets](/kit/targets/) that follow the surface rebuild at their next `fit()`. It takes the same [fixed size](/kit/web/#a-fixed-size) as a canvas surface's `setSize`.
-- `surface.texture` is the WebGPU texture the frames draw into. It can be copied from, so a test on a real GPU can read its pixels. A `source` option takes a [target](/kit/targets/)'s texture, not this one.
-- `pixelRatio` is 1 unless you give one, such as `pixelRatio: 3` for a scene that draws hairlines on a phone.
-- It pauses and resumes like a canvas surface, so a test can [stage](/kit/hosting/#a-host-of-your-own) a scene on it or host one.
+`setSize` replaces the texture with a [fixed size](/kit/web/#a-fixed-size), as a new layout does. `surface.texture` can be copied from to read pixels on a real GPU; a post-processing `source` needs a sampled [target](/kit/targets/). `pixelRatio` is 1 unless given, and it pauses like a canvas surface, so a test can [stage](/kit/web/#a-host-of-your-own) or host a scene on it.
 
 ### Frames by hand
 
-`steppedSchedule()` lets a test run animation frames requested by a host or `animate`. `step(0, 16)` runs one at 0 ms and the next at 16 ms. `waiting` reports whether a frame is requested.
+`steppedSchedule()` runs the animation frames a host or `animate` requests, one per time in ms given to `step`; `waiting` reports a pending request.
 
 ```ts twoslash
 import { frames } from '@typegpu/kit';
@@ -165,41 +151,19 @@ display.waiting; // false: a destroyed animation asks for no frame
 
 ### Models with images
 
-Node and dawn.node have no `createImageBitmap`, so a [mesh pool](/kit/mesh-pool/) can't decode a glTF model's images and `add` throws. Give the scene a `decode` option that it hands to `meshPool.create`, and pass a stub from the test, such as a white pixel for every image; the page leaves it out:
-
-```ts twoslash
-import type { Frame, Surface } from '@typegpu/kit';
-import type { images } from '@typegpu/kit';
-import type { TgpuRoot } from 'typegpu';
-declare function createScene(
-  root: TgpuRoot,
-  surface: Surface,
-  options?: { decode?: images.Decode },
-): Promise<{ frame(frame: Frame): void }>;
-// ---cut---
-import { offscreenSurface, recordingRoot } from '@typegpu/kit/testing';
-
-const { root } = recordingRoot();
-const surface = offscreenSurface(root, { width: 64, height: 36, format: 'bgra8unorm' });
-const white = { width: 1, height: 1, pixels: new Uint8Array([255, 255, 255, 255]) };
-const scene = await createScene(root, surface, { decode: async () => white });
-```
-
-The scene calls `meshPool.create(root, { capacity: 32, decode: options.decode })`. A model whose images are already `{ width, height, pixels }` needs no `decode`, so a test can also swap each image for the white pixel before `add`.
+Node and dawn.node lack `createImageBitmap`, so a [mesh pool](/kit/meshes/#mesh-pool) can't decode a model's images. Give the scene a `decode` option for `meshPool.create(root, { capacity: 32, decode: options.decode })` and pass a stub from the test, such as a white pixel; or swap each image for `{ width, height, pixels }` before `add`.
 
 ## A steady frame creates nothing
 
-Nothing should allocate during a frame. Run a couple of frames so TypeGPU's first-use objects exist, then take the counts, run more and compare:
+Run a couple of frames so first-use objects exist, then take the counts, run more and compare:
 
 ```ts twoslash title="scene.test.ts"
 import { frames, type Frame, type Surface } from '@typegpu/kit';
 import { offscreenSurface, recordingRoot } from '@typegpu/kit/testing';
 import type { TgpuRoot } from 'typegpu';
 import { expect, it } from 'vitest';
-declare function createScene(
-  root: TgpuRoot,
-  surface: Surface,
-): Promise<{ frame(frame: Frame): void }>;
+type Scene = { frame(frame: Frame): void };
+declare function createScene(root: TgpuRoot, surface: Surface): Promise<Scene>;
 // ---cut---
 it('creates nothing in a steady frame', async () => {
   const { root, log } = recordingRoot();
@@ -217,12 +181,11 @@ it('creates nothing in a steady frame', async () => {
 });
 ```
 
-- A frame after a resize creates the new [targets](/kit/targets/) and the bind groups that read them, so take the counts once the size has settled.
-- Counts include only GPU objects. They omit JS allocations such as the handle returned by `.with(...)`. [Bind groups at setup](/concepts/modules/#recording-methods), then set the pipeline on the pass during a frame.
+Take counts once the size settles, since a resize makes new [targets](/kit/targets/) and bind groups. Counts omit JS allocations such as `.with(...)`'s handle; [bind groups at setup](/concepts/modules/#recording-methods) instead.
 
 ## Destroy frees what it made
 
-A module's `destroy()` frees its textures, non-uniform buffers and query sets. Take `log.alive({ uniforms: false })` before the module is made, run some frames, destroy it and compare:
+Take `log.alive({ uniforms: false })` before making the module, run frames, so first-use objects and resized [targets](/kit/targets/) exist, destroy it and compare. The borrowed surface stays alive in both:
 
 ```ts twoslash title="glow.test.ts"
 import { frames, type Frame, type Surface } from '@typegpu/kit';
@@ -248,12 +211,9 @@ it('frees what it made when destroyed', () => {
 });
 ```
 
-- Run frames first: TypeGPU makes most objects on first use, and a resize makes new [targets](/kit/targets/).
-- The surface is borrowed, so it stays alive, and is in `before`.
-
 ## On a real GPU
 
-A recording root resolves WGSL without compiling it. Add `*.test.gpu.ts` tests on dawn.node to catch compiler errors and check shader results. Create their roots with `gpuRoot()` from `@typegpu/kit/testing/dawn`:
+A recording root resolves WGSL without compiling it. `*.test.gpu.ts` tests on dawn.node, with roots from `gpuRoot()` in `@typegpu/kit/testing/dawn`, catch compiler errors and check results:
 
 ```ts twoslash title="compile.test.gpu.ts"
 import { frames, type Frame, type Surface } from '@typegpu/kit';
@@ -261,10 +221,8 @@ import { offscreenSurface } from '@typegpu/kit/testing';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import type { TgpuRoot } from 'typegpu';
 import { it } from 'vitest';
-declare function createScene(
-  root: TgpuRoot,
-  surface: Surface,
-): Promise<{ frame(frame: Frame): void }>;
+type Scene = { frame(frame: Frame): void };
+declare function createScene(root: TgpuRoot, surface: Surface): Promise<Scene>;
 // ---cut---
 it('runs the flow field on a real device', async () => {
   const root = await gpuRoot();
@@ -277,64 +235,18 @@ it('runs the flow field on a real device', async () => {
 
 <Rules>
 
-- **Features** `gpuRoot({ features })` throws when the adapter lacks one of `features`, so a test never runs a fallback it didn't mean to. `optionalFeatures` are requested where the adapter has them, `limits` are the device's required limits, and `dawn` holds flags for the Dawn instance, such as `'enable-dawn-features=allow_unsafe_apis'`.
-- **Errors** Call it inside a test: when the test ends, any uncaptured WebGPU error fails it, and the device is destroyed. A test that expects errors takes them first with `takeErrors()`, which waits for the queue and returns the errors so far:
-
-</Rules>
-
-```ts twoslash
-import { gpuRoot } from '@typegpu/kit/testing/dawn';
-import { expect } from 'vitest';
-const root = await gpuRoot();
-// ---cut---
-expect((await root.takeErrors()).join('\n')).toMatch(/bindGroupLayoutCount \(5\)/);
-```
-
-<Rules>
-
-- **Without a GPU** On a machine without a GPU, such as a CI runner, `gpuRoot({ dawn: ['backend=null'] })` uses Dawn's null backend. It compiles WGSL and validates every call at the default limits, and executes nothing, so a test that reads results needs a real adapter.
-- **GPU tests** GPU tests run one file at a time. They catch WGSL compiler errors, binding and format limits, and incorrect shader results. To count pipelines, events and submissions on a GPU, use gpu-debug's `instrument`.
-- **Warnings** Both levels load `@typegpu/kit/testing/warnings`, which fails any test during which TypeGPU warned, such as about `>>` on a `u32`. To let some through, a setup file of your own calls `failOnWarnings({ allow: [/deprecated/] })` from `@typegpu/kit/testing/failOnWarnings` instead and disposes of what it returns in `afterAll`, which puts `console.warn` back. Tests running at once with `it.concurrent` share one list of warnings, so a warning from one can fail another.
+- **Features** `gpuRoot({ features })` throws when the adapter lacks one, so no fallback runs unmeant. `optionalFeatures` are requested where available, `limits` required, and `dawn` holds instance flags such as `'enable-dawn-features=allow_unsafe_apis'`.
+- **Errors** Any uncaptured WebGPU error fails the test, which then destroys the device. A test expecting errors takes them with `await root.takeErrors()`, which waits for the queue.
+- **Without a GPU** `gpuRoot({ dawn: ['backend=null'] })` uses Dawn's null backend on CI: it compiles WGSL and validates every call at default limits but executes nothing.
+- **GPU tests** run one file at a time. To count pipelines, events and submissions on a GPU, use [GPU debug](/kit/gpu-debug/#without-the-panel)'s `instrument`. Both levels load `@typegpu/kit/testing/warnings`, failing any test during which TypeGPU warned. To allow some, a setup file of your own calls `failOnWarnings({ allow: [/deprecated/] })` from `@typegpu/kit/testing/failOnWarnings` and disposes its result in `afterAll`. `it.concurrent` tests share one warning list.
 
 </Rules>
 
 ### In your own project
 
-For `@typegpu/kit/testing/dawn`, install its optional peers, `webgpu` for dawn.node and `vitest`, as dev dependencies. `@typegpu/kit/testing/warnings` and `@typegpu/kit/testing/failOnWarnings` need only `vitest`. pnpm 11 stops an install at a build script it hasn't been told about, and `webgpu` has one, which only clears macOS's quarantine flag from a downloaded dawn.node. Allow it, or deny it:
-
-```yaml title="pnpm-workspace.yaml"
-allowBuilds:
-  webgpu: false
-```
-
-Run both levels from one config:
-
-```ts title="vitest.config.ts"
-import typegpu from 'unplugin-typegpu/vite';
-import { defineConfig } from 'vitest/config';
-
-export default defineConfig({
-  plugins: [typegpu()],
-  test: {
-    setupFiles: ['@typegpu/kit/testing/warnings'],
-    projects: [
-      { extends: true, test: { name: 'unit', include: ['tests/**/*.test.ts'] } },
-      {
-        extends: true,
-        test: {
-          name: 'gpu',
-          include: ['tests/**/*.test.gpu.ts'],
-          pool: 'forks',
-          fileParallelism: false, // one GPU file at a time
-        },
-      },
-    ],
-  },
-});
-```
+Install the optional peers `webgpu` and `vitest` as dev dependencies for `@typegpu/kit/testing/dawn`; the warning entries need only `vitest`. pnpm 11 stops at `webgpu`'s build script, which only clears macOS's quarantine flag from dawn.node; allow or deny it. Run both levels from one config.
 
 ## Limits
 
-- A recording root keeps no texture contents, so a test that reads pixels runs on `gpuRoot()`.
-- A recording root reports WebGPU's default limits. Pass `recordingRoot({ limits })` to reach a size guard. A device method it lacks throws, naming the method; run that test on `gpuRoot()`.
-- Maps on a recording root complete in a microtask. To test code that depends on readback taking several frames, use a stand-in that delays mapping.
+- A recording root keeps no texture contents and lacks some device methods, which throw naming themselves; such tests run on `gpuRoot()`.
+- It reports default limits; pass `recordingRoot({ limits })` to reach a size guard. Its maps complete in a microtask, so readback spanning frames needs a stand-in that delays mapping.

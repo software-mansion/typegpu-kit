@@ -5,8 +5,8 @@ import * as passes from '../passes.ts';
 import * as targets from '../targets.ts';
 import type * as profiler from '../profiler.ts';
 import { memo, passInto } from '../memo.ts';
-import { type CameraBase } from '../cameras.ts';
-import { type Depth, type SizeSource } from '../targets.ts';
+import type { Produces } from '../inject.ts';
+import { type Depth, type DepthInput, type RenderedInput, type SizeSource } from '../targets.ts';
 import {
   common,
   d,
@@ -17,12 +17,10 @@ import {
   type TgpuRoot,
   type TgpuUniform,
 } from 'typegpu';
-import { onSettle } from '../encoderSubmit.ts';
-import { encoderOf, type Frame, type Outcome } from '../frames.ts';
-import { fitRegion, within, type FloatTexture, type Rendered, type Source } from './post.ts';
-import { sourceOf } from './source.ts';
+import { onSettle, encoderOf, type Frame, type Outcome } from '../frames.ts';
+import { fitRegion, within, type FloatTexture, type Rendered, sourceOf } from './post.ts';
 
-export const Settings = d.struct({
+export const Settings = /* @__PURE__ */ d.struct({
   /**
    * Sets the fraction of current-frame colour to blend, from 0 to 1. Lower values smooth more
    * and respond more slowly to change.
@@ -42,40 +40,35 @@ export const defaults: d.Infer<typeof Settings> = {
 
 export interface Options {
   /**
-   * Provides the current linear-colour picture, drawn through `jitter`: a function returning a
-   * texture, such as `() => screen.textures.hdr`, or a rendered picture. `record` reads it on
-   * every call.
-   * @cpu
+   * Provides the current linear-colour picture drawn through `jitter`. Each `record` reads its handle.
    */
-  readonly source: Source;
+  readonly source: Rendered;
   /**
-   * Returns the motion texture written by `motion`. Each vector is the preceding UV position
+   * Supplies the motion texture written by `motion`. Each vector is the preceding UV position
    * minus the current UV position. `record` reads it on every call. Default none, which moves
    * every pixel as `camera` moves `depth`, or keeps it in place without both.
-   * @cpu
    */
-  readonly motion?: () => FloatTexture;
+  readonly motion?: Produces<FloatTexture>;
   /**
-   * Returns sampled scene depth without stencil, or `null` for a picture drawn without depth.
+   * Supplies sampled scene depth without stencil, or `null` for a picture drawn without depth.
    * Motion then follows the nearest surrounding surface to avoid smearing moving edges over the
    * background. With `null`, motion is read at each pixel. `record` reads depth on every call
    * when you supply `motion`, `camera` or `disocclusion`.
-   * @cpu
    */
-  readonly depth: (() => Depth) | null;
+  readonly depth: (Produces<Depth> & { readonly region?: SizeSource }) | null;
   /**
    * Supplies the scene camera with its preceding view, such as `cameras.orbit`. With `depth`,
    * pixels without renderer-written motion reconstruct motion from depth and camera movement.
    * Without both, these pixels stay in place. Default none.
    */
-  readonly camera?: CameraBase;
+  readonly camera?: cameras.View;
   /**
    * Reads `depth` as reversed, 1 at the near plane and 0 at the far plane, without a `camera` to
    * say so. Default the `camera`'s `cameras.reversed`, or false without one.
    */
   readonly reversed?: boolean;
   /**
-   * Selects the source region from its top-left corner, such as `regions.hdr` when drawing below
+   * Selects the source region from its top-left corner, such as `screen.hdr.region` when drawing below
    * full resolution. `record` reads it on every call. Default the region of a rendered `source`,
    * else the whole texture.
    */
@@ -88,13 +81,12 @@ export interface Options {
    */
   readonly size?: SizeSource;
   /**
-   * Returns a texture the size of the source whose red channel, from 0 to 1, takes away history
+   * Supplies a texture the size of the source whose red channel, from 0 to 1, takes away history
    * at each pixel, for translucent, dithered or particle drawings that write no motion of their
    * own, or `'alpha'` to read the source's alpha. 0 accumulates as usual; values above 0.9 count
    * as 0.9, so history never drops out. `record` reads it on every call. Default none.
-   * @cpu
    */
-  readonly reactive?: (() => FloatTexture) | 'alpha';
+  readonly reactive?: Produces<FloatTexture> | 'alpha' | null;
   /**
    * Sets the format of both histories. `'auto'` takes `'rg11b10ufloat'`, half the size, on a
    * device with `'rg11b10ufloat-renderable'` and without `disocclusion`. Default `'rgba16float'`.
@@ -153,8 +145,8 @@ export interface Taa extends Rendered, Disposable {
   enable(on: boolean): void;
   /** Resets history to the current frame, for example after a camera cut. */
   reset(): void;
-  /** Compiles the pipeline and binds both history textures. Calling it is optional. */
-  initAsync(): Promise<void>;
+  /** Compiles the pipeline. The first recording binds its source and histories. Calling it is optional. */
+  initAsync(compile?: pipelines.Compile): Promise<void>;
   /**
    * Records the resolve after source and motion passes, then sets jitter for the next frame.
    * Records nothing while disabled. Optional timer writes measure the resolve. Given a frame, a
@@ -165,7 +157,7 @@ export interface Taa extends Rendered, Disposable {
   destroy(): void;
 }
 
-const Clips = d.struct({ current: d.vec4f, previous: d.vec4f });
+const Clips = /* @__PURE__ */ d.struct({ current: d.vec4f, previous: d.vec4f });
 
 /**
  * The unwritten-motion marker must exceed on-screen motion and be exact in `rg16float`. Such
@@ -239,19 +231,23 @@ const LARGEST = 65504;
 /** The most `reactive` takes away from history, so some always remains. */
 const RESPONSIVE = 0.9;
 
-const layout = tgpu.bindGroupLayout({
+const layout = /* @__PURE__ */ tgpu.bindGroupLayout({
   source: { texture: d.texture2d(d.f32) },
   history: { texture: d.texture2d(d.f32) },
 });
-const movingLayout = tgpu.bindGroupLayout({
+const movingLayout = /* @__PURE__ */ tgpu.bindGroupLayout({
   source: { texture: d.texture2d(d.f32) },
   motion: { texture: d.texture2d(d.f32) },
   history: { texture: d.texture2d(d.f32) },
 });
-const depthLayout = tgpu.bindGroupLayout({ depth: { texture: d.textureDepth2d() } });
-const reactiveLayout = tgpu.bindGroupLayout({ reactive: { texture: d.texture2d(d.f32) } });
+const depthLayout = /* @__PURE__ */ tgpu.bindGroupLayout({
+  depth: { texture: d.textureDepth2d() },
+});
+const reactiveLayout = /* @__PURE__ */ tgpu.bindGroupLayout({
+  reactive: { texture: d.texture2d(d.f32) },
+});
 
-const State = d.struct({
+const State = /* @__PURE__ */ d.struct({
   /** Measures the source region in texels. */
   region: d.vec2f,
   /** A value of 1 permits blending with history. */
@@ -259,7 +255,7 @@ const State = d.struct({
 });
 
 /** What a resolve at `size` gathers from the source pixels around an output pixel. */
-const Gathered = d.struct({
+const Gathered = /* @__PURE__ */ d.struct({
   /** Output pixels per source pixel. */
   ratio: d.vec2f,
   /** The output pixel's centre, in source pixels. */
@@ -296,6 +292,13 @@ const lanczos = (x: number) => {
   return (-((v - 4) * (v - 4)) * (v - 1) * (1 - 0.354377 * v)) / 16;
 };
 
+/** @hidden */
+type OptionalRenderedInput<T> = T extends undefined ? T : RenderedInput<T>;
+/** @hidden */
+type NullableDepthInput<T> = T extends null ? T : DepthInput<T>;
+/** @hidden */
+type ReactiveInput<T> = T extends 'alpha' | null | undefined ? T : RenderedInput<T>;
+
 /**
  * Creates temporal antialiasing from subpixel-jittered frames. The resolve blends each frame
  * with history sampled where `motion`, or depth and camera movement, place the preceding pixel.
@@ -324,6 +327,20 @@ const lanczos = (x: number) => {
  * and for motion from the camera, or `null`
  * @returns a resolve you record every frame and destroy
  */
+export function create<S, D, M = undefined, R = undefined>(
+  root: TgpuRoot,
+  options: {
+    readonly [K in keyof Options]: K extends 'source'
+      ? S & RenderedInput<S>
+      : K extends 'motion'
+        ? M & OptionalRenderedInput<M>
+        : K extends 'depth'
+          ? D & NullableDepthInput<D>
+          : K extends 'reactive'
+            ? R & ReactiveInput<R>
+            : Options[K];
+  },
+): Taa;
 export function create(root: TgpuRoot, options: Options): Taa {
   const { motion: moved, depth, camera: view } = options;
   const source = sourceOf(options);
@@ -333,7 +350,8 @@ export function create(root: TgpuRoot, options: Options): Taa {
   const dilated = depth !== null && (moving || reprojected || rejecting);
   const pictures = moving ? movingLayout : layout;
   const upscaled = options.size !== undefined;
-  const { reactive, sharpen = 0, sanitize = LARGEST, disocclusion = 0 } = options;
+  const reactive = options.reactive ?? undefined;
+  const { sharpen = 0, sanitize = LARGEST, disocclusion = 0 } = options;
   const mask = reactive === 'alpha' ? undefined : reactive;
   const cross = options.clamp === 'cross';
   const count = cross ? 5 : 9;
@@ -366,13 +384,13 @@ export function create(root: TgpuRoot, options: Options): Taa {
     },
   };
   // The source texture at the last `record`, which history follows without `size`
-  let latest = source.output;
+  let latest: FloatTexture | undefined;
   const taken: SizeSource = {
     get width() {
-      return latest.props.size[0];
+      return latest!.props.size[0];
     },
     get height() {
-      return latest.props.size[1] ?? 1;
+      return latest!.props.size[1] ?? 1;
     },
   };
 
@@ -637,6 +655,13 @@ export function create(root: TgpuRoot, options: Options): Taa {
     return d.vec4f(stored((current * now + previous * then) / (now + then)), deep);
   });
 
+  if (
+    view?.reversed !== undefined &&
+    options.reversed !== undefined &&
+    view.reversed !== options.reversed
+  ) {
+    throw new Error('taa: reversed disagrees with camera.reversed.');
+  }
   const viewed = view ? root.pipe(view.inject()) : root;
   const pipeline = (
     options.reversed === undefined ? viewed : viewed.with(cameras.reversed, options.reversed)
@@ -680,8 +705,12 @@ export function create(root: TgpuRoot, options: Options): Taa {
     }
     return held;
   });
-  const boundTo = (read: FloatTexture) =>
-    bound(pictured(latest, moved?.(), read), dilated ? depth?.() : undefined, mask?.());
+  const boundTo = (read: FloatTexture) => {
+    const motionTexture = moved?.output;
+    const deep = dilated ? depth?.output : undefined;
+    const quick = mask?.output;
+    return bound(pictured(latest!, motionTexture, read), deep, quick);
+  };
   const into = passInto();
 
   let enabled = true;
@@ -690,15 +719,18 @@ export function create(root: TgpuRoot, options: Options): Taa {
   let index = 0;
   // A resolve whose encoder never submits wrote no history, so the next one starts where it did
   const start = { parity: 0, index: 0, fresh: true };
-  let unsent = false;
-  const settle = (outcome: Outcome = 'submitted') => {
-    unsent = outcome === 'discarded';
+  const settle = (outcome: Outcome) => {
+    if (outcome === 'discarded') {
+      parity = start.parity;
+      index = start.index;
+      fresh ||= start.fresh;
+    }
   };
   const measured = { width: 0, height: 0, valid: -1, phases: COUNT };
   const fitted = [0, 0];
 
   const measure = () => {
-    fitRegion(fitted, latest, source.region);
+    fitRegion(fitted, latest!, source.region);
     const [width, height] = fitted;
     if (width !== measured.width || height !== measured.height) {
       sequence.write(offsets.map(([x, y]) => d.vec2f((x * 2) / width, (y * 2) / height)));
@@ -735,7 +767,9 @@ export function create(root: TgpuRoot, options: Options): Taa {
 
     get output() {
       if (!enabled) return source.output;
-      return parity === 1 ? screen.textures.even : screen.textures.odd;
+      latest = source.output;
+      if (screen.fit()) fresh = true;
+      return parity === 1 ? screen.even.output : screen.odd.output;
     },
 
     get region() {
@@ -758,23 +792,13 @@ export function create(root: TgpuRoot, options: Options): Taa {
       fresh = true;
     },
 
-    initAsync() {
-      // Bound before the wait: a destroy during compilation frees the histories
-      boundTo(screen.textures.odd);
-      boundTo(screen.textures.even);
-      return pipelines.compile([pipeline]);
-    },
+    initAsync: (compile = pipelines.compile) => compile([pipeline]),
 
     record(target, timing) {
       if (!enabled) return;
-      if (unsent) {
-        parity = start.parity;
-        index = start.index;
-        fresh ||= start.fresh;
-      }
       start.parity = parity;
       start.index = index;
-      unsent = 'encoder' in target;
+      start.fresh = fresh;
       onSettle(target, settle);
 
       latest = source.output;
@@ -783,8 +807,8 @@ export function create(root: TgpuRoot, options: Options): Taa {
       if (screen.fit()) fresh = true;
       measure();
 
-      const reading = parity === 0 ? screen.textures.odd : screen.textures.even;
-      const writing = parity === 0 ? screen.views.even : screen.views.odd;
+      const reading = parity === 0 ? screen.odd.output : screen.even.output;
+      const writing = parity === 0 ? screen.even.view : screen.odd.view;
       const pass = encoder.beginRenderPass(into(writing, timestampWrites));
       if (!upscaled && (measured.width < taken.width || measured.height < taken.height)) {
         pass.setViewport(0, 0, measured.width, measured.height, 0, 1);

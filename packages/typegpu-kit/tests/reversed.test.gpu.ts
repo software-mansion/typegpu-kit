@@ -3,7 +3,15 @@ import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { meshes } from '@typegpu/kit/geometry';
 import { d } from 'typegpu';
 import { expect, it } from 'vitest';
-import { environment, font, instances, lighting, meshPool, particles, text } from '../src/index.ts';
+import {
+  environment,
+  frames,
+  instances,
+  lighting,
+  meshPool,
+  particles,
+  text,
+} from '../src/index.ts';
 import { inter } from './text/inter.ts';
 
 // 64 RGBA8 pixels make a 256-byte row; 8 pixels to the world unit, the origin centred.
@@ -28,14 +36,11 @@ async function scene(reversed: boolean) {
     color: { format: 'rgba8unorm' },
     depth: { format: 'depth24plus' },
   });
-  const into = passes
-    .create(
-      root,
-      screen,
-      { color: passes.color, depth: passes.depth },
-      reversed ? { depthClear: 0, depthCompare: 'greater' } : {},
-    )
-    .pipe(view.inject());
+  const into = passes.create(root, {
+    color: screen.color,
+    depth: screen.depth,
+    camera: view,
+  });
 
   const pool = meshPool.create(root, { vertices: 64, indices: 128, capacity: 2 });
   const things = instances.create(root, pool, { capacity: 2 });
@@ -44,7 +49,7 @@ async function scene(reversed: boolean) {
   things.add(slab(4, 8), { position: [-2, 0, 0.5], emission: [1, 0, 0] });
   things.add(slab(8, 4), { position: [0, -2, -0.5], emission: [0, 1, 0] });
 
-  const sparks = particles.create(root, view, {
+  const sparks = particles.create(root, {
     capacity: 2,
     step: 1 / 60,
     settings: { gravity: [0, 0, 0], drag: 0 },
@@ -53,7 +58,7 @@ async function scene(reversed: boolean) {
     sparks.burst({ count: 1, position: [-2, z > 0 ? 2 : -2, z], size: 0.5, life: 9, variance: 0 });
   }
 
-  const letters = text.create(root, font.create(root, inter), { capacity: 2, length: 1 });
+  const letters = text.create(root, text.font(root, inter), { capacity: 2, length: 1 });
   letters.labels.patch({ 0: { position: [-3.8, 2.6, 0.8] }, 1: { position: [-3.8, -1.4, 0] } });
   for (const label of [0, 1]) letters.write(label, 'H', { em: 1.2, align: 'left' });
 
@@ -65,14 +70,18 @@ async function scene(reversed: boolean) {
   ];
   await into.initAsync();
 
+  const host = frames.manual();
+  screen.fit();
   const encoder = root.createCommandEncoder();
+  const frame = host.begin(encoder, 0);
   things.flush();
   const compute = encoder.beginComputePass();
-  sparks.spawn(compute);
+  sparks.spawn(compute, frame);
   sparks.compact(compute, 0);
   compute.end();
   into.record(encoder, drawn);
   encoder.submit();
+  host.settle(frame, 'submitted');
 
   const buffer = root.device.createBuffer({
     size: SIZE * SIZE * 4,
@@ -80,7 +89,7 @@ async function scene(reversed: boolean) {
   });
   const copy = root.device.createCommandEncoder();
   copy.copyTextureToBuffer(
-    { texture: root.unwrap(screen.textures.color) },
+    { texture: root.unwrap(screen.color.output) },
     { buffer, bytesPerRow: SIZE * 4 },
     [SIZE, SIZE],
   );

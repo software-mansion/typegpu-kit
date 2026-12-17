@@ -12,11 +12,15 @@ const instanceOf = (dawn: readonly string[]) => {
 };
 
 let users = 0;
+let activeDawn: readonly string[] = [];
 let restoreGlobals: (() => void) | undefined;
 
 /** Installs Dawn's WebGPU globals for the current test, before any device is requested. */
-function useDawnGlobals(): void {
+function useDawnGlobals(dawn: readonly string[]): void {
+  const previous = activeDawn;
+  activeDawn = dawn;
   onTestFinished(() => {
+    activeDawn = previous;
     if (--users === 0) {
       restoreGlobals?.();
       restoreGlobals = undefined;
@@ -41,7 +45,7 @@ function useDawnGlobals(): void {
   Object.assign(globalThis, globals);
   // TypeGPU reads WGSL language features such as immediates from navigator.gpu
   Object.defineProperty(navigator, 'gpu', {
-    get: () => instanceOf([]),
+    get: () => instanceOf(activeDawn),
     configurable: true,
   });
 }
@@ -84,8 +88,8 @@ export interface GpuRootOptions {
  * @returns a root whose device the test's end destroys
  */
 export async function gpuRoot(options: GpuRootOptions = {}): Promise<GpuRoot> {
-  useDawnGlobals();
   const { features = [], optionalFeatures = [], limits, dawn = [] } = options;
+  useDawnGlobals(dawn);
   const adapter = await instanceOf(dawn).requestAdapter();
   if (!adapter) throw new Error('No WebGPU adapter.');
 
@@ -106,6 +110,10 @@ export async function gpuRoot(options: GpuRootOptions = {}): Promise<GpuRoot> {
   const errors: string[] = [];
   device.addEventListener('uncapturederror', (event) => {
     errors.push((event as GPUUncapturedErrorEvent).error.message);
+  });
+  // Destroying the device at test completion resolves `lost` with 'destroyed', which is expected
+  void device.lost.then((lost) => {
+    if (lost.reason !== 'destroyed') errors.push(`device lost: ${lost.reason}: ${lost.message}`);
   });
 
   const takeErrors = async () => {

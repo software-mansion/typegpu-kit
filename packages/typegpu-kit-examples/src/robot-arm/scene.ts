@@ -4,14 +4,13 @@ import {
   cameras,
   clock,
   finish,
-  fxaa,
+  post,
   instances,
   lighting,
   materials,
   meshPool,
   passes,
   pipelines,
-  pointShadow,
   shading,
   table,
   targets,
@@ -180,11 +179,10 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   const early = targets.create(root, surface, {
     depth: { format: 'depth32float', scale: 0.5, sampled: true },
   });
-  const prepass = passes
-    .create(root, early, { depth: passes.depth }, { label: 'prepass' })
-    .pipe(view.inject());
-  const occlusion = ao.create(root, view, {
-    depth: () => early.textures.depth,
+  const prepass = passes.create(root, { depth: early.depth, label: 'prepass', camera: view });
+  const occlusion = ao.create(root, {
+    camera: view,
+    depth: early.depth,
     settings: { radius: CREASE },
   });
   const lamps = table.create(root, lighting.SpotLight, {
@@ -207,16 +205,17 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       attenuation: softShadow,
     },
     points: { table: lamps },
-    pointShadow: pointShadow.define({ count: 1, filter: 4, size: 1024 }),
+    pointShadow: lighting.pointShadow({ count: 1, filter: 4, size: 1024 }),
   });
   const scene = passes
-    .create(
-      root,
-      screen,
-      { scene: passes.color, depth: passes.depth },
-      { resolve: { scene: 'hdr' }, clear: [...ROOM, 1], shared: { ao: occlusion.part } },
-    )
-    .pipe(view.inject())
+    .create(root, {
+      color: screen.scene,
+      depth: screen.depth,
+      camera: view,
+      resolve: screen.hdr,
+      clearColor: [...ROOM, 1],
+      shared: [occlusion],
+    })
     .beneath(light.inject());
 
   const pool = meshPool.create(root, { capacity: 64 });
@@ -307,17 +306,17 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   const blocks = createBlocks(stack, { tip: arm.tip, wrist: arm.frames[WRIST] }, HOMES);
 
   const glow = bloom.create(root, {
-    source: () => screen.textures.hdr,
+    source: screen.hdr,
     settings: { threshold: 1.5 },
   });
   const final = finish.create(root, {
     format: 'rgba8unorm',
-    source: () => screen.textures.hdr,
+    source: screen.hdr,
     glow,
     settings: { exposure: 1.1, glowIntensity: 0.1, vignette: 0.35 },
   });
   /** Smooths what MSAA leaves stepped: edges of the glowing ring, the bulb and bright highlights. */
-  const smooth = fxaa.create(root, { format: surface.format, source: () => screen.textures.ldr });
+  const smooth = post.fxaa(root, { format: surface.format, source: screen.ldr });
 
   await pipelines.compile([prepass, occlusion, light, scene, glow, final, smooth]);
 
@@ -474,7 +473,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       occlusion.record(frame);
       scene.record(frame, shown);
       glow.record(frame);
-      final.record(frame, screen.views.ldr);
+      final.record(frame, screen.ldr.view);
       smooth.record(frame, surface.view(frame));
     },
 

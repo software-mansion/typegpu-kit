@@ -1,0 +1,36 @@
+name: GPU
+
+# The GPU tests on the Lavapipe software rasterizer. They take several times longer than the
+# rest, so they run only when started by hand, and locally with `pnpm test:gpu`.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gpu-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gpu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # Fails the run if the adapter is anything but llvmpipe, so a fallback cannot go unnoticed
+      TGPU_GPU_EXPECT: llvmpipe
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Install Lavapipe
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1
+          dpkg-query -W -f='${Package} ${Version}\n' mesa-vulkan-drivers libvulkan1
+          echo "VK_DRIVER_FILES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)" >> "$GITHUB_ENV"
+      - run: pnpm test:gpu

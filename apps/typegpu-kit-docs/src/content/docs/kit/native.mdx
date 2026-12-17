@@ -1,0 +1,188 @@
+---
+title: React Native
+description: A React Native canvas surface, scene host and React hook that run your scene on a worker, UI or JS runtime.
+modules: [kit/native, kit/host, kit/react]
+---
+
+import Module from '../../../components/site/Module.astro';
+import Rules from '../../../components/site/Rules.astro';
+import RuntimeLanes from '../../../components/viz/RuntimeLanes.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+<Module id="kit/native" />
+
+`@typegpu/kit/native` configures a React Native canvas for your root and keeps its drawing buffer matched to its layout, with no React Native imports. Pass it the canvas, pixel ratio and layout.
+
+```ts twoslash
+import { tgpu } from 'typegpu';
+import { frames } from '@typegpu/kit';
+import * as native from '@typegpu/kit/native';
+declare const canvas: native.Canvas;
+declare const PixelRatio: { get(): number };
+declare const AppState: { addEventListener(type: 'change', on: (state: string) => void): void };
+// ---cut---
+// react-native-webgpu requests implicit-device-synchronization for every device
+const root = await tgpu.init();
+
+// `canvas` is the CanvasRef from <Canvas ref>; its onLayout calls surface.resize(width, height)
+const surface = native.surface(root, canvas, { pixelRatio: PixelRatio.get() });
+AppState.addEventListener('change', (state) =>
+  state === 'active' ? surface.resume() : surface.pause(),
+);
+
+const loop = frames.create(root, (frame) => {
+  const pass = frame.encoder.beginRenderPass({ colorAttachments: { view: surface.view(frame) } });
+  pass.end();
+});
+frames.animate(loop, { surface }); // runs no frames while the surface is paused
+```
+
+<Rules>
+
+- **The surface** takes the `CanvasRef`, the web's canvas options and `pixelRatio`; the buffer size is on its context's `canvas`. `view(frame)` schedules the explicit `context.present()` React Native needs after submit.
+- **Pausing** A backgrounded app must not submit. `pause()` sets `paused`, which [`frames.animate`](/kit/frames/#running-the-loop) checks given the surface, and `view()` throws while paused so a loop of your own fails fast. After a long pause, the first `getCurrentTexture` after `resume()` can block the JS thread.
+- **Device** `device.lost` and `uncapturederror` reach only the main JS runtime. `tgpu.init({ device: { optionalFeatures } })` keeps the features the adapter has, listed in `device.features`.
+
+</Rules>
+
+<Aside type="caution" title="One device, two threads">
+  A Dawn device used from two threads crashes on iOS in a Metal assertion unless it has the
+  `implicit-device-synchronization` feature. react-native-webgpu requests it for every device, so
+  don't pass `implicitDeviceSynchronization: false`. `native.checkDevice(device)` throws for a
+  device without it, and so does a host that runs its scene off the JS thread.
+</Aside>
+
+## Hosting a scene
+
+<Module id="kit/host" was="scenes" />
+
+<RuntimeLanes />
+
+`host`, from `@typegpu/kit/native/host`, runs the `createScene(root, surface, options)` that [`web.host`](/kit/web/#on-the-web) takes on a React Native canvas, on a worker at display vsync by default, or the UI runtime or JS thread. It owns the canvas configuration, the scene and any root or worker it makes. [`@typegpu/kit/native/runtimes`](/kit/runtimes/) gives code outside a scene the same controls, and `useScene` wraps the host.
+
+### A React component
+
+<Module id="kit/react" />
+
+`useScene` also obtains a device, sizes the surface, pauses with the app and reports errors:
+
+```tsx title="Blockfall.tsx"
+import { useScene, type Stage } from '@typegpu/kit/native/react';
+import { useState } from 'react';
+import { Text } from 'react-native';
+import { GestureDetector, usePanGesture, useTapGesture } from 'react-native-gesture-handler';
+import { useSimultaneousGestures } from 'react-native-gesture-handler';
+import { Canvas } from 'react-native-webgpu';
+import type { Score } from './game.ts';
+import { createScene } from './scene.ts';
+
+type Blockfall = Awaited<ReturnType<typeof createScene>>;
+
+const blockfall: typeof createScene = (root, surface, options) => {
+  'worklet';
+  return createScene(root, surface, options);
+};
+
+function drop({ scene }: Stage<Blockfall>) {
+  'worklet';
+  scene.game.drop();
+}
+
+function orbit({ scene }: Stage<Blockfall>, dx: number) {
+  'worklet';
+  scene.view.goal.yaw -= dx * 0.01;
+}
+
+export function BlockfallScreen() {
+  const [score, setScore] = useState<Score>();
+  const { canvas, scene, error } = useScene(blockfall, { onScore: setScore });
+  const send = scene?.send;
+
+  const tap = useTapGesture({
+    onActivate: () => {
+      'worklet';
+      send?.(drop);
+    },
+  });
+  const pan = usePanGesture({
+    onUpdate: (e) => {
+      'worklet';
+      send?.(orbit, e.changeX);
+    },
+  });
+
+  if (error) return <Text>{error.message}</Text>;
+  return (
+    <GestureDetector gesture={useSimultaneousGestures(tap, pan)}>
+      <Canvas {...canvas} style={{ flex: 1 }} />
+    </GestureDetector>
+  );
+}
+```
+
+Blockfall's `scene.ts` runs unchanged on the web. `blockfall` is a worklet calling `createScene` through a named import, which makes worklets load `scene.ts`, shaders and modules, on the scene's runtime; a `'worklet'` line in `createScene` would copy its captured shaders instead. Without one, `error` shows the line to write.
+
+<Rules>
+
+- **Worker** One per component, named after `createScene` and reused since worklets can't destroy runtimes, paced by `vsync` with the [timer floor](#what-it-costs) of [`runtimes.worker`](/kit/runtimes/).
+- **Device** The nearest `<GPUDeviceProvider>`'s, or one it requests with the adapter's `optionalFeatures` and destroys after the scene.
+- **Errors** [`hosting.watch`](/kit/web/#a-host-of-your-own) on the JS thread releases the scene at the first device error or loss, which stops every scene on a shared device. Scheduled work stores its first error in `error`; a scene error stops frames, while a failing sent closure leaves them running.
+- **Restarting** Remount with a new `key`, or give it a new `<Canvas>`. After a provider's device is lost, remount the provider too. Teardown runs on the scene's runtime after any frame in flight, and a StrictMode remount starts after it.
+- **Resizing** Layout and `maxPixelRatio` resize the surface, `AppState` pauses it, and `paused` stops a canvas scrolled away, asking the display for no frames.
+- **Callbacks** Top-level callbacks in options follow the latest render, posted asynchronously to JS from other runtimes; pass a worklet or `on: 'js'` when the scene needs the result. `onFrame` and `maxRate`, read at start, must be worklets off the JS thread.
+- **Options** come from the starting render; send changes from an effect, `useEffect(() => send?.(setWeather, weather), [send, weather])`, which resends after a restart.
+
+</Rules>
+
+### Where it runs
+
+The third argument's `on` takes `'worker'`, `'ui'`, `'js'` or a runtime of your own, with the same scene code:
+
+```tsx
+const { canvas, scene, error } = useScene(blockfall, { onScore: setScore }, { on: 'ui' });
+```
+
+`'worker'` keeps scene work off the UI, and a runtime of your own shares one worker. `'ui'` shares Reanimated's runtime, so long frames delay the UI, for shared values read in the same frame. `'js'` runs at most 60 Hz, needs no worklet wrapper and debugs in React Native DevTools.
+
+### Steering it
+
+`send` runs a closure on the scene's runtime with the stage's scene, root, surface and loop, so no message schema is needed; `run` also returns the result as a promise.
+
+### Without React
+
+Call `host` with the device, canvas context, layout size and pixel ratio, and call `resize`, `pause`, `resume` and `destroy` yourself.
+
+<Rules>
+
+- **Options** [`web.host`](/kit/web/#on-the-web)'s `schedule`, `maxRate`, `onFrame`, `attach` and `onError`, worklets off the JS thread, plus canvas `format`, `alphaMode`, `usage`, `colorSpace`, `toneMapping` and a fixed `size`. A `root` replaces the device only with `on: 'js'`.
+- **Schedule** `false` runs no frames; call `run(({ loop }) => loop.run(seconds))`, whose error reaches `onError` once and rejects.
+- **Device errors** reach only the JS thread: the host watches with `on: 'js'`, else use [`hosting.watch(device, onError)`](/kit/web/#a-host-of-your-own).
+
+</Rules>
+
+For a scene with two canvases or none, start it with the [runtime pieces](/kit/runtimes/).
+
+## Who does what
+
+| Runtime             | Holds                                                                   |
+| ------------------- | ----------------------------------------------------------------------- |
+| JS thread           | the device, `device.lost`, React state, the hook, assets                |
+| UI runtime          | the display link and its relay, Gesture Handler's callbacks, Reanimated |
+| the scene's runtime | the root, the modules, recording, submit, present and readback maps     |
+
+One runtime records into a canvas and its encoders. Others may share the device with `implicit-device-synchronization`, which a host running off the JS thread checks for, throwing into `useScene`'s `error` without it.
+
+## What it costs
+
+<Rules>
+
+- **Setup** Bundle Mode with `importForwarding` and worklets' Metro patch ([setting up a project](/setup/#setting-up-a-project)), a one-line worklet for `createScene` and named imports inside worklets.
+- **The relay** A UI-runtime callback each display frame while the scene animates, none while paused. `destroy` releases the scene; the runtime stays alive.
+- **Timer floor** [`runtimes.worker`](/kit/runtimes/) delays zero-delay `setTimeout` by 2 ms, off with `timerFloor: 0`, restored by the worker's `destroy()`, which hosts call.
+- **Your worklets** abort a Release build when they throw; code sent through `send` is guarded.
+
+</Rules>
+
+## Limits
+
+A frame that takes the view and never finishes loses its present; the next finished one presents. `implicit-device-synchronization` costs one uncontended mutex per API call. Only top-level option callbacks cross runtimes by themselves; nested ones need [`runtimes.post`](/kit/runtimes/).

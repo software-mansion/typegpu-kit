@@ -1,135 +1,69 @@
 ---
-title: Surfaces
-description: A canvas configured for your root, with a drawing buffer that follows its layout, on the web and React Native.
-modules: [kit/web, kit/native]
+title: Web surfaces
+description: A browser canvas configured for your root, with pointer input, frame pacing and scene hosting.
+modules: [kit/web, kit/hosting]
 ---
 
+import Bridge from '../../../components/site/Bridge.astro';
+import Deep from '../../../components/site/Deep.astro';
 import Module from '../../../components/site/Module.astro';
 import Rules from '../../../components/site/Rules.astro';
 import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 import SurfaceSize from '../../../components/viz/SurfaceSize.astro';
-import { Aside, TabItem, Tabs } from '@astrojs/starlight/components';
+import { Aside } from '@astrojs/starlight/components';
 
 <Module id="kit/web" />
 
-A page lays out a canvas in CSS pixels, while its drawing buffer measures `canvas.width` by `canvas.height` device pixels. Layout, screen and zoom changes can make those sizes disagree, blurring or stretching the picture. A **surface** configures the canvas for your root and keeps the drawing buffer matched to its layout.
+<SurfaceSize says="A web surface matches a canvas drawing buffer to its CSS layout size times the screen pixel ratio, capped at maxPixelRatio (2 by default), so a 3x phone renders 44% of its full-resolution pixels without raising lower-ratio screens." />
 
-<SurfaceSize />
+Mount a scene on a web canvas with resizing, pixel-ratio capping, pointer input and device-loss recovery handled. A **surface** keeps the canvas's size matched to layout in device pixels, and `web.host` pairs it with a device, error watcher and frame loop. For React Native, see [React Native](/kit/native/).
 
-<Tabs syncKey="platform">
-<TabItem label="Web">
-
-```ts twoslash
-import { tgpu } from 'typegpu';
-import { frames } from '@typegpu/kit';
-const root = await tgpu.init();
-// ---cut---
-import * as web from '@typegpu/kit/web';
-
-const canvas = document.querySelector('canvas')!;
-const surface = web.surface(root, canvas);
-
-const loop = frames.create(root, (frame) => {
-  const pass = frame.encoder.beginRenderPass({ colorAttachments: { view: surface.view(frame) } });
-  // draw
-  pass.end();
-});
-
-frames.animate(loop); // runs the loop at every animation frame
-```
-
-</TabItem>
-<TabItem label="React Native">
+<Bridge hint="Three.js · Babylon.js · React Three Fiber">
+  Where Three.js's `WebGPURenderer` and Babylon.js's `WebGPUEngine` expose sizing and React Three
+  Fiber's `<Canvas>` follows its container, `web.surface` tracks the canvas and caps the pixel ratio,
+  and `web.host` runs the scene with its device, errors and teardown.
+</Bridge>
 
 ```ts twoslash
-import { tgpu } from 'typegpu';
-import { frames } from '@typegpu/kit';
-import * as native from '@typegpu/kit/native';
-declare const canvas: native.Canvas;
-declare const PixelRatio: { get(): number };
-declare const AppState: {
-  addEventListener(type: 'change', listener: (state: string) => void): void;
-};
-// ---cut---
-
-// react-native-webgpu requests implicit-device-synchronization for every device
-const root = await tgpu.init();
-
-// `canvas` is the CanvasRef from <Canvas ref>; its onLayout calls surface.resize(width, height)
-const surface = native.surface(root, canvas, { pixelRatio: PixelRatio.get() });
-AppState.addEventListener('change', (state) =>
-  state === 'active' ? surface.resume() : surface.pause(),
-);
-
-const loop = frames.create(root, (frame) => {
-  const pass = frame.encoder.beginRenderPass({ colorAttachments: { view: surface.view(frame) } });
-  // draw
-  pass.end();
-});
-
-frames.animate(loop, { surface }); // runs no frames while the surface is paused
-```
-
-</TabItem>
-</Tabs>
-
-## How big the drawing buffer gets
-
-- The drawing buffer is the layout size times the screen's pixel ratio, capped at `maxPixelRatio`, 2 by default. On a 3× phone that leaves about 44% of the full-resolution pixels, so full-size targets use less than half the memory.
-- Multiply sizes in points, such as dots, hairlines and margins, by the surface's `pixelRatio`. The screen's own ratio can exceed the cap.
-- `maxPixelRatio` caps the ratio but never raises it above the screen's ratio. To render more pixels, draw into a [target](/kit/targets/) sized with `targets.scaled(surface, 2)` and filter it down. To use the same size on every screen, [fix the size](#a-fixed-size).
-- The size is clamped to the device's `maxTextureDimension2D`.
-- For fewer pixels, or a resolution that changes while the game runs, render at a [resolution](/kit/targets/#resolution-scale) below the surface.
-
-<ExampleFigure
-  example="flow-field"
-  controls={['speed', 'pointSize', 'reseed']}
-  loupe
-  caption="This canvas hosts the flow field scene. The loupe shows drawing-buffer pixels one for one with screen pixels, up to a pixel ratio of 2. Point size is measured in drawing-buffer pixels."
-/>
-
-## A fixed size
-
-A benchmark, GPU capture or offline render needs a fixed pixel size, such as 2560 × 1440. Pass `size` in pixels to set the drawing buffer before `surface` returns. Layout and pixel ratio changes leave it unchanged. The canvas's CSS size still scales the image on screen. The benchmark below [steps frames by hand](/kit/frames/#stepping-by-hand):
-
-```ts twoslash
-import { tgpu } from 'typegpu';
+import type { cameras, Frame, Surface } from '@typegpu/kit';
 import type { TgpuRoot } from 'typegpu';
-import { frames, type Frame, type Surface } from '@typegpu/kit';
-const root = await tgpu.init();
+declare function createScene(
+  root: TgpuRoot,
+  surface: Surface,
+): Promise<{ view: cameras.OrbitCamera; frame(frame: Frame): void; destroy(): void }>;
 const canvas = document.querySelector('canvas')!;
-declare function createScene(root: TgpuRoot, surface: Surface): { frame(frame: Frame): void };
 // ---cut---
 import * as web from '@typegpu/kit/web';
 
-const surface = web.surface(root, canvas, { size: { width: 2560, height: 1440 } });
-const scene = createScene(root, surface);
-const loop = frames.create(root, (frame) => scene.frame(frame));
+const hosted = web.host(createScene, {
+  canvas,
+  attach: ({ scene }) => web.orbitControls(scene.view, canvas),
+  onError: (error) => console.error(error),
+});
 
-for (let i = 0; i < 600; i++) loop.run(i / 60);
-await root.device.queue.onSubmittedWorkDone();
+window.addEventListener('pagehide', () => hosted.destroy(), { once: true });
 ```
 
-- The surface's `pixelRatio` is then the `pixelRatio` you give in `size`, 1 by default. A size in points gives the same number of pixels on every screen. `maxPixelRatio` doesn't apply.
-- Use `setSize` for a run at several resolutions. `web.host` takes `size` too, and its page reaches `setSize` through `send(({ surface }) => …)`.
-- A size that isn't whole pixels from 1 to `maxTextureDimension2D` throws.
-- On React Native, `native.surface` and the React Native `host` take `size` too. `resize` then changes nothing until `setSize(undefined)`, and `setSize` applies at once.
+## Hosting
 
-## When the size changes
+<Module id="kit/hosting" />
 
-- On the web, a `ResizeObserver` watches the canvas's device-pixel box, the screen pixels it covers, so the drawing buffer matches the screen pixel for pixel. Without that box, the size is the CSS size times the ratio, rounded.
-- A size change reaches the canvas at the next `view()`, the frame in which your [render targets](/kit/targets/) follow it through `fit()`. Waiting until then keeps the resize from clearing a frame already drawn.
+A scene is the `createScene(root, surface, options)` function a scene file exports, returning `frame` and an optional `destroy` and `ready`. A host manages the device, error listeners, surface and frame loop and frees them in order: `web.host` on the web, [`useScene`](/kit/native/#a-react-component) on React Native.
 
-<Aside type="caution" title="WebKit">
-  Safari has no device-pixel box. The size is rounded from CSS pixels, and a ratio change without a
-  layout change, such as dragging the window to another screen, waits for the next layout change.
-</Aside>
+### On the web
 
-## Drawing to it
+`web.host(createScene, options, hosting)` passes `options` to `createScene`, omitted when optional, and takes the canvas, features and page hooks in `hosting`. Call `hosted.send` from DOM events and `hosted.destroy()` on unmount; in React, start the host in an effect and destroy it in its cleanup.
 
-A pass that uses `surface.context` directly skips pending size changes, so take views from `view(frame)`.
+- **`attach`** runs once the scene is up and returns a cleanup function or `{ destroy() }`, such as `web.orbitControls` or `web.pointer`, freed before the scene. Other return values throw.
+- **`send(fn, ...args)` and `run`** wait for setup and call `fn` with `{ scene, root, surface, loop, ready }`, as `pause()` and `resume()` wait. `await hosted.run((s) => s)` takes the stage once.
+- **`onFrame(stage, frame)`** runs after the scene's `frame`, for a HUD. **`onError`** gets setup and frame errors, uncaptured device errors and unexpected device loss.
+- **`maxRate` and `maxPixelRatio`** cap the frame rate, as in [`frames.animate`](/kit/frames/#running-the-loop), and the pixel ratio.
 
-Use the `Surface` type from `@typegpu/kit` for code shared by both platforms and its [tests](/kit/testing/#a-frame-without-a-canvas). Pass the frame to `view` so React Native can present after submit.
+<a id="drawing-to-it"></a>
+
+## Surfaces and sizing
+
+Use the `Surface` type from `@typegpu/kit` in scenes shared across web, React Native and [tests](/kit/testing/#a-frame-without-a-canvas), and always read the attachment from `surface.view(frame)` so pending resizes apply and React Native presents after submit:
 
 ```ts twoslash
 import type { TgpuRoot } from 'typegpu';
@@ -142,40 +76,34 @@ export function createScene(root: TgpuRoot, surface: Surface) {
       const pass = frame.encoder.beginRenderPass({
         colorAttachments: { view: surface.view(frame) },
       });
-      // draw
       pass.end();
     },
   };
 }
 ```
 
-## Pacing frames
+Managing the root and loop yourself, make it with `web.surface(root, canvas)` and read `surface.view(frame)` the same way, never `surface.context`, which skips pending size changes.
 
-With `--disable-gpu-vsync --disable-frame-rate-limit`, Chrome can schedule frames faster than the GPU finishes them. Use `web.paced(queue)` as `schedule` to bound queued work. It waits until at most `inFlight` frames remain, 2 by default, before scheduling another frame. Normal vsync needs no extra pacing.
+- **Pixel-ratio cap** The drawing buffer equals layout size times pixel ratio, capped at `maxPixelRatio` (2 by default, leaving 44% of full pixels on a 3× phone) and clamped to `maxTextureDimension2D`. Multiply CSS-point sizes (dots, hairlines, margins) by `surface.pixelRatio`, since the screen's own ratio can exceed the cap.
+- **Supersampling or scaling** `maxPixelRatio` never raises the ratio above the screen's. Render higher with `targets.scaled(surface, 2)`, lower with [resolution scale](/kit/targets/#resolution-scale), or [fix the size](#a-fixed-size) for captures.
 
-```ts twoslash
-import { tgpu } from 'typegpu';
-import { frames } from '@typegpu/kit';
-import * as web from '@typegpu/kit/web';
-const root = await tgpu.init();
-const loop = frames.create(root, () => {});
-// ---cut---
-frames.animate(loop, { schedule: web.paced(root.device.queue) });
-```
+<ExampleFigure
+  example="flow-field"
+  controls={['speed', 'pointSize', 'reseed']}
+  loupe
+  says="The flow field canvas renders at one drawing-buffer pixel per screen pixel up to maxPixelRatio 2, with point sizes measured in drawing-buffer pixels."
+  caption="This canvas hosts the flow field scene. The loupe shows drawing-buffer pixels one for one with screen pixels, up to a pixel ratio of 2. Point size is measured in drawing-buffer pixels."
+/>
 
 ## Pointer input
 
-`web.pointer(element, options)` follows the mouse, touch or pen on an element in the coordinates a camera's [`rayAt`](/kit/cameras/) takes:
+`web.pointer(element, options)` tracks mouse, touch and pen input in the 0 to 1 coordinates (+y down) that a camera's [`rayAt`](/kit/cameras/) takes. Create it inside [`attach`](#on-the-web) so it disposes with the scene.
 
 ```ts twoslash
 import { tgpu } from 'typegpu';
 import { cameras } from '@typegpu/kit';
 const root = await tgpu.init();
-const view = cameras.orbit(root, {
-  size: { width: 800, height: 600 },
-  target: [0, 0, 0],
-  distance: 12,
-});
+declare const view: cameras.OrbitCamera;
 declare const canvas: HTMLCanvasElement;
 declare function select(point: number[]): void;
 // ---cut---
@@ -199,44 +127,141 @@ if (mouse.over) {
 }
 ```
 
-<Rules>
+## Going deeper
 
-- **Position** Read `x` and `y` each frame, or take them in `move`, `down` and `up`.
-- **Zoom** `zoom(by)` runs as the wheel turns and as two fingers pinch. For the wheel, `by` is e<sup>deltaY·0.001</sup>. For a pinch, it is the old distance between the fingers divided by the new one. Multiply your distance by `by`. A value above 1 means farther away.
-- **Drags** A press keeps the pointer until its button comes up, so a drag continues outside the element, with positions past 0 and 1. `up` also runs when the browser cancels a pointer.
-- **Touch and menu** It sets the element's `touch-action` to `none`. With `page: true`, it sets `pan-y` so vertical touch drags can scroll the page. In that mode, the wheel zooms only while you hold Ctrl or ⌘. `menu: false` keeps the context menu shut for drags with the secondary button.
-- **Hosted pages** Create the pointer in [`attach`](/kit/hosting/#on-the-web) on a hosted page to dispose it with the scene.
-- **React Native** On React Native, divide a gesture's position by the canvas's layout size for the same coordinates.
+<Deep title="A host of your own" id="a-host-of-your-own" tag="customizing">
 
-</Rules>
-
-## React Native
-
-<Module id="kit/native" />
-
-`@typegpu/kit/native` has no React Native imports. Pass it the canvas, pixel ratio and layout.
+`@typegpu/kit/hosting` is what `web.host` and React Native's [`useScene`](/kit/native/#a-react-component) are built from, with no React Native imports.
 
 <Rules>
 
-- **The surface** `native.surface` takes the `CanvasRef` that `<Canvas ref>` holds, the web's canvas options and the `pixelRatio`. The drawing buffer's size is on its context's `canvas`.
-- **Presenting** `view(frame)` schedules `context.present()` after submit. React Native requires an explicit present. Dawn rejects presenting without first acquiring the canvas texture.
-- **Pausing** A backgrounded app must not submit GPU work. `pause()` sets `paused`, which [`frames.animate`](/kit/frames/#running-the-loop) checks before every frame when you pass it the surface. `view()` throws while the surface is paused, so a loop of your own fails at once instead of submitting in the background.
-- **Resuming** After a long background pause, the first `getCurrentTexture` after `resume()` can block the JS thread.
-- **Device errors** `device.lost` and `uncapturederror` reach only the main JS runtime.
-- **Features** `tgpu.init({ device: { optionalFeatures } })` keeps each feature the adapter has; `device.features` says which it got.
+- **Staging** `stage(root, surface, createScene, options, hosting)` creates a scene and scheduled loop; `schedule: false` disables automatic frames. The first error from a frame, `onFrame`, `ready` or the device stops the frames and reaches `onError` once, and a frame you `run` also rethrows it. `destroy()` runs every step even if one throws, calls `release` last for host resources, then rethrows the error, or an `AggregateError` of several.
+- **Watching** `watch(device, onError)` reports the first uncaptured error or unexpected device loss once, ignoring deliberate destruction, until disposed. `local(create)` gives a value on the calling thread the `send` and `run` handle [`runtimes.own`](/kit/runtimes/) gives on a worker.
+- **Types** `Scene` has `frame` and optional `destroy` and `ready`. `CreateScene` makes it from `(root, surface, options)`, `Stage` holds it with host resources, and `HostOptions` is what `web.host` and the React Native `host` share.
 
 </Rules>
 
-<Aside type="caution" title="One device, two threads">
-  A Dawn device used from two threads crashes on iOS in a Metal assertion unless it has the
-  `implicit-device-synchronization` feature. react-native-webgpu requests it for every device, so
-  don't pass `implicitDeviceSynchronization: false`. `native.checkDevice(device)` throws for a
-  device without it, and so does a host that runs its scene off the JS thread.
+#### Scenes that share a root
+
+A page with several canvases can pass one root of its own as `root` to every host, which leaves it alive. `schedule` replaces `requestAnimationFrame`, and with `schedule: false` the page runs frames through each stage's `loop`, for example only for canvases on screen or a model viewer when the view moves. WebGPU doesn't say which scene caused an error, so a device error reaches every running scene's `onError`. After the first error, a throwing `loop.run` reports and rethrows, and later runs return false.
+
+</Deep>
+
+<Deep title="Host options, errors and lifecycle rules" tag="reference">
+
+With scene options, page hooks and features:
+
+```ts twoslash
+import type { Frame, Surface } from '@typegpu/kit';
+import type { TgpuRoot } from 'typegpu';
+interface Game {
+  frame(frame: Frame): void;
+  destroy?(): void;
+  point(x: number, y: number): void;
+  readonly score: number;
+}
+declare function createScene(root: TgpuRoot, surface: Surface, options: { board: number }): Game;
+declare const canvas: HTMLCanvasElement;
+declare const hud: HTMLElement;
+// ---cut---
+import * as web from '@typegpu/kit/web';
+
+const hosted = web.host(
+  createScene,
+  { board: 1 },
+  {
+    canvas,
+    maxPixelRatio: 1.5,
+    optionalFeatures: ['timestamp-query', 'indirect-first-instance'],
+    onFrame: ({ scene }) => (hud.textContent = `${scene.score}`),
+    onError: (error) => (hud.textContent = String(error)),
+  },
+);
+
+canvas.addEventListener('pointerdown', ({ offsetX, offsetY }) =>
+  hosted.send(({ scene }) => scene.point(offsetX, offsetY)),
+);
+window.addEventListener('pagehide', () => hosted.destroy(), { once: true });
+```
+
+<Rules>
+
+- **Loading** `stage.ready` stays false while the scene's `ready` is pending; keep the loading screen until then. A rejection is a scene error.
+- **Synchronous** `frame` and `onFrame` must be synchronous, since the host submits when they return; a returned promise is a scene error and its frame never submits. Load in `createScene` or behind `ready`.
+- **Errors** Setup errors from `createScene` or `attach` go to `onError`, and the first frame or device error stops the loop. A sent closure that throws reports each time and leaves frames running.
+- **Your device** `device` takes a device of your own, left alive, as a test passes a [recording root](/kit/testing/)'s. Install the [GPU debug panel](/kit/gpu-debug/#profiling-from-the-address) before `host` to time each pass.
+- **Teardown** `destroy()` releases everything in order, even mid-start, without waiting for a `run` in flight. Later sends drop and `run` rejects. Call it on `pagehide` and in Vite's `import.meta.hot.dispose`.
+
+</Rules>
+
+</Deep>
+
+<Deep title="A fixed size" id="a-fixed-size" tag="benchmarks">
+
+A benchmark, GPU capture or offline render needs a fixed pixel size. `size` sets the drawing buffer, which layout and pixel ratio then leave alone, while CSS still scales it on screen. This benchmark [steps frames by hand](/kit/frames/#stepping-by-hand):
+
+```ts twoslash
+import { tgpu } from 'typegpu';
+import type { TgpuRoot } from 'typegpu';
+import { frames, type Frame, type Surface } from '@typegpu/kit';
+const root = await tgpu.init();
+const canvas = document.querySelector('canvas')!;
+declare function createScene(root: TgpuRoot, surface: Surface): { frame(frame: Frame): void };
+// ---cut---
+import * as web from '@typegpu/kit/web';
+
+const surface = web.surface(root, canvas, { size: { width: 2560, height: 1440 } });
+const scene = createScene(root, surface);
+const loop = frames.create(root, (frame) => scene.frame(frame));
+
+for (let i = 0; i < 600; i++) loop.run(i / 60);
+await root.device.queue.onSubmittedWorkDone();
+```
+
+The `pixelRatio` is the one in `size`, 1 by default, and `maxPixelRatio` doesn't apply. `setSize` runs several resolutions, reached through `send(({ surface }) => …)` on a host, which takes `size` too. Sizes must be whole pixels from 1 to `maxTextureDimension2D`. On React Native, [`native.surface`](/kit/native/) and `host` take `size` as well, and `resize` does nothing until `setSize(undefined)`.
+
+</Deep>
+
+<Deep title="Manual surfaces, resizing, pacing and pointer rules" tag="internals">
+
+#### When the size changes
+
+A `ResizeObserver` watches the canvas's device-pixel box, so the drawing buffer matches the screen pixel for pixel, or CSS size times ratio, rounded, without it. A change reaches the canvas at the next `view()`, the frame your [render targets](/kit/targets/) `fit()` it, so it never clears a frame already drawn.
+
+<Aside type="caution" title="WebKit">
+  Safari has no device-pixel box. The size is rounded from CSS pixels, and a ratio change without a
+  layout change, such as dragging the window to another screen, waits for the next layout change.
 </Aside>
 
-## Limits
+#### Pacing frames
+
+With `--disable-gpu-vsync --disable-frame-rate-limit`, Chrome can schedule frames faster than the GPU finishes them. `web.paced(queue)` as `schedule` waits until at most `inFlight` frames, 2 by default, remain queued. Normal vsync needs no pacing.
+
+```ts twoslash
+import { tgpu } from 'typegpu';
+import { frames } from '@typegpu/kit';
+import * as web from '@typegpu/kit/web';
+const root = await tgpu.init();
+const loop = frames.create(root, () => {});
+// ---cut---
+frames.animate(loop, { schedule: web.paced(root.device.queue) });
+```
+
+#### Pointer rules
+
+<Rules>
+
+- **Position and zoom** Read `x` and `y` each frame, or take them in `move`, `down` and `up`. `zoom(by)` runs for the wheel, with `by` e<sup>deltaY·0.001</sup>, and for a pinch, with the old finger distance over the new. Multiply your distance by it; above 1 is farther.
+- **Drags** A press keeps the pointer until release, past 0 and 1 outside the element. `up` also runs when the browser cancels. On [React Native](/kit/native/), divide a gesture's position by the canvas's layout size.
+- **Touch and menu** It sets `touch-action: none`, or `pan-y` with `page: true` so touch can scroll the page, and then the wheel zooms only with Ctrl or ⌘. `menu: false` keeps the context menu shut for secondary-button drags.
+
+</Rules>
+
+</Deep>
+
+<Deep title="Limits" tag="limits">
 
 - Above the cap, the device-pixel size is scaled by `maxPixelRatio / ratio`, so the drawing buffer matches the screen pixel for pixel only at or below the cap.
-- On React Native, a frame that takes the view and never finishes loses its present callback. The next frame that takes the view and reaches its after-submit callbacks presents the canvas.
-- The web surface's `view()` doesn't throw while paused, since a submit from a paused page does no harm.
-- `implicit-device-synchronization` costs one uncontended mutex per API call.
+- The web surface's `view()` doesn't throw while paused, since a submit from a paused page does no harm. No host runs a scene in a web worker.
+
+</Deep>

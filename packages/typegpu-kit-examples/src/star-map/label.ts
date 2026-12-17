@@ -1,5 +1,4 @@
-import { cameras, passes, pipelines, text, type CameraBase, type Font } from '@typegpu/kit';
-import type { Inject } from '@typegpu/kit/inject';
+import { cameras, passes, pipelines, text, type Font } from '@typegpu/kit';
 import { sdRoundedBox2d } from '@typegpu/sdf';
 import { d, std, type TgpuRoot } from 'typegpu';
 
@@ -101,7 +100,7 @@ const over = (under: d.v4f, color: d.v4f) => {
  * out to a dark plate, and on the plate its name over its distance from the core. The ring draws
  * round first, the leader runs out, the plate opens, and the glyphs type on.
  */
-export function createLabel(root: TgpuRoot, font: Font, camera: CameraBase) {
+export function createLabel(root: TgpuRoot, font: Font) {
   const callout = root.createUniform(Callout);
 
   // The plate holds the name's capitals and the distance's. Each line is anchored at the top of
@@ -164,14 +163,11 @@ export function createLabel(root: TgpuRoot, font: Font, camera: CameraBase) {
   const set = text.create(root, font, {
     capacity: 2,
     length: LENGTH,
-    camera,
     place,
     shade,
     label: 'star label',
   });
   set.labels.patch({ [NAME]: { color: NAME_COLOR }, [DISTANCE]: { color: DISTANCE_COLOR } });
-
-  const fill: Inject = (cfg) => cfg.pipe(camera.inject());
 
   /** One quad round the callout, shaded with distances to its ring, leader and plate. */
   const shapes: passes.Drawing<typeof Corner, d.Infer<typeof Seen>> = {
@@ -228,7 +224,6 @@ export function createLabel(root: TgpuRoot, font: Font, camera: CameraBase) {
     blend: pipelines.blend.over,
     depthStencil: { depthWriteEnabled: false, depthCompare: 'always' },
     primitive: { topology: 'triangle-strip' },
-    inject: () => fill,
     draw: (pass) => pass.draw(4),
   };
 

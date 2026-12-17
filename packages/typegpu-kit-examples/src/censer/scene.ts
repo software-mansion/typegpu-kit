@@ -63,13 +63,12 @@ export async function createScene(
     },
   });
   const scene = passes
-    .create(
-      root,
-      screen,
-      { hdr: passes.color, depth: passes.depth },
-      { clear: [0.003, 0.003, 0.0035, 1] },
-    )
-    .pipe(view.inject())
+    .create(root, {
+      camera: view,
+      color: screen.hdr,
+      depth: screen.depth,
+      clearColor: [0.003, 0.003, 0.0035, 1],
+    })
     .beneath(light.inject());
   const censer = createCenser(root);
   const model = await createModel(root, censer);
@@ -97,12 +96,12 @@ export async function createScene(
     view,
     light,
     size: surface,
-    picture: () => screen.textures.hdr,
-    depth: () => screen.textures.depth,
+    picture: screen.hdr,
+    depth: screen.depth,
   });
   const picture = finish.create(root, {
     format: surface.format,
-    source: () => air.output,
+    source: air,
     tone: tone.aces,
     settings: { exposure: 0.6, vignette: 0.25, dither: 0 },
   });

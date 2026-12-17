@@ -2,7 +2,11 @@ import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { expect, it } from 'vitest';
 import { mat4 } from 'wgpu-matrix';
-import { bindings, cameras, ao, passes, targets } from '../../src/index.ts';
+import * as bindings from '../../src/bindings.ts';
+import * as cameras from '../../src/cameras.ts';
+import * as ao from '../../src/render/ao.ts';
+import * as passes from '../../src/passes.ts';
+import * as targets from '../../src/targets.ts';
 
 const SIZE = 64;
 
@@ -51,8 +55,9 @@ async function visibilityAt(
   shapes: readonly passes.Drawing<typeof Vertex, unknown>[],
   normals: boolean,
   projection = mat4.perspective(0.8, 1, 0.1, 100),
+  reversed = false,
 ) {
-  const view = cameras.custom(root);
+  const view = cameras.custom(root, { reversed });
   const up: Vec3 = eye[0] === 0 && eye[2] === 0 ? [0, 0, -1] : [0, 1, 0];
   view.write(mat4.lookAt(eye, [0, 0, 0], up), projection);
 
@@ -64,15 +69,21 @@ async function visibilityAt(
       depth: { format: 'depth32float', sampled: true },
     },
   );
+  early.fit();
   const prepass = (
     normals
-      ? passes.create(root, early, { normal: ao.normal, depth: passes.depth })
-      : passes.create(root, early, { depth: passes.depth })
+      ? passes.create(root, {
+          outputs: { normal: { target: early.normal, write: ao.normal } },
+          depth: early.depth,
+          reversed,
+        })
+      : passes.create(root, { depth: early.depth, reversed })
   ).pipe(view.inject());
   const drawn = shapes.map((shape) => prepass.add(shape as never));
-  const occlusion = ao.create(root, view, {
-    depth: () => early.textures.depth,
-    ...(normals && { normal: () => early.textures.normal }),
+  const occlusion = ao.create(root, {
+    camera: view,
+    depth: early.depth,
+    ...(normals && { normal: early.normal }),
   });
   await Promise.all([occlusion.initAsync(), prepass.initAsync()]);
 
@@ -81,21 +92,7 @@ async function visibilityAt(
   occlusion.record(encoder);
   encoder.submit();
 
-  const bytesPerRow = SIZE * 4;
-  const buffer = root.device.createBuffer({
-    size: bytesPerRow * SIZE,
-    usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-  });
-  const copy = root.device.createCommandEncoder();
-  copy.copyTextureToBuffer({ texture: root.unwrap(occlusion.output) }, { buffer, bytesPerRow }, [
-    SIZE,
-    SIZE,
-  ]);
-  root.device.queue.submit([copy.finish()]);
-  await buffer.mapAsync(GPUMapMode.READ);
-  const halves = new Float16Array(buffer.getMappedRange().slice(0));
-  buffer.destroy();
-
+  const halves = await pixels(root, occlusion.output);
   const middle = (SIZE / 2) * SIZE + SIZE / 2;
   return { visibility: halves[middle * 2], distance: halves[middle * 2 + 1], view, occlusion };
 }
@@ -156,10 +153,11 @@ it('reads the occlusion at a world position through ao.at', async () => {
     const at = [points[0], points[1], points[2], points[3]];
     for (let i = 0; i < 4; i++) written.$[i] = ao.at(at[i]);
   });
-  const shared = bindings.share(root, { ao: occlusion.part });
+  const shared = bindings.share(root, [occlusion]);
   const pipeline = root
     .pipe(view.inject())
     .pipe(occlusion.inject())
+    .pipe(shared.inject())
     .createComputePipeline({ compute: kernel });
   pipeline.with(shared.group()).dispatchWorkgroups(1);
   const [crease, open, onWall, inAir] = await out.read();
@@ -169,5 +167,33 @@ it('reads the occlusion at a world position through ao.at', async () => {
   expect(open).toBeGreaterThan(0.98);
   expect(onWall).toBeGreaterThan(0.9);
   expect(inAir).toBe(1);
+  root.destroy();
+});
+
+async function pixels(root: TgpuRoot, texture: ao.Occlusion) {
+  const bytesPerRow = SIZE * 4;
+  const buffer = root.device.createBuffer({
+    size: bytesPerRow * SIZE,
+    usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+  });
+  const copy = root.device.createCommandEncoder();
+  copy.copyTextureToBuffer({ texture: root.unwrap(texture) }, { buffer, bytesPerRow }, [
+    SIZE,
+    SIZE,
+  ]);
+  root.device.queue.submit([copy.finish()]);
+  await buffer.mapAsync(GPUMapMode.READ);
+  const halves = new Float16Array(buffer.getMappedRange().slice(0));
+  buffer.destroy();
+
+  return halves;
+}
+
+it('keeps the sky fully visible at an infinite reversed far plane', async () => {
+  const root = await gpuRoot();
+  const projection = mat4.perspectiveReverseZ(0.8, 1, 0.1, Infinity);
+  const sky = await visibilityAt(root, [0, 4, 0], [], false, projection, true);
+  expect(sky.visibility).toBe(1);
+  expect(sky.distance).toBe(0);
   root.destroy();
 });

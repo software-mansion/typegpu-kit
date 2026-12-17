@@ -13,7 +13,16 @@ import {
   type StorageFlag,
   type TgpuAccessor,
   type TgpuBuffer,
+  type TgpuRoot,
 } from 'typegpu';
+
+/** Supplies the current resource when an operation reads `output`. */
+export interface Produces<T> {
+  readonly output: T;
+}
+
+/** Keeps an inferred input when its check returns `never`, or reports the check's error. */
+export type Accept<T, E> = [E] extends [never] ? T : E;
 
 /**
  * Fills module accessors for pipelines created from the configuration it is piped into. Modules
@@ -63,18 +72,28 @@ export const byStage = <T extends d.AnyWgslData>(
 
 type KeysOf<U> = U extends unknown ? keyof U : never;
 
-// Module handles, such as a camera given as an `eye`, are values, not options to check
+type PropOf<U, K extends PropertyKey> = U extends unknown
+  ? K extends keyof U
+    ? U[K]
+    : never
+  : never;
+
+// Module handles, such as a camera given as an `eye` or a `List`, are values, not options to check
 type Known<T, S> = T extends
   | readonly unknown[]
   | ((...args: never) => unknown)
   | Disposable
-  | { inject(): unknown }
+  | { inject(...args: never[]): unknown }
+  | { readonly count: () => number; readonly slot: (i: number) => number }
+  | { readonly resourceType: 'texture' | 'texture-view' | 'buffer' | 'sampler' }
   ? T
-  : {
-      readonly [K in keyof T]: K extends KeysOf<NonNullable<S>>
-        ? Known<T[K], NonNullable<S>[K & keyof NonNullable<S>]>
-        : `${K & string} is not an option here`;
-    };
+  : KnownOptions<T, S>;
+
+type KnownOptions<T, S> = {
+  readonly [K in keyof T]: K extends KeysOf<NonNullable<S>>
+    ? Known<T[K], PropOf<NonNullable<S>, K>>
+    : `${K & string} is not an option here`;
+};
 
 /**
  * Types an options parameter whose literal type `O` a factory infers, against the options type
@@ -82,4 +101,24 @@ type Known<T, S> = T extends
  * returns. A value of the wrong type is reported against `S`, and a key `S` lacks is reported at
  * the key as the type `'<key> is not an option here'`, such as `'smapled is not an option here'`.
  */
-export type Checked<O, S> = O extends S ? (O extends Known<O, S> ? O : Known<O, S>) : S;
+export type Checked<O, S> = O extends S
+  ? O extends KnownOptions<O, S>
+    ? O
+    : KnownOptions<O, S>
+  : S;
+
+/** @hidden */
+export { checkDispatch } from './dispatchLimit.ts';
+
+/** @hidden */
+export function checkStorage(root: TgpuRoot, where: string, what: string, bytes: number) {
+  const limits = root.device.limits;
+  const limit =
+    limits.maxBufferSize < limits.maxStorageBufferBindingSize
+      ? 'maxBufferSize'
+      : 'maxStorageBufferBindingSize';
+  if (bytes <= limits[limit]) return;
+  throw new RangeError(
+    `${where}: storing ${what} takes ${bytes} bytes. The device limit \`${limit}\` is ${limits[limit]} bytes.`,
+  );
+}

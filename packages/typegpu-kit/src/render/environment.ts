@@ -12,7 +12,8 @@ import * as passes from '../passes.ts';
 import * as pipelines from '../pipelines.ts';
 import type * as profiler from '../profiler.ts';
 
-import { unfilled, type Inject } from '../inject.ts';
+import { unfilled, type Inject, type Produces } from '../inject.ts';
+import { memo } from '../memo.ts';
 import { randf } from '@typegpu/noise';
 import * as workgroup from '../workgroup.ts';
 import type { FloatTexture } from '../targets.ts';
@@ -51,12 +52,13 @@ export const defaults: d.Infer<typeof Settings> = { intensity: 1, rotation: 0, b
 export type LightFrom = (direction: d.v3f) => d.v3f;
 
 /**
- * This is what `add` takes: a texture or a `'use gpu'` function with its fills piped in. A texture
- * holds a 2D panorama in equirectangular projection, or a cube with six layers in WebGPU's order.
- * A panorama has +Y up, its centre facing +X and its left quarter facing −Z, as Blender writes it.
- * Its format must be filterable, such as `rgba16float`.
+ * This is what `add` takes: a texture, a texture handle (`{ output }`) such as a sampled target or
+ * video feed, or a `'use gpu'` function with its fills piped in. A texture holds a 2D panorama in
+ * equirectangular projection, or a cube with six layers in WebGPU's order. A panorama has +Y up,
+ * its centre facing +X and its left quarter facing −Z, as Blender writes it. Its format must be
+ * filterable, such as `rgba16float`.
  */
-export type Source = FloatTexture | LightFrom;
+export type Source = FloatTexture | Produces<FloatTexture> | LightFrom;
 
 /** This is a source made ready to bake by `add`. */
 export interface Prepared {
@@ -87,6 +89,16 @@ export interface Environment extends Disposable {
    * roughness 1 at the last.
    */
   readonly reflections: TgpuTexture<{ size: [number, number, 6]; format: 'rgba16float' }>;
+  /** Samples reflected radiance from this environment in `direction` at `roughness` (0 to 1). */
+  readonly reflection: typeof reflection;
+  /** Evaluates diffuse irradiance from this environment's spherical harmonics along `normal`. */
+  readonly irradiance: typeof irradiance;
+  /**
+   * Computes diffuse light and reflections from this environment, scaled by `visibility` from 0 to 1,
+   * such as `ao.at(point.position)`:
+   * `lighting.create(root, { shading: { ambient: (m, p) => sky.occluded(m, p, ao.at(p.position)) } })`.
+   */
+  readonly occluded: (material: Material, point: Point, visibility: number) => d.v3f;
   /**
    * Fills `lighting`'s `ambient` hook with diffuse light and reflections from this environment:
    * `lighting.create(root, { shading: { ambient: sky.ambient } })`.
@@ -114,7 +126,7 @@ export interface Environment extends Disposable {
    */
   inject(): Inject;
   /** Compiles the bake kernels and those of every added function. */
-  initAsync(): Promise<void>;
+  initAsync(compile?: pipelines.Compile): Promise<void>;
   /** Destroys the cubes and the harmonics buffer. */
   destroy(): void;
 }
@@ -122,7 +134,7 @@ export interface Environment extends Disposable {
 const missing = unfilled('an environment', 'sky', 'an `environment.create`');
 /** Holds nine spherical harmonics of light, the colour in `xyz`. */
 const Harmonics = d.arrayOf(d.vec4f, 9);
-const sky = tgpu.accessor(Settings, missing);
+const settingsOf = tgpu.accessor(Settings, missing);
 const harmonics = tgpu.accessor(Harmonics, missing);
 const cube = tgpu.accessor(d.textureCube(d.f32), missing);
 const smooth = tgpu.accessor(d.sampler(), missing);
@@ -144,7 +156,7 @@ export const turn = (direction: d.v3f, rotation: number) => {
 /** Turns a direction into the environment's frame, against `rotation`. */
 const turned = (direction: d.v3f) => {
   'use gpu';
-  return turn(direction, -sky.$.rotation);
+  return turn(direction, -settingsOf.$.rotation);
 };
 
 /**
@@ -155,7 +167,9 @@ export const reflection = (direction: d.v3f, roughness: number) => {
   'use gpu';
   // The last level has roughness 1
   const level = std.saturate(roughness) * d.f32(std.textureNumLevels(cube.$) - 1);
-  return std.textureSampleLevel(cube.$, smooth.$, turned(direction), level).rgb * sky.$.intensity;
+  return (
+    std.textureSampleLevel(cube.$, smooth.$, turned(direction), level).rgb * settingsOf.$.intensity
+  );
 };
 
 const NINE = Array.from({ length: 9 }, (_, k) => k);
@@ -188,7 +202,7 @@ export const irradiance = (normal: d.v3f) => {
   const basis = basisOf(turned(normal));
   let light = d.vec3f();
   for (const k of tgpu.unroll(NINE)) light += harmonics.$[k].xyz * basis[k];
-  return std.max(light, d.vec3f()) * sky.$.intensity;
+  return std.max(light, d.vec3f()) * settingsOf.$.intensity;
 };
 
 /**
@@ -220,7 +234,7 @@ export const ambient = (material: Material, point: Point) => {
 /** Returns the environment in `direction` at `settings.blur`, as `sky.background()` draws it. */
 export const backdrop = (direction: d.v3f) => {
   'use gpu';
-  return reflection(direction, sky.$.blur);
+  return reflection(direction, settingsOf.$.blur);
 };
 
 /**
@@ -232,10 +246,15 @@ export const backdrop = (direction: d.v3f) => {
 export const gradient = (direction: d.v3f) => {
   'use gpu';
   const env = lightSettings();
-  const middle = (env.skyTop + env.skyBottom) * 0.5;
-  const half = (env.skyTop - env.skyBottom) * 0.5;
+  return skyGradient(direction, env.skyBottom, env.skyTop) * env.skyIntensity;
+};
+
+const skyGradient = (direction: d.v3f, ground: d.v3f, zenith: d.v3f) => {
+  'use gpu';
+  const middle = (zenith + ground) * 0.5;
+  const half = (zenith - ground) * 0.5;
   // A linear sky convolves to two thirds of its slope
-  return std.max(middle + half * (1.5 * direction.y), d.vec3f()) * env.skyIntensity;
+  return std.max(middle + half * (1.5 * direction.y), d.vec3f());
 };
 
 // The atmosphere in kilometres, after Hillaire's 2020 Earth model
@@ -314,11 +333,29 @@ export const sunColor = (direction: d.v3f) => {
 export const daylight = (direction: d.v3f) => {
   'use gpu';
   const env = lightSettings();
-  const sun = std.normalize(env.sunDirection);
+  return sky(
+    direction,
+    env.sunDirection,
+    env.sunIntensity,
+    env.skyBottom * env.skyIntensity,
+    env.skyTop * env.skyIntensity,
+  );
+};
+
+/** Adds clear-sky scattering from the sun to a ground-to-zenith gradient. */
+export const sky = (
+  direction: d.v3f,
+  sunDir: d.v3f,
+  intensity: number,
+  ground: d.v3f,
+  zenith: d.v3f,
+) => {
+  'use gpu';
+  const sun = std.normalize(sunDir);
   const view = std.normalize(direction);
   const r = EARTH + EYE;
-  const ground = toGround(r, view.y);
-  const length = std.select(toTop(r, view.y), ground, ground >= 0);
+  const hit = toGround(r, view.y);
+  const length = std.select(toTop(r, view.y), hit, hit >= 0);
 
   const mu = std.dot(view, sun);
   const rayleighPhase = (3 / (16 * PI)) * (1 + mu * mu);
@@ -349,9 +386,9 @@ export const daylight = (direction: d.v3f) => {
 
   // The ground reflects the sun that reaches it, seen through the haze
   const lit = GROUND * sunThrough(d.f32(EARTH), sun.y) * std.max(sun.y, 0) * std.exp(depth * -1);
-  const seen = std.select(d.vec3f(), lit, ground >= 0);
+  const seen = std.select(d.vec3f(), lit, hit >= 0);
   // Sunlight of intensity 1 lights a white matte surface to 1, which is π times its irradiance
-  return (light * PI + seen) * env.sunIntensity + gradient(direction);
+  return (light * PI + seen) * intensity + skyGradient(direction, ground, zenith);
 };
 
 /** The cosine from the sun's centre where its disc's bright core ends. */
@@ -508,9 +545,8 @@ const farPlane = (far: number) => {
  * the scene's camera. It lies on the far plane and tests depth without writing it, so add it after
  * the opaque drawings, where early depth testing skips covered pixels, and before translucent ones.
  * It writes only colour: every other output, such as TAA's motion, keeps its clear value, as where
- * nothing drew. Depth must clear to 1, as it does by default, or to 0 in a description whose
- * `depthCompare` is `'greater'` or `'greater-equal'`. Pipe the function's fills in, such as
- * `tgpu.fn(f).pipe(sky.inject())`.
+ * nothing drew. Depth must clear to 1, as it does by default, or to 0 in a description with
+ * `reversed: true`. Pipe the function's fills in, such as `tgpu.fn(f).pipe(sky.inject())`.
  *
  * @param lightFrom a `'use gpu'` function from a direction to its light, such as `environment.backdrop`
  * @returns a drawing for `scene.add`
@@ -537,18 +573,12 @@ export function background(lightFrom: LightFrom, options: BackgroundOptions = {}
   const [standard, reversed] = [false, true].map(drawingFor);
   return {
     build(into) {
-      const drawing = into.depthCompare.startsWith('greater') ? reversed : standard;
-      const outputs = Object.keys(into.writes).filter((key) => {
-        const write = into.writes[key];
-        return (
-          typeof write === 'object' && write !== passes.accumulation && write !== passes.revealage
-        );
-      });
-      const bare = outputs.length > 0 ? into.without(...(outputs as never[])) : into;
+      const drawing = into.reversed ? reversed : standard;
+      const bare = into.without(...Object.values(into.outputs));
       const drawn = bare.add(drawing);
       return {
         draw: (pass) => drawn.draw(pass),
-        initAsync: () => drawn.initAsync(),
+        initAsync: (compile) => drawn.initAsync(compile),
         destroy: () => drawn.destroy(),
       };
     },
@@ -740,9 +770,10 @@ const UNTIMED = {};
  *
  * @injects definition the cube, the harmonics and the settings that `environment.reflection`,
  * `irradiance`, `occluded`, `backdrop` and `ambient` read
- * @binds 2 uniform: `sky.ambient` and the environment's functions, the settings and the harmonics,
- * beside the reflection cube and a filtering sampler
- * @owns 2 textures, 2 buffers, a sampler, 5 pipelines and one per added function, bind groups: the
+ * @binds 1 uniform: `reflection` reads the settings, reflection cube and filtering sampler
+ * @binds 2 uniform: `irradiance` and `ambient` read the settings and harmonics
+ * @binds 0 storage: `sky` reads only its arguments
+ * @owns 2 textures, 2 buffers, a sampler, 3 pipelines plus one per texture kind used and one per added function, bind groups: the
  * radiance and reflection cubes, the settings and the harmonics; the kernels that read a panorama,
  * read a cube, halve the radiance, blur the reflections and sum the harmonics; a group per mip
  * level and per added texture. Both cubes hold the mirror level, since a dispatch can't sample a
@@ -922,24 +953,45 @@ export function create(root: TgpuRoot, options: Options = {}): Environment {
     const lod = std.max(std.log2(width / size), 0);
     return std.textureSampleLevel(cubic.$.source, sampler.$, direction, lod).rgb;
   };
-  const panoramaPipeline = projected(fromPanorama);
-  const cubePipeline = projected(fromCube);
+  let panoramaPipeline: TgpuComputePipeline | undefined;
+  let cubePipeline: TgpuComputePipeline | undefined;
 
   const prepared = new WeakMap<
     Prepared,
-    { pipeline: TgpuComputePipeline; group?: TgpuBindGroup }
+    () => { pipeline: TgpuComputePipeline; group?: TgpuBindGroup }
   >();
-  const kernels: TgpuComputePipeline[] = [
-    panoramaPipeline,
-    cubePipeline,
-    halvingPipeline,
-    prefilterPipeline,
-    projectPipeline,
-  ];
+  const kernels: TgpuComputePipeline[] = [halvingPipeline, prefilterPipeline, projectPipeline];
+
+  const prepare = (source: LightFrom) => {
+    const pipeline = projected(source);
+    kernels.push(pipeline);
+    return pipeline;
+  };
+
+  const bindTexture = (texture: FloatTexture) => {
+    const [, , layers = 1] = texture.props.size;
+    if (layers === 6) {
+      const faces = texture.createView(d.textureCube(d.f32));
+      return {
+        pipeline: (cubePipeline ??= prepare(fromCube)),
+        group: root.createBindGroup(cubic, { source: faces }),
+      };
+    }
+    if (layers !== 1) {
+      throw new RangeError(
+        `An environment reads a 2D panorama or a cube of 6 layers. Received ${layers} layers.`,
+      );
+    }
+    const panorama = texture.createView(d.texture2d(d.f32));
+    return {
+      pipeline: (panoramaPipeline ??= prepare(fromPanorama)),
+      group: root.createBindGroup(panoramic, { source: panorama }),
+    };
+  };
 
   const inject: Inject = (cfg) =>
     cfg
-      .with(sky, () => settings.$)
+      .with(settingsOf, () => settings.$)
       .with(harmonics, () => shIn.$)
       .with(cube, () => reflectionView.$)
       .with(smooth, () => sampler.$);
@@ -954,43 +1006,42 @@ export function create(root: TgpuRoot, options: Options = {}): Environment {
     settings,
     radiance: radianceCube,
     reflections: reflectionCube,
+    reflection: tgpu.fn(reflection).pipe(inject),
+    irradiance: tgpu.fn(irradiance).pipe(inject),
+    occluded: tgpu.fn(occluded).pipe(inject),
     ambient: tgpu.fn(ambient).pipe(inject),
 
     add(source) {
       const handle: Prepared = { '~prepared': true };
-      if (!isTexture(source)) {
-        const pipeline = projected(source);
-        kernels.push(pipeline);
-        prepared.set(handle, { pipeline });
+      if (typeof source === 'function') {
+        const entry = { pipeline: prepare(source) };
+        prepared.set(handle, () => entry);
         return handle;
       }
-      const [, , layers = 1] = source.props.size;
-      if (layers === 6) {
-        const faces = source.createView(d.textureCube(d.f32));
-        prepared.set(handle, {
-          pipeline: cubePipeline,
-          group: root.createBindGroup(cubic, { source: faces }),
-        });
+      if (isTexture(source)) {
+        const entry = bindTexture(source);
+        prepared.set(handle, () => entry);
         return handle;
       }
-      if (layers !== 1) {
-        throw new RangeError(
-          `An environment reads a 2D panorama or a cube of 6 layers. Received ${layers} layers.`,
-        );
+      if (source && typeof source === 'object' && 'output' in source) {
+        const spec = 'spec' in source ? (source as { spec?: { layers?: number } }).spec : undefined;
+        if (spec?.layers === 6) cubePipeline ??= prepare(fromCube);
+        else panoramaPipeline ??= prepare(fromPanorama);
+        const bound = memo((texture: FloatTexture) => bindTexture(texture));
+        prepared.set(handle, () => bound(source.output));
+        return handle;
       }
-      const panorama = source.createView(d.texture2d(d.f32));
-      prepared.set(handle, {
-        pipeline: panoramaPipeline,
-        group: root.createBindGroup(panoramic, { source: panorama }),
-      });
-      return handle;
+      throw new TypeError(
+        'environment.add expects a texture, a texture handle with `output`, or a GPU function.',
+      );
     },
 
     bake(target, source, timed) {
-      const found = prepared.get(source);
-      if (!found) {
+      const resolve = prepared.get(source);
+      if (!resolve) {
         throw new Error('Call `add` on this environment before passing its source to `bake`.');
       }
+      const found = resolve();
       const pass = encoderOf(target).beginComputePass(timed ?? UNTIMED);
       pass.setPipeline(found.pipeline);
       if (found.group) pass.setBindGroup(found.group);
@@ -1014,7 +1065,7 @@ export function create(root: TgpuRoot, options: Options = {}): Environment {
 
     inject: () => inject,
 
-    initAsync: () => pipelines.compile(kernels),
+    initAsync: (compile = pipelines.compile) => compile(kernels),
 
     destroy,
     [Symbol.dispose]: destroy,

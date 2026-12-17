@@ -1,6 +1,6 @@
 // Draws what stands on the map via GPU-compacted indirect draw lists with distance LOD
 
-import { cameras, liveLists, meshPool, passes, pipelines, type CameraBase } from '@typegpu/kit';
+import { cameras, lists, meshPool, passes, pipelines } from '@typegpu/kit';
 import { randf } from '@typegpu/noise';
 import {
   d,
@@ -56,7 +56,7 @@ interface Kind {
 
 interface Source {
   readonly label: string;
-  readonly lists: liveLists.LiveLists;
+  readonly lists: lists.Scan;
   readonly from: TgpuBuffer<d.WgslArray<typeof Piece>> & StorageFlag;
   readonly start: number;
   readonly draw: (pass: TgpuRenderCommands) => void;
@@ -69,7 +69,7 @@ export interface PiecesOptions {
   readonly aim: Aim;
   readonly display: Display;
   readonly relief: Relief;
-  readonly camera: CameraBase & cameras.CpuView;
+  readonly camera: cameras.View & cameras.CpuView;
 }
 
 export function createPieces(root: TgpuRoot, options: PiecesOptions) {
@@ -128,7 +128,7 @@ export function createPieces(root: TgpuRoot, options: PiecesOptions) {
         return row.model - base + std.select(d.u32(0), names.length, coarse);
       })
       .pipe(camera.inject());
-    const lists = liveLists.create(root, {
+    const listedRows = lists.create(root, {
       capacity: from.dataType.elementCount,
       draws: draws.slice(start, start + groups),
       span,
@@ -142,11 +142,11 @@ export function createPieces(root: TgpuRoot, options: PiecesOptions) {
     });
     return {
       label,
-      lists,
+      lists: listedRows,
       from,
       start,
       draw(pass) {
-        for (let group = 0; group < groups; group++) lists.draw(pass, group);
+        for (let group = 0; group < groups; group++) listedRows.draw(pass, group);
       },
     };
   };
@@ -265,7 +265,7 @@ export function createPieces(root: TgpuRoot, options: PiecesOptions) {
     lay(pass: TgpuComputePass, across: number) {
       size = across;
       laying.step(pass);
-      for (const lists of settled) lists.compact(pass);
+      for (const list of settled) list.compact(pass);
     },
 
     drive(pass: TgpuComputePass, dt: number, count: number) {
@@ -274,7 +274,7 @@ export function createPieces(root: TgpuRoot, options: PiecesOptions) {
     },
 
     cull(pass: TgpuComputePass) {
-      for (const lists of culled) lists.compact(pass);
+      for (const list of culled) list.compact(pass);
     },
 
     reset() {
