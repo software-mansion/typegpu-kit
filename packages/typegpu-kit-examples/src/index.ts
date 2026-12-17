@@ -258,9 +258,9 @@ export function exampleOf(key: string): Example {
 
 /** The examples the galleries show first, the first of them largest. */
 export const highlights: readonly Example[] = [
-  'splat-world',
   'jelly-world',
-  'classroom',
+  'splat-world',
+  'falling-sand',
   'ocean',
   'open-roads',
 ].map(exampleOf);
