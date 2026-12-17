@@ -42,6 +42,7 @@ const ROWS: Readonly<Record<string, readonly [string, string, string]>> = {
   lattice: ['/kit/taa/', 'Temporal antialiasing', 'smoothing over several frames'],
   'night-market': ['/kit/dof/', 'Depth of field', 'what the focus leaves soft'],
   ocean: ['/kit/cameras/', 'Cameras', 'where the eye looks from'],
+  'open-roads': ['/kit/frames/', 'Frames', 'many steps in one frame'],
   platformer: ['/kit/lists/', 'Live lists', 'who is still alive'],
   'quiver-trees': ['/kit/impostors/', 'Impostors', 'models as flat cards'],
   raymarch: ['/kit/post/#fxaa', 'Post effects', 'smoothing in one pass'],

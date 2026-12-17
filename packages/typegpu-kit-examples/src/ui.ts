@@ -46,9 +46,11 @@ export interface AnyButtonsKind {
   readonly kind: 'buttons';
   readonly buttons: Buttons;
   readonly pads: Pads<string>;
+  /** Shows the pads to a mouse too, in a row, such as for paints to pick. Default false. */
+  readonly mouse?: boolean;
 }
 
-/** Buttons pressed by keys on the web and by pads on a touch screen. */
+/** Buttons pressed by keys on the web and by pads, on a touch screen or wherever `mouse` is set. */
 export interface ButtonsKind<B extends Buttons = Buttons> extends AnyButtonsKind {
   readonly buttons: B;
   readonly pads: Pads<keyof B & string>;
@@ -99,8 +101,9 @@ export function text(options: { readonly corner: Corner }): TextKind {
 export function buttons<const B extends Buttons>(
   named: B,
   pads: Pads<NoInfer<keyof B & string>>,
+  options: { readonly mouse?: boolean } = {},
 ): ButtonsKind<B> {
-  return { kind: 'buttons', buttons: named, pads };
+  return { kind: 'buttons', buttons: named, pads, ...options };
 }
 
 export function image(label: string): ImageKind {
@@ -127,6 +130,8 @@ export interface Camera {
 
 export interface Tap {
   press(): void;
+  /** Whether it is the one in use among buttons to pick from, which the web marks. */
+  chosen?(): boolean;
 }
 
 export interface Held {

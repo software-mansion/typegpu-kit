@@ -4,12 +4,15 @@ description: A frame loop with a clock, a command encoder on demand and callback
 modules: [kit/frames]
 ---
 
+import Hidden from '../../../components/album/Hidden.astro';
 import Bridge from '../../../components/site/Bridge.astro';
 import Deep from '../../../components/site/Deep.astro';
 import Rules from '../../../components/site/Rules.astro';
 import FrameSteps from '../../../components/viz/FrameSteps.astro';
 
-<FrameSteps says="A frame records compute passes, copies and render passes into one encoder, then submits it as a single command buffer when your recorder returns. If the recorder throws, queue writes already sent stay, the encoder is discarded and the clock does not advance." />
+<Hidden card="open-roads">
+  <FrameSteps says="A frame records compute passes, copies and render passes into one encoder, then submits it as a single command buffer when your recorder returns. If the recorder throws, queue writes already sent stay, the encoder is discarded and the clock does not advance." />
+</Hidden>
 
 Own the loop, encoder and submit in one place, so passes run in the order you write them. The loop creates an encoder when you first read `frame.encoder` and submits it when your recorder returns; a frame that never reads it advances the clock without submitting.
 

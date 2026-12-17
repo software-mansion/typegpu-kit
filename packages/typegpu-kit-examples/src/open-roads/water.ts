@@ -1,0 +1,132 @@
+// Lakes and the sea, plus the stratified sides of the land block
+
+import { cameras, materials, passes, shading } from '@typegpu/kit';
+import { perlin2d } from '@typegpu/noise';
+import { d, std } from 'typegpu';
+import type { Aim } from './aim.ts';
+import { STEPS, type Grid } from './grid.ts';
+import type { Ground } from './land.ts';
+import { hex, RIVER_DEPTH, waterLit } from './palette.ts';
+import type { Relief } from './relief.ts';
+import { GROUND } from './rules.ts';
+
+const Seen = d.struct({ color: d.vec4f });
+const WaterCorner = d.struct({ position: d.vec4f, world: d.vec3f, water: d.vec3f });
+const SideCorner = d.struct({
+  position: d.vec4f,
+  world: d.vec3f,
+  normal: d.vec3f,
+  top: d.f32,
+  water: d.u32,
+});
+
+/** Unit quad corner `(0|1, 0|1)` for triangle vertex `0..5` (CCW). */
+const quadAt = (v: number) => {
+  'use gpu';
+  return d.vec2i(d.i32((d.u32(0b101100) >>> v) & 1), d.i32((d.u32(0b110010) >>> v) & 1));
+};
+
+export function createWaters(
+  grid: Grid,
+  land: Ground,
+  aim: Aim,
+  relief: Relief,
+  across: () => number,
+) {
+  const { now } = grid;
+
+  const water: passes.Drawing<typeof WaterCorner, d.Infer<typeof Seen>> = {
+    label: 'water',
+    Vertex: WaterCorner,
+    at: (vertexIndex, instanceIndex) => {
+      'use gpu';
+      const cell = grid.cellAt(instanceIndex);
+      const q = quadAt(vertexIndex);
+      let shows = false;
+      let mouth = d.f32(0);
+      for (let k = d.u32(0); k < 4; k++) {
+        const near = d.vec2i(d.i32(k & 1), d.i32(k >>> 1));
+        const corner = relief.cornerAt(cell + near);
+        if (corner.w > corner.x - 0.35) shows = true;
+        const beside = cell + q - near;
+        if (grid.inside(beside) && land.sites.$[grid.indexOf(beside)].rivers !== 0) mouth = 1;
+      }
+      const here = relief.cornerAt(cell + q);
+      const at = grid.worldAt(d.vec2f(cell + q));
+      const world = d.vec3f(at.x, here.w, at.y);
+      const depth = here.w - here.x;
+      const shelf = std.length(relief.slopeAt(cell + q));
+      const d0 = std.select(depth, std.max(depth, RIVER_DEPTH), mouth > 0);
+      return WaterCorner({
+        position: std.select(d.vec4f(0, 0, -1, 1), cameras.toClip(world), shows),
+        world,
+        water: d.vec3f(d0, depth / std.max(shelf, 0.04) + mouth, here.z),
+      });
+    },
+    pixelOf: (c) => {
+      'use gpu';
+      const light = waterLit(
+        c.world,
+        d.vec3f(0, 1, 0),
+        std.max(c.water.x, 0),
+        c.water.y,
+        c.water.z,
+      );
+      return Seen({
+        color: d.vec4f(std.mix(light, d.vec3f(1.6), aim.markAt(c.world.xz, d.f32(0))), 1),
+      });
+    },
+    color: passes.shaded,
+    draw: (pass) => pass.draw(6, across() ** 2),
+  };
+
+  const sides: passes.Drawing<typeof SideCorner, d.Infer<typeof Seen>> = {
+    label: 'sides',
+    Vertex: SideCorner,
+    at: (vertexIndex, instanceIndex) => {
+      'use gpu';
+      const side = std.intdiv(instanceIndex, now.$.size);
+      const q = quadAt(vertexIndex % 6);
+      const wet = vertexIndex >= 6;
+      const out = d.vec2f(STEPS.$[side]);
+      const ahead = d.vec2f(STEPS.$[(side + 3) & 3]);
+      const k = d.f32((instanceIndex % now.$.size) + d.u32(q.x));
+      const at = (out - ahead + 1) * (d.f32(now.$.size) * 0.5) + ahead * k;
+      const here = relief.cornerAt(d.vec2i(at));
+      const top = std.select(here.x, std.max(here.w, here.x), wet);
+      const y = std.select(
+        std.select(here.x - GROUND * 0.9, top, wet),
+        std.select(d.f32(-2.4), here.x, wet),
+        q.y === 1,
+      );
+      const there = grid.worldAt(at);
+      const world = d.vec3f(there.x, y, there.y);
+      return SideCorner({
+        position: cameras.toClip(world),
+        world,
+        normal: d.vec3f(out.x, 0, out.y),
+        top,
+        water: d.u32(wet),
+      });
+    },
+    pixelOf: (c) => {
+      'use gpu';
+      const along = c.world.x + c.world.z;
+      const grain = perlin2d.sample(d.vec2f(along * 0.9, c.world.y * 2.6)) * 0.25;
+      const under = c.top - c.world.y;
+      const strata = perlin2d.sample(d.vec2f(along * 0.11, 3.7)) * 0.55 + grain * 0.25;
+      const band = std.sin((c.world.y * 0.65 + strata) * (Math.PI * 2)) * 0.5 + 0.5;
+      let color = std.mix(hex('#9e7352'), hex('#4d4f5c'), std.smoothstep(0.25, 0.75, band));
+      color =
+        std.mix(hex('#6b4a33'), color, std.smoothstep(0.35, 0.5, under + grain)) *
+        (1 + grain * 0.5);
+      if (c.water === 1) color = std.mix(hex('#296b94'), hex('#0d2e57'), std.saturate(under * 0.6));
+      const mat = materials.glossy(color, std.select(d.f32(0.95), 0.25, c.water === 1));
+      return Seen({ color: d.vec4f(shading.shade(mat, shading.pointAt(c.world, c.normal)), 1) });
+    },
+    color: passes.shaded,
+    draw: (pass) => pass.draw(12, across() * 4),
+  };
+
+  return { water, sides };
+}

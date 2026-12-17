@@ -38,6 +38,8 @@ import kinetic from './kinetic/meta.json';
 import lattice from './lattice/meta.json';
 import nightMarket from './night-market/meta.json';
 import ocean from './ocean/meta.json';
+import openRoads from './open-roads/meta.json';
+import { ui as openRoadsUi } from './open-roads/ui.ts';
 import quiverTrees from './quiver-trees/meta.json';
 import raymarch from './raymarch/meta.json';
 import robotArm from './robot-arm/meta.json';
@@ -237,6 +239,10 @@ const list: Example[] = [
     assets: () => import('./star-map/assets.ts'),
   }),
   example('survey-model', surveyModel, () => import('./survey-model/scene.ts')),
+  example('open-roads', openRoads, () => import('./open-roads/scene.ts'), {
+    assets: () => import('./open-roads/assets.ts'),
+    ui: openRoadsUi,
+  }),
 ];
 // Hermes lacks `toSorted`
 list.sort((a, b) => a.order - b.order);
@@ -255,6 +261,6 @@ export const highlights: readonly Example[] = [
   'splat-world',
   'jelly-world',
   'classroom',
-  'falling-sand',
   'ocean',
+  'open-roads',
 ].map(exampleOf);

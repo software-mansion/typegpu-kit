@@ -121,9 +121,17 @@ const { example, builtFrom } = Astro.props as {
         right: 12px;
         bottom: 48px;
         left: 12px;
-        opacity: 0.6;
         pointer-events: none;
         text-align: right;
+      }
+      /* Read over a bright scene as well as a dark one. */
+      .hint,
+      .hud {
+        color: var(--text);
+        text-shadow:
+          0 0 2px var(--ground),
+          0 0 4px var(--ground),
+          0 0 8px var(--ground);
       }
       .hint span {
         white-space: nowrap;
@@ -186,9 +194,39 @@ const { example, builtFrom } = Astro.props as {
         font: 400 13px/1 var(--font-mono);
         touch-action: none;
       }
+      /* With a mouse, one row of smaller buttons about the middle, over the hint. */
+      @media (pointer: fine) {
+        .pads {
+          bottom: 40px;
+          display: flex;
+        }
+        .pads.left {
+          right: calc(50% + 3px);
+          left: auto;
+        }
+        .pads.right {
+          right: auto;
+          left: calc(50% + 3px);
+        }
+        .pads > div > * {
+          min-width: 34px;
+          height: 34px;
+        }
+        .pads button {
+          cursor: pointer;
+        }
+        .pads button:hover {
+          border-color: var(--accent);
+        }
+      }
       .pads button.held {
         border-color: var(--accent);
         color: var(--accent-high);
+      }
+      .pads button[aria-pressed='true'] {
+        border-color: var(--accent);
+        background: var(--accent);
+        color: var(--ground);
       }
       .pads button:focus-visible {
         outline: 1px solid var(--accent);

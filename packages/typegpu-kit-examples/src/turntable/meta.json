@@ -4,7 +4,7 @@
   "rarity": "rare",
   "description": "A 47 819-Gaussian third-order SH scan of a vintage cash register stands on a lit slate turntable. The splats cast a soft shadow into the lighting pass, share depth with the PBR plinth, and take directional studio key light through `shade` and `point.normal` as you swing the light angle. Pull down ellipsoid scale to inspect the oriented Gaussians, replay the bottom-to-top `edit` build-up, or drop any .ply, .spz, .splat or .sog scan onto the plinth. The CC0 cash register is DX.GL's scan of a Poly Haven model.",
   "line": "A studio turntable for Gaussian splat scans with real cast shadows, SH3 luster and dynamic relighting.",
-  "order": 34,
+  "order": 35,
   "hint": "orbit to inspect SH3 reflections · swing the light · drop any .ply, .spz, .splat or .sog scan",
   "poster": { "seconds": 0.4 }
 }
