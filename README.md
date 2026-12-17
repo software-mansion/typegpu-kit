@@ -105,7 +105,7 @@ The [module map](https://docs.swmansion.com/typegpu-kit/map/) shows every module
 
 Every [example](https://docs.swmansion.com/typegpu-kit/examples/) opens full-screen, with a
 Profile button for the GPU debug panel, and its source is in [`packages/typegpu-kit-examples/src`](packages/typegpu-kit-examples/src).
-The same examples run on an iPhone in the Expo app in
+The same examples run on iPhone and Android in the Expo app in
 [`apps/typegpu-kit-native`](apps/typegpu-kit-native).
 
 ## Tutorials and recipes
@@ -132,9 +132,10 @@ each page as Markdown too, listed in
 
 ```sh
 pnpm install
-pnpm dev      # docs and examples, in a WebGPU browser
-pnpm dev:host # the same over LAN HTTPS, for WebGPU on a phone
-pnpm test     # types, lint, format, unit and GPU tests, then the docs build
+pnpm fetch:splats # optional: download the splat capture for Splat world
+pnpm dev          # docs and examples, in a WebGPU browser
+pnpm dev:host     # the same over LAN HTTPS, for WebGPU on a phone
+pnpm test         # types, lint, format, unit and GPU tests, then the docs build
 ```
 
 - [`packages/typegpu-kit`](packages/typegpu-kit): `@typegpu/kit`.
@@ -149,8 +150,8 @@ pnpm test     # types, lint, format, unit and GPU tests, then the docs build
   docs and the native app.
 - [`apps/typegpu-kit-docs`](apps/typegpu-kit-docs): the docs, and the host that runs every
   example page.
-- [`apps/typegpu-kit-native`](apps/typegpu-kit-native): an Expo app that runs the examples on an
-  iPhone.
+- [`apps/typegpu-kit-native`](apps/typegpu-kit-native): an Expo app that runs the examples on
+  iPhone and Android.
 
 <img src=".github/readme/divider.png" width="100%" alt="" />
 
