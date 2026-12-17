@@ -34,10 +34,11 @@ const imported = importOf(module, true).split(/(\bimport\b|\bfrom\b|\* as\b)/);
 ---
 
 <div class="strip not-content" id={anchorOf(module)} data-pagefind-ignore>
-  <code class="import"
-    >{imported.map((part) => (/^(import|from|\* as)$/.test(part) ? <i>{part}</i> : part))}</code
+  <span class="head"
+    ><code class="import"
+      >{imported.map((part) => (/^(import|from|\* as)$/.test(part) ? <i>{part}</i> : part))}</code
+    ><button class="copy" type="button" data-copy={importOf(module, true)}>copy</button></span
   >
-  <button class="copy" type="button" data-copy={importOf(module, true)}>copy</button>
   <span class="rest">
     {
       badges.map(({ facet, text, title }) => (
@@ -65,11 +66,17 @@ const imported = importOf(module, true).split(/(\bimport\b|\bfrom\b|\* as\b)/);
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--s-1) var(--s-3);
+    gap: var(--s-2) var(--s-3);
     margin: var(--s-5) 0 var(--s-4);
     padding: var(--s-2) 0;
     border-block: 1px solid var(--rule);
     scroll-margin-top: 6rem;
+  }
+
+  .head {
+    min-width: 0;
+    max-width: 100%;
+    font: 400 13px/22px var(--font-mono);
   }
 
   .import {
@@ -88,12 +95,14 @@ const imported = importOf(module, true).split(/(\bimport\b|\bfrom\b|\* as\b)/);
   }
 
   .copy {
+    margin-left: var(--s-2);
     padding: 0 6px;
     border: 1px solid var(--rule-strong);
     border-radius: 2px;
     background: none;
     color: var(--muted);
     font: 400 11px/18px var(--font-mono);
+    vertical-align: middle;
     cursor: pointer;
     transition:
       border-color 0.15s,
@@ -108,26 +117,23 @@ const imported = importOf(module, true).split(/(\bimport\b|\bfrom\b|\* as\b)/);
 
   .rest {
     display: flex;
+    flex: 1 0 auto;
     flex-wrap: wrap;
     align-items: center;
     gap: var(--s-1) var(--s-2);
-    margin-left: auto;
+    max-width: 100%;
   }
 
   .down {
-    margin-left: var(--s-1);
+    margin-left: auto;
+    padding-left: var(--s-1);
     color: var(--link);
     font: 400 var(--type-status) / 22px var(--font-mono);
     text-decoration: none;
+    white-space: nowrap;
   }
 
   .down:hover {
     color: var(--accent-high);
-  }
-
-  @media (max-width: 40rem) {
-    .rest {
-      margin-left: 0;
-    }
   }
 </style>
