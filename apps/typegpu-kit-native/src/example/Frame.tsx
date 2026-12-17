@@ -13,6 +13,8 @@ interface FrameProps {
   readonly example: Example;
   /** What the example is doing while it loads, then undefined once it is ready. */
   readonly status: string | undefined;
+  /** Compilation progress from 0 to 1, shown as a bar under the status. */
+  readonly progress: number | undefined;
   readonly error: Error | undefined;
   readonly onRestart: () => void;
   /** The bar over the top of the screen. */
@@ -22,7 +24,7 @@ interface FrameProps {
 }
 
 /** The canvas's surroundings: the veil until the example is ready, its error, and the top bar. */
-export function Frame({ example, status, error, onRestart, bar, children }: FrameProps) {
+export function Frame({ example, status, progress, error, onRestart, bar, children }: FrameProps) {
   const insets = useSafeAreaInsets();
   return (
     <View style={styles.screen}>
@@ -33,6 +35,11 @@ export function Frame({ example, status, error, onRestart, bar, children }: Fram
         <Veil example={example} ready={status === undefined}>
           <View style={[styles.cover, { paddingBottom: insets.bottom + 40 }]} pointerEvents="none">
             <Text style={styles.status}>{status}</Text>
+            {progress === undefined ? null : (
+              <View style={styles.track}>
+                <View style={[styles.fill, { width: `${progress * 100}%` }]} />
+              </View>
+            )}
           </View>
         </Veil>
       )}
@@ -148,6 +155,15 @@ const styles = StyleSheet.create({
   poster: { ...StyleSheet.absoluteFill, width: undefined, height: undefined },
   dim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(10, 13, 18, 0.55)' },
   status: { ...fonts.mono, color: colors.text2, fontSize: 13, letterSpacing: 0.5 },
+  track: {
+    width: 120,
+    height: 2,
+    marginTop: 10,
+    borderRadius: 1,
+    overflow: 'hidden',
+    backgroundColor: colors.ruleStrong,
+  },
+  fill: { height: '100%', backgroundColor: colors.accent },
   failure: { alignItems: 'center', gap: 16, padding: 32 },
   message: { color: colors.exception, fontSize: 15, textAlign: 'center' },
   restart: {

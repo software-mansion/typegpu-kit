@@ -48,6 +48,7 @@ function Session({ example, onRestart }: SessionProps) {
     <Frame
       example={example}
       status={loaded.files ? hosted.status : loaded.status}
+      progress={loaded.files ? hosted.progress : undefined}
       error={loaded.error ?? hosted.error ?? cameraError}
       onRestart={onRestart}
       bar={
