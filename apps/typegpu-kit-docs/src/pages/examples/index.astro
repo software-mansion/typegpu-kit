@@ -57,9 +57,24 @@ const total = examples.length;
     <a href="#highlights">Highlights</a>
     <a href="#start">Start from these</a>
     {categories.map(({ name, title }) => <a href={`#${name}`}>{title}</a>)}
+    <button
+      class="explorer-toggle"
+      type="button"
+      aria-expanded="false"
+      aria-controls="example-explorer"
+      data-explorer-toggle
+    >
+      Filter
+    </button>
   </nav>
 
-  <section class="explorer not-content" aria-label="Filter examples" data-explorer>
+  <section
+    id="example-explorer"
+    class="explorer not-content"
+    aria-label="Filter examples"
+    hidden
+    data-explorer
+  >
     <div class="explorer-row">
       <label class="sr-only" for="example-search">Filter examples</label>
       <input
@@ -129,6 +144,7 @@ const total = examples.length;
 
   const root = document.querySelector<HTMLElement>('[data-explorer]');
   if (root) {
+    const toggle = document.querySelector<HTMLButtonElement>('[data-explorer-toggle]')!;
     const input = root.querySelector<HTMLInputElement>('[data-explorer-search]')!;
     const count = root.querySelector<HTMLOutputElement>('[data-explorer-count]')!;
     const clearButton = root.querySelector<HTMLButtonElement>('[data-explorer-clear]')!;
@@ -153,6 +169,12 @@ const total = examples.length;
 
     const total = items.length;
     const selected = new Set<string>();
+
+    const setOpen = (open: boolean, focus = false) => {
+      root.hidden = !open;
+      toggle.setAttribute('aria-expanded', String(open));
+      if (open && focus) input.focus();
+    };
 
     const syncUrl = (query: string) => {
       const url = new URL(location.href);
@@ -206,6 +228,8 @@ const total = examples.length;
 
       count.textContent = `Showing ${shown} of ${total} examples`;
       clearButton.hidden = !filtering;
+      toggle.dataset.active = filtering ? 'true' : 'false';
+      toggle.textContent = filtering ? 'Filter (on)' : 'Filter';
       empty.hidden = shown > 0;
 
       if (writeUrl) syncUrl(query);
@@ -227,7 +251,20 @@ const total = examples.length;
       }
     }
 
+    toggle.addEventListener('click', () =>
+      setOpen(Boolean(root.hidden), matchMedia('(pointer: fine)').matches),
+    );
     input.addEventListener('input', () => apply());
+    root.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return;
+      if (input.value || selected.size > 0) {
+        clear();
+        input.focus();
+      } else {
+        setOpen(false);
+        toggle.focus();
+      }
+    });
     clearButton.addEventListener('click', clear);
     resetButton.addEventListener('click', clear);
 
@@ -240,7 +277,10 @@ const total = examples.length;
       });
     }
 
-    if (initialQuery || selected.size > 0) apply(false);
+    if (initialQuery || selected.size > 0) {
+      setOpen(true);
+      apply(false);
+    }
   }
 </script>
 
@@ -251,6 +291,39 @@ const total = examples.length;
 
   .gallery-nav a[hidden] {
     display: none;
+  }
+
+  .explorer-toggle {
+    margin-left: auto;
+    height: 24px;
+    padding: 0 var(--s-2);
+    border: 1px solid var(--rule-strong);
+    border-radius: 2px;
+    background: transparent;
+    color: var(--muted);
+    font: 400 var(--type-label) / 1 var(--font-mono);
+    cursor: pointer;
+    transition:
+      border-color 0.15s ease,
+      color 0.15s ease,
+      background-color 0.15s ease;
+  }
+
+  .explorer-toggle:hover,
+  .explorer-toggle[aria-expanded='true'] {
+    border-color: var(--accent);
+    color: var(--accent-high);
+  }
+
+  .explorer-toggle[data-active='true'] {
+    border-color: var(--accent);
+    background: var(--accent-low);
+    color: var(--accent-high);
+  }
+
+  .explorer-toggle:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: 1px;
   }
 
   section[hidden] {
