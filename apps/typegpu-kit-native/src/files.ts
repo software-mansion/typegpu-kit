@@ -3,7 +3,9 @@
 // models and HDR images on a runtime of their own
 
 import { images } from '@typegpu/kit';
-import * as gltf from '@typegpu/kit/gltf';
+// Worklets forwards named imports to the runtime that runs a worklet, and captures a namespace
+// import from the JS thread, whose functions that runtime can't call
+import { draco, read as readGlb, type Draco, type DracoModule } from '@typegpu/kit/gltf';
 import * as runtimes from '@typegpu/kit/native/runtimes';
 import { Asset } from 'expo-asset';
 import { File } from 'expo-file-system';
@@ -105,7 +107,7 @@ export const cardFontsOf = () =>
 
 /** What the parser's runtime keeps between files. */
 interface Decoders {
-  draco: Promise<gltf.Draco> | undefined;
+  draco: Promise<Draco> | undefined;
 }
 
 // Worklets holds a runtime weakly, so the parser keeps it alive
@@ -137,9 +139,9 @@ function parsing() {
 function dracoOf(decoders: Decoders) {
   'worklet';
   decoders.draco ??= (
-    require('../vendor/draco/draco_decoder_gltf.js') as () => Promise<gltf.DracoModule>
+    require('../vendor/draco/draco_decoder_gltf.js') as () => Promise<DracoModule>
   )()
-    .then((module) => gltf.draco(module))
+    .then((module) => draco(module))
     .catch((error: unknown) => {
       decoders.draco = undefined;
       throw error;
@@ -155,8 +157,8 @@ function readModel(decoders: Decoders, bytes: ArrayBuffer, asset: Glb | Parts<st
   'worklet';
   const options = asset.kind === 'parts' ? { parts: asset.parts } : {};
   const model = asset.draco
-    ? dracoOf(decoders).then((draco) => gltf.read(bytes, { ...options, draco }))
-    : Promise.resolve(gltf.read(bytes, options));
+    ? dracoOf(decoders).then((decoder) => readGlb(bytes, { ...options, draco: decoder }))
+    : Promise.resolve(readGlb(bytes, options));
   return model.then(({ parts, ...rest }) => ({
     ...rest,
     parts: Object.fromEntries(
