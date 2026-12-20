@@ -3,7 +3,6 @@
  * mounting the panel.
  *
  * @module
- * @unstable
  * @kind tool
  * @platform web
  * @flat

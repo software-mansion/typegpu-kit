@@ -3,7 +3,6 @@
  * GPU.
  *
  * @module
- * @unstable
  * @injects definition its definition's rows, events and starts, for guards, hooks and code written
  * over any rows of the definition; each set's `gpu` members carry its own
  * @binds 1 storage: `state(i)`, the rows

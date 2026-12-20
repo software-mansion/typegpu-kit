@@ -20,7 +20,7 @@ const badges = glanceOf(cardOf(module, modules).facts)
   .filter((fact) => fact.exception || fact.key === 'platform')
   .map((fact) => {
     const value = markdownOf(fact.value).replaceAll('`', '');
-    const named = fact.key === 'stability' || fact.key === 'platform';
+    const named = fact.key === 'platform';
     const full = named ? value : `${fact.label} ${value}`;
     return {
       facet: fact.facet,

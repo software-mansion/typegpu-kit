@@ -3,7 +3,6 @@
  * instead of every item.
  *
  * @module
- * @unstable
  */
 
 import { randf } from '@typegpu/noise';

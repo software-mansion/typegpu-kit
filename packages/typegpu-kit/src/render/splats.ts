@@ -12,7 +12,6 @@
  * native pass compositing.
  *
  * @module
- * @unstable
  * @submits setup Static SOG data in `create` decodes in one setup compute pass; its staging
  * textures and decode pipeline are freed there. `stream` never submits — it records decodes into
  * the caller's `frame.encoder` during `update(frame)`.

@@ -70,10 +70,9 @@ Follow these rules when you add GPU functionality or change a public API. [How t
 
 ### Versioning and contract
 
-- `packages/typegpu-kit/tests/contract.test.ts` snapshots the core declarations in `api/contract.api.md` so public surface changes stay deliberate and visible in review.
-- Keep patch releases additive. While on `0.x`, minor releases may break or reshape APIs when it makes the kit cleaner; update `api/contract.api.md` when they do.
-- Never keep shims, aliases or backwards compatibility for unreleased APIs or in-progress branches: change them cleanly in place.
-- Tag a module `@unstable` in its header while its names or shape are still moving.
+- On `0.x`, patch releases (`0.x.y`) are non-breaking; minor releases (`0.x.0`) may break or change any module or protocol.
+- Keep no shims, aliases or backwards-compatibility layers; update callers in place.
+- `packages/typegpu-kit/tests/contract.test.ts` snapshots core protocol declarations in `api/contract.api.md`; update it when they change.
 
 ### API shape
 

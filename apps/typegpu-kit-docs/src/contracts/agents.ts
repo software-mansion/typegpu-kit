@@ -4,15 +4,7 @@ import { moved } from '../build/moved.ts';
 import { buildIndex, rowsOf } from '../components/site/nav.ts';
 import { moduleById, type ModuleContract } from './contract.ts';
 import { extractContracts, repoRoot } from './extract.ts';
-import {
-  cardOf,
-  factMarkdown,
-  importOf,
-  kinds,
-  optionsMarkdown,
-  UNSTABLE,
-  type FactKey,
-} from './facets.ts';
+import { cardOf, factMarkdown, importOf, kinds, optionsMarkdown, type FactKey } from './facets.ts';
 import { convertPage, frontmatterOf, modulesOf, relink } from './markdown.ts';
 import { textOf } from './signature.ts';
 
@@ -44,7 +36,6 @@ const GLOSSARY = [
   'Each entry links the import to its page and lists factories, purpose and non-default facts.',
   `**kind** describes the module. ${(['cpu', 'shader', 'platform', 'tool'] as const).map((kind) => `${kind} means ${kinds[kind]}`).join('; ')}. By default it is a module that ${kinds.module}.`,
   '**platform** names the supported platform.',
-  `**stability** marks an unstable module, which ${UNSTABLE}.`,
   '**records** lists recording methods and their compute pass, render pass, encoder or frame arguments. **owns** lists resources, **allocates** says when recording allocates, and **lifecycle** lists compilation and cleanup methods.',
   "**injects** describes placeholders filled by `inject()`: hooks and a definition's members, one instance per pipeline, piped as `root.pipe(x.inject())`. An instance's members carry their fill, so one pipeline reads several instances.",
   '**needs** names module arguments. **reads** names modules whose fills the calling pipeline needs. **requires** names device features. **submits** declares independent submissions.',

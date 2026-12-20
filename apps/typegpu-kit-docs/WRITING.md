@@ -9,7 +9,7 @@ The docs serve three readers from one source. **A builder from a scene-graph eng
 - State concrete facts. Keep a measurement only when it directly supports a rule the reader follows. Omit measurement tables and device or test stories.
 - Use no dashes as asides, curly quotes, puffery or exclamation marks. End a Tour, a Build part or a concept page with one line on what you can do now; omit closing summaries elsewhere. Use colons only before lists, code blocks or examples.
 - State platform requirements and constraints. Omit project history and coverage disclaimers. Give the reason for a design in one clause at the place the reader pays its cost ("you write the frame, so you can put anything in it").
-- Say what a release keeps in one place, [Versions](src/content/docs/setup.mdx#versions) on the setup page. A module that may change in any way carries `@unstable` in its header, which its card shows. Add no other stability words to prose.
+- Describe versioning in one place, [Versions](src/content/docs/setup.mdx#versions) on the setup page. Add no stability words to prose.
 - Identifiers in backticks. Write thousands in prose with a space: 4 096. Link another page the first time it comes up.
 - A word the kit uses in a sense of its own gets an entry in `src/components/site/terms.ts`: the word, one sentence a TypeGPU beginner can read and the section that teaches it. The build marks its first use on each page with that sentence, and [How to read the docs](src/content/docs/how-to-read.mdx) lists every word. Don't link a term on first use only to define it.
 - State a rule in full in one home. Elsewhere, say it in a clause and link home. A Tour may repeat a module page, but it may not contradict one. Don't restate the code or the module header.
@@ -81,7 +81,7 @@ Every page ends with its cards under a generated `Reference` heading, in the ord
 ## Look
 
 - Use the home page's near-black ground, grey text and 1 px rules. Pages and figures have no filled panels, gradients, glows or shadows; the site's sidebar glow, header rail and footer horizon stay. Corners are at most 2 px.
-- The accent's blue marks what is live, pointed at, selected or new in the step, with its ice at the brightest; text in the accent reads through `--link`. A figure's categories take the colours `viz.css` maps at its top, one meaning each, such as reads sky and writes amber. Red marks errors, and on a card or a strip an exception to a rule every other module keeps: it submits, it allocates after setup, or its API may still change.
+- The accent's blue marks what is live, pointed at, selected or new in the step, with its ice at the brightest; text in the accent reads through `--link`. A figure's categories take the colours `viz.css` maps at its top, one meaning each, such as reads sky and writes amber. Red marks errors, and on a card or a strip an exception to a rule every other module keeps: it submits or it allocates after setup.
 - Headings use Aeonik 500 with −0.02em spacing. Labels use JetBrains Mono at 11 to 12 px, with a muted note. Join a label to its subject with a hairline and a small dot; the accent when active.
 - Print area fills through the site's 8×8 Bayer dither or `--screen-door` mask, in cells 1 to 4 px across. Numbers use 1 px boxed badges. Show textures and buffers as labelled plates where it helps.
 - Code has no fill and a 2 px left rule. Use the home page's draggable number for a value in code: dotted accent underline, horizontal drag and arrow keys.

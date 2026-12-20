@@ -58,7 +58,6 @@ let installed: GpuDebug | undefined;
  * video frame callbacks define frames. Installing again destroys the preceding installation.
  * Without WebGPU, it installs no patches and the panel remains empty.
  *
- * @unstable
  * @kind tool
  * @platform web
  * @requires timestamp-query optional it asks for it on devices requested after it installs;

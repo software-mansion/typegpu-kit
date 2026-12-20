@@ -63,10 +63,8 @@ const CONTRACT: Record<string, readonly [file: string, ...names: string[]]> = {
 
 const INTRO = `# The contract
 
-Snapshot of the kit's core protocols. \`tests/contract.test.ts\` prints them from the source
-and fails on any unexpected diff so public surface changes stay deliberate in review. Patch
-releases stay additive; 0.x minors may reshape APIs. Update the snapshot with
-\`pnpm vitest run --project='!*(gpu)' -u packages/typegpu-kit/tests/contract.test.ts\`.
+Snapshot of the kit's core protocol declarations, checked by \`tests/contract.test.ts\`.
+Update with \`pnpm vitest run --project='!*(gpu)' -u packages/typegpu-kit/tests/contract.test.ts\`.
 `;
 
 /** The names a top-level statement of a declaration file declares. */
@@ -131,7 +129,10 @@ it('names the same contract as the Versions list', () => {
     join(kit, '../../apps/typegpu-kit-docs/src/content/docs/setup.mdx'),
     'utf8',
   );
-  const list = page.split('## Versions')[1].split('  - how every module behaves')[0];
+  const list = page
+    .split('## Versions')[1]
+    .split('`contract.api.md`:')[1]
+    .split('- module conventions:')[0];
   const names = [...list.matchAll(/`([^`]+)`/g)]
     .map(([, name]) => name)
     .filter((name) => name !== 'passes');
