@@ -9,7 +9,6 @@ import type { Accept, Inject, Produces } from '../inject.ts';
 import { memo, passInto } from '../memo.ts';
 import { onSettle, encoderOf, type Frame, type Outcome } from '../frames.ts';
 import { octDecode, octEncode } from './shading.ts';
-import { randf } from '@typegpu/noise';
 import {
   common,
   d,
@@ -62,7 +61,7 @@ type NormalInput<T> = Accept<
 >;
 
 export interface Options extends CommonOptions {
-  /** Supplies the camera that drew `depth`, which shading's `cameras.current` must match. */
+  /** Supplies the camera that drew `depth`. `ao.at` projects through it even in another pass. */
   readonly camera: cameras.View;
   /**
    * Supplies a sampled depth texture drawn before shading, such as a half-resolution prepass.
@@ -85,7 +84,7 @@ export interface FromOptions extends CommonOptions {
    */
   readonly depthAt: (uv: d.v2f) => number;
   /**
-   * Returns a view position with positive z away from the eye.
+   * Returns a perspective view position with positive z away from the eye.
    * @gpu
    */
   readonly viewPosition: (uv: d.v2f, z: number) => d.v3f;
@@ -172,16 +171,35 @@ const State = d.struct({
 });
 
 const FRAME_OFFSET = d.memoryLayoutOf(State, (s) => s.frame).offset;
-/** Frames before `temporal` repeats its directions. */
-const FRAMES = 16;
+/** Frames before `temporal` repeats its directions, two full cycles of the 3 × 3 strata. */
+const FRAMES = 18;
 /** Steps on each side of a slice. */
 const STEPS = 3;
 /** XeGTAO's defaults: the radius multiplier, the falloff range and the closest sample in texels. */
 const REACH = 1.457;
 const FALLOFF = 0.615;
 const CLOSEST = 1.3;
-/** Eye distances within this share of the distance count as the same surface. */
+/** Eye distances within this share of the distance count as the same surface in `bilateral`. */
 const SAME = 0.03;
+/** Tighter slope-adjusted surface tolerance for the 3 × 3 denoise. */
+const DENOISE_SAME = 0.01;
+/** Maximum single-step depth share where the mirror-pair second difference may bridge a slope. */
+const DENOISE_CAP = 0.07;
+/** Largest finite eye distance stored in `rg16float`, safely below half-float overflow (65 504). */
+const MAX_DISTANCE = 65000;
+/** Rounds a size source dimension up to whole pixels, matching `targets.ts`. */
+const whole = (size: number) => Math.max(1, Math.ceil(size - 1e-6));
+const GOLDEN = 0.6180339887498949;
+/** R2 quasi-random multipliers for temporal sub-stratum rotation and radial shift. */
+const R2_A = 0.7548776662466927;
+const R2_B = 0.5698402909980532;
+/** Opposite neighbour pairs for the mirror-pair slope-aware denoise. */
+const PAIRS = [
+  [1, 0],
+  [0, 1],
+  [1, 1],
+  [1, -1],
+] as const;
 /** The `ao.normal` clear value, outside the octahedral square, marks a missing normal. */
 const UNWRITTEN = 4;
 const HALF_PI = Math.PI / 2;
@@ -202,12 +220,10 @@ const shown = /* @__PURE__ */ bindings.layout({
 const missingAo = /* @__PURE__ */ tgpu.comptime((): never => {
   throw new Error('Share the occlusion (`shared: [occlusion]`) before reading `ao.at`.');
 });
-const visibilityAt = /* @__PURE__ */ tgpu.slot<(uv: d.v2f, distance: number) => number>(
-  (_uv, _distance) => {
-    'use gpu';
-    return missingAo();
-  },
-);
+const occlusionAt = /* @__PURE__ */ tgpu.slot<(position: d.v3f) => number>((_position) => {
+  'use gpu';
+  return missingAo();
+});
 const Facing = d.struct({ normal: d.vec3f });
 
 /**
@@ -224,25 +240,22 @@ export const normal = /* @__PURE__ */ passes.output(d.vec2f, {
   },
   write: (_pixel: unknown, facing) => {
     'use gpu';
-    return octEncode(std.normalize(facing.normal));
+    const len2 = std.dot(facing.normal, facing.normal);
+    if (!(len2 > 1e-12)) return d.vec2f(UNWRITTEN);
+    return octEncode(facing.normal * std.inverseSqrt(len2));
   },
 });
 
 /**
  * Returns the visibility of sky light at a world position, from 0 in a closed crease to 1 in the
- * open. It projects the position through `cameras.current` and blends the 4 nearest texels whose eye
- * distance matches. Where none matches, such as on a translucent surface in front of the opaque
- * one, it returns 1. Call it from shading, such as an `ambient` hook, in a description that shares
- * the occlusion's part.
+ * open. It projects the position through the occlusion's `camera` (or the calling pipeline's
+ * `cameras.current` for `ao.from`) and blends the 4 nearest texels whose eye distance matches.
+ * Where none matches, or outside the prepass frustum, it returns 1. Call it from shading, such as
+ * an `ambient` hook, in a description that shares the occlusion's part.
  */
 export const at = (position: d.v3f) => {
   'use gpu';
-  const view = cameras.current.$;
-  const clip = cameras.toClip(position);
-  if (clip.w <= 0) return d.f32(1);
-
-  const uv = (clip.xy / clip.w) * d.vec2f(0.5, -0.5) + 0.5;
-  return visibilityAt.$(uv, std.dot(position - view.position, cameras.forwardOf(view)));
+  return occlusionAt.$(position);
 };
 
 /**
@@ -271,7 +284,8 @@ const denoiseLayout = tgpu.bindGroupLayout({ raw: { texture: d.texture2d(d.f32) 
  * point) * ao.at(point.position)`, in a description that shares the occlusion's part.
  *
  * @injects hook the visibility sampler for `ao.at`
- * @binds 0 storage, 1 uniform: `ao.at` and the instance sampler read the active region from the state uniform
+ * @binds 0 storage, 1 uniform: `ao.at` and `sampleAt` read the active region from the state uniform
+ * @binds 0 storage, 2 uniform: `ao.at` in a pass whose camera differs from the occlusion's also binds the occlusion's camera
  * @allocates on resize: two textures for a new depth size and the bind groups of its passes; so
  * does a new depth or normal texture
  * @owns targets, bindings with shared parts, 2 or 3 buffers, 2 pipelines, 2 bind groups: the raw and the denoised occlusion;
@@ -279,7 +293,7 @@ const denoiseLayout = tgpu.bindGroupLayout({ raw: { texture: d.texture2d(d.f32) 
  * denoise, with a group each
  * @records `record` after the pass that draws `depth`, before the passes that shade; with
  * `temporal`, a copy advances the frame. While disabled, one pass clears each output.
- * @param options.camera the camera that drew `depth`, which shading's `cameras.current` must match
+ * @param options.camera the camera that drew `depth`, which `ao.at` also projects through
  * @param options.depth the depth drawn before shading, read at every `record`
  * @param options.normal normals from `ao.normal` drawn with `depth`, read at every `record`
  * @param options.region the part of the depth that holds the picture, read at every `record`
@@ -359,9 +373,19 @@ function make(root: TgpuRoot, options: Options | FromOptions, view?: cameras.Vie
     'use gpu';
     const region = state.$.region;
     const texel = uv * region - 0.5;
+    // Keep a half-texel apron so TAA-jittered and MSAA edge fragments still read the border texel
+    if (
+      !(distance > 0) ||
+      !(region.x >= 1 && region.y >= 1) ||
+      texel.x < -1 ||
+      texel.y < -1 ||
+      texel.x > region.x ||
+      texel.y > region.y
+    ) {
+      return d.f32(1);
+    }
     const corner = std.floor(texel);
     const f = texel - corner;
-
     const last = d.vec2i(region) - 1;
 
     let sum = d.f32(0);
@@ -371,7 +395,7 @@ function make(root: TgpuRoot, options: Options | FromOptions, view?: cameras.Vie
         const near = std.clamp(d.vec2i(corner) + d.vec2i(x, y), d.vec2i(), last);
         const stored = std.textureLoad(part.$.occlusion, near, 0).xy;
         const across = (x === 1 ? f.x : 1 - f.x) * (y === 1 ? f.y : 1 - f.y);
-        const weight = across * sameSurface(stored.y, distance);
+        const weight = std.select(d.f32(0), across * sameSurface(stored.y, distance), stored.y > 0);
         sum += stored.x * weight;
         total += weight;
       }
@@ -380,6 +404,17 @@ function make(root: TgpuRoot, options: Options | FromOptions, view?: cameras.Vie
     if (total < 1e-4) return d.f32(1);
     return sum / total;
   };
+
+  const projectAt = (position: d.v3f) => {
+    'use gpu';
+    const eye = cameras.current.$;
+    const clip = cameras.toClip(position);
+    if (!(clip.w > 0 && clip.z >= 0 && clip.z <= clip.w)) return d.f32(1);
+
+    const uv = (clip.xy / clip.w) * d.vec2f(0.5, -0.5) + 0.5;
+    return bilateral(uv, std.dot(position - eye.position, cameras.forwardOf(eye)));
+  };
+  const seen = view ? tgpu.fn([d.vec3f], d.f32)(projectAt).pipe(view.inject()) : projectAt;
 
   const uvAt = (pixel: d.v2i) => {
     'use gpu';
@@ -394,34 +429,50 @@ function make(root: TgpuRoot, options: Options | FromOptions, view?: cameras.Vie
     return std.textureLoad(pictures.$.depth, std.clamp(pixel, d.vec2i(), last), 0);
   };
 
-  const pointAt = (pixel: d.v2i, project: d.v4f, w: d.v2f) => {
+  /** View position in `xyz` and validity (`1` for solid surface, `0` for sky or out of range) in `w`. */
+  const validPointAt = (pixel: d.v2i, project: d.v4f, w: d.v2f) => {
     'use gpu';
-    if (custom !== undefined) return custom.viewPosition(uvAt(pixel), depthAt(pixel));
-    const distance = cameras.distanceOf(cameras.current.$, depthAt(pixel));
-    return placed(d.vec2f(pixel) + 0.5, distance, project, w);
+    const size = d.vec2i(state.$.region);
+    if (pixel.x < 0 || pixel.y < 0 || pixel.x >= size.x || pixel.y >= size.y) {
+      return d.vec4f(0, 0, 0, 0);
+    }
+    const z = depthAt(pixel);
+    if (custom !== undefined) {
+      const uv = uvAt(pixel);
+      const dist = custom.toEye(z, uv);
+      if (!(dist > 0 && dist <= MAX_DISTANCE)) return d.vec4f(0, 0, 0, 0);
+      return d.vec4f(custom.viewPosition(uv, z), 1);
+    }
+    if (cameras.reversed.$ ? z <= 0 : z >= 1) return d.vec4f(0, 0, 0, 0);
+    const dist = cameras.distanceOf(cameras.current.$, z);
+    if (!(dist > 0 && dist <= MAX_DISTANCE)) return d.vec4f(0, 0, 0, 0);
+    return d.vec4f(placed(d.vec2f(pixel) + 0.5, dist, project, w), 1);
   };
 
-  /** The normal from the neighbour on each axis whose depth is nearer the centre's. */
-  const fromDepth = (pixel: d.v2i, center: d.v3f, project: d.v4f, w: d.v2f) => {
+  /** The normal from the valid neighbour on each axis whose depth is nearer the centre's. */
+  const fromDepth = (pixel: d.v2i, center: d.v3f, toEye: d.v3f, project: d.v4f, w: d.v2f) => {
     'use gpu';
-    const last = d.vec2i(state.$.region) - 1;
-    const left = pointAt(pixel - d.vec2i(1, 0), project, w);
-    const right = pointAt(pixel + d.vec2i(1, 0), project, w);
-    const above = pointAt(pixel - d.vec2i(0, 1), project, w);
-    const below = pointAt(pixel + d.vec2i(0, 1), project, w);
+    const left = validPointAt(pixel - d.vec2i(1, 0), project, w);
+    const right = validPointAt(pixel + d.vec2i(1, 0), project, w);
+    const above = validPointAt(pixel - d.vec2i(0, 1), project, w);
+    const below = validPointAt(pixel + d.vec2i(0, 1), project, w);
+    if ((left.w < 0.5 && right.w < 0.5) || (above.w < 0.5 && below.w < 0.5)) {
+      return d.vec3f(toEye);
+    }
 
     const rightward =
-      pixel.x === 0 ||
-      (pixel.x < last.x && std.abs(right.z - center.z) < std.abs(center.z - left.z));
+      left.w < 0.5 || (right.w > 0.5 && std.abs(right.z - center.z) < std.abs(center.z - left.z));
     const downward =
-      pixel.y === 0 ||
-      (pixel.y < last.y && std.abs(below.z - center.z) < std.abs(center.z - above.z));
-    const across = std.select(center - left, right - center, rightward);
-    const down = std.select(center - above, below - center, downward);
-    return std.normalize(std.cross(across, down));
+      above.w < 0.5 || (below.w > 0.5 && std.abs(below.z - center.z) < std.abs(center.z - above.z));
+    const across = std.select(center - left.xyz, right.xyz - center, rightward);
+    const down = std.select(center - above.xyz, below.xyz - center, downward);
+    const face = std.cross(across, down);
+    const len2 = std.dot(face, face);
+    if (!(len2 > 1e-20)) return d.vec3f(toEye);
+    return face * std.inverseSqrt(len2);
   };
 
-  const normalAt = (pixel: d.v2i, center: d.v3f, project: d.v4f, w: d.v2f) => {
+  const normalAt = (pixel: d.v2i, center: d.v3f, toEye: d.v3f, project: d.v4f, w: d.v2f) => {
     'use gpu';
     if (custom !== undefined && custom.normalAt !== undefined) return custom.normalAt(uvAt(pixel));
     if (facing) {
@@ -436,7 +487,7 @@ function make(root: TgpuRoot, options: Options | FromOptions, view?: cameras.Vie
         );
       }
     }
-    return fromDepth(pixel, center, project, w);
+    return fromDepth(pixel, center, toEye, project, w);
   };
 
   /**
@@ -447,20 +498,24 @@ function make(root: TgpuRoot, options: Options | FromOptions, view?: cameras.Vie
     sample: d.v2f,
     center: d.v3f,
     toEye: d.v3f,
+    facingAt: d.v3f,
     low: number,
     project: d.v4f,
     w: d.v2f,
     falloff: d.v2f,
   ) => {
     'use gpu';
-    const pixel = d.vec2i(std.floor(sample));
-    const delta = pointAt(pixel, project, w) - center;
+    // A sample off the region or on sky sees nothing, so leave the horizon low before dividing
+    const hit = validPointAt(d.vec2i(std.floor(sample)), project, w);
+    if (hit.w < 0.5) return d.f32(low);
+    const delta = hit.xyz - center;
     const length = std.length(delta);
-    // A sample off the region sees nothing, so it leaves the horizon low
-    const bounds = state.$.region;
-    const inside = sample.x >= 0 && sample.y >= 0 && sample.x < bounds.x && sample.y < bounds.y;
-    const weight = std.select(0, std.saturate((falloff.x - length) * falloff.y), inside);
-    return std.mix(low, std.dot(delta / std.max(length, 1e-6), toEye), weight);
+    // Reject samples on or below the tangent plane (off-slice integer rounding on grazing planes)
+    if (length <= 1e-6 || length >= falloff.x || std.dot(delta, facingAt) <= length * 2e-3) {
+      return d.f32(low);
+    }
+    const weight = std.saturate((falloff.x - length) * falloff.y);
+    return std.mix(low, std.dot(delta / length, toEye), weight);
   };
 
   const trace = tgpu.fragmentFn({
@@ -478,9 +533,10 @@ function make(root: TgpuRoot, options: Options | FromOptions, view?: cameras.Vie
     let toEye = d.vec3f();
     const reach = settings.$.radius * REACH;
     let spread = d.f32();
+    let clipW = d.f32(1);
     if (custom !== undefined) {
       distance = custom.toEye(z, uv);
-      if (distance <= 0) return d.vec4f(1, 0, 0, 0);
+      if (!(distance > 0 && distance <= MAX_DISTANCE)) return d.vec4f(1, 0, 0, 0);
       center = custom.viewPosition(uv, z);
       toEye = std.normalize(center * -1);
       spread = custom.radiusPixels(distance, uv, reach);
@@ -493,69 +549,97 @@ function make(root: TgpuRoot, options: Options | FromOptions, view?: cameras.Vie
         (eye.viewProjection * d.vec4f(cameras.forwardOf(eye), 0)).w,
       );
       distance = cameras.distanceOf(eye, z);
+      if (!(distance > 0 && distance <= MAX_DISTANCE)) return d.vec4f(1, 0, 0, 0);
       const scale = d.vec2f(2, -2) / (lens * state.$.region);
       project = d.vec4f(scale, d.vec2f(-1, 1) / lens);
       center = placed(position.xy, distance, project, w);
       toEye = std.select(d.vec3f(0, 0, -1), std.normalize(center * -1), w.y > 0);
-      spread = reach / ((w.x + distance * w.y) * scale.x);
+      clipW = w.x + distance * w.y;
+      spread = reach / (clipW * std.min(std.abs(scale.x), std.abs(scale.y)));
     }
-    const facingAt = normalAt(pixel, center, project, w);
-
+    if (!(reach > 0)) return d.vec4f(1, distance, 0, 0);
+    const facingAt = normalAt(pixel, center, toEye, project, w);
     const falloff = d.vec2f(reach, 1 / (FALLOFF * reach));
 
-    if (spread < CLOSEST) return d.vec4f(1, distance, 0, 0);
-    const closest = CLOSEST / spread;
-
-    // Each 3 × 3 block turns its slices through 9 even steps, which the denoise averages. With
-    // `temporal`, every frame turns them all further
-    let spin = d.f32(0.5);
+    // Graeco-Latin 3 × 3 rank-1 lattice: every row and column covers all three thirds of a slice
+    const px = d.u32(position.x);
+    const py = d.u32(position.y);
+    const rank = 3 * ((px + py) % 3) + ((px + 2 * py) % 3);
+    let turn = (d.f32(rank) + 0.5) / 9;
+    let jitter = std.fract(d.f32(rank) * GOLDEN);
     if (temporal) {
-      randf.seed(d.f32(state.$.frame));
-      spin = randf.sample();
-      randf.seed3(d.vec3f(position.xy, d.f32(state.$.frame)));
-    } else randf.seed2(position.xy);
-    const block = d.vec2u(position.xy) % 3;
-    const turn = (d.f32(block.x + block.y * 3) + spin) / 9;
-    const jitter = randf.sample();
-
-    // Fade out for small screen radii, as XeGTAO does
-    let visibility = std.saturate((10 - spread) / 100) * 0.5;
-    for (const slice of tgpu.unroll(std.range(slices))) {
-      const phi = ((slice + turn) / slices) * Math.PI;
-      const direction = d.vec3f(std.cos(phi), std.sin(phi), 0);
-      const omega = d.vec2f(direction.x, -direction.y) * spread;
-
-      const ortho = direction - toEye * std.dot(direction, toEye);
-      const axis = std.normalize(std.cross(ortho, toEye));
-      const projected = facingAt - axis * std.dot(facingAt, axis);
-      const projectedLength = std.length(projected);
-      const cosNormal = std.saturate(std.dot(projected, toEye) / std.max(projectedLength, 1e-6));
-      const n = std.sign(std.dot(ortho, projected)) * std.acos(cosNormal);
-
-      const low0 = std.cos(n + HALF_PI);
-      const low1 = std.cos(n - HALF_PI);
-      let horizon0 = d.f32(low0);
-      let horizon1 = d.f32(low1);
-      for (const step of tgpu.unroll(std.range(STEPS))) {
-        // Offset each step along the golden-ratio sequence, as XeGTAO does
-        const shift = std.fract(jitter + (slice + step * STEPS) * 0.6180339887498949);
-        const s = ((step + shift) / STEPS) * ((step + shift) / STEPS) + closest;
-        const offset = std.round(omega * s);
-        const ahead = position.xy + offset;
-        const behind = position.xy - offset;
-        horizon0 = std.max(horizon0, horizonOf(ahead, center, toEye, low0, project, w, falloff));
-        horizon1 = std.max(horizon1, horizonOf(behind, center, toEye, low1, project, w, falloff));
-      }
-
-      const h0 = n + std.max(-std.acos(horizon1) - n, -HALF_PI);
-      const h1 = n + std.min(std.acos(horizon0) - n, HALF_PI);
-      const arc0 = (cosNormal + 2 * h0 * std.sin(n) - std.cos(2 * h0 - n)) / 4;
-      const arc1 = (cosNormal + 2 * h1 * std.sin(n) - std.cos(2 * h1 - n)) / 4;
-      // XeGTAO eases the projected length towards 1 against darkening on steep slopes
-      visibility += std.mix(projectedLength, 1, 0.05) * (arc0 + arc1);
+      const f = state.$.frame;
+      const slot = (rank + 4 * f) % 9;
+      turn = (d.f32(slot) + std.fract(0.5 + d.f32(f) * R2_A)) / 9;
+      jitter = std.fract(d.f32(slot) * GOLDEN + d.f32(f) * R2_B);
     }
 
-    return d.vec4f(visibility / slices, distance, 0, 0);
+    // Orthonormal tangent basis around `toEye`, so slice azimuths stay uniform off axis
+    const u = std.normalize(d.vec3f(-toEye.z, 0, toEye.x));
+    const v = std.cross(u, toEye);
+    const invVz = 1 / std.min(toEye.z, -1e-4);
+
+    let visSum = d.f32(0);
+    let openSum = d.f32(0);
+    for (const slice of tgpu.unroll(std.range(slices))) {
+      const phi = ((slice + turn) / slices) * Math.PI;
+      const tangent = u * std.cos(phi) + v * std.sin(phi);
+      // Perspective-stretched intersection of the slice plane with the image plane
+      const screenDir = tangent.xy - toEye.xy * (tangent.z * invVz);
+      let omega = d.vec2f();
+      if (custom !== undefined) {
+        omega = d.vec2f(screenDir.x, -screenDir.y) * spread;
+      } else {
+        omega = (screenDir / (project.xy * clipW)) * reach;
+      }
+
+      const a = std.dot(facingAt, toEye);
+      const b = std.dot(facingAt, tangent);
+      const projectedLength = std.length(d.vec2f(a, b));
+      const cosNormal = std.saturate(a / std.max(projectedLength, 1e-6));
+      const n = std.select(d.f32(-1), d.f32(1), b >= 0) * std.acos(cosNormal);
+      const openArc = projectedLength * (cosNormal + n * std.sin(n));
+      openSum += openArc;
+
+      const sliceSpread = std.length(omega);
+      if (sliceSpread < CLOSEST) {
+        visSum += openArc;
+      } else {
+        const closest = CLOSEST / sliceSpread;
+        const low0 = std.cos(n + HALF_PI);
+        const low1 = std.cos(n - HALF_PI);
+        let horizon0 = d.f32(low0);
+        let horizon1 = d.f32(low1);
+        for (const step of tgpu.unroll(std.range(STEPS))) {
+          // Offset each step along the golden-ratio sequence, as XeGTAO does
+          const shift = std.fract(jitter + (slice + step * STEPS) * GOLDEN);
+          const s = ((step + shift) / STEPS) * ((step + shift) / STEPS) + closest;
+          const offset = std.round(omega * s);
+          const ahead = position.xy + offset;
+          const behind = position.xy - offset;
+          horizon0 = std.max(
+            horizon0,
+            horizonOf(ahead, center, toEye, facingAt, low0, project, w, falloff),
+          );
+          horizon1 = std.max(
+            horizon1,
+            horizonOf(behind, center, toEye, facingAt, low1, project, w, falloff),
+          );
+        }
+
+        const h0 = n + std.max(-std.acos(std.clamp(horizon1, -1, 1)) - n, -HALF_PI);
+        const h1 = n + std.min(std.acos(std.clamp(horizon0, -1, 1)) - n, HALF_PI);
+        const arc0 = (cosNormal + 2 * h0 * std.sin(n) - std.cos(2 * h0 - n)) / 4;
+        const arc1 = (cosNormal + 2 * h1 * std.sin(n) - std.cos(2 * h1 - n)) / 4;
+        visSum += projectedLength * (arc0 + arc1);
+      }
+    }
+
+    // Normalize by the slices' unoccluded arcs and fade small screen radii towards 1
+    let rawVis = d.f32(1);
+    if (openSum > 1e-6) rawVis = visSum / openSum;
+    const visibility = std.mix(rawVis, 1, std.saturate((10 - spread) / 100) * 0.5);
+    return d.vec4f(visibility, distance, 0, 0);
   });
 
   const denoise = tgpu.fragmentFn({
@@ -564,20 +648,37 @@ function make(root: TgpuRoot, options: Options | FromOptions, view?: cameras.Vie
   })(({ position }) => {
     'use gpu';
     const pixel = d.vec2i(position.xy);
-    const last = d.vec2i(state.$.region) - 1;
+    const size = d.vec2i(state.$.region);
+    const last = size - 1;
     const middle = std.textureLoad(denoiseLayout.$.raw, pixel, 0).xy;
+    if (!(middle.y > 0)) return d.vec4f(1, 0, 0, 0);
 
-    let sum = d.f32(0);
-    let total = d.f32(0);
-    for (const y of tgpu.unroll([-1, 0, 1])) {
-      for (const x of tgpu.unroll([-1, 0, 1])) {
-        const near = std.clamp(pixel + d.vec2i(x, y), d.vec2i(), last);
-        const stored =
-          x === 0 && y === 0 ? d.vec2f(middle) : std.textureLoad(denoiseLayout.$.raw, near, 0).xy;
-        const weight = sameSurface(stored.y, middle.y);
-        sum += stored.x * weight;
-        total += weight;
-      }
+    const tol = std.max(std.abs(middle.y) * DENOISE_SAME, 1e-4);
+    const cap = std.max(std.abs(middle.y) * DENOISE_CAP, 1e-4);
+    let sum = d.f32(middle.x);
+    let total = d.f32(1);
+    // Weigh opposite pairs by their second difference so grazing flat planes stay smooth
+    // while depth steps reject tightly without reading normals
+    for (const pair of tgpu.unroll(PAIRS)) {
+      const step = d.vec2i(pair[0], pair[1]);
+      const posA = pixel + step;
+      const posB = pixel - step;
+      const inA = posA.x >= 0 && posA.y >= 0 && posA.x <= last.x && posA.y <= last.y;
+      const inB = posB.x >= 0 && posB.y >= 0 && posB.x <= last.x && posB.y <= last.y;
+      const tapA = std.textureLoad(denoiseLayout.$.raw, std.clamp(posA, d.vec2i(), last), 0).xy;
+      const tapB = std.textureLoad(denoiseLayout.$.raw, std.clamp(posB, d.vec2i(), last), 0).xy;
+      const okA = inA && tapA.y > 0;
+      const okB = inB && tapB.y > 0;
+      const diffA = std.abs(tapA.y - middle.y);
+      const diffB = std.abs(tapB.y - middle.y);
+      const second = std.abs(tapA.y + tapB.y - 2 * middle.y);
+      const useSecond = okA && okB && diffA < cap && diffB < cap;
+      const errA = std.select(diffA, std.min(diffA, second), useSecond);
+      const errB = std.select(diffB, std.min(diffB, second), useSecond);
+      const wA = std.select(d.f32(0), std.saturate(2 - errA / tol), okA);
+      const wB = std.select(d.f32(0), std.saturate(2 - errB / tol), okB);
+      sum += tapA.x * wA + tapB.x * wB;
+      total += wA + wB;
     }
 
     const open = std.pow(std.saturate(sum / total), settings.$.power);
@@ -611,8 +712,10 @@ function make(root: TgpuRoot, options: Options | FromOptions, view?: cameras.Vie
 
   const written = { width: 0, height: 0 };
   const measure = () => {
-    const width = Math.max(1, Math.min(full.width, active?.width ?? full.width));
-    const height = Math.max(1, Math.min(full.height, active?.height ?? full.height));
+    const fullW = whole(full.width);
+    const fullH = whole(full.height);
+    const width = Math.min(fullW, whole(active?.width ?? fullW));
+    const height = Math.min(fullH, whole(active?.height ?? fullH));
     if (width === written.width && height === written.height) return;
     state.patch({ region: d.vec2f(width, height) });
     written.width = width;
@@ -662,7 +765,7 @@ function make(root: TgpuRoot, options: Options | FromOptions, view?: cameras.Vie
     part,
 
     sampleAt: bilateral,
-    inject: () => (cfg) => cfg.with(visibilityAt, bilateral),
+    inject: () => (cfg) => cfg.with(occlusionAt, seen),
 
     initAsync: (compile = pipelines.compile) => compile([traced, denoised]),
 
@@ -687,7 +790,7 @@ function make(root: TgpuRoot, options: Options | FromOptions, view?: cameras.Vie
       cleared = false;
       measure();
       const { opening, closing } = profiler.split(timing?.timestampWrites);
-      const below = written.width < full.width || written.height < full.height;
+      const below = written.width < whole(full.width) || written.height < whole(full.height);
 
       const tracePass = encoder.beginRenderPass(into(maps.raw.view, opening));
       if (below) tracePass.setViewport(0, 0, written.width, written.height, 0, 1);
