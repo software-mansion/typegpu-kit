@@ -1,7 +1,6 @@
 import { ao } from '@typegpu/kit';
 import { std, type d } from 'typegpu';
 import { clamp } from '../home/geometry.ts';
-import { seeded } from './svg.ts';
 
 export type Settings = d.Infer<typeof ao.Settings>;
 
@@ -47,8 +46,15 @@ const HALF_PI = Math.PI / 2;
 const GOLDEN = 0.6180339887498949;
 /** The least light the denoise leaves. */
 const LEAST = 0.03;
-/** Eye distances within this share of the distance count as the same surface to the denoise. */
-const SAME = 0.03;
+/** Slope-adjusted surface tolerance and slope cap for the 3 × 3 denoise. */
+const DENOISE_SAME = 0.01;
+const DENOISE_CAP = 0.07;
+const PAIRS = [
+  [1, 0],
+  [0, 1],
+  [1, 1],
+  [1, -1],
+] as const;
 
 /**
  * The eye's height over the ground. The orthographic trace sees the same from any height, and the
@@ -91,6 +97,14 @@ const highest = (steps: readonly Step[], low: number) =>
 /** A side the walk never left, whose horizon is the surface itself. */
 const open = (angle: number): Side => ({ steps: [], highest: undefined, angle });
 
+/** Each pixel's deterministic step offset from the Graeco-Latin 3 × 3 rank-1 lattice. */
+const jitterAt = (px: number, py: number) => {
+  const x = ((px % 3) + 3) % 3;
+  const y = ((py % 3) + 3) % 3;
+  const rank = 3 * ((x + y) % 3) + ((x + 2 * y) % 3);
+  return std.fract(rank * GOLDEN);
+};
+
 export interface Options {
   readonly profile?: readonly Point[];
   readonly settings?: Partial<Settings>;
@@ -114,10 +128,6 @@ export function createProgram({ profile = PROFILE, settings: given }: Options = 
     }
     return profile.at(x < profile[0][0] ? 0 : -1)![1];
   };
-
-  /** Each pixel's random offset for its steps, in its row and the rows above and below it. */
-  const random = seeded(2016);
-  const jitters = Array.from({ length: 3 }, () => Float64Array.from({ length: pixels }, random));
 
   /** The depth prepass: the distance from the eye at each pixel centre. */
   const depth = Float64Array.from({ length: pixels }, (_, i) => EYE - heightAt((i + 0.5) * TEXEL));
@@ -144,13 +154,18 @@ export function createProgram({ profile = PROFILE, settings: given }: Options = 
       : [center[0] - left[0], center[1] - left[1]];
     const length = Math.hypot(across[0], across[1]);
     // The cross product with the screen's other axis, which the cut leaves flat
-    const facing = [across[1] / length, -across[0] / length];
+    const facing: readonly [number, number] = [across[1] / length, -across[0] / length];
     const cosNormal = std.saturate(-facing[1]);
-    return { cosNormal, n: Math.sign(facing[0]) * Math.acos(cosNormal) };
+    return { facing, cosNormal, n: Math.sign(facing[0]) * Math.acos(cosNormal) };
   };
 
   /** `horizonOf`: the cosine of the horizon a sample gives, eased to `low` by XeGTAO's falloff. */
-  const horizonOf = (sample: number, center: readonly [number, number], low: number): Step => {
+  const horizonOf = (
+    sample: number,
+    center: readonly [number, number],
+    facing: readonly [number, number],
+    low: number,
+  ): Step => {
     const at = placed(sample);
     const delta = [at[0] - center[0], at[1] - center[1]];
     const length = Math.hypot(delta[0], delta[1]);
@@ -158,22 +173,24 @@ export function createProgram({ profile = PROFILE, settings: given }: Options = 
     const range = FALLOFF * reach;
     const inside = sample >= 0 && sample < pixels;
     const weight = inside ? std.saturate((reach - length) / range) : 0;
+    const abovePlane = delta[0] * facing[0] + delta[1] * facing[1] > length * 2e-3;
+    const valid = inside && length > 1e-6 && length < reach && abovePlane;
     return {
       pixel: Math.floor(sample),
       at: drawn(at),
       weight,
-      horizon: std.mix(low, -delta[1] / Math.max(length, 1e-6), weight),
+      horizon: valid ? std.mix(low, -delta[1] / length, weight) : low,
     };
   };
 
   /**
-   * The trace's fragment for `pixel`, with one slice turned into the cut. `jitter` is the random
-   * offset of its steps, from 0 to 1, which the trace draws for every pixel.
+   * The trace's fragment for `pixel`, with one slice turned into the cut. `jitter` is the step
+   * offset from 0 to 1, drawn from the 3 × 3 lattice for each pixel.
    */
   const trace = (pixel: number, jitter = 0.5): Trace => {
     const position = pixel + 0.5;
     const center = placed(position);
-    const { cosNormal, n } = normalAt(pixel, center);
+    const { facing, cosNormal, n } = normalAt(pixel, center);
     const low0 = Math.cos(n + HALF_PI);
     const low1 = Math.cos(n - HALF_PI);
 
@@ -191,19 +208,20 @@ export function createProgram({ profile = PROFILE, settings: given }: Options = 
       const shift = std.fract(jitter + step * STEPS * GOLDEN);
       const s = ((step + shift) / STEPS) * ((step + shift) / STEPS) + closest;
       const offset = std.round(spread * s);
-      right.push(horizonOf(position + offset, center, low0));
-      left.push(horizonOf(position - offset, center, low1));
+      right.push(horizonOf(position + offset, center, facing, low0));
+      left.push(horizonOf(position - offset, center, facing, low1));
     }
     const horizon0 = Math.max(low0, ...right.map((step) => step.horizon));
     const horizon1 = Math.max(low1, ...left.map((step) => step.horizon));
 
-    const h0 = n + Math.max(-Math.acos(horizon1) - n, -HALF_PI);
-    const h1 = n + Math.min(Math.acos(horizon0) - n, HALF_PI);
+    const h0 = n + Math.max(-Math.acos(clamp(horizon1, -1, 1)) - n, -HALF_PI);
+    const h1 = n + Math.min(Math.acos(clamp(horizon0, -1, 1)) - n, HALF_PI);
     const arc0 = (cosNormal + 2 * h0 * Math.sin(n) - Math.cos(2 * h0 - n)) / 4;
     const arc1 = (cosNormal + 2 * h1 * Math.sin(n) - Math.cos(2 * h1 - n)) / 4;
-    // The fade for small screen radii, then the slice. The normal lies in the cut, so its
-    // projected length is 1
-    const visibility = std.saturate((10 - spread) / 100) * 0.5 + arc0 + arc1;
+    // Normalize by the slice's unoccluded arc and fade small screen radii towards 1
+    const openArc = cosNormal + n * Math.sin(n);
+    const rawVis = openArc > 1e-6 ? (arc0 + arc1) / openArc : 1;
+    const visibility = std.mix(rawVis, 1, std.saturate((10 - spread) / 100) * 0.5);
 
     return {
       ...base,
@@ -227,21 +245,34 @@ export function createProgram({ profile = PROFILE, settings: given }: Options = 
     },
 
     /**
-     * The denoise at `pixel`: the 3 × 3 traces around it that lie on its surface, averaged, raised
-     * to `power` and never below 0.03. The cut repeats the row above and below, which differ only
-     * in the random offset of their steps.
+     * The denoise at `pixel`: opposite pairs in the 3 × 3 neighbourhood weighed by their second
+     * difference, averaged, raised to `power` and never below 0.03. The cut repeats the row above
+     * and below, which differ only in their lattice offset.
      */
     kept(pixel: number) {
       const middle = depth[pixel];
-      let sum = 0;
-      let total = 0;
-      for (const row of jitters) {
-        for (let x = -1; x <= 1; x++) {
-          const near = clamp(pixel + x, 0, pixels - 1);
-          const weight = std.saturate(2 - Math.abs(depth[near] - middle) / (middle * SAME));
-          sum += trace(near, row[near]).visibility * weight;
-          total += weight;
-        }
+      const tol = Math.max(Math.abs(middle) * DENOISE_SAME, 1e-4);
+      const cap = Math.max(Math.abs(middle) * DENOISE_CAP, 1e-4);
+      let sum = trace(pixel, jitterAt(pixel, 1)).visibility;
+      let total = 1;
+      for (const [dx, dy] of PAIRS) {
+        const ax = pixel + dx;
+        const bx = pixel - dx;
+        const inA = ax >= 0 && ax < pixels;
+        const inB = bx >= 0 && bx < pixels;
+        const dA = depth[clamp(ax, 0, pixels - 1)];
+        const dB = depth[clamp(bx, 0, pixels - 1)];
+        const diffA = Math.abs(dA - middle);
+        const diffB = Math.abs(dB - middle);
+        const second = Math.abs(dA + dB - 2 * middle);
+        const useSecond = inA && inB && diffA < cap && diffB < cap;
+        const errA = useSecond ? Math.min(diffA, second) : diffA;
+        const errB = useSecond ? Math.min(diffB, second) : diffB;
+        const wA = inA ? std.saturate(2 - errA / tol) : 0;
+        const wB = inB ? std.saturate(2 - errB / tol) : 0;
+        if (wA > 0) sum += trace(ax, jitterAt(ax, 1 + dy)).visibility * wA;
+        if (wB > 0) sum += trace(bx, jitterAt(bx, 1 - dy)).visibility * wB;
+        total += wA + wB;
       }
       return Math.max(std.pow(std.saturate(sum / total), settings.power), LEAST);
     },

@@ -73,7 +73,7 @@ scene.record(frame, drawn);
 
 ## The depth it reads
 
-For depth stored differently, `ao.from(root, options)` takes `depthAt`, `viewPosition`, `toEye` and `radiusPixels`, plus `normalAt` and `shared` for what the callbacks read.
+For depth stored differently, `ao.from(root, options)` takes perspective `depthAt`, `viewPosition`, `toEye` and `radiusPixels` callbacks, plus `normalAt` and `shared`.
 
 - Use `depth32float`; `depth16unorm` bands far away, which the trace sees as creases. `scale: 0.5` costs a quarter and keeps contact shadows; `ao.at` blends the 4 nearest texels.
 - Draw a single-sampled prepass, since multisampled depth can't be read, and give `region` for a [resolution scale](/kit/targets/#resolution-scale).
@@ -92,7 +92,7 @@ The trace rebuilds normals from depth, keeping edges sharp but losing thin geome
 | `power`  | `2.2`   | Raises visibility to this power. Higher values darken creases. |
 
 - Set `radius` near the gaps to darken: the domino run uses 2.5 cm. Under a screen texel, a pixel stays open.
-- `slices`, 1 to 3, sets directions per pixel, 3 steps each side, turned through 9 angles per 3 × 3 block; `temporal: true` turns them over 16 frames for [TAA](/kit/taa/).
+- `slices`, 1 to 3, sets directions per pixel with 3 steps each way; `temporal: true` rotates them across frames for [TAA](/kit/taa/).
 
 ## Turning it off
 
@@ -113,10 +113,12 @@ A depth resize replaces both textures at the next `record`, so shading reads `oc
 
 ## What it binds
 
-- A pipeline reading `ao.at` binds a shared texture and a region uniform beside its camera. The trace binds depth, normal, camera, settings and region; the denoise the raw occlusion, settings and region.
-- `occlusion.output`, read each frame, is `rg16float`: visibility in red, eye distance in green, drawn in `occlusion.region`. [Intermediate targets](/kit/finish/#intermediate-targets) shows how to view it.
+- `ao.at` binds a shared texture and state uniform, plus the occlusion's camera when it differs from the pass's.
+- The trace binds depth, normal, camera, settings and state; the denoise binds raw occlusion, settings and state.
+- `occlusion.output` is `rg16float`: visibility in red, eye distance in green, drawn in `occlusion.region`. [Intermediate targets](/kit/finish/#intermediate-targets) shows how to view it.
 
 ## Limits
 
-- Perspective and orthographic cameras work; off-axis projections walk the wrong points. `ao.at` projects through the calling pipeline's camera, so a reflection's mostly reads 1.
-- Only what the prepass drew on screen occludes, and few steps leave closed corners lighter and miss thin occluders under a large radius near the eye.
+- Perspective and orthographic cameras work; off-axis projections walk the wrong points.
+- `ao.at` projects through the occlusion's `camera` and returns 1 outside its frustum (past a half-texel apron). `ao.from` uses the pass's camera.
+- Only what the prepass drew on screen occludes, and few steps leave closed corners lighter or miss thin occluders near the eye.

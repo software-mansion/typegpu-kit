@@ -94,7 +94,13 @@ async function visibilityAt(
 
   const halves = await pixels(root, occlusion.output);
   const middle = (SIZE / 2) * SIZE + SIZE / 2;
-  return { visibility: halves[middle * 2], distance: halves[middle * 2 + 1], view, occlusion };
+  return {
+    visibility: halves[middle * 2],
+    distance: halves[middle * 2 + 1],
+    halves,
+    view,
+    occlusion,
+  };
 }
 
 for (const normals of [false, true]) {
@@ -195,5 +201,182 @@ it('keeps the sky fully visible at an infinite reversed far plane', async () => 
   const sky = await visibilityAt(root, [0, 4, 0], [], false, projection, true);
   expect(sky.visibility).toBe(1);
   expect(sky.distance).toBe(0);
+  root.destroy();
+});
+
+it('keeps wide-FOV walls, grazing floors, depth steps and infinite reversed silhouettes clean', async () => {
+  const root = await gpuRoot();
+
+  // Wide ~109 deg horizontal FOV so x/z approaches 1.4 near screen edges
+  const wide = mat4.perspective(1.33, 16 / 9, 0.1, 100);
+  const front = quad([-40, -20, 0], [80, 0, 0], [0, 40, 0]);
+  const reversed = mat4.perspectiveReverseZ(0.9, 1, 0.1, Infinity);
+  const slab = quad([-1, 0, 1], [2, 0, 0], [0, 0, -2]);
+  const row = Math.floor(SIZE / 2);
+
+  for (const normals of [false, true]) {
+    const edge = await visibilityAt(root, [0, 0, 3], [front], normals, wide);
+    for (const col of [4, SIZE / 2, SIZE - 5]) {
+      const vis = edge.halves[(row * SIZE + col) * 2];
+      expect(vis).toBeGreaterThan(0.98);
+      expect(vis).toBeLessThanOrEqual(1);
+    }
+
+    const sil = await visibilityAt(root, [0, 3, 2], [slab], normals, reversed, true);
+    let sawSolid = false;
+    let sawSky = false;
+    for (let i = 0; i < SIZE * SIZE; i++) {
+      const vis = sil.halves[i * 2];
+      const dist = sil.halves[i * 2 + 1];
+      expect(Number.isFinite(vis)).toBe(true);
+      expect(Number.isFinite(dist)).toBe(true);
+      expect(vis).toBeGreaterThanOrEqual(0.03);
+      expect(vis).toBeLessThanOrEqual(1);
+      if (dist > 0) sawSolid = true;
+      else sawSky = true;
+    }
+    expect(sawSolid && sawSky).toBe(true);
+  }
+
+  // Grazing open floor stays unoccluded; 30 cm depth drop at 10 m does not bleed across the edge
+  const ground = quad([-40, 0, 40], [80, 0, 0], [0, 0, -80]);
+  const grazing = await visibilityAt(root, [0, 0.8, 12], [ground], true, wide);
+  for (let i = 0; i < SIZE * SIZE; i++) {
+    if (grazing.halves[i * 2 + 1] > 0) expect(grazing.halves[i * 2]).toBeGreaterThan(0.95);
+  }
+
+  const foreground = quad([-10, -10, 0], [10, 0, 0], [0, 20, 0]);
+  const background = quad([0, -10, -0.3], [10, 0, 0], [0, 20, 0]);
+  const step = await visibilityAt(root, [0, 0, 10], [foreground, background], true);
+  expect(step.halves[(row * SIZE + (SIZE / 2 - 1)) * 2]).toBeGreaterThan(0.98);
+  root.destroy();
+});
+
+it('projects ao.at through the occlusion camera, rejects off-frustum points and returns 1 while disabled', async () => {
+  const root = await gpuRoot();
+  const overscan = mat4.perspective(0.8, 1, 1.5, 10);
+  overscan[0] /= 1.25;
+  overscan[5] /= 1.25;
+  const { visibility, occlusion } = await visibilityAt(
+    root,
+    [2, 1.5, 2],
+    [floor, wall],
+    true,
+    overscan,
+  );
+
+  const mainView = cameras.custom(root);
+  mainView.write(
+    mat4.lookAt([2, 1.5, 2], [0, 0, 0], [0, 1, 0]),
+    mat4.perspective(0.8, 1, 0.1, 100),
+  );
+
+  const points = [
+    d.vec3f(0.02, 0, 0), // crease at origin
+    d.vec3f(1, 0, 0.5), // open floor
+    d.vec3f(12, 0, -12), // outside XY frustum
+    d.vec3f(1.8, 1.35, 1.8), // before prepass near plane (1.5)
+    d.vec3f(-6, -4.5, -6), // past prepass far plane (10)
+  ];
+  const out = root.createBuffer(d.arrayOf(d.f32, 5)).$usage('storage');
+  const written = out.as('mutable');
+  const kernel = tgpu.computeFn({ workgroupSize: [1] })(() => {
+    'use gpu';
+    const at = [points[0], points[1], points[2], points[3], points[4]];
+    for (let i = 0; i < 5; i++) written.$[i] = ao.at(at[i]);
+  });
+  const shared = bindings.share(root, [occlusion]);
+  root
+    .pipe(mainView.inject())
+    .pipe(shared.inject())
+    .createComputePipeline({ compute: kernel })
+    .with(shared.group())
+    .dispatchWorkgroups(1);
+  const [crease, open, offXy, beforeNear, pastFar] = await out.read();
+
+  expect(crease).toBeCloseTo(visibility, 1);
+  expect(open).toBeGreaterThan(0.98);
+  expect([offXy, beforeNear, pastFar]).toEqual([1, 1, 1]);
+
+  // Disabled from frame 1 (unmeasured region) also returns 1 without invalid clamp bounds
+  const early = targets.create(
+    root,
+    { width: SIZE, height: SIZE },
+    { depth: { format: 'depth32float', sampled: true } },
+  );
+  early.fit();
+  const off = ao.create(root, { camera: mainView, depth: early.depth, enabled: () => false });
+  const encoder = root.createCommandEncoder();
+  off.record(encoder);
+  encoder.submit();
+  const offShared = bindings.share(root, [off]);
+  root
+    .pipe(mainView.inject())
+    .pipe(offShared.inject())
+    .createComputePipeline({ compute: kernel })
+    .with(offShared.group())
+    .dispatchWorkgroups(1);
+  expect((await out.read())[0]).toBe(1);
+  root.destroy();
+});
+
+it('traces an open floor and a corner through ao.from custom callbacks', async () => {
+  const root = await gpuRoot();
+  const near = 0.1;
+  const far = 100;
+  const tanHalf = Math.tan(0.4);
+  const projection = mat4.perspective(0.8, 1, near, far);
+  const view = cameras.custom(root);
+  const early = targets.create(
+    root,
+    { width: SIZE, height: SIZE },
+    { depth: { format: 'depth32float', sampled: true } },
+  );
+  early.fit();
+  const prepass = passes.create(root, { depth: early.depth, camera: view });
+  const drawnFloor = prepass.add(floor as never);
+  const drawnWall = prepass.add(wall as never);
+
+  const occlusion = ao.from(root, {
+    region: { width: SIZE, height: SIZE },
+    shared: [early.depth],
+    depthAt: (uv) => {
+      'use gpu';
+      const p = std.clamp(d.vec2i(uv * SIZE), d.vec2i(), d.vec2i(SIZE - 1));
+      return std.textureLoad(early.depth.$, p, 0);
+    },
+    toEye: (z) => {
+      'use gpu';
+      if (z >= 1) return d.f32(0);
+      return (near * far) / (far - z * (far - near));
+    },
+    viewPosition: (uv, z) => {
+      'use gpu';
+      const dist = (near * far) / (far - z * (far - near));
+      const ndc = uv * d.vec2f(2, -2) + d.vec2f(-1, 1);
+      return d.vec3f(ndc * (tanHalf * dist), dist);
+    },
+    radiusPixels: (dist, _uv, reach) => {
+      'use gpu';
+      return (reach * (SIZE / 2)) / (dist * tanHalf);
+    },
+  });
+  await Promise.all([occlusion.initAsync(), prepass.initAsync()]);
+
+  const measure = async (eye: Vec3, shapes: readonly passes.Drawn[]) => {
+    const up: Vec3 = eye[0] === 0 && eye[2] === 0 ? [0, 0, -1] : [0, 1, 0];
+    view.write(mat4.lookAt(eye, [0, 0, 0], up), projection);
+    const encoder = root.createCommandEncoder();
+    prepass.record(encoder, shapes);
+    occlusion.record(encoder);
+    encoder.submit();
+    const halves = await pixels(root, occlusion.output);
+    return halves[((SIZE / 2) * SIZE + SIZE / 2) * 2];
+  };
+
+  expect(await measure([0, 4, 0], [drawnFloor])).toBeGreaterThan(0.98);
+  const corner = await measure([2, 1.5, 2], [drawnFloor, drawnWall]);
+  expect(corner).toBeLessThan(0.7);
+  expect(corner).toBeGreaterThan(0.03);
   root.destroy();
 });
