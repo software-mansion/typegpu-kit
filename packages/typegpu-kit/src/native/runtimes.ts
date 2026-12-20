@@ -7,7 +7,6 @@
  * workspace.
  *
  * @module
- * @unstable
  * @kind platform
  * @platform native
  */

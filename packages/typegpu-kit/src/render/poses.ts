@@ -6,7 +6,6 @@
  * code compiled with `history.previously`.
  *
  * @module
- * @unstable
  * @injects definition every pose's joints, which the vertices of a kind with a `pose` read, and the
  * plays the verbs write, for a pipeline piped `figures.inject()`
  * @binds 1 storage, 2 uniform: a skinned vertex, every pose's joints, the poses' slots and the

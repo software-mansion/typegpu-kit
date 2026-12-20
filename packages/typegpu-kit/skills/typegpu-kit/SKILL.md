@@ -13,7 +13,7 @@ Read this file before writing GPU code and after compaction. Before each feature
 - Docs: Markdown in [docs](../../docs/index.md). Open each module's page under `../../docs/kit/` before using it; its card lists every option and member. [modules.md](../../docs/modules.md) gives each module's import, factories, options, ownership, recording methods and bindings; search it before the kit's source. Each declaration in `dist/` opens with its page and examples.
 - Examples: [docs/examples](../../docs/examples/README.md) holds every example's source; each exports `createScene` for a host. The harness files its README names are the docs site's, not kit API. Copy an example's modules, frame and file layout, not its look: each picks techniques for its own scene. Before calling a look done, compare it with [the finished look](../../docs/recipes/lit-models.md) and try each stage it adds.
 - TypeGPU itself: the `typegpu` skill, at `node_modules/typegpu/skills/typegpu/SKILL.md` in the project. It ships with TypeGPU and matches the installed version.
-- Versions: [what a release keeps](../../docs/setup.md#versions). A module whose line says **stability** unstable can change in any way in a minor.
+- Versions: [Versions](../../docs/setup.md#versions). On 0.x, patches are non-breaking and minors may change any API.
 
 ## Find it before you build it
 

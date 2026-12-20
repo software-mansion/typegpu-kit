@@ -3,7 +3,6 @@
  * samples views near the camera direction and receives lighting and shadows like a mesh.
  *
  * @module
- * @unstable
  * @injects definition the atlas that `Impostor` and kinds made by `define` read, for a renderer
  * piped `atlas.inject(sampling)`
  * @binds 1 storage: the subject's sphere, in the impostors' renderer's pipelines

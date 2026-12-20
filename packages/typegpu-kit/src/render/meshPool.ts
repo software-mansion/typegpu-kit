@@ -773,7 +773,6 @@ export function roomFor(items: readonly (ModelData | MeshData | Shape | Room)[])
  * coordinates, and 8 for a second uv set with `uvs1`. Skinned models add 8 bytes for joints and
  * weights. Extras add the size of their struct per vertex.
  *
- * @unstable
  * @injects definition the vertices `vertexAt`, `positionAt` and `uv1At` read, the joints and
  * weights `influencesAt` reads, and the boxes `boundsOf` reads
  * @injects member the extras `pool.extra` reads

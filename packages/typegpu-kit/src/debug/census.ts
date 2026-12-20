@@ -2,7 +2,6 @@
  * Counts pipelines, their bindings per stage, and late compiles.
  *
  * @module
- * @unstable
  */
 
 import type { TgpuRoot } from 'typegpu';

@@ -224,8 +224,6 @@ export const moduleContract = z.strictObject({
   usedBy: names,
   /** A copy of an unpublished TypeGPU package, which TypeGPU Kit doesn't edit. */
   vendored: z.boolean().optional(),
-  /** May change in any way in a minor release, from `@unstable`; a vendored module always may. */
-  unstable: z.boolean().optional(),
   /** Imported by name and called without a namespace: `memo(fn)`. */
   flat: z.boolean().optional(),
   /** A named namespace exported by a subpath entry, such as debug's `gpuDebug`. */
@@ -258,7 +256,6 @@ export type TagFacts = Pick<
 > & {
   kind?: Kind | undefined;
   flat: boolean;
-  unstable: boolean;
 };
 
 const codes = (fields: readonly string[]) => fields.map((name) => `\`${name}\``);

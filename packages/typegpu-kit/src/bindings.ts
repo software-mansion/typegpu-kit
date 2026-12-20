@@ -3,7 +3,6 @@
  * accessors. A pipeline reads them through the shared layout you pipe into it.
  *
  * @module
- * @unstable
  * @injects definition each part's accessors, filled from the shared layout
  * @binds 0 storage: each entry adds one binding of the kind its layout declares
  * @allocates on change: one bind group for each new combination of resources

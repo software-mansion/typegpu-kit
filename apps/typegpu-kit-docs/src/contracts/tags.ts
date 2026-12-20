@@ -31,7 +31,6 @@ import {
  * - `@owns <item>, <item>...[: note]` lists created GPU objects and modules, such as
  *   `5 buffers, 3 pipelines, live lists`. The gate checks each against the code.
  * - `@records <note>` gives recording order or other per-frame instructions.
- * - `@unstable` marks a module that may change in any way in a minor release. Its card says so.
  *
  * On factories, `@param <name> <words>` and `@returns <words>` describe arguments and results.
  * On any export, `@hidden` omits it from cards and docs/modules.md. On a field of an options type
@@ -50,7 +49,6 @@ export const tags = [
   'allocates',
   'owns',
   'records',
-  'unstable',
 ] as const;
 
 /** Tags any declaration may carry, which say nothing about the module. */
@@ -168,7 +166,6 @@ export function readTags(found: Doc['tags'], where: string, issues: string[]): T
     binds: [],
     requires: [],
     flat: false,
-    unstable: false,
   };
   const once = new Set<string>();
 
@@ -185,7 +182,6 @@ export function readTags(found: Doc['tags'], where: string, issues: string[]): T
     }
 
     if (name === 'flat') facts.flat = true;
-    if (name === 'unstable') facts.unstable = true;
 
     if (name === 'kind') {
       if (known(kinds, text)) facts.kind = text as Kind;

@@ -7,7 +7,6 @@
  * `tgpu.init({ device: { optionalFeatures } })`; without it, the panel shows CPU times only.
  *
  * @module
- * @unstable
  * @kind tool
  * @platform native
  * @flat

@@ -171,19 +171,6 @@ const into: Record<string, string> = {
       <span class="pill" data-facet="kind" title={capital(kinds[module.kind])} data-pagefind-ignore>
         {module.kind}
       </span>
-      {
-        module.unstable && (
-          <a
-            class="pill"
-            data-facet="exception"
-            href={`${reading}#stability`}
-            title={meanings.stability}
-            data-pagefind-ignore
-          >
-            unstable
-          </a>
-        )
-      }
       <a class="how" href={`${reading}#the-card`} data-pagefind-ignore>How to read this card</a>
     </div>
     {

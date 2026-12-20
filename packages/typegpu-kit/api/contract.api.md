@@ -1,9 +1,7 @@
 # The contract
 
-Snapshot of the kit's core protocols. `tests/contract.test.ts` prints them from the source
-and fails on any unexpected diff so public surface changes stay deliberate in review. Patch
-releases stay additive; 0.x minors may reshape APIs. Update the snapshot with
-`pnpm vitest run --project='!*(gpu)' -u packages/typegpu-kit/tests/contract.test.ts`.
+Snapshot of the kit's core protocol declarations, checked by `tests/contract.test.ts`.
+Update with `pnpm vitest run --project='!*(gpu)' -u packages/typegpu-kit/tests/contract.test.ts`.
 
 ## frames.ts
 

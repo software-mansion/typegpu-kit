@@ -2140,7 +2140,6 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
     if (allocates) contract.allocates = allocates;
     if (platform) contract.platform = platform;
     if (module.pkg.vendored) contract.vendored = true;
-    if (module.pkg.vendored || tagged.unstable) contract.unstable = true;
     if (module.flat || tagged.flat) contract.flat = true;
     if (module.namespaced && module.specifier !== module.pkg.package)
       contract.namespaceExport = true;

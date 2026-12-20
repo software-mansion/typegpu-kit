@@ -1,12 +1,12 @@
 ---
 title: Project setup
-description: Install TypeGPU Kit in an existing Vite or React Native project, read what releases keep and configure coding agents.
+description: Install TypeGPU Kit in an existing Vite or React Native project, check versioning and configure coding agents.
 ---
 
 import { TabItem, Tabs } from '@astrojs/starlight/components';
 import Install from '../../components/site/Install.astro';
 
-[Getting started](/getting-started/#create-a-project)'s initializer writes a ready Vite project. This page adds the kit to an existing project or React Native, states what releases keep and points coding agents at the docs.
+[Getting started](/getting-started/#create-a-project)'s initializer writes a ready Vite project. This page adds the kit to an existing project or React Native, covers versioning and points coding agents at the docs.
 
 ## Install
 
@@ -132,18 +132,15 @@ The [surface page](/kit/web/) draws the first frame on a React Native canvas, an
 
 0.2.0 is a breaking pre-1.0 release that consolidates namespaces, unifies options and updates the pass and frame contracts. [Migrating to 0.2](/migrating-to-0-2/) maps every import and change.
 
-Each kit minor runs on the TypeGPU minor its peer range names. A patch release is additive and changes nothing you call. While on 0.x, a minor release may still reshape APIs, and each release lists its changes:
+Each kit minor runs on the TypeGPU range its peer dependencies name. Patch releases (`0.x.y`) are non-breaking; on `0.x`, minor releases (`0.x.0`) may break or change any module or protocol. Generated WGSL, recorded commands and visual output may change in any release.
 
-- **Core protocols:** tracked in the contract snapshot so changes stay deliberate:
-  - [`frames`](/kit/frames/), `Frame`, `LoopFrame`, `Outcome` and `owner`, with the helpers `Inject`, `Injectable`, `byStage`, `unfilled`, `Checked` and `Accept`
-  - the [drawing contract](/kit/passes/#drawings) of `passes`, including `Drawing`, `Compound`, `Into`, `Built`, `Drawn`, `Output`, `OutputRef` and `passes.output`
-  - `cameras.View`, `cameras.current`, `cameras.project` and the `Camera` schema, along with `Produces`, `FloatTexture`, `Rendered` and `post.Pixel`
-  - `table.Live`, `table.List`, `table.Rows`, `Compile` and `Warmable`, the [hosting](/kit/web/#hosting) types `Scene`, `CreateScene` and `Surface`, and the recorder in [`@typegpu/kit/testing`](/kit/testing/)
-  - how every module behaves: the root comes first and is borrowed, `destroy()` frees only what the factory made, `initAsync()` is optional, and `inject()` can be called any number of times
-- **Modules:** a module's options, defaults, helpers and shader-side hooks of `shading` and `lighting` can evolve between 0.x minors. A lit module of your own targets one kit minor.
-- **Unstable modules:** a module whose card says `unstable` can change in any way, as can `@typegpu/kit/geometry` and `@typegpu/kit/debug`.
+Core protocol declarations are snapshotted in `contract.api.md`:
 
-Generated WGSL, the exact commands a frame records and how a picture looks can change in any release.
+- [`frames`](/kit/frames/), `Frame`, `LoopFrame`, `Outcome` and `owner`, with the helpers `Inject`, `Injectable`, `byStage`, `unfilled`, `Checked` and `Accept`
+- the [drawing contract](/kit/passes/#drawings) of `passes`, including `Drawing`, `Compound`, `Into`, `Built`, `Drawn`, `Output`, `OutputRef` and `passes.output`
+- `cameras.View`, `cameras.current`, `cameras.project` and the `Camera` schema, along with `Produces`, `FloatTexture`, `Rendered` and `post.Pixel`
+- `table.Live`, `table.List`, `table.Rows`, `Compile` and `Warmable`, the [hosting](/kit/web/#hosting) types `Scene`, `CreateScene` and `Surface`, and the recorder in [`@typegpu/kit/testing`](/kit/testing/)
+- module conventions: the root comes first and is borrowed, `destroy()` frees only what the factory made, `initAsync()` is optional, and `inject()` can be called any number of times
 
 ## Coding agents
 

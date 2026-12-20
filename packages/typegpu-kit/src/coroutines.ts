@@ -3,7 +3,6 @@
  * and cancellation.
  *
  * @module
- * @unstable
  * @records Call `run` once per frame while recording to resume coroutines whose waits are complete.
  */
 
