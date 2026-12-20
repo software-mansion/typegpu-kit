@@ -1133,7 +1133,7 @@ The second layout is a portrait of 100 columns and 60 rows, 6 100 dominoes with 
 
 The example darkens the sky light under each domino and in the spirals' gaps with [ambient occlusion](/kit/ao/). Without it, the floor under a domino gets as much sky as open floor, and the dominoes seem to hover.
 
-`ao.create` reads single-sample depth, and the scene's depth has four samples per pixel. So the floor and dominoes draw again into `early`, a half-resolution `depth32float` target. The `ambient` hook multiplies the sky light by `ao.at`, and a 2.5 cm `radius`, a little under the gap between dominoes, darkens only the creases.
+`ao.create` reads single-sample depth, and the scene's depth has four samples per pixel. So the floor and dominoes draw again into `early`, a half-resolution `depth32float` target. The `ambient` hook scales `material.occlusion` by `ao.at`, and a 2.5 cm `radius`, a little under the gap between dominoes, darkens only the creases.
 
 ```ts twoslash title="scene.ts"
 // @filename: ../../packages/typegpu-kit-examples/src/dominoes/scene-tutorial-9.ts
@@ -1149,7 +1149,9 @@ import { ao, lighting, passes, shading, targets } from '@typegpu/kit';
 
 const occludedSky = (material: shading.Material, point: shading.Point) => {
   'use gpu';
-  return shading.hemisphere(material, point) * ao.at(point.position);
+  const open = shading.Material(material);
+  open.occlusion *= ao.at(point.position);
+  return shading.hemisphere(open, point);
 };
 
 // Inside createScene, before the lighting

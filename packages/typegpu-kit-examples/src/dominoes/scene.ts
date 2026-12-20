@@ -74,7 +74,9 @@ const CREASE = 2.5;
 /** Darkens the sky light in creases, such as under each domino and between close ones. */
 const occludedSky = (material: shading.Material, point: shading.Point) => {
   'use gpu';
-  return shading.hemisphere(material, point) * ao.at(point.position);
+  const open = shading.Material(material);
+  open.occlusion *= ao.at(point.position);
+  return shading.hemisphere(open, point);
 };
 
 /** Shows visibility as stored, white in the open and black in a closed crease. */
@@ -234,6 +236,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     picture.repaint();
     const { camera } = VIEWS[values.layout];
     Object.assign(view.goal, { ...camera, target: [...camera.target] });
+    occlusion.reset();
     stopGhost();
     clearing = true;
   };

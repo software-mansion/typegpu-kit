@@ -380,3 +380,113 @@ it('traces an open floor and a corner through ao.from custom callbacks', async (
   expect(corner).toBeGreaterThan(0.03);
   root.destroy();
 });
+
+it('accumulates temporally across panning, clears trails, resets and handles off-center ortho', async () => {
+  const root = await gpuRoot();
+  const early = targets.create(
+    root,
+    { width: SIZE, height: SIZE },
+    {
+      normal: { format: 'rg16float', sampled: true },
+      depth: { format: 'depth32float', sampled: true },
+    },
+  );
+  early.fit();
+
+  const projected: [number, number, number] = [0, 0, 0];
+  const sampleAt = (view: cameras.CustomCamera, point: Vec3, halves: Float16Array) => {
+    expect(view.projectAt(point, projected)).toBe(true);
+    const px = Math.max(0, Math.min(SIZE - 1, Math.floor(projected[0] * SIZE)));
+    const py = Math.max(0, Math.min(SIZE - 1, Math.floor(projected[1] * SIZE)));
+    return { vis: halves[(py * SIZE + px) * 2], px };
+  };
+
+  const view = cameras.custom(root);
+  const perspective = mat4.perspective(0.8, 1, 0.1, 100);
+  const eye: Vec3 = [2, 1.5, 2];
+  const prepass = passes.create(root, {
+    outputs: { normal: { target: early.normal, write: ao.normal } },
+    depth: early.depth,
+    camera: view,
+  });
+  const drawnFloor = prepass.add(floor as never);
+  const drawnWall = prepass.add(wall as never);
+  const occlusion = ao.create(root, { camera: view, depth: early.depth, normal: early.normal });
+  await Promise.all([occlusion.initAsync(), prepass.initAsync()]);
+
+  const render = async (
+    from: Vec3,
+    target: Vec3,
+    projection: Float32Array,
+    shapes: readonly passes.Drawn[],
+  ) => {
+    view.write(mat4.lookAt(from, target, [0, 1, 0]), projection);
+    const encoder = root.createCommandEncoder();
+    prepass.record(encoder, shapes);
+    occlusion.record(encoder);
+    encoder.submit();
+    return pixels(root, occlusion.output);
+  };
+
+  // Stationary convergence
+  let prev = 0;
+  let last = 0;
+  for (let i = 0; i < 12; i++) {
+    prev = last;
+    last = sampleAt(
+      view,
+      [0.02, 0, 0],
+      await render(eye, [0, 0, 0], perspective, [drawnFloor, drawnWall]),
+    ).vis;
+  }
+  expect(last).toBeLessThan(0.7);
+  expect(last).toBeGreaterThan(0.03);
+  expect(Math.abs(last - prev)).toBeLessThan(0.02);
+
+  // Off-center pan shifts the corner well away from screen centre while keeping it darkened
+  let target: Vec3 = [0, 0, 0];
+  let shiftedPx = SIZE / 2;
+  for (let i = 1; i <= 4; i++) {
+    target = [i * 0.15, 0, -i * 0.15];
+    const hit = sampleAt(
+      view,
+      [0.02, 0, 0],
+      await render(eye, target, perspective, [drawnFloor, drawnWall]),
+    );
+    expect(Number.isFinite(hit.vis)).toBe(true);
+    expect(hit.vis).toBeLessThan(0.75);
+    shiftedPx = hit.px;
+  }
+  expect(Math.abs(shiftedPx - SIZE / 2)).toBeGreaterThan(4);
+
+  // Removing the wall clears trails; restoring it with reset() reflects the corner immediately
+  await render(eye, target, perspective, [drawnFloor]);
+  expect(
+    sampleAt(view, [0.02, 0, 0], await render(eye, target, perspective, [drawnFloor])).vis,
+  ).toBeGreaterThan(0.95);
+  occlusion.reset();
+  expect(
+    sampleAt(view, [0.02, 0, 0], await render(eye, target, perspective, [drawnFloor, drawnWall]))
+      .vis,
+  ).toBeLessThan(0.7);
+
+  // Off-center orthographic panning exercises cameras.rayOf world reconstruction
+  const offOrtho = mat4.ortho(-1, 5, -1, 5, 0.1, 100);
+  occlusion.reset();
+  let orthoHalves!: Float16Array;
+  for (let i = 0; i < 6; i++) {
+    orthoHalves = await render(
+      [2 + i * 0.08, 1.5, 2 - i * 0.08],
+      [i * 0.08, 0, -i * 0.08],
+      offOrtho,
+      [drawnFloor, drawnWall],
+    );
+  }
+  const orthoCrease = sampleAt(view, [0.02, 0, 0], orthoHalves).vis;
+  expect(Number.isFinite(orthoCrease)).toBe(true);
+  expect(orthoCrease).toBeLessThan(0.75);
+  expect(orthoCrease).toBeGreaterThan(0.03);
+  expect(sampleAt(view, [1.5, 0, 1], orthoHalves).vis).toBeGreaterThan(0.95);
+
+  root.destroy();
+});

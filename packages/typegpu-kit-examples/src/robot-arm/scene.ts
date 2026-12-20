@@ -61,7 +61,9 @@ const CREASE = 0.25;
 /** Darkens sky light in creases, such as between stacked blocks and round the arm's foot. */
 const occludedSky = (material: shading.Material, point: shading.Point) => {
   'use gpu';
-  return shading.hemisphere(material, point) * ao.at(point.position);
+  const open = shading.Material(material);
+  open.occlusion *= ao.at(point.position);
+  return shading.hemisphere(open, point);
 };
 
 /** World radius of the bulb's disc, which sets how wide the lamp's shadows soften. */

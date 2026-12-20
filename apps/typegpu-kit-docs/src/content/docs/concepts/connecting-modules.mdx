@@ -165,7 +165,9 @@ const occlusion = ao.create(root, { camera: view, depth: early.depth });
 
 const sky = (material: shading.Material, point: shading.Point) => {
   'use gpu';
-  return shading.hemisphere(material, point) * ao.at(point.position);
+  const open = shading.Material(material);
+  open.occlusion *= ao.at(point.position);
+  return shading.hemisphere(open, point);
 };
 const light = lighting.create(root, { shading: { ambient: sky } }); // a callback
 
