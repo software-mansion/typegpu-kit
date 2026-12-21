@@ -32,6 +32,8 @@ export const FluidParams = d.struct({
   emission: d.f32,
   vorticity: d.f32,
   pulse: d.f32,
+  /** The scan's angular velocity about the box's centre, in radians per second. */
+  spin: d.vec3f,
   time: d.f32,
 });
 
@@ -175,6 +177,12 @@ export function createPlumeFluid(
     return std.exp(-SPONGE_RATE * STEP * deep * deep);
   };
 
+  /** The velocity of the scan's own surface, which the air against it shares. */
+  const scanMotion = (position: d.v3f) => {
+    'use gpu';
+    return std.cross(params.$.spin, position);
+  };
+
   const plumeSource = (position: d.v3f) => {
     'use gpu';
     const p = params.$;
@@ -232,7 +240,7 @@ export function createPlumeFluid(
     if (std.any(std.ge(id, count))) return;
     const cell = d.vec3i(id);
     if (std.textureLoad(solidVol.$, cell, 0).y > 0.5) {
-      std.textureStore(advected.write.$, id, d.vec4f(0, 0, 0, 1));
+      std.textureStore(advected.write.$, id, d.vec4f(scanMotion(box.centerOf(id)), 1));
       return;
     }
     const p = params.$;
@@ -323,8 +331,10 @@ export function createPlumeFluid(
     if (std.any(std.ge(id, count))) return;
     const cell = d.vec3i(id);
     const mask = d.u32(std.textureLoad(masks.read.$, cell, 0).x);
+    const world = box.centerOf(id);
+    const scan = scanMotion(world);
     if (mask === ALL_SOLID) {
-      std.textureStore(velocity.write.$, id, d.vec4f());
+      std.textureStore(velocity.write.$, id, d.vec4f(scan, 0));
       return;
     }
     const own = std.textureLoad(pressure.$, cell).x;
@@ -336,13 +346,13 @@ export function createPlumeFluid(
         pressureNear(cell, STEPS[axis * 2 + 1], after, own) -
         pressureNear(cell, STEPS[axis * 2], before, own);
       moved[axis] = moved[axis] - near * 0.5;
-      if (after) moved[axis] = std.min(moved[axis], 0);
-      if (before) moved[axis] = std.max(moved[axis], 0);
+      if (after) moved[axis] = std.min(moved[axis], scan[axis]);
+      if (before) moved[axis] = std.max(moved[axis], scan[axis]);
     }
-    const hullSample = voxelizer.hullNormalAt(box.centerOf(id));
+    const hullSample = voxelizer.hullNormalAt(world);
     const slip = std.smoothstep(0.14, 0.68, hullSample.w);
     if (slip > 0.001) {
-      moved = moved - hullSample.xyz * (std.min(0, std.dot(moved, hullSample.xyz)) * slip);
+      moved = moved - hullSample.xyz * (std.min(0, std.dot(moved - scan, hullSample.xyz)) * slip);
     }
     std.textureStore(velocity.write.$, id, d.vec4f(moved, 0));
   });

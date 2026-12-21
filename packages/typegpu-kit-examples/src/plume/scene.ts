@@ -38,6 +38,8 @@ const RIM_DISTANCE = 1.95;
 const ORBIT = 3;
 /** Degrees a second. */
 const SPIN = 24;
+/** The fastest spin the air follows about each axis, in radians a second. */
+const MOST_SPIN = 14;
 
 const PALETTES = {
   'Gold / Sapphire': { key: d.vec3f(1, 0.72, 0.38), rim: d.vec3f(0.18, 0.52, 1) },
@@ -95,11 +97,11 @@ function placed({ data: { bounds }, diameter, upright }: Scan, yaw: number, pitc
     quatn.fromAxisAngle([0, 1, 0], radians(yaw)),
     quatn.fromAxisAngle([1, 0, 0], radians(pitch)),
   );
-  const [x, y, z, w] = quatn.mul(turn, upright);
-  const center = vec3n.transformQuat(vec3n.lerp(min, max, 0.5), [x!, y!, z!, w!]);
+  const rotation = quatn.mul(turn, upright) as [number, number, number, number];
+  const center = vec3n.transformQuat(vec3n.lerp(min, max, 0.5), rotation);
   return {
     size,
-    rotation: d.vec4f(x!, y!, z!, w!),
+    rotation,
     position: d.vec3f(-center[0]! * size, -center[1]! * size, -center[2]! * size),
   };
 }
@@ -261,6 +263,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Plu
     if (stale()) return next.destroy();
     standing.destroy();
     standing = next;
+    facing = undefined;
     values.objectYaw = 0;
     values.objectPitch = 0;
     turned = true;
@@ -268,6 +271,19 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Plu
 
   let time = 0;
   let pulse = 0;
+  let spin = [0, 0, 0];
+  /** The scan's rotation last frame, unless it has just appeared. */
+  let facing: number[] | undefined;
+  /** Turns the scan to its angles and eases `spin` towards how fast that turned it. */
+  const rotate = (dt: number) => {
+    const { rotation, ...rest } = placed(standing.scan, values.objectYaw, values.objectPitch);
+    const [x, y, z, w] = quatn.mul(rotation, quatn.inverse(facing ?? rotation));
+    facing = rotation;
+    const rate = (2 * Math.sign(w!)) / Math.max(dt, 1e-3);
+    const speed = vec3n.clamp([x! * rate, y! * rate, z! * rate], -MOST_SPIN, MOST_SPIN);
+    spin = vec3n.lerp(spin, speed, 1 - Math.exp(-dt * 18));
+    if (turned) standing.cloud.settings.patch({ ...rest, rotation: d.vec4f(...rotation) });
+  };
   let paused = false;
   const sim = clock.fixedStep({ step: STEP / 2, maxSteps: 2, steady: true });
 
@@ -411,12 +427,12 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Plu
 
       view.update(dt);
       screen.fit();
-      fluid.params.patch({ pulse, time });
+      rotate(dt);
+      fluid.params.patch({ pulse, time, spin: d.vec3f(spin[0]!, spin[1]!, spin[2]!) });
       air.params.patch({ time });
 
       const compute = frame.encoder.beginComputePass({ label: 'plume fluid, light & splat sort' });
       if (turned) {
-        standing.cloud.settings.patch(placed(standing.scan, values.objectYaw, values.objectPitch));
         voxelizer.bake(compute, standing.voxel);
         fluid.updateMasks(compute);
         relit = true;
