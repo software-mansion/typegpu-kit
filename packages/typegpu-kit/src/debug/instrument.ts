@@ -1,79 +1,37 @@
 import { watchFrames } from '../animate.ts';
 import {
-  type GpuResourceUse,
-  meaningfulLabel,
-  pipelineName,
-  pipelineWgsl,
-  trackMetadata,
-  usesOf,
-  usesOfAttachments,
-  usesOfBindGroup,
+  command,
+  type GpuCommand,
+  type InstrumentHooks,
+  nextPass,
+  patchComputePass,
+  patchEncoder,
+  patchRenderPass,
+  patchUploads,
+  type Recording,
+  renderCommand,
+  splitCommand,
+  trackPass,
+  uploadCommand,
+} from './commands.ts';
+import {
+  isTracking,
+  listenForErrors,
+  track,
+  traced,
+  tracesErrors,
+  type TrackOptions,
+  withoutTracking,
 } from './metadata.ts';
 import { patches, type Patch } from './patch.ts';
 import { splitComputePass } from './splitComputePass.ts';
 
-export interface GpuCommand {
-  kind: 'compute' | 'render' | 'copy' | 'upload';
-  name: string;
-  label: string | undefined;
-  /** Names the compute pass a split dispatch came from, by its label. */
-  group: string | undefined;
-  /** Lists the debug groups open around it, outermost first, on its encoder and its pass. */
-  groups: readonly string[];
-  /** Lists those of a split dispatch's `groups` open on its encoder, around the whole pass. */
-  encoderGroups?: readonly string[];
-  /**
-   * Identifies the pass it records, shared by the dispatches of one split compute pass.
-   * Undefined for copies and uploads.
-   */
-  pass: number | undefined;
-  /** Indicates a dispatch timed in its own pass, split from a compute pass. */
-  split: boolean;
-  pipelines: string[];
-  /** Numbers the pipeline of each dispatch in turn, as in `'1 2 2 '`, since names can repeat. */
-  sequence?: string;
-  /** Gives the WGSL of the shader modules its pipelines use, each once. */
-  wgsl: string[];
-  calls: number;
-  uses: GpuResourceUse[];
-  frame: number;
-  start?: bigint;
-  end?: bigint;
-  /**
-   * Indicates whether timestamps were written, dropped because all query sets awaited readback,
-   * or left to the pass's own `timestampWrites`, which leave it untimed. It is unset on devices
-   * without timestamp queries.
-   */
-  timestamps?: 'written' | 'dropped' | 'own';
-}
-
-/** These hooks receive instrumented WebGPU events. The recorder implements them. */
-export interface InstrumentHooks {
-  /** Reports whether the current frame is being captured. */
-  capturing(): boolean;
-  /** Asked as each compute pass begins, so a recorder can split only some frames. */
-  splitComputePasses(): boolean;
-  /** Notes a requested device and whether it has `timestamp-query`. */
-  deviceRequested(timestampQuery: boolean): void;
-  /** Starts a frame at `timestamp`, in milliseconds. */
-  frameStarted(timestamp: number): void;
-  /** Adds `ms` of CPU time under `name` to the current frame. */
-  callbackTimed(name: string, ms: number): void;
-  /** Reports submitted commands before their timestamps arrive. */
-  submitted(commands: GpuCommand[]): void;
-  /**
-   * Reports submitted commands after filling their `start` and `end` times, or without them when
-   * reading the timestamps failed.
-   */
-  timed(commands: GpuCommand[]): void;
-}
-
-export interface InstrumentOptions {
+export interface InstrumentOptions extends TrackOptions {
   /**
    * Selects what starts a frame. `'animation-frame'` wraps `requestAnimationFrame` and video frame
    * callbacks. `'animate'` wraps the frames that the kit's `animate` runs, as on a React Native
    * worker, where the host paces frames. Default `'animation-frame'` where `window` exists,
-   * otherwise `'animate'`.
+   * otherwise `'animate'`. While other instrumentations are installed, theirs holds.
    */
   readonly frames?: 'animation-frame' | 'animate';
 }
@@ -95,12 +53,12 @@ export interface Instrumentation {
   start(hooks: InstrumentHooks): void;
   /**
    * Stops recording new encoders. Passes already begun keep their timestamps and report to their
-   * original hooks after submission. Stops a drive, which rejects.
+   * original hooks after submission. Stops its own drive, which rejects.
    */
   stop(): void;
   /**
    * Runs the page's frames back to back, unpaced by the display, and reports them to `hooks` in
-   * place of the started hooks. Frames run in bursts with timestamps `interval` apart, each burst
+   * place of all started hooks. Frames run in bursts with timestamps `interval` apart, each burst
    * queued on the GPU while the next records, and draw into a texture in place of the canvas's.
    * On the web, the page's animation frame callbacks run in bursts; with `frames: 'animate'`, the
    * kit's `animate` frames do. Requires `start`.
@@ -109,11 +67,10 @@ export interface Instrumentation {
    * frame comes within two seconds, a frame throws or profiling stops
    */
   drive(hooks: InstrumentHooks, options: DriveOptions): Promise<number>;
-  /** Stops and removes the patches. */
+  /** Stops, and removes the patches unless another instrumentation still uses them. */
   [Symbol.dispose](): void;
 }
 
-type PassEncoder = GPUComputePassEncoder | GPURenderPassEncoder;
 type PassDescriptor = GPUComputePassDescriptor | GPURenderPassDescriptor;
 type TimestampSlot = {
   device: GPUDevice;
@@ -139,18 +96,15 @@ type TimestampBatch = {
   passes: GpuCommand[];
   state: 'recording' | 'finished' | 'submitted';
 };
-type EncoderState = {
+type EncoderState = Recording & {
   device: GPUDevice;
   hooks: InstrumentHooks;
-  commands: GpuCommand[];
   batches: TimestampBatch[];
-  /** Debug groups open on the encoder, outermost first. */
-  groups: string[];
 };
 type Driving = {
+  readonly owner: object;
   readonly hooks: InstrumentHooks;
   reject: (error: unknown) => void;
-  live: InstrumentHooks | undefined;
   /** The latest frame `animate` offered, which the drive runs at its own timestamps. */
   run: ((milliseconds: number) => void) | undefined;
   /** The display's latest timestamp, where driven timestamps start. */
@@ -186,41 +140,12 @@ export const requestUntrackedFrame = globalThis.requestAnimationFrame?.bind(glob
 
 const encoders = new WeakMap<GPUCommandEncoder, EncoderState>();
 const commandBuffers = new WeakMap<GPUCommandBuffer, EncoderState>();
-const passes = new WeakMap<PassEncoder, GpuCommand>();
+/** The device of each encoder and command buffer made while errors are traced. */
+const madeOn = new WeakMap<GPUCommandEncoder | GPUCommandBuffer, GPUDevice>();
 const slotPools = new WeakMap<GPUDevice, TimestampSlot[]>();
 const slotsOf = new WeakMap<GPUDevice, TimestampSlot[]>();
 const openSlots = new WeakMap<GPUDevice, TimestampSlot>();
 const liveSlots = new Set<TimestampSlot>();
-
-/** Numbers passes so the dispatches split from one pass share its number. */
-let passCount = 0;
-
-/** Each compute pipeline's number, and that of the pipeline each compute pass has set. */
-const numbers = new WeakMap<GPUComputePipeline, string>();
-const dispatching = new WeakMap<PassEncoder, string>();
-let pipelineCount = 0;
-
-function command(
-  kind: GpuCommand['kind'],
-  name: string,
-  label?: string,
-  group?: string,
-): GpuCommand {
-  return {
-    kind,
-    name,
-    label: meaningfulLabel(label),
-    group: meaningfulLabel(group),
-    groups: [],
-    pass: undefined,
-    split: false,
-    pipelines: [],
-    wgsl: [],
-    calls: 0,
-    uses: [],
-    frame: 0,
-  };
-}
 
 function timeable(state: EncoderState, descriptor: PassDescriptor | undefined): boolean {
   return !descriptor?.timestampWrites && state.device.features.has('timestamp-query');
@@ -242,14 +167,16 @@ function acquireSlot({ device, hooks }: EncoderState): TimestampSlot | undefined
     device,
     hooks,
     querySet: device.createQuerySet({ type: 'timestamp', count: passesPerSlot * 2 }),
-    resolve: device.createBuffer({
-      size,
-      usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC,
-    }),
-    readback: device.createBuffer({
-      size,
-      usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
-    }),
+    ...withoutTracking(() => ({
+      resolve: device.createBuffer({
+        size,
+        usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC,
+      }),
+      readback: device.createBuffer({
+        size,
+        usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+      }),
+    })),
     passes: [],
     batches: [],
     closed: false,
@@ -432,21 +359,25 @@ function withTimestamps<D extends PassDescriptor>(
   };
 }
 
-function trackPass<P extends PassEncoder>(state: EncoderState, entry: GpuCommand, pass: P): P {
-  state.commands.push(entry);
-  passes.set(pass, entry);
-  return pass;
-}
-
 function beginComputePass(
   state: EncoderState,
   descriptor: GPUComputePassDescriptor,
   next: (descriptor: GPUComputePassDescriptor) => GPUComputePassEncoder,
 ) {
-  const entry = command('compute', 'compute pass', descriptor.label);
-  entry.groups = state.groups.slice();
-  entry.pass = ++passCount;
-  return trackPass(state, entry, next(withTimestamps(state, entry, descriptor)));
+  const split = state.hooks.splitComputePasses();
+  if (split && timeable(state, descriptor)) return beginSplitPass(state, descriptor, next);
+
+  // A capture lists the dispatches of a pass it cannot time apart too
+  const divided = split && state.capturing();
+  const outer = state.groups.slice();
+  const entry = divided
+    ? splitCommand(descriptor.label, nextPass(), outer)
+    : {
+        ...command('compute', 'compute pass', descriptor.label),
+        groups: outer,
+        pass: nextPass(),
+      };
+  return trackPass(state, entry, next(withTimestamps(state, entry, descriptor)), divided);
 }
 
 function beginSplitPass(
@@ -454,101 +385,61 @@ function beginSplitPass(
   descriptor: GPUComputePassDescriptor,
   next: (descriptor: GPUComputePassDescriptor) => GPUComputePassEncoder,
 ) {
-  const pass = ++passCount;
+  const pass = nextPass();
   const outer = state.groups.slice();
   return splitComputePass(descriptor.label ?? '', (label, groups) => {
-    const entry = command('compute', 'compute pass', undefined, label);
-    entry.groups = [...outer, ...groups];
-    entry.encoderGroups = outer;
-    entry.pass = pass;
-    entry.split = true;
+    const entry = splitCommand(label, pass, outer, groups);
     return trackPass(state, entry, next(withTimestamps(state, entry, {})));
   });
 }
 
-function countCall(pass: PassEncoder) {
-  const entry = passes.get(pass);
-  if (!entry) return;
-  entry.calls++;
-  const number = dispatching.get(pass);
-  if (number) entry.sequence = (entry.sequence ?? '') + number;
+/** Finds the pass an error message names by its label. */
+function blamed(commands: readonly GpuCommand[], message: string) {
+  for (const { label, group, pipelines } of commands) {
+    const pass = label ?? group;
+    if (pass && message.includes(`"${pass}"`)) {
+      return { pass, ...(pipelines.length > 0 && { pipeline: pipelines.join(' + ') }) };
+    }
+  }
+  return {};
 }
 
-function addPipeline(
-  pass: PassEncoder,
-  pipeline: GPUComputePipeline | GPURenderPipeline,
-  capturing: boolean | undefined,
-) {
-  const entry = passes.get(pass);
-  if (!entry) return;
-  const name = pipelineName(pipeline);
-  if (!entry.pipelines.includes(name)) entry.pipelines.push(name);
-  // Only a capture shows the WGSL
-  if (!capturing) return;
-  for (const code of pipelineWgsl(pipeline)) {
-    if (!entry.wgsl.includes(code)) entry.wgsl.push(code);
-  }
+/** Reports to all of `started`, recording what any of them asks for. */
+function fanOut(started: readonly InstrumentHooks[]): InstrumentHooks | undefined {
+  if (started.length < 2) return started[0];
+  return {
+    capturing: () => started.some((hooks) => hooks.capturing()),
+    splitComputePasses: () => started.some((hooks) => hooks.splitComputePasses()),
+    deviceRequested(timestampQuery) {
+      for (const hooks of started) hooks.deviceRequested(timestampQuery);
+    },
+    frameStarted(timestamp) {
+      for (const hooks of started) hooks.frameStarted(timestamp);
+    },
+    callbackTimed(name, ms) {
+      for (const hooks of started) hooks.callbackTimed(name, ms);
+    },
+    submitted(commands) {
+      for (const hooks of started) hooks.submitted(commands);
+    },
+    timed(commands) {
+      for (const hooks of started) hooks.timed(commands);
+    },
+  };
 }
 
-/** The encoder's state while its frame is captured, which records copies. */
-function captured(encoder: GPUCommandEncoder): EncoderState | undefined {
-  const state = encoders.get(encoder);
-  return state?.hooks.capturing() ? state : undefined;
+/** The patches of this runtime, whose WebGPU prototypes every instrumentation shares. */
+interface Installation {
+  users: number;
+  start(owner: object, hooks: InstrumentHooks): void;
+  stop(owner: object, reason: string): void;
+  drive(owner: object, hooks: InstrumentHooks, options: DriveOptions): Promise<number>;
+  uninstall(): void;
 }
 
-const copy = (name: string, ...uses: GpuResourceUse[][]): GpuCommand => ({
-  ...command('copy', name),
-  uses: uses.flat(),
-});
+let installation: Installation | undefined;
 
-// Track installation globally because WebGPU prototypes are global
-let instrumented = false;
-let untracked = 0;
-
-/**
- * Runs `fn` without recording the encoders it creates or the uploads it makes, so a panel drawing
- * with WebGPU on the profiled runtime stays out of its own measurements.
- */
-export function withoutTracking<T>(fn: () => T): T {
-  untracked++;
-  try {
-    return fn();
-  } finally {
-    untracked--;
-  }
-}
-
-/**
- * Installs WebGPU prototype patches without starting recording. Call this before requesting a
- * device. It requests `timestamp-query` and tracks pipeline names, bind groups, views and shader
- * modules even while stopped. `finish` and `submit` keep reporting passes timed before a stop.
- * Other patched calls run their original method when recording is stopped.
- *
- * After `start`, it times passes, derives names from pipelines and reports frames, submissions
- * and timings to hooks. Without WebGPU, it installs no patches and reports nothing. Only one
- * instrumentation can be installed per runtime at a time; dispose of it before installing another.
- * On a React Native worker, install it on that runtime: each runtime has its own WebGPU
- * prototypes.
- *
- * @returns patches you start with hooks, and dispose of to remove
- */
-export function instrument(options: InstrumentOptions = {}): Instrumentation {
-  if (typeof GPUCommandEncoder === 'undefined') {
-    return {
-      start() {},
-      stop() {},
-      drive: () => Promise.reject(new Error('WebGPU is unavailable.')),
-      [Symbol.dispose]() {},
-    };
-  }
-  if (instrumented) {
-    throw new Error(
-      'Dispose of the existing WebGPU instrumentation before installing another instance.',
-    );
-  }
-  instrumented = true;
-  const frames = options.frames ?? (typeof window === 'undefined' ? 'animate' : 'animation-frame');
-  let disposed = false;
+function install(frames: 'animation-frame' | 'animate'): Installation {
   const { patch, restore } = patches();
 
   // Use the original encoder method to keep timestamp copies out of recorded commands
@@ -560,6 +451,8 @@ export function instrument(options: InstrumentOptions = {}): Instrumentation {
     size: number,
   ) => undefined;
 
+  const reporting = new Map<object, InstrumentHooks>();
+  // What new encoders report to: all started hooks, or a drive's alone
   let hooks: InstrumentHooks | undefined;
   let timestampQuery: boolean | undefined;
   const active = () => hooks !== undefined;
@@ -618,7 +511,7 @@ export function instrument(options: InstrumentOptions = {}): Instrumentation {
   function endDrive(drive: Driving, error?: unknown) {
     if (driving !== drive) return;
     driving = undefined;
-    hooks = drive.live;
+    hooks = fanOut([...reporting.values()]);
     if (requestFrame) releaseHeld();
     for (const texture of standIns.values()) texture.destroy();
     standIns.clear();
@@ -743,23 +636,6 @@ export function instrument(options: InstrumentOptions = {}): Instrumentation {
     hooks?.deviceRequested(timestampQuery);
   }
 
-  /** The pass's command while its frame is captured, which records what the pass uses. */
-  function capturedPass(pass: PassEncoder): GpuCommand | undefined {
-    return hooks?.capturing() ? passes.get(pass) : undefined;
-  }
-
-  function recordUpload(name: string, target: GPUBuffer | GPUTexture) {
-    if (untracked > 0 || !hooks?.capturing()) return;
-    hooks.submitted([{ ...command('upload', name), uses: usesOf(target, 'write') }]);
-  }
-
-  function tracked(encoder: GPUCommandEncoder): EncoderState | undefined {
-    const state = encoders.get(encoder);
-    return state?.hooks === hooks ? state : undefined;
-  }
-
-  trackMetadata(patch);
-
   // Driven frames draw into a texture of the canvas's size and configuration in place of the
   // canvas's own, so the browser doesn't hand the canvas's texture between the GPU and the screen
   // for each of them. The screen shows the last frame before the drive until it ends
@@ -775,13 +651,15 @@ export function instrument(options: InstrumentOptions = {}): Instrumentation {
         let texture = standIns.get(self);
         if (!texture || texture.width !== width || texture.height !== height) {
           texture?.destroy();
-          texture = configuration.device.createTexture({
-            label: 'driven canvas',
-            size: [width, height],
-            format: configuration.format,
-            usage: configuration.usage ?? GPUTextureUsage.RENDER_ATTACHMENT,
-            viewFormats: configuration.viewFormats ?? [],
-          });
+          texture = withoutTracking(() =>
+            configuration.device.createTexture({
+              label: 'driven canvas',
+              size: [width, height],
+              format: configuration.format,
+              usage: configuration.usage ?? GPUTextureUsage.RENDER_ATTACHMENT,
+              viewFormats: configuration.viewFormats ?? [],
+            }),
+          );
           standIns.set(self, texture);
         }
         return texture;
@@ -850,89 +728,49 @@ export function instrument(options: InstrumentOptions = {}): Instrumentation {
     );
   }
 
-  whileActive(GPUDevice.prototype, 'createCommandEncoder', (self, args, next) => {
-    const encoder = next(...args);
-    knowTimestamps(self);
-    if (hooks && untracked === 0) {
-      encoders.set(encoder, { device: self, hooks, commands: [], batches: [], groups: [] });
-      lastDevice = self;
-    }
-    return encoder;
-  });
+  patch(
+    GPUDevice.prototype,
+    'createCommandEncoder',
+    (self, args, next) => {
+      const encoder = next(...args);
+      knowTimestamps(self);
+      listenForErrors(self);
+      if (tracesErrors(self)) madeOn.set(encoder, self);
+      if (hooks && isTracking()) {
+        const current = hooks;
+        encoders.set(encoder, {
+          device: self,
+          hooks: current,
+          capturing: () => current.capturing(),
+          commands: [],
+          batches: [],
+          groups: [],
+        });
+        lastDevice = self;
+      }
+      return encoder;
+    },
+    () => active() || tracesErrors(),
+  );
 
   whileActive(GPUCommandEncoder.prototype, 'beginComputePass', (self, [descriptor = {}], next) => {
-    const state = tracked(self);
-    if (!state) return next(descriptor);
-
-    if (state.hooks.splitComputePasses() && timeable(state, descriptor)) {
-      return beginSplitPass(state, descriptor, next);
-    }
-
-    return beginComputePass(state, descriptor, next);
+    const state = encoders.get(self);
+    return state ? beginComputePass(state, descriptor, next) : next(descriptor);
   });
 
   whileActive(GPUCommandEncoder.prototype, 'beginRenderPass', (self, [descriptor], next) => {
-    const state = tracked(self);
+    const state = encoders.get(self);
     if (!state) return next(descriptor);
 
-    const entry = command('render', 'render pass', descriptor.label);
-    entry.groups = state.groups.slice();
-    entry.pass = ++passCount;
-    if (state.hooks.capturing()) entry.uses = usesOfAttachments(descriptor);
-
+    const entry = renderCommand(state, descriptor);
     return trackPass(state, entry, next(withTimestamps(state, entry, descriptor)));
   });
 
-  whileActive(GPUCommandEncoder.prototype, 'pushDebugGroup', (self, [group], next) => {
-    tracked(self)?.groups.push(group);
-    return next(group);
-  });
-
-  whileActive(GPUCommandEncoder.prototype, 'popDebugGroup', (self, args, next) => {
-    tracked(self)?.groups.pop();
-    return next(...args);
-  });
-
-  // Optional chaining skips building the copy's command unless its frame is captured
-  whileActive(GPUCommandEncoder.prototype, 'copyBufferToBuffer', (self, args, next) => {
-    captured(self)?.commands.push(
-      copy(
-        'copyBufferToBuffer',
-        usesOf(args[0], 'read'),
-        usesOf((typeof args[1] === 'number' ? args[2] : args[1]) as GPUBuffer, 'write'),
-      ),
-    );
-    return next(...args);
-  });
-
-  whileActive(GPUCommandEncoder.prototype, 'copyBufferToTexture', (self, args, next) => {
-    captured(self)?.commands.push(
-      copy('copyBufferToTexture', usesOf(args[0].buffer, 'read'), usesOf(args[1].texture, 'write')),
-    );
-    return next(...args);
-  });
-
-  whileActive(GPUCommandEncoder.prototype, 'copyTextureToBuffer', (self, args, next) => {
-    captured(self)?.commands.push(
-      copy('copyTextureToBuffer', usesOf(args[0].texture, 'read'), usesOf(args[1].buffer, 'write')),
-    );
-    return next(...args);
-  });
-
-  whileActive(GPUCommandEncoder.prototype, 'copyTextureToTexture', (self, args, next) => {
-    captured(self)?.commands.push(
-      copy(
-        'copyTextureToTexture',
-        usesOf(args[0].texture, 'read'),
-        usesOf(args[1].texture, 'write'),
-      ),
-    );
-    return next(...args);
-  });
-
-  whileActive(GPUCommandEncoder.prototype, 'clearBuffer', (self, args, next) => {
-    captured(self)?.commands.push(copy('clearBuffer', usesOf(args[0], 'write')));
-    return next(...args);
+  patchEncoder(whileActive, GPUCommandEncoder.prototype, (encoder) => encoders.get(encoder));
+  patchComputePass(whileActive, GPUComputePassEncoder.prototype);
+  patchRenderPass(whileActive, GPURenderPassEncoder.prototype);
+  patchUploads(whileActive, GPUQueue.prototype, (name, target) => {
+    if (isTracking() && hooks?.capturing()) hooks.submitted([uploadCommand(name, target)]);
   });
 
   // Resolve passes timed before a stop even while profiling is stopped, so submission releases
@@ -956,98 +794,29 @@ export function instrument(options: InstrumentOptions = {}): Instrumentation {
       );
     }
 
-    const buffer = next(...args);
+    const device = madeOn.get(self);
+    const run = () => next(...args);
+    const buffer = device
+      ? traced(device, 'finish', run, (message) => blamed(state?.commands ?? [], message))
+      : run();
+    if (device) madeOn.set(buffer, device);
     if (state) commandBuffers.set(buffer, state);
     return buffer;
-  });
-
-  whileActive(GPUComputePassEncoder.prototype, 'setPipeline', (self, [pipeline], next) => {
-    const number = numbers.get(pipeline) ?? `${++pipelineCount} `;
-    numbers.set(pipeline, number);
-    dispatching.set(self, number);
-    addPipeline(self, pipeline, hooks?.capturing());
-    return next(pipeline);
-  });
-
-  whileActive(GPURenderPassEncoder.prototype, 'setPipeline', (self, [pipeline], next) => {
-    addPipeline(self, pipeline, hooks?.capturing());
-    return next(pipeline);
-  });
-
-  for (const Pass of [GPUComputePassEncoder, GPURenderPassEncoder] as const) {
-    whileActive(Pass.prototype as PassEncoder, 'setBindGroup', (self, args, next) => {
-      capturedPass(self)?.uses.push(...usesOfBindGroup(args[1]));
-      return next(...args);
-    });
-  }
-
-  whileActive(GPUComputePassEncoder.prototype, 'dispatchWorkgroups', (self, args, next) => {
-    countCall(self);
-    return next(...args);
-  });
-
-  whileActive(GPUComputePassEncoder.prototype, 'dispatchWorkgroupsIndirect', (self, args, next) => {
-    countCall(self);
-    capturedPass(self)?.uses.push(...usesOf(args[0], 'read'));
-    return next(...args);
-  });
-
-  whileActive(GPURenderPassEncoder.prototype, 'setVertexBuffer', (self, args, next) => {
-    capturedPass(self)?.uses.push(...usesOf(args[1], 'read'));
-    return next(...args);
-  });
-
-  whileActive(GPURenderPassEncoder.prototype, 'setIndexBuffer', (self, args, next) => {
-    capturedPass(self)?.uses.push(...usesOf(args[0], 'read'));
-    return next(...args);
-  });
-
-  whileActive(GPURenderPassEncoder.prototype, 'draw', (self, args, next) => {
-    countCall(self);
-    return next(...args);
-  });
-
-  whileActive(GPURenderPassEncoder.prototype, 'drawIndexed', (self, args, next) => {
-    countCall(self);
-    return next(...args);
-  });
-
-  whileActive(GPURenderPassEncoder.prototype, 'drawIndirect', (self, args, next) => {
-    countCall(self);
-    capturedPass(self)?.uses.push(...usesOf(args[0], 'read'));
-    return next(...args);
-  });
-
-  whileActive(GPURenderPassEncoder.prototype, 'drawIndexedIndirect', (self, args, next) => {
-    countCall(self);
-    capturedPass(self)?.uses.push(...usesOf(args[0], 'read'));
-    return next(...args);
-  });
-
-  whileActive(GPURenderPassEncoder.prototype, 'executeBundles', (self, args, next) => {
-    countCall(self);
-    return next(...args);
-  });
-
-  whileActive(GPUQueue.prototype, 'writeBuffer', (_self, args, next) => {
-    recordUpload('writeBuffer', args[0]);
-    return next(...args);
-  });
-
-  whileActive(GPUQueue.prototype, 'writeTexture', (_self, args, next) => {
-    recordUpload('writeTexture', args[0].texture);
-    return next(...args);
-  });
-
-  whileActive(GPUQueue.prototype, 'copyExternalImageToTexture', (_self, args, next) => {
-    recordUpload('copyExternalImageToTexture', args[1].texture);
-    return next(...args);
   });
 
   patch(GPUQueue.prototype, 'submit', (_self, [buffers], next) => {
     // Read an iterable once, and hand the queue the array read
     const list = Array.isArray(buffers) ? buffers : [...buffers];
-    const result = next(list);
+    const device = list.map((buffer) => madeOn.get(buffer)).find((each) => each !== undefined);
+    const run = () => next(list);
+    const result = device
+      ? traced(device, 'submit', run, (message) =>
+          blamed(
+            list.flatMap((buffer) => commandBuffers.get(buffer)?.commands ?? []),
+            message,
+          ),
+        )
+      : run();
 
     for (const buffer of list) {
       const state = commandBuffers.get(buffer);
@@ -1065,24 +834,27 @@ export function instrument(options: InstrumentOptions = {}): Instrumentation {
   });
 
   return {
-    start(started) {
-      if (driving) driving.live = started;
-      else hooks = started;
-      if (timestampQuery !== undefined) started.deviceRequested(timestampQuery);
+    users: 0,
+    start(owner, starting) {
+      reporting.set(owner, starting);
+      if (!driving) hooks = fanOut([...reporting.values()]);
+      if (timestampQuery !== undefined) starting.deviceRequested(timestampQuery);
     },
-    stop() {
-      if (driving)
-        endDrive(driving, new Error('Profiling stopped before the requested frames finished.'));
-      hooks = undefined;
+    stop(owner, reason) {
+      if (!reporting.delete(owner)) return;
+      if (driving?.owner === owner) endDrive(driving, new Error(reason));
+      else if (!driving) hooks = fanOut([...reporting.values()]);
     },
-    drive(measuring, driveOptions) {
-      if (!hooks) return Promise.reject(new Error('Start profiling before driving frames.'));
+    drive(owner, measuring, driveOptions) {
+      if (!reporting.has(owner)) {
+        return Promise.reject(new Error('Start profiling before driving frames.'));
+      }
       if (driving) return Promise.reject(new Error('Frames are already being driven.'));
 
       const drive: Driving = {
+        owner,
         hooks: measuring,
         reject: ignore,
-        live: hooks,
         run: undefined,
         now: undefined,
       };
@@ -1099,15 +871,64 @@ export function instrument(options: InstrumentOptions = {}): Instrumentation {
           };
       return Promise.race([runDrive(drive, driveOptions, frame), stopped]);
     },
-    [Symbol.dispose]() {
-      if (disposed) return;
-      disposed = true;
-      if (driving) endDrive(driving, new Error('The instrumentation was disposed.'));
-      hooks = undefined;
+    uninstall() {
       if (frames === 'animate') watchFrames(undefined);
       releaseSlots();
       restore();
-      instrumented = false;
+    },
+  };
+}
+
+/**
+ * Installs WebGPU prototype patches without starting recording. Call this before requesting a
+ * device. It requests `timestamp-query` and tracks pipeline names, bind groups, views and shader
+ * modules even while stopped. `finish` and `submit` keep reporting passes timed before a stop.
+ * Other patched calls run their original method when recording is stopped.
+ *
+ * After `start`, it times passes, derives names from pipelines and reports frames, submissions
+ * and timings to hooks. Without WebGPU, it installs no patches and reports nothing.
+ * Instrumentations on one runtime share one set of patches, removed once all are disposed of, in
+ * any order. On a React Native worker, install it on that runtime: each runtime has its own WebGPU
+ * prototypes.
+ *
+ * @returns patches you start with hooks, and dispose of to remove
+ */
+export function instrument(options: InstrumentOptions = {}): Instrumentation {
+  if (typeof GPUCommandEncoder === 'undefined') {
+    return {
+      start() {},
+      stop() {},
+      drive: () => Promise.reject(new Error('WebGPU is unavailable.')),
+      [Symbol.dispose]() {},
+    };
+  }
+
+  const tracking = track({}, options);
+  installation ??= install(
+    options.frames ?? (typeof window === 'undefined' ? 'animate' : 'animation-frame'),
+  );
+  const shared = installation;
+  shared.users++;
+  const owner = {};
+  let disposed = false;
+
+  return {
+    start(hooks) {
+      shared.start(owner, hooks);
+    },
+    stop() {
+      shared.stop(owner, 'Profiling stopped before the requested frames finished.');
+    },
+    drive: (hooks, driveOptions) => shared.drive(owner, hooks, driveOptions),
+    [Symbol.dispose]() {
+      if (disposed) return;
+      disposed = true;
+      shared.stop(owner, 'The instrumentation was disposed.');
+      if (--shared.users === 0) {
+        installation = undefined;
+        shared.uninstall();
+      }
+      tracking[Symbol.dispose]();
     },
   };
 }

@@ -242,6 +242,27 @@ it('runs the flow field on a real device', async () => {
 
 </Rules>
 
+### In a Node script
+
+`createDawnRoot()` from `@typegpu/kit/testing/dawn-node` makes the same root without Vitest, for a command-line tool. Destroying it frees the device and removes the WebGPU globals:
+
+```ts twoslash
+import { createDawnRoot } from '@typegpu/kit/testing/dawn-node';
+import type { TgpuRoot } from 'typegpu';
+declare function simulate(root: TgpuRoot): void;
+// ---cut---
+const { root, takeErrors, destroy } = await createDawnRoot();
+simulate(root);
+console.log(await takeErrors()); // waits for the work, then lists its errors
+destroy();
+```
+
+To wait without reading errors, call `settleDevice(root.device)`. It maps a buffer, because Node can exit while `onSubmittedWorkDone()` is pending on dawn.node.
+
+### Observing a recording root
+
+`recordingRoot({ sink })` reports modules, pipelines, resources and a frame per submit to a [device observer](/kit/gpu-debug/#observing-devices)'s sink, without a GPU.
+
 ### In your own project
 
 Install the optional peers `webgpu` and `vitest` as dev dependencies for `@typegpu/kit/testing/dawn`; the warning entries need only `vitest`. pnpm 11 stops at `webgpu`'s build script, which only clears macOS's quarantine flag from dawn.node; allow or deny it. Run both levels from one config.

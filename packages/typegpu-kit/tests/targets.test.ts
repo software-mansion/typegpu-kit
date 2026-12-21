@@ -44,6 +44,7 @@ describe('target sets', () => {
       51, 25, 3,
     ]);
     expect(raw('scene').sampleCount).toBe(4);
+    expect(raw('hdr').label).toBe('hdr');
     const transient = targets
       .entries(screen)
       .map(([, each]) => 'transient' in each && each.transient);

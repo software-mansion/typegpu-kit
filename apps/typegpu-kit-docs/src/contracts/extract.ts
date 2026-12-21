@@ -99,7 +99,12 @@ export const repo: Workspace = {
   pages: join(repoRoot, 'apps/typegpu-kit-docs/src/examples'),
   hosts: { 'hosts/web': join(repoRoot, 'apps/typegpu-kit-docs/src/examples') },
   tsconfig: join(repoRoot, 'tsconfig.base.json'),
-  skipped: ['./testing/dawn', './testing/warnings', './testing/failOnWarnings'],
+  skipped: [
+    './testing/dawn',
+    './testing/dawn-node',
+    './testing/warnings',
+    './testing/failOnWarnings',
+  ],
   vendored: ['./geometry'],
   overrides: repoOverrides,
   notes: {

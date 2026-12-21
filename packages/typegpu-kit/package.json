@@ -32,8 +32,10 @@
   "type": "module",
   "sideEffects": [
     "./src/testing/dawn.ts",
+    "./src/testing/dawnNode.ts",
     "./src/testing/warnings.ts",
     "./dist/testing/dawn.js",
+    "./dist/testing/dawnNode.js",
     "./dist/testing/warnings.js"
   ],
   "exports": {
@@ -93,6 +95,7 @@
     "./fonts/*": "./fonts/*",
     "./gltf": "./src/gltf/read.ts",
     "./testing/dawn": "./src/testing/dawn.ts",
+    "./testing/dawn-node": "./src/testing/dawnNode.ts",
     "./testing/warnings": "./src/testing/warnings.ts",
     "./testing/failOnWarnings": "./src/testing/failOnWarnings.ts",
     "./debug": "./src/debug/index.ts",
@@ -164,6 +167,7 @@
       "./fonts/*": "./fonts/*",
       "./gltf": "./dist/gltf/read.js",
       "./testing/dawn": "./dist/testing/dawn.js",
+      "./testing/dawn-node": "./dist/testing/dawnNode.js",
       "./testing/warnings": "./dist/testing/warnings.js",
       "./testing/failOnWarnings": "./dist/testing/failOnWarnings.js",
       "./debug": "./dist/debug/index.js",

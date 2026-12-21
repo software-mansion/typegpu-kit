@@ -62,12 +62,12 @@ tsover, TypeGPU's fork of TypeScript, is optional. It type-checks vector operato
 | `@typegpu/kit/web` | A canvas surface, pointer input, orbit controls, video elements, and `web.host` for running a scene on a canvas. |
 | `@typegpu/kit/native` | A React Native canvas surface. |
 | `@typegpu/kit/hosting`, `@typegpu/kit/native/host`, `@typegpu/kit/native/react`, `@typegpu/kit/native/runtimes` | Running a scene on any root and surface, or on a React Native canvas from a worklet runtime or the JS thread, and the `useScene` hook. |
-| `@typegpu/kit/testing`, `@typegpu/kit/testing/dawn`, `@typegpu/kit/testing/warnings`, `@typegpu/kit/testing/failOnWarnings` | A recording root and an offscreen surface for tests without a GPU, Dawn roots for GPU tests, and test setup that fails on TypeGPU warnings. |
-| `@typegpu/kit/debug`, `@typegpu/kit/debug/recording`, `@typegpu/kit/debug/gpuDebugPanel` | The GPU debug panel for any WebGPU page, also as a React Native component, its frame recorder, and a pipeline census. |
+| `@typegpu/kit/testing`, `@typegpu/kit/testing/dawn`, `@typegpu/kit/testing/dawn-node`, `@typegpu/kit/testing/warnings`, `@typegpu/kit/testing/failOnWarnings` | A recording root and an offscreen surface for tests without a GPU, Dawn roots for GPU tests and Node scripts, and test setup that fails on TypeGPU warnings. |
+| `@typegpu/kit/debug`, `@typegpu/kit/debug/recording`, `@typegpu/kit/debug/gpuDebugPanel` | The GPU debug panel for any WebGPU page, also as a React Native component, its frame recorder and device observer, and a pipeline census. |
 | `@typegpu/kit/fontBaker` | The font baker, also the `typegpu-kit-bake-font` command. |
 | `@typegpu/kit/fonts/*` | Inter Display SemiBold, baked for `text`. |
 
-Required peers are `typegpu`, `@typegpu/noise` and `@typegpu/color`. Optional peers belong to single entries: React Native hosts need `react-native`, `react-native-webgpu` and `react-native-worklets`, `useScene` needs `react`, the font baker `@pmndrs/glyph`, and Dawn tests `webgpu` and `vitest`.
+Required peers are `typegpu`, `@typegpu/noise` and `@typegpu/color`. Optional peers belong to single entries: React Native hosts need `react-native`, `react-native-webgpu` and `react-native-worklets`, `useScene` needs `react`, the font baker `@pmndrs/glyph`, Dawn scripts `webgpu`, and Dawn tests `webgpu` and `vitest`.
 
 ## Coding agents
 

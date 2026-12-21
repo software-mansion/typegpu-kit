@@ -100,6 +100,7 @@ Look up each feature here before writing it. Each line names its modules and a f
   - Optional collection of many resources: [`owner`](../../docs/concepts/modules.md#collecting-with-an-owner).
   - GPU time per pass (`timer.writes(frame)`): `profiler`; [profiler](../../docs/kit/profiler.md).
   - Every pass and dispatch timed on the page or RN: `gpuDebug` (`@typegpu/kit/debug`), `GpuDebugPanel` (`@typegpu/kit/debug/gpuDebugPanel`); [GPU debug](../../docs/kit/gpu-debug.md).
+  - Modules, pipelines, resources, frames and errors streamed to a tool: `observe` (`@typegpu/kit/debug/recording`); [observing](../../docs/kit/gpu-debug.md#observing-devices).
   - Frames timed from code (`@typegpu/kit/debug/recording`): `instrument`, `createRecorder`, `watchFrames`; [without the panel](../../docs/kit/gpu-debug.md#without-the-panel).
   - Pipelines, their bindings per stage and late compiles, counted: `census` (`@typegpu/kit/debug`); [census](../../docs/kit/pipelines.md#census).
   - Previous-frame transforms and vertex state for motion vectors: `history`; [history](../../docs/kit/history.md).

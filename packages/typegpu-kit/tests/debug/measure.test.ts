@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
-import type { DriveOptions, GpuCommand, Instrumentation } from '../../src/debug/instrument.ts';
+import type { GpuCommand } from '../../src/debug/commands.ts';
+import type { DriveOptions, Instrumentation } from '../../src/debug/instrument.ts';
 import { measure, measureText } from '../../src/debug/measure.ts';
 
 function command(name: string, pass: number, start: number, end: number, split = false) {
@@ -13,10 +14,11 @@ function command(name: string, pass: number, start: number, end: number, split =
     split,
     pipelines: [name],
     sequence: `${name.replace(' + ', ' ')} `,
+    pipelineIds: [],
     wgsl: [],
+    moduleIds: [],
     calls: 1,
     uses: [],
-    frame: 0,
     timestamps: 'written',
     start: BigInt(Math.round(start * 1e6)),
     end: BigInt(Math.round(end * 1e6)),
