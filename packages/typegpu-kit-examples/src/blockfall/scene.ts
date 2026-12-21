@@ -35,7 +35,9 @@ const CREASE = 0.8;
 /** Darkens the sky light in creases, between blocks and where they meet the floor. */
 const occludedSky = (material: shading.Material, point: shading.Point) => {
   'use gpu';
-  return shading.hemisphere(material, point) * ao.at(point.position);
+  const open = shading.Material(material);
+  open.occlusion *= ao.at(point.position);
+  return shading.hemisphere(open, point);
 };
 
 export interface SceneOptions {

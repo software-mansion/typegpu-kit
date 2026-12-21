@@ -40,7 +40,9 @@ const GLOW = 0.2;
 /** Sky light, dimmed where nearby surfaces hide the sky. */
 const occludedSky = (material: shading.Material, point: shading.Point) => {
   'use gpu';
-  return shading.hemisphere(material, point) * ao.at(point.position);
+  const open = shading.Material(material);
+  open.occlusion *= ao.at(point.position);
+  return shading.hemisphere(open, point);
 };
 
 /** Cools the shadows and warms the lights after the tone curve. */
@@ -66,7 +68,6 @@ export function createLook(
   const occlusion = ao.create(root, {
     camera: view,
     depth: early.depth,
-    temporal: true, // turns its directions each frame for TAA to average
     settings: { radius: options.crease, power: 3 },
     enabled: () => stages.occlusion,
   });

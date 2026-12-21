@@ -44,7 +44,9 @@ const CREASE = 0.5;
 
 const occludedSky = (material: shading.Material, point: shading.Point) => {
   'use gpu';
-  return shading.hemisphere(material, point) * ao.at(point.position);
+  const open = shading.Material(material);
+  open.occlusion *= ao.at(point.position);
+  return shading.hemisphere(open, point);
 };
 
 /** Clouds nobody sees, whose shadows drift over the land: how wide, how fast and how dark. */
@@ -74,7 +76,6 @@ export function createLook(
   const occlusion = ao.create(root, {
     camera: view,
     depth: early.depth,
-    temporal: true,
     settings: { radius: CREASE, power: 2 },
   });
   const light = lighting.create(root, {

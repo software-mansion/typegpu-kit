@@ -73,6 +73,13 @@ export interface Options extends CommonOptions {
    * `record` reads it on every call. Default none, which takes normals from depth.
    */
   readonly normal?: Produces<Normal>;
+  /**
+   * Rotates samples across frames and blends with last frame's occlusion reprojected through
+   * `camera`'s previous view, needing no TAA. Pass false for single-frame renders or cameras that
+   * keep no previous view (`cameras.layered`, or `cameras.define` without `previous`). Default
+   * true.
+   */
+  readonly temporal?: boolean;
 }
 
 export interface FromOptions extends CommonOptions {
@@ -108,11 +115,6 @@ export interface FromOptions extends CommonOptions {
 }
 
 interface CommonOptions {
-  /**
-   * Turns the sample directions each frame, for TAA to average. Default false, the same
-   * directions every frame.
-   */
-  readonly temporal?: boolean;
   /** Sets the directions per pixel, 1 to 3, with 3 steps each way. Default 2. */
   readonly slices?: 1 | 2 | 3;
   /**
@@ -159,6 +161,11 @@ export interface Ao extends Disposable {
    * it only while `enabled` is true.
    */
   record(target: Frame | TgpuCommandEncoder, options?: profiler.Timed): void;
+  /**
+   * Drops accumulated temporal history on the next `record`, for example after a camera cut or a
+   * settings change. Does nothing when `temporal` is false.
+   */
+  reset(): void;
   /** Destroys the textures and the frame sequence. */
   destroy(): void;
 }
@@ -166,6 +173,8 @@ export interface Ao extends Disposable {
 const State = d.struct({
   /** Measures the drawn region in texels. */
   region: d.vec2f,
+  /** A value of 1 permits blending with the previous frame's history. */
+  valid: d.u32,
   /** Counts frames for `temporal`, cycling through `FRAMES`. */
   frame: d.u32,
 });
@@ -173,6 +182,8 @@ const State = d.struct({
 const FRAME_OFFSET = d.memoryLayoutOf(State, (s) => s.frame).offset;
 /** Frames before `temporal` repeats its directions, two full cycles of the 3 × 3 strata. */
 const FRAMES = 18;
+/** Share of the current frame blended into accumulated history under `temporal`. */
+const HISTORY_BLEND = 0.125;
 /** Steps on each side of a slice. */
 const STEPS = 3;
 /** XeGTAO's defaults: the radius multiplier, the falloff range and the closest sample in texels. */
@@ -275,24 +286,30 @@ const facingLayout = tgpu.bindGroupLayout({
   normal: { texture: d.texture2d(d.f32) },
 });
 const denoiseLayout = tgpu.bindGroupLayout({ raw: { texture: d.texture2d(d.f32) } });
+const temporalDenoiseLayout = tgpu.bindGroupLayout({
+  raw: { texture: d.texture2d(d.f32) },
+  history: { texture: d.texture2d(d.f32) },
+});
 
 /**
  * Creates ground-truth ambient occlusion (GTAO) from a depth texture drawn before shading. As
  * Jimenez and others describe it in 2016, a trace walks `slices` directions per pixel with 3 steps
- * each way and XeGTAO's falloff, and a denoise blurs 3 × 3 pixels of the same surface. Shading reads the result through
- * `ao.at`, usually in an `ambient` hook: `(material, point) => shading.hemisphere(material,
- * point) * ao.at(point.position)`, in a description that shares the occlusion's part.
+ * each way and XeGTAO's falloff, and a denoise blurs 3 × 3 pixels of the same surface and, by
+ * default, accumulates across frames through the camera's previous view. Shading reads the result
+ * through `ao.at`, usually in an `ambient` hook that scales `material.occlusion` before calling
+ * `shading.hemisphere`, in a description that shares the occlusion's part.
  *
  * @injects hook the visibility sampler for `ao.at`
  * @binds 0 storage, 1 uniform: `ao.at` and `sampleAt` read the active region from the state uniform
  * @binds 0 storage, 2 uniform: `ao.at` in a pass whose camera differs from the occlusion's also binds the occlusion's camera
- * @allocates on resize: two textures for a new depth size and the bind groups of its passes; so
+ * @allocates on resize: two or three textures for a new depth size and the bind groups of its passes; so
  * does a new depth or normal texture
- * @owns targets, bindings with shared parts, 2 or 3 buffers, 2 pipelines, 2 bind groups: the raw and the denoised occlusion;
- * the settings, the region and frame, and with `temporal` the frame indices; the trace and the
- * denoise, with a group each
+ * @owns targets, bindings with shared parts, 2 or 3 buffers, 2 pipelines, 2 bind groups: the raw,
+ * denoised and, with `temporal`, previous occlusion; the settings, the region and frame state, and
+ * with `temporal` the frame indices; the trace and the denoise, with a group each
  * @records `record` after the pass that draws `depth`, before the passes that shade; with
- * `temporal`, a copy advances the frame. While disabled, one pass clears each output.
+ * `temporal`, a texture copy keeps history and a buffer copy advances the frame. While disabled,
+ * one pass clears the output.
  * @param options.camera the camera that drew `depth`, which `ao.at` also projects through
  * @param options.depth the depth drawn before shading, read at every `record`
  * @param options.normal normals from `ao.normal` drawn with `depth`, read at every `record`
@@ -326,7 +343,8 @@ function make(root: TgpuRoot, options: Options | FromOptions, view?: cameras.Vie
   const custom = 'depthAt' in options ? options : undefined;
   const depth = 'depth' in options ? options.depth : undefined;
   const normals = 'normal' in options ? options.normal : undefined;
-  const { temporal = false, slices = 2 } = options;
+  const temporal = 'depth' in options && (options.temporal ?? true);
+  const { slices = 2 } = options;
   const active = options.region ?? depth?.region;
   const shared =
     custom?.shared &&
@@ -356,6 +374,7 @@ function make(root: TgpuRoot, options: Options | FromOptions, view?: cameras.Vie
   const maps = targets.create(root, full, {
     raw: { format: 'rg16float', sampled: true },
     occlusion: { format: 'rg16float', sampled: true },
+    ...(temporal ? { kept: { format: 'rg16float', sampled: true } } : {}),
   });
   const settings = root.createUniform(Settings, { ...defaults, ...options.settings });
   const state = root.createUniform(State);
@@ -642,21 +661,24 @@ function make(root: TgpuRoot, options: Options | FromOptions, view?: cameras.Vie
     return d.vec4f(visibility, distance, 0, 0);
   });
 
+  const denoisePictures = temporal ? temporalDenoiseLayout : denoiseLayout;
   const denoise = tgpu.fragmentFn({
     in: { position: d.builtin.position },
     out: d.vec4f,
   })(({ position }) => {
     'use gpu';
     const pixel = d.vec2i(position.xy);
-    const size = d.vec2i(state.$.region);
-    const last = size - 1;
-    const middle = std.textureLoad(denoiseLayout.$.raw, pixel, 0).xy;
+    const region = state.$.region;
+    const last = d.vec2i(region) - 1;
+    const middle = std.textureLoad(denoisePictures.$.raw, pixel, 0).xy;
     if (!(middle.y > 0)) return d.vec4f(1, 0, 0, 0);
 
     const tol = std.max(std.abs(middle.y) * DENOISE_SAME, 1e-4);
     const cap = std.max(std.abs(middle.y) * DENOISE_CAP, 1e-4);
     let sum = d.f32(middle.x);
     let total = d.f32(1);
+    let rawMin = d.f32(middle.x);
+    let rawMax = d.f32(middle.x);
     // Weigh opposite pairs by their second difference so grazing flat planes stay smooth
     // while depth steps reject tightly without reading normals
     for (const pair of tgpu.unroll(PAIRS)) {
@@ -665,8 +687,8 @@ function make(root: TgpuRoot, options: Options | FromOptions, view?: cameras.Vie
       const posB = pixel - step;
       const inA = posA.x >= 0 && posA.y >= 0 && posA.x <= last.x && posA.y <= last.y;
       const inB = posB.x >= 0 && posB.y >= 0 && posB.x <= last.x && posB.y <= last.y;
-      const tapA = std.textureLoad(denoiseLayout.$.raw, std.clamp(posA, d.vec2i(), last), 0).xy;
-      const tapB = std.textureLoad(denoiseLayout.$.raw, std.clamp(posB, d.vec2i(), last), 0).xy;
+      const tapA = std.textureLoad(denoisePictures.$.raw, std.clamp(posA, d.vec2i(), last), 0).xy;
+      const tapB = std.textureLoad(denoisePictures.$.raw, std.clamp(posB, d.vec2i(), last), 0).xy;
       const okA = inA && tapA.y > 0;
       const okB = inB && tapB.y > 0;
       const diffA = std.abs(tapA.y - middle.y);
@@ -679,10 +701,72 @@ function make(root: TgpuRoot, options: Options | FromOptions, view?: cameras.Vie
       const wB = std.select(d.f32(0), std.saturate(2 - errB / tol), okB);
       sum += tapA.x * wA + tapB.x * wB;
       total += wA + wB;
+      if (temporal) {
+        if (wA > 0.25) {
+          rawMin = std.min(rawMin, tapA.x);
+          rawMax = std.max(rawMax, tapA.x);
+        }
+        if (wB > 0.25) {
+          rawMin = std.min(rawMin, tapB.x);
+          rawMax = std.max(rawMax, tapB.x);
+        }
+      }
     }
 
-    const open = std.pow(std.saturate(sum / total), settings.$.power);
-    return d.vec4f(std.max(open, 0.03), middle.y, 0, 0);
+    const power = settings.$.power;
+    const open = std.pow(std.saturate(sum / total), power);
+    let result = d.f32(open);
+    if (temporal && state.$.valid === 1) {
+      const eye = cameras.current.$;
+      const ndc = (position.xy / region) * d.vec2f(2, -2) + d.vec2f(-1, 1);
+      const ray = cameras.rayOf(eye, ndc);
+      const world =
+        ray.origin + ray.direction * (middle.y / std.dot(ray.direction, cameras.forwardOf(eye)));
+
+      const before = cameras.previous.$;
+      const prevClip = before.viewProjection * d.vec4f(world, 1);
+      const prevDist = std.dot(world - before.position, cameras.forwardOf(before));
+      let histSum = d.f32(0);
+      let histTotal = d.f32(0);
+      if (prevClip.w > 0 && prevClip.z >= 0 && prevClip.z <= prevClip.w && prevDist > 0) {
+        const prevUv = (prevClip.xy / prevClip.w) * d.vec2f(0.5, -0.5) + 0.5;
+        if (prevUv.x >= 0 && prevUv.y >= 0 && prevUv.x <= 1 && prevUv.y <= 1) {
+          const texel = prevUv * region - 0.5;
+          const corner = std.floor(texel);
+          const f = texel - corner;
+          for (const y of tgpu.unroll([0, 1])) {
+            for (const x of tgpu.unroll([0, 1])) {
+              const near = d.vec2i(corner) + d.vec2i(x, y);
+              const inside = near.x >= 0 && near.y >= 0 && near.x <= last.x && near.y <= last.y;
+              const stored = std.textureLoad(
+                temporalDenoiseLayout.$.history,
+                std.clamp(near, d.vec2i(), last),
+                0,
+              ).xy;
+              const across = (x === 1 ? f.x : 1 - f.x) * (y === 1 ? f.y : 1 - f.y);
+              const weight = std.select(
+                d.f32(0),
+                across * sameSurface(stored.y, prevDist),
+                inside && stored.y > 0,
+              );
+              histSum += stored.x * weight;
+              histTotal += weight;
+            }
+          }
+        }
+      }
+
+      if (histTotal > 0.05) {
+        const prior = histSum / histTotal;
+        // Reject non-finite history (`!(prior >= 0)`) and clamp to the current 3 × 3 surface band
+        if (prior >= 0) {
+          const low = std.min(open, std.pow(std.saturate(rawMin), power));
+          const high = std.max(open, std.pow(std.saturate(rawMax), power));
+          result = std.mix(std.clamp(prior, low, high), open, HISTORY_BLEND);
+        }
+      }
+    }
+    return d.vec4f(std.max(result, 0.03), middle.y, 0, 0);
   });
 
   const configured = view ? root.pipe(view.inject()) : shared ? root.pipe(shared.inject()) : root;
@@ -691,7 +775,7 @@ function make(root: TgpuRoot, options: Options | FromOptions, view?: cameras.Vie
     fragment: trace,
     targets: { format: 'rg16float' },
   });
-  const denoised = root.createRenderPipeline({
+  const denoised = (temporal && view ? root.pipe(view.inject()) : root).createRenderPipeline({
     vertex: common.fullScreenTriangle,
     fragment: denoise,
     targets: { format: 'rg16float' },
@@ -705,25 +789,22 @@ function make(root: TgpuRoot, options: Options | FromOptions, view?: cameras.Vie
       : root.createBindGroup(traceLayout, { depth: sampled });
     return traced.with(group);
   });
-  const denoising = memo((raw: TgpuTexture & SampledFlag) =>
-    denoised.with(root.createBindGroup(denoiseLayout, { raw })),
+  const denoising = memo((raw: TgpuTexture & SampledFlag, kept?: TgpuTexture & SampledFlag) =>
+    denoised.with(
+      kept
+        ? root.createBindGroup(temporalDenoiseLayout, { raw, history: kept })
+        : root.createBindGroup(denoiseLayout, { raw }),
+    ),
   );
   const into = passInto(OPEN);
 
-  const written = { width: 0, height: 0 };
-  const measure = () => {
-    const fullW = whole(full.width);
-    const fullH = whole(full.height);
-    const width = Math.min(fullW, whole(active?.width ?? fullW));
-    const height = Math.min(fullH, whole(active?.height ?? fullH));
-    if (width === written.width && height === written.height) return;
-    state.patch({ region: d.vec2f(width, height) });
-    written.width = width;
-    written.height = height;
-  };
-
+  const written = { width: 0, height: 0, valid: -1 };
+  const copyFrom = { texture: null! as GPUTexture };
+  const copyTo = { texture: null! as GPUTexture };
+  const copyExtent: [number, number] = [0, 0];
   // Whether a disabled occlusion cleared its output, which a resize replaces
   let cleared = false;
+  let fresh = true;
   let index = 0;
   let previousIndex = 0;
   let previousClear = false;
@@ -731,12 +812,32 @@ function make(root: TgpuRoot, options: Options | FromOptions, view?: cameras.Vie
     if (outcome === 'discarded') {
       index = previousIndex;
       cleared = previousClear;
+      // A discarded frame wrote no history while cameras may have moved on, so reseed
+      fresh = true;
     }
+  };
+  const measure = () => {
+    const fullW = whole(full.width);
+    const fullH = whole(full.height);
+    const width = Math.min(fullW, whole(active?.width ?? fullW));
+    const height = Math.min(fullH, whole(active?.height ?? fullH));
+    const resized = width !== written.width || height !== written.height;
+    if (resized) fresh = true;
+    const valid = temporal && !fresh ? 1 : 0;
+    if (resized || valid !== written.valid) {
+      if (resized) state.patch({ region: d.vec2f(width, height), valid });
+      else state.patch({ valid });
+      written.width = width;
+      written.height = height;
+      written.valid = valid;
+    }
+    fresh = false;
   };
   const follow = () => {
     current = depth?.output;
     if (!maps.fit()) return;
     cleared = false;
+    fresh = true;
   };
 
   const destroy = () => {
@@ -769,6 +870,10 @@ function make(root: TgpuRoot, options: Options | FromOptions, view?: cameras.Vie
 
     initAsync: (compile = pipelines.compile) => compile([traced, denoised]),
 
+    reset() {
+      if (temporal) fresh = true;
+    },
+
     record(target, timing) {
       follow();
       const off = !enabled();
@@ -784,6 +889,7 @@ function make(root: TgpuRoot, options: Options | FromOptions, view?: cameras.Vie
           encoder.beginRenderPass(into(maps.occlusion.view)).end();
         }
         cleared = true;
+        fresh = true;
         if (timing?.timestampWrites) profiler.untimedFrame(encoder, timing.timestampWrites);
         return;
       }
@@ -801,10 +907,17 @@ function make(root: TgpuRoot, options: Options | FromOptions, view?: cameras.Vie
 
       const denoisePass = encoder.beginRenderPass(into(maps.occlusion.view, closing));
       if (below) denoisePass.setViewport(0, 0, written.width, written.height, 0, 1);
-      denoisePass.setPipeline(denoising(maps.raw.output));
+      denoisePass.setPipeline(denoising(maps.raw.output, maps.kept?.output));
       denoisePass.draw(3);
       denoisePass.end();
 
+      if (maps.kept) {
+        copyFrom.texture = root.unwrap(maps.occlusion.output);
+        copyTo.texture = root.unwrap(maps.kept.output);
+        copyExtent[0] = written.width;
+        copyExtent[1] = written.height;
+        root.unwrap(encoder).copyTextureToTexture(copyFrom, copyTo, copyExtent);
+      }
       if (!sequence) return;
       // Copy the next frame index through the encoder to avoid a CPU write each frame
       index = (index + 1) % FRAMES;

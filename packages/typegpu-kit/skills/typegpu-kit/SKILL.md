@@ -31,7 +31,7 @@ Look up each feature here before writing it. Each line names its modules and a f
   - Many models, finished: shadows, occlusion, TAA and bloom in one file to copy, [look.ts](../../docs/recipes/lit-models/look.ts), which [the finished look](../../docs/recipes/lit-models.md) explains.
   - Sun shadows: `lighting` with `shadow` or `lighting.sunShadow`, read through `shading`; lamp shadows: `lighting.pointShadow`; [robot-arm](../../docs/examples/robot-arm/).
   - A still lamp's shadow layers, kept while no caster near it moves: [`redraw`](../../docs/kit/lighting.md), through `prepare` before culling.
-  - Darker sky light in corners, creases and where things meet: `ao`, or `ao.from` with custom readers; [ao](../../docs/kit/ao.md), [robot-arm](../../docs/examples/robot-arm/).
+  - Darker sky light in corners and creases, smooth without TAA (`ao.normal`, `reset()`, `ao.from`): `ao`; [ao](../../docs/kit/ao.md), [robot-arm](../../docs/examples/robot-arm/).
   - `ao` under an MSAA scene: it reads a single-sampled depth prepass you draw; [dominoes](../../docs/examples/dominoes/).
   - Smooth edges: `taa`; [survey-model](../../docs/examples/survey-model/).
   - TAA with packed history, a five-tap clamp, sharpening or an HDR ceiling: [choosing the resolve](../../docs/kit/taa.md#choosing-the-resolve).
