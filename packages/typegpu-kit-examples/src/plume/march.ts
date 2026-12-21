@@ -24,7 +24,7 @@ import type { Voxelizer } from './voxelize.ts';
 
 const MARCH_SCALE = 0.5;
 const LIGHT_STEPS = 28;
-const MAX_RAY_STEPS = 160;
+const MAX_RAY_STEPS = 192;
 const AMBIENT = 0.68;
 const EXPOSURE = 1.12;
 
@@ -176,13 +176,11 @@ export function createPlumeMarch(
 
     let rimTrans = d.f32(1);
     let rimRad = d.f32(0);
-    if (med.x > 0.0001 || nearSurface) {
-      const rimGain = sharedRimGain(r.rim, world);
-      if (nearSurface || rimGain > 0.0004) {
-        const rp = traceToLamp(world, r.rim.position, med.y);
-        rimTrans = rp.x;
-        rimRad = rimGain * rp.y * 0.58;
-      }
+    const rimGain = sharedRimGain(r.rim, world);
+    if (nearSurface || rimGain > 0.0004) {
+      const rp = traceToLamp(world, r.rim.position, med.y);
+      rimTrans = rp.x;
+      rimRad = rimGain * rp.y * 0.58;
     }
     std.textureStore(lightField.write.$, id, d.vec4f(keyTrans, rimTrans, keyRad, rimRad));
   });
@@ -320,13 +318,13 @@ export function createPlumeMarch(
 
       const coarseSigma = med.x;
       const segLimit = std.select(rayEnd, splitT, !passedSplit && splitT < rayEnd);
-      const baseStep = std.mix(cell * 2.1, cell * 0.52, std.smoothstep(0.0005, 0.09, coarseSigma));
+      const baseStep = std.mix(cell * 1.15, cell * 0.52, std.smoothstep(0.0005, 0.09, coarseSigma));
       const dtStep = std.min(baseStep, std.max(0.0005, segLimit - t));
       const tMid = t + dtStep * 0.5;
       const field = std.textureSampleLevel(lightField.read.$, smooth.$, origUvw + dirUvw * tMid, 0);
 
       if (coarseSigma <= 0.0002 && field.z <= 0.0004) {
-        t += std.min(cell * 3, std.max(0.0005, segLimit - t));
+        t += std.min(cell * 1.8, std.max(0.0005, segLimit - t));
         continue;
       }
 
