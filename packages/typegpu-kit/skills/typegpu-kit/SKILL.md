@@ -168,7 +168,7 @@ Before writing code for Safari, Firefox or React Native, read [platforms](../../
 
 ## Testing
 
-- Check shaders, bindings, variant fan-out and leaks without a GPU using `tgpu-inspect check <entry>` (from `typegpu-inspector`). Use `tgpu-inspect shot`, `measure --vs <ref|variant>` (2560x1440 uncapped under `gpu-lock`), `peek <target|buffer>` (numeric stats, NaN%, decoded rows) and `dev` + `live` before writing throwaway browser or Dawn scripts.
+- Check shaders, bindings, variant fan-out and leaks without a GPU using `tgpu-inspect check <entry>` (from `typegpu-inspector`). Use `tgpu-inspect shot [--vs <ref>]`, `measure --vs <ref|variant>` (2560x1440 uncapped under `gpu-lock`), `peek [<target|buffer...>|--all]` (numeric stats, NaN%, auto-decoded buffers) and `dev` + `live` before writing throwaway browser or Dawn scripts.
 - On `recordingRoot()` with `offscreenSurface()`, pin passes and pipelines, check that steady frames create nothing and compare `log.alive({ uniforms: false })` before creation and after `destroy()`.
 - Run the frames a host or `animate` requests one at a time with `steppedSchedule()`.
 - Compile WGSL on dawn.node with `gpuRoot()` from `@typegpu/kit/testing/dawn` (or `createDawnRoot()` and `settleDevice()` from `@typegpu/kit/testing/dawn-node` outside Vitest); fail on TypeGPU warnings with the `@typegpu/kit/testing/warnings` setup file.

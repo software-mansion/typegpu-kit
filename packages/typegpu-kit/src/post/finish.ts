@@ -370,7 +370,7 @@ export function create(root: TgpuRoot, options: Options): Finish {
     pass.draw(3);
   };
 
-  const into = passInto(covered ? [0, 0, 0, 0] : [0, 0, 0, 1]);
+  const into = passInto(covered ? [0, 0, 0, 0] : [0, 0, 0, 1], 'finish');
 
   return {
     settings,
