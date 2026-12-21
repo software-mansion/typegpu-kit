@@ -6,12 +6,14 @@ import {
   nextPass,
   patchComputePass,
   patchEncoder,
+  patchRenderBundleEncoder,
   patchRenderPass,
   patchUploads,
   type Recording,
   renderCommand,
   splitCommand,
   trackPass,
+  trackRenderBundleEncoder,
   uploadCommand,
 } from './commands.ts';
 import {
@@ -769,6 +771,13 @@ function install(frames: 'animation-frame' | 'animate'): Installation {
   patchEncoder(whileActive, GPUCommandEncoder.prototype, (encoder) => encoders.get(encoder));
   patchComputePass(whileActive, GPUComputePassEncoder.prototype);
   patchRenderPass(whileActive, GPURenderPassEncoder.prototype);
+  if (typeof GPURenderBundleEncoder !== 'undefined') {
+    patch(GPUDevice.prototype, 'createRenderBundleEncoder', (_self, args, next) => {
+      const encoder = next(...args);
+      return isTracking() ? trackRenderBundleEncoder(encoder) : encoder;
+    });
+    patchRenderBundleEncoder(patch, GPURenderBundleEncoder.prototype);
+  }
   patchUploads(whileActive, GPUQueue.prototype, (name, target) => {
     if (isTracking() && hooks?.capturing()) hooks.submitted([uploadCommand(name, target)]);
   });

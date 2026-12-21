@@ -118,7 +118,27 @@ interface PassState {
   rebound: boolean;
 }
 
+interface BundleRecord {
+  calls: number;
+  pipelines: string[];
+  pipelineIds: number[];
+  wgsl: string[];
+  moduleIds: (number | null)[];
+  uses: GpuResourceUse[];
+}
+
+interface BundleEncoderState {
+  pipeline: GPURenderPipeline | undefined;
+  bindGroups: (GPUBindGroup | null | undefined)[];
+  vertexBuffers: (GPUBuffer | null | undefined)[];
+  indexBuffer: GPUBuffer | undefined;
+  rebound: boolean;
+  record: BundleRecord;
+}
+
 const passes = new WeakMap<PassEncoder, PassState>();
+const bundleEncoders = new WeakMap<GPURenderBundleEncoder, BundleEncoderState>();
+const renderBundles = new WeakMap<GPURenderBundle, BundleRecord>();
 
 /** Numbers passes so the dispatches split from one pass share its number. */
 let passCount = 0;
@@ -202,7 +222,7 @@ function addOnce<T>(list: T[], items: readonly T[]) {
   for (const item of items) if (!list.includes(item)) list.push(item);
 }
 
-function addUses(entry: GpuCommand, uses: readonly GpuResourceUse[]) {
+function addUses(entry: { uses: GpuResourceUse[] }, uses: readonly GpuResourceUse[]) {
   for (const use of uses) {
     const known = entry.uses.some(
       ({ resource, access }) => resource === use.resource && access === use.access,
@@ -363,15 +383,129 @@ export function patchRenderPass(patch: Patch, target: GPURenderPassEncoder) {
     return next(...args);
   });
 
-  patch(target, 'executeBundles', (self, args, next) => {
+  patch(target, 'executeBundles', (self, [bundles], next) => {
+    const list = Array.isArray(bundles) ? bundles : [...bundles];
     // Bundles bring their own state and leave the pass without any
     const state = passes.get(self);
     if (state) {
       state.pipeline = undefined;
+      state.listed = undefined;
       Object.assign(state, { bindGroups: [], vertexBuffers: [], indexBuffer: undefined });
+      const { recording, entry } = state;
+      const capturing = recording.capturing();
+      let trackedCalls = 0;
+      for (const bundle of list) {
+        const record = renderBundles.get(bundle);
+        if (!record) continue;
+        trackedCalls += record.calls;
+        addOnce(entry.pipelines, record.pipelines);
+        addOnce(entry.pipelineIds, record.pipelineIds);
+        if (capturing) {
+          addOnce(entry.wgsl, record.wgsl);
+          addOnce(entry.moduleIds, record.moduleIds);
+          addUses(entry, record.uses);
+        }
+      }
+      entry.calls += trackedCalls || (list.length > 0 ? 1 : 0);
     }
-    called(self);
+    return next(list);
+  });
+}
+
+/** Tracks draws and resources encoded into a render bundle until `finish()`. */
+export function trackRenderBundleEncoder<E extends GPURenderBundleEncoder>(encoder: E): E {
+  bundleEncoders.set(encoder, {
+    pipeline: undefined,
+    bindGroups: [],
+    vertexBuffers: [],
+    indexBuffer: undefined,
+    rebound: false,
+    record: { calls: 0, pipelines: [], pipelineIds: [], wgsl: [], moduleIds: [], uses: [] },
+  });
+  return encoder;
+}
+
+function recordBundleDraw(encoder: GPURenderBundleEncoder, indirect?: GPUBuffer) {
+  const state = bundleEncoders.get(encoder);
+  if (!state) return;
+  const { record, pipeline } = state;
+  record.calls++;
+  if (pipeline) {
+    const { id, name, moduleIds, wgsl } = pipelineOf(pipeline);
+    addOnce(record.pipelines, [name]);
+    addOnce(record.pipelineIds, [id]);
+    addOnce(record.wgsl, wgsl);
+    addOnce(record.moduleIds, moduleIds);
+  }
+  if (state.rebound) {
+    state.rebound = false;
+    for (const group of state.bindGroups) addUses(record, usesOfBindGroup(group));
+    for (const buffer of state.vertexBuffers) addUses(record, usesOf(buffer, 'read'));
+    addUses(record, usesOf(state.indexBuffer, 'read'));
+  }
+  addUses(record, usesOf(indirect, 'read'));
+}
+
+/** Records pipelines, bindings and draws encoded into render bundles. */
+export function patchRenderBundleEncoder(patch: Patch, target: GPURenderBundleEncoder) {
+  patch(target, 'setPipeline', (self, [pipeline], next) => {
+    const state = bundleEncoders.get(self);
+    if (state) state.pipeline = pipeline;
+    return next(pipeline);
+  });
+
+  patch(target, 'setBindGroup', (self, args, next) => {
+    const state = bundleEncoders.get(self);
+    if (state) {
+      state.bindGroups[args[0]] = args[1];
+      state.rebound = true;
+    }
     return next(...args);
+  });
+
+  patch(target, 'setVertexBuffer', (self, args, next) => {
+    const state = bundleEncoders.get(self);
+    if (state) {
+      state.vertexBuffers[args[0]] = args[1];
+      state.rebound = true;
+    }
+    return next(...args);
+  });
+
+  patch(target, 'setIndexBuffer', (self, args, next) => {
+    const state = bundleEncoders.get(self);
+    if (state) {
+      state.indexBuffer = args[0];
+      state.rebound = true;
+    }
+    return next(...args);
+  });
+
+  patch(target, 'draw', (self, args, next) => {
+    recordBundleDraw(self);
+    return next(...args);
+  });
+
+  patch(target, 'drawIndexed', (self, args, next) => {
+    recordBundleDraw(self);
+    return next(...args);
+  });
+
+  patch(target, 'drawIndirect', (self, args, next) => {
+    recordBundleDraw(self, args[0]);
+    return next(...args);
+  });
+
+  patch(target, 'drawIndexedIndirect', (self, args, next) => {
+    recordBundleDraw(self, args[0]);
+    return next(...args);
+  });
+
+  patch(target, 'finish', (self, args, next) => {
+    const bundle = next(...args);
+    const state = bundleEncoders.get(self);
+    if (state) renderBundles.set(bundle, state.record);
+    return bundle;
   });
 }
 

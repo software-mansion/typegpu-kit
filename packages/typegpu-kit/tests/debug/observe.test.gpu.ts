@@ -161,3 +161,93 @@ it('traces a validation error to the call that made it, and leaves others uncapt
   expect(await root.takeErrors()).toHaveLength(1);
   expect(errors).toHaveLength(3);
 });
+
+it('lists pipelines and resources used inside GPURenderBundle executeBundles', async () => {
+  await gpuRoot();
+  const captures: FrameCapture[] = [];
+  const observer = observe({ frame: (capture) => captures.push(capture) });
+  const root = await gpuRoot();
+  const { device } = root;
+
+  const target = device.createTexture({
+    label: 'bundleTarget',
+    size: [4, 4],
+    format: 'rgba8unorm',
+    usage: GPUTextureUsage.RENDER_ATTACHMENT,
+  });
+  const uniforms = device.createBuffer({
+    label: 'bundleUniform',
+    size: 16,
+    usage: GPUBufferUsage.UNIFORM,
+  });
+  const vertices = device.createBuffer({
+    label: 'bundleVertices',
+    size: 24,
+    usage: GPUBufferUsage.VERTEX,
+  });
+  const module = device.createShaderModule({
+    code: `
+      @group(0) @binding(0) var<uniform> u: vec4f;
+      @vertex fn vs(@location(0) p: vec2f) -> @builtin(position) vec4f { return vec4f(p, 0.0, 1.0); }
+      @fragment fn fs() -> @location(0) vec4f { return u; }
+    `,
+  });
+  const bindGroupLayout = device.createBindGroupLayout({
+    entries: [{ binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } }],
+  });
+  const pipeline = device.createRenderPipeline({
+    label: 'bundlePipe',
+    layout: device.createPipelineLayout({ bindGroupLayouts: [bindGroupLayout] }),
+    vertex: {
+      module,
+      entryPoint: 'vs',
+      buffers: [
+        {
+          arrayStride: 8,
+          attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x2' }],
+        },
+      ],
+    },
+    fragment: { module, entryPoint: 'fs', targets: [{ format: 'rgba8unorm' }] },
+  });
+  const bindGroup = device.createBindGroup({
+    layout: bindGroupLayout,
+    entries: [{ binding: 0, resource: { buffer: uniforms } }],
+  });
+
+  const bundleEncoder = device.createRenderBundleEncoder({ colorFormats: ['rgba8unorm'] });
+  bundleEncoder.setPipeline(pipeline);
+  bundleEncoder.setBindGroup(0, bindGroup);
+  bundleEncoder.setVertexBuffer(0, vertices);
+  bundleEncoder.draw(3);
+  const bundle = bundleEncoder.finish();
+
+  const loop = createFrames(root, (frame) => {
+    const pass = frame.encoder.beginRenderPass({
+      label: 'bundled',
+      colorAttachments: [{ view: target.createView(), loadOp: 'clear', storeOp: 'store' }],
+    });
+    pass.executeBundles([bundle]);
+    pass.end();
+  });
+  const schedule = steppedSchedule();
+  const animation = animate(loop, { schedule });
+  let time = 0;
+  schedule.step((time += 16), (time += 16));
+  await timestampsRead(device);
+  schedule.step((time += 16));
+  await timestampsRead(device);
+
+  const render = captures[0]?.commands.find((c) => c.label === 'bundled');
+  expect(render).toBeDefined();
+  expect(render!.pipelines).toContain('bundlePipe');
+  expect(render!.uses.map((u) => `${u.resource.label}:${u.access}`)).toEqual(
+    expect.arrayContaining(['bundleTarget:write', 'bundleUniform:read', 'bundleVertices:read']),
+  );
+
+  observer[Symbol.dispose]();
+  animation.destroy();
+  target.destroy();
+  uniforms.destroy();
+  vertices.destroy();
+});
