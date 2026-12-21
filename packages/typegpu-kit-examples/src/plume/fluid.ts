@@ -1,25 +1,37 @@
 import { pipelines } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
-import { dispatch, groups, inside, kernel, STEPS, volume, WORKGROUP } from './cells.ts';
+import {
+  dispatch,
+  formatsOf,
+  groups,
+  inside,
+  kernel,
+  outside,
+  STEPS,
+  volume,
+  WORKGROUP,
+  type Box,
+  type Vec3,
+} from './cells.ts';
 import { ALL_SOLID, createPressure } from './pressure.ts';
 import type { Turbulence } from './turbulence.ts';
 import type { Voxelizer } from './voxelize.ts';
-
-type Vec3 = readonly [number, number, number];
 
 const SPONGE_RATE = 5.5;
 const FAINT = 1e-4;
 const MOST_TRACE = 8;
 const DETAIL = 2;
+/** Seconds a full step takes. */
+export const STEP = 1 / 60;
+/** The wind along x, in metres per second. */
+export const WIND = 1.08;
+const SMOKE_DECAY = 0.045;
+const DRAG = 0.016;
 
 export const FluidParams = d.struct({
-  dt: d.f32,
-  windSpeed: d.f32,
   emission: d.f32,
   vorticity: d.f32,
   pulse: d.f32,
-  smokeDecay: d.f32,
-  drag: d.f32,
   time: d.f32,
 });
 
@@ -84,41 +96,22 @@ export function createPlumeFluid(
   root: TgpuRoot,
   voxelizer: Voxelizer,
   turbulence: Turbulence,
-  options: {
-    readonly cells: Vec3;
-    readonly origin: Vec3;
-    readonly cell: number;
-    readonly params: d.InferInput<typeof FluidParams>;
-  },
+  box: Box,
 ) {
-  const [nx, ny, nz] = options.cells;
-  const h = options.cell;
-  const [fx, fy, fz] = [nx * DETAIL, ny * DETAIL, nz * DETAIL];
-  const origin = d.vec3f(...options.origin);
+  const { count, cell: h, low } = box;
+  const [nx, ny, nz] = box.cells;
+  const fine: Vec3 = [nx * DETAIL, ny * DETAIL, nz * DETAIL];
+  const fineCount = d.vec3u(...fine);
   const size = d.vec3f(nx, ny, nz);
-  const box = d.vec3i(nx, ny, nz);
-  const params = root.createUniform(FluidParams, options.params).$name('plume fluid params');
+  const cells = d.vec3i(nx, ny, nz);
+  const params = root.createUniform(FluidParams).$name('plume fluid params');
 
-  const scalarFmt = root.device.features.has('texture-formats-tier1') ? 'r16float' : 'rgba16float';
-  const field = (name: string, cells: Vec3 = options.cells) =>
-    volume(root, cells, 'rgba16float', `plume ${name}`);
-  const scalar = (name: string, cells: Vec3 = options.cells) => {
-    const texture = root
-      .createTexture({ size: [...cells], format: scalarFmt, dimension: '3d' })
-      .$usage('storage', 'sampled')
-      .$name(`plume ${name}`);
-    return {
-      texture,
-      read: texture.createView(d.texture3d(d.f32)),
-      write: texture.createView(d.textureStorage3d(scalarFmt, 'write-only')),
-    };
-  };
-
-  const velocity = field('velocity');
-  const advected = field('advected');
-  const curls = field('curls');
-  const averaged = scalar('averaged');
-  const solver = createPressure(root, options.cells);
+  const { one } = formatsOf(root);
+  const velocity = volume(root, box.cells, 'rgba16float', 'plume velocity');
+  const advected = volume(root, box.cells, 'rgba16float', 'plume advected');
+  const curls = volume(root, box.cells, 'rgba16float', 'plume curls');
+  const averaged = volume(root, box.cells, one, 'plume averaged');
+  const solver = createPressure(root, box.cells);
   const written = d.textureStorage3d('r32float', 'write-only');
   const spread = solver.rhs.createView(written);
   const masks = {
@@ -131,13 +124,13 @@ export function createPlumeFluid(
   const turbTex = turbulence.texture;
   const turbRep = turbulence.repeat;
 
-  const matter = [scalar('matter a', [fx, fy, fz]), scalar('matter b', [fx, fy, fz])] as const;
-  const predictedMatter = scalar('predicted matter', [fx, fy, fz]);
+  const matter = ['a', 'b'].map((name) => volume(root, fine, one, `plume matter ${name}`));
+  const predictedMatter = volume(root, fine, one, 'plume predicted matter');
 
   const matterLayout = tgpu.bindGroupLayout({ matter: { texture: d.texture3d(d.f32) } });
   const stepLayout = tgpu.bindGroupLayout({
     from: { texture: d.texture3d(d.f32) },
-    to: { storageTexture: d.textureStorage3d(scalarFmt, 'write-only') },
+    to: { storageTexture: d.textureStorage3d(one, 'write-only') },
   });
   const reading = matter.map(({ texture }) =>
     root.createBindGroup(matterLayout, { matter: texture }),
@@ -146,6 +139,7 @@ export function createPlumeFluid(
     root.createBindGroup(stepLayout, { from: matter[i]!.texture, to: matter[1 - i]!.texture }),
   );
   let current = 0;
+  let carries = false;
 
   const sampled = (texture: d.texture3d<d.F32>, at: d.v3f) => {
     'use gpu';
@@ -178,14 +172,14 @@ export function createPlumeFluid(
       std.min(at.z, std.min(std.min(size.x - at.x, size.y - at.y), size.z - at.z)),
     );
     const deep = 1 - std.saturate(wall / 4.5);
-    return std.exp(-SPONGE_RATE * params.$.dt * deep * deep);
+    return std.exp(-SPONGE_RATE * STEP * deep * deep);
   };
 
   const plumeSource = (position: d.v3f) => {
     'use gpu';
     const p = params.$;
     if (p.emission <= 0.001) return d.f32(0);
-    const dx = position.x - (origin.x + 0.24);
+    const dx = position.x - (low.x + 0.24);
     if (std.abs(dx) > 0.18) return d.f32(0);
 
     const yRel = position.y - 0.024 * std.sin(p.time * 0.34);
@@ -206,7 +200,7 @@ export function createPlumeFluid(
 
   const buildSolidMask = kernel(({ id }) => {
     'use gpu';
-    if (id.x >= nx || id.y >= ny || id.z >= nz) return;
+    if (std.any(std.ge(id, count))) return;
     const cell = d.vec3i(id);
     if (std.textureLoad(solidVol.$, cell, 0).y > 0.5) {
       std.textureStore(masks.write.$, id, d.vec4f(ALL_SOLID, 0, 0, 0));
@@ -215,7 +209,7 @@ export function createPlumeFluid(
     let mask = d.u32(0);
     for (const k of tgpu.unroll([0, 1, 2, 3, 4, 5])) {
       const next = cell + STEPS[k];
-      if (inside(next, box) && std.textureLoad(solidVol.$, next, 0).y > 0.5) {
+      if (inside(next, cells) && std.textureLoad(solidVol.$, next, 0).y > 0.5) {
         mask |= d.u32(1 << k);
       }
     }
@@ -224,7 +218,7 @@ export function createPlumeFluid(
 
   const findCurl = kernel(({ id }) => {
     'use gpu';
-    if (id.x >= nx || id.y >= ny || id.z >= nz) return;
+    if (std.any(std.ge(id, count))) return;
     const cell = d.vec3i(id);
     const dx = load(velocity.read.$, cell + STEPS[1]) - load(velocity.read.$, cell + STEPS[0]);
     const dy = load(velocity.read.$, cell + STEPS[3]) - load(velocity.read.$, cell + STEPS[2]);
@@ -235,24 +229,23 @@ export function createPlumeFluid(
 
   const advect = kernel(({ id }) => {
     'use gpu';
-    if (id.x >= nx || id.y >= ny || id.z >= nz) return;
+    if (std.any(std.ge(id, count))) return;
     const cell = d.vec3i(id);
     if (std.textureLoad(solidVol.$, cell, 0).y > 0.5) {
       std.textureStore(advected.write.$, id, d.vec4f(0, 0, 0, 1));
       return;
     }
     const p = params.$;
-    const dt = p.dt;
     const at = d.vec3f(cell) + 0.5;
-    const back = trace(at, dt);
-    const forward = trace(at, -dt);
+    const back = trace(at, STEP);
+    const forward = trace(at, -STEP);
     const wallProx = std.max(solidNear(at), std.max(solidNear(back), solidNear(forward)));
     let moved = macCormack(
       velocity.read.$,
       sampled(velocity.read.$, back),
       std.textureLoad(velocity.read.$, cell, 0),
       back,
-      sampled(velocity.read.$, trace(forward, dt)),
+      sampled(velocity.read.$, trace(forward, STEP)),
       1 - std.smoothstep(0.015, 0.22, wallProx),
     ).xyz;
 
@@ -264,21 +257,17 @@ export function createPlumeFluid(
       load(curls.read.$, cell + STEPS[3]).w - load(curls.read.$, cell + STEPS[2]).w,
       load(curls.read.$, cell + STEPS[5]).w - load(curls.read.$, cell + STEPS[4]).w,
     );
-    const pos = origin + at * h;
+    const pos = box.centerOf(id);
     const confinement =
       std.cross(rise / (std.length(rise) + 1e-5), swirl) *
       (p.vorticity * h * std.smoothstep(-0.26, 0.35, pos.x));
-    moved = (moved + confinement * dt) * std.exp(-p.drag * dt);
+    moved = (moved + confinement * STEP) * std.exp(-DRAG * STEP);
 
-    const inlet = 1 - std.smoothstep(origin.x + 0.08, origin.x + 0.48, pos.x);
+    const inlet = 1 - std.smoothstep(low.x + 0.08, low.x + 0.48, pos.x);
     if (inlet > 0.001) {
       const q = pos * 0.42 - d.vec3f(p.time * 0.12, 0, 0);
       const eddy = (std.textureSampleLevel(turbTex.$, turbRep.$, q, 0).xyz - 0.5) * 0.14;
-      moved = std.mix(
-        moved,
-        (d.vec3f(1, 0, 0) + eddy) * p.windSpeed,
-        1 - std.exp(-inlet * 22 * dt),
-      );
+      moved = std.mix(moved, (d.vec3f(1, 0, 0) + eddy) * WIND, 1 - std.exp(-inlet * 22 * STEP));
     }
 
     const outDist = std.min(
@@ -289,20 +278,20 @@ export function createPlumeFluid(
     std.textureStore(
       advected.write.$,
       id,
-      d.vec4f(moved * std.exp(-SPONGE_RATE * 0.5 * dt * outDeep * outDeep), 0),
+      d.vec4f(moved * std.exp(-SPONGE_RATE * 0.5 * STEP * outDeep * outDeep), 0),
     );
   });
 
   const neighbour = (cell: d.v3i, offset: d.v3i, own: d.v3f) => {
     'use gpu';
     const next = cell + offset;
-    if (!inside(next, box)) return d.vec3f(own);
+    if (!inside(next, cells)) return d.vec3f(own);
     return std.textureLoad(advected.read.$, next, 0).xyz;
   };
 
   const divergence = kernel(({ id }) => {
     'use gpu';
-    if (id.x >= nx || id.y >= ny || id.z >= nz) return;
+    if (std.any(std.ge(id, count))) return;
     const cell = d.vec3i(id);
     const here = std.textureLoad(advected.read.$, cell, 0);
     if (here.w > 0.5) {
@@ -325,13 +314,13 @@ export function createPlumeFluid(
     'use gpu';
     if (solidNeighbour) return own;
     const next = cell + offset;
-    if (!inside(next, box)) return d.f32(0);
+    if (!inside(next, cells)) return d.f32(0);
     return std.textureLoad(pressure.$, next).x;
   };
 
   const project = kernel(({ id }) => {
     'use gpu';
-    if (id.x >= nx || id.y >= ny || id.z >= nz) return;
+    if (std.any(std.ge(id, count))) return;
     const cell = d.vec3i(id);
     const mask = d.u32(std.textureLoad(masks.read.$, cell, 0).x);
     if (mask === ALL_SOLID) {
@@ -350,7 +339,7 @@ export function createPlumeFluid(
       if (after) moved[axis] = std.min(moved[axis], 0);
       if (before) moved[axis] = std.max(moved[axis], 0);
     }
-    const hullSample = voxelizer.hullNormalAt(origin + (d.vec3f(cell) + 0.5) * h);
+    const hullSample = voxelizer.hullNormalAt(box.centerOf(id));
     const slip = std.smoothstep(0.14, 0.68, hullSample.w);
     if (slip > 0.001) {
       moved = moved - hullSample.xyz * (std.min(0, std.dot(moved, hullSample.xyz)) * slip);
@@ -360,13 +349,13 @@ export function createPlumeFluid(
 
   const predictMatter = kernel(({ id }) => {
     'use gpu';
-    if (id.x >= fx || id.y >= fy || id.z >= fz) return;
+    if (std.any(std.ge(id, fineCount))) return;
     const at = (d.vec3f(id) + 0.5) / DETAIL;
     if (std.textureLoad(solidVol.$, d.vec3i(at), 0).y > 0.5) {
       std.textureStore(predictedMatter.write.$, id, d.vec4f());
       return;
     }
-    const back = trace(at, params.$.dt);
+    const back = trace(at, STEP);
     if (sampled(averaged.read.$, back).x < FAINT * 0.5) {
       std.textureStore(predictedMatter.write.$, id, d.vec4f());
       return;
@@ -381,20 +370,18 @@ export function createPlumeFluid(
     in: { id: d.builtin.globalInvocationId, local: d.builtin.localInvocationId },
   })(({ id, local }) => {
     'use gpu';
-    const inBox = id.x < fx && id.y < fy && id.z < fz;
+    const inBox = std.all(std.lt(id, fineCount));
     const at = (d.vec3f(id) + 0.5) / DETAIL;
     let density = d.f32(0);
     if (inBox && std.textureLoad(solidVol.$, d.vec3i(at), 0).y <= 0.5) {
-      const p = params.$;
-      const dt = p.dt;
       const predicted = std.textureLoad(predictedMatter.read.$, id, 0);
-      const added = plumeSource(origin + at * h) * dt;
+      const added = plumeSource(low + at * h) * STEP;
       const keep = spongeAt(at);
       if (predicted.x < FAINT) {
         density = added * keep;
       } else {
-        const back = trace(at, dt);
-        const forward = trace(at, -dt);
+        const back = trace(at, STEP);
+        const forward = trace(at, -STEP);
         const wallProx = std.max(solidNear(at), std.max(solidNear(back), solidNear(forward)));
         let moved = macCormackFine(
           stepLayout.$.from,
@@ -411,7 +398,7 @@ export function createPlumeFluid(
             std.saturate(wallProx * 0.28),
           );
         }
-        density = std.max((moved + added) * std.exp(-p.smokeDecay * dt) * keep, 0);
+        density = std.max((moved + added) * std.exp(-SMOKE_DECAY * STEP) * keep, 0);
       }
     }
     if (inBox) std.textureStore(stepLayout.$.to, id, d.vec4f(density, 0, 0, 0));
@@ -423,7 +410,7 @@ export function createPlumeFluid(
       std.intdiv(id.z, DETAIL),
     );
     const first = local.x % DETAIL === 0 && local.y % DETAIL === 0 && local.z % DETAIL === 0;
-    if (first && corner.x < nx && corner.y < ny && corner.z < nz) {
+    if (first && std.all(std.lt(corner, count))) {
       let sum = d.f32(0);
       for (const z of tgpu.unroll([0, 1])) {
         for (const y of tgpu.unroll([0, 1])) {
@@ -434,18 +421,10 @@ export function createPlumeFluid(
     }
   });
 
-  const clearSmokeKernel = kernel(({ id }) => {
+  const startWind = kernel(({ id }) => {
     'use gpu';
-    if (id.x < fx && id.y < fy && id.z < fz) {
-      std.textureStore(stepLayout.$.to, id, d.vec4f());
-    }
-  });
-
-  const clearVelKernel = kernel(({ id }) => {
-    'use gpu';
-    if (id.x >= nx || id.y >= ny || id.z >= nz) return;
-    std.textureStore(velocity.write.$, id, d.vec4f(params.$.windSpeed, 0, 0, 0));
-    std.textureStore(averaged.write.$, id, d.vec4f());
+    if (std.any(std.ge(id, count))) return;
+    std.textureStore(velocity.write.$, id, d.vec4f(WIND, 0, 0, 0));
   });
 
   const kernels = {
@@ -456,26 +435,19 @@ export function createPlumeFluid(
     project: root.createComputePipeline({ compute: project }),
     predict: root.createComputePipeline({ compute: predictMatter }),
     matter: root.createComputePipeline({ compute: advectMatter }),
-    clear: root.createComputePipeline({ compute: clearSmokeKernel }),
-    clearVel: root.createComputePipeline({ compute: clearVelKernel }),
+    start: root.createComputePipeline({ compute: startWind }),
   };
 
-  const cellGroups = groups(options.cells);
-  const fineGroups = groups([fx, fy, fz]);
+  const cellGroups = groups(box.cells);
+  const fineGroups = groups(fine);
   const predicting = reading.map((group) => kernels.predict.with(group));
   const carrying = stepping.map((group) => kernels.matter.with(group));
-  const clearing = stepping.map((group) => kernels.clear.with(group));
-  const low: Vec3 = options.origin;
-  const high: Vec3 = [low[0] + nx * h, low[1] + ny * h, low[2] + nz * h];
-  const invExtent = d.vec3f(1 / (nx * h), 1 / (ny * h), 1 / (nz * h));
 
   const stepVelocity = (pass: TgpuComputePass) => {
-    pass.setPipeline(kernels.curl);
-    dispatch(pass, cellGroups);
-    pass.setPipeline(kernels.advect);
-    dispatch(pass, cellGroups);
-    pass.setPipeline(kernels.divergence);
-    dispatch(pass, cellGroups);
+    for (const each of [kernels.curl, kernels.advect, kernels.divergence]) {
+      pass.setPipeline(each);
+      dispatch(pass, cellGroups);
+    }
     solver.solve(pass);
     pass.setPipeline(kernels.project);
     dispatch(pass, cellGroups);
@@ -490,18 +462,14 @@ export function createPlumeFluid(
   };
 
   return {
-    cells: options.cells,
-    cell: h,
-    low,
-    high,
     params,
     get matter() {
       return reading[current]!;
     },
     smokeAt: (position: d.v3f) => {
       'use gpu';
-      const at = (position - origin) * invExtent;
-      if (std.any(std.lt(at, d.vec3f())) || std.any(std.gt(at, d.vec3f(1)))) return d.f32(0);
+      const at = box.uvwOf(position);
+      if (outside(at)) return d.f32(0);
       return std.textureSampleLevel(matterLayout.$.matter, smooth.$, at, 0).x;
     },
     averaged: averaged.read,
@@ -511,19 +479,20 @@ export function createPlumeFluid(
       dispatch(pass, cellGroups);
       solver.updateMasks(pass);
     },
-    stepVelocity,
-    stepMatter,
-    step(pass: TgpuComputePass) {
-      stepVelocity(pass);
-      stepMatter(pass);
-    },
-    clear(pass: TgpuComputePass) {
-      pass.setPipeline(kernels.clearVel);
+    /** Sets all the air moving at the wind's speed. */
+    start(pass: TgpuComputePass) {
+      pass.setPipeline(kernels.start);
       dispatch(pass, cellGroups);
-      pass.setPipeline(clearing[0]!);
-      dispatch(pass, fineGroups);
-      pass.setPipeline(clearing[1]!);
-      dispatch(pass, fineGroups);
+    },
+    /**
+     * Records the next half of a step, the air's motion or the smoke it carries, and returns
+     * whether the smoke moved.
+     */
+    halfStep(pass: TgpuComputePass) {
+      const moves = carries;
+      carries = !carries;
+      (moves ? stepMatter : stepVelocity)(pass);
+      return moves;
     },
     destroy() {
       for (const each of [velocity, advected, curls, averaged, predictedMatter, ...matter]) {

@@ -1,8 +1,6 @@
 import { pipelines } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
-import { dispatch, groups, inside, kernel, STEPS } from './cells.ts';
-
-type Vec3 = readonly [number, number, number];
+import { dispatch, groups, inside, kernel, STEPS, type Vec3 } from './cells.ts';
 
 /** All six neighbour bits set marks a solid cell. */
 export const ALL_SOLID = 63;

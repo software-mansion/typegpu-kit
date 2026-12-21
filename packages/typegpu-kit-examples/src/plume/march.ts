@@ -10,15 +10,9 @@ import {
   type TgpuRoot,
   type TgpuUniform,
 } from 'typegpu';
-import { dispatch, groups, kernel, volume } from './cells.ts';
-import type { PlumeFluid } from './fluid.ts';
-import {
-  exposeShoulder,
-  renderLampGlyph,
-  sharedRimGain,
-  sharedSpotGain,
-  type LightRig,
-} from './lights.ts';
+import { dispatch, formatsOf, groups, kernel, outside, volume, type Box } from './cells.ts';
+import { WIND, type PlumeFluid } from './fluid.ts';
+import { exposeShoulder, lampGain, lampGlyph, type LampValue, type LightRig } from './lights.ts';
 import type { Turbulence } from './turbulence.ts';
 import type { Voxelizer } from './voxelize.ts';
 
@@ -32,7 +26,6 @@ export const MarchParams = d.struct({
   density: d.f32,
   haze: d.f32,
   turbulence: d.f32,
-  windSpeed: d.f32,
   time: d.f32,
 });
 
@@ -60,6 +53,7 @@ const extinctionOf = (mass: number, density: number) => {
  */
 export function createPlumeMarch(
   root: TgpuRoot,
+  box: Box,
   fluid: PlumeFluid,
   voxelizer: Voxelizer,
   turbulence: Turbulence,
@@ -72,11 +66,7 @@ export function createPlumeMarch(
   },
 ) {
   const { view, surface, picture, depth } = options;
-  const [nx, ny, nz] = fluid.cells;
-  const { cell } = fluid;
-  const low = d.vec3f(...fluid.low);
-  const high = d.vec3f(...fluid.high);
-  const invExtent = d.vec3f(1 / (nx * cell), 1 / (ny * cell), 1 / (nz * cell));
+  const { count, cell, extent, low } = box;
 
   const reduced = targets.create(root, surface, {
     front: { format: 'rgba16float', sampled: true, scale: MARCH_SCALE },
@@ -85,26 +75,20 @@ export function createPlumeMarch(
   });
   const smooth = root.createSampler({ minFilter: 'linear', magFilter: 'linear' });
 
-  const pair = root.device.features.has('texture-formats-tier1') ? 'rg16float' : 'rgba16float';
-  const medium = volume(root, fluid.cells, pair, 'plume smoke medium');
-  // Stores (keySplatTrans, rimSplatTrans, keyAirRadiance, rimAirRadiance)
-  const lightField = volume(root, fluid.cells, 'rgba16float', 'plume light field');
+  // The smoke's extinction per metre and the scan's blurred occupancy
+  const medium = volume(root, box.cells, formatsOf(root).two, 'plume smoke medium');
+  // How much of the key and the rim reach the scan, then what the air scatters of each
+  const lightField = volume(root, box.cells, 'rgba16float', 'plume light field');
   const solidVol = voxelizer.volume;
   const turbTex = turbulence.texture;
   const turbRep = turbulence.repeat;
 
-  const params = root.createUniform(MarchParams, {
-    density: 1.15,
-    haze: 0.044,
-    turbulence: 0.9,
-    windSpeed: 1.08,
-    time: 0,
-  });
+  const params = root.createUniform(MarchParams);
 
   const slabFade = (world: d.v3f) => {
     'use gpu';
     const dMin = world - low;
-    const dMax = high - world;
+    const dMax = extent - dMin;
     const fx = std.smoothstep(0, 0.2, dMin.x) * std.smoothstep(0, 0.48, dMax.x);
     const fy = std.smoothstep(0, 0.18, dMin.y) * std.smoothstep(0, 0.18, dMax.y);
     const fz = std.smoothstep(0, 0.18, dMin.z) * std.smoothstep(0, 0.18, dMax.z);
@@ -113,15 +97,14 @@ export function createPlumeMarch(
 
   const reduceKernel = kernel(({ id }) => {
     'use gpu';
-    if (id.x >= nx || id.y >= ny || id.z >= nz) return;
+    if (std.any(std.ge(id, count))) return;
     const cellIdx = d.vec3i(id);
     const mass = std.textureLoad(fluid.averaged.$, cellIdx, 0).x;
     const sv = std.textureLoad(solidVol.$, cellIdx, 0);
-    const world = low + (d.vec3f(id) + 0.5) * cell;
     std.textureStore(
       medium.write.$,
       id,
-      d.vec4f(extinctionOf(mass, params.$.density) * slabFade(world), sv.x, 0, 0),
+      d.vec4f(extinctionOf(mass, params.$.density) * slabFade(box.centerOf(id)), sv.x, 0, 0),
     );
   });
 
@@ -130,8 +113,8 @@ export function createPlumeMarch(
     const delta = lampPos - origin;
     const dist = std.max(0.001, std.length(delta));
     const dir = delta / dist;
-    const origUvw = (origin - low) * invExtent;
-    const dirUvw = dir * invExtent;
+    const origUvw = box.uvwOf(origin);
+    const dirUvw = dir / extent;
     const solidStart = std.mix(0.01, 0.065, std.smoothstep(0.05, 0.35, originSolid));
     let smokeTau = d.f32(0);
     let solidTau = d.f32(0);
@@ -141,7 +124,7 @@ export function createPlumeMarch(
       if (step <= 0.0005) break;
       const mid = travel + step * 0.5;
       const uvw = origUvw + dirUvw * mid;
-      if (std.any(std.lt(uvw, d.vec3f())) || std.any(std.gt(uvw, d.vec3f(1)))) break;
+      if (outside(uvw)) break;
       const sample = std.textureSampleLevel(medium.read.$, smooth.$, uvw, 0);
       smokeTau += sample.x * step * std.mix(0.65, 1, std.smoothstep(0.015, 0.075, mid));
       solidTau +=
@@ -157,32 +140,23 @@ export function createPlumeMarch(
     return d.vec2f(splatTrans, ms * std.exp(-solidTau));
   };
 
+  /** What of a lamp's light reaches the scan at a point, and what the air there scatters of it. */
+  const lit = (lamp: LampValue, world: d.v3f, solid: number) => {
+    'use gpu';
+    const gain = lampGain(lamp, world);
+    if (gain <= 0.0004 && solid <= 0.001) return d.vec2f(1, 0);
+    const reach = traceToLamp(world, lamp.position, solid);
+    return d.vec2f(reach.x, reach.y * gain * 0.6);
+  };
+
   const illuminateKernel = kernel(({ id }) => {
     'use gpu';
-    if (id.x >= nx || id.y >= ny || id.z >= nz) return;
-    const med = std.textureLoad(medium.read.$, d.vec3i(id), 0);
-    const world = low + (d.vec3f(id) + 0.5) * cell;
-    const r = rig.$;
-    const nearSurface = med.y > 0.001;
-
-    const keyGain = sharedSpotGain(r.key, world);
-    let keyTrans = d.f32(1);
-    let keyRad = d.f32(0);
-    if (nearSurface || keyGain > 0.0004) {
-      const kp = traceToLamp(world, r.key.position, med.y);
-      keyTrans = kp.x;
-      keyRad = keyGain * kp.y * 0.6;
-    }
-
-    let rimTrans = d.f32(1);
-    let rimRad = d.f32(0);
-    const rimGain = sharedRimGain(r.rim, world);
-    if (nearSurface || rimGain > 0.0004) {
-      const rp = traceToLamp(world, r.rim.position, med.y);
-      rimTrans = rp.x;
-      rimRad = rimGain * rp.y * 0.58;
-    }
-    std.textureStore(lightField.write.$, id, d.vec4f(keyTrans, rimTrans, keyRad, rimRad));
+    if (std.any(std.ge(id, count))) return;
+    const solid = std.textureLoad(medium.read.$, d.vec3i(id), 0).y;
+    const world = box.centerOf(id);
+    const key = lit(rig.$.key, world, solid);
+    const rim = lit(rig.$.rim, world, solid);
+    std.textureStore(lightField.write.$, id, d.vec4f(key.x, rim.x, key.y, rim.y));
   });
 
   const probeSurface = (uv: d.v2f) => {
@@ -236,7 +210,7 @@ export function createPlumeMarch(
 
     const inverse = d.vec3f(1) / ray.direction;
     const near = (low - ray.origin) * inverse;
-    const far = (high - ray.origin) * inverse;
+    const far = (low + extent - ray.origin) * inverse;
     const enter = std.max(
       std.max(std.min(near.x, far.x), std.min(near.y, far.y)),
       std.max(std.min(near.z, far.z), 0),
@@ -262,9 +236,9 @@ export function createPlumeMarch(
     const rayEnd = std.select(boxExit, std.max(enter, surfDist), opaqueCore);
     const splitT = std.select(rayEnd + 1, std.max(enter, surfDist), hasHit && !opaqueCore);
 
-    const origUvw = (ray.origin - low) * invExtent;
-    const dirUvw = ray.direction * invExtent;
-    const shift = mp.time * mp.windSpeed * 0.18;
+    const origUvw = box.uvwOf(ray.origin);
+    const dirUvw = ray.direction / extent;
+    const shift = mp.time * WIND * 0.18;
     const turbOrig =
       d.vec3f(
         ray.origin.x * 0.85 - ray.origin.y * 0.52,
@@ -452,7 +426,7 @@ export function createPlumeMarch(
 
     const ray = cameras.rayOf(cam, uv * d.vec2f(2, -2) + d.vec2f(-1, 1));
     const surfDist = own / std.max(0.1, std.dot(ray.direction, cameras.forwardOf(cam)));
-    const glyph = renderLampGlyph(rig.$.key, ray.origin, ray.direction, surfDist);
+    const glyph = lampGlyph(rig.$.key, ray.origin, ray.direction, surfDist);
     color = color * (1 - glyph.w) + glyph.xyz;
 
     const exposed = exposeShoulder(color, EXPOSURE);
@@ -474,14 +448,12 @@ export function createPlumeMarch(
       ...presenting.state,
     }),
   };
-  const cellGroups = groups(fluid.cells);
+  const cellGroups = groups(box.cells);
 
   const shadowAt = (world: d.v3f, normal: d.v3f) => {
     'use gpu';
-    const uvw = (world + normal * (cell * 2.5) - low) * invExtent;
-    if (std.any(std.lt(uvw, d.vec3f())) || std.any(std.gt(uvw, d.vec3f(1)))) {
-      return d.vec4f(1, 1, 0, 0);
-    }
+    const uvw = box.uvwOf(world + normal * (cell * 2.5));
+    if (outside(uvw)) return d.vec4f(1, 1, 0, 0);
     const f = std.textureSampleLevel(lightField.read.$, smooth.$, uvw, 0);
     const nearbySmoke = std.saturate(
       std.textureSampleLevel(medium.read.$, smooth.$, uvw, 0).x * 0.14,

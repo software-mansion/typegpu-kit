@@ -44,17 +44,14 @@ export function createTurbulence(root: TgpuRoot) {
     .createComputePipeline({ compute: bakeKernel })
     .$name('plume-bake-turbulence');
   const workgroups = groups([SIZE, SIZE, SIZE]);
-  let baked = false;
 
   return {
     texture: read,
     repeat,
     initAsync: (compile = pipelines.compile) => compile([pipe]),
-    ensure(pass: TgpuComputePass) {
-      if (baked) return;
+    bake(pass: TgpuComputePass) {
       pass.setPipeline(pipe);
       dispatch(pass, workgroups);
-      baked = true;
     },
     destroy() {
       tile.destroy();

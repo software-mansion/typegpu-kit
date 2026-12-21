@@ -1,69 +1,40 @@
 import { d, std } from 'typegpu';
 
-const CORE_SOFTNESS = 0.25;
-const FALLOFF_MAX = 4;
-const FALLOFF_NORM = Math.sqrt(1 + 1 / FALLOFF_MAX ** 2);
-
-export const SpotLamp = d.struct({
+export const Lamp = d.struct({
   position: d.vec3f,
   intensity: d.f32,
   color: d.vec3f,
+  /** The source's radius in metres, which softens its shading. */
   radius: d.f32,
   direction: d.vec3f,
+  /** The beam's radius per metre from the lamp, past its `mouth`. */
   spread: d.f32,
+  mouth: d.f32,
+  /** How fast the beam fades across, and the squared share of its radius where it ends. */
+  fade: d.f32,
+  edge: d.f32,
+  /** The distance in metres where the lamp gives its `intensity`. */
   reference: d.f32,
 });
-export type SpotLampValue = d.Infer<typeof SpotLamp>;
+export type LampValue = d.Infer<typeof Lamp>;
 
-export const LightRig = d.struct({
-  key: SpotLamp,
-  rim: SpotLamp,
-  stemDir: d.vec3f,
-  isApple: d.f32,
-  relight: d.f32,
-});
+export const LightRig = d.struct({ key: Lamp, rim: Lamp, relight: d.f32 });
 
-/** Bounded inverse-square photo gain, equal to 1 at `reference` metres. */
-export const lampFalloff = (lamp: SpotLampValue, distanceSq: number) => {
-  'use gpu';
-  const ref = lamp.reference;
-  const soft = std.max(lamp.radius, CORE_SOFTNESS * ref);
-  const raw = (ref * ref + soft * soft) / (distanceSq + soft * soft);
-  const limited = raw / FALLOFF_MAX;
-  return (raw * FALLOFF_NORM) / std.sqrt(1 + limited * limited);
-};
-
-/** Shared spotlight envelope evaluated identically by volumetric smoke and splat shading. */
-export const sharedSpotGain = (lamp: SpotLampValue, world: d.v3f) => {
+/** How much of a lamp reaches a point through clear air, the same for the smoke and the scan. */
+export const lampGain = (lamp: LampValue, world: d.v3f) => {
   'use gpu';
   const ray = world - lamp.position;
   const along = std.dot(ray, lamp.direction);
-  if (along <= 0.02) return d.f32(0);
   const perp = ray - lamp.direction * along;
-  const radius = lamp.radius * 0.38 + along * lamp.spread;
-  const r2 = std.dot(perp, perp) / std.max(radius * radius, 1e-5);
-  if (r2 >= 1.95) return d.f32(0);
-  const cone = std.exp(-r2 * 1.32) * (1 - std.smoothstep(0.76, 1.95, r2));
-  return (
-    std.smoothstep(0, 0.16, along) * cone * lampFalloff(lamp, std.dot(ray, ray)) * lamp.intensity
-  );
-};
-
-/** Shared opposing rim panel envelope evaluated identically by smoke and splats. */
-export const sharedRimGain = (lamp: SpotLampValue, world: d.v3f) => {
-  'use gpu';
-  const ray = world - lamp.position;
-  const along = std.dot(ray, lamp.direction);
-  if (along <= 0.02) return d.f32(0);
-  const perp = ray - lamp.direction * along;
-  const radius = 0.26 + along * lamp.spread;
-  const r2 = std.dot(perp, perp) / std.max(radius * radius, 1e-5);
-  return (
-    std.smoothstep(0, 0.16, along) *
-    std.exp(-r2 * 0.65) *
-    lampFalloff(lamp, std.dot(ray, ray)) *
-    lamp.intensity
-  );
+  const radius = lamp.mouth + along * lamp.spread;
+  const across = std.dot(perp, perp) / (radius * radius);
+  if (along <= 0.02 || across >= lamp.edge) return d.f32(0);
+  const beam =
+    std.exp(-across * lamp.fade) * (1 - std.smoothstep(lamp.edge * 0.39, lamp.edge, across));
+  // Inverse square past half the reference distance, bounded nearer the lamp
+  const ref = lamp.reference * lamp.reference;
+  const falloff = (1.25 * ref) / (std.dot(ray, ray) + 0.25 * ref);
+  return std.smoothstep(0, 0.16, along) * beam * falloff * lamp.intensity;
 };
 
 /** Hue-preserving highlight shoulder: linear to 0.54, then exponential roll-off. */
@@ -76,36 +47,38 @@ export const exposeShoulder = (rgb: d.v3f, exposure: number) => {
   return scaled * (mapped / peak);
 };
 
-export const shadeLampOnSplat = (
-  lamp: SpotLampValue,
-  gain: number,
+/** A lamp's diffuse and glossy light on the scan, where `visibility` is what smoke and scan let by. */
+export const shadeLamp = (
+  lamp: LampValue,
   world: d.v3f,
   normal: d.v3f,
-  glossNormal: d.v3f,
+  gloss: d.v3f,
   viewDir: d.v3f,
   pigment: d.v3f,
   visibility: number,
 ) => {
   'use gpu';
-  if (gain <= 0.0005 || visibility <= 0.0005) return d.vec3f();
+  const light = lampGain(lamp, world) * visibility;
+  if (light <= 0.0005) return d.vec3f();
   const offset = lamp.position - world;
-  const dist = std.max(std.length(offset), 1e-4);
+  const dist = std.length(offset);
   const dir = offset / dist;
-  const spread = std.saturate(lamp.radius / dist);
+  const spread = lamp.radius / dist;
   const wrap = spread * 0.48;
-  const diff = std.pow(std.saturate((std.dot(normal, dir) + wrap) / (1 + wrap)), 1 + wrap * 0.5);
-  const halfV = std.normalize(viewDir + dir);
-  const ndh = std.saturate(std.dot(halfV, glossNormal));
-  const glossFacing = std.smoothstep(-0.08, 0.2, std.dot(glossNormal, dir));
-  const spec =
-    (std.pow(ndh, 18 / (0.08 + spread)) * 0.075 + std.pow(ndh, 76 / (0.06 + spread)) * 0.19) *
-    (0.4 + 1.6 * std.pow(1 - std.saturate(std.dot(viewDir, glossNormal)), 3.2)) *
-    glossFacing;
-  return lamp.color * (gain * visibility) * (pigment * diff + d.vec3f(spec));
+  const diffuse = std.pow(std.saturate((std.dot(normal, dir) + wrap) / (1 + wrap)), 1 + wrap * 0.5);
+  const facing = std.saturate(std.dot(std.normalize(viewDir + dir), gloss));
+  const lobes =
+    std.pow(facing, 18 / (0.08 + spread)) * 0.075 + std.pow(facing, 76 / (0.06 + spread)) * 0.19;
+  const specular =
+    lobes *
+    (0.4 + 1.6 * std.pow(1 - std.saturate(std.dot(viewDir, gloss)), 3.2)) *
+    std.smoothstep(-0.08, 0.2, std.dot(gloss, dir));
+  return lamp.color * light * (pigment * diffuse + d.vec3f(specular));
 };
 
-export const renderLampGlyph = (
-  lamp: SpotLampValue,
+/** The lamp's bulb and halo as premultiplied colour and coverage, hidden behind `surfaceDist`. */
+export const lampGlyph = (
+  lamp: LampValue,
   rayOrigin: d.v3f,
   rayDir: d.v3f,
   surfaceDist: number,
@@ -113,16 +86,14 @@ export const renderLampGlyph = (
   'use gpu';
   const toLamp = lamp.position - rayOrigin;
   const along = std.dot(toLamp, rayDir);
-  if (along <= 0.15) return d.vec4f();
-  const bulbR = std.clamp(lamp.radius * 0.15, 0.02, 0.048);
-  const rim = std.length(toLamp - rayDir * along) / bulbR;
-  if (rim > 14) return d.vec4f();
-  const open = std.smoothstep(-0.04, 0.04, surfaceDist - (along - bulbR));
+  const bulb = lamp.radius * 0.15;
+  const rim = std.length(toLamp - rayDir * along) / bulb;
+  if (along <= 0.15 || rim > 14) return d.vec4f();
+  const open = std.smoothstep(-0.04, 0.04, surfaceDist - (along - bulb));
   const peak = std.max(lamp.color.x, std.max(lamp.color.y, lamp.color.z));
-  const presence = std.saturate((lamp.intensity * peak) / 1.1);
   const facing = std.max(1 - rim * rim, 0);
-  const cov = (1 - std.smoothstep(0.86, 1.06, rim)) * presence * open;
+  const coverage = (1 - std.smoothstep(0.86, 1.06, rim)) * open;
   const core = std.mix(lamp.color, d.vec3f(peak), facing) * (2.6 * std.mix(0.2, 1, facing));
-  const halo = (0.36 * std.exp(-rim / 1.5) + 0.032 * std.exp(-rim / 5.2)) * presence * open;
-  return d.vec4f(core * cov + lamp.color * halo, cov);
+  const halo = (0.36 * std.exp(-rim / 1.5) + 0.032 * std.exp(-rim / 5.2)) * open;
+  return d.vec4f(core * coverage + lamp.color * halo, coverage);
 };

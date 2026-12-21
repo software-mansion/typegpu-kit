@@ -16,108 +16,101 @@ import type { Settings } from '../settings.ts';
 import type { PickedFile } from '../ui.ts';
 import type { assets } from './assets.ts';
 import captureMeta from './capture/meta.json';
-import { createPlumeFluid } from './fluid.ts';
-import { LightRig, shadeLampOnSplat, sharedRimGain, sharedSpotGain, SpotLamp } from './lights.ts';
+import { createBox, type Vec3 } from './cells.ts';
+import { createPlumeFluid, STEP } from './fluid.ts';
+import { LightRig, shadeLamp } from './lights.ts';
 import { createPlumeMarch } from './march.ts';
 import { createTurbulence } from './turbulence.ts';
-import { createVoxelizer, type PreparedVoxel } from './voxelize.ts';
-
-type V3 = [number, number, number];
-type Vec3 = readonly [number, number, number];
+import { createVoxelizer } from './voxelize.ts';
 
 export interface PlumeOptions extends Loaded<typeof assets> {
   /** Caps the bundled capture's Gaussian count, for faster GPU tests. */
   readonly count?: number;
-  /** Coarse fluid grid dimensions, divisible by 8. Default `[128, 64, 64]`. */
+  /** Cells of air along x, y and z, multiples of 8, 4 and 2. Default `[128, 64, 64]`. */
   readonly cells?: Vec3;
-  /** Initial simulation steps baked on the first frame so smoke fills the wake at once. Default 64. */
+  /** Steps taken in the first frame, so it opens on a full wake. Default 64. */
   readonly preroll?: number;
 }
 
-const DEFAULT_CELLS: Vec3 = [128, 64, 64];
 const BOX_LENGTH = 2.816;
-const STEP = 1 / 60;
-const KEY_DIST = 1.65;
-const RIM_DIST = 1.95;
-const KEY_SPREAD = Math.tan((17 * Math.PI) / 180) * 0.78;
+const KEY_DISTANCE = 1.65;
+const RIM_DISTANCE = 1.95;
 const ORBIT = 3;
-const AMBIENT = 0.68;
+/** Degrees a second. */
+const SPIN = 24;
 
 const PALETTES = {
-  'Gold / Sapphire': { key: [1, 0.72, 0.38] as V3, rim: [0.18, 0.52, 1] as V3 },
-  'Ice / Amber': { key: [0.27, 0.6, 1] as V3, rim: [1, 0.48, 0.14] as V3 },
-  'Studio White': { key: [0.89, 0.92, 1] as V3, rim: [0.42, 0.56, 0.76] as V3 },
-  'Cyan / Magenta': { key: [0.1, 0.77, 1] as V3, rim: [1, 0.18, 0.56] as V3 },
-} as const;
-type PaletteName = keyof typeof PALETTES;
-const PALETTE_NAMES = Object.keys(PALETTES) as PaletteName[];
+  'Gold / Sapphire': { key: d.vec3f(1, 0.72, 0.38), rim: d.vec3f(0.18, 0.52, 1) },
+  'Ice / Amber': { key: d.vec3f(0.27, 0.6, 1), rim: d.vec3f(1, 0.48, 0.14) },
+  'Studio White': { key: d.vec3f(0.89, 0.92, 1), rim: d.vec3f(0.42, 0.56, 0.76) },
+  'Cyan / Magenta': { key: d.vec3f(0.1, 0.77, 1), rim: d.vec3f(1, 0.18, 0.56) },
+};
+type Palette = keyof typeof PALETTES;
 
-const wrapAngle = (deg: number) => ((((deg + 180) % 360) + 360) % 360) - 180;
+const radians = (degrees: number) => (degrees * Math.PI) / 180;
+const wrapped = (degrees: number) => ((((degrees + 180) % 360) + 360) % 360) - 180;
+const clamped = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
 
-const axisAngleQuat = (axis: V3, angle: number): [number, number, number, number] => {
-  const s = Math.sin(angle * 0.5);
-  return [axis[0] * s, axis[1] * s, axis[2] * s, Math.cos(angle * 0.5)];
+/** The point `distance` away at `azimuth` around y from +z and `elevation`, in degrees. */
+const polar = (azimuth: number, elevation: number, distance: number) => {
+  const [az, el] = [radians(azimuth), radians(elevation)];
+  const flat = distance * Math.cos(el);
+  return d.vec3f(Math.sin(az) * flat, distance * Math.sin(el), Math.cos(az) * flat);
 };
 
-const APPLE_BASE = quatn.mul(axisAngleQuat([1, 0, 0], 1.71), axisAngleQuat([0, 0, 1], -0.24));
+/** A capture and how it hangs in the smoke. */
+interface Scan {
+  readonly label: string;
+  readonly data: splats.Data;
+  /** Its longest side in metres. */
+  readonly diameter: number;
+  /** The rotation that stands it upright. */
+  readonly upright: readonly number[];
+  /** How much of the grey glare baked into its colours to take out before relighting. */
+  readonly glare: number;
+  /** How far its shading follows a ball's normals over its voxels', from 0 to 1. */
+  readonly round: number;
+}
 
-const sphericalDir = (azDeg: number, elDeg: number): V3 => {
-  const az = (azDeg * Math.PI) / 180;
-  const el = (elDeg * Math.PI) / 180;
-  return [Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)];
+const APPLE = {
+  label: 'apple',
+  diameter: 0.62,
+  upright: quatn.mul(quatn.fromAxisAngle([1, 0, 0], 1.71), quatn.fromAxisAngle([0, 0, 1], -0.24)),
+  glare: 0.84,
+  round: 1,
+};
+const DROPPED = {
+  label: 'dropped scan',
+  diameter: 0.72,
+  upright: quatn.identity(),
+  glare: 0,
+  round: 0,
 };
 
-function fitCentered(
-  bounds: splats.Bounds,
-  diameter: number,
-  mode: 'apple' | 'upright',
-  userYawDeg = 0,
-  userPitchDeg = 0,
-) {
-  const center: V3 = [
-    (bounds.min[0] + bounds.max[0]) / 2,
-    (bounds.min[1] + bounds.max[1]) / 2,
-    (bounds.min[2] + bounds.max[2]) / 2,
-  ];
-  const span = Math.max(
-    bounds.max[0] - bounds.min[0],
-    bounds.max[1] - bounds.min[1],
-    bounds.max[2] - bounds.min[2],
-    1e-4,
+/** The settings that centre a scan at the origin, turned by `yaw` and `pitch` degrees. */
+function placed({ data: { bounds }, diameter, upright }: Scan, yaw: number, pitch: number) {
+  const [min, max] = [bounds.min, bounds.max];
+  const size = diameter / Math.max(max[0] - min[0], max[1] - min[1], max[2] - min[2], 1e-4);
+  const turn = quatn.mul(
+    quatn.fromAxisAngle([0, 1, 0], radians(yaw)),
+    quatn.fromAxisAngle([1, 0, 0], radians(pitch)),
   );
-  const size = diameter / span;
-  const userQ = quatn.mul(
-    axisAngleQuat([0, 1, 0], (userYawDeg * Math.PI) / 180),
-    axisAngleQuat([1, 0, 0], (userPitchDeg * Math.PI) / 180),
-  );
-  const finalQ = mode === 'apple' ? quatn.mul(userQ, APPLE_BASE) : userQ;
-  const rotation: [number, number, number, number] = [
-    finalQ[0]!,
-    finalQ[1]!,
-    finalQ[2]!,
-    finalQ[3]!,
-  ];
-  const shifted = vec3n.transformQuat(center, rotation);
-  const stemVec = vec3n.transformQuat([0, 0, -1], rotation);
+  const [x, y, z, w] = quatn.mul(turn, upright);
+  const center = vec3n.transformQuat(vec3n.lerp(min, max, 0.5), [x!, y!, z!, w!]);
   return {
-    settings: {
-      size,
-      rotation: d.vec4f(...rotation),
-      position: d.vec3f(-shifted[0]! * size, -shifted[1]! * size, -shifted[2]! * size),
-    },
-    stemDir: [stemVec[0]!, stemVec[1]!, stemVec[2]!] as V3,
+    size,
+    rotation: d.vec4f(x!, y!, z!, w!),
+    position: d.vec3f(-center[0]! * size, -center[1]! * size, -center[2]! * size),
   };
 }
 
 /**
- * A 36.3k-Gaussian SH3 red apple, or any dropped `.ply`, `.spz`, `.splat` or `.sog`, suspended in
- * a dark void while 3D GPU smoke flows around its voxelized silhouette under a shared spotlight.
+ * A red apple of 36.3k Gaussians, or any dropped `.ply`, `.spz`, `.splat` or `.sog` capture, hangs
+ * in a dark void. A 3D fluid carries smoke around its voxelized shape, and one spotlight lights both.
  */
 export async function createScene(root: TgpuRoot, surface: Surface, options: PlumeOptions) {
-  const cells = options.cells ?? DEFAULT_CELLS;
-  const cell = BOX_LENGTH / cells[0];
-  const origin: Vec3 = [(-cells[0] * cell) / 2, (-cells[1] * cell) / 2, (-cells[2] * cell) / 2];
-  const preroll = options.preroll ?? 64;
+  const { cells = [128, 64, 64], preroll = 64 } = options;
+  const box = createBox(cells, BOX_LENGTH);
 
   const own = owner();
   const screen = own(
@@ -141,7 +134,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Plu
   });
 
   const values = {
-    palette: 'Gold / Sapphire' as PaletteName,
+    palette: 'Gold / Sapphire' as Palette,
     lightAngle: -40,
     lightElevation: 44,
     relight: 0.94,
@@ -157,26 +150,10 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Plu
   own({ destroy: () => rig.buffer.destroy() });
 
   const turbulence = own(createTurbulence(root));
-  const voxelizer = own(createVoxelizer(root, cells, origin, cell));
-  const fluid = own(
-    createPlumeFluid(root, voxelizer, turbulence, {
-      cells,
-      origin,
-      cell,
-      params: {
-        dt: STEP,
-        windSpeed: 1.08,
-        emission: values.smoke,
-        vorticity: 4 + values.turbulence * 5,
-        pulse: 0,
-        smokeDecay: 0.045,
-        drag: 0.016,
-        time: 0,
-      },
-    }),
-  );
+  const voxelizer = own(createVoxelizer(root, box));
+  const fluid = own(createPlumeFluid(root, voxelizer, turbulence, box));
   const air = own(
-    createPlumeMarch(root, fluid, voxelizer, turbulence, rig, {
+    createPlumeMarch(root, box, fluid, voxelizer, turbulence, rig, {
       view,
       surface,
       picture: screen.hdr,
@@ -196,53 +173,12 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Plu
     }),
   );
 
-  let needsBake = true;
-  let needsClear = true;
-  let needsPreroll = true;
-  let lightDirty = true;
-  let paused = false;
-  let activeIsApple = true;
-  let activeStemDir: V3 = [0, 1, 0];
-  let keyPos: V3 = [0, 1, 1];
-  let swaps = 0;
-
-  const syncRig = () => {
-    const keyDir = sphericalDir(values.lightAngle, values.lightElevation);
-    keyPos = [keyDir[0] * KEY_DIST, keyDir[1] * KEY_DIST, keyDir[2] * KEY_DIST];
-    const rimDir = sphericalDir(values.lightAngle + 158, -10);
-    const colors = PALETTES[values.palette];
-
-    rig.write({
-      key: SpotLamp({
-        position: d.vec3f(...keyPos),
-        intensity: 2.75,
-        color: d.vec3f(...colors.key),
-        radius: 0.18,
-        direction: d.vec3f(-keyDir[0], -keyDir[1], -keyDir[2]),
-        spread: KEY_SPREAD,
-        reference: KEY_DIST,
-      }),
-      rim: SpotLamp({
-        position: d.vec3f(rimDir[0] * RIM_DIST, rimDir[1] * RIM_DIST, rimDir[2] * RIM_DIST),
-        intensity: 0.62,
-        color: d.vec3f(...colors.rim),
-        radius: 0.4,
-        direction: d.vec3f(-rimDir[0], -rimDir[1], -rimDir[2]),
-        spread: 0.68,
-        reference: RIM_DIST,
-      }),
-      stemDir: d.vec3f(...activeStemDir),
-      isApple: activeIsApple ? 1 : 0,
-      relight: values.relight,
-    });
-    lightDirty = true;
-  };
-
-  const bundledData = () => {
+  const apple = (): Scan => {
     const { meansL, meansU, quats, scales, sh0, centroids, labels } = options.capture;
+    // Tests decode each image as one white pixel
     const count = Math.min(captureMeta.count, meansL.width * meansL.height);
     const hasSh = centroids.width > 1;
-    return splats.readSog(
+    const data = splats.readSog(
       { ...captureMeta, count },
       { meansL, meansU, quats, scales, sh0, ...(hasSh && { shN: { centroids, labels } }) },
       {
@@ -250,193 +186,130 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Plu
         ...(!hasSh && { degree: 0 }),
       },
     );
+    return { ...APPLE, data };
   };
 
-  const stand = async (
-    capture: splats.Data,
-    label: string,
-    diameter: number,
-    mode: 'apple' | 'upright',
-    isBundled: boolean,
-  ) => {
+  const stand = async (scan: Scan) => {
+    const { glare, round } = scan;
     const its = owner();
-    let ok = false;
     try {
-      const fitted = fitCentered(
-        capture.bounds,
-        diameter,
-        mode,
-        values.objectYaw,
-        values.objectPitch,
-      );
-      activeIsApple = mode === 'apple';
-      activeStemDir = fitted.stemDir;
-
       const cloud = its(
-        splats.create(root, capture, {
-          label,
-          settings: { ...fitted.settings, splatScale: values.splatScale },
+        splats.create(root, scan.data, {
+          label: scan.label,
+          settings: { splatScale: values.splatScale },
           shade: (splat, point) => {
             'use gpu';
-            const r = rig.$;
-            if (r.relight <= 0.001) return d.vec3f(splat.color);
+            const key = rig.$.key;
+            const rim = rig.$.rim;
+            const at = point.position;
+            const hull = voxelizer.hullNormalAt(at);
+            const broad = std.normalize(std.mix(hull.xyz, std.normalize(at), round));
+            const trust = std.smoothstep(0, 0.78, std.dot(point.normal, broad));
+            const normal = std.normalize(std.mix(broad, point.normal, 0.42 * trust));
+            const gloss = std.normalize(std.mix(broad, normal, 0.42));
+            const viewDir = std.normalize(cameras.current.$.position - at);
 
-            const viewDir = std.normalize(cameras.current.$.position - point.position);
-            const hullSample = voxelizer.hullNormalAt(point.position);
-            const hull = hullSample.xyz;
-            const c = splat.color;
+            const baked = splat.color;
+            const luma = std.dot(baked, d.vec3f(0.2126, 0.7152, 0.0722));
+            const grey = std.min(baked.x, std.min(baked.y, baked.z));
+            const pigment =
+              (baked - d.vec3f(glare * grey * std.smoothstep(0.015, 0.15, grey))) /
+              (1 + std.max(0, luma - 0.65) * 0.55);
 
-            let macroN = d.vec3f(hull);
-            let n = d.vec3f(hull);
-            let pigment = d.vec3f(c);
-            let ao = d.f32(1);
-
-            if (r.isApple > 0.5) {
-              const radial = std.normalize(
-                point.position + r.stemDir * (0.32 * std.dot(point.position, r.stemDir)),
-              );
-              const trust = std.smoothstep(0.05, 0.88, std.dot(point.normal, radial));
-              macroN = d.vec3f(radial);
-              n = std.normalize(std.mix(radial, point.normal, 0.28 * trust));
-              const neutral = std.min(c.x, std.min(c.y, c.z));
-              const rawPigment = c - d.vec3f(0.84 * neutral * std.smoothstep(0.015, 0.15, neutral));
-              const luma = std.dot(rawPigment, d.vec3f(0.2126, 0.7152, 0.0722));
-              pigment = std.mix(rawPigment, d.vec3f(luma), 0.075);
-              const stemTop = std.smoothstep(0.55, 0.96, std.dot(radial, r.stemDir));
-              ao = 1 - 0.42 * std.smoothstep(0.3, 0.21, std.length(point.position)) * stemTop;
-            } else {
-              const trust = std.smoothstep(0, 0.78, std.dot(point.normal, hull));
-              macroN = d.vec3f(hull);
-              n = std.normalize(std.mix(hull, point.normal, 0.42 * trust));
-              const luma = std.dot(c, d.vec3f(0.2126, 0.7152, 0.0722));
-              pigment = c / (1 + std.max(0, luma - 0.65) * 0.55);
-              ao = 1 - 0.34 * std.smoothstep(0.45, 0.95, hullSample.w);
-            }
-
-            const glossN = std.normalize(std.mix(macroN, n, 0.42));
-            const vis = air.shadowAt(point.position, macroN);
-            const keySelf = voxelizer.shadowRay(point.position, macroN, r.key.position);
-            const rimSelf = voxelizer.shadowRay(point.position, macroN, r.rim.position);
-            const keyLit = shadeLampOnSplat(
-              r.key,
-              sharedSpotGain(r.key, point.position),
-              point.position,
-              n,
-              glossN,
-              viewDir,
-              pigment,
-              vis.x * keySelf,
-            );
-            const rimLit = shadeLampOnSplat(
-              r.rim,
-              sharedRimGain(r.rim, point.position),
-              point.position,
-              n,
-              glossN,
-              viewDir,
-              pigment,
-              vis.y * rimSelf,
-            );
-            const fresnel = std.pow(1 - std.saturate(std.dot(viewDir, glossN)), 2.8);
-            const smokeBounce =
-              (r.key.color * (vis.z * 0.22) + r.rim.color * (vis.w * 0.3)) *
+            const smoke = air.shadowAt(at, broad);
+            const keySeen = smoke.x * voxelizer.shadowRay(at, broad, key.position);
+            const rimSeen = smoke.y * voxelizer.shadowRay(at, broad, rim.position);
+            const direct =
+              shadeLamp(key, at, normal, gloss, viewDir, pigment, keySeen) +
+              shadeLamp(rim, at, normal, gloss, viewDir, pigment, rimSeen);
+            const fresnel = std.pow(1 - std.saturate(std.dot(viewDir, gloss)), 2.8);
+            const bounced =
+              (key.color * (smoke.z * 0.22) + rim.color * (smoke.w * 0.3)) *
               (pigment * 0.5 + d.vec3f(0.22 * fresnel));
-            const ambient = pigment * (d.vec3f(0.036, 0.044, 0.062) * (AMBIENT * ao));
-
-            return std.mix(c, ambient + keyLit + rimLit + smokeBounce, r.relight);
+            const open = 1 - 0.34 * std.smoothstep(0.45, 0.95, hull.w);
+            const ambient = pigment * d.vec3f(0.0245, 0.03, 0.0422) * open;
+            return std.mix(baked, ambient + direct + bounced, rig.$.relight);
           },
         }),
       );
-      const voxel: PreparedVoxel = voxelizer.prepare(cloud);
-      const depthDraw = its(depthPass.add(cloud.drawing));
-      const colorDraw = its(scenePass.add(cloud.drawing));
-      await Promise.all([pipelines.compile(its), pipelines.compile([voxel])]);
-      ok = true;
-      needsBake = true;
-      needsClear = true;
-      needsPreroll = true;
-      return {
-        cloud,
-        voxel,
-        depthDraw,
-        colorDraw,
-        bounds: capture.bounds,
-        diameter,
-        mode,
-        isBundled,
-        destroy: its.destroy,
+      const voxel = voxelizer.prepare(cloud);
+      const draws = {
+        depth: its(depthPass.add(cloud.drawing)),
+        color: its(scenePass.add(cloud.drawing)),
       };
-    } finally {
-      if (!ok) its.destroy();
+      await Promise.all([pipelines.compile(its), pipelines.compile([voxel])]);
+      return { scan, cloud, voxel, draws, destroy: its.destroy };
+    } catch (error) {
+      its.destroy();
+      throw error;
     }
   };
 
-  let [standing] = await Promise.all([
-    stand(bundledData(), 'apple', 0.62, 'apple', true),
-    pipelines.compile(own),
-  ]);
-  syncRig();
+  let [standing] = await Promise.all([stand(apple()), pipelines.compile(own)]);
+  let swaps = 0;
+  let fresh = true;
+  let turned = true;
+  let relit = true;
 
-  const syncObjectTransform = () => {
-    const fitted = fitCentered(
-      standing.bounds,
-      standing.diameter,
-      standing.mode,
-      values.objectYaw,
-      values.objectPitch,
-    );
-    standing.cloud.settings.patch({ ...fitted.settings, splatScale: values.splatScale });
-    activeIsApple = standing.mode === 'apple';
-    activeStemDir = fitted.stemDir;
-    needsBake = true;
-    syncRig();
-  };
-
-  const swap = async (
-    load: () => Promise<splats.Data> | splats.Data,
-    label: string,
-    diameter: number,
-    mode: 'apple' | 'upright',
-    isBundled: boolean,
-  ) => {
+  /** Replaces the scan with what the latest call loads, leaving the smoke to flow around it. */
+  const swap = async (load: () => Scan | Promise<Scan>) => {
     const turn = ++swaps;
-    const capture = await load();
-    if (own.destroyed || turn !== swaps) return;
-    values.objectYaw = 0;
-    values.objectPitch = 0;
-    const next = await stand(capture, label, diameter, mode, isBundled);
-    if (own.destroyed || turn !== swaps) return next.destroy();
+    const stale = () => own.destroyed || turn !== swaps;
+    const scan = await load();
+    if (stale()) return;
+    const next = await stand(scan);
+    if (stale()) return next.destroy();
     standing.destroy();
     standing = next;
-    syncRig();
+    values.objectYaw = 0;
+    values.objectPitch = 0;
+    turned = true;
   };
 
   let time = 0;
   let pulse = 0;
-  let halfParity = false;
+  let paused = false;
   const sim = clock.fixedStep({ step: STEP / 2, maxSteps: 2, steady: true });
 
-  const ray = { origin: [0, 0, 0], direction: [0, 0, 0] };
-  let dragTarget: 'none' | 'scan' | 'lamp' | 'camera' = 'none';
-  const last = [0, 0];
-
-  const rayHitDist = (tx: number, ty: number, tz: number) => {
-    const rx = tx - ray.origin[0]!;
-    const ry = ty - ray.origin[1]!;
-    const rz = tz - ray.origin[2]!;
-    const along = rx * ray.direction[0]! + ry * ray.direction[1]! + rz * ray.direction[2]!;
-    if (along <= 0) return Infinity;
-    return Math.hypot(
-      rx - ray.direction[0]! * along,
-      ry - ray.direction[1]! * along,
-      rz - ray.direction[2]! * along,
-    );
+  let lampAt = d.vec3f();
+  const light = () => {
+    const { key, rim } = PALETTES[values.palette];
+    const { lightAngle, lightElevation } = values;
+    lampAt = polar(lightAngle, lightElevation, KEY_DISTANCE);
+    rig.write({
+      key: {
+        position: lampAt,
+        intensity: 2.75,
+        color: key,
+        radius: 0.18,
+        direction: polar(lightAngle, lightElevation, -1),
+        spread: 0.2385,
+        mouth: 0.0684,
+        fade: 1.32,
+        edge: 1.95,
+        reference: KEY_DISTANCE,
+      },
+      rim: {
+        position: polar(lightAngle + 158, -10, RIM_DISTANCE),
+        intensity: 0.62,
+        color: rim,
+        radius: 0.4,
+        direction: polar(lightAngle + 158, -10, -1),
+        spread: 0.68,
+        mouth: 0.26,
+        fade: 0.65,
+        edge: 1000,
+        reference: RIM_DISTANCE,
+      },
+      relight: values.relight,
+    });
+    relit = true;
   };
 
   const settings: Settings<typeof values> = {
     values,
     knobs: {
-      palette: { label: 'palette', options: PALETTE_NAMES },
+      palette: { label: 'palette', options: Object.keys(PALETTES) as Palette[] },
       lightAngle: { label: 'light angle', min: -180, max: 180, step: 1, live: true },
       lightElevation: { label: 'light elevation', min: -25, max: 78, step: 1, live: true },
       relight: { label: 'relight', min: 0, max: 1, step: 0.02 },
@@ -448,11 +321,15 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Plu
       splatScale: { label: 'ellipsoid scale', min: 0.25, max: 1.15, step: 0.02 },
     },
     write(key) {
-      if (key === 'objectYaw' || key === 'objectPitch' || !key) syncObjectTransform();
-      else if (key === 'splatScale')
-        standing.cloud.settings.patch({ splatScale: values.splatScale });
-      else if (key === 'smoke') lightDirty = true;
-      else syncRig();
+      if (!key || key === 'objectYaw' || key === 'objectPitch') turned = true;
+      standing.cloud.settings.patch({ splatScale: values.splatScale });
+      fluid.params.patch({ emission: values.smoke, vorticity: 4 + values.turbulence * 5 });
+      air.params.patch({
+        density: values.smoke,
+        haze: values.smoke > 0.01 ? 0.044 : 0.024,
+        turbulence: values.turbulence,
+      });
+      light();
     },
     actions: {
       'pulse smoke': () => {
@@ -465,13 +342,23 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Plu
         values.objectYaw = 0;
         values.objectPitch = 0;
         values.spinScan = false;
-        syncObjectTransform();
+        turned = true;
       },
       'restore apple': () => {
-        if (!standing.isBundled) void swap(bundledData, 'apple', 0.62, 'apple', true);
+        if (standing.scan.label !== APPLE.label) void swap(apple);
       },
     },
     readouts: { splats: () => standing.cloud.capacity },
+  };
+
+  const ray = { origin: [0, 0, 0], direction: [0, 0, 0] };
+  let held: 'scan' | 'lamp' | 'camera' = 'camera';
+  let last: readonly [number, number] = [0, 0];
+  /** Whether the pointer's ray passes within `radius` of a point ahead of the camera. */
+  const points = (at: readonly number[], radius: number) => {
+    const to = vec3n.subtract(at as number[], ray.origin);
+    const along = vec3n.dot(to, ray.direction);
+    return along > 0 && vec3n.lenSq(to) - along * along < radius * radius;
   };
 
   return {
@@ -482,51 +369,40 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Plu
         pulse = 1;
       },
       drag(x: number, y: number, start: boolean) {
+        const [dx, dy] = [x - last[0], y - last[1]];
+        last = [x, y];
         if (start) {
           view.rayAt(x, y, ray);
-          if (rayHitDist(keyPos[0], keyPos[1], keyPos[2]) < 0.24) dragTarget = 'lamp';
-          else if (rayHitDist(0, 0, 0) <= standing.diameter * 0.56) dragTarget = 'scan';
-          else dragTarget = 'camera';
+          held = 'camera';
+          if (points([0, 0, 0], standing.scan.diameter * 0.56)) held = 'scan';
+          if (points([lampAt.x, lampAt.y, lampAt.z], 0.24)) held = 'lamp';
+        } else if (held === 'scan') {
+          values.spinScan = false;
+          values.objectYaw = wrapped(values.objectYaw + dx * 280);
+          values.objectPitch = clamped(values.objectPitch + dy * 220, -90, 90);
+          turned = true;
+        } else if (held === 'lamp') {
+          values.lightAngle = wrapped(values.lightAngle + dx * 240);
+          values.lightElevation = clamped(values.lightElevation - dy * 160, -25, 78);
+          light();
         } else {
-          const dx = x - last[0]!;
-          const dy = y - last[1]!;
-          if (dragTarget === 'scan') {
-            values.spinScan = false;
-            values.objectYaw = wrapAngle(values.objectYaw + dx * 280);
-            values.objectPitch = Math.max(-90, Math.min(90, values.objectPitch + dy * 220));
-            syncObjectTransform();
-          } else if (dragTarget === 'lamp') {
-            values.lightAngle = wrapAngle(values.lightAngle + dx * 240);
-            values.lightElevation = Math.max(-25, Math.min(78, values.lightElevation - dy * 160));
-            syncRig();
-          } else if (dragTarget === 'camera') {
-            cameras.turn(view.goal, dx, dy, { sensitivity: ORBIT });
-          }
+          cameras.turn(view.goal, dx, dy, { sensitivity: ORBIT });
         }
-        last[0] = x;
-        last[1] = y;
-      },
-      end() {
-        dragTarget = 'none';
       },
     },
     ui: {
-      async splat({ bytes }: PickedFile) {
-        await swap(
-          () => splats.read(bytes, { maxCount: 500_000 }),
-          'custom-scan',
-          0.72,
-          'upright',
-          false,
-        );
-      },
+      splat: ({ bytes }: PickedFile) =>
+        swap(async () => ({
+          ...DROPPED,
+          data: await splats.read(bytes, { maxCount: 500_000 }),
+        })),
     },
 
     frame(frame: Frame) {
       const dt = Math.min(frame.dt, 0.05);
       if (values.spinScan) {
-        values.objectYaw = wrapAngle(values.objectYaw + dt * 24);
-        syncObjectTransform();
+        values.objectYaw = wrapped(values.objectYaw + dt * SPIN);
+        turned = true;
       }
       if (!paused) {
         time += dt;
@@ -535,68 +411,34 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Plu
 
       view.update(dt);
       screen.fit();
-
-      fluid.params.patch({
-        windSpeed: 1.08,
-        emission: values.smoke,
-        vorticity: 4 + values.turbulence * 5,
-        pulse,
-        time,
-      });
-      air.params.patch({
-        density: values.smoke,
-        haze: values.smoke > 0.01 ? 0.044 : 0.024,
-        turbulence: values.turbulence,
-        windSpeed: 1.08,
-        time,
-      });
-
-      if (needsBake) voxelizer.writeCount(standing.voxel.count);
+      fluid.params.patch({ pulse, time });
+      air.params.patch({ time });
 
       const compute = frame.encoder.beginComputePass({ label: 'plume fluid, light & splat sort' });
-      let matterChanged = false;
-      if (needsBake) {
+      if (turned) {
+        standing.cloud.settings.patch(placed(standing.scan, values.objectYaw, values.objectPitch));
         voxelizer.bake(compute, standing.voxel);
         fluid.updateMasks(compute);
-        needsBake = false;
-        lightDirty = true;
+        relit = true;
       }
-      turbulence.ensure(compute);
-      if (needsClear) {
-        fluid.clear(compute);
-        needsClear = false;
-        matterChanged = true;
+      let halves = paused ? 0 : sim.update(dt);
+      if (fresh) {
+        turbulence.bake(compute);
+        fluid.start(compute);
+        halves = preroll * 2;
       }
-      if (needsPreroll && !paused && values.smoke > 0.01) {
-        for (let i = 0; i < preroll; i++) fluid.step(compute);
-        needsPreroll = false;
-        matterChanged = true;
-      } else if (!paused) {
-        const halves = sim.update(dt);
-        for (let i = 0; i < halves; i++) {
-          if (halfParity) {
-            fluid.stepMatter(compute);
-            matterChanged = true;
-          } else {
-            fluid.stepVelocity(compute);
-          }
-          halfParity = !halfParity;
-        }
-      }
-      if (matterChanged || lightDirty) {
-        air.updateLight(compute);
-        lightDirty = false;
-      }
+      for (let i = 0; i < halves; i++) relit = fluid.halfStep(compute) || relit;
+      if (relit) air.updateLight(compute);
+      fresh = turned = relit = false;
       standing.cloud.sort(compute);
       compute.end();
 
-      depthPass.record(frame, [standing.depthDraw]);
-      scenePass.record(frame, [standing.colorDraw]);
+      depthPass.record(frame, [standing.draws.depth]);
+      scenePass.record(frame, [standing.draws.color]);
       air.record(frame);
     },
 
     destroy() {
-      ++swaps;
       standing.destroy();
       own.destroy();
     },
