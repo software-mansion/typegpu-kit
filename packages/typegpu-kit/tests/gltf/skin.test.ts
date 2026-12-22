@@ -30,6 +30,15 @@ const moving = (x: number, y: number, z: number) => [
   1,
 ];
 
+/** A column-major x-axis scale. */
+const scaledX = (sx: number) => [sx, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+
+/** A column-major `diag(sx, 1, 1) * Rz(-45°)` matrix with a compressed rotated axis. */
+const rotatedScaleX = (sx: number) => {
+  const c = Math.SQRT1_2;
+  return [sx * c, -c, 0, 0, sx * c, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+};
+
 /** A column-major matrix from a position, a unit quaternion and a scale. */
 function matrixOf(
   [px, py, pz]: readonly number[],
@@ -234,5 +243,224 @@ describe('gltf.read with a skin', () => {
     // A part around the whole rig reads as the model does
     const whole = gltf.read(bytes, { parts: ['armature'] }).parts.armature.meshes;
     expect(whole).toEqual(gltf.read(bytes).meshes);
+  });
+});
+
+/** Three vertices that follow the first, the second and the first joint their skin lists. */
+const FOLLOWING = new Uint8Array([0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
+
+/**
+ * A body on skin 0 and a glove on skin 1, each a triangle of its own material. The hip is a metre
+ * up and the hand a metre above it. A skin lists `joints` with their `binds`, or without any.
+ */
+function dressed(
+  skins: readonly { joints: number[]; binds?: number[][] }[],
+  json: Record<string, unknown> = {},
+) {
+  const file = builder();
+  const attributes = {
+    POSITION: file.accessor(TRIANGLE, 'VEC3'),
+    JOINTS_0: file.accessor(FOLLOWING, 'VEC4'),
+    WEIGHTS_0: file.accessor(new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]), 'VEC4'),
+  };
+  Object.assign(file.json, {
+    scenes: [{ nodes: [0, 2, 3] }],
+    nodes: [
+      { name: 'hip', translation: [0, 1, 0], children: [1] },
+      { name: 'hand', translation: [0, 1, 0] },
+      { name: 'body', mesh: 0, skin: 0 },
+      { name: 'glove', mesh: 1, skin: 1 },
+    ],
+    meshes: [
+      { primitives: [{ attributes, material: 0 }] },
+      { primitives: [{ attributes, material: 1 }] },
+    ],
+    materials: [{ name: 'body' }, { name: 'glove' }],
+    skins: skins.map(({ joints, binds }) => ({
+      joints,
+      ...(binds && {
+        inverseBindMatrices: file.accessor(new Float32Array(binds.flat()), 'MAT4'),
+      }),
+    })),
+    ...json,
+  });
+  return file.build();
+}
+
+/** The joint each vertex of a mesh from `dressed` follows. */
+const followed = ({ joints }: meshPool.MeshData) => [0, 4, 8].map((at) => joints![at]);
+
+describe('gltf.read with several skins', () => {
+  const HIP = moving(0, -1, 0);
+  const HAND = moving(0, -2, 0);
+  const REST = moving(0, 0, 0);
+  const opposite = dressed([
+    { joints: [0, 1], binds: [HIP, HAND] },
+    { joints: [1, 0], binds: [HAND, HIP] },
+  ]);
+
+  it('reads skins of the same joints as one, each mesh through its own list', () => {
+    const { skin, meshes } = gltf.read(opposite);
+    expect(skin!.joints.map(({ name, parent }) => [name, parent])).toEqual([
+      ['hip', -1],
+      ['hand', 0],
+    ]);
+    expect(skin!.joints.map(({ inverseBind }) => plain(inverseBind))).toEqual([HIP, HAND]);
+    expect(meshes.map(followed)).toEqual([
+      [0, 1, 0],
+      [1, 0, 1],
+    ]);
+  });
+
+  it('checks a mesh against the joints of its own skin', () => {
+    const short = dressed([
+      { joints: [0, 1], binds: [HIP, HAND] },
+      { joints: [1], binds: [HAND] },
+    ]);
+    expect(() => gltf.read(short)).toThrow('bound to joint index 1. The skin has only 1 joints.');
+  });
+
+  it('throws for skins that bind a joint differently, naming it', () => {
+    const moved = dressed([
+      { joints: [0, 1], binds: [HIP, HAND] },
+      { joints: [1, 0], binds: [moving(0, -3, 0), HIP] },
+    ]);
+    expect(() => gltf.read(moved)).toThrow('Two skins bind joint hand differently');
+  });
+
+  it('reads a skin without inverse binds as bound at the identity, whichever comes first', () => {
+    const none = { joints: [0, 1] };
+    const identity = { joints: [0, 1], binds: [REST, REST] };
+    const placed = { joints: [0, 1], binds: [REST, HAND] };
+    for (const skins of [
+      [none, identity],
+      [identity, none],
+    ]) {
+      const { skin } = gltf.read(dressed(skins));
+      expect(skin!.joints.map(({ inverseBind }) => plain(inverseBind))).toEqual([REST, REST]);
+    }
+    for (const skins of [
+      [none, placed],
+      [placed, none],
+    ]) {
+      expect(() => gltf.read(dressed(skins))).toThrow('Two skins bind joint hand differently');
+    }
+  });
+
+  it('allows for rounding relative to the size of a bind, rejecting small-scale flips', () => {
+    const handAt = (y: number, other: number) =>
+      dressed([
+        { joints: [0, 1], binds: [HIP, moving(0, y, 0)] },
+        { joints: [0, 1], binds: [HIP, moving(0, other, 0)] },
+      ]);
+    expect(gltf.read(handAt(-20_000, -20_001)).skin!.joints).toHaveLength(2);
+    expect(() => gltf.read(handAt(-20_000, -20_003))).toThrow('joint hand');
+    expect(() => gltf.read(handAt(-0.002, -0.003))).toThrow('joint hand');
+
+    expect(
+      gltf.read(
+        dressed([
+          { joints: [0, 1], binds: [HIP, scaledX(0.00005)] },
+          { joints: [0, 1], binds: [HIP, scaledX(0.00005 + 1e-9)] },
+        ]),
+      ).skin!.joints,
+    ).toHaveLength(2);
+    expect(() =>
+      gltf.read(
+        dressed([
+          { joints: [0, 1], binds: [HIP, scaledX(0.00005)] },
+          { joints: [0, 1], binds: [HIP, scaledX(-0.00004)] },
+        ]),
+      ),
+    ).toThrow('Two skins bind joint hand differently');
+
+    // Rotated nonuniform scales must not let the unit axis mask differences on the compressed axis
+    expect(
+      gltf.read(
+        dressed([
+          { joints: [0, 1], binds: [HIP, rotatedScaleX(1e-5)] },
+          { joints: [0, 1], binds: [HIP, rotatedScaleX(1e-5)] },
+        ]),
+      ).skin!.joints,
+    ).toHaveLength(2);
+    for (const [first, second] of [
+      [1e-5, 9e-5],
+      [9e-5, 1e-5],
+      [0, 1e-5],
+      [1e-5, 0],
+    ]) {
+      expect(() =>
+        gltf.read(
+          dressed([
+            { joints: [0, 1], binds: [HIP, rotatedScaleX(first!)] },
+            { joints: [0, 1], binds: [HIP, rotatedScaleX(second!)] },
+          ]),
+        ),
+      ).toThrow('Two skins bind joint hand differently');
+    }
+  });
+
+  it('rejects non-finite inverse bind matrices in any skin order', () => {
+    for (const bad of [Infinity, NaN]) {
+      const broken = [...HAND];
+      broken[12] = bad;
+      for (const skins of [
+        [
+          { joints: [0, 1], binds: [HIP, HAND] },
+          { joints: [0, 1], binds: [HIP, broken] },
+        ],
+        [
+          { joints: [0, 1], binds: [HIP, broken] },
+          { joints: [0, 1], binds: [HIP, HAND] },
+        ],
+      ]) {
+        expect(() => gltf.read(dressed(skins))).toThrow(
+          "inverse bind matrices that aren't numbers",
+        );
+      }
+    }
+  });
+
+  it('reads two separate skeletons as one skin with two roots', () => {
+    const pair = dressed(
+      [
+        { joints: [0, 1], binds: [HIP, HAND] },
+        { joints: [4, 5], binds: [REST, HIP] },
+      ],
+      {
+        scenes: [{ nodes: [0, 2, 3, 4] }],
+        nodes: [
+          { name: 'hip', translation: [0, 1, 0], children: [1] },
+          { name: 'hand', translation: [0, 1, 0] },
+          { name: 'body', mesh: 0, skin: 0 },
+          { name: 'glove', mesh: 1, skin: 1 },
+          { name: 'tail', children: [5] },
+          { name: 'tip', translation: [0, 1, 0] },
+        ],
+      },
+    );
+    const { skin, meshes } = gltf.read(pair);
+    expect(skin!.joints.map(({ name, parent }) => [name, parent])).toEqual([
+      ['hip', -1],
+      ['hand', 0],
+      ['tail', -1],
+      ['tip', 2],
+    ]);
+    expect(meshes.map(followed)).toEqual([
+      [0, 1, 0],
+      [2, 3, 2],
+    ]);
+    for (const mesh of meshes) {
+      expect(near(rested(skin!, mesh), Array.from(mesh.positions))).toBe(true);
+    }
+  });
+
+  it('binds skinned parts through their own skins', () => {
+    const { parts, meshes, skin } = gltf.read(opposite, { parts: ['body', 'glove'] });
+    expect(meshes).toEqual([]);
+    expect(parts.body.meshes.map(followed)).toEqual([[0, 1, 0]]);
+    expect(parts.glove.meshes.map(followed)).toEqual([[1, 0, 1]]);
+    expect(parts.glove.position).toEqual([0, 0, 0]);
+    expect(near(rested(skin!, parts.glove.meshes[0]), Array.from(TRIANGLE))).toBe(true);
   });
 });

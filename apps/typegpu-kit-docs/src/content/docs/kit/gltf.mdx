@@ -189,7 +189,8 @@ Each vertex's `joints` name four joints and its `weights` how much of each it fo
 
 - **Rigid meshes** An unskinned mesh under a joint, such as a helmet, binds to it alone; an unattached one throws, so read it as a part.
 - **Skinned parts** stay bound in model space, so a figure splits into pieces to highlight or hide, drawn with the same pose. Other parts don't bind to joints.
-- **Clip files** A clips-only file plays on skins with matching joint names. Unnamed nodes and animations become `node 12` and `animation 3`. One skin per model; more skins or `JOINTS_1` throw.
+- **Several skins** read as one `skin` holding every joint; [poses](/kit/poses/) takes up to 256 joints and needs unique names for animated ones. Conflicting binds and `JOINTS_1` throw.
+- **Clip files** A clips-only file plays on skins with matching joint names. Unnamed nodes and animations become `node 12` and `animation 3`.
 
 </Rules>
 
