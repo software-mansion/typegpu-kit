@@ -126,7 +126,7 @@ host.settle(frame, 'submitted');
 
 - `post.create({ target })` draws into a colour target handle, with no format or view of its own.
 - `dof.gather` folds bokeh into `finish.create` through `shared: [lens]` and `beforeTone: lens.composite`, saving a full-resolution target and pass. Autofocus is opt-in with `autofocus: true`.
-- `ao.create` accumulates temporal history inside its denoise pass by default (`temporal: true`, no TAA needed, `reset()` on cuts), and `ao.at` projects through the occlusion's own `camera`. `ao.from` takes your own depth and projection functions (without `temporal`), and `occlusion.sampleAt(uv, distance)` reads the occlusion directly.
+- `ao.from` takes your own depth and projection functions, and `occlusion.sampleAt(uv, distance)` reads the occlusion directly.
 - `shading.octEncode` and `shading.octDecode` pack [deferred normals](/kit/shading/#deferred-shading).
 
 ### Lighting and blends
