@@ -610,7 +610,7 @@ describe('lighting', () => {
       );
       const { light, lamps, fire, sign, wide } = market(root);
       expect(() => light.pointShadow.cast([fire, sign, wide])).toThrow(
-        "The lighting has 2 point shadows, so 3 lights can't cast at once.",
+        "There are 2 point shadows, so 3 lights can't cast at once.",
       );
       lamps.remove(fire);
       expect(() => light.pointShadow.cast([sign, fire])).toThrow();
