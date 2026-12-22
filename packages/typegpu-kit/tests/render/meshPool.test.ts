@@ -2,6 +2,7 @@ import { recordingRoot } from '@typegpu/kit/testing';
 import { meshes } from '@typegpu/kit/geometry';
 import { d, tgpu } from 'typegpu';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import * as frames from '../../src/frames.ts';
 import * as materials from '../../src/render/materials.ts';
 import * as meshPool from '../../src/render/meshPool.ts';
 
@@ -105,6 +106,119 @@ describe('meshPool', () => {
       'end-compute',
       'submit',
     ]);
+  });
+
+  it('refills a shape in place, resetting its box first, and creates nothing at all', () => {
+    const { root, log } = recordingRoot();
+    const pool = meshPool.create(root, { vertices: 100, indices: 200, capacity: 4 });
+    const box = meshes.box();
+    const mesh = pool.add(box);
+    const added = { ...mesh };
+    const kept = () => log.alive().filter((name) => /ranges|startingBoxes/.test(name));
+    expect(kept()).toEqual(['[Buffer "startingBoxes"]', '[Buffer "ranges"]']);
+
+    const smaller = { ...box, vertexCount: 12, indexCount: 18 };
+    const loop = frames.create(root, (frame) => pool.refill(mesh, smaller, frame));
+    const steady = log.counts();
+    log.events.length = 0;
+    loop.run(0);
+    expect(log.counts()).toEqual(steady);
+    expect(log.events).toEqual([
+      'copy-buffer',
+      'begin-compute',
+      'dispatch',
+      'end-compute',
+      'submit',
+    ]);
+    expect(log.pipelines).toBe(1);
+    expect(mesh).toEqual(added);
+
+    pool.destroy();
+    expect(kept()).toEqual([]);
+  });
+
+  it('refuses a refill that the mesh or the encoder cannot take, before it changes anything', () => {
+    const { root, log } = recordingRoot();
+    const pool = meshPool.create(root, { vertices: 100, indices: 200, capacity: 4 });
+    const box = meshes.box();
+    const mesh = pool.add(box);
+    const model = pool.add(quads({})).meshes[0]!;
+    const other = meshPool.create(root, meshPool.roomFor([box])).add(box);
+    const encoder = root.createCommandEncoder();
+    const writes = log.writes.length;
+    const events = log.events.length;
+
+    expect(() => pool.refill(other, box, encoder)).toThrow('another pool');
+    expect(() => pool.refill(model, box, encoder)).toThrow('Mesh 1 came from a model');
+    expect(() => pool.refill(mesh, { ...box, topology: 'line-list' }, encoder)).toThrow(
+      'got line-list',
+    );
+    expect(() => pool.refill(mesh, { ...box, vertexCount: -1 }, encoder)).toThrow('whole number');
+    expect(() => pool.refill(mesh, { ...box, vertexCount: 1.5 }, encoder)).toThrow('whole number');
+    const negativeIndices = { ...box, indexCount: -3 };
+    const fiveIndices = { ...box, indexCount: 5 };
+    const emptyWithIndices = { ...box, vertexCount: 0, indexCount: 3 };
+    expect(() => pool.refill(mesh, negativeIndices, encoder)).toThrow('whole number');
+    expect(() => pool.refill(mesh, fiveIndices, encoder)).toThrow('multiples of three');
+    expect(() => pool.refill(mesh, emptyWithIndices, encoder)).toThrow('at least one vertex');
+    expect(() => pool.refill(mesh, { ...box, vertexCount: 25 }, encoder)).toThrow(
+      'Mesh 0 has room for 24 vertices and 36 indices. The shape needs 25 vertices and 36 indices.',
+    );
+    const longer = { ...box, indexCount: 39 };
+    expect(() => pool.refill(mesh, longer, encoder)).toThrow('39 indices');
+    // A shape whose vertexAt fails to compile leaves the encoder and uniform untouched
+    const broken = {
+      ...box,
+      vertexAt: (() => ({})) as unknown as meshPool.Shape['vertexAt'],
+    };
+    expect(() => pool.refill(mesh, broken, encoder)).toThrow();
+    expect([log.writes.length, log.events.length]).toEqual([writes, events]);
+
+    pool.refill(mesh, box, encoder);
+    expect(() => pool.refill(mesh, box, encoder)).toThrow('This encoder already bakes mesh 0');
+    const fresh = pool.add(box, encoder);
+    expect(() => pool.refill(fresh, box, encoder)).toThrow('This encoder already bakes mesh 3');
+    encoder.submit();
+    frames
+      .create(root, (frame) => {
+        pool.refill(mesh, box, frame);
+        expect(() => pool.refill(mesh, box, frame.with({ dt: 0 }))).toThrow('already bakes');
+        // The next batch has its own encoder
+        frame.submit();
+        pool.refill(mesh, box, frame);
+      })
+      .run(0);
+
+    pool.destroy();
+    const after = log.alive();
+    expect(() => pool.refill(mesh, box, root.createCommandEncoder())).toThrow('destroyed');
+    expect(log.alive()).toEqual(after);
+  });
+
+  it('discards a refill with its frame, and skips a discarded add once refilled', () => {
+    const { root, log } = recordingRoot();
+    const box = meshes.box();
+    const pool = meshPool.create(root, meshPool.roomFor([box, box]));
+    const host = frames.manual();
+
+    // A refill in a discarded frame is discarded with it
+    const mesh = pool.add(box);
+    const frame = host.begin(root.createCommandEncoder(), 0);
+    pool.refill(mesh, box, frame);
+    const before = log.submissions;
+    host.settle(frame, 'discarded');
+    expect(log.submissions - before).toBe(0);
+
+    // An add in a discarded frame skips resubmit if a refill already replaced it
+    const addedFrame = host.begin(root.createCommandEncoder(), 0);
+    const added = pool.add(box, addedFrame);
+    const other = root.createCommandEncoder();
+    pool.refill(added, box, other);
+    other.submit();
+    const beforeAdd = log.submissions;
+    host.settle(addedFrame, 'discarded');
+    expect(log.submissions - beforeAdd).toBe(0);
+    pool.destroy();
   });
 
   it('binds a second uv set for uv1At only in a pool made with uvs1, and reads zero without, even piped after one with', async () => {

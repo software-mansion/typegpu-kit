@@ -81,7 +81,7 @@ A **mesh pool** stores vertices in shared storage buffers and indices in one ind
 
 <MeshPool says="A mesh pool appends each shape or glTF model into contiguous vertex and index ranges inside one shared pair of GPU buffers, rejecting additions that exceed its fixed capacity." />
 
-`add` returns a `Mesh` (or a `Model` with one mesh per material) holding its pool `index` and ranges `firstIndex`, `indexCount`, `baseVertex` and `vertexCount`. Meshes cannot be removed.
+`add` returns a `Mesh` (or a `Model` with one mesh per material) holding its pool `index` and ranges `firstIndex`, `indexCount`, `baseVertex` and `vertexCount`. Meshes cannot be removed, but you can [refill](#refilling-a-mesh) one added as a shape.
 
 ```ts twoslash
 import { tgpu } from 'typegpu';
@@ -173,6 +173,54 @@ A sprite is a square facing the camera. Read a 2 × 2 `plane` through `position.
 
 </Deep>
 
+<Deep title="Refilling a mesh in place" id="refilling-a-mesh" tag="customizing">
+
+`pool.refill(mesh, shape, frame)` bakes new triangles over a mesh you added as a shape, for geometry that changes while the program runs, such as an edited terrain chunk. The mesh keeps its index and ranges, so every instance and renderer of it draws the new shape.
+
+```ts twoslash
+import { d, tgpu } from 'typegpu';
+import { frames, meshPool } from '@typegpu/kit';
+const root = await tgpu.init();
+const pool = meshPool.create(root, { capacity: 16 });
+declare function digging(frame: frames.Frame): { changed: boolean; vertexCount: number };
+// ---cut---
+import { meshes } from '@typegpu/kit/geometry';
+
+const ROOM = 3 * 1024; // the most vertices the chunk will ever need
+const corners = root.createBuffer(d.arrayOf(meshes.Vertex, ROOM)).$usage('storage');
+const read = corners.as('readonly');
+
+const vertexAt = (i: number) => {
+  'use gpu';
+  return meshes.Vertex(read.$[i]);
+};
+const chunkOf = (vertexCount: number): meshPool.Shape => ({
+  schema: meshes.Vertex,
+  topology: 'triangle-list',
+  vertexCount,
+  vertexAt, // the same function every time
+});
+
+const chunk = pool.add(chunkOf(ROOM));
+
+const loop = frames.create(root, (frame) => {
+  const { changed, vertexCount } = digging(frame); // writes `corners`
+  if (changed) pool.refill(chunk, chunkOf(vertexCount), frame);
+  // then the passes that draw the chunk
+});
+```
+
+<Rules>
+
+- **Room** `add` sets the mesh's vertex and index limits; smaller refills collapse leftover triangles (which still cost vertex work), and zero indices empty it with a zero box. Model meshes can't be refilled.
+- **Pipelines** Bakes cache by `vertexAt` and `indexAt` identity; define them once (or keep the shape a builder returns) so refills don't recompile.
+- **Order** Passes before `refill` read the old mesh and box, and [culling](/kit/instances/#culling) after reads the new ones. Bake a mesh once per encoder (`add` counts), and submit before refilling elsewhere.
+- **Kept pictures** An [impostor](/kit/impostors/) atlas and a cached [`redraw`](/kit/lighting/#caching-still-shadows) shadow layer keep the old mesh until recorded again.
+
+</Rules>
+
+</Deep>
+
 <Deep title="Models, shapes and pool packing" id="models" tag="gltf">
 
 <Rules>
@@ -258,6 +306,13 @@ A bake throws given both `encoder` and `pass`, or a buffer too small for its cou
 | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | `The mesh pool is full (64 meshes).`                             | `add`, past the pool's `capacity`                                                                            |
 | `The mesh pool has room for 120 vertices and 400 indices. …`     | `add`, for a shape or a model that doesn't fit                                                               |
+| `A mesh pool holds triangle lists, got line-list.`               | `add` and `refill`, for a shape of another topology                                                          |
+| `A triangle list needs indices in multiples of three, got 5.`    | `add` and `refill`, for a shape whose index count isn't a multiple of three                                  |
+| `Mesh 3 has room for 24 vertices and 36 indices. …`              | `refill`, for a shape larger than the one the mesh was added as                                              |
+| `Mesh 3 came from a model. …`                                    | `refill`, for a mesh that `add` made from a model                                                            |
+| `This encoder already bakes mesh 3. …`                           | `refill`, for a mesh added or refilled earlier in the same encoder                                           |
+| `The mesh pool has been destroyed.`                              | `refill`, after `destroy()`                                                                                  |
+| `The mesh belongs to another pool.`                              | `refill` and `source`                                                                                        |
 | `Mesh 2 of the model has …`                                      | `add`, for a model whose arrays don't agree, naming the count that is off                                    |
 | `Mesh 2 of the model supplies extra 'tint' as Int32Array. …`     | `add`, for an extra in another array than its type reads                                                     |
 | `Mesh 2 of the model reads uv set 1 in its emission texture…`    | `add`, for a texture reading `uvs1` that the mesh lacks or the pool doesn't keep                             |

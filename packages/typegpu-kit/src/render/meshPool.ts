@@ -15,6 +15,7 @@ import {
   type TgpuReadonly,
   type TgpuRoot,
   type TgpuRenderCommands,
+  type UniformFlag,
 } from 'typegpu';
 import { octDecode, octEncode } from './shading.ts';
 import { ordered, orderedOnCpu, unordered } from './ordered.ts';
@@ -263,6 +264,16 @@ export interface MeshPool<E extends Extras = {}> extends Disposable {
    * arrays disagree, a texture names a missing image or encoded images other than HDR have no decoder.
    */
   add(model: ModelData<E>): Model;
+  /**
+   * Bakes `shape` over a mesh added as a shape, in the ranges it holds, and gives it the shape's
+   * box. The mesh keeps its counts, so whatever draws it follows, and the triangles past the
+   * shape's own collapse. A shape without vertices or indices leaves nothing to draw and gives a
+   * zero box. Records into `target`, and creates no GPU objects when `vertexAt` and `indexAt` are
+   * the same functions each time. Submit an encoder before you refill its mesh elsewhere, as a
+   * refill sets the counts at once. Throws for a destroyed pool, a mesh of another pool or a
+   * model, a shape larger than the mesh, invalid counts, or a mesh the same encoder already bakes.
+   */
+  refill(mesh: Mesh, shape: Shape, target: Frame | TgpuCommandEncoder): void;
   /** Reads this pool's extra attributes at vertex `i` without a pipeline fill. */
   readonly extra: ExtraReaders<E>;
   /** Fills mesh resources for pipelines created from the configuration you pipe it into. */
@@ -295,6 +306,10 @@ export interface Geometry {
   bind(pass: TgpuRenderCommands): void;
 }
 
+function checkOwned(list: readonly Mesh[], mesh: Mesh) {
+  if (list[mesh.index] !== mesh) throw new Error('The mesh belongs to another pool.');
+}
+
 const sources = /* @__PURE__ */ new WeakMap<
   Geometry,
   { readonly pool: MeshPool; readonly mesh: Mesh }
@@ -315,7 +330,7 @@ export function sourceOf(geometry: Geometry) {
  * @returns indexed geometry that reads the mesh from its pool
  */
 export function source(pool: MeshPool, mesh: Mesh): Geometry {
-  if (pool.meshes[mesh.index] !== mesh) throw new Error('The mesh belongs to another pool.');
+  checkOwned(pool.meshes, mesh);
   const { indices } = pool;
   const made: Geometry = {
     indices,
@@ -354,13 +369,17 @@ const influences = tgpu.accessor(d.arrayOf(d.vec2u), empty);
  */
 const extents = tgpu.accessor(d.arrayOf(d.u32), empty);
 
-/** Where one bake writes: its mesh's ranges and counts, and the first word of its box. */
+/**
+ * Where one bake writes: its mesh's ranges, the shape's counts, the first word of its box, and the
+ * indices the mesh holds, which the bake zeroes past the shape's own.
+ */
 const Bake = d.struct({
   baseVertex: d.u32,
   firstIndex: d.u32,
   vertexCount: d.u32,
   indexCount: d.u32,
   box: d.u32,
+  indexRoom: d.u32,
 });
 const baking = tgpu.bindGroupLayout({ bake: { uniform: Bake } }).$name('baking');
 
@@ -578,6 +597,55 @@ function allWhite(data: Float32Array | Uint32Array | Int32Array) {
 
 /** Initialize minima above all vertex values and maxima below them for atomic bounds updates. */
 const EMPTY_BOX = new Uint32Array([0xffffffff, 0xffffffff, 0xffffffff, 0, 0, 0]);
+const ZERO_BOX = /* @__PURE__ */ new Uint32Array(6).fill(orderedOnCpu(0));
+const BOX_BYTES = 24;
+
+/** What a mesh added as a shape keeps to bake again. */
+interface Baking {
+  readonly ranges: TgpuBuffer<typeof Bake> & UniformFlag;
+  readonly group: TgpuBindGroup<(typeof baking)['entries']>;
+  /** Holds the encoders that bake the mesh, as they all read the counts in `ranges`. */
+  readonly encoders: WeakSet<TgpuCommandEncoder>;
+  /** Prevents a discarded `add` from overwriting a mesh after a refill has run. */
+  refilled?: boolean;
+}
+
+/** Dispatches a bake pass for `count` invocations, skipping empty work. */
+function dispatch(
+  encoder: TgpuCommandEncoder,
+  pipeline: TgpuComputePipeline,
+  group: TgpuBindGroup<(typeof baking)['entries']>,
+  count: number,
+) {
+  if (count === 0) return;
+  const pass = encoder.beginComputePass();
+  pass.setPipeline(pipeline);
+  pass.setBindGroup(group);
+  pass.dispatchWorkgroups(Math.ceil(count / WORKGROUP));
+  pass.end();
+}
+
+/** Validates a shape's topology and counts, one index per vertex if it is unindexed. */
+function countsOf(shape: Shape) {
+  if (shape.topology !== 'triangle-list') {
+    throw new Error(`A mesh pool holds triangle lists, got ${shape.topology}.`);
+  }
+  const { vertexCount } = shape;
+  const indexCount = meshes.isIndexed(shape) ? shape.indexCount : vertexCount;
+  if (!Number.isSafeInteger(vertexCount) || vertexCount < 0) {
+    throw new RangeError(`A shape's vertexCount must be a whole number, got ${vertexCount}.`);
+  }
+  if (!Number.isSafeInteger(indexCount) || indexCount < 0) {
+    throw new RangeError(`A shape's indexCount must be a whole number, got ${indexCount}.`);
+  }
+  if (indexCount % 3 !== 0) {
+    throw new Error(`A triangle list needs indices in multiples of three, got ${indexCount}.`);
+  }
+  if (vertexCount === 0 && indexCount > 0) {
+    throw new Error(`A shape with ${indexCount} indices needs at least one vertex.`);
+  }
+  return { vertexCount, indexCount };
+}
 
 function boxOf(points: Float32Array) {
   const least = [Infinity, Infinity, Infinity];
@@ -786,12 +854,16 @@ export function roomFor(items: readonly (ModelData | MeshData | Shape | Room)[])
  * the fragment stage
  * @submits setup a shape added without an encoder or in a discarded frame bakes in a compute
  * pass of its own, submitted at once. A model's images generate their mips as they decode
- * @owns 5 to 7 buffers, a uniform per way of reading textures, a uniform per shape added, a
+ * @records `add` (with a target) and `refill` before the passes that read the mesh, a compute pass
+ * per shape and, for a refill, a copy that resets its box
+ * @allocates on a refill with new shape functions: a pipeline
+ * @owns 6 to 8 buffers, a uniform per way of reading textures, a uniform per shape added, a
  * pipeline per pair of shape functions, textures, samplers, bind groups, what `images` makes:
- * positions, normals and uvs, indices and boxes, second uvs with `uvs1`, joints and weights once a
- * skinned model comes, and the extras when `extra` names any; a bake per `vertexAt` and `indexAt`
- * it bakes, and per shape added the uniform of its ranges and their group; each image decoded once
- * per format it is read in, and a group per set of a mesh's textures
+ * positions, normals and uvs, indices, boxes and the starting boxes refills copy from, second uvs
+ * with `uvs1`, joints and weights once a skinned model comes, and the extras when `extra` names
+ * any; a bake per `vertexAt` and `indexAt` it bakes, and per shape added the uniform of its ranges
+ * and their group, which its refills reuse; each image decoded once per format it is read in, and
+ * a group per set of a mesh's textures
  * @returns a pool you add meshes and models to and destroy
  */
 export function create<E extends Extras = {}>(root: TgpuRoot, options: Options<E>): MeshPool<E> {
@@ -925,6 +997,8 @@ export function create<E extends Extras = {}>(root: TgpuRoot, options: Options<E
 
       if (i < bake.indexCount) {
         written.indices.$[bake.firstIndex + i] = d.u32(indexOf === undefined ? i : indexOf(i));
+      } else if (i < bake.indexRoom) {
+        written.indices.$[bake.firstIndex + i] = 0;
       }
 
       const around = enclose(point, lid);
@@ -949,49 +1023,115 @@ export function create<E extends Extras = {}>(root: TgpuRoot, options: Options<E
   };
   const ahead = (options.shapes ?? []).map(bakeOf);
 
-  let destroyed = false;
-  const addShape = (shape: Shape, into?: Frame | TgpuCommandEncoder): Mesh => {
-    const indexed = meshes.isIndexed(shape);
-    const { vertexCount } = shape;
-    const indexCount = indexed ? shape.indexCount : vertexCount;
+  // An empty box, then the zero box of an emptied mesh, whose empty one would read as NaN
+  const startingBoxes = root
+    .createBuffer(d.arrayOf(d.u32, 12), [...EMPTY_BOX, ...ZERO_BOX])
+    .$name('startingBoxes');
+  const starting = root.unwrap(startingBoxes);
 
-    if (shape.topology !== 'triangle-list') {
-      throw new Error(`A mesh pool holds triangle lists, got ${shape.topology}.`);
+  let destroyed = false;
+  const bakings = new Map<Mesh, Baking>();
+
+  const compiledBakeOf = (shape: Shape) => {
+    const indexAt = meshes.isIndexed(shape) ? shape.indexAt : undefined;
+    const existed = bakes.get(shape.vertexAt)?.has(indexAt) ?? false;
+    const pipeline = bakeOf(shape);
+    try {
+      pipeline.initSync();
+    } catch (error) {
+      if (!existed) bakes.get(shape.vertexAt)?.delete(indexAt);
+      throw error;
     }
+    return pipeline;
+  };
+
+  const addShape = (shape: Shape, into?: Frame | TgpuCommandEncoder): Mesh => {
+    const { vertexCount, indexCount } = countsOf(shape);
     reserve([[vertexCount, indexCount]], 'The shape');
 
     const pipeline = bakeOf(shape);
     const mesh = take(vertexCount, indexCount, CHALK);
     const { baseVertex, firstIndex } = mesh;
+    const activeVertices = indexCount === 0 ? 0 : vertexCount;
     const box = mesh.index * 6;
-    queue.writeBuffer(gpu.extents, box * 4, EMPTY_BOX);
+    queue.writeBuffer(
+      gpu.extents,
+      mesh.index * BOX_BYTES,
+      activeVertices === 0 ? ZERO_BOX : EMPTY_BOX,
+    );
     const ranges = root
-      .createBuffer(Bake, { baseVertex, firstIndex, vertexCount, indexCount, box })
+      .createBuffer(Bake, {
+        baseVertex,
+        firstIndex,
+        vertexCount: activeVertices,
+        indexCount,
+        box,
+        indexRoom: indexCount,
+      })
       .$usage('uniform');
-
     const group = root.createBindGroup(baking, { bake: ranges });
-    const bake = (encoder: TgpuCommandEncoder) => {
-      const pass = encoder.beginComputePass();
-      pass.setPipeline(pipeline);
-      pass.setBindGroup(group);
-      pass.dispatchWorkgroups(Math.ceil(Math.max(vertexCount, indexCount) / WORKGROUP));
-      pass.end();
-    };
+    const held: Baking = { ranges, group, encoders: new WeakSet() };
+    bakings.set(mesh, held);
+
+    const count = Math.max(activeVertices, indexCount);
     const submit = () => {
       const encoder = root.createCommandEncoder();
-      bake(encoder);
+      dispatch(encoder, pipeline, group, count);
       encoder.submit();
     };
     if (into) {
-      bake(encoderOf(into));
-      if ('onSettle' in into) {
-        onSettle(into, (outcome) => {
-          if (outcome === 'discarded' && !destroyed) submit();
-        });
-      }
+      const encoder = encoderOf(into);
+      held.encoders.add(encoder);
+      dispatch(encoder, pipeline, group, count);
+      onSettle(into, (outcome) => {
+        if (outcome === 'discarded' && !destroyed && !held.refilled) submit();
+      });
     } else submit();
 
     return mesh;
+  };
+
+  const refill = (mesh: Mesh, shape: Shape, target: Frame | TgpuCommandEncoder) => {
+    if (destroyed) throw new Error('The mesh pool has been destroyed.');
+    checkOwned(list, mesh);
+    const held = bakings.get(mesh);
+    if (!held) {
+      throw new Error(`Mesh ${mesh.index} came from a model. Refill a mesh added as a shape.`);
+    }
+    const { vertexCount, indexCount } = countsOf(shape);
+    const { baseVertex, firstIndex, indexCount: indexRoom } = mesh;
+    if (vertexCount > mesh.vertexCount || indexCount > indexRoom) {
+      throw new Error(
+        `Mesh ${mesh.index} has room for ${mesh.vertexCount} vertices and ${indexRoom} indices. ` +
+          `The shape needs ${vertexCount} vertices and ${indexCount} indices.`,
+      );
+    }
+    const encoder = encoderOf(target);
+    if (held.encoders.has(encoder)) {
+      throw new Error(
+        `This encoder already bakes mesh ${mesh.index}. Submit it before you refill the mesh again.`,
+      );
+    }
+
+    const pipeline = compiledBakeOf(shape);
+    const activeVertices = indexCount === 0 ? 0 : vertexCount;
+    held.refilled = true;
+    held.encoders.add(encoder);
+    held.ranges.write({
+      baseVertex,
+      firstIndex,
+      vertexCount: activeVertices,
+      indexCount,
+      box: mesh.index * 6,
+      indexRoom,
+    });
+
+    const from = activeVertices === 0 ? BOX_BYTES : 0;
+    // Reset in the encoder, so passes recorded before the refill still read the old box
+    root
+      .unwrap(encoder)
+      .copyBufferToBuffer(starting, from, gpu.extents, mesh.index * BOX_BYTES, BOX_BYTES);
+    dispatch(encoder, pipeline, held.group, Math.max(activeVertices, indexRoom));
   };
 
   const addModel = (model: ModelData<Extras>): Model => {
@@ -1053,7 +1193,7 @@ export function create<E extends Extras = {}>(root: TgpuRoot, options: Options<E
         queue.writeBuffer(root.unwrap(uvs1Data), mesh.baseVertex * 8, each.uvs1);
       }
       queue.writeBuffer(gpu.indices, mesh.firstIndex * 4, each.indices);
-      queue.writeBuffer(gpu.extents, mesh.index * 24, boxOf(each.positions));
+      queue.writeBuffer(gpu.extents, mesh.index * BOX_BYTES, boxOf(each.positions));
       if (joints && weights) {
         const packed = packInfluences(joints, weights);
         queue.writeBuffer(root.unwrap(influenceData!), mesh.baseVertex * 8, packed);
@@ -1105,6 +1245,8 @@ export function create<E extends Extras = {}>(root: TgpuRoot, options: Options<E
     indexData.destroy();
     extentData.destroy();
     influenceData?.destroy();
+    startingBoxes.destroy();
+    for (const { ranges } of bakings.values()) ranges.destroy();
     textures.destroy();
   };
 
@@ -1114,6 +1256,7 @@ export function create<E extends Extras = {}>(root: TgpuRoot, options: Options<E
     indices: indexData,
 
     add,
+    refill,
 
     extra: (kept?.readers ?? {}) as ExtraReaders<E>,
 
