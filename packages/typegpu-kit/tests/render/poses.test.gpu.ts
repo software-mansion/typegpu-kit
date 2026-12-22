@@ -7,7 +7,7 @@ import { expect, it } from 'vitest';
 import * as meshPool from '../../src/render/meshPool.ts';
 import * as poses from '../../src/render/poses.ts';
 import { jointHalf, Pose, poseJoints } from '../../src/render/skinning.ts';
-import { bend, blade, leg, rest, shin, slow, sway } from './leg.ts';
+import { bend, blade, leg, moving, rest, shin, slow, sway } from './leg.ts';
 
 /** The shin's three vertices, then the blade's. */
 const VERTICES = 6;
@@ -273,4 +273,114 @@ it('places joints on the CPU where animate places them on the GPU', async () => 
       cpu.forEach((value, i) => expect(value).toBeCloseTo(now[k][i], 5));
     });
   }
+});
+
+const Found = d.struct({ now: d.mat4x4f, before: d.mat4x4f, position: d.vec3f });
+const matrixBefore = history.previously(poses.jointMatrix);
+
+/**
+ * Poses that `make` makes, and a reader of where a kernel finds `joint` in each pose asked for:
+ * its matrix this frame and last, and its position.
+ */
+async function finding<P extends poses.Poses>(make: (root: TgpuRoot) => P, joint: number) {
+  const root = await gpuRoot();
+  const figures = make(root);
+  const asked = root.createReadonly(d.arrayOf(d.u32, POSES));
+  const found = root.createMutable(d.arrayOf(Found, POSES));
+  const reading = root.pipe(figures.inject()).createComputePipeline({
+    compute: tgpu.computeFn({ workgroupSize: [1], in: { wid: d.builtin.workgroupId } })(
+      ({ wid }) => {
+        'use gpu';
+        const id = asked.$[wid.x];
+        found.$[wid.x] = Found({
+          now: poses.jointMatrix(id, joint),
+          before: matrixBefore(id, joint),
+          position: poses.jointPosition(id, joint),
+        });
+      },
+    ),
+  });
+
+  let now = 0;
+  const loop = frames.create(root, (frame) => {
+    const pass = frame.encoder.beginComputePass();
+    figures.animate(pass, now);
+    pass.setPipeline(reading);
+    pass.dispatchWorkgroups(POSES);
+    pass.end();
+  });
+  const run = async (time: number, ...posed: poses.Id[]) => {
+    now = time;
+    asked.write(Array.from({ length: POSES }, (_, k) => posed[k] ?? 0));
+    loop.run(time);
+    return (await found.read()).slice(0, posed.length);
+  };
+  return { figures, run };
+}
+
+const expectClose = (actual: Iterable<number>, expected: Iterable<number>) => {
+  const wanted = [...expected];
+  [...actual].forEach((value, i) => expect(value).toBeCloseTo(wanted[i]!, 4));
+};
+
+it("returns a joint's matrix as `jointAt` finds it, this frame's and last", async () => {
+  // The knee binds turned and scaled, so its bind matters beyond where it sits
+  const [hip, knee] = leg.joints;
+  const inverseBind = [0, 0.5, 0, 0, -0.5, 0, 0, 0, 0, 0, 0.5, 0, 0.5, 0, 0, 1];
+  const { figures, run } = await finding(
+    (root) =>
+      poses.create(
+        root,
+        { joints: [hip!, { ...knee!, inverseBind }] },
+        { sway, bend },
+        { capacity: POSES, layers: { shin: { joints: ['knee'] } } },
+      ),
+    1,
+  );
+  // The hip and the knee turn the same way, so the knee moves and turns
+  const id = figures.add('sway', 0);
+  figures.play(id, 'bend', 0, { layer: 'shin' });
+
+  await run(0.2, id);
+  const [found] = await run(0.4, id);
+  const expected = figures.jointAt(id, 'knee', 0.4);
+  expectClose(found!.now, expected);
+  expectClose(found!.before, figures.jointAt(id, 'knee', 0.2));
+  expectClose(found!.position, [expected[12]!, expected[13]!, expected[14]!]);
+  // 72 degrees about +z, a metre from the hip turned 36
+  expectClose([expected[1]!, expected[12]!], [Math.sin(0.4 * Math.PI), -Math.sin(0.2 * Math.PI)]);
+});
+
+it("includes `local` in a joint's matrix, which `jointAt` leaves out", async () => {
+  const { figures, run } = await finding(
+    legPoses(() => (played, joint) => {
+      'use gpu';
+      const out = poses.Placement(played);
+      if (joint === 0) out.rotation = d.vec4f(0, 0, Math.SQRT1_2, Math.SQRT1_2);
+      return out;
+    }),
+    1,
+  );
+  const id = figures.add('rest', 0);
+  const [found] = await run(0, id);
+  // The hip's quarter turn takes the knee from +y to -x
+  expectClose(found!.now, [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, -1, 0, 0, 1]);
+  expectClose(figures.jointAt(id, 'knee', 0), moving(0, 1, 0));
+});
+
+it("recovers a joint's matrix through an invertible mirrored inverse bind", async () => {
+  const [hip, knee] = leg.joints;
+  const mirrored = [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -1, 0, 1];
+  const { figures, run } = await finding(
+    (root) =>
+      poses.create(root, { joints: [hip!, { ...knee!, inverseBind: mirrored }] }, { bend }, {
+        capacity: POSES,
+      }),
+    1,
+  );
+  const id = figures.add('bend', 0);
+  const [found] = await run(0.4, id);
+  const expected = figures.jointAt(id, 'knee', 0.4);
+  expectClose(found!.now, expected);
+  expectClose(found!.position, [expected[12]!, expected[13]!, expected[14]!]);
 });

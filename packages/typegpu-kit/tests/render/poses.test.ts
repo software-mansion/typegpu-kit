@@ -210,6 +210,37 @@ describe('poses', () => {
     // One track of 52 bytes, then the clock.
     expect(log.writes.slice(changed).map(({ size }) => size)).toEqual([52, 12]);
   });
+
+  it('rejects singular or non-finite inverse binds before allocating GPU resources', () => {
+    const { root, log } = recordingRoot();
+    const [hip, knee] = leg.joints;
+    const withBind = (inverseBind: readonly number[]) => ({
+      joints: [hip!, { ...knee!, inverseBind }],
+    });
+    const singular = Array.from({ length: 16 }, () => 0);
+    const nonFinite = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, Infinity, 0, 0, 1];
+    const notNumber = [1, 0, 0, 0, 0, NaN, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    const overflow = [1e-5, 0, 0, 0, 0, 1e-5, 0, 0, 0, 0, 1e-5, 0, 1e35, 0, 0, 1];
+
+    expect(() => poses.create(root, withBind(singular), { bend }, { capacity: 2 })).toThrow(
+      "can't be inverted",
+    );
+    expect(() => poses.create(root, withBind(nonFinite), { bend }, { capacity: 2 })).toThrow(
+      "isn't a number",
+    );
+    expect(() => poses.create(root, withBind(notNumber), { bend }, { capacity: 2 })).toThrow(
+      "isn't a number",
+    );
+    expect(() => poses.create(root, withBind(overflow), { bend }, { capacity: 2 })).toThrow(
+      "can't be inverted as float32",
+    );
+    expect(log.alive()).toEqual([]);
+
+    // An invertible mirrored bind stays legal
+    const mirrored = [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -1, 0, 1];
+    const figures = poses.create(root, withBind(mirrored), { bend }, { capacity: 2 });
+    figures.destroy();
+  });
 });
 
 const near = (actual: number[], expected: readonly number[]) =>

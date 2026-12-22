@@ -175,7 +175,9 @@ The joints buffer holds this frame's joints and last frame's, which code compile
 
 ## Where a joint is
 
-`figures.jointAt(id, joint, time)` finds a joint on the CPU where `animate` places it, for a muzzle flash or a camera on a hand; multiply by the instance's transform for world space. On the GPU, `poses.jointPosition(id, joint)` returns its model-space position from the last `animate`, kernels and `local` included, in a pipeline piped `figures.inject()`, such as a picker's `position`.
+`figures.jointAt(id, joint, time)` finds a joint on the CPU where `animate` places it, for a muzzle flash or a camera on a hand; multiply by the instance's transform for world space.
+
+On the GPU, `poses.jointMatrix(id, joint)` returns the same matrix from the last `animate`, kernels and `local` included, in a pipeline piped `figures.inject()`. It carries a point from the joint's space to the model's, as `poses.attach` takes its `offset`, so sparks can leave the tip of a sword along its blade. The matrix keeps the joint's scale, so normalize a column you use as a direction. `poses.jointPosition(id, joint)` returns the position alone, such as for a picker's `position`.
 
 ## In your own shaders
 
@@ -187,7 +189,7 @@ In a shader from `root.pipe(pool.inject()).pipe(figures.inject())`, `poses.skinn
 | --------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | the clips | 48 bytes per key per joint.                                                                                                    |
 | the poses | 96 bytes per joint for this frame's and last frame's joints, plus 212 bytes per pose slot. A pose with 24 joints takes 2.5 KB. |
-| the skin  | 96 bytes per joint for the parent, inverse bind matrix, bind origin and layer masks. A 24-joint skin takes 2.3 KB.             |
+| the skin  | 160 bytes per joint for the parent, bind matrix, its inverse and layer masks. A 24-joint skin takes 3.8 KB.                    |
 | the pool  | 8 extra bytes per vertex of capacity after adding a skinned model. The default 65 536 vertices take 512 KB.                    |
 
 Each joint reads 2 keys for a clip, 4 for a crossfade or a line and 8 for a line fading from a line, again per playing layer, and one or two more when additive. Call `figures.destroy()` once no drawing uses the buffers.
