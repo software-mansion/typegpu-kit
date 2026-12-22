@@ -28,7 +28,11 @@ export default defineConfig({
   // WebGPU requires HTTPS off localhost; dev:host uses a self-signed certificate
   vite: {
     plugins: [typegpu(), process.env.DEV_HOST ? basicSsl() : null],
-    build: { target: 'esnext' },
+    build: {
+      target: 'esnext',
+      // Keeps the licence of the area lights' tables, which the example ships
+      rolldownOptions: { output: { comments: { legal: true } } },
+    },
   },
   markdown: { processor: satteri({ hastPlugins: [tableLabels, termMarks(), baseLinks(base)] }) },
   integrations: [

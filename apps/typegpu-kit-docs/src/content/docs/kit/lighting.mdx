@@ -154,7 +154,7 @@ spots.flush();
 const light = lighting.create(root, { points: { table: spots } });
 ```
 
-`lighting.cone(inner, outer)` takes half-angles: full light inside the inner, none past the outer. Lamps cast shadows with [`pointShadow`](#point-and-spot-shadows).
+`lighting.cone(inner, outer)` takes half-angles: full light inside the inner, none past the outer. Lamps cast shadows with [`pointShadow`](#point-and-spot-shadows). For light from a whole rectangle, such as a window or a screen, add [area lights](/kit/area-lights/).
 
 ## Shadows
 
