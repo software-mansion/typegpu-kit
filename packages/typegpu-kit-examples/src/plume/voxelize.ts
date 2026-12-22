@@ -222,13 +222,21 @@ export function createVoxelizer(root: TgpuRoot, box: Box) {
     return d.vec4f(n, sample.w);
   };
 
+  /** Which way the scan faces at a point seen from `toEye`. */
+  const facingAt = (world: d.v3f, toEye: d.v3f) => {
+    'use gpu';
+    // A scan is a hollow shell, and inside its wall the slope of the occupancy points either way
+    const beside = hullNormalAt(world + toEye * (cell * 2.5)).xyz;
+    return hullNormalAt(world + beside * (cell * 3)).xyz;
+  };
+
   const shadowRay = (world: d.v3f, normal: d.v3f, lampPos: d.v3f) => {
     'use gpu';
     const delta = lampPos - world;
     const dist = std.max(std.length(delta), 0.01);
     const dir = delta / dist;
     if (std.dot(normal, dir) < -0.15) return d.f32(1);
-    const start = world + normal * (cell * 1.45) + dir * (cell * 0.85);
+    const start = world + normal * (cell * 3) + dir * (cell * 0.85);
     let occ = d.f32(0);
     let travel = d.f32(0.025);
     for (let k = d.i32(0); k < 8; k++) {
@@ -246,6 +254,7 @@ export function createVoxelizer(root: TgpuRoot, box: Box) {
   return {
     volume: solid.read,
     hullNormalAt,
+    facingAt,
     shadowRay,
     prepare,
     bake(pass: TgpuComputePass, target: ReturnType<typeof prepare>) {
