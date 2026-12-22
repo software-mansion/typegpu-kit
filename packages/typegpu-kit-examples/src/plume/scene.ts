@@ -282,7 +282,9 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Plu
     const rate = (2 * Math.sign(w!)) / Math.max(dt, 1e-3);
     const speed = vec3n.clamp([x! * rate, y! * rate, z! * rate], -MOST_SPIN, MOST_SPIN);
     spin = vec3n.lerp(spin, speed, 1 - Math.exp(-dt * 18));
-    if (turned) standing.cloud.settings.patch({ ...rest, rotation: d.vec4f(...rotation) });
+    if (!turned) return;
+    const { splatScale } = values;
+    standing.cloud.settings.patch({ ...rest, rotation: d.vec4f(...rotation), splatScale });
   };
   let paused = false;
   const sim = clock.fixedStep({ step: STEP / 2, maxSteps: 2, steady: true });
@@ -370,11 +372,12 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Plu
   const ray = { origin: [0, 0, 0], direction: [0, 0, 0] };
   let held: 'scan' | 'lamp' | 'camera' = 'camera';
   let last: readonly [number, number] = [0, 0];
-  /** Whether the pointer's ray passes within `radius` of a point ahead of the camera. */
-  const points = (at: readonly number[], radius: number) => {
+  /** How far along the pointer's ray it passes within `radius` of a point, or `Infinity`. */
+  const reach = (at: readonly number[], radius: number) => {
     const to = vec3n.subtract(at as number[], ray.origin);
     const along = vec3n.dot(to, ray.direction);
-    return along > 0 && vec3n.lenSq(to) - along * along < radius * radius;
+    const near = along > 0 && vec3n.lenSq(to) - along * along < radius * radius;
+    return near ? along : Infinity;
   };
 
   return {
@@ -389,9 +392,9 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Plu
         last = [x, y];
         if (start) {
           view.rayAt(x, y, ray);
-          held = 'camera';
-          if (points([0, 0, 0], standing.scan.diameter * 0.56)) held = 'scan';
-          if (points([lampAt.x, lampAt.y, lampAt.z], 0.24)) held = 'lamp';
+          const scan = reach([0, 0, 0], standing.scan.diameter * 0.56);
+          const lamp = reach([lampAt.x, lampAt.y, lampAt.z], 0.24);
+          held = lamp < scan ? 'lamp' : scan < Infinity ? 'scan' : 'camera';
         } else if (held === 'scan') {
           values.spinScan = false;
           values.objectYaw = wrapped(values.objectYaw + dx * 280);

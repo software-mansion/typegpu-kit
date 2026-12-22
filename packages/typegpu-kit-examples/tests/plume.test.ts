@@ -39,5 +39,21 @@ describeExample(
 
       scene.destroy();
     });
+
+    it('turns the scan rather than a lamp hidden behind it', async () => {
+      const { scene, run, warmUp } = await build();
+      await warmUp();
+      const { values } = scene.settings;
+      Object.assign(values, { lightAngle: 178, lightElevation: -6 });
+      scene.settings.write?.('lightAngle');
+      await run(1);
+
+      scene.pointing.drag(0.45, 0.5, true);
+      scene.pointing.drag(0.6, 0.5, false);
+      expect(values.objectYaw).not.toBe(0);
+      expect(values.lightAngle).toBe(178);
+
+      scene.destroy();
+    });
   },
 );
