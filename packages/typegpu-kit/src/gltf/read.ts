@@ -45,8 +45,9 @@ export interface ModelData<Name extends string = never> extends PoolModelData<Ex
   /** Contains the requested named nodes and their descendants. */
   readonly parts: { readonly [N in Name]: PartData };
   /**
-   * Provides the skin used by meshes in the default scene. When present, every mesh has `joints`
-   * and `weights`. An unskinned mesh follows the joint it is attached to.
+   * Provides one skin with the joints of every skin that meshes in the default scene use, parents
+   * first. When present, every mesh has `joints` and `weights`. An unskinned mesh follows the joint
+   * it is attached to.
    */
   readonly skin?: SkinData;
   /**
@@ -349,6 +350,9 @@ export interface ReadOptions<Name extends string = never, P extends boolean = bo
  * attached to a joint, such as a helmet, binds to that joint. An unskinned mesh without a joint
  * ancestor must be read as a part or this throws. A part holding a skinned mesh binds to the skin
  * as `meshes` do; other parts have no skin bindings.
+ *
+ * Meshes with several skins read as one skin holding every skin's joints. Skins may share joints
+ * in any order, but two that bind a joint differently throw.
  *
  * It checks every index, count and range before reading. Invalid glTF, unsupported file versions
  * and unsupported required features throw with details. Use `load` for a model whose buffers or
@@ -701,52 +705,71 @@ function skeletonOf(
     ),
   );
   if (used.size === 0) return undefined;
-  if (used.size > 1) {
-    throw new Error(`The default scene's meshes use ${used.size} skins, and gltf.read reads one.`);
-  }
 
-  const [index] = used;
-  const skin = item(json.skins, index, 'skin');
-  const listed = listOf(skin.joints, `Skin ${index}'s joints`);
   const placed = new Map(nodes.map(([node, world, at, parent]) => [at, { node, world, parent }]));
-  if (listed.length === 0) throw new Error(`Skin ${index} has no joints.`);
-  if (new Set(listed).size !== listed.length) throw new Error(`Skin ${index} lists a joint twice.`);
+  const bindOf = new Map<number, Float64Array>();
+  const listedBy = new Map<number, readonly number[]>();
+  for (const index of used) {
+    const skin = item(json.skins, index, 'skin');
+    const listed = listOf(skin.joints, `Skin ${index}'s joints`);
+    if (listed.length === 0) throw new Error(`Skin ${index} has no joints.`);
+    if (new Set(listed).size !== listed.length) {
+      throw new Error(`Skin ${index} lists a joint twice.`);
+    }
+    const binds =
+      skin.inverseBindMatrices === undefined
+        ? undefined
+        : file.accessorOf(skin.inverseBindMatrices, 'inverseBindMatrices', Float32Array);
+    if (binds && binds.length !== listed.length * 16) {
+      throw new Error(
+        `Skin ${index} has ${listed.length} joints and ${binds.length / 16} inverse bind matrices.`,
+      );
+    }
+    if (binds && !binds.every(Number.isFinite)) {
+      throw new Error(`Skin ${index} has inverse bind matrices that aren't numbers.`);
+    }
+
+    for (const [k, joint] of listed.entries()) {
+      if (!placed.has(joint)) {
+        throw new Error(
+          `Skin ${index}'s joint ${JSON.stringify(joint)} isn't a node of the default scene.`,
+        );
+      }
+      const bind = binds ? Float64Array.from(binds.subarray(k * 16, k * 16 + 16)) : IDENTITY;
+      const known = bindOf.get(joint);
+      if (known && !sameBind(known, bind)) {
+        throw new Error(
+          `Two skins bind joint ${nameOf(placed.get(joint)!.node, joint)} differently, and gltf.read reads one bind pose.`,
+        );
+      }
+      if (!known) bindOf.set(joint, bind);
+    }
+    listedBy.set(index, listed);
+  }
 
   // Include ancestor nodes so each joint pose includes all transforms that move it
   const members = new Set<number>();
-  for (const joint of listed) {
-    if (!placed.has(joint)) {
-      throw new Error(
-        `Skin ${index}'s joint ${JSON.stringify(joint)} isn't a node of the default scene.`,
-      );
-    }
+  for (const joint of bindOf.keys()) {
     for (let at = joint; at !== -1 && !members.has(at); at = placed.get(at)!.parent) {
       members.add(at);
     }
   }
 
   const order = nodes.filter(([, , at]) => members.has(at));
-  const indexOf = new Map(order.map(([, , at], k) => [at, k]));
-  const slotOf = new Map(listed.map((node, k) => [node, k]));
-  const binds =
-    skin.inverseBindMatrices === undefined
-      ? undefined
-      : file.accessorOf(skin.inverseBindMatrices, 'inverseBindMatrices', Float32Array);
-  if (binds && binds.length !== listed.length * 16) {
+  if (order.length > 0xffff) {
     throw new Error(
-      `Skin ${index} has ${listed.length} joints and ${binds.length / 16} inverse bind matrices.`,
+      `The default scene's skins have ${order.length} joints together, past the 65 535 limit.`,
     );
   }
+  const indexOf = new Map(order.map(([, , at], k) => [at, k]));
 
   // Undo the model rotation in inverse binds before applying joint poses
   const unturn = turned ? mat4d.fromQuat(quatd.conjugate(turned)) : IDENTITY;
   const inverses = order.map(([node, world, at]) => {
-    const k = slotOf.get(at);
-    if (k === undefined) return invert(world, `Node ${nameOf(node, at)}'s transform`);
-    return mat4d.multiply(
-      binds ? Float64Array.from(binds.subarray(k * 16, k * 16 + 16)) : IDENTITY,
-      unturn,
-    );
+    const bind = bindOf.get(at);
+    return bind
+      ? mat4d.multiply(bind, unturn)
+      : invert(world, `Node ${nameOf(node, at)}'s transform`);
   });
 
   const joints = order.map(([node, , at, parent], k): JointData => {
@@ -762,7 +785,12 @@ function skeletonOf(
     };
   });
 
-  const remap = Uint16Array.from(listed, (node) => indexOf.get(node)!);
+  const remaps = new Map(
+    Array.from(listedBy, ([index, listed]) => [
+      index,
+      Uint16Array.from(listed, (joint) => indexOf.get(joint)!),
+    ]),
+  );
   const unbinds: Float64Array[] = [];
 
   return {
@@ -770,7 +798,9 @@ function skeletonOf(
 
     bind(node: NodeJson, at: number, world: Float64Array) {
       // Ignore node transforms on skinned meshes because vertices already use the bind pose
-      if (node.skin !== undefined) return { world: root, binding: { remap } };
+      if (node.skin !== undefined) {
+        return { world: root, binding: { remap: remaps.get(node.skin)! } };
+      }
 
       let joint = at;
       while (joint !== -1 && !indexOf.has(joint)) joint = placed.get(joint)!.parent;
@@ -794,6 +824,64 @@ function skeletonOf(
       return { world: mat4d.multiply(unbound, hanging), binding: { joint: k } };
     },
   };
+}
+
+/** Whether a 4×4 inverse bind is invertible, scaled by its linear axes. */
+function invertible(m: Float64Array) {
+  let bound = Math.abs(m[15]);
+  for (let c = 0; c < 3; c++) {
+    const i = c * 4;
+    bound *= Math.hypot(m[i], m[i + 1], m[i + 2]);
+  }
+  return bound > 0 && Math.abs(mat4d.determinant(m)) > 1e-12 * bound;
+}
+
+/** Whether two inverse binds match across scales, rotations and singular axes. */
+function sameBind(a: Float64Array, b: Float64Array) {
+  const invA = invertible(a);
+  const invB = invertible(b);
+  if (invA !== invB) return false;
+
+  let linear = 0;
+  for (let c = 0; c < 3; c++) {
+    for (let r = 0; r < 3; r++) {
+      const i = c * 4 + r;
+      linear = Math.max(linear, Math.abs(a[i]), Math.abs(b[i]));
+    }
+    if (Math.abs(a[c * 4 + 3] - b[c * 4 + 3]) > 1e-4) return false;
+  }
+
+  if (invA) {
+    // Compare the linear part in relative transform space so rotated nonuniform scales don't mask
+    // differences along a compressed axis
+    const delta = mat4d.multiply(a, mat4d.inverse(b));
+    for (let c = 0; c < 3; c++) {
+      for (let r = 0; r < 3; r++) {
+        if (Math.abs(delta[c * 4 + r] - (c === r ? 1 : 0)) > 1e-4) return false;
+      }
+    }
+  } else {
+    for (let c = 0; c < 3; c++) {
+      let scale = 0;
+      for (let r = 0; r < 3; r++) {
+        const i = c * 4 + r;
+        scale = Math.max(scale, Math.abs(a[i]), Math.abs(b[i]));
+      }
+      const tol = 1e-4 * scale;
+      for (let r = 0; r < 3; r++) {
+        const i = c * 4 + r;
+        if (Math.abs(a[i] - b[i]) > tol) return false;
+      }
+    }
+  }
+
+  let shift = linear;
+  for (let r = 0; r < 3; r++) shift = Math.max(shift, Math.abs(a[12 + r]), Math.abs(b[12 + r]));
+  const shiftTol = 1e-4 * Math.max(shift, 1e-12);
+  for (let r = 0; r < 3; r++) {
+    if (Math.abs(a[12 + r] - b[12 + r]) > shiftTol) return false;
+  }
+  return Math.abs(a[15] - b[15]) <= 1e-4;
 }
 
 function clipsOf(
