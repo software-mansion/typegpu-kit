@@ -40,6 +40,9 @@ export const LightSettings = d.struct({
   fogStart: d.f32,
 });
 
+/** The `ao.normal` clear value, outside the octahedral square, marks a missing normal. */
+export const UNWRITTEN = 4;
+
 const missingLight = (): never => {
   throw new Error(
     'The pipeline is missing a fill for the lighting settings. Give the pass description `.beneath(light.inject())` or create the pipeline from `root.pipe(light.inject())`. Use the lighting instance from `lighting.create` as `light`.',

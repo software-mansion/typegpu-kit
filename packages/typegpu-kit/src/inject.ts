@@ -78,12 +78,13 @@ type PropOf<U, K extends PropertyKey> = U extends unknown
     : never
   : never;
 
-// Module handles, such as a camera given as an `eye` or a `List`, are values, not options to check
+// Module handles, such as a camera given as an `eye`, a target or a `List`, are values, not options to check
 type Known<T, S> = T extends
   | readonly unknown[]
   | ((...args: never) => unknown)
   | Disposable
   | { inject(...args: never[]): unknown }
+  | { readonly output: unknown }
   | { readonly count: () => number; readonly slot: (i: number) => number }
   | { readonly resourceType: 'texture' | 'texture-view' | 'buffer' | 'sampler' }
   ? T

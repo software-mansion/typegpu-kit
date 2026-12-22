@@ -50,17 +50,20 @@ export function split(writes: TimestampWrites | undefined): Split {
 export const opening = (writes: TimestampWrites, first: boolean, last: boolean) => {
   if (first && last) return writes;
   if (first) return split(writes).opening;
-  if (last) return split(writes).closing;
+  // The caller times passes of its own after these when it gives no end
+  if (last && writes.endOfPassWriteIndex !== undefined) return split(writes).closing;
   return undefined;
 };
 
 /**
  * Records an empty pass that writes both timestamps of a timer, so a frame that draws nothing
- * still times as zero.
+ * still times as zero. A start without an end is left to a pass that draws, since Metal writes no
+ * time for an empty one.
  *
  * @hidden
  */
 export const untimedFrame = (frame: Frame | TgpuCommandEncoder, writes: TimestampWrites) => {
+  if (writes.endOfPassWriteIndex === undefined) return;
   encoderOf(frame).beginComputePass({ timestampWrites: writes }).end();
 };
 

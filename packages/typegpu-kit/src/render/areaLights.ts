@@ -7,11 +7,20 @@
  */
 
 import type { Checked, Inject } from '../inject.ts';
-import { define, type Rows } from '../table.ts';
+import type { Compile } from '../pipelines.ts';
+import { define, type Rows, type Table } from '../table.ts';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
+import { createAreaShadow, type AreaShadow, type AreaShadowOptions } from './areaShadow.ts';
 import { REFLECTANCE, TRANSFORM } from './ltcTables.ts';
 import type { Material, Point } from './shading.ts';
 import { areasReflected } from './shared.ts';
+
+export type {
+  AreaShadow,
+  AreaShadowOptions,
+  AreaShadowPrepareOptions,
+  AreaShadowRecordOptions,
+} from './areaShadow.ts';
 
 // The panel's front needs no field: it faces `cross(right, up)`
 const areaLightFields = {
@@ -90,12 +99,19 @@ export interface Options {
    * colour as `shading.lambert` does, and the module allocates nothing. Default true.
    */
   readonly specular?: boolean;
+  /**
+   * Gives up to four lights a shadow each, which `areas.shadow.cast` assigns. Needs the depth and
+   * normals of the scene before it is shaded, and a table whose rows the CPU holds, not a
+   * `table.view`. Default none.
+   */
+  readonly shadow?: AreaShadowOptions;
 }
 
 export interface AreaLights extends Disposable {
   /**
    * Returns the light a surface reflects from these lights, for a shader that doesn't call
-   * `shading.shade` or `shading.direct`. It carries its own fills.
+   * `shading.shade` or `shading.direct`. It carries its own fills, but with `shadow` it also reads
+   * what `areas.shadow` shares.
    * @gpu
    */
   readonly reflected: (material: Material, point: Point) => d.v3f;
@@ -104,9 +120,17 @@ export interface AreaLights extends Disposable {
    * configuration it is piped into, beside the lighting's own `inject()`.
    */
   inject(): Inject;
-  /** Destroys the module's textures. The table stays yours. */
+  /** Provides the lights' shadows when enabled in the options. */
+  readonly shadow?: AreaShadow;
+  /** Compiles the pipelines of the shadows. Resolves at once without them. */
+  initAsync(compile?: Compile): Promise<void>;
+  /** Destroys the module's textures and shadows. The table stays yours. */
   destroy(): void;
 }
+
+/** These area lights include `shadow` when the options enable it. */
+export type AreaLightsOf<O> = AreaLights &
+  (O extends { shadow: object } ? { readonly shadow: AreaShadow } : {});
 
 /** Texels along each side of the tables. */
 const SIDE = 64;
@@ -315,7 +339,18 @@ function createLobes(root: TgpuRoot) {
 
 type Lobes = ReturnType<typeof createLobes>;
 
-const areaLoop = (lights: Rows<typeof AreaLight>['gpu'], lobes: Lobes | undefined) => {
+interface Shares {
+  /** Returns the shares of every shadowed light that reach a point. */
+  readonly shares: (position: d.v3f, normal: d.v3f) => d.v4f;
+  /** Picks the share of one light. */
+  readonly shareOf: (shares: d.v4f, slot: number) => number;
+}
+
+const areaLoop = (
+  lights: Rows<typeof AreaLight>['gpu'],
+  lobes: Lobes | undefined,
+  shadows: Shares | undefined,
+) => {
   const areaLightSum = (material: Material, point: Point) => {
     'use gpu';
     const frame = frameOf(point);
@@ -326,6 +361,8 @@ const areaLoop = (lights: Rows<typeof AreaLight>['gpu'], lobes: Lobes | undefine
       f0 = std.mix(d.vec3f(0.04), material.color, material.metallic);
     }
 
+    let shares = d.vec4f();
+    if (shadows !== undefined) shares = shadows.shares(point.position, point.normal);
     let matte = d.vec3f();
     let mirrored = d.vec3f();
     for (let slot = d.u32(0); slot < lights.span(); slot++) {
@@ -347,7 +384,8 @@ const areaLoop = (lights: Rows<typeof AreaLight>['gpu'], lobes: Lobes | undefine
 
       const ratio = squared / (range * range);
       const fade = std.saturate(1 - ratio * ratio);
-      const radiance = lights.color(slot) * (lights.intensity(slot) * fade * fade);
+      let radiance = lights.color(slot) * (lights.intensity(slot) * fade * fade);
+      if (shadows !== undefined) radiance = radiance * shadows.shareOf(shares, slot);
       // The edges run the other way round seen from behind
       const winding = std.sign(behind);
 
@@ -383,33 +421,65 @@ const areaLoop = (lights: Rows<typeof AreaLight>['gpu'], lobes: Lobes | undefine
  * direction and this integrates the whole rectangle. The lights don't reach `shading.incoming`, and
  * stay invisible themselves, so draw a glowing surface where each one is.
  *
+ * With `shadow`, the lights that `shadow.cast` picks darken what they can't see. Each pixel of the
+ * depth sends a ray to each panel through a depth map, or a few beside a soft edge, and two passes
+ * smooth what the rays find over neighbouring pixels and over frames. A shadow dims a light's whole
+ * reflection at a point, so a mirror shows no outline of the caster within it. Share `areas.shadow`
+ * with the passes that shade. A point they show that the depth doesn't, such as one behind glass,
+ * takes the shadow of the nearest surface like it.
+ *
  * @injects hook the area lights that `shading.shade` and `shading.direct` add
  * @binds 2 storage, 1 uniform: the table's rows, live bits and span, beside two textures and a
  * sampler
- * @owns 0 to 2 textures, 0 to 1 samplers: the fits of GGX, 48 KB, or nothing without `specular`
+ * @binds 0 storage, 2 uniform: with `shadow`, each shadow's place and the size of the depth, plus the
+ * shadow's camera when the pass has another, beside three shared textures
+ * @allocates on resize: five textures for a new depth size and the bind groups of their passes; so
+ * does a new depth or normal texture
+ * @owns 0 to 2 textures, 0 to 3 samplers, 0 to 2 buffers, targets, a cameras.layered, passes, 0 to 3
+ * pipelines, bind groups: the fits of GGX, 48 KB, or nothing without `specular`; with `shadow`, its
+ * places, the frame's state, the views of its layers, the depth array, 17 MB a shadow or 34 MB with
+ * `twoSided` at the default size, the passes that draw it and the three that trace and smooth
+ * @records `shadow.record` with what was added to it, after the pass that draws `depth` and
+ * `normal`, before the passes that shade: a depth pass per layer and three full-screen passes
+ * @param options.shadow shadows that `cast` gives to lights of the table, with four maps for each
+ * side of a panel that lights
  * @param lights the area lights, as a table or a `table.view` of `areaLights.AreaLight`. Every lit
  * point visits each slot up to the highest live one
  * @returns area lights you destroy
  */
 export function create<const O = {}>(
   root: TgpuRoot,
-  lights: Rows<typeof AreaLight>,
+  lights: O extends { shadow: object } ? Table<typeof AreaLight> : Rows<typeof AreaLight>,
   options?: Checked<O, Options> & Options,
-): AreaLights;
+): AreaLightsOf<O>;
 export function create(
   root: TgpuRoot,
   lights: Rows<typeof AreaLight>,
   options: Options = {},
 ): AreaLights {
   const { specular = true } = options;
+  if (options.shadow && !('fields' in lights)) {
+    throw new Error(
+      'To use `shadow`, give `areaLights.create` a table from `table.create`. The CPU places the shadows from its rows, which a `table.view` lacks.',
+    );
+  }
+  const shadows =
+    options.shadow && createAreaShadow(root, options.shadow, lights as Table<typeof AreaLight>);
   const lobes = specular ? createLobes(root) : undefined;
-  const reflected = areaLoop(lights.gpu, lobes);
+  const reflected = areaLoop(lights.gpu, lobes, shadows);
   const inject: Inject = (cfg) => cfg.with(areasReflected, reflected);
-  const destroy = () => lobes?.destroy();
+  const destroy = () => {
+    lobes?.destroy();
+    shadows?.handle.destroy();
+  };
 
   return {
     reflected,
+    ...(shadows && { shadow: shadows.handle }),
     inject: () => inject,
+    async initAsync(compile) {
+      await shadows?.handle.initAsync(compile);
+    },
     destroy,
     [Symbol.dispose]: destroy,
   };
