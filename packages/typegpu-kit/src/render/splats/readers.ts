@@ -595,11 +595,11 @@ export function closePictures({ shN, ...planes }: SogPictures) {
 /**
  * Closes the bitmaps a SOG capture was decoded into, which a browser otherwise frees late. Call it
  * once `create` has made every cloud you want from it. Other captures hold none.
- * @param data the capture, from `read` or `readSog`
+ * @param capture the `Data` from `read` or `readSog`
  * @returns nothing
  */
-export function close(data: Data): void {
-  if (data.source.kind === 'sog') closePictures(data.source.pictures);
+export function close(capture: Data): void {
+  if (capture.source.kind === 'sog') closePictures(capture.source.pictures);
 }
 
 /** Loads the WebP planes declared by a SOG `meta.json` through a generic `readFile(name)` reader. */
