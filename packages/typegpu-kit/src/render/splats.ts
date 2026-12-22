@@ -66,6 +66,7 @@ import {
   ProjectedSplat,
   Seen,
   Settings,
+  SH_LIMIT,
   SH_WORDS,
   SOURCE,
   Splat,
@@ -121,9 +122,11 @@ const ALPHA_CUTOFF = 1 / 255;
 const RADIUS_CAP = Math.sqrt(8);
 const GAUSS_FLOOR = Math.exp(-4);
 const GAUSS_INV_SPAN = 1 / (1 - GAUSS_FLOOR);
-const SORT_NEAR = 0.02;
-const SORT_RANGE = Math.log2(1000 / SORT_NEAR);
 const KEY_BITS = 16;
+/** Nearest to farthest depth a perspective key spans at most, for a far plane at infinity. */
+const MIN_NEAR_OVER_FAR = 2 ** -24;
+/** The longest projected half-axis in clip units that a half float still holds. */
+const AXIS_CAP = 60_000;
 const CULLED_KEY = 2 ** KEY_BITS - 1;
 
 // Spherical harmonics basis constants (degrees 1–3)
@@ -263,6 +266,27 @@ const profileRadius = (peak: number, core: number, threshold: number) => {
   return RADIUS_CAP * core + (1 - core) * tail;
 };
 
+/**
+ * Nearness from 0 at the far plane to 1 at the near one: even steps of depth under an orthographic
+ * projection, and of its logarithm under a perspective one. Takes the transposed view-projection.
+ */
+const nearnessOf = (rows: d.m4x4f, clip: d.v4f, reversed: boolean) => {
+  'use gpu';
+  const depth = clip.z / clip.w;
+  const w = rows.columns[3];
+  const ww = std.dot(w.xyz, w.xyz);
+  if (ww < 1e-12) return std.saturate(std.select(1 - depth, depth, reversed));
+  // `clip.z = slope * clip.w + shift`, which holds the planes
+  const z = rows.columns[2];
+  const slope = std.dot(z.xyz, w.xyz) / ww;
+  const shift = z.w - slope * w.w;
+  const s = std.select(slope, 1 - slope, reversed);
+  const near = std.abs(shift / s);
+  // Less than the ratio by what rounding may add to it
+  const nearOverFar = std.clamp((s - 1) / s - 5e-7, MIN_NEAR_OVER_FAR, 0.5);
+  return std.saturate(1 - std.log2(clip.w / near) / -std.log2(nearOverFar));
+};
+
 const Ellipse2D = /* @__PURE__ */ d.struct({
   major: d.vec2f,
   minor: d.vec2f,
@@ -271,13 +295,13 @@ const Ellipse2D = /* @__PURE__ */ d.struct({
   aaComp: d.f32,
 });
 
-/** Camera Jacobian, screen covariance and its eigensystem, shared by colour and depth passes. */
+/**
+ * Projection Jacobian, screen covariance and its eigensystem, shared by colour and depth passes.
+ * Takes the transposed view-projection.
+ */
 const projectEllipse = (
-  cam: d.InferGPU<typeof cameras.Camera>,
-  rel: d.v3f,
-  fwd: d.v3f,
-  eyeDepth: number,
-  ortho: boolean,
+  rows: d.m4x4f,
+  clip: d.v4f,
   scaleX: number,
   scaleY: number,
   wq: d.v4f,
@@ -286,19 +310,13 @@ const projectEllipse = (
   compensate: boolean,
 ) => {
   'use gpu';
-  const lens = cameras.lensOf(cam);
   const rot = rotationMatrix(wq);
-  let r0 = cam.right * (lens.x * scaleX);
-  let r1 = cam.up * (lens.y * scaleY);
-  if (!ortho) {
-    const lim = d.vec2f(1.3) / lens;
-    const u = std.clamp(std.dot(rel, cam.right) / eyeDepth, -lim.x, lim.x);
-    const v = std.clamp(std.dot(rel, cam.up) / eyeDepth, -lim.y, lim.y);
-    r0 = (cam.right - fwd * u) * ((lens.x * scaleX) / eyeDepth);
-    r1 = (cam.up - fwd * v) * ((lens.y * scaleY) / eyeDepth);
-  }
-  const a = r0 * rot * ws;
-  const b = r1 * rot * ws;
+  // The derivative of `clip.xy / clip.w`, for any projection. Past the edge it is taken nearer
+  // the view, where splats beside the eye would stretch without bound
+  const at = std.clamp(clip.xy / clip.w, d.vec2f(-1.3), d.vec2f(1.3));
+  const w = rows.columns[3].xyz;
+  const a = (rows.columns[0].xyz - w * at.x) * (scaleX / clip.w) * rot * ws;
+  const b = (rows.columns[1].xyz - w * at.y) * (scaleY / clip.w) * rot * ws;
   const c00 = std.dot(a, a);
   const c01 = std.dot(a, b);
   const c11 = std.dot(b, b);
@@ -333,7 +351,7 @@ const projectEllipse = (
   });
 };
 
-/** Evaluates degree 1–3 SH from word-aligned inline quantized `u8` coefficients `(b - 128) / 128`. */
+/** Evaluates degree 1–3 SH from word-aligned inline `u8` coefficients, as `quantizeSh` stores them. */
 function makeShEvaluator(
   shBuf: (TgpuBuffer<d.WgslArray<d.U32>> & StorageFlag) | undefined,
   degree: Degree,
@@ -354,7 +372,8 @@ function makeShEvaluator(
     const r = (shRead.$[b0 >>> 2]! >>> ((b0 & 3) * 8)) & 255;
     const g = (shRead.$[b1 >>> 2]! >>> ((b1 & 3) * 8)) & 255;
     const b = (shRead.$[b2 >>> 2]! >>> ((b2 & 3) * 8)) & 255;
-    return (d.vec3f(d.f32(r), d.f32(g), d.f32(b)) - 128) / 128;
+    const v = (d.vec3f(d.f32(r), d.f32(g), d.f32(b)) - 128) / 127;
+    return v * std.abs(v) * SH_LIMIT;
   };
   return (rowIdx: number, dir: d.v3f) => {
     'use gpu';
@@ -714,31 +733,12 @@ function buildCloud(
       if (clip.w <= 1e-6 || clip.z < 0 || clip.z > clip.w) return;
 
       const cam = cameras.current.$;
-      const fwd = cameras.forwardOf(cam);
-      const rel = worldPos - cam.position;
-      const eyeDepth = std.dot(rel, fwd);
-      const m = cam.viewProjection;
-      const ortho =
-        std.abs(m.columns[0].w) + std.abs(m.columns[1].w) + std.abs(m.columns[2].w) < 1e-6;
-      if (!ortho && eyeDepth <= 1e-5) return;
-
+      const rows = std.transpose(cam.viewProjection);
       const vp = vi.viewport;
       const wq = mulQuat(cq, std.normalize(s.rotation));
       const ws = std.max(s.scale * (cfg.size * cfg.splatScale), d.vec3f(1e-6));
       const half = vp * 0.5;
-      const el = projectEllipse(
-        cam,
-        rel,
-        fwd,
-        eyeDepth,
-        ortho,
-        half.x,
-        half.y,
-        wq,
-        ws,
-        filterPx2,
-        antialias,
-      );
+      const el = projectEllipse(rows, clip, half.x, half.y, wq, ws, filterPx2, antialias);
 
       const effAlpha = baseAlpha * el.aaComp;
       const peak = std.min(effAlpha, 1);
@@ -771,28 +771,22 @@ function buildCloud(
         rgb = std.max(shade!(lit, shading.pointAt(worldPos, facing)), d.vec3f(0));
       }
 
-      const ndcDepth = clip.z / clip.w;
+      const toClip = d.vec2f(radius * 2) / vp;
+      const cap = d.vec2f(AXIS_CAP);
       projMut.$[slot] = ProjectedSplat({
         center,
-        depth: ndcDepth,
+        depth: clip.z / clip.w,
         radius,
         axes: d.vec2u(
-          std.pack2x16float((el.major * (el.sig1 * radius * 2)) / vp),
-          std.pack2x16float((el.minor * (el.sig2 * radius * 2)) / vp),
+          std.pack2x16float(std.clamp(el.major * el.sig1 * toClip, cap * -1, cap)),
+          std.pack2x16float(std.clamp(el.minor * el.sig2 * toClip, cap * -1, cap)),
         ),
         color: d.vec2u(std.pack2x16float(rgb.xy), std.pack2x16float(d.vec2f(rgb.z, peak))),
         world: worldPos,
         core,
       });
-      // Back to front: orthographic views by depth, perspective views by log eye distance
-      if (ortho) {
-        keysMut.$[slot] = d.u32(
-          std.saturate(std.select(1 - ndcDepth, ndcDepth, reversed)) * (CULLED_KEY - 1),
-        );
-      } else {
-        const norm = std.saturate(std.log2(eyeDepth / SORT_NEAR) / SORT_RANGE);
-        keysMut.$[slot] = d.u32((1 - norm) * (CULLED_KEY - 1));
-      }
+      // Back to front
+      keysMut.$[slot] = d.u32(nearnessOf(rows, clip, reversed) * (CULLED_KEY - 1));
     });
 
     return {
@@ -854,23 +848,11 @@ function buildCloud(
             const clip = cameras.toClip(worldPos);
             if (clip.w <= 1e-6 || clip.z < 0 || clip.z > clip.w) return hidden;
 
-            const cam = cameras.current.$;
-            const fwd = cameras.forwardOf(cam);
-            const rel = worldPos - cam.position;
-            const eyeDepth = std.dot(rel, fwd);
-            const m = cam.viewProjection;
-            const ortho =
-              std.abs(m.columns[0].w) + std.abs(m.columns[1].w) + std.abs(m.columns[2].w) < 1e-6;
-            if (!ortho && eyeDepth <= 1e-5) return hidden;
-
             const wq = mulQuat(cq, std.normalize(s.rotation));
             const ws = std.max(s.scale * (cfg.size * cfg.splatScale), d.vec3f(1e-6));
             const el = projectEllipse(
-              cam,
-              rel,
-              fwd,
-              eyeDepth,
-              ortho,
+              std.transpose(cameras.current.$.viewProjection),
+              clip,
               d.f32(1),
               d.f32(1),
               wq,

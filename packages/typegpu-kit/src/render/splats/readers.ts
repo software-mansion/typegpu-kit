@@ -3,6 +3,7 @@ import {
   LOD,
   SH_COEFFS,
   SH_FLIP_YZ,
+  SH_LIMIT,
   SH_WORDS,
   SOURCE,
   type Bounds,
@@ -23,13 +24,20 @@ import {
 
 const SH_C0 = 0.28209479177387814;
 const SPZ_MAGIC = 0x5053474e; // 'NGSP' little-endian
+/** `SPZ_ADOBE_coordinate_system`, and the systems of its payload that turn into Y-up by `flip`. */
+const SPZ_AXES = 0xadbe0003;
+const [SPZ_RUB, SPZ_RDF] = [4, 6];
 const ZIP_LOCAL = 0x04034b50;
 const SH_BAND_COEFFS = [0, 3, 8, 15, 24] as const;
 
 const sigmoid = (x: number) => 1 / (1 + Math.exp(-x));
 const unlog = (v: number) => Math.sign(v) * (Math.exp(Math.abs(v)) - 1);
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
-const quantizeSh = (value: number) => clamp(Math.round(value * 128 + 128), 0, 255);
+/** Stores an SH coefficient as the signed square root of its share of `SH_LIMIT`. */
+const quantizeSh = (value: number) => {
+  const root = Math.sqrt(Math.min(Math.abs(value || 0) / SH_LIMIT, 1));
+  return Math.floor(Math.sign(value || 0) * root * 127 + 128.5);
+};
 const snorm = (v: number) => Math.round(clamp(v, -1, 1) * 32767) & 0xffff;
 const capped = (source: Degree, wanted: Degree | undefined) =>
   Math.min(source, wanted ?? source) as Degree;
@@ -94,13 +102,20 @@ function framingBounds(f32: Float32Array, u32: Uint32Array, count: number): Boun
 
 type Vec = ArrayLike<number>;
 
-/** Collects splats into `PackedSplat` words, flipping `(x, y, z) -> (x, -y, -z)` for Y-down sources. */
+const isGzip = (bytes: Uint8Array) => bytes[0] === 0x1f && bytes[1] === 0x8b && bytes[2] === 8;
+
+/**
+ * Collects splats into `PackedSplat` words, flipping `(x, y, z) -> (x, -y, -z)` for Y-down sources.
+ * A splat with a value that isn't finite, as failed training leaves, becomes an invisible one.
+ */
 function packer(count: number, flip: boolean) {
   const splats = new Uint32Array(count * 10);
   const f32 = new Float32Array(splats.buffer);
   return {
     put(i: number, p: Vec, s: Vec, q: Vec, c: Vec, opacity: number) {
       const len = Math.hypot(q[0]!, q[1]!, q[2]!, q[3]!);
+      const sum = p[0]! + p[1]! + p[2]! + s[0]! + s[1]! + s[2]! + c[0]! + c[1]! + c[2]!;
+      if (!Number.isFinite(sum + len + opacity)) return;
       let [x, y, z, w] =
         len < 1e-8 ? [0, 0, 0, 1] : [q[0]! / len, q[1]! / len, q[2]! / len, q[3]! / len];
       // 180° about X: `q_x * q`
@@ -210,8 +225,9 @@ const PLY_SIZES: Record<string, number | undefined> = /* @__PURE__ */ Object.fro
 );
 
 function readPly(bytes: Uint8Array, options: ReadOptions): Data {
-  const headText = decodeUtf8(bytes.subarray(0, Math.min(bytes.byteLength, 65_536)));
-  const end = /end_header\r?\n/.exec(headText);
+  // One character per byte, so that text in a comment never shifts where the data starts
+  const headText = Array.from(bytes.subarray(0, 65_536), (b) => String.fromCharCode(b)).join('');
+  const end = /^end_header\r?\n/m.exec(headText);
   if (!end) throw new Error('splats.read: PLY header missing end_header.');
   const headerEnd = end.index + end[0].length;
 
@@ -358,7 +374,7 @@ async function decompress(bytes: Uint8Array, format: CompressionFormat): Promise
 }
 
 async function readSpz(bytes: Uint8Array, options: ReadOptions): Promise<Data> {
-  const raw = bytes[0] === 0x1f && bytes[1] === 0x8b ? await decompress(bytes, 'gzip') : bytes;
+  const raw = isGzip(bytes) ? await decompress(bytes, 'gzip') : bytes;
   if (raw.byteLength < 16) throw new RangeError('splats.read: SPZ header is truncated.');
   const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
   if (view.getUint32(0, true) !== SPZ_MAGIC) {
@@ -390,7 +406,22 @@ async function readSpz(bytes: Uint8Array, options: ReadOptions): Promise<Data> {
     throw new RangeError('splats.read: SPZ payload is truncated.');
   }
 
-  const out = packer(count, false);
+  let axes = SPZ_RUB;
+  if (raw[14]! & 2) {
+    // Records of a type, a byte length and a payload
+    let at = shOff + points * sourceBytes;
+    for (; at + 12 <= raw.byteLength; at += 8 + view.getUint32(at + 4, true)) {
+      if (view.getUint32(at, true) === SPZ_AXES) axes = view.getUint32(at + 8, true) || SPZ_RUB;
+    }
+  }
+  if (axes !== SPZ_RUB && axes !== SPZ_RDF) {
+    throw new Error(
+      `splats.read: SPZ coordinate system ${axes} unsupported (RUB and RDF supported).`,
+    );
+  }
+
+  const flip = axes === SPZ_RDF;
+  const out = packer(count, flip);
   const sh = shBytes(count, degree);
   const shStride = SH_WORDS[degree] * 4;
   const posScale = 1 / (1 << fractionalBits);
@@ -430,10 +461,11 @@ async function readSpz(bytes: Uint8Array, options: ReadOptions): Promise<Data> {
       [color(c), color(c + 1), color(c + 2)],
       raw[alphaOff + src]! / 255,
     );
-    sh?.set(
-      raw.subarray(shOff + src * sourceBytes, shOff + src * sourceBytes + keepBytes),
-      i * shStride,
-    );
+    if (!sh) continue;
+    for (let j = 0; j < keepBytes; j++) {
+      const value = (raw[shOff + src * sourceBytes + j]! - 128) / 128;
+      sh[i * shStride + j] = quantizeSh(flip ? value * SH_FLIP_YZ[Math.floor(j / 3)]! : value);
+    }
   }
   return out.data(degree, shWords(sh), true, (raw[14]! & 1) !== 0);
 }
@@ -627,11 +659,10 @@ async function readSogZip(bytes: Uint8Array, options: ReadOptions): Promise<Data
 export async function read(source: Uint8Array, options: ReadOptions = {}): Promise<Data> {
   const magic =
     source.byteLength >= 4 && new DataView(source.buffer, source.byteOffset).getUint32(0, true);
-  const gzip = source[0] === 0x1f && source[1] === 0x8b;
   if (decodeUtf8(source.subarray(0, 3)) === 'ply' && (source[3] === 0x0a || source[3] === 0x0d)) {
     return readPly(source, options);
   }
-  if (gzip || magic === SPZ_MAGIC) return readSpz(source, options);
+  if (isGzip(source) || magic === SPZ_MAGIC) return readSpz(source, options);
   if (magic === ZIP_LOCAL) return readSogZip(source, options);
   if (source.byteLength > 0 && source.byteLength % 32 === 0) {
     const view = new DataView(source.buffer, source.byteOffset, 24);

@@ -193,6 +193,32 @@ describe('splats readers', () => {
     await expect(splats.read(badSpz)).rejects.toThrow(RangeError);
   });
 
+  it('reads around text in PLY comments, values that are not finite and SPZ axes', async () => {
+    const ply = buildPly(20);
+    const comment = utf8('comment café end_header\n');
+    const noted = new Uint8Array(ply.length + comment.length);
+    noted.set(ply.subarray(0, 4));
+    noted.set(comment, 4);
+    noted.set(ply.subarray(4), 4 + comment.length);
+    // The first splat's y, after the header
+    const y = noted.length - 20 * 14 * 4 + 4;
+    new DataView(noted.buffer).setFloat32(y, NaN, true);
+    expect((await splats.read(noted)).bounds).toEqual({ min: [2, -2, -3], max: [20, -2, -3] });
+
+    const raw = buildSpz(3, 1, 0);
+    const spz = new Uint8Array(raw.length + 12);
+    spz.set(raw);
+    spz[14] = 2;
+    const record = new DataView(spz.buffer, raw.length);
+    const read = async (axes: number) => {
+      [0xadbe0003, 4, axes].forEach((word, k) => record.setUint32(k * 4, word, true));
+      return (await splats.read(spz)).bounds.min;
+    };
+    expect(await read(4)).toEqual([-0.5, 1.25, -2.5]);
+    expect(await read(6)).toEqual([-0.5, -1.25, 2.5]);
+    await expect(read(8)).rejects.toThrow(/coordinate system 8/);
+  });
+
   it('validates SOG versions and texel capacity, clamps SH bands and packs halves', () => {
     const { meta, pictures } = sog(4);
     expect(splats.readSog(meta, pictures).degree).toBe(1);
@@ -387,6 +413,40 @@ describe('splats.stream on recordingRoot', () => {
     streamed.destroy();
   });
 
+  it('refines from files larger than its capacity', async () => {
+    const { root } = recordingRoot();
+    const { view } = stage(root);
+    // One small leaf of each of 12 files of five pages, at a capacity under two
+    const [fileSize, leafSize] = [20_000, 1000];
+    const filenames = ['coarse/', ...Array.from({ length: 12 }, (_, i) => `${i}/`)];
+    const meta: splats.LodMeta = {
+      lodLevels: 2,
+      filenames: filenames.map((dir) => `${dir}meta.json`),
+      tree: {
+        bound: box(-1, 1),
+        children: filenames.slice(1).map((_, i) => ({
+          bound: box(-1, 1),
+          lods: {
+            '0': { file: i + 1, offset: fileSize - leafSize, count: leafSize },
+            '1': { file: 0, offset: i * 100, count: 100 },
+          },
+        })),
+      },
+    };
+    const files = serve(
+      Object.fromEntries(filenames.map((dir, i) => [dir, sog(i ? fileSize : 1200)])),
+    );
+    const world = splats.stream(root, splats.readLod(meta, files.load, files), {
+      camera: view,
+      capacity: 5000,
+    });
+    const loop = frames.create(root, (frame) => void world.update(frame));
+    await settle(loop, 30);
+    expect(world.levels[0]).toBeGreaterThan(0);
+    loop.destroy();
+    world.destroy();
+  });
+
   it('sizes the baseline pool from each file rounded to pages, so many files never deadlock', async () => {
     const { root } = recordingRoot();
     const { view } = stage(root, 64, 10);
@@ -415,9 +475,15 @@ describe('splats.stream on recordingRoot', () => {
       },
     );
     const streamed = splats.stream(root, lod, { camera: view, capacity: 10_000 });
-    const loop = frames.create(root, (frame) => void streamed.update(frame));
+    let most = 0;
+    const loop = frames.create(root, (frame) => {
+      streamed.update(frame);
+      most = Math.max(most, streamed.loading);
+    });
     await settle(loop, 40);
     expect([streamed.resident, streamed.loading]).toEqual([10 * perFile, 0]);
+    // Decoded pictures wait for a frame each, so no more are fetched than a few
+    expect(most).toBe(4);
     loop.destroy();
     streamed.destroy();
   });

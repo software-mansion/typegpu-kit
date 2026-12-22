@@ -119,12 +119,15 @@ export const Seen = /* @__PURE__ */ d.struct({ world: d.vec3f, color: d.vec4f })
 
 export type Seen = d.InferGPU<typeof Seen>;
 
-/** Pass output writing splat coverage as a TAA reactive mask (`r`) so edited clouds avoid ghosting. */
+/**
+ * Pass output writing splat coverage as a TAA reactive mask (`r`) so edited clouds avoid ghosting.
+ * Set its `blend` to `pipelines.blend.over`, which builds up the coverage of splats that overlap.
+ */
 export const reactive: passes.Output<{ readonly color: d.v4f }, unknown, 'float'> =
   /* @__PURE__ */ passes.output(d.vec4f, {
     write: (pixel: { readonly color: d.v4f }) => {
       'use gpu';
-      return d.vec4f(pixel.color.w, 0, 0, 1);
+      return d.vec4f(pixel.color.w, 0, 0, pixel.color.w);
     },
   });
 
@@ -263,7 +266,7 @@ export const LOD = /* @__PURE__ */ Symbol('typegpu-kit:splats-lod');
 export type InternalSource =
   | {
       readonly kind: 'packed';
-      /** `PackedSplat` words and optional inline SH bytes `(b - 128) / 128`. */
+      /** `PackedSplat` words and optional inline SH bytes from `quantizeSh`. */
       readonly splats: Uint32Array;
       readonly sh?: Uint32Array;
       /** Whether base colour is display-encoded (captures) rather than linear (`data()`). */
@@ -365,8 +368,9 @@ export interface StreamOptions extends Omit<Options, 'edit'> {
   /** CPU camera view supplying the frustum and eye position for LOD selection. */
   readonly camera: cameras.CpuView;
   /**
-   * Maximum splats projected and sorted per frame (rounded up to 256-splat blocks). The resident
-   * pool sizes to `1.5×`–`2×` this within device storage limits.
+   * The most splats leaves refine up to. The coarsest level always draws, and fades between levels
+   * add up to a quarter. The resident pool holds twice this and the largest file, or more where
+   * files are large, within device storage limits.
    */
   readonly capacity: number;
   /**
@@ -463,7 +467,10 @@ export interface Streamed extends Splats {
    * SOG decode into `frame.encoder`. Returns `true` when the drawn set changed.
    */
   update(frame: Frame): boolean;
-  /** Adjusts the live splat budget up to the `capacity` the stream was created with. */
+  /**
+   * Sets how many splats leaves refine up to, at most the `capacity` option. The coarsest level
+   * always draws.
+   */
   setBudget(count: number): void;
   /** Splats currently active in the drawn block table. */
   readonly drawn: number;
@@ -478,6 +485,11 @@ export interface Streamed extends Splats {
 /** Higher-order SH RGB coefficients, and `u32` words of inline `u8` SH, per splat by degree. */
 export const SH_COEFFS = [0, 3, 8, 15] as const;
 export const SH_WORDS = [0, 3, 6, 12] as const;
+/**
+ * The largest SH coefficient a `u8` holds. Bytes store its signed square root, which keeps steps
+ * fine near zero, where nearly all coefficients lie, and still reaches the few beyond 1.
+ */
+export const SH_LIMIT = 4;
 
 /** Sign per SH coefficient when flipping `(x, y, z) -> (x, -y, -z)`. */
 export const SH_FLIP_YZ = [-1, -1, 1, -1, 1, 1, -1, 1, -1, 1, -1, -1, 1, -1, 1] as const;

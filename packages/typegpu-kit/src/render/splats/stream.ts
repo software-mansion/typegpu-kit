@@ -19,6 +19,7 @@ import {
   ProjectedSplat,
   SH_COEFFS,
   SH_FLIP_YZ,
+  SH_LIMIT,
   SH_WORDS,
   type Degree,
   type Lod,
@@ -102,9 +103,11 @@ const sogQuatV3 = (packed: d.v4f) => {
   return d.vec4f(p * std.select(Math.PI / 2, std.sin(t) / r, r > 1e-6), std.cos(t));
 };
 
+/** `quantizeSh` on the GPU. */
 const quantByte = (value: number) => {
   'use gpu';
-  return d.u32(std.clamp(std.floor(value * 128 + 128.5), 0, 255));
+  const root = std.sqrt(std.saturate(std.abs(value) / SH_LIMIT));
+  return d.u32(std.sign(value) * root * 127 + 128.5);
 };
 
 /**
@@ -467,8 +470,14 @@ export function createStreamState(
       `splats.stream: a pool of ${minPages * PAGE_SIZE} splats exceeds the device storage limit (${limit} B). Lower capacity or degree.`,
     );
   }
-  const wanted = Math.max(budgetCap * 2, coarsestCount + budgetCap) + maxFilePages * PAGE_SIZE;
-  const totalPages = Math.min(Math.max(minPages, Math.ceil(wanted / PAGE_SIZE)), maxPoolPages);
+  // Files load whole, so even a small budget needs room for the largest refinement
+  const wantedPages =
+    maxFilePages +
+    Math.max(
+      coarsestPages + maxRefinePages,
+      Math.ceil(Math.max(budgetCap * 2, coarsestCount + budgetCap) / PAGE_SIZE),
+    );
+  const totalPages = Math.min(Math.max(minPages, wantedPages), maxPoolPages);
   const poolSize = totalPages * PAGE_SIZE;
   // One largest file of headroom, so an upgrade can always decode beside the pinned files
   const pageCap = Math.max(coarsestPages, totalPages - maxFilePages);
@@ -572,7 +581,7 @@ export function createStreamState(
       resident.has(fileIndex) ||
       fetching.has(fileIndex) ||
       failedFiles.has(fileIndex) ||
-      fetching.size >= MAX_FETCHES ||
+      fetching.size + readyQueue.length >= MAX_FETCHES ||
       readyQueue.some((u) => u.fileIndex === fileIndex)
     ) {
       return;
