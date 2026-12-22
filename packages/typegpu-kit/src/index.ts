@@ -129,6 +129,7 @@ export { Particle, type Particles } from './particles/particles.ts';
 export * as trails from './particles/trails.ts';
 export type { Trails } from './particles/trails.ts';
 
+export * as areaLights from './render/areaLights.ts';
 export * as environment from './render/environment.ts';
 export * as instances from './render/instances.ts';
 export * as lighting from './render/lighting.ts';
@@ -137,6 +138,7 @@ export * as materials from './render/materials.ts';
 export * as meshPool from './render/meshPool.ts';
 export * as ao from './render/ao.ts';
 export * as shading from './render/shading.ts';
+export type { AreaLights } from './render/areaLights.ts';
 export type { Environment } from './render/environment.ts';
 export type { HistoryInstances, Instances, Renderer } from './render/instances.ts';
 export type { Lighting, PointShadow } from './render/lighting.ts';
