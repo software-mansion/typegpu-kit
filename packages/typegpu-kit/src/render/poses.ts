@@ -10,13 +10,13 @@
  * plays the verbs write, for a pipeline piped `figures.inject()`
  * @binds 1 storage, 2 uniform: a skinned vertex, every pose's joints, the poses' slots and the
  * clock that says which half of the joints to read
- * @binds 2 storage, 2 uniform: `jointPosition`, every pose's joints, the joints' bind origins,
- * the poses' slots and the clock
+ * @binds 2 storage, 2 uniform: `jointPosition` or `jointMatrix`, every pose's joints, the joints'
+ * binds, the poses' slots and the clock
  * @binds 2 storage, 2 uniform: a kernel calling `play`, `once`, `stop`, `mix`, `weigh` or
  * `seconds`, the plays, the clips, the clock and the poses' slots
  * @owns a table, 4 buffers, a uniform, a pipeline: the plays, the clips' keys and spans, the joints'
- * parents, inverse binds, bind origins and masks, every pose's joints in two halves, the clock,
- * and the kernel that finds them
+ * parents, binds, inverse binds and masks, every pose's joints in two halves, the clock, and the
+ * kernel that finds them
  * @records `animate(target, time)` once a frame in a compute pass, after the kernels that call the
  * verbs and before the passes that draw the poses: it uploads what changed and finds every pose's
  * joints.
@@ -150,6 +150,14 @@ export interface Options<L extends string = string> {
    * @gpu
    */
   readonly local?: (played: Placement, joint: number, slot: number) => Placement;
+  /**
+   * Moves joints once every joint of a pose has its `local` transform, reading them with
+   * `poses.placed` and moving them with `poses.place`, parents before children. The callback
+   * receives the pose slot and runs once per pose on one thread. Use it for inverse kinematics.
+   * Default none.
+   * @gpu
+   */
+  readonly solve?: (slot: number) => void;
 }
 
 /** These options control clip playback. `L` names the layers besides the base, none by default. */
@@ -251,15 +259,15 @@ export interface Poses<C extends string = string, L extends string = string> ext
    * Returns where `joint` of pose `id` is at `time`, as `animate` places it: a column-major matrix
    * from the joint's space to the model's, with the joint's position in its last column. It plays
    * the clips, lines, layers, fades and weights set through these methods on the CPU, and leaves
-   * out `local` and plays from kernels. Throws for a joint the skin lacks or a name two joints
-   * share.
+   * out `local`, `solve` and plays from kernels. Throws for a joint the skin lacks or a name two
+   * joints share.
    */
   jointAt(id: Id, joint: string, time: number): d.m4x4f;
   /** Frees pose `id`, making the id stale. */
   remove(id: Id): void;
   /** Tells whether `id` names a live pose. */
   has(id: Id): boolean;
-  /** Returns the pose slot passed to `local`. Throws for a stale id. */
+  /** Returns the pose slot passed to `local` and `solve`. Throws for a stale id. */
   slotOf(id: Id): number;
   /**
    * Uploads changes and computes every pose joint at `time`, with one workgroup per pose and one
@@ -285,7 +293,7 @@ const KEY = 12;
  * count of its clips. Each clip's span follows, at its first key and with its key intervals.
  */
 const Span = d.struct({ first: d.u32, count: d.u32, duration: d.f32 });
-const Joint = d.struct({ inverseBind: d.mat4x4f, mask: d.vec4f, origin: d.vec3f, parent: d.i32 });
+const Joint = d.struct({ inverseBind: d.mat4x4f, bind: d.mat4x4f, mask: d.vec4f, parent: d.i32 });
 const NONE = 0xffffffff;
 const LAYERS = 3;
 const TRACKS = ['track0', 'track1', 'track2', 'track3'] as const;
@@ -294,6 +302,22 @@ const missing = unfilled('the poses', 'figures', 'a `poses.create`');
 const spans = tgpu.accessor(d.arrayOf(Span), missing);
 const rigged = tgpu.accessor(d.arrayOf(Joint), missing);
 const clock = tgpu.accessor(PoseTime, missing);
+
+/** Reads and moves the joints of the pose a kernel is finding. */
+interface Skeleton {
+  readonly placed: (joint: number) => d.m4x4f;
+  readonly place: (joint: number, matrix: d.m4x4f) => void;
+}
+
+const skeleton = /* @__PURE__ */ tgpu.slot<Skeleton | null>(null);
+const solving = /* @__PURE__ */ tgpu.comptime((): Skeleton => {
+  if (skeleton.$ === null) {
+    throw new Error(
+      '`poses.placed` and `poses.place` work only in the `solve` hook given to `poses.create`.',
+    );
+  }
+  return skeleton.$;
+});
 
 const nlerp = (a: d.v4f, b: d.v4f, t: number) => {
   'use gpu';
@@ -489,7 +513,7 @@ export const mix = /* @__PURE__ */ tgpu
     const moved = Playing({ clip: was.clip, loops: 0, offset: 0, speed: 0, mix: value });
     const turn = 1 / aroundOf(was).duration - 1 / aroundOf(moved).duration;
     const offset = was.offset + clock.$.time * was.speed * turn;
-    const placed = Playing({
+    const line = Playing({
       clip: was.clip,
       loops: was.loops,
       offset,
@@ -500,7 +524,7 @@ export const mix = /* @__PURE__ */ tgpu
       slot,
       layer,
       Track({
-        playing: placed,
+        playing: line,
         previous: track.previous,
         fadeStart: track.fadeStart,
         fade: track.fade,
@@ -549,8 +573,8 @@ export const seconds = /* @__PURE__ */ tgpu
 
 /**
  * Returns where joint `joint` of pose `id` is in model space, as `animate` placed it last. Unlike
- * `jointAt`, it includes plays from kernels and `local`. Call it from a pipeline created from
- * `root.pipe(figures.inject())`.
+ * `jointAt`, it includes plays from kernels, `local` and `solve`. Call it from a pipeline created
+ * from `root.pipe(figures.inject())`.
  */
 export const jointPosition = /* @__PURE__ */ tgpu
   .fn(
@@ -561,7 +585,7 @@ export const jointPosition = /* @__PURE__ */ tgpu
     // Read jointCount first so missing injection reports the poses rather than their table
     const joints = jointCount.$;
     const at = jointHalf.$ + (Pose.slotOf(id) * joints + joint) * 3;
-    const origin = d.vec4f(rigged.$[joint].origin, 1);
+    const origin = d.vec4f(rigged.$[joint].bind.columns[3].xyz, 1);
     return d.vec3f(
       std.dot(poseJoints.$[at], origin),
       std.dot(poseJoints.$[at + 1], origin),
@@ -569,6 +593,55 @@ export const jointPosition = /* @__PURE__ */ tgpu
     );
   })
   .$name('poses_jointPosition');
+
+/**
+ * Returns the matrix from joint `joint`'s space to the model's, as `animate` placed it last, with
+ * the joint's position in its last column. It keeps the joint's scale. Unlike `jointAt`, it
+ * includes plays from kernels, `local` and `solve`. Call it from a pipeline created from
+ * `root.pipe(figures.inject())`.
+ */
+export const jointMatrix = /* @__PURE__ */ tgpu
+  .fn(
+    [d.u32, d.u32],
+    d.mat4x4f,
+  )((id, joint) => {
+    'use gpu';
+    // Read jointCount first so missing injection reports the poses rather than their table
+    const joints = jointCount.$;
+    const at = jointHalf.$ + (Pose.slotOf(id) * joints + joint) * 3;
+    const skinning = std.transpose(
+      d.mat4x4f(poseJoints.$[at], poseJoints.$[at + 1], poseJoints.$[at + 2], d.vec4f(0, 0, 0, 1)),
+    );
+    // The bind undoes the inverse bind that skinning ends with
+    return skinning * rigged.$[joint].bind;
+  })
+  .$name('poses_jointMatrix');
+
+/**
+ * Returns the matrix from joint `joint`'s space to the model's in the pose being solved, with the
+ * joints placed so far. Each call walks the joint's parents. Call it from `solve`.
+ */
+export const placed = /* @__PURE__ */ tgpu
+  .fn(
+    [d.u32],
+    d.mat4x4f,
+  )((joint) => {
+    'use gpu';
+    return solving().placed(joint);
+  })
+  .$name('poses_placed');
+
+/**
+ * Puts joint `joint` of the pose being solved at `matrix`, a matrix from the joint's space to the
+ * model's. Its children keep their place relative to it, so place parents first. A joint whose
+ * parent is scaled to nothing along an axis stays as it was. Call it from `solve`.
+ */
+export const place = /* @__PURE__ */ tgpu
+  .fn([d.u32, d.mat4x4f])((joint, matrix) => {
+    'use gpu';
+    solving().place(joint, matrix);
+  })
+  .$name('poses_place');
 
 const halfNow = () => {
   'use gpu';
@@ -1061,7 +1134,7 @@ export function create<const C extends string, const L extends string = never>(
   clips: Readonly<Record<C, ClipData | readonly ClipData[]>>,
   options: Options<L>,
 ): Poses<C, L> {
-  const { capacity, hz = 30, local } = options;
+  const { capacity, hz = 30, local, solve } = options;
   const joints = skin.joints.length;
   if (joints < 1 || joints > 256)
     throw new RangeError(`A skin has 1 to 256 joints, got ${joints}.`);
@@ -1073,7 +1146,7 @@ export function create<const C extends string, const L extends string = never>(
   if (!(hz > 0 && Number.isFinite(hz))) {
     throw new RangeError(`Clip hz must be finite and greater than 0. Received ${hz}.`);
   }
-  skin.joints.forEach(({ name, parent, inverseBind }, i) => {
+  const rigBinds = skin.joints.map(({ name, parent, inverseBind }, i) => {
     if (!Number.isInteger(parent) || parent < -1 || parent >= i) {
       throw new Error(
         `Joint ${i}, '${name}', has parent ${parent}; a parent comes before its children.`,
@@ -1084,6 +1157,17 @@ export function create<const C extends string, const L extends string = never>(
         `Joint ${i}, '${name}', has ${inverseBind.length} inverse-bind floats. Supply 16.`,
       );
     }
+    // Validate and invert the exact float32 values that upload to the GPU
+    const inverse = Float32Array.from(inverseBind);
+    if (!inverse.every(Number.isFinite)) {
+      throw new Error(`Joint ${i}, '${name}', has an inverse-bind float that isn't a number.`);
+    }
+    const bound = inverted(inverse, `Joint ${i}, '${name}''s inverse bind`);
+    const bind = Float32Array.from(bound.inverse);
+    if (!bind.every(Number.isFinite)) {
+      throw new Error(`Joint ${i}, '${name}''s inverse bind can't be inverted as float32.`);
+    }
+    return { inverse, bind };
   });
 
   const names = Object.keys(clips) as C[];
@@ -1180,16 +1264,15 @@ export function create<const C extends string, const L extends string = never>(
   const { queue } = root.device;
   queue.writeBuffer(root.unwrap(keyData), 0, baked.keys);
   const stride = d.sizeOf(Joint) / 4;
-  const originAt = d.memoryLayoutOf(Joint, (joint) => joint.origin).offset / 4;
+  const bindAt = d.memoryLayoutOf(Joint, (joint) => joint.bind).offset / 4;
+  const maskAt = d.memoryLayoutOf(Joint, (joint) => joint.mask).offset / 4;
   const parentAt = d.memoryLayoutOf(Joint, (joint) => joint.parent).offset / 4;
   const rigFloats = new Float32Array(joints * stride);
   const rigInts = new Int32Array(rigFloats.buffer);
-  skin.joints.forEach(({ inverseBind, parent }, j) => {
-    rigFloats.set(inverseBind, j * stride);
-    rigFloats.set(masks.subarray(j * 4, j * 4 + 4), j * stride + 16);
-    // The bind's last column is where the joint sits in the model at binding
-    const bind = mat4d.inverse(Float64Array.from(inverseBind));
-    rigFloats.set(bind.subarray(12, 15), j * stride + originAt);
+  skin.joints.forEach(({ parent }, j) => {
+    rigFloats.set(rigBinds[j].inverse, j * stride);
+    rigFloats.set(masks.subarray(j * 4, j * 4 + 4), j * stride + maskAt);
+    rigFloats.set(rigBinds[j].bind, j * stride + bindAt);
     rigInts[j * stride + parentAt] = parent;
   });
   queue.writeBuffer(root.unwrap(rigData), 0, rigFloats);
@@ -1250,7 +1333,7 @@ export function create<const C extends string, const L extends string = never>(
   /** A joint's transform in its parent's space: the base with each layer laid over it. */
   const placedOf = (slot: number, joint: number, now: number) => {
     'use gpu';
-    let placed = based(slot, joint, now);
+    let key = based(slot, joint, now);
     for (const each of tgpu.unroll(layers)) {
       const track = each.read(slot);
       const masked = track.weight * rig.$[joint].mask[each.lane];
@@ -1270,13 +1353,67 @@ export function create<const C extends string, const L extends string = never>(
           layer = each.key(track.previous, now, joint);
           weight = masked * (1 - share);
         }
-        placed = each.lay(placed, layer, weight);
+        key = each.lay(key, layer, weight);
       }
     }
-    return placed;
+    return key;
   };
 
   const locals = tgpu.workgroupVar(d.arrayOf(d.mat4x4f, joints));
+
+  const placedNow = (joint: number) => {
+    'use gpu';
+    let found = d.mat4x4f(locals.$[joint]);
+    let parent = rig.$[joint].parent;
+    while (parent >= 0) {
+      found = locals.$[parent] * found;
+      parent = rig.$[parent].parent;
+    }
+    return found;
+  };
+
+  const placeNow = (joint: number, matrix: d.m4x4f) => {
+    'use gpu';
+    const parent = rig.$[joint].parent;
+    if (parent < 0) {
+      locals.$[joint] = d.mat4x4f(matrix);
+      return;
+    }
+
+    const above = placedNow(d.u32(parent));
+    const x = above.columns[0].xyz;
+    const y = above.columns[1].xyz;
+    const z = above.columns[2].xyz;
+    const across = std.cross(y, z);
+    const volume = std.dot(x, across);
+    // Relative to the axes' lengths, so a rig in centimetres isn't taken for a flat one
+    const least = 1e-6 * std.length(x) * std.length(y) * std.length(z);
+    if (std.abs(volume) <= std.max(least, 1e-37)) return;
+
+    const a = across / volume;
+    const b = std.cross(z, x) / volume;
+    const c = std.cross(x, y) / volume;
+    const origin = above.columns[3].xyz;
+    const inverse = std.transpose(
+      d.mat4x4f(
+        d.vec4f(a, -std.dot(a, origin)),
+        d.vec4f(b, -std.dot(b, origin)),
+        d.vec4f(c, -std.dot(c, origin)),
+        d.vec4f(0, 0, 0, 1),
+      ),
+    );
+    locals.$[joint] = inverse * matrix;
+  };
+
+  // Filled for `solve` alone: `local` runs before the other joints are there to read
+  const solved =
+    solve &&
+    tgpu
+      .fn((slot: number) => {
+        'use gpu';
+        solve(slot);
+      })
+      .with(skeleton, { placed: placedNow, place: placeNow });
 
   const findJoints = tgpu.computeFn({
     workgroupSize: [joints],
@@ -1289,19 +1426,20 @@ export function create<const C extends string, const L extends string = never>(
     const time = clock.$;
     const fresh = Pose.born(slot) !== 0;
     const played = placedOf(slot, lid, time.time);
-    let placed = matrixOf(local === undefined ? played : local(played, lid, slot));
-    locals.$[lid] = d.mat4x4f(placed);
+    locals.$[lid] = matrixOf(local === undefined ? played : local(played, lid, slot));
     // Every thread reads `born` before the first clears it
     std.storageBarrier();
     std.workgroupBarrier();
-
-    let parent = rig.$[lid].parent;
-    while (parent >= 0) {
-      placed = locals.$[parent] * placed;
-      parent = rig.$[parent].parent;
+    if (solved !== undefined) {
+      if (lid === 0) {
+        solved(slot);
+      }
+      std.workgroupBarrier();
     }
 
-    const skinning = std.transpose(placed * rig.$[lid].inverseBind);
+    const matrix = placedNow(lid);
+
+    const skinning = std.transpose(matrix * rig.$[lid].inverseBind);
     const at = (slot * joints + lid) * 3;
     written.$[time.now + at] = d.vec4f(skinning.columns[0]);
     written.$[time.now + at + 1] = d.vec4f(skinning.columns[1]);
@@ -1651,13 +1789,13 @@ export function create<const C extends string, const L extends string = never>(
       const tracks = tracksOf(plays.slotOf(id));
       let at = jointIndex(joint);
       placedAt(tracks, at, time, held);
-      const placed = plainMatrix(held, placedMatrix);
+      const matrix = plainMatrix(held, placedMatrix);
       for (at = skin.joints[at].parent; at >= 0; at = skin.joints[at].parent) {
         placedAt(tracks, at, time, held);
-        mat4d.multiply(plainMatrix(held, parentMatrix), placed, placed);
+        mat4d.multiply(plainMatrix(held, parentMatrix), matrix, matrix);
       }
       const column = (c: number) =>
-        d.vec4f(placed[c * 4], placed[c * 4 + 1], placed[c * 4 + 2], placed[c * 4 + 3]);
+        d.vec4f(matrix[c * 4], matrix[c * 4 + 1], matrix[c * 4 + 2], matrix[c * 4 + 3]);
       return d.mat4x4f(column(0), column(1), column(2), column(3));
     },
 
@@ -1691,10 +1829,17 @@ export function create<const C extends string, const L extends string = never>(
   };
 }
 
-/** The inverse of `m` and its determinant, which must not be zero. */
+/** The inverse of `m` and its determinant, which must not be zero relative to its axes. */
 function inverted(m: ArrayLike<number>, what: string) {
+  let bound = Math.abs(m[15]);
+  for (let c = 0; c < 3; c++) {
+    const i = c * 4;
+    bound *= Math.hypot(m[i], m[i + 1], m[i + 2]);
+  }
   const determinant = mat4d.determinant(m);
-  if (!(Math.abs(determinant) > 1e-30)) throw new Error(`${what} can't be inverted.`);
+  if (!(bound > 0 && Math.abs(determinant) > 1e-12 * bound)) {
+    throw new Error(`${what} can't be inverted.`);
+  }
   return { inverse: mat4d.inverse(m), determinant };
 }
 

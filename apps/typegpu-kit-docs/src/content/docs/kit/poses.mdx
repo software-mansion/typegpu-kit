@@ -4,6 +4,7 @@ description: Play a character's animations on its skeleton and blend between the
 modules: [kit/poses]
 ---
 
+import Deep from '../../../components/site/Deep.astro';
 import Rules from '../../../components/site/Rules.astro';
 import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 import Poses from '../../../components/viz/Poses.astro';
@@ -155,7 +156,7 @@ A crowd's kernels know each member's speed and mood, so they start, stop and mix
 
 ## Every frame
 
-Each vertex blends four joint matrices, normals rotating along, before a kind's `deform`. With `cull: true`, rows use their mesh's bind-pose sphere; give the kind [`bounds`](/kit/instances/#culling) when poses reach past it, as a lying body does. The kernel binds 5 storage buffers and 1 uniform, plus what `local` reads.
+Each vertex blends four joint matrices, normals rotating along, before a kind's `deform`. With `cull: true`, rows use their mesh's bind-pose sphere; give the kind [`bounds`](/kit/instances/#culling) when poses reach past it, as a lying body does. The kernel binds 6 storage buffers and 2 uniforms (leaving 2 storage bindings under WebGPU's 8-buffer minimum), plus what `local` and `solve` read.
 
 ## Motion vectors
 
@@ -164,6 +165,84 @@ The joints buffer holds this frame's joints and last frame's, which code compile
 ## Joints of your own
 
 `local` turns a head toward a target, reaches with a hand or follows a simulation. It takes the clip's placement, joint index and pose slot and returns a copy, `poses.Placement(played)`, relative to the parent; index your data by `figures.slotOf(id)`, and play `poses.rest` for joints `local` alone drives.
+
+`solve` moves joints that depend on each other, such as an arm reaching for a handle or a foot meeting the ground. It takes the pose slot and runs once per pose, after `local` has placed every joint. `poses.placed(joint)` returns the matrix from a joint's space to the model's, and `poses.place(joint, matrix)` puts the joint at such a matrix.
+
+<Rules>
+
+- **Order** Children follow a joint you place, so place parents first, and call `placed` again for a child whose parent moved.
+- **Space** Matrices and goals are in model space, so undo the instance's transform on a goal in the world.
+- **Scale** A joint whose parent is scaled to nothing, as a hidden bone is, stays as it was.
+- **Cost** One thread solves each pose, and `placed` and `place` walk up to the root.
+
+</Rules>
+
+<Deep title="A two-bone reach" tag="customizing">
+
+An arm reaches a goal by turning two joints: find the elbow from both bone lengths, turn the upper arm towards it, and turn the lower arm towards the goal. A solver looping over a long chain keeps its own matrices and places each joint once.
+
+```ts twoslash
+import * as instances from '@typegpu/kit/instances';
+import * as poses from '@typegpu/kit/poses';
+import { d, std, tgpu } from 'typegpu';
+const root = await tgpu.init();
+declare const skin: poses.SkinData, idle: poses.ClipData;
+// ---cut---
+const at = (joint: number) => {
+  'use gpu';
+  return poses.placed(d.u32(joint)).columns[3].xyz;
+};
+const aim = (joint: number, from: d.v3f, to: d.v3f) => {
+  'use gpu';
+  const index = d.u32(joint);
+  const dot = std.dot(from, to);
+  let turn = d.vec4f(0, 0, 0, 1);
+  if (dot < -0.9999) {
+    const axis = std.select(d.vec3f(0, 1, 0), d.vec3f(1, 0, 0), std.abs(from.x) < 0.9);
+    turn = d.vec4f(std.normalize(std.cross(from, axis)), 0);
+  } else {
+    turn = std.normalize(d.vec4f(std.cross(from, to), 1 + dot));
+  }
+  const m = poses.placed(index);
+  poses.place(
+    index,
+    d.mat4x4f(
+      d.vec4f(instances.rotate(turn, m.columns[0].xyz), 0),
+      d.vec4f(instances.rotate(turn, m.columns[1].xyz), 0),
+      d.vec4f(instances.rotate(turn, m.columns[2].xyz), 0),
+      m.columns[3],
+    ),
+  );
+};
+
+const jointOf = (name: string) => skin.joints.findIndex((joint) => joint.name === name);
+const [UPPER, LOWER, HAND] = ['upperarm.r', 'lowerarm.r', 'hand.r'].map(jointOf);
+const goals = root.createReadonly(d.arrayOf(d.vec3f, 64)); // by pose slot
+
+const solve = (slot: number) => {
+  'use gpu';
+  const shoulder = at(UPPER);
+  const elbow = at(LOWER);
+  const upper = std.distance(shoulder, elbow);
+  const lower = std.distance(elbow, at(HAND));
+  const reach = goals.$[slot] - shoulder;
+  const far = std.clamp(std.length(reach), std.abs(upper - lower) + 1e-4, upper + lower);
+  const way = std.normalize(reach);
+
+  // The elbow bends towards -z, as far along the way as the law of cosines puts it
+  const along = (upper * upper + far * far - lower * lower) / (2 * far);
+  const side = std.normalize(d.vec3f(0, 0, -1) + way * way.z);
+  const bent = way * along + side * std.sqrt(std.max(upper * upper - along * along, 0));
+
+  aim(UPPER, std.normalize(elbow - shoulder), std.normalize(bent));
+  aim(LOWER, std.normalize(at(HAND) - at(LOWER)), std.normalize(way * far - bent));
+};
+const figures = poses.create(root, skin, { idle }, { capacity: 64, solve });
+```
+
+Both bones need positive length, the goal must differ from the shoulder, and the way to it from the z axis the elbow bends along.
+
+</Deep>
 
 ## One rig, many characters
 
@@ -175,7 +254,9 @@ The joints buffer holds this frame's joints and last frame's, which code compile
 
 ## Where a joint is
 
-`figures.jointAt(id, joint, time)` finds a joint on the CPU where `animate` places it, for a muzzle flash or a camera on a hand; multiply by the instance's transform for world space. On the GPU, `poses.jointPosition(id, joint)` returns its model-space position from the last `animate`, kernels and `local` included, in a pipeline piped `figures.inject()`, such as a picker's `position`.
+`figures.jointAt(id, joint, time)` finds a joint on the CPU where `animate` places it before `local` and `solve`, for a muzzle flash or a camera on a hand; multiply by the instance's transform for world space.
+
+On the GPU, `poses.jointMatrix(id, joint)` returns the same matrix from the last `animate`, with `local`, `solve` and plays from kernels, in a pipeline piped `figures.inject()`. It carries a point from the joint's space to the model's, as `poses.attach` takes its `offset`, so sparks can leave the tip of a sword along its blade. The matrix keeps the joint's scale, so normalize a column you use as a direction. `poses.jointPosition(id, joint)` returns the position alone, such as for a picker's `position`.
 
 ## In your own shaders
 
@@ -187,7 +268,7 @@ In a shader from `root.pipe(pool.inject()).pipe(figures.inject())`, `poses.skinn
 | --------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | the clips | 48 bytes per key per joint.                                                                                                    |
 | the poses | 96 bytes per joint for this frame's and last frame's joints, plus 212 bytes per pose slot. A pose with 24 joints takes 2.5 KB. |
-| the skin  | 96 bytes per joint for the parent, inverse bind matrix, bind origin and layer masks. A 24-joint skin takes 2.3 KB.             |
+| the skin  | 160 bytes per joint for the parent, bind matrix, its inverse and layer masks. A 24-joint skin takes 3.8 KB.                    |
 | the pool  | 8 extra bytes per vertex of capacity after adding a skinned model. The default 65 536 vertices take 512 KB.                    |
 
 Each joint reads 2 keys for a clip, 4 for a crossfade or a line and 8 for a line fading from a line, again per playing layer, and one or two more when additive. Call `figures.destroy()` once no drawing uses the buffers.
@@ -197,8 +278,8 @@ Each joint reads 2 keys for a clip, 4 for a crossfade or a line and 8 for a line
 <Rules>
 
 - **Counts** Four joints per vertex, 256 per skin, weights in steps of 1/255, and a base plus three layers, each blending from one other clip, so an interrupted blend can pop.
-- **Blending** Masks are whole subtrees and lines one number, with no 2D blend spaces, no inverse kinematics beyond `local`, and no morph targets.
-- **Reading joints** `jointAt` leaves out `local` and kernel plays and walks the parents on the CPU. Moving the skin root doesn't move the instance; animate walks in place and move instances at the planted foot's pace.
+- **Blending** Masks are whole subtrees and lines one number, with no 2D blend spaces, no inverse kinematics beyond what you write in `solve`, and no morph targets.
+- **Reading joints** `jointAt` leaves out `local`, `solve` and kernel plays and walks the parents on the CPU. Moving the skin root doesn't move the instance; animate walks in place and move instances at the planted foot's pace.
 - **Cost** Every pose updates each frame, even for hidden instances. Normals use joint matrices, so uneven joint scale shades slightly wrong.
 
 </Rules>

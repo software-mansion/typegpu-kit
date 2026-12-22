@@ -2,12 +2,13 @@ import * as pipelines from '../../src/pipelines.ts';
 import * as frames from '../../src/frames.ts';
 import * as history from '../../src/history.ts';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
-import { d, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+import { d, std, tgpu, type TgpuComputePass, type TgpuReadonly, type TgpuRoot } from 'typegpu';
 import { expect, it } from 'vitest';
+import * as instances from '../../src/render/instances.ts';
 import * as meshPool from '../../src/render/meshPool.ts';
 import * as poses from '../../src/render/poses.ts';
 import { jointHalf, Pose, poseJoints } from '../../src/render/skinning.ts';
-import { bend, blade, leg, rest, shin, slow, sway } from './leg.ts';
+import { bend, blade, leg, moving, rest, shin, slow, sway } from './leg.ts';
 
 /** The shin's three vertices, then the blade's. */
 const VERTICES = 6;
@@ -273,4 +274,283 @@ it('places joints on the CPU where animate places them on the GPU', async () => 
       cpu.forEach((value, i) => expect(value).toBeCloseTo(now[k][i], 5));
     });
   }
+});
+
+const Found = d.struct({ now: d.mat4x4f, before: d.mat4x4f, position: d.vec3f });
+const matrixBefore = history.previously(poses.jointMatrix);
+
+/**
+ * Poses that `make` makes, and a reader of where a kernel finds `joint` in each pose asked for:
+ * its matrix this frame and last, and its position.
+ */
+async function finding<P extends poses.Poses>(make: (root: TgpuRoot) => P, joint: number) {
+  const root = await gpuRoot();
+  const figures = make(root);
+  const asked = root.createReadonly(d.arrayOf(d.u32, POSES));
+  const found = root.createMutable(d.arrayOf(Found, POSES));
+  const reading = root.pipe(figures.inject()).createComputePipeline({
+    compute: tgpu.computeFn({ workgroupSize: [1], in: { wid: d.builtin.workgroupId } })(
+      ({ wid }) => {
+        'use gpu';
+        const id = asked.$[wid.x];
+        found.$[wid.x] = Found({
+          now: poses.jointMatrix(id, joint),
+          before: matrixBefore(id, joint),
+          position: poses.jointPosition(id, joint),
+        });
+      },
+    ),
+  });
+
+  let now = 0;
+  const loop = frames.create(root, (frame) => {
+    const pass = frame.encoder.beginComputePass();
+    figures.animate(pass, now);
+    pass.setPipeline(reading);
+    pass.dispatchWorkgroups(POSES);
+    pass.end();
+  });
+  const run = async (time: number, ...posed: poses.Id[]) => {
+    now = time;
+    asked.write(Array.from({ length: POSES }, (_, k) => posed[k] ?? 0));
+    loop.run(time);
+    return (await found.read()).slice(0, posed.length);
+  };
+  return { figures, run };
+}
+
+const expectClose = (actual: Iterable<number>, expected: Iterable<number>) => {
+  const wanted = [...expected];
+  [...actual].forEach((value, i) => expect(value).toBeCloseTo(wanted[i]!, 4));
+};
+
+it("returns a joint's matrix as `jointAt` finds it, this frame's and last", async () => {
+  // The knee binds turned and scaled, so its bind matters beyond where it sits
+  const [hip, knee] = leg.joints;
+  const inverseBind = [0, 0.5, 0, 0, -0.5, 0, 0, 0, 0, 0, 0.5, 0, 0.5, 0, 0, 1];
+  const { figures, run } = await finding(
+    (root) =>
+      poses.create(
+        root,
+        { joints: [hip!, { ...knee!, inverseBind }] },
+        { sway, bend },
+        { capacity: POSES, layers: { shin: { joints: ['knee'] } } },
+      ),
+    1,
+  );
+  // The hip and the knee turn the same way, so the knee moves and turns
+  const id = figures.add('sway', 0);
+  figures.play(id, 'bend', 0, { layer: 'shin' });
+
+  await run(0.2, id);
+  const [found] = await run(0.4, id);
+  const expected = figures.jointAt(id, 'knee', 0.4);
+  expectClose(found!.now, expected);
+  expectClose(found!.before, figures.jointAt(id, 'knee', 0.2));
+  expectClose(found!.position, [expected[12]!, expected[13]!, expected[14]!]);
+  // 72 degrees about +z, a metre from the hip turned 36
+  expectClose([expected[1]!, expected[12]!], [Math.sin(0.4 * Math.PI), -Math.sin(0.2 * Math.PI)]);
+});
+
+it("includes `local` in a joint's matrix, which `jointAt` leaves out", async () => {
+  const { figures, run } = await finding(
+    legPoses(() => (played, joint) => {
+      'use gpu';
+      const out = poses.Placement(played);
+      if (joint === 0) out.rotation = d.vec4f(0, 0, Math.SQRT1_2, Math.SQRT1_2);
+      return out;
+    }),
+    1,
+  );
+  const id = figures.add('rest', 0);
+  const [found] = await run(0, id);
+  // The hip's quarter turn takes the knee from +y to -x
+  expectClose(found!.now, [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, -1, 0, 0, 1]);
+  expectClose(figures.jointAt(id, 'knee', 0), moving(0, 1, 0));
+});
+
+it("recovers a joint's matrix through an invertible mirrored inverse bind", async () => {
+  const [hip, knee] = leg.joints;
+  const mirrored = [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -1, 0, 1];
+  const { figures, run } = await finding(
+    (root) =>
+      poses.create(
+        root,
+        { joints: [hip!, { ...knee!, inverseBind: mirrored }] },
+        { bend },
+        { capacity: POSES },
+      ),
+    1,
+  );
+  const id = figures.add('bend', 0);
+  const [found] = await run(0.4, id);
+  const expected = figures.jointAt(id, 'knee', 0.4);
+  expectClose(found!.now, expected);
+  expectClose(found!.position, [expected[12]!, expected[13]!, expected[14]!]);
+});
+
+const still = { rotation: [0, 0, 0, 1], scale: [1, 1, 1] } as const;
+/** A chest a metre up, with an upper arm at it, then a lower arm and a hand a metre on each. */
+const arm: poses.SkinData = {
+  joints: [
+    { name: 'chest', parent: -1, position: [0, 1, 0], ...still, inverseBind: moving(0, -1, 0) },
+    { name: 'upper', parent: 0, position: [0, 0, 0], ...still, inverseBind: moving(0, -1, 0) },
+    { name: 'lower', parent: 1, position: [0, 1, 0], ...still, inverseBind: moving(0, -2, 0) },
+    { name: 'hand', parent: 2, position: [0, 1, 0], ...still, inverseBind: moving(0, -3, 0) },
+  ],
+};
+const [UPPER, LOWER, HAND] = [1, 2, 3];
+
+/** Where joint `joint` is in the pose being solved. */
+const atJoint = (joint: number) => {
+  'use gpu';
+  return poses.placed(d.u32(joint)).columns[3].xyz;
+};
+
+/** Turns joint `joint` in place, taking the unit direction `from` to `to`, including 180° flips. */
+const aim = (joint: number, from: d.v3f, to: d.v3f) => {
+  'use gpu';
+  const index = d.u32(joint);
+  const dot = std.dot(from, to);
+  let turn = d.vec4f(0, 0, 0, 1);
+  if (dot < -0.9999) {
+    const axis = std.select(d.vec3f(0, 1, 0), d.vec3f(1, 0, 0), std.abs(from.x) < 0.9);
+    turn = d.vec4f(std.normalize(std.cross(from, axis)), 0);
+  } else {
+    turn = std.normalize(d.vec4f(std.cross(from, to), 1 + dot));
+  }
+  const m = poses.placed(index);
+  poses.place(
+    index,
+    d.mat4x4f(
+      d.vec4f(instances.rotate(turn, m.columns[0].xyz), 0),
+      d.vec4f(instances.rotate(turn, m.columns[1].xyz), 0),
+      d.vec4f(instances.rotate(turn, m.columns[2].xyz), 0),
+      m.columns[3],
+    ),
+  );
+};
+
+/** Solves the two-bone `arm` towards `target`, bending the elbow towards +z. */
+const reachFor = (target: d.v3f) => {
+  'use gpu';
+  const shoulder = atJoint(UPPER);
+  const elbow = atJoint(LOWER);
+  const upper = std.distance(shoulder, elbow);
+  const lower = std.distance(elbow, atJoint(HAND));
+  const reach = target - shoulder;
+  const far = std.clamp(std.length(reach), std.abs(upper - lower) + 1e-4, upper + lower);
+  const way = std.normalize(reach);
+
+  // The elbow bends towards +z, as far along the way as the law of cosines puts it
+  const along = (upper * upper + far * far - lower * lower) / (2 * far);
+  const side = std.normalize(d.vec3f(0, 0, 1) - way * way.z);
+  const crook = way * along + side * std.sqrt(std.max(upper * upper - along * along, 0));
+  aim(UPPER, std.normalize(elbow - shoulder), std.normalize(crook));
+  aim(LOWER, std.normalize(atJoint(HAND) - atJoint(LOWER)), std.normalize(way * far - crook));
+};
+
+it('reaches a goal per pose with two bones a `solve` places, this frame and last', async () => {
+  const goals = [d.vec3f(1, 1.5, 0.5), d.vec3f(-0.6, 2, 0.9), d.vec3f(0.2, 0.4, -1.2)];
+  const moved = [d.vec3f(0.9, 1.2, 0.8), d.vec3f(-0.4, 2.3, 0.7), d.vec3f(0.5, 0.3, -1)];
+  let goal!: TgpuReadonly<d.WgslArray<d.Vec3f>>;
+  const { figures, run } = await finding((root) => {
+    goal = root.createReadonly(d.arrayOf(d.vec3f, 3), goals);
+    return poses.create(
+      root,
+      arm,
+      { rest },
+      {
+        capacity: 3,
+        // The chest leans, so the arm starts from a parent that turned
+        local: (played, joint) => {
+          'use gpu';
+          const out = poses.Placement(played);
+          if (joint === 0) out.rotation = d.vec4f(0, 0, 0.6, 0.8);
+          return out;
+        },
+        solve: (slot) => {
+          'use gpu';
+          reachFor(goal.$[slot]);
+        },
+      },
+    );
+  }, HAND);
+  const ids = goals.map(() => figures.add('rest', 0));
+
+  await run(0, ...ids);
+  goal.write(moved);
+  (await run(1, ...ids)).forEach(({ now, before, position }, i) => {
+    expectClose(position, moved[i]!);
+    expectClose(now.columns[3].xyz, moved[i]!);
+    expectClose(before.columns[3].xyz, goals[i]!);
+    // The hand turned with the arm: a metre back along it is the elbow, a metre from the shoulder
+    const elbow = std.sub(position, now.columns[1].xyz);
+    expect(std.distance(elbow, d.vec3f(0, 1, 0))).toBeCloseTo(1, 4);
+  });
+});
+
+it('reaches a goal directly opposite the arm at full extension (180° flip)', async () => {
+  // At rest the arm points straight up (+y) from (0, 1, 0); reach straight down (-y) to (0, -1, 0)
+  const opposite = d.vec3f(0, -1, 0);
+  const { figures, run } = await finding(
+    (root) =>
+      poses.create(
+        root,
+        arm,
+        { rest },
+        {
+          capacity: 1,
+          solve: () => {
+            'use gpu';
+            reachFor(opposite);
+          },
+        },
+      ),
+    HAND,
+  );
+  const id = figures.add('rest', 0);
+  const [found] = await run(0, id);
+  expectClose(found!.position, opposite);
+  expectClose(found!.now.columns[3].xyz, opposite);
+});
+
+it('places joints under a parent of any scale, and leaves those under a flat one', async () => {
+  const scales = [d.vec3f(1e-4), d.vec3f(0), d.vec3f(1, 0, 1)];
+  const target = d.mat4x4f(0, 2, 0, 0, -2, 0, 0, 0, 0, 0, 2, 0, 0.5, 0.25, -1, 1);
+  const scaled = (solves: boolean) => (root: TgpuRoot) => {
+    const scale = root.createReadonly(d.arrayOf(d.vec3f, 3), scales);
+    const placement = root.createUniform(d.mat4x4f, target);
+    return poses.create(
+      root,
+      arm,
+      { rest },
+      {
+        capacity: 3,
+        local: (played, joint, slot) => {
+          'use gpu';
+          const out = poses.Placement(played);
+          if (joint === 0) out.scale = d.vec3f(scale.$[slot]);
+          // Turned, so a flat chest leaves three axes that only nearly share a plane
+          if (joint < 2) out.rotation = std.normalize(d.vec4f(0.3, 0.5, 0.2, 0.7));
+          return out;
+        },
+        ...(solves && {
+          solve: () => {
+            'use gpu';
+            poses.place(HAND, placement.$);
+          },
+        }),
+      },
+    );
+  };
+  const matrices = async (solves: boolean) => {
+    const { figures, run } = await finding(scaled(solves), HAND);
+    const found = await run(0, ...scales.map(() => figures.add('rest', 0)));
+    return found.map(({ now }) => [...now]);
+  };
+  const [[tiny, ...flat], [, ...untouched]] = await Promise.all([matrices(true), matrices(false)]);
+  expectClose(tiny!, target);
+  expect(flat.flat().every(Number.isFinite)).toBe(true);
+  expect(flat).toEqual(untouched);
 });

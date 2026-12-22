@@ -232,6 +232,38 @@ describe('history', () => {
     expect(wgsl).toContain('0.75');
   });
 
+  it('also wraps typed and generic `tgpu.fn` functions so they read last frame’s temporal fills', () => {
+    const { root } = recordingRoot();
+    const speed = tgpu.accessor(d.f32);
+    const out = root.createMutable(d.f32);
+    const typed = tgpu.fn(
+      [d.f32],
+      d.f32,
+    )((scale) => {
+      'use gpu';
+      return speed.$ * scale;
+    });
+    const generic = tgpu.fn((scale: number) => {
+      'use gpu';
+      return speed.$ * scale;
+    });
+    const typedBefore = history.previously(typed);
+    const genericBefore = history.previously(generic);
+    const kernel = tgpu.computeFn({ workgroupSize: [1] })(() => {
+      'use gpu';
+      out.$ = typed(10) + typedBefore(1) + generic(d.f32(2)) + genericBefore(d.f32(3));
+    });
+
+    const wgsl = tgpu.resolve([
+      root
+        .with(speed, history.temporal(d.f32(0.25), d.f32(0.75)))
+        .createComputePipeline({ compute: kernel }),
+    ]);
+
+    expect(wgsl).toContain('0.25');
+    expect(wgsl).toContain('0.75');
+  });
+
   it('leaves code without `previously` reading the state now only', () => {
     const { root } = recordingRoot();
     const state = history.create(root, d.f32, { usage: 'uniform' });

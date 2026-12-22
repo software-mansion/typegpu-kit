@@ -58,7 +58,8 @@ Look up each feature here before writing it. Each line names its modules and a f
   - Gaussian splats (SOG v2/v3, PLY, SPZ, `.splat`, `splats.from`, `splats.group`, GPU `edit`/`shade`): `splats` (`@typegpu/kit/splats`); [splats](../../docs/kit/splats.md), [turntable](../../docs/examples/turntable/).
   - Streamed multi-LOD Gaussian splats (`lod-meta.json`): `splats.readLod`, `splats.stream`; [streaming multi-LOD](../../docs/kit/splats.md#streaming-multi-lod-scenes), [splat-world](../../docs/examples/splat-world/).
   - A model whose files sit beside it: `gltf.load` (`@typegpu/kit/gltf`); [models in several files](../../docs/kit/gltf.md#models-in-several-files).
-  - People, animals, walking characters, and a joint's position on the CPU: `poses` (`@typegpu/kit/poses`); [poses](../../docs/kit/poses.md), [night-market/people.ts](../../docs/examples/night-market/people.ts).
+  - People, animals, walking characters, and a joint's place on the CPU or GPU: `poses` (`@typegpu/kit/poses`); [poses](../../docs/kit/poses.md), [night-market/people.ts](../../docs/examples/night-market/people.ts).
+  - An arm that reaches, feet on the ground, inverse kinematics: `poses` with `solve`, `poses.placed` and `poses.place`; [joints of your own](../../docs/kit/poses.md#joints-of-your-own).
   - Wires, cables, outlines, paths: `lines`; [survey-model/contours.ts](../../docs/examples/survey-model/contours.ts).
   - Lines, joins and circles in a shader (`@typegpu/kit/geometry`): `polylineVariableWidth`, `lineVariableWidth`, `circle`; [lines](../../docs/kit/lines.md).
   - Trails: `trails`, or composable `trails.ribbon`; [trails](../../docs/kit/trails.md), [solar-system/comets.ts](../../docs/examples/solar-system/comets.ts).
