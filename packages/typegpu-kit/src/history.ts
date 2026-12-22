@@ -10,12 +10,14 @@
 
 import {
   d,
+  isTgpuFn,
   tgpu,
   writeToArrayBuffer,
   type StorageFlag,
   type TgpuAccessor,
   type TgpuBuffer,
   type TgpuCommandEncoder,
+  type TgpuFn,
   type TgpuGenericFn,
   type TgpuMutableAccessor,
   type TgpuRoot,
@@ -42,15 +44,25 @@ export const temporal = <T>(current: T, previous: T): T =>
 
 type AnyFn = (...args: never[]) => unknown;
 
+const isGenericFn = (callback: unknown): callback is TgpuGenericFn<AnyFn> =>
+  typeof callback === 'function' &&
+  (callback as { readonly resourceType?: unknown }).resourceType === 'generic-function';
+
 /**
  * Compiles `callback` to read previous values from accessors with `temporal` fills. Call it from
  * any `'use gpu'` function in any stage.
  *
- * @param callback a `'use gpu'` function that reads accessors `temporal` fills
+ * @param callback a `'use gpu'` function or `tgpu.fn` that reads accessors `temporal` fills
  * @returns a function that reads them as they were last frame
  */
-export const previously = <F extends AnyFn>(callback: F): TgpuGenericFn<F> =>
-  tgpu.fn(callback).with(epoch, 'previous');
+export function previously<F extends TgpuFn>(callback: F): F;
+export function previously<F extends TgpuGenericFn<AnyFn>>(callback: F): F;
+export function previously<F extends AnyFn>(callback: F): TgpuGenericFn<F>;
+export function previously(callback: TgpuFn | TgpuGenericFn<AnyFn> | AnyFn) {
+  if (isTgpuFn(callback)) return callback.with(epoch, 'previous');
+  if (isGenericFn(callback)) return callback.with(epoch, 'previous');
+  return tgpu.fn(callback).with(epoch, 'previous');
+}
 
 type Usage = 'uniform' | 'storage';
 
