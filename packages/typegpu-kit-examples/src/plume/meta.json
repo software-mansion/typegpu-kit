@@ -1,0 +1,11 @@
+{
+  "title": "Plume",
+  "category": "simulations",
+  "rarity": "epic",
+  "description": "A 36 313-Gaussian third-order SH scan of a red apple hangs in a dark void while a 3D GPU fluid simulation drives a smoke plume across its silhouette. A compute pass voxelizes the oriented Gaussians into a smoothed obstacle and normal field, so rotating the scan or dropping any .ply, .spz, .splat or .sog capture reshapes the wake on the GPU without CPU preparation. A turning scan drags the air against it, so a quick flick throws the smoke around. One shared spotlight lights both the half-resolution volumetric march and the splats' `shade` hook, casting volumetric shadow shafts through the smoke and moving smoke shadows onto the surface. Drag the scan to rotate it in 3D, drag elsewhere to orbit, click to pulse smoke, or switch palettes. The CC0 apple is DX.GL's scan of a Poly Haven model.",
+  "line": "GPU smoke wrapping and relighting a Gaussian splat scan in a dark void.",
+  "order": 36,
+  "features": ["texture-formats-tier1"],
+  "hint": "drag the scan to rotate it · drag elsewhere to orbit · click to pulse smoke · drop any .ply, .spz, .splat or .sog scan",
+  "poster": { "seconds": 1.4 }
+}

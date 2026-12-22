@@ -22,6 +22,8 @@ import splatWorld from './splat-world/meta.json';
 import { ui as splatWorldUi } from './splat-world/ui.ts';
 import turntable from './turntable/meta.json';
 import { ui as turntableUi } from './turntable/ui.ts';
+import plume from './plume/meta.json';
+import { ui as plumeUi } from './plume/ui.ts';
 import benthos from './benthos/meta.json';
 import dominoes from './dominoes/meta.json';
 import { ui as dominoesUi } from './dominoes/ui.ts';
@@ -180,6 +182,10 @@ const list: Example[] = [
   example('turntable', turntable, () => import('./turntable/scene.ts'), {
     assets: () => import('./turntable/assets.ts'),
     ui: turntableUi,
+  }),
+  example('plume', plume, () => import('./plume/scene.ts'), {
+    assets: () => import('./plume/assets.ts'),
+    ui: plumeUi,
   }),
   example('fishtank', fishtank, () => import('./fishtank/scene.ts'), {
     ui: fishtankUi,

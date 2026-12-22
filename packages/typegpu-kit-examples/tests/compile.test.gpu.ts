@@ -10,6 +10,7 @@ import { fromDisk } from './utils/examples.ts';
 const fewer: Record<string, object> = {
   'splat-world': { capacity: 120_000 },
   turntable: { count: 4096 },
+  plume: { count: 4096, cells: [32, 16, 16], preroll: 2 },
   forest: { trees: 2000 },
   'quiver-trees': { count: 400 },
   skeletons: { count: 100 },
