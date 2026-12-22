@@ -65,6 +65,12 @@ function scene(root: TgpuRoot) {
   return { pool, model, box, view, light: lighting.create(root, { shadow: {} }) };
 }
 
+/** Puts the knee where it is. */
+const solve = () => {
+  'use gpu';
+  poses.place(1, poses.placed(1));
+};
+
 describe('poses', () => {
   it('find every pose in one dispatch a frame, a workgroup a pose and a thread a joint', async () => {
     const { root, log } = recordingRoot();
@@ -177,6 +183,34 @@ describe('poses', () => {
     }
   });
 
+  it('solve on one thread between two barriers, and only when given a solver', async () => {
+    const { root, log } = recordingRoot();
+    const codeOf = async (hooks: Partial<poses.Options>) => {
+      await poses.create(root, leg, { bend }, { capacity: 8, ...hooks }).initAsync();
+      return log.shaders.at(-1)!;
+    };
+    const plain = await codeOf({});
+    expect(plain.match(/workgroupBarrier\(\)/g)).toHaveLength(1);
+    expect(plain).not.toMatch(/poses_place|solve/);
+    const solved = await codeOf({ solve });
+    expect(solved.match(/workgroupBarrier\(\)/g)).toHaveLength(2);
+    expect(solved).toContain('poses_placed');
+
+    // `local` runs before the other joints are there to read, also beside a `solve`
+    const early = codeOf({
+      solve,
+      local: (played, joint) => {
+        'use gpu';
+        const out = poses.Placement(played);
+        out.position = poses.placed(d.u32(joint)).columns[3].xyz;
+        return out;
+      },
+    });
+    await expect(early).rejects.toThrow(
+      '`poses.placed` and `poses.place` work only in the `solve` hook given to `poses.create`.',
+    );
+  });
+
   it('write nothing on a steady frame whose mix and weight stay as they were', () => {
     const { root, log } = recordingRoot();
     const figures = poses.create(
@@ -220,9 +254,14 @@ describe('poses', () => {
     const singular = Array.from({ length: 16 }, () => 0);
     const nonFinite = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, Infinity, 0, 0, 1];
     const notNumber = [1, 0, 0, 0, 0, NaN, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    const hugeF32 = [1e40, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    const singularF32 = [1, 1, 0, 0, 1, 1 + 1e-8, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
     const overflow = [1e-5, 0, 0, 0, 0, 1e-5, 0, 0, 0, 0, 1e-5, 0, 1e35, 0, 0, 1];
 
     expect(() => poses.create(root, withBind(singular), { bend }, { capacity: 2 })).toThrow(
+      "can't be inverted",
+    );
+    expect(() => poses.create(root, withBind(singularF32), { bend }, { capacity: 2 })).toThrow(
       "can't be inverted",
     );
     expect(() => poses.create(root, withBind(nonFinite), { bend }, { capacity: 2 })).toThrow(
@@ -231,15 +270,21 @@ describe('poses', () => {
     expect(() => poses.create(root, withBind(notNumber), { bend }, { capacity: 2 })).toThrow(
       "isn't a number",
     );
+    expect(() => poses.create(root, withBind(hugeF32), { bend }, { capacity: 2 })).toThrow(
+      "isn't a number",
+    );
     expect(() => poses.create(root, withBind(overflow), { bend }, { capacity: 2 })).toThrow(
       "can't be inverted as float32",
     );
     expect(log.alive()).toEqual([]);
 
-    // An invertible mirrored bind stays legal
+    // Invertible mirrored and small-scale binds stay legal
     const mirrored = [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -1, 0, 1];
-    const figures = poses.create(root, withBind(mirrored), { bend }, { capacity: 2 });
-    figures.destroy();
+    const tiny = [1e-11, 0, 0, 0, 0, 1e-11, 0, 0, 0, 0, 1e-11, 0, 0, 0, 0, 1];
+    for (const valid of [mirrored, tiny]) {
+      const figures = poses.create(root, withBind(valid), { bend }, { capacity: 2 });
+      figures.destroy();
+    }
   });
 });
 
