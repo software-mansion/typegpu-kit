@@ -50,6 +50,7 @@ Look up each feature here before writing it. Each line names its modules and a f
 - Things in the scene
   - Many models with per-object colour or state: `meshPool`, `instances` with a kind, or `instances.from` over `meshPool.source`; [hex-isle/isle.ts](../../docs/examples/hex-isle/isle.ts).
   - Per-vertex colours or other attributes: read `pool.extra` directly and pass them through `carry`; [mesh pool](../../docs/kit/meshes.md#mesh-pool).
+  - A mesh whose triangles change, such as an edited terrain chunk: `pool.refill`; [refilling a mesh](../../docs/kit/meshes.md#refilling-a-mesh).
   - An instance hidden: its kind's `visible` hook; freed: `remove`.
   - Meshes that grow, sway or topple: a kind's `deform`, with `bounds` when culling; [forest/trees.ts](../../docs/examples/forest/trees.ts).
   - Thousands of objects, most off screen: `renderer({ cull: true })`; [forest](../../docs/examples/forest/).
