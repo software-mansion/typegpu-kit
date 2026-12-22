@@ -521,7 +521,9 @@ async function renderThrough(
   await pipelines.compile([cloud, pass]);
   submit(
     root,
-    (compute) => cloud.sort(compute),
+    (compute) => {
+      cloud.sort(compute);
+    },
     (frame) => pass.record(frame, drawn),
   );
   const color = await readTexels(root, root.unwrap(screen.color.output), Uint8Array, 4);
