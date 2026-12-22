@@ -257,9 +257,6 @@ export interface ReadLodOptions {
 }
 
 /** @hidden */
-export const SOURCE = /* @__PURE__ */ Symbol('typegpu-kit:splats-source');
-
-/** @hidden */
 export const LOD = /* @__PURE__ */ Symbol('typegpu-kit:splats-lod');
 
 /** @hidden */
@@ -281,14 +278,17 @@ export type InternalSource =
       readonly pictures: SogPictures;
     };
 
-/** Opaque splat dataset returned by `data`, `read` and `readSog`. Drop it once `create` uploads it. */
+/**
+ * Splat dataset returned by `data`, `read` and `readSog`. It is plain data, so a worker can read a
+ * capture and post it. Pass it to `close` and drop it once `create` uploads it.
+ */
 export interface Data {
   readonly count: number;
   readonly degree: Degree;
   /** Framing box: 4th–96th percentile of opaque splats for CPU captures, the SOG range for SOG. */
   readonly bounds: Bounds;
   /** @hidden */
-  readonly [SOURCE]: InternalSource;
+  readonly source: InternalSource;
 }
 
 /** @hidden */
@@ -379,7 +379,8 @@ export interface StreamOptions extends Omit<Options, 'edit'> {
    */
   readonly edit?: (splat: Splat, chunk: Chunk) => Splat;
   /**
-   * Called when a chunk fails after retries; aborts on `destroy()` are not reported. Default none.
+   * Called once a chunk fails three times in a row, or can't fit the pool. A chunk that fails is
+   * fetched again after longer and longer waits, up to 30 seconds. Default none.
    * @cpu
    */
   readonly onError?: (error: unknown, file: string) => void;
@@ -440,7 +441,10 @@ export interface Group extends Disposable {
    * one indirect draw per colour description, each member's own draw in a depth-only one.
    */
   readonly drawing: passes.Compound<d.Infer<typeof Seen>, d.Infer<typeof Corner>>;
-  /** Projects, keys and sorts splats for every enabled colour description. Skip to reuse the order. */
+  /**
+   * Projects, shades and sorts splats for every enabled colour description. Skip it only while the
+   * camera, target size, settings and everything the hooks read hold still.
+   */
   sort(pass: TgpuComputePass): void;
   /** Compiles projection, sort, count and draw pipelines. */
   initAsync(compile?: pipelines.Compile): Promise<void>;

@@ -5,7 +5,6 @@ import {
   SH_FLIP_YZ,
   SH_LIMIT,
   SH_WORDS,
-  SOURCE,
   type Bounds,
   type Columns,
   type Data,
@@ -135,7 +134,7 @@ function packer(count: number, flip: boolean) {
         count,
         degree,
         bounds: framingBounds(f32, splats, count),
-        [SOURCE]: { kind: 'packed', splats, ...(sh && { sh }), display, antialiased: aa },
+        source: { kind: 'packed', splats, ...(sh && { sh }), display, antialiased: aa },
       };
     },
   };
@@ -386,13 +385,13 @@ async function readSpz(bytes: Uint8Array, options: ReadOptions): Promise<Data> {
   }
   const points = view.getUint32(8, true);
   const [sourceDegree, fractionalBits] = [raw[12]!, raw[13]!];
-  if (sourceDegree > 3 || fractionalBits > 24) {
+  if (sourceDegree > 4 || fractionalBits > 24) {
     throw new RangeError(
       `splats.read: SPZ degree ${sourceDegree} or ${fractionalBits} bits too high.`,
     );
   }
-  const sourceBytes = SH_COEFFS[sourceDegree as Degree] * 3;
-  const degree = capped(sourceDegree as Degree, options.degree);
+  const sourceBytes = SH_BAND_COEFFS[sourceDegree as 0 | 1 | 2 | 3 | 4] * 3;
+  const degree = capped(Math.min(sourceDegree, 3) as Degree, options.degree);
   const keepBytes = SH_COEFFS[degree] * 3;
   const count = clampCount(points, options.maxCount);
 
@@ -534,7 +533,7 @@ export function readSog(meta: SogMeta, pictures: SogPictures, options: ReadSogOp
     count: clampCount(meta.count, options.maxCount),
     degree,
     bounds: { min: [mins[0]!, -maxs[1]!, -maxs[2]!], max: [maxs[0]!, -mins[1]!, -mins[2]!] },
-    [SOURCE]: { kind: 'sog', sourceBands, antialiased, meta, pictures },
+    source: { kind: 'sog', sourceBands, antialiased, meta, pictures },
   };
 }
 
@@ -591,6 +590,16 @@ const closePicture = (pic: images.Picture | undefined) => {
 /** Closes every decoded plane that holds a bitmap. */
 export function closePictures({ shN, ...planes }: SogPictures) {
   [...Object.values(planes), shN?.labels, shN?.centroids].forEach(closePicture);
+}
+
+/**
+ * Closes the bitmaps a SOG capture was decoded into, which a browser otherwise frees late. Call it
+ * once `create` has made every cloud you want from it. Other captures hold none.
+ * @param data the capture, from `read` or `readSog`
+ * @returns nothing
+ */
+export function close(data: Data): void {
+  if (data.source.kind === 'sog') closePictures(data.source.pictures);
 }
 
 /** Loads the WebP planes declared by a SOG `meta.json` through a generic `readFile(name)` reader. */

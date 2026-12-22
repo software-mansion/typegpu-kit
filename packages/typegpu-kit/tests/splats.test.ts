@@ -158,6 +158,13 @@ async function settle(loop: frames.Frames, count = 30) {
   }
 }
 
+/** Leaf `i`'s ranges, `own` splats long, in a fine file of its own, a middle one shared by turns and a coarse one. */
+const rangesOf = (i: number, own: readonly number[], at: readonly number[]) => ({
+  '0': { file: 3 + i, offset: at[0]!, count: own[0]! },
+  '1': { file: 1 + (i % 2), offset: at[1]!, count: own[1]! },
+  '2': { file: 0, offset: at[2]!, count: 32 },
+});
+
 const offline = async () => {
   throw new Error('offline');
 };
@@ -276,7 +283,12 @@ describe('splats on recordingRoot', () => {
   it('decodes a static SOG in one setup submit and keeps no staging textures', () => {
     const { root, log } = recordingRoot();
     const { meta, pictures } = sog(8);
-    const cloud = splats.create(root, splats.readSog(meta, pictures));
+    let open = 1;
+    const meansL = Object.assign({ close: () => open-- }, pictures.meansL);
+    splats.close(splats.readSog(meta, { ...pictures, meansL }));
+    expect(open).toBe(0);
+    // Through a structured clone, as from a worker
+    const cloud = splats.create(root, structuredClone(splats.readSog(meta, pictures)));
     expect(log.submissions).toBe(1);
     expect(log.alive({ uniforms: false }).filter((each) => each.startsWith('texture'))).toEqual([]);
     cloud.destroy();
@@ -391,11 +403,16 @@ describe('splats.stream on recordingRoot', () => {
     expect(log.alive({ uniforms: false })).toHaveLength(0);
   });
 
-  it('stops retrying failed fetches after reporting them', async () => {
+  it('reports a file that keeps failing once, and loads it when the network is back', async () => {
     const { root } = recordingRoot();
     const { view } = stage(root);
     const fixture = lodFixture();
-    const lod = splats.readLod(fixture.meta, offline, { degree: 0, decode: fixture.decode });
+    let [tries, online] = [0, false];
+    const load: splats.Load = (path) => {
+      tries++;
+      return online ? fixture.load(path) : offline();
+    };
+    const lod = splats.readLod(fixture.meta, load, { degree: 0, decode: fixture.decode });
     const errors: string[] = [];
     const streamed = splats.stream(root, lod, {
       camera: view,
@@ -403,14 +420,65 @@ describe('splats.stream on recordingRoot', () => {
       onError: (_error, file) => errors.push(file),
     });
     const loop = frames.create(root, (frame) => void streamed.update(frame));
-    for (let i = 0; i < 12; i++) {
-      loop.run(i / 60);
-      await tick(5);
-    }
-    expect(errors.length).toBeGreaterThan(0);
-    expect(streamed.loading).toBe(0);
+    const run = async (from: number, to: number) => {
+      for (let second = from; second < to; second += 0.25) {
+        loop.run(second);
+        await tick();
+      }
+    };
+    await run(0, 60);
+    expect(errors.toSorted()).toEqual([...fixture.meta.filenames].toSorted());
+    expect(tries).toBeLessThan(10 * errors.length);
+    online = true;
+    await run(60, 95);
+    expect([streamed.drawn > 0, streamed.loading]).toEqual([true, 0]);
     loop.destroy();
     streamed.destroy();
+  });
+
+  it('gives up files it draws in the meantime when wanted ones need their pages', async () => {
+    const { root } = recordingRoot();
+    const { view } = stage(root, 64, 12);
+    // Eight leaves take turns on two middle files, so each file still draws after half its leaves
+    // refine. Leaves behind the camera own the rest of every file
+    const P = 4096;
+    const fine = Array.from({ length: 8 }, (_, i) => (i === 7 ? P : 2 * P));
+    const names = ['coarse/', 'mid0/', 'mid1/', ...fine.map((_, i) => `${i}/`)];
+    const meta: splats.LodMeta = {
+      lodLevels: 3,
+      filenames: names.map((dir) => `${dir}meta.json`),
+      tree: {
+        bound: { min: [-4, -1, -101], max: [4, 1, 1] },
+        children: fine.flatMap((size, i) => [
+          {
+            bound: { min: [i - 4, -0.5, -0.5], max: [i - 3, 0.5, 0.5] },
+            lods: rangesOf(i, [3600, 1000], [0, (i >> 1) * 1000, i * 32]),
+          },
+          {
+            bound: { min: [-1, -1, -101], max: [1, 1, -100] },
+            lods: rangesOf(i, [size - 3600, 3000], [3600, 4000 + (i >> 1) * 3000, 256 + i * 32]),
+          },
+        ]),
+      },
+    };
+    const sizes = [512, 4 * P, 4 * P, ...fine];
+    const files = serve(Object.fromEntries(names.map((dir, i) => [dir, sog(sizes[i]!)])));
+    const world = splats.stream(root, splats.readLod(meta, files.load, files), {
+      camera: view,
+      capacity: 8 * P,
+    });
+    const loop = frames.create(root, (frame) => void world.update(frame));
+    world.setBudget(9000);
+    await settle(loop, 60);
+    expect(world.levels).toEqual([0, 8000, 256]);
+    world.setBudget(8 * P);
+    for (let i = 60; i < 180; i++) {
+      loop.run(i / 60);
+      await tick();
+    }
+    expect([world.levels, world.loading]).toEqual([[28_800, 0, 256], 0]);
+    loop.destroy();
+    world.destroy();
   });
 
   it('refines from files larger than its capacity', async () => {

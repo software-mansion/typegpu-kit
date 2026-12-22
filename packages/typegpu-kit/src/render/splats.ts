@@ -68,7 +68,6 @@ import {
   Settings,
   SH_LIMIT,
   SH_WORDS,
-  SOURCE,
   Splat,
   type Data,
   type Degree,
@@ -84,7 +83,7 @@ import {
   type StreamOptions,
 } from './splats/types.ts';
 
-export { data, read, readLod, readSog } from './splats/readers.ts';
+export { close, data, read, readLod, readSog } from './splats/readers.ts';
 export {
   Chunk,
   Corner,
@@ -439,7 +438,7 @@ function checkStorageLimit(root: TgpuRoot, bytes: number, what: string) {
   const limit = Math.min(maxStorageBufferBindingSize, maxBufferSize);
   if (bytes > limit) {
     throw new RangeError(
-      `splats: ${what} (${bytes} B) exceeds device storage buffer limit (${limit} B). Lower count, capacity or SH degree.`,
+      `splats: ${what} (${bytes} B) exceeds device storage buffer limit (${limit} B). Request more of maxStorageBufferBindingSize and maxBufferSize in \`requiredLimits\`, or lower count, capacity or SH degree.`,
     );
   }
 }
@@ -944,13 +943,13 @@ function buildCloud(
 }
 
 /**
- * Allocates GPU storage for `source` (`data`, `read` or `readSog`). Drop `source` afterwards.
+ * Allocates GPU storage for `source` (`data`, `read` or `readSog`). Pass `source` to `close` and
+ * drop it afterwards.
  * @param source splat data from `data`, `read` or `readSog`
  * @returns a `Splats` handle whose `drawing` composes into Kit render passes
  */
 export function create(root: TgpuRoot, source: Data, options: Options = {}): Splats {
-  const internal = source[SOURCE];
-  const { count, degree } = source;
+  const { count, degree, source: internal } = source;
   const shWords = SH_WORDS[degree];
   checkStorageLimit(root, count * d.sizeOf(PackedSplat), `splat buffer (${count} splats)`);
   checkStorageLimit(root, count * shWords * 4, `SH buffer (${count} splats, degree ${degree})`);

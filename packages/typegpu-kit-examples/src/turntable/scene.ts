@@ -263,8 +263,14 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Tur
   ) => {
     const turn = ++swaps;
     const capture = await load();
-    if (own.destroyed || turn !== swaps) return;
-    const next = await stand(capture, axis, isBundled);
+    let next: Awaited<ReturnType<typeof stand>>;
+    try {
+      if (own.destroyed || turn !== swaps) return;
+      next = await stand(capture, axis, isBundled);
+    } finally {
+      // The register's pictures are the page's, and stand it again
+      if (!isBundled) splats.close(capture);
+    }
     if (own.destroyed || turn !== swaps) return next.destroy();
     standing.destroy();
     standing = next;

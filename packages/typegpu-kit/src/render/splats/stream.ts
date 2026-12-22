@@ -33,7 +33,8 @@ const PAGE_SIZE = 1 << PAGE_SHIFT;
 const PAGE_MASK = PAGE_SIZE - 1;
 const SH_C0 = 0.28209479177387814;
 const MAX_FETCHES = 4;
-const MAX_RETRIES = 2;
+/** Seconds before a failed file is fetched again, doubling up to the last, and when to report it. */
+const [FIRST_RETRY, LAST_RETRY, REPORT_AT] = [0.25, 30, 3];
 const ARRIVAL_SECONDS = 0.32;
 const SH_BAND_COEFFS = [0, 3, 8, 15, 24] as const;
 
@@ -543,8 +544,11 @@ export function createStreamState(
   const leafScore = new Float64Array(leaves.length);
   const fileRefs = new Uint32Array(filenames.length);
   const fileMaxScore = new Float64Array(filenames.length);
-  const failCounts = new Uint8Array(filenames.length);
+  const failCounts = new Uint16Array(filenames.length);
+  const retryAt = new Float64Array(filenames.length);
+  /** Files that can never load, as they don't fit. */
   const failedFiles = new Set<number>();
+  let clock = 0;
 
   const blockU32 = new Uint32Array(maxBlocks * 4);
   const blockF32 = new Float32Array(blockU32.buffer);
@@ -569,10 +573,8 @@ export function createStreamState(
     paramsUni.buffer.destroy();
   };
 
-  const reportError = (fileIndex: number, error: unknown) => {
-    failedFiles.add(fileIndex);
+  const reportError = (fileIndex: number, error: unknown) =>
     onError?.(error, filenames[fileIndex] ?? String(fileIndex));
-  };
 
   /** Loads one SOG unit: a bundled `.sog` archive or a directory's `meta.json`. */
   const fetchFile = (fileIndex: number) => {
@@ -581,6 +583,7 @@ export function createStreamState(
       resident.has(fileIndex) ||
       fetching.has(fileIndex) ||
       failedFiles.has(fileIndex) ||
+      clock < retryAt[fileIndex]! ||
       fetching.size + readyQueue.length >= MAX_FETCHES ||
       readyQueue.some((u) => u.fileIndex === fileIndex)
     ) {
@@ -617,18 +620,23 @@ export function createStreamState(
     };
 
     run().then(
-      () => fetching.delete(fileIndex),
+      () => {
+        fetching.delete(fileIndex);
+        failCounts[fileIndex] = 0;
+      },
       (error: unknown) => {
         fetching.delete(fileIndex);
         if (destroyed || controller?.signal.aborted) return;
-        if (++failCounts[fileIndex]! > MAX_RETRIES) reportError(fileIndex, error);
+        const fails = ++failCounts[fileIndex]!;
+        retryAt[fileIndex] = clock + Math.min(FIRST_RETRY * 2 ** (fails - 1), LAST_RETRY);
+        if (fails === REPORT_AT) reportError(fileIndex, error);
       },
     );
   };
 
-  /** Evicts least-recently-used unpinned refinements until `needed` pages are free. */
-  const reservePages = (needed: number, pinned: Set<number>): number[] | undefined => {
-    const victims = [...resident].filter(([file]) => !coarsestSet.has(file) && !pinned.has(file));
+  /** Evicts least-recently-used refinements that `keep` doesn't hold until `needed` pages are free. */
+  const evict = (needed: number, keep: (file: number) => boolean) => {
+    const victims = [...resident].filter(([file]) => !coarsestSet.has(file) && !keep(file));
     victims.sort(([, a], [, b]) => a.lastUsed - b.lastUsed);
     for (const [file, victim] of victims) {
       if (freePages.length >= needed) break;
@@ -636,6 +644,10 @@ export function createStreamState(
       residentSplats -= victim.count;
       resident.delete(file);
     }
+  };
+
+  const reservePages = (needed: number, pinned: Set<number>): number[] | undefined => {
+    evict(needed, (file) => pinned.has(file));
     if (freePages.length < needed) return undefined;
     const taken = freePages.splice(-needed);
     taken.reverse();
@@ -693,6 +705,7 @@ export function createStreamState(
   const update = (frame: Frame): boolean => {
     if (destroyed) return false;
     frameCounter++;
+    clock += frame.dt;
     const cfg = transform();
     const frustum = frustumOf(view);
     if (frustum) eye = frustum.eye;
@@ -800,7 +813,9 @@ export function createStreamState(
       const ref = leaves[i]!.lods[leafDesired[i]!];
       if (ref && !resident.has(ref.file)) wantedFiles.add(ref.file);
     }
-    wantedFiles.forEach(fetchFile);
+    const mostVisible = [...wantedFiles];
+    mostVisible.sort((a, b) => fileMaxScore[b]! - fileMaxScore[a]!);
+    mostVisible.forEach(fetchFile);
 
     // 3. Draw each leaf at its wanted level, else a coarser resident one, else a finer one that
     // fits the blocks; fade between levels both ways and reverse a fade flipped midway
@@ -841,7 +856,7 @@ export function createStreamState(
         leafDrawn[i] = chosen;
         changed = true;
       } else if (leafShown[i]! < 1) {
-        leafShown[i] = Math.min(1, leafShown[i]! + Math.max(frame.dt, 1 / 60) / ARRIVAL_SECONDS);
+        leafShown[i] = Math.min(1, leafShown[i]! + (frame.dt || 1 / 60) / ARRIVAL_SECONDS);
         if (leafShown[i]! >= 1) leafPrevDrawn[i] = -1;
         else animating = true;
         changed = true;
@@ -851,6 +866,8 @@ export function createStreamState(
         pinned.add(outgoing.file);
         resident.get(outgoing.file)!.lastUsed = frameCounter;
       } else {
+        // An evicted level can't fade out, so the one that takes over shows at once
+        if (leafPrevDrawn[i]! >= 0) leafShown[i] = 1;
         leafPrevDrawn[i] = -1;
       }
     }
@@ -929,13 +946,17 @@ export function createStreamState(
       const allowed = baseline ? totalPages : Math.max(0, totalPages - coarsestPages);
       const allocated = needed > allowed ? undefined : reservePages(needed, pinned);
       if (!allocated) {
-        // A refinement waits for pinned files to free pages; a baseline unit that cannot fit
-        // never will, so it fails instead of stalling
+        // A refinement takes the pages of files drawn only until wanted ones arrive. Leaves on them
+        // fall back a level next frame, and only then are the pages written. A baseline unit that
+        // cannot fit never will, so it fails instead of stalling
         if (!baseline && needed <= allowed) {
+          evict(needed, (file) => fileRefs[file]! > 0);
+          dirtySelection = true;
           readyQueue.unshift(unit);
           break;
         }
         closePictures(pictures);
+        failedFiles.add(fileIndex);
         reportError(
           fileIndex,
           new RangeError(`splats.stream: a unit of ${needed} pages cannot fit in the pool.`),
@@ -980,6 +1001,7 @@ export function createStreamState(
         pendingDecode = false;
         freePages.push(...allocated);
         closePictures(pictures);
+        failedFiles.add(fileIndex);
         reportError(fileIndex, error);
       }
       break;
@@ -998,7 +1020,7 @@ export function createStreamState(
     decodePipe,
     update,
     setBudget(count: number) {
-      activeBudget = Math.max(1, Math.min(budgetCap, Math.floor(count)));
+      activeBudget = Math.max(1, Math.min(budgetCap, Math.floor(count) || 1));
       dirtySelection = true;
     },
     get activeBlocks() {
