@@ -9,6 +9,7 @@ import type { Accept, Inject, Produces } from '../inject.ts';
 import { memo, passInto } from '../memo.ts';
 import { onSettle, encoderOf, type Frame, type Outcome } from '../frames.ts';
 import { octDecode, octEncode } from './shading.ts';
+import { UNWRITTEN } from './shared.ts';
 import {
   common,
   d,
@@ -198,8 +199,6 @@ const DENOISE_SAME = 0.01;
 const DENOISE_CAP = 0.07;
 /** Largest finite eye distance stored in `rg16float`, safely below half-float overflow (65 504). */
 const MAX_DISTANCE = 65000;
-/** Rounds a size source dimension up to whole pixels, matching `targets.ts`. */
-const whole = (size: number) => Math.max(1, Math.ceil(size - 1e-6));
 const GOLDEN = 0.6180339887498949;
 /** R2 quasi-random multipliers for temporal sub-stratum rotation and radial shift. */
 const R2_A = 0.7548776662466927;
@@ -211,8 +210,6 @@ const PAIRS = [
   [1, 1],
   [1, -1],
 ] as const;
-/** The `ao.normal` clear value, outside the octahedral square, marks a missing normal. */
-const UNWRITTEN = 4;
 const HALF_PI = Math.PI / 2;
 /** Full visibility at no distance, which `ao.at` matches nowhere. */
 const OPEN: GPUColor = [1, 0, 0, 0];
@@ -817,10 +814,10 @@ function make(root: TgpuRoot, options: Options | FromOptions, view?: cameras.Vie
     }
   };
   const measure = () => {
-    const fullW = whole(full.width);
-    const fullH = whole(full.height);
-    const width = Math.min(fullW, whole(active?.width ?? fullW));
-    const height = Math.min(fullH, whole(active?.height ?? fullH));
+    const fullW = targets.pixels(full.width);
+    const fullH = targets.pixels(full.height);
+    const width = Math.min(fullW, targets.pixels(active?.width ?? fullW));
+    const height = Math.min(fullH, targets.pixels(active?.height ?? fullH));
     const resized = width !== written.width || height !== written.height;
     if (resized) fresh = true;
     const valid = temporal && !fresh ? 1 : 0;
@@ -896,7 +893,8 @@ function make(root: TgpuRoot, options: Options | FromOptions, view?: cameras.Vie
       cleared = false;
       measure();
       const { opening, closing } = profiler.split(timing?.timestampWrites);
-      const below = written.width < whole(full.width) || written.height < whole(full.height);
+      const below =
+        written.width < targets.pixels(full.width) || written.height < targets.pixels(full.height);
 
       const tracePass = encoder.beginRenderPass(into(maps.raw.view, opening));
       if (below) tracePass.setViewport(0, 0, written.width, written.height, 0, 1);

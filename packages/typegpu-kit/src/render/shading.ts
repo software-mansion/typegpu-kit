@@ -10,6 +10,7 @@ import * as cameras from '../cameras.ts';
 
 import { d, std, tgpu } from 'typegpu';
 import {
+  areasReflected,
   beams,
   LightSettings,
   lightSettings,
@@ -518,13 +519,15 @@ export const sun = (material: Material, point: Point) => {
 };
 
 /**
- * Computes reflected light from the sun and point lights within range. This calls `reflect` and
- * omits ambient light, emission and fog.
+ * Computes reflected light from the sun, point lights within range and area lights. The sun and
+ * point lights go through `reflect`, and area lights reflect through `areaLights` itself. Omits
+ * ambient light, emission and fog.
  */
 export const direct = (material: Material, point: Point) => {
   'use gpu';
   let color = sun(material, point);
   if (pointLights.$ !== null) color += pointLights.$(material, point);
+  if (areasReflected.$ !== null) color += areasReflected.$(material, point);
   return color;
 };
 

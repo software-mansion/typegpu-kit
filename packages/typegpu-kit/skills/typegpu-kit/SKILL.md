@@ -43,6 +43,7 @@ Look up each feature here before writing it. Each line names its modules and a f
   - What surfaces are made of: `materials`, from colours or a model's textures.
   - Sky, stars, light from the surroundings, pure `environment.sky`: `environment`, `environment.sunShown`; [kinetic](../../docs/examples/kinetic/).
   - Lamps, headlights, many small lights and custom `lighting.local`: `lighting` points; [night-market](../../docs/examples/night-market/), [dark scenes](../../docs/recipes/dark-scenes.md).
+  - Screens, windows, softboxes and other glowing rectangles, with soft shadows from up to 4: `areaLights` beside `lighting`, on `ao.normal`'s prepass; [area-lights](../../docs/examples/area-lights/).
   - Pure GPU shading helpers (`octEncode`, `octDecode`, `reconstructWorldPos`, `ggx`): `shading`; [shading](../../docs/kit/shading.md).
   - A lighting hook for only the renderers that read it: `renderer.pipe((cfg) => cfg.with(shading.fog, fog))`.
   - Depth of field: `dof`, or `dof.gather` folded into `finish.create` via `beforeTone`; [a single final pass](../../docs/kit/dof.md#a-single-final-pass), [hex-isle](../../docs/examples/hex-isle/).

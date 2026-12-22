@@ -177,9 +177,13 @@ export function scaled(source: SizeSource, scale: number | (() => number)): Size
   };
 }
 
-// Round up for pixel coverage while allowing floating-point error. For example, 1.1 * 100 is
-// 110.00000000000001
-const pixels = (size: number) => Math.max(1, Math.ceil(size - 1e-6));
+/**
+ * Rounds a length up to whole pixels, but not for a floating-point error, as in 1.1 * 100 =
+ * 110.00000000000001.
+ *
+ * @hidden
+ */
+export const pixels = (size: number) => Math.max(1, Math.ceil(size - 1e-6));
 
 /** @hidden */
 export type FloatFormat = Exclude<GPUTextureFormat, `${string}int` | `depth${string}` | 'stencil8'>;

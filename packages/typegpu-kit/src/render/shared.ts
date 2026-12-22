@@ -40,6 +40,9 @@ export const LightSettings = d.struct({
   fogStart: d.f32,
 });
 
+/** The `ao.normal` clear value, outside the octahedral square, marks a missing normal. */
+export const UNWRITTEN = 4;
+
 const missingLight = (): never => {
   throw new Error(
     'The pipeline is missing a fill for the lighting settings. Give the pass description `.beneath(light.inject())` or create the pipeline from `root.pipe(light.inject())`. Use the lighting instance from `lighting.create` as `light`.',
@@ -86,6 +89,9 @@ export const pointLights = tgpu.slot<((material: Material, point: Point) => d.v3
 
 /** Holds the point-light loop that sums the light arriving at a point, or null without one. */
 export const pointsArriving = tgpu.slot<((point: Point) => d.v3f) | null>(null);
+
+/** Holds the light a surface reflects from area lights, or null without them. */
+export const areasReflected = tgpu.slot<((material: Material, point: Point) => d.v3f) | null>(null);
 
 /** Holds the share of a light's cone towards `-toLight`, or null when no light has a cone. */
 export const beams = tgpu.slot<((toLight: d.v3f, slot: number) => number) | null>(null);

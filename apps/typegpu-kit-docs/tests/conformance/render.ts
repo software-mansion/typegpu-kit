@@ -1,4 +1,5 @@
 import {
+  areaLights,
   cameras,
   passes,
   targets,
@@ -269,6 +270,50 @@ export const fixtures: Fixtures = {
               occlusion.record(encoder);
             },
             destroy: () => occlusion.destroy(),
+          };
+        },
+      };
+    },
+  },
+
+  'kit/areaLights': {
+    features: FIRST_INSTANCE,
+    setup: (root) => {
+      const view = cameras.orbit(root, { size, target: [0, 0, 0], distance: 5 });
+      const early = targets.create(root, size, {
+        normal: { format: 'rg16float', sampled: true },
+        depth: { format: 'depth32float', sampled: true },
+      });
+      early.fit();
+      const pool = meshPool.create(root, { capacity: 1 });
+      const things = instances.create(root, pool, { capacity: 1 });
+      things.add(pool.add(meshes.box()));
+      const lights = table.create(root, areaLights.AreaLight, {
+        capacity: 2,
+        defaults: areaLights.WHITE,
+      });
+      const lamps = [lights.add({}), lights.add({ position: [0, 0, 3], twoSided: 1 })];
+      return {
+        create: (others) => {
+          const areas = areaLights.create(root, lights, {
+            shadow: {
+              camera: view,
+              depth: early.depth,
+              normal: early.normal,
+              count: 2,
+              size: 64,
+              twoSided: true,
+            },
+          });
+          const cast = others(() => areas.shadow.add(things.renderer()));
+          areas.shadow.cast(lamps);
+          return {
+            frame: (frame) => {
+              things.flush();
+              lights.flush();
+              areas.shadow.record(frame, cast);
+            },
+            destroy: () => areas.destroy(),
           };
         },
       };

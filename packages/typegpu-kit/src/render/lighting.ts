@@ -24,16 +24,16 @@ import {
   type ShadowOptions,
   type SunShadow,
   checkFilter,
+  castingLights,
   comparison,
-  depthLayers,
+  type Placing,
   type Resizable,
   type ShadowPasses,
 } from './shadow.ts';
 import * as pipelines from '../pipelines.ts';
 import type * as passes from '../passes.ts';
 import type { Drawn } from '../passes.ts';
-import { onSettle, type Frame, type Outcome } from '../frames.ts';
-import { untimedFrame, type TimestampWrites } from '../profiler.ts';
+import { type Frame } from '../frames.ts';
 import { mat4, vec3 } from 'wgpu-matrix';
 import {
   ambient,
@@ -855,11 +855,7 @@ const LightShadow = /* @__PURE__ */ d.struct({
   spread: d.f32,
 });
 
-/** Marks a shadow cast by no light. */
-const NO_SLOT = 0xffffffff;
-
 const FACES = 6;
-const UNSET: PointShadowRecordOptions = Object.freeze({});
 /** The cube faces, `+x, -x, +y, -y, +z, -z`, each with an up direction off its axis. */
 const AXES: readonly (readonly [Vec3, Vec3])[] = [
   [
@@ -894,19 +890,13 @@ const SIDEWAYS: Vec3 = [0, 0, -1];
 const NARROW = 0.5;
 /** Near is this share of a light's range. */
 const NEAR = 0.02;
-const STRIDE = /* @__PURE__ */ d.sizeOf(LightShadow) / 4;
 const MATRIX = /* @__PURE__ */ d.sizeOf(d.mat4x4f) / 4;
-/** Where the views, slot, first layer, face count, texel and spread sit in each `LightShadow`. */
+/** Where the views, first layer, face count, texel and spread sit in each `LightShadow`. */
 const VIEWS = /* @__PURE__ */ d.memoryLayoutOf(LightShadow, (shadow) => shadow.views).offset / 4;
-const SLOT = /* @__PURE__ */ d.memoryLayoutOf(LightShadow, (shadow) => shadow.slot).offset / 4;
 const FIRST = /* @__PURE__ */ d.memoryLayoutOf(LightShadow, (shadow) => shadow.first).offset / 4;
 const COUNT = /* @__PURE__ */ d.memoryLayoutOf(LightShadow, (shadow) => shadow.faces).offset / 4;
 const TEXEL = /* @__PURE__ */ d.memoryLayoutOf(LightShadow, (shadow) => shadow.texel).offset / 4;
 const SPREAD = /* @__PURE__ */ d.memoryLayoutOf(LightShadow, (shadow) => shadow.spread).offset / 4;
-
-const IDENTITY = /* @__PURE__ */ mat4.identity();
-/** Puts every point behind the eye, so culling keeps nothing in an unused layer. */
-const NOWHERE = /* @__PURE__ */ new Float32Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1]);
 
 const faceOf = (away: d.v3f, faces: number) => {
   'use gpu';
@@ -1001,7 +991,6 @@ function createPointShadow(
   const side = Math.sqrt(filter);
   // A face covers 90° plus the filter's reach, so a filter at its edge stays inside it
   const margin = (side + 1) / 2;
-  const layers = count * FACES;
   const fits = (size: number) => {
     if (size <= 2 * margin) {
       throw new RangeError(
@@ -1009,53 +998,7 @@ function createPointShadow(
       );
     }
   };
-  const initial = options.size ?? 512;
-  fits(initial);
   const lamps = lampsOf(table);
-  /**
-   * The layers that draw, which culling and recording follow while `selected`: picked by `prepare`
-   * for the next `record`, or by `record` itself. Culling covers every layer otherwise.
-   */
-  const picked = new Uint8Array(layers);
-  let selected = false;
-  /** Set when the shadows change after `prepare`, so `record` picks again and confirms nothing. */
-  let unsure = false;
-
-  const layered = depthLayers(root, {
-    size: initial,
-    layers,
-    format,
-    bias,
-    enabled,
-    active: (layer) => !selected || picked[layer] === 1,
-    label: 'point shadow',
-    resizable: options.resizable ?? false,
-    name: 'pointShadowMap',
-  });
-  const { part, views, into } = layered;
-  const Shadows = d.arrayOf(LightShadow, count);
-  const uniform = root.createUniform(Shadows);
-
-  const written = new ArrayBuffer(d.sizeOf(Shadows));
-  const next = new ArrayBuffer(written.byteLength);
-  const floats = new Float32Array(next);
-  const words = new Uint32Array(next);
-  const before = new Uint32Array(written);
-
-  const casting: (RowId | undefined)[] = Array.from({ length: count }, () => undefined);
-  const faces = new Uint32Array(count);
-  let covering = true;
-  /**
-   * The light whose depth each shadow's layers hold and the placement it was drawn from, kept once
-   * the frame that drew them submits.
-   */
-  const drawn: (RowId | undefined)[] = Array.from({ length: count }, () => undefined);
-  const drawnFrom = new Uint32Array(words.length);
-  /** The shadows recorded into a frame's encoder since the placement last changed. */
-  const pending = new Uint8Array(count);
-  /** The shadows recorded into an encoder alone, which may submit after any later frame. */
-  const raw = new Uint8Array(count);
-
   const forward = new Float32Array(3);
   const target = new Float32Array(3);
   const up = new Float32Array(3);
@@ -1063,66 +1006,18 @@ function createPointShadow(
   const projection = new Float32Array(16);
   const viewProjection = new Float32Array(16);
 
-  const free = (k: number) => {
-    casting[k] = undefined;
-    drawn[k] = undefined;
-    faces[k] = 0;
-  };
-
-  /** Whether shadow `k`'s layers hold its light as placed now, drawn since it was given. */
-  const current = (k: number) => {
-    if (drawn[k] !== casting[k]) return false;
-    for (let i = k * STRIDE; i < (k + 1) * STRIDE; i++) {
-      if (drawnFrom[i] !== words[i]) return false;
-    }
-    return true;
-  };
-
-  /** Drops what was recorded but not yet submitted, and a selection culling may have followed. */
-  const moved = () => {
-    pending.fill(0);
-    if (!selected) return;
-    selected = false;
-    unsure = true;
-  };
-
-  const forget = () => {
-    drawn.fill(undefined);
-    moved();
-  };
-
-  /** Keeps the shadows recorded into the encoder that just submitted, drawn from `words`. */
-  const confirm = (outcome: Outcome = 'submitted') => {
-    for (let k = 0; k < count; k++) {
-      if (!pending[k]) continue;
-      pending[k] = 0;
-      if (raw[k] || outcome === 'discarded') continue;
-      drawn[k] = casting[k];
-      for (let i = k * STRIDE; i < (k + 1) * STRIDE; i++) drawnFrom[i] = words[i];
-    }
-  };
-
-  /**
-   * Writes shadow `k`'s faces from the CPU row of its light, and returns false, writing nothing,
-   * for a light that lights nothing: no range, or a cone of no width.
-   */
-  const place = (k: number, id: RowId) => {
-    const { size } = layered;
+  /** A light of no range, or with a cone of no width, lights nothing. */
+  const place = (id: RowId, at: number, first: number, into: Placing) => {
+    const { floats, words, views, size } = into;
     const { position, aim, range, edge } = lamps.read(id);
-    if (!(range > 0 && range < Infinity) || !(edge < 1)) return false;
+    if (!(range > 0 && range < Infinity) || !(edge < 1)) return 0;
     const narrow = edge >= NARROW && vec3.length(aim) > 0;
     const used = narrow ? 1 : FACES;
     const tangent = narrow ? Math.sqrt(1 - edge * edge) / edge : 1;
     const half = tangent * (size / (size - 2 * margin));
     mat4.perspective(2 * Math.atan(half), 1, range * NEAR, range, projection);
 
-    const at = k * STRIDE;
-    for (let f = 0; f < FACES; f++) {
-      const layer = k * FACES + f;
-      if (f >= used) {
-        views.write(layer, IDENTITY, NOWHERE);
-        continue;
-      }
+    for (let f = 0; f < used; f++) {
       if (narrow) {
         vec3.normalize(aim, forward);
         vec3.copy(Math.abs(forward[1]) > 0.99 ? SIDEWAYS : UP, up);
@@ -1132,36 +1027,31 @@ function createPointShadow(
       }
       vec3.add(position, forward, target);
       mat4.lookAt(position, target, up, view);
-      views.write(layer, view, projection);
+      views.write(first + f, view, projection);
       floats.set(mat4.multiply(projection, view, viewProjection), at + VIEWS + f * MATRIX);
     }
-    words[at + SLOT] = lamps.slotOf(id);
-    words[at + FIRST] = k * FACES;
+    words[at + FIRST] = first;
     words[at + COUNT] = used;
     floats[at + TEXEL] = 1 / size;
     floats[at + SPREAD] = (2 * half) / size;
-    faces[k] = used;
-    return true;
+    return used;
   };
 
-  const write = () => {
-    for (let k = 0; k < count; k++) {
-      const id = casting[k];
-      if (id !== undefined && !lamps.has(id)) free(k);
-      const held = casting[k];
-      if (held !== undefined && covering && place(k, held)) continue;
-      words[k * STRIDE + SLOT] = NO_SLOT;
-      faces[k] = 0;
-      for (let f = 0; f < FACES; f++) views.write(k * FACES + f, IDENTITY, NOWHERE);
-    }
-
-    let same = true;
-    for (let i = 0; i < words.length; i++) same &&= words[i] === before[i];
-    if (same) return;
-    before.set(words);
-    uniform.buffer.write(written);
-    moved();
-  };
+  const { uniform, layered, handle } = castingLights(root, {
+    count,
+    faces: FACES,
+    Shadow: LightShadow,
+    lights: lamps,
+    size: options.size ?? 512,
+    fits,
+    format,
+    bias,
+    enabled,
+    label: 'point shadow',
+    resizable: options.resizable ?? false,
+    name: 'pointShadowMap',
+    place,
+  });
 
   const shadowedAt = (point: Point, toLight: d.v3f, distance: number, k: number) => {
     'use gpu';
@@ -1190,127 +1080,5 @@ function createPointShadow(
   const inject: Inject = (cfg) =>
     cfg.with(pointShadowing, pointShadowed).with(shadowSampler, () => sampler.$);
 
-  /** Places the shadows and picks the layers that draw. */
-  const choose = (redraw: PointShadowPrepareOptions['redraw']) => {
-    covering = enabled();
-    write();
-    // A frame without shadows leaves maps that casters may have moved past since
-    if (!covering) forget();
-
-    for (let k = 0; k < count; k++) {
-      const draws = faces[k] > 0 && (!current(k) || !redraw || redraw(casting[k]!));
-      for (let f = 0; f < FACES; f++) picked[k * FACES + f] = draws && f < faces[k] ? 1 : 0;
-    }
-  };
-
-  const recording = {
-    clear: true as boolean | readonly never[],
-    timestampWrites: undefined as TimestampWrites | undefined,
-  };
-  const handle: PointShadow = {
-    count,
-
-    get size() {
-      return layered.size;
-    },
-
-    inject: () => inject,
-
-    add(drawing: never): Drawn {
-      return layered.add(drawing);
-    },
-
-    cast(ids: readonly RowId[]) {
-      if (ids.length > count) {
-        throw new RangeError(
-          `The lighting has ${count} point shadows, so ${ids.length} lights can't cast at once.`,
-        );
-      }
-      // Indexed loops keep a call each frame free of allocations
-      for (let i = 0; i < ids.length; i++) lamps.slotOf(ids[i]);
-      let changed = false;
-      for (let k = 0; k < count; k++) {
-        const held = casting[k];
-        if (held !== undefined && !ids.includes(held)) {
-          free(k);
-          changed = true;
-        }
-      }
-      for (let i = 0; i < ids.length; i++) {
-        const id = ids[i];
-        if (casting.includes(id)) continue;
-        casting[casting.indexOf(undefined)] = id;
-        changed = true;
-      }
-      if (changed) write();
-    },
-
-    prepare(given: PointShadowPrepareOptions = UNSET) {
-      choose(given.redraw);
-      selected = true;
-      unsure = false;
-    },
-
-    record(
-      frame: Frame | TgpuCommandEncoder,
-      casters: Drawn | readonly Drawn[],
-      given: PointShadowRecordOptions = UNSET,
-    ) {
-      if (!selected) choose(given.redraw);
-      const framed = 'encoder' in frame;
-      const kept = framed && !unsure;
-      unsure = false;
-      if (!covering) {
-        selected = false;
-        if (given.timestampWrites) untimedFrame(frame, given.timestampWrites);
-        return;
-      }
-
-      // Layers about to be overwritten hold nothing usable until their encoder submits
-      for (let k = 0; k < count; k++) {
-        if (!picked[k * FACES]) continue;
-        drawn[k] = undefined;
-        if (!framed) raw[k] = 1;
-        else if (kept) pending[k] = 1;
-      }
-      if (kept) onSettle(frame, confirm);
-
-      recording.clear = given.clear ?? true;
-      recording.timestampWrites = given.timestampWrites;
-      selected = true;
-      try {
-        into.record(frame, casters, recording);
-      } finally {
-        selected = false;
-      }
-    },
-
-    ...(part && {
-      part,
-      setSize(nextSize: number) {
-        fits(nextSize);
-        if (!layered.resize(nextSize)) return;
-        forget();
-        // An encoder recorded before draws into the map it replaced
-        raw.fill(0);
-        write();
-      },
-    }),
-
-    get enabled() {
-      return into.enabled;
-    },
-
-    layers,
-
-    initAsync: (compile: pipelines.Compile = pipelines.compile) => into.initAsync(compile),
-
-    destroy: layered.destroy,
-
-    [Symbol.dispose]: layered.destroy,
-  };
-
-  write();
-
-  return handle;
+  return Object.assign(handle, { inject: () => inject });
 }

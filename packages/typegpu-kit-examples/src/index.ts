@@ -8,6 +8,7 @@ import type { Loaded, Manifest } from './assets.ts';
 import type { ExampleScene } from './contract.ts';
 import type { Bound, Ui } from './ui.ts';
 import afterimage from './afterimage/meta.json';
+import areaLights from './area-lights/meta.json';
 import fishtank from './fishtank/meta.json';
 import { ui as fishtankUi } from './fishtank/ui.ts';
 import platformer from './platformer/meta.json';
@@ -162,6 +163,9 @@ function example<F extends Files | undefined = undefined, U extends Ui = {}>(
 const list: Example[] = [
   example('afterimage', afterimage, () => import('./afterimage/scene.ts'), {
     assets: () => import('./afterimage/assets.ts'),
+  }),
+  example('area-lights', areaLights, () => import('./area-lights/scene.ts'), {
+    assets: () => import('./area-lights/assets.ts'),
   }),
   example('cloister', cloister, () => import('./cloister/scene.ts'), {
     assets: () => import('./cloister/assets.ts'),

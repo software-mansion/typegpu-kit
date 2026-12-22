@@ -136,6 +136,7 @@ export const areas: readonly Area[] = [
           'kit/meshPool',
           'kit/instances',
           'kit/lighting',
+          'kit/areaLights',
           'kit/materials',
           'kit/environment',
         ],

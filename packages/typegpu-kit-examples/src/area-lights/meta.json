@@ -1,0 +1,12 @@
+{
+  "title": "Area lights",
+  "category": "techniques",
+  "rarity": "common",
+  "description": "A dark room lit by three glowing doorways, each an area light with soft shadows. The amber light from the back casts long shadows across the floor, and the blue and pink doorways colour them. Click a doorway to slide it shut to a crack, which sharpens its shadows, or click the floor to walk through the light. The figures and their animations are from KayKit by Kay Lousberg, CC0.",
+  "line": "Two figures and their shadows in the light of three doorways.",
+  "order": 40,
+  "hint": "click a doorway to open or shut it · click the floor to walk · drag to orbit",
+  "poster": {
+    "seconds": 5
+  }
+}

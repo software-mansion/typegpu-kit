@@ -1,0 +1,170 @@
+---
+title: Area lights
+description: Glowing rectangles such as screens, windows and softboxes, with their reflections and soft shadows.
+modules: [kit/areaLights]
+---
+
+import Hidden from '../../../components/album/Hidden.astro';
+import Deep from '../../../components/site/Deep.astro';
+import Rules from '../../../components/site/Rules.astro';
+import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
+
+A screen, a window or a softbox lights a room from its whole face, so its reflection is a rectangle and its shadows are soft. Each area light is a row in a table, and moving, turning or resizing one compiles nothing.
+
+<Hidden card="area-lights">
+  <ExampleFigure
+    example="area-lights"
+    controls={['width', 'floor', 'shadows']}
+    says="Three glowing doorways light two figures in a dark room. Each shadow starts sharp at the feet, softens with distance and takes the colour of the doorways that still reach it."
+    caption="Narrow the doorways to sharpen the shadows, or click one to slide it shut. Click the floor to walk through the light."
+  />
+</Hidden>
+
+`areaLights.create` borrows the table. Give its `inject()` to a pass beside the lighting's, and every surface drawn there reflects the panels:
+
+```ts twoslash
+import { cameras, meshPool, targets, type Frame, type Surface } from '@typegpu/kit';
+import type { instances } from '@typegpu/kit';
+import type { TgpuRoot } from 'typegpu';
+declare const root: TgpuRoot, surface: Surface, view: cameras.OrbitCamera, frame: Frame;
+declare const things: instances.Instances;
+const screen = targets.create(root, surface, { hdr: targets.HDR, depth: targets.DEPTH });
+// ---cut---
+import { areaLights, lighting, passes, table } from '@typegpu/kit';
+import { d } from 'typegpu';
+
+const panels = table.create(root, areaLights.AreaLight, {
+  capacity: 8,
+  defaults: areaLights.WHITE,
+});
+panels.add({
+  position: [0, 4, 0],
+  ...areaLights.facing(d.vec3f(0, -1, 0), 3, 1), // shines down, 3 wide and 1 deep
+  intensity: 4,
+});
+const light = lighting.create(root, { settings: { sunIntensity: 0 } });
+const areas = areaLights.create(root, panels);
+
+const scene = passes
+  .create(root, { color: screen.hdr, depth: screen.depth, camera: view })
+  .beneath(light.inject())
+  .beneath(areas.inject());
+const drawn = scene.add(things.renderer());
+
+// Each frame
+screen.fit();
+panels.flush();
+scene.record(frame, drawn);
+```
+
+The lights themselves are invisible, so draw a glowing surface where each one is, such as a thin box with `materials.glow`.
+
+Reflections blur with the same roughness as the [lighting](/kit/lighting/)'s. In a matte scene, `specular: false` drops them along with the two small tables they read. The lighting's `reflect` and `attenuation` hooks take light from one direction, so they don't apply to panels.
+
+## Placing panels
+
+A row holds the panel's centre in `position` and two arrows from it: `right` to the middle of its right edge and `up` to the middle of its top edge. `areaLights.facing(direction, width, height)` makes both from the way the panel shines.
+
+- A panel lights only the side it faces, unless `twoSided` is 1.
+- `intensity` is the brightness of the panel's face, so a larger panel gives more light. A white matte surface close to a large panel of intensity 1 has a brightness of about 1.
+- `range` is the distance from the nearest point of the panel where its light reaches zero. Fields start at zero, so spread `areaLights.WHITE` or set your own.
+
+## Shadows
+
+A `shadow` group gives up to four panels a shadow each. The shadows start from the depth and normals of what the camera sees, so draw those first, in a pass of their own with the [`ao.normal`](/kit/ao/#normals) output:
+
+```ts twoslash
+import { targets, type cameras, type Frame, type Surface } from '@typegpu/kit';
+import type { instances, lighting, table } from '@typegpu/kit';
+import type { TgpuRoot } from 'typegpu';
+declare const root: TgpuRoot, surface: Surface, view: cameras.OrbitCamera, frame: Frame;
+declare const things: instances.Instances, light: lighting.Lighting;
+declare const panels: table.Table<typeof areaLights.AreaLight>, ceiling: table.RowId;
+const screen = targets.create(root, surface, { hdr: targets.HDR, depth: targets.DEPTH });
+// ---cut---
+import { ao, areaLights, passes } from '@typegpu/kit';
+
+const early = targets.create(root, surface, {
+  depth: { format: 'depth32float', sampled: true, scale: 0.5 },
+  normal: { format: 'rg16float', sampled: true, scale: 0.5 },
+});
+const prepass = passes.create(root, {
+  depth: early.depth,
+  camera: view,
+  outputs: { normal: { target: early.normal, write: ao.normal } },
+});
+const areas = areaLights.create(root, panels, {
+  shadow: { camera: view, depth: early.depth, normal: early.normal },
+});
+const scene = passes
+  .create(root, {
+    color: screen.hdr,
+    depth: screen.depth,
+    camera: view,
+    shared: [areas.shadow],
+  })
+  .beneath(light.inject())
+  .beneath(areas.inject());
+
+const renderer = things.renderer();
+const first = prepass.add(renderer);
+const casters = areas.shadow.add(renderer);
+const drawn = scene.add(renderer);
+areas.shadow.cast([ceiling]); // ids from `panels.add`
+
+// Each frame, in this order
+early.fit();
+screen.fit();
+panels.flush();
+prepass.record(frame, first);
+areas.shadow.record(frame, casters);
+scene.record(frame, drawn);
+```
+
+At `scale: 0.5` the shadows cost a fraction of what they do at full size, and their soft edges look much the same. Leave `scale` out when small objects need crisper shadows where they touch the floor.
+
+- `count` sets how many panels can cast at once, 1 to 4, and `cast` picks them. The rest still light the scene, without shadows.
+- `twoSided: true` lets a two-sided panel cast both ways, with twice the maps.
+- Add only what should cast. A floor that nothing lies under can stay out of `casters`, but it needs to be in the prepass.
+- Call `await areas.initAsync()` while loading to compile the shadows' pipelines.
+
+Each pixel sends one ray a frame to every panel, or three beside the soft edge of its shadow, and the shadows average what the rays find over neighbours and frames. New shadows are a little grainy for a few frames before they settle.
+
+### What shadows cost
+
+The time and memory grow with the pixels of `depth` and with `count`, and each panel also draws the casters four times into maps of `size` × `size` texels. At the default `size` of 1024, the maps take about 17 MB for each of `count`, or 34 MB with `twoSided`. Give shadows to the panels whose shadows a viewer would miss.
+
+- `redraw` in `record` picks the panels whose maps draw again. A still panel over still casters can skip its own. The rays and the smoothing still run. With a [culling renderer](/kit/instances/#culling), give `redraw` to [`prepare`](/kit/lighting/#culling-only-the-layers-that-draw) before `renderer.cull` instead.
+- While `enabled()` returns false, `record` draws nothing, every point is lit and only the textures' memory remains. Skip the prepass too with `if (areas.shadow.enabled) prepass.record(frame, first)`.
+
+## Going deeper
+
+<Deep title="Limits" tag="limits">
+
+<Rules>
+
+- **What the prepass lacks** Glass and anything else left out of `depth` takes the shadow of the nearest surface like it, or none.
+- **Hidden casters** The maps look from the panel, so light can slip between a caster and one it hides, and at the foot of a thin object.
+- **Beside a panel** The maps see about 70° to each side of where a panel points. What stands farther round, near the panel's own plane, casts no shadow.
+- **Mirrors** A shadow dims a panel's whole reflection at a point, so a mirror shows a darker panel without the outline of what blocks it.
+- **Phones** Start without shadows on a phone, and turn them on where its frame time allows.
+
+</Rules>
+
+</Deep>
+
+<Deep title="Paper and licence" tag="limits">
+
+The method and its tables come from [Real-Time Polygonal-Light Shading with Linearly Transformed Cosines](https://eheitzresearch.wordpress.com/415-2/) by Eric Heitz, Jonathan Dupuy, Stephen Hill and David Neubelt (ACM Transactions on Graphics 35(4), 2016).
+
+The tables are under a BSD licence that asks a program shipping them to carry its notice. The notice is a `/*! */` comment beside the tables, and Vite 8 removes such comments from a minified build. Keep them in `vite.config.ts`:
+
+```ts
+export default defineConfig({
+  build: { rolldownOptions: { output: { comments: { legal: true } } } },
+});
+```
+
+A program that never imports `areaLights` doesn't bundle the tables.
+
+</Deep>
