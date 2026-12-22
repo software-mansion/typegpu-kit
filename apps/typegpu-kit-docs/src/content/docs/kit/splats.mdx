@@ -187,6 +187,15 @@ Captures are trained in display sRGB. `create` and `stream` clamp their colours 
 
 ## Shader hooks
 
+<Hidden card="plume">
+  <ExampleFigure
+    example="plume"
+    controls={['lightAngle', 'relight', 'smoke', 'objectYaw', 'spinScan']}
+    says="A 36 313-Gaussian red apple hangs in a dark void while 3D GPU smoke wraps around its voxelized silhouette under a warm spotlight, casting a volumetric shadow into the blue wake."
+    caption="Drag the apple to rotate it in 3D as the GPU re-voxelizes its wake live, drag elsewhere to orbit, or swing the spotlight angle to sweep the volumetric shadow and surface highlight together."
+  />
+</Hidden>
+
 `'use gpu'` hooks change splats every frame, and a hook you leave out compiles nothing:
 
 - **`edit(splat, index)`**, on `create` and `stream`, runs once per splat before projection. Copy it with `splats.Splat(splat)`, change `position`, `scale`, `rotation`, `opacity` or `color`, and return an `opacity` of 0 or less to cull it.
