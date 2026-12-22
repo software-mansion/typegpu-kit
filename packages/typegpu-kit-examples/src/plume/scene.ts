@@ -204,12 +204,12 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Plu
             const key = rig.$.key;
             const rim = rig.$.rim;
             const at = point.position;
-            const hull = voxelizer.hullNormalAt(at);
-            const broad = std.normalize(std.mix(hull.xyz, std.normalize(at), round));
+            const viewDir = std.normalize(cameras.current.$.position - at);
+            const hull = voxelizer.facingAt(at, viewDir);
+            const broad = std.normalize(std.mix(hull, std.normalize(at), round));
             const trust = std.smoothstep(0, 0.78, std.dot(point.normal, broad));
             const normal = std.normalize(std.mix(broad, point.normal, 0.42 * trust));
             const gloss = std.normalize(std.mix(broad, normal, 0.42));
-            const viewDir = std.normalize(cameras.current.$.position - at);
 
             const baked = splat.color;
             const luma = std.dot(baked, d.vec3f(0.2126, 0.7152, 0.0722));
@@ -228,8 +228,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Plu
             const bounced =
               (key.color * (smoke.z * 0.22) + rim.color * (smoke.w * 0.3)) *
               (pigment * 0.5 + d.vec3f(0.22 * fresnel));
-            const open = 1 - 0.34 * std.smoothstep(0.45, 0.95, hull.w);
-            const ambient = pigment * d.vec3f(0.0245, 0.03, 0.0422) * open;
+            const ambient = pigment * d.vec3f(0.0245, 0.03, 0.0422);
             return std.mix(baked, ambient + direct + bounced, rig.$.relight);
           },
         }),
