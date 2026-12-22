@@ -106,15 +106,17 @@ Import `splats` from `@typegpu/kit/splats`. Its `drawing` is a [`passes.Compound
 
 Every format decodes to the same Y-up `Data` value, with no runtime dependencies:
 
-| Format                | Reader                                     | Notes                                                                 |
-| --------------------- | ------------------------------------------ | --------------------------------------------------------------------- |
-| SOG v2 and v3         | `splats.readSog(meta, pictures, options?)` | WebP planes and `meta.json`. A `.sog` ZIP goes through `splats.read`. |
-| Streamed multi-LOD    | `splats.readLod(meta, load, options?)`     | A PlayCanvas `lod-meta.json` tree, drawn by `splats.stream`.          |
-| PLY, SPZ and `.splat` | `splats.read(bytes, options?)`             | Sniffed from the bytes, with spherical harmonics of degree 0 to 3.    |
+| Format                | Reader                                     | Notes                                                                        |
+| --------------------- | ------------------------------------------ | ---------------------------------------------------------------------------- |
+| SOG v2 and v3         | `splats.readSog(meta, pictures, options?)` | WebP planes and `meta.json`. A `.sog` ZIP goes through `splats.read`.        |
+| Streamed multi-LOD    | `splats.readLod(meta, load, options?)`     | A PlayCanvas `lod-meta.json` tree, drawn by `splats.stream`.                 |
+| PLY, SPZ and `.splat` | `splats.read(bytes, options?)`             | Sniffed from the bytes: binary PLY, SPZ v2 and v3, harmonics up to degree 3. |
 
-- `maxCount` subsamples a heavy capture evenly and `degree` clamps its harmonics, for phones and gallery cards.
-- `data.bounds` frames the capture: the 4th to 96th percentile of opaque splats, or the SOG range. Drop `Data` once `create` has uploaded it.
+- `maxCount` subsamples a heavy capture evenly and `degree` clamps its harmonics, for phones and gallery cards. The whole file is still read and decoded first.
+- A splat with a value that isn't finite loads as an invisible one.
+- `data.bounds` frames the capture: the 4th to 96th percentile of opaque splats, or the SOG range. `Data` is plain, so a worker can read a capture and post it. Once `create` has uploaded it, pass it to `splats.close`, which frees the bitmaps of a `.sog`, and drop it.
 - Outside a browser, `.sog` needs `options.decode`. Where `DecompressionStream` is missing, as on Hermes, inflate gzipped `.spz` first, such as with `fflate`'s `gunzipSync`.
+- A device's default limits hold about 2.8 million splats a cloud. For more, request `maxStorageBufferBindingSize` and `maxBufferSize` in `requiredLimits`.
 - On React Native, decode SOG planes to unpremultiplied `DecodedImage` pixels. `images.decodeBitmap` premultiplies alpha, which shifts the colours of faint splats.
 
 ## Streaming multi-LOD scenes
@@ -166,9 +168,9 @@ frames.animate(
 );
 ```
 
-- **Memory** `stream` allocates a fixed pool of 4 096-splat pages, 1.5 to 2 times `capacity` within the storage limit. It pins the coarsest level, so panning never opens holes, and evicts the least recently used refinements.
-- **Detail** Leaves refine a level at a time, largest on screen first, until `world.setBudget(count)` or the pool fills. Off-screen leaves keep their coarsest level, so their shadows stay.
-- **Loading** `world.update(frame)` records at most one arrived SOG decode into the frame and commits it when the frame [settles](/kit/frames/), so a steady frame allocates nothing. `stream`'s `edit(splat, chunk)` receives a `splats.Chunk` with the `level` and the arrival fade `shown`.
+- **Memory** `stream` allocates a fixed pool of 4 096-splat pages: twice `capacity`, or the coarsest level and one refinement if that is more, plus the largest file, within the storage limit. Files load whole, so on phones pack smaller ones with splat-transform's `--lod-file-count`; its default is 512K splats. The pool pins the coarsest level, so panning never opens holes, and evicts the least recently used refinements.
+- **Detail** Leaves refine a level at a time, largest on screen first, until `world.setBudget(count)` or the pool fills. The coarsest level always draws, even past the budget. Off-screen leaves keep their coarsest level, so their shadows stay.
+- **Loading** `world.update(frame)` fetches the files that show largest first, records at most one arrived SOG decode into the frame and commits it when the frame [settles](/kit/frames/), so a steady frame allocates nothing. A file that fails is fetched again after longer and longer waits, up to 30 seconds, and `onError` hears of it after the third failure. `stream`'s `edit(splat, chunk)` receives a `splats.Chunk` with the `level` and the arrival fade `shown`.
 
 ## Drawing beside meshes and shadows
 
@@ -180,10 +182,13 @@ Each cloud sorts only its own splats and draws in the order you add it to the pa
 
 ## Colour
 
-Captures are trained in display sRGB. `create` and `stream` clamp their colours to 0 to 1 and decode them to linear, matching [`finish`](/kit/finish/) with `tone: null` exactly and keeping highlights clean under `tone.neutral`.
+Captures are trained in display sRGB. `create` and `stream` clamp their colours to 0 to 1 and decode them to linear, so they light, bloom and tone-map with the rest of the scene. Under [`finish`](/kit/finish/) with `tone: null`, solid areas match the capture. Soft edges come out lighter over dark ones, as splats then blend in linear light where training blended display colours.
+
+- To match training exactly, pass `untone: null` and draw into a target the screen shows unconverted, such as an `rgba8unorm` canvas.
 
 - Pass `untone`, such as `tone.neutralInverse`, only to match bright specular highlights inside a tone-mapped HDR pass, or `untone: null` to skip decoding.
 - `splats.data` and `splats.from` take colours as linear already.
+- `edit` gets the capture's display colour before harmonics are added, and `shade` the linear colour with them.
 
 ## Shader hooks
 
@@ -201,15 +206,15 @@ Fill rate dominates: cost grows with covered screen area and overlap, so a close
 
 - Clamp `distanceRange`, or scale the scene with [`targets.resolution`](/kit/targets/#resolution-scale).
 - Cap `maxCount` or `capacity`, and pass `degree: 0` or `1` when view-dependent sheen is not needed.
-- The sorted order and draw count stay on the GPU, so skip `cloud.sort(pass)` while the camera, settings and `edit` inputs hold still.
+- The projected splats, their colours and order stay on the GPU, so skip `cloud.sort(pass)` while the camera, `settings` and everything `edit` and `shade` read hold still.
 - `antialias` follows what the capture declares, else `false`. Match it to how the capture was trained.
 
 <Deep title="Projection, storage and conversion">
 
 - **Projection and sort** Each `sort(pass)` dispatches one projection per member, a 16-bit log-depth radix sort through [`sorter`](/kit/sorter/), and an indirect draw of 8-vertex octagons. The plateau falloff reaches zero at `√8 ≈ 2.83σ`, and opacity above 1, up to 1.5625 in SOG v3, widens a solid core.
-- **TAA** Write `splats.reactive` as an extra output of the splat pass and give that target to [`taa`](/kit/taa/)'s `reactive` option for animated or edited clouds.
+- **TAA** Write `splats.reactive` as an extra output of the splat pass, with `blend: pipelines.blend.over`, and give that target to [`taa`](/kit/taa/)'s `reactive` option for animated or edited clouds.
 - **Storage** A splat takes a 40 B `PackedSplat` and 0, 12, 24 or 48 B of `u8` harmonics for degrees 0 to 3, and each projected slot 48 B.
-- **Bindings** Projection binds 4 to 6 storage buffers and 3 uniforms for `create` and `stream`, leaving 2 to 4 storage slots for hooks, or up to 7 for `from`. Draws bind 2.
+- **Bindings** Projection binds 4 to 6 storage buffers and 3 uniforms for `create` and `stream`, leaving 2 to 4 of the 8 storage slots WebGPU guarantees for hooks. `from` binds up to 7, leaving at least 1, so its `shade` can't also read [`lamps`](/kit/lighting/) when it draws a `list`. Draws bind 2.
 - **Converting** `npx @playcanvas/splat-transform input.ply output/meta.json` writes SOG v3. Stack decimated levels with `-l 0 ... -l 1 ... lod-meta.json` for `splats.stream`.
 
 </Deep>

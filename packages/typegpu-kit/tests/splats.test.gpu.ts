@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+import { mat4 } from 'wgpu-matrix';
 import * as cameras from '../src/cameras.ts';
 import * as frames from '../src/frames.ts';
 import * as passes from '../src/passes.ts';
@@ -499,6 +500,109 @@ async function shColors(root: TgpuRoot, data: splats.Data, rotation: readonly nu
   return results;
 }
 
+/** Renders `drawing` through `projection` with the reactive mask, from the origin down -z. */
+async function renderThrough(
+  root: TgpuRoot,
+  cloud: splats.Splats,
+  projection: Float32Array,
+  width: number,
+) {
+  const camera = cameras.custom(root);
+  camera.write(mat4.identity(), projection);
+  const screen = targets.create(
+    root,
+    { width, height: SIZE },
+    { color: { format: 'rgba8unorm' }, mask: { format: 'r8unorm' } },
+  );
+  screen.fit();
+  const mask = { target: screen.mask, write: splats.reactive, blend: pipelines.blend.over };
+  const pass = passes.create(root, { camera, color: screen.color, outputs: { mask } });
+  const drawn = pass.add(cloud.drawing);
+  await pipelines.compile([cloud, pass]);
+  submit(
+    root,
+    (compute) => {
+      cloud.sort(compute);
+    },
+    (frame) => pass.record(frame, drawn),
+  );
+  const color = await readTexels(root, root.unwrap(screen.color.output), Uint8Array, 4);
+  const reactive = await readTexels(root, root.unwrap(screen.mask.output), Uint8Array, 1);
+  screen.destroy();
+  const at = (SIZE / 2) * width + width / 2;
+  return { color, center: [...color.subarray(at * 4, at * 4 + 4), reactive[at]!] };
+}
+
+describe('splat projection on Dawn GPU', () => {
+  it('draws through a lens shifted off centre as the same part of a wider view', async () => {
+    const root = await gpuRoot();
+    const cloud = splats.create(
+      root,
+      splats.data({
+        positions: new Float32Array([0.9, 0.3, -2, 1.3, -0.5, -2]),
+        scales: new Float32Array([0.05, 0.1, 0.5, 0.3, 0.04, 0.1]),
+        rotations: new Float32Array([0, 0, 0.3, 0.954, 0.5, 0, 0, 0.866]),
+        colors: new Float32Array([1, 0.5, 0, 0, 0.5, 1]),
+        opacities: new Float32Array([0.9, 0.7]),
+      }),
+    );
+    const wide = mat4.perspective(1.5, 2, 0.1, 100);
+    // The right half: `x' = 2x - 1` after the divide
+    const right = mat4.multiply(mat4.translate(mat4.scaling([2, 1, 1]), [-0.5, 0, 0]), wide);
+    const whole = await renderThrough(root, cloud, wide, SIZE * 2);
+    const half = await renderThrough(root, cloud, right, SIZE);
+    const crop = whole.color.filter((_, at) => at % (SIZE * 8) >= SIZE * 4);
+    expect(Math.max(...crop)).toBeGreaterThan(150);
+    expect(largestDifference(half.color, crop)).toBeLessThanOrEqual(2);
+    cloud.destroy();
+  });
+
+  it.each([
+    [0.005, 0.015],
+    [1, 1.001],
+    [1200, 2400],
+  ])('blends %s in front of %s, with the reactive mask building up', async (near, far) => {
+    const root = await gpuRoot();
+    const positions = [0, 0, -near, 0, 0, -far];
+    const cloud = splats.create(
+      root,
+      splats.data({
+        positions: new Float32Array(positions),
+        scales: new Float32Array([near, near, near, far, far, far].map((v) => v * 0.1)),
+        rotations: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1]),
+        colors: new Float32Array([1, 0, 0, 0, 0, 1]),
+        opacities: new Float32Array([0.75, 0.5]),
+      }),
+    );
+    const view = mat4.perspective(Math.PI / 2, 1, 0.001, 5000);
+    const { center } = await renderThrough(root, cloud, view, SIZE);
+    [191, 0, 32, 223, 223].forEach((value, k) => {
+      expect(Math.abs(center[k]! - value), `channel ${k}`).toBeLessThanOrEqual(1);
+    });
+    cloud.destroy();
+  });
+
+  it('keeps harmonics beyond 1', async () => {
+    const root = await gpuRoot();
+    const sh = new Float32Array(9);
+    sh[3] = -1.8;
+    const cloud = splats.create(
+      root,
+      splats.data({
+        positions: new Float32Array([0, 0, -2]),
+        scales: new Float32Array([0.3, 0.3, 0.3]),
+        rotations: new Float32Array([0, 0, 0, 1]),
+        colors: new Float32Array(3),
+        opacities: new Float32Array([1]),
+        sh,
+      }),
+    );
+    const { center } = await renderThrough(root, cloud, mat4.perspective(1, 1, 0.1, 10), SIZE);
+    expect(Math.abs(center[0]! - 1.8 * -basis(1, [0, 0, -1]) * 255)).toBeLessThan(3);
+    cloud.destroy();
+  });
+});
+
 describe('splat groups and shading on Dawn GPU', () => {
   it.each([0, Math.PI])(
     'blends a group of interleaved clouds as one merged cloud, yaw %s',
@@ -563,7 +667,10 @@ describe('splat groups and shading on Dawn GPU', () => {
             const other = floats[view]!.colors[k]!;
             expect(color.w, at).toBe(1);
             for (const [i, axis] of (['x', 'y', 'z'] as const).entries()) {
-              expect(color[axis], at).toBeCloseTo(expected[i]!, 3);
+              // A stored coefficient is within 0.01 at these sizes
+              expect(Math.abs(color[axis] - expected[i]!), at).toBeLessThan(
+                Math.abs(lobe) * 0.01 + 0.001,
+              );
               expect(other[axis], at).toBeCloseTo(color[axis], 4);
             }
           });

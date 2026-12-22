@@ -451,7 +451,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Spl
         maxCount: 1_500_000,
         ...decode,
       });
-      if (serial !== loadSerial) return;
+      if (serial !== loadSerial) return splats.close(data);
       const fit = fitDropped(data.bounds);
       const dropEye: V3 = [0, 1.6, -6.5];
       const slot = owner();
@@ -490,6 +490,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Spl
         pitch = goalPitch = -0.05;
         gliding = false;
       } finally {
+        splats.close(data);
         if (!adopted) slot.destroy();
       }
     },
