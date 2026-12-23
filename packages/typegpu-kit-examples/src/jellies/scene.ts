@@ -22,11 +22,11 @@ import { snow } from './snow.ts';
 import { createBubbles } from './bubbles.ts';
 import { Seen, Look, lookOf, Stir, stirOf, timeOf } from './water.ts';
 
-const ADD: GPUBlendComponent = { srcFactor: 'one', dstFactor: 'one' };
 const REVEAL: GPUBlendComponent = { srcFactor: 'zero', dstFactor: 'one-minus-src' };
 const Behind = d.struct({ depth: d.f32 });
 
 const accumulation = passes.output(d.vec4f, {
+  blend: pipelines.blend.add,
   varyings: Behind,
   vary: (corner: { position: d.v4f }) => {
     'use gpu';
@@ -45,6 +45,7 @@ const accumulation = passes.output(d.vec4f, {
 });
 const revealage = passes.output(d.f32, {
   clear: 1,
+  blend: { color: REVEAL, alpha: REVEAL },
   write: (pixel: Seen) => {
     'use gpu';
     return pixel.color.w;
@@ -102,12 +103,8 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     .create(root, {
       camera: view,
       outputs: {
-        accum: { target: screen.accum, write: accumulation, blend: { color: ADD, alpha: ADD } },
-        reveal: {
-          target: screen.reveal,
-          write: revealage,
-          blend: { color: REVEAL, alpha: REVEAL },
-        },
+        accum: { target: screen.accum, write: accumulation },
+        reveal: { target: screen.reveal, write: revealage },
       },
     })
     .pipe(fill);

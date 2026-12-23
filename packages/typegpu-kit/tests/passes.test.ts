@@ -79,6 +79,17 @@ const flatSurface = (_vertex: d.Infer<typeof Flat>) => {
 };
 const flat = { Vertex: Flat, at: flatAt, pixelOf: flatSurface, color: shaded, draw: () => {} };
 
+/** Writes zero motion, blended as given. */
+const quiet = (blend?: GPUBlendState) =>
+  passes.output(d.vec2f, {
+    ...(blend && { blend }),
+    write: () => {
+      'use gpu';
+      return d.vec2f();
+    },
+  });
+const motionOf = (pass: passes.Description) => stagesOf(pass, flat).targets.motion;
+
 const quarter = () => {
   'use gpu';
   return d.f32(0.25);
@@ -183,6 +194,30 @@ describe('pass stages', () => {
     const instead = compiled(root, stagesOf(pass.instead(pass.outputs.motion, still), flat));
     expect(instead).toContain('0.125');
     expect(instead).not.toContain('motion_0');
+  });
+
+  it("blends a target as its plan says, or else as the drawing's writer does", () => {
+    const { root } = recordingRoot();
+    const { screen } = scene(root);
+    const { add, over } = pipelines.blend;
+    const plan = (blend?: GPUBlendState) =>
+      passes.create(root, {
+        color: screen.hdr,
+        outputs: { motion: { target: screen.motion, write: quiet(over), ...(blend && { blend }) } },
+      });
+    const format = 'rg16float';
+
+    const own = plan();
+    const { motion: ref } = own.outputs;
+    expect(own.state.targets.motion).toEqual({ format, blend: over });
+    expect(motionOf(own)).toEqual({ format, blend: over });
+    expect(motionOf(own.instead(ref, quiet(add)))).toEqual({ format, blend: add });
+    expect(motionOf(own.instead(ref, quiet()))).toEqual({ format });
+    expect(motionOf(own.without(ref))).toEqual({ format, blend: over, writeMask: 0 });
+
+    const set = plan(add);
+    expect(set.state.targets.motion).toEqual({ format, blend: add });
+    expect(motionOf(set.instead(set.outputs.motion, quiet()))).toEqual({ format, blend: add });
   });
 
   it('builds depth alone without a fragment stage, unless a drawing writes its own depth', () => {

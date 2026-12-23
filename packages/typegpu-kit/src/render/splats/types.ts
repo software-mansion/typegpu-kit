@@ -11,7 +11,7 @@ import type * as cameras from '../../cameras.ts';
 import type { Frame } from '../../frames.ts';
 import type * as images from '../../images.ts';
 import * as passes from '../../passes.ts';
-import type * as pipelines from '../../pipelines.ts';
+import * as pipelines from '../../pipelines.ts';
 import type { Tone } from '../../post/tone.ts';
 import type { List, Live } from '../../table.ts';
 import type { Point } from '../shading.ts';
@@ -121,10 +121,11 @@ export type Seen = d.InferGPU<typeof Seen>;
 
 /**
  * Pass output writing splat coverage as a TAA reactive mask (`r`) so edited clouds avoid ghosting.
- * Set its `blend` to `pipelines.blend.over`, which builds up the coverage of splats that overlap.
+ * It blends, so the coverage of splats that overlap builds up.
  */
 export const reactive: passes.Output<{ readonly color: d.v4f }, unknown, 'float'> =
   /* @__PURE__ */ passes.output(d.vec4f, {
+    blend: pipelines.blend.over,
     write: (pixel: { readonly color: d.v4f }) => {
       'use gpu';
       return d.vec4f(pixel.color.w, 0, 0, pixel.color.w);

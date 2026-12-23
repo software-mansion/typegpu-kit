@@ -308,7 +308,10 @@ export function normalize(root: TgpuRoot, plan: Plan) {
   const state = {
     ...(out && {
       targets: Object.fromEntries(
-        attachments.map(({ key, format, blend }) => [key, { format, ...(blend && { blend }) }]),
+        attachments.map(({ key, format, write, blend = write?.blend }) => [
+          key,
+          { format, ...(blend && { blend }) },
+        ]),
       ),
     }),
     ...(deep && {

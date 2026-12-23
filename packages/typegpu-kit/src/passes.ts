@@ -120,6 +120,12 @@ export function output<
      * zero.
      */
     readonly clear?: d.InferGPU<V>;
+    /**
+     * Blends drawings over each other in the target, unless the plan gives the target its own
+     * `blend`. A drawing's `color` uses the drawing's `blend` instead. Default none, so the last
+     * drawing at a pixel replaces the others.
+     */
+    readonly blend?: GPUBlendState;
     readonly varyings?: C;
     readonly vary?: (current: X, previous: X) => Carried<C>;
     /**
@@ -146,6 +152,7 @@ export function output<
   const made: Written & Output<P, X, KindOf<V>> = {
     schema,
     clear: clearOf(spec.clear),
+    blend: spec.blend,
     unwritten: unwrittenOf(schema, spec.clear),
     varyings: spec.varyings,
     previous: spec.previous ?? false,
@@ -279,7 +286,8 @@ export type Plan = (
   readonly clearColor?: readonly [number, number, number, number] | GPUColor;
   /**
    * Attaches additional colour targets keyed by output name, with optional `write`, `resolve`,
-   * `blend` and `clearColor` per target. Default none.
+   * `blend` and `clearColor` per target. `blend` and `clearColor` default to those of `write`.
+   * Default none.
    */
   readonly outputs?: Readonly<
     Record<
