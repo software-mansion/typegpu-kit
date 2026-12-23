@@ -58,13 +58,15 @@ export function createRadixSorter<
   root: TgpuRoot,
   keys: TgpuBuffer<d.WgslArray<TKey>> & StorageFlag,
   options?: RadixSorterOptions<TKey, TValue>,
-): Sorter {
+): Sorter & { readonly kept: () => number } {
   const keyBuffer = keys as KeyBuffer;
   const valueBuffer = options?.values as ValueBuffer | undefined;
   const outKeys = (options?.out?.keys ?? keyBuffer) as KeyBuffer;
   const outValues = options?.out ? options.out.values : valueBuffer;
   const keyType = keyBuffer.dataType.elementType;
   const size = keyBuffer.dataType.elementCount;
+  const subgroups = options?.subgroups ?? true;
+  const skip = options?.skip;
   const { keyBits, sortKey } = normalizeKey(keyType, options ?? {});
 
   if (size === 0) {
@@ -85,7 +87,12 @@ export function createRadixSorter<
     }
   }
 
-  const schemas = makeRadixSchemas(keyType, sortKey, valueBuffer?.dataType.elementType);
+  const schemas = makeRadixSchemas(
+    keyType,
+    sortKey,
+    valueBuffer?.dataType.elementType,
+    options?.order,
+  );
   const numPasses = Math.ceil(keyBits / RADIX_BITS);
   const numTiles = Math.ceil(size / TILE_SIZE);
   const tileDispatch = decomposeWorkgroups(numTiles);
@@ -94,7 +101,10 @@ export function createRadixSorter<
     (valueBuffer !== undefined && outValues?.buffer === valueBuffer.buffer);
   const endsInTemp = aliasesInput && numPasses % 2 === 1;
 
-  const histBuffer = root.createBuffer(d.arrayOf(d.u32, numTiles * RADIX_SIZE)).$usage('storage');
+  const histSize = numTiles * RADIX_SIZE;
+  const histBuffer = root
+    .createBuffer(d.arrayOf(d.u32, skip === undefined ? histSize : histSize + 1))
+    .$usage('storage');
   const tempKeys = root.createBuffer(d.arrayOf(keyType, size)).$usage('storage') as KeyBuffer;
   const tempValues =
     valueBuffer &&
@@ -106,14 +116,20 @@ export function createRadixSorter<
     owned.push(tempValues);
   }
 
-  const scanPlan = createPrefixScan(root, histBuffer, { operation: std.add, identityElement: 0 });
+  const scanPlan = createPrefixScan(root, histBuffer, {
+    operation: std.add,
+    identityElement: 0,
+    subgroups,
+  });
 
   const histBg = root.createBindGroup(histLayout, { hist: histBuffer });
   const countPipeline = root
-    .createComputePipeline({ compute: makeCountKernel(schemas, size, numTiles) })
+    .createComputePipeline({
+      compute: makeCountKernel(schemas, { elementCount: size, numTiles, subgroups, skip }),
+    })
     .with(histBg);
   const scatterPipeline = root
-    .createComputePipeline({ compute: makeScatterKernel(schemas, size, numTiles) })
+    .createComputePipeline({ compute: makeScatterKernel(schemas, size, numTiles, skip) })
     .with(histBg);
 
   function ioBindGroups(
@@ -168,9 +184,18 @@ export function createRadixSorter<
     ...scan.pipelines,
   ];
 
+  const hist = histBuffer.as('readonly');
+  const skips = skip !== undefined;
+
+  function kept(): number {
+    'use gpu';
+    return skips ? (hist.$[histSize] as number) : d.u32(size);
+  }
+
   return {
     size,
     pipelines,
+    kept,
 
     initSync(): void {
       for (const pipeline of pipelines) {

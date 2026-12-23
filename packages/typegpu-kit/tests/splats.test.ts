@@ -481,6 +481,51 @@ describe('splats.stream on recordingRoot', () => {
     world.destroy();
   });
 
+  it('spends its budget on files that fit the pool, counting only leaves in view', async () => {
+    const { root } = recordingRoot();
+    const { view } = stage(root, 64, 12);
+    // Eight leaves in view, each with a fine file of four pages, share a middle file of two. Every
+    // fine file would fit the budget, but only three fit the pool. Eight more are behind the camera
+    const P = 4096;
+    const names = ['coarse/', 'mid/', ...Array.from({ length: 8 }, (_, i) => `${i}/`)];
+    const meta: splats.LodMeta = {
+      lodLevels: 3,
+      filenames: names.map((dir) => `${dir}meta.json`),
+      tree: {
+        bound: { min: [-4, -1, -101], max: [4, 1, 1] },
+        children: Array.from({ length: 8 }, (_, i) => [
+          {
+            bound: { min: [i - 4, -0.5, -0.5], max: [i - 3, 0.5, 0.5] },
+            lods: {
+              '0': { file: 2 + i, offset: 4 * P - 3000, count: 3000 },
+              '1': { file: 1, offset: i * 1000, count: 1000 },
+              '2': { file: 0, offset: i * 32, count: 32 },
+            },
+          },
+          {
+            bound: { min: [-1, -1, -101], max: [1, 1, -100] },
+            lods: { '2': { file: 0, offset: 256 + i * 480, count: 480 } },
+          },
+        ]).flat(),
+      },
+    };
+    const sizes = [P, 2 * P, ...Array.from({ length: 8 }, () => 4 * P)];
+    const files = serve(Object.fromEntries(names.map((dir, i) => [dir, sog(sizes[i]!)])));
+    const world = splats.stream(root, splats.readLod(meta, files.load, files), {
+      camera: view,
+      capacity: 8 * P,
+    });
+    const loop = frames.create(root, (frame) => void world.update(frame));
+    await settle(loop, 60);
+    expect([world.levels, world.loading]).toEqual([[9000, 5000, 3840], 0]);
+    // Less than the coarsest level holds, but room for two of the leaves in view
+    world.setBudget(2300);
+    await settle(loop, 60);
+    expect(world.levels).toEqual([0, 2000, 6 * 32 + 3840]);
+    loop.destroy();
+    world.destroy();
+  });
+
   it('refines from files larger than its capacity', async () => {
     const { root } = recordingRoot();
     const { view } = stage(root);

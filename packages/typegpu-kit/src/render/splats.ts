@@ -1,6 +1,6 @@
 /*
- * Portions of the SOG GPU decode, octagon expansion and radix-sorted splat projection are
- * adapted from TypeGPU's Gaussian splatting example (feat/gaussian-splatting@135004078).
+ * Portions of the SOG GPU decode and radix-sorted splat projection are adapted from
+ * TypeGPU's Gaussian splatting example (feat/gaussian-splatting@135004078).
  *
  * MIT License — Copyright (c) 2025 Software Mansion <swmansion.com>
  */
@@ -20,7 +20,8 @@
  * @binds 6 storage, 3 uniform: the projection kernel for `create` and `stream` (up to 3 source or
  * block buffers plus projected, keys and order; camera, cloud settings and view uniforms)
  * @binds 7 storage, 3 uniform: the projection kernel for `from` with a host+device table and live
- * list (up to 4 table/list buffers plus projected, keys and order)
+ * list (up to 4 table/list buffers plus projected, keys and order). `order` is a buffer of its own
+ * only above `sorter.MAX_ORDER` splats; below it the kernels bind one storage buffer less
  * @binds 3 storage, 1 uniform: SOG decode pass in `create` and `stream.update` (with 7 sampled
  * plane textures)
  * @binds 5 storage, 1 uniform: `sorter` radix scatter inside `sort(pass)`
@@ -33,7 +34,7 @@
  * @records `stream.update(frame)` records at most one SOG decode compute pass into `frame.encoder`
  * when a fetched unit arrives. `sort(pass)` records a projection per member, one 16-bit radix
  * sort and one count dispatch per enabled colour description. `drawing` records one indirect draw
- * of 8 vertices per visible splat in a colour pass, and one instanced 4-vertex draw per active
+ * of 4 vertices per visible splat in a colour pass, and one instanced 4-vertex draw per active
  * splat in a depth-only pass.
  */
 
@@ -143,18 +144,6 @@ const SH_C3_4 = -0.4570457994644658;
 const SH_C3_5 = 1.445305721320277;
 const SH_C3_6 = -0.5900435899266435;
 
-/** Circumscribed octagon triangle strip (saves 17.2% area over an enclosing quad). */
-const OCTAGON = /* @__PURE__ */ tgpu.const(d.arrayOf(d.vec2f, 8), [
-  d.vec2f(1 - Math.SQRT2, -1),
-  d.vec2f(Math.SQRT2 - 1, -1),
-  d.vec2f(-1, 1 - Math.SQRT2),
-  d.vec2f(1, 1 - Math.SQRT2),
-  d.vec2f(-1, Math.SQRT2 - 1),
-  d.vec2f(1, Math.SQRT2 - 1),
-  d.vec2f(1 - Math.SQRT2, 1),
-  d.vec2f(Math.SQRT2 - 1, 1),
-]);
-
 const QUAD = /* @__PURE__ */ tgpu.const(d.arrayOf(d.vec2f, 4), [
   d.vec2f(-1, -1),
   d.vec2f(1, -1),
@@ -170,11 +159,6 @@ const DrawArgs = /* @__PURE__ */ d.struct({
 });
 
 const ViewInfo = /* @__PURE__ */ d.struct({ viewport: d.vec2f, activeCount: d.u32 });
-
-const countLayout = /* @__PURE__ */ tgpu.bindGroupLayout({
-  keys: { storage: d.arrayOf(d.u32), access: 'readonly' },
-  args: { storage: DrawArgs, access: 'mutable' },
-});
 
 const alwaysAlive = () => {
   'use gpu';
@@ -412,27 +396,6 @@ function makeShEvaluator(
   };
 }
 
-/** Counts visible splats after the sort: the first key equal to `CULLED_KEY`, by binary search. */
-const countVisibleKernel = /* @__PURE__ */ tgpu.computeFn({ workgroupSize: [1] })(() => {
-  'use gpu';
-  let lo = d.u32(0);
-  let hi = countLayout.$.keys.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (countLayout.$.keys[mid]! < CULLED_KEY) {
-      lo = mid + 1;
-    } else {
-      hi = mid;
-    }
-  }
-  countLayout.$.args = DrawArgs({
-    vertexCount: 8,
-    instanceCount: lo,
-    firstVertex: 0,
-    firstInstance: 0,
-  });
-});
-
 function checkStorageLimit(root: TgpuRoot, bytes: number, what: string) {
   const { maxStorageBufferBindingSize, maxBufferSize } = root.device.limits;
   const limit = Math.min(maxStorageBufferBindingSize, maxBufferSize);
@@ -450,19 +413,25 @@ function buildColor(root: TgpuRoot, into: passes.Into, capacity: number, label?:
   }
   const projected = root.createBuffer(d.arrayOf(ProjectedSplat, capacity)).$usage('storage');
   const keys = root.createBuffer(d.arrayOf(d.u32, capacity)).$usage('storage');
-  const order = root.createBuffer(d.arrayOf(d.u32, capacity)).$usage('storage');
+  const ownOrder =
+    capacity > sorter.MAX_ORDER
+      ? root.createBuffer(d.arrayOf(d.u32, capacity)).$usage('storage')
+      : undefined;
+  const order = ownOrder ?? keys;
   const args = root
-    .createBuffer(DrawArgs, { vertexCount: 8, instanceCount: 0, firstVertex: 0, firstInstance: 0 })
+    .createBuffer(DrawArgs, { vertexCount: 4, instanceCount: 0, firstVertex: 0, firstInstance: 0 })
     .$usage('storage', 'indirect');
-  const sort = sorter.create(root, keys, {
-    values: order,
-    keyBits: KEY_BITS,
-    ...(label && { label: `${label}-sort` }),
+  const sort = ownOrder
+    ? sorter.create(root, keys, { values: ownOrder, keyBits: KEY_BITS, skip: CULLED_KEY })
+    : sorter.order(root, keys, { skip: CULLED_KEY });
+  const argsMut = args.as('mutable');
+  const countVisible = tgpu.computeFn({ workgroupSize: [1] })(() => {
+    'use gpu';
+    argsMut.$.instanceCount = sort.kept();
   });
   const countPipe = root
-    .createComputePipeline({ compute: countVisibleKernel })
+    .createComputePipeline({ compute: countVisible })
     .$name(label ? `${label}-count` : 'splats-count');
-  const countBg = root.createBindGroup(countLayout, { keys, args });
   const projRead = projected.as('readonly');
   const orderRead = order.as('readonly');
 
@@ -476,7 +445,7 @@ function buildColor(root: TgpuRoot, into: passes.Into, capacity: number, label?:
       at: (vertexIndex: number, instanceIndex: number) => {
         'use gpu';
         const p = projRead.$[orderRead.$[instanceIndex]!]!;
-        const c = OCTAGON.$[vertexIndex]!;
+        const c = QUAD.$[vertexIndex]!;
         const pos =
           p.center + std.unpack2x16float(p.axes.x) * c.x + std.unpack2x16float(p.axes.y) * c.y;
         return Corner({
@@ -508,7 +477,6 @@ function buildColor(root: TgpuRoot, into: passes.Into, capacity: number, label?:
     target: { projected, keys, order } satisfies GroupTarget,
     sort,
     countPipe,
-    countBg,
     warm: [sort, countPipe, renderPipe] as pipelines.Warmable[],
     draw(pass: TgpuRenderCommands) {
       pass.setPipeline(renderPipe);
@@ -516,7 +484,7 @@ function buildColor(root: TgpuRoot, into: passes.Into, capacity: number, label?:
     },
     destroy() {
       sort.destroy();
-      for (const buffer of [projected, keys, order, args]) buffer.destroy();
+      for (const buffer of [projected, keys, ownOrder, args]) buffer?.destroy();
     },
   };
 }
@@ -604,7 +572,6 @@ function buildGroup(
         }
         color.sort.sort(pass);
         pass.setPipeline(color.countPipe);
-        pass.setBindGroup(countLayout, color.countBg);
         pass.dispatchWorkgroups(1);
       }
     },
@@ -677,6 +644,7 @@ function buildCloud(
     });
     const projMut = target.projected.as('mutable');
     const keysMut = target.keys.as('mutable');
+    const ownOrder = target.order !== target.keys;
     const orderMut = target.order.as('mutable');
     const reversed = into.reversed;
     let last = [-1, -1, -1];
@@ -691,7 +659,7 @@ function buildCloud(
       const slot = offset + idx;
       // Every slot is rewritten so the sort never sees a stale key from an earlier frame
       keysMut.$[slot] = CULLED_KEY;
-      orderMut.$[slot] = slot;
+      if (ownOrder) orderMut.$[slot] = slot;
       const vi = viewInfo.$;
       if (idx >= vi.activeCount) return;
 

@@ -368,9 +368,9 @@ export interface StreamOptions extends Omit<Options, 'edit'> {
   /** CPU camera view supplying the frustum and eye position for LOD selection. */
   readonly camera: cameras.CpuView;
   /**
-   * The most splats leaves refine up to. The coarsest level always draws, and fades between levels
-   * add up to a quarter. The resident pool holds twice this and the largest file, or more where
-   * files are large, within device storage limits.
+   * The most splats in view that leaves refine up to. The coarsest level always draws, off screen
+   * outside this count, and fades between levels add up to a quarter. The resident pool holds
+   * twice this and the largest file, or more where files are large, within device storage limits.
    */
   readonly capacity: number;
   /**
@@ -472,8 +472,8 @@ export interface Streamed extends Splats {
    */
   update(frame: Frame): boolean;
   /**
-   * Sets how many splats leaves refine up to, at most the `capacity` option. The coarsest level
-   * always draws.
+   * Sets how many splats in view leaves refine up to, at most the `capacity` option. The coarsest
+   * level always draws.
    */
   setBudget(count: number): void;
   /** Splats currently active in the drawn block table. */

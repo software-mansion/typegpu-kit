@@ -30,6 +30,7 @@ export function makeRadixSchemas(
   keyType: RadixKeyType,
   key: (v: number) => number,
   valueType?: d.AnyWgslData,
+  order = false,
 ) {
   const ioLayout = tgpu.bindGroupLayout({
     src: { storage: d.arrayOf(keyType), access: 'readonly' },
@@ -46,6 +47,15 @@ export function makeRadixSchemas(
 
   function writeOutput(key: number, srcIdx: number, dstIdx: number) {
     'use gpu';
+    if (order) {
+      // The first pass has used the low byte, so the index fits above the next one
+      ioLayout.$.dst[dstIdx] = std.select(
+        (srcIdx << 8) | ((key >>> 8) & 255),
+        key >>> 8,
+        shiftLayout.$.shift !== 0,
+      );
+      return;
+    }
     ioLayout.$.dst[dstIdx] = key;
     if (hasPayload) {
       valuesLayout.$.dstVals[dstIdx] = std.copy(valuesLayout.$.srcVals[srcIdx]);
@@ -57,8 +67,43 @@ export function makeRadixSchemas(
     ioLayout,
     valuesLayout,
     writeOutput,
-    digitFn: makeDigitFn(key),
+    digitFn: order
+      ? (v: number, _shift: number) => {
+          'use gpu';
+          return v & 255;
+        }
+      : makeDigitFn(key),
   };
 }
 
 export type RadixSchemas = ReturnType<typeof makeRadixSchemas>;
+
+/**
+ * Decides which elements a pass reads. With `skip`, the first pass leaves that key out, and the
+ * number of the others lands after the tiles' counts, where the scan sums them. Later passes stop
+ * there.
+ */
+export function makeReads(elementCount: number, numTiles: number, skip: number | undefined) {
+  const skips = skip !== undefined;
+  const skipped = skip ?? 0;
+  const keptIndex = numTiles * RADIX_SIZE;
+
+  function limit(shift: number): number {
+    'use gpu';
+    let end = d.u32(elementCount);
+    if (skips) {
+      if (shift > 0) {
+        end = histLayout.$.hist[keptIndex] as number;
+      }
+    }
+    return end;
+  }
+
+  function keeps(key: number): boolean {
+    'use gpu';
+    // Later passes hold only kept elements, and an index packed by `order` can equal the skipped key
+    return skips ? shiftLayout.$.shift !== 0 || key !== skipped : true;
+  }
+
+  return { needsBoundsCheck: skips || elementCount % TILE_SIZE !== 0, limit, keeps };
+}

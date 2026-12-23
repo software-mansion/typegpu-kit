@@ -25,6 +25,18 @@ export interface RadixSorterOptions<
    * map of the key type. Composes with `direction` and `keyBits`
    */
   key?: (key: number) => number;
+  /** Uses subgroups when the root has the `subgroups` feature. Defaults to true */
+  subgroups?: boolean;
+  /**
+   * Raw key whose elements are left out. The others sort to the front of the output, and the
+   * sorter's `kept` reads their number
+   */
+  skip?: number;
+  /**
+   * Sorts `u32` keys by their low 16 bits and leaves the index each came from in its place, for
+   * up to 2^24 elements. It ignores the options that shape keys and takes no `values`
+   */
+  order?: boolean;
   /**
    * Payload buffer reordered alongside the keys, e.g. indices into another data structure.
    * Must have the same element count as the key buffer.
