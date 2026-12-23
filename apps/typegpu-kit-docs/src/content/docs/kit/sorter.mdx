@@ -44,7 +44,7 @@ Keys are `u32`, `i32` or `f32`, sorted eight bits a pass, so `keyBits` sets the 
 
 ## Payload and outputs
 
-`values` moves with the keys, usually each key's row index. The sort runs in place, or with `out` into other buffers, which also saves the copy back after an odd number of passes. `sort(pass)` records a count, scan and scatter per eight bits with its own pipelines, after the kernel that writes the keys.
+`values` moves with the keys, usually each key's row index. The sort runs in place, or with `out` into other buffers, which also saves the copy back after an odd number of passes. `sort(pass)` records a count, scan and scatter per eight bits with its own pipelines, after the kernel that writes the keys. Its counts and scans use subgroups on a root made with `optionalFeatures: ['subgroups']` where the device has them.
 
 ## Limits
 

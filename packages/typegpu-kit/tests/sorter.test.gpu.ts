@@ -34,7 +34,7 @@ async function expectSorted(
 it('sorts u32 keys in place with their payload, keeping ties in order', async () =>
   // Three passes of eight bits end in the scratch copy, which copies back
   expectSorted(
-    await gpuRoot(),
+    await gpuRoot({ optionalFeatures: ['subgroups'] }),
     d.u32,
     Array.from({ length: COUNT }, (_, i) => (i * 7919) % 613),
     { keyBits: 24 },

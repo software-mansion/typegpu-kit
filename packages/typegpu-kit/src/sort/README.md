@@ -1,7 +1,7 @@
 # Radix sort (vendored)
 
-Copied from TypeGPU's `packages/typegpu-algorithm/src` at `717142f23`. Edit only for compiler or platform compatibility, or for a performance change recorded below. `sorter.ts` publishes the radix sort; change the kit's API there, not here.
+Copied from TypeGPU's `packages/typegpu-algorithm/src` at `271d2310f`, the head of [TypeGPU #3629](https://github.com/software-mansion/TypeGPU/pull/3629), which uses subgroups on a root that has them. Edit only for compiler or platform compatibility, or for a performance change recorded below. `sorter.ts` publishes the radix sort; change the kit's API there, not here.
 
 ## Local differences
 
-- `runPass.ts` sets each pipeline on a TypeGPU pass with `setPipeline` in place of `pipeline.with(pass)`, which made an object per dispatch.
+- `pipelines` on a sorter and a scan lists their pipelines, which `sorter.initAsync` hands to the kit's compiler.
