@@ -87,7 +87,12 @@ export function createRadixSorter<
     }
   }
 
-  const schemas = makeRadixSchemas(keyType, sortKey, valueBuffer?.dataType.elementType);
+  const schemas = makeRadixSchemas(
+    keyType,
+    sortKey,
+    valueBuffer?.dataType.elementType,
+    options?.order,
+  );
   const numPasses = Math.ceil(keyBits / RADIX_BITS);
   const numTiles = Math.ceil(size / TILE_SIZE);
   const tileDispatch = decomposeWorkgroups(numTiles);

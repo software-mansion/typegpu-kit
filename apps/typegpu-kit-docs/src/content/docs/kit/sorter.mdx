@@ -46,6 +46,8 @@ Keys are `u32`, `i32` or `f32`, sorted eight bits a pass, so `keyBits` sets the 
 
 `values` moves with the keys, usually each key's row index. The sort runs in place, or with `out` into other buffers, which also saves the copy back after an odd number of passes. `sort(pass)` records a count, scan and scatter per eight bits with its own pipelines, after the kernel that writes the keys. Its counts and scans use subgroups on a root made with `optionalFeatures: ['subgroups']` where the device has them.
 
+When 16 bits are enough and all you need is the order, `sorter.order(root, keys)` sorts up to `sorter.MAX_ORDER` `u32` keys by their low 16 bits and leaves each key's old index in its place. It takes half the memory, and no kernel writes the indices. `splats` draws by such an order.
+
 ## Limits
 
 - Every sort reads the whole buffer. Give culled or unused slots one key and pass it as `skip`: later passes read only the others, and `kept()` counts them for an indirect draw. Or give unused slots a key that sorts last, as [`grid.radix`](/kit/grid/#choosing-a-binning) does.

@@ -104,3 +104,25 @@ it.each([
     expect((await values.read()).slice(0, expected.length)).toEqual(expected);
   }
 });
+
+it('orders keys into the indices they came from, also when a packed index equals the skipped key', async () => {
+  const root = await gpuRoot();
+  const inputs = Array.from({ length: COUNT }, (_, i) =>
+    i % 7 === 0 ? 0xffff : 0x50000 | ((i * 13) % 521),
+  );
+  // Index 255 packs with this key's high byte into 0xffff
+  inputs[255] = 0xfffe;
+  const keys = root.createBuffer(d.arrayOf(d.u32, COUNT), inputs).$usage('storage');
+  using sort = sorter.order(root, keys, { skip: 0xffff });
+  const encoder = root.createCommandEncoder();
+  const pass = encoder.beginComputePass();
+  sort.sort(pass);
+  pass.end();
+  encoder.submit();
+
+  const expected = inputs
+    .map((_, i) => i)
+    .filter((i) => inputs[i] !== 0xffff)
+    .toSorted((a, b) => (inputs[a]! & 0xffff) - (inputs[b]! & 0xffff));
+  expect((await keys.read()).slice(0, expected.length)).toEqual(expected);
+});

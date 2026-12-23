@@ -33,6 +33,11 @@ export interface RadixSorterOptions<
    */
   skip?: number;
   /**
+   * Sorts `u32` keys by their low 16 bits and leaves the index each came from in its place, for
+   * up to 2^24 elements. It ignores the options that shape keys and takes no `values`
+   */
+  order?: boolean;
+  /**
    * Payload buffer reordered alongside the keys, e.g. indices into another data structure.
    * Must have the same element count as the key buffer.
    */

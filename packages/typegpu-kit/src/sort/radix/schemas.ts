@@ -30,6 +30,7 @@ export function makeRadixSchemas(
   keyType: RadixKeyType,
   key: (v: number) => number,
   valueType?: d.AnyWgslData,
+  order = false,
 ) {
   const ioLayout = tgpu.bindGroupLayout({
     src: { storage: d.arrayOf(keyType), access: 'readonly' },
@@ -46,6 +47,15 @@ export function makeRadixSchemas(
 
   function writeOutput(key: number, srcIdx: number, dstIdx: number) {
     'use gpu';
+    if (order) {
+      // The first pass has used the low byte, so the index fits above the next one
+      ioLayout.$.dst[dstIdx] = std.select(
+        (srcIdx << 8) | ((key >>> 8) & 255),
+        key >>> 8,
+        shiftLayout.$.shift !== 0,
+      );
+      return;
+    }
     ioLayout.$.dst[dstIdx] = key;
     if (hasPayload) {
       valuesLayout.$.dstVals[dstIdx] = std.copy(valuesLayout.$.srcVals[srcIdx]);
@@ -57,7 +67,12 @@ export function makeRadixSchemas(
     ioLayout,
     valuesLayout,
     writeOutput,
-    digitFn: makeDigitFn(key),
+    digitFn: order
+      ? (v: number, _shift: number) => {
+          'use gpu';
+          return v & 255;
+        }
+      : makeDigitFn(key),
   };
 }
 
@@ -86,7 +101,8 @@ export function makeReads(elementCount: number, numTiles: number, skip: number |
 
   function keeps(key: number): boolean {
     'use gpu';
-    return skips ? key !== skipped : true;
+    // Later passes hold only kept elements, and an index packed by `order` can equal the skipped key
+    return skips ? shiftLayout.$.shift !== 0 || key !== skipped : true;
   }
 
   return { needsBoundsCheck: skips || elementCount % TILE_SIZE !== 0, limit, keeps };

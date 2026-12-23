@@ -83,7 +83,36 @@ export function create<K extends Key, V extends d.AnyWgslData = d.AnyWgslData>(
   keys: Storage<K>,
   options: Options<K, V> = {},
 ): Sorter {
-  const radix = createRadixSorter(root, keys, options);
+  return wrap(createRadixSorter(root, keys, options));
+}
+
+/** The most keys `order` sorts, since it packs an index into 24 bits. */
+export const MAX_ORDER = 2 ** 24;
+
+/**
+ * Creates a stable sort of `u32` keys by their low 16 bits that leaves the index each came from in
+ * its place, such as the order to draw rows in. It takes half the memory of `create` with those
+ * indices as `values`, and no kernel has to write them.
+ *
+ * @param keys the buffer to sort, of at most `MAX_ORDER` keys, with `storage` usage. Write every
+ * key again before the next sort
+ * @returns a sorter you destroy
+ */
+export function order(
+  root: TgpuRoot,
+  keys: Storage<d.U32>,
+  options: Pick<Options, 'skip'> = {},
+): Sorter {
+  const count = keys.dataType.elementCount;
+  if (count > MAX_ORDER) {
+    throw new RangeError(
+      `sorter: \`order\` sorts up to ${MAX_ORDER} keys, not ${count}. Use \`create\` with the indices as \`values\`.`,
+    );
+  }
+  return wrap(createRadixSorter(root, keys, { ...options, keyBits: 16, order: true }));
+}
+
+function wrap(radix: ReturnType<typeof createRadixSorter>): Sorter {
   const destroy = () => radix.destroy();
   return {
     sort: (pass) => radix.run({ pass }),
