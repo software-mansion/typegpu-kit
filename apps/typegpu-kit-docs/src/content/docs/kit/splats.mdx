@@ -221,7 +221,7 @@ Fill rate dominates: cost grows with covered screen area and overlap, so a close
 
 <Deep title="Projection, storage and conversion">
 
-- **Projection and sort** Each `sort(pass)` dispatches one projection per member, a 16-bit log-depth radix sort through [`sorter`](/kit/sorter/), and an indirect draw of 8-vertex octagons. The plateau falloff reaches zero at `√8 ≈ 2.83σ`, and opacity above 1, up to 1.5625 in SOG v3, widens a solid core.
+- **Projection and sort** Each `sort(pass)` dispatches one projection per member, a 16-bit log-depth radix sort of the visible splats through [`sorter`](/kit/sorter/), and an indirect draw of quads. The plateau falloff reaches zero at `√8 ≈ 2.83σ`, and opacity above 1, up to 1.5625 in SOG v3, widens a solid core.
 - **TAA** Write `splats.reactive` as an extra output of the splat pass, with `blend: pipelines.blend.over`, and give that target to [`taa`](/kit/taa/)'s `reactive` option for animated or edited clouds.
 - **Storage** A splat takes a 40 B `PackedSplat` and 0, 12, 24 or 48 B of `u8` harmonics for degrees 0 to 3, and each projected slot 48 B.
 - **Bindings** Projection binds 4 to 6 storage buffers and 3 uniforms for `create` and `stream`, leaving 2 to 4 of the 8 storage slots WebGPU guarantees for hooks. `from` binds up to 7, leaving at least 1, so its `shade` can't also read [`lamps`](/kit/lighting/) when it draws a `list`. Draws bind 2.
