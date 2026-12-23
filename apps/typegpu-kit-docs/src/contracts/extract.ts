@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { basename, dirname, join, relative } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path/posix';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import {
@@ -56,7 +56,11 @@ const SUBMITS = new Set(['submit', 'generateMipmaps']);
 const mentions = (text: string, noun: string) =>
   new RegExp(`\\b${noun.replace(' ', '\\s+')}s?\\b`, 'i').test(text);
 
-export const repoRoot = fileURLToPath(new URL('../../../../', import.meta.url));
+/** With forward slashes on Windows too, as TypeScript names files. */
+export const repoRoot = fileURLToPath(new URL('../../../../', import.meta.url)).replaceAll(
+  '\\',
+  '/',
+);
 
 /** What the contracts are read from. */
 export interface Workspace {
@@ -2114,7 +2118,7 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
       package: module.pkg.package,
       namespace: module.namespace,
       specifier: module.specifier,
-      file: relative(module.pkg.dir, module.file).split('\\').join('/'),
+      file: relative(module.pkg.dir, module.file),
       summary: analysis.summary,
       factories: factoriesOf(module, analysis, say),
       ...analysis.groups,

@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path/posix';
 import ts from 'typescript';
 import type { ModuleContract } from './contract.ts';
 
@@ -107,7 +107,7 @@ interface Read {
 /** The `.ts` file a relative specifier names, if any. */
 function resolveRelative(from: string, specifier: string) {
   if (!specifier.startsWith('.')) return undefined;
-  const path = resolve(dirname(from), specifier);
+  const path = join(dirname(from), specifier);
   return [path, `${path}.ts`, `${path}.tsx`, join(path, 'index.ts')].find(
     (each) => /\.tsx?$/.test(each) && existsSync(each) && statSync(each).isFile(),
   );
