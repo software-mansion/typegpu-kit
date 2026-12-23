@@ -416,24 +416,34 @@ export const GROUP_MEMBER = /* @__PURE__ */ Symbol('typegpu-kit:splats-group-mem
 
 type Storage<T extends d.AnyWgslData> = TgpuBuffer<d.WgslArray<T>> & StorageFlag;
 
+/** @internal What a cloud without hooks projects from that can change, packed to compare. */
+export const Inputs = /* @__PURE__ */ d.arrayOf(d.vec4f, 11);
+
 /** @hidden */
 export interface GroupTarget {
   readonly projected: Storage<typeof ProjectedSplat>;
   readonly keys: Storage<d.U32>;
   readonly order: Storage<d.U32>;
+  /** Each member's dispatch size, whose y is 0 in a frame that keeps the last order. */
+  readonly work: Storage<d.Vec3u>;
+  /** Each member's inputs in the last frame. */
+  readonly seen: Storage<typeof Inputs>;
 }
 
 /** @hidden */
 export interface GroupProjection {
   readonly pipeline: TgpuComputePipeline;
-  readonly groups: number;
+  /** Compares what the projection reads with the last frame's and sets every member's `work`. */
+  readonly watch: TgpuComputePipeline;
   place(): void;
 }
 
 /** @hidden */
 export interface GroupMember {
   readonly capacity: number;
-  project(into: passes.Into, target: GroupTarget, offset: number): GroupProjection;
+  /** Whether hooks or rows can change what the cloud draws without `watch` seeing it. */
+  readonly live: boolean;
+  project(into: passes.Into, target: GroupTarget, offset: number, index: number): GroupProjection;
 }
 
 /** Several clouds projected into one buffer and sorted together, blending in depth order. */
@@ -446,8 +456,9 @@ export interface Group extends Disposable {
    */
   readonly drawing: passes.Compound<d.Infer<typeof Seen>, d.Infer<typeof Corner>>;
   /**
-   * Projects, shades and sorts splats for every enabled colour description. Skip it only while the
-   * camera, target size, settings and everything the hooks read hold still.
+   * Projects, shades and sorts splats for every enabled colour description. Call it every frame:
+   * while the camera, target size, settings and stream hold still it keeps the last order. With
+   * hooks or table rows in any member it always runs, so skip it while what they read holds still.
    */
   sort(pass: TgpuComputePass): void;
   /** Compiles projection, sort, count and draw pipelines. */

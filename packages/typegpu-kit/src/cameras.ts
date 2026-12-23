@@ -69,6 +69,9 @@ const defaultProject = (point: d.v3f) => {
 /** Projects a world point with the current matrix unless you supply a projection. */
 export const project: TgpuSlot<(world: d.v3f) => d.v4f> = /* @__PURE__ */ tgpu.slot(defaultProject);
 
+/** @internal Holds whether a pipeline replaces `project`, which can then read anything. */
+export const bent = /* @__PURE__ */ tgpu.comptime((): boolean => project.$ !== defaultProject);
+
 /** Returns a world point in clip space using the projection selected for this pipeline. */
 export const toClip = (point: d.v3f) => {
   'use gpu';

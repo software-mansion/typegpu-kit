@@ -560,6 +560,7 @@ export function createStreamState(
   /** The view, transform and budget the levels were last chosen for. */
   let chosenFor: number[] = [];
   let activeBlocks = 0;
+  let version = 0;
   let drawnSplats = 0;
   let residentSplats = 0;
   let frameCounter = 0;
@@ -882,6 +883,7 @@ export function createStreamState(
     // 4. Rebuild the block table when the selection or a fade changed: every current leaf first,
     // then whole outgoing fades only while they fit, so a fade never truncates a current leaf
     if (changed) {
+      version = (version + 1) & 0xffff;
       activeBlocks = 0;
       drawnSplats = 0;
       levelCounts.fill(0);
@@ -1032,6 +1034,10 @@ export function createStreamState(
     },
     get activeBlocks() {
       return activeBlocks;
+    },
+    /** Changes with the block table, and so with every splat it draws. */
+    get version() {
+      return version;
     },
     get drawn() {
       return drawnSplats;

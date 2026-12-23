@@ -3,12 +3,20 @@
  *
  * @module
  * @owns buffers, pipelines, bind groups: counts per 2 048 keys, a copy of the keys and payload to
- * sort through, and the scan of the counts
+ * sort through, and the scan of the counts. With `when`, one more pipeline and its dispatch sizes
  * @records `sort` in a compute pass after whatever writes the keys
  */
 
+import {
+  d,
+  std,
+  tgpu,
+  type StorageFlag,
+  type TgpuBuffer,
+  type TgpuComputePass,
+  type TgpuRoot,
+} from 'typegpu';
 import * as pipelines from './pipelines.ts';
-import type { d, StorageFlag, TgpuBuffer, TgpuComputePass, TgpuRoot } from 'typegpu';
 import { createRadixSorter } from './sort/index.ts';
 
 /** This type is the schema of a key: `u32`, `i32` or `f32`. */
@@ -52,6 +60,12 @@ export interface Options<K extends Key = Key, V extends d.AnyWgslData = d.AnyWgs
    * undefined. Default none.
    */
   readonly skip?: number;
+  /**
+   * Says on the GPU whether to sort. A sort it turns down costs next to nothing and leaves the last
+   * result and `kept` in place, for keys that change in some frames only. Default always.
+   * @gpu
+   */
+  readonly when?: () => boolean;
 }
 
 /** This type sorts a key buffer, with its payload, each time it records. */
@@ -83,7 +97,7 @@ export function create<K extends Key, V extends d.AnyWgslData = d.AnyWgslData>(
   keys: Storage<K>,
   options: Options<K, V> = {},
 ): Sorter {
-  return wrap(createRadixSorter(root, keys, options));
+  return wrap(root, createRadixSorter(root, keys, options), options.when);
 }
 
 /** The most keys `order` sorts, since it packs an index into 24 bits. */
@@ -101,7 +115,7 @@ export const MAX_ORDER = 2 ** 24;
 export function order(
   root: TgpuRoot,
   keys: Storage<d.U32>,
-  options: Pick<Options, 'skip'> = {},
+  { when, ...options }: Pick<Options, 'skip' | 'when'> = {},
 ): Sorter {
   const count = keys.dataType.elementCount;
   if (count > MAX_ORDER) {
@@ -109,15 +123,71 @@ export function order(
       `sorter: \`order\` sorts up to ${MAX_ORDER} keys, not ${count}. Use \`create\` with the indices as \`values\`.`,
     );
   }
-  return wrap(createRadixSorter(root, keys, { ...options, keyBits: 16, order: true }));
+  return wrap(root, createRadixSorter(root, keys, { ...options, keyBits: 16, order: true }), when);
 }
 
-function wrap(radix: ReturnType<typeof createRadixSorter>): Sorter {
-  const destroy = () => radix.destroy();
+type Radix = ReturnType<typeof createRadixSorter>;
+type Size = [x: number, y: number, z: number];
+
+/** Records the sort's dispatches with sizes a kernel sets to nothing while `when` is false. */
+function gate(root: TgpuRoot, radix: Radix, when: () => boolean) {
+  let each: (size: Size) => void;
+  let into: Pick<TgpuComputePass, 'setPipeline'> = { setPipeline() {} };
+  const pass = {
+    resourceType: 'compute-pass',
+    setPipeline: (pipeline) => into.setPipeline(pipeline),
+    dispatchWorkgroups: (x, y = 1, z = 1) => each([x, y, z]),
+  } as TgpuComputePass;
+
+  const found: Size[] = [];
+  each = (size) => found.push(size);
+  radix.run({ pass });
+
+  const count = found.length;
+  const Sizes = d.arrayOf(d.vec3u, count);
+  const sizes = tgpu.const(
+    Sizes,
+    found.map((size) => d.vec3u(...size)),
+  );
+  const args = root.createBuffer(Sizes).$usage('storage', 'indirect');
+  const argsMut = args.as('mutable');
+  const pipeline = root
+    .createComputePipeline({
+      compute: tgpu.computeFn({ workgroupSize: [1] })(() => {
+        'use gpu';
+        const runs = when();
+        for (let i = 0; i < count; i++) {
+          argsMut.$[i] = std.select(d.vec3u(), sizes.$[i]!, runs);
+        }
+      }),
+    })
+    .$name('sorter-when');
+
   return {
-    sort: (pass) => radix.run({ pass }),
+    pipeline,
+    sort(target: TgpuComputePass) {
+      target.setPipeline(pipeline);
+      target.dispatchWorkgroups(1);
+      let step = 0;
+      into = target;
+      each = () => target.dispatchWorkgroupsIndirect(args, 16 * step++);
+      radix.run({ pass });
+    },
+    destroy: () => args.destroy(),
+  };
+}
+
+function wrap(root: TgpuRoot, radix: Radix, when?: () => boolean): Sorter {
+  const gated = when && gate(root, radix, when);
+  const destroy = () => {
+    radix.destroy();
+    gated?.destroy();
+  };
+  return {
+    sort: gated?.sort ?? ((pass) => radix.run({ pass })),
     kept: radix.kept,
-    initAsync: (compile = pipelines.compile) => compile(radix.pipelines),
+    initAsync: (compile = pipelines.compile) =>
+      compile([...radix.pipelines, ...(gated ? [gated.pipeline] : [])]),
     destroy,
     [Symbol.dispose]: destroy,
   };

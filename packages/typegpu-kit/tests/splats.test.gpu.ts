@@ -603,6 +603,116 @@ describe('splat projection on Dawn GPU', () => {
   });
 });
 
+/** Draws two overlapping clouds in one group, and tells whether a frame projected them. */
+async function still(root: TgpuRoot, view: cameras.View, edits: splats.Options = {}) {
+  // Only the projection's dispatch sizes are rows of `vec3u` made beside it, one per member
+  const made: ReturnType<typeof root.createBuffer>[] = [];
+  const watched = new Proxy(root, {
+    get(target, key) {
+      const value = Reflect.get(target, key);
+      if (key !== 'createBuffer') return typeof value === 'function' ? value.bind(target) : value;
+      return (...args: Parameters<typeof root.createBuffer>) => {
+        const buffer = root.createBuffer(...args);
+        made.push(buffer);
+        return buffer;
+      };
+    },
+  });
+  const size = { width: SIZE, height: SIZE };
+  const screen = targets.create(root, size, { color: { format: 'rgba8unorm', sampled: true } });
+  screen.fit();
+  const pass = passes.create(watched, { camera: view, color: screen.color });
+  const clouds = [
+    splats.create(watched, cloudOf([-0.2, 0, 0.3, 0.2, 0, -0.3], [1, 0, 0, 0, 1, 0]), edits),
+    splats.create(watched, cloudOf([0, 0.2, 0], [0, 0, 1])),
+  ];
+  const both = splats.group(watched, clouds);
+  const drawn = pass.add(both.drawing);
+  const work = made.find(
+    ({ dataType }) => d.isWgslArray(dataType) && dataType.elementType === d.vec3u,
+  )!;
+  return {
+    size,
+    screen,
+    clouds,
+    async frame(outcome: 'submitted' | 'discarded' = 'submitted') {
+      screen.fit();
+      if (outcome === 'submitted') {
+        submit(root, both.sort, (frame) => pass.record(frame, [drawn]));
+      } else {
+        const compute = root.createCommandEncoder().beginComputePass();
+        both.sort(compute);
+        compute.end();
+      }
+      const texels = await readTexels(root, root.unwrap(screen.color.output), Uint8Array, 4);
+      const sizes = (await work.read()) as d.v3u[];
+      return { texels, projected: sizes.map((each) => each.y > 0) };
+    },
+  };
+}
+
+describe('splats at rest on Dawn GPU', () => {
+  it('projects and sorts again after every change it reads, and not between', async () => {
+    const root = await gpuRoot();
+    const view = look(root, SIZE, { fov: 0.8 });
+    const scene = await still(root, view);
+    const [a, b] = scene.clouds;
+    const other = root.createBuffer(splats.Settings, { ...splats.defaults, size: 0.5 });
+
+    let last = await scene.frame();
+    expect(last.projected).toEqual([true, true]);
+    const changes: [string, () => void][] = [
+      ['the camera', () => ((view.goal.yaw = 0.4), view.jump())],
+      ['one cloud of the group', () => b!.settings.patch({ position: d.vec3f(0.4, 0, 0) })],
+      ['opacity', () => a!.settings.patch({ opacity: 0.5 })],
+      ['settings written on the GPU', () => a!.settings.buffer.copyFrom(other)],
+      ['the size of the picture', () => Object.assign(scene.size, { width: SIZE / 2 })],
+    ];
+    for (const [what, change] of changes) {
+      const rest = await scene.frame();
+      expect(rest.projected, `before ${what}`).toEqual([false, false]);
+      expect(rest.texels, `before ${what}`).toEqual(last.texels);
+
+      change();
+      // A frame that never reaches the GPU leaves the work to the next one
+      await scene.frame('discarded');
+      last = await scene.frame();
+      expect(last.projected, what).toEqual([true, true]);
+      expect(last.texels, what).not.toEqual(rest.texels);
+    }
+  });
+
+  it('projects every frame under hooks and projections that can read anything', async () => {
+    const root = await gpuRoot();
+    const lift = root.createUniform(d.f32, 0);
+    const orbit = look(root, SIZE, { fov: 0.8 });
+    const bent = cameras.define({
+      current: () => {
+        'use gpu';
+        return orbit.uniform.$;
+      },
+      project: (world) => {
+        'use gpu';
+        return orbit.uniform.$.viewProjection * d.vec4f(world.x, world.y + lift.$, world.z, 1);
+      },
+    });
+    const edit = (splat: splats.Splat) => {
+      'use gpu';
+      const moved = splats.Splat(splat);
+      moved.position.y += lift.$;
+      return moved;
+    };
+    for (const scene of [await still(root, bent), await still(root, orbit, { edit })]) {
+      lift.write(0);
+      const before = await scene.frame();
+      lift.write(0.5);
+      const after = await scene.frame();
+      expect(after.projected).toEqual([true, true]);
+      expect(after.texels).not.toEqual(before.texels);
+    }
+  });
+});
+
 describe('splat groups and shading on Dawn GPU', () => {
   it.each([0, Math.PI])(
     'blends a group of interleaved clouds as one merged cloud, yaw %s',
