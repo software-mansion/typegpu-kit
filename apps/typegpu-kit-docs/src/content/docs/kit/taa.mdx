@@ -141,6 +141,7 @@ const screen = targets.create(root, surface, {
 });
 const { hdr: source, motion, depth } = screen;
 const camera = view;
+const aa = taa.create(root, { source, motion, depth, reactive: screen.reactive, camera });
 const scene = passes.create(root, {
   camera,
   color: source,
@@ -149,8 +150,8 @@ const scene = passes.create(root, {
     motion: { target: motion, write: taa.motion },
     reactive: { target: screen.reactive, write: reactive },
   },
+  jitter: aa.jitter,
 });
-const aa = taa.create(root, { source, motion, depth, reactive: screen.reactive, camera });
 ```
 
 0 accumulates as usual, and higher values remove that share of history, up to 0.9. The output's `blend` builds up the alpha of drawings that overlap. Draw opaque drawings first, through `scene.without(scene.outputs.reactive)`, so they write nothing. Additive glows such as `particles.glowingDisc` have an alpha of 0, so give them a writer of their brightest channel through `scene.instead(scene.outputs.reactive, write)`. With a spare source alpha, write the values there and set `reactive: 'alpha'` to bind no extra texture.
