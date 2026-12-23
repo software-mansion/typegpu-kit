@@ -219,7 +219,7 @@ Each `begin` rejects a shared texture that is also a colour, resolve or writable
 
 <Deep title="Defining custom outputs" id="outputs" tag="customizing">
 
-Each entry in `outputs` pairs a target with its `write`. `passes.output` makes a writer from a schema and a function of the pixel, with the value it clears to and the `blend` that combines drawings in the target. The entry's own `blend` and `clearColor` replace those:
+Each entry in `outputs` pairs a target with its `write`. `passes.output` makes a writer from a schema and a function of the pixel, with the value it clears to and the `blend` that combines drawings in the target. An entry can set its own `blend` and `clearColor` instead:
 
 ```ts twoslash
 import { d } from 'typegpu';

@@ -121,16 +121,19 @@ export type Seen = d.InferGPU<typeof Seen>;
 
 /**
  * Pass output writing splat coverage as a TAA reactive mask (`r`) so edited clouds avoid ghosting.
- * It blends, so the coverage of splats that overlap builds up.
+ * It blends, so the coverage of splats that overlap builds up. Give it a target that can blend,
+ * such as `r8unorm`; `r32float` needs the `float32-blendable` feature.
  */
 export const reactive: passes.Output<{ readonly color: d.v4f }, unknown, 'float'> =
-  /* @__PURE__ */ passes.output(d.vec4f, {
-    blend: pipelines.blend.over,
-    write: (pixel: { readonly color: d.v4f }) => {
-      'use gpu';
-      return d.vec4f(pixel.color.w, 0, 0, pixel.color.w);
-    },
-  });
+  // In a function, so bundlers drop the blend states along with an unused output
+  /* @__PURE__ */ (() =>
+    passes.output(d.vec4f, {
+      blend: pipelines.blend.over,
+      write: (pixel: { readonly color: d.v4f }) => {
+        'use gpu';
+        return d.vec4f(pixel.color.w, 0, 0, pixel.color.w);
+      },
+    }))();
 
 /**
  * Returns the shortest local axis of `splat` as a unit normal. Its sign follows the rotation alone;

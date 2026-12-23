@@ -81,11 +81,11 @@ const flat = { Vertex: Flat, at: flatAt, pixelOf: flatSurface, color: shaded, dr
 
 /** Writes zero motion, blended as given. */
 const quiet = (blend?: GPUBlendState) =>
-  passes.output(d.vec2f, {
+  passes.output(d.vec4f, {
     ...(blend && { blend }),
     write: () => {
       'use gpu';
-      return d.vec2f();
+      return d.vec4f();
     },
   });
 const motionOf = (pass: passes.Description) => stagesOf(pass, flat).targets.motion;

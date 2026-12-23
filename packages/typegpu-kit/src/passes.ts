@@ -122,8 +122,9 @@ export function output<
     readonly clear?: d.InferGPU<V>;
     /**
      * Blends drawings over each other in the target, unless the plan gives the target its own
-     * `blend`. A drawing's `color` uses the drawing's `blend` instead. Default none, so the last
-     * drawing at a pixel replaces the others.
+     * `blend`. A drawing's `color` uses the drawing's `blend` instead. The target's format must
+     * support blending, and a blend that reads source alpha needs a `schema` of four components.
+     * Default none, so the last drawing at a pixel replaces the others.
      */
     readonly blend?: GPUBlendState;
     readonly varyings?: C;

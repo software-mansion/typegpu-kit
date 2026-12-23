@@ -130,7 +130,10 @@ The [surface page](/kit/web/) draws the first frame on a React Native canvas, an
 
 ## Versions
 
-0.3.0 changes one thing that 0.2 programs may rely on: [`ao.create`](/kit/ao/) accumulates occlusion across frames by default. Call `reset()` on a camera cut, or pass `temporal: false` to use each frame alone. `ao.from` no longer takes `temporal`.
+0.3.0 changes two things that 0.2 programs may rely on:
+
+- [`ao.create`](/kit/ao/) accumulates occlusion across frames by default. Call `reset()` on a camera cut, or pass `temporal: false` to use each frame alone. `ao.from` no longer takes `temporal`.
+- [`splats.reactive`](/kit/splats/) blends, so splats that overlap build up. An `r32float` target for it needs the `float32-blendable` feature; `r8unorm` works everywhere.
 
 From 0.1, start with [Migrating to 0.2](/migrating-to-0-2/), which maps every import and change.
 
