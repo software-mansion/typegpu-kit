@@ -20,7 +20,8 @@
  * @binds 6 storage, 3 uniform: the projection kernel for `create` and `stream` (up to 3 source or
  * block buffers plus projected, keys and order; camera, cloud settings and view uniforms)
  * @binds 7 storage, 3 uniform: the projection kernel for `from` with a host+device table and live
- * list (up to 4 table/list buffers plus projected, keys and order)
+ * list (up to 4 table/list buffers plus projected, keys and order). `order` is a buffer of its own
+ * only above `sorter.MAX_ORDER` splats; below it the kernels bind one storage buffer less
  * @binds 3 storage, 1 uniform: SOG decode pass in `create` and `stream.update` (with 7 sampled
  * plane textures)
  * @binds 5 storage, 1 uniform: `sorter` radix scatter inside `sort(pass)`
@@ -412,16 +413,17 @@ function buildColor(root: TgpuRoot, into: passes.Into, capacity: number, label?:
   }
   const projected = root.createBuffer(d.arrayOf(ProjectedSplat, capacity)).$usage('storage');
   const keys = root.createBuffer(d.arrayOf(d.u32, capacity)).$usage('storage');
-  const order = root.createBuffer(d.arrayOf(d.u32, capacity)).$usage('storage');
+  const ownOrder =
+    capacity > sorter.MAX_ORDER
+      ? root.createBuffer(d.arrayOf(d.u32, capacity)).$usage('storage')
+      : undefined;
+  const order = ownOrder ?? keys;
   const args = root
     .createBuffer(DrawArgs, { vertexCount: 4, instanceCount: 0, firstVertex: 0, firstInstance: 0 })
     .$usage('storage', 'indirect');
-  const sort = sorter.create(root, keys, {
-    values: order,
-    keyBits: KEY_BITS,
-    skip: CULLED_KEY,
-    ...(label && { label: `${label}-sort` }),
-  });
+  const sort = ownOrder
+    ? sorter.create(root, keys, { values: ownOrder, keyBits: KEY_BITS, skip: CULLED_KEY })
+    : sorter.order(root, keys, { skip: CULLED_KEY });
   const argsMut = args.as('mutable');
   const countVisible = tgpu.computeFn({ workgroupSize: [1] })(() => {
     'use gpu';
@@ -482,7 +484,7 @@ function buildColor(root: TgpuRoot, into: passes.Into, capacity: number, label?:
     },
     destroy() {
       sort.destroy();
-      for (const buffer of [projected, keys, order, args]) buffer.destroy();
+      for (const buffer of [projected, keys, ownOrder, args]) buffer?.destroy();
     },
   };
 }
@@ -642,6 +644,7 @@ function buildCloud(
     });
     const projMut = target.projected.as('mutable');
     const keysMut = target.keys.as('mutable');
+    const ownOrder = target.order !== target.keys;
     const orderMut = target.order.as('mutable');
     const reversed = into.reversed;
     let last = [-1, -1, -1];
@@ -656,7 +659,7 @@ function buildCloud(
       const slot = offset + idx;
       // Every slot is rewritten so the sort never sees a stale key from an earlier frame
       keysMut.$[slot] = CULLED_KEY;
-      orderMut.$[slot] = slot;
+      if (ownOrder) orderMut.$[slot] = slot;
       const vi = viewInfo.$;
       if (idx >= vi.activeCount) return;
 
