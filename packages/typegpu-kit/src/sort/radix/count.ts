@@ -3,6 +3,8 @@ import { dispatchIn, flatWorkgroupIndex } from '../dispatch.ts';
 import {
   histLayout,
   KEYS_PER_THREAD,
+  makeReads,
+  RADIX_SIZE,
   type RadixSchemas,
   shiftLayout,
   TILE_SIZE,
@@ -14,14 +16,16 @@ interface CountOptions {
   elementCount: number;
   numTiles: number;
   subgroups?: boolean;
+  skip?: number | undefined;
 }
 
 export function makeCountKernel(
   schemas: RadixSchemas,
-  { elementCount, numTiles, subgroups = true }: CountOptions,
+  { elementCount, numTiles, subgroups = true, skip }: CountOptions,
 ) {
   const { ioLayout, digitFn } = schemas;
-  const needsBoundsCheck = elementCount % TILE_SIZE !== 0;
+  const { needsBoundsCheck, limit, keeps } = makeReads(elementCount, numTiles, skip);
+  const skips = skip !== undefined;
   const lastIndex = elementCount - 1;
 
   return tgpu.computeFn({
@@ -36,13 +40,16 @@ export function makeCountKernel(
 
     const tileBase = tileId * TILE_SIZE;
     const shift = shiftLayout.$.shift;
+    const end = limit(shift);
 
     for (const k of tgpu.unroll(std.range(KEYS_PER_THREAD))) {
       const globalIdx = tileBase + k * TILE_THREADS + localIdx;
       const loadIdx = needsBoundsCheck ? std.min(globalIdx, lastIndex) : globalIdx;
-      const digit = digitFn(ioLayout.$.src[loadIdx] as number, shift);
+      const key = ioLayout.$.src[loadIdx] as number;
+      const digit = digitFn(key, shift);
+      const inBounds = (needsBoundsCheck ? globalIdx < end : true) && keeps(key);
 
-      let count = std.select(d.u32(0), 1, needsBoundsCheck ? globalIdx < elementCount : true);
+      let count = std.select(d.u32(0), 1, inBounds);
       if (subgroups && std.extensionEnabled('subgroups')) {
         // Digits of high key bytes are often all equal, one atomic then replaces contended ones
         const allEqual = std.subgroupAll(digit === std.subgroupBroadcastFirst(digit));
@@ -58,5 +65,10 @@ export function makeCountKernel(
     histLayout.$.hist[localIdx * numTiles + tileId] = std.atomicLoad(
       wgHist.$[localIdx] as d.atomicU32,
     );
+    if (skips) {
+      if (shift === 0 && tileId === 0 && localIdx === 0) {
+        histLayout.$.hist[numTiles * RADIX_SIZE] = 0;
+      }
+    }
   });
 }

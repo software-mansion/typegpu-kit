@@ -28,6 +28,11 @@ export interface RadixSorterOptions<
   /** Uses subgroups when the root has the `subgroups` feature. Defaults to true */
   subgroups?: boolean;
   /**
+   * Raw key whose elements are left out. The others sort to the front of the output, and the
+   * sorter's `kept` reads their number
+   */
+  skip?: number;
+  /**
    * Payload buffer reordered alongside the keys, e.g. indices into another data structure.
    * Must have the same element count as the key buffer.
    */

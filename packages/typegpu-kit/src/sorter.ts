@@ -46,12 +46,23 @@ export interface Options<K extends Key = Key, V extends d.AnyWgslData = d.AnyWgs
    * @gpu
    */
   readonly key?: (key: number) => number;
+  /**
+   * Leaves out the elements with this key, such as culled ones, before `range` or `key` maps it.
+   * The others sort to the front, `kept` reads how many they are, and what follows them is
+   * undefined. Default none.
+   */
+  readonly skip?: number;
 }
 
 /** This type sorts a key buffer, with its payload, each time it records. */
 export interface Sorter {
   /** Records the sort into a compute pass. */
   sort(pass: TgpuComputePass): void;
+  /**
+   * Reads how many elements the last sort kept: all of them without `skip`.
+   * @gpu
+   */
+  readonly kept: () => number;
   /** Compiles the sort's pipelines. Calling it is optional. */
   initAsync(compile?: pipelines.Compile): Promise<void>;
   /** Destroys the buffers the sort made and keeps `keys` and its payload. */
@@ -76,6 +87,7 @@ export function create<K extends Key, V extends d.AnyWgslData = d.AnyWgslData>(
   const destroy = () => radix.destroy();
   return {
     sort: (pass) => radix.run({ pass }),
+    kept: radix.kept,
     initAsync: (compile = pipelines.compile) => compile(radix.pipelines),
     destroy,
     [Symbol.dispose]: destroy,

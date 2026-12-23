@@ -48,5 +48,5 @@ Keys are `u32`, `i32` or `f32`, sorted eight bits a pass, so `keyBits` sets the 
 
 ## Limits
 
-- Every sort covers the whole buffer, so give unused slots a key that sorts last, as [`grid.radix`](/kit/grid/#choosing-a-binning) does.
+- Every sort reads the whole buffer. Give culled or unused slots one key and pass it as `skip`: later passes read only the others, and `kept()` counts them for an indirect draw. Or give unused slots a key that sorts last, as [`grid.radix`](/kit/grid/#choosing-a-binning) does.
 - A sorter holds a second copy of keys and payload, and 1 KB of counts per 2 048 keys.

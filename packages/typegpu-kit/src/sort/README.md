@@ -5,3 +5,4 @@ Copied from TypeGPU's `packages/typegpu-algorithm/src` at `271d2310f`, the head 
 ## Local differences
 
 - `pipelines` on a sorter and a scan lists their pipelines, which `sorter.initAsync` hands to the kit's compiler.
+- `radix/` takes `skip`, a key whose elements the first pass leaves out, so later passes read only the others. Their number follows the tiles' counts, where the scan sums it, and `kept` reads it.

@@ -62,3 +62,32 @@ export function makeRadixSchemas(
 }
 
 export type RadixSchemas = ReturnType<typeof makeRadixSchemas>;
+
+/**
+ * Decides which elements a pass reads. With `skip`, the first pass leaves that key out, and the
+ * number of the others lands after the tiles' counts, where the scan sums them. Later passes stop
+ * there.
+ */
+export function makeReads(elementCount: number, numTiles: number, skip: number | undefined) {
+  const skips = skip !== undefined;
+  const skipped = skip ?? 0;
+  const keptIndex = numTiles * RADIX_SIZE;
+
+  function limit(shift: number): number {
+    'use gpu';
+    let end = d.u32(elementCount);
+    if (skips) {
+      if (shift > 0) {
+        end = histLayout.$.hist[keptIndex] as number;
+      }
+    }
+    return end;
+  }
+
+  function keeps(key: number): boolean {
+    'use gpu';
+    return skips ? key !== skipped : true;
+  }
+
+  return { needsBoundsCheck: skips || elementCount % TILE_SIZE !== 0, limit, keeps };
+}
