@@ -12,8 +12,8 @@
  * native pass compositing.
  *
  * @module
- * @submits setup Static SOG data in `create` decodes in one setup compute pass; its staging
- * textures and decode pipeline are freed there. `stream` never submits — it records decodes into
+ * @submits setup `create` bounds each run of 256 splats in a setup compute pass, after one that
+ * decodes static SOG data, whose staging textures and pipeline are freed there. `stream` never submits — it records decodes into
  * the caller's `frame.encoder` during `update(frame)`.
  * @allocates when a streamed chunk is larger than any before it: reusable staging textures and
  * their bind group in `stream.update(frame)`
@@ -47,6 +47,7 @@ import {
   tgpu,
   type StorageFlag,
   type TgpuBuffer,
+  type TgpuCommandEncoder,
   type TgpuComputePass,
   type TgpuRenderCommands,
   type TgpuRoot,
@@ -167,6 +168,58 @@ const ViewInfo = /* @__PURE__ */ d.struct({
   /** Changes with a stream's block table. */
   version: d.u32,
 });
+
+/** Whether a sphere, and `grow` around it, lies behind a plane. */
+const beyond = (plane: d.v4f, at: d.v4f, radius: number, grow: number) => {
+  'use gpu';
+  return std.dot(plane, at) + std.length(plane.xyz) * radius + grow < 0;
+};
+
+/** Bounds the visible splats of each run of `THREADS`, in the rows after the last splat. */
+function boundChunks(
+  root: TgpuRoot,
+  enc: TgpuCommandEncoder,
+  splats: TgpuBuffer<d.WgslArray<typeof PackedSplat>> & StorageFlag,
+  count: number,
+) {
+  const chunks = Math.ceil(count / THREADS);
+  const rows = splats.as('mutable');
+  const kernel = tgpu.computeFn({
+    workgroupSize: [64],
+    in: { gid: d.builtin.globalInvocationId },
+  })(({ gid }) => {
+    'use gpu';
+    if (gid.x >= chunks) return;
+    const first = gid.x * THREADS;
+    const end = std.min(first + THREADS, count);
+    let low = d.vec3f(1e30);
+    let high = d.vec3f(-1e30);
+    let scale = d.f32(0);
+    for (let i = first; i < end; i++) {
+      const s = unpackSplat(rows.$[i]!);
+      if (s.opacity <= 0) continue;
+      low = std.min(low, s.position);
+      high = std.max(high, s.position);
+      scale = std.max(scale, std.max(s.scale.x, std.max(s.scale.y, s.scale.z)));
+    }
+    const centre = (low + high) * 0.5;
+    let radius = d.f32(-1);
+    for (let i = first; i < end; i++) {
+      const s = unpackSplat(rows.$[i]!);
+      if (s.opacity > 0) radius = std.max(radius, std.distance(s.position, centre));
+    }
+    const out = count + gid.x;
+    rows.$[out]!.x = centre.x;
+    rows.$[out]!.y = centre.y;
+    rows.$[out]!.z = centre.z;
+    rows.$[out]!.sx = radius;
+    rows.$[out]!.sy = scale;
+  });
+  const pass = enc.beginComputePass({ label: 'splats-bounds' });
+  pass.setPipeline(root.createComputePipeline({ compute: kernel }).$name('splats-bounds'));
+  pass.dispatchWorkgroups(Math.ceil(chunks / 64));
+  pass.end();
+}
 
 const alwaysAlive = () => {
   'use gpu';
@@ -633,6 +686,8 @@ interface Source {
   readonly readSplat: (index: number) => Splat;
   readonly evalSh: (index: number, dir: d.v3f) => d.v3f;
   readonly live: () => Live;
+  /** Reads what `boundChunks` wrote: a chunk's centre, its radius as `sx` and largest scale as `sy`. */
+  readonly bounds?: (chunk: number) => PackedSplat;
   /** A streamed pool's active-block table and the blocks in it. */
   readonly stream?: {
     readonly blocks: TgpuBuffer<d.WgslArray<typeof ActiveBlock>> & StorageFlag;
@@ -676,6 +731,7 @@ function buildCloud(
   let destroyed = false;
 
   const project: GroupMember['project'] = (into, target, offset, index) => {
+    const culls = !!source.bounds && !hasEdit;
     const viewInfo = root.createUniform(ViewInfo, {
       viewport: d.vec2f(1, 1),
       activeCount: isStream ? 0 : capacity,
@@ -724,6 +780,43 @@ function buildCloud(
       }
     });
 
+    /** Whether the kernel below would cull every splat of a chunk. Never true for one it keeps. */
+    const hidden = (chunk: number) => {
+      'use gpu';
+      const b = source.bounds!(chunk);
+      if (b.sx < 0) return true;
+      const cfg = settingsUni.$;
+      const local = d.vec3f(b.x, b.y, b.z) * cfg.size;
+      const at = d.vec4f(rotateVec(std.normalize(cfg.rotation), local) + cfg.position, 1);
+      const size = std.abs(cfg.size);
+      const radius = b.sx * size * 1.001 + 1e-6;
+      const rows = std.transpose(cameras.current.$.viewProjection);
+      const w = rows.columns[3];
+      const far = std.dot(w, at) + std.length(w.xyz) * radius;
+      if (
+        far <= 0 ||
+        beyond(rows.columns[2], at, radius, d.f32(0)) ||
+        beyond(w - rows.columns[2], at, radius, d.f32(0))
+      )
+        return true;
+
+      // How far a splat's quad reaches past its centre at most, times its `clip.w`
+      const reach = Math.SQRT2 * RADIUS_CAP;
+      const scale = std.max(b.sy * size * std.abs(cfg.splatScale), 1e-6) * reach;
+      const filter = d.vec2f(2 * reach * Math.sqrt(filterPx2)) / viewInfo.$.viewport;
+      const bend = 1.3 * std.length(w.xyz);
+      const x = rows.columns[0];
+      const y = rows.columns[1];
+      const growX = scale * (std.length(x.xyz) + bend) + filter.x * far;
+      const growY = scale * (std.length(y.xyz) + bend) + filter.y * far;
+      return (
+        beyond(w - x, at, radius, growX) ||
+        beyond(w + x, at, radius, growX) ||
+        beyond(w - y, at, radius, growY) ||
+        beyond(w + y, at, radius, growY)
+      );
+    };
+
     const kernel = tgpu.computeFn({
       workgroupSize: [THREADS],
       in: { gid: d.builtin.globalInvocationId },
@@ -737,6 +830,7 @@ function buildCloud(
       if (ownOrder) orderMut.$[slot] = slot;
       const vi = viewInfo.$;
       if (idx >= vi.activeCount) return;
+      if (culls && !cameras.bent() && hidden(idx >>> 8)) return;
 
       let phys = idx;
       let level = d.u32(0);
@@ -1001,23 +1095,27 @@ function buildCloud(
 export function create(root: TgpuRoot, source: Data, options: Options = {}): Splats {
   const { count, degree, source: internal } = source;
   const shWords = SH_WORDS[degree];
-  checkStorageLimit(root, count * d.sizeOf(PackedSplat), `splat buffer (${count} splats)`);
+  checkStorageLimit(
+    root,
+    (count + Math.ceil(count / THREADS)) * d.sizeOf(PackedSplat),
+    `splat buffer (${count} splats)`,
+  );
   checkStorageLimit(root, count * shWords * 4, `SH buffer (${count} splats, degree ${degree})`);
   checkStorageLimit(root, count * d.sizeOf(ProjectedSplat), `projected buffer (${count} splats)`);
 
+  const chunks = Math.ceil(count / THREADS);
+  const enc = root.createCommandEncoder();
+  let release: (() => void) | undefined;
   let splatsBuf: TgpuBuffer<d.WgslArray<typeof PackedSplat>> & StorageFlag;
   let shBuf: (TgpuBuffer<d.WgslArray<d.U32>> & StorageFlag) | undefined;
   if (internal.kind === 'sog') {
-    const enc = root.createCommandEncoder();
     const { meta, pictures, sourceBands } = internal;
-    const decoded = decodeStaticSog(root, enc, meta, pictures, count, sourceBands, degree);
-    enc.submit();
-    decoded.release();
-    ({ splats: splatsBuf, sh: shBuf } = decoded);
+    const decoded = decodeStaticSog(root, enc, meta, pictures, count, sourceBands, degree, chunks);
+    ({ splats: splatsBuf, sh: shBuf, release } = decoded);
   } else {
     const write = (buffer: typeof splatsBuf | NonNullable<typeof shBuf>, words: Uint32Array) =>
       root.device.queue.writeBuffer(root.unwrap(buffer), 0, words as Uint32Array<ArrayBuffer>);
-    splatsBuf = root.createBuffer(d.arrayOf(PackedSplat, count)).$usage('storage');
+    splatsBuf = root.createBuffer(d.arrayOf(PackedSplat, count + chunks)).$usage('storage');
     write(splatsBuf, internal.splats);
     if (internal.sh && shWords > 0) {
       shBuf = root.createBuffer(d.arrayOf(d.u32, count * shWords)).$usage('storage');
@@ -1025,11 +1123,19 @@ export function create(root: TgpuRoot, source: Data, options: Options = {}): Spl
     }
   }
 
+  boundChunks(root, enc, splatsBuf, count);
+  enc.submit();
+  release?.();
+
   const splatsRead = splatsBuf.as('readonly');
   return buildCloud(
     root,
     {
       capacity: count,
+      bounds: (chunk: number) => {
+        'use gpu';
+        return PackedSplat(splatsRead.$[count + chunk]!);
+      },
       display: internal.kind === 'sog' || internal.display,
       readSplat: (index: number) => {
         'use gpu';

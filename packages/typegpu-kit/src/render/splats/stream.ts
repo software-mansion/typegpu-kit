@@ -288,13 +288,15 @@ export function decodeStaticSog(
   outputCount: number,
   sourceBands: 0 | 1 | 2 | 3 | 4,
   degree: Degree,
+  /** Rows to leave after the splats. */
+  spare = 0,
 ): {
   splats: TgpuBuffer<d.WgslArray<typeof PackedSplat>> & StorageFlag;
   sh?: TgpuBuffer<d.WgslArray<d.U32>> & StorageFlag;
   release: () => void;
 } {
   const shWords = SH_WORDS[degree];
-  const splats = root.createBuffer(d.arrayOf(PackedSplat, outputCount)).$usage('storage');
+  const splats = root.createBuffer(d.arrayOf(PackedSplat, outputCount + spare)).$usage('storage');
   const sh =
     shWords > 0
       ? root.createBuffer(d.arrayOf(d.u32, outputCount * shWords)).$usage('storage')

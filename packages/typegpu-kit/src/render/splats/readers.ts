@@ -101,13 +101,60 @@ function framingBounds(f32: Float32Array, u32: Uint32Array, count: number): Boun
 
 type Vec = ArrayLike<number>;
 
+/**
+ * Orders splats along a Morton curve, so that each run of neighbours in memory is one in space.
+ * Its cells are fine around the framed middle and grow outwards, for captures strewn to the horizon.
+ */
+function alongCurve(f32: Float32Array, count: number, { min, max }: Bounds): Uint32Array {
+  const half = Math.max(1e-6, ...max.map((high, k) => (high - min[k]!) / 2));
+  // A coordinate's ten bits, two apart, to interleave with the other axes
+  const spread = Uint32Array.from({ length: 1024 }, (_, cell) => {
+    let bits = 0;
+    for (let bit = 0; bit < 10; bit++) bits |= ((cell >>> bit) & 1) << (bit * 3);
+    return bits;
+  });
+  let keys = new Uint32Array(count);
+  let order = new Uint32Array(count);
+  for (let i = 0; i < count; i++) {
+    let key = 0;
+    for (let k = 0; k < 3; k++) {
+      const at = (f32[i * 10 + k]! - (min[k]! + max[k]!) / 2) / half;
+      key |= spread[Math.floor((at / (1 + Math.abs(at)) + 1) * 511.99)]! << k;
+    }
+    keys[i] = key;
+    order[i] = i;
+  }
+  for (const shift of [0, 15]) {
+    const starts = new Uint32Array(2 ** 15 + 1);
+    for (let i = 0; i < count; i++) starts[((keys[i]! >>> shift) & 0x7fff) + 1]!++;
+    for (let v = 0; v < 2 ** 15; v++) starts[v + 1]! += starts[v]!;
+    const [nextKeys, nextOrder] = [new Uint32Array(count), new Uint32Array(count)];
+    for (let i = 0; i < count; i++) {
+      const to = starts[(keys[i]! >>> shift) & 0x7fff]!++;
+      nextKeys[to] = keys[i]!;
+      nextOrder[to] = order[i]!;
+    }
+    [keys, order] = [nextKeys, nextOrder];
+  }
+  return order;
+}
+
+/** Moves row `order[i]` of `width` words to row `i`. */
+function gather(words: Uint32Array, order: Uint32Array, width: number) {
+  const from = words.slice();
+  for (let i = 0; i < order.length; i++) {
+    const [to, at] = [i * width, order[i]! * width];
+    for (let k = 0; k < width; k++) words[to + k] = from[at + k]!;
+  }
+}
+
 const isGzip = (bytes: Uint8Array) => bytes[0] === 0x1f && bytes[1] === 0x8b && bytes[2] === 8;
 
 /**
  * Collects splats into `PackedSplat` words, flipping `(x, y, z) -> (x, -y, -z)` for Y-down sources.
  * A splat with a value that isn't finite, as failed training leaves, becomes an invisible one.
  */
-function packer(count: number, flip: boolean) {
+function packer(count: number, flip: boolean, keepOrder = false) {
   const splats = new Uint32Array(count * 10);
   const f32 = new Float32Array(splats.buffer);
   return {
@@ -130,10 +177,16 @@ function packer(count: number, flip: boolean) {
       splats[o + 9] = (floatToHalf(c[2]!) | (floatToHalf(opacity) << 16)) >>> 0;
     },
     data(degree: Degree, sh: Uint32Array | undefined, display: boolean, aa: boolean): Data {
+      const bounds = framingBounds(f32, splats, count);
+      if (!keepOrder) {
+        const order = alongCurve(f32, count, bounds);
+        gather(splats, order, 10);
+        if (sh) gather(sh, order, SH_WORDS[degree]);
+      }
       return {
         count,
         degree,
-        bounds: framingBounds(f32, splats, count),
+        bounds,
         source: { kind: 'packed', splats, ...(sh && { sh }), display, antialiased: aa },
       };
     },
@@ -194,7 +247,7 @@ export function data(columns: Columns): Data {
       `splats: expected 0, 3, 8 or 15 SH coefficients per splat, got ${coeffs}.`,
     );
   }
-  const out = packer(count, false);
+  const out = packer(count, false, true);
   for (let i = 0; i < count; i++) {
     const [p3, p4] = [i * 3, i * 4];
     out.put(

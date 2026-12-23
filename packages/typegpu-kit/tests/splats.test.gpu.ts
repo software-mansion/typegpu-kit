@@ -533,6 +533,14 @@ async function renderThrough(
   return { color, center: [...color.subarray(at * 4, at * 4 + 4), reactive[at]!] };
 }
 
+const random = (i: number) => Math.abs((Math.sin(i * 12.9898) * 43758.5453) % 1);
+
+/** Changes nothing, but a cloud with a hook projects every chunk, since a hook could move splats. */
+const untouched = (splat: splats.Splat) => {
+  'use gpu';
+  return splats.Splat(splat);
+};
+
 describe('splat projection on Dawn GPU', () => {
   it('draws through a lens shifted off centre as the same part of a wider view', async () => {
     const root = await gpuRoot();
@@ -580,6 +588,68 @@ describe('splat projection on Dawn GPU', () => {
       expect(Math.abs(center[k]! - value), `channel ${k}`).toBeLessThanOrEqual(1);
     });
     cloud.destroy();
+  });
+
+  it('leaves out only chunks that no view would show', async () => {
+    const root = await gpuRoot();
+    // Clusters of one chunk each around the eye, from specks to splats that reach across the view
+    const clusters = 64;
+    const positions: number[] = [];
+    const scales: number[] = [];
+    for (let c = 0; c < clusters; c++) {
+      const [spread, size] = [0.1 + 2 * random(c * 5), 0.01 * 60 ** random(c * 5 + 1)];
+      for (let i = 0; i < 256; i++) {
+        const at = (c * 256 + i) * 7 + 1000;
+        for (let k = 0; k < 3; k++) {
+          const middle = 12 * random(c * 5 + 2 + k) - 6;
+          positions.push(middle + spread * (random(at + k) - 0.5));
+          scales.push(size * random(at + 3 + k));
+        }
+      }
+    }
+    const count = positions.length / 3;
+    const data = splats.data({
+      positions: new Float32Array(positions),
+      scales: new Float32Array(scales),
+      rotations: Float32Array.from({ length: count * 4 }, (_, i) => random(i + 9) - 0.5),
+      colors: Float32Array.from({ length: count * 3 }, (_, i) => random(i + 77)),
+      opacities: new Float32Array(count).fill(0.5),
+    });
+    const settings = { size: 0.8, rotation: d.vec4f(0, 0.6, 0, 0.8), splatScale: 1.2 };
+    const size = { width: SIZE, height: SIZE };
+    const screen = targets.create(root, size, {
+      color: { format: 'rgba8unorm', sampled: true },
+      all: { format: 'rgba8unorm', sampled: true },
+    });
+    screen.fit();
+    const camera = cameras.custom(root);
+    const scenes = [
+      [screen.color, splats.create(root, data, { settings })] as const,
+      [screen.all, splats.create(root, data, { settings, edit: untouched })] as const,
+    ].map(([color, cloud]) => {
+      const pass = passes.create(root, { camera, color });
+      return { color, cloud, pass, drawn: pass.add(cloud.drawing) };
+    });
+    const lenses = [
+      mat4.perspective(0.7, 1, 0.1, 50),
+      mat4.perspective(2, 1.6, 0.5, 5),
+      mat4.ortho(-2, 2, -1, 1, 0.1, 6),
+    ];
+    let lit = 0;
+    for (let k = 0; k < 24; k++) {
+      const eye = [0, 1, 2].map((axis) => 8 * random(k * 6 + axis) - 4);
+      const ahead = [0, 1, 2].map((axis) => 4 * random(k * 6 + 3 + axis) - 2);
+      camera.write(mat4.lookAt(eye, ahead, [0, 1, 0]), lenses[k % 3]!);
+      const [some, every] = await Promise.all(
+        scenes.map(async ({ color, cloud, pass, drawn }) => {
+          submit(root, cloud.sort, (frame) => pass.record(frame, [drawn]));
+          return readTexels(root, root.unwrap(color.output), Uint8Array, 4);
+        }),
+      );
+      expect(some, `view ${k}`).toEqual(every);
+      lit += every!.some((value, i) => i % 4 < 3 && value > 0) ? 1 : 0;
+    }
+    expect(lit).toBeGreaterThan(20);
   });
 
   it('keeps harmonics beyond 1', async () => {

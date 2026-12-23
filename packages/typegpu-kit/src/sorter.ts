@@ -115,15 +115,16 @@ export const MAX_ORDER = 2 ** 24;
 export function order(
   root: TgpuRoot,
   keys: Storage<d.U32>,
-  { when, ...options }: Pick<Options, 'skip' | 'when'> = {},
+  options: Pick<Options, 'skip' | 'when'> = {},
 ): Sorter {
+  const { when, ...rest } = options;
   const count = keys.dataType.elementCount;
   if (count > MAX_ORDER) {
     throw new RangeError(
       `sorter: \`order\` sorts up to ${MAX_ORDER} keys, not ${count}. Use \`create\` with the indices as \`values\`.`,
     );
   }
-  return wrap(root, createRadixSorter(root, keys, { ...options, keyBits: 16, order: true }), when);
+  return wrap(root, createRadixSorter(root, keys, { ...rest, keyBits: 16, order: true }), when);
 }
 
 type Radix = ReturnType<typeof createRadixSorter>;

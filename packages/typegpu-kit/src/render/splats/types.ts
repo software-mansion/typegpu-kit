@@ -153,7 +153,11 @@ export const normalOf = (splat: Splat): d.v3f => {
   return std.normalize(local + t * q.w + std.cross(q.xyz, t));
 };
 
-/** Columnar CPU arrays passed to `splats.data(columns)`, tightly packed per splat. */
+/**
+ * Columnar CPU arrays passed to `splats.data(columns)`, tightly packed per splat. Their order is
+ * the index `edit` and `gpu.splat` take. Keep neighbours in space close in it, since a frame leaves
+ * out runs of 256 splats that are off screen together.
+ */
 export interface Columns {
   /** `[x, y, z]` centres. */
   readonly positions: Float32Array;
@@ -340,7 +344,8 @@ export interface Options {
    */
   readonly antialias?: boolean;
   /**
-   * Replaces or culls (`opacity <= 0`) a splat before projection, once per splat. Default none.
+   * Replaces or culls (`opacity <= 0`) a splat before projection, once per splat. `read` reorders a
+   * PLY, SPZ or `.splat` file's splats, so `index` counts them in that order. Default none.
    * @gpu
    */
   readonly edit?: (splat: Splat, index: number) => Splat;
@@ -392,7 +397,7 @@ export interface StreamOptions extends Omit<Options, 'edit'> {
 
 /** GPU readers for `particles`, `picker` and custom kernels, reading splats as stored. */
 export interface SplatsGpu {
-  /** Reads the unpacked cloud-space `Splat` at index `i`. */
+  /** Reads the unpacked cloud-space `Splat` at index `i`, in the order `edit` counts them. */
   readonly splat: (index: number) => Splat;
   /** Reads the world-space centre of splat `i`. */
   readonly position: (index: number) => d.v3f;
