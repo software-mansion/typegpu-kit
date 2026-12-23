@@ -17,6 +17,7 @@ export interface Written extends Output<never, never> {
   readonly schema: Held;
   /** Sets the value where no drawing covers the target. */
   readonly clear: GPUColor;
+  readonly blend: GPUBlendState | undefined;
   /** Writes `clear` when a renderer leaves this output out, as if nothing drew there. */
   readonly unwritten: () => unknown;
   readonly varyings: Struct | undefined;
@@ -275,6 +276,9 @@ export function stagesFor(
 ) {
   const { attachments, samples } = layout;
   const depthAlone = attachments.length === 0;
+  const blends = new Map(
+    attachments.map(({ key, write, blend }) => [key, blend ?? (replaced.get(key) ?? write)?.blend]),
+  );
 
   const bias = layout.depth
     ? biasOf(layout.depth.format, layout.bias.constant, layout.bias.slope)
@@ -309,8 +313,7 @@ export function stagesFor(
     // drawings
     const masked = (key: string) =>
       writeMask === 0 ||
-      (left.has(key) &&
-        (blending !== undefined || layout.state.targets?.[key].blend !== undefined));
+      (left.has(key) && (blending !== undefined || blends.get(key) !== undefined));
     const fragmented =
       !depthAlone || depthOf !== undefined || cutout !== undefined || sampleMask !== undefined;
     // Into depth alone, a cutout runs without `pixelOf` unless the depth or mask needs it
@@ -375,15 +378,18 @@ export function stagesFor(
         ? cutoutOf(Vertex, plan, cutout)
         : fragmentOf(Vertex, pixelOf!, plan, depthOf, bias, cutout, sampleMask),
       targets: Object.fromEntries(
-        attachments.map(({ key, primary }) => [
-          key,
-          {
-            ...layout.state.targets![key],
-            ...(primary && blending ? { blend: blending } : {}),
-            ...(primary && writeMask !== undefined ? { writeMask } : {}),
-            ...(masked(key) || (left.has(key) && !layout.writers[key]) ? { writeMask: 0 } : {}),
-          },
-        ]),
+        attachments.map(({ key, primary, format }) => {
+          const mixed = primary ? blending : blends.get(key);
+          return [
+            key,
+            {
+              format,
+              ...(mixed && { blend: mixed }),
+              ...(primary && writeMask !== undefined ? { writeMask } : {}),
+              ...(masked(key) || (left.has(key) && !layout.writers[key]) ? { writeMask: 0 } : {}),
+            },
+          ];
+        }),
       ),
     };
   };

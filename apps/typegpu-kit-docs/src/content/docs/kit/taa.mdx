@@ -123,13 +123,14 @@ Particles, additive glows and dithered fades change without motion to explain it
 
 ```ts twoslash
 import { d, type TgpuRoot } from 'typegpu';
-import { cameras, passes, taa, targets, type Surface } from '@typegpu/kit';
+import { cameras, passes, pipelines, taa, targets, type Surface } from '@typegpu/kit';
 declare const root: TgpuRoot, surface: Surface, view: cameras.View;
 // ---cut---
-const reactive = passes.output(d.f32, {
+const reactive = passes.output(d.vec4f, {
+  blend: pipelines.blend.over,
   write: (pixel: { readonly color: d.v4f }) => {
     'use gpu';
-    return pixel.color.w;
+    return d.vec4f(pixel.color.w, 0, 0, pixel.color.w);
   },
 });
 const screen = targets.create(root, surface, {
@@ -141,9 +142,19 @@ const screen = targets.create(root, surface, {
 const { hdr: source, motion, depth } = screen;
 const camera = view;
 const aa = taa.create(root, { source, motion, depth, reactive: screen.reactive, camera });
+const scene = passes.create(root, {
+  camera,
+  color: source,
+  depth,
+  outputs: {
+    motion: { target: motion, write: taa.motion },
+    reactive: { target: screen.reactive, write: reactive },
+  },
+  jitter: aa.jitter,
+});
 ```
 
-0 accumulates as usual, and higher values remove that share of history, up to 0.9. Draw opaque drawings first: one left out with `without` writes 0 over what is beneath, a blended one keeps it. With a spare source alpha, write the values there and set `reactive: 'alpha'` to bind no extra texture.
+0 accumulates as usual, and higher values remove that share of history, up to 0.9. The output's `blend` builds up the alpha of drawings that overlap. Draw opaque drawings first, through `scene.without(scene.outputs.reactive)`, so they write nothing. Additive glows such as `particles.glowingDisc` have an alpha of 0, so give them a writer of their brightest channel through `scene.instead(scene.outputs.reactive, write)`. With a spare source alpha, write the values there and set `reactive: 'alpha'` to bind no extra texture.
 
 ## What it's made of
 

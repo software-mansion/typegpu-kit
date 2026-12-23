@@ -515,7 +515,7 @@ async function renderThrough(
     { color: { format: 'rgba8unorm' }, mask: { format: 'r8unorm' } },
   );
   screen.fit();
-  const mask = { target: screen.mask, write: splats.reactive, blend: pipelines.blend.over };
+  const mask = { target: screen.mask, write: splats.reactive };
   const pass = passes.create(root, { camera, color: screen.color, outputs: { mask } });
   const drawn = pass.add(cloud.drawing);
   await pipelines.compile([cloud, pass]);

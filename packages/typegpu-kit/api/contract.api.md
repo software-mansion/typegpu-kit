@@ -202,6 +202,7 @@ export interface OutputRef<K extends string = string> {
 
 export declare function output<V extends Held, P = unknown, X = unknown, C extends Struct | undefined = undefined>(schema: V, spec: {
     readonly clear?: d.InferGPU<V>;
+    readonly blend?: GPUBlendState;
     readonly varyings?: C;
     readonly vary?: (current: X, previous: X) => Carried<C>;
     readonly previous?: boolean;
