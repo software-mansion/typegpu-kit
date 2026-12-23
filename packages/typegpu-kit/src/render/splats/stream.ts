@@ -448,6 +448,8 @@ export function createStreamState(
     }
   }
   const coarsestPages = coarsestFiles.reduce((sum, file) => sum + filePages[file]!, 0);
+  /** Pages a refinement adds, none for the coarsest files, which always stay. */
+  const pagesOf = (file: number) => (coarsestSet.has(file) ? 0 : filePages[file]!);
 
   // The pool holds every coarsest file, room for refinements and decode headroom
   const coarsestCount = leaves.reduce((s, l) => s + (l.lods[l.coarsest]?.count ?? 0), 0);
@@ -555,6 +557,8 @@ export function createStreamState(
   const levelCounts = Array.from({ length: info.meta.lodLevels }, () => 0);
 
   let eye: V3 = [0, 0, 0];
+  /** The view, transform and budget the levels were last chosen for. */
+  let chosenFor: number[] = [];
   let activeBlocks = 0;
   let drawnSplats = 0;
   let residentSplats = 0;
@@ -702,26 +706,20 @@ export function createStreamState(
     return -1;
   };
 
-  const update = (frame: Frame): boolean => {
-    if (destroyed) return false;
-    frameCounter++;
-    clock += frame.dt;
-    const cfg = transform();
-    const frustum = frustumOf(view);
-    if (frustum) eye = frustum.eye;
+  /** Chooses each leaf's level from the view, within the budget and the pages of the pool. */
+  const choose = (frustum: ReturnType<typeof frustumOf>, cfg: StreamTransform) => {
     // The eye in cloud space, for distance scoring
     const [x, y, z, w] = cfg.rotation;
     const scale = 1 / Math.max(Math.abs(cfg.size), 1e-6);
     const local = sub(eye, cfg.position).map((v) => v * scale);
     const capEye = rotate([-x, -y, -z, w], vec(local));
 
-    // 1. Score refinement steps for leaves in the frustum; the rest stay at their coarsest
-    const steps: { index: number; score: number; from: number; to: number; delta: number }[] = [];
-    let budgetUsed = 0;
+    // Score refinement steps for leaves in the frustum; the rest stay at their coarsest, outside
+    // the budget
+    const steps: { index: number; score: number; to: number }[] = [];
+    let inView = 0;
     for (let i = 0; i < leaves.length; i++) {
       const leaf = leaves[i]!;
-      budgetUsed += leaf.lods[leaf.coarsest]!.count;
-      leafDesired[i] = leaf.coarsest;
       if (frustum) {
         const [wx, wy, wz] = rotate(cfg.rotation, leaf.center);
         const center: V3 = [
@@ -732,78 +730,87 @@ export function createStreamState(
         const r = leaf.radius * Math.abs(cfg.size) * Math.max(1, cfg.splatScale);
         if (frustum.planes.some((p) => dot(p, center) + p[3] < -r)) continue;
       }
+      inView += leaf.lods[leaf.coarsest]!.count;
 
       // Pad the box distance by a quarter radius and cap the radius, so huge sky or outlier
       // chunks around the camera never steal level-0 budget from compact foreground detail
       const away = capEye.map((v, k) => Math.max(leaf.min[k]! - v, 0, v - leaf.max[k]!));
       const dist = Math.max(Math.hypot(...away) + leaf.radius * 0.25, 0.25);
-      const drawn = leafDrawn[i]!;
-      // Each finer level is worth half the one before, as splats shrink by about half
+      // Each finer level is worth half the one before, as splats shrink by about half. Files
+      // already here are worth more, so a small move of the camera doesn't swap them
       let score = Math.min(leaf.radius, 20) / dist;
-      for (let from = leaf.coarsest, to = from - 1; to >= 0; to--) {
+      for (let to = leaf.coarsest - 1; to >= 0; to--) {
         const ref = leaf.lods[to];
         if (!ref) continue;
-        const delta = Math.max(0, ref.count - leaf.lods[from]!.count);
-        steps.push({
-          index: i,
-          score: drawn >= 0 && drawn <= to ? score * 1.35 : score,
-          from,
-          to,
-          delta,
-        });
+        steps.push({ index: i, score: resident.has(ref.file) ? score * 1.35 : score, to });
         score /= 2;
-        from = to;
       }
     }
 
-    // Refine what shows largest first, each leaf a level at a time, until the budget is spent
+    // Refine what shows largest first while the splats fit the budget, and their files `room` pages.
+    // Files load whole, so one a leaf pays for is free for others: repeat until no step fits
     steps.sort((a, b) => b.score - a.score);
-    for (const { index, from, to, delta } of steps) {
-      if (leafDesired[index] !== from || budgetUsed + delta > activeBudget) continue;
-      budgetUsed += delta;
-      leafDesired[index] = to;
-    }
-
-    // Fit the chosen files inside `pageCap`, dropping the least valuable refinements first
-    fileRefs.fill(0);
+    const refine = (room: number) => {
+      fileRefs.fill(0);
+      leafScore.fill(0);
+      for (const [i, leaf] of leaves.entries()) {
+        leafDesired[i] = leaf.coarsest;
+        fileRefs[leaf.lods[leaf.coarsest]!.file]!++;
+      }
+      let splats = inView;
+      let pages = coarsestPages;
+      for (let refined = true; refined;) {
+        refined = false;
+        for (const { index, score, to } of steps) {
+          if (leafDesired[index]! <= to) continue;
+          const had = leaves[index]!.lods[leafDesired[index]!]!;
+          const wants = leaves[index]!.lods[to]!;
+          const more = splats + wants.count - had.count;
+          let held = pages;
+          if (fileRefs[wants.file] === 0) held += pagesOf(wants.file);
+          if (fileRefs[had.file] === 1 && had.file !== wants.file) held -= pagesOf(had.file);
+          if (more > activeBudget || held > room) continue;
+          [splats, pages] = [more, held];
+          fileRefs[had.file]!--;
+          fileRefs[wants.file]!++;
+          leafDesired[index] = to;
+          leafScore[index] = score;
+          refined = true;
+        }
+      }
+      return pages;
+    };
+    // Leaves that swap files together can fit where one at a time would not, so try freely first
+    if (refine(Infinity) > pageCap) refine(pageCap);
     fileMaxScore.fill(-1);
-    leafScore.fill(0);
-    for (const { index, to, score } of steps)
-      if (leafDesired[index] === to) leafScore[index] = score;
-    let pagesUsed = coarsestPages;
-    for (let i = 0; i < leaves.length; i++) {
-      const { file } = leaves[i]!.lods[leafDesired[i]!]!;
-      if (fileRefs[file] === 0 && !coarsestSet.has(file)) pagesUsed += filePages[file]!;
-      fileRefs[file]!++;
+    for (const [i, leaf] of leaves.entries()) {
+      const { file } = leaf.lods[leafDesired[i]!]!;
       fileMaxScore[file] = Math.max(fileMaxScore[file]!, leafScore[i]!);
     }
-    while (pagesUsed > pageCap) {
-      let drop = -1;
-      for (let f = 0; f < fileRefs.length; f++) {
-        if (
-          fileRefs[f]! > 0 &&
-          !coarsestSet.has(f) &&
-          (drop < 0 || fileMaxScore[f]! < fileMaxScore[drop]!)
-        ) {
-          drop = f;
-        }
-      }
-      if (drop < 0) break;
-      pagesUsed -= filePages[drop]!;
-      fileRefs[drop] = 0;
-      for (let i = 0; i < leaves.length; i++) {
-        const leaf = leaves[i]!;
-        const cur = leafDesired[i]!;
-        if (leaf.lods[cur]!.file !== drop) continue;
-        let fallback = cur + 1;
-        while (fallback < leaf.coarsest) {
-          const r = leaf.lods[fallback];
-          if (r && (coarsestSet.has(r.file) || fileRefs[r.file]! > 0)) break;
-          fallback++;
-        }
-        leafDesired[i] = fallback;
-        fileRefs[leaf.lods[fallback]!.file]!++;
-      }
+  };
+
+  const update = (frame: Frame): boolean => {
+    if (destroyed) return false;
+    frameCounter++;
+    clock += frame.dt;
+    const cfg = transform();
+    const frustum = frustumOf(view);
+    if (frustum) eye = frustum.eye;
+
+    // 1. Choose levels again only when what they depend on changed. Files that arrive don't count,
+    // so a still view settles instead of trading files
+    const seen = [
+      ...(frustum?.planes.flat() ?? []),
+      ...eye,
+      ...cfg.position,
+      cfg.size,
+      ...cfg.rotation,
+      cfg.splatScale,
+      activeBudget,
+    ];
+    if (seen.length !== chosenFor.length || seen.some((v, k) => v !== chosenFor[k])) {
+      chosenFor = seen;
+      choose(frustum, cfg);
     }
 
     // 2. Fetch the coarsest baseline first, then the wanted refinements
