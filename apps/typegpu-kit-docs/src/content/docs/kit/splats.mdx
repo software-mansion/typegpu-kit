@@ -75,6 +75,7 @@ const final = finish.create(root, {
   format: surface.format,
   source: screen.hdr,
   tone: null,
+  settings: { vignette: 0 },
 });
 const plyBytes = new Uint8Array(await (await fetch('/scan.ply')).arrayBuffer());
 // ---cut---
@@ -150,7 +151,7 @@ declare const lodMeta: splats.LodMeta;
 declare const loadFile: splats.Load;
 // ---cut---
 const lod = splats.readLod(lodMeta, loadFile, { degree: 1 });
-const world = splats.stream(root, lod, { camera: view, capacity: 500_000 });
+const world = splats.stream(root, lod, { camera: view, capacity: 1_000_000 });
 const drawn = scene.add(world.drawing);
 await pipelines.compile([world, scene, final]);
 
@@ -169,7 +170,7 @@ frames.animate(
 ```
 
 - **Memory** `stream` allocates a fixed pool of 4 096-splat pages: twice `capacity`, or the coarsest level and one refinement if that is more, plus the largest file, within the storage limit. Files load whole, so on phones pack smaller ones with splat-transform's `--lod-file-count`; its default is 512K splats. The pool pins the coarsest level, so panning never opens holes, and evicts the least recently used refinements.
-- **Detail** Leaves refine a level at a time, largest on screen first, until `world.setBudget(count)` or the pool fills. The coarsest level always draws, even past the budget. Off-screen leaves keep their coarsest level, so their shadows stay.
+- **Detail** Leaves refine a level at a time, largest on screen first, while the splats in view fit `world.setBudget(count)` and their files fit the pool. The coarsest level always draws, even past the budget, so set `capacity` well above the splats it has in view. Off-screen leaves keep their coarsest level outside the budget, so their shadows stay.
 - **Loading** `world.update(frame)` fetches the files that show largest first, records at most one arrived SOG decode into the frame and commits it when the frame [settles](/kit/frames/), so a steady frame allocates nothing. A file that fails is fetched again after longer and longer waits, up to 30 seconds, and `onError` hears of it after the third failure. `stream`'s `edit(splat, chunk)` receives a `splats.Chunk` with the `level` and the arrival fade `shown`.
 
 ## Drawing beside meshes and shadows
@@ -182,7 +183,7 @@ Each cloud sorts only its own splats and draws in the order you add it to the pa
 
 ## Colour
 
-Captures are trained in display sRGB. `create` and `stream` clamp their colours to 0 to 1 and decode them to linear, so they light, bloom and tone-map with the rest of the scene. Under [`finish`](/kit/finish/) with `tone: null`, solid areas match the capture. Soft edges come out lighter over dark ones, as splats then blend in linear light where training blended display colours.
+Captures are trained in display sRGB. `create` and `stream` clamp their colours to 0 to 1 and decode them to linear, so they light, bloom and tone-map with the rest of the scene. Under [`finish`](/kit/finish/) with `tone: null` and `settings: { vignette: 0 }`, solid areas match the capture. Soft edges come out lighter over dark ones, as splats then blend in linear light where training blended display colours.
 
 - To match training exactly, pass `untone: null` and draw into a target the screen shows unconverted, such as an `rgba8unorm` canvas.
 
