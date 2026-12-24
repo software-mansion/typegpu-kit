@@ -87,7 +87,7 @@ export interface PlacementData {
   readonly position: [x: number, y: number, z: number];
   /** Gives rotation as a unit quaternion `[x, y, z, w]`. */
   readonly rotation: [x: number, y: number, z: number, w: number];
-  /** Gives scale per axis. A negative x scale indicates a mirrored mesh. */
+  /** Gives scale per axis, above zero. A mirrored node selects a mirrored copy of its mesh. */
   readonly scale: [x: number, y: number, z: number];
 }
 
@@ -527,7 +527,7 @@ function modelOf<const Name extends string = never>(
   // Plan every returned mesh before reading any, so the budget counts exactly what is returned
   const groups = new Map<string | undefined, Map<unknown, Entry[]>>();
   const shared: Entry[][] = [];
-  const sharedOf = new Map<number, readonly number[]>();
+  const sharedOf = new Map<string, readonly number[]>();
   const placed: PlacementData[] = [];
   const primitivesOf = (index: number) =>
     listOf(item(json.meshes, index, 'mesh').primitives, `Mesh ${index}'s primitives`).map(
@@ -539,7 +539,10 @@ function modelOf<const Name extends string = never>(
     const owner = owners.get(index);
 
     if (placing && owner === undefined) {
-      let meshes = sharedOf.get(node.mesh);
+      const { position, rotation, scale } = decompose(world);
+      const mirrored = scale[0] < 0;
+      const key = `${node.mesh} ${mirrored}`;
+      let meshes = sharedOf.get(key);
       if (!meshes) {
         const byMaterial = new Map<unknown, number>();
         for (const entry of primitivesOf(node.mesh)) {
@@ -548,12 +551,12 @@ function modelOf<const Name extends string = never>(
             at = shared.push([]) - 1;
             byMaterial.set(entry.primitive.material, at);
           }
-          shared[at].push({ ...entry, world: IDENTITY });
+          shared[at].push({ ...entry, world: mirrored ? MIRROR : IDENTITY });
         }
         meshes = [...byMaterial.values()];
-        sharedOf.set(node.mesh, meshes);
+        sharedOf.set(key, meshes);
       }
-      const { position, rotation, scale } = decompose(world);
+      scale[0] = Math.abs(scale[0]);
       for (const at of meshes) placed.push({ mesh: at, position, rotation, scale });
       continue;
     }
@@ -2011,6 +2014,7 @@ function triangles(indices: Uint32Array, mode: number, out: Uint32Array) {
 // Store 4×4 matrices in column-major order, as glTF requires
 
 const IDENTITY = /* @__PURE__ */ mat4d.identity();
+const MIRROR = /* @__PURE__ */ mat4d.scaling([-1, 1, 1]);
 const AXES = [
   /* @__PURE__ */ vec3d.create(1, 0, 0),
   /* @__PURE__ */ vec3d.create(0, 1, 0),

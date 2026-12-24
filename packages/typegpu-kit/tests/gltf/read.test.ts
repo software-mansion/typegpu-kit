@@ -293,8 +293,15 @@ describe('gltf.read', () => {
         { mesh: 1, position: [4, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] },
         { mesh: 0, position: [0, 0, 0], rotation: [0, half, 0, half], scale: [2, 2, 2] },
         { mesh: 1, position: [0, 0, 0], rotation: [0, half, 0, half], scale: [2, 2, 2] },
-        { mesh: 2, position: [5, 6, 7], rotation: [0, 0, 0, 1], scale: [-1, 1, 1] },
+        { mesh: 2, position: [5, 6, 7], rotation: [0, 0, 0, 1], scale: [1, 1, 1] },
       ]);
+      // A mirrored node's mesh is mirrored itself, and its triangle still faces its normal
+      const { positions, normals, indices } = model.meshes[2];
+      const [a, b, c] = [...indices].map((i) => positions.subarray(i * 3, i * 3 + 3));
+      expect(Math.min(...positions)).toBe(-1);
+      const facing = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+      expect(Math.sign(facing)).toBe(Math.sign(normals[2]));
+      expect(facing).toBeGreaterThan(0);
       // A part is read as without placements.
       expect(model.parts.sign.position).toEqual([0, 3, 0]);
       expect(model.parts.sign.meshes).toHaveLength(2);

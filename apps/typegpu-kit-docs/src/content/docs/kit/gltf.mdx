@@ -170,7 +170,7 @@ for (const place of model.placements ?? []) {
 }
 ```
 
-A placement is `position`, `rotation` and `scale`, losing shear, with mirroring as negative x scale. A two-material mesh gives two placements per node. Parts work the same, and a skinned model throws.
+A placement is `position`, `rotation` and `scale`, losing shear. A mirrored node gets a mirrored copy of its mesh, so its scale stays positive. A two-material mesh gives two placements per node. Parts work the same, and a skinned model throws.
 
 ## Skins and clips
 
@@ -240,4 +240,4 @@ Accessor 0 exceeds its buffer view. It needs 12000000 bytes, but the view has 36
 ## Limits
 
 - Meshopt and KTX2 need WebAssembly decoders the kit lacks; [convert those files](#files-it-refuses).
-- A mirrored placement turns triangles inside out, so back-face culling hides its fronts. A nested part is in model space, so compose a turret's rotation into its barrel's.
+- A nested part is in model space, so compose a turret's rotation into its barrel's.
