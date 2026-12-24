@@ -159,3 +159,26 @@ it.each([
     expect((await keys.read()).slice(0, expected.length)).toEqual(expected);
   }
 });
+
+it('sorts values by a count that a kernel wrote', async () => {
+  const root = await gpuRoot();
+  const wanted = root.createBuffer(d.u32, 1500).$usage('storage');
+  const inputs = Array.from({ length: COUNT }, (_, i) => COUNT - i);
+  const keys = root.createBuffer(d.arrayOf(d.u32, COUNT), inputs).$usage('storage');
+  const indices = inputs.map((_, i) => i);
+  const values = root.createBuffer(d.arrayOf(d.u32, COUNT), indices).$usage('storage');
+  const read = wanted.as('readonly');
+  using sort = sorter.create(root, keys, {
+    values,
+    count: () => {
+      'use gpu';
+      return read.$;
+    },
+  });
+  const encoder = root.createCommandEncoder();
+  const pass = encoder.beginComputePass();
+  sort.sort(pass);
+  pass.end();
+  encoder.submit();
+  expect((await values.read()).slice(0, 1500)).toEqual(indices.slice(0, 1500).toReversed());
+});

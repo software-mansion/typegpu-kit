@@ -6,7 +6,6 @@ import {
   makeReads,
   RADIX_SIZE,
   type RadixSchemas,
-  shiftLayout,
   TILE_SIZE,
   TILE_THREADS,
 } from './schemas.ts';
@@ -27,7 +26,7 @@ export function makeScatterKernel(
   count?: () => number,
 ): TgpuComputeFn {
   const { ioLayout, digitFn, writeOutput } = schemas;
-  const { needsBoundsCheck, stops, limit, keeps } = makeReads(elementCount, numTiles, skip, count);
+  const { needsBoundsCheck, stops, limit, keeps } = makeReads(schemas, elementCount, numTiles, skip, count);
   const lastIndex = elementCount - 1;
 
   return tgpu.computeFn({ workgroupSize: [TILE_THREADS], in: dispatchIn })(
@@ -39,7 +38,7 @@ export function makeScatterKernel(
       }
 
       const tileBase = tileId * TILE_SIZE;
-      const shift = shiftLayout.$.shift;
+      const shift = ioLayout.$.shift;
       const end = limit(shift);
       if (stops) {
         // The count comes from storage. Make the exit uniform before the barriers below

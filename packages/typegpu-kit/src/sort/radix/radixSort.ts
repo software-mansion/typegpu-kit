@@ -14,7 +14,6 @@ import {
   RADIX_SIZE,
   type RadixKeyType,
   type RadixSchemas,
-  shiftLayout,
   TILE_SIZE,
   TILE_THREADS,
 } from './schemas.ts';
@@ -136,10 +135,13 @@ export function createRadixSorter<
   function ioBindGroups(
     src: KeyBuffer,
     dst: KeyBuffer,
+    pass: number,
     srcVals?: ValueBuffer,
     dstVals?: ValueBuffer,
   ) {
-    const io = root.createBindGroup(schemas.ioLayout, { src, dst });
+    const shift = root.createBuffer(d.u32, pass * RADIX_BITS).$usage('uniform');
+    owned.push(shift);
+    const io = root.createBindGroup(schemas.ioLayout, { src, dst, shift });
     const vals =
       srcVals && dstVals
         ? root.createBindGroup(schemas.valuesLayout, { srcVals, dstVals })
@@ -153,22 +155,18 @@ export function createRadixSorter<
     const src = pass === 0 ? keyBuffer : toOut ? tempKeys : outKeys;
     const dstVals = toOut ? outValues : tempValues;
     const srcVals = pass === 0 ? valueBuffer : toOut ? tempValues : outValues;
-    const { io, vals } = ioBindGroups(src, dst, srcVals, dstVals);
+    const { io, vals } = ioBindGroups(src, dst, pass, srcVals, dstVals);
 
-    const shift = root.createBuffer(d.u32, pass * RADIX_BITS).$usage('uniform');
-    owned.push(shift);
-    const shiftBg = root.createBindGroup(shiftLayout, { shift });
-
-    const scatter = scatterPipeline.with(io).with(shiftBg);
+    const scatter = scatterPipeline.with(io);
     return {
-      count: countPipeline.with(io).with(shiftBg),
+      count: countPipeline.with(io),
       scatter: vals ? scatter.with(vals) : scatter,
     };
   });
 
   const finalCopy = endsInTemp
     ? (() => {
-        const { io, vals } = ioBindGroups(tempKeys, outKeys, tempValues, outValues);
+        const { io, vals } = ioBindGroups(tempKeys, outKeys, 0, tempValues, outValues);
         const copy = root
           .createComputePipeline({ compute: makeCopyKernel(schemas, size, numTiles) })
           .with(io);
