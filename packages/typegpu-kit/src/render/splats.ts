@@ -538,6 +538,9 @@ function buildColor(
       ...(label && { label: `${label}-draw` }),
       Vertex: Corner,
       color: passes.shaded,
+      // Every corner of a splat has the same `w`, and the same of these
+      flat: ['color', 'world', 'core'],
+      linear: ['gauss'],
       primitive: { topology: 'triangle-strip' },
       translucent: true,
       at: (vertexIndex: number, instanceIndex: number) => {
