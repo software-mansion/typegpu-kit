@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { animate, type Schedule } from '../../src/animate.ts';
 import { createGraphDrawing } from '../../src/debug/graphGpu.ts';
 import { rectFloats } from '../../src/debug/graphLayout.ts';
-import { withoutTracking } from '../../src/debug/instrument.ts';
+import { withoutTracking } from '../../src/debug/metadata.ts';
 import {
   captureProfile,
   profileSummary,

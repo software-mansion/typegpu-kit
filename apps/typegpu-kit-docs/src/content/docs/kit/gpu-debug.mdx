@@ -170,7 +170,7 @@ Idle, the panel still adds `timestamp-query` and records object metadata as obje
 
 ## Without the panel
 
-`@typegpu/kit/debug/recording` is the panel's instrumentation. `instrument()` patches WebGPU idle, one installation at a time, returning `start(hooks)`, `stop()` and `[Symbol.dispose]()`; `createRecorder()` makes the panel's hooks, whose `stop()` rejects a pending capture. Without `window`, frames are what `animate` runs, or pass `frames`. `watchFrames` wraps every frame `animate` runs on the runtime, such as a worker without `requestAnimationFrame`, calling the watch with the timestamp and `run`, once or several times to run frames back to back:
+`@typegpu/kit/debug/recording` is the panel's instrumentation. `instrument()` patches WebGPU idle, sharing one set of patches with the panel and every other tool, returning `start(hooks)`, `stop()` and `[Symbol.dispose]()`; `createRecorder()` makes the panel's hooks, whose `stop()` rejects a pending capture. Without `window`, frames are what `animate` runs, or pass `frames`. `watchFrames` wraps every frame `animate` runs on the runtime, such as a worker without `requestAnimationFrame`, calling the watch with the timestamp and `run`, once or several times to run frames back to back:
 
 ```ts twoslash
 declare function report(ms: number): void;
@@ -186,6 +186,31 @@ watchFrames(undefined); // stop
 ```
 
 A runtime holds one watch, held by `instrument()` with `frames: 'animate'` until disposed.
+
+## Observing devices
+
+`observe(sink)` reports what every device of the runtime creates and runs, for an inspector or a script. Give the sink only the events you read, since `frame` alone records frames:
+
+```ts twoslash
+import { observe } from '@typegpu/kit/debug/recording';
+
+const observation = observe(
+  {
+    pipeline: ({ label, status, error }) => console.log(label, status, error),
+    frame: ({ commands }) => console.log(commands.map((command) => command.displayName)),
+    error: ({ message, callsite }) => console.error(message, callsite),
+  },
+  { traceErrors: true, injectCopySrc: true },
+);
+const depth = observation.liveResources().find(({ label }) => label === 'depth');
+```
+
+Call it before the device is requested. The panel, the [census](/kit/pipelines/#census) and observations share the patches, which leave with the last of them, in any order.
+
+- **Identity** Modules, pipelines and resources have ids unique on the runtime, which captured commands list as `moduleIds` and `pipelineIds`.
+- **Commands** A captured dispatch lists its workgroup counts and what the pass had bound as it ran, and a buffer copy its range.
+- **Resources** `liveResources()` finds [targets](/kit/targets/) by name. With `injectCopySrc`, a tool can copy them out.
+- **Errors** `traceErrors` gives each validation error the call that caused it, taking it from the page's own error scopes.
 
 ## Limits
 

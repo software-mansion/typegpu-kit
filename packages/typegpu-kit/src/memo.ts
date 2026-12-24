@@ -70,6 +70,7 @@ export function memo<const A extends Args, R>(fn: (...args: A) => R): (...args: 
  * @hidden
  */
 export interface PassDescriptor {
+  label?: string;
   colorAttachments: {
     view: GPUTextureView;
     clearValue?: GPUColor;
@@ -86,8 +87,9 @@ export interface PassDescriptor {
  *
  * @hidden
  */
-export function passInto(clearValue: GPUColor = [0, 0, 0, 0]) {
+export function passInto(clearValue: GPUColor = [0, 0, 0, 0], label?: string) {
   const pass: PassDescriptor = {
+    ...(label !== undefined ? { label } : {}),
     colorAttachments: { view: undefined as never, clearValue, loadOp: 'clear', storeOp: 'store' },
   };
   return (view: GPUTextureView, timestampWrites?: GPURenderPassTimestampWrites) => {

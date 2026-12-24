@@ -518,6 +518,7 @@ function validate(root: TgpuRoot, name: string, spec: Spec) {
 
 function allocate(
   root: TgpuRoot,
+  name: string,
   spec: Spec,
   width: number,
   height: number,
@@ -525,12 +526,14 @@ function allocate(
 ): Backing {
   const layers = spec.layers ?? 1;
   const mips = Math.min(spec.mips ?? 1, 1 + Math.floor(Math.log2(Math.max(width, height))));
-  const output = root.createTexture({
-    size: layers > 1 ? [width, height, layers] : [width, height],
-    format: spec.format,
-    sampleCount: spec.samples ?? 1,
-    mipLevelCount: mips,
-  });
+  const output = root
+    .createTexture({
+      size: layers > 1 ? [width, height, layers] : [width, height],
+      format: spec.format,
+      sampleCount: spec.samples ?? 1,
+      mipLevelCount: mips,
+    })
+    .$name(name);
   try {
     // The spec checks storage formats before the inferred format widens to GPUTextureFormat.
     const usage = output as unknown as { $usage(...usages: string[]): void };
@@ -638,6 +641,7 @@ export function create(
     validate(root, name, spec);
     const slot = {
       root,
+      name,
       spec,
       region: {
         width: 0,
@@ -686,6 +690,7 @@ export function create(
           const factor = slot.spec.scale ?? 1;
           slot.backing = allocate(
             root,
+            slot.name,
             slot.spec,
             Math.min(maxSize, pixels(w * factor)),
             Math.min(maxSize, pixels(h * factor)),

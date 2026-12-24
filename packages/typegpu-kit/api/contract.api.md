@@ -356,6 +356,7 @@ export interface RecordingRoot {
 export interface RecordingOptions {
     readonly features?: readonly string[];
     readonly limits?: Partial<Record<keyof GPUSupportedLimits, number>>;
+    readonly sink?: ObservationSink;
 }
 
 export declare function recordingRoot(options?: RecordingOptions): RecordingRoot;

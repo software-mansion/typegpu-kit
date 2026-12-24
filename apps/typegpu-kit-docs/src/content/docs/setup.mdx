@@ -52,6 +52,7 @@ A few entries need optional peers:
 | [text](/kit/text/)'s font baker, `@typegpu/kit/fontBaker` and `typegpu-kit-bake-font` | `@pmndrs/glyph` and Node 24.2 or later, at build time. On React Native, add `rgba` to Metro's `assetExts` for the atlas.                     |
 | `@typegpu/kit/native/host`, `/native/react` and `/native/runtimes`                    | React 19, React Native 0.88.1, react-native-webgpu 0.21.1 and react-native-worklets 0.13.1 or later. Only `/native/react` imports React.     |
 | [`@typegpu/kit/testing/dawn`](/kit/testing/#in-your-own-project)                      | `webgpu` (dawn.node) and `vitest`. With pnpm 11, add `webgpu: false` to `allowBuilds`. Its build script only clears macOS's quarantine flag. |
+| [`@typegpu/kit/testing/dawn-node`](/kit/testing/#in-a-node-script)                    | `webgpu` alone, for Dawn roots in Node scripts.                                                                                              |
 | `@typegpu/kit/testing/warnings`                                                       | `vitest`, for the warning checks in a test setup.                                                                                            |
 
 <Tabs syncKey="platform">

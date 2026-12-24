@@ -5,9 +5,9 @@
  */
 
 import type { TgpuRoot } from 'typegpu';
-import { declaredNames, overflowing, stagesIn } from '../bindingCounts.ts';
-import type { Binding, BindingKind, BindingsOptions, Overflow } from '../pipelines.ts';
-import { patches } from './patch.ts';
+import { overflowing } from '../bindingCounts.ts';
+import type { Binding, BindingsOptions, Overflow } from '../pipelines.ts';
+import { track } from './metadata.ts';
 
 export interface CensusEntry {
   readonly label: string;
@@ -53,22 +53,13 @@ export interface Census extends Disposable {
   readonly overBudget: readonly CensusEntry[];
   /** Marks warm-up complete. Later synchronous compilations count as `late`. */
   warm(): void;
-  /** Restores the device's methods. */
+  /** Stops counting, and restores the device's methods unless another tool watches them. */
   destroy(): void;
 }
 
-function kindOf(entry: GPUBindGroupLayoutEntry): BindingKind | undefined {
-  if (entry.buffer) return (entry.buffer.type ?? 'uniform') === 'uniform' ? 'uniform' : 'storage';
-  if (entry.storageTexture) return 'storageTexture';
-  if (entry.texture) return 'texture';
-  if (entry.sampler) return 'sampler';
-  if (entry.externalTexture) return 'externalTexture';
-  return undefined;
-}
-
 /**
- * Wraps the device's creation methods to count shader modules, pipelines and the bindings in each
- * pipeline's layout, until destroyed. Create it right after the root, before anything compiles, so
+ * Watches the device's creation methods to count shader modules, pipelines and the bindings in each
+ * pipeline's layout, until destroyed. It shares its patches with the GPU debug panel. Create it right after the root, before anything compiles, so
  * it sees every layout.
  *
  * @returns counts that grow as pipelines compile, until you destroy it
@@ -76,113 +67,36 @@ function kindOf(entry: GPUBindGroupLayoutEntry): BindingKind | undefined {
 export function create(root: TgpuRoot, options: Options = {}): Census {
   const { limits = {} } = options;
   const maxBindGroups = limits.maxBindGroups ?? 4;
-  const { device } = root;
-  const { patch, restore } = patches();
-
-  const code = new WeakMap<GPUShaderModule, string>();
-  const groupLayouts = new WeakMap<GPUBindGroupLayout, readonly GPUBindGroupLayoutEntry[]>();
-  const pipelineLayouts = new WeakMap<
-    GPUPipelineLayout,
-    readonly (GPUBindGroupLayout | null | undefined)[]
-  >();
   const pipelines: CensusEntry[] = [];
   let modules = 0;
   let wgslBytes = 0;
   let warmed = false;
 
-  const record = (
-    async: boolean,
-    descriptor: GPURenderPipelineDescriptor | GPUComputePipelineDescriptor,
-  ) => {
-    const render = 'vertex' in descriptor ? descriptor : undefined;
-    const used = new Set(
-      'vertex' in descriptor
-        ? [descriptor.vertex.module, descriptor.fragment?.module]
-        : [descriptor.compute.module],
-    );
-    let bytes = 0;
-    const declared = new Map<string, string>();
-    for (const module of used) {
-      const wgsl = (module && code.get(module)) ?? '';
-      bytes += wgsl.length;
-      declaredNames(wgsl, declared);
-    }
-
-    const layouts =
-      descriptor.layout === 'auto' ? [] : (pipelineLayouts.get(descriptor.layout) ?? []);
-    const bindings: Binding[] = [];
-    for (const [group, layout] of layouts.entries()) {
-      for (const entry of (layout && groupLayouts.get(layout)) ?? []) {
-        const bindingKind = kindOf(entry);
-        if (!bindingKind) continue;
-        bindings.push({
-          group,
-          binding: entry.binding,
-          name: declared.get(`${group}:${entry.binding}`) ?? `${layout!.label}.${entry.binding}`,
-          kind: bindingKind,
-          stages: stagesIn(entry.visibility),
+  const tracking = track(
+    {
+      module({ wgsl }) {
+        modules += 1;
+        wgslBytes += wgsl.length;
+      },
+      pipeline({ label, kind, async, status, wgsl, groups = 0, bindings = [] }) {
+        // Each pipeline once, as its creation starts
+        if (status !== (async ? 'pending' : 'created')) return;
+        pipelines.push({
+          label,
+          kind,
+          async,
+          late: warmed && !async,
+          wgslBytes: wgsl.reduce((sum, code) => sum + code.length, 0),
+          groups,
+          bindings,
+          over: overflowing(bindings, limits),
         });
-      }
-    }
-
-    pipelines.push({
-      label: descriptor.label ?? '<unnamed>',
-      kind: render ? 'render' : 'compute',
-      async,
-      late: warmed && !async,
-      wgslBytes: bytes,
-      groups: layouts.length,
-      bindings,
-      over: overflowing(bindings, limits),
-    });
-  };
-
-  patch(device, 'createShaderModule', (_self, [descriptor], next) => {
-    const module = next(descriptor);
-    code.set(module, descriptor.code);
-    modules += 1;
-    wgslBytes += descriptor.code.length;
-    return module;
-  });
-
-  // Read one-shot iterables once, and hand the device the arrays read
-  patch(device, 'createBindGroupLayout', (_self, [descriptor], next) => {
-    const entries = [...descriptor.entries];
-    const layout = next({ ...descriptor, entries });
-    groupLayouts.set(layout, entries);
-    return layout;
-  });
-
-  patch(device, 'createPipelineLayout', (_self, [descriptor], next) => {
-    const bindGroupLayouts = [...descriptor.bindGroupLayouts];
-    const layout = next({ ...descriptor, bindGroupLayouts });
-    pipelineLayouts.set(layout, bindGroupLayouts);
-    return layout;
-  });
-
-  patch(device, 'createRenderPipeline', (_self, [descriptor], next) => {
-    record(false, descriptor);
-    return next(descriptor);
-  });
-  patch(device, 'createRenderPipelineAsync', (_self, [descriptor], next) => {
-    record(true, descriptor);
-    return next(descriptor);
-  });
-  patch(device, 'createComputePipeline', (_self, [descriptor], next) => {
-    record(false, descriptor);
-    return next(descriptor);
-  });
-  patch(device, 'createComputePipelineAsync', (_self, [descriptor], next) => {
-    record(true, descriptor);
-    return next(descriptor);
-  });
-
-  let destroyed = false;
-  const destroy = () => {
-    if (destroyed) return;
-    destroyed = true;
-    restore();
-  };
+      },
+    },
+    {},
+    root.device,
+  );
+  const destroy = () => tracking[Symbol.dispose]();
 
   return {
     pipelines,

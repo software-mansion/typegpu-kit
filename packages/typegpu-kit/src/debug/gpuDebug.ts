@@ -55,7 +55,8 @@ let installed: GpuDebug | undefined;
  *
  * When stopped, `finish` and `submit` still look up command buffers for passes timed before the
  * stop. Other patched calls check the recording flag and run the original method. Animation and
- * video frame callbacks define frames. Installing again destroys the preceding installation.
+ * video frame callbacks define frames. Installing again destroys the preceding installation. Other
+ * tools can observe the same device through `@typegpu/kit/debug/recording`, sharing the patches.
  * Without WebGPU, it installs no patches and the panel remains empty.
  *
  * @kind tool

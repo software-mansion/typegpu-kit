@@ -46,7 +46,7 @@ import * as native from '../native.ts';
 import { useProvidedDevice } from '../native/device.ts';
 import { createGraphDrawing } from './graphGpu.ts';
 import { createGraphLayout, type Label, theme } from './graphLayout.ts';
-import { withoutTracking } from './instrument.ts';
+import { withoutTracking } from './metadata.ts';
 import { detailLabels, details, formatMs, type Detail } from './recorder.ts';
 // Use named imports because worklets forwards them to the scene runtime
 import {

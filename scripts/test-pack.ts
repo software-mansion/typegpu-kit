@@ -76,7 +76,8 @@ try {
     ['./native/host', 'react-native-worklets'],
     ['./native/react', 'react'],
     ['./fontBaker', '@pmndrs/glyph'],
-    ['./testing/dawn', 'vitest'],
+    ['./testing/dawn', 'webgpu'],
+    ['./testing/dawn-node', 'webgpu'],
     ['./testing/warnings', 'vitest'],
     ['./testing/failOnWarnings', 'vitest'],
   ]);
