@@ -427,12 +427,15 @@ export const Inputs = /* @__PURE__ */ d.arrayOf(d.vec4f, 11);
 /** @hidden */
 export interface GroupTarget {
   /**
-   * The splats of the runs on screen, packed to the front, then a row per run of every member. Row
-   * `g` holds the `g`-th run on screen and where its splats go in `axes`. Row `w` holds which of
-   * the `w`-th 32 runs are on screen, as bits, and how many are before them in `color`. They share
-   * the buffer since shading hooks need the projection's other bindings.
+   * The splats of the runs on screen, packed to the front, then a row per run of every member, then
+   * a row per member. Of the rows for runs, `g` holds the `g`-th run on screen and where its splats
+   * go in `axes`, and `w` holds which of the `w`-th 32 runs are on screen in `color.x`, as bits. A
+   * member's row repeats the first two numbers of its `work` in `axes`. They share the buffer since
+   * shading hooks need the projection's other bindings.
    */
   readonly projected: Storage<typeof ProjectedSplat>;
+  /** Where the members' rows start. */
+  readonly states: number;
   readonly keys: Storage<d.U32>;
   readonly order: Storage<d.U32>;
   /**
@@ -448,9 +451,11 @@ export interface GroupTarget {
 
 /** @hidden */
 export interface GroupProjection {
-  /** Marks the runs on screen, then counts them and compares inputs, then lists them. */
+  /** Marks the runs on screen, then lists them and compares inputs. */
   readonly cull: readonly { readonly pipeline: TgpuComputePipeline; readonly groups: number }[];
   readonly pipeline: TgpuComputePipeline;
+  /** Workgroups for a small cloud, those past its last run return at once. Else as `work` says. */
+  readonly groups?: number;
   place(): void;
 }
 

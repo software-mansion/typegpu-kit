@@ -590,10 +590,10 @@ describe('splat projection on Dawn GPU', () => {
     cloud.destroy();
   });
 
-  it('leaves out only chunks that no view would show', async () => {
+  // The larger cloud projects through an indirect dispatch
+  it.each([64, 1100])('leaves out only chunks of %s that no view would show', async (clusters) => {
     const root = await gpuRoot();
     // Clusters of one chunk each around the eye, from specks to splats that reach across the view
-    const clusters = 64;
     const positions: number[] = [];
     const scales: number[] = [];
     for (let c = 0; c < clusters; c++) {
@@ -673,8 +673,11 @@ describe('splat projection on Dawn GPU', () => {
   });
 });
 
-/** Draws two overlapping clouds in one group, and tells whether a frame projected them. */
-async function still(root: TgpuRoot, view: cameras.View, edits: splats.Options = {}) {
+/**
+ * Draws two overlapping clouds in one group, the first with `spare` more splats out of view, and
+ * tells whether a frame projected them.
+ */
+async function still(root: TgpuRoot, view: cameras.View, edits: splats.Options = {}, spare = 0) {
   // Only the projection's dispatch sizes are rows of `vec4u` made beside it, one per member
   const made: ReturnType<typeof root.createBuffer>[] = [];
   const watched = new Proxy(root, {
@@ -693,7 +696,14 @@ async function still(root: TgpuRoot, view: cameras.View, edits: splats.Options =
   screen.fit();
   const pass = passes.create(watched, { camera: view, color: screen.color });
   const clouds = [
-    splats.create(watched, cloudOf([-0.2, 0, 0.3, 0.2, 0, -0.3], [1, 0, 0, 0, 1, 0]), edits),
+    splats.create(
+      watched,
+      cloudOf(
+        [-0.2, 0, 0.3, 0.2, 0, -0.3, ...Array.from({ length: spare * 3 }, () => 90)],
+        [1, 0, 0, 0, 1, 0, ...Array.from({ length: spare * 3 }, () => 1)],
+      ),
+      edits,
+    ),
     splats.create(watched, cloudOf([0, 0.2, 0], [0, 0, 1])),
   ];
   const both = splats.group(watched, clouds);
@@ -722,35 +732,41 @@ async function still(root: TgpuRoot, view: cameras.View, edits: splats.Options =
 }
 
 describe('splats at rest on Dawn GPU', () => {
-  it('projects and sorts again after every change it reads, and not between', async () => {
-    const root = await gpuRoot();
-    const view = look(root, SIZE, { fov: 0.8 });
-    const scene = await still(root, view);
-    const [a, b] = scene.clouds;
-    const other = root.createBuffer(splats.Settings, { ...splats.defaults, size: 0.5 });
+  it.each([
+    ['small', 0],
+    ['large', 2 ** 18],
+  ])(
+    'projects and sorts a %s cloud after every change it reads, and not between',
+    async (_, spare) => {
+      const root = await gpuRoot();
+      const view = look(root, SIZE, { fov: 0.8 });
+      const scene = await still(root, view, {}, spare);
+      const [a, b] = scene.clouds;
+      const other = root.createBuffer(splats.Settings, { ...splats.defaults, size: 0.5 });
 
-    let last = await scene.frame();
-    expect(last.projected).toEqual([true, true]);
-    const changes: [string, () => void][] = [
-      ['the camera', () => ((view.goal.yaw = 0.4), view.jump())],
-      ['one cloud of the group', () => b!.settings.patch({ position: d.vec3f(0.4, 0, 0) })],
-      ['opacity', () => a!.settings.patch({ opacity: 0.5 })],
-      ['settings written on the GPU', () => a!.settings.buffer.copyFrom(other)],
-      ['the size of the picture', () => Object.assign(scene.size, { width: SIZE / 2 })],
-    ];
-    for (const [what, change] of changes) {
-      const rest = await scene.frame();
-      expect(rest.projected, `before ${what}`).toEqual([false, false]);
-      expect(rest.texels, `before ${what}`).toEqual(last.texels);
+      let last = await scene.frame();
+      expect(last.projected).toEqual([true, true]);
+      const changes: [string, () => void][] = [
+        ['the camera', () => ((view.goal.yaw = 0.4), view.jump())],
+        ['one cloud of the group', () => b!.settings.patch({ position: d.vec3f(0.4, 0, 0) })],
+        ['opacity', () => a!.settings.patch({ opacity: 0.5 })],
+        ['settings written on the GPU', () => a!.settings.buffer.copyFrom(other)],
+        ['the size of the picture', () => Object.assign(scene.size, { width: SIZE / 2 })],
+      ];
+      for (const [what, change] of changes) {
+        const rest = await scene.frame();
+        expect(rest.projected, `before ${what}`).toEqual([false, false]);
+        expect(rest.texels, `before ${what}`).toEqual(last.texels);
 
-      change();
-      // A frame that never reaches the GPU leaves the work to the next one
-      await scene.frame('discarded');
-      last = await scene.frame();
-      expect(last.projected, what).toEqual([true, true]);
-      expect(last.texels, what).not.toEqual(rest.texels);
-    }
-  });
+        change();
+        // A frame that never reaches the GPU leaves the work to the next one
+        await scene.frame('discarded');
+        last = await scene.frame();
+        expect(last.projected, what).toEqual([true, true]);
+        expect(last.texels, what).not.toEqual(rest.texels);
+      }
+    },
+  );
 
   it('projects every frame under hooks and projections that can read anything', async () => {
     const root = await gpuRoot();

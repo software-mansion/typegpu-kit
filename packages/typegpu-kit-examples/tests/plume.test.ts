@@ -5,7 +5,7 @@ import { describeExample } from './utils/examples.ts';
 describeExample(
   'plume',
   createScene,
-  { pipelines: 39, features: ['texture-formats-tier1'] },
+  { pipelines: 38, features: ['texture-formats-tier1'] },
   (build) => {
     it('rotates the scan when dragging on it, orbits elsewhere, and spins cleanly without allocations', async () => {
       const { log, scene, run, warmUp } = await build();

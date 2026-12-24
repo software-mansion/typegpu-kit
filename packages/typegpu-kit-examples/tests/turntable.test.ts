@@ -1,4 +1,4 @@
 import { createScene } from '../src/turntable/scene.ts';
 import { describeExample } from './utils/examples.ts';
 
-describeExample('turntable', createScene, { pipelines: 19 });
+describeExample('turntable', createScene, { pipelines: 18 });

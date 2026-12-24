@@ -22,8 +22,8 @@
  * @binds 7 storage, 3 uniform: the projection kernel for `from` with a host+device table and live
  * list (up to 4 table/list buffers plus projected, keys and order). `order` is a buffer of its own
  * only above `sorter.MAX_ORDER` splats; below it the kernels bind one storage buffer less
- * @binds 3 storage, 3 uniform: the kernel that counts the runs on screen and compares camera,
- * settings and view with the last frame. The two that find and list the runs bind 2 storage
+ * @binds 3 storage, 3 uniform: the kernel that lists the runs on screen and compares camera,
+ * settings and view with the last frame. The one that finds the runs binds 2 storage
  * @binds 3 storage, 1 uniform: SOG decode pass in `create` and `stream.update` (with 7 sampled
  * plane textures)
  * @binds 6 storage, 1 uniform: `sorter` radix scatter inside `sort(pass)`, 4 up to
@@ -35,12 +35,12 @@
  * description the projected splats, keys, order, draw and dispatch arguments, the last frame's
  * inputs, view uniform, kernels, draw pipeline and sorter. A `group` owns one shared projected/sort/draw set sized across all members.
  * @records `stream.update(frame)` records at most one SOG decode compute pass into `frame.encoder`
- * when a fetched unit arrives. `sort(pass)` records per member three small dispatches, which list
+ * when a fetched unit arrives. `sort(pass)` records per member two small dispatches, which list
  * its runs on screen and compare its inputs, and a projection of those runs, then one 16-bit radix
  * sort and one count dispatch per enabled colour description. While no member's inputs changed, the
- * projections run no workgroups and the sort's exit early. `drawing` records one indirect draw of 4
- * vertices per visible splat in a colour pass, and one instanced 4-vertex draw per active splat in
- * a depth-only pass.
+ * projections and the sort's steps exit early or run no workgroups. `drawing` records one indirect
+ * draw of 4 vertices per visible splat in a colour pass, and one instanced 4-vertex draw per active
+ * splat in a depth-only pass.
  */
 
 import { srgbToLinear } from '@typegpu/color';
@@ -152,7 +152,10 @@ const SH_C3_4 = -0.4570457994644658;
 const SH_C3_5 = 1.445305721320277;
 const SH_C3_6 = -0.5900435899266435;
 
-const marks = /* @__PURE__ */ tgpu.workgroupVar(d.atomic(d.u32));
+// Up to this many runs, workgroups that return at once cost less than an indirect dispatch, which
+// browsers check on the CPU
+const DIRECT_RUNS = 1024;
+const flags = /* @__PURE__ */ tgpu.workgroupVar(d.atomic(d.u32));
 const counts = /* @__PURE__ */ tgpu.workgroupVar(d.arrayOf(d.u32, THREADS));
 
 const QUAD = /* @__PURE__ */ tgpu.const(d.arrayOf(d.vec2f, 4), [
@@ -486,7 +489,10 @@ function buildColor(
     throw new Error('splats: draw splats into a single-layer colour pass, not a layered one.');
   }
   const capacity = runs * THREADS;
-  const projected = root.createBuffer(d.arrayOf(ProjectedSplat, capacity + runs)).$usage('storage');
+  const states = capacity + runs;
+  const projected = root
+    .createBuffer(d.arrayOf(ProjectedSplat, states + members.length))
+    .$usage('storage');
   const keys = root.createBuffer(d.arrayOf(d.u32, capacity)).$usage('storage');
   const ownOrder =
     capacity > sorter.MAX_ORDER
@@ -566,7 +572,7 @@ function buildColor(
   );
 
   return {
-    target: { projected, keys, order, work, seen, live } satisfies GroupTarget,
+    target: { projected, states, keys, order, work, seen, live } satisfies GroupTarget,
     sort,
     countPipe,
     warm: [sort, countPipe, renderPipe] as pipelines.Warmable[],
@@ -597,7 +603,7 @@ function buildGroup(
     capacity += m.capacity;
     runs += Math.ceil(m.capacity / THREADS);
   }
-  const bytes = runs * (THREADS + 1) * d.sizeOf(ProjectedSplat);
+  const bytes = (runs * (THREADS + 1) + members.length) * d.sizeOf(ProjectedSplat);
   checkStorageLimit(root, bytes, `projected buffer (${capacity})`);
 
   const colors = new Set<{
@@ -671,9 +677,10 @@ function buildGroup(
             pass.dispatchWorkgroups(groups);
           }
         }
-        for (const [k, { pipeline }] of projections.entries()) {
+        for (const [k, { pipeline, groups }] of projections.entries()) {
           pass.setPipeline(pipeline);
-          pass.dispatchWorkgroupsIndirect(color.target.work, 16 * k);
+          if (groups) pass.dispatchWorkgroups(groups);
+          else pass.dispatchWorkgroupsIndirect(color.target.work, 16 * k);
         }
         color.sort.sort(pass);
         pass.setPipeline(color.countPipe);
@@ -750,6 +757,7 @@ function buildCloud(
     const culls = !!source.bounds && !hasEdit;
     const runs = Math.ceil(capacity / THREADS);
     const words = Math.ceil(runs / 32);
+    const direct = runs <= DIRECT_RUNS;
     const viewInfo = root.createUniform(ViewInfo, {
       viewport: d.vec2f(1, 1),
       activeCount: isStream ? 0 : capacity,
@@ -765,8 +773,9 @@ function buildCloud(
     const seenMut = target.seen.as('mutable');
     const workMut = target.work.as('mutable');
     const members = target.work.dataType.elementCount;
-    // On the GPU, so it holds for any camera and for frames recorded but never submitted
-    const moves = () => {
+    // On the GPU, so it holds for any camera and for frames recorded but never submitted. A lane
+    // compares one input, since each waits for memory
+    const moves = (i: number) => {
       'use gpu';
       const cam = cameras.current.$;
       const m = cam.viewProjection;
@@ -785,11 +794,8 @@ function buildCloud(
         d.vec4f(cfg.opacity, cfg.intensity, cfg.splatScale, 1),
         d.vec4f(vi.viewport, 0, 0),
       ]);
-      let moved = cameras.bent();
-      for (let i = 0; i < Inputs.elementCount; i++) {
-        if (!std.allEq(now[i]!, seenMut.$[index]![i]!)) moved = true;
-        seenMut.$[index]![i] = d.vec4f(now[i]!);
-      }
+      const moved = !std.allEq(now[i]!, seenMut.$[index]![i]!);
+      seenMut.$[index]![i] = d.vec4f(now[i]!);
       return moved;
     };
 
@@ -838,58 +844,56 @@ function buildCloud(
       const run = gid.x;
       if (run * THREADS < viewInfo.$.activeCount) {
         if (!culls || cameras.bent() || !hidden(run)) {
-          std.atomicOr(marks.$, d.u32(1) << (run & 31));
+          std.atomicOr(flags.$, d.u32(1) << (run & 31));
         }
       }
       std.workgroupBarrier();
-      if ((run & 31) === 0) projMut.$[firstRow + wid.x]!.color.x = std.atomicLoad(marks.$);
+      if ((run & 31) === 0) projMut.$[firstRow + wid.x]!.color.x = std.atomicLoad(flags.$);
     });
-    // A lane sums its share of the words, then the lanes before it. The last one ends at the total
-    const share = Math.ceil(words / THREADS);
-    const total = tgpu.computeFn({
-      workgroupSize: [THREADS],
+    // A lane counts the runs in its share of the words, then lists them after those of the lanes
+    // before it. In order, so splats at the same depth always blend in the same one. The last lane
+    // ends at the total, and adds up all the others, so a small cloud gets few
+    const lanes = Math.min(THREADS, Math.max(words, Inputs.elementCount));
+    const share = Math.ceil(words / lanes);
+    const list = tgpu.computeFn({
+      workgroupSize: [lanes],
       in: { lid: d.builtin.localInvocationId },
     })(({ lid }) => {
       'use gpu';
+      if (!target.live && lid.x < Inputs.elementCount) {
+        if (moves(lid.x)) std.atomicStore(flags.$, 1);
+      }
       const first = lid.x * share;
       const end = std.min(first + share, words);
       let own = d.u32(0);
       for (let w = first; w < end; w++) own += std.countOneBits(projMut.$[firstRow + w]!.color.x);
       counts.$[lid.x] = own;
       std.workgroupBarrier();
-      let before = d.u32(0);
-      for (let lane = d.u32(0); lane < lid.x; lane++) before += counts.$[lane]!;
+      let start = d.u32(0);
+      if (index > 0) start = workMut.$[index - 1]!.w;
+      let at = d.u32(0);
+      for (let lane = d.u32(0); lane < lid.x; lane++) at += counts.$[lane]!;
       for (let w = first; w < end; w++) {
-        projMut.$[firstRow + w]!.color.y = before;
-        before += std.countOneBits(projMut.$[firstRow + w]!.color.x);
-      }
-      if (lid.x < THREADS - 1) return;
-
-      workMut.$[index]!.x = before;
-      workMut.$[index]!.w = before;
-      if (index > 0) workMut.$[index]!.w += workMut.$[index - 1]!.w;
-      if (!target.live) {
-        // One member that moved projects them all again, since the sort replaced every key
-        const moved = moves();
-        if (index === 0 || moved) {
-          for (let k = 0; k < members; k++) {
-            workMut.$[k]!.y = std.select(d.u32(0), 1, moved);
-          }
+        let word = projMut.$[firstRow + w]!.color.x;
+        while (word !== 0) {
+          const run = w * 32 + std.firstTrailingBit(word);
+          projMut.$[firstRow + at]!.axes = d.vec2u(run, (start + at) * THREADS);
+          word &= word - 1;
+          at++;
         }
       }
-    });
-    // In order, so splats at the same depth always blend in the same one
-    const list = tgpu.computeFn({
-      workgroupSize: [32],
-      in: { gid: d.builtin.globalInvocationId, wid: d.builtin.workgroupId },
-    })(({ gid, wid }) => {
-      'use gpu';
-      const word = projMut.$[firstRow + wid.x]!.color;
-      const bit = d.u32(1) << (gid.x & 31);
-      if ((word.x & bit) === 0) return;
-      const at = word.y + std.countOneBits(word.x & (bit - 1));
-      const work = workMut.$[index]!;
-      projMut.$[firstRow + at]!.axes = d.vec2u(gid.x, (work.w - work.x + at) * THREADS);
+      if (lid.x < lanes - 1) return;
+
+      workMut.$[index]!.x = at;
+      workMut.$[index]!.w = start + at;
+      projMut.$[target.states + index]!.axes.x = at;
+      // One member that moved projects them all again, since the sort replaced every key
+      const moved = target.live || std.atomicLoad(flags.$) > 0 || cameras.bent();
+      if (index > 0 && !moved) return;
+      for (let k = 0; k < members; k++) {
+        workMut.$[k]!.y = std.select(d.u32(0), 1, moved);
+        projMut.$[target.states + k]!.axes.y = std.select(d.u32(0), 1, moved);
+      }
     });
 
     const kernel = tgpu.computeFn({
@@ -897,6 +901,10 @@ function buildCloud(
       in: { gid: d.builtin.globalInvocationId },
     })(({ gid }) => {
       'use gpu';
+      if (direct) {
+        const mine = projMut.$[target.states + index]!.axes;
+        if (gid.x >>> 8 >= mine.x * mine.y) return;
+      }
       const run = projMut.$[firstRow + (gid.x >>> 8)]!.axes;
       const idx = run.x * THREADS + (gid.x & 255);
       const slot = run.y + (gid.x & 255);
@@ -1005,10 +1013,10 @@ function buildCloud(
     return {
       cull: [
         { pipeline: pipe('mark', mark), groups: words },
-        { pipeline: pipe('total', total), groups: 1 },
-        { pipeline: pipe('list', list), groups: words },
+        { pipeline: pipe('list', list), groups: 1 },
       ],
       pipeline: pipe('project', kernel),
+      ...(direct && { groups: runs }),
       place() {
         const next = [into.region.width, into.region.height, active(), pool?.version() ?? 0];
         if (next.every((v, i) => v === last[i])) return;
