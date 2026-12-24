@@ -154,6 +154,13 @@ describe('with shadows', () => {
     frame();
     expect(settled()).toBe(true);
 
+    // A discarded frame never wrote what the next would build on
+    frame('discarded');
+    frame();
+    expect(settled()).toBe(false);
+    frame();
+    expect(settled()).toBe(true);
+
     // Nothing draws without a light that casts: switched off, none picked, or none that shines
     const idle = [
       [() => (switched.on = false), () => (switched.on = true)],

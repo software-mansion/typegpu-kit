@@ -1,6 +1,6 @@
 import * as bindings from '../bindings.ts';
 import * as cameras from '../cameras.ts';
-import { encoderOf, type Frame } from '../frames.ts';
+import { encoderOf, onSettle, type Frame } from '../frames.ts';
 import { memo, passInto } from '../memo.ts';
 import * as pipelines from '../pipelines.ts';
 import * as profiler from '../profiler.ts';
@@ -495,6 +495,11 @@ export function createAreaSmooth(root: TgpuRoot, options: AreaShadowOptions, sha
       intoBoth.timestampWrites = closing;
       draw(encoder, intoBoth, smoothed, maps.open.output, before);
       history.swap();
+      onSettle(target, (outcome) => {
+        if (outcome === 'submitted') return;
+        history.swap();
+        fresh = true;
+      });
     },
 
     destroy: () => maps.destroy(),
