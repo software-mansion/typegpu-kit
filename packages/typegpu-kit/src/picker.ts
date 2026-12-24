@@ -117,7 +117,7 @@ export interface Picker extends Disposable {
    * Reads the picked candidate index to the CPU, or null if nothing was found. Capture after the
    * picker pass, then call `take()` or await `next()`. Without `hz`, each pick requests a copy for the
    * next capture. If that frame is discarded, the next capture repeats the pick. If the frame is
-   * abandoned before capture, `next()` rejects when it reads the unevaluated pick.
+   * abandoned before capture, `next()` gives null.
    */
   readonly result: Readback<number | null>;
   /** Holds the reach setting. `patch` uploads only the fields you give it. */
