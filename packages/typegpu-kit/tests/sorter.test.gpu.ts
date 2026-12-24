@@ -150,6 +150,7 @@ it.each([
     sort.sort(pass);
     pass.end();
     encoder.submit();
+    if (count === 0) expect(await keys.read()).toEqual(inputs);
     const expected = inputs
       .slice(0, count)
       .map((_, i) => i)
@@ -157,34 +158,4 @@ it.each([
       .toSorted((a, b) => inputs[a]! - inputs[b]!);
     expect((await keys.read()).slice(0, expected.length)).toEqual(expected);
   }
-});
-
-it('sorts only when `when` says so, keeping the last order between', async () => {
-  const root = await gpuRoot();
-  const wanted = root.createUniform(d.u32, 1);
-  const keys = root.createBuffer(d.arrayOf(d.u32, COUNT)).$usage('storage');
-  const sort = sorter.order(root, keys, {
-    skip: 9,
-    when: () => {
-      'use gpu';
-      return wanted.$ === 1;
-    },
-  });
-  const run = async (written: number[]) => {
-    keys.write(written);
-    const encoder = root.createCommandEncoder();
-    const pass = encoder.beginComputePass();
-    sort.sort(pass);
-    pass.end();
-    encoder.submit();
-    return keys.read();
-  };
-
-  const descending = Array.from({ length: COUNT }, (_, i) => COUNT + 9 - i);
-  expect((await run(descending)).slice(0, 3)).toEqual([COUNT - 1, COUNT - 2, COUNT - 3]);
-  wanted.write(0);
-  expect(await run(descending)).toEqual(descending);
-  wanted.write(1);
-  expect((await run(descending)).slice(0, 3)).toEqual([COUNT - 1, COUNT - 2, COUNT - 3]);
-  sort.destroy();
 });

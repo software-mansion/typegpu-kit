@@ -37,10 +37,10 @@
  * @records `stream.update(frame)` records at most one SOG decode compute pass into `frame.encoder`
  * when a fetched unit arrives. `sort(pass)` records per member three small dispatches, which list
  * its runs on screen and compare its inputs, and a projection of those runs, then one 16-bit radix
- * sort and one count dispatch per enabled colour description. The projections and the sort run no
- * workgroups while no member's inputs changed. `drawing` records one indirect draw of 4 vertices
- * per visible splat in a colour pass, and one instanced 4-vertex draw per active splat in a
- * depth-only pass.
+ * sort and one count dispatch per enabled colour description. While no member's inputs changed, the
+ * projections run no workgroups and the sort's exit early. `drawing` records one indirect draw of 4
+ * vertices per visible splat in a colour pass, and one instanced 4-vertex draw per active splat in
+ * a depth-only pass.
  */
 
 import { srgbToLinear } from '@typegpu/color';
@@ -505,22 +505,21 @@ function buildColor(
     .$usage('storage', 'indirect');
   const seen = root.createBuffer(d.arrayOf(Inputs, members.length)).$usage('storage');
   const workRead = work.as('readonly');
-  const when = () => {
-    'use gpu';
-    return workRead.$[0]!.y > 0;
-  };
+  // None in a frame that keeps the last order. An indirect dispatch per step would skip more on
+  // the GPU, but browsers check each one on the CPU, which costs more than the sort
   const count = () => {
     'use gpu';
-    return workRead.$[members.length - 1]!.w * THREADS;
+    const last = workRead.$[members.length - 1]!;
+    return last.y * last.w * THREADS;
   };
-  const sorting = { skip: CULLED_KEY, count, ...(!live && { when }) };
+  const sorting = { skip: CULLED_KEY, count };
   const sort = ownOrder
     ? sorter.create(root, keys, { values: ownOrder, keyBits: KEY_BITS, ...sorting })
     : sorter.order(root, keys, sorting);
   const argsMut = args.as('mutable');
   const countVisible = tgpu.computeFn({ workgroupSize: [1] })(() => {
     'use gpu';
-    argsMut.$.instanceCount = sort.kept();
+    if (workRead.$[0]!.y > 0) argsMut.$.instanceCount = sort.kept();
   });
   const countPipe = root
     .createComputePipeline({ compute: countVisible })
