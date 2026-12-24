@@ -343,7 +343,7 @@ export type SpriteOptions<S extends Schema = typeof Particle> = Pick<
         readonly draws: lists.Draws;
         readonly list?: never;
       }
-  ) & { readonly rows?: never };
+  );
 
 export interface Pool<S extends Schema = typeof Particle> extends Omit<
   System,
@@ -870,7 +870,7 @@ export function sprites<S extends Schema, D = Produces<Depth>>(
   } & (
       | { readonly list: List; readonly draws?: never }
       | { readonly draws: lists.Draws; readonly list?: never }
-    ) & { readonly rows?: never },
+    ),
 ): System['drawing'];
 export function sprites<S extends Schema>(
   source: Pick<Pool<S>, 'root' | 'particle' | 'drawnParticle'>,
@@ -878,8 +878,6 @@ export function sprites<S extends Schema>(
 ): System['drawing'] {
   const { root, particle: particleAt, drawnParticle: drawnParticleAt } = source;
   const { list, draws, camera, blend = 'add' } = options;
-  if ('rows' in options)
-    throw new Error('particles.sprites: replace `rows` with exactly one of `list` or `draws`.');
   if (!!list === !!draws) throw new Error('particles.sprites needs exactly one of list or draws.');
   const slotAt = draws ? draws.instanceSlot : list.slot;
   const place = options.place ?? facing;

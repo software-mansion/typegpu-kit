@@ -536,9 +536,6 @@ export function create<T extends d.AnyWgslData = never>(
   options: Options<T>,
 ): Grid<T> {
   const { list: source, low, size, sight, item, alive, position, itemOf, blocks: track } = options;
-  if ('rows' in options) {
-    throw new Error('grid.create: use `list` or spread `...table.live()` instead of `rows`.');
-  }
   if (
     source === undefined
       ? alive === undefined

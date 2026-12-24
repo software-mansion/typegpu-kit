@@ -125,7 +125,7 @@ export type RibbonOptions = Omit<Options, keyof HistoryOptions> &
         readonly draws: Draws;
         readonly list?: never;
       }
-  ) & { readonly rows?: never };
+  );
 
 export interface Ribbon extends Disposable {
   /**
@@ -395,7 +395,7 @@ export function drawOf(source: Pick<Paths, 'length'>): { readonly indexCount: nu
  * @returns a ribbon drawing with settings you can patch. Destroy the ribbon after use
  */
 export function ribbon(source: Paths, options: RibbonOptions): Ribbon {
-  if ('rows' in options || !!options.list === !!options.draws)
+  if (!!options.list === !!options.draws)
     throw new Error('trails.ribbon needs exactly one of list or draws.');
   return makeRibbon(
     source,

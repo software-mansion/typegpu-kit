@@ -105,10 +105,6 @@ describe('grid', () => {
       // @ts-expect-error -- a list supplies its own capacity and slots
       grid.create(root, { ...common, list, ...live });
     }).toThrow('either list or a live source');
-    expect(() => {
-      // @ts-expect-error -- dense inputs use list
-      grid.create(root, { ...common, rows: list });
-    }).toThrow('spread `...table.live()`');
   });
 
   it('lets a kernel walk it with nothing piped', () => {
