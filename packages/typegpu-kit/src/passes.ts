@@ -469,8 +469,7 @@ export interface Shaders<V extends VertexStruct = VertexStruct, P = never> {
   readonly invariant?: boolean;
   /**
    * Carries these vertex fields to pixels without interpolation. All vertices of a primitive use
-   * the same value. Integer fields always use flat interpolation, and a field whose schema sets
-   * `d.interpolate` keeps it. Default none.
+   * the same value. Integer fields always use flat interpolation. Default none.
    */
   readonly flat?: readonly (Exclude<keyof d.Infer<V>, 'position'> & string)[];
   /**

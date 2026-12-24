@@ -63,11 +63,9 @@ const INTEGERS = /* @__PURE__ */ new Set([
 type Interpolation = 'flat' | 'linear' | undefined;
 type Interpolations = (key: string) => Interpolation;
 
-/** Integer values require flat interpolation between shader stages. A schema's own stays. */
+/** Integer values require flat interpolation between shader stages. */
 const io = (schema: Schema, how: Interpolation = undefined) => {
-  const decorated = d.isDecorated(schema);
-  if (decorated && schema.attribs.some(d.isInterpolateAttrib)) return schema;
-  return how === 'flat' || INTEGERS.has(decorated ? schema.inner.type : schema.type)
+  return how === 'flat' || INTEGERS.has(d.isDecorated(schema) ? schema.inner.type : schema.type)
     ? d.interpolate('flat', schema as d.U32)
     : how === 'linear'
       ? d.interpolate('linear', schema as d.F32)
@@ -361,8 +359,8 @@ export function stagesFor(
       vertex: vertexOf(Vertex, at, plan, invariant),
       depthStencil: layout.state.depthStencil && {
         ...layout.state.depthStencil,
-        ...(translucent && { depthWriteEnabled: false }),
         ...state,
+        ...(translucent && { depthWriteEnabled: false }),
       },
       multisample: {
         count: samples,
