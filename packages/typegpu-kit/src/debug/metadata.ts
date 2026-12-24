@@ -68,7 +68,7 @@ interface Subscriber {
 }
 
 interface Tracker {
-  users: number;
+  readonly subscribers: Subscriber[];
   liveResources(): LiveResource[];
   restore(): void;
 }
@@ -94,7 +94,6 @@ let nextId = 0;
 
 /** One tracker per patched target: `GPUDevice.prototype`, or a test double's own device. */
 const trackers = new WeakMap<GPUDevice, Tracker>();
-const subscribers: Subscriber[] = [];
 const listening = new WeakSet<GPUDevice>();
 let untracked = 0;
 
@@ -122,14 +121,23 @@ export function meaningfulLabel(label: string | undefined): string | undefined {
 const concerns = (subscriber: Subscriber, device: GPUDevice | undefined) =>
   !subscriber.device || !device || subscriber.device === device;
 
+// A double's subscribers stay on its own tracker, so they are collected with it
+function subscribersOf(device: GPUDevice | undefined): readonly Subscriber[] {
+  const own = device && trackers.get(device);
+  if (own) return own.subscribers;
+  return typeof GPUDevice === 'undefined'
+    ? []
+    : (trackers.get(GPUDevice.prototype)?.subscribers ?? []);
+}
+
 const wants = (option: keyof TrackOptions, device?: GPUDevice) =>
-  subscribers.some((each) => each.options[option] && concerns(each, device));
+  subscribersOf(device).some((each) => each.options[option] && concerns(each, device));
 
 /** Reports whether a subscriber traces the errors of `device`, or of any device. */
 export const tracesErrors = (device?: GPUDevice) => wants('traceErrors', device);
 
 function sinksOf(kind: keyof DeviceSink, device: GPUDevice | undefined): DeviceSink[] {
-  return subscribers
+  return subscribersOf(device)
     .filter((each) => each.sink[kind] && concerns(each, device))
     .map(({ sink }) => sink);
 }
@@ -620,7 +628,7 @@ function installTracker(target: GPUDevice): Tracker {
     return group;
   });
 
-  return { users: 0, liveResources, restore };
+  return { subscribers: [], liveResources, restore };
 }
 
 /**
@@ -634,8 +642,8 @@ export function track(sink: DeviceSink, options: TrackOptions = {}, device?: GPU
     device && !(hasClass && device instanceof GPUDevice) ? device : GPUDevice.prototype;
   const tracker = trackers.get(target) ?? installTracker(target);
   trackers.set(target, tracker);
-  tracker.users++;
   const subscriber: Subscriber = { sink, options, device };
+  const { subscribers } = tracker;
   subscribers.push(subscriber);
   if (device) listenForErrors(device);
 
@@ -646,7 +654,7 @@ export function track(sink: DeviceSink, options: TrackOptions = {}, device?: GPU
       if (disposed) return;
       disposed = true;
       subscribers.splice(subscribers.indexOf(subscriber), 1);
-      if (--tracker.users > 0) return;
+      if (subscribers.length > 0) return;
       trackers.delete(target);
       tracker.restore();
     },
