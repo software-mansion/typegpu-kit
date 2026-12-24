@@ -67,6 +67,7 @@ export function createRadixSorter<
   const size = keyBuffer.dataType.elementCount;
   const subgroups = options?.subgroups ?? true;
   const skip = options?.skip;
+  const count = options?.count;
   const { keyBits, sortKey } = normalizeKey(keyType, options ?? {});
 
   if (size === 0) {
@@ -125,11 +126,11 @@ export function createRadixSorter<
   const histBg = root.createBindGroup(histLayout, { hist: histBuffer });
   const countPipeline = root
     .createComputePipeline({
-      compute: makeCountKernel(schemas, { elementCount: size, numTiles, subgroups, skip }),
+      compute: makeCountKernel(schemas, { elementCount: size, numTiles, subgroups, skip, count }),
     })
     .with(histBg);
   const scatterPipeline = root
-    .createComputePipeline({ compute: makeScatterKernel(schemas, size, numTiles, skip) })
+    .createComputePipeline({ compute: makeScatterKernel(schemas, size, numTiles, skip, count) })
     .with(histBg);
 
   function ioBindGroups(
@@ -186,10 +187,14 @@ export function createRadixSorter<
 
   const hist = histBuffer.as('readonly');
   const skips = skip !== undefined;
+  const counts = count !== undefined;
 
   function kept(): number {
     'use gpu';
-    return skips ? (hist.$[histSize] as number) : d.u32(size);
+    if (skips) {
+      return hist.$[histSize] as number;
+    }
+    return counts ? std.min(count!(), size) : d.u32(size);
   }
 
   return {

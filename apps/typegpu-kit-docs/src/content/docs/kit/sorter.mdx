@@ -50,6 +50,6 @@ When 16 bits are enough and all you need is the order, `sorter.order(root, keys)
 
 ## Limits
 
-- Every sort reads the whole buffer. Give culled or unused slots one key and pass it as `skip`: later passes read only the others, and `kept()` counts them for an indirect draw. Or give unused slots a key that sorts last, as [`grid.radix`](/kit/grid/#choosing-a-binning) does.
+- A sort reads the whole buffer, or with `count`, a `'use gpu'` function, that many elements from its front. Give culled or unused slots one key and pass it as `skip`: later passes read only the others, and `kept()` counts them for an indirect draw. Or give unused slots a key that sorts last, as [`grid.radix`](/kit/grid/#choosing-a-binning) does.
 - When the keys change in some frames only, pass `when`, a `'use gpu'` function. While it returns false the sort's dispatches run no workgroups, and the last order and `kept()` stay. Skip writing the keys in those frames too, since a sort in place replaces them.
 - A sorter holds a second copy of keys and payload, and 1 KB of counts per 2 048 keys.

@@ -83,14 +83,20 @@ export type RadixSchemas = ReturnType<typeof makeRadixSchemas>;
  * number of the others lands after the tiles' counts, where the scan sums them. Later passes stop
  * there.
  */
-export function makeReads(elementCount: number, numTiles: number, skip: number | undefined) {
+export function makeReads(
+  elementCount: number,
+  numTiles: number,
+  skip: number | undefined,
+  count: (() => number) | undefined,
+) {
+  const counts = count !== undefined;
   const skips = skip !== undefined;
   const skipped = skip ?? 0;
   const keptIndex = numTiles * RADIX_SIZE;
 
   function limit(shift: number): number {
     'use gpu';
-    let end = d.u32(elementCount);
+    let end = counts ? std.min(count!(), elementCount) : d.u32(elementCount);
     if (skips) {
       if (shift > 0) {
         end = histLayout.$.hist[keptIndex] as number;
@@ -105,5 +111,7 @@ export function makeReads(elementCount: number, numTiles: number, skip: number |
     return skips ? shiftLayout.$.shift !== 0 || key !== skipped : true;
   }
 
-  return { needsBoundsCheck: skips || elementCount % TILE_SIZE !== 0, limit, keeps };
+  // Where the end comes from storage, a kernel makes its exit uniform before a barrier
+  const stops = skips || counts;
+  return { needsBoundsCheck: stops || elementCount % TILE_SIZE !== 0, stops, limit, keeps };
 }

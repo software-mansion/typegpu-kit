@@ -22,10 +22,12 @@
  * @binds 7 storage, 3 uniform: the projection kernel for `from` with a host+device table and live
  * list (up to 4 table/list buffers plus projected, keys and order). `order` is a buffer of its own
  * only above `sorter.MAX_ORDER` splats; below it the kernels bind one storage buffer less
- * @binds 2 storage, 3 uniform: the kernel that compares camera, settings and view with the last frame
+ * @binds 3 storage, 3 uniform: the kernel that counts the runs on screen and compares camera,
+ * settings and view with the last frame. The two that find and list the runs bind 2 storage
  * @binds 3 storage, 1 uniform: SOG decode pass in `create` and `stream.update` (with 7 sampled
  * plane textures)
- * @binds 5 storage, 1 uniform: `sorter` radix scatter inside `sort(pass)`
+ * @binds 6 storage, 1 uniform: `sorter` radix scatter inside `sort(pass)`, 4 up to
+ * `sorter.MAX_ORDER` splats
  * @binds 2 storage: the colour drawing's vertex stage (`projected` and `order`); 0 in fragment
  * @binds 2 storage, 2 uniform: depth-only shadow/cutout vertex stage for packed/stream clouds; 0 in fragment
  * @owns buffers, textures, pipelines, bind groups, a sorter: the packed splat and inline SH
@@ -33,11 +35,12 @@
  * description the projected splats, keys, order, draw and dispatch arguments, the last frame's
  * inputs, view uniform, kernels, draw pipeline and sorter. A `group` owns one shared projected/sort/draw set sized across all members.
  * @records `stream.update(frame)` records at most one SOG decode compute pass into `frame.encoder`
- * when a fetched unit arrives. `sort(pass)` records a comparison and a projection per member, one
- * 16-bit radix sort and one count dispatch per enabled colour description. The projections and the
- * sort run no workgroups while no member's inputs changed. `drawing` records one indirect draw
- * of 4 vertices per visible splat in a colour pass, and one instanced 4-vertex draw per active
- * splat in a depth-only pass.
+ * when a fetched unit arrives. `sort(pass)` records per member three small dispatches, which list
+ * its runs on screen and compare its inputs, and a projection of those runs, then one 16-bit radix
+ * sort and one count dispatch per enabled colour description. The projections and the sort run no
+ * workgroups while no member's inputs changed. `drawing` records one indirect draw of 4 vertices
+ * per visible splat in a colour pass, and one instanced 4-vertex draw per active splat in a
+ * depth-only pass.
  */
 
 import { srgbToLinear } from '@typegpu/color';
@@ -48,6 +51,7 @@ import {
   type StorageFlag,
   type TgpuBuffer,
   type TgpuCommandEncoder,
+  type TgpuComputeFn,
   type TgpuComputePass,
   type TgpuRenderCommands,
   type TgpuRoot,
@@ -147,6 +151,9 @@ const SH_C3_3 = 0.3731763325901154;
 const SH_C3_4 = -0.4570457994644658;
 const SH_C3_5 = 1.445305721320277;
 const SH_C3_6 = -0.5900435899266435;
+
+const marks = /* @__PURE__ */ tgpu.workgroupVar(d.atomic(d.u32));
+const counts = /* @__PURE__ */ tgpu.workgroupVar(d.arrayOf(d.u32, THREADS));
 
 const QUAD = /* @__PURE__ */ tgpu.const(d.arrayOf(d.vec2f, 4), [
   d.vec2f(-1, -1),
@@ -471,14 +478,15 @@ function checkStorageLimit(root: TgpuRoot, bytes: number, what: string) {
 function buildColor(
   root: TgpuRoot,
   into: passes.Into,
-  capacity: number,
+  runs: number,
   members: readonly GroupMember[],
   label?: string,
 ) {
   if (into.layers > 1) {
     throw new Error('splats: draw splats into a single-layer colour pass, not a layered one.');
   }
-  const projected = root.createBuffer(d.arrayOf(ProjectedSplat, capacity)).$usage('storage');
+  const capacity = runs * THREADS;
+  const projected = root.createBuffer(d.arrayOf(ProjectedSplat, capacity + runs)).$usage('storage');
   const keys = root.createBuffer(d.arrayOf(d.u32, capacity)).$usage('storage');
   const ownOrder =
     capacity > sorter.MAX_ORDER
@@ -491,8 +499,8 @@ function buildColor(
   const live = members.some((m) => m.live);
   const work = root
     .createBuffer(
-      d.arrayOf(d.vec3u, members.length),
-      members.map((m) => d.vec3u(Math.ceil(m.capacity / THREADS), 1, 1)),
+      d.arrayOf(d.vec4u, members.length),
+      members.map(() => d.vec4u(0, 1, 1, 0)),
     )
     .$usage('storage', 'indirect');
   const seen = root.createBuffer(d.arrayOf(Inputs, members.length)).$usage('storage');
@@ -501,7 +509,11 @@ function buildColor(
     'use gpu';
     return workRead.$[0]!.y > 0;
   };
-  const sorting = { skip: CULLED_KEY, ...(!live && { when }) };
+  const count = () => {
+    'use gpu';
+    return workRead.$[members.length - 1]!.w * THREADS;
+  };
+  const sorting = { skip: CULLED_KEY, count, ...(!live && { when }) };
   const sort = ownOrder
     ? sorter.create(root, keys, { values: ownOrder, keyBits: KEY_BITS, ...sorting })
     : sorter.order(root, keys, sorting);
@@ -555,8 +567,7 @@ function buildColor(
   );
 
   return {
-    target: { projected, keys, order, work, seen } satisfies GroupTarget,
-    live,
+    target: { projected, keys, order, work, seen, live } satisfies GroupTarget,
     sort,
     countPipe,
     warm: [sort, countPipe, renderPipe] as pipelines.Warmable[],
@@ -580,13 +591,15 @@ function buildGroup(
   depthSources: readonly Drawing[],
   label: string | undefined,
 ): Group {
-  const offsets: number[] = [];
-  let capacity = 0;
+  const starts: number[] = [];
+  let [capacity, runs] = [0, 0];
   for (const m of members) {
-    offsets.push(capacity);
+    starts.push(runs);
     capacity += m.capacity;
+    runs += Math.ceil(m.capacity / THREADS);
   }
-  checkStorageLimit(root, capacity * d.sizeOf(ProjectedSplat), `projected buffer (${capacity})`);
+  const bytes = runs * (THREADS + 1) * d.sizeOf(ProjectedSplat);
+  checkStorageLimit(root, bytes, `projected buffer (${capacity})`);
 
   const colors = new Set<{
     readonly into: passes.Into;
@@ -629,10 +642,12 @@ function buildGroup(
             () => {},
           );
         }
-        const color = buildColor(root, into, capacity, members, label);
-        const projections = members.map((m, k) => m.project(into, color.target, offsets[k]!, k));
+        const color = buildColor(root, into, runs, members, label);
+        const projections = members.map((m, k) =>
+          m.project(into, color.target, runs * THREADS + starts[k]!, k),
+        );
         const warm = [
-          ...projections.flatMap((p) => (color.live ? [p.pipeline] : [p.watch, p.pipeline])),
+          ...projections.flatMap((p) => [...p.cull.map((step) => step.pipeline), p.pipeline]),
           ...color.warm,
         ];
         const entry = { into, color, projections, warm };
@@ -652,9 +667,10 @@ function buildGroup(
         if (!into.enabled) continue;
         for (const projection of projections) {
           projection.place();
-          if (color.live) continue;
-          pass.setPipeline(projection.watch);
-          pass.dispatchWorkgroups(1);
+          for (const { pipeline, groups } of projection.cull) {
+            pass.setPipeline(pipeline);
+            pass.dispatchWorkgroups(groups);
+          }
         }
         for (const [k, { pipeline }] of projections.entries()) {
           pass.setPipeline(pipeline);
@@ -730,8 +746,11 @@ function buildCloud(
     pool ? pool.count() * THREADS : Math.min(capacity, source.cpuSpan?.() ?? capacity);
   let destroyed = false;
 
-  const project: GroupMember['project'] = (into, target, offset, index) => {
+  const live = hasEdit || hasEditChunk || hasShade || hasUntone || hasList || hasGpuAlive;
+  const project: GroupMember['project'] = (into, target, firstRow, index) => {
     const culls = !!source.bounds && !hasEdit;
+    const runs = Math.ceil(capacity / THREADS);
+    const words = Math.ceil(runs / 32);
     const viewInfo = root.createUniform(ViewInfo, {
       viewport: d.vec2f(1, 1),
       activeCount: isStream ? 0 : capacity,
@@ -748,7 +767,7 @@ function buildCloud(
     const workMut = target.work.as('mutable');
     const members = target.work.dataType.elementCount;
     // On the GPU, so it holds for any camera and for frames recorded but never submitted
-    const watch = tgpu.computeFn({ workgroupSize: [1] })(() => {
+    const moves = () => {
       'use gpu';
       const cam = cameras.current.$;
       const m = cam.viewProjection;
@@ -772,13 +791,8 @@ function buildCloud(
         if (!std.allEq(now[i]!, seenMut.$[index]![i]!)) moved = true;
         seenMut.$[index]![i] = d.vec4f(now[i]!);
       }
-      // One member that moved projects them all again, since the sort replaced every key
-      if (index === 0 || moved) {
-        for (let k = 0; k < members; k++) {
-          workMut.$[k]!.y = std.select(d.u32(0), 1, moved);
-        }
-      }
-    });
+      return moved;
+    };
 
     /** Whether the kernel below would cull every splat of a chunk. Never true for one it keeps. */
     const hidden = (chunk: number) => {
@@ -817,20 +831,81 @@ function buildCloud(
       );
     };
 
+    const mark = tgpu.computeFn({
+      workgroupSize: [32],
+      in: { gid: d.builtin.globalInvocationId, wid: d.builtin.workgroupId },
+    })(({ gid, wid }) => {
+      'use gpu';
+      const run = gid.x;
+      if (run * THREADS < viewInfo.$.activeCount) {
+        if (!culls || cameras.bent() || !hidden(run)) {
+          std.atomicOr(marks.$, d.u32(1) << (run & 31));
+        }
+      }
+      std.workgroupBarrier();
+      if ((run & 31) === 0) projMut.$[firstRow + wid.x]!.color.x = std.atomicLoad(marks.$);
+    });
+    // A lane sums its share of the words, then the lanes before it. The last one ends at the total
+    const share = Math.ceil(words / THREADS);
+    const total = tgpu.computeFn({
+      workgroupSize: [THREADS],
+      in: { lid: d.builtin.localInvocationId },
+    })(({ lid }) => {
+      'use gpu';
+      const first = lid.x * share;
+      const end = std.min(first + share, words);
+      let own = d.u32(0);
+      for (let w = first; w < end; w++) own += std.countOneBits(projMut.$[firstRow + w]!.color.x);
+      counts.$[lid.x] = own;
+      std.workgroupBarrier();
+      let before = d.u32(0);
+      for (let lane = d.u32(0); lane < lid.x; lane++) before += counts.$[lane]!;
+      for (let w = first; w < end; w++) {
+        projMut.$[firstRow + w]!.color.y = before;
+        before += std.countOneBits(projMut.$[firstRow + w]!.color.x);
+      }
+      if (lid.x < THREADS - 1) return;
+
+      workMut.$[index]!.x = before;
+      workMut.$[index]!.w = before;
+      if (index > 0) workMut.$[index]!.w += workMut.$[index - 1]!.w;
+      if (!target.live) {
+        // One member that moved projects them all again, since the sort replaced every key
+        const moved = moves();
+        if (index === 0 || moved) {
+          for (let k = 0; k < members; k++) {
+            workMut.$[k]!.y = std.select(d.u32(0), 1, moved);
+          }
+        }
+      }
+    });
+    // In order, so splats at the same depth always blend in the same one
+    const list = tgpu.computeFn({
+      workgroupSize: [32],
+      in: { gid: d.builtin.globalInvocationId, wid: d.builtin.workgroupId },
+    })(({ gid, wid }) => {
+      'use gpu';
+      const word = projMut.$[firstRow + wid.x]!.color;
+      const bit = d.u32(1) << (gid.x & 31);
+      if ((word.x & bit) === 0) return;
+      const at = word.y + std.countOneBits(word.x & (bit - 1));
+      const work = workMut.$[index]!;
+      projMut.$[firstRow + at]!.axes = d.vec2u(gid.x, (work.w - work.x + at) * THREADS);
+    });
+
     const kernel = tgpu.computeFn({
       workgroupSize: [THREADS],
       in: { gid: d.builtin.globalInvocationId },
     })(({ gid }) => {
       'use gpu';
-      const idx = gid.x;
-      if (idx >= capacity) return;
-      const slot = offset + idx;
+      const run = projMut.$[firstRow + (gid.x >>> 8)]!.axes;
+      const idx = run.x * THREADS + (gid.x & 255);
+      const slot = run.y + (gid.x & 255);
       // Every slot is rewritten so the sort never sees a stale key from an earlier frame
       keysMut.$[slot] = CULLED_KEY;
       if (ownOrder) orderMut.$[slot] = slot;
       const vi = viewInfo.$;
       if (idx >= vi.activeCount) return;
-      if (culls && !cameras.bent() && hidden(idx >>> 8)) return;
 
       let phys = idx;
       let level = d.u32(0);
@@ -926,13 +1001,15 @@ function buildCloud(
     });
 
     const filled = root.pipe(into.inject());
+    const pipe = (name: string, compute: TgpuComputeFn) =>
+      filled.createComputePipeline({ compute }).$name(`${label ?? 'splats'}-${name}`);
     return {
-      pipeline: filled
-        .createComputePipeline({ compute: kernel })
-        .$name(label ? `${label}-project` : 'splats-project'),
-      watch: filled
-        .createComputePipeline({ compute: watch })
-        .$name(label ? `${label}-watch` : 'splats-watch'),
+      cull: [
+        { pipeline: pipe('mark', mark), groups: words },
+        { pipeline: pipe('total', total), groups: 1 },
+        { pipeline: pipe('list', list), groups: words },
+      ],
+      pipeline: pipe('project', kernel),
       place() {
         const next = [into.region.width, into.region.height, active(), pool?.version() ?? 0];
         if (next.every((v, i) => v === last[i])) return;
@@ -1028,7 +1105,7 @@ function buildCloud(
 
   const member: GroupMember = {
     capacity,
-    live: hasEdit || hasEditChunk || hasShade || hasUntone || hasList || hasGpuAlive,
+    live,
     project,
   };
   const shared = buildGroup(root, [member], [depth], label);

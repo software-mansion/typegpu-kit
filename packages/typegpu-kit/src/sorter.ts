@@ -61,6 +61,12 @@ export interface Options<K extends Key = Key, V extends d.AnyWgslData = d.AnyWgs
    */
   readonly skip?: number;
   /**
+   * Reads on the GPU how many elements to sort, from the front, such as the rows a kernel wrote.
+   * What follows them is undefined. Default the buffer's length.
+   * @gpu
+   */
+  readonly count?: () => number;
+  /**
    * Says on the GPU whether to sort. A sort it turns down costs next to nothing and leaves the last
    * result and `kept` in place, for keys that change in some frames only. Default always.
    * @gpu
@@ -73,7 +79,7 @@ export interface Sorter {
   /** Records the sort into a compute pass. */
   sort(pass: TgpuComputePass): void;
   /**
-   * Reads how many elements the last sort kept: all of them without `skip`.
+   * Reads how many elements the last sort kept: all it sorted, without `skip`.
    * @gpu
    */
   readonly kept: () => number;
@@ -87,7 +93,7 @@ export interface Sorter {
 /**
  * Creates a stable radix sort of a buffer of keys, eight bits a pass, which carries a payload
  * along. Keys that compare equal keep their order, so a sort repeats exactly. Its cost follows the
- * buffer's length and `keyBits`, not the keys' order. An `f32` sort ranks -0 and +0 equal.
+ * buffer's length, or `count`, and `keyBits`, not the keys' order. An `f32` sort ranks -0 and +0 equal.
  *
  * @param keys the buffer to sort, with `storage` usage
  * @returns a sorter you destroy
@@ -115,7 +121,7 @@ export const MAX_ORDER = 2 ** 24;
 export function order(
   root: TgpuRoot,
   keys: Storage<d.U32>,
-  options: Pick<Options, 'skip' | 'when'> = {},
+  options: Pick<Options, 'skip' | 'count' | 'when'> = {},
 ): Sorter {
   const { when, ...rest } = options;
   const count = keys.dataType.elementCount;

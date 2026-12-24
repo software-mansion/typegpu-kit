@@ -127,6 +127,38 @@ it('orders keys into the indices they came from, also when a packed index equals
   expect((await keys.read()).slice(0, expected.length)).toEqual(expected);
 });
 
+it.each([
+  ['alone', {}],
+  ['with `skip`', { skip: 9 }],
+])('sorts as many elements from the front as `count` says, %s', async (_name, options) => {
+  const root = await gpuRoot();
+  const wanted = root.createUniform(d.u32);
+  const inputs = Array.from({ length: COUNT }, (_, i) => (i % 5 === 0 ? 9 : COUNT + 9 - i));
+  const keys = root.createBuffer(d.arrayOf(d.u32, COUNT)).$usage('storage');
+  using sort = sorter.order(root, keys, {
+    ...options,
+    count: () => {
+      'use gpu';
+      return wanted.$;
+    },
+  });
+  for (const count of [COUNT + 9, 1500, 1, 0, COUNT]) {
+    wanted.write(count);
+    keys.write(inputs);
+    const encoder = root.createCommandEncoder();
+    const pass = encoder.beginComputePass();
+    sort.sort(pass);
+    pass.end();
+    encoder.submit();
+    const expected = inputs
+      .slice(0, count)
+      .map((_, i) => i)
+      .filter((i) => !('skip' in options) || inputs[i] !== 9)
+      .toSorted((a, b) => inputs[a]! - inputs[b]!);
+    expect((await keys.read()).slice(0, expected.length)).toEqual(expected);
+  }
+});
+
 it('sorts only when `when` says so, keeping the last order between', async () => {
   const root = await gpuRoot();
   const wanted = root.createUniform(d.u32, 1);

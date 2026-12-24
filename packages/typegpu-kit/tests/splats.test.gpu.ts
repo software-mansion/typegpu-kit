@@ -675,7 +675,7 @@ describe('splat projection on Dawn GPU', () => {
 
 /** Draws two overlapping clouds in one group, and tells whether a frame projected them. */
 async function still(root: TgpuRoot, view: cameras.View, edits: splats.Options = {}) {
-  // Only the projection's dispatch sizes are rows of `vec3u` made beside it, one per member
+  // Only the projection's dispatch sizes are rows of `vec4u` made beside it, one per member
   const made: ReturnType<typeof root.createBuffer>[] = [];
   const watched = new Proxy(root, {
     get(target, key) {
@@ -699,7 +699,7 @@ async function still(root: TgpuRoot, view: cameras.View, edits: splats.Options =
   const both = splats.group(watched, clouds);
   const drawn = pass.add(both.drawing);
   const work = made.find(
-    ({ dataType }) => d.isWgslArray(dataType) && dataType.elementType === d.vec3u,
+    ({ dataType }) => d.isWgslArray(dataType) && dataType.elementType === d.vec4u,
   )!;
   return {
     size,
@@ -715,7 +715,7 @@ async function still(root: TgpuRoot, view: cameras.View, edits: splats.Options =
         compute.end();
       }
       const texels = await readTexels(root, root.unwrap(screen.color.output), Uint8Array, 4);
-      const sizes = (await work.read()) as d.v3u[];
+      const sizes = (await work.read()) as d.v4u[];
       return { texels, projected: sizes.map((each) => each.y > 0) };
     },
   };

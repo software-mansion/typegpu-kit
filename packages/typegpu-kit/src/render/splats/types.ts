@@ -426,29 +426,41 @@ export const Inputs = /* @__PURE__ */ d.arrayOf(d.vec4f, 11);
 
 /** @hidden */
 export interface GroupTarget {
+  /**
+   * The splats of the runs on screen, packed to the front, then a row per run of every member. Row
+   * `g` holds the `g`-th run on screen and where its splats go in `axes`. Row `w` holds which of
+   * the `w`-th 32 runs are on screen, as bits, and how many are before them in `color`. They share
+   * the buffer since shading hooks need the projection's other bindings.
+   */
   readonly projected: Storage<typeof ProjectedSplat>;
   readonly keys: Storage<d.U32>;
   readonly order: Storage<d.U32>;
-  /** Each member's dispatch size, whose y is 0 in a frame that keeps the last order. */
-  readonly work: Storage<d.Vec3u>;
+  /**
+   * Each member's dispatch: its runs on screen, 1 or, in a frame that keeps the last order, 0, and
+   * 1. The last number counts the runs on screen up to and including this member.
+   */
+  readonly work: Storage<d.Vec4u>;
   /** Each member's inputs in the last frame. */
   readonly seen: Storage<typeof Inputs>;
+  /** Whether any member is `live`, so that every frame projects and sorts. */
+  readonly live: boolean;
 }
 
 /** @hidden */
 export interface GroupProjection {
+  /** Marks the runs on screen, then counts them and compares inputs, then lists them. */
+  readonly cull: readonly { readonly pipeline: TgpuComputePipeline; readonly groups: number }[];
   readonly pipeline: TgpuComputePipeline;
-  /** Compares what the projection reads with the last frame's and sets every member's `work`. */
-  readonly watch: TgpuComputePipeline;
   place(): void;
 }
 
 /** @hidden */
 export interface GroupMember {
   readonly capacity: number;
-  /** Whether hooks or rows can change what the cloud draws without `watch` seeing it. */
+  /** Whether hooks or rows can change what the cloud draws unseen by the comparison with the last frame. */
   readonly live: boolean;
-  project(into: passes.Into, target: GroupTarget, offset: number, index: number): GroupProjection;
+  /** Projects as member `index`, whose rows of runs start at `firstRow`. */
+  project(into: passes.Into, target: GroupTarget, firstRow: number, index: number): GroupProjection;
 }
 
 /** Several clouds projected into one buffer and sorted together, blending in depth order. */
