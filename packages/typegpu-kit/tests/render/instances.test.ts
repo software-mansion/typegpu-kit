@@ -183,9 +183,16 @@ function framesOf(root: TgpuRoot, log: RecordingLog) {
   };
 }
 
+/** Runs a drawing's compute work in a pass of its own, as a scene that opens its passes does. */
+const prepare = (frame: Frame, drawn: Pick<passes.Drawn, 'prepare'>) => {
+  const pass = frame.encoder.beginComputePass();
+  drawn.prepare?.(pass);
+  pass.end();
+};
+
 /** Draws `drawn` into a render pass of the frame, after preparing it. */
 const drawing = (drawn: Pick<passes.Drawn, 'draw' | 'prepare'>) => (frame: Frame) => {
-  drawn.prepare(frame);
+  prepare(frame, drawn);
   const pass = frame.encoder.beginRenderPass({
     colorAttachments: { view: {} as GPUTextureView },
   });
@@ -424,7 +431,7 @@ describe('instances', () => {
 
     const run = framesOf(root, log);
     const record = (frame: Frame) => {
-      inView.prepare(frame);
+      prepare(frame, inView);
       light.shadow.record(frame, [inShadow]);
     };
     const shadowed = ['begin-render', 'draw-indexed-indirect', 'end-render'];
@@ -574,16 +581,25 @@ describe('instances', () => {
     const vertex = log.shaders.find((code) => code.includes('@vertex'))!;
     expect(vertex).toContain('Instance_host[(i + 4u)]');
     expect(vertex).not.toContain('Instance_host_previous');
-    // Drawing in a frame writes them itself, only after a frame that changed the rows
+    // A frame writes them only after one that changed the rows
     const run = framesOf(root, log);
     const uploads = [0, 1, 2].map(() => {
       const before = log.writes.length;
-      run((frame) => moving.record(frame, drawn));
+      run((frame) => {
+        things.flush(frame);
+        moving.record(frame, drawn);
+      });
       return log.writes.slice(before).filter(({ buffer }) => buffer.label.endsWith('_host')).length;
     });
     expect(uploads).toEqual([1, 1, 0]);
     // @ts-expect-error a set with history copies last frame's rows in the frame
     expect(() => things.flush()).toThrow('flush(frame)');
+    // Only the author has that frame, so a pass can't list a new instance by itself
+    things.add(box);
+    const encoder = root.createCommandEncoder();
+    expect(() => moving.record(encoder, drawn)).toThrow('flush(frame)');
+    things.flush(encoder);
+    moving.record(encoder, drawn);
   });
 });
 
@@ -657,7 +673,7 @@ describe('kinds', () => {
       const shaders = log.shaders.length;
       await lit.initAsync();
       const events = frame((each) => {
-        built.prepare(each);
+        prepare(each, built);
         const pass = lit.begin(each.encoder);
         built.draw(pass);
         pass.end();

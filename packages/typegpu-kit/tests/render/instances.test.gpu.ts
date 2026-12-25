@@ -111,7 +111,9 @@ function drawer(
   const loop = frames.create(root, (frame) => {
     for (const set of sets) set.flush();
     before?.(frame);
-    for (const renderer of renderers) renderer.prepare(frame);
+    const compute = frame.encoder.beginComputePass();
+    for (const renderer of renderers) renderer.prepare?.(compute);
+    compute.end();
     const pass = into.begin(frame);
     if (shared) pass.setBindGroup(shared.layout, shared.group());
     for (const renderer of renderers) renderer.draw(pass);
@@ -564,7 +566,7 @@ it('replays a render bundle of a culling renderer, with the instances live in ea
     [things],
     [
       {
-        prepare: drawn!.prepare,
+        prepare: drawn!.prepare!,
         draw: (pass) => (pass as TgpuRenderPass).executeBundles([bundle]),
       },
     ],

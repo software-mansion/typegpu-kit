@@ -507,6 +507,42 @@ describe('layers', () => {
     ]);
   });
 
+  it('prepares every drawing in one compute pass before its passes, and times them together', () => {
+    const { root, log, begun, casters } = layeredScene(2);
+    const calls: string[] = [];
+    const counting = (name: string): passes.Compound => ({
+      build: () => ({
+        prepare: (pass) => void calls.push(`${name} in ${pass.resourceType}`),
+        draw: () => {},
+        initAsync: async () => {},
+      }),
+    });
+    const plain = casters.add(caster);
+    const [first, second] = [casters.add(counting('first')), casters.add(counting('second'))];
+    expect(plain.prepare).toBeUndefined();
+
+    const events = (record: () => void) => {
+      const before = log.events.length;
+      record();
+      return log.events.slice(before).filter((event) => /^(begin|end)-/.test(event));
+    };
+    const encoder = root.createCommandEncoder();
+    const render = ['begin-render', 'end-render', 'begin-render', 'end-render'];
+    expect(events(() => casters.record(encoder, plain))).toEqual(render);
+
+    begun.length = 0;
+    const querySet = root.device.createQuerySet({ type: 'timestamp', count: 2 });
+    const timestampWrites = { querySet, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 };
+    expect(
+      events(() => casters.record(encoder, [plain, first, second], { timestampWrites })),
+    ).toEqual(['begin-compute', 'end-compute', ...render]);
+    expect(calls).toEqual(['first in compute-pass', 'second in compute-pass']);
+    expect(begun.map(({ descriptor }) => descriptor.timestampWrites)).toEqual([
+      undefined,
+      { querySet, endOfPassWriteIndex: 1 },
+    ]);
+  });
+
   it('throws as a pipeline builds when its layered camera holds another number of views', () => {
     const { root } = recordingRoot();
     const screen = targets.create(root, size, { depth: { format: 'depth16unorm', layers: 3 } });

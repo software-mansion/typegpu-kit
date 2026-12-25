@@ -96,7 +96,22 @@ Every attachment needs the same size and active region, and `begin` sets the vie
 
 ## Recording each frame
 
-`scene.record(frame, drawn)` opens the pass, draws and ends it. A reused list such as `[sky, world, sparks]` draws several in order without allocating. For commands of your own, open the pass with `scene.begin(frame)`, call `drawn.draw(pass)` and `pass.end()`.
+`scene.record(frame, drawn)` opens the pass, draws and ends it. A reused list such as `[sky, world, sparks]` draws several in order without allocating.
+
+A drawing that needs a kernel first, as [culled instances](/kit/instances/#culling) do, has a `prepare`, which `record` calls in one compute pass before it opens its own. To add commands of your own, share the compute pass or cull less often, write the same steps yourself:
+
+```ts twoslash
+import { passes, type Frame } from '@typegpu/kit';
+declare const frame: Frame, scene: passes.Description, crowd: passes.Drawn;
+// ---cut---
+const compute = frame.encoder.beginComputePass();
+crowd.prepare?.(compute);
+compute.end();
+
+const pass = scene.begin(frame);
+crowd.draw(pass);
+pass.end();
+```
 
 Each pass clears its targets, colour to `clearColor`. `clear: false` loads earlier results, and a list clears only those handles. Here the overlay keeps the colour and clears only depth:
 
@@ -263,7 +278,7 @@ const skyDrawn = scene.instead(scene.outputs.motion, still).add(sky);
 
 <Deep title="Compound drawings and pipelines of your own" id="compound-drawings" tag="internals">
 
-A `passes.Compound` builds several pipelines in `build(into)` and returns a `passes.Built` that draws them in order, freeing what it allocated when destroyed.
+A `passes.Compound` builds several pipelines in `build(into)` and returns a `passes.Built` that draws them in order, freeing what it allocated when destroyed. Kernels it needs before the pass go in its `prepare(pass)`.
 
 A pipeline of your own takes `out: pass.out` and `...pass.state`, and returns `color` first, then the extra outputs in order, each a four-component vector of the attachment's type.
 

@@ -72,16 +72,16 @@ To move rows every frame without allocating, keep a field handle, `const positio
 
 ## Every frame
 
-Record the passes that draw the set, shadows first. A pass uploads the rows that changed before it opens.
+Record the passes that draw the set, shadows first. A pass uploads the rows that changed as it records.
 
 - `things.renderer()` returns a [drawing](/kit/passes/#drawings), lit by the lighting its description gives through [`beneath`](/kit/passes/#fills). Add it to several descriptions to draw the set in each.
-- A kernel over `things.live()` uploads them too, as it dispatches. Call `things.flush()` before one you dispatch another way, and `drawn.prepare(frame)` before a render pass you open.
+- A kernel over `things.live()` uploads them too, as it dispatches. Call `things.flush()` before one you dispatch another way.
 - List the description and lighting in [`pipelines.compile`](/kit/pipelines/) while loading, or each pipeline compiles on its first draw.
 - `drawn.destroy()` removes a drawing, and `things.destroy()` frees the set.
 
 ### Culling
 
-With `cull: true`, each pass draws only what its camera may see: the scene through `view`, the [shadow](/kit/lighting/#shadows) through the sun. Each description tests the rows on the GPU just before its pass:
+With `cull: true`, each pass draws only what its camera may see: the scene through `view`, the [shadow](/kit/lighting/#shadows) through the sun. Each description tests the rows on the GPU just before its pass, in a compute pass `record` opens, or [yours](/kit/passes/#every-frame):
 
 ```ts twoslash
 import { lighting, passes, type Frame, type instances } from '@typegpu/kit';
@@ -287,7 +287,7 @@ With `blend: 'translucent'`, instances draw [translucent](/kit/passes/#transluce
 
 <Deep title="Motion for TAA (`history`)" id="motion" tag="rendering">
 
-The motion that [antialiasing over time](/kit/taa/) reads runs the vertex code again with last frame's rows. `history: true` keeps them, as a [table](/kit/table/#last-frames-rows) does, and `flush` then takes the frame, so instances moved by `write` or a kernel show in the motion output. Without it, motion shows only the camera:
+The motion that [antialiasing over time](/kit/taa/) reads runs the vertex code again with last frame's rows. `history: true` keeps them, as a [table](/kit/table/#last-frames-rows) does, so instances moved by `write` or a kernel show in the motion output. Call `flush` with the frame yourself, once, before anything reads the set. Without it, motion shows only the camera:
 
 ```ts twoslash
 import { instances, type Frame, type MeshPool } from '@typegpu/kit';
@@ -339,7 +339,7 @@ When a simulation already has [rows](/kit/table/#borrowed-rows), add the set's c
 
 <Deep title="Culling cost, order and bounds" tag="internals">
 
-Culling writes draw counts on the GPU and draws indirectly, one compute pass of two kernels before each description's pass. It needs the feature `indirect-first-instance`, which all but a fraction of a percent of devices have: request it as `tgpu.init({ device: { optionalFeatures: ['indirect-first-instance'] } })`. Without it, a culling renderer draws every instance at its nearest level.
+Culling writes draw counts on the GPU and draws indirectly, after two kernels in a compute pass before each description's pass. It needs the feature `indirect-first-instance`, which all but a fraction of a percent of devices have: request it as `tgpu.init({ device: { optionalFeatures: ['indirect-first-instance'] } })`. Without it, a culling renderer draws every instance at its nearest level.
 
 <Rules>
 
@@ -388,6 +388,7 @@ The [GPU debug panel](/kit/gpu-debug/) names pipelines by kind, with qualifiers 
 | `The model belongs to another pool.`                                                                   | `add`                                                           |
 | ``The table 'Fish' keeps history and needs the frame when you flush it. Call `flush(frame)`.``         | `flush` without a frame, on a set with `history`                |
 | `Slot 3 holds no row.`                                                                                 | `idAt`, for a free slot                                         |
+| `The set 'Fish' keeps history and gained or lost instances since its last flush. …`                    | `record` or `draw`, before `flush(frame)`                       |
 | `The kind 'Fish' uses deform. Supply bounds before enabling culling.`                                  | `renderer`, with `cull: true`                                   |
 | `A renderer with blend: 'translucent' leaves depth alone; …`, or `'clear'`                             | `light.shadow.add`, or `add` on any description of depth alone  |
 | `A renderer with prepass: true draws into passes with depth.`                                          | `add` on a description without depth                            |

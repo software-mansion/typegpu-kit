@@ -176,15 +176,15 @@ export type Plan = ({
 type Writes = Readonly<Record<string, Write | undefined>>;
 
 export interface Built {
+    prepare?(pass: TgpuComputePass): void;
     draw(pass: TgpuRenderCommands, layer: number): void;
-    prepare?(target: Frame | TgpuCommandEncoder): void;
     initAsync(compile?: pipelines.Compile): Promise<void>;
     destroy?(): void;
 }
 
 export interface Drawn extends Disposable {
+    prepare?(pass: TgpuComputePass): void;
     draw(pass: TgpuRenderCommands): void;
-    prepare(target: Frame | TgpuCommandEncoder): void;
     initAsync(compile?: pipelines.Compile): Promise<void>;
     destroy(): void;
 }

@@ -321,6 +321,8 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       fire.burn(values.fire);
 
       people.step(seconds, frame.dt);
+      market.glowing.flush(frame);
+      people.flush(frame);
       lamps.flush();
 
       const compute = frame.encoder.beginComputePass();

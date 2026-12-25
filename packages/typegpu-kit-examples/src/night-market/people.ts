@@ -328,6 +328,7 @@ export function createPeople(root: TgpuRoot, options: PeopleOptions) {
     animate: figures.animate,
     ready: Promise.all(Object.values(bodies).map((body) => body.ready)),
     renderer: people.renderer().pipe(figures.inject()),
+    flush: people.flush,
     step,
 
     /** Waves the arm of whoever `ray` passes through first. */

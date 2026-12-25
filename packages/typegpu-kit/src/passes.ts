@@ -14,7 +14,8 @@
  * @binds 1 uniform: `passes.viewport`, the drawn region, in a pipeline that reads it
  * @owns drawing pipelines, a uniform and a bind group per layer with multiple layers,
  * a viewport uniform when read, bindings with shared parts
- * @records One render pass per active layer, with shared bindings when supplied.
+ * @records One render pass per active layer, with shared bindings when supplied, after a compute
+ * pass when a drawing has a `prepare`.
  */
 import {
   d,
@@ -23,6 +24,7 @@ import {
   type IndexFlag,
   type TgpuBuffer,
   type TgpuCommandEncoder,
+  type TgpuComputePass,
   type TgpuRenderCommands,
   type TgpuRenderPass,
   type TgpuRenderPipeline,
@@ -32,7 +34,7 @@ import {
 } from 'typegpu';
 import type { Shared, Shareable } from './bindings.ts';
 import { reversed, type View } from './cameras.ts';
-import type { Frame } from './frames.ts';
+import { encoderOf, type Frame } from './frames.ts';
 import { unfilled, type Inject, type Injectable } from './inject.ts';
 import { freeEach } from './owned.ts';
 import * as pipelines from './pipelines.ts';
@@ -559,13 +561,14 @@ export const drawing = <V extends VertexStruct, P>(spec: Drawing<V, P>): Drawing
 
 /** Provides a drawing built for one description. */
 export interface Drawn extends Disposable {
+  /**
+   * Records the compute work the drawing reads, such as culling, into a compute pass you opened.
+   * `record` does so before its pass. Call it yourself before a pass you open with `begin` or on
+   * the encoder, or leave it out to draw what the last one found.
+   */
+  prepare?(pass: TgpuComputePass): void;
   /** Records the drawing into a pass returned by the description's `begin`. */
   draw(pass: TgpuRenderCommands): void;
-  /**
-   * Uploads and records what the drawing needs before its pass, such as its list of visible
-   * objects. `record` calls it. Call it before `begin` when you open the pass yourself.
-   */
-  prepare(target: Frame | TgpuCommandEncoder): void;
   /** Compiles the drawing's pipelines. The description's `initAsync` also compiles them. */
   initAsync(compile?: pipelines.Compile): Promise<void>;
   /**
@@ -581,12 +584,15 @@ export interface Drawn extends Disposable {
  */
 export interface Built {
   /**
+   * Records the compute work the drawing reads, such as culling or sorting, into the compute pass
+   * that `record` opens before its render pass for every drawing it draws.
+   */
+  prepare?(pass: TgpuComputePass): void;
+  /**
    * Records the drawing into a pass. `layer` is the layer the pass draws into, 0 without layers,
    * for per-layer work such as a visible list for each.
    */
   draw(pass: TgpuRenderCommands, layer: number): void;
-  /** Uploads and records what `draw` reads, outside a pass, before `record` opens its passes. */
-  prepare?(target: Frame | TgpuCommandEncoder): void;
   initAsync(compile?: pipelines.Compile): Promise<void>;
   destroy?(): void;
 }
@@ -718,9 +724,10 @@ interface Recording<A, W> extends Disposable {
    */
   begin(frame: Frame | TgpuCommandEncoder, options?: BeginOptions<Clearable<A>>): TgpuRenderPass;
   /**
-   * Prepares each drawing, begins a pass, draws them in order, then ends the pass. Reuse the
-   * list to avoid allocating each frame. Call `begin` yourself when you need to choose drawings
-   * per frame. Records nothing while `enabled` is false.
+   * Calls `prepare` on the drawings that have it, in one compute pass, then begins a pass, draws
+   * them in order and ends it. Times cover both passes. Reuse the list to avoid allocating each
+   * frame. Call `begin` yourself when you need to choose drawings per frame. Records nothing while
+   * `enabled` is false.
    */
   record(
     frame: Frame | TgpuCommandEncoder,
@@ -751,9 +758,23 @@ const drawInto = (begun: TgpuRenderPass, drawn: Drawn | readonly Drawn[]) => {
   begun.end();
 };
 
-const prepareAll = (target: Frame | TgpuCommandEncoder, drawn: Drawn | readonly Drawn[]) => {
-  if ('draw' in drawn) drawn.prepare(target);
-  else for (const each of drawn) each.prepare(target);
+/** Records the compute work of `drawn` before their pass, and returns whether there was any. */
+const prepare = (
+  target: Frame | TgpuCommandEncoder,
+  drawn: Drawn | readonly Drawn[],
+  timestampWrites: Timed['timestampWrites'],
+) => {
+  let pass: TgpuComputePass | undefined;
+  for (const each of 'draw' in drawn ? [drawn] : drawn) {
+    if (!each.prepare) continue;
+    pass ??= encoderOf(target).beginComputePass({
+      label: 'prepare',
+      ...(timestampWrites && { timestampWrites: opening(timestampWrites, true, false) }),
+    });
+    each.prepare(pass);
+  }
+  pass?.end();
+  return pass !== undefined;
 };
 
 const UNLAYERED =
@@ -874,6 +895,7 @@ function describe(
     held.add(destroy);
 
     return {
+      ...(built.prepare && { prepare: (into) => built.prepare!(into) }),
       draw(into) {
         if (layers > 1 && into.resourceType === 'render-bundle-encoder') {
           throw new Error(
@@ -882,7 +904,6 @@ function describe(
         }
         built.draw(into, layout.begun.get(into) ?? 0);
       },
-      prepare: (target) => built.prepare?.(target),
       initAsync: (compile = pipelines.compile) => built.initAsync(compile),
       destroy,
       [Symbol.dispose]: destroy,
@@ -972,28 +993,27 @@ function describe(
 
     record(target, drawn, options = BEGIN) {
       if (!layout.enabled()) return;
-      if (options.layer !== undefined) {
-        prepareAll(target, drawn);
-        return drawInto(pass.begin(target, options), drawn);
-      }
+      const { clear = true, timestampWrites, layer: only } = options;
 
       // One pass per active layer, timed from the start of the first to the end of the last
-      const { clear = true, timestampWrites } = options;
-      let first = -1;
-      let last = -1;
-      for (let at = 0; at < layers; at++) {
-        if (!layout.active(at)) continue;
-        if (first < 0) first = at;
-        last = at;
+      let first = only ?? -1;
+      let last = first;
+      if (only === undefined) {
+        for (let at = 0; at < layers; at++) {
+          if (!layout.active(at)) continue;
+          if (first < 0) first = at;
+          last = at;
+        }
       }
       if (last < 0) {
         if (timestampWrites) untimedFrame(target, timestampWrites);
         return;
       }
-      prepareAll(target, drawn);
+      const prepared = prepare(target, drawn, timestampWrites);
       for (let at = first; at <= last; at++) {
-        if (!layout.active(at)) continue;
-        const timed = timestampWrites && opening(timestampWrites, at === first, at === last);
+        if (only === undefined && !layout.active(at)) continue;
+        const timed =
+          timestampWrites && opening(timestampWrites, at === first && !prepared, at === last);
         drawInto(open(target, clear, at, timed), drawn);
       }
     },

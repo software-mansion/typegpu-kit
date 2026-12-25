@@ -15,9 +15,9 @@
  * @owns a table, a buffer, culling buffers, culling pipelines: the rows and the live ones by model;
  * and a culling renderer's 3 buffers and 2 kernels for each description it is added to, which own
  * its pipelines, colour, with a depth pipeline before it with `prepass`, or depth alone
- * @records what each description built of a renderer, in its pass. Before it, `record` uploads what
- * changed and dispatches a culling renderer's two kernels in a compute pass of their own, as
- * `prepare` does for a pass you open.
+ * @records what each description built of a renderer, in its pass, after uploading what changed. A
+ * culling renderer's `prepare` dispatches two kernels before it, in the compute pass `record` opens
+ * or yours
  */
 
 import * as cameras from '../cameras.ts';
@@ -32,11 +32,12 @@ import {
   std,
   tgpu,
   type TgpuCommandEncoder,
+  type TgpuComputePass,
   type TgpuRenderPipeline,
   type TgpuRoot,
   type WithBinding,
 } from 'typegpu';
-import { encoderOf, type Frame } from '../frames.ts';
+import { type Frame } from '../frames.ts';
 import { createCulling, type Culling } from './culling.ts';
 import { antialiased, colorAt, cutBelow, mappedNormal, masked, texturedBy } from './materials.ts';
 import {
@@ -349,7 +350,8 @@ export interface Instances<K extends AnyKind = AnyKind, H extends boolean = fals
   readonly fields: Omit<table.Fields<K>, 'model'>;
   /**
    * Uploads what changed since the last flush. A pass that draws the set does it as it records, so
-   * call it yourself only before a kernel reads the rows.
+   * call it yourself only before a kernel reads the rows or a render bundle replays. With
+   * `history`, call it once a frame before both, as it takes the frame.
    */
   readonly flush: true extends H
     ? (target: Frame | TgpuCommandEncoder) => void
@@ -851,6 +853,15 @@ export function create<K extends AnyKind = Plain, const H extends boolean = fals
     root.device.queue.writeBuffer(root.unwrap(listing), 0, packed, 0, next);
   };
 
+  /** Uploads what changed for a pass that draws the set. Only the author has the frame of `history`. */
+  const refresh = () => {
+    if (!history) return flush();
+    if (!changed) return;
+    throw new Error(
+      `The set '${name}' keeps history and gained or lost instances since its last flush. Call \`flush(frame)\` once a frame, before the passes that draw it.`,
+    );
+  };
+
   const unlist = (slot: number) => {
     const { slots } = runOf[modelAt[slot]]!;
     const last = slots.pop()!;
@@ -1092,17 +1103,17 @@ export function create<K extends AnyKind = Plain, const H extends boolean = fals
         surface !== undefined || (depthOnly ? cut : textured);
 
       return {
-        prepare(target) {
-          if (!history || 'encoder' in target) flush(target);
-          const culling = lists();
-          if (!culling) return;
-          culling.writeRanges();
-          const pass = encoderOf(target).beginComputePass();
-          culling.record(pass, packed[0]);
-          pass.end();
-        },
+        ...(cull && {
+          prepare(pass: TgpuComputePass) {
+            refresh();
+            const culling = lists()!;
+            culling.writeRanges();
+            culling.record(pass, packed[0]);
+          },
+        }),
 
         draw(pass, layer) {
+          refresh();
           const draws = lists()?.draws;
           for (const pipelineOf of pipelinesOf) {
             let set: TgpuRenderPipeline | undefined;
