@@ -5,10 +5,11 @@ A quad is a small value a shader makes from a position and a size. Plain `'use g
 ## The API
 
 ```ts
-// Make one. World units:            points on the screen:
-quads.facing(position, size);
-quads.pinned(position, size); // at a world point
+// Make one, in world units
+quads.facing(position, size); // turned to the camera
 quads.along(position, right, up, size);
+// or in points on the screen
+quads.pinned(position, size); // at a point of the world
 quads.anchored(at, size); // at a corner of the picture
 
 // Change it. Each returns a Quad
