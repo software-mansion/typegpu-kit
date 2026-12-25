@@ -49,18 +49,17 @@ export interface LoopFrame extends Frame {
 export type Outcome = 'submitted' | 'discarded';
 ```
 
-## owner.ts
+## scope.ts
 
 ```ts
-export interface Owner extends Disposable {
-    <T extends Ownable | undefined>(item: T): T;
+export interface Scope extends TgpuRoot, Disposable {
     readonly destroyed: boolean;
-    readonly warmables: readonly Warmable[];
-    usable(): void;
+    compile(options?: pipelines.CompileOptions): Promise<void>;
+    add<T extends Cleanup>(item: T): T;
     destroy(): void;
 }
 
-export declare function owner(message?: string): Owner;
+export declare function scope(root: TgpuRoot): Scope;
 ```
 
 ## inject.ts
@@ -254,9 +253,7 @@ export interface Rows<T extends AnyTableDef = AnyTableDef> {
 ## pipelines.ts
 
 ```ts
-export type Compile = (items: readonly Warmable[] | {
-    readonly warmables: readonly Warmable[];
-}, options?: CompileOptions) => Promise<void>;
+export type Compile = (items: readonly Warmable[], options?: CompileOptions) => Promise<void>;
 
 export interface Warmable {
     initAsync(compile?: Compile): Promise<unknown>;
@@ -272,7 +269,7 @@ export interface Scene {
     readonly ready?: PromiseLike<unknown>;
 }
 
-export type CreateScene<Options, S extends Scene> = (root: TgpuRoot, surface: Surface, options: Options) => S | Promise<S>;
+export type CreateScene<Options, S extends Scene> = (root: Scope, surface: Surface, options: Options) => S | Promise<S>;
 ```
 
 ## testing.ts

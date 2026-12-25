@@ -85,7 +85,7 @@ describe('poses', () => {
     figures.add('rest', 0);
     let pipelineCount = 0;
     await figures.initAsync(async (items) => {
-      pipelineCount = ('warmables' in items ? items.warmables : items).length;
+      pipelineCount = items.length;
     });
     expect(pipelineCount).toBe(1);
     await figures.initAsync();
