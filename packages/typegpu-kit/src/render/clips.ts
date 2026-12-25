@@ -135,9 +135,8 @@ export function gapsOf({ duration, channels }: ClipData, hz?: number): number {
   if (!(duration > 0)) return 0;
   if (hz) return Math.max(1, Math.round(duration * hz));
   const times = new Set(channels.flatMap((channel) => Array.from(channel.times)));
-  const sorted = [...times]
-    .filter((time) => time >= 0 && time <= duration)
-    .toSorted((a, b) => a - b);
+  const sorted = [...times].filter((time) => time >= 0 && time <= duration);
+  sorted.sort((a, b) => a - b);
   let least = duration;
   for (let i = 1; i < sorted.length; i++) {
     const gap = sorted[i] - sorted[i - 1];

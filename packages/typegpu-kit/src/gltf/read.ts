@@ -1,7 +1,6 @@
 import type { d } from 'typegpu';
 import { mat4d, quatd, vec3d } from 'wgpu-matrix';
 import type { EncodedImage } from '../images.ts';
-import { move } from '../render/meshData.ts';
 import type {
   MaterialData,
   MeshData,
@@ -9,7 +8,8 @@ import type {
   TextureData,
   TexturesData,
 } from '../render/meshPool.ts';
-import type { ChannelData, ClipData, JointData, SkinData } from '../render/poses.ts';
+import type { ChannelData, ClipData } from '../render/clips.ts';
+import { move, type JointData, type SkinData } from '../render/skins.ts';
 import type { Draco } from './draco.ts';
 import {
   checkExtensions,
@@ -487,18 +487,19 @@ function geometryOf(file: File, { draco, uvs1: everyUvs1 = false }: ReadOptions<
   const readsUvs1 = (material: number | undefined) =>
     Object.values(materialOf(json, material).textures).some(({ uvSet }) => uvSet === 1);
 
+  const countOf = (index: unknown) =>
+    whole(item(json.accessors, index, 'accessor').count, `Accessor ${index}'s count`, 1);
+
   /** The arrays a primitive gives its mesh, from its declared counts alone. */
   function shapeOf({ primitive, joints }: Entry) {
     const { mode = 4, material, indices, attributes = {} } = primitive;
     if (mode !== 4 && mode !== STRIP && mode !== FAN) {
       throw new Error(`gltf.read reads triangles, got a primitive of mode ${mode}.`);
     }
-    const countOf = (index: unknown) =>
-      whole(item(json.accessors, index, 'accessor').count, `Accessor ${index}'s count`, 1);
     if (attributes.POSITION === undefined) throw new Error('A primitive has no POSITION.');
     const count = countOf(attributes.POSITION);
-    const listed = indices === undefined ? count : countOf(indices);
-    const corners = mode === 4 ? listed : Math.max(listed - 2, 0) * 3;
+    const each = indices === undefined ? count : countOf(indices);
+    const corners = mode === 4 ? each : Math.max(each - 2, 0) * 3;
 
     const names = NAMES.filter((name) => {
       if (name === 'joints' || name === 'weights') return typeof joints === 'object';
@@ -565,7 +566,7 @@ function geometryOf(file: File, { draco, uvs1: everyUvs1 = false }: ReadOptions<
       (primitive.indices === undefined
         ? Uint32Array.from({ length: count }, (_, i) => i)
         : file.accessor(primitive.indices, 'indices'));
-    if (!unpacked && mode !== 4) indices = listed(indices, mode === FAN);
+    if (!unpacked && mode !== 4) indices = triangles(indices, mode === FAN);
     if (indices.length !== corners || corners % 3 !== 0) {
       throw new Error(`A primitive of triangles lists ${indices.length} vertices, not ${corners}.`);
     }
@@ -606,14 +607,14 @@ function geometryOf(file: File, { draco, uvs1: everyUvs1 = false }: ReadOptions<
         const { count, arrays, indices: own } = primitiveOf(entry, shapes[k]);
         const { positions, normals } = arrays;
         const moved = move({ positions: positions!, normals: normals!, indices: own }, entry.world);
-        const { indices: turned, ...posed } = moved;
-        for (const [name, array] of Object.entries({ ...arrays, ...posed })) {
+        const { indices: turned, ...placed } = moved;
+        for (const [name, array] of Object.entries({ ...arrays, ...placed })) {
           const width = WIDTHS[name as Attribute];
           if (names.has(name as Attribute)) out[name as Attribute].set(array, vertex * width);
         }
         if (entry.joints !== undefined) {
-          const vertices = [vertex * 4, (vertex + count) * 4] as const;
-          follow(out.joints.subarray(...vertices), out.weights.subarray(...vertices), entry.joints);
+          const span = [vertex * 4, (vertex + count) * 4] as const;
+          follow(out.joints.subarray(...span), out.weights.subarray(...span), entry.joints);
         }
         for (let i = 0; i < own.length; i++) indices[corner + i] = turned[i] + vertex;
         vertex += count;
@@ -632,7 +633,7 @@ function geometryOf(file: File, { draco, uvs1: everyUvs1 = false }: ReadOptions<
 }
 
 /** Lists a strip's or fan's triangles, swapping two corners of a strip's odd ones. */
-function listed(indices: Uint32Array, fan: boolean) {
+function triangles(indices: Uint32Array, fan: boolean) {
   const out = new Uint32Array(Math.max(indices.length - 2, 0) * 3);
   for (let i = 0; i < out.length / 3; i++) {
     const odd = i % 2;

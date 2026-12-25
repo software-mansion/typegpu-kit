@@ -669,7 +669,7 @@ const isLine = (entry: ClipData | readonly ClipData[]): entry is readonly ClipDa
 function bake(skin: SkinData, clips: readonly (readonly [string, ClipData])[], hz?: number) {
   const { joints } = skin;
   let first = 0;
-  const spans = clips.map(([key, clip]) => {
+  const ranges = clips.map(([key, clip]) => {
     const { duration, channels } = clip;
     if (!(duration >= 0 && Number.isFinite(duration))) {
       throw new RangeError(
@@ -705,7 +705,7 @@ function bake(skin: SkinData, clips: readonly (readonly [string, ClipData])[], h
   ] as const;
   joints.forEach((joint, j) => {
     clips.forEach(([, { channels }], i) => {
-      const { first: from, count, duration } = spans[i];
+      const { first: from, count, duration } = ranges[i];
       for (const [path, lane] of lanes) {
         const channel = channels.findLast(
           (each) => each.joint === joint.name && each.path === path,
@@ -718,7 +718,7 @@ function bake(skin: SkinData, clips: readonly (readonly [string, ClipData])[], h
       }
     });
   });
-  return { keys, spans };
+  return { keys, ranges };
 }
 
 const columnsOf = (m: ArrayLike<number>) => {
@@ -837,7 +837,7 @@ export function create<const C extends string, const L extends string = never>(
     next += length;
     return { first: next - length, count: length, duration: 0 };
   });
-  const spanList = [...entries, ...baked.spans];
+  const spanList = [...entries, ...baked.ranges];
 
   const plays = table.create(root, Pose, { capacity });
   const clockUniform = root.createUniform(PoseTime);
@@ -1035,17 +1035,17 @@ export function create<const C extends string, const L extends string = never>(
   const { fields } = plays;
 
   /** The two clips of an entry around `mix`, as `aroundOf` finds them, and its length unclamped. */
-  const aroundAt = (clip: number, mix: number) => {
+  const aroundAt = (clip: number, along: number) => {
     const entry = spanList[clip];
     const last = entry.count - 1;
-    const value = Math.min(Math.max(mix, 0), last);
+    const value = Math.min(Math.max(along, 0), last);
     const k = Math.min(Math.floor(value), Math.max(last, 1) - 1);
     const a = spanList[entry.first + k];
     const b = spanList[entry.first + Math.min(k + 1, last)];
     return { a, b, t: value - k, seconds: mixed(a.duration, b.duration, value - k) };
   };
-  const cycleLength = ({ clip, mix }: Pick<Playing, 'clip' | 'mix'>) =>
-    Math.max(aroundAt(clip, mix).seconds, 1e-6);
+  const cycleLength = (playing: Pick<Playing, 'clip' | 'mix'>) =>
+    Math.max(aroundAt(playing.clip, playing.mix).seconds, 1e-6);
 
   const indexOf = (clip: C) => {
     const index = names.indexOf(clip);
@@ -1068,17 +1068,24 @@ export function create<const C extends string, const L extends string = never>(
   };
 
   const playingOf = (clip: C, time: number, how: Play<L>) => {
-    const { speed = 1, loop = true, from = 0, mix = 0 } = how;
-    checkMix(mix);
-    const playing = Playing({ clip: indexOf(clip), loops: loop ? 1 : 0, offset: 0, speed, mix });
+    const { speed = 1, loop = true, from = 0, mix: value = 0 } = how;
+    checkMix(value);
+    const playing = Playing({
+      clip: indexOf(clip),
+      loops: loop ? 1 : 0,
+      offset: 0,
+      speed,
+      mix: value,
+    });
     playing.offset = (from - time * speed) / cycleLength(playing);
     return playing;
   };
 
   // `jointAt` reads the baked keys as the kernel does, in keys made once: `spare` and `other` for a
   // sample, `first` for a delta, `laid` and `faded` for a layer, and `held` for a joint
-  const makeKey = (): PlainKey => new Float64Array(10);
-  const [spare, other, first, laid, faded, held] = [0, 1, 2, 3, 4, 5].map(makeKey);
+  const [spare, other, first, laid, faded, held] = [0, 1, 2, 3, 4, 5].map(
+    (): PlainKey => new Float64Array(10),
+  );
   const spin = new Float64Array(4);
 
   const keyOf = (index: number, out: PlainKey) => {
@@ -1180,9 +1187,9 @@ export function create<const C extends string, const L extends string = never>(
       checkMix(value);
       const lane = laneOf(layer);
       const track = trackOf(id, lane);
-      const { clip, mix } = track.playing;
-      if (clip === NONE || mix === value) return;
-      const [before, after] = [cycleLength({ clip, mix }), cycleLength({ clip, mix: value })];
+      const { clip, mix: was } = track.playing;
+      if (clip === NONE || was === value) return;
+      const [before, after] = [was, value].map((at) => cycleLength({ clip, mix: at }));
       save(id, lane, mixedTo(track, value, time, before, after));
     },
 
