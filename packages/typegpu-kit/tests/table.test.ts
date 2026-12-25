@@ -240,7 +240,7 @@ describe('values and flush', () => {
     enemies.add();
     enemies.fields.health.set(b, 1);
     enemies.write(ids[3]!, { health: 1, vel: [1, 1] });
-    // Host rows join across gaps under 16 clean rows
+    // Host rows join across gaps under 4096 bytes of clean rows
     expect(flush()).toEqual([
       'host 32+192',
       'device 16+16',
@@ -250,11 +250,11 @@ describe('values and flush', () => {
       'span 0+4',
     ]);
 
-    const wide = setup({ capacity: 64 });
-    const many = Array.from({ length: 64 }, () => wide.enemies.add());
+    const wide = setup({ capacity: 512 });
+    const many = Array.from({ length: 512 }, () => wide.enemies.add());
     wide.flush();
-    for (const at of [0, 16, 33, 63]) wide.enemies.fields.scale.set(many[at]!, 2);
-    expect(wide.flush()).toEqual(['host 0+544', 'host 1056+32', 'host 2016+32']);
+    for (const at of [0, 128, 257, 511]) wide.enemies.fields.scale.set(many[at]!, 2);
+    expect(wide.flush()).toEqual(['host 0+4128', 'host 8224+32', 'host 16352+32']);
   });
 
   it('gives each device field past the 32nd a bit of its own', () => {

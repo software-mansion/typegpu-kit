@@ -62,8 +62,8 @@ export type RowId<T extends AnyTableDef = AnyTableDef> = number & { readonly [ro
 const MAX_CAPACITY = 2 ** 20;
 /** Marks every device field of a row as written. */
 const ALL = 0xffffffff;
-/** Host uploads bridge gaps of fewer clean rows than this. */
-const HOST_GAP = 16;
+/** Bytes of clean rows a host upload bridges, about what one more `writeBuffer` call costs. */
+const HOST_GAP = 4096;
 /** With `history`, a new row starts where it is until a frame that shows it submits. */
 const ADDED = 1;
 const FLUSHED = 2;
@@ -694,7 +694,8 @@ export function create<T extends AnyTableDef>(
   };
 
   // Host rows written since the last flush. Clean host rows match the GPU, so a flush uploads
-  // runs that bridge gaps under `HOST_GAP` rows, bounding the number of `writeBuffer` calls
+  // runs that bridge gaps of clean rows, bounding the number of `writeBuffer` calls
+  const hostGap = host ? Math.ceil(HOST_GAP / host.stride) : 0;
   const hostDirty = new Uint8Array(host ? kept : 0);
   const hostSlots = new Uint32Array(host ? kept : 0);
   let hostCount = 0;
@@ -786,9 +787,9 @@ export function create<T extends AnyTableDef>(
     hostSlots[hostCount++] = slot;
   };
 
-  /** The nearest written host row within `HOST_GAP` rows past `slot` in direction `step`, or -1. */
+  /** The nearest written host row within `hostGap` rows past `slot` in direction `step`, or -1. */
   const nearHost = (slot: number, step: 1 | -1) => {
-    for (let k = 1; k <= HOST_GAP; k++) {
+    for (let k = 1; k <= hostGap; k++) {
       const next = slot + k * step;
       if (next < 0 || next >= kept) return -1;
       if (hostDirty[next] !== 0) return next;
