@@ -16,7 +16,6 @@ export {
   type GlyphData,
   type Metrics,
 } from './font.ts';
-export { bake, canvas, type BakeOptions, type Drawer, type DrawnGlyph } from './drawn.ts';
 export {
   create as typesetter,
   type Layout,
