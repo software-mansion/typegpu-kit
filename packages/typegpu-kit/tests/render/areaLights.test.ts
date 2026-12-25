@@ -73,9 +73,11 @@ function shadowed(count: 1 | 2 | 3 | 4 = 2) {
     normal: { format: 'rg16float', sampled: true },
   });
   early.fit();
-  const pool = meshPool.create(root, { capacity: 1 });
+  const pool = meshPool.create(root);
   const things = instances.create(root, pool, { capacity: 1 });
   things.add(pool.add(meshes.box()));
+  things.flush();
+  void pool.indices;
   const lights = lightsIn(root);
   const lamps = [0, 1, 2].map((x) => lights.add({ position: [x, 0, 3] }));
   const held = log.alive({ uniforms: false });

@@ -1127,7 +1127,11 @@ export function create<K extends AnyKind = Plain, const H extends boolean = fals
           let bySurface = byLook.get(key);
           if (!bySurface) byLook.set(key, (bySurface = new Map()));
           let pipeline = bySurface.get(surface);
-          if (!pipeline) bySurface.set(surface, (pipeline = stage(look)));
+          if (!pipeline) {
+            // On the pipeline, for one set on the pass would outlast it and win over later drawings'
+            pipeline = stage(look).withIndexBuffer(pool.indices);
+            bySurface.set(surface, pipeline);
+          }
           return (byPart[index] = pipeline);
         };
       });
@@ -1148,7 +1152,6 @@ export function create<K extends AnyKind = Plain, const H extends boolean = fals
 
         draw(pass, layer) {
           const draws = culled()?.draws;
-          pass.setIndexBuffer(pool.indices, 'uint32');
           for (const pipelineOf of pipelinesOf) {
             let set: TgpuRenderPipeline | undefined;
             for (const { model, slots, first } of runs) {

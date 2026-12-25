@@ -270,10 +270,9 @@ async function stageOf(options: StageOptions) {
   });
   areas.shadow.cast(lamps);
 
-  const pool = meshPool.create(root, { capacity: 2 });
+  const pool = meshPool.create(root);
   const things = instances.create(root, pool, { capacity: 4 });
-  const [ground] = pool.add(floorOf(options.floor ?? 1)).meshes;
-  things.add(ground!);
+  things.add(pool.add(floorOf(options.floor ?? 1)));
   const box = pool.add(meshes.box());
   const boxes = options.boxes.map((row) => things.add(box, row));
 

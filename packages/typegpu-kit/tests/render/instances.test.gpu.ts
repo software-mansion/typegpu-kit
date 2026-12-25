@@ -262,6 +262,41 @@ it.each([1, 4])(
   },
 );
 
+it('leaves a later drawing of the pass the indices it brings', async () => {
+  const root = await gpuRoot();
+  const pool = meshPool.create(root);
+  const things = instances.create(root, pool, { capacity: 1 });
+  things.add(pool.add(meshes.box()));
+  const { screen } = screenOf(root);
+  const into = passes
+    .create(root, { color: screen.color, depth: screen.depth })
+    .pipe(orthographic(root).inject());
+  // Vertices 0 to 3 are one point, so only this buffer's indices cover the target
+  const Flat = d.struct({ position: d.vec4f });
+  const Green = d.struct({ color: d.vec4f });
+  const over = into.add({
+    Vertex: Flat,
+    at: (i: number) => {
+      'use gpu';
+      const corner = d.vec2f(d.f32(i === 5), d.f32(i === 6)) * 4 - 1;
+      return Flat({ position: d.vec4f(corner, 0, 1) });
+    },
+    pixelOf: () => {
+      'use gpu';
+      return Green({ color: d.vec4f(0, 1, 0, 1) });
+    },
+    color: passes.shaded,
+    indices: root.createBuffer(d.arrayOf(d.u32, 3), [4, 5, 6]).$usage('index'),
+    draw: (pass) => pass.drawIndexed(3),
+  });
+  const renderer = into.add(
+    things.renderer().pipe(lighting.create(root, { settings: dark }).inject()),
+  );
+  const at = await drawer(root, [things], [renderer, over])();
+  expect(at(0, 0)).toEqual([0, 255, 0, 255]);
+  root.destroy();
+});
+
 /** A square from -1 to 1 facing +z, uv (0, 0) at its top left, made of `material`. */
 function square(material: Partial<meshPool.MaterialData>): meshPool.MeshData {
   return {

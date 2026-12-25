@@ -42,7 +42,7 @@ async function scene(reversed: boolean) {
     camera: view,
   });
 
-  const pool = meshPool.create(root, { vertices: 64, indices: 128, capacity: 2 });
+  const pool = meshPool.create(root);
   const things = instances.create(root, pool, { capacity: 2 });
   const slab = (width: number, height: number) =>
     pool.add(meshes.box({ width, height, depth: 0.2 }));

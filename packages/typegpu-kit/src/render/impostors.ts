@@ -44,7 +44,6 @@ import {
   boundsOf,
   uv1At,
   vertexAt,
-  type Mesh,
   type MeshPool,
   type Model,
   type Surface,
@@ -57,24 +56,24 @@ import { skinned, skinnedPosition, type Id, type Poses } from './poses.ts';
 type Triple = readonly [number, number, number];
 
 /**
- * This piece places a mesh within the captured subject and sets the colour multiplied by its
+ * This piece places a model within the captured subject and sets the colour multiplied by its
  * textures.
  */
 export interface Piece {
-  /** Selects a mesh from the pool supplied to the capture. */
-  readonly mesh: Mesh;
-  /** Sets the mesh origin in subject space. Default `[0, 0, 0]`. */
+  /** Selects a model from the pool supplied to the capture. */
+  readonly model: Model;
+  /** Sets the model origin in subject space. Default `[0, 0, 0]`. */
   readonly position?: Triple;
   /**
-   * Rotates the mesh with unit quaternion `[x, y, z, w]`. Default `[0, 0, 0, 1]`, the identity
+   * Rotates the model with unit quaternion `[x, y, z, w]`. Default `[0, 0, 0, 1]`, the identity
    * rotation.
    */
   readonly rotation?: readonly [number, number, number, number];
-  /** Scales the mesh before rotation, with one factor or one per axis. Default 1. */
+  /** Scales the model before rotation, with one factor or one per axis. Default 1. */
   readonly scale?: number | Triple;
   /**
-   * Sets the mesh colour in linear colour space. Default the mesh material colour, which is
-   * white for shapes.
+   * Sets the colour of every mesh in linear colour space. Default each mesh's own, which is white
+   * for shapes.
    */
   readonly color?: Triple;
   /**
@@ -536,12 +535,9 @@ const PieceData = d.struct({
   posed: d.u32,
 });
 
-const piecesOf = (subject: Model | readonly Piece[]): readonly Piece[] =>
-  'meshes' in subject ? subject.meshes.map((mesh) => ({ mesh })) : subject;
-
 /**
  * Creates an atlas that `record` fills with views around `subject`. Each view stores textured
- * colour, coverage, normal and depth. A model is captured whole; a piece list places each mesh.
+ * colour, coverage, normal and depth. A model is captured whole; a piece list places several.
  * Back faces receive light from their side on double-sided meshes, and masked meshes apply their
  * alpha cutoff.
  *
@@ -550,7 +546,7 @@ const piecesOf = (subject: Model | readonly Piece[]): readonly Piece[] =>
  * excess texture layers throw.
  *
  * @param pool the mesh pool that holds the subject and gains the card
- * @param subject a model, or a list of pieces, each a mesh of `pool`
+ * @param subject a model of `pool`, or a list of pieces that place several
  * @returns an atlas you record once and destroy
  */
 export function create(
@@ -568,12 +564,12 @@ export function create(
       `An atlas's \`size\` is a power of two from 16 to 512 texels, got ${size}.`,
     );
   }
-  const pieces = piecesOf(subject);
-  if (pieces.length === 0) throw new Error('A capture needs at least one mesh.');
-  for (const { mesh } of pieces) {
-    if (pool.meshes[mesh.index] !== mesh)
-      throw new Error('A piece mesh must belong to the pool supplied to create.');
+  const placed: readonly Piece[] = 'meshes' in subject ? [{ model: subject }] : subject;
+  if (placed.length === 0) throw new Error('A capture needs at least one model.');
+  if (placed.some(({ model }) => pool.models[model.index] !== model)) {
+    throw new Error('A captured model must belong to the pool supplied to create.');
   }
+  const pieces = placed.flatMap((piece) => piece.model.meshes.map((mesh) => ({ ...piece, mesh })));
   const counts = pieces.flatMap(({ pose }) => (typeof pose === 'object' ? [pose.length] : []));
   const phaseCount = counts[0] ?? 1;
   if (phaseCount === 0 || counts.some((length) => length !== phaseCount)) {
@@ -660,8 +656,9 @@ export function create(
   };
 
   const items = pieces.length * phaseCount;
-  const pointsOf = (piece: Piece) => (piece.pose === undefined ? 8 : piece.mesh.vertexCount);
-  const most = Math.max(...pieces.map(pointsOf));
+  const most = Math.max(
+    ...pieces.map(({ pose, mesh }) => (pose === undefined ? 8 : mesh.vertexCount)),
+  );
   const fitted = root.createBuffer(d.arrayOf(d.atomic(d.u32), 7)).$usage('storage');
   const fitting = fitted.as('mutable');
 

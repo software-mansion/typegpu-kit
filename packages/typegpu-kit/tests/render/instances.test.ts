@@ -6,7 +6,7 @@ import { type Frame } from '../../src/frames.ts';
 import { recordingRoot, type RecordingLog } from '@typegpu/kit/testing';
 import { meshes } from '@typegpu/kit/geometry';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
-import { describe, expect, expectTypeOf, it, vi } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import { recorded } from '../recorded.ts';
 import * as instances from '../../src/render/instances.ts';
 import * as lighting from '../../src/render/lighting.ts';
@@ -41,11 +41,9 @@ const layeredCasters = (root: TgpuRoot, layers: number, active?: (k: number) => 
     .pipe(cameras.layered(root, layers).inject());
 };
 
-type Range = Pick<instances.RendererOptions, 'from' | 'to' | 'fade'>;
-
 /** A pool with a box and a plane, a camera and a lighting. */
-function scene(root: TgpuRoot) {
-  const pool = meshPool.create(root, { vertices: 100, indices: 200, capacity: 4 });
+function scene(root: TgpuRoot, room?: meshPool.Options['room']) {
+  const pool = meshPool.create(root, room && { room });
   const box = pool.add(meshes.box());
   const plane = pool.add(meshes.plane());
   const view = cameras.orbit(root, {
@@ -58,6 +56,9 @@ function scene(root: TgpuRoot) {
 
 const casting = (shaders: string[]) =>
   shaders.find((code) => code.includes('@vertex') && !code.includes('@fragment'));
+
+/** What the scene's pool compiles to bake its two shapes, when the first pipeline reads it. */
+const BAKES = 2;
 
 /** A deform that reads the uv, so the shadow's pass needs the whole vertex. */
 const wave = (vertex: instances.Vertex) => {
@@ -151,8 +152,11 @@ function watch(root: TgpuRoot) {
 const groupsIn = (calls: unknown[][]) =>
   calls.filter(([name]) => name === 'setBindGroup').map(([, , group]) => group);
 
-/** The byte offset of a mesh's draw record in layer `k`, in a pool of 4 meshes. */
-const recordOf = (k: number, mesh: { index: number }) => (k * 4 + mesh.index) * 5 * 4;
+/** The byte offset of a part's draw record in layer `k`. */
+const recordOf = (k: number, { index }: meshPool.Model) => (k * 256 + index) * 5 * 4;
+
+/** The first instance of a part's draw, whose rows begin at `entry` of the list. */
+const startOf = (part: number, entry: number) => part * 2 ** 24 + entry;
 
 const nothing = () => {};
 
@@ -167,22 +171,10 @@ function framesOf(root: TgpuRoot, log: RecordingLog) {
   };
 }
 
-/** Records `things`' flush and `renderer`'s culling into a frame. */
-const culling =
-  (things: { flush(): void }, renderer: instances.Renderer, after?: (frame: Frame) => void) =>
-  (frame: Frame) => {
-    things.flush();
-    const pass = frame.encoder.beginComputePass();
-    renderer.cull(pass);
-    pass.end();
-    after?.(frame);
-  };
-
-/** Draws `drawn` into a render pass of the frame, after flushing `things`. */
-type Pass = ReturnType<Frame['encoder']['beginRenderPass']>;
+/** Draws `drawn` into a render pass of the frame, after preparing it. */
 const drawing =
-  (things: { flush(): void }, drawn: { draw(pass: Pass): void }) => (frame: Frame) => {
-    things.flush();
+  (drawn: Pick<passes.Drawn, 'draw' | 'prepare'>) => (frame: Frame) => {
+    drawn.prepare(frame);
     const pass = frame.encoder.beginRenderPass({
       colorAttachments: { view: {} as GPUTextureView },
     });
@@ -194,10 +186,10 @@ const drawing =
 const rowsOf = (bytes: (buffer: never) => Uint8Array, buffer: unknown, rows: number) =>
   new Float32Array(bytes(buffer as never).buffer, 0, rows * 20);
 
-const CULL = ['begin-compute', 'dispatch', 'dispatch', 'end-compute', 'submit'];
+const CULL = ['begin-compute', 'dispatch', 'dispatch', 'end-compute'];
 
 describe('instances', () => {
-  it('writes rows from the identity and white chalk, and lists only when rows come or go', () => {
+  it("writes rows from the identity and their model's own look, and lists only when rows come or go", () => {
     const { root, log, bytes } = recordingRoot();
     const { pool, box } = scene(root);
     const things = instances.create(root, pool, { capacity: 4 });
@@ -219,12 +211,12 @@ describe('instances', () => {
     expect(listed()).toBe(true);
     const floats = rowsOf(bytes, log.writes.find((write) => write.size === 2 * 80)!.buffer, 2);
     const words = new Uint32Array(floats.buffer, 0, 40);
-    // position, mesh, rotation, scale, roughness, color, metallic, emission, opacity
+    // position, model, rotation, scale, roughness, color, metallic, emission, opacity
     expect([...floats.subarray(0, 3), words[3], ...floats.subarray(4, 20)]).toEqual([
-      0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1,
+      0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
     ]);
     expect([...floats.subarray(20, 23), ...floats.subarray(28, 40)]).toEqual([
-      1, 2, 3, 2, 2, 2, 0.25, 1, 0.5, 0, 1, 0, 0, 0, 1,
+      1, 2, 3, 2, 2, 2, 0.25, 1, 0.5, 0, 1, 0, 0, 0, -1,
     ]);
 
     things.write(first, { position: [0, 1, 0] });
@@ -235,41 +227,38 @@ describe('instances', () => {
     expect(() => things.write(first, { scale: 1 })).toThrow('stale');
   });
 
-  it('draws each mesh directly through one pipeline with no device feature', () => {
+  it('draws every mesh of a model from one row, directly and through one pipeline', () => {
     const { root, log } = recordingRoot();
-    const { pool, box, plane, view, light } = scene(root);
-    const things = instances.create(root, pool, { capacity: 16 });
+    const { pool, box, view, light } = scene(root);
+    const pair = pool.add({ meshes: [part([1, 0, 0, 1]), part([0, 0, 1, 1])], images: [] });
+    const things = instances.create(root, pool, { capacity: 4 });
     const drawn = hdr(root, view).add(things.renderer().pipe(light.inject()));
     const before = log.pipelines;
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     for (let i = 0; i < 3; i++) things.add(box, { position: [i, 0, 0] });
-    const flat = things.add(plane);
+    const id = things.add(pair);
+    expect(things.count).toBe(4);
 
     const { calls } = watch(root);
     const frame = framesOf(root, log);
-    const record = () => {
+    const draws = () => {
       const from = calls.length;
-      frame((each) => drawing(things, drawn)(each).end());
-      return calls.slice(from);
+      frame((each) => drawing(drawn)(each).end());
+      return calls.slice(from).filter(([name]) => name === 'drawIndexed');
     };
-    // Each mesh's rows follow the pool's 4 starts, the box's first.
-    const both = record();
-    expect(both.slice(0, 3).map(([name]) => name)).toEqual([
-      'setPipeline',
-      'setBindGroup',
-      'setIndexBuffer',
-    ]);
-    expect(both.slice(3)).toEqual([
-      ['drawIndexed', box.indexCount, 3, box.firstIndex, box.baseVertex, 4],
-      ['drawIndexed', plane.indexCount, 1, plane.firstIndex, plane.baseVertex, 7],
-    ]);
-    expect(log.pipelines - before).toBe(1);
-    things.remove(flat);
-    expect(record().slice(3)).toEqual([
-      ['drawIndexed', box.indexCount, 3, box.firstIndex, box.baseVertex, 4],
-    ]);
-    expect(warn).not.toHaveBeenCalled();
-    warn.mockRestore();
+    // The box's rows are listed first, so the pair's start at the fourth
+    const drawOf = ({ index, mesh }: meshPool.Part, count: number, entry: number) => [
+      'drawIndexed',
+      mesh.indexCount,
+      count,
+      mesh.firstIndex,
+      mesh.baseVertex,
+      startOf(index, entry),
+    ];
+    const boxes = drawOf(box.parts[0], 3, 1);
+    expect(draws()).toEqual([boxes, ...pair.parts.map((each) => drawOf(each, 1, 4))]);
+    expect(log.pipelines - before).toBe(1 + BAKES);
+    things.remove(id);
+    expect(draws()).toEqual([boxes]);
   });
 
   it("binds the same objects every frame, making none, until a mesh's textures arrive", async () => {
@@ -292,12 +281,12 @@ describe('instances', () => {
     const record = () => {
       const before = calls.length;
       frame((each) => {
-        things.flush();
-        light.shadow.record(each.encoder, [cast]);
-        drawing({ flush() {} }, drawn)(each).end();
+        light.shadow.record(each, [cast]);
+        drawing(drawn)(each).end();
       });
       return calls.slice(before);
     };
+    record();
     const first = record();
     const counts = { ...made, pipelines: log.pipelines };
     const second = record();
@@ -314,37 +303,6 @@ describe('instances', () => {
     expect(groupsIn(record())).toContain(textures);
   });
 
-  // One group leaves none for the mesh's, as layers and a shared group do for a textured mesh.
-  it.each([
-    { maxBindGroups: 4, colored: 1, meshGroups: 3 },
-    { maxBindGroups: 1, colored: 2, meshGroups: 0 },
-  ])('culls without indirect-first-instance, $maxBindGroups bind groups', async (each) => {
-    const { root, log } = recordingRoot({ limits: { maxBindGroups: each.maxBindGroups } });
-    const { pool, box, plane, view, light } = scene(root);
-    const things = instances.create(root, pool, { capacity: 1024 });
-    const renderer = things.renderer({ blend: 'translucent', cull: true }).pipe(light.inject());
-    const ghosts = hdr(root, view).add(renderer);
-    const grouped = vi.spyOn(root, 'createBindGroup');
-    const before = log.pipelines;
-    await ghosts.initAsync();
-    // The colour pipelines and the culling's two kernels; the pool's meshes bind ahead.
-    expect(log.pipelines - before).toBe(each.colored + 2);
-    expect(grouped).toHaveBeenCalledTimes(each.meshGroups && 2);
-    const late = pool.add({ meshes: [part([1, 1, 1, 1])], images: [] });
-    for (const mesh of [box, plane, late]) things.add(mesh);
-
-    const { calls, named } = watch(root);
-    framesOf(
-      root,
-      log,
-    )(culling(things, renderer, (frame) => drawing({ flush() {} }, ghosts)(frame).end()));
-    expect(named('drawIndexedIndirect')).toHaveLength(3);
-    expect(log.pipelines - before).toBe(each.meshGroups ? 3 : 5);
-    expect(grouped).toHaveBeenCalledTimes(each.meshGroups);
-    const meshGroups = calls.filter(([name, index]) => name === 'setBindGroup' && index === 1);
-    expect(new Set(meshGroups.map((call) => call[2])).size).toBe(each.meshGroups);
-  });
-
   it('casts with a depth pipeline that reads positions only, and refuses what leaves depth alone', async () => {
     const { root, log } = recordingRoot({ features: FIRST_INSTANCE });
     const { pool, box, view } = scene(root);
@@ -357,17 +315,14 @@ describe('instances', () => {
 
     const before = log.pipelines;
     await Promise.all([lit.initAsync(), light.shadow.initAsync()]);
-    expect(log.pipelines - before).toBe(1);
+    expect(log.pipelines - before).toBe(1 + BAKES);
     const cast = light.shadow.add(renderer);
     await light.shadow.initAsync();
-    expect(log.pipelines - before).toBe(2);
+    expect(log.pipelines - before).toBe(2 + BAKES);
     const events = framesOf(
       root,
       log,
-    )((frame) => {
-      things.flush();
-      light.shadow.record(frame.encoder, [cast]);
-    });
+    )((frame) => light.shadow.record(frame, [cast]));
     expect(events.slice(events.indexOf('begin-render'))).toEqual([
       'begin-render',
       'draw-indexed',
@@ -385,7 +340,7 @@ describe('instances', () => {
   it('draws each look of mesh through a pipeline of its own: two-sided, masked, textured or none', async () => {
     const { root, log } = recordingRoot({ features: FIRST_INSTANCE });
     const { view } = scene(root);
-    const pool = meshPool.create(root, { vertices: 100, indices: 200, capacity: 4 });
+    const pool = meshPool.create(root);
     const box = pool.add(meshes.box());
     const model = pool.add({
       meshes: [
@@ -396,7 +351,7 @@ describe('instances', () => {
       images: WHITE,
     });
     expect(
-      [box, ...model.meshes].map((mesh) => [mesh.doubleSided, mesh.masked, mesh.textured]),
+      [...box.meshes, ...model.meshes].map((mesh) => [mesh.doubleSided, mesh.masked, mesh.textured]),
     ).toEqual([
       [false, false, false],
       [true, false, false],
@@ -423,8 +378,8 @@ describe('instances', () => {
     const shaders = log.shaders.length;
     await Promise.all([lit.initAsync(), light.shadow.initAsync()]);
     // Colour for each look; shadow for the box, the two-sided mesh and the masked one, since
-    // textures alone don't change how a mesh casts.
-    expect(log.pipelines - before).toBe(7);
+    // textures alone don't change how a mesh casts. One more bakes the box.
+    expect(log.pipelines - before).toBe(7 + 1);
     expect(culls.toSorted()).toEqual(['back', 'back', 'back', 'back', 'back', 'none', 'none']);
     const made = log.shaders.slice(shaders);
     expect(made.filter((code) => code.includes('discard'))).toHaveLength(2);
@@ -436,18 +391,9 @@ describe('instances', () => {
     const maskedColor = masking.find((code) => code.includes('textureSample(metallicRoughness'))!;
     expect(maskedColor.match(/textureSample\(\s*color\b/g)).toHaveLength(1);
 
-    // With textures ignored, nothing reads a mask and the textured mesh shares the box's pipeline.
-    const plain = hdr(root, view);
-    plain.add(things.renderer({ textured: false }).pipe(light.inject()));
-    const untextured = log.shaders.length;
-    await plain.initAsync();
-    const ignoring = log.shaders.slice(untextured);
-    expect(ignoring.some((code) => code.includes('discard') || /textureSample\(/.test(code))).toBe(
-      false,
-    );
   });
 
-  it('culls in the pass it is given, for each description it was added to while it is enabled', async () => {
+  it('culls for each description it was added to, in a pass of its own while that is enabled', async () => {
     const { root, log } = recordingRoot({ features: FIRST_INSTANCE });
     const { pool, box, plane, view } = scene(root);
     let on = true;
@@ -455,28 +401,22 @@ describe('instances', () => {
     const things = instances.create(root, pool, { capacity: 600 });
     const renderer = things.renderer({ cull: true }).pipe(light.inject());
     const lit = hdr(root, view);
-    lit.add(renderer);
+    const inView = lit.add(renderer);
     const inShadow = light.shadow.add(renderer);
     for (let i = 0; i < 300; i++) things.add(box, { position: [i, 0, 0] });
 
     const before = log.pipelines;
     await Promise.all([lit.initAsync(), light.shadow.initAsync()]);
     // The colour pipeline and the shadow's, and two kernels for each view.
-    expect(log.pipelines - before).toBe(2 + 2 * 2);
+    expect(log.pipelines - before).toBe(2 + 2 * 2 + BAKES);
 
     const run = framesOf(root, log);
-    const record = culling(things, renderer, (frame) =>
-      light.shadow.record(frame.encoder, [inShadow]),
-    );
-    expect(run(record)).toEqual([
-      'begin-compute',
-      ...Array<string>(4).fill('dispatch'),
-      'end-compute',
-      'begin-render',
-      'draw-indexed-indirect',
-      'end-render',
-      'submit',
-    ]);
+    const record = (frame: Frame) => {
+      inView.prepare(frame);
+      light.shadow.record(frame, [inShadow]);
+    };
+    const shadowed = ['begin-render', 'draw-indexed-indirect', 'end-render'];
+    expect(run(record)).toEqual([...CULL, ...CULL, ...shadowed, 'submit']);
     const steady = log.counts();
     run(record);
     expect(log.counts()).toEqual(steady);
@@ -487,54 +427,7 @@ describe('instances', () => {
     things.remove(flat);
     expect(run(record).filter((event) => event.startsWith('draw'))).toHaveLength(1);
     on = false;
-    expect(run(record)).toEqual(CULL);
-  });
-
-  it('culls only the rows filled reports, sized on the GPU through one more buffer and kernel', async () => {
-    const { root, log } = recordingRoot({ features: FIRST_INSTANCE });
-    const { pool, box, view, light } = scene(root);
-    const gathered = root.createMutable(d.u32);
-    root.unwrap(gathered.buffer); // the caller's, not the set's
-    const count = gathered.buffer.as('readonly');
-    const run = framesOf(root, log);
-    const culledBy = async (options: { filled?: () => number }) => {
-      const things = instances.create(root, pool, { capacity: 1, ...options });
-      const renderer = things.renderer({ cull: true }).pipe(light.inject());
-      things.add(box);
-      const from = log.counts();
-      await hdr(root, view).add(renderer).initAsync();
-      const record = culling(things, renderer);
-      const events = run(record);
-      const { buffers, pipelines } = log.counts();
-      return {
-        record,
-        events,
-        made: { buffers: buffers - from.buffers, pipelines: pipelines - from.pipelines },
-      };
-    };
-    const plain = await culledBy({});
-    const bounded = await culledBy({
-      filled: () => {
-        'use gpu';
-        return count.$;
-      },
-    });
-    expect(bounded.made).toEqual({
-      buffers: plain.made.buffers + 1,
-      pipelines: plain.made.pipelines + 1,
-    });
-    expect(plain.events).toEqual(CULL);
-    expect(bounded.events).toEqual([
-      'begin-compute',
-      'dispatch',
-      'dispatch-indirect',
-      'dispatch-indirect',
-      'end-compute',
-      'submit',
-    ]);
-    const steady = log.counts();
-    run(bounded.record);
-    expect(log.counts()).toEqual(steady);
+    expect(run(record)).toEqual([...CULL, 'submit']);
   });
 
   it('culls every layer of a layered description in one pair of dispatches, drawing each its own list', async () => {
@@ -549,27 +442,18 @@ describe('instances', () => {
     const before = log.pipelines;
     await casters.initAsync();
     // One cast pipeline and the culling's two kernels, whatever the number of layers.
-    expect(log.pipelines - before).toBe(1 + 2);
+    expect(log.pipelines - before).toBe(1 + 2 + BAKES);
 
     const { named } = watch(root);
     const run = framesOf(root, log);
-    const record = culling(things, renderer, (frame) => casters.record(frame, drawn));
+    const record = (frame: Frame) => casters.record(frame, drawn);
     const cast = ['begin-render', 'draw-indexed-indirect', 'draw-indexed-indirect', 'end-render'];
-    expect(run(record)).toEqual([
-      'begin-compute',
-      'dispatch',
-      'dispatch',
-      'end-compute',
-      ...cast,
-      ...cast,
-      ...cast,
-      'submit',
-    ]);
+    expect(run(record)).toEqual([...CULL, ...cast, ...cast, ...cast, 'submit']);
     expect(named('dispatchWorkgroups').map((call) => call.slice(1, 3))).toEqual([
       [2, 3],
       [2, 3],
     ]);
-    // Each layer's records, one per mesh the pool holds, follow those of the layers before it.
+    // Each layer's records follow those of the layers before it.
     expect(named('drawIndexedIndirect').map(([, , offset]) => offset)).toEqual(
       [0, 1, 2].flatMap((k) => [recordOf(k, plane), recordOf(k, box)]),
     );
@@ -578,20 +462,17 @@ describe('instances', () => {
     expect(log.counts()).toEqual(steady);
   });
 
-  it('refuses culling without cull or bounds, a range without culling, and invalid ranges', () => {
+  it('refuses to cull a kind that deforms without bounds', () => {
     const { root } = recordingRoot({ features: FIRST_INSTANCE });
     const { pool, view, light } = scene(root);
-    const things = instances.create(root, pool, { capacity: 1024 });
-    const plain = things.renderer().pipe(light.inject());
-    expect(() => plain.cull({} as Parameters<instances.Renderer['cull']>[0])).toThrow(
-      'without `cull: true`',
-    );
-    const culled = (kind: instances.AnyKind) => () =>
-      instances
-        .create(root, pool, { kind, capacity: 1024 })
-        .renderer({ cull: true })
-        .pipe(light.inject());
-    expect(culled(instances.define('Waving', { deform: wave }))).toThrow("'Waving' uses deform");
+    const added = (kind: instances.AnyKind) => () =>
+      hdr(root, view).add(
+        instances
+          .create(root, pool, { kind, capacity: 1024 })
+          .renderer({ cull: true })
+          .pipe(light.inject()),
+      );
+    expect(added(instances.define('Waving', { deform: wave }))).toThrow("'Waving' uses deform");
     const bounded = instances.define('Bounded', {
       deform: wave,
       bounds: (_, base) => {
@@ -599,141 +480,75 @@ describe('instances', () => {
         return instances.Sphere({ center: base.center, radius: base.radius + 1 });
       },
     });
-    expect(culled(bounded)).not.toThrow();
-
-    const make =
-      (range: Range, cull = true) =>
-      () =>
-        things.renderer({ cull, ...range, eye: view }).pipe(light.inject());
-    expect(make({ to: 10 }, false)).toThrow('requires cull: true');
-    expect(make({ from: -1 })).toThrow(RangeError);
-    expect(make({ from: 10, to: 10 })).toThrow(RangeError);
-    expect(make({ to: 10, fade: -1 })).toThrow(RangeError);
-    expect(make({ from: 5, to: 10, fade: 2 })).not.toThrow();
-    expect(() => things.renderer({ cull: true, to: 10 }).pipe(light.inject())).toThrow(
-      'requires eye',
-    );
+    expect(added(bounded)).not.toThrow();
   });
 
-  it("adds a model as a row per mesh under one id, from each mesh's factors and the set's defaults", () => {
+  it("starts rows at the set's defaults, and refuses another pool's model and a full set", () => {
     const { root, bytes } = recordingRoot();
     const { pool, box, plane } = scene(root);
-    const model = pool.add({ meshes: [part([1, 0, 0, 1]), part([0, 0, 1, 1])], images: [] });
     const things = instances.create(root, pool, {
-      capacity: 4,
+      capacity: 2,
       defaults: { roughness: 0.25, scale: 2 },
     });
     const crate = things.add(box, { roughness: 0.75 });
-    const figure = things.add(model, (mesh, index) => ({
-      emission: [index, 0, 0],
-      color: mesh.material.color,
-    }));
-    expect([things.count, things.span]).toEqual([2, 3]);
-    things.fields.position.set(figure, 4, 5, 6);
+    const floor = things.add(plane);
+    things.fields.position.set(floor, 4, 5, 6);
     things.flush();
-
-    const floats = rowsOf(bytes, things.buffers.host!, 3);
-    // Each row: position, scale.x, roughness, color, emission.x
+    // Each row: position, scale.x, roughness
+    const floats = rowsOf(bytes, things.buffers.host!, 2);
     expect(
-      [0, 20, 40].map((at) => [
-        ...floats.subarray(at, at + 3),
-        floats[at + 8],
-        floats[at + 11],
-        ...floats.subarray(at + 12, at + 15),
-        floats[at + 16],
-      ]),
+      [0, 20].map((at) => [...floats.subarray(at, at + 3), floats[at + 8], floats[at + 11]]),
     ).toEqual([
-      [0, 0, 0, 2, 0.75, 1, 1, 1, 0],
-      [4, 5, 6, 2, 0.25, 1, 0, 0, 0],
-      [4, 5, 6, 2, 0.25, 0, 0, 1, 1],
+      [0, 0, 0, 2, 0.75],
+      [4, 5, 6, 2, 0.25],
     ]);
-    expect(things.fields.position.get(figure, d.vec3f())).toEqual(d.vec3f(4, 5, 6));
-    expect('mesh' in things.fields).toBe(false);
-    expect([0, 1, 2].map((slot) => things.idAt(slot))).toEqual([crate, figure, figure]);
-    expect(things.slotOf(figure)).toBe(1);
-    expect(things.live().capacity).toBe(4);
-    expect(() => things.idAt(3)).toThrow('Slot 3 holds no row.');
-    expect(() => things.add(model)).toThrow('4-row capacity. A model takes one row per mesh.');
+    expect([0, 1].map((slot) => things.idAt(slot))).toEqual([crate, floor]);
+    expect(() => things.add(box)).toThrow('capacity');
+    expect(() => things.add(meshPool.create(root).add(meshes.box()))).toThrow('another pool');
     things.clear();
-    expect([things.count, things.span, things.has(figure)]).toEqual([0, 0, false]);
-
-    // A model is added whole or not at all, so one whose values throw can be added again
-    const pair = { meshes: [box, plane] };
-    expect(() =>
-      things.add(pair, (_mesh, index) => {
-        if (index === 1) throw new Error('no values');
-        return { color: [1, 0, 0] };
-      }),
-    ).toThrow('no values');
-    expect([things.count, things.span]).toEqual([0, 0]);
-    const id = things.add(pair, () => ({ color: [0, 0, 1] }));
-    expect([...things.fields.color.get(id, d.vec3f())]).toEqual([0, 0, 1]);
-
-    const other = meshPool.create(root, { capacity: 64, vertices: 100, indices: 200 });
-    expect(() => things.add(other.add(meshes.box()))).toThrow('another pool');
-    expect(() => things.add({ meshes: [] })).toThrow('no meshes');
+    expect([things.count, things.has(floor)]).toEqual([0, false]);
   });
 
-  it.each([false, true])(
-    'keeps history for motion when the CPU moves a row (borrowed %s)',
-    async (borrowed) => {
-      const { root, log } = recordingRoot();
-      const { pool, box, view, light } = scene(root);
-      const things = instances.create(root, pool, { capacity: 4, history: true });
-      const screen = targets.create(
-        root,
-        { width: 1, height: 1 },
-        {
-          hdr: { format: 'rgba16float' },
-          motion: { format: 'rg16float' },
-          depth: { format: 'depth24plus' },
-        },
-      );
-      screen.fit();
-      const moving = passes
-        .create(root, {
-          color: screen.hdr,
-          outputs: { motion: { target: screen.motion, write: taa.motion } },
-          depth: screen.depth,
-        })
-        .pipe(view.inject());
-      const renderer = borrowed
-        ? instances.from(root, things, {
-            geometry: meshPool.source(pool, box),
-            list: {
-              capacity: 4,
-              count: () => {
-                'use gpu';
-                return d.u32(1);
-              },
-              slot: (i) => {
-                'use gpu';
-                return i;
-              },
-            },
-            place: (row) => {
-              'use gpu';
-              return instances.Placement({
-                rotation: row.rotation,
-                position: row.position,
-                scale: row.scale,
-              });
-            },
-          })
-        : things.renderer();
-      moving.add(renderer.pipe(light.inject()));
-      await moving.initAsync();
-      things.add(box);
+  it('keeps history for motion when the CPU moves a row', async () => {
+    const { root, log } = recordingRoot();
+    const { pool, box, view, light } = scene(root);
+    const things = instances.create(root, pool, { capacity: 4, history: true });
+    const screen = targets.create(
+      root,
+      { width: 1, height: 1 },
+      {
+        hdr: { format: 'rgba16float' },
+        motion: { format: 'rg16float' },
+        depth: { format: 'depth24plus' },
+      },
+    );
+    screen.fit();
+    const moving = passes
+      .create(root, {
+        color: screen.hdr,
+        outputs: { motion: { target: screen.motion, write: taa.motion } },
+        depth: screen.depth,
+      })
+      .pipe(view.inject());
+    const drawn = moving.add(things.renderer().pipe(light.inject()));
+    await moving.initAsync();
+    things.add(box);
 
-      // Last frame's rows follow the current ones in the same buffer, so motion binds nothing more
-      const vertex = log.shaders.find((code) => code.includes('@vertex'))!;
-      expect(vertex).toContain('Instance_host[(i + 4u)]');
-      expect(vertex).not.toContain('Instance_host_previous');
-      // @ts-expect-error a set with history copies last frame's rows in the frame
-      expect(() => things.flush()).toThrow('flush(frame)');
-      frames.create(root, (frame) => things.flush(frame)).run(0);
-    },
-  );
+    // Last frame's rows follow the current ones in the same buffer, so motion binds nothing more
+    const vertex = log.shaders.find((code) => code.includes('@vertex'))!;
+    expect(vertex).toContain('Instance_host[(i + 4u)]');
+    expect(vertex).not.toContain('Instance_host_previous');
+    // Drawing in a frame copies them itself, only after a frame that changed them
+    const run = framesOf(root, log);
+    const copies = [0, 1, 2].map(() => {
+      const events = run((frame) => moving.record(frame, drawn));
+      return events.filter((event) => event === 'copy-buffer').length;
+    });
+    expect(copies[1]).toBeGreaterThan(0);
+    expect(copies[2]).toBe(0);
+    // @ts-expect-error a set with history copies last frame's rows in the frame
+    expect(() => things.flush()).toThrow('flush(frame)');
+  });
 });
 
 /** Lit or dark, nothing between: a cel-shaded `reflect`. */
@@ -780,10 +595,10 @@ describe('kinds', () => {
     });
     frames.create(root, () => school.flush()).run(0);
     const [host, device] = log.writes
-      .filter((write) => write.size === 64)
+      .filter((write) => /_(host|device)$/.test(write.buffer.label))
       .map((write) => [...new Float32Array(bytes(write.buffer).buffer, 0, 16)]);
-    // color, roughness, emission, metallic, mesh, opacity, belly, speed
-    expect(host).toEqual([1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 2]);
+    // color, roughness, emission, metallic, model, opacity, belly, speed
+    expect(host).toEqual([1, 0, 0, -1, -1, -1, -1, -1, 0, -1, 0, 0, 0, 0, 1, 2]);
     // rotation, position, scale, velocity
     expect(device).toEqual([0, 0, 0, 1, 1, 2, 3, 0, 1, 1, 1, 0, 4, 5, 6, 0]);
   });
@@ -792,7 +607,7 @@ describe('kinds', () => {
     const Whole = instances.define('Whole', { surface: wholly });
     const Lace = instances.define('Lace', { surface: wholly, coverage: lace });
     const { root, log } = recordingRoot({ features: FIRST_INSTANCE });
-    const { pool, box, view, light } = scene(root);
+    const { pool, box, view, light } = scene(root, { vertices: 3, indices: 3 });
     const frame = framesOf(root, log);
     const drawn = async (kind: typeof Whole | typeof Lace, options = {}, samples = 1) => {
       const set = instances.create(root, pool, { kind: kind as typeof Whole, capacity: 4 });
@@ -802,7 +617,7 @@ describe('kinds', () => {
       const shaders = log.shaders.length;
       await lit.initAsync();
       const events = frame((each) => {
-        set.flush();
+        built.prepare(each);
         const pass = lit.begin(each.encoder);
         built.draw(pass);
         pass.end();
@@ -810,7 +625,7 @@ describe('kinds', () => {
       const fragments = log.shaders.slice(shaders).filter((code) => code.includes('@fragment'));
       return {
         draws: events.filter((event) => event.startsWith('draw')).length,
-        discards: fragments.map((code) => code.includes('discard')),
+        discards: fragments.map((code) => code.includes('discard')).toSorted(),
       };
     };
 

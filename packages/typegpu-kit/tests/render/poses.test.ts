@@ -54,7 +54,7 @@ const Walker = instances.define('Walker', {
 
 /** A pool with a shin and a box, a camera and a lighting with a shadow. */
 function scene(root: TgpuRoot) {
-  const pool = meshPool.create(root, { vertices: 100, indices: 200, capacity: 4 });
+  const pool = meshPool.create(root);
   const model = pool.add({ meshes: [shin], images: [] });
   const box = pool.add(meshes.box());
   const view = cameras.orbit(root, {
@@ -143,7 +143,7 @@ describe('poses', () => {
 
   it('pose a vertex through the joints and the clock, this frame and last', async () => {
     const { root, log } = recordingRoot();
-    const pool = meshPool.create(root, { vertices: 100, indices: 200, capacity: 4 });
+    const pool = meshPool.create(root);
     pool.add({ meshes: [shin], images: [] });
     const figures = poses.create(root, leg, { bend }, { capacity: 8 });
     const which = root.createUniform(d.u32);

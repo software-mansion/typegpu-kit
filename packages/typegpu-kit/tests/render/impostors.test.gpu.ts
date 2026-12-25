@@ -37,7 +37,6 @@ function described(root: TgpuRoot, view: cameras.View) {
 function drawer(
   root: TgpuRoot,
   { screen, into }: ReturnType<typeof described>,
-  sets: { flush(): void }[],
   light: lighting.Lighting & { shadow: lighting.Shadow },
   renderers: Drawn[],
   casters: Drawn[],
@@ -46,11 +45,8 @@ function drawer(
   const color = root.unwrap(screen.color.output);
 
   const loop = frames.create(root, (frame) => {
-    for (const set of sets) set.flush();
-    light.shadow.record(frame.encoder, casters);
-    const pass = into.begin(frame);
-    for (const renderer of renderers) renderer.draw(pass);
-    pass.end();
+    light.shadow.record(frame, casters);
+    into.record(frame, renderers);
   });
 
   return async () => {
@@ -86,13 +82,12 @@ function apart(seen: Uint8Array, shown: Uint8Array) {
 }
 
 /** A box with a ball on it, on the ground under a sun, as meshes and as one impostor. */
-async function scene(features: GPUFeatureName[], sampling: impostors.Sampling) {
-  const root = await gpuRoot({ features });
-  const pool = meshPool.create(root, { capacity: 64, vertices: 4096, indices: 16384 });
+async function scene(sampling: impostors.Sampling) {
+  const root = await gpuRoot();
+  const pool = meshPool.create(root);
   const box = pool.add(meshes.box({ width: 1, height: 2, depth: 1 }));
   const ball = pool.add(meshes.sphere({ radius: 0.6 }));
   const ground = pool.add(meshes.plane({ width: 20, depth: 20 }));
-  const card = pool.add(impostors.CARD).meshes[0];
   const light = lighting.create(root, {
     shading: { reflect: shading.lambert },
     settings: {
@@ -113,10 +108,10 @@ async function scene(features: GPUFeatureName[], sampling: impostors.Sampling) {
   });
 
   const parts = [
-    { mesh: box, position: [0, 1, 0], color: [0.8, 0.3, 0.2] },
-    { mesh: ball, position: [0, 2.4, 0], color: [0.2, 0.6, 0.9] },
+    { model: box, position: [0, 1, 0], color: [0.8, 0.3, 0.2] },
+    { model: ball, position: [0, 2.4, 0], color: [0.2, 0.6, 0.9] },
   ] as const;
-  const atlas = impostors.create(root, pool, parts, { card, views: 12, size: 128 });
+  const atlas = impostors.create(root, pool, parts, { views: 12, size: 128 });
   const capturing = root.createCommandEncoder();
   atlas.record(capturing);
   capturing.submit();
@@ -124,18 +119,17 @@ async function scene(features: GPUFeatureName[], sampling: impostors.Sampling) {
   const floor = instances.create(root, pool, { capacity: 1 });
   floor.add(ground, materials.matte(d.vec3f(0.7)));
   const solid = instances.create(root, pool, { capacity: 2 });
-  for (const { mesh, position, color } of parts) {
-    solid.add(mesh, { position: [...position], color: [...color] });
+  for (const { model, position, color } of parts) {
+    solid.add(model, { position: [...position], color: [...color] });
   }
-  const cards = instances.create(root, pool, { kind: impostors.Impostor, capacity: 1 });
-  cards.add(card, materials.matte(d.vec3f(1)));
+  const cards = instances.create(root, pool, { capacity: 1 });
+  cards.add(atlas.model);
 
   const drawn = described(root, view);
-  const sets = [floor, solid, cards];
   const renderers = [
     floor.renderer().pipe(light.inject()),
     solid.renderer().pipe(light.inject()),
-    cards.renderer().pipe(light.inject()).pipe(atlas.inject(sampling)),
+    cards.renderer().pipe(light.inject()).pipe(impostors.sampled(sampling)),
   ];
   const [grounds, asMeshes, asCards] = renderers.map((renderer) => drawn.into.add(renderer));
   const [groundsCast, meshesCast, cardsCast] = renderers.map((renderer) =>
@@ -144,41 +138,19 @@ async function scene(features: GPUFeatureName[], sampling: impostors.Sampling) {
 
   return {
     root,
-    meshesSeen: drawer(
-      root,
-      drawn,
-      sets,
-      light,
-      [grounds!, asMeshes!],
-      [groundsCast!, meshesCast!],
-    ),
-    cardsSeen: drawer(root, drawn, sets, light, [grounds!, asCards!], [groundsCast!, cardsCast!]),
-    meshesUnderCards: drawer(
-      root,
-      drawn,
-      sets,
-      light,
-      [grounds!, asMeshes!],
-      [groundsCast!, cardsCast!],
-    ),
+    meshesSeen: drawer(root, drawn, light, [grounds!, asMeshes!], [groundsCast!, meshesCast!]),
+    cardsSeen: drawer(root, drawn, light, [grounds!, asCards!], [groundsCast!, cardsCast!]),
+    meshesUnderCards: drawer(root, drawn, light, [grounds!, asMeshes!], [groundsCast!, cardsCast!]),
   };
 }
 
-const MODES = [
-  ['with indirect-first-instance', ['indirect-first-instance'] as GPUFeatureName[]],
-  ['without it', [] as GPUFeatureName[]],
-] as const;
 const SAMPLINGS = ['nearest', 'blended', 'parallax'] as const;
 /** The mean gap from the meshes each sampling stays under: blending views without parallax blurs them. */
 const MEAN = { nearest: 2.2, blended: 2.8, parallax: 2 };
 
-describe.each(
-  MODES.flatMap(([mode, features]) =>
-    SAMPLINGS.map((sampling) => [mode, sampling, features] as const),
-  ),
-)('impostors (%s, %s)', (_mode, sampling, features) => {
+describe.each(SAMPLINGS)('impostors, %s', (sampling) => {
   it('show a subject as its meshes do from a view between the atlas’s, standing in its shadow', async () => {
-    const { root, meshesSeen, cardsSeen } = await scene([...features], sampling);
+    const { root, meshesSeen, cardsSeen } = await scene(sampling);
     // Only the outline's pixels may differ much.
     const { far, mean } = apart(await meshesSeen(), await cardsSeen());
     expect(far).toBeLessThan(0.015);
@@ -187,7 +159,7 @@ describe.each(
   });
 
   it('cast the shadow its meshes do, on themselves and the ground, and none on lit faces', async () => {
-    const { root, meshesSeen, meshesUnderCards } = await scene([...features], sampling);
+    const { root, meshesSeen, meshesUnderCards } = await scene(sampling);
     const { far, mean } = apart(await meshesSeen(), await meshesUnderCards());
     expect(far).toBeLessThan(0.005);
     expect(mean).toBeLessThan(0.5);
@@ -212,9 +184,8 @@ const square = (material: Partial<meshPool.MaterialData>): meshPool.MeshData => 
 });
 
 it('captures every pose phase beyond the bound mesh’s box, preserving each and borrowing the poses', async () => {
-  const root = await gpuRoot({ features: ['indirect-first-instance'] });
-  const pool = meshPool.create(root, { vertices: 16, indices: 16, capacity: 2 });
-  const card = pool.add(impostors.CARD).meshes[0];
+  const root = await gpuRoot();
+  const pool = meshPool.create(root);
   const source = square({ color: [0.2, 0.7, 0.3, 1] });
   const model = pool.add({
     meshes: [
@@ -242,12 +213,10 @@ it('captures every pose phase beyond the bound mesh’s box, preserving each and
   const figures = poses.create(root, leg, { move }, { capacity: 256 });
   const posed = [0.5, 1].map((from) => figures.add('move', 0, { from, speed: 0, loop: false }));
   const pose = posed[0];
-  const atlas = impostors.create(
-    root,
-    pool,
-    model.meshes.map((mesh) => ({ mesh, pose: posed })),
-    { card, poses: figures, views: 8 },
-  );
+  const atlas = impostors.create(root, pool, [{ model, pose: posed }], {
+    poses: figures,
+    views: 8,
+  });
   // The figures move in the encoder the capture records into, before it.
   const encoder = root.createCommandEncoder();
   const compute = encoder.beginComputePass();
@@ -255,17 +224,17 @@ it('captures every pose phase beyond the bound mesh’s box, preserving each and
   compute.end();
   atlas.record(encoder);
   encoder.submit();
-  const Kind = instances.define('CapturedPose', {
-    host: { pose: d.u32 },
-    pose: (row) => {
+  const Captured = instances.define('Captured', {
+    host: { shown: d.u32 },
+    phase: (row) => {
       'use gpu';
-      return row.pose;
+      return row.shown;
     },
   });
-  const solid = instances.create(root, pool, { kind: Kind, capacity: 1024 });
+  const solid = instances.create(root, pool, { kind: instances.Posed, capacity: 1 });
   const body = solid.add(model, { pose });
-  const cards = instances.create(root, pool, { kind: impostors.Impostor, capacity: 1024 });
-  const shown = cards.add(card);
+  const cards = instances.create(root, pool, { kind: Captured, capacity: 1 });
+  const card = cards.add(atlas.model);
   const light = lighting.create(root, {
     shading: { reflect: shading.lambert },
     settings: { sunIntensity: 0, skyTop: [0.4, 0.4, 0.4], skyBottom: [0.4, 0.4, 0.4] },
@@ -278,13 +247,13 @@ it('captures every pose phase beyond the bound mesh’s box, preserving each and
   });
   const into = described(root, view);
   const asMesh = into.into.add(solid.renderer().pipe(light.inject()).pipe(figures.inject()));
-  const asCard = into.into.add(cards.renderer().pipe(light.inject()).pipe(atlas.inject('nearest')));
+  const asCard = into.into.add(cards.renderer().pipe(light.inject()).pipe(impostors.sampled('nearest')));
   expect(atlas.phases).toBe(posed.length);
   for (const [phase, current] of posed.entries()) {
     solid.write(body, { pose: current });
-    cards.write(shown, { phase });
-    const meshesSeen = await drawer(root, into, [solid], light, [asMesh], [])();
-    const cardsSeen = await drawer(root, into, [cards], light, [asCard], [])();
+    cards.write(card, { shown: phase });
+    const meshesSeen = await drawer(root, into, light, [asMesh], [])();
+    const cardsSeen = await drawer(root, into, light, [asCard], [])();
     expect(meshesSeen.some((value, i) => i % 4 === 1 && value > 40)).toBe(true);
     expect(apart(meshesSeen, cardsSeen).mean).toBeLessThan(2);
   }
