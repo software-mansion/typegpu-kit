@@ -103,8 +103,11 @@ export interface Burst<S extends Schema = typeof Particle> {
   readonly area?: readonly [number, number, number];
   /** Sets initial velocity before `scatter`. Default none, which starts at rest. */
   readonly velocity?: readonly [number, number, number];
-  /** Limits random velocity to this speed, in a sphere or a disc for 2D. Default 0. */
-  readonly scatter?: number;
+  /**
+   * Adds a random velocity up to this speed in any direction, or up to a speed along each axis,
+   * such as `[2, 2, 0]` in a flat scene or `[4, 0, 4]` for a ring of dust. Default 0.
+   */
+  readonly scatter?: number | readonly [number, number, number];
   /** Sets linear colour and opacity. Default white. */
   readonly color?: readonly [number, number, number, number];
   /** Sets quad width in world units. Default 0.1. */
@@ -172,8 +175,6 @@ export interface Options<S extends Schema = typeof Particle> {
    * Selects `add` for sparks and glow, `over` for dust, or a custom blend state. Default `add`.
    */
   readonly blend?: 'add' | 'over' | GPUBlendState;
-  /** Selects 2D or 3D burst scatter. In 2D, velocities scatter in the xy plane. Default 3. */
-  readonly dimensions?: 2 | 3;
   /** Limits bursts queued for one `spawn`. Default 64. */
   readonly bursts?: number;
   /**
@@ -460,12 +461,12 @@ const BurstData = d.struct({
   position: d.vec3f,
   count: d.u32,
   area: d.vec3f,
-  scatter: d.f32,
-  velocity: d.vec3f,
   size: d.f32,
-  color: d.vec4f,
+  velocity: d.vec3f,
   life: d.f32,
+  scatter: d.vec3f,
   variance: d.f32,
+  color: d.vec4f,
   seed: d.f32,
   aged: d.u32,
 });
@@ -476,6 +477,7 @@ type BurstRecord = d.InferInput<typeof BurstData> & {
   position: [number, number, number];
   area: [number, number, number];
   velocity: [number, number, number];
+  scatter: [number, number, number];
   color: [number, number, number, number];
   own?: Record<string, unknown>;
 };
@@ -617,7 +619,7 @@ export function create<S extends Schema = typeof Particle>(
   root: TgpuRoot,
   options: Options<S>,
 ): Particles<S> {
-  const { step, dimensions = 3, bursts: queueSize = 64, random = Math.random, camera } = options;
+  const { step, bursts: queueSize = 64, random = Math.random, camera } = options;
   const size = options.capacity;
   if (!Number.isInteger(queueSize) || queueSize < 1)
     throw new RangeError('Particles need a positive integer burst capacity.');
@@ -635,7 +637,6 @@ export function create<S extends Schema = typeof Particle>(
     readonly died?: (particle: Particle, slot: number) => void;
     readonly order?: (particle: Particle) => number;
   };
-  const flat = dimensions === 2;
   const Queued = owned
     ? d.struct({ ...BurstData.propTypes, own: Row }).$name('BurstData')
     : BurstData;
@@ -707,7 +708,7 @@ export function create<S extends Schema = typeof Particle>(
 
     const life = burst.life * (1 + (randf.sample() * 2 - 1) * burst.variance);
     const scale = 1 + (randf.sample() * 2 - 1) * burst.variance;
-    const push = flat ? d.vec3f(randf.inUnitCircle(), 0) : randf.inUnitSphere();
+    const push = randf.inUnitSphere() * burst.scatter;
 
     let age = d.f32(0);
     if (burst.aged === 1) age = randf.sample() * life;
@@ -716,7 +717,7 @@ export function create<S extends Schema = typeof Particle>(
     if (owned) particle = Row(burst.own);
     particle.position = burst.position + (randf.inUnitCube() * 2 - 1) * burst.area;
     particle.age = age;
-    particle.velocity = burst.velocity + push * burst.scatter;
+    particle.velocity = burst.velocity + push;
     particle.life = life;
     particle.color = d.vec4f(burst.color);
     particle.size = burst.size * scale;
@@ -787,7 +788,7 @@ export function create<S extends Schema = typeof Particle>(
     position: [0, 0, 0],
     count: 0,
     area: [0, 0, 0],
-    scatter: 0,
+    scatter: [0, 0, 0],
     velocity: [0, 0, 0],
     size: 0,
     color: [0, 0, 0, 0],
@@ -809,9 +810,11 @@ export function create<S extends Schema = typeof Particle>(
     copy(record.position, burst.position);
     copy(record.area, burst.area ?? ZERO);
     copy(record.velocity, burst.velocity ?? ZERO);
+    const { scatter = 0 } = burst;
+    if (typeof scatter === 'number') record.scatter.fill(scatter);
+    else copy(record.scatter, scatter);
     copy(record.color, burst.color ?? WHITE);
     record.count = kept;
-    record.scatter = burst.scatter ?? 0;
     record.size = burst.size ?? 0.1;
     record.life = burst.life ?? 1;
     record.variance = burst.variance ?? 0.25;

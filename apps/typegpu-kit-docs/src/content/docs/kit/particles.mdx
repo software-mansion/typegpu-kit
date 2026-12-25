@@ -133,7 +133,7 @@ A spawn starts at most `capacity` particles. `burst` returns false when no capac
 | `position` |           | Centre of the burst.                                        |
 | `area`     | `0, 0, 0` | Half-size of the box they start in.                         |
 | `velocity` | `0, 0, 0` |                                                             |
-| `scatter`  | `0`       | Adds a random direction up to this speed.                   |
+| `scatter`  | `0`       | Adds a random direction up to this speed, or `[x, y, z]`.   |
 | `color`    | white     | Linear, so it can go above 1 for bloom.                     |
 | `size`     | `0.1`     | Width of the quad in world units.                           |
 | `life`     | `1`       | Seconds.                                                    |
@@ -204,7 +204,6 @@ const sparks = particles.create(root, {
   camera,
   capacity: 256,
   step: sim.step,
-  dimensions: 2,
   blend: 'add',
   shade: twinkle,
   settings: { gravity: [0, -18, 0], drag: 1.5 },
@@ -234,7 +233,6 @@ const dust = particles.create(root, {
   camera,
   capacity: 512,
   step: sim.step,
-  dimensions: 2,
   blend: 'over',
   shade: dot,
   settings: { gravity: [0, 2, 0], drag: 6 },

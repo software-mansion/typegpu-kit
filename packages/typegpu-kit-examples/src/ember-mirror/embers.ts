@@ -69,7 +69,6 @@ export function createEmbers(
   const embers = particles.create(root, {
     capacity: CAPACITY,
     step,
-    dimensions: 2,
     update: drift,
     shade: particles.glowingDisc,
     settings: { gravity: [0, LIFT, 0], drag: DRAG },

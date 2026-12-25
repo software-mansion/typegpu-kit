@@ -67,7 +67,6 @@ export function createEmbers(
   const sparks = particles.create(root, {
     capacity: CAPACITY,
     step,
-    dimensions: 2,
     update: land,
     shade: glowing,
     settings: { gravity: [0, -GRAVITY_CELLS, 0], drag: DRAG },

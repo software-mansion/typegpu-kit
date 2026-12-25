@@ -266,7 +266,7 @@ export function createProgram({ bloomed = false }: Options = {}) {
     : undefined;
   const scene = described.create(root, { color: screen?.hdr ?? canvas.color, camera });
   const sparks = attribute('particles', () => {
-    const system = particles.create(root, { capacity: 256, step: sim.step, dimensions: 2 });
+    const system = particles.create(root, { capacity: 256, step: sim.step });
     root.unwrap(system.pool); // the pool is the particles', though the readback uses it first
     scene.add(system.drawing);
     return system;

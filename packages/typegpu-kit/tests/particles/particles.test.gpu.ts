@@ -41,8 +41,7 @@ async function setup(capacity: number, settings: NonNullable<particles.Options['
   const view = cameras.flat(root, { size, height: 10 });
   view.update(0);
 
-  const system = () =>
-    particles.create(root, { camera: view, capacity, step: STEP, dimensions: 2, settings });
+  const system = () => particles.create(root, { camera: view, capacity, step: STEP, settings });
   const sparks = system();
   into.add(sparks.drawing);
   await into.initAsync();

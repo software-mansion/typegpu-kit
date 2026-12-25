@@ -67,16 +67,16 @@ describe('particles', () => {
     frame();
     expect(recording.log.events.filter((event) => event === 'dispatch')).toHaveLength(1);
 
-    // Two records of 80 bytes, each starting with its position and then its count, with its seed
-    // in word 18.
-    const written = recording.log.writes.find((write) => write.size === 2 * 80)!;
+    // Two records of 96 bytes, each starting with its position and then its count, with its seed
+    // in word 20.
+    const written = recording.log.writes.find((write) => write.size === 2 * 96)!;
     const bytes = recording.bytes(written.buffer);
     const words = new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
     const floats = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
     expect([...floats.subarray(0, 3)]).toEqual([1, 2, 3]);
     expect(words[3]).toBe(50);
-    expect(words[20 + 3]).toBe(30);
-    expect([floats[18], floats[20 + 18]]).toEqual([0.375, 0.625]);
+    expect(words[24 + 3]).toBe(30);
+    expect([floats[20], floats[24 + 20]]).toEqual([0.375, 0.625]);
     expect(random).toHaveBeenCalledTimes(2);
 
     frame();
@@ -100,8 +100,8 @@ describe('particles', () => {
       pass.end();
       encoder.submit();
       host.settle(batch, 'submitted');
-      // One record of 80 bytes: its position, then its count
-      const write = recording.log.writes.slice(before).find((written) => written.size === 80);
+      // One record of 96 bytes: its position, then its count
+      const write = recording.log.writes.slice(before).find((written) => written.size === 96);
       if (write) {
         const bytes = recording.bytes(write.buffer);
         const words = new Uint32Array(bytes.buffer, bytes.byteOffset, 4);
@@ -141,11 +141,11 @@ describe('particles', () => {
     encoder.submit();
     host.settle(batch, 'submitted');
 
-    // Two records of 80 bytes; the count is the fourth word of each.
-    const written = recording.log.writes.find((write) => write.size === 2 * 80)!;
+    // Two records of 96 bytes; the count is the fourth word of each.
+    const written = recording.log.writes.find((write) => write.size === 2 * 96)!;
     const bytes = recording.bytes(written.buffer);
     const words = new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
-    expect([words[3], words[20 + 3]]).toEqual([80, 20]);
+    expect([words[3], words[24 + 3]]).toEqual([80, 20]);
 
     for (let i = 0; i < 3; i++) expect(small.burst({ count: 1, position: at })).toBe(true);
     expect(small.burst({ count: 1, position: at })).toBe(false);
@@ -254,9 +254,9 @@ it('keeps discarded bursts and retires only the submitted prefix across passes a
     sparks.spawn(pass, frame);
     pass.end();
     const write = log.writes[before];
-    expect(write.size).toBe(80 * expected.length);
+    expect(write.size).toBe(96 * expected.length);
     const floats = new Float32Array(bytes(write.buffer).slice().buffer);
-    expect(expected.map((_, i) => floats[i * 20])).toEqual(expected);
+    expect(expected.map((_, i) => floats[i * 24])).toEqual(expected);
     return frame;
   };
   burst(1);

@@ -42,7 +42,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
   const sparks = particles.create(root, {
     capacity,
     step: sim.step,
-    dimensions: 2,
     blend: 'add',
     bursts: 128,
     settings: values(),
@@ -61,7 +60,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
       count,
       position: [x, y, 0],
       velocity: [0, 2.5, 0],
-      scatter,
+      scatter: [scatter, scatter, 0],
       color,
       size: 0.3,
       life: 1.4,
