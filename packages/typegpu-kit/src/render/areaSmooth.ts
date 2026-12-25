@@ -256,13 +256,13 @@ export function createAreaSmooth(root: TgpuRoot, options: AreaShadowOptions, sha
 
   const vertex = common.fullScreenTriangle;
   const rays = { format: formats.rays };
-  const tracing = screen.pass([picture.before], (cfg) =>
+  const tracing = screen.pass([...screen.seen, picture.before], (cfg) =>
     cfg.createRenderPipeline({ vertex, fragment: trace, targets: rays }).$name('panel rays'),
   );
-  const averaging = screen.pass([maps.rays], (cfg) =>
+  const averaging = screen.pass([...screen.seen, maps.rays], (cfg) =>
     cfg.createRenderPipeline({ vertex, fragment: average, targets: rays }).$name('panel average'),
   );
-  const smoothing = screen.pass([maps.open, picture.before], (cfg) =>
+  const smoothing = screen.pass([...screen.seen, maps.open, picture.before], (cfg) =>
     cfg
       .createRenderPipeline({
         vertex,

@@ -61,6 +61,8 @@ describe('ao', () => {
     await occlusion.initAsync();
     expect(recording.log.pipelines).toBe(2);
     for (const wgsl of recording.log.shaders) expect(wgsl).not.toContain('var<storage');
+    // The denoise finds where a pixel was from the distance the trace wrote
+    expect(recording.log.shaders.filter((wgsl) => wgsl.includes('texture_depth'))).toHaveLength(1);
 
     frame();
     expect(stateOf(recording)).toEqual({ width: 32, height: 16, settled: 0 });
