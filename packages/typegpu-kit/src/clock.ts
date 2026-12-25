@@ -225,11 +225,11 @@ export function cadence(options: CadenceOptions): Cadence {
  * 87 ms.
  *
  * @param dt the frame's length in seconds
- * @param rate how fast the gap closes, per second
+ * @param rate how fast the gap closes, per second, or `Infinity` to close it at once
  * @returns a fraction from 0 to 1
  */
 export function ease(dt: number, rate: number): number {
-  return 1 - Math.exp(-dt * rate);
+  return dt > 0 ? 1 - Math.exp(-dt * rate) : 0;
 }
 
 /** A mutable list of numbers a vector spring moves in place, such as `[0, 0, 0]` or a `d.vec3f()`. */

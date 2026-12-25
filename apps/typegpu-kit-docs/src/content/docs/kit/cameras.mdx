@@ -53,11 +53,11 @@ frames.create(root, (frame) => {
 
 ## Orbiting and moving
 
-Pass `camera: view` to [`passes.create`](/kit/passes/). Use `orbit` around a subject, `flat` for an orthographic plane, `custom` for your own matrices and `layered` for one view per layer.
+Pass `camera: view` to [`passes.create`](/kit/passes/). Use `orbit` around a subject or, at `distance` 0, from where a person stands, `flat` for an orthographic plane, `custom` for your own matrices and `layered` for one view per layer.
 
 - **Steer via `goal`** Write `view.goal.target`, `yaw`, `pitch`, `distance` or `fov` from input or game logic; the `target` option is only the start, so write `goal.target` to follow something.
 - **Easing** `update(dt)` closes e<sup>−damping·dt</sup> of the gap, half every 50 ms at the default 14, and snaps under 1e-5. Yaw takes the shorter arc, so a goal crossing from near π to near −π turns only a little. A still camera writes nothing and allocates nothing.
-- **Camera cuts** `view.jump()` cuts at once, for a cut or an on-demand render, keeping the replaced view as last frame's.
+- **Shots** `cameras.aim(view.goal, eye, target)` moves the goal to an eye position, for a cutscene, a camera behind a character or another view's place. `update` eases there, slower with a lower `view.damping`, and `view.jump()` cuts at once, keeping the replaced view as last frame's.
 - **Bounds and terrain** `pitchRange` and `distanceRange` clamp the goal. `floor(x, z)` raises pitch to keep the eye above hills, and `reach(target, yaw, pitch)` pulls the eye in from walls while `goal.distance` keeps the zoom, as in [Cloister](/examples/cloister/).
 - **CPU pose** `view.pose` matches the drawn frame, and `cameras.eyeOf(pose, out)` gives the eye, say for audio.
 - **Flat 2D views** `cameras.flat(root, { size, height })` is `height` world units tall, +y up, z from −1 to 1. `snap` rounds the centre to a texel of the `size` target so pixel art doesn't shimmer. `fit: { width, height, mode }` sets the height to `'cover'` or `'contain'` a rectangle on each resize, as in [ember mirror](/examples/ember-mirror/).
@@ -77,6 +77,37 @@ const view = cameras.orbit(root, {
   floor: (x, z) => heightAt(x, z) + 1.2,
 });
 ```
+
+### Walking and looking around
+
+{/* words: first-person, FPS camera, free look, fly, WASD, street view, third person */}
+
+At `distance` 0 the eye stands at `target`, so an orbit camera is a first-person one. `cameras.turn` looks around, `cameras.walk(goal, ahead, right)` moves over the ground the way the view faces, and `web.keys` holds the keys:
+
+```ts twoslash
+import type { Frame, Surface } from '@typegpu/kit';
+import type { TgpuRoot } from 'typegpu';
+declare const root: TgpuRoot, surface: Surface, canvas: HTMLCanvasElement, frame: Frame;
+// ---cut---
+import { cameras } from '@typegpu/kit';
+import * as web from '@typegpu/kit/web';
+
+const view = cameras.orbit(root, { size: surface, target: [0, 1.7, 0], distance: 0, pitch: 0 });
+web.orbitControls(view, canvas); // a drag looks around
+const keys = web.keys({
+  ahead: ['KeyW', 'ArrowUp'],
+  back: ['KeyS', 'ArrowDown'],
+  left: ['KeyA', 'ArrowLeft'],
+  right: ['KeyD', 'ArrowRight'],
+});
+
+// Each frame, at 4 units a second
+const pace = 4 * frame.dt;
+cameras.walk(view.goal, keys.axis('back', 'ahead') * pace, keys.axis('left', 'right') * pace);
+view.update(frame.dt);
+```
+
+Raise `goal.distance` to ease back to a third-person view. With `canvas.requestPointerLock()`, pass each move's `movementX` and `movementY` to `cameras.turn`, and a high `damping`, such as 40, keeps the look close to the mouse.
 
 ### Orbit controls
 
@@ -178,11 +209,11 @@ Orbit and flat cameras store the replaced view in `update` and `jump`, and the c
 
 <Deep title="Custom projections" id="a-camera-of-your-own" tag="customizing">
 
-{/* words: first-person, FPS camera, free look, fly, orthographic, isometric */}
+{/* words: orthographic, isometric, roll, flight, off-axis */}
 
 #### Supplying matrices (`cameras.custom`)
 
-`cameras.custom(root)` takes your matrices, for a follow camera, a scripted shot or a benchmark view, and the orbit and flat cameras are built on it. `write(view, projection)` takes a rigid view matrix, such as from `mat4.lookAt`, and a projection, where any shear goes; rays follow off-axis and shifted projections. Until the first `write` nothing shows, and skipping it while still leaves `previous` stale. A mirroring view matrix throws; for a reflection, mirror the image with `mat4.multiply(mat4.scaling([-1, 1, 1]), view)`. Every camera's `inject()` fills `cameras.reversed` from its `reversed` option, the innermost winning.
+`cameras.custom(root)` takes your matrices, for a view that rolls or a projection of your own, and the orbit and flat cameras are built on it. `write(view, projection)` takes a rigid view matrix, such as from `mat4.lookAt`, and a projection, where any shear goes; rays follow off-axis and shifted projections. Until the first `write` nothing shows, and skipping it while still leaves `previous` stale. A mirroring view matrix throws; for a reflection, mirror the image with `mat4.multiply(mat4.scaling([-1, 1, 1]), view)`. Every camera's `inject()` fills `cameras.reversed` from its `reversed` option, the innermost winning.
 
 #### Defining a camera (`cameras.define`)
 

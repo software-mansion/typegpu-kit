@@ -1,4 +1,4 @@
-// A first-person (FPS) camera: look with the mouse, walk with WASD, a view matrix of your own.
+// A first-person (FPS) camera: look with the mouse or a finger, walk with WASD or a touch stick.
 import {
   cameras,
   instances,
@@ -13,9 +13,9 @@ import {
 } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
 import { std, type TgpuRoot } from 'typegpu';
-import { mat4 } from 'wgpu-matrix';
 
 const EYE = 1.7;
+/** Metres a second. */
 const SPEED = 4;
 
 /** Your own shader in the kit's renderer: a dark band every two metres up a wall. */
@@ -30,7 +30,17 @@ const Tower = instances.define('Tower', {
 });
 
 export async function createScene(root: TgpuRoot, surface: Surface) {
-  const view = cameras.custom(root);
+  // At distance 0 the eye stands at the target and looks from there
+  const view = cameras.orbit(root, {
+    size: surface,
+    target: [3, EYE, 3],
+    distance: 0,
+    pitch: 0,
+    fov: 1.1,
+    near: 0.05,
+    far: 200,
+    damping: 40,
+  });
   const light = lighting.create(root, { shadow: { eye: view, cascades: 3, far: 60 } });
   const pool = meshPool.create(root);
   const box = pool.add(meshes.box());
@@ -60,38 +70,26 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   light.shadow.add(renderer);
   await pipelines.compile([light, scene]);
 
-  const eye = [3, EYE, 3];
-  let yaw = 0;
-  let pitch = 0;
-  /** Metres a second forwards and to the right, from the held keys. */
-  const held = { forward: 0, right: 0 };
-  const world = mat4.create();
-  const projection = mat4.create();
+  /** How far each second goes ahead and to the right, from the held keys. */
+  const held = { ahead: 0, right: 0 };
 
   return {
-    /** From `pointermove` while `canvas.requestPointerLock()` holds, in pixels. */
-    look(movementX: number, movementY: number) {
-      yaw -= movementX * 0.0025;
-      pitch = Math.max(-1.5, Math.min(1.5, pitch - movementY * 0.0025));
+    view,
+    /**
+     * From `pointermove`: a drag, or the mouse's `movementX` and `movementY` while
+     * `canvas.requestPointerLock()` holds, in pixels.
+     */
+    look(dx: number, dy: number) {
+      cameras.turn(view.goal, dx, dy, { sensitivity: 0.0025 });
     },
-    /** From W and S, and D and A, each -1, 0 or 1. */
-    walk(forward: number, right: number) {
-      held.forward = forward * SPEED;
+    /** From W and S, and D and A, or a touch stick, each from -1 to 1. */
+    walk(ahead: number, right: number) {
+      held.ahead = ahead * SPEED;
       held.right = right * SPEED;
     },
     frame(frame: Frame) {
-      // At yaw 0 the camera looks down -Z
-      const [sin, cos] = [Math.sin(yaw), Math.cos(yaw)];
-      eye[0] += (held.right * cos - held.forward * sin) * frame.dt;
-      eye[2] += (-held.right * sin - held.forward * cos) * frame.dt;
-      const target = [
-        eye[0] - sin * Math.cos(pitch),
-        eye[1] + Math.sin(pitch),
-        eye[2] - cos * Math.cos(pitch),
-      ];
-      mat4.lookAt(eye, target, [0, 1, 0], world);
-      mat4.perspective(1.1, surface.width / surface.height, 0.05, 200, projection);
-      view.write(world, projection); // every frame, even when nothing moves
+      cameras.walk(view.goal, held.ahead * frame.dt, held.right * frame.dt);
+      view.update(frame.dt);
 
       light.shadow.record(frame);
       scene.record(frame);

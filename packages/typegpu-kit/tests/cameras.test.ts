@@ -69,7 +69,7 @@ describe('orbit camera', () => {
     const now = () => written(recording, orbit.uniform);
     const then = () => written(recording, orbit.previous).position;
     expect(writesTo(recording, orbit.uniform)).toBe(1);
-    expect(now().position).toEqual([0, 0, 10]);
+    near(now().position, [0, 0, 10]);
     near(then(), now().position);
     near(now().right, [1, 0, 0]);
     near(now().up, [0, 1, 0]);
@@ -158,6 +158,40 @@ describe('orbit camera', () => {
       }
     }
     expect(orbit.pose.distance).toBe(20);
+  });
+
+  it('stands at its target at distance 0, walks the way it faces, and is aimed from an eye', () => {
+    const recording = recordingRoot();
+    const eye = cameras.orbit(recording.root, {
+      size,
+      target: [1, 2, 3],
+      distance: 0,
+      pitch: 0,
+      damping: Infinity,
+    });
+    const now = () => written(recording, eye.uniform);
+    near(now().position, [1, 2, 3]);
+    near(now().right, [1, 0, 0]);
+    near(now().up, [0, 1, 0]);
+    // A quarter turn to the right, then two steps ahead and one to the right
+    cameras.turn(eye.goal, 100, 0, { sensitivity: Math.PI / 200 });
+    cameras.walk(eye.goal, 2, 1);
+    eye.update(0);
+    near(now().position, [1, 2, 3]);
+    eye.update(1 / 60);
+    near(now().position, [3, 2, 4]);
+    near(now().right, [0, 0, 1]);
+
+    // The same view as a matrix that looks from the eye
+    cameras.aim(eye.goal, [2, 3, 6], [0, 1, 0]);
+    eye.goal.fov = 0.8;
+    eye.update(1 / 60);
+    const matrix = mat4.multiply(mat4.perspective(0.8, 2, 0.1, 500), look);
+    Array.from(matrix).forEach((value, i) => expect(now().viewProjection[i]).toBeCloseTo(value, 4));
+    // From straight above, where `lookAt` finds no up, it keeps the yaw
+    const { yaw } = eye.goal;
+    cameras.aim(eye.goal, [0, 9, 0], [0, 1, 0]);
+    expect(eye.goal).toMatchObject({ yaw, pitch: Math.PI / 2, distance: 8, target: [0, 1, 0] });
   });
 
   it('clamps its goal to the ranges, the floor and the reach', () => {

@@ -351,7 +351,8 @@ export interface OrbitOptions extends DepthOptions {
    */
   readonly target: readonly [number, number, number];
   /**
-   * Sets the initial distance from the target to the eye, in world units. Change it through
+   * Sets the initial distance from the target to the eye, in world units. At 0 the eye stands at
+   * the target and looks from there, as a first-person view does. Change it through
    * `goal.distance`.
    */
   readonly distance: number;
@@ -379,8 +380,8 @@ export interface OrbitOptions extends DepthOptions {
   /** Limits the goal pitch to this range, in radians. Default -1.5 to 1.5. */
   readonly pitchRange?: readonly [number, number];
   /**
-   * Limits the goal distance to this range, in world units. Default `near * 2` to `far / 2`, using
-   * the option values.
+   * Limits the goal distance to this range, in world units. Default `near * 2`, or `distance` if
+   * nearer, to `far / 2`, using the option values.
    */
   readonly distanceRange?: readonly [number, number];
   /**
@@ -399,7 +400,7 @@ export interface OrbitOptions extends DepthOptions {
   readonly reach?: (target: ArrayLike<number>, yaw: number, pitch: number) => number;
   /**
    * Controls how fast the view approaches the goal. The fraction remaining after one second is
-   * e^-damping. Default 14.
+   * e^-damping. Change it through `damping`. Default 14.
    */
   readonly damping?: number;
 }
@@ -410,7 +411,7 @@ export interface Orbit {
   distance: number;
   /** Sets the vertical field of view in radians. */
   fov: number;
-  /** Sets the point that the camera orbits and looks at. */
+  /** Sets the point that the camera orbits and looks at, or stands at with `distance` 0. */
   target: [number, number, number];
 }
 
@@ -432,6 +433,11 @@ export interface OrbitCamera extends CpuView, LastFrame {
   readonly clip: { near: number; far: number };
   /** Reports the option `distanceRange`, which `zoom` keeps to. */
   readonly distanceRange: readonly [number, number];
+  /**
+   * Sets how fast the view approaches the goal, as the option does, such as 2 while a cutscene's
+   * shot settles and `Infinity` for a view that follows the mouse at once.
+   */
+  damping: number;
   /** Reports the width divided by the height of the current view, from `size` at the last move. */
   readonly aspect: number;
   /**
@@ -508,7 +514,6 @@ const TURN = Math.PI * 2;
 /** Halvings of the pitch range when finding the lowest pitch that clears a floor. */
 const FLOOR_STEPS = 16;
 const FLAT_KEYS = ['x', 'y', 'height'] as const;
-const WORLD_UP = [0, 1, 0] as const;
 
 const clamp = (value: number, [low, high]: readonly [number, number]) =>
   Math.min(high, Math.max(low, value));
@@ -534,8 +539,8 @@ const clipRow = (m: Float32Array, row: number, x: number, y: number, z: number) 
   m[row] * x + m[4 + row] * y + m[8 + row] * z + m[12 + row];
 
 /**
- * Creates a camera from view and projection matrices that you write. Use it for a follow camera, a
- * scripted camera or another rig. It fills `cameras.current` and holds zeros until the first `write`.
+ * Creates a camera from view and projection matrices that you write. Use it for a view that rolls or
+ * a projection of your own. It fills `cameras.current` and holds zeros until the first `write`.
  *
  * @returns a camera you write
  */
@@ -828,6 +833,52 @@ export function zoom(
 }
 
 /**
+ * Moves an orbit's goal over level ground, the way it faces. At `distance` 0 the eye stands at the
+ * target, so this walks a first-person view.
+ *
+ * @param goal an orbit camera's goal, whose target it writes
+ * @param ahead how far to go forwards, in world units
+ * @param right how far to go to the right
+ * @returns `goal`
+ */
+export function walk<G extends Pick<Orbit, 'yaw' | 'target'>>(
+  goal: G,
+  ahead: number,
+  right: number,
+): G {
+  const sin = Math.sin(goal.yaw);
+  const cos = Math.cos(goal.yaw);
+  goal.target[0] += right * cos - ahead * sin;
+  goal.target[2] -= right * sin + ahead * cos;
+  return goal;
+}
+
+/**
+ * Points an orbit's goal from an eye position at a target, as `eyeOf` reads it back, for a shot of
+ * a cutscene or a camera behind a character. Straight up or down it keeps the yaw.
+ *
+ * @param goal an orbit camera's goal, whose target, distance, yaw and pitch it writes
+ * @param eye where to look from, in world units
+ * @param target what to look at, in world units
+ * @returns `goal`
+ */
+export function aim<G extends Omit<Orbit, 'fov'>>(
+  goal: G,
+  eye: ArrayLike<number>,
+  target: ArrayLike<number>,
+): G {
+  const x = eye[0] - target[0];
+  const y = eye[1] - target[1];
+  const z = eye[2] - target[2];
+  const level = Math.hypot(x, z);
+  if (level > 0) goal.yaw = Math.atan2(x, z);
+  goal.pitch = Math.atan2(y, level);
+  goal.distance = Math.hypot(level, y);
+  for (const i of TARGET_KEYS) goal.target[i] = target[i];
+  return goal;
+}
+
+/**
  * Writes the eye position of an orbit pose into `out`. Pass an orbit camera's `goal` or `pose`,
  * for example to place a sound at the eye.
  *
@@ -852,8 +903,8 @@ export function eyeOf(
  * @returns a camera you update every frame
  */
 export function orbit(root: TgpuRoot, options: OrbitOptions): OrbitCamera {
-  const { size, near = 0.1, far = 500, damping = 14 } = options;
-  const { pitchRange = [-1.5, 1.5], distanceRange = [near * 2, far / 2], floor, reach } = options;
+  const { size, near = 0.1, far = 500, pitchRange = [-1.5, 1.5], floor, reach } = options;
+  const { distanceRange = [Math.min(near * 2, options.distance), far / 2] } = options;
 
   const eyes = lens(root, options.reversed ?? false);
   const perspective = options.reversed ? mat4.perspectiveReverseZ : mat4.perspective;
@@ -899,9 +950,15 @@ export function orbit(root: TgpuRoot, options: OrbitOptions): OrbitCamera {
   const clip = { near, far };
   const placed = { near, far };
   let aspect = size.width / size.height;
+  let { damping = 14 } = options;
 
   const place = () => {
-    mat4.lookAt(eyeOf(pose, eye), pose.target, WORLD_UP, view);
+    // From the angles, since at distance 0 the eye is at the target
+    const [sy, cy] = [Math.sin(pose.yaw), Math.cos(pose.yaw)];
+    const [sp, cp] = [Math.sin(pose.pitch), Math.cos(pose.pitch)];
+    mat4.set(cy, -sp * sy, cp * sy, 0, 0, cp, sp, 0, -sy, -sp * cy, cp * cy, 0, 0, 0, 0, 1, view);
+    eyeOf(pose, eye);
+    mat4.translate(view, vec3.negate(eye, eye), view);
     perspective(pose.fov, aspect, clip.near, clip.far, projection);
     eyes.write(view, projection);
     placed.near = clip.near;
@@ -923,6 +980,12 @@ export function orbit(root: TgpuRoot, options: OrbitOptions): OrbitCamera {
     pose,
     clip,
     distanceRange,
+    get damping() {
+      return damping;
+    },
+    set damping(value) {
+      damping = value;
+    },
     get aspect() {
       return aspect;
     },
