@@ -63,6 +63,25 @@ export default defineConfig({
       },
     },
     {
+      // A scene runs under any host, so only its types may name one.
+      files: ['packages/typegpu-kit-examples/programs/**', 'packages/typegpu-kit-examples/src/**'],
+      rules: {
+        'no-restricted-imports': [
+          'error',
+          {
+            paths: [{ name: '@typegpu/kit', importNames: ['web', 'hosting'] }],
+            patterns: [
+              {
+                regex: '^@typegpu/kit/(web|hosting|native|react|debug|testing)\\b',
+                allowTypeImports: true,
+                message: 'The page or app hosts the scene.',
+              },
+            ],
+          },
+        ],
+      },
+    },
+    {
       // The kit runs on React Native too, and follows the rules it gives the examples.
       files: ['packages/typegpu-kit/src/**'],
       rules: {
