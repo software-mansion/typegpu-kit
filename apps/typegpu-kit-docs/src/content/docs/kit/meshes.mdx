@@ -30,11 +30,8 @@ import { meshPool } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
 
 const pool = meshPool.create(root);
-
-const encoder = root.createCommandEncoder();
-const box = pool.add(meshes.roundedBox(), encoder);
-const ball = pool.add(meshes.sphere(), encoder);
-encoder.submit();
+const box = pool.add(meshes.roundedBox());
+const ball = pool.add(meshes.sphere());
 ```
 
 ## Shapes
