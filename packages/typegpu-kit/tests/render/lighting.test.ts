@@ -256,7 +256,7 @@ describe('lighting', () => {
 
     for (const wgsl of [fromTable!, fromFunction!]) {
       expect(wgsl).not.toContain('fn allSlots(');
-      expect(wgsl).toContain(`r < ${grid.RANGES}`);
+      expect(wgsl).toContain(`r < ${candidates.ranges}`);
       expect(wgsl).toContain('fn slotAt(');
     }
   });

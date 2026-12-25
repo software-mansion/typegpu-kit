@@ -264,21 +264,18 @@ export function createHorde(root: TgpuRoot, pool: MeshPool, options: HordeOption
     const facing = d.vec2f(std.sin(yaw), std.cos(yaw));
     let found = Neighbour({ at: d.vec2f(), slot: NONE });
     let best = d.f32(reach);
-    const near = cells.around(d.vec3f(here.x, 0, here.y));
-    for (let r = d.u32(0); r < grid.RANGES; r++) {
-      const range = cells.range(near, r);
-      for (let j = d.u32(0); j < range.count; j++) {
-        const other = cells.neighbour(range, j);
-        const away = other.at - here;
-        const gap = std.length(away);
-        // The states on their feet run from walking to striking
-        const state = member.$[other.slot].doing.state;
-        const afoot = state >= Doing.walking && state <= Doing.striking;
-        const fits = blow ? std.dot(away, facing) > 0 : state !== Doing.walking;
-        if (other.slot !== i && gap < best && afoot && fits) {
-          best = gap;
-          found = Neighbour(other);
-        }
+    const near = d.ref(cells.around(d.vec3f(here.x, 0, here.y)));
+    while (cells.next(near)) {
+      const other = cells.neighbour(near);
+      const away = other.at - here;
+      const gap = std.length(away);
+      // The states on their feet run from walking to striking
+      const state = member.$[other.slot].doing.state;
+      const afoot = state >= Doing.walking && state <= Doing.striking;
+      const fits = blow ? std.dot(away, facing) > 0 : state !== Doing.walking;
+      if (other.slot !== i && gap < best && afoot && fits) {
+        best = gap;
+        found = Neighbour(other);
       }
     }
     return found;

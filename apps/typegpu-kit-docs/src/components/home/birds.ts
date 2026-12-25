@@ -229,22 +229,18 @@ export function createSteering<Name extends string>(
     let heading = d.vec3f();
     let centre = d.vec3f();
     let mates = d.f32(0);
-    const walk = cells.walk(position);
-    for (let r = d.u32(0); r < grid.RANGES; r++) {
+    const walk = d.ref(cells.walk(position));
+    while (cells.next(walk)) {
+      const other = cells.neighbour(walk);
+      const offset = other.position - position;
+      const distance2 = std.dot(offset, offset);
+      if (distance2 > sight * sight || distance2 < 1e-8) continue;
+      if (distance2 < CLOSE * CLOSE) away -= offset / distance2;
+      if (other.flock !== own) continue;
+      heading += other.velocity;
+      centre += offset;
+      mates += 1;
       if (mates >= HEEDS) break;
-      const range = cells.range(walk, r);
-      for (let j = d.u32(0); j < range.count; j++) {
-        const other = cells.neighbour(range, j);
-        const offset = other.position - position;
-        const distance2 = std.dot(offset, offset);
-        if (distance2 > sight * sight || distance2 < 1e-8) continue;
-        if (distance2 < CLOSE * CLOSE) away -= offset / distance2;
-        if (other.flock !== own) continue;
-        heading += other.velocity;
-        centre += offset;
-        mates += 1;
-        if (mates >= HEEDS) break;
-      }
     }
     const among = std.max(mates, 1);
     const near = Near({

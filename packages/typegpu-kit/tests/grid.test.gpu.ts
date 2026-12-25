@@ -96,14 +96,11 @@ function counter(
     const point = d.vec3f(queries.$[q]);
     let found = d.u32(0);
     let visited = d.u32(0);
-    const from = cells.around(point);
-    for (let r = d.u32(0); r < grid.RANGES; r++) {
-      const range = cells.range(from, r);
-      visited += range.count;
-      for (let j = d.u32(0); j < range.count; j++) {
-        const offset = points.$[cells.slot(range, j)] - point;
-        if (std.dot(offset, offset) <= SIGHT * SIGHT) found++;
-      }
+    const near = d.ref(cells.around(point));
+    while (cells.next(near)) {
+      visited++;
+      const offset = points.$[cells.slot(near)] - point;
+      if (std.dot(offset, offset) <= SIGHT * SIGHT) found++;
     }
     seeing.$[q] = found;
     visiting.$[q] = visited;
@@ -170,21 +167,18 @@ async function walk(count: number, cap: number) {
     let offsets = d.vec3f();
     let atHome = d.u32(0);
     let misnamed = d.u32(0);
-    const from = cells.walk(position);
-    for (let r = d.u32(0); r < grid.RANGES && seen < cap; r++) {
-      const range = cells.range(from, r);
-      for (let j = d.u32(0); j < range.count && seen < cap; j++) {
-        const other = cells.neighbour(range, j);
-        if (cells.slot(range, j) !== other.id) misnamed++;
-        if (other.id === i) {
-          if (r === 0) atHome = 1;
-          continue;
-        }
-        const offset = other.position - position;
-        if (std.dot(offset, offset) > SIGHT * SIGHT) continue;
-        seen++;
-        offsets += offset;
+    const near = d.ref(cells.walk(position));
+    while (seen < cap && cells.next(near)) {
+      const other = cells.neighbour(near);
+      if (cells.slot(near) !== other.id) misnamed++;
+      if (other.id === i) {
+        if (near.$.opened === 1) atHome = 1;
+        continue;
       }
+      const offset = other.position - position;
+      if (std.dot(offset, offset) > SIGHT * SIGHT) continue;
+      seen++;
+      offsets += offset;
     }
     finding.$[i] = seen;
     homing.$[i] = atHome;

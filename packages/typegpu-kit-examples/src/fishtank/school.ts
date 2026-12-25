@@ -225,22 +225,18 @@ export function createSchool(root: TgpuRoot, pool: MeshPool, options: SchoolOpti
     let centre = d.vec3f();
     let mates = d.f32(0);
 
-    const walk = cells.walk(position);
-    for (let r = d.u32(0); r < grid.RANGES; r++) {
-      const range = cells.range(walk, r);
+    const near = d.ref(cells.walk(position));
+    while (cells.next(near)) {
+      const other = cells.neighbour(near);
+      const offset = other.position - position;
+      const distance2 = std.dot(offset, offset);
+      if (distance2 > SIGHT * SIGHT || distance2 < 1e-6) continue;
 
-      for (let j = d.u32(0); j < range.count; j++) {
-        const other = cells.neighbour(range, j);
-        const offset = other.position - position;
-        const distance2 = std.dot(offset, offset);
-        if (distance2 > SIGHT * SIGHT || distance2 < 1e-6) continue;
-
-        away -= offset / distance2;
-        if (other.species === species) {
-          heading += other.velocity;
-          centre += offset;
-          mates += 1;
-        }
+      away -= offset / distance2;
+      if (other.species === species) {
+        heading += other.velocity;
+        centre += offset;
+        mates += 1;
       }
     }
 

@@ -68,19 +68,16 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     let center = d.vec3f();
     let away = d.vec3f();
     let seen = d.f32(0);
-    const walk = cells.walk(position);
-    for (let r = d.u32(0); r < grid.RANGES; r++) {
-      const range = cells.range(walk, r);
-      for (let j = d.u32(0); j < range.count; j++) {
-        const other = cells.neighbour(range, j);
-        const offset = position - other.position;
-        const distance = std.length(offset);
-        if (distance < SIGHT) {
-          heading += other.velocity;
-          center += other.position;
-          away += offset * std.max(1 - distance / (SIGHT * 0.4), 0);
-          seen += 1;
-        }
+    const near = d.ref(cells.walk(position));
+    while (cells.next(near)) {
+      const other = cells.neighbour(near);
+      const offset = position - other.position;
+      const distance = std.length(offset);
+      if (distance < SIGHT) {
+        heading += other.velocity;
+        center += other.position;
+        away += offset * std.max(1 - distance / (SIGHT * 0.4), 0);
+        seen += 1;
       }
     }
     const old = boid.velocity(i);

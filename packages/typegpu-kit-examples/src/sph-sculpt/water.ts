@@ -253,15 +253,12 @@ export function createWater(root: TgpuRoot, clay: Clay, formats: Formats) {
     const p = cells.neighbourAt(k).pos.xyz;
     let rho = d.f32(0);
     let near = d.f32(0);
-    const from = cells.around(p);
-    for (let r = d.u32(0); r < grid.RANGES; r++) {
-      const range = cells.range(from, r);
-      for (let j = d.u32(0); j < range.count; j++) {
-        const other = cells.neighbour(range, j).pos;
-        const q = kernelWeight(other.xyz - p);
-        rho += q * q * other.w;
-        near += q * q * q * other.w;
-      }
+    const around = d.ref(cells.around(p));
+    while (cells.next(around)) {
+      const other = cells.neighbour(around).pos;
+      const q = kernelWeight(other.xyz - p);
+      rho += q * q * other.w;
+      near += q * q * q * other.w;
     }
     pressureRW.$[k] = std.pack2x16float(d.vec2f(STIFFNESS * (rho - REST), NEAR * near));
   });
@@ -278,24 +275,21 @@ export function createWater(root: TgpuRoot, clay: Clay, formats: Formats) {
     // velocity update below divides by dt, so it gets both back
     const half2 = STEP * STEP * 0.5;
     let shift = d.vec3f();
-    const from = cells.around(p);
-    for (let r = d.u32(0); r < grid.RANGES; r++) {
-      const range = cells.range(from, r);
-      for (let j = d.u32(0); j < range.count; j++) {
-        const index = cells.index(range, j);
-        if (index === k) continue;
-        const other = cells.neighbourAt(index);
-        const offset = other.pos.xyz - p;
-        const dist = std.length(offset);
-        if (dist >= CELL || dist < 1e-5) continue;
-        const q = 1 - dist / CELL;
-        const dir = offset / dist;
-        const theirs = std.unpack2x16float(pressureIn.$[index]);
-        const ripe = std.min(me.pos.w, other.pos.w);
-        const push = ((mine.x + theirs.x) * q + (mine.y + theirs.y) * q * q) * ripe;
-        const u = std.max(std.dot(v - other.vel.xyz, dir), 0);
-        shift -= dir * ((push + q * (SIGMA * u + BETA * u * u)) * half2);
-      }
+    const near = d.ref(cells.around(p));
+    while (cells.next(near)) {
+      const index = near.$.at;
+      if (index === k) continue;
+      const other = cells.neighbourAt(index);
+      const offset = other.pos.xyz - p;
+      const dist = std.length(offset);
+      if (dist >= CELL || dist < 1e-5) continue;
+      const q = 1 - dist / CELL;
+      const dir = offset / dist;
+      const theirs = std.unpack2x16float(pressureIn.$[index]);
+      const ripe = std.min(me.pos.w, other.pos.w);
+      const push = ((mine.x + theirs.x) * q + (mine.y + theirs.y) * q * q) * ripe;
+      const u = std.max(std.dot(v - other.vel.xyz, dir), 0);
+      shift -= dir * ((push + q * (SIGMA * u + BETA * u * u)) * half2);
     }
 
     // Clay pressed into the water can still overlap particles; capping the correction and the
@@ -356,14 +350,11 @@ export function createWater(root: TgpuRoot, clay: Clay, formats: Formats) {
       return;
     }
 
-    const from = cells.around(p);
-    for (let r = d.u32(0); r < grid.RANGES; r++) {
-      const range = cells.range(from, r);
-      for (let j = d.u32(0); j < range.count; j++) {
-        const blob = std.length(stateIn.$[cells.index(range, j)].pos.xyz - p) - BLOB;
-        const h = std.max(BLEND - std.abs(dist - blob), 0) / BLEND;
-        dist = std.min(dist, blob) - h * h * BLEND * 0.25;
-      }
+    const near = d.ref(cells.around(p));
+    while (cells.next(near)) {
+      const blob = std.length(stateIn.$[near.$.at].pos.xyz - p) - BLOB;
+      const h = std.max(BLEND - std.abs(dist - blob), 0) / BLEND;
+      dist = std.min(dist, blob) - h * h * BLEND * 0.25;
     }
     std.textureStore(surfaceFine.$, voxel, d.vec4f(encode(dist, CELL), 0, 0, 1));
   });

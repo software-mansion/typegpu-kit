@@ -72,25 +72,25 @@ it('binds two storage buffers for a walk, a third for its slots, and needs nothi
   const { recording, root, cells } = setup();
   const storage = () => recording.log.shaders.at(-1)!.match(/var<storage/g)!.length;
   const walked = root.createMutable(d.u32);
-  const probe = (read: (range: grid.Range) => number) =>
+  const probe = (read: (near: d.ref<grid.Walk>) => number) =>
     root
       .createComputePipeline({
         compute: tgpu.computeFn({ workgroupSize: [1] })(() => {
           'use gpu';
           randf.seed(0.5);
-          const range = cells.range(cells.walk(d.vec3f()), 0);
-          if (range.count > 0) walked.$ = read(range);
+          const near = d.ref(cells.walk(d.vec3f()));
+          if (cells.next(near)) walked.$ = read(near);
         }),
       })
       .initAsync();
-  await probe((range) => {
+  await probe((near) => {
     'use gpu';
-    return d.u32(cells.neighbour(range, 0).position.x);
+    return d.u32(cells.neighbour(near).position.x);
   });
   expect(storage()).toBe(3); // and `walked`
-  await probe((range) => {
+  await probe((near) => {
     'use gpu';
-    return cells.slot(range, 0) + d.u32(cells.neighbour(range, 0).position.x);
+    return cells.slot(near) + d.u32(cells.neighbour(near).position.x);
   });
   expect(storage()).toBe(4);
 });
@@ -105,8 +105,8 @@ it('keeps no copies without `item`, and says so to a shader that reads one', () 
   expect(kept.recording.log.counts().buffers - log.counts().buffers).toBe(2);
   const kernel = tgpu.computeFn({ workgroupSize: [1] })(() => {
     'use gpu';
-    const range = bare.range(bare.around(d.vec3f()), 0);
-    if (range.count > 0) bare.neighbourAt(range.first);
+    const near = d.ref(bare.around(d.vec3f()));
+    if (bare.next(near)) bare.neighbour(near);
   });
   expect(() => root.createComputePipeline({ compute: kernel }).initSync()).toThrow(
     'This grid keeps no items to read.',

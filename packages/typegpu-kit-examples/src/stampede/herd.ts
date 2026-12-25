@@ -372,20 +372,17 @@ export function createHerd(root: TgpuRoot, options: HerdOptions) {
     let centre = d.vec2f();
     let mates = d.f32(0);
     let panicked = d.f32(0);
-    const near = cells.around(horse.position);
-    for (let r = d.u32(0); r < grid.RANGES; r++) {
-      const range = cells.range(near, r);
-      for (let j = d.u32(0); j < range.count; j++) {
-        const other = cells.neighbour(range, j);
-        const offset = other.position.xz - place;
-        const distance2 = std.dot(offset, offset);
-        if (distance2 > SIGHT_METRES * SIGHT_METRES || distance2 < 1e-6) continue;
-        if (distance2 < PERSONAL_METRES * PERSONAL_METRES) away -= offset / distance2;
-        heading += other.velocity;
-        centre += offset;
-        mates += 1;
-        panicked = std.max(panicked, other.panic);
-      }
+    const near = d.ref(cells.around(horse.position));
+    while (cells.next(near)) {
+      const other = cells.neighbour(near);
+      const offset = other.position.xz - place;
+      const distance2 = std.dot(offset, offset);
+      if (distance2 > SIGHT_METRES * SIGHT_METRES || distance2 < 1e-6) continue;
+      if (distance2 < PERSONAL_METRES * PERSONAL_METRES) away -= offset / distance2;
+      heading += other.velocity;
+      centre += offset;
+      mates += 1;
+      panicked = std.max(panicked, other.panic);
     }
 
     const route = routeAt(place, trait.lane);

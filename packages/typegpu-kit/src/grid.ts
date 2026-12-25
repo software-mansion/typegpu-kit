@@ -14,22 +14,27 @@ import * as rows from './rows.ts';
 import * as workgroup from './workgroup.ts';
 
 /**
- * Records the home cell of a walk and its direction along each axis, either 1 or -1. An x direction
- * of 0 reads each range in sorted order.
+ * Holds where a walk stands among the items near a point. Keep it in a `d.ref`, which `next` moves
+ * from item to item. `at` is the sorted index of the item it stands on.
  */
-export const Walk = d.struct({ home: d.vec3i, turn: d.vec3i });
+export const Walk = d.struct({
+  home: d.vec3i,
+  /** Its direction along each axis, 1 or -1. An x of 0 reads each range in sorted order. */
+  turn: d.vec3i,
+  /** Ranges opened so far. */
+  opened: d.i32,
+  at: d.u32,
+  /** Added to `at` for the next item until it reaches `end`: 1, or -1 as it wraps in a u32. */
+  step: d.u32,
+  end: d.u32,
+  /** The part of the open range still to visit after that, where it starts and ends. */
+  rest: d.u32,
+  restEnd: d.u32,
+});
 export type Walk = d.Infer<typeof Walk>;
 
-/**
- * Describes three adjacent cells along x as `count` items beginning at `first` in sorted order. A
- * walk starts at one end of the middle cell, given by `start`. It visits items forwards or `back`,
- * wrapping around the range.
- */
-export const Range = d.struct({ first: d.u32, count: d.u32, start: d.u32, back: d.u32 });
-export type Range = d.Infer<typeof Range>;
-
-/** Counts the ranges in a walk, the home range and its eight neighbours. */
-export const RANGES = 9;
+/** Counts the ranges around a point: three cells along x, in the home line and its eight neighbours. */
+const RANGES = 9;
 
 /**
  * Names the items near a point as ranges of indices, and maps each index to a slot. A grid's
@@ -54,16 +59,8 @@ export interface Candidates {
   readonly slot: (index: number) => number;
 }
 
-const sortedIndex = (of: Range, j: number) => {
-  'use gpu';
-  // start < count and j < count, so one subtraction wraps it
-  let k = of.start + d.u32(j);
-  if (of.back === 1) k = of.start + of.count - d.u32(j);
-  if (k >= of.count) k -= of.count;
-  return of.first + k;
-};
-
 const Box = d.struct({ low: d.vec3f });
+const Range = d.struct({ first: d.u32, count: d.u32 });
 
 const noItems = (): never => {
   throw new Error('This grid keeps no items to read. Create it with `item` and `itemOf`.');
@@ -111,32 +108,32 @@ export interface Grid<T extends d.AnyWgslData> extends Disposable {
    * Entries are the sorted indices that `index` returns.
    */
   readonly sorted: Group;
-  /** Starts a walk at `point` with random directions from `randf`. Seed `randf` first. */
+  /**
+   * Starts a walk over the items near `point`, those of its own cells first and then in random
+   * directions from `randf`, so that a walk you stop early sees no side more than another. Seed
+   * `randf` first.
+   */
   readonly walk: (point: d.v3f) => Walk;
   /**
    * Starts a walk at `point` with fixed directions and no random samples, reading each range in
-   * sorted order. Use it when a shader visits every item in the nearby ranges, such as for point
-   * lights in a fragment shader or a fluid's density. Neighbouring items then read nearby memory.
+   * sorted order. Use it when a shader visits every item nearby, such as for point lights in a
+   * fragment shader or a fluid's density. Neighbouring items then read nearby memory.
    */
   readonly around: (point: d.v3f) => Walk;
   /**
-   * Returns range `r` of `RANGES`. Range 0 is the home range. Other ranges offset y and z by 0, 1
-   * or -1 cells, using the directions chosen by the walk. Ranges outside the grid are empty.
+   * Moves a walk to its next item and returns false once it has visited every one, as in
+   * `while (cells.next(near))`. A walk visits every item within `sight` of its point, and others
+   * further away, so test the distance.
    */
-  readonly range: (from: Walk, r: number) => Range;
-  /** Returns the sorted index of item `j` in a range. `j` must be below the range's `count`. */
-  readonly index: (of: Range, j: number) => number;
+  readonly next: (walk: d.ref<Walk>) => boolean;
+  /** Returns the item a walk stands on as a value of `item`. A grid without `item` has none. */
+  readonly neighbour: (walk: d.ref<Walk>) => d.Infer<T>;
   /**
-   * Returns item `j` in a range as a value of `item`. `j` must be below the range's `count`. A
-   * grid without `item` has none to read.
+   * Returns the original slot of the item a walk stands on, whose data came from `itemOf(i)`. Use
+   * it to act on that item or skip the walker itself. Binds a third storage buffer in addition to
+   * the two used by a walk.
    */
-  readonly neighbour: (of: Range, j: number) => d.Infer<T>;
-  /**
-   * Returns the original slot of item `j` in a range, whose data came from `itemOf(i)`. Use it to
-   * act on that item or skip the walker itself. Binds a third storage buffer in addition to the
-   * two used by a walk.
-   */
-  readonly slot: (of: Range, j: number) => number;
+  readonly slot: (walk: d.ref<Walk>) => number;
   /** Returns the item at sorted index `index` as a value of `item`. */
   readonly neighbourAt: (index: number) => d.Infer<T>;
   /**
@@ -168,7 +165,7 @@ export interface Grid<T extends d.AnyWgslData> extends Disposable {
  * not the box. Items of one cell land in any order.
  *
  * @binds 1 uniform: `walk` or `around`, the box
- * @binds 2 storage: `range` and `neighbour` or `neighbourAt`, each cell's sorted range and each item's copy
+ * @binds 2 storage: `next` and `neighbour` or `neighbourAt`, each cell's sorted range and each item's copy
  * @binds 1 storage: `slot` or `sorted.slot`, the sorted slots
  * @binds 1 storage: `sorted.count`, the sorted count
  * @owns 6 or 7 buffers, 5 pipelines: each cell's sorted range, the counts, the lines holding items,
@@ -325,6 +322,15 @@ export function create<T extends d.AnyWgslData = never>(
     if (seenOut !== undefined && itemOf !== undefined) seenOut.$[at] = itemOf(i);
   });
 
+  /** A walk about to open its first range: `next` moves `at` onto `end`. */
+  const walkFrom = (point: d.v3f, turn: d.v3i) => {
+    'use gpu';
+    let step = d.u32(1);
+    if (turn.x < 0) step = 0xffffffff;
+    const home = cellOf(point);
+    return Walk({ home, turn, opened: 0, at: 0 - step, step, end: 0, rest: 0, restEnd: 0 });
+  };
+
   const walk = (point: d.v3f) => {
     'use gpu';
     let turn = d.vec3i(1);
@@ -332,41 +338,65 @@ export function create<T extends d.AnyWgslData = never>(
     if (randf.sample() < 0.5) turn.y = -1;
     if (randf.sample() < 0.5) turn.z = -1;
 
-    return Walk({ home: cellOf(point), turn });
+    return walkFrom(point, turn);
   };
 
   const around = (point: d.v3f) => {
     'use gpu';
-    return Walk({ home: cellOf(point), turn: d.vec3i(0, 1, 1) });
+    return walkFrom(point, d.vec3i(0, 1, 1));
   };
 
-  const range = (from: Walk, r: number) => {
+  /**
+   * The keys of the first and last cell of range `r` around a cell, the first past the last for a
+   * range outside the grid. Range 0 is the home line, and the others lie 0, 1 or -1 cells from it
+   * along y and z.
+   */
+  const cellsIn = (home: d.v3i, turn: d.v3i, r: number) => {
     'use gpu';
-    const index = d.u32(r);
-    const y = from.home.y + from.turn.y * (d.i32((index + 1) % 3) - 1);
-    const z = from.home.z + from.turn.z * (d.i32((std.intdiv(index, d.u32(3)) + 1) % 3) - 1);
-    if (y < 0 || z < 0 || y >= d.i32(dims.y) || z >= d.i32(dims.z)) return Range();
-
+    const y = home.y + turn.y * (((r + 1) % 3) - 1);
+    const z = home.z + turn.z * (((std.intdiv(r, 3) + 1) % 3) - 1);
+    if (y < 0 || z < 0 || y >= d.i32(dims.y) || z >= d.i32(dims.z)) return d.vec2u(1, 0);
     // Cells of a line sort in x order, so three adjacent cells form one sorted range
-    const left = std.max(from.home.x - 1, 0);
-    const right = std.min(from.home.x + 1, d.i32(dims.x) - 1);
-    const first = rangesIn.$[keyOf(d.vec3i(left, y, z))].x;
-    const home = rangesIn.$[keyOf(d.vec3i(from.home.x, y, z))];
-    const count = rangesIn.$[keyOf(d.vec3i(right, y, z))].y - first;
-    if (count === 0) return Range();
-    const before = home.x - first;
+    const left = std.max(home.x - 1, 0);
+    const right = std.min(home.x + 1, d.i32(dims.x) - 1);
+    return d.vec2u(keyOf(d.vec3i(left, y, z)), keyOf(d.vec3i(right, y, z)));
+  };
 
-    // Visit the middle cell first, then follow the walk's x direction and wrap. A walk without an
-    // x direction reads the range in sorted order
-    let start = d.u32(0);
-    let back = d.u32(0);
-    if (from.turn.x > 0) start = before % count;
-    if (from.turn.x < 0) {
-      start = (before + (home.y - home.x) + count - 1) % count;
-      back = 1;
+  const next = (near: d.ref<Walk>) => {
+    'use gpu';
+    const on = near.$;
+    on.at += on.step;
+    while (on.at === on.end) {
+      if (on.rest !== on.restEnd) {
+        on.at = on.rest;
+        on.end = on.restEnd;
+        on.rest = on.restEnd;
+        return true;
+      }
+      if (on.opened === RANGES) {
+        on.at -= on.step;
+        return false;
+      }
+      const ends = cellsIn(on.home, on.turn, on.opened);
+      on.opened += 1;
+      if (ends.x > ends.y) continue;
+      on.at = rangesIn.$[ends.x].x;
+      on.end = rangesIn.$[ends.y].y;
+      if (on.turn.x === 0) continue;
+      // Start in the middle cell, on the side the walk leaves last, and wrap
+      const middle = rangesIn.$[ends.x + d.u32(std.min(on.home.x, 1))];
+      if (on.turn.x > 0) {
+        on.rest = on.at;
+        on.restEnd = middle.x;
+        on.at = middle.x;
+      } else {
+        on.rest = on.end - 1;
+        on.restEnd = middle.y - 1;
+        on.end = on.at - 1;
+        on.at = middle.y - 1;
+      }
     }
-
-    return Range({ first, count, start, back });
+    return true;
   };
 
   const neighbourAt = (at: number) => {
@@ -379,7 +409,10 @@ export function create<T extends d.AnyWgslData = never>(
   };
   const rangeAround = (point: d.v3f, r: number) => {
     'use gpu';
-    return range(around(point), r);
+    const ends = cellsIn(cellOf(point), d.vec3i(1), d.i32(r));
+    if (ends.x > ends.y) return Range();
+    const first = rangesIn.$[ends.x].x;
+    return Range({ first, count: rangesIn.$[ends.y].y - first });
   };
 
   let sorted = false;
@@ -408,15 +441,14 @@ export function create<T extends d.AnyWgslData = never>(
     },
     walk,
     around,
-    range,
-    index: sortedIndex,
-    neighbour: (of, j) => {
+    next,
+    neighbour: (near) => {
       'use gpu';
-      return neighbourAt(sortedIndex(of, j));
+      return neighbourAt(near.$.at);
     },
-    slot: (of, j) => {
+    slot: (near) => {
       'use gpu';
-      return slotAt(sortedIndex(of, j));
+      return slotAt(near.$.at);
     },
     neighbourAt,
     candidates: { ranges: RANGES, range: rangeAround, slot: slotAt },

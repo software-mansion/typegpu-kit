@@ -15,6 +15,9 @@ const WORKGROUP = 64;
 
 const Seen = d.struct({ position: d.vec3f });
 
+/** A run of neighbouring items in sorted order. */
+const Run = d.struct({ first: d.u32, count: d.u32 });
+
 const Params = d.struct({
   /** Items `0` to `count - 1` are alive. */
   count: d.u32,
@@ -63,7 +66,7 @@ export interface Walk {
   /** The slot at each sorted position, the alive items first. */
   readonly sorted: readonly number[];
   /** Each item's rows in the order it walked them: its own, then one cell along y each way. */
-  readonly rows: readonly (readonly grid.Range[])[];
+  readonly rows: readonly (readonly d.Infer<typeof Run>[])[];
   /** The slots each item's walk met, in order, itself included, at most `visits`. */
   readonly visits: readonly (readonly number[])[];
   /** Neighbours within sight each walk kept. */
@@ -189,7 +192,7 @@ export async function createProgram({
   );
 
   const walked = root.createBuffer(d.arrayOf(Walked, capacity)).$usage('storage');
-  const met = root.createBuffer(d.arrayOf(grid.Range, capacity * ROWS)).$usage('storage');
+  const met = root.createBuffer(d.arrayOf(Run, capacity * ROWS)).$usage('storage');
   const visited = root.createBuffer(d.arrayOf(d.u32, capacity * visits)).$usage('storage');
   const sorted = root.createBuffer(d.arrayOf(d.u32, capacity)).$usage('storage');
   const walking = walked.as('mutable');
@@ -212,23 +215,26 @@ export async function createProgram({
     let kept = d.u32(0);
     let offsets = d.vec3f();
 
-    const from = cells.walk(position);
-    for (let r = d.u32(0); r < grid.RANGES; r++) {
-      const range = cells.range(from, r);
-      if (r < ROWS) meeting.$[i * ROWS + r] = grid.Range(range);
-
-      for (let j = d.u32(0); j < range.count; j++) {
-        const slot = cells.slot(range, j);
-        if (steps < visits) visiting.$[i * visits + steps] = slot;
-        steps++;
-        if (slot === i || kept >= params.$.stop) continue;
-
-        const offset = cells.neighbour(range, j).position - position;
-        if (std.dot(offset, offset) > SIGHT * SIGHT) continue;
-
-        kept++;
-        offsets += offset;
+    for (let r = d.u32(0); r < ROWS; r++) meeting.$[i * ROWS + r] = Run();
+    const near = d.ref(cells.walk(position));
+    while (cells.next(near)) {
+      const row = d.u32(near.$.opened) - 1;
+      if (row < ROWS) {
+        const run = meeting.$[i * ROWS + row];
+        if (run.count === 0 || near.$.at < run.first) run.first = near.$.at;
+        run.count += 1;
       }
+
+      const slot = cells.slot(near);
+      if (steps < visits) visiting.$[i * visits + steps] = slot;
+      steps++;
+      if (slot === i || kept >= params.$.stop) continue;
+
+      const offset = cells.neighbour(near).position - position;
+      if (std.dot(offset, offset) > SIGHT * SIGHT) continue;
+
+      kept++;
+      offsets += offset;
     }
 
     walking.$[i] = Walked({ offset: offsets / std.max(d.f32(kept), 1), visited: steps, kept });

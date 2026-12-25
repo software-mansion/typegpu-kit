@@ -45,7 +45,7 @@ const cells = grid.create(root, boids.live(), {
 
 ## A neighbour walk
 
-Sort before the kernel that reads the neighbours. Each thread visits the ranges around one boid and averages the velocities in its sight.
+Sort before the kernel that reads the neighbours. Each thread walks the items around one boid and averages the velocities in its sight. The walk is a `d.ref` that `next` moves to the next item, until none is left.
 
 ```ts twoslash
 import { d, std, type TgpuRoot } from 'typegpu';
@@ -66,15 +66,12 @@ const steering = rows.each(root, boids.live(), (i) => {
   let heading = d.vec3f();
   let seen = d.f32(0);
 
-  const walk = cells.walk(position);
-  for (let r = d.u32(0); r < grid.RANGES; r++) {
-    const range = cells.range(walk, r);
-    for (let j = d.u32(0); j < range.count; j++) {
-      const other = cells.neighbour(range, j);
-      if (std.distance(other.position, position) < SIGHT) {
-        heading += other.velocity;
-        seen += 1;
-      }
+  const near = d.ref(cells.walk(position));
+  while (cells.next(near)) {
+    const other = cells.neighbour(near);
+    if (std.distance(other.position, position) < SIGHT) {
+      heading += other.velocity;
+      seen += 1;
     }
   }
 
@@ -91,21 +88,21 @@ compute.end();
 
 <Rules>
 
-- **Cells** are `sight` wide, so a walk's nine ranges of three cells along x hold every item within `sight`, each range one run of sorted items.
+- **Cells** are `sight` wide, so the 27 cells a walk visits hold every item within `sight` and some further away. Test the distance, and `break` once you have enough.
 - **Sorted copies** `sort` copies each `itemOf` result, in the `item` schema, so a kernel can move items while reading neighbours' pre-step values. Copy only what neighbours need, as the fish tank copies position, velocity and species.
-- **Slots** `cells.slot(range, j)` returns a neighbour's original slot, to act on it or skip the walker, at the cost of a third storage buffer; copying the index in `itemOf` costs four bytes a neighbour instead. Without `item` and `itemOf` the grid keeps no copies and shaders use `slot`.
-- **Every item** `cells.around(point)` walks each range in sorted order without random draws, for shaders reading every item, such as a fluid's density or [point lights](/kit/lighting/#only-the-lights-that-reach). A range spans `first` to `first + count - 1`, `cells.sorted.slot(index)` gives a sorted index's slot, and `cells.candidates` holds both for [`lighting.points`](/kit/lighting/#only-the-lights-that-reach).
+- **Slots** `cells.slot(near)` returns a neighbour's original slot, to act on it or skip the walker, at the cost of a third storage buffer; copying the index in `itemOf` costs four bytes a neighbour instead. Without `item` and `itemOf` the grid keeps no copies and shaders use `slot`.
+- **Every item** `cells.around(point)` walks in sorted order without random draws, for shaders reading every item, such as a fluid's density. `cells.candidates` names the same items as ranges for [`lighting.points`](/kit/lighting/#only-the-lights-that-reach).
 - **What sorts** Any [source of live rows](/kit/rows/#what-has-live-rows), such as the ones another kernel listed. Items outside the box take the nearest cell. `sight` and the box size fix buffer sizes and constants. Two grids read their own buffers, so one kernel walks the fish and the pellets with nothing piped.
 
 </Rules>
 
-Order matters when a walk stops early, such as after 16 neighbours: one starting at a corner sees mostly the −x, −y and −z sides, and a school steered by it drifts that way. The grid's walk starts at its own range, then along y, then z, each from the middle in a `randf` direction, so seed `randf` per item first:
+Order matters when a walk stops early, such as after 16 neighbours: one starting at a corner sees mostly the −x, −y and −z sides, and a school steered by it drifts that way. The grid's walk reads nine lines of three cells along x. It starts at its own line, then goes along y, then z, each from the middle in a `randf` direction, so seed `randf` per item first:
 
 <GridWalk mode="lean" />
 
 ## Working in sorted order
 
-After `sort`, `cells.sorted` lists the live items, neighbours together. A kernel over its entries reads its own item with `cells.neighbourAt(k)` and keeps values such as a fluid's pressure at the same index, which `cells.index(range, j)` finds for a neighbour. Leave the list's `slot` out to visit [entries instead of slots](/kit/rows/#a-source-of-your-own):
+After `sort`, `cells.sorted` lists the live items, neighbours together. A kernel over its entries reads its own item with `cells.neighbourAt(k)` and keeps values such as a fluid's pressure at the same index, which is `near.$.at` for a neighbour. Leave the list's `slot` out to visit [entries instead of slots](/kit/rows/#a-source-of-your-own):
 
 ```ts twoslash
 import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
@@ -121,15 +118,12 @@ const { capacity, count, dispatch } = cells.sorted;
 const crowded = rows.each(root, { capacity, count, dispatch }, (k) => {
   'use gpu';
   const me = cells.neighbourAt(k);
-  let near = d.f32(0);
-  const walk = cells.around(me.position);
-  for (let r = d.u32(0); r < grid.RANGES; r++) {
-    const range = cells.range(walk, r);
-    for (let j = d.u32(0); j < range.count; j++) {
-      near += std.max(1 - std.distance(cells.neighbour(range, j).position, me.position) / SIGHT, 0);
-    }
+  let crowd = d.f32(0);
+  const near = d.ref(cells.around(me.position));
+  while (cells.next(near)) {
+    crowd += std.max(1 - std.distance(cells.neighbour(near).position, me.position) / SIGHT, 0);
   }
-  crowds.$[k] = near; // read back as crowds.$[cells.index(range, j)]
+  crowds.$[k] = crowd; // a walk reads it back as crowds.$[near.$.at]
 });
 
 cells.sort(compute);
