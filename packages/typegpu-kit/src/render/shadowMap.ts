@@ -41,10 +41,12 @@ export interface MapOptions {
   readonly enabled?: () => boolean;
 }
 
-export interface Resizable {
+interface Resizable {
   readonly part: Part;
   setSize(size: number): void;
 }
+/** Adds `part` and `setSize` to a shadow whose options set `resizable`. */
+export type Sized<O> = O extends { resizable: true } ? Resizable : {};
 
 /**
  * The members shadows share: they draw depth from a light into layers of a map, with casters that

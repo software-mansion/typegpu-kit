@@ -131,12 +131,20 @@ export const distanceOf = (view: Camera, depth: number) => {
  */
 export const fromEye = (view: Camera, ndc: d.v2f, depth: number) => {
   'use gpu';
+  return fromEyeAt(view, ndc, distanceOf(view, depth));
+};
+
+/**
+ * Returns the vector from the eye to the place at `ndc` that lies `distance` ahead, as `distanceOf`
+ * and the green channel of an occlusion's `output` measure it.
+ */
+export const fromEyeAt = (view: Camera, ndc: d.v2f, distance: number) => {
+  'use gpu';
   const m = view.viewProjection;
   const forward = forwardOf(view);
   const ahead = m * d.vec4f(forward, 0);
   const eye = m * d.vec4f(view.position, 1);
   const scale = d.vec2f((m * d.vec4f(view.right, 0)).x, (m * d.vec4f(view.up, 0)).y);
-  const distance = (eye.z - depth * eye.w) / (depth * ahead.w - ahead.z);
   const at = (ndc * (eye.w + ahead.w * distance) - ahead.xy * distance - eye.xy) / scale;
   return view.right * at.x + view.up * at.y + forward * distance;
 };

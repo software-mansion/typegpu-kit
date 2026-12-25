@@ -1,16 +1,17 @@
 import type { Frame } from '../frames.ts';
-import type { Inject } from '../inject.ts';
+import type { Checked, Inject } from '../inject.ts';
 import type { RowId, Table } from '../table.ts';
 import type { PointLight, SpotLight } from './lighting.ts';
 import type { Point } from './shading.ts';
 import {
   checkFilter,
   createLightShadows,
-  type comparison,
+  comparison,
   type MapOptions,
   type Placing,
   type RecordOptions,
   type ShadowPasses,
+  type Sized,
 } from './shadowMap.ts';
 import { pcf, pointShadowing, shadowSampler } from './shared.ts';
 import { d, std, tgpu, type TgpuCommandEncoder, type TgpuRoot } from 'typegpu';
@@ -34,14 +35,16 @@ export type PointShadowRecordOptions = RecordOptions<RowId>;
 
 /**
  * The shadows of the point and spot lights that `cast` picks: depth from each light, six layers
- * per shadow. Use `light.pointShadow.add(renderer)` to build caster pipelines with depth bias, and
+ * per shadow. Use `add(renderer)` to build caster pipelines with depth bias, and
  * `record` to draw them each frame.
  */
 export interface PointShadow extends ShadowPasses {
   /** Gives the number of shadows, each six layers of the map. */
   readonly count: number;
+  /** Holds the table whose lights it shadows. */
+  readonly lights: LampTable;
   /**
-   * Gives a shadow to each light in `lights`, ids in the lighting's table, at most `count`. A light
+   * Gives a shadow to each light in `lights`, ids in the shadows' table, at most `count`. A light
    * that already casts keeps its shadow, a light left out frees its own, and a new one takes a free
    * shadow, so casting the same lights again writes nothing. A spot whose outer half-angle is at
    * most 60° draws one layer along its aim, and a wider spot or a point light draws six faces. A
@@ -107,12 +110,23 @@ const faceOf = (away: d.v3f, faces: number) => {
   return std.select(d.u32(5), d.u32(4), away.z > 0);
 };
 
-/** Creates the point and spot shadows' passes and the injection that fills their shading. */
-export function createPointShadow(
+/**
+ * Creates shadows for up to `count` lights of a table, which its `cast` picks. Give them to the
+ * lights with `lighting.points(lamps, { shadow })`. For a light loop of your own, fill the pipeline
+ * with their `inject()` and read them with `shading.lampShadowed`.
+ *
+ * @param lights a table of `PointLight` or `SpotLight`, placed from the CPU
+ * @returns shadows you record each frame and destroy
+ */
+export function pointShadow<const O = {}>(
   root: TgpuRoot,
-  options: PointShadowOptions,
-  table: LampTable,
-  sampler: ReturnType<typeof comparison>,
+  lights: LampTable,
+  options?: Checked<O, PointShadowOptions> & PointShadowOptions,
+): PointShadow & Sized<O>;
+export function pointShadow(
+  root: TgpuRoot,
+  lights: LampTable,
+  options: PointShadowOptions = {},
 ): PointShadow {
   const { count = 1, size = 512, filter = 4, lift = 1 } = options;
   checkFilter(filter, lift);
@@ -133,8 +147,8 @@ export function createPointShadow(
 
   // A spot row holds every field of a point row, so both read positions and ranges alike
   type Id = RowId<typeof PointLight>;
-  const points = table as Table<typeof PointLight>;
-  const spots = 'aim' in table.fields ? (table as Table<typeof SpotLight>).fields : undefined;
+  const points = lights as Table<typeof PointLight>;
+  const spots = 'aim' in lights.fields ? (lights as Table<typeof SpotLight>).fields : undefined;
   const position = d.vec3f();
   const aim = d.vec3f();
   const cone = d.vec2f();
@@ -212,7 +226,8 @@ export function createPointShadow(
     return d.f32(1);
   };
 
+  const sampler = comparison(root);
   const inject: Inject = (cfg) =>
     cfg.with(pointShadowing, pointShadowed).with(shadowSampler, () => sampler.$);
-  return Object.assign(handle, { inject: () => inject }) as PointShadow;
+  return Object.assign(handle, { lights, inject: () => inject }) as PointShadow;
 }

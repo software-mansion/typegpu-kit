@@ -87,11 +87,16 @@ export function createScreen<const S extends targets.PersistentSpec>(
     return std.textureLoad(depths.$.depth, pixel, 0);
   };
 
+  /** Returns the middle of a pixel, from -1 to 1 and +y up. */
+  const ndcOf = (pixel: d.v2i) => {
+    'use gpu';
+    return ((d.vec2f(pixel) + 0.5) / state.$.region) * d.vec2f(2, -2) + d.vec2f(-1, 1);
+  };
+
   /** Returns the vector from the eye to what a pixel shows at a depth. */
   const pointAt = (pixel: d.v2i, z: number) => {
     'use gpu';
-    const ndc = ((d.vec2f(pixel) + 0.5) / state.$.region) * d.vec2f(2, -2) + d.vec2f(-1, 1);
-    return cameras.fromEye(cameras.current.$, ndc, z);
+    return cameras.fromEye(cameras.current.$, ndcOf(pixel), z);
   };
 
   /** Returns the normal of what a pixel shows from the depth around it. */
@@ -156,7 +161,10 @@ export function createScreen<const S extends targets.PersistentSpec>(
     state,
     region: drawn,
     faced,
+    /** Holds what the prepass drew, for the passes that read it. */
+    seen: [depths, ...(normals ? [normals] : [])] as readonly bindings.Shareable[],
     clamped,
+    ndcOf,
     depthAt,
     pointAt,
     foldedAt,
@@ -164,10 +172,9 @@ export function createScreen<const S extends targets.PersistentSpec>(
     placeOf,
     shows,
 
-    /** Creates a pass over every pixel, whose fragment may also read `parts`. */
+    /** Creates a pass over every pixel, whose fragment reads `parts`. */
     pass(parts: readonly bindings.Shareable[], create: (cfg: WithBinding) => TgpuRenderPipeline) {
-      const read = [depths, ...(normals ? [normals] : []), ...parts];
-      const { pipeline, record } = fullscreen(root, read, (cfg) =>
+      const { pipeline, record } = fullscreen(root, parts, (cfg) =>
         create(cfg.pipe(camera.inject())),
       );
       return {

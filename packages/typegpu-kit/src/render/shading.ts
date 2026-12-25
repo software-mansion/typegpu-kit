@@ -169,7 +169,7 @@ export const beam = (toLight: d.v3f, aim: d.v3f, ramp: d.v2f) => {
 
 /**
  * Returns the share of the light in `slot` that its cone sends towards `-toLight`: `beam` with the
- * aim and cone of a spot light's row or `points.spot`, and 1 for point lights.
+ * aim and cone of a spot light's row or function, and 1 for point lights.
  */
 export const beamOf = (toLight: d.v3f, slot: number) => {
   'use gpu';
@@ -433,7 +433,8 @@ export const sunShadowed = (point: Point) => {
 
 /**
  * Returns the share of the light in `slot` that its shadow lets reach `point`, from 0 in shadow to
- * 1 in light. It is 1 for a light without a shadow and in a lighting without `pointShadow`.
+ * 1 in light. It is 1 for a light without a shadow. Read it in an `attenuation` hook, or in a
+ * pipeline filled with a `lighting.pointShadow`.
  */
 export const lampShadowed = (point: Point, toLight: d.v3f, distance: number, slot: number) => {
   'use gpu';

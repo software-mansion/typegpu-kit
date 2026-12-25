@@ -83,13 +83,13 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     settings: { radius: CREASE },
   });
 
+  const keyShadow = lighting.pointShadow(root, stage.lamps, { size: 1024, filter: 9 });
+  keyShadow.cast([stage.key]);
   const light = lighting.create(root, {
     settings: STAGE.settings,
     shadow: { size: 2048, extent: 16, center: MIDDLE, filter: 9 },
-    points: { table: stage.lamps },
-    pointShadow: { count: 1, size: 1024, filter: 9 },
+    lights: [lighting.points(stage.lamps, { shadow: keyShadow })],
   });
-  light.pointShadow.cast([stage.key]);
   const scene = passes
     .create(root, {
       camera: view,
@@ -118,7 +118,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   );
   prepass.add(blocks.solid, shards.drawing);
   light.shadow.add(blocks.solid, shards.drawing);
-  light.pointShadow.add(blocks.solid, shards.drawing);
+  keyShadow.add(blocks.solid, shards.drawing);
   const stirred = () => !blocks.still(now) || shards.flying(now);
 
   const glow = bloom.create(root, { source: screen.hdr, settings: STAGE.bloom });
@@ -129,7 +129,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     settings: STAGE.finish,
   });
 
-  await pipelines.compile([prepass, occlusion, light, scene, glow, final]);
+  await pipelines.compile([prepass, occlusion, light, keyShadow, scene, glow, final]);
 
   let now = 0;
   let brokeAt = -Infinity;
@@ -190,7 +190,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       occlusion.record(frame);
       // Shadows hold while the blocks do, and the scenery never moves
       light.shadow.record(frame, { redraw: stirred });
-      light.pointShadow.record(frame, { redraw: stirred });
+      keyShadow.record(frame, { redraw: stirred });
       scene.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
@@ -198,7 +198,17 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
 
     destroy() {
       scheduler.destroy();
-      for (const made of [screen, early, blocks, stage, shards, occlusion, light, glow]) {
+      for (const made of [
+        screen,
+        early,
+        blocks,
+        stage,
+        shards,
+        occlusion,
+        keyShadow,
+        light,
+        glow,
+      ]) {
         made.destroy();
       }
     },

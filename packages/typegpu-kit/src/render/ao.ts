@@ -360,7 +360,8 @@ export function create(root: TgpuRoot, options: Options): Ao {
     const power = settings.$.power;
     let open = std.pow(sum / total, power);
     if (temporal && state.$.settled === 1) {
-      const world = cameras.current.$.position + screen.pointAt(pixel, screen.depthAt(pixel));
+      const eye = cameras.current.$;
+      const world = eye.position + cameras.fromEyeAt(eye, screen.ndcOf(pixel), middle.y);
       const before = openBefore(screen.placeOf(cameras.previous.$, world));
       if (before.y > 0.05) {
         const kept = std.clamp(before.x / before.y, std.pow(low, power), std.pow(high, power));
@@ -380,7 +381,7 @@ export function create(root: TgpuRoot, options: Options): Ao {
         })
         .$name(name),
     );
-  const tracing = passOf('ao trace', [], trace);
+  const tracing = passOf('ao trace', screen.seen, trace);
   const denoising = passOf(
     'ao denoise',
     [maps.raw, ...(temporal ? [picture.before] : [])],

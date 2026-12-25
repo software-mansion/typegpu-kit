@@ -35,7 +35,7 @@ const night = lighting.create(root, {
     fogDensity: 0.015,
     fogFalloff: 0.12,
   },
-  points: { table: lamps },
+  lights: [lighting.points(lamps)],
 });
 
 const source = screen.hdr;

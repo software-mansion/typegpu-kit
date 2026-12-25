@@ -29,7 +29,8 @@ Look up each feature here before writing it. Each line names its modules and a f
   - A frame-rate cap, such as a 30/60/max setting: `maxRate` on `frames.animate` or a host; [running the loop](../../docs/kit/frames.md#running-the-loop).
 - Look
   - Many models, finished: shadows, occlusion, TAA and bloom in one file to copy, [look.ts](../../docs/recipes/lit-models/look.ts), which [the finished look](../../docs/recipes/lit-models.md) explains.
-  - Sun shadows: `lighting` with `shadow`, read through `shading`; lamp shadows: its `pointShadow`; [robot-arm](../../docs/examples/robot-arm/).
+  - Sun shadows: `lighting` with `shadow`, or `lighting.sunShadow` alone, for any pipeline; [without a lighting](../../docs/kit/lighting.md#a-shadow-without-a-lighting).
+  - Lamp shadows: `lighting.pointShadow`, given to `lighting.points` or read with `shading.lampShadowed`; [robot-arm](../../docs/examples/robot-arm/).
   - A still lamp's shadow layers, kept while no caster near it moves: [`redraw`](../../docs/kit/lighting.md).
   - Darker sky light in corners and creases, smooth without TAA (`ao.normal`, `reset()`): `ao`, shared with the lit pass; [ao](../../docs/kit/ao.md), [robot-arm](../../docs/examples/robot-arm/).
   - `ao` under an MSAA scene: it reads a single-sampled depth prepass you draw; [dominoes](../../docs/examples/dominoes/).
@@ -42,7 +43,7 @@ Look up each feature here before writing it. Each line names its modules and a f
   - An effect of your own between them: `post.create` with `post.sample` and `post.texel`; [post](../../docs/kit/post.md).
   - What surfaces are made of: `materials`, from colours or a model's textures.
   - Sky, stars, light from the surroundings, pure `environment.sky`: `environment`, `environment.sunShown`; [kinetic](../../docs/examples/kinetic/).
-  - Lamps, headlights and many small lights: `lighting` points; [night-market](../../docs/examples/night-market/), [dark scenes](../../docs/recipes/dark-scenes.md).
+  - Lamps, headlights and many small lights, also in a shader without a lighting: `lighting.points`; [night-market](../../docs/examples/night-market/), [dark scenes](../../docs/recipes/dark-scenes.md).
   - Screens, windows, softboxes and other glowing rectangles, with soft shadows from up to 4: `areaLights` in `lighting`'s `lights`, on `ao.normal`'s prepass; [area-lights](../../docs/examples/area-lights/).
   - Pure GPU shading helpers (`octEncode`, `octDecode`, `reconstructWorldPos`, `ggx`): `shading`; [shading](../../docs/kit/shading.md).
   - A lighting hook for only the renderers that read it: `things.renderer().pipe((cfg) => cfg.with(shading.fog, fog))`.
@@ -159,7 +160,7 @@ A module others reuse borrows the root, asks for the smallest protocol (`Produce
 - Read vertex-stage storage read-only: `buffer.as('readonly')`, table members like `boids.gpu.position(i)`, or `byStage(buffer)`.
 - For portability, use at most 8 storage and 12 uniform buffers per stage. The device may allow more.
 - A `grid` search that starts in a corner and stops early biases dense groups toward it.
-- Each lit point visits every point-light slot unless `points.candidates`, from a grid whose `sight` covers every light's range, narrows them.
+- Each lit point visits every point-light slot unless the `candidates` of `lighting.points`, from a grid whose `sight` covers every light's range, narrow them.
 - Write vector arithmetic as `a * b`, not `std.mul` and the like. Operators work only in `'use gpu'` functions; on the CPU, convert colours with `srgbToLinear` from `@typegpu/color`.
 - Shift `u32` right with `>>>`; wrap a left-hand literal in `d.u32`: `d.u32(0x32) >>> corner`.
 - Take `fwidth`, `dpdx`, `dpdy` before a per-pixel branch or `return`.

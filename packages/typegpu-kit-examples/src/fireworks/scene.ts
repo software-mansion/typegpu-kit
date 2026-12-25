@@ -148,7 +148,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       fogDensity: FOG_DENSITY_PER_METRE,
       fogFalloff: FOG_FALLOFF_PER_METRE,
     },
-    points: { count: flashes.capacity, light: flashes.light },
+    lights: [lighting.points({ light: flashes.light, count: flashes.capacity })],
   });
   const fireworks = createFireworks(root, flashes, light, {
     step: STEP_SECONDS,

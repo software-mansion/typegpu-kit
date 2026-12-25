@@ -73,7 +73,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       fogDensity: 0.012,
       fogFalloff: 0.1,
     },
-    points: yard.points,
+    lights: [lighting.points(yard.flames)],
     shadow: { extent: yard.reach * 2, size: 4096, filter: 9 },
   });
 

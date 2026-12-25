@@ -33,9 +33,8 @@ export const RANGES = 9;
 
 /**
  * Names the items near a point as ranges of indices, and maps each index to a slot. A grid's
- * `candidates` gives one, and a lighting's `points.candidates` takes one, a grid's or your
- * own. The ranges must hold every item that reaches the point. A slot that appears twice counts
- * twice.
+ * `candidates` gives one, and `lighting.points` takes one, a grid's or your own. The ranges must
+ * hold every item that reaches the point. A slot that appears twice counts twice.
  */
 export interface Candidates {
   /** Gives the number of ranges per point, an integer of at least 1. Shaders fix it as they compile. */
@@ -141,8 +140,8 @@ export interface Grid<T extends d.AnyWgslData> extends Disposable {
   /** Returns the item at sorted index `index` as a value of `item`. */
   readonly neighbourAt: (index: number) => d.Infer<T>;
   /**
-   * Names the ranges near a point, for a lighting's `points.candidates` when the items are lights
-   * and `sight` covers every light range.
+   * Names the ranges near a point, for `lighting.points` when the items are lights and `sight`
+   * covers every light range.
    */
   readonly candidates: Candidates;
   /** Compiles the grid pipelines. Calling it is optional. */

@@ -63,7 +63,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   const lights = table.create(root, MovingPointLight, { capacity: MAX });
   const light = lighting.create(root, {
     settings: { ...SKY, skyIntensity: 0.2, sunDirection: [-0.3, 1, 0.5], sunIntensity: 0.15 },
-    points: { table: lights },
+    lights: [lighting.points(lights)],
   });
 
   const time = root.createUniform(d.f32);
