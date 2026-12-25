@@ -68,7 +68,11 @@ Chrome rounds timestamps to 100 µs, so short passes read as zero or noise. `chr
 
 A frame that stops before `capture(frame)` drops its marks; with your own encoder use [manual frames](/kit/frames/#an-encoder-you-own). Kit modules take the writes in a last `profiler.Timed` argument:
 
-```ts
+```ts twoslash
+import type { bloom as blooms, Frame, lighting, passes, profiler } from '@typegpu/kit';
+declare const frame: Frame, scene: passes.Pass, glow: blooms.Bloom, light: lighting.Shadowed;
+declare const sceneTime: profiler.Timer, bloom: profiler.Timer, shadow: profiler.Timer;
+// ---cut---
 scene.begin(frame, { timestampWrites: sceneTime.writes(frame) });
 scene.record(frame, { timestampWrites: sceneTime.writes(frame) });
 glow.record(frame, { timestampWrites: bloom.writes(frame) });

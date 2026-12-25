@@ -81,7 +81,11 @@ const light = lighting.create(root, {
 
 A hook passed to `lighting.create` binds its resources in every lit pipeline, against 8 storage and 12 uniform buffers a stage, so give a hook only some renderers need, such as a painted ground fog, to them alone:
 
-```ts
+```ts twoslash
+import { shading, type instances } from '@typegpu/kit';
+declare const terrain: instances.Instances;
+declare const paintedFog: typeof shading.heightFog;
+// ---cut---
 const ground = terrain.renderer().pipe((cfg) => cfg.with(shading.fog, paintedFog));
 ```
 

@@ -105,7 +105,13 @@ By default, `temporal: true` rotates samples across frames and blends each pixel
 
 While `enabled()` returns false, `record` clears the output to 1 once, again after a resize or a discarded clear, and then records nothing but an empty pass for a [profiler](/kit/profiler/) timer, as [shadows](/kit/lighting/#shadows) do. Re-enabling starts fresh history. Skip the prepass yourself:
 
-```ts
+```ts twoslash
+import type { TgpuRoot } from 'typegpu';
+import { ao, type cameras, type Frame, type passes, type Surface, targets } from '@typegpu/kit';
+declare const root: TgpuRoot, surface: Surface, view: cameras.View, frame: Frame;
+declare const prepass: passes.Pass;
+const early = targets.create(root, surface, { depth: { format: 'depth32float', sampled: true } });
+// ---cut---
 const menu = { occlusion: true };
 const enabled = () => menu.occlusion;
 const occlusion = ao.create(root, { camera: view, depth: early.depth, enabled });

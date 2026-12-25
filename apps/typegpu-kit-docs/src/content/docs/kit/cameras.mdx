@@ -191,7 +191,9 @@ function pan(dx: number, dy: number, height: number) {
 
 `view.previous` holds last frame's view, which code compiled with [`history.previously`](/kit/history/) reads through `cameras.current`, so this finds where a world point was on screen last frame:
 
-```ts
+```ts twoslash
+import { cameras, history } from '@typegpu/kit';
+// ---cut---
 const clipBefore = history.previously(cameras.toClip);
 ```
 

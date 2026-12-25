@@ -100,7 +100,16 @@ A method takes the smallest piece of the frame it needs, so the calls show the p
 | `capture(frame)` | `Frame`                         | work after the submit too, through [`frame.onSettle`](/kit/frames/#after-the-submit) |
 | `update(dt)`     | numbers                         | maths on the CPU over time, such as a camera easing towards its goal                 |
 
-```ts
+```ts twoslash
+import type { TgpuComputePass } from 'typegpu';
+import type { Frame, lighting, passes } from '@typegpu/kit';
+interface Stepped {
+  step(pass: TgpuComputePass): void;
+  readonly drawing: passes.Drawing;
+}
+declare const particles: Stepped, wind: Stepped, embers: Stepped, terrain: passes.Drawing;
+declare const light: lighting.Shadowed, scene: passes.Pass, frame: Frame;
+// ---cut---
 const compute = frame.encoder.beginComputePass();
 particles.step(compute);
 wind.step(compute);
@@ -146,7 +155,12 @@ A `setBindGroup` or `setVertexBuffer` between draws resets everything too. A gro
 
 `draw` also takes a render bundle encoder, and `pass.executeBundles([bundle])` replays the draws in one call, saving per-draw JS work on Hermes:
 
-```ts
+```ts twoslash
+import type { TgpuRenderPass, TgpuRoot } from 'typegpu';
+import type { passes } from '@typegpu/kit';
+declare const root: TgpuRoot, format: GPUTextureFormat, scene: passes.Pass, pass: TgpuRenderPass;
+declare const terrain: passes.Drawing, props: passes.Drawing, embers: { drawing: passes.Drawing };
+// ---cut---
 const bundler = root['~unstable'].createRenderBundleEncoder({
   colorFormats: [format],
   depthStencilFormat: 'depth24plus',

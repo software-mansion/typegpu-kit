@@ -86,7 +86,12 @@ A member can't be re-pointed at another instance, so code serving any table read
 
 A module taking a `'use gpu'` function, such as particles' `update`, builds pipelines without knowing what it reads. Members need nothing; for a placeholder, pipe its fill into the function:
 
-```ts
+```ts twoslash
+import { tgpu, type TgpuRoot } from 'typegpu';
+import { particles, type cameras, type lighting } from '@typegpu/kit';
+declare const root: TgpuRoot, view: cameras.View, light: lighting.Lighting, step: number;
+declare const puff: NonNullable<particles.Options['shade']>;
+// ---cut---
 const dust = particles.create(root, {
   camera: view,
   capacity: 2048,
@@ -140,7 +145,10 @@ A pipeline reading an unfilled placeholder fails at first use or in `initAsync`,
 
 Give an accessor `unfilled` as its default, naming what it holds, what callers call the module and what made it:
 
-```ts
+```ts twoslash
+import { d, tgpu } from 'typegpu';
+import { unfilled } from '@typegpu/kit';
+// ---cut---
 const wind = tgpu.accessor(d.vec2f, unfilled('the wind', 'weather', 'a `createWeather`'));
 ```
 

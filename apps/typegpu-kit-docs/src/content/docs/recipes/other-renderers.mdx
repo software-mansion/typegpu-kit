@@ -96,11 +96,14 @@ Make a new `ExternalTexture` when the kit replaces the texture, as [targets](/ki
 
 The kit draws on the canvas three configured through a borrowed [`Screen`](/kit/passes/), so the canvas keeps one owner:
 
-```ts
+```ts twoslash
+import type { passes, targets } from '@typegpu/kit';
+declare const canvas: HTMLCanvasElement;
+// ---cut---
 const context = canvas.getContext('webgpu')!;
 
 const screen: passes.Screen = {
-  format: navigator.gpu.getPreferredCanvasFormat(),
+  format: navigator.gpu.getPreferredCanvasFormat() as targets.ColorFormat,
   get width() {
     return canvas.width;
   },
@@ -140,7 +143,13 @@ The copy reads one image a frame. On resize, call `image.setSize`, and read its 
 
 Draw over three's image with `clear: false`. A [custom camera](/kit/cameras/) follows three's matrices, which `renderer.render` updates for WebGPU's depth range:
 
-```ts
+```ts twoslash
+import type { TgpuRoot } from 'typegpu';
+import { cameras, frames, lines, passes } from '@typegpu/kit';
+declare const root: TgpuRoot, screen: passes.Screen, scene: object;
+declare const renderer: { render(scene: object, camera: object): void };
+declare const camera: Record<'matrixWorldInverse' | 'projectionMatrix', { elements: number[] }>;
+// ---cut---
 const view = cameras.custom(root);
 const paths = lines.create(root, { capacity: 1, length: 2 });
 paths.write(0, [0, 0, 0, 0, 2, 0], { width: 0.03, color: [0.3, 0.8, 1, 1] });
