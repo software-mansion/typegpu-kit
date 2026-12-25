@@ -244,6 +244,32 @@ const dust = particles.create(root, {
 </TabItem>
 </Tabs>
 
+### Swirling air
+
+{/* words: curl noise, turbulence, wind, smoke that curls */}
+
+`particles.curl(noise)` turns a smooth noise into a velocity that flows around itself, so what it carries swirls without gathering into lines or leaving holes. Three separate noises do both. Scale the point for the size of the swirls, and pull the particle towards the air rather than setting its velocity:
+
+```ts twoslash
+import { d } from 'typegpu';
+import { Particle, particles } from '@typegpu/kit';
+// ---cut---
+import { perlin3d } from '@typegpu/noise';
+
+const air = particles.curl(perlin3d.sample);
+
+const drift = (puff: Particle, dt: number) => {
+  'use gpu';
+  const next = Particle(puff);
+  const wind = air(puff.position * 0.6 - d.vec3f(0, puff.age * 0.3, 0)) * 2 + d.vec3f(0, 1, 0);
+  next.velocity += (wind - puff.velocity) * (2 * dt);
+  next.size += 0.4 * dt;
+  return next;
+};
+```
+
+Each call reads the noise 8 times. For many particles, fill Perlin noise's [cache](https://www.npmjs.com/package/@typegpu/noise) as `rise` does.
+
 ### Lit by the scene
 
 Debris, smoke and dust join a scene when its sun and lamps light them. Pipe a [lighting](/kit/lighting/) into `shade` and call `shading.shade` with a material, a point and a normal facing the eye. Each particle is lit at its centre with the scene's shadows, fog and hooks, and binds what the lighting binds ([bindings per stage](/kit/pipelines/#bindings-per-stage)). Lamps behind leave it dark; for backlit smoke, fill a `reflect` hook for the particles alone with `.with` after `light.inject()`. Turn the sun's shadow off for soft dust, which flickers as a whole puff when a shadow crosses its centre.

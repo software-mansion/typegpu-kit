@@ -439,14 +439,43 @@ export interface CollideOptions {
   readonly friction?: number;
 }
 
-/** Offsets of a tetrahedron's corners, which estimate a gradient from 4 distances. */
+/** Offsets of a tetrahedron's corners, which estimate a gradient from 4 values. */
 const TAPS = [
   [1, -1, -1],
   [-1, -1, 1],
   [-1, 1, -1],
   [1, 1, 1],
 ] as const;
-const REACH = 1e-3;
+
+/** The gradient of `field` times `4 * reach`, from 4 values `reach` away along each axis. */
+const slopeOf = (field: (p: d.v3f) => number, reach: number) => (p: d.v3f) => {
+  'use gpu';
+  let sum = d.vec3f();
+  for (const corner of tgpu.unroll(TAPS)) {
+    const tap = d.vec3f(corner[0], corner[1], corner[2]);
+    sum += tap * field(p + tap * reach);
+  }
+  return sum;
+};
+
+/**
+ * Makes a swirling velocity field from a smooth scalar noise, such as `perlin3d.sample`. It flows
+ * around itself without gathering or thinning what it carries, as smoke and dust do in air. Add it
+ * to a particle's velocity in `update`, scaling the point for the size of the swirls and moving it
+ * with time for swirls that change. Each call reads the noise 8 times.
+ *
+ * @param noise a `'use gpu'` function of a point
+ * @returns a `'use gpu'` function from a point to a velocity, about 0.5 long on average for Perlin noise
+ */
+export function curl(noise: (p: d.v3f) => number) {
+  const reach = 0.02;
+  const slope = slopeOf(noise, reach);
+  return (p: d.v3f) => {
+    'use gpu';
+    // The cross product of two gradients has no divergence. The second noise is the first, far away
+    return std.cross(slope(p), slope(p + d.vec3f(31.4, 47.1, 12.7))) / (16 * reach * reach);
+  };
+}
 
 /**
  * Makes an `update` that keeps particles out of `solid`. A particle closer to its surface than
@@ -460,15 +489,11 @@ export function collide(solid: Solid, options: CollideOptions = {}) {
   const { distance, gradient } = solid;
   const { bounce = 0.5, friction = 0 } = options;
 
+  const slope = slopeOf(distance, 1e-3);
   const gradientAt = (p: d.v3f) => {
     'use gpu';
     if (gradient !== undefined) return gradient(p);
-    let sum = d.vec3f();
-    for (const corner of tgpu.unroll(TAPS)) {
-      const tap = d.vec3f(corner[0], corner[1], corner[2]);
-      sum += tap * distance(p + tap * REACH);
-    }
-    return sum;
+    return slope(p);
   };
 
   const collided = <P extends Particle>(particle: P): P => {
