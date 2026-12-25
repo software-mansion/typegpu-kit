@@ -349,8 +349,8 @@ export interface OrbitControlsOptions {
   /** Sets rotation per dragged pixel, in radians. Default 0.008, as `cameras.turn`. */
   readonly sensitivity?: number;
   /**
-   * Sets wheel zoom speed. Each wheel step multiplies distance by e^(deltaY × zoomSpeed). Default
-   * 0.001.
+   * Sets wheel zoom speed. Each wheel step multiplies distance by e^(deltaY × zoomSpeed). At the
+   * default, a trackpad's pinch zooms as far as the fingers move. Default 0.001.
    */
   readonly zoomSpeed?: number;
   /**
@@ -550,14 +550,23 @@ function pinching(on: (by: number, dx: number, dy: number) => void) {
 }
 
 /**
- * A wheel listener that zooms by e^(deltaY × `speed`). With `page`, it leaves the wheel to the
- * page unless Ctrl or Command is held, as a trackpad pinch sends it.
+ * Every browser sends a trackpad's pinch as a wheel event with Ctrl held and a `deltaY` of 100
+ * times the log of the fingers' ratio, so this many times the wheel's speed follows the fingers.
+ */
+const PINCH = { faster: 10, most: 30 };
+
+/**
+ * A wheel listener that zooms by e^(deltaY × `speed`), and by a trackpad's pinch as far as the
+ * fingers move. With `page`, it leaves the wheel to the page unless Ctrl or Command is held.
  */
 function zoomer(page: boolean, speed: number, zoom: (by: number) => void) {
   return (event: WheelEvent) => {
     if (page && !event.ctrlKey && !event.metaKey) return;
     event.preventDefault();
-    zoom(Math.exp(event.deltaY * speed));
+    // A mouse wheel turned with Ctrl held sends about 100 a notch, far more than a pinch
+    const { deltaY } = event;
+    const pinched = Math.max(-PINCH.most, Math.min(PINCH.most, deltaY)) * PINCH.faster;
+    zoom(Math.exp((event.ctrlKey ? pinched : deltaY) * speed));
   };
 }
 
@@ -586,7 +595,7 @@ export interface PointerOptions {
   /**
    * Runs as the wheel turns or two fingers pinch on the element, with the factor to scale a
    * distance by, above 1 farther: e^(deltaY × 0.001) for the wheel, and the ratio of the fingers'
-   * last spread to the new one for a pinch. Default none.
+   * last spread to the new one for a pinch, on a trackpad too. Default none.
    * @cpu
    */
   readonly zoom?: (by: number) => void;

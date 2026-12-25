@@ -268,10 +268,14 @@ describe('orbit controls', () => {
     expect(el.style.touchAction).toBe('pan-y');
     send('wheel', { deltaY: 100 });
     expect(orbit.goal.distance).toBe(8);
-    const pinch = { deltaY: 100, ctrlKey: true, preventDefault: vi.fn() };
+    // A trackpad's pinch that spreads the fingers by a fifth, as browsers report it
+    const pinch = { deltaY: -100 * Math.log(1.2), ctrlKey: true, preventDefault: vi.fn() };
     send('wheel', pinch);
-    expect(orbit.goal.distance).toBeCloseTo(8 * Math.exp(0.1));
+    expect(orbit.goal.distance).toBeCloseTo(8 / 1.2);
     expect(pinch.preventDefault).toHaveBeenCalled();
+    // A notch of a mouse wheel with Ctrl held
+    send('wheel', { deltaY: 100, ctrlKey: true });
+    expect(orbit.goal.distance).toBeCloseTo((8 / 1.2) * Math.exp(0.3));
 
     // A borrowed pointer keeps touch-action and capture, and its own page to the wheel
     const shared = element();
