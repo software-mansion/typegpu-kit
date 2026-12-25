@@ -127,8 +127,8 @@ export interface ReadOptions<Name extends string = never, P extends boolean = bo
   /**
    * Rotates the whole model around its origin with a unit quaternion `[x, y, z, w]`. Use this
    * for models that do not face +z as `instances.toward` expects. For example, `[0,
-   * -Math.SQRT1_2, 0, Math.SQRT1_2]` turns +x to +z. Parts, skin and clips rotate together; read
-   * separate clip files with the same rotation. Default none.
+   * -Math.SQRT1_2, 0, Math.SQRT1_2]` turns +x to +z. Parts and skin rotate together, and clips
+   * from other files play on the skin as they are. Default none.
    */
   readonly rotation?: readonly [x: number, y: number, z: number, w: number];
   /**
@@ -171,8 +171,8 @@ export interface ReadOptions<Name extends string = never, P extends boolean = bo
  *
  * It checks every index, count and range before reading. Invalid glTF, unsupported file versions
  * and unsupported required features throw with details. Use `load` for a model whose buffers or
- * images are separate files. For extensions that need conversion,
- * errors name the `gltf-transform` command.
+ * images are separate files. For extensions that need conversion, errors name the command that
+ * does it.
  *
  * @param source the file's bytes, from anywhere
  * @param options.parts names of nodes to keep apart from the rest, each posed about its own origin

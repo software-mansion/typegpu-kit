@@ -140,6 +140,8 @@ const UNDERSTOOD = new Set([
 export const CONVERSIONS = new Map([
   [DRACO, 'gltf-transform copy in.glb out.glb'],
   ['EXT_meshopt_compression', 'gltf-transform copy in.glb out.glb'],
+  // gltf-transform refuses files that need this one
+  ['KHR_meshopt_compression', 'gltfpack -i in.glb -o out.glb'],
   ['KHR_texture_basisu', 'gltf-transform ktxdecompress in.glb out.glb'],
 ]);
 

@@ -417,6 +417,17 @@ describe('gltf.read', () => {
     expect(got).toEqual([255, 0, 0, 255, 0, 255, 0, 0, 0, 0, 255, 51, ...Array(12).fill(255)]);
   });
 
+  it('names the command that converts a model it needs an extension to read', () => {
+    const needing = (name: string) => {
+      const { json, build } = builder();
+      json.extensionsRequired = [name];
+      return () => gltf.read(build());
+    };
+    expect(needing('EXT_meshopt_compression')).toThrow('`gltf-transform copy in.glb out.glb`');
+    expect(needing('KHR_meshopt_compression')).toThrow('`gltfpack -i in.glb -o out.glb`');
+    expect(needing('KHR_constructor')).toThrow("which gltf.read doesn't support.");
+  });
+
   it('refuses node cycles, second parents and models exceeding maxBytes before reading', () => {
     const loop = triangle();
     Object.assign(loop.json, {
