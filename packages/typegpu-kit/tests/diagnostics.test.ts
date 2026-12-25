@@ -43,11 +43,12 @@ it('names the kit constraint at the mistake and contextually types inline hooks'
     [31, 2339],
   ]);
   const described = found['descriptions.ts'];
-  expect(described.map(({ line }) => line)).toEqual([23, 25, 53, 61, 67, 74]);
+  expect(described.map(({ line }) => line)).toEqual([23, 25, 53, 77, 84, 90, 97]);
   for (const [i, words] of [
     "missing the following properties from type 'Attachable<ColorFormat>': view",
     '"depth24plus"',
     "'id' is missing",
+    "'roughness' is missing",
     "'uv' does not exist",
     "'v3f' is missing the following properties from type 'v4f'",
     "because property 'color' has conflicting types",

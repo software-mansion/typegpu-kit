@@ -167,6 +167,44 @@ it('writes motion from last frame’s camera and instances, without the jitter',
   root.destroy();
 });
 
+it('leaves in an output what the drawing’s `pixelOf` returned beside its colour', async () => {
+  const root = await gpuRoot();
+  const screen = targets.create(root, size, {
+    color: { format: 'rgba8unorm' },
+    rough: { format: 'r32float' },
+  });
+  const pass = passes.create(root, {
+    color: screen.color,
+    outputs: {
+      rough: {
+        target: screen.rough,
+        write: (_color: d.v4f, _vertex: unknown, pixel: { roughness: number }) => {
+          'use gpu';
+          return d.vec4f(pixel.roughness, 0, 0, 1);
+        },
+      },
+    },
+  });
+  const Surface = d.struct({ color: d.vec4f, roughness: d.f32 });
+  pass.add(
+    passes.drawing({
+      ...flat(0.5),
+      pixelOf: (corner) => {
+        'use gpu';
+        return Surface({ color: d.vec4f(1), roughness: std.floor(corner.position.x) });
+      },
+    }),
+  );
+  await pass.initAsync();
+  const encoder = root.createCommandEncoder();
+  pass.record(encoder);
+  encoder.submit();
+  const rough = await read(root, root.unwrap(screen.rough.output), 4);
+  expect(rough(13, 4).getFloat32(0, true)).toBe(13);
+  expect(await root.takeErrors()).toEqual([]);
+  root.destroy();
+});
+
 const left = (vertex: d.Infer<typeof passes.ScreenVertex>) => {
   'use gpu';
   return vertex.position.x < SIZE / 2;

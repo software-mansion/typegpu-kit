@@ -53,6 +53,29 @@ const embers = passes.drawing({
 scene.add(embers);
 scene.add(passes.drawing({ ...ember, only: 'color' }));
 
+// A target that reads the pixel takes the drawings whose `pixelOf` returns what it reads
+const rough = {
+  write: (_color: d.v4f, _vertex: unknown, pixel: { roughness: number }) => {
+    'use gpu';
+    return d.vec4f(pixel.roughness);
+  },
+};
+const surfaces = passes.create(root, {
+  color: screen.hdr,
+  outputs: { rough: { target: screen.hdr, ...rough } },
+});
+const Surface = d.struct({ color: d.vec4f, roughness: d.f32 });
+surfaces.add(
+  passes.drawing({
+    ...ember,
+    pixelOf: () => {
+      'use gpu';
+      return Surface();
+    },
+  }),
+);
+surfaces.add(embers);
+
 // A field the vertex lacks is an error where it is read
 export const lacking = passes.drawing({
   ...ember,

@@ -150,7 +150,7 @@ const scene = passes.create(root, {
 scene.add(beams);
 ```
 
-`write` asks for the vertex fields it reads, and TypeScript rejects a drawing whose vertices lack them. A drawing with `only: 'color'`, such as a sky, leaves motion and the outputs as where nothing drew, and goes into any pass.
+`write` asks for the vertex fields it reads, and TypeScript rejects a drawing whose vertices lack them. Its third parameter is what the drawing's `pixelOf` returned. For a G-buffer, return a struct of `color` and `roughness`, and give the roughness target `write: (_color: d.v4f, _vertex: unknown, pixel: { roughness: number }) => …`. A drawing with `only: 'color'`, such as a sky, leaves motion and the outputs as where nothing drew, and goes into any pass.
 
 ## Going deeper
 

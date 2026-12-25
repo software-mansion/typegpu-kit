@@ -107,7 +107,7 @@ export interface Pass<O extends Outputs = Record<never, never>> extends Injectab
     initAsync(compile?: pipelines.Compile): Promise<void>;
     record(frame: Frame | TgpuCommandEncoder, options?: RecordOptions<O>): void;
     begin(frame: Frame | TgpuCommandEncoder, options?: BeginOptions): TgpuRenderPass;
-    draw(pass: TgpuRenderCommands, drawing: (pass: Pass<O>) => Drawn): void;
+    draw(pass: TgpuRenderCommands, drawing: (pass: Pass<O>) => Drawn, layer?: number): void;
     destroy(): void;
 }
 
@@ -138,9 +138,9 @@ export interface PassState {
     readonly multisample?: GPUMultisampleState;
 }
 
-export type Drawing<X = never> = (pass: Pass<Outputs<X>>) => Drawn;
+export type Drawing<X = never, P = Unsaid<X>> = (pass: Pass<Outputs<X, P>>) => Drawn;
 
-export interface Fillable<X = never> extends Drawing<X> {
+export interface Fillable<X = never, P = Unsaid<X>> extends Drawing<X, P> {
     pipe(fill: Inject): this;
 }
 
@@ -150,9 +150,9 @@ export interface Drawn {
     destroy?(): void;
 }
 
-export interface Output<X = never> {
+export interface Output<X = never, P = Unsaid<X>> {
     readonly target: ColorTarget;
-    readonly write?: (color: d.v4f, vertex: X) => d.v4f | d.v4u | d.v4i;
+    readonly write?: (color: d.v4f, vertex: X, pixel: P) => d.v4f | d.v4u | d.v4i;
     readonly resolve?: ColorTarget;
     readonly blend?: GPUBlendState;
     readonly clearColor?: ClearColor;

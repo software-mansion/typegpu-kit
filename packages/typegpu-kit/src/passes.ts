@@ -47,16 +47,20 @@ export type ColorTarget = Attachable<ColorFormat>;
 export type DepthTarget = Attachable<DepthFormat>;
 export type ClearColor = readonly [number, number, number, number];
 
+/** The pixel of a drawing typed by its vertex alone, which promises an output nothing of it. */
+type Unsaid<X> = X extends unknown ? unknown : never;
+
 /** Describes a target a pass writes beside colour, depth and motion. */
-export interface Output<X = never> {
+export interface Output<X = never, P = Unsaid<X>> {
   readonly target: ColorTarget;
   /**
-   * Returns what a drawing leaves in the target, from the colour it draws at a pixel and its
-   * interpolated vertex, whose fields it can ask for in the parameter's type. Default none, for a
-   * target only your own pipelines write.
+   * Returns what a drawing leaves in the target: from the colour it draws at a pixel, its
+   * interpolated vertex, and what its `pixelOf` returned. Ask for fields in the parameters' types,
+   * and only drawings that have them go into the pass. Default none, for a target only your own
+   * pipelines write.
    * @gpu
    */
-  readonly write?: (color: d.v4f, vertex: X) => d.v4f | d.v4u | d.v4i;
+  readonly write?: (color: d.v4f, vertex: X, pixel: P) => d.v4f | d.v4u | d.v4i;
   /** Resolves a multisampled `target` into this one. Default none. */
   readonly resolve?: ColorTarget;
   /** Blends drawings over each other in the target. Default none. */
@@ -64,7 +68,7 @@ export interface Output<X = never> {
   /** Sets what the target holds where nothing draws. Default zeros. */
   readonly clearColor?: ClearColor;
 }
-export type Outputs<X = never> = Readonly<Record<string, Output<X>>>;
+export type Outputs<X = never, P = Unsaid<X>> = Readonly<Record<string, Output<X, P>>>;
 
 export interface Plan<O extends Outputs = Outputs> {
   /** Sets the target or surface that drawings colour. Default none. */
@@ -106,7 +110,7 @@ export interface Plan<O extends Outputs = Outputs> {
   readonly label?: string;
 }
 
-/** What a drawing leaves at a pixel: its colour, or a struct with that and what `depthOf` reads. */
+/** What a drawing leaves at a pixel: its colour, or a struct with that `color` and more. */
 export type Pixel = d.v4f | { readonly color: d.v4f };
 
 /** Describes the pipeline of a drawing, whose stages the pass writes. */
@@ -121,8 +125,8 @@ export interface Shaders<V extends VertexStruct = VertexStruct, P extends Pixel 
    */
   readonly at: (vertexIndex: number, instanceIndex: number) => d.Infer<V>;
   /**
-   * Returns the colour at a pixel, or a struct with that `color` and what `depthOf` and
-   * `sampleMask` read. The vertex comes interpolated, its `position` the pixel's. A drawing into
+   * Returns the colour at a pixel, or a struct with that `color` and what `depthOf`, `sampleMask`
+   * and the pass's `outputs` read. The vertex comes interpolated, its `position` the pixel's. A drawing into
    * depth alone goes without. Default none.
    * @gpu
    */
@@ -194,13 +198,13 @@ export interface Drawn {
 /**
  * Builds what it draws with for a pass. `passes.drawing` makes one from its shaders. Write the
  * function yourself for several pipelines, or for buffers per pass such as a list of what it sees.
- * `X` is the vertex it hands the pass's `outputs`: `Drawing` goes into any pass, and a parameter
- * typed `Drawing<unknown>` takes any drawing.
+ * `X` is the vertex and `P` the pixel it hands the pass's `outputs`: `Drawing` goes into any pass,
+ * and a parameter typed `Drawing<unknown>` takes any drawing.
  */
-export type Drawing<X = never> = (pass: Pass<Outputs<X>>) => Drawn;
+export type Drawing<X = never, P = Unsaid<X>> = (pass: Pass<Outputs<X, P>>) => Drawn;
 
 /** A drawing whose shaders take fills of their own. */
-export interface Fillable<X = never> extends Drawing<X> {
+export interface Fillable<X = never, P = Unsaid<X>> extends Drawing<X, P> {
   /**
    * Returns this drawing with more of what its shaders read, such as `tiles.pipe(water.inject())`.
    * Its fills come after its pass's, in the order piped, and the last one wins.
@@ -281,10 +285,10 @@ export interface Pass<O extends Outputs = Record<never, never>> extends Injectab
   destroy(): void;
 }
 
-const fillable = <X>(draw: Drawing<X>, fills: Inject = (cfg) => cfg): Fillable<X> =>
-  Object.assign((pass: Pass<Outputs<X>>) => draw(pass.pipe(fills)), {
+const fillable = <X, P>(draw: Drawing<X, P>, fills: Inject = (cfg) => cfg): Fillable<X, P> =>
+  Object.assign((pass: Pass<Outputs<X, P>>) => draw(pass.pipe(fills)), {
     pipe: (fill: Inject) => fillable(draw, (cfg) => fill(fills(cfg))),
-  }) as Fillable<X>;
+  }) as Fillable<X, P>;
 
 /**
  * Describes a drawing with one pipeline.
@@ -297,7 +301,7 @@ export function drawing<
   const W extends 'color' | 'depth' | undefined = undefined,
 >(
   options: DrawingOptions<V, P> & { readonly only?: W },
-): Fillable<W extends string ? never : d.Infer<V>> {
+): Fillable<W extends string ? never : d.Infer<V>, W extends string ? never : P> {
   return fillable((pass) => {
     const { indices } = options;
     const pipeline = pass.pipeline(options);

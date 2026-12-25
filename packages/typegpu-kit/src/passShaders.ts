@@ -10,7 +10,7 @@ export interface Channel {
   /** What the target holds where nothing drew. */
   readonly clear: ClearColor;
   /** Absent for `color` and `motion`, and for outputs only native pipelines write. */
-  readonly write?: ((color: never, vertex: never) => unknown) | undefined;
+  readonly write?: ((color: never, vertex: never, pixel: never) => unknown) | undefined;
 }
 
 /** The colour of a pixel, which is that colour or a struct that holds it. */
@@ -164,7 +164,8 @@ export function stagesOf<V extends VertexStruct, P extends Pixel>(
     const out = Out();
     if (colored) out.color = colorOf(pixel);
     if (moving) out.motion = d.vec4f(uvOf(input.clip_before) - uvOf(input.clip_now), 0, 0);
-    for (const extra of tgpu.unroll(extras)) out[extra.key] = extra.write(colorOf(pixel), corner);
+    for (const extra of tgpu.unroll(extras))
+      out[extra.key] = extra.write(colorOf(pixel), corner, pixel);
     if (depthOf !== undefined) {
       const own = depthOf(pixel);
       out.fragDepth = biased ? raised(own, d.f32(constant), d.f32(slope)) : own;
