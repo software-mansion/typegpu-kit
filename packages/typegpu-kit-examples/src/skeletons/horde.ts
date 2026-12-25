@@ -1,5 +1,14 @@
 import * as poses from '@typegpu/kit/poses';
-import { instances, machines, pipelines, rows, type MeshPool, type meshPool } from '@typegpu/kit';
+import {
+  clips,
+  instances,
+  machines,
+  pipelines,
+  rows,
+  skins,
+  type MeshPool,
+  type meshPool,
+} from '@typegpu/kit';
 import * as grid from '@typegpu/kit/grid';
 import { random } from 'math/random';
 import { mat4 } from 'wgpu-matrix';
@@ -135,21 +144,21 @@ type Models = Readonly<Record<ModelName, Model>>;
 /** Each clip `CLIPS` names, from the clip files. */
 function clipsOf(models: Models) {
   const files = ['skeleton-clips', 'melee-clips', 'hit-clips'] as const;
-  const clips = files.flatMap((file) => models[file].clips);
-  const pairs = Object.entries(CLIPS).map(([key, name]) => [key, poses.clip({ clips }, name)]);
-  return Object.fromEntries(pairs) as Record<Clip, poses.ClipData>;
+  const all = { clips: files.flatMap((file) => models[file].clips) };
+  const pairs = Object.entries(CLIPS).map(([key, name]) => [key, clips.named(all, name)]);
+  return Object.fromEntries(pairs) as Record<Clip, clips.ClipData>;
 }
 
 /** Adds each character to `pool`, rebound to `skin`, with what it holds. */
-function arm(pool: MeshPool, models: Models, skin: poses.SkinData) {
+function arm(pool: MeshPool, models: Models, skin: skins.SkinData) {
   // KayKit weapons face backwards in the hand slot, so they turn half a turn about their grip
   const grip = mat4.rotationY(Math.PI);
   const held = (name: ModelName, joint: string, placed?: { offset: Float32Array }) =>
-    pool.add(poses.attach(models[name], skin, joint, placed));
+    pool.add(skins.attach(models[name], skin, joint, placed));
   return Object.fromEntries(
     CHARACTER_NAMES.map((name) => {
       const { right, left }: { right: ModelName; left?: ModelName } = CHARACTERS[name];
-      const body = pool.add(poses.rebind(models[name], models[name].skin!, skin));
+      const body = pool.add(skins.rebind(models[name], models[name].skin!, skin));
       const parts = [body, held(right, 'handslot.r', { offset: grip })];
       if (left) parts.push(held(left, 'handslot.l'));
       return [name, pool.group(parts)];
@@ -177,8 +186,8 @@ export function createHorde(root: TgpuRoot, pool: MeshPool, options: HordeOption
   const { models, count, radius, step, random: dice = Math.random } = options;
 
   const skin = models.warrior.skin!;
-  const clips = clipsOf(models);
-  const figures = poses.create(root, skin, clips, {
+  const moves = clipsOf(models);
+  const figures = poses.create(root, skin, moves, {
     capacity: count,
     layers: { flinch: { joints: ['spine'], add: true } },
   });
@@ -206,11 +215,11 @@ export function createHorde(root: TgpuRoot, pool: MeshPool, options: HordeOption
       turn: d.vec2f(yaw, yaw),
       departs: 0,
       arrives: 1,
-      lasts: wakes + clips.awaken.duration,
+      lasts: wakes + moves.awaken.duration,
       pose,
       attack: figures.clips[attack],
       lands: LANDS[attack],
-      swing: clips[attack].duration,
+      swing: moves[attack].duration,
       doing: machines.Row(),
     };
   }
@@ -389,7 +398,7 @@ export function createHorde(root: TgpuRoot, pool: MeshPool, options: HordeOption
       taunting: {
         enter: (i) => {
           'use gpu';
-          act(i, taunt, clips.taunt.duration);
+          act(i, taunt, moves.taunt.duration);
         },
         next: stood,
       },
@@ -398,7 +407,7 @@ export function createHorde(root: TgpuRoot, pool: MeshPool, options: HordeOption
       falling: {
         enter: (i) => {
           'use gpu';
-          act(i, death, clips.death.duration);
+          act(i, death, moves.death.duration);
         },
         next: [{ to: 'lying', after: lasted }],
       },
@@ -413,7 +422,7 @@ export function createHorde(root: TgpuRoot, pool: MeshPool, options: HordeOption
       rising: {
         enter: (i) => {
           'use gpu';
-          act(i, resurrect, clips.resurrect.duration);
+          act(i, resurrect, moves.resurrect.duration);
         },
         next: stood,
       },

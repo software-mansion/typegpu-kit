@@ -3,6 +3,7 @@ import {
   areaLights,
   bloom,
   cameras,
+  clips,
   clock,
   finish,
   instances,
@@ -11,6 +12,7 @@ import {
   meshPool,
   passes,
   pipelines,
+  skins,
   table,
   targets,
   tone,
@@ -117,7 +119,7 @@ export async function createScene(
 
   // Both figures share the walker's skeleton, so one set of poses moves them
   const skin = options.walker.skin!;
-  const clip = (name: string) => poses.clip(options.clips, name);
+  const clip = (name: string) => clips.named(options.clips, name);
   const figures = poses.create(
     root,
     skin,
@@ -126,7 +128,7 @@ export async function createScene(
   );
   const pool = meshPool.create(root);
   const walkerBody = pool.add(options.walker);
-  const robotBody = pool.add(poses.rebind(options.robot, options.robot.skin!, skin));
+  const robotBody = pool.add(skins.rebind(options.robot, options.robot.skin!, skin));
   const plane = pool.add(meshes.plane({ width: ROOM.side * 2, depth: ROOM.depth }));
   const block = pool.add(meshes.box());
 

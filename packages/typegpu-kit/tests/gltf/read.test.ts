@@ -39,6 +39,13 @@ function triangle() {
   return file;
 }
 
+/** Reads a file that needs the extension `name`. */
+const needing = (name: string) => () => {
+  const { json, build } = triangle();
+  json.extensionsRequired = [name];
+  return gltf.read(build());
+};
+
 /** A base at x = 1, with a barrel above it, turned a quarter about y and twice as big. */
 function turret(barrel: object = {}) {
   const file = builder();
@@ -415,6 +422,12 @@ describe('gltf.read', () => {
     const [mesh] = gltf.read(file.build()).meshes;
     const got = plain(mesh!.extra!.color!.map((v) => Math.round(v * 255)));
     expect(got).toEqual([255, 0, 0, 255, 0, 255, 0, 0, 0, 0, 255, 51, ...Array(12).fill(255)]);
+  });
+
+  it('names the command that converts a model it needs an extension to read', () => {
+    expect(needing('EXT_meshopt_compression')).toThrow('`gltf-transform copy in.glb out.glb`');
+    expect(needing('KHR_meshopt_compression')).toThrow('`gltfpack -i in.glb -o out.glb`');
+    expect(needing('KHR_constructor')).toThrow("which gltf.read doesn't support.");
   });
 
   it('refuses node cycles, second parents and models exceeding maxBytes before reading', () => {

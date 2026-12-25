@@ -1,5 +1,4 @@
-import type * as poses from '../../src/render/poses.ts';
-import type { meshPool } from '../../src/index.ts';
+import type { clips, meshPool, skins } from '../../src/index.ts';
 
 /** A quarter turn about +z, `[x, y, z, w]`. */
 export const QUARTER_Z = [0, 0, Math.SQRT1_2, Math.SQRT1_2] as const;
@@ -13,7 +12,7 @@ export const moving = (x: number, y: number, z: number) => [...AXES, x, y, z, 1]
 const still = { rotation: [0, 0, 0, 1], scale: [1, 1, 1] } as const;
 
 /** A hip at the origin and a knee a metre above it, bound where they rest. */
-export const leg: poses.SkinData = {
+export const leg: skins.SkinData = {
   joints: [
     { name: 'hip', parent: -1, position: [0, 0, 0], ...still, inverseBind: moving(0, 0, 0) },
     { name: 'knee', parent: 0, position: [0, 1, 0], ...still, inverseBind: moving(0, -1, 0) },
@@ -21,7 +20,7 @@ export const leg: poses.SkinData = {
 };
 
 /** The knee turning a quarter about +z over a second. */
-export const bend: poses.ClipData = {
+export const bend: clips.ClipData = {
   name: 'bend',
   duration: 1,
   channels: [
@@ -36,7 +35,7 @@ export const bend: poses.ClipData = {
 };
 
 /** No channels: every joint rests. */
-export const rest: poses.ClipData = { name: 'rest', duration: 0, channels: [] };
+export const rest: clips.ClipData = { name: 'rest', duration: 0, channels: [] };
 
 const material = {
   color: [1, 1, 1, 1],
@@ -70,7 +69,7 @@ export const blade: meshPool.MeshData = {
 };
 
 /** The knee turning half a turn about +z over two seconds. */
-export const slow: poses.ClipData = {
+export const slow: clips.ClipData = {
   name: 'slow',
   duration: 2,
   channels: [
@@ -85,7 +84,7 @@ export const slow: poses.ClipData = {
 };
 
 /** The hip turning a quarter about +z over a second, and the knee a quarter back. */
-export const sway: poses.ClipData = {
+export const sway: clips.ClipData = {
   name: 'sway',
   duration: 1,
   channels: [

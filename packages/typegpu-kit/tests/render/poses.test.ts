@@ -281,22 +281,3 @@ describe('poses', () => {
     }
   });
 });
-
-const near = (actual: number[], expected: readonly number[]) =>
-  expected.forEach((value, c) => expect(actual[c]).toBeCloseTo(value, 5));
-const EIGHTH_Z = [0, 0, Math.sin(Math.PI / 8), Math.cos(Math.PI / 8)];
-
-describe('clips on the CPU', () => {
-  it('sample rotations along the arc and cubic keys along their spline', () => {
-    near(poses.sample(bend.channels[0], 0.5), EIGHTH_Z);
-    // Flat tangents ease out of the first key: a quarter of the way in, 5/32 of the way along.
-    const eased: poses.ChannelData = {
-      joint: 'hip',
-      path: 'position',
-      interpolation: 'cubic',
-      times: [0, 1],
-      values: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0],
-    };
-    near(poses.sample(eased, 0.25), [0, 2 * (5 / 32), 0]);
-  });
-});

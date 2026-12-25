@@ -65,7 +65,9 @@ Search `docs/` for a word you know from elsewhere, such as skybox or raycast, be
   - Triangles that change, such as a terrain chunk: a drawing over a buffer your kernel writes; `kit/meshes/standalone-shapes-baking-and-sprites.md`. Vertex attributes of your own: `pool.extra`; `kit/meshes/extra-vertex-attributes.md`.
   - A traced, lace or billboard surface of your own on some meshes of a pool: `pool.add(shape, { surface })`; `kit/meshes/a-surface-of-your-own.md`.
   - A `.glb` or `.gltf` file: `gltf.load` (`@typegpu/kit/gltf`); `kit/gltf.md`. Draco: `gltf.draco`; `kit/gltf/draco-meshes.md`.
-  - Animation layers, a sword in a hand, where a joint is: `poses` (`@typegpu/kit/poses`); `kit/poses.md`, `kit/poses/where-a-joint-is.md`, `examples/night-market/people.ts`.
+  - Animation layers, where a joint is: `poses` (`@typegpu/kit/poses`); `kit/poses.md`, `kit/poses/where-a-joint-is.md`, `examples/night-market/people.ts`.
+  - One animation from a file, sampled, trimmed or mirrored without a GPU: `clips`; `kit/poses/adapting-clips.md`.
+  - A sword in a hand, one skeleton for many characters: `skins` with `attach`, `rebind`; `kit/poses/things-held.md`, `examples/skeletons/horde.ts`.
   - Feet on uneven ground, an arm that reaches (IK): `poses` with `solve`, `poses.placed`, `poses.place`; `kit/poses/joints-of-your-own.md`.
   - A Gaussian splat capture: `splats` (`@typegpu/kit/splats`); `kit/splats.md`, `examples/turntable/`. Streamed: `splats.stream`; `kit/splats/streaming-multi-lod-scenes.md`.
   - Smoke, sparks, dust, rain: `particles`; `kit/particles.md`, `examples/night-market/rain.ts`. Only some, or drawn by your own shader: `kit/particles/the-pool.md`. Lit, soft or sorted: `kit/particles/lit-by-the-scene.md`.

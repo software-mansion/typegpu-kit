@@ -1,6 +1,7 @@
 import * as impostors from '@typegpu/kit/impostors';
 import * as poses from '@typegpu/kit/poses';
 import {
+  clips,
   readback,
   instances,
   rows,
@@ -100,8 +101,8 @@ const CLIPS = { gallop: 'Gallop', walk: 'Walk', idle: 'Idle', graze: 'Eating' };
 
 /** Shared figures ordered to match herd pose ids. */
 export function createPoses(root: TgpuRoot, model: Model) {
-  const clip = (name: string) => poses.clip(model, name);
-  const clips = {
+  const clip = (name: string) => clips.named(model, name);
+  const moves = {
     gallop: clip(CLIPS.gallop),
     walk: clip(CLIPS.walk),
     idle: clip(CLIPS.idle),
@@ -110,19 +111,19 @@ export function createPoses(root: TgpuRoot, model: Model) {
   const figures = poses.create(
     root,
     model.skin!,
-    { moving: [clips.walk, clips.gallop], idle: clips.idle, graze: clips.graze },
+    { moving: [moves.walk, moves.gallop], idle: moves.idle, graze: moves.graze },
     { capacity: POSES },
   );
   // Hold every phase of the walk-to-gallop cycle at each mix, so a horse changing gait keeps its
   // phase and steps through the mixes
   const moving = Array.from({ length: MIXES * PHASES }, (_, i) => {
     const mix = Math.floor(i / PHASES) / (MIXES - 1);
-    const cycle = clips.walk.duration + (clips.gallop.duration - clips.walk.duration) * mix;
+    const cycle = moves.walk.duration + (moves.gallop.duration - moves.walk.duration) * mix;
     return figures.add('moving', 0, { from: ((i % PHASES) / PHASES) * cycle, mix, speed: 0 });
   });
   const playing = (name: 'idle' | 'graze') =>
     Array.from({ length: RESTING_POSES }, (_, i) =>
-      figures.add(name, 0, { from: (clips[name].duration * i) / RESTING_POSES }),
+      figures.add(name, 0, { from: (moves[name].duration * i) / RESTING_POSES }),
     );
   const gallop = moving.slice((MIXES - 1) * PHASES);
   const walk = moving.slice(0, PHASES);

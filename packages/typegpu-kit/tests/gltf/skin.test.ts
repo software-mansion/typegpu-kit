@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as gltf from '../../src/gltf/read.ts';
 import type * as meshPool from '../../src/render/meshPool.ts';
-import type * as poses from '../../src/render/poses.ts';
+import type * as skins from '../../src/render/skins.ts';
 import { builder } from './glb.ts';
 
 /** The values with -0 as 0, which `toEqual` tells apart. */
@@ -76,7 +76,7 @@ function multiply(a: readonly number[], b: readonly number[]) {
 }
 
 /** Where each vertex of `mesh` goes under `skin` posed at rest: its joints' chains times their binds. */
-function rested(skin: poses.SkinData, mesh: meshPool.MeshData) {
+function rested(skin: skins.SkinData, mesh: meshPool.MeshData) {
   const worlds: number[][] = [];
   for (const joint of skin.joints) {
     const local = matrixOf(joint.position, joint.rotation, joint.scale);

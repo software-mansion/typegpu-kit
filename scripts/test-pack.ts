@@ -302,7 +302,10 @@ try {
       { esbuild: 12_900, vite: 17_100 },
     ],
     ['lighting', "export { WHITE } from '@typegpu/kit/lighting';", { esbuild: 5_950, vite: 6_950 }],
-    ['passes', "export { shaded } from '@typegpu/kit/passes';", { esbuild: 4_500, vite: 2_700 }],
+    // Plain data, which needs no TypeGPU
+    ['clips', "export { sample } from '@typegpu/kit/clips';", { esbuild: 950, vite: 1_750 }],
+    ['skins', "export { rebind } from '@typegpu/kit/skins';", { esbuild: 1_000, vite: 1_750 }],
+    ['passes', "export { drawing } from '@typegpu/kit/passes';", { esbuild: 4_500, vite: 2_700 }],
     ['dof', "export { defaults } from '@typegpu/kit/dof';", { esbuild: 5_500, vite: 2_250 }],
     ['bloom', "export { defaults } from '@typegpu/kit/bloom';", { esbuild: 1_050, vite: 1_250 }],
     ['taa', "export { defaults } from '@typegpu/kit/taa';", { esbuild: 7_350, vite: 2_850 }],
@@ -321,7 +324,7 @@ try {
   }
   // A ceiling on poses would sit within a few percent of what it bundles to, so a string only
   // its unread functions hold guards it
-  const poses = "export { sample } from '@typegpu/kit/poses';";
+  const poses = "export { Placement } from '@typegpu/kit/poses';";
   const vited = (await vite('poses', poses)).map((chunk) => chunk.code).join('');
   for (const output of [vited, esbuild('poses', poses)])
     assert(!output.includes('poses_'), 'poses keeps its unread functions');

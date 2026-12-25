@@ -3,7 +3,7 @@
  *
  * Specialist and platform modules live on dedicated subpaths:
  * - `@typegpu/kit/gltf` — glTF 2.0 / GLB model reader
- * - `@typegpu/kit/poses` — skeletal animation clip sampling and blending
+ * - `@typegpu/kit/poses` — skeletal animation, blending clips on the GPU
  * - `@typegpu/kit/impostors` — octahedral billboard impostor baking and drawing
  * - `@typegpu/kit/splats` — 3D Gaussian splats, SOG v2/v3 and streamed multi-LOD rendering
  * - `@typegpu/kit/coroutines` — frame-driven async coroutines
@@ -122,6 +122,7 @@ export * as trails from './particles/trails.ts';
 export type { Trails } from './particles/trails.ts';
 
 export * as areaLights from './render/areaLights.ts';
+export * as clips from './render/clips.ts';
 export * as environment from './render/environment.ts';
 export * as instances from './render/instances.ts';
 export * as lighting from './render/lighting.ts';
@@ -130,13 +131,16 @@ export * as materials from './render/materials.ts';
 export * as meshPool from './render/meshPool.ts';
 export * as ao from './render/ao.ts';
 export * as shading from './render/shading.ts';
+export * as skins from './render/skins.ts';
 export type { AreaLights } from './render/areaLights.ts';
+export type { ChannelData, ClipData } from './render/clips.ts';
 export type { Environment } from './render/environment.ts';
 export type { Instances, Renderer } from './render/instances.ts';
 export type { Lighting, PointShadow } from './render/lighting.ts';
 export type { Lines } from './render/lines.ts';
 export type { Mesh, MeshPool } from './render/meshPool.ts';
 export type { Ao } from './render/ao.ts';
+export type { JointData, SkinData } from './render/skins.ts';
 
 export * as text from './text/text.ts';
 export type {
