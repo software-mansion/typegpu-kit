@@ -205,7 +205,7 @@ describe('poses', () => {
     );
   });
 
-  it('write nothing on a steady frame whose mix and weight stay as they were', () => {
+  it('write nothing on a steady frame whose mix, weight and speed stay as they were', () => {
     const { root, log } = recordingRoot();
     const figures = poses.create(
       root,
@@ -219,6 +219,7 @@ describe('poses', () => {
     const loop = frames.create(root, (frame) => {
       figures.mix(id, 0.3, time);
       figures.weigh(id, 0.5, { layer: 'arms' });
+      figures.pace(id, 1, time);
       const pass = frame.encoder.beginComputePass();
       figures.animate(pass, time);
       pass.end();

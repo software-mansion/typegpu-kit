@@ -78,6 +78,7 @@ Record poses before the passes that draw them, and await `figures.initAsync()` w
 <Rules>
 
 - **Add and play** `figures.add(clip, time, { speed, from, loop, mix })` returns a `poses.Id` for an instance's `pose`; `figures.play` adds `layer`, `fade` and `weight`. `speed` 0 holds and negative plays backward, `loop: false` holds the end, and `from` offsets the start in seconds. Use one clock for `time` and `animate`.
+- **Changing speed** `figures.pace(id, speed, time)` slows, holds or reverses the clip from where it is. A fade in progress goes on, and the clip it leaves keeps its speed. The next `play` sets its own speed.
 - **Reading time** `figures.seconds` times a footstep or hit, and `figures.duration` the end of a clip played once.
 
 </Rules>
@@ -157,8 +158,8 @@ A crowd's kernels know each member's speed and mood, so they start, stop and mix
 
 <Rules>
 
-- **The verbs** `poses.play(id, clip, layer, fade, from)` loops a clip from `from` seconds, and `poses.once(id, clip, layer, fade)` plays it once from its start. `poses.stop(id, layer, fade)`, `poses.mix(id, value, layer)` and `poses.weigh(id, weight, layer)` match the methods, and `poses.seconds(id, layer)` reads the time into the clip or cycle.
-- **Arguments** The pose, the method's arguments without the time, then the layer: 0 is the base, which `poses.stop` leaves playing, and past 3 does nothing. Kernels play at speed 1.
+- **The verbs** `poses.play(id, clip, layer, fade, from)` loops a clip from `from` seconds, and `poses.once(id, clip, layer, fade)` plays it once from its start. `poses.stop(id, layer, fade)`, `poses.mix(id, value, layer)`, `poses.weigh(id, weight, layer)` and `poses.pace(id, speed, layer)` match the methods, and `poses.seconds(id, layer)` reads the time into the clip or cycle.
+- **Arguments** The pose, the method's arguments without the time, then the layer: 0 is the base, which `poses.stop` leaves playing, and past 3 does nothing. Clips start at speed 1, so call `poses.pace` after `poses.play` or `poses.once` for another.
 - **Order** Record the kernels before `animate`, which times their clips and shows them that frame. A [machine](/kit/machines/)'s `enter` and `exit` hooks can call them, as in the [skeletons](/examples/skeletons/). Drive each pose from the CPU or from kernels: a later `figures.play` fades from the last clip the CPU played.
 
 </Rules>

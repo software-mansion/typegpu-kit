@@ -326,6 +326,80 @@ it('moves only the joints a layer masks, leaving the rest bit for bit', async ()
   expectNear(vertices[1], bent(-45));
 });
 
+it('changes the speed of a clip where it is, from the CPU as from a kernel', async () => {
+  const Order = d.struct({ id: d.u32, speed: d.f32 });
+  let give: (order: d.InferInput<typeof Order>) => void;
+  const { figures, at } = await posing(legPoses(), (root, made) => {
+    const order = root.createUniform(Order);
+    give = (value) => order.write(value);
+    const pacing = root.pipe(made.inject()).createComputePipeline({
+      compute: tgpu.computeFn({ workgroupSize: [1] })(() => {
+        'use gpu';
+        poses.pace(order.$.id, order.$.speed, 0);
+      }),
+    });
+    return (pass) => {
+      pass.setPipeline(pacing);
+      pass.dispatchWorkgroups(1);
+    };
+  });
+  const twins = (time: number, play?: poses.Play) =>
+    [figures.add('bend', time, play), figures.add('bend', time, play)] as const;
+  /** Paces the first twin here and the second in the kernel, and expects both at `degrees`. */
+  const paces = async (
+    [cpu, gpu]: readonly [poses.Id, poses.Id],
+    steps: readonly (readonly [time: number, speed: number, degrees: number])[],
+  ) => {
+    for (const [time, value, degrees] of steps) {
+      figures.pace(cpu, value, time);
+      give({ id: gpu, speed: value });
+      const [a, b] = await at(time, cpu, gpu);
+      expectNear(a, bent(degrees));
+      expectNear(b, bent(degrees));
+    }
+    figures.remove(cpu);
+    figures.remove(gpu);
+  };
+
+  // Past a loop's first cycle: slowed, frozen, then backwards
+  await paces(twins(0), [
+    [1.25, 0.5, 22.5],
+    [1.75, 0, 45],
+    [5, -1, 45],
+    [5.25, -1, 22.5],
+  ]);
+
+  // A clip long over plays back from its end at once, and forwards again from its start
+  await paces(twins(6, { loop: false }), [
+    [9, -1, 90],
+    [9.5, -1, 45],
+    [12, 1, 0],
+    [12.25, 1, 22.5],
+  ]);
+
+  // A clip due in a second still waits, for two at half speed
+  await paces(twins(16, { loop: false }), [
+    [15, 0.5, 0],
+    [17, 0.5, 0],
+    [18, 0.5, 45],
+  ]);
+});
+
+it('goes on with a fade whose clip is held, and with the layers beside it', async () => {
+  const { figures, at } = await posing(lined({ over: { joints: ['knee'] } }));
+  const id = figures.add('rest', 0);
+  figures.play(id, 'bend', 0, { fade: 1 });
+  figures.pace(id, 0, 0.5);
+  // Bend holds at 45 degrees as the fade goes from halfway to whole
+  expectNear((await at(0.5, id))[0], bent(22.5));
+  expectNear((await at(1, id))[0], bent(45));
+
+  // The layer turns the knee alone, from sway's quarter turn back
+  figures.play(id, 'sway', 1, { layer: 'over' });
+  figures.pace(id, 0, 1.5, { layer: 'over' });
+  expectNear((await at(9, id))[0], bent(-45));
+});
+
 /** A joint's three rows of skinning, as `animate` writes them, from where `jointAt` places it. */
 const rowsOf = (placed: d.m4x4f, inverseBind: ArrayLike<number>) =>
   Array.from({ length: 12 }, (_, i) => {
