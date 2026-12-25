@@ -1174,7 +1174,12 @@ export function create<K extends AnyKind = Plain, const H extends boolean = fals
 
         async initAsync(compile = pipelines.compile) {
           const lists = culled();
-          const drawn = pool.parts.filter(({ level }) => level === 0 || (lists && lods));
+          // A set can add any model later, but shows a card alone only when it already does
+          const drawn = pool.models.flatMap(({ index, meshes: [first], parts }) =>
+            first.surface && !runOf[index]
+              ? []
+              : parts.filter(({ level }) => level === 0 || (lists && lods)),
+          );
           const made = new Set(
             drawn.flatMap((part) => pipelinesOf.map((of) => of(part, fadesOf(part)))),
           );
