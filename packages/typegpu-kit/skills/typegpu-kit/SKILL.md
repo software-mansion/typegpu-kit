@@ -54,7 +54,7 @@ Search `docs/` for a word you know from elsewhere, such as skybox or raycast, be
   - Ghost trails behind moving things under `taa`: `disocclusion`, `reactive`; `kit/taa/newly-visible-surfaces.md`.
   - Glow: `bloom`; `kit/finish/how-bloom-blurs.md`. Tone curves, ACES or AgX: `tone`, `finish`; `kit/finish/tone-curves.md`. A grade: `finish` with `grade`; `kit/finish.md`.
   - Auto exposure: `finish.exposure`; `kit/finish/adapting-exposure.md`. Depth of field: `dof`; `kit/dof.md`, `examples/hex-isle/`.
-  - An effect of your own, such as motion blur, outlines, sharpening or grain: `post.picture` keeps a picture others read, `post.create` draws where you say, `finish`'s `grade` comes last; `kit/post.md`.
+  - An effect of your own, such as motion blur, outlines, sharpening or grain: `post.picture` keeps a picture others read, `post.create` draws where you say, `finish`'s `grade` comes last; `kit/post.md`, `programs/screen-effects.ts`.
   - A surface's colours or a model's textures: `materials`; `kit/lighting/what-a-surface-is-made-of.md`. Your own lighting model, `octEncode`, `ggx`: `shading`; `kit/shading.md`.
   - A lighting hook for one renderer: `renderer.pipe((cfg) => cfg.with(shading.fog, fog))`; `kit/shading/your-own-shading.md`.
   - Water: `examples/fireworks/lake.ts`.

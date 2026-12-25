@@ -10,6 +10,7 @@ import * as glass from '../../programs/glass-and-sky.ts';
 import * as grade from '../../programs/grade-and-screenshot.ts';
 import * as labels from '../../programs/labels-and-hud.ts';
 import * as lamps from '../../programs/lamps-at-night.ts';
+import * as screenEffects from '../../programs/screen-effects.ts';
 import * as sparks from '../../programs/sparks.ts';
 import { fontFromDisk, readFromDisk, white } from './examples.ts';
 
@@ -41,5 +42,6 @@ export const programs: Record<string, (root: TgpuRoot, surface: Surface) => Prom
     return labels.createScene(root, surface, { font: text.read(json as text.FontData, atlas) });
   },
   'lamps-at-night': lamps.createScene,
+  'screen-effects': screenEffects.createScene,
   sparks: sparks.createScene,
 };
