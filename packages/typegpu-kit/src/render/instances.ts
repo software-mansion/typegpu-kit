@@ -322,9 +322,9 @@ export interface RendererOptions {
    */
   readonly cull?: boolean;
   /**
-   * Sets the view levels of detail measure distance from. Default the description's camera. A
-   * shadow's camera is the light's, so without this shadows draw every instance at its nearest
-   * level.
+   * Sets the view levels of detail measure distance from. Default the description's camera. A pass
+   * of depth alone counts as a shadow, whose camera is the light's, so without this it draws every
+   * instance at its nearest level.
    */
   readonly eye?: cameras.View;
   /**

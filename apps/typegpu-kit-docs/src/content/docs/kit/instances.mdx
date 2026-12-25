@@ -267,7 +267,7 @@ const cast = light.shadow.add(renderer);
 
 - **Distance** From the eye to each row's `position`, or what [`instances.distance`](#fills) returns. The eye is the description's camera unless you give one.
 - **No levels** `pool.group([tree])` before `pool.lod` makes a model of the same meshes without the levels.
-- **Shadows** A shadow's camera is the sun's, so without `eye` shadows draw every instance at its nearest level.
+- **Shadows** A shadow's camera is the sun's, so without `eye` shadows, and any pass of depth alone, draw every instance at its nearest level.
 - **Fading** Across `fade` metres, both levels draw a share of each instance. With multisampling they trade whole samples, without it a 4 × 4 screen-door pattern. Shadows switch without fading. Fading discards pixels or masks samples, which weakens early depth rejection.
 - **Levels** A model has four at most. Add them from near to far. One added after the first pipeline compiles makes the culling renderers compile again as they next draw.
 
