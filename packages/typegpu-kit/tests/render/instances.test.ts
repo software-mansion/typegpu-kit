@@ -474,6 +474,30 @@ describe('instances', () => {
     expect(log.counts()).toEqual(steady);
   });
 
+  it('culls only the layers of a shadow that `redraw` picks', async () => {
+    const { root, log } = recordingRoot({ features: FIRST_INSTANCE });
+    const { pool, box, view } = scene(root);
+    const light = lighting.create(root, { shadow: { eye: view, cascades: 3, far: 50 } });
+    const things = instances.create(root, pool, { capacity: 4 });
+    things.add(box);
+    const cast = light.shadow.add(things.renderer({ cull: true }));
+    await light.shadow.initAsync();
+    const { named } = watch(root);
+    const run = framesOf(root, log);
+    const culled = (redraw?: (cascade: number) => boolean) => {
+      const before = named('dispatchWorkgroups').length;
+      run((frame) => light.shadow.record(frame, cast, { redraw }));
+      return named('dispatchWorkgroups')
+        .slice(before)
+        .map(([, , lists]) => lists);
+    };
+    expect([culled(), culled((cascade) => cascade === 1), culled(() => false)]).toEqual([
+      [3, 3],
+      [1, 1],
+      [],
+    ]);
+  });
+
   it('refuses to cull a kind that deforms without bounds', () => {
     const { root } = recordingRoot({ features: FIRST_INSTANCE });
     const { pool, view, light } = scene(root);
