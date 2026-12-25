@@ -20,10 +20,10 @@
  * @owns a table, 2 buffers, culling buffers, culling pipelines, bind groups: the rows, the live
  * ones per mesh and, once a render bundle draws them, their draws; with culling, a uniform of how
  * many rows it lists from; without `indirect-first-instance`, a uniform and a bind group per mesh
- * drawn indirectly; and a culling renderer's 3 buffers and 2 kernels for each description it is
+ * drawn indirectly; and a culling renderer's 3 buffers and 2 kernels for each pass it is
  * added to, 4 and 3 with `filled`, which own its pipelines, colour, with a depth pipeline before it
  * for a kind with a surface, or depth alone
- * @records what each description built of a renderer, in its pass; `flush()` once a frame, before
+ * @records what each pass built of a renderer, in its pass; `flush()` once a frame, before
  * them, uploads what changed; a culling renderer's `cull` in a compute pass after the flush, which
  * with `filled` dispatches one thread, then both kernels indirectly.
  */
@@ -405,7 +405,7 @@ const primitiveOf = (look: Look) => ({ cullMode: look.doubleSided ? 'none' : 'ba
 export interface RendererOptions {
   /**
    * Selects how instances write colour and depth. `'opaque'` writes depth. `'translucent'` blends
-   * premultiplied opacity over earlier drawings without writing depth (`translucent: true`) and
+   * premultiplied opacity over earlier drawings without writing depth and
    * draws only in colour passes, after opaque renderers. `'clear'` draws in the same way
    * but adds reflections at full strength through `shading.shadeClear`, so glass and clear
    * plastic retain highlights at any opacity. With `transmit`, it blends over in draw order.
@@ -485,9 +485,8 @@ export interface RendererOptions {
 }
 
 /**
- * This renderer draws a set into pass descriptions. Add it to a colour description with
- * `scene.add(renderer)` or a depth-only description with `light.shadow.add(renderer)`. Each
- * description builds pipelines for its camera and, with `cull`, keeps its own visibility list.
+ * Draws a set. Add it to every pass that shows it, such as `scene.add(renderer)` and
+ * `light.shadow.add(renderer)`. Each pass builds pipelines for its camera and, with `cull`, keeps its own visibility list.
  *
  * A renderer draws the meshes that have instances, in the order they gained them: without
  * culling one direct draw each, with culling one indirect draw each. Render bundles also draw

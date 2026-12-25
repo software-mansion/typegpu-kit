@@ -135,7 +135,7 @@ export interface Ribbon extends Disposable {
   readonly settings: TgpuUniform<typeof Settings>;
   /**
    * Draws trails with at least two points, newest first, as `lines` when added to a pass
-   * description. It tests depth without writing it.
+   * pass. It tests depth without writing it.
    */
   readonly drawing: lines.Lines['drawing'];
   /** Releases the ribbon geometry. */
@@ -421,7 +421,7 @@ export function ribbon(source: Paths, options: RibbonOptions): Ribbon {
  * @records `drawing`, added to passes, after the passes that push; `clear` whenever you like.
  * @param options.width a `'use gpu'` function; it and `shade` carry the fills of what they read,
  * such as `tgpu.fn(swell).pipe(noise.inject())`. The ribbons face the camera of the pass
- * description they are drawn in, which `width` and `shade` read too
+ * pass they are drawn in, which `width` and `shade` read too
  * @returns a set of trails you destroy
  */
 export function create(root: TgpuRoot, options: Options): Trails {

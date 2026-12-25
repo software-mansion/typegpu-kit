@@ -32,12 +32,12 @@
  * @binds 2 storage, 2 uniform: depth-only shadow/cutout vertex stage for packed/stream clouds; 0 in fragment
  * @owns buffers, textures, pipelines, bind groups, a sorter: the packed splat and inline SH
  * storage (or paged pools and block table for `stream`), cloud settings, and for each colour pass
- * description the projected splats, keys, order, draw and dispatch arguments, the last frame's
+ * pass the projected splats, keys, order, draw and dispatch arguments, the last frame's
  * inputs, view uniform, kernels, draw pipeline and sorter. A `group` owns one shared projected/sort/draw set sized across all members.
  * @records `stream.update(frame)` records at most one SOG decode compute pass into `frame.encoder`
  * when a fetched unit arrives. `sort(pass)` records per member two small dispatches, which list
  * its runs on screen and compare its inputs, and a projection of those runs, then one 16-bit radix
- * sort and one count dispatch per enabled colour description. While no member's inputs changed, the
+ * sort and one count dispatch per enabled colour pass. While no member's inputs changed, the
  * projections and the sort's steps exit early or run no workgroups. `drawing` records one indirect
  * draw of 4 vertices per visible splat in a colour pass, and one instanced 4-vertex draw per active
  * splat in a depth-only pass.
@@ -475,7 +475,7 @@ function checkStorageLimit(root: TgpuRoot, bytes: number, what: string) {
   }
 }
 
-/** Shared projected splats, sort, visible count and indirect draw for one colour description. */
+/** Shared projected splats, sort, visible count and indirect draw for one colour pass. */
 function buildColor(
   root: TgpuRoot,
   into: passes.Pass,

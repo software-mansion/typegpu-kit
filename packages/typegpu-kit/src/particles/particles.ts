@@ -302,10 +302,10 @@ export interface System extends Disposable {
    */
   compact(pass: TgpuComputePass, ahead: number): void;
   /**
-   * Provides the particle drawing for pass descriptions, as in `scene.add(system.drawing)`. It
+   * Provides the particle drawing for passes, as in `scene.add(system.drawing)`. It
    * supplies colour, world position and corner data to outputs, tests depth without writing it
    * and draws the list from the last `compact`. With `soft`, it also binds the `soft` depth. The
-   * description `initAsync` also compiles system kernels.
+   * pass `initAsync` also compiles system kernels.
    */
   readonly drawing: passes.Drawing<d.Infer<typeof Corner>>;
   /** Ends every particle, recorded into `target`, a frame or an encoder. */
@@ -832,7 +832,7 @@ export function pool<S extends Schema = typeof Particle>(
     },
 
     setAhead(by) {
-      // Update once per frame so all pass descriptions draw the same particle state
+      // Update once per frame so all passes draw the same particle state
       const was = lastDrawn[0] - stepped * step;
       stepped = 0;
       if (by !== lastDrawn[0] || was !== lastDrawn[1]) {
@@ -963,10 +963,10 @@ export function sprites<S extends Schema>(
  * @owns 6 or 7 buffers, 2 or 3 pipelines, bind groups, `lists`, a sorter with `order`: the
  * pool, its ring counter, the burst queue and three uniforms; with `order`, the keys and their
  * kernel, and the sorter that orders the live list by them; with `soft`, the groups of the last
- * two depths; the live lists list the live particles. Each description `drawing` is added to
+ * two depths; the live lists list the live particles. Each pass `drawing` is added to
  * builds its pipeline.
  * @records `spawn` once a submission before `compact`, `step` once per fixed step, `compact` once
- * after the steps, then the draw a description added `drawing` as; `clear` whenever you like.
+ * after the steps, then the draw a pass added `drawing` as; `clear` whenever you like.
  * @param options.update a `'use gpu'` function; it and the other shader callbacks carry the fills of what
  * they read beside the camera, such as `tgpu.fn(rise).pipe(noise.inject())`
  * @returns a system you destroy

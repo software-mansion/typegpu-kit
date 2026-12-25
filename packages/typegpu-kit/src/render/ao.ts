@@ -253,7 +253,7 @@ export const normal = {
  * open. It projects the position through the occlusion's `camera` (or the calling pipeline's
  * `cameras.current` for `ao.from`) and blends the 4 nearest texels whose eye distance matches.
  * Where none matches, or outside the prepass frustum, it returns 1. Call it from shading, such as
- * an `ambient` hook, in a description that shares the occlusion's part.
+ * an `ambient` hook, in a pass that shares the occlusion's part.
  */
 export const at = (position: d.v3f) => {
   'use gpu';
@@ -288,7 +288,7 @@ const temporalDenoiseLayout = tgpu.bindGroupLayout({
  * each way and XeGTAO's falloff, and a denoise blurs 3 × 3 pixels of the same surface and, by
  * default, accumulates across frames through the camera's previous view. Shading reads the result
  * through `ao.at`, usually in an `ambient` hook that scales `material.occlusion` before calling
- * `shading.hemisphere`, in a description that shares the occlusion's part.
+ * `shading.hemisphere`, in a pass that shares the occlusion's part.
  *
  * @injects hook the visibility sampler for `ao.at`
  * @binds 0 storage, 1 uniform: `ao.at` and `sampleAt` read the active region from the state uniform

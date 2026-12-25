@@ -170,9 +170,9 @@ export interface Options {
    */
   readonly place?: Place;
   /**
-   * Supplies the camera for `facing`, `ground` and `pinned`, unless the pass description injects
+   * Supplies the camera for `facing`, `ground` and `pinned`, unless the pass injects
    * its own. Screen text needs no camera. Default none, which requires camera-dependent text to
-   * use a description that injects a camera.
+   * use a pass that injects a camera.
    */
   readonly camera?: cameras.View;
   /**
@@ -226,7 +226,7 @@ export interface TextSet extends Disposable {
    */
   write(label: number, text: string, options: typeset.Options): typeset.Layout;
   /**
-   * Draws all labels when added to a canvas or scene pass description. It tests depth without
+   * Draws all labels when added to a canvas or scene pass. It tests depth without
    * writing it.
    */
   readonly drawing: passes.Drawing<d.Infer<typeof Corner>>;

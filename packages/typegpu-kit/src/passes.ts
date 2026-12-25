@@ -206,7 +206,8 @@ export interface Drawn {
 /**
  * Builds what it draws with for a pass. `passes.drawing` makes one from a description. Write the
  * function yourself for several pipelines, or for buffers per pass such as a list of what it sees.
- * `X` is the vertex it hands the pass's `outputs`.
+ * `X` is the vertex it hands the pass's `outputs`: `Drawing` goes into any pass, and a parameter
+ * typed `Drawing<unknown>` takes any drawing.
  */
 export type Drawing<X = never> = (pass: Pass<Outputs<X>>) => Drawn;
 

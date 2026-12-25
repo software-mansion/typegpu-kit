@@ -58,7 +58,7 @@ interface Kept extends Common {
   readonly transient?: false;
   /**
    * Values above 1 make a 2D array with one attachment view per layer in
-   * `layers`. A description given `layers` draws into one layer per pass, and shaders sample the
+   * `layers`. A pass draws each layer in a render pass of its own, and shaders sample the
    * whole array as `texture_2d_array` or `texture_depth_2d_array`. Layered attachments have one
    * sample and one mip level. Default 1.
    */

@@ -9,7 +9,7 @@
  * projection and `cameras.reversed` for the depth convention
  * @binds 1 uniform: `cameras.current.$`, the camera's matrices
  * @binds 1 uniform: `cameras.previous.$` or `cameras.current.$` in code compiled with `history.previously`
- * @binds 1 uniform: `cameras.layered`, every layer's view, beside the layer its description binds
+ * @binds 1 uniform: `cameras.layered`, every layer's view, beside the layer its pass binds
  * @owns 2 buffers: the current and previous camera uniforms. Writes when the view or size
  * changes and once more in the next frame. `cameras.layered` owns 1 buffer, writing a layer's view
  * when it changes
@@ -648,7 +648,7 @@ function lens(root: TgpuRoot, reversedDepth: boolean): CustomCamera & { settle()
   };
 }
 
-/** Holds a view per layer of a description drawn into layers, such as a shadow cascade each. */
+/** Holds a view per layer of a pass into layers, such as a shadow cascade each. */
 export interface LayeredCamera extends View {
   readonly reversed: boolean;
   /** Reports the number of views. */

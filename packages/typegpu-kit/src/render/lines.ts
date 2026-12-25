@@ -1,5 +1,5 @@
 /**
- * Draws polylines as a drawing for pass descriptions, in one draw for a whole set. Points come from
+ * Draws polylines as a drawing for passes, in one draw for a whole set. Points come from
  * the set's buffer, written on the CPU or by kernels, or from a `'use gpu'` function evaluated as
  * the lines draw. Each segment is shaped on the screen by `@typegpu/kit/geometry`'s
  * `polylineVariableWidth`, with joins and caps, and its edges are antialiased from their distance
@@ -224,7 +224,7 @@ export interface Options {
   readonly shade?: (fragment: Fragment) => d.v4f;
   /**
    * Selects `over` or `add` to blend in draw order without writing depth, `opaque` to write depth,
-   * or a blend state. Opaque lines turn coverage into samples in a multisampled description and
+   * or a blend state. Opaque lines turn coverage into samples in a multisampled pass and
    * cut their edges at half coverage elsewhere. Default `over`.
    */
   readonly blend?: Blend;
@@ -271,7 +271,7 @@ export interface Lines extends Disposable {
    * and `color` give one value for the line or one per point. Use `write(line, [])` to empty a line.
    */
   write(line: number, positions: ArrayLike<number>, options?: WriteOptions): void;
-  /** Draws the `shown` lines in one draw when added to a pass description. */
+  /** Draws the `shown` lines in one draw when added to a pass. */
   readonly drawing: passes.Drawing<d.Infer<typeof Corner>>;
   /** Destroys the point, count and index buffers. */
   destroy(): void;
@@ -372,7 +372,7 @@ const checked = (name: string, value: number, least: number) => {
 
 /**
  * Creates a set of polylines drawn in one draw. They are shaped for the camera of the pass
- * description they are drawn in, which `point`, `count` and `shade` read too. Throws unless
+ * pass they are drawn in, which `point`, `count` and `shade` read too. Throws unless
  * `capacity` is an integer of at least 1 and `length` an integer of at least 2.
  *
  * @param options.point a `'use gpu'` function; it, `count` and `shade` carry the fills of what they

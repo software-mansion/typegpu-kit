@@ -471,7 +471,7 @@ export interface Group extends Disposable {
    */
   readonly drawing: passes.Drawing<Corner>;
   /**
-   * Projects, shades and sorts splats for every enabled colour description. Call it every frame:
+   * Projects, shades and sorts splats for every enabled colour pass. Call it every frame:
    * while the camera, target size, settings and stream hold still it keeps the last order. With
    * hooks or table rows in any member it always runs, so skip it while what they read holds still.
    */
