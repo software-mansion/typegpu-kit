@@ -15,12 +15,7 @@ import { REFLECTANCE, TRANSFORM } from './ltcTables.ts';
 import type { Material, Point } from './shading.ts';
 import type { Lights } from './shared.ts';
 
-export type {
-  AreaShadow,
-  AreaShadowOptions,
-  AreaShadowPrepareOptions,
-  AreaShadowRecordOptions,
-} from './areaShadow.ts';
+export type { AreaShadow, AreaShadowOptions, AreaShadowRecordOptions } from './areaShadow.ts';
 
 // The panel's front needs no field: it faces `cross(right, up)`
 const areaLightFields = {

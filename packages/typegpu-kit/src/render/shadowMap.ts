@@ -69,7 +69,7 @@ export interface ShadowPasses extends Disposable {
   destroy(): void;
 }
 
-/** Chooses what draws this frame, a cascade of the sun's shadow or a light, for `prepare` or `record`. */
+/** Chooses what draws this frame, a cascade of the sun's shadow or a light. */
 export interface Redraw<T> {
   /**
    * Chooses which cascades or lights draw their layers this frame. One it skips keeps the layers it
@@ -191,14 +191,8 @@ export function createShadowMap<S extends d.AnyWgslData, T>(
   const texture = { output: sampled() };
   const part = options.resizable ? shadowMap.bind({ map: texture }) : undefined;
 
-  /**
-   * The layers that draw, which culling and recording follow while `selected`: picked by `prepare`
-   * for the next `record`, or by `record` itself. Culling covers every layer otherwise.
-   */
+  /** The layers that draw, picked by `record`, which culling follows. */
   const picked = new Uint8Array(layers);
-  let selected = false;
-  /** Set when a group moves after `prepare`, so culling followed layers that `record` picks anew. */
-  let stale = false;
   /** Counts the places each group has had, and which one its layers and the open frame drew. */
   const places = new Uint32Array(groups).fill(1);
   const drawn = new Uint32Array(groups);
@@ -210,7 +204,7 @@ export function createShadowMap<S extends d.AnyWgslData, T>(
     camera: views,
     bias: { constant: bias.constant ?? 2, slope: bias.slope ?? 2 },
     enabled,
-    active: (layer) => !selected || picked[layer] === 1,
+    active: (layer) => picked[layer] === 1,
     label,
   });
 
@@ -227,12 +221,6 @@ export function createShadowMap<S extends d.AnyWgslData, T>(
     },
   };
 
-  const moved = (group: number) => {
-    places[group]++;
-    stale ||= selected;
-    selected = false;
-  };
-
   /** Places every group and uploads the places when any changed. */
   const update = () => {
     const on = enabled();
@@ -240,7 +228,7 @@ export function createShadowMap<S extends d.AnyWgslData, T>(
     place(placing, on);
     for (let k = 0; k < groups; k++) {
       // Casters may move while nothing draws them
-      if (!on) moved(k);
+      if (!on) places[k]++;
       for (let f = placing.used[k]; f < each; f++) views.write(k * each + f, IDENTITY, NOWHERE);
     }
     let same = true;
@@ -249,7 +237,7 @@ export function createShadowMap<S extends d.AnyWgslData, T>(
       written[i] = words[i];
       same = false;
       for (let k = 0; k < groups; k++) {
-        if (i < head || Math.floor((i - head) / stride) === k) moved(k);
+        if (i < head || Math.floor((i - head) / stride) === k) places[k]++;
       }
     }
     if (!same) uniform.buffer.write(memory);
@@ -301,37 +289,23 @@ export function createShadowMap<S extends d.AnyWgslData, T>(
 
       layers,
 
-      prepare(given: Redraw<T> = ALL) {
-        choose(given.redraw);
-        selected = true;
-        stale = false;
-      },
-
       /** Returns whether a layer drew, and so whether it wrote the start of `timestampWrites`. */
       record(
         frame: Frame | TgpuCommandEncoder,
         casters: Drawn | readonly Drawn[],
         given: RecordOptions<T> = ALL,
       ) {
-        if (selected) update();
-        if (!selected) choose(given.redraw);
+        choose(given.redraw);
         const draws = picked.includes(1);
         if (draws) {
           for (let k = 0; k < groups; k++) {
             if (!picked[k * each]) continue;
             drawn[k] = 0;
-            recorded[k] = stale ? 0 : places[k];
+            recorded[k] = places[k];
           }
           onSettle(frame, settle);
-          selected = true;
-          try {
-            into.record(frame, casters, given);
-          } finally {
-            selected = false;
-          }
+          into.record(frame, casters, given);
         } else if (given.timestampWrites) untimedFrame(frame, given.timestampWrites);
-        selected = false;
-        stale = false;
         return draws;
       },
 
@@ -344,7 +318,7 @@ export function createShadowMap<S extends d.AnyWgslData, T>(
           size = next;
           map.fit();
           texture.output = sampled();
-          for (let k = 0; k < groups; k++) moved(k);
+          for (let k = 0; k < groups; k++) places[k]++;
           update();
         },
       }),

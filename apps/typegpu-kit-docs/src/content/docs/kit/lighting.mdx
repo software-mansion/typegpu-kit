@@ -375,7 +375,7 @@ The default `attenuation`, `shading.reaching`, multiplies in `shading.lampShadow
 
 </Deep>
 
-<Deep title="Caching still shadows (`redraw`, `prepare`)" id="caching-still-shadows" tag="performance">
+<Deep title="Caching still shadows (`redraw`)" id="caching-still-shadows" tag="performance">
 
 #### Cascades that hold still
 
@@ -393,7 +393,7 @@ Each layer is a depth pass over every caster. Pass `redraw` to choose the lights
 
 #### Culling only the layers that draw
 
-`record` picks the layers that draw, then a [culling renderer](/kit/instances/#culling) culls those alone. `prepare` picks them earlier, for kernels of yours that follow the choice, after `cast` and moving lights. A change between `prepare` and `record` drops the choice. The sun's shadow takes the same `prepare`.
+`record` picks the layers that draw, then a [culling renderer](/kit/instances/#culling) culls those alone.
 
 </Deep>
 

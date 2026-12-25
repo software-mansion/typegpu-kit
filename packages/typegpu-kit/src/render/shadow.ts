@@ -9,7 +9,6 @@ import {
   type MapOptions,
   type Placing,
   type RecordOptions,
-  type Redraw,
   type ShadowPasses,
 } from './shadowMap.ts';
 import { shadowDepth, shadowSampler, shadowShape, shadowView, SunView } from './shared.ts';
@@ -134,10 +133,7 @@ export type CascadeFit = (input: CascadeFitInput, places: CascadePlace[]) => boo
  */
 export type ShadowOptions = FixedShadowOptions | FittedShadowOptions;
 
-/** Chooses the cascades that draw this frame, by index from the nearest, for `prepare` or `record`. */
-export type ShadowPrepareOptions = Redraw<number>;
-
-/** Configures one frame's `record` of the sun's shadow. */
+/** Configures one frame's `record` of the sun's shadow. `redraw` takes a cascade, 0 the nearest. */
 export type ShadowRecordOptions = RecordOptions<number>;
 
 /**
@@ -155,13 +151,6 @@ export interface SunShadow extends ShadowPasses {
    * shadow from another direction.
    */
   aim(direction: Vec3): void;
-  /**
-   * Chooses the cascades that draw this frame before `renderer.cull`, which then culls only their
-   * layers. The next `record` draws exactly these and ignores its own `redraw`. Call it after
-   * moving the shadow, in the frame that records: a change before that `record`, such as `aim` or
-   * `setSize`, drops the choice. Without it, culling covers every cascade.
-   */
-  prepare(options?: ShadowPrepareOptions): void;
   /**
    * Clears the map in a depth pass per cascade that `redraw` picks and draws the casters built by
    * `add`. Call this while recording each frame, before drawing shaded surfaces. When disabled, it

@@ -345,7 +345,7 @@ Culling writes draw counts on the GPU and draws indirectly, one compute pass of 
 
 - **The test** Each row tests the sphere around its model's boxes, transformed by the row. Visible rows keep set order across frames, so blended objects don't flicker.
 - **Active descriptions** Shadow work is skipped while shadows are off.
-- **Layers** In a description with [layers](/kit/passes/#layers), each layer keeps its own list, and the two kernels still dispatch once for all of them. A shadow's [`prepare`](/kit/lighting/#culling-only-the-layers-that-draw) leaves out layers it won't draw.
+- **Layers** In a description with [layers](/kit/passes/#layers), each layer keeps its own list, and the two kernels still dispatch once for all of them. A shadow whose [`redraw`](/kit/lighting/#culling-only-the-layers-that-draw) keeps a layer leaves it out.
 - **In your shaders** `cameras.sees(cameras.current.$, center, radius)` is the same test, for example in a [live lists](/kit/lists/) `alive` callback.
 
 </Rules>

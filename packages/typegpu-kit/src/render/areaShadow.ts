@@ -54,11 +54,8 @@ export interface AreaShadowOptions {
   readonly enabled?: () => boolean;
 }
 
-/** Chooses the lights that draw this frame, for `prepare` or `record`. */
-export type AreaShadowPrepareOptions = Redraw<RowId>;
-
 /** Configures one frame's `record`. */
-export interface AreaShadowRecordOptions extends profiler.Timed, AreaShadowPrepareOptions {}
+export interface AreaShadowRecordOptions extends profiler.Timed, Redraw<RowId> {}
 
 /**
  * The shadows of the area lights that `cast` picks. Use `areas.shadow.add(renderer)` to build
@@ -77,12 +74,6 @@ export interface AreaShadow extends Omit<ShadowPasses, 'inject'> {
    * shadow, so casting the same lights again writes nothing. Throws for more lights than `count`.
    */
   cast(lights: readonly RowId[]): void;
-  /**
-   * Chooses the layers that draw this frame before `renderer.cull`, which then culls only those.
-   * The next `record` draws exactly these and ignores its own `redraw`. Call it after `cast`, in
-   * the frame that records. Without it, culling covers every layer.
-   */
-  prepare(options?: AreaShadowPrepareOptions): void;
   /**
    * Places each shadow at its light from the table's CPU rows, draws the layers of each light that
    * `redraw` picks with the casters built by `add`, a depth pass per layer, then sends rays from

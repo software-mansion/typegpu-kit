@@ -133,7 +133,7 @@ Each pixel sends one ray a frame to every panel, or three beside the soft edge o
 
 The time and memory grow with the pixels of `depth` and with `count`, and each panel also draws the casters four times into maps of `size` × `size` texels. At the default `size` of 1024, the maps take about 17 MB for each of `count`, or 34 MB with `twoSided`. Give shadows to the panels whose shadows a viewer would miss.
 
-- `redraw` in `record` picks the panels whose maps draw again. A still panel over still casters can skip its own. The rays and the smoothing still run. With a [culling renderer](/kit/instances/#culling), give `redraw` to [`prepare`](/kit/lighting/#culling-only-the-layers-that-draw) before `renderer.cull` instead.
+- `redraw` in `record` picks the panels whose maps draw again. A still panel over still casters can skip its own. The rays and the smoothing still run.
 - While `enabled()` returns false, `record` draws nothing, every point is lit and only the textures' memory remains. Skip the prepass too with `if (areas.shadow.enabled) prepass.record(frame, first)`.
 
 ## Going deeper

@@ -48,12 +48,7 @@ import {
 
 export { Light, Spot, type Lights } from './shared.ts';
 export { fitSlices } from './shadow.ts';
-export type {
-  PointShadow,
-  PointShadowOptions,
-  PointShadowPrepareOptions,
-  PointShadowRecordOptions,
-} from './pointShadow.ts';
+export type { PointShadow, PointShadowOptions, PointShadowRecordOptions } from './pointShadow.ts';
 export type {
   CascadeFit,
   CascadeFitInput,
@@ -64,7 +59,6 @@ export type {
   Shadow,
   ShadowMapOptions,
   ShadowOptions,
-  ShadowPrepareOptions,
   ShadowRecordOptions,
   SunShadow,
 } from './shadow.ts';

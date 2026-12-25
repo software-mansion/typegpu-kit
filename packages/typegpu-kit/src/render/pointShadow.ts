@@ -11,7 +11,6 @@ import {
   type MapOptions,
   type Placing,
   type RecordOptions,
-  type Redraw,
   type ShadowPasses,
 } from './shadowMap.ts';
 import { pcf, pointShadowing, shadowSampler } from './shared.ts';
@@ -30,9 +29,6 @@ export interface PointShadowOptions extends MapOptions {
    */
   readonly size?: number;
 }
-
-/** Chooses the lights that draw this frame, for `prepare` or `record`. */
-export type PointShadowPrepareOptions = Redraw<RowId>;
 
 /** Configures one frame's `record`. */
 export type PointShadowRecordOptions = RecordOptions<RowId>;
@@ -54,14 +50,6 @@ export interface PointShadow extends ShadowPasses {
    * more lights than `count`.
    */
   cast(lights: readonly RowId[]): void;
-  /**
-   * Chooses the layers that draw this frame before `renderer.cull`, which then culls only those:
-   * the layers of each light `redraw` picks, and of a narrow spot only its one. The next `record`
-   * draws exactly these and ignores its own `redraw`. Call it after `cast`, in the frame that
-   * records: a change before that `record`, such as `cast` or `setSize`, drops the choice. Without
-   * it, culling covers every layer.
-   */
-  prepare(options?: PointShadowPrepareOptions): void;
   /**
    * Places each shadow at its light from the table's CPU rows, then clears and draws the layers of
    * each shadowed light that `redraw` picks with the casters built by `add`, a depth pass per
