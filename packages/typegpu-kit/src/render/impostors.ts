@@ -823,7 +823,6 @@ export function create(
           depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
           multisample: { count: MSAA },
         });
-      made = made.withIndexBuffer(pool.indices);
       looks.set(key, made);
     }
     return made;
