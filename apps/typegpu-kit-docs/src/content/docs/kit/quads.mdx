@@ -5,10 +5,7 @@ modules: [kit/quads]
 ---
 
 import Deep from '../../../components/site/Deep.astro';
-import Module from '../../../components/site/Module.astro';
 import Rules from '../../../components/site/Rules.astro';
-
-<Module id="kit/quads" />
 
 A photo on a wall, a health bar and the panel behind a menu are all a rectangle with something in it. A shader makes each from a row, as a `Quad`, and `quads.each` gives [`passes.drawing`](/kit/passes/#drawings) the vertices. Blending, depth and colour stay the drawing's, so a quad does all that other drawings do.
 
