@@ -13,7 +13,8 @@ describe('pages and modules', () => {
   it('name current module exports and handle members in inline code', async () => {
     const namespaces = namespaceMembers(extraction, { allowHandleMembers: true });
     const files = readdirSync(pagesDir, { recursive: true, encoding: 'utf8' })
-      .filter((file) => /\.mdx?$/.test(file))
+      // The page on moving to this version names what it removed
+      .filter((file) => /\.mdx?$/.test(file) && file !== 'migrating-to-0-3.mdx')
       .toSorted();
     const unknown: string[] = [];
     for (const file of files) {
