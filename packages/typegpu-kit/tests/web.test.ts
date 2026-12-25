@@ -510,6 +510,7 @@ it('paces frames so the GPU has at most inFlight frames of work unfinished', asy
   animation.destroy();
   expect(await waits(3)).toBe(false);
   expect(times).toEqual([0, 0.01, 0.02]);
+  expect(web.paced(queue, { inFlight: 1 })).toBeDefined();
   expect(() => web.paced(queue, { inFlight: 0 })).toThrow('above 0');
   expect(() => web.paced(queue, { inFlight: 1.5 })).toThrow('integer');
 });

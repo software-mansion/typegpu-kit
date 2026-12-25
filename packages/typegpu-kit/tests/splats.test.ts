@@ -196,7 +196,7 @@ describe('splats readers', () => {
     new Float32Array(raw.buffer, 0, 6).set([1, 2, 3, 0.1, 0.1, 0.1]);
     raw.fill(255, 24, 28).fill(255, 56, 60);
     const splat = await splats.read(raw);
-    expect([splat.count, splat.degree]).toEqual([2, 0]);
+    expect([splat.count, splat.degree, splat.bounds.min]).toEqual([2, 0, [0, -2, -3]]);
 
     const { meta, pictures } = sog(4, 2);
     expect(splats.readSog(meta, pictures).count).toBe(4);
