@@ -154,7 +154,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       scene.end();
 
       if (values.fxaa) {
-        final.record(frame.encoder, screen.ldr.view);
+        final.record(frame.encoder, screen.ldr);
         smooth.record(frame.encoder, surface.view(frame));
       } else {
         plain.record(frame.encoder, surface.view(frame));

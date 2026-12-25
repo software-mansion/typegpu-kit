@@ -459,7 +459,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       occlusion.record(frame);
       scene.record(frame);
       glow.record(frame);
-      final.record(frame, screen.ldr.view);
+      final.record(frame, screen.ldr);
       smooth.record(frame, surface.view(frame));
     },
 
