@@ -6,22 +6,28 @@ import { create } from '../src/hosts.ts';
 import { examples } from '../src/index.ts';
 import { fromDisk } from './utils/examples.ts';
 
+type Run = [title: string, key: string, options: object, features: readonly string[]];
+
 /**
- * What `looks.test.gpu.ts` leaves out: the examples on a device without the features they use, the
- * jump flood without immediates, and the splats that stream captures.
+ * What `looks.test.gpu.ts` leaves out: the examples whose card changes their options, as their
+ * pages run them, every example on a device without the features it uses, the jump flood without
+ * immediates, and the splats that stream captures.
  */
-const runs: [title: string, key: string, options: object][] = [
+const runs: Run[] = [
+  ...examples
+    .filter(({ key, card }) => card && key !== 'splat-world')
+    .map(({ key, title, features = [] }): Run => [title, key, {}, features]),
   ...examples
     .filter(({ features }) => features?.length)
-    .map(({ key, title }): [string, string, object] => [`${title}, without its features`, key, {}]),
-  ['Jump flood, with bind groups', 'jump-flood', { immediates: false }],
-  ['Splat world', 'splat-world', { capacity: 120_000 }],
+    .map(({ key, title }): Run => [`${title}, without its features`, key, {}, []]),
+  ['Jump flood, with bind groups', 'jump-flood', { immediates: false }, []],
+  ['Splat world', 'splat-world', { capacity: 120_000 }, []],
 ];
 
 it.each(runs)(
   'runs the frames of %s on a real device',
-  async (_, key, options) => {
-    const root = await gpuRoot();
+  async (_, key, options, features) => {
+    const root = await gpuRoot({ optionalFeatures: features as GPUFeatureName[] });
     const surface = offscreenSurface(root, { width: 64, height: 36, format: 'bgra8unorm' });
     const scene = await create(key, root, surface, fromDisk, options);
     const loop = frames.create(root, (frame) => scene.frame(frame));
