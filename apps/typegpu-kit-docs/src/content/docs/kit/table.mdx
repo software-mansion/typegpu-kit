@@ -53,7 +53,7 @@ enemies.remove(id);
 
 ## Borrowed rows
 
-If you already store a definition's fields on the GPU, `table.view(def, buffers)` gives `table.Rows` over your buffers while they live. Name the live ones with a [`rows.Live`](/kit/rows/#a-source-of-your-own) as `live`, such as a list a kernel fills; without it every slot holds a row.
+If you already store a definition's fields on the GPU, `table.view(def, buffers)` gives `table.Rows` over your buffers while they live. Say which slots hold rows with `live`, as `{ capacity, alive }`, `{ capacity, count }` for the first ones or another table's `live()`; without it every slot does. A [list](/kit/lists/) names slots but cannot tell whether one is live, so visit it with [`rows.each`](/kit/rows/) instead.
 
 ## Row ids
 

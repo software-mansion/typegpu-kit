@@ -265,7 +265,7 @@ export interface System extends Disposable {
   /** Returns whether slot `i` is alive, in any shader. */
   readonly alive: (i: number) => boolean;
   /** Returns the live particles, for `rows.each`, lists, a grid or a picker. */
-  live(): rows.Live;
+  live(): rows.Slots;
   /**
    * Returns where the drawing places slot `i` this frame: its position moved along its velocity
    * by the `ahead` of the last `compact`.
@@ -681,7 +681,7 @@ export function create<S extends Schema = typeof Particle>(
     'use gpu';
     return i < size && particles.$[i].age < particles.$[i].life;
   };
-  const live: rows.Live = { capacity: size, alive };
+  const live: rows.Slots = { capacity: size, alive };
 
   const particleAt = (i: number) => {
     'use gpu';

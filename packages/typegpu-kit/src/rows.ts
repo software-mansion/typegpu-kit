@@ -52,6 +52,11 @@ export interface Live {
   readonly dispatch?: (pass: TgpuComputePass) => void;
 }
 
+/** Finds rows by testing every slot, as a table's `live()` does. A `List` names its slots instead. */
+export interface Slots extends Live {
+  readonly slot?: never;
+}
+
 /** Names slots in dense order, as lists and a grid's `sorted` do. */
 export interface List extends Live {
   readonly count: () => number;
