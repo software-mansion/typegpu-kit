@@ -5,7 +5,7 @@ Branch `lab/rows`, from `87a7528f2`. All numbers are from an Apple GPU through d
 ## Result
 
 `rows.Live` describes live rows and `rows.each` runs a function over them. Table, lists, grid, particles, trails and machines are now built on those two, and the seven modules went from 4 101 to 2 605 code lines (5 925 to 3 941 with TSDoc), `rows.ts` included.
-Compute time per frame fell 1 to 14 % in eight of nine timed examples and rose 0.012 ms (12 %) in open-roads.
+Compute time per frame fell 2 to 14 % in eight of nine timed examples and rose 0.012 ms (12 %) in open-roads.
 
 ## What each concept is for
 
@@ -121,7 +121,7 @@ The picture check found a bug that every test had passed: a dispatch over an ins
 - **One pipeline over several groups** through `firstInstance` is gone. No example used it.
 - **lattice grew** 9 lines without `history.create`.
 - **night-market** uploads 0.6 KB a frame more, in place of 6 copies.
-- **`rows` is a common variable name.** It shadowed the namespace in 3 files here.
+- **`rows` is a common variable name.** It forced renames in 2 files here, `skeletons/horde.ts` and the docs' conformance fixtures.
 - **sph-sculpt grew** 28 lines, because it now composes the tiles that only it used.
 
 Type errors for the likeliest mistakes: options merged into the rows (`'draws' does not exist in type 'Live'`), a step without its events (`Expected 3 arguments, but got 2`), a table in place of `live()` (`Type 'number' is not assignable to type '() => number'`, the least clear of the three).
@@ -163,4 +163,4 @@ React Native on a device, mobile and non-Apple GPUs (the `append` result may dif
 
 Adopt whole. `AGENTS.md` rule 8 still names `table.List`, `lists.Draws` and `lists.Dispatches`; it should name `rows.Live`. I left it for the owner.
 
-Trial merges conflict most with `lab/scope` (34 files) and `lab/frame` (23, with `table.ts`, `lists.ts`, `grid.ts`, `history.ts`), then `lab/passes` (13), `lab/models` (9, `instances.ts` small) and `lab/light` (3, it extends `history.ts`). Merge this lane before `scope` and `frame`.
+Trial merges conflict most with `lab/scope` (36 files) and `lab/frame` (23, with `table.ts`, `lists.ts`, `grid.ts`, `history.ts`), then `lab/passes` (13), `lab/models` (9, `instances.ts` small) and `lab/light` (3, it extends `history.ts`). Merge this lane before `scope` and `frame`.
