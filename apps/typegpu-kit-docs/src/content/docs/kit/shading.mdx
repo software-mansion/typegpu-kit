@@ -55,23 +55,21 @@ const toon: shading.ReflectHook = (material, point, direction, radiance) => {
   return material.color * radiance * lit;
 };
 
-const horizon: shading.FogHook = (point) => {
+const horizon = (direction: d.v3f) => {
   'use gpu';
-  const away = std.saturate(point.view.y * -4 + 0.5);
-  const air = std.mix(d.vec3f(0.9, 0.6, 0.4), d.vec3f(0.4, 0.55, 0.8), away);
-  const hidden = shading.haze(point);
-  return shading.Air({ added: air * hidden, through: d.vec3f(1 - hidden) });
+  const high = std.saturate(direction.y * 4 + 0.5);
+  return std.mix(d.vec3f(0.9, 0.6, 0.4), d.vec3f(0.4, 0.55, 0.8), high);
 };
 
 const light = lighting.create(root, {
-  shading: { reflect: toon, fog: horizon },
+  shading: { reflect: toon, fog: shading.fogIn(horizon) },
   settings: { fogDensity: 0.02, fogFalloff: 0.2 },
 });
 ```
 
 <Rules>
 
-- **Haze** `shading.haze(point)`, 0 to 1, is how much height fog hides the point; `heightFog` adds `fogColor` by it. `shading.settings()` reads `light.settings` without new pipelines.
+- **Fog** `shading.fogIn(colorOf)` gives the height fog a colour in each direction from the eye, such as your sky's, so what is far melts into it. `shading.haze(point)`, 0 to 1, is how much that fog hides the point, for a hook of your own. `shading.settings()` reads `light.settings` without new pipelines.
 - **Matte shading** `shading.lambert` drops highlights for phones and flat art, tinting all reflection, metals included. `shading.unfogged`, `direct`, `sun` and `towardsSun` are the parts of shade, to combine differently.
 - **Ambient light** `shading.surrounded(material, point, irradiance, reflection)` combines diffuse and reflected light, occluding only the reflection ([lightmaps](/recipes/light-from-textures/#lightmaps)), from `shading.reflectionOf(point, roughness)`, `shading.reflectance` and `shading.specularOcclusion`.
 

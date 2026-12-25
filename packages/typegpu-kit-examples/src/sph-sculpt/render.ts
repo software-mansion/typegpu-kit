@@ -216,13 +216,10 @@ const filled = (material: shading.Material, point: shading.Point) => {
 };
 
 /** Fog in the colour of the sky at the horizon behind the point, so the sea melts into it. */
-const skyward = (point: shading.Point) => {
+const skyward = shading.fogIn((direction) => {
   'use gpu';
-  const away = point.view * -1;
-  const hidden = shading.haze(point);
-  const added = hazeOf(d.vec3f(away.x, 0, away.z)) * hidden;
-  return shading.Air({ added, through: d.vec3f(1 - hidden) });
-};
+  return hazeOf(d.vec3f(direction.x, 0, direction.z));
+});
 
 export const CHOICES = { radius: 0.7, shadows: true, occlusion: true };
 

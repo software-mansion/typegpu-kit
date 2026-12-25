@@ -357,14 +357,31 @@ export const Air = d.struct({ added: d.vec3f, through: d.vec3f });
 export type Air = d.InferGPU<typeof Air>;
 
 /**
+ * Makes a `fog` hook whose air has a colour of its own in each direction, by the lighting's `haze`:
+ * the function that draws the sky, so what is far melts into it, or a glow towards the sun.
+ *
+ * @param colorOf a `'use gpu'` function from a unit direction, from the eye, to the air's colour
+ * @returns the hook, for a lighting's `shading.fog` or one renderer's
+ */
+export const fogIn = (colorOf: (direction: d.v3f) => d.v3f): FogHook => {
+  const coloredFog = (point: Point) => {
+    'use gpu';
+    const hidden = haze(point);
+    return Air({ added: colorOf(point.view * -1) * hidden, through: d.vec3f(1 - hidden) });
+  };
+  return coloredFog;
+};
+
+const fogColor = (_direction: d.v3f) => {
+  'use gpu';
+  return d.vec3f(lightSettings.$.fogColor);
+};
+
+/**
  * Adds the lighting's `fogColor` by `haze` and lets the rest of the point's light through. This is
  * the default `fog`.
  */
-export const heightFog = (point: Point) => {
-  'use gpu';
-  const hidden = haze(point);
-  return Air({ added: lightSettings.$.fogColor * hidden, through: d.vec3f(1 - hidden) });
-};
+export const heightFog = /* @__PURE__ */ fogIn(fogColor);
 
 /** This schema holds the cascade a point lies in, -1 outside every one, and how near its edge. */
 export const CascadeAt = d.struct({

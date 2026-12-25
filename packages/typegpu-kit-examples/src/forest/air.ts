@@ -20,11 +20,7 @@ const horizon = (direction: d.v3f) => {
 };
 
 /** Fogs towards the horizon colour along the view, by the lighting's height fog. */
-export const aerial = (point: shading.Point) => {
-  'use gpu';
-  const hidden = shading.haze(point);
-  return shading.Air({ added: horizon(point.view * -1) * hidden, through: d.vec3f(1 - hidden) });
-};
+export const aerial = shading.fogIn(horizon);
 
 /** The sky's light along a unit direction: the air, deepening overhead, and the sun's glow. */
 const skyAt = (direction: d.v3f) => {
