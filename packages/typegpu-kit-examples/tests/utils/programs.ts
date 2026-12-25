@@ -5,6 +5,7 @@ import * as character from '../../programs/character.ts';
 import * as click from '../../programs/click-to-select.ts';
 import * as firstPerson from '../../programs/first-person.ts';
 import * as flock from '../../programs/flock.ts';
+import * as frosted from '../../programs/frosted-glass.ts';
 import * as glass from '../../programs/glass-and-sky.ts';
 import * as grade from '../../programs/grade-and-screenshot.ts';
 import * as labels from '../../programs/labels-and-hud.ts';
@@ -32,6 +33,7 @@ export const programs: Record<string, (root: TgpuRoot, surface: Surface) => Prom
     }),
   'first-person': firstPerson.createScene,
   flock: flock.createScene,
+  'frosted-glass': frosted.createScene,
   'glass-and-sky': glass.createScene,
   'grade-and-screenshot': grade.createScene,
   'labels-and-hud': async (root, surface) => {

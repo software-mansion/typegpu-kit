@@ -27,6 +27,7 @@ Search `docs/` for a word you know from elsewhere, such as skybox or raycast, be
   - A first-person (FPS) or other camera the program steers: `programs/first-person.ts`.
   - A HUD score in the corner of the screen, a name label (billboard) over each thing: `programs/labels-and-hud.ts`.
   - Glass and transparent things, an HDRI or baked sky as skybox and light: `programs/glass-and-sky.ts`.
+  - Glass that bends and blurs what is behind it (refraction, transmission): `programs/frosted-glass.ts`.
   - A spot light with a cone, a moving lamp, their shadows, night: `programs/lamps-at-night.ts`.
   - Meshes moved by a compute shader that reads its neighbours (boids, crowd): `programs/flock.ts`.
   - Particles that swirl: `programs/swirl.ts`. Bursts of sparks that bounce and leave trails: `programs/sparks.ts`.

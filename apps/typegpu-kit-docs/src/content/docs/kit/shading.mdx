@@ -106,6 +106,41 @@ const pane = (world: d.v3f, normal: d.v3f) => {
 
 `opacity`, also `w`, scales diffuse, emission and fog, adding reflection whole, so a metal only fades its fog. [Instances](/kit/instances/#glass) with `blend: 'clear'` shade through it; it approximates intermediate metallic values.
 
+Glass that bends or blurs what is behind it needs that picture as a texture. Record the opaque scene, blur a copy with [`mipmaps`](/kit/images/#mipmaps), then draw the glass over it with `record(frame, { clear: false })` and a shade of its own, which reads the copy where the bent ray leaves the glass:
+
+```ts twoslash
+import { d, std, type TgpuRoot } from 'typegpu';
+import type { instances as sets, Surface } from '@typegpu/kit';
+declare const root: TgpuRoot, surface: Surface, glasses: sets.Instances;
+// ---cut---
+import { cameras, instances, shading, targets } from '@typegpu/kit';
+
+const { behind } = targets.create(root, surface, {
+  behind: { format: 'rgba16float', sampled: true, scale: 0.5, mips: 7 },
+});
+const smooth = root.createSampler({
+  minFilter: 'linear',
+  magFilter: 'linear',
+  mipmapFilter: 'linear',
+});
+
+const refracted = (material: shading.Material, point: shading.Point) => {
+  'use gpu';
+  const bent = std.refract(point.view * -1, point.normal, 1 / 1.5);
+  const clip = cameras.toClip(point.position + bent * 0.8); // as thick as the glass
+  const uv = (clip.xy / clip.w) * d.vec2f(0.5, -0.5) + 0.5;
+  const texels = d.f32(std.textureDimensions(behind.$).y) * 0.05 * material.roughness;
+  const level = std.log2(std.max(texels, 1));
+  const seen = std.textureSampleLevel(behind.$, smooth.$, uv, level).rgb;
+  return seen * material.color + shading.shadeClear(material, point, 0).rgb;
+};
+const glass = glasses.renderer().pipe((cfg) => cfg.with(instances.shade, refracted));
+```
+
+The pass that draws it takes `shared: [behind]`. Two such surfaces don't show in each other.
+
+{/* words: refraction, transmission, MeshTransmissionMaterial, frosted glass */}
+
 ## Deferred shading
 
 `shading.octEncode` and `shading.octDecode` pack a normal in two channels, `shading.reconstructWorldPos(uv, depth, invViewProj)` recovers the point, and `shading.ggx(nh, alpha2)` gives the GGX distribution.
