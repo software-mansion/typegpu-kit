@@ -99,7 +99,6 @@ export async function createScene(root: Scope, surface: Surface, options: Option
       }
 
       view.update(motion ? frame.dt : SETTLED);
-      things.flush();
 
       scene.record(frame);
       stage.present(frame);

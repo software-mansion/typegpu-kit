@@ -144,7 +144,7 @@ function frame(frame: LoopFrame) {
 
 <Deep title="Manual frames and an encoder you own" id="an-encoder-you-own" tag="customizing">
 
-Give a module a `Frame` when it needs timing or to know whether commands ran; only your recorder's `LoopFrame` has `submit()`. `frame.with({ dt })` changes the step and keeps the encoder and callbacks. A host that submits keeps one `frames.manual()`, beginning one frame at a time and settling it once; a discarded frame releases pending reads without `afterSubmit`.
+Give a module a `Frame` when it needs timing or to know whether commands ran; only your recorder's `LoopFrame` has `submit()`. `frame.with({ dt })` changes the step and keeps the encoder and callbacks. A host that submits keeps one `frames.manual()`, beginning one frame at a time and settling it once; a discarded frame releases pending reads without `afterSubmit`. Only a loop uploads a [scope](/kit/pipelines/#scope)'s tables by itself, so with a scope as your root, call its `flush()` before you submit.
 
 ```ts twoslash
 import { frames, type Frame } from '@typegpu/kit';

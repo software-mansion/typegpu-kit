@@ -221,11 +221,9 @@ export async function createScene(root: Scope, surface: Surface, options: Option
         place();
       }
 
-      glows.flush();
       view.update(frame.dt);
 
       const { texels, drawing, field, scene } = current;
-      things.flush();
       const compute = frame.encoder.beginComputePass();
       compute.setPipeline(drawing);
       compute.dispatchWorkgroups(texels / 8, texels / 8);

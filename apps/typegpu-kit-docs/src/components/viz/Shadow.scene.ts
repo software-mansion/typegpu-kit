@@ -94,8 +94,6 @@ export async function createScene(root: Scope, surface: Surface) {
     frame(frame: Frame) {
       view.update(frame.dt);
 
-      things.flush();
-
       shown.light.shadow.record(frame);
 
       shown.scene.record(frame);

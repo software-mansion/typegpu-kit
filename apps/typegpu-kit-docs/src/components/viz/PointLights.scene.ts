@@ -136,9 +136,6 @@ export async function createScene(root: Scope, surface: Surface) {
     frame(frame: Frame) {
       view.update(frame.dt);
       time.write(frame.time);
-      things.flush();
-      lamps.flush();
-      lights.flush();
 
       if (lamps.span > 0) {
         const compute = frame.encoder.beginComputePass();

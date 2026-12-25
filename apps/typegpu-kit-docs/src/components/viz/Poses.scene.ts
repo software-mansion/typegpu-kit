@@ -137,8 +137,6 @@ export async function createScene(root: Scope, surface: Surface, options: SkinsO
     frame(frame: Frame) {
       now = frame.time;
       view.update(frame.dt);
-      fighters.flush();
-      floor.flush();
 
       const compute = frame.encoder.beginComputePass();
       figures.animate(compute, now);

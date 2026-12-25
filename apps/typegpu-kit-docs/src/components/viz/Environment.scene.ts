@@ -144,7 +144,6 @@ export async function createScene(root: Scope, surface: Surface, options: Enviro
       if (dirty) sky.bake(frame, sources[shown]);
       dirty = false;
 
-      spheres.flush();
       light.shadow.record(frame);
       scene.record(frame);
       stage.present(frame);
