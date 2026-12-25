@@ -167,7 +167,7 @@ export const areas: readonly Area[] = [
         modules: ['kit/gltf', 'kit/poses', 'kit/clips', 'kit/skins', 'kit/impostors', 'kit/splats'],
       },
       {
-        label: 'Particles, lines & text',
+        label: 'Particles, lines, text & 2D',
         concept: 'concepts/data-on-the-gpu#only-what-is-alive',
         modules: [
           'kit/particles',
@@ -175,6 +175,7 @@ export const areas: readonly Area[] = [
           'kit/lines',
           'kit/polylines',
           'kit/text',
+          'kit/quads',
           'kit/fontBaker',
         ],
       },
