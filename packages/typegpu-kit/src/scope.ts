@@ -145,13 +145,17 @@ export function scope(root: TgpuRoot): Scope {
     }) as unknown as WithBinding;
 
   const compile = async (start: pipelines.Compile, options?: pipelines.CompileOptions) => {
+    const done = new Set<pipelines.Warmable>();
     let next = [...warm, ...uncompiled];
     // oxlint-disable-next-line no-unmodified-loop-condition -- the scope may end while it awaits
     while (next.length > 0 && !destroyed) {
       await start(next, options);
       // Forget them only now, so a call made meanwhile waits for them too
-      for (const each of next) uncompiled.delete(each);
-      next = [...uncompiled];
+      for (const each of next) {
+        done.add(each);
+        uncompiled.delete(each);
+      }
+      next = [...warm, ...uncompiled].filter((each) => !done.has(each));
       // What the first round made late would report progress from 0 again
       const { onProgress: _, ...rest } = options ?? {};
       options = rest;
@@ -161,6 +165,8 @@ export function scope(root: TgpuRoot): Scope {
     if (destroyed) return;
     destroyed = true;
     leave();
+    // A scope made from this one now makes from it, which throws
+    insides.delete(self);
     const last = [...held].toReversed();
     held.clear();
     warm.clear();
