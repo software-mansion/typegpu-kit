@@ -6,8 +6,8 @@
  * @binds 1 storage: `count`, the indirect records
  * @binds 2 storage: `append`, the slots and their counts
  * @binds 2 storage: `finish`, the counts and the indirect records
- * @owns 3 or 4 buffers, one or two kernels to gather, a `rows.each` to publish: the slots each
- * group holds, their counts and the indirect records, and with one group a bit per source row
+ * @owns 3 or 4 buffers, 2 or 3 pipelines: the slots each group holds, their counts, the indirect
+ * records and, with one group, a bit per source row; the kernels that gather and publish
  * @records `compact` in a compute pass, or `finish` after kernels of yours that `append`, then
  * `draw` or `dispatch` each group.
  */

@@ -139,8 +139,8 @@ it('steps the simulation scene in one compute pass, then draws it', async () => 
   log.events.length = 0;
   loop.run(0.08);
 
-  // Two fixed steps, then the two dispatches that list the live motes for the indirect draw
-  const compute = ['begin-compute', 'dispatch', 'dispatch', 'dispatch', 'dispatch', 'end-compute'];
+  // Two fixed steps, then the three dispatches that list the live motes for the indirect draw
+  const compute = ['begin-compute', ...Array(5).fill('dispatch'), 'end-compute'];
   expect(log.events).toEqual([...compute, 'begin-render', 'draw-indirect', 'end-render', 'submit']);
-  expect(log.pipelines).toBe(5);
+  expect(log.pipelines).toBe(6);
 });
