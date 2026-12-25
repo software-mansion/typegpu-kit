@@ -23,9 +23,5 @@ export function createProps(
     renderer: props.renderer(),
     /** Settles once every model's textures are on the GPU. */
     ready: Promise.all([...added.values()].map((model) => model.ready)),
-    destroy() {
-      props.destroy();
-      pool.destroy();
-    },
   };
 }

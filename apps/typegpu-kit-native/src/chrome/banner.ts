@@ -73,7 +73,6 @@ export interface Banner {
   /** Moves the light toward a finger at `x`, `y` points, or lets it wander again without one. */
   touch(x: number, y: number): void;
   release(): void;
-  destroy(): void;
 }
 
 /** Creates the banner scene; host it through `chrome/worklets.ts`. */
@@ -136,10 +135,6 @@ export function create(root: TgpuRoot, surface: Surface): Banner {
 
     release() {
       finger = undefined;
-    },
-
-    destroy() {
-      state.buffer.destroy();
     },
   };
 }

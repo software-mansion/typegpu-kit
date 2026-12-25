@@ -126,7 +126,14 @@ export const areas: readonly Area[] = [
       {
         label: 'Frame & passes',
         concept: 'concepts/scenes-and-passes',
-        modules: ['kit/frames', 'kit/targets', 'kit/memo', 'kit/passes', 'kit/cameras'],
+        modules: [
+          'kit/frames',
+          'kit/scope',
+          'kit/targets',
+          'kit/memo',
+          'kit/passes',
+          'kit/cameras',
+        ],
       },
       {
         label: 'Meshes & light',
@@ -248,7 +255,6 @@ export const areas: readonly Area[] = [
           'kit/bindings',
           'kit/pipelines',
           'kit/inject',
-          'kit/owner',
           'kit/workgroup',
           'kit/sorter',
         ],

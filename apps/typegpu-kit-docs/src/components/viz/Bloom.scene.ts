@@ -1,6 +1,6 @@
-import { targets, type Frame, type Surface, bloom, finish } from '@typegpu/kit';
+import { targets, bloom, finish, scope, type Frame, type Scope, type Surface } from '@typegpu/kit';
 import { linearToSrgb, srgbToLinear } from '@typegpu/color';
-import { common, d, std, tgpu, type TgpuRoot } from 'typegpu';
+import { common, d, std, tgpu } from 'typegpu';
 import { COLORS } from '../site/dither.ts';
 import { printColor } from './print.ts';
 
@@ -46,7 +46,7 @@ export interface Options {
   readonly levels?: number;
 }
 
-export function createScene(root: TgpuRoot, surface: Surface, options: Options = {}) {
+export function createScene(root: Scope, surface: Surface, options: Options = {}) {
   const screen = targets.create(root, surface, { hdr: { format: 'rgba16float', sampled: true } });
   const source = screen.hdr;
 
@@ -60,8 +60,9 @@ export function createScene(root: TgpuRoot, surface: Surface, options: Options =
   // The changes so far, so a remade bloom and final pass start with them
   const look: Partial<Look> = {};
   const make = (levels: number) => {
-    const glow = bloom.create(root, { source, levels, settings: look });
-    const final = finish.create(root, {
+    const its = scope(root);
+    const glow = bloom.create(its, { source, levels, settings: look });
+    const final = finish.create(its, {
       format: surface.format,
       source,
       settings: { ...look, vignette: 0, dither: 0 },
@@ -73,24 +74,24 @@ export function createScene(root: TgpuRoot, surface: Surface, options: Options =
         );
       },
     });
-    return { glow, final };
+    return { glow, final, destroy: its.destroy };
   };
 
-  let { glow, final } = make(options.levels ?? 6);
+  let made = make(options.levels ?? 6);
   const written = [0, 0];
 
   return {
     /** Writes the threshold and the glow intensity into the bloom's settings and the final pass's. */
     set(change: Partial<Look>) {
       Object.assign(look, change);
-      final.settings.patch(change);
-      glow.settings.patch(change);
+      made.final.settings.patch(change);
+      made.glow.settings.patch(change);
     },
 
     /** Replaces the bloom with one of `levels` levels, and the final pass that adds its glow. */
     remake(levels: number) {
-      glow.destroy();
-      ({ glow, final } = make(levels));
+      made.destroy();
+      made = make(levels);
     },
 
     /** Draws the discs, their glow and the final pass. */
@@ -108,19 +109,13 @@ export function createScene(root: TgpuRoot, surface: Surface, options: Options =
       scene.draw(3);
       scene.end();
 
-      glow.record(frame);
+      made.glow.record(frame);
 
       const last = frame.encoder.beginRenderPass({
         colorAttachments: { view: surface.view(frame) },
       });
-      final.draw(last);
+      made.final.draw(last);
       last.end();
-    },
-
-    destroy() {
-      glow.destroy();
-      screen.destroy();
-      extent.buffer.destroy();
     },
   };
 }

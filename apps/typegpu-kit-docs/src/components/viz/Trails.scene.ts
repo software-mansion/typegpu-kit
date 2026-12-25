@@ -1,6 +1,15 @@
-import { cameras, clock, passes, type Frame, type Surface, trails } from '@typegpu/kit';
+import {
+  cameras,
+  clock,
+  passes,
+  trails,
+  scope,
+  type Frame,
+  type Scope,
+  type Surface,
+} from '@typegpu/kit';
 import { caps, joins } from '@typegpu/kit/geometry';
-import { d, std, tgpu, type TgpuRoot } from 'typegpu';
+import { d, std, tgpu } from 'typegpu';
 import { flatPoint } from './stage.ts';
 
 /** World units from the bottom of the view to the top. */
@@ -87,7 +96,7 @@ function star(radius: number) {
  * Trails for the trails page: orbits a kernel pushes, once a fixed step or once a frame of a
  * screen it stands in for, and a thread written from the CPU.
  */
-export function createScene(root: TgpuRoot, surface: Surface) {
+export function createScene(root: Scope, surface: Surface) {
   const view = cameras.flat(root, { size: surface, height: HEIGHT });
   const canvas = passes.create(root, { color: surface, camera: view });
 
@@ -118,7 +127,8 @@ export function createScene(root: TgpuRoot, surface: Surface) {
   const line = () => thread.subarray(0, held * 3);
 
   const make = (look: Look) => {
-    const set = trails.create(root, {
+    const its = scope(root);
+    const set = trails.create(its, {
       capacity: ORBITERS + 1,
       length: look.length,
       blend: look.blend,
@@ -146,10 +156,11 @@ export function createScene(root: TgpuRoot, surface: Surface) {
       set.push(gid.x + 1, d.vec3f(around + swirl, 0));
     });
 
-    const moving = root.createComputePipeline({ compute: orbit });
+    const moving = its.createComputePipeline({ compute: orbit });
     set.write(THREAD, line());
     canvas.add(set.drawing);
-    return { set, moving };
+    its.add(() => canvas.remove(set.drawing));
+    return { set, moving, destroy: its.destroy };
   };
 
   let shown = make(START);
@@ -192,8 +203,7 @@ export function createScene(root: TgpuRoot, surface: Surface) {
 
     /** Makes the set again: a new length, join, cap or blend means new pipelines. */
     remake(look: Look) {
-      canvas.remove(shown.set.drawing);
-      shown.set.destroy();
+      shown.destroy();
       shown = make(look);
     },
 
@@ -227,15 +237,6 @@ export function createScene(root: TgpuRoot, surface: Surface) {
       }
 
       canvas.record(frame);
-    },
-
-    destroy() {
-      shown.set.destroy();
-      orbits.buffer.destroy();
-      angles.buffer.destroy();
-      hues.buffer.destroy();
-      tick.buffer.destroy();
-      canvas.destroy();
     },
   };
 }

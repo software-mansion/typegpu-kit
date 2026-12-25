@@ -8,10 +8,10 @@ import {
   meshPool,
   skins,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
-import type { TgpuRoot } from 'typegpu';
 import { mat4 } from 'wgpu-matrix';
 import { decoded, type Model } from 'typegpu-kit-examples/models.ts';
 import type { Loading } from 'typegpu-kit-examples/contract';
@@ -52,7 +52,7 @@ export type SkinsOptions = Awaited<ReturnType<typeof load>>;
 
 const SAMPLES = 4;
 
-export async function createScene(root: TgpuRoot, surface: Surface, options: SkinsOptions) {
+export async function createScene(root: Scope, surface: Surface, options: SkinsOptions) {
   const { models } = options;
   const rig = models.minion.skin!;
   const read = { clips: [...models['skeleton-clips'].clips, ...models['melee-clips'].clips] };
@@ -93,22 +93,14 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Ski
     camera: { target: [0, 1, 0], distance: 4.6, yaw: 0.35, pitch: 0.2, pitchRange: [0.02, 1.3] },
     samples: SAMPLES,
   });
-  const { view, final } = stage;
+  const { view } = stage;
   const scene = stage.lit(light);
 
   const posed = fighters.renderer().pipe(figures.inject());
   scene.add(floor.renderer(), posed);
   light.shadow.add(posed);
 
-  await Promise.all([
-    minion.ready,
-    rogue.ready,
-    sword.ready,
-    figures.initAsync(),
-    scene.initAsync(),
-    light.shadow.initAsync(),
-    final.initAsync(),
-  ]);
+  await Promise.all([minion.ready, rogue.ready, sword.ready, root.compile()]);
 
   /** What the pose plays: `clip` from second `from` at `start`, at `speed`. */
   const playing = { clip: START.clip as Clip, start: 0, from: 0, speed: START.speed as number };
@@ -155,16 +147,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Ski
 
       scene.record(frame);
       stage.present(frame);
-    },
-
-    destroy() {
-      scene.destroy();
-      fighters.destroy();
-      floor.destroy();
-      figures.destroy();
-      pool.destroy();
-      light.destroy();
-      stage.destroy();
     },
   };
 }

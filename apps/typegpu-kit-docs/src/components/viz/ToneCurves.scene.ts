@@ -1,6 +1,6 @@
-import { type Frame, type Surface, tone, type Tone } from '@typegpu/kit';
+import { tone, type Frame, type Scope, type Surface, type Tone } from '@typegpu/kit';
 import { linearToSrgb, srgbToLinear } from '@typegpu/color';
-import { common, d, std, tgpu, type TgpuRoot } from 'typegpu';
+import { common, d, std, tgpu } from 'typegpu';
 import { COLORS } from '../site/dither.ts';
 import { printColor } from './print.ts';
 
@@ -67,7 +67,7 @@ const strips = tgpu.fragmentFn({ in: { uv: d.vec2f, position: d.builtin.position
   },
 );
 
-export function createScene(root: TgpuRoot, surface: Surface) {
+export function createScene(root: Scope, surface: Surface) {
   const values = root.createUniform(Strip, { color: d.vec3f(...HUES.blue), exposure: 1 });
   const pipeline = root.with(strip, values).createRenderPipeline({
     vertex: common.fullScreenTriangle,
@@ -88,10 +88,6 @@ export function createScene(root: TgpuRoot, surface: Surface) {
       pass.setPipeline(pipeline);
       pass.draw(3);
       pass.end();
-    },
-
-    destroy() {
-      values.buffer.destroy();
     },
   };
 }

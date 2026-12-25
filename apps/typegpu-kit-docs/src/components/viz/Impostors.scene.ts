@@ -3,18 +3,20 @@ import {
   cameras,
   passes,
   targets,
-  type Frame,
-  type Surface,
   finish,
   instances,
   lighting,
   materials,
   meshPool,
   shading,
+  scope,
+  type Frame,
+  type Scope,
+  type Surface,
 } from '@typegpu/kit';
 import { srgbToLinear } from '@typegpu/color';
 import { meshes } from '@typegpu/kit/geometry';
-import { d, type TgpuRoot } from 'typegpu';
+import { d } from 'typegpu';
 import { mat4, quat, vec3, type Vec3 } from 'wgpu-matrix';
 
 export const SAMPLINGS = ['nearest', 'blended', 'parallax'] as const;
@@ -222,7 +224,7 @@ const unlit = (material: shading.Material, _point: shading.Point) => {
 /** How bright a view the impostor doesn't read shows. */
 const DIM = 0.22;
 
-export async function createScene(root: TgpuRoot, surface: Surface) {
+export async function createScene(root: Scope, surface: Surface) {
   const shown = { atlas: false };
   const side = () => Math.max(Math.min(surface.height, Math.floor(surface.width / 2)), 1);
   const region = {
@@ -335,27 +337,29 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   /** An atlas of `views` a side, its impostor, its views laid out, and each way it is read. */
   const captured = (views: number) => {
     // A pool keeps every card it gains, so each atlas gets a pool of its own
-    const captures = meshPool.create(root);
+    const its = scope(root);
+    const captures = meshPool.create(its);
     const pieces = PIECES.map(({ shape, position, rotation, color }): impostors.Piece => ({
       model: captures.add(shape()),
       position,
       ...(rotation && { rotation }),
       color: linear(...color),
     }));
-    const atlas = impostors.create(root, captures, pieces, { views, size: SIZE, roughness: 0.9 });
+    const atlas = impostors.create(its, captures, pieces, { views, size: SIZE, roughness: 0.9 });
     const capturing = root.createCommandEncoder();
     atlas.record(capturing);
     capturing.submit();
-    const cards = instances.create(root, captures, { capacity: 1 });
+    const cards = instances.create(its, captures, { capacity: 1 });
     cards.add(atlas.model, { position: IMPOSTOR_AT });
 
-    const tiles = instances.create(root, captures, { capacity: views * views });
+    const tiles = instances.create(its, captures, { capacity: views * views });
     const ids = layOut(views, subject).map((placed) =>
       tiles.add(atlas.model, { ...placed, color: [DIM, DIM, DIM] }),
     );
     const brightness = ids.map(() => DIM);
     const laid = tiles.renderer().pipe(impostors.sampled('nearest'));
     panel.add(laid);
+    its.add(() => panel.remove(laid));
 
     const readings = new Map<impostors.Sampling, Reading>();
     return {
@@ -364,7 +368,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       cards,
       tiles,
       laid,
-      ready: panel.initAsync(),
 
       read(sampling: impostors.Sampling) {
         let reading = readings.get(sampling);
@@ -372,8 +375,11 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
           const renderer = cards.renderer().pipe(impostors.sampled(sampling));
           scene.add(renderer);
           light.shadow.add(renderer);
-          const ready = Promise.all([scene.initAsync(), light.shadow.initAsync()]);
-          reading = { drawings: [asMeshes, renderer], ready };
+          its.add(() => {
+            scene.remove(renderer);
+            light.shadow.remove(renderer);
+          });
+          reading = { drawings: [asMeshes, renderer], ready: root.compile() };
           readings.set(sampling, reading);
         }
         return reading;
@@ -392,17 +398,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
         }
       },
 
-      destroy() {
-        for (const { drawings } of readings.values()) {
-          scene.remove(drawings[1]);
-          light.shadow.remove(drawings[1]);
-        }
-        panel.remove(laid);
-        cards.destroy();
-        tiles.destroy();
-        atlas.destroy();
-        captures.destroy();
-      },
+      destroy: its.destroy,
     };
   };
   type Captured = ReturnType<typeof captured>;
@@ -412,7 +408,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   {
     const first = captured(wanted.views);
     const reading = first.read(wanted.sampling);
-    await Promise.all([first.ready, reading.ready, final.initAsync(), panelFinal.initAsync()]);
+    await reading.ready;
     current = { captured: first, reading };
   }
 
@@ -448,7 +444,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
         wanted.views = views;
         const next = captured(views);
         const reading = next.read(wanted.sampling);
-        await Promise.all([next.ready, reading.ready]);
+        await reading.ready;
         const last = current.captured;
         current = { captured: next, reading };
         last.destroy();
@@ -494,17 +490,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
         panelFinal.draw(last);
       }
       last.end();
-    },
-
-    destroy() {
-      current.captured.destroy();
-      scene.destroy();
-      solid.destroy();
-      pool.destroy();
-      light.destroy();
-      flat.destroy();
-      screen.destroy();
-      panelScreen.destroy();
     },
   };
 }

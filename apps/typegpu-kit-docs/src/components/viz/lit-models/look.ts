@@ -4,7 +4,6 @@ import {
   finish,
   lighting,
   passes,
-  pipelines,
   taa,
   targets,
   tone,
@@ -106,8 +105,6 @@ export function createLook(
       for (const pass of [prepass, light.shadow, scene]) pass.add(renderer);
     },
 
-    initAsync: () => pipelines.compile([prepass, occlusion, light, scene, aa, glow, final]),
-
     record(frame: Frame) {
       light.shadow.record(frame); // a depth pass per cascade
       if (stages.occlusion) prepass.record(frame);
@@ -116,17 +113,6 @@ export function createLook(
       aa.record(frame);
       glow.record(frame); // reads TAA's picture
       final.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      scene.destroy();
-      prepass.destroy();
-      light.destroy();
-      glow.destroy();
-      aa.destroy();
-      occlusion.destroy();
-      screen.destroy();
-      early.destroy();
     },
   };
 }

@@ -28,7 +28,7 @@ export interface PageModules {
 }
 
 /** Modules that no page covers on purpose. Every other module needs a page that lists it. */
-export const pageless: readonly string[] = ['kit/inject', 'kit/owner'];
+export const pageless: readonly string[] = ['kit/inject'];
 
 /**
  * The contracts with the page that lists each. Throws on a page that lists an unknown module, a

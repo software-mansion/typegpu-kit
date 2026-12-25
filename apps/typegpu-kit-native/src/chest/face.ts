@@ -467,15 +467,5 @@ export function create(root: TgpuRoot, surface: Surface, options: FaceOptions): 
       }
       paint.record(frame, showsBack ? backUp : faceUp);
     },
-
-    destroy() {
-      paint.destroy();
-      titles.destroy();
-      lines.destroy();
-      display.destroy();
-      mono.destroy();
-      picture.destroy();
-      foil.cells.destroy();
-    },
   };
 }

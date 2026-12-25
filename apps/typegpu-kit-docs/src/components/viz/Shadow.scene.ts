@@ -1,6 +1,14 @@
-import { instances, lighting, materials, meshPool, type Frame, type Surface } from '@typegpu/kit';
+import {
+  instances,
+  lighting,
+  materials,
+  meshPool,
+  scope,
+  type Frame,
+  type Scope,
+  type Surface,
+} from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
-import type { TgpuRoot } from 'typegpu';
 import { linear, litStage, SKY, turn } from './stage.ts';
 
 /** The comparisons a shadow lookup takes, and the shadow's texels a side, that the figure offers. */
@@ -17,7 +25,7 @@ const EXTENT = 9;
 /** The sun's height above the horizon, in radians. */
 const ELEVATION = 0.75;
 
-export async function createScene(root: TgpuRoot, surface: Surface) {
+export async function createScene(root: Scope, surface: Surface) {
   const pool = meshPool.create(root);
   const box = pool.add(meshes.box());
   const ball = pool.add(meshes.sphere());
@@ -52,34 +60,35 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   let sunDirection: [number, number, number] = [0.4, 1, 0.3];
   // A pass holds what is added to it, so a new lighting gets a new pass
   const lit = (texels: number, filter: Filter) => {
-    const light = lighting.create(root, {
+    const its = scope(root);
+    const light = lighting.create(its, {
       settings: { ...SKY, sunDirection },
       shadow: { size: texels, extent: EXTENT, filter },
     });
-    const scene = stage.lit(light);
+    const scene = stage.lit(light, its);
     const renderer = things.renderer();
     scene.add(renderer);
     light.shadow.add(renderer);
-    return { light, scene };
+    return { light, scene, destroy: its.destroy };
   };
 
-  let { light, scene } = lit(START.texels, START.filter);
+  let shown = lit(START.texels, START.filter);
 
   /** Puts the sun `angle` radians around the scene. */
   const aim = (angle: number) => {
     sunDirection = [Math.sin(angle), Math.tan(ELEVATION), Math.cos(angle)];
-    light.settings.patch({ sunDirection });
+    shown.light.settings.patch({ sunDirection });
   };
   aim((START.sun * Math.PI) / 180);
-  await Promise.all([scene.initAsync(), light.shadow.initAsync()]);
+  await root.compile();
 
   return {
     aim,
 
     /** Replaces the lighting with one whose shadow has `texels` a side and `filter` comparisons. */
     remake(texels: number, filter: Filter) {
-      light.destroy();
-      ({ light, scene } = lit(texels, filter));
+      shown.destroy();
+      shown = lit(texels, filter);
     },
 
     frame(frame: Frame) {
@@ -87,17 +96,10 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
 
       things.flush();
 
-      light.shadow.record(frame);
+      shown.light.shadow.record(frame);
 
-      scene.record(frame);
+      shown.scene.record(frame);
       stage.present(frame);
-    },
-
-    destroy() {
-      light.destroy();
-      things.destroy();
-      pool.destroy();
-      stage.destroy();
     },
   };
 }

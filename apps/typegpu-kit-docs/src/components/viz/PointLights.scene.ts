@@ -6,10 +6,11 @@ import {
   table,
   type Frame,
   type RowId,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
-import { d, std, tgpu, type TgpuRoot } from 'typegpu';
+import { d, std, tgpu } from 'typegpu';
 import { linear, litStage, SKY } from './stage.ts';
 
 export const MAX = 16;
@@ -42,7 +43,7 @@ const Lamp = instances.define('Lamp', {
   transform: 'device',
 });
 
-export async function createScene(root: TgpuRoot, surface: Surface) {
+export async function createScene(root: Scope, surface: Surface) {
   const pool = meshPool.create(root);
   const box = pool.add(meshes.box());
   const ball = pool.add(meshes.sphere());
@@ -89,7 +90,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   const stage = litStage(root, surface, {
     camera: { target: [0, 0, 0.3], distance: 11, pitch: 0.8, yaw: 0.5 },
   });
-  const { view, final } = stage;
+  const { view } = stage;
   const scene = stage.lit(light);
   scene.add(things.renderer(), lamps.renderer());
 
@@ -121,7 +122,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   };
 
   count(START);
-  await Promise.all([scene.initAsync(), circling.initAsync(), final.initAsync()]);
+  await root.compile();
 
   return {
     count,
@@ -148,16 +149,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
 
       scene.record(frame);
       stage.present(frame);
-    },
-
-    destroy() {
-      things.destroy();
-      lamps.destroy();
-      pool.destroy();
-      light.destroy();
-      lights.destroy();
-      time.buffer.destroy();
-      stage.destroy();
     },
   };
 }
