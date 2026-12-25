@@ -295,7 +295,7 @@ export function create(root: TgpuRoot, options: Options): Ao {
     // Every row and column of 3 × 3 pixels starts its slices in each third of a turn, and each
     // pixel takes all nine starts in as many frames
     const p = d.vec2u(pixel);
-    const frame = state.$.frame % FRAMES;
+    const frame = temporal ? state.$.frame % FRAMES : d.u32(0);
     const start = (3 * ((p.x + p.y) % 3) + ((p.x + 2 * p.y) % 3) + 4 * frame) % 9;
     const turn = (d.f32(start) + std.fract(0.5 + d.f32(frame) * R2[0])) / 9;
     const jitter = std.fract(d.f32(start) * GOLDEN + d.f32(frame) * R2[1]);
