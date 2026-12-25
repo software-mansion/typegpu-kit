@@ -1,4 +1,4 @@
-import { cameras, history, passes, type Frame } from '@typegpu/kit';
+import { cameras, history, passes } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 
@@ -99,12 +99,10 @@ export function createLattice(root: TgpuRoot) {
      */
     plain: beams.pipe((cfg) => cfg.with(turn, now)),
     /** Turns the lattice to `angle` this frame. */
-    turn(angle: number, frame: Frame) {
+    turn(angle: number) {
       now.write(angle);
       before.write(shown);
-      frame.onSettle((outcome) => {
-        if (outcome === 'submitted') shown = angle;
-      });
+      shown = angle;
     },
     destroy() {
       now.buffer.destroy();

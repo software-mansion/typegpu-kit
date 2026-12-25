@@ -1,6 +1,5 @@
 import { d, tgpu } from 'typegpu';
 import { describe, expect, it } from 'vitest';
-import * as frames from '../src/frames.ts';
 import * as history from '../src/history.ts';
 import { byStage } from '../src/inject.ts';
 import { recordingRoot } from '../src/testing.ts';
@@ -115,20 +114,14 @@ describe('history', () => {
   });
 });
 
-it('turns a texture back once for each turn of a discarded frame', () => {
+it('holds the last picture until a reset or a resize', () => {
   const { root } = recordingRoot();
   const size = { width: 4, height: 4 };
   const picture = history.texture(root, size, { format: 'rgba8unorm', sampled: true });
-  const host = frames.manual();
-  const turn = (times: number, outcome: frames.Outcome) => {
-    const frame = host.begin(root.createCommandEncoder(), 0);
-    const held = Array.from({ length: times }, () => picture.turn(frame));
-    if (outcome === 'submitted') frame.encoder.submit();
-    host.settle(frame, outcome);
-    return held;
-  };
-  expect(turn(2, 'discarded')).toEqual([false, true]);
-  expect(turn(1, 'submitted')).toEqual([false]);
-  expect(turn(1, 'submitted')).toEqual([true]);
-  expect(picture.count).toBe(2);
+  expect([picture.turn(), picture.turn()]).toEqual([false, true]);
+  picture.reset();
+  expect([picture.turn(), picture.turn()]).toEqual([false, true]);
+  size.width++;
+  expect([picture.turn(), picture.turn()]).toEqual([false, true]);
+  expect(picture.count).toBe(6);
 });

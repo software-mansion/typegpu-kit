@@ -454,7 +454,8 @@ describe('history', () => {
       enemies.flush(frame);
     };
     loop.run(2);
-    expect(rows(2)).toBe('2,5|20,50 from 1,5|20,50');
+    // The frame that threw counts as the last one
+    expect(rows(2)).toBe('2,5|20,50 from 2,5|20,50');
   });
 
   it('keeps what an early submit sent when its frame then throws, and last frame through submits', () => {

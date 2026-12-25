@@ -307,17 +307,14 @@ describe('target pairs', () => {
   it.for([
     ['a set', <T extends object>(target: T) => target],
     ['your own', <T extends object>(target: T): T => Object.create(target)],
-  ] as const)('turns two of %s at a swap, but not in a discarded frame, at any size', ([, own]) => {
+  ] as const)('turns two of %s at a swap, at any size', ([, own]) => {
     const { root } = recordingRoot();
     const size = { width: 4, height: 4 };
     const { a, b } = targets.create(root, size, { a: targets.HDR, b: targets.HDR });
     const { read, write, swap } = targets.pair(own(a), own(b));
     const shared = bindings.share(root, [read, write]);
     const first = shared.group();
-    swap('discarded');
-    expect([read.output, write.view]).toEqual([a.output, b.view]);
-    expect(shared.group()).toBe(first);
-    swap('submitted');
+    swap();
     expect([read.output, write.view]).toEqual([b.output, a.view]);
     expect(shared.group()).not.toBe(first);
     swap();

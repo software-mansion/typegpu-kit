@@ -198,7 +198,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
         atmosphere.bake(compute);
         clouds.bake(compute);
       }
-      clouds.record(compute, frame);
+      clouds.record(compute);
       if (rebuild) waves.rebuild(compute);
       waves.record(compute);
       compute.end();

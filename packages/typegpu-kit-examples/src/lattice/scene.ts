@@ -229,7 +229,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       view.update(frame.dt);
 
       turned += frame.dt * values.speed;
-      lattice.turn(turned, frame);
+      lattice.turn(turned);
 
       const compute = frame.encoder.beginComputePass();
       embers.spawn(compute, frame);

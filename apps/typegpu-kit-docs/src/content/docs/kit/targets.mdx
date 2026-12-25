@@ -162,7 +162,7 @@ const screen = targets.create(root, surface, {
 
 <Deep title="Alternating targets (`targets.pair`)" id="alternating-targets" tag="customizing">
 
-A temporal effect, such as a cloud history, writes one target of a pair while it reads the other. `targets.pair` borrows two persistent targets of one spec; read `wet.read`, write `wet.write`, and swap on `frame.onSettle` so roles change only when the encoder submits.
+A temporal effect, such as a cloud history, writes one target of a pair while it reads the other. `targets.pair` borrows two persistent targets of one spec; read `wet.read`, write `wet.write`, then call `wet.swap()`, so later passes and the next frame read the new picture.
 
 ```ts twoslash
 import { targets, type Frame, type Surface } from '@typegpu/kit';
@@ -176,7 +176,7 @@ const wet = targets.pair(screen.even, screen.odd);
 
 function record(frame: Frame) {
   update(frame, wet);
-  frame.onSettle(wet.swap);
+  wet.swap();
 }
 ```
 

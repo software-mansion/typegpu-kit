@@ -1,4 +1,3 @@
-import * as frames from '../../src/frames.ts';
 import * as passes from '../../src/passes.ts';
 import * as targets from '../../src/targets.ts';
 import { recordingRoot } from '@typegpu/kit/testing';
@@ -236,20 +235,5 @@ describe('taa', () => {
     switched.on = false;
     frame();
     expect(offset()).toEqual([0, 0]);
-  });
-
-  it('restores the submitted picture immediately when a manual frame is discarded', () => {
-    const { root, aa, frame } = setup({ resolve: { reactive: null } });
-    frame();
-    const previous = aa.output;
-    const host = frames.manual();
-    const pending = host.begin(root.createCommandEncoder(), 0);
-    aa.record(pending);
-    const tentative = aa.output;
-    expect(tentative).not.toBe(previous);
-    host.settle(pending, 'discarded');
-    expect(aa.output).toBe(previous);
-    frame();
-    expect(aa.output).toBe(tentative);
   });
 });

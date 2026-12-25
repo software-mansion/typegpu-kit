@@ -20,7 +20,7 @@ import {
 import * as bindings from './bindings.ts';
 import type { Timing } from './profiler.ts';
 import type { Accept, Checked, Produces } from './inject.ts';
-import { steady, type Frame, type Outcome } from './frames.ts';
+import { steady, type Frame } from './frames.ts';
 
 interface Common {
   readonly render?: true;
@@ -620,12 +620,12 @@ export function create(
 export interface Pair<S extends PersistentSpec> {
   readonly read: Target<S>;
   readonly write: Target<S>;
-  swap(outcome?: Outcome): void;
+  swap(): void;
 }
 
 /**
- * Borrows two targets with the same spec, from a set or your own. Pass `swap` to `frame.onSettle` to turn only on
- * submission.
+ * Borrows two targets with the same spec, from a set or your own. Call `swap` once the
+ * passes that read one and write the other are recorded.
  *
  * @param a the initial read target
  * @param b the initial write target
@@ -661,8 +661,8 @@ export function pair<S extends PersistentSpec>(a: Target<S>, b: Target<S>): Pair
   return {
     read: side(0),
     write: side(1),
-    swap(outcome) {
-      if (outcome !== 'discarded') swaps++;
+    swap() {
+      swaps++;
     },
   };
 }

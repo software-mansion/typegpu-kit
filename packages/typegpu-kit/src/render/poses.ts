@@ -24,7 +24,7 @@
 
 import * as pipelines from '../pipelines.ts';
 import * as table from '../table.ts';
-import { encoderOf, onSettle, type Frame, type Outcome } from '../frames.ts';
+import { encoderOf, type Frame } from '../frames.ts';
 import { temporal } from '../history.ts';
 import { unfilled, type Inject } from '../inject.ts';
 import { type RowId } from '../table.ts';
@@ -200,8 +200,7 @@ export interface Poses<C extends string = string, L extends string = string> ext
   slotOf(id: Id): number;
   /**
    * Uploads changes and computes every pose joint at `time`, with one workgroup per pose and one
-   * thread per joint. Record once per frame before drawing, even while paused. A frame keeps
-   * the previous joints if discarded. Submit a bare encoder or the pass's encoder yourself.
+   * thread per joint. Record once per frame before drawing, even while paused. Submit a bare encoder or the pass's encoder yourself.
    */
   animate(target: Frame | TgpuCommandEncoder | TgpuComputePass, time: number): void;
   /**
@@ -1256,9 +1255,6 @@ export function create<const C extends string, const L extends string = never>(
   };
 
   let flip = 0;
-  const settle = (outcome: Outcome) => {
-    if (outcome === 'discarded') flip ^= 1;
-  };
 
   const destroy = () => {
     for (const each of [plays, keyData, spanData, rigData, jointData]) each.destroy();
@@ -1369,7 +1365,6 @@ export function create<const C extends string, const L extends string = never>(
     animate(target, time) {
       plays.flush();
       if (plays.span === 0) return;
-      if ('onSettle' in target) onSettle(target, settle);
       flip ^= 1;
       clockUniform.write({ time, now: flip * half, before: (1 - flip) * half });
       const pass = 'setPipeline' in target ? target : encoderOf(target).beginComputePass();

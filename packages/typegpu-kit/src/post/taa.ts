@@ -144,8 +144,7 @@ export interface Taa extends Rendered, Disposable {
   initAsync(compile?: pipelines.Compile): Promise<void>;
   /**
    * Records the resolve after source and motion passes, then sets jitter for the next frame.
-   * Records nothing while off. Optional timer writes measure the resolve. A frame that is
-   * discarded gives back the output before it, and the next builds on that.
+   * Records nothing while off. Optional timer writes measure the resolve.
    */
   record(target: Frame | TgpuCommandEncoder, options?: Timed): void;
   /** Destroys the history textures and the jitter sequence. */
@@ -610,7 +609,7 @@ export function create(root: TgpuRoot, options: Options): Taa {
   let blends = -1;
   let jittered = false;
   /** Starts the frame's picture, writing the region and whether to blend when either changes. */
-  const turn = (target: Frame | TgpuCommandEncoder) => {
+  const turn = () => {
     const moved = fitRegion(fitted, source.output, source.region);
     const [width, height] = fitted;
     if (moved) {
@@ -618,7 +617,7 @@ export function create(root: TgpuRoot, options: Options): Taa {
       // History at `size` stays put while the source region changes
       if (!upscaled) picture.reset();
     }
-    const valid = picture.turn(target) ? 1 : 0;
+    const valid = picture.turn() ? 1 : 0;
     if (moved || valid !== blends) state.write({ region: d.vec2f(width, height), valid });
     blends = valid;
   };
@@ -660,7 +659,7 @@ export function create(root: TgpuRoot, options: Options): Taa {
         if (timing?.timestampWrites) untimedFrame(target, timing.timestampWrites);
         return;
       }
-      turn(target);
+      turn();
       const encoder = encoderOf(target);
       record(encoder, into(picture.now.view, timing?.timestampWrites), upscaled ? size : part);
 

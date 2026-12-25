@@ -1,6 +1,5 @@
 import * as bindings from '../bindings.ts';
 import * as cameras from '../cameras.ts';
-import type { Frame } from '../frames.ts';
 import * as history from '../history.ts';
 import { areaOf, fullscreen, sizeOf } from '../memo.ts';
 import type { Produces } from '../inject.ts';
@@ -185,7 +184,7 @@ export function createScreen<const S extends targets.PersistentSpec>(
     },
 
     /** Starts a frame's picture, before its passes. */
-    turn(target: Frame | TgpuCommandEncoder) {
+    turn() {
       const active = prepass.region ?? depth.region ?? size;
       const width = Math.min(size.width, targets.pixels(active.width));
       const height = Math.min(size.height, targets.pixels(active.height));
@@ -193,7 +192,7 @@ export function createScreen<const S extends targets.PersistentSpec>(
       region.x = width;
       region.y = height;
       const frame = picture.count % 0x10000;
-      state.write({ region, frame, settled: picture.turn(target) ? 1 : 0 });
+      state.write({ region, frame, settled: picture.turn() ? 1 : 0 });
     },
   };
 }

@@ -422,7 +422,7 @@ export function create(root: TgpuRoot, options: Options): Ao {
         return;
       }
       open.forget();
-      screen.turn(target);
+      screen.turn();
       const { opening, closing } = profiler.split(writes);
       tracing.record(encoder, into(maps.raw.view, opening));
       denoising.record(encoder, into(picture.now.view, closing));

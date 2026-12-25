@@ -327,7 +327,7 @@ export function createAreaSmooth(root: TgpuRoot, options: AreaShadowOptions, sha
       opening: profiler.Split['opening'],
       closing: profiler.Split['closing'],
     ) {
-      screen.turn(target);
+      screen.turn();
       const encoder = encoderOf(target);
       tracing.record(encoder, into(maps.rays.view, opening));
       averaging.record(encoder, into(maps.open.view));

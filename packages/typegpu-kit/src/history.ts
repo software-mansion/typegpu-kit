@@ -10,15 +10,7 @@
  * @records `turn` before the pass that draws a `history.texture`.
  */
 
-import {
-  isTgpuFn,
-  tgpu,
-  type TgpuCommandEncoder,
-  type TgpuFn,
-  type TgpuGenericFn,
-  type TgpuRoot,
-} from 'typegpu';
-import { onSettle, type Frame } from './frames.ts';
+import { isTgpuFn, tgpu, type TgpuFn, type TgpuGenericFn, type TgpuRoot } from 'typegpu';
 import * as targets from './targets.ts';
 
 /** Selects which frame resolved code reads. `previously` resolves code with `'previous'`. */
@@ -65,14 +57,14 @@ export interface HistoryTexture<S extends targets.PersistentSpec> extends Dispos
   readonly now: targets.Target<S>;
   /** Holds the picture before `now`. */
   readonly before: targets.Target<S>;
-  /** Counts the turns whose frames submitted, for noise that differs from frame to frame. */
+  /** Counts the turns, for noise that differs from frame to frame. */
   readonly count: number;
   /**
    * Starts the next picture and returns whether `before` holds the last one. It does not on the
-   * first turn, after a resize or a `reset`. A frame that is discarded turns back, so the next one
-   * still builds on the last picture that a frame submitted.
+   * first turn, after a resize or a `reset`. Call it once per recording, in the frame that draws
+   * the picture.
    */
-  turn(target: Frame | TgpuCommandEncoder): boolean;
+  turn(): boolean;
   /** Forgets the last picture, such as after a camera cut. */
   reset(): void;
   /** Destroys both textures. */
@@ -107,18 +99,12 @@ export function texture<const S extends targets.PersistentSpec>(
       return count;
     },
 
-    turn(target) {
+    turn() {
       if (both.fit()) kept = false;
       const held = kept;
       sides.swap();
       count++;
       kept = true;
-      onSettle(target, (outcome) => {
-        if (outcome === 'submitted') return;
-        sides.swap();
-        count--;
-        kept &&= held;
-      });
       return held;
     },
 

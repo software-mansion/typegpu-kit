@@ -314,7 +314,7 @@ export const kit: Fixtures = {
     setup: (root, surface) => ({
       create: () => {
         const picture = history.texture(root, surface, { format: 'rgba16float' });
-        return { frame: (frame) => void picture.turn(frame), destroy: () => picture.destroy() };
+        return { frame: () => void picture.turn(), destroy: () => picture.destroy() };
       },
     }),
   },

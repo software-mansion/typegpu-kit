@@ -47,7 +47,7 @@ export function createFeedback(
     },
     reset: trail.reset,
     record(frame: Frame, values: { halfLife: number; bloom: number; vertical: number }) {
-      const kept = trail.turn(frame);
+      const kept = trail.turn();
       state.retained =
         kept && values.halfLife > 0 ? Math.exp((-Math.LN2 * frame.dt) / values.halfLife) : 0;
       state.glow = values.bloom;

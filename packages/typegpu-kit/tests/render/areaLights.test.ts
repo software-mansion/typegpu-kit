@@ -153,11 +153,6 @@ describe('with shadows', () => {
     frame();
     expect(settled()).toBe(true);
 
-    // A discarded frame gives way to the one before it
-    frame('discarded');
-    frame();
-    expect(settled()).toBe(true);
-
     // Nothing draws without a light that casts: switched off, none picked, or none that shines
     const idle = [
       [() => (switched.on = false), () => (switched.on = true)],

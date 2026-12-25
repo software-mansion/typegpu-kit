@@ -31,7 +31,7 @@ import {
   type TgpuSlot,
   type TgpuUniform,
 } from 'typegpu';
-import { encoderOf, identityOf, onSettle, type Frame, type Outcome } from './frames.ts';
+import { encoderOf, identityOf, type Frame } from './frames.ts';
 import {
   byteViews,
   componentsOf,
@@ -714,16 +714,12 @@ export function create<T extends AnyTableDef>(
   let spanDirty = false;
 
   // With `history`, the CPU writes last frame's host rows too, at `capacity` and above: `sent`
-  // holds what the last flush uploaded, and the rows it moved reach last frame's once it submits
+  // holds what the last flush uploaded, and the rows it moved reach last frame's at the next frame's flush
   const sent = new Uint8Array(history && host ? capacity * host.stride : 0);
   const moved = new Uint32Array(history && host ? capacity : 0);
   const isMoved = new Uint8Array(moved.length);
   const fresh = new Uint8Array(moved.length);
   let movedCount = 0;
-  let submitted = false;
-  const settle = (outcome: Outcome) => {
-    if (outcome === 'submitted') submitted = true;
-  };
   // The frame that last kept history, and how many of its device rows it copied
   let keptIn: object | undefined;
   let copied = 0;
@@ -907,10 +903,9 @@ export function create<T extends AnyTableDef>(
     }
   };
 
-  /** Writes last frame's host rows, from what the last submitted frame uploaded. */
+  /** Writes last frame's host rows, from what the last frame uploaded. */
   const keepHost = ({ views: { bytes }, stride }: Part, starts: boolean) => {
-    if (starts && submitted) {
-      submitted = false;
+    if (starts) {
       for (let k = 0; k < movedCount; k++) {
         const slot = moved[k];
         const at = slot * stride;
@@ -960,7 +955,6 @@ export function create<T extends AnyTableDef>(
       if (starts) copied = 0;
       if (host) keepHost(host, starts);
       if (device && scratch) keepDevice(device, scratch, root.unwrap(encoderOf(target)));
-      onSettle(target, settle);
     }
 
     if (host) {
