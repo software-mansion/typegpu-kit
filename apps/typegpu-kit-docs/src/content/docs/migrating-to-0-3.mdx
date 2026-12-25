@@ -1,0 +1,297 @@
+---
+title: Migrating to 0.3
+description: Upgrade a program from TypeGPU Kit 0.2 to 0.3, with every rename, removal and changed default.
+---
+
+TypeGPU Kit 0.3 makes a [pass](/kit/passes/) draw what you add to it, gives a scene a [scope](/kit/pipelines/#scope) that frees it, and lets every module read [live rows](/kit/rows/) the same way. Most programs lose code: `fit`, `flush`, lists of drawn handles and most `destroy` functions go.
+
+Work down the page: rename, fix what the type checker reports, then read [Changed defaults](#changed-defaults) for what it can't. The peer dependencies and the React Native patches are the same as in 0.2.
+
+## Renames
+
+| 0.2                                                                          | 0.3                                                                             |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `owner`, `Owner`, `@typegpu/kit/owner`                                       | [`scope`](/kit/pipelines/#scope), `Scope`, `@typegpu/kit/scope`                 |
+| `Ownable`, `Freeable`                                                        | `Cleanup`                                                                       |
+| `PassDescription`, `passes.Description`                                      | [`Pass`](/kit/passes/), `passes.Pass`                                           |
+| `AnyDrawing`, `Drawable`, `Compound`                                         | [`Drawing`](/kit/passes/#drawings)                                              |
+| `passes.Built`, `passes.Into`                                                | `passes.Drawn`, `passes.Pass`                                                   |
+| `beneath(fill)`                                                              | [`pipe(fill)`](/kit/passes/#fills)                                              |
+| `taa.motion`, `taa.written`                                                  | the pass's `motion` target, `passes.moved`                                      |
+| `environment.background`, `daylight`, `gradient`, `sky`, `stars`, `Star`     | [`skies`](/kit/skies/) with the same names                                      |
+| `environment.sunAt`, `sunColor`, `sunDisc`, `sunShown`, `LightFrom`          | `skies` with the same names                                                     |
+| `instances.Shaded`                                                           | `shading.Shaded`                                                                |
+| `HistoryInstances<K>`                                                        | [`Instances<K, true>`](/kit/instances/#motion)                                  |
+| `poses.clip`                                                                 | [`clips.named`](/kit/poses/#adapting-clips)                                     |
+| `poses.rest`, `sample`, `shift`, `mirror`, `lean`, `ClipData`, `ChannelData` | `clips` with the same names                                                     |
+| `poses.Resample`, `Mirror`, `Lean`                                           | `clips.ResampleOptions`, `MirrorOptions`, `LeanOptions`                         |
+| `poses.attach`, `rebind`, `SkinData`, `JointData`                            | [`skins`](/kit/poses/#one-rig-many-characters) with the same names              |
+| `table.List`, `table.Live`                                                   | [`rows.List`, `rows.Live`](/kit/rows/), and `rows.Slots` for a table's `live()` |
+| `text.Quad`, `setQuad`, `quadAt`, `quads`                                    | [`text.GlyphSlot`](/kit/text/), `setGlyph`, `glyphAt`, `glyphs`                 |
+| `finish.Viewport`, `finish.RecordOptions`                                    | the same names on [`post`](/kit/post/)                                          |
+| `GpuRootOptions` (`@typegpu/kit/testing/dawn`)                               | [`DawnRootOptions`](/kit/testing/#on-a-real-gpu)                                |
+
+`skies`, `clips`, `skins`, `rows` and `quads` are exported from `@typegpu/kit` and from their own subpaths. `poses`, `impostors`, `gltf`, `splats`, `coroutines` and `video` stay on subpaths only.
+
+## Changed defaults
+
+These compile, or need only a rename, and look or behave differently:
+
+- **Vignette:** [`finish`](/kit/finish/#settings) starts at 0 instead of 0.35. Pass `settings: { vignette: 0.35 }` to keep the dark corners.
+- **Ambient occlusion over time:** [`ao`](/kit/ao/#smoothing-over-frames) has `temporal` on. Call `occlusion.reset()` on a camera cut, or pass `temporal: false`.
+- **Ambient occlusion in lighting:** sharing the occlusion with a pass dims ambient light by itself. Delete an `ambient` hook that multiplied by `ao.at`, or crevices darken twice.
+- **New lamps are lit:** a [`PointLight` or `SpotLight`](/kit/lighting/#point-and-spot-lights) row starts white, at intensity 1 and range 10. In 0.2 it started at zero, so set `intensity: 0` on rows you keep dark.
+- **Fill order:** a drawing's own `pipe` now wins over its pass's. In 0.2 a fill piped into the pass won.
+- **Blending and depth:** a drawing with `blend` writes no depth. Add `depthStencil: { depthWriteEnabled: true }` where you relied on it.
+- **Vertex colours:** a model's vertex colours tint it. Leave `colors` out of the mesh data you give `pool.add` to ignore them.
+- **TAA:** [`taa`](/kit/taa/) weighs bright pixels differently, so small highlights glow more under [bloom](/kit/finish/#bloom). Check the bloom threshold and strength by eye.
+- **Fixed steps:** [`clock.fixedStep`](/kit/clock/#fixed-step) runs up to 1/15 s of steps a frame and at least 4, where it stopped at 4. Pass `maxSteps: 4` for the old limit.
+- **Clips:** [`poses`](/kit/poses/) samples each clip at its own key spacing instead of 30 Hz. Pass `hz: 30` for the old size.
+- **Impostor cards** draw with roughness 1 unless the row or the atlas's `roughness` says otherwise.
+- **Hosts:** [`web.host`](/kit/web/#hosting) makes the scene again after a lost device and calls `attach` again. A device lost within 5 s of its start, or one you supplied, still goes to `onError`.
+- **Orbit controls** with `pan` zoom towards the pointer.
+
+## Passes and drawings
+
+```ts title="0.2"
+const Sky = d.struct({ color: d.vec4f });
+const scene = passes
+  .create(root, {
+    color: screen.hdr,
+    depth: screen.depth,
+    camera: view,
+    outputs: { motion: { target: screen.motion, write: taa.motion } },
+  })
+  .beneath(light.inject());
+const world = scene.add(things.renderer());
+const sky = scene.without(scene.outputs.motion).add({
+  ...passes.fullScreen,
+  pixelOf: (corner) => {
+    'use gpu';
+    return Sky({ color: d.vec4f(corner.uv.y, 0.2, 0.4, 1) });
+  },
+  color: passes.shaded,
+  depthStencil: { depthWriteEnabled: false },
+  draw: (pass) => pass.draw(3),
+});
+
+// Each frame
+screen.fit();
+things.flush();
+scene.record(frame, [sky, world]);
+```
+
+```ts twoslash title="0.3"
+import { d, type TgpuRoot } from 'typegpu';
+import { lighting, passes, targets, type Frame, type Surface } from '@typegpu/kit';
+import type { cameras, instances } from '@typegpu/kit';
+declare const root: TgpuRoot, surface: Surface, view: cameras.OrbitCamera, frame: Frame;
+declare const things: instances.Instances, light: lighting.Lighting;
+const screen = targets.create(root, surface, {
+  hdr: targets.HDR,
+  motion: { format: 'rg16float', sampled: true },
+  depth: targets.DEPTH,
+});
+// ---cut---
+const scene = passes
+  .create(root, {
+    color: screen.hdr,
+    depth: screen.depth,
+    camera: view,
+    motion: screen.motion,
+  })
+  .pipe(light.inject());
+const sky = passes.drawing({
+  ...passes.fullScreen,
+  pixelOf: (corner) => {
+    'use gpu';
+    return d.vec4f(corner.uv.y, 0.2, 0.4, 1);
+  },
+  only: 'color', // leaves motion alone
+  depthStencil: { depthWriteEnabled: false },
+});
+scene.add(sky, things.renderer()); // drawn in this order
+
+// Each frame
+scene.record(frame);
+```
+
+### Adding and recording
+
+- **Handles:** `add` returns nothing and takes several drawings. Replace `drawn.destroy()` with `scene.remove(drawing)`, and `drawn.draw(pass)` with `scene.draw(pass, drawing)`.
+- **Some of them:** `scene.record(frame, { drawings: [sky, world] })` draws a list. A drawing the pass meets for the first time compiles then.
+- **Your own `begin`:** call `scene.prepare(computePass, drawing)` first for drawings that [cull](/kit/instances/#culling). `record` does it for you, so `renderer.cull(pass)` is gone.
+- **Clearing:** `clear` takes `true` or `false`, no list of targets. To clear depth alone, record an empty pass of only that `depth`, then the scene with `clear: false`.
+
+### What a pass takes
+
+- **Depth:** replace `depthTest: depth` with `depth, depthReadOnly: true`. `reversed`, `depthClear` and `depthCompare` come from the [camera](/kit/passes/#reversed-depth); one drawing can override `depthCompare` in its `depthStencil`.
+- **Outputs:** `passes.output` is gone. Write [`write`, `blend` and `clearColor`](/kit/passes/#extra-outputs) beside the `target`, and return four components: `d.vec4f`, `d.vec4u` or `d.vec4i`.
+- **Output data:** `write` takes the colour, the vertex and the pixel. Put what `varyings` and `vary` carried in the `Vertex`, and wrap last frame's value in [`history.previously`](/kit/history/).
+- **Kit outputs:** spread `ao.normal` and `splats.reactive` beside a target: `normal: { target, ...ao.normal }`. `splats.reactive` blends, which needs `float32-blendable` on an `r32float` target.
+- **Leaving outputs out:** replace `without(…)` with `only: 'color'` on the drawing. Replace `instead(…)` with a second pass that has its own `write`.
+- **Other options:** `enabled` becomes `active`, `shared` takes only an array and `clearColor` only four numbers. Replace `passes.jitter` with the `jitter` option.
+- **No replacement:** `stencilClear`. Stencil clears to 0, so choose reference values for that.
+
+### What a drawing takes
+
+- **Colour:** `pixelOf` returns the colour, or a struct with `color` and what outputs read. `color`, `passes.shaded` and `invariant` go.
+- **Fills:** move a drawing's `inject()` to `passes.drawing({ … }).pipe(fill)`.
+- **Blending:** replace `translucent: true` with `blend: pipelines.blend.over`.
+- **Interpolated fields:** replace `flat: ['id']` and `linear: ['uv']` with `interpolate: { id: 'flat', uv: 'linear' }`.
+- **Masks:** replace `writeMask: 0` with `only: 'depth'`. For other masks, build [a pipeline of your own](/kit/passes/#compound-drawings) from `pass.state`.
+- **Compounds:** a `Compound`'s `build(into)` becomes the drawing itself, `(pass) => ({ draw, initAsync })`. `into.pipeline(shaders, from)` becomes `pass.pipe(fill).pipeline(shaders)`.
+- **Pipelines of your own:** drop `out: pass.out` and name the fragment's outputs `color`, `motion` and your own keys.
+
+## Scenes and scope
+
+A host passes `createScene` a [`Scope`](/kit/pipelines/#scope): a root that compiles what is made from it with `root.compile()` and frees it after the scene.
+
+```ts title="0.2"
+export async function createScene(root: TgpuRoot, surface: Surface, { boxes }: { boxes: number }) {
+  const own = owner('The scene was destroyed.');
+  const view = own(cameras.orbit(root, { size: surface, target: [0, 1, 0], distance: 8 }));
+  const light = own(lighting.create(root, { shadow: { extent: 12 } }));
+  const pool = own(meshPool.create(root, { capacity: 1 }));
+  const box = pool.add(meshes.box());
+  const things = own(instances.create(root, pool, { capacity: boxes }));
+  for (let x = 0; x < boxes; x++) things.add(box, { position: [x * 2, 0.5, 0] });
+  const screen = own(targets.create(root, surface, { depth: targets.DEPTH }));
+  const plan = { color: surface, depth: screen.depth, camera: view };
+  const scene = own(passes.create(root, plan).beneath(light.inject()));
+  const renderer = things.renderer();
+  const shown = scene.add(renderer);
+  const cast = light.shadow.add(renderer);
+  await pipelines.compile(own);
+
+  return {
+    frame(frame: Frame) {
+      screen.fit();
+      things.flush();
+      light.shadow.record(frame, cast);
+      scene.record(frame, shown);
+    },
+    destroy: () => own.destroy(),
+  };
+}
+web.host(createScene, { boxes: 3 }, { canvas });
+```
+
+```ts twoslash title="0.3"
+import { cameras, instances, lighting, meshPool, passes, targets } from '@typegpu/kit';
+import type { Frame, Scope, Surface } from '@typegpu/kit';
+import { meshes } from '@typegpu/kit/geometry';
+import * as web from '@typegpu/kit/web';
+declare const canvas: HTMLCanvasElement;
+// ---cut---
+export async function createScene(root: Scope, surface: Surface, { boxes }: { boxes: number }) {
+  const view = cameras.orbit(root, { size: surface, target: [0, 1, 0], distance: 8 });
+  const light = lighting.create(root, { shadow: { extent: 12 } });
+  const pool = meshPool.create(root);
+  const box = pool.add(meshes.box());
+  const things = instances.create(root, pool, { capacity: boxes });
+  for (let x = 0; x < boxes; x++) things.add(box, { position: [x * 2, 0.5, 0] });
+  const { depth } = targets.create(root, surface, { depth: targets.DEPTH });
+  const scene = passes.create(root, { color: surface, depth, camera: view }).pipe(light.inject());
+  const renderer = things.renderer();
+  scene.add(renderer);
+  light.shadow.add(renderer);
+  await root.compile();
+
+  return {
+    frame(frame: Frame) {
+      light.shadow.record(frame);
+      scene.record(frame);
+    },
+  };
+}
+web.host(createScene, { canvas, options: { boxes: 3 } });
+```
+
+- **Host options:** the scene's options move inside, `web.host(createScene, { canvas, options })`. The native `host`, [`useScene`](/kit/native/#a-react-component) and `hosting.stage` change the same way.
+- **`owner`:** make things from `scope(root)` instead of wrapping them in `own(…)`. Give listeners and what another root made to `scope.add(…)`.
+- **After an await:** replace `own.usable()` with a check of `scope.destroyed`. Making something from an ended scope throws, without a message of your own.
+- **Compiling:** `pipelines.compile(own)` becomes `scope.compile()`. With a plain root, `pipelines.compile([…])` still takes a list.
+- **Scene `destroy`:** keep it only for what the root didn't make, such as audio or a timer.
+- **Tests:** call `createScene(scope(root), surface)`.
+- **Pixel ratio on React Native:** `hosted.setMaxPixelRatio(n)` moves to the surface. Call `surface.setMaxPixelRatio(n)` in a closure you `send`, or change `useScene`'s `maxPixelRatio`.
+
+## Frames, targets and history
+
+- **`fit()`:** delete it. [Targets](/kit/targets/) allocate when first read and resize themselves. `fit()` only says whether the size changed since you last asked.
+- **Pairs:** call [`pair.swap()`](/kit/targets/#alternating-targets) without arguments, once the passes that use the pair are recorded.
+- **Gone from targets:** `entries`, `name`, `revision` and `targets.textureOfView`. Keep your own keys, and use [`memo`](/kit/targets/#following-new-textures) to follow a new texture.
+- **History of a picture:** [`history.texture(root, size, spec)`](/kit/history/) holds `now` and `before`. Call `turn()` in the frame that draws it.
+- **History of a buffer:** `history.create` is gone. Give a table [`history: true`](/kit/table/#last-frames-rows), or keep two buffers and fill the accessor with [`history.temporal(now, before)`](/kit/history/#where-last-frames-value-comes-from).
+- **Bindings:** a [shared group](/kit/bindings/#sharing)'s `resolve()` and `groupFor()` become `group()`.
+- **Cameras:** `cameras.pan` needs `fov` in its goal, as do orbit controls with `pan`.
+
+## Lighting and sky
+
+- **Lamps:** replace `points: { table: lamps }` with [`lights: [lighting.points(lamps)]`](/kit/lighting/#point-and-spot-lights). `{ light, count }` goes to `lighting.points` too, for `spot` as well, and `candidates` into its options.
+- **Lamp defaults:** delete `defaults: { ...lighting.WHITE }` and `WHITE_SPOT`. The tables start with those values.
+- **Lamp shadows:** replace the `pointShadow` option with [`lighting.pointShadow(root, lamps, { count })`](/kit/lighting/#point-and-spot-shadows), passed as `lighting.points(lamps, { shadow })`. It has the `cast`, `add` and `record` of `light.pointShadow`.
+- **Shadow casters:** `light.shadow.add(renderer)` returns nothing and `record(frame, options)` takes no casters. `prepare()` is gone; [`redraw`](/kit/lighting/#caching-still-shadows) goes to `record`.
+- **A shadow alone:** `lighting.sunShadow` takes the root first and returns the shadow, not a definition.
+- **Your own light loops:** replace `lighting.local(…).integrate` with [`lighting.points(…).reflected` or `arriving`](/kit/lighting/#lamps-in-a-shader-without-a-lighting).
+- **Occluded skies:** replace the environment's `occluded` with [`sky.ambient`](/kit/environment/#ambient-occlusion), and share the occlusion with the pass.
+- **World position from depth:** replace `shading.reconstructWorldPos` with `cameras.fromEye(eye, ndc, depth) + eye.position`, where `eye` is `cameras.current.$`. `ndc` runs from -1 to 1 with y up.
+
+## Meshes, instances, poses and clips
+
+- **Sizes:** call [`meshPool.create(root)`](/kit/meshes/#mesh-pool) without capacities. `room: { vertices, indices }` reserves space for meshes you add after the first pipeline compiles. `roomFor` and `pool.initAsync` are gone.
+- **Models:** `pool.add` returns a `Model`, for shapes too. Its meshes are in `model.meshes`.
+- **Vertex data:** `extra` is gone. Colours go in the mesh's `colors`. Put [anything else](/kit/meshes/#extra-vertex-attributes) in a buffer you index by vertex.
+- **Rows:** an instance is one row, however many meshes its model has, so `capacity` counts instances. The `mesh` field is `model`.
+- **Per mesh values:** `add` takes no callback per mesh. Edit the mesh's `material` before `pool.add`, or read `pixel.mesh` in the kind's [`material`](/kit/instances/#what-a-kind-can-replace).
+- **Groups:** join models that move as one with `pool.group([body, sword])`.
+- **`flush()`:** passes and [`rows.each`](/kit/rows/) call it. Keep it before other kernels and render bundles, and `flush(frame)` with `history: true`.
+- **Posed kinds:** replace `pose` with [`poses.posed`](/kit/poses/), as in `instances.define('Guard', poses.posed)`, or call `poses.skinned` in `deform`.
+- **`deform`** returns a whole vertex: copy `meshPool.Vertex(vertex)`, change it and return it. It runs in shadows too, so `deformShadow` is gone.
+- **`bounds`** returns a sphere in object space, before the row's transform. World-space bounds cull the wrong instances without an error.
+- **Surfaces:** move a kind's `surface` and `coverage` to the mesh, [`pool.add(mesh, { surface })`](/kit/meshes/#a-surface-of-your-own).
+- **`visible` and `filled`:** write a `scale` of 0 to hide a row, from the CPU, a kernel or `place`.
+- **Levels of detail:** replace `from`, `to` and `fade` on renderers with [`pool.lod(model, coarser, { from, fade })`](/kit/instances/#by-distance) and one renderer with `cull: true`.
+- **`shade`:** pipe it, `renderer.pipe((cfg) => cfg.with(instances.shade, toon))`.
+- **Borrowed rows:** `instances.from` and `impostors.cards` are gone. Add the capacity once and read your buffer in [`place`](/kit/instances/#placed-from-your-own-data), or draw the pool in a drawing of your own.
+- **No replacement:** the renderer options `transmit`, `textured` and `specularAntialiasing`. For untextured meshes, delete the textures from the data before adding it.
+- **Impostors:** pass the pool, [`impostors.create(root, pool, model)`](/kit/impostors/). Pieces name a `model` instead of a `mesh`.
+- **Impostor cards:** add `atlas.model` as an instance, or as a level with `pool.lod(tree, atlas.model, { from: 60 })`. `impostors.define` and `CARD` are gone.
+- **Impostor sampling and phase:** pipe `impostors.sampled('nearest')` into the renderer, and fill `impostors.phase`.
+
+## Particles, text, quads and lines
+
+- **Soft particles:** replace `soft: { depth, reach }` with [`shade: particles.soft(depth, shade, reach)`](/kit/particles/#where-they-meet-the-scene). Draw them in a pass with `depthReadOnly: true` that shares the depth.
+- **2D particles:** replace `dimensions: 2` with a burst's `scatter: [s, s, 0]`.
+- **Pools:** replace `particles.pool` with `particles.create`, and visit it with `rows.each(root, sparks.live(), …)`.
+- **Several looks:** list the particles with `draws: [quads.STRIP, …]` and give each group to `particles.sprites(system, { draws })`.
+- **Trails:** replace `trails.history` and `ribbon` with [`trails.create`](/kit/trails/). `trails.drawOf` takes the length.
+- **Lines and trails from a list** need an indexed draw, such as `trails.drawOf(length)`.
+- **`Seen` structs** of particles, lines, text and splats are gone. Outputs read each module's vertex instead.
+
+## Post-processing
+
+- **Effects:** replace `post.create({ target })` with [`post.create({ format })` and `record(frame, target)`](/kit/post/). `RenderedEffect` and `TargetEffect` are gone.
+- **Turning off:** replace `aa.enable(on)` with an `enabled: () => on` option on `taa`, which `bloom` and `dof` take too.
+- **TAA:** `sharpen` and `disocclusion` have no replacement. Sharpen in a [`post`](/kit/post/) effect of your own.
+- **Depth of field:** [`dof`](/kit/dof/) needs a camera and a depth, so its `distanceAt` is gone.
+- **Occlusion:** `ao.at` becomes `occlusion.at`. `from` is gone, since any camera works, and so is `ao.sampleAt`.
+
+## Simulation
+
+- **Kernels over rows:** replace a compute pipeline that checks `count` and reads `slot` with [`rows.each(root, group, (i) => …)`](/kit/lists/#running-over-a-group), then `dispatch(pass)`. It uploads the table's changes and sizes the dispatch.
+- **Sources:** [`lists`](/kit/lists/), [`grid`](/kit/grid/) and [`picker`](/kit/picker/) take the rows second, `create(root, table.live(), options)`. Don't spread `live()` into the options.
+- **Groups:** replace `live.group(0)`, `live.draw(pass, 0)`, `live.slot(0, k)` and `live.count(0)` with `draw`, `slot` and `count` on `live.groups[0]`.
+- **Appending:** replace `list(group, i)` and `mode: 'append'` with [`append(group, i)`](/kit/lists/#listing-from-your-own-kernel) from any branch, then `finish(pass)`. Every group has room for the whole source, so `capacities` and `overflow` go.
+- **Grid walks:** replace the loops over `RANGES` with [`walk` or `around`, `next` and `neighbour`](/kit/grid/#a-neighbour-walk). Pass `cells.candidates` without calling it.
+- **Grid blocks:** `blocks`, `margin` and `dispatchBlocks` are gone. [Mark and list your own tiles](/kit/grid/#working-in-sorted-order).
+- **GPU state machines:** `machines.create` is gone. Keep a `machines.Row` in your row and call [`machines.step`](/kit/machines/#every-step) in your kernel. Start rows with `machines.start(state, seed)`, set events as bits, and list by state with `lists`.
+- **Coroutines, time:** [`run`](/kit/coroutines/) takes `dt`, not the frame, and `create()` takes no options. Errors leave `run` instead of going to `onError`.
+- **Coroutines, waits:** write `yield* nextFrame()`. Repeat it for `frames(n)`, and replace `wait({ ready })` and `deferred()` with `when(() => ready)`.
+- **Coroutines, children:** replace `child` with `scheduler.start`, cancelled in a `finally`. `status`, `result` and `error` become `done`. `budget` has no replacement: check the time yourself, then wait a frame.
+
+## New in 0.3
+
+[Area lights](/kit/area-lights/), [quads](/kit/quads/), [a studio sky](/kit/skies/#studio), [soft sun shadows](/kit/lighting/#shadows) and [a GPU root for Node scripts](/kit/testing/#in-a-node-script).
+
+See [Project setup](/setup/#versions) for how versions work.

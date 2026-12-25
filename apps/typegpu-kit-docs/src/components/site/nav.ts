@@ -91,6 +91,7 @@ const guides = [
     links: [
       { label: 'Project setup', page: 'setup' },
       { label: 'Platforms', page: 'platforms' },
+      { label: 'Migrating to 0.3', page: 'migrating-to-0-3' },
       { label: 'Migrating to 0.2', page: 'migrating-to-0-2' },
       { label: 'How to read the docs', page: 'how-to-read' },
     ],

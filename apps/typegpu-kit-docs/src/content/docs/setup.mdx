@@ -131,18 +131,7 @@ The [surface page](/kit/web/) draws the first frame on a React Native canvas, an
 
 ## Versions
 
-0.3.0 changes these things that 0.2 programs may rely on:
-
-- [`ao.create`](/kit/ao/) accumulates occlusion across frames by default. Call `reset()` on a camera cut, or pass `temporal: false` to use each frame alone.
-- Sharing the occlusion dims ambient light by itself, so delete the `ambient` hook that read it. `occlusion.at` reads it in your own shaders, and `sky.ambient` replaces the environment's `occluded`.
-- `ao.create` takes any camera, off-axis ones included, so `ao` has no `from`.
-- Area lights go in the lighting's `lights` in place of `areas.inject()`.
-- Point and spot lights are an entry of `lights`, `lighting.points(lamps)`, in place of the `points` option and the `local` loop. `lighting.pointShadow(root, lamps, options)` makes their shadows, which `points` takes as `shadow`.
-- `taa`, `bloom` and `dof` take an `enabled` option, as `ao` and the shadows do. It replaces `aa.enable`.
-- A `post` effect draws into a target with `record(frame, target)` in place of the `target` option.
-- [`splats.reactive`](/kit/splats/) blends, so splats that overlap build up. An `r32float` target for it needs the `float32-blendable` feature; `r8unorm` works everywhere.
-
-From 0.1, start with [Migrating to 0.2](/migrating-to-0-2/), which maps every import and change.
+To upgrade from 0.2, follow [Migrating to 0.3](/migrating-to-0-3/), which lists every rename, removal and changed default. From 0.1, start with [Migrating to 0.2](/migrating-to-0-2/).
 
 Each kit minor runs on the TypeGPU range its peer dependencies name. Patch releases (`0.x.y`) are non-breaking; on `0.x`, minor releases (`0.x.0`) may break or change any module or protocol. Generated WGSL, recorded commands and visual output may change in any release.
 
