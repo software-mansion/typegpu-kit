@@ -7,6 +7,9 @@ const SHORT = 600;
 
 const fences = /^[\s>]*(`{3,}|~{3,})/;
 
+/** The line that leads from a page to its module's card. */
+const toCard = /^In your own code, .*$/m;
+
 /** Each line of `markdown`, and whether it is code. */
 function* linesOf(markdown: string) {
   let fence = '';
@@ -63,7 +66,8 @@ export interface Split {
 /**
  * `pages` with each long one cut at its headings, so a link gives an agent the text it needs and no
  * more: `kit/instances.md` keeps its opening and lists its parts, such as
- * `kit/instances/culling.md`. Links follow their headings. `whole` keeps a page in one file.
+ * `kit/instances/culling.md`. A part without a shader leads to the card, which joins the module to
+ * one. Links follow their headings. `whole` keeps a page in one file.
  */
 export function splitPages(
   pages: ReadonlyMap<string, string>,
@@ -114,6 +118,11 @@ export function splitPages(
           `${path}#${each}`,
           each === own[0] || named.includes(each) ? file : `${file}#${each}`,
         );
+    }
+    const card = toCard.exec(opening)?.[0];
+    for (const part of parts) {
+      if (card && !toCard.test(part.text) && !part.text.includes("'use gpu'"))
+        part.text += `\n\n${card}`;
     }
     return { path, text: opening, parts };
   });

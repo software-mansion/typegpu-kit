@@ -385,7 +385,7 @@ export function convertPage(id: string, source: string, options: PageOptions): C
   };
   const card = (module: string) => {
     const file = options.card(module);
-    return `Every option and member: [${file}](${posix.relative(dirname(path), file)}).`;
+    return `In your own code, with every option and member: [${file}](${posix.relative(dirname(path), file)}).`;
   };
   const openQuote = (indent: string, label: string, directive: boolean) => {
     emit('');
