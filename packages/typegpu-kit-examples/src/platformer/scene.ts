@@ -146,8 +146,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       }
       time.write(frame.time);
       scheduler.run(frame);
-      art.fit();
-      sheet.fit();
 
       coins.table.flush();
       critters.table.flush();

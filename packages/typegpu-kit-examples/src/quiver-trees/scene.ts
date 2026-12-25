@@ -202,7 +202,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
 
     frame(frame: Frame) {
       view.update(frame.dt);
-      screen.fit();
 
       for (const set of instanceSets) set.flush();
       const drawn = values.impostors ? withCards : meshesOnly;

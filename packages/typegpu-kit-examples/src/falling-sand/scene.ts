@@ -86,7 +86,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   const rules = createRules(root, { cells, counts, spark });
 
   const glows = targets.create(root, FIELD, { emission: SAMPLED });
-  glows.fit();
   const emission = passes.create(root, {
     camera: view,
     color: glows.emission,
@@ -104,7 +103,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   });
 
   const screen = targets.create(root, PICTURE, { hdr: SAMPLED });
-  screen.fit();
   const picture = createDrawing(root, { cells, light, densities, seconds });
   const scene = passes.create(root, { camera: view, color: screen.hdr });
   scene.add(picture.drawing, embers.drawing);

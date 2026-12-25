@@ -106,7 +106,6 @@ export async function createScene(
       time.write(frame.time);
       view.update(frame.dt);
       abyss.update(frame.dt);
-      screen.fit();
 
       const compute = frame.encoder.beginComputePass();
       abyss.snow.spawn(compute, frame);

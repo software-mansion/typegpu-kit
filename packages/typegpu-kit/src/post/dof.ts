@@ -654,8 +654,6 @@ function build(root: TgpuRoot, options: Lens, materialize: boolean): Gather {
 
   const follow = () => {
     current = source.output;
-    chain.fit();
-    result?.fit();
   };
 
   const destroy = () => {

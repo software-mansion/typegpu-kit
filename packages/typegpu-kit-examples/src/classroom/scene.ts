@@ -253,7 +253,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
         compute.end();
       }
 
-      screen.fit();
       light.shadow.record(frame, still);
       scene.record(frame, { drawings: values.sunbeams ? dusty : clear });
       if (values.sunbeams) dust.record(frame);

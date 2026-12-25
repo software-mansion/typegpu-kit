@@ -187,7 +187,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       if (steps > 0 || restarting) water.surface(pass);
       render.record(pass);
       pass.end();
-      display.fit();
       final.record(frame, display.ldr.view);
       smooth.record(frame, surface.view(frame));
       alive.capture(frame);

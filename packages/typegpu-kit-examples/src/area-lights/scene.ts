@@ -314,7 +314,6 @@ export async function createScene(
       }
       walk(seconds, frame.dt);
 
-      screen.fit();
       lights.flush();
       people.flush();
       room.flush();

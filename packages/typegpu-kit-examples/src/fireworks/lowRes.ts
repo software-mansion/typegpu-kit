@@ -26,7 +26,8 @@ export function createLowRes(
   const matter = passes.create(root, {
     camera: view,
     color: low.picture,
-    depthTest: low.depth,
+    depth: low.depth,
+    depthReadOnly: true,
     label: 'smoke',
   });
 
@@ -52,7 +53,6 @@ export function createLowRes(
     over,
     /** Draws low-resolution matter over the foreground depth. */
     record(frame: Frame) {
-      low.fit();
       occluders.record(frame);
       matter.record(frame);
     },

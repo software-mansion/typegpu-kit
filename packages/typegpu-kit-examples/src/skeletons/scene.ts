@@ -134,7 +134,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       fire.record(compute, frame, burning, flames.ahead);
       compute.end();
 
-      screen.fit();
       light.shadow.record(frame);
       scene.record(frame);
       glow.record(frame);

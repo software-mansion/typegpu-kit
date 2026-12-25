@@ -214,7 +214,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       label.tick(time);
       view.goal.yaw += frame.dt * DRIFT;
       view.update(frame.dt);
-      screen.fit();
 
       const compute = frame.encoder.beginComputePass();
       const at = pressed ?? pointer;

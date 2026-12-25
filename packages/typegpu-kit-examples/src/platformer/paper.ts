@@ -207,8 +207,6 @@ export function createPaper(root: TgpuRoot, options: { art: Produces<Picture>; s
 
     /** Blurs the shadow masks from the art drawn this frame. */
     record(frame: Frame) {
-      across.fit();
-      down.fit();
       for (const pass of blurs) pass.record(frame);
     },
 

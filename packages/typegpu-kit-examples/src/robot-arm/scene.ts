@@ -454,8 +454,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
 
     frame(frame: Frame) {
       view.update(frame.dt);
-      early.fit();
-      screen.fit();
 
       if (!following) {
         wander(frame.time);

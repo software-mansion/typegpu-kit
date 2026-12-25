@@ -273,7 +273,6 @@ export async function createScene(
 
       contours.record(frame.encoder);
 
-      screen.fit();
       things.flush();
       light.shadow.record(frame);
       scene.record(frame);

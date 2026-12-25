@@ -299,8 +299,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       compute.end();
       lights.capture(frame);
 
-      screen.fit();
-
       lowRes.record(frame);
       lake.record(frame);
       scene.record(frame);

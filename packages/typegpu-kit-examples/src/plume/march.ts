@@ -472,7 +472,6 @@ export function createPlumeMarch(
       dispatch(pass, cellGroups);
     },
     record(frame: Frame) {
-      reduced.fit();
       const marchPass = marching.begin(frame);
       marchPass.setPipeline(kernels.march);
       marchPass.setBindGroup(fluid.matter);

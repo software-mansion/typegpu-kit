@@ -78,8 +78,8 @@ export interface Plan<O extends Outputs = Outputs> {
   readonly clearColor?: ClearColor;
   /** Sets the target that drawings test and write their depth in. Default none. */
   readonly depth?: DepthTarget;
-  /** Tests depth another pass wrote, in place of `depth`, without writing it. Default none. */
-  readonly depthTest?: DepthTarget;
+  /** Tests the `depth` another pass wrote, and keeps it as it is. Default false. */
+  readonly depthReadOnly?: boolean;
   /**
    * Stores how far each pixel's surface moved, as its previous UV position less the current one,
    * in an `rg16float` target. `history.previously` gives the previous position, by running a
@@ -102,7 +102,10 @@ export interface Plan<O extends Outputs = Outputs> {
    * @gpu
    */
   readonly jitter?: (position: d.v4f) => d.v4f;
-  /** Draws depth from 1 at the near plane to 0. Default the camera's `reversed`, or false. */
+  /**
+   * Draws depth from 1 at the near plane to 0, in a pass without `camera`, whose own `reversed`
+   * comes first. Default false.
+   */
   readonly reversed?: boolean;
   /** Pushes depth away from the eye, as shadow maps need. Default none. */
   readonly bias?: { readonly constant?: number; readonly slope?: number };
@@ -418,7 +421,7 @@ export function create<const O extends Outputs = Record<never, never>>(
 ): Pass<O> {
   const { camera, fills = [], active = () => true, label } = plan;
   const channels = channelsOf(plan as Plan);
-  const deep = plan.depth ?? plan.depthTest;
+  const { depth: deep, depthReadOnly = false } = plan;
   const attachments: Attachment[] = [
     ...channels.flatMap(({ target, resolve }) => (resolve ? [target, resolve] : [target])),
     ...(deep ? [deep] : []),
@@ -427,7 +430,7 @@ export function create<const O extends Outputs = Record<never, never>>(
   if (!main) throw new Error('passes: give the pass a target.');
   const region = regionOf(main);
   const { samples = 1, layers = 1 } = isScreen(main) ? {} : main.spec;
-  const backwards = plan.reversed ?? camera?.reversed ?? false;
+  const backwards = camera?.reversed ?? plan.reversed ?? false;
 
   const state: PassState = {
     ...(channels.length && {
@@ -439,7 +442,7 @@ export function create<const O extends Outputs = Record<never, never>>(
       depthStencil: {
         format: deep.format,
         depthCompare: backwards ? 'greater' : 'less',
-        depthWriteEnabled: !plan.depthTest,
+        depthWriteEnabled: !depthReadOnly,
         ...(plan.bias?.constant && { depthBias: plan.bias.constant }),
         ...(plan.bias?.slope && { depthBiasSlopeScale: plan.bias.slope }),
       },
@@ -499,7 +502,7 @@ export function create<const O extends Outputs = Record<never, never>>(
       ...(label && { label: groups ? `${label} ${at}` : label }),
       colorAttachments,
       ...(deep && {
-        depthStencilAttachment: plan.depthTest
+        depthStencilAttachment: depthReadOnly
           ? {
               view: deep.layers[at],
               depthReadOnly: true,

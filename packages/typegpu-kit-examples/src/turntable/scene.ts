@@ -317,7 +317,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Tur
       const dt = Math.min(frame.dt, 0.05);
       shown = Math.min(1, shown + dt * 0.9);
       view.update(dt);
-      screen.fit();
 
       const { foot, height, up } = standing.fit;
       studioUni.write({

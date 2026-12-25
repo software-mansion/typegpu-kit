@@ -318,8 +318,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     frame(frame: Frame) {
       if (values.auto) drift(frame.dt * DRIFT_SPEED * Math.cos(frame.time * DRIFT_SWING));
       view.update(frame.dt);
-      screen.fit();
-      early.fit();
       if (values.auto) haunting ??= scheduler.start(ghost());
       else stopGhost();
       scheduler.run(frame);

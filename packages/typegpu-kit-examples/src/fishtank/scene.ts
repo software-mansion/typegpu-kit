@@ -176,7 +176,6 @@ export function createScene(root: TgpuRoot, surface: Surface, options: SceneOpti
 
       time.write(frame.time);
       view.update(frame.dt);
-      screen.fit();
 
       food.table.flush();
       if (!sim.paused) vent(frame.dt);

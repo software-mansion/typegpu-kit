@@ -114,7 +114,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
 
     frame(frame: Frame) {
       view.update(frame.dt);
-      screen.fit();
 
       if (values.wind !== 0) {
         travelled += frame.dt * values.wind * GUSTS;

@@ -146,8 +146,6 @@ export function createLook(
 
     /** Draws the frame. The shadows hold unless something `stirred`. */
     record(frame: Frame, stirred: boolean) {
-      early.fit();
-      screen.fit();
       light.shadow.record(frame, { redraw: () => stirred });
       prepass.record(frame);
       occlusion.record(frame);

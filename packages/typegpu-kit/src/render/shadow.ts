@@ -458,7 +458,6 @@ export function depthLayers(root: TgpuRoot, options: DepthLayersOptions) {
     },
   };
   const map = targets.create(root, square, { depth: { format, sampled: true, layers } });
-  map.fit();
   const sampled = () => map.depth.output.createView(d.textureDepth2dArray()).$name(name);
   const texture = { output: sampled() };
   const part = options.resizable ? shadowMap.bind({ map: texture }) : undefined;
@@ -489,7 +488,6 @@ export function depthLayers(root: TgpuRoot, options: DepthLayersOptions) {
       if (next === size) return false;
       checkSize(root, next);
       size = next;
-      map.fit();
       texture.output = sampled();
       return true;
     },

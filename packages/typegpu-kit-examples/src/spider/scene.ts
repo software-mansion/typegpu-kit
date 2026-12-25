@@ -280,7 +280,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       vec3.set(ringAt, walker.goal[0], walker.goal[1] + RING_LIFT, walker.goal[2]);
       things.write(marker, marked);
 
-      screen.fit();
       things.flush();
       light.shadow.record(frame);
       scene.record(frame);

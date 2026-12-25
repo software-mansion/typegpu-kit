@@ -472,7 +472,6 @@ export function createAreaSmooth(root: TgpuRoot, options: AreaShadowOptions, sha
 
     /** Keeps the textures that shading binds while no shadow draws. */
     rest() {
-      maps.fit();
       fresh = true;
     },
 

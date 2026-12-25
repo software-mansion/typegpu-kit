@@ -239,7 +239,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
         sky.bake(frame, sources[values.sky]);
         dirty = false;
       }
-      screen.fit();
       pieces.flush();
       light.shadow.record(frame);
       scene.record(frame);

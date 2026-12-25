@@ -177,7 +177,6 @@ export async function createScene(
         }
         pass.end();
       }
-      screen.fit();
       view.update(frame.dt);
       scene.record(frame);
       air.record(frame);

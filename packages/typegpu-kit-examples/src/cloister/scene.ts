@@ -230,7 +230,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       walls.flush();
       glass.flush();
 
-      screen.fit();
       light.pointShadow.record(frame, STILL);
       scene.record(frame);
       aa.record(frame);

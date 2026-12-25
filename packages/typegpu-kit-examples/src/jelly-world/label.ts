@@ -9,7 +9,6 @@ const PERCENT = { em: 140, x: 340, y: 138 };
 /** The slider's value as text, drawn into a texture only when it changes. */
 export function createLabel(root: TgpuRoot, font: Font) {
   const page = targets.create(root, SIZE, { ink: { format: 'rgba8unorm', sampled: true } });
-  page.fit();
   const tags = text.create(root, font, { capacity: 2, length: 3, place: text.screen });
   const paint = passes.create(root, { color: page.ink });
   paint.add(tags.drawing);

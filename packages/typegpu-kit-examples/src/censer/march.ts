@@ -361,8 +361,6 @@ export function createMarch(
     },
     /** Marches the smoke at the reduced size, then lays it over the picture into `output`. */
     record(frame: Frame) {
-      reduced.fit();
-      output.fit();
       const marchPass = marching.begin(frame);
       marchPass.setPipeline(kernels.march);
       marchPass.setBindGroup(smoke.matter);

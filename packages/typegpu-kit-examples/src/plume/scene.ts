@@ -428,7 +428,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Plu
       }
 
       view.update(dt);
-      screen.fit();
       rotate(dt);
       fluid.params.patch({ pulse, time, spin: d.vec3f(spin[0]!, spin[1]!, spin[2]!) });
       air.params.patch({ time });

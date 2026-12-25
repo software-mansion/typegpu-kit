@@ -205,7 +205,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       look.yaw += (goal.yaw - look.yaw) * turning;
       look.pitch += (goal.pitch - look.pitch) * turning;
       aim();
-      screen.fit();
       const dt = Math.min(frame.dt, LONGEST_STEP);
       waves.step.patch({ time: START + frame.time, dt });
       const drifted = frame.time * DRIFT.speed;

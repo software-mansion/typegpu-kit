@@ -432,7 +432,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       levels.capture(frame);
       if (followed !== picker.none) following.capture(frame);
 
-      screen.fit();
       light.shadow.record(frame);
       scene.record(frame);
       glow.record(frame);

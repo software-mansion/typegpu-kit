@@ -157,7 +157,6 @@ export async function createScene(
 
       view.goal.yaw += DRIFT * frame.dt;
       view.update(frame.dt);
-      screen.fit();
 
       const steps = sim.update(frame.dt * values.speed);
       const seconds = sim.time + sim.ahead;

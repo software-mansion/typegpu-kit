@@ -324,7 +324,6 @@ export function create(root: TgpuRoot, options: Options): Bloom {
 
   const fitted = () => {
     picture = source.output;
-    chain.fit();
     return chain.glow.levels;
   };
 

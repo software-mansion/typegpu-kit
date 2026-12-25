@@ -342,7 +342,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       rain.compact(compute, sim.ahead);
       compute.end();
 
-      screen.fit();
       light.shadow.record(frame);
       light.pointShadow.record(frame);
       scene.record(frame);

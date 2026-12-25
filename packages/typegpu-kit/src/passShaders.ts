@@ -52,7 +52,7 @@ const vertexShell = tgpu.vertexFn as unknown as Shell<
 >;
 const fragmentShell = tgpu.fragmentFn as unknown as Shell<
   TgpuFragmentFn<Record<string, d.BaseData>, Record<string, d.AnyWgslData>>,
-  Values & { readonly position: d.v4f; readonly now: d.v4f; readonly before: d.v4f }
+  Values & { readonly position: d.v4f; readonly clip_now: d.v4f; readonly clip_before: d.v4f }
 >;
 
 /** Builds the stages and state that `createRenderPipeline` takes to draw `shaders` into a pass. */
@@ -103,7 +103,7 @@ export function stagesOf<V extends VertexStruct, P>(
           ? d.interpolate('linear', schema as d.F32)
           : schema;
   }
-  if (moving) between.now = between.before = d.vec4f;
+  if (moving) between.clip_now = between.clip_before = d.vec4f;
 
   const here = tgpu.fn(at);
   const previous = history.previously(here);
@@ -122,8 +122,8 @@ export function stagesOf<V extends VertexStruct, P>(
     for (const key of tgpu.unroll(own)) out[key] = std.copy((corner as Record<string, never>)[key]);
     if (moving) {
       // Motion goes without the jitter, which would show as movement
-      out.now = std.copy(corner.position);
-      out.before = previous(input.vertexIndex, input.instanceIndex).position;
+      out.clip_now = std.copy(corner.position);
+      out.clip_before = previous(input.vertexIndex, input.instanceIndex).position;
     }
     return out;
   }).$name('vertex');
@@ -169,7 +169,7 @@ export function stagesOf<V extends VertexStruct, P>(
     const pixel = pixelOf(corner);
     const out = Out();
     if (colored) out.color = colorOf(pixel);
-    if (moving) out.motion = d.vec4f(uvOf(input.before) - uvOf(input.now), 0, 0);
+    if (moving) out.motion = d.vec4f(uvOf(input.clip_before) - uvOf(input.clip_now), 0, 0);
     for (const extra of tgpu.unroll(extras)) out[extra.key] = extra.write(colorOf(pixel), corner);
     if (depthOf !== undefined) {
       const deep = depthOf(pixel);

@@ -146,7 +146,6 @@ export function createLake(root: TgpuRoot, { view, light, size, time, noise }: L
     water,
     /** Draws the reflection before the scene samples it. */
     record(frame: Frame) {
-      mirror.fit();
       reflection.record(frame);
     },
     initAsync: () => reflection.initAsync(),

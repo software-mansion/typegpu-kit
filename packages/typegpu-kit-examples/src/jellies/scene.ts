@@ -237,7 +237,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     frame(frame: Frame) {
       sway(frame.dt);
       view.update(frame.dt);
-      screen.fit();
 
       time.write(elapsed);
       settleStir(frame.dt);

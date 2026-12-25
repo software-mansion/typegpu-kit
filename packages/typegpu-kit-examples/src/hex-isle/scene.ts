@@ -200,12 +200,10 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
 
       isle.pieces.flush();
       houses.flush();
-      screen.fit();
       light.shadow.record(frame);
 
       const blurring = values.focus !== 'off';
       if (blurring) {
-        early.fit();
         prepass.record(frame);
       }
       scene.record(frame);

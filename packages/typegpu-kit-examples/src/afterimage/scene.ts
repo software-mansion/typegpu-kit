@@ -181,7 +181,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       last.yaw = goal.yaw;
       last.pitch = goal.pitch;
       last.distance = goal.distance;
-      screen.fit();
       view.update(frame.dt);
       light.shadow.record(frame);
       scene.record(frame);
@@ -191,7 +190,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       }
       if (values.shafts) air.record(frame);
       if (values.bloom) glow.record(frame);
-      signal.fit();
       trail.halfLife = values.feedback ? values.persistence : 0;
       trail.bloom = values.bloom ? 0.22 : 0;
       echo.record(frame, trail);

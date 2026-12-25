@@ -118,7 +118,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
 
     frame(frame: Frame) {
       view.update(frame.dt);
-      screen.fit();
 
       feed.update(frame);
       live.update(frame);

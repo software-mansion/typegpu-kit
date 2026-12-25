@@ -566,7 +566,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Spl
       time += dt;
       stepWalk(dt, activeCollider());
       syncCamera();
-      screen.fit();
 
       const mode = EFFECTS.indexOf(values.effect);
       dissolve += ((mode === 5 ? 1 : 0) - dissolve) * clock.ease(dt, 2.5);

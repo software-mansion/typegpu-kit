@@ -183,8 +183,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       swell();
 
       view.update(frame.dt);
-      screen.fit();
-      early.fit();
       blocks.update(frame);
       shards.chips.flush();
 
