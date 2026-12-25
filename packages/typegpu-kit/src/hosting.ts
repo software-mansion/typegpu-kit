@@ -16,7 +16,7 @@ import type { TgpuRoot } from 'typegpu';
 import { animate, type Animation, type Schedule } from './animate.ts';
 import { create as createFrames, type Frame, type Frames } from './frames.ts';
 import { defined, emptyHolder, freeEach, owned, settles } from './owned.ts';
-import { scope, type Scope } from './scope.ts';
+import { scope, type Cleanup, type Scope } from './scope.ts';
 import type { Surface } from './targets.ts';
 
 /**
@@ -162,12 +162,6 @@ export interface Hosted<S extends Scene, Canvas extends Surface = Surface> exten
   resume(): void;
 }
 
-/**
- * What a host's `attach` may return to free with the scene: a cleanup function or an object
- * with `destroy()`.
- */
-export type Detach = (() => void) | { destroy(): void };
-
 /** Adds a paused state to a surface. `animate` runs no frames while it is paused. */
 export type Pausing = Surface & { readonly paused: boolean };
 
@@ -237,7 +231,7 @@ export interface HostOptions<
    * what it returns with the scene. Default none.
    * @cpu
    */
-  readonly attach?: (stage: Stage<S, Canvas>) => Detach | void;
+  readonly attach?: (stage: Stage<S, Canvas>) => Cleanup | void;
   /**
    * Starts the surface paused, so frames wait until `resume`. Default false.
    */
@@ -474,7 +468,7 @@ export async function mount<Options, S extends Scene, Canvas extends Pausing>(
   }
 }
 
-function detachOf(held: Detach | void): (() => void) | undefined {
+function detachOf(held: Cleanup | void): (() => void) | undefined {
   if (held === undefined) return undefined;
   if (typeof held === 'function') return held;
   if (held !== null && typeof held === 'object' && typeof held.destroy === 'function') {

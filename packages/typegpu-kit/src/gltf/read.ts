@@ -8,7 +8,7 @@ import type {
   TexturesData,
 } from '../render/meshPool.ts';
 import type { ChannelData, ClipData } from '../render/clips.ts';
-import { move, type JointData, type SkinData } from '../render/skins.ts';
+import { inverted, invertible, move, type JointData, type SkinData } from '../render/skins.ts';
 import type { Draco } from './draco.ts';
 import {
   checkExtensions,
@@ -744,7 +744,9 @@ function skeletonOf(file: File, nodes: readonly Posed[]) {
     // Skins of one rig can bind in spaces of their own, as quantized meshes do. A joint both have
     // tells how one space maps to the other, and then every joint they share has to agree
     const ownOf = (joint: number) => own[listed.indexOf(joint)];
-    const pair = [...binds].find(([joint, bind]) => invertible(bind) && invertible(ownOf(joint)));
+    const pair = [...binds].find(
+      ([joint, bind]) => listed.includes(joint) && invertible(bind) && invertible(ownOf(joint)),
+    );
     const found = pair ? mat4d.multiply(mat4d.inverse(pair[1]), ownOf(pair[0])) : IDENTITY;
     const space = near(found, IDENTITY) ? IDENTITY : found;
     for (const [k, joint] of listed.entries()) {
@@ -775,7 +777,7 @@ function skeletonOf(file: File, nodes: readonly Posed[]) {
     const bind = binds.get(index);
     return bind
       ? mat4d.multiply(bind, mat4d.inverse(turn))
-      : invert(world, `Node ${nameOf(node, index)}'s transform`);
+      : inverted(world, `Node ${nameOf(node, index)}'s transform`);
   });
   const joints = order.map(({ node, index, parent }, k): JointData => ({
     name: nameOf(node, index),
@@ -807,18 +809,11 @@ function skeletonOf(file: File, nodes: readonly Posed[]) {
       // Undo the joint's rest transform and inverse bind, so posing it at rest puts the mesh back
       const joint = indexOf.get(at)!;
       const { name } = joints[joint];
-      const hanging = mat4d.multiply(invert(placed.get(at)!.world, `Joint ${name}`), world);
-      const unbind = invert(inverses[joint], `Joint ${name}'s inverse bind`);
+      const hanging = mat4d.multiply(inverted(placed.get(at)!.world, `Joint ${name}`), world);
+      const unbind = inverted(inverses[joint], `Joint ${name}'s inverse bind`);
       return { world: mat4d.multiply(unbind, hanging), joints: joint };
     },
   };
-}
-
-/** Whether a matrix can be inverted, however small it scales. */
-function invertible(m: Matrix | undefined) {
-  if (!m) return false;
-  const axes = [0, 4, 8].map((at) => Math.hypot(m[at], m[at + 1], m[at + 2]));
-  return Math.abs(mat4d.determinant(m)) > 1e-12 * axes[0] * axes[1] * axes[2];
 }
 
 /** Whether two affine matrices agree to 1e-4 of each row, so a flat axis can't hide a change. */
@@ -1063,8 +1058,3 @@ function unit(v: Float64Array, fallback: Float64Array) {
 
 const triple = (v: ArrayLike<number>): [number, number, number] => [v[0], v[1], v[2]];
 const quad = (v: ArrayLike<number>): [number, number, number, number] => [v[0], v[1], v[2], v[3]];
-
-function invert(m: Matrix, what: string) {
-  if (!(Math.abs(mat4d.determinant(m)) > 1e-30)) throw new Error(`${what} can't be inverted.`);
-  return mat4d.inverse(m);
-}

@@ -1,8 +1,7 @@
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot, type TgpuUniform } from 'typegpu';
 import * as cameras from './cameras.ts';
 import type { Outcome } from './frames.ts';
-import { checkDispatch } from './dispatchLimit.ts';
-import type { Inject } from './inject.ts';
+import { checkDispatch, type Inject } from './inject.ts';
 import * as pipelines from './pipelines.ts';
 import { create as createReadback, type Readback } from './readback.ts';
 import * as rows from './rows.ts';

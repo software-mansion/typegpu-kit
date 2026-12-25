@@ -159,6 +159,12 @@ type GpuMembers<T extends AnyTableDef> = Omit<
 /** Gives the whole row type as read by shaders, for helpers that take a row value. */
 export type RowOf<T extends AnyTableDef> = d.InferGPU<d.WgslStruct<HostOf<T> & DeviceOf<T>>>;
 
+function checkCapacity(capacity: number) {
+  if (!Number.isInteger(capacity) || capacity < 1 || capacity > MAX_CAPACITY) {
+    throw new RangeError(`A table's capacity must be an integer in [1, 2^20], got ${capacity}.`);
+  }
+}
+
 /**
  * Creates an array schema for host or device rows, for a buffer or history you manage. Throws if
  * capacity is not an integer in [1, 2^20] or the selected part has no fields.
@@ -173,9 +179,7 @@ export function rows<T extends AnyTableDef, P extends 'host' | 'device'>(
   part: P,
   capacity: number,
 ): RowArray<P extends 'host' ? HostOf<T> : DeviceOf<T>> {
-  if (!Number.isInteger(capacity) || capacity < 1 || capacity > MAX_CAPACITY) {
-    throw new RangeError(`A table's capacity must be an integer in [1, 2^20], got ${capacity}.`);
-  }
+  checkCapacity(capacity);
   const schema = def['~parts'][part];
   if (!schema) throw new Error(`The table '${def['~parts'].name}' has no ${part} part.`);
   return d.arrayOf(schema, capacity);
@@ -494,9 +498,9 @@ export interface Table<T extends AnyTableDef> extends Rows<T>, Disposable {
   idAt(slot: number): RowId<T>;
   /**
    * Uploads changes since the last flush with `queue.writeBuffer`, which land before the next
-   * submit. A dispatch over `live()` does this too, so call it only for a table that no dispatch
-   * visits before the submit. A `HistoryTable` takes the frame or its encoder and throws without
-   * one.
+   * submit. A dispatch over `live()` does this too, and so does a loop made from the table's scope,
+   * so call it only for a table on a plain root that no dispatch visits before the submit. A
+   * `HistoryTable` takes the frame or its encoder and throws without one.
    */
   flush(target?: Frame | TgpuCommandEncoder): void;
   /** Destroys the storage buffers. */
@@ -640,9 +644,7 @@ export function create<T extends AnyTableDef>(
   options: Options<T>,
 ): Table<T> {
   const { capacity, history = false } = options;
-  if (!Number.isInteger(capacity) || capacity < 1 || capacity > MAX_CAPACITY) {
-    throw new RangeError(`A table's capacity must be an integer in [1, 2^20], got ${capacity}.`);
-  }
+  checkCapacity(capacity);
 
   const slotBits = slotBitsOf(capacity);
   const slotMask = (1 << slotBits) - 1;

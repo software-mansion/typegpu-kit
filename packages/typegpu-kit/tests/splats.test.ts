@@ -6,7 +6,7 @@ import type * as images from '../src/images.ts';
 import * as passes from '../src/passes.ts';
 import * as pipelines from '../src/pipelines.ts';
 import * as splats from '../src/render/splats.ts';
-import { floatToHalf } from '../src/render/splats/readers.ts';
+import { floatToHalf } from '../src/render/half.ts';
 import * as table from '../src/table.ts';
 import * as targets from '../src/targets.ts';
 import { recordingRoot } from '../src/testing.ts';

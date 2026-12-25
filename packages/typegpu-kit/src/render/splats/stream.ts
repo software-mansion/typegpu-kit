@@ -12,6 +12,7 @@ import type * as cameras from '../../cameras.ts';
 import * as frames from '../../frames.ts';
 import type { Frame } from '../../frames.ts';
 import type * as images from '../../images.ts';
+import { checkStorage } from '../../inject.ts';
 import { join } from '../../scope.ts';
 import { closePictures, decodeUtf8, loadSogUnit, openSog, validateSog } from './readers.ts';
 import {
@@ -458,11 +459,8 @@ export function createStreamState(
   const capacity = maxBlocks * THREADS;
   const limits = root.device.limits;
   const limit = Math.min(limits.maxStorageBufferBindingSize, limits.maxBufferSize);
-  if (capacity * d.sizeOf(ProjectedSplat) > limit) {
-    throw new RangeError(
-      `splats.stream: ${capacity} projected slots exceed the device storage limit (${limit} B). Lower capacity.`,
-    );
-  }
+  const projectedBytes = capacity * d.sizeOf(ProjectedSplat);
+  checkStorage(root, 'splats.stream', `${capacity} projected splats`, projectedBytes);
   const maxPoolPages = Math.floor(limit / (Math.max(40, shWords * 4) * PAGE_SIZE));
   const minPages = Math.max(
     coarsestPages + maxRefinePages,

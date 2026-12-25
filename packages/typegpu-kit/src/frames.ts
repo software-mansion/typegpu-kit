@@ -150,14 +150,10 @@ export function steady(source: SizeSource): SizeSource {
  */
 export function uploadGuard(message: string) {
   const read = new WeakSet<object>();
-  return (uploads: boolean, pass?: TgpuComputePass, encoder = active?.encoder) => {
-    if (uploads && ((encoder && read.has(encoder)) || (pass && read.has(pass)))) {
-      throw new Error(message);
-    }
-    if (pass) {
-      read.add(pass);
-      if (encoder) read.add(encoder);
-    }
+  return (pass: TgpuComputePass, encoder: TgpuCommandEncoder) => {
+    if (read.has(encoder) || read.has(pass)) throw new Error(message);
+    read.add(pass);
+    read.add(encoder);
   };
 }
 

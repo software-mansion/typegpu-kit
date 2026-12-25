@@ -40,8 +40,6 @@ import { join } from './scope.ts';
 import { opening, untimedFrame, type Timed } from './profiler.ts';
 import type { Attachable, ColorFormat, DepthFormat, SizeSource, Spec, Surface } from './targets.ts';
 
-export { reversed };
-
 export type VertexStruct = d.WgslStruct<{ position: d.Vec4f }>;
 
 export type Screen = Pick<Surface, 'format' | 'view'> &

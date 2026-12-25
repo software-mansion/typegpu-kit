@@ -118,7 +118,7 @@ export const screen = (position: d.v3f, offset: d.v2f): d.v4f => {
   'use gpu';
   const view = passes.viewport.$;
   const pixel = position.xy + d.vec2f(offset.x, -offset.y) * view.pixelRatio;
-  const z = passes.reversed.$ ? 1 - position.z : position.z;
+  const z = cameras.reversed.$ ? 1 - position.z : position.z;
   return d.vec4f((pixel / view.size) * d.vec2f(2, -2) + d.vec2f(-1, 1), z, 1);
 };
 

@@ -58,6 +58,7 @@ import {
   type TgpuUniform,
 } from 'typegpu';
 import * as cameras from '../cameras.ts';
+import { checkStorage } from '../inject.ts';
 import * as passes from '../passes.ts';
 import * as pipelines from '../pipelines.ts';
 import * as sorter from '../sorter.ts';
@@ -466,16 +467,6 @@ function makeShEvaluator(
   };
 }
 
-function checkStorageLimit(root: TgpuRoot, bytes: number, what: string) {
-  const { maxStorageBufferBindingSize, maxBufferSize } = root.device.limits;
-  const limit = Math.min(maxStorageBufferBindingSize, maxBufferSize);
-  if (bytes > limit) {
-    throw new RangeError(
-      `splats: ${what} (${bytes} B) exceeds device storage buffer limit (${limit} B). Request more of maxStorageBufferBindingSize and maxBufferSize in \`requiredLimits\`, or lower count, capacity or SH degree.`,
-    );
-  }
-}
-
 /** Shared projected splats, sort, visible count and indirect draw for one colour pass. */
 function buildColor(
   root: TgpuRoot,
@@ -599,7 +590,7 @@ function buildGroup(
     runs += Math.ceil(m.capacity / THREADS);
   }
   const bytes = (runs * (THREADS + 1) + members.length) * d.sizeOf(ProjectedSplat);
-  checkStorageLimit(root, bytes, `projected buffer (${capacity})`);
+  checkStorage(root, 'splats', `${capacity} projected splats`, bytes);
 
   const colors = new Set<{
     readonly into: passes.Pass;
@@ -710,11 +701,8 @@ interface Source {
     readonly count: () => number;
     readonly version: () => number;
   };
-  /** Table rows: a live list's count and slots, or the rows alive and their CPU span. */
-  readonly gpuCount?: () => number;
-  readonly listIndex?: (i: number) => number;
-  readonly gpuAlive?: (i: number) => boolean;
-  readonly cpuSpan?: () => number;
+  /** The table rows or list to draw, for a cloud over a table. */
+  readonly rows?: Live;
   readonly destroy: () => void;
 }
 
@@ -729,7 +717,13 @@ function buildCloud(
   hooks: Hooks,
   warmables: readonly pipelines.Warmable[] = [],
 ): Splats {
-  const { capacity, readSplat, evalSh, stream: pool, listIndex, gpuCount, gpuAlive } = source;
+  const { capacity, readSplat, evalSh, stream: pool } = source;
+  const {
+    count: gpuCount,
+    slot: listIndex,
+    alive: gpuAlive,
+    span,
+  }: Partial<Live> = source.rows ?? {};
   const { edit, editChunk, shade, untone, label, antialias } = hooks;
   // Comptime switches: a shader prunes the branches of hooks a cloud leaves out
   const isStream = pool !== undefined;
@@ -741,8 +735,7 @@ function buildCloud(
   const settingsUni = root.createUniform(Settings, { ...defaults, ...hooks.settings });
   const blocksRead = pool?.blocks.as('readonly');
   // Splats a pass may read: whole blocks of a stream, else the rows the CPU knows are in use
-  const active = () =>
-    pool ? pool.count() * THREADS : Math.min(capacity, source.cpuSpan?.() ?? capacity);
+  const active = () => (pool ? pool.count() * THREADS : Math.min(capacity, span?.() ?? capacity));
   let destroyed = false;
 
   const live = hasEdit || hasEditChunk || hasShade || hasUntone || hasList || hasGpuAlive;
@@ -1155,13 +1148,11 @@ function buildCloud(
 export function create(root: TgpuRoot, source: Data, options: Options = {}): Splats {
   const { count, degree, source: internal } = source;
   const shWords = SH_WORDS[degree];
-  checkStorageLimit(
-    root,
-    (count + Math.ceil(count / THREADS)) * d.sizeOf(PackedSplat),
-    `splat buffer (${count} splats)`,
-  );
-  checkStorageLimit(root, count * shWords * 4, `SH buffer (${count} splats, degree ${degree})`);
-  checkStorageLimit(root, count * d.sizeOf(ProjectedSplat), `projected buffer (${count} splats)`);
+  const splatBytes = (count + Math.ceil(count / THREADS)) * d.sizeOf(PackedSplat);
+  checkStorage(root, 'splats.create', `${count} splats`, splatBytes);
+  checkStorage(root, 'splats.create', `degree ${degree} harmonics`, count * shWords * 4);
+  const projectedBytes = count * d.sizeOf(ProjectedSplat);
+  checkStorage(root, 'splats.create', `${count} projected splats`, projectedBytes);
 
   const chunks = Math.ceil(count / THREADS);
   const enc = root.createCommandEncoder();
@@ -1235,12 +1226,7 @@ export function from<T extends AnyTableDef>(
       },
       evalSh: makeShEvaluator(undefined, 0),
       live: () => live,
-      ...(list
-        ? { gpuCount: list.count, listIndex: list.slot }
-        : {
-            ...(live.span && { cpuSpan: live.span }),
-            ...(live.alive && { gpuAlive: live.alive }),
-          }),
+      rows: list ?? live,
       destroy() {},
     },
     {

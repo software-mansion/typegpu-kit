@@ -397,7 +397,7 @@ const areaLoop = (
 };
 
 /**
- * Creates area lights from the rows of a table of `areaLights.AreaLight`, which you flush and
+ * Creates area lights from the rows of a table of `areaLights.AreaLight`, which you
  * destroy. Give them to a lighting as `lights: [areas]`, and `shading.shade` adds them to the sun and
  * point lights.
  *

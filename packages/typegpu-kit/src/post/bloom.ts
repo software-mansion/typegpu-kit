@@ -197,7 +197,7 @@ export const threshold = (color: d.v3f) => {
  * Halves the top-left `region` texels of a picture with 13 taps, weighing down single bright pixels
  * that would flicker. The first step of a glow of your own.
  */
-export const first = (source: Picture, linear: d.sampler, region: d.v2f, uv: d.v2f) => {
+const first = (source: Picture, linear: d.sampler, region: d.v2f, uv: d.v2f) => {
   'use gpu';
   const box = boxes(source, linear, region, uv);
   const sum =
@@ -211,7 +211,7 @@ export const first = (source: Picture, linear: d.sampler, region: d.v2f, uv: d.v
 };
 
 /** Halves the top-left `region` texels of a level with 13 taps. */
-export const down = (source: Picture, linear: d.sampler, region: d.v2f, uv: d.v2f) => {
+const down = (source: Picture, linear: d.sampler, region: d.v2f, uv: d.v2f) => {
   'use gpu';
   const box = boxes(source, linear, region, uv);
   const corners = box.topLeft + box.topRight + box.bottomLeft + box.bottomRight;
@@ -220,7 +220,7 @@ export const down = (source: Picture, linear: d.sampler, region: d.v2f, uv: d.v2
 };
 
 /** Spreads a level over the one twice its size, with taps `r` texels apart. Draw it with `blend.add`. */
-export const up = (source: Picture, linear: d.sampler, region: d.v2f, uv: d.v2f, r: number) => {
+const up = (source: Picture, linear: d.sampler, region: d.v2f, uv: d.v2f, r: number) => {
   'use gpu';
   const edges =
     tap(source, linear, region, uv, -r, 0) +

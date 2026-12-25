@@ -51,14 +51,23 @@ export function jointNamed(skin: SkinData, name: string): number {
 }
 
 /**
- * The inverse of `m`, whose determinant must not be zero relative to its axes.
+ * Whether `m` can be inverted, however small it scales.
+ *
+ * @hidden
+ */
+export function invertible(m: ArrayLike<number>) {
+  const axes = [0, 4, 8].map((c) => Math.hypot(m[c], m[c + 1], m[c + 2]));
+  const least = 1e-12 * axes[0] * axes[1] * axes[2] * Math.abs(m[15]);
+  return Math.abs(mat4d.determinant(m)) > least;
+}
+
+/**
+ * The inverse of `m`, or an error that names `what` it is.
  *
  * @hidden
  */
 export function inverted(m: ArrayLike<number>, what: string) {
-  const axes = [0, 4, 8].map((c) => Math.hypot(m[c], m[c + 1], m[c + 2]));
-  const least = 1e-12 * axes[0] * axes[1] * axes[2] * Math.abs(m[15]);
-  if (!(Math.abs(mat4d.determinant(m)) > least)) throw new Error(`${what} can't be inverted.`);
+  if (!invertible(m)) throw new Error(`${what} can't be inverted.`);
   return mat4d.inverse(m);
 }
 

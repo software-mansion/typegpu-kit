@@ -942,7 +942,7 @@ export function create<S extends Schema = typeof Particle>(
         flowing.over = 0;
       }
       if (pending.length === inFlight) return;
-      guard(true, pass, frame.encoder);
+      guard(pass, frame.encoder);
       if (inFlight)
         throw new Error('particles: settle the previous spawn before uploading more bursts.');
       const count = total;

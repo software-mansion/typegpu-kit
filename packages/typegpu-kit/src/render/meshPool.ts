@@ -11,6 +11,7 @@ import {
   type TgpuRoot,
 } from 'typegpu';
 import { mat4d } from 'wgpu-matrix';
+import { floatToHalf } from './half.ts';
 import { octDecode, octEncode, type Material, type Point, type Shaded } from './shading.ts';
 import { ordered, orderedOnCpu, unordered } from './ordered.ts';
 import * as workgroup from '../workgroup.ts';
@@ -302,7 +303,7 @@ export interface MeshPool extends Disposable {
 }
 
 /** The most levels of detail a model has. */
-export const LODS = 4;
+const LODS = 4;
 /** The most meshes, models and parts a pool holds, which the top byte of an instance index names. */
 export const MOST = 256;
 
@@ -332,7 +333,7 @@ const influences = tgpu.accessor(d.arrayOf(d.vec2u), empty);
 const extents = tgpu.accessor(d.arrayOf(d.u32), empty);
 
 /** This schema holds a part's material, its mesh and the distances its level spans. */
-export const PartData = d
+const PartData = d
   .struct({
     color: d.vec3f,
     roughness: d.f32,
@@ -381,27 +382,6 @@ const CHALK: Factors = {
   opacity: 1,
 };
 
-const half = (() => {
-  const float = new Float32Array(1);
-  const bits = new Uint32Array(float.buffer);
-
-  return (value: number) => {
-    float[0] = value;
-    const x = bits[0];
-    const sign = (x >>> 16) & 0x8000;
-    const exponent = ((x >>> 23) & 0xff) - 112;
-    const mantissa = x & 0x7fffff;
-
-    if (exponent >= 31) return sign | 0x7c00;
-    if (exponent <= 0) {
-      if (exponent < -10) return sign;
-      return sign | ((((mantissa | 0x800000) >>> (1 - exponent)) + 0x1000) >>> 13);
-    }
-
-    return sign | ((exponent << 10) + ((mantissa + 0x1000) >>> 13));
-  };
-})();
-
 const snorm16 = (value: number) =>
   Math.floor(0.5 + 32767 * Math.min(Math.max(value, -1), 1)) & 0xffff;
 
@@ -443,7 +423,7 @@ const isColored = ({ colors: own }: MeshData) =>
 const WHITE = 0x3c003c00;
 
 function packColors(own: Float32Array) {
-  const at = (i: number) => (half(own[i * 2]) | (half(own[i * 2 + 1]) << 16)) ^ WHITE;
+  const at = (i: number) => (floatToHalf(own[i * 2]) | (floatToHalf(own[i * 2 + 1]) << 16)) ^ WHITE;
   return Uint32Array.from({ length: own.length / 2 }, (_, i) => at(i));
 }
 
@@ -503,7 +483,7 @@ function pack(normals: Float32Array, uvs: Float32Array) {
     }
 
     out[i * 2] = snorm16(u) | (snorm16(v) << 16);
-    out[i * 2 + 1] = half(uvs[i * 2]) | (half(uvs[i * 2 + 1]) << 16);
+    out[i * 2 + 1] = floatToHalf(uvs[i * 2]) | (floatToHalf(uvs[i * 2 + 1]) << 16);
   }
   return out;
 }

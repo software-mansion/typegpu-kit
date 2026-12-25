@@ -424,7 +424,7 @@ const sumOf = (slots: Slots, lamps: Lamps, reflects: boolean) => {
  * them, as in `lamps.reflected.with(shading.attenuation, soft)`.
  *
  * @param source a table of `PointLight`, `MovingPointLight`, `SpotLight` or `MovingSpotLight`,
- * which you flush and destroy, or a `'use gpu'` function of the slot with its `count`
+ * which you destroy, or a `'use gpu'` function of the slot with its `count`
  * @returns lights for `lighting.create`, or for a shader of your own
  */
 export function points(
