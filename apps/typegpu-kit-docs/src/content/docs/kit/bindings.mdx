@@ -33,7 +33,7 @@ const mix = tgpu.fn(mixed).pipe(shared.inject());
 
 ## Sharing
 
-Give a description `shared` or the parts. A pipeline of your own pipes `shared.inject()` and calls `shared.bind(pass)` before drawing. Sharing borrows parts, which can join several layouts; listing one twice, as `hdr` and `hdr.part`, throws.
+Give a pass `shared` or the parts. A pipeline of your own pipes `shared.inject()` and calls `shared.bind(pass)` before drawing. Sharing borrows parts, which can join several layouts; listing one twice, as `hdr` and `hdr.part`, throws.
 
 ## Resources that change
 

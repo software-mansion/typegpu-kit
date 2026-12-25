@@ -48,22 +48,25 @@ declare const things: ReturnType<typeof instances.create>;
 const screen = targets.create(root, surface, { hdr: targets.HDR, depth: targets.DEPTH });
 const light = lighting.create(root, { shadow: { extent: 9 } });
 // ---cut---
-const scene = passes
-  .create(root, { color: screen.hdr, depth: screen.depth, camera: view })
-  .beneath(light.inject()); // lit by this light
+const scene = passes.create(root, {
+  color: screen.hdr,
+  depth: screen.depth,
+  camera: view,
+  fills: [light],
+}); // lit by this light
 
 const boxes = things.renderer(); // a drawing
-const drawn = scene.add(boxes); // draw the boxes here
+scene.add(boxes); // draw the boxes here
 
 // each frame
-scene.record(frame, drawn);
+scene.record(frame);
 ```
 
-`scene.add` builds the pipeline that writes every target the description lists, so adding a target later changes nothing you drew.
+`scene.add` builds the pipeline that writes every target of the pass, so adding a target later changes nothing you drew.
 
 ## Why split it: the shadow
 
-A shadow is the same boxes seen from the sun, depth only, so the sun's shadow is a description too, and casting takes the drawing you have:
+A shadow is the same boxes seen from the sun, depth only, so the sun's shadow is a pass too, and casting takes the drawing you have:
 
 ```ts twoslash
 import type { TgpuRoot } from 'typegpu';
@@ -72,14 +75,14 @@ import type { Surface } from '@typegpu/kit';
 declare const root: TgpuRoot, surface: Surface, view: cameras.View, frame: Frame;
 declare const boxes: ReturnType<ReturnType<typeof instances.create>['renderer']>;
 const light = lighting.create(root, { shadow: { extent: 9 } });
-const scene = passes.create(root, { color: surface, camera: view }).beneath(light.inject());
-const drawn = scene.add(boxes);
+const scene = passes.create(root, { color: surface, camera: view, fills: [light] });
+scene.add(boxes);
 // ---cut---
-const cast = light.shadow.add(boxes); // the same drawing, through the sun's eyes
+light.shadow.add(boxes); // the same drawing, through the sun's eyes
 
 // each frame
-light.shadow.record(frame, cast); // first, so the scene can read it
-scene.record(frame, drawn);
+light.shadow.record(frame); // first, so the scene can read it
+scene.record(frame);
 ```
 
 You wrote no shadow shader, and the boxes never learned about shadows: **what you draw** and **where it lands** change on their own.
@@ -96,20 +99,22 @@ import { passes, targets } from '@typegpu/kit';
 
 const screen = targets.create(root, surface, { hdr: targets.HDR, depth: targets.DEPTH });
 const light = lighting.create(root, { shadow: { extent: 9 } });
-const scene = passes
-  .create(root, { color: screen.hdr, depth: screen.depth, camera: view })
-  .beneath(light.inject());
+const scene = passes.create(root, {
+  color: screen.hdr,
+  depth: screen.depth,
+  camera: view,
+  fills: [light],
+});
 
 const renderer = things.renderer(); // a drawing
-const drawn = scene.add(renderer); // colour and depth, seen by the camera
-const cast = light.shadow.add(renderer); // depth alone, seen by the sun
+scene.add(renderer); // colour and depth, seen by the camera
+light.shadow.add(renderer); // depth alone, seen by the sun
 
 frames.animate(
   frames.create(root, (frame) => {
-    screen.fit();
     things.flush();
-    light.shadow.record(frame, cast);
-    scene.record(frame, drawn);
+    light.shadow.record(frame);
+    scene.record(frame);
   }),
 );
 ```
@@ -118,29 +123,29 @@ frames.animate(
 
 ## Every renderer is a drawing
 
-[Instances](/kit/instances/), [particles](/kit/particles/), [trails](/kit/trails/), [lines](/kit/lines/) and [text](/kit/text/) each give you a drawing, which holds no pipeline. Each description you add it to builds its own, for its targets, sample count and fills, so one drawing goes into several: particles added to the scene and to the canvas draw into both.
+[Instances](/kit/instances/), [particles](/kit/particles/), [trails](/kit/trails/), [lines](/kit/lines/) and [text](/kit/text/) each give you a drawing, which holds no pipeline. Each pass you add it to builds its own, for its targets, sample count and fills, so one drawing goes into several: particles added to the scene and to the canvas draw into both.
 
-A [compound](/kit/passes/#compound-drawings) drawing holds several pipelines and resources for each view, such as the list of objects a camera sees, so the shadow and the scene cull separately.
+A drawing is a function of its pass, so it can hold [several pipelines](/kit/passes/#compound-drawings) and resources for each view, such as the list of objects a camera sees, and the shadow and the scene cull separately.
 
-Your own drawing is a plain `passes.Drawing<Vertex, Pixel>` object: what each vertex carries, what a pixel looks like and how to draw. [`passes.fullScreen`](/kit/passes/#drawings) gives the vertex for one covering the screen, such as a sky.
+`passes.drawing` writes that function from what each vertex carries, what a pixel looks like and how to draw. [`passes.fullScreen`](/kit/passes/#drawings) gives the vertex for one covering the screen, such as a sky.
 
 ## Outputs every drawing writes
 
-An **output** is a value each drawing writes at every pixel beside its colour. The description runs every output for every drawing, so you add one there and touch no renderer:
+An **output** is a value each drawing writes at every pixel beside its colour. The pass runs every output for every drawing, so you add one there and touch no renderer:
 
-- **Motion** [TAA](/kit/taa/)'s `taa.motion` computes it from each drawing's vertices this frame and last. [`history`](/kit/history/) keeps last frame's state for `history.previously` to read, so a table made with `history: true` gives instances your kernels move correct motion.
-- **An id** An output whose `write` takes the pixel's `id` serves a pick of your own. The [picker](/kit/picker/) needs none, because it projects candidates instead.
+- **Motion** A pass with a `motion` target computes it from each drawing's vertices this frame and last, for [TAA](/kit/taa/). [`history`](/kit/history/) keeps last frame's state for `history.previously` to read, so a table made with `history: true` gives instances your kernels move correct motion.
+- **An id** An output whose `write` takes the vertex's `id` serves a pick of your own. The [picker](/kit/picker/) needs none, because it projects candidates instead.
 
-A drawing that lacks an output's data fails to type-check in `scene.add`. Add it through `scene.without(scene.outputs.id)`, or give it an output of its own with `scene.instead`. A [pipeline of your own](/kit/passes/#compound-drawings) fits with `out: pass.out` on its fragment function and `...pass.state`, returning the colour and each extra field in the order you declared them.
+A drawing that lacks an output's data fails to type-check in `scene.add`. Give it the field, or `colorOnly: true` to leave the outputs alone. A [pipeline of your own](/kit/passes/#compound-drawings) fits with `...pass.state`, returning the colour and each output by name.
 
 ## Several views
 
-A description draws through its `camera`, so another view is another description over the same drawings:
+A pass draws through its `camera`, so another view is another pass over the same drawings:
 
 - **A reflection** The scene again, through a second camera.
-- **Shadows** The sun's shadow and each lamp's are descriptions of depth alone, seen from the light.
+- **Shadows** The sun's shadow and each lamp's are passes of depth alone, seen from the light.
 - **Darker creases** [Ambient occlusion](/kit/ao/) reads a depth prepass, often at half resolution.
-- **Layers** A description drawn into [layers](/kit/passes/#layers) fills each layer of one texture through its own view, as the sun's cascades do.
+- **Layers** A pass into [layers](/kit/passes/#layers) fills each layer of one texture through its own view, as the sun's cascades do.
 
 ## After the passes
 

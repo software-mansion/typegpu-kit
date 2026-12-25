@@ -42,7 +42,7 @@ const scene = passes.create(root, { color: surface, depth: screen.depth, camera:
 
 frames.create(root, (frame) => {
   view.update(frame.dt); // eases, and writes the uniform if the view moved
-  scene.record(frame, []);
+  scene.record(frame);
 });
 ```
 
@@ -210,7 +210,7 @@ A drawing that only projects points needs a `cameras.View`. `cameras.define({ cu
 
 <Deep title="Layered views" id="a-view-per-layer" tag="multi-view">
 
-`cameras.layered(root, n)` holds `n` views in one uniform array, one per layer of a [description drawn into layers](/kit/passes/#layers), such as shadow cascades. `write(k, view, projection)` writes view `k`, which `cameras.current.$` is in a pass into layer `k`. It keeps no previous views and has no CPU rays:
+`cameras.layered(root, n)` holds `n` views in one uniform array, one per layer of a [pass into layers](/kit/passes/#layers), such as shadow cascades. `write(k, view, projection)` writes view `k`, which `cameras.current.$` is in a pass into layer `k`. It keeps no previous views and has no CPU rays:
 
 ```ts twoslash
 import { tgpu } from 'typegpu';

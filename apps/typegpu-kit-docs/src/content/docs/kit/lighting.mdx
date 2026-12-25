@@ -43,20 +43,23 @@ import { instances, lighting, materials, passes } from '@typegpu/kit';
 const light = lighting.create(root, {
   settings: { sunDirection: [0.4, 1, 0.3], sunIntensity: 2 },
 });
-const scene = passes
-  .create(root, { color: screen.hdr, depth: screen.depth, camera: view })
-  .beneath(light.inject()); // lights every drawing in this pass
+const scene = passes.create(root, {
+  color: screen.hdr,
+  depth: screen.depth,
+  camera: view,
+  fills: [light],
+}); // lights every drawing in this pass
 
 const things = instances.create(root, pool, { capacity: 64 });
 things.add(ball, materials.glossy(d.vec3f(0.62, 0.24, 0.16), 0.4));
-const drawn = scene.add(things.renderer());
+scene.add(things.renderer());
 
 // Each frame
 things.flush();
-scene.record(frame, drawn);
+scene.record(frame);
 ```
 
-[`beneath`](/kit/passes/#fills) gives the lighting to everything drawn in the pass. The result is linear light that can exceed 1, so finish with [bloom and tone mapping](/kit/finish/).
+[`fills`](/kit/passes/#fills) gives the lighting to everything drawn in the pass. The result is linear light that can exceed 1, so finish with [bloom and tone mapping](/kit/finish/).
 
 <a id="changing-the-light"></a>
 
@@ -176,16 +179,19 @@ const light = lighting.create(root, {
   settings: { sunDirection: [-0.6, 1, -0.7] },
   shadow: { extent: 9 },
 });
-const scene = passes
-  .create(root, { color: screen.hdr, depth: screen.depth, camera: view })
-  .beneath(light.inject());
+const scene = passes.create(root, {
+  color: screen.hdr,
+  depth: screen.depth,
+  camera: view,
+  fills: [light],
+});
 const renderer = things.renderer();
-const drawn = scene.add(renderer);
-const cast = light.shadow.add(renderer);
+scene.add(renderer);
+light.shadow.add(renderer);
 
 // Each frame
-light.shadow.record(frame, cast);
-scene.record(frame, drawn);
+light.shadow.record(frame);
+scene.record(frame);
 ```
 
 The map covers a square `extent` units wide around `center`, and surfaces outside it are lit. A wider square spreads each texel over more ground, so keep it small, or give a large world an `eye` for [cascades](#cascades-fitted-to-the-view). `await light.initAsync()` compiles the casters, and `light.destroy()` frees the maps.
@@ -302,10 +308,10 @@ const light = lighting.create(root, {
   settings: { sunDirection: [0.6, 0.35, 0.3] },
   shadow: { eye: view, cascades: 3, far: 120 },
 });
-const cast = light.shadow.add(things.renderer());
+light.shadow.add(things.renderer());
 
 // Each frame, after view.update
-light.shadow.record(frame, cast); // a depth pass per cascade
+light.shadow.record(frame); // a depth pass per cascade
 ```
 
 - `eye` takes a camera with a CPU view: `cameras.orbit`, `cameras.flat` or `cameras.custom`. `cascades`, `far` and `splits` need one, and `extent` and `center` none; types and `create` refuse a mix. `cascades: 1` fits one map to the view.
@@ -358,10 +364,10 @@ const sign = lamps.add({
   range: 10,
 });
 light.pointShadow.cast([fire, sign]); // six faces for the fire, one layer for the sign
-const casters = light.pointShadow.add(things.renderer());
+light.pointShadow.add(things.renderer());
 
 // Each frame, after lamps.flush()
-light.pointShadow.record(frame, casters); // seven depth passes
+light.pointShadow.record(frame); // seven depth passes
 ```
 
 <Rules>

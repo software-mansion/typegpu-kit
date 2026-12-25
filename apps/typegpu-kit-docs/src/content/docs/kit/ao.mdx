@@ -31,14 +31,11 @@ import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 Shading reads it at a world position with `ao.at`:
 
 ```ts twoslash
-import type { d, TgpuRoot } from 'typegpu';
+import type { TgpuRoot } from 'typegpu';
 import { targets, type cameras, type Frame, type Surface } from '@typegpu/kit';
 declare const root: TgpuRoot, surface: Surface, view: cameras.View, frame: Frame;
 const screen = targets.create(root, surface, { hdr: targets.HDR, depth: targets.DEPTH });
-declare const floor: passes.Drawing<
-  d.WgslStruct<{ position: d.Vec4f; normal: d.Vec3f }>,
-  { color: d.v4f }
->;
+declare const floor: passes.Drawing;
 // ---cut---
 import { lighting, ao, passes, shading } from '@typegpu/kit';
 
@@ -55,18 +52,20 @@ const sky = (material: shading.Material, point: shading.Point) => {
   return shading.hemisphere(open, point);
 };
 const light = lighting.create(root, { shading: { ambient: sky } });
-const scene = passes
-  .create(root, { color: screen.hdr, depth: screen.depth, camera: view, shared: [occlusion] })
-  .beneath(light.inject());
-const shapes = [prepass.add(floor)];
-const drawn = [scene.add(floor)];
+const scene = passes.create(root, {
+  color: screen.hdr,
+  depth: screen.depth,
+  camera: view,
+  shared: [occlusion],
+  fills: [light],
+});
+prepass.add(floor);
+scene.add(floor);
 
 // Each frame, in this order
-early.fit();
-screen.fit();
-prepass.record(frame, shapes);
+prepass.record(frame);
 occlusion.record(frame);
-scene.record(frame, drawn);
+scene.record(frame);
 ```
 
 - `shared: [occlusion]` puts it in the scene's [shared group](/kit/passes/#buffers-and-textures-of-your-own) and fills `ao.at`.

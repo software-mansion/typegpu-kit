@@ -22,7 +22,7 @@ Learn one module and you know them all: each is made by `create(root, options)`,
 
 <Deep title="What `destroy` frees, and which modules have it">
 
-A handle has `destroy()`, and `[Symbol.dispose]`, when its module made textures, non-uniform buffers, query sets or other modules; the rest is left to the garbage collector. The card's **owns** and **lifecycle** say which. A drawing a description built has its own `drawn.destroy()`.
+A handle has `destroy()`, and `[Symbol.dispose]`, when its module made textures, non-uniform buffers, query sets or other modules; the rest is left to the garbage collector. The card's **owns** and **lifecycle** say which. A drawing a pass built has its own `drawn.destroy()`.
 
 </Deep>
 
@@ -48,7 +48,7 @@ const view = cameras.orbit(root, { size: surface, target: [0, 0.4, 0], distance:
 const canvas = passes.create(root, { color: surface, camera: view });
 const time = root.createUniform(d.f32);
 const sparks = particles.create(root, { camera: view, capacity: 2048, step: sim.step });
-const drawn = [canvas.add(sparks.drawing)];
+canvas.add(sparks.drawing);
 await pipelines.compile([canvas]);
 
 const scene = {
@@ -56,7 +56,7 @@ const scene = {
   frame(frame: Frame) {
     time.write(frame.time);
     view.update(frame.dt);
-    canvas.record(frame, drawn);
+    canvas.record(frame);
   },
   destroy: () => sparks.destroy(),
 };
@@ -114,7 +114,7 @@ embers.draw(pass);
 pass.end();
 ```
 
-A renderer returns a drawing, which a [description of passes](/kit/passes/) builds with `scene.add(drawing)` into a handle with `draw(pass)`.
+A renderer returns a drawing, which each [pass](/kit/passes/) you add it to builds pipelines for.
 
 :::caution[An open pass]
 WebGPU rejects commands on an encoder with an open pass, so never call a method taking the frame or encoder between `begin` and `end`.
@@ -122,7 +122,7 @@ WebGPU rejects commands on an encoder with an open pass, so never call a method 
 
 <Deep title="Steps, spawns and surfaces">
 
-`step` runs one fixed step, maybe several per pass; once-a-frame compute work has its own name, such as `compact` or `spawn`. [Machines](/kit/machines/)' `step(pass, frame)` and [particles](/kit/particles/)' `spawn(pass, frame)` take the frame too, to guard uploads. A description drawing into a surface takes only the frame, which holds the view.
+`step` runs one fixed step, maybe several per pass; once-a-frame compute work has its own name, such as `compact` or `spawn`. [Machines](/kit/machines/)' `step(pass, frame)` and [particles](/kit/particles/)' `spawn(pass, frame)` take the frame too, to guard uploads. A pass drawing into a surface takes only the frame, which holds the view.
 
 </Deep>
 
@@ -244,15 +244,15 @@ A factory that infers its options literal, as `targets.create` infers specs, typ
 
 <Deep title="Errors and their causes">
 
-| Error                                                                   | Cause                                                                                                                    |
-| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `Missing value for 'slot:wind'`                                         | a pipeline reads a placeholder nothing filled; pipe the `inject()` that fills it into the pipeline's root                |
-| ``The pipeline is missing a fill for `cameras.current`. …``             | the same, for an accessor whose default is `unfilled`; it names the `inject()`                                           |
-| ``Share the occlusion (`shared: [occlusion]`) before reading `ao.at`.`` | a description builds a pipeline that reads a module's [part](/kit/bindings/) it wasn't given; add the module to `shared` |
-| `target 'hdr' is read but not shared`                                   | the same, for a sampled target; other parts say `binding '…' is read but not shared. …`                                  |
-| `Missing bind groups for layouts`                                       | a pipeline reads a [shared layout](/kit/bindings/), and a pass you opened has no group set for it                        |
-| `readonly buffers cannot be mutated`                                    | a render pipeline writes a buffer it binds read-only, such as a table's device rows                                      |
-| `bindGroupLayoutCount (5) is larger than the maximum allowed (4)`       | the pipeline uses more bind groups than the device allows; a [census](/kit/pipelines/#census) counts them                |
-| `Found duplicate TypeGPU version`                                       | two copies of TypeGPU loaded; see [Setting up a project](/setup/#setting-up-a-project)                                   |
+| Error                                                                   | Cause                                                                                                             |
+| ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `Missing value for 'slot:wind'`                                         | a pipeline reads a placeholder nothing filled; pipe the `inject()` that fills it into the pipeline's root         |
+| ``The pipeline is missing a fill for `cameras.current`. …``             | the same, for an accessor whose default is `unfilled`; it names the `inject()`                                    |
+| ``Share the occlusion (`shared: [occlusion]`) before reading `ao.at`.`` | a pass builds a pipeline that reads a module's [part](/kit/bindings/) it wasn't given; add the module to `shared` |
+| `target 'hdr' is read but not shared`                                   | the same, for a sampled target; other parts say `binding '…' is read but not shared. …`                           |
+| `Missing bind groups for layouts`                                       | a pipeline reads a [shared layout](/kit/bindings/), and a pass you opened has no group set for it                 |
+| `readonly buffers cannot be mutated`                                    | a render pipeline writes a buffer it binds read-only, such as a table's device rows                               |
+| `bindGroupLayoutCount (5) is larger than the maximum allowed (4)`       | the pipeline uses more bind groups than the device allows; a [census](/kit/pipelines/#census) counts them         |
+| `Found duplicate TypeGPU version`                                       | two copies of TypeGPU loaded; see [Setting up a project](/setup/#setting-up-a-project)                            |
 
 </Deep>

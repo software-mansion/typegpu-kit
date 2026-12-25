@@ -19,7 +19,7 @@ Distant models spend thousands of triangles on a few pixels. An **impostor** dra
 import type { TgpuRoot } from 'typegpu';
 import { lighting, passes, type meshPool } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
-declare const root: TgpuRoot, pool: meshPool.MeshPool, scene: passes.Description;
+declare const root: TgpuRoot, pool: meshPool.MeshPool, scene: passes.Pass;
 const light = lighting.create(root, { shadow: {} });
 // ---cut---
 import { instances } from '@typegpu/kit';
@@ -46,12 +46,12 @@ loading.submit();
 const oaks = instances.create(root, pool, { kind: impostors.Impostor, capacity: 20_000 });
 oaks.add(card, { position: [12, 0, -40], scale: 1.2, roughness: 0.9 });
 
-const renderer = oaks.renderer().pipe(atlas.inject());
-const drawn = scene.add(renderer);
-const cast = light.shadow.add(renderer);
+const renderer = oaks.renderer({ fills: [atlas] });
+scene.add(renderer);
+light.shadow.add(renderer);
 ```
 
-The renderer works like an [instances](/kit/instances/) renderer; opaque impostors need a description with depth. `impostors.cards(root, rows, { atlas, place, draws })`, or `list` for a dense slot list, draws the same rows as a nearby mesh.
+The renderer works like an [instances](/kit/instances/) renderer; opaque impostors need a pass with depth. `impostors.cards(root, rows, { atlas, place, draws })`, or `list` for a dense slot list, draws the same rows as a nearby mesh.
 
 ## Capturing
 
