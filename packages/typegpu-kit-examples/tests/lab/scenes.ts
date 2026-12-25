@@ -29,6 +29,9 @@ const SHOTS: readonly Shot[] = [
   { key: 'cloister', at: 4 },
   { key: 'kinetic', at: 4 },
   { key: 'hex-isle', at: 4 },
+  { key: 'afterimage', at: 4 },
+  { key: 'lattice', at: 3 },
+  { key: 'classroom', at: 3 },
 ];
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
