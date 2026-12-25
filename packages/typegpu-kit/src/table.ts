@@ -106,6 +106,7 @@ interface Parts<N extends string, H extends Props, D extends Props> {
   /** Offsets slots to last frame's rows: `capacity` in code compiled with `previously`, else 0. */
   readonly back: TgpuAccessor<d.U32>;
   readonly writers: Readonly<Record<string, Writer>>;
+  readonly defaults: Readonly<Record<string, unknown>>;
   /** Counts the tables created from the definition, so each starts its generations elsewhere. */
   tables: number;
 }
@@ -206,14 +207,18 @@ const RESERVED = new Set<string>([
  * definition itself brands row ids, as `RowId<typeof Enemy>`.
  *
  * @param name a label for ids and WGSL
- * @param parts the `host` fields the CPU writes and the `device` fields the GPU writes
+ * @param parts the `host` fields the CPU writes, the `device` fields the GPU writes, and the
+ * `defaults` a row starts with in every table made from it, over zero
  * @returns a definition whose getters shaders read and that `table.create` allocates
  */
 export function define<
   const N extends string,
   H extends Props & Unreserved = {},
   D extends Props & Unreserved & NotIn<H> = {},
->(name: N, parts: { host?: H; device?: D }): TableDef<N, H, D> {
+>(
+  name: N,
+  parts: { host?: H; device?: D; defaults?: Defaults<NoInfer<H & D>> },
+): TableDef<N, H, D> {
   const hostFields: Props = parts.host ?? {};
   const deviceFields: Props = parts.device ?? {};
   const hostKeys = Object.keys(hostFields);
@@ -318,6 +323,7 @@ export function define<
       population,
       back,
       writers,
+      defaults: parts.defaults ?? {},
       tables: 0,
     },
   };
@@ -335,6 +341,8 @@ type Vec4 = d.Vec4f | d.Vec4i | d.Vec4u;
 export type FieldInput<T> = T extends Vec2 | Vec3 | Vec4
   ? d.InferInput<T> | ArrayLike<number>
   : d.InferInput<T>;
+
+type Defaults<P extends Props> = { readonly [K in keyof P]?: FieldInput<P[K]> };
 
 type Schemas<T extends AnyTableDef> = HostOf<T> & DeviceOf<T>;
 
@@ -401,8 +409,8 @@ export interface Options<T extends AnyTableDef> {
    */
   readonly capacity: number;
   /**
-   * Sets values for fields omitted by `add`. Without defaults, every field starts at zero. Default
-   * none.
+   * Sets values for fields omitted by `add`, over the definition's own `defaults`. Fields in
+   * neither start at zero. Default none.
    */
   readonly defaults?: Values<T>;
   /**
@@ -633,7 +641,7 @@ export function create<T extends AnyTableDef>(
 
   const parts = def['~parts'];
   const { name } = parts;
-  const defaults = (options.defaults ?? {}) as Record<string, unknown>;
+  const defaults: Record<string, unknown> = { ...parts.defaults, ...options.defaults };
   const { queue } = root.device;
 
   // With `history`, last frame's rows follow the current ones in the same buffer

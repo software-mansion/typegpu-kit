@@ -179,10 +179,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     depth: early.depth,
     settings: { radius: CREASE },
   });
-  const lamps = table.create(root, lighting.SpotLight, {
-    capacity: 2,
-    defaults: { ...lighting.WHITE_SPOT },
-  });
+  const lamps = table.create(root, lighting.SpotLight, { capacity: 2 });
   const lampShadow = lighting.pointShadow(root, lamps, { size: 1024 });
   const light = lighting.create(root, {
     settings: {

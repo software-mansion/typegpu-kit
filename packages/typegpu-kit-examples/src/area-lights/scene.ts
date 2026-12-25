@@ -95,7 +95,7 @@ export async function createScene(
   });
   const lights = table.create(root, areaLights.AreaLight, {
     capacity: DOORS.length,
-    defaults: { ...areaLights.WHITE, range: 20 },
+    defaults: { range: 20 },
   });
   const areas = areaLights.create(root, lights, {
     shadow: {

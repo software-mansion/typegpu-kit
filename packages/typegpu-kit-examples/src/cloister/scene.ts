@@ -140,10 +140,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   walls.add(masonry);
   glass.add(lanterns);
 
-  const lamps = table.create(root, lighting.PointLight, {
-    capacity: LANTERNS.length,
-    defaults: { ...lighting.WHITE },
-  });
+  const lamps = table.create(root, lighting.PointLight, { capacity: LANTERNS.length });
   const lampShadow = lighting.pointShadow(root, lamps, {
     count: LANTERNS.length,
     filter: 9,

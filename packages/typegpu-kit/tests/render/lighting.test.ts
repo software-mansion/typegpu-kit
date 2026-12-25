@@ -78,9 +78,9 @@ const yes = (_index: number) => {
 
 /** A table of white point lights, or spot lights aimed down. */
 const pointsIn = (root: TgpuRoot, capacity = 16) =>
-  table.create(root, lighting.PointLight, { capacity, defaults: { ...lighting.WHITE } });
+  table.create(root, lighting.PointLight, { capacity });
 const spotsIn = (root: TgpuRoot, capacity = 16) =>
-  table.create(root, lighting.SpotLight, { capacity, defaults: { ...lighting.WHITE_SPOT } });
+  table.create(root, lighting.SpotLight, { capacity });
 
 const SUN = 64 + 4 * 32;
 const fitted = (root: TgpuRoot, shadow: Partial<lighting.FittedShadowOptions> = {}) => {

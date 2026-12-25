@@ -45,7 +45,7 @@ enemies.remove(id);
 <Rules>
 
 - **Definitions** `table.define` takes no root. Its name only labels WGSL, such as `EnemyHost` and `Enemy_position`, buffers and errors. Either part may be omitted, as Blockfall's host-only blocks do; a field in both parts, `f16` and `bool` fields throw.
-- **Capacity** is fixed, at most 2^20, and a full `add` throws. Fields start at `defaults`, or zero, and `add()` without values allocates nothing. `count` is the live rows; `clear()` removes them all.
+- **Capacity** is fixed, at most 2^20, and a full `add` throws. Fields start at the table's `defaults`, then at those of its definition, else at zero, and `add()` without values allocates nothing. `count` is the live rows; `clear()` removes them all.
 - **Types** take the definition: `table.Table<typeof Enemy>`, `table.Options`, `table.Fields`.
 - **Buffers** `enemies.buffers` holds the `host`, `device` and `live` buffers and the `span` uniform, for a [readback](/kit/readback/) or bind group of your own. `table.rows(Enemy, 'device', capacity)` gives a part's array schema, for a buffer or [history](/kit/history/) of your own.
 

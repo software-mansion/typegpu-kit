@@ -140,7 +140,15 @@ export interface Options {
 /** This schema holds the first candidate index and the number of indices in a range. */
 export const Span = /* @__PURE__ */ d.struct({ first: d.u32, count: d.u32 });
 
-export const PointLight = /* @__PURE__ */ define('PointLight', { host: pointLightFields });
+const white = { intensity: 1, color: [1, 1, 1], range: 10 } as const;
+/** A spot without a cone of its own lights every direction. */
+const down = { ...white, aim: [0, -1, 0], cone: [0, 1] } as const;
+
+/** This table holds point lights. A row starts white, with intensity 1 and range 10. */
+export const PointLight = /* @__PURE__ */ define('PointLight', {
+  host: pointLightFields,
+  defaults: white,
+});
 
 const { position: positionField, ...unmoved } = pointLightFields;
 
@@ -151,9 +159,17 @@ const { position: positionField, ...unmoved } = pointLightFields;
 export const MovingPointLight = /* @__PURE__ */ define('MovingPointLight', {
   host: unmoved,
   device: { position: positionField },
+  defaults: white,
 });
 
-export const SpotLight = /* @__PURE__ */ define('SpotLight', { host: spotLightFields });
+/**
+ * This table holds spot lights. A row starts as a `PointLight` does, aimed straight down with a
+ * cone that lights every direction.
+ */
+export const SpotLight = /* @__PURE__ */ define('SpotLight', {
+  host: spotLightFields,
+  defaults: down,
+});
 
 const { position: _moved, ...unmovedSpot } = spotLightFields;
 
@@ -164,6 +180,7 @@ const { position: _moved, ...unmovedSpot } = spotLightFields;
 export const MovingSpotLight = /* @__PURE__ */ define('MovingSpotLight', {
   host: unmovedSpot,
   device: { position: positionField },
+  defaults: down,
 });
 
 /** A table of point lights whose positions the CPU writes. */
@@ -174,31 +191,6 @@ export type MovingPointLights = Table<typeof MovingPointLight>;
 export type SpotLights = Table<typeof SpotLight>;
 /** A table of spot lights whose positions kernels write. */
 export type MovingSpotLights = Table<typeof MovingSpotLight>;
-
-/**
- * Holds white, intensity 1 and range 10, for the `defaults` of a table of point lights, since
- * table fields start at zero: `table.create(root, lighting.PointLight, { capacity, defaults: {
- * ...lighting.WHITE } })`.
- */
-export const WHITE: {
-  readonly intensity: number;
-  readonly color: d.v3f;
-  readonly range: number;
-} = Object.freeze({
-  intensity: 1,
-  color: d.vec3f(1),
-  range: 10,
-});
-
-/** Holds `WHITE` with an aim straight down and a full cone, for a table of spot lights. */
-export const WHITE_SPOT: typeof WHITE & {
-  readonly aim: d.v3f;
-  readonly cone: d.v2f;
-} = Object.freeze({
-  ...WHITE,
-  aim: d.vec3f(0, -1, 0),
-  cone: d.vec2f(0, 1),
-});
 
 /**
  * Returns a cone's scale and offset for a spot light's `cone`, from its inner and outer

@@ -17,7 +17,7 @@ import { recorded } from '../recorded.ts';
 const size = { width: 64, height: 32 };
 
 const lightsIn = (root: ReturnType<typeof recordingRoot>['root'], capacity = 4) =>
-  table.create(root, areaLights.AreaLight, { capacity, defaults: areaLights.WHITE });
+  table.create(root, areaLights.AreaLight, { capacity });
 
 const kernel = tgpu.computeFn({ workgroupSize: [1] })(() => {
   'use gpu';

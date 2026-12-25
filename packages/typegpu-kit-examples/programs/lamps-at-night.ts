@@ -27,10 +27,7 @@ const caged: shading.AttenuationHook = (point, toLight, distance, range, slot) =
 export async function createScene(root: TgpuRoot, surface: Surface) {
   const view = cameras.orbit(root, { size: surface, target: [0, 0.5, 0], distance: 9, pitch: 0.5 });
   // Each lamp is a row: move it, dim it or remove it like any other row
-  const lamps = table.create(root, lighting.SpotLight, {
-    capacity: 8,
-    defaults: { ...lighting.WHITE_SPOT },
-  });
+  const lamps = table.create(root, lighting.SpotLight, { capacity: 8 });
   const shadow = lighting.pointShadow(root, lamps, { count: 2 });
   const light = lighting.create(root, {
     lights: [lighting.points(lamps, { shadow })],

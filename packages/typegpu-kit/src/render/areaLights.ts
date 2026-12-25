@@ -47,26 +47,19 @@ const areaLightFields = {
   color: d.vec3f,
 };
 
-/** This table holds rectangular area lights, whose fields the CPU writes. */
-export const AreaLight = /* @__PURE__ */ define('AreaLight', { host: areaLightFields });
-
 /**
- * Holds a white square one unit across that faces +Z, with intensity 1 and range 10, for the
- * `defaults` of a table of area lights, since table fields start at zero:
- * `table.create(root, areaLights.AreaLight, { capacity, defaults: areaLights.WHITE })`.
+ * This table holds rectangular area lights, whose fields the CPU writes. A row starts as a white
+ * square one unit across that faces +Z, with intensity 1 and range 10.
  */
-export const WHITE: {
-  readonly range: number;
-  readonly right: d.v3f;
-  readonly up: d.v3f;
-  readonly intensity: number;
-  readonly color: d.v3f;
-} = Object.freeze({
-  range: 10,
-  right: d.vec3f(0.5, 0, 0),
-  up: d.vec3f(0, 0.5, 0),
-  intensity: 1,
-  color: d.vec3f(1),
+export const AreaLight = /* @__PURE__ */ define('AreaLight', {
+  host: areaLightFields,
+  defaults: {
+    range: 10,
+    right: [0.5, 0, 0],
+    up: [0, 0.5, 0],
+    intensity: 1,
+    color: [1, 1, 1],
+  },
 });
 
 /** This schema holds the `right` and `up` of a light, as `facing` returns them. */

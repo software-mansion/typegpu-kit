@@ -119,17 +119,14 @@ Convert screen colours to linear light with `srgbToLinear` from `@typegpu/color`
 
 <PointLights says="Point lights ride on moving balls and light the floor and the balls around them. Each light falls to nothing at its range, and one kernel moves every light without the CPU writing a position." />
 
-Lamps are rows in a [table](/kit/table/), and `lighting.points` makes the table an entry of the lighting's `lights`. Fields start at zero, so `lighting.WHITE` supplies white, intensity 1 and range 10:
+Lamps are rows in a [table](/kit/table/), and `lighting.points` makes the table an entry of the lighting's `lights`. A lamp starts white, with intensity 1 and range 10:
 
 ```ts twoslash
 import type { TgpuRoot } from 'typegpu';
 import { lighting, table } from '@typegpu/kit';
 declare const root: TgpuRoot;
 // ---cut---
-const lamps = table.create(root, lighting.PointLight, {
-  capacity: 16,
-  defaults: { ...lighting.WHITE },
-});
+const lamps = table.create(root, lighting.PointLight, { capacity: 16 });
 const light = lighting.create(root, { lights: [lighting.points(lamps)] });
 
 const torch = lamps.add({ position: [0, 2, 0], color: [1, 0.55, 0.2], intensity: 4 });
@@ -359,10 +356,7 @@ declare const root: TgpuRoot, frame: Frame, things: instances.Instances;
 // ---cut---
 import { lighting, table } from '@typegpu/kit';
 
-const lamps = table.create(root, lighting.SpotLight, {
-  capacity: 16,
-  defaults: { ...lighting.WHITE_SPOT },
-});
+const lamps = table.create(root, lighting.SpotLight, { capacity: 16 });
 const shadow = lighting.pointShadow(root, lamps, { count: 2 });
 const light = lighting.create(root, { lights: [lighting.points(lamps, { shadow })] });
 
@@ -499,7 +493,7 @@ const lit = (point: shading.Point) => {
 
 <Rules>
 
-- **The cone** `lighting.cone(inner, outer)` stores a glTF scale and offset; `lighting.WHITE_SPOT` aims down with `[0, 1]`, lighting every direction. The loop reads aim and cone only past the range test.
+- **The cone** `lighting.cone(inner, outer)` stores a glTF scale and offset. A spot starts with `[0, 1]`, which lights every direction, and aims down. The loop reads aim and cone only past the range test.
 - **Moving spots** A `lighting.MovingSpotLight` keeps only its position in the device part, and `lighting.points({ spot, count })` takes a function returning a `lighting.Spot`.
 - **The beam** `shading.beam(toLight, aim, cone)` gives a spot's share along `toLight`, and runs on the CPU, like `shading.falloff`.
 

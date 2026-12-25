@@ -161,7 +161,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
 
   const lamps = table.create(root, lighting.SpotLight, {
     capacity: LAMPS,
-    defaults: { ...lighting.WHITE_SPOT, range: 8 },
+    defaults: { range: 8 },
   });
   const lampShadow = lighting.pointShadow(root, lamps, {
     resizable: true,

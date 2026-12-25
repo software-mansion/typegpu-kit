@@ -64,10 +64,7 @@ const EMBERS = {
  */
 export function createStage(root: TgpuRoot, options: { step: number }) {
   const { step } = options;
-  const lamps = table.create(root, lighting.SpotLight, {
-    capacity: 1,
-    defaults: { ...lighting.WHITE_SPOT },
-  });
+  const lamps = table.create(root, lighting.SpotLight, { capacity: 1 });
   const toward = KEY.aim.map((at, axis) => at - KEY.position[axis]);
   const length = Math.hypot(...toward);
   const key = lamps.add({

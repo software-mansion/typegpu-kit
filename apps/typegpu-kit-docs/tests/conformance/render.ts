@@ -288,10 +288,7 @@ export const fixtures: Fixtures = {
       things.add(pool.add(meshes.box()));
       things.flush();
       void pool.indices;
-      const lights = table.create(root, areaLights.AreaLight, {
-        capacity: 2,
-        defaults: areaLights.WHITE,
-      });
+      const lights = table.create(root, areaLights.AreaLight, { capacity: 2 });
       const lamps = [lights.add({}), lights.add({ position: [0, 0, 3], twoSided: 1 })];
       return {
         create: (others) => {

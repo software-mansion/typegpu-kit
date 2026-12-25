@@ -33,10 +33,7 @@ const screen = targets.create(root, surface, { hdr: targets.HDR, depth: targets.
 import { areaLights, lighting, passes, table } from '@typegpu/kit';
 import { d } from 'typegpu';
 
-const panels = table.create(root, areaLights.AreaLight, {
-  capacity: 8,
-  defaults: areaLights.WHITE,
-});
+const panels = table.create(root, areaLights.AreaLight, { capacity: 8 });
 panels.add({
   position: [0, 4, 0],
   ...areaLights.facing(d.vec3f(0, -1, 0), 3, 1), // shines down, 3 wide and 1 deep
@@ -71,7 +68,7 @@ A row holds the panel's centre in `position` and two arrows from it: `right` to 
 
 - A panel lights only the side it faces, unless `twoSided` is 1.
 - `intensity` is the brightness of the panel's face, so a larger panel gives more light. A white matte surface close to a large panel of intensity 1 has a brightness of about 1.
-- `range` is the distance from the nearest point of the panel where its light reaches zero. Fields start at zero, so spread `areaLights.WHITE` or set your own.
+- `range` is the distance from the nearest point of the panel where its light reaches zero. A panel starts white and one unit square, facing +Z, with intensity 1 and range 10.
 
 ## Shadows
 

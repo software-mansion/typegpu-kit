@@ -20,7 +20,7 @@ import type { TgpuRoot } from 'typegpu';
 import { lighting, table, targets, type Surface } from '@typegpu/kit';
 declare const root: TgpuRoot, surface: Surface;
 const screen = targets.create(root, surface, { hdr: targets.HDR });
-const lamps = table.create(root, lighting.PointLight, { capacity: 8, defaults: lighting.WHITE });
+const lamps = table.create(root, lighting.PointLight, { capacity: 8 });
 // ---cut---
 import { bloom, finish } from '@typegpu/kit';
 

@@ -19,9 +19,9 @@ const dark = { sunIntensity: 0, skyTop: [0, 0, 0], skyBottom: [0, 0, 0] } as con
 
 /** A table of white point lights, or spot lights aimed down, for `lighting.points`. */
 const pointsIn = (root: TgpuRoot, capacity: number) =>
-  table.create(root, lighting.PointLight, { capacity, defaults: { ...lighting.WHITE } });
+  table.create(root, lighting.PointLight, { capacity });
 const spotsIn = (root: TgpuRoot, capacity: number) =>
-  table.create(root, lighting.SpotLight, { capacity, defaults: { ...lighting.WHITE_SPOT } });
+  table.create(root, lighting.SpotLight, { capacity });
 
 /** Something to flush before each frame, such as a table of lights. */
 type Flushed = { flush(): void } | undefined;

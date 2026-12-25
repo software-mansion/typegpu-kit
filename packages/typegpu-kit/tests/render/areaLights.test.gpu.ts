@@ -78,7 +78,7 @@ it('lights a white surface by the share of its sky each panel fills, down to the
   const root = await gpuRoot();
   const lights = table.create(root, areaLights.AreaLight, {
     capacity: 1,
-    defaults: { ...areaLights.WHITE, range: ENDLESS },
+    defaults: { range: ENDLESS },
   });
   const areas = areaLights.create(root, lights);
   const lamp = lights.add({});

@@ -74,10 +74,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     distanceRange: [6, 40],
   });
   const time = root.createUniform(d.f32);
-  const houses = table.create(root, lighting.PointLight, {
-    capacity: 16,
-    defaults: { ...lighting.WHITE },
-  });
+  const houses = table.create(root, lighting.PointLight, { capacity: 16 });
   const light = lighting.create(root, {
     lights: [lighting.points(houses)],
     shadow: { extent: 26 },
