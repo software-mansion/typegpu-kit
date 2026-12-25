@@ -44,6 +44,7 @@ const CONTRACT: Record<string, readonly [file: string, ...names: string[]]> = {
   Rendered: ['targets.ts', 'Rendered'],
   'post.Pixel': ['post/post.ts', 'Pixel'],
   'rows.Live': ['rows.ts', 'Live'],
+  'rows.Slots': ['rows.ts', 'Slots'],
   'rows.List': ['rows.ts', 'List'],
   'table.Rows': ['table.ts', 'Rows'],
   Compile: ['pipelines.ts', 'Compile'],
