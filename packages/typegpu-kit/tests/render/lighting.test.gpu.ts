@@ -120,8 +120,9 @@ it('lights a surface by the sun and the sky, as the CPU does', async () => {
   const facing = shading.Point({ position: d.vec3f(), normal: up, view: up, uv: zero, uv1: zero });
   const sun = shading.pbr(white, facing, up, d.vec3f(1)).x;
 
-  // The sky's diffuse light, plus Karis's reflectance for roughness 1 times the same light.
-  expect((await probe(root, lit)()).x).toBeCloseTo(sun + 0.2 + 0.0031, 3);
+  // What the surface reflects of the sky at roughness 1 is missing from its diffuse light.
+  const mirrored = shading.reflectance(d.vec3f(0.04), 1, 1).x;
+  expect((await probe(root, lit)()).x).toBeCloseTo(sun + 0.2, 3);
 
   // skyReflection multiplies the reflection alone.
   const bright = lighting.create(root, {
@@ -132,7 +133,7 @@ it('lights a surface by the sun and the sky, as the CPU does', async () => {
       skyReflection: 10,
     },
   });
-  expect((await probe(root, bright)()).x).toBeCloseTo(sun + 0.2 + 0.031, 3);
+  expect((await probe(root, bright)()).x).toBeCloseTo(sun + 0.2 * (1 + 9 * mirrored), 3);
 
   root.destroy();
 });
@@ -154,10 +155,10 @@ it('shades by the light around a point, darkening its reflection alone by the oc
   root.createComputePipeline({ compute: read }).dispatchWorkgroups(1);
   const [diffuse, reflected] = await out.read();
 
-  expect(diffuse!.x).toBeCloseTo(1, 5);
   const { roughness } = materials.matte(d.vec3f(0.5));
   const seen = shading.specularOcclusion(facing, 0.4, roughness);
   const weight = shading.reflectance(d.vec3f(0.04), roughness, facing).x;
+  expect(diffuse!.x).toBeCloseTo(1 - weight, 5);
   expect(seen).toBeLessThan(1);
   expect(reflected!.x).toBeCloseTo(2 * weight * seen, 5);
   root.destroy();
