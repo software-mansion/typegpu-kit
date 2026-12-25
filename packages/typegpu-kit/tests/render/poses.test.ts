@@ -239,6 +239,14 @@ describe('poses', () => {
     expect(log.writes.slice(changed).map(({ size }) => size)).toEqual([52, 12]);
   });
 
+  it('show the base whole, whatever weight it plays with', () => {
+    const { root } = recordingRoot();
+    const figures = poses.create(root, leg, { bend }, { capacity: 2 });
+    const [whole, light] = [figures.add('bend', 0), figures.add('bend', 0)];
+    figures.play(light, 'bend', 0, { weight: 0 });
+    expect(figures.jointAt(light, 'knee', 0.5)).toEqual(figures.jointAt(whole, 'knee', 0.5));
+  });
+
   it('rejects singular or non-finite inverse binds before allocating GPU resources', () => {
     const { root, log } = recordingRoot();
     const [hip, knee] = leg.joints;

@@ -456,11 +456,11 @@ export const mix = /* @__PURE__ */ tgpu
   })
   .$name('poses_mix');
 
-/** Sets how much of `layer` of pose `id` shows, from 0 to 1. */
+/** Sets how much of `layer` of pose `id` shows, from 0 to 1. The base always shows whole. */
 export const weigh = /* @__PURE__ */ tgpu
   .fn([d.u32, d.f32, d.u32])((id, weight, layer) => {
     'use gpu';
-    if (layer > LAYERS) return;
+    if (layer === 0 || layer > LAYERS) return;
     const slot = Pose.slotOf(id);
     const next = Track(slotTrack(slot, layer));
     if (next.weight === weight) return;
@@ -1302,7 +1302,7 @@ export function create<const C extends string, const L extends string = never>(
         previous: whole ? track.playing : STILL,
         fadeStart: whole ? time : time - fade * shown,
         fade,
-        weight: weight ?? track.weight,
+        weight: lane === 0 ? 1 : (weight ?? track.weight),
       });
     },
 
