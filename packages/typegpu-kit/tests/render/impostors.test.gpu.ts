@@ -19,6 +19,14 @@ import { leg } from './leg.ts';
 
 const SIZE = 64;
 
+const Figure = instances.define('Figure', {
+  host: { pose: d.u32 },
+  deform: (vertex, figure, i) => {
+    'use gpu';
+    return poses.skinned(i, vertex, figure.pose);
+  },
+});
+
 /** A colour target and depth, and passes that draw into them, seen through `view`. */
 function described(root: TgpuRoot, view: cameras.View) {
   const screen = targets.create(
@@ -225,7 +233,7 @@ it('captures every pose phase beyond the bound mesh’s box, preserving each and
   atlas.record(encoder);
   encoder.submit();
   const Captured = instances.define('Captured', { host: { shown: d.u32 } });
-  const solid = instances.create(root, pool, { kind: poses.Posed, capacity: 1 });
+  const solid = instances.create(root, pool, { kind: Figure, capacity: 1 });
   const body = solid.add(model, { pose });
   const cards = instances.create(root, pool, { kind: Captured, capacity: 1 });
   const card = cards.add(atlas.model);

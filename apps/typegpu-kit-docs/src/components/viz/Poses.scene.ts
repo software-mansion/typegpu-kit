@@ -2,7 +2,7 @@ import * as gltf from '@typegpu/kit/gltf';
 import * as poses from '@typegpu/kit/poses';
 import { instances, lighting, materials, meshPool, type Frame, type Surface } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
-import type { TgpuRoot } from 'typegpu';
+import { d, type TgpuRoot } from 'typegpu';
 import { mat4 } from 'wgpu-matrix';
 import { decoded, type Model } from 'typegpu-kit-examples/models.ts';
 import type { Loading } from 'typegpu-kit-examples/contract';
@@ -25,6 +25,15 @@ export const CLIP_KEYS = Object.keys(CLIPS) as Clip[];
 export const FADE = { min: 0, max: 1, step: 0.05 } as const;
 export const SPEED = { min: -2, max: 2, step: 0.1 } as const;
 export const START = { clip: 'idle', fade: 0.3, speed: 1 } as const;
+
+/** An instance that its pose moves. */
+const Fighter = instances.define('Fighter', {
+  host: { pose: d.u32 },
+  deform: (vertex, fighter, i) => {
+    'use gpu';
+    return poses.skinned(i, vertex, fighter.pose);
+  },
+});
 
 /** The files the figure reads, about 1.6 MB. */
 export async function load({ read, decode }: Pick<Loading, 'read' | 'decode'>) {
@@ -63,7 +72,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Ski
   );
   const ground = pool.add(meshes.plane({ width: 12, depth: 12 }));
 
-  const fighters = instances.create(root, pool, { kind: poses.Posed, capacity: 2 });
+  const fighters = instances.create(root, pool, { kind: Fighter, capacity: 2 });
   // glTF characters face +z, towards the camera
   fighters.add(pool.group([minion, sword]), { pose, position: [-0.9, 0, 0] });
   fighters.add(pool.group([rogue, sword]), { pose, position: [0.9, 0, 0] });

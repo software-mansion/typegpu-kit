@@ -55,6 +55,14 @@ function scene(root: TgpuRoot) {
   return { pool, model, view, light: lighting.create(root, { shadow: {} }) };
 }
 
+const Walker = instances.define('Walker', {
+  host: { pose: d.u32 },
+  deform: (vertex, walker, i) => {
+    'use gpu';
+    return poses.skinned(i, vertex, walker.pose);
+  },
+});
+
 /** Puts the knee where it is. */
 const solve = () => {
   'use gpu';
@@ -101,8 +109,10 @@ describe('poses', () => {
     const { root, log } = recordingRoot({ features: FIRST_INSTANCE });
     const { pool, model, view, light } = scene(root);
     const figures = poses.create(root, leg, { bend }, { capacity: 256 });
-    const walkers = instances.create(root, pool, { kind: poses.Posed, capacity: 1024 });
+    const walkers = instances.create(root, pool, { kind: Walker, capacity: 1024 });
     walkers.add(model, { pose: figures.add('bend', 0) });
+    // Only the kind knows how far its clips reach
+    expect(() => walkers.renderer({ cull: true })).toThrow('Supply bounds');
 
     // A lighting of its own: a description compiles every drawing added to it, again.
     const unposed = lighting.create(root, { shadow: {} });

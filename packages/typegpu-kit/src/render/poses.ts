@@ -37,37 +37,11 @@ import {
   type TgpuRoot,
 } from 'typegpu';
 import { mat4d, quatd } from 'wgpu-matrix';
-import { define, Sphere } from './instances.ts';
 import { Placement, type ModelData } from './meshPool.ts';
-import {
-  PoseTime,
-  jointCount,
-  jointHalf,
-  Playing,
-  Pose,
-  poseJoints,
-  skinned,
-  Track,
-} from './skinning.ts';
+import { PoseTime, jointCount, jointHalf, Playing, Pose, poseJoints, Track } from './skinning.ts';
 
 export { Placement } from './meshPool.ts';
 export { skinned, skinnedPosition } from './skinning.ts';
-
-/**
- * An instance kind whose `pose` field holds the pose that moves each instance, as `add` returns it.
- * Culling reads the bind pose's box, so a kind of your own gives `bounds` when clips reach past it.
- */
-export const Posed = /* @__PURE__ */ define('Posed', {
-  host: { pose: d.u32 },
-  deform: (vertex, instance, i) => {
-    'use gpu';
-    return skinned(i, vertex, instance.pose);
-  },
-  bounds: (_instance, base) => {
-    'use gpu';
-    return Sphere(base);
-  },
-});
 
 type Triple = readonly [number, number, number];
 

@@ -58,6 +58,15 @@ const STROLL = { x: 1.6, z: -1, wide: 1.8, deep: 1.1 };
 /** World units a second at which the walking clip's feet don't slide. */
 const PACE = 0.8;
 
+/** An instance that its pose moves. */
+const Figure = instances.define('Figure', {
+  host: { pose: d.u32 },
+  deform: (vertex, figure, i) => {
+    'use gpu';
+    return poses.skinned(i, vertex, figure.pose);
+  },
+});
+
 export const defaults = { width: 1.3, floor: 0.36, brightness: 1, shadows: true };
 
 const yawed = (yaw: number) => quatn.fromAxisAngle([0, 1, 0], yaw);
@@ -121,7 +130,7 @@ export async function createScene(
   const plane = pool.add(meshes.plane({ width: ROOM.side * 2, depth: ROOM.depth }));
   const block = pool.add(meshes.box());
 
-  const people = instances.create(root, pool, { kind: poses.Posed, capacity: 2 });
+  const people = instances.create(root, pool, { kind: Figure, capacity: 2 });
   // Nothing seen lies behind the walls or the doorways, so they stay out of the shadow maps
   const room = instances.create(root, pool, { capacity: 4 + DOORS.length });
 

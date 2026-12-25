@@ -2,7 +2,7 @@ import { instances, machines, meshPool } from '@typegpu/kit';
 import * as poses from '@typegpu/kit/poses';
 import { clamp } from 'math';
 import { mat4n, quat, quatn, vec3n, type QuatArg } from 'wgpu-matrix';
-import type { TgpuRoot } from 'typegpu';
+import { d, type TgpuRoot } from 'typegpu';
 import type { Model } from '../models.ts';
 import { breathing, gripIn, opposite, raised } from './clips.ts';
 import { isGlow } from './stalls.ts';
@@ -72,6 +72,15 @@ const GLASS: Vec3 = [5, 4, 3];
 /** KayKit items face backwards in the hand slots; half a turn about the grip faces them forward. */
 const GRIP = mat4n.rotationY(Math.PI);
 const UP = [0, 1, 0] as const;
+
+/** An instance that its pose moves. */
+const Figure = instances.define('Figure', {
+  host: { pose: d.u32 },
+  deform: (vertex, figure, i) => {
+    'use gpu';
+    return poses.skinned(i, vertex, figure.pose);
+  },
+});
 
 /** Wraps `angle` in radians to -π through π. */
 const wrapped = (angle: number) => angle - Math.PI * 2 * Math.round(angle / (Math.PI * 2));
@@ -162,7 +171,7 @@ export function createPeople(root: TgpuRoot, options: PeopleOptions) {
   };
   // They walk, so they keep last frame's rows for TAA's motion
   const people = instances.create(root, pool, {
-    kind: poses.Posed,
+    kind: Figure,
     capacity: 2,
     history: true,
   });
@@ -172,7 +181,7 @@ export function createPeople(root: TgpuRoot, options: PeopleOptions) {
     pose: figures.add('idle', 0, { from: 0.7 }),
     at: options.seller,
     yaw: 0,
-    id: undefined as unknown as instances.Id<typeof poses.Posed>,
+    id: undefined as unknown as instances.Id<typeof Figure>,
     /** The clip a tap waves, with her free left hand. */
     waveClip: 'waveLeft' as const,
     waving: -Infinity,
@@ -206,7 +215,7 @@ export function createPeople(root: TgpuRoot, options: PeopleOptions) {
 
   const customer = {
     pose: figures.add('moving', 0, { mix: 0 }),
-    id: undefined as unknown as instances.Id<typeof poses.Posed>,
+    id: undefined as unknown as instances.Id<typeof Figure>,
     metres: 0,
     speed: 0,
     yaw: 0,
@@ -219,13 +228,7 @@ export function createPeople(root: TgpuRoot, options: PeopleOptions) {
 
   const { position, rotation } = people.fields;
   const turned = quat.create();
-  const place = (
-    id: instances.Id<typeof poses.Posed>,
-    x: number,
-    y: number,
-    z: number,
-    yaw: number,
-  ) => {
+  const place = (id: instances.Id<typeof Figure>, x: number, y: number, z: number, yaw: number) => {
     position.set(id, x, y, z);
     rotation.write(id, quat.fromAxisAngle(UP, yaw, turned));
   };
