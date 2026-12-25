@@ -15,35 +15,29 @@ A wake, a drawn line or a comet's path follows recent positions, which CPU-built
 </Hidden>
 
 ```ts twoslash
-import { d, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+import { d, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { clock, passes, type cameras, type Frame, type Surface } from '@typegpu/kit';
 declare const root: TgpuRoot, surface: Surface, view: cameras.View, frame: Frame;
 const sim = clock.fixedStep({ step: 1 / 60 });
 const swimmers = root.createReadonly(d.arrayOf(d.vec3f, 64));
 declare const school: { step(pass: TgpuComputePass): void };
 // ---cut---
-import { trails } from '@typegpu/kit';
+import { rows, trails } from '@typegpu/kit';
 
 const wakes = trails.create(root, { capacity: 64, length: 48, settings: { width: 0.2 } });
 const canvas = passes.create(root, { color: surface, camera: view });
 canvas.add(wakes.drawing);
 
-const follow = tgpu.computeFn({
-  workgroupSize: [64],
-  in: { gid: d.builtin.globalInvocationId },
-})(({ gid }) => {
+const following = rows.each(root, { capacity: 64 }, (i) => {
   'use gpu';
-  if (gid.x >= 64) return;
-  wakes.push(gid.x, swimmers.$[gid.x]);
+  wakes.push(i, swimmers.$[i]);
 });
-const following = root.createComputePipeline({ compute: follow });
 
 // Each frame
 const compute = frame.encoder.beginComputePass();
 for (let steps = sim.update(frame.dt); steps > 0; steps--) {
   school.step(compute);
-  compute.setPipeline(following);
-  compute.dispatchWorkgroups(1);
+  following.dispatch(compute);
 }
 compute.end();
 canvas.record(frame);
