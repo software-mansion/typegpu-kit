@@ -60,6 +60,12 @@ interface Traced {
   readonly probe: (at: d.v3f, normal: d.v3f, index: number, k: number) => number;
 }
 
+const depthOf = (at: d.v3f) => {
+  'use gpu';
+  const clip = cameras.current.$.viewProjection * d.vec4f(at, 1);
+  return clip.z / clip.w;
+};
+
 const attach = () => ({
   view: undefined as never as GPUTextureView,
   loadOp: 'clear' as const,
@@ -103,12 +109,6 @@ export function createAreaSmooth(root: TgpuRoot, options: AreaShadowOptions, sha
     const eye = cameras.current.$;
     const w = (eye.viewProjection * d.vec4f(at, 1)).w;
     return (w * 2) / (cameras.lensOf(eye).y * state.$.region.y);
-  };
-
-  const depthOf = (at: d.v3f) => {
-    'use gpu';
-    const clip = cameras.current.$.viewProjection * d.vec4f(at, 1);
-    return clip.z / clip.w;
   };
 
   /** Returns the depth where the view through a pixel meets the plane of a point at depth `z`. */

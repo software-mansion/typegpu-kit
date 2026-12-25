@@ -188,9 +188,8 @@ export const normal = /* @__PURE__ */ passes.output(d.vec2f, {
  * @binds 0 storage, 2 uniform: `at` in a pass whose camera differs from the occlusion's also binds the occlusion's camera
  * @allocates on resize: three textures for a new depth size and the bind groups of its passes; so
  * does a new depth or normal texture
- * @owns targets, bindings with shared parts, 2 buffers, 2 pipelines, 3 bind groups: the raw
- * occlusion and two that take turns as the denoised and the last one; the settings and the state;
- * the trace and the denoise, whose group follows the turns
+ * @owns a history, targets, 2 buffers, 2 pipelines: two pictures that take turns as the denoised
+ * and the last one, and the raw occlusion; the settings and the state; the trace and the denoise
  * @records `record` after the pass that draws `depth`, before the passes that shade. While disabled,
  * one pass clears the output.
  * @param options.camera the camera that drew `depth`, which `at` also projects through
@@ -259,13 +258,13 @@ export function create(root: TgpuRoot, options: Options): Ao {
     const pixel = d.vec2i(position.xy);
     const eye = cameras.current.$;
     const z = screen.depthAt(pixel);
-    const at = screen.pointAt(pixel, z);
-    const distance = std.dot(at, cameras.forwardOf(eye));
+    const here = screen.pointAt(pixel, z);
+    const distance = std.dot(here, cameras.forwardOf(eye));
     if (z === cameras.farDepth() || distance > FURTHEST) return d.vec4f(1, 0, 0, 0);
 
-    const toEye = cameras.towards(eye, eye.position + at);
-    const normal = screen.normalAt(pixel, toEye);
-    const facing = std.max(std.dot(normal, toEye), 1e-3);
+    const toEye = cameras.towards(eye, eye.position + here);
+    const up = screen.normalAt(pixel, toEye);
+    const facing = std.max(std.dot(up, toEye), 1e-3);
     const side = std.normalize(std.cross(eye.up, toEye));
     const top = std.cross(toEye, side);
 
@@ -278,7 +277,7 @@ export function create(root: TgpuRoot, options: Options): Ao {
     const jitter = std.fract(d.f32(start) * GOLDEN + d.f32(frame) * R2[1]);
 
     const reach = std.max(settings.$.radius * REACH, 1e-6);
-    const clip = eye.viewProjection * d.vec4f(eye.position + at, 1);
+    const clip = eye.viewProjection * d.vec4f(eye.position + here, 1);
     const scale = (d.vec2f(0.5, -0.5) * state.$.region * reach) / clip.w;
     let open = d.f32(0);
     let most = d.f32(0);
@@ -291,7 +290,7 @@ export function create(root: TgpuRoot, options: Options): Ao {
       const length = std.length(step);
       const way = step / length;
 
-      const slant = std.dot(normal, across);
+      const slant = std.dot(up, across);
       const lean = std.atan2(slant, facing);
       most += facing + slant * lean;
       for (const sign of tgpu.unroll([1, -1])) {
@@ -305,10 +304,10 @@ export function create(root: TgpuRoot, options: Options): Ao {
           const kept = screen.clamped(near);
           const there = screen.depthAt(kept);
           const seen = std.all(std.eq(near, kept)) && there !== cameras.farDepth();
-          const rise = screen.pointAt(kept, there) - at;
+          const rise = screen.pointAt(kept, there) - here;
           const far = std.length(rise);
           // Rounded to pixels, points of one plane lie a little over and under it
-          if (seen && std.dot(rise, normal) > far * 2e-3) {
+          if (seen && std.dot(rise, up) > far * 2e-3) {
             const counts = std.saturate((1 - far / reach) / FALLOFF);
             horizon = std.max(horizon, std.mix(lowest, std.dot(rise, toEye) / far, counts));
           }

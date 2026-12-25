@@ -445,31 +445,6 @@ To light particles in a kernel, call `shading.incoming(position)` in a pipeline 
 
 </Deep>
 
-<Deep title="Your own light response (`local().integrate`)" id="your-own-light-response" tag="customizing">
-
-`lighting.local(points).integrate(Context, evaluate)` builds a shader that takes a world position and a context. `evaluate(ctx, light)` returns each light's RGB contribution from its slot, direction, distance, range and radiance. `points` reads a [table](/kit/table/) or a [function](#lights-a-function-gives).
-
-```ts twoslash
-import { d, std } from 'typegpu';
-import { lighting } from '@typegpu/kit';
-declare const lamps: lighting.PointLights;
-// ---cut---
-const lights = lighting.local({ table: lamps });
-const Context = d.struct({ normal: d.vec3f, tint: d.vec3f });
-const diffuse = lights.integrate(Context, (ctx, light) => {
-  'use gpu';
-  const facing = std.saturate(std.dot(ctx.normal, light.direction));
-  return ctx.tint * light.radiance * facing;
-});
-
-const paint = (position: d.v3f, normal: d.v3f) => {
-  'use gpu';
-  return diffuse(position, Context({ normal, tint: d.vec3f(0.9, 0.6, 0.2) }));
-};
-```
-
-</Deep>
-
 <Deep title="Sun shadow casters, types and memory" tag="internals">
 
 <Rules>
@@ -543,7 +518,7 @@ While off, `record` records nothing, culling lists stay empty and `shading.sunSh
 
 #### Resizing a shadow map
 
-`lighting.sunShadow(options)` and `lighting.pointShadow(options)` define a shadow apart from a lighting. Pass it to the lighting, or call `create(root)` for the sun's or `create(root, table)` for lamps'. With `resizable: true`, the shadow exposes a `part` and `setSize(size)`. Give the lit pass `shared: [light.shadow]` or `shared: [light.pointShadow]` so it binds the new texture.
+With `resizable: true` in the `shadow` or `pointShadow` group, the shadow exposes a `part` and `setSize(size)`. Give the lit pass `shared: [light.shadow]` or `shared: [light.pointShadow]` so it binds the new texture.
 
 </Deep>
 

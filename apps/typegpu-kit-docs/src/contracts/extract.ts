@@ -128,7 +128,6 @@ export const repo: Workspace = {
     'kit/dof': {
       'Lens.camera': { doc: 'Supplies the camera that turns `depth` into eye distance.' },
       'Lens.depth': { doc: "Supplies the scene's sampled depth handle." },
-      'Lens.distanceAt': { gpu: true },
       'Lens.radius': {
         doc: 'Returns the signed blur radius at an eye distance and UV, as a fraction of the picture height.',
         default: '`dof.thinLens` at `dof.focus()`',

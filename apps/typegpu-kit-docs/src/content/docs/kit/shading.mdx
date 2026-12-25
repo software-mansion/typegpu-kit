@@ -35,6 +35,7 @@ const brick = (world: d.v3f, normal: d.v3f) => {
 <Rules>
 
 - **`reflect` and `ambient`** return linear colours; `direction` points to the light and `radiance` is colour × intensity × attenuation, shadowed for the sun.
+- **Occlusion** `ambient` gets a material whose `occlusion` already holds that of the [`ao`](/kit/ao/) the pass shares. The slot `shading.occlusion` takes a function of your own from a world position to that share.
 - **`fog`** returns a `shading.Air` of the light the air `added` and the per-channel share let `through`, so `shade` returns `color * through + added`, and water can swallow red first.
 - **`sunShadow`** returns 0 in shadow and 1 in sun, more for focused light ([your own](/kit/lighting/#your-own-sun-shadow)).
 - **`attenuation`** returns the share of a light reaching the point, `reflect` running only above 0. `reaching` multiplies `shading.falloff(distance, range)`, `shading.beamOf(toLight, slot)` and `shading.lampShadowed(point, toLight, distance, slot)`; `slot` reads data of your own, such as a flicker or cookie.

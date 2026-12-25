@@ -94,9 +94,6 @@ const highest = (steps: readonly Step[], low: number) =>
     undefined,
   );
 
-/** A side the walk never left, whose horizon is the surface itself. */
-const open = (angle: number): Side => ({ steps: [], highest: undefined, angle });
-
 /** Each pixel's deterministic step offset from the Graeco-Latin 3 × 3 rank-1 lattice. */
 const jitterAt = (px: number, py: number) => {
   const x = ((px % 3) + 3) % 3;
@@ -197,9 +194,6 @@ export function createProgram({ profile = PROFILE, settings: given }: Options = 
     const reach = settings.radius * REACH;
     const spread = reach / TEXEL;
     const base = { pixel, at: drawn(center) };
-    if (spread < CLOSEST) {
-      return { ...base, left: open(n - HALF_PI), right: open(n + HALF_PI), visibility: 1 };
-    }
     const closest = CLOSEST / spread;
 
     const right: Step[] = [];
@@ -218,10 +212,9 @@ export function createProgram({ profile = PROFILE, settings: given }: Options = 
     const h1 = n + Math.min(Math.acos(clamp(horizon0, -1, 1)) - n, HALF_PI);
     const arc0 = (cosNormal + 2 * h0 * Math.sin(n) - Math.cos(2 * h0 - n)) / 4;
     const arc1 = (cosNormal + 2 * h1 * Math.sin(n) - Math.cos(2 * h1 - n)) / 4;
-    // Normalize by the slice's unoccluded arc and fade small screen radii towards 1
+    // The slice's share of its own open arc
     const openArc = cosNormal + n * Math.sin(n);
-    const rawVis = openArc > 1e-6 ? (arc0 + arc1) / openArc : 1;
-    const visibility = std.mix(rawVis, 1, std.saturate((10 - spread) / 100) * 0.5);
+    const visibility = openArc > 1e-6 ? (arc0 + arc1) / openArc : 1;
 
     return {
       ...base,

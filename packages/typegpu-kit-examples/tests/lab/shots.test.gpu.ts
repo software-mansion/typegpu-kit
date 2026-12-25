@@ -45,9 +45,9 @@ describe.runIf(process.env.LAB_SIDE)('lab shots', () => {
     try {
       const scene = await sceneOf(side, shot, root, surface);
       const loop = (await framesOf(side)).create(root, scene.frame);
-      let ready = scene.ready === undefined;
-      scene.ready?.then(() => (ready = true));
-      while (!ready) {
+      const loading = { done: scene.ready === undefined };
+      scene.ready?.then(() => (loading.done = true));
+      while (!loading.done) {
         loop.run(0);
         await new Promise((resolve) => setTimeout(resolve, 10));
       }

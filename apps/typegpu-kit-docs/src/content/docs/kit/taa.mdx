@@ -70,8 +70,8 @@ final.record(frame, surface.view(frame));
 - **Depth** is required; pass `null` for a 2D picture, which then reads motion per pixel. Omit `motion` when no vertices move, as in the [jelly slider](/examples/jelly-world/): nothing binds or writes it, and pixels follow the camera, given `camera` and `depth`.
 - **Jitter** cycles 8 subpixel offsets, or more [at `size`](#drawing-below-the-output-size), advanced by GPU copies. `aa.offset` holds the clip-space offset, and `aa.unjitter(uv)`, top-left UV, traces a full-screen ray through the jittered sample.
 - **The resolve** clamps history within `spread` standard deviations of nearby colours, takes `blend` of the current frame, downweights bright values and, with `depth`, uses the nearest surface's motion. `await aa.initAsync()` compiles it.
-- **Resetting** Call `reset()` after a camera cut; resizes, region changes and `enable(true)` reset too. A frame that throws before the resolve's submit leaves history alone.
-- **Turning off** `enable(false)` zeroes jitter, records nothing and makes `output` the source, so keep calling `record` and keep `aa` as the next source. Every post-processing `source` takes `aa`, reading its alternating `output` and `region` per call. `record` takes the frame or an encoder, and `{ timestampWrites }` for a [profiler](/kit/profiler/) timer.
+- **Resetting** Call `reset()` after a camera cut; resizes, region changes and turning it on reset too, and so does a frame whose submit is discarded.
+- **Turning off** While the `enabled` option returns false, `record` zeroes the jitter and records nothing, and `output` is the source, so keep calling `record` and keep `aa` as the next source. Every post-processing `source` takes `aa`, reading its alternating `output` and `region` per call. `record` takes the frame or an encoder, and `{ timestampWrites }` for a [profiler](/kit/profiler/) timer.
 
 </Rules>
 
@@ -163,7 +163,7 @@ const scene = passes.create(root, {
 | `aa.settings`            | Blend and spread, a uniform.                                                                                                                                                       |
 | `aa.jitter`, `aa.offset` | The `jitter` for `passes.create`, and this frame's offset in clip space, a uniform.                                                                                                |
 | `aa.output`, `aa.region` | Antialiased image in the chosen history format at `size` or the source's, and its region, or the source while off. Read each frame because output alternates between two textures. |
-| `aa.enabled`             | Whether `enable` last turned it on.                                                                                                                                                |
+| `aa.enabled`             | What the `enabled` option returns now.                                                                                                                                             |
 
 ## Limits
 

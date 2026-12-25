@@ -264,7 +264,7 @@ type CheckedLens<S, D> = Omit<Lens, 'source' | 'depth'> & {
  * @binds 1 uniform: elapsed time for autofocus with a finite `pull`
  * @allocates on first use and resize: targets and bind groups. New inputs also need bind groups.
  * @owns targets, 2 or 4 buffers, a sampler, 4 to 6 pipelines, bind groups, bindings with a
- * separate composite, a shared group from `post` with parts: four preparation targets and pipelines,
+ * separate composite: four preparation targets and pipelines,
  * settings and regions. `create` adds a composite target and pipeline. Autofocus adds two
  * buffers and a compute pipeline.
  * @records When enabled, autofocus dispatches once and copies the focus before the four
@@ -294,7 +294,7 @@ export function gather(root: TgpuRoot, options: Lens): Gather {
   return build(root, options, false);
 }
 
-const position = { position: d.builtin.position };
+const INPUT = { position: d.builtin.position };
 
 function build(root: TgpuRoot, options: Lens, materialize: true): Dof;
 function build(root: TgpuRoot, options: Lens, materialize: false): Gather;
@@ -336,7 +336,7 @@ function build(root: TgpuRoot, options: Lens, materialize: boolean): Gather {
   const fill = fillWith(depths);
 
   /** Averages 2 × 2 pixels and stores the radius at the nearest of their depths in alpha. */
-  const prepare = tgpu.fragmentFn({ in: position, out: d.vec4f })(({ position }) => {
+  const prepare = tgpu.fragmentFn({ in: INPUT, out: d.vec4f })(({ position }) => {
     'use gpu';
     const region = regions.$.source;
     const corner = d.vec2i(position.xy) * 2;
@@ -355,7 +355,7 @@ function build(root: TgpuRoot, options: Lens, materialize: boolean): Gather {
   });
 
   /** Takes the largest radius in the half-resolution texels of a tile. */
-  const tile = tgpu.fragmentFn({ in: position, out: d.vec4f })(({ position }) => {
+  const tile = tgpu.fragmentFn({ in: INPUT, out: d.vec4f })(({ position }) => {
     'use gpu';
     const first = d.vec2i(position.xy) * HALF_TILE;
     const last = d.vec2i(regions.$.half) - 1;
@@ -370,7 +370,7 @@ function build(root: TgpuRoot, options: Lens, materialize: boolean): Gather {
   });
 
   /** Takes the largest radius in the tiles that the largest circle `limit` allows can reach. */
-  const reach = tgpu.fragmentFn({ in: position, out: d.vec4f })(({ position }) => {
+  const reach = tgpu.fragmentFn({ in: INPUT, out: d.vec4f })(({ position }) => {
     'use gpu';
     const tileAt = d.vec2i(position.xy);
     const tiles = d.i32(std.max(std.ceil((settings.$.limit * regions.$.half.y) / HALF_TILE), 1));
@@ -390,7 +390,7 @@ function build(root: TgpuRoot, options: Lens, materialize: boolean): Gather {
   const taps = 1 + 4 * rings * (rings + 1);
 
   /** Gathers rings of taps around each half-resolution texel, near and far fields apart. */
-  const gatherRings = tgpu.fragmentFn({ in: position, out: d.vec4f })(({ position }) => {
+  const gatherRings = tgpu.fragmentFn({ in: INPUT, out: d.vec4f })(({ position }) => {
     'use gpu';
     const last = d.vec2i(regions.$.half) - 1;
     const center = std.textureLoad(chain.prepared.$, d.vec2i(position.xy), 0);
@@ -410,7 +410,7 @@ function build(root: TgpuRoot, options: Lens, materialize: boolean): Gather {
     else far = d.vec4f(center.xyz, 1) * selfWeight;
 
     for (const step of tgpu.unroll(steps)) {
-      const reach = step[1] * spread;
+      const ring = step[1] * spread;
       let direction = d.vec2f(step[2], step[3]);
       for (let j = d.u32(0); j < step[0]; j++) {
         const quarters = [
@@ -420,14 +420,14 @@ function build(root: TgpuRoot, options: Lens, materialize: boolean): Gather {
           d.vec2f(direction.y, -direction.x),
         ];
         for (const quarter of tgpu.unroll([0, 1, 2, 3])) {
-          const offset = quarters[quarter] * reach;
+          const offset = quarters[quarter] * ring;
           const at = std.clamp(d.vec2i(std.floor(position.xy + offset)), d.vec2i(), last);
           const tap = std.textureLoad(chain.prepared.$, at, 0);
           const radius = std.abs(tap.w) * scale;
           // A far tap counts where the smaller of its circle and the centre's reaches the centre,
           // so a sharper centre keeps its edge. A near tap counts where its own circle reaches
           const spot = std.select(std.min(radius, self), radius, tap.w < 0);
-          const cover = std.saturate(spot - reach + 0.5);
+          const cover = std.saturate(spot - ring + 0.5);
           const weight = cover / (Math.PI * std.max(spot, 0.5) * std.max(spot, 0.5));
           const sample = d.vec4f(tap.xyz, 1) * weight;
           if (tap.w < 0) near += sample;
@@ -464,7 +464,7 @@ function build(root: TgpuRoot, options: Lens, materialize: boolean): Gather {
       return d.vec4f(std.max(color, d.vec3f()), sharp.w);
     })
     .pipe(fillWith(part));
-  const mix = tgpu.fragmentFn({ in: position, out: d.vec4f })(({ position }) => {
+  const mix = tgpu.fragmentFn({ in: INPUT, out: d.vec4f })(({ position }) => {
     'use gpu';
     const sharp = std.textureLoad(sources.$.source, d.vec2i(position.xy), 0);
     return composite(sharp, position.xy / regions.$.source);
@@ -522,11 +522,11 @@ function build(root: TgpuRoot, options: Lens, materialize: boolean): Gather {
       moving,
       record(encoder: TgpuCommandEncoder, dt: number) {
         pace.write(dt);
-        const pass = encoder.beginComputePass();
-        pass.setPipeline(moving);
-        read.bind(pass);
-        pass.dispatchWorkgroups(1);
-        pass.end();
+        const kernel = encoder.beginComputePass();
+        kernel.setPipeline(moving);
+        read.bind(kernel);
+        kernel.dispatchWorkgroups(1);
+        kernel.end();
         // Copy the focus into the settings through the encoder, so the passes after it read it
         root
           .unwrap(encoder)

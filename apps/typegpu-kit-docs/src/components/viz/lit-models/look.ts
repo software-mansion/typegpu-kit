@@ -5,7 +5,6 @@ import {
   lighting,
   passes,
   pipelines,
-  shading,
   taa,
   targets,
   tone,

@@ -94,12 +94,6 @@ export interface Environment extends Disposable {
   /** Evaluates diffuse irradiance from this environment's spherical harmonics along `normal`. */
   readonly irradiance: typeof irradiance;
   /**
-   * Computes diffuse light and reflections from this environment, scaled by `visibility` from 0 to 1,
-   * such as `ao.at(point.position)`:
-   * `lighting.create(root, { shading: { ambient: (m, p) => sky.occluded(m, p, ao.at(p.position)) } })`.
-   */
-  readonly occluded: (material: Material, point: Point, visibility: number) => d.v3f;
-  /**
    * Fills `lighting`'s `ambient` hook with diffuse light and reflections from this environment:
    * `lighting.create(root, { shading: { ambient: sky.ambient } })`.
    */
@@ -121,7 +115,7 @@ export interface Environment extends Disposable {
    */
   background(options?: BackgroundOptions): passes.Compound;
   /**
-   * Fills `environment.reflection`, `irradiance`, `occluded`, `backdrop` and `ambient` for
+   * Fills `environment.reflection`, `irradiance`, `backdrop` and `ambient` for
    * pipelines created from the configuration it is piped into.
    */
   inject(): Inject;
@@ -206,29 +200,20 @@ export const irradiance = (normal: d.v3f) => {
 };
 
 /**
- * Computes diffuse light and reflections from the environment, with `visibility` from 0 to 1,
- * such as `ao.at(point.position)`, darkening both on top of the material's `occlusion`.
- * Reflections look along `shading.reflectionOf`, scaled by the lighting's `skyReflection`, and
- * both shares go through `shading.surrounded`, as `shading.hemisphere`'s do.
+ * Computes diffuse light and reflections from the environment, both darkened by the material's
+ * `occlusion`. This is `sky.ambient`'s hook. Reflections look along `shading.reflectionOf`, scaled
+ * by the lighting's `skyReflection`, and both shares go through `shading.surrounded`, as
+ * `shading.hemisphere`'s do.
  */
-export const occluded = (material: Material, point: Point, visibility: number) => {
-  'use gpu';
-  const roughness = material.roughness;
-  const open = Material(material);
-  open.occlusion = visibility * material.occlusion;
-  const toward = reflectionOf(point, roughness);
-  return surrounded(
-    open,
-    point,
-    irradiance(point.normal) * open.occlusion,
-    reflection(toward, roughness) * lightSettings().skyReflection,
-  );
-};
-
-/** Computes diffuse light and reflections from the environment. This is `sky.ambient`'s hook. */
 export const ambient = (material: Material, point: Point) => {
   'use gpu';
-  return occluded(material, point, d.f32(1));
+  const toward = reflectionOf(point, material.roughness);
+  return surrounded(
+    material,
+    point,
+    irradiance(point.normal) * material.occlusion,
+    reflection(toward, material.roughness) * lightSettings().skyReflection,
+  );
 };
 
 /** Returns the environment in `direction` at `settings.blur`, as `sky.background()` draws it. */
@@ -769,7 +754,7 @@ const UNTIMED = {};
  * Throws for a `size` that is not a power of two from 16 to 2048, or `samples` below 1.
  *
  * @injects definition the cube, the harmonics and the settings that `environment.reflection`,
- * `irradiance`, `occluded`, `backdrop` and `ambient` read
+ * `irradiance`, `backdrop` and `ambient` read
  * @binds 1 uniform: `reflection` reads the settings, reflection cube and filtering sampler
  * @binds 2 uniform: `irradiance` and `ambient` read the settings and harmonics
  * @binds 0 storage: `sky` reads only its arguments
@@ -1008,7 +993,6 @@ export function create(root: TgpuRoot, options: Options = {}): Environment {
     reflections: reflectionCube,
     reflection: tgpu.fn(reflection).pipe(inject),
     irradiance: tgpu.fn(irradiance).pipe(inject),
-    occluded: tgpu.fn(occluded).pipe(inject),
     ambient: tgpu.fn(ambient).pipe(inject),
 
     add(source) {

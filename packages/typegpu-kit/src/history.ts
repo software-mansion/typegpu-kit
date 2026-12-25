@@ -4,7 +4,8 @@
  * buffer state for those fills, and `history.texture` a texture that each frame draws from the last.
  *
  * @module
- * @owns 3 buffers: current state, previous state and pending writes. `history.texture` owns 2 textures
+ * @owns 3 buffers, targets: current state, previous state and pending writes; a `history.texture`
+ * owns two textures instead
  * @allocates on resize: both textures of a `history.texture`
  * @records `record` once a frame, before the passes and kernels that read or move the state;
  * `turn` before the pass that draws a `history.texture`.

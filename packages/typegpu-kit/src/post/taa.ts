@@ -303,10 +303,8 @@ type ReactiveInput<T> = T extends 'alpha' | null | undefined ? T : RenderedInput
  *
  * @allocates on resize: targets for the new size and the bind groups of its passes; so does a new
  * source, motion, depth or reactive texture
- * @owns targets, 4 buffers, a sampler, a pipeline, 2 to 4 bind groups: two histories, each frame
- * written into one from the other, the settings, the region and whether to blend, the jitter and
- * its sequence, a group each for the frames that read either history with the source and
- * `motion`, one for `depth` and one for `reactive`
+ * @owns a history, 4 buffers, a sampler, a pipeline: two pictures, each frame drawn into one from
+ * the other; the settings, the region and whether to blend, the jitter and its sequence
  * @requires rg11b10ufloat-renderable option `history: 'rg11b10ufloat'` needs it
  * @binds 1 uniform: `jitter` and `unjitter`, this frame's offset
  * @records `record` after the passes that draw the source and the motion, before what reads
@@ -333,9 +331,9 @@ export function create<S, D, M = undefined, R = undefined>(
   },
 ): Taa;
 export function create(root: TgpuRoot, options: Options): Taa {
-  const { motion: moved, depth, camera: view, enabled = () => true } = options;
+  const { motion: motionMap, depth, camera: view, enabled = () => true } = options;
   const source = sourceOf(options);
-  const moving = moved !== undefined;
+  const moving = motionMap !== undefined;
   const reprojected = depth !== null && view !== undefined;
   const rejecting = options.disocclusion !== undefined;
   const dilated = depth !== null && (moving || reprojected || rejecting);
@@ -369,7 +367,7 @@ export function create(root: TgpuRoot, options: Options): Taa {
   const picture = history.texture(root, options.size ?? full, { format, sampled: true });
   const size = sizeOf(picture.now);
   const sources = sourceLayout.bind({ source });
-  const motions = moved && motionLayout.bind({ motion: moved });
+  const motions = motionMap && motionLayout.bind({ motion: motionMap });
   const depths = dilated && depth ? depthLayout.bind({ depth }) : undefined;
   const masks = mask && reactiveLayout.bind({ reactive: mask });
   const offsets = offsetsOf(upscaled ? MOST : COUNT);
@@ -397,7 +395,7 @@ export function create(root: TgpuRoot, options: Options): Taa {
 
   const historyAt = (at: d.v2f) => {
     'use gpu';
-    const size = d.vec2f(std.textureDimensions(picture.before.$));
+    const whole = d.vec2f(std.textureDimensions(picture.before.$));
     const part = state.$.region;
     const middle = std.floor(at - 0.5) + 0.5;
     const f = at - middle;
@@ -407,9 +405,9 @@ export function create(root: TgpuRoot, options: Options): Taa {
     const w3 = f * f * (f * 0.5 - 0.5);
     const w12 = w1 + w2;
     // History at `size` fills its texture
-    const low = within((middle - 1) / size, upscaled ? size : part, size);
-    const mid = within((middle + w2 / w12) / size, upscaled ? size : part, size);
-    const high = within((middle + 2) / size, upscaled ? size : part, size);
+    const low = within((middle - 1) / whole, upscaled ? whole : part, whole);
+    const mid = within((middle + w2 / w12) / whole, upscaled ? whole : part, whole);
+    const high = within((middle + 2) / whole, upscaled ? whole : part, whole);
 
     // Omit low-weight corner taps and renormalize the remaining weights
     const sum =
@@ -568,11 +566,11 @@ export function create(root: TgpuRoot, options: Options): Taa {
     } else if (reprojected) {
       travelled = cameraMotion(d.vec2f(nearestAt) + 0.5, nearest);
     }
-    let size = d.vec2f(part);
-    if (upscaled) size = part * gathered.$.ratio;
-    const before = position.xy + travelled * size;
+    let shown = d.vec2f(part);
+    if (upscaled) shown = part * gathered.$.ratio;
+    const before = position.xy + travelled * shown;
     let lost = state.$.valid === 0 || before.x < 0 || before.y < 0;
-    lost = lost || before.x > size.x || before.y > size.y;
+    lost = lost || before.x > shown.x || before.y > shown.y;
     if (rejecting) {
       // Jitter puts either side of an edge at the centre, so accept any depth between those near
       if (reprojected) {
@@ -581,7 +579,7 @@ export function create(root: TgpuRoot, options: Options): Taa {
         around = d.vec2f(least.z / least.w, greatest.z / greatest.w);
         lost = lost || least.w <= 0 || greatest.w <= 0;
       }
-      const at = d.vec2i(std.min(before, size - 0.5));
+      const at = d.vec2i(std.min(before, shown - 0.5));
       const kept = std.textureLoad(picture.before.$, at, 0).w;
       lost = lost || kept < std.min(around.x, around.y) - disocclusion;
       lost = lost || kept > std.max(around.x, around.y) + disocclusion;

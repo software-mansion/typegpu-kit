@@ -244,15 +244,15 @@ A factory that infers its options literal, as `targets.create` infers specs, typ
 
 <Deep title="Errors and their causes">
 
-| Error                                                                   | Cause                                                                                                                    |
-| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `Missing value for 'slot:wind'`                                         | a pipeline reads a placeholder nothing filled; pipe the `inject()` that fills it into the pipeline's root                |
-| ``The pipeline is missing a fill for `cameras.current`. …``             | the same, for an accessor whose default is `unfilled`; it names the `inject()`                                           |
-| ``Share the occlusion (`shared: [occlusion]`) before reading `ao.at`.`` | a description builds a pipeline that reads a module's [part](/kit/bindings/) it wasn't given; add the module to `shared` |
-| `target 'hdr' is read but not shared`                                   | the same, for a sampled target; other parts say `binding '…' is read but not shared. …`                                  |
-| `Missing bind groups for layouts`                                       | a pipeline reads a [shared layout](/kit/bindings/), and a pass you opened has no group set for it                        |
-| `readonly buffers cannot be mutated`                                    | a render pipeline writes a buffer it binds read-only, such as a table's device rows                                      |
-| `bindGroupLayoutCount (5) is larger than the maximum allowed (4)`       | the pipeline uses more bind groups than the device allows; a [census](/kit/pipelines/#census) counts them                |
-| `Found duplicate TypeGPU version`                                       | two copies of TypeGPU loaded; see [Setting up a project](/setup/#setting-up-a-project)                                   |
+| Error                                                                          | Cause                                                                                                                    |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| `Missing value for 'slot:wind'`                                                | a pipeline reads a placeholder nothing filled; pipe the `inject()` that fills it into the pipeline's root                |
+| ``The pipeline is missing a fill for `cameras.current`. …``                    | the same, for an accessor whose default is `unfilled`; it names the `inject()`                                           |
+| ``Share the occlusion (`shared: [occlusion]`) before reading `occlusion.at`.`` | a description builds a pipeline that reads a module's [part](/kit/bindings/) it wasn't given; add the module to `shared` |
+| `target 'hdr' is read but not shared`                                          | the same, for a sampled target; other parts say `binding '…' is read but not shared. …`                                  |
+| `Missing bind groups for layouts`                                              | a pipeline reads a [shared layout](/kit/bindings/), and a pass you opened has no group set for it                        |
+| `readonly buffers cannot be mutated`                                           | a render pipeline writes a buffer it binds read-only, such as a table's device rows                                      |
+| `bindGroupLayoutCount (5) is larger than the maximum allowed (4)`              | the pipeline uses more bind groups than the device allows; a [census](/kit/pipelines/#census) counts them                |
+| `Found duplicate TypeGPU version`                                              | two copies of TypeGPU loaded; see [Setting up a project](/setup/#setting-up-a-project)                                   |
 
 </Deep>

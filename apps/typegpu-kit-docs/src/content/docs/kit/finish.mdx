@@ -70,7 +70,7 @@ Any curve from `@typegpu/color`, such as `hable`, fits `tone` too.
 
 <Module id="kit/bloom" />
 
-Bloom spreads light brighter than `threshold` into a soft glow, blurring through 6 smaller levels that the final pass adds. Record it between the scene and the final pass, and destroy it when done. Raise `threshold` so only the brightest things glow and `glowIntensity` for a stronger glow; to choose [what glows](#what-glows), such as lamps but not a white sky, draw emitters into their own target.
+Bloom spreads light brighter than `threshold` into a soft glow, blurring through 6 smaller levels that the final pass adds. Record it between the scene and the final pass, and destroy it when done. While its `enabled` option returns false, it clears the glow once and records nothing. Raise `threshold` so only the brightest things glow and `glowIntensity` for a stronger glow; to choose [what glows](#what-glows), such as lamps but not a white sky, draw emitters into their own target.
 
 ## Settings
 
