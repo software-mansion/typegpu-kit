@@ -4,9 +4,11 @@ import * as history from '../../src/history.ts';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { d, std, tgpu, type TgpuComputePass, type TgpuReadonly, type TgpuRoot } from 'typegpu';
 import { expect, it } from 'vitest';
+import type * as clips from '../../src/render/clips.ts';
 import * as instances from '../../src/render/instances.ts';
 import * as meshPool from '../../src/render/meshPool.ts';
 import * as poses from '../../src/render/poses.ts';
+import * as skins from '../../src/render/skins.ts';
 import { jointHalf, Pose, poseJoints } from '../../src/render/skinning.ts';
 import { bend, blade, leg, moving, rest, shin, slow, sway } from './leg.ts';
 
@@ -62,7 +64,7 @@ async function posing<P extends poses.Poses>(
   const root = await gpuRoot();
   const pool = meshPool.create(root);
   const start = pool.add({ meshes: [shin], images: [] }).meshes[0]!.baseVertex;
-  pool.add(poses.attach({ meshes: [blade], images: [] }, leg, 'knee'));
+  pool.add(skins.attach({ meshes: [blade], images: [] }, leg, 'knee'));
   const figures = make(root);
   const kernel = before?.(root, figures);
 
@@ -169,6 +171,69 @@ it('poses vertices as their joints move, a vertex on two between them', async ()
     const [placed] = await at(time, id);
     expectNear(placed!, bent(degrees));
   }
+});
+
+/** The knee squashed to half its width along x. */
+const squash: clips.ClipData = {
+  name: 'squash',
+  duration: 0,
+  channels: [
+    { joint: 'knee', path: 'scale', interpolation: 'step', times: [0], values: [0.5, 1, 1] },
+  ],
+};
+
+it('keeps normals square to a surface whose joint stretches or mirrors it', async () => {
+  const root = await gpuRoot();
+  const pool = meshPool.create(root);
+  // A slope at 45 degrees, facing up and out along x
+  const slope: meshPool.MeshData = {
+    ...blade,
+    positions: new Float32Array([0, 1, 0, 1, 0, 0, 0, 1, 1]),
+    normals: new Float32Array([0, 1, 2].flatMap(() => [Math.SQRT1_2, Math.SQRT1_2, 0])),
+  };
+  const held = skins.attach({ meshes: [slope], images: [] }, leg, 'knee');
+  const start = pool.add(held).meshes[0]!.baseVertex;
+  const [channel] = squash.channels;
+  const mirrored = { ...squash, channels: [{ ...channel, values: [-0.5, 1, 1] }] };
+  const figures = poses.create(root, leg, { squash, mirrored }, { capacity: 2 });
+  const ids = [figures.add('squash', 0), figures.add('mirrored', 0)];
+
+  const asked = root.createReadonly(d.arrayOf(d.u32, 2), ids);
+  const out = root.createMutable(d.arrayOf(d.vec4f, 2));
+  const pipeline = root
+    .pipe(pool.inject())
+    .pipe(figures.inject())
+    .createComputePipeline({
+      compute: tgpu.computeFn({
+        workgroupSize: [2],
+        in: { lid: d.builtin.localInvocationIndex },
+      })(({ lid }) => {
+        'use gpu';
+        const at = d.u32(start);
+        out.$[lid] = d.vec4f(poses.skinned(at, meshPool.vertexAt(at), asked.$[lid]).normal, 0);
+      }),
+    });
+  await pipelines.compile([figures, pipeline], { maxInFlight: 1 });
+  const encoder = root.createCommandEncoder();
+  const pass = encoder.beginComputePass();
+  figures.animate(pass, 0);
+  pass.setPipeline(pipeline);
+  pass.dispatchWorkgroups(1);
+  pass.end();
+  encoder.submit();
+
+  // Half as wide, the slope falls 1 over 0.5, so it faces out twice as far as up. Turned by the
+  // joint's own matrix, the normal would lean the other way, half as far out as up
+  const [long, short] = [2 / Math.sqrt(5), 1 / Math.sqrt(5)];
+  const expected = [
+    [long, short, 0],
+    [-long, short, 0],
+  ];
+  (await out.read()).forEach(({ xyz }, pose) => {
+    // The pool packs normals, which costs them a ten-thousandth
+    const normal = std.normalize(xyz);
+    expected[pose].forEach((value, c) => expect(normal[c]).toBeCloseTo(value, 3));
+  });
 });
 
 it('plays a clip looping, at a speed, from a time and backwards', async () => {
@@ -392,7 +457,7 @@ it("recovers a joint's matrix through an invertible mirrored inverse bind", asyn
 
 const still = { rotation: [0, 0, 0, 1], scale: [1, 1, 1] } as const;
 /** A chest a metre up, with an upper arm at it, then a lower arm and a hand a metre on each. */
-const arm: poses.SkinData = {
+const arm: skins.SkinData = {
   joints: [
     { name: 'chest', parent: -1, position: [0, 1, 0], ...still, inverseBind: moving(0, -1, 0) },
     { name: 'upper', parent: 0, position: [0, 0, 0], ...still, inverseBind: moving(0, -1, 0) },

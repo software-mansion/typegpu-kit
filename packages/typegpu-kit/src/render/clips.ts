@@ -1,3 +1,10 @@
+/**
+ * This module finds, samples and adapts animation clips as plain data, so a clip can move anything
+ * your code draws. It needs no GPU, and its results play in `poses.create`.
+ *
+ * @module
+ */
+
 import { quatd } from 'wgpu-matrix';
 import { jointNamed, type SkinData } from './skins.ts';
 
@@ -41,13 +48,24 @@ export interface ClipData {
  */
 export const rest: ClipData = { name: 'rest', duration: 0, channels: [] };
 
-/** Writes `channel` at `time` into `out` from `offset`: three numbers, or four for a rotation. */
-export function valueAt(
-  { times, values, interpolation, path }: ChannelData,
+/**
+ * Samples `channel` at `time` seconds: it holds a step, mixes linear keys, slerps rotations and
+ * follows cubic splines, and holds the first and last keys outside them. `poses.create` bakes a
+ * clip's keys the same way.
+ *
+ * @param channel the keys, as `gltf.read` returns them
+ * @param time seconds into the clip
+ * @param out the array it writes three numbers into, or four for a rotation `[x, y, z, w]`
+ * @param offset the index in `out` it writes from
+ * @returns `out`, a new array unless you pass one
+ */
+export function sample<T extends { [index: number]: number } = number[]>(
+  channel: ChannelData,
   time: number,
-  out: { [index: number]: number },
-  offset: number,
-) {
+  out = [] as { [index: number]: number } as T,
+  offset = 0,
+): T {
+  const { times, values, interpolation, path } = channel;
   let low = 0;
   let high = times.length - 1;
   while (high - low > 1) {
@@ -91,21 +109,6 @@ export function valueAt(
     square += value * value;
   }
   if (width === 4) for (let c = 0; c < 4; c++) out[offset + c] /= Math.sqrt(square);
-}
-
-/**
- * Samples `channel` at `time` seconds on the CPU as `create` bakes it: it holds a step, mixes
- * linear keys, slerps rotations and follows cubic splines, and holds the first and last keys
- * outside them. Returns three numbers, or four for a rotation, in `out` when given.
- *
- * @param channel the keys, as `gltf.read` returns them
- * @param time seconds into the clip
- * @param out the array it fills
- * @returns the position, rotation `[x, y, z, w]` or scale
- */
-export function sample(channel: ChannelData, time: number, out: number[] = []): number[] {
-  out.length = channel.path === 'rotation' ? 4 : 3;
-  valueAt(channel, time, out, 0);
   return out;
 }
 
@@ -116,7 +119,7 @@ export function sample(channel: ChannelData, time: number, out: number[] = []): 
  * @param name the clip's name in the file
  * @returns the clip, as the file holds it
  */
-function clipNamed(file: { readonly clips: readonly ClipData[] }, name: string): ClipData {
+export function named(file: { readonly clips: readonly ClipData[] }, name: string): ClipData {
   const found = file.clips.find((each) => each.name === name);
   if (!found) {
     const all = file.clips.map((each) => `'${each.name}'`).join(', ') || 'none';
@@ -124,12 +127,12 @@ function clipNamed(file: { readonly clips: readonly ClipData[] }, name: string):
   }
   return found;
 }
-// Exported under another name so parameters named `clip` don't shadow it
-export { clipNamed as clip };
 
 /**
- * Counts the even gaps `clip` divides into: at `hz` when given, or as its own keys are spaced, so
- * baked keys fall on them. Keys at uneven times take 60 a second.
+ * Counts the even gaps `clip` divides into: at `hz` when given, or the fewest its own keys all
+ * fall on, so baking keeps them. Keys that no such spacing meets take 60 a second.
+ *
+ * @hidden
  */
 export function gapsOf({ duration, channels }: ClipData, hz?: number): number {
   if (!(duration > 0)) return 0;
@@ -142,18 +145,21 @@ export function gapsOf({ duration, channels }: ClipData, hz?: number): number {
     const gap = sorted[i] - sorted[i - 1];
     if (gap > 1e-4) least = Math.min(least, gap);
   }
+  const meets = (gaps: number) =>
+    sorted.every((time) => {
+      const at = (time / duration) * gaps;
+      return Math.abs(at - Math.round(at)) < 0.02;
+    });
+  const most = Math.max(1, Math.round(duration * 60));
+  let own = Math.round(duration / least);
+  while (own < most && !meets(own)) own++;
   // Poses mix baked keys in a line, so ones far apart are split until they are 20 a second
-  const own = Math.round(duration / least);
   const gaps = own * Math.ceil((duration * 20) / own - 1e-3);
-  const even = sorted.every((time) => {
-    const at = (time / duration) * own;
-    return Math.abs(at - Math.round(at)) < 0.02;
-  });
-  return even && gaps <= duration * 120 ? gaps : Math.max(1, Math.round(duration * 60));
+  return meets(own) && gaps <= duration * 120 ? gaps : most;
 }
 
 /** These options resample a clip on the CPU. */
-export interface Resample {
+export interface ResampleOptions {
   /** Sets keys per second in the clip it returns. Default the spacing of the clip's own keys. */
   readonly hz?: number;
 }
@@ -172,7 +178,7 @@ const keyTimes = (clip: ClipData, hz?: number) => {
  * @param by seconds into `clip` the copy starts; a negative value starts before its end
  * @returns a clip as long as `clip`, with every channel resampled
  */
-export function shift(clip: ClipData, by: number, options: Resample = {}): ClipData {
+export function shift(clip: ClipData, by: number, options: ResampleOptions = {}): ClipData {
   const { duration } = clip;
   if (!(duration > 0)) return clip;
   const times = keyTimes(clip, options.hz);
@@ -181,7 +187,7 @@ export function shift(clip: ClipData, by: number, options: Resample = {}): ClipD
     const values = new Float32Array(times.length * width);
     for (let k = 0; k < times.length; k++) {
       const at = (((times[k] + by) % duration) + duration) % duration;
-      valueAt(channel, at, values, k * width);
+      sample(channel, at, values, k * width);
     }
     return { ...channel, interpolation: 'linear' as const, times, values };
   });
@@ -189,7 +195,7 @@ export function shift(clip: ClipData, by: number, options: Resample = {}): ClipD
 }
 
 /** These options mirror a clip. */
-export interface Mirror {
+export interface MirrorOptions {
   /** Selects the axis that points from one side of the rig to the other. Default `'x'`. */
   readonly across?: 'x' | 'y' | 'z';
 }
@@ -207,7 +213,7 @@ export interface Mirror {
 export function mirror(
   clip: ClipData,
   opposite: (joint: string) => string,
-  options: Mirror = {},
+  options: MirrorOptions = {},
 ): ClipData {
   const axis = { x: 0, y: 1, z: 2 }[options.across ?? 'x'];
   const channels = clip.channels.map((channel) => {
@@ -225,7 +231,7 @@ export function mirror(
 }
 
 /** These options lean a clip. */
-export interface Lean extends Resample {
+export interface LeanOptions extends ResampleOptions {
   /** Gives the clip whose first key the lean is measured from. Default `rest`, the rest pose. */
   readonly from?: ClipData;
 }
@@ -238,7 +244,7 @@ const turning = (clip: ClipData, { joints }: SkinData) => {
   return (joint: number, time: number) => {
     const turn = quatd.copy(joints[joint].rotation);
     const channel = channels[joint];
-    if (channel) valueAt(channel, time, turn, 0);
+    if (channel) sample(channel, time, turn, 0);
     return turn;
   };
 };
@@ -254,7 +260,12 @@ const turning = (clip: ClipData, { joints }: SkinData) => {
  * @param top the joint at the top of the part, as the layer's `joints` names it
  * @returns a clip with the rotation of `top` first, then the channels beneath it
  */
-export function lean(clip: ClipData, skin: SkinData, top: string, options: Lean = {}): ClipData {
+export function lean(
+  clip: ClipData,
+  skin: SkinData,
+  top: string,
+  options: LeanOptions = {},
+): ClipData {
   const { joints } = skin;
   const at = jointNamed(skin, top);
   const above = joints[at].parent;

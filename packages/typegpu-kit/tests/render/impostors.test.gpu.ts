@@ -7,6 +7,7 @@ import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { meshes } from '@typegpu/kit/geometry';
 import { d, type TgpuRoot } from 'typegpu';
 import { describe, expect, it } from 'vitest';
+import type * as clips from '../../src/render/clips.ts';
 import * as impostors from '../../src/render/impostors.ts';
 import * as instances from '../../src/render/instances.ts';
 import * as lighting from '../../src/render/lighting.ts';
@@ -252,7 +253,7 @@ it('captures every pose phase beyond the bound mesh’s box, preserving each and
     ],
     images: [],
   });
-  const move: poses.ClipData = {
+  const move: clips.ClipData = {
     name: 'move',
     duration: 1,
     channels: [

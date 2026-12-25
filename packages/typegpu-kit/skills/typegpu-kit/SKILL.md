@@ -62,6 +62,8 @@ Look up each feature here before writing it. Each line names its modules and a f
   - Streamed multi-LOD Gaussian splats (`lod-meta.json`): `splats.readLod`, `splats.stream`; [streaming multi-LOD](../../docs/kit/splats.md#streaming-multi-lod-scenes), [splat-world](../../docs/examples/splat-world/).
   - A model whose files sit beside it: `gltf.load` (`@typegpu/kit/gltf`); [models in several files](../../docs/kit/gltf.md#models-in-several-files).
   - People, animals, walking characters, and a joint's place on the CPU or GPU: `poses` (`@typegpu/kit/poses`); [poses](../../docs/kit/poses.md), [night-market/people.ts](../../docs/examples/night-market/people.ts).
+  - One animation from a file, on the CPU: `clips` with `named`, `sample`, `shift`, `mirror`, `lean`; [adapting clips](../../docs/kit/poses.md#adapting-clips).
+  - A sword in a hand, one skeleton for many characters: `skins` with `attach`, `rebind`; [things held](../../docs/kit/poses.md#things-held), [skeletons/horde.ts](../../docs/examples/skeletons/horde.ts).
   - An arm that reaches, feet on the ground, inverse kinematics: `poses` with `solve`, `poses.placed` and `poses.place`; [joints of your own](../../docs/kit/poses.md#joints-of-your-own).
   - Wires, cables, outlines, paths: `lines`; [survey-model/contours.ts](../../docs/examples/survey-model/contours.ts).
   - Lines, joins and circles in a shader (`@typegpu/kit/geometry`): `polylineVariableWidth`, `lineVariableWidth`, `circle`; [lines](../../docs/kit/lines.md).

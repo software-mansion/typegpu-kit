@@ -1,3 +1,10 @@
+/**
+ * This module binds models to a skeleton as plain data: it fits a sword to a hand, or a second
+ * character to the skeleton of the first. It needs no GPU.
+ *
+ * @module
+ */
+
 import { mat4d, vec3d } from 'wgpu-matrix';
 import type { MeshData, ModelData } from './meshPool.ts';
 
@@ -26,7 +33,11 @@ export interface SkinData {
   readonly joints: readonly JointData[];
 }
 
-export function jointNamed({ joints }: SkinData, name: string) {
+/**
+ * Returns the index of the joint named `name`, as `solve` and `poses.jointMatrix` take it. Throws
+ * listing the names the skin has.
+ */
+export function jointNamed({ joints }: SkinData, name: string): number {
   const at = joints.findIndex((each) => each.name === name);
   if (at < 0) {
     const all = joints.map((each) => `'${each.name}'`);
@@ -35,7 +46,11 @@ export function jointNamed({ joints }: SkinData, name: string) {
   return at;
 }
 
-/** The inverse of `m`, whose determinant must not be zero relative to its axes. */
+/**
+ * The inverse of `m`, whose determinant must not be zero relative to its axes.
+ *
+ * @hidden
+ */
 export function inverted(m: ArrayLike<number>, what: string) {
   const axes = [0, 4, 8].map((c) => Math.hypot(m[c], m[c + 1], m[c + 2]));
   const least = 1e-12 * axes[0] * axes[1] * axes[2] * Math.abs(m[15]);
@@ -46,6 +61,8 @@ export function inverted(m: ArrayLike<number>, what: string) {
 /**
  * Moves a mesh by a column-major matrix. Normals follow by the cofactors, which is the inverse
  * transpose without its division, and a mirror turns the triangles around to keep their front.
+ *
+ * @hidden
  */
 export function move(
   mesh: Pick<MeshData, 'positions' | 'normals' | 'indices'>,
@@ -79,6 +96,15 @@ export function move(
   return { positions, normals, indices };
 }
 
+/** These options attach a model to a joint. */
+export interface AttachOptions {
+  /**
+   * Gives a column-major matrix from the model's space to the joint's, such as a turn for an item
+   * modelled facing the other way. Default the model is in the joint's space.
+   */
+  readonly offset?: ArrayLike<number>;
+}
+
 /**
  * Attaches `model` to one joint of `skin`, such as a sword to a hand. It binds every mesh vertex
  * to that joint so posed instances follow it. The model coordinates must be in joint space, or
@@ -88,16 +114,15 @@ export function move(
  * @param model the model it holds
  * @param skin the skin whose joint holds it
  * @param joint the name of the joint that holds it
- * @param options.offset a column-major matrix from the model's space to the joint's, such as a turn
- *   for an item modelled facing the other way
  * @returns the model, its meshes bound to the joint
  */
 export function attach(
   model: ModelData,
   skin: SkinData,
   joint: string,
-  { offset }: { readonly offset?: ArrayLike<number> } = {},
+  options: AttachOptions = {},
 ): ModelData {
+  const { offset } = options;
   const index = jointNamed(skin, joint);
   if (offset && offset.length !== 16) {
     throw new RangeError(

@@ -1,6 +1,15 @@
 import * as gltf from '@typegpu/kit/gltf';
 import * as poses from '@typegpu/kit/poses';
-import { instances, lighting, materials, meshPool, type Frame, type Surface } from '@typegpu/kit';
+import {
+  clips,
+  instances,
+  lighting,
+  materials,
+  meshPool,
+  skins,
+  type Frame,
+  type Surface,
+} from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
 import { d, type TgpuRoot } from 'typegpu';
 import { mat4 } from 'wgpu-matrix';
@@ -52,23 +61,19 @@ const SAMPLES = 4;
 export async function createScene(root: TgpuRoot, surface: Surface, options: SkinsOptions) {
   const { models } = options;
   const rig = models.minion.skin!;
-  const read = [...models['skeleton-clips'].clips, ...models['melee-clips'].clips];
-  const clips = {} as Record<Clip, poses.ClipData>;
-  for (const key of CLIP_KEYS) {
-    const found = read.find((clip) => clip.name === CLIPS[key]);
-    if (!found) throw new Error(`The clip files have no '${CLIPS[key]}'.`);
-    clips[key] = found;
-  }
+  const read = { clips: [...models['skeleton-clips'].clips, ...models['melee-clips'].clips] };
+  const moves = {} as Record<Clip, clips.ClipData>;
+  for (const key of CLIP_KEYS) moves[key] = clips.named(read, CLIPS[key]);
   const loops = (clip: Clip) => clip !== 'death';
 
-  const figures = poses.create(root, rig, clips, { capacity: 1 });
+  const figures = poses.create(root, rig, moves, { capacity: 1 });
   const pose = figures.add(START.clip, 0);
 
   const pool = meshPool.create(root);
   const minion = pool.add(models.minion);
-  const rogue = pool.add(poses.rebind(models.rogue, models.rogue.skin!, rig));
+  const rogue = pool.add(skins.rebind(models.rogue, models.rogue.skin!, rig));
   const sword = pool.add(
-    poses.attach(models.blade, rig, 'handslot.r', { offset: mat4.rotationY(Math.PI) }),
+    skins.attach(models.blade, rig, 'handslot.r', { offset: mat4.rotationY(Math.PI) }),
   );
   const ground = pool.add(meshes.plane({ width: 12, depth: 12 }));
 
@@ -119,7 +124,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Ski
   const along = (time: number) => {
     const { clip, start, from, speed } = playing;
     const at = from + (time - start) * speed;
-    return loops(clip) ? at : clamp(at, 0, clips[clip].duration);
+    return loops(clip) ? at : clamp(at, 0, moves[clip].duration);
   };
 
   return {
@@ -131,7 +136,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Ski
      */
     play(clip: Clip, fade: number) {
       const loop = loops(clip);
-      const from = !loop && playing.speed < 0 ? clips[clip].duration : 0;
+      const from = !loop && playing.speed < 0 ? moves[clip].duration : 0;
       figures.play(pose, clip, now, { speed: playing.speed, loop, from, fade });
       Object.assign(playing, { clip, start: now, from });
     },

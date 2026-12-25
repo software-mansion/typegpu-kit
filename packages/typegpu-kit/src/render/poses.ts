@@ -37,15 +37,13 @@ import {
   type TgpuRoot,
 } from 'typegpu';
 import { mat4d, quatd } from 'wgpu-matrix';
-import { gapsOf, valueAt, type ClipData } from './clips.ts';
+import { gapsOf, sample, type ClipData } from './clips.ts';
 import { Placement } from './meshPool.ts';
 import { PoseTime, jointCount, jointHalf, Playing, Pose, poseJoints, Track } from './skinning.ts';
 import { inverted, jointNamed, type SkinData } from './skins.ts';
 
-export * from './clips.ts';
 export { Placement } from './meshPool.ts';
 export { skinned, skinnedPosition } from './skinning.ts';
-export { attach, rebind, type JointData, type SkinData } from './skins.ts';
 
 /** These options describe a layer played over the base. */
 export interface LayerOptions {
@@ -715,7 +713,7 @@ function bake(skin: SkinData, clips: readonly (readonly [string, ClipData])[], h
         );
         for (let k = 0; k <= count; k++) {
           const at = ((from + k) * joints.length + j) * KEY + lane;
-          if (channel) valueAt(channel, count ? (k / count) * duration : 0, keys, at);
+          if (channel) sample(channel, count ? (k / count) * duration : 0, keys, at);
           else keys.set(joint[path], at);
         }
       }

@@ -1,4 +1,4 @@
-import { instances, machines, meshPool } from '@typegpu/kit';
+import { clips, instances, machines, meshPool, skins } from '@typegpu/kit';
 import * as poses from '@typegpu/kit/poses';
 import { clamp } from 'math';
 import { mat4n, quat, quatn, vec3n, type QuatArg } from 'wgpu-matrix';
@@ -109,7 +109,7 @@ function hanging(lantern: Part, grip: QuatArg) {
 export interface PeopleOptions {
   readonly mage: Model;
   readonly rogue: Model;
-  readonly clips: { readonly clips: readonly poses.ClipData[] };
+  readonly clips: { readonly clips: readonly clips.ClipData[] };
   /** The lantern the seller holds, from the market's file. */
   readonly lantern: Part;
   /** Where the seller stands behind her table. */
@@ -127,22 +127,22 @@ export interface PeopleOptions {
  */
 export function createPeople(root: TgpuRoot, options: PeopleOptions) {
   const skin = options.mage.skin!;
-  const clip = (name: string) => poses.clip(options.clips, name);
+  const clip = (name: string) => clips.named(options.clips, name);
   const hold = clip(CLIPS.hold);
   const stand = clip(CLIPS.stand);
   // KayKit's wave leans the body away from the hand from the hips; masked to the spine, the
   // spine takes that lean
-  const wave = poses.lean(clip(CLIPS.wave), skin, 'spine', { from: stand });
+  const wave = clips.lean(clip(CLIPS.wave), skin, 'spine', { from: stand });
   const figures = poses.create(
     root,
     skin,
     {
-      moving: [stand, clip(CLIPS.walk), poses.shift(clip(CLIPS.run), RUN_LANDS)],
+      moving: [stand, clip(CLIPS.walk), clips.shift(clip(CLIPS.run), RUN_LANDS)],
       idle: clip(CLIPS.idle),
       hold,
       raise: raised(hold, skin),
       wave,
-      waveLeft: poses.mirror(wave, opposite),
+      waveLeft: clips.mirror(wave, opposite),
       breathe: breathing(skin),
     },
     {
@@ -156,14 +156,14 @@ export function createPeople(root: TgpuRoot, options: PeopleOptions) {
   );
 
   // The bodies, and the lantern hanging from the seller's right grip
-  const mage = poses.rebind(options.mage, skin, skin);
-  const rogue = poses.rebind(options.rogue, options.rogue.skin!, skin);
+  const mage = skins.rebind(options.mage, skin, skin);
+  const rogue = skins.rebind(options.rogue, options.rogue.skin!, skin);
   const { lantern } = options;
   const lit = lantern.meshes.map((mesh) =>
     isGlow(mesh) ? { ...mesh, material: { ...mesh.material, emission: GLASS } } : mesh,
   );
   const offset = hanging(lantern, gripIn(hold, skin));
-  const carried = poses.attach({ ...lantern, meshes: lit }, skin, 'handslot.r', { offset });
+  const carried = skins.attach({ ...lantern, meshes: lit }, skin, 'handslot.r', { offset });
   const pool = meshPool.create(root);
   const bodies = {
     seller: pool.group([pool.add(mage), pool.add(carried)]),
