@@ -111,6 +111,41 @@ describe('module contracts', () => {
     expect(unsaid).toEqual([]);
   });
 
+  it('pin each options type of more than ten fields, so that none grows unseen', () => {
+    const long = contracts.flatMap((each) =>
+      each.options
+        .filter(({ fields }) => fields.length > 10)
+        .map(({ name, fields }) => [`${each.namespace}.${name}`, fields.length]),
+    );
+
+    expect(
+      Object.fromEntries(long),
+      'Before adding a field, see if a function or pass of the caller can do it',
+    ).toMatchInlineSnapshot(`
+      {
+        "cameras.OrbitOptions": 14,
+        "finish.Options": 13,
+        "grid.LiveOptions": 12,
+        "host.HostOptions": 21,
+        "impostors.CardsOptions": 18,
+        "instances.FromOptions": 25,
+        "instances.KindOptions": 13,
+        "instances.RendererOptions": 11,
+        "lighting.ShadowOptions": 15,
+        "lines.Options": 16,
+        "lists.ScanOptions": 11,
+        "particles.Options": 17,
+        "particles.PoolOptions": 11,
+        "passes.Plan": 17,
+        "react.UseSceneOptions": 14,
+        "taa.Options": 14,
+        "trails.Options": 13,
+        "trails.RibbonOptions": 13,
+        "web.HostOptions": 18,
+      }
+    `);
+  });
+
   it('describe every required field of an options type', () => {
     const undescribed = contracts
       .filter((contract) => !contract.vendored)
