@@ -132,6 +132,7 @@ describe('dof', () => {
 
     const pipelines = recording.log.pipelines;
     const textures = recording.log.textures;
+    const writes = recording.log.writes.length;
     size.width = 128;
     screen.fit();
     early.fit();
@@ -139,6 +140,10 @@ describe('dof', () => {
     // The source and the depth, then the five of the depth of field
     expect(recording.log.textures - textures).toBe(2 + 5);
     expect(recording.log.pipelines).toBe(pipelines);
+    const [regions] = recording.log.writes.slice(writes);
+    expect([...new Float32Array(recording.bytes(regions.buffer).buffer, 0, 4)]).toEqual([
+      128, 32, 64, 16,
+    ]);
     frame();
   });
 
