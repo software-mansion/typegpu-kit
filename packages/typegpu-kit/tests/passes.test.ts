@@ -373,6 +373,20 @@ describe('the attachments of a pass', () => {
     surface.destroy();
   });
 
+  it('throws rather than load a transient target, whose contents its last pass discarded', () => {
+    const { root } = recordingRoot();
+    const { msaa, depth, hdr } = targets.create(root, size, {
+      msaa: { format: 'rgba16float', samples: 4, transient: false },
+      depth: { format: 'depth24plus', samples: 4 },
+      hdr: targets.HDR,
+    });
+    const encoder = root.createCommandEncoder();
+    const over = passes.create(root, { color: msaa, resolve: hdr, depth });
+    expect(() => over.record(encoder, { clear: false })).toThrow('transient: false');
+    const tested = passes.create(root, { color: msaa, resolve: hdr, depth, depthReadOnly: true });
+    expect(() => tested.record(encoder)).toThrow('transient: false');
+  });
+
   it('tests a depth it only reads, sampled in the same pass', () => {
     const { root } = recordingRoot();
     const { color, depth } = targets.create(root, size, {

@@ -136,7 +136,7 @@ pass.setBindGroup(hdrGroup(screen.hdr.output));
 
 <Deep title="Transient targets" tag="performance">
 
-A **transient** target, such as MSAA colour or depth, is cleared and discarded in its pass, so only what it resolves outlives it. On a tile-based GPU it lives in tile memory with no video memory behind it (`screen.memoryless` reports support); elsewhere discarding still saves storing samples. Multisampled targets are transient unless sampled or stored, others with `transient: true`, and `screen.scene.transient` reports it. [`begin`](/kit/passes/#every-frame) throws when a pass would keep one, as when a second pass draws over the first; give that target `transient: false`:
+A **transient** target, such as MSAA colour or depth, is cleared and discarded in its pass, so only what it resolves outlives it. On a tile-based GPU it lives in tile memory with no video memory behind it; elsewhere discarding still saves storing samples. Multisampled targets are transient unless sampled or stored, others with `transient: true`, and `screen.scene.transient` reports it. A pass throws when it would load one, as when a second pass draws over the first; give that target `transient: false`:
 
 ```ts twoslash
 import { tgpu } from 'typegpu';

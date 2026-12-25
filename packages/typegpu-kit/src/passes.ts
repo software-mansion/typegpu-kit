@@ -435,6 +435,7 @@ export function create<const O extends Outputs = Record<never, never>>(
   ];
   const [main] = attachments;
   if (!main) throw new Error('passes: give the pass a target.');
+  const fades = attachments.some((target) => !isScreen(target) && target.transient);
   const region = regionOf(main);
   const { samples = 1, layers = 1 } = isScreen(main) ? {} : main.spec;
   const backwards = camera?.reversed ?? plan.reversed ?? false;
@@ -495,6 +496,12 @@ export function create<const O extends Outputs = Record<never, never>>(
     at: number,
     timestampWrites: GPURenderPassTimestampWrites | undefined,
   ) => {
+    // Where a device has no transient attachments, WebGPU reports nothing and the pass reads zeros
+    if (fades && (!clear || (depthReadOnly && deep?.transient))) {
+      throw new Error(
+        'passes: a transient target keeps nothing to load. Give it `transient: false`.',
+      );
+    }
     const loadOp = clear ? 'clear' : 'load';
     const colorAttachments = channels.map(
       (channel) =>

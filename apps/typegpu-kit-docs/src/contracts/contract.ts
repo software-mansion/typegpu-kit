@@ -165,7 +165,7 @@ export const moduleContract = z.strictObject({
   functions: names,
   /** Accessors and slots that shaders read and a pipeline fills: hooks such as `cameras.current`. */
   accessors: names,
-  /** What a description of passes writes, such as `passes.shaded`. */
+  /** What a pass writes beside colour, such as `ao.normal`. */
   outputs: names,
   /** WGSL data schemas: `Settings`, `Camera`. */
   schemas: names,

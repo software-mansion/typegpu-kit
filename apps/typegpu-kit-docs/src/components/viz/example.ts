@@ -39,7 +39,7 @@ export interface SceneStep {
   readonly values: Values;
   /** What to see in this step. */
   readonly note?: string;
-  /** The call behind the step, such as `scene.without(scene.outputs.motion)`. */
+  /** The call behind the step, such as `scene.add(embers.drawing)`. */
   readonly code?: string;
 }
 

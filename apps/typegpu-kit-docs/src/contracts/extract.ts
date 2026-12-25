@@ -458,7 +458,6 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
   const wait = exported(moduleSymbolOf(coroutinesFile), 'Wait', '@typegpu/kit/coroutines');
   const partSymbol = kitPart('bindings', 'Part');
   const boundSymbol = kitPart('bindings', 'Bound');
-  const outputSymbol = kitPart('passes', 'Output');
   const renderPass = checker.getDeclaredTypeOfSymbol(tgpu('TgpuRenderPass'));
   const computePass = checker.getDeclaredTypeOfSymbol(tgpu('TgpuComputePass'));
   const anyWgslData = dataType('AnyWgslData');
@@ -908,7 +907,7 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
     const type = checker.getTypeOfSymbol(symbol);
     if (isOneOf(type, gpuFunctions)) return 'functions';
     if (isOneOf(type, accessorSymbols)) return 'accessors';
-    if (isOneOf(type, new Set([outputSymbol]))) return 'outputs';
+    if (type.getProperty('write')) return 'outputs';
     if (checker.isTypeAssignableTo(type, anyWgslData)) return 'schemas';
     if (isData(type)) return 'constants';
     if (isOneOf(type, filledSymbols) || !foreign(type)) return 'helpers';
