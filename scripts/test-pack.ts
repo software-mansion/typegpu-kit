@@ -305,7 +305,11 @@ try {
     // Plain data, which needs no TypeGPU
     ['clips', "export { sample } from '@typegpu/kit/clips';", { esbuild: 950, vite: 1_750 }],
     ['skins', "export { rebind } from '@typegpu/kit/skins';", { esbuild: 1_000, vite: 1_750 }],
-    ['passes', "export { drawing } from '@typegpu/kit/passes';", { esbuild: 4_500, vite: 2_700 }],
+    [
+      'passes',
+      "export { fullScreen } from '@typegpu/kit/passes';",
+      { esbuild: 4_500, vite: 2_700 },
+    ],
     ['dof', "export { defaults } from '@typegpu/kit/dof';", { esbuild: 5_500, vite: 2_250 }],
     ['bloom', "export { defaults } from '@typegpu/kit/bloom';", { esbuild: 1_050, vite: 1_250 }],
     ['taa', "export { defaults } from '@typegpu/kit/taa';", { esbuild: 7_350, vite: 2_850 }],
