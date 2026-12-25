@@ -866,3 +866,39 @@ it.each([
     root.destroy();
   },
 );
+
+it('draws sets of two pools in one pass, with the rows a frame that threw left behind', async () => {
+  const root = await gpuRoot({ features: FIRST_INSTANCE });
+  const light = lighting.create(root, { settings: dark });
+  const sets = [false, true].map((history) => {
+    const pool = meshPool.create(root);
+    // The second pool's box follows another shape, so its ranges differ from the first's
+    if (history) pool.add(meshes.sphere());
+    const box = pool.add(meshes.box());
+    return { box, things: instances.create(root, pool, { capacity: 4, history }) };
+  });
+  const { screen, into } = screenOf(root);
+  const drawn = sets.flatMap(({ things }) =>
+    addedTo(root, orthographic(root), things.renderer({ cull: true }).pipe(light.inject())),
+  );
+  let fails = true;
+  const loop = frames.create(root, (frame) => {
+    into.record(frame, drawn);
+    if (fails) throw new Error('later in the frame');
+  });
+
+  sets[0]!.things.add(sets[0]!.box, {
+    position: [-1, 0, 0],
+    ...materials.glow(d.vec3f(1, 0, 0), 1),
+  });
+  sets[1]!.things.add(sets[1]!.box, {
+    position: [1, 0, 0],
+    ...materials.glow(d.vec3f(0, 1, 0), 1),
+  });
+  expect(() => loop.run(0)).toThrow('later in the frame');
+  fails = false;
+  loop.run(1);
+  const pixels = await everyByte(root, root.unwrap(screen.color.output));
+  const at = (x: number) => [...pixels.subarray((32 * SIZE + x) * 4, (32 * SIZE + x) * 4 + 4)];
+  expect([at(16), at(48)]).toEqual([RED, [0, 255, 0, 255]]);
+});
