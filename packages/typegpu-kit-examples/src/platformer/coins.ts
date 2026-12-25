@@ -44,7 +44,7 @@ export function createCoins(root: TgpuRoot, options: CoinsOptions) {
   const { capacity, time, scheduler } = options;
 
   const coins = table.create(root, Coin, { capacity, defaults: { takenAt: -1 } });
-  const live = lists.create(root, { ...coins.live(), draws: [quad] });
+  const live = lists.create(root, coins.live(), { draws: [quad] });
   const coin = coins.gpu;
   const taken = coins.fields.takenAt;
 
@@ -90,7 +90,7 @@ export function createCoins(root: TgpuRoot, options: CoinsOptions) {
     },
 
     color: passes.shaded,
-    draw: (pass) => live.draw(pass, 0),
+    draw: (pass) => live.groups[0].draw(pass),
   };
 
   function* vanish(id: RowId<typeof Coin>) {

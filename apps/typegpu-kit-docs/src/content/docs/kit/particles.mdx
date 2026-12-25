@@ -71,7 +71,7 @@ frames.animate(
 
 ## The pool
 
-`particles.create` makes a pool with its own drawing. When another kernel selects what to show, make `particles.pool(root, options)` and draw it with `particles.sprites(pool, options)`, given `draws` for an indirect draw or `list` to skip unused entries, and a `place` for each sprite's corners.
+`particles.create` makes the pool and its drawing. To draw only some of the particles, or some another way, list them from `sparks.live()` with [`draws: [{ vertexCount: 6 }]`](/kit/lists/) and draw the group with `particles.sprites(root, sparks, { draws })`, which takes its own `place` and `shade`.
 
 <ParticleRing />
 
@@ -267,18 +267,18 @@ To show the live count, [read back](/kit/readback/) word 1 of `args`, the indire
 
 ## What it's made of
 
-| Part               |                                                                                                                      |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------- |
-| `pool`             | A storage buffer of `capacity` particles. Bursts and `emit` fill it; `clear(frame)` ends them.                       |
-| `capacity`, `span` | Both equal the configured capacity because any slot can hold a particle. Dispatch pool-wide kernels over `span`.     |
-| `settings`         | Gravity and drag, a uniform. `patch` changes some fields, `write` all of them.                                       |
-| `args`             | The indirect draw `compact` writes. Word 1 is the live count; read it with a readback.                               |
-| `emit`             | Starts a particle from any kernel.                                                                                   |
-| `alive(i)`         | Whether slot `i` holds a live particle, in any kernel that visits the pool.                                          |
-| `particle(i)`      | The particle in slot `i`, below `span`, in any shader. It may be dead; `alive(i)` tells you.                         |
-| `drawnAt(i)`       | Where the drawing places slot `i` this frame, its position moved along its velocity by the last `compact`'s `ahead`. |
-| `live()`           | The capacity and `alive`, to spread into a grid, a picker, state machines or live lists over the pool.               |
-| `drawing`          | How the live particles draw, for `scene.add`.                                                                        |
+| Part          |                                                                                                                      |
+| ------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `pool`        | A storage buffer of `capacity` particles. Bursts and `emit` fill it; `clear(frame)` ends them.                       |
+| `capacity`    | The number of slots, any of which can hold a particle.                                                               |
+| `settings`    | Gravity and drag, a uniform. `patch` changes some fields, `write` all of them.                                       |
+| `args`        | The indirect draw `compact` writes. Word 1 is the live count; read it with a readback.                               |
+| `emit`        | Starts a particle from any kernel.                                                                                   |
+| `alive(i)`    | Whether slot `i` holds a live particle, in any kernel that visits the pool.                                          |
+| `particle(i)` | The particle in slot `i`, below `capacity`, in any shader. It may be dead; `alive(i)` tells you.                     |
+| `drawnAt(i)`  | Where the drawing places slot `i` this frame, its position moved along its velocity by the last `compact`'s `ahead`. |
+| `live()`      | The live particles, for [`rows.each`](/kit/rows/), a grid, a picker or live lists.                                   |
+| `drawing`     | How the live particles draw, for `scene.add`.                                                                        |
 
 Standard particles use 64 bytes each. A 4096-slot pool takes 256 KiB plus live-list buffers. For custom fields, each queued burst also stores a particle, adding 64 bytes.
 

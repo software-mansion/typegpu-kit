@@ -198,6 +198,7 @@ export const areas: readonly Area[] = [
         concept: 'concepts/data-on-the-gpu#rows',
         modules: [
           'kit/table',
+          'kit/rows',
           'kit/lists',
           'kit/machines',
           'kit/grid',

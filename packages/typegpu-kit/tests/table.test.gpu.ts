@@ -260,9 +260,12 @@ it('reads borrowed columns and writes the original device buffer through a view'
   const rows = table.view(Enemy, {
     host,
     device,
-    alive: (i) => {
-      'use gpu';
-      return i === 1;
+    live: {
+      capacity: 2,
+      alive: (i) => {
+        'use gpu';
+        return i === 1;
+      },
     },
   });
   const kernel = tgpu.computeFn({ workgroupSize: [2], in: { gid: d.builtin.globalInvocationId } })(

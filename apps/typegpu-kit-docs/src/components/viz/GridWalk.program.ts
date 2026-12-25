@@ -165,25 +165,28 @@ export async function createProgram({
   );
   const params = root.createUniform(Params);
 
-  const cells = grid.create(root, {
-    capacity,
-    low: d.vec3f(0, 0, 0),
-    size: d.vec3f(cols * SIGHT, rows * SIGHT, SIGHT),
-    sight: SIGHT,
-    item: Seen,
-    alive: (i) => {
-      'use gpu';
-      return i < params.$.count;
+  const counted = (i: number) => {
+    'use gpu';
+    return i < params.$.count;
+  };
+  const cells = grid.create(
+    root,
+    { capacity, alive: counted },
+    {
+      low: d.vec3f(0, 0, 0),
+      size: d.vec3f(cols * SIGHT, rows * SIGHT, SIGHT),
+      sight: SIGHT,
+      item: Seen,
+      position: (i) => {
+        'use gpu';
+        return d.vec3f(placed.$[i]);
+      },
+      itemOf: (i) => {
+        'use gpu';
+        return Seen({ position: placed.$[i] });
+      },
     },
-    position: (i) => {
-      'use gpu';
-      return d.vec3f(placed.$[i]);
-    },
-    itemOf: (i) => {
-      'use gpu';
-      return Seen({ position: placed.$[i] });
-    },
-  });
+  );
 
   const walked = root.createBuffer(d.arrayOf(Walked, capacity)).$usage('storage');
   const met = root.createBuffer(d.arrayOf(grid.Range, capacity * ROWS)).$usage('storage');
@@ -239,11 +242,11 @@ export async function createProgram({
     const k = gid.x;
     if (k >= capacity) return;
 
-    sorting.$[k] = cells.slotAt(k);
+    sorting.$[k] = cells.sorted.slot(k);
   });
 
-  const probing = root.pipe(cells.inject()).createComputePipeline({ compute: probe });
-  const dumping = root.pipe(cells.inject()).createComputePipeline({ compute: dump });
+  const probing = root.createComputePipeline({ compute: probe });
+  const dumping = root.createComputePipeline({ compute: dump });
   await Promise.all([cells.initAsync(), probing.initAsync(), dumping.initAsync()]);
 
   const { device } = root;

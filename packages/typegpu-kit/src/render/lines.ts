@@ -17,7 +17,7 @@
  * @records `drawing`, added to passes, after the kernels that write the points.
  */
 
-import type { List } from '../table.ts';
+import type { List } from '../rows.ts';
 import type { Draws } from '../lists.ts';
 import * as cameras from '../cameras.ts';
 import * as passes from '../passes.ts';
@@ -771,7 +771,7 @@ export function create(root: TgpuRoot, options: Options): Lines {
 
   const list = selection?.list;
   const draws = selection?.draws;
-  const slot = draws?.instanceSlot ?? list?.slot;
+  const slot = (draws ?? list)?.slot;
   const at = (vertex: number, instance: number) => {
     'use gpu';
     if (slot !== undefined) {

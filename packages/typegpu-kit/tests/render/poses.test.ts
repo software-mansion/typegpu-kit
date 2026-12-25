@@ -176,10 +176,10 @@ describe('poses', () => {
 
     for (const motion of [false, true]) {
       await shaded(motion);
-      // The pool's vertices and joints, the poses' joints; the pose's uniform, the slots and clock.
+      // The pool's vertices and joints, the poses' joints; the pose's uniform and the clock.
       const code = log.shaders.at(-1)!.split('@fragment')[0];
       expect(code.match(/var<storage/g)).toHaveLength(3);
-      expect(code.match(/var<uniform>/g)).toHaveLength(3);
+      expect(code.match(/var<uniform>/g)).toHaveLength(2);
     }
   });
 

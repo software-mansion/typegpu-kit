@@ -3,7 +3,7 @@ import * as cameras from '../../src/cameras.ts';
 import * as passes from '../../src/passes.ts';
 import * as targets from '../../src/targets.ts';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
-import { d, std, tgpu, type TgpuRoot } from 'typegpu';
+import { d, std, type TgpuRoot } from 'typegpu';
 import { expect, it } from 'vitest';
 import { Particle } from '../../src/particles/particles.ts';
 import * as particles from '../../src/particles/particles.ts';
@@ -287,15 +287,13 @@ it('runs died on each particle as its life ends, once, here emitting an ember in
     camera: view,
     capacity: 16,
     step: STEP,
-    died: tgpu
-      .fn((spark: Particle) => {
-        'use gpu';
-        let ember = Particle(spark);
-        ember.age = 0;
-        ember.life = 5;
-        embers.emit(ember);
-      })
-      .pipe(embers.inject()),
+    died: (spark: Particle) => {
+      'use gpu';
+      let ember = Particle(spark);
+      ember.age = 0;
+      ember.life = 5;
+      embers.emit(ember);
+    },
   });
 
   sparks.burst({ count: 5, position: [0, 0, 0], life: 1.5 * STEP, variance: 0 });

@@ -146,7 +146,7 @@ export function createScene(root: TgpuRoot, surface: Surface) {
       set.push(gid.x + 1, d.vec3f(around + swirl, 0));
     });
 
-    const moving = root.pipe(set.inject()).createComputePipeline({ compute: orbit });
+    const moving = root.createComputePipeline({ compute: orbit });
     set.write(THREAD, line());
     return { set, moving, drawn: canvas.add(set.drawing) };
   };

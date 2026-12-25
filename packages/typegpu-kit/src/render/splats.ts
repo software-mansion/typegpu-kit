@@ -61,7 +61,8 @@ import * as cameras from '../cameras.ts';
 import * as passes from '../passes.ts';
 import * as pipelines from '../pipelines.ts';
 import * as sorter from '../sorter.ts';
-import type { AnyTableDef, Live, RowOf, Rows } from '../table.ts';
+import type { Live } from '../rows.ts';
+import type { AnyTableDef, RowOf, Rows } from '../table.ts';
 import * as shading from './shading.ts';
 import { ActiveBlock, createStreamState, decodeStaticSog, THREADS } from './splats/stream.ts';
 import {
@@ -1264,7 +1265,10 @@ export function from<T extends AnyTableDef>(
       live: () => live,
       ...(list
         ? { gpuCount: list.count, listIndex: list.slot }
-        : { ...(live.span && { cpuSpan: live.span }), gpuAlive: live.alive }),
+        : {
+            ...(live.span && { cpuSpan: live.span }),
+            ...(live.alive && { gpuAlive: live.alive }),
+          }),
       destroy() {},
     },
     {

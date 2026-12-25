@@ -38,8 +38,7 @@ export interface Injectable {
 /**
  * Creates an accessor default that reports a missing `inject()` fill. A shader that reads it fails
  * to resolve with the module's name and the fill it needs. For example,
- * ``tgpu.accessor(d.arrayOf(d.u32), unfilled("a neighbour grid's cells", 'cells', 'the
- * `grid.create` it walks'))``.
+ * ``tgpu.accessor(Camera, unfilled('`cameras.current`', 'view', 'a camera'))``.
  *
  * @param what what the accessor holds, as the error names it
  * @param instance what the caller calls the module, in `root.pipe(instance.inject())`

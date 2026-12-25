@@ -229,6 +229,15 @@ describe('instances', () => {
 
     things.write(first, { position: [0, 1, 0] });
     expect(listed()).toBe(false);
+
+    // A dispatch over the live rows lists what the next draw reads, as a flush does
+    const written = log.writes.length;
+    things.add(box);
+    things.live().span!();
+    expect(log.writes.slice(written).some(({ buffer }) => buffer.label.endsWith('_listing'))).toBe(
+      true,
+    );
+    expect(listed()).toBe(false);
     things.remove(first);
     expect(listed()).toBe(true);
     expect(things.has(first)).toBe(false);

@@ -59,19 +59,23 @@ async function setup() {
     outputs: { motion: { target: screen.motion, write: taa.motion } },
     jitter: aa.jitter,
   });
-  const placed = history.create(root, d.vec2f, { usage: 'uniform' });
+  const now = root.createUniform(d.vec2f);
+  const before = root.createUniform(d.vec2f);
+  const placed = { at: d.vec2f(), shown: d.vec2f() };
   const rectangle = scene.add({
     Vertex: Corner,
     at,
     pixelOf,
     color: white,
-    inject: () => (cfg) => cfg.with(span, placed.reading),
+    inject: () => (cfg) => cfg.with(span, history.temporal(now, before)),
     draw: (pass) => pass.draw(6),
   });
   await Promise.all([aa.initAsync(), scene.initAsync()]);
 
   const loop = frames.create(root, (frame) => {
-    placed.record(frame);
+    now.write(placed.at);
+    before.write(placed.shown);
+    placed.shown = placed.at;
     const pass = scene.begin(frame.encoder);
     rectangle.draw(pass);
     pass.end();
@@ -91,7 +95,7 @@ it('settles an edge on a share of each pixel and follows a moving rectangle with
   const shown = () => row(root, root.unwrap(aa.output), 16);
 
   // The edge crosses pixel 10 three tenths in, so seven tenths of it are white.
-  placed.write(d.vec2f(clipX(10.3), 1));
+  placed.at = d.vec2f(clipX(10.3), 1);
   aa.enable(false);
   frame();
   expect((await shown()).slice(9, 12)).toEqual([0, 1, 1]);
@@ -101,7 +105,7 @@ it('settles an edge on a share of each pixel and follows a moving rectangle with
 
   // Eight pixels wide, moving right 0.7 pixels a frame, printed by the first resolve
   for (let i = 0; i < 16; i++) {
-    placed.write(d.vec2f(clipX(4 + i * 0.7), clipX(12 + i * 0.7)));
+    placed.at = d.vec2f(clipX(4 + i * 0.7), clipX(12 + i * 0.7));
     frame();
   }
   closeTo(

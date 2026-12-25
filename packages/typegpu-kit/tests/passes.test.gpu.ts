@@ -146,10 +146,20 @@ function scene(root: TgpuRoot) {
       return position + d.vec4f(jitter.$ * position.w, 0, 0);
     },
   });
-  const placed = history.create(root, d.arrayOf(d.vec3f, 2), {
-    initial: [d.vec3f(-0.3, 0, 0), d.vec3f(0.5, 0, 0)],
-  });
-  const fill = () => (cfg: Configurable) => cfg.with(offsets, placed.reading);
+  const at0 = [d.vec3f(-0.3, 0, 0), d.vec3f(0.5, 0, 0)];
+  const now = root.createReadonly(d.arrayOf(d.vec3f, 2), at0);
+  const before = root.createReadonly(d.arrayOf(d.vec3f, 2), at0);
+  const fill = () => (cfg: Configurable) => cfg.with(offsets, history.temporal(now, before));
+  const placed = {
+    at: at0,
+    shown: at0,
+    /** Writes where the instances are, and where the last frame drew them. */
+    write() {
+      now.write(this.at);
+      before.write(this.shown);
+      this.shown = this.at;
+    },
+  };
 
   // The description builds the pipeline, seeing through its camera.
   const meshes = pass.add({
@@ -222,7 +232,7 @@ it('writes motion through the camera and instances without the jitter, reproject
     });
   let [recording, glowing] = [true, false];
   const loop = frames.create(root, (frame) => {
-    if (recording) placed.record(frame);
+    if (recording) placed.write();
     const drawing = pass.begin(frame.encoder);
     plane.draw(drawing);
     meshes.draw(drawing);
@@ -242,14 +252,14 @@ it('writes motion through the camera and instances without the jitter, reproject
   };
 
   // The first instance moves left by 0.2; the camera holds still.
-  placed.write([d.vec3f(-0.5, 0, 0), d.vec3f(0.5, 0, 0)]);
+  placed.at = [d.vec3f(-0.5, 0, 0), d.vec3f(0.5, 0, 0)];
   const first = await frame(0, d.vec2f(0.03, -0.02));
   // The camera pans right by 0.1; the instances hold still. Another jitter, and the glow.
   const second = await frame(0.1, d.vec2f(-0.03, 0.02), true, true);
   const colorAt = (await read(root, root.unwrap(screen.hdr.output), 4))(6, 17);
   const third = await frame(0.1, d.vec2f(0.01, 0.01));
-  // The first instance moves back, but no `record` lands it.
-  placed.write([d.vec3f(-0.3, 0, 0), d.vec3f(0.5, 0, 0)]);
+  // The first instance moves back, but nothing writes it.
+  placed.at = [d.vec3f(-0.3, 0, 0), d.vec3f(0.5, 0, 0)];
   const fourth = await frame(0.1, d.vec2f(0.01, 0.01), false);
 
   // Last frame minus this one: the first instance was 0.2 to the right, 0.1 in UV.

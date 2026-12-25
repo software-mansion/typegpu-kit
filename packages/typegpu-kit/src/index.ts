@@ -29,13 +29,12 @@ export * as clock from './clock.ts';
 export type { Cadence, FixedStep, Spring, VectorSpring } from './clock.ts';
 
 export * as lists from './lists.ts';
-export type { IndirectDispatcher, IndirectDrawer, Lists } from './lists.ts';
+export type { IndirectDrawer, Lists } from './lists.ts';
 
 export * as frames from './frames.ts';
 export type { Frame, Frames, LoopFrame, ManualFrames, Outcome } from './frames.ts';
 
 export * as history from './history.ts';
-export type { History } from './history.ts';
 
 export {
   byStage,
@@ -48,7 +47,7 @@ export {
 } from './inject.ts';
 
 export * as machines from './machines.ts';
-export type { AnyDefinition, Definition, Machines, Running, State } from './machines.ts';
+export type { AnyDefinition, Definition, Running, State } from './machines.ts';
 
 export { owner, type Cleanup, type Freeable, type Ownable, type Owner } from './owner.ts';
 
@@ -78,6 +77,9 @@ export type { Profiler, Timer, Timing } from './profiler.ts';
 
 export * as readback from './readback.ts';
 export type { Counters, Readback } from './readback.ts';
+
+export * as rows from './rows.ts';
+export type { Each, List, Live } from './rows.ts';
 
 export * as table from './table.ts';
 export type { AnyTableDef, HistoryTable, RowId, RowOf, Table, TableDef } from './table.ts';

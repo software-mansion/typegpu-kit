@@ -33,6 +33,7 @@ import * as passes from '../passes.ts';
 import * as pipelines from '../pipelines.ts';
 import * as table from '../table.ts';
 import type { Draws } from '../lists.ts';
+import type { List } from '../rows.ts';
 import { type Props, type RowId, type TableDef } from '../table.ts';
 import { type Inject } from '../inject.ts';
 import { type Into } from '../passes.ts';
@@ -1741,7 +1742,13 @@ function createSet<K extends SomeKind>(
 
     inject: () => rows.inject(),
 
-    live: () => rows.live(),
+    live: () => ({
+      ...rows.live(),
+      span() {
+        if (!history) flush();
+        return rows.span;
+      },
+    }),
 
     renderer: (settings = {}) => make(settings, (cfg) => cfg),
 
@@ -2134,7 +2141,7 @@ export type FromOptions<I> = RendererOptions & {
       }
     | {
         /** Selects source slots in list order. Default none, which requires `draws`. */
-        readonly list: table.List;
+        readonly list: List;
         readonly draws?: never;
       }
   );
@@ -2302,7 +2309,7 @@ export function from<T extends table.AnyTableDef>(
             'use gpu';
             return culled.$[passes.layer.$ * (capacity + 1) + 1 + i];
           }
-        : (draws?.instanceSlot ?? order.slot);
+        : (draws ?? order).slot;
       const past = (i: number) => {
         'use gpu';
         return i >= d.u32(order.count());

@@ -1,12 +1,11 @@
 import type * as video from '@typegpu/kit/video';
-import { pipelines, Particle, particles, tone } from '@typegpu/kit';
+import { pipelines, Particle, particles, rows, tone } from '@typegpu/kit';
 import { srgbToLinear } from '@typegpu/color';
 import { perlin2d, randf } from '@typegpu/noise';
-import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 
 /** Feed texels per side of a cell that can shed an ember. */
 const CELL = 4;
-const WORKGROUP = 64;
 const CAPACITY = 16_384;
 
 /** Upward pull in feed texels per second squared: embers rise like sparks over a fire. */
@@ -82,13 +81,9 @@ export function createEmbers(
     return tone.luminance(std.textureLoad(reading.$, at, 0).rgb);
   };
 
-  const shed = tgpu.computeFn({
-    in: { gid: d.builtin.globalInvocationId },
-    workgroupSize: [WORKGROUP],
-  })(({ gid }) => {
+  const shed = rows.each(root, { capacity: cells }, (i) => {
     'use gpu';
-    if (gid.x >= cells) return;
-    const cell = d.vec2i(d.i32(gid.x % grid.x), d.i32(gid.x / grid.x));
+    const cell = d.vec2i(d.i32(i % grid.x), d.i32(i / grid.x));
     const centre = cell * CELL + d.i32(CELL / 2);
 
     const here = (lumaAt(centre) + lumaAt(centre - 1)) * 0.5;
@@ -96,8 +91,8 @@ export function createEmbers(
     const down = lumaAt(centre + d.vec2i(0, CELL)) - lumaAt(centre - d.vec2i(0, CELL));
     const edge = std.length(d.vec2f(across, down));
 
-    const before = brightness.$[gid.x];
-    brightness.$[gid.x] = here;
+    const before = brightness.$[i];
+    brightness.$[i] = here;
     if (settings.$.primed === 0) return;
 
     const sensitivity = settings.$.sensitivity;
@@ -125,21 +120,18 @@ export function createEmbers(
     );
   });
 
-  const shedder = root.createComputePipeline({ compute: shed });
-  const groups = Math.ceil(cells / WORKGROUP);
   let primed = false;
 
   return {
     embers,
     settings,
-    initAsync: () => pipelines.compile([embers, shedder]),
+    initAsync: () => pipelines.compile([embers, shed]),
 
     /** Compares a new picture with the last and sheds embers where it moved. */
     shed(pass: TgpuComputePass, seconds: number) {
       settings.patch({ seconds, primed: primed ? 1 : 0 });
       primed = true;
-      pass.setPipeline(shedder);
-      pass.dispatchWorkgroups(groups);
+      shed.dispatch(pass);
     },
 
     /** Forgets the last picture, so the next only records brightness. */

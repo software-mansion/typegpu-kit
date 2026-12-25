@@ -1,4 +1,4 @@
-import { type Frame, machines, picker, pipelines } from '@typegpu/kit';
+import { machines, picker, pipelines, rows } from '@typegpu/kit';
 import { byStage } from '@typegpu/kit/inject';
 import * as grid from '@typegpu/kit/grid';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
@@ -8,7 +8,6 @@ export const CAPACITY = 8192;
 /** Model-to-metre scale. A horse is about 2 m tall at the head. */
 export const HORSE_SCALE = 0.42;
 export const STEP_SECONDS = 1 / 60;
-const WORKGROUP = 64;
 
 /** Metres a gallop's and a walk's cycle covers at scale 1. */
 const GALLOP_STRIDE = 6.6;
@@ -83,6 +82,8 @@ export const Horse = d.struct({
   pose: d.u32,
   /** Mix from walk at 0 to gallop at 1, easing towards the gait's. */
   gait: d.f32,
+  /** Which gait it runs, as `Gait` steps it. */
+  doing: machines.Row,
 });
 
 /** Per-horse traits, fixed until the herd is populated again. */
@@ -266,9 +267,14 @@ export function createHerd(root: TgpuRoot, options: HerdOptions) {
     options.obstacles.map(({ place, radius }) => ({ place: d.vec2f(...place), radius })),
   );
   const poseIds = root.createReadonly(d.arrayOf(d.u32, POSES), [...options.poses]);
-  const alive = (i: number) => {
-    'use gpu';
-    return i < controls.$.count;
+  let count = options.count;
+  const live: rows.Live = {
+    capacity: CAPACITY,
+    span: () => count,
+    alive: (i) => {
+      'use gpu';
+      return i < controls.$.count;
+    },
   };
   /** The horses, written by `step` and read by renderers. */
   const horses = tgpu.accessor(d.arrayOf(Horse), byStage(state));
@@ -321,15 +327,13 @@ export function createHerd(root: TgpuRoot, options: HerdOptions) {
       },
     },
   });
-  const gaits = machines.create(root, Gait, { capacity: CAPACITY, step: STEP_SECONDS, alive });
+  const nextGait = machines.step(Gait, STEP_SECONDS);
 
-  const cells = grid.create(root, {
-    capacity: CAPACITY,
+  const cells = grid.create(root, live, {
     low: LOW,
     size: SIZE,
     sight: SIGHT_METRES,
     item: Neighbour,
-    alive,
     position: (i) => {
       'use gpu';
       return d.vec3f(horses.$[i].position);
@@ -356,16 +360,11 @@ export function createHerd(root: TgpuRoot, options: HerdOptions) {
     return poseIds.$[level * PHASES + (d.u32(phase * PHASES) % PHASES)];
   };
 
-  const step = tgpu.computeFn({
-    workgroupSize: [WORKGROUP],
-    in: { gid: d.builtin.globalInvocationId },
-  })(({ gid }) => {
+  const run = rows.each(root, live, (i) => {
     'use gpu';
-    const i = gid.x;
-    if (i >= controls.$.count) return;
     const horse = Horse(horses.$[i]);
     const trait = traits.$[i];
-    const gait = gaits.gpu.state(i);
+    const gait = horse.doing.state;
     const place = horse.position.xz;
 
     let away = d.vec2f();
@@ -470,12 +469,12 @@ export function createHerd(root: TgpuRoot, options: HerdOptions) {
       phase,
       pose: poseOf(i, moved, gait, phase, mixed),
       gait: mixed,
+      doing: horse.doing,
     });
+    horses.$[i].doing = nextGait(i, horse.doing);
   });
 
-  const stepping = root.createComputePipeline({ compute: step });
   const traitValues: d.Infer<typeof Trait>[] = [];
-  let count = options.count;
 
   const populate = (wanted: number) => {
     if (!Number.isInteger(wanted) || wanted < 1 || wanted > CAPACITY) {
@@ -506,8 +505,8 @@ export function createHerd(root: TgpuRoot, options: HerdOptions) {
         phase,
         pose: options.poses[(MIXES - 1) * PHASES + Math.floor(phase * PHASES)],
         gait: 1,
+        doing: machines.start(Gait.galloping, 0),
       });
-      gaits.start(i, Gait.galloping);
     }
     state.write(states);
     traitData.write(traitValues);
@@ -516,6 +515,8 @@ export function createHerd(root: TgpuRoot, options: HerdOptions) {
   populate(options.count);
 
   return {
+    Gait,
+    live,
     controls,
     threat,
     /** Followed horse state written by `step` for readback. */
@@ -529,7 +530,6 @@ export function createHerd(root: TgpuRoot, options: HerdOptions) {
       return middle;
     },
     populate,
-    gaits,
     /** Herd-centre angle as drawn, moved on by the `ahead` that `advance` was given. */
     get drawnMiddle() {
       return drawnMiddle;
@@ -552,11 +552,9 @@ export function createHerd(root: TgpuRoot, options: HerdOptions) {
       clock.ahead = ahead;
       controls.patch(clock);
     },
-    step(pass: TgpuComputePass, frame: Frame) {
+    step(pass: TgpuComputePass) {
       cells.sort(pass);
-      pass.setPipeline(stepping);
-      pass.dispatchWorkgroups(Math.ceil(count / WORKGROUP));
-      gaits.step(pass, frame);
+      run.dispatch(pass);
     },
     /** The horses, which kernels write and renderers read. */
     horses,
@@ -571,17 +569,9 @@ export function createHerd(root: TgpuRoot, options: HerdOptions) {
       'use gpu';
       return traits.$[i].size;
     },
-    initAsync: () => pipelines.compile([cells, stepping, gaits]),
+    initAsync: () => pipelines.compile([cells, run]),
     destroy() {
-      for (const resource of [
-        state,
-        traitData,
-        watched,
-        obstacles.buffer,
-        poseIds.buffer,
-        gaits,
-        cells,
-      ]) {
+      for (const resource of [state, traitData, watched, obstacles.buffer, poseIds.buffer, cells]) {
         resource.destroy();
       }
     },

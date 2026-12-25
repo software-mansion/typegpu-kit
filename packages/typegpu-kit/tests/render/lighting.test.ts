@@ -47,13 +47,11 @@ const Lamp = table.define('Lamp', { host: lighting.Light.propTypes });
 function lampsInCells(root: TgpuRoot, sight: number) {
   const lamps = table.create(root, Lamp, { capacity: 32 });
   const rows = lamps.inject();
-  const cells = grid.create(root, {
-    capacity: 32,
+  const cells = grid.create(root, lamps.live(), {
     low: d.vec3f(-8, 0, -8),
     size: d.vec3f(16, 4, 16),
     sight,
-    alive: Lamp.alive.pipe(rows),
-    position: Lamp.position.pipe(rows),
+    position: lamps.gpu.position,
   });
   const lampAt = (slot: number) => {
     'use gpu';
@@ -64,8 +62,7 @@ function lampsInCells(root: TgpuRoot, sight: number) {
       intensity: Lamp.intensity(slot),
     });
   };
-  const candidates: grid.Candidates = cells.candidates();
-  return { lamps, cells, light: tgpu.fn(lampAt).pipe(rows), candidates };
+  return { lamps, cells, light: tgpu.fn(lampAt).pipe(rows), candidates: cells.candidates };
 }
 
 /** Malformed candidates' parts: a range that is a vector, and a slot that is a boolean. */

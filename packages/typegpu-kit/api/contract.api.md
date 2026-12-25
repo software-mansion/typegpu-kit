@@ -264,26 +264,32 @@ export interface Surface extends SizeSource, Disposable {
 export type Pixel = (color: d.v4f, uv: d.v2f) => d.v4f;
 ```
 
+## rows.ts
+
+```ts
+export interface Live {
+    readonly capacity: number;
+    readonly alive?: (slot: number) => boolean;
+    readonly span?: () => number;
+    readonly count?: () => number;
+    readonly slot?: (entry: number) => number;
+    readonly dispatch?: (pass: TgpuComputePass) => void;
+}
+
+export interface List extends Live {
+    readonly count: () => number;
+    readonly slot: (entry: number) => number;
+}
+```
+
 ## table.ts
 
 ```ts
-export interface Live<S extends number | (() => number) = number | (() => number)> {
-    readonly capacity: number;
-    readonly alive: (i: number) => boolean;
-    readonly span?: S;
-}
-
-export interface List {
-    readonly capacity: number;
-    readonly count: () => number;
-    readonly slot: (i: number) => number;
-}
-
 export interface Rows<T extends AnyTableDef = AnyTableDef> {
     readonly capacity: number;
     readonly gpu: GpuMembers<T>;
     inject(): Inject;
-    live(): Live<() => number>;
+    live(): Live;
 }
 ```
 

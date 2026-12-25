@@ -239,15 +239,15 @@ describe('particles', () => {
 });
 
 it('keeps discarded bursts and retires only the submitted prefix across passes and views', () => {
-  const { root, log, bytes } = recordingRoot();
+  const { recording, root, sparks } = setup(16, { bursts: 3 });
+  const { log, bytes } = recording;
   const host = frames.manual();
-  using pool = particles.pool(root, { capacity: 16, step, bursts: 3 });
-  const burst = (x: number) => pool.burst({ position: [x, 0, 0], count: 1 });
+  const burst = (x: number) => sparks.burst({ position: [x, 0, 0], count: 1 });
   const record = (time: number, expected: number[]) => {
     const frame = host.begin(root.createCommandEncoder(), time);
     const pass = frame.encoder.beginComputePass();
     const before = log.writes.length;
-    pool.spawn(pass, frame);
+    sparks.spawn(pass, frame);
     pass.end();
     const write = log.writes[before];
     expect(write.size).toBe(80 * expected.length);
@@ -260,7 +260,7 @@ it('keeps discarded bursts and retires only the submitted prefix across passes a
   burst(2);
   const second = a.encoder.beginComputePass();
   const before = log.writes.length;
-  expect(() => pool.spawn(second, a.with({ dt: step }))).toThrow('second');
+  expect(() => sparks.spawn(second, a.with({ dt: step }))).toThrow('second');
   expect(log.writes).toHaveLength(before);
   second.end();
   host.settle(a, 'discarded');

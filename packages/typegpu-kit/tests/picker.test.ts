@@ -227,7 +227,7 @@ it('skips empty surfaces without resetting the key or recording a pick', () => {
 });
 
 it('repeats a discarded tap before retrying the copy, once per attempt', () => {
-  const { root, hits, recording } = setup({ span: 1 });
+  const { root, hits, recording } = setup({ span: () => 1 });
   const host = frames.manual();
   for (let i = 0; i < 4; i++) {
     const frame = host.begin(root.createCommandEncoder(), i);

@@ -18,37 +18,35 @@ A [table](/kit/table/)'s removed rows leave holes that drawing every slot still 
 import { d, type TgpuRenderPipeline, type TgpuRoot } from 'typegpu';
 import { table, type Frame } from '@typegpu/kit';
 declare const root: TgpuRoot, frame: Frame, view: GPUTextureView, solid: TgpuRenderPipeline;
-const SOLID = 0;
 // ---cut---
 import { lists } from '@typegpu/kit';
 
 const Block = table.define('Block', { host: { shape: d.u32, position: d.vec3f } });
 const blocks = table.create(root, Block, { capacity: 4096 });
 
-const live = lists.create(root, {
-  ...blocks.live(), // the table's capacity, alive and span
+const live = lists.create(root, blocks.live(), {
   group: blocks.gpu.shape, // a shader function from a slot to a group
   draws: [{ vertexCount: 36 }, { indexCount: 240 }], // one per group
 });
+const [cubes, slopes] = live.groups;
 
-blocks.flush();
 const compute = frame.encoder.beginComputePass();
 live.compact(compute); // each group's live slots, then its instance count
 compute.end();
 
 const pass = frame.encoder.beginRenderPass({ colorAttachments: { view } });
 pass.setPipeline(solid);
-live.draw(pass, SOLID); // drawIndirect, or drawIndexedIndirect for an indexed draw
+cubes.draw(pass); // drawIndirect, or drawIndexedIndirect for an indexed draw
 pass.end();
 ```
 
-The vertex shader reads its slot with `live.slot(SOLID, instanceIndex)`; the pipeline captures `SOLID`, so `firstInstance` stays 0 and every device works, with one pipeline per group. Drawing through the list costs the same as dense rows.
+The vertex shader reads its slot with `cubes.slot(instanceIndex)`. Each group has a pipeline of its own that names the group, so it works on every device and costs the same as drawing dense rows.
 
 <Rules>
 
-- **Grouping** Group by mesh or pipeline; rows sharing both stay one group and branch on a field, as the platformer's walkers and bats do. Without `group` all live rows are group 0, and out-of-range groups aren't drawn. `setDraw(group, draw)` swaps a group's draw.
-- **Liveness** `blocks.live()` gives the table's `capacity`, `gpu.alive` and `span`. `alive` can be any shader function, such as `(i) => block.alive(i) && block.shape(i) !== HIDDEN`; without it every slot is live and the types refuse a `span`.
-- **Compacting** `compact` tests slots up to the `span` it reads as it records, so later rows show next frame. `draw` and `dispatch` throw before a `compact` or `finish`, though a render bundle can record earlier.
+- **Grouping** Group by mesh or pipeline; rows sharing both stay one group and branch on a field, as the platformer's walkers and bats do. Without `group` all live rows are group 0, and a row whose group is `lists.NONE` is left out.
+- **Liveness** Any [source of live rows](/kit/rows/#what-has-live-rows) can be listed, including another list's group. To list some of a table's rows, give an `alive` of your own over its `live()`.
+- **Compacting** `compact` visits the rows live as it records, so later rows show next frame. `draw` and `dispatch` throw before a `compact` or `finish`, though a render bundle can record earlier.
 
 </Rules>
 
@@ -56,104 +54,58 @@ The vertex shader reads its slot with `live.slot(SOLID, instanceIndex)`; the pip
 If the CPU knows who is alive and which mesh each uses, a counting sort into a vertex buffer can be simpler.
 :::
 
-## One pipeline for every group
-
-With `firstInstance: true`, each group's draw starts at its own region, so one pipeline, set once, draws every group by instance index. It needs `indirect-first-instance`, without which such draws silently draw nothing, so `create` throws; check `root.device.features` and fall back to a pipeline per group.
-
 ## Running over a group
 
-`live.dispatch(pass, group)` dispatches the pass's pipeline over a group's rows in workgroups of `workgroupSize`, 64 by default, matching the kernel's. Threads return at `live.count(group)` and find rows with `live.slot(group, i)`, so the walkers' update skips holes and bats:
+A group is itself a source of live rows, so `rows.each` runs over it and skips the holes and the other groups:
 
 ```ts twoslash
-import { d, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+import { d, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { lists, table } from '@typegpu/kit';
-declare const root: TgpuRoot;
-const Block = table.define('Block', { host: { shape: d.u32, position: d.vec3f } });
-const blocks = table.create(root, Block, { capacity: 4096 });
-const live = lists.create(root, {
-  ...blocks.live(),
-  group: blocks.gpu.shape,
-  draws: [{ vertexCount: 36 }, { indexCount: 240 }],
-});
-declare const compute: TgpuComputePass;
-const WALKERS = 1;
+declare const root: TgpuRoot, compute: TgpuComputePass;
+const Critter = table.define('Critter', { device: { kind: d.u32, x: d.f32 } });
+const critters = table.create(root, Critter, { capacity: 4096 });
+const critter = critters.gpu;
 // ---cut---
-const walk = tgpu.computeFn({
-  workgroupSize: [64],
-  in: { gid: d.builtin.globalInvocationId },
-})(({ gid }) => {
+import { rows } from '@typegpu/kit';
+
+const live = lists.create(root, critters.live(), { group: critter.kind, groups: 2 });
+const [walkers] = live.groups;
+
+const walking = rows.each(root, walkers, (i) => {
   'use gpu';
-  if (gid.x >= live.count(WALKERS)) return;
-  const slot = live.slot(WALKERS, gid.x);
-  // … move Block slot `slot`
+  critter.device.$[i].x += 0.01;
 });
-const walking = root.createComputePipeline({ compute: walk });
 
 live.compact(compute);
-compute.setPipeline(walking);
-live.dispatch(compute, WALKERS);
+walking.dispatch(compute);
 ```
+
+Without `draws`, `groups` sets how many there are. `threads: 64` gives every listed row a workgroup of its own, for rows that stand for a tile of work.
 
 ## Listing from your own kernel
 
-A kernel that visits every row can list as it goes with `live.list(group, i)`, called once by every thread outside any branch, with `groups` or above for a row it skips, then `live.finish(pass)` to write the counts. [Machines](/kit/machines/#work-in-one-state) list by state this way. Without `draws`, `groups` sets the count:
+A kernel that already visits the rows can list as it goes. Call `append(group, slot)` from any branch, then record `finish(pass)` once after the kernels that append, in place of `compact`:
 
 ```ts twoslash
-import { d, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
-import { lists } from '@typegpu/kit';
+import { d, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+import { lists, rows } from '@typegpu/kit';
 declare const root: TgpuRoot, compute: TgpuComputePass;
 declare function heat(i: number): number;
-const COUNT = 4096;
 // ---cut---
-const burning = lists.create(root, { capacity: COUNT, groups: 1 });
+const cells = { capacity: 4096 };
+const burning = lists.create(root, cells);
 
-const spread = tgpu.computeFn({ workgroupSize: [64], in: { gid: d.builtin.globalInvocationId } })(({
-  gid,
-}) => {
+const spreading = rows.each(root, cells, (i) => {
   'use gpu';
-  const i = gid.x;
-  let group = d.u32(1); // not listed
-  if (i < COUNT && heat(i) > 0.5) group = 0;
-  burning.list(group, i);
+  if (heat(i) > 0.5) burning.append(0, i);
 });
-const spreading = root.createComputePipeline({ compute: spread });
 
-compute.setPipeline(spreading);
-compute.dispatchWorkgroups(COUNT / 64);
-burning.finish(compute);
+spreading.dispatch(compute);
+burning.finish(compute); // publishes what was appended and starts the next list empty
 ```
 
-## Appending from a kernel
-
-A kernel that discovers items can append from a branch with `mode: 'append'`, `capacity` covering the source slots and `capacities` per group. Call `append(g, slot)` per result and `finish(pass)` once after the producers to publish and reset the counts; `overflow(g)` reads what the last finish dropped. `group(g)` is a `lists.Dispatches`, with `dispatch(pass)`, `count()` and `slot(i)`, and with `draws` a `lists.Draws`, with `draw(pass)` and `instanceSlot(i)`.
-
-```ts twoslash
-import { d, tgpu, type TgpuRoot, type TgpuComputePass } from 'typegpu';
-import { lists } from '@typegpu/kit';
-declare const root: TgpuRoot, pass: TgpuComputePass;
-declare function visible(slot: number): boolean;
-// ---cut---
-const selected = lists.create(root, {
-  mode: 'append',
-  capacity: 4096,
-  groups: 1,
-  capacities: [512],
-});
-const collect = tgpu.computeFn({
-  workgroupSize: [64],
-  in: { gid: d.builtin.globalInvocationId },
-})(({ gid }) => {
-  'use gpu';
-  if (gid.x < 4096 && visible(gid.x)) selected.append(0, gid.x);
-});
-const collecting = root.createComputePipeline({ compute: collect });
-const visibleRows = selected.group(0);
-
-pass.setPipeline(collecting);
-pass.dispatchWorkgroups(64);
-selected.finish(pass);
-```
+[State machines](/kit/machines/#work-in-one-state) list rows by state this way.
 
 ## Limits
 
-- At most 256 groups, and the `groups × capacity × 4`-byte slot list fits one storage binding, 128 MiB by default; `create` throws past either, and checks workgroup counts for `compact`, `dispatch` and append groups. Order within a group changes between frames, so draw overlapping see-through groups in a stable order of your own.
+- Every group has room for the whole source, so the `groups × capacity × 4`-byte slot list has to fit one storage binding, 128 MiB by default. `create` throws past it, and past the workgroups one dispatch may take. Order within a group changes between frames, so draw overlapping see-through groups in a stable order of your own.

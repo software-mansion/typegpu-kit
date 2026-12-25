@@ -137,7 +137,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       yard.burn(frame.time);
 
       const compute = frame.encoder.beginComputePass();
-      skeletons.animate(compute, frame, sim.time + sim.ahead, steps);
+      skeletons.animate(compute, sim.time + sim.ahead, steps);
       renderer.cull(compute);
       fire.record(compute, frame, burning, flames.ahead);
       compute.end();

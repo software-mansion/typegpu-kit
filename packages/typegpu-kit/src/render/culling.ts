@@ -11,7 +11,7 @@ import {
   type TgpuUniform,
   type WithBinding,
 } from 'typegpu';
-import type { List } from '../table.ts';
+import type { List } from '../rows.ts';
 import { layer } from '../passes.ts';
 import * as pipelines from '../pipelines.ts';
 import * as workgroup from '../workgroup.ts';

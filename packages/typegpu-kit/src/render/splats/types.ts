@@ -13,7 +13,7 @@ import type * as images from '../../images.ts';
 import * as passes from '../../passes.ts';
 import * as pipelines from '../../pipelines.ts';
 import type { Tone } from '../../post/tone.ts';
-import type { List, Live } from '../../table.ts';
+import type { List, Live } from '../../rows.ts';
 import type { Point } from '../shading.ts';
 
 type V3 = readonly [number, number, number];

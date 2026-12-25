@@ -1,4 +1,4 @@
-import { pipelines } from '@typegpu/kit';
+import { lists, pipelines, rows } from '@typegpu/kit';
 import * as grid from '@typegpu/kit/grid';
 import { randf } from '@typegpu/noise';
 import {
@@ -78,14 +78,20 @@ export const Sim = d.struct({
   step: d.u32,
 });
 
-const WG = grid.WORKGROUP;
-/** Cells per tile edge: a tile is one of the grid's blocks and one coarse fluid voxel. */
-const T = grid.BLOCK;
+const WG = rows.WORKGROUP;
+/** Cells per tile edge: a tile is a workgroup of fine fluid voxels and one coarse one. */
+const T = 4;
 const TILES = [GRID[0] / T, GRID[1] / T, GRID[2] / T] as const;
+const TILE_COUNT = TILES[0] * TILES[1] * TILES[2];
 /** Coarse fluid voxel: one per tile. */
 const COARSE = CELL * T;
 /** Tiles the coarse fluid distance searches in each direction. */
 const SEARCH = 3;
+/**
+ * Tiles around water whose fine voxels the surface fills. Rays only take fine samples in tiles
+ * within one of water, and their filtered taps reach one tile further.
+ */
+const FILLED = 2;
 
 const inGrid = (c: d.v3i) => {
   'use gpu';
@@ -102,17 +108,24 @@ const kernelWeight = (r: d.v3f) => {
   return std.max(1 - std.length(r) / CELL, 0);
 };
 
+const tileAt = (t: d.v3i) => {
+  'use gpu';
+  return d.u32(t.x + TILES[0] * (t.y + TILES[1] * t.z));
+};
+
 /**
  * Water as particles kept in grid order. Each step sorts the particles into `@typegpu/kit/grid`,
  * then solves pressure with double density relaxation (Clavet et al. 2005) over sorted indices,
- * where neighbours sit next to each other in memory. The grid lists the tiles holding water, so no
- * pass touches the whole box.
+ * where neighbours sit next to each other in memory. A kernel over the sorted particles marks
+ * the tiles they touch, so no pass touches the whole box.
  */
 export function createWater(root: TgpuRoot, clay: Clay, formats: Formats) {
   const spawn = root.createUniform(Spawn);
 
   /** Particles in slot order, predicted by `integrate`; `relax` writes them back in sorted order. */
   const state = root.createBuffer(d.arrayOf(Particle, POOL)).$usage('storage');
+  /** The step that last found water in each tile, counted from 1. */
+  const soaked = root.createMutable(d.arrayOf(d.atomic(d.u32), TILE_COUNT));
   /** Each particle's far and near pressure as an f16 pair, by sorted index. */
   const pressure = root.createBuffer(d.arrayOf(d.u32, POOL)).$usage('storage');
   const sim = root.createMutable(Sim);
@@ -145,39 +158,35 @@ export function createWater(root: TgpuRoot, clay: Clay, formats: Formats) {
     return std.min(sim.$.alive + born, POOL);
   };
 
-  const cells = grid.create(root, {
-    capacity: POOL,
-    low: d.vec3f(),
-    size: WORLD,
-    sight: CELL,
-    // The surface is rebuilt in tiles within two of water. Rays only take fine samples in tiles
-    // within one of water, and their filtered taps reach one tile further
-    blocks: true,
-    margin: 2,
-    item: Particle,
-    alive: (i) => {
-      'use gpu';
-      return i < end() && stateIn.$[i].vel.w > 0;
+  const isAlive = (i: number) => {
+    'use gpu';
+    return i < end() && stateIn.$[i].vel.w > 0;
+  };
+  const cells = grid.create(
+    root,
+    { capacity: POOL, alive: isAlive },
+    {
+      low: d.vec3f(),
+      size: WORLD,
+      sight: CELL,
+      item: Particle,
+      position: (i) => {
+        'use gpu';
+        return d.vec3f(stateIn.$[i].pos.xyz);
+      },
+      itemOf: (i) => {
+        'use gpu';
+        return Particle(stateIn.$[i]);
+      },
     },
-    position: (i) => {
-      'use gpu';
-      return d.vec3f(stateIn.$[i].pos.xyz);
-    },
-    itemOf: (i) => {
-      'use gpu';
-      return Particle(stateIn.$[i]);
-    },
-  });
-
-  const particleKernel = tgpu.computeFn({
-    workgroupSize: [WG],
-    in: { gid: d.builtin.globalInvocationId },
-  });
+  );
+  /** The sorted indices themselves, which `density` and `relax` work in. */
+  const { count, dispatch } = cells.sorted;
+  const sorted: rows.Live = { capacity: POOL, count, dispatch };
 
   /** Spawns, integrates gravity and predicts positions, in slot order. */
-  const integrate = particleKernel(function integrate({ gid }) {
+  const integrate = rows.each(root, { capacity: POOL }, function integrate(i) {
     'use gpu';
-    const i = gid.x;
     if (i >= end()) return;
     let p = d.vec3f();
     let v = d.vec3f();
@@ -209,24 +218,38 @@ export function createWater(root: TgpuRoot, clay: Clay, formats: Formats) {
   /** Counts the particles the sort kept alive, and the step. */
   const recount = tgpu.computeFn({ workgroupSize: [1] })(() => {
     'use gpu';
-    sim.$.alive = cells.count();
+    sim.$.alive = count();
     sim.$.step += 1;
+  });
+
+  const soak = rows.each(root, sorted, function soak(k) {
+    'use gpu';
+    const t = d.vec3i(std.floor(cells.neighbourAt(k).pos.xyz / COARSE));
+    std.atomicStore(soaked.$[tileAt(t)], sim.$.step);
   });
 
   /** Whether tile `t` holds water. None does after a reset, before a step sorts again. */
   const held = (t: d.v3i) => {
     'use gpu';
-    return sim.$.alive > 0 && cells.holds(t);
+    if (
+      std.any(std.lt(t, d.vec3i())) ||
+      std.any(std.ge(t, d.vec3i(TILES[0], TILES[1], TILES[2])))
+    ) {
+      return false;
+    }
+    return sim.$.alive > 0 && std.atomicLoad(soaked.$[tileAt(t)]) === sim.$.step;
   };
+
+  /** The tiles whose fine voxels the surface fills, a workgroup each. */
+  const filled = lists.create(root, { capacity: TILE_COUNT }, { threads: WG, label: 'tiles' });
+  const tiles = filled.groups[0];
 
   /** Tiles holding water in and around the surface kernel's tile. */
   const tally = tgpu.workgroupVar(d.atomic(d.u32));
 
   /** Density and near density from the nine rows of cells around each sorted particle. */
-  const density = particleKernel(function density({ gid }) {
+  const density = rows.each(root, sorted, function density(k) {
     'use gpu';
-    const k = gid.x;
-    if (k >= cells.count()) return;
     const p = cells.neighbourAt(k).pos.xyz;
     let rho = d.f32(0);
     let near = d.f32(0);
@@ -244,10 +267,8 @@ export function createWater(root: TgpuRoot, clay: Clay, formats: Formats) {
   });
 
   /** Relaxes positions apart by pressure, adds viscosity and collides with the clay SDF. */
-  const relax = particleKernel(function relax({ gid }) {
+  const relax = rows.each(root, sorted, function relax(k) {
     'use gpu';
-    const k = gid.x;
-    if (k >= cells.count()) return;
     const me = cells.neighbourAt(k);
     const p = me.pos.xyz;
     let v = d.vec3f(me.vel.xyz);
@@ -312,7 +333,12 @@ export function createWater(root: TgpuRoot, clay: Clay, formats: Formats) {
     in: { wid: d.builtin.workgroupId, lid: d.builtin.localInvocationIndex },
   })(({ wid, lid }) => {
     'use gpu';
-    const t = d.vec3u(cells.block(wid.x));
+    const tile = tiles.slot(wid.x);
+    const t = d.vec3u(
+      tile % TILES[0],
+      std.intdiv(tile, d.u32(TILES[0])) % TILES[1],
+      std.intdiv(tile, d.u32(TILES[0] * TILES[1])),
+    );
     const voxel = t * T + d.vec3u(lid & 3, (lid >>> 2) & 3, lid >>> 4);
     const p = (d.vec3f(voxel) + 0.5) * CELL;
     // Particles outside the 27 cells are at least 1.5 cells from the centre
@@ -350,7 +376,7 @@ export function createWater(root: TgpuRoot, clay: Clay, formats: Formats) {
    * One coarse voxel per tile: the gap from this tile's box to the nearest tile holding water, less
    * a cell for blobs that reach over a tile's edge. Read with textureLoad, not filtered, so the gap
    * holds anywhere inside the tile. The workgroup stages its block's occupancy in shared memory, so
-   * the 343-tile search reads no buffers.
+   * the 343-tile search reads no buffers. It lists the tiles to fill as it finds them.
    */
   const coarseKernel = tgpu.computeFn({
     workgroupSize: [4, 4, 4],
@@ -371,6 +397,7 @@ export function createWater(root: TgpuRoot, clay: Clay, formats: Formats) {
 
     const at = d.vec3i(local) + SEARCH;
     let gap = d.f32(SEARCH * COARSE);
+    let near = d.i32(SEARCH);
     for (let z = -SEARCH; z <= SEARCH; z++) {
       for (let y = -SEARCH; y <= SEARCH; y++) {
         for (let x = -SEARCH; x <= SEARCH; x++) {
@@ -378,17 +405,16 @@ export function createWater(root: TgpuRoot, clay: Clay, formats: Formats) {
           if (occupied.$[(b.z * BLOCK + b.y) * BLOCK + b.x] === 0) continue;
           const apart = std.max(std.abs(d.vec3f(x, y, z)) - 1, d.vec3f()) * COARSE;
           gap = std.min(gap, std.length(apart));
+          near = std.min(near, std.max(std.abs(x), std.max(std.abs(y), std.abs(z))));
         }
       }
     }
+    if (near <= FILLED) filled.append(0, tileAt(d.vec3i(gid)));
     gap = std.max(gap - CELL, 0);
     std.textureStore(surfaceCoarse.$, gid, d.vec4f(encode(gap, COARSE), 0, 0, 1));
   });
 
-  const integrating = root.createComputePipeline({ compute: integrate });
   const recounting = root.createComputePipeline({ compute: recount });
-  const densities = root.createComputePipeline({ compute: density });
-  const relaxing = root.createComputePipeline({ compute: relax });
   const surfacing = root.createComputePipeline({ compute: surfaceKernel });
   const coarsening = root.createComputePipeline({ compute: coarseKernel });
 
@@ -410,8 +436,6 @@ export function createWater(root: TgpuRoot, clay: Clay, formats: Formats) {
 
   const fluidNormalAt = tetrahedralNormal(fluidAt, CELL * 0.5);
 
-  const particleGroups = POOL / WG;
-
   return {
     spawn,
     sim,
@@ -421,23 +445,22 @@ export function createWater(root: TgpuRoot, clay: Clay, formats: Formats) {
 
     /** One simulation step: integrate, sort, density, relax. */
     step(pass: TgpuComputePass) {
-      pass.setPipeline(integrating);
-      pass.dispatchWorkgroups(particleGroups);
+      integrate.dispatch(pass);
       cells.sort(pass);
       pass.setPipeline(recounting);
       pass.dispatchWorkgroups(1);
-      pass.setPipeline(densities);
-      cells.dispatch(pass);
-      pass.setPipeline(relaxing);
-      cells.dispatch(pass);
+      density.dispatch(pass);
+      relax.dispatch(pass);
     },
 
     /** Rebuilds the fluid surface from the last step's tiles. */
     surface(pass: TgpuComputePass) {
-      pass.setPipeline(surfacing);
-      cells.dispatchBlocks(pass);
+      soak.dispatch(pass);
       pass.setPipeline(coarsening);
       pass.dispatchWorkgroups(TILES[0] / 4, TILES[1] / 4, TILES[2] / 4);
+      filled.finish(pass);
+      pass.setPipeline(surfacing);
+      tiles.dispatch(pass);
     },
 
     /**
@@ -446,6 +469,7 @@ export function createWater(root: TgpuRoot, clay: Clay, formats: Formats) {
      */
     reset(encoder: TgpuCommandEncoder) {
       sim.buffer.clear(encoder);
+      soaked.buffer.clear(encoder);
       const pass = encoder.beginComputePass();
       cells.sort(pass);
       pass.end();
@@ -454,15 +478,19 @@ export function createWater(root: TgpuRoot, clay: Clay, formats: Formats) {
     initAsync: () =>
       pipelines.compile([
         cells,
-        integrating,
+        filled,
+        integrate,
         recounting,
-        densities,
-        relaxing,
+        soak,
+        density,
+        relax,
         surfacing,
         coarsening,
       ]),
     destroy() {
-      for (const made of [state, pressure, sim.buffer, surface, cells]) made.destroy();
+      for (const made of [state, pressure, sim.buffer, soaked.buffer, surface, cells, filled]) {
+        made.destroy();
+      }
     },
   };
 }

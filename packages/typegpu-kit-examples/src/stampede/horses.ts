@@ -3,6 +3,7 @@ import * as poses from '@typegpu/kit/poses';
 import {
   readback,
   instances,
+  rows,
   shading,
   type OrbitCamera,
   type MeshPool,
@@ -10,7 +11,7 @@ import {
   type Picker,
 } from '@typegpu/kit';
 import { srgbToLinear } from '@typegpu/color';
-import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import type { Model } from '../models.ts';
 import { CAPACITY, HORSE_SCALE, MIXES, PHASES, POSES, RESTING_POSES, type Herd } from './herd.ts';
 
@@ -25,7 +26,7 @@ const ATLAS_TEXELS = 64;
 const CARD_GALLOP = 6;
 const CARD_WALK = 4;
 const COUNTS_HZ = 15;
-const WORKGROUP = 64;
+
 const TINT = [0.25, 0.7, 1.4] as const;
 const WARM = d.vec3f(1.15, 1, 0.8);
 const GLOW = d.vec3f(0.35, 0.2, 0.06);
@@ -302,25 +303,19 @@ export function createLevels(root: TgpuRoot, pool: MeshPool, options: LevelsOpti
   const tally = readback.counters(root, ['skinned', 'impostors'], { hz: COUNTS_HZ, per: 'frame' });
 
   // Picks each card's captured phase and counts the horses drawn each way
-  const phaseCards = tgpu.computeFn({
-    workgroupSize: [WORKGROUP],
-    in: { gid: d.builtin.globalInvocationId },
-  })(({ gid }) => {
+  const phaseCards = rows.each(root, cards.live(), (row) => {
     'use gpu';
-    const row = gid.x;
-    if (!cards.gpu.alive(row)) return;
     const member = cards.gpu.member(row);
     const horse = herd.horses.$[member];
     cards.gpu.device.$[row].phase = std.select(
       CARD_GALLOP + (d.u32(horse.phase * CARD_WALK) % CARD_WALK),
       d.u32(horse.phase * CARD_GALLOP) % CARD_GALLOP,
-      herd.gaits.gpu.state(member) === herd.gaits.definition.galloping,
+      horse.doing.state === herd.Gait.galloping,
     );
     const kept = keptDistance(selectedOf(member));
     if (std.distance(view.uniform.$.position, horse.position) < kept) tally.add.skinned(1);
     else tally.add.impostors(1);
   });
-  const phasing = root.createComputePipeline({ compute: phaseCards });
 
   return {
     flush() {
@@ -338,10 +333,9 @@ export function createLevels(root: TgpuRoot, pool: MeshPool, options: LevelsOpti
       tinted = show;
       for (let i = 0; i < cardIds.length; i++) cards.write(cardIds[i], { color: cardColorOf(i) });
     },
-    initAsync: () => phasing.initAsync(),
+    initAsync: phaseCards.initAsync,
     arrange(pass: TgpuComputePass) {
-      pass.setPipeline(phasing);
-      pass.dispatchWorkgroups(Math.ceil(cards.span / WORKGROUP));
+      phaseCards.dispatch(pass);
       solid.cull(pass);
       distant.cull(pass);
     },
