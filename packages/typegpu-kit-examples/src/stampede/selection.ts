@@ -11,7 +11,7 @@ import {
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { mat4 } from 'wgpu-matrix';
 import type { Model } from '../models.ts';
-import { CAPACITY, HORSE_SCALE, type Herd } from './herd.ts';
+import { HORSE_SCALE, type Herd } from './herd.ts';
 import type { Posed } from './horses.ts';
 
 /** Picker target at the body centre in model-bound coordinates. */
@@ -53,16 +53,11 @@ function middleJointOf(model: Model) {
 export function createPicking(root: TgpuRoot, view: OrbitCamera, options: PickingOptions) {
   const { model, herd, posed, surface } = options;
   const middleJoint = middleJointOf(model);
-  return picker.create(root, {
+  return picker.create(root, herd.live, {
     camera: view,
-    capacity: CAPACITY,
     size: surface,
     rank: picker.byEye,
     settings: { reach: PICK_REACH_POINTS },
-    alive: (member) => {
-      'use gpu';
-      return member < herd.controls.$.count;
-    },
     position: tgpu
       .fn((member: number) => {
         'use gpu';

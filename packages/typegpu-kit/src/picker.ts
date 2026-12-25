@@ -5,7 +5,7 @@ import { checkDispatch } from './dispatchLimit.ts';
 import type { Inject } from './inject.ts';
 import * as pipelines from './pipelines.ts';
 import { create as createReadback, type Readback } from './readback.ts';
-import type { Live } from './rows.ts';
+import * as rows from './rows.ts';
 import type { SizeSource } from './targets.ts';
 
 /** Marks a pick that found no candidate, as returned by `found`. */
@@ -21,7 +21,7 @@ export const defaults: d.Infer<typeof Settings> = { reach: 24 };
 
 /** Describes a candidate within reach for the `rank` function. */
 export const Candidate = d.struct({
-  /** Identifies the candidate by its index from `0` to `capacity - 1`. */
+  /** Identifies the candidate by its row's slot. */
   index: d.u32,
   /**
    * Measures the screen distance from the pointer to the candidate center as a fraction of the
@@ -58,11 +58,6 @@ export interface Options {
   /** Supplies the camera the candidates are drawn with. */
   readonly camera: cameras.View;
   /**
-   * Sets the number of candidate slots, including dead slots. Indices range from `0` to `capacity
-   * - 1`. Must be an integer from 1 to 2^24.
-   */
-  readonly capacity: number;
-  /**
    * Supplies the view size at each pick, such as the canvas surface. `pixelRatio` scales reach from
    * screen points to pixels. Without it, one point equals one pixel.
    */
@@ -71,15 +66,6 @@ export interface Options {
   readonly position: (i: number) => d.v3f;
   /** Returns the candidate radius in world units. Default 0, a point. @gpu */
   readonly radius?: (i: number) => number;
-  /** Tests whether a candidate can be picked. Default every candidate can be picked. @gpu */
-  readonly alive?: (i: number) => boolean;
-  /**
-   * Returns the highest live slot plus one, read at a pass's first pick, such as a table's from
-   * `live()`, and kept between 0 and `capacity`. No callback sees a slot above it. Default
-   * `capacity`.
-   * @cpu
-   */
-  readonly span?: Live['span'];
   /**
    * Ranks candidates within reach, from 0 to 1. Keeps the lowest rank, then the lowest index among
    * ties. A negative rank turns the candidate down, so a rank can be the distance at which
@@ -99,12 +85,12 @@ export interface Options {
 }
 
 export interface Picker extends Disposable {
-  /** Reports the number of candidate slots, from the `capacity` option. */
+  /** Reports the source's capacity. */
   readonly capacity: number;
   /** Fills `found` with this picker's key, as its default does. */
   inject(): Inject;
   /**
-   * Returns the candidate index from the last pick, or `none`, in any shader. Available in later
+   * Returns the slot of the last pick's candidate, or `none`, in any shader. Available in later
    * passes of the same frame.
    */
   readonly found: () => number;
@@ -114,7 +100,7 @@ export interface Picker extends Disposable {
    */
   readonly ray: () => d.Infer<typeof cameras.Ray>;
   /**
-   * Reads the picked candidate index to the CPU, or null if nothing was found. Capture after the
+   * Reads the picked candidate's slot to the CPU, or null if nothing was found. Capture after the
    * picker pass, then call `take()` or await `next()`. Without `hz`, each pick requests a copy for the
    * next capture. If that frame is discarded, the next capture repeats the pick. If the frame is
    * abandoned before capture, `next()` gives null.
@@ -140,8 +126,6 @@ export interface Picker extends Disposable {
   destroy(): void;
 }
 
-const WORKGROUP = 64;
-
 const Pointer = d.struct({
   /** Gives pointer coordinates from 0 to 1 across the view, from the top-left corner. */
   at: d.vec2f,
@@ -149,36 +133,38 @@ const Pointer = d.struct({
   size: d.vec2f,
   /** Gives the number of pixels per screen point. */
   pixelRatio: d.f32,
-  span: d.u32,
 });
 
 /**
- * Finds a candidate under a screen point on the GPU. Projects every candidate with the camera and
- * keeps the one within reach with the best `rank`. Throws unless capacity is an integer from 1 to
- * 2^24 whose threads, 64 to a workgroup, fit the device's `maxComputeWorkgroupsPerDimension`.
+ * Finds a candidate under a screen point on the GPU. Projects every live row with the camera and
+ * keeps the one within reach with the best `rank`. Throws unless the source's capacity is an
+ * integer from 1 to 2^24 whose threads, 64 to a workgroup, fit the device's
+ * `maxComputeWorkgroupsPerDimension`.
  *
  * @injects member `found` and `ray`, for shaders that act on the pick in the same frame; `ray`
  * also reads `cameras.current`
  * @binds 1 storage: `found`, the pick's key
  * @binds 1 uniform: `ray`, the pick's point
- * @owns 3 buffers, a pipeline, a readback: the pick's key, the pointer and the settings; the
+ * @owns 3 buffers, a `rows.each`, a readback: the pick's key, the pointer and the settings; the
  * readback brings the key to the CPU
  * @records `pick` once in a frame that picks, in a compute pass after whatever moves the
  * candidates; `result.capture(frame)` after that pass, which copies what a pick found.
+ * @param source the candidates, such as a table's `live()`, a list's group or `{ capacity }`
  * @param options.camera the camera the candidates are drawn with
- * @param options.position where each candidate is; it, `radius`, `alive` and `rank` carry the fills
- * of what they read, such as `Star.position.pipe(stars.inject())`
+ * @param options.position where each candidate is; it, `radius` and `rank` carry the fills of what
+ * they read, such as `Star.position.pipe(stars.inject())`
  * @returns a picker you destroy
  */
-export function create(root: TgpuRoot, options: Options): Picker {
-  const { camera, capacity, size, position, radius, alive, span, rank = byPointer, hz } = options;
+export function create(root: TgpuRoot, source: rows.Live, options: Options): Picker {
+  const { camera, size, position, radius, rank = byPointer, hz } = options;
+  const { capacity } = source;
 
   if (!Number.isInteger(capacity) || capacity < 1 || capacity > 2 ** 24) {
     throw new RangeError(
       `picker.create: \`capacity\` takes a whole number from 1 to 2^24, got ${capacity}.`,
     );
   }
-  checkDispatch(root, 'picker.create', 'capacity', capacity, WORKGROUP);
+  checkDispatch(root, 'picker.create', 'capacity', capacity, rows.WORKGROUP);
 
   // Store rank above the candidate index so the smallest key wins, with index breaking ties. Limit
   // rank to 24 bits for exact f32 values and reserve the top rank for the pick's status.
@@ -211,15 +197,8 @@ export function create(root: TgpuRoot, options: Options): Picker {
 
   const keys = keyAtomic.as('mutable');
 
-  const pickKernel = tgpu.computeFn({
-    workgroupSize: [WORKGROUP],
-    in: { gid: d.builtin.globalInvocationId },
-  })(({ gid }) => {
+  const consider = (i: number) => {
     'use gpu';
-    const i = gid.x;
-    if (i >= pointer.$.span) return;
-    if (alive !== undefined && !alive(i)) return;
-
     const view = cameras.current.$;
     const center = position(i);
     const clip = view.viewProjection * d.vec4f(center, 1);
@@ -252,9 +231,8 @@ export function create(root: TgpuRoot, options: Options): Picker {
     );
     if (ranked < 0) return;
     std.atomicMin(keys.$, (d.u32(std.min(ranked, 1) * highest) << d.u32(indexBits)) | i);
-  });
-
-  const pickPipeline = root.pipe(camera.inject()).createComputePipeline({ compute: pickKernel });
+  };
+  const picking = rows.each(root.pipe(camera.inject()), source, consider, { label: 'picker' });
 
   const result = createReadback(root, keyBuffer, {
     ...(hz === undefined ? {} : { hz }),
@@ -270,26 +248,22 @@ export function create(root: TgpuRoot, options: Options): Picker {
   const pointerGpu = root.unwrap(pointer.buffer);
   const reset = Uint32Array.of(none);
   const written = new Float32Array(d.sizeOf(Pointer) / 4);
-  const words = new Uint32Array(written.buffer);
-  // Each pass's span. Queue writes land before the submit, so a second pick into a pass moves the
-  // point of its one dispatch
-  const spans = new WeakMap<TgpuComputePass, number>();
+  let last: TgpuComputePass | undefined;
 
   // The reset is a queue write and survives a discarded dispatch. Retry that dispatch before
   // readback retries its copy, unless a newer pick or clear has replaced it.
-  let pending = 0;
+  let pending = false;
   let retry = false;
   const settle = (outcome: Outcome) => {
     if (outcome === 'discarded') retry = true;
-    else pending = 0;
+    else pending = false;
   };
   const capture = result.capture;
   result.capture = (frame) => {
-    if (pending > 0) {
+    if (pending) {
       if (retry) {
         const pass = frame.encoder.beginComputePass();
-        pass.setPipeline(pickPipeline);
-        pass.dispatchWorkgroups(Math.ceil(pending / WORKGROUP));
+        picking.dispatch(pass);
         pass.end();
         retry = false;
       }
@@ -306,15 +280,10 @@ export function create(root: TgpuRoot, options: Options): Picker {
     result,
     settings,
 
-    initAsync: (compile = pipelines.compile) => compile([pickPipeline]),
+    initAsync: (compile = pipelines.compile) => compile([picking]),
 
     pick(pass, x, y) {
       if (size.width <= 0 || size.height <= 0) return;
-      const previous = spans.get(pass);
-      words[5] =
-        previous ??
-        Math.min(capacity, Math.max(0, typeof span === 'function' ? span() : (span ?? capacity)));
-      const count = words[5]; // whole, as the kernel reads it
       written[0] = x;
       written[1] = y;
       written[2] = size.width;
@@ -322,19 +291,18 @@ export function create(root: TgpuRoot, options: Options): Picker {
       written[4] = size.pixelRatio ?? 1;
       queue.writeBuffer(pointerGpu, 0, written);
       queue.writeBuffer(keyGpu, 0, reset);
-      if (previous !== undefined) return;
-      spans.set(pass, count);
-      pending = count;
+      // Queue writes land before the submit, so a second pick moves the point of the one dispatch
+      if (pass === last) return;
+      last = pass;
+      pending = true;
       retry = false;
       // Tap picks request one copy. Hover picks use the readback rate
       if (hz === undefined) result.request();
-      if (count === 0) return;
-      pass.setPipeline(pickPipeline);
-      pass.dispatchWorkgroups(Math.ceil(count / WORKGROUP));
+      picking.dispatch(pass);
     },
 
     clear() {
-      pending = 0;
+      pending = false;
       retry = false;
       queue.writeBuffer(keyGpu, 0, reset);
       result.request();

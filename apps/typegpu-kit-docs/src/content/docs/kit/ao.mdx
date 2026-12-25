@@ -66,7 +66,7 @@ scene.record(frame, drawn);
 - `shared: [occlusion]` puts it in the scene's [shared group](/kit/passes/#buffers-and-textures-of-your-own) and fills `shading.occlusion`. Without it, the scene draws undimmed.
 - `shading.shade` multiplies the material's `occlusion` by it before the `ambient` hook, so baked occlusion stays and glossy highlights dim naturally. Direct lights keep their shadows.
 - `occlusion.at(position)` reads it in shaders of your own.
-- Draw only opaque drawings in the prepass, so translucent surfaces find no matching depth and read 1.
+- Draw only opaque drawings in the prepass. A translucent surface reads 1, except close in front of an opaque one, whose occlusion it takes.
 
 [A finished look for model scenes](/recipes/lit-models/) records it beside sun shadows, TAA and bloom.
 

@@ -26,9 +26,20 @@ import * as pipelines from './pipelines.ts';
 import * as rows from './rows.ts';
 import { checkDispatch, checkStorage, type Checked } from './inject.ts';
 
-export type IndirectDraw =
-  | { readonly vertexCount: number; readonly firstVertex?: number }
-  | { readonly indexCount: number; readonly firstIndex?: number; readonly baseVertex?: number };
+/** Draws vertices without an index buffer, such as `particles.QUAD`. */
+export interface VertexDraw {
+  readonly vertexCount: number;
+  readonly firstVertex?: number;
+}
+
+/** Draws a range of an index buffer, such as a mesh's or `trails.drawOf(length)`. */
+export interface IndexedDraw {
+  readonly indexCount: number;
+  readonly firstIndex?: number;
+  readonly baseVertex?: number;
+}
+
+export type IndirectDraw = VertexDraw | IndexedDraw;
 
 export interface Options {
   /**
@@ -67,15 +78,23 @@ export interface Group extends rows.List {
   readonly dispatch: (pass: TgpuComputePass) => void;
 }
 
-/** Holds one group's rows with its indirect draw. `slot(instanceIndex)` finds the row it draws. */
-export interface Draws extends Group {
+/**
+ * Holds one group's rows with its indirect draw. `slot(instanceIndex)` finds the row it draws. Its
+ * type carries the draw, so a drawing that needs an index buffer refuses a list without one.
+ */
+export interface Draws<D extends IndirectDraw = IndirectDraw> extends Group {
+  /** Holds the draw of each row, from the `draws` option. */
+  readonly command: D;
   /** Draws the group into the pass with the pipeline set on it. */
   draw(pass: IndirectDrawer): void;
 }
 
-export interface Lists<G extends Group = Group> extends Disposable {
+/** Gives a list with draws one group for each, typed by it. */
+type Drawn<A extends readonly IndirectDraw[]> = { readonly [I in keyof A]: Draws<A[I]> };
+
+export interface Lists<G extends readonly Group[] = readonly Group[]> extends Disposable {
   /** Gives each group's rows. */
-  readonly groups: readonly G[];
+  readonly groups: G;
   /** Reports how many rows each group can hold, the source's capacity. */
   readonly capacity: number;
   /** Returns the slot of entry `i` of a group, which can vary, as `groups[g].slot` does for one. */
@@ -117,9 +136,14 @@ const DISPATCH = 3;
 export function create<const O extends Options>(
   root: TgpuRoot,
   source: rows.Live,
-  options?: Checked<O, Options> & Options,
-): Lists<O extends { readonly draws: readonly IndirectDraw[] } ? Draws : Group>;
-export function create(root: TgpuRoot, source: rows.Live, options: Options = {}): Lists<Draws> {
+  // `O['draws']` infers literal draws, which type the groups
+  options?: Checked<O, Options> & Options & { readonly draws?: O['draws'] },
+): Lists<
+  O extends { readonly draws: infer A extends readonly IndirectDraw[] }
+    ? Drawn<A>
+    : readonly Group[]
+>;
+export function create(root: TgpuRoot, source: rows.Live, options: Options = {}): Lists {
   const { group: groupOf, draws, threads = 1, label = 'live' } = options;
   const { capacity } = source;
   const groups = options.groups ?? draws?.length ?? 1;
@@ -138,15 +162,16 @@ export function create(root: TgpuRoot, source: rows.Live, options: Options = {})
     .$usage('storage')
     .$name(`${label}_counts`);
   const dispatches = groups * DRAW;
-  const records = Array<number>(groups * (DRAW + DISPATCH)).fill(0);
-  draws?.forEach((draw, g) => {
-    const words =
+  const commands: readonly IndirectDraw[] =
+    draws ?? Array.from({ length: groups }, () => ({ vertexCount: 0 }));
+  const records = [
+    ...commands.map((draw) =>
       'indexCount' in draw
-        ? [draw.indexCount, 0, draw.firstIndex ?? 0, draw.baseVertex ?? 0]
-        : [draw.vertexCount, 0, draw.firstVertex ?? 0];
-    records.splice(g * DRAW, words.length, ...words);
-  });
-  records.fill(1, dispatches);
+        ? [draw.indexCount, 0, draw.firstIndex ?? 0, draw.baseVertex ?? 0, 0]
+        : [draw.vertexCount, 0, draw.firstVertex ?? 0, 0, 0],
+    ),
+    ...commands.map(() => [0, 1, 1]),
+  ].flat();
   const argsBuffer = root
     .createBuffer(d.arrayOf(d.u32, records.length), records)
     .$usage('storage', 'indirect')
@@ -205,9 +230,10 @@ export function create(root: TgpuRoot, source: rows.Live, options: Options = {})
     );
   };
 
-  const all = Array.from({ length: groups }, (_, g): Draws => {
-    const indexed = draws !== undefined && 'indexCount' in draws[g];
+  const all = commands.map((command, g): Draws => {
+    const indexed = 'indexCount' in command;
     return {
+      command,
       capacity,
       count: () => {
         'use gpu';

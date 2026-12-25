@@ -1,4 +1,6 @@
 import * as cameras from '../../src/cameras.ts';
+import * as lists from '../../src/lists.ts';
+import * as particles from '../../src/particles/particles.ts';
 import * as passes from '../../src/passes.ts';
 import * as targets from '../../src/targets.ts';
 import { recordingRoot } from '@typegpu/kit/testing';
@@ -75,4 +77,21 @@ describe('trails', () => {
     wakes.write(1, []);
     expect(words(recording.bytes(root.unwrap(wakes.rings))).slice(2, 4)).toEqual([0, 0]);
   });
+});
+
+it('takes a list by its draw, as sprites do', () => {
+  const { root } = recordingRoot();
+  const sparks = particles.create(root, { capacity: 3, step: 1 });
+  const { groups } = lists.create(root, sparks.live(), {
+    draws: [trails.drawOf(4), particles.QUAD, trails.drawOf(8), { vertexCount: 6 }],
+  });
+  const wakes = { capacity: 3, length: 4 };
+  trails.create(root, { ...wakes, draws: groups[0] }).destroy();
+  particles.sprites(root, sparks, { draws: groups[1] });
+
+  // @ts-expect-error -- trails draw with an index buffer
+  expect(() => trails.create(root, { ...wakes, draws: groups[1] })).toThrow(RangeError);
+  expect(() => trails.create(root, { ...wakes, draws: groups[2] })).toThrow('trails.drawOf(4)');
+  // @ts-expect-error -- a sprite has four vertices
+  particles.sprites(root, sparks, { draws: groups[3] });
 });

@@ -46,7 +46,7 @@ import {
 import { temporal } from './history.ts';
 import { byStage, unfilled, type Inject } from './inject.ts';
 import { named } from './named.ts';
-import type { Live } from './rows.ts';
+import type { Slots } from './rows.ts';
 
 export type Props = Record<string, d.AnyWgslData>;
 export type RowArray<P extends Props> = d.WgslArray<d.WgslStruct<P>>;
@@ -422,7 +422,7 @@ export interface Rows<T extends AnyTableDef = AnyTableDef> {
    * Returns the live rows, for `rows.each`, lists, a grid or a picker. Reading a table through them
    * uploads its changes, unless it keeps history.
    */
-  live(): Live;
+  live(): Slots;
 }
 
 export interface Table<T extends AnyTableDef> extends Rows<T>, Disposable {
@@ -486,8 +486,11 @@ type BorrowedPart<
 
 type ViewBuffers<T extends AnyTableDef> = BorrowedPart<T, 'host', HostOf<T>> &
   BorrowedPart<T, 'device', DeviceOf<T>> & {
-    /** Tells which slots hold rows. Default every slot of the buffers does. */
-    readonly live?: Live;
+    /**
+     * Tells which slots hold rows, such as another table's `live()`. Default every slot of the
+     * buffers does.
+     */
+    readonly live?: Slots;
   };
 
 /**
@@ -510,16 +513,17 @@ export function view<T extends AnyTableDef>(def: T, buffers: ViewBuffers<NoInfer
       );
     }
   }
-  const all = (i: number) => {
-    'use gpu';
-    return i < capacity;
-  };
   const whole = () => {
     'use gpu';
     return d.u32(capacity);
   };
-  const { alive = all, count = whole } = live;
-  return bindRows(def, buffers.host, buffers.device, { alive, span: count }, () => live, capacity);
+  const { count: span = whole } = live;
+  const below = (i: number) => {
+    'use gpu';
+    return i < span();
+  };
+  const { alive = below } = live;
+  return bindRows(def, buffers.host, buffers.device, { alive, span }, () => live, capacity);
 }
 
 function bindRows<T extends AnyTableDef>(
@@ -527,7 +531,7 @@ function bindRows<T extends AnyTableDef>(
   host: Table<T>['buffers']['host'],
   device: Table<T>['buffers']['device'],
   test: Pick<Population, 'alive' | 'span'>,
-  live: () => Live,
+  live: () => Slots,
   capacity: number,
   history = false,
 ): Rows<T> {
@@ -1013,7 +1017,7 @@ export function create<T extends AnyTableDef>(
     capacity,
     history,
   );
-  const live: Live = {
+  const live: Slots = {
     capacity,
     alive: population.gpu.alive,
     span() {

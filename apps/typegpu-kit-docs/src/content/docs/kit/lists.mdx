@@ -46,6 +46,7 @@ The vertex shader reads its slot with `cubes.slot(instanceIndex)`. Each group ha
 
 - **Grouping** Group by mesh or pipeline; rows sharing both stay one group and branch on a field, as the platformer's walkers and bats do. Without `group` all live rows are group 0, and a row whose group is `lists.NONE` is left out.
 - **Liveness** Any [source of live rows](/kit/rows/#what-has-live-rows) can be listed, including another list's group. To list some of a table's rows, give an `alive` of your own over its `live()`.
+- **Draws** A group's type carries its draw, so [trails](/kit/trails/) and [`particles.sprites`](/kit/particles/#the-pool) take only a group listed for them, with `trails.drawOf(length)` or `particles.QUAD`.
 - **Compacting** `compact` visits the rows live as it records, so later rows show next frame. `draw` and `dispatch` throw before a `compact` or `finish`, though a render bundle can record earlier.
 
 </Rules>
@@ -103,6 +104,8 @@ const spreading = rows.each(root, cells, (i) => {
 spreading.dispatch(compute);
 burning.finish(compute); // publishes what was appended and starts the next list empty
 ```
+
+A kernel cannot visit a group of the lists it appends to, since one buffer holds the slots of all their groups. Append to lists of their own.
 
 [State machines](/kit/machines/#work-in-one-state) list rows by state this way.
 

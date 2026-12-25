@@ -1,5 +1,6 @@
 import * as frames from '../../src/frames.ts';
 import * as cameras from '../../src/cameras.ts';
+import * as lists from '../../src/lists.ts';
 import * as passes from '../../src/passes.ts';
 import * as targets from '../../src/targets.ts';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
@@ -454,5 +455,50 @@ it('draws overlapping particles in ascending key order, keeping max finite keys 
   await middle(top, drawTop);
   top.burst({ count: 1, position: [0, 0, 0], color: [0, 0, 1, 1], size: 4, life: 10, variance: 0 });
   expect(await middle(top, drawTop)).toEqual([0, 0, 255]);
+  root.destroy();
+});
+
+it('draws the particles of a list with a look of their own', async () => {
+  const root = await gpuRoot();
+  const size = { width: 64, height: 4 };
+  const screen = targets.create(root, size, { color: { format: 'rgba8unorm' } });
+  screen.fit();
+  const view = cameras.flat(root, { size, height: 4 });
+  view.update(0);
+  const Spark = particles.schema('Spark', { kind: d.u32 });
+  const sparks = particles.create(root, { capacity: 8, step: STEP, particle: Spark });
+  const kinds = lists.create(root, sparks.live(), {
+    group: (i) => {
+      'use gpu';
+      return sparks.particle(i).kind;
+    },
+    draws: [particles.QUAD, particles.QUAD],
+  });
+  const into = passes.create(root, { color: screen.color }).pipe(view.inject());
+  const drawn = into.add(
+    particles.sprites(root, sparks, {
+      draws: kinds.groups[1],
+      shade: (spark: d.InferGPU<typeof Spark>) => {
+        'use gpu';
+        return d.vec4f(0, d.f32(spark.kind), 0, 1);
+      },
+    }),
+  );
+  for (const kind of [0, 1]) {
+    sparks.burst({ count: 1, position: [kind * 40 - 20, 0, 0], size: 4, fields: { kind } });
+  }
+  frames
+    .create(root, (frame) => {
+      const compute = frame.encoder.beginComputePass();
+      sparks.spawn(compute, frame);
+      sparks.compact(compute, 0);
+      kinds.compact(compute);
+      compute.end();
+      into.record(frame, [drawn]);
+    })
+    .run(0);
+  const pixels = await readPixels(root, root.unwrap(screen.color.output), 64, 4);
+  const greenAt = (x: number) => pixels[(2 * 64 + x) * 4 + 1];
+  expect([greenAt(12), greenAt(52)]).toEqual([0, 255]);
   root.destroy();
 });

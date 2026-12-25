@@ -79,7 +79,7 @@ export * as readback from './readback.ts';
 export type { Counters, Readback } from './readback.ts';
 
 export * as rows from './rows.ts';
-export type { Each, List, Live } from './rows.ts';
+export type { Each, List, Live, Slots } from './rows.ts';
 
 export * as table from './table.ts';
 export type { AnyTableDef, HistoryTable, RowId, RowOf, Table, TableDef } from './table.ts';

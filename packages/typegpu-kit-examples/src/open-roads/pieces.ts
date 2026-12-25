@@ -56,7 +56,7 @@ interface Kind {
 
 interface Source {
   readonly label: string;
-  readonly lists: lists.Lists<lists.Draws>;
+  readonly lists: lists.Lists<readonly lists.Draws[]>;
   readonly from: TgpuBuffer<d.WgslArray<typeof Piece>> & StorageFlag;
   readonly start: number;
   readonly draw: (pass: TgpuRenderCommands) => void;

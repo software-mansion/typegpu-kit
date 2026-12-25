@@ -195,6 +195,31 @@ async function pixels(root: TgpuRoot, texture: ao.Occlusion) {
   return halves;
 }
 
+it('repeats itself on a still picture without `temporal`', async () => {
+  const root = await gpuRoot();
+  const early = targets.create(
+    root,
+    { width: SIZE, height: SIZE },
+    { depth: { format: 'depth32float', sampled: true } },
+  );
+  early.fit();
+  const camera = cameras.custom(root);
+  camera.write(mat4.lookAt([2, 1.5, 2], [0, 0, 0], [0, 1, 0]), mat4.perspective(0.8, 1, 0.1, 100));
+  const prepass = passes.create(root, { depth: early.depth, camera });
+  const drawn = [floor, wall].map((shape) => prepass.add(shape as never));
+  const occlusion = ao.create(root, { camera, depth: early.depth, temporal: false });
+  const next = async () => {
+    const encoder = root.createCommandEncoder();
+    prepass.record(encoder, drawn);
+    occlusion.record(encoder);
+    encoder.submit();
+    return pixels(root, occlusion.output);
+  };
+  const first = await next();
+  expect(await next()).toEqual(first);
+  root.destroy();
+});
+
 it('keeps the sky fully visible at an infinite reversed far plane', async () => {
   const root = await gpuRoot();
   const projection = mat4.perspectiveReverseZ(0.8, 1, 0.1, Infinity);

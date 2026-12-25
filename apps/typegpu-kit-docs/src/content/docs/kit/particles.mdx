@@ -71,7 +71,7 @@ frames.animate(
 
 ## The pool
 
-`particles.create` makes the pool and its drawing. To draw only some of the particles, or some another way, list them from `sparks.live()` with [`draws: [{ vertexCount: 6 }]`](/kit/lists/) and draw the group with `particles.sprites(root, sparks, { draws })`, which takes its own `place` and `shade`.
+`particles.create` makes the pool and its drawing. To draw only some of the particles, or some another way, list them from `sparks.live()` with [`draws: [particles.QUAD]`](/kit/lists/) and draw the group with `particles.sprites(root, sparks, { draws })`, which takes its own `place` and `shade`.
 
 <ParticleRing />
 

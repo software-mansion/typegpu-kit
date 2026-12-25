@@ -18,7 +18,7 @@
  */
 
 import type { List } from '../rows.ts';
-import type { Draws } from '../lists.ts';
+import type { Draws, IndexedDraw } from '../lists.ts';
 import * as cameras from '../cameras.ts';
 import * as passes from '../passes.ts';
 import * as pipelines from '../pipelines.ts';
@@ -193,7 +193,7 @@ export interface Options {
   /** Overrides the camera of the pass. Default none. */
   readonly camera?: cameras.View;
   /** Selects whole lines in one instance each. Default all segments as separate instances. */
-  readonly selection?: { list: List; draws?: never } | { draws: Draws; list?: never };
+  readonly selection?: { list: List; draws?: never } | { draws: Draws<IndexedDraw>; list?: never };
 
   /** Sets the number of lines to an integer of at least 1. */
   readonly capacity: number;
