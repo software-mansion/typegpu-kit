@@ -294,8 +294,9 @@ function modelOf<const Name extends string = never>(
       item(json.meshes, mesh, 'mesh').primitives,
       `Mesh ${mesh}'s primitives`,
     )) {
-      const entries = materials.get(primitive?.material) ?? [];
-      materials.set(primitive?.material, [...entries, { ...placed, primitive: primitive ?? {} }]);
+      let entries = materials.get(primitive?.material);
+      if (!entries) materials.set(primitive?.material, (entries = []));
+      entries.push({ ...placed, primitive: primitive ?? {} });
     }
   };
 
