@@ -181,6 +181,21 @@ describe('the pipelines a pass builds', () => {
     });
   });
 
+  it('covers samples by alpha only where there is a colour to read it from', () => {
+    const { root } = recordingRoot();
+    const { color, depth } = targets.create(root, size, {
+      color: { format: 'rgba16float', samples: 4 },
+      depth: { format: 'depth24plus', samples: 4 },
+    });
+    const covered = { ...triangle, alphaToCoverage: true };
+    const camera = orbit(root);
+    const built = lastBuilt(root);
+    const seen = built(passes.create(root, { color, depth, camera }).pipeline(covered));
+    expect(seen.multisample).toEqual({ count: 4, alphaToCoverageEnabled: true });
+    const cast = built(passes.create(root, { depth, camera }).pipeline(covered));
+    expect(cast.multisample).toEqual({ count: 4 });
+  });
+
   it('draws nearer over farther whichever way the camera keeps its depth', () => {
     const { root } = recordingRoot();
     const { depth } = targets.create(root, size, { depth: targets.DEPTH });

@@ -558,7 +558,7 @@ function cardHooks<I>(placementOf: (row: I) => Placement, phaseOf: (row: I) => n
       material.color = base.color * (color.rgb / kept);
       let position =
         impostor.position + rotate(rotation, (subjectShape.$.center + shown / kept) * scale);
-      if (passes.depthOnly.$) {
+      if (passes.biased.$) {
         // Views of a point disagree on its depth by a few texels, so a card casts that far behind
         // what it shows and doesn't shadow itself
         const texel = (2 * subjectShape.$.radius) / d.f32(std.textureDimensions(albedoAtlas.$).x);

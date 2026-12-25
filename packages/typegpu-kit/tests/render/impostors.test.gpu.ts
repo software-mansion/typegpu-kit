@@ -131,6 +131,10 @@ async function scene(features: GPUFeatureName[], sampling: impostors.Sampling) {
 
   return {
     root,
+    view,
+    sets,
+    asMeshes,
+    asCards,
     meshesSeen: drawer(root, drawn, sets, light, [grounds, asMeshes], [grounds, asMeshes]),
     cardsSeen: drawer(root, drawn, sets, light, [grounds, asCards], [grounds, asCards]),
     meshesUnderCards: drawer(root, drawn, sets, light, [grounds, asMeshes], [grounds, asCards]),
@@ -166,6 +170,50 @@ describe.each(
     expect(mean).toBeLessThan(0.5);
     root.destroy();
   });
+});
+
+it('leave the depth of their meshes in a prepass, without the lag that a shadow map needs', async () => {
+  const { root, view, sets, asMeshes, asCards } = await scene([], 'blended');
+  for (const set of sets) set.flush();
+  const maps = targets.create(
+    root,
+    { width: SIZE, height: SIZE },
+    { meshes: { format: 'depth32float' }, cards: { format: 'depth32float' } },
+  );
+  const encoder = root.createCommandEncoder();
+  const reads = [
+    { depth: maps.meshes, drawing: asMeshes },
+    { depth: maps.cards, drawing: asCards },
+  ].map(({ depth, drawing }) => {
+    passes.create(root, { depth, camera: view }).record(encoder, { drawings: [drawing] });
+    const buffer = root.device.createBuffer({
+      size: SIZE * SIZE * 4,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+    root
+      .unwrap(encoder)
+      .copyTextureToBuffer(
+        { texture: root.unwrap(depth.output) },
+        { buffer, bytesPerRow: SIZE * 4 },
+        [SIZE, SIZE],
+      );
+    return async () => {
+      await buffer.mapAsync(GPUMapMode.READ);
+      return new Float32Array(buffer.getMappedRange().slice(0));
+    };
+  });
+  encoder.submit();
+  const [solid, flat] = await Promise.all(reads.map((each) => each()));
+  // How far a depth lies from the eye, under the camera's projection
+  const { near, far } = view.clip;
+  const away = (depth: number) => (near * far) / (far - depth * (far - near));
+  const gaps = [...solid.keys()]
+    .filter((i) => solid[i] < 1 && flat[i] < 1)
+    .map((i) => away(flat[i]) - away(solid[i]));
+  expect(gaps.length).toBeGreaterThan(300);
+  // A shadow map's lag is a third of a unit here
+  expect(Math.abs(gaps.reduce((sum, gap) => sum + gap, 0) / gaps.length)).toBeLessThan(0.05);
+  root.destroy();
 });
 
 /** A square of side 2 facing +z, of `material`, with its uvs' (0, 0) at the top left. */

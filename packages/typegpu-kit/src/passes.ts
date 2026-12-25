@@ -158,7 +158,7 @@ export interface Shaders<V extends VertexStruct = VertexStruct, P extends Pixel 
    * or writes `'depth'` alone, for a prepass. Default every target.
    */
   readonly only?: 'color' | 'depth';
-  /** Covers as many samples as the colour's alpha says. Default false. */
+  /** Covers as many samples as the colour's alpha says, in a pass with `color`. Default false. */
   readonly alphaToCoverage?: boolean;
   /**
    * Carries a field to pixels `'flat'`, from a primitive's first vertex, or `'linear'` along the
@@ -363,8 +363,11 @@ export const viewport = /* @__PURE__ */ tgpu.accessor(
 /** Holds the samples per pixel of the pass a pipeline draws into. */
 export const sampleCount = /* @__PURE__ */ tgpu.slot(1);
 
-/** Holds whether the pass a pipeline draws into writes depth alone, as a shadow map does. */
+/** Holds whether the pass a pipeline draws into writes depth alone, as a prepass does. */
 export const depthOnly = /* @__PURE__ */ tgpu.slot(false);
+
+/** Holds whether the pass a pipeline draws into has a `bias`, as one into a shadow map does. */
+export const biased = /* @__PURE__ */ tgpu.slot(false);
 
 const Layering = /* @__PURE__ */ tgpu
   .bindGroupLayout({ layer: { uniform: d.u32 } })
@@ -487,8 +490,10 @@ export function create<const O extends Outputs = Record<never, never>>(
         format: deep.format,
         depthCompare: backwards ? 'greater' : 'less',
         depthWriteEnabled: !depthReadOnly,
-        ...(plan.bias?.constant && { depthBias: plan.bias.constant }),
-        ...(plan.bias?.slope && { depthBiasSlopeScale: plan.bias.slope }),
+        ...(plan.bias && {
+          depthBias: plan.bias.constant ?? 0,
+          depthBiasSlopeScale: plan.bias.slope ?? 0,
+        }),
       },
     }),
     ...(samples > 1 && { multisample: { count: samples } }),
@@ -508,6 +513,7 @@ export function create<const O extends Outputs = Record<never, never>>(
       .with(viewport, viewed.reading)
       .with(sampleCount, samples)
       .with(depthOnly, !channels.length)
+      .with(biased, !!plan.bias)
       .with(layer, groups ? layered : 0)
       .with(reversed, backwards);
   };

@@ -133,7 +133,10 @@ export function stagesOf<V extends VertexStruct, P extends Pixel>(
       },
     }),
     ...(multisample && {
-      multisample: { ...multisample, ...(alphaToCoverage && { alphaToCoverageEnabled: true }) },
+      multisample: {
+        ...multisample,
+        ...(alphaToCoverage && colored && { alphaToCoverageEnabled: true }),
+      },
     }),
   };
   if (!shaded && !cutout) return stages;
