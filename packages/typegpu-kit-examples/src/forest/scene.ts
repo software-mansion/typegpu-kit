@@ -69,7 +69,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     .create(root, { camera: view, color: screen.scene, depth: screen.depth, resolve: screen.hdr })
     .beneath(light.inject());
 
-  const pool = meshPool.create(root, { capacity: 4 });
+  const pool = meshPool.create(root);
   const ground = createGround(root, pool, { size: PLAIN });
   const shapes = addShapes(pool);
   const things = instances.create(root, pool, { kind: Tree, capacity: trees * PARTS });
@@ -119,13 +119,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
         blown.write(travelled);
       }
 
-      things.flush();
       const drawn = values.cull ? culled : unculled;
-      if (values.cull) {
-        const pass = frame.encoder.beginComputePass();
-        culling.cull(pass);
-        pass.end();
-      }
       light.shadow.record(frame, drawn.cast);
 
       scene.record(frame, drawn.shown);

@@ -199,7 +199,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
         writeDay();
       }
 
-      isle.pieces.flush();
       houses.flush();
       screen.fit();
       light.shadow.record(frame, casters);

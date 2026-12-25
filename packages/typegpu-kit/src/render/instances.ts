@@ -937,6 +937,7 @@ export function create<K extends AnyKind = Plain, const H extends boolean = fals
   const modelAt = new Uint16Array(capacity);
   const orderAt = new Uint32Array(capacity);
   let changed = false;
+  const cullings: Culling[] = [];
 
   const flush = (target?: Frame | TgpuCommandEncoder) => {
     rows.flush(target);
@@ -1023,6 +1024,7 @@ export function create<K extends AnyKind = Plain, const H extends boolean = fals
             seen: shadersFor().seen,
             active: into.active,
           });
+          cullings.push(culling);
         }
         return culling;
       };
@@ -1189,6 +1191,7 @@ export function create<K extends AnyKind = Plain, const H extends boolean = fals
   const destroy = () => {
     rows.destroy();
     listing.destroy();
+    for (const culling of cullings) culling.destroy();
   };
 
   return {
