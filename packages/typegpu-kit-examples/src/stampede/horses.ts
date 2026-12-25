@@ -155,7 +155,7 @@ export function createHorses(root: TgpuRoot, pool: MeshPool, options: HorsesOpti
   const first = body.meshes[0].index;
   const coatings = model.meshes.map(coatingOf);
   const coatingAt = tgpu.const(d.arrayOf(d.f32, coatings.length), coatings);
-  const tinted = root.createUniform(d.vec3f, d.vec3f(1));
+  const tinted = root.createUniform(d.vec4f, d.vec4f(1));
 
   /** The hovered and the followed horse, which stay skinned and glow. */
   const selectedOf = (member: number) => {
@@ -193,7 +193,7 @@ export function createHorses(root: TgpuRoot, pool: MeshPool, options: HorsesOpti
       const mesh = pixel.mesh - first;
       let coated = d.vec3f(base.color);
       if (mesh >= coatings.length) {
-        coated = base.color * (horse.coat / CAPTURED) * tinted.$;
+        coated = base.color * (horse.coat / CAPTURED) * tinted.$.xyz;
       } else if (coatingAt.$[mesh] === IN_MANE) {
         coated = d.vec3f(horse.mane);
       } else if (coatingAt.$[mesh] !== OWN) {
@@ -271,7 +271,7 @@ export function createHorses(root: TgpuRoot, pool: MeshPool, options: HorsesOpti
       .pipe((cfg) => cfg.with(instances.distance, distanceOf).with(impostors.phase, strideOf)),
     populate,
     /** Shows which horses are cards. */
-    tint: (show: boolean) => tinted.write(show ? d.vec3f(...TINT) : d.vec3f(1)),
+    tint: (show: boolean) => tinted.write(show ? d.vec4f(...TINT, 1) : d.vec4f(1)),
     initAsync: counting.initAsync,
     count: counting.dispatch,
 

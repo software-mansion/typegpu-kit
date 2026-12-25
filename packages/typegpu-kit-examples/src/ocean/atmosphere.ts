@@ -147,7 +147,7 @@ export function createAtmosphere(root: TgpuRoot) {
   const transmittanceLut = createLut(TRANSMITTANCE_SIZE.x, TRANSMITTANCE_SIZE.y);
   const multiScatterLut = createLut(MULTI_SCATTER_SIZE, MULTI_SCATTER_SIZE);
   const skyViewLut = createLut(SKY_VIEW_SIZE.x, SKY_VIEW_SIZE.y);
-  const sunlight = root.createMutable(d.vec3f);
+  const sunlight = root.createMutable(d.vec4f);
 
   const transmittance = (r: number, mu: number) => {
     'use gpu';
@@ -320,7 +320,7 @@ export function createAtmosphere(root: TgpuRoot) {
 
   const bakeLighting = tgpu.computeFn({ workgroupSize: [1] })(() => {
     'use gpu';
-    sunlight.$ = eyeTransmittance(settings.$.sunDirection);
+    sunlight.$ = d.vec4f(eyeTransmittance(settings.$.sunDirection), 1);
   });
 
   const transmittancePipeline = root.createComputePipeline({ compute: bakeTransmittance });
@@ -355,7 +355,7 @@ export function createAtmosphere(root: TgpuRoot) {
     /** The share of sunlight reaching the eye's altitude. */
     sunTransmittance: () => {
       'use gpu';
-      return d.vec3f(sunlight.$);
+      return sunlight.$.xyz;
     },
     /** The share of sunlight reaching `metres` above the sea, lit after the sun sets at the eye. */
     sunTransmittanceAt: (metres: number) => {
