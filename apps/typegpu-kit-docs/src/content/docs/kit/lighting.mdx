@@ -285,6 +285,7 @@ const ember = (heat: number) => {
 <Rules>
 
 - **The sun** Shaders normalize the direction and scale colours by intensity, so slider values go in directly; a zero direction turns the sun off. [`environment.sunAt(hour, latitude, declination)`](/kit/environment/#daylight) and `environment.sunColor(direction)` give its place and colour.
+- **Fog colour** [`sky.fog`](/kit/environment/#fog) fades distant things into a baked sky, and [`shading.fogIn`](/kit/shading/) into a colour of yours by direction.
 - **Fog** `fogDensity` falls by e per `1 / fogFalloff` units of height, uniform at 0 or less, and `fogStart` keeps the near distance clear. `skyReflection` above 1 brightens glass and plastic rims.
 - **Fixed options** `lights`, `shadow` and `shading` are fixed at creation.
 

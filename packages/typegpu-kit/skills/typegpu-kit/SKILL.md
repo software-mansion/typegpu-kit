@@ -44,7 +44,7 @@ Search `docs/` for a word you know from elsewhere, such as skybox or raycast, be
   - Lamps from a table: `lighting.points` in `lights`; `kit/lighting/point-lights.md`, `examples/night-market/`. Their shadows: `lighting.pointShadow`; `kit/lighting/point-and-spot-shadows.md`.
   - Lamps in a shader of your own, without a lighting: `lighting.points`; `kit/lighting/lamps-in-a-shader-without-a-lighting.md`.
   - Many small lights: the `candidates` of `lighting.points`; `kit/lighting/only-the-lights-that-reach.md`, `recipes/dark-scenes.md`. A still lamp's shadow, kept: `redraw`; `kit/lighting/caching-still-shadows.md`.
-  - Fog that fades distant things, daylight: `lighting` settings and `shading.fog`; `kit/lighting/daylight-fog-and-fixed-options.md`.
+  - Fog in one colour, by direction or into the sky, daylight: `lighting` settings, `shading.fogIn` and `sky.fog`; `kit/lighting/daylight-fog-and-fixed-options.md`.
   - Glowing rectangles that light the room, such as screens, windows and neon: `areaLights` in `lights`; `kit/area-lights.md`, `examples/area-lights/`.
   - Sky, stars, reflections, light from an `.hdr` file or six images: `environment`; `kit/environment.md`, `examples/kinetic/`.
   - Dark corners and creases (SSAO): `ao`; `kit/ao.md`, `examples/robot-arm/`. Under MSAA it reads a depth prepass you draw: `examples/dominoes/`.

@@ -1,8 +1,10 @@
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { expect, it } from 'vitest';
+import * as cameras from '../../src/cameras.ts';
 import * as environment from '../../src/render/environment.ts';
 import * as lighting from '../../src/render/lighting.ts';
+import * as shading from '../../src/render/shading.ts';
 import * as images from '../../src/images.ts';
 
 const AXES = [
@@ -131,6 +133,38 @@ it("bakes the lighting's gradient into the diffuse light that shading.hemisphere
   near(diffuse[2], [0.6, 0.8, 1]);
   near(diffuse[3], [0.2, 0.2, 0.24]);
   near(diffuse[0], [0.4, 0.5, 0.62]);
+});
+
+it('fogs what is far in the colour of the sky behind it, and what is below in the horizon', async () => {
+  const root = await gpuRoot();
+  const view = cameras.orbit(root, {
+    size: { width: 1, height: 1 },
+    target: [0, 0, 0],
+    distance: 1,
+  });
+  view.update(0);
+  const light = lighting.create(root, { settings: { fogDensity: 1 } });
+  const sky = environment.create(root, { size: 32 });
+  await bakeAndRead(root, sky, axis);
+
+  const seen = root.createMutable(d.arrayOf(d.vec3f, 3));
+  const places = [d.vec3f(100, 1, 0), d.vec3f(0, 100, 0), d.vec3f(100, -100, 0)];
+  const read = tgpu.computeFn({ workgroupSize: [1] })(() => {
+    'use gpu';
+    for (const i of tgpu.unroll([0, 1, 2])) {
+      const air = sky.fog(shading.pointAt(places[i], d.vec3f(0, 1, 0)));
+      seen.$[i] = air.added + air.through;
+    }
+  });
+  root
+    .pipe(view.inject())
+    .pipe(light.inject())
+    .createComputePipeline({ compute: read })
+    .dispatchWorkgroups(1);
+  const [ahead, above, below] = await seen.read();
+  near(ahead, [1, 0, 0], 1);
+  near(above, [0, 1, 0], 1);
+  near(below, [1, 0, 0], 1);
 });
 
 it('lights the ground with sunlight that the air reddens as the sun sets', () => {

@@ -30,7 +30,15 @@ import {
   type TgpuTexture,
   type TgpuUniform,
 } from 'typegpu';
-import { Material, Point, reflectionOf, settings as lightSettings, surrounded } from './shading.ts';
+import {
+  Air,
+  haze,
+  Material,
+  Point,
+  reflectionOf,
+  settings as lightSettings,
+  surrounded,
+} from './shading.ts';
 
 /** This schema holds what changes how the environment looks without a new bake. */
 export const Settings = d.struct({
@@ -99,6 +107,11 @@ export interface Environment extends Disposable {
    */
   readonly ambient: (material: Material, point: Point) => d.v3f;
   /**
+   * Fills `lighting`'s `fog` hook with fog in this environment's colours, by `fogDensity`:
+   * `shading: { ambient: sky.ambient, fog: sky.fog }`.
+   */
+  readonly fog: (point: Point) => Air;
+  /**
    * Makes a source ready to bake. A 2D texture is read as a panorama in equirectangular projection
    * and a 6-layer texture as a cube, each through a bind group; a function gets a kernel of its
    * own. Throws for other layer counts.
@@ -115,7 +128,7 @@ export interface Environment extends Disposable {
    */
   background(options?: BackgroundOptions): passes.Drawing;
   /**
-   * Fills `environment.reflection`, `irradiance`, `backdrop` and `ambient` for
+   * Fills `environment.reflection`, `irradiance`, `backdrop`, `ambient` and `fog` for
    * pipelines created from the configuration it is piped into.
    */
   inject(): Inject;
@@ -220,6 +233,19 @@ export const ambient = (material: Material, point: Point) => {
 export const backdrop = (direction: d.v3f) => {
   'use gpu';
   return reflection(direction, settingsOf.$.blur);
+};
+
+/**
+ * Fogs by the lighting's `haze` in the colour of the environment behind each point, so what is far
+ * melts into `backdrop`. Nearer air takes the light of a wider part of the sky, and below the
+ * horizon it takes the horizon's. This is `sky.fog`'s hook.
+ */
+export const fog = (point: Point) => {
+  'use gpu';
+  const hidden = haze(point);
+  const away = std.normalize(d.vec3f(-point.view.x, std.max(-point.view.y, 1e-3), -point.view.z));
+  const air = reflection(away, std.mix(1, settingsOf.$.blur, hidden));
+  return Air({ added: air * hidden, through: d.vec3f(1 - hidden) });
 };
 
 /**
@@ -979,6 +1005,7 @@ export function create(root: TgpuRoot, options: Options = {}): Environment {
     reflection: tgpu.fn(reflection).pipe(inject),
     irradiance: tgpu.fn(irradiance).pipe(inject),
     ambient: tgpu.fn(ambient).pipe(inject),
+    fog: tgpu.fn(fog).pipe(inject),
 
     add(source) {
       const handle: Prepared = { '~prepared': true };
