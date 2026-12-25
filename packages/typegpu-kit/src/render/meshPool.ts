@@ -90,7 +90,10 @@ export interface Surface {
 export interface AddOptions {
   /** Replaces the surface of the item's meshes. Default none. */
   readonly surface?: Surface;
-  /** Binds this group where the meshes' textures would go, for `surface` to read. */
+  /**
+   * Binds this group where the meshes' textures would go, for `surface` to read. Default their
+   * textures.
+   */
   readonly group?: TgpuBindGroup;
 }
 

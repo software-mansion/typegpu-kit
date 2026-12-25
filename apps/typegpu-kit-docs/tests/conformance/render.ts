@@ -133,7 +133,7 @@ export const fixtures: Fixtures = {
   'kit/impostors': {
     features: FIRST_INSTANCE,
     setup: (root) => {
-      const pool = meshPool.create(root);
+      const pool = meshPool.create(root, { room: { vertices: 8, indices: 12 } });
       const box = pool.add(meshes.box());
       const plane = pool.add(meshes.plane());
       void pool.indices;
