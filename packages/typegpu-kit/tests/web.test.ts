@@ -1,5 +1,5 @@
 import type { TgpuRoot } from 'typegpu';
-import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
+import { afterEach, describe, expect, expectTypeOf, it, onTestFinished, vi } from 'vitest';
 import { frames, type Frame, type Surface } from '../src/index.ts';
 import * as native from '../src/native.ts';
 import { recordingRoot, steppedSchedule } from '../src/testing.ts';
@@ -15,6 +15,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 function fakePage() {
   let resize: Resize | undefined;
   vi.stubGlobal('window', { devicePixelRatio: 2 });
+  vi.stubGlobal('document', { hidden: false });
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -506,6 +507,59 @@ describe('host', () => {
     expect(() =>
       web.host(counting, { options: { label: 'reef' }, canvas, root, device: root.device }),
     ).toThrow(/either device or root/);
+  });
+
+  it('makes the scene again on a new device when its own is lost, and stops when that fails', async () => {
+    vi.useFakeTimers({ toFake: ['performance'] });
+    onTestFinished(() => void vi.useRealTimers());
+    const { canvas } = fakePage();
+    const display = steppedSchedule();
+    const devices = Array.from({ length: 3 }, () => {
+      const { root } = recordingRoot();
+      const { promise: lost, resolve } = Promise.withResolvers<GPUDeviceLostInfo>();
+      Object.defineProperty(root.device, 'lost', { value: lost });
+      return { root, lose: () => resolve({ reason: 'unknown', message: 'reset' } as never) };
+    });
+    let made = 0;
+    const adapter = {
+      features: new Set(['indirect-first-instance']),
+      requestDevice: async () => devices[made++]!.root.device,
+    };
+    vi.stubGlobal('navigator', { gpu: { requestAdapter: async () => adapter } });
+    const onError = vi.fn();
+    const attached: string[] = [];
+    const hosted = web.host(counting, {
+      options: { label: 'reef' },
+      canvas,
+      format,
+      schedule: display,
+      onError,
+      attach: ({ scene }) => {
+        attached.push(scene.label);
+        return () => attached.push('detach');
+      },
+    });
+    const first = await hosted.run(({ scene }) => scene);
+    display.step(0);
+    hosted.pause();
+    vi.advanceTimersByTime(10_000);
+    devices[0]!.lose();
+    await settle();
+    expect(first.destroy).toHaveBeenCalledOnce();
+    expect(attached).toEqual(['reef', 'detach', 'reef']);
+    expect(await hosted.run(({ surface }) => surface.paused)).toBe(true);
+    hosted.resume();
+    await settle();
+    display.step(16, 32);
+    expect(await hosted.run(({ scene }) => scene.frames)).toBe(2);
+    expect(onError).not.toHaveBeenCalled();
+
+    // Lost at once, so the scene itself may be why
+    devices[1]!.lose();
+    await settle();
+    expect(made).toBe(2);
+    expect(onError).toHaveBeenCalledOnce();
+    hosted.destroy();
   });
 
   it('reports what throws, keeps drawing past sent closures and stops once at the device', async () => {

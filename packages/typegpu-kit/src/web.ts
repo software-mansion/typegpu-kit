@@ -849,10 +849,15 @@ export interface HostOptions<S extends Scene> extends AnyHostOptions<S, Surface>
   readonly optionalFeatures?: Iterable<GPUFeatureName>;
 }
 
+/** How long a device must last, in milliseconds, for a host to replace it once lost. */
+const SETTLED = 5000;
+
 /**
  * Runs a scene on a canvas with a root, surface, frame loop and animation. `destroy` tears them
- * down in order. Use `send` to control the scene or `onFrame` to read it. Throws if both `device` and
- * `root` are supplied.
+ * down in order. Use `send` to control the scene or `onFrame` to read it. Makes the scene again on a
+ * new device when the browser takes its own, once the page shows, and calls `attach` again; a
+ * device lost within five seconds goes to `onError` instead, as does the loss of a `device` or
+ * `root` you supply. Throws if you supply both.
  *
  * @param createScene the scene file's `createScene`
  * @param hosting the scene's `options`, the canvas, the device or root, and what the page runs beside
@@ -869,27 +874,68 @@ export function host<Options, S extends Scene>(
     throw new Error('web.host accepts either device or root. A root already provides its device.');
   }
 
-  const create = () =>
-    mount(
+  let destroyed = false;
+  let shown: Surface | undefined;
+
+  const create = async () => {
+    // Browsers take the devices of hidden pages, and may refuse them another
+    if (shown && document.hidden) {
+      await new Promise((visible) =>
+        document.addEventListener('visibilitychange', visible, { once: true }),
+      );
+    }
+    let restarts = false;
+    const init = async () => {
+      if (device) return tgpu.initFromDevice({ device });
+      const root = await tgpu.init({
+        device: { optionalFeatures: [...FEATURES, ...optionalFeatures] },
+      });
+      const since = performance.now();
+      void root.device.lost.then(({ reason }) => {
+        restarts = reason !== 'destroyed' && performance.now() - since > SETTLED;
+        if (restarts) restart();
+      });
+      return root;
+    };
+
+    return mount(
       createScene,
-      { ...hosting, onError: (error) => report(asError(error)) },
       {
-        root:
-          given ??
-          (() =>
-            device
-              ? tgpu.initFromDevice({ device })
-              : tgpu.init({ device: { optionalFeatures: [...FEATURES, ...optionalFeatures] } })),
-        surface: (root) => surface(root, canvas, hosting),
+        ...hosting,
+        onError: (error) => {
+          if (!restarts) report(asError(error));
+        },
+      },
+      {
+        root: given ?? init,
+        surface: (root) =>
+          (shown = surface(root, canvas, {
+            ...hosting,
+            paused: shown?.paused ?? hosting.paused ?? false,
+          })),
         watched: true,
       },
     );
+  };
 
-  const owned = local(create, { onError: report });
+  const start = () => local(create, { onError: report });
+  let owned = start();
+  const restart = () => {
+    if (destroyed) return;
+    owned.destroy();
+    owned = start();
+  };
+  const destroy = () => {
+    destroyed = true;
+    owned.destroy();
+  };
   return {
-    ...owned,
+    send: (...call) => owned.send(...call),
+    run: (...call) => owned.run(...call),
     pause: () => owned.send((staged) => staged.surface.pause()),
     resume: () => owned.send((staged) => staged.surface.resume()),
+    destroy,
+    [Symbol.dispose]: destroy,
   };
 }
 

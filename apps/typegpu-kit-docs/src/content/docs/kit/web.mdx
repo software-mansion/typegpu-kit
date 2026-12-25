@@ -58,7 +58,7 @@ A scene is the `createScene(root, surface, options)` function a scene file expor
 
 - **`attach`** runs once the scene is up and returns a cleanup function or `{ destroy() }`, such as `web.orbitControls` or `web.pointer`, freed before the scene. Other return values throw.
 - **`send(fn, ...args)` and `run`** wait for setup and call `fn` with `{ scene, root, surface, loop, ready }`, as `pause()` and `resume()` wait. `await hosted.run((s) => s)` takes the stage once.
-- **`onFrame(stage, frame)`** runs after the scene's `frame`, for a HUD. **`onError`** gets setup and frame errors, uncaptured device errors and unexpected device loss.
+- **`onFrame(stage, frame)`** runs after the scene's `frame`, for a HUD. **`onError`** gets setup and frame errors, uncaptured device errors and a device lost for good.
 - **`maxRate` and `maxPixelRatio`** cap the frame rate, as in [`frames.animate`](/kit/frames/#running-the-loop), and the pixel ratio.
 
 <a id="drawing-to-it"></a>
@@ -213,7 +213,7 @@ window.addEventListener('pagehide', () => hosted.destroy(), { once: true });
 
 - **Loading** `stage.ready` stays false while the scene's `ready` is pending; keep the loading screen until then. A rejection is a scene error.
 - **Synchronous** `frame` and `onFrame` must be synchronous, since the host submits when they return; a returned promise is a scene error and its frame never submits. Load in `createScene` or behind `ready`.
-- **Errors** Setup errors from `createScene` or `attach` go to `onError`, and the first frame or device error stops the loop. A sent closure that throws reports each time and leaves frames running.
+- **Errors** Setup errors from `createScene` or `attach` go to `onError`, and the first frame or device error stops the loop. When the browser takes the host's own device, as after a GPU driver reset, the host makes the scene again from its `options` and calls `attach` again, so a call sent earlier needs sending again. It gives up on a device lost within five seconds. A `device` or `root` you supply stays yours to replace. A sent closure that throws reports each time and leaves frames running.
 - **Your device** `device` takes a device of your own, left alive, as a test passes a [recording root](/kit/testing/)'s. Install the [GPU debug panel](/kit/gpu-debug/#profiling-from-the-address) before `host` to time each pass.
 - **Teardown** `destroy()` releases everything in order, even mid-start, without waiting for a `run` in flight. Later sends drop and `run` rejects. Call it on `pagehide` and in Vite's `import.meta.hot.dispose`.
 
