@@ -173,6 +173,8 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   const filtering = images.sampler(root, { wrap: 'clamp-to-edge' });
 
   const aa = taa.create(root, {
+    // Else the sun mirrored in a polished seat fills the view with glow
+    sanitize: 64,
     source: screen.hdr,
     motion: screen.motion,
     depth: screen.depth,
