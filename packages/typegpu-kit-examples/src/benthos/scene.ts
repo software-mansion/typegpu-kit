@@ -61,7 +61,7 @@ export async function createScene(
   const sim = clock.fixedStep({ step: 1 / 60, maxSteps: 3 });
   const time = root.createUniform(d.f32);
   const abyss = createAbyss(root, { camera: view, time, step: sim.step, count: snow });
-  const drawn = [scene.add(abyss.water), scene.add(abyss.snow.drawing)];
+  scene.add(abyss.water, abyss.snow.drawing);
 
   await pipelines.compile([scene, glow, final]);
   abyss.fill();
@@ -114,7 +114,7 @@ export async function createScene(
       abyss.snow.compact(compute, sim.ahead);
       compute.end();
 
-      scene.record(frame, drawn);
+      scene.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
     },

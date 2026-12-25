@@ -101,15 +101,14 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     pointShadow: lighting.pointShadow({ count: 1, size: 1024, filter: 9 }),
   });
   light.pointShadow.cast([stage.key]);
-  const scene = passes
-    .create(root, {
-      camera: view,
-      color: screen.color,
-      depth: screen.depth,
-      resolve: screen.hdr,
-      shared: [occlusion],
-    })
-    .beneath(light.inject());
+  const scene = passes.create(root, {
+    camera: view,
+    color: screen.color,
+    depth: screen.depth,
+    resolve: screen.hdr,
+    shared: [occlusion],
+    fills: [light],
+  });
 
   const shards = createShards(root, {
     step: effects.step,
@@ -118,18 +117,18 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     chip: blocks.sceneryMeshes[0],
   });
   // The backdrop fills what the blocks leave. The well, ghosts, embers and dust blend over them
-  const drawn = [
-    scene.add(blocks.solid),
-    scene.add(shards.drawing),
-    scene.add(backdrop),
-    scene.add(createWell([WIDTH, HEIGHT, DEPTH])),
-    scene.add(blocks.ghosts),
-    scene.add(stage.embers.drawing),
-    scene.add(shards.dust.drawing),
-  ];
-  const shapes = [prepass.add(blocks.solid), prepass.add(shards.drawing)];
-  const casters = [light.shadow.add(blocks.solid), light.shadow.add(shards.drawing)];
-  const lit = [light.pointShadow.add(blocks.solid), light.pointShadow.add(shards.drawing)];
+  scene.add(
+    blocks.solid,
+    shards.drawing,
+    backdrop,
+    createWell([WIDTH, HEIGHT, DEPTH]),
+    blocks.ghosts,
+    stage.embers.drawing,
+    shards.dust.drawing,
+  );
+  prepass.add(blocks.solid, shards.drawing);
+  light.shadow.add(blocks.solid, shards.drawing);
+  light.pointShadow.add(blocks.solid, shards.drawing);
   const stirred = () => !blocks.still(now) || shards.flying(now);
 
   const glow = bloom.create(root, { source: screen.hdr, settings: STAGE.bloom });
@@ -200,12 +199,12 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       stage.embers.compact(compute, effects.ahead);
       compute.end();
 
-      prepass.record(frame, shapes);
+      prepass.record(frame);
       occlusion.record(frame);
       // Shadows hold while the blocks do, and the scenery never moves
-      light.shadow.record(frame, casters, { redraw: stirred });
-      light.pointShadow.record(frame, lit, { redraw: stirred });
-      scene.record(frame, drawn);
+      light.shadow.record(frame, { redraw: stirred });
+      light.pointShadow.record(frame, { redraw: stirred });
+      scene.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
     },

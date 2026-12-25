@@ -298,7 +298,7 @@ export function createSchool(root: TgpuRoot, options: SchoolOptions) {
   return {
     settings,
 
-    renderer: school.renderer().pipe(water.inject()),
+    renderer: school.renderer({ fills: [water] }),
     flush: school.flush,
     initAsync: () => pipelines.compile([cells, steerPipeline]),
 

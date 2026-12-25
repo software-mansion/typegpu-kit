@@ -66,8 +66,6 @@ const SumLayout = tgpu.bindGroupLayout({
   scattered: { texture: d.texture3d(d.f32) },
   summed: { storageTexture: d.textureStorage3d('rgba16float', 'write-only') },
 });
-const Seen = d.struct({ color: d.vec4f });
-
 /** Henyey and Greenstein's phase function: the share of light scattered at an angle's cosine. */
 const phase = (cosine: number) => {
   'use gpu';
@@ -245,7 +243,7 @@ export function createAir(root: TgpuRoot, options: AirOptions) {
   });
   const summedView = sampled(summed);
   /** Adds the light the air scatters in front of each pixel's surface onto the scene. */
-  const over: passes.Drawing<typeof passes.ScreenVertex, d.Infer<typeof Seen>> = {
+  const over = passes.drawing({
     ...passes.fullScreen,
     label: 'sunbeams',
     pixelOf: (corner) => {
@@ -257,16 +255,11 @@ export function createAir(root: TgpuRoot, options: AirOptions) {
       const slice = sliceAt(cameras.distanceOf(cameras.current.$, depth)) - 0.5 / GRID[2];
       const at = d.vec3f(corner.uv, std.max(slice, 0.5 / GRID[2]));
       const beam = std.textureSampleLevel(summedView.$, smooth.$, at, 0).xyz;
-      return Seen({ color: d.vec4f(beam, 0) });
+      return d.vec4f(beam, 0);
     },
-    color: passes.shaded,
     blend: pipelines.blend.add,
-    draw(pass) {
-      pass.draw(3);
-    },
-  };
-
-  const added = adding.add(over);
+  });
+  adding.add(over);
 
   const motes = particles.create(root, {
     label: 'motes',
@@ -312,7 +305,7 @@ export function createAir(root: TgpuRoot, options: AirOptions) {
       pass.setBindGroup(SumLayout, sums[into]);
       pass.dispatchWorkgroups(groups[0], groups[1]);
       pass.end();
-      adding.record(frame, added, { clear: false });
+      adding.record(frame, { clear: false });
       last = frame.index;
     },
     initAsync: () => pipelines.compile([scattering, summing, adding, motes]),

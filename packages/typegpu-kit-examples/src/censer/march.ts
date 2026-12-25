@@ -207,14 +207,13 @@ export function createMarch(
     return nearest;
   };
 
-  const marching = passes
-    .create(root, {
-      camera: view,
-      color: reduced.hdr,
-      outputs: { nearest: { target: reduced.nearest } },
-      shared: [depth],
-    })
-    .beneath(light.inject());
+  const marching = passes.create(root, {
+    camera: view,
+    color: reduced.hdr,
+    outputs: { nearest: { target: reduced.nearest } },
+    shared: [depth],
+    fills: [light],
+  });
   const compositing = passes.create(root, {
     camera: view,
     color: output.hdr,
@@ -223,7 +222,7 @@ export function createMarch(
   const march = tgpu.fragmentFn({
     in: { uv: d.vec2f, position: d.builtin.position },
     // The smoke a reduced pixel marched, and the view distance it marched up to in `x`
-    out: marching.out,
+    out: { color: d.vec4f, nearest: d.vec4f },
   })(({ uv, position }) => {
     'use gpu';
     const camera = cameras.current.$;
@@ -297,7 +296,7 @@ export function createMarch(
   /** The smoke marched at the reduced size over the picture, at the output's. */
   const composite = tgpu.fragmentFn({
     in: { position: d.builtin.position },
-    out: compositing.out,
+    out: { color: d.vec4f },
   })(({ position }) => {
     'use gpu';
     const pixel = d.vec2i(position.xy);

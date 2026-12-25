@@ -95,13 +95,16 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     },
     shadow: { center: [-3, 4, -2.5], extent: 44, size: 2048, filter: 4, lift: 0.5 },
   });
-  const scene = passes
-    .create(root, { camera: view, color: screen.hdr, depth: screen.depth })
-    .beneath(light.inject());
+  const scene = passes.create(root, {
+    camera: view,
+    color: screen.hdr,
+    depth: screen.depth,
+    fills: [light],
+  });
   const arcade = createArcade(root, options.model);
   const renderer = arcade.set.renderer();
-  const drawn = [scene.add(renderer), scene.add(environment.background(sky))];
-  const cast = [light.shadow.add(renderer)];
+  scene.add(renderer, environment.background(sky));
+  light.shadow.add(renderer);
   const air = createAtmosphere(root, view, light, {
     size,
     source: screen.hdr,
@@ -180,8 +183,8 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       last.distance = goal.distance;
       screen.fit();
       view.update(frame.dt);
-      light.shadow.record(frame, cast);
-      scene.record(frame, drawn);
+      light.shadow.record(frame);
+      scene.record(frame);
       if (values.compare === 'clean') {
         clean.record(frame, surface.view(frame));
         return;

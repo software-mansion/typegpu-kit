@@ -66,8 +66,6 @@ const ripplesAt = (place: d.v2f, time: number) => {
 };
 
 const Corner = d.struct({ position: d.vec4f, world: d.vec3f, clip: d.vec4f });
-const Seen = d.struct({ color: d.vec4f });
-
 interface LakeOptions {
   /** The scene's camera, whose reflection the mirror draws. */
   readonly view: cameras.OrbitCamera;
@@ -93,14 +91,16 @@ export function createLake(root: TgpuRoot, { view, light, size, time, noise }: L
     return reflectionOf(view.uniform.$);
   };
   const reflected: Inject = (cfg) => cfg.with(cameras.current, reflectedView).with(mirrored, true);
-  const reflection = passes
-    .create(root, { color: mirror.hdr, depth: mirror.depth, label: 'mirror' })
-    .pipe(reflected)
-    .beneath(light.inject());
+  const reflection = passes.create(root, {
+    color: mirror.hdr,
+    depth: mirror.depth,
+    label: 'mirror',
+    fills: [light, reflected],
+  });
 
   const smooth = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
 
-  const water: passes.Drawing<typeof Corner, d.Infer<typeof Seen>> = {
+  const water = passes.drawing({
     label: 'water',
     Vertex: Corner,
     at: (vertexIndex: number, _instanceIndex: number) => {
@@ -131,14 +131,13 @@ export function createLake(root: TgpuRoot, { view, light, size, time, noise }: L
       const fresnel = REFLECTANCE + (1 - REFLECTANCE) * std.pow(1 - cosine, 5);
       const haze = std.saturate(distance / HAZE_METRES);
       const color = std.mix(DEEP + above * fresnel, HORIZON, haze * haze);
-      return Seen({ color: d.vec4f(color, 1) });
+      return d.vec4f(color, 1);
     },
-    color: passes.shaded,
-    inject: () => noise.inject(),
+    fills: [noise],
     draw(pass) {
       pass.draw(plane.vertexCount);
     },
-  };
+  });
 
   return {
     picture: mirror.hdr,
@@ -146,9 +145,9 @@ export function createLake(root: TgpuRoot, { view, light, size, time, noise }: L
     reflection,
     water,
     /** Draws the reflection before the scene samples it. */
-    record(frame: Frame, drawn: readonly passes.Drawn[]) {
+    record(frame: Frame) {
       mirror.fit();
-      reflection.record(frame, drawn);
+      reflection.record(frame);
     },
     initAsync: () => reflection.initAsync(),
     destroy() {

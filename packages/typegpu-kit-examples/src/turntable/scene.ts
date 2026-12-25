@@ -149,15 +149,14 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Tur
   );
 
   const scenePass = own(
-    passes
-      .create(root, {
-        label: 'turntable',
-        camera: view,
-        color: screen.scene,
-        resolve: screen.resolved,
-        depth: screen.depth,
-      })
-      .beneath(light.inject()),
+    passes.create(root, {
+      label: 'turntable',
+      camera: view,
+      color: screen.scene,
+      resolve: screen.resolved,
+      depth: screen.depth,
+      fills: [light],
+    }),
   );
 
   // A slate plinth that takes the splats' shadow: top, rim and base
@@ -178,11 +177,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Tur
   plinth.flush();
 
   const plinthRenderer = plinth.renderer();
-  const staticDraws = [
-    own(scenePass.add(plinthRenderer)),
-    own(scenePass.add(environment.background(studioSky))),
-  ];
-  const staticCasters = [own(light.shadow.add(plinthRenderer))];
+  const backdrop = environment.background(studioSky);
 
   const final = finish.create(root, {
     format: surface.format,
@@ -237,11 +232,16 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Tur
           },
         }),
       );
-      const drawn = its(scenePass.add(cloud.drawing));
-      const cast = its(light.shadow.add(cloud.drawing));
-      await pipelines.compile(its);
+      const casters = { drawings: [plinthRenderer, cloud.drawing] };
+      const drawn = { drawings: [plinthRenderer, backdrop, cloud.drawing] };
+      light.shadow.add(...casters.drawings);
+      scenePass.add(...drawn.drawings);
+      its(() => light.shadow.remove(cloud.drawing));
+      its(() => scenePass.remove(cloud.drawing));
+      await Promise.all([pipelines.compile(its), pipelines.compile([light, scenePass])]);
       ok = true;
-      return { cloud, drawn, cast, fit, bounds: capture.bounds, isBundled, destroy: its.destroy };
+      const { bounds } = capture;
+      return { cloud, casters, drawn, fit, bounds, isBundled, destroy: its.destroy };
     } finally {
       if (!ok) its.destroy();
     }
@@ -332,8 +332,8 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Tur
       standing.cloud.sort(compute);
       compute.end();
 
-      light.shadow.record(frame, [...staticCasters, standing.cast]);
-      scenePass.record(frame, [...staticDraws, standing.drawn]);
+      light.shadow.record(frame, standing.casters);
+      scenePass.record(frame, standing.drawn);
       final.record(frame, surface.view(frame));
     },
 

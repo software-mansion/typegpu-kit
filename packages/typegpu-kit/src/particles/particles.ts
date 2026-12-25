@@ -937,7 +937,7 @@ export function sprites<S extends Schema>(
     pixelOf: soft ? softPixelOf : pixelOf,
     blend: typeof blend === 'string' ? pipelines.blend[blend] : blend,
     primitive: { topology: 'triangle-strip' },
-    ...(camera && { inject: camera.inject() }),
+    ...(camera && { fills: [camera] }),
     draw(pass) {
       if (softGroup) pass.setBindGroup(softGroup(soft.depth.output));
       if (draws) draws.draw(pass);

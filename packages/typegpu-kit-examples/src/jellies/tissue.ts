@@ -1,4 +1,4 @@
-import { cameras, lines, passes } from '@typegpu/kit';
+import { cameras, lines, passes, pipelines } from '@typegpu/kit';
 import { perlin3d } from '@typegpu/noise';
 import { d, std, type TgpuReadonly, type TgpuRoot } from 'typegpu';
 import {
@@ -14,7 +14,7 @@ import {
   STRANDS,
   TENTACLES,
 } from './jelly.ts';
-import { FLASH, hazed, lightAt, lookOf, Seen, SUNLIGHT, timeOf } from './water.ts';
+import { FLASH, hazed, lightAt, lookOf, SUNLIGHT, timeOf } from './water.ts';
 
 /** Rings from apex to margin, and segments round the axis, of each bell's mesh. */
 const RINGS = 28;
@@ -189,7 +189,7 @@ export function createTissue(root: TgpuRoot, options: TissueOptions) {
     const lit =
       glow + FLASH * (flash * (alpha * 0.3 + margin * alpha * 4 + rim * 0.4 * edge) * own);
     const up = n.y * std.sign(facing);
-    return Seen({ color: tissue(skin.world, tint, up * 0.6, alpha, lit) });
+    return tissue(skin.world, tint, up * 0.6, alpha, lit);
   };
 
   /** A point on the Catmull-Rom curve through a strand's points, `s` from 0 to `POINTS - 1`. */
@@ -325,29 +325,27 @@ export function createTissue(root: TgpuRoot, options: TissueOptions) {
     const flash = flashOf(jelly.startled, 0.4 + ruffle.along * 1.2);
     const glow =
       (jelly.glow * (0.15 + frill * 0.3) + FLASH * (flash * 3)) * (lookOf.$.glow * alpha);
-    return Seen({ color: tissue(ruffle.world, tint, 0.3, alpha, glow) });
+    return tissue(ruffle.world, tint, 0.3, alpha, glow);
   };
 
   return {
-    bells: {
+    bells: passes.drawing({
       label: 'bells',
       Vertex: Skin,
       at: skinAt,
       pixelOf: skinOf,
-      color: passes.shaded,
-      translucent: true,
+      blend: pipelines.blend.over,
       draw: (pass) => pass.draw(RINGS * SEGMENTS * 6, count),
-    } satisfies passes.Drawing<typeof Skin, Seen>,
+    }),
     tentacles: tentacles.drawing,
-    arms: {
+    arms: passes.drawing({
       label: 'oral arms',
       Vertex: Ruffle,
       at: ruffleAt,
       pixelOf: ruffleOf,
-      color: passes.shaded,
-      translucent: true,
+      blend: pipelines.blend.over,
       draw: (pass) => pass.draw(PIECES * 12, count * ARMS),
-    } satisfies passes.Drawing<typeof Ruffle, Seen>,
+    }),
 
     /** Sets how many jellies draw. */
     show(next: number) {

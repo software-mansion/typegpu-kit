@@ -35,6 +35,15 @@ export interface Injectable {
   inject(): Inject;
 }
 
+/** Fills shaders in a list of `fills`: a module, or a function such as `(cfg) => cfg.with(time, clock)`. */
+export type Fill = Injectable | Inject;
+
+/** Applies `fills` in order, so a later one overrides an earlier one. */
+export const filling =
+  (fills: readonly Fill[]): Inject =>
+  (cfg) =>
+    fills.reduce((next, fill) => next.pipe('inject' in fill ? fill.inject() : fill), cfg);
+
 /**
  * Creates an accessor default that reports a missing `inject()` fill. A shader that reads it fails
  * to resolve with the module's name and the fill it needs. For example,

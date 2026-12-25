@@ -78,8 +78,6 @@ const turnY = (p: d.v3f, angle: number) => {
 };
 
 const Corner = d.struct({ position: d.vec4f, world: d.vec3f, normal: d.vec3f });
-const Seen = d.struct({ color: d.vec4f });
-
 export interface FoodOptions {
   readonly capacity: number;
   /** The length of a step in seconds; see `particles.Options.step`. */
@@ -182,18 +180,17 @@ export function createFood(root: TgpuRoot, options: FoodOptions) {
     const light = above + LIT.around + caustics(corner.world, time.$) * LIT.caustics;
     const air = murk(std.length(cameras.current.$.position - corner.world), corner.world.y);
 
-    return Seen({ color: d.vec4f(COLOR * light * air.through + air.added, 1) });
+    return d.vec4f(COLOR * light * air.through + air.added, 1);
   };
 
-  const drawing: passes.Drawing<typeof Corner, d.Infer<typeof Seen>> = {
+  const drawing = passes.drawing({
     Vertex: Corner,
     at,
     pixelOf,
-    color: passes.shaded,
     primitive: { cullMode: 'back' },
-    inject: () => options.water.inject(),
+    fills: [options.water],
     draw: (pass) => live.draw(pass, 0),
-  };
+  });
 
   return {
     table: rows,

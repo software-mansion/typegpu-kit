@@ -181,16 +181,15 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     camera: view,
   });
   // Beneath a drawing's own fills, so the ground shades with the market's lighting
-  const scene = passes
-    .create(root, {
-      color: screen.hdr,
-      depth: screen.depth,
-      camera: view,
-      outputs: { motion: { target: screen.motion, write: taa.motion } },
-      jitter: aa.jitter,
-      shared: [light.pointShadow.part],
-    })
-    .beneath(light.inject());
+  const scene = passes.create(root, {
+    color: screen.hdr,
+    depth: screen.depth,
+    camera: view,
+    motion: screen.motion,
+    jitter: aa.jitter,
+    shared: [light.pointShadow.part],
+    fills: [light],
+  });
 
   const time = root.createUniform(d.f32);
   const market = createStalls(root, options.models);
@@ -221,17 +220,17 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
 
   // The sky fills what the market leaves, before the fire and rain blend over it
   const solid = market.solid.renderer();
-  const drawn = [
-    scene.add(createGround(time)),
-    scene.add(solid),
-    scene.add(market.glowing.renderer()),
-    scene.add(people.renderer),
-    scene.add(environment.background(sky)),
-    scene.add(fire.drawing),
-    scene.add(rain.drawing),
-  ];
-  const moonCast = [light.shadow.add(solid), light.shadow.add(people.renderer)];
-  const lampCast = [light.pointShadow.add(solid), light.pointShadow.add(people.renderer)];
+  scene.add(
+    createGround(time),
+    solid,
+    market.glowing.renderer(),
+    people.renderer,
+    environment.background(sky),
+    fire.drawing,
+    rain.drawing,
+  );
+  light.shadow.add(solid, people.renderer);
+  light.pointShadow.add(solid, people.renderer);
 
   // The potions are in focus at the start, and a tap pulls the focus to what it lands on
   const eye = cameras.eyeOf(view.goal, vec3.create());
@@ -344,9 +343,9 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       compute.end();
 
       screen.fit();
-      light.shadow.record(frame, moonCast);
-      light.pointShadow.record(frame, lampCast);
-      scene.record(frame, drawn);
+      light.shadow.record(frame);
+      light.pointShadow.record(frame);
+      scene.record(frame);
       aa.record(frame);
       if (values.dof) blur.record(frame);
       glow.record(frame);

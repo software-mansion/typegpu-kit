@@ -781,7 +781,7 @@ export function create(root: TgpuRoot, options: Options): Lines {
     ...(blend === 'opaque'
       ? { alphaToCoverage: true }
       : { blend: typeof blend === 'string' ? pipelines.blend[blend] : blend }),
-    inject: drawn,
+    fills: [drawn],
     indices: indexBuffer,
     draw(pass) {
       if (draws) draws.draw(pass);

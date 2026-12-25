@@ -136,7 +136,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     color: screen.hdr,
     depth: screen.depth,
     camera: view,
-    outputs: { motion: { target: screen.motion, write: taa.motion } },
+    motion: screen.motion,
     jitter,
   });
 
@@ -157,13 +157,16 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     life: 1e9,
   });
 
-  const beams = { history: scene.add(lattice.drawing), uniform: scene.add(lattice.plain) };
+  const beams = { history: lattice.drawing, uniform: lattice.plain };
+  // Writes the embers' colour alone, so TAA takes them for part of the background
+  const still: typeof embers.drawing = (pass) =>
+    embers.drawing({
+      ...pass,
+      pipeline: (shaders) => pass.pipeline({ ...shaders, colorOnly: true }),
+    });
+  const rising = { scene: embers.drawing, 'without motion': still };
   // The sky leaves motion unwritten, so TAA reconstructs it from the far depth
-  const skyDrawn = scene.add(sky);
-  const rising = {
-    scene: scene.add(embers.drawing),
-    'without motion': scene.without(scene.outputs.motion).add(embers.drawing),
-  };
+  scene.add(beams.history, beams.uniform, sky, rising.scene, rising['without motion']);
 
   const glow = bloom.create(root, { source: picture });
   const final = finish.create(root, {
@@ -236,9 +239,9 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
 
       lattice.turned.record(frame);
       const pass = scene.begin(frame);
-      if (values.beams) beams[values.turn].draw(pass);
-      if (values.sky) skyDrawn.draw(pass);
-      if (values.embers) rising[values.into].draw(pass);
+      if (values.beams) scene.draw(pass, beams[values.turn]);
+      if (values.sky) scene.draw(pass, sky);
+      if (values.embers) scene.draw(pass, rising[values.into]);
       pass.end();
 
       aa.record(frame);

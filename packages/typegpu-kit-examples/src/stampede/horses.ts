@@ -288,17 +288,20 @@ export function createLevels(root: TgpuRoot, pool: MeshPool, options: LevelsOpti
     'use gpu';
     return keptDistance(selectedOf(cards.gpu.member(row)));
   };
-  const solid = bodies
-    .renderer({ cull: true, to: keptTo, fade: FADE_METRES, eye: view })
-    .pipe(posed.poses.inject());
-  const distant = cards
-    .renderer({
-      cull: true,
-      from: keptFrom,
-      fade: FADE_METRES,
-      eye: view,
-    })
-    .pipe(atlas.inject('nearest'));
+  const solid = bodies.renderer({
+    cull: true,
+    to: keptTo,
+    fade: FADE_METRES,
+    eye: view,
+    fills: [posed.poses],
+  });
+  const distant = cards.renderer({
+    cull: true,
+    from: keptFrom,
+    fade: FADE_METRES,
+    eye: view,
+    fills: [atlas.inject('nearest')],
+  });
   const tally = readback.counters(root, ['skinned', 'impostors'], { hz: COUNTS_HZ, per: 'frame' });
 
   // Picks each card's captured phase and counts the horses drawn each way

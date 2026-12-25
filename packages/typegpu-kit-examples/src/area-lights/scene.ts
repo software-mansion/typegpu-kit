@@ -183,22 +183,20 @@ export async function createScene(
   const early = passes.create(root, {
     depth: screen.early,
     camera: view,
-    outputs: { normal: { target: screen.normal, write: ao.normal } },
+    outputs: { normal: { target: screen.normal, ...ao.normal } },
   });
-  const scene = passes
-    .create(root, {
-      color: screen.scene,
-      depth: screen.depth,
-      camera: view,
-      resolve: screen.hdr,
-      shared: [areas.shadow],
-    })
-    .beneath(light.inject())
-    .beneath(areas.inject());
-  const posed = () => people.renderer().pipe(figures.inject());
-  const cast = areas.shadow.add(posed());
-  const surfaces = [early.add(posed()), early.add(room.renderer())];
-  const drawn = [scene.add(posed()), scene.add(room.renderer())];
+  const scene = passes.create(root, {
+    color: screen.scene,
+    depth: screen.depth,
+    camera: view,
+    resolve: screen.hdr,
+    shared: [areas.shadow],
+    fills: [light, areas],
+  });
+  const posed = () => people.renderer({ fills: [figures] });
+  areas.shadow.add(posed());
+  early.add(posed(), room.renderer());
+  scene.add(posed(), room.renderer());
   const glow = bloom.create(root, { source: screen.hdr });
   const final = finish.create(root, {
     format: surface.format,
@@ -321,9 +319,9 @@ export async function createScene(
       people.flush();
       room.flush();
       figures.animate(frame, seconds);
-      if (areas.shadow.enabled) early.record(frame, surfaces);
-      areas.shadow.record(frame, cast);
-      scene.record(frame, drawn);
+      if (areas.shadow.enabled) early.record(frame);
+      areas.shadow.record(frame);
+      scene.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
     },

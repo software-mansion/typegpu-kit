@@ -2,7 +2,7 @@ import { cameras, passes } from '@typegpu/kit';
 import { perlin2d, randf } from '@typegpu/noise';
 import { d, std, type TgpuRoot, type TgpuUniform } from 'typegpu';
 import { BRICKS, EMPTY, GROUND, type Level } from './level.ts';
-import { CARDS, onCard, Seen, TEXELS } from './sprites.ts';
+import { CARDS, onCard, TEXELS } from './sprites.ts';
 
 const SKY = d.vec3f(0.36, 0.6, 0.88);
 const HAZE = d.vec3f(0.8, 0.88, 0.92);
@@ -170,21 +170,20 @@ export function createScenery(root: TgpuRoot, time: TgpuUniform<d.F32>, level: L
 
     if (kind === GROUND) {
       const open = tileAt(cell + d.vec2i(0, 1)) === EMPTY;
-      return Seen({ color: d.vec4f(ground(world, open), front) });
+      return d.vec4f(ground(world, open), front);
     }
-    if (kind === BRICKS) return Seen({ color: d.vec4f(bricks(world), front) });
+    if (kind === BRICKS) return d.vec4f(bricks(world), front);
     const pole = flagAt(world);
-    if (pole.w > 0) return Seen({ color: d.vec4f(pole.xyz, front) });
-    return Seen({ color: backdrop(world, eye) });
+    if (pole.w > 0) return d.vec4f(pole.xyz, front);
+    return backdrop(world, eye);
   };
 
-  const drawing: passes.Drawing<typeof passes.ScreenVertex, Seen> = {
+  const drawing = passes.drawing({
     label: 'scenery',
     ...passes.fullScreen,
     pixelOf,
-    color: passes.shaded,
     draw: (pass) => pass.draw(3),
-  };
+  });
 
   return {
     drawing,

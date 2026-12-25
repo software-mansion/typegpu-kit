@@ -1,5 +1,5 @@
-import { history, passes, type meshPool } from '@typegpu/kit';
-import type { Inject } from '@typegpu/kit/inject';
+import { history, type meshPool } from '@typegpu/kit';
+import type { Fill } from '@typegpu/kit/inject';
 import { d, std, tgpu } from 'typegpu';
 import { GROUND } from './rules.ts';
 import { MODELS, type ModelName } from './tiles.ts';
@@ -10,9 +10,8 @@ export type Pool = meshPool.MeshPool<{ draw: d.U32; paint: d.U32 }>;
 export const ago = tgpu.accessor(d.f32);
 
 export const drawnFrom = (pool: Pool) => ({
-  color: passes.shaded,
   primitive: { cullMode: 'back' } as const,
-  inject: (): Inject => (cfg) => pool.inject()(cfg).with(ago, history.temporal(0, 1)),
+  fills: [pool, (cfg) => cfg.with(ago, history.temporal(0, 1))] as readonly Fill[],
   indices: pool.indices,
 });
 

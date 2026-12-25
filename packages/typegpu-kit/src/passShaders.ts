@@ -146,6 +146,7 @@ export function stagesOf<V extends VertexStruct, P>(
 
   const constant = (bias.constant ?? 0) * (deep ? biasStep(deep.format) : 0);
   const slope = bias.slope ?? 0;
+  const biased = constant !== 0 || slope !== 0;
   const fragment = fragmentShell({
     in: { position: d.builtin.position, ...between },
     out: shaded
@@ -171,8 +172,8 @@ export function stagesOf<V extends VertexStruct, P>(
     if (moving) out.motion = d.vec4f(uvOf(input.before) - uvOf(input.now), 0, 0);
     for (const extra of tgpu.unroll(extras)) out[extra.key] = extra.write(colorOf(pixel), corner);
     if (depthOf !== undefined) {
-      out.fragDepth = depthOf(pixel);
-      if (constant !== 0 || slope !== 0) out.fragDepth = raised(depthOf(pixel), constant, slope);
+      const deep = depthOf(pixel);
+      out.fragDepth = biased ? raised(deep, d.f32(constant), d.f32(slope)) : deep;
     }
     if (sampleMask !== undefined) out.sampleMask = sampleMask(corner, pixel);
     return out;

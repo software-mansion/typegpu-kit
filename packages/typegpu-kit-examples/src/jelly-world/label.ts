@@ -12,7 +12,7 @@ export function createLabel(root: TgpuRoot, font: Font) {
   page.fit();
   const tags = text.create(root, font, { capacity: 2, length: 3, place: text.screen });
   const paint = passes.create(root, { color: page.ink });
-  const drawn = paint.add(tags.drawing);
+  paint.add(tags.drawing);
 
   tags.write(1, '%', { em: PERCENT.em, align: 'left' });
   tags.labels.patch({
@@ -29,7 +29,7 @@ export function createLabel(root: TgpuRoot, font: Font) {
       if (value === shown) return;
       shown = value;
       tags.write(0, String(value), { em: DIGITS.em, align: 'right' });
-      paint.record(frame, drawn);
+      paint.record(frame);
     },
     destroy() {
       page.destroy();

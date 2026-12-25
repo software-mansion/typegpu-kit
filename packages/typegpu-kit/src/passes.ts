@@ -30,7 +30,7 @@ import {
 import * as bindings from './bindings.ts';
 import { reversed, type View } from './cameras.ts';
 import { encoderOf, type Frame } from './frames.ts';
-import { unfilled, type Inject, type Injectable } from './inject.ts';
+import { filling, unfilled, type Fill, type Inject, type Injectable } from './inject.ts';
 import { freeEach } from './owned.ts';
 import { stagesOf, type Channel } from './passShaders.ts';
 import * as pipelines from './pipelines.ts';
@@ -92,9 +92,9 @@ export interface Plan<O extends Outputs = Outputs> {
   readonly camera?: View;
   /**
    * Fills what the drawings' shaders read, such as a lighting. A later one overrides an earlier
-   * one, and a drawing's own `inject` overrides them all. Default none.
+   * one, and a drawing's own `fills` come after these. Default none.
    */
-  readonly fills?: readonly Injectable[];
+  readonly fills?: readonly Fill[];
   /** Binds these targets, parts and modules once for every pipeline of the pass. Default none. */
   readonly shared?: readonly bindings.Shareable[];
   /**
@@ -150,8 +150,8 @@ export interface Shaders<V extends VertexStruct = VertexStruct, P = unknown> {
    * @gpu
    */
   readonly sampleMask?: (vertex: d.Infer<V>, pixel: P) => number;
-  /** Fills what this drawing's shaders read, over the pass's fills. Default none. */
-  readonly inject?: Inject;
+  /** Fills what this drawing's shaders read, after the pass's fills. Default none. */
+  readonly fills?: readonly Fill[];
   /** Blends the colour. A blended drawing writes no depth, unless `depthStencil` says so. Default none. */
   readonly blend?: GPUBlendState;
   /** Overrides the pass's depth test and writes. Default the pass's. */
@@ -344,7 +344,7 @@ const layered = /* @__PURE__ */ tgpu
   .$name('layered');
 
 type Attachment = ColorTarget | DepthTarget | Screen;
-const isScreen = (target: Attachment): target is Screen => typeof target.view === 'function';
+const isScreen = (target: Attachment): target is Screen => !('output' in target);
 const regionOf = (target: Attachment) => (isScreen(target) ? target : target.region);
 const viewOf = (target: Attachment, frame: Frame | TgpuCommandEncoder, at: number) =>
   isScreen(target) ? target.view(frame as Frame) : target.layers[at];
@@ -404,7 +404,6 @@ function viewportOf(root: TgpuRoot, region: SizeSource) {
   return { place, reading };
 }
 
-const identity: Inject = (cfg) => cfg;
 const BEGIN: RecordOptions = /* @__PURE__ */ Object.freeze({});
 
 /**
@@ -456,10 +455,9 @@ export function create<const O extends Outputs = Record<never, never>>(
           root.createBindGroup(Layering, { layer: root.createBuffer(d.u32, at).$usage('uniform') }),
         )
       : undefined;
-  const filled = [camera, ...fills, shared].flatMap((each) => (each ? [each.inject()] : []));
+  const given = filling([camera, ...fills, shared].filter((fill) => fill !== undefined));
   const inject: Inject = (cfg) =>
-    filled
-      .reduce((next, fill) => next.pipe(fill), cfg)
+    given(cfg)
       .with(viewport, viewed.reading)
       .with(sampleCount, samples)
       .with(depthOnly, !channels.length)
@@ -543,7 +541,7 @@ export function create<const O extends Outputs = Record<never, never>>(
     pipeline(shaders) {
       const made = root
         .pipe(inject)
-        .pipe(shaders.inject ?? identity)
+        .pipe(filling(shaders.fills ?? []))
         .createRenderPipeline(stagesOf(plan as Plan, state, channels as Channel[], shaders));
       return shaders.label === undefined ? made : made.$name(shaders.label);
     },

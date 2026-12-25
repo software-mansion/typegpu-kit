@@ -62,14 +62,13 @@ export async function createScene(
       skyReflection: 0.5,
     },
   });
-  const scene = passes
-    .create(root, {
-      camera: view,
-      color: screen.hdr,
-      depth: screen.depth,
-      clearColor: [0.003, 0.003, 0.0035, 1],
-    })
-    .beneath(light.inject());
+  const scene = passes.create(root, {
+    camera: view,
+    color: screen.hdr,
+    depth: screen.depth,
+    clearColor: [0.003, 0.003, 0.0035, 1],
+    fills: [light],
+  });
   const censer = createCenser(root);
   const model = await createModel(root, censer);
   model.update();
@@ -105,7 +104,7 @@ export async function createScene(
     tone: tone.aces,
     settings: { exposure: 0.6, vignette: 0.25, dither: 0 },
   });
-  const drawn = [scene.add(model.drawing)];
+  scene.add(model.drawing);
   await pipelines.compile([scene, smoke, air, picture]);
 
   // Half steps, so a frame at 120 Hz records one half of a smoke step and one at 60 Hz both. A
@@ -180,7 +179,7 @@ export async function createScene(
       }
       screen.fit();
       view.update(frame.dt);
-      scene.record(frame, drawn);
+      scene.record(frame);
       air.record(frame);
       picture.record(frame, surface.view(frame));
     },

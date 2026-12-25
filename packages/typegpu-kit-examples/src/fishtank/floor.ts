@@ -30,7 +30,7 @@ export function createFloor(root: TgpuRoot, water: Water) {
   const sand = instances.create(root, pool, { kind: Sand, capacity: 1 });
   sand.add(pool.add(shape));
   return {
-    renderer: sand.renderer().pipe(water.inject()),
+    renderer: sand.renderer({ fills: [water] }),
     flush: sand.flush,
     destroy() {
       sand.destroy();

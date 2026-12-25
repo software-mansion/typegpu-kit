@@ -88,15 +88,14 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     },
     shadow: { extent: 60 },
   });
-  const scene = passes
-    .create(root, {
-      color: screen.scene,
-      depth: screen.depth,
-      camera: view,
-      resolve: screen.hdr,
-      clearColor: [...HAZE, 1],
-    })
-    .beneath(light.inject());
+  const scene = passes.create(root, {
+    color: screen.scene,
+    depth: screen.depth,
+    camera: view,
+    resolve: screen.hdr,
+    clearColor: [...HAZE, 1],
+    fills: [light],
+  });
 
   const plain = meshes.plane({ width: GROUND_SIDE, depth: GROUND_SIDE });
   const pool = meshPool.create(
@@ -141,33 +140,25 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   }
   const instanceSets = [groundSet, things, ...cards];
 
-  /** A renderer with its drawings in the scene and in the shadow. */
-  const lit = (renderer: instances.Renderer) => ({
-    renderer,
-    shown: scene.add(renderer),
-    cast: light.shadow.add(renderer),
-  });
-  type Lit = ReturnType<typeof lit>;
-  const drawingsOf = ({ shown, cast }: Lit) => [shown, cast];
-
   // The ground casts no shadow, and nothing below it receives one
-  const ground = scene.add(groundSet.renderer().pipe(gravel.inject()));
+  const ground = groundSet.renderer({ fills: [gravel] });
 
-  /** The renderers a frame culls, shadows and draws. */
-  const drawList = (renderers: readonly Lit[]) => ({
-    culled: renderers.map(({ renderer }) => renderer),
-    casters: renderers.map(({ cast }) => cast),
-    shown: [ground, ...renderers.map(({ shown }) => shown)],
-  });
+  /** The renderers a frame culls and shadows, and what it shows. */
+  const drawList = (renderers: readonly instances.Renderer[]) => {
+    const shown = [ground, ...renderers];
+    scene.add(...shown);
+    light.shadow.add(...renderers);
+    return { culled: renderers, casters: { drawings: renderers }, shown: { drawings: shown } };
+  };
 
-  const everywhere = lit(things.renderer({ cull: true }));
-  const near = lit(things.renderer({ cull: true, to: NEAR, fade: FADE, eye: view }));
+  const everywhere = things.renderer({ cull: true });
+  const near = things.renderer({ cull: true, to: NEAR, fade: FADE, eye: view });
   // Cards overlap across the plain, so their depth goes first and each pixel shades once
   const far = { cull: true, from: NEAR, fade: FADE, eye: view, prepass: true } as const;
 
   /** Adds a card renderer per model reading its atlas by `sampling`. */
   const readAs = (sampling: impostors.Sampling) =>
-    cards.map((set, i) => lit(set.renderer(far).pipe(atlases[i].inject(sampling))));
+    cards.map((set, i) => set.renderer({ ...far, fills: [atlases[i].inject(sampling)] }));
 
   const glow = bloom.create(root, { source: screen.hdr });
   const final = finish.create(root, {
@@ -178,10 +169,10 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
 
   const values = { impostors: true, sampling: 'blended' as impostors.Sampling };
   // The scene and the shadow compile the first mode's cards with the rest of their drawings
+  const meshesOnly = drawList([everywhere]);
   let withCards = drawList([near, ...readAs(values.sampling)]);
   const readings = new Map([[values.sampling, Promise.resolve(withCards)]]);
   await pipelines.compile([light, scene, glow, final], options);
-  const meshesOnly = drawList([everywhere]);
 
   const settings: Settings<typeof values> = {
     values,
@@ -196,10 +187,8 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       const { sampling } = values;
       let reading = readings.get(sampling);
       if (!reading) {
-        const renderers = readAs(sampling);
-        reading = pipelines
-          .compile(renderers.flatMap(drawingsOf))
-          .then(() => drawList([near, ...renderers]));
+        const list = drawList([near, ...readAs(sampling)]);
+        reading = pipelines.compile([light, scene]).then(() => list);
         readings.set(sampling, reading);
       }
       const list = await reading;

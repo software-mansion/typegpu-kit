@@ -170,9 +170,13 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     shadow: { eye: view, ...SHADOW },
   });
   // The land, the scenery, the horses and the sky read the lighting from beneath
-  const scene = passes
-    .create(root, { color: screen.scene, depth: screen.depth, camera: view, resolve: screen.hdr })
-    .beneath(light.inject());
+  const scene = passes.create(root, {
+    color: screen.scene,
+    depth: screen.depth,
+    camera: view,
+    resolve: screen.hdr,
+    fills: [light],
+  });
   const land = createLand(root);
   const pool = meshPool.create(
     root,
@@ -208,20 +212,16 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   const following = readback.create(root, herd.watched, { hz: FOLLOW_HZ });
 
   // The sky fills what the land and the herd leave
-  const drawn = [
-    scene.add(land.renderer),
-    scene.add(scenery.renderer),
-    scene.add(levels.solid),
-    scene.add(levels.distant),
-    scene.add(environment.background(sky)),
-    scene.add(dust.drawing),
-    scene.add(label.drawing),
-  ];
-  const casters = [
-    light.shadow.add(scenery.renderer),
-    light.shadow.add(levels.solid),
-    light.shadow.add(levels.distant),
-  ];
+  scene.add(
+    land.renderer,
+    scenery.renderer,
+    levels.solid,
+    levels.distant,
+    environment.background(sky),
+    dust.drawing,
+    label.drawing,
+  );
+  light.shadow.add(scenery.renderer, levels.solid, levels.distant);
 
   const glow = bloom.create(root, { source: screen.hdr, settings: BLOOM });
   const final = finish.create(root, {
@@ -433,8 +433,8 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       if (followed !== picker.none) following.capture(frame);
 
       screen.fit();
-      light.shadow.record(frame, casters);
-      scene.record(frame, drawn);
+      light.shadow.record(frame);
+      scene.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
     },

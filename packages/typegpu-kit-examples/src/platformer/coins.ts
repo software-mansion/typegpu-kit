@@ -3,7 +3,7 @@ import { cameras, lists, passes, table, type RowId } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
 import { HALF } from './hero.ts';
 import type { Level } from './level.ts';
-import { quad, snapped, sprite, type ArtOptions, type Seen } from './sprites.ts';
+import { quad, snapped, sprite, type ArtOptions } from './sprites.ts';
 
 const Coin = table.define('Coin', {
   host: {
@@ -51,7 +51,7 @@ export function createCoins(root: TgpuRoot, options: CoinsOptions) {
   /** Coins not yet taken, bottom row first and left to right in a row. */
   let waiting: { id: RowId<typeof Coin>; x: number; y: number }[] = [];
 
-  const drawing: passes.Drawing<typeof Corner, Seen> = {
+  const drawing = passes.drawing({
     label: 'coins',
     Vertex: Corner,
 
@@ -89,9 +89,8 @@ export function createCoins(root: TgpuRoot, options: CoinsOptions) {
       return sprite(GOLD);
     },
 
-    color: passes.shaded,
     draw: (pass) => live.draw(pass, 0),
-  };
+  });
 
   function* vanish(id: RowId<typeof Coin>) {
     yield* coroutines.seconds(VANISH);

@@ -660,7 +660,8 @@ export function cards<T extends AnyTableDef>(
     ...options,
     geometry: atlas.geometry,
     ...cardHooks(place, phase),
-  }).pipe(atlas.inject(sampling));
+    fills: [atlas.inject(sampling), ...(options.fills ?? [])],
+  });
 }
 
 /**

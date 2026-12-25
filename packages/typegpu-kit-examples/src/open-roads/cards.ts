@@ -2,7 +2,7 @@
 // its middle one after another and turn over on the way, each turned as its tile would lie on the
 // land. The one you take flies back to its place, and the others go back into the deck
 
-import { cameras, clock, meshPool, type passes } from '@typegpu/kit';
+import { cameras, clock, meshPool, passes } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
 import { KINDS, HEAP_REACH, type Offer } from './hand.ts';
 import { BORDER, dusk, faceOf, INK, KIND, kindOf, RIM, UNDERSIDE } from './palette.ts';
@@ -112,8 +112,6 @@ const Corner = d.struct({
   share: d.vec2f,
   over: d.f32,
 });
-const Seen = d.struct({ color: d.vec4f });
-
 const dot = (a: readonly number[], b: readonly number[]) =>
   a.reduce((sum, value, axis) => sum + value * b[axis], 0);
 
@@ -210,7 +208,7 @@ export function createCards(root: TgpuRoot, { camera, pool, meshOf }: CardsOptio
   /** Where the deck and the cards to choose from are in the view, or undefined with none. */
   let laid: { deck: Deck; offers: readonly Offer[]; places: Place[]; aspect: number } | undefined;
 
-  const drawing: passes.Drawing<typeof Corner, d.Infer<typeof Seen>> = {
+  const drawing = passes.drawing({
     ...drawnFrom(pool),
     label: 'cards',
     Vertex: Corner,
@@ -252,14 +250,14 @@ export function createCards(root: TgpuRoot, { camera, pool, meshOf }: CardsOptio
       const color = face.xyz * std.select(d.f32(1), 0.45, kind === KIND.road);
       const light = 0.62 + 0.5 * std.saturate(std.dot(std.normalize(c.normal), CARD_LIGHT));
       const rim = std.smoothstep(BORDER, BORDER * 0.7, face.w) * c.over;
-      return Seen({ color: d.vec4f(std.mix(color * light * (1 - dusk.$ * 0.35), RIM, rim), 1) });
+      return d.vec4f(std.mix(color * light * (1 - dusk.$ * 0.35), RIM, rim), 1);
     },
     draw(pass) {
       meshes.forEach(({ indexCount, firstIndex, baseVertex }, kind) => {
         if (states[kind].dealt > 0) pass.drawIndexed(indexCount, 1, firstIndex, baseVertex, kind);
       });
     },
-  };
+  });
 
   return {
     drawing,

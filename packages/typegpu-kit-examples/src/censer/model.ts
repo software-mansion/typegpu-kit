@@ -12,8 +12,6 @@ const Corner = d.struct({
   local: d.vec3f,
   iron: d.u32,
 });
-const Seen = d.struct({ color: d.vec4f });
-
 /** A chain link's length, width and wire radius, in metres, and the length each adds to a chain. */
 const LINK = [0.042, 0.025, 0.0045] as const;
 const PITCH = LINK[0] - LINK[2] * 2;
@@ -218,7 +216,7 @@ export async function createModel(root: TgpuRoot, censer: Censer) {
     links.buffer.write(laid.buffer);
   };
 
-  const drawing: passes.Drawing<typeof Corner, d.Infer<typeof Seen>> = {
+  const drawing = passes.drawing({
     label: 'censer',
     Vertex: Corner,
     at: (vertexIndex: number, instanceIndex: number) => {
@@ -280,15 +278,14 @@ export async function createModel(root: TgpuRoot, censer: Censer) {
         materials.antialiased(material, normal),
         shading.pointAt(corner.world, normal),
       );
-      return Seen({ color: d.vec4f(lit, 1) });
+      return d.vec4f(lit, 1);
     },
-    color: passes.shaded,
     draw: (pass) => {
       pass.setBindGroup(censer.pose);
       pass.draw(body.indexCount);
       pass.draw(link.indexCount, total, body.indexCount);
     },
-  };
+  });
 
   return {
     drawing,

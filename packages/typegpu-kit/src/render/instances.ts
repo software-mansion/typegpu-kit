@@ -34,7 +34,7 @@ import * as pipelines from '../pipelines.ts';
 import * as table from '../table.ts';
 import type { Draws } from '../lists.ts';
 import { type Props, type RowId, type TableDef } from '../table.ts';
-import { type Inject } from '../inject.ts';
+import { filling, type Fill, type Inject } from '../inject.ts';
 import type { meshes } from '../geometry/index.ts';
 import {
   d,
@@ -177,7 +177,7 @@ export interface KindOptions<H extends Props, D extends Props, M extends Moved> 
    * Returns the instance transform from custom data, such as a simulation buffer. All passes use
    * it, including culling and distance limits from `from` and `to`. It runs for each vertex in
    * every pass; when it does heavy work, a kernel that writes device rows once a frame costs less.
-   * Attach its fills with `pipe` or the renderer `pipe` method. Default the instance `position`,
+   * Attach its fills with `pipe` or the renderer's `fills`. Default the instance `position`,
    * `rotation` and `scale`.
    * @gpu
    */
@@ -477,6 +477,11 @@ export interface RendererOptions {
    * draws once.
    */
   readonly prepass?: boolean;
+  /**
+   * Fills what the kind's callbacks read in every pipeline and kernel of the renderer, such as
+   * `[water]`, after the pass's fills. Default none.
+   */
+  readonly fills?: readonly Fill[];
 }
 
 /**
@@ -502,12 +507,6 @@ export interface Renderer {
    * `cull: true`.
    */
   cull(pass: TgpuComputePass): void;
-  /**
-   * Returns this renderer with `fill` applied to every pipeline and kernel it builds. The fill
-   * runs after lighting and before the pass camera. Use it for resources read by kind callbacks,
-   * as in `school.renderer().pipe(water.inject())`.
-   */
-  pipe(fill: Inject): Renderer;
 }
 
 /**
@@ -554,9 +553,8 @@ export interface Instances<K extends AnyKind = AnyKind> extends Omit<
    */
   flush(target?: Frame | TgpuCommandEncoder): void;
   /**
-   * Creates a renderer for colour and shadow pass descriptions, lit by the lighting each
-   * description gives through `beneath`. Use `pipe` to fill resources read by kind callbacks, or
-   * another lighting.
+   * Creates a renderer to `add` to passes with colour and to shadows, lit by the lighting among
+   * each pass's `fills`.
    */
   renderer(options?: RendererOptions): Renderer;
 }
@@ -1741,7 +1739,7 @@ function createSet<K extends SomeKind>(
 
     live: () => rows.live(),
 
-    renderer: (settings = {}) => make(settings, (cfg) => cfg),
+    renderer: (settings = {}) => make(settings),
 
     destroy,
     [Symbol.dispose]: destroy,
@@ -1790,8 +1788,9 @@ function renderers({
   drawer,
   compile,
 }: Batch) {
-  const make = (settings: RendererOptions, fills: Inject): Renderer => {
+  return (settings: RendererOptions): Renderer => {
     const { blend = 'opaque', cull = false, eye: viewer, transmit, prepass = false } = settings;
+    const fills = filling(settings.fills ?? []);
     const { from: nearLimit = 0, to = Infinity, fade = 0 } = settings;
     const translucent = blend !== 'opaque';
     const ranged = settings.from !== undefined || settings.to !== undefined;
@@ -1899,14 +1898,16 @@ function renderers({
           label: labelOf(look, 'cast'),
           primitive: primitiveOf(look),
           // A caster reads only the colour alpha, leaving the surface material untextured
-          inject: (cfg: Configurable) =>
-            cfg
-              .pipe(start)
-              .pipe(fills)
-              .with(band, cast)
-              .pipe(reading)
-              .with(texturing, false)
-              .with(cutting, masks(look)),
+          fills: [
+            (cfg: Configurable) =>
+              cfg
+                .pipe(start)
+                .pipe(fills)
+                .with(band, cast)
+                .pipe(reading)
+                .with(texturing, false)
+                .with(cutting, masks(look)),
+          ],
         };
         const { Vertex, at, cutAway: cutout } = shaders;
         if (surfaced) {
@@ -1968,8 +1969,9 @@ function renderers({
             primitive: primitiveOf(look),
             pixelOf: shaders.covered,
             ...coverage,
-            inject: (cfg) =>
-              lit(reading, look)(cfg).with(cutting, masks(look)).with(masking, handing),
+            fills: [
+              (cfg) => lit(reading, look)(cfg).with(cutting, masks(look)).with(masking, handing),
+            ],
           }),
         );
       const colorOf =
@@ -1984,14 +1986,16 @@ function renderers({
             ...(shaders.cuts && !translucent && !covers && !handing && { alphaToCoverage: true }),
             ...(handing && !translucent && { sampleMask: shaders.kept }),
             ...(covers && { depthStencil: { depthWriteEnabled: false, depthCompare: 'equal' } }),
-            inject: (cfg) =>
-              lit(
-                reading,
-                look,
-              )(cfg)
-                .with(cutting, masks(look) && !covers)
-                .with(prepassed, covers)
-                .with(masking, handing && !translucent),
+            fills: [
+              (cfg) =>
+                lit(
+                  reading,
+                  look,
+                )(cfg)
+                  .with(cutting, masks(look) && !covers)
+                  .with(prepassed, covers)
+                  .with(masking, handing && !translucent),
+            ],
           }),
         );
 
@@ -2032,12 +2036,8 @@ function renderers({
         if (!cull) throw new Error('This renderer was created without `cull: true`.');
         for (const culling of culled) culling.record(kernels, count());
       },
-
-      pipe: (fill: Inject) => make(settings, (cfg) => fill(fills(cfg))),
     });
   };
-
-  return make;
 }
 
 /** Draws one indexed geometry in list order. Match the indirect command to its index range. */
@@ -2110,7 +2110,6 @@ export type FromOptions<I> = RendererOptions & {
 
 /** Frees only the visible lists built for this renderer. */
 export interface Borrowed extends Renderer, Disposable {
-  pipe(fill: Inject): Borrowed;
   destroy(): void;
 }
 
@@ -2311,12 +2310,5 @@ export function from<T extends table.AnyTableDef>(
     for (const each of lists) each.destroy();
     lists.clear();
   };
-  const borrow = (renderer: Renderer): Borrowed =>
-    Object.assign((pass: passes.Pass<passes.Outputs<Corner>>) => renderer(pass), {
-      cull: renderer.cull,
-      pipe: (fill: Inject) => borrow(renderer.pipe(fill)),
-      destroy,
-      [Symbol.dispose]: destroy,
-    });
-  return borrow(make(options, (cfg) => cfg));
+  return Object.assign(make(options), { destroy, [Symbol.dispose]: destroy });
 }

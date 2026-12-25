@@ -66,7 +66,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   const mirror = createMirror(root, { feed, live, scene, format: SAMPLED.format });
   mirror.framing.patch({ brightness: values.reflection });
 
-  const sparks = scene.add(embers.drawing);
+  scene.add(embers.drawing);
   const hdr = screen.hdr;
   const glow = bloom.create(root, { source: hdr, settings: BLOOM });
   const final = finish.create(root, { format: surface.format, source: hdr, glow, settings: LOOK });
@@ -156,7 +156,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
 
       const pass = scene.begin(frame);
       mirror.draw(pass);
-      sparks.draw(pass);
+      scene.draw(pass, embers.drawing);
       pass.end();
 
       glow.record(frame);

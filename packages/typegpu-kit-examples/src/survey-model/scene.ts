@@ -139,15 +139,14 @@ export async function createScene(
     shading: { sunShadow: softened },
   });
   // The lines' shading reads the lighting, which fills beneath their own fills
-  const scene = passes
-    .create(root, {
-      color: screen.hdr,
-      depth: screen.depth,
-      camera: view,
-      jitter: aa.jitter,
-      clearColor: [...BACKDROP, 1],
-    })
-    .beneath(light.inject());
+  const scene = passes.create(root, {
+    color: screen.hdr,
+    depth: screen.depth,
+    camera: view,
+    jitter: aa.jitter,
+    clearColor: [...BACKDROP, 1],
+    fills: [light],
+  });
 
   const pool = meshPool.create(root, { capacity: 64 });
   const slab = pool.add(
@@ -209,8 +208,8 @@ export async function createScene(
   const contours = createContours(root, { width: values.width, dashed: values.dashed });
 
   const plinth = things.renderer();
-  const drawn = [scene.add(plinth), scene.add(grid.drawing), scene.add(contours.drawing)];
-  const casters = [light.shadow.add(plinth), light.shadow.add(contours.drawing)];
+  scene.add(plinth, grid.drawing, contours.drawing);
+  light.shadow.add(plinth, contours.drawing);
 
   const glow = bloom.create(root, { source: aa, settings: { threshold: 1.6 } });
   const final = finish.create(root, { format: surface.format, source: aa, tone: tone.aces, glow });
@@ -276,8 +275,8 @@ export async function createScene(
 
       screen.fit();
       things.flush();
-      light.shadow.record(frame, casters);
-      scene.record(frame, drawn);
+      light.shadow.record(frame);
+      scene.record(frame);
       aa.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
