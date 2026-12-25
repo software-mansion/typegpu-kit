@@ -265,7 +265,7 @@ function modelOf<const Name extends string = never>(
   const frames = new Map<string, ReturnType<typeof frameOf>>();
   const owners = new Map<number, string | undefined>();
   const skinned = new Set<string | undefined>();
-  for (const { node, index, parent, world } of nodes) {
+  for (const { node, index, parent, world, hidden } of nodes) {
     let owner = owners.get(parent);
     if (node.name !== undefined && wanted.has(node.name)) {
       owner = node.name;
@@ -275,7 +275,7 @@ function modelOf<const Name extends string = never>(
       frames.set(owner, frameOf(world));
     }
     owners.set(index, owner);
-    if (node.mesh !== undefined && node.skin !== undefined) skinned.add(owner);
+    if (node.mesh !== undefined && node.skin !== undefined && !hidden) skinned.add(owner);
   }
   for (const name of wanted) {
     if (frames.has(name)) continue;
@@ -715,7 +715,9 @@ const MODEL_ORIGIN: { readonly position: Vec3; readonly rotation: Vec4 } = {
 function skeletonOf(file: File, nodes: readonly Posed[]) {
   const { json } = file;
   const skins = new Set(
-    nodes.flatMap(({ node }) => (node.mesh === undefined ? [] : (node.skin ?? []))),
+    nodes.flatMap(({ node, hidden }) =>
+      node.mesh === undefined || hidden ? [] : (node.skin ?? []),
+    ),
   );
   if (skins.size === 0) return undefined;
 

@@ -455,6 +455,20 @@ describe('gltf.read with several skins', () => {
     }
   });
 
+  it('reads a rigid mesh beside a skinned one the file hides, without its skin', () => {
+    const { meshes, skin } = gltf.read(
+      dressed([{ joints: [0, 1] }], {
+        nodes: [
+          { name: 'hip', children: [1] },
+          { name: 'hand' },
+          { mesh: 0, skin: 0, extensions: { KHR_node_visibility: { visible: false } } },
+          { mesh: 1 },
+        ],
+      }),
+    );
+    expect([meshes.length, skin]).toEqual([1, undefined]);
+  });
+
   it('binds skinned parts through their own skins', () => {
     const { parts, meshes, skin } = gltf.read(opposite, { parts: ['body', 'glove'] });
     expect(meshes).toEqual([]);
