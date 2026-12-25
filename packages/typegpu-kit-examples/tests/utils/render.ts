@@ -1,6 +1,6 @@
 import { frames, type Frame, type images, type Surface } from '@typegpu/kit';
 import { offscreenSurface } from '@typegpu/kit/testing';
-import { gpuRoot } from '@typegpu/kit/testing/dawn';
+import { gpuRoot, type GpuRoot } from '@typegpu/kit/testing/dawn';
 import { mulberry32 } from 'math/random';
 import sharp from 'sharp';
 import type { TgpuRoot } from 'typegpu';
@@ -39,6 +39,7 @@ async function readPixels(root: TgpuRoot, texture: GPUTexture) {
 }
 
 export interface Render {
+  readonly root: GpuRoot;
   /** Steps the scene at 60 frames per second until `seconds` into it. */
   readonly until: (seconds: number) => Promise<void>;
   /** Draws `count` more frames, each waiting for the GPU, and returns their times in milliseconds. */
@@ -53,15 +54,21 @@ interface Drawn {
   destroy?(): void;
 }
 
-/** Renders the scene `create` makes on dawn.node, the same on every run. */
+export type Make = (root: TgpuRoot, surface: Surface) => Promise<Drawn>;
+
+/**
+ * Renders the scene `create` makes on dawn.node, the same on every run: each frame waits for the
+ * GPU, so what the scene reads back reaches it in the same frame. `features` are required.
+ */
 export async function render(
-  create: (root: TgpuRoot, surface: Surface) => Promise<Drawn>,
+  create: Make,
   size: { width: number; height: number },
   use: (render: Render) => Promise<void>,
   features: readonly GPUFeatureName[] = [],
 ) {
   const root = await gpuRoot({
-    optionalFeatures: ['indirect-first-instance', 'float32-filterable', ...features],
+    features,
+    optionalFeatures: ['indirect-first-instance', 'float32-filterable'],
   });
   const surface = offscreenSurface(root, { ...size, format: 'rgba8unorm' });
   // A seeded `Math.random` changes a render only when its example changes
@@ -81,13 +88,12 @@ export async function render(
 
       let frame = 0;
       await use({
+        root,
         until: async (seconds) => {
           for (; frame <= Math.round(seconds * 60); frame++) {
             loop.run(frame / 60);
-            if (frame % 30 === 0) {
-              await root.device.queue.onSubmittedWorkDone();
-              await new Promise((resolve) => setTimeout(resolve, 0));
-            }
+            await root.device.queue.onSubmittedWorkDone();
+            await new Promise((resolve) => setTimeout(resolve, 0));
           }
         },
         time: async (count) => {

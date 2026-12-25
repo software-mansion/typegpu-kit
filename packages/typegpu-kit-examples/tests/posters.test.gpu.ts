@@ -6,10 +6,10 @@ import { describe, it } from 'vitest';
 import { examples, highlights } from '../src/index.ts';
 import { create } from '../src/hosts.ts';
 import { fromDisk } from './utils/examples.ts';
-import { decode, render } from './utils/render.ts';
+import { decode, render, type Make } from './utils/render.ts';
 
 const scene =
-  (key: string, options: object): Parameters<typeof render>[0] =>
+  (key: string, options: object): Make =>
   (root, surface) =>
     create(key, root, surface, { ...fromDisk, decode }, options);
 
