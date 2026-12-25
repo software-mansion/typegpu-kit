@@ -372,7 +372,7 @@ const checked = (name: string, value: number, least: number) => {
 
 /**
  * Creates a set of polylines drawn in one draw. They are shaped for the camera of the pass
- * pass they are drawn in, which `point`, `count` and `shade` read too. Throws unless
+ * they are drawn in, which `point`, `count` and `shade` read too. Throws unless
  * `capacity` is an integer of at least 1 and `length` an integer of at least 2.
  *
  * @param options.point a `'use gpu'` function; it, `count` and `shade` carry the fills of what they
