@@ -136,8 +136,8 @@ The [surface page](/kit/web/) draws the first frame on a React Native canvas, an
 - [`ao.create`](/kit/ao/) accumulates occlusion across frames by default. Call `reset()` on a camera cut, or pass `temporal: false` to use each frame alone.
 - Sharing the occlusion dims ambient light by itself, so delete the `ambient` hook that read it. `occlusion.at` reads it in your own shaders, and `sky.ambient` replaces the environment's `occluded`.
 - `ao.create` takes any camera, off-axis ones included, so `ao` has no `from`.
-- Area lights go in the lighting's `lights` option in place of `areas.inject()`.
-- Shadows are the `shadow` and `pointShadow` options of `lighting.create`, which has no definitions of its own for them, and no `local` loop.
+- Area lights go in the lighting's `lights` in place of `areas.inject()`.
+- Point and spot lights are an entry of `lights`, `lighting.points(lamps)`, in place of the `points` option and the `local` loop. `lighting.pointShadow(root, lamps, options)` makes their shadows, which `points` takes as `shadow`.
 - `taa`, `bloom` and `dof` take an `enabled` option, as `ao` and the shadows do. It replaces `aa.enable`.
 - A `post` effect draws into a target with `record(frame, target)` in place of the `target` option.
 - [`splats.reactive`](/kit/splats/) blends, so splats that overlap build up. An `r32float` target for it needs the `float32-blendable` feature; `r8unorm` works everywhere.
