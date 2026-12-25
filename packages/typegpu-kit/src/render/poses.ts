@@ -346,6 +346,9 @@ const store = (slot: number, layer: number, track: d.Infer<typeof Track>) => {
 type Track = d.Infer<typeof Track>;
 type Playing = d.Infer<typeof Playing>;
 
+/** Plays nothing, for tracks built on the CPU. */
+const STILL: Playing = { clip: NONE, loops: 0, offset: 0, speed: 0, mix: 0 };
+
 const nothing = () => {
   'use gpu';
   return Playing({ clip: NONE, loops: 0, offset: 0, speed: 0, mix: 0 });
@@ -360,7 +363,14 @@ const shownOf = (track: Track, now: number) => {
   return std.select(d.f32(0), 1 - share, fading);
 };
 
-// What a verb makes of a track, run by kernels and by the poses' methods alike
+/** Where a line's cycle continues once it lasts `after` seconds instead of `before`. */
+const continued = (playing: Playing, now: number, before: number, after: number) => {
+  'use gpu';
+  return playing.offset + now * playing.speed * (1 / before - 1 / after);
+};
+
+// What a verb makes of a track in a kernel. The poses' methods build the same tracks as plain
+// objects, as copying a struct on the CPU costs more than the rest of a call
 
 /** A track shown whole blends from its clip, one shown in part fades in from that share. */
 const begun = (track: Track, playing: Playing, now: number, fade: number) => {
@@ -380,15 +390,6 @@ const ended = (track: Track, now: number, fade: number) => {
   next.previous = Playing(track.playing);
   next.fadeStart = now - fade * (1 - shownOf(track, now));
   next.fade = fade;
-  return next;
-};
-
-/** Moves a line to `mix`, keeping its phase as its cycle goes from `before` to `after` seconds. */
-const mixedTo = (track: Track, mix: number, now: number, before: number, after: number) => {
-  'use gpu';
-  const next = Track(track);
-  next.playing.offset += now * track.playing.speed * (1 / before - 1 / after);
-  next.playing.mix = mix;
   return next;
 };
 
@@ -447,10 +448,12 @@ export const mix = /* @__PURE__ */ tgpu
     const slot = Pose.slotOf(id);
     const track = slotTrack(slot, layer);
     if (track.playing.clip === NONE || track.playing.mix === value) return;
-    const moved = Playing(track.playing);
-    moved.mix = value;
+    const next = Track(track);
+    next.playing.mix = value;
     const before = aroundOf(track.playing).duration;
-    store(slot, layer, mixedTo(track, value, clock.$.time, before, aroundOf(moved).duration));
+    const after = aroundOf(next.playing).duration;
+    next.playing.offset = continued(track.playing, clock.$.time, before, after);
+    store(slot, layer, next);
   })
   .$name('poses_mix');
 
@@ -1068,18 +1071,12 @@ export function create<const C extends string, const L extends string = never>(
     fields[TRACKS[lane]].write(id, track);
   };
 
-  const playingOf = (clip: C, time: number, how: Play<L>) => {
+  const playingOf = (clip: C, time: number, how: Play<L>): Playing => {
     const { speed = 1, loop = true, from = 0, mix: value = 0 } = how;
     checkMix(value);
-    const playing = Playing({
-      clip: indexOf(clip),
-      loops: loop ? 1 : 0,
-      offset: 0,
-      speed,
-      mix: value,
-    });
-    playing.offset = (from - time * speed) / cycleLength(playing);
-    return playing;
+    const entry = { clip: indexOf(clip), mix: value };
+    const offset = (from - time * speed) / cycleLength(entry);
+    return { ...entry, loops: loop ? 1 : 0, offset, speed };
   };
 
   // `jointAt` reads the baked keys as the kernel does, in keys made once: `spare` and `other` for a
@@ -1110,25 +1107,34 @@ export function create<const C extends string, const L extends string = never>(
   const cycleAt = (playing: Playing, now: number) =>
     cycleOf(playing, phaseOf(playing, now, cycleLength(playing)));
 
-  /** A joint's transform in its parent's space, as `placedOf` finds it before `local`. */
-  const placedAt = (tracks: readonly Track[], joint: number, now: number, key: PlainKey) => {
-    lanes.forEach(({ lane, add }) => {
+  /** What every joint of a pose shares at `now`: the layers that show and where their plays are. */
+  const showingAt = (tracks: readonly Track[], now: number) =>
+    lanes.flatMap(({ lane, add }) => {
       const track = tracks[lane];
-      const { playing, previous } = track;
-      const weight = track.weight * masks[joint][lane] * shownOf(track, now);
+      const weight = track.weight * shownOf(track, now);
+      if (weight <= 0) return [];
+      const [playing, previous] = [track.playing, track.previous].map((from) =>
+        from.clip === NONE ? undefined : { from, cycle: cycleAt(from, now) },
+      );
+      return [{ lane, add, weight, share: shareOf(track, now), playing, previous }];
+    });
+
+  /** A joint's transform in its parent's space, as `placedOf` finds it before `local`. */
+  const placedAt = (showing: ReturnType<typeof showingAt>, joint: number, key: PlainKey) => {
+    showing.forEach(({ lane, add, share, playing, previous, ...layer }) => {
+      const weight = layer.weight * masks[joint][lane];
       if (weight <= 0) return;
-      const read = (from: Playing, out: PlainKey) => {
-        mixedAtCpu(from, cycleAt(from, now), joint, out);
+      const read = ({ from, cycle }: NonNullable<typeof playing>, out: PlainKey) => {
+        mixedAtCpu(from, cycle, joint, out);
         if (!add) return;
         mixedAtCpu(from, 0, joint, first);
         plainDifference(out, first, spin, out);
       };
-      const share = shareOf(track, now);
       const into = lane === 0 ? key : laid;
-      if (playing.clip !== NONE) read(playing, into);
-      if (previous.clip !== NONE && share < 1) {
+      if (playing) read(playing, into);
+      if (previous && share < 1) {
         read(previous, faded);
-        if (playing.clip === NONE) into.set(faded);
+        if (!playing) into.set(faded);
         else plainBlend(faded, into, share, into);
       }
       if (lane === 0) return;
@@ -1168,9 +1174,8 @@ export function create<const C extends string, const L extends string = never>(
         );
       const playing = playingOf(clip, time, how);
       const id = plays.add({ born: 1 });
-      const still = () =>
-        Track({ playing: nothing(), previous: nothing(), fadeStart: time, fade: 0, weight: 1 });
-      const tracks = [Track({ ...still(), playing }), still(), still(), still()];
+      const still = { playing: STILL, previous: STILL, fadeStart: time, fade: 0, weight: 1 };
+      const tracks = [{ ...still, playing }, still, still, still];
       mirrors[plays.slotOf(id)] = tracks;
       const [track0, track1, track2, track3] = tracks;
       plays.write(id, { track0, track1, track2, track3 });
@@ -1179,19 +1184,29 @@ export function create<const C extends string, const L extends string = never>(
 
     play(id, clip, time, how = {}) {
       const lane = laneOf(how.layer);
-      const track = begun(trackOf(id, lane), playingOf(clip, time, how), time, how.fade ?? 0);
-      track.weight = how.weight ?? track.weight;
-      save(id, lane, track);
+      const { fade = 0, weight } = how;
+      const track = trackOf(id, lane);
+      const playing = playingOf(clip, time, how);
+      const shown = shownOf(track, time);
+      const whole = shown >= 1;
+      save(id, lane, {
+        playing,
+        previous: whole ? track.playing : STILL,
+        fadeStart: whole ? time : time - fade * shown,
+        fade,
+        weight: weight ?? track.weight,
+      });
     },
 
     mix(id, value, time, { layer } = {}) {
       checkMix(value);
       const lane = laneOf(layer);
       const track = trackOf(id, lane);
-      const { clip, mix: was } = track.playing;
-      if (clip === NONE || was === value) return;
-      const [before, after] = [was, value].map((at) => cycleLength({ clip, mix: at }));
-      save(id, lane, mixedTo(track, value, time, before, after));
+      const { playing } = track;
+      if (playing.clip === NONE || playing.mix === value) return;
+      const after = cycleLength({ clip: playing.clip, mix: value });
+      const offset = continued(playing, time, cycleLength(playing), after);
+      save(id, lane, { ...track, playing: { ...playing, offset, mix: value } });
     },
 
     weigh(id, weight, { layer } = {}) {
@@ -1201,14 +1216,17 @@ export function create<const C extends string, const L extends string = never>(
           'The base layer always has full weight. Pass a different `layer` to `weigh`.',
         );
       const track = trackOf(id, lane);
-      if (track.weight !== weight) save(id, lane, Track({ ...track, weight }));
+      if (track.weight !== weight) save(id, lane, { ...track, weight });
     },
 
     stop(id, time, { layer, fade = 0 } = {}) {
       const lane = laneOf(layer);
       if (lane === 0) throw new Error("The base doesn't stop; play another clip on it.");
       const track = trackOf(id, lane);
-      if (track.playing.clip !== NONE) save(id, lane, ended(track, time, fade));
+      const { playing, weight } = track;
+      if (playing.clip === NONE) return;
+      const fadeStart = time - fade * (1 - shownOf(track, time));
+      save(id, lane, { playing: STILL, previous: playing, fadeStart, fade, weight });
     },
 
     seconds(id, time, { layer } = {}) {
@@ -1217,14 +1235,14 @@ export function create<const C extends string, const L extends string = never>(
     },
 
     jointAt(id, joint, time) {
-      const tracks = mirrors[plays.slotOf(id)];
+      const showing = showingAt(mirrors[plays.slotOf(id)], time);
       let at = jointNamed(skin, joint);
       if (skin.joints.findLastIndex(({ name }) => name === joint) !== at) {
         throw new Error(`Two of the skin's joints are named '${joint}'.`);
       }
       const matrix = mat4d.identity();
       for (; at >= 0; at = skin.joints[at].parent) {
-        placedAt(tracks, at, time, held);
+        placedAt(showing, at, held);
         mat4d.multiply(plainMatrix(held, new Float64Array(16)), matrix, matrix);
       }
       return columnsOf(matrix);
