@@ -389,7 +389,9 @@ const areaLoop = (
     }
 
     if (lobes === undefined) return material.color * matte;
-    return material.color * (1 - material.metallic) * matte + mirrored * lobe.reflectance;
+    // Light that bounces between facets comes back too, after Turquin
+    const kept = lobe.reflectance + f0 * (1 - lobe.reflectance);
+    return material.color * (1 - material.metallic) * matte + mirrored * kept;
   };
   return areaLightSum;
 };

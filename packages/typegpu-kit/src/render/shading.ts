@@ -192,7 +192,8 @@ export const pbr = (material: Material, point: Point, direction: d.v3f, radiance
   const nh = std.saturate(std.dot(point.normal, halfway));
   const lh = std.saturate(std.dot(direction, halfway));
 
-  const alpha = std.max(material.roughness * material.roughness, 0.002);
+  const roughness = std.max(material.roughness, 0.045);
+  const alpha = roughness * roughness;
   const alpha2 = alpha * alpha;
 
   // Use the Trowbridge-Reitz distribution and height-correlated Smith visibility from Filament
@@ -206,9 +207,15 @@ export const pbr = (material: Material, point: Point, direction: d.v3f, radiance
   const fresnel = f0 + (d.vec3f(1) - f0) * std.pow(1 - lh, 5);
 
   const diffuse = material.color * (1 - material.metallic);
-  const specular = fresnel * (distribution * visibility);
+  // The share of light one bounce loses, fitted, comes back in the lobe's colour, after Turquin
+  const lost =
+    (std.exp2((-1.86 * facing * (1 - roughness)) / roughness) *
+      (0.024 + 1.045 * facing * roughness)) /
+    (0.492 + facing);
+  const bounced = 1 + f0 * (lost / (1 - lost));
+  const specular = fresnel * bounced * (distribution * visibility);
 
-  return (diffuse + specular) * radiance * cosine;
+  return (diffuse * (1 - fresnel) + specular) * radiance * cosine;
 };
 
 /**
@@ -235,7 +242,8 @@ export const reflectance = (f0: d.v3f, roughness: number, facing: number) => {
   const bias = std.min(r.x * r.x, std.exp2(-9.28 * facing)) * r.x + r.y;
   const scale = d.vec2f(-1.04, 1.04) * bias + r.zw;
 
-  return f0 * scale.x + scale.y;
+  // Light that bounces between facets comes back too, after Turquin
+  return (f0 * scale.x + scale.y) * (1 + f0 * (1 / (scale.x + scale.y) - 1));
 };
 
 /**
@@ -283,7 +291,8 @@ export const surrounded = (
   const f0 = std.mix(d.vec3f(0.04), material.color, material.metallic);
   const diffuse = material.color * (1 - material.metallic) * irradiance;
   const seen = specularOcclusion(facing, material.occlusion, material.roughness);
-  return diffuse + reflectance(f0, material.roughness, facing) * reflection * seen;
+  const mirrored = reflectance(f0, material.roughness, facing);
+  return diffuse * (1 - mirrored) + mirrored * reflection * seen;
 };
 
 /**
