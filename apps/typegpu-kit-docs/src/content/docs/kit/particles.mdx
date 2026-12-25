@@ -145,6 +145,8 @@ A spawn starts at most `capacity` particles. `burst` returns false when no capac
 
 For smoke from a chimney or sparks from a torch, `stream(rate, burst)` emits `rate` particles per second of simulation time at any frame rate. Each `step` counts, up to capacity, and the next frame's `spawn` queues the whole particles that fit. Move the burst's `position` to follow a torch, and set `rate` to 0 to pause.
 
+A stream's particles leave one after another, even when a frame starts 40 of them. Each begins as old as it would be, as far along its way, and where `position` passed at that moment. So a fast jet shows no pulses and a fast torch no clumps. When you move an emitter somewhere else at once, set its `rate` to 0 for that frame, or it leaves a line of particles across the jump.
+
 ## Update and shade
 
 A **particle** is 64 bytes in the pool:

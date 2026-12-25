@@ -127,8 +127,9 @@ export interface Burst<S extends Schema = typeof Particle> {
 export interface Stream {
   /**
    * Sets particles a second, 0 or more. Each `step` owes `rate` times the step's length, and each
-   * `spawn` queues the whole particles owed, carrying the fraction. Set it to 0 to pause the
-   * stream.
+   * `spawn` queues the whole particles owed, carrying the fraction, spread over the time and the
+   * way the burst's `position` moved since the last. Set it to 0 to pause the stream, and in the
+   * frame you move it somewhere else at once.
    */
   rate: number;
 }
@@ -482,6 +483,9 @@ const BurstData = d.struct({
   scatter: d.vec3f,
   variance: d.f32,
   color: d.vec4f,
+  /** The emitter's velocity over the last `over` seconds, in which a stream's particles were due. */
+  drift: d.vec3f,
+  over: d.f32,
   seed: d.f32,
   aged: d.u32,
 });
@@ -494,6 +498,7 @@ type BurstRecord = d.InferInput<typeof BurstData> & {
   velocity: [number, number, number];
   scatter: [number, number, number];
   color: [number, number, number, number];
+  drift: [number, number, number];
   own?: Record<string, unknown>;
 };
 
@@ -668,8 +673,6 @@ export function create<S extends Schema = typeof Particle>(
 
   const birth = (burst: BurstGpu, index: number) => {
     'use gpu';
-    randf.seed2(d.vec2f(d.f32(index), burst.seed));
-
     const life = burst.life * (1 + (randf.sample() * 2 - 1) * burst.variance);
     const scale = 1 + (randf.sample() * 2 - 1) * burst.variance;
     const push = randf.inUnitSphere() * burst.scatter;
@@ -677,15 +680,21 @@ export function create<S extends Schema = typeof Particle>(
     let age = d.f32(0);
     if (burst.aged === 1) age = randf.sample() * life;
 
+    const offset = (randf.inUnitCube() * 2 - 1) * burst.area;
+    const velocity = burst.velocity + push;
+    const seed = randf.sample();
+    // A stream's particles left one after another since the last spawn, the first of them longest ago
+    const since = burst.over * (1 - (d.f32(index) + randf.sample()) / d.f32(burst.count));
+
     let particle = Row();
     if (owned) particle = Row(burst.own);
-    particle.position = burst.position + (randf.inUnitCube() * 2 - 1) * burst.area;
-    particle.age = age;
-    particle.velocity = burst.velocity + push;
+    particle.position = burst.position + offset + (velocity - burst.drift) * since;
+    particle.age = age + since;
+    particle.velocity = d.vec3f(velocity);
     particle.life = life;
     particle.color = d.vec4f(burst.color);
     particle.size = burst.size * scale;
-    particle.seed = randf.sample();
+    particle.seed = seed;
     emit(particle);
   };
 
@@ -700,7 +709,8 @@ export function create<S extends Schema = typeof Particle>(
       for (let i = d.u32(0); i < queued.$; i++) {
         const burst = (burstData.$ as BurstGpu[])[i];
         if (index < first + burst.count) {
-          birth(burst, index);
+          randf.seed2(d.vec2f(d.f32(index), burst.seed));
+          birth(burst, index - first);
           return;
         }
         first += burst.count;
@@ -760,13 +770,28 @@ export function create<S extends Schema = typeof Particle>(
     variance: 0,
     seed: 0,
     aged: 0,
+    drift: [0, 0, 0],
+    over: 0,
     ...(owned ? { own: Row() as unknown as Record<string, unknown> } : {}),
   }));
   const pending: BurstRecord[] = [];
   let first = 0;
-  const streams: { stream: Stream; burst: Omit<Burst, 'count'>; owed: number }[] = [];
+  const streams: {
+    readonly stream: Stream;
+    readonly burst: Omit<Burst, 'count'>;
+    /** Where the burst stood at the last spawn that followed a step. */
+    readonly was: [number, number, number];
+    owed: number;
+    /** Seconds stepped since the last spawn. */
+    over: number;
+  }[] = [];
 
-  const queue = (burst: Omit<Burst, 'count'>, count: number) => {
+  const queue = (
+    burst: Omit<Burst, 'count'>,
+    count: number,
+    was: readonly number[] = burst.position,
+    over = 0,
+  ) => {
     const record = records[(first + pending.length) % queueSize];
     const kept = Math.min(Math.floor(count), size - total);
     if (pending.length >= queueSize || kept <= 0) return false;
@@ -784,6 +809,10 @@ export function create<S extends Schema = typeof Particle>(
     record.variance = burst.variance ?? 0.25;
     record.seed = random();
     record.aged = burst.aged ? 1 : 0;
+    record.over = over;
+    for (let i = 0; i < 3; i++) {
+      record.drift[i] = over > 0 ? (burst.position[i] - was[i]) / over : 0;
+    }
     if (record.own) {
       const given = (burst.fields ?? {}) as Record<string, unknown>;
       for (const key of ownKeys) record.own[key] = given[key] ?? zero[key];
@@ -852,15 +881,19 @@ export function create<S extends Schema = typeof Particle>(
           current = rateOf(next);
         },
       };
-      streams.push({ stream, burst, owed: 0 });
+      const [x, y, z] = burst.position;
+      streams.push({ stream, burst, was: [x, y, z], owed: 0, over: 0 });
       return stream;
     },
 
     spawn(pass, frame) {
       for (const flowing of streams) {
+        const { stream, burst, was, over } = flowing;
+        if (stream.rate === 0) copy(was, burst.position);
         const due = Math.floor(flowing.owed);
-        if (due <= 0) continue;
-        if (queue(flowing.burst, due)) flowing.owed -= due;
+        if (due > 0 && queue(burst, due, was, over)) flowing.owed -= due;
+        if (over > 0) copy(was, burst.position);
+        flowing.over = 0;
       }
       if (pending.length === inFlight) return;
       guard(true, pass, frame.encoder);
@@ -888,6 +921,7 @@ export function create<S extends Schema = typeof Particle>(
       // A stream owes at most a pool's worth, however long spawns stop
       for (const flowing of streams) {
         flowing.owed = Math.min(flowing.owed + flowing.stream.rate * step, size);
+        flowing.over += step;
       }
     },
 
