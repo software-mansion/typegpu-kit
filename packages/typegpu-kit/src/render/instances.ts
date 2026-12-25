@@ -835,6 +835,8 @@ export function create<K extends AnyKind = Plain, const H extends boolean = fals
   const rows = table.create(root, kind, {
     capacity,
     history: history as boolean,
+    // `flush` uploads the rows with the listing, so a scope never uploads one without the other
+    upload: 'manual',
     defaults: rowValues({ ...OWN, ...options.defaults }),
   });
 

@@ -2,6 +2,7 @@ import * as cameras from '../../src/cameras.ts';
 import * as frames from '../../src/frames.ts';
 import * as passes from '../../src/passes.ts';
 import * as targets from '../../src/targets.ts';
+import { scope } from '../../src/scope.ts';
 import { type Frame } from '../../src/frames.ts';
 import { recordingRoot, type RecordingLog } from '@typegpu/kit/testing';
 import { meshes } from '@typegpu/kit/geometry';
@@ -245,6 +246,19 @@ describe('instances', () => {
     expect(listed()).toBe(true);
     expect(things.has(first)).toBe(false);
     expect(() => things.write(first, { scale: 1 })).toThrow('stale');
+  });
+
+  it('keeps its rows back with its listing, so a scope never uploads one without the other', () => {
+    const { root, bytes } = recordingRoot({ features: FIRST_INSTANCE });
+    const page = scope(root);
+    const { pool, box } = scene(page);
+    const things = instances.create(page, pool, { capacity: 1 });
+    const host = () => bytes(things.buffers.host!).some((byte) => byte !== 0);
+    things.add(box, { position: [1, 2, 3] });
+    page.flush();
+    expect(host()).toBe(false);
+    things.flush();
+    expect(host()).toBe(true);
   });
 
   it('draws every mesh of a model from one row, directly and through one pipeline', () => {
