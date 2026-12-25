@@ -138,7 +138,7 @@ From `quads.ts` (41c49ced2):
 - Kept: the name, `rows.Live` or `lists.Draws` as the rows, the triangle strip and the maths of the rounded distance.
 - Dropped `position`, `size`, `turn`, `radius`, `color`: five "value or function" options that all feed one function of the row. Here they are that function's body.
 - Dropped `smooth: false`: leave `fringed` out.
-- Dropped `place`: it needs a position and an offset apart, so a pivot, a mirror and a corner anchor each asked for another option. They are now `moved` and a sign.
+- Dropped `place`: it needs a position and an offset apart, so a pivot, a mirror and a corner anchor would each need another option. They are now `moved` and a sign.
 - Dropped the fixed vertex. The star map had to pass its `lift` through the colour's opacity. Here the author replaces `Vertex` and `at`, or calls `cornerOf` and `toClip`.
 - Corrected the fringe. Both grew quads along their sides by a pixel measured per corner. A pixel's width across a side is what matters once the quad is sheared by perspective.
 
@@ -156,7 +156,7 @@ From `quads.ts` (41c49ced2):
 
 ## Ran and reasoned
 
-Ran, on this Mac's GPU through dawn.node: 10 GPU tests (area at six shapes, perspective, edge on, behind, tiles, table, list and sorted rows, resizes, a pipeline without `passes`), the pictures in `pictures/` (`edges-8x.png` enlarges the edges), the looks of the star map and the platformer against their old pictures, and the four programs' recorded looks. All unit tests (1,131), type checks of the kit and the examples, lint, format, and the docs build with its link checks. The 4,000-view tile count was a one-off; the test keeps 40 views.
+Ran, on this Mac's GPU through dawn.node: 10 GPU tests (area at six shapes, perspective, edge on, behind, tiles, table, list and sorted rows, resizes, a pipeline without `passes`), the pictures in `pictures/` (`edges-8x.png` enlarges the edges), the looks of the star map and the platformer against their old pictures, and first looks recorded for the four programs. All unit tests (1,131), type checks of the kit and the examples, lint, format, and the docs build with its link checks. The 4,000-view tile count was a one-off; the test keeps 40 views.
 
 Only reasoned: the costs above, the smaller of `coverage` and `distance` for tiny rounded quads, bent projections (`cameras.bent()`, where a quad stays flat between its corners), reversed depth with `anchored`, React Native and Safari.
 
