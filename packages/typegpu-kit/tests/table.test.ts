@@ -2,6 +2,7 @@ import { d, tgpu } from 'typegpu';
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import * as frames from '../src/frames.ts';
 import * as history from '../src/history.ts';
+import * as lists from '../src/lists.ts';
 import * as table from '../src/table.ts';
 import { recordingRoot } from '../src/testing.ts';
 
@@ -555,5 +556,8 @@ it('borrows both parts without a GPU allocation or a destroy handle', () => {
   expect(() => table.view(Enemy, { host: host!, device: device!, live: { capacity: 17 } })).toThrow(
     'host',
   );
+  const listed = lists.create(root, owner.live()).groups[0];
+  // @ts-expect-error a list names slots, so it cannot say whether one is live
+  table.view(Enemy, { host: host!, device: device!, live: listed });
   owner.destroy();
 });

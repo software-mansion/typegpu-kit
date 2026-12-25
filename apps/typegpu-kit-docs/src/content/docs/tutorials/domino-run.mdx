@@ -792,18 +792,21 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
     /** Angular speed imparted by a tap, enough to tip the domino. */
     const KICK = 6;
 
-    const hits = picker.create(root, {
-      camera: view,
+    // Only standing dominoes accept a push
+    const standing = {
       capacity,
+      alive: (i: number) => {
+        'use gpu';
+        return domino.alive(i) && domino.angle(i) === 0;
+      },
+    };
+    const hits = picker.create(root, standing, {
+      camera: view,
       size: surface,
       position: domino.position,
       radius: () => {
         'use gpu';
         return HEIGHT / 2;
-      },
-      alive: (i: number) => {
-        'use gpu';
-        return domino.alive(i) && domino.angle(i) === 0;
       },
     });
 

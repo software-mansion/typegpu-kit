@@ -18,7 +18,7 @@ import {
   type TgpuGenericFn,
   type TgpuRoot,
 } from 'typegpu';
-import { onSettle, type Frame, type Outcome } from './frames.ts';
+import { onSettle, type Frame } from './frames.ts';
 import * as targets from './targets.ts';
 
 /** Selects which frame resolved code reads. `previously` resolves code with `'previous'`. */
@@ -98,14 +98,7 @@ export function texture<const S extends targets.PersistentSpec>(
   // TypeScript cannot resolve a target's conditional members for generic S
   const sides = targets.pair(both.odd, both.even) as unknown as targets.Pair<S>;
   let kept = false;
-  let settled = false;
   let count = 0;
-  const settle = (outcome: Outcome) => {
-    if (outcome === 'submitted') return;
-    sides.swap();
-    count--;
-    kept &&= settled;
-  };
   const fit = () => {
     if (both.fit()) kept = false;
   };
@@ -123,12 +116,17 @@ export function texture<const S extends targets.PersistentSpec>(
 
     turn(target) {
       fit();
-      settled = kept;
+      const held = kept;
       sides.swap();
       count++;
       kept = true;
-      onSettle(target, settle);
-      return settled;
+      onSettle(target, (outcome) => {
+        if (outcome === 'submitted') return;
+        sides.swap();
+        count--;
+        kept &&= held;
+      });
+      return held;
     },
 
     reset() {

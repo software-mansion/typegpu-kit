@@ -276,6 +276,10 @@ export interface Live {
     readonly dispatch?: (pass: TgpuComputePass) => void;
 }
 
+export interface Slots extends Live {
+    readonly slot?: never;
+}
+
 export interface List extends Live {
     readonly count: () => number;
     readonly slot: (entry: number) => number;
@@ -289,7 +293,7 @@ export interface Rows<T extends AnyTableDef = AnyTableDef> {
     readonly capacity: number;
     readonly gpu: GpuMembers<T>;
     inject(): Inject;
-    live(): Live;
+    live(): Slots;
 }
 ```
 

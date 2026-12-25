@@ -132,6 +132,9 @@ export interface Stream {
   rate: number;
 }
 
+/** Draws one particle, for the `draws` of a list that `sprites` draws. */
+export const QUAD = { vertexCount: 4 } as const satisfies lists.VertexDraw;
+
 /** This schema provides world position and colour to pass outputs. */
 export const Seen = d.struct({
   /** Holds the point on the particle quad in world space. */
@@ -262,7 +265,7 @@ export interface System extends Disposable {
   /** Returns whether slot `i` is alive, in any shader. */
   readonly alive: (i: number) => boolean;
   /** Returns the live particles, for `rows.each`, lists, a grid or a picker. */
-  live(): rows.Live;
+  live(): rows.Slots;
   /**
    * Returns where the drawing places slot `i` this frame: its position moved along its velocity
    * by the `ahead` of the last `compact`.
@@ -282,7 +285,7 @@ export interface System extends Disposable {
    * Lists the live particles since the last `compact`, for trails, other drawings and kernels that
    * reuse it.
    */
-  readonly listed: lists.Draws;
+  readonly listed: lists.Draws<typeof QUAD>;
   /** Compiles the spawn, step and compaction pipelines. Calling it is optional. */
   initAsync(compile?: pipelines.Compile): Promise<void>;
   /**
@@ -316,8 +319,8 @@ export type SpriteOptions<S extends Schema = typeof Particle> = Pick<
   Options<S>,
   'camera' | 'blend' | 'place' | 'shade' | 'soft' | 'label'
 > & {
-  /** Draws the particles of a list whose draw has four vertices. Default the system's own. */
-  readonly draws?: lists.Draws;
+  /** Draws the particles of a list whose draw is `QUAD`. Default the system's own. */
+  readonly draws?: lists.Draws<typeof QUAD>;
 };
 
 /** A particle system of schema `S`, with the members that read and write its particles. */
@@ -506,14 +509,14 @@ const rateOf = (rate: number) => {
  */
 export function sprites<S extends Schema, D = Produces<Depth>>(
   root: TgpuRoot,
-  system: Pick<Particles<S>, 'particle' | 'drawnParticle' | 'listed'>,
+  system: Pick<Particles<S>, 'pool' | 'particle' | 'drawnParticle' | 'listed'>,
   options: Omit<SpriteOptions<S>, 'soft'> & {
     readonly soft?: Omit<SoftOptions, 'depth'> & { readonly depth: D & DepthInput<D> };
   },
 ): System['drawing'];
 export function sprites<S extends Schema>(
   root: TgpuRoot,
-  system: Pick<Particles<S>, 'particle' | 'drawnParticle' | 'listed'>,
+  system: Pick<Particles<S>, 'pool' | 'particle' | 'drawnParticle' | 'listed'>,
   options: SpriteOptions<S>,
 ): System['drawing'] {
   const { particle: particleAt, drawnParticle: drawnParticleAt } = system;
@@ -678,7 +681,7 @@ export function create<S extends Schema = typeof Particle>(
     'use gpu';
     return i < size && particles.$[i].age < particles.$[i].life;
   };
-  const live: rows.Live = { capacity: size, alive };
+  const live: rows.Slots = { capacity: size, alive };
 
   const particleAt = (i: number) => {
     'use gpu';
@@ -770,7 +773,7 @@ export function create<S extends Schema = typeof Particle>(
     { label: 'particles_step' },
   );
 
-  const shown = lists.create(root, live, { draws: [{ vertexCount: 4 }] });
+  const shown = lists.create(root, live, { draws: [QUAD] });
   const listed = shown.groups[0];
 
   // Keys the list's entries, then sorts its slots by them in place
@@ -853,7 +856,7 @@ export function create<S extends Schema = typeof Particle>(
 
   const drawing = sprites<typeof Particle>(
     root,
-    { particle: particleAt, drawnParticle: drawnParticleAt, listed },
+    { pool: poolBuffer, particle: particleAt, drawnParticle: drawnParticleAt, listed },
     options as unknown as SpriteOptions,
   );
 

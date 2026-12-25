@@ -221,7 +221,11 @@ export const kit: Fixtures = {
       const view = cameras.orbit(root, { size, target: [0, 0, 0], distance: 5 });
       return {
         create: () => {
-          const hits = picker.create(root, { camera: view, capacity: 64, size, position: origin });
+          const hits = picker.create(
+            root,
+            { capacity: 64 },
+            { camera: view, size, position: origin },
+          );
           return {
             frame: (frame) => {
               const pass = frame.encoder.beginComputePass();

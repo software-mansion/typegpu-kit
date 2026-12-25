@@ -53,7 +53,7 @@ enemies.remove(id);
 
 ## Borrowed rows
 
-If you already store a definition's fields on the GPU, `table.view(def, buffers)` gives `table.Rows` over your buffers while they live. Name the live ones with a [`rows.Live`](/kit/rows/#a-source-of-your-own) as `live`, such as a list a kernel fills; without it every slot holds a row.
+If you already store a definition's fields on the GPU, `table.view(def, buffers)` gives `table.Rows` over your buffers while they live. Say which slots hold rows with `live`, as `{ capacity, alive }`, `{ capacity, count }` for the first ones or another table's `live()`; without it every slot does. A [list](/kit/lists/) names slots but cannot tell whether one is live, so visit it with [`rows.each`](/kit/rows/) instead.
 
 ## Row ids
 
@@ -83,7 +83,7 @@ The generation takes the bits the slot leaves, and an old id is valid again once
 
 <TableFlush />
 
-Writes wait on the CPU until the first dispatch over the table's [live rows](/kit/rows/), which uploads them, as does listing them or sorting them in a grid. When nothing visits the table, call `flush()` once per frame before submit. It uploads written host rows in runs, bridging gaps under 16 rows; each run of written device fields in a row, so a kernel's field between two keeps its value; new rows whole; runs meeting across rows as one; and the live bits and span.
+Writes wait on the CPU until the first dispatch over the table's [live rows](/kit/rows/), which uploads them, as does listing them or sorting them in a grid. Uploads run before the frame's commands, so a write between two dispatches of one frame changes what the first reads too. When nothing visits the table, call `flush()` once per frame before submit. It uploads written host rows in runs, bridging gaps under 16 rows; each run of written device fields in a row, so a kernel's field between two keeps its value; new rows whole; runs meeting across rows as one; and the live bits and span.
 
 ### Last frame's rows
 

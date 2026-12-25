@@ -38,9 +38,9 @@ declare const canvas: HTMLCanvasElement;
 const wisps = root.createReadonly(d.arrayOf(d.vec3f, 512));
 declare function select(wisp: number | null): void;
 // ---cut---
-const hits = picker.create(root, {
+const live = { capacity: 512 }; // or a table's live()
+const hits = picker.create(root, live, {
   camera: view,
-  capacity: 512,
   size: surface,
   position: (i) => {
     'use gpu';
@@ -67,9 +67,9 @@ if (found !== undefined) select(found);
 <Rules>
 
 - **The point** `x` and `y` run 0 to 1 from the view's top-left, as a host's `pointing` and a camera's `rayAt` take them.
-- **Reach** `settings.reach`, in points of `size`'s `pixelRatio` read at each pick, as [text](/kit/text/) does. A candidate is within reach when its centre is, plus its projected `radius`; one behind the eye or turned down by `alive` never is.
+- **Reach** `settings.reach`, in points of `size`'s `pixelRatio` read at each pick, as [text](/kit/text/) does. A candidate is within reach when its centre is, plus its projected `radius`; one behind the eye never is.
 - **One pick** a frame: `pick` queue-writes the point and clears the result, so a second pick in the pass replaces the point.
-- **The result** is a [readback](/kit/readback/) of the index, or `null`, captured after the picking pass; without `hz` each tap comes back once.
+- **The result** is a [readback](/kit/readback/) of the candidate's slot, or `null`, captured after the picking pass; without `hz` each tap comes back once.
 
 </Rules>
 
@@ -77,7 +77,11 @@ if (found !== undefined) select(found);
 
 `rank` maps a `picker.Candidate` to 0 to 1, lowest winning and ties going to the lower index. A candidate holds its `index`, `gap` from the point as a fraction of the screen diagonal, linear `depth` from near to far, world `position` and the `ray` through the point, as `cameras.rayOf` gives it. `picker.byPointer`, the default, ranks by `gap`, for wisps under a finger; `picker.byEye` by `depth`, for overlapping stars; a rank reading a uniform switches, as the star map's `nearest` does.
 
-`radius`, in world units, makes big candidates easier to hit. One picker spans every kind a pointer can land on, each with a range of indices. Callbacks can read `cameras.current.$` and instance members; a table's candidates take `...stars.live()`. The first pick in a pass reads `span` once, clamped to `capacity`, and a zero span clears the result without a dispatch.
+`radius`, in world units, makes big candidates easier to hit. Callbacks can read `cameras.current.$` and instance members.
+
+## The candidates
+
+A picker takes any [source of live rows](/kit/rows/#what-has-live-rows), and its callbacks and result name each by its slot. Give a [table](/kit/table/)'s `live()`, a [list](/kit/lists/)'s group for the rows it picked, or your own `alive` to leave rows out, as the dominoes do with fallen ones. One picker spans every kind a pointer can land on, each with a range of slots. Over an empty table, `pick` clears the result without a dispatch.
 
 ## Exact shapes
 
@@ -93,7 +97,7 @@ Pick every frame and set `hz` for the readback rate, 20 Hz in the star map. `res
 
 ## Many at once
 
-To select everything in a dragged box, list candidates with [live lists](/kit/lists/) whose `alive` tests the centre against the corners, compacting each dragging frame; `selected.count(0)` and `selected.slot(0, i)` serve shaders, and reading back `selected.slots` and `selected.args` the CPU. For a few candidates already on the CPU, compare their [projections](/kit/cameras/#on-the-cpu).
+To select everything in a dragged box, list candidates with [live lists](/kit/lists/) whose `alive` tests the centre against the corners, compacting each dragging frame; `selected.groups[0]` gives shaders the `count()` and each `slot(i)`, and reading back `selected.slots` and `selected.args` the CPU. For a few candidates already on the CPU, compare their [projections](/kit/cameras/#on-the-cpu).
 
 ## Limits
 
