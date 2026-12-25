@@ -263,6 +263,29 @@ describe('the drawings of a pass', () => {
     expect(log.shaders.join()).toContain('vec4f(1, 2, 3, 4)');
   });
 
+  it('draws what was added through any pipe, each built with the fills of its own', () => {
+    const { root, pass } = scene();
+    const piped = pass.pipe((cfg) => cfg);
+    const calls: string[] = [];
+    const item: passes.Drawing = (into) => {
+      const from = into === (pass as unknown) ? 'pass' : 'piped';
+      return {
+        draw: () => calls.push(from),
+        initAsync: async () => {},
+        destroy: () => calls.push(`free ${from}`),
+      };
+    };
+    piped.add(item);
+    pass.add(item);
+    pass.record(root.createCommandEncoder());
+    piped.record(root.createCommandEncoder());
+    expect(calls).toEqual(['piped', 'pass', 'piped', 'pass']);
+    calls.length = 0;
+    pass.remove(item);
+    piped.record(root.createCommandEncoder());
+    expect(calls).toEqual(['free piped', 'free pass']);
+  });
+
   it('keeps a scoped compile limit through late additions', async () => {
     const { root, pass } = scene();
     const make = root.device.createRenderPipelineAsync.bind(root.device);
@@ -298,8 +321,12 @@ const layered = () => {
     active: (layer) => shown[layer]!,
   });
   const drawn: number[] = [];
-  pass.add(() => ({ draw: (_, layer) => drawn.push(layer), initAsync: async () => {} }));
-  return { ...recording, pass, depth, shown, drawn };
+  const item: passes.Drawing = () => ({
+    draw: (_, layer) => drawn.push(layer),
+    initAsync: async () => {},
+  });
+  pass.add(item);
+  return { ...recording, pass, depth, shown, drawn, item };
 };
 
 describe('a pass into layers', () => {
@@ -312,6 +339,22 @@ describe('a pass into layers', () => {
     shown[1] = false;
     pass.record(encoder);
     expect(drawn).toEqual([0, 1, 2, 0, 2]);
+  });
+
+  it('opens and draws the one layer asked for, and asks which', () => {
+    const { pass, depth, drawn, item } = layered();
+    const { encoder, descriptors } = watch();
+    const begun = pass.begin(encoder, { layer: 2 });
+    pass.draw(begun, item, 2);
+    begun.end();
+    pass.record(encoder, { layer: 1 });
+    expect(descriptors.map((each) => each.depthStencilAttachment!.view)).toEqual([
+      depth.layers[2],
+      depth.layers[1],
+    ]);
+    expect(drawn).toEqual([2, 1]);
+    expect(() => pass.begin(encoder)).toThrow('have 3 layers');
+    expect(() => pass.draw(begun, item)).toThrow('have 3 layers');
   });
 
   it('times from the first pass to the last, and an idle record too', () => {

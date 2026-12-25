@@ -220,6 +220,11 @@ export interface PassState {
 export interface BeginOptions extends Timed {
   /** Clears the targets, or draws over what they hold. Default true. */
   readonly clear?: boolean;
+  /**
+   * Draws one layer of targets with several, from 0. `begin` needs it there. Default every layer
+   * for `record`.
+   */
+  readonly layer?: number;
 }
 
 /** Configures one `record`. */
@@ -244,7 +249,8 @@ export interface Pass<O extends Outputs = Record<never, never>> extends Injectab
   /**
    * Returns a pass over the same targets whose drawings also read these fills, such as
    * `light.inject()`. They come after the camera and `shared`, in the order piped, and the last
-   * one wins. It starts without drawings.
+   * one wins. Both passes record the drawings added to either, each with the fills of the pass it
+   * was added through.
    */
   pipe(fill: Inject): Pass<O>;
   /** Builds a pipeline that writes the pass's targets. Drawings with several call it for each. */
@@ -255,7 +261,7 @@ export interface Pass<O extends Outputs = Record<never, never>> extends Injectab
    * compiles, so hold your drawings rather than make them in a frame.
    */
   add(...drawings: ((pass: Pass<O>) => Drawn)[]): void;
-  /** Frees what a drawing made for this pass, and leaves it out of `record`. */
+  /** Frees what a drawing made for these targets, and leaves it out of `record`. */
   remove(drawing: (pass: Pass<O>) => Drawn): void;
   /** Compiles the pipelines of every drawing added. */
   initAsync(compile?: pipelines.Compile): Promise<void>;
@@ -266,9 +272,12 @@ export interface Pass<O extends Outputs = Record<never, never>> extends Injectab
   record(frame: Frame | TgpuCommandEncoder, options?: RecordOptions<O>): void;
   /** Opens a render pass on the targets, for `draw` and pipelines of your own. */
   begin(frame: Frame | TgpuCommandEncoder, options?: BeginOptions): TgpuRenderPass;
-  /** Draws into a render pass on targets like these, from `begin` or your own, or a bundle. */
-  draw(pass: TgpuRenderCommands, drawing: (pass: Pass<O>) => Drawn): void;
-  /** Frees what its drawings made. Leaves the targets. */
+  /**
+   * Draws into a render pass on targets like these, from `begin` or your own, or a bundle. Give it
+   * the `layer` that pass draws, where the targets have several.
+   */
+  draw(pass: TgpuRenderCommands, drawing: (pass: Pass<O>) => Drawn, layer?: number): void;
+  /** Frees what every drawing made for these targets. Leaves the targets. */
   destroy(): void;
 }
 
@@ -487,6 +496,15 @@ export function create<const O extends Outputs = Record<never, never>>(
       .with(reversed, backwards);
   };
 
+  const chosen = (at: number | undefined) => {
+    if (at === undefined && groups) {
+      throw new Error(
+        `passes: the targets have ${layers} layers. Say which to draw, as in \`begin(frame, { layer })\` and \`draw(pass, drawing, layer)\`. \`record\` draws them all.`,
+      );
+    }
+    return at ?? 0;
+  };
+
   const bind = (pass: TgpuRenderCommands, at: number) => {
     viewed.place();
     if (shared) shared.bind(pass);
@@ -549,21 +567,26 @@ export function create<const O extends Outputs = Record<never, never>>(
     return pass;
   };
 
+  // Passes piped from one another record together, so what they built is keyed by its fills too
+  const drawn = new Map<Drawing, Map<Inject, Drawn>>();
+  const added = new Set<Drawn>();
+  const all = () => [...drawn.values()].flatMap((each) => [...each.values()]);
+  const free = (item: Drawing) => {
+    const made = [...(drawn.get(item)?.values() ?? [])];
+    drawn.delete(item);
+    for (const each of made) added.delete(each);
+    freeEach(made.map((each) => () => each.destroy?.()));
+  };
+  const destroy = () => freeEach([...drawn.keys()].map((item) => () => free(item)));
+
   const passOf = (inject: Inject): Pass<O> => {
-    const drawn = new Map<Drawing, Drawn>();
-    const added = new Map<Drawing, Drawn>();
     const drawnBy = (item: Drawing) => {
-      let made = drawn.get(item);
-      if (!made) drawn.set(item, (made = item(pass as unknown as Pass)));
+      let filled = drawn.get(item);
+      if (!filled) drawn.set(item, (filled = new Map()));
+      let made = filled.get(inject);
+      if (!made) filled.set(inject, (made = item(pass as unknown as Pass)));
       return made;
     };
-    const free = (item: Drawing) => {
-      const made = drawn.get(item);
-      drawn.delete(item);
-      added.delete(item);
-      made?.destroy?.();
-    };
-    const destroy = () => freeEach([...drawn.keys()].map((item) => () => free(item)));
 
     const pass: Pass<O> = {
       outputs: (plan.outputs ?? {}) as O,
@@ -583,26 +606,27 @@ export function create<const O extends Outputs = Record<never, never>>(
       },
 
       add(...drawings) {
-        for (const item of drawings as Drawing[]) added.set(item, drawnBy(item));
+        for (const item of drawings as Drawing[]) added.add(drawnBy(item));
       },
       remove: (item) => free(item as Drawing),
 
       async initAsync(compile = pipelines.compile) {
         const done = new Set<Drawn>();
         // Drawings added while others compile compile too
-        for (let next = [...drawn.values()]; next.length;) {
+        for (let next = all(); next.length;) {
           for (const each of next) done.add(each);
           await compile(next);
-          next = [...drawn.values()].filter((each) => !done.has(each));
+          next = all().filter((each) => !done.has(each));
         }
       },
 
-      record(target, { drawings, clear = true, timestampWrites } = BEGIN) {
+      record(target, { drawings, clear = true, layer: one, timestampWrites } = BEGIN) {
+        const draws = (at: number) => (one === undefined || at === one) && active(at);
         // One pass per active layer, timed from the start of the first to the end of the last
         let first = -1;
         let last = -1;
         for (let at = 0; at < layers; at++) {
-          if (!active(at)) continue;
+          if (!draws(at)) continue;
           if (first < 0) first = at;
           last = at;
         }
@@ -611,20 +635,21 @@ export function create<const O extends Outputs = Record<never, never>>(
           return;
         }
         for (let at = first; at <= last; at++) {
-          if (!active(at)) continue;
+          if (!draws(at)) continue;
           const timed = timestampWrites && opening(timestampWrites, at === first, at === last);
           const begun = open(target, clear, at, timed);
           if (drawings) for (const each of drawings) drawnBy(each as Drawing).draw(begun, at);
-          else for (const each of added.values()) each.draw(begun, at);
+          else for (const each of added) each.draw(begun, at);
           begun.end();
         }
       },
 
-      begin: (target, { clear = true, timestampWrites } = BEGIN) =>
-        open(target, clear, 0, timestampWrites),
-      draw(into, item) {
-        bind(into, 0);
-        drawnBy(item as Drawing).draw(into, 0);
+      begin: (target, { clear = true, layer: at, timestampWrites } = BEGIN) =>
+        open(target, clear, chosen(at), timestampWrites),
+      draw(into, item, at) {
+        const one = chosen(at);
+        bind(into, one);
+        drawnBy(item as Drawing).draw(into, one);
       },
 
       destroy,

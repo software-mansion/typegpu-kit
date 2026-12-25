@@ -300,7 +300,7 @@ Ordinary alpha blending draws back to front, testing depth without writing it. T
 
 Passes, renderers and drawings take fills as TypeGPU's roots and functions do, with `pipe`: a module's `inject()`, or a function `(cfg) => cfg.with(slot, value)`. The `camera` comes first, then each fill piped into the pass, then each piped into the drawing, and the last one wins.
 
-`pipe` returns a new pass or drawing and leaves the first as it was. Passes made from one share its targets and keep their own drawings.
+`pipe` returns a new pass or drawing and leaves the first as it was. Passes made from one share its targets and draw together: `record` on any of them draws what was added to each, with the fills of the pass it was added through.
 
 #### Pixels and points
 
@@ -321,5 +321,7 @@ A reversed camera puts near surfaces at larger depth. Given as `camera`, it pick
 #### Layers
 
 [A layered camera](/kit/cameras/#a-view-per-layer) draws into array targets, in a render pass per layer. Shaders read `passes.layer.$`, and a drawing's `draw(pass, layer)` gets the layer too.
+
+`scene.record(frame, { layer: 2 })` draws one layer. For commands of your own in it, open the pass with `scene.begin(frame, { layer: 2 })` and draw with `scene.draw(pass, drawing, 2)`.
 
 </Deep>
