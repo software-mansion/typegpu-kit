@@ -431,6 +431,30 @@ it("multiplies an instance's factors by its mesh's textures, where the uv and it
   root.destroy();
 });
 
+it('reads occlusion, roughness and metalness from the red, green and blue of one packed image', async () => {
+  const root = await gpuRoot({ features: FIRST_INSTANCE });
+  const pool = pool64(root);
+  const packed = { image: 0 };
+  const model = pool.add({
+    meshes: [square({ metallic: 1, textures: { metallicRoughness: packed, occlusion: packed } })],
+    images: [image(1, [51, 102, 204, 255])],
+  });
+  await model.ready;
+
+  const Shown = instances.define('Shown', {
+    material: (_pixel, base) => {
+      'use gpu';
+      return materials.glow(d.vec3f(base.occlusion, base.roughness, base.metallic), 1);
+    },
+  });
+  const things = instances.create(root, pool, { kind: Shown, capacity: 4 });
+  things.add(model);
+  const at = await drawOne(root, things)();
+
+  expect(at(0, 0)).toEqual([51, 102, 204, 255]);
+  root.destroy();
+});
+
 it('bends normals by a normal texture, +x along u and +y up the image, as far as normalScale says', async () => {
   const root = await gpuRoot({ features: FIRST_INSTANCE });
   const pool = pool64(root);
