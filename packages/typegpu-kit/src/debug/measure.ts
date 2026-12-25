@@ -141,8 +141,9 @@ function timeFrames(frames: Collected[]) {
   let floor = 0n;
   for (const frame of frames) {
     if (frame.dropped || frame.awaiting > 0) continue;
+    if (!frame.commands.some(({ timestamps }) => timestamps === 'written')) continue;
+    // Passes shorter than a tick of the GPU's clock read as no time, which counts too
     const timed = frame.commands.filter(isTimed);
-    if (timed.length === 0) continue;
     timings.push({ frame, timed, own: ownTimes(timed, floor) });
     for (const { end } of timed) if (end > floor) floor = end;
   }
