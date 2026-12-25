@@ -640,6 +640,7 @@ export function create<const O extends Outputs = Record<never, never>>(
   let alone: number | undefined;
   const prepare = (kernels: TgpuComputePass, each: Drawn, at: number | undefined) => {
     alone = at;
+    shared?.bind(kernels);
     try {
       each.prepare?.(kernels);
     } finally {

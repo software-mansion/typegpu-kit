@@ -1,5 +1,6 @@
 import { d, std, tgpu, type TgpuCommandEncoder, type TgpuRoot } from 'typegpu';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import * as bindings from '../src/bindings.ts';
 import * as cameras from '../src/cameras.ts';
 import * as frames from '../src/frames.ts';
 import * as passes from '../src/passes.ts';
@@ -445,6 +446,29 @@ describe('a pass into layers', () => {
     pass.record(encoder, { layer: 2, drawings: [second] });
     pass.prepare(root.createCommandEncoder().beginComputePass(), first, 0);
     expect(prepared).toEqual(['second 2', 'first 0']);
+  });
+
+  it('binds its shared parts for the kernels that prepare its drawings', () => {
+    const { root } = recordingRoot();
+    const { hdr } = targets.create(root, size, { hdr: targets.HDR });
+    const tide = bindings
+      .layout({ height: { uniform: d.f32 } })
+      .bind({ height: root.createUniform(d.f32) });
+    const out = root.createMutable(d.f32);
+    const compute = tgpu.computeFn({ workgroupSize: [1] })(() => {
+      'use gpu';
+      out.$ = tide.$.height;
+    });
+    const pass = passes.create(root, { color: hdr, shared: [tide] });
+    pass.add((into) => {
+      const kernel = root.pipe(into.inject()).createComputePipeline({ compute });
+      return {
+        prepare: (kernels) => kernel.with(kernels).dispatchWorkgroups(1),
+        draw: () => {},
+        initAsync: async () => {},
+      };
+    });
+    expect(() => pass.record(root.createCommandEncoder())).not.toThrow();
   });
 });
 
