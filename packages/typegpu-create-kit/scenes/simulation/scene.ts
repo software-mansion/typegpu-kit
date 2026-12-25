@@ -86,6 +86,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       scene.record(frame);
     },
     destroy() {
+      scene.destroy();
       motes.destroy();
     },
   };
