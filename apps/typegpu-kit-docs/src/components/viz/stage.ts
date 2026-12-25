@@ -88,15 +88,14 @@ export function litStage(root: TgpuRoot, surface: Surface, options: LitStageOpti
 
     /** Passes through the stage's camera, lit by `light`. A new lighting needs new passes. */
     lit(light: Injectable) {
-      return passes
-        .create(root, {
-          color: screen.color,
-          depth: screen.depth,
-          camera: view,
-          clearColor: [...clear],
-          ...(resolved && { resolve: resolved.hdr }),
-        })
-        .beneath(light.inject());
+      return passes.create(root, {
+        color: screen.color,
+        depth: screen.depth,
+        camera: view,
+        fills: [light],
+        clearColor: [...clear],
+        ...(resolved && { resolve: resolved.hdr }),
+      });
     },
 
     /** Records the glow, if any, and draws the finish onto the surface. */

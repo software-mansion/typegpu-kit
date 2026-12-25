@@ -220,7 +220,7 @@ describe('the drawings of a pass', () => {
     pass.record(encoder);
     pass.destroy();
     pass.destroy();
-    expect(calls).toEqual(['free b', 'a', 'c', 'free a', 'free c']);
+    expect(calls).toEqual(['free b', 'a', 'free a', 'free c']);
     expect(log.events.filter((event) => event === 'begin-render')).toHaveLength(3);
   });
 
@@ -327,21 +327,23 @@ describe('a pass into layers', () => {
 });
 
 describe('the attachments of a pass', () => {
-  it('clears each target with its own colour, or keeps what they hold', () => {
+  it('clears each target with its own colour of the moment, or keeps what they hold', () => {
     const { root } = recordingRoot();
+    const horizon: [number, number, number, number] = [0, 0, 0, 1];
     const { hdr, mask } = targets.create(root, size, { hdr: targets.HDR, mask: targets.HDR });
     const pass = passes.create(root, {
       color: hdr,
-      clearColor: [1, 0, 0, 1],
+      clearColor: horizon,
       outputs: { mask: { target: mask, clearColor: [0, 1, 0, 1] } },
     });
     const { encoder, descriptors } = watch();
+    horizon[0] = 1;
     pass.begin(encoder).end();
     pass.begin(encoder, { clear: false }).end();
     expect(descriptors.map((each) => [...each.colorAttachments])).toMatchObject([
       [
-        { view: hdr.view, loadOp: 'clear', clearValue: { r: 1, g: 0, b: 0, a: 1 } },
-        { view: mask.view, loadOp: 'clear', clearValue: { r: 0, g: 1, b: 0, a: 1 } },
+        { view: hdr.view, loadOp: 'clear', clearValue: [1, 0, 0, 1] },
+        { view: mask.view, loadOp: 'clear', clearValue: [0, 1, 0, 1] },
       ],
       [{ loadOp: 'load' }, { loadOp: 'load' }],
     ]);

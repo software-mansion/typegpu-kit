@@ -1,6 +1,6 @@
 import { d, std, tgpu, type TgpuFragmentFn, type TgpuVertexFn } from 'typegpu';
 import * as history from './history.ts';
-import type { PassState, Pixel, Plan, Shaders, VertexStruct } from './passes.ts';
+import type { ClearColor, PassState, Pixel, Plan, Shaders, VertexStruct } from './passes.ts';
 
 /** One colour attachment, as a drawing's stages write it. */
 export interface Channel {
@@ -8,7 +8,7 @@ export interface Channel {
   readonly format: GPUTextureFormat;
   readonly blend?: GPUBlendState | undefined;
   /** What the target holds where nothing drew. */
-  readonly clear: GPUColorDict;
+  readonly clear: ClearColor;
   /** Absent for `color` and `motion`, and for outputs only native pipelines write. */
   readonly write?: ((color: never, vertex: never) => unknown) | undefined;
 }
@@ -81,8 +81,7 @@ export function stagesOf<V extends VertexStruct, P extends Pixel>(
   const extras = channels
     .filter(({ key }) => key !== 'color' && !(moving && key === 'motion'))
     .map(({ key, format, clear, write }) => {
-      const { r, g, b, a } = clear;
-      const cleared = schemaOf(format)(r, g, b, a);
+      const cleared = schemaOf(format)(...clear);
       const clears = () => {
         'use gpu';
         return cleared;
@@ -117,8 +116,8 @@ export function stagesOf<V extends VertexStruct, P extends Pixel>(
     'use gpu';
     const corner = here(input.vertexIndex, input.instanceIndex);
     const out = Out();
-    out.position = std.copy(corner.position);
     if (jitter !== undefined) out.position = jitter(corner.position);
+    else out.position = std.copy(corner.position);
     for (const key of tgpu.unroll(own)) out[key] = std.copy((corner as Record<string, never>)[key]);
     if (moving) {
       // Motion goes without the jitter, which would show as movement

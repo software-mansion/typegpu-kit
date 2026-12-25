@@ -197,7 +197,7 @@ export type Rendered = Produces<FloatTexture> & {
 };
 
 export interface Surface extends SizeSource, Disposable {
-    readonly format: GPUTextureFormat;
+    readonly format: ColorFormat;
     readonly width: number;
     readonly height: number;
     readonly pixelRatio: number;

@@ -112,14 +112,6 @@ export const repo: Workspace = {
   vendored: ['./geometry'],
   overrides: repoOverrides,
   notes: {
-    'kit/passes': {
-      'Description.out': {
-        doc: 'Holds the fragment output schema of `color` and of each extra output, for the `out` of a pipeline of your own. A description of depth alone has no fragment output and leaves it out.',
-      },
-      'Description.state': {
-        doc: 'Holds the multisample, depth and colour target state for a pipeline of your own.',
-      },
-    },
     'kit/lists': {
       'ScanOptions.span': { doc: 'Needs `alive`.' },
       'Scan.group': { doc: 'With `draws`, it draws the group too.' },

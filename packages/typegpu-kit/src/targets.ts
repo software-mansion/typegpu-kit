@@ -97,6 +97,11 @@ interface StorageOnly extends Omit<Stored, 'render' | 'samples' | 'transient'> {
 export type PersistentSpec = Unstored | Stored | StorageOnly;
 export type Spec = PersistentSpec | Transient;
 
+/** Formats a depth attachment can have. */
+export type DepthFormat = Extract<GPUTextureFormat, `depth${string}` | 'stencil8'>;
+/** Formats a colour attachment can have. */
+export type ColorFormat = Exclude<GPUTextureFormat, DepthFormat>;
+
 export const HDR = { format: 'rgba16float', sampled: true } as const;
 export const DEPTH = { format: 'depth24plus', sampled: true } as const;
 
@@ -117,7 +122,7 @@ export interface SizeSource {
  */
 export interface Surface extends SizeSource, Disposable {
   /** Reports the format of its textures, which pipelines that draw into it target. */
-  readonly format: GPUTextureFormat;
+  readonly format: ColorFormat;
   /** Reports the drawing-buffer size in pixels. */
   readonly width: number;
   /** Reports the drawing-buffer height in pixels. */
@@ -200,13 +205,15 @@ export type FloatTexture = TgpuTexture<{
 }> &
   SampledFlag;
 
-type DepthFormat = 'depth16unorm' | 'depth24plus' | 'depth32float';
-
 /**
  * This type accepts a sampled depth target without stencil, using `depth16unorm`, `depth24plus`
  * or `depth32float`, as the modules that read depth take it.
  */
-export type Depth = TgpuTexture<{ size: readonly number[]; format: DepthFormat; sampleCount?: 1 }> &
+export type Depth = TgpuTexture<{
+  size: readonly number[];
+  format: 'depth16unorm' | 'depth24plus' | 'depth32float';
+  sampleCount?: 1;
+}> &
   SampledFlag;
 
 export type Rendered = Produces<FloatTexture> & { readonly region?: SizeSource | undefined };

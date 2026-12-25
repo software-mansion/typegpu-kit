@@ -10,8 +10,8 @@
  * @binds 1 uniform: `passes.layer`, the layer drawn, in a pipeline of a pass into layers that
  * reads it
  * @binds 1 uniform: `passes.viewport`, the drawn region, in a pipeline that reads it
- * @owns a pipeline or more per drawing, a uniform and a bind group per layer with several layers,
- * a viewport uniform when read, a bind group for `shared`
+ * @owns drawing pipelines, a uniform and a bind group per layer with several layers, a viewport
+ * uniform when read, bindings with shared parts
  * @records One render pass per active layer, with the shared group bound when there is one.
  */
 import {
@@ -35,16 +35,12 @@ import { freeEach } from './owned.ts';
 import { stagesOf, type Channel } from './passShaders.ts';
 import * as pipelines from './pipelines.ts';
 import { opening, untimedFrame, type Timed } from './profiler.ts';
-import type { Attachable, SizeSource, Surface } from './targets.ts';
+import type { Attachable, ColorFormat, DepthFormat, SizeSource, Surface } from './targets.ts';
 
 export { reversed };
 
 export type VertexStruct = d.WgslStruct<{ position: d.Vec4f }>;
 
-/** Formats a colour attachment can have. */
-export type ColorFormat = Exclude<GPUTextureFormat, DepthFormat>;
-/** Formats a depth attachment can have. */
-export type DepthFormat = Extract<GPUTextureFormat, `depth${string}` | 'stencil8'>;
 export type Screen = Pick<Surface, 'format' | 'view'> &
   SizeSource & { readonly output?: undefined };
 export type ColorTarget = Attachable<ColorFormat>;
@@ -75,7 +71,7 @@ export interface Plan<O extends Outputs = Outputs> {
   readonly color?: ColorTarget | Screen;
   /** Resolves a multisampled `color` into this target or surface. Default none. */
   readonly resolve?: ColorTarget | Screen;
-  /** Sets the colour where nothing draws. Default transparent black. */
+  /** Sets the colour where nothing draws, as the pass opens. Default transparent black. */
   readonly clearColor?: ClearColor;
   /** Sets the target that drawings test and write their depth in. Default none. */
   readonly depth?: DepthTarget;
@@ -148,7 +144,7 @@ export interface Shaders<V extends VertexStruct = VertexStruct, P extends Pixel 
    */
   readonly cutout?: (vertex: d.Infer<V>) => boolean;
   /**
-   * Returns the depth of a pixel in place of the rasterised depth, such as an impostor's.
+   * Returns the depth of a pixel, such as an impostor's. Default the rasterised depth.
    * @gpu
    */
   readonly depthOf?: (pixel: P) => number;
@@ -188,9 +184,15 @@ export interface DrawingOptions<
 > extends Shaders<V, P> {
   /** Binds these indices to the pipeline. Default none. */
   readonly indices?: TgpuBuffer<d.BaseData> & IndexFlag;
-  /** Records the draw. The pass has set the pipeline. */
+  /**
+   * Records the draw. The pass has set the pipeline.
+   * @cpu
+   */
   draw(pass: TgpuRenderCommands): void;
-  /** Compiles what the draw needs beside the pipeline, such as kernels. Default nothing. */
+  /**
+   * Compiles what the draw needs beside the pipeline, such as kernels. Default nothing.
+   * @cpu
+   */
   initAsync?(compile?: pipelines.Compile): Promise<void>;
 }
 
@@ -247,9 +249,9 @@ export interface Pass<O extends Outputs = Outputs> extends Injectable, Disposabl
   /** Builds a pipeline that writes the pass's targets. Drawings with several call it for each. */
   pipeline<V extends VertexStruct, P extends Pixel>(shaders: Shaders<V, P>): TgpuRenderPipeline;
   /**
-   * Builds drawings for this pass, which `record` draws in the order added. Each is built once,
-   * and one that `record` or `draw` meets first is built there, which holds the frame until it
-   * compiles.
+   * Builds drawings for this pass, which `record` draws in the order added. One that `draw` or a
+   * `record` with `drawings` meets first is built there and kept, which holds the frame until it
+   * compiles, so hold your drawings rather than make them in a frame.
    */
   add(...drawings: ((pass: Pass<O>) => Drawn)[]): void;
   /** Frees what a drawing made for this pass, and leaves it out of `record`. */
@@ -385,8 +387,8 @@ function channelsOf(plan: Plan) {
           readonly target: ColorTarget | Screen;
         },
     ) => {
-      const { key, target, resolve, write, blend, clearColor: [r, g, b, a] = [0, 0, 0, 0] } = each;
-      return { key, target, resolve, write, blend, format: target.format, clear: { r, g, b, a } };
+      const { key, target, resolve, write, blend, clearColor: clear = [0, 0, 0, 0] } = each;
+      return { key, target, resolve, write, blend, format: target.format, clear };
     },
   );
 }
@@ -473,6 +475,7 @@ export function create<const O extends Outputs = Record<never, never>>(
       .with(reversed, backwards);
 
   const drawn = new Map<Drawing, Drawn>();
+  const added = new Map<Drawing, Drawn>();
   const drawnBy = (drawing: Drawing) => {
     let made = drawn.get(drawing);
     if (!made) drawn.set(drawing, (made = drawing(pass as unknown as Pass)));
@@ -481,6 +484,7 @@ export function create<const O extends Outputs = Record<never, never>>(
   const free = (drawing: Drawing) => {
     const made = drawn.get(drawing);
     drawn.delete(drawing);
+    added.delete(drawing);
     made?.destroy?.();
   };
   const destroy = () => freeEach([...drawn.keys()].map((drawing) => () => free(drawing)));
@@ -554,7 +558,9 @@ export function create<const O extends Outputs = Record<never, never>>(
       return shaders.label === undefined ? made : made.$name(shaders.label);
     },
 
-    add: (...drawings) => drawings.forEach((drawing) => drawnBy(drawing as Drawing)),
+    add(...drawings) {
+      for (const drawing of drawings as Drawing[]) added.set(drawing, drawnBy(drawing));
+    },
     remove: (drawing) => free(drawing as Drawing),
 
     async initAsync(compile = pipelines.compile) {
@@ -585,7 +591,7 @@ export function create<const O extends Outputs = Record<never, never>>(
         const timed = timestampWrites && opening(timestampWrites, at === first, at === last);
         const begun = open(target, clear, at, timed);
         if (drawings) for (const each of drawings) drawnBy(each as Drawing).draw(begun, at);
-        else for (const each of drawn.values()) each.draw(begun, at);
+        else for (const each of added.values()) each.draw(begun, at);
         begun.end();
       }
     },

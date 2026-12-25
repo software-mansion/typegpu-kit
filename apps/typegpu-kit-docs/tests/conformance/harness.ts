@@ -1,4 +1,4 @@
-import type { Frame, Surface } from '@typegpu/kit';
+import type { Frame, Surface, targets } from '@typegpu/kit';
 import type { RecordingCounts } from '@typegpu/kit/testing';
 import type { TgpuRoot } from 'typegpu';
 import type { GpuObject, ModuleContract } from '../../src/contracts/contract.ts';
@@ -14,7 +14,7 @@ export interface Instance {
 
 /**
  * Runs `make`, and leaves what it creates out of the module's counts: what another module owns,
- * such as the pipeline a description builds in `add`, which `drawn.initAsync()` compiles.
+ * such as the pipeline a pass builds in `add`, which its `initAsync` compiles.
  */
 export type Others = <T>(make: () => T) => T;
 
@@ -32,6 +32,11 @@ export interface Fixture {
 
 // A second factory in a module gets its own measurement under `kit/module.factory`.
 export type Fixtures = Record<string, Fixture>;
+
+/** Makes targets now, which their first read would make, and count as the module's that reads. */
+export const made = (screen: Record<string, unknown>) => {
+  for (const target of Object.values(screen)) (target as targets.Target).output;
+};
 
 /** The GPU objects `@owns` counts, as the recording log names them. */
 export const counted = [

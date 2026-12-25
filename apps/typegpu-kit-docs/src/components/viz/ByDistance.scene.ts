@@ -74,14 +74,12 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
   const stage = litStage(root, surface, {
     camera: { target: [0, 0, 0], distance: 38, pitch: 1.1, yaw: 0.3 },
   });
-  const { view, screen, final } = stage;
+  const { view, final } = stage;
   const eye = cameras.custom(root);
   const lookAt = mat4.create();
   const lens = mat4.perspective(0.8, 1, 0.1, 100);
 
   const scene = stage.lit(light);
-
-  const marked = scene.add(props.renderer());
 
   /** The two renderers, near spheres and far boxes, handing over across `fade` metres. */
   const rangesOf = (fade: number) => {
@@ -97,10 +95,12 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
       fade,
       eye,
     });
-    return { renderers: [near, far], drawn: [scene.add(near), scene.add(far)] };
+    scene.add(near, far);
+    return [near, far];
   };
 
   let ranges = rangesOf(options.fade ?? 2);
+  scene.add(props.renderer());
   let angle = 0;
 
   /** Places the eye on its walk, and its marker with it. */
@@ -119,26 +119,22 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
   return {
     /** Hands over across `fade` metres from now on, through renderers made for it. */
     fade(fade: Fade) {
-      for (const drawn of ranges.drawn) drawn.destroy();
+      for (const renderer of ranges) scene.remove(renderer);
       ranges = rangesOf(fade);
     },
 
     frame(frame: Frame) {
       walk(frame.dt);
       view.update(frame.dt);
-      screen.fit();
       trees.flush();
       cards.flush();
       props.flush();
 
       const culling = frame.encoder.beginComputePass();
-      for (const renderer of ranges.renderers) renderer.cull(culling);
+      for (const renderer of ranges) renderer.cull(culling);
       culling.end();
 
-      const pass = scene.begin(frame);
-      for (const drawn of ranges.drawn) drawn.draw(pass);
-      marked.draw(pass);
-      pass.end();
+      scene.record(frame);
       stage.present(frame);
     },
 

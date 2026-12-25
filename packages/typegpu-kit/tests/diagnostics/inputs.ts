@@ -1,15 +1,5 @@
 import type { TgpuRoot } from 'typegpu';
-import {
-  ao,
-  bloom,
-  cameras,
-  dof,
-  finish,
-  particles,
-  post,
-  taa,
-  targets,
-} from '../../src/index.ts';
+import { ao, bloom, cameras, dof, finish, particles, post, taa, targets } from '../../src/index.ts';
 
 declare const root: TgpuRoot;
 const size = { width: 16, height: 16 };
