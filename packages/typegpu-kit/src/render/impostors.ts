@@ -580,7 +580,7 @@ export function create(
   const partBuffer = root
     .createBuffer(
       d.arrayOf(PieceData, pieces.length * phaseCount),
-      Array.from({ length: phaseCount }, (_, phase) =>
+      Array.from({ length: phaseCount }, (_, shot) =>
         pieces.map((piece) => {
           const { position = [0, 0, 0], rotation = [0, 0, 0, 1], scale = 1 } = piece;
           const sizes = typeof scale === 'number' ? [scale, scale, scale] : scale;
@@ -592,7 +592,7 @@ export function create(
             rotation: d.vec4f(...rotation),
             color: d.vec3f(...color),
             opacity: piece.mesh.material.opacity,
-            pose: (typeof piece.pose === 'object' ? piece.pose[phase] : piece.pose) ?? 0,
+            pose: (typeof piece.pose === 'object' ? piece.pose[shot] : piece.pose) ?? 0,
             vertices: piece.mesh.vertexCount,
             firstVertex: piece.mesh.baseVertex,
             posed: piece.pose === undefined ? 0 : 1,
@@ -731,8 +731,8 @@ export function create(
   })(({ vertexIndex, instanceIndex }) => {
     'use gpu';
     const layer = std.intdiv(instanceIndex, d.u32(pieces.length));
-    const phase = std.intdiv(layer, subjectShape.$.views * subjectShape.$.views);
-    const piece = phase * pieces.length + (instanceIndex % pieces.length);
+    const shot = std.intdiv(layer, subjectShape.$.views * subjectShape.$.views);
+    const piece = shot * pieces.length + (instanceIndex % pieces.length);
     const view = layer % (subjectShape.$.views * subjectShape.$.views);
     const cell = d.vec2f(
       d.f32(view % subjectShape.$.views),
