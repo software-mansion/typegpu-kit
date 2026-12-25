@@ -292,11 +292,9 @@ const alive = (i: number) => {
   const sees = cameras.sees(cameras.current.$, rocks.gpu.position(i), rocks.gpu.size(i));
   return rocks.gpu.alive(i) && sees;
 };
-const seen = lists.create(root, {
-  ...rocks.live(),
-  alive: tgpu.fn(alive).pipe(view.inject()),
-  draws: [mesh],
-});
+const inView = { ...rocks.live(), alive: tgpu.fn(alive).pipe(view.inject()) };
+const live = lists.create(root, inView, { draws: [mesh] });
+const [seen] = live.groups;
 
 const Corner = d.struct({ position: d.vec4f, normal: d.vec3f });
 const drawn = scene.add({
@@ -305,7 +303,7 @@ const drawn = scene.add({
   inject: () => pool.inject(),
   at: (vertexIndex, instanceIndex) => {
     'use gpu';
-    const row = seen.slot(0, instanceIndex);
+    const row = seen.slot(instanceIndex);
     const vertex = meshPool.vertexAt(vertexIndex);
     const world = vertex.position * rocks.gpu.size(row) + rocks.gpu.position(row);
     return Corner({ position: cameras.toClip(world), normal: vertex.normal });
@@ -314,12 +312,11 @@ const drawn = scene.add({
     'use gpu';
     return d.vec4f(corner.normal * 0.5 + 0.5, 1);
   },
-  draw: (pass) => seen.draw(pass, 0),
+  draw: (pass) => seen.draw(pass),
 });
 
-rocks.flush();
 const compute = frame.encoder.beginComputePass();
-seen.compact(compute);
+live.compact(compute); // uploads the rocks that changed, then lists those in view
 compute.end();
 scene.record(frame, drawn);
 ```
