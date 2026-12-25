@@ -163,16 +163,16 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     capacity: LAMPS,
     defaults: { ...lighting.WHITE_SPOT, range: 8 },
   });
+  const lampShadow = lighting.pointShadow(root, lamps, {
+    resizable: true,
+    count: 4,
+    filter: 9,
+    enabled: () => values.shadows,
+  });
   const light = lighting.create(root, {
     settings: MOON,
-    points: { table: lamps },
+    lights: [lighting.points(lamps, { shadow: lampShadow })],
     shadow: { eye: view, cascades: 2, far: 40, size: 1024 },
-    pointShadow: {
-      resizable: true,
-      count: 4,
-      filter: 9,
-      enabled: () => values.shadows,
-    },
   });
   const aa = taa.create(root, {
     source: screen.hdr,
@@ -189,7 +189,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       camera: view,
       outputs: { motion: { target: screen.motion, write: taa.motion } },
       jitter: aa.jitter,
-      shared: [light.pointShadow.part],
+      shared: [lampShadow.part],
     })
     .beneath(light.inject());
 
@@ -218,7 +218,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     const spot = aim && cone ? { aim, cone: lighting.cone(cone[0], cone[1]) } : {};
     lamps.add({ position, color, intensity, range, ...spot });
   }
-  light.pointShadow.cast([lantern, blaze, ...signs]);
+  lampShadow.cast([lantern, blaze, ...signs]);
 
   // The sky fills what the market leaves, before the fire and rain blend over it
   const solid = market.solid.renderer();
@@ -232,7 +232,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     scene.add(rain.drawing),
   ];
   const moonCast = [light.shadow.add(solid), light.shadow.add(people.renderer)];
-  const lampCast = [light.pointShadow.add(solid), light.pointShadow.add(people.renderer)];
+  const lampCast = [lampShadow.add(solid), lampShadow.add(people.renderer)];
 
   // The potions are in focus at the start, and a tap pulls the focus to what it lands on
   const eye = cameras.eyeOf(view.goal, vec3.create());
@@ -259,7 +259,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   await Promise.all([
     market.ready,
     people.ready,
-    pipelines.compile([light, aa, scene, people, blur, glow, final], options),
+    pipelines.compile([light, lampShadow, aa, scene, people, blur, glow, final], options),
   ]);
 
   const settings: Settings<typeof values> = {
@@ -274,7 +274,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       aperture: { label: 'aperture (m)', min: 0.02, max: 0.6, step: 0.01 },
     },
     write() {
-      light.pointShadow.setSize(values.map);
+      lampShadow.setSize(values.map);
       blur.settings.patch({ aperture: values.aperture });
     },
   };
@@ -340,7 +340,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
 
       screen.fit();
       light.shadow.record(frame, moonCast);
-      light.pointShadow.record(frame, lampCast);
+      lampShadow.record(frame, lampCast);
       scene.record(frame, drawn);
       aa.record(frame);
       blur.record(frame);
@@ -349,7 +349,19 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     },
 
     destroy() {
-      for (const made of [screen, lamps, light, aa, market, people, rain, fire, blur, glow])
+      for (const made of [
+        screen,
+        lamps,
+        lampShadow,
+        light,
+        aa,
+        market,
+        people,
+        rain,
+        fire,
+        blur,
+        glow,
+      ])
         made.destroy();
     },
   };

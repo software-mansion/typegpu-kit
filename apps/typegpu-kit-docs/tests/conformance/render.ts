@@ -211,7 +211,10 @@ export const fixtures: Fixtures = {
       const lamp = lamps.add({ position: [0, 1, 0] });
       return {
         create: () => {
-          const light = lighting.create(root, { shadow: { size: 64 }, points: { table: lamps } });
+          const light = lighting.create(root, {
+            shadow: { size: 64 },
+            lights: [lighting.points(lamps)],
+          });
           // What a pipeline that shades binds of it.
           root.unwrap(light.settings.buffer);
           return {

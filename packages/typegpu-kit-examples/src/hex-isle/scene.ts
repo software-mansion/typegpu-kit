@@ -78,7 +78,10 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     capacity: 16,
     defaults: { ...lighting.WHITE },
   });
-  const light = lighting.create(root, { points: { table: houses }, shadow: { extent: 26 } });
+  const light = lighting.create(root, {
+    lights: [lighting.points(houses)],
+    shadow: { extent: 26 },
+  });
   // `daylight` updates the horizon clear colour in place
   const scene = passes
     .create(root, {

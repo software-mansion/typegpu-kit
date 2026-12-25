@@ -136,7 +136,7 @@ export function createFrame(root: TgpuRoot, screen: Screen, view: cameras.View, 
   const light = lighting.create(root, { // [lit]
     settings: { ...LIT, sunDirection }, // [lit]
     shadow, // [shadow]
-    points: { light: lamps.light, candidates: cells.candidates }, // [grid,lit]
+    lights: [lighting.points(lamps, { candidates: cells.candidates })], // [grid,lit]
   }); // [lit]
   // #endregion
 

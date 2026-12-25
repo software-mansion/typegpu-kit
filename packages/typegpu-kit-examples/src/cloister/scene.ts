@@ -145,17 +145,17 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     capacity: LANTERNS.length,
     defaults: { ...lighting.WHITE },
   });
+  const lampShadow = lighting.pointShadow(root, lamps, {
+    count: LANTERNS.length,
+    filter: 9,
+    enabled: () => values.shadows,
+  });
   const light = lighting.create(root, {
     settings: DUSK,
-    points: { table: lamps },
-    pointShadow: {
-      count: LANTERNS.length,
-      filter: 9,
-      enabled: () => values.shadows,
-    },
+    lights: [lighting.points(lamps, { shadow: lampShadow })],
   });
   const flames = LANTERNS.map((position) => lamps.add({ position, ...LANTERN }));
-  light.pointShadow.cast(flames);
+  lampShadow.cast(flames);
 
   const aa = taa.create(root, {
     source: screen.hdr,
@@ -185,7 +185,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     scene.add(glass.renderer().pipe(show)),
     scene.add(environment.background(sky)),
   ];
-  const cast = [light.pointShadow.add(stone)];
+  const cast = [lampShadow.add(stone)];
 
   const glow = bloom.create(root, { source: aa, settings: BLOOM });
   const final = finish.create(root, {
@@ -199,7 +199,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   await Promise.all([
     masonry.ready,
     lanterns.ready,
-    pipelines.compile([light, aa, scene, glow, final], options),
+    pipelines.compile([light, lampShadow, aa, scene, glow, final], options),
   ]);
 
   const settings: Settings<typeof values> = {
@@ -236,7 +236,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       glass.flush();
 
       screen.fit();
-      light.pointShadow.record(frame, cast, STILL);
+      lampShadow.record(frame, cast, STILL);
       scene.record(frame, drawn);
       aa.record(frame);
       glow.record(frame);
@@ -244,7 +244,8 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     },
 
     destroy() {
-      for (const made of [screen, pool, walls, glass, lamps, light, aa, glow]) made.destroy();
+      for (const made of [screen, pool, walls, glass, lamps, lampShadow, light, aa, glow])
+        made.destroy();
     },
   };
 }

@@ -183,6 +183,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     capacity: 2,
     defaults: { ...lighting.WHITE_SPOT },
   });
+  const lampShadow = lighting.pointShadow(root, lamps, { size: 1024 });
   const light = lighting.create(root, {
     settings: {
       sunDirection: [0.6, 0.5, 0.6],
@@ -197,8 +198,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     shading: {
       attenuation: softShadow,
     },
-    points: { table: lamps },
-    pointShadow: { count: 1, filter: 4, size: 1024 },
+    lights: [lighting.points(lamps, { shadow: lampShadow })],
   });
   const scene = passes
     .create(root, {
@@ -233,7 +233,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   const painted = instances.create(root, pool, { kind: Painted, capacity: BLOCKS.length });
   const drawings = [renderer, painted.renderer(), ...bench.drawings];
   const shown = drawings.map((drawing) => scene.add(drawing));
-  const casters = drawings.map((drawing) => light.pointShadow.add(drawing));
+  const casters = drawings.map((drawing) => lampShadow.add(drawing));
   const shapes = drawings.map((drawing) => prepass.add(drawing));
   const lamp = lamps.add({
     ...bench.lamp,
@@ -249,7 +249,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     intensity: 14,
     range: 30,
   });
-  light.pointShadow.cast([lamp]);
+  lampShadow.cast([lamp]);
   lamps.flush();
 
   const boxes = BLOCKS.map(([colour], i) =>
@@ -311,7 +311,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   /** Smooths what MSAA leaves stepped: edges of the glowing ring, the bulb and bright highlights. */
   const smooth = post.fxaa(root, { format: surface.format, source: screen.ldr });
 
-  await pipelines.compile([prepass, occlusion, light, scene, glow, final, smooth]);
+  await pipelines.compile([prepass, occlusion, light, lampShadow, scene, glow, final, smooth]);
 
   const values = {
     /** Maximum joint speed in radians per second. */
@@ -461,7 +461,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
 
       things.flush();
       painted.flush();
-      light.pointShadow.record(frame, casters);
+      lampShadow.record(frame, casters);
       prepass.record(frame, shapes);
       occlusion.record(frame);
       scene.record(frame, shown);
@@ -476,6 +476,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
         early,
         occlusion,
         lamps,
+        lampShadow,
         light,
         pool,
         things,

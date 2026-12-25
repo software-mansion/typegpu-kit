@@ -330,12 +330,7 @@ export function fitSlices(input: CascadeFitInput, places: CascadePlace[]): boole
  * Creates the sun's shadow pass and the injection that fills its shading resources. `sunward`
  * views the sun direction in the settings' CPU copy, which `record` follows when it changes.
  */
-export function createShadow(
-  root: TgpuRoot,
-  options: ShadowOptions,
-  sunward: Float32Array,
-  sampler: ReturnType<typeof comparison>,
-) {
+export function createShadow(root: TgpuRoot, options: ShadowOptions, sunward: Float32Array) {
   const { size = 2048, filter = 4, lift = 1, eye, fit = fitSlices, cascades = 1 } = options;
   checkFilter(filter, lift);
   if (!eye && (options.cascades ?? options.far ?? options.splits ?? options.fit) !== undefined) {
@@ -460,6 +455,7 @@ export function createShadow(
     place,
   });
   const shape = { side: Math.sqrt(filter), lift, cascades };
+  const sampler = comparison(root);
   const inject: Inject = (cfg) =>
     cfg
       .with(shadowShape, shape)

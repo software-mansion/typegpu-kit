@@ -199,7 +199,7 @@ const spark = (color: d.v3f, local: d.v2f) => {
   return d.vec4f(color * (std.exp(-r2 * 14) + std.exp(-r2 * 4) * 0.2), 0);
 };
 
-/** Flashes, each a point light for `lighting.create`'s `points.light`. */
+/** Flashes, each a point light for `lighting.points`. */
 export type Flashes = ReturnType<typeof createFlashes>;
 
 export const FIREWORKS = { wind: 1.4, light: 1, smoke: 1 };
@@ -247,7 +247,7 @@ export function createFlashes(root: TgpuRoot, options: { step: number }) {
       flashes.destroy();
     },
     brightness,
-    /** Flash lights for `lighting.create`'s `points.light`. */
+    /** Flash lights for `lighting.points`. */
     light: lightOf,
   };
 }
