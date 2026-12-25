@@ -45,7 +45,7 @@ Look up each feature here before writing it. Each line names its modules and a f
   - Lamps, headlights, many small lights and custom `lighting.local`: `lighting` points; [night-market](../../docs/examples/night-market/), [dark scenes](../../docs/recipes/dark-scenes.md).
   - Screens, windows, softboxes and other glowing rectangles, with soft shadows from up to 4: `areaLights` beside `lighting`, on `ao.normal`'s prepass; [area-lights](../../docs/examples/area-lights/).
   - Pure GPU shading helpers (`octEncode`, `octDecode`, `reconstructWorldPos`, `ggx`): `shading`; [shading](../../docs/kit/shading.md).
-  - A lighting hook for only the renderers that read it: `renderer.pipe((cfg) => cfg.with(shading.fog, fog))`.
+  - A lighting hook for only the renderers that read it: `renderer({ fills: [(cfg) => cfg.with(shading.fog, fog)] })`.
   - Depth of field: `dof`, or `dof.gather` folded into `finish.create` via `beforeTone`; [a single final pass](../../docs/kit/dof.md#a-single-final-pass), [hex-isle](../../docs/examples/hex-isle/).
   - Water: [fireworks/lake.ts](../../docs/examples/fireworks/lake.ts).
 - Things in the scene
@@ -69,7 +69,7 @@ Look up each feature here before writing it. Each line names its modules and a f
   - Labels in the world and CPU text layout: `text` (`text.font`, `text.read`, `text.typesetter`); [star-map/label.ts](../../docs/examples/star-map/label.ts).
   - A font baked at build time: `bake` from `@typegpu/kit/fontBaker`; [baking a font](../../docs/kit/text.md#baking-a-font).
   - A mesh or shader of your own: `meshes` (`@typegpu/kit/geometry`) and [passes](../../docs/kit/passes.md).
-  - Native MRT pipelines with `out: pass.out` and `...pass.state`, or `depthTest` with sampled depth: [passes](../../docs/kit/passes.md).
+  - Pipelines of your own with `...pass.state`, or `depthReadOnly` with sampled depth: [passes](../../docs/kit/passes.md).
   - Flat target sets (`screen.hdr`, `hdr.$`, `targets.pair`), shared `bindings` and `images`: [targets](../../docs/kit/targets.md), [bindings](../../docs/kit/bindings.md).
   - A texture baked from a function of position: `images.baker`; [baker](../../docs/kit/images.md#baker).
   - A texture's mip levels and conservative odd-edge depth mips: `mipmaps`; [mipmaps](../../docs/kit/images.md#mipmaps).
@@ -147,12 +147,12 @@ A module others reuse borrows the root, asks for the smallest protocol (`Produce
 - Write kernels as `tgpu.computeFn` with `workgroupSize` and a bounds check, then `createComputePipeline` and `dispatchWorkgroups`, rather than guarded compute pipelines.
 - Your recording methods read `frame.encoder` on each call.
 - Factories allocate, `pipelines.compile` compiles (thread `compile` through `initAsync(compile)`), frames record.
-- Pass live textures as `Produces<T>` (`screen.hdr`, `pair.write`, `{ output: tex }`), never functions; call `screen.fit()` before `begin` or `record`.
+- Pass live textures as `Produces<T>` (`screen.hdr`, `pair.write`, `{ output: tex }`), never functions; hold the target, never its `output` or `view`, which a resize replaces.
 - Take randomness and noise from `@typegpu/noise` (`randf`, `perlin2d`, `perlin3d`); never hand-write a hash.
 - Store per-object values in buffers; captured constants create separate pipelines.
 - Split uniforms by update rate and write settings only when they change. Keep evolving state on the GPU.
 - An instance's members, such as `enemies.gpu`, `emit` or `add`, read it in any pipeline, two tables of one definition in one kernel. Pipe fills only into placeholders, hooks such as the camera and a definition's members: `root.pipe(module.inject())`, `passes.create(root, { color, depth, camera: view })`, `tgpu.fn(f).pipe(other.inject())`.
-- Describe scene outputs once with `passes.create(root, plan)`; use `out: pass.out` with `...pass.state` for native MRT pipelines, and `pass.without(pass.outputs.x)` for generated drawings.
+- Describe a pass once with `passes.create(root, plan)` and `add` drawings to it. A drawing's own `fills` win over the pass's. Use `...pass.state` for pipelines of your own, and `colorOnly` for a drawing that leaves motion and outputs alone.
 - Keep vertex-moving state in `history`, or give its table or instances `history: true`; outputs reading last frame's vertices use `history.previously`.
 - Read vertex-stage storage read-only: `buffer.as('readonly')`, table members like `boids.gpu.position(i)`, or `byStage(buffer)`.
 - For portability, use at most 8 storage and 12 uniform buffers per stage. The device may allow more.
