@@ -1,4 +1,4 @@
-import { frames, type Frame } from '@typegpu/kit';
+import { frames, scope, type Frame } from '@typegpu/kit';
 import { offscreenSurface, recordingRoot } from '@typegpu/kit/testing';
 import { describe, expect, it } from 'vitest';
 import { examples } from '../src/examples/examples.ts';
@@ -20,7 +20,8 @@ async function embedded(embed: Embed, texels?: number) {
   const surface = offscreenSurface(root, { width: 64, height: 40, format: 'bgra8unorm' });
   const target = offscreenSurface(root, { width: 32, height: 32, format: 'bgra8unorm' });
 
-  const built = await build(embed, root, surface, fromDisk);
+  const its = scope(root);
+  const built = await build(embed, its, surface, fromDisk);
   const { scene } = built;
   const lens = texels === undefined ? undefined : loupe.create(root, surface.format, texels);
   const loop = frames.create(root, (frame: Frame) => {
@@ -35,6 +36,7 @@ async function embedded(embed: Embed, texels?: number) {
     loop.destroy();
     lens?.destroy();
     scene.destroy?.();
+    its.destroy();
     target.destroy();
     surface.destroy();
   };

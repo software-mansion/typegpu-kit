@@ -52,6 +52,8 @@ frames.animate(loop, { surface }); // runs no frames while the surface is paused
   device without it, and so does a host that runs its scene off the JS thread.
 </Aside>
 
+{/* words: React Native, Expo, iOS, Android, component */}
+
 ## Hosting a scene
 
 <Module id="kit/host" was="scenes" />
@@ -95,7 +97,7 @@ function orbit({ scene }: Stage<Blockfall>, dx: number) {
 
 export function BlockfallScreen() {
   const [score, setScore] = useState<Score>();
-  const { canvas, scene, error } = useScene(blockfall, { onScore: setScore });
+  const { canvas, scene, error } = useScene(blockfall, { options: { onScore: setScore } });
   const send = scene?.send;
 
   const tap = useTapGesture({
@@ -125,7 +127,7 @@ Blockfall's `scene.ts` runs unchanged on the web. `blockfall` is a worklet calli
 <Rules>
 
 - **Worker** One per component, named after `createScene` and reused since worklets can't destroy runtimes, paced by `vsync` with the [timer floor](#what-it-costs) of [`runtimes.worker`](/kit/runtimes/).
-- **Device** The nearest `<GPUDeviceProvider>`'s, or one it requests with the adapter's `optionalFeatures` and destroys after the scene.
+- **Device** The nearest `<GPUDeviceProvider>`'s, or one it requests and destroys after the scene, with `indirect-first-instance` for culled instances and your `optionalFeatures` where the adapter has them. Give a provider's device the feature yourself.
 - **Errors** [`hosting.watch`](/kit/web/#a-host-of-your-own) on the JS thread releases the scene at the first device error or loss, which stops every scene on a shared device. Scheduled work stores its first error in `error`; a scene error stops frames, while a failing sent closure leaves them running.
 - **Restarting** Remount with a new `key`, or give it a new `<Canvas>`. After a provider's device is lost, remount the provider too. Teardown runs on the scene's runtime after any frame in flight, and a StrictMode remount starts after it.
 - **Resizing** Layout and `maxPixelRatio` resize the surface, `AppState` pauses it, and `paused` stops a canvas scrolled away, asking the display for no frames.
@@ -136,10 +138,10 @@ Blockfall's `scene.ts` runs unchanged on the web. `blockfall` is a worklet calli
 
 ### Where it runs
 
-The third argument's `on` takes `'worker'`, `'ui'`, `'js'` or a runtime of your own, with the same scene code:
+`on` takes `'worker'`, `'ui'`, `'js'` or a runtime of your own, with the same scene code:
 
 ```tsx
-const { canvas, scene, error } = useScene(blockfall, { onScore: setScore }, { on: 'ui' });
+const { canvas, scene, error } = useScene(blockfall, { on: 'ui', options: { onScore: setScore } });
 ```
 
 `'worker'` keeps scene work off the UI, and a runtime of your own shares one worker. `'ui'` shares Reanimated's runtime, so long frames delay the UI, for shared values read in the same frame. `'js'` runs at most 60 Hz, needs no worklet wrapper and debugs in React Native DevTools.

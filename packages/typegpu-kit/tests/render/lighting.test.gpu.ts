@@ -6,6 +6,7 @@ import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { d, std, tgpu, type TgpuComputePipeline, type TgpuRoot } from 'typegpu';
 import { expect, it } from 'vitest';
 import { mat4 } from 'wgpu-matrix';
+import * as passes from '../../src/passes.ts';
 import * as lighting from '../../src/render/lighting.ts';
 import * as materials from '../../src/render/materials.ts';
 import * as shading from '../../src/render/shading.ts';
@@ -16,11 +17,11 @@ const up = d.vec3f(0, 1, 0);
 const white = materials.matte(d.vec3f(1));
 const dark = { sunIntensity: 0, skyTop: [0, 0, 0], skyBottom: [0, 0, 0] } as const;
 
-/** A table of white point lights, or spot lights aimed down, for `points.table`. */
+/** A table of white point lights, or spot lights aimed down, for `lighting.points`. */
 const pointsIn = (root: TgpuRoot, capacity: number) =>
-  table.create(root, lighting.PointLight, { capacity, defaults: { ...lighting.WHITE } });
+  table.create(root, lighting.PointLight, { capacity });
 const spotsIn = (root: TgpuRoot, capacity: number) =>
-  table.create(root, lighting.SpotLight, { capacity, defaults: { ...lighting.WHITE_SPOT } });
+  table.create(root, lighting.SpotLight, { capacity });
 
 /** Something to flush before each frame, such as a table of lights. */
 type Flushed = { flush(): void } | undefined;
@@ -35,7 +36,7 @@ const fromAbove = (root: TgpuRoot) => {
 /** An eye 2 above the ground looking down -z. */
 const lookingOut = (root: TgpuRoot) => {
   const eye = cameras.custom(root);
-  eye.write(mat4.lookAt([0, 2, 0], [0, 2, -1], [0, 1, 0]), mat4.perspective(0.8, 1, 0.1, 500));
+  eye.write(mat4.lookAt([2, 2, 0], [2, 2, -1], [0, 1, 0]), mat4.perspective(0.8, 1, 0.1, 500));
   return eye;
 };
 
@@ -119,8 +120,9 @@ it('lights a surface by the sun and the sky, as the CPU does', async () => {
   const facing = shading.Point({ position: d.vec3f(), normal: up, view: up, uv: zero, uv1: zero });
   const sun = shading.pbr(white, facing, up, d.vec3f(1)).x;
 
-  // The sky's diffuse light, plus Karis's reflectance for roughness 1 times the same light.
-  expect((await probe(root, lit)()).x).toBeCloseTo(sun + 0.2 + 0.0031, 3);
+  // What the surface reflects of the sky at roughness 1 is missing from its diffuse light.
+  const mirrored = shading.reflectance(d.vec3f(0.04), 1, 1).x;
+  expect((await probe(root, lit)()).x).toBeCloseTo(sun + 0.2, 3);
 
   // skyReflection multiplies the reflection alone.
   const bright = lighting.create(root, {
@@ -131,7 +133,7 @@ it('lights a surface by the sun and the sky, as the CPU does', async () => {
       skyReflection: 10,
     },
   });
-  expect((await probe(root, bright)()).x).toBeCloseTo(sun + 0.2 + 0.031, 3);
+  expect((await probe(root, bright)()).x).toBeCloseTo(sun + 0.2 * (1 + 9 * mirrored), 3);
 
   root.destroy();
 });
@@ -153,10 +155,10 @@ it('shades by the light around a point, darkening its reflection alone by the oc
   root.createComputePipeline({ compute: read }).dispatchWorkgroups(1);
   const [diffuse, reflected] = await out.read();
 
-  expect(diffuse!.x).toBeCloseTo(1, 5);
   const { roughness } = materials.matte(d.vec3f(0.5));
   const seen = shading.specularOcclusion(facing, 0.4, roughness);
   const weight = shading.reflectance(d.vec3f(0.04), roughness, facing).x;
+  expect(diffuse!.x).toBeCloseTo(1 - weight, 5);
   expect(seen).toBeLessThan(1);
   expect(reflected!.x).toBeCloseTo(2 * weight * seen, 5);
   root.destroy();
@@ -170,7 +172,7 @@ it('caps what shade returns at the largest half float, under a mirror sun and a 
   const glare = [...(await probe(root, sunny)(mirror))];
 
   const lamps = pointsIn(root, 1);
-  const near = lighting.create(root, { settings: dark, points: { table: lamps } });
+  const near = lighting.create(root, { settings: dark, lights: [lighting.points(lamps)] });
   lamps.add({ position: [0, 0.001, 0] });
   const close = [...(await probe(root, near, lamps)())];
 
@@ -187,7 +189,7 @@ it('turns point lights on and off without a new pipeline, reading a table it lea
   const light = lighting.create(root, {
     settings: dark,
     shading: { reflect: shading.lambert },
-    points: { table: lamps },
+    lights: [lighting.points(lamps)],
   });
   const shade = probe(root, light, lamps);
 
@@ -201,14 +203,13 @@ it('turns point lights on and off without a new pipeline, reading a table it lea
   lamps.add({ position: [0, 0, 0], intensity: 4, range: 10 });
   expect([...(await shade())]).toEqual([0, 0, 0]);
   // It reads a table made before it, which it leaves alive
-  expect('points' in light).toBe(false);
   light.destroy();
   expect(lamps.count).toBe(2);
   lamps.destroy();
   root.destroy();
 });
 
-/** The light in a slot of a `lighting.PointLight` table, for `points.light`. */
+/** The light in a slot of a `lighting.PointLight` table, for `lighting.points`. */
 const lampAt = (slot: number) => {
   'use gpu';
   return lighting.Light({
@@ -268,17 +269,14 @@ it('lights the same from a table, from a light function, and from the candidates
   });
 
   const lamps = table.create(root, lighting.PointLight, { capacity: LAMPS });
-  const rows = lamps.inject();
-  const cells = grid.create(root, {
-    capacity: LAMPS,
+  const cells = grid.create(root, lamps.live(), {
     low: d.vec3f(-9, 0, -9),
     size: d.vec3f(18, 3, 18),
     sight: SIGHT,
-    alive: lighting.PointLight.alive.pipe(rows),
-    position: lighting.PointLight.position.pipe(rows),
+    position: lamps.gpu.position,
   });
 
-  const candidates: grid.Candidates = cells.candidates();
+  const { candidates } = cells;
   const everySlot = (_position: d.v3f, _r: number) => {
     'use gpu';
     return lighting.Span({ first: 0, count: LAMPS });
@@ -292,12 +290,14 @@ it('lights the same from a table, from a light function, and from the candidates
     },
   };
 
-  const lampLight = tgpu.fn(lampAt).pipe(rows);
+  const lampLight = tgpu.fn(lampAt).pipe(lamps.inject());
+  const lit = (lights: lighting.Lights) =>
+    lighting.create(root, { settings: dark, lights: [lights] });
   const lightings = {
-    table: lighting.create(root, { settings: dark, points: { table: lamps } }),
-    listed: lighting.create(root, { settings: dark, points: { table: lamps, candidates: listed } }),
-    light: lighting.create(root, { settings: dark, points: { count: LAMPS, light: lampLight } }),
-    cells: lighting.create(root, { settings: dark, points: { light: lampLight, candidates } }),
+    table: lit(lighting.points(lamps)),
+    listed: lit(lighting.points(lamps, { candidates: listed })),
+    light: lit(lighting.points({ count: LAMPS, light: lampLight })),
+    cells: lit(lighting.points({ light: lampLight }, { candidates })),
   };
   for (const input of inputs) lamps.add(input);
   // A bright light of range 0 among them, which lights nothing.
@@ -463,7 +463,7 @@ it('shades from the cascade that holds each point, sharp near the eye and out to
     d.arrayOf(d.f32, 3),
     depths.map((depth) => -depth),
   );
-  const roofs = light.shadow.add({
+  const roofs = passes.drawing({
     Vertex: Corner,
     at: (vertex: number, instance: number) => {
       'use gpu';
@@ -491,7 +491,9 @@ it('shades from the cascade that holds each point, sharp near the eye and out to
     .pipe(light.inject())
     .createComputePipeline({ compute: kernel });
 
-  dispatchOnce(root, probing, probes.length, (frame) => light.shadow.record(frame, roofs));
+  dispatchOnce(root, probing, probes.length, (frame) =>
+    light.shadow.record(frame, { drawings: [roofs] }),
+  );
 
   const read = await output.read();
   expect(read.map((each) => each.x)).toEqual([0, 0, 1, 1, 2, 2]);
@@ -502,11 +504,7 @@ it('shades from the cascade that holds each point, sharp near the eye and out to
 it('shadows an awning from a point light on both sides of where two cube faces meet, and from a narrow spot', async () => {
   const root = await gpuRoot();
   const lamps = spotsIn(root, 2);
-  const light = lighting.create(root, {
-    settings: dark,
-    points: { table: lamps },
-    pointShadow: lighting.pointShadow({ count: 2, size: 512, filter: 1 }),
-  });
+  const shadow = lighting.pointShadow(root, lamps, { count: 2, size: 512, filter: 1 });
   const lamp = lamps.add({ position: [0, 0, 0], range: 10 });
   const spot = lamps.add({
     position: [20, 0, 0],
@@ -514,7 +512,7 @@ it('shadows an awning from a point light on both sides of where two cube faces m
     aim: [0, 1, 0],
     cone: lighting.cone(0.3, 0.5),
   });
-  light.pointShadow.cast([lamp, spot]);
+  shadow.cast([lamp, spot]);
 
   // A tile 1 above each light, whose shadow on the awning 2 above the lamp crosses x = 2, where
   // the lamp's +y face meets its +x face.
@@ -522,7 +520,7 @@ it('shadows an awning from a point light on both sides of where two cube faces m
     d.vec4f(1, 0, 0.4, 0.5),
     d.vec4f(20, 0, 0.2, 0.2),
   ]);
-  const cast = light.pointShadow.add({
+  const cast = passes.drawing({
     Vertex: Corner,
     at: (vertex: number, instance: number) => {
       'use gpu';
@@ -574,12 +572,12 @@ it('shadows an awning from a point light on both sides of where two cube faces m
   const view = fromAbove(root);
   const probing = root
     .pipe(view.inject())
-    .pipe(light.inject())
+    .pipe(shadow.inject())
     .createComputePipeline({ compute: kernel });
 
   dispatchOnce(root, probing, probes.length, (frame) => {
     lamps.flush();
-    light.pointShadow.record(frame, cast);
+    shadow.record(frame, { drawings: [cast] });
   });
 
   // The tile's shadow runs from x = 1.2 to 2.8 and z = -1 to 1 on the awning.
@@ -647,5 +645,128 @@ it('gives the same falloff, cone and beam on the CPU as in a shader', async () =
   expect(gpu.map(({ beam }) => beam > 0 && beam < 1)).toContain(true);
   expect(gpu.map(({ beam }) => beam)).toContain(0);
   expect(gpu.at(-1)!.falloff).toBe(0);
+  root.destroy();
+});
+
+it('lights and shadows a kernel that has no lighting, from a sun and two tables of lamps', async () => {
+  const root = await gpuRoot();
+  const lamps = pointsIn(root, 1);
+  const lamp = lamps.add({ position: [0, 2, 0], range: 10 });
+  const sun = lighting.sunShadow(root, { extent: 8, size: 512, filter: 1 });
+  sun.aim([0, 1, 0]);
+  const shadows = lighting.pointShadow(root, lamps, { size: 512, filter: 1 });
+  shadows.cast([lamp]);
+  // A lamp in the same slot of another table, where the first one's shadow must not reach
+  const others = pointsIn(root, 1);
+  others.add({ position: [0, 2, 0], range: 10 });
+  const shadowed = lighting.points(lamps, { shadow: shadows });
+  const open = lighting.points(others);
+  expect(() => lighting.points(others, { shadow: shadows })).toThrow('another table');
+
+  // A tile from -1 to 1, 1 above the ground, so the lamp 2 above throws it twice as wide
+  const tile = passes.drawing({
+    Vertex: Corner,
+    at: (vertex: number) => {
+      'use gpu';
+      const corner = corners.$[vertex];
+      return Corner({
+        position: cameras.current.$.viewProjection * d.vec4f(corner.x, 1, corner.y, 1),
+      });
+    },
+    draw: (pass) => pass.draw(6),
+  });
+  sun.add(tile);
+  shadows.add(tile);
+
+  const probes = [0.5, 1.5, 2.5].map((x) => d.vec3f(x, 0, 0));
+  const at = root.createBuffer(d.arrayOf(d.vec3f, 3), probes).$usage('storage').as('readonly');
+  const output = root.createBuffer(d.arrayOf(d.vec4f, 3)).$usage('storage');
+  const out = output.as('mutable');
+  const kernel = tgpu.computeFn({ workgroupSize: [1], in: { gid: d.builtin.globalInvocationId } })(
+    ({ gid }) => {
+      'use gpu';
+      const point = shading.pointAt(at.$[gid.x], d.vec3f(0, 1, 0));
+      const toLamp = d.vec3f(0, 2, 0) - point.position;
+      const distance = std.length(toLamp);
+      const lit = shading.lampShadowed(point, toLamp / distance, distance, 0);
+      const full = shading.falloff(distance, 10);
+      const shares = d.vec2f(shadowed.arriving(point).x, open.arriving(point).x) / full;
+      out.$[gid.x] = d.vec4f(shading.sunShadowed(point), lit, shares);
+    },
+  );
+  const pipeline = root
+    .pipe(fromAbove(root).inject())
+    .pipe(sun.inject())
+    .pipe(shadows.inject())
+    .createComputePipeline({ compute: kernel });
+
+  dispatchOnce(root, pipeline, 3, (frame) => {
+    lamps.flush();
+    others.flush();
+    sun.record(frame);
+    shadows.record(frame);
+  });
+
+  expect((await output.read()).map((each) => [...each])).toEqual([
+    [0, 0, 0, 1],
+    [1, 0, 0, 1],
+    [1, 1, 1, 1],
+  ]);
+  root.destroy();
+});
+
+it('softens the sun shadow by how far off what casts it is, in a map of either kind', async () => {
+  const root = await gpuRoot();
+  const view = fromAbove(root);
+  // Edges at x = 1 of tiles 1 and 3 above the ground, under a sun 0.1 rad wide
+  for (const height of [1, 3]) {
+    for (const sun of [
+      lighting.sunShadow(root, { extent: 8, size: 512 }),
+      lighting.sunShadow(root, { size: 1024, eye: view, cascades: 2, far: 30 }),
+    ]) {
+      sun.aim([0, 1, 0]);
+      const tile = passes.drawing({
+        Vertex: Corner,
+        at: (vertex: number) => {
+          'use gpu';
+          const corner = corners.$[vertex];
+          return Corner({
+            position: cameras.current.$.viewProjection * d.vec4f(corner.x, height, corner.y, 1),
+          });
+        },
+        draw: (pass) => pass.draw(6),
+      });
+      sun.add(tile);
+
+      const half = height * 0.05;
+      const places = [0.5, 1 - half * 1.5, 1 - half / 2, 1, 1 + half / 2, 1 + half * 1.5, 1.9];
+      const at = root.createReadonly(
+        d.arrayOf(d.vec3f, places.length),
+        places.map((x) => d.vec3f(x, 0, 0)),
+      );
+      const out = root.createMutable(d.arrayOf(d.f32, places.length));
+      const soft = shading.softSun(0.1);
+      const kernel = tgpu.computeFn({
+        workgroupSize: [1],
+        in: { gid: d.builtin.globalInvocationId },
+      })(({ gid }) => {
+        'use gpu';
+        out.$[gid.x] = soft(shading.pointAt(at.$[gid.x], d.vec3f(0, 1, 0)));
+      });
+      const pipeline = root
+        .pipe(view.inject())
+        .pipe(sun.inject())
+        .createComputePipeline({ compute: kernel });
+      dispatchOnce(root, pipeline, places.length, (frame) => sun.record(frame));
+
+      const [under, inside, darker, middle, lighter, outside, open] = await out.read();
+      expect([under, inside, outside, open]).toEqual([0, 0, 1, 1]);
+      expect(darker).toBeGreaterThan(0.05);
+      expect(darker).toBeLessThan(0.35);
+      expect(middle).toBeCloseTo(0.5, 0);
+      expect(lighter).toBeGreaterThan(0.65);
+      expect(lighter).toBeLessThan(0.95);
+    }
+  }
   root.destroy();
 });

@@ -129,6 +129,9 @@ importers:
       '@typegpu/radiance-cascades':
         specifier: 'catalog:'
         version: 0.12.3(typegpu@0.12.12)
+      '@typegpu/sdf':
+        specifier: 'catalog:'
+        version: 0.12.2(typegpu@0.12.12)
       astro:
         specifier: ^7.4.13
         version: 7.4.13(@types/node@24.19.2)(esbuild@0.28.2)(terser@5.51.2)(yaml@2.9.1)

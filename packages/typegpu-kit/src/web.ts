@@ -1,5 +1,5 @@
 /**
- * Hosts scenes on web canvases and provides surfaces, GPU pacing, pointer input
+ * Hosts scenes on web canvases and provides surfaces, GPU pacing, pointer and key input
  * and orbit controls.
  *
  * @module
@@ -13,22 +13,31 @@
 
 import { tgpu, type TgpuRoot } from 'typegpu';
 import type { Schedule } from './animate.ts';
-import { pan as panBy, turn as turnBy } from './cameras.ts';
+import {
+  pan as panBy,
+  turn as turnBy,
+  zoom as zoomBy,
+  type Orbit,
+  type ZoomOptions,
+} from './cameras.ts';
 import { checkSize, configuration } from './canvases.ts';
 import type { Frame } from './frames.ts';
 import type * as videos from './video.ts';
 import {
+  FEATURES,
   local,
-  stage,
+  mount,
   type CanvasOptions,
   type CreateScene,
   type Hosted as AnyHosted,
   type HostOptions as AnyHostOptions,
   type Scene,
+  type SceneOptions,
   type Stage as AnyStage,
 } from './hosting.ts';
-import { asError, freeEach } from './owned.ts';
-import type { Surface as Base, FixedSize } from './targets.ts';
+import { asError } from './owned.ts';
+import { join } from './scope.ts';
+import type { ColorFormat, FixedSize, Surface as Base } from './targets.ts';
 
 export type { CreateScene, Scene } from './hosting.ts';
 export type { FixedSize } from './targets.ts';
@@ -110,7 +119,7 @@ export function surface(
   options: SurfaceOptions = {},
 ): Surface {
   let maxRatio = checkRatio(options.maxPixelRatio ?? 2);
-  const format = options.format ?? navigator.gpu.getPreferredCanvasFormat();
+  const format = (options.format ?? navigator.gpu.getPreferredCanvasFormat()) as ColorFormat;
 
   const maxSize = root.device.limits.maxTextureDimension2D;
   const clamp = (size: number) => Math.max(1, Math.min(maxSize, Math.round(size)));
@@ -215,12 +224,14 @@ export function surface(
 
   let paused = options.paused ?? false;
   const destroy = () => {
+    leave();
     observer.disconnect();
     if (configured.get(canvas) !== destroy) return;
     configured.delete(canvas);
     context.unconfigure();
   };
   configured.set(canvas, destroy);
+  const leave = join(root, { destroy });
 
   return {
     context,
@@ -341,14 +352,16 @@ export interface OrbitGoal {
   distance: number;
   /** Sets the orbit target that `pan` moves. */
   target?: [number, number, number];
+  /** Sets the vertical field of view, in radians, which `pan` moves by. */
+  fov?: number;
 }
 
 export interface OrbitControlsOptions {
   /** Sets rotation per dragged pixel, in radians. Default 0.008, as `cameras.turn`. */
   readonly sensitivity?: number;
   /**
-   * Sets wheel zoom speed. Each wheel step multiplies distance by e^(deltaY × zoomSpeed). Default
-   * 0.001.
+   * Sets wheel zoom speed. Each wheel step multiplies distance by e^(deltaY × zoomSpeed). At the
+   * default, a trackpad's pinch zooms as far as the fingers move. Default 0.001.
    */
   readonly zoomSpeed?: number;
   /**
@@ -359,8 +372,9 @@ export interface OrbitControlsOptions {
   readonly button?: 'primary' | 'secondary' | 'middle';
   /**
    * Enables panning with the secondary button, or the middle one when the secondary orbits, and
-   * with two fingers moving together. Moves `target` as `cameras.pan` does, with the element's
-   * height. Requires the goal to have a `target`. Default false.
+   * with two fingers moving together, and zooms towards the pointer or the fingers. Moves `target`
+   * as `cameras.pan` and `cameras.zoom` do, with the element's height. Requires the goal to have a
+   * `target` and a `fov`. Default false.
    */
   readonly pan?: boolean;
   /**
@@ -385,6 +399,10 @@ export interface OrbitControlsOptions {
 
 export interface OrbitControls extends Disposable {
   /**
+   * Leaves the goal as it is while true, such as while the same drag moves an object. Starts false.
+   */
+  paused: boolean;
+  /**
    * Removes the listeners and restores the element's `touch-action`, unless a pointer set it. Also
    * `[Symbol.dispose]`.
    */
@@ -396,38 +414,51 @@ const BUTTONS = { primary: 1, secondary: 2, middle: 4 } as const;
 
 /**
  * Connects pointer input to an orbit camera's goal. Drag to orbit and use the wheel or pinch to
- * zoom. With `pan`, drag the other button to move the target. `update` eases the camera towards
- * the goal. Throws if `pan` is enabled but the goal has no target.
+ * zoom. With `pan`, drag the other button to move the target, and zoom towards the pointer. `update`
+ * eases the camera towards the goal. Throws if `pan` is enabled but the goal has no target or fov.
  *
  * @param orbit an orbit camera, whose goal it writes
  * @param element what takes the drag, the wheel and the pinch
  * @returns the controls, which you destroy to remove the listeners
  */
 export function orbitControls(
-  orbit: { readonly goal: OrbitGoal },
+  orbit: { readonly goal: OrbitGoal; readonly distanceRange?: readonly [number, number] },
   element: HTMLElement,
   options: OrbitControlsOptions = {},
 ): OrbitControls {
   const { sensitivity, zoomSpeed = 0.001, button = 'primary', pan = false } = options;
   const { page = false, onChange } = options;
   const borrowed = options.pointer !== undefined;
-  const { goal } = orbit;
-  if (pan && !goal.target) {
-    throw new Error('web.orbitControls requires goal.target when pan is enabled.');
+  const { goal, distanceRange = [0, Infinity] } = orbit;
+  if (pan && !(goal.target && goal.fov)) {
+    throw new Error('web.orbitControls requires goal.target and goal.fov when pan is enabled.');
   }
   const turning = BUTTONS[button];
   const panning = button === 'secondary' ? BUTTONS.middle : BUTTONS.secondary;
 
   const turn = (dx: number, dy: number) => turnBy(goal, dx, dy, { sensitivity });
 
-  const shift = (dx: number, dy: number) =>
-    panBy(goal as Required<OrbitGoal>, dx, dy, { height: Math.max(1, element.clientHeight) });
+  const height = () => Math.max(1, element.clientHeight);
+  const shift = (dx: number, dy: number) => panBy(goal as Orbit, dx, dy, { height: height() });
 
-  const fingers = pinching((by, dx, dy) => {
-    goal.distance *= by;
+  /** Zooms, with `pan` towards the point at `x` and `y` on the page. */
+  const zoom = (by: number, x: number, y: number) => {
+    if (controls.paused) return;
+    let at: ZoomOptions | undefined;
+    if (pan) {
+      const box = element.getBoundingClientRect();
+      const [dx, dy] = [x - box.left - box.width / 2, y - box.top - box.height / 2];
+      at = { dx, dy, height: height() };
+    }
+    zoomBy({ goal: goal as Orbit, distanceRange }, by, at);
+    onChange?.();
+  };
+
+  const fingers = pinching((by, dx, dy, x, y) => {
+    if (controls.paused) return;
     if (pan) shift(dx, dy);
     else if (button !== 'primary') turn(dx, dy);
-    onChange?.();
+    zoom(by, x, y);
   });
 
   const press = (event: PointerEvent) => {
@@ -436,7 +467,7 @@ export function orbitControls(
   };
 
   const drag = (event: PointerEvent) => {
-    if (fingers.move(event) || fingers.count > 2) return;
+    if (fingers.move(event) || fingers.count > 2 || controls.paused) return;
 
     const { x, y } = fingers.moved;
     if (pan && event.buttons === panning) {
@@ -449,40 +480,31 @@ export function orbitControls(
     onChange?.();
   };
 
-  const zoom = zoomer(page, zoomSpeed, (by) => {
-    goal.distance *= by;
-    onChange?.();
-  });
-
   // Touch drags otherwise scroll the page and cancel the pointer. In page mode, keep vertical
   // scrolling enabled
   const touchAction = element.style.touchAction;
   if (!borrowed) element.style.touchAction = page ? 'pan-y' : 'none';
-  const menus = pan || button === 'secondary';
-  const middle = turning === BUTTONS.middle || (pan && panning === BUTTONS.middle);
 
-  element.addEventListener('pointerdown', press);
-  element.addEventListener('pointermove', drag);
-  element.addEventListener('pointerup', fingers.up);
-  element.addEventListener('pointercancel', fingers.up);
-  element.addEventListener('lostpointercapture', fingers.up);
-  element.addEventListener('wheel', zoom, { passive: false });
-  if (menus) element.addEventListener('contextmenu', menu);
-  if (middle) element.addEventListener('mousedown', still);
+  const listening = new AbortController();
+  const { signal } = listening;
+  element.addEventListener('pointerdown', press, { signal });
+  element.addEventListener('pointermove', drag, { signal });
+  element.addEventListener('pointerup', fingers.up, { signal });
+  element.addEventListener('pointercancel', fingers.up, { signal });
+  element.addEventListener('lostpointercapture', fingers.up, { signal });
+  element.addEventListener('wheel', zoomer(page, zoomSpeed, zoom), { passive: false, signal });
+  if (pan || button === 'secondary') element.addEventListener('contextmenu', menu, { signal });
+  if (turning === BUTTONS.middle || (pan && panning === BUTTONS.middle)) {
+    element.addEventListener('mousedown', still, { signal });
+  }
 
   const destroy = () => {
     if (!borrowed) element.style.touchAction = touchAction;
-    element.removeEventListener('pointerdown', press);
-    element.removeEventListener('pointermove', drag);
-    element.removeEventListener('pointerup', fingers.up);
-    element.removeEventListener('pointercancel', fingers.up);
-    element.removeEventListener('lostpointercapture', fingers.up);
-    element.removeEventListener('wheel', zoom);
-    if (menus) element.removeEventListener('contextmenu', menu);
-    if (middle) element.removeEventListener('mousedown', still);
+    listening.abort();
   };
 
-  return { destroy, [Symbol.dispose]: destroy };
+  const controls: OrbitControls = { paused: false, destroy, [Symbol.dispose]: destroy };
+  return controls;
 }
 
 function menu(event: Event) {
@@ -496,10 +518,11 @@ function still(event: MouseEvent) {
 
 /**
  * Follows the pointers down on an element and reports each move of a pair as a pinch: the ratio of
- * their last spread to the new one, above 1 as they close, and the move of their midpoint in CSS
- * pixels. `move` returns whether the pair moved and leaves the event's own move in `moved`.
+ * their last spread to the new one, above 1 as they close, the move of their midpoint in CSS
+ * pixels and where it is on the page. `move` returns whether the pair moved and leaves the event's
+ * own move in `moved`.
  */
-function pinching(on: (by: number, dx: number, dy: number) => void) {
+function pinching(on: (by: number, dx: number, dy: number, x: number, y: number) => void) {
   const pointers = new Map<number, { x: number; y: number }>();
   const middle = { x: 0, y: 0 };
   const moved = { x: 0, y: 0 };
@@ -540,7 +563,8 @@ function pinching(on: (by: number, dx: number, dy: number) => void) {
       if (pointers.size !== 2) return false;
       const { x, y } = middle;
       const next = measure();
-      on(spread > 0 && next > 0 ? spread / next : 1, middle.x - x, middle.y - y);
+      const by = spread > 0 && next > 0 ? spread / next : 1;
+      on(by, middle.x - x, middle.y - y, middle.x, middle.y);
       spread = next;
       return true;
     },
@@ -553,14 +577,23 @@ function pinching(on: (by: number, dx: number, dy: number) => void) {
 }
 
 /**
- * A wheel listener that zooms by e^(deltaY × `speed`). With `page`, it leaves the wheel to the
- * page unless Ctrl or Command is held, as a trackpad pinch sends it.
+ * Every browser sends a trackpad's pinch as a wheel event with Ctrl held and a `deltaY` of 100
+ * times the log of the fingers' ratio, so this many times the wheel's speed follows the fingers.
  */
-function zoomer(page: boolean, speed: number, zoom: (by: number) => void) {
+const PINCH = { faster: 10, most: 30 };
+
+/**
+ * A wheel listener that zooms by e^(deltaY × `speed`), and by a trackpad's pinch as far as the
+ * fingers move. With `page`, it leaves the wheel to the page unless Ctrl or Command is held.
+ */
+function zoomer(page: boolean, speed: number, zoom: (by: number, x: number, y: number) => void) {
   return (event: WheelEvent) => {
     if (page && !event.ctrlKey && !event.metaKey) return;
     event.preventDefault();
-    zoom(Math.exp(event.deltaY * speed));
+    // A mouse wheel turned with Ctrl held sends about 100 a notch, far more than a pinch
+    const { deltaY } = event;
+    const pinched = Math.max(-PINCH.most, Math.min(PINCH.most, deltaY)) * PINCH.faster;
+    zoom(Math.exp((event.ctrlKey ? pinched : deltaY) * speed), event.clientX, event.clientY);
   };
 }
 
@@ -589,7 +622,7 @@ export interface PointerOptions {
   /**
    * Runs as the wheel turns or two fingers pinch on the element, with the factor to scale a
    * distance by, above 1 farther: e^(deltaY × 0.001) for the wheel, and the ratio of the fingers'
-   * last spread to the new one for a pinch. Default none.
+   * last spread to the new one for a pinch, on a trackpad too. Default none.
    * @cpu
    */
   readonly zoom?: (by: number) => void;
@@ -631,8 +664,8 @@ export interface Pointer extends Disposable {
 export function pointer(element: HTMLElement, options: PointerOptions = {}): Pointer {
   const { page = false, menu: menus = true, zoom } = options;
   const state = { x: 0.5, y: 0.5, over: false, buttons: 0 };
-  const fingers = zoom && pinching(zoom);
-  const wheel = zoom && zoomer(page, 0.001, zoom);
+  const fingers = zoom && pinching((by) => zoom(by));
+  const wheel = zoom && zoomer(page, 0.001, (by) => zoom(by));
 
   const follow = (event: PointerEvent) => {
     const box = element.getBoundingClientRect();
@@ -670,25 +703,20 @@ export function pointer(element: HTMLElement, options: PointerOptions = {}): Poi
   const touchAction = element.style.touchAction;
   element.style.touchAction = page ? 'pan-y' : 'none';
 
-  element.addEventListener('pointermove', move);
-  element.addEventListener('pointerdown', down);
-  element.addEventListener('pointerup', up);
-  element.addEventListener('pointercancel', up);
-  element.addEventListener('pointerleave', leave);
-  if (fingers) element.addEventListener('lostpointercapture', fingers.up);
-  if (wheel) element.addEventListener('wheel', wheel, { passive: false });
-  if (!menus) element.addEventListener('contextmenu', menu);
+  const listening = new AbortController();
+  const { signal } = listening;
+  element.addEventListener('pointermove', move, { signal });
+  element.addEventListener('pointerdown', down, { signal });
+  element.addEventListener('pointerup', up, { signal });
+  element.addEventListener('pointercancel', up, { signal });
+  element.addEventListener('pointerleave', leave, { signal });
+  if (fingers) element.addEventListener('lostpointercapture', fingers.up, { signal });
+  if (wheel) element.addEventListener('wheel', wheel, { passive: false, signal });
+  if (!menus) element.addEventListener('contextmenu', menu, { signal });
 
   const destroy = () => {
     element.style.touchAction = touchAction;
-    element.removeEventListener('pointermove', move);
-    element.removeEventListener('pointerdown', down);
-    element.removeEventListener('pointerup', up);
-    element.removeEventListener('pointercancel', up);
-    element.removeEventListener('pointerleave', leave);
-    if (fingers) element.removeEventListener('lostpointercapture', fingers.up);
-    if (wheel) element.removeEventListener('wheel', wheel);
-    if (!menus) element.removeEventListener('contextmenu', menu);
+    listening.abort();
   };
 
   return {
@@ -709,6 +737,105 @@ export function pointer(element: HTMLElement, options: PointerOptions = {}): Poi
   };
 }
 
+export interface KeysOptions<Name extends string> {
+  /** Supplies what hears the keys, such as a canvas with a `tabindex`. Default the window. */
+  readonly target?: HTMLElement | Window;
+  /**
+   * Runs as the first key of a name goes down, and again as the keyboard repeats it, when
+   * `event.repeat` is true. Default none.
+   * @cpu
+   */
+  readonly down?: (name: Name, event: KeyboardEvent) => void;
+  /** Runs as the last key of a name comes up. Default none. @cpu */
+  readonly up?: (name: Name) => void;
+}
+
+export interface Keys<Name extends string> extends Disposable {
+  /** Tells whether a key of `name` is down, or an on-screen button that called `press`. */
+  held(name: Name): boolean;
+  /** Returns 1 while `positive` is held, -1 while `negative` is, and 0 for neither or both. */
+  axis(negative: Name, positive: Name): number;
+  /** Holds `name` until called with false, for an on-screen button on a phone. */
+  press(name: Name, down: boolean): void;
+  /** Removes the listeners. Also `[Symbol.dispose]`. */
+  destroy(): void;
+}
+
+/** Page controls that take keys themselves, such as Space on a button. */
+const CONTROLS =
+  'a[href], button, input, select, textarea, [contenteditable], [role=button], [role=slider]';
+
+/**
+ * Follows held keys by names of your own. Keys come from `KeyboardEvent.code`, a place on the
+ * keyboard, so WASD stays together on any layout. Leaves every other key, those of a focused
+ * control and shortcuts with Command to the page, and lets go of all when the page loses focus.
+ *
+ * @param bindings each name's keys, such as `{ ahead: ['KeyW', 'ArrowUp'], back: ['KeyS'] }`
+ * @returns the held keys, which you destroy to remove the listeners
+ */
+export function keys<const Name extends string>(
+  bindings: Readonly<Record<Name, readonly string[]>>,
+  options: KeysOptions<Name> = {},
+): Keys<Name> {
+  const { target = window, down, up } = options;
+  const names = new Map<string, Name>();
+  for (const name in bindings) for (const code of bindings[name]) names.set(code, name);
+  /** The name each key that is down holds, and each that `press` holds, under the name itself. */
+  const holding = new Map<string, Name>();
+  const held = (name: Name) => {
+    for (const each of holding.values()) if (each === name) return true;
+    return false;
+  };
+
+  const onDown = (event: KeyboardEvent) => {
+    const { code, metaKey, repeat } = event;
+    const name = names.get(code);
+    if (name === undefined || metaKey) return;
+    const focused = event.target as Partial<Element> | null;
+    if (!holding.has(code) && focused?.closest?.(CONTROLS)) return;
+    event.preventDefault();
+    const first = !held(name);
+    if (!repeat) holding.set(code, name);
+    if (first || repeat) down?.(name, event);
+  };
+  const letGo = (code: string) => {
+    const name = holding.get(code);
+    if (name === undefined) return;
+    holding.delete(code);
+    if (!held(name)) up?.(name);
+  };
+  const letAllGo = () => {
+    for (const code of holding.keys()) letGo(code);
+  };
+
+  const listening = new AbortController();
+  const { signal } = listening;
+  target.addEventListener('keydown', (event) => onDown(event as KeyboardEvent), { signal });
+  target.addEventListener(
+    'keyup',
+    (event) => {
+      const { code, key } = event as KeyboardEvent;
+      // macOS sends no keyup for a key that comes up while Command is down
+      if (key === 'Meta') letAllGo();
+      else letGo(code);
+    },
+    { signal },
+  );
+  target.addEventListener('blur', letAllGo, { signal });
+
+  const destroy = () => listening.abort();
+  return {
+    held,
+    axis: (negative, positive) => Number(held(positive)) - Number(held(negative)),
+    press(name, on) {
+      if (on) holding.set(name, name);
+      else letGo(name);
+    },
+    destroy,
+    [Symbol.dispose]: destroy,
+  };
+}
+
 /** Provides the stage to sent closures, `onFrame` and `attach`. */
 export type Stage<S extends Scene> = AnyStage<S, Surface>;
 
@@ -719,98 +846,98 @@ export interface HostOptions<S extends Scene> extends AnyHostOptions<S, Surface>
   /** Supplies the canvas for the scene. */
   readonly canvas: HTMLCanvasElement;
   /**
-   * Requests these features when the adapter supports them, such as `timestamp-query`. Default
-   * none.
+   * Requests these features when the adapter supports them, such as `timestamp-query`, beside
+   * `indirect-first-instance`, which culled instances use. Default none.
    */
   readonly optionalFeatures?: Iterable<GPUFeatureName>;
-  /**
-   * Receives each uncaptured GPU error and keeps the scene running, for an optional effect whose
-   * failure should not stop it. A lost device still reaches `onError` and stops the scene. Default
-   * none: the first uncaptured error stops it.
-   * @cpu
-   */
-  readonly onUncaptured?: (error: Error) => void;
 }
+
+/** How long a device must last, in milliseconds, for a host to replace it once lost. */
+const SETTLED = 5000;
 
 /**
  * Runs a scene on a canvas with a root, surface, frame loop and animation. `destroy` tears them
- * down in order. Use `send` to control the scene or `onFrame` to read it. If scene options are
- * optional, call `host(createScene, { canvas })`. Throws if both `device` and `root` are supplied.
+ * down in order. Use `send` to control the scene or `onFrame` to read it. Makes the scene again on a
+ * new device when the browser takes its own, once the page shows, and calls `attach` again; a
+ * device lost within five seconds goes to `onError` instead, as does the loss of a `device` or
+ * `root` you supply. Throws if you supply both.
  *
  * @param createScene the scene file's `createScene`
- * @param options the scene's third argument
- * @param hosting the canvas, the device or root, and what the page runs beside the scene
+ * @param hosting the scene's `options`, the canvas, the device or root, and what the page runs beside
+ * the scene
  * @returns a hosted scene you send closures to and destroy
  */
-export function host<S extends Scene>(
-  createScene: CreateScene<Record<never, never>, S>,
-  hosting: HostOptions<S>,
-): Hosted<S>;
 export function host<Options, S extends Scene>(
   createScene: CreateScene<Options, S>,
-  options: Options,
-  hosting: HostOptions<S>,
-): Hosted<S>;
-export function host<Options, S extends Scene>(
-  createScene: CreateScene<Options, S>,
-  ...rest: [HostOptions<S>] | [Options, HostOptions<S>]
+  hosting: HostOptions<S> & SceneOptions<Options>,
 ): Hosted<S> {
-  const [options, hosting] = rest.length === 1 ? [{} as Options, rest[0]] : rest;
-  const {
-    canvas,
-    device,
-    root: given,
-    optionalFeatures = [],
-    schedule,
-    maxRate,
-    onFrame,
-    attach,
-    onUncaptured,
-  } = hosting;
+  const { canvas, device, root: given, optionalFeatures = [] } = hosting;
   const report = hosting.onError ?? ((error: unknown) => console.error(error));
   if (device && given) {
     throw new Error('web.host accepts either device or root. A root already provides its device.');
   }
 
+  let destroyed = false;
+  let shown: Surface | undefined;
+
   const create = async () => {
-    let root = given;
-    let canvasSurface: Surface | undefined;
-
-    const release = () =>
-      freeEach([
-        () => canvasSurface?.destroy(),
-        () => {
-          if (!given) root?.destroy();
-        },
-      ]);
-
-    try {
-      root ??= device
-        ? tgpu.initFromDevice({ device })
-        : await tgpu.init({ device: { optionalFeatures } });
-
-      canvasSurface = surface(root, canvas, hosting);
-
-      return await stage(root, canvasSurface, createScene, options, {
-        onError: (error) => report(asError(error)),
-        watch: root.device,
-        release,
-        ...(schedule === undefined ? {} : { schedule }),
-        ...(maxRate ? { maxRate } : {}),
-        ...(onFrame ? { onFrame } : {}),
-        ...(attach ? { attach } : {}),
-        ...(onUncaptured ? { onUncaptured } : {}),
+    let restarts = false;
+    const init = async () => {
+      if (device) return tgpu.initFromDevice({ device });
+      const root = await tgpu.init({
+        device: { optionalFeatures: [...FEATURES, ...optionalFeatures] },
       });
-    } catch (error) {
-      freeEach([release], [error]);
-    }
+      const since = performance.now();
+      void root.device.lost.then(({ reason }) => {
+        restarts = reason !== 'destroyed' && performance.now() - since > SETTLED;
+        if (restarts) restart();
+      });
+      return root;
+    };
+
+    return mount(
+      createScene,
+      {
+        ...hosting,
+        onError: (error) => {
+          if (!restarts) report(asError(error));
+        },
+      },
+      {
+        root: given ?? init,
+        surface: (root) =>
+          (shown = surface(root, canvas, {
+            ...hosting,
+            paused: shown?.paused ?? hosting.paused ?? false,
+          })),
+        watched: true,
+      },
+    );
   };
 
-  const owned = local(create, { onError: report });
+  const start = () => local(create, { onError: report });
+  let owned = start();
+  const restart = () => {
+    if (destroyed) return;
+    // Browsers take the devices of hidden pages, and may refuse them another
+    if (document.hidden) {
+      document.addEventListener('visibilitychange', restart, { once: true });
+      return;
+    }
+    owned.destroy();
+    owned = start();
+  };
+  const destroy = () => {
+    destroyed = true;
+    owned.destroy();
+  };
   return {
-    ...owned,
+    send: (...call) => owned.send(...call),
+    run: (...call) => owned.run(...call),
     pause: () => owned.send((staged) => staged.surface.pause()),
     resume: () => owned.send((staged) => staged.surface.resume()),
+    destroy,
+    [Symbol.dispose]: destroy,
   };
 }
 

@@ -8,6 +8,7 @@ import * as pipelines from '../src/pipelines.ts';
 import * as splats from '../src/render/splats.ts';
 import * as targets from '../src/targets.ts';
 import { gpuRoot } from '../src/testing/dawn.ts';
+import { Work } from '../src/render/splats/types.ts';
 
 /** Reads a texture back with its rows packed tight. */
 async function readTexels<T extends Uint8Array | Float32Array>(
@@ -39,7 +40,7 @@ async function readTexels<T extends Uint8Array | Float32Array>(
 }
 
 /** The centre texel of a square `rgba8unorm` target, from 0 to 1. */
-async function centerOf(root: TgpuRoot, color: targets.AnyTarget) {
+async function centerOf(root: TgpuRoot, color: passes.ColorTarget) {
   const texture = root.unwrap(color.output);
   const texels = await readTexels(root, texture, Uint8Array, 4);
   const at = ((texture.height / 2) * texture.width + texture.width / 2) * 4;
@@ -111,17 +112,16 @@ async function renderPair(root: TgpuRoot, reversed: boolean, wall: boolean) {
       depth: { format: 'depth32float' },
     },
   );
-  screen.fit();
   const camera = look(root, 64, { reversed });
   const { color, depth } = screen;
   const opaque = passes.create(root, { camera, color, depth, clearColor: [0, 0, 0, 1] });
-  const blended = wall ? passes.create(root, { camera, color, depthTest: depth }) : opaque;
+  const blended = wall
+    ? passes.create(root, { camera, color, depth, depthReadOnly: true })
+    : opaque;
   const Wall = d.struct({ position: d.vec4f });
-  const WallPixel = d.struct({ color: d.vec4f });
-  const quad = opaque.add(
+  opaque.add(
     passes.drawing({
       Vertex: Wall,
-      color: passes.shaded,
       at: (v) => {
         'use gpu';
         const x = d.f32(v & 1) * 4 - 2;
@@ -130,7 +130,7 @@ async function renderPair(root: TgpuRoot, reversed: boolean, wall: boolean) {
       },
       pixelOf: () => {
         'use gpu';
-        return WallPixel({ color: d.vec4f(0, 1, 0, 1) });
+        return d.vec4f(0, 1, 0, 1);
       },
       primitive: { topology: 'triangle-strip' },
       draw: (p) => p.draw(4),
@@ -139,7 +139,7 @@ async function renderPair(root: TgpuRoot, reversed: boolean, wall: boolean) {
   const cloud = splats.create(root, cloudOf([0, 0, -1, 0, 0, 1], [0, 0, 1, 1, 0, 0], [0.8, 0.6]), {
     antialias: false,
   });
-  const drawn = blended.add(cloud.drawing);
+  blended.add(cloud.drawing);
   await pipelines.compile([cloud, opaque, blended]);
   submit(
     root,
@@ -147,8 +147,8 @@ async function renderPair(root: TgpuRoot, reversed: boolean, wall: boolean) {
       cloud.sort(pass);
     },
     (frame) => {
-      if (wall) opaque.record(frame, [quad]);
-      blended.record(frame, [drawn], { clear: !wall });
+      if (wall) opaque.record(frame);
+      blended.record(frame, { drawings: [cloud.drawing], clear: !wall });
     },
   );
   const rgba = await centerOf(root, screen.color);
@@ -253,20 +253,19 @@ describe('splats on Dawn GPU', () => {
     const root = await gpuRoot();
     const size = { width: SIZE, height: SIZE };
     const screen = targets.create(root, size, { color: { format: 'rgba8unorm' } });
-    screen.fit();
     const pass = passes.create(root, {
       camera: look(root, SIZE, { fov: 0.8, reversed }),
       color: screen.color,
     });
     const cloud = splats.create(root, single(0.9, 0.4), { antialias: false });
-    const drawn = pass.add(cloud.drawing);
+    pass.add(cloud.drawing);
     await pipelines.compile([cloud, pass]);
     submit(
       root,
       (compute) => {
         cloud.sort(compute);
       },
-      (frame) => pass.record(frame, drawn),
+      (frame) => pass.record(frame),
     );
 
     const texels = await readTexels(root, root.unwrap(screen.color.output), Uint8Array, 4);
@@ -291,13 +290,12 @@ describe('splats on Dawn GPU', () => {
         shadow: { format: 'depth32float' },
       },
     );
-    screen.fit();
     const pass = passes.create(root, {
       camera: look(root, SIZE, { fov: 0.8, reversed }),
       depth: screen.shadow,
     });
     const cloud = splats.create(root, single(0.9, 0.2), { antialias: false });
-    const drawn = pass.add(cloud.drawing);
+    pass.add(cloud.drawing);
     await pipelines.compile([cloud, pass]);
 
     const radiusAt = async (solid: number) => {
@@ -307,7 +305,7 @@ describe('splats on Dawn GPU', () => {
         (compute) => {
           cloud.sort(compute);
         },
-        (frame) => pass.record(frame, drawn),
+        (frame) => pass.record(frame),
       );
       const depth = await readTexels(root, root.unwrap(screen.shadow.output), Float32Array, 1);
       return Math.sqrt(depth.filter((value) => value !== (reversed ? 0 : 1)).length / Math.PI);
@@ -326,7 +324,7 @@ describe('splats on Dawn GPU', () => {
 async function renderFrom(
   root: TgpuRoot,
   yaw: number,
-  drawings: readonly passes.Compound<splats.Seen, splats.Corner>[],
+  drawings: readonly splats.Splats['drawing'][],
   sort: (pass: TgpuComputePass) => void,
 ): Promise<Uint8Array> {
   const screen = targets.create(
@@ -336,15 +334,14 @@ async function renderFrom(
       color: { format: 'rgba8unorm', sampled: true },
     },
   );
-  screen.fit();
   const pass = passes.create(root, {
     camera: look(root, 64, { yaw }),
     color: screen.color,
     clearColor: [0, 0, 0, 1],
   });
-  const drawn = drawings.map((drawing) => pass.add(drawing));
+  pass.add(...drawings);
   await pipelines.compile([pass]);
-  submit(root, sort, (frame) => pass.record(frame, drawn));
+  submit(root, sort, (frame) => pass.record(frame));
   const texels = await readTexels(root, root.unwrap(screen.color.output), Uint8Array, 4);
   pass.destroy();
   screen.destroy();
@@ -472,10 +469,9 @@ async function shColors(root: TgpuRoot, data: splats.Data, rotation: readonly nu
     { width: 32, height: 32 },
     { color: { format: 'rgba8unorm' } },
   );
-  screen.fit();
   const view = look(root, 32, { pitchRange: [-1.5708, 1.5708] });
   const pass = passes.create(root, { camera: view, color: screen.color });
-  const drawn = pass.add(cloud.drawing);
+  pass.add(cloud.drawing);
   await pipelines.compile([cloud, pass]);
 
   const results: { name: string; eye: number[]; colors: d.v4f[] }[] = [];
@@ -489,7 +485,7 @@ async function shColors(root: TgpuRoot, data: splats.Data, rotation: readonly nu
       (compute) => {
         cloud.sort(compute);
       },
-      (frame) => pass.record(frame, drawn),
+      (frame) => pass.record(frame),
     );
     const eye = cameras.eyeOf({ ...axis, distance: 4, target: [0, 0, 0] }, [0, 0, 0]);
     results.push({ name: axis.name, eye: [...eye], colors: await seen.read() });
@@ -514,17 +510,16 @@ async function renderThrough(
     { width, height: SIZE },
     { color: { format: 'rgba8unorm' }, mask: { format: 'r8unorm' } },
   );
-  screen.fit();
-  const mask = { target: screen.mask, write: splats.reactive };
+  const mask = { target: screen.mask, ...splats.reactive };
   const pass = passes.create(root, { camera, color: screen.color, outputs: { mask } });
-  const drawn = pass.add(cloud.drawing);
+  pass.add(cloud.drawing);
   await pipelines.compile([cloud, pass]);
   submit(
     root,
     (compute) => {
       cloud.sort(compute);
     },
-    (frame) => pass.record(frame, drawn),
+    (frame) => pass.record(frame),
   );
   const color = await readTexels(root, root.unwrap(screen.color.output), Uint8Array, 4);
   const reactive = await readTexels(root, root.unwrap(screen.mask.output), Uint8Array, 1);
@@ -621,14 +616,14 @@ describe('splat projection on Dawn GPU', () => {
       color: { format: 'rgba8unorm', sampled: true },
       all: { format: 'rgba8unorm', sampled: true },
     });
-    screen.fit();
     const camera = cameras.custom(root);
     const scenes = [
       [screen.color, splats.create(root, data, { settings })] as const,
       [screen.all, splats.create(root, data, { settings, edit: untouched })] as const,
     ].map(([color, cloud]) => {
       const pass = passes.create(root, { camera, color });
-      return { color, cloud, pass, drawn: pass.add(cloud.drawing) };
+      pass.add(cloud.drawing);
+      return { color, cloud, pass };
     });
     const lenses = [
       mat4.perspective(0.7, 1, 0.1, 50),
@@ -641,8 +636,8 @@ describe('splat projection on Dawn GPU', () => {
       const ahead = [0, 1, 2].map((axis) => 4 * random(k * 6 + 3 + axis) - 2);
       camera.write(mat4.lookAt(eye, ahead, [0, 1, 0]), lenses[k % 3]!);
       const [some, every] = await Promise.all(
-        scenes.map(async ({ color, cloud, pass, drawn }) => {
-          submit(root, cloud.sort, (frame) => pass.record(frame, [drawn]));
+        scenes.map(async ({ color, cloud, pass }) => {
+          submit(root, cloud.sort, (frame) => pass.record(frame));
           return readTexels(root, root.unwrap(color.output), Uint8Array, 4);
         }),
       );
@@ -678,7 +673,6 @@ describe('splat projection on Dawn GPU', () => {
  * tells whether a frame projected them.
  */
 async function still(root: TgpuRoot, view: cameras.View, edits: splats.Options = {}, spare = 0) {
-  // Only the projection's dispatch sizes are rows of `vec4u` made beside it, one per member
   const made: ReturnType<typeof root.createBuffer>[] = [];
   const watched = new Proxy(root, {
     get(target, key) {
@@ -693,7 +687,6 @@ async function still(root: TgpuRoot, view: cameras.View, edits: splats.Options =
   });
   const size = { width: SIZE, height: SIZE };
   const screen = targets.create(root, size, { color: { format: 'rgba8unorm', sampled: true } });
-  screen.fit();
   const pass = passes.create(watched, { camera: view, color: screen.color });
   const clouds = [
     splats.create(
@@ -707,25 +700,24 @@ async function still(root: TgpuRoot, view: cameras.View, edits: splats.Options =
     splats.create(watched, cloudOf([0, 0.2, 0], [0, 0, 1])),
   ];
   const both = splats.group(watched, clouds);
-  const drawn = pass.add(both.drawing);
+  pass.add(both.drawing);
   const work = made.find(
-    ({ dataType }) => d.isWgslArray(dataType) && dataType.elementType === d.vec4u,
+    ({ dataType }) => d.isWgslArray(dataType) && dataType.elementType === Work,
   )!;
   return {
     size,
     screen,
     clouds,
     async frame(outcome: 'submitted' | 'discarded' = 'submitted') {
-      screen.fit();
       if (outcome === 'submitted') {
-        submit(root, both.sort, (frame) => pass.record(frame, [drawn]));
+        submit(root, both.sort, (frame) => pass.record(frame));
       } else {
         const compute = root.createCommandEncoder().beginComputePass();
         both.sort(compute);
         compute.end();
       }
       const texels = await readTexels(root, root.unwrap(screen.color.output), Uint8Array, 4);
-      const sizes = (await work.read()) as d.v4u[];
+      const sizes = (await work.read()) as d.Infer<typeof Work>[];
       return { texels, projected: sizes.map((each) => each.y > 0) };
     },
   };
@@ -968,7 +960,6 @@ describe('SOG v3 on Dawn GPU', () => {
       color: { format: 'rgba8unorm', sampled: true },
       depth: { format: 'depth32float' },
     });
-    screen.fit();
     const view = cameras.orbit(root, {
       size: surface,
       target: [0, 0, 0],
@@ -1048,7 +1039,7 @@ describe('SOG v3 on Dawn GPU', () => {
       { antialias: false },
     );
     const grouped = splats.group(root, [streamed, front]);
-    const drawn = pass.add(grouped.drawing);
+    pass.add(grouped.drawing);
     await pipelines.compile([streamed, grouped, pass]);
 
     const manual = frames.manual();
@@ -1059,7 +1050,7 @@ describe('SOG v3 on Dawn GPU', () => {
       const cp = frame.encoder.beginComputePass();
       grouped.sort(cp);
       cp.end();
-      pass.record(frame, [drawn]);
+      pass.record(frame);
       enc.submit();
       manual.settle(frame, 'submitted');
     };

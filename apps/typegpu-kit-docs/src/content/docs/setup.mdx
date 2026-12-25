@@ -52,6 +52,7 @@ A few entries need optional peers:
 | [text](/kit/text/)'s font baker, `@typegpu/kit/fontBaker` and `typegpu-kit-bake-font` | `@pmndrs/glyph` and Node 24.2 or later, at build time. On React Native, add `rgba` to Metro's `assetExts` for the atlas.                     |
 | `@typegpu/kit/native/host`, `/native/react` and `/native/runtimes`                    | React 19, React Native 0.88.1, react-native-webgpu 0.21.1 and react-native-worklets 0.13.1 or later. Only `/native/react` imports React.     |
 | [`@typegpu/kit/testing/dawn`](/kit/testing/#in-your-own-project)                      | `webgpu` (dawn.node) and `vitest`. With pnpm 11, add `webgpu: false` to `allowBuilds`. Its build script only clears macOS's quarantine flag. |
+| [`@typegpu/kit/testing/dawn-node`](/kit/testing/#in-a-node-script)                    | `webgpu` alone, for Dawn roots in Node scripts.                                                                                              |
 | `@typegpu/kit/testing/warnings`                                                       | `vitest`, for the warning checks in a test setup.                                                                                            |
 
 <Tabs syncKey="platform">
@@ -118,7 +119,7 @@ With npm or Yarn, use worklets' own [Bundle Mode patches](https://github.com/sof
 
 - `moduleNames` lists every package worklets import from, subpaths included. `relativePaths`, matched after the last `node_modules`, lists the kit and your file of one-line [hosted scene](/kit/native/#hosting-a-scene) worklets; a bare `src` would also forward Reanimated's imports and crash its animations.
 - Import `'react-native-webgpu'` first in `index.ts`, since Bundle Mode's inline requires would otherwise install `navigator.gpu` late.
-- Import kit subpaths, such as `@typegpu/kit/frames`, since Metro keeps every file it reaches; the flat helpers live at `@typegpu/kit/inject` (`byStage`, `unfilled`, `Checked`, `Inject`), `@typegpu/kit/owner` and `@typegpu/kit/memo`.
+- Import kit subpaths, such as `@typegpu/kit/frames`, since Metro keeps every file it reaches; the flat helpers live at `@typegpu/kit/inject` (`byStage`, `unfilled`, `Checked`, `Inject`), `@typegpu/kit/scope` and `@typegpu/kit/memo`.
 
 The [surface page](/kit/web/) draws the first frame on a React Native canvas, and [Platforms](/platforms/) lists requirements.
 
@@ -130,26 +131,21 @@ The [surface page](/kit/web/) draws the first frame on a React Native canvas, an
 
 ## Versions
 
-0.3.0 changes two things that 0.2 programs may rely on:
-
-- [`ao.create`](/kit/ao/) accumulates occlusion across frames by default. Call `reset()` on a camera cut, or pass `temporal: false` to use each frame alone. `ao.from` no longer takes `temporal`.
-- [`splats.reactive`](/kit/splats/) blends, so splats that overlap build up. An `r32float` target for it needs the `float32-blendable` feature; `r8unorm` works everywhere.
-
-From 0.1, start with [Migrating to 0.2](/migrating-to-0-2/), which maps every import and change.
+To upgrade from 0.2, follow [Migrating to 0.3](/migrating-to-0-3/), which lists every rename, removal and changed default. From 0.1, start with [Migrating to 0.2](/migrating-to-0-2/).
 
 Each kit minor runs on the TypeGPU range its peer dependencies name. Patch releases (`0.x.y`) are non-breaking; on `0.x`, minor releases (`0.x.0`) may break or change any module or protocol. Generated WGSL, recorded commands and visual output may change in any release.
 
 Core protocol declarations are snapshotted in `contract.api.md`:
 
-- [`frames`](/kit/frames/), `Frame`, `LoopFrame`, `Outcome` and `owner`, with the helpers `Inject`, `Injectable`, `byStage`, `unfilled`, `Checked` and `Accept`
-- the [drawing contract](/kit/passes/#drawings) of `passes`, including `Drawing`, `Compound`, `Into`, `Built`, `Drawn`, `Output`, `OutputRef` and `passes.output`
+- [`frames`](/kit/frames/), `Frame`, `LoopFrame`, `Outcome` and `scope`, with the helpers `Inject`, `Injectable`, `byStage`, `unfilled`, `Checked` and `Accept`
+- the [drawing contract](/kit/passes/#drawings) of `passes`, including `Pass`, `Drawing`, `Drawn` and `Output`
 - `cameras.View`, `cameras.current`, `cameras.project` and the `Camera` schema, along with `Produces`, `FloatTexture`, `Rendered` and `post.Pixel`
-- `table.Live`, `table.List`, `table.Rows`, `Compile` and `Warmable`, the [hosting](/kit/web/#hosting) types `Scene`, `CreateScene` and `Surface`, and the recorder in [`@typegpu/kit/testing`](/kit/testing/)
+- `rows.Live`, `rows.Slots`, `rows.List`, `table.Rows`, `Compile` and `Warmable`, the [hosting](/kit/web/#hosting) types `Scene`, `CreateScene` and `Surface`, and the recorder in [`@typegpu/kit/testing`](/kit/testing/)
 - module conventions: the root comes first and is borrowed, `destroy()` frees only what the factory made, `initAsync()` is optional, and `inject()` can be called any number of times
 
 ## Coding agents
 
-The kit ships a guide for coding agents, the skill `skills/typegpu-kit/SKILL.md`. It lists the kit's rules and links these pages as Markdown in the package's `docs/`, with every module's contract and the examples' source. `typegpu` ships its own `skills/typegpu/SKILL.md`, and each skill matches its package's installed version.
+The kit ships a guide for coding agents, the skill `skills/typegpu-kit/SKILL.md`. It lists the kit's rules and names what to read for each need in the package's `docs/`: whole programs to copy, a card for every module, these pages as Markdown and the examples' source. `typegpu` ships its own `skills/typegpu/SKILL.md`, and each skill matches its package's installed version.
 
 The site serves each page as Markdown at its address with `.md`, listed in `llms.txt` and naming the kit version, and both send an agent in a project with the kit installed to the package's `docs/`. The skill, `docs/index.md` and `docs/modules.md` are package exports, so `import.meta.resolve('@typegpu/kit/docs/index.md')` finds the index.
 

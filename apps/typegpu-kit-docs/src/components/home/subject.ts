@@ -72,10 +72,21 @@ export function createSubject(root: TgpuRoot) {
     final: { format: 'rgba8unorm', sampled: true },
   });
 
-  screen.fit();
   const parts = createFrame(root, screen, view, has);
-  const { birds, rows, cells, steering, lamps, light, scene, chevrons, glow, print, final } = parts;
-  const [ground] = parts.shown;
+  const {
+    birds,
+    rows,
+    cells,
+    steering,
+    lamps,
+    light,
+    scene,
+    ground,
+    chevrons,
+    glow,
+    print,
+    final,
+  } = parts;
 
   const populate = (count: number) => {
     while (rows.length < count) rows.push(birds.add(bornAt()));
@@ -108,7 +119,6 @@ export function createSubject(root: TgpuRoot) {
     { width: RULE_SIZE, height: RULE_SIZE },
     { strokes: { format: 'rgba8unorm', sampled: true } },
   );
-  ruleMap.fit();
   const strokeAt = tgpu.vertexFn({
     in: { vertexIndex: d.builtin.vertexIndex, instanceIndex: d.builtin.instanceIndex },
     out: Stroke,
@@ -325,9 +335,8 @@ export function createSubject(root: TgpuRoot) {
       strokePass.end();
 
       // Recorded even while out: its `enabled` turns false then, and the frame goes sunlit
-      const drawn = has('table') ? parts.shown : [ground!];
-      light.shadow.record(frame, has('table') ? parts.cast : []);
-      scene.record(frame, drawn);
+      light.shadow.record(frame, has('table') ? {} : { drawings: [] });
+      scene.record(frame, has('table') ? {} : { drawings: [ground] });
       if (has('bloom')) glow.record(frame);
 
       const last = frame.encoder.beginRenderPass({

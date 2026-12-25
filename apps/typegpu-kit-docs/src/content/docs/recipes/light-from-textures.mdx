@@ -152,7 +152,6 @@ import { d, std, type TgpuComputePipeline, type TgpuRoot } from 'typegpu';
 import type * as hrc from '@typegpu/radiance-cascades/holographic';
 import type { Frame } from '@typegpu/kit';
 declare const root: TgpuRoot, frame: Frame, drawing: TgpuComputePipeline, field: hrc.Executor;
-declare const glows: { flush(): void };
 const SIDE = 32;
 const TEXELS = 256;
 // ---cut---
@@ -174,7 +173,6 @@ const light = lighting.create(root, {
 });
 
 // Each frame, before the passes using `light`
-glows.flush();
 const compute = frame.encoder.beginComputePass();
 compute.setPipeline(drawing);
 compute.dispatchWorkgroups(TEXELS / 8, TEXELS / 8);

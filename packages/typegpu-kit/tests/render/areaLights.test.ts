@@ -17,7 +17,7 @@ import { recorded } from '../recorded.ts';
 const size = { width: 64, height: 32 };
 
 const lightsIn = (root: ReturnType<typeof recordingRoot>['root'], capacity = 4) =>
-  table.create(root, areaLights.AreaLight, { capacity, defaults: areaLights.WHITE });
+  table.create(root, areaLights.AreaLight, { capacity });
 
 const kernel = tgpu.computeFn({ workgroupSize: [1] })(() => {
   'use gpu';
@@ -43,24 +43,21 @@ describe('without shadows', () => {
     expect(log.alive({ uniforms: false })).toEqual([]);
   });
 
-  it('adds itself only to pipelines that inject it, without a trace of shadows', () => {
+  it('adds up in a lighting that lists it, beside another, without a trace of shadows', () => {
     const { root, log } = recordingRoot();
     const view = cameras.orbit(root, { size, target: [0, 0, 0], distance: 6 });
-    const light = lighting.create(root);
-    const areas = areaLights.create(root, lightsIn(root));
-    const lit = root.pipe(view.inject()).pipe(light.inject());
-    const shaderOf = (cfg: typeof lit) => {
-      cfg.createComputePipeline({ compute: kernel }).initSync();
+    const shaderOf = (...lights: lighting.Lights[]) => {
+      const light = lighting.create(root, { lights });
+      const lit = root.pipe(view.inject()).pipe(light.inject());
+      lit.createComputePipeline({ compute: kernel }).initSync();
       return log.shaders.at(-1)!;
     };
+    const areas = () => areaLights.create(root, lightsIn(root));
 
-    const plain = shaderOf(lit);
-    expect(plain).not.toMatch(/areaLight|ltc/i);
-    const added = shaderOf(lit.pipe(areas.inject()));
-    expect(added).toMatch(/areaLightSum/);
-    expect(added).not.toMatch(/PanelShadow|texture_depth/);
-    // The pipeline before is no different for the area lights beside it
-    expect(shaderOf(lit)).toBe(plain);
+    expect(shaderOf()).not.toMatch(/areaLight|ltc/i);
+    const both = shaderOf(areas(), areas());
+    expect(both.match(/fn areaLightSum/g)).toHaveLength(2);
+    expect(both).not.toMatch(/PanelShadow|texture_depth/);
   });
 });
 
@@ -72,12 +69,14 @@ function shadowed(count: 1 | 2 | 3 | 4 = 2) {
     depth: { format: 'depth32float', sampled: true },
     normal: { format: 'rg16float', sampled: true },
   });
-  early.fit();
-  const pool = meshPool.create(root, { capacity: 1 });
+  const pool = meshPool.create(root);
   const things = instances.create(root, pool, { capacity: 1 });
   things.add(pool.add(meshes.box()));
+  things.flush();
+  void pool.indices;
   const lights = lightsIn(root);
   const lamps = [0, 1, 2].map((x) => lights.add({ position: [x, 0, 3] }));
+  void [early.depth.output, early.normal.output];
   const held = log.alive({ uniforms: false });
   const switched = { on: true };
   const areas = areaLights.create(root, lights, {
@@ -90,7 +89,7 @@ function shadowed(count: 1 | 2 | 3 | 4 = 2) {
       enabled: () => switched.on,
     },
   });
-  const casters = areas.shadow.add(things.renderer());
+  areas.shadow.add(things.renderer());
   areas.shadow.cast(lamps.slice(0, count));
 
   const manual = frames.manual();
@@ -99,14 +98,14 @@ function shadowed(count: 1 | 2 | 3 | 4 = 2) {
     const made = manual.begin(root.createCommandEncoder(), tick++ / 60);
     things.flush();
     lights.flush();
-    areas.shadow.record(made, casters, redraw && { redraw });
+    areas.shadow.record(made, redraw && { redraw });
     if (outcome === 'submitted') made.encoder.submit();
     manual.settle(made, outcome);
   };
   /** Whether the last frame read the one before. */
   const settled = () => {
     const state = log.writes.findLast((write) => write.buffer.size === 16)!;
-    return new Uint32Array(bytes(state.buffer).slice().buffer)[2] === 1;
+    return new Uint32Array(bytes(state.buffer).slice().buffer)[3] === 1;
   };
   return {
     ...recording,
@@ -178,7 +177,7 @@ describe('with shadows', () => {
 
   it('writes each end of a timer once, from passes that draw while a panel casts', () => {
     const { areas, root, things, lamps, switched, frame } = shadowed(1);
-    const casters = areas.shadow.add(things.renderer());
+    areas.shadow.add(things.renderer());
     const querySet = root.device.createQuerySet({ type: 'timestamp', count: 2 });
     const timestampWrites = { querySet, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 };
     const written = (redraw = true) => {
@@ -195,7 +194,7 @@ describe('with shadows', () => {
           return begin(pass);
         });
       }
-      areas.shadow.record(encoder, casters, { timestampWrites, redraw: () => redraw });
+      areas.shadow.record(encoder, { timestampWrites, redraw: () => redraw });
       expect(kinds.size).toBe(1);
       return writes.filter((index) => index !== undefined);
     };
@@ -220,7 +219,8 @@ describe('with shadows', () => {
     expect(() => areaLights.create(root, lights, { shadow: { ...shadow, count: 5 } })).toThrow(
       /1 to 4 shadows/,
     );
-    const rows = table.view(areaLights.AreaLight, { ...lights.buffers });
+    const { host } = lights.buffers;
+    const rows = table.view(areaLights.AreaLight, { host: host!, live: lights.live() });
     // @ts-expect-error a view has no rows on the CPU to place cameras from
     expect(() => areaLights.create(root, rows, { shadow })).toThrow();
   });

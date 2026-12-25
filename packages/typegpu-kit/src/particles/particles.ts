@@ -5,10 +5,9 @@ import * as history from '../history.ts';
 import * as passes from '../passes.ts';
 import * as pipelines from '../pipelines.ts';
 import * as sorter from '../sorter.ts';
-import { byStage, checkDispatch, checkStorage, type Inject, type Produces } from '../inject.ts';
-import { memo } from '../memo.ts';
-import { type Depth, type DepthInput } from '../targets.ts';
-import { type Live, type List } from '../table.ts';
+import { byStage, checkDispatch, checkStorage } from '../inject.ts';
+import * as rows from '../rows.ts';
+import { STRIP } from '../render/quads.ts';
 import { randf } from '@typegpu/noise';
 import {
   d,
@@ -103,8 +102,11 @@ export interface Burst<S extends Schema = typeof Particle> {
   readonly area?: readonly [number, number, number];
   /** Sets initial velocity before `scatter`. Default none, which starts at rest. */
   readonly velocity?: readonly [number, number, number];
-  /** Limits random velocity to this speed, in a sphere or a disc for 2D. Default 0. */
-  readonly scatter?: number;
+  /**
+   * Adds a random velocity up to this speed in any direction, or up to a speed along each axis,
+   * such as `[2, 2, 0]` in a flat scene or `[4, 0, 4]` for a ring of dust. Default 0.
+   */
+  readonly scatter?: number | readonly [number, number, number];
   /** Sets linear colour and opacity. Default white. */
   readonly color?: readonly [number, number, number, number];
   /** Sets quad width in world units. Default 0.1. */
@@ -126,19 +128,15 @@ export interface Burst<S extends Schema = typeof Particle> {
 export interface Stream {
   /**
    * Sets particles a second, 0 or more. Each `step` owes `rate` times the step's length, and each
-   * `spawn` queues the whole particles owed, carrying the fraction. Set it to 0 to pause the
-   * stream.
+   * `spawn` queues the whole particles owed, carrying the fraction, spread over the time and the
+   * way the burst's `position` moved since the last. Set it to 0 to pause the stream, and in the
+   * frame you move it somewhere else at once.
    */
   rate: number;
+  /** Ends the stream. The system forgets it and its particles live on. */
+  end(): void;
 }
 
-/** This schema provides world position and colour to pass outputs. */
-export const Seen = d.struct({
-  /** Holds the point on the particle quad in world space. */
-  world: d.vec3f,
-  /** Holds the premultiplied colour returned by `shade`. */
-  color: d.vec4f,
-});
 /**
  * This schema describes a particle quad corner with clip position, world position, local
  * coordinates and pool slot.
@@ -153,7 +151,8 @@ export const Corner = d.struct({
   slot: d.u32,
 });
 
-const softLayout = tgpu.bindGroupLayout({ depth: { texture: d.textureDepth2d() } });
+/** This type describes a corner in shaders, and a pixel of the quad in `shade`. */
+export type Corner = d.InferGPU<typeof Corner>;
 
 export interface Options<S extends Schema = typeof Particle> {
   /**
@@ -176,8 +175,6 @@ export interface Options<S extends Schema = typeof Particle> {
    * Selects `add` for sparks and glow, `over` for dust, or a custom blend state. Default `add`.
    */
   readonly blend?: 'add' | 'over' | GPUBlendState;
-  /** Selects 2D or 3D burst scatter. In 2D, velocities scatter in the xy plane. Default 3. */
-  readonly dimensions?: 2 | 3;
   /** Limits bursts queued for one `spawn`. Default 64. */
   readonly bursts?: number;
   /**
@@ -210,10 +207,12 @@ export interface Options<S extends Schema = typeof Particle> {
    */
   readonly place?: (particle: NoInfer<Of<S>>, corner: d.v2f) => d.v3f;
   /**
-   * Returns premultiplied colour for a quad fragment at `local` coordinates in [-1, 1]. It can read 7 more storage buffers. Default `softDisc`.
+   * Returns premultiplied colour for a quad fragment at `local` coordinates in [-1, 1]. `pixel`
+   * holds its `world` point, and its place on the target in `position.xy`. It can read 7 more
+   * storage buffers. Default `softDisc`.
    * @gpu
    */
-  readonly shade?: (particle: NoInfer<Of<S>>, local: d.v2f) => d.v4f;
+  readonly shade?: (particle: NoInfer<Of<S>>, local: d.v2f, pixel: Corner) => d.v4f;
   /**
    * Runs after a step ends a particle lifetime, with the particle and its slot. It can emit into
    * another system with that system's `emit`. It does not
@@ -228,28 +227,12 @@ export interface Options<S extends Schema = typeof Particle> {
    * motion. Default `defaults`.
    */
   readonly settings?: Partial<d.InferInput<typeof Settings>>;
-  /** Fades quads where they meet the scene. Default none. */
-  readonly soft?: SoftOptions;
   /**
    * Returns a key for each live particle at its drawn position, compared as `f32`. Quads draw in
    * ascending key order, reading the system's camera through `cameras.current`. Default none.
    * @gpu
    */
   readonly order?: (particle: NoInfer<Of<S>>) => number;
-}
-
-export interface SoftOptions {
-  /**
-   * Supplies the scene's sampled depth handle, the size of the targets the drawing draws into, such
-   * as `screen.depth`. Each draw reads its current texture, and a new texture rebuilds the bind
-   * group.
-   */
-  readonly depth: Produces<Depth>;
-  /**
-   * Sets how far in front of the scene a particle starts to fade, as a share of its `size`. It
-   * disappears where the scene is level with it. Default 0.5.
-   */
-  readonly reach?: number;
 }
 
 /**
@@ -259,40 +242,30 @@ export interface SoftOptions {
 export interface System extends Disposable {
   /** Reports the number of ring slots, from the `capacity` option. */
   readonly capacity: number;
-  /**
-   * Gives the dispatch range for kernels over the pool. It includes every slot because any slot
-   * can hold a particle and the CPU does not track live slots.
-   */
-  readonly span: number;
   /** Returns whether slot `i` is alive, in any shader. */
   readonly alive: (i: number) => boolean;
-  /**
-   * Returns the capacity and live test, filled, as a table's `live()` does. Spread it into
-   * the options for lists, a grid, a picker or state machines.
-   */
-  live(): Live<() => number>;
+  /** Returns the live particles, for `rows.each`, lists, a grid or a picker. */
+  live(): rows.Slots;
   /**
    * Returns where the drawing places slot `i` this frame: its position moved along its velocity
    * by the `ahead` of the last `compact`.
    */
   readonly drawnAt: (i: number) => d.v3f;
-  /** Fills `emit` and the pool's accessors with this system's buffers, as their defaults do. */
-  inject(): Inject;
   /**
    * Holds gravity and drag from `defaults` and the `settings` option. Use `patch` to upload only
    * the fields you supply.
    */
   readonly settings: TgpuUniform<typeof Settings>;
   /**
-   * Holds the 5-word indirect draw record written by `compact` and read by `draw`. Word 1 is the
-   * live count from the last `compact`; copy it with a readback to display it.
+   * Holds the indirect draw record written by `compact` and read by `draw`. Word 1 is the live
+   * count from the last `compact`; copy it with a readback to display it.
    */
   readonly args: TgpuBuffer<d.WgslArray<d.U32>> & IndirectFlag & StorageFlag;
   /**
-   * Provides the compacted live-particle draw group, so ribbons or other drawings reuse this
-   * system's compaction without a second list.
+   * Lists the live particles since the last `compact`, for trails, other drawings and kernels that
+   * reuse it.
    */
-  readonly listed: lists.Draws;
+  readonly listed: lists.Draws<typeof STRIP>;
   /** Compiles the spawn, step and compaction pipelines. Calling it is optional. */
   initAsync(compile?: pipelines.Compile): Promise<void>;
   /**
@@ -309,56 +282,34 @@ export interface System extends Disposable {
    */
   compact(pass: TgpuComputePass, ahead: number): void;
   /**
-   * Provides the particle drawing for pass descriptions, as in `scene.add(system.drawing)`. It
-   * supplies colour, world position and corner data to outputs, tests depth without writing it
-   * and draws the list from the last `compact`. With `soft`, it also binds the `soft` depth. The
-   * description `initAsync` also compiles system kernels.
+   * Provides the particle drawing for passes, as in `scene.add(system.drawing)`. It supplies
+   * colour, world position and corner data to outputs, tests depth without writing it and draws
+   * the list from the last `compact`. The pass's `initAsync` also compiles system kernels.
    */
-  readonly drawing: passes.Drawing<typeof Corner, d.Infer<typeof Seen>>;
+  readonly drawing: passes.Drawing<d.Infer<typeof Corner>>;
   /** Ends every particle, recorded into `target`, a frame or an encoder. */
   clear(target: Frame | TgpuCommandEncoder): void;
   /** Destroys the pool, its counter, the burst queue and the live lists. */
   destroy(): void;
 }
 
-/** A particle system of schema `S`, with the members that read and write its particles. */
-export interface Particles<S extends Schema = typeof Particle> extends System, Pool<S> {}
-
-export type PoolOptions<S extends Schema = typeof Particle> = Omit<
-  Options<S>,
-  'blend' | 'place' | 'shade' | 'soft' | 'order' | 'label'
->;
+/** The options of a system's look, from the `Options` of the same names. */
 export type SpriteOptions<S extends Schema = typeof Particle> = Pick<
   Options<S>,
-  'camera' | 'blend' | 'place' | 'shade' | 'soft' | 'label'
-> &
-  (
-    | {
-        /** Selects source slots in list order. Default none, which requires `draws`. */
-        readonly list: List;
-        readonly draws?: never;
-      }
-    | {
-        /** Selects source slots with an indirect draw. Default none, which requires `list`. */
-        readonly draws: lists.Draws;
-        readonly list?: never;
-      }
-  ) & { readonly rows?: never };
+  'camera' | 'blend' | 'place' | 'shade' | 'label'
+> & {
+  /** Draws the particles of a list whose draw is `quads.STRIP`. Default the system's own. */
+  readonly draws?: lists.Draws<typeof STRIP>;
+};
 
-export interface Pool<S extends Schema = typeof Particle> extends Omit<
-  System,
-  'args' | 'listed' | 'compact' | 'drawing'
-> {
-  readonly root: TgpuRoot;
-  /** Sets the offset along velocity for this frame and retains the preceding offset. */
-  setAhead(seconds: number): void;
-  /** Returns a copy with the drawing offset applied. */
-  readonly drawnParticle: (slot: number) => Of<S>;
-
+/** A particle system of schema `S`, with the members that read and write its particles. */
+export interface Particles<S extends Schema = typeof Particle> extends System {
   /**
-   * Reads the particle in slot `i`, which must be below `span`.
+   * Reads the particle in slot `i`, which must be below `capacity`.
    */
   readonly particle: (i: number) => Of<S>;
+  /** Reads the particle in slot `i` where the drawing places it. */
+  readonly drawnParticle: (i: number) => Of<S>;
   /**
    * Emits a particle from any compute shader. It takes the next ring slot, overwriting the particle emitted `capacity` emissions earlier even if
    * that particle is alive.
@@ -382,20 +333,6 @@ export interface Pool<S extends Schema = typeof Particle> extends Omit<
    */
   stream(rate: number, burst: Omit<Burst<S>, 'count'>): Stream;
 }
-
-const WORKGROUP = 64;
-/** The live lists' compaction size, so any capacity they accept keys within the dispatch limit. */
-const KEYING = 256;
-/** The last sort key, past every live particle's. */
-const LAST = 0xffffffff;
-
-/** Maps an `f32` key to a `u32` in the same order, with NaN last. */
-const sortable = (key: number) => {
-  'use gpu';
-  const bits = std.bitcast(d.f32, d.u32)(key);
-  if ((bits & 0x7fffffff) > 0x7f800000) return d.u32(LAST);
-  return bits ^ std.select(d.u32(0x80000000), 0xffffffff, bits >= 0x80000000);
-};
 
 /** Shades a round blob that fades towards its edge and over its lifetime. */
 export const softDisc = (particle: Particle, local: d.v2f) => {
@@ -421,6 +358,37 @@ export const glowingDisc = (particle: Particle, local: d.v2f) => {
 };
 
 /**
+ * Makes a `shade` that fades another where the quad nears the scene, so smoke cuts no hard line
+ * into the ground. Draw it in a pass with the scene's depth in `shared`, which tests that depth
+ * with `depthReadOnly`.
+ *
+ * @param depth the scene's sampled depth, one layer the size of the pass's targets, such as
+ * `screen.depth`
+ * @param shade the look to fade
+ * @param reach how far in front of the scene the fade starts, as a share of the particle's `size`
+ * @returns a `'use gpu'` function that shades a particle
+ */
+export function soft<P extends Particle = Particle>(
+  depth: { readonly $: d.textureDepth2d },
+  shade: (particle: P, local: d.v2f, pixel: Corner) => d.v4f = softDisc,
+  reach = 0.5,
+) {
+  return (particle: P, local: d.v2f, pixel: Corner) => {
+    'use gpu';
+    const view = cameras.current.$;
+    const z = std.textureLoad(depth.$, d.vec2i(pixel.position.xy), 0);
+    let fade = d.f32(1);
+    // An infinite far plane puts empty sky at an infinite distance
+    if (z !== cameras.farDepth()) {
+      const own = std.dot(pixel.world - view.position, cameras.forwardOf(view));
+      fade = std.saturate((cameras.distanceOf(view, z) - own) / (reach * particle.size));
+    }
+    if (fade <= 0) std.discard();
+    return shade(particle, local, pixel) * fade;
+  };
+}
+
+/**
  * Places a corner on a camera-facing square of width `size`. This is the default `place`
  * function. The calling pipeline must fill `cameras.current`.
  */
@@ -428,6 +396,26 @@ export const facing = (particle: Particle, corner: d.v2f) => {
   'use gpu';
   const across = cameras.current.$.right * corner.x + cameras.current.$.up * corner.y;
   return particle.position + across * (particle.size * 0.5);
+};
+
+/**
+ * Makes a `place` for sparks, rain and other fast particles, which stretches the quad of width
+ * `size` along the velocity by the distance the particle moves in `seconds`, as an exposure would.
+ * A particle at rest, or flying at the eye, keeps the square of `facing`.
+ *
+ * @param seconds the exposure, such as `1 / 30`
+ * @returns a `'use gpu'` function that places a corner
+ */
+export const streak = (seconds: number) => (particle: Particle, corner: d.v2f) => {
+  'use gpu';
+  const eye = cameras.towards(cameras.current.$, particle.position);
+  const path = particle.velocity * seconds;
+  const seen = path - eye * std.dot(path, eye);
+  const length = std.length(seen);
+  let along = d.vec3f(cameras.current.$.up);
+  if (length > particle.size * 1e-3) along = seen / length;
+  const across = std.cross(along, eye) * (corner.x * particle.size);
+  return particle.position + (across + along * (corner.y * (particle.size + length))) * 0.5;
 };
 
 /** This type describes a solid that particles collide with, as a signed distance. */
@@ -451,14 +439,43 @@ export interface CollideOptions {
   readonly friction?: number;
 }
 
-/** Offsets of a tetrahedron's corners, which estimate a gradient from 4 distances. */
+/** Offsets of a tetrahedron's corners, which estimate a gradient from 4 values. */
 const TAPS = [
   [1, -1, -1],
   [-1, -1, 1],
   [-1, 1, -1],
   [1, 1, 1],
 ] as const;
-const REACH = 1e-3;
+
+/** The gradient of `field` times `4 * reach`, from 4 values `reach` away along each axis. */
+const slopeOf = (field: (p: d.v3f) => number, reach: number) => (p: d.v3f) => {
+  'use gpu';
+  let sum = d.vec3f();
+  for (const corner of tgpu.unroll(TAPS)) {
+    const tap = d.vec3f(corner[0], corner[1], corner[2]);
+    sum += tap * field(p + tap * reach);
+  }
+  return sum;
+};
+
+/**
+ * Makes a swirling velocity field from a smooth scalar noise, such as `perlin3d.sample`. It flows
+ * around itself without gathering or thinning what it carries, as smoke and dust do in air. Add it
+ * to a particle's velocity in `update`, scaling the point for the size of the swirls and moving it
+ * with time for swirls that change. Each call reads the noise 8 times.
+ *
+ * @param noise a `'use gpu'` function of a point
+ * @returns a `'use gpu'` function from a point to a velocity, about 0.5 long on average for Perlin noise
+ */
+export function curl(noise: (p: d.v3f) => number) {
+  const reach = 0.02;
+  const slope = slopeOf(noise, reach);
+  return (p: d.v3f) => {
+    'use gpu';
+    // The cross product of two gradients has no divergence. The second noise is the first, far away
+    return std.cross(slope(p), slope(p + d.vec3f(31.4, 47.1, 12.7))) / (16 * reach * reach);
+  };
+}
 
 /**
  * Makes an `update` that keeps particles out of `solid`. A particle closer to its surface than
@@ -472,15 +489,11 @@ export function collide(solid: Solid, options: CollideOptions = {}) {
   const { distance, gradient } = solid;
   const { bounce = 0.5, friction = 0 } = options;
 
+  const slope = slopeOf(distance, 1e-3);
   const gradientAt = (p: d.v3f) => {
     'use gpu';
     if (gradient !== undefined) return gradient(p);
-    let sum = d.vec3f();
-    for (const corner of tgpu.unroll(TAPS)) {
-      const tap = d.vec3f(corner[0], corner[1], corner[2]);
-      sum += tap * distance(p + tap * REACH);
-    }
-    return sum;
+    return slope(p);
   };
 
   const collided = <P extends Particle>(particle: P): P => {
@@ -509,12 +522,15 @@ const BurstData = d.struct({
   position: d.vec3f,
   count: d.u32,
   area: d.vec3f,
-  scatter: d.f32,
-  velocity: d.vec3f,
   size: d.f32,
-  color: d.vec4f,
+  velocity: d.vec3f,
   life: d.f32,
+  scatter: d.vec3f,
   variance: d.f32,
+  color: d.vec4f,
+  /** The emitter's velocity over the last `over` seconds, in which a stream's particles were due. */
+  drift: d.vec3f,
+  over: d.f32,
   seed: d.f32,
   aged: d.u32,
 });
@@ -525,7 +541,9 @@ type BurstRecord = d.InferInput<typeof BurstData> & {
   position: [number, number, number];
   area: [number, number, number];
   velocity: [number, number, number];
+  scatter: [number, number, number];
   color: [number, number, number, number];
+  drift: [number, number, number];
   own?: Record<string, unknown>;
 };
 
@@ -544,40 +562,103 @@ const rateOf = (rate: number) => {
 };
 
 /**
- * Allocates the particle ring and simulation kernels without a draw list.
+ * Draws a system's particles again with another look, such as the ones a list of your own picks.
  *
- * @returns a particle pool you step and destroy
+ * @param system the system that holds the particles
+ * @returns a drawing you add to a pass
  */
-export function pool<S extends Schema = typeof Particle>(
+export function sprites<S extends Schema>(
+  system: Pick<Particles<S>, 'pool' | 'particle' | 'drawnParticle' | 'listed'>,
+  options: SpriteOptions<S>,
+): System['drawing'] {
+  const { particle: particleAt, drawnParticle: drawnParticleAt } = system;
+  const { draws = system.listed, camera, blend = 'add' } = options;
+  const place = options.place ?? facing;
+  const shade = options.shade ?? softDisc;
+
+  const at = (vertexIndex: number, instanceIndex: number) => {
+    'use gpu';
+    const slot = draws.slot(instanceIndex);
+    // A strip of two clockwise triangles split from corner (-1, 1) to (1, -1)
+    const corner = d.vec2f(d.f32(vertexIndex >>> 1), d.f32(vertexIndex & 1)) * 2 - 1;
+    const world = place(drawnParticleAt(slot), corner);
+
+    return Corner({
+      position: cameras.toClip(world),
+      world,
+      local: corner,
+      slot,
+    });
+  };
+
+  const pixelOf = (corner: d.Infer<typeof Corner>) => {
+    'use gpu';
+    return shade(particleAt(corner.slot), corner.local, corner);
+  };
+
+  const drawing = passes.drawing({
+    label: options.label ?? 'particles',
+    Vertex: Corner,
+    at,
+    pixelOf,
+    blend: typeof blend === 'string' ? pipelines.blend[blend] : blend,
+    primitive: { topology: 'triangle-strip' },
+    draw: (pass) => draws.draw(pass),
+  });
+  return camera ? drawing.pipe(camera.inject()) : drawing;
+}
+
+/**
+ * Creates a GPU particle system. CPU bursts and kernel `emit` calls allocate ring slots. Fixed
+ * steps move particles, and a list of the live ones draws them.
+ *
+ * @binds 2 storage: `emit`, the pool and its ring counter
+ * @binds 1 storage: `alive` or `particle`, the pool
+ * @binds 1 storage, 1 uniform: `drawnAt`, the pool and the last `compact`'s `ahead`
+ * @binds 3 storage, 1 uniform: spawn reads the queue, ring counter, pool and burst count
+ * @binds 1 storage, 1 uniform: the step reads the pool and settings
+ * @binds 2 storage, 1 uniform: sprite vertices read the pool, the list and offset before camera fills
+ * @binds 1 storage: sprite fragments read the pool
+ * @owns 6 or 7 buffers, 2 or 3 pipelines, bind groups, `lists`, a sorter with `order`: the
+ * pool, its ring counter, the burst queue and three uniforms; with `order`, the keys and their
+ * kernel, and the sorter that orders the live list by them; the list of live particles. Each pass
+ * `drawing` is added to builds its pipeline.
+ * @records `spawn` once a submission before `compact`, `step` once per fixed step, `compact` once
+ * after the steps, then the draw a pass added `drawing` as; `clear` whenever you like.
+ * @param options.update a `'use gpu'` function; it and the other shader callbacks carry the fills of what
+ * they read beside the camera, such as `tgpu.fn(rise).pipe(noise.inject())`
+ * @returns a system you destroy
+ */
+export function create<S extends Schema = typeof Particle>(
   root: TgpuRoot,
-  options: PoolOptions<S>,
-): Pool<S> {
-  const { step, dimensions = 3, bursts: queueSize = 64, random = Math.random, camera } = options;
+  options: Options<S>,
+): Particles<S> {
+  const { step, bursts: queueSize = 64, random = Math.random, camera } = options;
   const size = options.capacity;
   if (!Number.isInteger(queueSize) || queueSize < 1)
     throw new RangeError('Particles need a positive integer burst capacity.');
   if (!Number.isInteger(size) || size < 1 || size > 0xffffffff) {
     throw new RangeError('Particles need a positive u32 capacity.');
   }
-  checkDispatch(root, 'particles.pool', 'capacity', size, WORKGROUP);
+  checkDispatch(root, 'particles.create', 'capacity', size, rows.WORKGROUP);
 
   const Row = (options.particle ?? Particle) as unknown as typeof Particle;
   const ownKeys = Object.keys(Row.propTypes).filter((key) => !Object.hasOwn(fields, key));
   const owned = ownKeys.length > 0;
-  const { update, born, died } = options as unknown as {
+  const { update, born, died, order } = options as unknown as {
     readonly update?: (particle: Particle, dt: number, slot: number) => Particle;
     readonly born?: (particle: Particle, slot: number) => Particle;
     readonly died?: (particle: Particle, slot: number) => void;
+    readonly order?: (particle: Particle) => number;
   };
-  const flat = dimensions === 2;
   const Queued = owned
     ? d.struct({ ...BurstData.propTypes, own: Row }).$name('BurstData')
     : BurstData;
 
   const rowsSchema = d.arrayOf(Row, size);
   const burstsSchema = d.arrayOf(Queued, queueSize);
-  checkStorage(root, 'particles.pool', 'the particle ring', d.sizeOf(rowsSchema));
-  checkStorage(root, 'particles.pool', 'the burst queue', d.sizeOf(burstsSchema));
+  checkStorage(root, 'particles.create', 'the particle ring', d.sizeOf(rowsSchema));
+  checkStorage(root, 'particles.create', 'the burst queue', d.sizeOf(burstsSchema));
   const poolBuffer = root.createBuffer(rowsSchema).$usage('storage');
   const headBuffer = root.createBuffer(d.atomic(d.u32)).$usage('storage');
   const burstBuffer = root.createBuffer(burstsSchema).$usage('storage');
@@ -598,22 +679,14 @@ export function pool<S extends Schema = typeof Particle>(
   const settings = root.createUniform(Settings, { ...defaults, ...options.settings });
 
   const burstData = burstBuffer.as('readonly');
-
-  // Per-system accessors filled with its own buffers, so one kernel can emit into several systems
-  const rows = byStage(poolBuffer);
-  const counter = headBuffer.as('mutable');
-  const particles = tgpu.accessor(d.arrayOf(Row), rows);
-  const head = tgpu.mutableAccessor(d.atomic(d.u32), counter);
-  const inject: Inject = (cfg) =>
-    cfg
-      .with(particles, rows)
-      .with(head, counter)
-      .with(drawnAhead, history.temporal(aheadNow, aheadBefore));
+  const particles = tgpu.accessor(d.arrayOf(Row), byStage(poolBuffer));
+  const head = headBuffer.as('mutable');
 
   const alive = (i: number) => {
     'use gpu';
     return i < size && particles.$[i].age < particles.$[i].life;
   };
+  const live: rows.Slots = { capacity: size, alive };
 
   const particleAt = (i: number) => {
     'use gpu';
@@ -626,6 +699,13 @@ export function pool<S extends Schema = typeof Particle>(
     return particle.position + particle.velocity * drawnAhead.$;
   };
 
+  const drawnParticleAt = (i: number) => {
+    'use gpu';
+    const particle = Row(particles.$[i]);
+    particle.position = drawnAt(i);
+    return particle;
+  };
+
   const emit = (particle: Particle) => {
     'use gpu';
     const slot = std.atomicAdd(head.$, 1) % size;
@@ -636,82 +716,98 @@ export function pool<S extends Schema = typeof Particle>(
     }
   };
 
-  const filledLive = { capacity: size, alive };
   const birth = (burst: BurstGpu, index: number) => {
     'use gpu';
-    randf.seed2(d.vec2f(d.f32(index), burst.seed));
-
     const life = burst.life * (1 + (randf.sample() * 2 - 1) * burst.variance);
     const scale = 1 + (randf.sample() * 2 - 1) * burst.variance;
-    const push = flat ? d.vec3f(randf.inUnitCircle(), 0) : randf.inUnitSphere();
+    const push = randf.inUnitSphere() * burst.scatter;
 
     let age = d.f32(0);
     if (burst.aged === 1) age = randf.sample() * life;
 
+    const offset = (randf.inUnitCube() * 2 - 1) * burst.area;
+    const velocity = burst.velocity + push;
+    const seed = randf.sample();
+    // A stream's particles left one after another since the last spawn, the first of them longest ago
+    const since = burst.over * (1 - (d.f32(index) + randf.sample()) / d.f32(burst.count));
+
     let particle = Row();
     if (owned) particle = Row(burst.own);
-    particle.position = burst.position + (randf.inUnitCube() * 2 - 1) * burst.area;
-    particle.age = age;
-    particle.velocity = burst.velocity + push * burst.scatter;
+    particle.position = burst.position + offset + (velocity - burst.drift) * since;
+    particle.age = age + since;
+    particle.velocity = d.vec3f(velocity);
     particle.life = life;
     particle.color = d.vec4f(burst.color);
     particle.size = burst.size * scale;
-    particle.seed = randf.sample();
+    particle.seed = seed;
     emit(particle);
   };
 
-  const spawnKernel = tgpu.computeFn({
-    workgroupSize: [WORKGROUP],
-    in: { gid: d.builtin.globalInvocationId },
-  })(({ gid }) => {
-    'use gpu';
-    let first = d.u32(0);
-    for (let i = d.u32(0); i < queued.$; i++) {
-      const burst = (burstData.$ as BurstGpu[])[i];
-      if (gid.x < first + burst.count) {
-        birth(burst, gid.x);
-        return;
+  const injected = camera ? root.pipe(camera.inject()) : root;
+  let total = 0;
+  const spawning = rows.each(
+    injected,
+    { capacity: size, span: () => total },
+    (index) => {
+      'use gpu';
+      let first = d.u32(0);
+      for (let i = d.u32(0); i < queued.$; i++) {
+        const burst = (burstData.$ as BurstGpu[])[i];
+        if (index < first + burst.count) {
+          randf.seed2(d.vec2f(d.f32(index), burst.seed));
+          birth(burst, index - first);
+          return;
+        }
+        first += burst.count;
       }
-      first += burst.count;
-    }
-  });
+    },
+    { label: 'particles_spawn' },
+  );
 
-  const stepKernel = tgpu.computeFn({
-    workgroupSize: [WORKGROUP],
-    in: { gid: d.builtin.globalInvocationId },
-  })(({ gid }) => {
-    'use gpu';
-    const i = gid.x;
-    if (!alive(i)) return;
+  const stepping = rows.each(
+    injected,
+    live,
+    (i) => {
+      'use gpu';
+      let next = Row(particles.$[i]);
+      if (update !== undefined) next = Row(update(next, d.f32(step), i));
+      const velocity =
+        (next.velocity + settings.$.gravity * step) * std.exp(-settings.$.drag * step);
+      next.position += velocity * step;
+      next.age += step;
+      next.velocity = d.vec3f(velocity);
 
-    let next = Row(particles.$[i]);
-    if (update !== undefined) next = Row(update(next, d.f32(step), i));
-    const velocity = (next.velocity + settings.$.gravity * step) * std.exp(-settings.$.drag * step);
-    next.position += velocity * step;
-    next.age += step;
-    next.velocity = d.vec3f(velocity);
+      particles.$[i] = Row(next);
+      if (died !== undefined && next.age >= next.life) died(next, i);
+    },
+    { label: 'particles_step' },
+  );
 
-    particles.$[i] = Row(next);
-    if (died !== undefined && next.age >= next.life) died(next, i);
-  });
+  const shown = lists.create(root, live, { draws: [STRIP] });
+  const listed = shown.groups[0];
 
-  const drawnParticleAt = (i: number) => {
-    'use gpu';
-    const particle = Row(particles.$[i]);
-    particle.position = drawnAt(i);
-    return particle;
-  };
+  // Keys the list's entries, then sorts its slots by them in place
+  const sorting =
+    order &&
+    (() => {
+      const { capacity, count, dispatch, slot } = listed;
+      const keyBuffer = root.createBuffer(d.arrayOf(d.f32, size)).$usage('storage');
+      const keys = keyBuffer.as('mutable');
+      const keying = rows.each(injected, { capacity, count, dispatch }, (entry) => {
+        'use gpu';
+        keys.$[entry] = d.f32(order(drawnParticleAt(slot(entry))));
+      });
+      const sort = sorter.create(root, keyBuffer, { values: shown.slots, count });
+      return { keyBuffer, keying, sort };
+    })();
 
-  const injected = camera ? root.pipe(inject).pipe(camera.inject()) : root.pipe(inject);
-  const spawnPipeline = injected.createComputePipeline({ compute: spawnKernel });
-  const stepPipeline = injected.createComputePipeline({ compute: stepKernel });
   // Reuse burst records until spawn consumes them. Initialize custom fields from a zero particle
   const zero = Row() as unknown as Record<string, unknown>;
   const records: BurstRecord[] = Array.from({ length: queueSize }, () => ({
     position: [0, 0, 0],
     count: 0,
     area: [0, 0, 0],
-    scatter: 0,
+    scatter: [0, 0, 0],
     velocity: [0, 0, 0],
     size: 0,
     color: [0, 0, 0, 0],
@@ -719,14 +815,28 @@ export function pool<S extends Schema = typeof Particle>(
     variance: 0,
     seed: 0,
     aged: 0,
+    drift: [0, 0, 0],
+    over: 0,
     ...(owned ? { own: Row() as unknown as Record<string, unknown> } : {}),
   }));
   const pending: BurstRecord[] = [];
   let first = 0;
-  let total = 0;
-  const streams: { stream: Stream; burst: Omit<Burst, 'count'>; owed: number }[] = [];
+  interface Flowing {
+    readonly burst: Omit<Burst, 'count'>;
+    /** Where the burst stood at the last spawn that followed a step. */
+    readonly was: [number, number, number];
+    owed: number;
+    /** Seconds stepped since the last spawn. */
+    over: number;
+  }
+  const streams = new Map<Stream, Flowing>();
 
-  const queue = (burst: Omit<Burst, 'count'>, count: number) => {
+  const queue = (
+    burst: Omit<Burst, 'count'>,
+    count: number,
+    was: readonly number[] = burst.position,
+    over = 0,
+  ) => {
     const record = records[(first + pending.length) % queueSize];
     const kept = Math.min(Math.floor(count), size - total);
     if (pending.length >= queueSize || kept <= 0) return false;
@@ -734,14 +844,20 @@ export function pool<S extends Schema = typeof Particle>(
     copy(record.position, burst.position);
     copy(record.area, burst.area ?? ZERO);
     copy(record.velocity, burst.velocity ?? ZERO);
+    const { scatter = 0 } = burst;
+    if (typeof scatter === 'number') record.scatter.fill(scatter);
+    else copy(record.scatter, scatter);
     copy(record.color, burst.color ?? WHITE);
     record.count = kept;
-    record.scatter = burst.scatter ?? 0;
     record.size = burst.size ?? 0.1;
     record.life = burst.life ?? 1;
     record.variance = burst.variance ?? 0.25;
     record.seed = random();
     record.aged = burst.aged ? 1 : 0;
+    record.over = over;
+    for (let i = 0; i < 3; i++) {
+      record.drift[i] = over > 0 ? (burst.position[i] - was[i]) / over : 0;
+    }
     if (record.own) {
       const given = (burst.fields ?? {}) as Record<string, unknown>;
       for (const key of ownKeys) record.own[key] = given[key] ?? zero[key];
@@ -753,7 +869,6 @@ export function pool<S extends Schema = typeof Particle>(
   };
 
   const lastDrawn: [number, number] = [0, 0];
-
   let stepped = 0;
 
   const guard = uploadGuard(
@@ -761,27 +876,41 @@ export function pool<S extends Schema = typeof Particle>(
   );
   let inFlight = 0;
   const destroy = () => {
-    poolBuffer.destroy();
-    headBuffer.destroy();
-    burstBuffer.destroy();
+    for (const buffer of [poolBuffer, headBuffer, burstBuffer, sorting?.keyBuffer]) {
+      buffer?.destroy();
+    }
+    shown.destroy();
+    sorting?.sort.destroy();
   };
+  const initAsync = (compile = pipelines.compile) =>
+    compile([spawning, stepping, shown, ...(sorting ? [sorting.keying, sorting.sort] : [])]);
 
-  const system: Pool<typeof Particle> = {
-    root,
-    drawnParticle: drawnParticleAt,
+  const drawing = sprites<typeof Particle>(
+    { pool: poolBuffer, particle: particleAt, drawnParticle: drawnParticleAt, listed },
+    options as unknown as SpriteOptions,
+  );
+
+  const system: Particles<typeof Particle> = {
     capacity: size,
-    span: size,
     alive,
-    live: () => filledLive,
+    live: () => live,
     particle: particleAt,
+    drawnParticle: drawnParticleAt,
     drawnAt,
-
-    inject: () => inject,
-
     emit,
     settings,
     pool: poolBuffer,
-    initAsync: (compile = pipelines.compile) => compile([spawnPipeline, stepPipeline]),
+    args: shown.args,
+    listed,
+    drawing: (pass) => {
+      const drawn = drawing(pass);
+      return {
+        ...drawn,
+        initAsync: (compile = pipelines.compile) => compile([drawn, { initAsync }]),
+      };
+    },
+    initAsync,
+
     burst(burst) {
       if (Number.isNaN(burst.count)) throw new RangeError('A burst needs a count, got NaN.');
       return queue(burst, burst.count);
@@ -796,19 +925,24 @@ export function pool<S extends Schema = typeof Particle>(
         set rate(next) {
           current = rateOf(next);
         },
+        end: () => void streams.delete(stream),
       };
-      streams.push({ stream, burst, owed: 0 });
+      const [x, y, z] = burst.position;
+      streams.set(stream, { burst, was: [x, y, z], owed: 0, over: 0 });
       return stream;
     },
 
     spawn(pass, frame) {
-      for (const flowing of streams) {
+      for (const [stream, flowing] of streams) {
+        const { burst, was, over } = flowing;
+        if (stream.rate === 0) copy(was, burst.position);
         const due = Math.floor(flowing.owed);
-        if (due <= 0) continue;
-        if (queue(flowing.burst, due)) flowing.owed -= due;
+        if (due > 0 && queue(burst, due, was, over)) flowing.owed -= due;
+        if (over > 0) copy(was, burst.position);
+        flowing.over = 0;
       }
       if (pending.length === inFlight) return;
-      guard(true, pass, frame.encoder);
+      guard(pass, frame.encoder);
       if (inFlight)
         throw new Error('particles: settle the previous spawn before uploading more bursts.');
       const count = total;
@@ -824,22 +958,21 @@ export function pool<S extends Schema = typeof Particle>(
       });
       burstBuffer.write(pending as d.InferInput<typeof BurstData>[]);
       queued.write(pending.length);
-      pass.setPipeline(spawnPipeline);
-      pass.dispatchWorkgroups(Math.ceil(total / WORKGROUP));
+      spawning.dispatch(pass);
     },
 
     step(pass) {
-      pass.setPipeline(stepPipeline);
-      pass.dispatchWorkgroups(Math.ceil(size / WORKGROUP));
+      stepping.dispatch(pass);
       stepped += 1;
       // A stream owes at most a pool's worth, however long spawns stop
-      for (const flowing of streams) {
-        flowing.owed = Math.min(flowing.owed + flowing.stream.rate * step, size);
+      for (const [stream, flowing] of streams) {
+        flowing.owed = Math.min(flowing.owed + stream.rate * step, size);
+        flowing.over += step;
       }
     },
 
-    setAhead(by) {
-      // Update once per frame so all pass descriptions draw the same particle state
+    compact(pass, by) {
+      // The preceding offset counts back over the steps since, so motion output sees one path
       const was = lastDrawn[0] - stepped * step;
       stepped = 0;
       if (by !== lastDrawn[0] || was !== lastDrawn[1]) {
@@ -847,215 +980,14 @@ export function pool<S extends Schema = typeof Particle>(
         lastDrawn[1] = was;
         ahead.write(lastDrawn);
       }
+      shown.compact(pass);
+      sorting?.keying.dispatch(pass);
+      sorting?.sort.sort(pass);
     },
 
     clear: (target) => poolBuffer.clear(encoderOf(target)),
-
     destroy,
     [Symbol.dispose]: destroy,
   };
-  return system as unknown as Pool<S>;
-}
-
-/**
- * Borrows particles in list order or draws a group of four-vertex triangle strips.
- *
- * @param source the pool that supplies the particle data
- * @returns a drawing you add to a pass
- */
-export function sprites<S extends Schema, D = Produces<Depth>>(
-  source: Pick<Pool<S>, 'root' | 'particle' | 'drawnParticle'>,
-  options: Pick<Options<S>, 'camera' | 'blend' | 'place' | 'shade' | 'label'> & {
-    readonly soft?: Omit<SoftOptions, 'depth'> & { readonly depth: D & DepthInput<D> };
-  } & (
-      | { readonly list: List; readonly draws?: never }
-      | { readonly draws: lists.Draws; readonly list?: never }
-    ) & { readonly rows?: never },
-): System['drawing'];
-export function sprites<S extends Schema>(
-  source: Pick<Pool<S>, 'root' | 'particle' | 'drawnParticle'>,
-  options: SpriteOptions<S>,
-): System['drawing'] {
-  const { root, particle: particleAt, drawnParticle: drawnParticleAt } = source;
-  const { list, draws, camera, blend = 'add' } = options;
-  if ('rows' in options)
-    throw new Error('particles.sprites: replace `rows` with exactly one of `list` or `draws`.');
-  if (!!list === !!draws) throw new Error('particles.sprites needs exactly one of list or draws.');
-  const slotAt = draws ? draws.instanceSlot : list.slot;
-  const place = options.place ?? facing;
-  const shade = options.shade ?? softDisc;
-  const { soft } = options;
-  const reach = soft?.reach ?? 0.5;
-  if (!(reach > 0 && Number.isFinite(reach))) {
-    throw new RangeError(`particles: \`soft.reach\` takes a finite share above 0, got ${reach}.`);
-  }
-
-  const at = (vertexIndex: number, instanceIndex: number) => {
-    'use gpu';
-    if (list !== undefined && instanceIndex >= list.count()) {
-      const hidden = Corner();
-      hidden.position = d.vec4f(0, 0, 2, 1);
-      return hidden;
-    }
-    const slot = slotAt(instanceIndex);
-    // A strip of two clockwise triangles split from corner (-1, 1) to (1, -1)
-    const corner = d.vec2f(d.f32(vertexIndex >>> 1), d.f32(vertexIndex & 1)) * 2 - 1;
-    const world = place(drawnParticleAt(slot), corner);
-
-    return Corner({
-      position: cameras.toClip(world),
-      world,
-      local: corner,
-      slot,
-    });
-  };
-
-  const pixelOf = (corner: d.Infer<typeof Corner>) => {
-    'use gpu';
-    return Seen({ world: corner.world, color: shade(particleAt(corner.slot), corner.local) });
-  };
-
-  const softPixelOf = (corner: d.Infer<typeof Corner>) => {
-    'use gpu';
-    const particle = particleAt(corner.slot);
-    const view = cameras.current.$;
-    const z = std.textureLoad(softLayout.$.depth, d.vec2i(corner.position.xy), 0);
-    let fade = d.f32(1);
-    // An infinite far plane puts empty sky at an infinite distance
-    if (z !== cameras.farDepth()) {
-      const own = std.dot(corner.world - view.position, cameras.forwardOf(view));
-      fade = std.saturate((cameras.distanceOf(view, z) - own) / (reach * particle.size));
-    }
-    if (fade <= 0) std.discard();
-    return Seen({ world: corner.world, color: shade(particle, corner.local) * fade });
-  };
-  const softGroup =
-    soft &&
-    memo((deep: Depth) => {
-      const [, , layers = 1] = deep.props.size;
-      if (layers > 1) {
-        throw new Error(`particles: \`soft\` reads a depth of one layer, got ${layers} layers.`);
-      }
-      return root.createBindGroup(softLayout, { depth: deep.createView(d.textureDepth2d()) });
-    });
-
-  return {
-    label: options.label ?? 'particles',
-    Vertex: Corner,
-    at,
-    pixelOf: soft ? softPixelOf : pixelOf,
-    color: passes.shaded,
-    blend: typeof blend === 'string' ? pipelines.blend[blend] : blend,
-    depthStencil: { depthWriteEnabled: false },
-    primitive: { topology: 'triangle-strip' },
-    ...(camera && { inject: () => camera.inject() }),
-    draw(pass) {
-      if (softGroup) pass.setBindGroup(softGroup(soft.depth.output));
-      if (draws) draws.draw(pass);
-      else pass.draw(4, list.capacity);
-    },
-  };
-}
-
-/**
- * Creates a GPU particle pool. CPU bursts and kernel `emit` calls allocate ring slots. Fixed
- * steps move particles, and live lists list only live particles for drawing.
- *
- * @injects member `emit` and the pool, which read its own buffers in any pipeline
- * @binds 2 storage: `emit`, the pool and its ring counter
- * @binds 1 storage: `alive` or `particle`, the pool
- * @binds 1 storage, 1 uniform: `drawnAt`, the pool and the last `compact`'s `ahead`
- * @binds 3 storage, 1 uniform: spawn reads the queue, ring counter, pool and burst count
- * @binds 1 storage, 1 uniform: the step reads the pool and settings
- * @binds 2 storage, 1 uniform: sprite vertices read the pool, indirect slots and offset before camera fills
- * @binds 3 storage, 1 uniform: sprite vertices with a scan list also read its count
- * @binds 1 storage: sprite fragments read the pool, plus the camera for soft particles
- * @allocates on a new `soft` depth texture: a view and a bind group
- * @owns 6 or 7 buffers, 2 or 3 pipelines, bind groups, `lists`, a sorter with `order`: the
- * pool, its ring counter, the burst queue and three uniforms; with `order`, the keys and their
- * kernel, and the sorter that orders the live list by them; with `soft`, the groups of the last
- * two depths; the live lists list the live particles. Each description `drawing` is added to
- * builds its pipeline.
- * @records `spawn` once a submission before `compact`, `step` once per fixed step, `compact` once
- * after the steps, then the draw a description added `drawing` as; `clear` whenever you like.
- * @param options.update a `'use gpu'` function; it and the other shader callbacks carry the fills of what
- * they read beside the camera, such as `tgpu.fn(rise).pipe(noise.inject())`
- * @returns a system you destroy
- */
-export function create<S extends Schema = typeof Particle, D = Produces<Depth>>(
-  root: TgpuRoot,
-  options: {
-    readonly [K in keyof Options<S>]: K extends 'soft'
-      ? {
-          readonly [P in keyof SoftOptions]: P extends 'depth' ? D & DepthInput<D> : SoftOptions[P];
-        }
-      : Options<S>[K];
-  },
-): Particles<S>;
-export function create<S extends Schema = typeof Particle>(
-  root: TgpuRoot,
-  options: Options<S>,
-): Particles<S> {
-  const system = pool(root, options);
-  const { capacity: size, drawnParticle: drawnParticleAt } = system;
-  const { order, camera } = options;
-  const live = lists.create(root, { ...system.live(), draws: [{ vertexCount: 4 }] });
-  const listed = live.group(0);
-  const drawing = sprites(system, { ...options, draws: listed });
-  // Keys the live list after its count and the rest last, then sorts the list by the keys in place
-  const sorting =
-    order &&
-    (() => {
-      const keyBuffer = root.createBuffer(d.arrayOf(d.u32, size)).$usage('storage');
-      const keys = keyBuffer.as('mutable');
-      const keyKernel = tgpu.computeFn({
-        workgroupSize: [KEYING],
-        in: { gid: d.builtin.globalInvocationId },
-      })(({ gid }) => {
-        'use gpu';
-        const i = gid.x;
-        if (i >= size) return;
-        let key = d.u32(LAST);
-        if (i < live.count(0)) key = sortable(d.f32(order(drawnParticleAt(live.slot(0, i)))));
-        keys.$[i] = key;
-      });
-      const sort = sorter.create(root, keyBuffer, { values: live.slots });
-      return {
-        pipeline: (camera ? root.pipe(camera.inject()) : root).createComputePipeline({
-          compute: keyKernel,
-        }),
-        sort,
-        destroy: () => {
-          sort.destroy();
-          keyBuffer.destroy();
-        },
-      };
-    })();
-
-  const initAsync = (compile = pipelines.compile) =>
-    compile([live, system, ...(sorting ? [sorting.pipeline, sorting.sort] : [])]);
-
-  const destroy = () => {
-    system.destroy();
-    live.destroy();
-    sorting?.destroy();
-  };
-  return {
-    ...system,
-    args: live.args,
-    listed,
-    initAsync,
-    drawing: { ...drawing, initAsync },
-    compact(pass, by) {
-      system.setAhead(by);
-      live.compact(pass);
-      if (sorting) {
-        pass.setPipeline(sorting.pipeline);
-        pass.dispatchWorkgroups(Math.ceil(size / KEYING));
-        sorting.sort.sort(pass);
-      }
-    },
-    destroy,
-    [Symbol.dispose]: destroy,
-  };
+  return system as unknown as Particles<S>;
 }

@@ -137,21 +137,15 @@ export async function createTerrain(root: TgpuRoot, pool: meshPool.MeshPool) {
   pass.setPipeline(root.createComputePipeline({ compute: fill }));
   pass.dispatchWorkgroups(groups, groups);
   pass.end();
-  const mesh = pool.add(shape, encoder);
   encoder.submit();
 
   const heights = Float32Array.from(await grid.read());
-  grid.destroy();
 
   const field = instances.create(root, pool, { kind: Ground, capacity: 1 });
-  field.add(mesh);
-  field.flush();
+  field.add(pool.add(shape));
 
   return {
     drawing: field.renderer().pipe((cfg) => cfg.with(shading.fog, fog)),
-    destroy() {
-      field.destroy();
-    },
 
     /** Ground height on the rendered triangle at a position. */
     heightAt(x: number, z: number) {

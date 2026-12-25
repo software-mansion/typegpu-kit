@@ -1,6 +1,4 @@
-import { encoderOf, onSettle, type Frame } from '../frames.ts';
 import { unfilled, type Inject } from '../inject.ts';
-import * as pipelines from '../pipelines.ts';
 import { meshes } from '../geometry/index.ts';
 import {
   d,
@@ -10,18 +8,16 @@ import {
   type StorageFlag,
   type TgpuBindGroup,
   type TgpuBuffer,
-  type TgpuCommandEncoder,
-  type TgpuComputePipeline,
-  type TgpuReadonly,
   type TgpuRoot,
-  type TgpuRenderCommands,
-  type UniformFlag,
 } from 'typegpu';
-import { octDecode, octEncode } from './shading.ts';
+import { mat4d } from 'wgpu-matrix';
+import { floatToHalf } from './half.ts';
+import { octDecode, octEncode, type Material, type Point, type Shaded } from './shading.ts';
 import { ordered, orderedOnCpu, unordered } from './ordered.ts';
 import * as workgroup from '../workgroup.ts';
-import { createTextures, keepsSecondSet, type layout, type TexturesData } from './textures.ts';
-import { decodesItself, HDR, type Decode, type ImageSource } from '../images.ts';
+import { createTextures, keepsSecondSet, type TexturesData } from './textures.ts';
+import type { Decode, ImageSource } from '../images.ts';
+import type { SkinData } from './skins.ts';
 
 export type { Decode };
 
@@ -56,41 +52,107 @@ export interface Factors {
   readonly opacity: number;
 }
 
-/** This type describes the vertex and index ranges of a mesh in its pool. */
+/**
+ * This schema holds a unit quaternion, position and scale per axis. Instance transforms use
+ * world space; joint transforms use parent space.
+ */
+export const Placement = d.struct({ rotation: d.vec4f, position: d.vec3f, scale: d.vec3f });
+export type Placement = d.InferGPU<typeof Placement>;
+
+/** This schema describes a sphere around an instance, which culling tests. */
+export const Sphere = d.struct({ center: d.vec3f, radius: d.f32 });
+export type Sphere = d.InferGPU<typeof Sphere>;
+
+/** This type describes a vertex as `vertexAt` decodes it. */
+export type Vertex = d.InferGPU<typeof meshes.Vertex>;
+
+/**
+ * What a mesh shows in place of its triangles' own surface, in every pass and for every kind that
+ * draws it: an impostor's card, a traced sphere or ground with depth. A kind's `material` runs on
+ * what it shows. `row` is the instance's slot, which the getters of its kind read.
+ */
+export interface Surface {
+  /**
+   * Moves a vertex in object space, in place of the kind's `deform`, such as to turn a card towards
+   * the camera. The pixel's point gets its `uv`, which can hold two numbers of your own. Default
+   * the kind's.
+   * @gpu
+   */
+  readonly deform?: (vertex: Vertex, where: Placement, row: number) => Vertex;
+  /**
+   * Returns what a pixel shows. `point` is the point on the mesh and `base` the look of the instance
+   * and its mesh. The colour pass shades the returned point at the mesh's depth, and a shadow pass
+   * writes the point's own. With multisampling its coverage picks a share of the samples;
+   * otherwise pixels below one half are discarded.
+   * @gpu
+   */
+  readonly show: (point: Point, where: Placement, base: Material, row: number) => Shaded;
+  /**
+   * Says that `show` always covers the whole pixel, so depth can hide a pixel before it runs.
+   * Default false.
+   */
+  readonly solid?: boolean;
+}
+
+export interface AddOptions {
+  /** Replaces the surface of the item's meshes. Default none. */
+  readonly surface?: Surface;
+  /**
+   * Binds this group where the meshes' textures would go, for `surface` to read. Default their
+   * textures.
+   */
+  readonly group?: TgpuBindGroup;
+}
+
+/** This type describes one mesh of a pool: its ranges, its material and how it draws. */
 export interface Mesh {
-  /** Gives the pool index stored by instances. */
+  /** Gives the pool index, as hooks read it from `pixel.mesh`. */
   readonly index: number;
   readonly firstIndex: number;
   readonly indexCount: number;
   readonly baseVertex: number;
   readonly vertexCount: number;
   readonly material: Factors;
-  /** Indicates whether the mesh has joints and weights for a kind with `pose`. */
+  /** Indicates whether the mesh has joints and weights, which `poses.skinned` follows. */
   readonly skinned: boolean;
   /**
    * Indicates whether back faces draw and receive light from their side, as specified by glTF
    * `doubleSided`.
    */
   readonly doubleSided: boolean;
-  /**
-   * Indicates whether the material uses glTF `alpha: 'mask'` to discard pixels below its alpha
-   * cutoff.
-   */
+  /** Indicates whether the material discards pixels below its alpha cutoff. */
   readonly masked: boolean;
-  /**
-   * Indicates whether the mesh reads textures because its material names one or masks alpha.
-   * Shapes are untextured.
-   */
+  /** Indicates whether the mesh reads textures because its material names one or masks alpha. */
   readonly textured: boolean;
+  /** Indicates whether the mesh has vertex colours, as `colorAt` reads them. */
+  readonly colored: boolean;
+  /** Holds the surface it was added with, which replaces its own. */
+  readonly surface?: Surface;
 }
 
-/** This model contains one pooled mesh per material. */
+/** One mesh of a model at one level of detail, which a renderer draws with one command. */
+export interface Part {
+  /** Gives the part's index in the pool, from 0 to 255. */
+  readonly index: number;
+  readonly mesh: Mesh;
+  /** Gives the level of detail, 0 for the nearest. */
+  readonly level: number;
+  /** Indicates whether the part shares a crossfade with another level. */
+  readonly fades: boolean;
+}
+
+/** This model is what one instance shows: its meshes, and coarser ones further away. */
 export interface Model {
+  /** Gives the pool index stored by instances. */
+  readonly index: number;
+  /** Lists the nearest level's meshes, one per material. */
   readonly meshes: readonly Mesh[];
+  /** Lists every level's meshes, the nearest level first. */
+  readonly parts: readonly Part[];
   /**
    * Resolves when all textures have decoded and uploaded, at once for a model whose materials
    * name none. Until then, meshes draw without textures. Rejects if image decoding fails or the
-   * pool is destroyed before upload. A destroyed pool uploads nothing.
+   * pool is destroyed before upload.
    */
   readonly ready: Promise<void>;
 }
@@ -122,47 +184,8 @@ export interface MaterialData {
   readonly doubleSided?: boolean;
 }
 
-/** This type accepts a 32-bit scalar or vector for an extra vertex attribute. */
-export type ExtraType =
-  | d.F32
-  | d.U32
-  | d.I32
-  | d.Vec2f
-  | d.Vec3f
-  | d.Vec4f
-  | d.Vec2u
-  | d.Vec3u
-  | d.Vec4u
-  | d.Vec2i
-  | d.Vec3i
-  | d.Vec4i;
-
-/** These names and types declare extra pool attributes, for example `{ tint: d.vec4f }`. */
-export type Extras = Record<string, ExtraType>;
-
-type ArrayOf<T> = T extends d.F32 | d.Vec2f | d.Vec3f | d.Vec4f
-  ? Float32Array
-  : T extends d.U32 | d.Vec2u | d.Vec3u | d.Vec4u
-    ? Uint32Array
-    : Int32Array;
-
-/**
- * These arrays hold extra attributes in vertex order. A `d.vec4f` needs four floats per vertex.
- * The pool keeps attributes named in `extra` and drops the others.
- */
-export type ExtraData<E extends Extras = {}> = { readonly [K in keyof E]?: ArrayOf<E[K]> } & {
-  readonly [name: string]: Float32Array | Uint32Array | Int32Array | undefined;
-};
-
-/**
- * These functions read extra attributes for vertex `i`, as `vertexAt` reads standard attributes.
- */
-export type ExtraReaders<E extends Extras> = {
-  readonly [K in keyof E]: (i: number) => d.InferGPU<E[K]>;
-};
-
 /** This type describes mesh arrays returned by `gltf.read`. */
-export interface MeshData<E extends Extras = {}> {
+export interface MeshData {
   /** Holds three position floats per vertex. */
   readonly positions: Float32Array;
   /** Holds three normal floats per vertex. */
@@ -171,9 +194,14 @@ export interface MeshData<E extends Extras = {}> {
   readonly uvs: Float32Array;
   /**
    * Holds a second uv set, two coordinates per vertex, such as glTF's `TEXCOORD_1` for a lightmap.
-   * Textures with `uvSet: 1` read it. A pool keeps it only when created with `uvs1`. Default none.
+   * Textures with `uvSet: 1` read it. Default none.
    */
   readonly uvs1?: Float32Array;
+  /**
+   * Holds four linear RGBA floats per vertex, such as glTF's `COLOR_0`, which multiply the mesh's
+   * colour and opacity. Default none, white.
+   */
+  readonly colors?: Float32Array;
   /** Holds three indices per triangle, counter-clockwise when viewed from the front. */
   readonly indices: Uint32Array;
   readonly material: MaterialData;
@@ -183,42 +211,30 @@ export interface MeshData<E extends Extras = {}> {
   readonly joints?: Uint16Array;
   /** Holds four weights per vertex, corresponding to `joints` and summing to 1. */
   readonly weights?: Float32Array;
-  /**
-   * Supplies extra vertex attributes, such as glTF vertex colours in `color`. Default none,
-   * which reads as zero in pools that keep these attributes.
-   */
-  readonly extra?: ExtraData<E>;
 }
 
 /**
  * This type describes a model returned by `gltf.read`, with one mesh per material and its
  * images.
  */
-export interface ModelData<E extends Extras = {}> {
+export interface ModelData {
   /** Lists the meshes, each with its material. */
-  readonly meshes: readonly MeshData<E>[];
+  readonly meshes: readonly MeshData[];
   /** Holds the images that material textures reference by index. */
   readonly images: readonly ImageSource[];
+  /**
+   * Holds the joints the meshes follow, which tell `poses.around` how far their vertices stand
+   * from them. Default none, which leaves posed instances always visible.
+   */
+  readonly skin?: SkinData;
 }
 
-export interface Options<E extends Extras = {}> {
-  /** Limits the number of meshes to at most 256. */
-  readonly capacity: number;
+export interface Options {
   /**
-   * Declares custom vertex attributes, for example `{ tint: d.vec4f }`. Model meshes supply
-   * their data in `extra`; shaders read it through `pool.extra.tint(i)`. These attributes use a
-   * separate buffer with one struct per vertex. Shapes read as zero. Default none.
+   * Leaves room for this many vertices and indices added after the first pipeline compiles, when
+   * the pool allocates its buffers. Default none, so add every model before you compile.
    */
-  readonly extra?: E;
-  /** Limits the total vertex count across all meshes. Default 65 536. */
-  readonly vertices?: number;
-  /** Limits the total index count across all meshes. Default 262 144. */
-  readonly indices?: number;
-  /**
-   * Keeps each mesh's second uv set, `uvs1`, for textures with `uvSet: 1`, in 8 more bytes per
-   * vertex. Shapes and meshes without one read zero. Default false.
-   */
-  readonly uvs1?: boolean;
+  readonly room?: { readonly vertices: number; readonly indices: number };
   /**
    * Decodes encoded images when `createImageBitmap` is unavailable. The pool decodes Radiance HDR,
    * `images.HDR`, itself on any thread. On React Native,
@@ -234,120 +250,67 @@ export interface Options<E extends Extras = {}> {
    * Default 1.
    */
   readonly anisotropy?: number;
-  /**
-   * Builds the bake of each shape now, for `initAsync` to compile without blocking, so adding one
-   * of them later compiles nothing. Default none.
-   */
-  readonly shapes?: readonly Shape[];
 }
 
-export interface MeshPool<E extends Extras = {}> extends Disposable {
+/** Says from where a coarser level replaces the one before it. */
+export interface LodOptions {
+  /** Sets the distance from the eye where the coarser level takes over. */
+  readonly from: number;
+  /** Sets the width of the crossfade around `from`. Default 0, which switches at once. */
+  readonly fade?: number;
+}
+
+export interface MeshPool extends Disposable {
   /** Lists added meshes by pool index. */
   readonly meshes: readonly Mesh[];
-  /** Gives the maximum mesh count. */
-  readonly capacity: number;
-  /** Holds all mesh indices, relative to each mesh `baseVertex`. */
+  /** Lists added models by pool index. */
+  readonly models: readonly Model[];
+  /** Lists what the pool's models draw, by part index. */
+  readonly parts: readonly Part[];
+  /** Holds all mesh indices, relative to each mesh `baseVertex`. Throws while the pool is empty. */
   readonly indices: TgpuBuffer<d.WgslArray<d.U32>> & IndexFlag & StorageFlag;
   /**
-   * Bakes a shape into the next free ranges in a compute pass. Given a frame or an encoder, it
-   * records there. Submit a bare encoder yourself. If the frame is discarded or you omit the
-   * target, the pool submits the bake on its own encoder. The bake's pipeline inlines the shape's
-   * `vertexAt` and `indexAt`, and compiles, blocking, the first time the pool bakes those
-   * functions, unless `initAsync` compiled it for the `shapes` option. Throws when the pool is
-   * full.
+   * Adds a shape, or a model such as `gltf.read` returns, and decodes its images in the
+   * background. The pool sizes its buffers to what it holds when the first pipeline that reads it
+   * compiles, uploads the models and bakes the shapes then, so what a shape reads must live until
+   * then. Meshes that hold the same arrays share their vertices. Throws past 256 meshes, for a texture
+   * of a missing image, and once the buffers exist, without `room` or for the pool's first joints,
+   * `uvs1` or `colors`.
    */
-  add(shape: Shape, target?: Frame | TgpuCommandEncoder): Mesh;
+  add(item: Shape | ModelData, options?: AddOptions): Model;
+  /** Makes one model of several that share a place and a pose, such as a figure and its sword. */
+  group(models: readonly Model[]): Model;
   /**
-   * Uploads each mesh into the next free ranges and decodes images in the background. Each image
-   * decodes once per pool and format, and pixels and bitmaps upload during the call. The first skinned mesh allocates a joint-and-weight buffer
-   * for the full vertex capacity. Throws if the pool is full, the model has no meshes, its
-   * arrays disagree, a texture names a missing image or encoded images other than HDR have no decoder.
+   * Draws `coarse` in place of `model` from a distance on, in renderers with `cull`. Add levels
+   * from near to far, up to four with the model itself.
    */
-  add(model: ModelData<E>): Model;
-  /**
-   * Bakes `shape` over a mesh added as a shape, in the ranges it holds, and gives it the shape's
-   * box. The mesh keeps its counts, so whatever draws it follows, and the triangles past the
-   * shape's own collapse. A shape without vertices or indices leaves nothing to draw and gives a
-   * zero box. Records into `target`, and creates no GPU objects when `vertexAt` and `indexAt` are
-   * the same functions each time. Submit an encoder before you refill its mesh elsewhere, as a
-   * refill sets the counts at once. Throws for a destroyed pool, a mesh of another pool or a
-   * model, a shape larger than the mesh, invalid counts, or a mesh the same encoder already bakes.
-   */
-  refill(mesh: Mesh, shape: Shape, target: Frame | TgpuCommandEncoder): void;
-  /** Reads this pool's extra attributes at vertex `i` without a pipeline fill. */
-  readonly extra: ExtraReaders<E>;
+  lod(model: Model, coarse: Model, options: LodOptions): void;
   /** Fills mesh resources for pipelines created from the configuration you pipe it into. */
   inject(): Inject;
-  /**
-   * Compiles the bakes of the `shapes` option. Add those shapes once it resolves, as TypeGPU
-   * throws for a pipeline still compiling. Resolves at once without them.
-   */
-  initAsync(compile?: pipelines.Compile): Promise<void>;
   /**
    * Returns the texture bind group for mesh `index`. Bind it in the pass before calling
    * `materials.textured`. Untextured meshes and pending uploads share the fallback group.
    */
-  texturesOf(index: number): TgpuBindGroup<(typeof layout)['entries']>;
+  texturesOf(index: number): TgpuBindGroup;
+  /**
+   * Sets the box of mesh `index`, in a kernel of yours that measures what the mesh's `surface`
+   * shows. Culling and `boundsOf` read it.
+   * @gpu
+   */
+  readonly enclose: (index: number, low: d.v3f, high: d.v3f) => void;
   /** Destroys the buffers and textures. */
   destroy(): void;
 }
 
-/** Borrows indexed geometry. The vertex index already includes `baseVertex`. */
-export interface Geometry {
-  readonly indices: MeshPool['indices'];
-  readonly firstIndex: number;
-  readonly indexCount: number;
-  readonly baseVertex: number;
-  readonly vertexCount: number;
-  readonly positionAt: typeof positionAt;
-  readonly vertexAt: typeof vertexAt;
-  inject(): Inject;
-  /** Sets the index buffer before a direct or indirect draw. */
-  bind(pass: TgpuRenderCommands): void;
-}
-
-function checkOwned(list: readonly Mesh[], mesh: Mesh) {
-  if (list[mesh.index] !== mesh) throw new Error('The mesh belongs to another pool.');
-}
-
-const sources = /* @__PURE__ */ new WeakMap<
-  Geometry,
-  { readonly pool: MeshPool; readonly mesh: Mesh }
->();
-
-/** @hidden */
-export function sourceOf(geometry: Geometry) {
-  return sources.get(geometry);
-}
-
-/**
- * Borrows one mesh for as long as its pool lives. Pipe `geometry.inject()` into the pipeline.
- * Carries its pool and mesh metadata so `instances.from` derives materials, textures and bounds
- * automatically.
- *
- * @param pool the pool that owns the vertex and index buffers
- * @param mesh the mesh whose index range to draw
- * @returns indexed geometry that reads the mesh from its pool
- */
-export function source(pool: MeshPool, mesh: Mesh): Geometry {
-  checkOwned(pool.meshes, mesh);
-  const { indices } = pool;
-  const made: Geometry = {
-    indices,
-    firstIndex: mesh.firstIndex,
-    indexCount: mesh.indexCount,
-    baseVertex: mesh.baseVertex,
-    vertexCount: mesh.vertexCount,
-    positionAt,
-    vertexAt,
-    inject: pool.inject,
-    bind: (pass) => pass.setIndexBuffer(indices, 'uint32'),
-  };
-  sources.set(made, { pool, mesh });
-  return made;
-}
+/** The most levels of detail a model has. */
+const LODS = 4;
+/** The most meshes, models and parts a pool holds, which the top byte of an instance index names. */
+export const MOST = 256;
 
 const WORKGROUP = 64;
+const NEVER = 3.4e38;
+/** Reaches past every camera, and stays finite as a pose stretches it. */
+const ANYWHERE = 1e30;
 
 const boxes = workgroup.bounds(d.vec3f);
 const enclose = workgroup.reduce(boxes, WORKGROUP);
@@ -356,11 +319,11 @@ const empty = unfilled("the mesh pool's vertices", 'pool', 'a `meshPool.create`'
 
 const positions = tgpu.accessor(d.arrayOf(d.f32), empty);
 const attributes = tgpu.accessor(d.arrayOf(d.vec2u), empty);
-/**
- * Each vertex keeps its second uv set as two full floats, in a pool made with `uvs1`, because half
- * floats miss lightmap texels by up to one at 4096 texels.
- */
+/** Two full floats per vertex, because half floats miss lightmap texels at 4096 texels. */
 const secondUvs = tgpu.accessor(d.arrayOf(d.vec2f), empty);
+/** Each vertex packs its colour into four half floats, as baked light can pass 1. */
+const colors = tgpu.accessor(d.arrayOf(d.vec2u), empty);
+const keepsColors = tgpu.slot(tgpu.comptime((): boolean => false));
 /** Each vertex packs four byte-sized joint indices and four `unorm8x4` weights into two words. */
 const influences = tgpu.accessor(d.arrayOf(d.vec2u), empty);
 /**
@@ -369,19 +332,41 @@ const influences = tgpu.accessor(d.arrayOf(d.vec2u), empty);
  */
 const extents = tgpu.accessor(d.arrayOf(d.u32), empty);
 
-/**
- * Where one bake writes: its mesh's ranges, the shape's counts, the first word of its box, and the
- * indices the mesh holds, which the bake zeroes past the shape's own.
- */
-const Bake = d.struct({
-  baseVertex: d.u32,
-  firstIndex: d.u32,
-  vertexCount: d.u32,
-  indexCount: d.u32,
-  box: d.u32,
-  indexRoom: d.u32,
-});
-const baking = tgpu.bindGroupLayout({ bake: { uniform: Bake } }).$name('baking');
+/** This schema holds a part's material, its mesh and the distances its level spans. */
+const PartData = d
+  .struct({
+    color: d.vec3f,
+    roughness: d.f32,
+    emission: d.vec3f,
+    metallic: d.f32,
+    opacity: d.f32,
+    mesh: d.u32,
+    near: d.f32,
+    far: d.f32,
+    /** Holds the crossfade widths around `near` and `far`. */
+    fadeNear: d.f32,
+    fadeFar: d.f32,
+    /** Holds how far from the hull of its joints a vertex can end up, or 0 without joints. */
+    reach: d.f32,
+  })
+  .$name('Part');
+const PART_WORDS = d.sizeOf(PartData) / 4;
+const partData = tgpu.accessor(d.arrayOf(PartData, MOST), empty);
+/** Each model's levels, a first part and a count shifted by 16 per level. */
+const levelData = tgpu.accessor(d.arrayOf(d.vec4u, MOST), empty);
+
+/** Reads the material, mesh and distances of part `index`. */
+export const partAt = (index: number) => {
+  'use gpu';
+  return PartData(partData.$[index]);
+};
+
+/** Returns the first part and the number of parts of a model's level. */
+export const partsOf = (model: number, level: number) => {
+  'use gpu';
+  const packed = levelData.$[model][level];
+  return d.vec2u(packed & 0xffff, packed >>> 16);
+};
 
 /** This schema describes a mesh-space box by its centre and half-size along each axis. */
 export const Box = d.struct({ center: d.vec3f, half: d.vec3f });
@@ -397,135 +382,8 @@ const CHALK: Factors = {
   opacity: 1,
 };
 
-const UNIFORM = { skinned: false, doubleSided: false, masked: false, textured: false } as const;
-
-const half = (() => {
-  const float = new Float32Array(1);
-  const bits = new Uint32Array(float.buffer);
-
-  return (value: number) => {
-    float[0] = value;
-    const x = bits[0];
-    const sign = (x >>> 16) & 0x8000;
-    const exponent = ((x >>> 23) & 0xff) - 112;
-    const mantissa = x & 0x7fffff;
-
-    if (exponent >= 31) return sign | 0x7c00;
-    if (exponent <= 0) {
-      if (exponent < -10) return sign;
-      return sign | ((((mantissa | 0x800000) >>> (1 - exponent)) + 0x1000) >>> 13);
-    }
-
-    return sign | ((exponent << 10) + ((mantissa + 0x1000) >>> 13));
-  };
-})();
-
 const snorm16 = (value: number) =>
   Math.floor(0.5 + 32767 * Math.min(Math.max(value, -1), 1)) & 0xffff;
-
-function layoutOf(type: ExtraType) {
-  const components = 'componentCount' in type ? type.componentCount : 1;
-  const scalar = 'primitive' in type ? type.primitive.type : type.type;
-  const array = scalar === 'f32' ? Float32Array : scalar === 'u32' ? Uint32Array : Int32Array;
-  return { components, array };
-}
-
-/**
- * Validate indices before upload because an out-of-range index could draw vertices from another
- * mesh.
- */
-function check(
-  mesh: MeshData<Extras>,
-  i: number,
-  extra: Extras,
-  keepsUvs1: boolean,
-  images: readonly ImageSource[],
-) {
-  const vertexCount = mesh.positions.length / 3;
-  const what = `Mesh ${i} of the model`;
-
-  if (!Number.isInteger(vertexCount)) {
-    throw new Error(
-      `${what} has ${mesh.positions.length} position floats. Supply three per vertex.`,
-    );
-  }
-  if (mesh.normals.length !== vertexCount * 3) {
-    throw new Error(
-      `${what} has ${mesh.normals.length} normal floats for ${vertexCount} vertices. Supply three per vertex.`,
-    );
-  }
-  if (mesh.uvs.length !== vertexCount * 2) {
-    throw new Error(
-      `${what} has ${mesh.uvs.length} UV floats for ${vertexCount} vertices. Supply two per vertex.`,
-    );
-  }
-  if (mesh.uvs1 && mesh.uvs1.length !== vertexCount * 2) {
-    throw new Error(
-      `${what} has ${mesh.uvs1.length} uvs1 floats for ${vertexCount} vertices. Supply two per vertex.`,
-    );
-  }
-  for (const [slot, texture] of Object.entries(mesh.material.textures)) {
-    if (texture && (!Number.isInteger(texture.image) || !images[texture.image])) {
-      throw new RangeError(
-        `${what} uses image ${texture.image} for ${slot}, but the model has ${images.length} images.`,
-      );
-    }
-    if (texture?.uvSet !== 1) continue;
-    const reads = `${what} reads uv set 1 in its ${slot} texture`;
-    if (!mesh.uvs1) throw new Error(`${reads}. Supply \`uvs1\` on the mesh.`);
-    if (!keepsUvs1) throw new Error(`${reads}. Create the pool with \`uvs1: true\` to keep it.`);
-  }
-
-  for (const [name, type] of Object.entries(extra)) {
-    const data = mesh.extra?.[name];
-    if (!data) continue;
-    const { components, array } = layoutOf(type);
-    if (!(data instanceof array)) {
-      throw new Error(
-        `${what} supplies extra '${name}' as ${data.constructor.name}. Use ${array.name} for the pool type ${type.type}.`,
-      );
-    }
-    if (data.length !== vertexCount * components) {
-      throw new Error(
-        `${what} has ${data.length} values for extra '${name}' and ${vertexCount} vertices. Supply ${components} per vertex.`,
-      );
-    }
-  }
-
-  let largest = -1;
-  for (let at = 0; at < mesh.indices.length; at++) largest = Math.max(largest, mesh.indices[at]);
-  if (largest >= vertexCount) {
-    throw new Error(`${what} has an index of ${largest}, past its ${vertexCount} vertices.`);
-  }
-
-  const { joints, weights } = mesh;
-  if (!joints !== !weights) {
-    throw new Error(`${what} has joints without weights, or weights without joints.`);
-  }
-  if (!joints || !weights) return;
-  if (joints.length !== vertexCount * 4 || weights.length !== vertexCount * 4) {
-    throw new Error(
-      `${what} has ${joints.length} joints and ${weights.length} weights for ${vertexCount} vertices. Supply four of each per vertex.`,
-    );
-  }
-  const last = joints.reduce((most, joint) => Math.max(most, joint), 0);
-  if (last > 255) {
-    throw new Error(`${what} is bound to joint ${last}, and a pool keeps 256 joints at most.`);
-  }
-  for (let v = 0; v < vertexCount; v++) {
-    const at = v * 4;
-    const w0 = weights[at];
-    const w1 = weights[at + 1];
-    const w2 = weights[at + 2];
-    const w3 = weights[at + 3];
-    const sum = w0 + w1 + w2 + w3;
-    if (!(w0 >= 0 && w1 >= 0 && w2 >= 0 && w3 >= 0 && Math.abs(sum - 1) < 1e-3)) {
-      throw new Error(
-        `${what}'s vertex ${v} has weights ${w0}, ${w1}, ${w2}, ${w3}, which don't add up to 1.`,
-      );
-    }
-  }
-}
 
 /** Pack four weights in 255ths and preserve their total of 255 so unpacked weights sum to 1. */
 function packInfluences(joints: Uint16Array, weights: Float32Array) {
@@ -557,95 +415,21 @@ function packInfluences(joints: Uint16Array, weights: Float32Array) {
   return out;
 }
 
-interface Field {
-  readonly name: string;
-  /** Measures the offset in 4-byte words. */
-  readonly offset: number;
-  readonly components: number;
-}
+/** Reports whether a mesh has a vertex colour more than 1/255 from white, which changes nothing. */
+const isColored = ({ colors: own }: MeshData) =>
+  own?.some((value) => Math.abs(value - 1) > 1 / 255) ?? false;
 
-function packExtras(mesh: MeshData<Extras>, fields: readonly Field[], stride: number) {
-  const vertexCount = mesh.positions.length / 3;
-  const words = new Uint32Array((vertexCount * stride) / 4);
+/** Two ones as half floats, taken out of packed colours so the zeros a mesh leaves are white. */
+const WHITE = 0x3c003c00;
 
-  for (const { name, offset, components } of fields) {
-    const data = mesh.extra?.[name];
-    if (!data) continue;
-    const bits = new Uint32Array(data.buffer, data.byteOffset, data.length);
-    for (let v = 0; v < vertexCount; v++) {
-      const at = (v * stride) / 4 + offset;
-      for (let c = 0; c < components; c++) words[at + c] = bits[v * components + c];
-    }
-  }
-  return words;
-}
-
-function typeFor(data: Float32Array | Uint32Array | Int32Array, count: number) {
-  const scalar = data instanceof Float32Array ? 'f' : data instanceof Uint32Array ? 'u' : 'i';
-  const components = data.length / count;
-  return components === 1 ? `d.${scalar}32` : `d.vec${components}${scalar}`;
-}
-
-/** Reports whether every component is 1 within 1/255, colours that multiply nothing. */
-function allWhite(data: Float32Array | Uint32Array | Int32Array) {
-  if (!(data instanceof Float32Array)) return false;
-  for (let i = 0; i < data.length; i++) {
-    if (Math.abs(data[i] - 1) > 1 / 255) return false;
-  }
-  return true;
+function packColors(own: Float32Array) {
+  const at = (i: number) => (floatToHalf(own[i * 2]) | (floatToHalf(own[i * 2 + 1]) << 16)) ^ WHITE;
+  return Uint32Array.from({ length: own.length / 2 }, (_, i) => at(i));
 }
 
 /** Initialize minima above all vertex values and maxima below them for atomic bounds updates. */
 const EMPTY_BOX = new Uint32Array([0xffffffff, 0xffffffff, 0xffffffff, 0, 0, 0]);
-const ZERO_BOX = /* @__PURE__ */ new Uint32Array(6).fill(orderedOnCpu(0));
 const BOX_BYTES = 24;
-
-/** What a mesh added as a shape keeps to bake again. */
-interface Baking {
-  readonly ranges: TgpuBuffer<typeof Bake> & UniformFlag;
-  readonly group: TgpuBindGroup<(typeof baking)['entries']>;
-  /** Holds the encoders that bake the mesh, as they all read the counts in `ranges`. */
-  readonly encoders: WeakSet<TgpuCommandEncoder>;
-  /** Prevents a discarded `add` from overwriting a mesh after a refill has run. */
-  refilled?: boolean;
-}
-
-/** Dispatches a bake pass for `count` invocations, skipping empty work. */
-function dispatch(
-  encoder: TgpuCommandEncoder,
-  pipeline: TgpuComputePipeline,
-  group: TgpuBindGroup<(typeof baking)['entries']>,
-  count: number,
-) {
-  if (count === 0) return;
-  const pass = encoder.beginComputePass();
-  pass.setPipeline(pipeline);
-  pass.setBindGroup(group);
-  pass.dispatchWorkgroups(Math.ceil(count / WORKGROUP));
-  pass.end();
-}
-
-/** Validates a shape's topology and counts, one index per vertex if it is unindexed. */
-function countsOf(shape: Shape) {
-  if (shape.topology !== 'triangle-list') {
-    throw new Error(`A mesh pool holds triangle lists, got ${shape.topology}.`);
-  }
-  const { vertexCount } = shape;
-  const indexCount = meshes.isIndexed(shape) ? shape.indexCount : vertexCount;
-  if (!Number.isSafeInteger(vertexCount) || vertexCount < 0) {
-    throw new RangeError(`A shape's vertexCount must be a whole number, got ${vertexCount}.`);
-  }
-  if (!Number.isSafeInteger(indexCount) || indexCount < 0) {
-    throw new RangeError(`A shape's indexCount must be a whole number, got ${indexCount}.`);
-  }
-  if (indexCount % 3 !== 0) {
-    throw new Error(`A triangle list needs indices in multiples of three, got ${indexCount}.`);
-  }
-  if (vertexCount === 0 && indexCount > 0) {
-    throw new Error(`A shape with ${indexCount} indices needs at least one vertex.`);
-  }
-  return { vertexCount, indexCount };
-}
 
 function boxOf(points: Float32Array) {
   const least = [Infinity, Infinity, Infinity];
@@ -656,6 +440,30 @@ function boxOf(points: Float32Array) {
     most[axis] = Math.max(most[axis], points[i]);
   }
   return Uint32Array.from([...least, ...most], orderedOnCpu);
+}
+
+/**
+ * How far from the hull of its joints a vertex can end up, or 0 without joints: the distances to the
+ * joints that move it, averaged by their weights.
+ */
+function reachOf({ positions: points, joints, weights }: MeshData, skin?: SkinData) {
+  if (!joints || !weights) return 0;
+  const binds = skin?.joints.map(({ inverseBind }) => mat4d.inverse(inverseBind));
+  let reach = 0;
+  let mean = 0;
+  for (let i = 0; i < joints.length; i++) {
+    if (i % 4 === 0) mean = 0;
+    if (weights[i] === 0) continue;
+    const bind = binds?.[joints[i]];
+    if (!bind) return ANYWHERE;
+    const at = Math.floor(i / 4) * 3;
+    const x = points[at] - bind[12];
+    const y = points[at + 1] - bind[13];
+    const z = points[at + 2] - bind[14];
+    mean += weights[i] * Math.hypot(x, y, z);
+    reach = Math.max(reach, mean);
+  }
+  return Number.isFinite(reach) ? reach : ANYWHERE;
 }
 
 function pack(normals: Float32Array, uvs: Float32Array) {
@@ -675,7 +483,7 @@ function pack(normals: Float32Array, uvs: Float32Array) {
     }
 
     out[i * 2] = snorm16(u) | (snorm16(v) << 16);
-    out[i * 2 + 1] = half(uvs[i * 2]) | (half(uvs[i * 2 + 1]) << 16);
+    out[i * 2 + 1] = floatToHalf(uvs[i * 2]) | (floatToHalf(uvs[i * 2 + 1]) << 16);
   }
   return out;
 }
@@ -706,13 +514,26 @@ export const vertexAt = (i: number) => {
 };
 
 /**
- * Reads the second uv set of pool vertex `i`, from a mesh's `uvs1`, or zero in a pool made
- * without `uvs1`. It uses the same indexing and injection as `vertexAt`.
+ * Reads the second uv set of pool vertex `i`, or zero when no mesh of the pool has one. It uses
+ * the same indexing and injection as `vertexAt`.
  */
 export const uv1At = (i: number) => {
   'use gpu';
-  if (keepsSecondSet.$) return d.vec2f(secondUvs.$[i]);
+  if (keepsSecondSet.$()) return d.vec2f(secondUvs.$[i]);
   return d.vec2f();
+};
+
+/**
+ * Reads the linear colour and opacity of pool vertex `i`, which multiply its mesh's, or 1 when no
+ * mesh of the pool has vertex colours. It uses the same indexing and injection as `vertexAt`.
+ */
+export const colorAt = (i: number) => {
+  'use gpu';
+  if (keepsColors.$()) {
+    const packed = colors.$[i];
+    return d.vec4f(std.unpack2x16float(packed.x ^ WHITE), std.unpack2x16float(packed.y ^ WHITE));
+  }
+  return d.vec4f(1);
 };
 
 /**
@@ -750,525 +571,475 @@ export const boundsOf = (index: number) => {
   return Box({ center: (low + high) * 0.5, half: (high - low) * 0.5 });
 };
 
-function extrasOf(root: TgpuRoot, extra: Extras, vertices: number) {
-  const names = Object.keys(extra);
-  if (names.length === 0) return undefined;
-
-  const Extra = d.struct(extra);
-  const data = root.createBuffer(d.arrayOf(Extra, vertices)).$usage('storage');
-  const read = tgpu.accessor(d.arrayOf(Extra), data.as('readonly'));
-  const readerOf = (name: string) => {
-    const reader = (i: number) => {
-      'use gpu';
-      return std.copy(read.$[i][name]);
-    };
-    return reader;
-  };
-  const readers = Object.fromEntries(names.map((name) => [name, readerOf(name)]));
-
-  return {
-    data,
-    readers,
-    /** Gives bytes per vertex. */
-    stride: d.sizeOf(d.arrayOf(Extra, 2)) / 2,
-    fields: names.map((name): Field => ({
-      name,
-      offset: d.memoryLayoutOf(Extra, (vertex) => vertex[name]).offset / 4,
-      components: layoutOf(extra[name]).components,
-    })),
-  };
-}
-
-/** Counts room in a pool: meshes, vertices and indices. */
-export interface Room {
-  readonly meshes: number;
-  readonly vertices: number;
-  readonly indices: number;
-}
-
-/**
- * Holds a pool's `capacity`, `vertices` and `indices`, and `uvs1` when a mesh carries a second uv
- * set, to spread into its options.
- */
-export interface Sized {
-  /** Gives the number of meshes to hold. */
-  readonly capacity: number;
-  /** Gives the number of vertices to hold. */
-  readonly vertices: number;
-  /** Gives the number of indices to hold. */
-  readonly indices: number;
-  /** Keeps a second uv set in the pool, present when a mesh carries one. */
-  readonly uvs1?: true;
-}
-
-/**
- * Sizes a pool to hold exactly `items`: models such as `impostors.CARD`, their meshes, shapes, and
- * counts. Spread it into the options: `meshPool.create(root, meshPool.roomFor([...]))`. It keeps a
- * second uv set when one of the meshes carries `uvs1`.
- *
- * @param items what the pool will hold
- * @returns the capacity, vertices and indices they take, and `uvs1: true` when a mesh needs it
- */
-export function roomFor(items: readonly (ModelData | MeshData | Shape | Room)[]): Sized {
-  let capacity = 0;
-  let vertices = 0;
-  let indices = 0;
-  let uvs1 = false;
-  const count = (mesh: MeshData) => {
-    capacity += 1;
-    vertices += mesh.positions.length / 3;
-    indices += mesh.indices.length;
-    uvs1 ||= mesh.uvs1 !== undefined;
-  };
-  for (const item of items) {
-    if ('positions' in item) count(item);
-    else if ('vertexCount' in item) {
-      capacity += 1;
-      vertices += item.vertexCount;
-      indices += meshes.isIndexed(item) ? item.indexCount : item.vertexCount;
-    } else if ('vertices' in item) {
-      capacity += item.meshes;
-      vertices += item.vertices;
-      indices += item.indices;
-    } else for (const mesh of item.meshes) count(mesh);
+/** Checks what would draw another mesh's vertices or read nothing. */
+function check(model: ModelData) {
+  if (model.meshes.length === 0) throw new Error('The model has no meshes.');
+  for (const [
+    i,
+    { positions: points, normals, uvs, indices, material },
+  ] of model.meshes.entries()) {
+    const count = points.length / 3;
+    if (normals.length !== count * 3 || uvs.length !== count * 2) {
+      throw new Error(
+        `Mesh ${i} of the model has ${count} positions, ${normals.length / 3} normals and ${uvs.length / 2} uvs.`,
+      );
+    }
+    const past = indices.find((index) => index >= count);
+    if (past !== undefined) {
+      throw new Error(
+        `Mesh ${i} of the model has an index of ${past}, past its ${count} vertices.`,
+      );
+    }
+    for (const texture of Object.values(material.textures)) {
+      if (texture && !model.images[texture.image]) {
+        throw new Error(`Mesh ${i} of the model reads image ${texture.image}, which it lacks.`);
+      }
+    }
   }
-  return uvs1 ? { capacity, vertices, indices, uvs1 } : { capacity, vertices, indices };
 }
 
+/** A part as its pool keeps it, whose fade a later level sets. */
+type Writable = Omit<Part, 'fades'> & { fades: boolean };
+
+/** The arrays of a mesh that its vertices and indices come from. */
+const ARRAYS = [
+  'positions',
+  'normals',
+  'uvs',
+  'uvs1',
+  'colors',
+  'indices',
+  'joints',
+  'weights',
+] as const;
+
+const isShape = (item: Shape | ModelData): item is Shape => 'vertexAt' in item;
+
 /**
- * Creates shared vertex storage and an index buffer, with bounds and textures per mesh. One
- * pipeline can draw any mesh. Each vertex uses 12 bytes for position and 8 for normal and UV
- * coordinates, and 8 for a second uv set with `uvs1`. Skinned models add 8 bytes for joints and
- * weights. Extras add the size of their struct per vertex.
+ * Creates shared vertex storage and an index buffer, with bounds, materials and textures per mesh.
+ * One pipeline can draw any mesh. Each vertex uses 12 bytes for position and 8 for normal and UV
+ * coordinates, and 8 more for each of a second uv set, colours and joints that a mesh has.
  *
- * @injects definition the vertices `vertexAt`, `positionAt` and `uv1At` read, the joints and
- * weights `influencesAt` reads, and the boxes `boundsOf` reads
- * @injects member the extras `pool.extra` reads
+ * @injects definition the vertices `vertexAt`, `positionAt`, `uv1At` and `colorAt` read, the joints and
+ * weights `influencesAt` reads, the boxes `boundsOf` reads, and the parts `partAt` and `partsOf`
+ * read
  * @binds 1 storage: `positionAt`, the positions
  * @binds 2 storage: `vertexAt`, the positions and the normals and uvs
- * @binds 1 storage: `uv1At`, the second uvs, in a pool made with `uvs1`
+ * @binds 1 storage: `uv1At`, the second uvs, when a mesh has them
+ * @binds 1 storage: `colorAt`, the vertex colours, when a mesh has them
  * @binds 1 storage: `influencesAt`, the joints and weights
  * @binds 1 storage: `boundsOf`, every mesh's box
- * @binds 1 storage: `pool.extra`, every vertex's extras
+ * @binds 1 uniform: `partAt`, every part's material, and `partsOf`, every model's levels
  * @binds 1 uniform: `pool.texturesOf(index)` for `materials`, beside its textures and sampler, in
  * the fragment stage
- * @submits setup a shape added without an encoder or in a discarded frame bakes in a compute
- * pass of its own, submitted at once. A model's images generate their mips as they decode
- * @records `add` (with a target) and `refill` before the passes that read the mesh, a compute pass
- * per shape and, for a refill, a copy that resets its box
- * @allocates on a refill with new shape functions: a pipeline
- * @owns 6 to 8 buffers, a uniform per way of reading textures, a uniform per shape added, a
- * pipeline per pair of shape functions, textures, samplers, bind groups, what `images` makes:
- * positions, normals and uvs, indices, boxes and the starting boxes refills copy from, second uvs
- * with `uvs1`, joints and weights once a skinned model comes, and the extras when `extra` names
- * any; a bake per `vertexAt` and `indexAt` it bakes, and per shape added the uniform of its ranges
- * and their group, which its refills reuse; each image decoded once per format it is read in, and
- * a group per set of a mesh's textures
- * @returns a pool you add meshes and models to and destroy
+ * @submits setup the first pipeline that reads the pool allocates its buffers and submits a compute
+ * pass per shape. A model's images generate their mips as they decode
+ * @owns 6 to 9 buffers, a uniform per way of reading textures, a pipeline per shape, textures,
+ * samplers, bind groups, what `images` makes: positions, normals and uvs, indices, boxes, parts and
+ * levels, then second uvs, colours, and joints and weights when a mesh has them; each image decoded
+ * once per format it is read in, and a group per set of a mesh's textures
+ * @returns a pool you add shapes and models to and destroy
  */
-export function create<E extends Extras = {}>(root: TgpuRoot, options: Options<E>): MeshPool<E> {
-  const { vertices = 1 << 16, indices = 1 << 18, capacity } = options;
-  if (!Number.isInteger(capacity) || capacity < 1 || capacity > 256) {
-    throw new RangeError(`A mesh pool holds 1 to 256 meshes, got ${capacity}.`);
-  }
-
-  const extra: Extras = options.extra ?? {};
-  const kept = extrasOf(root, extra, vertices);
-
-  const positionData = root.createBuffer(d.arrayOf(d.f32, vertices * 3)).$usage('storage');
-  const attributeData = root.createBuffer(d.arrayOf(d.vec2u, vertices)).$usage('storage');
-  const keepsUvs1 = options.uvs1 ?? false;
-  const uvs1Data = keepsUvs1
-    ? root.createBuffer(d.arrayOf(d.vec2f, vertices)).$usage('storage').$name('uvs1Data')
-    : undefined;
-  const indexData = root.createBuffer(d.arrayOf(d.u32, indices)).$usage('index', 'storage');
-  // Use atomics to update bounds and plain words to read the same memory in shaders
-  const extentData = root.createBuffer(d.arrayOf(d.atomic(d.u32), capacity * 6)).$usage('storage');
-  // Views the memory of extentData, which frees it
-  const extentWords = root
-    .createBuffer(d.arrayOf(d.u32, capacity * 6), root.unwrap(extentData))
-    .$usage('storage');
-
-  const written = {
-    positions: positionData.as('mutable'),
-    attributes: attributeData.as('mutable'),
-    indices: indexData.as('mutable'),
-    extents: extentData.as('mutable'),
-  };
-  // Allocate influences for the full vertex capacity before resolving shaders that read poses
-  let influenceData: (TgpuBuffer<d.WgslArray<d.Vec2u>> & StorageFlag) | undefined;
-  let influenceBinding: TgpuReadonly<d.WgslArray<d.Vec2u>> | undefined;
-  const influenced = () => {
-    if (!influenceBinding) {
-      throw new Error(
-        'The mesh pool has no skinned model. Add one before compiling pipelines that read joints.',
-      );
-    }
-    return influenceBinding;
-  };
-
-  const inject: Inject = (cfg) => {
-    const pool = cfg
-      .with(positions, positionData.as('readonly'))
-      .with(attributes, attributeData.as('readonly'))
-      .with(influences, influenced)
-      .with(extents, extentWords.as('readonly'))
-      // Fill the switch either way, so a pool without the set undoes one piped before it
-      .with(keepsSecondSet, uvs1Data !== undefined);
-    return uvs1Data ? pool.with(secondUvs, uvs1Data.as('readonly')) : pool;
-  };
-
-  const anisotropy = Math.min(Math.max(Math.round(options.anisotropy ?? 1), 1), 16);
-  const textures = createTextures(root, options.decode, anisotropy);
-  const groups: TgpuBindGroup<(typeof layout)['entries']>[] = [];
-
-  const list: Mesh[] = [];
-  let usedVertices = 0;
-  let usedIndices = 0;
-  const dropped = new Set<string>();
-
-  const reserve = (counts: readonly [number, number][], what: string) => {
-    const vertexCount = counts.reduce((sum, [each]) => sum + each, 0);
-    const indexCount = counts.reduce((sum, [, each]) => sum + each, 0);
-
-    if (list.length + counts.length > capacity) {
-      throw new Error(`The mesh pool is full (${capacity} meshes).`);
-    }
-    if (usedVertices + vertexCount > vertices || usedIndices + indexCount > indices) {
-      throw new Error(
-        `The mesh pool has room for ${vertices - usedVertices} vertices and ` +
-          `${indices - usedIndices} indices. ${what} needs ${vertexCount} vertices and ${indexCount} indices.`,
-      );
-    }
-  };
-
-  const take = (
-    vertexCount: number,
-    indexCount: number,
-    material: Factors,
-    looks: Pick<Mesh, 'skinned' | 'doubleSided' | 'masked' | 'textured'> = UNIFORM,
-  ): Mesh => {
-    const mesh = {
-      index: list.length,
-      firstIndex: usedIndices,
-      indexCount,
-      baseVertex: usedVertices,
-      vertexCount,
-      material,
-      ...looks,
-    };
-
-    list.push(mesh);
-    groups.push(textures.fallback);
-    usedVertices += vertexCount;
-    usedIndices += indexCount;
-    return mesh;
-  };
-
+export function create(root: TgpuRoot, options: Options = {}): MeshPool {
+  const { room = { vertices: 0, indices: 0 } } = options;
   const { queue } = root.device;
-  const gpu = {
-    positions: root.unwrap(positionData),
-    attributes: root.unwrap(attributeData),
-    indices: root.unwrap(indexData),
-    extents: root.unwrap(extentData),
-  };
+  const textures = createTextures(
+    root,
+    options.decode,
+    Math.min(Math.max(Math.round(options.anisotropy ?? 1), 1), 16),
+  );
 
-  const kernelOf = (vertexOf: Shape['vertexAt'], indexOf?: (i: number) => number) =>
-    tgpu.computeFn({
-      workgroupSize: [WORKGROUP],
-      in: { gid: d.builtin.globalInvocationId, lid: d.builtin.localInvocationIndex },
-    })(({ gid, lid }) => {
-      'use gpu';
-      const bake = baking.$.bake;
-      const i = gid.x;
-      let point = boxes.identity();
-      if (i < bake.vertexCount) {
-        const vertex = vertexOf(i);
-        const at = (bake.baseVertex + i) * 3;
-        written.positions.$[at] = vertex.position.x;
-        written.positions.$[at + 1] = vertex.position.y;
-        written.positions.$[at + 2] = vertex.position.z;
+  const meshList: Mesh[] = [];
+  const groups: (() => TgpuBindGroup)[] = [];
+  const models: Model[] = [];
+  const parts: Part[] = [];
+  const reaches: number[] = [];
+  let vertices = 0;
+  let indices = 0;
+  let hasUvs1 = false;
+  let hasColors = false;
+  let hasJoints = false;
 
-        const normal = std.pack2x16snorm(octEncode(std.normalize(vertex.normal)));
-        written.attributes.$[bake.baseVertex + i] = d.vec2u(normal, std.pack2x16float(vertex.uv));
+  // Use atomics to update bounds and plain words to read the same memory in shaders
+  const extentData = root
+    .createBuffer(d.arrayOf(d.atomic(d.u32), MOST * 6))
+    .$usage('storage')
+    .$name('boxes');
+  const extentWords = root
+    .createBuffer(d.arrayOf(d.u32, MOST * 6), root.unwrap(extentData))
+    .$usage('storage');
+  const partBuffer = root.createBuffer(d.arrayOf(PartData, MOST)).$usage('uniform').$name('parts');
+  const levelBuffer = root.createBuffer(d.arrayOf(d.vec4u, MOST)).$usage('uniform').$name('levels');
+  const partFloats = new Float32Array(MOST * PART_WORDS);
+  const partWords = new Uint32Array(partFloats.buffer);
+  const levelWords = new Uint32Array(MOST * LODS);
 
-        point = boxes.schema({ low: vertex.position, high: vertex.position });
-      }
-
-      if (i < bake.indexCount) {
-        written.indices.$[bake.firstIndex + i] = d.u32(indexOf === undefined ? i : indexOf(i));
-      } else if (i < bake.indexRoom) {
-        written.indices.$[bake.firstIndex + i] = 0;
-      }
-
-      const around = enclose(point, lid);
-      if (lid < 3) {
-        std.atomicMin(written.extents.$[bake.box + lid], ordered(around.low[lid]));
-        std.atomicMax(written.extents.$[bake.box + 3 + lid], ordered(around.high[lid]));
-      }
-    });
-
-  // The functions a bake inlines key its pipeline, weakly, so a shape lives no longer for it
-  const bakes = new WeakMap<object, Map<object | undefined, TgpuComputePipeline>>();
-  const bakeOf = (shape: Shape) => {
-    const indexAt = meshes.isIndexed(shape) ? shape.indexAt : undefined;
-    let byIndex = bakes.get(shape.vertexAt);
-    if (!byIndex) bakes.set(shape.vertexAt, (byIndex = new Map()));
-    let pipeline = byIndex.get(indexAt);
-    if (!pipeline) {
-      pipeline = root.createComputePipeline({ compute: kernelOf(shape.vertexAt, indexAt) });
-      byIndex.set(indexAt, pipeline);
-    }
-    return pipeline;
-  };
-  const ahead = (options.shapes ?? []).map(bakeOf);
-
-  // An empty box, then the zero box of an emptied mesh, whose empty one would read as NaN
-  const startingBoxes = root
-    .createBuffer(d.arrayOf(d.u32, 12), [...EMPTY_BOX, ...ZERO_BOX])
-    .$name('startingBoxes');
-  const starting = root.unwrap(startingBoxes);
-
-  let destroyed = false;
-  const bakings = new Map<Mesh, Baking>();
-
-  const compiledBakeOf = (shape: Shape) => {
-    const indexAt = meshes.isIndexed(shape) ? shape.indexAt : undefined;
-    const existed = bakes.get(shape.vertexAt)?.has(indexAt) ?? false;
-    const pipeline = bakeOf(shape);
-    try {
-      pipeline.initSync();
-    } catch (error) {
-      if (!existed) bakes.get(shape.vertexAt)?.delete(indexAt);
-      throw error;
-    }
-    return pipeline;
-  };
-
-  const addShape = (shape: Shape, into?: Frame | TgpuCommandEncoder): Mesh => {
-    const { vertexCount, indexCount } = countsOf(shape);
-    reserve([[vertexCount, indexCount]], 'The shape');
-
-    const pipeline = bakeOf(shape);
-    const mesh = take(vertexCount, indexCount, CHALK);
-    const { baseVertex, firstIndex } = mesh;
-    const activeVertices = indexCount === 0 ? 0 : vertexCount;
-    const box = mesh.index * 6;
-    queue.writeBuffer(
-      gpu.extents,
-      mesh.index * BOX_BYTES,
-      activeVertices === 0 ? ZERO_BOX : EMPTY_BOX,
-    );
-    const ranges = root
-      .createBuffer(Bake, {
-        baseVertex,
-        firstIndex,
-        vertexCount: activeVertices,
-        indexCount,
-        box,
-        indexRoom: indexCount,
-      })
-      .$usage('uniform');
-    const group = root.createBindGroup(baking, { bake: ranges });
-    const held: Baking = { ranges, group, encoders: new WeakSet() };
-    bakings.set(mesh, held);
-
-    const count = Math.max(activeVertices, indexCount);
-    const submit = () => {
-      const encoder = root.createCommandEncoder();
-      dispatch(encoder, pipeline, group, count);
-      encoder.submit();
+  const allocate = () => {
+    const held = {
+      vertices: vertices + room.vertices,
+      indices: indices + room.indices,
+      positions: root.createBuffer(d.arrayOf(d.f32, (vertices + room.vertices) * 3)),
+      attributes: root.createBuffer(d.arrayOf(d.vec2u, vertices + room.vertices)),
+      elements: root.createBuffer(d.arrayOf(d.u32, indices + room.indices)),
+      uvs1: hasUvs1 ? root.createBuffer(d.arrayOf(d.vec2f, vertices + room.vertices)) : undefined,
+      influences: hasJoints
+        ? root.createBuffer(d.arrayOf(d.vec2u, vertices + room.vertices))
+        : undefined,
+      colors: hasColors
+        ? root.createBuffer(d.arrayOf(d.vec2u, vertices + room.vertices))
+        : undefined,
     };
-    if (into) {
-      const encoder = encoderOf(into);
-      held.encoders.add(encoder);
-      dispatch(encoder, pipeline, group, count);
-      onSettle(into, (outcome) => {
-        if (outcome === 'discarded' && !destroyed && !held.refilled) submit();
-      });
-    } else submit();
+    return {
+      ...held,
+      positions: held.positions.$usage('storage').$name('positions'),
+      attributes: held.attributes.$usage('storage').$name('attributes'),
+      elements: held.elements.$usage('index', 'storage').$name('indices'),
+      uvs1: held.uvs1?.$usage('storage').$name('uvs1'),
+      influences: held.influences?.$usage('storage').$name('influences'),
+      colors: held.colors?.$usage('storage').$name('colors'),
+    };
+  };
+  type Held = ReturnType<typeof allocate>;
 
-    return mesh;
+  /** What waits for the buffers: each mesh's upload or bake. */
+  const waiting: ((into: Held) => void)[] = [];
+  let made: Held | undefined;
+  const held = () => {
+    if (!made) {
+      if (vertices + room.vertices === 0) {
+        throw new Error(
+          'A pipeline reads this mesh pool, which is empty. Add a model before you compile, or give the pool `room`.',
+        );
+      }
+      made = allocate();
+      for (const fill of waiting) fill(made);
+      waiting.length = 0;
+    }
+    return made;
+  };
+  const whenHeld = (fill: (into: Held) => void) => {
+    if (made) fill(made);
+    else waiting.push(fill);
   };
 
-  const refill = (mesh: Mesh, shape: Shape, target: Frame | TgpuCommandEncoder) => {
-    if (destroyed) throw new Error('The mesh pool has been destroyed.');
-    checkOwned(list, mesh);
-    const held = bakings.get(mesh);
-    if (!held) {
-      throw new Error(`Mesh ${mesh.index} came from a model. Refill a mesh added as a shape.`);
-    }
-    const { vertexCount, indexCount } = countsOf(shape);
-    const { baseVertex, firstIndex, indexCount: indexRoom } = mesh;
-    if (vertexCount > mesh.vertexCount || indexCount > indexRoom) {
-      throw new Error(
-        `Mesh ${mesh.index} has room for ${mesh.vertexCount} vertices and ${indexRoom} indices. ` +
-          `The shape needs ${vertexCount} vertices and ${indexCount} indices.`,
+  const upload = (
+    mesh: Pick<Mesh, 'baseVertex' | 'firstIndex'>,
+    data: Omit<MeshData, 'material'>,
+  ) =>
+    whenHeld((into) => {
+      const { baseVertex, firstIndex } = mesh;
+      queue.writeBuffer(
+        root.unwrap(into.positions),
+        baseVertex * 12,
+        data.positions as BufferSource,
       );
-    }
-    const encoder = encoderOf(target);
-    if (held.encoders.has(encoder)) {
-      throw new Error(
-        `This encoder already bakes mesh ${mesh.index}. Submit it before you refill the mesh again.`,
-      );
-    }
-
-    const pipeline = compiledBakeOf(shape);
-    const activeVertices = indexCount === 0 ? 0 : vertexCount;
-    held.refilled = true;
-    held.encoders.add(encoder);
-    held.ranges.write({
-      baseVertex,
-      firstIndex,
-      vertexCount: activeVertices,
-      indexCount,
-      box: mesh.index * 6,
-      indexRoom,
+      queue.writeBuffer(root.unwrap(into.attributes), baseVertex * 8, pack(data.normals, data.uvs));
+      queue.writeBuffer(root.unwrap(into.elements), firstIndex * 4, data.indices as BufferSource);
+      if (into.uvs1 && data.uvs1) {
+        queue.writeBuffer(root.unwrap(into.uvs1), baseVertex * 8, data.uvs1 as BufferSource);
+      }
+      if (into.influences && data.joints && data.weights) {
+        const packed = packInfluences(data.joints, data.weights);
+        queue.writeBuffer(root.unwrap(into.influences), baseVertex * 8, packed);
+      }
+      if (into.colors && data.colors) {
+        queue.writeBuffer(root.unwrap(into.colors), baseVertex * 8, packColors(data.colors));
+      }
     });
 
-    const from = activeVertices === 0 ? BOX_BYTES : 0;
-    // Reset in the encoder, so passes recorded before the refill still read the old box
-    root
-      .unwrap(encoder)
-      .copyBufferToBuffer(starting, from, gpu.extents, mesh.index * BOX_BYTES, BOX_BYTES);
-    dispatch(encoder, pipeline, held.group, Math.max(activeVertices, indexRoom));
-  };
+  /** Writes the shape's vertices, indices and box in a compute pass of its own. */
+  const bake = (mesh: Mesh, shape: Shape) =>
+    whenHeld((into) => {
+      const { baseVertex, firstIndex, vertexCount, indexCount } = mesh;
+      const box = mesh.index * 6;
+      const { vertexAt: vertexOf } = shape;
+      const indexOf = meshes.isIndexed(shape) ? shape.indexAt : undefined;
+      const points = into.positions.as('mutable');
+      const looks = into.attributes.as('mutable');
+      const elements = into.elements.as('mutable');
+      const words = extentData.as('mutable');
+      queue.writeBuffer(root.unwrap(extentData), mesh.index * BOX_BYTES, EMPTY_BOX);
 
-  const addModel = (model: ModelData<Extras>): Model => {
-    if (model.meshes.length === 0) throw new Error('The model has no meshes.');
-    model.meshes.forEach((each, i) => check(each, i, extra, keepsUvs1, model.images));
+      const kernel = tgpu.computeFn({
+        workgroupSize: [WORKGROUP],
+        in: { gid: d.builtin.globalInvocationId, lid: d.builtin.localInvocationIndex },
+      })(({ gid, lid }) => {
+        'use gpu';
+        const i = gid.x;
+        let point = boxes.identity();
+        if (i < vertexCount) {
+          const vertex = vertexOf(i);
+          const at = (baseVertex + i) * 3;
+          points.$[at] = vertex.position.x;
+          points.$[at + 1] = vertex.position.y;
+          points.$[at + 2] = vertex.position.z;
+          const normal = std.pack2x16snorm(octEncode(std.normalize(vertex.normal)));
+          looks.$[baseVertex + i] = d.vec2u(normal, std.pack2x16float(vertex.uv));
+          point = boxes.schema({ low: vertex.position, high: vertex.position });
+        }
+        if (i < indexCount) {
+          elements.$[firstIndex + i] = d.u32(indexOf === undefined ? i : indexOf(i));
+        }
+
+        const around = enclose(point, lid);
+        if (lid < 3) {
+          std.atomicMin(words.$[box + lid], ordered(around.low[lid]));
+          std.atomicMax(words.$[box + 3 + lid], ordered(around.high[lid]));
+        }
+      });
+
+      const encoder = root.createCommandEncoder();
+      const pass = encoder.beginComputePass();
+      pass.setPipeline(root.createComputePipeline({ compute: kernel }).$name('bake'));
+      pass.dispatchWorkgroups(Math.ceil(Math.max(vertexCount, indexCount) / WORKGROUP));
+      pass.end();
+      encoder.submit();
+    });
+
+  /** Gives a mesh its index and its ranges, those of `like` when it has the same arrays. */
+  const take = (mesh: Omit<Mesh, 'index' | 'firstIndex' | 'baseVertex'>, like?: Mesh): Mesh => {
+    if (meshList.length === MOST) throw new Error(`A mesh pool holds ${MOST} meshes at most.`);
     if (
-      !options.decode &&
-      !decodesItself() &&
-      model.images.some((image) => 'bytes' in image && image.mimeType !== HDR)
+      made &&
+      !like &&
+      (vertices + mesh.vertexCount > made.vertices || indices + mesh.indexCount > made.indices)
     ) {
       throw new Error(
-        'This platform lacks `createImageBitmap`. Pass a `decode` function to the mesh pool, ' +
-          'or supply decoded images with the model. Use bitmaps from `images.decodeBitmap` on a thread ' +
-          'with `createImageBitmap`, or use `{ width, height, pixels }`.',
+        `A pipeline already reads this mesh pool, which has ${made.vertices - vertices} vertices and ${made.indices - indices} indices left, and the mesh needs ${mesh.vertexCount} and ${mesh.indexCount}. Add every model before you compile, or give the pool \`room\`.`,
       );
     }
-    for (const each of model.meshes) {
-      for (const [name, data] of Object.entries(each.extra ?? {})) {
-        if (!data || name in extra || dropped.has(name)) continue;
-        if (name === 'color' && allWhite(data)) continue;
-        dropped.add(name);
-        console.warn(
-          `The mesh pool discards extra '${name}'. Create it with \`extra: { ${name}: ${typeFor(data, each.positions.length / 3)} }\` to keep the attribute.`,
+    const { firstIndex, baseVertex } = like ?? { firstIndex: indices, baseVertex: vertices };
+    const taken: Mesh = { ...mesh, index: meshList.length, firstIndex, baseVertex };
+    meshList.push(taken);
+    groups.push(() => textures.fallback);
+    if (!like) {
+      vertices += mesh.vertexCount;
+      indices += mesh.indexCount;
+    }
+    return taken;
+  };
+
+  const writeParts = (first: number, count: number) =>
+    queue.writeBuffer(
+      root.unwrap(partBuffer),
+      first * PART_WORDS * 4,
+      partFloats,
+      first * PART_WORDS,
+      count * PART_WORDS,
+    );
+
+  /** Appends `drawn` as a level of `model`, seen from `from` on. */
+  const append = (
+    model: { index: number; parts: Writable[] },
+    level: number,
+    drawn: readonly Mesh[],
+    from: number,
+    fade: number,
+  ) => {
+    const first = parts.length;
+    if (first + drawn.length > MOST) {
+      throw new Error(`The models of a mesh pool draw ${MOST} parts at most, over every level.`);
+    }
+    for (const mesh of drawn) {
+      const part: Writable = { index: parts.length, mesh, level, fades: fade > 0 };
+      parts.push(part);
+      model.parts.push(part);
+      const { color, roughness, emission, metallic, opacity } = mesh.material;
+      const at = part.index * PART_WORDS;
+      partFloats.set([...color, roughness, ...emission, metallic, opacity], at);
+      partWords[at + 9] = mesh.index;
+      partFloats.set([from, NEVER, fade, 0, reaches[mesh.index] ?? 0], at + 10);
+    }
+    writeParts(first, drawn.length);
+    levelWords[model.index * LODS + level] = first | (drawn.length << 16);
+    queue.writeBuffer(root.unwrap(levelBuffer), 0, levelWords);
+  };
+
+  const modelOf = (drawn: readonly Mesh[], ready: Promise<void>): Model => {
+    const model = { index: models.length, meshes: drawn, parts: [] as Writable[], ready };
+    append(model, 0, drawn, 0, 0);
+    models.push(model);
+    return model;
+  };
+
+  const READY = Promise.resolve();
+
+  const addShape = (shape: Shape, { surface, group }: AddOptions) => {
+    if (shape.topology !== 'triangle-list') {
+      throw new Error(`A mesh pool holds triangle lists, got ${shape.topology}.`);
+    }
+    const { vertexCount } = shape;
+    const mesh = take({
+      vertexCount,
+      indexCount: meshes.isIndexed(shape) ? shape.indexCount : vertexCount,
+      material: CHALK,
+      skinned: false,
+      doubleSided: false,
+      masked: false,
+      textured: false,
+      colored: false,
+      ...(surface && { surface }),
+    });
+    if (group) groups[mesh.index] = () => group;
+    bake(mesh, shape);
+    return modelOf([mesh], READY);
+  };
+
+  /** What each mesh was added from, by its indices, as long as something else holds them. */
+  const sources = new WeakMap<Uint32Array, { readonly from: MeshData; readonly mesh: Mesh }>();
+
+  const addModel = (data: ModelData, { surface, group }: AddOptions) => {
+    check(data);
+    for (const each of made ? data.meshes : []) {
+      const missing =
+        (each.joints && !hasJoints && 'joints') ||
+        (each.uvs1 && !hasUvs1 && 'uvs1') ||
+        (isColored(each) && !hasColors && 'colors');
+      if (missing) {
+        throw new Error(
+          `A pipeline already reads this mesh pool, which holds no ${missing}, and the model has them. Add a model with ${missing} before you compile, or drop them from this one.`,
         );
       }
     }
-
-    reserve(
-      model.meshes.map((each) => [each.positions.length / 3, each.indices.length]),
-      'The model',
-    );
-
-    if (!influenceData && model.meshes.some((each) => each.joints)) {
-      influenceData = root.createBuffer(d.arrayOf(d.vec2u, vertices)).$usage('storage');
-      influenceBinding = influenceData.as('readonly');
-    }
-
-    const added = model.meshes.map((each) => {
-      const { color, roughness, metallic, emission, doubleSided = false } = each.material;
-      const { joints, weights } = each;
-      const factors: Factors = {
-        color: [color[0], color[1], color[2]],
-        roughness,
-        metallic,
-        emission: [...emission],
-        opacity: color[3],
-      };
-      const mesh = take(each.positions.length / 3, each.indices.length, factors, {
-        skinned: !!joints,
-        doubleSided,
-        masked: each.material.alpha === 'mask',
-        textured:
-          each.material.alpha === 'mask' || Object.values(each.material.textures).some(Boolean),
-      });
-
-      queue.writeBuffer(gpu.positions, mesh.baseVertex * 12, each.positions);
-      queue.writeBuffer(gpu.attributes, mesh.baseVertex * 8, pack(each.normals, each.uvs));
-      if (uvs1Data && each.uvs1) {
-        queue.writeBuffer(root.unwrap(uvs1Data), mesh.baseVertex * 8, each.uvs1);
+    const added = data.meshes.map((each) => {
+      const known = sources.get(each.indices);
+      const like = known && ARRAYS.every((key) => known.from[key] === each[key]) && known.mesh;
+      const { color, roughness, metallic, emission, textures: slots, alpha } = each.material;
+      const masked = alpha === 'mask';
+      const mesh = take(
+        {
+          vertexCount: each.positions.length / 3,
+          indexCount: each.indices.length,
+          material: {
+            color: [color[0], color[1], color[2]],
+            roughness,
+            metallic,
+            emission: [...emission],
+            opacity: color[3],
+          },
+          skinned: !!each.joints,
+          doubleSided: each.material.doubleSided ?? false,
+          masked,
+          textured: masked || Object.values(slots).some(Boolean),
+          colored: isColored(each),
+          ...(surface && { surface }),
+        },
+        like || undefined,
+      );
+      if (group) groups[mesh.index] = () => group;
+      if (!made) {
+        hasUvs1 ||= each.uvs1 !== undefined;
+        hasColors ||= isColored(each);
+        hasJoints ||= each.joints !== undefined;
       }
-      queue.writeBuffer(gpu.indices, mesh.firstIndex * 4, each.indices);
-      queue.writeBuffer(gpu.extents, mesh.index * BOX_BYTES, boxOf(each.positions));
-      if (joints && weights) {
-        const packed = packInfluences(joints, weights);
-        queue.writeBuffer(root.unwrap(influenceData!), mesh.baseVertex * 8, packed);
+      if (!like) {
+        sources.set(each.indices, { from: each, mesh });
+        upload(mesh, each);
       }
-      if (kept && kept.fields.some(({ name }) => each.extra?.[name])) {
-        const packed = packExtras(each, kept.fields, kept.stride);
-        queue.writeBuffer(root.unwrap(kept.data), mesh.baseVertex * kept.stride, packed);
-      }
+      queue.writeBuffer(root.unwrap(extentData), mesh.index * BOX_BYTES, boxOf(each.positions));
+      reaches[mesh.index] = reachOf(each, data.skin);
       return mesh;
     });
 
-    const uploading = model.meshes.flatMap((each, i) => {
-      if (!added[i].textured) return [];
-      const { textures: data, normalScale = 1, occlusionStrength = 1 } = each.material;
-      const { alpha, alphaCutoff = 0.5 } = each.material;
-      const index = added[i].index;
-      const group = textures.groupOf(data, model.images, {
+    const uploading = data.meshes.map(async ({ material }, i) => {
+      if (group || !added[i].textured) return;
+      const { normalScale = 1, occlusionStrength = 1, alpha, alphaCutoff = 0.5 } = material;
+      const read = textures.groupOf(material.textures, data.images, {
         normalScale,
         occlusionStrength,
         alphaCutoff: alpha === 'mask' ? alphaCutoff : 0,
       });
-      if (!(group instanceof Promise)) {
-        groups[index] = group;
-        return [];
-      }
-      return [
-        group.then((uploaded) => {
-          groups[index] = uploaded;
-        }),
-      ];
+      const loaded = read instanceof Promise ? await read : read;
+      groups[added[i].index] = () => loaded;
     });
-    const ready = Promise.all(uploading).then(() => {});
-
-    return { meshes: added, ready };
+    return modelOf(
+      added,
+      Promise.all(uploading).then(() => {}),
+    );
   };
 
-  function add(shape: Shape, target?: Frame | TgpuCommandEncoder): Mesh;
-  function add(model: ModelData<E>): Model;
-  function add(input: Shape | ModelData<E>, target?: Frame | TgpuCommandEncoder) {
-    return 'meshes' in input ? addModel(input) : addShape(input, target);
-  }
+  // A pipeline reads these as it compiles, when the pool has every model
+  const keepsUvs1 = tgpu.comptime((): boolean => held().uvs1 !== undefined);
+  const keepsTints = tgpu.comptime((): boolean => held().colors !== undefined);
+  const inject: Inject = (cfg) =>
+    cfg
+      .with(positions, () => held().positions.as('readonly').$)
+      .with(attributes, () => held().attributes.as('readonly').$)
+      .with(secondUvs, () => held().uvs1!.as('readonly').$)
+      .with(colors, () => held().colors!.as('readonly').$)
+      .with(influences, () => {
+        const bound = held().influences;
+        if (!bound)
+          throw new Error('The mesh pool has no model with joints for `skinned` to move.');
+        return bound.as('readonly').$;
+      })
+      .with(extents, extentWords.as('readonly'))
+      .with(partData, partBuffer.as('uniform'))
+      .with(levelData, levelBuffer.as('uniform'))
+      .with(keepsSecondSet, keepsUvs1)
+      .with(keepsColors, keepsTints);
+
+  const boxWords = extentData.as('mutable');
+  const boxed = (index: number, low: d.v3f, high: d.v3f) => {
+    'use gpu';
+    for (const axis of tgpu.unroll([0, 1, 2])) {
+      std.atomicStore(boxWords.$[index * 6 + axis], ordered(low[axis]));
+      std.atomicStore(boxWords.$[index * 6 + 3 + axis], ordered(high[axis]));
+    }
+  };
 
   const destroy = () => {
-    destroyed = true;
-    kept?.data.destroy();
-    positionData.destroy();
-    attributeData.destroy();
-    uvs1Data?.destroy();
-    indexData.destroy();
-    extentData.destroy();
-    influenceData?.destroy();
-    startingBoxes.destroy();
-    for (const { ranges } of bakings.values()) ranges.destroy();
+    for (const buffer of [
+      extentData,
+      partBuffer,
+      levelBuffer,
+      made?.positions,
+      made?.attributes,
+      made?.elements,
+      made?.uvs1,
+      made?.influences,
+      made?.colors,
+    ]) {
+      buffer?.destroy();
+    }
     textures.destroy();
   };
 
   return {
-    meshes: list,
-    capacity,
-    indices: indexData,
+    meshes: meshList,
+    models,
+    parts,
 
-    add,
-    refill,
+    get indices() {
+      return held().elements;
+    },
 
-    extra: (kept?.readers ?? {}) as ExtraReaders<E>,
+    add: (item, how = {}) => (isShape(item) ? addShape(item, how) : addModel(item, how)),
+
+    group: (joined) =>
+      modelOf(
+        joined.flatMap((model) => model.meshes),
+        Promise.all(joined.map((model) => model.ready)).then(() => {}),
+      ),
+
+    lod(model, coarse, { from, fade = 0 }) {
+      const last = model.parts.at(-1)!.level;
+      if (last + 1 === LODS) throw new Error(`A model has ${LODS} levels of detail at most.`);
+      append(model as Model & { parts: Writable[] }, last + 1, coarse.meshes, from, fade);
+      for (const part of model.parts as Writable[]) {
+        const { index, level } = part;
+        if (level !== last) continue;
+        part.fades ||= fade > 0;
+        partFloats[index * PART_WORDS + 11] = from;
+        partFloats[index * PART_WORDS + 13] = fade;
+        writeParts(index, 1);
+      }
+    },
 
     inject: () => inject,
 
-    initAsync: (compile = pipelines.compile) => compile(ahead),
-
-    texturesOf(index) {
-      const group = groups[index];
-      if (!group) throw new Error(`The mesh pool has no mesh ${index}.`);
-      return group;
-    },
+    texturesOf: (index) => groups[index](),
+    enclose: boxed,
 
     destroy,
     [Symbol.dispose]: destroy,

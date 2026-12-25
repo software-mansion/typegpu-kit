@@ -1,0 +1,79 @@
+---
+title: Sprites and cards
+description: Draw pictures, sprites, panels, bars, tiles and upright cards as one flat rectangle per row, in the world or on the screen.
+modules: [kit/quads]
+---
+
+import Deep from '../../../components/site/Deep.astro';
+import Rules from '../../../components/site/Rules.astro';
+
+A photo on a wall, a health bar and the panel behind a menu are all a rectangle with something in it. A shader makes each from a row, as a `Quad`, and `quads.each` gives [`passes.drawing`](/kit/passes/#drawings) the vertices. Blending, depth and colour stay the drawing's, so a quad does all that other drawings do.
+
+```ts twoslash
+import { d, tgpu } from 'typegpu';
+import { cameras, frames, passes, pipelines, quads, table } from '@typegpu/kit';
+import { sdRoundedBox2d } from '@typegpu/sdf';
+import * as web from '@typegpu/kit/web';
+const root = await tgpu.init();
+const surface = web.surface(root, document.querySelector('canvas')!);
+const view = cameras.flat(root, { size: surface, height: 10 });
+const canvas = passes.create(root, { color: surface, camera: view });
+// ---cut---
+const Card = table.define('Card', { host: { position: d.vec3f, turn: d.f32 } });
+const cards = table.create(root, Card, { capacity: 64 });
+cards.add({ position: [-2, 0, 0], turn: 0.1 });
+const { position, turn } = cards.gpu;
+
+const drawn = passes.drawing({
+  ...quads.each(cards.live(), (row) => {
+    'use gpu';
+    const card = quads.facing(position(row), d.vec2f(3, 2));
+    return quads.fringed(quads.turned(card, turn(row)));
+  }),
+  blend: pipelines.blend.over,
+  pixelOf: ({ local, size }) => {
+    'use gpu';
+    const edge = sdRoundedBox2d(local, size / 2, 0.2);
+    return d.vec4f(0.2, 0.6, 1, 1) * quads.fill(edge);
+  },
+});
+canvas.add(drawn);
+
+frames.animate(frames.create(root, (frame) => canvas.record(frame)));
+```
+
+{/* words: sprite, billboard, 2D, rounded rectangle, circle, UI, HUD, health bar, panel, layers */}
+
+## Where a quad goes
+
+- `facing` turns to the camera and `along` runs along two directions of yours, both in world units.
+- `pinned` keeps a world point's marker one size, and `anchored` holds to a corner of the picture at any size, both in points.
+- `moved` and `turned` change any of them. Move a sprite up by half its height to stand it on its position.
+
+Anything can lie on a quad. Give [text](/kit/text/#placing-text) a `place` that returns `quads.toClip(cardOf(glyph.label), offset)`, and the caption turns with its card.
+
+## Pictures and sheets
+
+`quads.uvOf(local, size)` runs from 0 to 1 from the quad's top left. Sample an [array](/kit/images/#arrays-and-cube-maps) with it, by a layer from the row, or a sheet of 8 frames side by side at `(uv + d.vec2f(frame, 0)) / d.vec2f(8, 1)`. Multiply the colour by its alpha for `pipelines.blend.over`.
+
+## Edges
+
+`fringed` draws one pixel past the sides, for a `pixelOf` that fades there. `coverage` is how much of the pixel a square-cornered quad covers, so a star smaller than a pixel dims rather than flickers. For any other shape, give `quads.fill` a 2D distance, such as one of `@typegpu/sdf`'s, and `quads.stroke` for a border inside its edge. Both work as well on a mesh or a whole picture.
+
+- **Cut-outs** Return true from the drawing's `cutout` where a picture is clear. The quad writes depth and casts its outline as a shadow.
+- **Tiles** Move every tile from one quad by whole units, without `fringed`. They share their corners exactly, so no gap shows.
+
+<Deep title="Order, culling and pipelines of your own">
+
+Quads draw in the order of their rows. Sort see-through ones by depth with [`sorter.order`](/kit/sorter/), and pass its order as rows with a `count` and a `slot`. For a [list](/kit/lists/), give it the draw `quads.STRIP` and pass its group.
+
+In a pipeline without `passes`, call `toClip(quad, cornerOf(quad, vertexIndex))` for the 4 vertices of a triangle strip, and fill the camera and, for points and `fringed`, `passes.viewport`.
+
+<Rules>
+
+- **Soft shadows** Set a quad's `reach` to draw past its sides, and fade by `local` there.
+- **Fields of your own** Spread `quads.each` and replace `Vertex` and `at`, or read the row in `pixelOf`.
+
+</Rules>
+
+</Deep>

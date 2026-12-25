@@ -33,7 +33,7 @@ import {
  * - `@records <note>` gives recording order or other per-frame instructions.
  *
  * On factories, `@param <name> <words>` and `@returns <words>` describe arguments and results.
- * On any export, `@hidden` omits it from cards and docs/modules.md. On a field of an options type
+ * On any export, `@hidden` omits it from cards. On a field of an options type
  * that takes a function, `@gpu` says it takes a `'use gpu'` one, which runs in a shader, and `@cpu`
  * that it runs on the CPU. The gate requires one of them.
  */

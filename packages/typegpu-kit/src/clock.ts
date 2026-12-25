@@ -11,7 +11,8 @@ export interface FixedStepOptions {
   /** Sets the step duration in seconds, such as 1 / 120. */
   readonly step: number;
   /**
-   * Limits the steps run per frame. Carries unused time forward, up to this many steps. Default 4.
+   * Limits the steps run per frame. Carries unused time forward, up to this many steps. Default as
+   * many as 1/15 s holds and at least 4, so a short step keeps time down to 15 frames a second.
    */
   readonly maxSteps?: number;
   /**
@@ -67,11 +68,13 @@ const checkedStep = (value: number) => {
  * @returns a clock whose `update` says how many steps to run each frame
  */
 export function fixedStep(options: FixedStepOptions): FixedStep {
-  const { maxSteps = 4, steady = false } = options;
+  const { maxSteps, steady = false } = options;
   let step = checkedStep(options.step);
-  if (!Number.isInteger(maxSteps) || maxSteps < 1) {
+  if (maxSteps !== undefined && !(Number.isInteger(maxSteps) && maxSteps > 0)) {
     throw new RangeError(`maxSteps must be an integer above 0, got ${maxSteps}.`);
   }
+
+  const most = () => maxSteps ?? Math.max(4, Math.round(1 / 15 / step));
 
   let debt = 0;
   let simulated = 0;
@@ -87,7 +90,7 @@ export function fixedStep(options: FixedStepOptions): FixedStep {
 
     set step(value) {
       step = checkedStep(value);
-      debt = Math.min(debt, maxSteps * step);
+      debt = Math.min(debt, most() * step);
     },
 
     get paused() {
@@ -120,8 +123,8 @@ export function fixedStep(options: FixedStepOptions): FixedStep {
       earlier = before;
       before = dt;
       // Allow rounding error when one frame lasts exactly one step, such as `run(i * step)`
-      const steps = Math.min(maxSteps, Math.floor(debt / step + 1e-6));
-      debt = Math.max(0, Math.min(debt - steps * step, maxSteps * step));
+      const steps = Math.min(most(), Math.floor(debt / step + 1e-6));
+      debt = Math.max(0, Math.min(debt - steps * step, most() * step));
       simulated += steps * step;
 
       return steps;
@@ -225,11 +228,11 @@ export function cadence(options: CadenceOptions): Cadence {
  * 87 ms.
  *
  * @param dt the frame's length in seconds
- * @param rate how fast the gap closes, per second
+ * @param rate how fast the gap closes, per second, or `Infinity` to close it at once
  * @returns a fraction from 0 to 1
  */
 export function ease(dt: number, rate: number): number {
-  return 1 - Math.exp(-dt * rate);
+  return dt > 0 ? 1 - Math.exp(-dt * rate) : 0;
 }
 
 /** A mutable list of numbers a vector spring moves in place, such as `[0, 0, 0]` or a `d.vec3f()`. */

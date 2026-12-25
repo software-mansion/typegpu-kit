@@ -1,23 +1,23 @@
 import {
   cameras,
-  environment,
   finish,
   instances,
   lighting,
   materials,
   meshPool,
-  owner,
   passes,
-  pipelines,
   shading,
+  skies,
+  scope,
   targets,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
 import * as splats from '@typegpu/kit/splats';
 import { srgbToLinear } from '@typegpu/color';
-import { d, std, type TgpuRoot } from 'typegpu';
+import { d, std } from 'typegpu';
 import { quatn, vec3n } from 'wgpu-matrix';
 import type { Loaded } from '../assets.ts';
 import type { Settings } from '../settings.ts';
@@ -104,15 +104,12 @@ function fitTo({ min, max }: splats.Bounds, axis: UpAxis) {
  * A 47.8k-Gaussian SH3 cash register, or any dropped `.ply`, `.spz`, `.splat` or `.sog`, on a
  * slate plinth it casts its shadow onto, relit by `shade` and swept in by `edit`.
  */
-export async function createScene(root: TgpuRoot, surface: Surface, options: TurntableOptions) {
-  const own = owner();
-  const screen = own(
-    targets.create(root, surface, {
-      scene: { format: 'rgba16float', samples: 4 },
-      resolved: { format: 'rgba16float', sampled: true },
-      depth: { format: 'depth24plus', samples: 4 },
-    }),
-  );
+export async function createScene(root: Scope, surface: Surface, options: TurntableOptions) {
+  const screen = targets.create(root, surface, {
+    scene: { format: 'rgba16float', samples: 4 },
+    resolved: { format: 'rgba16float', sampled: true },
+    depth: { format: 'depth24plus', samples: 4 },
+  });
 
   const values = {
     lightAngle: 58,
@@ -134,35 +131,31 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Tur
     distanceRange: [0.95, 5.2],
   });
 
-  const light = own(
-    lighting.create(root, {
-      shadow: { extent: 2.2, reach: 3.2, size: 1024, filter: 9 },
-      settings: {
-        sunDirection: sunAt(values.lightAngle),
-        sunColor: [1, 0.94, 0.86],
-        sunIntensity: 2.35,
-        skyTop: [0.34, 0.38, 0.46],
-        skyBottom: [0.09, 0.09, 0.1],
-        skyIntensity: 0.9,
-      },
-    }),
-  );
+  const light = lighting.create(root, {
+    shadow: { extent: 2.2, reach: 3.2, size: 1024, filter: 9 },
+    settings: {
+      sunDirection: sunAt(values.lightAngle),
+      sunColor: [1, 0.94, 0.86],
+      sunIntensity: 2.35,
+      skyTop: [0.34, 0.38, 0.46],
+      skyBottom: [0.09, 0.09, 0.1],
+      skyIntensity: 0.9,
+    },
+  });
 
-  const scenePass = own(
-    passes
-      .create(root, {
-        label: 'turntable',
-        camera: view,
-        color: screen.scene,
-        resolve: screen.resolved,
-        depth: screen.depth,
-      })
-      .beneath(light.inject()),
-  );
+  const scenePass = passes
+    .create(root, {
+      label: 'turntable',
+      camera: view,
+      color: screen.scene,
+      resolve: screen.resolved,
+      depth: screen.depth,
+    })
+    .pipe(light.inject());
 
   // A slate plinth that takes the splats' shadow: top, rim and base
-  const pool = own(meshPool.create(root, { capacity: 16 }));
-  const plinth = own(instances.create(root, pool, { capacity: 4 }));
+  const pool = meshPool.create(root);
+  const plinth = instances.create(root, pool, { capacity: 4 });
   const parts = [
     [0.96, 0.08, -0.04, SLATE],
     [0.82, 0.36, -0.26, PEDESTAL],
@@ -175,14 +168,9 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Tur
     const [, , y, material] = parts[i]!;
     plinth.add(shapes[i]!, { position: [0, y, 0], ...material });
   }
-  plinth.flush();
 
   const plinthRenderer = plinth.renderer();
-  const staticDraws = [
-    own(scenePass.add(plinthRenderer)),
-    own(scenePass.add(environment.background(studioSky))),
-  ];
-  const staticCasters = [own(light.shadow.add(plinthRenderer))];
+  const backdrop = skies.background(studioSky);
 
   const final = finish.create(root, {
     format: surface.format,
@@ -208,50 +196,49 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Tur
   };
 
   const stand = async (capture: splats.Data, axis: UpAxis, isBundled: boolean) => {
-    const its = owner();
+    const its = scope(root);
     let ok = false;
     try {
       const fit = fitTo(capture.bounds, axis);
-      const cloud = its(
-        splats.create(root, capture, {
-          label: isBundled ? 'register' : 'custom-scan',
-          settings: { ...fit.settings, splatScale: values.splatScale },
-          edit: (splat) => {
-            'use gpu';
-            const u = studioUni.$;
-            const out = splats.Splat(splat);
-            if (u.shown < 0.999) {
-              const share = std.saturate(std.dot(splat.position - u.foot, u.up) / u.height);
-              const grown = std.smoothstep(share * 0.72, share * 0.72 + 0.28, u.shown);
-              out.scale = splat.scale * (0.1 + 0.9 * grown);
-              out.opacity = splat.opacity * std.smoothstep(0, 0.25, grown);
-            }
-            return out;
-          },
-          shade: (splat, point) => {
-            'use gpu';
-            const u = studioUni.$;
-            const key = std.saturate(std.dot(point.normal, shading.towardsSun()) * 0.65 + 0.35);
-            const studio = d.vec3f(0.66, 0.69, 0.76) + d.vec3f(0.42, 0.37, 0.3) * key;
-            return splat.color * std.mix(d.vec3f(1), studio, u.relight);
-          },
-        }),
-      );
-      const drawn = its(scenePass.add(cloud.drawing));
-      const cast = its(light.shadow.add(cloud.drawing));
-      await pipelines.compile(its);
+      const cloud = splats.create(its, capture, {
+        label: isBundled ? 'register' : 'custom-scan',
+        settings: { ...fit.settings, splatScale: values.splatScale },
+        edit: (splat) => {
+          'use gpu';
+          const u = studioUni.$;
+          const out = splats.Splat(splat);
+          if (u.shown < 0.999) {
+            const share = std.saturate(std.dot(splat.position - u.foot, u.up) / u.height);
+            const grown = std.smoothstep(share * 0.72, share * 0.72 + 0.28, u.shown);
+            out.scale = splat.scale * (0.1 + 0.9 * grown);
+            out.opacity = splat.opacity * std.smoothstep(0, 0.25, grown);
+          }
+          return out;
+        },
+        shade: (splat, point) => {
+          'use gpu';
+          const u = studioUni.$;
+          const key = std.saturate(std.dot(point.normal, shading.towardsSun()) * 0.65 + 0.35);
+          const studio = d.vec3f(0.66, 0.69, 0.76) + d.vec3f(0.42, 0.37, 0.3) * key;
+          return splat.color * std.mix(d.vec3f(1), studio, u.relight);
+        },
+      });
+      const casters = { drawings: [plinthRenderer, cloud.drawing] };
+      const drawn = { drawings: [plinthRenderer, backdrop, cloud.drawing] };
+      light.shadow.add(...casters.drawings);
+      scenePass.add(...drawn.drawings);
+      its.add(() => light.shadow.remove(cloud.drawing));
+      its.add(() => scenePass.remove(cloud.drawing));
+      await root.compile();
       ok = true;
-      return { cloud, drawn, cast, fit, bounds: capture.bounds, isBundled, destroy: its.destroy };
+      const { bounds } = capture;
+      return { cloud, casters, drawn, fit, bounds, isBundled, destroy: its.destroy };
     } finally {
       if (!ok) its.destroy();
     }
   };
 
-  let [standing] = await Promise.all([
-    stand(bundledData(), values.orientation, true),
-    pipelines.compile(own),
-    pipelines.compile([final]),
-  ]);
+  let standing = await stand(bundledData(), values.orientation, true);
 
   let shown = 1;
   let swaps = 0;
@@ -265,13 +252,13 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Tur
     const capture = await load();
     let next: Awaited<ReturnType<typeof stand>>;
     try {
-      if (own.destroyed || turn !== swaps) return;
+      if (root.destroyed || turn !== swaps) return;
       next = await stand(capture, axis, isBundled);
     } finally {
       // The register's pictures are the page's, and stand it again
       if (!isBundled) splats.close(capture);
     }
-    if (own.destroyed || turn !== swaps) return next.destroy();
+    if (root.destroyed || turn !== swaps) return next.destroy();
     standing.destroy();
     standing = next;
     values.orientation = axis;
@@ -317,7 +304,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Tur
       const dt = Math.min(frame.dt, 0.05);
       shown = Math.min(1, shown + dt * 0.9);
       view.update(dt);
-      screen.fit();
 
       const { foot, height, up } = standing.fit;
       studioUni.write({
@@ -332,15 +318,9 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Tur
       standing.cloud.sort(compute);
       compute.end();
 
-      light.shadow.record(frame, [...staticCasters, standing.cast]);
-      scenePass.record(frame, [...staticDraws, standing.drawn]);
+      light.shadow.record(frame, standing.casters);
+      scenePass.record(frame, standing.drawn);
       final.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      ++swaps;
-      standing.destroy();
-      own.destroy();
     },
   };
 }

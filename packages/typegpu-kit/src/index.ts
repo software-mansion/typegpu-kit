@@ -3,10 +3,10 @@
  *
  * Specialist and platform modules live on dedicated subpaths:
  * - `@typegpu/kit/gltf` — glTF 2.0 / GLB model reader
- * - `@typegpu/kit/poses` — skeletal animation clip sampling and blending
+ * - `@typegpu/kit/poses` — skeletal animation, blending clips on the GPU
  * - `@typegpu/kit/impostors` — octahedral billboard impostor baking and drawing
  * - `@typegpu/kit/splats` — 3D Gaussian splats, SOG v2/v3 and streamed multi-LOD rendering
- * - `@typegpu/kit/coroutines` — frame-driven async coroutines
+ * - `@typegpu/kit/coroutines` — sequences that wait at `yield*` and go on in a later frame
  * - `@typegpu/kit/video` — video frame textures
  * - `@typegpu/kit/geometry` — procedural meshes and curves
  * - `@typegpu/kit/web`, `@typegpu/kit/native` — browser and React Native hosts, surfaces and input
@@ -29,13 +29,12 @@ export * as clock from './clock.ts';
 export type { Cadence, FixedStep, Spring, VectorSpring } from './clock.ts';
 
 export * as lists from './lists.ts';
-export type { IndirectDispatcher, IndirectDrawer, Lists } from './lists.ts';
+export type { IndirectDrawer, Lists } from './lists.ts';
 
 export * as frames from './frames.ts';
 export type { Frame, Frames, LoopFrame, ManualFrames, Outcome } from './frames.ts';
 
 export * as history from './history.ts';
-export type { History } from './history.ts';
 
 export {
   byStage,
@@ -48,24 +47,14 @@ export {
 } from './inject.ts';
 
 export * as machines from './machines.ts';
-export type { AnyDefinition, Definition, Machines, Running, State } from './machines.ts';
+export type { AnyDefinition, Definition, Running, State } from './machines.ts';
 
-export { owner, type Cleanup, type Freeable, type Ownable, type Owner } from './owner.ts';
+export { scope, type Cleanup, type Scope } from './scope.ts';
 
 export { memo } from './memo.ts';
 
 export * as passes from './passes.ts';
-export type {
-  AnyDrawing,
-  Compound,
-  Description as PassDescription,
-  Drawable,
-  Drawing,
-  Drawn,
-  Output,
-  OutputRef,
-  Shaders,
-} from './passes.ts';
+export type { Drawing, Drawn, Output, Pass } from './passes.ts';
 
 export * as picker from './picker.ts';
 export type { Picker } from './picker.ts';
@@ -78,6 +67,9 @@ export type { Profiler, Timer, Timing } from './profiler.ts';
 
 export * as readback from './readback.ts';
 export type { Counters, Readback } from './readback.ts';
+
+export * as rows from './rows.ts';
+export type { Each, List, Live, Slots } from './rows.ts';
 
 export * as table from './table.ts';
 export type { AnyTableDef, HistoryTable, RowId, RowOf, Table, TableDef } from './table.ts';
@@ -118,7 +110,7 @@ export type { Dof, Gather } from './post/dof.ts';
 export * as finish from './post/finish.ts';
 export type { Exposure, Finish } from './post/finish.ts';
 export * as post from './post/post.ts';
-export type { Effect, Fxaa, RenderedEffect, TargetEffect } from './post/post.ts';
+export type { Effect, Fxaa } from './post/post.ts';
 export * as taa from './post/taa.ts';
 export type { Taa } from './post/taa.ts';
 export * as tone from './post/tone.ts';
@@ -130,21 +122,27 @@ export * as trails from './particles/trails.ts';
 export type { Trails } from './particles/trails.ts';
 
 export * as areaLights from './render/areaLights.ts';
+export * as clips from './render/clips.ts';
 export * as environment from './render/environment.ts';
 export * as instances from './render/instances.ts';
 export * as lighting from './render/lighting.ts';
 export * as lines from './render/lines.ts';
 export * as materials from './render/materials.ts';
 export * as meshPool from './render/meshPool.ts';
+export * as quads from './render/quads.ts';
 export * as ao from './render/ao.ts';
 export * as shading from './render/shading.ts';
+export * as skies from './render/skies.ts';
+export * as skins from './render/skins.ts';
 export type { AreaLights } from './render/areaLights.ts';
+export type { ChannelData, ClipData } from './render/clips.ts';
 export type { Environment } from './render/environment.ts';
-export type { HistoryInstances, Instances, Renderer } from './render/instances.ts';
+export type { Instances, Renderer } from './render/instances.ts';
 export type { Lighting, PointShadow } from './render/lighting.ts';
 export type { Lines } from './render/lines.ts';
 export type { Mesh, MeshPool } from './render/meshPool.ts';
 export type { Ao } from './render/ao.ts';
+export type { JointData, SkinData } from './render/skins.ts';
 
 export * as text from './text/text.ts';
 export type {

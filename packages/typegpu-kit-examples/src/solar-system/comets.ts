@@ -1,6 +1,6 @@
-import { instances, trails } from '@typegpu/kit';
+import { instances, rows, trails } from '@typegpu/kit';
 import { quat } from 'math';
-import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+import { d, std, type TgpuRoot } from 'typegpu';
 import { rateOf } from './data.ts';
 
 /** Seconds a step moves each comet and adds a point to its tail. */
@@ -8,7 +8,6 @@ export const STEP = 1 / 60;
 
 /** Gravitational parameter in world units cubed per second squared, as the planets orbit. */
 const GM = rateOf(1) ** 2;
-const WORKGROUP = 64;
 const COMETS = 2;
 /** Points along each comet's tail, one a step. */
 const TAIL_POINTS = 160;
@@ -51,14 +50,8 @@ export function createComets(root: TgpuRoot, options: { tailWidth: number }) {
     },
   });
 
-  const move = tgpu.computeFn({
-    workgroupSize: [WORKGROUP],
-    in: { gid: d.builtin.globalInvocationId },
-  })(({ gid }) => {
+  const move = rows.each(root, { capacity: COMETS }, (i) => {
     'use gpu';
-    const i = gid.x;
-    if (i >= COMETS) return;
-
     // Equal areas in equal times: a comet moves faster near the sun
     const orbit = Ellipse(orbits.$[i]);
     const span = orbit.axis * (1 - orbit.eccentricity * orbit.eccentricity);
@@ -70,21 +63,11 @@ export function createComets(root: TgpuRoot, options: { tailWidth: number }) {
     const flat = d.vec3f(std.cos(angle), 0, std.sin(angle)) * distance;
     tails.push(i, instances.rotate(orbit.orientation, flat));
   });
-  const moving = root.createComputePipeline({ compute: move });
 
   return {
     tails,
-    initAsync: () => moving.initAsync(),
 
     /** Records one step in the caller's compute pass. */
-    step(pass: TgpuComputePass) {
-      pass.setPipeline(moving);
-      pass.dispatchWorkgroups(Math.ceil(COMETS / WORKGROUP));
-    },
-
-    destroy() {
-      tails.destroy();
-      orbits.buffer.destroy();
-    },
+    step: move.dispatch,
   };
 }

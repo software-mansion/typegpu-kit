@@ -14,7 +14,7 @@ TypeGPU Kit 0.2 trims the root barrel from 49 namespaces to 36, moves five speci
 | `baker`                                | [`images.baker`](/kit/images/#baker) (`Baker` flat)                                |
 | `exposure`                             | [`finish.exposure`](/kit/finish/#adapting-exposure), `finish.current`              |
 | `fxaa`                                 | [`post.fxaa`](/kit/post/#fxaa)                                                     |
-| `pointShadow`                          | [`lighting.pointShadow`](/kit/lighting/#point-and-spot-shadows) or inline option   |
+| `pointShadow`                          | the lighting's [`pointShadow`](/kit/lighting/#point-and-spot-shadows) option       |
 | `font`, `typeset`                      | [`text`](/kit/text/) (`text.font`, `text.read`, `text.metrics`, `text.typesetter`) |
 | `liveLists` (`@typegpu/kit/liveLists`) | [`lists`](/kit/lists/) (`@typegpu/kit/lists`)                                      |
 | `CameraBase` (on `cameras`)            | [`cameras.View`](/kit/cameras/)                                                    |
@@ -57,14 +57,7 @@ const scene = passes
 const noMotion = scene.without('motion');
 ```
 
-```ts twoslash title="0.2"
-import { ao, cameras, lighting, passes, taa, targets, type Surface } from '@typegpu/kit';
-import type { TgpuRoot } from 'typegpu';
-declare const root: TgpuRoot;
-declare const surface: Surface;
-const view = cameras.orbit(root, { size: surface, target: [0, 0, 0], distance: 6, reversed: true });
-const light = lighting.create(root);
-// ---cut---
+```ts title="0.2"
 const screen = targets.create(root, surface, {
   hdr: targets.HDR,
   depth: targets.DEPTH,
@@ -118,20 +111,18 @@ host.settle(frame, 'submitted');
 
 ### Tables and lists
 
-- Spread `...rows.live()` instead of reading `rows.alive`.
+- Spread a table's `...enemies.live()` instead of reading its `alive`.
 - `lists` adds `mode: 'append'` and filters an upstream list with `list: upstream.group(0)`. State machines rename `listed` to `lists`, with optional indirect `draws`.
-- `instances.from` with `meshPool.source` draws borrowed table rows, and `trails` adds `trails.Paths` and `trails.drawOf`.
+- `trails` adds `trails.drawOf`.
 
 ### Post-processing and AO
 
-- `post.create({ target })` draws into a colour target handle, with no format or view of its own.
 - `dof.gather` folds bokeh into `finish.create` through `shared: [lens]` and `beforeTone: lens.composite`, saving a full-resolution target and pass. Autofocus is opt-in with `autofocus: true`.
-- `ao.from` takes your own depth and projection functions, and `occlusion.sampleAt(uv, distance)` reads the occlusion directly.
 - `shading.octEncode` and `shading.octDecode` pack [deferred normals](/kit/shading/#deferred-shading).
 
 ### Lighting and blends
 
-- `sky.occluded` is bound to its environment, so ambient hooks drop `.pipe(sky.inject())`.
+- `sky.ambient` is bound to its environment, so the lighting drops `.pipe(sky.inject())`.
 - `lighting.create` takes `pointShadow: { count, size, resizable }` inline in place of `pointShadow.define`, and the handle's `resize` is now `setSize`.
 - `particles`, `trails`, `lines` and `text` blend with `'over' | 'add' | 'opaque'` in place of `'translucent'`. `instances` keeps `'opaque' | 'translucent' | 'clear'`.
 

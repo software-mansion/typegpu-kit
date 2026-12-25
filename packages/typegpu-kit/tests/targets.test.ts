@@ -2,7 +2,7 @@ import { tgpu, d, std, type SampledFlag, type StorageFlag } from 'typegpu';
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import * as targets from '../src/targets.ts';
 import * as bindings from '../src/bindings.ts';
-import type { Frame } from '../src/frames.ts';
+import { create as loopOf, manual, type Frame } from '../src/frames.ts';
 import type { Timing } from '../src/profiler.ts';
 import { recordingRoot } from '../src/testing.ts';
 
@@ -16,147 +16,101 @@ const specs = {
   tile: { format: 'rgba16float', transient: true },
 } as const;
 
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
-
-function setup(transientUsage = true) {
+function setup() {
   const { root } = recordingRoot();
-  if (!transientUsage) {
-    const { TRANSIENT_ATTACHMENT: _, ...usages } = GPUTextureUsage;
-    vi.stubGlobal('GPUTextureUsage', usages);
-  }
   const size = { width: 101, height: 50 };
   const screen = targets.create(root, size, specs);
-  screen.fit();
   const raw = (name: keyof typeof specs) =>
     root.unwrap(screen[name].output) as GPUTexture & { destroyed: boolean };
   return { root, size, screen, raw };
 }
 
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
 describe('target sets', () => {
-  it('sizes, mips and samples each target, transient and memoryless where it can be', () => {
+  it('sizes, mips and samples each target, and keeps samples in tile memory where it can', () => {
     const { screen, raw } = setup();
-    expect([screen.width, screen.height, raw('hdr').width, raw('hdr').height]).toEqual([
-      101, 50, 101, 50,
-    ]);
+    const { TRANSIENT_ATTACHMENT, RENDER_ATTACHMENT, TEXTURE_BINDING } = GPUTextureUsage;
+    expect([raw('hdr').width, raw('hdr').height, raw('hdr').label]).toEqual([101, 50, 'hdr']);
     expect([raw('bloom').width, raw('bloom').height, raw('bloom').mipLevelCount]).toEqual([
       51, 25, 3,
     ]);
+    expect(screen.bloom.levels[2]).toEqual({ baseMipLevel: 2, mipLevelCount: 1 });
     expect(raw('scene').sampleCount).toBe(4);
-    const transient = targets
-      .entries(screen)
-      .map(([, each]) => 'transient' in each && each.transient);
-    expect(transient).toEqual([true, false, true, false, false, false, true]);
-    expect(screen.memoryless).toBe(true);
-    const { TRANSIENT_ATTACHMENT, RENDER_ATTACHMENT, TEXTURE_BINDING } = GPUTextureUsage;
+    const names = Object.keys(specs) as (keyof typeof specs)[];
+    expect(names.filter((name) => screen[name].transient)).toEqual(['scene', 'depth', 'tile']);
     expect(raw('depth').usage).toBe(TRANSIENT_ATTACHMENT | RENDER_ATTACHMENT);
     expect(raw('hdr').usage & TEXTURE_BINDING).not.toBe(0);
     expect(raw('kept').usage & TRANSIENT_ATTACHMENT).toBe(0);
-    expect(screen.bloom.levels[2]).toEqual({ baseMipLevel: 2, mipLevelCount: 1 });
 
-    const plain = setup(false);
-    expect(plain.screen.memoryless).toBe(false);
-    const { COPY_SRC, COPY_DST } = GPUTextureUsage;
-    expect(plain.raw('scene').usage).toBe(RENDER_ATTACHMENT | COPY_SRC | COPY_DST);
+    const { TRANSIENT_ATTACHMENT: _, ...usages } = GPUTextureUsage;
+    vi.stubGlobal('GPUTextureUsage', usages);
+    expect(setup().raw('scene').usage & RENDER_ATTACHMENT).not.toBe(0);
   });
 
-  it('rebuilds the whole set when the size changes, and only then, retrying after a throw', () => {
+  it('makes a texture when it is first read, and again when the size has changed', () => {
     const { root, size, screen, raw } = setup();
+    const create = vi.spyOn(root, 'createTexture');
+    const { hdr } = screen;
+    const { view, region } = hdr;
     const old = raw('hdr');
-    const view = screen.hdr.view;
-    expect(screen.fit()).toBe(false);
-    expect(screen.hdr.view).toBe(view);
+    expect([hdr.view === view, create.mock.calls.length]).toEqual([true, 1]);
     size.width = 200;
-    expect(screen.fit()).toBe(true);
-    expect([old.destroyed, raw('hdr').destroyed, raw('hdr').width]).toEqual([true, false, 200]);
-
-    const createTexture = root.createTexture.bind(root);
-    let made = 0;
-    root.createTexture = ((descriptor: never) => {
-      if (++made === 2) throw new Error('out of memory');
-      return createTexture(descriptor);
-    }) as never;
-    size.width = 300;
-    expect(() => screen.fit()).toThrow('out of memory');
-    expect(screen.fitted).toBe(false);
-    expect(screen.fit()).toBe(true);
-    expect(screen.hdr.output.props.size).toEqual([300, 50]);
-
-    // No more mips than the size has
-    const small = { width: 16, height: 9 };
-    const chain = targets.create(root, small, { chain: { format: 'rgba16float', mips: 8 } });
-    chain.fit();
-    expect(chain.chain.levels).toHaveLength(5);
-    small.width = 1024;
-    chain.fit();
-    expect(root.unwrap(chain.chain.output).mipLevelCount).toBe(8);
+    expect([region.width, raw('hdr').width, old.destroyed]).toEqual([200, 200, true]);
+    expect([screen.hdr === hdr, hdr.view === view, create.mock.calls.length]).toEqual([
+      true,
+      false,
+      2,
+    ]);
+    screen.destroy();
+    expect(raw).toThrow();
+    expect(() => hdr.output).toThrow("Target 'hdr' was destroyed.");
   });
 
-  it('creates flat, stable handles before allocating and throws by name without a backing', () => {
-    const { root } = recordingRoot();
-    const create = vi.spyOn(root, 'createTexture');
-    const size = { width: 5, height: 4 };
-    const screen = targets.create(root, size, {
-      output: targets.HDR,
-      view: targets.DEPTH,
-      schema: { format: 'rgba8unorm' },
-    });
-    const { output, view, schema } = screen;
-    expect([create.mock.calls.length, screen.fitted, Object.getPrototypeOf(screen)]).toEqual([
-      0,
-      false,
-      null,
-    ]);
-    expect(targets.entries(screen).map(([name]) => name)).toEqual(['output', 'view', 'schema']);
-    expect(['part' in schema, '$' in schema, 'fitted' in output]).toEqual([false, false, false]);
-    expect(() => output.output).toThrow("Target 'output'");
-    expect(() => view.view).toThrow("Target 'view'");
-    const part = output.part;
-    expect(screen.fit()).toBe(true);
-    const [revision, old] = [output.revision, output.output];
-    size.width++;
-    screen.fit();
-    expect([screen.output, output.part]).toEqual([output, part]);
-    expect(output.revision).toBeGreaterThan(revision);
-    expect(output.output).not.toBe(old);
-    screen[Symbol.dispose]();
-    expect(screen.fitted).toBe(false);
-    expect(() => output.output).toThrow("Target 'output'");
+  it('tells once that the size changed', () => {
+    const { size, screen } = setup();
+    expect([screen.fit(), screen.fit()]).toEqual([true, false]);
+    size.width = 200;
+    void screen.hdr.output;
+    expect([screen.fit(), screen.fit()]).toEqual([true, false]);
+  });
 
-    const named = targets.create(root, { width: 4, height: 4 }, {
-      ['__proto__']: { format: 'rgba8unorm' },
-    } as Record<string, targets.Spec>);
-    named.fit();
-    expect(targets.entries(named).map(([name]) => name)).toEqual(['__proto__']);
-    expect(named.__proto__.region).toEqual({ width: 4, height: 4, pixelRatio: 1 });
+  it('takes a size that changes in a frame at the next one, whatever loop ends inside it', () => {
+    const { root } = recordingRoot();
+    const size = { width: 8, height: 8 };
+    const [near, far] = [size, targets.scaled(size, 2)].map((source) =>
+      targets.create(root, source, { hdr: targets.HDR }),
+    );
+    const widths = () => [near, far].map(({ hdr }) => root.unwrap(hdr.output).width);
+    const other = loopOf(root, () => void widths());
+    const record = (width: number) => {
+      const { output } = near.hdr;
+      size.width = width;
+      other.run(0);
+      return [near.hdr.output === output, ...widths()];
+    };
+    const seen: unknown[] = [];
+    const loop = loopOf(root, () => void seen.push(record(size.width * 2)));
+    loop.run(0);
+    loop.run(1);
+    expect(seen).toEqual([
+      [true, 8, 16],
+      [true, 16, 32],
+    ]);
+    expect(widths()).toEqual([32, 64]);
+
+    const host = manual();
+    const frame = host.begin(root.createCommandEncoder(), 0);
+    expect(record(8)).toEqual([true, 32, 64]);
+    host.settle(frame, 'submitted');
+    expect(widths()).toEqual([8, 16]);
   });
 
   it('refuses specs it cannot make, at the spec, keeping the other targets typed', () => {
     const { root } = recordingRoot();
     const size = { width: 1, height: 1 };
-    const make = (spec: object) => () =>
-      targets.create(root, size, { bad: { format: 'rgba8unorm', ...spec } });
-    expect(make({ transient: true, sampled: true })).toThrow("Target 'bad' is transient");
-    expect(make({ samples: 4, mips: 3 })).toThrow("Target 'bad' is multisampled");
-    expect(make({ samples: 4, storage: true })).toThrow("Target 'bad' is multisampled");
-    expect(make({ layers: 0 })).toThrow('needs 1 to 256 layers, got 0');
-    expect(make({ layers: 257 })).toThrow(RangeError);
-    expect(make({ layers: 2, mips: 2 })).toThrow(
-      'Omit `layers` to set `samples` or `mips` above 1.',
-    );
-    for (const bad of [0, -0.5, Number.NaN, Number.POSITIVE_INFINITY]) {
-      expect(make({ scale: bad })).toThrow(RangeError);
-      expect(() => targets.create(root, size, { hdr: targets.HDR }, { resolution: bad })).toThrow(
-        RangeError,
-      );
-    }
-    for (const key of ['width', 'height', 'pixelRatio', 'fitted', 'memoryless', 'fit', 'destroy']) {
-      expect(() => targets.create(root, size, { [key]: targets.HDR })).toThrow(
-        `'${key}' is a member`,
-      );
-    }
-
     const rejected = () => {
       // @ts-expect-error a transient target can't be sampled
       targets.create(root, size, { bad: { format: 'rgba8unorm', transient: true, sampled: true } });
@@ -190,18 +144,18 @@ describe('target sets', () => {
         flat: { format: 'depth16unorm' },
       },
     );
-    screen.fit();
     expect(screen.cascades.output.props.size).toEqual([8, 4, 3]);
     expect(screen.cascades.layers[2]).toEqual({
       dimension: '2d',
       arrayLayerCount: 1,
       baseArrayLayer: 2,
+      mipLevelCount: 1,
     });
     expect(screen.cascades.layers[0]).toBe(screen.cascades.view);
     expect(screen.flat.layers).toEqual([screen.flat.view]);
   });
 
-  it('keeps storage-only targets free of attachment usage and attachment members', () => {
+  it('keeps storage-only targets free of attachment usage', () => {
     const { root } = recordingRoot();
     const size = { width: 8, height: 8 };
     const field = {
@@ -216,12 +170,9 @@ describe('target sets', () => {
       field,
       stored: { format: 'rgba16float', storage: true },
     });
-    screen.fit();
     expectTypeOf(screen.field.output).toExtend<StorageFlag & SampledFlag>();
     expectTypeOf(screen.field).not.toHaveProperty('view');
     expectTypeOf(screen).toExtend<targets.Targets>();
-    for (const key of ['view', 'levels', 'layers', 'transient'])
-      expect(key in screen.field).toBe(false);
     expect(Object.keys(screen.field.part.entries)).toEqual(['field']);
     const raw = root.unwrap(screen.field.output);
     expect(raw.usage & GPUTextureUsage.RENDER_ATTACHMENT).toBe(0);
@@ -282,14 +233,9 @@ describe('target sets', () => {
       const sampleType = Reflect.get(screen[key].part.entries[key], 'sampleType');
       expect(sampleType).toBe(enabled ? undefined : 'unfilterable-float');
     }
-    screen.fit();
-    const shared = bindings.share(root, [screen.depth]);
-    const depth = shared.resolve()[0];
-    expect(depth).toMatchObject({ aspect: 'depth-only', format: 'depth24plus' });
-    expect(shared.resolve()[0]).toBe(depth);
-    size.width++;
-    screen.fit();
-    expect(shared.resolve()[0]).not.toBe(depth);
+    const bind = vi.spyOn(root, 'createBindGroup');
+    bindings.share(root, [screen.depth]).group();
+    expect(Object.values(bind.mock.lastCall![1])).toMatchObject([{ aspect: 'depth-only' }]);
   });
 });
 
@@ -307,24 +253,19 @@ describe('scaled sizes and regions', () => {
         half: { ...color, scale: 1 / 2 },
       },
     );
-    screen.fit();
-    expect(screen.fit()).toBe(false);
     resolution = 0.5;
-    expect(screen.fit()).toBe(true);
     expect([screen.width, screen.height, screen.half.output.props.size]).toEqual([
       100,
       50,
       [50, 25],
     ]);
     surface.width = 300;
-    expect(screen.fit()).toBe(true);
     expect(screen.width).toBe(150);
 
     const odd = { width: 101, height: 49 };
     const scaled = targets.create(root, targets.scaled(odd, 1 / 4), { color });
     const spec = targets.create(root, odd, { color: { ...color, scale: 1 / 4 } });
     const floats = targets.create(root, targets.scaled({ width: 100, height: 50 }, 1.1), { color });
-    for (const each of [scaled, spec, floats]) each.fit();
     expect([scaled.color.output.props.size, spec.color.output.props.size]).toEqual([
       [26, 13],
       [26, 13],
@@ -336,7 +277,7 @@ describe('scaled sizes and regions', () => {
     });
   });
 
-  it('draws a region at a new resolution without making textures or measuring a kept size', () => {
+  it('draws a region at a new resolution without making textures', () => {
     const { root } = recordingRoot();
     const surface = { width: 200, height: 101 };
     let resolution = 1;
@@ -349,99 +290,38 @@ describe('scaled sizes and regions', () => {
       },
       { resolution: () => resolution },
     );
-    screen.fit();
-    const { region: color } = screen.color;
-    const { region: half } = screen.half;
-    const texture = screen.color.output;
-    const sizes = () => [color.width, color.height, half.width, half.height];
+    const { color, half } = screen;
+    const texture = color.output;
+    const sizes = () => [color, half].flatMap(({ region }) => [region.width, region.height]);
     expect(sizes()).toEqual([200, 101, 100, 51]);
     resolution = 0.5;
-    expect(sizes()).toEqual([200, 101, 100, 51]);
-    expect(screen.fit()).toBe(false);
-    expect(screen.color.output).toBe(texture);
     expect(sizes()).toEqual([100, 51, 50, 26]);
-
-    const measured = vi.spyOn(screen.color.output, 'props', 'get');
-    screen.fit();
-    expect(measured).not.toHaveBeenCalled();
+    expect(color.output).toBe(texture);
+    // Never past the texture
     resolution = 2;
-    screen.fit();
-    expect(measured).toHaveBeenCalled();
     expect(sizes()).toEqual([200, 101, 100, 51]);
-    resolution = 0.5;
-    surface.width = 300;
-    expect(screen.fit()).toBe(true);
-    expect(screen.color.region).toBe(color);
-    expect([color.width, color.height]).toEqual([150, 51]);
-    resolution = 0;
-    expect(() => screen.fit()).toThrow(RangeError);
   });
 });
 
 describe('target pairs', () => {
-  it('forwards stable pair sides across settlement, explicit swaps and refits', () => {
+  it.for([
+    ['a set', <T extends object>(target: T) => target],
+    ['your own', <T extends object>(target: T): T => Object.create(target)],
+  ] as const)('turns two of %s at a swap, at any size', ([, own]) => {
     const { root } = recordingRoot();
     const size = { width: 4, height: 4 };
-    const screen = targets.create(root, size, { a: targets.HDR, b: targets.HDR });
-    const wet = targets.pair(screen.a, screen.b);
-    const { read, write, swap } = wet;
-    const region = read.region;
+    const { a, b } = targets.create(root, size, { a: targets.HDR, b: targets.HDR });
+    const { read, write, swap } = targets.pair(own(a), own(b));
     const shared = bindings.share(root, [read, write]);
-    screen.fit();
     const first = shared.group();
-    const revisions = [read.revision, write.revision];
-    swap('discarded');
-    expect(read.output).toBe(screen.a.output);
-    expect([read.revision, write.revision]).toEqual(revisions);
-    swap('submitted');
-    expect([wet.read, wet.write]).toEqual([read, write]);
-    expect([read.output, write.view, read.layers, write.levels]).toEqual([
-      screen.b.output,
-      screen.a.view,
-      screen.b.layers,
-      screen.a.levels,
-    ]);
-    expect(shared.resolve()).toEqual([screen.b.output, screen.a.output]);
-    expect(read.revision).toBeGreaterThan(revisions[0]!);
+    swap();
+    expect([read.output, write.view]).toEqual([b.output, a.view]);
     expect(shared.group()).not.toBe(first);
     swap();
     expect(shared.group()).toBe(first);
-    const before = read.revision;
     size.width++;
-    screen.fit();
-    expect([read.region, region.width]).toEqual([region, 5]);
-    expect(read.revision).toBeGreaterThan(before);
+    expect(read.region.width).toBe(5);
     expect(shared.group()).not.toBe(first);
-  });
-
-  it('rejects aliasing, transient targets, different roots, specs and extents', () => {
-    const { root } = recordingRoot();
-    const size = { width: 4, height: 4 };
-    const first = targets.create(root, size, {
-      a: targets.HDR,
-      b: targets.HDR,
-      ms: specs.scene,
-      ms2: specs.scene,
-      tile: specs.tile,
-      tile2: specs.tile,
-    });
-    const { a, b, ms, tile } = first;
-    expect(() => targets.pair(a, a)).toThrow('distinct');
-    expect(() => targets.pair(ms, first.ms2)).toThrow('persistent');
-    // @ts-expect-error transient targets are not persistent
-    expect(() => targets.pair(tile, first.tile2)).toThrow('persistent');
-    const other = targets.create(recordingRoot().root, size, { a: targets.HDR });
-    expect(() => targets.pair(a, other.a)).toThrow('same root');
-    const second = targets.create(root, { width: 8, height: 4 }, { a: targets.HDR });
-    const active = targets.create(root, size, { a: targets.HDR }, { resolution: 0.5 });
-    const different = targets.create(root, size, { a: { ...targets.HDR, scale: 0.5 } });
-    expect(() => targets.pair<targets.PersistentSpec>(a, different.a)).toThrow(
-      'matching target specs',
-    );
-    for (const each of [first, second, active]) each.fit();
-    expect(() => targets.pair(a, second.a).read.output).toThrow('extents');
-    expect(() => targets.pair(a, active.a).write.view).toThrow('extents');
-    expect(() => targets.pair(a, targets.pair(a, b).read).read.output).toThrow('distinct backing');
   });
 });
 
@@ -679,7 +559,7 @@ describe('resolution', () => {
     expect(missing).toBeLessThan(1000 / 119);
   });
 
-  it('clamps a scale set by hand, rejects what it cannot follow and keeps targets on refit', () => {
+  it('clamps a scale set by hand, and rejects what it cannot follow', () => {
     const { timing } = fake();
     const detail = targets.resolution(timing, { budget: 6, range: [0.4, 0.9] });
     expect(detail.scale).toBe(0.9);
@@ -699,29 +579,5 @@ describe('resolution', () => {
     ] as const) {
       expect(() => targets.resolution(timing, { budget: 6, range })).toThrow('range must');
     }
-
-    const { root } = recordingRoot();
-    const following = targets.resolution(fake().timing, { budget: 8 });
-    const explicit = {
-      render: true,
-      layers: 1,
-      samples: 1,
-      scale: 1,
-      mips: 1,
-      storage: false,
-      transient: false,
-    } as const;
-    const screen = targets.create(
-      root,
-      { width: 8, height: 8 },
-      { a: targets.HDR, b: { ...targets.HDR, ...explicit } },
-      { resolution: following },
-    );
-    const wet = targets.pair(screen.a, screen.b);
-    screen.fit();
-    const output = wet.read.output;
-    following.scale = 0.5;
-    expect([screen.fitted, screen.fit(), wet.read.region.width]).toEqual([false, false, 4]);
-    expect(wet.read.output).toBe(output);
   });
 });

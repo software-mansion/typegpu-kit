@@ -7,14 +7,14 @@ import {
   materials,
   meshPool,
   passes,
-  pipelines,
   targets,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
 import { quat, vec3, type Quat, type Vec3 } from 'math';
-import { d, std, type TgpuRoot } from 'typegpu';
+import { d, std } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createTerrain } from './terrain.ts';
@@ -100,7 +100,7 @@ const tube = (from: number, to: number) =>
  * Solves spider legs and body on the CPU with pmndrs/math. Draws instances under a sun while
  * walking toward the pointer or wandering.
  */
-export async function createScene(root: TgpuRoot, surface: Surface) {
+export async function createScene(root: Scope, surface: Surface) {
   const screen = targets.create(root, surface, {
     scene: { format: HDR, samples: SAMPLES },
     depth: { format: 'depth24plus', samples: SAMPLES },
@@ -138,9 +138,9 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       resolve: screen.hdr,
       clearColor: [...HAZE, 1],
     })
-    .beneath(light.inject());
+    .pipe(light.inject());
 
-  const pool = meshPool.create(root, { capacity: 64 });
+  const pool = meshPool.create(root);
   const ground = await createTerrain(root, pool);
   const { heightAt } = ground;
   const ball = pool.add(meshes.sphere({ radius: 1 }));
@@ -149,8 +149,8 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
 
   const things = instances.create(root, pool, { capacity: 80 });
   const renderer = things.renderer();
-  const shown = [scene.add(renderer), scene.add(ground.drawing)];
-  const casters = [light.shadow.add(renderer)];
+  scene.add(renderer, ground.drawing);
+  light.shadow.add(renderer);
 
   const values = { ...GAIT };
   const walker = createWalker(heightAt, values);
@@ -180,10 +180,10 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     format: surface.format,
     source: screen.hdr,
     glow,
-    settings: { exposure: 0.8, glowIntensity: 0.05 },
+    settings: { exposure: 0.8, glowIntensity: 0.05, vignette: 0.35 },
   });
 
-  await pipelines.compile([light, scene, glow, final]);
+  await root.compile();
 
   const settings: Settings<typeof values> = {
     values,
@@ -281,16 +281,10 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       vec3.set(ringAt, walker.goal[0], walker.goal[1] + RING_LIFT, walker.goal[2]);
       things.write(marker, marked);
 
-      screen.fit();
-      things.flush();
-      light.shadow.record(frame, casters);
-      scene.record(frame, shown);
+      light.shadow.record(frame);
+      scene.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      for (const made of [screen, light, pool, ground, things, glow]) made.destroy();
     },
   };
 }

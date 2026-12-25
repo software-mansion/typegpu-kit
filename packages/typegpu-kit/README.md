@@ -20,8 +20,6 @@ const final = finish.create(root, { format: surface.format, source: screen.hdr, 
 
 frames.animate(
   frames.create(root, (frame) => {
-    screen.fit();
-
     const scene = frame.encoder.beginRenderPass({ colorAttachments: { view: screen.hdr.view } });
     // the scene, in linear colour
     scene.end();
@@ -49,29 +47,29 @@ pnpm add -D vite unplugin-typegpu typescript@npm:tsover@6.0.2 @webgpu/types
 
 tsover, TypeGPU's fork of TypeScript, is optional. It type-checks vector operators such as `a * b` in your `'use gpu'` functions. With plain TypeScript, write them as functions, such as `std.mul(a, b)`. The web entries need neither tsover nor React.
 
-[Setting up a project](https://docs.swmansion.com/typegpu-kit/setup/#setting-up-a-project) covers the bundler plugin and React Native. Upgrading from 0.1? See [Migrating to 0.2](https://docs.swmansion.com/typegpu-kit/migrating-to-0-2/).
+[Setting up a project](https://docs.swmansion.com/typegpu-kit/setup/#setting-up-a-project) covers the bundler plugin and React Native. Upgrading from 0.2? See [Migrating to 0.3](https://docs.swmansion.com/typegpu-kit/migrating-to-0-3/).
 
 ## Entries
 
 | Entry | Contents |
 | --- | --- |
-| `@typegpu/kit` | Core modules as namespaces, such as `frames`, `passes`, `lighting` and `bloom`, and the helpers `byStage`, `unfilled`, `owner` and `memo` exported flat. |
+| `@typegpu/kit` | Core modules as namespaces, such as `frames`, `passes`, `lighting` and `bloom`, and the helpers `byStage`, `unfilled`, `scope` and `memo` exported flat. |
 | `@typegpu/kit/<module>` | One module, including specialist entries (`splats`, `gltf`, `poses`, `impostors`, `coroutines`, `video`). On React Native, import from these. |
-| `@typegpu/kit/inject`, `@typegpu/kit/owner`, `@typegpu/kit/memo` | The flat helpers, by subpath for React Native. |
+| `@typegpu/kit/inject`, `@typegpu/kit/scope`, `@typegpu/kit/memo` | The flat helpers, by subpath for React Native. |
 | `@typegpu/kit/geometry` | TypeGPU's geometry: meshes, lines, joins and caps. |
 | `@typegpu/kit/web` | A canvas surface, pointer input, orbit controls, video elements, and `web.host` for running a scene on a canvas. |
 | `@typegpu/kit/native` | A React Native canvas surface. |
 | `@typegpu/kit/hosting`, `@typegpu/kit/native/host`, `@typegpu/kit/native/react`, `@typegpu/kit/native/runtimes` | Running a scene on any root and surface, or on a React Native canvas from a worklet runtime or the JS thread, and the `useScene` hook. |
-| `@typegpu/kit/testing`, `@typegpu/kit/testing/dawn`, `@typegpu/kit/testing/warnings`, `@typegpu/kit/testing/failOnWarnings` | A recording root and an offscreen surface for tests without a GPU, Dawn roots for GPU tests, and test setup that fails on TypeGPU warnings. |
-| `@typegpu/kit/debug`, `@typegpu/kit/debug/recording`, `@typegpu/kit/debug/gpuDebugPanel` | The GPU debug panel for any WebGPU page, also as a React Native component, its frame recorder, and a pipeline census. |
+| `@typegpu/kit/testing`, `@typegpu/kit/testing/dawn`, `@typegpu/kit/testing/dawn-node`, `@typegpu/kit/testing/warnings`, `@typegpu/kit/testing/failOnWarnings` | A recording root and an offscreen surface for tests without a GPU, Dawn roots for GPU tests and Node scripts, and test setup that fails on TypeGPU warnings. |
+| `@typegpu/kit/debug`, `@typegpu/kit/debug/recording`, `@typegpu/kit/debug/gpuDebugPanel` | The GPU debug panel for any WebGPU page, also as a React Native component, its frame recorder and device observer, and a pipeline census. |
 | `@typegpu/kit/fontBaker` | The font baker, also the `typegpu-kit-bake-font` command. |
 | `@typegpu/kit/fonts/*` | Inter Display SemiBold, baked for `text`. |
 
-Required peers are `typegpu`, `@typegpu/noise` and `@typegpu/color`. Optional peers belong to single entries: React Native hosts need `react-native`, `react-native-webgpu` and `react-native-worklets`, `useScene` needs `react`, the font baker `@pmndrs/glyph`, and Dawn tests `webgpu` and `vitest`.
+Required peers are `typegpu`, `@typegpu/noise` and `@typegpu/color`. Optional peers belong to single entries: React Native hosts need `react-native`, `react-native-webgpu` and `react-native-worklets`, `useScene` needs `react`, the font baker `@pmndrs/glyph`, Dawn scripts `webgpu`, and Dawn tests `webgpu` and `vitest`.
 
 ## Coding agents
 
-Point your coding agent at `skills/typegpu-kit/SKILL.md` in this package. It holds the kit's rules and an index of every module, linked to the docs as Markdown in `docs/`, which also holds the examples' source. TypeGPU ships its own skill at `node_modules/typegpu/skills/typegpu/SKILL.md`. Install both with `pnpm dlx @tanstack/intent@latest install`, or name both paths in your own `AGENTS.md`.
+Point your coding agent at `skills/typegpu-kit/SKILL.md` in this package. It holds the kit's rules and an index of what to read for each need in `docs/`: whole programs to copy, a card for every module, the guide as Markdown and the examples' source. TypeGPU ships its own skill at `node_modules/typegpu/skills/typegpu/SKILL.md`. Install both with `pnpm dlx @tanstack/intent@latest install`, or name both paths in your own `AGENTS.md`.
 
 ## License
 

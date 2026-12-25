@@ -39,6 +39,13 @@ function triangle() {
   return file;
 }
 
+/** Reads a file that needs the extension `name`. */
+const needing = (name: string) => () => {
+  const { json, build } = triangle();
+  json.extensionsRequired = [name];
+  return gltf.read(build());
+};
+
 /** A base at x = 1, with a barrel above it, turned a quarter about y and twice as big. */
 function turret(barrel: object = {}) {
   const file = builder();
@@ -293,8 +300,15 @@ describe('gltf.read', () => {
         { mesh: 1, position: [4, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] },
         { mesh: 0, position: [0, 0, 0], rotation: [0, half, 0, half], scale: [2, 2, 2] },
         { mesh: 1, position: [0, 0, 0], rotation: [0, half, 0, half], scale: [2, 2, 2] },
-        { mesh: 2, position: [5, 6, 7], rotation: [0, 0, 0, 1], scale: [-1, 1, 1] },
+        { mesh: 2, position: [5, 6, 7], rotation: [0, 0, 0, 1], scale: [1, 1, 1] },
       ]);
+      // A mirrored node's mesh is mirrored itself, and its triangle still faces its normal
+      const { positions, normals, indices } = model.meshes[2];
+      const [a, b, c] = [...indices].map((i) => positions.subarray(i * 3, i * 3 + 3));
+      expect(Math.min(...positions)).toBe(-1);
+      const facing = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+      expect(Math.sign(facing)).toBe(Math.sign(normals[2]));
+      expect(facing).toBeGreaterThan(0);
       // A part is read as without placements.
       expect(model.parts.sign.position).toEqual([0, 3, 0]);
       expect(model.parts.sign.meshes).toHaveLength(2);
@@ -406,8 +420,14 @@ describe('gltf.read', () => {
       ],
     });
     const [mesh] = gltf.read(file.build()).meshes;
-    const got = plain(mesh!.extra!.color!.map((v) => Math.round(v * 255)));
+    const got = plain(mesh!.colors!.map((v) => Math.round(v * 255)));
     expect(got).toEqual([255, 0, 0, 255, 0, 255, 0, 0, 0, 0, 255, 51, ...Array(12).fill(255)]);
+  });
+
+  it('names the command that converts a model it needs an extension to read', () => {
+    expect(needing('EXT_meshopt_compression')).toThrow('`gltf-transform copy in.glb out.glb`');
+    expect(needing('KHR_meshopt_compression')).toThrow('`gltfpack -i in.glb -o out.glb`');
+    expect(needing('KHR_constructor')).toThrow("which gltf.read doesn't support.");
   });
 
   it('refuses node cycles, second parents and models exceeding maxBytes before reading', () => {

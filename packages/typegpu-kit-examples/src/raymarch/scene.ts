@@ -2,15 +2,15 @@ import {
   cameras,
   finish,
   post,
-  pipelines,
   targets,
   tone,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import { oklabToLinearRgb } from '@typegpu/color';
 import { opSmoothUnion, sdPlane, sdRoundedBox3d, sdSphere } from '@typegpu/sdf';
-import { d, std, tgpu, type TgpuRoot } from 'typegpu';
+import { d, std, tgpu } from 'typegpu';
 import type { Settings } from '../settings.ts';
 import { createRaymarch, UNSHADED } from './raymarch.ts';
 
@@ -39,7 +39,7 @@ const FLOOR = { squares: 2, dark: 0.16, light: 0.22 };
 const BLOB = { lightness: 0.66, chroma: 0.16, hues: d.vec3f(1.4, 1.8, 0.9) };
 
 /** Balls melting into a cube, a distance field marched once a pixel and smoothed with FXAA. */
-export async function createScene(root: TgpuRoot, surface: Surface) {
+export async function createScene(root: Scope, surface: Surface) {
   const screen = targets.create(root, surface, {
     hdr: { format: HDR, sampled: true },
     ldr: { format: LDR, sampled: true },
@@ -123,7 +123,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   const final = finish.create(root, { ...look, format: LDR });
   const plain = finish.create(root, { ...look, format: surface.format });
   const smooth = post.fxaa(root, { format: surface.format, source: screen.ldr });
-  await pipelines.compile([march, final, plain, smooth]);
+  await root.compile();
 
   const settings: Settings<typeof values> = {
     values,
@@ -144,7 +144,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
 
     frame(frame: Frame) {
       view.update(frame.dt);
-      screen.fit();
       if (values.speed !== 0) {
         turned += frame.dt * values.speed;
         place();
@@ -155,15 +154,11 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       scene.end();
 
       if (values.fxaa) {
-        final.record(frame.encoder, screen.ldr.view);
+        final.record(frame.encoder, screen.ldr);
         smooth.record(frame.encoder, surface.view(frame));
       } else {
         plain.record(frame.encoder, surface.view(frame));
       }
-    },
-
-    destroy() {
-      screen.destroy();
     },
   };
 }

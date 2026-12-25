@@ -44,12 +44,12 @@ import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
   />
 </Hidden>
 
-`@typegpu/kit/splats` projects, frustum-culls, radix-sorts and draws 3D Gaussian splats entirely on the GPU. Add its `drawing` to any pass description so opaque meshes occlude the cloud, shadow maps receive its cutout, and bloom or tone mapping finish the combined frame.
+`@typegpu/kit/splats` projects, frustum-culls, radix-sorts and draws 3D Gaussian splats entirely on the GPU. Add its `drawing` to any pass so opaque meshes occlude the cloud, shadow maps receive its cutout, and bloom or tone mapping finish the combined frame.
 
 <Bridge hint="Three.js · Spark · PlayCanvas">
 
 - **Three.js + Spark / GaussianSplats3D:** manages a dedicated `SplatMesh` node and often sorts on a CPU worker. Kit sorts in your compute pass via [`sorter`](/kit/sorter/) and depth-tests against your pass's depth buffer.
-- **PlayCanvas:** streams SOG v2/v3 and `lod-meta.json` through an engine `gsplat` component. Kit decodes the same SOG v2/v3 and `lod-meta.json` streamed multi-LOD trees directly into a `passes.Compound` `drawing` that composes beside [`instances`](/kit/instances/), [`lighting`](/kit/lighting/) and [`finish`](/kit/finish/).
+- **PlayCanvas:** streams SOG v2/v3 and `lod-meta.json` through an engine `gsplat` component. Kit decodes the same SOG v2/v3 and `lod-meta.json` streamed multi-LOD trees directly into a `passes.Drawing` that composes beside [`instances`](/kit/instances/), [`lighting`](/kit/lighting/) and [`finish`](/kit/finish/).
 
 </Bridge>
 
@@ -84,24 +84,25 @@ const cloud = splats.create(root, data, {
   settings: { position: [0, 0, 0], solid: 0.4 },
 });
 
-const drawn = scene.add(cloud.drawing);
+scene.add(cloud.drawing);
 await pipelines.compile([cloud, scene, final]);
 
 const loop = frames.create(root, (frame) => {
   view.update(frame.dt);
-  screen.fit();
 
   const compute = frame.encoder.beginComputePass();
   cloud.sort(compute);
   compute.end();
 
-  scene.record(frame, [drawn]);
+  scene.record(frame);
   final.record(frame, surface.view(frame));
 });
 frames.animate(loop);
 ```
 
-Import `splats` from `@typegpu/kit/splats`. Its `drawing` is a [`passes.Compound`](/kit/passes/), so it takes no camera or viewport argument: each pass description supplies its own camera, depth convention, jitter and `beneath` lighting.
+Import `splats` from `@typegpu/kit/splats`. Its `drawing` is a [`passes.Drawing`](/kit/passes/), so it takes no camera or viewport argument: each pass supplies its own camera, depth convention, jitter and lighting.
+
+{/* words: Gaussian splatting, 3DGS, PLY, SOG, SPZ, scan */}
 
 ## Loading captures
 
@@ -152,18 +153,17 @@ declare const loadFile: splats.Load;
 // ---cut---
 const lod = splats.readLod(lodMeta, loadFile, { degree: 1 });
 const world = splats.stream(root, lod, { camera: view, capacity: 1_000_000 });
-const drawn = scene.add(world.drawing);
+scene.add(world.drawing);
 await pipelines.compile([world, scene, final]);
 
 frames.animate(
   frames.create(root, (frame) => {
     view.update(frame.dt);
-    screen.fit();
     world.update(frame);
     const compute = frame.encoder.beginComputePass();
     world.sort(compute);
     compute.end();
-    scene.record(frame, [drawn]);
+    scene.record(frame);
     final.record(frame, surface.view(frame));
   }),
 );
@@ -175,7 +175,7 @@ frames.animate(
 
 ## Drawing beside meshes and shadows
 
-Draw opaque meshes into `screen.depth` first, then `cloud.drawing` in a pass with `depthTest: screen.depth`. Splats blend back to front with premultiplied alpha and write no depth, under standard or reversed depth alike.
+Draw opaque meshes into `screen.depth` first, then `cloud.drawing` in a pass with `depth: screen.depth` and `depthReadOnly: true`. Splats blend back to front with premultiplied alpha and write no depth, under standard or reversed depth alike.
 
 `light.shadow.add(cloud.drawing)` casts the capture's shadow. Depth-only passes draw an unsorted cutout at `settings.solid`, so they need no sort. Give the shadow a [`redraw`](/kit/lighting/#caching-still-shadows) such as `() => changed`, with `world.update(frame)`'s result for a stream, so it draws only when the splats change.
 
@@ -206,7 +206,7 @@ Captures are trained in display sRGB. `create` and `stream` clamp their colours 
 `'use gpu'` hooks change splats every frame, and a hook you leave out compiles nothing:
 
 - **`edit(splat, index)`**, on `create` and `stream`, runs once per splat before projection. Copy it with `splats.Splat(splat)`, change `position`, `scale`, `rotation`, `opacity` or `color`, and return an `opacity` of 0 or less to cull it.
-- **`shade(splat, point)`**, on `create`, `stream` and `from`, runs once per surviving splat after its colour is decoded. `point.normal` is the shortest axis facing the camera, from `splats.normalOf`, and the pass's `beneath` lighting is filled.
+- **`shade(splat, point)`**, on `create`, `stream` and `from`, runs once per surviving splat after its colour is decoded. `point.normal` is the shortest axis facing the camera, from `splats.normalOf`, and the lighting piped into the pass is filled.
 - **`cloud.gpu`** gives `splat(i)`, `position(i)` and `radius(i)`, so [`particles`](/kit/particles/) and the [`picker`](/kit/picker/) read centres and radii directly.
 
 `splats.from(root, rows, { splat, list? })` draws the rows of a [`table`](/kit/table/) as Gaussians without a copy. `splat(row, index)` returns a `splats.Splat` in cloud space, and `list` limits it to a [`lists`](/kit/lists/) output.

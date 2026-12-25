@@ -1,6 +1,5 @@
 // Hydrological survey: Planchon-Darboux depression fill, downhill flow accumulation and sites
 
-import { pipelines } from '@typegpu/kit';
 import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { CELLS, LARGEST, STEPS, type Grid } from './grid.ts';
 import { Land, SEA, Site, STEEP, TOWN, WET, type Ground } from './land.ts';
@@ -119,7 +118,6 @@ export function createSurvey(root: TgpuRoot, grid: Grid, land: Ground, plan: Pla
   });
 
   return {
-    initAsync: () => pipelines.compile([brim, sink, drain, flow, survey]),
     brim(pass: TgpuComputePass) {
       water.start(pass);
       brim.run(pass);
@@ -134,9 +132,6 @@ export function createSurvey(root: TgpuRoot, grid: Grid, land: Ground, plan: Pla
     survey(pass: TgpuComputePass) {
       water.bind(pass);
       for (const each of [drain, flow, survey]) each.run(pass);
-    },
-    destroy() {
-      for (const made of [downsBuffer, sumsBuffer, water]) made.destroy();
     },
   };
 }

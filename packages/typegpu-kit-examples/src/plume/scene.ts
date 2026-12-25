@@ -1,15 +1,15 @@
 import {
   cameras,
   clock,
-  owner,
   passes,
-  pipelines,
+  scope,
   targets,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import * as splats from '@typegpu/kit/splats';
-import { d, std, type TgpuRoot } from 'typegpu';
+import { d, std } from 'typegpu';
 import { quatn, vec3n } from 'wgpu-matrix';
 import type { Loaded } from '../assets.ts';
 import type { Settings } from '../settings.ts';
@@ -110,17 +110,14 @@ function placed({ data: { bounds }, diameter, upright }: Scan, yaw: number, pitc
  * A red apple of 36.3k Gaussians, or any dropped `.ply`, `.spz`, `.splat` or `.sog` capture, hangs
  * in a dark void. A 3D fluid carries smoke around its voxelized shape, and one spotlight lights both.
  */
-export async function createScene(root: TgpuRoot, surface: Surface, options: PlumeOptions) {
+export async function createScene(root: Scope, surface: Surface, options: PlumeOptions) {
   const { cells = [128, 64, 64], preroll = 64 } = options;
   const box = createBox(cells, BOX_LENGTH);
 
-  const own = owner();
-  const screen = own(
-    targets.create(root, surface, {
-      hdr: { format: 'rgba16float', sampled: true },
-      depth: { format: 'depth24plus', sampled: true },
-    }),
-  );
+  const screen = targets.create(root, surface, {
+    hdr: { format: 'rgba16float', sampled: true },
+    depth: { format: 'depth24plus', sampled: true },
+  });
 
   const view = cameras.orbit(root, {
     size: surface,
@@ -149,31 +146,28 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Plu
   };
 
   const rig = root.createUniform(LightRig);
-  own({ destroy: () => rig.buffer.destroy() });
 
-  const turbulence = own(createTurbulence(root));
-  const voxelizer = own(createVoxelizer(root, box));
-  const fluid = own(createPlumeFluid(root, voxelizer, turbulence, box));
-  const air = own(
-    createPlumeMarch(root, box, fluid, voxelizer, turbulence, rig, {
-      view,
-      surface,
-      picture: screen.hdr,
-      depth: screen.depth,
-    }),
-  );
+  const turbulence = createTurbulence(root);
+  const voxelizer = createVoxelizer(root, box);
+  const fluid = createPlumeFluid(root, voxelizer, turbulence, box);
+  const air = createPlumeMarch(root, box, fluid, voxelizer, turbulence, rig, {
+    view,
+    surface,
+    picture: screen.hdr,
+    depth: screen.depth,
+  });
 
-  const depthPass = own(
-    passes.create(root, { label: 'plume-splat-depth', camera: view, depth: screen.depth }),
-  );
-  const scenePass = own(
-    passes.create(root, {
-      label: 'plume-splat-color',
-      camera: view,
-      color: screen.hdr,
-      clearColor: [0, 0, 0, 0],
-    }),
-  );
+  const depthPass = passes.create(root, {
+    label: 'plume-splat-depth',
+    camera: view,
+    depth: screen.depth,
+  });
+  const scenePass = passes.create(root, {
+    label: 'plume-splat-color',
+    camera: view,
+    color: screen.hdr,
+    clearColor: [0, 0, 0, 0],
+  });
 
   const apple = (): Scan => {
     const { meansL, meansU, quats, scales, sh0, centroids, labels } = options.capture;
@@ -193,60 +187,58 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Plu
 
   const stand = async (scan: Scan) => {
     const { glare, round } = scan;
-    const its = owner();
+    const its = scope(root);
     try {
-      const cloud = its(
-        splats.create(root, scan.data, {
-          label: scan.label,
-          settings: { splatScale: values.splatScale },
-          shade: (splat, point) => {
-            'use gpu';
-            const key = rig.$.key;
-            const rim = rig.$.rim;
-            const at = point.position;
-            const viewDir = std.normalize(cameras.current.$.position - at);
-            const hull = voxelizer.facingAt(at, viewDir);
-            const broad = std.normalize(std.mix(hull, std.normalize(at), round));
-            const trust = std.smoothstep(0, 0.78, std.dot(point.normal, broad));
-            const normal = std.normalize(std.mix(broad, point.normal, 0.42 * trust));
-            const gloss = std.normalize(std.mix(broad, normal, 0.42));
+      const cloud = splats.create(its, scan.data, {
+        label: scan.label,
+        settings: { splatScale: values.splatScale },
+        shade: (splat, point) => {
+          'use gpu';
+          const key = rig.$.key;
+          const rim = rig.$.rim;
+          const at = point.position;
+          const viewDir = std.normalize(cameras.current.$.position - at);
+          const hull = voxelizer.facingAt(at, viewDir);
+          const broad = std.normalize(std.mix(hull, std.normalize(at), round));
+          const trust = std.smoothstep(0, 0.78, std.dot(point.normal, broad));
+          const normal = std.normalize(std.mix(broad, point.normal, 0.42 * trust));
+          const gloss = std.normalize(std.mix(broad, normal, 0.42));
 
-            const baked = splat.color;
-            const luma = std.dot(baked, d.vec3f(0.2126, 0.7152, 0.0722));
-            const grey = std.min(baked.x, std.min(baked.y, baked.z));
-            const pigment =
-              (baked - d.vec3f(glare * grey * std.smoothstep(0.015, 0.15, grey))) /
-              (1 + std.max(0, luma - 0.65) * 0.55);
+          const baked = splat.color;
+          const luma = std.dot(baked, d.vec3f(0.2126, 0.7152, 0.0722));
+          const grey = std.min(baked.x, std.min(baked.y, baked.z));
+          const pigment =
+            (baked - d.vec3f(glare * grey * std.smoothstep(0.015, 0.15, grey))) /
+            (1 + std.max(0, luma - 0.65) * 0.55);
 
-            const smoke = air.shadowAt(at, broad);
-            const keySeen = smoke.x * voxelizer.shadowRay(at, broad, key.position);
-            const rimSeen = smoke.y * voxelizer.shadowRay(at, broad, rim.position);
-            const direct =
-              shadeLamp(key, at, normal, gloss, viewDir, pigment, keySeen) +
-              shadeLamp(rim, at, normal, gloss, viewDir, pigment, rimSeen);
-            const fresnel = std.pow(1 - std.saturate(std.dot(viewDir, gloss)), 2.8);
-            const bounced =
-              (key.color * (smoke.z * 0.22) + rim.color * (smoke.w * 0.3)) *
-              (pigment * 0.5 + d.vec3f(0.22 * fresnel));
-            const ambient = pigment * d.vec3f(0.0245, 0.03, 0.0422);
-            return std.mix(baked, ambient + direct + bounced, rig.$.relight);
-          },
-        }),
-      );
+          const smoke = air.shadowAt(at, broad);
+          const keySeen = smoke.x * voxelizer.shadowRay(at, broad, key.position);
+          const rimSeen = smoke.y * voxelizer.shadowRay(at, broad, rim.position);
+          const direct =
+            shadeLamp(key, at, normal, gloss, viewDir, pigment, keySeen) +
+            shadeLamp(rim, at, normal, gloss, viewDir, pigment, rimSeen);
+          const fresnel = std.pow(1 - std.saturate(std.dot(viewDir, gloss)), 2.8);
+          const bounced =
+            (key.color * (smoke.z * 0.22) + rim.color * (smoke.w * 0.3)) *
+            (pigment * 0.5 + d.vec3f(0.22 * fresnel));
+          const ambient = pigment * d.vec3f(0.0245, 0.03, 0.0422);
+          return std.mix(baked, ambient + direct + bounced, rig.$.relight);
+        },
+      });
       const voxel = voxelizer.prepare(cloud);
-      const draws = {
-        depth: its(depthPass.add(cloud.drawing)),
-        color: its(scenePass.add(cloud.drawing)),
-      };
-      await Promise.all([pipelines.compile(its), pipelines.compile([voxel])]);
-      return { scan, cloud, voxel, draws, destroy: its.destroy };
+      for (const pass of [depthPass, scenePass]) {
+        pass.add(cloud.drawing);
+        its.add(() => pass.remove(cloud.drawing));
+      }
+      await root.compile();
+      return { scan, cloud, voxel, drawings: [cloud.drawing], destroy: its.destroy };
     } catch (error) {
       its.destroy();
       throw error;
     }
   };
 
-  let [standing] = await Promise.all([stand(apple()), pipelines.compile(own)]);
+  let standing = await stand(apple());
   let swaps = 0;
   let fresh = true;
   let turned = true;
@@ -255,7 +247,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Plu
   /** Replaces the scan with what the latest call loads, leaving the smoke to flow around it. */
   const swap = async (load: () => Scan | Promise<Scan>) => {
     const turn = ++swaps;
-    const stale = () => own.destroyed || turn !== swaps;
+    const stale = () => root.destroyed || turn !== swaps;
     const scan = await load();
     if (stale()) return;
     const next = await stand(scan);
@@ -428,7 +420,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Plu
       }
 
       view.update(dt);
-      screen.fit();
       rotate(dt);
       fluid.params.patch({ pulse, time, spin: d.vec3f(spin[0]!, spin[1]!, spin[2]!) });
       air.params.patch({ time });
@@ -451,14 +442,9 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Plu
       standing.cloud.sort(compute);
       compute.end();
 
-      depthPass.record(frame, [standing.draws.depth]);
-      scenePass.record(frame, [standing.draws.color]);
+      depthPass.record(frame, standing);
+      scenePass.record(frame, standing);
       air.record(frame);
-    },
-
-    destroy() {
-      standing.destroy();
-      own.destroy();
     },
   };
 }

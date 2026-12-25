@@ -91,6 +91,7 @@ const guides = [
     links: [
       { label: 'Project setup', page: 'setup' },
       { label: 'Platforms', page: 'platforms' },
+      { label: 'Migrating to 0.3', page: 'migrating-to-0-3' },
       { label: 'Migrating to 0.2', page: 'migrating-to-0-2' },
       { label: 'How to read the docs', page: 'how-to-read' },
     ],
@@ -126,7 +127,14 @@ export const areas: readonly Area[] = [
       {
         label: 'Frame & passes',
         concept: 'concepts/scenes-and-passes',
-        modules: ['kit/frames', 'kit/targets', 'kit/memo', 'kit/passes', 'kit/cameras'],
+        modules: [
+          'kit/frames',
+          'kit/scope',
+          'kit/targets',
+          'kit/memo',
+          'kit/passes',
+          'kit/cameras',
+        ],
       },
       {
         label: 'Meshes & light',
@@ -139,6 +147,7 @@ export const areas: readonly Area[] = [
           'kit/areaLights',
           'kit/materials',
           'kit/environment',
+          'kit/skies',
         ],
       },
       {
@@ -164,10 +173,10 @@ export const areas: readonly Area[] = [
       {
         label: 'Models & characters',
         concept: 'concepts/modules#lifecycle',
-        modules: ['kit/gltf', 'kit/poses', 'kit/impostors', 'kit/splats'],
+        modules: ['kit/gltf', 'kit/poses', 'kit/clips', 'kit/skins', 'kit/impostors', 'kit/splats'],
       },
       {
-        label: 'Particles, lines & text',
+        label: 'Particles, lines, text & 2D',
         concept: 'concepts/data-on-the-gpu#only-what-is-alive',
         modules: [
           'kit/particles',
@@ -175,6 +184,7 @@ export const areas: readonly Area[] = [
           'kit/lines',
           'kit/polylines',
           'kit/text',
+          'kit/quads',
           'kit/fontBaker',
         ],
       },
@@ -198,6 +208,7 @@ export const areas: readonly Area[] = [
         concept: 'concepts/data-on-the-gpu#rows',
         modules: [
           'kit/table',
+          'kit/rows',
           'kit/lists',
           'kit/machines',
           'kit/grid',
@@ -246,7 +257,6 @@ export const areas: readonly Area[] = [
           'kit/bindings',
           'kit/pipelines',
           'kit/inject',
-          'kit/owner',
           'kit/workgroup',
           'kit/sorter',
         ],

@@ -1,6 +1,6 @@
 ---
 title: Text
-description: Labels and on-screen text that stay sharp at any size, from a font you bake at build time, with no WebAssembly on the device.
+description: Labels and on-screen text that stay sharp at any size, from a font you bake at build time or on the page, with no WebAssembly on the device.
 modules: [kit/text, kit/fontBaker]
 ---
 
@@ -50,12 +50,12 @@ const tags = text.create(root, sans, {
   place: text.pinned,
 });
 const canvas = passes.create(root, { color: surface, camera: view });
-const drawn = canvas.add(tags.drawing);
+canvas.add(tags.drawing);
 
 tags.write(0, 'Lantern', { em: 18, baseline: 'bottom' });
 tags.labels.patch({ 0: { position: [2, 1.5, 0], color: [1, 0.8, 0.4, 1] } });
 
-frames.animate(frames.create(root, (frame) => canvas.record(frame, drawn)));
+frames.animate(frames.create(root, (frame) => canvas.record(frame)));
 ```
 
 <Rules>
@@ -69,7 +69,9 @@ frames.animate(frames.create(root, (frame) => canvas.record(frame, drawn)));
 
 The [solar system](/examples/solar-system/) bends its labels around each planet with a custom `place` and types them on glyph by glyph.
 
-Kernels write glyphs too. `quads` holds `length` `text.Quad` entries per label. `tags.setQuad(label, k, quad)` sets glyph `k`, with `pen` and `em` in `place`'s units and `glyph` the font index plus 1, or 0 to hide (indices and advances from `font.glyphOf` and `font.advance`). `tags.erase(label)` hides a label before a kernel writes fewer glyphs. To show text a kernel picks, `write` each choice into a set you never draw and copy with `setQuad(0, k, bank.quadAt(choice, k))`, as the [stampede](/examples/stampede/) names the horse under the pointer.
+Kernels write glyphs too. `tags.glyphs` holds `length` `text.GlyphSlot` entries per label. `tags.setGlyph(label, k, slot)` sets glyph `k`, with `pen` and `em` in `place`'s units and `glyph` the font index plus 1, or 0 to hide (indices and advances from `font.glyphOf` and `font.advance`). `tags.erase(label)` hides a label before a kernel writes fewer glyphs. To show text a kernel picks, `write` each choice into a set you never draw and copy with `setGlyph(0, k, bank.glyphAt(choice, k))`, as the [stampede](/examples/stampede/) names the horse under the pointer.
+
+{/* words: label, HUD, font, score, UI */}
 
 ## Loading a font
 
@@ -171,6 +173,27 @@ await writeFile('public/fonts/inter.rgba', atlas);
 
 The bake throws if the atlas doesn't fit one page of Glyph's packer.
 
+## A font without a build step
+
+{/* words: web font, system font, Google font, Japanese, Chinese, Cyrillic, Greek */}
+
+On the web, `text.canvas(font)` draws characters with a 2D canvas, in any font the page has and any script that needs no shaping, and `text.bake` turns them into what `text.font` takes:
+
+```ts twoslash
+import { tgpu } from 'typegpu';
+import { text } from '@typegpu/kit';
+const root = await tgpu.init();
+// ---cut---
+const lines = ['Zażółć gęślą jaźń', '吾輩は猫である'];
+
+await document.fonts.load('600 48px "Noto Sans JP"', lines.join(''));
+const noto = text.font(root, text.bake(text.canvas('600 48px "Noto Sans JP"'), lines.join('')));
+```
+
+Pass every character the text can show, since others are blank. A hundred characters block their thread for 0.1 to 0.3 seconds on a laptop, so bake behind a loading screen or in a worker. The atlas holds one distance rather than three, so corners look rounder on text several times larger than the `48px` it was drawn at; raise the size for a title.
+
+Elsewhere, `bake` takes a `Drawer` of your own, which returns each character's advance and coverage, such as from Skia on React Native.
+
 ## Layout
 
 | Option     | Default    |                                                                                                                                                                         |
@@ -179,8 +202,10 @@ The bake throws if the atlas doesn't fit one page of Glyph's packer.
 | `align`    | `'center'` | Horizontal anchor position within each line, `'left'`, `'center'` or `'right'`.                                                                                         |
 | `baseline` | `'middle'` | Vertical anchor position within the block, `'top'`, `'cap'` for the top of the first line's capitals, `'middle'`, `'alphabetic'` for the first baseline, or `'bottom'`. |
 | `tracking` | `0`        | Space added after each character but the last of a line, in em.                                                                                                         |
+| `wrap`     | none       | Width past which text goes on to the next line, in the units of `em`. Breaks between words and between Chinese and Japanese characters.                                 |
+| `leading`  | the font's | Distance between baselines, in em.                                                                                                                                      |
 
-Line breaks start lines; text doesn't wrap. `write` returns the layout's `width`, `height` and `lines`, valid until the next `write`, to size a panel. To measure without drawing, `text.typesetter(capacity).set(font, text, options)` returns the same layout and stops allocating once it fits the longest text. `text.metrics(data)` measures without a root, in Node, a worker or before `tgpu.init`.
+`write` returns the layout's `width`, `height` and `lines`, valid until the next `write`, to size a panel. To measure without drawing, `text.typesetter(capacity).set(font, text, options)` returns the same layout and stops allocating once it fits the longest text. `text.metrics(data)` measures without a root, in Node, a worker or before `tgpu.init`.
 
 ```ts twoslash
 import { text } from '@typegpu/kit';
@@ -194,6 +219,8 @@ const [width, height] = [panel.width, panel.height]; // in points, as em is
 
 ## Placing text
 
+{/* words: billboard, HUD, overlay, nameplate, name tag, facing the camera, screen corner */}
+
 `place` converts a glyph corner to clip space from the label's `position` and the corner offset:
 
 | `place`       | `position`                                                        | `em` is in  |
@@ -203,7 +230,7 @@ const [width, height] = [panel.width, panel.height]; // in points, as em is
 | `text.pinned` | A point in the world; the text stays as large wherever it is.     | Points      |
 | `text.screen` | Pixels from the drawn region's top-left in x and y, depth in z.   | Points      |
 
-- A point is the [`passes.viewport`](/kit/passes/#pixels-and-points)'s `pixelRatio` pixels, so labels keep their size across screens and low-resolution targets. `text.screen` takes pixels, so multiply pointer offsets by `pixelRatio` ([picker](/kit/picker/) does it for you), and `position.z` from 0, nearest, to 1 for either depth direction. It needs no camera; the others use the set's or the description's.
+- A point is the [`passes.viewport`](/kit/passes/#pixels-and-points)'s `pixelRatio` pixels, so labels keep their size across screens and low-resolution targets. `text.screen` takes pixels, so multiply pointer offsets by `pixelRatio` ([picker](/kit/picker/) does it for you), and `position.z` from 0, nearest, to 1 for either depth direction. It needs no camera; the others use the set's or the pass's.
 
 A custom `place` is a `'use gpu'` function of `position`, `offset` and a `text.Placed`: `label`, `glyph`, `pen` and `em`. Read sizes from `passes.viewport.$` and the camera from `cameras.current.$`, and [fill](/concepts/connecting-modules/) other modules on it, as in `place: tgpu.fn(wobble).pipe(noise.inject())`. To make a rising "+1" swell, multiply the offset by a scale read from a buffer by `label`, which the kernel moving it can write.
 
@@ -233,7 +260,7 @@ const score = text.create(root, sans, {
 });
 ```
 
-A full two-pixel outline needs 25 pixels per em with the shipped bake; wider effects fill the quad with boxes, so bake small text for them with a wider `--pixel-range`. `glyph` and `local` animate labels without rewriting quads, as this typewriter fades in glyphs below a rising count under a vertical gradient:
+A full two-pixel outline needs 25 pixels per em with the shipped bake; wider effects fill the quad with boxes, so bake small text for them with a wider `--pixel-range`. `glyph` and `local` animate labels without rewriting glyphs, as this typewriter fades in glyphs below a rising count under a vertical gradient:
 
 ```ts twoslash
 import { d, std, tgpu } from 'typegpu';
@@ -271,7 +298,7 @@ Text blends `'over'` the scene, or `'add'` for glow or any `GPUBlendState`, and 
 | ------------- | -------------------------------------------------------------------------------------------- |
 | `font.atlas`  | An `rgba8unorm` texture with three sharp-distance channels and one rounded-distance channel. |
 | `font.glyphs` | A storage buffer of each glyph's quad in em and its cell of the atlas, 32 bytes a glyph.     |
-| `quads`       | `capacity * length` entries of 16 bytes each, storing pen, glyph and em in a storage buffer. |
+| `glyphs`      | `capacity * length` entries of 16 bytes each, storing pen, glyph and em in a storage buffer. |
 | `labels`      | A storage buffer of each label's `text.Label`, 32 bytes.                                     |
 
 Text sets can share a font; destroy them before it.
@@ -280,7 +307,7 @@ Text sets can share a font; destroy them before it.
 
 <Rules>
 
-- **Layout** Left-to-right Latin text, one glyph per character, with advances and pair kerning. No ligatures, bidirectional text, shaped scripts such as Arabic and Indic, Chinese and Japanese sets, wrapping, ellipses, line spacing, hyphenation, tabs or fallback fonts; on the web, use Glyph's layout engine beside it.
+- **Layout** Left-to-right text, one glyph per character, with advances and pair kerning. No ligatures, bidirectional text, shaped scripts such as Arabic and Indic, coloured emoji, ellipses, hyphenation, tabs or fallback fonts. On the web, use Glyph's layout engine beside it.
 - **Atlas bytes** The atlas is raw RGBA because react-native-webgpu 0.17.0's `createImageBitmap` premultiplies alpha, corrupting the fourth channel. Serve it compressed: Inter's is 617 KB, 191 KB gzipped. Label rows have no scale field; read one in a custom `place`, as the swelling "+1" does.
 
 </Rules>

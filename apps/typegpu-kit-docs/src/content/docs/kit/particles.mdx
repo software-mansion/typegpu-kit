@@ -42,7 +42,7 @@ const sparks = particles.create(root, {
   settings: { gravity: [0, -9, 0], drag: 0.8 },
 });
 const canvas = passes.create(root, { color: surface, camera: view });
-const drawn = canvas.add(sparks.drawing);
+canvas.add(sparks.drawing);
 await canvas.initAsync();
 
 sparks.burst({ count: 40, position: [0, 1, 0], scatter: 4, color: [4, 2, 0.5, 1], life: 0.8 });
@@ -54,14 +54,14 @@ frames.animate(
     for (let steps = sim.update(frame.dt); steps > 0; steps--) sparks.step(compute);
     sparks.compact(compute, sim.ahead);
     compute.end();
-    canvas.record(frame, drawn);
+    canvas.record(frame);
   }),
 );
 ```
 
 <Rules>
 
-- **Compiling** `canvas.initAsync()` compiles the [pass description](/kit/passes/)'s drawing pipelines and the particle kernels; a system without a drawing uses `sparks.initAsync()`.
+- **Compiling** `canvas.initAsync()` compiles the [pass](/kit/passes/)'s drawing pipelines and the particle kernels; a system without a drawing uses `sparks.initAsync()`.
 - **Each frame** Call `spawn`, `step` per fixed step, then `compact`. Particles spawned after the steps appear but move from the next step. One `spawn(pass, frame)` per encoder: a second burst upload throws, even in another pass or through `frame.with({ dt })`.
 - **Capacity** `step` and `compact` run one thread per slot, dead ones included, so size capacity for the most live at once. Drawing visits live particles only, and the live count stays on the GPU unless you [read it](#how-many-are-alive).
 - **Between steps** `compact(compute, sim.ahead)` extrapolates drawing by the time left after the fixed steps, so motion updates every frame of a 120 Hz display. Pass 0 to draw where the last step left them.
@@ -69,9 +69,55 @@ frames.animate(
 
 </Rules>
 
+{/* words: particle system, emitter, sparks, smoke, fire, rain */}
+
 ## The pool
 
-`particles.create` makes a pool with its own drawing. When another kernel selects what to show, make `particles.pool(root, options)` and draw it with `particles.sprites(pool, options)`, given `draws` for an indirect draw or `list` to skip unused entries, and a `place` for each sprite's corners.
+{/* words: custom particle shader, mesh particles, own particle pipeline */}
+
+`particles.create` makes the pool and its drawing. To draw only some of the particles, or some another way, list them from `sparks.live()` with [`draws: [quads.STRIP]`](/kit/lists/) and draw the group with `particles.sprites(sparks, { draws })`, which takes its own `place` and `shade`.
+
+A drawing of your own reads the pool. This one draws each spark as a small box, from a list with the box as its draw:
+
+```ts twoslash
+import { d, type TgpuRoot } from 'typegpu';
+import { cameras, lists, passes, type Frame, type Particles } from '@typegpu/kit';
+import { meshes } from '@typegpu/kit/geometry';
+declare const root: TgpuRoot, scene: passes.Pass, frame: Frame, sparks: Particles;
+// ---cut---
+const box = meshes.unindexed(meshes.box());
+const boxes = lists.create(root, sparks.live(), { draws: [box] });
+const [shown] = boxes.groups;
+const Chip = d.struct({ position: d.vec4f, normal: d.vec3f, color: d.vec3f });
+
+const chips = passes.drawing({
+  Vertex: Chip,
+  at: (vertexIndex, instanceIndex) => {
+    'use gpu';
+    const spark = sparks.drawnParticle(shown.slot(instanceIndex));
+    const corner = box.vertexAt(vertexIndex);
+    return Chip({
+      position: cameras.toClip(spark.position + corner.position * spark.size),
+      normal: corner.normal,
+      color: spark.color.rgb,
+    });
+  },
+  pixelOf: (chip) => {
+    'use gpu';
+    return d.vec4f(chip.color * (chip.normal.y * 0.5 + 0.5), 1);
+  },
+  draw: (pass) => shown.draw(pass),
+});
+scene.add(chips);
+
+// Each frame, after `spawn` and the steps
+const pass = frame.encoder.beginComputePass();
+sparks.compact(pass, 0); // sets how far `drawnParticle` moves ahead
+boxes.compact(pass);
+pass.end();
+```
+
+For quads, `sparks.listed` is such a group already, filled by `sparks.compact`.
 
 <ParticleRing />
 
@@ -87,7 +133,7 @@ A spawn starts at most `capacity` particles. `burst` returns false when no capac
 | `position` |           | Centre of the burst.                                        |
 | `area`     | `0, 0, 0` | Half-size of the box they start in.                         |
 | `velocity` | `0, 0, 0` |                                                             |
-| `scatter`  | `0`       | Adds a random direction up to this speed.                   |
+| `scatter`  | `0`       | Adds a random direction up to this speed, or `[x, y, z]`.   |
 | `color`    | white     | Linear, so it can go above 1 for bloom.                     |
 | `size`     | `0.1`     | Width of the quad in world units.                           |
 | `life`     | `1`       | Seconds.                                                    |
@@ -97,7 +143,9 @@ A spawn starts at most `capacity` particles. `burst` returns false when no capac
 
 ### A steady stream
 
-For smoke from a chimney or sparks from a torch, `stream(rate, burst)` emits `rate` particles per second of simulation time at any frame rate. Each `step` counts, up to capacity, and the next frame's `spawn` queues the whole particles that fit. Move the burst's `position` to follow a torch, and set `rate` to 0 to pause.
+For smoke from a chimney or sparks from a torch, `stream(rate, burst)` emits `rate` particles per second of simulation time at any frame rate. Each `step` counts, up to capacity, and the next frame's `spawn` queues the whole particles that fit. Move the burst's `position` to follow a torch, set `rate` to 0 to pause, and call `end()` when the torch is gone.
+
+A stream's particles leave one after another, even when a frame starts 40 of them. Each begins as old as it would be, as far along its way, and where `position` passed at that moment. So a fast jet shows no pulses and a fast torch no clumps. When you move an emitter somewhere else at once, set its `rate` to 0 for that frame, or it leaves a line of particles across the jump.
 
 ## Update and shade
 
@@ -132,7 +180,7 @@ const rise = (bubble: Particle, dt: number) => {
 
 Initialize at birth with [`born`](#when-one-is-born-or-dies). Callbacks read `cameras.current.$`; fill other modules on the callback, as `update: tgpu.fn(rise).pipe(noise.inject())` does for cached Perlin noise.
 
-`shade(particle, local)` returns premultiplied colour, `local` from -1 to 1. The default `particles.softDisc` is a blob fading with age. `particles.glowingDisc` is a bright core and halo with alpha 0, so both blends add its light, for embers as in the [ember mirror](/examples/ember-mirror/). The platformer keeps one system per blend:
+`shade(particle, local, pixel)` returns premultiplied colour, `local` from -1 to 1 and `pixel` a [corner](#outputs) with the `world` point. The default `particles.softDisc` is a blob fading with age. `particles.glowingDisc` is a bright core and halo with alpha 0, so both blends add its light, for embers as in the [ember mirror](/examples/ember-mirror/). The platformer keeps one system per blend:
 
 <Tabs>
 <TabItem label="Light with add blending">
@@ -158,7 +206,6 @@ const sparks = particles.create(root, {
   camera,
   capacity: 256,
   step: sim.step,
-  dimensions: 2,
   blend: 'add',
   shade: twinkle,
   settings: { gravity: [0, -18, 0], drag: 1.5 },
@@ -188,7 +235,6 @@ const dust = particles.create(root, {
   camera,
   capacity: 512,
   step: sim.step,
-  dimensions: 2,
   blend: 'over',
   shade: dot,
   settings: { gravity: [0, 2, 0], drag: 6 },
@@ -198,11 +244,39 @@ const dust = particles.create(root, {
 </TabItem>
 </Tabs>
 
+### Swirling air
+
+{/* words: curl noise, turbulence, wind, smoke that curls */}
+
+`particles.curl(noise)` turns a smooth noise into a velocity that flows around itself, so what it carries swirls without gathering into lines or leaving holes. Three separate noises do both. Scale the point for the size of the swirls, and pull the particle towards the air rather than setting its velocity:
+
+```ts twoslash
+import { d } from 'typegpu';
+import { Particle, particles } from '@typegpu/kit';
+// ---cut---
+import { perlin3d } from '@typegpu/noise';
+
+const air = particles.curl(perlin3d.sample);
+
+const drift = (puff: Particle, dt: number) => {
+  'use gpu';
+  const next = Particle(puff);
+  const wind = air(puff.position * 0.6 - d.vec3f(0, puff.age * 0.3, 0)) * 2 + d.vec3f(0, 1, 0);
+  next.velocity += (wind - puff.velocity) * (2 * dt);
+  next.size += 0.4 * dt;
+  return next;
+};
+```
+
+Each call reads the noise 8 times. For many particles, fill Perlin noise's [cache](https://www.npmjs.com/package/@typegpu/noise) as `rise` does.
+
 ### Lit by the scene
 
 Debris, smoke and dust join a scene when its sun and lamps light them. Pipe a [lighting](/kit/lighting/) into `shade` and call `shading.shade` with a material, a point and a normal facing the eye. Each particle is lit at its centre with the scene's shadows, fog and hooks, and binds what the lighting binds ([bindings per stage](/kit/pipelines/#bindings-per-stage)). Lamps behind leave it dark; for backlit smoke, fill a `reflect` hook for the particles alone with `.with` after `light.inject()`. Turn the sun's shadow off for soft dust, which flickers as a whole puff when a shadow crosses its centre.
 
 ## Solids to bounce off
+
+{/* words: collision, floor, bounce, ground */}
 
 `particles.collide(solid, { bounce, friction })` makes an `update`, to pass or call from yours, that keeps particles out of a solid's signed `distance(p)`, negative inside. A particle nearer than half its `size` moves out along the gradient, bouncing back the `bounce` share of its speed and losing the `friction` share along the surface each step it touches. Give `gradient(p)` to save 4 calls of `distance`. Distances from [`@typegpu/sdf`](https://www.npmjs.com/package/@typegpu/sdf) work, and `std.min` of two is their union. It runs before motion, so a particle can sink by one step's travel before bouncing out.
 
@@ -212,18 +286,30 @@ Debris, smoke and dust join a scene when its sun and lamps light them. Pipe a [l
 
 ## Shapes
 
-`place(particle, corner)` returns a quad corner in world space, `corner` from -1 to 1, with the position already extrapolated. The default `particles.facing` is a camera-facing square of width `size`; stretch sparks along velocity by orienting their width with the camera.
+`place(particle, corner)` returns a quad corner in world space, `corner` from -1 to 1, with the position already extrapolated. The default `particles.facing` is a camera-facing square of width `size`. `particles.streak(seconds)` stretches it along the velocity by the distance covered in that time, for sparks and rain. To change the size over a life, as a puff opens or an ember shrinks, place a changed copy:
+
+```ts twoslash
+import { d, std } from 'typegpu';
+import { Particle, particles } from '@typegpu/kit';
+// ---cut---
+const open = (puff: Particle, corner: d.v2f) => {
+  'use gpu';
+  const shown = Particle(puff);
+  shown.size *= std.smoothstep(0, 0.2, puff.age / puff.life);
+  return particles.facing(shown, corner);
+};
+```
 
 ## Outputs
 
-Each pixel gets `particles.Seen`, world position and premultiplied colour, and each vertex `particles.Corner`: clip `position`, `world`, `local` and `slot`. Outputs needing more fail to type-check at `add`; drop them with `without` ([target outputs](/kit/passes/#what-each-target-gets)).
+Each vertex is a `particles.Corner`: clip `position`, `world`, `local` and `slot`. [Outputs](/kit/passes/#what-each-target-gets) needing more fail to type-check at `add`.
 
 - Particles test the depth without writing it, so draw them after opaque renderers.
-- `taa.motion` is velocity times the time between frames, reconstructed backward for particles born this frame. A system added to several descriptions draws the same particles into each.
+- Motion is velocity times the time between frames, reconstructed backward for particles born this frame. A system added to several passes draws the same particles into each.
 
 ## The order they draw in
 
-Live particles draw in no set order, so under `blend: 'over'` a far puff can cover a near one. `order` returns a key per particle, drawn ascending; key by depth in view to draw back to front:
+Live particles draw in slot order, so under `blend: 'over'` a far puff can cover a near one. `order` returns a key per particle, drawn ascending; key by depth in view to draw back to front:
 
 ```ts twoslash
 import { std, tgpu } from 'typegpu';
@@ -249,11 +335,47 @@ const smoke = particles.create(root, {
 });
 ```
 
-Keys are `f32` of where the particle draws this frame, NaN last. Each `compact` sorts the whole capacity with [`sorter`](/kit/sorter/) in its compute pass: a key buffer, one dispatch and four radix passes. A system in two descriptions sorts for its own camera only.
+Keys are `f32` of where the particle draws this frame, NaN last. Each `compact` sorts the whole capacity with [`sorter`](/kit/sorter/) in its compute pass: a key buffer, one dispatch and four radix passes. A system in two passes sorts for its own camera only.
 
 ## Where they meet the scene
 
-Flat cards cut a hard line where smoke crosses the ground. `soft` fades a particle as the scene behind it nears: give it the scene's depth, one layer at the targets' size and viewport, and add the drawing to a description that [tests that depth without writing it](/kit/passes/#sampling-the-depth-you-test). Each pixel loads the depth once.
+{/* words: soft particles, depth fade, smoke */}
+
+Flat cards cut a hard line where smoke crosses the ground. `particles.soft(depth, shade, reach)` makes a `shade` that fades another as the scene behind it nears, from `reach` times the particle's `size` away. Draw it in a pass that [shares the depth it tests](/kit/passes/#sampling-the-depth-you-test):
+
+```ts twoslash
+import { tgpu } from 'typegpu';
+import { cameras, clock, particles, passes, targets, type Frame } from '@typegpu/kit';
+import * as web from '@typegpu/kit/web';
+const root = await tgpu.init();
+const surface = web.surface(root, document.querySelector('canvas')!);
+const view = cameras.orbit(root, { size: surface, target: [0, 0, 0], distance: 8 });
+const sim = clock.fixedStep({ step: 1 / 60 });
+declare const frame: Frame;
+// ---cut---
+const screen = targets.create(root, surface, {
+  hdr: { format: 'rgba16float', sampled: true },
+  depth: { format: 'depth24plus', sampled: true },
+});
+const smoke = particles.create(root, {
+  capacity: 1024,
+  step: sim.step,
+  blend: 'over',
+  shade: particles.soft(screen.depth, particles.softDisc, 0.5),
+});
+
+const air = passes.create(root, {
+  color: screen.hdr,
+  depth: screen.depth,
+  depthReadOnly: true,
+  shared: [screen.depth],
+  camera: view,
+});
+air.add(smoke.drawing);
+
+// Each frame, after the pass that draws the scene into the same targets
+air.record(frame, { clear: false });
+```
 
 Any kernel can start particles with `sparks.emit`, as the fish tank's food sheds crumbs from the kernel counting bites.
 
@@ -267,18 +389,18 @@ To show the live count, [read back](/kit/readback/) word 1 of `args`, the indire
 
 ## What it's made of
 
-| Part               |                                                                                                                      |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------- |
-| `pool`             | A storage buffer of `capacity` particles. Bursts and `emit` fill it; `clear(frame)` ends them.                       |
-| `capacity`, `span` | Both equal the configured capacity because any slot can hold a particle. Dispatch pool-wide kernels over `span`.     |
-| `settings`         | Gravity and drag, a uniform. `patch` changes some fields, `write` all of them.                                       |
-| `args`             | The indirect draw `compact` writes. Word 1 is the live count; read it with a readback.                               |
-| `emit`             | Starts a particle from any kernel.                                                                                   |
-| `alive(i)`         | Whether slot `i` holds a live particle, in any kernel that visits the pool.                                          |
-| `particle(i)`      | The particle in slot `i`, below `span`, in any shader. It may be dead; `alive(i)` tells you.                         |
-| `drawnAt(i)`       | Where the drawing places slot `i` this frame, its position moved along its velocity by the last `compact`'s `ahead`. |
-| `live()`           | The capacity and `alive`, to spread into a grid, a picker, state machines or live lists over the pool.               |
-| `drawing`          | How the live particles draw, for `scene.add`.                                                                        |
+| Part          |                                                                                                                      |
+| ------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `pool`        | A storage buffer of `capacity` particles. Bursts and `emit` fill it; `clear(frame)` ends them.                       |
+| `capacity`    | The number of slots, any of which can hold a particle.                                                               |
+| `settings`    | Gravity and drag, a uniform. `patch` changes some fields, `write` all of them.                                       |
+| `args`        | The indirect draw `compact` writes. Word 1 is the live count; read it with a readback.                               |
+| `emit`        | Starts a particle from any kernel.                                                                                   |
+| `alive(i)`    | Whether slot `i` holds a live particle, in any kernel that visits the pool.                                          |
+| `particle(i)` | The particle in slot `i`, below `capacity`, in any shader. It may be dead; `alive(i)` tells you.                     |
+| `drawnAt(i)`  | Where the drawing places slot `i` this frame, its position moved along its velocity by the last `compact`'s `ahead`. |
+| `live()`      | The live particles, for [`rows.each`](/kit/rows/), a grid, a picker or live lists.                                   |
+| `drawing`     | How the live particles draw, for `scene.add`.                                                                        |
 
 Standard particles use 64 bytes each. A 4096-slot pool takes 256 KiB plus live-list buffers. For custom fields, each queued burst also stores a particle, adding 64 bytes.
 

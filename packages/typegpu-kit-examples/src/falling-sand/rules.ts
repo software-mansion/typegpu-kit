@@ -1,4 +1,4 @@
-import { pipelines, type Counters } from '@typegpu/kit';
+import { type Counters } from '@typegpu/kit';
 import { randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import {
@@ -420,7 +420,6 @@ export function createRules(
 
   return {
     controls,
-    initAsync: () => pipelines.compile([ticking, stepping, ...pairings.flat()]),
     /** Steps all cells, then moves liquids along their rows. */
     step(pass: TgpuComputePass) {
       pass.setPipeline(ticking);
@@ -431,9 +430,6 @@ export function createRules(
         pass.setPipeline(flow);
         pass.dispatchWorkgroups(BLOCK_GROUPS.x, ROW_GROUPS);
       }
-    },
-    destroy() {
-      tick.buffer.destroy();
     },
   };
 }

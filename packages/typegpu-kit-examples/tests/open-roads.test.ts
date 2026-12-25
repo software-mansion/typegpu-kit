@@ -3,7 +3,7 @@ import { placesOf } from '../src/open-roads/cards.ts';
 import { deal, KINDS } from '../src/open-roads/hand.ts';
 import { DRY_COUNT, VARIANTS } from '../src/open-roads/rules.ts';
 import { createScene } from '../src/open-roads/scene.ts';
-import { describeExample } from './utils/examples.ts';
+import { building } from './utils/examples.ts';
 
 const tileOf = (variant: number) => VARIANTS[variant].tile;
 const fitting = (fits: (variant: number) => boolean) => {
@@ -65,46 +65,33 @@ describe('the cards over a heap', () => {
   });
 });
 
-describeExample(
-  'open-roads',
-  createScene,
-  {
-    options: { size: 32 },
-    // The noise's gradients, the land's 8, the solver's 2, the links' 8, the tiles' 2,
-    // the hand's 2, the cards, the ground's 3, the pieces' laying, the traffic's 2 and the lamps' 3;
-    // 2 for each of 6 lists; the depth and colour of the tiles, the decks, the water, the land's
-    // sides, what stands on it and the cars, and the shadows of 3; the sky, the occlusion's 2, the
-    // resolve, the bloom's 3 and the finish
-    pipelines: 68,
-  },
-  (build) => {
-    it('takes a climate by name, and calls it your own once a slider moves', async () => {
-      const { scene } = await build();
-      const { values, write } = scene.settings;
-      expect(values).toMatchObject({ paint: 'auto', hills: 0, towns: 0 });
-      values.paint = 'desert';
-      write!('paint');
-      expect(values).toMatchObject({ paint: 'desert', warmth: 1 });
-      values.warmth = 0.5;
-      write!('warmth');
-      expect(values).toMatchObject({ paint: 'as set below', warmth: 0.5 });
-      scene.ui.paints.town.press();
-      expect(values).toMatchObject({ paint: 'town', towns: 1, warmth: 0 });
-    });
+const build = building('open-roads', createScene, { options: { size: 32 } });
 
-    it('zooms in on what is under the pointer, and out to the middle', async () => {
-      const { scene, run } = await build();
-      const { goal } = scene.view;
-      const whole = goal.distance;
-      scene.pointing.move!(0.8, 0.5);
-      await run(1);
-      goal.distance = whole / 2;
-      await run(1);
-      const [x, , z] = goal.target;
-      expect(Math.hypot(x, z)).toBeGreaterThan(1);
-      goal.distance = whole;
-      await run(1);
-      expect(Math.hypot(goal.target[0], goal.target[2])).toBeLessThan(1e-6);
-    });
-  },
-);
+it('takes a climate by name, and calls it your own once a slider moves', async () => {
+  const { scene } = await build();
+  const { values, write } = scene.settings;
+  expect(values).toMatchObject({ paint: 'auto', hills: 0, towns: 0 });
+  values.paint = 'desert';
+  write!('paint');
+  expect(values).toMatchObject({ paint: 'desert', warmth: 1 });
+  values.warmth = 0.5;
+  write!('warmth');
+  expect(values).toMatchObject({ paint: 'as set below', warmth: 0.5 });
+  scene.ui.paints.town.press();
+  expect(values).toMatchObject({ paint: 'town', towns: 1, warmth: 0 });
+});
+
+it('zooms in on what is under the pointer, and out to the middle', async () => {
+  const { scene, run } = await build();
+  const { goal } = scene.view;
+  const whole = goal.distance;
+  scene.pointing.move!(0.8, 0.5);
+  await run(1);
+  goal.distance = whole / 2;
+  await run(1);
+  const [x, , z] = goal.target;
+  expect(Math.hypot(x, z)).toBeGreaterThan(1);
+  goal.distance = whole;
+  await run(1);
+  expect(Math.hypot(goal.target[0], goal.target[2])).toBeLessThan(1e-6);
+});

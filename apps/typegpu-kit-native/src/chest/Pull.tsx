@@ -99,7 +99,8 @@ export function Pull({ pull, onShown, onPick, onClose }: PullProps) {
   const pose = useDerivedValue(() => moment.value?.card ?? null);
   const shownBox = useDerivedValue(() => moment.value?.box ?? null);
   const [boxOptions] = useState(() => ({ box: shownBox }));
-  const box = useScene(createPulled, boxOptions, {
+  const box = useScene(createPulled, {
+    options: boxOptions,
     device,
     on: 'ui',
     paused: idle || settled,

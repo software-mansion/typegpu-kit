@@ -223,10 +223,6 @@ export function createYard(
     });
   };
 
-  ground.flush();
-  stone.flush();
-  iron.flush();
-
   return {
     ground,
     stone,
@@ -235,13 +231,7 @@ export function createYard(
     rims: rims as readonly Readonly<Vec3>[],
     /** Metres from the middle to just beyond the wall, which a shadow covering the yard reaches. */
     reach: wallAt + 2,
-    /** The braziers' flames, for the lighting's `points`. */
-    points: { light: flameLight, count: rims.length },
-
-    destroy() {
-      ground.destroy();
-      stone.destroy();
-      iron.destroy();
-    },
+    /** The braziers' flames, for `lighting.points`. */
+    flames: { light: flameLight, count: rims.length },
   };
 }

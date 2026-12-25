@@ -20,7 +20,7 @@ A screen, a window or a softbox lights a room from its whole face, so its reflec
   />
 </Hidden>
 
-`areaLights.create` borrows the table. Give its `inject()` to a pass beside the lighting's, and every surface drawn there reflects the panels:
+`areaLights.create` borrows the table, whose changes [upload before each submit](/kit/table/#uploading-changes). List the result in the lighting's `lights`, and every surface it lights reflects the panels:
 
 ```ts twoslash
 import { cameras, meshPool, targets, type Frame, type Surface } from '@typegpu/kit';
@@ -33,33 +33,33 @@ const screen = targets.create(root, surface, { hdr: targets.HDR, depth: targets.
 import { areaLights, lighting, passes, table } from '@typegpu/kit';
 import { d } from 'typegpu';
 
-const panels = table.create(root, areaLights.AreaLight, {
-  capacity: 8,
-  defaults: areaLights.WHITE,
-});
+const panels = table.create(root, areaLights.AreaLight, { capacity: 8 });
 panels.add({
   position: [0, 4, 0],
   ...areaLights.facing(d.vec3f(0, -1, 0), 3, 1), // shines down, 3 wide and 1 deep
   intensity: 4,
 });
-const light = lighting.create(root, { settings: { sunIntensity: 0 } });
 const areas = areaLights.create(root, panels);
+const light = lighting.create(root, { settings: { sunIntensity: 0 }, lights: [areas] });
 
 const scene = passes
-  .create(root, { color: screen.hdr, depth: screen.depth, camera: view })
-  .beneath(light.inject())
-  .beneath(areas.inject());
-const drawn = scene.add(things.renderer());
+  .create(root, {
+    color: screen.hdr,
+    depth: screen.depth,
+    camera: view,
+  })
+  .pipe(light.inject());
+scene.add(things.renderer());
 
 // Each frame
-screen.fit();
-panels.flush();
-scene.record(frame, drawn);
+scene.record(frame);
 ```
 
 The lights themselves are invisible, so draw a glowing surface where each one is, such as a thin box with `materials.glow`.
 
 Reflections blur with the same roughness as the [lighting](/kit/lighting/)'s. In a matte scene, `specular: false` drops them along with the two small tables they read. The lighting's `reflect` and `attenuation` hooks take light from one direction, so they don't apply to panels.
+
+{/* words: rectangle light, softbox, neon, emissive screen, LTC, window light */}
 
 ## Placing panels
 
@@ -67,7 +67,7 @@ A row holds the panel's centre in `position` and two arrows from it: `right` to 
 
 - A panel lights only the side it faces, unless `twoSided` is 1.
 - `intensity` is the brightness of the panel's face, so a larger panel gives more light. A white matte surface close to a large panel of intensity 1 has a brightness of about 1.
-- `range` is the distance from the nearest point of the panel where its light reaches zero. Fields start at zero, so spread `areaLights.WHITE` or set your own.
+- `range` is the distance from the nearest point of the panel where its light reaches zero. A panel starts white and one unit square, facing +Z, with intensity 1 and range 10.
 
 ## Shadows
 
@@ -75,14 +75,14 @@ A `shadow` group gives up to four panels a shadow each. The shadows start from t
 
 ```ts twoslash
 import { targets, type cameras, type Frame, type Surface } from '@typegpu/kit';
-import type { instances, lighting, table } from '@typegpu/kit';
+import type { instances, table } from '@typegpu/kit';
 import type { TgpuRoot } from 'typegpu';
 declare const root: TgpuRoot, surface: Surface, view: cameras.OrbitCamera, frame: Frame;
-declare const things: instances.Instances, light: lighting.Lighting;
+declare const things: instances.Instances;
 declare const panels: table.Table<typeof areaLights.AreaLight>, ceiling: table.RowId;
 const screen = targets.create(root, surface, { hdr: targets.HDR, depth: targets.DEPTH });
 // ---cut---
-import { ao, areaLights, passes } from '@typegpu/kit';
+import { ao, areaLights, lighting, passes } from '@typegpu/kit';
 
 const early = targets.create(root, surface, {
   depth: { format: 'depth32float', sampled: true, scale: 0.5 },
@@ -91,11 +91,12 @@ const early = targets.create(root, surface, {
 const prepass = passes.create(root, {
   depth: early.depth,
   camera: view,
-  outputs: { normal: { target: early.normal, write: ao.normal } },
+  outputs: { normal: { target: early.normal, ...ao.normal } },
 });
 const areas = areaLights.create(root, panels, {
   shadow: { camera: view, depth: early.depth, normal: early.normal },
 });
+const light = lighting.create(root, { lights: [areas] });
 const scene = passes
   .create(root, {
     color: screen.hdr,
@@ -103,22 +104,18 @@ const scene = passes
     camera: view,
     shared: [areas.shadow],
   })
-  .beneath(light.inject())
-  .beneath(areas.inject());
+  .pipe(light.inject());
 
 const renderer = things.renderer();
-const first = prepass.add(renderer);
-const casters = areas.shadow.add(renderer);
-const drawn = scene.add(renderer);
+prepass.add(renderer);
+areas.shadow.add(renderer);
+scene.add(renderer);
 areas.shadow.cast([ceiling]); // ids from `panels.add`
 
 // Each frame, in this order
-early.fit();
-screen.fit();
-panels.flush();
-prepass.record(frame, first);
-areas.shadow.record(frame, casters);
-scene.record(frame, drawn);
+prepass.record(frame);
+areas.shadow.record(frame);
+scene.record(frame);
 ```
 
 At `scale: 0.5` the shadows cost a fraction of what they do at full size, and their soft edges look much the same. Leave `scale` out when small objects need crisper shadows where they touch the floor.
@@ -134,7 +131,7 @@ Each pixel sends one ray a frame to every panel, or three beside the soft edge o
 
 The time and memory grow with the pixels of `depth` and with `count`, and each panel also draws the casters four times into maps of `size` × `size` texels. At the default `size` of 1024, the maps take about 17 MB for each of `count`, or 34 MB with `twoSided`. Give shadows to the panels whose shadows a viewer would miss.
 
-- `redraw` in `record` picks the panels whose maps draw again. A still panel over still casters can skip its own. The rays and the smoothing still run. With a [culling renderer](/kit/instances/#culling), give `redraw` to [`prepare`](/kit/lighting/#culling-only-the-layers-that-draw) before `renderer.cull` instead.
+- `redraw` in `record` picks the panels whose maps draw again. A still panel over still casters can skip its own. The rays and the smoothing still run.
 - While `enabled()` returns false, `record` draws nothing, every point is lit and only the textures' memory remains. Skip the prepass too with `if (areas.shadow.enabled) prepass.record(frame, first)`.
 
 ## Going deeper

@@ -45,6 +45,13 @@ describe('fixed step', () => {
     expect(sim.update(0.01)).toBe(0);
   });
 
+  it('keeps time down to 15 frames a second with a short step', () => {
+    const sim = clock.fixedStep({ step: 1 / 240 });
+    expect(sim.update(1 / 30)).toBe(8);
+    expect(sim.update(1 / 15)).toBe(16);
+    expect(sim.update(1)).toBe(16);
+  });
+
   it('runs steps of a new length on the time it carries, keeping the time stepped', () => {
     const sim = clock.fixedStep({ step: 0.25, maxSteps: 4 });
     expect(sim.update(0.6)).toBe(2); // 0.1 s carried
@@ -161,6 +168,9 @@ describe('spring', () => {
     const critical = clock.spring({ stiffness: 40, damping: 2 * Math.sqrt(40) });
     const highest = Math.max(...Array.from({ length: 600 }, () => critical.step(1, 1 / 60)));
     expect(highest).toBeLessThanOrEqual(1);
+    const rate = Math.sqrt(40);
+    const [after] = springFor(60, { stiffness: 40, damping: 2 * rate });
+    expect(after).toBeCloseTo(1 - (1 + rate) * Math.exp(-rate), 10);
   });
 
   it('moves a vector in place, keeping a kick to its velocity', () => {

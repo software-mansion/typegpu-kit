@@ -25,7 +25,43 @@ const soften = post.create(root, {
 });
 ```
 
-Record it into a view with `soften.record(frame, view)`, or pass `target: screen.soft` instead of `format` and call `soften.record(frame)`, which follows the [target](/kit/targets/) and its region and, sampled, chains `soften` as a later `source`. Neither `post.create` nor `post.fxaa` needs `destroy()`. An effect needing only this pixel's colour fits in the [final pass](/kit/finish/#another-target) as a `post.Pixel`.
+Record it into a view with `soften.record(frame, view)`, or into a [target](/kit/targets/) with `soften.record(frame, screen.soft)`, which draws in the target's region. Neither `post.create` nor `post.fxaa` needs `destroy()`. An effect needing only this pixel's colour fits in the [final pass](/kit/finish/#another-target) as a `post.Pixel`.
+
+{/* words: full-screen effect, custom effect, blur, filter */}
+
+## Effects that follow one another
+
+{/* words: effect chain, composer, render to texture, sharpen, outline, motion blur, fuse passes */}
+
+`post.create` draws where you point it. `post.picture` takes the same options but `format`, and keeps the result in a texture of its own, so [bloom](/kit/finish/), the final pass or another effect takes it as their `source`:
+
+```ts twoslash
+import { d, std, type TgpuRoot } from 'typegpu';
+import { bloom, finish, post, targets, type Frame, type Surface } from '@typegpu/kit';
+declare const root: TgpuRoot, surface: Surface, frame: Frame;
+declare const screen: targets.Targets<{ hdr: typeof targets.HDR; depth: typeof targets.DEPTH }>;
+// ---cut---
+const fogged = post.picture(root, {
+  source: screen.hdr,
+  shared: [screen.depth],
+  fragment: (uv) => {
+    'use gpu';
+    const depth = std.textureLoad(screen.depth.$, d.vec2i(uv / post.texel()), 0);
+    return std.mix(post.sample(uv), d.vec4f(0.5, 0.6, 0.7, 1), std.smoothstep(0.99, 1, depth));
+  },
+});
+const glow = bloom.create(root, { source: fogged });
+const final = finish.create(root, { format: surface.format, source: fogged, glow });
+
+// Each frame, after the scene
+fogged.record(frame);
+glow.record(frame);
+final.record(frame, surface.view(frame));
+```
+
+- **Passes** Effects are functions, so those that need one pixel share a pass: call one from the next's `fragment`. Give an effect its own picture when a later one reads around each pixel.
+- **Turning off** While the `enabled` option returns false, `record` records nothing and `output` is the source.
+- **Freeing** A picture owns its texture, so call its `destroy()`.
 
 ## FXAA
 
@@ -54,9 +90,8 @@ const screen = targets.create(root, surface, { hdr: targets.HDR, ldr });
 const final = finish.create(root, { format: 'rgba8unorm', source: screen.hdr });
 const smooth = post.fxaa(root, { format: surface.format, source: screen.ldr });
 
-screen.fit();
 // Draw the scene into screen.hdr here.
-final.record(frame, screen.ldr.view);
+final.record(frame, screen.ldr);
 smooth.record(frame, surface.view(frame));
 ```
 

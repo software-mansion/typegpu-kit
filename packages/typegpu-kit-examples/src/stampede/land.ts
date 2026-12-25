@@ -1,4 +1,4 @@
-import { cameras, environment, instances, materials, meshPool, shading } from '@typegpu/kit';
+import { cameras, instances, materials, meshPool, shading, skies } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
 import { srgbToLinear } from '@typegpu/color';
 import { perlin2d } from '@typegpu/noise';
@@ -157,18 +157,12 @@ export function createLand(root: TgpuRoot) {
     },
     { cols: SECTORS, rows: RINGS },
   );
-  const pool = meshPool.create(root, meshPool.roomFor([shape]));
+  const pool = meshPool.create(root);
   const field = instances.create(root, pool, { kind: Land, capacity: 1 });
   field.add(pool.add(shape));
-  field.flush();
 
   return {
     renderer: field.renderer(),
-
-    destroy() {
-      field.destroy();
-      pool.destroy();
-    },
   };
 }
 
@@ -182,5 +176,5 @@ export const sky = (direction: d.v3f) => {
   const up = std.saturate(direction.y);
   const color = std.mix(HAZE, ZENITH, std.pow(up, HORIZON_POWER));
   const glow = std.pow(toSun, 24) * 0.7 + std.pow(toSun, 400) * 3;
-  return color + SUN_GLOW * glow + environment.sunDisc(direction, SUN_DISC);
+  return color + SUN_GLOW * glow + skies.sunDisc(direction, SUN_DISC);
 };

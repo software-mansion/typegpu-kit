@@ -3,6 +3,7 @@ import {
   areaLights,
   bloom,
   cameras,
+  clips,
   clock,
   finish,
   instances,
@@ -10,17 +11,18 @@ import {
   materials,
   meshPool,
   passes,
-  pipelines,
+  skins,
   table,
   targets,
   tone,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
 import * as poses from '@typegpu/kit/poses';
 import { clamp } from 'math';
-import { d, type TgpuRoot } from 'typegpu';
+import { d } from 'typegpu';
 import { quatn } from 'wgpu-matrix';
 import type { Loaded } from '../assets.ts';
 import type { Pointing } from '../contract.ts';
@@ -58,26 +60,17 @@ const STROLL = { x: 1.6, z: -1, wide: 1.8, deep: 1.1 };
 /** World units a second at which the walking clip's feet don't slide. */
 const PACE = 0.8;
 
-export const defaults = { width: 1.3, floor: 0.36, brightness: 1, shadows: true };
+/** An instance that its pose moves. */
+const Figure = instances.define('Figure', poses.posed);
 
-const Person = instances.define('Person', {
-  host: { pose: d.u32 },
-  pose: (row) => {
-    'use gpu';
-    return row.pose;
-  },
-});
+export const defaults = { width: 1.3, floor: 0.36, brightness: 1, shadows: true };
 
 const yawed = (yaw: number) => quatn.fromAxisAngle([0, 1, 0], yaw);
 /** Wraps an angle to between -π and π. */
 const wrapped = (angle: number) => angle - Math.PI * 2 * Math.round(angle / (Math.PI * 2));
 
 /** Lights two figures in a dark room from doorways that slide open and shut. */
-export async function createScene(
-  root: TgpuRoot,
-  surface: Surface,
-  options: Loaded<typeof assets>,
-) {
+export async function createScene(root: Scope, surface: Surface, options: Loaded<typeof assets>) {
   const values = { ...defaults };
   const screen = targets.create(root, surface, {
     scene: { format: HDR, samples: SAMPLES },
@@ -96,11 +89,9 @@ export async function createScene(
     pitchRange: [0.05, 1.3],
     distanceRange: [3, 14],
   });
-  const light = lighting.create(root, { settings: { sunIntensity: 0, skyIntensity: 0.012 } });
-
   const lights = table.create(root, areaLights.AreaLight, {
     capacity: DOORS.length,
-    defaults: { ...areaLights.WHITE, range: 20 },
+    defaults: { range: 20 },
   });
   const areas = areaLights.create(root, lights, {
     shadow: {
@@ -111,27 +102,27 @@ export async function createScene(
       enabled: () => values.shadows,
     },
   });
+  const light = lighting.create(root, {
+    settings: { sunIntensity: 0, skyIntensity: 0.012 },
+    lights: [areas],
+  });
 
   // Both figures share the walker's skeleton, so one set of poses moves them
   const skin = options.walker.skin!;
-  const clip = (name: string) => poses.clip(options.clips, name);
+  const clip = (name: string) => clips.named(options.clips, name);
   const figures = poses.create(
     root,
     skin,
     { moving: [clip('Idle_A'), clip('Walking_A')], idle: clip('Idle_B') },
     { capacity: 2 },
   );
-  const bodies = [options.walker, poses.rebind(options.robot, options.robot.skin!, skin)] as const;
-  const ground = meshes.plane({ width: ROOM.side * 2, depth: ROOM.depth });
-  const cube = meshes.box();
-  const space = meshPool.roomFor([...bodies, ground, cube]);
-  const pool = meshPool.create(root, space);
-  const [walkerBody, robotBody] = [pool.add(bodies[0]), pool.add(bodies[1])];
-  const plane = pool.add(ground);
-  const block = pool.add(cube);
+  const pool = meshPool.create(root);
+  const walkerBody = pool.add(options.walker);
+  const robotBody = pool.add(skins.rebind(options.robot, options.robot.skin!, skin));
+  const plane = pool.add(meshes.plane({ width: ROOM.side * 2, depth: ROOM.depth }));
+  const block = pool.add(meshes.box());
 
-  // One row for each mesh of a figure
-  const people = instances.create(root, pool, { kind: Person, capacity: space.capacity });
+  const people = instances.create(root, pool, { kind: Figure, capacity: 2 });
   // Nothing seen lies behind the walls or the doorways, so they stay out of the shadow maps
   const room = instances.create(root, pool, { capacity: 4 + DOORS.length });
 
@@ -183,7 +174,7 @@ export async function createScene(
   const early = passes.create(root, {
     depth: screen.early,
     camera: view,
-    outputs: { normal: { target: screen.normal, write: ao.normal } },
+    outputs: { normal: { target: screen.normal, ...ao.normal } },
   });
   const scene = passes
     .create(root, {
@@ -193,12 +184,11 @@ export async function createScene(
       resolve: screen.hdr,
       shared: [areas.shadow],
     })
-    .beneath(light.inject())
-    .beneath(areas.inject());
+    .pipe(light.inject());
   const posed = () => people.renderer().pipe(figures.inject());
-  const cast = areas.shadow.add(posed());
-  const surfaces = [early.add(posed()), early.add(room.renderer())];
-  const drawn = [scene.add(posed()), scene.add(room.renderer())];
+  areas.shadow.add(posed());
+  early.add(posed(), room.renderer());
+  scene.add(posed(), room.renderer());
   const glow = bloom.create(root, { source: screen.hdr });
   const final = finish.create(root, {
     format: surface.format,
@@ -207,12 +197,7 @@ export async function createScene(
     glow,
     settings: { glowIntensity: 0.05, vignette: 0.2 },
   });
-  await Promise.all([
-    walkerBody.ready,
-    robotBody.ready,
-    figures.initAsync(),
-    pipelines.compile([areas, early, scene, glow, final]),
-  ]);
+  await Promise.all([walkerBody.ready, robotBody.ready, root.compile()]);
 
   const slide = ({ id, box, ahead, back, color, power, width }: Door) => {
     const intensity = power * values.brightness;
@@ -316,21 +301,12 @@ export async function createScene(
       }
       walk(seconds, frame.dt);
 
-      screen.fit();
-      lights.flush();
-      people.flush();
-      room.flush();
       figures.animate(frame, seconds);
-      if (areas.shadow.enabled) early.record(frame, surfaces);
-      areas.shadow.record(frame, cast);
-      scene.record(frame, drawn);
+      if (areas.shadow.enabled) early.record(frame);
+      areas.shadow.record(frame);
+      scene.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      const owned = [screen, areas, lights, figures, pool, people, room, glow];
-      for (const made of owned) made.destroy();
     },
   };
 }

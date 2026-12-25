@@ -5,13 +5,15 @@ import {
   meshPool,
   shading,
   table,
+  scope,
   type Frame,
   type RowId,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
 import * as hrc from '@typegpu/radiance-cascades/holographic';
-import { d, std, tgpu, type TgpuRoot } from 'typegpu';
+import { d, std, tgpu } from 'typegpu';
 import { linear, litStage } from './stage.ts';
 
 /** World units across the square of ground the field covers. */
@@ -71,7 +73,7 @@ export interface Options {
   readonly count?: number;
 }
 
-export async function createScene(root: TgpuRoot, surface: Surface, options: Options = {}) {
+export async function createScene(root: Scope, surface: Surface, options: Options = {}) {
   const { motion = true } = options;
 
   const glows = table.create(root, Glow, { capacity: MAX });
@@ -80,7 +82,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
     PILLARS.map(([x, z]) => d.vec2f(x, z)),
   );
 
-  const pool = meshPool.create(root, { vertices: 512, indices: 1024, capacity: 1 });
+  const pool = meshPool.create(root);
   const box = pool.add(meshes.box());
   const things = instances.create(root, pool, { capacity: 1 + PILLARS.length });
   const stone = materials.matte(linear(0.5, 0.5, 0.48));
@@ -92,11 +94,12 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
   const stage = litStage(root, surface, {
     camera: { target: [0, 0, 0.2], distance: 7.2, pitch: 1.1, yaw: 0.1 },
   });
-  const { view, screen, final } = stage;
+  const { view } = stage;
 
   /** The field at `texels` a side, the lighting that reads it, and the passes it lights. */
   const fieldOf = (texels: Size) => {
-    const medium = root
+    const its = scope(root);
+    const medium = its
       .createTexture({ size: [texels, texels], format: 'rgba16float' })
       .$usage('storage', 'sampled');
     const writing = medium.createView(d.textureStorage2d('rgba16float', 'write-only'));
@@ -130,10 +133,10 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
 
       std.textureStore(writing.$, gid.xy, d.vec4f(emission, extinction));
     });
-    const drawing = root.pipe(glows.inject()).createComputePipeline({ compute: draw });
+    const drawing = its.pipe(glows.inject()).createComputePipeline({ compute: draw });
 
     const field = hrc.create({
-      root,
+      root: its,
       size: { width: texels, height: texels },
       medium: (pixel) => {
         'use gpu';
@@ -146,7 +149,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
     const smooth = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
     const lift = (2 * SIDE) / texels;
 
-    const light = lighting.create(root, {
+    const light = lighting.create(its, {
       settings: {
         ...SKY,
         sunDirection: [-0.3, 1, 0.5],
@@ -162,24 +165,16 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
         },
       },
     });
-    // A description holds what is added to it, so a new lighting gets new passes
-    const scene = stage.lit(light);
-    const shown = scene.add(things.renderer());
+    // A pass keeps the lighting piped into it, so a new lighting gets new passes
+    const scene = stage.lit(light, its);
+    scene.add(things.renderer());
 
     return {
       texels,
       field,
       drawing,
       scene,
-      shown,
-
-      initAsync: () => Promise.all([drawing.initAsync(), field.initAsync(), scene.initAsync()]),
-
-      destroy() {
-        field.destroy();
-        light.destroy();
-        medium.destroy();
-      },
+      destroy: its.destroy,
     };
   };
 
@@ -204,7 +199,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
   };
 
   count(options.count ?? 0);
-  await Promise.all([current.initAsync(), final.initAsync()]);
+  await root.compile();
 
   return {
     /** The field's size in bytes, its medium included. */
@@ -226,29 +221,17 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
         place();
       }
 
-      glows.flush();
       view.update(frame.dt);
-      screen.fit();
 
-      const { texels, drawing, field, scene, shown } = current;
-      things.flush();
+      const { texels, drawing, field, scene } = current;
       const compute = frame.encoder.beginComputePass();
       compute.setPipeline(drawing);
       compute.dispatchWorkgroups(texels / 8, texels / 8);
       field.run({ pass: compute });
       compute.end();
 
-      scene.record(frame, shown);
+      scene.record(frame);
       stage.present(frame);
-    },
-
-    destroy() {
-      current.destroy();
-      glows.destroy();
-      pillars.buffer.destroy();
-      things.destroy();
-      pool.destroy();
-      stage.destroy();
     },
   };
 }

@@ -2,8 +2,7 @@
 // when it ships files, an `assets.ts` manifest. `examples.test.ts` checks this list against the
 // directories, and the required files and an individual test for each example
 
-import type { Surface } from '@typegpu/kit';
-import type { TgpuRoot } from 'typegpu';
+import type { Scope, Surface } from '@typegpu/kit';
 import type { Loaded, Manifest } from './assets.ts';
 import type { ExampleScene } from './contract.ts';
 import type { Bound, Ui } from './ui.ts';
@@ -107,7 +106,7 @@ export interface Meta {
 
 /** Creates an example's scene from options its files and the host give. */
 export type AnyCreateScene = (
-  root: TgpuRoot,
+  root: Scope,
   surface: Surface,
   options: object,
 ) => ExampleScene | Promise<ExampleScene>;
@@ -137,7 +136,7 @@ type Returned<U extends Ui> = {} extends U
   : ExampleScene<U> & { readonly ui: Bound<U> };
 
 type Created<O, U extends Ui> = (
-  root: TgpuRoot,
+  root: Scope,
   surface: Surface,
   options: O,
 ) => Returned<U> | Promise<Returned<U>>;

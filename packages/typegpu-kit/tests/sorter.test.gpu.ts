@@ -36,7 +36,7 @@ it('sorts u32 keys in place with their payload, keeping ties in order', async ()
   expectSorted(
     await gpuRoot({ optionalFeatures: ['subgroups'] }),
     d.u32,
-    Array.from({ length: COUNT }, (_, i) => (i * 7919) % 613),
+    Array.from({ length: COUNT }, (_, i) => ((i * 7919) % 613) * 6007),
     { keyBits: 24 },
     (a, b) => a - b,
   ));
@@ -157,5 +157,54 @@ it.each([
       .filter((i) => !('skip' in options) || inputs[i] !== 9)
       .toSorted((a, b) => inputs[a]! - inputs[b]!);
     expect((await keys.read()).slice(0, expected.length)).toEqual(expected);
+  }
+});
+
+it('sorts values by a count that a kernel wrote', async () => {
+  const root = await gpuRoot();
+  const wanted = root.createBuffer(d.u32, 1500).$usage('storage');
+  const inputs = Array.from({ length: COUNT }, (_, i) => COUNT - i);
+  const keys = root.createBuffer(d.arrayOf(d.u32, COUNT), inputs).$usage('storage');
+  const indices = inputs.map((_, i) => i);
+  const values = root.createBuffer(d.arrayOf(d.u32, COUNT), indices).$usage('storage');
+  const read = wanted.as('readonly');
+  using sort = sorter.create(root, keys, {
+    values,
+    count: () => {
+      'use gpu';
+      return read.$;
+    },
+  });
+  const encoder = root.createCommandEncoder();
+  const pass = encoder.beginComputePass();
+  sort.sort(pass);
+  pass.end();
+  encoder.submit();
+  expect((await values.read()).slice(0, 1500)).toEqual(indices.slice(0, 1500).toReversed());
+});
+
+it('keeps the keys when it sorts 0 of them in an odd number of passes', async () => {
+  const root = await gpuRoot();
+  const inputs = [5, 3, 9, 1, 7, 2];
+  const wanted = root.createUniform(d.u32, 0);
+  const keys = root.createBuffer(d.arrayOf(d.u32, inputs.length), inputs).$usage('storage');
+  using sort = sorter.create(root, keys, {
+    keyBits: 8,
+    count: () => {
+      'use gpu';
+      return wanted.$;
+    },
+  });
+  for (const [count, expected] of [
+    [0, inputs],
+    [inputs.length, inputs.toSorted((a, b) => a - b)],
+  ] as const) {
+    wanted.write(count);
+    const encoder = root.createCommandEncoder();
+    const pass = encoder.beginComputePass();
+    sort.sort(pass);
+    pass.end();
+    encoder.submit();
+    expect(await keys.read()).toEqual(expected);
   }
 });

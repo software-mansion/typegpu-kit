@@ -12,6 +12,8 @@ import type * as cameras from '../../cameras.ts';
 import * as frames from '../../frames.ts';
 import type { Frame } from '../../frames.ts';
 import type * as images from '../../images.ts';
+import { checkStorage } from '../../inject.ts';
+import { join } from '../../scope.ts';
 import { closePictures, decodeUtf8, loadSogUnit, openSog, validateSog } from './readers.ts';
 import {
   LOD,
@@ -28,6 +30,9 @@ import {
 } from './types.ts';
 
 export const THREADS = 256;
+/** The size of what a pass projects: `runs` of 256 splats, a row for each and one for each cloud. */
+export const projectedBytes = (runs: number, clouds = 1) =>
+  (runs * (THREADS + 1) + clouds) * d.sizeOf(ProjectedSplat);
 const PAGE_SHIFT = 12;
 const PAGE_SIZE = 1 << PAGE_SHIFT;
 const PAGE_MASK = PAGE_SIZE - 1;
@@ -242,9 +247,7 @@ function paramsOf(
 }
 
 const planeTexture = (root: TgpuRoot, width: number, height: number) =>
-  root['~unstable']
-    .createTexture({ size: [width, height], format: 'rgba8unorm' })
-    .$usage('sampled', 'render');
+  root.createTexture({ size: [width, height], format: 'rgba8unorm' }).$usage('sampled', 'render');
 
 type PlaneTexture = ReturnType<typeof planeTexture>;
 
@@ -459,11 +462,7 @@ export function createStreamState(
   const capacity = maxBlocks * THREADS;
   const limits = root.device.limits;
   const limit = Math.min(limits.maxStorageBufferBindingSize, limits.maxBufferSize);
-  if (capacity * d.sizeOf(ProjectedSplat) > limit) {
-    throw new RangeError(
-      `splats.stream: ${capacity} projected slots exceed the device storage limit (${limit} B). Lower capacity.`,
-    );
-  }
+  checkStorage(root, 'splats.stream', `${capacity} projected splats`, projectedBytes(maxBlocks));
   const maxPoolPages = Math.floor(limit / (Math.max(40, shWords * 4) * PAGE_SIZE));
   const minPages = Math.max(
     coarsestPages + maxRefinePages,
@@ -1020,6 +1019,18 @@ export function createStreamState(
     return changed;
   };
 
+  const destroy = () => {
+    if (destroyed) return;
+    destroyed = true;
+    leave();
+    for (const controller of fetching.values()) controller?.abort();
+    fetching.clear();
+    for (const unit of readyQueue) closePictures(unit.pictures);
+    readyQueue.length = 0;
+    if (!pendingDecode) freePool();
+  };
+  const leave = join(root, { destroy });
+
   return {
     capacity,
     degree,
@@ -1053,13 +1064,6 @@ export function createStreamState(
     get levels() {
       return levelCounts;
     },
-    destroy() {
-      destroyed = true;
-      for (const controller of fetching.values()) controller?.abort();
-      fetching.clear();
-      for (const unit of readyQueue) closePictures(unit.pictures);
-      readyQueue.length = 0;
-      if (!pendingDecode) freePool();
-    },
+    destroy,
   };
 }

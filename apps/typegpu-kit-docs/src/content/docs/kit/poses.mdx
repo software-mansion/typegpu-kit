@@ -1,23 +1,26 @@
 ---
 title: Poses
 description: Play a character's animations on its skeleton and blend between them on the GPU each frame.
-modules: [kit/poses]
+modules: [kit/poses, kit/clips, kit/skins]
 ---
 
 import Deep from '../../../components/site/Deep.astro';
+import Module from '../../../components/site/Module.astro';
 import Rules from '../../../components/site/Rules.astro';
 import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 import Poses from '../../../components/viz/Poses.astro';
 
-A skinned character binds vertices to joints such as hips, knees and hands. A **pose** plays a clip, a kernel computes its joints each frame, and an instance kind with a `pose` follows them in colour and shadow passes.
+<Module id="kit/poses" />
+
+A skinned character binds vertices to joints such as hips, knees and hands. A **pose** plays a clip, a kernel computes its joints each frame, and `poses.skinned` moves the vertices by them in colour and shadow passes.
 
 <Poses />
 
 ```ts twoslash
-import { instances, meshPool, passes, type Frame, type Lighting } from '@typegpu/kit';
+import { clips, instances, meshPool, passes, type Frame, type Lighting } from '@typegpu/kit';
 import * as gltf from '@typegpu/kit/gltf';
 import { d, type TgpuRoot } from 'typegpu';
-declare const root: TgpuRoot, scene: passes.Description, pool: meshPool.MeshPool;
+declare const root: TgpuRoot, scene: passes.Pass, pool: meshPool.MeshPool;
 declare const light: Lighting & { shadow: NonNullable<Lighting['shadow']> };
 declare const knightFile: ArrayBuffer, clipFile: ArrayBuffer, frame: Frame, now: number;
 // ---cut---
@@ -28,22 +31,16 @@ const moves = gltf.read(clipFile); // clips made for the same rig
 const figures = poses.create(
   root,
   knight.skin!,
-  { idle: poses.clip(moves, 'Idle'), walk: poses.clip(moves, 'Walking') },
+  { idle: clips.named(moves, 'Idle'), walk: clips.named(moves, 'Walking') },
   { capacity: 256 },
 );
 
-const Guard = instances.define('Guard', {
-  host: { pose: d.u32 },
-  pose: (guard) => {
-    'use gpu';
-    return guard.pose;
-  },
-});
-
+// Each guard follows the pose its `pose` field names
+const Guard = instances.define('Guard', poses.posed);
 const guards = instances.create(root, pool, { kind: Guard, capacity: 64 });
-const renderer = guards.renderer().pipe(figures.inject());
-const drawn = scene.add(renderer);
-const cast = light.shadow.add(renderer);
+const renderer = guards.renderer({ cull: true }).pipe(figures.inject());
+scene.add(renderer);
+light.shadow.add(renderer);
 
 const pose = figures.add('idle', 0);
 guards.add(pool.add(knight), { position: [2, 0, 0], pose });
@@ -51,25 +48,32 @@ guards.add(pool.add(knight), { position: [2, 0, 0], pose });
 // Blend from idle to walking over a third of a second
 figures.play(pose, 'walk', now, { fade: 0.3 });
 
-// After guards.flush(), before shadow and scene passes
+// Before the shadow and scene passes
 const pass = frame.encoder.beginComputePass();
 figures.animate(pass, now);
 pass.end();
 ```
 
-Record poses before the passes that draw them, in a compute pass you can share with [culling](/kit/instances/#culling), and await `figures.initAsync()` with the passes so the first `animate` doesn't stall compiling.
+`poses.posed` is a kind's `pose` field and two of its [hooks](/kit/instances/#what-a-kind-can-replace): `deform` moves each vertex by the pose, and `bounds` surrounds the pose as it stands, so culling follows a leap or a fall. Spread it to add fields and hooks of your own, such as `{ ...poses.posed, material }`. To bend the vertices too, or to find the pose elsewhere than in a field, call `poses.skinned` and `poses.around` in your own hooks.
+
+Record poses before the passes that draw them, and await `figures.initAsync()` with the passes so the first `animate` doesn't stall compiling.
+
+{/* words: skeletal animation, skinning, rig, bones, character */}
 
 ## Clips
 
 <Rules>
 
-- **Creating** `poses.create(root, skin, clips, options)` takes the skin from [`gltf.read`](/kit/gltf/#skins-and-clips) and `clips` keyed by the names `add` and `play` use. `poses.clip(file, name)` finds one, throwing with the file's names.
-- **Shared rigs** Clips address joints by name, so they animate every character on the rig. Unanimated joints stay at rest. The CPU bakes linear, step and cubic keys at `hz` per second per joint, and a pose interpolates two.
+- **Creating** `poses.create(root, skin, clips, options)` takes the skin from [`gltf.read`](/kit/gltf/#skins-and-clips) and `clips` keyed by the names `add` and `play` use. `clips.named(file, name)` finds one, throwing with the file's names.
+- **Shared rigs** Clips address joints by name, so they animate every character on the rig. Unanimated joints stay at rest.
+- **Baking** The CPU bakes every joint at even times that meet the clip's own keys, at least 20 a second, and a pose interpolates two. `hz` sets one rate for every clip.
 - **Errors** `create` throws for a clip moving no joints or naming two, a skin past 256 joints, or children listed before parents.
 
 </Rules>
 
 ## Playing
+
+{/* words: crossfade, blend, transition between clips, animation state */}
 
 <Rules>
 
@@ -84,6 +88,8 @@ Walking and running blended by speed need their feet in step. A **line** is two 
 
 ## Layers and masks
 
+{/* words: upper body, additive animation, aim while walking */}
+
 A **layer** plays a clip over the base on the subtrees of the joints it names, such as an arm holding a [lantern](#things-held) while the body walks. Name up to three at creation:
 
 <ExampleFigure
@@ -93,12 +99,13 @@ A **layer** plays a clip over the base on the subtrees of the joints it names, s
 />
 
 ```ts twoslash
+import type { ClipData } from '@typegpu/kit';
 import * as gltf from '@typegpu/kit/gltf';
 import * as poses from '@typegpu/kit/poses';
 import { tgpu } from 'typegpu';
 const root = await tgpu.init();
-declare const mage: gltf.ModelData, raised: poses.ClipData, waveLeft: poses.ClipData;
-declare const clip: (name: string) => poses.ClipData, now: number;
+declare const mage: gltf.ModelData, raised: ClipData, waveLeft: ClipData;
+declare const clip: (name: string) => ClipData, now: number;
 // ---cut---
 const figures = poses.create(
   root,
@@ -124,7 +131,7 @@ figures.stop(seller, now, { layer: 'wave', fade: 0.5 });
 
 <Rules>
 
-- **Blending** Layers replace the pose beneath inside their mask by their weight, in the order of `layers`; joints outside every mask keep the base exactly. A lean a clip makes above its mask is lost, so [`poses.lean`](#adapting-clips) folds KayKit's hip-led `Waving` onto the spine.
+- **Blending** Layers replace the pose beneath inside their mask by their weight, in the order of `layers`; joints outside every mask keep the base exactly. A lean a clip makes above its mask is lost, so [`clips.lean`](#adapting-clips) folds KayKit's hip-led `Waving` onto the spine.
 - **Fades** `joints` defaults to every joint; unknown names, more than three layers or one named `base` throw. An idle layer fades in from the pose beneath and `stop` fades it out; an interrupted fade goes on from where it was. The base can't stop.
 - **Weights** `weigh` changes a weight continuously; `play` takes `weight` too, else it keeps the current one, starting at 1. Every method's last argument takes `layer`, the base by default.
 
@@ -136,11 +143,13 @@ An **additive** layer adds how its clip moves away from its first key to whateve
 
 ## Adapting clips
 
-These return new clips on the CPU, as the night market lines up a run with a walk, leans a wave onto the spine and mirrors it:
+<Module id="kit/clips" />
+
+A clip is plain data, so these return new ones on the CPU, as the night market lines up a run with a walk, leans a wave onto the spine and mirrors it:
 
 - `shift(clip, by)` starts a looping clip `by` seconds in. `lean(clip, skin, top, { from })` keeps `top`'s subtree and turns `top` as the joints above it turn, from `from`'s first key or the rest pose.
 - `mirror(clip, opposite, { across })` moves each channel to its `opposite` joint, reflected across `'x'` by default, for mirror-image rigs.
-- `shift` and `lean` resample into linear keys at `hz`, 30 by default. `sample(channel, time)` evaluates a channel as `create` bakes it, for keys you author.
+- `shift` and `lean` resample into linear keys, spaced as `create` bakes them unless you pass `hz`.
 
 ## Kernels driving poses
 
@@ -156,7 +165,7 @@ A crowd's kernels know each member's speed and mood, so they start, stop and mix
 
 ## Every frame
 
-Each vertex blends four joint matrices, normals rotating along, before a kind's `deform`. With `cull: true`, rows use their mesh's bind-pose sphere; give the kind [`bounds`](/kit/instances/#culling) when poses reach past it, as a lying body does. The kernel binds 6 storage buffers and 2 uniforms (leaving 2 storage bindings under WebGPU's 8-buffer minimum), plus what `local` and `solve` read.
+Each vertex blends four joint matrices, and its normal stays square to the surface as joints stretch or mirror it. A mesh without joints, such as a hat grouped with a head, keeps its place. The kernel binds 6 storage buffers and 2 uniforms (leaving 2 storage bindings under WebGPU's 8-buffer minimum), plus what `local` and `solve` read.
 
 ## Motion vectors
 
@@ -164,7 +173,9 @@ The joints buffer holds this frame's joints and last frame's, which code compile
 
 ## Joints of your own
 
-`local` turns a head toward a target, reaches with a hand or follows a simulation. It takes the clip's placement, joint index and pose slot and returns a copy, `poses.Placement(played)`, relative to the parent; index your data by `figures.slotOf(id)`, and play `poses.rest` for joints `local` alone drives.
+{/* words: inverse kinematics, IK, foot placement, look at, procedural animation */}
+
+`local` turns a head toward a target, reaches with a hand or follows a simulation. It takes the clip's placement, joint index and pose slot and returns a copy, `poses.Placement(played)`, relative to the parent; index your data by `figures.slotOf(id)`, and play `clips.rest` for joints `local` alone drives.
 
 `solve` moves joints that depend on each other, such as an arm reaching for a handle or a foot meeting the ground. It takes the pose slot and runs once per pose, after `local` has placed every joint. `poses.placed(joint)` returns the matrix from a joint's space to the model's, and `poses.place(joint, matrix)` puts the joint at such a matrix.
 
@@ -177,99 +188,101 @@ The joints buffer holds this frame's joints and last frame's, which code compile
 
 </Rules>
 
-<Deep title="A two-bone reach" tag="customizing">
-
-An arm reaches a goal by turning two joints: find the elbow from both bone lengths, turn the upper arm towards it, and turn the lower arm towards the goal. A solver looping over a long chain keeps its own matrices and places each joint once.
+Two functions do the usual work inside `solve`. `poses.reach` bends an arm or a leg so its end meets a goal, and `poses.aim` turns one joint, such as a head, towards something:
 
 ```ts twoslash
-import * as instances from '@typegpu/kit/instances';
+import { skins, type ClipData } from '@typegpu/kit';
 import * as poses from '@typegpu/kit/poses';
-import { d, std, tgpu } from 'typegpu';
+import { d, tgpu } from 'typegpu';
 const root = await tgpu.init();
-declare const skin: poses.SkinData, idle: poses.ClipData;
+declare const skin: skins.SkinData, idle: ClipData;
 // ---cut---
-const at = (joint: number) => {
-  'use gpu';
-  return poses.placed(d.u32(joint)).columns[3].xyz;
-};
-const aim = (joint: number, from: d.v3f, to: d.v3f) => {
-  'use gpu';
-  const index = d.u32(joint);
-  const dot = std.dot(from, to);
-  let turn = d.vec4f(0, 0, 0, 1);
-  if (dot < -0.9999) {
-    const axis = std.select(d.vec3f(0, 1, 0), d.vec3f(1, 0, 0), std.abs(from.x) < 0.9);
-    turn = d.vec4f(std.normalize(std.cross(from, axis)), 0);
-  } else {
-    turn = std.normalize(d.vec4f(std.cross(from, to), 1 + dot));
-  }
-  const m = poses.placed(index);
-  poses.place(
-    index,
-    d.mat4x4f(
-      d.vec4f(instances.rotate(turn, m.columns[0].xyz), 0),
-      d.vec4f(instances.rotate(turn, m.columns[1].xyz), 0),
-      d.vec4f(instances.rotate(turn, m.columns[2].xyz), 0),
-      m.columns[3],
-    ),
-  );
-};
-
-const jointOf = (name: string) => skin.joints.findIndex((joint) => joint.name === name);
-const [UPPER, LOWER, HAND] = ['upperarm.r', 'lowerarm.r', 'hand.r'].map(jointOf);
-const goals = root.createReadonly(d.arrayOf(d.vec3f, 64)); // by pose slot
+const jointOf = (name: string) => skins.jointNamed(skin, name);
+const [UPPER, LOWER, HAND, HEAD] = ['upperarm.r', 'lowerarm.r', 'hand.r', 'head'].map(jointOf);
+const goals = root.createReadonly(d.arrayOf(d.vec3f, 64)); // in model space, by pose slot
 
 const solve = (slot: number) => {
   'use gpu';
-  const shoulder = at(UPPER);
-  const elbow = at(LOWER);
-  const upper = std.distance(shoulder, elbow);
-  const lower = std.distance(elbow, at(HAND));
-  const reach = goals.$[slot] - shoulder;
-  const far = std.clamp(std.length(reach), std.abs(upper - lower) + 1e-4, upper + lower);
-  const way = std.normalize(reach);
-
-  // The elbow bends towards -z, as far along the way as the law of cosines puts it
-  const along = (upper * upper + far * far - lower * lower) / (2 * far);
-  const side = std.normalize(d.vec3f(0, 0, -1) + way * way.z);
-  const bent = way * along + side * std.sqrt(std.max(upper * upper - along * along, 0));
-
-  aim(UPPER, std.normalize(elbow - shoulder), std.normalize(bent));
-  aim(LOWER, std.normalize(at(HAND) - at(LOWER)), std.normalize(way * far - bent));
+  const goal = goals.$[slot];
+  // The elbow points backwards
+  poses.reach(UPPER, LOWER, HAND, goal, d.vec3f(0, 0, -1));
+  // The head looks at the goal, along its own z axis
+  const head = poses.placed(HEAD);
+  poses.aim(HEAD, head.columns[2].xyz, goal - head.columns[3].xyz);
 };
 const figures = poses.create(root, skin, { idle }, { capacity: 64, solve });
 ```
 
-Both bones need positive length, the goal must differ from the shoulder, and the way to it from the z axis the elbow bends along.
-
-</Deep>
+Both bones need a length. A goal past their reach leaves the limb straight towards it, so move the goal rather than switch `reach` on, or mix it with where the clip holds the hand, `poses.placed(HAND).columns[3].xyz`.
 
 ## One rig, many characters
 
-`poses.rebind` matches a model listing joints in another order to a skin by name, so one set of poses animates them all. It throws for a missing joint or a different bind placement.
+<Module id="kit/skins" />
+
+`skins.rebind` matches a model listing joints in another order to a skin by name, so one set of poses animates them all. It throws for a missing joint or a different bind placement.
 
 ## Things held
 
-`poses.attach` binds a sword, shield or lantern modelled in a joint's space, or given an `offset` into it, to that joint, fixing normals and winding for mirrored binds. Add it beside the body with its own instance row and the same pose. A missing joint throws with the list.
+{/* words: attach a weapon, sword, hand, socket, bone */}
+
+`skins.attach` binds a sword, shield or lantern modelled in a joint's space, or given an `offset` into it, to that joint, fixing normals and winding for mirrored binds. Make one model of it and the body with `pool.group([body, sword])`, or give it an instance and the same pose to take it away later. A missing joint throws with the list.
 
 ## Where a joint is
 
+{/* words: bone position, attach, hand */}
+
 `figures.jointAt(id, joint, time)` finds a joint on the CPU where `animate` places it before `local` and `solve`, for a muzzle flash or a camera on a hand; multiply by the instance's transform for world space.
 
-On the GPU, `poses.jointMatrix(id, joint)` returns the same matrix from the last `animate`, with `local`, `solve` and plays from kernels, in a pipeline piped `figures.inject()`. It carries a point from the joint's space to the model's, as `poses.attach` takes its `offset`, so sparks can leave the tip of a sword along its blade. The matrix keeps the joint's scale, so normalize a column you use as a direction. `poses.jointPosition(id, joint)` returns the position alone, such as for a picker's `position`.
+On the GPU, `poses.jointMatrix(id, joint)` returns the same matrix from the last `animate`, with `local`, `solve` and plays from kernels, in a pipeline piped `figures.inject()`. It carries a point from the joint's space to the model's, as `skins.attach` takes its `offset`, so sparks can leave the tip of a sword along its blade. The matrix keeps the joint's scale, so normalize a column you use as a direction. `poses.jointPosition(id, joint)` returns the position alone, such as for a picker's `position`.
 
 ## In your own shaders
 
-In a shader from `root.pipe(pool.inject()).pipe(figures.inject())`, `poses.skinned(i, vertex, id)` poses vertex `i`, and a depth pass needs only `poses.skinnedPosition(i, meshPool.positionAt(i), id)`.
+Clips and skins are plain data that need no GPU, and poses need no instances. So one clip can turn a lamp on the CPU and move a character in a [drawing](/kit/passes/#drawings) of your own:
+
+```ts twoslash
+import { cameras, meshPool, passes, type ClipData, type SkinData } from '@typegpu/kit';
+import { d, type TgpuRoot } from 'typegpu';
+declare const root: TgpuRoot, scene: passes.Pass, now: number;
+declare const skin: SkinData, sway: ClipData, lamp: { rotation: readonly number[] };
+declare const pool: meshPool.MeshPool, body: meshPool.Mesh;
+// ---cut---
+import { clips } from '@typegpu/kit';
+import * as poses from '@typegpu/kit/poses';
+
+lamp.rotation = clips.sample(sway.channels[0], now % sway.duration); // [x, y, z, w]
+
+const figures = poses.create(root, skin, { sway }, { capacity: 1 });
+const pose = root.createUniform(d.u32, figures.add('sway', now));
+const Corner = d.struct({ position: d.vec4f, normal: d.vec3f });
+const figure = passes.drawing({
+  Vertex: Corner,
+  indices: pool.indices,
+  at: (i) => {
+    'use gpu';
+    const posed = poses.skinned(i, meshPool.vertexAt(i), pose.$);
+    return Corner({ position: cameras.toClip(posed.position), normal: posed.normal });
+  },
+  pixelOf: (corner) => {
+    'use gpu';
+    return d.vec4f(corner.normal * 0.5 + 0.5, 1);
+  },
+  draw: (pass) => pass.drawIndexed(body.indexCount, 1, body.firstIndex, body.baseVertex),
+});
+scene.add(figure.pipe(pool.inject()).pipe(figures.inject()));
+```
+
+A depth pass needs only `poses.skinnedPosition(i, meshPool.positionAt(i), pose.$)`. For vertices in a layout of your own, without a pool, `poses.skinMatrix(pose.$, joints, weights)` returns the matrix that moves one.
 
 ## Memory
 
 | What      |                                                                                                                                |
 | --------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| the clips | 48 bytes per key per joint.                                                                                                    |
-| the poses | 96 bytes per joint for this frame's and last frame's joints, plus 212 bytes per pose slot. A pose with 24 joints takes 2.5 KB. |
+| the clips | 48 bytes per key per joint. Two seconds at 30 keys a second take 69 KB over 24 joints.                                         |
+| the poses | 96 bytes per joint for this frame's and last frame's joints, plus 240 bytes per pose slot. A pose with 24 joints takes 2.5 KB. |
 | the skin  | 160 bytes per joint for the parent, bind matrix, its inverse and layer masks. A 24-joint skin takes 3.8 KB.                    |
 | the pool  | 8 extra bytes per vertex of capacity after adding a skinned model. The default 65 536 vertices take 512 KB.                    |
+
+A clip whose keys no even spacing meets, as exporters leave after dropping the ones they can interpolate, bakes at 60 keys a second. That is twice the memory of one keyed at 30, so for a long clip pass `hz` or export every key.
 
 Each joint reads 2 keys for a clip, 4 for a crossfade or a line and 8 for a line fading from a line, again per playing layer, and one or two more when additive. Call `figures.destroy()` once no drawing uses the buffers.
 
@@ -278,8 +291,9 @@ Each joint reads 2 keys for a clip, 4 for a crossfade or a line and 8 for a line
 <Rules>
 
 - **Counts** Four joints per vertex, 256 per skin, weights in steps of 1/255, and a base plus three layers, each blending from one other clip, so an interrupted blend can pop.
-- **Blending** Masks are whole subtrees and lines one number, with no 2D blend spaces, no inverse kinematics beyond what you write in `solve`, and no morph targets.
+- **Blending** Masks are whole subtrees and lines one number, with no 2D blend spaces, no inverse kinematics past two bones but what you write in `solve`, and no morph targets.
 - **Reading joints** `jointAt` leaves out `local`, `solve` and kernel plays and walks the parents on the CPU. Moving the skin root doesn't move the instance; animate walks in place and move instances at the planted foot's pace.
-- **Cost** Every pose updates each frame, even for hidden instances. Normals use joint matrices, so uneven joint scale shades slightly wrong.
+- **Cost** Every pose updates each frame, even for hidden instances.
+- **Culling** `poses.around` needs the `skin` in the data you add to the pool, as `gltf.read` and `skins` return it. Without it, posed instances always draw.
 
 </Rules>

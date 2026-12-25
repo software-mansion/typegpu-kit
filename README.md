@@ -28,8 +28,6 @@ const final = finish.create(root, { format: surface.format, source: screen.hdr, 
 
 frames.animate(
   frames.create(root, (frame) => {
-    screen.fit();
-
     const scene = frame.encoder.beginRenderPass({ colorAttachments: { view: screen.hdr.view } });
     // the scene, in linear colour
     scene.end();
@@ -76,7 +74,7 @@ the final pass. Then it submits once.
 ## What's in it
 
 - **Frame:** a frame loop, clocks with fixed steps and springs, coroutines, pipeline warm-up,
-  helpers for writing modules and an owner that frees what a scene made.
+  helpers for writing modules and a scope that compiles and frees what a scene made.
 - **Passes and targets:** scene passes, last-frame history, render targets that resize together,
   textures baked from a shader function, mip chains, cameras and shared bind groups.
 - **Data on the GPU:** tables of rows, live lists, state machines, a neighbour grid, workgroup

@@ -15,24 +15,25 @@ Motion vectors and reprojection need last frame's camera and positions, and sepa
   controls={['turn', 'view', 'speed', 'taa']}
   values={{ view: 'motion' }}
 >
-  The lattice stores its turn angle in `history.create(root, d.f32, { usage: 'uniform' })`.
-  TAA's motion output runs the vertex code again with `previously` to read last frame's angle.
-  Switch to a plain uniform to make both runs read the current angle. The motion view then shows
-  only camera motion. TAA samples last frame's colour at the wrong positions, and the beams dim as
-  they turn. Raise the speed to see the effect.
+  The lattice writes its turn angle, and last frame's, into two uniforms. TAA's motion output runs
+  the vertex code again with `previously` to read last frame's angle. Read one uniform in both runs
+  and they agree on the current angle. The motion view then shows only camera motion. TAA samples
+  last frame's colour at the wrong positions, and the beams dim as they turn. Raise the speed to see
+  the effect.
 </ExampleFigure>
 
-`history.previously(fn)` compiles `fn` again with accessors filled by `history.temporal(current, previous)` reading `previous`, which `history.create` stores. [Cameras](/kit/cameras/#last-frames-view), and [tables](/kit/table/#last-frames-rows) or [instances](/kit/instances/#motion) made with `history: true`, keep their own, and [passes](/kit/passes/) use it for last frame's vertex in outputs such as motion.
+`history.previously(fn)` compiles `fn` again with accessors filled by `history.temporal(current, previous)` reading `previous`. You keep both values, since only you know when a frame's state is final. [Cameras](/kit/cameras/#last-frames-view), and [tables](/kit/table/#last-frames-rows) or [instances](/kit/instances/#motion) made with `history: true`, keep their own, and [passes](/kit/passes/) use it for last frame's vertex in outputs such as motion.
 
 ```ts twoslash
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import type { Frame } from '@typegpu/kit';
-declare const root: TgpuRoot, frame: Frame, next: d.v3f[];
+declare const root: TgpuRoot, frame: Frame;
 // ---cut---
 import { history } from '@typegpu/kit';
 
 const offsets = tgpu.accessor(d.arrayOf(d.vec3f, 64));
-const placed = history.create(root, d.arrayOf(d.vec3f, 64));
+const now = root.createMutable(d.arrayOf(d.vec3f, 64));
+const before = root.createReadonly(d.arrayOf(d.vec3f, 64));
 
 const offsetOf = (i: number) => {
   'use gpu';
@@ -49,12 +50,12 @@ const measure = tgpu.computeFn({
   if (gid.x >= 64) return;
   moved.$[gid.x] = std.distance(offsetOf(gid.x), offsetBefore(gid.x));
 });
-const measuring = root.with(offsets, placed.reading).createComputePipeline({ compute: measure });
-
-placed.write(next); // lands at the next record
+const measuring = root
+  .with(offsets, history.temporal(now, before))
+  .createComputePipeline({ compute: measure });
 
 // Each frame
-placed.record(frame);
+before.buffer.copyFrom(now.buffer, frame.encoder); // before the kernels that move them
 const pass = frame.encoder.beginComputePass();
 pass.setPipeline(measuring);
 pass.dispatchWorkgroups(1);
@@ -65,13 +66,11 @@ pass.end();
 
 `previously` resolves its function with the slot `history.epoch` at `'previous'`, callable from any `'use gpu'` function in any stage. `history.temporal(current, previous)` takes any values the accessor accepts, such as two uniforms or a constant and a uniform, and code that never calls a `previously` function binds `current` only.
 
-## A buffer's history
+## Where last frame's value comes from
 
-`history.create(root, schema, options)` owns three buffers: current, previous and the next write.
-
-- Storage `usage`, the default, binds `reading` read-only for rendering and read-write for kernels that update the state; `usage: 'uniform'` suits small CPU state.
-- Write through `write`, never into `current`, which a queue write would also reach as last frame's.
-- `record` once a frame, before what reads or moves the state; a write shows from the first `record` of a frame that submits.
+- **State the CPU writes**, such as an angle or a colour, is two uniforms. Keep the last value you wrote in JavaScript and write both, as the lattice does below. Copying the uniform on the GPU instead reads this frame's value twice, since `write` lands before the whole frame.
+- **State kernels write** is copied on the GPU into a second buffer, at the start of the frame and before the kernels that move it.
+- **Rows of a table** keep their own with [`history: true`](/kit/table/#last-frames-rows).
 
 <Hidden card="classroom">
   <HistoryBuffers />
@@ -79,13 +78,12 @@ pass.end();
 
 ## In a drawing
 
-State that moves a drawing, such as the lattice's turn, goes in a history read through an accessor the [drawing](/kit/passes/#drawings) fills with `reading`, so last frame's vertex includes the object's motion. With a plain uniform, motion sees only the camera:
+State that moves a drawing, such as the lattice's turn, goes in two uniforms read through one accessor the [drawing](/kit/passes/#drawings) fills with both, so last frame's vertex includes the object's motion. With a plain uniform, motion sees only the camera:
 
 ```ts twoslash
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { cameras, passes, targets, type Frame, type Surface } from '@typegpu/kit';
 declare const root: TgpuRoot, surface: Surface, view: cameras.View, frame: Frame;
-declare const motion: passes.Output<unknown, { readonly position: d.v4f }>;
 const screen = targets.create(root, surface, {
   hdr: { format: 'rgba16float', sampled: true },
   motion: { format: 'rg16float', sampled: true },
@@ -93,20 +91,21 @@ const screen = targets.create(root, surface, {
 const scene = passes.create(root, {
   color: screen.hdr,
   camera: view,
-  outputs: { motion: { target: screen.motion, write: motion } },
+  motion: screen.motion,
 });
 const Corner = d.struct({ position: d.vec4f });
-const Seen = d.struct({ color: d.vec4f });
 const pixelOf = (_corner: d.Infer<typeof Corner>) => {
   'use gpu';
-  return Seen({ color: d.vec4f(1) });
+  return d.vec4f(1);
 };
 // ---cut---
 import { history } from '@typegpu/kit';
 
 // How far the triangle has turned, now and last frame
 const turn = tgpu.accessor(d.f32);
-const turned = history.create(root, d.f32, { usage: 'uniform' });
+let angle = 0;
+const now = root.createUniform(d.f32);
+const before = root.createUniform(d.f32);
 
 const at = (vertexIndex: number, _instanceIndex: number) => {
   'use gpu';
@@ -114,20 +113,22 @@ const at = (vertexIndex: number, _instanceIndex: number) => {
   const world = d.vec3f(std.cos(angle), std.sin(angle), 0);
   return Corner({ position: cameras.toClip(world) });
 };
-const spinner = scene.add({
-  Vertex: Corner,
-  at,
-  pixelOf,
-  color: passes.shaded,
-  inject: () => (cfg) => cfg.with(turn, turned.reading),
-  draw: (pass) => pass.draw(3),
-});
+const spinner = passes
+  .drawing({
+    Vertex: Corner,
+    at,
+    pixelOf,
+    draw: (pass) => pass.draw(3),
+  })
+  .pipe((cfg) => cfg.with(turn, history.temporal(now, before)));
+scene.add(spinner);
 
 // Each frame, before the pass that draws it
-turned.write(frame.time);
-turned.record(frame);
+before.write(angle);
+angle = frame.time;
+now.write(angle);
 ```
 
 ## Limits
 
-- One previous frame only, copied whole every frame, and again with a write. A jump such as a teleport reads as motion for a frame.
+- One previous frame only. A jump such as a teleport reads as motion for a frame.

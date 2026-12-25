@@ -9,7 +9,7 @@
  * projection and `cameras.reversed` for the depth convention
  * @binds 1 uniform: `cameras.current.$`, the camera's matrices
  * @binds 1 uniform: `cameras.previous.$` or `cameras.current.$` in code compiled with `history.previously`
- * @binds 1 uniform: `cameras.layered`, every layer's view, beside the layer its description binds
+ * @binds 1 uniform: `cameras.layered`, every layer's view, beside the layer its pass binds
  * @owns 2 buffers: the current and previous camera uniforms. Writes when the view or size
  * changes and once more in the next frame. `cameras.layered` owns 1 buffer, writing a layer's view
  * when it changes
@@ -29,7 +29,7 @@ import { mat4, vec3, type Mat4Arg } from 'wgpu-matrix';
 import * as clock from './clock.ts';
 import { temporal } from './history.ts';
 import { unfilled, type Inject, type Injectable } from './inject.ts';
-import { layer as drawn, layerCount } from './passes.ts';
+import { layer as drawn } from './passes.ts';
 import type { SizeSource } from './targets.ts';
 
 export const Camera = /* @__PURE__ */ d.struct({
@@ -122,6 +122,31 @@ export const distanceOf = (view: Camera, depth: number) => {
   const eye = view.viewProjection * d.vec4f(view.position, 1);
   const ahead = view.viewProjection * d.vec4f(forwardOf(view), 0);
   return (eye.z - depth * eye.w) / (depth * ahead.w - ahead.z);
+};
+
+/**
+ * Returns the vector from the eye to what a depth value holds at `ndc`, with coordinates from -1 to
+ * 1 and +y up. Add `view.position` for the world position. The projection may be perspective or
+ * orthographic, and may shift or shear the image. Read the depth as for `distanceOf`.
+ */
+export const fromEye = (view: Camera, ndc: d.v2f, depth: number) => {
+  'use gpu';
+  return fromEyeAt(view, ndc, distanceOf(view, depth));
+};
+
+/**
+ * Returns the vector from the eye to the place at `ndc` that lies `distance` ahead, as `distanceOf`
+ * and the green channel of an occlusion's `output` measure it.
+ */
+export const fromEyeAt = (view: Camera, ndc: d.v2f, distance: number) => {
+  'use gpu';
+  const m = view.viewProjection;
+  const forward = forwardOf(view);
+  const ahead = m * d.vec4f(forward, 0);
+  const eye = m * d.vec4f(view.position, 1);
+  const scale = d.vec2f((m * d.vec4f(view.right, 0)).x, (m * d.vec4f(view.up, 0)).y);
+  const at = (ndc * (eye.w + ahead.w * distance) - ahead.xy * distance - eye.xy) / scale;
+  return view.right * at.x + view.up * at.y + forward * distance;
 };
 
 export const Ray = /* @__PURE__ */ d.struct({
@@ -247,6 +272,8 @@ export interface CpuView {
 /** Supplies a camera to a pipeline and its depth convention to a pass. */
 export interface View extends Injectable {
   readonly reversed?: boolean;
+  /** Counts its views, when it has one for each layer of a pass. Default one for every layer. */
+  readonly layers?: number;
 }
 
 export interface DefineHooks {
@@ -309,10 +336,9 @@ export interface CustomCamera extends CpuView, LastFrame {
 /** Configures a camera's depth. */
 export interface DepthOptions {
   /**
-   * Projects reversed depth, 1 at the near plane and 0 at the far plane. Passing this camera to
-   * `passes.create(root, { camera, ... })` sets `depthClear: 0` and `depthCompare: 'greater'`
-   * automatically (otherwise pass `reversed: true` on the pass). `inject()` fills
-   * `cameras.reversed` with it. Default false.
+   * Projects reversed depth, 1 at the near plane and 0 at the far plane. A pass with this `camera`
+   * clears its depth to 0 and draws what is `greater`. `inject()` fills `cameras.reversed` with it.
+   * Default false.
    */
   readonly reversed?: boolean;
 }
@@ -325,7 +351,8 @@ export interface OrbitOptions extends DepthOptions {
    */
   readonly target: readonly [number, number, number];
   /**
-   * Sets the initial distance from the target to the eye, in world units. Change it through
+   * Sets the initial distance from the target to the eye, in world units. At 0 the eye stands at
+   * the target and looks from there, as a first-person view does. Change it through
    * `goal.distance`.
    */
   readonly distance: number;
@@ -353,8 +380,8 @@ export interface OrbitOptions extends DepthOptions {
   /** Limits the goal pitch to this range, in radians. Default -1.5 to 1.5. */
   readonly pitchRange?: readonly [number, number];
   /**
-   * Limits the goal distance to this range, in world units. Default `near * 2` to `far / 2`, using
-   * the option values.
+   * Limits the goal distance to this range, in world units. Default `near * 2`, or `distance` if
+   * nearer, to `far / 2`, using the option values.
    */
   readonly distanceRange?: readonly [number, number];
   /**
@@ -373,7 +400,7 @@ export interface OrbitOptions extends DepthOptions {
   readonly reach?: (target: ArrayLike<number>, yaw: number, pitch: number) => number;
   /**
    * Controls how fast the view approaches the goal. The fraction remaining after one second is
-   * e^-damping. Default 14.
+   * e^-damping. Change it through `damping`. Default 14.
    */
   readonly damping?: number;
 }
@@ -384,7 +411,7 @@ export interface Orbit {
   distance: number;
   /** Sets the vertical field of view in radians. */
   fov: number;
-  /** Sets the point that the camera orbits and looks at. */
+  /** Sets the point that the camera orbits and looks at, or stands at with `distance` 0. */
   target: [number, number, number];
 }
 
@@ -404,6 +431,13 @@ export interface OrbitCamera extends CpuView, LastFrame {
    * `jump` applies them without easing.
    */
   readonly clip: { near: number; far: number };
+  /** Reports the option `distanceRange`, which `zoom` keeps to. */
+  readonly distanceRange: readonly [number, number];
+  /**
+   * Sets how fast the view approaches the goal, as the option does, such as 2 while a cutscene's
+   * shot settles and `Infinity` for a view that follows the mouse at once.
+   */
+  damping: number;
   /** Reports the width divided by the height of the current view, from `size` at the last move. */
   readonly aspect: number;
   /**
@@ -480,7 +514,6 @@ const TURN = Math.PI * 2;
 /** Halvings of the pitch range when finding the lowest pitch that clears a floor. */
 const FLOOR_STEPS = 16;
 const FLAT_KEYS = ['x', 'y', 'height'] as const;
-const WORLD_UP = [0, 1, 0] as const;
 
 const clamp = (value: number, [low, high]: readonly [number, number]) =>
   Math.min(high, Math.max(low, value));
@@ -506,8 +539,8 @@ const clipRow = (m: Float32Array, row: number, x: number, y: number, z: number) 
   m[row] * x + m[4 + row] * y + m[8 + row] * z + m[12 + row];
 
 /**
- * Creates a camera from view and projection matrices that you write. Use it for a follow camera, a
- * scripted camera or another rig. It fills `cameras.current` and holds zeros until the first `write`.
+ * Creates a camera from view and projection matrices that you write. Use it for a view that rolls or
+ * a projection of your own. It fills `cameras.current` and holds zeros until the first `write`.
  *
  * @returns a camera you write
  */
@@ -648,7 +681,7 @@ function lens(root: TgpuRoot, reversedDepth: boolean): CustomCamera & { settle()
   };
 }
 
-/** Holds a view per layer of a description drawn into layers, such as a shadow cascade each. */
+/** Holds a view per layer of a pass into layers, such as a shadow cascade each. */
 export interface LayeredCamera extends View {
   readonly reversed: boolean;
   /** Reports the number of views. */
@@ -656,9 +689,9 @@ export interface LayeredCamera extends View {
   /** Holds the views, one `Camera` per layer, zeros until written. */
   readonly uniform: TgpuUniform<d.WgslArray<typeof Camera>>;
   /**
-   * Fills `cameras.current` with the view of the layer drawn, read through `passes.layer`. Pipe it into a
-   * description of targets with as many `layers`; a pipeline of a description drawn into another
-   * number of layers throws as it builds. In other pipelines `cameras.current.$` is view 0.
+   * Fills `cameras.current` with the view of the layer drawn, read through `passes.layer`, in a
+   * pass that takes this as its `camera` into targets of as many `layers`. In other pipelines
+   * `cameras.current.$` is view 0.
    */
   inject(): Inject;
   /**
@@ -670,12 +703,12 @@ export interface LayeredCamera extends View {
 }
 
 /**
- * Creates a view for each layer of a description drawn into layers, in one uniform array. It
+ * Creates a view for each layer of a pass into layers, in one uniform array. It
  * keeps no previous views, so `cameras.current.$` reads the current view in code compiled with
  * `history.previously`.
  *
  * @param root the root that owns the uniform
- * @param count the number of layers, the `layers` of the targets the description draws into
+ * @param count the number of layers, the `layers` of the targets the pass draws into
  * @returns views you write
  */
 export function layered(root: TgpuRoot, count: number, options: DepthOptions = {}): LayeredCamera {
@@ -695,18 +728,7 @@ export function layered(root: TgpuRoot, count: number, options: DepthOptions = {
     )(() => Camera(uniform.$[drawn.$]))
     .$name('layer view');
 
-  // Runs while each pipeline resolves, inside the fills of the description it belongs to
-  const checked = () => {
-    const described = layerCount.$;
-    if (described > 1 && described !== count) {
-      throw new Error(
-        `The camera from \`cameras.layered\` has ${count} views. The pass description draws ${described} layers. Give the camera and the pass description the same layer count.`,
-      );
-    }
-    return view;
-  };
-  // A plain function filling an accessor runs at resolution, as `byStage` does
-  const inject = fills(checked, checked, reversedDepth);
+  const inject = fills(view, view, reversedDepth);
 
   return {
     layers: count,
@@ -755,32 +777,104 @@ export function turn<G extends Pick<Orbit, 'yaw' | 'pitch'>>(
 }
 
 export interface PanOptions {
-  /** Sets the view's height in the units of the drag, one camera distance of panning. */
+  /** Sets the view's height in the units of the drag. */
   readonly height: number;
 }
 
 /**
- * Pans an orbit's goal by a drag: the target moves across the view against the drag, one camera
- * distance per `height` dragged, so the scene follows the pointer. `web.orbitControls` pans by it.
+ * Pans an orbit's goal by a drag: the target moves across the view against the drag, so what lies
+ * as far as the target stays under the pointer. `web.orbitControls` pans by it.
  *
  * @param goal an orbit camera's goal, whose target it writes
  * @param dx the drag to the right, in pixels or points
  * @param dy the drag down, in pixels or points
  * @returns `goal`
  */
-export function pan<G extends Pick<Orbit, 'yaw' | 'pitch' | 'distance' | 'target'>>(
-  goal: G,
-  dx: number,
-  dy: number,
-  options: PanOptions,
-): G {
+export function pan<G extends Orbit>(goal: G, dx: number, dy: number, options: PanOptions): G {
   const { yaw, pitch, target } = goal;
-  const scale = goal.distance / options.height;
+  const scale = (2 * goal.distance * Math.tan(goal.fov / 2)) / options.height;
   const across = -dx * scale;
   const up = dy * scale;
   target[0] += across * Math.cos(yaw) - up * Math.sin(pitch) * Math.sin(yaw);
   target[1] += up * Math.cos(pitch);
   target[2] -= across * Math.sin(yaw) + up * Math.sin(pitch) * Math.cos(yaw);
+  return goal;
+}
+
+export interface ZoomOptions extends PanOptions {
+  /** Sets how far right of the view's middle the point to zoom towards lies, as a drag to it. */
+  readonly dx: number;
+  /** Sets how far below the view's middle the point lies. */
+  readonly dy: number;
+}
+
+/**
+ * Scales an orbit's goal distance within the camera's `distanceRange`. With a point, such as the
+ * pointer's, the target moves too, so what lies there stays there. `web.orbitControls` zooms by it.
+ *
+ * @param view an orbit camera, whose goal it writes
+ * @param by the factor to scale the distance by, above 1 farther
+ * @param at the point to zoom towards. Default the target
+ * @returns the camera's `goal`
+ */
+export function zoom(
+  view: Pick<OrbitCamera, 'goal' | 'distanceRange'>,
+  by: number,
+  at?: ZoomOptions,
+): Orbit {
+  const { goal, distanceRange } = view;
+  const distance = clamp(goal.distance * by, distanceRange);
+  if (at && goal.distance > 0) {
+    const moved = distance / goal.distance - 1;
+    pan(goal, at.dx * moved, at.dy * moved, at);
+  }
+  goal.distance = distance;
+  return goal;
+}
+
+/**
+ * Moves an orbit's goal over level ground, the way it faces. At `distance` 0 the eye stands at the
+ * target, so this walks a first-person view.
+ *
+ * @param goal an orbit camera's goal, whose target it writes
+ * @param ahead how far to go forwards, in world units
+ * @param right how far to go to the right
+ * @returns `goal`
+ */
+export function walk<G extends Pick<Orbit, 'yaw' | 'target'>>(
+  goal: G,
+  ahead: number,
+  right: number,
+): G {
+  const sin = Math.sin(goal.yaw);
+  const cos = Math.cos(goal.yaw);
+  goal.target[0] += right * cos - ahead * sin;
+  goal.target[2] -= right * sin + ahead * cos;
+  return goal;
+}
+
+/**
+ * Points an orbit's goal from an eye position at a target, as `eyeOf` reads it back, for a shot of
+ * a cutscene or a camera behind a character. Straight up or down it keeps the yaw.
+ *
+ * @param goal an orbit camera's goal, whose target, distance, yaw and pitch it writes
+ * @param eye where to look from, in world units
+ * @param target what to look at, in world units
+ * @returns `goal`
+ */
+export function aim<G extends Omit<Orbit, 'fov'>>(
+  goal: G,
+  eye: ArrayLike<number>,
+  target: ArrayLike<number>,
+): G {
+  const x = eye[0] - target[0];
+  const y = eye[1] - target[1];
+  const z = eye[2] - target[2];
+  const level = Math.hypot(x, z);
+  if (level > 0) goal.yaw = Math.atan2(x, z);
+  goal.pitch = Math.atan2(y, level);
+  goal.distance = Math.hypot(level, y);
+  for (const i of TARGET_KEYS) goal.target[i] = target[i];
   return goal;
 }
 
@@ -809,8 +903,8 @@ export function eyeOf(
  * @returns a camera you update every frame
  */
 export function orbit(root: TgpuRoot, options: OrbitOptions): OrbitCamera {
-  const { size, near = 0.1, far = 500, damping = 14 } = options;
-  const { pitchRange = [-1.5, 1.5], distanceRange = [near * 2, far / 2], floor, reach } = options;
+  const { size, near = 0.1, far = 500, pitchRange = [-1.5, 1.5], floor, reach } = options;
+  const { distanceRange = [Math.min(near * 2, options.distance), far / 2] } = options;
 
   const eyes = lens(root, options.reversed ?? false);
   const perspective = options.reversed ? mat4.perspectiveReverseZ : mat4.perspective;
@@ -856,9 +950,15 @@ export function orbit(root: TgpuRoot, options: OrbitOptions): OrbitCamera {
   const clip = { near, far };
   const placed = { near, far };
   let aspect = size.width / size.height;
+  let { damping = 14 } = options;
 
   const place = () => {
-    mat4.lookAt(eyeOf(pose, eye), pose.target, WORLD_UP, view);
+    // From the angles, since at distance 0 the eye is at the target
+    const [sy, cy] = [Math.sin(pose.yaw), Math.cos(pose.yaw)];
+    const [sp, cp] = [Math.sin(pose.pitch), Math.cos(pose.pitch)];
+    mat4.set(cy, -sp * sy, cp * sy, 0, 0, cp, sp, 0, -sy, -sp * cy, cp * cy, 0, 0, 0, 0, 1, view);
+    eyeOf(pose, eye);
+    mat4.translate(view, vec3.negate(eye, eye), view);
     perspective(pose.fov, aspect, clip.near, clip.far, projection);
     eyes.write(view, projection);
     placed.near = clip.near;
@@ -879,6 +979,13 @@ export function orbit(root: TgpuRoot, options: OrbitOptions): OrbitCamera {
     goal,
     pose,
     clip,
+    distanceRange,
+    get damping() {
+      return damping;
+    },
+    set damping(value) {
+      damping = value;
+    },
     get aspect() {
       return aspect;
     },

@@ -49,18 +49,18 @@ export interface LoopFrame extends Frame {
 export type Outcome = 'submitted' | 'discarded';
 ```
 
-## owner.ts
+## scope.ts
 
 ```ts
-export interface Owner extends Disposable {
-    <T extends Ownable | undefined>(item: T): T;
+export interface Scope extends TgpuRoot, Disposable {
     readonly destroyed: boolean;
-    readonly warmables: readonly Warmable[];
-    usable(): void;
+    compile(options?: pipelines.CompileOptions): Promise<void>;
+    add<T extends Cleanup>(item: T): T;
+    flush(): void;
     destroy(): void;
 }
 
-export declare function owner(message?: string): Owner;
+export declare function scope(root: TgpuRoot): Scope;
 ```
 
 ## inject.ts
@@ -92,122 +92,74 @@ export interface Produces<T> {
 ## passes.ts
 
 ```ts
-export interface Drawing<V extends VertexStruct = VertexStruct, P = never> extends Shaders<V, P> {
-    inject?(): Inject;
-    readonly indices?: TgpuBuffer<d.BaseData> & IndexFlag;
-    draw(pass: TgpuRenderCommands): void;
-    initAsync?(compile?: pipelines.Compile): Promise<void>;
-}
-
-export interface Compound<P = never, X = never> {
-    readonly '~fed'?: (pixel: P, vertex: X) => void;
-    build(into: Into): Built;
-}
-
-export type Into<A = Plan, W = Writes> = Native<A> & DrawingPass<A, W>;
-
-interface DrawingPass<A, W> extends Injectable {
-    readonly outputs: Plan extends A ? Readonly<Record<string, OutputRef>> : Tokens<A>;
-    readonly depthFormat: GPUTextureFormat | undefined;
-    readonly depthOnly: boolean;
-    readonly depthCompare: GPUCompareFunction;
-    readonly reversed: boolean;
-    readonly samples: number;
-    readonly region: SizeSource;
-    readonly enabled: boolean;
-    active(layer: number): boolean;
+export interface Pass<O extends Outputs = Record<never, never>> extends Injectable, Disposable {
+    readonly outputs: O;
+    readonly state: PassState;
     readonly layers: number;
+    readonly reversed: boolean;
+    readonly biased: boolean;
+    readonly region: SizeSource;
+    active(layer?: number): boolean;
     inject(): Inject;
-    add<V extends VertexStruct, P>(drawing: Drawing<V, P> & Fits<W, P, d.Infer<V>>): Drawn;
-    add<P, X>(drawing: Compound<P, X> & Fits<W, P, X>): Drawn;
-    pipeline<V extends VertexStruct, P>(drawing: Shaders<V, P>, from?: WithBinding): TgpuRenderPipeline;
-    without<K extends keyof W & string>(...refs: OutputRef<K>[]): Description<A, Omit<W, K>>;
-    instead<K extends keyof W & string, V extends Write>(ref: OutputRef<K>, write: V): Description<A, Omit<W, K> & Record<K, V>>;
+    pipe(fill: Inject): Pass<O>;
+    pipeline<V extends VertexStruct, P extends Pixel>(shaders: Shaders<V, P>): TgpuRenderPipeline;
+    add(...drawings: ((pass: Pass<O>) => Drawn)[]): void;
+    remove(drawing: (pass: Pass<O>) => Drawn): void;
+    initAsync(compile?: pipelines.Compile): Promise<void>;
+    record(frame: Frame | TgpuCommandEncoder, options?: RecordOptions<O>): void;
+    prepare(pass: TgpuComputePass, drawing: (pass: Pass<O>) => Drawn, layer?: number): void;
+    begin(frame: Frame | TgpuCommandEncoder, options?: BeginOptions): TgpuRenderPass;
+    draw(pass: TgpuRenderCommands, drawing: (pass: Pass<O>) => Drawn, layer?: number): void;
+    destroy(): void;
 }
 
-type Native<A> = Plan extends A ? {
-    readonly out?: Readonly<Record<string, d.Vec4f | d.Vec4u | d.Vec4i>>;
-    readonly state: PipelineState & {
-        readonly targets?: Readonly<Record<string, GPUColorTargetState>>;
+export interface Plan<O extends Outputs = Outputs> {
+    readonly color?: ColorTarget | Screen;
+    readonly resolve?: ColorTarget | Screen;
+    readonly clearColor?: ClearColor;
+    readonly depth?: DepthTarget;
+    readonly depthReadOnly?: boolean;
+    readonly motion?: ColorTarget;
+    readonly outputs?: O & {
+        readonly [K in 'color' | 'motion']?: never;
     };
-} : {
-    readonly state: PipelineState & (keyof Out<A> extends never ? {} : {
-        readonly targets: {
-            readonly [K in keyof Out<A>]: GPUColorTargetState;
-        };
-    });
-} & (keyof Out<A> extends never ? {} : {
-    readonly out: Out<A>;
-});
-
-export type Plan = ({
-    readonly depth?: DepthAttachment;
-    readonly depthTest?: never;
-} | {
-    readonly depth?: never;
-    readonly depthTest: DepthAttachment;
-}) & {
-    readonly color?: ColorAttachment | Screen;
-    readonly resolve?: ColorAttachment | Screen;
-    readonly clearColor?: readonly [number, number, number, number] | GPUColor;
-    readonly outputs?: Readonly<Record<string, {
-        readonly target: ColorAttachment;
-        readonly write?: Write;
-        readonly resolve?: ColorAttachment | Screen;
-        readonly blend?: GPUBlendState;
-        readonly clearColor?: readonly [number, number, number, number] | GPUColor;
-    }>>;
-    readonly shared?: readonly Shareable[] | Shared;
     readonly camera?: View;
-    readonly jitter?: (p: d.v4f) => d.v4f;
-    readonly reversed?: boolean;
-    readonly depthCompare?: GPUCompareFunction;
-    readonly depthClear?: number;
-    readonly stencilClear?: number;
+    readonly shared?: readonly bindings.Shareable[];
+    readonly jitter?: (position: d.v4f) => d.v4f;
     readonly bias?: {
         readonly constant?: number;
         readonly slope?: number;
     };
-    readonly label?: string;
-    readonly enabled?: () => boolean;
     readonly active?: (layer: number) => boolean;
-};
+    readonly label?: string;
+}
 
-type Writes = Readonly<Record<string, Write | undefined>>;
+export interface PassState {
+    readonly targets?: Record<string, GPUColorTargetState>;
+    readonly depthStencil?: GPUDepthStencilState;
+    readonly multisample?: GPUMultisampleState;
+}
 
-export interface Built {
+export type Drawing<X = never, P = Unsaid<X>> = (pass: Pass<Outputs<X, P>>) => Drawn;
+
+export interface Fillable<X = never, P = Unsaid<X>> extends Drawing<X, P> {
+    pipe(fill: Inject): this;
+}
+
+export interface Drawn {
+    prepare?(pass: TgpuComputePass): void;
     draw(pass: TgpuRenderCommands, layer: number): void;
     initAsync(compile?: pipelines.Compile): Promise<void>;
     destroy?(): void;
 }
 
-export interface Drawn extends Disposable {
-    draw(pass: TgpuRenderCommands): void;
-    initAsync(compile?: pipelines.Compile): Promise<void>;
-    destroy(): void;
-}
-
-export interface Output<in P = unknown, in X = unknown, out K extends OutputKind = OutputKind> {
-    readonly '~reads'?: (pixel: P, vertex: X) => void;
-    readonly '~kind'?: K;
-}
-
-export type OutputKind = 'float' | 'uint' | 'sint';
-
-type KindOf<V extends Held> = V extends d.U32 | d.Vec2u | d.Vec3u | d.Vec4u ? 'uint' : V extends d.I32 | d.Vec2i | d.Vec3i | d.Vec4i ? 'sint' : 'float';
-
-export interface OutputRef<K extends string = string> {
-    readonly [token]: K;
-}
-
-export declare function output<V extends Held, P = unknown, X = unknown, C extends Struct | undefined = undefined>(schema: V, spec: {
-    readonly clear?: d.InferGPU<V>;
+export interface Output<X = never, P = Unsaid<X>> {
+    readonly target: ColorTarget;
+    readonly write?: (color: d.v4f, vertex: X, pixel: P) => d.v4f | d.v4u | d.v4i;
+    readonly resolve?: ColorTarget;
     readonly blend?: GPUBlendState;
-    readonly varyings?: C;
-    readonly vary?: (current: X, previous: X) => Carried<C>;
-    readonly previous?: boolean;
-    readonly write: (pixel: P, carried: Carried<C>) => d.Infer<V>;
-}): Output<P, X, KindOf<V>>;
+    readonly clearColor?: ClearColor;
+}
 ```
 
 ## cameras.ts
@@ -215,6 +167,7 @@ export declare function output<V extends Held, P = unknown, X = unknown, C exten
 ```ts
 export interface View extends Injectable {
     readonly reversed?: boolean;
+    readonly layers?: number;
 }
 
 export declare const current: TgpuAccessor<d.WgslStruct<{
@@ -246,10 +199,11 @@ export type FloatTexture = TgpuTexture<{
 
 export type Rendered = Produces<FloatTexture> & {
     readonly region?: SizeSource | undefined;
+    readonly radiance?: ((texel: d.v4f) => d.v3f) | undefined;
 };
 
 export interface Surface extends SizeSource, Disposable {
-    readonly format: GPUTextureFormat;
+    readonly format: ColorFormat;
     readonly width: number;
     readonly height: number;
     readonly pixelRatio: number;
@@ -264,35 +218,43 @@ export interface Surface extends SizeSource, Disposable {
 export type Pixel = (color: d.v4f, uv: d.v2f) => d.v4f;
 ```
 
+## rows.ts
+
+```ts
+export interface Live {
+    readonly capacity: number;
+    readonly alive?: (slot: number) => boolean;
+    readonly span?: () => number;
+    readonly count?: () => number;
+    readonly slot?: (entry: number) => number;
+    readonly dispatch?: (pass: TgpuComputePass) => void;
+}
+
+export interface Slots extends Live {
+    readonly slot?: never;
+}
+
+export interface List extends Live {
+    readonly count: () => number;
+    readonly slot: (entry: number) => number;
+}
+```
+
 ## table.ts
 
 ```ts
-export interface Live<S extends number | (() => number) = number | (() => number)> {
-    readonly capacity: number;
-    readonly alive: (i: number) => boolean;
-    readonly span?: S;
-}
-
-export interface List {
-    readonly capacity: number;
-    readonly count: () => number;
-    readonly slot: (i: number) => number;
-}
-
 export interface Rows<T extends AnyTableDef = AnyTableDef> {
     readonly capacity: number;
     readonly gpu: GpuMembers<T>;
     inject(): Inject;
-    live(): Live<() => number>;
+    live(): Slots;
 }
 ```
 
 ## pipelines.ts
 
 ```ts
-export type Compile = (items: readonly Warmable[] | {
-    readonly warmables: readonly Warmable[];
-}, options?: CompileOptions) => Promise<void>;
+export type Compile = (items: readonly Warmable[], options?: CompileOptions) => Promise<void>;
 
 export interface Warmable {
     initAsync(compile?: Compile): Promise<unknown>;
@@ -308,7 +270,7 @@ export interface Scene {
     readonly ready?: PromiseLike<unknown>;
 }
 
-export type CreateScene<Options, S extends Scene> = (root: TgpuRoot, surface: Surface, options: Options) => S | Promise<S>;
+export type CreateScene<Options, S extends Scene> = (root: Scope, surface: Surface, options: Options) => S | Promise<S>;
 ```
 
 ## testing.ts
@@ -356,6 +318,7 @@ export interface RecordingRoot {
 export interface RecordingOptions {
     readonly features?: readonly string[];
     readonly limits?: Partial<Record<keyof GPUSupportedLimits, number>>;
+    readonly sink?: ObservationSink;
 }
 
 export declare function recordingRoot(options?: RecordingOptions): RecordingRoot;

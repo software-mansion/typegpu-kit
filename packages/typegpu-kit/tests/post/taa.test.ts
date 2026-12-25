@@ -1,4 +1,3 @@
-import * as frames from '../../src/frames.ts';
 import * as passes from '../../src/passes.ts';
 import * as targets from '../../src/targets.ts';
 import { recordingRoot } from '@typegpu/kit/testing';
@@ -22,9 +21,10 @@ function setup(
     motion: { format: 'rg16float', sampled: true },
     depth: { format: 'depth24plus', sampled: true },
   });
-  screen.fit();
+  const switched = { on: true };
   const aa = taa.create(root, {
     source: screen.hdr,
+    enabled: () => switched.on,
     ...(!options.still && { motion: screen.motion }),
     depth: options.depth ? screen.depth : null,
     ...options.resolve,
@@ -39,7 +39,7 @@ function setup(
     ...new Float32Array(recording.bytes(root.unwrap(aa.offset.buffer)).slice().buffer),
   ];
 
-  return { recording, root, size, screen, aa, frame, offset };
+  return { recording, root, size, screen, aa, frame, offset, switched };
 }
 
 /** The resolve's state uniform: the region it reads, and whether it blends with last frame. */
@@ -90,6 +90,7 @@ describe('taa', () => {
     const { root } = recording;
     const size = { width: 64, height: 32 };
     let resolution = 1;
+    let on = true;
     const screen = targets.create(
       root,
       size,
@@ -99,17 +100,15 @@ describe('taa', () => {
       },
       { resolution: () => resolution },
     );
-    screen.fit();
-    screen.fit();
     const aa = taa.create(root, {
       source: screen.hdr,
       region: screen.hdr.region,
       depth: null,
       size: screen,
       reactive: screen.reactive,
+      enabled: () => on,
     });
     const frame = () => {
-      screen.fit();
       const encoder = root.createCommandEncoder();
       aa.record(encoder);
       encoder.submit();
@@ -156,12 +155,12 @@ describe('taa', () => {
     expect(recording.log.writes.length).toBe(writes);
 
     // Off, it hands back the source in its own region
-    aa.enable(false);
+    on = false;
     expect([aa.output, aa.region]).toEqual([screen.hdr.output, screen.hdr.region]);
   });
 
   it('blends from the second frame on, starts over after a reset, a resize or turning on, and records nothing while off', () => {
-    const { recording, size, screen, aa, frame, offset } = setup();
+    const { recording, size, screen, aa, frame, offset, switched } = setup();
 
     frame();
     expect(stateOf(recording)).toEqual({ region: [64, 32], valid: 0 });
@@ -176,18 +175,17 @@ describe('taa', () => {
 
     const before = aa.output;
     size.width = 128;
-    screen.fit();
     frame();
     expect(aa.output).not.toBe(before);
     expect(stateOf(recording)).toEqual({ region: [128, 32], valid: 0 });
 
     // Off, it records nothing, draws without jitter and hands back the source
-    aa.enable(false);
+    switched.on = false;
     recording.log.events.length = 0;
     frame();
     expect([aa.enabled, aa.output, offset()]).toEqual([false, screen.hdr.output, [0, 0]]);
     expect(recording.log.events).toEqual(['submit']);
-    aa.enable(true);
+    switched.on = true;
     frame();
     expect(stateOf(recording).valid).toBe(0);
     frame();
@@ -195,32 +193,28 @@ describe('taa', () => {
   });
 
   it('moves the scene’s vertices by eight offsets under a pixel in turn, and by none while off', () => {
-    const { recording, root, screen, aa, frame, offset } = setup();
+    const { recording, root, screen, aa, frame, offset, switched } = setup();
     const scene = passes.create(root, {
       color: screen.hdr,
       depth: screen.depth,
       jitter: aa.jitter,
     });
     const Vertex = d.struct({ position: d.vec4f });
-    const drawn = scene.add({
-      draw: (pass) => pass.draw(3),
-      Vertex,
-      at: () => {
-        'use gpu';
-        return Vertex({ position: d.vec4f(0, 0, 0, 1) });
-      },
-      pixelOf: () => {
-        'use gpu';
-        return Vertex();
-      },
-      color: passes.output(d.vec4f, {
-        write: () => {
+    scene.add(
+      passes.drawing({
+        Vertex,
+        at: () => {
+          'use gpu';
+          return Vertex({ position: d.vec4f(0, 0, 0, 1) });
+        },
+        pixelOf: () => {
           'use gpu';
           return d.vec4f(1);
         },
+        draw: (pass) => pass.draw(3),
       }),
-    });
-    scene.record(root.createCommandEncoder(), drawn);
+    );
+    scene.record(root.createCommandEncoder());
     const wgsl = recording.log.shaders.join('\n');
     expect(wgsl).toMatch(/var<uniform> \w+: vec2f/);
 
@@ -238,23 +232,8 @@ describe('taa', () => {
     expect(new Set(offsets.slice(0, 8).map(String)).size).toBe(8);
     expect(offsets[8]).toEqual(offsets[0]);
 
-    aa.enable(false);
+    switched.on = false;
     frame();
     expect(offset()).toEqual([0, 0]);
-  });
-
-  it('restores the submitted picture immediately when a manual frame is discarded', () => {
-    const { root, aa, frame } = setup({ resolve: { reactive: null } });
-    frame();
-    const previous = aa.output;
-    const host = frames.manual();
-    const pending = host.begin(root.createCommandEncoder(), 0);
-    aa.record(pending);
-    const tentative = aa.output;
-    expect(tentative).not.toBe(previous);
-    host.settle(pending, 'discarded');
-    expect(aa.output).toBe(previous);
-    frame();
-    expect(aa.output).toBe(tentative);
   });
 });

@@ -159,12 +159,10 @@ export function createCastle(
   root: TgpuRoot,
   models: Readonly<Record<ModelName, meshPool.ModelData>>,
 ) {
-  const pool = meshPool.create(root, meshPool.roomFor(MODELS.map((name) => models[name])));
+  const pool = meshPool.create(root);
   const loaded = new Map(MODELS.map((name) => [name, pool.add(models[name])] as const));
   const pieces = [...castlePieces(), ...naturePieces()];
-  const scenery = instances.create(root, pool, {
-    capacity: pieces.reduce((sum, { model }) => sum + models[model].meshes.length, 0),
-  });
+  const scenery = instances.create(root, pool, { capacity: pieces.length });
   for (const { model, position, yaw, scale } of pieces) {
     const rotation = quat.setAxisAngle(quat.create(), [0, 1, 0], yaw);
     scenery.add(loaded.get(model)!, { position, rotation, scale });
@@ -172,11 +170,6 @@ export function createCastle(
 
   return {
     renderer: scenery.renderer(),
-    flush: scenery.flush,
     ready: Promise.all([...loaded.values()].map((model) => model.ready)),
-    destroy() {
-      scenery.destroy();
-      pool.destroy();
-    },
   };
 }

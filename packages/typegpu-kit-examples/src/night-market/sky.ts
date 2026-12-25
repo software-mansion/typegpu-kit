@@ -9,7 +9,7 @@ const GROUND = d.vec3f(0.01, 0.015, 0.03);
 const HAZE = d.vec3f(0.035, 0.016, 0.01);
 const CLOUD = d.vec3f(0.018, 0.022, 0.036);
 
-/** The night sky over the market in a direction, for `environment.background`. */
+/** The night sky over the market in a direction, for `skies.background`. */
 export const sky = (look: d.v3f) => {
   'use gpu';
   const up = look.y;

@@ -25,7 +25,7 @@ import Rules from '../../../components/site/Rules.astro';
 import { tgpu } from 'typegpu';
 import { instances, meshPool } from '@typegpu/kit';
 const root = await tgpu.init();
-const pool = meshPool.create(root, { capacity: 64 });
+const pool = meshPool.create(root);
 const things = instances.create(root, pool, { capacity: 1024 });
 // ---cut---
 import * as gltf from '@typegpu/kit/gltf';
@@ -36,10 +36,11 @@ const model = gltf.read(await response.arrayBuffer());
 const windmill = pool.add(model);
 await windmill.ready;
 things.add(windmill, { position: [2, 0, 0] });
-things.flush();
 ```
 
 `read` takes an `ArrayBuffer` or any view, from `fetch`, `readFileSync` or `expo-file-system`. [A finished look for model scenes](/recipes/lit-models/) lights many models with shadows, ambient occlusion, TAA and bloom.
+
+{/* words: GLB, load a model, import, mesh file */}
 
 ## Models in several files
 
@@ -50,7 +51,7 @@ import { tgpu } from 'typegpu';
 import { meshPool } from '@typegpu/kit';
 import * as gltf from '@typegpu/kit/gltf';
 const root = await tgpu.init();
-const pool = meshPool.create(root, { capacity: 64 });
+const pool = meshPool.create(root);
 // ---cut---
 const crate = await gltf.load('/models/space-kit/crate.glb');
 const crates = pool.add(crate);
@@ -92,8 +93,8 @@ const model = gltf.read(await response.arrayBuffer(), { draco });
 | `meshes`     | One `meshPool.MeshData` per material, with node transforms applied.                      |
 | `images`     | Encoded images referenced by index from material textures.                               |
 | `parts`      | Requested [parts](#parts-that-move), keyed by node name. Empty if none were requested.   |
-| `clips`      | Animations as `poses.ClipData`. Empty if the file has none.                              |
-| `skin`       | Joint data as `poses.SkinData`, present only for skinned meshes.                         |
+| `clips`      | Animations as `clips.ClipData`. Empty if the file has none.                              |
+| `skin`       | Joint data as `skins.SkinData`, present only for skinned meshes.                         |
 | `placements` | Mesh transforms from nodes, present only with [`placements`](#meshes-placed-many-times). |
 
 Each mesh holds:
@@ -108,9 +109,9 @@ Each mesh holds:
 | `material`  | glTF's metallic-roughness material, below.                                                            |
 | `joints`    | Four a vertex, indices in the model's `skin.joints`, with a skin.                                     |
 | `weights`   | Four floats a vertex beside `joints`, adding up to 1.                                                 |
-| `extra`     | `color`, four floats a vertex, linear RGBA, from `COLOR_0`, when present.                             |
+| `colors`    | Four floats a vertex, linear RGBA, from `COLOR_0`, when present.                                      |
 
-`read` applies the default scene's node transforms, flipping winding for mirrored nodes, turns strips and fans into lists, and gives meshes without normals flat ones, up to tripling vertices. A mesh with any `COLOR_0` gets `extra.color`, white elsewhere, which a [mesh pool](/kit/meshes/#extra-vertex-attributes) keeps with `extra: { color: d.vec4f }`.
+`read` applies the default scene's node transforms, flipping winding for mirrored nodes, turns strips and fans into lists, and gives meshes without normals flat ones, up to tripling vertices. A mesh with any `COLOR_0` gets `colors`, white elsewhere, which multiply its colour.
 
 Each `meshPool.MaterialData` holds every field, with glTF defaults for omitted ones:
 
@@ -138,7 +139,7 @@ import type { TgpuRoot } from 'typegpu';
 import { instances, meshPool } from '@typegpu/kit';
 import * as gltf from '@typegpu/kit/gltf';
 declare const root: TgpuRoot, bytes: ArrayBuffer;
-const pool = meshPool.create(root, { capacity: 16 });
+const pool = meshPool.create(root);
 const props = instances.create(root, pool, { capacity: 64 });
 // ---cut---
 const model = gltf.read(bytes, { parts: ['Barrel'] });
@@ -160,17 +161,17 @@ import type { TgpuRoot } from 'typegpu';
 import { instances, meshPool } from '@typegpu/kit';
 import * as gltf from '@typegpu/kit/gltf';
 declare const root: TgpuRoot, bytes: ArrayBuffer;
-const pool = meshPool.create(root, { capacity: 16 });
+const pool = meshPool.create(root);
 const props = instances.create(root, pool, { capacity: 256 });
 // ---cut---
 const model = gltf.read(bytes, { placements: true });
-const added = pool.add(model);
+const added = model.meshes.map((mesh) => pool.add({ meshes: [mesh], images: model.images }));
 for (const place of model.placements ?? []) {
-  props.add(added.meshes[place.mesh], place);
+  props.add(added[place.mesh], place);
 }
 ```
 
-A placement is `position`, `rotation` and `scale`, losing shear, with mirroring as negative x scale. A two-material mesh gives two placements per node. Parts work the same, and a skinned model throws.
+A placement is `position`, `rotation` and `scale`, losing shear. A mirrored node gets a mirrored copy of its mesh, so its scale stays positive. A two-material mesh gives two placements per node, and `EXT_mesh_gpu_instancing` one per instance. Parts work the same, and a skinned model throws.
 
 ## Skins and clips
 
@@ -189,14 +190,14 @@ Each vertex's `joints` name four joints and its `weights` how much of each it fo
 
 - **Rigid meshes** An unskinned mesh under a joint, such as a helmet, binds to it alone; an unattached one throws, so read it as a part.
 - **Skinned parts** stay bound in model space, so a figure splits into pieces to highlight or hide, drawn with the same pose. Other parts don't bind to joints.
-- **Several skins** read as one `skin` holding every joint; [poses](/kit/poses/) takes up to 256 joints and needs unique names for animated ones. Conflicting binds and `JOINTS_1` throw.
-- **Clip files** A clips-only file plays on skins with matching joint names. Unnamed nodes and animations become `node 12` and `animation 3`.
+- **Several skins** read as one `skin` holding every joint; [poses](/kit/poses/) takes up to 256 joints and needs unique names for animated ones. Skins that bind shared joints to each other differently throw, as does `JOINTS_1`.
+- **Clip files** A clips-only file plays on skins with matching joint names, and [`clips.sample`](/kit/poses/#in-your-own-shaders) reads any clip on the CPU, such as a door's. Unnamed nodes and animations become `node 12` and `animation 3`.
 
 </Rules>
 
 ## A model that faces another way
 
-glTF and [`instances.toward`](/kit/instances/#moved-by-your-kernels) face +z. Rotate other models in the exporter or when reading, about the origin, parts, skin and clips included, and the same for their separate clip files:
+glTF and [`instances.toward`](/kit/instances/#moved-by-your-kernels) face +z. Rotate other models in the exporter or when reading, about the origin, parts and skin included. The turn sits above the skeleton, so clips from other files play on it as they are:
 
 ```ts twoslash
 import * as gltf from '@typegpu/kit/gltf';
@@ -211,15 +212,16 @@ Images are encoded bytes, copied out so the cache doesn't keep the file, with a 
 
 ## Files it refuses
 
-Convert these before shipping; the error names the [`gltf-transform`](https://gltf-transform.dev/cli) command, as it does for Draco without a [decoder](#draco-meshes):
+Convert these before shipping, with [`gltf-transform`](https://gltf-transform.dev/cli) or [`gltfpack`](https://meshoptimizer.org/gltf/); the error names the command, as it does for Draco without a [decoder](#draco-meshes):
 
-| The file                           | Run                                           |
-| ---------------------------------- | --------------------------------------------- |
-| compresses its meshes with meshopt | `gltf-transform copy in.glb out.glb`          |
-| keeps its textures in KTX2 only    | `gltf-transform ktxdecompress in.glb out.glb` |
+| The file needs            | Run                                           |
+| ------------------------- | --------------------------------------------- |
+| `EXT_meshopt_compression` | `gltf-transform copy in.glb out.glb`          |
+| `KHR_meshopt_compression` | `gltfpack -i in.glb -o out.glb`               |
+| textures only in KTX2     | `gltf-transform ktxdecompress in.glb out.glb` |
 
-- `read` refuses separate buffer and image files; [`load`](#models-in-several-files) fetches them, or `gltf-transform copy in.gltf out.glb` packs them. Required extensions beyond `KHR_mesh_quantization`, `KHR_materials_emissive_strength`, `KHR_texture_transform`, `EXT_texture_webp` and Draco throw.
-- It skips morph targets, cameras, lights and `TEXCOORD_1` no texture reads, unless `{ uvs1: true }` keeps a lightmap unwrap. A texture reading it needs a pool with [`uvs1: true`](/kit/meshes/#textures), and later sets throw. `KHR_texture_transform` becomes the texture's [`transform`](/kit/meshes/#textures), as the [cloister](/examples/cloister/) reads from Blender. Lines and points throw: `gltf.read reads triangles, got a primitive of mode 1.`
+- `read` refuses separate buffer and image files; [`load`](#models-in-several-files) fetches them, or `gltf-transform copy in.gltf out.glb` packs them. Required extensions beyond `KHR_mesh_quantization`, `KHR_materials_emissive_strength`, `KHR_texture_transform`, `KHR_node_visibility`, `EXT_mesh_gpu_instancing`, `EXT_texture_webp`, `EXT_texture_avif` and Draco throw.
+- It skips morph targets, cameras, lights, nodes `KHR_node_visibility` hides and `TEXCOORD_1` no texture reads, unless `{ uvs1: true }` keeps a lightmap unwrap. A texture reading it needs a pool with [`uvs1: true`](/kit/meshes/#textures), and later sets throw. `KHR_texture_transform` becomes the texture's [`transform`](/kit/meshes/#textures), as the [cloister](/examples/cloister/) reads from Blender. Lines and points throw: `gltf.read reads triangles, got a primitive of mode 1.`
 
 ## Broken files
 
@@ -240,4 +242,4 @@ Accessor 0 exceeds its buffer view. It needs 12000000 bytes, but the view has 36
 ## Limits
 
 - Meshopt and KTX2 need WebAssembly decoders the kit lacks; [convert those files](#files-it-refuses).
-- A mirrored placement turns triangles inside out, so back-face culling hides its fronts. A nested part is in model space, so compose a turret's rotation into its barrel's.
+- A nested part is in model space, so compose a turret's rotation into its barrel's.

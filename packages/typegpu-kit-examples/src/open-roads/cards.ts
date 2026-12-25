@@ -2,11 +2,11 @@
 // its middle one after another and turn over on the way, each turned as its tile would lie on the
 // land. The one you take flies back to its place, and the others go back into the deck
 
-import { cameras, clock, meshPool, type passes } from '@typegpu/kit';
+import { cameras, clock, meshPool, passes } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
 import { KINDS, HEAP_REACH, type Offer } from './hand.ts';
 import { BORDER, dusk, faceOf, INK, KIND, kindOf, RIM, UNDERSIDE } from './palette.ts';
-import { ago, around, drawnFrom, quarterTurn, THIN, type Pool } from './piece.ts';
+import { ago, around, drawnFrom, quarterTurn, THIN, type Looks } from './piece.ts';
 import { GROUND, VARIANTS } from './rules.ts';
 import type { TileName } from './tiles.ts';
 
@@ -112,8 +112,6 @@ const Corner = d.struct({
   share: d.vec2f,
   over: d.f32,
 });
-const Seen = d.struct({ color: d.vec4f });
-
 const dot = (a: readonly number[], b: readonly number[]) =>
   a.reduce((sum, value, axis) => sum + value * b[axis], 0);
 
@@ -177,12 +175,13 @@ export interface Step {
 
 export interface CardsOptions {
   readonly camera: cameras.View & cameras.CpuView;
-  readonly pool: Pool;
+  readonly pool: meshPool.MeshPool;
+  readonly looks: Looks;
   /** The mesh of a tile in the pool. */
   readonly meshOf: (tile: TileName) => meshPool.Mesh;
 }
 
-export function createCards(root: TgpuRoot, { camera, pool, meshOf }: CardsOptions) {
+export function createCards(root: TgpuRoot, { camera, pool, looks, meshOf }: CardsOptions) {
   const meshes = KINDS.map(({ tile }) => meshOf(tile));
   const buffer = root.createBuffer(d.arrayOf(Card, KINDS.length)).$usage('storage').$name('cards');
   const cards = buffer.as('readonly');
@@ -210,56 +209,59 @@ export function createCards(root: TgpuRoot, { camera, pool, meshOf }: CardsOptio
   /** Where the deck and the cards to choose from are in the view, or undefined with none. */
   let laid: { deck: Deck; offers: readonly Offer[]; places: Place[]; aspect: number } | undefined;
 
-  const drawing: passes.Drawing<typeof Corner, d.Infer<typeof Seen>> = {
-    ...drawnFrom(pool),
-    label: 'cards',
-    Vertex: Corner,
-    at: (vertexIndex, instanceIndex) => {
-      'use gpu';
-      const card = cards.$[instanceIndex];
-      const v = meshPool.vertexAt(vertexIndex);
-      const view = cameras.current.$;
-      const forward = cameras.forwardOf(view);
-      const lens = cameras.lensOf(view);
-      const at = std.mix(card.at, card.before, ago.$);
-      const local = quarterTurn(v.position, card.turn);
-      const angle = std.mix(card.angle.x, card.angle.y, ago.$);
-      const pt = around(
-        d.vec3f(local.x, std.max(local.y, THIN) - GROUND, local.z),
-        view.right,
-        angle,
-      );
-      const away = at.w + (std.dot(pt, forward) * at.z * at.w) / lens.y;
-      const behind = cameras.toClip(view.position + forward * away);
-      return Corner({
-        position:
-          d.vec4f(
-            ((at.x + std.dot(pt, view.right) * at.z) * lens.x) / lens.y,
-            at.y + std.dot(pt, view.up) * at.z,
-            behind.z / behind.w,
-            1,
-          ) * at.w,
-        normal: around(quarterTurn(v.normal, card.turn), view.right, angle),
-        paint: std.select(pool.extra.paint(vertexIndex), UNDERSIDE, v.normal.y < -0.5),
-        share: v.position.xz + 0.5,
-        over: card.over,
-      });
-    },
-    pixelOf: (c) => {
-      'use gpu';
-      const kind = kindOf(c.paint);
-      const face = faceOf(kind, c.share, INK.$[KIND.ground] * 0.8);
-      const color = face.xyz * std.select(d.f32(1), 0.45, kind === KIND.road);
-      const light = 0.62 + 0.5 * std.saturate(std.dot(std.normalize(c.normal), CARD_LIGHT));
-      const rim = std.smoothstep(BORDER, BORDER * 0.7, face.w) * c.over;
-      return Seen({ color: d.vec4f(std.mix(color * light * (1 - dusk.$ * 0.35), RIM, rim), 1) });
-    },
-    draw(pass) {
-      meshes.forEach(({ indexCount, firstIndex, baseVertex }, kind) => {
-        if (states[kind].dealt > 0) pass.drawIndexed(indexCount, 1, firstIndex, baseVertex, kind);
-      });
-    },
-  };
+  const drawing = passes
+    .drawing({
+      label: 'cards',
+      primitive: { cullMode: 'back' },
+      Vertex: Corner,
+      at: (vertexIndex, instanceIndex) => {
+        'use gpu';
+        const card = cards.$[instanceIndex];
+        const v = meshPool.vertexAt(vertexIndex);
+        const view = cameras.current.$;
+        const forward = cameras.forwardOf(view);
+        const lens = cameras.lensOf(view);
+        const at = std.mix(card.at, card.before, ago.$);
+        const local = quarterTurn(v.position, card.turn);
+        const angle = std.mix(card.angle.x, card.angle.y, ago.$);
+        const pt = around(
+          d.vec3f(local.x, std.max(local.y, THIN) - GROUND, local.z),
+          view.right,
+          angle,
+        );
+        const away = at.w + (std.dot(pt, forward) * at.z * at.w) / lens.y;
+        const behind = cameras.toClip(view.position + forward * away);
+        return Corner({
+          position:
+            d.vec4f(
+              ((at.x + std.dot(pt, view.right) * at.z) * lens.x) / lens.y,
+              at.y + std.dot(pt, view.up) * at.z,
+              behind.z / behind.w,
+              1,
+            ) * at.w,
+          normal: around(quarterTurn(v.normal, card.turn), view.right, angle),
+          paint: std.select(looks.$[vertexIndex].x, UNDERSIDE, v.normal.y < -0.5),
+          share: v.position.xz + 0.5,
+          over: card.over,
+        });
+      },
+      pixelOf: (c) => {
+        'use gpu';
+        const kind = kindOf(c.paint);
+        const face = faceOf(kind, c.share, INK.$[KIND.ground] * 0.8);
+        const color = face.xyz * std.select(d.f32(1), 0.45, kind === KIND.road);
+        const light = 0.62 + 0.5 * std.saturate(std.dot(std.normalize(c.normal), CARD_LIGHT));
+        const rim = std.smoothstep(BORDER, BORDER * 0.7, face.w) * c.over;
+        return d.vec4f(std.mix(color * light * (1 - dusk.$ * 0.35), RIM, rim), 1);
+      },
+      indices: pool.indices,
+      draw(pass) {
+        meshes.forEach(({ indexCount, firstIndex, baseVertex }, kind) => {
+          if (states[kind].dealt > 0) pass.drawIndexed(indexCount, 1, firstIndex, baseVertex, kind);
+        });
+      },
+    })
+    .pipe(drawnFrom(pool));
 
   return {
     drawing,
@@ -378,7 +380,5 @@ export function createCards(root: TgpuRoot, { camera, pool, meshOf }: CardsOptio
       laid = undefined;
       for (const card of states) card.dealt = 0;
     },
-
-    destroy: () => buffer.destroy(),
   };
 }

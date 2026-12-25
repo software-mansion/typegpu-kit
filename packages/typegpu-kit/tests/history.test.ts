@@ -1,182 +1,14 @@
-import { d, tgpu, type TgpuBuffer } from 'typegpu';
-import { describe, expect, expectTypeOf, it } from 'vitest';
-import * as frames from '../src/frames.ts';
+import { d, tgpu } from 'typegpu';
+import { describe, expect, it } from 'vitest';
 import * as history from '../src/history.ts';
+import { byStage } from '../src/inject.ts';
 import { recordingRoot } from '../src/testing.ts';
 
-const floatsOf = (recording: ReturnType<typeof recordingRoot>, buffer: GPUBuffer) => [
-  ...new Float32Array(recording.bytes(buffer).slice().buffer),
-];
-
 describe('history', () => {
-  it('lands a write at the next record, setting the state before it aside', () => {
-    const recording = recordingRoot();
-    const { root } = recording;
-    const state = history.create(root, d.arrayOf(d.f32, 2), { initial: [1, 2] });
-    const now = () => floatsOf(recording, root.unwrap(state.current));
-    const then = () => floatsOf(recording, root.unwrap(state.previous));
-    const loop = frames.create(root, (frame) => state.record(frame));
-    const frame = () => loop.run(0);
-
-    expect([now(), then()]).toEqual([
-      [1, 2],
-      [1, 2],
-    ]);
-
-    state.write([3, 4]);
-    expect(now()).toEqual([1, 2]);
-    frame();
-    expect([now(), then()]).toEqual([
-      [3, 4],
-      [1, 2],
-    ]);
-
-    // A frame without a write keeps the state, which is then last frame's too.
-    frame();
-    expect([now(), then()]).toEqual([
-      [3, 4],
-      [3, 4],
-    ]);
-  });
-
-  it('copies last frame aside before landing the write, and only copies when nothing was written', () => {
-    const recording = recordingRoot();
-    const { root, log } = recording;
-    const state = history.create(root, d.vec4f, { usage: 'uniform' });
-    const copies = () => log.events.filter((event) => event === 'copy-buffer').length;
-
-    frames
-      .create(root, (frame) => {
-        state.record(frame);
-        expect(copies()).toBe(1);
-        state.write(d.vec4f(1));
-        state.record(frame);
-        expect(copies()).toBe(2);
-      })
-      .run(0);
-  });
-
-  it('keeps what an early submit sent, and retries what a failed frame dropped', () => {
-    const recording = recordingRoot();
-    const { root } = recording;
-    const state = history.create(root, d.f32, { usage: 'uniform' });
-    const now = () => floatsOf(recording, root.unwrap(state.current))[0];
-    let failing = true;
-    const loop = frames.create(root, (frame) => {
-      state.record(frame);
-      if (!failing) return;
-      state.write(2);
-      state.record(frame); // its encoder still reads the first write
-      frame.submit();
-      expect(now()).toBe(1);
-      state.record(frame);
-      throw new Error('frame');
-    });
-
-    state.write(1);
-    expect(() => loop.run(0)).toThrow('frame');
-    expect(now()).toBe(1);
-    failing = false;
-    loop.run(0);
-    expect(now()).toBe(2);
-  });
-
-  it('keeps a write made after record out of the recorded frame, and allocates nothing for it', () => {
-    const recording = recordingRoot();
-    const { root, log } = recording;
-    const state = history.create(root, d.u32, { usage: 'uniform' });
-    const u32 = (buffer: TgpuBuffer<d.U32>) => new Uint32Array(recording.bytes(buffer).buffer)[0];
-    const values = () => [u32(state.current), u32(state.previous)];
-    let late: number | undefined = 2;
-    const loop = frames.create(root, (frame) => {
-      state.record(frame);
-      if (late !== undefined) state.write(late);
-    });
-    state.write(1);
-    loop.run(0);
-    expect(values()).toEqual([1, 0]);
-
-    const before = log.counts();
-    late = undefined;
-    loop.run(0);
-    expect(values()).toEqual([2, 1]);
-    expect(log.counts()).toEqual(before);
-  });
-
-  it('retries a discarded manual copy and keeps later writes pending across submission', () => {
-    const recording = recordingRoot();
-    const { root } = recording;
-    const state = history.create(root, d.f32, { initial: 1 });
-    const host = frames.manual();
-    const values = () =>
-      [state.current, state.previous].map((buffer) => floatsOf(recording, root.unwrap(buffer))[0]);
-    expect(root.unwrap(state.current)).not.toBe(root.unwrap(state.previous));
-    state.write(2);
-    const dropped = host.begin(root.createCommandEncoder(), 0);
-    state.record(dropped);
-    host.settle(dropped, 'discarded');
-    expect(values()).toEqual([1, 1]);
-
-    const retry = host.begin(root.createCommandEncoder(), 0);
-    state.record(retry);
-    state.write(3);
-    retry.encoder.submit();
-    host.settle(retry, 'submitted');
-    expect(values()).toEqual([2, 1]);
-
-    const encoder = root.createCommandEncoder();
-    state.record(encoder);
-    encoder.submit();
-    expect(values()).toEqual([3, 2]);
-    const next = root.createCommandEncoder();
-    const start = recording.log.events.length;
-    state.record(next);
-    next.submit();
-    expect(
-      recording.log.events.slice(start).filter((event) => event === 'copy-buffer'),
-    ).toHaveLength(1);
-    expect(values()).toEqual([3, 3]);
-  });
-
-  it('uploads halves padded to the buffer, alone and in an array', () => {
-    const recording = recordingRoot({ features: ['shader-f16'] });
-    const { root } = recording;
-    const half = history.create(root, d.f16);
-    const halves = history.create(root, d.arrayOf(d.f16, 3));
-    half.write(1);
-    halves.write([1, 2, 3]);
-    frames
-      .create(root, (frame) => {
-        half.record(frame);
-        halves.record(frame);
-      })
-      .run(0);
-
-    // 1, 2 and 3 as halves
-    const now = (buffer: TgpuBuffer<d.AnyWgslData>) =>
-      [...new Uint16Array(recording.bytes(buffer).slice().buffer)].slice(
-        0,
-        d.sizeOf(buffer.dataType) / 2,
-      );
-    expect([now(half.current), now(halves.current)]).toEqual([[0x3c00], [0x3c00, 0x4000, 0x4200]]);
-  });
-
-  it('types a uniform history only with the usage that makes one', () => {
+  it('fills an accessor with a buffer now, and with last frame’s in code `previously` compiled', () => {
     const { root } = recordingRoot();
-    // @ts-expect-error a uniform history names its usage
-    history.create<typeof d.u32, 'uniform'>(root, d.u32);
-    const options: history.Options<typeof d.u32, 'uniform'> = {};
-    // @ts-expect-error the options type cannot leave the usage out either
-    history.create(root, d.u32, options);
-    expectTypeOf(history.create(root, d.u32, { usage: 'uniform' })).toEqualTypeOf<
-      history.History<typeof d.u32, 'uniform'>
-    >();
-    expectTypeOf(history.create(root, d.u32)).toEqualTypeOf<history.History<typeof d.u32>>();
-  });
-
-  it('fills an accessor with the state now, and with last frame’s in code `previously` compiled', () => {
-    const { root } = recordingRoot();
-    const state = history.create(root, d.arrayOf(d.f32, 4));
+    const now = root.createBuffer(d.arrayOf(d.f32, 4)).$usage('storage');
+    const before = root.createBuffer(d.arrayOf(d.f32, 4)).$usage('storage');
     const values = tgpu.accessor(d.arrayOf(d.f32, 4));
     const out = root.createMutable(d.f32);
 
@@ -198,7 +30,7 @@ describe('history', () => {
       return d.vec4f(1);
     });
 
-    const cfg = root.with(values, state.reading);
+    const cfg = root.with(values, history.temporal(byStage(now), byStage(before)));
     const compute = tgpu.resolve([cfg.createComputePipeline({ compute: kernel })]);
     const render = tgpu.resolve([
       cfg.createRenderPipeline({ vertex, fragment, targets: { format: 'rgba8unorm' } }),
@@ -266,7 +98,8 @@ describe('history', () => {
 
   it('leaves code without `previously` reading the state now only', () => {
     const { root } = recordingRoot();
-    const state = history.create(root, d.f32, { usage: 'uniform' });
+    const now = root.createUniform(d.f32);
+    const before = root.createUniform(d.f32);
     const value = tgpu.accessor(d.f32);
     const out = root.createMutable(d.f32);
     const kernel = tgpu.computeFn({ workgroupSize: [1] })(() => {
@@ -275,29 +108,20 @@ describe('history', () => {
     });
 
     const wgsl = tgpu.resolve([
-      root.with(value, state.reading).createComputePipeline({ compute: kernel }),
+      root.with(value, history.temporal(now, before)).createComputePipeline({ compute: kernel }),
     ]);
     expect(wgsl.match(/var<uniform>/g)).toHaveLength(1);
   });
 });
 
-it('keeps the first snapshot across frame views and copies every time on a bare encoder', () => {
-  const recording = recordingRoot();
-  const { root } = recording;
-  using state = history.create(root, d.f32, { initial: 1 });
-  state.write(5);
-  frames
-    .create(root, (frame) => {
-      state.record(frame);
-      state.record(frame.with({ dt: 0 }));
-    })
-    .run(0);
-  expect(floatsOf(recording, root.unwrap(state.previous))).toEqual([1]);
-  expect(floatsOf(recording, root.unwrap(state.current))).toEqual([5]);
-  const encoder = root.createCommandEncoder();
-  const before = recording.log.events.length;
-  state.record(encoder);
-  state.record(encoder);
-  encoder.submit();
-  expect(recording.log.events.slice(before).filter((e) => e === 'copy-buffer')).toHaveLength(2);
+it('holds the last picture until a reset or a resize', () => {
+  const { root } = recordingRoot();
+  const size = { width: 4, height: 4 };
+  const picture = history.texture(root, size, { format: 'rgba8unorm', sampled: true });
+  expect([picture.turn(), picture.turn()]).toEqual([false, true]);
+  picture.reset();
+  expect([picture.turn(), picture.turn()]).toEqual([false, true]);
+  size.width++;
+  expect([picture.turn(), picture.turn()]).toEqual([false, true]);
+  expect(picture.count).toBe(6);
 });

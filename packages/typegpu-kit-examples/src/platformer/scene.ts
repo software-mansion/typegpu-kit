@@ -4,13 +4,13 @@ import {
   clock,
   finish,
   passes,
-  pipelines,
   targets,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import { clamp } from 'math';
-import { d, type TgpuRoot } from 'typegpu';
+import { d } from 'typegpu';
 import { createPlatformer, STEP, type Score } from './game.ts';
 import { MAP, parseLevel } from './level.ts';
 import { createAvatar } from './avatar.ts';
@@ -42,7 +42,7 @@ export interface SceneOptions {
  * a desk lamp at full resolution. Coins and critters are listed on the GPU, and dust and sparkles
  * are particles.
  */
-export async function createScene(root: TgpuRoot, surface: Surface, options: SceneOptions = {}) {
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions = {}) {
   const { map = MAP, onScore = () => {} } = options;
   const level = parseLevel(map);
 
@@ -65,7 +65,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
 
   const time = root.createUniform(d.f32);
   const sim = clock.fixedStep({ step: STEP, maxSteps: MAX_STEPS });
-  const scheduler = coroutines.create();
+  const scheduler = root.add(coroutines.create());
 
   const scenery = createScenery(root, time, level);
   const avatar = createAvatar(root, { time });
@@ -78,20 +78,20 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     avatar,
     dust: effects.dust,
   });
-  const drawn = [
-    scene.add(scenery.drawing),
-    scene.add(coins.drawing),
-    scene.add(critters.drawing),
-    scene.add(effects.dust.drawing),
-    scene.add(effects.sparks.drawing),
-    scene.add(avatar.drawing),
-  ];
+  scene.add(
+    scenery.drawing,
+    coins.drawing,
+    critters.drawing,
+    effects.dust.drawing,
+    effects.sparks.drawing,
+    avatar.drawing,
+  );
 
   // The paper is already in display colour space, so skip tone mapping and encoding
   const sheet = targets.create(root, surface, { color: { format: 'rgba8unorm', sampled: true } });
   const print = passes.create(root, { color: sheet.color });
   const paper = createPaper(root, { art: art.color, size: pixels });
-  const printed = [print.add(paper.drawing)];
+  print.add(paper.drawing);
   const final = finish.create(root, {
     format: surface.format,
     source: sheet.color,
@@ -100,7 +100,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     settings: { vignette: 0.18, dither: 0 },
   });
 
-  await pipelines.compile([scene, coins, critters, effects, paper, print, final]);
+  await root.compile();
 
   let score = '';
   const game = createPlatformer(level, { coins, critters, effects, sim }, (state) => {
@@ -145,12 +145,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
         input.jump = held;
       }
       time.write(frame.time);
-      scheduler.run(frame);
-      art.fit();
-      sheet.fit();
-
-      coins.table.flush();
-      critters.table.flush();
+      scheduler.run(frame.dt);
 
       const compute = frame.encoder.beginComputePass();
       game.update(frame, compute);
@@ -169,15 +164,10 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       view.goal.y = clamp(hero.position[1] + ABOVE, VIEW / 2, level.height - VIEW / 2);
       view.update(frame.dt);
 
-      scene.record(frame, drawn);
+      scene.record(frame);
       paper.record(frame);
-      print.record(frame, printed);
+      print.record(frame);
       final.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      scheduler.destroy();
-      for (const made of [art, scenery, coins, critters, effects, sheet, paper]) made.destroy();
     },
   };
 }

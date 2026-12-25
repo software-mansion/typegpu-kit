@@ -1,20 +1,17 @@
 /**
- * This module captures meshes into an atlas and draws them as camera-facing cards. Each card
- * samples views near the camera direction and receives lighting and shadows like a mesh.
+ * This module captures a model into an atlas and draws it as a camera-facing card, a level of
+ * detail for the distance. Each card samples views near the camera direction and receives lighting
+ * and shadows like a mesh.
  *
  * @module
- * @injects definition the atlas that `Impostor` and kinds made by `define` read, for a renderer
- * piped `atlas.inject(sampling)`
- * @binds 1 storage: the subject's sphere, in the impostors' renderer's pipelines
- * @binds 1 storage: the kind's device rows, where its surface reads the captured `phase`, beside
- * the host rows its transform reads
- * @owns 5 textures, 3 buffers, 1 or 2 samplers, 5 to 8 pipelines, mipmaps, instances with `cards`:
- * the atlas's colours
- * and its normals with depth, the multisampled targets that draw them, the subject's sphere, the
- * extents it is fitted from and its pieces; the atlas's sampler, and the pool's the first time a
+ * @binds 1 uniform: the subject's sphere, in the vertex and fragment stages of a renderer that draws
+ * cards, beside the atlas's 2 textures and sampler
+ * @owns 5 textures, 3 buffers, 1 or 2 samplers, 5 to 8 pipelines, mipmaps, a bind group: the atlas's
+ * colours and its normals with depth, the multisampled targets that draw them, the subject's sphere,
+ * the extents it is fitted from and its pieces; the atlas's sampler, and the pool's the first time a
  * capture binds its textures; four kernels that fit the sphere, a pipeline for each look of the
  * subject's meshes, one-sided or two-sided, masked or not, that capture it; the mipmaps of each
- * atlas texture
+ * atlas texture; the group a card binds
  * @records `atlas.record(frame)` once while loading, after what moves the subject's poses and
  * before the passes that draw the atlas
  */
@@ -24,9 +21,8 @@ import * as mipmaps from '../mipmaps.ts';
 import * as passes from '../passes.ts';
 
 import { encoderOf, type Frame } from '../frames.ts';
-import { unfilled, type Inject } from '../inject.ts';
-import type { AnyTableDef, List, Props, RowOf, Rows } from '../table.ts';
-import type { Draws } from '../lists.ts';
+import { type Inject } from '../inject.ts';
+import { meshes } from '../geometry/index.ts';
 import {
   d,
   std,
@@ -35,60 +31,45 @@ import {
   type TgpuRenderPipeline,
   type TgpuRoot,
 } from 'typegpu';
-import {
-  define as defineInstances,
-  from,
-  type Borrowed,
-  type RendererOptions,
-  Placement,
-  rotate,
-  Sphere,
-  type InstanceOf,
-  type Kind,
-  type KindOptions as InstanceKindOptions,
-  type Moved,
-  Covered,
-  type Pixel,
-  type Vertex,
-} from './instances.ts';
+import { rotate } from './instances.ts';
 import { mappedNormal, masked, matte, textured } from './materials.ts';
 import {
-  source as geometryOf,
-  type Geometry,
   boundsOf,
+  colorAt,
+  Placement,
   uv1At,
   vertexAt,
-  type Mesh,
+  type MeshData,
   type MeshPool,
   type Model,
-  type ModelData,
+  type Surface,
 } from './meshPool.ts';
 import * as pipelines from '../pipelines.ts';
 import { ordered, unordered } from './ordered.ts';
-import { Material, Point, octEncode, octDecode } from './shading.ts';
+import { Material, Point, Shaded, octEncode, octDecode } from './shading.ts';
 import { skinned, skinnedPosition, type Id, type Poses } from './poses.ts';
 
 type Triple = readonly [number, number, number];
 
 /**
- * This piece places a mesh within the captured subject and sets the colour multiplied by its
+ * This piece places a model within the captured subject and sets the colour multiplied by its
  * textures.
  */
 export interface Piece {
-  /** Selects a mesh from the pool supplied to the capture. */
-  readonly mesh: Mesh;
-  /** Sets the mesh origin in subject space. Default `[0, 0, 0]`. */
+  /** Selects a model from the pool supplied to the capture. */
+  readonly model: Model;
+  /** Sets the model origin in subject space. Default `[0, 0, 0]`. */
   readonly position?: Triple;
   /**
-   * Rotates the mesh with unit quaternion `[x, y, z, w]`. Default `[0, 0, 0, 1]`, the identity
+   * Rotates the model with unit quaternion `[x, y, z, w]`. Default `[0, 0, 0, 1]`, the identity
    * rotation.
    */
   readonly rotation?: readonly [number, number, number, number];
-  /** Scales the mesh before rotation, with one factor or one per axis. Default 1. */
+  /** Scales the model before rotation, with one factor or one per axis. Default 1. */
   readonly scale?: number | Triple;
   /**
-   * Sets the mesh colour in linear colour space. Default the mesh material colour, which is
-   * white for shapes.
+   * Sets the colour of every mesh in linear colour space. Default each mesh's own, which is white
+   * for shapes.
    */
   readonly color?: Triple;
   /**
@@ -100,11 +81,6 @@ export interface Piece {
 }
 
 export interface Options {
-  /**
-   * Selects the card mesh the atlas draws on: `impostors.CARD` added to the same pool. Atlases
-   * share one card.
-   */
-  readonly card: Mesh;
   /**
    * Supplies the poses selected by pieces. Animate them before `record`, in the same encoder or
    * one submitted earlier. Default none.
@@ -122,6 +98,8 @@ export interface Options {
    * or the side, such as trees. A value of false captures the full sphere. Default `true`.
    */
   readonly hemisphere?: boolean;
+  /** Sets how rough a card shades, from 0 to 1, as the atlas captures colour alone. Default 1. */
+  readonly roughness?: number;
 }
 
 /**
@@ -132,17 +110,17 @@ export interface Options {
  */
 export type Sampling = 'nearest' | 'blended' | 'parallax';
 
-/** This atlas stores the captured views used by `Impostor` or a kind created with `define`. */
+/** This atlas holds the captured views of a subject and the card that shows them. */
 export interface Atlas extends Disposable {
-  /** Borrows the card range to match the draw command. */
-  readonly geometry: Geometry;
+  /** Shows the captured subject on a card. Draw it from a distance on with `pool.lod`. */
+  readonly model: Model;
   initAsync(compile?: pipelines.Compile): Promise<void>;
   /** Gives the number of views per side of the grid. */
   readonly views: number;
   /** Gives the width and height of each view in texels. */
   readonly size: number;
   /**
-   * Gives the captured phase count. Each instance selects one with its zero-based `phase` field.
+   * Gives the captured phase count. A renderer's `phase` selects one per instance, from 0.
    */
   readonly phases: number;
   /**
@@ -151,11 +129,6 @@ export interface Atlas extends Disposable {
    * poses or textures change.
    */
   record(target: Frame | TgpuCommandEncoder): void;
-  /**
-   * Fills atlas resources for pipelines using `Impostor` or a kind made by `define`, read with
-   * `sampling`. Default `'blended'`.
-   */
-  inject(sampling?: Sampling): Inject;
   /** Destroys the atlas textures, the capture targets and the buffers. */
   destroy(): void;
 }
@@ -165,32 +138,6 @@ const MSAA = 4;
 const LAG = 12;
 /** Threads per workgroup that fit the subject's sphere. */
 const FIT = 64;
-const SAMPLINGS: readonly Sampling[] = ['nearest', 'blended', 'parallax'];
-
-/**
- * This model is the card every atlas draws on: add it to the pool once, with
- * `pool.add(impostors.CARD).meshes[0]`, give the mesh to each `create` and instances of it to the
- * cards. Count it in the pool's room, as in `meshPool.roomFor([horse, impostors.CARD])`.
- */
-export const CARD: ModelData = Object.freeze({
-  meshes: [
-    {
-      positions: new Float32Array([-0.5, 0, 0.5, 0.5, 0, 0.5, -0.5, 0, -0.5, 0.5, 0, -0.5]),
-      normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]),
-      uvs: new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]),
-      indices: new Uint32Array([0, 1, 3, 0, 3, 2]),
-      material: {
-        color: [1, 1, 1, 1] as const,
-        roughness: 1,
-        metallic: 0,
-        emission: [0, 0, 0] as const,
-        textures: {},
-      },
-    },
-  ],
-  images: [],
-});
-
 const oneLayer = (layer: number) => ({
   baseMipLevel: 0,
   mipLevelCount: 1,
@@ -198,15 +145,24 @@ const oneLayer = (layer: number) => ({
   arrayLayerCount: 1,
 });
 
-const missing = unfilled("an impostor's atlas", 'atlas', 'an `impostors.create`');
-const albedoAtlas = tgpu.accessor(d.texture2dArray(d.f32), missing);
-const normalAtlas = tgpu.accessor(d.texture2dArray(d.f32), missing);
-const atlasSampler = tgpu.accessor(d.sampler(), missing);
-const Subject = d.struct({ center: d.vec3f, radius: d.f32, half: d.vec3f });
-const subjectShape = tgpu.accessor(Subject, missing);
-const views = tgpu.accessor(d.u32, missing);
-const phases = tgpu.accessor(d.u32, missing);
-const hemispheric = tgpu.slot(true);
+const Subject = d.struct({
+  center: d.vec3f,
+  radius: d.f32,
+  half: d.vec3f,
+  views: d.u32,
+  phases: d.u32,
+  hemisphere: d.u32,
+});
+/** Binds the atlas a card shows, so every card draws through one pipeline. */
+const atlasLayout = tgpu
+  .bindGroupLayout({
+    albedo: { texture: d.texture2dArray(d.f32) },
+    normals: { texture: d.texture2dArray(d.f32) },
+    filtering: { sampler: 'filtering' },
+    subject: { uniform: Subject },
+  })
+  .$name('atlas');
+const subjectShape = tgpu.accessor(Subject, () => atlasLayout.$.subject);
 const blending = tgpu.slot(true);
 const refining = tgpu.slot(false);
 const twoSided = tgpu.slot(false);
@@ -232,7 +188,7 @@ const basisOf = (direction: d.v3f) => {
  */
 const encode = (direction: d.v3f) => {
   'use gpu';
-  if (hemispheric.$) {
+  if (subjectShape.$.hemisphere !== 0) {
     const above = d.vec3f(direction.x, std.max(direction.y, 0), direction.z);
     const n = above / std.max(std.abs(above.x) + above.y + std.abs(above.z), 1e-6);
     return d.vec2f(n.x + n.z, n.z - n.x) * 0.5 + 0.5;
@@ -243,7 +199,7 @@ const encode = (direction: d.v3f) => {
 const decode = (uv: d.v2f) => {
   'use gpu';
   const f = uv * 2 - 1;
-  if (hemispheric.$) {
+  if (subjectShape.$.hemisphere !== 0) {
     const x = (f.x - f.y) * 0.5;
     const z = (f.x + f.y) * 0.5;
     return std.normalize(d.vec3f(x, 1 - std.abs(x) - std.abs(z), z));
@@ -253,14 +209,14 @@ const decode = (uv: d.v2f) => {
 
 const directionOf = (cell: d.v2f) => {
   'use gpu';
-  return decode(cell / d.f32(views.$ - 1));
+  return decode(cell / d.f32(subjectShape.$.views - 1));
 };
 
-const layerOf = (cell: d.v2f, phase: number) => {
+const layerOf = (cell: d.v2f, shot: number) => {
   'use gpu';
   return (
-    std.min(d.u32(phase), phases.$ - 1) * views.$ * views.$ +
-    d.u32(cell.y) * views.$ +
+    std.min(d.u32(shot), subjectShape.$.phases - 1) * subjectShape.$.views * subjectShape.$.views +
+    d.u32(cell.y) * subjectShape.$.views +
     d.u32(cell.x)
   );
 };
@@ -269,12 +225,12 @@ const Views = d.struct({ cells: d.arrayOf(d.vec2f, 3), weights: d.vec3f });
 
 const nearestTo = (direction: d.v3f) => {
   'use gpu';
-  return std.round(encode(direction) * d.f32(views.$ - 1));
+  return std.round(encode(direction) * d.f32(subjectShape.$.views - 1));
 };
 
 const viewsAround = (direction: d.v3f) => {
   'use gpu';
-  const last = d.f32(views.$ - 1);
+  const last = d.f32(subjectShape.$.views - 1);
   const grid = encode(direction) * last;
   const cell = std.min(std.floor(grid), d.vec2f(last - 1));
   const f = grid - cell;
@@ -302,13 +258,27 @@ const inView = (point: d.v3f, direction: d.v3f, basis: d.Infer<typeof Basis>, ra
 
 const probe = (uv: d.v2f, layer: number, dx: d.v2f, dy: d.v2f) => {
   'use gpu';
-  const covered = std.textureSampleGrad(albedoAtlas.$, atlasSampler.$, uv, layer, dx, dy).a;
-  const kept = std.textureSampleGrad(normalAtlas.$, atlasSampler.$, uv, layer, dx, dy).a;
+  const covered = std.textureSampleGrad(
+    atlasLayout.$.albedo,
+    atlasLayout.$.filtering,
+    uv,
+    layer,
+    dx,
+    dy,
+  ).a;
+  const kept = std.textureSampleGrad(
+    atlasLayout.$.normals,
+    atlasLayout.$.filtering,
+    uv,
+    layer,
+    dx,
+    dy,
+  ).a;
   const depth = kept / std.max(covered, 1e-4);
   return d.vec2f(std.select(0, (0.5 - depth) * 2 * subjectShape.$.radius, covered > 0.01), covered);
 };
 
-/** What a view shows along a ray, and how much of the pixel it covers, as `coveredIn` finds. */
+/** What a view shows along a ray, and how much of the pixel it covers. */
 const Seen = d.struct({ color: d.vec4f, shape: d.vec4f, at: d.vec3f, covered: d.f32 });
 
 /** Where a ray crosses a view's middle plane, in that view's atlas layer. */
@@ -321,7 +291,7 @@ const Crossing = d.struct({
   layer: d.u32,
 });
 
-const crossingOf = (cell: d.v2f, start: d.v3f, ray: d.v3f, phase: number) => {
+const crossingOf = (cell: d.v2f, start: d.v3f, ray: d.v3f, shot: number) => {
   'use gpu';
   const direction = directionOf(cell);
   const basis = basisOf(direction);
@@ -330,23 +300,13 @@ const crossingOf = (cell: d.v2f, start: d.v3f, ray: d.v3f, phase: number) => {
   const facing = std.min(std.dot(ray, direction), -1e-3);
   const at = start - ray * (height / facing);
   const middle = inView(at, direction, basis, subjectShape.$.radius).xy;
-  return Crossing({ direction, basis, facing, middle, layer: layerOf(cell, phase) });
+  return Crossing({ direction, basis, facing, middle, layer: layerOf(cell, shot) });
 };
 
-/** How much of the pixel a view covers where the ray crosses its middle plane. */
-const coveredIn = (cell: d.v2f, start: d.v3f, ray: d.v3f, phase: number) => {
-  'use gpu';
-  const crossing = crossingOf(cell, start, ray, phase);
-  const middle = crossing.middle;
-  const dx = std.dpdx(middle);
-  const dy = std.dpdy(middle);
-  return std.textureSampleGrad(albedoAtlas.$, atlasSampler.$, middle, crossing.layer, dx, dy).a;
-};
-
-const seenIn = (cell: d.v2f, start: d.v3f, ray: d.v3f, phase: number) => {
+const seenIn = (cell: d.v2f, start: d.v3f, ray: d.v3f, shot: number) => {
   'use gpu';
   const radius = subjectShape.$.radius;
-  const crossing = crossingOf(cell, start, ray, phase);
+  const crossing = crossingOf(cell, start, ray, shot);
   const basis = crossing.basis;
   const middle = crossing.middle;
   const layer = crossing.layer;
@@ -369,13 +329,31 @@ const seenIn = (cell: d.v2f, start: d.v3f, ray: d.v3f, phase: number) => {
     uv = middle + shift * std.clamp(met, -radius, radius);
   }
 
-  const color = std.textureSampleGrad(albedoAtlas.$, atlasSampler.$, uv, layer, dx, dy);
-  const shape = std.textureSampleGrad(normalAtlas.$, atlasSampler.$, uv, layer, dx, dy);
+  const color = std.textureSampleGrad(
+    atlasLayout.$.albedo,
+    atlasLayout.$.filtering,
+    uv,
+    layer,
+    dx,
+    dy,
+  );
+  const shape = std.textureSampleGrad(
+    atlasLayout.$.normals,
+    atlasLayout.$.filtering,
+    uv,
+    layer,
+    dx,
+    dy,
+  );
 
   const across = (uv - 0.5) * (2 * radius);
   const depth = (0.5 - shape.a / std.max(color.a, 1e-4)) * (2 * radius);
   const at = basis.right * across.x - basis.up * across.y + crossing.direction * depth;
   if (!refining.$) covered = color.a;
+  // Smaller mips average thin leaves below the cutoff, so raise coverage by a quarter a level
+  const texels = d.f32(std.textureDimensions(atlasLayout.$.albedo).x);
+  const level = std.max(std.log2(std.max(std.length(dx), std.length(dy)) * texels), 0);
+  covered *= 1 + level * 0.25;
   return Seen({ color, shape, at, covered });
 };
 
@@ -383,8 +361,6 @@ const unplace = (v: d.v3f, rotation: d.v4f, scale: d.v3f) => {
   'use gpu';
   return rotate(d.vec4f(rotation.xyz * -1, rotation.w), v) / scale;
 };
-
-type Placed = { position: d.v3f; rotation: d.v4f; scale: d.v3f };
 
 /** Where a pixel's ray enters the subject's frame, its direction there and the card's view. */
 const Sight = d.struct({ start: d.vec3f, ray: d.vec3f, toward: d.vec3f });
@@ -412,262 +388,116 @@ const towardsFrom = (impostor: Placement, local: d.v3f) => {
   return std.normalize(unplace(back, impostor.rotation, impostor.scale));
 };
 
-export interface KindOptions<H extends Props = {}, D extends Props = {}, M extends Moved = 'host'> {
-  /** Adds CPU-written fields, as in `instances.define`. Default none. */
-  readonly host?: NonNullable<InstanceKindOptions<H, D, M>['host']> & { readonly phase?: never };
-  /** Adds kernel-written fields beside the built-in `phase` field. Default none. */
-  readonly device?: NonNullable<InstanceKindOptions<H, D, M>['device']> & {
-    readonly phase?: never;
-  };
-  /**
-   * Selects who writes position, rotation and scale, as in `instances.define`. Default `'host'`.
-   */
-  readonly transform?: M;
-  /**
-   * Returns the card's transform from custom data, such as a simulation buffer, as in
-   * `instances.define`. The card faces the camera from it and its sphere follows it. Default the
-   * card's `position`, `rotation` and `scale`.
-   * @gpu
-   */
-  readonly place?: (impostor: InstanceOf<H, D & { phase: d.U32 }, M>) => Placement;
-  /** Hides the card in every pass, as in `instances.define`. Default always shown. @gpu */
-  readonly visible?: (impostor: InstanceOf<H, D & { phase: d.U32 }, M>) => boolean;
-}
+/**
+ * Returns the phase the card of the instance at `row` shows, 0 by default. Fill it for one renderer:
+ * `renderer().pipe((cfg) => cfg.with(impostors.phase, phaseOf))`.
+ */
+export const phase = /* @__PURE__ */ tgpu.slot<(row: number) => number>((_row) => {
+  'use gpu';
+  return 0;
+});
 
-type Phased = {
-  /** Holds the captured phase the instance shows, from 0. */
-  phase: d.U32;
+/** Shows the atlas its group binds. One surface serves every atlas, so they share pipelines. */
+const card: Surface = {
+  // Project the subject box corners onto a camera-facing plane through its centre to size the card
+  deform: (vertex, impostor, row) => {
+    'use gpu';
+    const shape = subjectShape.$;
+    const toward = towardsCamera(impostor);
+    const basis = basisOf(toward);
+    let low = d.vec2f(3.4e38);
+    let high = d.vec2f(-3.4e38);
+    for (let corner = d.u32(0); corner < 8; corner++) {
+      const offset = shape.half * cornerOf(corner);
+      const back = towardsFrom(impostor, shape.center + offset);
+      const crossing =
+        offset - back * (std.dot(offset, toward) / std.max(std.dot(back, toward), 1e-3));
+      const at = d.vec2f(std.dot(crossing, basis.right), std.dot(crossing, basis.up));
+      low = std.min(low, at);
+      high = std.max(high, at);
+    }
+    const at = std.mix(low, high, vertex.uv);
+    // A phase can take the kind a few reads, so find it once a corner
+    return meshes.Vertex({
+      position: shape.center + basis.right * at.x + basis.up * at.y,
+      normal: vertex.normal,
+      uv: d.vec2f(d.f32(phase.$(row)), 0),
+    });
+  },
+
+  show: (point, impostor, base) => {
+    'use gpu';
+    const shot = d.u32(point.uv.x + 0.5);
+    const rotation = impostor.rotation;
+    const scale = impostor.scale;
+    const sight = sightOf(impostor, point);
+    const start = sight.start;
+    const ray = sight.ray;
+    const toward = sight.toward;
+
+    let color = d.vec4f();
+    let encoded = d.vec4f();
+    let shown = d.vec3f();
+    let coverage = d.f32();
+    if (blending.$) {
+      const around = viewsAround(toward);
+      for (const k of tgpu.unroll([0, 1, 2])) {
+        const seen = seenIn(around.cells[k], start, ray, shot);
+        const weight = around.weights[k];
+        color += seen.color * weight;
+        encoded += seen.shape * weight;
+        shown += seen.at * (seen.color.a * weight);
+        coverage += seen.covered * weight;
+      }
+    } else {
+      const seen = seenIn(nearestTo(toward), start, ray, shot);
+      color = d.vec4f(seen.color);
+      encoded = d.vec4f(seen.shape);
+      shown = seen.at * seen.color.a;
+      coverage = seen.covered;
+    }
+
+    const kept = std.max(color.a, 1e-4);
+    const local = (encoded.xyz / kept) * 2 - 1;
+    const normal = std.normalize(rotate(rotation, local / scale));
+
+    const material = Material(base);
+    material.color = base.color * (color.rgb / kept);
+    let position =
+      impostor.position + rotate(rotation, (subjectShape.$.center + shown / kept) * scale);
+    if (passes.biased.$) {
+      // Views of a point disagree on its depth by a few texels, so a card casts that far behind
+      // what it shows and doesn't shadow itself
+      const texel =
+        (2 * subjectShape.$.radius) / d.f32(std.textureDimensions(atlasLayout.$.albedo).x);
+      const widest = std.max(std.max(std.abs(scale.x), std.abs(scale.y)), std.abs(scale.z));
+      position = position - point.view * (texel * widest * LAG);
+    }
+    const moved = Point(point);
+    moved.position = d.vec3f(position);
+    moved.normal = d.vec3f(normal);
+    return Shaded({ point: moved, material, coverage });
+  },
 };
 
 /**
- * Defines an instance kind that draws an atlas with custom host and device fields. Its device
- * fields include a zero-based `phase`, initially 0. Values beyond the captured range select the
- * last phase. Inject the atlas into the renderer. Instance colour multiplies atlas colour;
- * roughness, metallic and emission control shading as for a mesh.
+ * Reads the views around each card by `sampling`, `'blended'` without it.
  *
- * @param name a label for ids and WGSL, as `table.define` takes it
- * @returns a kind to give `instances.create` as `kind`
+ * @param sampling how many views a card mixes, and whether it uses their depth
+ * @returns a fill you pipe into the renderer
  */
-export function define<
-  N extends string,
-  H extends Props = {},
-  D extends Props = {},
-  M extends 'host' = 'host',
->(name: N, options?: KindOptions<H, D, M>): Kind<N, H, D & Phased, M>;
-export function define<
-  N extends string,
-  H extends Props = {},
-  D extends Props = {},
-  M extends Moved = Moved,
->(name: N, options: KindOptions<H, D, M> & { readonly transform: M }): Kind<N, H, D & Phased, M>;
-export function define<
-  N extends string,
-  H extends Props = {},
-  D extends Props = {},
-  M extends Moved = 'host',
->(name: N, options: KindOptions<H, D, M> = {}): Kind<N, H, D & Phased, M> {
-  const place = options.place as ((impostor: Placed) => Placement) | undefined;
-  const placementOf = (impostor: Placed) => {
-    'use gpu';
-    if (place !== undefined) return Placement(place(impostor));
-    return Placement({
-      rotation: impostor.rotation,
-      position: impostor.position,
-      scale: impostor.scale,
-    });
-  };
-  const hooks = cardHooks(placementOf, (row: Placed & { phase: number }) => {
-    'use gpu';
-    return row.phase;
-  });
-  // The merge preserves base fields that generic conditional types cannot establish
-  return defineInstances<N, H, D & Phased, M>(name, {
-    ...options,
-    ...hooks,
-    device: { ...options.device, phase: d.u32 },
-  } as unknown as InstanceKindOptions<H, D & Phased, M> & { readonly transform: M });
-}
+export const sampled =
+  (sampling: Sampling): Inject =>
+  (cfg) =>
+    cfg.with(blending, sampling !== 'nearest').with(refining, sampling === 'parallax');
 
-function cardHooks<I>(placementOf: (row: I) => Placement, phaseOf: (row: I) => number) {
-  return {
-    // Project the subject box corners onto a camera-facing plane through its centre to size the
-    // card
-    deform: (vertex: Vertex, row: I) => {
-      'use gpu';
-      const impostor = placementOf(row);
-      const shape = subjectShape.$;
-      const toward = towardsCamera(impostor);
-      const basis = basisOf(toward);
-      let low = d.vec2f(3.4e38);
-      let high = d.vec2f(-3.4e38);
-      for (let corner = d.u32(0); corner < 8; corner++) {
-        const offset = shape.half * cornerOf(corner);
-        const back = towardsFrom(impostor, shape.center + offset);
-        const crossing =
-          offset - back * (std.dot(offset, toward) / std.max(std.dot(back, toward), 1e-3));
-        const at = d.vec2f(std.dot(crossing, basis.right), std.dot(crossing, basis.up));
-        low = std.min(low, at);
-        high = std.max(high, at);
-      }
-      const at = std.mix(low, high, vertex.uv);
-      return shape.center + basis.right * at.x + basis.up * at.y;
-    },
-
-    // The surface and its coverage from one set of samples. Depth-only passes read both; colour
-    // passes discard by `coverage` first, then read the surface
-    '~covered': (pixel: Pixel<I>, base: Material) => {
-      'use gpu';
-      const point = pixel.point;
-      const row = pixel.instance;
-      const impostor = placementOf(row);
-      const rotation = impostor.rotation;
-      const scale = impostor.scale;
-      const sight = sightOf(impostor, point);
-      const start = sight.start;
-      const ray = sight.ray;
-      const toward = sight.toward;
-
-      let color = d.vec4f();
-      let encoded = d.vec4f();
-      let shown = d.vec3f();
-      let coverage = d.f32();
-      if (blending.$) {
-        const around = viewsAround(toward);
-        for (const k of tgpu.unroll([0, 1, 2])) {
-          const seen = seenIn(around.cells[k], start, ray, phaseOf(row));
-          const weight = around.weights[k];
-          color += seen.color * weight;
-          encoded += seen.shape * weight;
-          shown += seen.at * (seen.color.a * weight);
-          coverage += seen.covered * weight;
-        }
-      } else {
-        const seen = seenIn(nearestTo(toward), start, ray, phaseOf(row));
-        color = d.vec4f(seen.color);
-        encoded = d.vec4f(seen.shape);
-        shown = seen.at * seen.color.a;
-        coverage = seen.covered;
-      }
-
-      const kept = std.max(color.a, 1e-4);
-      const local = (encoded.xyz / kept) * 2 - 1;
-      const normal = std.normalize(rotate(rotation, local / scale));
-
-      const material = Material(base);
-      material.color = base.color * (color.rgb / kept);
-      let position =
-        impostor.position + rotate(rotation, (subjectShape.$.center + shown / kept) * scale);
-      if (passes.depthOnly.$) {
-        // Views of a point disagree on its depth by a few texels, so a card casts that far behind
-        // what it shows and doesn't shadow itself
-        const texel = (2 * subjectShape.$.radius) / d.f32(std.textureDimensions(albedoAtlas.$).x);
-        const widest = std.max(std.max(std.abs(scale.x), std.abs(scale.y)), std.abs(scale.z));
-        position = position - point.view * (texel * widest * LAG);
-      }
-      const moved = Point(point);
-      moved.position = d.vec3f(position);
-      moved.normal = d.vec3f(normal);
-      return Covered({ point: moved, material, coverage });
-    },
-
-    // The coverage alone, which colour passes discard by before the surface
-    coverage: (pixel: Pixel<I>) => {
-      'use gpu';
-      const row = pixel.instance;
-      const sight = sightOf(placementOf(row), pixel.point);
-      const start = sight.start;
-      const ray = sight.ray;
-      const toward = sight.toward;
-      if (blending.$) {
-        const around = viewsAround(toward);
-        let coverage = d.f32(0);
-        for (const k of tgpu.unroll([0, 1, 2])) {
-          coverage += coveredIn(around.cells[k], start, ray, phaseOf(row)) * around.weights[k];
-        }
-        return coverage;
-      }
-      return coveredIn(nearestTo(toward), start, ray, phaseOf(row));
-    },
-
-    bounds: (row: I, _base: Sphere) => {
-      'use gpu';
-      const impostor = placementOf(row);
-      const shape = subjectShape.$;
-      const scale = impostor.scale;
-      return Sphere({
-        center: impostor.position + rotate(impostor.rotation, shape.center * scale),
-        radius:
-          shape.radius * std.max(std.max(std.abs(scale.x), std.abs(scale.y)), std.abs(scale.z)),
-      });
-    },
-  };
-}
-
-export type CardsOptions<I> = RendererOptions & {
-  /** Supplies the card geometry and captured views. */
-  readonly atlas: Pick<Atlas, 'geometry' | 'inject'>;
-  /**
-   * Places a card in world space.
-   * @gpu
-   */
-  readonly place: (row: I) => Placement;
-  /**
-   * Selects the captured phase for a row. Default 0.
-   * @gpu
-   */
-  readonly phase?: (row: I) => number;
-  /**
-   * Tests whether to draw a card. Default true.
-   * @gpu
-   */
-  readonly visible?: (row: I) => boolean;
-  /** Selects how to combine atlas views. Default `'blended'`. */
-  readonly sampling?: Sampling;
-} & (
-    | {
-        /** Selects source slots with an indirect draw. Default none, which requires `list`. */
-        readonly draws: Draws;
-        readonly list?: never;
-      }
-    | {
-        /** Selects source slots in list order. Default none, which requires `draws`. */
-        readonly list: List;
-        readonly draws?: never;
-      }
-  );
-
-/**
- * Draws an atlas over borrowed rows. The list or indexed command selects the cards to show.
- *
- * @param rows the table rows that supply each card
- * @returns a renderer you destroy before releasing the atlas and rows
- */
-export function cards<T extends AnyTableDef>(
-  root: TgpuRoot,
-  rows: Rows<T>,
-  options: CardsOptions<RowOf<T>>,
-): Borrowed {
-  const {
-    atlas,
-    place,
-    sampling,
-    phase = () => {
-      'use gpu';
-      return d.u32(0);
-    },
-  } = options;
-  return from(root, rows, {
-    ...options,
-    geometry: atlas.geometry,
-    ...cardHooks(place, phase),
-  }).pipe(atlas.inject(sampling));
-}
-
-/**
- * This impostor kind stores its transform and material on the host and its `phase` on the
- * device.
- */
-export const Impostor = define('Impostor');
+/** A square whose uvs `deform` spreads over the subject. Atlases share its vertices in a pool. */
+const QUAD: Omit<MeshData, 'material'> = {
+  positions: new Float32Array([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0]),
+  normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]),
+  uvs: new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]),
+  indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+};
 
 const PieceData = d.struct({
   position: d.vec3f,
@@ -682,37 +512,27 @@ const PieceData = d.struct({
   posed: d.u32,
 });
 
-const piecesOf = (subject: Model | Mesh | readonly Piece[]): readonly Piece[] => {
-  if (Array.isArray(subject)) return subject as readonly Piece[];
-  if ('meshes' in subject) return subject.meshes.map((mesh) => ({ mesh }));
-  return [{ mesh: subject as Mesh }];
-};
-
 /**
  * Creates an atlas that `record` fills with views around `subject`. Each view stores textured
- * colour, coverage, normal and depth. A model is captured whole; a piece list places each mesh.
+ * colour, coverage, normal and depth. A model is captured whole; a piece list places several.
  * Back faces receive light from their side on double-sided meshes, and masked meshes apply their
  * alpha cutoff.
  *
- * Record after shape baking in the same encoder or an earlier submission. Wait for
- * `model.ready` to include model textures; otherwise, the views use untextured factors. Invalid
- * view counts or sizes, empty subjects, meshes or a card from another pool, invalid poses and
+ * Wait for `model.ready` to include model textures; otherwise, the views use untextured factors.
+ * Invalid view counts or sizes, empty subjects, meshes from another pool, invalid poses and
  * excess texture layers throw.
  *
- * @param pool the mesh pool that holds the subject and the card
- * @param subject a mesh, a model, or a list of pieces, each a mesh of `pool`
+ * @param pool the mesh pool that holds the subject and gains the card
+ * @param subject a model of `pool`, or a list of pieces that place several
  * @returns an atlas you record once and destroy
  */
 export function create(
   root: TgpuRoot,
   pool: MeshPool,
-  subject: Model | Mesh | readonly Piece[],
-  options: Options,
+  subject: Model | readonly Piece[],
+  options: Options = {},
 ): Atlas {
-  const { views: count = 12, size = 128, hemisphere = true } = options;
-  if (pool.meshes[options.card.index] !== options.card) {
-    throw new Error('The card must be `impostors.CARD` added to the pool supplied to create.');
-  }
+  const { views: count = 12, size = 128, hemisphere = true, roughness = 1 } = options;
   if (!Number.isInteger(count) || count < 2 || count > 16) {
     throw new RangeError(`An atlas has 2 to 16 views along each side, got ${count}.`);
   }
@@ -721,12 +541,12 @@ export function create(
       `An atlas's \`size\` is a power of two from 16 to 512 texels, got ${size}.`,
     );
   }
-  const pieces = piecesOf(subject);
-  if (pieces.length === 0) throw new Error('A capture needs at least one mesh.');
-  for (const { mesh } of pieces) {
-    if (pool.meshes[mesh.index] !== mesh)
-      throw new Error('A piece mesh must belong to the pool supplied to create.');
+  const placed: readonly Piece[] = 'meshes' in subject ? [{ model: subject }] : subject;
+  if (placed.length === 0) throw new Error('A capture needs at least one model.');
+  if (placed.some(({ model }) => pool.models[model.index] !== model)) {
+    throw new Error('A captured model must belong to the pool supplied to create.');
   }
+  const pieces = placed.flatMap((piece) => piece.model.meshes.map((mesh) => ({ ...piece, mesh })));
   const counts = pieces.flatMap(({ pose }) => (typeof pose === 'object' ? [pose.length] : []));
   const phaseCount = counts[0] ?? 1;
   if (phaseCount === 0 || counts.some((length) => length !== phaseCount)) {
@@ -765,7 +585,7 @@ export function create(
   const partBuffer = root
     .createBuffer(
       d.arrayOf(PieceData, pieces.length * phaseCount),
-      Array.from({ length: phaseCount }, (_, phase) =>
+      Array.from({ length: phaseCount }, (_, shot) =>
         pieces.map((piece) => {
           const { position = [0, 0, 0], rotation = [0, 0, 0, 1], scale = 1 } = piece;
           const sizes = typeof scale === 'number' ? [scale, scale, scale] : scale;
@@ -777,7 +597,7 @@ export function create(
             rotation: d.vec4f(...rotation),
             color: d.vec3f(...color),
             opacity: piece.mesh.material.opacity,
-            pose: (typeof piece.pose === 'object' ? piece.pose[phase] : piece.pose) ?? 0,
+            pose: (typeof piece.pose === 'object' ? piece.pose[shot] : piece.pose) ?? 0,
             vertices: piece.mesh.vertexCount,
             firstVertex: piece.mesh.baseVertex,
             posed: piece.pose === undefined ? 0 : 1,
@@ -786,7 +606,23 @@ export function create(
       ).flat(),
     )
     .$usage('storage');
-  const subjectBuffer = root.createBuffer(Subject).$usage('storage');
+  const subjectBuffer = root.createBuffer(Subject).$usage('storage', 'uniform');
+  const group = root.createBindGroup(atlasLayout, {
+    albedo,
+    normals,
+    filtering: sampler,
+    subject: subjectBuffer,
+  });
+  const material = {
+    color: [1, 1, 1, 1],
+    roughness,
+    metallic: 0,
+    emission: [0, 0, 0],
+    textures: {},
+    // A card faces the camera, wound either way: a negative scale turns it over
+    doubleSided: true,
+  } as const;
+  const model = pool.add({ meshes: [{ ...QUAD, material }], images: [] }, { surface: card, group });
   const pieceList = partBuffer.as('readonly');
   const shaped = subjectBuffer.as('mutable');
 
@@ -805,8 +641,9 @@ export function create(
   };
 
   const items = pieces.length * phaseCount;
-  const pointsOf = (piece: Piece) => (piece.pose === undefined ? 8 : piece.mesh.vertexCount);
-  const most = Math.max(...pieces.map(pointsOf));
+  const most = Math.max(
+    ...pieces.map(({ pose, mesh }) => (pose === undefined ? 8 : mesh.vertexCount)),
+  );
   const fitted = root.createBuffer(d.arrayOf(d.atomic(d.u32), 7)).$usage('storage');
   const fitting = fitted.as('mutable');
 
@@ -838,7 +675,14 @@ export function create(
       unordered(std.atomicLoad(fitting.$[4])),
       unordered(std.atomicLoad(fitting.$[5])),
     );
-    return Subject({ center: (low + high) * 0.5, radius: 0, half: (high - low) * 0.5 });
+    return Subject({
+      center: (low + high) * 0.5,
+      radius: 0,
+      half: (high - low) * 0.5,
+      views: count,
+      phases: phaseCount,
+      hemisphere: d.u32(hemisphere),
+    });
   };
 
   const empty = tgpu.computeFn({ workgroupSize: [1] })(() => {
@@ -874,8 +718,9 @@ export function create(
   const enclose = tgpu.computeFn({ workgroupSize: [1] })(() => {
     'use gpu';
     const fit = centerOf();
-    const radius = std.bitcast(d.u32, d.f32)(std.atomicLoad(fitting.$[6]));
-    shaped.$ = Subject({ center: fit.center, radius: std.max(radius, 1e-4), half: fit.half });
+    fit.radius = std.max(std.bitcast(d.u32, d.f32)(std.atomicLoad(fitting.$[6])), 1e-4);
+    shaped.$ = Subject(fit);
+    pool.enclose(model.meshes[0].index, fit.center - fit.half, fit.center + fit.half);
   });
 
   // Encode view and piece as `view * pieces + piece` in the instance index
@@ -893,10 +738,13 @@ export function create(
   })(({ vertexIndex, instanceIndex }) => {
     'use gpu';
     const layer = std.intdiv(instanceIndex, d.u32(pieces.length));
-    const phase = std.intdiv(layer, views.$ * views.$);
-    const piece = phase * pieces.length + (instanceIndex % pieces.length);
-    const view = layer % (views.$ * views.$);
-    const cell = d.vec2f(d.f32(view % views.$), d.f32(std.intdiv(view, views.$)));
+    const shot = std.intdiv(layer, subjectShape.$.views * subjectShape.$.views);
+    const piece = shot * pieces.length + (instanceIndex % pieces.length);
+    const view = layer % (subjectShape.$.views * subjectShape.$.views);
+    const cell = d.vec2f(
+      d.f32(view % subjectShape.$.views),
+      d.f32(std.intdiv(view, subjectShape.$.views)),
+    );
     const direction = directionOf(cell);
     const basis = basisOf(direction);
     let local = vertexAt(vertexIndex);
@@ -905,14 +753,16 @@ export function create(
     const world = placedAt(piece, local.position);
     const seen = inView(world - subjectShape.$.center, direction, basis, subjectShape.$.radius);
 
+    const tint = colorAt(vertexIndex);
+
     return {
       position: d.vec4f(seen.xy * d.vec2f(2, -2) + d.vec2f(-1, 1), seen.z, 1),
       world,
       normal: rotate(at.rotation, local.normal / at.scale),
       uv: local.uv,
       uv1: uv1At(vertexIndex),
-      color: at.color,
-      opacity: at.opacity,
+      color: at.color * tint.xyz,
+      opacity: at.opacity * tint.w,
     };
   });
 
@@ -946,29 +796,9 @@ export function create(
     };
   });
 
-  const readAs =
-    (sampling: Sampling): Inject =>
-    (cfg) =>
-      cfg
-        .with(albedoAtlas, () => albedoView.$)
-        .with(normalAtlas, () => normalView.$)
-        .with(atlasSampler, () => sampler.$)
-        .with(subjectShape, subjectBuffer.as('readonly'))
-        .with(views, count)
-        .with(phases, phaseCount)
-        .with(hemispheric, hemisphere)
-        .with(blending, sampling !== 'nearest')
-        .with(refining, sampling === 'parallax');
-  const inject = readAs('blended');
-  const reads = new Map(
-    SAMPLINGS.map((sampling) => [sampling, sampling === 'blended' ? inject : readAs(sampling)]),
-  );
-  const albedoView = albedo.createView(d.texture2dArray(d.f32));
-  const normalView = normals.createView(d.texture2dArray(d.f32));
-
   let source = root.pipe(pool.inject());
   if (options.poses) source = source.pipe(options.poses.inject());
-  const configured = source.pipe(inject);
+  const configured = source.with(subjectShape, subjectBuffer.as('readonly'));
   const fitters = [
     source.createComputePipeline({ compute: empty }),
     source.createComputePipeline({ compute: box }),
@@ -1015,8 +845,11 @@ export function create(
     mipmaps.create(root, { output: texture }, { combine: mipmaps.mean }),
   );
 
+  let drawing: TgpuRenderPipeline[] | undefined;
   const record = (into: Frame | TgpuCommandEncoder) => {
     const encoder = encoderOf(into);
+    // The pool allocates its indices when first read, so not before it has every model
+    drawing ??= capturing.map((pipeline) => pipeline.withIndexBuffer(pool.indices));
     const compute = encoder.beginComputePass();
     const [emptying, boxing, reaching, enclosing] = fitters;
     compute.setPipeline(emptying);
@@ -1054,9 +887,8 @@ export function create(
           depthStoreOp: 'discard',
         },
       });
-      pass.setIndexBuffer(pool.indices, 'uint32');
       for (const [index, { mesh }] of pieces.entries()) {
-        pass.setPipeline(capturing[index]);
+        pass.setPipeline(drawing[index]);
         pass.setBindGroup(pool.texturesOf(mesh.index));
         pass.drawIndexed(
           mesh.indexCount,
@@ -1082,23 +914,13 @@ export function create(
   };
 
   return {
-    geometry: geometryOf(pool, options.card),
+    model,
     initAsync: (compile = pipelines.compile) =>
       compile([...fitters, ...looks.values(), ...mipmapping]),
     views: count,
     size,
     phases: phaseCount,
     record,
-
-    inject(sampling = 'blended') {
-      const read = reads.get(sampling);
-      if (!read) {
-        throw new RangeError(
-          `Atlas sampling must be 'nearest', 'blended' or 'parallax'. Received '${sampling}'.`,
-        );
-      }
-      return read;
-    },
 
     destroy,
     [Symbol.dispose]: destroy,

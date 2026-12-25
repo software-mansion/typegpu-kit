@@ -38,6 +38,8 @@ backToFront.sort(compute); // then draw splat `order[i]` as instance i
 compute.end();
 ```
 
+{/* words: radix sort, sort keys, depth sort, back to front */}
+
 ## Keys
 
 Keys are `u32`, `i32` or `f32`, sorted eight bits a pass, so `keyBits` sets the cost. Integers within a `range` take the bits `max - min` needs, 10 for ids below 1 000; `f32` keys with a `range` sort in `2^keyBits` steps, 16 bits enough for screen depths; without one, all 32 bits, negatives first.
@@ -50,6 +52,6 @@ When 16 bits are enough and all you need is the order, `sorter.order(root, keys)
 
 ## Limits
 
-- A sort reads the whole buffer, or with `count`, a `'use gpu'` function, that many elements from its front. Give culled or unused slots one key and pass it as `skip`: later passes read only the others, and `kept()` counts them for an indirect draw. Or give unused slots a key that sorts last, as [`grid.radix`](/kit/grid/#choosing-a-binning) does.
+- A sort reads the whole buffer, or with `count`, a `'use gpu'` function, that many elements from its front. Give culled or unused slots one key and pass it as `skip`: later passes read only the others, and `kept()` counts them for an indirect draw. Or give unused slots a key that sorts last.
 - When the keys change in some frames only, return 0 from `count` in the others. The sort then writes nothing and the last order stays, but `kept()` reads 0. Skip writing the keys in those frames too, since a sort in place replaces them.
 - A sorter holds a second copy of keys and payload, and 1 KB of counts per 2 048 keys.

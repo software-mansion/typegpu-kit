@@ -5,7 +5,7 @@ description: Browser and React Native requirements for running TypeGPU Kit.
 
 ## WebGPU
 
-The kit requires core WebGPU. The kit's renderers can read vertices from storage buffers in the vertex stage. A compatibility-mode device can have a limit of zero for those buffers. A description of [passes](/kit/passes/) uses up to three of the four bind groups.
+The kit requires core WebGPU. The kit's renderers can read vertices from storage buffers in the vertex stage. A compatibility-mode device can have a limit of zero for those buffers. A [pass](/kit/passes/) uses up to three of the four bind groups.
 
 ## Chrome and Edge
 
@@ -13,7 +13,7 @@ Use a browser with WebGPU enabled. WebGPU requires HTTPS outside localhost.
 
 ## Safari
 
-Safari compiles pipelines one at a time and builds Metal state at the first draw or dispatch. Compile the pipelines under a loading screen with `initAsync` or [`pipelines.compile`](/kit/pipelines/). Then draw frames behind the loading screen until frame times settle. Wrap `vec3` uniforms in structs to avoid Metal packing errors.
+Safari compiles pipelines one at a time and builds Metal state at the first draw or dispatch. Compile the pipelines under a loading screen with `initAsync` or [`pipelines.compile`](/kit/pipelines/). Then draw frames behind the loading screen until frame times settle. Never make a uniform or storage buffer of a bare `vec3`, which Safari 27.2 can fail to compile: use a `vec4` or a struct.
 
 ## Firefox
 
@@ -31,7 +31,7 @@ Use `react-native-webgpu`. [Setting up a project](/setup/#setting-up-a-project) 
 
 ## Device features
 
-Indirect draws that use `firstInstance` require the `indirect-first-instance` feature. Request it, and check `device.features.has` after creating the device. [Live lists](/kit/lists/) with `firstInstance: true` throw without it. Direct draws need no feature.
+[Culled instances](/kit/instances/#culling) draw indirectly from a first instance, which needs the `indirect-first-instance` feature. `web.host` and `useScene` request it where the adapter has it. Request it for a device of your own: `tgpu.init({ device: { optionalFeatures: ['indirect-first-instance'] } })`. Without it they log a warning and draw every instance at its nearest level.
 
 ## iOS simulator and older iPhones
 

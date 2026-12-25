@@ -6,12 +6,11 @@ import {
   lighting,
   meshPool,
   passes,
-  pipelines,
   targets,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
-import type { TgpuRoot } from 'typegpu';
 import type { Model } from '../models.ts';
 import type { Settings } from '../settings.ts';
 import { createHorde, type ModelName } from './horde.ts';
@@ -39,7 +38,7 @@ export interface SceneOptions {
  * low moon and between braziers. The view starts over the yard, looking
  * from one gate to the opposite one.
  */
-export async function createScene(root: TgpuRoot, surface: Surface, options: SceneOptions) {
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
   const { models, count = 300 } = options;
   const radius = Math.sqrt(count) * SPREAD;
 
@@ -58,7 +57,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     pitchRange: [0.04, 1.4],
     distanceRange: [4, radius * 3],
   });
-  const pool = meshPool.create(root, { capacity: 64 });
+  const pool = meshPool.create(root);
   const sim = clock.fixedStep({ step: STEP });
   const flames = clock.fixedStep({ step: STEP });
   const yard = createYard(root, pool, { radius, gates: GATES });
@@ -73,7 +72,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       fogDensity: 0.012,
       fogFalloff: 0.1,
     },
-    points: yard.points,
+    lights: [lighting.points(yard.flames)],
     shadow: { extent: yard.reach * 2, size: 4096, filter: 9 },
   });
 
@@ -85,7 +84,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       resolve: screen.hdr,
       clearColor: [...HORIZON, 1],
     })
-    .beneath(light.inject());
+    .pipe(light.inject());
 
   const skeletons = createHorde(root, pool, { models, count, radius, step: STEP });
   const fire = createFire(root, light, { rims: yard.rims, step: STEP });
@@ -93,15 +92,8 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   const renderer = skeletons.horde.renderer({ cull: true }).pipe(skeletons.poses.inject());
   const stone = yard.stone.renderer();
   const iron = yard.iron.renderer();
-  const drawn = [
-    scene.add(yard.ground.renderer()),
-    scene.add(stone),
-    scene.add(iron),
-    scene.add(renderer),
-    scene.add(night),
-    ...fire.drawings.map((drawing) => scene.add(drawing)),
-  ];
-  const casters = [light.shadow.add(renderer), light.shadow.add(stone), light.shadow.add(iron)];
+  scene.add(yard.ground.renderer(), stone, iron, renderer, night, ...fire.drawings);
+  light.shadow.add(renderer, stone, iron);
 
   const glow = bloom.create(root, {
     source: screen.hdr,
@@ -114,7 +106,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     settings: { exposure: 1.3, glowIntensity: 0.12, vignette: 0.3 },
   });
 
-  await pipelines.compile([light, scene, skeletons, fire, glow, final]);
+  await root.compile();
 
   const values = {
     /** Horde time multiplier relative to page time. */
@@ -137,20 +129,14 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       yard.burn(frame.time);
 
       const compute = frame.encoder.beginComputePass();
-      skeletons.animate(compute, frame, sim.time + sim.ahead, steps);
-      renderer.cull(compute);
+      skeletons.animate(compute, sim.time + sim.ahead, steps);
       fire.record(compute, frame, burning, flames.ahead);
       compute.end();
 
-      screen.fit();
-      light.shadow.record(frame, casters);
-      scene.record(frame, drawn);
+      light.shadow.record(frame);
+      scene.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      for (const made of [screen, pool, yard, light, skeletons, fire, glow]) made.destroy();
     },
   };
 }

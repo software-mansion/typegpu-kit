@@ -1,6 +1,6 @@
 import { readdirSync } from 'node:fs';
 import path from 'node:path';
-import { frames } from '@typegpu/kit';
+import { frames, scope } from '@typegpu/kit';
 import { offscreenSurface } from '@typegpu/kit/testing';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { describe, it } from 'vitest';
@@ -20,13 +20,14 @@ describe.each(devices)('%s', (_name, features) => {
     const root = await gpuRoot({ features });
     const surface = offscreenSurface(root, { width: 64, height: 36, format: 'bgra8unorm' });
     const { createScene } = await import(`../scenes/${name}/scene.ts`);
-    const scene = await createScene(root, surface);
+    const its = scope(root);
+    const scene = await createScene(its, surface);
     const loop = frames.create(root, scene.frame);
 
     for (let seconds = 0; seconds < 0.16; seconds += 0.04) loop.run(seconds);
     await root.device.queue.onSubmittedWorkDone();
 
-    scene.destroy?.();
+    its.destroy();
     root.destroy();
   });
 });

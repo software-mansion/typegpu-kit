@@ -62,7 +62,7 @@ const links: Links = {
   member: (method) => memberHref(module, card, method),
 };
 
-const { lines, labels, rest } = card.signature;
+const { lines, labels } = card.signature;
 const id = referenceOf(module);
 const ids = tableIds(module);
 const Sheet = named ? 'details' : 'section';
@@ -290,11 +290,6 @@ const into: Record<string, string> = {
               )}
             </div>
           ))}
-          {rest.length > 0 && (
-            <p class="rest">
-              and <code>{rest.join(', ')}</code>
-            </p>
-          )}
           {unplaced.length > 0 && (
             <div class="folds">
               {unplaced.map((each) =>
@@ -734,18 +729,6 @@ const into: Record<string, string> = {
 
   .arrow {
     color: var(--muted);
-  }
-
-  .rest {
-    margin: var(--s-2) 0 0;
-    color: var(--muted);
-    font-size: 14px;
-    line-height: 22px;
-  }
-
-  .rest code {
-    color: var(--text-2);
-    font: 13px var(--font-mono);
   }
 
   .folds {

@@ -1,6 +1,6 @@
-import { cameras, environment, pipelines, type Frame, type Surface } from '@typegpu/kit';
+import { cameras, skies, type Frame, type Scope, type Surface } from '@typegpu/kit';
 import type { Inject } from '@typegpu/kit/inject';
-import { d, std, type TgpuRoot } from 'typegpu';
+import { d, std } from 'typegpu';
 import type { Loaded } from '../assets.ts';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
@@ -77,7 +77,7 @@ const towards = (from: number, goal: number, step: number) =>
  * will.
  */
 export async function createScene(
-  root: TgpuRoot,
+  root: Scope,
   surface: Surface,
   options: Loaded<typeof assets> & Partial<typeof defaults>,
 ) {
@@ -113,18 +113,11 @@ export async function createScene(
   const { water, sides } = createWaters(grid, land, aim, relief, () => values.size);
   const { prepass, scene } = look;
   const { shadow } = look.light;
-  look.shapes.push(prepass.add(pieces.tiles), prepass.add(pieces.decks));
-  look.shapes.push(prepass.add(water), prepass.add(sides));
-  look.drawn.push(scene.add(pieces.tiles), scene.add(pieces.decks));
-  look.drawn.push(scene.add(water), scene.add(sides));
-  for (const drawing of pieces.solids) {
-    look.shapes.push(prepass.add(drawing));
-    look.drawn.push(scene.add(drawing));
-  }
-  const { tiles, standing } = pieces.casters;
-  look.casters.push(shadow.add(tiles), shadow.add(pieces.decks), shadow.add(standing));
-  look.drawn.push(scene.add(environment.background(sky)), scene.add(pieces.cards.drawing));
-  await pipelines.compile([map, pieces, look]);
+  const { tiles, decks, solids, cards, casters } = pieces;
+  prepass.add(tiles, decks, water, sides, ...solids);
+  shadow.add(casters.tiles, decks, casters.standing);
+  scene.add(tiles, decks, water, sides, ...solids, skies.background(sky), cards.drawing);
+  await root.compile();
 
   let now = 0;
   /** The size of the map the lamps were last lit for, or 0 by day. */
@@ -335,10 +328,6 @@ export async function createScene(
       look.record(frame, stirred);
 
       if (values.again > 0 && map.still > values.again) map.sweep(true);
-    },
-
-    destroy() {
-      for (const each of [look, pieces, map]) each.destroy();
     },
   };
 }

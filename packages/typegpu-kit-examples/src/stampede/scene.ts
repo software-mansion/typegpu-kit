@@ -1,25 +1,23 @@
 import * as coroutines from '@typegpu/kit/coroutines';
-import * as impostors from '@typegpu/kit/impostors';
 import {
   bloom,
   cameras,
   clock,
   frames,
-  environment,
   finish,
   lighting,
   meshPool,
   passes,
   picker,
-  pipelines,
   readback,
+  skies,
   targets,
   tone,
   type Baked,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
-import type { TgpuRoot } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Model } from '../models.ts';
 import type { Settings } from '../settings.ts';
@@ -32,10 +30,10 @@ import {
   trackHeading,
   wrap,
 } from './herd.ts';
-import { createLevels, createPoses } from './horses.ts';
+import { createHorses, createPoses } from './horses.ts';
 import { createLabel, createPicking, PICK_REACH_POINTS } from './selection.ts';
 import { createLand, HAZE, heightAt, sky } from './land.ts';
-import { createScenery, layout, SCENERY, type SceneryName } from './scenery.ts';
+import { createScenery, layout, type SceneryName } from './scenery.ts';
 import { createDust } from './dust.ts';
 
 const SAMPLES = 4;
@@ -134,7 +132,7 @@ const herdTarget = (around: number, out: Vec3): Vec3 => {
  * Runs a galloping herd around a valley. Uses skins near the camera, cards farther away and GPU
  * panic propagation between neighbours.
  */
-export async function createScene(root: TgpuRoot, surface: Surface, options: SceneOptions) {
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
   const { horse, count = 4096, random } = options;
   const values = {
     count,
@@ -171,17 +169,15 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   });
   // The land, the scenery, the horses and the sky read the lighting from beneath
   const scene = passes
-    .create(root, { color: screen.scene, depth: screen.depth, camera: view, resolve: screen.hdr })
-    .beneath(light.inject());
+    .create(root, {
+      color: screen.scene,
+      depth: screen.depth,
+      camera: view,
+      resolve: screen.hdr,
+    })
+    .pipe(light.inject());
   const land = createLand(root);
-  const pool = meshPool.create(
-    root,
-    // The horse, the scenery and the horse's cards
-    meshPool.roomFor([horse, ...SCENERY.map((name) => options.scenery[name]), impostors.CARD]),
-  );
-  const body = pool.add(horse);
-  const cards = pool.add(impostors.CARD);
-  const card = cards.meshes[0];
+  const pool = meshPool.create(root);
   const { placed, obstacles } = layout();
   const scenery = createScenery(root, pool, options.scenery, placed);
 
@@ -196,7 +192,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     random,
   });
   const picked = createPicking(root, view, { model: horse, herd, posed, surface });
-  const levels = createLevels(root, pool, { body, card, posed, herd, picked, view, model: horse });
+  const horses = createHorses(root, pool, { model: horse, posed, herd, picked, view });
   const label = createLabel(root, { font: options.font, picked, herd });
   const dust = createDust(root, {
     light,
@@ -208,20 +204,15 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   const following = readback.create(root, herd.watched, { hz: FOLLOW_HZ });
 
   // The sky fills what the land and the herd leave
-  const drawn = [
-    scene.add(land.renderer),
-    scene.add(scenery.renderer),
-    scene.add(levels.solid),
-    scene.add(levels.distant),
-    scene.add(environment.background(sky)),
-    scene.add(dust.drawing),
-    scene.add(label.drawing),
-  ];
-  const casters = [
-    light.shadow.add(scenery.renderer),
-    light.shadow.add(levels.solid),
-    light.shadow.add(levels.distant),
-  ];
+  scene.add(
+    land.renderer,
+    scenery.renderer,
+    horses.renderer,
+    skies.background(sky),
+    dust.drawing,
+    label.drawing,
+  );
+  light.shadow.add(scenery.renderer, horses.renderer);
 
   const glow = bloom.create(root, { source: screen.hdr, settings: BLOOM });
   const final = finish.create(root, {
@@ -238,9 +229,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   const pointer = { x: 0.5, y: 0.5, over: false, movedAt: -LONG_AGO_SECONDS };
   /** Where this frame picks for a click. */
   let pressed: [number, number] | undefined;
-  const clicks = coroutines.create();
-  /** Resumes once this frame's pick is free, so a second click in a frame picks in the next. */
-  const pickFree = coroutines.wait({ ready: () => !pressed });
+  const clicks = root.add(coroutines.create());
   /** What the herd fears, written each frame. */
   const threats = {
     pointer: [0, 0, 0] as Vec3,
@@ -265,7 +254,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   };
   const repopulate = () => {
     herd.populate(values.count);
-    levels.populate();
+    horses.populate();
     follow(picker.none);
     sim.reset();
   };
@@ -285,11 +274,11 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       if (key === 'follow' && values.follow === 'herd') follow(picker.none);
       herd.controls.patch({ handOff: values.handOff });
       dust.settings.write({ amount: values.dust });
-      if (key === undefined || key === 'tint') levels.tint(values.tint);
+      if (key === undefined || key === 'tint') horses.tint(values.tint);
     },
     readouts: {
-      skinned: () => levels.counts?.skinned ?? 'pending',
-      impostors: () => levels.counts?.impostors ?? 'pending',
+      skinned: () => horses.counts?.skinned ?? 'pending',
+      impostors: () => horses.counts?.impostors ?? 'pending',
     },
   };
 
@@ -335,7 +324,8 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
 
   /** Follows the horse a click picks, or claps on the `ground` it hit when it finds no horse. */
   function* click(x: number, y: number, ground: Vec3 | undefined) {
-    yield* pickFree;
+    // A second click in a frame picks in the next
+    if (pressed) yield* coroutines.when(() => !pressed);
     pressed = [x, y];
     const taken = yield* coroutines.until(picked.result.next());
     if (taken !== null) {
@@ -365,17 +355,8 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     herd.threat.patch(threats);
   };
 
-  await Promise.all([
-    body.ready,
-    cards.ready,
-    scenery.ready,
-    pipelines.compile(
-      [light, scene, posed.poses, herd, picked, levels, label, dust, glow, final],
-      options,
-    ),
-  ]);
+  await Promise.all([horses.ready, scenery.ready, root.compile(options)]);
 
-  scenery.flush();
   const warmup = frames.manual();
   // Advance the herd centre per warm-up chunk so steering follows it
   for (; now < PREWARM_SECONDS; now += PREWARM_CHUNK * STEP_SECONDS) {
@@ -384,7 +365,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     const frame = warmup.begin(warm, now);
     const warming = frame.encoder.beginComputePass();
     for (let i = 0; i < PREWARM_CHUNK; i++) {
-      herd.step(warming, frame);
+      herd.step(warming);
       dust.step(warming);
     }
     dust.compact(warming, 0);
@@ -406,14 +387,13 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       clapAge += seconds;
 
       steerView(frame.dt);
-      clicks.run(frame);
+      clicks.run(frame.dt);
       threaten();
-      levels.flush();
 
       const compute = frame.encoder.beginComputePass();
       dust.spawn(compute, frame);
       for (let i = 0; i < steps; i++) {
-        herd.step(compute, frame);
+        herd.step(compute);
         dust.step(compute);
       }
       dust.compact(compute, sim.ahead);
@@ -421,42 +401,20 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       if (pressed) picked.pick(compute, ...pressed);
       else if (pointer.over) picked.pick(compute, pointer.x, pointer.y);
       label.write(compute);
-      levels.arrange(compute);
-      scenery.renderer.cull(compute);
+      horses.count(compute);
       compute.end();
 
       if (pressed) {
         picked.result.capture(frame);
         pressed = undefined;
       }
-      levels.capture(frame);
+      horses.capture(frame);
       if (followed !== picker.none) following.capture(frame);
 
-      screen.fit();
-      light.shadow.record(frame, casters);
-      scene.record(frame, drawn);
+      light.shadow.record(frame);
+      scene.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      clicks.destroy();
-      for (const made of [
-        following,
-        picked,
-        label,
-        dust,
-        levels,
-        herd,
-        posed.poses,
-        scenery,
-        pool,
-        land,
-        screen,
-        light,
-        glow,
-      ])
-        made.destroy();
     },
   };
 }

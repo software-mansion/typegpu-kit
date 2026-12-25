@@ -9,3 +9,5 @@ Copied from TypeGPU's `packages/typegpu-algorithm/src` at `271d2310f`, the head 
 - `radix/` takes `count`, a GPU function giving how many elements to sort from the front.
 - With `skip` or `count`, workgroups past the last element a pass reads exit early: a count before it reads keys, a scatter before the eight rounds of ranking.
 - `order` sorts `u32` keys by their low 16 bits into the indices they came from. The first scatter packs the index above the byte the second one needs, so neither pass has a payload.
+- `radix/` binds a pass's `shift` with its keys, which leaves a bind group for a `count` that reads a buffer beside `values`. WebGPU guarantees four.
+- The bitonic sort is left out, since nothing in the kit reaches it.

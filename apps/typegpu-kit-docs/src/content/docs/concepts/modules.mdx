@@ -22,7 +22,7 @@ Learn one module and you know them all: each is made by `create(root, options)`,
 
 <Deep title="What `destroy` frees, and which modules have it">
 
-A handle has `destroy()`, and `[Symbol.dispose]`, when its module made textures, non-uniform buffers, query sets or other modules; the rest is left to the garbage collector. The card's **owns** and **lifecycle** say which. A drawing a description built has its own `drawn.destroy()`.
+A handle has `destroy()`, and `[Symbol.dispose]`, when its module made textures, non-uniform buffers, query sets or other modules; the rest is left to the garbage collector. The card's **owns** and **lifecycle** say which. What a drawing made for a pass goes with `scene.remove(drawing)` or the pass's own `destroy()`.
 
 </Deep>
 
@@ -34,57 +34,49 @@ A few setup calls submit on their own, such as [`meshPool.add(shape)`](/kit/mesh
 
 ### Freeing what a scene made
 
-A scene follows the same cycle: compile before the first frame with [`pipelines.compile`](/kit/pipelines/) and free what it made in `destroy`:
+A scene follows the same cycle. The root a host gives it is a [`Scope`](/kit/pipelines/#scope), which owns what is made from it: `root.compile()` compiles every pipeline before the first frame, and the host frees the rest when the scene ends:
 
 ```ts twoslash
-import { d, tgpu } from 'typegpu';
-import { cameras, clock, particles, passes, pipelines, type Frame } from '@typegpu/kit';
-import * as web from '@typegpu/kit/web';
-const root = await tgpu.init();
-const surface = web.surface(root, document.querySelector('canvas')!);
-const sim = clock.fixedStep({ step: 1 / 60 });
+import { bloom, clock, finish, particles, passes, targets } from '@typegpu/kit';
+import { cameras, type Frame, type Scope, type Surface } from '@typegpu/kit';
 // ---cut---
-const view = cameras.orbit(root, { size: surface, target: [0, 0.4, 0], distance: 5 });
-const canvas = passes.create(root, { color: surface, camera: view });
-const time = root.createUniform(d.f32);
-const sparks = particles.create(root, { camera: view, capacity: 2048, step: sim.step });
-const drawn = [canvas.add(sparks.drawing)];
-await pipelines.compile([canvas]);
+export async function createScene(root: Scope, surface: Surface) {
+  const view = cameras.orbit(root, { size: surface, target: [0, 0.4, 0], distance: 5 });
+  const screen = targets.create(root, surface, { hdr: targets.HDR });
+  const canvas = passes.create(root, { color: screen.hdr, camera: view });
+  const sim = clock.fixedStep({ step: 1 / 60 });
+  const sparks = particles.create(root, { capacity: 2048, step: sim.step });
+  canvas.add(sparks.drawing);
+  const glow = bloom.create(root, { source: screen.hdr });
+  const final = finish.create(root, { format: surface.format, source: screen.hdr, glow });
+  await root.compile();
 
-const scene = {
-  view,
-  frame(frame: Frame) {
-    time.write(frame.time);
-    view.update(frame.dt);
-    canvas.record(frame, drawn);
-  },
-  destroy: () => sparks.destroy(),
-};
+  return {
+    view,
+    frame(frame: Frame) {
+      view.update(frame.dt);
+      canvas.record(frame);
+      glow.record(frame);
+      final.record(frame, surface.view(frame));
+    },
+  };
+}
 ```
 
-Loop over several things it made, `for (const made of [screen, sparks, glow]) made.destroy()`, and leave out the root, the surface and the host's resources. Free a texture or buffer a resize replaces at that moment, and the current one in `destroy`.
+Give the scope what else must end with the scene, such as `root.add(coroutines.create())` or a listener's cleanup. Make what comes and goes, such as a level, from a scope of its own.
 
-<Deep title="Collecting with an owner">
+<Deep title="With a plain root">
 
-The optional `owner` collects resources to free with one call:
+A scope is a convenience, and no module needs one. With a plain root, list what compiles and what you free:
 
-```ts twoslash
-import { tgpu } from 'typegpu';
-import { bloom, owner, pipelines, targets } from '@typegpu/kit';
-import * as web from '@typegpu/kit/web';
-const root = await tgpu.init();
-const surface = web.surface(root, document.querySelector('canvas')!);
-// ---cut---
-const own = owner();
-const screen = own(targets.create(root, surface, { hdr: targets.HDR }));
-const glow = own(bloom.create(root, { source: screen.hdr }));
-await pipelines.compile(own);
+```ts
+await pipelines.compile([canvas, glow, final]);
 
 // when the program closes
-own.destroy();
+for (const made of [canvas, sparks, glow, screen]) made.destroy();
 ```
 
-`own(item)` returns the item, and `own.destroy()` frees the last first, and later items at once. After an await that can outlive it, `own.usable()` throws if the owner was destroyed.
+Leave out the root, the surface and what you were handed. Free a texture or buffer you replace at that moment.
 
 </Deep>
 
@@ -100,21 +92,30 @@ A method takes the smallest piece of the frame it needs, so the calls show the p
 | `capture(frame)` | `Frame`                         | work after the submit too, through [`frame.onSettle`](/kit/frames/#after-the-submit) |
 | `update(dt)`     | numbers                         | maths on the CPU over time, such as a camera easing towards its goal                 |
 
-```ts
+```ts twoslash
+import type { TgpuComputePass } from 'typegpu';
+import type { Frame, lighting, passes } from '@typegpu/kit';
+interface Stepped {
+  step(pass: TgpuComputePass): void;
+  readonly drawing: passes.Drawing;
+}
+declare const particles: Stepped, wind: Stepped, embers: Stepped, terrain: passes.Drawing;
+declare const light: lighting.Shadowed, scene: passes.Pass, frame: Frame;
+// ---cut---
 const compute = frame.encoder.beginComputePass();
 particles.step(compute);
 wind.step(compute);
 compute.end();
 
-light.shadow.record(frame, casters); // opens and ends its own depth pass
+light.shadow.record(frame); // opens and ends its own depth pass
 
 const pass = scene.begin(frame);
-terrain.draw(pass); // what scene.add(drawing) built
-embers.draw(pass);
+scene.draw(pass, terrain);
+scene.draw(pass, embers.drawing);
 pass.end();
 ```
 
-A renderer returns a drawing, which a [description of passes](/kit/passes/) builds with `scene.add(drawing)` into a handle with `draw(pass)`.
+A renderer returns a drawing, which each [pass](/kit/passes/) you add it to builds pipelines for.
 
 :::caution[An open pass]
 WebGPU rejects commands on an encoder with an open pass, so never call a method taking the frame or encoder between `begin` and `end`.
@@ -122,7 +123,7 @@ WebGPU rejects commands on an encoder with an open pass, so never call a method 
 
 <Deep title="Steps, spawns and surfaces">
 
-`step` runs one fixed step, maybe several per pass; once-a-frame compute work has its own name, such as `compact` or `spawn`. [Machines](/kit/machines/)' `step(pass, frame)` and [particles](/kit/particles/)' `spawn(pass, frame)` take the frame too, to guard uploads. A description drawing into a surface takes only the frame, which holds the view.
+`step` runs one fixed step, maybe several per pass; once-a-frame compute work has its own name, such as `compact` or `spawn`. [Machines](/kit/machines/)' `step(pass, frame)` and [particles](/kit/particles/)' `spawn(pass, frame)` take the frame too, to guard uploads. A pass drawing into a surface takes only the frame, which holds the view.
 
 </Deep>
 
@@ -146,18 +147,23 @@ A `setBindGroup` or `setVertexBuffer` between draws resets everything too. A gro
 
 `draw` also takes a render bundle encoder, and `pass.executeBundles([bundle])` replays the draws in one call, saving per-draw JS work on Hermes:
 
-```ts
+```ts twoslash
+import type { TgpuRenderPass, TgpuRoot } from 'typegpu';
+import type { passes } from '@typegpu/kit';
+declare const root: TgpuRoot, format: GPUTextureFormat, scene: passes.Pass, pass: TgpuRenderPass;
+declare const terrain: passes.Drawing, props: passes.Drawing, embers: { drawing: passes.Drawing };
+// ---cut---
 const bundler = root['~unstable'].createRenderBundleEncoder({
   colorFormats: [format],
   depthStencilFormat: 'depth24plus',
 });
-terrain.draw(bundler);
-props.draw(bundler);
+scene.draw(bundler, terrain);
+scene.draw(bundler, props);
 const bundle = bundler.finish();
 
 // each frame
 pass.executeBundles([bundle]);
-embers.draw(pass);
+scene.draw(pass, embers.drawing);
 ```
 
 Buffer contents can change, but re-record the bundle when draws or resources do: for instances, when a mesh gains its first instance or its textures arrive, and for finish, when bloom replaces its output. Methods setting a viewport or scissor can't go in a bundle.
@@ -214,6 +220,8 @@ export type Damping = ReturnType<typeof createDamping>;
 
 Schemas and functions capturing no instance's resources live at module scope; the factory validates and allocates, and recording methods only record. A test builds it on [`recordingRoot`](/kit/testing/). [Write a module](/tutorials/write-a-module/) builds one step by step, from its first kernel to its test.
 
+To join a program's own shaders, accessors made in `create` close over the instance's resources, and `inject()` fills placeholders that carry `unfilled` defaults. Resources that are swapped go in `bindings.layout(entries).bind(resources)` parts, or a sampled target's own `$` and `part`.
+
 <Deep title="In a package">
 
 A package exports each module as a namespace. The module's file calls its factory `create` and its options `Options`, and the package entry re-exports the file:
@@ -244,15 +252,15 @@ A factory that infers its options literal, as `targets.create` infers specs, typ
 
 <Deep title="Errors and their causes">
 
-| Error                                                                   | Cause                                                                                                                    |
-| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `Missing value for 'slot:wind'`                                         | a pipeline reads a placeholder nothing filled; pipe the `inject()` that fills it into the pipeline's root                |
-| ``The pipeline is missing a fill for `cameras.current`. …``             | the same, for an accessor whose default is `unfilled`; it names the `inject()`                                           |
-| ``Share the occlusion (`shared: [occlusion]`) before reading `ao.at`.`` | a description builds a pipeline that reads a module's [part](/kit/bindings/) it wasn't given; add the module to `shared` |
-| `target 'hdr' is read but not shared`                                   | the same, for a sampled target; other parts say `binding '…' is read but not shared. …`                                  |
-| `Missing bind groups for layouts`                                       | a pipeline reads a [shared layout](/kit/bindings/), and a pass you opened has no group set for it                        |
-| `readonly buffers cannot be mutated`                                    | a render pipeline writes a buffer it binds read-only, such as a table's device rows                                      |
-| `bindGroupLayoutCount (5) is larger than the maximum allowed (4)`       | the pipeline uses more bind groups than the device allows; a [census](/kit/pipelines/#census) counts them                |
-| `Found duplicate TypeGPU version`                                       | two copies of TypeGPU loaded; see [Setting up a project](/setup/#setting-up-a-project)                                   |
+| Error                                                                          | Cause                                                                                                             |
+| ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| `Missing value for 'slot:wind'`                                                | a pipeline reads a placeholder nothing filled; pipe the `inject()` that fills it into the pipeline's root         |
+| ``The pipeline is missing a fill for `cameras.current`. …``                    | the same, for an accessor whose default is `unfilled`; it names the `inject()`                                    |
+| ``Share the occlusion (`shared: [occlusion]`) before reading `occlusion.at`.`` | a pass builds a pipeline that reads a module's [part](/kit/bindings/) it wasn't given; add the module to `shared` |
+| `target 'hdr' is read but not shared`                                          | the same, for a sampled target; other parts say `binding '…' is read but not shared. …`                           |
+| `Missing bind groups for layouts`                                              | a pipeline reads a [shared layout](/kit/bindings/), and a pass you opened has no group set for it                 |
+| `readonly buffers cannot be mutated`                                           | a render pipeline writes a buffer it binds read-only, such as a table's device rows                               |
+| `bindGroupLayoutCount (5) is larger than the maximum allowed (4)`              | the pipeline uses more bind groups than the device allows; a [census](/kit/pipelines/#census) counts them         |
+| `Found duplicate TypeGPU version`                                              | two copies of TypeGPU loaded; see [Setting up a project](/setup/#setting-up-a-project)                            |
 
 </Deep>

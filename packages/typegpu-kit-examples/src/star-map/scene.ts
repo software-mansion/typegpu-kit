@@ -2,7 +2,6 @@ import {
   cameras,
   passes,
   picker,
-  pipelines,
   targets,
   bloom,
   text,
@@ -10,9 +9,10 @@ import {
   tone,
   type Baked,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
-import { d, std, type TgpuRoot } from 'typegpu';
+import { d, std } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createLabel } from './label.ts';
@@ -57,7 +57,7 @@ function nearestTo(data: readonly StarData[], [x, y, z]: readonly [number, numbe
  * Views stars with an orbit camera and picks the hovered star on the GPU. A press chooses it, and
  * a label pinned beside it names it and its distance from the core.
  */
-export async function createScene(root: TgpuRoot, surface: Surface, options: SceneOptions) {
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
   const { count = 20_000 } = options;
   const screen = targets.create(root, surface, { hdr: { format: HDR, sampled: true } });
   const view = cameras.orbit(root, {
@@ -82,9 +82,9 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   };
 
   const byEye = root.createUniform(d.u32, values.nearest === 'eye' ? 1 : 0);
-  const picks = picker.create(root, {
+  const sky = { capacity: count };
+  const picks = picker.create(root, sky, {
     camera: view,
-    capacity: count,
     size: surface,
     position: (i) => {
       'use gpu';
@@ -120,8 +120,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   const sans = text.font(root, options.font);
   const label = createLabel(root, sans);
   const overlay = passes.create(root, { color: surface, camera: view });
-  const callout = overlay.add(label.shapes);
-  const labelled = overlay.add(label.text);
+  overlay.add(label.shapes, label.text);
   const final = finish.create(root, {
     format: surface.format,
     source: screen.hdr,
@@ -129,7 +128,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     settings: { glowIntensity: 0.35, vignette: 0.45 },
     glow,
   });
-  await pipelines.compile([picks, field, glow, overlay, final]);
+  await root.compile();
 
   let drawnFrame = -1;
   let time = 0;
@@ -171,7 +170,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   if (options.choose) choose(nearestTo(data, options.choose));
 
   let presses = 0;
-  let open = true;
   let pressed: [x: number, y: number] | undefined;
   const pointing = {
     move(x: number, y: number) {
@@ -187,7 +185,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       pressed = [x, y];
       picks.result.next().then(
         (found) => {
-          if (!open || press !== presses) return;
+          if (root.destroyed || press !== presses) return;
           pressed = undefined;
           choose(found);
         },
@@ -215,7 +213,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       label.tick(time);
       view.goal.yaw += frame.dt * DRIFT;
       view.update(frame.dt);
-      screen.fit();
 
       const compute = frame.encoder.beginComputePass();
       const at = pressed ?? pointer;
@@ -234,14 +231,9 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       // The label draws over the finished frame, so neither bloom nor tone mapping touches it
       const output = overlay.begin(frame);
       final.draw(output);
-      callout.draw(output);
-      labelled.draw(output);
+      overlay.draw(output, label.shapes);
+      overlay.draw(output, label.text);
       output.end();
-    },
-
-    destroy() {
-      open = false;
-      for (const made of [screen, stars.buffer, picks, glow, sans, label]) made.destroy();
     },
   };
 }

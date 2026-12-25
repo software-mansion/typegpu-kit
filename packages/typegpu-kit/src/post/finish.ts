@@ -1,30 +1,36 @@
 import * as pipelines from '../pipelines.ts';
-import { memo, passInto } from '../memo.ts';
+import { memo } from '../memo.ts';
 import { type RenderedInput, type SizeSource } from '../targets.ts';
 import { linearToSrgb, srgbToLinear } from '@typegpu/color';
 import {
-  common,
   d,
   std,
   tgpu,
   type TgpuCommandEncoder,
+  type TgpuFragmentFn,
   type TgpuRenderCommands,
   type TgpuRoot,
   type TgpuUniform,
 } from 'typegpu';
 import { dtOf, onSettle, encoderOf, type Frame } from '../frames.ts';
 import type * as profiler from '../profiler.ts';
-import type * as bindings from '../bindings.ts';
+import * as bindings from '../bindings.ts';
 import { unfilled, type Inject } from '../inject.ts';
 import * as workgroup from '../workgroup.ts';
 import {
+  effect,
+  filtering,
   fitRegion,
-  within,
-  type FloatTexture,
-  type Rendered,
-  type Pixel,
+  sample,
   sourceOf,
-  sharedOf,
+  texel,
+  within,
+  type Destination,
+  type Effect,
+  type FloatTexture,
+  type Pixel,
+  type RecordOptions,
+  type Rendered,
 } from './post.ts';
 
 import { luminance, dither, neutral, type Tone } from './tone.ts';
@@ -33,8 +39,8 @@ export const Settings = /* @__PURE__ */ d.struct({
   /** Multiplies the source before tone mapping. */
   exposure: d.f32,
   /**
-   * Sets corner darkening from 0 for none to 1 for full darkening. With premultiplied alpha,
-   * corners fade out.
+   * Sets corner darkening from 0 for none, the default, to 1 for full darkening. With
+   * premultiplied alpha, corners fade out.
    */
   vignette: d.f32,
   /** Sets dither amplitude in 8-bit steps of the stored output. A value of 0 disables it. */
@@ -45,7 +51,7 @@ export const Settings = /* @__PURE__ */ d.struct({
 
 export const defaults: d.Infer<typeof Settings> = {
   exposure: 1,
-  vignette: 0.35,
+  vignette: 0,
   dither: 1,
   glowIntensity: 0.12,
 };
@@ -118,7 +124,7 @@ export interface Options {
    */
   readonly alpha?: 'opaque' | 'premultiplied';
   /**
-   * Sets initial values over `defaults`. Default `defaults`, with exposure 1, vignette 0.35,
+   * Sets initial values over `defaults`. Default `defaults`, with exposure 1, vignette 0,
    * dither 1 and glowIntensity 0.12.
    */
   readonly settings?: Partial<d.InferInput<typeof Settings>>;
@@ -131,75 +137,41 @@ type GlowInput<T> = T extends null | undefined ? T : RenderedInput<T>;
  * The final pass handle returned by `finish.create`. It owns no large GPU buffers or targets and
  * needs no `destroy()`. (By contrast, `finish.exposure` returns a disposable `Exposure`.)
  */
-export interface Finish {
+export interface Finish extends Effect {
   /**
    * Holds `defaults` with overrides from `settings`. Use `patch` to upload only the fields you
    * supply.
    */
   readonly settings: TgpuUniform<typeof Settings>;
-  /** Compiles the pipeline. Calling it is optional. */
-  initAsync(compile?: pipelines.Compile): Promise<void>;
   /** Draws into the caller's pass, which usually targets the canvas. */
   draw(pass: TgpuRenderCommands): void;
   /**
-   * Opens a pass on `view`, such as `surface.view(frame)`, draws into it and ends it. A
+   * Records a pass of its own into a view, such as `surface.view(frame)`, or a target's region. A
    * `viewport` draws the picture into that rectangle and clears the rest, transparent with
    * `alpha: 'premultiplied'` and black otherwise. Optional timer writes measure the pass.
    */
-  record(target: Frame | TgpuCommandEncoder, view: GPUTextureView, options?: RecordOptions): void;
-}
-
-/** A rectangle of the output in pixels, from its top-left corner. */
-export interface Viewport {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
-}
-
-export interface RecordOptions extends profiler.Timed {
-  /** Draws into this rectangle of the view, such as a letterbox. Default the whole view. */
-  readonly viewport?: Viewport;
+  record(target: Frame | TgpuCommandEncoder, into: Destination, options?: RecordOptions): void;
 }
 
 const sourceLayout = /* @__PURE__ */ tgpu.bindGroupLayout({
   source: { texture: d.texture2d(d.f32) },
 });
-const glowLayout = /* @__PURE__ */ tgpu.bindGroupLayout({
-  glow: { texture: d.texture2d(d.f32) },
-});
-
-const Regions = /* @__PURE__ */ d.struct({ source: d.vec2f, glow: d.vec2f });
+const glowLayout = /* @__PURE__ */ bindings.layout({ glow: { texture: d.texture2d(d.f32) } });
 
 const outside = (): never => {
   throw new Error(
     'Call `finish.picture` and `finish.glow` only from the `grade` callback of `finish.create`.',
   );
 };
-const settingsOf = /* @__PURE__ */ tgpu.accessor(Settings, outside);
-const regionsOf = /* @__PURE__ */ tgpu.accessor(Regions, outside);
-const samplerOf = /* @__PURE__ */ tgpu.accessor(d.sampler(), outside);
-const sharp = /* @__PURE__ */ tgpu.slot(false);
-const glowing = /* @__PURE__ */ tgpu.slot(false);
-const adapting = /* @__PURE__ */ tgpu.slot(false);
-const premultiplied = /* @__PURE__ */ tgpu.slot(false);
-const before = /* @__PURE__ */ tgpu.slot<Pixel | null>(null);
-const toneOf = /* @__PURE__ */ tgpu.slot<Tone | null>(neutral);
+const shadeOf = /* @__PURE__ */ tgpu.slot<(uv: d.v2f) => d.v4f>(outside);
+const glowOf = /* @__PURE__ */ tgpu.slot<(uv: d.v2f) => d.v3f>(outside);
 
-const sourceAt = (uv: d.v2f) => {
+/** Moves a place between texels to the nearest one's centre, but for a pixel's blend at seams. */
+const squared = (uv: d.v2f) => {
   'use gpu';
-  const part = regionsOf.$.source;
-  const size = d.vec2f(std.textureDimensions(sourceLayout.$.source));
-
-  let at = (uv * part) / size;
-  if (sharp.$) {
-    const texel = uv * part;
-    const seam = std.floor(texel + 0.5);
-    const blend = std.clamp((texel - seam) / std.fwidth(texel), d.vec2f(-0.5), d.vec2f(0.5));
-    at = (seam + blend) / size;
-  }
-
-  return std.textureSampleLevel(sourceLayout.$.source, samplerOf.$, within(at, part, size), 0);
+  const at = uv / texel();
+  const seam = std.floor(at + 0.5);
+  return (seam + std.clamp((at - seam) / std.fwidth(at), d.vec2f(-0.5), d.vec2f(0.5))) * texel();
 };
 
 /**
@@ -208,37 +180,7 @@ const sourceAt = (uv: d.v2f) => {
  */
 export const glow = (uv: d.v2f) => {
   'use gpu';
-  const part = regionsOf.$.glow;
-  if (!glowing.$) return d.vec3f();
-
-  const size = d.vec2f(std.textureDimensions(glowLayout.$.glow));
-  const at = within((uv * part) / size, part, size);
-  return std.textureSampleLevel(glowLayout.$.glow, samplerOf.$, at, 0).xyz;
-};
-
-const shade = (uv: d.v2f) => {
-  'use gpu';
-  let read = sourceAt(uv);
-  if (before.$ !== null) read = before.$(read, uv);
-  let color = read.xyz;
-  let coverage = d.f32(1);
-  if (premultiplied.$) coverage = read.w;
-
-  if (glowing.$) {
-    const light = glow(uv) * settingsOf.$.glowIntensity;
-    color += light;
-    if (premultiplied.$) {
-      coverage = std.saturate(coverage + std.max(light.x, std.max(light.y, light.z)));
-    }
-  }
-
-  // Unpremultiply colour before tone mapping and grading
-  if (premultiplied.$) color = color / std.max(coverage, 0.0001);
-  let multiplier = settingsOf.$.exposure;
-  if (adapting.$) multiplier = multiplier * current.$;
-  color = color * multiplier;
-  if (toneOf.$ !== null) color = toneOf.$(color);
-  return d.vec4f(color, coverage);
+  return glowOf.$(uv);
 };
 
 /**
@@ -247,7 +189,7 @@ const shade = (uv: d.v2f) => {
  */
 export const picture = (uv: d.v2f) => {
   'use gpu';
-  return shade(uv).xyz;
+  return shadeOf.$(uv).xyz;
 };
 
 /**
@@ -277,19 +219,49 @@ export function create<S, G = undefined>(
   },
 ): Finish;
 export function create(root: TgpuRoot, options: Options): Finish {
-  const { format, tone = neutral, filter = 'linear', grade, glow: glowSource } = options;
-  const source = sourceOf(options);
+  const { format, tone = neutral, filter = 'linear', grade, beforeTone } = options;
+  const { exposure: adapted, glow: glowSource } = options;
   const added = glowSource == null ? undefined : sourceOf({ source: glowSource });
-  const sameTexture = added === options.source;
-  const shared = sharedOf(root, options.shared);
-  const adapted = options.exposure;
+  const light = added && glowLayout.bind({ glow: added });
   const srgbOutput = format.endsWith('-srgb');
   const encode = options.encode ?? !srgbOutput;
+  const sharp = filter === 'sharp';
   const covered = options.alpha === 'premultiplied';
 
   const settings = root.createUniform(Settings, { ...defaults, ...options.settings });
-  const regions = root.createUniform(Regions);
-  const sampler = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+  const glowRegion = root.createUniform(d.vec2f);
+
+  const glowAt = (uv: d.v2f) => {
+    'use gpu';
+    if (light === undefined) return d.vec3f();
+    const size = d.vec2f(std.textureDimensions(light.$.glow));
+    const at = within((uv * glowRegion.$) / size, glowRegion.$, size);
+    return std.textureSampleLevel(light.$.glow, filtering.$, at, 0).xyz;
+  };
+
+  const shade = (uv: d.v2f) => {
+    'use gpu';
+    let read = d.vec4f();
+    if (sharp) read = sample(squared(uv));
+    else read = sample(uv);
+    if (beforeTone !== undefined) read = beforeTone(read, uv);
+    let color = read.xyz;
+    let coverage = d.f32(1);
+    if (covered) coverage = std.saturate(read.w);
+
+    if (light !== undefined) {
+      const lit = glowAt(uv) * settings.$.glowIntensity;
+      color += lit;
+      if (covered) coverage = std.saturate(coverage + std.max(lit.x, std.max(lit.y, lit.z)));
+    }
+
+    // Unpremultiply colour before tone mapping and grading
+    if (covered) color = color / std.max(coverage, 0.0001);
+    color = color * settings.$.exposure;
+    if (adapted !== undefined) color = color * current.$;
+    if (tone !== null) color = tone(color);
+    return d.vec4f(color, coverage);
+  };
 
   const fragment = tgpu.fragmentFn({
     in: { position: d.builtin.position, uv: d.vec2f },
@@ -317,78 +289,22 @@ export function create(root: TgpuRoot, options: Options): Finish {
     return d.vec4f(color, coverage);
   });
 
-  const cfg = adapted ? root.pipe(adapted.inject()) : root;
-  const pipeline = (shared ? cfg.pipe(shared.inject()) : cfg)
-    .with(before, options.beforeTone ?? null)
-    .with(settingsOf, settings)
-    .with(regionsOf, regions)
-    .with(samplerOf, () => sampler.$)
-    .with(sharp, filter === 'sharp')
-    .with(glowing, added !== undefined)
-    .with(adapting, adapted !== undefined)
-    .with(premultiplied, covered)
-    .with(toneOf, tone)
-    .createRenderPipeline({
-      vertex: common.fullScreenTriangle,
-      fragment,
-      targets: { format },
-    })
-    .$name('finish');
-
-  const glowGroup = memo((texture: FloatTexture) =>
-    root.createBindGroup(glowLayout, { glow: texture }),
-  );
-
-  // Keep a group for every source texture, so any number of sources taking turns binds nothing
-  // new once each has drawn
-  const bound = new WeakMap<FloatTexture, (light?: FloatTexture) => typeof pipeline>();
-  const boundTo = (texture: FloatTexture) => {
-    let bind = bound.get(texture);
-    if (!bind) {
-      const read = root.createBindGroup(sourceLayout, { source: texture });
-      bind = memo((light?: FloatTexture) =>
-        light ? pipeline.with(read).with(glowGroup(light)) : pipeline.with(read),
-      );
-      bound.set(texture, bind);
-    }
-    return bind;
-  };
-
-  const written = { source: [0, 0] as [number, number], glow: [0, 0] as [number, number] };
-  const draw = (pass: TgpuRenderCommands) => {
-    const texture = source.output;
-    const region = source.region;
-    const moved = fitRegion(written.source, texture, region);
-    const light = sameTexture ? texture : added?.output;
-    const glowMoved =
-      light !== undefined &&
-      fitRegion(written.glow, light, added === source ? region : added?.region);
-    if (moved || glowMoved) regions.write(written);
-
-    pass.setPipeline(boundTo(texture)(light));
-    shared?.bind(pass);
-    pass.draw(3);
-  };
-
-  const into = passInto(covered ? [0, 0, 0, 0] : [0, 0, 0, 1]);
-
-  return {
-    settings,
-
-    initAsync: (compile = pipelines.compile) => compile([pipeline]),
-
-    draw,
-
-    record(target, view, recording) {
-      const pass = encoderOf(target).beginRenderPass(into(view, recording?.timestampWrites));
-      const viewport = recording?.viewport;
-      if (viewport) {
-        pass.setViewport(viewport.x, viewport.y, viewport.width, viewport.height, 0, 1);
-      }
-      draw(pass);
-      pass.end();
+  const written: [number, number] = [0, 0];
+  const pass = effect(root, {
+    source: sourceOf(options),
+    format,
+    fragment: fragment as TgpuFragmentFn<{ uv: d.Vec2f }, d.Vec4f>,
+    label: 'finish',
+    clear: covered ? [0, 0, 0, 0] : [0, 0, 0, 1],
+    ...(options.shared && { shared: options.shared }),
+    ...(light && { parts: [light] }),
+    fill: (cfg) =>
+      (adapted ? cfg.pipe(adapted.inject()) : cfg).with(shadeOf, shade).with(glowOf, glowAt),
+    prepare() {
+      if (added && fitRegion(written, added.output, added.region)) glowRegion.write(written);
     },
-  };
+  });
+  return { settings, ...pass };
 }
 
 export const ExposureSettings = /* @__PURE__ */ d.struct({

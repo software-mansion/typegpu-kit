@@ -116,11 +116,7 @@ export function layout<const E extends Entries>(entries: E) {
 export interface Shared {
   readonly layout: TgpuBindGroupLayout;
   inject(): Inject;
-  /** Reads each handle once. The next call to `resolve`, `group` or `bind` reuses this array. */
-  resolve(): readonly object[];
-  /** Returns the group for the resources you inspected, without reading any handles again. */
-  groupFor(snapshot: readonly object[]): TgpuBindGroup;
-  /** Resolves the current resources and returns their group. */
+  /** Returns the group of the resources the parts hold now, made once for each combination. */
   group(): TgpuBindGroup;
   /** Sets the current group on a pass. */
   bind(pass: TgpuRenderCommands | TgpuComputePass): void;
@@ -129,12 +125,6 @@ export interface Shared {
 interface Cache {
   readonly next: WeakMap<object, Cache>;
   group?: TgpuBindGroup;
-}
-
-function resource(value: unknown, name: string): asserts value is object {
-  if (typeof value !== 'object' || value === null) {
-    throw new Error(`Binding '${name}' needs a resource or a handle with an output.`);
-  }
 }
 
 /**
@@ -146,84 +136,48 @@ function resource(value: unknown, name: string): asserts value is object {
  */
 export function share(root: TgpuRoot, parts: readonly Shareable[]): Shared {
   const entries: Entries = {};
-  const seen = new Set<AnyPart>();
-  const sources = parts.map((item, i) => {
+  const places: { readonly key: string; readonly name: string; readonly part: AnyPart }[] = [];
+  const fills = parts.flatMap((item, i) => {
     const part = 'part' in item ? item.part : item;
-    if (seen.has(part)) throw new Error('bindings.share received the same part twice.');
-    seen.add(part);
-    const names = Object.keys(part.entries);
     const values = {} as Values<Entries>;
-    for (const name of names) {
+    for (const name of Object.keys(part.entries)) {
       const key = `part${i}_${name}`;
       entries[key] = part.entries[name];
+      places.push({ key, name, part });
       Object.defineProperty(values, name, { get: () => shared.$[key] });
     }
-    const own = 'part' in item && typeof item.inject === 'function' ? item.inject() : undefined;
-    return { part, names, values, own };
+    const own = 'part' in item && item.inject?.();
+    return own ? [part.inject(values), own] : [part.inject(values)];
   });
   const shared = tgpu.bindGroupLayout(entries).$name('shared');
-  const inject: Inject = (cfg) =>
-    sources.reduce((next, { part, values, own }) => {
-      const filled = next.pipe(part.inject(values));
-      return own ? filled.pipe(own) : filled;
-    }, cfg);
+  const inject: Inject = (cfg) => fills.reduce((next, fill) => next.pipe(fill), cfg);
 
-  const keys = Object.keys(entries);
-  const inputs: object[] = [];
-  const snapshot: object[] = [];
-  function resolve() {
-    let index = 0;
-    for (let i = 0; i < sources.length; i++) {
-      const { part, names } = sources[i];
-      const resources = part.resources;
-      for (let j = 0; j < names.length; j++) {
-        const input: unknown = resources[names[j]];
-        resource(input, keys[index]);
-        inputs[index] = input;
-        if ('output' in input) {
-          const first = inputs.indexOf(input);
-          const value = first === index ? input.output : snapshot[first];
-          resource(value, keys[index]);
-          snapshot[index] = value;
-        } else {
-          snapshot[index] = input;
-        }
-        index++;
-      }
-    }
-    return snapshot;
-  }
-
+  const resourceAt = ({ part, name }: (typeof places)[number]): object => {
+    const input = part.resources[name];
+    return 'output' in input ? input.output : input;
+  };
   const cache: Cache = { next: new WeakMap() };
-  function groupFor(tuple: readonly object[]): TgpuBindGroup {
-    if (tuple.length !== keys.length) throw new Error('Wrong number of shared resources.');
+  const group = () => {
     let node = cache;
-    for (let i = 0; i < tuple.length; i++) {
-      const key = tuple[i];
-      let child = node.next.get(key);
-      if (!child) {
-        child = { next: new WeakMap() };
-        node.next.set(key, child);
-      }
+    for (const place of places) {
+      const resource = resourceAt(place);
+      let child = node.next.get(resource);
+      if (!child) node.next.set(resource, (child = { next: new WeakMap() }));
       node = child;
     }
-    if (!node.group) {
-      const flat: Record<string, object> = {};
-      for (let i = 0; i < keys.length; i++) flat[keys[i]] = tuple[i];
-      node.group = root.createBindGroup(
-        shared,
-        flat as Record<string, LayoutEntryToInput<TgpuLayoutEntry>>,
-      );
-    }
+    node.group ??= root.createBindGroup(
+      shared,
+      Object.fromEntries(places.map((place) => [place.key, resourceAt(place)])) as Record<
+        string,
+        LayoutEntryToInput<TgpuLayoutEntry>
+      >,
+    );
     return node.group;
-  }
+  };
 
-  const group = () => groupFor(resolve());
   return {
     layout: shared,
     inject: () => inject,
-    resolve,
-    groupFor,
     group,
     bind: (pass) => pass.setBindGroup(shared, group()),
   };

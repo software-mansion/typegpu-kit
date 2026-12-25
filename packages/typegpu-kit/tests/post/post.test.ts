@@ -17,7 +17,6 @@ function setup() {
       out: { format },
     },
   );
-  screen.fit();
   return { root, screen, recording };
 }
 
@@ -40,7 +39,7 @@ it('fits active sizes and gives an override priority without reading the handle 
   expect(size).toEqual([64, 32]);
 });
 
-it('reads each picture once in order and forwards compilation to the caller', async () => {
+it('reads pictures as it draws, not before, and forwards compilation to the caller', async () => {
   const { root, screen } = setup();
   const reads: string[] = [];
   const picture = (name: string) => ({
@@ -70,72 +69,65 @@ it('reads each picture once in order and forwards compilation to the caller', as
   const encoder = root.createCommandEncoder();
   for (const effect of effects) effect.record(encoder, screen.out.view);
   eye.record(encoder);
-  expect(reads).toEqual([
-    'source',
-    'source region',
-    'source',
-    'source region',
-    'source',
-    'source region',
-    'source',
-    'source region',
-    'source',
-    'source region',
-    'glow',
-    'glow region',
-    'source',
-    'source region',
-  ]);
+  expect(new Set(reads)).toEqual(new Set(['source', 'source region', 'glow', 'glow region']));
   eye.destroy();
 });
 
-it('draws directly into a target handle, chains sampled outputs and respects dynamic regions', async () => {
-  const recording = recordingRoot();
-  const { root } = recording;
-  let scale = 1;
+it('draws into the region of a target, or over a whole view', () => {
+  const { root, log } = recordingRoot();
   const screen = targets.create(
     root,
     { width: 64, height: 32 },
-    {
-      hdr: { format: 'rgba16float', sampled: true },
-      mid: { format: 'rgba16float', sampled: true },
-      plain: { format: 'rgba8unorm' },
-    },
-    { resolution: () => scale },
+    { hdr: { format: 'rgba16float', sampled: true }, soft: { format: 'rgba16float' } },
+    { resolution: 0.5 },
   );
-  // Creating before fit() must not touch target.output or target.view eagerly
-  const graded = post.create(root, {
-    source: screen.hdr,
-    target: screen.mid,
-    fragment: post.sample,
-  });
-  const final = finish.create(root, { format, source: graded });
-  const toPlain = post.create(root, {
-    source: screen.hdr,
-    target: screen.plain,
-    fragment: post.sample,
-  });
-
   screen.fit();
-  await Promise.all([graded.initAsync(), final.initAsync(), toPlain.initAsync()]);
-  expect(graded.output).toBe(screen.mid.output);
-  expect(graded.region).toBe(screen.mid.region);
-
-  // @ts-expect-error -- TargetEffect over a non-sampled target is not Rendered
-  finish.create(root, { format, source: toPlain });
-
+  const viewports: number[][] = [];
   const encoder = root.createCommandEncoder();
-  graded.record(encoder);
-  final.record(encoder, screen.plain.view);
-  toPlain.record(encoder);
+  const begin = encoder.beginRenderPass.bind(encoder);
+  encoder.beginRenderPass = (descriptor) => {
+    const pass = begin(descriptor);
+    pass.setViewport = (...size) => void viewports.push(size);
+    return pass;
+  };
+  const soften = post.create(root, {
+    source: screen.hdr,
+    format: 'rgba16float',
+    fragment: post.sample,
+  });
+  const final = finish.create(root, { source: screen.hdr, format: 'rgba16float' });
+  soften.record(encoder, screen.soft);
+  soften.record(encoder, screen.soft.view);
+  final.record(encoder, screen.soft);
   encoder.submit();
+  expect(viewports).toEqual([
+    [0, 0, 32, 16, 0, 1],
+    [0, 0, 32, 16, 0, 1],
+  ]);
+  expect(log.events.filter((event) => event === 'draw')).toHaveLength(3);
+});
 
-  // Dynamic resolution shrinks active region without reallocating: record sets viewport
-  scale = 0.5;
-  screen.fit();
-  const resized = root.createCommandEncoder();
-  graded.record(resized);
-  resized.submit();
-  expect(graded.region.width).toBe(32);
-  expect(graded.region.height).toBe(16);
+it('chains pictures, handing back the source while off, and creates nothing in a steady frame', () => {
+  const { root, screen, recording } = setup();
+  let on = true;
+  const fragment = post.sample;
+  const first = post.picture(root, { source: screen.hdr, fragment, enabled: () => on });
+  const second = post.picture(root, { source: first, fragment });
+  const frame = () => {
+    const encoder = root.createCommandEncoder();
+    for (const effect of [first, second]) effect.record(encoder);
+    encoder.submit();
+  };
+  frame();
+  expect(first.output).not.toBe(screen.hdr.output);
+  expect(second.output).not.toBe(first.output);
+  const { textures, bindGroups, pipelines: made } = recording.log;
+  frame();
+  expect(recording.log).toMatchObject({ textures, bindGroups, pipelines: made });
+
+  on = false;
+  recording.log.events.length = 0;
+  frame();
+  expect(first.output).toBe(screen.hdr.output);
+  expect(recording.log.events.filter((event) => event === 'draw')).toHaveLength(1);
 });

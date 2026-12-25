@@ -8,18 +8,18 @@ Rendering, post-processing and simulation modules on TypeGPU for the web and Rea
 - `packages/typegpu-kit/src/geometry` contains TypeGPU's geometry, public at `@typegpu/kit/geometry`, and `src/sort` its radix sort, which only `sorter` imports. Edit them only as their READMEs say.
 - `packages/typegpu-create-kit` contains `@typegpu/create-kit`, run by `npm create @typegpu/kit`, which writes `template/` with one of `scenes/`, the Starter scenes page's scenes, at the kit's version.
 - `packages/typegpu-kit-pull` shares the box and card animation between the docs and native app.
-- `packages/typegpu-kit-examples` contains the examples, private and shared by the docs and the native app in `apps/typegpu-kit-native`. Each lives in `src/<name>/`, its test in `tests/`.
+- `packages/typegpu-kit-examples` contains the examples, private and shared by the docs and the native app in `apps/typegpu-kit-native`. Each lives in `src/<name>/`. `programs/` holds one file per task, under 150 lines, which the kit's `docs/` ships for agents to copy; its first line says the task in the words people search for.
 - `apps/typegpu-kit-docs` contains the Starlight docs, with module headers in `src/contracts` and the example pages' web host in `src/examples`.
 
 Post-processing, particles, rendering, text, glTF and geometry import only public core files, the subpath entries and files re-exported flat such as `inject.ts`, by relative path. Core imports none of them, and they reach the radix sort through `sorter`. `layering.test.ts` enforces this.
 
 ## Examples
 
-Each example directory contains `meta.json`, modules, `scene.ts`, and its posters `poster.webp` and `poster-small.webp`. Add `assets.ts` when the scene needs files, and `ui.ts` when it shows texts, game buttons or an image picker. List the example in the package's `src/index.ts`, and give its `meta.json` a `category` from the `categories` exported there, `games` for a game, and a card `rarity` from `RARITIES` in `packages/typegpu-kit-pull/src/rarity.ts`. Its directory name is its key in figures, tests and URLs: `/examples/lattice/`. After changing how an example looks, render posters on dawn.node with `pnpm --filter typegpu-kit-examples posters`, or some with `POSTERS=forest,blockfall`.
+Each example directory contains `meta.json`, modules, `scene.ts`, and its posters `poster.webp` and `poster-small.webp`. Add `assets.ts` when the scene needs files, and `ui.ts` when it shows texts, game buttons or an image picker. List the example in the package's `src/index.ts`, and give its `meta.json` a `category` from the `categories` exported there, `games` for a game, and a card `rarity` from `RARITIES` in `packages/typegpu-kit-pull/src/rarity.ts`. Its directory name is its key in figures, tests and URLs: `/examples/lattice/`. After changing how an example looks, render posters on dawn.node with `pnpm --filter typegpu-kit-examples posters`, or some with `POSTERS=forest,blockfall`, and its picture in `tests/looks/` with `LOOKS=record pnpm test:gpu looks`.
 
-Export `createScene(root, surface, options?)` from `scene.ts`, returning the `ExampleScene` that the package's `src/contract.ts` describes. Draw the whole frame into `surface.view(frame)`. Keep the animation loop and DOM outside the scene. In `destroy()`, free targets, large buffers, models, the modules the scene made and anything it registered with something that outlives it. Leave small uniforms, samplers, bind groups and descriptions to the garbage collector. An unreferenced resource is not a leak.
+Export `createScene(root, surface, options?)` from `scene.ts`, returning the `ExampleScene` that the package's `src/contract.ts` describes. Draw the whole frame into `surface.view(frame)`. Keep the animation loop and DOM outside the scene. Its root is a `Scope`, which the host frees after the scene, so call `root.compile()` once and write no lists of what to compile or free. Give the scope what it can't see with `root.add`, such as coroutines, and make a part the scene replaces from its own `scope(root)`. Return a `destroy` only for what neither covers.
 
-One host runs every example page, gallery card and figure, so examples carry no page code. Test each example with `describeExample` from `tests/utils/examples.ts`, which checks its steady frames and settings on `recordingRoot()`, and pin its passes and pipeline count.
+One host runs every example page, gallery card and figure, so examples carry no page code. `tests/scenes.test.ts` runs every example on `recordingRoot()`: its steady frames, resizes, settings and UI, with its pipeline count in a snapshot. Add a line to its `setups` when an example needs smaller options there, and a test file of its own, with `building`, only for behaviour the pictures cannot show.
 
 An example that ships models, textures or captures credits its source and licence (CC0 or CC BY 4.0) in its description. Lint rejects `console`, TODO comments and `any` in examples.
 
@@ -42,9 +42,9 @@ The docs build keeps every address in `apps/typegpu-kit-docs/src/build/addresses
 
 The kit ships the React Native patches in `packages/typegpu-kit/patches/`. "Setting up a project" on `apps/typegpu-kit-docs/src/content/docs/setup.mdx`, between `BEGIN:setup` and `END:setup`, names those files; the gate checks that they match.
 
-Run `pnpm --filter typegpu-kit-docs agents` to regenerate the untracked `packages/typegpu-kit/docs/`. Write the kit's agent guide, the skill `packages/typegpu-kit/skills/typegpu-kit/SKILL.md`, by hand, in two parts:
+Run `pnpm --filter typegpu-kit-docs agents` to regenerate the untracked `packages/typegpu-kit/docs/`. It holds a card per module in `api/`, the pages as Markdown with each long one cut at its headings, and the programs. Write the kit's agent guide, the skill `packages/typegpu-kit/skills/typegpu-kit/SKILL.md`, by hand, in two parts:
 
-- Its "Find it before you build it" index grows with the kit. Each line gives one need, the modules for it and a file to start from. Give a new module or capability a line, and split a line that passes 256 bytes.
+- Its "Find it before you build it" index grows with the kit. Each line gives one need in the words someone new would use, the modules for it and the file to read, as a path in `docs/`. Give a new module or capability a line, and split a line that passes 256 bytes.
 - Everything outside the index is rules, 8 KB together. Add one only for a mistake an agent makes after reading the module's page. At the limit, move a rule to its page; never shorten other lines to fit.
 
 The gate checks both sizes and rejects a module the skill never names, a `namespace.member` the kit no longer exports, and an example link whose example stops using the module its sentence names. The kit's build opens each module's `.d.ts` with its guide and examples.
@@ -59,8 +59,8 @@ Follow these rules when you add GPU functionality or change a public API. [How t
 4. Modules connect through TypeGPU's functions, slots, accessors and `pipe`, and return TypeGPU types. An instance's members carry their fill: make them in `create` over that instance's resources, so one shader reads two instances and a pipeline that reads them needs no fill. A placeholder is filled by the pipeline: keep a definition's members and hooks that pipelines fill differently, such as cameras and shading slots, at module scope, filled by the instance's `inject()` or with `cfg.with`, each with an `unfilled` default naming what fills it. Put a resource that is replaced, such as a resizing map, in a `bindings.layout(entries).bind(resources)` part (or a sampled target's own `$` and `part`), and keep fixed uniforms out of parts.
 5. Identity is JS identity. A definition's name, as in `table.define('Enemy', …)`, only labels types and WGSL. Module scope holds schemas, hooks and pure functions, never resources, registries or string keys. The kit has no build transforms of its own. Only the tools that watch a program, `@typegpu/kit/debug` and `@typegpu/kit/testing/dawn`, and the worker runtime's timer workaround may patch globals, one at a time, undone when disposed.
 6. Many of a thing are rows in a buffer with stable ids, not objects on the CPU.
-7. A module that draws returns a `Drawing` or a `Compound`, and descriptions compile the pipelines. A module never creates a render pipeline for a target it was not handed.
-8. Ask for the smallest protocol, never another module's handle type: `Produces<T>` / `Rendered` for live textures, `Frame` for settlement, `cameras.View` for cameras, `table.List` / `table.Rows` / `lists.Draws` / `lists.Dispatches` for traversals and populations, and `Compile` for warmup.
+7. A module that draws returns a `Drawing`, a function of the pass that builds its pipelines. A module never creates a render pipeline for a target it was not handed.
+8. Ask for the smallest protocol, never another module's handle type: `Produces<T>` / `Rendered` for live textures, `Frame` for settlement, `cameras.View` for cameras, `rows.Live` / `lists.Draws` for traversals and populations, and `Compile` for warmup.
 
 ### How we build
 
@@ -80,13 +80,13 @@ Follow these rules when you add GPU functionality or change a public API. [How t
 - Factories allocate and are the only members that take a root, first: `create(root, …)`, or a name for the variant one makes, such as `cameras.orbit(root, …)`. `define(…)` holds code, the hooks. Every other member is a value or a `'use gpu'` function.
 - A factory takes at most three inputs by position after the root, then one options object of values. Only a group that switches a feature on, such as a lighting's `shadow`, or a pair that is one value, such as a pass's `bias`, nests, one level deep. Inputs that read better by name, such as a capacity or a callback, are required fields.
 - An invalid option never changes the type of what a factory returns. A factory that infers its options literal types the parameter with `Checked`, so the mistake is one error at the literal.
-- A module the factory's own code reads comes as an option field (such as `camera`) or by position for a single primary subject, never in a list; a callback carries its own fills. A drawing reads what its pass description supplies, such as the camera and the lighting given to `beneath`, from the description's `inject()`, and takes an option field only to override it.
+- A module the factory's own code reads comes as an option field (such as `camera`) or by position for a single primary subject, never in a list; a callback carries its own fills. A drawing reads what its pass description supplies, such as the camera and the lighting piped into it, from the description's `inject()`, and takes an option field only to override it.
 
 ### Names
 
 - Name a namespace for what `create` gives you, in a graphics programmer's word: `bloom`, `picker` rather than `picking`. Use the plural for many rows or kinds, such as `particles` and `cameras`, and the singular for one facility, such as `grid`. Name a library of `'use gpu'` functions for its field, such as `shading`, and a platform module for its platform or role, such as `web`.
 - Use a word WebGPU or TypeGPU defines, such as pass, pipeline, buffer or binding, only for exactly that thing. Abbreviate only as graphics programmers do, as in `taa` and `gltf`.
-- PascalCase values are TypeGPU schemas and table definitions, named for their record, such as `PointLight`, and React components. Fixed specs are capitals, such as `HDR` and `WORKGROUP`; settings `defaults` and outputs such as `passes.shaded` stay lowercase values. Handle types, such as `Lighting`, are types only and name what the factory gives you. The kit has no classes.
+- PascalCase values are TypeGPU schemas and table definitions, named for their record, such as `PointLight`, and React components. Fixed specs are capitals, such as `HDR` and `WORKGROUP`; settings `defaults` and outputs such as `passes.fullScreen` stay lowercase values. Handle types, such as `Lighting`, are types only and name what the factory gives you. The kit has no classes.
 - A name means one thing across the kit, never a schema in one module and a handle type in another. Two values never differ only in case, so a `Camera` accessor is `cameras.current`, not `camera`, but a type may share its maker's word: `bloom` gives a `Bloom`.
 - Name an instance for what it holds, such as `const glow = bloom.create(…)`, and import namespaces under their own names.
 - A verb means one thing too:
@@ -101,6 +101,7 @@ Follow these rules when you add GPU functionality or change a public API. [How t
   | `set<Field>`                  | changes one setting that has follow-on work, such as a refit or resize                   |
   | `flush`                       | uploads the writes waiting since the last one                                            |
   | `step`                        | runs one fixed step, in a compute pass you opened when it is on the GPU                  |
+  | `prepare`                     | records the kernels a drawing needs before its pass, in a compute pass you opened        |
   | `draw`                        | draws into a render pass you opened                                                      |
   | `record`                      | records passes or copies of its own                                                      |
   | `capture`                     | copies to the CPU after the submit                                                       |
@@ -115,7 +116,7 @@ Follow these rules when you add GPU functionality or change a public API. [How t
 Follow the kit's agent guide, `packages/typegpu-kit/skills/typegpu-kit/SKILL.md`, through its GPU code and platform notes, and read the `typegpu` skill, `node_modules/typegpu/skills/typegpu/SKILL.md`, before writing TypeGPU code. In addition, in the kit's modules:
 
 - Export, inject and fill as the module rules and API shape above say, with members over an instance's own resources, an `unfilled` default on every placeholder other modules read and swappable resources in `bindings.layout` parts.
-- Tag a module's header with `@binds` lines, one per group of accessors a shader reads, giving its storage and uniform buffers per stage. modules.md's table and the binding budget come from them.
+- Tag a module's header with `@binds` lines, one per group of accessors a shader reads, giving its storage and uniform buffers per stage. The cards in `docs/api/` and the binding budget come from them.
 - Fill an accessor of a buffer that both kernels and vertex stages read with `byStage(buffer)`, read-only in the vertex stage.
 
 ## Style

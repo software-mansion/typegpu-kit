@@ -16,7 +16,7 @@ const COLOR = [0.5, 0.25, 1, 1] as const;
 const Vertex = d.struct({ position: d.vec4f });
 
 /** A wall across the whole view, `DISTANCE` in front of the eye. */
-const wall: passes.Drawing<typeof Vertex, unknown> = {
+const wall = passes.drawing({
   Vertex,
   at: (vertexIndex: number) => {
     'use gpu';
@@ -25,19 +25,8 @@ const wall: passes.Drawing<typeof Vertex, unknown> = {
     const world = d.vec3f(xs[vertexIndex] * 10, ys[vertexIndex] * 10, -DISTANCE);
     return Vertex({ position: cameras.current.$.viewProjection * d.vec4f(world, 1) });
   },
-  pixelOf: () => {
-    'use gpu';
-    return 0;
-  },
-  color: passes.output(d.vec4f, {
-    write: () => {
-      'use gpu';
-      return d.vec4f(1);
-    },
-  }),
-  primitive: { cullMode: 'none' },
   draw: (pass) => pass.draw(6),
-};
+});
 
 /** The radius `dof.thinLens` gives on the CPU, as a fraction of the picture height. */
 const thinLens = (aperture: number, focus: number, distance: number) =>
@@ -70,15 +59,13 @@ async function blurred(root: TgpuRoot, { settings, radius, split = false, dt, pu
     { width: SIZE, height: SIZE },
     { hdr: { format: 'rgba16float', sampled: true } },
   );
-  screen.fit();
   const early = targets.create(
     root,
     { width: SIZE, height: SIZE },
     { depth: { format: 'depth32float', scale: 0.5, sampled: true } },
   );
-  early.fit();
-  const prepass = passes.create(root, { depth: early.depth }).pipe(view.inject());
-  const drawn = [prepass.add(wall as never)];
+  const prepass = passes.create(root, { depth: early.depth, camera: view });
+  prepass.add(wall);
   const blur = dof.create(root, {
     camera: view,
     source: screen.hdr,
@@ -105,7 +92,7 @@ async function blurred(root: TgpuRoot, { settings, radius, split = false, dt, pu
     picture.draw(3);
   }
   picture.end();
-  prepass.record(encoder, drawn);
+  prepass.record(encoder);
   if (dt !== undefined) blur.aim!(0.5, 0.5);
   blur.record(encoder, dt === undefined ? {} : { dt });
   encoder.submit();

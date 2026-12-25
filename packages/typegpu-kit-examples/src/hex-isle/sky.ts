@@ -1,4 +1,4 @@
-import { environment } from '@typegpu/kit';
+import { skies } from '@typegpu/kit';
 import { srgbToLinear } from '@typegpu/color';
 import { vec3 } from 'math';
 import { d, std } from 'typegpu';
@@ -76,7 +76,7 @@ const mix = <T extends number[]>(out: T, a: Rgb, b: Rgb, t: number) => {
  * light from the opposite side.
  */
 export function daylight(hour: number, out: Daylight = createDaylight()): Daylight {
-  const sun = environment.sunAt(hour, LATITUDE, 0);
+  const sun = skies.sunAt(hour, LATITUDE, 0);
   const height = sun.y;
   const up = height >= 0 ? 1 : -1;
 
@@ -96,7 +96,7 @@ export function daylight(hour: number, out: Daylight = createDaylight()): Daylig
 
   // Fade each light at the horizon to hide the switch between sun and moon
   if (height >= 0) {
-    const color = environment.sunColor(sun);
+    const color = skies.sunColor(sun);
     out.sunColor[0] = color.x;
     out.sunColor[1] = color.y;
     out.sunColor[2] = color.z;

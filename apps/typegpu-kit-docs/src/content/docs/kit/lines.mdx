@@ -26,7 +26,7 @@ import { lines } from '@typegpu/kit';
 
 const paths = lines.create(root, { capacity: 2, length: 64 });
 const canvas = passes.create(root, { color: surface, camera: view });
-const drawn = canvas.add(paths.drawing);
+canvas.add(paths.drawing);
 
 // A spiral, wider towards its end
 const spiral = new Float32Array(64 * 3);
@@ -39,12 +39,14 @@ for (let i = 0; i < 64; i++) {
 paths.write(0, spiral, { width: widths, color: [0.3, 0.8, 1, 1] });
 paths.write(1, [-2, 0, 0, 2, 0, 0], { width: 0.05 });
 
-canvas.record(frame, drawn); // each frame
+canvas.record(frame); // each frame
 ```
 
 - `write(line, positions, options)` replaces a line, up to `length` points; `width` and `color` take one value or one per point, and `write(line, [])` empties it. Lines under two points draw nothing.
-- A set's options fix its [pass description](/kit/passes/) pipeline, so other joins, caps, units or blending need another set.
+- A set's options fix its [pass](/kit/passes/) pipeline, so other joins, caps, units or blending need another set.
 - `paths.shown` limits the draw to lines below it, so a `capacity` sized for the most lines costs nothing past it.
+
+{/* words: thick line, wire, cable, curve, outline, path */}
 
 ## Points from kernels
 
@@ -112,7 +114,7 @@ const tubes = lines.create(root, { capacity: 4, length: 32, shade });
 
 </Rules>
 
-Lines write every output the description lists, and a segment crossing the near plane is cut there without a cap.
+Lines write every output the pass lists, and a segment crossing the near plane is cut there without a cap.
 
 ## Joins and caps
 

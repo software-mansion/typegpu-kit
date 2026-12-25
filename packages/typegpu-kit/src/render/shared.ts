@@ -45,7 +45,7 @@ export const UNWRITTEN = 4;
 
 const missingLight = (): never => {
   throw new Error(
-    'The pipeline is missing a fill for the lighting settings. Give the pass description `.beneath(light.inject())` or create the pipeline from `root.pipe(light.inject())`. Use the lighting instance from `lighting.create` as `light`.',
+    'The pipeline is missing a fill for the lighting settings. Pipe it into the pass or pipeline that shades, as in `passes.create(root, plan).pipe(light.inject())`. Use the lighting instance from `lighting.create` as `light`.',
   );
 };
 export const lightSettings = tgpu.accessor(LightSettings, missingLight);
@@ -81,17 +81,20 @@ export const spotLightFields = {
 export const Spot = d.struct(spotLightFields);
 export type Spot = d.InferGPU<typeof Spot>;
 
-/**
- * Holds the point-light loop for a table or a light function, reflected by `reflect`, or null
- * without point lights.
- */
-export const pointLights = tgpu.slot<((material: Material, point: Point) => d.v3f) | null>(null);
+/** A kind of light that `shading.shade` adds to the sun, such as area lights. */
+export interface Lights {
+  /** Returns the light a surface reflects from these lights. @gpu */
+  readonly reflected: (material: Material, point: Point) => d.v3f;
+  /**
+   * Returns their light arriving at a point from every direction, for `shading.incoming`. Default
+   * none.
+   * @gpu
+   */
+  readonly arriving?: (point: Point) => d.v3f;
+}
 
-/** Holds the point-light loop that sums the light arriving at a point, or null without one. */
-export const pointsArriving = tgpu.slot<((point: Point) => d.v3f) | null>(null);
-
-/** Holds the light a surface reflects from area lights, or null without them. */
-export const areasReflected = tgpu.slot<((material: Material, point: Point) => d.v3f) | null>(null);
+/** Holds the kinds of light beside the sun. */
+export const moreLights = tgpu.slot<readonly Lights[]>([]);
 
 /** Holds the share of a light's cone towards `-toLight`, or null when no light has a cone. */
 export const beams = tgpu.slot<((toLight: d.v3f, slot: number) => number) | null>(null);

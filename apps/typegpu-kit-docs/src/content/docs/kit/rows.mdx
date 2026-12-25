@@ -1,0 +1,84 @@
+---
+title: Live rows
+description: One way to run a function over the live rows of a table, a list, a grid or a buffer of your own.
+modules: [kit/rows]
+---
+
+import Rules from '../../../components/site/Rules.astro';
+
+Moving a school of fish, ageing sparks and stepping a crowd all ask the same thing of the GPU: run this function once per row that is alive. **`rows.each`** builds that kernel. You give it the rows and a function of a row's slot, and it finds the threads to run, skips the holes and returns something you dispatch in a pass you opened.
+
+```ts twoslash
+import { d, tgpu } from 'typegpu';
+import { frames, table } from '@typegpu/kit';
+const root = await tgpu.init();
+// ---cut---
+import { rows } from '@typegpu/kit';
+
+const Fish = table.define('Fish', {
+  host: { speed: d.f32 },
+  device: { position: d.vec3f, heading: d.vec3f },
+});
+const school = table.create(root, Fish, { capacity: 4096 });
+const fish = school.gpu;
+
+const swimming = rows.each(root, school.live(), (i) => {
+  'use gpu';
+  const row = fish.device.$[i];
+  row.position += row.heading * fish.speed(i) * (1 / 60);
+});
+
+frames.create(root, (frame) => {
+  const pass = frame.encoder.beginComputePass();
+  swimming.dispatch(pass); // uploads the table's changes, then visits its live rows
+  pass.end();
+});
+```
+
+## What has live rows
+
+Every source describes itself as a `rows.Live`, so `each`, [live lists](/kit/lists/), a [neighbour grid](/kit/grid/) and a [picker](/kit/picker/) take any of them:
+
+| Source                                  | Visits                                   |
+| --------------------------------------- | ---------------------------------------- |
+| `{ capacity: 1024 }`                    | Slots 0 to 1023 of a buffer of your own. |
+| `school.live()`                         | A [table](/kit/table/)'s rows.           |
+| `sparks.live()`                         | A [particle](/kit/particles/) system's.  |
+| `live.groups[0]`                        | The slots a [list](/kit/lists/) holds.   |
+| `cells.sorted`                          | A grid's rows, neighbours together.      |
+| `{ ...school.live(), alive: (i) => … }` | The rows a test of yours picks.          |
+
+<Rules>
+
+- **Slots** The function always takes the row's own slot, whichever source found it, so one body runs over a table, or over a list of some of its rows.
+- **Uploads** A dispatch over a table uploads the changes waiting in it, so you never flush a table that a kernel visits. A table with [history](/kit/table/#last-frames-rows) still takes the frame in `flush(frame)`.
+- **Fills** Pass `root.pipe(fill)` as the root for what the function reads through placeholders.
+- **Order** Rows run 64 to a workgroup in no order. A row that reads another may meet it before or after its own step.
+
+</Rules>
+
+## A source of your own
+
+`capacity` is all a source needs. `alive(slot)` skips holes, `span()` tells the CPU how far to dispatch, and `count()`, `slot(entry)` and `dispatch(pass)` describe rows a kernel gathered. A source that gives `count` and `slot` is a `rows.List`, which [quads](/kit/quads/) and [lines](/kit/lines/) draw.
+
+To visit a list's entries rather than their slots, as code that keeps values in a grid's sorted order does, leave `slot` out:
+
+```ts twoslash
+import { d, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+import { grid, rows } from '@typegpu/kit';
+declare const root: TgpuRoot, pass: TgpuComputePass;
+const Seen = d.struct({ position: d.vec3f });
+declare const cells: grid.Grid<typeof Seen>;
+// ---cut---
+const heights = root.createMutable(d.arrayOf(d.f32, 4096));
+const { capacity, count, dispatch } = cells.sorted;
+const measuring = rows.each(root, { capacity, count, dispatch }, (k) => {
+  'use gpu';
+  heights.$[k] = cells.neighbourAt(k).position.y;
+});
+
+cells.sort(pass);
+measuring.dispatch(pass);
+```
+
+For a pipeline you build yourself, `rows.dispatch(live, pass)` dispatches it over the rows in workgroups of `rows.WORKGROUP` threads.

@@ -3,63 +3,31 @@ import * as passes from '../../src/passes.ts';
 import * as targets from '../../src/targets.ts';
 import { recordingRoot } from '@typegpu/kit/testing';
 import { meshes } from '@typegpu/kit/geometry';
-import { type TgpuRoot } from 'typegpu';
 import { describe, expect, it } from 'vitest';
 import * as impostors from '../../src/render/impostors.ts';
 import * as instances from '../../src/render/instances.ts';
 import * as lighting from '../../src/render/lighting.ts';
 import * as meshPool from '../../src/render/meshPool.ts';
 
-const FIRST_INSTANCE = ['indirect-first-instance'];
-
-/** Passes into an HDR target and depth, of `samples`, seen through `view`. */
-const hdr = (root: TgpuRoot, view: cameras.View, samples = 1) => {
-  const screen = targets.create(
-    root,
-    { width: 1, height: 1 },
-    {
-      hdr: { format: 'rgba16float', samples },
-      depth: { format: 'depth24plus', samples },
-    },
-  );
-  screen.fit();
-  return passes.create(root, { color: screen.hdr, depth: screen.depth, camera: view });
-};
-
-/** Adds `renderer` to passes seen through `view`, and to the lighting's shadow when it has one. */
-function compiled(
-  root: TgpuRoot,
-  view: cameras.View,
-  light: lighting.Lighting,
-  renderer: instances.Renderer,
-  samples = 1,
-) {
-  const lit = hdr(root, view, samples);
-  lit.add(renderer);
-  light.shadow?.add(renderer);
-  return Promise.all([lit.initAsync(), light.shadow?.initAsync()]).then(() => undefined);
-}
-
 function scene() {
-  const { root, log } = recordingRoot({ features: FIRST_INSTANCE });
-  const pool = meshPool.create(root, { vertices: 200, indices: 400, capacity: 8 });
+  const { root, log } = recordingRoot({ features: ['indirect-first-instance'] });
+  const pool = meshPool.create(root);
   const box = pool.add(meshes.box());
   const plane = pool.add(meshes.plane());
-  const card = pool.add(impostors.CARD).meshes[0];
-  return { root, log, pool, box, plane, card };
+  return { root, log, pool, box, plane };
 }
 
 describe('impostors', () => {
-  it('capture the sphere around the parts, each view in a pass drawing every part, then the mipmaps, into the encoder given', () => {
-    const { root, log, pool, box, plane, card } = scene();
-    const start = log.events.length;
+  it('capture the sphere around the pieces, each view in a pass drawing every one, then the mipmaps, into the encoder given', () => {
+    const { root, log, pool, box, plane } = scene();
     const atlas = impostors.create(
       root,
       pool,
-      [{ mesh: box }, { mesh: plane, position: [0, 1, 0] }],
-      { card, views: 3, size: 16 },
+      [{ model: box }, { model: plane, position: [0, 1, 0] }],
+      { views: 3, size: 16 },
     );
-    expect(log.events.slice(start)).toEqual([]);
+    void pool.indices;
+    const start = log.events.length;
 
     const encoder = root.createCommandEncoder();
     atlas.record(encoder);
@@ -81,45 +49,52 @@ describe('impostors', () => {
     expect(capture.at(-1)).toBe('submit');
   });
 
-  it('share the card, adding nothing to the pool, and free what they own when destroyed', () => {
-    const { root, log, pool, box, card } = scene();
+  it('free what they own when destroyed', () => {
+    const { root, log } = recordingRoot();
+    const pool = meshPool.create(root, { room: { vertices: 4, indices: 6 } });
+    const box = pool.add(meshes.box());
+    void pool.indices;
     const before = log.alive();
-    const count = pool.meshes.length;
-    const atlas = impostors.create(root, pool, box, { card, size: 16 });
-    impostors.create(root, pool, box, { card, size: 16 }).destroy();
-    expect(pool.meshes).toHaveLength(count);
+    const atlas = impostors.create(root, pool, box, { size: 16 });
     const encoder = root.createCommandEncoder();
     atlas.record(encoder);
     encoder.submit();
-    // The atlas's two textures, its three multisampled targets, the sphere, its extents and the
-    // parts.
+    // Two textures, three multisampled targets, the sphere, its extents and the pieces
     expect(log.alive()).toHaveLength(before.length + 8);
     atlas.destroy();
     expect(log.alive()).toEqual(before);
   });
 
-  it('read one atlas each way a renderer asks, through pipelines of its own', async () => {
-    const { root, log, pool, box, card } = scene();
-    const atlas = impostors.create(root, pool, box, { card, size: 16 });
+  it('draw every card through one pipeline, each way a renderer samples through its own', async () => {
+    const { root, log, pool, box, plane } = scene();
+    const cards = [box, plane].map((model) => {
+      const atlas = impostors.create(root, pool, model, { size: 16 });
+      return atlas.model;
+    });
     const view = cameras.orbit(root, {
       size: { width: 1, height: 1 },
       target: [0, 0, 0],
       distance: 5,
     });
-    const light = lighting.create(root);
-    const cards = instances.create(root, pool, { kind: impostors.Impostor, capacity: 1024 });
-    cards.add(card);
+    const things = instances.create(root, pool, { capacity: 2 });
+    for (const card of cards) things.add(card);
 
     const shaders = log.shaders.length;
     for (const sampling of ['nearest', 'blended', 'parallax'] as const) {
-      await compiled(
+      const screen = targets.create(
         root,
-        view,
-        light,
-        cards.renderer().pipe(light.inject()).pipe(atlas.inject(sampling)),
+        { width: 1, height: 1 },
+        { hdr: { format: 'rgba16float' }, depth: { format: 'depth24plus' } },
       );
+      const lit = passes.create(root, { color: screen.hdr, depth: screen.depth, camera: view });
+      lit.add(
+        things.renderer().pipe(lighting.create(root).inject()).pipe(impostors.sampled(sampling)),
+      );
+      await lit.initAsync();
     }
-    const fragments = log.shaders.slice(shaders).filter((code) => code.includes('@fragment'));
+    const fragments = log.shaders
+      .slice(shaders)
+      .filter((code) => code.includes('@fragment') && code.includes('texture_2d_array'));
     expect(fragments).toHaveLength(3);
     expect(new Set(fragments).size).toBe(3);
   });

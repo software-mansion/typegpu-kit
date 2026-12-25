@@ -1,6 +1,6 @@
 ---
 title: Web surfaces
-description: A browser canvas configured for your root, with pointer input, frame pacing and scene hosting.
+description: A browser canvas configured for your root, with pointer and key input, frame pacing and scene hosting.
 modules: [kit/web, kit/hosting]
 ---
 
@@ -16,7 +16,7 @@ import { Aside } from '@astrojs/starlight/components';
 
 <SurfaceSize says="A web surface matches a canvas drawing buffer to its CSS layout size times the screen pixel ratio, capped at maxPixelRatio (2 by default), so a 3x phone renders 44% of its full-resolution pixels without raising lower-ratio screens." />
 
-Mount a scene on a web canvas with resizing, pixel-ratio capping, pointer input and device-loss recovery handled. A **surface** keeps the canvas's size matched to layout in device pixels, and `web.host` pairs it with a device, error watcher and frame loop. For React Native, see [React Native](/kit/native/).
+Mount a scene on a web canvas with resizing, pixel-ratio capping and pointer input handled. A **surface** keeps the canvas's size matched to layout in device pixels, and `web.host` pairs it with a device, error watcher and frame loop. For React Native, see [React Native](/kit/native/).
 
 <Bridge hint="Three.js · Babylon.js · React Three Fiber">
   Where Three.js's `WebGPURenderer` and Babylon.js's `WebGPUEngine` expose sizing and React Three
@@ -25,12 +25,11 @@ Mount a scene on a web canvas with resizing, pixel-ratio capping, pointer input 
 </Bridge>
 
 ```ts twoslash
-import type { cameras, Frame, Surface } from '@typegpu/kit';
-import type { TgpuRoot } from 'typegpu';
+import type { cameras, Frame, Scope, Surface } from '@typegpu/kit';
 declare function createScene(
-  root: TgpuRoot,
+  root: Scope,
   surface: Surface,
-): Promise<{ view: cameras.OrbitCamera; frame(frame: Frame): void; destroy(): void }>;
+): Promise<{ view: cameras.OrbitCamera; frame(frame: Frame): void }>;
 const canvas = document.querySelector('canvas')!;
 // ---cut---
 import * as web from '@typegpu/kit/web';
@@ -44,19 +43,21 @@ const hosted = web.host(createScene, {
 window.addEventListener('pagehide', () => hosted.destroy(), { once: true });
 ```
 
+{/* words: canvas, HTML page, browser */}
+
 ## Hosting
 
 <Module id="kit/hosting" />
 
-A scene is the `createScene(root, surface, options)` function a scene file exports, returning `frame` and an optional `destroy` and `ready`. A host manages the device, error listeners, surface and frame loop and frees them in order: `web.host` on the web, [`useScene`](/kit/native/#a-react-component) on React Native.
+A scene is the `createScene(root, surface, options)` function a scene file exports, returning `frame` and an optional `destroy` and `ready`. Its root is a [`Scope`](/kit/pipelines/#scope), which the host frees after the scene, so `destroy` is only for what the scope can't free. A host manages the device, error listeners, surface and frame loop and frees them in order: `web.host` on the web, [`useScene`](/kit/native/#a-react-component) on React Native.
 
 ### On the web
 
-`web.host(createScene, options, hosting)` passes `options` to `createScene`, omitted when optional, and takes the canvas, features and page hooks in `hosting`. Call `hosted.send` from DOM events and `hosted.destroy()` on unmount; in React, start the host in an effect and destroy it in its cleanup.
+`web.host(createScene, { canvas, options })` passes `options` to `createScene`, required when the scene needs them, and takes the canvas, features and page hooks beside them. Call `hosted.send` from DOM events and `hosted.destroy()` on unmount; in React, start the host in an effect and destroy it in its cleanup.
 
 - **`attach`** runs once the scene is up and returns a cleanup function or `{ destroy() }`, such as `web.orbitControls` or `web.pointer`, freed before the scene. Other return values throw.
 - **`send(fn, ...args)` and `run`** wait for setup and call `fn` with `{ scene, root, surface, loop, ready }`, as `pause()` and `resume()` wait. `await hosted.run((s) => s)` takes the stage once.
-- **`onFrame(stage, frame)`** runs after the scene's `frame`, for a HUD. **`onError`** gets setup and frame errors, uncaptured device errors and unexpected device loss.
+- **`onFrame(stage, frame)`** runs after the scene's `frame`, for a HUD. **`onError`** gets setup and frame errors, uncaptured device errors and a device lost for good.
 - **`maxRate` and `maxPixelRatio`** cap the frame rate, as in [`frames.animate`](/kit/frames/#running-the-loop), and the pixel ratio.
 
 <a id="drawing-to-it"></a>
@@ -66,11 +67,9 @@ A scene is the `createScene(root, surface, options)` function a scene file expor
 Use the `Surface` type from `@typegpu/kit` in scenes shared across web, React Native and [tests](/kit/testing/#a-frame-without-a-canvas), and always read the attachment from `surface.view(frame)` so pending resizes apply and React Native presents after submit:
 
 ```ts twoslash
-import type { TgpuRoot } from 'typegpu';
-// ---cut---
-import type { Frame, Surface } from '@typegpu/kit';
+import type { Frame, Scope, Surface } from '@typegpu/kit';
 
-export function createScene(root: TgpuRoot, surface: Surface) {
+export function createScene(root: Scope, surface: Surface) {
   return {
     frame(frame: Frame) {
       const pass = frame.encoder.beginRenderPass({
@@ -96,6 +95,8 @@ Managing the root and loop yourself, make it with `web.surface(root, canvas)` an
 />
 
 ## Pointer input
+
+{/* words: mouse, touch, click, pointer position */}
 
 `web.pointer(element, options)` tracks mouse, touch and pen input in the 0 to 1 coordinates (+y down) that a camera's [`rayAt`](/kit/cameras/) takes. Create it inside [`attach`](#on-the-web) so it disposes with the scene.
 
@@ -127,6 +128,30 @@ if (mouse.over) {
 }
 ```
 
+## Keys
+
+{/* words: keyboard, WASD, arrow keys, input map, controls */}
+
+`web.keys(bindings)` follows held keys by names of your own. Read them each frame, or take each press in `down`:
+
+```ts twoslash
+import type { Frame } from '@typegpu/kit';
+declare const frame: Frame, hero: { x: number; jump(): void }, jumpButton: HTMLElement;
+// ---cut---
+import * as web from '@typegpu/kit/web';
+
+const keys = web.keys(
+  { left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'], jump: ['Space'] },
+  { down: (name, event) => name === 'jump' && !event.repeat && hero.jump() },
+);
+
+hero.x += keys.axis('left', 'right') * 5 * frame.dt;
+```
+
+- **Codes** are places on the keyboard, from `KeyboardEvent.code`. Laptops often lack Page Up, Home, Insert and a number pad.
+- **Phones** have no keys: `keys.press('left', true)` holds a name from an on-screen button, and with false lets go.
+- **The page** keeps every other key, those of a focused control and shortcuts with ⌘. Keys let go as the page loses focus.
+
 ## Going deeper
 
 <Deep title="A host of your own" id="a-host-of-your-own" tag="customizing">
@@ -135,7 +160,7 @@ if (mouse.over) {
 
 <Rules>
 
-- **Staging** `stage(root, surface, createScene, options, hosting)` creates a scene and scheduled loop; `schedule: false` disables automatic frames. The first error from a frame, `onFrame`, `ready` or the device stops the frames and reaches `onError` once, and a frame you `run` also rethrows it. `destroy()` runs every step even if one throws, calls `release` last for host resources, then rethrows the error, or an `AggregateError` of several.
+- **Staging** `stage(root, surface, createScene, { options, … })` creates a scene and scheduled loop; `schedule: false` disables automatic frames. The first error from a frame, `onFrame`, `ready` or the device stops the frames and reaches `onError` once, and a frame you `run` also rethrows it. `destroy()` runs every step even if one throws, calls `release` last for host resources, then rethrows the error, or an `AggregateError` of several.
 - **Watching** `watch(device, onError)` reports the first uncaptured error or unexpected device loss once, ignoring deliberate destruction, until disposed. `local(create)` gives a value on the calling thread the `send` and `run` handle [`runtimes.own`](/kit/runtimes/) gives on a worker.
 - **Types** `Scene` has `frame` and optional `destroy` and `ready`. `CreateScene` makes it from `(root, surface, options)`, `Stage` holds it with host resources, and `HostOptions` is what `web.host` and the React Native `host` share.
 
@@ -152,31 +177,26 @@ A page with several canvases can pass one root of its own as `root` to every hos
 With scene options, page hooks and features:
 
 ```ts twoslash
-import type { Frame, Surface } from '@typegpu/kit';
-import type { TgpuRoot } from 'typegpu';
+import type { Frame, Scope, Surface } from '@typegpu/kit';
 interface Game {
   frame(frame: Frame): void;
-  destroy?(): void;
   point(x: number, y: number): void;
   readonly score: number;
 }
-declare function createScene(root: TgpuRoot, surface: Surface, options: { board: number }): Game;
+declare function createScene(root: Scope, surface: Surface, options: { board: number }): Game;
 declare const canvas: HTMLCanvasElement;
 declare const hud: HTMLElement;
 // ---cut---
 import * as web from '@typegpu/kit/web';
 
-const hosted = web.host(
-  createScene,
-  { board: 1 },
-  {
-    canvas,
-    maxPixelRatio: 1.5,
-    optionalFeatures: ['timestamp-query', 'indirect-first-instance'],
-    onFrame: ({ scene }) => (hud.textContent = `${scene.score}`),
-    onError: (error) => (hud.textContent = String(error)),
-  },
-);
+const hosted = web.host(createScene, {
+  canvas,
+  options: { board: 1 },
+  maxPixelRatio: 1.5,
+  optionalFeatures: ['timestamp-query'],
+  onFrame: ({ scene }) => (hud.textContent = `${scene.score}`),
+  onError: (error) => (hud.textContent = String(error)),
+});
 
 canvas.addEventListener('pointerdown', ({ offsetX, offsetY }) =>
   hosted.send(({ scene }) => scene.point(offsetX, offsetY)),
@@ -188,7 +208,7 @@ window.addEventListener('pagehide', () => hosted.destroy(), { once: true });
 
 - **Loading** `stage.ready` stays false while the scene's `ready` is pending; keep the loading screen until then. A rejection is a scene error.
 - **Synchronous** `frame` and `onFrame` must be synchronous, since the host submits when they return; a returned promise is a scene error and its frame never submits. Load in `createScene` or behind `ready`.
-- **Errors** Setup errors from `createScene` or `attach` go to `onError`, and the first frame or device error stops the loop. A sent closure that throws reports each time and leaves frames running.
+- **Errors** Setup errors from `createScene` or `attach` go to `onError`, and the first frame or device error stops the loop. When the browser takes the host's own device, as after a GPU driver reset, the host makes the scene again from its `options` and calls `attach` again, so a call sent earlier needs sending again. It gives up on a device lost within five seconds. A `device` or `root` you supply stays yours to replace. A sent closure that throws reports each time and leaves frames running.
 - **Your device** `device` takes a device of your own, left alive, as a test passes a [recording root](/kit/testing/)'s. Install the [GPU debug panel](/kit/gpu-debug/#profiling-from-the-address) before `host` to time each pass.
 - **Teardown** `destroy()` releases everything in order, even mid-start, without waiting for a `run` in flight. Later sends drop and `run` rejects. Call it on `pagehide` and in Vite's `import.meta.hot.dispose`.
 
@@ -202,16 +222,15 @@ A benchmark, GPU capture or offline render needs a fixed pixel size. `size` sets
 
 ```ts twoslash
 import { tgpu } from 'typegpu';
-import type { TgpuRoot } from 'typegpu';
-import { frames, type Frame, type Surface } from '@typegpu/kit';
+import { frames, scope, type Frame, type Scope, type Surface } from '@typegpu/kit';
 const root = await tgpu.init();
 const canvas = document.querySelector('canvas')!;
-declare function createScene(root: TgpuRoot, surface: Surface): { frame(frame: Frame): void };
+declare function createScene(root: Scope, surface: Surface): { frame(frame: Frame): void };
 // ---cut---
 import * as web from '@typegpu/kit/web';
 
 const surface = web.surface(root, canvas, { size: { width: 2560, height: 1440 } });
-const scene = createScene(root, surface);
+const scene = createScene(scope(root), surface);
 const loop = frames.create(root, (frame) => scene.frame(frame));
 
 for (let i = 0; i < 600; i++) loop.run(i / 60);
@@ -226,7 +245,7 @@ The `pixelRatio` is the one in `size`, 1 by default, and `maxPixelRatio` doesn't
 
 #### When the size changes
 
-A `ResizeObserver` watches the canvas's device-pixel box, so the drawing buffer matches the screen pixel for pixel, or CSS size times ratio, rounded, without it. A change reaches the canvas at the next `view()`, the frame your [render targets](/kit/targets/) `fit()` it, so it never clears a frame already drawn.
+A `ResizeObserver` watches the canvas's device-pixel box, so the drawing buffer matches the screen pixel for pixel, or CSS size times ratio, rounded, without it. A change reaches the canvas at the next `view()`, the frame your [render targets](/kit/targets/) follow it, so it never clears a frame already drawn.
 
 <Aside type="caution" title="WebKit">
   Safari has no device-pixel box. The size is rounded from CSS pixels, and a ratio change without a

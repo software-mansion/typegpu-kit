@@ -1,5 +1,4 @@
-import type { Surface } from '@typegpu/kit';
-import type { TgpuRoot } from 'typegpu';
+import type { Scope, Surface } from '@typegpu/kit';
 import { exampleOf } from 'typegpu-kit-examples';
 import type { ExampleScene, Loading } from 'typegpu-kit-examples/contract';
 import { create, WARMUP_FRAMES } from 'typegpu-kit-examples/hosts';
@@ -39,7 +38,7 @@ export interface SceneStep {
   readonly values: Values;
   /** What to see in this step. */
   readonly note?: string;
-  /** The call behind the step, such as `scene.without(scene.outputs.motion)`. */
+  /** The call behind the step, such as `scene.add(embers.drawing)`. */
   readonly code?: string;
 }
 
@@ -167,7 +166,7 @@ export interface Built {
 /** Creates a scene with loaded assets, figure options, initial values and controls. Destroys it if a control or value is invalid. */
 export async function build(
   embed: Embed,
-  root: TgpuRoot,
+  root: Scope,
   surface: Surface,
   loading: Loading,
 ): Promise<Built> {
@@ -537,7 +536,7 @@ export async function mount(figure: HTMLElement) {
   const shown = live(
     figure,
     async () => ({
-      createScene: async (root: TgpuRoot, surface: Surface) => {
+      createScene: async (root: Scope, surface: Surface) => {
         const built = await build({ ...embed, values }, root, surface, loading);
         return {
           built,

@@ -6,8 +6,8 @@
  *
  * @module
  * @kind platform
- * @owns a stage's frames and their animation, what its `attach` returned, and the scene, which it
- * destroys
+ * @owns a stage's frames and their animation, what its `attach` returned, and the scene and the
+ * scope it was made from, which it destroys
  */
 
 import type { TgpuRoot } from 'typegpu';
@@ -15,8 +15,17 @@ import type { TgpuRoot } from 'typegpu';
 // namespace imports
 import { animate, type Animation, type Schedule } from './animate.ts';
 import { create as createFrames, type Frame, type Frames } from './frames.ts';
-import { emptyHolder, freeEach, owned, settles } from './owned.ts';
+import { defined, emptyHolder, freeEach, owned, settles } from './owned.ts';
+import { scope, type Cleanup, type Scope } from './scope.ts';
 import type { Surface } from './targets.ts';
+
+/**
+ * Lists the features a host requests of every adapter that has them. Without the first, culled
+ * instances draw everything.
+ *
+ * @hidden
+ */
+export const FEATURES: readonly GPUFeatureName[] = ['indirect-first-instance'];
 
 /**
  * Defines a callback invoked where a value lives. On React Native, worklets run on the calling
@@ -89,7 +98,10 @@ export interface Scene {
    * `frame` that returns a promise as a scene error. Load and compile before, or in `ready`.
    */
   frame(frame: Frame): void;
-  /** Frees the scene's resources, such as textures and non-uniform buffers. Default none. */
+  /**
+   * Frees what the scene holds beside what it made from its root, which the host frees after it,
+   * such as a worker. Default none.
+   */
   destroy?(): void;
   /**
    * Resolves when the scene can draw, such as after compiling pipelines inside its frames. Keep
@@ -99,18 +111,30 @@ export interface Scene {
   readonly ready?: PromiseLike<unknown>;
 }
 
+/**
+ * Makes a scene from a root the host frees with it, so a scene needs a `destroy` only for what it
+ * holds beside the GPU, and compiles it all with `root.compile()`.
+ */
 export type CreateScene<Options, S extends Scene> = (
-  root: TgpuRoot,
+  root: Scope,
   surface: Surface,
   options: Options,
 ) => S | Promise<S>;
+
+/**
+ * Holds a scene's own options beside its host's. Required when `createScene` needs them.
+ */
+export type SceneOptions<Options> =
+  Record<never, never> extends Options
+    ? { readonly options?: Options }
+    : { readonly options: Options };
 
 /** Provides access to a hosted scene on the runtime where it runs. */
 export interface Stage<S extends Scene, Canvas extends Surface = Surface> {
   /** Holds the scene the host created. */
   readonly scene: S;
-  /** Holds the root the scene was created on. */
-  readonly root: TgpuRoot;
+  /** Holds the scope the scene was created on, which ends with it. */
+  readonly root: Scope;
   /** Holds the canvas surface the scene draws into. */
   readonly surface: Canvas;
   /**
@@ -137,12 +161,6 @@ export interface Hosted<S extends Scene, Canvas extends Surface = Surface> exten
   /** Resumes the frames after `pause`. */
   resume(): void;
 }
-
-/**
- * What a host's `attach` may return to free with the scene: a cleanup function or an object
- * with `destroy()`.
- */
-export type Detach = (() => void) | { destroy(): void };
 
 /** Adds a paused state to a surface. `animate` runs no frames while it is paused. */
 export type Pausing = Surface & { readonly paused: boolean };
@@ -213,7 +231,7 @@ export interface HostOptions<
    * what it returns with the scene. Default none.
    * @cpu
    */
-  readonly attach?: (stage: Stage<S, Canvas>) => Detach | void;
+  readonly attach?: (stage: Stage<S, Canvas>) => Cleanup | void;
   /**
    * Starts the surface paused, so frames wait until `resume`. Default false.
    */
@@ -235,14 +253,10 @@ export interface HostOptions<
   readonly onUncaptured?: (error: Error) => void;
 }
 
-export interface StageOptions<S extends Scene, Canvas extends Surface = Surface> {
-  /**
-   * Supplies animation frames to `animate`. With false, call `staged.loop.run(seconds)` to draw on
-   * demand. Default `requestAnimationFrame`.
-   */
-  readonly schedule?: Schedule | false;
-  /** Returns the most frames to run per second, as in `animate`. Default every refresh. @cpu */
-  readonly maxRate?: () => number;
+export interface StageOptions<S extends Scene, Canvas extends Surface = Surface> extends Pick<
+  HostOptions<S, Canvas>,
+  'schedule' | 'maxRate' | 'onFrame' | 'attach' | 'onUncaptured'
+> {
   /**
    * Receives the first scene error once, after the frames stop: from a frame, `onFrame`, a
    * rejected `ready`, the watched device or `staged.fail`. `stage` rethrows what `createScene`
@@ -256,20 +270,6 @@ export interface StageOptions<S extends Scene, Canvas extends Surface = Surface>
    * pass it there or on the web. Default none.
    */
   readonly watch?: GPUDevice;
-  /**
-   * Receives each uncaptured error on the watched device and keeps the frames running. A lost
-   * device still fails the stage. Default none: the first uncaptured error fails it.
-   * @cpu
-   */
-  readonly onUncaptured?: (error: Error) => void;
-  /** Runs after the scene's `frame` in every frame, with the stage. Default none. @cpu */
-  readonly onFrame?: (stage: Stage<S, Canvas>, frame: Frame) => void;
-  /**
-   * Runs with the stage once it is up; `destroy` frees what it returns before the scene. Default
-   * none.
-   * @cpu
-   */
-  readonly attach?: (stage: Stage<S, Canvas>) => Detach | void;
   /**
    * Releases host resources, such as the surface and the root, at the end of `destroy`, also when
    * a cleanup throws. Does not run if `stage` throws. Default none.
@@ -298,7 +298,8 @@ export interface Staged<S extends Scene, Canvas extends Surface = Surface>
 
 /**
  * Creates a scene on the host's root and surface, then creates its frames and animation. Destroys
- * them in reverse order. Owns the rule every host follows: the first error from a frame,
+ * them in reverse order, with everything the scene made from the root it is given, a scope of
+ * `root`. Owns the rule every host follows: the first error from a frame,
  * `onFrame`, `ready` or the watched device stops the frames and reaches `onError` once. A frame
  * you run yourself with `loop.run` also rethrows its error to you. If setup fails after scene
  * creation, destroys those resources and rethrows the error. The host keeps its root and surface
@@ -306,16 +307,15 @@ export interface Staged<S extends Scene, Canvas extends Surface = Surface>
  *
  * @param surface the surface the scene draws into, which the host keeps
  * @param createScene the scene file's `createScene`
- * @param options the scene's third argument
- * @param hosting where frames come from, what takes their errors and what the host runs beside
+ * @param hosting the scene's `options`, where frames come from, what takes their errors and what the
+ * host runs beside
  * @returns the stage, which you destroy before the root and the surface
  */
 export async function stage<Options, S extends Scene, Canvas extends Pausing>(
   root: TgpuRoot,
   surface: Canvas,
   createScene: CreateScene<Options, S>,
-  options: Options,
-  hosting: StageOptions<S, Canvas>,
+  hosting: StageOptions<S, Canvas> & SceneOptions<Options>,
 ): Promise<Staged<S, Canvas>> {
   const { schedule, maxRate, onError, onFrame, attach, release } = hosting;
 
@@ -335,15 +335,16 @@ export async function stage<Options, S extends Scene, Canvas extends Pausing>(
   };
 
   const watching =
-    hosting.watch &&
-    watch(hosting.watch, fail, hosting.onUncaptured && { onUncaptured: hosting.onUncaptured });
+    hosting.watch && watch(hosting.watch, fail, defined({ onUncaptured: hosting.onUncaptured }));
 
-  // Frees the animation, what `attach` returned, the loop, the scene, then the watch
+  const its = scope(root);
+  // Frees the animation, what `attach` returned, the loop, the scene, what it made, then the watch
   const cleanups = [
     () => animation?.destroy(),
     () => detach?.(),
     () => frames?.destroy(),
     () => scene?.destroy?.(),
+    its.destroy,
     () => watching?.[Symbol.dispose](),
   ];
 
@@ -354,13 +355,13 @@ export async function stage<Options, S extends Scene, Canvas extends Pausing>(
   };
 
   try {
-    const made = await createScene(root, surface, options);
+    const made = await createScene(its, surface, hosting.options ?? ({} as Options));
     scene = made;
     let ready = made.ready === undefined;
 
     // Call `frame` on the scene, so a class scene keeps its `this`. Return an async frame's
     // promise, which the frames reject before submitting
-    const recorder = createFrames(root, (frame) => {
+    const recorder = createFrames(its, (frame) => {
       const recorded: unknown = made.frame(frame);
       return settles(recorded) ? recorded : onFrame?.(staged, frame);
     });
@@ -387,7 +388,7 @@ export async function stage<Options, S extends Scene, Canvas extends Pausing>(
 
     const staged: Staged<S, Canvas> = {
       scene: made,
-      root,
+      root: its,
       surface,
       loop,
 
@@ -402,12 +403,7 @@ export async function stage<Options, S extends Scene, Canvas extends Pausing>(
 
     detach = detachOf(attach?.(staged));
     if (schedule !== false && status === 'running') {
-      animation = animate(loop, {
-        surface,
-        onError: fail,
-        ...(schedule ? { schedule } : {}),
-        ...(maxRate ? { maxRate } : {}),
-      });
+      animation = animate(loop, { surface, onError: fail, ...defined({ schedule, maxRate }) });
     }
 
     made.ready?.then(() => {
@@ -420,7 +416,59 @@ export async function stage<Options, S extends Scene, Canvas extends Pausing>(
   }
 }
 
-function detachOf(held: Detach | void): (() => void) | undefined {
+/** What differs between hosts: how each makes its root and its surface. */
+export interface Mounting<Canvas extends Pausing> {
+  /** A root that outlives the scene, or a function making one to destroy with it. */
+  readonly root: TgpuRoot | (() => TgpuRoot | Promise<TgpuRoot>);
+  /** Makes the canvas's surface, which the host destroys with the scene. */
+  readonly surface: (root: TgpuRoot) => Canvas & Disposable;
+  /** Watches the root's device, on the one thread its events reach. */
+  readonly watched: boolean;
+  /** Frees what paces the frames, before the surface and the root. Default none. */
+  readonly release?: () => void;
+}
+
+/**
+ * Makes a root and a surface and runs `stage` on them, as every host does on the runtime where its
+ * scene lives. Frees both after the scene, or at once if any step throws.
+ *
+ * @param createScene the scene file's `createScene`
+ * @param hosting the scene's `options` and what `stage` takes
+ * @param mounting how this host makes its root and surface
+ * @returns the stage, whose `destroy` frees everything `mount` made
+ */
+export async function mount<Options, S extends Scene, Canvas extends Pausing>(
+  createScene: CreateScene<Options, S>,
+  hosting: StageOptions<S, Canvas> & SceneOptions<Options>,
+  mounting: Mounting<Canvas>,
+): Promise<Staged<S, Canvas>> {
+  const { root: given } = mounting;
+  let root: TgpuRoot | undefined;
+  let surface: (Canvas & Disposable) | undefined;
+
+  const release = () =>
+    freeEach([
+      () => mounting.release?.(),
+      () => surface?.[Symbol.dispose](),
+      () => {
+        if (root !== given) root?.destroy();
+      },
+    ]);
+
+  try {
+    root = typeof given === 'function' ? await given() : given;
+    surface = mounting.surface(root);
+    return await stage(root, surface, createScene, {
+      ...hosting,
+      ...defined({ watch: mounting.watched ? root.device : undefined }),
+      release,
+    });
+  } catch (error) {
+    freeEach([release], [error]);
+  }
+}
+
+function detachOf(held: Cleanup | void): (() => void) | undefined {
   if (held === undefined) return undefined;
   if (typeof held === 'function') return held;
   if (held !== null && typeof held === 'object' && typeof held.destroy === 'function') {

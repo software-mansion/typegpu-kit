@@ -13,9 +13,12 @@ export interface Label {
   readonly module?: string | undefined;
 }
 
-export type Token =
-  | { readonly text: string; readonly label?: undefined }
-  | { readonly text: string; readonly label: Label };
+export interface Token {
+  readonly text: string;
+  readonly label?: Label | undefined;
+  /** The type of an argument taken by position. */
+  readonly type?: string | undefined;
+}
 
 export interface Line {
   readonly name: string;
@@ -26,12 +29,7 @@ export interface Signature {
   readonly lines: readonly Line[];
   /** Each labelled argument once, in the order the lines name them. */
   readonly labels: readonly Label[];
-  /** Factories past the lines shown, by name. */
-  readonly rest: readonly string[];
 }
-
-/** Lines past which the rest are listed by name. */
-const SHOWN = 5;
 
 /** A parameter by its name, and an options object by the fields it requires too. */
 const shape = (parameter: Parameter) => {
@@ -59,7 +57,11 @@ function merged(factories: readonly Factory[]) {
       const other = factory.parameters[i];
       const same = JSON.stringify(parameter.fields) === JSON.stringify(other?.fields);
       const { fields: _fields, more: _more, ...plain } = parameter;
-      const kept = same ? parameter : plain;
+      const types = [...new Set([parameter.type, other?.type].filter((type) => !!type))];
+      const kept = {
+        ...(same ? parameter : plain),
+        ...(types.length > 0 ? { type: types.join(' | ') } : {}),
+      };
       return other?.optional ? { ...kept, optional: true } : kept;
     });
     lines[twin] = { ...lines[twin], parameters };
@@ -72,9 +74,6 @@ function merged(factories: readonly Factory[]) {
 export const prefixOf = (module: ModuleContract) => (module.flat ? '' : `${module.namespace}.`);
 
 export function signatureOf(module: ModuleContract, modules: readonly ModuleContract[]): Signature {
-  const factories = merged(module.factories);
-  const shown = factories.length > SHOWN ? factories.slice(0, SHOWN - 1) : factories;
-  const rest = [...new Set(factories.slice(shown.length).map((factory) => factory.name))];
   const prefix = prefixOf(module);
 
   /** An argument, labelled when the factory does something worth saying with it. */
@@ -94,7 +93,9 @@ export function signatureOf(module: ModuleContract, modules: readonly ModuleCont
 
   const parameter = (each: Parameter): Token[] => {
     const optional = each.optional ? '?' : '';
-    if (!each.fields) return [argument(`${each.name}${optional}`, each)];
+    if (!each.fields) {
+      return [{ ...argument(`${each.name}${optional}`, each), type: each.type }];
+    }
 
     // An options object: the fields worth naming, then the rest
     const tokens: Token[] = [{ text: '{ ' }];
@@ -106,7 +107,7 @@ export function signatureOf(module: ModuleContract, modules: readonly ModuleCont
     return tokens;
   };
 
-  const lines: Line[] = shown.map((factory) => {
+  const lines: Line[] = merged(module.factories).map((factory) => {
     const tokens: Token[] = [{ text: `${prefix}${factory.name}(` }];
     factory.parameters.forEach((each, i) => {
       if (i > 0) tokens.push({ text: ', ' });
@@ -141,7 +142,7 @@ export function signatureOf(module: ModuleContract, modules: readonly ModuleCont
     }
   }
 
-  return { lines, labels, rest: rest.map((name) => `${prefix}${name}`) };
+  return { lines, labels };
 }
 
 /** A line as plain text: `frames.create(root, record) → Frames`. */

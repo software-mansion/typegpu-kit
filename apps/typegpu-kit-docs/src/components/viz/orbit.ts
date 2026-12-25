@@ -13,7 +13,7 @@ export function orbitInPage(
   view: { readonly goal: web.OrbitGoal },
   canvas: HTMLCanvasElement,
   moved: () => void,
-): web.OrbitControls {
+): Pick<web.OrbitControls, 'destroy'> {
   const keys = new AbortController();
   const turn = (dx: number, dy: number) => {
     cameras.turn(view.goal, dx * TURN, dy * TURN);
@@ -21,9 +21,10 @@ export function orbitInPage(
   };
   onKeys(canvas, { arrow: turn }, 'arrow keys turn it', keys.signal);
   const controls = web.orbitControls(view, canvas, { page: true, onChange: moved });
-  const destroy = () => {
-    keys.abort();
-    controls.destroy();
+  return {
+    destroy() {
+      keys.abort();
+      controls.destroy();
+    },
   };
-  return { destroy, [Symbol.dispose]: destroy };
 }

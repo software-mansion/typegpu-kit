@@ -1,4 +1,4 @@
-import { particles, pipelines, type Frame, type Particle } from '@typegpu/kit';
+import { particles, type Frame, type Particle } from '@typegpu/kit';
 import { d, std, type TgpuRoot, type TgpuComputePass } from 'typegpu';
 
 /** Dust colour and opacity. Opaque dust lies on the front card, beside the sprites. */
@@ -25,16 +25,15 @@ const twinkle = (spark: Particle, local: d.v2f) => {
 /** Dust kicked up by landings and stomps, and sparkles from taken coins. */
 export function createEffects(root: TgpuRoot, options: { step: number }) {
   const { step } = options;
-  const shared = { step, dimensions: 2 } as const;
   const dust = particles.create(root, {
-    ...shared,
+    step,
     capacity: 512,
     blend: 'over',
     shade: dot,
     settings: { gravity: [0, 2, 0], drag: 6 },
   });
   const sparks = particles.create(root, {
-    ...shared,
+    step,
     capacity: 256,
     blend: 'add',
     shade: twinkle,
@@ -55,7 +54,6 @@ export function createEffects(root: TgpuRoot, options: { step: number }) {
       dust.compact(pass, ahead);
       sparks.compact(pass, ahead);
     },
-    initAsync: () => pipelines.compile([dust, sparks]),
 
     /** Emits dust at the hero's feet. */
     puff(x: number, y: number) {
@@ -63,7 +61,7 @@ export function createEffects(root: TgpuRoot, options: { step: number }) {
         count: 6,
         position: [x, y, 0],
         area: [0.25, 0, 0],
-        scatter: 2.5,
+        scatter: [2.5, 2.5, 0],
         size: 0.22,
         life: 0.35,
         color: DUST,
@@ -75,16 +73,11 @@ export function createEffects(root: TgpuRoot, options: { step: number }) {
         count: 10,
         position: [x, y, 0],
         velocity: [0, 4, 0],
-        scatter: 7,
+        scatter: [7, 7, 0],
         size: 0.5,
         life: 0.5,
         color: GOLD,
       });
-    },
-
-    destroy() {
-      dust.destroy();
-      sparks.destroy();
     },
   };
 }

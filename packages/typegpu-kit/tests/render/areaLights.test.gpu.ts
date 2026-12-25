@@ -51,8 +51,7 @@ async function shaded(
   });
   root
     .pipe(view.inject())
-    .pipe(lighting.create(root, { settings: dark }).inject())
-    .pipe(areas.inject())
+    .pipe(lighting.create(root, { settings: dark, lights: [areas] }).inject())
     .createComputePipeline({ compute: kernel })
     .dispatchWorkgroups(Math.ceil(count / 64));
   return (await output.read()).map(({ x }) => x);
@@ -79,7 +78,7 @@ it('lights a white surface by the share of its sky each panel fills, down to the
   const root = await gpuRoot();
   const lights = table.create(root, areaLights.AreaLight, {
     capacity: 1,
-    defaults: { ...areaLights.WHITE, range: ENDLESS },
+    defaults: { range: ENDLESS },
   });
   const areas = areaLights.create(root, lights);
   const lamp = lights.add({});
@@ -242,8 +241,6 @@ async function stageOf(options: StageOptions) {
     },
     { resolution },
   );
-  screen.fit();
-  seen.fit();
 
   const lights = table.create(root, areaLights.AreaLight, { capacity: 2 });
   const lamps = options.panels.map(({ position, direction }, i) =>
@@ -270,19 +267,23 @@ async function stageOf(options: StageOptions) {
   });
   areas.shadow.cast(lamps);
 
-  const pool = meshPool.create(root, { capacity: 2 });
+  const pool = meshPool.create(root);
   const things = instances.create(root, pool, { capacity: 4 });
-  const [ground] = pool.add(floorOf(options.floor ?? 1)).meshes;
-  things.add(ground!);
+  things.add(pool.add(floorOf(options.floor ?? 1)));
   const box = pool.add(meshes.box());
   const boxes = options.boxes.map((row) => things.add(box, row));
 
   const early = passes.create(root, {
     depth: seen.depth,
     camera: view,
-    outputs: { normal: { target: seen.normal, write: ao.normal } },
+    outputs: {
+      // Without a writer, every normal reads as where nothing drew
+      normal: {
+        target: seen.normal,
+        ...(options.flat ? { clearColor: ao.normal.clearColor } : ao.normal),
+      },
+    },
   });
-  const writing = options.flat ? early.without(early.outputs.normal) : early;
   const scene = passes
     .create(root, {
       color: screen.color,
@@ -290,19 +291,17 @@ async function stageOf(options: StageOptions) {
       camera: view,
       shared: [areas.shadow],
     })
-    .beneath(lighting.create(root, { settings: dark }).inject())
-    .beneath(areas.inject());
-  const cast = areas.shadow.add(things.renderer());
-  const first = writing.add(things.renderer());
-  const drawn = scene.add(things.renderer());
+    .pipe(lighting.create(root, { settings: dark, lights: [areas] }).inject());
+  const renderer = things.renderer();
+  for (const pass of [areas.shadow, early, scene]) pass.add(renderer);
   await Promise.all([areas.shadow.initAsync(), early.initAsync(), scene.initAsync()]);
 
   const loop = frames.create(root, (frame) => {
     lights.flush();
     things.flush();
-    early.record(frame, first);
-    areas.shadow.record(frame, cast);
-    scene.record(frame, drawn);
+    early.record(frame);
+    areas.shadow.record(frame);
+    scene.record(frame);
   });
   let time = 0;
   const draw = async (at: Float32Array, count: number) => {

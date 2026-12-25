@@ -4,19 +4,19 @@ import {
   lists,
   Particle,
   passes,
-  pipelines,
+  rows,
   table,
   type Particles,
 } from '@typegpu/kit';
 import type { Injectable } from '@typegpu/kit/inject';
 import { randf } from '@typegpu/noise';
 import { sdDisk, sdRoundedBox2d } from '@typegpu/sdf';
-import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+import { d, std, type TgpuRoot } from 'typegpu';
 import { avatar } from './avatar.ts';
 import { DUST } from './effects.ts';
 import { HALF } from './hero.ts';
 import { BAT, WALKER, type Level } from './level.ts';
-import { eyes, quad, snapped, sprite, TEXELS, type ArtOptions, type Seen } from './sprites.ts';
+import { eyes, quad, snapped, sprite, TEXELS, type ArtOptions } from './sprites.ts';
 
 const Critter = table.define('Critter', {
   host: {
@@ -34,8 +34,6 @@ const Critter = table.define('Critter', {
     squashedAt: d.f32,
   },
 });
-
-const WORKGROUP = 64;
 
 /** Seconds a squashed critter stays flat before it goes. */
 const VANISH = 0.5;
@@ -128,7 +126,7 @@ export function createCritters(root: TgpuRoot, options: CrittersOptions) {
     capacity,
     defaults: { heading: 1, squashedAt: -1 },
   });
-  const live = lists.create(root, { ...critters.live(), draws: [quad] });
+  const live = lists.create(root, critters.live(), { draws: [quad] });
   const critter = critters.gpu;
 
   // Read contacts every frame to minimise stomp-bounce latency
@@ -154,14 +152,8 @@ export function createCritters(root: TgpuRoot, options: CrittersOptions) {
     }
   };
 
-  const stepKernel = tgpu.computeFn({
-    workgroupSize: [WORKGROUP],
-    in: { gid: d.builtin.globalInvocationId },
-  })(({ gid }) => {
+  const stepping = rows.each(root.pipe(options.avatar.inject()), critters.live(), (i) => {
     'use gpu';
-    const i = gid.x;
-    if (!critter.alive(i)) return;
-
     const row = critter.device.$[i];
     if (row.squashedAt >= 0) return;
 
@@ -198,10 +190,10 @@ export function createCritters(root: TgpuRoot, options: CrittersOptions) {
     return sdRoundedBox2d(wing, d.vec2f(0.38, 0.12), 0.1);
   };
 
-  const drawing: passes.Drawing<typeof Corner, Seen> = {
+  const drawing = passes.drawing({
     label: 'critters',
     Vertex: Corner,
-    flat: ['facing'],
+    interpolate: { facing: 'flat' },
 
     at: (vertexIndex, instanceIndex) => {
       'use gpu';
@@ -244,13 +236,8 @@ export function createCritters(root: TgpuRoot, options: CrittersOptions) {
       return sprite(SHELL * (0.75 + 0.25 * std.step(-0.3, local.y)));
     },
 
-    color: passes.shaded,
-    draw: (pass) => live.draw(pass, 0),
-  };
-
-  const stepPipeline = root
-    .pipe(options.avatar.inject())
-    .createComputePipeline({ compute: stepKernel });
+    draw: (pass) => live.groups[0].draw(pass),
+  });
 
   return {
     table: critters,
@@ -259,7 +246,6 @@ export function createCritters(root: TgpuRoot, options: CrittersOptions) {
     contacts,
 
     drawing,
-    initAsync: () => pipelines.compile([live, stepPipeline]),
 
     reset(level: Level) {
       critters.clear();
@@ -268,20 +254,7 @@ export function createCritters(root: TgpuRoot, options: CrittersOptions) {
       });
     },
 
-    /** Records one step after `table.flush()`. */
-    step(pass: TgpuComputePass) {
-      const workgroups = Math.ceil(critters.span / WORKGROUP);
-      if (workgroups > 0) {
-        pass.setPipeline(stepPipeline);
-        pass.dispatchWorkgroups(workgroups);
-      }
-    },
-
-    destroy() {
-      critters.destroy();
-      live.destroy();
-      contacts.destroy();
-    },
+    step: stepping.dispatch,
   };
 }
 

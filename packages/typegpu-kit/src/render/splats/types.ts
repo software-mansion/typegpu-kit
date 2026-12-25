@@ -13,7 +13,7 @@ import type * as images from '../../images.ts';
 import * as passes from '../../passes.ts';
 import * as pipelines from '../../pipelines.ts';
 import type { Tone } from '../../post/tone.ts';
-import type { List, Live } from '../../table.ts';
+import type { List, Live } from '../../rows.ts';
 import type { Point } from '../shading.ts';
 
 type V3 = readonly [number, number, number];
@@ -114,26 +114,19 @@ export const Corner = /* @__PURE__ */ d.struct({
 
 export type Corner = d.InferGPU<typeof Corner>;
 
-/** Pixel data produced by a splat drawing for pass outputs such as `reactive`. */
-export const Seen = /* @__PURE__ */ d.struct({ world: d.vec3f, color: d.vec4f });
-
-export type Seen = d.InferGPU<typeof Seen>;
-
 /**
- * Pass output writing splat coverage as a TAA reactive mask (`r`) so edited clouds avoid ghosting.
- * It blends, so the coverage of splats that overlap builds up. Give it a target that can blend,
- * such as `r8unorm`; `r32float` needs the `float32-blendable` feature.
+ * Writes splat coverage as a TAA reactive mask, in red, so edited clouds avoid ghosting. Spread it
+ * into a pass's `outputs`, as `{ target: screen.reactive, ...splats.reactive }`. It blends, so the
+ * coverage of splats that overlap builds up. The target's format must blend, such as `r8unorm`;
+ * `r32float` needs the `float32-blendable` feature.
  */
-export const reactive: passes.Output<{ readonly color: d.v4f }, unknown, 'float'> =
-  // In a function, so bundlers drop the blend states along with an unused output
-  /* @__PURE__ */ (() =>
-    passes.output(d.vec4f, {
-      blend: pipelines.blend.over,
-      write: (pixel: { readonly color: d.v4f }) => {
-        'use gpu';
-        return d.vec4f(pixel.color.w, 0, 0, pixel.color.w);
-      },
-    }))();
+export const reactive = {
+  blend: pipelines.blend.over,
+  write: (color: d.v4f) => {
+    'use gpu';
+    return d.vec4f(color.w, 0, 0, color.w);
+  },
+};
 
 /**
  * Returns the shortest local axis of `splat` as a unit normal. Its sign follows the rotation alone;
@@ -419,6 +412,14 @@ export const ProjectedSplat = /* @__PURE__ */ d.struct({
 /** @hidden */
 export const GROUP_MEMBER = /* @__PURE__ */ Symbol('typegpu-kit:splats-group-member');
 
+/**
+ * A member's indirect dispatch, and how many runs are on screen up to it. Separate numbers and not a
+ * vector, since writing one component of a vector may touch the others, which more lanes read.
+ *
+ * @internal
+ */
+export const Work = /* @__PURE__ */ d.struct({ x: d.u32, y: d.u32, z: d.u32, w: d.u32 });
+
 type Storage<T extends d.AnyWgslData> = TgpuBuffer<d.WgslArray<T>> & StorageFlag;
 
 /** @internal What a cloud without hooks projects from that can change, packed to compare. */
@@ -442,7 +443,7 @@ export interface GroupTarget {
    * Each member's dispatch: its runs on screen, 1 or, in a frame that keeps the last order, 0, and
    * 1. The last number counts the runs on screen up to and including this member.
    */
-  readonly work: Storage<d.Vec4u>;
+  readonly work: Storage<typeof Work>;
   /** Each member's inputs in the last frame. */
   readonly seen: Storage<typeof Inputs>;
   /** Whether any member is `live`, so that every frame projects and sorts. */
@@ -465,20 +466,20 @@ export interface GroupMember {
   /** Whether hooks or rows can change what the cloud draws unseen by the comparison with the last frame. */
   readonly live: boolean;
   /** Projects as member `index`, whose rows of runs start at `firstRow`. */
-  project(into: passes.Into, target: GroupTarget, firstRow: number, index: number): GroupProjection;
+  project(into: passes.Pass, target: GroupTarget, firstRow: number, index: number): GroupProjection;
 }
 
 /** Several clouds projected into one buffer and sorted together, blending in depth order. */
 export interface Group extends Disposable {
-  /** Splats across every member, the length of the shared sort buffers. */
+  /** Splats across every member. */
   readonly capacity: number;
   /**
-   * Compound drawing for colour and depth-only descriptions, added instead of the members' own:
-   * one indirect draw per colour description, each member's own draw in a depth-only one.
+   * Draws every member, added instead of their own drawings: one indirect draw in a pass with
+   * colour, each member's own draw in one of depth alone.
    */
-  readonly drawing: passes.Compound<d.Infer<typeof Seen>, d.Infer<typeof Corner>>;
+  readonly drawing: passes.Drawing<Corner>;
   /**
-   * Projects, shades and sorts splats for every enabled colour description. Call it every frame:
+   * Projects, shades and sorts splats for every enabled colour pass. Call it every frame:
    * while the camera, target size, settings and stream hold still it keeps the last order. With
    * hooks or table rows in any member it always runs, so skip it while what they read holds still.
    */

@@ -1,17 +1,15 @@
 import {
   bloom,
   cameras,
-  clock,
   environment,
   finish,
-  pipelines,
   targets,
   tone,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
-import { d, type TgpuRoot } from 'typegpu';
-import { mat4 } from 'wgpu-matrix';
+import { d } from 'typegpu';
 import type { Settings } from '../settings.ts';
 import { createAtmosphere } from './atmosphere.ts';
 import { createClouds } from './clouds.ts';
@@ -22,7 +20,6 @@ import { createWaves } from './waves.ts';
 
 const HDR = 'rgba16float';
 const DEPTH = 'depth32float';
-const UP = [0, 1, 0] as const;
 /** The waves travel towards +z, at the camera, out of the low sun at −z. */
 const WIND_DIRECTION = Math.PI / 2;
 /** The sun sits 15° right of the view's centre, so its glitter runs across the sea. */
@@ -40,7 +37,6 @@ const EYE = {
   pitchRange: [-0.35, 0.6] as const,
   across: (55 * Math.PI) / 180,
   tallest: 1.1,
-  turning: 14,
   near: 0.5,
   far: 20_000,
 };
@@ -61,16 +57,27 @@ const LONGEST_STEP = 0.1;
  * A near gale at dusk: FFT waves with foam where the crests compress, and a low sun under a cloud
  * deck lighting the backs of the raised waves and laying a glint path to the eye.
  */
-export async function createScene(root: TgpuRoot, surface: Surface) {
+export async function createScene(root: Scope, surface: Surface) {
   const values = { wind: 20, sun: 0.5, clouds: 1 };
   const screen = targets.create(root, surface, {
     hdr: { format: HDR, sampled: true },
     depth: { format: DEPTH },
   });
-  const view = cameras.custom(root);
-  // Hosts turn the goal as an orbit's; the eye stays put and looks the other way, at the target
-  const goal = { yaw: 0, pitch: EYE.pitch, distance: 1 };
-  const look = { ...goal };
+  const fov = () => {
+    const across = (Math.tan(EYE.across / 2) * surface.height) / surface.width;
+    return Math.min(2 * Math.atan(across), EYE.tallest);
+  };
+  // At distance 0 the eye stands at the target, and hosts turn it
+  const view = cameras.orbit(root, {
+    size: surface,
+    target: [0, EYE.height, 0],
+    distance: 0,
+    pitch: EYE.pitch,
+    pitchRange: EYE.pitchRange,
+    fov: fov(),
+    near: EYE.near,
+    far: EYE.far,
+  });
 
   const waves = createWaves(root);
   const foam = createFoam(root, { direction: WIND_DIRECTION });
@@ -108,22 +115,18 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     tone: tone.agx,
     settings: { exposure: 1, vignette: 0.3, glowIntensity: 0.08 },
   });
-  await pipelines.compile([waves, foam, atmosphere, clouds, light, sea, glow, metering, final]);
+  await root.compile();
 
   let rebuild = true;
   let rebake = true;
   let skyBaked = -Infinity;
-  const eye = new Float32Array(3);
-  const ahead = new Float32Array(3);
-  const viewMatrix = mat4.create();
-  const projection = mat4.create();
 
   const write = (key?: keyof typeof values) => {
     if (key === undefined || key === 'wind') {
       waves.foaming.write(foamingAt(values.wind));
       const spectrum = spectrumAt(values.wind, WIND_DIRECTION);
       waves.spectrum.write(spectrum);
-      eye[1] = Math.max(EYE.height, EYE.crest * spectrum.waveHeight + EYE.clear);
+      view.goal.target[1] = Math.max(EYE.height, EYE.crest * spectrum.waveHeight + EYE.clear);
       // Changes between frames coalesce: the next frame rebuilds the sea once
       rebuild = true;
     }
@@ -148,7 +151,8 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     }
   };
   write();
-  sea.place(eye[0], eye[2]);
+  view.jump();
+  sea.place(0, 0);
   const settings: Settings<typeof values> = {
     values,
     knobs: {
@@ -177,35 +181,12 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   }
   rebuild = false;
 
-  const aim = () => {
-    goal.pitch = Math.min(Math.max(goal.pitch, EYE.pitchRange[0]), EYE.pitchRange[1]);
-    const level = Math.cos(look.pitch);
-    ahead[0] = -level * Math.sin(look.yaw);
-    ahead[1] = -Math.sin(look.pitch);
-    ahead[2] = -level * Math.cos(look.yaw);
-    mat4.lookAt(eye, [eye[0] + ahead[0], eye[1] + ahead[1], eye[2] + ahead[2]], UP, viewMatrix);
-
-    const aspect = surface.width / surface.height;
-    const tall = Math.min(2 * Math.atan(Math.tan(EYE.across / 2) / aspect), EYE.tallest);
-    mat4.perspective(tall, aspect, EYE.near, EYE.far, projection);
-    view.write(viewMatrix, projection);
-  };
-
   return {
-    view: {
-      goal,
-      /** Turns the eye to its goal at once. */
-      jump() {
-        Object.assign(look, goal);
-      },
-    },
+    view,
     settings,
     frame(frame: Frame) {
-      const turning = clock.ease(frame.dt, EYE.turning);
-      look.yaw += (goal.yaw - look.yaw) * turning;
-      look.pitch += (goal.pitch - look.pitch) * turning;
-      aim();
-      screen.fit();
+      view.goal.fov = fov();
+      view.update(frame.dt);
       const dt = Math.min(frame.dt, LONGEST_STEP);
       waves.step.patch({ time: START + frame.time, dt });
       const drifted = frame.time * DRIFT.speed;
@@ -217,7 +198,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
         atmosphere.bake(compute);
         clouds.bake(compute);
       }
-      clouds.record(compute, frame);
+      clouds.record(compute);
       if (rebuild) waves.rebuild(compute);
       waves.record(compute);
       compute.end();
@@ -243,11 +224,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       glow.record(frame);
       metering.record(frame);
       final.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      for (const made of [screen, waves, foam, atmosphere, clouds, light, sea, glow, metering])
-        made.destroy();
     },
   };
 }

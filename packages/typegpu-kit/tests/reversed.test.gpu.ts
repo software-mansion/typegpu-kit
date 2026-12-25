@@ -3,15 +3,7 @@ import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { meshes } from '@typegpu/kit/geometry';
 import { d } from 'typegpu';
 import { expect, it } from 'vitest';
-import {
-  environment,
-  frames,
-  instances,
-  lighting,
-  meshPool,
-  particles,
-  text,
-} from '../src/index.ts';
+import { frames, instances, lighting, meshPool, particles, text, skies } from '../src/index.ts';
 import { inter } from './text/inter.ts';
 
 // 64 RGBA8 pixels make a 256-byte row; 8 pixels to the world unit, the origin centred.
@@ -42,7 +34,7 @@ async function scene(reversed: boolean) {
     camera: view,
   });
 
-  const pool = meshPool.create(root, { vertices: 64, indices: 128, capacity: 2 });
+  const pool = meshPool.create(root);
   const things = instances.create(root, pool, { capacity: 2 });
   const slab = (width: number, height: number) =>
     pool.add(meshes.box({ width, height, depth: 0.2 }));
@@ -62,16 +54,15 @@ async function scene(reversed: boolean) {
   letters.labels.patch({ 0: { position: [-3.8, 2.6, 0.8] }, 1: { position: [-3.8, -1.4, 0] } });
   for (const label of [0, 1]) letters.write(label, 'H', { em: 1.2, align: 'left' });
 
-  const drawn = [
-    into.add(things.renderer().pipe(lighting.create(root, { settings: dark }).inject())),
-    into.add(environment.background(blue)),
-    into.add(sparks.drawing),
-    into.add(letters.drawing),
-  ];
+  into.add(
+    things.renderer().pipe(lighting.create(root, { settings: dark }).inject()),
+    skies.background(blue),
+    sparks.drawing,
+    letters.drawing,
+  );
   await into.initAsync();
 
   const host = frames.manual();
-  screen.fit();
   const encoder = root.createCommandEncoder();
   const frame = host.begin(encoder, 0);
   things.flush();
@@ -79,7 +70,7 @@ async function scene(reversed: boolean) {
   sparks.spawn(compute, frame);
   sparks.compact(compute, 0);
   compute.end();
-  into.record(encoder, drawn);
+  into.record(encoder);
   encoder.submit();
   host.settle(frame, 'submitted');
 

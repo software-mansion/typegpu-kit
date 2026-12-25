@@ -92,18 +92,15 @@ interface PrintProps {
 function Print({ poster, lifting, onPrinting, onGone }: PrintProps) {
   const { device } = useGpu();
   const printed = useDrawn(1);
-  const { canvas, scene, error } = useScene(
-    createVeil,
-    { poster },
-    {
-      device,
-      on: 'ui',
-      alphaMode: 'premultiplied',
-      maxPixelRatio: PixelRatio.get(),
-      maxRate,
-      onFrame: printed.onFrame,
-    },
-  );
+  const { canvas, scene, error } = useScene(createVeil, {
+    options: { poster },
+    device,
+    on: 'ui',
+    alphaMode: 'premultiplied',
+    maxPixelRatio: PixelRatio.get(),
+    maxRate,
+    onFrame: printed.onFrame,
+  });
 
   useEffect(() => {
     if (printed.drawn) onPrinting();

@@ -6,7 +6,6 @@ import {
   makeReads,
   RADIX_SIZE,
   type RadixSchemas,
-  shiftLayout,
   TILE_SIZE,
   TILE_THREADS,
   wgHist,
@@ -27,7 +26,7 @@ export function makeCountKernel(
   { elementCount, numTiles, subgroups = true, skip, count: total }: CountOptions,
 ) {
   const { ioLayout, digitFn } = schemas;
-  const { needsBoundsCheck, stops, limit, keeps } = makeReads(elementCount, numTiles, skip, total);
+  const { needsBoundsCheck, stops, limit, keeps } = makeReads(schemas, elementCount, numTiles, skip, total);
   const skips = skip !== undefined;
   const lastIndex = elementCount - 1;
 
@@ -42,7 +41,7 @@ export function makeCountKernel(
     }
 
     const tileBase = tileId * TILE_SIZE;
-    const shift = shiftLayout.$.shift;
+    const shift = ioLayout.$.shift;
     const end = limit(shift);
 
     let reads = true;

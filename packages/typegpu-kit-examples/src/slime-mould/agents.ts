@@ -1,4 +1,3 @@
-import { pipelines } from '@typegpu/kit';
 import { randf } from '@typegpu/noise';
 import {
   d,
@@ -216,8 +215,6 @@ export function createAgents(
   const grown = { alive: SEED };
 
   return {
-    initAsync: () => pipelines.compile([scattering, moving]),
-
     /** Sets the growth limit, sensing, steering and hunger rate. Clamps the count to capacity. */
     set(values: Omit<d.InferInput<typeof Physarum>, 'alive'>) {
       count = Math.min(values.count, capacity);
@@ -249,11 +246,6 @@ export function createAgents(
     move(pass: TgpuComputePass) {
       pass.setPipeline(moving);
       pass.dispatchWorkgroups(Math.ceil(count / WORKGROUP));
-    },
-
-    destroy() {
-      agents.buffer.destroy();
-      taken.buffer.destroy();
     },
   };
 }

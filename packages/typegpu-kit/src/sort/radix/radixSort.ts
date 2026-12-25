@@ -14,7 +14,6 @@ import {
   RADIX_SIZE,
   type RadixKeyType,
   type RadixSchemas,
-  shiftLayout,
   TILE_SIZE,
   TILE_THREADS,
 } from './schemas.ts';
@@ -23,7 +22,7 @@ import type { RadixSorterOptions } from './types.ts';
 type KeyBuffer = TgpuBuffer<d.WgslArray<RadixKeyType>> & StorageFlag;
 type ValueBuffer = TgpuBuffer<d.WgslArray<d.AnyWgslData>> & StorageFlag;
 
-function makeCopyKernel(schemas: RadixSchemas, size: number, numTiles: number) {
+function makeCopyKernel(schemas: RadixSchemas, kept: () => number, numTiles: number) {
   const { ioLayout, writeOutput } = schemas;
 
   return tgpu.computeFn({ workgroupSize: [TILE_THREADS], in: dispatchIn })(
@@ -34,9 +33,10 @@ function makeCopyKernel(schemas: RadixSchemas, size: number, numTiles: number) {
       }
 
       const tileBase = tileId * TILE_SIZE;
+      const end = kept();
       for (const k of tgpu.unroll(std.range(KEYS_PER_THREAD))) {
         const idx = tileBase + k * TILE_THREADS + lid.x;
-        if (idx < size) {
+        if (idx < end) {
           writeOutput(ioLayout.$.src[idx] as number, idx, idx);
         }
       }
@@ -136,10 +136,13 @@ export function createRadixSorter<
   function ioBindGroups(
     src: KeyBuffer,
     dst: KeyBuffer,
+    pass: number,
     srcVals?: ValueBuffer,
     dstVals?: ValueBuffer,
   ) {
-    const io = root.createBindGroup(schemas.ioLayout, { src, dst });
+    const shift = root.createBuffer(d.u32, pass * RADIX_BITS).$usage('uniform');
+    owned.push(shift);
+    const io = root.createBindGroup(schemas.ioLayout, { src, dst, shift });
     const vals =
       srcVals && dstVals
         ? root.createBindGroup(schemas.valuesLayout, { srcVals, dstVals })
@@ -153,24 +156,32 @@ export function createRadixSorter<
     const src = pass === 0 ? keyBuffer : toOut ? tempKeys : outKeys;
     const dstVals = toOut ? outValues : tempValues;
     const srcVals = pass === 0 ? valueBuffer : toOut ? tempValues : outValues;
-    const { io, vals } = ioBindGroups(src, dst, srcVals, dstVals);
+    const { io, vals } = ioBindGroups(src, dst, pass, srcVals, dstVals);
 
-    const shift = root.createBuffer(d.u32, pass * RADIX_BITS).$usage('uniform');
-    owned.push(shift);
-    const shiftBg = root.createBindGroup(shiftLayout, { shift });
-
-    const scatter = scatterPipeline.with(io).with(shiftBg);
+    const scatter = scatterPipeline.with(io);
     return {
-      count: countPipeline.with(io).with(shiftBg),
+      count: countPipeline.with(io),
       scatter: vals ? scatter.with(vals) : scatter,
     };
   });
 
+  const hist = histBuffer.as('readonly');
+  const skips = skip !== undefined;
+  const counts = count !== undefined;
+
+  function kept(): number {
+    'use gpu';
+    if (skips) {
+      return hist.$[histSize] as number;
+    }
+    return counts ? std.min(count!(), size) : d.u32(size);
+  }
+
   const finalCopy = endsInTemp
     ? (() => {
-        const { io, vals } = ioBindGroups(tempKeys, outKeys, tempValues, outValues);
+        const { io, vals } = ioBindGroups(tempKeys, outKeys, 0, tempValues, outValues);
         const copy = root
-          .createComputePipeline({ compute: makeCopyKernel(schemas, size, numTiles) })
+          .createComputePipeline({ compute: makeCopyKernel(schemas, kept, numTiles) })
           .with(io);
         return vals ? copy.with(vals) : copy;
       })()
@@ -184,18 +195,6 @@ export function createRadixSorter<
     ...(finalCopy ? [finalCopy] : []),
     ...scan.pipelines,
   ];
-
-  const hist = histBuffer.as('readonly');
-  const skips = skip !== undefined;
-  const counts = count !== undefined;
-
-  function kept(): number {
-    'use gpu';
-    if (skips) {
-      return hist.$[histSize] as number;
-    }
-    return counts ? std.min(count!(), size) : d.u32(size);
-  }
 
   return {
     size,

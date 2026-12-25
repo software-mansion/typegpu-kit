@@ -8,15 +8,14 @@ import {
   ao,
   particles,
   passes,
-  pipelines,
   finish,
-  shading,
   targets,
   tone,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
-import { d, tgpu, type TgpuRoot } from 'typegpu';
+import { d, tgpu } from 'typegpu';
 import type { Picture, Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createDominoes, type Layout } from './dominoes.ts';
@@ -71,14 +70,6 @@ export const SHADOW = { size: 4096, extent: 560, filter: 9, center: [0, 0, -80] 
 /** How far occluders darken sky light, in centimetres: a little under the gap between dominoes. */
 const CREASE = 2.5;
 
-/** Darkens the sky light in creases, such as under each domino and between close ones. */
-const occludedSky = (material: shading.Material, point: shading.Point) => {
-  'use gpu';
-  const open = shading.Material(material);
-  open.occlusion *= ao.at(point.position);
-  return shading.hemisphere(open, point);
-};
-
 /** Shows visibility as stored, white in the open and black in a closed crease. */
 const grey = (color: d.v3f) => {
   'use gpu';
@@ -99,7 +90,7 @@ const DRIFT_SWING = 0.1;
  * Tap a domino to start a wave along the run or reveal a portrait on the backs of a fallen
  * field.
  */
-export async function createScene(root: TgpuRoot, surface: Surface) {
+export async function createScene(root: Scope, surface: Surface) {
   const values = {
     layout: 'run' as Layout,
     /** Fraction of the layout to display, in wave order. */
@@ -144,7 +135,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
 
   const light = lighting.create(root, {
     settings: { ...LIGHT, sunDirection: sunAt(values.sun) },
-    shading: { ambient: occludedSky },
     shadow: SHADOW,
   });
   const scene = passes
@@ -156,9 +146,9 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       clearColor: [...ROOM, 1],
       shared: [occlusion],
     })
-    .beneath(light.inject());
+    .pipe(light.inject());
 
-  const pool = meshPool.create(root, { capacity: 2 });
+  const pool = meshPool.create(root);
   const floor = createFloor(root, pool);
   const dominoes = createDominoes(root, { pool, layout: values.layout, share: values.share });
   const picture = createPicture(root, dominoes);
@@ -175,9 +165,9 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
 
   const boards = floor.renderer();
   const run = dominoes.set.renderer();
-  const drawn = [scene.add(boards), scene.add(run), scene.add(dust.drawing)];
-  const casters = [light.shadow.add(run)];
-  const shapes = [prepass.add(boards), prepass.add(run)];
+  scene.add(boards, run, dust.drawing);
+  light.shadow.add(run);
+  prepass.add(boards, run);
 
   const glow = bloom.create(root, {
     source: screen.hdr,
@@ -202,22 +192,11 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   /** The final pass for each `view`. */
   const outputs = { picture: final, occlusion: occlusionView };
 
-  await pipelines.compile([
-    prepass,
-    occlusion,
-    light,
-    scene,
-    picture,
-    dust,
-    topple,
-    glow,
-    final,
-    occlusionView,
-  ]);
+  await root.compile();
 
-  const scheduler = coroutines.create();
+  const scheduler = root.add(coroutines.create());
   /** The ghost finger while automatic replay runs. */
-  let haunting: coroutines.Coroutine<void> | undefined;
+  let haunting: coroutines.Coroutine | undefined;
   const stopGhost = () => {
     haunting?.cancel();
     haunting = undefined;
@@ -268,15 +247,14 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   } satisfies Pointing;
 
   const onScreen = [0, 0, 0];
-  const beforeTap = coroutines.seconds(BEFORE_TAP);
   /** Taps the first domino, then stands the run up once no domino has fallen for a while. */
   function* ghost() {
     for (;;) {
-      while (topple.rising) yield* coroutines.nextFrame;
-      yield* beforeTap;
+      while (topple.rising) yield* coroutines.nextFrame();
+      yield* coroutines.seconds(BEFORE_TAP);
       if (view.projectAt(dominoes.first, onScreen)) topple.tap(onScreen[0], onScreen[1]);
       for (let quiet = 0, seen = 0; ;) {
-        const { dt } = yield* coroutines.nextFrame;
+        const dt = yield* coroutines.nextFrame();
         const fallen = topple.counts.latest?.fallen ?? 0;
         quiet = fallen === seen ? quiet + dt : 0;
         seen = fallen;
@@ -319,11 +297,9 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     frame(frame: Frame) {
       if (values.auto) drift(frame.dt * DRIFT_SPEED * Math.cos(frame.time * DRIFT_SWING));
       view.update(frame.dt);
-      screen.fit();
-      early.fit();
       if (values.auto) haunting ??= scheduler.start(ghost());
       else stopGhost();
-      scheduler.run(frame);
+      scheduler.run(frame.dt);
 
       if (clearing) topple.counts.clear(frame);
       clearing = false;
@@ -337,32 +313,13 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       compute.end();
       topple.counts.capture(frame);
 
-      light.shadow.record(frame, casters);
-      if (values.occlusion) prepass.record(frame, shapes);
+      light.shadow.record(frame);
+      if (values.occlusion) prepass.record(frame);
       occlusion.record(frame);
-      scene.record(frame, drawn);
+      scene.record(frame);
 
       glow.record(frame);
       outputs[values.view].record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      for (const made of [
-        scheduler,
-        screen,
-        early,
-        occlusion,
-        light,
-        floor,
-        dominoes,
-        picture,
-        dust,
-        topple,
-        glow,
-        pool,
-      ]) {
-        made.destroy();
-      }
     },
   };
 }

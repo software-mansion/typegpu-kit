@@ -7,13 +7,12 @@ import {
   finish,
   lighting,
   passes,
-  pipelines,
-  shading,
   targets,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
-import { d, type TgpuRoot } from 'typegpu';
+import { d } from 'typegpu';
 import { CELLS, createBlockfall, DEPTH, HEIGHT, PIECE, WIDTH, type Score } from './game.ts';
 import { createBlocks } from './blocks.ts';
 import { createShards } from './shards.ts';
@@ -32,14 +31,6 @@ const TARGET = [WIDTH / 2, HEIGHT / 2 - 0.4, DEPTH / 2] as const;
 /** How far occluders darken sky light, in cells: about a block, for the creases between them. */
 const CREASE = 0.8;
 
-/** Darkens the sky light in creases, between blocks and where they meet the floor. */
-const occludedSky = (material: shading.Material, point: shading.Point) => {
-  'use gpu';
-  const open = shading.Material(material);
-  open.occlusion *= ao.at(point.position);
-  return shading.hemisphere(open, point);
-};
-
 export interface SceneOptions {
   /** Receives the score at startup and after each clear. */
   readonly onScore?: (score: Score) => void;
@@ -50,7 +41,7 @@ export interface SceneOptions {
  * MSAA, ambient occlusion, stone chips, bloom and a final pass. Its `ui` binds the buttons `ui.ts`
  * declares to `game` and `view`.
  */
-export async function createScene(root: TgpuRoot, surface: Surface, options: SceneOptions = {}) {
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions = {}) {
   const screen = targets.create(root, surface, {
     color: { format: HDR, samples: SAMPLES },
     depth: { format: 'depth24plus', samples: SAMPLES },
@@ -78,7 +69,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       color: STAGE.plinth,
     },
     grid: [WIDTH, DEPTH],
-    scenery: [cube],
   });
   const stage = createStage(root, { step: effects.step });
 
@@ -93,14 +83,13 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     settings: { radius: CREASE },
   });
 
+  const keyShadow = lighting.pointShadow(root, stage.lamps, { size: 1024, filter: 9 });
+  keyShadow.cast([stage.key]);
   const light = lighting.create(root, {
     settings: STAGE.settings,
-    shading: { ambient: occludedSky },
     shadow: { size: 2048, extent: 16, center: MIDDLE, filter: 9 },
-    points: { table: stage.lamps },
-    pointShadow: lighting.pointShadow({ count: 1, size: 1024, filter: 9 }),
+    lights: [lighting.points(stage.lamps, { shadow: keyShadow })],
   });
-  light.pointShadow.cast([stage.key]);
   const scene = passes
     .create(root, {
       camera: view,
@@ -109,27 +98,27 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       resolve: screen.hdr,
       shared: [occlusion],
     })
-    .beneath(light.inject());
+    .pipe(light.inject());
 
   const shards = createShards(root, {
     step: effects.step,
     time,
     pool: blocks.pool,
-    chip: blocks.sceneryMeshes[0],
+    chip: blocks.pool.add(cube),
   });
   // The backdrop fills what the blocks leave. The well, ghosts, embers and dust blend over them
-  const drawn = [
-    scene.add(blocks.solid),
-    scene.add(shards.drawing),
-    scene.add(backdrop),
-    scene.add(createWell([WIDTH, HEIGHT, DEPTH])),
-    scene.add(blocks.ghosts),
-    scene.add(stage.embers.drawing),
-    scene.add(shards.dust.drawing),
-  ];
-  const shapes = [prepass.add(blocks.solid), prepass.add(shards.drawing)];
-  const casters = [light.shadow.add(blocks.solid), light.shadow.add(shards.drawing)];
-  const lit = [light.pointShadow.add(blocks.solid), light.pointShadow.add(shards.drawing)];
+  scene.add(
+    blocks.solid,
+    shards.drawing,
+    backdrop,
+    createWell([WIDTH, HEIGHT, DEPTH]),
+    blocks.ghosts,
+    stage.embers.drawing,
+    shards.dust.drawing,
+  );
+  prepass.add(blocks.solid, shards.drawing);
+  light.shadow.add(blocks.solid, shards.drawing);
+  keyShadow.add(blocks.solid, shards.drawing);
   const stirred = () => !blocks.still(now) || shards.flying(now);
 
   const glow = bloom.create(root, { source: screen.hdr, settings: STAGE.bloom });
@@ -140,13 +129,13 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     settings: STAGE.finish,
   });
 
-  await pipelines.compile([prepass, occlusion, light, scene, glow, final]);
+  await root.compile();
 
   let now = 0;
   let brokeAt = -Infinity;
   let swelling = false;
   let score = '';
-  const scheduler = coroutines.create();
+  const scheduler = root.add(coroutines.create());
   const game = createBlockfall({
     blocks,
     scheduler,
@@ -180,14 +169,11 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       time.write(frame.time);
       game.update(frame);
       now = frame.time;
-      scheduler.run(frame);
+      scheduler.run(frame.dt);
       swell();
 
       view.update(frame.dt);
-      screen.fit();
-      early.fit();
       blocks.update(frame);
-      shards.chips.flush();
 
       const compute = frame.encoder.beginComputePass();
       for (let steps = effects.update(frame.dt); steps > 0; steps--) {
@@ -200,21 +186,14 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       stage.embers.compact(compute, effects.ahead);
       compute.end();
 
-      prepass.record(frame, shapes);
+      prepass.record(frame);
       occlusion.record(frame);
       // Shadows hold while the blocks do, and the scenery never moves
-      light.shadow.record(frame, casters, { redraw: stirred });
-      light.pointShadow.record(frame, lit, { redraw: stirred });
-      scene.record(frame, drawn);
+      light.shadow.record(frame, { redraw: stirred });
+      keyShadow.record(frame, { redraw: stirred });
+      scene.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      scheduler.destroy();
-      for (const made of [screen, early, blocks, stage, shards, occlusion, light, glow]) {
-        made.destroy();
-      }
     },
   };
 }

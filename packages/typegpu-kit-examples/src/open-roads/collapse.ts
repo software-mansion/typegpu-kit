@@ -2,7 +2,7 @@
 // narrows every cell from its 4 neighbours' road bits, then local entropy minima collapse.
 // Contradictions clear a patch around them and retry
 
-import { pipelines, readback } from '@typegpu/kit';
+import { readback } from '@typegpu/kit';
 import { perlin2d, randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { CELLS, STEPS, type Grid } from './grid.ts';
@@ -215,7 +215,6 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground, plan:
         sites.$[i].rivers,
       );
     },
-    initAsync: () => pipelines.compile([narrow, decide]),
     step(pass: TgpuComputePass, passes: number) {
       for (let i = 0; i < passes; i++) {
         narrow.run(pass);
@@ -223,8 +222,5 @@ export function createCollapse(root: TgpuRoot, grid: Grid, ground: Ground, plan:
       }
     },
     reset: () => cellsBuffer.clear(),
-    destroy() {
-      for (const made of [cellsBuffer, narrowedBuffer, counts]) made.destroy();
-    },
   };
 }

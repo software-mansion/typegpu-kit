@@ -53,8 +53,8 @@ The box and the slab share a shape, stored once in a [`meshPool`](/kit/meshes/#m
   title="Connect them in a pass"
   scene="lit"
   from="const screen ="
-  to="await pipelines.compile"
-  says="Targets hold colour and depth, a pass description joins them to the camera and the light, and the renderer is added to the pass and to the sun's shadow."
+  to="await root.compile"
+  says="Targets hold colour and depth, a pass joins them to the camera and the light, and the renderer is added to the pass and to the sun's shadow."
 >
 
 [`targets`](/kit/targets/) makes the textures to draw into, colour and depth, four samples a pixel for smooth edges. [`passes.create`](/kit/passes/) joins them to the camera and light, and the renderer is added to the scene and to the shadow, which sees the same boxes from the sun.
@@ -70,10 +70,10 @@ The box and the slab share a shape, stored once in a [`meshPool`](/kit/meshes/#m
   scene="lit"
   from="return {"
   to="return {"
-  says="Each frame updates the camera, fits the targets, uploads changed rows, then records the shadow and the scene, and destroy frees what the scene made."
+  says="Each frame updates the camera, fits the targets, uploads changed rows, then records the shadow and the scene."
 >
 
-`frame` runs for every picture in the order you write: move the camera, fit the targets, upload changed rows, draw the shadow, then the scene that reads it. No module hides that order, so a pass of your own goes anywhere. `destroy` [frees what the scene made](/concepts/modules/#freeing-what-a-scene-made).
+`frame` runs for every picture in the order you write: move the camera, fit the targets, upload changed rows, draw the shadow, then the scene that reads it. No module hides that order, so a pass of your own goes anywhere. The host [frees what the scene made](/concepts/modules/#freeing-what-a-scene-made) from its `root`.
 
 **Check** What if you swapped the last two calls of `frame`? The scene would read the shadow from the frame before.
 
@@ -107,11 +107,11 @@ A screen stops at white, so brighter light needs keeping: `emission` gives the b
   title="Finish for the screen"
   scene="finished"
   from="const final ="
-  to="destroy() {"
+  to="final.record"
   says="The final pass adds the glow, applies a tone curve and writes the canvas, recorded after the scene and the bloom."
 >
 
-[`finish.create`](/kit/finish/) brings `hdr` to the canvas, adding the glow and bending bright light through a tone curve so highlights fade instead of clipping. The frame gains two lines, and `glow` joins `destroy`.
+[`finish.create`](/kit/finish/) brings `hdr` to the canvas, adding the glow and bending bright light through a tone curve so highlights fade instead of clipping. The frame gains two lines.
 
 **Try** Import `tone` from `@typegpu/kit` and add `tone: tone.aces` beside `glow`. The brightest colours lean towards white.
 

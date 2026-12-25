@@ -44,25 +44,24 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
 
     **HDR:** `hdr` (`rgba16float`) keeps highlights above `1` until `finish` tone-maps them and applies `vignette`.
 
-    **Pass description:** [passes.create](/kit/passes/) binds the outputs, clears to `ROOM` and supplies `camera: view` to every shader in the pass.
+    **Pass:** [passes.create](/kit/passes/) binds the outputs, clears to `ROOM` and supplies `camera: view` to every shader in the pass.
 
-    **Teardown:** [free the textures and non-uniform buffers the scene makes](/concepts/modules/#freeing-what-a-scene-made) in `destroy()`. Leave uniforms, samplers, bind groups and pipelines to the garbage collector.
+    **Teardown:** the host [frees what the scene makes](/concepts/modules/#freeing-what-a-scene-made) from `root`, its [`Scope`](/kit/pipelines/#scope).
 
     </Deep>
 
-    Each frame eases the camera, fits the targets to the canvas, records the scene pass and draws the final pass onto the canvas. [`pipelines.compile`](/kit/pipelines/) compiles both passes before the first frame, and `view` is returned so `index.ts` can turn the camera.
+    Each frame eases the camera, fits the targets to the canvas, records the scene pass and draws the final pass onto the canvas. [`root.compile`](/kit/pipelines/#scope) compiles both passes before the first frame, and `view` is returned so `index.ts` can turn the camera.
 
     ```ts twoslash title="scene.ts"
     // @filename: ../../packages/typegpu-kit-examples/src/dominoes/scene-tutorial-1.ts
     // ---cut---
-    import { cameras, finish, passes, pipelines, targets, tone } from '@typegpu/kit';
-    import type { Frame, Surface } from '@typegpu/kit';
-    import type { TgpuRoot } from 'typegpu';
+    import { cameras, finish, passes, targets, tone } from '@typegpu/kit';
+    import type { Frame, Scope, Surface } from '@typegpu/kit';
 
     /** Linear colour of the dim room. The floor fades into it. */
     const ROOM = [0.07, 0.05, 0.035] as const;
 
-    export async function createScene(root: TgpuRoot, surface: Surface) {
+    export async function createScene(root: Scope, surface: Surface) {
       const screen = targets.create(root, surface, {
         scene: { format: 'rgba16float', samples: 4 },
         depth: { format: 'depth24plus', samples: 4 },
@@ -93,23 +92,18 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
         tone: tone.aces,
         settings: { exposure: 0.85, vignette: 0.45 },
       });
-      await pipelines.compile([scene, final]);
+      await root.compile();
 
       return {
         view,
 
         frame(frame: Frame) {
           view.update(frame.dt);
-          screen.fit();
 
           const pass = scene.begin(frame);
           pass.end();
 
           final.record(frame, surface.view(frame));
-        },
-
-        destroy() {
-          screen.destroy();
         },
       };
     }
@@ -167,12 +161,11 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
     export function createFloor(root: TgpuRoot, pool: MeshPool) {
       const boards = instances.create(root, pool, { kind: Floor, capacity: 1 });
       boards.add(pool.add(meshes.plane({ width: 4000, depth: 4000 })), { position: [0, 0, -400] });
-      boards.flush();
       return boards;
     }
     ```
 
-    `pool.add` stores a mesh, `boards.add` writes an instance row on the CPU and `flush` uploads changed rows. The pass that draws `renderer()` shades it with its lighting.
+    `pool.add` stores a mesh, `boards.add` writes an instance row on the CPU, which uploads before the next submit. The pass that draws `renderer()` shades it with its lighting.
 
     `woodAt` lays out 16 cm × 1.8 m boards with Perlin grain, antialiased seams and a fade into the room past 3.5 m.
 
@@ -190,7 +183,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
     - Light values are linear: a sun intensity of 5.6 lights a white surface facing it to 5.6, and the final pass maps that into the screen's range.
     - `sunAt(degrees)` returns the direction toward a sun that many degrees above the horizon.
     - The blue sky cools the shadows, `skyBottom` warms shaded sides with light bounced off the floor, and fog fades distant surfaces into the room.
-    - `beneath(light.inject())` lights every drawing added to the scene, and `scene.add` builds the floor's pipelines for that pass.
+    - `pipe(light.inject())` lights every drawing added to the scene, and `scene.add` builds the floor's pipelines for that pass.
 
     ```ts twoslash title="scene.ts"
     // @filename: ../../packages/typegpu-kit-examples/src/dominoes/scene-tutorial-3.ts
@@ -229,25 +222,25 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
 
     const light = lighting.create(root, { settings: LIGHT });
     const scene = passes
-      // ---cut-start---
       .create(root, {
+        // ---cut-start---
         color: screen.scene,
         depth: screen.depth,
         camera: view,
         resolve: screen.hdr,
         clearColor: [...ROOM, 1],
+        // ---cut-end---
       })
-      // ---cut-end---
-      .beneath(light.inject());
-    const pool = meshPool.create(root, { capacity: 2 });
+      .pipe(light.inject());
+    const pool = meshPool.create(root);
     const floor = createFloor(root, pool);
-    const drawn = [scene.add(floor.renderer())];
+    scene.add(floor.renderer());
 
     // Inside frame(frame)
-    scene.record(frame, drawn);
+    scene.record(frame);
     ```
 
-    [`skyReflection`](/kit/lighting/#changing-the-light) scales sky reflections on shiny surfaces apart from sky illumination. Compile `light` with the passes, and free `floor`, `light` and `pool` in `destroy()`.
+    [`skyReflection`](/kit/lighting/#changing-the-light) scales sky reflections on shiny surfaces apart from sky illumination.
 
     <DominoStage stage="floor">
       Drag to turn the camera. The walnut boards catch the low, warm sun and fade into the dim room.
@@ -300,19 +293,13 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
         rotation: turned(-1.67),
         ...materials.glossy(PALETTE[1], ROUGHNESS),
       });
-      set.flush();
-      return {
-        set,
-        destroy() {
-          set.destroy();
-        },
-      };
+      return { set };
       // ---cut-start---
     }
     // ---cut-end---
     ```
 
-    Create the dominoes from the floor's pool, add `scene.add(dominoes.set.renderer())` after the floor and call `dominoes.destroy()` in `destroy()`.
+    Create the dominoes from the floor's pool and add `scene.add(dominoes.set.renderer())` after the floor.
 
     <DominoStage stage="one">
       Look at the rounded edges of the first domino. Its saffron lacquer has a soft highlight, but
@@ -430,7 +417,6 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
     run.forEach((each, i) => {
       set.write(ids[i], { prev: idOf(each.prev), next: [idOf(each.next[0]), idOf(each.next[1])] });
     });
-    set.flush();
     ```
 
     Add every row before writing the links, since a link can point to a later domino. All 1 474 rows share one mesh, so one draw renders them all.
@@ -463,10 +449,10 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
     const SHADOW = { size: 4096, extent: 560, filter: 9, center: [0, 0, -80] } as const;
 
     const light = lighting.create(root, { settings: LIGHT, shadow: SHADOW });
-    const casters = [light.shadow.add(dominoes.set.renderer())];
+    light.shadow.add(dominoes.set.renderer());
 
     // Inside frame(frame), before the scene pass
-    light.shadow.record(frame, casters);
+    light.shadow.record(frame);
 
     // When the sun's height changes
     light.settings.patch({ sunDirection: sunAt(degrees) });
@@ -792,18 +778,21 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
     /** Angular speed imparted by a tap, enough to tip the domino. */
     const KICK = 6;
 
-    const hits = picker.create(root, {
-      camera: view,
+    // Only standing dominoes accept a push
+    const standing = {
       capacity,
+      alive: (i: number) => {
+        'use gpu';
+        return domino.alive(i) && domino.angle(i) === 0;
+      },
+    };
+    const hits = picker.create(root, standing, {
+      camera: view,
       size: surface,
       position: domino.position,
       radius: () => {
         'use gpu';
         return HEIGHT / 2;
-      },
-      alive: (i: number) => {
-        'use gpu';
-        return domino.alive(i) && domino.angle(i) === 0;
       },
     });
 
@@ -1090,8 +1079,6 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
     // ---cut-end---
     ```
 
-    `createTopple` also returns `initAsync: (compile = pipelines.compile) => compile([hits, falling, placing, pushing])` and a `destroy()` that frees the picker, the counter and the motion buffer.
-
     The `ghost` coroutine in `scene.ts` plays the run by itself: after a second it projects the first domino with `view.projectAt` and taps there, and once the count holds for 2.5 seconds it calls `rise()`, clears the counter and repeats while the camera circles. A press on the canvas stops it.
 
     The scene exposes `settings.values` (`{ share: 1, sun: 24, auto: true }`), `settings.write(key)`, which moves the sun or rebuilds the layout, and `settings.actions.reset`. `pointing.press` sets `values.auto = false`. Lowering `share` trims the spirals first. The instance set has full capacity, so changing it allocates nothing.
@@ -1133,7 +1120,7 @@ The second layout is a portrait of 100 columns and 60 rows, 6 100 dominoes with 
 
 The example darkens the sky light under each domino and in the spirals' gaps with [ambient occlusion](/kit/ao/). Without it, the floor under a domino gets as much sky as open floor, and the dominoes seem to hover.
 
-`ao.create` reads single-sample depth, and the scene's depth has four samples per pixel. So the floor and dominoes draw again into `early`, a half-resolution `depth32float` target. The `ambient` hook scales `material.occlusion` by `ao.at`, and a 2.5 cm `radius`, a little under the gap between dominoes, darkens only the creases.
+`ao.create` reads single-sample depth, and the scene's depth has four samples per pixel. So the floor and dominoes draw again into `early`, a half-resolution `depth32float` target. The lighting dims its ambient light wherever a pass shares the occlusion, and a 2.5 cm `radius`, a little under the gap between dominoes, darkens only the creases.
 
 ```ts twoslash title="scene.ts"
 // @filename: ../../packages/typegpu-kit-examples/src/dominoes/scene-tutorial-9.ts
@@ -1141,35 +1128,24 @@ import type { Frame, OrbitCamera, Surface } from '@typegpu/kit';
 import type { TgpuRoot } from 'typegpu';
 import type { Dominoes } from './dominoes.ts';
 import type { createFloor } from './floor.ts';
-import { LIGHT, SHADOW } from './scene.ts';
 declare const root: TgpuRoot, surface: Surface, view: OrbitCamera, frame: Frame;
 declare const floor: ReturnType<typeof createFloor>, dominoes: Dominoes;
 // ---cut---
-import { ao, lighting, passes, shading, targets } from '@typegpu/kit';
+import { ao, passes, targets } from '@typegpu/kit';
 
-const occludedSky = (material: shading.Material, point: shading.Point) => {
-  'use gpu';
-  const open = shading.Material(material);
-  open.occlusion *= ao.at(point.position);
-  return shading.hemisphere(open, point);
-};
-
-// Inside createScene, before the lighting
+// Inside createScene, before the scene pass
 const depth = { format: 'depth32float', scale: 0.5, sampled: true } as const;
 const early = targets.create(root, surface, { depth });
 const prepass = passes.create(root, { depth: early.depth, camera: view });
 const occlusion = ao.create(root, { camera: view, depth: early.depth, settings: { radius: 2.5 } });
-const sky = { ambient: occludedSky };
-const light = lighting.create(root, { settings: LIGHT, shading: sky, shadow: SHADOW });
-const shapes = [prepass.add(floor.renderer()), prepass.add(dominoes.set.renderer())];
+prepass.add(floor.renderer(), dominoes.set.renderer());
 
 // Inside frame, after the shadow pass
-prepass.record(frame, shapes);
+prepass.record(frame);
 occlusion.record(frame);
 ```
 
-- Give the scene pass `shared: [occlusion]`. It binds the occlusion through a shared layout and fills `ao.at`, so pipelines keep working when a resize replaces the texture.
-- Fit `early` with `screen`, add `prepass` and `occlusion` to `pipelines.compile`, and free `early` and `occlusion` in `destroy()`.
+- Give the scene pass `shared: [occlusion]`. It binds the occlusion through a shared layout and dims the pass's ambient light, so pipelines keep working when a resize replaces the texture.
 - The `occlusion` setting [turns it off](/kit/ao/#turning-it-off) through `enabled`, and `view` shows it alone in grey through a second final pass, as in [another target](/kit/finish/#another-target).
 
 ## What's in the example

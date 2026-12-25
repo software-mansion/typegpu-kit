@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as gltf from '../../src/gltf/read.ts';
 import type * as meshPool from '../../src/render/meshPool.ts';
-import type * as poses from '../../src/render/poses.ts';
+import type * as skins from '../../src/render/skins.ts';
 import { builder } from './glb.ts';
 
 /** The values with -0 as 0, which `toEqual` tells apart. */
@@ -76,7 +76,7 @@ function multiply(a: readonly number[], b: readonly number[]) {
 }
 
 /** Where each vertex of `mesh` goes under `skin` posed at rest: its joints' chains times their binds. */
-function rested(skin: poses.SkinData, mesh: meshPool.MeshData) {
+function rested(skin: skins.SkinData, mesh: meshPool.MeshData) {
   const worlds: number[][] = [];
   for (const joint of skin.joints) {
     const local = matrixOf(joint.position, joint.rotation, joint.scale);
@@ -453,6 +453,20 @@ describe('gltf.read with several skins', () => {
     for (const mesh of meshes) {
       expect(near(rested(skin!, mesh), Array.from(mesh.positions))).toBe(true);
     }
+  });
+
+  it('reads a rigid mesh beside a skinned one the file hides, without its skin', () => {
+    const { meshes, skin } = gltf.read(
+      dressed([{ joints: [0, 1] }], {
+        nodes: [
+          { name: 'hip', children: [1] },
+          { name: 'hand' },
+          { mesh: 0, skin: 0, extensions: { KHR_node_visibility: { visible: false } } },
+          { mesh: 1 },
+        ],
+      }),
+    );
+    expect([meshes.length, skin]).toEqual([1, undefined]);
   });
 
   it('binds skinned parts through their own skins', () => {

@@ -1,7 +1,7 @@
 import * as gltf from '@typegpu/kit/gltf';
-import { cameras, materials, pipelines, type Frame, type Surface } from '@typegpu/kit';
+import { cameras, materials, type Frame, type Scope, type Surface } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
-import { d, type TgpuRoot } from 'typegpu';
+import { d } from 'typegpu';
 import type { Loading } from 'typegpu-kit-examples/contract';
 import { decoded, type Model } from 'typegpu-kit-examples/models.ts';
 import { createLook, type Stages } from './lit-models/look.ts';
@@ -105,7 +105,7 @@ const TURN = 0.08;
  * A patch of a hex village from glTF models at dusk, lit by a low sun with cascaded shadows,
  * ambient occlusion, TAA, bloom and a grade, each of which the reader can turn off.
  */
-export async function createScene(root: TgpuRoot, surface: Surface, options: ModelLookOptions) {
+export async function createScene(root: Scope, surface: Surface, options: ModelLookOptions) {
   const view = cameras.orbit(root, {
     size: surface,
     target: [0, 0.2, 0.5],
@@ -136,8 +136,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Mod
     stages,
   });
   look.add(props.renderer);
-  look.apply();
-  await Promise.all([props.ready, pipelines.compile([look])]);
+  await Promise.all([props.ready, root.compile()]);
 
   let turning = true;
 
@@ -147,7 +146,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Mod
     /** Turns `stage` on or off. */
     show(stage: Stage, shown: boolean) {
       stages[stage] = shown;
-      look.apply();
     },
 
     /** Starts or stops the view turning round the patch. */
@@ -158,13 +156,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Mod
     frame(frame: Frame) {
       if (turning) view.goal.yaw += frame.dt * TURN;
       view.update(frame.dt);
-      props.flush();
       look.record(frame);
-    },
-
-    destroy() {
-      look.destroy();
-      props.destroy();
     },
   };
 }

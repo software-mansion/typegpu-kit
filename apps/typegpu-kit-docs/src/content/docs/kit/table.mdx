@@ -35,7 +35,7 @@ const id = enemies.add({ species: 2, position: [4, 0, 1] });
 enemies.fields.tint.set(id, 1, 0, 0, 1);
 
 frames.create(root, (frame) => {
-  enemies.flush(); // uploads what changed, before submit
+  enemies.flush(); // a table made from a scope needs no call
   // ... passes
 });
 
@@ -45,15 +45,17 @@ enemies.remove(id);
 <Rules>
 
 - **Definitions** `table.define` takes no root. Its name only labels WGSL, such as `EnemyHost` and `Enemy_position`, buffers and errors. Either part may be omitted, as Blockfall's host-only blocks do; a field in both parts, `f16` and `bool` fields throw.
-- **Capacity** is fixed, at most 2^20, and a full `add` throws. Fields start at `defaults`, or zero, and `add()` without values allocates nothing. `count` is the live rows; `clear()` removes them all.
+- **Capacity** is fixed, at most 2^20, and a full `add` throws. Fields start at the table's `defaults`, then at those of its definition, else at zero, and `add()` without values allocates nothing. `count` is the live rows; `clear()` removes them all.
 - **Types** take the definition: `table.Table<typeof Enemy>`, `table.Options`, `table.Fields`.
-- **Buffers** `enemies.buffers` holds the `host`, `device` and `live` buffers and the `index` uniform of span and id mask, for a [readback](/kit/readback/) or bind group of your own. `table.rows(Enemy, 'device', capacity)` gives a part's array schema, for a buffer or [history](/kit/history/) of your own.
+- **Buffers** `enemies.buffers` holds the `host`, `device` and `live` buffers and the `span` uniform, for a [readback](/kit/readback/) or bind group of your own. `table.rows(Enemy, 'device', capacity)` gives a part's array schema, for a buffer or [history](/kit/history/) of your own.
 
 </Rules>
 
+{/* words: entities, ECS, structs of data, storage buffer rows */}
+
 ## Borrowed rows
 
-If you already store a definition's fields on the GPU, `table.view(def, buffers)` gives `table.Rows` over your buffers while they live. A `table.Live` describes sparse slots to test before use; a `table.List` gives dense indices, `i < list.count()`, mapped back with `list.slot(i)`. Both carry a capacity, so consumers size buffers before the first frame.
+If you already store a definition's fields on the GPU, `table.view(def, buffers)` gives `table.Rows` over your buffers while they live. Say which slots hold rows with `live`, as `{ capacity, alive }`, `{ capacity, count }` for the first ones or another table's `live()`; without it every slot does. A [list](/kit/lists/) names slots but cannot tell whether one is live, so visit it with [`rows.each`](/kit/rows/) instead.
 
 ## Row ids
 
@@ -83,7 +85,7 @@ The generation takes the bits the slot leaves, and an old id is valid again once
 
 <TableFlush />
 
-Nothing reaches the GPU until `flush()`, once per frame before submit, anywhere in the frame without [history](#last-frames-rows), since `queue.writeBuffer` lands before later submits. It uploads written host rows in runs, bridging gaps under 16 rows; each run of written device fields in a row, so a kernel's field between two keeps its value; new rows whole; runs meeting across rows as one; and the live bits and span.
+Writes wait on the CPU until the first dispatch over the table's [live rows](/kit/rows/), which uploads them, as does listing them or sorting them in a grid. A loop made from the same [scope](/kit/pipelines/#scope), as a [host](/kit/web/#hosting) makes, uploads the rest before each submit. Uploads run before the frame's commands, so a write between two dispatches of one frame changes what the first reads too. On a plain root, call `flush()` once per frame for a table nothing visits. With `upload: 'manual'`, only `flush()` uploads, so you choose the frame your writes land in. An upload sends written host rows in runs, bridging gaps under 4 KB; each run of written device fields in a row, so a kernel's field between two keeps its value; new rows whole; runs meeting across rows as one; and the live bits and span.
 
 ### Last frame's rows
 
@@ -110,8 +112,8 @@ frames.create(root, (frame) => {
 
 - **Flushing** A `HistoryTable`'s `flush` takes the frame or an encoder, before the passes that read the table, and throws without one. A frame that throws leaves its uploads to the next flush; dropping a bare encoder loses them.
 - **Second flush** lands what changed since the first and keeps last frame's rows. Commands between two flushes of the same fields read the second unless you `frame.submit()` between them.
-- **Rows** New rows start last frame where they are, not streaking from the origin, and teleports read as one frame of motion. Only `previously` code reads last frame's rows.
-- **One buffer** Last frame's rows follow from slot `capacity` in the same buffer, binding nothing more, read through getters such as `enemy.position(i)`; `enemy.device.$[i]` is always current. Each flush copies device rows across the span, and host rows the frame after they change.
+- **Rows** New rows start last frame where they are, not streaking from the origin. A host field the CPU writes moves from where it was, and a device field it writes starts where it lands, without motion. Only `previously` code reads last frame's rows.
+- **One buffer** Last frame's rows follow from slot `capacity` in the same buffer, binding nothing more, read through getters such as `enemy.position(i)`; `enemy.device.$[i]` is always current. Each frame copies device rows across the span once, and uploads last frame's host rows the frame after they change.
 
 </Rules>
 
@@ -141,8 +143,7 @@ const Enemy = table.define('Enemy', {
 });
 declare const enemies: table.Table<typeof Enemy>;
 declare const viewProjection: TgpuUniform<d.Mat4x4f>;
-declare const live: lists.Lists;
-const SKELETON = 0;
+declare const skeletons: lists.Draws;
 const cube = meshes.unindexed(meshes.box());
 // ---cut---
 const enemy = enemies.gpu;
@@ -158,7 +159,7 @@ const vertex = tgpu.vertexFn({
   out: { position: d.builtin.position },
 })(({ vertexIndex, instanceIndex }) => {
   'use gpu';
-  const slot = live.slot(SKELETON, instanceIndex);
+  const slot = skeletons.slot(instanceIndex);
   const center = enemy.position(slot); // loads one field
   const row = enemy.row(slot); // the whole row
   const corner = cube.vertexAt(vertexIndex).position * row.radius;
@@ -207,7 +208,24 @@ const defecting = root.createComputePipeline({ compute: defect });
 
 ### Writing device fields
 
-Kernels write through `enemy.device` and read through getters. Device rows bind read-write in compute and read-only in render pipelines, where writing fails with `readonly buffers cannot be mutated`. Host rows are read-only everywhere.
+Kernels read through getters and write through `enemy.device`, whose row is a reference: assign its fields, as the whole row can't be.
+
+```ts twoslash
+import { d, type TgpuRoot } from 'typegpu';
+import { rows, table } from '@typegpu/kit';
+declare const root: TgpuRoot;
+const Enemy = table.define('Enemy', { device: { position: d.vec3f, velocity: d.vec3f } });
+declare const enemies: table.Table<typeof Enemy>;
+const enemy = enemies.gpu;
+// ---cut---
+const walking = rows.each(root, enemies.live(), (i) => {
+  'use gpu';
+  const row = enemy.device.$[i];
+  row.position += row.velocity * (1 / 60);
+});
+```
+
+Device rows bind read-write in compute and read-only in render pipelines, where writing fails with `readonly buffers cannot be mutated`. Host rows are read-only everywhere.
 
 ### Reading neighbours while writing them
 
@@ -217,7 +235,7 @@ A boid kernel reads neighbours while other threads move them, some this step, so
 
 ## Modules that read a table
 
-A module reading rows takes getters in its options, such as the table's `gpu` members, never a table handle. `table.Getter` keeps a field's schema through `pipe`, so a `u32` can't pass for an `f32`, and any shader function works, as `(i) => enemy.alive(i) && enemy.species(i) === BOSS` selects some rows. `enemies.live()` returns `capacity`, `gpu.alive` and `span` to spread into the [neighbour grid](/kit/grid/), [live lists](/kit/lists/), [picker](/kit/picker/) or [state machines](/kit/machines/): `lists.create(root, { ...enemies.live(), draws })`.
+A module reading rows takes getters in its options, such as the table's `gpu` members, never a table handle. `table.Getter` keeps a field's schema through `pipe`, so a `u32` can't pass for an `f32`, and any shader function works, as `(i) => enemy.alive(i) && enemy.species(i) === BOSS` selects some rows. `enemies.live()` describes the live rows to [`rows.each`](/kit/rows/), a [neighbour grid](/kit/grid/), [live lists](/kit/lists/) or a [picker](/kit/picker/): `lists.create(root, enemies.live(), { draws })`.
 
 ## Changes the GPU applies
 
@@ -263,7 +281,7 @@ One thread per row scans the commands, since a thread per command loses updates 
 <Rules>
 
 - **Adding rows** Rows can't be added on the GPU; [particles](/kit/particles/) keep a ring of their own.
-- **Bindings** No struct-of-arrays layout, and no packed fields such as rgba8 in a `u32`. A table uses three of the eight storage bindings per stage, plus its index uniform where `slotOf` reads ids.
+- **Bindings** No struct-of-arrays layout, and no packed fields such as rgba8 in a `u32`. A table uses three of the eight storage bindings per stage, plus its span uniform where `alive` tests rows.
 - **Hooks** Instance kinds' hooks get whole rows per vertex and fragment; prefer getters in hot code. Two definitions with one name and the same fields share their ids' type.
 
 </Rules>

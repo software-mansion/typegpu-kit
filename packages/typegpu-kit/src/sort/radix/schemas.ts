@@ -13,10 +13,6 @@ export const histLayout = tgpu.bindGroupLayout({
   hist: { storage: d.arrayOf(d.u32), access: 'mutable' },
 });
 
-export const shiftLayout = tgpu.bindGroupLayout({
-  shift: { uniform: d.u32 },
-});
-
 export const wgHist = tgpu.workgroupVar(d.arrayOf(d.atomic(d.u32), RADIX_SIZE));
 
 export function makeDigitFn(key: (v: number) => number) {
@@ -35,6 +31,7 @@ export function makeRadixSchemas(
   const ioLayout = tgpu.bindGroupLayout({
     src: { storage: d.arrayOf(keyType), access: 'readonly' },
     dst: { storage: d.arrayOf(keyType), access: 'mutable' },
+    shift: { uniform: d.u32 },
   });
 
   const hasPayload = valueType !== undefined;
@@ -52,7 +49,7 @@ export function makeRadixSchemas(
       ioLayout.$.dst[dstIdx] = std.select(
         (srcIdx << 8) | ((key >>> 8) & 255),
         key >>> 8,
-        shiftLayout.$.shift !== 0,
+        ioLayout.$.shift !== 0,
       );
       return;
     }
@@ -84,6 +81,7 @@ export type RadixSchemas = ReturnType<typeof makeRadixSchemas>;
  * there.
  */
 export function makeReads(
+  { ioLayout }: Pick<RadixSchemas, 'ioLayout'>,
   elementCount: number,
   numTiles: number,
   skip: number | undefined,
@@ -108,7 +106,7 @@ export function makeReads(
   function keeps(key: number): boolean {
     'use gpu';
     // Later passes hold only kept elements, and an index packed by `order` can equal the skipped key
-    return skips ? shiftLayout.$.shift !== 0 || key !== skipped : true;
+    return skips ? ioLayout.$.shift !== 0 || key !== skipped : true;
   }
 
   // Where the end comes from storage, a kernel makes its exit uniform before a barrier

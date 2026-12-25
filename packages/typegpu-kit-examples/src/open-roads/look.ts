@@ -4,7 +4,6 @@ import {
   finish,
   lighting,
   passes,
-  pipelines,
   shading,
   taa,
   targets,
@@ -42,13 +41,6 @@ const GLOW = { day: 0.12, night: 0.34 };
 /** The gaps the occlusion darkens, in tiles. */
 const CREASE = 0.5;
 
-const occludedSky = (material: shading.Material, point: shading.Point) => {
-  'use gpu';
-  const open = shading.Material(material);
-  open.occlusion *= ao.at(point.position);
-  return shading.hemisphere(open, point);
-};
-
 /** Clouds nobody sees, whose shadows drift over the land: how wide, how fast and how dark. */
 const CLOUDS = { scale: 0.021, drift: d.vec2f(0.012, 0.007), shade: 0.5 };
 
@@ -71,7 +63,11 @@ export function createLook(
     depth: { format: 'depth32float', scale: 0.5, sampled: true },
   });
   const prepass = passes
-    .create(root, { depth: early.depth, camera: view, label: 'prepass' })
+    .create(root, {
+      depth: early.depth,
+      camera: view,
+      label: 'prepass',
+    })
     .pipe(fills);
   const occlusion = ao.create(root, {
     camera: view,
@@ -84,7 +80,7 @@ export function createLook(
       ...DAY,
       fogDensity: HAZE,
     },
-    shading: { ambient: occludedSky, sunShadow: softened },
+    shading: { sunShadow: softened },
     shadow: { extent: 128, size: 4096, filter: 9 },
   });
 
@@ -104,36 +100,26 @@ export function createLook(
       color: screen.hdr,
       depth: screen.depth,
       camera: view,
-      outputs: { motion: { target: screen.motion, write: taa.motion } },
+      motion: screen.motion,
       jitter: aa.jitter,
       shared: [occlusion],
       clearColor: [AIR.x, AIR.y, AIR.z, 1],
     })
-    .pipe(fills)
-    .beneath(light.inject());
+    .pipe(light.inject())
+    .pipe(fills);
   const glow = bloom.create(root, { source: aa });
   const final = finish.create(root, {
     format: surface.format,
     source: aa,
     glow,
-    settings: { glowIntensity: GLOW.day },
+    settings: { glowIntensity: GLOW.day, vignette: 0.35 },
   });
-
-  const shapes: passes.Drawn[] = [];
-  const casters: passes.Drawn[] = [];
-  const drawn: passes.Drawn[] = [];
 
   return {
     light,
 
     prepass,
     scene,
-    /** What each frame draws: every shape in the prepass, the scene and the shadow. */
-    shapes,
-    drawn,
-    casters,
-
-    initAsync: () => pipelines.compile([prepass, occlusion, light, scene, aa, glow, final]),
 
     /** Turns day into night, at `dark` from 0 to 1. */
     darken(dark: number) {
@@ -153,21 +139,13 @@ export function createLook(
 
     /** Draws the frame. The shadows hold unless something `stirred`. */
     record(frame: Frame, stirred: boolean) {
-      early.fit();
-      screen.fit();
-      light.shadow.record(frame, casters, { redraw: () => stirred });
-      prepass.record(frame, shapes);
+      light.shadow.record(frame, { redraw: () => stirred });
+      prepass.record(frame);
       occlusion.record(frame);
-      scene.record(frame, drawn);
+      scene.record(frame);
       aa.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      for (const made of [scene, prepass, light, glow, aa, occlusion, screen, early]) {
-        made.destroy();
-      }
     },
   };
 }

@@ -10,18 +10,18 @@ import {
   materials,
   meshPool,
   passes,
-  pipelines,
   shading,
   table,
   targets,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
 import { srgbToLinear } from '@typegpu/color';
 import { clamp } from 'math';
 import { quat, vec3, type Mat4, type Quat, type Vec3Arg } from 'wgpu-matrix';
-import { d, std, tgpu, type TgpuRoot } from 'typegpu';
+import { d, std, tgpu } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createArm, HAND, LINKS, TIP, WRIST } from './arm.ts';
@@ -57,14 +57,6 @@ const ROOM = [0.012, 0.009, 0.007] as const;
 
 /** How far occluders darken sky light: about the gap under a block's bevel. */
 const CREASE = 0.25;
-
-/** Darkens sky light in creases, such as between stacked blocks and round the arm's foot. */
-const occludedSky = (material: shading.Material, point: shading.Point) => {
-  'use gpu';
-  const open = shading.Material(material);
-  open.occlusion *= ao.at(point.position);
-  return shading.hemisphere(open, point);
-};
 
 /** World radius of the bulb's disc, which sets how wide the lamp's shadows soften. */
 const BULB_RADIUS = 0.04;
@@ -161,7 +153,7 @@ const wrapped = (angle: number) => angle - Math.round(angle / TAU) * TAU;
  * A toy robot arm on a workbench under a desk lamp, sorting painted blocks into a tower of each
  * colour. Its joints are solved on the CPU.
  */
-export async function createScene(root: TgpuRoot, surface: Surface) {
+export async function createScene(root: Scope, surface: Surface) {
   const screen = targets.create(root, surface, {
     scene: { format: HDR, samples: SAMPLES },
     depth: { format: 'depth24plus', samples: SAMPLES },
@@ -187,10 +179,8 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     depth: early.depth,
     settings: { radius: CREASE },
   });
-  const lamps = table.create(root, lighting.SpotLight, {
-    capacity: 2,
-    defaults: { ...lighting.WHITE_SPOT },
-  });
+  const lamps = table.create(root, lighting.SpotLight, { capacity: 2 });
+  const lampShadow = lighting.pointShadow(root, lamps, { size: 1024 });
   const light = lighting.create(root, {
     settings: {
       sunDirection: [0.6, 0.5, 0.6],
@@ -203,11 +193,9 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       fogDensity: 0.02,
     },
     shading: {
-      ambient: occludedSky,
       attenuation: softShadow,
     },
-    points: { table: lamps },
-    pointShadow: lighting.pointShadow({ count: 1, filter: 4, size: 1024 }),
+    lights: [lighting.points(lamps, { shadow: lampShadow })],
   });
   const scene = passes
     .create(root, {
@@ -218,9 +206,9 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       clearColor: [...ROOM, 1],
       shared: [occlusion],
     })
-    .beneath(light.inject());
+    .pipe(light.inject());
 
-  const pool = meshPool.create(root, { capacity: 64 });
+  const pool = meshPool.create(root);
   const shape = {
     pedestal: pool.add(meshes.cylinder({ radius: 0.55, height: LINKS.pedestal })),
     housing: pool.add(
@@ -241,9 +229,9 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   const bench = createBench(root, pool);
   const painted = instances.create(root, pool, { kind: Painted, capacity: BLOCKS.length });
   const drawings = [renderer, painted.renderer(), ...bench.drawings];
-  const shown = drawings.map((drawing) => scene.add(drawing));
-  const casters = drawings.map((drawing) => light.pointShadow.add(drawing));
-  const shapes = drawings.map((drawing) => prepass.add(drawing));
+  scene.add(...drawings);
+  prepass.add(...drawings);
+  lampShadow.add(...drawings);
   const lamp = lamps.add({
     ...bench.lamp,
     cone: lighting.cone(0.35, 0.85),
@@ -258,8 +246,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     intensity: 14,
     range: 30,
   });
-  light.pointShadow.cast([lamp]);
-  lamps.flush();
+  lampShadow.cast([lamp]);
 
   const boxes = BLOCKS.map(([colour], i) =>
     painted.add(shape.toy, {
@@ -320,7 +307,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   /** Smooths what MSAA leaves stepped: edges of the glowing ring, the bulb and bright highlights. */
   const smooth = post.fxaa(root, { format: surface.format, source: screen.ldr });
 
-  await pipelines.compile([prepass, occlusion, light, scene, glow, final, smooth]);
+  await root.compile();
 
   const values = {
     /** Maximum joint speed in radians per second. */
@@ -455,8 +442,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
 
     frame(frame: Frame) {
       view.update(frame.dt);
-      early.fit();
-      screen.fit();
 
       if (!following) {
         wander(frame.time);
@@ -468,32 +453,13 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       placeArm(blocks.fingers);
       placeBlocks();
 
-      things.flush();
-      painted.flush();
-      light.pointShadow.record(frame, casters);
-      prepass.record(frame, shapes);
+      lampShadow.record(frame);
+      prepass.record(frame);
       occlusion.record(frame);
-      scene.record(frame, shown);
+      scene.record(frame);
       glow.record(frame);
-      final.record(frame, screen.ldr.view);
+      final.record(frame, screen.ldr);
       smooth.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      for (const made of [
-        screen,
-        early,
-        occlusion,
-        lamps,
-        light,
-        pool,
-        things,
-        painted,
-        bench,
-        glow,
-      ]) {
-        made.destroy();
-      }
     },
   };
 }

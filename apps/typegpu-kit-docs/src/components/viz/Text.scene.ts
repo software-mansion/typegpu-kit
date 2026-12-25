@@ -1,5 +1,13 @@
-import { cameras, passes, type Frame, type Surface, text, type Baked } from '@typegpu/kit';
-import { d, std, type TgpuRoot } from 'typegpu';
+import {
+  cameras,
+  passes,
+  text,
+  type Baked,
+  type Frame,
+  type Scope,
+  type Surface,
+} from '@typegpu/kit';
+import { d, std } from 'typegpu';
 import type { Loading } from 'typegpu-kit-examples/contract';
 
 /** Glyphs the label draws at most. */
@@ -45,7 +53,7 @@ export async function load(loading: Pick<Loading, 'font'>): Promise<Options> {
 }
 
 /** A label for the text page, in Inter, with its shades and the distances they read. */
-export function createScene(root: TgpuRoot, surface: Surface, options: Options) {
+export function createScene(root: Scope, surface: Surface, options: Options) {
   const sans = text.font(root, options.font);
   const view = cameras.flat(root, { size: surface, height: 2 });
   const look = root.createUniform(Look, {
@@ -91,7 +99,7 @@ export function createScene(root: TgpuRoot, surface: Surface, options: Options) 
     shade,
   });
   const canvas = passes.create(root, { color: surface, camera: view });
-  const drawn = canvas.add(label.drawing);
+  canvas.add(label.drawing);
   label.labels.patch({ 0: { color: d.vec4f(INK, 1) } });
 
   let words: string = START.words;
@@ -134,14 +142,7 @@ export function createScene(root: TgpuRoot, surface: Surface, options: Options) 
 
     frame(frame: Frame) {
       view.update(frame.dt);
-      canvas.record(frame, drawn);
-    },
-
-    destroy() {
-      canvas.destroy();
-      label.destroy();
-      look.buffer.destroy();
-      sans.destroy();
+      canvas.record(frame);
     },
   };
 }

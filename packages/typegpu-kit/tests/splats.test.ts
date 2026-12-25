@@ -6,7 +6,7 @@ import type * as images from '../src/images.ts';
 import * as passes from '../src/passes.ts';
 import * as pipelines from '../src/pipelines.ts';
 import * as splats from '../src/render/splats.ts';
-import { floatToHalf } from '../src/render/splats/readers.ts';
+import { floatToHalf } from '../src/render/half.ts';
 import * as table from '../src/table.ts';
 import * as targets from '../src/targets.ts';
 import { recordingRoot } from '../src/testing.ts';
@@ -196,7 +196,7 @@ describe('splats readers', () => {
     new Float32Array(raw.buffer, 0, 6).set([1, 2, 3, 0.1, 0.1, 0.1]);
     raw.fill(255, 24, 28).fill(255, 56, 60);
     const splat = await splats.read(raw);
-    expect([splat.count, splat.degree]).toEqual([2, 0]);
+    expect([splat.count, splat.degree, splat.bounds.min]).toEqual([2, 0, [0, -2, -3]]);
 
     const { meta, pictures } = sog(4, 2);
     expect(splats.readSog(meta, pictures).count).toBe(4);
@@ -268,39 +268,38 @@ describe('splats readers', () => {
   });
 });
 
+const Dot = table.define('Dot', { host: { pos: d.vec3f } });
+const splat = (row: table.RowOf<typeof Dot>) => {
+  'use gpu';
+  return splats.Splat({
+    position: row.pos,
+    opacity: 1,
+    scale: d.vec3f(0.1),
+    rotation: d.vec4f(0, 0, 0, 1),
+    color: d.vec3f(1),
+  });
+};
+
 describe('splats on recordingRoot', () => {
   it('groups static and table-driven clouds with zero steady-frame allocations', async () => {
     const { root, log } = recordingRoot();
     const { screen, pass } = stage(root);
-    const Dot = table.define('Dot', { host: { pos: d.vec3f } });
     const rows = table.create(root, Dot, { capacity: 8 });
     rows.add({ pos: d.vec3f(0, 0, 0) });
     rows.flush();
 
     const a = splats.create(root, await splats.read(buildPly(8, 3)), { label: 'test' });
-    const b = splats.from(root, rows, {
-      splat: (row) => {
-        'use gpu';
-        return splats.Splat({
-          position: row.pos,
-          opacity: 1,
-          scale: d.vec3f(0.1),
-          rotation: d.vec4f(0, 0, 0, 1),
-          color: d.vec3f(1),
-        });
-      },
-    });
+    const b = splats.from(root, rows, { splat });
     const both = splats.group(root, [a, b]);
     expect(both.capacity).toBe(16);
-    const drawn = pass.add(both.drawing);
+    pass.add(both.drawing);
     await pipelines.compile([both, pass]);
-    screen.fit();
 
     const loop = frames.create(root, (frame) => {
       const compute = frame.encoder.beginComputePass();
       both.sort(compute);
       compute.end();
-      pass.record(frame, [drawn]);
+      pass.record(frame);
     });
     loop.run(0);
     const counts = log.counts();
@@ -310,6 +309,21 @@ describe('splats on recordingRoot', () => {
 
     for (const each of [loop, both, a, b, rows, pass, screen]) each.destroy();
     expect(log.alive({ uniforms: false })).toHaveLength(0);
+  });
+
+  it('rests a static cloud, but none over rows, which can change unseen', async () => {
+    const { root, log } = recordingRoot();
+    const { pass } = stage(root);
+    const compares = async (cloud: splats.Splats) => {
+      const from = log.shaders.length;
+      pass.add(cloud.drawing);
+      await pass.initAsync();
+      return log.shaders.slice(from).some((code) => code.includes('fn moves'));
+    };
+    expect(await compares(splats.create(root, await splats.read(buildPly(8, 3))))).toBe(true);
+    const { host } = table.create(root, Dot, { capacity: 8 }).buffers;
+    const borrowed = splats.from(root, table.view(Dot, { host: host! }), { splat });
+    expect(await compares(borrowed)).toBe(false);
   });
 
   it('decodes a static SOG in one setup submit and keeps no staging textures', () => {
@@ -336,9 +350,8 @@ describe('splats.stream on recordingRoot', () => {
     const lod = splats.readLod(fixture.meta, fixture.load, { degree: 1, decode: fixture.decode });
     expect([lod.levels, lod.count]).toEqual([2, 192]);
     const streamed = splats.stream(root, lod, { camera: view, capacity: 512, label: 'town' });
-    const drawn = pass.add(streamed.drawing);
+    pass.add(streamed.drawing);
     await pipelines.compile([streamed, pass]);
-    screen.fit();
     expect(log.submissions).toBe(0);
 
     const manual = frames.manual();
@@ -349,7 +362,7 @@ describe('splats.stream on recordingRoot', () => {
       const compute = frame.encoder.beginComputePass();
       streamed.sort(compute);
       compute.end();
-      pass.record(frame, [drawn]);
+      pass.record(frame);
       if (outcome === 'submitted') encoder.submit();
       manual.settle(frame, outcome);
       return changed;

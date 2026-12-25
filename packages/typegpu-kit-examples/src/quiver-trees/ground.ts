@@ -1,4 +1,4 @@
-import { cameras, images, instances, shading } from '@typegpu/kit';
+import { cameras, images, shading, type meshPool } from '@typegpu/kit';
 import { unfilled, type Inject } from '@typegpu/kit/inject';
 import { perlin2d, randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
@@ -96,13 +96,13 @@ const strewn = (place: d.v2f) => {
 };
 
 /**
- * Draws unrotated, unscaled ground at y = 0. Each pixel marches through the height map along
- * the view ray to find the gravel surface.
+ * Shows gravel on an unrotated, unscaled plane at y = 0. Each pixel marches through the height map
+ * along the view ray to find the gravel surface.
  */
-export const Ground = instances.define('Ground', {
-  surface: (pixel, base) => {
+export const gravelly: meshPool.Surface = {
+  solid: true,
+  show: (point, _where, base) => {
     'use gpu';
-    const point = pixel.point;
     const start = point.position.xz / TILE;
     const dx = std.dpdx(start);
     const dy = std.dpdy(start);
@@ -157,9 +157,9 @@ export const Ground = instances.define('Ground', {
     moved.position = d.vec3f(position);
     moved.normal = d.vec3f(normal);
     moved.uv = d.vec2f(uv);
-    return instances.Shaded({ point: moved, material });
+    return shading.Shaded({ point: moved, material, coverage: 1 });
   },
-});
+};
 
 /** Creates a ground texture, mipmaps and sampler from an image spanning `TILE` metres. */
 export function createGround(root: TgpuRoot, image: Picture) {
@@ -177,9 +177,5 @@ export function createGround(root: TgpuRoot, image: Picture) {
         .with(sand, () => view.$)
         .with(colorSampler, () => forColor.$)
         .with(heightSampler, () => forHeight.$),
-    destroy() {
-      texture.destroy();
-      noise.destroy();
-    },
   };
 }

@@ -25,17 +25,17 @@ With one sample per pixel, edges step and thin lines shimmer. [MSAA](/kit/target
 
 <Bridge hint="Three.js · Unreal · Unity">
   For temporal anti-aliasing, Three.js offers the TSL node `traa`, and Unreal Engine and Unity URP
-  offer TAA. In the kit, give the scene pass `aa.jitter` and write `taa.motion` for moving objects.
+  offer TAA. In the kit, give the scene pass `aa.jitter` and a `motion` target for moving objects.
   After drawing, call `aa.record(frame)` to blend the picture with its history.
 </Bridge>
 
-Every scene pass must jitter, and drawings that move must write motion. Use [pass descriptions](/kit/passes/) for those passes:
+Every scene pass must jitter, and drawings that move must write motion. A [pass](/kit/passes/) does both:
 
 ```ts twoslash
-import type { d, TgpuRoot } from 'typegpu';
+import type { TgpuRoot } from 'typegpu';
 import { cameras, passes, targets, type Frame, type Surface } from '@typegpu/kit';
 declare const root: TgpuRoot, surface: Surface, view: cameras.View, frame: Frame;
-declare const beams: passes.Drawing<d.WgslStruct<{ position: d.Vec4f }>, { color: d.v4f }>;
+declare const beams: passes.Drawing;
 // ---cut---
 import { finish, taa } from '@typegpu/kit';
 
@@ -50,34 +50,37 @@ const scene = passes.create(root, {
   color: screen.hdr,
   depth: screen.depth,
   camera: view,
-  outputs: { motion: { target: screen.motion, write: taa.motion } },
+  motion: screen.motion,
   jitter: aa.jitter,
 });
-const drawn = scene.add(beams);
+scene.add(beams);
 const final = finish.create(root, { format: surface.format, source: aa });
 
 // Each frame
-screen.fit();
-scene.record(frame, drawn);
+scene.record(frame);
 aa.record(frame);
 final.record(frame, surface.view(frame));
 ```
 
 <Rules>
 
-- **Motion** `taa.motion` writes each surface's UV movement since the previous frame, rerunning vertex code with [`history.previously`](/kit/history/) for the previous camera and other `temporal` fills. Every renderer has camera motion; particles add velocity, the lattice its turn in a [history](/kit/history/#in-a-drawing), [skinned poses](/kit/poses/#motion-vectors) last frame's joints, and instances or tables made with [`history: true`](/kit/instances/#motion) each moving row's.
-- **Still vertices** A full-screen sky uses `scene.without(scene.outputs.motion)` ([outputs](/kit/passes/#what-each-target-gets)). Unwritten pixels keep the clear value, where `taa.written(motion)` is false; with `camera` and `depth` the resolve rebuilds camera motion from depth, else they stay fixed.
+- **Motion** `motion` holds each surface's UV movement since the previous frame, rerunning vertex code with [`history.previously`](/kit/history/) for the previous camera and other `temporal` fills. Every renderer has camera motion; particles add velocity, the lattice its turn in a [history](/kit/history/#in-a-drawing), [skinned poses](/kit/poses/#motion-vectors) last frame's joints, and instances or tables made with [`history: true`](/kit/instances/#motion) each moving row's.
+- **Still vertices** A full-screen sky uses `only: 'color'` ([outputs](/kit/passes/#what-each-target-gets)). Unwritten pixels keep the clear value, where `passes.moved(motion)` is false; with `camera` and `depth` the resolve rebuilds camera motion from depth, else they stay fixed.
 - **Depth** is required; pass `null` for a 2D picture, which then reads motion per pixel. Omit `motion` when no vertices move, as in the [jelly slider](/examples/jelly-world/): nothing binds or writes it, and pixels follow the camera, given `camera` and `depth`.
 - **Jitter** cycles 8 subpixel offsets, or more [at `size`](#drawing-below-the-output-size), advanced by GPU copies. `aa.offset` holds the clip-space offset, and `aa.unjitter(uv)`, top-left UV, traces a full-screen ray through the jittered sample.
-- **The resolve** clamps history within `spread` standard deviations of nearby colours, takes `blend` of the current frame, downweights bright values and, with `depth`, uses the nearest surface's motion. `await aa.initAsync()` compiles it.
-- **Resetting** Call `reset()` after a camera cut; resizes, region changes and `enable(true)` reset too. A frame that throws before the resolve's submit leaves history alone.
-- **Turning off** `enable(false)` zeroes jitter, records nothing and makes `output` the source, so keep calling `record` and keep `aa` as the next source. Every post-processing `source` takes `aa`, reading its alternating `output` and `region` per call. `record` takes the frame or an encoder, and `{ timestampWrites }` for a [profiler](/kit/profiler/) timer.
+- **The resolve** clamps history within `spread` standard deviations of nearby colours, takes `blend` of the current frame, measures both as a tone curve shows them so edges beside bright lights stay smooth, and, with `depth`, uses the nearest surface's motion. `await aa.initAsync()` compiles it.
+- **Resetting** Call `reset()` after a camera cut; resizes, region changes and turning it on reset too. A frame that never submits leaves history alone.
+- **Turning off** While the `enabled` option returns false, `record` zeroes the jitter and records nothing, and `output` is the source, so keep calling `record` and keep `aa` as the next source. Every post-processing `source` takes `aa`, reading its alternating `output` and `region` per call. `record` takes the frame or an encoder, and `{ timestampWrites }` for a [profiler](/kit/profiler/) timer.
 
 </Rules>
 
 [A finished look for model scenes](/recipes/lit-models/) runs it after a scene lit with shadows and ambient occlusion, before bloom and the final pass.
 
+{/* words: antialiasing, jagged edges, shimmer */}
+
 ## Drawing below the output size
+
+{/* words: upscaling, render scale, super resolution */}
 
 Drawing fewer pixels saves fragment work, and stretching them blurs. Over a jitter cycle TAA samples each output pixel at many positions, so given `size` it resolves a scene drawn at a lower [resolution](/kit/targets/#resolution-scale) up to that size; the edge figure above shows it at two thirds:
 
@@ -108,16 +111,12 @@ const aa = taa.create(root, { source, motion: screen.motion, depth, camera: view
 These creation options change the resolve shader or history textures, adding no passes.
 
 - **Fewer reads** `clamp: 'cross'` reads the centre and four neighbours, so diagonals can flicker more; at `size` reconstruction still reads nine.
-- **Soft detail** `sharpen` adds a share of the difference from the neighbourhood average, limited to nearby colours' range. `sanitize` caps linear values, zeroing nonfinite and negative channels first.
-- **Smaller history** `history: 'auto'` halves it with `'rg11b10ufloat-renderable'`, keeping `rgba16float` under `disocclusion`; low `blend` can band gradients.
-
-## Newly visible surfaces
-
-A foreground object that moves away can leave its colour on the background. With `depth` and a `disocclusion` threshold in normalized depth, such as `0.001`, the resolve drops history whose depth lies further than that outside the range around the pixel, projected through the previous camera if there is one. Jittered edges stay in range and keep their antialiasing; allow for half-float rounding and motion along the view. Within a pixel of a depth edge, the colour clamp limits mixing.
-
-Depth lives in the alpha of history and `aa.output`, so write alpha 1 when drawing it to a premultiplied canvas, or reversed depth's 0 lets the page through.
+- **Broken values** `sanitize` caps linear values, zeroing nonfinite and negative channels first.
+- **Smaller history** `history: 'auto'` halves it with `'rg11b10ufloat-renderable'`; low `blend` can band gradients.
 
 ## Translucent and dithered drawings
+
+{/* words: ghosting, smearing, trails behind moving things */}
 
 Particles, additive glows and dithered fades change without motion to explain it and leave trails the clamp can't catch. A `reactive` texture the size of the source sets how much history each pixel drops; write it from the drawings that need it:
 
@@ -126,13 +125,13 @@ import { d, type TgpuRoot } from 'typegpu';
 import { cameras, passes, pipelines, taa, targets, type Surface } from '@typegpu/kit';
 declare const root: TgpuRoot, surface: Surface, view: cameras.View;
 // ---cut---
-const reactive = passes.output(d.vec4f, {
+const reactive = {
   blend: pipelines.blend.over,
-  write: (pixel: { readonly color: d.v4f }) => {
+  write: (color: d.v4f) => {
     'use gpu';
-    return d.vec4f(pixel.color.w, 0, 0, pixel.color.w);
+    return d.vec4f(color.w, 0, 0, color.w);
   },
-});
+};
 const screen = targets.create(root, surface, {
   hdr: targets.HDR,
   motion: { format: 'rg16float', sampled: true },
@@ -146,15 +145,13 @@ const scene = passes.create(root, {
   camera,
   color: source,
   depth,
-  outputs: {
-    motion: { target: motion, write: taa.motion },
-    reactive: { target: screen.reactive, write: reactive },
-  },
+  motion,
+  outputs: { reactive: { target: screen.reactive, ...reactive } },
   jitter: aa.jitter,
 });
 ```
 
-0 accumulates as usual, and higher values remove that share of history, up to 0.9. The output's `blend` builds up the alpha of drawings that overlap. Draw opaque drawings first, through `scene.without(scene.outputs.reactive)`, so they write nothing. Additive glows such as `particles.glowingDisc` have an alpha of 0, so give them a writer of their brightest channel through `scene.instead(scene.outputs.reactive, write)`. With a spare source alpha, write the values there and set `reactive: 'alpha'` to bind no extra texture.
+0 accumulates as usual, and higher values remove that share of history, up to 0.9. The output's `blend` builds up the alpha of drawings that overlap. Opaque drawings write their alpha of 1, so draw them in a pass without the output. Additive glows such as `particles.glowingDisc` have an alpha of 0, so have `write` read their brightest channel. With a spare source alpha, write the values there and set `reactive: 'alpha'` to bind no extra texture.
 
 ## What it's made of
 
@@ -163,9 +160,9 @@ const scene = passes.create(root, {
 | `aa.settings`            | Blend and spread, a uniform.                                                                                                                                                       |
 | `aa.jitter`, `aa.offset` | The `jitter` for `passes.create`, and this frame's offset in clip space, a uniform.                                                                                                |
 | `aa.output`, `aa.region` | Antialiased image in the chosen history format at `size` or the source's, and its region, or the source while off. Read each frame because output alternates between two textures. |
-| `aa.enabled`             | Whether `enable` last turned it on.                                                                                                                                                |
+| `aa.enabled`             | What the `enabled` option returns now.                                                                                                                                             |
 
 ## Limits
 
-- The kit's model materials sample without a mip bias, so at `size` they stay as blurred as the drawn size. Output alpha is 1, or scene depth with `disocclusion`; source opacity is lost.
-- A drawing without motion takes what's under it. Moving instances, trails, text and poses dim without their own. Lines thinner than a drawn pixel can lose most of their brightness.
+- The kit's model materials sample without a mip bias, so at `size` they stay as blurred as the drawn size. Output alpha is 1 or more; source opacity is lost.
+- A drawing without motion takes what's under it. Moving instances, trails, text and poses dim without their own. Lines thinner than a drawn pixel can lose most of their brightness, though not their glow: alpha keeps the luminance left out, which bloom adds through `aa.radiance`. `'rg11b10ufloat'` leaves no room for it.

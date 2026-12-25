@@ -6,15 +6,14 @@ import {
   lighting,
   meshPool,
   passes,
-  pipelines,
   targets,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
-import type { TgpuRoot } from 'typegpu';
 
-export async function createScene(root: TgpuRoot, surface: Surface) {
+export async function createScene(root: Scope, surface: Surface) {
   const view = cameras.orbit(root, {
     size: surface,
     target: [0, 0, 0],
@@ -26,7 +25,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     shadow: { extent: 12 },
     settings: { sunDirection: [-0.6, 0.7, 0.5] },
   });
-  const pool = meshPool.create(root, { capacity: 1 });
+  const pool = meshPool.create(root);
   const box = pool.add(meshes.box());
   const things = instances.create(root, pool, { capacity: 2 });
   things.add(box, { position: [0, 0.5, 0], emission: [2, 0.4, 0.1] });
@@ -44,29 +43,25 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       depth: screen.depth,
       camera: view,
     })
-    .beneath(light.inject());
-  const shown = scene.add(renderer);
-  const cast = light.shadow.add(renderer);
+    .pipe(light.inject());
+  scene.add(renderer);
+  light.shadow.add(renderer);
   const glow = bloom.create(root, { source: screen.hdr });
-  const final = finish.create(root, { format: surface.format, source: screen.hdr, glow });
-  await pipelines.compile([light, scene, glow, final]);
+  const final = finish.create(root, {
+    format: surface.format,
+    source: screen.hdr,
+    glow,
+    settings: { vignette: 0.35 },
+  });
+  await root.compile();
   return {
     view,
     frame(frame: Frame) {
       view.update(frame.dt);
-      screen.fit();
-      things.flush();
-      light.shadow.record(frame, cast);
-      scene.record(frame, shown);
+      light.shadow.record(frame);
+      scene.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
-    },
-    destroy() {
-      light.destroy();
-      things.destroy();
-      pool.destroy();
-      screen.destroy();
-      glow.destroy();
     },
   };
 }

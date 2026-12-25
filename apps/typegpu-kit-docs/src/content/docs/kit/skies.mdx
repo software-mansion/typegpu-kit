@@ -1,0 +1,89 @@
+---
+title: Skies
+description: A clear sky with its sun by the hour, stars, a studio and a gradient, to draw behind a scene or bake into its light.
+modules: [kit/skies]
+---
+
+import Rules from '../../../components/site/Rules.astro';
+
+A sky is a `'use gpu'` function from a direction to the light arriving from it. `skies` has a clear sky, a studio, stars and the lighting's gradient, and `skies.background` draws any of them, or yours, behind a scene. [`environment`](/kit/environment/) bakes the same functions into reflections and soft light.
+
+```ts twoslash
+import { d, std, tgpu, type TgpuRoot } from 'typegpu';
+import { passes, targets, type cameras, type Surface } from '@typegpu/kit';
+declare const root: TgpuRoot, surface: Surface, view: cameras.View;
+const screen = targets.create(root, surface, { hdr: targets.HDR, depth: targets.DEPTH });
+// ---cut---
+import { lighting, skies } from '@typegpu/kit';
+
+const morning = skies.sunAt(8, 0.9, 0.41); // 8:00 at latitude 52° north, midsummer
+const light = lighting.create(root, {
+  settings: { sunDirection: morning, sunColor: skies.sunColor(morning) },
+});
+const sky = (direction: d.v3f) => {
+  'use gpu';
+  return skies.daylight(direction) + skies.sunDisc(direction, 50);
+};
+
+const scene = passes
+  .create(root, { color: screen.hdr, depth: screen.depth, camera: view })
+  .pipe(light.inject());
+scene.add(skies.background(sky)); // after the opaque drawings
+```
+
+## Behind a scene
+
+`skies.background(lightFrom, { label? })` fills the pixels nothing covered, on the far plane, without writing depth. Add it after the opaque drawings and before translucent ones. It writes only colour, so [TAA](/kit/taa/) finds the sky's motion from depth cleared to 1, or 0 for [reversed depth](/kit/passes/#reversed-depth). What your function reads comes from the scene's fills or its own, as in `tgpu.fn(sky).pipe(clouds.inject())`.
+
+## Daylight
+
+`skies.daylight` scatters the lighting's sun through air and ozone: blue by day, bright at the horizon, red at sunset. The lighting's sky gradient adds to it and alone remains at night, so keep `skyTop` and `skyBottom` dark.
+
+<Rules>
+
+- **Sun direction** `skies.sunAt(hour, latitude, declination)`, in solar hours and radians (declination about 0.41 at northern midsummer), with +X east, +Y up and +Z south; `environment.turn` turns the compass.
+- **Sun colour** `skies.sunColor(direction)`, on the CPU, gives the share of `sunIntensity` reaching the ground; set the lighting's `sunColor` to it, times `skies.sunShown(direction)` for a gradual sunset, and expose for it, since air dims a low sun more than the sky.
+- **Sun disc** `skies.sunDisc(direction, brightness)` draws the disc over the sky behind a scene.
+
+</Rules>
+
+The sky takes 16 × 6 steps a pixel. Baked into an [environment](/kit/environment/), the background reads one texel instead. `skies.sky(dir, sunDir, intensity, ground, zenith)` gives the same light without a lighting.
+
+{/* words: atmosphere, atmospheric scattering, sunset, day and night, time of day, skybox */}
+
+## Studio
+
+`skies.studio` is a photographer's studio, a softbox overhead and three around, for a model or a product that needs light and reflections but no outdoors. It reads no lighting, so add it as it is. The sun stays your key light and casts the shadow:
+
+```ts twoslash
+import type { TgpuRoot } from 'typegpu';
+import { environment, lighting, skies } from '@typegpu/kit';
+declare const root: TgpuRoot;
+// ---cut---
+const sky = environment.create(root, { settings: { blur: 0.5 } });
+const studio = sky.add(skies.studio);
+const light = lighting.create(root, { shading: { ambient: sky.ambient }, shadow: {} });
+```
+
+{/* words: studio lighting, softbox, neutral environment, product viewer, RoomEnvironment */}
+
+## Stars
+
+`skies.stars({ cells, chance, size })` returns a function that finds the star in a direction, at most one soft disc per cell of a cube around the eye. It gives the disc's coverage and three random values fixed for each star, for its brightness, tint and twinkle. It reads derivatives, so call it in a fragment shader:
+
+```ts twoslash
+import { d, std } from 'typegpu';
+import { skies } from '@typegpu/kit';
+// ---cut---
+const starAt = skies.stars({ cells: 110, chance: 0.15, size: 0.7 });
+const night = skies.background((direction) => {
+  'use gpu';
+  const star = starAt(direction);
+  const tint = std.mix(d.vec3f(1, 0.8, 0.6), d.vec3f(0.7, 0.8, 1), star.seed.y);
+  return d.vec3f(0.002, 0.003, 0.008) + tint * (std.pow(star.seed.x, 6) * star.disc);
+});
+```
+
+## The lighting's gradient
+
+`skies.gradient` is the light of the lighting's sky gradient, for a background that matches [`shading.hemisphere`](/kit/lighting/). Baked, it lights matte surfaces as `hemisphere` does when `skyBottom` is at least a fifth of `skyTop`, and adds reflections.

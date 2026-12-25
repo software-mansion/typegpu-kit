@@ -1,9 +1,6 @@
 export { decomposeWorkgroups } from './dispatch.ts';
 export type { RunOptions, Sorter } from './types.ts';
 
-export { type BitonicKeyType, createBitonicSorter } from './bitonic/index.ts';
-export type { BitonicSorter, BitonicSorterOptions } from './bitonic/index.ts';
-
 export { createRadixSorter, sortKey } from './radix/index.ts';
 export type { RadixKeyType, RadixSorterOptions, SortDirection } from './radix/index.ts';
 

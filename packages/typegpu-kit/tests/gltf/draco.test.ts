@@ -42,14 +42,13 @@ describe('gltf.read with draco', () => {
     const { root } = recordingRoot();
     const model = gltf.read(fixture('ribbon_draco.glb'), { draco });
     const pool = meshPool.create(root, {
-      ...meshPool.roomFor([model]),
       decode: async () => ({ width: 1, height: 1, pixels: new Uint8Array(4) }),
     });
     const uploaded = pool.add(model);
     await uploaded.ready;
     const [mesh] = uploaded.meshes;
     expect(mesh.skinned).toBe(true);
-    expect(meshPool.source(pool, mesh).indexCount).toBe(model.meshes[0].indices.length);
+    expect(mesh.indexCount).toBe(model.meshes[0].indices.length);
     const figures = poses.create(root, model.skin!, { ribbon: model.clips[0] }, { capacity: 1 });
     await figures.initAsync();
     figures.destroy();

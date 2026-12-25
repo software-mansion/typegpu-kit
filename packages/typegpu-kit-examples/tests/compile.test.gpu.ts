@@ -1,34 +1,27 @@
-import { frames } from '@typegpu/kit';
+import { frames, scope } from '@typegpu/kit';
 import { offscreenSurface } from '@typegpu/kit/testing';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { it } from 'vitest';
-import { examples } from '../src/index.ts';
 import { create } from '../src/hosts.ts';
+import { examples } from '../src/index.ts';
 import { fromDisk } from './utils/examples.ts';
-
-/** Fewer of what these make many of: still enough to cull and pose over several workgroups. */
-const fewer: Record<string, object> = {
-  'splat-world': { capacity: 120_000 },
-  turntable: { count: 4096 },
-  plume: { count: 4096, cells: [32, 16, 16], preroll: 2 },
-  forest: { trees: 2000 },
-  'quiver-trees': { count: 400 },
-  skeletons: { count: 100 },
-};
 
 type Run = [title: string, key: string, options: object, features: readonly string[]];
 
 /**
- * Every example on a device with the features it uses where Dawn has them, and again without, as
- * a device that lacks them runs it. The jump flood runs again with a bind group per pass where the
- * device has immediates.
+ * What `looks.test.gpu.ts` leaves out: the examples whose card changes their options, as their
+ * pages run them, every example on a device without the features it uses, the jump flood without
+ * immediates, and the splats that stream captures.
  */
 const runs: Run[] = [
-  ...examples.map(({ key, title, features = [] }): Run => [title, key, fewer[key] ?? {}, features]),
+  ...examples
+    .filter(({ key, card }) => card && key !== 'splat-world')
+    .map(({ key, title, features = [] }): Run => [title, key, {}, features]),
   ...examples
     .filter(({ features }) => features?.length)
-    .map(({ key, title }): Run => [`${title}, without its features`, key, fewer[key] ?? {}, []]),
+    .map(({ key, title }): Run => [`${title}, without its features`, key, {}, []]),
   ['Jump flood, with bind groups', 'jump-flood', { immediates: false }, []],
+  ['Splat world', 'splat-world', { capacity: 120_000 }, []],
 ];
 
 it.each(runs)(
@@ -36,7 +29,8 @@ it.each(runs)(
   async (_, key, options, features) => {
     const root = await gpuRoot({ optionalFeatures: features as GPUFeatureName[] });
     const surface = offscreenSurface(root, { width: 64, height: 36, format: 'bgra8unorm' });
-    const scene = await create(key, root, surface, fromDisk, options);
+    const its = scope(root);
+    const scene = await create(key, its, surface, fromDisk, options);
     const loop = frames.create(root, (frame) => scene.frame(frame));
 
     // A scene that compiles inside its frames, as behind a page's cover, gets them until it draws,
@@ -53,6 +47,7 @@ it.each(runs)(
     await root.device.queue.onSubmittedWorkDone();
 
     scene.destroy?.();
+    its.destroy();
     root.destroy();
   },
   // The quiver trees read four scans.

@@ -1,10 +1,10 @@
 import * as grid from '@typegpu/kit/grid';
 import { srgbToLinear } from '@typegpu/color';
-import { instances, materials, meshPool, pipelines } from '@typegpu/kit';
+import { instances, materials, rows, type MeshPool } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
 import { randf } from '@typegpu/noise';
 import { random } from 'math/random';
-import { d, std, tgpu, type TgpuComputePass, type TgpuRoot, type TgpuUniform } from 'typegpu';
+import { d, std, type TgpuComputePass, type TgpuRoot, type TgpuUniform } from 'typegpu';
 import type { Food } from './food.ts';
 import { TANK, type Water } from './water.ts';
 
@@ -98,7 +98,6 @@ const CRUISE = 0.5;
 /** Maximum fractional variation from a species' top speed. */
 const VARIETY = 0.15;
 
-const WORKGROUP = 64;
 const TAU = Math.PI * 2;
 
 /** Sorted snapshot of fish positions and velocities. Steering reads it while fish move. */
@@ -154,7 +153,7 @@ export interface SchoolOptions {
 }
 
 /** Steers fish of three species as boids in a neighbour grid, and draws them as instances. */
-export function createSchool(root: TgpuRoot, options: SchoolOptions) {
+export function createSchool(root: TgpuRoot, pool: MeshPool, options: SchoolOptions) {
   const { capacity, step, ahead, time, water } = options;
 
   /**
@@ -177,7 +176,9 @@ export function createSchool(root: TgpuRoot, options: SchoolOptions) {
       const t = vertex.uv.x;
       const beat = std.sin(time.$ * BEAT.rate + fish.phase - t * BEAT.wave) * BEAT.sway * t * t;
       const swum = std.length(fish.velocity) * ahead.$;
-      return vertex.position + d.vec3f(beat, 0, swum / fish.scale.z);
+      const swimming = meshes.Vertex(vertex);
+      swimming.position += d.vec3f(beat, 0, swum / fish.scale.z);
+      return swimming;
     },
 
     material: (pixel) => {
@@ -189,16 +190,13 @@ export function createSchool(root: TgpuRoot, options: SchoolOptions) {
     },
   });
 
-  const shapes = SPECIES.map(({ body }) => bodyOf(body));
-  const pool = meshPool.create(root, meshPool.roomFor(shapes));
-  const bodies = shapes.map((shape) => pool.add(shape));
+  const bodies = SPECIES.map(({ body }) => pool.add(bodyOf(body)));
   const school = instances.create(root, pool, { kind: Fish, capacity });
   const settings = root.createUniform(SchoolSettings, options.settings);
 
   const fish = school.gpu;
   const pellet = options.food.table.gpu;
-  const cells = grid.create(root, {
-    ...school.live(),
+  const cells = grid.create(root, school.live(), {
     low: LOW,
     size: TANK,
     sight: SIGHT,
@@ -208,23 +206,17 @@ export function createSchool(root: TgpuRoot, options: SchoolOptions) {
       'use gpu';
       return Neighbour({
         position: fish.position(i),
-        species: fish.mesh(i),
+        species: fish.model(i),
         velocity: fish.velocity(i),
       });
     },
   });
 
-  const steerKernel = tgpu.computeFn({
-    workgroupSize: [WORKGROUP],
-    in: { gid: d.builtin.globalInvocationId },
-  })(({ gid }) => {
+  const steer = rows.each(root, school.live(), (i) => {
     'use gpu';
-    const i = gid.x;
-    if (!fish.alive(i)) return;
-
     const position = fish.position(i);
     const velocity = fish.velocity(i);
-    const species = fish.mesh(i);
+    const species = fish.model(i);
     randf.seed4(d.vec4f(position, d.f32(i)));
 
     // Separate from all nearby fish, but align and gather only with the same species
@@ -233,22 +225,18 @@ export function createSchool(root: TgpuRoot, options: SchoolOptions) {
     let centre = d.vec3f();
     let mates = d.f32(0);
 
-    const walk = cells.walk(position);
-    for (let r = d.u32(0); r < grid.RANGES; r++) {
-      const range = cells.range(walk, r);
+    const near = d.ref(cells.walk(position));
+    while (cells.next(near)) {
+      const other = cells.neighbour(near);
+      const offset = other.position - position;
+      const distance2 = std.dot(offset, offset);
+      if (distance2 > SIGHT * SIGHT || distance2 < 1e-6) continue;
 
-      for (let j = d.u32(0); j < range.count; j++) {
-        const other = cells.neighbour(range, j);
-        const offset = other.position - position;
-        const distance2 = std.dot(offset, offset);
-        if (distance2 > SIGHT * SIGHT || distance2 < 1e-6) continue;
-
-        away -= offset / distance2;
-        if (other.species === species) {
-          heading += other.velocity;
-          centre += offset;
-          mates += 1;
-        }
+      away -= offset / distance2;
+      if (other.species === species) {
+        heading += other.velocity;
+        centre += offset;
+        mates += 1;
       }
     }
 
@@ -293,14 +281,10 @@ export function createSchool(root: TgpuRoot, options: SchoolOptions) {
     moved.rotation = instances.toward(moved.velocity);
   });
 
-  const steerPipeline = root.createComputePipeline({ compute: steerKernel });
-
   return {
     settings,
 
     renderer: school.renderer().pipe(water.inject()),
-    flush: school.flush,
-    initAsync: () => pipelines.compile([cells, steerPipeline]),
 
     /** Adds every species' fish at random through the tank, each heading its own way. */
     populate() {
@@ -332,16 +316,8 @@ export function createSchool(root: TgpuRoot, options: SchoolOptions) {
     },
 
     step(pass: TgpuComputePass) {
-      const workgroups = Math.ceil(school.span / WORKGROUP);
       cells.sort(pass);
-      pass.setPipeline(steerPipeline);
-      pass.dispatchWorkgroups(workgroups);
-    },
-
-    destroy() {
-      school.destroy();
-      pool.destroy();
-      cells.destroy();
+      steer.dispatch(pass);
     },
   };
 }

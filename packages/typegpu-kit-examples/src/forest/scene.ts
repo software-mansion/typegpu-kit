@@ -6,13 +6,13 @@ import {
   lighting,
   meshPool,
   passes,
-  pipelines,
   targets,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import type { Inject } from '@typegpu/kit/inject';
-import { d, type TgpuRoot } from 'typegpu';
+import { d } from 'typegpu';
 import type { Settings } from '../settings.ts';
 import { aerial, sky, SUN } from './air.ts';
 import { createGround } from './ground.ts';
@@ -35,7 +35,7 @@ export interface SceneOptions {
  * Draws swaying trees across a plain. GPU culling limits drawings to the camera view and shadow
  * casters to the sun view.
  */
-export async function createScene(root: TgpuRoot, surface: Surface, options: SceneOptions = {}) {
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions = {}) {
   const { trees = TREES } = options;
   const screen = targets.create(root, surface, {
     scene: { format: HDR, samples: SAMPLES },
@@ -66,10 +66,15 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     shadow: { extent: 80 },
   });
   const scene = passes
-    .create(root, { camera: view, color: screen.scene, depth: screen.depth, resolve: screen.hdr })
-    .beneath(light.inject());
+    .create(root, {
+      camera: view,
+      color: screen.scene,
+      depth: screen.depth,
+      resolve: screen.hdr,
+    })
+    .pipe(light.inject());
 
-  const pool = meshPool.create(root, { capacity: 4 });
+  const pool = meshPool.create(root);
   const ground = createGround(root, pool, { size: PLAIN });
   const shapes = addShapes(pool);
   const things = instances.create(root, pool, { kind: Tree, capacity: trees * PARTS });
@@ -83,22 +88,20 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   const culling = things.renderer({ cull: true }).pipe(gusts);
   const plain = things.renderer().pipe(gusts);
   // The sky fills what the ground and the trees leave
-  const floor = scene.add(ground.renderer());
-  const skyDrawn = scene.add(sky);
-  const culled = {
-    shown: [floor, scene.add(culling), skyDrawn],
-    cast: [light.shadow.add(culling)],
-  };
-  const unculled = { shown: [floor, scene.add(plain), skyDrawn], cast: [light.shadow.add(plain)] };
+  const floor = ground.renderer();
+  const culled = { shown: [floor, culling, sky], cast: [culling] };
+  const unculled = { shown: [floor, plain, sky], cast: [plain] };
+  scene.add(floor, culling, plain, sky);
+  light.shadow.add(culling, plain);
 
   const glow = bloom.create(root, { source: screen.hdr });
   const final = finish.create(root, {
     format: surface.format,
     source: screen.hdr,
     glow,
-    settings: { exposure: 1.15 },
+    settings: { exposure: 1.15, vignette: 0.35 },
   });
-  await pipelines.compile([light, scene, glow, final]);
+  await root.compile();
 
   const settings: Settings<typeof values> = {
     values,
@@ -112,29 +115,18 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
 
     frame(frame: Frame) {
       view.update(frame.dt);
-      screen.fit();
 
       if (values.wind !== 0) {
         travelled += frame.dt * values.wind * GUSTS;
         blown.write(travelled);
       }
 
-      things.flush();
       const drawn = values.cull ? culled : unculled;
-      if (values.cull) {
-        const pass = frame.encoder.beginComputePass();
-        culling.cull(pass);
-        pass.end();
-      }
-      light.shadow.record(frame, drawn.cast);
+      light.shadow.record(frame, { drawings: drawn.cast });
 
-      scene.record(frame, drawn.shown);
+      scene.record(frame, { drawings: drawn.shown });
       glow.record(frame);
       final.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      for (const made of [screen, light, pool, ground, things, glow]) made.destroy();
     },
   };
 }

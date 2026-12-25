@@ -3,22 +3,21 @@
  * read its shadows.
  *
  * @module
- * @binds 0 storage: `octEncode`, `octDecode`, `reconstructWorldPos`, `ggx`, `pbr` and `lambert`
+ * @binds 0 storage: `octEncode`, `octDecode`, `ggx`, `pbr` and `lambert`
  */
 
 import * as cameras from '../cameras.ts';
 
 import { d, std, tgpu } from 'typegpu';
 import {
-  areasReflected,
   beams,
   LightSettings,
   lightSettings,
+  moreLights,
   pcf,
-  pointLights,
-  pointsArriving,
   pointShadowing,
   shadowDepth,
+  shadowSampler,
   shadowShape,
   shadowView,
 } from './shared.ts';
@@ -42,14 +41,6 @@ export const octDecode = (e: d.v2f): d.v3f => {
   const z = 1 - std.abs(e.x) - std.abs(e.y);
   const fold = std.saturate(-z);
   return std.normalize(d.vec3f(e - signs(e) * fold, z));
-};
-
-/** Reconstructs a world position from top-left UV coordinates and WebGPU depth in [0, 1]. */
-export const reconstructWorldPos = (uv: d.v2f, depth: number, invViewProj: d.m4x4f): d.v3f => {
-  'use gpu';
-  const clip = d.vec4f(uv.x * 2 - 1, 1 - uv.y * 2, depth, 1);
-  const world = invViewProj * clip;
-  return world.xyz / world.w;
 };
 
 /**
@@ -100,6 +91,13 @@ export const Point = d.struct({
 
 export type Point = d.InferGPU<typeof Point>;
 
+/**
+ * This schema holds what a pixel shows: a point, which can lie off the mesh, its material and the
+ * share of the pixel it covers, from 0 to 1.
+ */
+export const Shaded = d.struct({ point: Point, material: Material, coverage: d.f32 });
+export type Shaded = d.InferGPU<typeof Shaded>;
+
 /** The largest finite half float, which `shade` keeps every channel at or below. */
 const BRIGHTEST = 65504;
 
@@ -137,8 +135,8 @@ export const towardsSun = () => {
 
 /**
  * Returns point-light attenuation at `distance` using inverse-square falloff. The factor `(1 -
- * (distance / range)^4)^2` eases it to zero at `range`, as in glTF and Unreal. Both distances
- * use world units. It runs on the CPU and in shaders.
+ * (distance / range)^4)^2` eases it to zero at `range`, as in Unreal and a little sooner than glTF
+ * suggests. Both distances use world units. It runs on the CPU and in shaders.
  */
 export const falloff = (distance: number, range: number) => {
   'use gpu';
@@ -164,7 +162,7 @@ export const beam = (toLight: d.v3f, aim: d.v3f, ramp: d.v2f) => {
 
 /**
  * Returns the share of the light in `slot` that its cone sends towards `-toLight`: `beam` with the
- * aim and cone of a spot light's row or `points.spot`, and 1 for point lights.
+ * aim and cone of a spot light's row or function, and 1 for point lights.
  */
 export const beamOf = (toLight: d.v3f, slot: number) => {
   'use gpu';
@@ -194,7 +192,8 @@ export const pbr = (material: Material, point: Point, direction: d.v3f, radiance
   const nh = std.saturate(std.dot(point.normal, halfway));
   const lh = std.saturate(std.dot(direction, halfway));
 
-  const alpha = std.max(material.roughness * material.roughness, 0.002);
+  const roughness = std.max(material.roughness, 0.045);
+  const alpha = roughness * roughness;
   const alpha2 = alpha * alpha;
 
   // Use the Trowbridge-Reitz distribution and height-correlated Smith visibility from Filament
@@ -208,9 +207,15 @@ export const pbr = (material: Material, point: Point, direction: d.v3f, radiance
   const fresnel = f0 + (d.vec3f(1) - f0) * std.pow(1 - lh, 5);
 
   const diffuse = material.color * (1 - material.metallic);
-  const specular = fresnel * (distribution * visibility);
+  // The share of light one bounce loses, fitted, comes back in the lobe's colour, after Turquin
+  const lost =
+    (std.exp2((-1.86 * facing * (1 - roughness)) / roughness) *
+      (0.024 + 1.045 * facing * roughness)) /
+    (0.492 + facing);
+  const bounced = 1 + f0 * (lost / (1 - lost));
+  const specular = fresnel * bounced * (distribution * visibility);
 
-  return (diffuse + specular) * radiance * cosine;
+  return (diffuse * (1 - fresnel) + specular) * radiance * cosine;
 };
 
 /**
@@ -237,7 +242,8 @@ export const reflectance = (f0: d.v3f, roughness: number, facing: number) => {
   const bias = std.min(r.x * r.x, std.exp2(-9.28 * facing)) * r.x + r.y;
   const scale = d.vec2f(-1.04, 1.04) * bias + r.zw;
 
-  return f0 * scale.x + scale.y;
+  // Light that bounces between facets comes back too, after Turquin
+  return (f0 * scale.x + scale.y) * (1 + f0 * (1 / (scale.x + scale.y) - 1));
 };
 
 /**
@@ -285,7 +291,8 @@ export const surrounded = (
   const f0 = std.mix(d.vec3f(0.04), material.color, material.metallic);
   const diffuse = material.color * (1 - material.metallic) * irradiance;
   const seen = specularOcclusion(facing, material.occlusion, material.roughness);
-  return diffuse + reflectance(f0, material.roughness, facing) * reflection * seen;
+  const mirrored = reflectance(f0, material.roughness, facing);
+  return diffuse * (1 - mirrored) + mirrored * reflection * seen;
 };
 
 /**
@@ -352,14 +359,31 @@ export const Air = d.struct({ added: d.vec3f, through: d.vec3f });
 export type Air = d.InferGPU<typeof Air>;
 
 /**
+ * Makes a `fog` hook whose air has a colour of its own in each direction, by the lighting's `haze`:
+ * the function that draws the sky, so what is far melts into it, or a glow towards the sun.
+ *
+ * @param colorOf a `'use gpu'` function from a unit direction, from the eye, to the air's colour
+ * @returns the hook, for a lighting's `shading.fog` or one renderer's
+ */
+export const fogIn = (colorOf: (direction: d.v3f) => d.v3f): FogHook => {
+  const coloredFog = (point: Point) => {
+    'use gpu';
+    const hidden = haze(point);
+    return Air({ added: colorOf(point.view * -1) * hidden, through: d.vec3f(1 - hidden) });
+  };
+  return coloredFog;
+};
+
+const fogColor = (_direction: d.v3f) => {
+  'use gpu';
+  return d.vec3f(lightSettings.$.fogColor);
+};
+
+/**
  * Adds the lighting's `fogColor` by `haze` and lets the rest of the point's light through. This is
  * the default `fog`.
  */
-export const heightFog = (point: Point) => {
-  'use gpu';
-  const hidden = haze(point);
-  return Air({ added: lightSettings.$.fogColor * hidden, through: d.vec3f(1 - hidden) });
-};
+export const heightFog = /* @__PURE__ */ fogIn(fogColor);
 
 /** This schema holds the cascade a point lies in, -1 outside every one, and how near its edge. */
 export const CascadeAt = d.struct({
@@ -426,9 +450,78 @@ export const sunShadowed = (point: Point) => {
   return cascadeShadowed(point, cascadeOf(point).index);
 };
 
+/** Points of a disc of radius 1, spread evenly as a sunflower's seeds, from its middle outwards. */
+const seeds = (count: number) =>
+  Array.from({ length: count }, (_, i) => {
+    const out = Math.sqrt((i + 0.5) / count);
+    return d.vec2f(Math.cos(i * 2.399963) * out, Math.sin(i * 2.399963) * out);
+  });
+/** Looks for what stands before the sun at this many places. */
+const LOOKS = 12;
+/** Keeps a surface that leaves a cascade's depth just before the map's empty texels, which are 1. */
+const LAST = 0.9999;
+
+/**
+ * Makes a `sunShadow` hook whose edges are sharp where a shadow starts and soften with the distance
+ * from what casts it, as under a real sun. It reads the shadow's own map and works in cascades. An
+ * edge spans at most `samples` texels of the map, which keeps it free of steps without noise.
+ *
+ * @param angle how wide the sun looks, in radians. Earth's is 0.009, and 0.03 to 0.1 shows more
+ * @param samples comparisons for a point near a shadow's edge, and so the widest edge in texels
+ * @returns the hook, for a lighting's `shading.sunShadow`
+ */
+export const softSun = (angle: number, samples = 24): SunShadowHook => {
+  const looks = tgpu.const(d.arrayOf(d.vec2f, LOOKS), seeds(LOOKS));
+  const places = tgpu.const(d.arrayOf(d.vec2f, samples), seeds(samples));
+  const furthest = samples / 2;
+  const softShadowed = (point: Point) => {
+    'use gpu';
+    const index = cascadeOf(point).index;
+    if (shadowShape.$ === null || index < 0) return d.f32(1);
+    const cascade = shadowView.$.cascades[index];
+    const lifted = point.position + point.normal * (cascade.texel * shadowShape.$.lift);
+    const clip = (shadowView.$.light * d.vec4f(lifted, 1)).xyz * cascade.scale + cascade.offset;
+    const middle = clip.xy * d.vec2f(0.5, -0.5) + 0.5;
+    // Turns world units across the sun into the map's, and its depth along the point's own surface
+    const across = d.vec2f(0.5, -0.5) * cascade.scale.xy;
+    const normal = (shadowView.$.light * d.vec4f(point.normal, 0)).xyz;
+    const slope = normal.xy * (-cascade.scale.z / std.max(normal.z, 0.1));
+
+    const size = d.vec2f(std.textureDimensions(shadowDepth.$));
+    const widest = std.min((clip.z / -cascade.scale.z) * (angle / 2), cascade.texel * furthest);
+    let blocked = d.f32(0);
+    let before = d.f32(0);
+    for (let i = d.u32(0); i < LOOKS; i++) {
+      // Measured at the texel's middle, so a slope never shades itself
+      const uv = std.saturate(middle + looks.$[i] * widest * across);
+      const at = std.min(std.floor(uv * size), size - 1);
+      const off = ((at + 0.5) / size - middle) / across;
+      const own = std.min(clip.z + std.dot(slope, off), LAST);
+      const ahead = own - std.textureLoad(shadowDepth.$, d.vec2i(at), index, 0);
+      if (ahead > 0) {
+        before += ahead;
+        blocked += 1;
+      }
+    }
+    if (blocked === 0) return d.f32(1);
+
+    const apart = before / blocked / -cascade.scale.z;
+    const radius = std.clamp(apart * (angle / 2), cascade.texel, cascade.texel * furthest);
+    let lit = d.f32(0);
+    for (let i = d.u32(0); i < samples; i++) {
+      const uv = std.saturate(middle + places.$[i] * radius * across);
+      const depth = std.min(clip.z + std.dot(slope, (uv - middle) / across), LAST);
+      lit += std.textureSampleCompareLevel(shadowDepth.$, shadowSampler.$, uv, index, depth);
+    }
+    return lit / samples;
+  };
+  return softShadowed;
+};
+
 /**
  * Returns the share of the light in `slot` that its shadow lets reach `point`, from 0 in shadow to
- * 1 in light. It is 1 for a light without a shadow and in a lighting without `pointShadow`.
+ * 1 in light. It is 1 for a light without a shadow. Read it in an `attenuation` hook, or in a
+ * pipeline filled with a `lighting.pointShadow`.
  */
 export const lampShadowed = (point: Point, toLight: d.v3f, distance: number, slot: number) => {
   'use gpu';
@@ -510,6 +603,12 @@ export const sunShare = (point: Point) => {
   return sunShadow.$(point);
 };
 
+/**
+ * Returns the share of ambient light that reaches a world position past the geometry around it. An
+ * occlusion from `ao.create` fills it in every pass that shares it. Default null, all of it.
+ */
+export const occlusion = /* @__PURE__ */ tgpu.slot<((position: d.v3f) => number) | null>(null);
+
 /** Computes sunlight reflected at the point through `sunShare` and `reflect`. */
 export const sun = (material: Material, point: Point) => {
   'use gpu';
@@ -526,15 +625,16 @@ export const sun = (material: Material, point: Point) => {
 export const direct = (material: Material, point: Point) => {
   'use gpu';
   let color = sun(material, point);
-  if (pointLights.$ !== null) color += pointLights.$(material, point);
-  if (areasReflected.$ !== null) color += areasReflected.$(material, point);
+  for (const lights of tgpu.unroll(moreLights.$)) color += lights.reflected(material, point);
   return color;
 };
 
-/** Computes light before fog, including ambient light, emission, sunlight and point lights. */
+/** Computes light before fog: ambient light dimmed by `occlusion`, emission, sun and lights. */
 export const unfogged = (material: Material, point: Point) => {
   'use gpu';
-  return ambient.$(material, point) + material.emission + direct(material, point);
+  const open = Material(material);
+  if (occlusion.$ !== null) open.occlusion *= occlusion.$(point.position);
+  return ambient.$(open, point) + material.emission + direct(material, point);
 };
 
 /**
@@ -583,6 +683,8 @@ export const incoming = (position: d.v3f) => {
   point.position = d.vec3f(position);
   const sky = (env.skyTop + env.skyBottom) * (0.5 * env.skyIntensity);
   let light = env.sunColor * (env.sunIntensity * sunShare(point)) + sky;
-  if (pointsArriving.$ !== null) light += pointsArriving.$(point);
+  for (const lights of tgpu.unroll(moreLights.$)) {
+    if (lights.arriving !== undefined) light += lights.arriving(point);
+  }
   return light;
 };

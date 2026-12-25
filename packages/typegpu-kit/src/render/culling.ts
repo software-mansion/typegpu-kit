@@ -2,177 +2,90 @@ import {
   d,
   std,
   tgpu,
-  type IndirectFlag,
   type StorageFlag,
   type TgpuBuffer,
   type TgpuComputePass,
   type TgpuReadonly,
   type TgpuRoot,
-  type TgpuUniform,
   type WithBinding,
 } from 'typegpu';
-import type { List } from '../table.ts';
-import { layer } from '../passes.ts';
 import * as pipelines from '../pipelines.ts';
-import * as workgroup from '../workgroup.ts';
 
 const WORKGROUP = 256;
-/** Words in a `drawIndexedIndirect` record. */
-export const RECORD = 5;
-/** A dispatch over the rows `filled` reports, with the rows both kernels cull. */
-const Bound = d.struct({ groups: d.u32, layers: d.u32, z: d.u32, rows: d.u32 });
+/** Holds the first list of a run of active ones, which a dispatch makes along y. */
+const Run = /* @__PURE__ */ tgpu.bindGroupLayout({ first: { uniform: d.u32 } }).$name('run');
+/** Words that hold one bit per row of a block. */
+const WORDS = WORKGROUP / 32;
 
 export interface CullingOptions {
-  /**
-   * Gives the mesh count for the listing header and draw records. It must fit in one workgroup.
-   */
-  readonly meshes: number;
   /** Sets the maximum number of rows. */
   readonly capacity: number;
-  /** Gives the number of layers, a visible list and draws for each. */
-  readonly layers: number;
-  /** Controls whether each draw uses `firstInstance` to start at its mesh rows. */
-  readonly firstInstance: boolean;
-  /** Lists mesh start offsets followed by the live rows for each mesh, as written by `flush`. */
-  readonly listed: TgpuReadonly<d.WgslArray<d.U32>> | List;
-  /** Holds the number of rows in the listing. */
-  readonly entries: TgpuUniform<d.U32> | number;
-  /** Returns the mesh index for a row. */
-  readonly meshOf: (row: number) => number;
-  /** Returns whether the camera injected into the configuration can see a row. */
-  readonly seen: (row: number) => boolean;
-  /** Reports whether a layer draws this frame, so `record` culls only those. */
-  readonly active: (layer: number) => boolean;
+  /** Gives the number of groups rows are listed by, such as models, 256 at most. */
+  readonly groups: number;
+  /** Gives the number of lists to make of the rows, such as one per layer of a shadow. */
+  readonly lists: number;
+  /** Holds the number of rows, then their slots, group by group. */
+  readonly listed: TgpuReadonly<d.WgslArray<d.U32>>;
+  /** Returns the group of the row at `slot`. @gpu */
+  readonly groupOf: (slot: number) => number;
+  /** Returns whether a list takes the row at `slot`. @gpu */
+  readonly seen: (slot: number, list: number) => boolean;
   /**
-   * Returns how many entries of the listing hold rows this frame. `record` then sizes both
-   * kernels on the GPU. Default every entry.
+   * Receives where a list's rows of a group start in `visible` and how many there are, to write a
+   * draw from. It runs once a frame for each group with rows, visible or not.
+   * @gpu
    */
-  readonly filled?: (() => number) | undefined;
+  readonly found: (list: number, group: number, first: number, count: number) => void;
+  /** Reports whether a list is read this frame, so `record` makes only those. @cpu */
+  readonly active: (list: number) => boolean;
 }
 
-/** This culling result lists visible rows and provides one draw per mesh, for each layer. */
+/** Lists the rows each list sees, in the order they were listed. */
 export interface Culling {
-  /** Reports the number of layers. */
-  readonly layers: number;
-  /**
-   * Holds, for each layer, mesh start offsets followed by visible rows for each mesh. Layer `k`
-   * starts at `k * (meshes + capacity)`, and its start offsets index the whole buffer.
-   */
-  readonly culled: TgpuBuffer<d.WgslArray<d.U32>> & StorageFlag;
-  /**
-   * Holds one `drawIndexedIndirect` record per mesh for each layer, layer by layer. Culling writes
-   * the instance count and start.
-   */
-  readonly draws: TgpuBuffer<d.WgslArray<d.U32>> & IndirectFlag & StorageFlag;
-  /** Records culling of every active layer for the first `rows` entries in the listing. */
+  /** Holds the visible slots, group by group, from `list * capacity` on. */
+  readonly visible: TgpuBuffer<d.WgslArray<d.U32>> & StorageFlag;
+  /** Makes every active list from the first `rows` entries of the listing. */
   record(pass: TgpuComputePass, rows: number): void;
   initAsync(compile?: pipelines.Compile): Promise<void>;
   destroy(): void;
 }
 
 /**
- * Creates two kernels that cull rows against the camera in `cfg`. They preserve listing order to
- * keep draw order stable across frames. The first marks visible rows and counts them by block
- * and mesh. The second uses a block scan to place each visible row after the visible rows that
- * precede it. Both dispatch over every active layer at once, y indexing the active layers' list,
- * and the kernels read the layer through `passes.layer`.
+ * Creates two kernels that keep the rows `seen` accepts, whatever draws them. The first marks and
+ * counts them by block and group. The second places each after the ones before it, so the order
+ * stays the listing's. Both make a run of active lists in one dispatch, along y.
  */
 export function createCulling(root: TgpuRoot, cfg: WithBinding, options: CullingOptions): Culling {
-  const { meshes, capacity, layers, firstInstance, listed, entries, meshOf, seen, active } =
-    options;
-  const single = 'slot' in listed;
-  const filled = single ? listed.count : options.filled;
-  const limit =
-    typeof entries === 'number'
-      ? () => {
-          'use gpu';
-          return d.u32(entries);
-        }
-      : () => {
-          'use gpu';
-          return entries.$;
-        };
-  const slot = single
-    ? listed.slot
-    : (t: number) => {
-        'use gpu';
-        return listed.$[meshes + t];
-      };
-  const start = single
-    ? () => {
-        'use gpu';
-        return d.u32(1);
-      }
-    : (mesh: number) => {
-        'use gpu';
-        return listed.$[mesh];
-      };
+  const { capacity, groups, lists, listed, groupOf, seen, found, active } = options;
   const blocks = Math.ceil(capacity / WORKGROUP);
-  const span = meshes + capacity;
 
-  // Share one binding to leave storage slots for kind callbacks
+  // Share one binding to leave storage slots for a kind's hooks
   const scratchBuffer = root
     .createBuffer(
       d
         .struct({
-          marks: d.arrayOf(d.u32, capacity * layers),
-          sums: d.arrayOf(d.u32, blocks * layers),
-          counts: d.arrayOf(d.atomic(d.u32), meshes * layers),
-          /** The active layers, in order, that each row of workgroups culls. */
-          order: d.arrayOf(d.u32, layers),
+          marks: d.arrayOf(d.u32, blocks * WORDS * lists),
+          sums: d.arrayOf(d.u32, blocks * lists),
+          counts: d.arrayOf(d.atomic(d.u32), groups * lists),
         })
         .$name('Scratch'),
     )
-    .$usage('storage');
-  const culledBuffer = root.createBuffer(d.arrayOf(d.u32, span * layers)).$usage('storage');
-  const drawBuffer = root
-    .createBuffer(d.arrayOf(d.u32, meshes * RECORD * layers))
-    .$usage('storage', 'indirect');
+    .$usage('storage')
+    .$name('culling');
+  const visibleBuffer = root
+    .createBuffer(d.arrayOf(d.u32, capacity * lists))
+    .$usage('storage')
+    .$name('visible');
 
   const scratch = scratchBuffer.as('mutable');
-  const orderAt = d.memoryLayoutOf(scratchBuffer.dataType, (each) => each.order).offset;
-  const order = new Uint32Array(layers);
-  // No layer index, so the first `record` writes the order
-  const written = new Uint32Array(layers).fill(0xffffffff);
-  const layerAt =
-    layers > 1
-      ? (y: number) => {
-          'use gpu';
-          return scratch.$.order[y];
-        }
-      : (y: number) => {
-          'use gpu';
-          return y;
-        };
-  const culled = culledBuffer.as('mutable');
-  const draws = drawBuffer.as('mutable');
+  const visible = visibleBuffer.as('mutable');
+  const runs = Array.from({ length: lists }, (_, first) =>
+    root.createBindGroup(Run, { first: root.createBuffer(d.u32, first).$usage('uniform') }),
+  );
 
-  // One dispatch per active layer count, whose `layers` never change, so each `record` dispatches
-  // from its own and two in one submit don't share one. The one-thread kernel writes the rest of
-  // each, and both kernels read `rows` as a uniform while dispatching from the same buffer
-  const dispatchBuffer =
-    filled &&
-    root
-      .createBuffer(
-        d.arrayOf(Bound, layers),
-        Array.from({ length: layers }, (_, k) => ({ groups: 0, layers: k + 1, z: 1, rows: 0 })),
-      )
-      .$usage('storage', 'uniform', 'indirect')
-      .$name('dispatchBuffer');
-  const bound = dispatchBuffer && dispatchBuffer.as('uniform');
-  const bounding = dispatchBuffer && dispatchBuffer.as('mutable');
-
-  const seenInBlock = tgpu.workgroupVar(d.atomic(d.u32));
-  const seenOfMesh = tgpu.workgroupVar(d.arrayOf(d.atomic(d.u32), meshes));
+  const seenInBlock = tgpu.workgroupVar(d.arrayOf(d.atomic(d.u32), WORDS));
+  const seenOfGroup = tgpu.workgroupVar(d.arrayOf(d.atomic(d.u32), groups));
   const before = tgpu.workgroupVar(d.atomic(d.u32));
-  const prefix = workgroup.scan(workgroup.sum(d.u32), WORKGROUP);
-  const culledLayer = tgpu.privateVar(d.u32);
-  const layerOf = tgpu
-    .fn(
-      [],
-      d.u32,
-    )(() => culledLayer.$)
-    .$name('culled layer');
 
   const builtins = {
     gid: d.builtin.globalInvocationId,
@@ -180,34 +93,32 @@ export function createCulling(root: TgpuRoot, cfg: WithBinding, options: Culling
     wid: d.builtin.workgroupId,
   };
 
-  // Store the mesh index above bit 0, which marks visibility
   const mark = tgpu.computeFn({ workgroupSize: [WORKGROUP], in: builtins })(({ gid, lid, wid }) => {
     'use gpu';
-    if (lid === 0) std.atomicStore(seenInBlock.$, 0);
-    if (lid < meshes) std.atomicStore(seenOfMesh.$[lid], 0);
-    std.workgroupBarrier();
-
-    const k = layerAt(gid.y);
-    culledLayer.$ = k;
+    const list = Run.$.first + gid.y;
     const t = gid.x;
-    if (t < (bound !== undefined ? bound.$[0].rows : limit())) {
-      const row = slot(t);
-      const mesh = d.u32(meshOf(row));
-      let visible = d.u32(0);
-      if (seen(row)) {
-        visible = 1;
-        std.atomicAdd(seenInBlock.$, 1);
-        std.atomicAdd(seenOfMesh.$[mesh], 1);
+    if (t < listed.$[0]) {
+      const slot = listed.$[t + 1];
+      if (seen(slot, list)) {
+        std.atomicOr(seenInBlock.$[lid >>> 5], d.u32(1) << (lid & 31));
+        std.atomicAdd(seenOfGroup.$[d.u32(groupOf(slot))], 1);
       }
-      scratch.$.marks[k * capacity + t] = (mesh << 1) | visible;
     }
     std.workgroupBarrier();
 
-    if (lid === 0) scratch.$.sums[k * blocks + wid.x] = std.atomicLoad(seenInBlock.$);
-    if (lid < meshes) {
-      const here = std.atomicLoad(seenOfMesh.$[lid]);
-      if (here > 0) std.atomicAdd(scratch.$.counts[k * meshes + lid], here);
+    const block = list * blocks + wid.x;
+    if (lid === 0) {
+      let sum = d.u32(0);
+      for (const word of tgpu.unroll(std.range(WORDS))) {
+        const marks = std.atomicLoad(seenInBlock.$[word]);
+        scratch.$.marks[block * WORDS + word] = marks;
+        sum += std.countOneBits(marks);
+      }
+      scratch.$.sums[block] = sum;
     }
+    if (lid >= groups) return;
+    const here = std.atomicLoad(seenOfGroup.$[lid]);
+    if (here > 0) std.atomicAdd(scratch.$.counts[list * groups + lid], here);
   });
 
   const place = tgpu.computeFn({ workgroupSize: [WORKGROUP], in: builtins })(({
@@ -216,108 +127,59 @@ export function createCulling(root: TgpuRoot, cfg: WithBinding, options: Culling
     wid,
   }) => {
     'use gpu';
-    if (lid === 0) std.atomicStore(before.$, 0);
-    std.workgroupBarrier();
-
-    const k = layerAt(gid.y);
+    const list = Run.$.first + gid.y;
     let earlier = d.u32(0);
     for (let block = lid; block < wid.x; block += WORKGROUP) {
-      earlier += scratch.$.sums[k * blocks + block];
+      earlier += scratch.$.sums[list * blocks + block];
     }
     std.atomicAdd(before.$, earlier);
+    std.workgroupBarrier();
 
     const t = gid.x;
-    const listedHere = t < (bound !== undefined ? bound.$[0].rows : limit());
-    let marked = d.u32(0);
-    if (listedHere) marked = scratch.$.marks[k * capacity + t];
-    const visible = marked & 1;
-
-    const ahead = prefix(visible, lid);
-    // No row before the bound resets a mesh whose rows all lie past it
-    if (bound !== undefined && wid.x === 0 && lid < meshes) {
-      if (start(lid) >= meshes + bound.$[0].rows) {
-        draws.$[(k * meshes + lid) * RECORD + 1] = 0;
-      }
+    if (t >= listed.$[0]) return;
+    const words = (list * blocks + wid.x) * WORDS;
+    const own = scratch.$.marks[words + (lid >>> 5)] >>> (lid & 31);
+    let ahead = std.countOneBits(scratch.$.marks[words + (lid >>> 5)]) - std.countOneBits(own);
+    for (let word = d.u32(0); word < lid >>> 5; word++) {
+      ahead += std.countOneBits(scratch.$.marks[words + word]);
     }
-    if (!listedHere) return;
 
-    const base = k * span;
-    const at = base + meshes + std.atomicLoad(before.$) + ahead;
-    if (visible === 1) culled.$[at] = slot(t);
+    const slot = listed.$[t + 1];
+    const to = list * capacity + std.atomicLoad(before.$) + ahead;
+    if ((own & 1) === 1) visible.$[to] = slot;
 
-    // Only the first row of each mesh writes and resets its draw count
-    const mesh = marked >>> 1;
-    if (start(mesh) === meshes + t) {
-      const record = (k * meshes + mesh) * RECORD;
-      culled.$[base + mesh] = at;
-      draws.$[record + 1] = std.atomicExchange(scratch.$.counts[k * meshes + mesh], 0);
-      if (firstInstance) draws.$[record + 4] = at;
-    }
+    // The first row of each group reports it and resets its count
+    const group = d.u32(groupOf(slot));
+    if (t > 0 && d.u32(groupOf(listed.$[t])) === group) return;
+    found(list, group, to, std.atomicExchange(scratch.$.counts[list * groups + group], 0));
   });
 
-  // At least one workgroup, so a mesh past the bound still resets its draw
-  const size =
-    filled &&
-    bounding &&
-    tgpu
-      .computeFn({ workgroupSize: [1] })(() => {
-        'use gpu';
-        const rows = std.min(d.u32(filled()), limit());
-        const groups = std.max(std.intdiv(rows + (WORKGROUP - 1), WORKGROUP), 1);
-        for (let k = 0; k < layers; k++) {
-          bounding.$[k].groups = groups;
-          bounding.$[k].rows = rows;
-        }
-      })
-      .$name('size');
-
-  // Each invocation reads the layer it culls for, not the layer of a pass
-  const culling = cfg.with(layer, layerOf);
-  const marking = culling.createComputePipeline({ compute: mark });
-  const placing = culling.createComputePipeline({ compute: place });
-  const sizing = size && culling.createComputePipeline({ compute: size }).$name('sizing');
+  const marking = cfg.createComputePipeline({ compute: mark }).$name('mark');
+  const placing = cfg.createComputePipeline({ compute: place }).$name('place');
 
   return {
-    layers,
-    culled: culledBuffer,
-    draws: drawBuffer,
+    visible: visibleBuffer,
 
     record(pass, rows) {
       if (rows === 0) return;
-      let count = 0;
-      for (let k = 0; k < layers; k++) if (active(k)) order[count++] = k;
-      if (count === 0) return;
-      let same = true;
-      for (let i = 0; i < count; i++) same &&= order[i] === written[i];
-      if (!same && layers > 1) {
-        for (let i = 0; i < count; i++) written[i] = order[i];
-        root.device.queue.writeBuffer(root.unwrap(scratchBuffer), orderAt, order, 0, count);
+      const across = Math.ceil(rows / WORKGROUP);
+      for (const kernel of [marking, placing]) {
+        pass.setPipeline(kernel);
+        for (let k = 0; k < lists; k++) {
+          if (!active(k)) continue;
+          const first = k;
+          while (k + 1 < lists && active(k + 1)) k++;
+          pass.setBindGroup(Run, runs[first]);
+          pass.dispatchWorkgroups(across, k + 1 - first);
+        }
       }
-      if (dispatchBuffer && sizing) {
-        pass.setPipeline(sizing);
-        pass.dispatchWorkgroups(1);
-        pass.setPipeline(marking);
-        pass.dispatchWorkgroupsIndirect(dispatchBuffer, (count - 1) * 16);
-        pass.setPipeline(placing);
-        pass.dispatchWorkgroupsIndirect(dispatchBuffer, (count - 1) * 16);
-        return;
-      }
-      const groups = Math.ceil(rows / WORKGROUP);
-      pass.setPipeline(marking);
-      pass.dispatchWorkgroups(groups, count);
-      pass.setPipeline(placing);
-      pass.dispatchWorkgroups(groups, count);
     },
 
-    async initAsync(compile = pipelines.compile) {
-      await compile(sizing ? [sizing, marking, placing] : [marking, placing]);
-    },
+    initAsync: (compile = pipelines.compile) => compile([marking, placing]),
 
     destroy() {
       scratchBuffer.destroy();
-      culledBuffer.destroy();
-      drawBuffer.destroy();
-      dispatchBuffer?.destroy();
+      visibleBuffer.destroy();
     },
   };
 }

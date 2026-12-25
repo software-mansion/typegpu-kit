@@ -66,7 +66,8 @@ export interface Sorter {
   /** Records the sort into a compute pass. */
   sort(pass: TgpuComputePass): void;
   /**
-   * Reads how many elements the last sort kept: all it sorted, without `skip`.
+   * Reads how many elements the last sort kept. Without `skip` that is all it sorted, for which it
+   * reads `count` again.
    * @gpu
    */
   readonly kept: () => number;
