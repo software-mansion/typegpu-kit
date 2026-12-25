@@ -1,5 +1,5 @@
 /**
- * Hosts scenes on web canvases and provides surfaces, GPU pacing, pointer input
+ * Hosts scenes on web canvases and provides surfaces, GPU pacing, pointer and key input
  * and orbit controls.
  *
  * @module
@@ -704,6 +704,105 @@ export function pointer(element: HTMLElement, options: PointerOptions = {}): Poi
     },
     get buttons() {
       return state.buttons;
+    },
+    destroy,
+    [Symbol.dispose]: destroy,
+  };
+}
+
+export interface KeysOptions<Name extends string> {
+  /** Supplies what hears the keys, such as a canvas with a `tabindex`. Default the window. */
+  readonly target?: HTMLElement | Window;
+  /**
+   * Runs as the first key of a name goes down, and again as the keyboard repeats it, when
+   * `event.repeat` is true. Default none.
+   * @cpu
+   */
+  readonly down?: (name: Name, event: KeyboardEvent) => void;
+  /** Runs as the last key of a name comes up. Default none. @cpu */
+  readonly up?: (name: Name) => void;
+}
+
+export interface Keys<Name extends string> extends Disposable {
+  /** Tells whether a key of `name` is down, or an on-screen button that called `press`. */
+  held(name: Name): boolean;
+  /** Returns 1 while `positive` is held, -1 while `negative` is, and 0 for neither or both. */
+  axis(negative: Name, positive: Name): number;
+  /** Holds `name` until called with false, for an on-screen button on a phone. */
+  press(name: Name, down: boolean): void;
+  /** Removes the listeners. Also `[Symbol.dispose]`. */
+  destroy(): void;
+}
+
+/** Page controls that take keys themselves, such as Space on a button. */
+const CONTROLS =
+  'a[href], button, input, select, textarea, [contenteditable], [role=button], [role=slider]';
+
+/**
+ * Follows held keys by names of your own. Keys come from `KeyboardEvent.code`, a place on the
+ * keyboard, so WASD stays together on any layout. Leaves every other key, those of a focused
+ * control and shortcuts with Command to the page, and lets go of all when the page loses focus.
+ *
+ * @param bindings each name's keys, such as `{ ahead: ['KeyW', 'ArrowUp'], back: ['KeyS'] }`
+ * @returns the held keys, which you destroy to remove the listeners
+ */
+export function keys<const Name extends string>(
+  bindings: Readonly<Record<Name, readonly string[]>>,
+  options: KeysOptions<Name> = {},
+): Keys<Name> {
+  const { target = window, down, up } = options;
+  const names = new Map<string, Name>();
+  for (const name in bindings) for (const code of bindings[name]) names.set(code, name);
+  /** The name each key that is down holds, and each that `press` holds, under the name itself. */
+  const holding = new Map<string, Name>();
+  const held = (name: Name) => {
+    for (const each of holding.values()) if (each === name) return true;
+    return false;
+  };
+
+  const onDown = (event: KeyboardEvent) => {
+    const { code, metaKey, repeat } = event;
+    const name = names.get(code);
+    if (name === undefined || metaKey) return;
+    const focused = event.target as Partial<Element> | null;
+    if (!holding.has(code) && focused?.closest?.(CONTROLS)) return;
+    event.preventDefault();
+    const first = !held(name);
+    if (!repeat) holding.set(code, name);
+    if (first || repeat) down?.(name, event);
+  };
+  const letGo = (code: string) => {
+    const name = holding.get(code);
+    if (name === undefined) return;
+    holding.delete(code);
+    if (!held(name)) up?.(name);
+  };
+  const letAllGo = () => {
+    for (const code of holding.keys()) letGo(code);
+  };
+
+  const listening = new AbortController();
+  const { signal } = listening;
+  target.addEventListener('keydown', (event) => onDown(event as KeyboardEvent), { signal });
+  target.addEventListener(
+    'keyup',
+    (event) => {
+      const { code, key } = event as KeyboardEvent;
+      // macOS sends no keyup for a key that comes up while Command is down
+      if (key === 'Meta') letAllGo();
+      else letGo(code);
+    },
+    { signal },
+  );
+  target.addEventListener('blur', letAllGo, { signal });
+
+  const destroy = () => listening.abort();
+  return {
+    held,
+    axis: (negative, positive) => Number(held(positive)) - Number(held(negative)),
+    press(name, on) {
+      if (on) holding.set(name, name);
+      else letGo(name);
     },
     destroy,
     [Symbol.dispose]: destroy,

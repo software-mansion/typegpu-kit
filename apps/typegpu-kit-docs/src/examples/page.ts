@@ -246,7 +246,7 @@ function ui(declared: Ui | undefined, scene: ExampleScene, gui?: GUI): Shown {
 
       case 'buttons': {
         const handlers = binding as Pressed;
-        listenKeys(part, handlers, window, signal);
+        listenKeys(part, handlers, signal);
         if (part.mouse || matchMedia('(pointer: coarse)').matches) {
           added.push(...pads(padsOf(part, handlers), marks));
         }

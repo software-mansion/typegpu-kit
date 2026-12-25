@@ -1,5 +1,6 @@
 // A `buttons` element on the web: keys press its buttons, and touch pads show them
 
+import * as web from '@typegpu/kit/web';
 import type { AnyButtonsKind, Held, PadRows as Rows, Tap } from 'typegpu-kit-examples/ui.ts';
 import { onKeys } from '../components/viz/figure.ts';
 
@@ -22,64 +23,24 @@ export type PadRows = readonly (readonly (Pad | null)[])[];
 /** The handlers a scene binds to a `buttons` element, by button name. */
 export type Pressed = Readonly<Record<string, Tap | Held>>;
 
-/** Page controls that take keys themselves, such as Space on a button. */
-const CONTROLS = 'a[href], button, input, select, textarea, [role=button], [role=slider]';
-
-/** Whether a key event goes to a control on the page, such as a panel slider or a link. */
-const atControl = (event: KeyboardEvent) => {
-  const target = event.target as Partial<HTMLElement> | null;
-  return target?.isContentEditable === true || target?.closest?.(CONTROLS) != null;
-};
-
 /**
- * Presses a button as one of its keys goes down on `target`, until `signal` aborts, unless a page
- * control has focus. A held button is pressed by the first of its keys to go down and released as
- * the last comes up, or as `target` loses focus; others press on every key repeat.
+ * Presses a button as one of its keys goes down, until `signal` aborts. A held button is released
+ * as the last of its keys comes up; others press on every key repeat.
  */
-export function listenKeys(
-  declared: AnyButtonsKind,
-  bound: Pressed,
-  target: EventTarget,
-  signal: AbortSignal,
-) {
-  const named = new Map<string, string>();
-  /** The keys holding each held button, which release it even after focus moved to a control. */
-  const holders = new Map<string, Set<string>>();
-  for (const [name, button] of Object.entries(declared.buttons)) {
-    for (const code of button.keys ?? []) named.set(code, name);
-    if (button.held) holders.set(name, new Set());
-  }
-
-  const key = (event: KeyboardEvent, down: boolean) => {
-    const name = named.get(event.code);
-    if (name === undefined) return;
-    const handler = bound[name];
-    const codes = holders.get(name);
-    if (!down && codes?.delete(event.code)) {
-      event.preventDefault();
-      if (codes.size === 0) (handler as Held).release();
-      return;
-    }
-    if (!down || atControl(event)) return;
-    event.preventDefault();
-    if (!codes) handler.press();
-    else if (!event.repeat && !codes.has(event.code)) {
-      codes.add(event.code);
-      if (codes.size === 1) handler.press();
-    }
-  };
-  // Keys that come up while the page is in the background send no keyup
-  const blur = () => {
-    for (const [name, codes] of holders) {
-      if (codes.size === 0) continue;
-      codes.clear();
-      (bound[name] as Held).release();
-    }
-  };
-  const listening = { signal };
-  target.addEventListener('keydown', (event) => key(event as KeyboardEvent, true), listening);
-  target.addEventListener('keyup', (event) => key(event as KeyboardEvent, false), listening);
-  target.addEventListener('blur', blur, listening);
+export function listenKeys(declared: AnyButtonsKind, bound: Pressed, signal: AbortSignal) {
+  const { buttons } = declared;
+  const bindings = Object.fromEntries(
+    Object.entries(buttons).map(([name, { keys = [] }]) => [name, keys]),
+  );
+  const keys = web.keys(bindings, {
+    down(name, { repeat }) {
+      if (!repeat || !buttons[name]?.held) bound[name]?.press();
+    },
+    up(name) {
+      if (buttons[name]?.held) (bound[name] as Held).release();
+    },
+  });
+  signal.addEventListener('abort', keys.destroy);
 }
 
 /**

@@ -337,6 +337,55 @@ it('reports the pointer from 0 to 1 across the element, +y down, through a drag,
   expect(el.style.touchAction).toBe('auto');
 });
 
+it('holds keys by name until the last comes up, the page loses focus or Command hides a release', () => {
+  const page = new EventTarget();
+  const seen: string[] = [];
+  const keys = web.keys(
+    { ahead: ['KeyW', 'ArrowUp'], back: ['KeyS'] },
+    {
+      target: page as Window,
+      down: (name, { repeat }) => seen.push(`${name} ${repeat ? 'again' : 'down'}`),
+      up: (name) => seen.push(`${name} up`),
+    },
+  );
+  const send = (type: string, init: Partial<KeyboardEvent> = {}, focused = false) => {
+    const event = Object.assign(new Event(type, { cancelable: true }), init);
+    const target = { closest: () => (focused ? {} : null) };
+    Object.defineProperty(event, 'target', { value: target });
+    page.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  expect(send('keydown', { code: 'KeyW' })).toBe(true);
+  send('keydown', { code: 'KeyW', repeat: true });
+  send('keydown', { code: 'ArrowUp' });
+  send('keyup', { code: 'KeyW' });
+  expect([keys.held('ahead'), keys.axis('back', 'ahead')]).toEqual([true, 1]);
+  send('keydown', { code: 'KeyS' });
+  expect(keys.axis('back', 'ahead')).toBe(0);
+  send('blur');
+  expect(keys.held('ahead') || keys.held('back')).toBe(false);
+  expect(seen).toEqual(['ahead down', 'ahead again', 'back down', 'ahead up', 'back up']);
+
+  // Keys of a focused control, shortcuts and other keys stay the page's
+  expect(send('keydown', { code: 'KeyW' }, true)).toBe(false);
+  expect(send('keydown', { code: 'KeyS', metaKey: true })).toBe(false);
+  expect(send('keydown', { code: 'KeyQ' })).toBe(false);
+  expect(keys.held('ahead') || keys.held('back')).toBe(false);
+  send('keydown', { code: 'KeyW' });
+  send('keyup', { code: 'MetaLeft', key: 'Meta' });
+  expect(keys.held('ahead')).toBe(false);
+
+  keys.press('back', true);
+  expect(keys.axis('back', 'ahead')).toBe(-1);
+  keys.press('back', false);
+  expect(keys.held('back')).toBe(false);
+  keys.destroy();
+  send('keydown', { code: 'KeyW' });
+  expect(keys.held('ahead')).toBe(false);
+  // @ts-expect-error only names it was given
+  expect(keys.held('up')).toBe(false);
+});
+
 /** A scene as the examples write one: it clears the canvas and counts its frames. */
 function counting(_root: TgpuRoot, surface: Surface, options: { label: string }) {
   let count = 0;

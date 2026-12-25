@@ -82,6 +82,7 @@ Search `docs/` for a word you know from elsewhere, such as skybox or raycast, be
   - Render targets that follow the canvas size, in pairs or per level: `targets`; `kit/targets.md`. Resources that are swapped: `bindings`; `kit/bindings.md`.
 - Input
   - Orbit, pan and zoom with the mouse or fingers: `cameras.orbit`, `web.orbitControls`; `kit/cameras/orbit-controls.md`.
+  - Held keys (WASD, arrows) and on-screen buttons: `web.keys`; `kit/web/keys.md`.
   - A projection of your own, such as orthographic: `cameras.custom`, `cameras.define`; `kit/cameras/a-camera-of-your-own.md`.
   - The object under the pointer: `picker`; `kit/picker.md`, `examples/dominoes/topple.ts`.
   - The ground under the pointer: `web.pointer`, `view.rayAt`, `cameras.hitHeight`; `kit/cameras/on-the-cpu.md`. HTML such as a tooltip over a world point: `view.projectAt`.

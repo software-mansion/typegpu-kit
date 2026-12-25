@@ -1,6 +1,6 @@
 ---
 title: Web surfaces
-description: A browser canvas configured for your root, with pointer input, frame pacing and scene hosting.
+description: A browser canvas configured for your root, with pointer and key input, frame pacing and scene hosting.
 modules: [kit/web, kit/hosting]
 ---
 
@@ -130,6 +130,30 @@ if (mouse.over) {
   cameras.hitHeight(ray, 0, ground);
 }
 ```
+
+## Keys
+
+{/* words: keyboard, WASD, arrow keys, input map, controls */}
+
+`web.keys(bindings)` follows held keys by names of your own. Read them each frame, or take each press in `down`:
+
+```ts twoslash
+import type { Frame } from '@typegpu/kit';
+declare const frame: Frame, hero: { x: number; jump(): void }, jumpButton: HTMLElement;
+// ---cut---
+import * as web from '@typegpu/kit/web';
+
+const keys = web.keys(
+  { left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'], jump: ['Space'] },
+  { down: (name, event) => name === 'jump' && !event.repeat && hero.jump() },
+);
+
+hero.x += keys.axis('left', 'right') * 5 * frame.dt;
+```
+
+- **Codes** are places on the keyboard, from `KeyboardEvent.code`. Laptops often lack Page Up, Home, Insert and a number pad.
+- **Phones** have no keys: `keys.press('left', true)` holds a name from an on-screen button, and with false lets go.
+- **The page** keeps every other key, those of a focused control and shortcuts with ⌘. Keys let go as the page loses focus.
 
 ## Going deeper
 
