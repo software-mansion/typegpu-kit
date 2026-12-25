@@ -150,33 +150,18 @@ describe('meshPool', () => {
     expect(sampler.mock.calls.map(([options]) => options.maxAnisotropy)).toEqual([8]);
   });
 
-  it('keeps the extras it was created with, as their struct lays them out, zero where none', () => {
-    const { root, log, bytes } = recordingRoot();
-    const pool = meshPool.create(root, {
-      extra: { tint: d.vec3f, weight: d.f32, layer: d.u32 },
-    });
-    const tint = new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1]);
-    const layer = new Uint32Array([7, 8, 9, 10]);
-    const [plain, extra] = pool.add(quads({ extra: { tint, layer } })).meshes;
-
-    // The plain quad gives none, so only the second writes them
-    const before = log.writes.length;
-    void pool.indices;
-    expect(log.writes.length - before).toBe(2 * 3 + 1);
-    const written = log.writes.at(-1)!;
-    // A vec3f, an f32 beside it and a u32 take 20 bytes, laid 32 apart.
-    expect(written.offset).toBe(extra!.baseVertex * 32);
-    const held = bytes(written.buffer);
-    const words = new Uint32Array(held.buffer, held.byteOffset, held.byteLength / 4);
-    const floats = new Float32Array(held.buffer, held.byteOffset, held.byteLength / 4);
-    const at = (v: number) => (extra!.baseVertex + v) * 8;
-    expect([...floats.subarray(at(1), at(1) + 3)]).toEqual([0, 1, 0]);
-    expect(floats[at(1) + 3]).toBe(0);
-    expect(words[at(1) + 4]).toBe(8);
-    expect([...words.subarray(at(-plain!.vertexCount), at(0))].every((word) => word === 0)).toBe(
-      true,
-    );
-    expect(Object.keys(pool.extra)).toEqual(['tint', 'weight', 'layer']);
+  it('keeps vertex colours once a mesh has one that is not white', () => {
+    const { root, log } = recordingRoot();
+    const adding = (color: number) => {
+      const pool = meshPool.create(root);
+      const added = pool.add(quads({ colors: new Float32Array(16).fill(color) })).meshes;
+      const before = log.writes.length;
+      void pool.indices;
+      return { colored: added.map((each) => each.colored), writes: log.writes.length - before };
+    };
+    // Positions, normals with uvs and indices, for each quad
+    expect(adding(1)).toEqual({ colored: [false, false], writes: 6 });
+    expect(adding(0.5)).toEqual({ colored: [false, true], writes: 7 });
   });
 
   it('decodes an image again after it failed, from its bytes where a Blob throws, as on React Native', async () => {

@@ -6,7 +6,7 @@ import { cameras, clock, meshPool, passes } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
 import { KINDS, HEAP_REACH, type Offer } from './hand.ts';
 import { BORDER, dusk, faceOf, INK, KIND, kindOf, RIM, UNDERSIDE } from './palette.ts';
-import { ago, around, drawnFrom, quarterTurn, THIN, type Pool } from './piece.ts';
+import { ago, around, drawnFrom, quarterTurn, THIN, type Looks } from './piece.ts';
 import { GROUND, VARIANTS } from './rules.ts';
 import type { TileName } from './tiles.ts';
 
@@ -175,12 +175,13 @@ export interface Step {
 
 export interface CardsOptions {
   readonly camera: cameras.View & cameras.CpuView;
-  readonly pool: Pool;
+  readonly pool: meshPool.MeshPool;
+  readonly looks: Looks;
   /** The mesh of a tile in the pool. */
   readonly meshOf: (tile: TileName) => meshPool.Mesh;
 }
 
-export function createCards(root: TgpuRoot, { camera, pool, meshOf }: CardsOptions) {
+export function createCards(root: TgpuRoot, { camera, pool, looks, meshOf }: CardsOptions) {
   const meshes = KINDS.map(({ tile }) => meshOf(tile));
   const buffer = root.createBuffer(d.arrayOf(Card, KINDS.length)).$usage('storage').$name('cards');
   const cards = buffer.as('readonly');
@@ -239,7 +240,7 @@ export function createCards(root: TgpuRoot, { camera, pool, meshOf }: CardsOptio
               1,
             ) * at.w,
           normal: around(quarterTurn(v.normal, card.turn), view.right, angle),
-          paint: std.select(pool.extra.paint(vertexIndex), UNDERSIDE, v.normal.y < -0.5),
+          paint: std.select(looks.$[vertexIndex].x, UNDERSIDE, v.normal.y < -0.5),
           share: v.position.xz + 0.5,
           over: card.over,
         });

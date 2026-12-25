@@ -1,4 +1,3 @@
-import type { d } from 'typegpu';
 import { mat4d, quatd, vec3d } from 'wgpu-matrix';
 import type { EncodedImage } from '../images.ts';
 import type {
@@ -44,22 +43,16 @@ export {
 export type { Fetch } from './file.ts';
 
 /**
- * These extra attributes come with glTF meshes: `color` holds `COLOR_0` as four linear RGBA
- * floats per vertex, for a pool with `extra: { color: d.vec4f }`. A model has them when at least
- * one primitive has colours; vertices of other primitives are white.
- */
-export type Extra = { color: d.Vec4f };
-
-/**
  * This type contains binary glTF data as arrays ready for `meshPool.add`. Materials, textures and
  * samplers hold every field, with glTF defaults for omitted values.
  */
-export interface ModelData<Name extends string = never> extends PoolModelData<Extra> {
+export interface ModelData<Name extends string = never> extends PoolModelData {
   /**
    * Lists meshes grouped by material with node transforms applied. Nodes selected as parts are
    * omitted. With `placements`, each glTF mesh contributes one entry per material in mesh space.
+   * One that joins primitives with `COLOR_0` and without holds white for the others' vertices.
    */
-  readonly meshes: readonly MeshData<Extra>[];
+  readonly meshes: readonly MeshData[];
   /** Holds copies of the encoded images that material textures reference. */
   readonly images: readonly EncodedImage[];
   /** Contains the requested named nodes and their descendants. */
@@ -86,9 +79,9 @@ export interface ModelData<Name extends string = never> extends PoolModelData<Ex
  * has `joints` and `weights`, vertices stay in model space at the bind pose, and its position and
  * rotation are the model's origin. Pose it with the poses of the whole model.
  */
-export interface PartData extends PoolModelData<Extra> {
+export interface PartData extends PoolModelData {
   /** Lists meshes grouped by material in node space. */
-  readonly meshes: readonly MeshData<Extra>[];
+  readonly meshes: readonly MeshData[];
   /** Holds model images referenced by these mesh textures. */
   readonly images: readonly EncodedImage[];
   /** Gives the node origin in model space. */
@@ -592,7 +585,7 @@ function geometryOf(file: File, { draco, uvs1: everyUvs1 = false }: ReadOptions<
     },
 
     /** Joins one material's primitives into a mesh, each moved to where its node places it. */
-    meshOf(entries: readonly Entry[]): MeshData<Extra> {
+    meshOf(entries: readonly Entry[]): MeshData {
       const { shapes, names, vertices, corners } = shapesOf(entries);
       const out = {} as Required<Arrays>;
       for (const name of names) {
@@ -623,10 +616,8 @@ function geometryOf(file: File, { draco, uvs1: everyUvs1 = false }: ReadOptions<
         corner += own.length;
       }
 
-      const { colors, ...rest } = out;
       return {
-        ...rest,
-        ...(colors && { extra: { color: colors } }),
+        ...out,
         indices,
         material: materialOf(json, entries[0].primitive.material),
       };

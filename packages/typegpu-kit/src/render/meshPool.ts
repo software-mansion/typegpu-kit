@@ -123,6 +123,8 @@ export interface Mesh {
   readonly masked: boolean;
   /** Indicates whether the mesh reads textures because its material names one or masks alpha. */
   readonly textured: boolean;
+  /** Indicates whether the mesh has vertex colours, as `colorAt` reads them. */
+  readonly colored: boolean;
   /** Holds the surface it was added with, which replaces its own. */
   readonly surface?: Surface;
 }
@@ -181,47 +183,8 @@ export interface MaterialData {
   readonly doubleSided?: boolean;
 }
 
-/** This type accepts a 32-bit scalar or vector for an extra vertex attribute. */
-export type ExtraType =
-  | d.F32
-  | d.U32
-  | d.I32
-  | d.Vec2f
-  | d.Vec3f
-  | d.Vec4f
-  | d.Vec2u
-  | d.Vec3u
-  | d.Vec4u
-  | d.Vec2i
-  | d.Vec3i
-  | d.Vec4i;
-
-/** These names and types declare extra pool attributes, for example `{ tint: d.vec4f }`. */
-export type Extras = Record<string, ExtraType>;
-
-type ArrayOf<T> = T extends d.F32 | d.Vec2f | d.Vec3f | d.Vec4f
-  ? Float32Array
-  : T extends d.U32 | d.Vec2u | d.Vec3u | d.Vec4u
-    ? Uint32Array
-    : Int32Array;
-
-/**
- * These arrays hold extra attributes in vertex order. A `d.vec4f` needs four floats per vertex.
- * The pool keeps attributes named in `extra` and drops the others.
- */
-export type ExtraData<E extends Extras = {}> = { readonly [K in keyof E]?: ArrayOf<E[K]> } & {
-  readonly [name: string]: Float32Array | Uint32Array | Int32Array | undefined;
-};
-
-/**
- * These functions read extra attributes for vertex `i`, as `vertexAt` reads standard attributes.
- */
-export type ExtraReaders<E extends Extras> = {
-  readonly [K in keyof E]: (i: number) => d.InferGPU<E[K]>;
-};
-
 /** This type describes mesh arrays returned by `gltf.read`. */
-export interface MeshData<E extends Extras = {}> {
+export interface MeshData {
   /** Holds three position floats per vertex. */
   readonly positions: Float32Array;
   /** Holds three normal floats per vertex. */
@@ -233,6 +196,11 @@ export interface MeshData<E extends Extras = {}> {
    * Textures with `uvSet: 1` read it. Default none.
    */
   readonly uvs1?: Float32Array;
+  /**
+   * Holds four linear RGBA floats per vertex, such as glTF's `COLOR_0`, which multiply the mesh's
+   * colour and opacity. Default none, white.
+   */
+  readonly colors?: Float32Array;
   /** Holds three indices per triangle, counter-clockwise when viewed from the front. */
   readonly indices: Uint32Array;
   readonly material: MaterialData;
@@ -242,20 +210,15 @@ export interface MeshData<E extends Extras = {}> {
   readonly joints?: Uint16Array;
   /** Holds four weights per vertex, corresponding to `joints` and summing to 1. */
   readonly weights?: Float32Array;
-  /**
-   * Supplies extra vertex attributes, such as glTF vertex colours in `color`. Default none,
-   * which reads as zero in pools that keep these attributes.
-   */
-  readonly extra?: ExtraData<E>;
 }
 
 /**
  * This type describes a model returned by `gltf.read`, with one mesh per material and its
  * images.
  */
-export interface ModelData<E extends Extras = {}> {
+export interface ModelData {
   /** Lists the meshes, each with its material. */
-  readonly meshes: readonly MeshData<E>[];
+  readonly meshes: readonly MeshData[];
   /** Holds the images that material textures reference by index. */
   readonly images: readonly ImageSource[];
   /**
@@ -265,13 +228,7 @@ export interface ModelData<E extends Extras = {}> {
   readonly skin?: SkinData;
 }
 
-export interface Options<E extends Extras = {}> {
-  /**
-   * Declares custom vertex attributes, for example `{ tint: d.vec4f }`. Model meshes supply
-   * their data in `extra`; shaders read it through `pool.extra.tint(i)`. These attributes use a
-   * separate buffer with one struct per vertex. Shapes read as zero. Default none.
-   */
-  readonly extra?: E;
+export interface Options {
   /**
    * Leaves room for this many vertices and indices added after the first pipeline compiles, when
    * the pool allocates its buffers. Default none, so add every model before you compile.
@@ -302,7 +259,7 @@ export interface LodOptions {
   readonly fade?: number;
 }
 
-export interface MeshPool<E extends Extras = {}> extends Disposable {
+export interface MeshPool extends Disposable {
   /** Lists added meshes by pool index. */
   readonly meshes: readonly Mesh[];
   /** Lists added models by pool index. */
@@ -316,10 +273,10 @@ export interface MeshPool<E extends Extras = {}> extends Disposable {
    * background. The pool sizes its buffers to what it holds when the first pipeline that reads it
    * compiles, uploads the models and bakes the shapes then, so what a shape reads must live until
    * then. Meshes that hold the same arrays share their vertices. Throws past 256 meshes, for a texture
-   * of a missing image, and once the buffers exist, without `room` or for the pool's first joints or
-   * `uvs1`.
+   * of a missing image, and once the buffers exist, without `room` or for the pool's first joints,
+   * `uvs1` or `colors`.
    */
-  add(item: Shape | ModelData<E>, options?: AddOptions): Model;
+  add(item: Shape | ModelData, options?: AddOptions): Model;
   /** Makes one model of several that share a place and a pose, such as a figure and its sword. */
   group(models: readonly Model[]): Model;
   /**
@@ -327,8 +284,6 @@ export interface MeshPool<E extends Extras = {}> extends Disposable {
    * from near to far, up to four with the model itself.
    */
   lod(model: Model, coarse: Model, options: LodOptions): void;
-  /** Reads this pool's extra attributes at vertex `i` without a pipeline fill. */
-  readonly extra: ExtraReaders<E>;
   /** Fills mesh resources for pipelines created from the configuration you pipe it into. */
   inject(): Inject;
   /**
@@ -365,6 +320,9 @@ const positions = tgpu.accessor(d.arrayOf(d.f32), empty);
 const attributes = tgpu.accessor(d.arrayOf(d.vec2u), empty);
 /** Two full floats per vertex, because half floats miss lightmap texels at 4096 texels. */
 const secondUvs = tgpu.accessor(d.arrayOf(d.vec2f), empty);
+/** Each vertex packs its colour into four half floats, as baked light can pass 1. */
+const colors = tgpu.accessor(d.arrayOf(d.vec2u), empty);
+const keepsColors = tgpu.slot(tgpu.comptime((): boolean => false));
 /** Each vertex packs four byte-sized joint indices and four `unorm8x4` weights into two words. */
 const influences = tgpu.accessor(d.arrayOf(d.vec2u), empty);
 /**
@@ -447,13 +405,6 @@ const half = (() => {
 const snorm16 = (value: number) =>
   Math.floor(0.5 + 32767 * Math.min(Math.max(value, -1), 1)) & 0xffff;
 
-function layoutOf(type: ExtraType) {
-  const components = 'componentCount' in type ? type.componentCount : 1;
-  const scalar = 'primitive' in type ? type.primitive.type : type.type;
-  const array = scalar === 'f32' ? Float32Array : scalar === 'u32' ? Uint32Array : Int32Array;
-  return { components, array };
-}
-
 /** Pack four weights in 255ths and preserve their total of 255 so unpacked weights sum to 1. */
 function packInfluences(joints: Uint16Array, weights: Float32Array) {
   const out = new Uint32Array(joints.length / 2);
@@ -484,46 +435,16 @@ function packInfluences(joints: Uint16Array, weights: Float32Array) {
   return out;
 }
 
-interface Field {
-  readonly name: string;
-  /** Measures the offset in 4-byte words. */
-  readonly offset: number;
-  readonly components: number;
-}
+/** Reports whether a mesh has a vertex colour more than 1/255 from white, which changes nothing. */
+const isColored = ({ colors: own }: MeshData) =>
+  own?.some((value) => Math.abs(value - 1) > 1 / 255) ?? false;
 
-function packExtras(
-  mesh: Omit<MeshData<Extras>, 'material'>,
-  fields: readonly Field[],
-  stride: number,
-) {
-  const vertexCount = mesh.positions.length / 3;
-  const words = new Uint32Array((vertexCount * stride) / 4);
+/** Two ones as half floats, taken out of packed colours so the zeros a mesh leaves are white. */
+const WHITE = 0x3c003c00;
 
-  for (const { name, offset, components } of fields) {
-    const data = mesh.extra?.[name];
-    if (!data) continue;
-    const bits = new Uint32Array(data.buffer, data.byteOffset, data.length);
-    for (let v = 0; v < vertexCount; v++) {
-      const at = (v * stride) / 4 + offset;
-      for (let c = 0; c < components; c++) words[at + c] = bits[v * components + c];
-    }
-  }
-  return words;
-}
-
-function typeFor(data: Float32Array | Uint32Array | Int32Array, count: number) {
-  const scalar = data instanceof Float32Array ? 'f' : data instanceof Uint32Array ? 'u' : 'i';
-  const components = data.length / count;
-  return components === 1 ? `d.${scalar}32` : `d.vec${components}${scalar}`;
-}
-
-/** Reports whether every component is 1 within 1/255, colours that multiply nothing. */
-function allWhite(data: Float32Array | Uint32Array | Int32Array) {
-  if (!(data instanceof Float32Array)) return false;
-  for (let i = 0; i < data.length; i++) {
-    if (Math.abs(data[i] - 1) > 1 / 255) return false;
-  }
-  return true;
+function packColors(own: Float32Array) {
+  const at = (i: number) => (half(own[i * 2]) | (half(own[i * 2 + 1]) << 16)) ^ WHITE;
+  return Uint32Array.from({ length: own.length / 2 }, (_, i) => at(i));
 }
 
 /** Initialize minima above all vertex values and maxima below them for atomic bounds updates. */
@@ -545,7 +466,7 @@ function boxOf(points: Float32Array) {
  * How far from the hull of its joints a vertex can end up, or 0 without joints: the distances to the
  * joints that move it, averaged by their weights.
  */
-function reachOf({ positions: points, joints, weights }: MeshData<Extras>, skin?: SkinData) {
+function reachOf({ positions: points, joints, weights }: MeshData, skin?: SkinData) {
   if (!joints || !weights) return 0;
   const binds = skin?.joints.map(({ inverseBind }) => mat4d.inverse(inverseBind));
   let reach = 0;
@@ -623,6 +544,19 @@ export const uv1At = (i: number) => {
 };
 
 /**
+ * Reads the linear colour and opacity of pool vertex `i`, which multiply its mesh's, or 1 when no
+ * mesh of the pool has vertex colours. It uses the same indexing and injection as `vertexAt`.
+ */
+export const colorAt = (i: number) => {
+  'use gpu';
+  if (keepsColors.$()) {
+    const packed = colors.$[i];
+    return d.vec4f(std.unpack2x16float(packed.x ^ WHITE), std.unpack2x16float(packed.y ^ WHITE));
+  }
+  return d.vec4f(1);
+};
+
+/**
  * Reads joints and weights for skinned vertex `i`. Create calling shaders from
  * `root.pipe(pool.inject())` with a pool that contains a skinned model.
  */
@@ -658,7 +592,7 @@ export const boundsOf = (index: number) => {
 };
 
 /** Checks what would draw another mesh's vertices or read nothing. */
-function check(model: ModelData<Extras>) {
+function check(model: ModelData) {
   if (model.meshes.length === 0) throw new Error('The model has no meshes.');
   for (const [
     i,
@@ -693,30 +627,28 @@ const ARRAYS = [
   'normals',
   'uvs',
   'uvs1',
+  'colors',
   'indices',
   'joints',
   'weights',
-  'extra',
 ] as const;
 
-const isShape = (item: Shape | ModelData<Extras>): item is Shape => 'vertexAt' in item;
+const isShape = (item: Shape | ModelData): item is Shape => 'vertexAt' in item;
 
 /**
  * Creates shared vertex storage and an index buffer, with bounds, materials and textures per mesh.
  * One pipeline can draw any mesh. Each vertex uses 12 bytes for position and 8 for normal and UV
- * coordinates, 8 more when a mesh has a second uv set, 8 more when one has joints, and the size of
- * the extras' struct.
+ * coordinates, and 8 more for each of a second uv set, colours and joints that a mesh has.
  *
- * @injects definition the vertices `vertexAt`, `positionAt` and `uv1At` read, the joints and
+ * @injects definition the vertices `vertexAt`, `positionAt`, `uv1At` and `colorAt` read, the joints and
  * weights `influencesAt` reads, the boxes `boundsOf` reads, and the parts `partAt` and `partsOf`
  * read
- * @injects member the extras `pool.extra` reads
  * @binds 1 storage: `positionAt`, the positions
  * @binds 2 storage: `vertexAt`, the positions and the normals and uvs
  * @binds 1 storage: `uv1At`, the second uvs, when a mesh has them
+ * @binds 1 storage: `colorAt`, the vertex colours, when a mesh has them
  * @binds 1 storage: `influencesAt`, the joints and weights
  * @binds 1 storage: `boundsOf`, every mesh's box
- * @binds 1 storage: `pool.extra`, every vertex's extras
  * @binds 1 uniform: `partAt`, every part's material, and `partsOf`, every model's levels
  * @binds 1 uniform: `pool.texturesOf(index)` for `materials`, beside its textures and sampler, in
  * the fragment stage
@@ -724,24 +656,12 @@ const isShape = (item: Shape | ModelData<Extras>): item is Shape => 'vertexAt' i
  * pass per shape. A model's images generate their mips as they decode
  * @owns 6 to 9 buffers, a uniform per way of reading textures, a pipeline per shape, textures,
  * samplers, bind groups, what `images` makes: positions, normals and uvs, indices, boxes, parts and
- * levels, then second uvs, joints and weights and extras when a mesh has them; each image decoded
+ * levels, then second uvs, colours, and joints and weights when a mesh has them; each image decoded
  * once per format it is read in, and a group per set of a mesh's textures
  * @returns a pool you add shapes and models to and destroy
  */
-export function create<E extends Extras = {}>(
-  root: TgpuRoot,
-  options: Options<E> = {},
-): MeshPool<E> {
+export function create(root: TgpuRoot, options: Options = {}): MeshPool {
   const { room = { vertices: 0, indices: 0 } } = options;
-  const extra: Extras = options.extra ?? {};
-  const names = Object.keys(extra);
-  const Extra = names.length > 0 ? d.struct(extra) : undefined;
-  const stride = Extra ? d.sizeOf(d.arrayOf(Extra, 2)) / 2 : 0;
-  const fields = names.map((name): Field => ({
-    name,
-    offset: d.memoryLayoutOf(Extra!, (vertex) => vertex[name]).offset / 4,
-    components: layoutOf(extra[name]).components,
-  }));
   const { queue } = root.device;
   const textures = createTextures(
     root,
@@ -757,6 +677,7 @@ export function create<E extends Extras = {}>(
   let vertices = 0;
   let indices = 0;
   let hasUvs1 = false;
+  let hasColors = false;
   let hasJoints = false;
 
   // Use atomics to update bounds and plain words to read the same memory in shaders
@@ -784,7 +705,9 @@ export function create<E extends Extras = {}>(
       influences: hasJoints
         ? root.createBuffer(d.arrayOf(d.vec2u, vertices + room.vertices))
         : undefined,
-      extras: Extra && root.createBuffer(d.arrayOf(Extra, vertices + room.vertices)),
+      colors: hasColors
+        ? root.createBuffer(d.arrayOf(d.vec2u, vertices + room.vertices))
+        : undefined,
     };
     return {
       ...held,
@@ -793,7 +716,7 @@ export function create<E extends Extras = {}>(
       elements: held.elements.$usage('index', 'storage').$name('indices'),
       uvs1: held.uvs1?.$usage('storage').$name('uvs1'),
       influences: held.influences?.$usage('storage').$name('influences'),
-      extras: held.extras?.$usage('storage').$name('extras'),
+      colors: held.colors?.$usage('storage').$name('colors'),
     };
   };
   type Held = ReturnType<typeof allocate>;
@@ -821,7 +744,7 @@ export function create<E extends Extras = {}>(
 
   const upload = (
     mesh: Pick<Mesh, 'baseVertex' | 'firstIndex'>,
-    data: Omit<MeshData<Extras>, 'material'>,
+    data: Omit<MeshData, 'material'>,
   ) =>
     whenHeld((into) => {
       const { baseVertex, firstIndex } = mesh;
@@ -839,12 +762,8 @@ export function create<E extends Extras = {}>(
         const packed = packInfluences(data.joints, data.weights);
         queue.writeBuffer(root.unwrap(into.influences), baseVertex * 8, packed);
       }
-      if (into.extras && names.some((name) => data.extra?.[name])) {
-        queue.writeBuffer(
-          root.unwrap(into.extras),
-          baseVertex * stride,
-          packExtras(data, fields, stride),
-        );
+      if (into.colors && data.colors) {
+        queue.writeBuffer(root.unwrap(into.colors), baseVertex * 8, packColors(data.colors));
       }
     });
 
@@ -978,6 +897,7 @@ export function create<E extends Extras = {}>(
       doubleSided: false,
       masked: false,
       textured: false,
+      colored: false,
       ...(surface && { surface }),
     });
     if (group) groups[mesh.index] = () => group;
@@ -985,17 +905,16 @@ export function create<E extends Extras = {}>(
     return modelOf([mesh], READY);
   };
 
-  const dropped = new Set<string>();
   /** What each mesh was added from, by its indices, as long as something else holds them. */
-  const sources = new WeakMap<
-    Uint32Array,
-    { readonly from: MeshData<Extras>; readonly mesh: Mesh }
-  >();
+  const sources = new WeakMap<Uint32Array, { readonly from: MeshData; readonly mesh: Mesh }>();
 
-  const addModel = (data: ModelData<Extras>, { surface, group }: AddOptions) => {
+  const addModel = (data: ModelData, { surface, group }: AddOptions) => {
     check(data);
     for (const each of made ? data.meshes : []) {
-      const missing = (each.joints && !hasJoints && 'joints') || (each.uvs1 && !hasUvs1 && 'uvs1');
+      const missing =
+        (each.joints && !hasJoints && 'joints') ||
+        (each.uvs1 && !hasUvs1 && 'uvs1') ||
+        (isColored(each) && !hasColors && 'colors');
       if (missing) {
         throw new Error(
           `A pipeline already reads this mesh pool, which holds no ${missing}, and the model has them. Add a model with ${missing} before you compile, or drop them from this one.`,
@@ -1022,6 +941,7 @@ export function create<E extends Extras = {}>(
           doubleSided: each.material.doubleSided ?? false,
           masked,
           textured: masked || Object.values(slots).some(Boolean),
+          colored: isColored(each),
           ...(surface && { surface }),
         },
         like || undefined,
@@ -1029,6 +949,7 @@ export function create<E extends Extras = {}>(
       if (group) groups[mesh.index] = () => group;
       if (!made) {
         hasUvs1 ||= each.uvs1 !== undefined;
+        hasColors ||= isColored(each);
         hasJoints ||= each.joints !== undefined;
       }
       if (!like) {
@@ -1037,14 +958,6 @@ export function create<E extends Extras = {}>(
       }
       queue.writeBuffer(root.unwrap(extentData), mesh.index * BOX_BYTES, boxOf(each.positions));
       reaches[mesh.index] = reachOf(each, data.skin);
-      for (const [name, values] of Object.entries(each.extra ?? {})) {
-        if (!values || name in extra || dropped.has(name)) continue;
-        if (name === 'color' && allWhite(values)) continue;
-        dropped.add(name);
-        console.warn(
-          `The mesh pool discards extra '${name}'. Create it with \`extra: { ${name}: ${typeFor(values, each.positions.length / 3)} }\` to keep the attribute.`,
-        );
-      }
       return mesh;
     });
 
@@ -1067,11 +980,13 @@ export function create<E extends Extras = {}>(
 
   // A pipeline reads these as it compiles, when the pool has every model
   const keepsUvs1 = tgpu.comptime((): boolean => held().uvs1 !== undefined);
+  const keepsTints = tgpu.comptime((): boolean => held().colors !== undefined);
   const inject: Inject = (cfg) =>
     cfg
       .with(positions, () => held().positions.as('readonly').$)
       .with(attributes, () => held().attributes.as('readonly').$)
       .with(secondUvs, () => held().uvs1!.as('readonly').$)
+      .with(colors, () => held().colors!.as('readonly').$)
       .with(influences, () => {
         const bound = held().influences;
         if (!bound)
@@ -1081,19 +996,8 @@ export function create<E extends Extras = {}>(
       .with(extents, extentWords.as('readonly'))
       .with(partData, partBuffer.as('uniform'))
       .with(levelData, levelBuffer.as('uniform'))
-      .with(keepsSecondSet, keepsUvs1);
-
-  const extras = tgpu.accessor(
-    d.arrayOf(Extra ?? d.struct({ none: d.u32 })),
-    () => held().extras!.as('readonly').$,
-  );
-  const readerOf = (name: string) => {
-    const reader = (i: number) => {
-      'use gpu';
-      return std.copy((extras.$[i] as Record<string, d.v4f>)[name]);
-    };
-    return reader;
-  };
+      .with(keepsSecondSet, keepsUvs1)
+      .with(keepsColors, keepsTints);
 
   const boxWords = extentData.as('mutable');
   const boxed = (index: number, low: d.v3f, high: d.v3f) => {
@@ -1114,7 +1018,7 @@ export function create<E extends Extras = {}>(
       made?.elements,
       made?.uvs1,
       made?.influences,
-      made?.extras,
+      made?.colors,
     ]) {
       buffer?.destroy();
     }
@@ -1151,10 +1055,6 @@ export function create<E extends Extras = {}>(
       }
       append(model as Model & { parts: Writable[] }, last + 1, coarse.meshes, from, fade);
     },
-
-    extra: Object.fromEntries(
-      names.map((name) => [name, readerOf(name)]),
-    ) as unknown as ExtraReaders<E>,
 
     inject: () => inject,
 

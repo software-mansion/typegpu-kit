@@ -109,9 +109,9 @@ Each mesh holds:
 | `material`  | glTF's metallic-roughness material, below.                                                            |
 | `joints`    | Four a vertex, indices in the model's `skin.joints`, with a skin.                                     |
 | `weights`   | Four floats a vertex beside `joints`, adding up to 1.                                                 |
-| `extra`     | `color`, four floats a vertex, linear RGBA, from `COLOR_0`, when present.                             |
+| `colors`    | Four floats a vertex, linear RGBA, from `COLOR_0`, when present.                                      |
 
-`read` applies the default scene's node transforms, flipping winding for mirrored nodes, turns strips and fans into lists, and gives meshes without normals flat ones, up to tripling vertices. A mesh with any `COLOR_0` gets `extra.color`, white elsewhere, which a [mesh pool](/kit/meshes/#extra-vertex-attributes) keeps with `extra: { color: d.vec4f }`.
+`read` applies the default scene's node transforms, flipping winding for mirrored nodes, turns strips and fans into lists, and gives meshes without normals flat ones, up to tripling vertices. A mesh with any `COLOR_0` gets `colors`, white elsewhere, which multiply its colour.
 
 Each `meshPool.MaterialData` holds every field, with glTF defaults for omitted ones:
 

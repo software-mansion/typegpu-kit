@@ -39,6 +39,7 @@ import { createCulling, type Culling } from './culling.ts';
 import { antialiased, colorAt, cutBelow, mappedNormal, masked, texturedBy } from './materials.ts';
 import {
   boundsOf,
+  colorAt as vertexColorAt,
   MOST,
   partAt,
   partsOf,
@@ -138,7 +139,7 @@ export interface Pixel<I> {
   readonly instance: I;
   /** Holds the pool index of the mesh, as in `model.meshes[0].index`. */
   readonly mesh: number;
-  /** Holds the values interpolated from `carry`, or zero without it. */
+  /** Holds the values interpolated from `carry`, else the vertex colour of a mesh with one, else 0. */
   readonly carried: d.v4f;
 }
 
@@ -174,8 +175,9 @@ export interface Hooks<I> {
   readonly bounds?: (instance: I, base: Sphere) => Sphere;
   /**
    * Returns four values to interpolate between vertices and hand to `material` as
-   * `pixel.carried`. For example, read an extra attribute with `pool.extra.tint(vertexIndex)`.
-   * Default none, which omits four floats per vertex and sets `carried` to zero.
+   * `pixel.carried`, such as from a buffer of your own. It takes the place of a mesh's vertex
+   * colours, which `meshPool.colorAt(vertexIndex)` reads. Default those colours, which multiply
+   * `base`, and none for a mesh without them, which passes four fewer floats.
    * @gpu
    */
   readonly carry?: (vertexIndex: number, instance: I) => d.v4f;
@@ -212,8 +214,8 @@ export type Kind<
   M extends Moved = Moved,
 > = TableDef<N, HostOf<H, M>, DeviceOf<D, M>> & {
   readonly '~kind': {
-    /** Builds the shaders of meshes with a surface, or without. */
-    readonly shadersFor: (surface?: Surface) => Shaders;
+    /** Builds the shaders of meshes with a surface or without, and with vertex colours or without. */
+    readonly shadersFor: (surface?: Surface, colored?: boolean) => Shaders;
     /** Indicates whether `deform` can move vertices beyond the mesh boxes without `bounds`. */
     readonly unbounded: boolean;
     readonly moved: M;
@@ -487,8 +489,11 @@ function shadersOf<I>(
   PixelOf: d.WgslStruct,
   hooks: Hooks<I>,
   surface: Surface | undefined,
+  colored: boolean,
 ) {
-  const { place, bounds, carry, material } = hooks;
+  const { place, bounds, material } = hooks;
+  const tinted = colored && !hooks.carry;
+  const carry = tinted ? vertexColorAt : hooks.carry;
   const turn = surface?.deform;
   const deform = turn ? undefined : hooks.deform;
   const show = surface?.show;
@@ -535,10 +540,17 @@ function shadersOf<I>(
     return Cast({ position: cameras.toClip(placed(placementOf(row), local)) });
   };
 
+  /** The colour of the vertices around a pixel, for the look to multiply. */
+  const tintOf = (corner: Corner) => {
+    'use gpu';
+    if (tinted) return d.vec4f((corner as Carrying).carried);
+    return d.vec4f(1);
+  };
+
   const opacityOf = (corner: Corner) => {
     'use gpu';
     const given = Row.opacity(corner.row);
-    return std.select(given, partAt(corner.part).opacity, given < 0);
+    return std.select(given, partAt(corner.part).opacity, given < 0) * tintOf(corner).w;
   };
 
   const pixelOf = (corner: Corner, point: Point) => {
@@ -560,7 +572,7 @@ function shadersOf<I>(
     const emission = Row.emission(row);
     const metallic = Row.metallic(row);
     const factors = Material({
-      color: std.select(color, own.color, color.x < 0),
+      color: std.select(color, own.color, color.x < 0) * tintOf(corner).xyz,
       roughness: std.select(roughness, own.roughness, roughness < 0),
       emission: std.select(emission, own.emission, emission.x < 0),
       metallic: std.select(metallic, own.metallic, metallic < 0),
@@ -766,10 +778,13 @@ export function define<
     .struct({ point: Point, instance: Row['~parts'].row, mesh: d.u32, carried: d.vec4f })
     .$name(`${name}Pixel`);
 
-  const made = new Map<Surface | undefined, Shaders>();
-  const shadersFor = (surface?: Surface) => {
-    let shaders = made.get(surface);
-    if (!shaders) made.set(surface, (shaders = shadersOf<I>(Row, PixelOf, hooks, surface)));
+  const made = [new Map<Surface | undefined, Shaders>(), new Map<Surface | undefined, Shaders>()];
+  const shadersFor = (surface?: Surface, colored = false) => {
+    const bySurface = made[Number(colored)];
+    let shaders = bySurface.get(surface);
+    if (!shaders) {
+      bySurface.set(surface, (shaders = shadersOf<I>(Row, PixelOf, hooks, surface, colored)));
+    }
     return shaders;
   };
 
@@ -791,6 +806,7 @@ interface Look {
   readonly doubleSided: boolean;
   readonly masked: boolean;
   readonly textured: boolean;
+  readonly tinted: boolean;
   readonly fades: boolean;
 }
 
@@ -1043,7 +1059,13 @@ export function create<K extends AnyKind = Plain, const H extends boolean = fals
       };
 
       const castOf = (look: Look) => {
-        const { Vertex, at, cast, cutAway: cutout, placing } = shadersFor(look.surface);
+        const {
+          Vertex,
+          at,
+          cast,
+          cutAway: cutout,
+          placing,
+        } = shadersFor(look.surface, look.tinted);
         const named = looksOf(look, 'cast');
         const shown = reading(look).pipe((cfg) => cfg.with(fading, look.fades ? 'pixels' : 'none'));
         if (look.surface)
@@ -1053,7 +1075,7 @@ export function create<K extends AnyKind = Plain, const H extends boolean = fals
       };
 
       const visible = (look: Look, what?: string) => {
-        const { Vertex, at, kept } = shadersFor(look.surface);
+        const { Vertex, at, kept } = shadersFor(look.surface, look.tinted);
         // A multisampled fade hands over samples, which WebGPU won't mix with alpha to coverage
         const hands = look.fades && multisampled && !translucent;
         return {
@@ -1072,7 +1094,7 @@ export function create<K extends AnyKind = Plain, const H extends boolean = fals
         const { stages, hands, kept, shown } = visible(look, 'cover');
         return shown.pipeline({
           ...stages,
-          pixelOf: shadersFor(look.surface).covered,
+          pixelOf: shadersFor(look.surface, look.tinted).covered,
           // Alpha to coverage reads the colour target, so other passes take their samples by mask
           ...(colored
             ? { only: 'depth', alphaToCoverage: !hands }
@@ -1081,7 +1103,7 @@ export function create<K extends AnyKind = Plain, const H extends boolean = fals
       };
       const colorOf = (look: Look) => {
         const { stages, hands, shown } = visible(look);
-        const { lit, cuts } = shadersFor(look.surface);
+        const { lit, cuts } = shadersFor(look.surface, look.tinted);
         return shown
           .pipe((cfg) => cfg.with(cutting, look.masked && !covers).with(prepassed, covers))
           .pipeline({
@@ -1105,10 +1127,10 @@ export function create<K extends AnyKind = Plain, const H extends boolean = fals
             const at = fades ? index + MOST : index;
             const known = byPart[at];
             if (known) return known;
-            const { surface, doubleSided, masked: cut } = mesh;
+            const { surface, doubleSided, masked: cut, colored: tinted } = mesh;
             const textured = mesh.textured && targets !== undefined;
-            const look: Look = { surface, doubleSided, masked: cut, textured, fades };
-            const key = `${doubleSided} ${cut} ${textured} ${fades}`;
+            const look: Look = { surface, doubleSided, masked: cut, textured, tinted, fades };
+            const key = `${doubleSided} ${cut} ${textured} ${tinted} ${fades}`;
             let bySurface = byLook.get(key);
             if (!bySurface) byLook.set(key, (bySurface = new Map()));
             let pipeline = bySurface.get(surface);

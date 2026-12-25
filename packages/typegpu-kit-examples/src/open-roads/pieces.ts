@@ -22,7 +22,7 @@ import type { Ground } from './land.ts';
 import { createLaying, isBuilding, PER_CELL } from './lay.ts';
 import { paintsOf } from './paint.ts';
 import { dusk, lit, paintedWith, shade } from './palette.ts';
-import { ago, drawnFrom, model, modelOf, NOTHING, Piece } from './piece.ts';
+import { ago, drawnFrom, model, modelOf, NOTHING, Piece, type Looks } from './piece.ts';
 import type { Relief } from './relief.ts';
 import type { Display } from './shown.ts';
 import { CARS, GROUNDS, MESHES, STANDING, type ModelName } from './tiles.ts';
@@ -72,13 +72,16 @@ export interface PiecesOptions {
 
 export function createPieces(root: TgpuRoot, options: PiecesOptions) {
   const { models, grid, land, aim, display, relief, camera } = options;
-  const looks = MESHES.map((name, draw) => {
-    const mesh = models[name].meshes[0];
-    const paint = paintsOf(mesh.extra!.color!);
-    return { ...mesh, extra: { paint, draw: new Uint32Array(paint.length).fill(draw) } };
+  const pool = meshPool.create(root);
+  const drawn = MESHES.map((name) => {
+    const { colors, ...mesh } = models[name].meshes[0];
+    return { mesh, paints: paintsOf(colors!) };
   });
-  const pool = meshPool.create(root, { extra: { draw: d.u32, paint: d.u32 } });
-  const { meshes: draws } = pool.add({ images: [], meshes: looks });
+  const { meshes: draws } = pool.add({ images: [], meshes: drawn.map(({ mesh }) => mesh) });
+  const vertices = drawn.flatMap(({ paints }, draw) =>
+    Array.from(paints, (paint) => d.vec2u(paint, draw)),
+  );
+  const looks: Looks = root.createReadonly(d.arrayOf(d.vec2u, vertices.length), vertices);
 
   const laying = createLaying(root, grid, land, display, relief);
   const carRows = root
@@ -87,7 +90,7 @@ export function createPieces(root: TgpuRoot, options: PiecesOptions) {
     .$name('car pieces');
   const traffic = createTraffic(root, { grid, display, relief, rows: carRows });
   const glow = createGlow(root, { grid, display, cars: carRows });
-  const cards = createCards(root, { camera, pool, meshOf: (tile) => draws[modelOf(tile)] });
+  const cards = createCards(root, { camera, pool, looks, meshOf: (tile) => draws[modelOf(tile)] });
 
   const seen = tgpu
     .fn(
@@ -160,6 +163,7 @@ export function createPieces(root: TgpuRoot, options: PiecesOptions) {
   const casting = sourceOf(standing, 'casting', FIRST_DRAWS.things + STANDING.length, false);
   const ground = createGround(root, {
     pool,
+    looks,
     draws,
     grid,
     aim,
@@ -180,10 +184,7 @@ export function createPieces(root: TgpuRoot, options: PiecesOptions) {
         Vertex: Corner,
         at: (vertexIndex, instanceIndex) => {
           'use gpu';
-          const slot = source.lists.slot(
-            pool.extra.draw(vertexIndex) - source.start,
-            instanceIndex,
-          );
+          const slot = source.lists.slot(looks.$[vertexIndex].y - source.start, instanceIndex);
           const row = listed.$[slot];
           const v = meshPool.vertexAt(vertexIndex);
           const fwd = row.forward;
@@ -200,7 +201,7 @@ export function createPieces(root: TgpuRoot, options: PiecesOptions) {
             position: cameras.toClip(world),
             world,
             normal: right * v.normal.x + up * v.normal.y + fwd * v.normal.z,
-            color: paintedWith(pool.extra.paint(vertexIndex), row.tint),
+            color: paintedWith(looks.$[vertexIndex].x, row.tint),
             at: v.position,
             facing: v.normal,
             shines,
@@ -284,6 +285,7 @@ export function createPieces(root: TgpuRoot, options: PiecesOptions) {
     destroy() {
       const made = [pool, laying, carRows, traffic, glow, cards, ...culled, ...settled];
       for (const each of made) each.destroy();
+      looks.buffer.destroy();
     },
   };
 }

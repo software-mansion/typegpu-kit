@@ -227,7 +227,7 @@ Three slots replace a renderer's own steps the same way, for one renderer or sev
 
 #### Carried from each vertex
 
-`carry` reads per-vertex data, such as a [mesh-pool extra attribute](/kit/meshes/#extra-vertex-attributes) or vertex colours, for `material` to read as `pixel.carried`. `vertexIndex` uses pool indices, as `meshPool.vertexAt` does. Without `carry`, vertices pass four fewer floats. `pool.extra` belongs to one pool, so define kinds that read it after that pool and use them only with its models.
+`carry` passes four floats from each vertex to `material` as `pixel.carried`, such as its place on the mesh or [an attribute of your own](/kit/meshes/#extra-vertex-attributes). `vertexIndex` uses pool indices, as `meshPool.vertexAt` does. Without `carry`, a mesh with vertex colours carries those, already in `base`, and other meshes pass four fewer floats. With it, multiply by `meshPool.colorAt(vertexIndex)` yourself.
 
 </Deep>
 

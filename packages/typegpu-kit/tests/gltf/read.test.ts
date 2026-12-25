@@ -420,7 +420,7 @@ describe('gltf.read', () => {
       ],
     });
     const [mesh] = gltf.read(file.build()).meshes;
-    const got = plain(mesh!.extra!.color!.map((v) => Math.round(v * 255)));
+    const got = plain(mesh!.colors!.map((v) => Math.round(v * 255)));
     expect(got).toEqual([255, 0, 0, 255, 0, 255, 0, 0, 0, 0, 255, 51, ...Array(12).fill(255)]);
   });
 

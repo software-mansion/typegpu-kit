@@ -1,17 +1,18 @@
 import { history, type meshPool } from '@typegpu/kit';
 import type { Inject } from '@typegpu/kit/inject';
-import { d, std, tgpu } from 'typegpu';
+import { d, std, tgpu, type TgpuReadonly } from 'typegpu';
 import { GROUND } from './rules.ts';
 import { MODELS, type ModelName } from './tiles.ts';
 
-export type Pool = meshPool.MeshPool<{ draw: d.U32; paint: d.U32 }>;
+/** Holds each vertex's paint in x and the draw of its mesh in y, in the pool's order. */
+export type Looks = TgpuReadonly<d.WgslArray<d.Vec2u>>;
 
 /** 0, or 1 where a pass asks where a vertex was last frame. */
 export const ago = tgpu.accessor(d.f32);
 
 /** Fills the pool's vertices and, for motion, `ago`. */
 export const drawnFrom =
-  (pool: Pool): Inject =>
+  (pool: meshPool.MeshPool): Inject =>
   (cfg) =>
     cfg.pipe(pool.inject()).with(ago, history.temporal(0, 1));
 

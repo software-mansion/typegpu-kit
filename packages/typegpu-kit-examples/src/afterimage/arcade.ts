@@ -42,7 +42,7 @@ const groove = (t: number, blur: number, spacing: number, width: number) => {
 };
 
 export function createArcade(root: TgpuRoot, model: Readonly<Record<Part, meshPool.ModelData>>) {
-  const pool = meshPool.create(root, { extra: { color: d.vec4f } });
+  const pool = meshPool.create(root);
   const hall = pool.add(model.arcade);
   const swinging = pool.add(model.pendulum);
   const finishes = PARTS.flatMap((part) =>
@@ -56,10 +56,6 @@ export function createArcade(root: TgpuRoot, model: Readonly<Record<Part, meshPo
    */
   const Hall = instances.define('Hall', {
     host: { baked: d.f32 },
-    carry: (vertexIndex) => {
-      'use gpu';
-      return pool.extra.color(vertexIndex);
-    },
     material: (pixel) => {
       'use gpu';
       const point = pixel.point;

@@ -62,7 +62,7 @@ Search `docs/` for a word you know from elsewhere, such as skybox or raycast, be
   - Instances moved from a compute shader (`transform: 'device'`): `instances`; `kit/instances/rows-driven-by-your-kernels.md`.
   - Objects outside the camera skipped: `renderer({ cull: true })`; `kit/instances/culling.md`. Simpler meshes with distance (LOD): `pool.lod`, with `cull`; `kit/instances/by-distance.md`.
   - Distant trees and crowds as cards: `impostors` (`@typegpu/kit/impostors`), a level of `pool.lod`; `kit/impostors.md`, `examples/quiver-trees/`.
-  - Triangles that change, such as a terrain chunk: a drawing over a buffer your kernel writes; `kit/meshes/standalone-shapes-baking-and-sprites.md`. Vertex attributes of your own: `pool.extra`; `kit/meshes/extra-vertex-attributes.md`.
+  - Triangles that change, such as a terrain chunk: a drawing over a buffer your kernel writes; `kit/meshes/standalone-shapes-baking-and-sprites.md`. Vertex attributes of your own: a buffer in the pool's order; `kit/meshes/extra-vertex-attributes.md`.
   - A traced, lace or billboard surface of your own on some meshes of a pool: `pool.add(shape, { surface })`; `kit/meshes/a-surface-of-your-own.md`.
   - A `.glb` or `.gltf` file: `gltf.load` (`@typegpu/kit/gltf`); `kit/gltf.md`. Draco: `gltf.draco`; `kit/gltf/draco-meshes.md`.
   - Animation layers, where a joint is: `poses` (`@typegpu/kit/poses`); `kit/poses.md`, `kit/poses/where-a-joint-is.md`, `examples/night-market/people.ts`.

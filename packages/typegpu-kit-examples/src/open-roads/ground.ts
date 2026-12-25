@@ -22,7 +22,7 @@ import {
   UNDERSIDE,
   waterLit,
 } from './palette.ts';
-import { ago, around, drawnFrom, modelOf, quarterTurn, SLAB, THIN, type Pool } from './piece.ts';
+import { ago, around, drawnFrom, modelOf, quarterTurn, SLAB, THIN, type Looks } from './piece.ts';
 import type { Relief } from './relief.ts';
 import { ALL_DRY, GROUND, MAY_RIVER, VARIANTS } from './rules.ts';
 import { CARD, GUESS, PAVED, type Display } from './shown.ts';
@@ -50,7 +50,8 @@ const DeckCorner = d.struct({
   cuts: d.vec2f,
 });
 export interface GroundOptions {
-  readonly pool: Pool;
+  readonly pool: meshPool.MeshPool;
+  readonly looks: Looks;
   readonly draws: readonly meshPool.Mesh[];
   readonly grid: Grid;
   readonly aim: Aim;
@@ -61,7 +62,7 @@ export interface GroundOptions {
 }
 
 export function createGround(root: TgpuRoot, options: GroundOptions) {
-  const { pool, draws, grid, aim, display, relief, seen, cells } = options;
+  const { pool, looks, draws, grid, aim, display, relief, seen, cells } = options;
   const { shown } = display;
 
   /** Lift over relief (`level * dry`), flip angle, sin-tip and card looseness for cell `i`. */
@@ -123,7 +124,7 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
         Vertex: TileCorner,
         at: (vertexIndex, instanceIndex) => {
           'use gpu';
-          const i = listed.slot(pool.extra.draw(vertexIndex), instanceIndex);
+          const i = listed.slot(looks.$[vertexIndex].y, instanceIndex);
           const here = shown.$[i];
           const cell = grid.cellAt(i);
           const v = meshPool.vertexAt(vertexIndex);
@@ -158,7 +159,7 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
             world,
             normal: around(leant, axis, card.y),
             state: d.vec4f(guess, surface.z, surface.x - surface.w, farm),
-            paint: std.select(pool.extra.paint(vertexIndex), UNDERSIDE, v.normal.y < -0.5),
+            paint: std.select(looks.$[vertexIndex].x, UNDERSIDE, v.normal.y < -0.5),
             share: d.vec3f(share, leant.y),
           });
         },

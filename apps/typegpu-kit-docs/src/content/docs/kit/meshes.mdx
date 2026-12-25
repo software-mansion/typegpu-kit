@@ -187,18 +187,38 @@ A pool's meshes stay as you added them. Draw geometry that changes while the pro
 - **Adding** `pool.add(model)` copies a [`gltf.read`](/kit/gltf/) model into the pool after validating every mesh. Empty models and mismatched normals, UVs or indices throw.
 - **Factors** Mesh `material` stores file factors, with colour alpha in `opacity`. Textures multiply these factors; [instance fields](/kit/instances/#rows) replace them. `doubleSided` draws back faces lit from their side, `normalScale` sets normal-map strength and `occlusionStrength` how far the occlusion texture darkens.
 - **Masking and textures** An `alpha: 'mask'` mesh cuts out pixels below `alphaCutoff` in colour and shadow passes, with alpha from texture alpha times instance opacity. A mesh that names a texture or masks alpha is `textured`; renderers read textures only for those.
-- **Vertex colours** Keep `COLOR_0` by declaring an [extra](#extra-vertex-attributes) named `color`; otherwise the pool drops non-white colours with one warning.
+- **Vertex colours** Colours a file paints its vertices with multiply the mesh's colour and opacity, whatever the instance's look. White ones cost nothing.
 - **Skinned meshes** keep joints and weights for [poses](/kit/poses/), in a buffer the pool makes when one of its models has them.
 
 </Rules>
 
 </Deep>
 
-<Deep title="Extra vertex attributes" id="extra-vertex-attributes" tag="customizing">
+<Deep title="Vertex attributes of your own" id="extra-vertex-attributes" tag="customizing">
 
-Declare custom vertex fields with `extra`, using the same types as [tables](/kit/table/). Models supply arrays in `extra`, and shaders read them through `pool.extra`.
+The pool holds your models' vertices one after the other, each mesh's from its `baseVertex`, so a buffer of your own in the same order gives each vertex whatever you like. Read it by the `vertexIndex` that `meshPool.vertexAt` and a kind's hooks take:
 
-Fields are 32-bit scalars or vectors, `d.f32` through `d.vec4i`, supplied in vertex order as a matching `Float32Array`, `Uint32Array` or `Int32Array`. Shape extras and omitted fields are zero; undeclared extras are dropped with one warning naming the declaration that keeps them. `pool.extra.color(i)` reads vertex `i` from its own pool, so one shader reads two pools without fills, and [`carry`](/kit/instances/#carried-from-each-vertex) passes it to fragments.
+```ts twoslash
+import { instances, type meshPool } from '@typegpu/kit';
+import { meshes } from '@typegpu/kit/geometry';
+import { d, type TgpuRoot } from 'typegpu';
+declare const root: TgpuRoot, grass: meshPool.Model;
+declare const stiffness: number[]; // one number per vertex of the grass
+// ---cut---
+const [{ baseVertex, vertexCount }] = grass.meshes;
+const stiff = root.createReadonly(d.arrayOf(d.f32, vertexCount), stiffness);
+
+const Grass = instances.define('Grass', {
+  deform: (vertex, _grass, vertexIndex) => {
+    'use gpu';
+    const bent = meshes.Vertex(vertex);
+    bent.position.x += (1 - stiff.$[vertexIndex - baseVertex]) * vertex.position.y;
+    return bent;
+  },
+});
+```
+
+For a pixel to read it, return it from [`carry`](/kit/instances/#carried-from-each-vertex). The [open roads](/examples/open-roads/) town keeps each vertex's paint this way.
 
 </Deep>
 
@@ -344,7 +364,7 @@ The [open roads](/examples/open-roads/) town draws its pool this way.
 | a pool   | 20 bytes per vertex and 4 per index of what you add and its `room`, plus 27 KB of tables.  |
 | skinned  | 8 additional bytes per vertex when a model has joints.                                     |
 | `uvs1`   | 8 additional bytes per vertex when a model has a second set, as full floats.               |
-| extras   | Struct size per vertex. A `d.vec4f` adds 16 bytes.                                         |
+| `colors` | 8 additional bytes per vertex when a model has colours other than white, as half floats.   |
 | an image | 4 bytes per pixel plus one third for mipmaps, per format. A 1024 × 1024 image uses 5.6 MB. |
 
 </Deep>
@@ -360,7 +380,7 @@ A bake throws given both `encoder` and `pass`, or a buffer too small for its cou
 | `A model has 4 levels of detail at most.`                             | `lod`                                                                                    |
 | `A pipeline reads this mesh pool, which is empty. …`                  | compiling a pipeline of yours, or `pool.indices`, before `add`                           |
 | `A pipeline already reads this mesh pool, which has …`                | `add` after the first pipeline compiled, without `room`                                  |
-| `A pipeline already reads this mesh pool, which holds no …`           | `add` after the first pipeline compiled, for the pool's first joints or `uvs1`           |
+| `A pipeline already reads this mesh pool, which holds no …`           | `add` after the first pipeline compiled, for the pool's first joints, `uvs1` or `colors` |
 | `A mesh pool holds triangle lists, got line-list.`                    | `add`, for a shape of another topology                                                   |
 | `Mesh 2 of the model has …`                                           | `add`, for a model whose arrays don't agree, naming the count that is off                |
 | ``This platform lacks `createImageBitmap`. …``                        | `add`, for a model with encoded images on a runtime without it, given no `decode`        |

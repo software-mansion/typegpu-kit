@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`afterimage > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `10`;
+exports[`afterimage > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `12`;
 
 exports[`area-lights > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `19`;
 

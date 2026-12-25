@@ -35,6 +35,7 @@ import { rotate } from './instances.ts';
 import { mappedNormal, masked, matte, textured } from './materials.ts';
 import {
   boundsOf,
+  colorAt,
   Placement,
   uv1At,
   vertexAt,
@@ -748,14 +749,16 @@ export function create(
     const world = placedAt(piece, local.position);
     const seen = inView(world - subjectShape.$.center, direction, basis, subjectShape.$.radius);
 
+    const tint = colorAt(vertexIndex);
+
     return {
       position: d.vec4f(seen.xy * d.vec2f(2, -2) + d.vec2f(-1, 1), seen.z, 1),
       world,
       normal: rotate(at.rotation, local.normal / at.scale),
       uv: local.uv,
       uv1: uv1At(vertexIndex),
-      color: at.color,
-      opacity: at.opacity,
+      color: at.color * tint.xyz,
+      opacity: at.opacity * tint.w,
     };
   });
 

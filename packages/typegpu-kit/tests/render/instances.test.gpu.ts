@@ -930,6 +930,44 @@ const unlit = (material: shading.Material) => {
   return d.vec3f(material.color);
 };
 
+const place = (x: number, y: number) => ({ position: [x, y, 0], scale: 0.4 }) as const;
+
+it("multiplies a mesh's colour by its vertices' colours, and leaves other meshes theirs", async () => {
+  const root = await gpuRoot({ features: FIRST_INSTANCE });
+  const pool = meshPool.create(root);
+  const colors = new Float32Array([1, 2, 3, 4].flatMap(() => [1, 0, 1, 0.25]));
+  const painted = pool.add({
+    meshes: [{ ...square({ color: [0.2, 1, 1, 1] }), colors }],
+    images: [],
+  });
+  const cut = pool.add({ meshes: [{ ...square({ alpha: 'mask' }), colors }], images: [] });
+  const plain = pool.add({ meshes: [square({ color: [0.2, 1, 1, 1] })], images: [] });
+  const box = pool.add(meshes.box({ width: 2, height: 2, depth: 2 }));
+  await Promise.all([painted.ready, cut.ready]);
+
+  const things = instances.create(root, pool, { capacity: 8 });
+  things.add(painted, place(-1, 1));
+  things.add(painted, { ...place(1, 1), color: [1, 1, 0.6] });
+  things.add(plain, place(-1, -1));
+  things.add(box, place(1, -1));
+  // Its vertices' opacity is below the cutoff
+  things.add(cut, place(0, 0));
+
+  const renderer = things
+    .renderer({ cull: true })
+    .pipe(lighting.create(root, { settings: dark }).inject())
+    .pipe((cfg) => cfg.with(instances.shade, unlit));
+  const at = await drawOne(root, things, renderer)();
+  expect([at(-1, 1), at(1, 1), at(-1, -1), at(1, -1), at(0, 0)]).toEqual([
+    [51, 0, 255, 255],
+    [255, 0, 153, 255],
+    [51, 255, 255, 255],
+    [255, 255, 255, 255],
+    NONE,
+  ]);
+  root.destroy();
+});
+
 /** A kind placed from a buffer of its own, hidden by a field that takes its scale to 0. */
 const Marker = instances.define('Marker', {
   host: { spot: d.u32, hidden: d.u32 },
