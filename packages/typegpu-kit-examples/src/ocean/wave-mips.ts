@@ -25,7 +25,7 @@ const towardZero = (value: number) => {
   if (std.abs(value) < 2 ** -14) {
     return std.trunc(value * 2 ** 24) / 2 ** 24;
   }
-  return std.bitcastU32toF32(std.bitcastF32toU32(value) & 0xffffe000);
+  return std.bitcast(d.u32, d.f32)(std.bitcast(d.f32, d.u32)(value) & 0xffffe000);
 };
 
 /** Rounds as `rgba16float` stores do on Apple GPUs, so held and stored averages match. */

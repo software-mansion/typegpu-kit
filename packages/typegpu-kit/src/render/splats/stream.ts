@@ -242,7 +242,7 @@ function paramsOf(
 }
 
 const planeTexture = (root: TgpuRoot, width: number, height: number) =>
-  root['~unstable']
+  root
     .createTexture({ size: [width, height], format: 'rgba8unorm' })
     .$usage('sampled', 'render');
 
