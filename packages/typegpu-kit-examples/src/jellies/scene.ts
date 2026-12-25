@@ -92,21 +92,23 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   const fill = (cfg: Configurable) =>
     noise.inject()(cfg).with(timeOf, time).with(lookOf, look).with(stirOf, stir);
 
-  const layered = passes.create(root, {
-    camera: view,
-    fills: [fill],
-    outputs: {
-      accum: { target: screen.accum, ...accumulation },
-      reveal: { target: screen.reveal, ...revealage },
-    },
-  });
-  const tank = passes.create(root, {
-    color: screen.hdr,
-    camera: view,
-    fills: [fill],
-    shared: [screen.accum, screen.reveal],
-  });
-  const ordered = passes.create(root, { color: screen.hdr, camera: view, fills: [fill] });
+  const layered = passes
+    .create(root, {
+      camera: view,
+      outputs: {
+        accum: { target: screen.accum, ...accumulation },
+        reveal: { target: screen.reveal, ...revealage },
+      },
+    })
+    .pipe(fill);
+  const tank = passes
+    .create(root, {
+      color: screen.hdr,
+      camera: view,
+      shared: [screen.accum, screen.reveal],
+    })
+    .pipe(fill);
+  const ordered = passes.create(root, { color: screen.hdr, camera: view }).pipe(fill);
 
   const sim = clock.fixedStep({ step: 1 / 60, maxSteps: 4 });
   const swarm = createSwarm(root, view, {

@@ -229,7 +229,7 @@ export interface TextSet extends Disposable {
    * Draws all labels when added to a canvas or scene pass. It tests depth without
    * writing it.
    */
-  readonly drawing: passes.Drawing<d.Infer<typeof Corner>>;
+  readonly drawing: passes.Fillable<d.Infer<typeof Corner>>;
   /** Destroys the label and quad buffers. */
   destroy(): void;
 }
@@ -445,17 +445,18 @@ export function create(root: TgpuRoot, font: Font, options: Options): TextSet {
       return laid;
     },
 
-    drawing: passes.drawing({
-      label: options.label ?? 'text',
-      Vertex: Corner,
-      at,
-      pixelOf,
-      blend: typeof blend === 'string' ? pipelines.blend[blend] : blend,
-      flat: ['bounds', 'color'],
-      primitive: { topology: 'triangle-strip' },
-      fills: [drawn],
-      draw: (pass) => pass.draw(4, capacity * length),
-    }),
+    drawing: passes
+      .drawing({
+        label: options.label ?? 'text',
+        Vertex: Corner,
+        at,
+        pixelOf,
+        blend: typeof blend === 'string' ? pipelines.blend[blend] : blend,
+        flat: ['bounds', 'color'],
+        primitive: { topology: 'triangle-strip' },
+        draw: (pass) => pass.draw(4, capacity * length),
+      })
+      .pipe(drawn),
 
     destroy,
     [Symbol.dispose]: destroy,

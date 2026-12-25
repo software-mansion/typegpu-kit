@@ -160,14 +160,15 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   const sky = nightSky(time);
   const land = createLand(root);
   const lowRes = createLowRes(root, view, { size: surface, scale: SMOKE_SCALE });
-  const scene = passes.create(root, {
-    camera: view,
-    color: screen.color,
-    depth: screen.depth,
-    resolve: screen.hdr,
-    shared: [lake.picture, lowRes.picture],
-    fills: [light],
-  });
+  const scene = passes
+    .create(root, {
+      camera: view,
+      color: screen.color,
+      depth: screen.depth,
+      resolve: screen.hdr,
+      shared: [lake.picture, lowRes.picture],
+    })
+    .pipe(light.inject());
   const landRenderer = land.renderer;
   const castleRenderer = castle.renderer;
   lowRes.occluders.add(landRenderer, castleRenderer);

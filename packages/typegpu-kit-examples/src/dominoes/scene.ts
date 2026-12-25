@@ -137,15 +137,16 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     settings: { ...LIGHT, sunDirection: sunAt(values.sun) },
     shadow: SHADOW,
   });
-  const scene = passes.create(root, {
-    camera: view,
-    color: screen.scene,
-    depth: screen.depth,
-    resolve: screen.hdr,
-    clearColor: [...ROOM, 1],
-    shared: [occlusion],
-    fills: [light],
-  });
+  const scene = passes
+    .create(root, {
+      camera: view,
+      color: screen.scene,
+      depth: screen.depth,
+      resolve: screen.hdr,
+      clearColor: [...ROOM, 1],
+      shared: [occlusion],
+    })
+    .pipe(light.inject());
 
   const pool = meshPool.create(root, { capacity: 2 });
   const floor = createFloor(root, pool);

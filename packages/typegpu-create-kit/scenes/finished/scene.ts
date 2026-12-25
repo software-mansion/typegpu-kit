@@ -37,13 +37,14 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     depth: { format: 'depth24plus', samples: 4 },
     hdr: { format: 'rgba16float', sampled: true },
   });
-  const scene = passes.create(root, {
-    color: screen.color,
-    resolve: screen.hdr,
-    depth: screen.depth,
-    camera: view,
-    fills: [light],
-  });
+  const scene = passes
+    .create(root, {
+      color: screen.color,
+      resolve: screen.hdr,
+      depth: screen.depth,
+      camera: view,
+    })
+    .pipe(light.inject());
   scene.add(renderer);
   light.shadow.add(renderer);
   const glow = bloom.create(root, { source: screen.hdr });

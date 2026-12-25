@@ -77,19 +77,20 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     shadow: { extent: yard.reach * 2, size: 4096, filter: 9 },
   });
 
-  const scene = passes.create(root, {
-    color: screen.scene,
-    depth: screen.depth,
-    camera: view,
-    resolve: screen.hdr,
-    clearColor: [...HORIZON, 1],
-    fills: [light],
-  });
+  const scene = passes
+    .create(root, {
+      color: screen.scene,
+      depth: screen.depth,
+      camera: view,
+      resolve: screen.hdr,
+      clearColor: [...HORIZON, 1],
+    })
+    .pipe(light.inject());
 
   const skeletons = createHorde(root, pool, { models, count, radius, step: STEP });
   const fire = createFire(root, light, { rims: yard.rims, step: STEP });
 
-  const renderer = skeletons.horde.renderer({ cull: true, fills: [skeletons.poses] });
+  const renderer = skeletons.horde.renderer({ cull: true }).pipe(skeletons.poses.inject());
   const stone = yard.stone.renderer();
   const iron = yard.iron.renderer();
   scene.add(yard.ground.renderer(), stone, iron, renderer, night, ...fire.drawings);

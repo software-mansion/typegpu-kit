@@ -187,15 +187,16 @@ export async function createScene(
     camera: view,
     outputs: { normal: { target: screen.normal, ...ao.normal } },
   });
-  const scene = passes.create(root, {
-    color: screen.scene,
-    depth: screen.depth,
-    camera: view,
-    resolve: screen.hdr,
-    shared: [areas.shadow],
-    fills: [light],
-  });
-  const posed = () => people.renderer({ fills: [figures] });
+  const scene = passes
+    .create(root, {
+      color: screen.scene,
+      depth: screen.depth,
+      camera: view,
+      resolve: screen.hdr,
+      shared: [areas.shadow],
+    })
+    .pipe(light.inject());
+  const posed = () => people.renderer().pipe(figures.inject());
   areas.shadow.add(posed());
   early.add(posed(), room.renderer());
   scene.add(posed(), room.renderer());

@@ -104,13 +104,15 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     return environment.backdrop(direction) + environment.sunDisc(direction, sunShown.$);
   };
   // Beneath a drawing's own fills, so the backdrop reads the lighting and the environment
-  const scene = passes.create(root, {
-    color: screen.color,
-    resolve: screen.hdr,
-    depth: screen.depth,
-    camera: view,
-    fills: [light, sky],
-  });
+  const scene = passes
+    .create(root, {
+      color: screen.color,
+      resolve: screen.hdr,
+      depth: screen.depth,
+      camera: view,
+    })
+    .pipe(light.inject())
+    .pipe(sky.inject());
   const pool = meshPool.create(root, { capacity: 64 });
   const mobile = mobileOf(TOP);
   const pieces = instances.create(root, pool, { capacity: mobile.parts.length });

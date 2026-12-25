@@ -164,13 +164,14 @@ import { ao, lighting, passes } from '@typegpu/kit';
 const occlusion = ao.create(root, { camera: view, depth: early.depth });
 const light = lighting.create(root);
 
-const scene = passes.create(root, {
-  color: screen.hdr,
-  depth: screen.depth,
-  camera: view,
-  shared: [occlusion],
-  fills: [light],
-}); // placeholders: the sun, the lights, the shadow
+const scene = passes
+  .create(root, {
+    color: screen.hdr,
+    depth: screen.depth,
+    camera: view,
+    shared: [occlusion],
+  })
+  .pipe(light.inject()); // placeholders: the sun, the lights, the shadow
 ```
 
 You can now let any shader read any module, and swap what it reads without touching the shader. [Ambient occlusion](/kit/ao/) runs this scene in full, and [Write a module](/tutorials/write-a-module/) builds a module of your own.

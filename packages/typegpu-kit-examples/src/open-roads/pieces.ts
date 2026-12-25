@@ -142,6 +142,7 @@ export function createPieces(root: TgpuRoot, options: PiecesOptions) {
       from,
       start,
       draw(pass) {
+        pass.setIndexBuffer(pool.indices, 'uint32');
         for (const each of listedRows.groups) each.draw(pass);
       },
     };
@@ -176,76 +177,81 @@ export function createPieces(root: TgpuRoot, options: PiecesOptions) {
 
   const solidsOf = (source: Source) => {
     const listed = source.from.as('readonly');
-    return passes.drawing({
-      ...drawnFrom(pool),
-      label: source.label,
-      Vertex: Corner,
-      at: (vertexIndex, instanceIndex) => {
-        'use gpu';
-        const slot = source.lists.slot(pool.extra.draw(vertexIndex) - source.start, instanceIndex);
-        const row = listed.$[slot];
-        const v = meshPool.vertexAt(vertexIndex);
-        const fwd = row.forward;
-        const right = std.normalize(d.vec3f(fwd.z, 0, -fwd.x));
-        const up = std.cross(fwd, right);
-        const p = v.position * d.vec3f(row.across, row.up, row.across);
-        const world = right * p.x + up * p.y + fwd * p.z + row.position - row.moved * ago.$;
-        let shines = d.u32(SHINES.nothing);
-        if (row.model >= FIRST_CAR) shines = SHINES.headlights;
-        else if (row.model === model('lamp')) shines = SHINES.lamp;
-        else if (isBuilding(row.model)) shines = SHINES.windows;
-        const face = std.dot(std.round(v.normal.xz), d.vec2f(3, 1));
-        return Corner({
-          position: cameras.toClip(world),
-          world,
-          normal: right * v.normal.x + up * v.normal.y + fwd * v.normal.z,
-          color: paintedWith(pool.extra.paint(vertexIndex), row.tint),
-          at: v.position,
-          facing: v.normal,
-          shines,
-          seed: std.fract(d.f32(slot % 4096) * 0.618034) * 97 + face,
-        });
-      },
-      pixelOf: (c) => {
-        'use gpu';
-        const light = lit(
-          c.color.xyz,
-          c.color.w,
-          c.world,
-          std.normalize(c.normal),
-          std.exp(c.at.y * -2),
-        );
-        let shine = d.vec3f();
-        if (dusk.$ > 0) {
-          const wall = std.select(c.at.x, c.at.z, std.abs(c.facing.x) > std.abs(c.facing.z));
-          const panes = d.vec2f(wall, c.at.y - 0.3) * 7;
-          const soft = std.max(std.fwidth(panes), d.vec2f(1e-4));
-          const inside = std.saturate(
-            (d.vec2f(0.28, 0.3) - std.abs(std.fract(panes) - 0.5)) / soft + 0.5,
+    return passes
+      .drawing({
+        label: source.label,
+        primitive: { cullMode: 'back' },
+        Vertex: Corner,
+        at: (vertexIndex, instanceIndex) => {
+          'use gpu';
+          const slot = source.lists.slot(
+            pool.extra.draw(vertexIndex) - source.start,
+            instanceIndex,
           );
-          if (c.shines === SHINES.windows && std.abs(c.facing.y) < 0.3) {
-            randf.seed3(d.vec3f(std.floor(panes), c.seed));
-            const awake = d.f32(randf.sample() < 0.55);
-            const tone = std.mix(WARM, PALE, randf.sample() ** 4) * (0.6 + randf.sample());
-            if (c.color.z > c.color.x * 1.9) shine = tone * (0.12 + awake * 0.5);
-            else if (c.color.x < 0.1 && c.at.y < 0.3 && c.color.z < c.color.x * 1.6)
-              shine = WARM * 0.75;
-            else if (c.color.x > 0.45 && c.at.y > 0.08)
-              shine = tone * (inside.x * inside.y * awake * 1.5);
-          } else if (
-            c.shines === SHINES.headlights &&
-            std.abs(c.at.y - 0.06) < 0.025 &&
-            std.abs(c.facing.z) > 0.6
-          ) {
-            shine = std.select(d.vec3f(2.2, 0.132, 0.066), PALE * 3, c.facing.z > 0);
-          } else if (c.shines === SHINES.lamp && c.at.y > 0.55 && c.at.z < -0.05) {
-            shine = WARM * 6;
+          const row = listed.$[slot];
+          const v = meshPool.vertexAt(vertexIndex);
+          const fwd = row.forward;
+          const right = std.normalize(d.vec3f(fwd.z, 0, -fwd.x));
+          const up = std.cross(fwd, right);
+          const p = v.position * d.vec3f(row.across, row.up, row.across);
+          const world = right * p.x + up * p.y + fwd * p.z + row.position - row.moved * ago.$;
+          let shines = d.u32(SHINES.nothing);
+          if (row.model >= FIRST_CAR) shines = SHINES.headlights;
+          else if (row.model === model('lamp')) shines = SHINES.lamp;
+          else if (isBuilding(row.model)) shines = SHINES.windows;
+          const face = std.dot(std.round(v.normal.xz), d.vec2f(3, 1));
+          return Corner({
+            position: cameras.toClip(world),
+            world,
+            normal: right * v.normal.x + up * v.normal.y + fwd * v.normal.z,
+            color: paintedWith(pool.extra.paint(vertexIndex), row.tint),
+            at: v.position,
+            facing: v.normal,
+            shines,
+            seed: std.fract(d.f32(slot % 4096) * 0.618034) * 97 + face,
+          });
+        },
+        pixelOf: (c) => {
+          'use gpu';
+          const light = lit(
+            c.color.xyz,
+            c.color.w,
+            c.world,
+            std.normalize(c.normal),
+            std.exp(c.at.y * -2),
+          );
+          let shine = d.vec3f();
+          if (dusk.$ > 0) {
+            const wall = std.select(c.at.x, c.at.z, std.abs(c.facing.x) > std.abs(c.facing.z));
+            const panes = d.vec2f(wall, c.at.y - 0.3) * 7;
+            const soft = std.max(std.fwidth(panes), d.vec2f(1e-4));
+            const inside = std.saturate(
+              (d.vec2f(0.28, 0.3) - std.abs(std.fract(panes) - 0.5)) / soft + 0.5,
+            );
+            if (c.shines === SHINES.windows && std.abs(c.facing.y) < 0.3) {
+              randf.seed3(d.vec3f(std.floor(panes), c.seed));
+              const awake = d.f32(randf.sample() < 0.55);
+              const tone = std.mix(WARM, PALE, randf.sample() ** 4) * (0.6 + randf.sample());
+              if (c.color.z > c.color.x * 1.9) shine = tone * (0.12 + awake * 0.5);
+              else if (c.color.x < 0.1 && c.at.y < 0.3 && c.color.z < c.color.x * 1.6)
+                shine = WARM * 0.75;
+              else if (c.color.x > 0.45 && c.at.y > 0.08)
+                shine = tone * (inside.x * inside.y * awake * 1.5);
+            } else if (
+              c.shines === SHINES.headlights &&
+              std.abs(c.at.y - 0.06) < 0.025 &&
+              std.abs(c.facing.z) > 0.6
+            ) {
+              shine = std.select(d.vec3f(2.2, 0.132, 0.066), PALE * 3, c.facing.z > 0);
+            } else if (c.shines === SHINES.lamp && c.at.y > 0.55 && c.at.z < -0.05) {
+              shine = WARM * 6;
+            }
           }
-        }
-        return d.vec4f(light * shade.$ + shine * dusk.$, 1);
-      },
-      draw: source.draw,
-    });
+          return d.vec4f(light * shade.$ + shine * dusk.$, 1);
+        },
+        draw: source.draw,
+      })
+      .pipe(drawnFrom(pool));
   };
 
   return {

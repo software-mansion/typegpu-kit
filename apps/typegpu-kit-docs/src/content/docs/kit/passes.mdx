@@ -56,13 +56,14 @@ declare const light: lighting.Lighting, things: instances.Instances;
 import { passes, targets } from '@typegpu/kit';
 
 const screen = targets.create(root, surface, { hdr: targets.HDR, depth: targets.DEPTH });
-const scene = passes.create(root, {
-  color: screen.hdr,
-  clearColor: [0.02, 0.03, 0.05, 1],
-  depth: screen.depth,
-  camera: view,
-  fills: [light], // the light every drawing gets
-});
+const scene = passes
+  .create(root, {
+    color: screen.hdr,
+    clearColor: [0.02, 0.03, 0.05, 1],
+    depth: screen.depth,
+    camera: view,
+  })
+  .pipe(light.inject());
 scene.add(things.renderer());
 await scene.initAsync();
 

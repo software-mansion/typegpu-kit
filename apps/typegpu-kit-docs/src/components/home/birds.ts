@@ -401,26 +401,27 @@ export function birdsDrawing(
     });
   };
 
-  const drawing = passes.drawing({
-    label: 'birds',
-    Vertex: Corner,
-    at,
-    pixelOf: (corner) => {
-      'use gpu';
-      let normal = std.normalize(corner.normal);
-      if (std.dot(normal, shading.towardsSun()) < 0) normal = normal * -1;
-      const glow = std.saturate(lamps.settings.$.intensity) * corner.lamp;
-      const material = materials.glossy(std.mix(GREY, d.vec3f(0.05), glow), 0.7);
-      material.emission = LAMP * (glow * 1.3);
-      return d.vec4f(shading.shade(material, shading.pointAt(corner.world, normal)), 1);
-    },
-    flat: ['lamp'],
-    primitive: { cullMode: 'none' },
-    fills: [birds],
-    draw: (pass) => {
-      if (birds.span > 0) pass.draw(6, birds.span);
-    },
-  });
+  const drawing = passes
+    .drawing({
+      label: 'birds',
+      Vertex: Corner,
+      at,
+      pixelOf: (corner) => {
+        'use gpu';
+        let normal = std.normalize(corner.normal);
+        if (std.dot(normal, shading.towardsSun()) < 0) normal = normal * -1;
+        const glow = std.saturate(lamps.settings.$.intensity) * corner.lamp;
+        const material = materials.glossy(std.mix(GREY, d.vec3f(0.05), glow), 0.7);
+        material.emission = LAMP * (glow * 1.3);
+        return d.vec4f(shading.shade(material, shading.pointAt(corner.world, normal)), 1);
+      },
+      flat: ['lamp'],
+      primitive: { cullMode: 'none' },
+      draw: (pass) => {
+        if (birds.span > 0) pass.draw(6, birds.span);
+      },
+    })
+    .pipe(birds.inject());
   return { drawing, settings: look };
 }
 

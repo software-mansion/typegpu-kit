@@ -46,13 +46,14 @@ const prepass = passes.create(root, { depth: early.depth, camera: view });
 const occlusion = ao.create(root, { camera: view, depth: early.depth });
 
 const light = lighting.create(root);
-const scene = passes.create(root, {
-  color: screen.hdr,
-  depth: screen.depth,
-  camera: view,
-  shared: [occlusion],
-  fills: [light],
-});
+const scene = passes
+  .create(root, {
+    color: screen.hdr,
+    depth: screen.depth,
+    camera: view,
+    shared: [occlusion],
+  })
+  .pipe(light.inject());
 prepass.add(floor);
 scene.add(floor);
 

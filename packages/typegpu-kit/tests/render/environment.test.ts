@@ -74,12 +74,13 @@ describe('environment', () => {
       hdr: { format: 'rgba16float' },
       depth: { format: 'depth24plus' },
     });
-    const scene = passes.create(root, {
-      color: screen.hdr,
-      depth: screen.depth,
-      camera: view,
-      fills: [light],
-    });
+    const scene = passes
+      .create(root, {
+        color: screen.hdr,
+        depth: screen.depth,
+        camera: view,
+      })
+      .pipe(light.inject());
     scene.add(sky.background());
     const encoder = root.createCommandEncoder();
     scene.record(encoder);

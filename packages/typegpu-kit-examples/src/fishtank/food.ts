@@ -175,14 +175,15 @@ export function createFood(root: TgpuRoot, options: FoodOptions) {
     return d.vec4f(COLOR * light * air.through + air.added, 1);
   };
 
-  const drawing = passes.drawing({
-    Vertex: Corner,
-    at,
-    pixelOf,
-    primitive: { cullMode: 'back' },
-    fills: [options.water],
-    draw: (pass) => live.groups[0].draw(pass),
-  });
+  const drawing = passes
+    .drawing({
+      Vertex: Corner,
+      at,
+      pixelOf,
+      primitive: { cullMode: 'back' },
+      draw: (pass) => live.groups[0].draw(pass),
+    })
+    .pipe(options.water.inject());
 
   return {
     table: pellets,

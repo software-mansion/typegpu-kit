@@ -119,13 +119,18 @@ describe('poses', () => {
     // A lighting of its own: a description compiles every drawing added to it, again.
     const unposed = lighting.create(root, { shadow: {} });
     await expect(
-      compiled(root, view, unposed, walkers.renderer({ fills: [unposed] })),
+      compiled(root, view, unposed, walkers.renderer().pipe(unposed.inject())),
     ).rejects.toThrow(
       'The pipeline is missing a fill for the poses. Create it from `root.pipe(figures.inject())`, where `figures` is a `poses.create`.',
     );
 
     const shaders = log.shaders.length;
-    await compiled(root, view, light, walkers.renderer({ fills: [light, figures] }));
+    await compiled(
+      root,
+      view,
+      light,
+      walkers.renderer().pipe(light.inject()).pipe(figures.inject()),
+    );
     const made = log.shaders.slice(shaders);
     const color = made.find((code) => code.includes('@fragment'))!;
     const shadow = made.find((code) => !code.includes('@fragment'))!;

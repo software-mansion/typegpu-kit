@@ -114,9 +114,7 @@ export function createIsle(
   const intensity = lights.fields.intensity;
   const burning = root.createUniform(d.f32);
 
-  const renderer = pieces.renderer({
-    fills: [(cfg) => cfg.with(clock, time).with(lamps, burning)],
-  });
+  const renderer = pieces.renderer().pipe((cfg) => cfg.with(clock, time).with(lamps, burning));
 
   let lit = 0;
 

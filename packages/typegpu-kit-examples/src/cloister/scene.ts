@@ -163,14 +163,15 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     depth: screen.depth,
     camera: view,
   });
-  const scene = passes.create(root, {
-    camera: view,
-    color: screen.hdr,
-    depth: screen.depth,
-    motion: screen.motion,
-    jitter: aa.jitter,
-    fills: [light],
-  });
+  const scene = passes
+    .create(root, {
+      camera: view,
+      color: screen.hdr,
+      depth: screen.depth,
+      motion: screen.motion,
+      jitter: aa.jitter,
+    })
+    .pipe(light.inject());
 
   const lookValues = () => ({
     baked: values.occlusion === 'off' ? 0 : 1,
@@ -178,8 +179,8 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   });
   const showing = root.createUniform(Shown, lookValues());
   const show: Inject = (cfg) => cfg.with(shown, showing);
-  const stone = walls.renderer({ fills: [show] });
-  scene.add(stone, glass.renderer({ fills: [show] }), environment.background(sky));
+  const stone = walls.renderer().pipe(show);
+  scene.add(stone, glass.renderer().pipe(show), environment.background(sky));
   light.pointShadow.add(stone);
 
   const glow = bloom.create(root, { source: aa, settings: BLOOM });

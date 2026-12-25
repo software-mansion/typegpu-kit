@@ -207,13 +207,14 @@ export function createMarch(
     return nearest;
   };
 
-  const marching = passes.create(root, {
-    camera: view,
-    color: reduced.hdr,
-    outputs: { nearest: { target: reduced.nearest } },
-    shared: [depth],
-    fills: [light],
-  });
+  const marching = passes
+    .create(root, {
+      camera: view,
+      color: reduced.hdr,
+      outputs: { nearest: { target: reduced.nearest } },
+      shared: [depth],
+    })
+    .pipe(light.inject());
   const compositing = passes.create(root, {
     camera: view,
     color: output.hdr,

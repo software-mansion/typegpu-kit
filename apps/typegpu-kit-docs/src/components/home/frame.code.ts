@@ -135,10 +135,10 @@ export function createFrame(root: TgpuRoot, screen: Screen, view: cameras.View, 
 
   // #region normals
   const scene = passes.create(root, {
-    color: screen.hdr, depth: screen.depth, camera: view, fills: [light], shared: [light.shadow],
+    color: screen.hdr, depth: screen.depth, camera: view, shared: [light.shadow],
     outputs: { normals: { target: screen.normals, ...normals } },
     clearColor: [0.01, 0.011, 0.013, 1], label: 'scene',
-  });
+  }).pipe(light.inject());
   const ground = groundDrawing(30);
   const chevrons = birdsDrawing(root, birds, lamps, { length: knob.length });
   scene.add(ground, chevrons.drawing);

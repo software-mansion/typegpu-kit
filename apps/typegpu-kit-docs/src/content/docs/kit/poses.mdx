@@ -41,7 +41,7 @@ const Guard = instances.define('Guard', {
 });
 
 const guards = instances.create(root, pool, { kind: Guard, capacity: 64 });
-const renderer = guards.renderer({ fills: [figures] });
+const renderer = guards.renderer().pipe(figures.inject());
 scene.add(renderer);
 light.shadow.add(renderer);
 

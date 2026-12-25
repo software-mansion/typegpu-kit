@@ -182,15 +182,16 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     enabled: () => values.taa,
   });
   // Beneath a drawing's own fills, so the ground shades with the market's lighting
-  const scene = passes.create(root, {
-    color: screen.hdr,
-    depth: screen.depth,
-    camera: view,
-    motion: screen.motion,
-    jitter: aa.jitter,
-    shared: [light.pointShadow.part],
-    fills: [light],
-  });
+  const scene = passes
+    .create(root, {
+      color: screen.hdr,
+      depth: screen.depth,
+      camera: view,
+      motion: screen.motion,
+      jitter: aa.jitter,
+      shared: [light.pointShadow.part],
+    })
+    .pipe(light.inject());
 
   const time = root.createUniform(d.f32);
   const market = createStalls(root, options.models);

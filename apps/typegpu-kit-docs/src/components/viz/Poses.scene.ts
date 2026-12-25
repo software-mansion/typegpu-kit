@@ -97,7 +97,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Ski
   const { view, final } = stage;
   const scene = stage.lit(light);
 
-  const posed = fighters.renderer({ fills: [figures] });
+  const posed = fighters.renderer().pipe(figures.inject());
   scene.add(floor.renderer(), posed);
   light.shadow.add(posed);
 

@@ -1,6 +1,5 @@
 import { cameras, history, passes, type Frame } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
-import type { Inject } from '@typegpu/kit/inject';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 
 /** Nodes along each side of the lattice, a unit apart. */
@@ -75,15 +74,13 @@ const pixelOf = (corner: Point) => {
   return d.vec4f(STEEL * (0.06 + light) + EMBER * glow, 1);
 };
 
-const turnedBy = (fill: Inject) =>
-  passes.drawing({
-    Vertex: Corner,
-    at,
-    pixelOf,
-    primitive: { cullMode: 'back' },
-    fills: [fill],
-    draw: (pass) => pass.draw(beam.vertexCount, BEAMS),
-  });
+const beams = passes.drawing({
+  Vertex: Corner,
+  at,
+  pixelOf,
+  primitive: { cullMode: 'back' },
+  draw: (pass) => pass.draw(beam.vertexCount, BEAMS),
+});
 
 /**
  * Draws a rotating lattice into scene passes. Rotation uses history so last-frame vertex
@@ -95,12 +92,12 @@ export function createLattice(root: TgpuRoot) {
   let shown = 0;
 
   return {
-    drawing: turnedBy((cfg) => cfg.with(turn, history.temporal(now, before))),
+    drawing: beams.pipe((cfg) => cfg.with(turn, history.temporal(now, before))),
     /**
      * The same beams using a plain rotation uniform, so motion vectors contain only camera
      * motion.
      */
-    plain: turnedBy((cfg) => cfg.with(turn, now)),
+    plain: beams.pipe((cfg) => cfg.with(turn, now)),
     /** Turns the lattice to `angle` this frame. */
     turn(angle: number, frame: Frame) {
       now.write(angle);

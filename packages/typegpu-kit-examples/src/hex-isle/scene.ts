@@ -80,14 +80,15 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   });
   const light = lighting.create(root, { points: { table: houses }, shadow: { extent: 26 } });
   // `daylight` updates the horizon clear colour in place
-  const scene = passes.create(root, {
-    camera: view,
-    color: screen.color,
-    depth: screen.depth,
-    resolve: screen.hdr,
-    clearColor: sky.horizon,
-    fills: [light],
-  });
+  const scene = passes
+    .create(root, {
+      camera: view,
+      color: screen.color,
+      depth: screen.depth,
+      resolve: screen.hdr,
+      clearColor: sky.horizon,
+    })
+    .pipe(light.inject());
 
   const isle = createIsle(root, houses, time, options.models);
   scene.add(isle.renderer);

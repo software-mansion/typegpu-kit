@@ -1,5 +1,5 @@
 import { history, type meshPool } from '@typegpu/kit';
-import type { Fill } from '@typegpu/kit/inject';
+import type { Inject } from '@typegpu/kit/inject';
 import { d, std, tgpu } from 'typegpu';
 import { GROUND } from './rules.ts';
 import { MODELS, type ModelName } from './tiles.ts';
@@ -9,11 +9,11 @@ export type Pool = meshPool.MeshPool<{ draw: d.U32; paint: d.U32 }>;
 /** 0, or 1 where a pass asks where a vertex was last frame. */
 export const ago = tgpu.accessor(d.f32);
 
-export const drawnFrom = (pool: Pool) => ({
-  primitive: { cullMode: 'back' } as const,
-  fills: [pool, (cfg) => cfg.with(ago, history.temporal(0, 1))] as readonly Fill[],
-  indices: pool.indices,
-});
+/** Fills the pool's vertices and, for motion, `ago`. */
+export const drawnFrom =
+  (pool: Pool): Inject =>
+  (cfg) =>
+    cfg.pipe(pool.inject()).with(ago, history.temporal(0, 1));
 
 export const modelOf = (name: ModelName) => MODELS.indexOf(name);
 /** Compile-time model index lookup for shaders. */

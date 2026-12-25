@@ -36,12 +36,13 @@ const light = lighting.create(root, { shading: { ambient: sky.ambient } });
 const day = sky.add(tgpu.fn(environment.daylight).pipe(light.inject()));
 await sky.initAsync();
 
-const scene = passes.create(root, {
-  color: screen.hdr,
-  depth: screen.depth,
-  camera: view,
-  fills: [light],
-});
+const scene = passes
+  .create(root, {
+    color: screen.hdr,
+    depth: screen.depth,
+    camera: view,
+  })
+  .pipe(light.inject());
 scene.add(sky.background()); // after the opaque drawings
 
 sky.bake(frame, day); // in the first frame

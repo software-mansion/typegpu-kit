@@ -80,14 +80,15 @@ export function createLook(
     camera: view,
     enabled: () => stages.taa,
   });
-  const scene = passes.create(root, {
-    color: screen.hdr,
-    depth: screen.depth,
-    camera: view,
-    fills: [light],
-    jitter: aa.jitter,
-    shared: [occlusion],
-  });
+  const scene = passes
+    .create(root, {
+      color: screen.hdr,
+      depth: screen.depth,
+      camera: view,
+      jitter: aa.jitter,
+      shared: [occlusion],
+    })
+    .pipe(light.inject());
   const glow = bloom.create(root, { source: aa, enabled: () => stages.bloom });
   const final = finish.create(root, {
     format: surface.format,

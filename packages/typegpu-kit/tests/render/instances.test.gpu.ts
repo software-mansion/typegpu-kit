@@ -150,7 +150,7 @@ const drawOne = (
     addedTo(
       root,
       orthographic(root),
-      renderer ?? things.renderer({ fills: [lighting.create(root, { settings: dark })] }),
+      renderer ?? things.renderer().pipe(lighting.create(root, { settings: dark }).inject()),
     ),
     before,
   );
@@ -216,7 +216,7 @@ it.each([false, true])(
   async (firstInstance) => {
     const root = await gpuRoot({ features: firstInstance ? FIRST_INSTANCE : [] });
     const { things, filled, lit, light } = filledRow(root);
-    const renderer = things.renderer({ cull: true, fills: [light] });
+    const renderer = things.renderer({ cull: true }).pipe(light.inject());
     const [drawn] = addedTo(root, orthographic(root), renderer);
     // The draw records each indirect draw reads, by buffer and byte offset
     const records: [TgpuBuffer<d.AnyWgslData>, number][] = [];
@@ -280,8 +280,8 @@ it('lists a caster inside the fade band exactly once, handing over at the callba
   };
   const light = lighting.create(root, { shadow: { size: 64, extent: 8 } });
   const renderers = [
-    near.renderer({ cull: true, to: handoff, fade: 2, eye: view, fills: [light] }),
-    far.renderer({ cull: true, from: handoff, fade: 2, eye: view, fills: [light] }),
+    near.renderer({ cull: true, to: handoff, fade: 2, eye: view }).pipe(light.inject()),
+    far.renderer({ cull: true, from: handoff, fade: 2, eye: view }).pipe(light.inject()),
   ];
   renderers.forEach((renderer) => light.shadow.add(renderer));
   const cull = async () => {
@@ -457,7 +457,7 @@ it('bends normals by a normal texture, +x along u and +y up the image, as far as
     });
     const things = instances.create(root, pool, { capacity: 1024 });
     things.add(model);
-    const [r] = (await drawOne(root, things, things.renderer({ fills: [light] }))())(0, 0);
+    const [r] = (await drawOne(root, things, things.renderer().pipe(light.inject()))())(0, 0);
     expect(Math.abs(r! - expected), `${towards} × ${sign}, ${normalScale}`).toBeLessThanOrEqual(2);
   }
   root.destroy();
@@ -549,7 +549,7 @@ it.each(FEATURES)(
     const box = pool.add(meshes.box());
     const light = lighting.create(root, { settings: dark });
     const things = instances.create(root, pool, { capacity: 8 });
-    const [drawn] = addedTo(root, orthographic(root), things.renderer({ fills: [light] }));
+    const [drawn] = addedTo(root, orthographic(root), things.renderer().pipe(light.inject()));
 
     // A bundle records the meshes in use, so the ball and the box are added before it; the box's
     // rows start after the ball's.
@@ -669,8 +669,8 @@ it.each([
       addedTo(
         root,
         orthographic(root),
-        solid.renderer({ fills: [light] }),
-        film.renderer({ ...blend, fills: [light] }),
+        solid.renderer().pipe(light.inject()),
+        film.renderer({ ...blend }).pipe(light.inject()),
       ),
     )();
     expect(at(0, 0.8)).toEqual([...[...behind].map((c) => c * 255), 255]);
@@ -696,7 +696,7 @@ it('shadows what is behind a caster from the sun, inside the square it follows',
   // from -0.5 to 0.5.
   const things = instances.create(root, pool, { capacity: 1024 });
   wallAndBox(things, pool.add(meshes.box()));
-  const renderer = things.renderer({ fills: [light] });
+  const renderer = things.renderer().pipe(light.inject());
   light.shadow.add(renderer);
   const draw = drawOne(root, things, renderer, (frame) => light.shadow.record(frame.encoder));
   const shadowed = async () => (await draw())(-1.5, 0)[0] === 0;
@@ -738,7 +738,7 @@ it.each(FEATURES)(
     const view = orthographic(root);
     const [plain, culled] = await Promise.all(
       [false, true].map(async (cull) => {
-        const renderer = things.renderer({ cull, fills: [light] });
+        const renderer = things.renderer({ cull }).pipe(light.inject());
         light.shadow.add(renderer);
         const draw = drawer(root, [things], addedTo(root, view, renderer), (frame) => {
           if (cull) culling(renderer)(frame);
@@ -842,14 +842,13 @@ it.each([
       .createBuffer(d.arrayOf(d.vec3f, 2), [d.vec3f(-1.2, 0, 0), d.vec3f(1.2, 0, 0)])
       .$usage('storage');
     const markers = instances.create(root, pool, { kind: Marker, capacity: 4 });
-    const renderer = markers.renderer({
-      shade: unlit,
-      cull,
-      fills: [
-        lighting.create(root, { settings: dark }),
-        (cfg) => cfg.with(spots, where.as('readonly')),
-      ],
-    });
+    const renderer = markers
+      .renderer({
+        shade: unlit,
+        cull,
+      })
+      .pipe(lighting.create(root, { settings: dark }).inject())
+      .pipe((cfg) => cfg.with(spots, where.as('readonly')));
     const draw = drawOne(root, markers, renderer, cull ? culling(renderer) : undefined);
 
     // Their own position fields say the origin; the buffer says where they are.

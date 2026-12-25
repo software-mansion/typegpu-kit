@@ -272,7 +272,7 @@ export interface Lines extends Disposable {
    */
   write(line: number, positions: ArrayLike<number>, options?: WriteOptions): void;
   /** Draws the `shown` lines in one draw when added to a pass. */
-  readonly drawing: passes.Drawing<d.Infer<typeof Corner>>;
+  readonly drawing: passes.Fillable<d.Infer<typeof Corner>>;
   /** Destroys the point, count and index buffers. */
   destroy(): void;
 }
@@ -771,24 +771,25 @@ export function create(root: TgpuRoot, options: Options): Lines {
   const total = indices.length;
   let shown = capacity;
 
-  const drawing = passes.drawing({
-    label,
-    Vertex: Corner,
-    at,
-    pixelOf,
-    linear: ['segment', 'rim'],
-    flat: ['radii'],
-    ...(blend === 'opaque'
-      ? { alphaToCoverage: true }
-      : { blend: typeof blend === 'string' ? pipelines.blend[blend] : blend }),
-    fills: [drawn],
-    indices: indexBuffer,
-    draw(pass) {
-      if (draws) draws.draw(pass);
-      else if (list) pass.drawIndexed(total, list.capacity);
-      else if (shown > 0) pass.drawIndexed(total, shown * segments);
-    },
-  });
+  const drawing = passes
+    .drawing({
+      label,
+      Vertex: Corner,
+      at,
+      pixelOf,
+      linear: ['segment', 'rim'],
+      flat: ['radii'],
+      ...(blend === 'opaque'
+        ? { alphaToCoverage: true }
+        : { blend: typeof blend === 'string' ? pipelines.blend[blend] : blend }),
+      draw(pass) {
+        pass.setIndexBuffer(indexBuffer, 'uint32');
+        if (draws) draws.draw(pass);
+        else if (list) pass.drawIndexed(total, list.capacity);
+        else if (shown > 0) pass.drawIndexed(total, shown * segments);
+      },
+    })
+    .pipe(drawn);
 
   const queue = root.device.queue;
   // Made on the first write, so a set whose points come from kernels or `point` stages nothing

@@ -170,13 +170,14 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     shadow: { eye: view, ...SHADOW },
   });
   // The land, the scenery, the horses and the sky read the lighting from beneath
-  const scene = passes.create(root, {
-    color: screen.scene,
-    depth: screen.depth,
-    camera: view,
-    resolve: screen.hdr,
-    fills: [light],
-  });
+  const scene = passes
+    .create(root, {
+      color: screen.scene,
+      depth: screen.depth,
+      camera: view,
+      resolve: screen.hdr,
+    })
+    .pipe(light.inject());
   const land = createLand(root);
   const pool = meshPool.create(
     root,

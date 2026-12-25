@@ -88,14 +88,15 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     },
     shadow: { extent: 60 },
   });
-  const scene = passes.create(root, {
-    color: screen.scene,
-    depth: screen.depth,
-    camera: view,
-    resolve: screen.hdr,
-    clearColor: [...HAZE, 1],
-    fills: [light],
-  });
+  const scene = passes
+    .create(root, {
+      color: screen.scene,
+      depth: screen.depth,
+      camera: view,
+      resolve: screen.hdr,
+      clearColor: [...HAZE, 1],
+    })
+    .pipe(light.inject());
 
   const plain = meshes.plane({ width: GROUND_SIDE, depth: GROUND_SIDE });
   const pool = meshPool.create(
@@ -141,7 +142,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   const instanceSets = [groundSet, things, ...cards];
 
   // The ground casts no shadow, and nothing below it receives one
-  const ground = groundSet.renderer({ fills: [gravel] });
+  const ground = groundSet.renderer().pipe(gravel.inject());
 
   /** The renderers a frame culls and shadows, and what it shows. */
   const drawList = (renderers: readonly instances.Renderer[]) => {
@@ -158,7 +159,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
 
   /** Adds a card renderer per model reading its atlas by `sampling`. */
   const readAs = (sampling: impostors.Sampling) =>
-    cards.map((set, i) => set.renderer({ ...far, fills: [atlases[i].inject(sampling)] }));
+    cards.map((set, i) => set.renderer({ ...far }).pipe(atlases[i].inject(sampling)));
 
   const glow = bloom.create(root, { source: screen.hdr });
   const final = finish.create(root, {

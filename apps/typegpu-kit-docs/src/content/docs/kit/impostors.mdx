@@ -46,7 +46,7 @@ loading.submit();
 const oaks = instances.create(root, pool, { kind: impostors.Impostor, capacity: 20_000 });
 oaks.add(card, { position: [12, 0, -40], scale: 1.2, roughness: 0.9 });
 
-const renderer = oaks.renderer({ fills: [atlas] });
+const renderer = oaks.renderer().pipe(atlas.inject());
 scene.add(renderer);
 light.shadow.add(renderer);
 ```

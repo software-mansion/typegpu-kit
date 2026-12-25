@@ -95,12 +95,13 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     },
     shadow: { center: [-3, 4, -2.5], extent: 44, size: 2048, filter: 4, lift: 0.5 },
   });
-  const scene = passes.create(root, {
-    camera: view,
-    color: screen.hdr,
-    depth: screen.depth,
-    fills: [light],
-  });
+  const scene = passes
+    .create(root, {
+      camera: view,
+      color: screen.hdr,
+      depth: screen.depth,
+    })
+    .pipe(light.inject());
   const arcade = createArcade(root, options.model);
   const renderer = arcade.set.renderer();
   scene.add(renderer, environment.background(sky));

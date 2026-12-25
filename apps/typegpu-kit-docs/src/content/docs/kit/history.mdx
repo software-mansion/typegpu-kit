@@ -113,13 +113,14 @@ const at = (vertexIndex: number, _instanceIndex: number) => {
   const world = d.vec3f(std.cos(angle), std.sin(angle), 0);
   return Corner({ position: cameras.toClip(world) });
 };
-const spinner = passes.drawing({
-  Vertex: Corner,
-  at,
-  pixelOf,
-  fills: [(cfg) => cfg.with(turn, history.temporal(now, before))],
-  draw: (pass) => pass.draw(3),
-});
+const spinner = passes
+  .drawing({
+    Vertex: Corner,
+    at,
+    pixelOf,
+    draw: (pass) => pass.draw(3),
+  })
+  .pipe((cfg) => cfg.with(turn, history.temporal(now, before)));
 scene.add(spinner);
 
 // Each frame, before the pass that draws it

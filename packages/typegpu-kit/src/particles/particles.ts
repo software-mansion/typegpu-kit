@@ -562,19 +562,19 @@ export function sprites<S extends Schema>(
       return root.createBindGroup(softLayout, { depth: deep.createView(d.textureDepth2d()) });
     });
 
-  return passes.drawing({
+  const drawing = passes.drawing({
     label: options.label ?? 'particles',
     Vertex: Corner,
     at,
     pixelOf: soft ? softPixelOf : pixelOf,
     blend: typeof blend === 'string' ? pipelines.blend[blend] : blend,
     primitive: { topology: 'triangle-strip' },
-    ...(camera && { fills: [camera] }),
     draw(pass) {
       if (softGroup) pass.setBindGroup(softGroup(soft.depth.output));
       draws.draw(pass);
     },
   });
+  return camera ? drawing.pipe(camera.inject()) : drawing;
 }
 
 /**

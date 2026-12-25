@@ -65,13 +65,14 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     shading: { fog: aerial },
     shadow: { extent: 80 },
   });
-  const scene = passes.create(root, {
-    camera: view,
-    color: screen.scene,
-    depth: screen.depth,
-    resolve: screen.hdr,
-    fills: [light],
-  });
+  const scene = passes
+    .create(root, {
+      camera: view,
+      color: screen.scene,
+      depth: screen.depth,
+      resolve: screen.hdr,
+    })
+    .pipe(light.inject());
 
   const pool = meshPool.create(root, { capacity: 4 });
   const ground = createGround(root, pool, { size: PLAIN });
@@ -84,8 +85,8 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   const gusts: Inject = (cfg) => cfg.with(drift, blown);
 
   const values = { cull: true, wind: 1 };
-  const culling = things.renderer({ cull: true, fills: [gusts] });
-  const plain = things.renderer({ fills: [gusts] });
+  const culling = things.renderer({ cull: true }).pipe(gusts);
+  const plain = things.renderer().pipe(gusts);
   // The sky fills what the ground and the trees leave
   const floor = ground.renderer();
   const culled = { shown: [floor, culling, sky], cast: [culling] };

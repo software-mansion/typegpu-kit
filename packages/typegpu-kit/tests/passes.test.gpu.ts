@@ -92,25 +92,26 @@ it('writes motion from last frame’s camera and instances, without the jitter',
       this.shown = this.at;
     },
   };
-  const meshes = passes.drawing({
-    Vertex,
-    at: (vertexIndex, instanceIndex) => {
-      'use gpu';
-      const corners = [
-        d.vec3f(-0.25, -0.25, 0.5),
-        d.vec3f(0.25, -0.25, 0.5),
-        d.vec3f(0, 0.25, 0.5),
-      ];
-      const world = corners[vertexIndex] + offsets.$[instanceIndex];
-      return Vertex({ position: cameras.toClip(world), id: instanceIndex + 1 });
-    },
-    pixelOf: () => {
-      'use gpu';
-      return d.vec4f(0.5, 0.5, 0.5, 1);
-    },
-    fills: [(cfg) => cfg.with(offsets, history.temporal(now, before))],
-    draw: (into) => into.draw(3, 2),
-  });
+  const meshes = passes
+    .drawing({
+      Vertex,
+      at: (vertexIndex, instanceIndex) => {
+        'use gpu';
+        const corners = [
+          d.vec3f(-0.25, -0.25, 0.5),
+          d.vec3f(0.25, -0.25, 0.5),
+          d.vec3f(0, 0.25, 0.5),
+        ];
+        const world = corners[vertexIndex] + offsets.$[instanceIndex];
+        return Vertex({ position: cameras.toClip(world), id: instanceIndex + 1 });
+      },
+      pixelOf: () => {
+        'use gpu';
+        return d.vec4f(0.5, 0.5, 0.5, 1);
+      },
+      draw: (into) => into.draw(3, 2),
+    })
+    .pipe((cfg) => cfg.with(offsets, history.temporal(now, before)));
   const glow = passes.drawing({
     ...passes.fullScreen,
     pixelOf: () => {

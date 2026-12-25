@@ -268,13 +268,14 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Spl
   );
 
   const scenePass = own(
-    passes.create(root, {
-      label: 'splat-world',
-      camera: view,
-      color: screen.hdr,
-      depth: screen.depth,
-      fills: [(cfg) => cfg.with(effectUniform, fxUni)],
-    }),
+    passes
+      .create(root, {
+        label: 'splat-world',
+        camera: view,
+        color: screen.hdr,
+        depth: screen.depth,
+      })
+      .pipe((cfg) => cfg.with(effectUniform, fxUni)),
   );
   const sky = environment.background(tgpu.fn([d.vec3f], d.vec3f)(daylightSky));
   scenePass.add(sky, world.drawing);

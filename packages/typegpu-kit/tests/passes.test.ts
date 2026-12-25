@@ -157,7 +157,7 @@ describe('the pipelines a pass builds', () => {
     const shadow = tgpu.resolve([passes.create(root, { depth }).pipeline(sprite)]);
     expect(shadow).toContain('discard;');
 
-    const pass = passes.create(root, { color, fills: [(cfg) => cfg.with(lit, 2)] });
+    const pass = passes.create(root, { color }).pipe((cfg) => cfg.with(lit, 2));
     const wgsl = tgpu.resolve([pass.pipeline(sprite)]);
     const fragment = wgsl.slice(wgsl.indexOf('@fragment'));
     expect(fragment.indexOf('discard;')).toBeLessThan(fragment.indexOf('pixelOf('));
@@ -237,25 +237,30 @@ describe('the drawings of a pass', () => {
     expect(log.counts()).toEqual(counts);
   });
 
-  it('fills camera, pass and drawing in that order, the last one winning', () => {
-    const { root } = recordingRoot();
+  it('fills camera, pass and drawing in the order piped, the last one winning', async () => {
+    const { root, log } = recordingRoot();
     const { color } = targets.create(root, size, { color: targets.HDR });
-    const values = [0, 1, 2].map(() => tgpu.accessor(d.f32));
-    const [a, b, c] = values as [(typeof values)[0], (typeof values)[0], (typeof values)[0]];
-    const pass = passes.create(root, {
-      color,
-      camera: { inject: () => (cfg) => cfg.with(a, 1).with(b, 1).with(c, 1) },
-      fills: [(cfg) => cfg.with(b, 2).with(c, 2)],
-    });
-    const pipeline = pass.pipeline({
-      ...flat,
-      pixelOf: () => {
-        'use gpu';
-        return d.vec4f(a.$, b.$, c.$, 0);
-      },
-      fills: [(cfg) => cfg.with(c, 3)],
-    });
-    expect(tgpu.resolve([pipeline])).toContain('vec4f(1, 2, 3, 0)');
+    const [a, b, c, e] = [tgpu.slot(0), tgpu.slot(0), tgpu.slot(0), tgpu.slot(0)];
+    const pass = passes
+      .create(root, {
+        color,
+        camera: { inject: () => (cfg) => cfg.with(a, 1).with(b, 1).with(c, 1).with(e, 1) },
+      })
+      .pipe((cfg) => cfg.with(b, 9).with(c, 2).with(e, 2))
+      .pipe((cfg) => cfg.with(b, 2));
+    const filled = passes
+      .drawing({
+        ...flat,
+        pixelOf: () => {
+          'use gpu';
+          return d.vec4f(a.$, b.$, c.$, e.$);
+        },
+      })
+      .pipe((cfg) => cfg.with(c, 3).with(e, 9))
+      .pipe((cfg) => cfg.with(e, 4));
+    pass.add(filled);
+    await pass.initAsync();
+    expect(log.shaders.join()).toContain('vec4f(1, 2, 3, 4)');
   });
 
   it('keeps a scoped compile limit through late additions', async () => {

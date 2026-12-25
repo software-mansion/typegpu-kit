@@ -48,12 +48,13 @@ declare const things: ReturnType<typeof instances.create>;
 const screen = targets.create(root, surface, { hdr: targets.HDR, depth: targets.DEPTH });
 const light = lighting.create(root, { shadow: { extent: 9 } });
 // ---cut---
-const scene = passes.create(root, {
-  color: screen.hdr,
-  depth: screen.depth,
-  camera: view,
-  fills: [light],
-}); // lit by this light
+const scene = passes
+  .create(root, {
+    color: screen.hdr,
+    depth: screen.depth,
+    camera: view,
+  })
+  .pipe(light.inject()); // lit by this light
 
 const boxes = things.renderer(); // a drawing
 scene.add(boxes); // draw the boxes here
@@ -75,7 +76,7 @@ import type { Surface } from '@typegpu/kit';
 declare const root: TgpuRoot, surface: Surface, view: cameras.View, frame: Frame;
 declare const boxes: ReturnType<ReturnType<typeof instances.create>['renderer']>;
 const light = lighting.create(root, { shadow: { extent: 9 } });
-const scene = passes.create(root, { color: surface, camera: view, fills: [light] });
+const scene = passes.create(root, { color: surface, camera: view }).pipe(light.inject());
 scene.add(boxes);
 // ---cut---
 light.shadow.add(boxes); // the same drawing, through the sun's eyes
@@ -99,12 +100,13 @@ import { passes, targets } from '@typegpu/kit';
 
 const screen = targets.create(root, surface, { hdr: targets.HDR, depth: targets.DEPTH });
 const light = lighting.create(root, { shadow: { extent: 9 } });
-const scene = passes.create(root, {
-  color: screen.hdr,
-  depth: screen.depth,
-  camera: view,
-  fills: [light],
-});
+const scene = passes
+  .create(root, {
+    color: screen.hdr,
+    depth: screen.depth,
+    camera: view,
+  })
+  .pipe(light.inject());
 
 const renderer = things.renderer(); // a drawing
 scene.add(renderer); // colour and depth, seen by the camera

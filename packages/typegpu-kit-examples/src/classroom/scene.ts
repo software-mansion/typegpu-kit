@@ -185,14 +185,16 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       .with(daylight, dayMap.createView(d.texture2d(d.f32)))
       .with(lampLight, lampMap.createView(d.texture2d(d.f32)))
       .with(lightmapFiltering, () => filtering.$);
-  const scene = passes.create(root, {
-    camera: view,
-    color: screen.hdr,
-    depth: screen.depth,
-    motion: screen.motion,
-    jitter: aa.jitter,
-    fills: [light, baked],
-  });
+  const scene = passes
+    .create(root, {
+      camera: view,
+      color: screen.hdr,
+      depth: screen.depth,
+      motion: screen.motion,
+      jitter: aa.jitter,
+    })
+    .pipe(light.inject())
+    .pipe(baked);
 
   const sim = clock.fixedStep({ step: STEP });
   const dust = createAir(root, {

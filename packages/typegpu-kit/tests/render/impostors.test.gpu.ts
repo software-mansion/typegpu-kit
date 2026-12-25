@@ -125,9 +125,9 @@ async function scene(features: GPUFeatureName[], sampling: impostors.Sampling) {
 
   const drawn = described(root, view);
   const sets = [floor, solid, cards];
-  const grounds = floor.renderer({ fills: [light] });
-  const asMeshes = solid.renderer({ fills: [light] });
-  const asCards = cards.renderer({ fills: [light, atlas.inject(sampling)] });
+  const grounds = floor.renderer().pipe(light.inject());
+  const asMeshes = solid.renderer().pipe(light.inject());
+  const asCards = cards.renderer().pipe(light.inject()).pipe(atlas.inject(sampling));
 
   return {
     root,
@@ -250,8 +250,8 @@ it('captures every pose phase beyond the bound mesh’s box, preserving each and
     position: [3, 0, 10],
   });
   const into = described(root, view);
-  const asMesh = solid.renderer({ fills: [light, figures] });
-  const asCard = cards.renderer({ fills: [light, atlas.inject('nearest')] });
+  const asMesh = solid.renderer().pipe(light.inject()).pipe(figures.inject());
+  const asCard = cards.renderer().pipe(light.inject()).pipe(atlas.inject('nearest'));
   expect(atlas.phases).toBe(posed.length);
   for (const [phase, current] of posed.entries()) {
     solid.write(body, { pose: current });

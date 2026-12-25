@@ -223,7 +223,7 @@ export function createShards(root: TgpuRoot, options: ShardsOptions) {
   return {
     chips,
     /** The chips' drawing, timed by the frame clock. */
-    drawing: chips.renderer({ fills: [timed] }),
+    drawing: chips.renderer().pipe(timed),
     dust,
 
     /** Whether any chip is still moving or shrinking at `time`, so shadows must follow it. */

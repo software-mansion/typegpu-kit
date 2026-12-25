@@ -81,41 +81,42 @@ export function createAvatar(root: TgpuRoot, options: ArtOptions) {
 
   const inject = (): Inject => (cfg) => cfg.with(avatar, state);
 
-  const drawing = passes.drawing({
-    label: 'hero',
-    Vertex: Corner,
+  const drawing = passes
+    .drawing({
+      label: 'hero',
+      Vertex: Corner,
 
-    at: (vertexIndex) => {
-      'use gpu';
-      const local = quad.vertexAt(vertexIndex).position.xz * REACH;
-      const world = snapped(avatar.$.position) + local;
-      return Corner({ position: cameras.toClip(d.vec3f(world, 0)), local });
-    },
+      at: (vertexIndex) => {
+        'use gpu';
+        const local = quad.vertexAt(vertexIndex).position.xz * REACH;
+        const world = snapped(avatar.$.position) + local;
+        return Corner({ position: cameras.toClip(d.vec3f(world, 0)), local });
+      },
 
-    cutout: (corner) => {
-      'use gpu';
-      if (sprite.$.blink > 0 && std.fract(time.$ * BLINKS) < 0.5) return true;
-      return bodyAt(corner.local) > 0;
-    },
+      cutout: (corner) => {
+        'use gpu';
+        if (sprite.$.blink > 0 && std.fract(time.$ * BLINKS) < 0.5) return true;
+        return bodyAt(corner.local) > 0;
+      },
 
-    pixelOf: (corner) => {
-      'use gpu';
-      const local = corner.local;
-      const facing = sprite.$.facing;
-      const stretch = stretchAt();
-      const eye = eyesAt(local - d.vec2f(facing * EYES.ahead, EYES.up + stretch * 0.3), facing);
-      if (eye.w > 0) return front(eye.xyz);
+      pixelOf: (corner) => {
+        'use gpu';
+        const local = corner.local;
+        const facing = sprite.$.facing;
+        const stretch = stretchAt();
+        const eye = eyesAt(local - d.vec2f(facing * EYES.ahead, EYES.up + stretch * 0.3), facing);
+        if (eye.w > 0) return front(eye.xyz);
 
-      // A texel of outline, light along the top left and a darker band at the feet
-      const inside = -bodyAt(local) * TEXELS;
-      if (inside < 1) return front(OUTLINE);
-      if (inside < 2.2 && local.y - local.x > 0.05) return front(LIGHT);
-      return front(BODY * (0.8 + 0.2 * std.step(-0.2, local.y)));
-    },
+        // A texel of outline, light along the top left and a darker band at the feet
+        const inside = -bodyAt(local) * TEXELS;
+        if (inside < 1) return front(OUTLINE);
+        if (inside < 2.2 && local.y - local.x > 0.05) return front(LIGHT);
+        return front(BODY * (0.8 + 0.2 * std.step(-0.2, local.y)));
+      },
 
-    fills: [inject()],
-    draw: (pass) => pass.draw(quad.vertexCount),
-  });
+      draw: (pass) => pass.draw(quad.vertexCount),
+    })
+    .pipe(inject());
 
   return {
     inject,

@@ -62,13 +62,14 @@ export async function createScene(
       skyReflection: 0.5,
     },
   });
-  const scene = passes.create(root, {
-    camera: view,
-    color: screen.hdr,
-    depth: screen.depth,
-    clearColor: [0.003, 0.003, 0.0035, 1],
-    fills: [light],
-  });
+  const scene = passes
+    .create(root, {
+      camera: view,
+      color: screen.hdr,
+      depth: screen.depth,
+      clearColor: [0.003, 0.003, 0.0035, 1],
+    })
+    .pipe(light.inject());
   const censer = createCenser(root);
   const model = await createModel(root, censer);
   model.update();

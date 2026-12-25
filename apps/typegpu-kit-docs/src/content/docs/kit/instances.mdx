@@ -28,12 +28,13 @@ import { cameras, lighting, passes, targets, type Frame, type Surface } from '@t
 import type { TgpuRoot } from 'typegpu';
 declare const root: TgpuRoot, surface: Surface, view: cameras.OrbitCamera, frame: Frame;
 const screen = targets.create(root, surface, { depth: targets.DEPTH });
-const scene = passes.create(root, {
-  color: surface,
-  depth: screen.depth,
-  camera: view,
-  fills: [lighting.create(root)],
-});
+const scene = passes
+  .create(root, {
+    color: surface,
+    depth: screen.depth,
+    camera: view,
+  })
+  .pipe(lighting.create(root).inject());
 // ---cut---
 import { instances, meshPool } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
@@ -264,7 +265,7 @@ const far = { from: 40, fade: 8, eye: view };
 
 const renderers = [
   trees.renderer({ cull: true, ...near }),
-  cards.renderer({ cull: true, ...far, fills: [atlas] }),
+  cards.renderer({ cull: true, ...far }).pipe(atlas.inject()),
 ];
 scene.add(...renderers);
 light.shadow.add(...renderers);

@@ -140,14 +140,15 @@ export async function createScene(
     shading: { sunShadow: softened },
   });
   // The lines' shading reads the lighting, which fills beneath their own fills
-  const scene = passes.create(root, {
-    color: screen.hdr,
-    depth: screen.depth,
-    camera: view,
-    jitter: aa.jitter,
-    clearColor: [...BACKDROP, 1],
-    fills: [light],
-  });
+  const scene = passes
+    .create(root, {
+      color: screen.hdr,
+      depth: screen.depth,
+      camera: view,
+      jitter: aa.jitter,
+      clearColor: [...BACKDROP, 1],
+    })
+    .pipe(light.inject());
 
   const pool = meshPool.create(root, { capacity: 64 });
   const slab = pool.add(

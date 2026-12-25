@@ -1,11 +1,11 @@
 /**
- * Describes render passes that draw a scene. A pass is its targets, the fills its shaders read and
- * the drawings you add. A drawing supplies vertices, a colour at each pixel and a draw call, and
+ * Describes render passes that draw a scene. A pass is its targets, the fills you pipe in and the
+ * drawings you add. A drawing supplies vertices, a colour at each pixel and a draw call, and
  * the pass builds the pipeline that writes that colour, depth, motion and any other outputs, so
  * one drawing goes into a lit pass, a prepass and a shadow map.
  *
  * @module
- * @injects member the camera, then `fills`, for the pipelines and kernels of its drawings
+ * @injects member the camera, then what was piped in, for the pipelines and kernels of its drawings
  * @binds 0 storage: what fills a pass binds what its own `@binds` say
  * @binds 1 uniform: `passes.layer`, the layer drawn, in a pipeline of a pass into layers that
  * reads it
@@ -18,7 +18,6 @@ import {
   d,
   std,
   tgpu,
-  type IndexFlag,
   type TgpuBuffer,
   type TgpuCommandEncoder,
   type TgpuRenderCommands,
@@ -30,7 +29,7 @@ import {
 import * as bindings from './bindings.ts';
 import { reversed, type View } from './cameras.ts';
 import { encoderOf, type Frame } from './frames.ts';
-import { filling, unfilled, type Fill, type Inject, type Injectable } from './inject.ts';
+import { unfilled, type Inject, type Injectable } from './inject.ts';
 import { freeEach } from './owned.ts';
 import { stagesOf, type Channel } from './passShaders.ts';
 import * as pipelines from './pipelines.ts';
@@ -87,11 +86,6 @@ export interface Plan<O extends Outputs = Outputs> {
   readonly outputs?: O & { readonly [K in 'color' | 'motion']?: never };
   /** Fills the camera, and sets `reversed` from it. Default none. */
   readonly camera?: View;
-  /**
-   * Fills what the drawings' shaders read, such as a lighting. A later one overrides an earlier
-   * one, and a drawing's own `fills` come after these. Default none.
-   */
-  readonly fills?: readonly Fill[];
   /** Binds these targets, parts and modules once for every pipeline of the pass. Default none. */
   readonly shared?: readonly bindings.Shareable[];
   /**
@@ -153,8 +147,6 @@ export interface Shaders<V extends VertexStruct = VertexStruct, P extends Pixel 
    * @gpu
    */
   readonly sampleMask?: (vertex: d.Infer<V>, pixel: P) => number;
-  /** Fills what this drawing's shaders read, after the pass's fills. Default none. */
-  readonly fills?: readonly Fill[];
   /** Blends the colour. A blended drawing writes no depth, unless `depthStencil` says so. Default none. */
   readonly blend?: GPUBlendState;
   /** Overrides the pass's depth test and writes. Default the pass's. */
@@ -182,10 +174,8 @@ export interface DrawingOptions<
   V extends VertexStruct = VertexStruct,
   P extends Pixel = Pixel,
 > extends Shaders<V, P> {
-  /** Binds these indices to the pipeline. Default none. */
-  readonly indices?: TgpuBuffer<d.BaseData> & IndexFlag;
   /**
-   * Records the draw. The pass has set the pipeline.
+   * Records the draw. The pipeline is set, and `pass.setIndexBuffer` sets indices.
    * @cpu
    */
   draw(pass: TgpuRenderCommands): void;
@@ -212,6 +202,15 @@ export interface Drawn {
  * typed `Drawing<unknown>` takes any drawing.
  */
 export type Drawing<X = never> = (pass: Pass<Outputs<X>>) => Drawn;
+
+/** A drawing whose shaders take fills of their own. */
+export interface Fillable<X = never> extends Drawing<X> {
+  /**
+   * Returns this drawing with more of what its shaders read, such as `tiles.pipe(water.inject())`.
+   * Its fills come after its pass's, in the order piped, and the last one wins.
+   */
+  pipe(fill: Inject): this;
+}
 
 /** Describes the pipelines a pass takes, for `createRenderPipeline`. */
 export interface PassState {
@@ -244,8 +243,14 @@ export interface Pass<O extends Outputs = Record<never, never>> extends Injectab
   readonly region: SizeSource;
   /** Returns whether a layer draws in this frame, or the whole pass without layers. */
   active(layer?: number): boolean;
-  /** Fills the camera and the pass's `fills` for a pipeline or kernel of your own. */
+  /** Fills the camera and what was piped in, for a pipeline or kernel of your own. */
   inject(): Inject;
+  /**
+   * Returns a pass over the same targets whose drawings also read these fills, such as
+   * `light.inject()`. They come after the camera and `shared`, in the order piped, and the last
+   * one wins. It starts without drawings.
+   */
+  pipe(fill: Inject): Pass<O>;
   /** Builds a pipeline that writes the pass's targets. Drawings with several call it for each. */
   pipeline<V extends VertexStruct, P extends Pixel>(shaders: Shaders<V, P>): TgpuRenderPipeline;
   /**
@@ -271,6 +276,11 @@ export interface Pass<O extends Outputs = Record<never, never>> extends Injectab
   destroy(): void;
 }
 
+const fillable = <X>(draw: Drawing<X>, fills: Inject = (cfg) => cfg): Fillable<X> =>
+  Object.assign((pass: Pass<Outputs<X>>) => draw(pass.pipe(fills)), {
+    pipe: (fill: Inject) => fillable(draw, (cfg) => fill(fills(cfg))),
+  }) as Fillable<X>;
+
 /**
  * Describes a drawing with one pipeline.
  *
@@ -278,19 +288,18 @@ export interface Pass<O extends Outputs = Record<never, never>> extends Injectab
  */
 export function drawing<V extends VertexStruct, P extends Pixel, const C extends boolean = false>(
   options: DrawingOptions<V, P> & { readonly colorOnly?: C },
-): Drawing<C extends true ? never : d.Infer<V>> {
-  return (pass) => {
+): Fillable<C extends true ? never : d.Infer<V>> {
+  return fillable((pass) => {
     const made = pass.pipeline(options);
-    const bound = options.indices ? made.withIndexBuffer(options.indices) : made;
     return {
       draw(into) {
-        into.setPipeline(bound);
+        into.setPipeline(made);
         options.draw(into);
       },
       initAsync: (compile = pipelines.compile) =>
         compile(options.initAsync ? [made, options as pipelines.Warmable] : [made]),
     };
-  };
+  });
 }
 
 /** Describes a vertex of the full-screen triangle, with UV from the top left. */
@@ -417,16 +426,17 @@ function viewportOf(root: TgpuRoot, region: SizeSource) {
 const BEGIN: RecordOptions = /* @__PURE__ */ Object.freeze({});
 
 /**
- * Describes a render pass by its targets and what fills its shaders.
+ * Describes a render pass by its targets. Pipe in what its shaders read, as in
+ * `passes.create(root, plan).pipe(light.inject())`.
  *
- * @param plan the targets, the fills and how to draw
+ * @param plan the targets, the camera and how to draw
  * @returns a pass you add drawings to, record each frame and destroy
  */
 export function create<const O extends Outputs = Record<never, never>>(
   root: TgpuRoot,
   plan: Plan<O>,
 ): Pass<O> {
-  const { camera, fills = [], active = () => true, label } = plan;
+  const { camera, active = () => true, label } = plan;
   const channels = channelsOf(plan as Plan);
   const { depth: deep, depthReadOnly = false } = plan;
   const attachments: Attachment[] = [
@@ -466,29 +476,15 @@ export function create<const O extends Outputs = Record<never, never>>(
           root.createBindGroup(Layering, { layer: root.createBuffer(d.u32, at).$usage('uniform') }),
         )
       : undefined;
-  const given = filling([camera, ...fills, shared].filter((fill) => fill !== undefined));
-  const inject: Inject = (cfg) =>
-    given(cfg)
+  const given: Inject = (cfg) => {
+    const seen = camera ? cfg.pipe(camera.inject()) : cfg;
+    return (shared ? seen.pipe(shared.inject()) : seen)
       .with(viewport, viewed.reading)
       .with(sampleCount, samples)
       .with(depthOnly, !channels.length)
       .with(layer, groups ? layered : 0)
       .with(reversed, backwards);
-
-  const drawn = new Map<Drawing, Drawn>();
-  const added = new Map<Drawing, Drawn>();
-  const drawnBy = (item: Drawing) => {
-    let made = drawn.get(item);
-    if (!made) drawn.set(item, (made = item(pass as unknown as Pass)));
-    return made;
   };
-  const free = (item: Drawing) => {
-    const made = drawn.get(item);
-    drawn.delete(item);
-    added.delete(item);
-    made?.destroy?.();
-  };
-  const destroy = () => freeEach([...drawn.keys()].map((item) => () => free(item)));
 
   const open = (
     target: Frame | TgpuCommandEncoder,
@@ -548,67 +544,85 @@ export function create<const O extends Outputs = Record<never, never>>(
     return pass;
   };
 
-  const pass: Pass<O> = {
-    outputs: (plan.outputs ?? {}) as O,
-    state,
-    layers,
-    reversed: backwards,
-    region,
-    active: (at = 0) => active(at),
-    inject: () => inject,
+  const passOf = (inject: Inject): Pass<O> => {
+    const drawn = new Map<Drawing, Drawn>();
+    const added = new Map<Drawing, Drawn>();
+    const drawnBy = (item: Drawing) => {
+      let made = drawn.get(item);
+      if (!made) drawn.set(item, (made = item(pass as unknown as Pass)));
+      return made;
+    };
+    const free = (item: Drawing) => {
+      const made = drawn.get(item);
+      drawn.delete(item);
+      added.delete(item);
+      made?.destroy?.();
+    };
+    const destroy = () => freeEach([...drawn.keys()].map((item) => () => free(item)));
 
-    pipeline(shaders) {
-      const made = root
-        .pipe(inject)
-        .pipe(filling(shaders.fills ?? []))
-        .createRenderPipeline(stagesOf(plan as Plan, state, channels as Channel[], shaders));
-      return shaders.label === undefined ? made : made.$name(shaders.label);
-    },
+    const pass: Pass<O> = {
+      outputs: (plan.outputs ?? {}) as O,
+      state,
+      layers,
+      reversed: backwards,
+      region,
+      active: (at = 0) => active(at),
+      inject: () => inject,
+      pipe: (fill) => passOf((cfg) => fill(inject(cfg))),
 
-    add(...drawings) {
-      for (const item of drawings as Drawing[]) added.set(item, drawnBy(item));
-    },
-    remove: (item) => free(item as Drawing),
+      pipeline(shaders) {
+        const made = root
+          .pipe(inject)
+          .createRenderPipeline(stagesOf(plan as Plan, state, channels as Channel[], shaders));
+        return shaders.label === undefined ? made : made.$name(shaders.label);
+      },
 
-    async initAsync(compile = pipelines.compile) {
-      const done = new Set<Drawn>();
-      // Drawings added while others compile compile too
-      for (let next = [...drawn.values()]; next.length;) {
-        for (const each of next) done.add(each);
-        await compile(next);
-        next = [...drawn.values()].filter((each) => !done.has(each));
-      }
-    },
+      add(...drawings) {
+        for (const item of drawings as Drawing[]) added.set(item, drawnBy(item));
+      },
+      remove: (item) => free(item as Drawing),
 
-    record(target, { drawings, clear = true, timestampWrites } = BEGIN) {
-      // One pass per active layer, timed from the start of the first to the end of the last
-      let first = -1;
-      let last = -1;
-      for (let at = 0; at < layers; at++) {
-        if (!active(at)) continue;
-        if (first < 0) first = at;
-        last = at;
-      }
-      if (last < 0) {
-        if (timestampWrites) untimedFrame(target, timestampWrites);
-        return;
-      }
-      for (let at = first; at <= last; at++) {
-        if (!active(at)) continue;
-        const timed = timestampWrites && opening(timestampWrites, at === first, at === last);
-        const begun = open(target, clear, at, timed);
-        if (drawings) for (const each of drawings) drawnBy(each as Drawing).draw(begun, at);
-        else for (const each of added.values()) each.draw(begun, at);
-        begun.end();
-      }
-    },
+      async initAsync(compile = pipelines.compile) {
+        const done = new Set<Drawn>();
+        // Drawings added while others compile compile too
+        for (let next = [...drawn.values()]; next.length;) {
+          for (const each of next) done.add(each);
+          await compile(next);
+          next = [...drawn.values()].filter((each) => !done.has(each));
+        }
+      },
 
-    begin: (target, { clear = true, timestampWrites } = BEGIN) =>
-      open(target, clear, 0, timestampWrites),
-    draw: (into, item) => drawnBy(item as Drawing).draw(into, 0),
+      record(target, { drawings, clear = true, timestampWrites } = BEGIN) {
+        // One pass per active layer, timed from the start of the first to the end of the last
+        let first = -1;
+        let last = -1;
+        for (let at = 0; at < layers; at++) {
+          if (!active(at)) continue;
+          if (first < 0) first = at;
+          last = at;
+        }
+        if (last < 0) {
+          if (timestampWrites) untimedFrame(target, timestampWrites);
+          return;
+        }
+        for (let at = first; at <= last; at++) {
+          if (!active(at)) continue;
+          const timed = timestampWrites && opening(timestampWrites, at === first, at === last);
+          const begun = open(target, clear, at, timed);
+          if (drawings) for (const each of drawings) drawnBy(each as Drawing).draw(begun, at);
+          else for (const each of added.values()) each.draw(begun, at);
+          begun.end();
+        }
+      },
 
-    destroy,
-    [Symbol.dispose]: destroy,
+      begin: (target, { clear = true, timestampWrites } = BEGIN) =>
+        open(target, clear, 0, timestampWrites),
+      draw: (into, item) => drawnBy(item as Drawing).draw(into, 0),
+
+      destroy,
+      [Symbol.dispose]: destroy,
+    };
+    return pass;
   };
-  return pass;
+  return passOf(given);
 }

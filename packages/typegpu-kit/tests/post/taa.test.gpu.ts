@@ -58,13 +58,14 @@ async function setup() {
   const before = root.createUniform(d.vec2f);
   const placed = { at: d.vec2f(), shown: d.vec2f() };
   scene.add(
-    passes.drawing({
-      Vertex: Corner,
-      at,
-      pixelOf: white,
-      fills: [(cfg) => cfg.with(span, history.temporal(now, before))],
-      draw: (pass) => pass.draw(6),
-    }),
+    passes
+      .drawing({
+        Vertex: Corner,
+        at,
+        pixelOf: white,
+        draw: (pass) => pass.draw(6),
+      })
+      .pipe((cfg) => cfg.with(span, history.temporal(now, before))),
   );
   await Promise.all([aa.initAsync(), scene.initAsync()]);
 

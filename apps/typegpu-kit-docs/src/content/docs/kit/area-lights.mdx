@@ -45,12 +45,13 @@ panels.add({
 const areas = areaLights.create(root, panels);
 const light = lighting.create(root, { settings: { sunIntensity: 0 }, lights: [areas] });
 
-const scene = passes.create(root, {
-  color: screen.hdr,
-  depth: screen.depth,
-  camera: view,
-  fills: [light],
-});
+const scene = passes
+  .create(root, {
+    color: screen.hdr,
+    depth: screen.depth,
+    camera: view,
+  })
+  .pipe(light.inject());
 scene.add(things.renderer());
 
 // Each frame
@@ -98,13 +99,14 @@ const areas = areaLights.create(root, panels, {
   shadow: { camera: view, depth: early.depth, normal: early.normal },
 });
 const light = lighting.create(root, { lights: [areas] });
-const scene = passes.create(root, {
-  color: screen.hdr,
-  depth: screen.depth,
-  camera: view,
-  shared: [areas.shadow],
-  fills: [light],
-});
+const scene = passes
+  .create(root, {
+    color: screen.hdr,
+    depth: screen.depth,
+    camera: view,
+    shared: [areas.shadow],
+  })
+  .pipe(light.inject());
 
 const renderer = things.renderer();
 prepass.add(renderer);

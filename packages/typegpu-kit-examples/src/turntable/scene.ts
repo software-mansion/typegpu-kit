@@ -149,14 +149,15 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Tur
   );
 
   const scenePass = own(
-    passes.create(root, {
-      label: 'turntable',
-      camera: view,
-      color: screen.scene,
-      resolve: screen.resolved,
-      depth: screen.depth,
-      fills: [light],
-    }),
+    passes
+      .create(root, {
+        label: 'turntable',
+        camera: view,
+        color: screen.scene,
+        resolve: screen.resolved,
+        depth: screen.depth,
+      })
+      .pipe(light.inject()),
   );
 
   // A slate plinth that takes the splats' shadow: top, rim and base

@@ -63,7 +63,7 @@ async function scene(reversed: boolean) {
   for (const label of [0, 1]) letters.write(label, 'H', { em: 1.2, align: 'left' });
 
   into.add(
-    things.renderer({ fills: [lighting.create(root, { settings: dark })] }),
+    things.renderer().pipe(lighting.create(root, { settings: dark }).inject()),
     environment.background(blue),
     sparks.drawing,
     letters.drawing,

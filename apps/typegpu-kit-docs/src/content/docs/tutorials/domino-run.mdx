@@ -227,16 +227,17 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
     } as const;
 
     const light = lighting.create(root, { settings: LIGHT });
-    const scene = passes.create(root, {
-      // ---cut-start---
-      color: screen.scene,
-      depth: screen.depth,
-      camera: view,
-      resolve: screen.hdr,
-      clearColor: [...ROOM, 1],
-      // ---cut-end---
-      fills: [light],
-    });
+    const scene = passes
+      .create(root, {
+        // ---cut-start---
+        color: screen.scene,
+        depth: screen.depth,
+        camera: view,
+        resolve: screen.hdr,
+        clearColor: [...ROOM, 1],
+        // ---cut-end---
+      })
+      .pipe(light.inject());
     const pool = meshPool.create(root, { capacity: 2 });
     const floor = createFloor(root, pool);
     scene.add(floor.renderer());

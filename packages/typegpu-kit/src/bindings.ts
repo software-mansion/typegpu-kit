@@ -21,7 +21,7 @@ import {
   type TgpuComputePass,
   type TgpuRenderCommands,
 } from 'typegpu';
-import { filling, type Inject, type Produces } from './inject.ts';
+import type { Inject, Produces } from './inject.ts';
 
 export type Entries = Record<string, TgpuLayoutEntry>;
 
@@ -150,7 +150,7 @@ export function share(root: TgpuRoot, parts: readonly Shareable[]): Shared {
     return own ? [part.inject(values), own] : [part.inject(values)];
   });
   const shared = tgpu.bindGroupLayout(entries).$name('shared');
-  const inject = filling(fills);
+  const inject: Inject = (cfg) => fills.reduce((next, fill) => next.pipe(fill), cfg);
 
   const resourceAt = ({ part, name }: (typeof places)[number]): object => {
     const input = part.resources[name];

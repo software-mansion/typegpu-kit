@@ -63,12 +63,13 @@ export function createLook(
   const early = targets.create(root, surface, {
     depth: { format: 'depth32float', scale: 0.5, sampled: true },
   });
-  const prepass = passes.create(root, {
-    depth: early.depth,
-    camera: view,
-    label: 'prepass',
-    fills: [fills],
-  });
+  const prepass = passes
+    .create(root, {
+      depth: early.depth,
+      camera: view,
+      label: 'prepass',
+    })
+    .pipe(fills);
   const occlusion = ao.create(root, {
     camera: view,
     depth: early.depth,
@@ -95,16 +96,18 @@ export function createLook(
     depth: screen.depth,
     camera: view,
   });
-  const scene = passes.create(root, {
-    color: screen.hdr,
-    depth: screen.depth,
-    camera: view,
-    motion: screen.motion,
-    jitter: aa.jitter,
-    shared: [occlusion],
-    clearColor: [AIR.x, AIR.y, AIR.z, 1],
-    fills: [light, fills],
-  });
+  const scene = passes
+    .create(root, {
+      color: screen.hdr,
+      depth: screen.depth,
+      camera: view,
+      motion: screen.motion,
+      jitter: aa.jitter,
+      shared: [occlusion],
+      clearColor: [AIR.x, AIR.y, AIR.z, 1],
+    })
+    .pipe(light.inject())
+    .pipe(fills);
   const glow = bloom.create(root, { source: aa });
   const final = finish.create(root, {
     format: surface.format,

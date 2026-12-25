@@ -130,14 +130,15 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     shadow: { extent: 14 },
   });
 
-  const scene = passes.create(root, {
-    color: screen.scene,
-    depth: screen.depth,
-    camera: view,
-    resolve: screen.hdr,
-    clearColor: [...HAZE, 1],
-    fills: [light],
-  });
+  const scene = passes
+    .create(root, {
+      color: screen.scene,
+      depth: screen.depth,
+      camera: view,
+      resolve: screen.hdr,
+      clearColor: [...HAZE, 1],
+    })
+    .pipe(light.inject());
 
   const pool = meshPool.create(root, { capacity: 64 });
   const ground = await createTerrain(root, pool);

@@ -170,12 +170,13 @@ export const fixtures: Fixtures = {
         depth: { format: 'depth24plus' },
       });
       allocated(screen);
-      const scene = passes.create(root, {
-        color: screen.hdr,
-        depth: screen.depth,
-        camera: view,
-        fills: [light],
-      });
+      const scene = passes
+        .create(root, {
+          color: screen.hdr,
+          depth: screen.depth,
+          camera: view,
+        })
+        .pipe(light.inject());
       // What the renderer's pipelines bind of the lighting and the pool, theirs.
       root.unwrap(light.settings.buffer);
       root.unwrap(pool.texturesOf(box.index));

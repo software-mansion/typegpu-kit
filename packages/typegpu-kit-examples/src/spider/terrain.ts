@@ -148,7 +148,7 @@ export async function createTerrain(root: TgpuRoot, pool: meshPool.MeshPool) {
   field.flush();
 
   return {
-    drawing: field.renderer({ fills: [(cfg) => cfg.with(shading.fog, fog)] }),
+    drawing: field.renderer().pipe((cfg) => cfg.with(shading.fog, fog)),
     destroy() {
       field.destroy();
     },

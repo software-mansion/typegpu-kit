@@ -285,13 +285,14 @@ async function stageOf(options: StageOptions) {
       },
     },
   });
-  const scene = passes.create(root, {
-    color: screen.color,
-    depth: screen.depth,
-    camera: view,
-    shared: [areas.shadow],
-    fills: [lighting.create(root, { settings: dark, lights: [areas] })],
-  });
+  const scene = passes
+    .create(root, {
+      color: screen.color,
+      depth: screen.depth,
+      camera: view,
+      shared: [areas.shadow],
+    })
+    .pipe(lighting.create(root, { settings: dark, lights: [areas] }).inject());
   const renderer = things.renderer();
   for (const pass of [areas.shadow, early, scene]) pass.add(renderer);
   await Promise.all([areas.shadow.initAsync(), early.initAsync(), scene.initAsync()]);

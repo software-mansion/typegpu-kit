@@ -91,14 +91,15 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     pointShadow: { count: 1, size: 1024, filter: 9 },
   });
   light.pointShadow.cast([stage.key]);
-  const scene = passes.create(root, {
-    camera: view,
-    color: screen.color,
-    depth: screen.depth,
-    resolve: screen.hdr,
-    shared: [occlusion],
-    fills: [light],
-  });
+  const scene = passes
+    .create(root, {
+      camera: view,
+      color: screen.color,
+      depth: screen.depth,
+      resolve: screen.hdr,
+      shared: [occlusion],
+    })
+    .pipe(light.inject());
 
   const shards = createShards(root, {
     step: effects.step,

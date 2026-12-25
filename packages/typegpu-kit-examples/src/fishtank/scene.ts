@@ -63,14 +63,15 @@ export function createScene(root: TgpuRoot, surface: Surface, options: SceneOpti
     },
     shadow: { extent: 18, center: MIDDLE },
   });
-  const scene = passes.create(root, {
-    camera: view,
-    color: screen.scene,
-    depth: screen.depth,
-    resolve: screen.hdr,
-    clearColor: [...CLEAR],
-    fills: [light],
-  });
+  const scene = passes
+    .create(root, {
+      camera: view,
+      color: screen.scene,
+      depth: screen.depth,
+      resolve: screen.hdr,
+      clearColor: [...CLEAR],
+    })
+    .pipe(light.inject());
 
   /** The settings bloom and the final pass share, which the panel's look folder tunes. */
   const look = {

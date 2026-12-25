@@ -290,14 +290,15 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     depth: { format: 'depth24plus', samples: SAMPLES },
     hdr: { format: HDR, sampled: true },
   });
-  const scene = passes.create(root, {
-    color: screen.scene,
-    depth: screen.depth,
-    resolve: screen.hdr,
-    clearColor: [...SKY],
-    camera: view,
-    fills: [light],
-  });
+  const scene = passes
+    .create(root, {
+      color: screen.scene,
+      depth: screen.depth,
+      resolve: screen.hdr,
+      clearColor: [...SKY],
+      camera: view,
+    })
+    .pipe(light.inject());
   const asMeshes = solid.renderer();
   scene.add(asMeshes);
   light.shadow.add(asMeshes);
@@ -313,14 +314,15 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     depth: { format: 'depth24plus', samples: SAMPLES },
     hdr: { format: HDR, sampled: true },
   });
-  const panel = passes.create(root, {
-    color: panelScreen.scene,
-    depth: panelScreen.depth,
-    resolve: panelScreen.hdr,
-    clearColor: [0.02, 0.025, 0.03, 1],
-    camera: panelView,
-    fills: [flat],
-  });
+  const panel = passes
+    .create(root, {
+      color: panelScreen.scene,
+      depth: panelScreen.depth,
+      resolve: panelScreen.hdr,
+      clearColor: [0.02, 0.025, 0.03, 1],
+      camera: panelView,
+    })
+    .pipe(flat.inject());
   const panelFinal = finish.create(root, {
     format: surface.format,
     source: panelScreen.hdr,
@@ -350,7 +352,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       tiles.add(card, { ...placed, color: [DIM, DIM, DIM] }),
     );
     const brightness = ids.map(() => DIM);
-    const laid = tiles.renderer({ fills: [atlas.inject('nearest')] });
+    const laid = tiles.renderer().pipe(atlas.inject('nearest'));
     panel.add(laid);
 
     const readings = new Map<impostors.Sampling, Reading>();
@@ -365,7 +367,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       read(sampling: impostors.Sampling) {
         let reading = readings.get(sampling);
         if (!reading) {
-          const renderer = cards.renderer({ fills: [atlas.inject(sampling)] });
+          const renderer = cards.renderer().pipe(atlas.inject(sampling));
           scene.add(renderer);
           light.shadow.add(renderer);
           const ready = Promise.all([scene.initAsync(), light.shadow.initAsync()]);
