@@ -182,6 +182,12 @@ export interface Contract<O = object> {
 }
 
 /**
+ * A uniform or storage buffer that holds one `vec3` outside a struct. TypeGPU's own `sizeUniform`
+ * compiles, since only an entry point reads it.
+ */
+const LONE_VEC3 = /var<(?:uniform|storage)[^>]*> (?!sizeUniform\b)\w+: vec3[^;]*;/g;
+
+/**
  * Describes an example as the page runs it, from its key: builds its scene with its files on
  * `recordingRoot()` and a 64 × 36 `offscreenSurface()`, and checks what every example keeps: a
  * steady frame creates nothing, submits once and holds the contract's pipelines, `destroy` frees
@@ -231,6 +237,8 @@ export function describeExample<O, S extends ExampleScene>(
       expect(log.counts()).toEqual(counts);
       expect(log.submissions - submissions, 'submits in four frames').toBe(4);
       expect(log.pipelines, 'pipelines').toBe(contract.pipelines);
+      const lone = log.shaders.flatMap((code) => code.match(LONE_VEC3) ?? []);
+      expect(lone, 'buffers of a bare vec3, which Safari 27.2 fails to compile').toEqual([]);
 
       loop.destroy();
       scene.destroy?.();

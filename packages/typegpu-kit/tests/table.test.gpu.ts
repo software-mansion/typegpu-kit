@@ -41,9 +41,7 @@ it('writes device rows in compute and reads them in render, with uploads in betw
   const step = gpu.createComputePipeline({ compute: hurt });
   const draw = gpu.createRenderPipeline({ vertex, fragment, targets: { format: 'rgba8unorm' } });
 
-  const target = root
-    .createTexture({ size: [4, 4], format: 'rgba8unorm' })
-    .$usage('render');
+  const target = root.createTexture({ size: [4, 4], format: 'rgba8unorm' }).$usage('render');
   const view = target.createView('render');
 
   const a = enemies.add({ damage: 1 });

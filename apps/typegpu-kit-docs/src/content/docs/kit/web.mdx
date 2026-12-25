@@ -16,7 +16,7 @@ import { Aside } from '@astrojs/starlight/components';
 
 <SurfaceSize says="A web surface matches a canvas drawing buffer to its CSS layout size times the screen pixel ratio, capped at maxPixelRatio (2 by default), so a 3x phone renders 44% of its full-resolution pixels without raising lower-ratio screens." />
 
-Mount a scene on a web canvas with resizing, pixel-ratio capping, pointer input and device-loss recovery handled. A **surface** keeps the canvas's size matched to layout in device pixels, and `web.host` pairs it with a device, error watcher and frame loop. For React Native, see [React Native](/kit/native/).
+Mount a scene on a web canvas with resizing, pixel-ratio capping and pointer input handled. A **surface** keeps the canvas's size matched to layout in device pixels, and `web.host` pairs it with a device, error watcher and frame loop. For React Native, see [React Native](/kit/native/).
 
 <Bridge hint="Three.js · Babylon.js · React Three Fiber">
   Where Three.js's `WebGPURenderer` and Babylon.js's `WebGPUEngine` expose sizing and React Three

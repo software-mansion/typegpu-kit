@@ -58,9 +58,14 @@ type Numeric<T> = T extends Ordered
 type Combine = (a: never, b: never) => unknown;
 type Fields = Record<string | number, unknown>;
 
+const added = <T>(a: T, b: T): T => {
+  'use gpu';
+  return ((a as number) + (b as number)) as T;
+};
+
 const NUMERIC = /^(f32|f16|i32|u32|vec[234][fhiu])$/;
 
-/** Adds structs and arrays field by field, down to `std.add` on each scalar or vector. */
+/** Adds structs and arrays field by field, down to `added` on each scalar or vector. */
 function addOf(schema: d.BaseData): Combine {
   let fields: { key: string | number; add: Combine }[];
   if (d.isDecorated(schema)) return addOf(schema.inner);
@@ -73,7 +78,7 @@ function addOf(schema: d.BaseData): Combine {
       add: addOf(field),
     }));
   } else if (NUMERIC.test(schema.type)) {
-    return std.add;
+    return added;
   } else {
     throw new TypeError(`workgroup.sum adds numbers and vectors, not ${schema.type}.`);
   }

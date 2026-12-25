@@ -13,7 +13,7 @@ Use a browser with WebGPU enabled. WebGPU requires HTTPS outside localhost.
 
 ## Safari
 
-Safari compiles pipelines one at a time and builds Metal state at the first draw or dispatch. Compile the pipelines under a loading screen with `initAsync` or [`pipelines.compile`](/kit/pipelines/). Then draw frames behind the loading screen until frame times settle. Wrap `vec3` uniforms in structs to avoid Metal packing errors.
+Safari compiles pipelines one at a time and builds Metal state at the first draw or dispatch. Compile the pipelines under a loading screen with `initAsync` or [`pipelines.compile`](/kit/pipelines/). Then draw frames behind the loading screen until frame times settle. Never make a uniform or storage buffer of a bare `vec3`, which Safari 27.2 can fail to compile: use a `vec4` or a struct.
 
 ## Firefox
 
