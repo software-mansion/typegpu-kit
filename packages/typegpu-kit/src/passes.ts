@@ -36,6 +36,7 @@ import { unfilled, type Inject, type Injectable } from './inject.ts';
 import { freeEach } from './owned.ts';
 import { stagesOf, type Channel } from './passShaders.ts';
 import * as pipelines from './pipelines.ts';
+import { join } from './scope.ts';
 import { opening, untimedFrame, type Timed } from './profiler.ts';
 import type { Attachable, ColorFormat, DepthFormat, SizeSource, Spec, Surface } from './targets.ts';
 
@@ -622,7 +623,20 @@ export function create<const O extends Outputs = Record<never, never>>(
     for (const each of made) added.delete(each);
     freeEach(made.map((each) => () => each.destroy?.()));
   };
-  const destroy = () => freeEach([...drawn.keys()].map((item) => () => free(item)));
+  const initAsync = async (compile: pipelines.Compile = pipelines.compile) => {
+    const done = new Set<Drawn>();
+    // Drawings added while others compile compile too
+    for (let next = all(); next.length;) {
+      for (const each of next) done.add(each);
+      await compile(next);
+      next = all().filter((each) => !done.has(each));
+    }
+  };
+  const destroy = () => {
+    leave();
+    freeEach([...drawn.keys()].map((item) => () => free(item)));
+  };
+  const leave = join(root, { initAsync, destroy });
 
   /** The one layer that `prepare` is for, or every layer. */
   let alone: number | undefined;
@@ -677,15 +691,7 @@ export function create<const O extends Outputs = Record<never, never>>(
       },
       remove: (item) => free(item as Drawing),
 
-      async initAsync(compile = pipelines.compile) {
-        const done = new Set<Drawn>();
-        // Drawings added while others compile compile too
-        for (let next = all(); next.length;) {
-          for (const each of next) done.add(each);
-          await compile(next);
-          next = all().filter((each) => !done.has(each));
-        }
-      },
+      initAsync,
 
       record(target, { drawings, clear = true, layer: one, timestampWrites } = BEGIN) {
         const draws = (at: number) => (one === undefined || at === one) && active(at);

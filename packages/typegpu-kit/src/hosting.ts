@@ -16,6 +16,7 @@ import type { TgpuRoot } from 'typegpu';
 import { animate, type Animation, type Schedule } from './animate.ts';
 import { create as createFrames, type Frame, type Frames } from './frames.ts';
 import { defined, emptyHolder, freeEach, owned, settles } from './owned.ts';
+import { scope, type Scope } from './scope.ts';
 import type { Surface } from './targets.ts';
 
 /**
@@ -97,7 +98,10 @@ export interface Scene {
    * `frame` that returns a promise as a scene error. Load and compile before, or in `ready`.
    */
   frame(frame: Frame): void;
-  /** Frees the scene's resources, such as textures and non-uniform buffers. Default none. */
+  /**
+   * Frees what the scene holds beside what it made from its root, which the host frees after it,
+   * such as a worker. Default none.
+   */
   destroy?(): void;
   /**
    * Resolves when the scene can draw, such as after compiling pipelines inside its frames. Keep
@@ -107,8 +111,12 @@ export interface Scene {
   readonly ready?: PromiseLike<unknown>;
 }
 
+/**
+ * Makes a scene from a root the host frees with it, so a scene needs a `destroy` only for what it
+ * holds beside the GPU, and compiles it all with `root.compile()`.
+ */
 export type CreateScene<Options, S extends Scene> = (
-  root: TgpuRoot,
+  root: Scope,
   surface: Surface,
   options: Options,
 ) => S | Promise<S>;
@@ -125,8 +133,8 @@ export type SceneOptions<Options> =
 export interface Stage<S extends Scene, Canvas extends Surface = Surface> {
   /** Holds the scene the host created. */
   readonly scene: S;
-  /** Holds the root the scene was created on. */
-  readonly root: TgpuRoot;
+  /** Holds the scope the scene was created on, which ends with it. */
+  readonly root: Scope;
   /** Holds the canvas surface the scene draws into. */
   readonly surface: Canvas;
   /**
@@ -296,7 +304,8 @@ export interface Staged<S extends Scene, Canvas extends Surface = Surface>
 
 /**
  * Creates a scene on the host's root and surface, then creates its frames and animation. Destroys
- * them in reverse order. Owns the rule every host follows: the first error from a frame,
+ * them in reverse order, with everything the scene made from the root it is given, a scope of
+ * `root`. Owns the rule every host follows: the first error from a frame,
  * `onFrame`, `ready` or the watched device stops the frames and reaches `onError` once. A frame
  * you run yourself with `loop.run` also rethrows its error to you. If setup fails after scene
  * creation, destroys those resources and rethrows the error. The host keeps its root and surface
@@ -334,12 +343,14 @@ export async function stage<Options, S extends Scene, Canvas extends Pausing>(
   const watching =
     hosting.watch && watch(hosting.watch, fail, defined({ onUncaptured: hosting.onUncaptured }));
 
-  // Frees the animation, what `attach` returned, the loop, the scene, then the watch
+  const its = scope(root);
+  // Frees the animation, what `attach` returned, the loop, the scene, what it made, then the watch
   const cleanups = [
     () => animation?.destroy(),
     () => detach?.(),
     () => frames?.destroy(),
     () => scene?.destroy?.(),
+    its.destroy,
     () => watching?.[Symbol.dispose](),
   ];
 
@@ -350,7 +361,7 @@ export async function stage<Options, S extends Scene, Canvas extends Pausing>(
   };
 
   try {
-    const made = await createScene(root, surface, hosting.options ?? ({} as Options));
+    const made = await createScene(its, surface, hosting.options ?? ({} as Options));
     scene = made;
     let ready = made.ready === undefined;
 
@@ -383,7 +394,7 @@ export async function stage<Options, S extends Scene, Canvas extends Pausing>(
 
     const staged: Staged<S, Canvas> = {
       scene: made,
-      root,
+      root: its,
       surface,
       loop,
 

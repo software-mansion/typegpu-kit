@@ -11,6 +11,7 @@ import {
 import { cadence } from './clock.ts';
 import { encoderOf, identityOf, onSettle, type Frame, type Outcome } from './frames.ts';
 import type { Inject } from './inject.ts';
+import { join } from './scope.ts';
 import { staging } from './staging.ts';
 
 export interface Options {
@@ -338,6 +339,7 @@ function createReader<T>(
   const destroy = () => {
     if (destroyed) return;
     destroyed = true;
+    leave();
     ring.destroy();
     const error = destroyedError();
     for (const reader of waiting) reader.reject(error);
@@ -347,6 +349,7 @@ function createReader<T>(
       copy.readers.length = 0;
     }
   };
+  const leave = join(root, { destroy });
 
   return {
     get latest() {

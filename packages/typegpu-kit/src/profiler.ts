@@ -1,5 +1,6 @@
 import { d, type TgpuCommandEncoder, type TgpuRoot } from 'typegpu';
 import { encoderOf, identityOf, onSettle, type Frame, type Outcome } from './frames.ts';
+import { join } from './scope.ts';
 import { staging } from './staging.ts';
 
 /** Specifies timestamp writes for a pass descriptor or `pipeline.withTimestampWrites`. */
@@ -333,10 +334,12 @@ export function create(root: TgpuRoot, options: Options = {}): Profiler {
     : undefined;
   const destroy = () => {
     destroyed = true;
+    leave();
     querySet?.destroy();
     resolved?.destroy();
     ring?.destroy();
   };
+  const leave = join(root, { destroy });
 
   return {
     available,
