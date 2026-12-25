@@ -257,17 +257,19 @@ export function createAreaSmooth(root: TgpuRoot, options: AreaShadowOptions, sha
   const vertex = common.fullScreenTriangle;
   const rays = { format: formats.rays };
   const tracing = screen.pass([picture.before], (cfg) =>
-    cfg.createRenderPipeline({ vertex, fragment: trace, targets: rays }),
+    cfg.createRenderPipeline({ vertex, fragment: trace, targets: rays }).$name('panel rays'),
   );
   const averaging = screen.pass([maps.rays], (cfg) =>
-    cfg.createRenderPipeline({ vertex, fragment: average, targets: rays }),
+    cfg.createRenderPipeline({ vertex, fragment: average, targets: rays }).$name('panel average'),
   );
   const smoothing = screen.pass([maps.open, picture.before], (cfg) =>
-    cfg.createRenderPipeline({
-      vertex,
-      fragment: smooth,
-      targets: { shares: { format: formats.shares }, distance: { format: 'r32float' } },
-    }),
+    cfg
+      .createRenderPipeline({
+        vertex,
+        fragment: smooth,
+        targets: { shares: { format: formats.shares }, distance: { format: 'r32float' } },
+      })
+      .$name('panel smooth'),
   );
   const into = passInto();
   const intoBoth = {

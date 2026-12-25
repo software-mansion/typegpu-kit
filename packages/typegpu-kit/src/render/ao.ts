@@ -232,6 +232,12 @@ export function create(root: TgpuRoot, options: Options): Ao {
     }
     return open;
   };
+  /** Returns how far from a point surfaces count, in world units. */
+  const reachOf = () => {
+    'use gpu';
+    return std.max(settings.$.radius * REACH, 1e-6);
+  };
+
   const openNow = openIn(picture.now);
   const openBefore = openIn(picture.before);
 
@@ -246,6 +252,23 @@ export function create(root: TgpuRoot, options: Options): Ao {
       return open.x / open.y;
     })
     .pipe(options.camera.inject());
+
+  /**
+   * Returns the cosine from the eye to how high the surface at a pixel rises over the plane at
+   * `here`, or `lowest`, the plane's own, where it hides nothing.
+   */
+  const riseAt = (near: d.v2i, here: d.v3f, up: d.v3f, toEye: d.v3f, lowest: number) => {
+    'use gpu';
+    const kept = screen.clamped(near);
+    const there = screen.depthAt(kept);
+    const rise = screen.pointAt(kept, there) - here;
+    const far = std.length(rise);
+    const seen = std.all(std.eq(near, kept)) && there !== cameras.farDepth();
+    // Rounded to pixels, points of one plane lie a little over and under it
+    if (!seen || std.dot(rise, up) <= far * 2e-3) return lowest;
+    const counts = std.saturate((1 - far / reachOf()) / FALLOFF);
+    return std.mix(lowest, std.dot(rise, toEye) / far, counts);
+  };
 
   /**
    * Finds how high the surfaces around a pixel rise in a few slices through its line of sight, and
@@ -276,9 +299,8 @@ export function create(root: TgpuRoot, options: Options): Ao {
     const turn = (d.f32(start) + std.fract(0.5 + d.f32(frame) * R2[0])) / 9;
     const jitter = std.fract(d.f32(start) * GOLDEN + d.f32(frame) * R2[1]);
 
-    const reach = std.max(settings.$.radius * REACH, 1e-6);
     const clip = eye.viewProjection * d.vec4f(eye.position + here, 1);
-    const scale = (d.vec2f(0.5, -0.5) * state.$.region * reach) / clip.w;
+    const scale = (d.vec2f(0.5, -0.5) * state.$.region * reachOf()) / clip.w;
     let open = d.f32(0);
     let most = d.f32(0);
     for (const slice of tgpu.unroll(std.range(slices))) {
@@ -300,17 +322,7 @@ export function create(root: TgpuRoot, options: Options): Ao {
         for (const k of tgpu.unroll(std.range(STEPS))) {
           const s = (k + std.fract(jitter + (slice + k * STEPS) * GOLDEN)) / STEPS;
           const away = d.vec2i(std.round(way * (length * s * s + CLOSEST)));
-          const near = pixel + away * sign;
-          const kept = screen.clamped(near);
-          const there = screen.depthAt(kept);
-          const seen = std.all(std.eq(near, kept)) && there !== cameras.farDepth();
-          const rise = screen.pointAt(kept, there) - here;
-          const far = std.length(rise);
-          // Rounded to pixels, points of one plane lie a little over and under it
-          if (seen && std.dot(rise, up) > far * 2e-3) {
-            const counts = std.saturate((1 - far / reach) / FALLOFF);
-            horizon = std.max(horizon, std.mix(lowest, std.dot(rise, toEye) / far, counts));
-          }
+          horizon = std.max(horizon, riseAt(pixel + away * sign, here, up, toEye, lowest));
         }
         // The integral of the light between the eye and the horizon, by the cosine to the normal
         const sine = std.sqrt(std.saturate(1 - horizon * horizon));
@@ -364,16 +376,22 @@ export function create(root: TgpuRoot, options: Options): Ao {
     return d.vec4f(std.max(open, DARKEST), middle.y, 0, 0);
   });
 
-  const passOf = (parts: readonly bindings.Shareable[], fragment: typeof trace) =>
+  const passOf = (name: string, parts: readonly bindings.Shareable[], fragment: typeof trace) =>
     screen.pass(parts, (cfg) =>
-      cfg.createRenderPipeline({
-        vertex: common.fullScreenTriangle,
-        fragment,
-        targets: { format: spec.format },
-      }),
+      cfg
+        .createRenderPipeline({
+          vertex: common.fullScreenTriangle,
+          fragment,
+          targets: { format: spec.format },
+        })
+        .$name(name),
     );
-  const tracing = passOf([], trace);
-  const denoising = passOf([maps.raw, ...(temporal ? [picture.before] : [])], denoise);
+  const tracing = passOf('ao trace', [], trace);
+  const denoising = passOf(
+    'ao denoise',
+    [maps.raw, ...(temporal ? [picture.before] : [])],
+    denoise,
+  );
   const into = passInto([1, 0, 0, 0]);
 
   const open = clearOnce([1, 0, 0, 0]);
