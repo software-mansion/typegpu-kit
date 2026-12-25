@@ -411,6 +411,12 @@ const cardHooks: SurfaceHooks = <I>(
   phaseOf: (row: I) => number,
 ): CardHooks<I> => {
   return {
+    // A phase takes the kind a few reads, so find it once a corner
+    carry: (_vertexIndex: number, row: I) => {
+      'use gpu';
+      return d.vec4f(d.f32(phaseOf(row)), 0, 0, 0);
+    },
+
     // Project the subject box corners onto a camera-facing plane through its centre to size the
     // card
     deform: (vertex: Vertex, row: I) => {
@@ -439,8 +445,8 @@ const cardHooks: SurfaceHooks = <I>(
     '~covered': (pixel: Pixel<I>, base: Material) => {
       'use gpu';
       const point = pixel.point;
-      const row = pixel.instance;
-      const impostor = placementOf(row);
+      const phase = d.u32(pixel.carried.x + 0.5);
+      const impostor = placementOf(pixel.instance);
       const rotation = impostor.rotation;
       const scale = impostor.scale;
       const sight = sightOf(impostor, point);
@@ -455,7 +461,7 @@ const cardHooks: SurfaceHooks = <I>(
       if (blending.$) {
         const around = viewsAround(toward);
         for (const k of tgpu.unroll([0, 1, 2])) {
-          const seen = seenIn(around.cells[k], start, ray, phaseOf(row));
+          const seen = seenIn(around.cells[k], start, ray, phase);
           const weight = around.weights[k];
           color += seen.color * weight;
           encoded += seen.shape * weight;
@@ -463,7 +469,7 @@ const cardHooks: SurfaceHooks = <I>(
           coverage += seen.covered * weight;
         }
       } else {
-        const seen = seenIn(nearestTo(toward), start, ray, phaseOf(row));
+        const seen = seenIn(nearestTo(toward), start, ray, phase);
         color = d.vec4f(seen.color);
         encoded = d.vec4f(seen.shape);
         shown = seen.at * seen.color.a;
@@ -495,8 +501,8 @@ const cardHooks: SurfaceHooks = <I>(
     // The coverage alone, which colour passes discard by before the surface
     coverage: (pixel: Pixel<I>) => {
       'use gpu';
-      const row = pixel.instance;
-      const sight = sightOf(placementOf(row), pixel.point);
+      const phase = d.u32(pixel.carried.x + 0.5);
+      const sight = sightOf(placementOf(pixel.instance), pixel.point);
       const start = sight.start;
       const ray = sight.ray;
       const toward = sight.toward;
@@ -504,11 +510,11 @@ const cardHooks: SurfaceHooks = <I>(
         const around = viewsAround(toward);
         let coverage = d.f32(0);
         for (const k of tgpu.unroll([0, 1, 2])) {
-          coverage += coveredIn(around.cells[k], start, ray, phaseOf(row)) * around.weights[k];
+          coverage += coveredIn(around.cells[k], start, ray, phase) * around.weights[k];
         }
         return coverage;
       }
-      return coveredIn(nearestTo(toward), start, ray, phaseOf(row));
+      return coveredIn(nearestTo(toward), start, ray, phase);
     },
   };
 };
