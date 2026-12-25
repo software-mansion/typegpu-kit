@@ -452,7 +452,7 @@ export function create(root: TgpuRoot, font: Font, options: Options): TextSet {
         at,
         pixelOf,
         blend: typeof blend === 'string' ? pipelines.blend[blend] : blend,
-        flat: ['bounds', 'color'],
+        interpolate: { bounds: 'flat', color: 'flat' },
         primitive: { topology: 'triangle-strip' },
         draw: (pass) => pass.draw(4, capacity * length),
       })

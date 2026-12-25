@@ -94,7 +94,7 @@ export function createBelt(root: TgpuRoot, options: { count: number }) {
   const drawing = passes.drawing({
     label: 'belt',
     Vertex: Corner,
-    flat: ['color', 'glints'],
+    interpolate: { color: 'flat', glints: 'flat' },
     at: (vertexIndex: number, instanceIndex: number) => {
       'use gpu';
       randf.seed(d.f32(instanceIndex) + 1);

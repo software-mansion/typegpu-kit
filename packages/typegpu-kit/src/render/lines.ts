@@ -777,8 +777,7 @@ export function create(root: TgpuRoot, options: Options): Lines {
       Vertex: Corner,
       at,
       pixelOf,
-      linear: ['segment', 'rim'],
-      flat: ['radii'],
+      interpolate: { segment: 'linear', rim: 'linear', radii: 'flat' },
       ...(blend === 'opaque'
         ? { alphaToCoverage: true }
         : { blend: typeof blend === 'string' ? pipelines.blend[blend] : blend }),

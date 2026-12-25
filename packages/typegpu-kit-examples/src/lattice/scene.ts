@@ -168,7 +168,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   const still: typeof embers.drawing = (pass) =>
     embers.drawing({
       ...pass,
-      pipeline: (shaders) => pass.pipeline({ ...shaders, colorOnly: true }),
+      pipeline: (shaders) => pass.pipeline({ ...shaders, only: 'color' }),
     });
   const rising = { scene: embers.drawing, 'without motion': still };
   // The sky leaves motion unwritten, so TAA reconstructs it from the far depth

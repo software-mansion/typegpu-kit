@@ -547,7 +547,7 @@ export function background(lightFrom: LightFrom, options: BackgroundOptions = {}
       ...passes.fullScreen,
       at: farPlane(pass.reversed ? 0 : 1),
       pixelOf,
-      colorOnly: true,
+      only: 'color',
       depthStencil: {
         depthWriteEnabled: false,
         depthCompare: pass.reversed ? 'greater-equal' : 'less-equal',

@@ -62,10 +62,8 @@ export function stagesOf<V extends VertexStruct, P extends Pixel>(
   channels: readonly Channel[],
   shaders: Shaders<V, P>,
 ) {
-  const { Vertex, at, cutout, sampleMask, blend, writeMask, primitive } = shaders;
-  const { invariant = false, colorOnly = false, alphaToCoverage = false } = shaders;
-  const flat: readonly string[] = shaders.flat ?? [];
-  const linear: readonly string[] = shaders.linear ?? [];
+  const { Vertex, at, cutout, sampleMask, blend, only, primitive, alphaToCoverage } = shaders;
+  const how = (shaders.interpolate ?? {}) as Record<string, 'flat' | 'linear' | undefined>;
   const depthOf = deep && shaders.depthOf;
   const pixelOf = shaders.pixelOf!;
   // Into depth alone, a drawing needs no fragments, and a cutout none of what its shading reads
@@ -77,7 +75,7 @@ export function stagesOf<V extends VertexStruct, P extends Pixel>(
   }
 
   const colored = channels.some(({ key }) => key === 'color');
-  const moving = !colorOnly && channels.some(({ key }) => key === 'motion');
+  const moving = !only && channels.some(({ key }) => key === 'motion');
   const extras = channels
     .filter(({ key }) => key !== 'color' && !(moving && key === 'motion'))
     .map(({ key, format, clear, write }) => {
@@ -86,7 +84,7 @@ export function stagesOf<V extends VertexStruct, P extends Pixel>(
         'use gpu';
         return cleared;
       };
-      return { key, write: ((!colorOnly && write) || clears) as (...from: unknown[]) => unknown };
+      return { key, write: ((!only && write) || clears) as (...from: unknown[]) => unknown };
     });
 
   const fields = Vertex.propTypes as Record<string, d.AnyWgslData>;
@@ -95,12 +93,8 @@ export function stagesOf<V extends VertexStruct, P extends Pixel>(
   for (const key of carried) {
     const schema = fields[key];
     // Integers cross stages only flat
-    between[key] =
-      flat.includes(key) || /[ui](32)?$/.test(schema.type)
-        ? d.interpolate('flat', schema as d.U32)
-        : linear.includes(key)
-          ? d.interpolate('linear', schema as d.F32)
-          : schema;
+    const type = /[ui](32)?$/.test(schema.type) ? 'flat' : how[key];
+    between[key] = type ? d.interpolate(type as 'flat', schema as d.U32) : schema;
   }
   if (moving) between.clip_now = between.clip_before = d.vec4f;
 
@@ -109,7 +103,7 @@ export function stagesOf<V extends VertexStruct, P extends Pixel>(
   const vertex = vertexShell({
     in: { vertexIndex: d.builtin.vertexIndex, instanceIndex: d.builtin.instanceIndex },
     out: {
-      position: invariant ? d.invariant(d.builtin.position) : d.builtin.position,
+      position: d.invariant(d.builtin.position),
       ...between,
     },
   })((input, Out) => {
@@ -188,14 +182,14 @@ export function stagesOf<V extends VertexStruct, P extends Pixel>(
         const main = key === 'color';
         const blended = main ? blend : over;
         // A drawing that leaves an output out clears it, or keeps what is there when it blends
-        const kept = !main && (colorOnly ? !!(blend ?? over) : !write && key !== 'motion');
-        const mask = kept || writeMask === 0 ? 0 : main ? writeMask : undefined;
+        const kept = !main && (only ? !!(blend ?? over) : !write && key !== 'motion');
+        const masked = kept || only === 'depth';
         return [
           key,
           {
             format,
             ...(blended && { blend: blended }),
-            ...(mask !== undefined && { writeMask: mask }),
+            ...(masked && { writeMask: 0 }),
           },
         ];
       }),

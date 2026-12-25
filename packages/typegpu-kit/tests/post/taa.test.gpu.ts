@@ -153,7 +153,7 @@ async function panning(withCamera: boolean, withMotion = true, reversed = false)
       Vertex: Point,
       at: still,
       pixelOf: white,
-      colorOnly: true,
+      only: 'color',
       draw: (pass) => pass.draw(6),
     }),
   );

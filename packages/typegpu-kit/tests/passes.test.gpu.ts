@@ -118,7 +118,7 @@ it('writes motion from last frame’s camera and instances, without the jitter',
       'use gpu';
       return d.vec4f(0.25, 0, 0, 0);
     },
-    colorOnly: true,
+    only: 'color',
     blend: pipelines.blend.add,
   });
   pass.add(meshes, glow);
@@ -246,6 +246,108 @@ it.for(['depth32float', 'depth24plus-stencil8'] as const)(
     root.destroy();
   },
 );
+
+// Covers the right half, nearer than what the tests draw beside it
+const tint = tgpu.slot(d.vec3f());
+const near = passes.drawing({
+  ...flat(0.5),
+  cutout: left,
+  pixelOf: () => {
+    'use gpu';
+    return d.vec4f(tint.$, 1);
+  },
+});
+
+it('draws a TypeGPU pipeline of your own beside kit drawings', async () => {
+  const root = await gpuRoot();
+  const screen = targets.create(root, size, {
+    color: { format: 'rgba8unorm' },
+    depth: { format: 'depth24plus' },
+  });
+  const scene = passes.create(root, screen).pipe((cfg) => cfg.with(tint, d.vec3f(1, 0, 0)));
+  const own: passes.Drawing = (pass) => {
+    const pipeline = root.pipe(pass.inject()).createRenderPipeline({
+      ...pass.state,
+      vertex: ({ $vertexIndex }) => {
+        'use gpu';
+        const corners = [d.vec2f(-1, -1), d.vec2f(3, -1), d.vec2f(-1, 3)];
+        return { $position: d.vec4f(corners[$vertexIndex], 0.75, 1) };
+      },
+      fragment: () => {
+        'use gpu';
+        return { color: d.vec4f(tint.$, 1) };
+      },
+    });
+    return {
+      draw(into) {
+        into.setPipeline(pipeline);
+        into.draw(3);
+      },
+      initAsync: (compile = pipelines.compile) => compile([pipeline]),
+    };
+  };
+  scene.add(
+    near.pipe((cfg) => cfg.with(tint, d.vec3f(0, 1, 0))),
+    own,
+  );
+  await scene.initAsync();
+
+  const encoder = root.createCommandEncoder();
+  scene.record(encoder);
+  encoder.submit();
+  const shown = await read(root, root.unwrap(screen.color.output), 4);
+  // Both test the pass's depth, so the kit's nearer drawing covers yours, though drawn first
+  expect(shown(4, 4).getUint32(0, true)).toBe(0xff0000ff);
+  expect(shown(28, 4).getUint32(0, true)).toBe(0xff00ff00);
+  expect(await root.takeErrors()).toEqual([]);
+  root.destroy();
+});
+
+it('draws kit drawings in a render pass of your own', async () => {
+  const root = await gpuRoot();
+  const { color, depth, picture } = targets.create(root, size, {
+    color: { format: 'rgba8unorm' },
+    depth: { format: 'depth24plus' },
+    picture: { format: 'rgba8unorm', sampled: true },
+  });
+  const scene = passes
+    .create(root, { color, depth, shared: [picture] })
+    .pipe((cfg) => cfg.with(tint, d.vec3f(0, 1, 0)));
+  const behind = passes.drawing({
+    ...flat(0.75),
+    pixelOf: (corner) => {
+      'use gpu';
+      return std.textureLoad(picture.$, d.vec2i(corner.position.xy), 0);
+    },
+  });
+  await pipelines.compile([near(scene), behind(scene)]);
+
+  const encoder = root.createCommandEncoder();
+  const clear = { loadOp: 'clear', storeOp: 'store' } as const;
+  encoder
+    .beginRenderPass({
+      colorAttachments: [{ view: picture.view, clearValue: [1, 0, 0, 1], ...clear }],
+    })
+    .end();
+  const pass = encoder.beginRenderPass({
+    colorAttachments: [{ view: color.view, ...clear }],
+    depthStencilAttachment: {
+      view: depth.view,
+      depthClearValue: 1,
+      depthLoadOp: 'clear',
+      depthStoreOp: 'store',
+    },
+  });
+  scene.draw(pass, near);
+  scene.draw(pass, behind);
+  pass.end();
+  encoder.submit();
+  const shown = await read(root, root.unwrap(color.output), 4);
+  expect(shown(4, 4).getUint32(0, true)).toBe(0xff0000ff);
+  expect(shown(28, 4).getUint32(0, true)).toBe(0xff00ff00);
+  expect(await root.takeErrors()).toEqual([]);
+  root.destroy();
+});
 
 it('draws into the layer each pass is for, through the view of that layer', async () => {
   const root = await gpuRoot();

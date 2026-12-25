@@ -1915,11 +1915,10 @@ function renderers<M extends object>(
             at,
             pixelOf: placing,
             depthOf: deep,
-            invariant: true,
           });
         }
         if (masks(look) || shaders.cuts) {
-          return read.pipeline({ ...made, Vertex, at, cutout, invariant: true });
+          return read.pipeline({ ...made, Vertex, at, cutout });
         }
         return read.pipeline({ ...made, Vertex: Cast, at: shaders.cast });
       });
@@ -1957,13 +1956,16 @@ function renderers<M extends object>(
             .with(twoSided, look.doubleSided)
             .with(covering, multisampled);
         };
-      const corners = { Vertex: shaders.Vertex, at: shaders.at, invariant: true };
+      const corners = { Vertex: shaders.Vertex, at: shaders.at };
 
       // A multisampled fade hands over samples, which WebGPU won't mix with alpha to coverage
       const handing = multisampled && shown.fades;
       // Alpha to coverage reads the colour target, so outputs alone take their samples by mask
       const coverage = colored
-        ? { writeMask: 0, ...(handing ? { sampleMask: shaders.kept } : { alphaToCoverage: true }) }
+        ? {
+            only: 'depth' as const,
+            ...(handing ? { sampleMask: shaders.kept } : { alphaToCoverage: true }),
+          }
         : multisampled && { sampleMask: shaders.kept };
       const coverOf =
         (covers || !colored) &&

@@ -159,7 +159,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
 
   /** Adds a card renderer per model reading its atlas by `sampling`. */
   const readAs = (sampling: impostors.Sampling) =>
-    cards.map((set, i) => set.renderer({ ...far }).pipe(atlases[i].inject(sampling)));
+    cards.map((set, i) => set.renderer(far).pipe(atlases[i].inject(sampling)));
 
   const glow = bloom.create(root, { source: screen.hdr });
   const final = finish.create(root, {

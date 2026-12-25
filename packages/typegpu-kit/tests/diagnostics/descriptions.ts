@@ -51,7 +51,7 @@ const embers = passes.drawing({
 
 // Embers carry no id for the `id` target
 scene.add(embers);
-scene.add(passes.drawing({ ...ember, colorOnly: true }));
+scene.add(passes.drawing({ ...ember, only: 'color' }));
 
 // A field the vertex lacks is an error where it is read
 export const lacking = passes.drawing({

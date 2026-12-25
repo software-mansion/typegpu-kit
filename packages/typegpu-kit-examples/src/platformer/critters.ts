@@ -194,7 +194,7 @@ export function createCritters(root: TgpuRoot, options: CrittersOptions) {
   const drawing = passes.drawing({
     label: 'critters',
     Vertex: Corner,
-    flat: ['facing'],
+    interpolate: { facing: 'flat' },
 
     at: (vertexIndex, instanceIndex) => {
       'use gpu';

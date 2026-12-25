@@ -84,7 +84,7 @@ export interface Plan<O extends Outputs = Outputs> {
   readonly motion?: ColorTarget;
   /** Sets further targets by name. Default none. */
   readonly outputs?: O & { readonly [K in 'color' | 'motion']?: never };
-  /** Fills the camera, and sets `reversed` from it. Default none. */
+  /** Fills the camera, whose `reversed` says which way depth runs. Default none. */
   readonly camera?: View;
   /** Binds these targets, parts and modules once for every pipeline of the pass. Default none. */
   readonly shared?: readonly bindings.Shareable[];
@@ -93,11 +93,6 @@ export interface Plan<O extends Outputs = Outputs> {
    * @gpu
    */
   readonly jitter?: (position: d.v4f) => d.v4f;
-  /**
-   * Draws depth from 1 at the near plane to 0, in a pass without `camera`, whose own `reversed`
-   * comes first. Default false.
-   */
-  readonly reversed?: boolean;
   /** Pushes depth away from the eye, as shadow maps need. Default none. */
   readonly bias?: { readonly constant?: number; readonly slope?: number };
   /**
@@ -120,7 +115,7 @@ export interface Shaders<V extends VertexStruct = VertexStruct, P extends Pixel 
   /** Holds a vertex: its `position` in clip space, and what it carries to pixels. */
   readonly Vertex: V;
   /**
-   * Places a vertex.
+   * Places a vertex, exactly alike in every pipeline, so a later one can test for `equal` depth.
    * @gpu
    */
   readonly at: (vertexIndex: number, instanceIndex: number) => d.Infer<V>;
@@ -154,19 +149,19 @@ export interface Shaders<V extends VertexStruct = VertexStruct, P extends Pixel 
   /** Default a triangle list without culling. */
   readonly primitive?: GPUPrimitiveState;
   /**
-   * Leaves motion and `outputs` as where nothing drew, for a sky or a tint. Default false.
+   * Writes `'color'` and leaves motion and `outputs` as where nothing drew, for a sky or a tint,
+   * or writes `'depth'` alone, for a prepass. Default every target.
    */
-  readonly colorOnly?: boolean;
-  /** Selects the channels of `color` to write, and with 0 writes depth alone. Default every one. */
-  readonly writeMask?: GPUColorWriteFlags;
+  readonly only?: 'color' | 'depth';
   /** Covers as many samples as the colour's alpha says. Default false. */
   readonly alphaToCoverage?: boolean;
-  /** Places vertices exactly alike in every pipeline, so a later one can test `equal`. Default false. */
-  readonly invariant?: boolean;
-  /** Carries these fields from a primitive's first vertex. Integers always go flat. Default none. */
-  readonly flat?: readonly (Exclude<keyof d.Infer<V>, 'position'> & string)[];
-  /** Interpolates these fields along the screen, without perspective. Default none. */
-  readonly linear?: readonly (Exclude<keyof d.Infer<V>, 'position'> & string)[];
+  /**
+   * Carries a field to pixels `'flat'`, from a primitive's first vertex, or `'linear'` along the
+   * screen, as in `{ color: 'flat' }`. Default in perspective, and integers flat.
+   */
+  readonly interpolate?: {
+    readonly [K in Exclude<keyof d.Infer<V>, 'position'>]?: 'flat' | 'linear';
+  };
 }
 
 /** Describes a drawing with one pipeline, for `passes.drawing`. */
@@ -179,11 +174,6 @@ export interface DrawingOptions<
    * @cpu
    */
   draw(pass: TgpuRenderCommands): void;
-  /**
-   * Compiles what the draw needs beside the pipeline, such as kernels. Default nothing.
-   * @cpu
-   */
-  initAsync?(compile?: pipelines.Compile): Promise<void>;
 }
 
 /** What a drawing made for one pass. */
@@ -270,7 +260,7 @@ export interface Pass<O extends Outputs = Record<never, never>> extends Injectab
   record(frame: Frame | TgpuCommandEncoder, options?: RecordOptions<O>): void;
   /** Opens a render pass on the targets, for `draw` and pipelines of your own. */
   begin(frame: Frame | TgpuCommandEncoder, options?: BeginOptions): TgpuRenderPass;
-  /** Draws into a pass that `begin` opened, or a render bundle for one. */
+  /** Draws into a render pass on targets like these, from `begin` or your own, or a bundle. */
   draw(pass: TgpuRenderCommands, drawing: (pass: Pass<O>) => Drawn): void;
   /** Frees what its drawings made. Leaves the targets. */
   destroy(): void;
@@ -286,9 +276,13 @@ const fillable = <X>(draw: Drawing<X>, fills: Inject = (cfg) => cfg): Fillable<X
  *
  * @returns a drawing to `add` to passes
  */
-export function drawing<V extends VertexStruct, P extends Pixel, const C extends boolean = false>(
-  options: DrawingOptions<V, P> & { readonly colorOnly?: C },
-): Fillable<C extends true ? never : d.Infer<V>> {
+export function drawing<
+  V extends VertexStruct,
+  P extends Pixel,
+  const W extends 'color' | 'depth' | undefined = undefined,
+>(
+  options: DrawingOptions<V, P> & { readonly only?: W },
+): Fillable<W extends string ? never : d.Infer<V>> {
   return fillable((pass) => {
     const made = pass.pipeline(options);
     return {
@@ -296,8 +290,7 @@ export function drawing<V extends VertexStruct, P extends Pixel, const C extends
         into.setPipeline(made);
         options.draw(into);
       },
-      initAsync: (compile = pipelines.compile) =>
-        compile(options.initAsync ? [made, options as pipelines.Warmable] : [made]),
+      initAsync: (compile = pipelines.compile) => compile([made]),
     };
   });
 }
@@ -448,7 +441,7 @@ export function create<const O extends Outputs = Record<never, never>>(
   const fades = attachments.some((target) => !isScreen(target) && target.transient);
   const region = regionOf(main);
   const { samples = 1, layers = 1 } = isScreen(main) ? {} : main.spec;
-  const backwards = camera?.reversed ?? plan.reversed ?? false;
+  const backwards = camera?.reversed ?? false;
 
   const state: PassState = {
     ...(channels.length && {
@@ -484,6 +477,12 @@ export function create<const O extends Outputs = Record<never, never>>(
       .with(depthOnly, !channels.length)
       .with(layer, groups ? layered : 0)
       .with(reversed, backwards);
+  };
+
+  const bind = (pass: TgpuRenderCommands, at: number) => {
+    viewed.place();
+    if (shared) shared.bind(pass);
+    if (groups) pass.setBindGroup(Layering, groups[at]);
   };
 
   const open = (
@@ -538,9 +537,7 @@ export function create<const O extends Outputs = Record<never, never>>(
         pass.setScissorRect(0, 0, width, height);
       }
     }
-    viewed.place();
-    if (shared) shared.bind(pass);
-    if (groups) pass.setBindGroup(Layering, groups[at]);
+    bind(pass, at);
     return pass;
   };
 
@@ -617,7 +614,10 @@ export function create<const O extends Outputs = Record<never, never>>(
 
       begin: (target, { clear = true, timestampWrites } = BEGIN) =>
         open(target, clear, 0, timestampWrites),
-      draw: (into, item) => drawnBy(item as Drawing).draw(into, 0),
+      draw(into, item) {
+        bind(into, 0);
+        drawnBy(item as Drawing).draw(into, 0);
+      },
 
       destroy,
       [Symbol.dispose]: destroy,

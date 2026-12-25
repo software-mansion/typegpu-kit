@@ -415,7 +415,7 @@ export function birdsDrawing(
         material.emission = LAMP * (glow * 1.3);
         return d.vec4f(shading.shade(material, shading.pointAt(corner.world, normal)), 1);
       },
-      flat: ['lamp'],
+      interpolate: { lamp: 'flat' },
       primitive: { cullMode: 'none' },
       draw: (pass) => {
         if (birds.span > 0) pass.draw(6, birds.span);

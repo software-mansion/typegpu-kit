@@ -41,7 +41,7 @@ const flat = {
     'use gpu';
     return d.vec4f(0.5);
   },
-  colorOnly: true,
+  only: 'color',
   draw: (pass: { draw(count: number): void }) => pass.draw(3),
 } as const;
 
@@ -274,17 +274,15 @@ describe('the drawings of a pass', () => {
       pending--;
       return make(descriptor);
     };
-    pass.add(
-      passes.drawing({
-        ...flat,
-        async initAsync(compile = pipelines.compile) {
-          await compile([pass.pipeline(flat), pass.pipeline(flat)]);
-          pass.add(passes.drawing(flat), passes.drawing(flat));
-        },
-      }),
-    );
+    pass.add((into) => ({
+      draw: () => {},
+      async initAsync(compile = pipelines.compile) {
+        await compile([into.pipeline(flat), into.pipeline(flat)]);
+        pass.add(passes.drawing(flat), passes.drawing(flat));
+      },
+    }));
     await pipelines.compile([pass], { maxInFlight: 1 });
-    expect([total, peak]).toEqual([5, 1]);
+    expect([total, peak]).toEqual([4, 1]);
   });
 });
 

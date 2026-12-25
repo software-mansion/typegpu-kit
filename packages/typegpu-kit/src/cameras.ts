@@ -326,10 +326,9 @@ export interface CustomCamera extends CpuView, LastFrame {
 /** Configures a camera's depth. */
 export interface DepthOptions {
   /**
-   * Projects reversed depth, 1 at the near plane and 0 at the far plane. Passing this camera to
-   * `passes.create(root, { camera, ... })` sets `depthClear: 0` and `depthCompare: 'greater'`
-   * automatically (otherwise pass `reversed: true` on the pass). `inject()` fills
-   * `cameras.reversed` with it. Default false.
+   * Projects reversed depth, 1 at the near plane and 0 at the far plane. A pass with this `camera`
+   * clears its depth to 0 and draws what is `greater`. `inject()` fills `cameras.reversed` with it.
+   * Default false.
    */
   readonly reversed?: boolean;
 }
