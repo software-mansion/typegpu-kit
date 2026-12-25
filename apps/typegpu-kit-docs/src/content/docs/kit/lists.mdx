@@ -47,7 +47,7 @@ The vertex shader reads its slot with `cubes.slot(instanceIndex)`. Each group ha
 - **Grouping** Group by mesh or pipeline; rows sharing both stay one group and branch on a field, as the platformer's walkers and bats do. Without `group` all live rows are group 0, and a row whose group is `lists.NONE` is left out.
 - **Liveness** Any [source of live rows](/kit/rows/#what-has-live-rows) can be listed, including another list's group. To list some of a table's rows, give an `alive` of your own over its `live()`.
 - **Draws** A group's type carries its draw, so [trails](/kit/trails/) and [`particles.sprites`](/kit/particles/#the-pool) take only a group listed for them, with `trails.drawOf(length)` or `quads.STRIP`.
-- **Compacting** `compact` visits the rows live as it records, so later rows show next frame. `draw` and `dispatch` throw before a `compact` or `finish`, though a render bundle can record earlier.
+- **Compacting** `compact` visits the slots in use as it records. A row added after it shows this frame if it took one of them, and next frame otherwise. `draw` and `dispatch` throw before a `compact` or `finish`, though a render bundle can record earlier.
 
 </Rules>
 
@@ -111,4 +111,4 @@ A kernel cannot visit a group of the lists it appends to, since one buffer holds
 
 ## Limits
 
-- Every group has room for the whole source, so the `groups × capacity × 4`-byte slot list has to fit one storage binding, 128 MiB by default. `create` throws past it, and past the workgroups one dispatch may take. A list with one group keeps its source's order. With several, order within a group changes between frames, so draw overlapping see-through groups in a stable order of your own.
+- Every group has room for the whole source, so the `groups × capacity × 4`-byte slot list has to fit one storage binding, 128 MiB by default. `create` throws past it, and past the workgroups one dispatch may take. A list with one group keeps its source's order, unless the source has a `dispatch` of its own. With several, order within a group changes between frames, so draw overlapping see-through groups in a stable order of your own.

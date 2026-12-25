@@ -305,8 +305,13 @@ interface Into {
  * first kernel marks a block's rows with a bit each, the second places each after those before it.
  */
 function inOrder(root: TgpuRoot, source: rows.Live, groupOf: Options['group'], into: Into) {
-  const { capacity, alive, span } = source;
+  const { capacity, alive, span, count, slot } = source;
   const { slots, counts, label } = into;
+  const slotAt = (entry: number) => {
+    'use gpu';
+    if (slot !== undefined) return d.u32(slot(entry));
+    return d.u32(entry);
+  };
   const blocks = Math.ceil(capacity / BLOCK);
   const Scratch = d.struct({
     marks: d.arrayOf(d.u32, blocks * WORDS),
@@ -327,13 +332,13 @@ function inOrder(root: TgpuRoot, source: rows.Live, groupOf: Options['group'], i
 
   const mark = block(({ gid, lid, wid }) => {
     'use gpu';
-    const i = gid.x;
-    if (
-      i < capacity &&
-      (alive === undefined || alive(i)) &&
-      (groupOf === undefined || groupOf(i) === 0)
-    ) {
-      std.atomicOr(marked.$[lid >>> 5], d.u32(1) << (lid & 31));
+    let entries = d.u32(capacity);
+    if (count !== undefined) entries = d.u32(count());
+    if (gid.x < entries) {
+      const i = slotAt(gid.x);
+      if ((alive === undefined || alive(i)) && (groupOf === undefined || groupOf(i) === 0)) {
+        std.atomicOr(marked.$[lid >>> 5], d.u32(1) << (lid & 31));
+      }
     }
     std.workgroupBarrier();
     if (lid > 0) return;
@@ -361,7 +366,7 @@ function inOrder(root: TgpuRoot, source: rows.Live, groupOf: Options['group'], i
     for (let word = d.u32(0); word < lid >>> 5; word++) {
       at += std.countOneBits(scratch.$.marks[wid.x * WORDS + word]);
     }
-    slots.$[at] = gid.x;
+    slots.$[at] = slotAt(gid.x);
   });
 
   const kernels = [
