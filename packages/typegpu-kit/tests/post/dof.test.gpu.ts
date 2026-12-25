@@ -59,13 +59,11 @@ async function blurred(root: TgpuRoot, { settings, radius, split = false, dt, pu
     { width: SIZE, height: SIZE },
     { hdr: { format: 'rgba16float', sampled: true } },
   );
-  screen.fit();
   const early = targets.create(
     root,
     { width: SIZE, height: SIZE },
     { depth: { format: 'depth32float', scale: 0.5, sampled: true } },
   );
-  early.fit();
   const prepass = passes.create(root, { depth: early.depth, camera: view });
   prepass.add(wall);
   const blur = dof.create(root, {

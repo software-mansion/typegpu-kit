@@ -40,7 +40,6 @@ async function drawn(
     { width: SIZE, height: SIZE, pixelRatio },
     { color: { format: 'rgba8unorm' } },
   );
-  screen.fit();
   const into = passes.create(root, {
     color: {
       width: screen.width,
@@ -177,7 +176,6 @@ it('hides what lies behind an opaque line, with and without multisampling', asyn
         depth: { format: 'depth24plus', samples },
       },
     );
-    screen.fit();
     const into = passes.create(root, {
       color: screen.drawn,
       depth: screen.depth,

@@ -242,8 +242,6 @@ async function stageOf(options: StageOptions) {
     },
     { resolution },
   );
-  screen.fit();
-  seen.fit();
 
   const lights = table.create(root, areaLights.AreaLight, { capacity: 2 });
   const lamps = options.panels.map(({ position, direction }, i) =>
@@ -282,7 +280,10 @@ async function stageOf(options: StageOptions) {
     camera: view,
     outputs: {
       // Without a writer, every normal reads as where nothing drew
-      normal: { target: seen.normal, ...(options.flat ? {} : ao.normal) },
+      normal: {
+        target: seen.normal,
+        ...(options.flat ? { clearColor: ao.normal.clearColor } : ao.normal),
+      },
     },
   });
   const scene = passes.create(root, {

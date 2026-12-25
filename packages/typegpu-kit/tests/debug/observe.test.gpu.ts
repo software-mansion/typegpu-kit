@@ -105,7 +105,7 @@ it('finds live targets and buffers by name and lets a tool copy them out', async
       depth: { format: 'depth24plus', samples: 4 },
     },
   );
-  set.fit();
+  void [set.hdr.output, set.depth.output];
   const { MAP_READ, COPY_DST, COPY_SRC, UNIFORM } = GPUBufferUsage;
   root.device.createBuffer({ label: 'staging', size: 4, usage: MAP_READ | COPY_DST });
   const camera = root.device.createBuffer({ label: 'camera', size: 16, usage: UNIFORM });

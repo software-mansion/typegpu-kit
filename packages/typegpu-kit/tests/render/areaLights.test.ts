@@ -72,7 +72,6 @@ function shadowed(count: 1 | 2 | 3 | 4 = 2) {
     depth: { format: 'depth32float', sampled: true },
     normal: { format: 'rg16float', sampled: true },
   });
-  early.fit();
   const pool = meshPool.create(root, { capacity: 1 });
   const things = instances.create(root, pool, { capacity: 1 });
   things.add(pool.add(meshes.box()));

@@ -64,7 +64,6 @@ async function visibilityAt(
       depth: { format: 'depth32float', sampled: true },
     },
   );
-  early.fit();
   const prepass = passes.create(root, {
     depth: early.depth,
     camera: view,
@@ -295,7 +294,6 @@ it('projects ao.at through the occlusion camera, rejects off-frustum points and 
     { width: SIZE, height: SIZE },
     { depth: { format: 'depth32float', sampled: true } },
   );
-  early.fit();
   const off = ao.create(root, { camera: mainView, depth: early.depth, enabled: () => false });
   const encoder = root.createCommandEncoder();
   off.record(encoder);
@@ -323,7 +321,6 @@ it('traces an open floor and a corner through ao.from custom callbacks', async (
     { width: SIZE, height: SIZE },
     { depth: { format: 'depth32float', sampled: true } },
   );
-  early.fit();
   const prepass = passes.create(root, { depth: early.depth, camera: view });
   prepass.add(floor, wall);
 
@@ -381,7 +378,6 @@ it('accumulates temporally across panning, clears trails, resets and handles off
       depth: { format: 'depth32float', sampled: true },
     },
   );
-  early.fit();
 
   const projected: [number, number, number] = [0, 0, 0];
   const sampleAt = (view: cameras.CustomCamera, point: Vec3, halves: Float16Array) => {

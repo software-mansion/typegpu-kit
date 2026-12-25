@@ -23,7 +23,6 @@ const hdr = (root: TgpuRoot, view: cameras.View, samples = 1) => {
     { width: 1, height: 1 },
     { hdr: { format: 'rgba16float', samples }, depth: { format: 'depth24plus', samples } },
   );
-  screen.fit();
   return passes.create(root, { color: screen.hdr, depth: screen.depth, camera: view });
 };
 
@@ -34,7 +33,6 @@ const layeredCasters = (root: TgpuRoot, layers: number, active?: (k: number) => 
     { width: 4, height: 4 },
     { depth: { format: 'depth16unorm', layers } },
   );
-  target.fit();
   return passes.create(root, {
     depth: target.depth,
     camera: cameras.layered(root, layers),
@@ -695,7 +693,6 @@ describe('instances', () => {
           depth: { format: 'depth24plus' },
         },
       );
-      screen.fit();
       const moving = passes.create(root, {
         color: screen.hdr,
         motion: screen.motion,

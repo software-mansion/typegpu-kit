@@ -6,7 +6,6 @@ import {
   dof,
   finish,
   particles,
-  passes,
   post,
   taa,
   targets,
@@ -20,7 +19,6 @@ const screen = targets.create(root, size, {
   plain: { format: 'rgba16float' },
   depth: { format: 'depth24plus', sampled: true },
   rawDepth: { format: 'depth24plus' },
-  other: { format: 'rgba16float', sampled: true },
 });
 
 // Unsampled targets and thunks produce a single named diagnostic across post, AO and particles
@@ -55,11 +53,3 @@ export const postUnsampled = post.create(root, {
   target: screen.hdr,
   fragment: post.sample,
 });
-
-// Clear lists only accept writable attachments belonging to the pass
-const pass = passes.create(root, { color: screen.hdr, depthTest: screen.depth });
-export const validPass: passes.Description = pass;
-export function clearForeign(encoder: ReturnType<TgpuRoot['createCommandEncoder']>) {
-  pass.begin(encoder, { clear: [screen.other] });
-  pass.begin(encoder, { clear: [screen.depth] });
-}

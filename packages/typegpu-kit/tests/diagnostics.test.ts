@@ -64,7 +64,7 @@ it('names the kit constraint at the mistake and contextually types inline hooks'
     expect(found[file]).toHaveLength(2);
     expect(found[file][0].message).toContain(`"${key} is not an option here"`);
   }
-  expect(found['inputs.ts']).toHaveLength(11);
+  expect(found['inputs.ts']).toHaveLength(9);
   expect(found['inputs.ts'][0].message).toContain('sampled: true');
   expect(found['inputs.ts'][1].message).toContain(
     'Pass a target or { output } instead of a function',
@@ -80,6 +80,4 @@ it('names the kit constraint at the mistake and contextually types inline hooks'
     'Pass a target or { output } instead of a function',
   );
   expect(found['inputs.ts'][8].message).toContain('sampled: true');
-  expect(found['inputs.ts'][9].message).toContain('"other"');
-  expect(found['inputs.ts'][10].message).toContain('"depth24plus"');
 }, 60_000);

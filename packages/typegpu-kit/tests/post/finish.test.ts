@@ -11,7 +11,6 @@ function setup(size = { width: 64, height: 32 }) {
   const recording = recordingRoot();
   const { root } = recording;
   const screen = targets.create(root, size, { hdr: { format: 'rgba16float', sampled: true } });
-  screen.fit();
   const source = screen.hdr;
 
   return { recording, root, size, screen, source };
@@ -75,7 +74,6 @@ describe('finish', () => {
 
     // The source, every level of the chain, and the glow.
     size.height = 64;
-    screen.fit();
     frame();
     expect(bind.mock.calls.length).toBeGreaterThan(initial + 2);
     const rebound = bind.mock.calls.length;
@@ -120,7 +118,6 @@ describe('fxaa', () => {
   it('compiles one pipeline and draws one triangle into the caller’s pass', async () => {
     const { recording, root, size } = setup();
     const screen = targets.create(root, size, { ldr: { format: 'rgba8unorm', sampled: true } });
-    screen.fit();
     const smooth = post.fxaa(root, { format: 'bgra8unorm', source: screen.ldr });
     await smooth.initAsync();
     expect(recording.log.pipelines).toBe(1);
@@ -146,7 +143,6 @@ describe('regions', () => {
       { hdr: { format: 'rgba16float', sampled: true } },
       { resolution: () => resolution },
     );
-    screen.fit();
     // A rendered picture brings its region along
     const picture = {
       get output() {
@@ -159,7 +155,6 @@ describe('regions', () => {
     const final = finish.create(root, { format: 'bgra8unorm', source: picture, glow });
 
     const frame = () => {
-      screen.fit();
       const encoder = root.createCommandEncoder();
       glow.record(encoder);
       const pass = encoder.beginRenderPass({ colorAttachments: { view: screen.hdr.view } });

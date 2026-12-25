@@ -294,7 +294,6 @@ describe('splats on recordingRoot', () => {
     expect(both.capacity).toBe(16);
     pass.add(both.drawing);
     await pipelines.compile([both, pass]);
-    screen.fit();
 
     const loop = frames.create(root, (frame) => {
       const compute = frame.encoder.beginComputePass();
@@ -338,7 +337,6 @@ describe('splats.stream on recordingRoot', () => {
     const streamed = splats.stream(root, lod, { camera: view, capacity: 512, label: 'town' });
     pass.add(streamed.drawing);
     await pipelines.compile([streamed, pass]);
-    screen.fit();
     expect(log.submissions).toBe(0);
 
     const manual = frames.manual();

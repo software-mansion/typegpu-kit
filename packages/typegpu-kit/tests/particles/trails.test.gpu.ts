@@ -40,7 +40,6 @@ const described = (root: TgpuRoot) => {
     { width: SIZE, height: SIZE },
     { color: { format: 'rgba8unorm' } },
   );
-  screen.fit();
   return screen;
 };
 const screenOf = (root: TgpuRoot) => {

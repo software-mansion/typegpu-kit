@@ -41,7 +41,6 @@ async function setup() {
       depth: { format: 'depth24plus', sampled: true },
     },
   );
-  screen.fit();
   const aa = taa.create(root, {
     source: screen.hdr,
     motion: screen.motion,
@@ -128,7 +127,6 @@ async function panning(withCamera: boolean, withMotion = true, reversed = false)
       depth: { format: 'depth24plus', sampled: true },
     },
   );
-  screen.fit();
   const view = cameras.custom(root, { reversed });
   const aa = taa.create(root, {
     source: screen.hdr,
@@ -294,7 +292,6 @@ async function ringsThrough(
     { hdr: { format: 'rgba16float', sampled: true } },
     { resolution: options.resolution ?? 1 },
   );
-  screen.fit();
   const aa = taa.create(root, {
     source: screen.hdr,
     depth: null,

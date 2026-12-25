@@ -74,7 +74,6 @@ describe('environment', () => {
       hdr: { format: 'rgba16float' },
       depth: { format: 'depth24plus' },
     });
-    screen.fit();
     const scene = passes.create(root, {
       color: screen.hdr,
       depth: screen.depth,

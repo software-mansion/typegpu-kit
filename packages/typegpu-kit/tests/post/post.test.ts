@@ -17,7 +17,6 @@ function setup() {
       out: { format },
     },
   );
-  screen.fit();
   return { root, screen, recording };
 }
 
@@ -116,7 +115,6 @@ it('draws directly into a target handle, chains sampled outputs and respects dyn
     fragment: post.sample,
   });
 
-  screen.fit();
   await Promise.all([graded.initAsync(), final.initAsync(), toPlain.initAsync()]);
   expect(graded.output).toBe(screen.mid.output);
   expect(graded.region).toBe(screen.mid.region);
@@ -132,7 +130,6 @@ it('draws directly into a target handle, chains sampled outputs and respects dyn
 
   // Dynamic resolution shrinks active region without reallocating: record sets viewport
   scale = 0.5;
-  screen.fit();
   const resized = root.createCommandEncoder();
   graded.record(resized);
   resized.submit();

@@ -18,7 +18,6 @@ function setup() {
   const view = cameras.orbit(root, { size, target: [0, 0, 0], distance: 5 });
   const sans = text.font(root, inter);
   const screen = targets.create(root, size, { color: { format: 'rgba8unorm' } });
-  screen.fit();
   const into = passes.create(root, { color: screen.color });
   const labels = text.create(root, sans, {
     camera: view,

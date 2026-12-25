@@ -111,7 +111,6 @@ async function renderPair(root: TgpuRoot, reversed: boolean, wall: boolean) {
       depth: { format: 'depth32float' },
     },
   );
-  screen.fit();
   const camera = look(root, 64, { reversed });
   const { color, depth } = screen;
   const opaque = passes.create(root, { camera, color, depth, clearColor: [0, 0, 0, 1] });
@@ -253,7 +252,6 @@ describe('splats on Dawn GPU', () => {
     const root = await gpuRoot();
     const size = { width: SIZE, height: SIZE };
     const screen = targets.create(root, size, { color: { format: 'rgba8unorm' } });
-    screen.fit();
     const pass = passes.create(root, {
       camera: look(root, SIZE, { fov: 0.8, reversed }),
       color: screen.color,
@@ -291,7 +289,6 @@ describe('splats on Dawn GPU', () => {
         shadow: { format: 'depth32float' },
       },
     );
-    screen.fit();
     const pass = passes.create(root, {
       camera: look(root, SIZE, { fov: 0.8, reversed }),
       depth: screen.shadow,
@@ -336,7 +333,6 @@ async function renderFrom(
       color: { format: 'rgba8unorm', sampled: true },
     },
   );
-  screen.fit();
   const pass = passes.create(root, {
     camera: look(root, 64, { yaw }),
     color: screen.color,
@@ -472,7 +468,6 @@ async function shColors(root: TgpuRoot, data: splats.Data, rotation: readonly nu
     { width: 32, height: 32 },
     { color: { format: 'rgba8unorm' } },
   );
-  screen.fit();
   const view = look(root, 32, { pitchRange: [-1.5708, 1.5708] });
   const pass = passes.create(root, { camera: view, color: screen.color });
   pass.add(cloud.drawing);
@@ -514,7 +509,6 @@ async function renderThrough(
     { width, height: SIZE },
     { color: { format: 'rgba8unorm' }, mask: { format: 'r8unorm' } },
   );
-  screen.fit();
   const mask = { target: screen.mask, ...splats.reactive };
   const pass = passes.create(root, { camera, color: screen.color, outputs: { mask } });
   pass.add(cloud.drawing);
@@ -621,7 +615,6 @@ describe('splat projection on Dawn GPU', () => {
       color: { format: 'rgba8unorm', sampled: true },
       all: { format: 'rgba8unorm', sampled: true },
     });
-    screen.fit();
     const camera = cameras.custom(root);
     const scenes = [
       [screen.color, splats.create(root, data, { settings })] as const,
@@ -694,7 +687,6 @@ async function still(root: TgpuRoot, view: cameras.View, edits: splats.Options =
   });
   const size = { width: SIZE, height: SIZE };
   const screen = targets.create(root, size, { color: { format: 'rgba8unorm', sampled: true } });
-  screen.fit();
   const pass = passes.create(watched, { camera: view, color: screen.color });
   const clouds = [
     splats.create(
@@ -717,7 +709,6 @@ async function still(root: TgpuRoot, view: cameras.View, edits: splats.Options =
     screen,
     clouds,
     async frame(outcome: 'submitted' | 'discarded' = 'submitted') {
-      screen.fit();
       if (outcome === 'submitted') {
         submit(root, both.sort, (frame) => pass.record(frame));
       } else {
@@ -969,7 +960,6 @@ describe('SOG v3 on Dawn GPU', () => {
       color: { format: 'rgba8unorm', sampled: true },
       depth: { format: 'depth32float' },
     });
-    screen.fit();
     const view = cameras.orbit(root, {
       size: surface,
       target: [0, 0, 0],

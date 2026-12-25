@@ -22,7 +22,6 @@ function setup(
     motion: { format: 'rg16float', sampled: true },
     depth: { format: 'depth24plus', sampled: true },
   });
-  screen.fit();
   const aa = taa.create(root, {
     source: screen.hdr,
     ...(!options.still && { motion: screen.motion }),
@@ -99,8 +98,6 @@ describe('taa', () => {
       },
       { resolution: () => resolution },
     );
-    screen.fit();
-    screen.fit();
     const aa = taa.create(root, {
       source: screen.hdr,
       region: screen.hdr.region,
@@ -109,7 +106,6 @@ describe('taa', () => {
       reactive: screen.reactive,
     });
     const frame = () => {
-      screen.fit();
       const encoder = root.createCommandEncoder();
       aa.record(encoder);
       encoder.submit();
@@ -176,7 +172,6 @@ describe('taa', () => {
 
     const before = aa.output;
     size.width = 128;
-    screen.fit();
     frame();
     expect(aa.output).not.toBe(before);
     expect(stateOf(recording)).toEqual({ region: [128, 32], valid: 0 });

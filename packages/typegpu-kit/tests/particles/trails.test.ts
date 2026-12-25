@@ -18,7 +18,6 @@ function setup() {
     { width: 4, height: 3 },
     { color: { format: 'rgba16float' }, depth: { format: 'depth24plus' } },
   );
-  screen.fit();
   const into = passes.create(root, { color: screen.color, camera: view });
   const wakes = trails.create(root, { capacity: 3, length: 4 });
   into.add(wakes.drawing);

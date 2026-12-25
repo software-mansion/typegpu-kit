@@ -36,7 +36,6 @@ async function setup(capacity: number, settings: NonNullable<particles.Options['
   const root = await gpuRoot();
   const size = { width: 32, height: 32 };
   const screen = targets.create(root, size, { color: { format: 'rgba16float' } });
-  screen.fit();
   const into = passes.create(root, { color: screen.color });
   const view = cameras.flat(root, { size, height: 10 });
   view.update(0);
@@ -203,7 +202,6 @@ it('fades a soft particle as the depth behind it nears, drops it behind, and kee
     color: { format: 'rgba8unorm' },
     depth: { format: 'depth32float', sampled: true },
   });
-  screen.fit();
   const soft = { depth: screen.depth, reach: 0.25 };
   // 6.4 pixels a unit, the near plane at z = 1 and the far plane at z = -1
   const flat = cameras.flat(root, { size, height: 10 });
@@ -392,7 +390,6 @@ it('draws overlapping particles in ascending key order, keeping max finite keys 
   const root = await gpuRoot();
   const size = { width: 64, height: 64 };
   const screen = targets.create(root, size, { color: { format: 'rgba8unorm' } });
-  screen.fit();
   const flat = cameras.flat(root, { size, height: 10 });
   const colour = passes.create(root, { color: screen.color });
   const flip = root.createUniform(d.f32, 1);

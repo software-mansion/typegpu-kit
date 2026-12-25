@@ -71,7 +71,6 @@ async function scene(reversed: boolean) {
   await into.initAsync();
 
   const host = frames.manual();
-  screen.fit();
   const encoder = root.createCommandEncoder();
   const frame = host.begin(encoder, 0);
   things.flush();

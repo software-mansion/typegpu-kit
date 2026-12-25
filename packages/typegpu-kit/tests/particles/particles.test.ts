@@ -162,7 +162,6 @@ describe('particles', () => {
         other: { format: 'depth32float', sampled: true },
       },
     );
-    screen.fit();
     const { output: next } = screen.other;
     let behind = screen.depth.output;
     const depth = {

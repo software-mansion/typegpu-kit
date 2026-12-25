@@ -49,7 +49,6 @@ const described = (root: TgpuRoot, pixelRatio: number) => {
     { width: WIDTH, height: HEIGHT, pixelRatio },
     { color: { format: 'rgba8unorm' } },
   );
-  screen.fit();
   return {
     screen,
     into: passes.create(root, {
