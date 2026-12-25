@@ -293,7 +293,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       if (!sim.paused) {
         show.advance(frame.dt, values.rate, values.show === 'auto', fireworks.launch);
       }
-      castle.flush();
 
       const compute = frame.encoder.beginComputePass();
       fireworks.record(compute, frame, steps, sim.ahead);

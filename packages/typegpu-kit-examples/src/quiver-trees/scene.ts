@@ -166,9 +166,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       let reading = readings.get(sampling);
       if (!reading) {
         const drawings = readAs(sampling);
-        reading = pipelines
-          .compile([...drawings.shown, ...drawings.casters])
-          .then(() => drawings);
+        reading = pipelines.compile([...drawings.shown, ...drawings.casters]).then(() => drawings);
         readings.set(sampling, reading);
       }
       const list = await reading;

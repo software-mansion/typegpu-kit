@@ -220,7 +220,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     })
     .beneath(light.inject());
 
-  const pool = meshPool.create(root, { capacity: 64 });
+  const pool = meshPool.create(root);
   const shape = {
     pedestal: pool.add(meshes.cylinder({ radius: 0.55, height: LINKS.pedestal })),
     housing: pool.add(
@@ -468,8 +468,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       placeArm(blocks.fingers);
       placeBlocks();
 
-      things.flush();
-      painted.flush();
       light.pointShadow.record(frame, casters);
       prepass.record(frame, shapes);
       occlusion.record(frame);

@@ -181,7 +181,7 @@ export interface ShardsOptions {
   /** The pool holding `chip`. */
   readonly pool: meshPool.MeshPool;
   /** A unit box, which a chip stretches. */
-  readonly chip: meshPool.Mesh;
+  readonly chip: meshPool.Model;
 }
 
 /** Breaks cleared blocks into painted stone chips and a little sandstone dust. */

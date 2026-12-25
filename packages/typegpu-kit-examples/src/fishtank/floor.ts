@@ -1,5 +1,5 @@
 import { srgbToLinear } from '@typegpu/color';
-import { instances, materials, meshPool } from '@typegpu/kit';
+import { instances, materials, type MeshPool } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
 import { perlin3d } from '@typegpu/noise';
 import { d, std, type TgpuRoot } from 'typegpu';
@@ -24,17 +24,13 @@ const Sand = instances.define('Sand', {
  * Lays the sand as one plane instance. Nothing lies below it, so add it to scene passes without
  * a shadow pass.
  */
-export function createFloor(root: TgpuRoot, water: Water) {
-  const shape = meshes.plane({ width: TANK.x, depth: TANK.z });
-  const pool = meshPool.create(root, meshPool.roomFor([shape]));
+export function createFloor(root: TgpuRoot, pool: MeshPool, water: Water) {
   const sand = instances.create(root, pool, { kind: Sand, capacity: 1 });
-  sand.add(pool.add(shape));
+  sand.add(pool.add(meshes.plane({ width: TANK.x, depth: TANK.z })));
   return {
     renderer: sand.renderer().pipe(water.inject()),
-    flush: sand.flush,
     destroy() {
       sand.destroy();
-      pool.destroy();
     },
   };
 }

@@ -219,7 +219,13 @@ export function createPeople(root: TgpuRoot, options: PeopleOptions) {
 
   const { position, rotation } = people.fields;
   const turned = quat.create();
-  const place = (id: instances.Id<typeof instances.Posed>, x: number, y: number, z: number, yaw: number) => {
+  const place = (
+    id: instances.Id<typeof instances.Posed>,
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+  ) => {
     position.set(id, x, y, z);
     rotation.write(id, quat.fromAxisAngle(UP, yaw, turned));
   };

@@ -157,10 +157,9 @@ export function createLand(root: TgpuRoot) {
     },
     { cols: SECTORS, rows: RINGS },
   );
-  const pool = meshPool.create(root, meshPool.roomFor([shape]));
+  const pool = meshPool.create(root);
   const field = instances.create(root, pool, { kind: Land, capacity: 1 });
   field.add(pool.add(shape));
-  field.flush();
 
   return {
     renderer: field.renderer(),

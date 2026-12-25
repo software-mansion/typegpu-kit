@@ -248,8 +248,6 @@ export interface BlocksOptions {
   readonly plinth: { readonly at: Cell; readonly size: Cell; readonly color: d.v3f };
   /** The well's width and depth, which the plinth's grid covers, centred on the plinth. */
   readonly grid: readonly [width: number, depth: number];
-  /** The scenery's meshes, added to the same pool. */
-  readonly scenery?: readonly meshes.Geometry[];
 }
 
 /**
@@ -259,14 +257,10 @@ export interface BlocksOptions {
 export function createBlocks(root: TgpuRoot, options: BlocksOptions) {
   const { capacity } = options;
 
-  const shape = meshes.roundedBox({ radius: BEVEL });
   const [width, height, depth] = options.plinth.size;
-  const slab = meshes.roundedBox({ width, height, depth, radius: 0.12 });
-  const scenery = options.scenery ?? [];
-  const pool = meshPool.create(root, meshPool.roomFor([shape, slab, ...scenery]));
-  const cube = pool.add(shape);
-  const plinth = pool.add(slab);
-  const sceneryMeshes = scenery.map((mesh) => pool.add(mesh));
+  const pool = meshPool.create(root);
+  const cube = pool.add(meshes.roundedBox({ radius: BEVEL }));
+  const plinth = pool.add(meshes.roundedBox({ width, height, depth, radius: 0.12 }));
 
   const solid = instances.create(root, pool, { kind: Block, capacity: capacity + 1 });
   const ghosts = instances.create(root, pool, { kind: Block, capacity: options.ghosts });
@@ -405,7 +399,7 @@ export function createBlocks(root: TgpuRoot, options: BlocksOptions) {
      */
     still: (time: number) => time - stirredAt > SETTLE,
 
-    /** Writes rows starting motion or flashes, then flushes solid and ghost instances. */
+    /** Writes the rows that start to move or flash. */
     update(frame: Frame) {
       if (stirred || starting.size > 0) stirredAt = frame.time;
       stirred = false;
@@ -415,13 +409,9 @@ export function createBlocks(root: TgpuRoot, options: BlocksOptions) {
         write(row);
       }
       starting.clear();
-
-      solid.flush();
-      ghosts.flush();
     },
 
     pool,
-    sceneryMeshes,
     solid: solidRenderer,
     /** Add ghosts after solid blocks so they blend over them. */
     ghosts: ghostRenderer,

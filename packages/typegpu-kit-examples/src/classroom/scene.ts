@@ -148,10 +148,9 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     far: 60,
   });
 
-  // The model carries a second uv set, so the room it takes keeps one
-  const pool = meshPool.create(root, meshPool.roomFor([options.model]));
+  const pool = meshPool.create(root);
   const model = pool.add(options.model);
-  const room = instances.create(root, pool, { kind: Room, capacity: options.model.meshes.length });
+  const room = instances.create(root, pool, { kind: Room, capacity: 1 });
   room.add(model);
 
   const light = lighting.create(root, {
@@ -245,7 +244,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
 
     frame(frame: Frame) {
       view.update(frame.dt);
-      room.flush();
       if (values.sunbeams) {
         const steps = sim.update(frame.dt);
         const compute = frame.encoder.beginComputePass();

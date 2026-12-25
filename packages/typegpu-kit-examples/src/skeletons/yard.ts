@@ -223,7 +223,6 @@ export function createYard(
     });
   };
 
-
   return {
     ground,
     stone,

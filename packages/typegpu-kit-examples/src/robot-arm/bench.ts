@@ -204,10 +204,6 @@ export function createBench(root: TgpuRoot, pool: MeshPool) {
     });
   }
 
-  top.flush();
-  board.flush();
-  props.flush();
-
   return {
     drawings: [top.renderer(), board.renderer(), props.renderer()],
     destroy() {

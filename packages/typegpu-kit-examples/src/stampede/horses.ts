@@ -6,7 +6,6 @@ import {
   shading,
   type OrbitCamera,
   type MeshPool,
-  type meshPool,
   type Picker,
 } from '@typegpu/kit';
 import { srgbToLinear } from '@typegpu/color';
@@ -15,7 +14,8 @@ import type { Model } from '../models.ts';
 import { CAPACITY, HORSE_SCALE, MIXES, PHASES, POSES, RESTING_POSES, type Herd } from './herd.ts';
 
 const FADE_METRES = 8;
-const NEVER_HANDS_OVER_METRES = 1e6;
+/** Where the pool swaps a horse for its card; `distance` moves it to the slider's `handOff`. */
+const SWAP_METRES = 40;
 /** Body-bound centre height above the hooves and radius in model units. */
 const BODY_HEIGHT = 1.2 / HORSE_SCALE;
 const BODY_RADIUS = 2 / HORSE_SCALE;
@@ -54,7 +54,7 @@ const SHADES: Readonly<Record<string, number>> = {
   Muzzle: 0.35,
 };
 const MANE = 'Hair';
-/** Neutral capture grey. Card tint multiplies it into the selected coat. */
+/** Neutral grey a coated mesh has in the pool, which a card's coat multiplies. */
 const CAPTURED = 0.5;
 const CAPTURED_MANE = 0.45;
 const GOLDEN = (Math.sqrt(5) - 1) / 2;
@@ -64,12 +64,6 @@ const linear = (color: Triple): Triple => {
   return [value.x, value.y, value.z];
 };
 const scaled = (color: Triple, by: number): Triple => [color[0] * by, color[1] * by, color[2] * by];
-/** `color` times `by`, each channel at most 1. */
-const brightened = (color: Triple, by: number): Triple => [
-  Math.min(color[0] * by, 1),
-  Math.min(color[1] * by, 1),
-  Math.min(color[2] * by, 1),
-];
 const coats = COATS.map(({ body, mane }) => ({ body: linear(body), mane: linear(mane) }));
 const totalWeight = COATS.reduce((sum, { weight }) => sum + weight, 0);
 
@@ -83,21 +77,22 @@ function coatOf(member: number) {
   return { body: scaled(body, shade), mane };
 }
 
-/**
- * How a horse mesh takes its coat: the mane colour, the body colour at a brightness, or its own
- * material colour.
- */
-type Coating = 'mane' | number | undefined;
-const coatingOf = (material: string): Coating => (material === MANE ? 'mane' : SHADES[material]);
-const coatColor = (coat: ReturnType<typeof coatOf>, coating: Coating, own: Triple) => {
-  if (coating === 'mane') return coat.mane;
-  return coating === undefined ? own : brightened(coat.body, coating);
-};
-/** Grey a mesh is captured in for cards, which the card tint multiplies into its coat. */
-const capturedGrey = (coating: Coating) => {
-  if (coating === 'mane') return CAPTURED_MANE;
-  return coating === undefined ? undefined : CAPTURED * coating;
-};
+/** How each mesh takes its coat: the body's at a brightness, the mane's, or none. */
+const OWN = -1;
+const IN_MANE = 0;
+const coatingOf = ({ material }: Model['meshes'][number]) =>
+  material.name === MANE ? IN_MANE : (SHADES[material.name ?? ''] ?? OWN);
+
+/** The model with its coated meshes in grey, as cards capture them. */
+const greyed = (model: Model) => ({
+  ...model,
+  meshes: model.meshes.map((mesh) => {
+    const coating = coatingOf(mesh);
+    if (coating === OWN) return mesh;
+    const grey = coating === IN_MANE ? CAPTURED_MANE : CAPTURED * coating;
+    return { ...mesh, material: { ...mesh.material, color: [grey, grey, grey, 1] as const } };
+  }),
+});
 
 /** Animation clip names in the model file. */
 const CLIPS = { gallop: 'Gallop', walk: 'Walk', idle: 'Idle', graze: 'Eating' };
@@ -144,44 +139,39 @@ export function createPoses(root: TgpuRoot, model: Model) {
 
 export type Posed = ReturnType<typeof createPoses>;
 
-interface LevelsOptions {
-  readonly body: meshPool.Model;
-  /** `impostors.CARD` in the pool. */
-  readonly card: meshPool.Mesh;
+interface HorsesOptions {
+  readonly model: Model;
   readonly posed: Posed;
   readonly herd: Herd;
   readonly picked: Picker;
   readonly view: OrbitCamera;
-  /** Original model for material-name lookup. */
-  readonly model: Model;
 }
 
 /** Draws nearby horses as skins and distant horses as cards, culled for scene and shadow views. */
-export function createLevels(root: TgpuRoot, pool: MeshPool, options: LevelsOptions) {
-  const { body, card, posed, herd, picked, view, model } = options;
-  const coatings = model.meshes.map((mesh) => coatingOf(mesh.material.name ?? ''));
+export function createHorses(root: TgpuRoot, pool: MeshPool, options: HorsesOptions) {
+  const { model, posed, herd, picked, view } = options;
+  const body = pool.add(greyed(model));
+  const first = body.meshes[0].index;
+  const coatings = model.meshes.map(coatingOf);
+  const coatingAt = tgpu.const(d.arrayOf(d.f32, coatings.length), coatings);
+  const tinted = root.createUniform(d.vec3f, d.vec3f(1));
+
   /** The hovered and the followed horse, which stay skinned and glow. */
   const selectedOf = (member: number) => {
     'use gpu';
     return member === picked.found() || member === herd.controls.$.followed;
   };
 
-  /** Where horse `member` stands and faces, at its row's `scale`, which `populate` sizes. */
-  const placementOf = (member: number, scale: d.v3f) => {
-    'use gpu';
-    const horse = herd.horses.$[member];
-    return instances.Placement({
-      rotation: instances.toward(d.vec3f(horse.facing.x, 0, horse.facing.y)),
-      position: herd.drawnAt(member),
-      scale,
-    });
-  };
-
-  const HorseBody = instances.define('Horse', {
-    host: { member: d.u32 },
+  const Horse = instances.define('Horse', {
+    host: { member: d.u32, coat: d.vec3f, mane: d.vec3f },
     place: (horse) => {
       'use gpu';
-      return placementOf(horse.member, horse.scale);
+      const facing = herd.horses.$[horse.member].facing;
+      return instances.Placement({
+        rotation: instances.toward(d.vec3f(facing.x, 0, facing.y)),
+        position: herd.drawnAt(horse.member),
+        scale: horse.scale,
+      });
     },
     pose: (horse) => {
       'use gpu';
@@ -194,34 +184,43 @@ export function createLevels(root: TgpuRoot, pool: MeshPool, options: LevelsOpti
         radius: BODY_RADIUS * horse.scale.x,
       });
     },
+    distance: (horse, metres) => {
+      'use gpu';
+      if (selectedOf(horse.member)) return 0;
+      return metres + SWAP_METRES - herd.controls.$.handOff;
+    },
+    phase: (horse) => {
+      'use gpu';
+      const cycle = herd.horses.$[horse.member].phase;
+      return std.select(
+        CARD_GALLOP + (d.u32(cycle * CARD_WALK) % CARD_WALK),
+        d.u32(cycle * CARD_GALLOP) % CARD_GALLOP,
+        herd.gaits.gpu.state(horse.member) === herd.gaits.definition.galloping,
+      );
+    },
     material: (pixel, base) => {
       'use gpu';
+      const horse = pixel.instance;
       const point = pixel.point;
-      const selected = selectedOf(pixel.instance.member);
+      const selected = selectedOf(horse.member);
+      const mesh = pixel.mesh - first;
+      let coated = d.vec3f(base.color);
+      if (mesh >= coatings.length) {
+        coated = base.color * (horse.coat / CAPTURED) * tinted.$;
+      } else if (coatingAt.$[mesh] === IN_MANE) {
+        coated = d.vec3f(horse.mane);
+      } else if (coatingAt.$[mesh] !== OWN) {
+        coated = std.min(horse.coat * coatingAt.$[mesh], d.vec3f(1));
+      }
       const rim = std.pow(1 - std.saturate(std.dot(point.normal, point.view)), RIM_POWER);
       const lit = shading.Material(base);
-      lit.color = base.color * std.select(d.vec3f(1), WARM, selected);
+      lit.color = coated * std.select(d.vec3f(1), WARM, selected);
       lit.emission = base.emission + std.select(d.vec3f(), GLOW * rim + GLOW_BASE, selected);
       return lit;
     },
   });
-  const HorseCard = impostors.define('HorseCard', {
-    host: { member: d.u32 },
-    place: (horse) => {
-      'use gpu';
-      return placementOf(horse.member, horse.scale);
-    },
-  });
-  const captured = body.meshes.map((mesh, i) => {
-    const grey = capturedGrey(coatings[i]);
-    return {
-      mesh,
-      pose: posed.captured,
-      ...(grey === undefined ? {} : { color: [grey, grey, grey] as const }),
-    };
-  });
+  const captured = body.meshes.map((mesh) => ({ mesh, pose: posed.captured }));
   const atlas = impostors.create(root, pool, captured, {
-    card,
     views: ATLAS_VIEWS,
     size: ATLAS_TEXELS,
     poses: posed.poses,
@@ -233,123 +232,53 @@ export function createLevels(root: TgpuRoot, pool: MeshPool, options: LevelsOpti
   posing.end();
   atlas.record(capture);
   capture.submit();
+  pool.lod(body, atlas.model, { from: SWAP_METRES, fade: FADE_METRES });
 
-  const bodies = instances.create(root, pool, {
-    kind: HorseBody,
-    capacity: CAPACITY * body.meshes.length,
-  });
-  const cards = instances.create(root, pool, { kind: HorseCard, capacity: CAPACITY });
-  const cardIds: instances.Id<typeof HorseCard>[] = [];
-  let tinted = false;
-  const cardColorOf = (member: number) => {
-    const { body: coat } = coatOf(member);
-    const tint = tinted ? TINT : ([1, 1, 1] as const);
-    return d.vec3f(
-      (coat[0] / CAPTURED) * tint[0],
-      (coat[1] / CAPTURED) * tint[1],
-      (coat[2] / CAPTURED) * tint[2],
-    );
-  };
+  const horses = instances.create(root, pool, { kind: Horse, capacity: CAPACITY });
   const populate = () => {
-    bodies.clear();
-    cards.clear();
-    cardIds.length = 0;
+    horses.clear();
     for (let member = 0; member < herd.count; member++) {
-      const coat = coatOf(member);
+      const { body: coat, mane } = coatOf(member);
       const scale = herd.traits[member].size * HORSE_SCALE;
-      bodies.add(body, (mesh, i) => {
-        const color = coatColor(coat, coatings[i], mesh.material.color);
-        return { member, scale, color, roughness: ROUGHNESS, metallic: 0 };
-      });
-      cardIds.push(
-        cards.add(card, {
-          member,
-          scale,
-          color: cardColorOf(member),
-          roughness: ROUGHNESS,
-          metallic: 0,
-        }),
-      );
+      horses.add(body, { member, scale, coat, mane, roughness: ROUGHNESS, metallic: 0 });
     }
     picked.result.reset();
   };
   populate();
-
-  const keptDistance = (selected: boolean) => {
-    'use gpu';
-    if (selected) return d.f32(NEVER_HANDS_OVER_METRES);
-    return herd.controls.$.handOff;
-  };
-  const keptTo = (row: number) => {
-    'use gpu';
-    return keptDistance(selectedOf(bodies.gpu.member(row)));
-  };
-  const keptFrom = (row: number) => {
-    'use gpu';
-    return keptDistance(selectedOf(cards.gpu.member(row)));
-  };
-  const solid = bodies
-    .renderer({ cull: true, to: keptTo, fade: FADE_METRES, eye: view })
-    .pipe(posed.poses.inject());
-  const distant = cards
-    .renderer({
-      cull: true,
-      from: keptFrom,
-      fade: FADE_METRES,
-      eye: view,
-    })
-    .pipe(atlas.inject('nearest'));
   const tally = readback.counters(root, ['skinned', 'impostors'], { hz: COUNTS_HZ, per: 'frame' });
 
-  // Picks each card's captured phase and counts the horses drawn each way
-  const phaseCards = tgpu.computeFn({
+  const count = tgpu.computeFn({
     workgroupSize: [WORKGROUP],
     in: { gid: d.builtin.globalInvocationId },
   })(({ gid }) => {
     'use gpu';
-    const row = gid.x;
-    if (!cards.gpu.alive(row)) return;
-    const member = cards.gpu.member(row);
-    const horse = herd.horses.$[member];
-    cards.gpu.device.$[row].phase = std.select(
-      CARD_GALLOP + (d.u32(horse.phase * CARD_WALK) % CARD_WALK),
-      d.u32(horse.phase * CARD_GALLOP) % CARD_GALLOP,
-      herd.gaits.gpu.state(member) === herd.gaits.definition.galloping,
-    );
-    const kept = keptDistance(selectedOf(member));
-    if (std.distance(view.uniform.$.position, horse.position) < kept) tally.add.skinned(1);
+    const member = gid.x;
+    if (member >= herd.controls.$.count) return;
+    const metres = std.distance(view.uniform.$.position, herd.horses.$[member].position);
+    if (metres < herd.controls.$.handOff || selectedOf(member)) tally.add.skinned(1);
     else tally.add.impostors(1);
   });
-  const phasing = root.createComputePipeline({ compute: phaseCards });
+  const counting = root.createComputePipeline({ compute: count });
 
   return {
-    flush() {
-      bodies.flush();
-      cards.flush();
-    },
+    ready: body.ready,
     capture: tally.capture,
     get counts() {
       return tally.latest;
     },
-    solid,
-    distant,
+    renderer: horses.renderer({ cull: true, eye: view }).pipe(posed.poses.inject()),
     populate,
-    tint(show: boolean) {
-      tinted = show;
-      for (let i = 0; i < cardIds.length; i++) cards.write(cardIds[i], { color: cardColorOf(i) });
-    },
-    initAsync: () => phasing.initAsync(),
-    arrange(pass: TgpuComputePass) {
-      pass.setPipeline(phasing);
-      pass.dispatchWorkgroups(Math.ceil(cards.span / WORKGROUP));
-      solid.cull(pass);
-      distant.cull(pass);
+    /** Shows which horses are cards. */
+    tint: (show: boolean) => tinted.write(show ? d.vec3f(...TINT) : d.vec3f(1)),
+    initAsync: () => counting.initAsync(),
+    count(pass: TgpuComputePass) {
+      pass.setPipeline(counting);
+      pass.dispatchWorkgroups(Math.ceil(herd.count / WORKGROUP));
     },
 
     destroy() {
       tally.destroy();
-      bodies.destroy();
-      cards.destroy();
+      horses.destroy();
       atlas.destroy();
     },
   };

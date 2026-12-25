@@ -15,7 +15,6 @@ import {
   targets,
   images,
   type Frame,
-  type Mesh,
   type Surface,
 } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
@@ -108,7 +107,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     .create(root, { color: screen.color, resolve: screen.hdr, depth: screen.depth, camera: view })
     .beneath(light.inject())
     .beneath(sky.inject());
-  const pool = meshPool.create(root, { capacity: 64 });
+  const pool = meshPool.create(root);
   const mobile = mobileOf(TOP);
   const pieces = instances.create(root, pool, { capacity: mobile.parts.length });
   const renderer = pieces.renderer();
@@ -132,7 +131,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   const eye = finish.exposure(root, { source: hdr, settings: EYE });
   const final = finish.create(root, { format: surface.format, source: hdr, glow, exposure: eye });
 
-  const shapes: Record<Shape, Mesh> = {
+  const shapes: Record<Shape, meshPool.Model> = {
     disc: pool.add(disc(96, 32)),
     ball: pool.add(meshes.sphere({ radius: 1, segments: 48, rings: 24 })),
   };
@@ -241,7 +240,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
         dirty = false;
       }
       screen.fit();
-      pieces.flush();
       light.shadow.record(frame, casters);
       scene.record(frame, drawn);
       glow.record(frame);

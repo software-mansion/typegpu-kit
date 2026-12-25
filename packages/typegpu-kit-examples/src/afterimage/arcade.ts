@@ -1,6 +1,6 @@
 import { instances, materials, meshPool } from '@typegpu/kit';
 import { perlin3d } from '@typegpu/noise';
-import { d, std, type TgpuRoot } from 'typegpu';
+import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 
 /** The named nodes of `models/arcade.glb`: the hall, and the pendulum about its pivot. */
 export const PARTS = ['arcade', 'pendulum'] as const;
@@ -42,17 +42,20 @@ const groove = (t: number, blur: number, spacing: number, width: number) => {
 };
 
 export function createArcade(root: TgpuRoot, model: Readonly<Record<Part, meshPool.ModelData>>) {
-  const pool = meshPool.create(root, {
-    ...meshPool.roomFor([model.arcade, model.pendulum]),
-    extra: { color: d.vec4f },
-  });
+  const pool = meshPool.create(root, { extra: { color: d.vec4f } });
+  const hall = pool.add(model.arcade);
+  const swinging = pool.add(model.pendulum);
+  const finishes = PARTS.flatMap((part) =>
+    model[part].meshes.map(({ material }) => FINISHES.indexOf(material.name ?? '')),
+  );
+  const finishAt = tgpu.const(d.arrayOf(d.u32, finishes.length), finishes);
 
   /**
    * Board-formed concrete, a polished floor, garden gravel, dark stone and bronze. The baked
    * colour carries the sun's bounce in rgb and the occlusion of the sky in alpha.
    */
   const Hall = instances.define('Hall', {
-    host: { finish: d.u32, baked: d.f32 },
+    host: { baked: d.f32 },
     carry: (vertexIndex) => {
       'use gpu';
       return pool.extra.color(vertexIndex);
@@ -60,13 +63,12 @@ export function createArcade(root: TgpuRoot, model: Readonly<Record<Part, meshPo
     material: (pixel) => {
       'use gpu';
       const point = pixel.point;
-      const hall = pixel.instance;
       const p = point.position;
       const n = point.normal;
       // Derivatives run first, in uniform control flow
       const blur = std.max(std.fwidth(p), d.vec3f(1e-4));
-      const finish = hall.finish;
-      const light = std.mix(d.vec4f(0, 0, 0, UNBAKED_SKY), pixel.carried, hall.baked);
+      const finish = finishAt.$[pixel.mesh];
+      const light = std.mix(d.vec4f(0, 0, 0, UNBAKED_SKY), pixel.carried, pixel.instance.baked);
       const grazing = 1 - std.saturate(std.dot(n, point.view));
       const grain = perlin3d.sample(p * 7.5);
       const stain = perlin3d.sample(p * 0.43);
@@ -123,17 +125,9 @@ export function createArcade(root: TgpuRoot, model: Readonly<Record<Part, meshPo
     },
   });
 
-  const set = instances.create(root, pool, { kind: Hall, capacity: 16 });
-  const hall = pool.add(model.arcade);
-  const swinging = pool.add(model.pendulum);
-  const finishOf = (part: Part, i: number) =>
-    FINISHES.indexOf(model[part].meshes[i].material.name ?? '');
-  set.add(hall, (_, i) => ({ finish: finishOf('arcade', i), baked: 1 }));
-  const pendulum = set.add(swinging, (_, i) => ({
-    finish: finishOf('pendulum', i),
-    baked: 0,
-    position: PIVOT,
-  }));
+  const set = instances.create(root, pool, { kind: Hall, capacity: 2 });
+  set.add(hall, { baked: 1 });
+  const pendulum = set.add(swinging, { baked: 0, position: PIVOT });
   const turn: [number, number, number, number] = [0, 0, 0, 1];
 
   return {

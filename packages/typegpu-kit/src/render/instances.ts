@@ -375,11 +375,12 @@ export interface RendererOptions {
    */
   readonly cull?: boolean;
   /**
-   * Sets the view levels of detail measure distance from. A shadow pass needs it, as its camera is
-   * the light's. Default the description's camera.
+   * Sets the view levels of detail measure distance from. Default the description's camera. A
+   * shadow's camera is the light's, so without this shadows draw every instance at its nearest
+   * level.
    */
   readonly eye?: cameras.View;
-  /** Draws coarser levels in the distance, as `pool.lod` sets them. Default true. */
+  /** Draws coarser levels in the distance, as `pool.lod` sets them, with `cull`. Default true. */
   readonly lods?: boolean;
   /**
    * Draws depth before colour, so each pixel shades once where instances overlap, such as cards or
@@ -428,6 +429,8 @@ const covering = tgpu.slot(false);
 const prepassed = tgpu.slot(false);
 /** How a part in a crossfade gives up pixels: its samples through the mask, or whole pixels. */
 const fading = tgpu.slot<'none' | 'samples' | 'pixels'>('none');
+/** Whether a renderer picks levels of detail by distance rather than always the nearest. */
+const levelled = tgpu.slot(false);
 const eye = tgpu.accessor(d.vec3f);
 
 /** Orders a 4×4 block of pixels so a rising share of them fades evenly. */
@@ -762,11 +765,12 @@ function shadersOf<I>(Row: ShaderRow<I>, PixelOf: d.WgslStruct, hooks: CardHooks
     const model = Row.model(row);
     const drawn = partsOf(model, level);
     if (drawn.y === 0) return false;
-    const part = partAt(drawn.x);
-    const fades = std.select(d.f32(0.5), d.f32(0), passes.depthOnly.$);
-    const metres = distanceOf(row);
-    if (metres < part.near - part.fadeNear * fades || metres >= part.far + part.fadeFar * fades) {
-      return false;
+    if (levelled.$) {
+      const part = partAt(drawn.x);
+      const fades = std.select(d.f32(0.5), d.f32(0), passes.depthOnly.$);
+      const metres = distanceOf(row);
+      if (metres < part.near - part.fadeNear * fades) return false;
+      if (metres >= part.far + part.fadeFar * fades) return false;
     }
 
     const own = partsOf(model, 0);
@@ -999,23 +1003,18 @@ export function create<K extends AnyKind = Plain, const H extends boolean = fals
         .with(blended, translucent)
         .with(clearing, blend === 'clear');
 
+      // A shadow's camera is the light's, which can't measure how far a viewer stands
+      const levels = cull === true && lods && (!depthOnly || viewer !== undefined);
       let culling: Culling | undefined;
-      const levels = () => (lods ? Math.max(...pool.parts.map((part) => part.level)) + 1 : 1);
       /** Builds the lists once the pool has its models, whose levels size them. */
       const culled = () => {
         if (!cull) return undefined;
         if (!culling) {
-          const count = levels();
-          if (count > 1 && depthOnly && !viewer) {
-            throw new Error(
-              `The models of '${name}' have levels of detail, which a shadow pass measures from the renderer's \`eye\`. Give it your camera.`,
-            );
-          }
-          culling = createCulling(root, cfg, {
+          culling = createCulling(root, cfg.with(levelled, levels), {
             pool,
             capacity,
             layers: into.layers,
-            levels: count,
+            levels: levels ? Math.max(...pool.parts.map(({ level }) => level)) + 1 : 1,
             listed,
             modelOf: (slot) => {
               'use gpu';
@@ -1133,7 +1132,7 @@ export function create<K extends AnyKind = Plain, const H extends boolean = fals
         };
       });
       /** Whether a part shares a crossfade with another level, which depth-only passes skip. */
-      const fadesOf = (part: Part) => cull === true && lods && !depthOnly && part.fades;
+      const fadesOf = (part: Part) => levels && !depthOnly && part.fades;
       const reads = ({ masked: cut, textured, surface }: Mesh) =>
         surface !== undefined || (depthOnly ? cut : textured);
 
@@ -1156,7 +1155,7 @@ export function create<K extends AnyKind = Plain, const H extends boolean = fals
               if (slots.length === 0) continue;
               for (const part of model.parts) {
                 const { mesh, level, index } = part;
-                if (level > 0 && (!draws || !lods)) break;
+                if (level > 0 && !levels) break;
                 const pipeline = pipelineOf(part, fadesOf(part));
                 if (pipeline !== set) pass.setPipeline((set = pipeline));
                 if (reads(mesh)) pass.setBindGroup(pool.texturesOf(mesh.index));
@@ -1178,7 +1177,7 @@ export function create<K extends AnyKind = Plain, const H extends boolean = fals
           const drawn = pool.models.flatMap(({ index, meshes: [first], parts }) =>
             first.surface && !runOf[index]
               ? []
-              : parts.filter(({ level }) => level === 0 || (lists && lods)),
+              : parts.filter(({ level }) => level === 0 || levels),
           );
           const made = new Set(
             drawn.flatMap((part) => pipelinesOf.map((of) => of(part, fadesOf(part)))),

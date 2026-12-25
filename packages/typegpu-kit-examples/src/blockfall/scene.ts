@@ -78,7 +78,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       color: STAGE.plinth,
     },
     grid: [WIDTH, DEPTH],
-    scenery: [cube],
   });
   const stage = createStage(root, { step: effects.step });
 
@@ -115,7 +114,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     step: effects.step,
     time,
     pool: blocks.pool,
-    chip: blocks.sceneryMeshes[0],
+    chip: blocks.pool.add(cube),
   });
   // The backdrop fills what the blocks leave. The well, ghosts, embers and dust blend over them
   const drawn = [
@@ -187,7 +186,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       screen.fit();
       early.fit();
       blocks.update(frame);
-      shards.chips.flush();
 
       const compute = frame.encoder.beginComputePass();
       for (let steps = effects.update(frame.dt); steps > 0; steps--) {
