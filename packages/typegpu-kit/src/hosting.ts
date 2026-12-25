@@ -105,6 +105,14 @@ export type CreateScene<Options, S extends Scene> = (
   options: Options,
 ) => S | Promise<S>;
 
+/**
+ * Holds a scene's own options beside its host's. Required when `createScene` needs them.
+ */
+export type SceneOptions<Options> =
+  Record<never, never> extends Options
+    ? { readonly options?: Options }
+    : { readonly options: Options };
+
 /** Provides access to a hosted scene on the runtime where it runs. */
 export interface Stage<S extends Scene, Canvas extends Surface = Surface> {
   /** Holds the scene the host created. */
@@ -306,16 +314,15 @@ export interface Staged<S extends Scene, Canvas extends Surface = Surface>
  *
  * @param surface the surface the scene draws into, which the host keeps
  * @param createScene the scene file's `createScene`
- * @param options the scene's third argument
- * @param hosting where frames come from, what takes their errors and what the host runs beside
+ * @param hosting the scene's `options`, where frames come from, what takes their errors and what the
+ * host runs beside
  * @returns the stage, which you destroy before the root and the surface
  */
 export async function stage<Options, S extends Scene, Canvas extends Pausing>(
   root: TgpuRoot,
   surface: Canvas,
   createScene: CreateScene<Options, S>,
-  options: Options,
-  hosting: StageOptions<S, Canvas>,
+  hosting: StageOptions<S, Canvas> & SceneOptions<Options>,
 ): Promise<Staged<S, Canvas>> {
   const { schedule, maxRate, onError, onFrame, attach, release } = hosting;
 
@@ -354,7 +361,7 @@ export async function stage<Options, S extends Scene, Canvas extends Pausing>(
   };
 
   try {
-    const made = await createScene(root, surface, options);
+    const made = await createScene(root, surface, hosting.options ?? ({} as Options));
     scene = made;
     let ready = made.ready === undefined;
 

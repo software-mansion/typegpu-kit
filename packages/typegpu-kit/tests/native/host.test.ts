@@ -79,7 +79,7 @@ function counting(
 it('hosts a scene on the JS thread, on animation frames', async () => {
   const { context, options } = hosting('js');
   const onFrame = vi.fn();
-  const hosted = host(counting, { onFrame }, options);
+  const hosted = host(counting, { ...options, options: { onFrame } });
 
   await fake.settle();
   fake.display(0);
@@ -130,7 +130,7 @@ it('paces a worker by the display, calls back on React Native, and asks for no f
     }),
   );
   const onFrame = (dt: number) => called.push([fake.currentRuntime(), dt]);
-  const hosted = host(scene, { onFrame }, options);
+  const hosted = host(scene, { ...options, options: { onFrame } });
 
   await fake.settle();
   await display(0);
@@ -161,15 +161,17 @@ it('refuses a plain createScene, an unshareable device and failing options befor
   };
   const worker = vi.spyOn(nativeRuntimes, 'worker');
 
-  expect(() => host(counting, {}, options)).toThrow(
+  expect(() => host(counting, options)).toThrow(
     "createScene must be a worklet to run on the worker runtime. In a file where Worklets forwards imports, pass a wrapper: (root, surface, options) => { 'worklet'; return createScene(root, surface, options); }",
   );
-  expect(() => host(fake.worklet(counting), {}, { ...options, device })).toThrow(
+  expect(() => host(fake.worklet(counting), { ...options, device })).toThrow(
     "The device lacks implicit-device-synchronization, so two threads can't share it. Request the feature in requiredFeatures",
   );
-  expect(() => host(fake.worklet(counting), failing, options)).toThrow('unreadable onFrame');
+  expect(() => host(fake.worklet(counting), { ...options, options: failing })).toThrow(
+    'unreadable onFrame',
+  );
   expect(worker).not.toHaveBeenCalled();
-  expect(() => host(counting, {}, { ...options, device, on: 'js' })).not.toThrow();
+  expect(() => host(counting, { ...options, device, on: 'js' })).not.toThrow();
 });
 
 it.each([
@@ -184,7 +186,7 @@ it.each([
     throw new Error('schedule');
   });
 
-  expect(() => host(fake.worklet(counting), {}, options)).toThrow('schedule');
+  expect(() => host(fake.worklet(counting), options)).toThrow('schedule');
   await fake.settle();
   await display(0);
   expect(fake.requestedFrames()).toBe(0);
@@ -195,7 +197,7 @@ it('stops its frames when the scene never gets ready, and reports it once', asyn
   const onError = vi.fn();
   const { options } = hosting('js', onError);
   const frame = vi.fn();
-  host(() => ({ frame, destroy() {}, ready: Promise.reject(new Error('never')) }), {}, options);
+  host(() => ({ frame, destroy() {}, ready: Promise.reject(new Error('never')) }), options);
   await fake.settle();
   fake.display(0);
   fake.display(16);
@@ -217,7 +219,6 @@ it.each([
       fake.worklet(() => {
         throw new Error('create');
       }),
-      {},
       options,
     );
     await fake.settle();
@@ -271,20 +272,17 @@ it('forwards onUncaptured on the JS thread and keeps frames running', async () =
   const onUncaptured = vi.fn();
   const onFrame = vi.fn();
 
-  host(
-    counting,
-    { onFrame },
-    {
-      on: 'js',
-      device,
-      context: context as unknown as GPUCanvasContext & { present(): void },
-      width: 100,
-      height: 50,
-      pixelRatio: 2,
-      onError,
-      onUncaptured,
-    },
-  );
+  host(counting, {
+    options: { onFrame },
+    on: 'js',
+    device,
+    context: context as unknown as GPUCanvasContext & { present(): void },
+    width: 100,
+    height: 50,
+    pixelRatio: 2,
+    onError,
+    onUncaptured,
+  });
   await fake.settle();
   events.dispatchEvent(Object.assign(new Event('uncapturederror'), { error: { message: 'soft' } }));
   fake.display(0);

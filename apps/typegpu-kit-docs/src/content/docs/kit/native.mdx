@@ -97,7 +97,7 @@ function orbit({ scene }: Stage<Blockfall>, dx: number) {
 
 export function BlockfallScreen() {
   const [score, setScore] = useState<Score>();
-  const { canvas, scene, error } = useScene(blockfall, { onScore: setScore });
+  const { canvas, scene, error } = useScene(blockfall, { options: { onScore: setScore } });
   const send = scene?.send;
 
   const tap = useTapGesture({
@@ -138,10 +138,10 @@ Blockfall's `scene.ts` runs unchanged on the web. `blockfall` is a worklet calli
 
 ### Where it runs
 
-The third argument's `on` takes `'worker'`, `'ui'`, `'js'` or a runtime of your own, with the same scene code:
+`on` takes `'worker'`, `'ui'`, `'js'` or a runtime of your own, with the same scene code:
 
 ```tsx
-const { canvas, scene, error } = useScene(blockfall, { onScore: setScore }, { on: 'ui' });
+const { canvas, scene, error } = useScene(blockfall, { on: 'ui', options: { onScore: setScore } });
 ```
 
 `'worker'` keeps scene work off the UI, and a runtime of your own shares one worker. `'ui'` shares Reanimated's runtime, so long frames delay the UI, for shared values read in the same frame. `'js'` runs at most 60 Hz, needs no worklet wrapper and debugs in React Native DevTools.

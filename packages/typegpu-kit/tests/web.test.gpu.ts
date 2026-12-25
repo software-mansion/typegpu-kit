@@ -76,11 +76,12 @@ it('requests a device with the features it can get, and draws on the canvas', as
   const { canvas, texture } = fakeCanvas(64, 2);
   const onError = vi.fn();
 
-  const hosted = web.host(
-    clearing,
-    {},
-    { canvas, format: 'rgba8unorm', optionalFeatures: ['timestamp-query'], onError },
-  );
+  const hosted = web.host(clearing, {
+    canvas,
+    format: 'rgba8unorm',
+    optionalFeatures: ['timestamp-query'],
+    onError,
+  });
   const device = await hosted.run(({ root }) => root.device);
   display.shift()?.(0);
 

@@ -349,18 +349,15 @@ describe('host', () => {
     const { canvas, context } = fakePage();
     const display = steppedSchedule();
     const seen: string[] = [];
-    const hosted = web.host(
-      counting,
-      { label: 'reef' },
-      {
-        canvas,
-        device: root.device,
-        format,
-        schedule: display,
-        onFrame: ({ scene }, { time, dt }) =>
-          seen.push(`${scene.label} ${scene.frames} ${time} ${dt}`),
-      },
-    );
+    const hosted = web.host(counting, {
+      options: { label: 'reef' },
+      canvas,
+      device: root.device,
+      format,
+      schedule: display,
+      onFrame: ({ scene }, { time, dt }) =>
+        seen.push(`${scene.label} ${scene.frames} ${time} ${dt}`),
+    });
     hosted.send(({ scene }) => seen.push(`sent ${scene.frames}`));
     await settle();
     display.step(1000, 1062.5);
@@ -386,11 +383,14 @@ describe('host', () => {
     expect(display.waiting).toBe(false);
 
     const capped = steppedSchedule();
-    const at60 = web.host(
-      counting,
-      { label: 'reef' },
-      { canvas, device: root.device, format, schedule: capped, maxRate: () => 60 },
-    );
+    const at60 = web.host(counting, {
+      options: { label: 'reef' },
+      canvas,
+      device: root.device,
+      format,
+      schedule: capped,
+      maxRate: () => 60,
+    });
     await settle();
     capped.step(1000, 1008.3, 1016.7, 1025);
     expect(log.submissions).toBe(6);
@@ -402,20 +402,17 @@ describe('host', () => {
     const { canvas } = fakePage();
     const destroyRoot = vi.spyOn(root, 'destroy');
     const order: string[] = [];
-    const hosted = web.host(
-      counting,
-      { label: 'reef' },
-      {
-        canvas,
-        root,
-        format,
-        schedule: false,
-        attach: ({ scene }) => {
-          order.push(`attach ${scene.label}`);
-          return { destroy: () => order.push('detach') };
-        },
+    const hosted = web.host(counting, {
+      options: { label: 'reef' },
+      canvas,
+      root,
+      format,
+      schedule: false,
+      attach: ({ scene }) => {
+        order.push(`attach ${scene.label}`);
+        return { destroy: () => order.push('detach') };
       },
-    );
+    });
     await hosted.run(({ loop }) => loop.run(0));
     expect(await hosted.run(({ scene }) => scene.frames)).toBe(1);
     hosted.destroy();
@@ -430,7 +427,7 @@ describe('host', () => {
     const needing = () => web.host(counting, { canvas, root });
     void needing;
     expect(() =>
-      web.host(counting, { label: 'reef' }, { canvas, root, device: root.device }),
+      web.host(counting, { options: { label: 'reef' }, canvas, root, device: root.device }),
     ).toThrow(/either device or root/);
   });
 
@@ -441,11 +438,14 @@ describe('host', () => {
     const events = new EventTarget();
     Object.assign(root.device, { addEventListener: events.addEventListener.bind(events) });
     const onError = vi.fn();
-    const hosted = web.host(
-      counting,
-      { label: 'reef' },
-      { canvas, device: root.device, format, schedule: display, onError },
-    );
+    const hosted = web.host(counting, {
+      options: { label: 'reef' },
+      canvas,
+      device: root.device,
+      format,
+      schedule: display,
+      onError,
+    });
     hosted.send(sent);
     hosted.send(sent);
     await settle();

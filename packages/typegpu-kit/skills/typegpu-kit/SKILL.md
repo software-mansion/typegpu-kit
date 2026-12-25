@@ -97,7 +97,7 @@ Search `docs/` for a word you know from elsewhere, such as skybox or raycast, be
 
 ## The shape of a program
 
-A host such as `web.host(createScene, { canvas })` owns the root, surface and loop; DOM and input stay there. `createScene(root, surface, options)` makes everything once, compiles it and returns `frame` and `destroy`. Record a frame in this order, leaving out what you lack:
+A host such as `web.host(createScene, { canvas, options })` owns the root, surface and loop; DOM and input stay there. `createScene(root, surface, options)` makes everything once, compiles it and returns `frame` and `destroy`. Record a frame in this order, leaving out what you lack:
 
 ```ts
 frame(frame: Frame) {

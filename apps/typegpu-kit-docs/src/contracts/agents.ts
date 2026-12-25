@@ -163,7 +163,7 @@ import { createScene } from './slime-mould/scene.ts';
 web.host(createScene, { canvas: document.querySelector('canvas')! });
 \`\`\`
 
-An example with an \`assets.ts\` takes its loaded files as the scene's options, \`web.host\`'s second argument.
+An example with an \`assets.ts\` takes its loaded files as the scene's options: \`web.host(createScene, { canvas, options })\`.
 `;
 }
 
