@@ -128,12 +128,13 @@ export function scope(root: TgpuRoot): Scope {
     }) as unknown as WithBinding;
 
   const compile = async (start: pipelines.Compile, options?: pipelines.CompileOptions) => {
-    let next = [...warm];
+    let next = [...warm, ...uncompiled];
     // oxlint-disable-next-line no-unmodified-loop-condition -- the scope may end while it awaits
-    while (next.push(...uncompiled) && !destroyed) {
-      uncompiled.clear();
+    while (next.length > 0 && !destroyed) {
       await start(next, options);
-      next = [];
+      // Forget them only now, so a call made meanwhile waits for them too
+      for (const each of next) uncompiled.delete(each);
+      next = [...uncompiled];
       // What the first round made late would report progress from 0 again
       const { onProgress: _, ...rest } = options ?? {};
       options = rest;

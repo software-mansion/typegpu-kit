@@ -21,6 +21,7 @@ import { fill, floatLayers, one, type Filled } from './fill.ts';
 import type { Frame } from './frames.ts';
 import type { Accept, Produces } from './inject.ts';
 import * as pipelines from './pipelines.ts';
+import { join } from './scope.ts';
 
 /** This type combines four texels, left to right and then top to bottom, into one. */
 export type Combine = (a: d.v4f, b: d.v4f, c: d.v4f, e: d.v4f) => d.v4f;
@@ -204,12 +205,12 @@ export function create(root: TgpuRoot, texture: Produces<TgpuTexture>, options: 
     latest = { target, from, filled };
     return filled;
   }
+  const initAsync = (compile = pipelines.compile) => current().initAsync(compile);
+  join(root, { initAsync });
   return {
     record(target) {
       current().record(target);
     },
-    initAsync(compile = pipelines.compile) {
-      return current().initAsync(compile);
-    },
+    initAsync,
   };
 }

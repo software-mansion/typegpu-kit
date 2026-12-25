@@ -6,8 +6,8 @@
  *
  * @module
  * @kind platform
- * @owns a stage's frames and their animation, what its `attach` returned, and the scene, which it
- * destroys
+ * @owns a stage's frames and their animation, what its `attach` returned, and the scene and the
+ * scope it was made from, which it destroys
  */
 
 import type { TgpuRoot } from 'typegpu';

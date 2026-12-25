@@ -1,6 +1,7 @@
 import { d, tgpu } from 'typegpu';
 import { expect, it } from 'vitest';
 import * as passes from '../src/passes.ts';
+import * as pipelines from '../src/pipelines.ts';
 import * as bloom from '../src/post/bloom.ts';
 import * as profiler from '../src/profiler.ts';
 import * as readback from '../src/readback.ts';
@@ -110,4 +111,56 @@ it('stands in for its root in pipelines, uniforms and encoders', async () => {
   encoder.submit();
   expect(page.device).toBe(root.device);
   expect(page.unwrap(pipeline)).toBe(root.unwrap(pipeline));
+});
+
+it('waits for what another call is compiling, and for what is made meanwhile', async () => {
+  const { root } = recordingRoot();
+  const page = scope(root);
+  const amount = page.createMutable(d.f32);
+  const kernel = () =>
+    page.createGuardedComputePipeline(() => {
+      'use gpu';
+      amount.$ += 1;
+    });
+  const compiled: string[] = [];
+  const slow = (name: string) => {
+    const pipeline = kernel();
+    const { initAsync } = pipeline;
+    pipeline.initAsync = async () => {
+      await initAsync.call(pipeline);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      compiled.push(name);
+      return undefined as never;
+    };
+  };
+  slow('first');
+  const first = page.compile();
+  slow('second');
+  await page.compile();
+  expect(compiled).toContain('first');
+  expect(compiled).toContain('second');
+  await first;
+});
+
+it('compiles a scope inside it within the same limit', async () => {
+  const { root } = recordingRoot();
+  const page = scope(root);
+  const running = { now: 0, most: 0 };
+  const leaf: pipelines.Warmable = {
+    async initAsync() {
+      running.most = Math.max(running.most, ++running.now);
+      await Promise.resolve();
+      running.now--;
+    },
+  };
+  const limits: unknown[] = [];
+  join(scope(page), {
+    async initAsync(compile = pipelines.compile) {
+      await Promise.resolve();
+      limits.push(compile === pipelines.compile);
+      await compile([leaf, leaf]);
+    },
+  });
+  await page.compile({ maxInFlight: 1 });
+  expect(limits).toEqual([false]);
 });
