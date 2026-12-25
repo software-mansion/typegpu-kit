@@ -1233,7 +1233,7 @@ export function create<K extends AnyKind = Plain, const H extends boolean = fals
       ...rows.live(),
       span() {
         if (!history) flush();
-        return rows.span;
+        return rows.live().span!();
       },
     }),
 
