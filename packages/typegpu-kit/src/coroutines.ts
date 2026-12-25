@@ -7,6 +7,8 @@
  * it in slow motion, or the steps a fixed step ran
  */
 
+import { freeEach } from './owned.ts';
+
 /** What a coroutine waits for: some seconds, or a function that returns true. */
 export type Wait =
   | (() => boolean)
@@ -127,13 +129,13 @@ export function create(): Coroutines {
       if (!wait) return true;
       if (typeof wait === 'function') {
         passed = 0;
-        return wait();
+        return wait() && !done;
       }
       passed += dt;
       const ended = passed >= wait.seconds - ROUNDING;
       wait.each?.(ended ? 1 : passed / wait.seconds);
       if (ended) passed = wait.seconds > 0 ? passed - wait.seconds : 0;
-      return ended;
+      return ended && !done;
     };
 
     const close = () => {
@@ -177,7 +179,7 @@ export function create(): Coroutines {
   }
 
   const destroy = () => {
-    for (const coroutine of live.keys()) coroutine.cancel();
+    freeEach([...live.keys()].map((each) => () => each.cancel()));
   };
 
   return {
