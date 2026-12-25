@@ -4,6 +4,7 @@ import * as pipelines from '../pipelines.ts';
 import { byStage, type Inject } from '../inject.ts';
 import { d, std, tgpu, type StorageFlag, type TgpuBuffer, type TgpuRoot } from 'typegpu';
 import type { Font } from './font.ts';
+export { bake, canvas, type BakeOptions, type Drawer, type DrawnGlyph } from './drawn.ts';
 import * as typeset from './typeset.ts';
 export {
   create as font,

@@ -1,6 +1,6 @@
 ---
 title: Text
-description: Labels and on-screen text that stay sharp at any size, from a font you bake at build time, with no WebAssembly on the device.
+description: Labels and on-screen text that stay sharp at any size, from a font you bake at build time or on the page, with no WebAssembly on the device.
 modules: [kit/text, kit/fontBaker]
 ---
 
@@ -173,6 +173,27 @@ await writeFile('public/fonts/inter.rgba', atlas);
 
 The bake throws if the atlas doesn't fit one page of Glyph's packer.
 
+## A font without a build step
+
+{/* words: web font, system font, Google font, Japanese, Chinese, Cyrillic, Greek */}
+
+On the web, `text.canvas(font)` draws characters with a 2D canvas, in any font the page has and any script that needs no shaping, and `text.bake` turns them into what `text.font` takes:
+
+```ts twoslash
+import { tgpu } from 'typegpu';
+import { text } from '@typegpu/kit';
+const root = await tgpu.init();
+// ---cut---
+const lines = ['Zażółć gęślą jaźń', '吾輩は猫である'];
+
+await document.fonts.load('600 48px "Noto Sans JP"', lines.join(''));
+const noto = text.font(root, text.bake(text.canvas('600 48px "Noto Sans JP"'), lines.join('')));
+```
+
+Pass every character the text can show, since others are blank. A hundred characters block their thread for 0.1 to 0.3 seconds on a laptop, so bake behind a loading screen or in a worker. The atlas holds one distance rather than three, so corners look rounder on text several times larger than the `48px` it was drawn at; raise the size for a title.
+
+Elsewhere, `bake` takes a `Drawer` of your own, which returns each character's advance and coverage, such as from Skia on React Native.
+
 ## Layout
 
 | Option     | Default    |                                                                                                                                                                         |
@@ -286,7 +307,7 @@ Text sets can share a font; destroy them before it.
 
 <Rules>
 
-- **Layout** Left-to-right Latin text, one glyph per character, with advances and pair kerning. No ligatures, bidirectional text, shaped scripts such as Arabic and Indic, Chinese and Japanese sets, ellipses, hyphenation, tabs or fallback fonts; on the web, use Glyph's layout engine beside it.
+- **Layout** Left-to-right text, one glyph per character, with advances and pair kerning. No ligatures, bidirectional text, shaped scripts such as Arabic and Indic, coloured emoji, ellipses, hyphenation, tabs or fallback fonts. On the web, use Glyph's layout engine beside it.
 - **Atlas bytes** The atlas is raw RGBA because react-native-webgpu 0.17.0's `createImageBitmap` premultiplies alpha, corrupting the fourth channel. Serve it compressed: Inter's is 617 KB, 191 KB gzipped. Label rows have no scale field; read one in a custom `place`, as the swelling "+1" does.
 
 </Rules>

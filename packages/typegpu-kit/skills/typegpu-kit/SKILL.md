@@ -77,6 +77,7 @@ Search `docs/` for a word you know from elsewhere, such as skybox or raycast, be
   - Ribbons behind moving things: `trails`; `kit/trails.md`, `examples/solar-system/comets.ts`.
   - Wires, outlines, paths: `lines`; `kit/lines.md`, `examples/survey-model/contours.ts`. In a shader: `lineVariableWidth`, `polylineVariableWidth` (`@typegpu/kit/geometry`).
   - Text: `text`; `kit/text.md`, `examples/star-map/label.ts`. A font baked from a TTF: `bake` (`@typegpu/kit/fontBaker`); `kit/text/baking-a-font.md`.
+  - A web or system font without a build step, or characters the shipped font lacks: `text.canvas`, `text.bake`; `kit/text/a-font-without-a-build-step.md`.
   - A texture from an image file: `images`; `kit/images.md`. Tiling and cube maps: `kit/images/colour-or-data.md`. Baked from a function: `images.baker`; `kit/images/baker.md`. Mip levels: `mipmaps`; `kit/images/mipmaps.md`.
   - A webcam or video texture: `video` (`@typegpu/kit/video`); `kit/video.md`, `examples/ember-mirror/`.
   - Your own vertex and fragment functions in the scene pass: `passes.drawing`; a pipeline of your own there: `...pass.state`; `kit/passes/drawings.md`, `kit/passes/compound-drawings.md`.
