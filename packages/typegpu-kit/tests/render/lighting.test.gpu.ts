@@ -505,7 +505,7 @@ it('shadows an awning from a point light on both sides of where two cube faces m
   const light = lighting.create(root, {
     settings: dark,
     points: { table: lamps },
-    pointShadow: lighting.pointShadow({ count: 2, size: 512, filter: 1 }),
+    pointShadow: { count: 2, size: 512, filter: 1 },
   });
   const lamp = lamps.add({ position: [0, 0, 0], range: 10 });
   const spot = lamps.add({

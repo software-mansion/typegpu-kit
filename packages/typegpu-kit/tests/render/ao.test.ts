@@ -13,9 +13,7 @@ import { recorded } from '../recorded.ts';
 const cameraUniformCount = (wgsl: string) =>
   wgsl.match(/var<uniform>\s+\w+:\s*Camera\b/g)?.length ?? 0;
 
-function setup(
-  options: { normal?: boolean; region?: targets.SizeSource } = {},
-) {
+function setup(options: { normal?: boolean; region?: targets.SizeSource } = {}) {
   const recording = recordingRoot();
   const { root } = recording;
   const size = { width: 64, height: 32 };

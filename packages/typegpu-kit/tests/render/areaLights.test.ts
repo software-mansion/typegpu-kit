@@ -106,7 +106,7 @@ function shadowed(count: 1 | 2 | 3 | 4 = 2) {
   /** Whether the last frame read the one before. */
   const settled = () => {
     const state = log.writes.findLast((write) => write.buffer.size === 16)!;
-    return new Uint32Array(bytes(state.buffer).slice().buffer)[2] === 1;
+    return new Uint32Array(bytes(state.buffer).slice().buffer)[3] === 1;
   };
   return {
     ...recording,

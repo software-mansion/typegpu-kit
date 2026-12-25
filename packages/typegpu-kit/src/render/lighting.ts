@@ -1,10 +1,9 @@
 import { type Checked, type Inject } from '../inject.ts';
 import { type Candidates } from '../grid.ts';
-import { define, type Table, type RowId } from '../table.ts';
-import { d, std, tgpu, type TgpuCommandEncoder, type TgpuRoot, type TgpuUniform } from 'typegpu';
+import { define, type Table } from '../table.ts';
+import { d, std, tgpu, type TgpuRoot, type TgpuUniform } from 'typegpu';
 import {
   beams,
-  pcf,
   LightSettings,
   lightSettings,
   Light,
@@ -12,7 +11,6 @@ import {
   pointLights,
   pointsArriving,
   pointShadowing,
-  shadowSampler,
   shadowShape,
   Spot,
   spotLightFields,
@@ -23,18 +21,15 @@ import {
   type Shadow,
   type ShadowOptions,
   type SunShadow,
-  checkFilter,
-  castingLights,
-  comparison,
-  type Placing,
-  type Resizable,
-  type ShadowPasses,
 } from './shadow.ts';
+import {
+  createPointShadow,
+  type Lamps,
+  type PointShadow,
+  type PointShadowOptions,
+} from './pointShadow.ts';
+import { comparison, type Resizable } from './shadowMap.ts';
 import * as pipelines from '../pipelines.ts';
-import type * as passes from '../passes.ts';
-import type { Drawn } from '../passes.ts';
-import { type Frame } from '../frames.ts';
-import { mat4, vec3 } from 'wgpu-matrix';
 import {
   ambient,
   attenuation,
@@ -54,6 +49,12 @@ import {
 
 export { Light, Spot } from './shared.ts';
 export { fitSlices } from './shadow.ts';
+export type {
+  PointShadow,
+  PointShadowOptions,
+  PointShadowPrepareOptions,
+  PointShadowRecordOptions,
+} from './pointShadow.ts';
 export type {
   CascadeFit,
   CascadeFitInput,
@@ -196,13 +197,12 @@ export interface Options {
   /** Enables point lights from a table or a function. Default none. */
   readonly points?: PointsOptions;
   /** Enables and configures the shadow from the sun. Default none. */
-  readonly shadow?: ShadowOptions | SunShadowDefinition;
+  readonly shadow?: ShadowOptions;
   /**
-   * Gives up to `count` point or spot lights a shadow each, as inline options or from
-   * `lighting.pointShadow`, which `light.pointShadow.cast` assigns. Needs `points.table` of lights
-   * the CPU places, not a moving one. Default none.
+   * Gives up to `count` point or spot lights a shadow each, which `light.pointShadow.cast` assigns.
+   * Needs `points.table` of lights the CPU places, not a moving one. Default none.
    */
-  readonly pointShadow?: PointShadowOptions | PointShadowDefinition;
+  readonly pointShadow?: PointShadowOptions;
 }
 
 /** This schema holds the first candidate index and the number of indices in a range. */
@@ -305,39 +305,10 @@ export interface Lighting extends Disposable {
 type Sized<O> = O extends { resizable: true } ? Resizable : {};
 type SunOf<O> = (O extends { eye: object } ? Cascades : Shadow) & Sized<O>;
 
-export interface SunShadowDefinition<S extends SunShadow = SunShadow> {
-  readonly options: ShadowOptions;
-  create(root: TgpuRoot): S;
-}
-
-/**
- * Describes a sun shadow for `lighting.create` or a standalone map you aim yourself.
- *
- * @returns a definition for creating the sun shadow map
- */
-export function sunShadow<const O extends ShadowOptions = {}>(
-  options: O = {} as O,
-): SunShadowDefinition<SunOf<O>> {
-  return {
-    options,
-    create(root) {
-      const shadow = createShadow(root, options, new Float32Array(3));
-      shadow.aim([defaults.sunDirection.x, defaults.sunDirection.y, defaults.sunDirection.z]);
-      return shadow as SunOf<O>;
-    },
-  };
-}
-
 /** This lighting includes `shadow` and `pointShadow` when the options enable them. */
 export type LightingOf<O> = Lighting &
-  (O extends { shadow: infer S }
-    ? { readonly shadow: S extends SunShadowDefinition<infer M> ? M : SunOf<S> }
-    : {}) &
-  (O extends { pointShadow: infer P }
-    ? {
-        readonly pointShadow: P extends PointShadowDefinition<infer M> ? M : PointShadow & Sized<P>;
-      }
-    : {});
+  (O extends { shadow: infer S } ? { readonly shadow: SunOf<S> } : {}) &
+  (O extends { pointShadow: infer P } ? { readonly pointShadow: PointShadow & Sized<P> } : {});
 
 /** A lighting whose sun casts a shadow, from one map or from cascades. */
 export type Shadowed = Lighting & { readonly shadow: SunShadow };
@@ -625,7 +596,7 @@ const tables = /* @__PURE__ */ [PointLight, MovingPointLight, SpotLight, MovingS
  * @records `shadow.record` and `pointShadow.record` with what was added to them, before the passes
  * that shade
  * @param options.shadow the sun's shadow, with a depth pass per cascade
- * @param options.pointShadow shadows from `lighting.pointShadow` that `cast` gives to lights of
+ * @param options.pointShadow shadows that `cast` gives to lights of
  * `points.table`, with a depth pass per face
  * @param options.points point lights from a table or a `'use gpu'` function. Every lit point visits
  * each slot up to the table's highest live one, or `count` with a function, unless `candidates`
@@ -634,16 +605,7 @@ const tables = /* @__PURE__ */ [PointLight, MovingPointLight, SpotLight, MovingS
  */
 export function create<const O = {}>(
   root: TgpuRoot,
-  options?: Checked<
-    O,
-    Omit<Options, 'shadow' | 'pointShadow'> & {
-      shadow?: O extends { shadow: SunShadowDefinition } ? SunShadowDefinition : ShadowOptions;
-      pointShadow?: O extends { pointShadow: PointShadowDefinition }
-        ? PointShadowDefinition
-        : PointShadowOptions;
-    }
-  > &
-    Options,
+  options?: Checked<O, Options> & Options,
 ): LightingOf<O>;
 export function create(root: TgpuRoot, options: Options = {}) {
   const hooks = options.shading ?? {};
@@ -668,15 +630,11 @@ export function create(root: TgpuRoot, options: Options = {}) {
   // The CPU copy that `patch` and `write` update; the shadow follows the sun direction in it
   const sunward = new Float32Array(settings.buffer.arrayBuffer, 0, 3);
   const sampler = options.shadow || options.pointShadow ? comparison(root) : undefined;
-  const sunOptions =
-    options.shadow && ('options' in options.shadow ? options.shadow.options : options.shadow);
-  const shadow = sunOptions && createShadow(root, sunOptions, sunward, sampler);
+  const shadow = options.shadow && createShadow(root, options.shadow, sunward, sampler!);
   const sun = initial.sunDirection;
   if (shadow && sun) shadow.aim([sun[0], sun[1], sun[2]]);
-  const pointOptions =
-    options.pointShadow &&
-    ('options' in options.pointShadow ? options.pointShadow.options : options.pointShadow);
-  const lamps = pointOptions && createPointShadow(root, pointOptions, given as Lamps, sampler);
+  const lamps =
+    options.pointShadow && createPointShadow(root, options.pointShadow, given as Lamps, sampler!);
 
   const span = () => {
     'use gpu';
@@ -731,354 +689,4 @@ export function create(root: TgpuRoot, options: Options = {}) {
     destroy,
     [Symbol.dispose]: destroy,
   };
-}
-
-type Vec3 = readonly [number, number, number];
-
-export interface PointShadowOptions {
-  /**
-   * Sets how many lights can cast a shadow at once, each with six layers of the map. Shading
-   * compares each in-range light with every shadow. Default 1.
-   */
-  readonly count?: number;
-  /**
-   * Sets the width and height of each layer in texels, above twice the filter's reach: 2 for
-   * filter 1, 3 for 4 and 4 for 9. Default 512.
-   */
-  readonly size?: number;
-  /** Allows `setSize` when you share the map through `part`. Default false. */
-  readonly resizable?: boolean;
-  /**
-   * Sets the number of comparisons per shaded point to 1, 4 or 9. Each comparison filters four
-   * texels. Default 4.
-   */
-  readonly filter?: 1 | 4 | 9;
-  /** Sets the depth format of the map. Default `'depth16unorm'`. */
-  readonly format?: 'depth16unorm' | 'depth24plus' | 'depth32float';
-  /**
-   * Offsets depth written by caster pipelines to prevent self-shadowing. `constant` uses steps
-   * of the depth format, and `slope` scales the depth slope. Default `{ constant: 2, slope: 2 }`.
-   */
-  readonly bias?: { readonly constant?: number; readonly slope?: number };
-  /**
-   * Moves a shaded point along its normal before comparison, in texels at its distance from the
-   * light. Default 1.
-   */
-  readonly lift?: number;
-  /**
-   * Controls whether `record` draws the shadows in the current frame. When false, it records no
-   * pass and shading treats every point as lit. The map and pipelines stay allocated. Default
-   * always.
-   * @cpu
-   */
-  readonly enabled?: () => boolean;
-}
-
-/** Chooses the lights that draw this frame, for `prepare` or `record`. */
-export interface PointShadowPrepareOptions {
-  /**
-   * Chooses which cast lights draw their layers this frame. A light it skips keeps the layers it
-   * drew last, so a still light over still casters can skip until something it sees moves. A
-   * light still draws when it gains a shadow, when its row moves, turns or changes range, after
-   * `setSize` and after a frame with `enabled` false. Layers count as drawn once their frame
-   * submits, so a light recorded into an encoder alone draws on every `record` until `setSize`.
-   * Default every light.
-   * @cpu
-   */
-  readonly redraw?: (light: RowId) => boolean;
-}
-
-/** Configures one frame's `record`. */
-export interface PointShadowRecordOptions
-  extends Omit<passes.BeginOptions<never>, 'layer'>, PointShadowPrepareOptions {}
-
-/**
- * The shadows of the point and spot lights that `cast` picks: depth from each light, six layers
- * per shadow. Use `light.pointShadow.add(renderer)` to build caster pipelines with depth bias, and
- * `record` to draw them each frame.
- */
-export interface PointShadow extends ShadowPasses {
-  /** Gives the number of shadows, each six layers of the map. */
-  readonly count: number;
-  /** Gives the width and height of each layer of the map in texels. */
-  readonly size: number;
-  /**
-   * Gives a shadow to each light in `lights`, ids in the lighting's table, at most `count`. A light
-   * that already casts keeps its shadow, a light left out frees its own, and a new one takes a free
-   * shadow, so casting the same lights again writes nothing. A spot whose outer half-angle is at
-   * most 60° draws one layer along its aim, and a wider spot or a point light draws six faces. A
-   * light of no range or with a cone of no width draws nothing and shadows nothing. Throws for
-   * more lights than `count`.
-   */
-  cast(lights: readonly RowId[]): void;
-  /**
-   * Chooses the layers that draw this frame before `renderer.cull`, which then culls only those:
-   * the layers of each light `redraw` picks, and of a narrow spot only its one. The next `record`
-   * draws exactly these and ignores its own `redraw`. Call it after `cast`, in the frame that
-   * records: a change before that `record`, such as `cast` or `setSize`, drops the choice. Without
-   * it, culling covers every layer.
-   */
-  prepare(options?: PointShadowPrepareOptions): void;
-  /**
-   * Places each shadow at its light from the table's CPU rows, then clears and draws the layers of
-   * each shadowed light that `redraw` picks with the casters built by `add`, a depth pass per
-   * layer. Call this while recording each frame, before drawing shaded surfaces. A removed light
-   * frees its shadow. A frame that draws no layer writes a timer's timestamps from an empty
-   * compute pass.
-   */
-  record(
-    frame: Frame | TgpuCommandEncoder,
-    casters: Drawn | readonly Drawn[],
-    options?: PointShadowRecordOptions,
-  ): void;
-}
-
-export interface PointShadowDefinition<S extends PointShadow = PointShadow> {
-  readonly options: PointShadowOptions;
-  create(root: TgpuRoot, table: Lamps): S;
-}
-
-/**
- * Places one point or spot light's shadow: a view-projection per face, the light's slot, the
- * shadow's first layer and face count, and its texel sizes.
- */
-const LightShadow = /* @__PURE__ */ d.struct({
-  views: /* @__PURE__ */ d.arrayOf(d.mat4x4f, 6),
-  /** Holds the slot of the light casting this shadow, or `NO_SLOT`. */
-  slot: d.u32,
-  first: d.u32,
-  /** Holds 6 for a cube of faces and 1 for a narrow spot. */
-  faces: d.u32,
-  /** Holds one texel's width in texture coordinates. */
-  texel: d.f32,
-  /** Holds one texel's width in world units per unit of distance from the light. */
-  spread: d.f32,
-});
-
-const FACES = 6;
-/** The cube faces, `+x, -x, +y, -y, +z, -z`, each with an up direction off its axis. */
-const AXES: readonly (readonly [Vec3, Vec3])[] = [
-  [
-    [1, 0, 0],
-    [0, 1, 0],
-  ],
-  [
-    [-1, 0, 0],
-    [0, 1, 0],
-  ],
-  [
-    [0, 1, 0],
-    [0, 0, -1],
-  ],
-  [
-    [0, -1, 0],
-    [0, 0, 1],
-  ],
-  [
-    [0, 0, 1],
-    [0, 1, 0],
-  ],
-  [
-    [0, 0, -1],
-    [0, 1, 0],
-  ],
-];
-/** Up directions for a spot's single layer, unless it points almost straight up or down. */
-const UP: Vec3 = [0, 1, 0];
-const SIDEWAYS: Vec3 = [0, 0, -1];
-/** Spots at most this wide, as the cosine of their outer half-angle, draw one layer. */
-const NARROW = 0.5;
-/** Near is this share of a light's range. */
-const NEAR = 0.02;
-const MATRIX = /* @__PURE__ */ d.sizeOf(d.mat4x4f) / 4;
-/** Where the views, first layer, face count, texel and spread sit in each `LightShadow`. */
-const VIEWS = /* @__PURE__ */ d.memoryLayoutOf(LightShadow, (shadow) => shadow.views).offset / 4;
-const FIRST = /* @__PURE__ */ d.memoryLayoutOf(LightShadow, (shadow) => shadow.first).offset / 4;
-const COUNT = /* @__PURE__ */ d.memoryLayoutOf(LightShadow, (shadow) => shadow.faces).offset / 4;
-const TEXEL = /* @__PURE__ */ d.memoryLayoutOf(LightShadow, (shadow) => shadow.texel).offset / 4;
-const SPREAD = /* @__PURE__ */ d.memoryLayoutOf(LightShadow, (shadow) => shadow.spread).offset / 4;
-
-const faceOf = (away: d.v3f, faces: number) => {
-  'use gpu';
-  if (faces < 2) return d.u32(0);
-  const a = std.abs(away);
-  if (a.x >= a.y && a.x >= a.z) return std.select(d.u32(1), d.u32(0), away.x > 0);
-  if (a.y >= a.z) return std.select(d.u32(3), d.u32(2), away.y > 0);
-  return std.select(d.u32(5), d.u32(4), away.z > 0);
-};
-
-/** A table of lights the CPU places, with or without cones. */
-type Lamps = PointLights | SpotLights;
-
-/**
- * Reads lights from the CPU rows of a point or spot table into one scratch lamp: position and
- * range from either, and the cone from a spot table alone.
- */
-const lampsOf = (table: Lamps) => {
-  // A spot row holds every field of a point row, so both read positions and ranges alike
-  const points = table as Table<typeof PointLight>;
-  const spots = 'aim' in table.fields ? (table as Table<typeof SpotLight>) : undefined;
-  const ramp = d.vec2f();
-  const lamp = {
-    position: d.vec3f(),
-    aim: d.vec3f(),
-    range: 0,
-    /** Holds the cosine of the cone's outer half-angle, or -1 for light in every direction. */
-    edge: -1,
-  };
-  return {
-    has: (id: RowId) => points.has(id as RowId<typeof PointLight>),
-    /** Throws for an id that names no live light in the table. */
-    slotOf: (id: RowId) => points.slotOf(id as RowId<typeof PointLight>),
-    read(id: RowId) {
-      points.fields.position.get(id as RowId<typeof PointLight>, lamp.position);
-      lamp.range = points.fields.range.get(id as RowId<typeof PointLight>);
-      lamp.edge = -1;
-      if (!spots) return lamp;
-      spots.fields.aim.get(id as RowId<typeof SpotLight>, lamp.aim);
-      spots.fields.cone.get(id as RowId<typeof SpotLight>, ramp);
-      // glTF's offset is `-cos(outer) * scale`, and a scale of 0 lights every direction
-      if (ramp.x > 0) lamp.edge = -ramp.y / ramp.x;
-      return lamp;
-    },
-  };
-};
-
-/**
- * Describes point and spot shadows for `lighting.create`, which gives up to `count` lights of its
- * `points.table` a shadow each as `light.pointShadow`. The lighting checks `count` and `size` when
- * it makes them.
- *
- * @param options the shadows' count, layer size, filter and depth format
- * @returns a definition to give `lighting.create` as `pointShadow`
- */
-export function pointShadow<const O extends PointShadowOptions = {}>(
-  options: O = {} as O,
-): PointShadowDefinition<PointShadow & Sized<O>> {
-  return {
-    options,
-    create: (root, table) => createPointShadow(root, options, table) as PointShadow & Sized<O>,
-  };
-}
-
-/** Creates the point and spot shadows' passes and the injection that fills their shading. */
-function createPointShadow(
-  root: TgpuRoot,
-  options: PointShadowOptions,
-  table: Lamps,
-  sampler = comparison(root),
-) {
-  const {
-    count = 1,
-    filter = 4,
-    format = 'depth16unorm',
-    bias = {},
-    lift = 1,
-    enabled = () => true,
-  } = options;
-  checkFilter(filter, lift);
-  // Six layers a shadow in one map, and its placement in one uniform array
-  const { maxTextureArrayLayers, maxUniformBufferBindingSize } = root.device.limits;
-  const most = Math.min(
-    Math.floor(maxTextureArrayLayers / FACES),
-    Math.floor(maxUniformBufferBindingSize / d.sizeOf(LightShadow)),
-  );
-  if (!(Number.isInteger(count) && count >= 1 && count <= most)) {
-    throw new RangeError(
-      `A point shadow's count is a whole number from 1 to ${most}, got ${count}.`,
-    );
-  }
-  const side = Math.sqrt(filter);
-  // A face covers 90° plus the filter's reach, so a filter at its edge stays inside it
-  const margin = (side + 1) / 2;
-  const fits = (size: number) => {
-    if (size <= 2 * margin) {
-      throw new RangeError(
-        `A point shadow's size is above ${2 * margin} texels with filter ${filter}, got ${size}.`,
-      );
-    }
-  };
-  const lamps = lampsOf(table);
-  const forward = new Float32Array(3);
-  const target = new Float32Array(3);
-  const up = new Float32Array(3);
-  const view = new Float32Array(16);
-  const projection = new Float32Array(16);
-  const viewProjection = new Float32Array(16);
-
-  /** A light of no range, or with a cone of no width, lights nothing. */
-  const place = (id: RowId, at: number, first: number, into: Placing) => {
-    const { floats, words, views, size } = into;
-    const { position, aim, range, edge } = lamps.read(id);
-    if (!(range > 0 && range < Infinity) || !(edge < 1)) return 0;
-    const narrow = edge >= NARROW && vec3.length(aim) > 0;
-    const used = narrow ? 1 : FACES;
-    const tangent = narrow ? Math.sqrt(1 - edge * edge) / edge : 1;
-    const half = tangent * (size / (size - 2 * margin));
-    mat4.perspective(2 * Math.atan(half), 1, range * NEAR, range, projection);
-
-    for (let f = 0; f < used; f++) {
-      if (narrow) {
-        vec3.normalize(aim, forward);
-        vec3.copy(Math.abs(forward[1]) > 0.99 ? SIDEWAYS : UP, up);
-      } else {
-        vec3.copy(AXES[f][0], forward);
-        vec3.copy(AXES[f][1], up);
-      }
-      vec3.add(position, forward, target);
-      mat4.lookAt(position, target, up, view);
-      views.write(first + f, view, projection);
-      floats.set(mat4.multiply(projection, view, viewProjection), at + VIEWS + f * MATRIX);
-    }
-    words[at + FIRST] = first;
-    words[at + COUNT] = used;
-    floats[at + TEXEL] = 1 / size;
-    floats[at + SPREAD] = (2 * half) / size;
-    return used;
-  };
-
-  const { uniform, layered, handle } = castingLights(root, {
-    count,
-    faces: FACES,
-    Shadow: LightShadow,
-    lights: lamps,
-    size: options.size ?? 512,
-    fits,
-    format,
-    bias,
-    enabled,
-    label: 'point shadow',
-    resizable: options.resizable ?? false,
-    name: 'pointShadowMap',
-    place,
-  });
-
-  const shadowedAt = (point: Point, toLight: d.v3f, distance: number, k: number) => {
-    'use gpu';
-    const spread = uniform.$[k].spread;
-    const shown = uniform.$[k].faces;
-    const lifted = point.position + point.normal * (distance * spread * lift);
-    const face = faceOf(lifted - (point.position + toLight * distance), shown);
-    const clip = uniform.$[k].views[face] * d.vec4f(lifted, 1);
-    if (clip.w <= 0) return d.f32(1);
-    const depth = clip.z / clip.w;
-    if (depth > 1) return d.f32(1);
-
-    const uv = (clip.xy / clip.w) * d.vec2f(0.5, -0.5) + 0.5;
-    const layer = uniform.$[k].first + face;
-    return pcf(side)(layered.depth, uv, layer, depth, uniform.$[k].texel);
-  };
-
-  const pointShadowed = (point: Point, toLight: d.v3f, distance: number, slot: number) => {
-    'use gpu';
-    for (const k of tgpu.unroll(std.range(count))) {
-      if (uniform.$[k].slot === d.u32(slot)) return shadowedAt(point, toLight, distance, k);
-    }
-    return d.f32(1);
-  };
-
-  const inject: Inject = (cfg) =>
-    cfg.with(pointShadowing, pointShadowed).with(shadowSampler, () => sampler.$);
-
-  return Object.assign(handle, { inject: () => inject });
 }

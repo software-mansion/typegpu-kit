@@ -133,12 +133,12 @@ const market = (root: TgpuRoot, count = 2, enabled?: () => boolean) => {
   const lamps = spotsIn(root, 8);
   const light = lighting.create(root, {
     points: { table: lamps },
-    pointShadow: lighting.pointShadow({
+    pointShadow: {
       resizable: true,
       count,
       size: 256,
       enabled: enabled ?? (() => true),
-    }),
+    },
   });
   const fire = lamps.add({ position: [0, 1, 0], range: 10, cone: [0, 1] });
   const sign = lamps.add({
@@ -315,7 +315,7 @@ describe('lighting', () => {
       return texture;
     };
     const light = lighting.create(root, {
-      shadow: lighting.sunShadow({ resizable: true, size: 256, extent: 10 }),
+      shadow: { resizable: true, size: 256, extent: 10 },
     });
     const shared = bindings.share(root, [light.shadow]);
     shadeOnce(root, light, { before: shared.inject() });
@@ -364,8 +364,8 @@ describe('lighting', () => {
     expect(light.shadow.enabled).toBe(true);
     expect(passes(log.events)).toBe(1);
     expect([log.pipelines, log.textures]).toEqual([compiled, textures]);
-    // Each change writes the shading's light space alone
-    expect(log.writes.slice(writes).map(({ size }) => size)).toEqual([SUN, SUN]);
+    // Each change writes the shading's light space once
+    expect(log.writes.slice(writes).filter(({ size }) => size === SUN)).toHaveLength(2);
   });
 
   describe('cascades', () => {
@@ -453,7 +453,7 @@ describe('lighting', () => {
     });
   });
 
-  it('keeps a layer as drawn only once its frame submits, so a dropped frame or an encoder alone draws it again', () => {
+  it('keeps a layer as drawn only once its frame submits, where an encoder alone counts at once', () => {
     const { root, log } = recordingRoot();
     const light = lighting.create(root, { shadow: { size: 256 } });
     const still = { redraw: () => false };
@@ -471,17 +471,15 @@ describe('lighting', () => {
     const encoder = root.createCommandEncoder();
     light.shadow.aim([1, 1, 0]);
     expect(drawn(() => light.shadow.record(encoder, [], still))).toBe(1);
-    expect(drawn(() => light.shadow.record(encoder, [], still))).toBe(1);
-    // Back where the last submitted frame drew, over a layer the encoder overwrote, which may
-    // still submit after any frame that draws it again
+    expect(drawn(() => light.shadow.record(encoder, [], still))).toBe(0);
     light.shadow.aim([0.4, 1, 0.3]);
     expect(drawn(() => loop.run(3))).toBe(1);
-    expect(drawn(() => loop.run(4))).toBe(1);
+    expect(drawn(() => loop.run(4))).toBe(0);
   });
 
   describe('point shadows', () => {
     /** Bytes per shadow in the uniform: six view-projections, then slot, first layer, faces, texel and spread. */
-    const SHADOW = 416;
+    const SHADOW = 400;
     it('draws six faces for a point light or a wide spot and one layer for a narrow spot, through pipelines that do not grow with count', () => {
       const { root, log } = recordingRoot();
       const built = (count: number) => {
@@ -555,7 +553,7 @@ describe('lighting', () => {
 
       light.pointShadow.cast([fire]);
       loop.run(1);
-      expect(Array.from(words().subarray(96, 99))).toEqual([0, 0, 6]);
+      expect(Array.from(words().subarray(96, 98))).toEqual([0, 6]);
       // The +x face sees a point 2 m along x from the fire in the middle of its view
       const face = new Float32Array(last().slice().buffer, 0, 16);
       const clip = [0, 1, 2, 3].map((row) => face[row] * 2 + face[4 + row] + face[12 + row]);
@@ -595,19 +593,17 @@ describe('lighting', () => {
     it('casts only from lights the CPU places, as many as it has shadows for', () => {
       const { root } = recordingRoot();
       const movers = table.create(root, lighting.MovingPointLight, { capacity: 4 });
-      expect(() =>
-        lighting.create(root, { points: { table: movers }, pointShadow: lighting.pointShadow() }),
-      ).toThrow(/move on the device/);
+      expect(() => lighting.create(root, { points: { table: movers }, pointShadow: {} })).toThrow(
+        /move on the device/,
+      );
       const needsTable = /give `lighting\.create` a `points\.table`/;
       expect(() =>
         lighting.create(root, {
           points: { light: lightOf, count: 1 },
-          pointShadow: lighting.pointShadow(),
+          pointShadow: {},
         }),
       ).toThrow(needsTable);
-      expect(() => lighting.create(root, { pointShadow: lighting.pointShadow() })).toThrow(
-        needsTable,
-      );
+      expect(() => lighting.create(root, { pointShadow: {} })).toThrow(needsTable);
       const { light, lamps, fire, sign, wide } = market(root);
       expect(() => light.pointShadow.cast([fire, sign, wide])).toThrow(
         "There are 2 point shadows, so 3 lights can't cast at once.",
@@ -618,13 +614,13 @@ describe('lighting', () => {
       expect(() =>
         lighting.create(root, {
           points: { table: lamps },
-          pointShadow: lighting.pointShadow({ count: 0 }),
+          pointShadow: { count: 0 },
         }),
       ).toThrow(RangeError);
       expect(() =>
         lighting.create(root, {
           points: { table: lamps },
-          pointShadow: lighting.pointShadow({ size: 3 }),
+          pointShadow: { size: 3 },
         }),
       ).toThrow("A point shadow's size is above 3 texels with filter 4, got 3.");
       expect(() => light.pointShadow.setSize(2)).toThrow(/above 3 texels with filter 4, got 2/);

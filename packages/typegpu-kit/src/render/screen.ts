@@ -115,7 +115,8 @@ export function createScreen<const S extends targets.PersistentSpec>(
       // The nearer in depth is more likely on the same surface
       const forward = std.abs(after - z) < std.abs(before - z);
       const way = std.select(d.i32(-1), d.i32(1), forward);
-      sides[i] = (pointAt(middle + next * way, std.select(before, after, forward)) - at) * d.f32(way);
+      sides[i] =
+        (pointAt(middle + next * way, std.select(before, after, forward)) - at) * d.f32(way);
     }
     const across = std.cross(sides[1], sides[0]);
     const squared = std.dot(across, across);
@@ -123,13 +124,18 @@ export function createScreen<const S extends targets.PersistentSpec>(
     return across * std.inverseSqrt(squared);
   };
 
+  /** Returns the normal the prepass wrote, folded, or `UNWRITTEN`. */
+  const foldedAt = (pixel: d.v2i) => {
+    'use gpu';
+    if (normals === undefined) return d.vec2f(UNWRITTEN);
+    return std.textureLoad(normals.$.normal, pixel, 0).xy;
+  };
+
   /** Returns the prepass's normal, or the depth's where the prepass wrote none. */
   const normalAt = (pixel: d.v2i, toEye: d.v3f) => {
     'use gpu';
-    if (normals !== undefined) {
-      const folded = std.textureLoad(normals.$.normal, pixel, 0).xy;
-      if (folded.x < UNWRITTEN / 2) return octDecode(folded);
-    }
+    const folded = foldedAt(pixel);
+    if (folded.x < UNWRITTEN / 2) return octDecode(folded);
     return flatAt(pixel, toEye);
   };
 
@@ -165,15 +171,13 @@ export function createScreen<const S extends targets.PersistentSpec>(
     clamped,
     depthAt,
     pointAt,
+    foldedAt,
     normalAt,
     placeOf,
     shows,
 
     /** Creates a pass over every pixel, whose fragment may also read `parts`. */
-    pass(
-      parts: readonly bindings.Shareable[],
-      create: (cfg: WithBinding) => TgpuRenderPipeline,
-    ) {
+    pass(parts: readonly bindings.Shareable[], create: (cfg: WithBinding) => TgpuRenderPipeline) {
       const shared = bindings.share(root, [depths, ...(normals ? [normals] : []), ...parts]);
       const pipeline = create(root.pipe(camera.inject()).pipe(shared.inject()));
       return {
@@ -197,8 +201,8 @@ export function createScreen<const S extends targets.PersistentSpec>(
       if (width !== region.x || height !== region.y) picture.reset();
       region.x = width;
       region.y = height;
-      const settled = picture.turn(target) ? 1 : 0;
-      state.write({ region, frame: picture.count % 0x10000, settled });
+      const frame = picture.count % 0x10000;
+      state.write({ region, frame, settled: picture.turn(target) ? 1 : 0 });
     },
   };
 }
