@@ -357,6 +357,15 @@ describe('lighting', () => {
     expect(log.pipelines).toBe(compiled);
     expect(() => light.shadow.setSize(0.5)).toThrow(RangeError);
 
+    // Set once the frame has read the map, the size waits for the next frame, and so does the group
+    const late = frames.create(root, (frame) => {
+      light.shadow.record(frame);
+      if (light.shadow.size !== 512) light.shadow.setSize(512);
+    });
+    late.run(4);
+    late.run(5);
+    expect(() => root.unwrap(shared.group())).not.toThrow();
+
     // A map that pipelines hold as a fixed binding has no size to set
     const fixed = lighting.create(root, { shadow: { size: 256 } });
     expect(fixed.shadow).not.toHaveProperty('setSize');

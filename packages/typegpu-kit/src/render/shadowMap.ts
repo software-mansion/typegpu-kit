@@ -2,6 +2,7 @@ import type { Part } from '../bindings.ts';
 import * as cameras from '../cameras.ts';
 import { onSettle, type Frame, type Outcome } from '../frames.ts';
 import type { Inject } from '../inject.ts';
+import { memo } from '../memo.ts';
 import * as passes from '../passes.ts';
 import * as pipelines from '../pipelines.ts';
 import { untimedFrame } from '../profiler.ts';
@@ -184,8 +185,14 @@ export function createShadowMap<S extends d.AnyWgslData, T>(
     },
     { depth: { format, sampled: true, layers } },
   );
-  const sampled = () => map.depth.output.createView(d.textureDepth2dArray()).$name(label);
-  const texture = { output: sampled() };
+  const viewOf = memo((of: typeof map.depth.output) =>
+    of.createView(d.textureDepth2dArray()).$name(label),
+  );
+  const texture = {
+    get output() {
+      return viewOf(map.depth.output);
+    },
+  };
   const part = options.resizable ? shadowMap.bind({ map: texture }) : undefined;
 
   /** The layers that draw, picked by `record`, which culling follows. */
@@ -309,7 +316,6 @@ export function createShadowMap<S extends d.AnyWgslData, T>(
           fits?.(next);
           checkSize(root, next);
           size = next;
-          texture.output = sampled();
           for (let k = 0; k < groups; k++) places[k]++;
           update();
         },
