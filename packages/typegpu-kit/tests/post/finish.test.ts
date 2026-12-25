@@ -34,6 +34,24 @@ describe('bloom', () => {
     expect(passes(recording.log.events)).toBe(7);
     expect(recording.log.submissions).toBe(1);
   });
+
+  it('clears its glow once while off', () => {
+    const { recording, root, source } = setup();
+    let on = false;
+    const glow = bloom.create(root, { source, levels: 4, enabled: () => on });
+    const frame = () => {
+      const encoder = root.createCommandEncoder();
+      const from = recording.log.events.length;
+      glow.record(encoder);
+      encoder.submit();
+      return passes(recording.log.events.slice(from));
+    };
+    expect([frame(), frame()]).toEqual([1, 0]);
+    on = true;
+    expect(frame()).toBe(7);
+    on = false;
+    expect([frame(), frame()]).toEqual([1, 0]);
+  });
 });
 
 describe('finish', () => {

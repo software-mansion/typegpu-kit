@@ -1,13 +1,13 @@
 /**
  * Keeps the previous frame's state for motion vectors and reprojection. Code compiled with
  * `previously` reads the previous values supplied by `temporal` fills. `history.create` keeps
- * buffer state for those fills, and `history.picture` a texture that each frame draws from the last.
+ * buffer state for those fills, and `history.texture` a texture that each frame draws from the last.
  *
  * @module
- * @owns 3 buffers: current state, previous state and pending writes. `history.picture` owns 2 textures
- * @allocates on resize: both textures of a `history.picture`
+ * @owns 3 buffers: current state, previous state and pending writes. `history.texture` owns 2 textures
+ * @allocates on resize: both textures of a `history.texture`
  * @records `record` once a frame, before the passes and kernels that read or move the state;
- * `turn` before the pass that draws a `history.picture`.
+ * `turn` before the pass that draws a `history.texture`.
  */
 
 import {
@@ -220,7 +220,7 @@ export function create<T extends d.AnyWgslData, U extends Usage>(
 }
 
 /** Holds a picture and the one before it, for passes that blend each frame with the last. */
-export interface Picture<S extends targets.PersistentSpec> extends Disposable {
+export interface HistoryTexture<S extends targets.PersistentSpec> extends Disposable {
   /** Holds the picture of the last `turn`: draw it, then read it until the next. */
   readonly now: targets.Target<S>;
   /** Holds the picture before `now`. */
@@ -247,11 +247,11 @@ export interface Picture<S extends targets.PersistentSpec> extends Disposable {
  * @param spec the spec of both, as `targets.create` takes it
  * @returns a picture you turn once per recording and destroy
  */
-export function picture<const S extends targets.PersistentSpec>(
+export function texture<const S extends targets.PersistentSpec>(
   root: TgpuRoot,
   size: targets.SizeSource,
   spec: S,
-): Picture<S> {
+): HistoryTexture<S> {
   const general: targets.PersistentSpec = spec;
   const both = targets.create(root, size, { odd: general, even: general });
   // TypeScript cannot resolve a target's conditional members for generic S

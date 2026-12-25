@@ -118,7 +118,7 @@ export type { Dof, Gather } from './post/dof.ts';
 export * as finish from './post/finish.ts';
 export type { Exposure, Finish } from './post/finish.ts';
 export * as post from './post/post.ts';
-export type { Effect, Fxaa, RenderedEffect, TargetEffect } from './post/post.ts';
+export type { Effect, Fxaa } from './post/post.ts';
 export * as taa from './post/taa.ts';
 export type { Taa } from './post/taa.ts';
 export * as tone from './post/tone.ts';

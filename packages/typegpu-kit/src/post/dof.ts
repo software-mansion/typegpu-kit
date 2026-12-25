@@ -4,17 +4,15 @@ import * as pipelines from '../pipelines.ts';
 import * as targets from '../targets.ts';
 import * as profiler from '../profiler.ts';
 import type { Inject, Produces } from '../inject.ts';
-import { memo, passInto } from '../memo.ts';
+import { areaOf, fullscreen, passInto, sizeOf } from '../memo.ts';
 import { type SizeSource, type Depth, type DepthInput, type RenderedInput } from '../targets.ts';
 import {
   common,
   d,
   std,
   tgpu,
-  type SampledFlag,
   type TgpuCommandEncoder,
   type TgpuRoot,
-  type TgpuTexture,
   type TgpuUniform,
 } from 'typegpu';
 import { dtOf, encoderOf, type Frame } from '../frames.ts';
@@ -24,7 +22,6 @@ import {
   type FloatTexture,
   type Rendered,
   sourceOf,
-  sharedOf,
   type Pixel,
 } from './post.ts';
 
@@ -55,41 +52,37 @@ export const defaults: d.Infer<typeof Settings> = {
 /** Returns the signed blur radius, as a fraction of the picture height, at an eye distance. */
 export type Radius = (distance: number, uv: d.v2f) => number;
 
-interface LensBase {
+export interface Lens {
   /** Linear picture to blur. */
   readonly source: Rendered;
+  /** Supplies the camera that drew `depth`. */
+  readonly camera: cameras.View;
+  /** Supplies a sampled depth of the picture, read at every `record`. */
+  readonly depth: Produces<Depth> & { readonly region?: SizeSource };
+  /** Returns the blur radius. Default `dof.thinLens` at `dof.focus()`. */
+  readonly radius?: Radius;
+  /** Enables `aim` and sets its pull per second. Default false. */
+  readonly autofocus?: boolean | { readonly pull?: number };
   /** Sets the rings of taps, 3 for 49 taps or 2 for 25. Default 3. */
   readonly rings?: 2 | 3;
-  /** Supplies the distance and radius callbacks. Default none. */
-  readonly shared?: readonly bindings.Shareable[] | bindings.Shared;
+  /** Supplies what `radius` reads. Default none. */
+  readonly shared?: readonly bindings.Shareable[];
   /** Overrides the active source region. Default the source region. */
   readonly region?: SizeSource;
+  /**
+   * Turns the blur on or off, read at every `record`. While off, it records nothing, and `output` or
+   * `composite` gives the source. Default always on.
+   * @cpu
+   */
+  readonly enabled?: () => boolean;
   /** Sets the initial focus, aperture and radius limit. Default `defaults`. */
   readonly settings?: Partial<d.InferInput<typeof Settings>>;
 }
 
-export type Lens = LensBase &
-  (
-    | {
-        readonly camera: cameras.View;
-        readonly depth: Produces<Depth> & { readonly region?: SizeSource };
-        readonly radius?: Radius;
-        /** Enables `aim` and sets its pull per second. Default false. */
-        readonly autofocus?: boolean | { readonly pull?: number };
-        readonly distanceAt?: never;
-      }
-    | {
-        /** Returns positive eye distance at top-left UV in the active picture. */
-        readonly distanceAt: (uv: d.v2f) => number;
-        readonly radius: Radius;
-        readonly camera?: never;
-        readonly depth?: never;
-        readonly autofocus?: never;
-      }
-  );
-
 export interface Gather extends Disposable {
   readonly settings: TgpuUniform<typeof Settings>;
+  /** Reports whether `record` blurs this frame, from the `enabled` option. */
+  readonly enabled: boolean;
   /** Share with the pass that runs `composite`, along with any custom reader parts. */
   readonly part: bindings.AnyPart;
   /** Combines the sharp source with the gathered blur, preserving source alpha. */
@@ -141,6 +134,8 @@ const Regions = /* @__PURE__ */ d.struct({
   half: d.vec2f,
   tiles: d.vec2f,
   depth: d.vec2f,
+  /** Holds 1 while the lens blurs, or 0. */
+  on: d.u32,
 });
 
 /**
@@ -164,33 +159,13 @@ const ringSteps = (rings: number) =>
     ] as const;
   });
 
-const prepareLayout = /* @__PURE__ */ tgpu.bindGroupLayout({
-  source: { texture: d.texture2d(d.f32) },
-});
-const depthLayout = /* @__PURE__ */ tgpu.bindGroupLayout({
-  depth: { texture: d.textureDepth2d() },
-});
-const tilesLayout = /* @__PURE__ */ tgpu.bindGroupLayout({
-  prepared: { texture: d.texture2d(d.f32) },
-});
-const reachLayout = /* @__PURE__ */ tgpu.bindGroupLayout({
-  tiles: { texture: d.texture2d(d.f32) },
-});
-const gatherLayout = /* @__PURE__ */ tgpu.bindGroupLayout({
-  prepared: { texture: d.texture2d(d.f32) },
-  reach: { texture: d.texture2d(d.f32) },
-});
-const pictures = {
+const sourceLayout = /* @__PURE__ */ bindings.layout({ source: { texture: d.texture2d(d.f32) } });
+const depthLayout = /* @__PURE__ */ bindings.layout({ depth: { texture: d.textureDepth2d() } });
+const shown = /* @__PURE__ */ bindings.layout({
   prepared: { texture: d.texture2d(d.f32) },
   blurred: { texture: d.texture2d(d.f32) },
-};
-const shown = /* @__PURE__ */ bindings.layout(pictures);
-const withDepth = /* @__PURE__ */ bindings.layout({
-  ...pictures,
   depth: { texture: d.textureDepth2d() },
 });
-const depthOf = /* @__PURE__ */ tgpu.accessor(d.textureDepth2d(), () => depthLayout.$.depth);
-const customDistance = /* @__PURE__ */ tgpu.slot<((uv: d.v2f) => number) | null>(null);
 const missingCircle = /* @__PURE__ */ tgpu.comptime((): never => {
   throw new Error('Share the lens (`shared: [lens]`) before reading `dof.circle`.');
 });
@@ -204,6 +179,7 @@ const outside = (): never => {
     'Call `dof.thinLens`, `dof.distanceAt` and `dof.focus` only from the `radius` callback of `dof.create`.',
   );
 };
+const depthOf = /* @__PURE__ */ tgpu.accessor(d.textureDepth2d(), outside);
 const settingsOf = /* @__PURE__ */ tgpu.accessor(Settings, outside);
 const regionsOf = /* @__PURE__ */ tgpu.accessor(Regions, outside);
 const radiusOf = /* @__PURE__ */ tgpu.slot<Radius>();
@@ -222,7 +198,6 @@ const depthAt = (uv: d.v2f) => {
  */
 export const distanceAt = (uv: d.v2f) => {
   'use gpu';
-  if (customDistance.$ !== null) return customDistance.$(uv);
   return cameras.distanceOf(cameras.current.$, depthAt(uv));
 };
 
@@ -268,89 +243,11 @@ const radiusAt = (distance: number, uv: d.v2f) => {
   return std.clamp(radiusOf.$(distance, uv), -limit, limit);
 };
 
-/** Averages 2 × 2 pixels and stores the radius at the nearest of their depths in alpha. */
-const prepare = /* @__PURE__ */ tgpu.fragmentFn({
-  in: { position: d.builtin.position },
-  out: d.vec4f,
-})(({ position }) => {
-  'use gpu';
-  const region = regionsOf.$.source;
-  const corner = d.vec2i(position.xy) * 2;
-  const last = d.vec2i(region) - 1;
-  let color = d.vec3f();
-  let z = d.f32(customDistance.$ === null ? cameras.farDepth() : 3.4e38);
-  for (const y of tgpu.unroll([0, 1])) {
-    for (const x of tgpu.unroll([0, 1])) {
-      const texel = std.min(corner + d.vec2i(x, y), last);
-      color += std.textureLoad(prepareLayout.$.source, texel, 0).xyz;
-      const uv = (d.vec2f(texel) + 0.5) / region;
-      if (customDistance.$ === null) z = cameras.nearerDepth()(z, depthAt(uv));
-      else z = std.min(z, customDistance.$(uv));
-    }
-  }
-
-  const uv = (d.vec2f(corner) + 1) / region;
-  const distance = customDistance.$ === null ? cameras.distanceOf(cameras.current.$, z) : z;
-  return d.vec4f(color * 0.25, radiusAt(distance, uv));
-});
-
-/** Takes the largest radius in the half-resolution texels of a tile. */
-const tile = /* @__PURE__ */ tgpu.fragmentFn({
-  in: { position: d.builtin.position },
-  out: d.vec4f,
-})(({ position }) => {
-  'use gpu';
-  const first = d.vec2i(position.xy) * HALF_TILE;
-  const last = d.vec2i(regionsOf.$.half) - 1;
-  let most = d.f32(0);
-  for (const y of std.range(HALF_TILE)) {
-    for (const x of std.range(HALF_TILE)) {
-      const texel = std.min(first + d.vec2i(d.i32(x), d.i32(y)), last);
-      most = std.max(most, std.abs(std.textureLoad(tilesLayout.$.prepared, texel, 0).w));
-    }
-  }
-  return d.vec4f(most, 0, 0, 0);
-});
-
-/** Takes the largest radius in the tiles that the largest circle `limit` allows can reach. */
-const reachTile = /* @__PURE__ */ tgpu.fragmentFn({
-  in: { position: d.builtin.position },
-  out: d.vec4f,
-})(({ position }) => {
-  'use gpu';
-  const tileAt = d.vec2i(position.xy);
-  const lastTile = d.vec2i(regionsOf.$.tiles) - 1;
-  const tiles = d.i32(std.max(std.ceil((settingsOf.$.limit * regionsOf.$.half.y) / HALF_TILE), 1));
-  const first = std.max(tileAt - tiles, d.vec2i());
-  const last = std.min(tileAt + tiles, lastTile);
-  let most = d.f32(0);
-  for (let y = first.y; y <= last.y; y++) {
-    for (let x = first.x; x <= last.x; x++) {
-      most = std.max(most, std.textureLoad(reachLayout.$.tiles, d.vec2i(x, y), 0).x);
-    }
-  }
-  return d.vec4f(most, 0, 0, 0);
-});
-
 /** @hidden */
-type CheckedLens<S, D> = Omit<LensBase, 'source'> & { readonly source: S & RenderedInput<S> } & (
-    | {
-        readonly camera: cameras.View;
-        readonly depth: D & DepthInput<D>;
-        readonly radius?: Radius;
-        /** Enables `aim` and sets its pull per second. Default false. */
-        readonly autofocus?: boolean | { readonly pull?: number };
-        readonly distanceAt?: never;
-      }
-    | {
-        /** Returns positive eye distance at top-left UV in the active picture. */
-        readonly distanceAt: (uv: d.v2f) => number;
-        readonly radius: Radius;
-        readonly camera?: never;
-        readonly depth?: never;
-        readonly autofocus?: never;
-      }
-  );
+type CheckedLens<S, D> = Omit<Lens, 'source' | 'depth'> & {
+  readonly source: S & RenderedInput<S>;
+  readonly depth: D & DepthInput<D>;
+};
 
 /**
  * Creates depth of field. A prepare pass halves the source and stores a signed blur radius from
@@ -397,13 +294,13 @@ export function gather(root: TgpuRoot, options: Lens): Gather {
   return build(root, options, false);
 }
 
+const position = { position: d.builtin.position };
+
 function build(root: TgpuRoot, options: Lens, materialize: true): Dof;
 function build(root: TgpuRoot, options: Lens, materialize: false): Gather;
 function build(root: TgpuRoot, options: Lens, materialize: boolean): Gather {
-  const { depth, camera: view, rings = 3, autofocus } = options;
+  const { depth, camera, rings = 3, autofocus, shared = [], enabled = () => true } = options;
   const pull = typeof autofocus === 'object' ? (autofocus.pull ?? Infinity) : Infinity;
-  const source = sourceOf(options);
-  const shared = sharedOf(root, options.shared);
   if (rings !== 2 && rings !== 3) {
     throw new RangeError(`Depth of field takes 2 or 3 rings, got ${rings}.`);
   }
@@ -411,17 +308,8 @@ function build(root: TgpuRoot, options: Lens, materialize: boolean): Gather {
     throw new RangeError(`Depth of field takes a pull above 0 per second, got ${pull}.`);
   }
 
-  // The source texture as `record` or `output` last took it, which the targets follow
-  let current: FloatTexture | undefined;
-  const full: SizeSource = {
-    get width() {
-      return current!.props.size[0];
-    },
-    get height() {
-      return current!.props.size[1] ?? 1;
-    },
-  };
-
+  const source = sourceOf(options);
+  const full = sizeOf(source);
   const chain = targets.create(root, full, {
     prepared: { format: FORMAT, scale: 0.5, sampled: true },
     tiles: { format: 'r16float', scale: 1 / TILE, sampled: true },
@@ -432,69 +320,86 @@ function build(root: TgpuRoot, options: Lens, materialize: boolean): Gather {
   const settings = root.createUniform(Settings, { ...defaults, ...options.settings });
   const regions = root.createUniform(Regions);
   const sampler = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
-  const textures = { prepared: chain.prepared, blurred: chain.blurred };
-  const sampled = memo((deep: Depth) => deep.createView(d.textureDepth2d()));
-  let deep: Depth | undefined;
-  const cameraPart = depth
-    ? withDepth.bind({
-        ...textures,
-        depth: {
-          get output() {
-            return sampled(deep!);
-          },
-        },
-      })
-    : undefined;
-  const part = cameraPart ?? shown.bind(textures);
-  const readCircle = (uv: d.v2f) => {
-    'use gpu';
-    const half = regions.$.half;
-    const texel = std.clamp(d.vec2i(uv * half), d.vec2i(), d.vec2i(half) - 1);
-    return std.textureLoad(part.$.prepared, texel, 0).w;
-  };
-  const fill: Inject = (cfg) =>
-    (view ? cfg.pipe(view.inject()) : cfg)
-      .with(settingsOf, settings)
-      .with(regionsOf, regions)
-      .with(customDistance, options.distanceAt ?? null)
-      .with(radiusOf, options.radius ?? atFocus);
-  const composite = tgpu
-    .fn((sharp: d.v4f, uv: d.v2f) => {
-      'use gpu';
-      const radius = radiusAt(distanceAt(uv), uv);
+  const sources = sourceLayout.bind({ source });
+  const depths = depthLayout.bind({ depth });
+  const part = shown.bind({ prepared: chain.prepared, blurred: chain.blurred, depth });
 
-      const size = d.vec2f(std.textureDimensions(part.$.blurred));
-      const at = within((uv * regions.$.half) / size, regions.$.half, size);
-      const blurred = std.textureSampleLevel(part.$.blurred, sampler.$, at, 0);
-      const half = std.textureSampleLevel(part.$.prepared, sampler.$, at, 0).xyz;
-      // Below a pixel the source is sharp, and from 3 pixels the half-resolution blur is
-      const pixels = std.abs(radius) * regions.$.source.y;
-      const sharpness = (1 - std.saturate((pixels - 1) / 2)) * (1 - blurred.w);
-      const color = blurred.xyz + (sharp.xyz - half) * sharpness;
-      return d.vec4f(std.max(color, d.vec3f()), sharp.w);
-    })
-    .pipe(fill)
-    .pipe((cfg) => (cameraPart ? cfg.with(depthOf, () => cameraPart.$.depth) : cfg));
+  const fillWith =
+    (read: { readonly $: { readonly depth: d.textureDepth2d } }): Inject =>
+    (cfg) =>
+      cfg
+        .pipe(camera.inject())
+        .with(settingsOf, settings)
+        .with(regionsOf, regions)
+        .with(depthOf, () => read.$.depth)
+        .with(radiusOf, options.radius ?? atFocus);
+  const fill = fillWith(depths);
+
+  /** Averages 2 × 2 pixels and stores the radius at the nearest of their depths in alpha. */
+  const prepare = tgpu.fragmentFn({ in: position, out: d.vec4f })(({ position }) => {
+    'use gpu';
+    const region = regions.$.source;
+    const corner = d.vec2i(position.xy) * 2;
+    const last = d.vec2i(region) - 1;
+    let color = d.vec3f();
+    let z = d.f32(cameras.farDepth());
+    for (const y of tgpu.unroll([0, 1])) {
+      for (const x of tgpu.unroll([0, 1])) {
+        const texel = std.min(corner + d.vec2i(x, y), last);
+        color += std.textureLoad(sources.$.source, texel, 0).xyz;
+        z = cameras.nearerDepth()(z, depthAt((d.vec2f(texel) + 0.5) / region));
+      }
+    }
+    const distance = cameras.distanceOf(cameras.current.$, z);
+    return d.vec4f(color * 0.25, radiusAt(distance, (d.vec2f(corner) + 1) / region));
+  });
+
+  /** Takes the largest radius in the half-resolution texels of a tile. */
+  const tile = tgpu.fragmentFn({ in: position, out: d.vec4f })(({ position }) => {
+    'use gpu';
+    const first = d.vec2i(position.xy) * HALF_TILE;
+    const last = d.vec2i(regions.$.half) - 1;
+    let most = d.f32(0);
+    for (const y of std.range(HALF_TILE)) {
+      for (const x of std.range(HALF_TILE)) {
+        const texel = std.min(first + d.vec2i(d.i32(x), d.i32(y)), last);
+        most = std.max(most, std.abs(std.textureLoad(chain.prepared.$, texel, 0).w));
+      }
+    }
+    return d.vec4f(most, 0, 0, 0);
+  });
+
+  /** Takes the largest radius in the tiles that the largest circle `limit` allows can reach. */
+  const reach = tgpu.fragmentFn({ in: position, out: d.vec4f })(({ position }) => {
+    'use gpu';
+    const tileAt = d.vec2i(position.xy);
+    const tiles = d.i32(std.max(std.ceil((settings.$.limit * regions.$.half.y) / HALF_TILE), 1));
+    const first = std.max(tileAt - tiles, d.vec2i());
+    const last = std.min(tileAt + tiles, d.vec2i(regions.$.tiles) - 1);
+    let most = d.f32(0);
+    for (let y = first.y; y <= last.y; y++) {
+      for (let x = first.x; x <= last.x; x++) {
+        most = std.max(most, std.textureLoad(chain.tiles.$, d.vec2i(x, y), 0).x);
+      }
+    }
+    return d.vec4f(most, 0, 0, 0);
+  });
+
   const steps = ringSteps(rings);
   // The centre and 8r taps on each ring r
   const taps = 1 + 4 * rings * (rings + 1);
 
   /** Gathers rings of taps around each half-resolution texel, near and far fields apart. */
-  const gatherRings = tgpu.fragmentFn({
-    in: { position: d.builtin.position },
-    out: d.vec4f,
-  })(({ position }) => {
+  const gatherRings = tgpu.fragmentFn({ in: position, out: d.vec4f })(({ position }) => {
     'use gpu';
-    const regionsNow = regionsOf.$;
-    const pixel = d.vec2i(position.xy);
-    const last = d.vec2i(regionsNow.half) - 1;
-    const center = std.textureLoad(gatherLayout.$.prepared, pixel, 0);
+    const last = d.vec2i(regions.$.half) - 1;
+    const center = std.textureLoad(chain.prepared.$, d.vec2i(position.xy), 0);
 
     // Radii in half-resolution texels
-    const scale = regionsNow.half.y;
+    const scale = regions.$.half.y;
 
     const tileAt = d.vec2i(std.floor(position.xy / HALF_TILE));
-    const spread = std.textureLoad(gatherLayout.$.reach, tileAt, 0).x * scale;
+    const spread = std.textureLoad(chain.reach.$, tileAt, 0).x * scale;
     if (spread < 0.5) return d.vec4f(center.xyz, 0);
 
     const self = std.abs(center.w) * scale;
@@ -517,7 +422,7 @@ function build(root: TgpuRoot, options: Lens, materialize: boolean): Gather {
         for (const quarter of tgpu.unroll([0, 1, 2, 3])) {
           const offset = quarters[quarter] * reach;
           const at = std.clamp(d.vec2i(std.floor(position.xy + offset)), d.vec2i(), last);
-          const tap = std.textureLoad(gatherLayout.$.prepared, at, 0);
+          const tap = std.textureLoad(chain.prepared.$, at, 0);
           const radius = std.abs(tap.w) * scale;
           // A far tap counts where the smaller of its circle and the centre's reaches the centre,
           // so a sharper centre keeps its edge. A near tap counts where its own circle reaches
@@ -542,42 +447,53 @@ function build(root: TgpuRoot, options: Lens, materialize: boolean): Gather {
     return d.vec4f(std.mix(back, front, alpha), alpha);
   });
 
-  const configured = shared ? root.pipe(fill).pipe(shared.inject()) : root.pipe(fill);
-  const pipeline = (fragment: typeof prepare, format: 'rgba16float' | 'r16float' = FORMAT) =>
-    configured.createRenderPipeline({
-      vertex: common.fullScreenTriangle,
-      fragment,
-      targets: { format },
-    });
-  const preparing = pipeline(prepare);
-  const tiling = pipeline(tile, 'r16float');
-  const reaching = pipeline(reachTile, 'r16float');
-  const gathering = pipeline(gatherRings);
-  const lens = result ? bindings.share(root, [part]) : undefined;
-  const compositing = lens
-    ? configured.pipe(lens.inject()).createRenderPipeline({
-        vertex: common.fullScreenTriangle,
-        fragment: tgpu.fragmentFn({ in: { position: d.builtin.position }, out: d.vec4f })(
-          ({ position }) => {
-            'use gpu';
-            const sharp = std.textureLoad(prepareLayout.$.source, d.vec2i(position.xy), 0);
-            return composite(sharp, position.xy / regions.$.source);
-          },
-        ),
-        targets: { format: FORMAT },
-      })
-    : undefined;
+  const composite = tgpu
+    .fn((sharp: d.v4f, uv: d.v2f) => {
+      'use gpu';
+      if (!materialize && regions.$.on === 0) return d.vec4f(sharp);
+      const radius = radiusAt(distanceAt(uv), uv);
 
-  const depthGroup = memo((texture: Depth) =>
-    root.createBindGroup(depthLayout, { depth: sampled(texture) }),
-  );
-  const sourceGroup = memo((picture: FloatTexture) =>
-    root.createBindGroup(prepareLayout, { source: picture }),
-  );
-  const prepared = memo((picture: FloatTexture, texture: Depth | undefined) => {
-    const held = preparing.with(sourceGroup(picture));
-    return texture ? held.with(depthGroup(texture)) : held;
+      const size = d.vec2f(std.textureDimensions(part.$.blurred));
+      const at = within((uv * regions.$.half) / size, regions.$.half, size);
+      const blurred = std.textureSampleLevel(part.$.blurred, sampler.$, at, 0);
+      const half = std.textureSampleLevel(part.$.prepared, sampler.$, at, 0).xyz;
+      // Below a pixel the source is sharp, and from 3 pixels the half-resolution blur is
+      const pixels = std.abs(radius) * regions.$.source.y;
+      const sharpness = (1 - std.saturate((pixels - 1) / 2)) * (1 - blurred.w);
+      const color = blurred.xyz + (sharp.xyz - half) * sharpness;
+      return d.vec4f(std.max(color, d.vec3f()), sharp.w);
+    })
+    .pipe(fillWith(part));
+  const mix = tgpu.fragmentFn({ in: position, out: d.vec4f })(({ position }) => {
+    'use gpu';
+    const sharp = std.textureLoad(sources.$.source, d.vec2i(position.xy), 0);
+    return composite(sharp, position.xy / regions.$.source);
   });
+  const readCircle = (uv: d.v2f) => {
+    'use gpu';
+    const half = regions.$.half;
+    const texel = std.clamp(d.vec2i(uv * half), d.vec2i(), d.vec2i(half) - 1);
+    return std.textureLoad(part.$.prepared, texel, 0).w;
+  };
+
+  const pass = (
+    parts: readonly bindings.Shareable[],
+    fragment: typeof prepare,
+    format: 'rgba16float' | 'r16float' = FORMAT,
+  ) =>
+    fullscreen(root, parts, (cfg) =>
+      cfg.pipe(fill).createRenderPipeline({
+        vertex: common.fullScreenTriangle,
+        fragment,
+        targets: { format },
+      }),
+    );
+  const preparing = pass([sources, depths, ...shared], prepare);
+  const tiling = pass([chain.prepared], tile, 'r16float');
+  const reaching = pass([chain.tiles], reach, 'r16float');
+  const gathering = pass([chain.prepared, chain.reach], gatherRings);
+  const mixing = result && pass([sources, part, ...shared], mix);
+
   const focusControl = () => {
     const state = root.createBuffer(Focus).$usage('storage');
     const focusing = state.as('mutable');
@@ -590,7 +506,7 @@ function build(root: TgpuRoot, options: Lens, materialize: boolean): Gather {
         focusing.$.asked = 0;
         focusing.$.aimed = 1;
       }
-      const now = settingsOf.$.focus;
+      const now = settings.$.focus;
       if (focusing.$.aimed === 0) {
         focusing.$.focus = now;
         return;
@@ -599,102 +515,19 @@ function build(root: TgpuRoot, options: Lens, materialize: boolean): Gather {
       if (pull < Infinity) share = 1 - std.exp(-pace.$ * pull);
       focusing.$.focus = 1 / std.mix(1 / now, 1 / focusing.$.goal, share);
     });
-
-    const moving = configured.createComputePipeline({ compute: move });
-    const moved = memo((texture: Depth) => moving.with(depthGroup(texture)));
-    return { state, pace, moving, moved };
-  };
-  const control = autofocus ? focusControl() : undefined;
-  const tiled = memo((half: TgpuTexture & SampledFlag) =>
-    tiling.with(root.createBindGroup(tilesLayout, { prepared: half })),
-  );
-  const reached = memo((tiles: TgpuTexture & SampledFlag) =>
-    reaching.with(root.createBindGroup(reachLayout, { tiles })),
-  );
-  const gathered = memo((half: TgpuTexture & SampledFlag, reach: TgpuTexture & SampledFlag) =>
-    gathering.with(root.createBindGroup(gatherLayout, { prepared: half, reach })),
-  );
-  const into = passInto();
-
-  const sizes = {
-    source: [0, 0] as [number, number],
-    half: [0, 0] as [number, number],
-    tiles: [0, 0] as [number, number],
-    depth: [0, 0] as [number, number],
-  };
-  const measure = () => {
-    const changed = fitRegion(sizes.source, current!, source.region);
-    const [width, height] = sizes.source;
-    const depthRegion = depth?.region;
-    const depthWidth = deep
-      ? Math.max(
-          1,
-          Math.min(
-            deep.props.size[0],
-            depthRegion?.width ?? Math.ceil((deep.props.size[0] * width) / full.width),
-          ),
-        )
-      : 0;
-    const depthHeight = deep
-      ? Math.max(
-          1,
-          Math.min(
-            deep.props.size[1] ?? 1,
-            depthRegion?.height ?? Math.ceil(((deep.props.size[1] ?? 1) * height) / full.height),
-          ),
-        )
-      : 0;
-    if (!changed && sizes.depth[0] === depthWidth && sizes.depth[1] === depthHeight) return;
-
-    sizes.half = [Math.ceil(width / 2), Math.ceil(height / 2)];
-    sizes.tiles = [Math.ceil(width / TILE), Math.ceil(height / TILE)];
-    sizes.depth = [depthWidth, depthHeight];
-    regions.write(sizes);
-  };
-
-  const follow = () => {
-    current = source.output;
-    chain.fit();
-    result?.fit();
-  };
-
-  const destroy = () => {
-    chain.destroy();
-    result?.destroy();
-    control?.state.destroy();
-  };
-  const warm: pipelines.Warmable[] = [preparing, tiling, reaching, gathering];
-  if (compositing) warm.push(compositing);
-  if (control) warm.push(control.moving);
-
-  const blur: Gather = {
-    settings,
-    part,
-    composite,
-    inject: () => (cfg) => cfg.with(circleOf, readCircle),
-    initAsync: (compile = pipelines.compile) => compile(warm),
-    ...(control && {
-      aim(x: number, y: number) {
-        control.state.patch({ aim: d.vec2f(x, y), asked: 1 });
-      },
-    }),
-
-    record(target, recording) {
-      follow();
-      const encoder = encoderOf(target);
-      deep = depth?.output;
-      measure();
-      const { opening, closing } = profiler.split(recording?.timestampWrites);
-      const group = shared?.group();
-
-      if (control && deep) {
-        const { state, pace, moved } = control;
-        pace.write(dtOf(target, recording?.dt));
-        const movePass = encoder.beginComputePass();
-        movePass.setPipeline(moved(deep));
-        movePass.dispatchWorkgroups(1);
-        movePass.end();
-        // Copy the focus into the settings through the encoder, so the passes below read it
+    const read = bindings.share(root, [depths]);
+    const moving = root.pipe(fill).pipe(read.inject()).createComputePipeline({ compute: move });
+    return {
+      state,
+      moving,
+      record(encoder: TgpuCommandEncoder, dt: number) {
+        pace.write(dt);
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(moving);
+        read.bind(pass);
+        pass.dispatchWorkgroups(1);
+        pass.end();
+        // Copy the focus into the settings through the encoder, so the passes after it read it
         root
           .unwrap(encoder)
           .copyBufferToBuffer(
@@ -704,64 +537,108 @@ function build(root: TgpuRoot, options: Lens, materialize: boolean): Gather {
             SETTINGS_FOCUS,
             d.sizeOf(d.f32),
           );
+      },
+    };
+  };
+  const control = autofocus ? focusControl() : undefined;
+  const into = passInto();
+
+  const sizes = { source: [0, 0], half: [0, 0], tiles: [0, 0], depth: [0, 0] };
+  const areas = {
+    source: areaOf(sizes.source),
+    half: areaOf(sizes.half),
+    tiles: areaOf(sizes.tiles),
+  };
+  // Without a region of its own, the depth holds the same part of its texture as the source
+  const seen = sizeOf(depth);
+  const depthRegion: SizeSource = {
+    get width() {
+      return depth.region?.width ?? Math.ceil((seen.width * sizes.source[0]) / full.width);
+    },
+    get height() {
+      return depth.region?.height ?? Math.ceil((seen.height * sizes.source[1]) / full.height);
+    },
+  };
+  let written = -1;
+  const measure = (on: number) => {
+    let moved = fitRegion(sizes.source, source.output, source.region);
+    if (fitRegion(sizes.depth, depth.output, depthRegion)) moved = true;
+    if (!moved && on === written) return;
+    written = on;
+    for (const i of [0, 1]) {
+      sizes.half[i] = Math.ceil(sizes.source[i] / 2);
+      sizes.tiles[i] = Math.ceil(sizes.source[i] / TILE);
+    }
+    regions.write({
+      source: d.vec2f(...(sizes.source as [number, number])),
+      half: d.vec2f(...(sizes.half as [number, number])),
+      tiles: d.vec2f(...(sizes.tiles as [number, number])),
+      depth: d.vec2f(...(sizes.depth as [number, number])),
+      on,
+    });
+  };
+
+  const fit = () => {
+    chain.fit();
+    result?.fit();
+  };
+  const destroy = () => {
+    chain.destroy();
+    result?.destroy();
+    control?.state.destroy();
+  };
+  const warm: pipelines.Warmable[] = [preparing, tiling, reaching, gathering].map(
+    ({ pipeline }) => pipeline,
+  );
+  if (mixing) warm.push(mixing.pipeline);
+  if (control) warm.push(control.moving);
+
+  const blur: Gather = {
+    settings,
+    part,
+    composite,
+    get enabled() {
+      return enabled();
+    },
+    inject: () => (cfg) => cfg.with(circleOf, readCircle),
+    initAsync: (compile = pipelines.compile) => compile(warm),
+    ...(control && {
+      aim(x: number, y: number) {
+        control.state.patch({ aim: d.vec2f(x, y), asked: 1 });
+      },
+    }),
+
+    record(target, recording) {
+      const writes = recording?.timestampWrites;
+      const on = enabled();
+      fit();
+      measure(on ? 1 : 0);
+      if (!on) {
+        if (writes) profiler.untimedFrame(target, writes);
+        return;
       }
-
-      const preparePass = encoder.beginRenderPass(into(chain.prepared.view, opening));
-      preparePass.setViewport(0, 0, sizes.half[0], sizes.half[1], 0, 1);
-      if (shared && group) preparePass.setBindGroup(shared.layout, group);
-      preparePass.setPipeline(prepared(current!, deep));
-      preparePass.draw(3);
-      preparePass.end();
-
-      const tilesPass = encoder.beginRenderPass(into(chain.tiles.view));
-      tilesPass.setViewport(0, 0, sizes.tiles[0], sizes.tiles[1], 0, 1);
-      tilesPass.setPipeline(tiled(chain.prepared.output));
-      tilesPass.draw(3);
-      tilesPass.end();
-
-      const reachPass = encoder.beginRenderPass(into(chain.reach.view));
-      reachPass.setViewport(0, 0, sizes.tiles[0], sizes.tiles[1], 0, 1);
-      reachPass.setPipeline(reached(chain.tiles.output));
-      reachPass.draw(3);
-      reachPass.end();
-
-      const gatherPass = encoder.beginRenderPass(
-        into(chain.blurred.view, result ? undefined : closing),
-      );
-      gatherPass.setViewport(0, 0, sizes.half[0], sizes.half[1], 0, 1);
-      gatherPass.setPipeline(gathered(chain.prepared.output, chain.reach.output));
-      gatherPass.draw(3);
-      gatherPass.end();
-
-      if (!result || !compositing || !lens) return;
-      const compositePass = encoder.beginRenderPass(into(result.picture.view, closing));
-      compositePass.setViewport(0, 0, sizes.source[0], sizes.source[1], 0, 1);
-      if (shared && group) compositePass.setBindGroup(shared.layout, group);
-      lens.bind(compositePass);
-      compositePass.setBindGroup(prepareLayout, sourceGroup(current!));
-      compositePass.setPipeline(compositing);
-      compositePass.draw(3);
-      compositePass.end();
+      const encoder = encoderOf(target);
+      const { opening, closing } = profiler.split(writes);
+      control?.record(encoder, dtOf(target, recording?.dt));
+      preparing.record(encoder, into(chain.prepared.view, opening), areas.half);
+      tiling.record(encoder, into(chain.tiles.view), areas.tiles);
+      reaching.record(encoder, into(chain.reach.view), areas.tiles);
+      gathering.record(encoder, into(chain.blurred.view, result ? undefined : closing), areas.half);
+      if (result) mixing!.record(encoder, into(result.picture.view, closing), areas.source);
     },
 
     destroy,
     [Symbol.dispose]: destroy,
   };
   if (!result) return blur;
-  const fullBlur: Dof = {
-    ...blur,
-    get output() {
-      follow();
-      return result.picture.output;
-    },
-    region: {
-      get width() {
-        return sizes.source[0];
-      },
-      get height() {
-        return sizes.source[1];
+  return Object.defineProperties(blur, {
+    output: {
+      get() {
+        if (!enabled()) return source.output;
+        fit();
+        return result.picture.output;
       },
     },
-  };
-  return fullBlur;
+    region: { get: () => (enabled() ? areas.source : (source.region ?? full)) },
+  }) as Dof;
 }

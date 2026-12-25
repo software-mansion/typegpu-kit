@@ -1,8 +1,8 @@
 import type * as bindings from '../bindings.ts';
 import * as cameras from '../cameras.ts';
-import { encoderOf, onSettle, type Frame, type Outcome } from '../frames.ts';
+import { encoderOf, type Frame } from '../frames.ts';
 import type { Accept, Inject, Produces } from '../inject.ts';
-import { passInto } from '../memo.ts';
+import { clearOnce, passInto } from '../memo.ts';
 import * as passes from '../passes.ts';
 import * as pipelines from '../pipelines.ts';
 import * as profiler from '../profiler.ts';
@@ -377,11 +377,7 @@ export function create(root: TgpuRoot, options: Options): Ao {
   const denoising = passOf([maps.raw, ...(temporal ? [picture.before] : [])], denoise);
   const into = passInto([1, 0, 0, 0]);
 
-  // The texture that a disabled occlusion cleared
-  let cleared: object | undefined;
-  const settle = (outcome: Outcome) => {
-    if (outcome === 'discarded') cleared = undefined;
-  };
+  const open = clearOnce([1, 0, 0, 0]);
   const inject: Inject = (cfg) => cfg.with(occlusion, at);
   const destroy = () => {
     maps.destroy();
@@ -411,15 +407,11 @@ export function create(root: TgpuRoot, options: Options): Ao {
       if (!enabled()) {
         picture.fit();
         picture.reset();
-        if (cleared !== picture.now.output) {
-          cleared = picture.now.output;
-          onSettle(target, settle);
-          encoder.beginRenderPass(into(picture.now.view)).end();
-        }
+        open.clear(target, picture.now.output, picture.now.view);
         if (writes) profiler.untimedFrame(encoder, writes);
         return;
       }
-      cleared = undefined;
+      open.forget();
       maps.fit();
       screen.turn(target);
       const { opening, closing } = profiler.split(writes);

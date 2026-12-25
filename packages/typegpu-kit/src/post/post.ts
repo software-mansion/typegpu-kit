@@ -2,7 +2,6 @@ import * as pipelines from '../pipelines.ts';
 import { memo, passInto } from '../memo.ts';
 import {
   type Attachable,
-  type FloatFormat,
   type FloatTexture,
   type Rendered,
   type RenderedInput,
@@ -17,6 +16,7 @@ import {
   type TgpuCommandEncoder,
   type TgpuRenderCommands,
   type TgpuRoot,
+  type TgpuTexture,
   type TgpuUniform,
 } from 'typegpu';
 import { encoderOf, type Frame } from '../frames.ts';
@@ -63,7 +63,7 @@ export function sharedOf(root: TgpuRoot, shared: Options['shared']) {
  */
 export const fitRegion = (
   size: number[],
-  texture: FloatTexture,
+  texture: Pick<TgpuTexture, 'props'>,
   region: SizeSource | undefined,
 ): boolean => {
   const [width, height = 1] = texture.props.size;
@@ -81,15 +81,10 @@ export const within = (at: d.v2f, region: d.v2f, size: d.v2f) => {
   return std.clamp(at, 0.5 / size, (region - 0.5) / size);
 };
 
-/** A renderable colour target handle that `post.create` draws into directly. */
-export type Destination = Attachable & {
-  readonly format: FloatFormat;
-  readonly output?: { readonly props: { readonly size: readonly number[] } };
-  readonly region?: SizeSource;
-  readonly spec?: { readonly format: GPUTextureFormat; readonly samples?: number };
-};
+/** What an effect draws into: a view, or a target, whose `region` it then follows. */
+export type Destination = GPUTextureView | (Attachable & { readonly region?: SizeSource });
 
-interface CommonOptions {
+export interface Options {
   /** Supplies the picture read by `sample` and `texel`. */
   readonly source: Rendered;
   /**
@@ -97,6 +92,8 @@ interface CommonOptions {
    * @gpu
    */
   readonly fragment: (uv: d.v2f) => d.v4f;
+  /** Sets the format of what it draws into. */
+  readonly format: GPUTextureFormat;
   /** Supplies resources read by `fragment`. Default none. */
   readonly shared?: readonly bindings.Shareable[] | bindings.Shared;
   /** Selects the active part of the picture. Default the source region or the whole texture. */
@@ -105,33 +102,13 @@ interface CommonOptions {
   readonly label?: string;
 }
 
-export interface Options extends CommonOptions {
-  /** Sets the output texture format. */
-  readonly format: GPUTextureFormat;
-  readonly target?: never;
-}
-
-export interface TargetOptions extends CommonOptions {
-  /** Draws directly into this colour target handle; `record` resolves its `view` each frame. */
-  readonly target: Destination;
-  readonly format?: never;
-}
-
 export interface Effect extends pipelines.Warmable {
+  /** Compiles the pipeline. */
   initAsync(compile?: pipelines.Compile): Promise<void>;
+  /** Draws into a render pass you opened. */
   draw(pass: TgpuRenderCommands): void;
-  record(target: Frame | TgpuCommandEncoder, view: GPUTextureView, options?: profiler.Timed): void;
-}
-
-export interface TargetEffect extends pipelines.Warmable {
-  initAsync(compile?: pipelines.Compile): Promise<void>;
-  draw(pass: TgpuRenderCommands): void;
-  record(target: Frame | TgpuCommandEncoder, options?: profiler.Timed): void;
-}
-
-export interface RenderedEffect extends TargetEffect, Rendered {
-  readonly output: FloatTexture;
-  readonly region: SizeSource;
+  /** Records a pass of its own that draws into a view or a target. */
+  record(target: Frame | TgpuCommandEncoder, into: Destination, options?: profiler.Timed): void;
 }
 
 const sourceLayout = /* @__PURE__ */ tgpu.bindGroupLayout({
@@ -183,83 +160,8 @@ export function create<T>(
     readonly [K in keyof Options]: K extends 'source' ? T & RenderedInput<T> : Options[K];
   },
 ): Effect;
-export function create<T, D extends Destination & Rendered>(
-  root: TgpuRoot,
-  options: {
-    readonly [K in keyof TargetOptions]: K extends 'source'
-      ? T & RenderedInput<T>
-      : K extends 'target'
-        ? D
-        : TargetOptions[K];
-  },
-): RenderedEffect;
-export function create<T>(
-  root: TgpuRoot,
-  options: {
-    readonly [K in keyof TargetOptions]: K extends 'source'
-      ? T & RenderedInput<T>
-      : TargetOptions[K];
-  },
-): TargetEffect;
-export function create(
-  root: TgpuRoot,
-  options: Options | TargetOptions,
-): Effect | TargetEffect | RenderedEffect {
-  if ('target' in options && options.target !== undefined) {
-    const { target: destination, ...rest } = options;
-    if (destination.transient) {
-      throw new Error(
-        'post.create cannot draw into a transient target. Set transient: false to preserve it.',
-      );
-    }
-    if ((destination.spec?.samples ?? 1) > 1) {
-      throw new Error(
-        'post.create draws into single-sampled targets only; resolve multisampled targets first.',
-      );
-    }
-    const base = effect(root, { ...rest, format: destination.format });
-    const into = passInto();
-    const record: TargetEffect['record'] = (frame, timing) => {
-      const pass = encoderOf(frame).beginRenderPass(
-        into(destination.view, timing?.timestampWrites),
-      );
-      const region = destination.region;
-      const size = destination.output?.props.size;
-      if (region && size && (region.width < size[0] || region.height < (size[1] ?? 1))) {
-        pass.setViewport(0, 0, region.width, region.height, 0, 1);
-      }
-      base.draw(pass);
-      pass.end();
-    };
-    if ('output' in destination) {
-      const rendered = destination as Destination & Rendered;
-      const fallbackRegion: SizeSource = {
-        get width() {
-          return rendered.output.props.size[0];
-        },
-        get height() {
-          return rendered.output.props.size[1] ?? 1;
-        },
-      };
-      return {
-        initAsync: base.initAsync,
-        draw: base.draw,
-        record,
-        get output() {
-          return rendered.output;
-        },
-        get region() {
-          return rendered.region ?? fallbackRegion;
-        },
-      };
-    }
-    return {
-      initAsync: base.initAsync,
-      draw: base.draw,
-      record,
-    };
-  }
-  return effect(root, options as Options);
+export function create(root: TgpuRoot, options: Options): Effect {
+  return effect(root, options);
 }
 
 function effect(root: TgpuRoot, options: Options, encoded = false): Effect {
@@ -308,8 +210,12 @@ function effect(root: TgpuRoot, options: Options, encoded = false): Effect {
 
     draw,
 
-    record(target, view, timing) {
+    record(target, destination, timing) {
+      const handle = 'view' in destination ? destination : undefined;
+      const view = handle?.view ?? (destination as GPUTextureView);
       const pass = encoderOf(target).beginRenderPass(into(view, timing?.timestampWrites));
+      const region = handle?.region;
+      if (region) pass.setViewport(0, 0, region.width, region.height, 0, 1);
       draw(pass);
       pass.end();
     },

@@ -1,8 +1,8 @@
 import * as bindings from '../bindings.ts';
 import * as cameras from '../cameras.ts';
 import type { Frame } from '../frames.ts';
-import { fullscreen, sizeOf } from '../fullscreen.ts';
 import * as history from '../history.ts';
+import { areaOf, fullscreen, sizeOf } from '../memo.ts';
 import type { Produces } from '../inject.ts';
 import * as targets from '../targets.ts';
 import type { Depth, SizeSource } from '../targets.ts';
@@ -71,7 +71,7 @@ export function createScreen<const S extends targets.PersistentSpec>(
 ) {
   const { camera, depth, normal } = prepass;
   const size = sizeOf(depth);
-  const picture = history.picture(root, size, spec);
+  const picture = history.texture(root, size, spec);
   const state = root.createUniform(State);
   const depths = depthLayout.bind({ depth });
   const normals = normal && normalLayout.bind({ normal });
@@ -149,14 +149,7 @@ export function createScreen<const S extends targets.PersistentSpec>(
   };
 
   const region = d.vec2f();
-  const drawn: SizeSource = {
-    get width() {
-      return region.x;
-    },
-    get height() {
-      return region.y;
-    },
-  };
+  const drawn = areaOf(region);
   return {
     size,
     picture,

@@ -89,53 +89,31 @@ it('reads each picture once in order and forwards compilation to the caller', as
   eye.destroy();
 });
 
-it('draws directly into a target handle, chains sampled outputs and respects dynamic regions', async () => {
-  const recording = recordingRoot();
-  const { root } = recording;
-  let scale = 1;
+it('draws into the region of a target, or over a whole view', () => {
+  const { root, log } = recordingRoot();
   const screen = targets.create(
     root,
     { width: 64, height: 32 },
-    {
-      hdr: { format: 'rgba16float', sampled: true },
-      mid: { format: 'rgba16float', sampled: true },
-      plain: { format: 'rgba8unorm' },
-    },
-    { resolution: () => scale },
+    { hdr: { format: 'rgba16float', sampled: true }, soft: { format: 'rgba16float' } },
+    { resolution: 0.5 },
   );
-  // Creating before fit() must not touch target.output or target.view eagerly
-  const graded = post.create(root, {
-    source: screen.hdr,
-    target: screen.mid,
-    fragment: post.sample,
-  });
-  const final = finish.create(root, { format, source: graded });
-  const toPlain = post.create(root, {
-    source: screen.hdr,
-    target: screen.plain,
-    fragment: post.sample,
-  });
-
   screen.fit();
-  await Promise.all([graded.initAsync(), final.initAsync(), toPlain.initAsync()]);
-  expect(graded.output).toBe(screen.mid.output);
-  expect(graded.region).toBe(screen.mid.region);
-
-  // @ts-expect-error -- TargetEffect over a non-sampled target is not Rendered
-  finish.create(root, { format, source: toPlain });
-
+  const viewports: number[][] = [];
   const encoder = root.createCommandEncoder();
-  graded.record(encoder);
-  final.record(encoder, screen.plain.view);
-  toPlain.record(encoder);
+  const begin = encoder.beginRenderPass.bind(encoder);
+  encoder.beginRenderPass = (descriptor) => {
+    const pass = begin(descriptor);
+    pass.setViewport = (...size) => void viewports.push(size);
+    return pass;
+  };
+  const soften = post.create(root, {
+    source: screen.hdr,
+    format: 'rgba16float',
+    fragment: post.sample,
+  });
+  soften.record(encoder, screen.soft);
+  soften.record(encoder, screen.soft.view);
   encoder.submit();
-
-  // Dynamic resolution shrinks active region without reallocating: record sets viewport
-  scale = 0.5;
-  screen.fit();
-  const resized = root.createCommandEncoder();
-  graded.record(resized);
-  resized.submit();
-  expect(graded.region.width).toBe(32);
-  expect(graded.region.height).toBe(16);
+  expect(viewports).toEqual([[0, 0, 32, 16, 0, 1]]);
+  expect(log.events.filter((event) => event === 'draw')).toHaveLength(2);
 });

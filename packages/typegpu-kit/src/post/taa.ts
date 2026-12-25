@@ -2,10 +2,9 @@ import * as pipelines from '../pipelines.ts';
 import * as cameras from '../cameras.ts';
 import * as history from '../history.ts';
 import * as passes from '../passes.ts';
-import type * as profiler from '../profiler.ts';
+import { untimedFrame, type Timed } from '../profiler.ts';
 import * as bindings from '../bindings.ts';
-import { fullscreen, sizeOf } from '../fullscreen.ts';
-import { passInto } from '../memo.ts';
+import { areaOf, fullscreen, passInto, sizeOf } from '../memo.ts';
 import type { Produces } from '../inject.ts';
 import { type Depth, type DepthInput, type RenderedInput, type SizeSource } from '../targets.ts';
 import {
@@ -153,7 +152,7 @@ export interface Taa extends Rendered, Disposable {
    * Records nothing while off. Optional timer writes measure the resolve. A frame that is
    * discarded gives back the output before it, and the next starts afresh.
    */
-  record(target: Frame | TgpuCommandEncoder, options?: profiler.Timed): void;
+  record(target: Frame | TgpuCommandEncoder, options?: Timed): void;
   /** Destroys the history textures and the jitter sequence. */
   destroy(): void;
 }
@@ -367,7 +366,7 @@ export function create(root: TgpuRoot, options: Options): Taa {
   const limit = packed ? std.min(most, d.vec3f(65024, 65024, 64512)) : most;
 
   const full = sizeOf(source);
-  const picture = history.picture(root, options.size ?? full, { format, sampled: true });
+  const picture = history.texture(root, options.size ?? full, { format, sampled: true });
   const size = sizeOf(picture.now);
   const sources = sourceLayout.bind({ source });
   const motions = moved && motionLayout.bind({ motion: moved });
@@ -648,14 +647,7 @@ export function create(root: TgpuRoot, options: Options): Taa {
   const into = passInto();
 
   const fitted = [0, 0];
-  const part: SizeSource = {
-    get width() {
-      return fitted[0];
-    },
-    get height() {
-      return fitted[1];
-    },
-  };
+  const part = areaOf(fitted);
   let blends = -1;
   let jittered = false;
   /** Starts the frame's picture, writing the region and whether to blend when either changes. */
@@ -707,6 +699,7 @@ export function create(root: TgpuRoot, options: Options): Taa {
         if (jittered) offset.write(d.vec2f());
         jittered = false;
         picture.reset();
+        if (timing?.timestampWrites) untimedFrame(target, timing.timestampWrites);
         return;
       }
       turn(target);

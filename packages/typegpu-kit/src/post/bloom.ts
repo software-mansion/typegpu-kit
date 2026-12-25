@@ -1,7 +1,7 @@
 import * as pipelines from '../pipelines.ts';
 import * as targets from '../targets.ts';
 import * as profiler from '../profiler.ts';
-import { memo, type PassDescriptor } from '../memo.ts';
+import { type PassDescriptor, areaOf, clearOnce, memo, sizeOf } from '../memo.ts';
 import { type RenderedInput, type SizeSource } from '../targets.ts';
 import {
   common,
@@ -58,6 +58,12 @@ export interface Options {
    */
   readonly bright?: (color: d.v3f) => d.v3f;
   /**
+   * Turns the glow on or off, read at every `record`. While off, the first `record` clears `output`
+   * and the rest record nothing. Default always on.
+   * @cpu
+   */
+  readonly enabled?: () => boolean;
+  /**
    * Sets initial values over `defaults`. Default `defaults`, with threshold 1, knee 0.5 and
    * spread 1.
    */
@@ -79,6 +85,8 @@ export interface Bloom extends Rendered, Disposable {
    * Gives the glow region from the top-left corner of `output`, set by the last `record` call.
    */
   readonly region: SizeSource;
+  /** Reports whether `record` draws the glow this frame, from the `enabled` option. */
+  readonly enabled: boolean;
   /** Compiles the bloom pipelines. Calling it is optional. */
   initAsync(compile?: pipelines.Compile): Promise<void>;
   /**
@@ -238,22 +246,20 @@ export function create<T>(
   },
 ): Bloom;
 export function create(root: TgpuRoot, options: Options): Bloom {
-  const { levels = 6 } = options;
+  const { levels = 6, enabled = () => true } = options;
   if (!Number.isInteger(levels) || levels < 1) {
     throw new RangeError(
       `bloom.create requires levels to be a whole number from 1, got ${levels}.`,
     );
   }
   const source = sourceOf(options);
-  // The source texture as `record` or `output` last took it, which the chain follows
-  let picture: FloatTexture | undefined;
-
+  const full = sizeOf(source);
   const half: SizeSource = {
     get width() {
-      return picture!.props.size[0] / 2;
+      return full.width / 2;
     },
     get height() {
-      return (picture!.props.size[1] ?? 1) / 2;
+      return full.height / 2;
     },
   };
 
@@ -301,7 +307,7 @@ export function create(root: TgpuRoot, options: Options): Bloom {
   }));
 
   const measure = (count: number) => {
-    fitRegion(drawn[0], picture!, source.region);
+    fitRegion(drawn[0], source.output, source.region);
 
     for (let level = 0; level < count; level++) {
       const parent = drawn[level];
@@ -322,47 +328,39 @@ export function create(root: TgpuRoot, options: Options): Bloom {
     }
   };
 
-  const fitted = () => {
-    picture = source.output;
-    chain.fit();
-    return chain.glow.levels;
-  };
-
-  const follow = () => {
-    const views = fitted();
-    measure(views.length);
-    return chainOf(views);
-  };
-
+  const dark = clearOnce([0, 0, 0, 1]);
   const destroy = () => chain.destroy();
-
-  const glowRegion: SizeSource = {
-    get width() {
-      return drawn[1][0];
-    },
-
-    get height() {
-      return drawn[1][1];
-    },
-  };
 
   return {
     settings: uniform,
 
     get output() {
-      fitted();
+      chain.fit();
       return chain.glow.output;
     },
 
-    region: glowRegion,
+    region: areaOf(drawn[1]),
+
+    get enabled() {
+      return enabled();
+    },
 
     initAsync: (compile = pipelines.compile) => compile([first, down, up]),
 
     record(target, timing) {
       const encoder = encoderOf(target);
       const timestampWrites = timing?.timestampWrites;
-      const { downPipelines, upPipelines, downPasses, upPasses } = follow();
-      const fromSource = prefilterOf(picture!);
+      chain.fit();
+      const views = chain.glow.levels;
+      measure(views.length);
+      if (!enabled()) {
+        dark.clear(target, chain.glow.output, views[0]);
+        if (timestampWrites) profiler.untimedFrame(target, timestampWrites);
+        return;
+      }
+      dark.forget();
+      const { downPipelines, upPipelines, downPasses, upPasses } = chainOf(views);
+      const fromSource = prefilterOf(source.output);
       const { opening, closing } = profiler.split(timestampWrites);
 
       // Place timer writes only on the first and last passes. A single-level chain needs both

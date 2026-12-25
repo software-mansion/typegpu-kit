@@ -52,7 +52,7 @@ export const particlesThunk = particles.create(root, {
 });
 export const postUnsampled = post.create(root, {
   source: screen.plain,
-  target: screen.hdr,
+  format: 'rgba16float',
   fragment: post.sample,
 });
 
