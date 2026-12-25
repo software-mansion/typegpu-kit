@@ -132,6 +132,8 @@ export interface Stream {
    * frame you move it somewhere else at once.
    */
   rate: number;
+  /** Ends the stream. The system forgets it and its particles live on. */
+  end(): void;
 }
 
 /** Draws one particle, for the `draws` of a list that `sprites` draws. */
@@ -821,15 +823,15 @@ export function create<S extends Schema = typeof Particle>(
   }));
   const pending: BurstRecord[] = [];
   let first = 0;
-  const streams: {
-    readonly stream: Stream;
+  interface Flowing {
     readonly burst: Omit<Burst, 'count'>;
     /** Where the burst stood at the last spawn that followed a step. */
     readonly was: [number, number, number];
     owed: number;
     /** Seconds stepped since the last spawn. */
     over: number;
-  }[] = [];
+  }
+  const streams = new Map<Stream, Flowing>();
 
   const queue = (
     burst: Omit<Burst, 'count'>,
@@ -925,15 +927,16 @@ export function create<S extends Schema = typeof Particle>(
         set rate(next) {
           current = rateOf(next);
         },
+        end: () => void streams.delete(stream),
       };
       const [x, y, z] = burst.position;
-      streams.push({ stream, burst, was: [x, y, z], owed: 0, over: 0 });
+      streams.set(stream, { burst, was: [x, y, z], owed: 0, over: 0 });
       return stream;
     },
 
     spawn(pass, frame) {
-      for (const flowing of streams) {
-        const { stream, burst, was, over } = flowing;
+      for (const [stream, flowing] of streams) {
+        const { burst, was, over } = flowing;
         if (stream.rate === 0) copy(was, burst.position);
         const due = Math.floor(flowing.owed);
         if (due > 0 && queue(burst, due, was, over)) flowing.owed -= due;
@@ -964,8 +967,8 @@ export function create<S extends Schema = typeof Particle>(
       stepping.dispatch(pass);
       stepped += 1;
       // A stream owes at most a pool's worth, however long spawns stop
-      for (const flowing of streams) {
-        flowing.owed = Math.min(flowing.owed + flowing.stream.rate * step, size);
+      for (const [stream, flowing] of streams) {
+        flowing.owed = Math.min(flowing.owed + stream.rate * step, size);
         flowing.over += step;
       }
     },

@@ -89,7 +89,7 @@ describe('particles', () => {
     const smoke = sparks.stream(45, { position: at });
     const queued: number[][] = [];
 
-    for (const steps of [4, 3, 1, 1, 0]) {
+    for (const steps of [4, 3, 1, 1, 0, 3, 0]) {
       const before = recording.log.writes.length;
       const encoder = root.createCommandEncoder();
       const host = frames.manual();
@@ -111,10 +111,12 @@ describe('particles', () => {
       }
       at[0] += 1;
       smoke.rate = queued.length === 3 ? 0 : 90;
+      if (queued.length === 4) smoke.end();
     }
 
     // 3 owed by four steps at 45 a second, then 4.5 by three at 90, then 0.5 + 1.5 by one, each
-    // on the way to where the burst stands. Paused as it moves, it leaves none on the way
+    // on the way to where the burst stands. Paused as it moves, it leaves none on the way,
+    // and ended, it leaves none at all
     expect(queued).toEqual([
       [1, 3, 1],
       [2, 4, 1],
