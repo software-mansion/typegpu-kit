@@ -813,6 +813,33 @@ it('draws a kind that its kernels move, through its own deform and material', as
   root.destroy();
 });
 
+const slid = (metres: number) => (vertex: meshPool.Vertex) => {
+  'use gpu';
+  const moved = meshes.Vertex(vertex);
+  moved.position.x += metres;
+  return moved;
+};
+
+const asIs: meshPool.Surface['show'] = (point, _where, base) => {
+  'use gpu';
+  return shading.Shaded({ point, material: base, coverage: 1 });
+};
+
+it("moves a mesh by its surface's deform, or by the kind's where that has none", async () => {
+  const root = await gpuRoot();
+  const pool = meshPool.create(root);
+  const Sliding = instances.define('Sliding', { deform: slid(1) });
+  const things = instances.create(root, pool, { kind: Sliding, capacity: 2 });
+  const red = materials.glow(d.vec3f(1, 0, 0), 1);
+  const surfaces = [{ show: asIs }, { show: asIs, deform: slid(-1) }];
+  surfaces.forEach((surface, i) =>
+    things.add(pool.add(meshes.box(), { surface }), { position: [0, 1 - i * 2, 0], ...red }),
+  );
+  const at = await drawOne(root, things)();
+  expect([at(1, 1), at(-1, 1), at(1, -1), at(-1, -1)]).toEqual([RED, NONE, NONE, RED]);
+  root.destroy();
+});
+
 const spots = tgpu.accessor(d.arrayOf(d.vec3f, 2));
 
 /** A material's colour, as it is. */

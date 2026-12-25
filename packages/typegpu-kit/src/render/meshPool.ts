@@ -68,7 +68,7 @@ export interface Surface {
   /**
    * Moves a vertex in object space, in place of the kind's `deform`, such as to turn a card towards
    * the camera. The pixel's point gets its `uv`, which can hold two numbers of your own. Default
-   * the mesh's vertex.
+   * the kind's.
    * @gpu
    */
   readonly deform?: (vertex: Vertex, where: Placement, row: number) => Vertex;
@@ -305,7 +305,8 @@ export interface MeshPool<E extends Extras = {}> extends Disposable {
    * background. The pool sizes its buffers to what it holds when the first pipeline that reads it
    * compiles, uploads the models and bakes the shapes then, so what a shape reads must live until
    * then. Meshes that hold the same arrays share their vertices. Throws past 256 meshes, for a texture
-   * of a missing image, and without `room` once the buffers exist.
+   * of a missing image, and once the buffers exist, without `room` or for the pool's first joints or
+   * `uvs1`.
    */
   add(item: Shape | ModelData<E>, options?: AddOptions): Model;
   /** Makes one model of several that share a place and a pose, such as a figure and its sword. */
@@ -948,6 +949,14 @@ export function create<E extends Extras = {}>(
 
   const addModel = (data: ModelData<Extras>, { surface, group }: AddOptions) => {
     check(data);
+    for (const each of made ? data.meshes : []) {
+      const missing = (each.joints && !hasJoints && 'joints') || (each.uvs1 && !hasUvs1 && 'uvs1');
+      if (missing) {
+        throw new Error(
+          `A pipeline already reads this mesh pool, which holds no ${missing}, and the model has them. Add a model with ${missing} before you compile, or drop them from this one.`,
+        );
+      }
+    }
     const added = data.meshes.map((each) => {
       const known = sources.get(each.indices);
       const like = known && ARRAYS.every((key) => known.from[key] === each[key]) && known.mesh;

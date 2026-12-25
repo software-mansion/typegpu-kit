@@ -166,7 +166,7 @@ export interface Hooks<I> {
   /**
    * Moves a vertex in object space, before the instance transform, in every pass: `poses.skinned`
    * for a pose, a bend for wind, or one after the other. `vertexIndex` indexes the pool, as in
-   * `meshPool.vertexAt`. A mesh added with a `surface` keeps its own. Default the mesh's vertex.
+   * `meshPool.vertexAt`. A mesh whose `surface` has a `deform` keeps that. Default the mesh's vertex.
    * @gpu
    */
   readonly deform?: (vertex: Vertex, instance: I, vertexIndex: number) => Vertex;
@@ -497,8 +497,8 @@ function shadersOf<I>(
   surface: Surface | undefined,
 ) {
   const { place, bounds, carry, material } = hooks;
-  const deform = surface ? undefined : hooks.deform;
   const turn = surface?.deform;
+  const deform = turn ? undefined : hooks.deform;
   const show = surface?.show;
   const cuts = surface !== undefined && !surface.solid;
 

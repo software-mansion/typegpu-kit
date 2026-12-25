@@ -57,6 +57,10 @@ describe('meshPool', () => {
     pool.add(box);
     expect(log.events).toEqual([...bake, ...bake, ...bake]);
     expect(() => pool.add(box)).toThrow('has 0 vertices and 0 indices left');
+    const posed = { ...quad(), joints: new Uint16Array(16), weights: new Float32Array(16) };
+    expect(() => pool.add({ meshes: [posed], images: [] })).toThrow('holds no joints');
+    const baked = { ...quad(), uvs1: new Float32Array(8) };
+    expect(() => pool.add({ meshes: [baked], images: [] })).toThrow('holds no uvs1');
     pool.destroy();
     expect(log.alive({ uniforms: false })).toEqual([]);
   });

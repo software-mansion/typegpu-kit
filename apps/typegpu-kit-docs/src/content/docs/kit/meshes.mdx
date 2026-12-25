@@ -263,7 +263,7 @@ pool.lod(ball, pool.add(meshes.plane(), { surface: traced }), { from: 40 });
 
 <Rules>
 
-- **`deform`** moves a vertex in object space, in place of the kind's, given the instance's transform and its `row`. The point's `uv` is the one it returns, so it can hold two numbers of yours.
+- **`deform`** moves a vertex in object space, given the instance's transform and its `row`, in place of the kind's. Leave it out to keep the kind's. The point's `uv` is the one it returns, so it can hold two numbers of yours.
 - **`show`** returns the point, its material and how much of the pixel it covers. Colour shades that point at the mesh's own depth; shadows write the point's. `base` is the look of the row and mesh, and the kind's `material` then runs on the result.
 - **Coverage** With multisampling, coverage picks a share of the samples; without it, pixels below half drop. Say `solid: true` when `show` always covers the pixel, so depth can hide it before it runs.
 - **Bindings** `group` binds a group of yours where the item's textures would go. Fill anything else `show` reads through the renderer's `pipe`.
@@ -358,6 +358,7 @@ A bake throws given both `encoder` and `pass`, or a buffer too small for its cou
 | `The models of a mesh pool draw 256 parts at most, over every level.` | `add`, `group` and `lod`                                                                 |
 | `A model has 4 levels of detail at most.`                             | `lod`                                                                                    |
 | `A pipeline already reads this mesh pool, which has …`                | `add` after the first pipeline compiled, without `room`                                  |
+| `A pipeline already reads this mesh pool, which holds no …`           | `add` after the first pipeline compiled, for the pool's first joints or `uvs1`           |
 | `A mesh pool holds triangle lists, got line-list.`                    | `add`, for a shape of another topology                                                   |
 | `Mesh 2 of the model has …`                                           | `add`, for a model whose arrays don't agree, naming the count that is off                |
 | ``This platform lacks `createImageBitmap`. …``                        | `add`, for a model with encoded images on a runtime without it, given no `decode`        |
