@@ -393,7 +393,7 @@ interface Backing {
   readonly depth: GPUTextureView | undefined;
 }
 
-/** Where a handle finds its texture and region, which a pair alternates. */
+/** Where a target finds its texture and region. */
 interface Slot {
   readonly root: TgpuRoot;
   readonly name: string;
@@ -401,57 +401,56 @@ interface Slot {
   readonly backing: Backing;
   readonly region: Required<SizeSource>;
 }
-const slots = /* @__PURE__ */ new WeakMap<object, Slot>();
 
 const isTransient = (spec: Spec) =>
   spec.transient ?? ((spec.samples ?? 1) > 1 && !spec.sampled && !spec.storage);
 
-function handle(at: () => Slot) {
-  const { root, name, spec } = at();
+function handle(slot: Slot) {
+  const { root, name, spec, region } = slot;
   const target = {
     spec,
     format: spec.format,
     transient: isTransient(spec),
-    region: {
-      get width() {
-        return at().region.width;
-      },
-      get height() {
-        return at().region.height;
-      },
-      get pixelRatio() {
-        return at().region.pixelRatio;
-      },
-    },
+    region,
     get output() {
-      return at().backing.output;
+      return slot.backing.output;
     },
     get view() {
-      return at().backing.levels[0];
+      return slot.backing.levels[0];
     },
     get levels() {
-      return at().backing.levels;
+      return slot.backing.levels;
     },
     get layers() {
-      return at().backing.layers;
+      return slot.backing.layers;
     },
   };
-  if (!spec.sampled) return target;
+  if (spec.sampled) {
+    sampled(target, name, entry(root, spec), () => slot.backing.depth ?? slot.backing.output);
+  }
+  return target;
+}
 
+/** Lets shaders and shared groups read what `texture` returns through the target. */
+function sampled(target: object, name: string, type: TgpuLayoutEntry, texture: () => unknown) {
   const input = {
     get output() {
-      const { depth, output } = at().backing;
-      return depth ?? output;
+      return texture();
     },
   };
   const part = bindings
-    .layout({ [name]: entry(root, spec) })
+    .layout({ [name]: type })
     .bind(
       { [name]: input } as bindings.Inputs<bindings.Entries>,
       `target '${name}' is read but not shared`,
     );
   Object.defineProperties(target, { part: { value: part }, $: { get: () => part.$[name] } });
-  return target;
+}
+
+/** Reads these fields from the object `now` returns at each read. */
+function following<T extends object>(now: () => T, ...keys: (keyof T)[]): T {
+  const fields = keys.map((key) => [key, { enumerable: true, get: () => now()[key] }]);
+  return Object.defineProperties({}, Object.fromEntries(fields)) as T;
 }
 
 function allocate({ root, name, spec }: Slot, width: number, height: number): Backing {
@@ -600,9 +599,7 @@ export function create(
         return made;
       },
     };
-    const target = handle(() => slot);
-    slots.set(target, slot);
-    Object.defineProperty(set, name, { enumerable: true, value: target });
+    Object.defineProperty(set, name, { enumerable: true, value: handle(slot) });
   }
   return set;
 }
@@ -614,7 +611,7 @@ export interface Pair<S extends PersistentSpec> {
 }
 
 /**
- * Borrows two targets with the same spec. Pass `swap` to `frame.onSettle` to turn only on
+ * Borrows two targets with the same spec, from a set or your own. Pass `swap` to `frame.onSettle` to turn only on
  * submission.
  *
  * @param a the initial read target
@@ -622,10 +619,32 @@ export interface Pair<S extends PersistentSpec> {
  * @returns read and write handles whose roles you can swap
  */
 export function pair<S extends PersistentSpec>(a: Target<S>, b: Target<S>): Pair<S> {
-  const sides = [slots.get(a)!, slots.get(b)!];
+  const sides = [a, b] as unknown as (Attachable & { readonly part?: bindings.Part })[];
   let swaps = 0;
-  const side = (offset: number) =>
-    handle(() => sides[(swaps + offset) % 2]) as unknown as Target<S>;
+  const side = (offset: number) => {
+    const now = () => sides[(swaps + offset) % 2];
+    const target = following(
+      now,
+      'spec',
+      'format',
+      'transient',
+      'output',
+      'view',
+      'levels',
+      'layers',
+    );
+    const region = following(() => now().region, 'width', 'height', 'pixelRatio');
+    Object.defineProperty(target, 'region', { value: region });
+    const { part } = now();
+    if (part) {
+      const [name] = Object.keys(part.entries);
+      sampled(target, name, part.entries[name], () => {
+        const [read] = Object.values(now().part!.resources);
+        return 'output' in read ? read.output : read;
+      });
+    }
+    return target as unknown as Target<S>;
+  };
   return {
     read: side(0),
     write: side(1),
