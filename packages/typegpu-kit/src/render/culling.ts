@@ -10,9 +10,10 @@ import {
   type WithBinding,
 } from 'typegpu';
 import * as pipelines from '../pipelines.ts';
-import * as workgroup from '../workgroup.ts';
 
 const WORKGROUP = 256;
+/** Words that hold one bit per row of a block. */
+const WORDS = WORKGROUP / 32;
 
 export interface CullingOptions {
   /** Sets the maximum number of rows. */
@@ -61,7 +62,7 @@ export function createCulling(root: TgpuRoot, cfg: WithBinding, options: Culling
     .createBuffer(
       d
         .struct({
-          marks: d.arrayOf(d.u32, capacity * lists),
+          marks: d.arrayOf(d.u32, blocks * WORDS * lists),
           sums: d.arrayOf(d.u32, blocks * lists),
           counts: d.arrayOf(d.atomic(d.u32), groups * lists),
           /** Lists the active lists. */
@@ -82,10 +83,9 @@ export function createCulling(root: TgpuRoot, cfg: WithBinding, options: Culling
   const order = new Uint32Array(lists);
   const written = new Uint32Array(lists).fill(0xffffffff);
 
-  const seenInBlock = tgpu.workgroupVar(d.atomic(d.u32));
+  const seenInBlock = tgpu.workgroupVar(d.arrayOf(d.atomic(d.u32), WORDS));
   const seenOfGroup = tgpu.workgroupVar(d.arrayOf(d.atomic(d.u32), groups));
   const before = tgpu.workgroupVar(d.atomic(d.u32));
-  const prefix = workgroup.scan(workgroup.sum(d.u32), WORKGROUP);
 
   const builtins = {
     gid: d.builtin.globalInvocationId,
@@ -99,17 +99,23 @@ export function createCulling(root: TgpuRoot, cfg: WithBinding, options: Culling
     const t = gid.x;
     if (t < listed.$[0]) {
       const slot = listed.$[t + 1];
-      let kept = d.u32(0);
       if (seen(slot, list)) {
-        kept = 1;
-        std.atomicAdd(seenInBlock.$, 1);
+        std.atomicOr(seenInBlock.$[lid >>> 5], d.u32(1) << (lid & 31));
         std.atomicAdd(seenOfGroup.$[d.u32(groupOf(slot))], 1);
       }
-      scratch.$.marks[list * capacity + t] = kept;
     }
     std.workgroupBarrier();
 
-    if (lid === 0) scratch.$.sums[list * blocks + wid.x] = std.atomicLoad(seenInBlock.$);
+    const block = list * blocks + wid.x;
+    if (lid === 0) {
+      let sum = d.u32(0);
+      for (const word of tgpu.unroll(std.range(WORDS))) {
+        const marks = std.atomicLoad(seenInBlock.$[word]);
+        scratch.$.marks[block * WORDS + word] = marks;
+        sum += std.countOneBits(marks);
+      }
+      scratch.$.sums[block] = sum;
+    }
     if (lid >= groups) return;
     const here = std.atomicLoad(seenOfGroup.$[lid]);
     if (here > 0) std.atomicAdd(scratch.$.counts[list * groups + lid], here);
@@ -127,17 +133,20 @@ export function createCulling(root: TgpuRoot, cfg: WithBinding, options: Culling
       earlier += scratch.$.sums[list * blocks + block];
     }
     std.atomicAdd(before.$, earlier);
+    std.workgroupBarrier();
 
     const t = gid.x;
-    const listedHere = t < listed.$[0];
-    let kept = d.u32(0);
-    if (listedHere) kept = scratch.$.marks[list * capacity + t];
-    const ahead = prefix(kept, lid);
-    if (!listedHere) return;
+    if (t >= listed.$[0]) return;
+    const words = (list * blocks + wid.x) * WORDS;
+    const own = scratch.$.marks[words + (lid >>> 5)] >>> (lid & 31);
+    let ahead = std.countOneBits(scratch.$.marks[words + (lid >>> 5)]) - std.countOneBits(own);
+    for (let word = d.u32(0); word < lid >>> 5; word++) {
+      ahead += std.countOneBits(scratch.$.marks[words + word]);
+    }
 
     const slot = listed.$[t + 1];
     const to = list * capacity + std.atomicLoad(before.$) + ahead;
-    if (kept === 1) visible.$[to] = slot;
+    if ((own & 1) === 1) visible.$[to] = slot;
 
     // The first row of each group reports it and resets its count
     const group = d.u32(groupOf(slot));
