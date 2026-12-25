@@ -1,17 +1,21 @@
 ---
 title: Sprites and cards
 description: Draw pictures, sprites, panels, bars, tiles and upright cards as one flat rectangle per row, in the world or on the screen.
-modules: [kit/quads]
+modules: [kit/quads, kit/sdf]
 ---
 
 import Deep from '../../../components/site/Deep.astro';
+import Module from '../../../components/site/Module.astro';
 import Rules from '../../../components/site/Rules.astro';
+
+<Module id="kit/quads" />
 
 A photo on a wall, a health bar and the panel behind a menu are all a rectangle with something in it. A shader makes each from a row, as a `Quad`, and `quads.each` gives [`passes.drawing`](/kit/passes/#drawings) the vertices. Blending, depth and colour stay the drawing's, so a quad does all that other drawings do.
 
 ```ts twoslash
-import { d, std, tgpu } from 'typegpu';
-import { cameras, frames, passes, pipelines, quads, table } from '@typegpu/kit';
+import { d, tgpu } from 'typegpu';
+import { cameras, frames, passes, pipelines, quads, sdf, table } from '@typegpu/kit';
+import { sdRoundedBox2d } from '@typegpu/sdf';
 import * as web from '@typegpu/kit/web';
 const root = await tgpu.init();
 const surface = web.surface(root, document.querySelector('canvas')!);
@@ -32,8 +36,8 @@ const drawn = passes.drawing({
   blend: pipelines.blend.over,
   pixelOf: ({ local, size }) => {
     'use gpu';
-    const rounded = std.saturate(quads.distance(local, size, 0.2) + 0.5);
-    return d.vec4f(0.2, 0.6, 1, 1) * rounded;
+    const edge = sdRoundedBox2d(local, size / 2, 0.2);
+    return d.vec4f(0.2, 0.6, 1, 1) * sdf.fill(edge);
   },
 });
 canvas.add(drawn);
@@ -57,7 +61,9 @@ Anything can lie on a quad. Give [text](/kit/text/#placing-text) a `place` that 
 
 ## Edges
 
-`fringed` draws one pixel past the sides, for a `pixelOf` that fades there. `coverage` is how much of the pixel a square-cornered quad covers, so a star smaller than a pixel dims rather than flickers. `distance` counts pixels in from the edge with its corners rounded, which also draws a border.
+<Module id="kit/sdf" />
+
+`fringed` draws one pixel past the sides, for a `pixelOf` that fades there. `coverage` is how much of the pixel a square-cornered quad covers, so a star smaller than a pixel dims rather than flickers. For any other shape, give `sdf.fill` a 2D distance, such as one of `@typegpu/sdf`'s, and `sdf.stroke` for a border inside its edge. Both work as well on a mesh or a whole picture.
 
 - **Cut-outs** Return true from the drawing's `cutout` where a picture is clear. The quad writes depth and casts its outline as a shadow.
 - **Tiles** Move every tile from one quad by whole units, without `fringed`. They share their corners exactly, so no gap shows.

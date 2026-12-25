@@ -130,6 +130,7 @@ export * as lines from './render/lines.ts';
 export * as materials from './render/materials.ts';
 export * as meshPool from './render/meshPool.ts';
 export * as quads from './render/quads.ts';
+export * as sdf from './render/sdf.ts';
 export * as ao from './render/ao.ts';
 export * as shading from './render/shading.ts';
 export * as skins from './render/skins.ts';

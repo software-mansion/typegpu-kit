@@ -1,10 +1,12 @@
 // 2D: pictures as rounded cards you can pan over, with shadows, captions and a panel (sprites, UI, layers).
+import { sdRoundedBox2d } from '@typegpu/sdf';
 import {
   cameras,
   images,
   passes,
   pipelines,
   quads,
+  sdf,
   table,
   text,
   type Frame,
@@ -73,7 +75,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
     pixelOf: ({ local, size, row }) => {
       'use gpu';
       const picture = std.textureSample(layers.$, smooth.$, quads.uvOf(local, size), layer(row));
-      return picture * std.saturate(quads.distance(local, size, 0.16) + 0.5);
+      return picture * sdf.fill(sdRoundedBox2d(local, size / 2, 0.16));
     },
   });
 
@@ -119,10 +121,10 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
     blend: pipelines.blend.over,
     pixelOf: ({ local, size }) => {
       'use gpu';
-      const distance = quads.distance(local, size, 18);
-      const border = std.saturate(1.5 - distance);
+      const edge = sdRoundedBox2d(local, size / 2, 18);
+      const border = sdf.stroke(edge, 1);
       const color = std.mix(d.vec3f(0.1, 0.12, 0.17), d.vec3f(0.55, 0.7, 0.95), border);
-      return d.vec4f(color, 1) * std.saturate(distance + 0.5);
+      return d.vec4f(color, 1) * sdf.fill(edge);
     },
   });
 

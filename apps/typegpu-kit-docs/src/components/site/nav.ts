@@ -176,6 +176,7 @@ export const areas: readonly Area[] = [
           'kit/polylines',
           'kit/text',
           'kit/quads',
+          'kit/sdf',
           'kit/fontBaker',
         ],
       },

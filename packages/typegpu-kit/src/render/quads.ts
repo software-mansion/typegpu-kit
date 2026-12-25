@@ -151,7 +151,7 @@ export const turned = (quad: Quad, angle: number) => {
 
 /**
  * Draws a quad a pixel past its sides, for a `pixelOf` that fades its edges by `coverage` or
- * `distance`. Give it the quad last, once turned and moved.
+ * `sdf.fill`. Give it the quad last, once turned and moved.
  */
 export const fringed = (quad: Quad) => {
   'use gpu';
@@ -203,26 +203,6 @@ export const coverage = (local: d.v2f, size: d.v2f) => {
     std.min(at + half, d.vec2f(0.5)) - std.max(at - half, d.vec2f(-0.5)),
   );
   return covered.x * covered.y;
-};
-
-/**
- * Returns the distance to the edge of the quad with its corners rounded by `radius` units, in
- * pixels, positive inside. `std.saturate(distance + 0.5)` fills it, and half its height as the
- * `radius` rounds it whole. Call it outside branches, in a fragment shader.
- */
-export const distance = (local: d.v2f, size: d.v2f, radius: number) => {
-  'use gpu';
-  const dx = std.dpdx(local);
-  const dy = std.dpdy(local);
-  const round = std.min(d.f32(radius), std.min(size.x, size.y) * 0.5);
-  // From the middle of the nearest corner's circle
-  const past = std.abs(local) - size * 0.5 + round;
-  const beyond = std.max(past, d.vec2f());
-  const units = std.length(beyond) + std.min(std.max(past.x, past.y), 0) - round;
-
-  let out = std.select(d.vec2f(1, 0), d.vec2f(0, 1), past.y > past.x);
-  if (past.x > 0 && past.y > 0) out = std.normalize(past) * std.sign(local);
-  return -units / std.length(d.vec2f(std.dot(dx, out), std.dot(dy, out)));
 };
 
 /** What `passes.drawing` needs to draw quads, beside a `pixelOf`. */
