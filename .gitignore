@@ -5,3 +5,4 @@ dist/
 .claude/
 packages/typegpu-kit/docs/
 apps/typegpu-kit-docs/public/splats/
+packages/typegpu-kit-examples/tests/looks/**/*.now.webp
