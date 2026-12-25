@@ -292,6 +292,12 @@ export function createSwarm(root: TgpuRoot, camera: cameras.View, options: Swarm
     });
   });
 
+  // A row passed on straight from a storage buffer reads wrong on some Adreno drivers
+  const jellyAt = (i: number) => {
+    'use gpu';
+    return Jelly(jellies.$[i]);
+  };
+
   const trail = tgpu.computeFn({
     workgroupSize: [TRAIL_WORKGROUP],
     in: { gid: d.builtin.globalInvocationId },
@@ -301,7 +307,7 @@ export function createSwarm(root: TgpuRoot, camera: cameras.View, options: Swarm
     const jellyIndex = std.intdiv(i, d.u32(STRANDS));
     if (jellyIndex >= counted.$) return;
     const time = timeOf.$;
-    const jelly = Jelly(jellies.$[jellyIndex]);
+    const jelly = jellyAt(jellyIndex);
     const strand = strands.$[i];
     const arm = strand.arm > 0.5;
     const frame = frameOf(jelly.axis);

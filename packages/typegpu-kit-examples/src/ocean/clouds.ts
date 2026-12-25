@@ -528,9 +528,8 @@ export function createClouds(
       const up = std.max(ray.y, 0.001);
       const near = std.max((BASE - eye.y) / up, 0);
       const side =
-        (d.vec2f(std.sign(ray.xz)) * (EXTENT / 2) - eye.xz) /
-        std.max(std.abs(ray.xz), d.vec2f(1e-4));
-      const far = std.min((BASE + HEIGHT - eye.y) / up, std.min(std.abs(side.x), std.abs(side.y)));
+        (EXTENT / 2 - std.sign(ray.xz) * eye.xz) / std.max(std.abs(ray.xz), d.vec2f(1e-4));
+      const far = std.min((BASE + HEIGHT - eye.y) / up, std.min(side.x, side.y));
       const range = std.max(far - near, 0);
       const sun = atmosphere.sunDirection();
       const mu = std.clamp(std.dot(ray, sun), -1, 1);

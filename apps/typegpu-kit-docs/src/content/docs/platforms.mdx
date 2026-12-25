@@ -19,6 +19,11 @@ Safari compiles pipelines one at a time and builds Metal state at the first draw
 
 Reuse texture views and bind groups across frames because Firefox retains them until garbage collection.
 
+## Android
+
+- Some Adreno drivers misread a struct passed straight from a storage buffer to a function when a number follows a `vec3f` in it. Load the struct in a function that returns it, or pass its fields.
+- Android can drop the device when one submit keeps a phone's GPU busy for seconds. Split long setup work, such as the opening steps of a simulation, over several submits.
+
 ## React Native on iOS and Android
 
 Use `react-native-webgpu`. [Setting up a project](/setup/#setting-up-a-project) gives the versions, and the Babel, Metro and worklets configuration for [hosted scenes](/kit/native/#hosting-a-scene).

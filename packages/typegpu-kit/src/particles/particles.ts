@@ -716,33 +716,6 @@ export function create<S extends Schema = typeof Particle>(
     }
   };
 
-  const birth = (burst: BurstGpu, index: number) => {
-    'use gpu';
-    const life = burst.life * (1 + (randf.sample() * 2 - 1) * burst.variance);
-    const scale = 1 + (randf.sample() * 2 - 1) * burst.variance;
-    const push = randf.inUnitSphere() * burst.scatter;
-
-    let age = d.f32(0);
-    if (burst.aged === 1) age = randf.sample() * life;
-
-    const offset = (randf.inUnitCube() * 2 - 1) * burst.area;
-    const velocity = burst.velocity + push;
-    const seed = randf.sample();
-    // A stream's particles left one after another since the last spawn, the first of them longest ago
-    const since = burst.over * (1 - (d.f32(index) + randf.sample()) / d.f32(burst.count));
-
-    let particle = Row();
-    if (owned) particle = Row(burst.own);
-    particle.position = burst.position + offset + (velocity - burst.drift) * since;
-    particle.age = age + since;
-    particle.velocity = d.vec3f(velocity);
-    particle.life = life;
-    particle.color = d.vec4f(burst.color);
-    particle.size = burst.size * scale;
-    particle.seed = seed;
-    emit(particle);
-  };
-
   const injected = camera ? root.pipe(camera.inject()) : root;
   let total = 0;
   const spawning = rows.each(
@@ -753,12 +726,36 @@ export function create<S extends Schema = typeof Particle>(
       let first = d.u32(0);
       for (let i = d.u32(0); i < queued.$; i++) {
         const burst = (burstData.$ as BurstGpu[])[i];
-        if (index < first + burst.count) {
-          randf.seed2(d.vec2f(d.f32(index), burst.seed));
-          birth(burst, index - first);
-          return;
+        if (index >= first + burst.count) {
+          first += burst.count;
+          continue;
         }
-        first += burst.count;
+        randf.seed2(d.vec2f(d.f32(index), burst.seed));
+        const life = burst.life * (1 + (randf.sample() * 2 - 1) * burst.variance);
+        const scale = 1 + (randf.sample() * 2 - 1) * burst.variance;
+        const push = randf.inUnitSphere() * burst.scatter;
+
+        let age = d.f32(0);
+        if (burst.aged === 1) age = randf.sample() * life;
+
+        const offset = (randf.inUnitCube() * 2 - 1) * burst.area;
+        const velocity = burst.velocity + push;
+        const seed = randf.sample();
+        // A stream's particles left one after another since the last spawn, the first of them longest ago
+        const since =
+          burst.over * (1 - (d.f32(index - first) + randf.sample()) / d.f32(burst.count));
+
+        let particle = Row();
+        if (owned) particle = Row(burst.own);
+        particle.position = burst.position + offset + (velocity - burst.drift) * since;
+        particle.age = age + since;
+        particle.velocity = d.vec3f(velocity);
+        particle.life = life;
+        particle.color = d.vec4f(burst.color);
+        particle.size = burst.size * scale;
+        particle.seed = seed;
+        emit(particle);
+        return;
       }
     },
     { label: 'particles_spawn' },

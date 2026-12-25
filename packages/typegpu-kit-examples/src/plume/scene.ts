@@ -9,7 +9,7 @@ import {
   type Surface,
 } from '@typegpu/kit';
 import * as splats from '@typegpu/kit/splats';
-import { d, std } from 'typegpu';
+import { d, std, type TgpuComputePass } from 'typegpu';
 import { quatn, vec3n } from 'wgpu-matrix';
 import type { Loaded } from '../assets.ts';
 import type { Settings } from '../settings.ts';
@@ -33,6 +33,8 @@ export interface PlumeOptions extends Loaded<typeof assets> {
 }
 
 const BOX_LENGTH = 2.816;
+/** Steps a submit of the opening takes. Some phones drop a device that is busy for seconds. */
+const PREROLL_CHUNK = 4;
 const KEY_DISTANCE = 1.65;
 const RIM_DISTANCE = 1.95;
 const ORBIT = 3;
@@ -360,6 +362,31 @@ export async function createScene(root: Scope, surface: Surface, options: PlumeO
     readouts: { splats: () => standing.cloud.capacity },
   };
 
+  /** Voxelizes the scan as it is turned now, for the air to flow around. */
+  const stamp = (pass: TgpuComputePass) => {
+    voxelizer.bake(pass, standing.voxel);
+    fluid.updateMasks(pass);
+    turned = false;
+    relit = true;
+  };
+
+  /** Fills the wake in submits of its own, which run before the frame that calls it. */
+  const open = () => {
+    for (let taken = 0; taken === 0 || taken < preroll; taken += PREROLL_CHUNK) {
+      const opening = root.createCommandEncoder();
+      const pass = opening.beginComputePass();
+      if (taken === 0) {
+        stamp(pass);
+        turbulence.bake(pass);
+        fluid.start(pass);
+      }
+      for (let i = 0; i < Math.min(PREROLL_CHUNK, preroll - taken) * 2; i++) fluid.halfStep(pass);
+      pass.end();
+      opening.submit();
+    }
+    fresh = false;
+  };
+
   const ray = { origin: [0, 0, 0], direction: [0, 0, 0] };
   let held: 'scan' | 'lamp' | 'camera' = 'camera';
   let last: readonly [number, number] = [0, 0];
@@ -423,22 +450,14 @@ export async function createScene(root: Scope, surface: Surface, options: PlumeO
       rotate(dt);
       fluid.params.patch({ pulse, time, spin: d.vec3f(spin[0]!, spin[1]!, spin[2]!) });
       air.params.patch({ time });
+      if (fresh) open();
 
       const compute = frame.encoder.beginComputePass({ label: 'plume fluid, light & splat sort' });
-      if (turned) {
-        voxelizer.bake(compute, standing.voxel);
-        fluid.updateMasks(compute);
-        relit = true;
-      }
-      let halves = paused ? 0 : sim.update(dt);
-      if (fresh) {
-        turbulence.bake(compute);
-        fluid.start(compute);
-        halves = preroll * 2;
-      }
+      if (turned) stamp(compute);
+      const halves = paused ? 0 : sim.update(dt);
       for (let i = 0; i < halves; i++) relit = fluid.halfStep(compute) || relit;
       if (relit) air.updateLight(compute);
-      fresh = turned = relit = false;
+      relit = false;
       standing.cloud.sort(compute);
       compute.end();
 
