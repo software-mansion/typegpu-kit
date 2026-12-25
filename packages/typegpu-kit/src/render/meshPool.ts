@@ -10,11 +10,13 @@ import {
   type TgpuBuffer,
   type TgpuRoot,
 } from 'typegpu';
+import { mat4d } from 'wgpu-matrix';
 import { octDecode, octEncode, type Material, type Point, type Shaded } from './shading.ts';
 import { ordered, orderedOnCpu, unordered } from './ordered.ts';
 import * as workgroup from '../workgroup.ts';
 import { createTextures, keepsSecondSet, type TexturesData } from './textures.ts';
 import type { Decode, ImageSource } from '../images.ts';
+import type { SkinData } from './skins.ts';
 
 export type { Decode };
 
@@ -55,6 +57,10 @@ export interface Factors {
  */
 export const Placement = d.struct({ rotation: d.vec4f, position: d.vec3f, scale: d.vec3f });
 export type Placement = d.InferGPU<typeof Placement>;
+
+/** This schema describes a sphere around an instance, which culling tests. */
+export const Sphere = d.struct({ center: d.vec3f, radius: d.f32 });
+export type Sphere = d.InferGPU<typeof Sphere>;
 
 /** This type describes a vertex as `vertexAt` decodes it. */
 export type Vertex = d.InferGPU<typeof meshes.Vertex>;
@@ -252,6 +258,11 @@ export interface ModelData<E extends Extras = {}> {
   readonly meshes: readonly MeshData<E>[];
   /** Holds the images that material textures reference by index. */
   readonly images: readonly ImageSource[];
+  /**
+   * Holds the joints the meshes follow, which tell `poses.around` how far their vertices stand
+   * from them. Default none, which leaves posed instances always visible.
+   */
+  readonly skin?: SkinData;
 }
 
 export interface Options<E extends Extras = {}> {
@@ -342,6 +353,8 @@ export const MOST = 256;
 
 const WORKGROUP = 64;
 const NEVER = 3.4e38;
+/** Reaches past every camera, and stays finite as a pose stretches it. */
+const ANYWHERE = 1e30;
 
 const boxes = workgroup.bounds(d.vec3f);
 const enclose = workgroup.reduce(boxes, WORKGROUP);
@@ -374,6 +387,8 @@ export const PartData = d
     /** Holds the crossfade widths around `near` and `far`. */
     fadeNear: d.f32,
     fadeFar: d.f32,
+    /** Holds how far from the hull of its joints a vertex can end up, or 0 without joints. */
+    reach: d.f32,
   })
   .$name('Part');
 const PART_WORDS = d.sizeOf(PartData) / 4;
@@ -524,6 +539,30 @@ function boxOf(points: Float32Array) {
     most[axis] = Math.max(most[axis], points[i]);
   }
   return Uint32Array.from([...least, ...most], orderedOnCpu);
+}
+
+/**
+ * How far from the hull of its joints a vertex can end up, or 0 without joints: the distances to the
+ * joints that move it, averaged by their weights.
+ */
+function reachOf({ positions: points, joints, weights }: MeshData<Extras>, skin?: SkinData) {
+  if (!joints || !weights) return 0;
+  const binds = skin?.joints.map(({ inverseBind }) => mat4d.inverse(inverseBind));
+  let reach = 0;
+  let mean = 0;
+  for (let i = 0; i < joints.length; i++) {
+    if (i % 4 === 0) mean = 0;
+    if (weights[i] === 0) continue;
+    const bind = binds?.[joints[i]];
+    if (!bind) return ANYWHERE;
+    const at = Math.floor(i / 4) * 3;
+    const x = points[at] - bind[12];
+    const y = points[at + 1] - bind[13];
+    const z = points[at + 2] - bind[14];
+    mean += weights[i] * Math.hypot(x, y, z);
+    reach = Math.max(reach, mean);
+  }
+  return Number.isFinite(reach) ? reach : ANYWHERE;
 }
 
 function pack(normals: Float32Array, uvs: Float32Array) {
@@ -714,6 +753,7 @@ export function create<E extends Extras = {}>(
   const groups: (() => TgpuBindGroup)[] = [];
   const models: Model[] = [];
   const parts: Part[] = [];
+  const reaches: number[] = [];
   let vertices = 0;
   let indices = 0;
   let hasUvs1 = false;
@@ -909,7 +949,7 @@ export function create<E extends Extras = {}>(
       const at = part.index * PART_WORDS;
       partFloats.set([...color, roughness, ...emission, metallic, opacity], at);
       partWords[at + 9] = mesh.index;
-      partFloats.set([from, NEVER, fade, 0], at + 10);
+      partFloats.set([from, NEVER, fade, 0, reaches[mesh.index] ?? 0], at + 10);
     }
     writeParts(first, drawn.length);
     levelWords[model.index * LODS + level] = first | (drawn.length << 16);
@@ -996,6 +1036,7 @@ export function create<E extends Extras = {}>(
         upload(mesh, each);
       }
       queue.writeBuffer(root.unwrap(extentData), mesh.index * BOX_BYTES, boxOf(each.positions));
+      reaches[mesh.index] = reachOf(each, data.skin);
       for (const [name, values] of Object.entries(each.extra ?? {})) {
         if (!values || name in extra || dropped.has(name)) continue;
         if (name === 'color' && allWhite(values)) continue;

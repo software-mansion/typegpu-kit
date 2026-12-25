@@ -191,7 +191,7 @@ Every function is optional and can read uniforms and buffers, such as `time.$`. 
 | ---------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `place`    | `(instance) => instances.Placement`                                        | Where the instance is, from data of your own, in every pass, in culling and for levels of detail. The row's transform goes unread.                            |
 | `deform`   | `(vertex: meshPool.Vertex, instance, vertexIndex: u32) => meshPool.Vertex` | The vertex in object space, in every pass: its position, normal and uv. Call [`poses.skinned`](/kit/poses/) here to pose it, before or after a bend of yours. |
-| `bounds`   | `(instance, base: instances.Sphere) => instances.Sphere`                   | The world-space sphere a culling renderer tests; `base` surrounds the model's boxes.                                                                          |
+| `bounds`   | `(instance, base: instances.Sphere) => instances.Sphere`                   | The sphere a culling renderer tests, in object space; `base` surrounds the model's boxes.                                                                     |
 | `carry`    | `(vertexIndex: u32, instance) => vec4f`                                    | Interpolated per-vertex data for `pixel.carried`. See [Carried from each vertex](#carried-from-each-vertex).                                                  |
 | `material` | `(pixel: instances.Pixel, base: shading.Material) => shading.Material`     | What the point is made of; `base` is the row's or mesh's look times its textures. Call [`materials`](/kit/lighting/#what-a-surface-is-made-of) presets.       |
 
@@ -200,7 +200,7 @@ Every function is optional and can read uniforms and buffers, such as `time.$`. 
 - **Hiding** A scale of 0 hides an instance in every pass, from `write`, a kernel or `place`.
 - **Shadow vertices** With `deform`, shadows read 20 bytes per vertex rather than 12, or 28 for a posed one.
 - **Per mesh** `pixel.mesh` is the mesh's pool index, `model.meshes[0].index`, for a `material` that dresses a model's meshes apart. To change one mesh everywhere, edit its data before `pool.add`.
-- **Bounds** A culling renderer of a kind with `deform` needs `bounds`, since the mesh's own sphere no longer holds the moved vertices.
+- **Bounds** A culling renderer of a kind with `deform` needs `bounds`, since the mesh's own sphere no longer holds the moved vertices. [`poses.posed`](/kit/poses/) brings both.
 - **Surfaces** Lace, a traced sphere or an impostor belongs to a mesh rather than a kind: add it with a [`surface`](/kit/meshes/#a-surface-of-your-own), and every kind draws it.
 - **Prepass** `prepass: true` suits an opaque renderer whose meshes overlap under a heavy `material` or surface, such as impostor cards. It draws depth first with coverage, masks and fade, then shades where depth matches, for a second pass over the vertices.
 - **Pipelines** Each kind compiles a colour pipeline per pass and a depth pipeline for shadows, so keep per-instance differences in row fields. `Instances` takes a set of any kind, `Instances<typeof Fish>` one of that kind with its fields. Only `define` with `transform: 'device'` returns a kind whose transform kernels write.

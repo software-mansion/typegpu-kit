@@ -11,7 +11,7 @@ import {
   type Surface,
 } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
-import { d, type TgpuRoot } from 'typegpu';
+import type { TgpuRoot } from 'typegpu';
 import { mat4 } from 'wgpu-matrix';
 import { decoded, type Model } from 'typegpu-kit-examples/models.ts';
 import type { Loading } from 'typegpu-kit-examples/contract';
@@ -36,13 +36,7 @@ export const SPEED = { min: -2, max: 2, step: 0.1 } as const;
 export const START = { clip: 'idle', fade: 0.3, speed: 1 } as const;
 
 /** An instance that its pose moves. */
-const Fighter = instances.define('Fighter', {
-  host: { pose: d.u32 },
-  deform: (vertex, fighter, i) => {
-    'use gpu';
-    return poses.skinned(i, vertex, fighter.pose);
-  },
-});
+const Fighter = instances.define('Fighter', poses.posed);
 
 /** The files the figure reads, about 1.6 MB. */
 export async function load({ read, decode }: Pick<Loading, 'read' | 'decode'>) {

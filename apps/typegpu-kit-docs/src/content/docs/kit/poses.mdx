@@ -35,16 +35,10 @@ const figures = poses.create(
   { capacity: 256 },
 );
 
-// Each guard's vertices follow the pose its row names
-const Guard = instances.define('Guard', {
-  host: { pose: d.u32 },
-  deform: (vertex, guard, i) => {
-    'use gpu';
-    return poses.skinned(i, vertex, guard.pose);
-  },
-});
+// Each guard follows the pose its `pose` field names
+const Guard = instances.define('Guard', poses.posed);
 const guards = instances.create(root, pool, { kind: Guard, capacity: 64 });
-const renderer = guards.renderer().pipe(figures.inject());
+const renderer = guards.renderer({ cull: true }).pipe(figures.inject());
 scene.add(renderer);
 light.shadow.add(renderer);
 
@@ -60,7 +54,7 @@ figures.animate(pass, now);
 pass.end();
 ```
 
-`poses.skinned` moves a vertex in an instance kind's [`deform`](/kit/instances/#what-a-kind-can-replace), before or after a bend of yours, or in a vertex function of your own.
+`poses.posed` is a kind's `pose` field and two of its [hooks](/kit/instances/#what-a-kind-can-replace): `deform` moves each vertex by the pose, and `bounds` surrounds the pose as it stands, so culling follows a leap or a fall. Spread it to add fields and hooks of your own, such as `{ ...poses.posed, material }`. To bend the vertices too, or to find the pose elsewhere than in a field, call `poses.skinned` and `poses.around` in your own hooks.
 
 Record poses before the passes that draw them, and await `figures.initAsync()` with the passes so the first `animate` doesn't stall compiling.
 
@@ -171,7 +165,7 @@ A crowd's kernels know each member's speed and mood, so they start, stop and mix
 
 ## Every frame
 
-Each vertex blends four joint matrices, and its normal stays square to the surface as joints stretch or mirror it. A mesh without joints, such as a hat grouped with a head, keeps its place. To cull the figures, give their kind [`bounds`](/kit/instances/#what-a-kind-can-replace), a sphere the clips stay in, as a lying body reaches past its bind pose. The kernel binds 6 storage buffers and 2 uniforms (leaving 2 storage bindings under WebGPU's 8-buffer minimum), plus what `local` and `solve` read.
+Each vertex blends four joint matrices, and its normal stays square to the surface as joints stretch or mirror it. A mesh without joints, such as a hat grouped with a head, keeps its place. The kernel binds 6 storage buffers and 2 uniforms (leaving 2 storage bindings under WebGPU's 8-buffer minimum), plus what `local` and `solve` read.
 
 ## Motion vectors
 
@@ -324,7 +318,7 @@ A depth pass needs only `poses.skinnedPosition(i, meshPool.positionAt(i), pose.$
 | What      |                                                                                                                                |
 | --------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | the clips | 48 bytes per key per joint. Two seconds at 30 keys a second take 69 KB over 24 joints.                                         |
-| the poses | 96 bytes per joint for this frame's and last frame's joints, plus 212 bytes per pose slot. A pose with 24 joints takes 2.5 KB. |
+| the poses | 96 bytes per joint for this frame's and last frame's joints, plus 240 bytes per pose slot. A pose with 24 joints takes 2.5 KB. |
 | the skin  | 160 bytes per joint for the parent, bind matrix, its inverse and layer masks. A 24-joint skin takes 3.8 KB.                    |
 | the pool  | 8 extra bytes per vertex of capacity after adding a skinned model. The default 65 536 vertices take 512 KB.                    |
 
@@ -340,5 +334,6 @@ Each joint reads 2 keys for a clip, 4 for a crossfade or a line and 8 for a line
 - **Blending** Masks are whole subtrees and lines one number, with no 2D blend spaces, no inverse kinematics beyond what you write in `solve`, and no morph targets.
 - **Reading joints** `jointAt` leaves out `local`, `solve` and kernel plays and walks the parents on the CPU. Moving the skin root doesn't move the instance; animate walks in place and move instances at the planted foot's pace.
 - **Cost** Every pose updates each frame, even for hidden instances.
+- **Culling** `poses.around` needs the `skin` in the data you add to the pool, as `gltf.read` and `skins` return it. Without it, posed instances always draw.
 
 </Rules>

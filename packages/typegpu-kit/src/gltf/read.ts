@@ -361,8 +361,10 @@ function modelOf<const Name extends string = never>(
     // Build own entries, so a node named __proto__ is a part and not the prototype
     parts: Object.fromEntries(
       [...wanted].map((name): [string, PartData] => {
-        const { position, rotation } = skinned.has(name) ? MODEL_ORIGIN : frames.get(name)!;
-        return [name, { meshes: meshesOf(`part ${name}`), images, position, rotation }];
+        const bound = skinned.has(name) && skeleton;
+        const { position, rotation } = bound ? MODEL_ORIGIN : frames.get(name)!;
+        const part = { meshes: meshesOf(`part ${name}`), images, position, rotation };
+        return [name, { ...part, ...(bound && { skin: bound.skin }) }];
       }),
     ) as ModelData<Name>['parts'],
     ...(skeleton && { skin: skeleton.skin }),

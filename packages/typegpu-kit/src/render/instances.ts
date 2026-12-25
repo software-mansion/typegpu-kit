@@ -44,6 +44,7 @@ import {
   partsOf,
   Placement,
   positionAt,
+  Sphere,
   uv1At,
   vertexAt,
   type Mesh,
@@ -55,7 +56,7 @@ import {
 } from './meshPool.ts';
 import { Material, Point, Shaded, shade as shaded, shadeClear } from './shading.ts';
 
-export { Placement } from './meshPool.ts';
+export { Placement, Sphere } from './meshPool.ts';
 
 /** Words in a `drawIndexedIndirect` record. */
 const RECORD = 5;
@@ -129,10 +130,6 @@ type DeviceOf<D, M> = (M extends 'device' ? Placed : {}) & D;
 /** This type holds the transform, material and custom fields passed to a kind's hooks. */
 export type InstanceOf<H, D, M> = d.InferGPU<d.WgslStruct<HostOf<H, M> & DeviceOf<D, M>>>;
 
-/** This schema describes a world-space sphere for testing instance visibility. */
-export const Sphere = d.struct({ center: d.vec3f, radius: d.f32 });
-export type Sphere = d.InferGPU<typeof Sphere>;
-
 /** This type describes a pixel of an instance, as `material` reads it. */
 export interface Pixel<I> {
   /** Holds the point on the mesh, or the one its surface shows. */
@@ -169,8 +166,8 @@ export interface Hooks<I> {
    */
   readonly deform?: (vertex: Vertex, instance: I, vertexIndex: number) => Vertex;
   /**
-   * Returns the world-space sphere for culling. `base` surrounds the model's box after the instance
-   * transform. A kind with `deform` must provide this function to support culling. Default
+   * Returns the sphere culling tests, in object space as `deform` is. `base` surrounds the model's
+   * box. A kind with `deform` needs this function to cull: `poses.around` for a pose. Default
    * `base`.
    * @gpu
    */
@@ -192,7 +189,7 @@ export interface Hooks<I> {
 }
 
 export interface KindOptions<H extends Props, D extends Props, M extends Moved> extends Hooks<
-  InstanceOf<H, D, M>
+  InstanceOf<NoInfer<H>, NoInfer<D>, M>
 > {
   /** Adds fields written on the CPU, as in `table.define`. Default none. */
   readonly host?: H & Base;
@@ -705,12 +702,16 @@ function shadersOf<I>(
       low = std.min(low, box.center - box.half);
       high = std.max(high, box.center + box.half);
     }
-    let sphere = Sphere({
-      center: placed(where, (low + high) * 0.5),
-      radius: std.length((high - low) * 0.5 * where.scale),
-    });
-    if (bounds !== undefined) sphere = Sphere(bounds(Row.row(row), sphere));
-    return cameras.sees(cameras.current.$, sphere.center, sphere.radius);
+    const center = (low + high) * 0.5;
+    const half = (high - low) * 0.5;
+    const view = cameras.current.$;
+    if (bounds !== undefined) {
+      const sphere = bounds(Row.row(row), Sphere({ center, radius: std.length(half) }));
+      const scale = std.abs(where.scale);
+      const most = std.max(scale.x, std.max(scale.y, scale.z));
+      return cameras.sees(view, placed(where, sphere.center), sphere.radius * most);
+    }
+    return cameras.sees(view, placed(where, center), std.length(half * where.scale));
   };
 
   return {

@@ -90,10 +90,6 @@ const CLOSE = 1.5;
 /** Metres a blow reaches, in front of the attacker. */
 const BLOW = 2;
 
-/** Pose-bound centre height above the feet in metres, for standing and fallen figures. */
-const MIDDLE = 1.2;
-/** Pose-bound radius in metres. */
-const REACH = 2.8;
 const NONE = 0xffffffff;
 
 /**
@@ -119,15 +115,7 @@ const Member = d.struct({
 /** A skeleton with what it holds, placed by the march from its member. */
 export const Skeleton = instances.define('Skeleton', {
   transform: 'device',
-  host: { pose: d.u32 },
-  deform: (vertex, skeleton, i) => {
-    'use gpu';
-    return poses.skinned(i, vertex, skeleton.pose);
-  },
-  bounds: (skeleton) => {
-    'use gpu';
-    return instances.Sphere({ center: skeleton.position + d.vec3f(0, MIDDLE, 0), radius: REACH });
-  },
+  ...poses.posed,
 });
 
 /** What a walk through the grid reads of each skeleton. */

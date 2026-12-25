@@ -18,9 +18,6 @@ import { CAPACITY, HORSE_SCALE, MIXES, PHASES, POSES, RESTING_POSES, type Herd }
 const FADE_METRES = 8;
 /** Where the pool swaps a horse for its card; `distance` moves it to the slider's `handOff`. */
 const SWAP_METRES = 40;
-/** Body-bound centre height above the hooves and radius in model units. */
-const BODY_HEIGHT = 1.2 / HORSE_SCALE;
-const BODY_RADIUS = 2 / HORSE_SCALE;
 const ATLAS_VIEWS = 5;
 const ATLAS_TEXELS = 64;
 /** Captured card phases, gallop first and walk second. */
@@ -181,10 +178,7 @@ export function createHorses(root: TgpuRoot, pool: MeshPool, options: HorsesOpti
     },
     bounds: (horse) => {
       'use gpu';
-      return instances.Sphere({
-        center: herd.drawnAt(horse.member) + d.vec3f(0, BODY_HEIGHT, 0) * horse.scale,
-        radius: BODY_RADIUS * horse.scale.x,
-      });
+      return poses.around(herd.horses.$[horse.member].pose, horse.model);
     },
     material: (pixel, base) => {
       'use gpu';

@@ -2,7 +2,7 @@ import { clips, instances, machines, meshPool, skins } from '@typegpu/kit';
 import * as poses from '@typegpu/kit/poses';
 import { clamp } from 'math';
 import { mat4n, quat, quatn, vec3n, type QuatArg } from 'wgpu-matrix';
-import { d, type TgpuRoot } from 'typegpu';
+import type { TgpuRoot } from 'typegpu';
 import type { Model } from '../models.ts';
 import { breathing, gripIn, opposite, raised } from './clips.ts';
 import { isGlow } from './stalls.ts';
@@ -74,13 +74,7 @@ const GRIP = mat4n.rotationY(Math.PI);
 const UP = [0, 1, 0] as const;
 
 /** An instance that its pose moves. */
-const Figure = instances.define('Figure', {
-  host: { pose: d.u32 },
-  deform: (vertex, figure, i) => {
-    'use gpu';
-    return poses.skinned(i, vertex, figure.pose);
-  },
-});
+const Figure = instances.define('Figure', poses.posed);
 
 /** Wraps `angle` in radians to -π through π. */
 const wrapped = (angle: number) => angle - Math.PI * 2 * Math.round(angle / (Math.PI * 2));

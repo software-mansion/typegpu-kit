@@ -177,17 +177,17 @@ describe('poses', () => {
     }
   });
 
-  it('solve on one thread between two barriers, and only when given a solver', async () => {
+  it('solve on one thread behind a barrier of its own, and only when given a solver', async () => {
     const { root, log } = recordingRoot();
     const codeOf = async (hooks: Partial<poses.Options>) => {
       await poses.create(root, leg, { bend }, { capacity: 8, ...hooks }).initAsync();
       return log.shaders.at(-1)!;
     };
     const plain = await codeOf({});
-    expect(plain.match(/workgroupBarrier\(\)/g)).toHaveLength(1);
+    expect(plain.match(/workgroupBarrier\(\)/g)).toHaveLength(3);
     expect(plain).not.toMatch(/poses_place|solve/);
     const solved = await codeOf({ solve });
-    expect(solved.match(/workgroupBarrier\(\)/g)).toHaveLength(2);
+    expect(solved.match(/workgroupBarrier\(\)/g)).toHaveLength(4);
     expect(solved).toContain('poses_placed');
 
     // `local` runs before the other joints are there to read, also beside a `solve`

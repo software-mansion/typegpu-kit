@@ -63,16 +63,21 @@ async function posing<P extends poses.Poses>(
 ) {
   const root = await gpuRoot();
   const pool = meshPool.create(root);
-  const start = pool.add({ meshes: [shin], images: [] }).meshes[0]!.baseVertex;
-  pool.add(skins.attach({ meshes: [blade], images: [] }, leg, 'knee'));
+  const armed = pool.group([
+    pool.add({ meshes: [shin], images: [], skin: leg }),
+    pool.add(skins.attach({ meshes: [blade], images: [] }, leg, 'knee')),
+  ]);
+  const start = armed.meshes[0]!.baseVertex;
   const figures = make(root);
   const kernel = before?.(root, figures);
 
   const ids = root.createBuffer(d.arrayOf(d.u32, POSES)).$usage('storage');
   const output = root.createBuffer(d.arrayOf(d.vec4f, POSES * VERTICES)).$usage('storage');
   const rows = root.createBuffer(d.arrayOf(d.vec4f, POSES * ROWS * 2)).$usage('storage');
+  const spheres = root.createBuffer(d.arrayOf(d.vec4f, POSES)).$usage('storage');
   const asked = ids.as('readonly');
   const placed = output.as('mutable');
+  const around = spheres.as('mutable');
   const copied = rows.as('mutable');
 
   // A workgroup a pose, a thread a vertex.
@@ -84,6 +89,9 @@ async function posing<P extends poses.Poses>(
     const i = start + lid;
     const position = poses.skinnedPosition(i, meshPool.positionAt(i), asked.$[wid.x]);
     placed.$[wid.x * VERTICES + lid] = d.vec4f(position, 1);
+    if (lid > 0) return;
+    const sphere = poses.around(asked.$[wid.x], armed.index);
+    around.$[wid.x] = d.vec4f(sphere.center, sphere.radius);
   });
 
   // A workgroup a pose, a thread a joint's row, this frame's and last.
@@ -125,7 +133,13 @@ async function posing<P extends poses.Poses>(
     count = posed.length;
     ids.write(Array.from({ length: POSES }, (_, k) => posed[k] ?? 0));
     loop.run(time);
-    const [values, both] = await Promise.all([output.read(), rows.read()]);
+    const [values, both, balls] = await Promise.all([output.read(), rows.read(), spheres.read()]);
+    // Whatever a test plays, culling keeps every vertex in sight
+    posed.forEach((_, k) => {
+      for (const { xyz } of values.slice(k * VERTICES, (k + 1) * VERTICES)) {
+        expect(std.distance(xyz, balls[k].xyz)).toBeLessThanOrEqual(balls[k].w + 1e-5);
+      }
+    });
     const flat = (from: number) =>
       posed.map((_, k) =>
         Array.from({ length: ROWS }, (__, r) => both[(k * ROWS + r) * 2 + from]).flatMap(
@@ -140,6 +154,8 @@ async function posing<P extends poses.Poses>(
       now: flat(0),
       /** Each pose's joint rows last frame. */
       before: flat(1),
+      /** The centre and radius of the sphere culling tests for each pose. */
+      spheres: posed.map((_, k) => [...balls[k]]),
     };
   };
 
@@ -234,6 +250,14 @@ it('keeps normals square to a surface whose joint stretches or mirrors it', asyn
     const normal = std.normalize(xyz);
     expected[pose].forEach((value, c) => expect(normal[c]).toBeCloseTo(value, 3));
   });
+});
+
+it('surrounds a pose no wider than its vertices reach', async () => {
+  const { figures, run } = await posing(legPoses());
+  const id = figures.add('bend', 0, { loop: false });
+  // Joints at 0 and 1 metre, and the blade's far corners, √2 metres from the knee that holds it
+  const [resting] = (await run(0, id)).spheres;
+  [0, 0.5, 0, 0.5 + Math.SQRT2].forEach((value, c) => expect(resting[c]).toBeCloseTo(value, 5));
 });
 
 it('plays a clip looping, at a speed, from a time and backwards', async () => {

@@ -2,7 +2,7 @@ import * as table from '../table.ts';
 import { unfilled } from '../inject.ts';
 import { meshes } from '../geometry/index.ts';
 import { d, std, tgpu } from 'typegpu';
-import { influencesAt, type Vertex } from './meshPool.ts';
+import { boundsOf, influencesAt, partAt, partsOf, Sphere, type Vertex } from './meshPool.ts';
 
 // What `poses` animates and its vertices read, which only the kit's own code and tests see
 
@@ -34,10 +34,19 @@ export const Track = d.struct({
 /**
  * This table holds a track for the base and for each of three layers. Each track is a field of its
  * own, so a CPU write to one leaves the others as kernels wrote them. `born` marks a pose added
- * since the last `animate`.
+ * since the last `animate`, which leaves in `joints` a sphere around where it placed them, and in
+ * `stretch` the most one lengthens what it moves.
  */
 export const Pose = table.define('Pose', {
-  device: { track0: Track, track1: Track, track2: Track, track3: Track, born: d.u32 },
+  device: {
+    joints: Sphere,
+    track0: Track,
+    track1: Track,
+    track2: Track,
+    track3: Track,
+    born: d.u32,
+    stretch: d.f32,
+  },
 });
 
 /**
@@ -104,4 +113,44 @@ export const skinned = (i: number, vertex: Vertex, id: number) => {
     normal: d.vec3f(std.dot(x, n), std.dot(y, n), std.dot(z, n)) * facing,
     uv: vertex.uv,
   });
+};
+
+/**
+ * Returns a sphere in object space around `model` in pose `id`, whatever its clips, layers, `local`
+ * or `solve` do, for a kind's `bounds`. `model` is the instance's, and its data needs a `skin`.
+ */
+export const around = (id: number, model: number) => {
+  'use gpu';
+  const slot = Pose.slotOf(id);
+  const sphere = Sphere(Pose.joints(slot));
+  const placed = sphere.radius;
+  const stretch = Pose.stretch(slot);
+  const parts = partsOf(model, 0);
+  for (let i = parts.x; i < parts.x + parts.y; i++) {
+    const part = partAt(i);
+    let radius = placed + part.reach * stretch;
+    if (part.reach === 0) {
+      // A mesh without joints keeps its place
+      const box = boundsOf(part.mesh);
+      radius = std.distance(sphere.center, box.center) + std.length(box.half);
+    }
+    sphere.radius = std.max(sphere.radius, radius);
+  }
+  return sphere;
+};
+
+/**
+ * Makes a kind's instances follow the pose their `pose` field names, and culls them by it:
+ * `instances.define('Guard', poses.posed)`, or spread with fields and hooks of your own.
+ */
+export const posed = {
+  host: { pose: d.u32 },
+  deform: (vertex: Vertex, instance: { readonly pose: number }, vertexIndex: number) => {
+    'use gpu';
+    return skinned(vertexIndex, vertex, instance.pose);
+  },
+  bounds: (instance: { readonly pose: number; readonly model: number }) => {
+    'use gpu';
+    return around(instance.pose, instance.model);
+  },
 };

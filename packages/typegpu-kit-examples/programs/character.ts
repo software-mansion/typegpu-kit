@@ -14,7 +14,7 @@ import * as clips from '@typegpu/kit/clips';
 import { meshes } from '@typegpu/kit/geometry';
 import * as gltf from '@typegpu/kit/gltf';
 import * as poses from '@typegpu/kit/poses';
-import { d, type TgpuRoot } from 'typegpu';
+import type { TgpuRoot } from 'typegpu';
 
 export interface Options {
   /** A rigged `.glb`, from `await gltf.load(url)`. */
@@ -29,13 +29,7 @@ export interface Options {
 }
 
 /** Each figure's vertices follow the joints of the pose its row names. */
-const Figure = instances.define('Figure', {
-  host: { pose: d.u32 },
-  deform: (vertex, figure, i) => {
-    'use gpu';
-    return poses.skinned(i, vertex, figure.pose);
-  },
-});
+const Figure = instances.define('Figure', poses.posed);
 
 export async function createScene(root: TgpuRoot, surface: Surface, options: Options) {
   const { model, moves = model } = options;

@@ -38,12 +38,12 @@ import {
 } from 'typegpu';
 import { mat4d, quatd } from 'wgpu-matrix';
 import { gapsOf, valueAt, type ClipData } from './clips.ts';
-import { Placement } from './meshPool.ts';
+import { Placement, Sphere } from './meshPool.ts';
 import { PoseTime, jointCount, jointHalf, Playing, Pose, poseJoints, Track } from './skinning.ts';
 import { inverted, jointNamed, type SkinData } from './skins.ts';
 
 export { Placement } from './meshPool.ts';
-export { skinned, skinnedPosition } from './skinning.ts';
+export { around, posed, skinned, skinnedPosition } from './skinning.ts';
 
 /** These options describe a layer played over the base. */
 export interface LayerOptions {
@@ -572,6 +572,19 @@ const checkMix = (value: number) => {
     throw new RangeError(`The \`mix\` value must be finite. Got ${value}.`);
 };
 
+/** The most a matrix lengthens a vector: its longest axis, or a little more when it shears. */
+const stretchOf = (m: d.m4x4f) => {
+  'use gpu';
+  const x = m.columns[0].xyz;
+  const y = m.columns[1].xyz;
+  const z = m.columns[2].xyz;
+  const xy = std.abs(std.dot(x, y));
+  const yz = std.abs(std.dot(y, z));
+  const zx = std.abs(std.dot(z, x));
+  const most = std.max(std.dot(x, x) + xy + zx, std.dot(y, y) + yz + xy);
+  return std.sqrt(std.max(most, std.dot(z, z) + zx + yz));
+};
+
 const matrixOf = (key: d.Infer<typeof Key>) => {
   'use gpu';
   const q = key.rotation;
@@ -984,6 +997,26 @@ export function create<const C extends string, const L extends string = never>(
       })
       .with(skeleton, { placed: placedNow, place: placeNow });
 
+  /** Stores a sphere around the joints of a pose, from their places and stretches in `locals`. */
+  const enclose = (slot: number) => {
+    'use gpu';
+    let low = d.vec4f(locals.$[0].columns[0]);
+    let high = d.vec4f(low);
+    for (let joint = d.u32(1); joint < joints; joint++) {
+      const held = locals.$[joint].columns[0];
+      low = std.min(low, held);
+      high = std.max(high, held);
+    }
+    const center = (low.xyz + high.xyz) / 2;
+    let radius = d.f32();
+    for (let joint = d.u32(); joint < joints; joint++) {
+      radius = std.max(radius, std.distance(center, locals.$[joint].columns[0].xyz));
+    }
+    const row = Pose.device.$[slot];
+    row.joints = Sphere({ center, radius });
+    row.stretch = high.w;
+  };
+
   const findJoints = tgpu.computeFn({
     workgroupSize: [joints],
     in: { wid: d.builtin.workgroupId, lid: d.builtin.localInvocationIndex },
@@ -1020,6 +1053,14 @@ export function create<const C extends string, const L extends string = never>(
       written.$[time.before + at + 2] = d.vec4f(skinning.columns[2]);
       if (lid === 0) Pose.device.$[slot].born = 0;
     }
+
+    // Every thread reads the joints before they make way for what the sphere needs of them
+    std.workgroupBarrier();
+    const stretch = stretchOf(matrix * rig.$[lid].inverseBind);
+    const held = d.vec4f(matrix.columns[3].xyz, stretch);
+    locals.$[lid] = d.mat4x4f(held, held, held, held);
+    std.workgroupBarrier();
+    if (lid === 0) enclose(slot);
   });
 
   const inject: Inject = (cfg) =>

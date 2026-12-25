@@ -157,7 +157,7 @@ export function attach(
       weights: Float32Array.from({ length: count * 4 }, (_, k) => (k % 4 ? 0 : 1)),
     };
   });
-  return { meshes, images: model.images };
+  return { meshes, images: model.images, skin };
 }
 
 const agree = (a: ArrayLike<number>, b: ArrayLike<number>) =>
@@ -200,5 +200,5 @@ export function rebind(model: ModelData, from: SkinData, to: SkinData): ModelDat
     });
     return { ...mesh, joints };
   });
-  return { meshes, images: model.images };
+  return { meshes, images: model.images, skin: to };
 }

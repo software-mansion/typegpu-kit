@@ -61,13 +61,7 @@ const STROLL = { x: 1.6, z: -1, wide: 1.8, deep: 1.1 };
 const PACE = 0.8;
 
 /** An instance that its pose moves. */
-const Figure = instances.define('Figure', {
-  host: { pose: d.u32 },
-  deform: (vertex, figure, i) => {
-    'use gpu';
-    return poses.skinned(i, vertex, figure.pose);
-  },
-});
+const Figure = instances.define('Figure', poses.posed);
 
 export const defaults = { width: 1.3, floor: 0.36, brightness: 1, shadows: true };
 
