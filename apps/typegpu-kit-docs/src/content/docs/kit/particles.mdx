@@ -260,7 +260,19 @@ Debris, smoke and dust join a scene when its sun and lamps light them. Pipe a [l
 
 ## Shapes
 
-`place(particle, corner)` returns a quad corner in world space, `corner` from -1 to 1, with the position already extrapolated. The default `particles.facing` is a camera-facing square of width `size`; stretch sparks along velocity by orienting their width with the camera.
+`place(particle, corner)` returns a quad corner in world space, `corner` from -1 to 1, with the position already extrapolated. The default `particles.facing` is a camera-facing square of width `size`. `particles.streak(seconds)` stretches it along the velocity by the distance covered in that time, for sparks and rain. To change the size over a life, as a puff opens or an ember shrinks, place a changed copy:
+
+```ts twoslash
+import { d, std } from 'typegpu';
+import { Particle, particles } from '@typegpu/kit';
+// ---cut---
+const open = (puff: Particle, corner: d.v2f) => {
+  'use gpu';
+  const shown = Particle(puff);
+  shown.size *= std.smoothstep(0, 0.2, puff.age / puff.life);
+  return particles.facing(shown, corner);
+};
+```
 
 ## Outputs
 

@@ -398,6 +398,26 @@ export const facing = (particle: Particle, corner: d.v2f) => {
   return particle.position + across * (particle.size * 0.5);
 };
 
+/**
+ * Makes a `place` for sparks, rain and other fast particles, which stretches the quad of width
+ * `size` along the velocity by the distance the particle moves in `seconds`, as an exposure would.
+ * A particle at rest, or flying at the eye, keeps the square of `facing`.
+ *
+ * @param seconds the exposure, such as `1 / 30`
+ * @returns a `'use gpu'` function that places a corner
+ */
+export const streak = (seconds: number) => (particle: Particle, corner: d.v2f) => {
+  'use gpu';
+  const eye = cameras.towards(cameras.current.$, particle.position);
+  const path = particle.velocity * seconds;
+  const seen = path - eye * std.dot(path, eye);
+  const length = std.length(seen);
+  let along = d.vec3f(cameras.current.$.up);
+  if (length > particle.size * 1e-3) along = seen / length;
+  const across = std.cross(along, eye) * (corner.x * particle.size);
+  return particle.position + (across + along * (corner.y * (particle.size + length))) * 0.5;
+};
+
 /** This type describes a solid that particles collide with, as a signed distance. */
 export interface Solid {
   /** Returns the signed distance from `p` to the solid's surface, negative inside. */

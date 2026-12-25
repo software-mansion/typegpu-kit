@@ -1,4 +1,4 @@
-import { cameras, Particle, particles, shading } from '@typegpu/kit';
+import { Particle, particles, shading } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
 
 const DROPS = 7000;
@@ -6,8 +6,8 @@ const DROPS = 7000;
 const LOW = [-6, 0, -8] as const;
 const HIGH = [6, 7, 8] as const;
 const FALL = d.vec3f(0.7, -7.5, 0.35);
-/** Metres a streak spans along its fall, and across. */
-const STREAK = 0.28;
+/** Seconds of its fall a streak spans, and metres across. */
+const STREAK = 0.037;
 const WIDTH = 0.01;
 /** The faint grey a drop shows over the moon and sky light it glints. */
 const SKY = d.vec3f(0.0105, 0.012, 0.0145);
@@ -22,14 +22,6 @@ const fall = (drop: Particle) => {
   if (next.position.x > HIGH[0]) next.position.x -= HIGH[0] - LOW[0];
   if (next.position.z > HIGH[2]) next.position.z -= HIGH[2] - LOW[2];
   return next;
-};
-
-const streak = (drop: Particle, corner: d.v2f) => {
-  'use gpu';
-  const down = std.normalize(drop.velocity);
-  const toEye = std.normalize(cameras.current.$.position - drop.position);
-  const across = std.normalize(std.cross(down, toEye));
-  return drop.position + across * (corner.x * drop.size * 0.5) + down * (corner.y * STREAK * 0.5);
 };
 
 /** A streak glints in the light arriving at its drop, from the lighting the scene's pass fills. */
@@ -49,7 +41,7 @@ export function createRain(root: TgpuRoot, options: { step: number }) {
     capacity: DROPS,
     step,
     update: fall,
-    place: streak,
+    place: particles.streak(STREAK),
     shade: shine,
     label: 'rain',
     settings: { gravity: [0, 0, 0], drag: 0 },
