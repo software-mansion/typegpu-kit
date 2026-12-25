@@ -65,16 +65,6 @@ const added = <T>(a: T, b: T): T => {
 
 const NUMERIC = /^(f32|f16|i32|u32|vec[234][fhiu])$/;
 
-const smaller = <T>(a: T, b: T): T => {
-  'use gpu';
-  return std.min(a as never, b as never) as T;
-};
-
-const larger = <T>(a: T, b: T): T => {
-  'use gpu';
-  return std.max(a as never, b as never) as T;
-};
-
 /** Adds structs and arrays field by field, down to `added` on each scalar or vector. */
 function addOf(schema: d.BaseData): Combine {
   let fields: { key: string | number; add: Combine }[];
@@ -149,7 +139,7 @@ function extreme<T extends Ordered>(schema: T, extremes: typeof HIGHEST): () => 
  * @returns a monoid for `reduce` and `scan`
  */
 export function min<T extends Ordered>(schema: T): Monoid<T> {
-  return { schema, identity: extreme(schema, HIGHEST), combine: smaller };
+  return { schema, identity: extreme(schema, HIGHEST), combine: std.min as Monoid<T>['combine'] };
 }
 
 /**
@@ -159,7 +149,7 @@ export function min<T extends Ordered>(schema: T): Monoid<T> {
  * @returns a monoid for `reduce` and `scan`
  */
 export function max<T extends Ordered>(schema: T): Monoid<T> {
-  return { schema, identity: extreme(schema, LOWEST), combine: larger };
+  return { schema, identity: extreme(schema, LOWEST), combine: std.max as Monoid<T>['combine'] };
 }
 
 /**

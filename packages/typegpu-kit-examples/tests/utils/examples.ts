@@ -179,6 +179,12 @@ export interface Setup<O = object> {
 }
 
 /**
+ * A uniform or storage buffer that holds one `vec3` outside a struct. TypeGPU's own `sizeUniform`
+ * compiles, since only an entry point reads it.
+ */
+const LONE_VEC3 = /var<(?:uniform|storage)[^>]*> (?!sizeUniform\b)\w+: vec3[^;]*;/g;
+
+/**
  * Returns a function that builds an example's scene as its page does, on `recordingRoot()` and a
  * 64 × 36 surface, with its files and features. It takes options over the setup's.
  */
@@ -233,6 +239,8 @@ export function describeExample(key: string, setup?: Setup) {
       expect(log.counts()).toEqual(counts);
       expect(log.submissions - submissions, 'submits in four frames').toBe(4);
       expect(log.pipelines).toMatchSnapshot('pipelines');
+      const lone = log.shaders.flatMap((code) => code.match(LONE_VEC3) ?? []);
+      expect(lone, 'buffers of a bare vec3, which Safari 27.2 fails to compile').toEqual([]);
 
       loop.destroy();
       scene.destroy?.();
