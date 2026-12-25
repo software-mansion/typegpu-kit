@@ -1,5 +1,5 @@
 import type { View } from '../cameras.ts';
-import type { Draws } from '../lists.ts';
+import type { Draws, IndexedDraw } from '../lists.ts';
 import { encoderOf, type Frame } from '../frames.ts';
 import { byStage, checkStorage } from '../inject.ts';
 import * as lines from '../render/lines.ts';
@@ -64,9 +64,10 @@ export interface Options {
    */
   readonly length: number;
   /**
-   * Draws only the trails in a list, whose draw is `trails.drawOf(length)`. Default every trail.
+   * Draws only the trails in a list, whose draw is `trails.drawOf(length)`. Throws for a draw of
+   * another length. Default every trail.
    */
-  readonly draws?: Draws;
+  readonly draws?: Draws<IndexedDraw>;
   /** Overrides the pass camera. Default none. */
   readonly camera?: View;
   /** Sets the drawing pipeline label. Default `trails`. */
@@ -189,6 +190,12 @@ export function create(root: TgpuRoot, options: Options): Trails {
   const { capacity, length, blend = 'add', camera, head, draws } = options;
   atLeast('capacity', capacity, 1);
   atLeast('length', length, 2);
+  const { indexCount } = drawOf(length);
+  if (draws && draws.command.indexCount !== indexCount) {
+    throw new RangeError(
+      `trails.create: \`draws\` lists draws of ${draws.command.indexCount} indices, not the ${indexCount} of \`trails.drawOf(${length})\`.`,
+    );
+  }
 
   const Points = d.arrayOf(d.vec3f, capacity * length);
   checkStorage(root, 'trails.create', 'the trail points', d.sizeOf(Points));

@@ -132,6 +132,9 @@ export interface Stream {
   rate: number;
 }
 
+/** Draws one particle, for the `draws` of a list that `sprites` draws. */
+export const QUAD = { vertexCount: 4 } as const satisfies lists.VertexDraw;
+
 /** This schema provides world position and colour to pass outputs. */
 export const Seen = d.struct({
   /** Holds the point on the particle quad in world space. */
@@ -282,7 +285,7 @@ export interface System extends Disposable {
    * Lists the live particles since the last `compact`, for trails, other drawings and kernels that
    * reuse it.
    */
-  readonly listed: lists.Draws;
+  readonly listed: lists.Draws<typeof QUAD>;
   /** Compiles the spawn, step and compaction pipelines. Calling it is optional. */
   initAsync(compile?: pipelines.Compile): Promise<void>;
   /**
@@ -316,8 +319,8 @@ export type SpriteOptions<S extends Schema = typeof Particle> = Pick<
   Options<S>,
   'camera' | 'blend' | 'place' | 'shade' | 'soft' | 'label'
 > & {
-  /** Draws the particles of a list whose draw has four vertices. Default the system's own. */
-  readonly draws?: lists.Draws;
+  /** Draws the particles of a list whose draw is `QUAD`. Default the system's own. */
+  readonly draws?: lists.Draws<typeof QUAD>;
 };
 
 /** A particle system of schema `S`, with the members that read and write its particles. */
@@ -770,7 +773,7 @@ export function create<S extends Schema = typeof Particle>(
     { label: 'particles_step' },
   );
 
-  const shown = lists.create(root, live, { draws: [{ vertexCount: 4 }] });
+  const shown = lists.create(root, live, { draws: [QUAD] });
   const listed = shown.groups[0];
 
   // Keys the list's entries, then sorts its slots by them in place

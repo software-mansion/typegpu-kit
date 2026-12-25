@@ -116,7 +116,7 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
 
   const tilesOf = (
     label: string,
-    listed: lists.Lists<lists.Draws>,
+    listed: lists.Lists<readonly lists.Draws[]>,
   ): passes.Drawing<typeof TileCorner, d.Infer<typeof Seen>> => ({
     ...drawnFrom(pool),
     label,

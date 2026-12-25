@@ -44,7 +44,7 @@ it('dispatches over the table span, uploading what changed, and compiles to one 
 it('draws and dispatches each group at its own record, once something listed it', () => {
   const { root, bytes, live } = setup();
   const args = new Uint32Array(bytes(root.unwrap(live.args)).buffer);
-  expect([...args]).toEqual([6, 0, 0, 0, 0, 36, 0, 12, 4, 0, 1, 1, 1, 1, 1, 1]);
+  expect([...args]).toEqual([6, 0, 0, 0, 0, 36, 0, 12, 4, 0, 0, 1, 1, 0, 1, 1]);
 
   const calls: string[] = [];
   const drawer = {
@@ -61,7 +61,7 @@ it('draws and dispatches each group at its own record, once something listed it'
 
   // Only lists given draws draw
   const plain = lists.create(root, { capacity: 4 }, { groups: 2 });
-  expectTypeOf(plain).toEqualTypeOf<lists.Lists<lists.Group>>();
+  expectTypeOf(plain).toEqualTypeOf<lists.Lists>();
   // @ts-expect-error -- nothing to draw
   expect(() => plain.groups[0].draw(drawer)).toThrow();
 });
