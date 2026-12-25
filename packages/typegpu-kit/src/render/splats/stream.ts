@@ -288,13 +288,15 @@ export function decodeStaticSog(
   outputCount: number,
   sourceBands: 0 | 1 | 2 | 3 | 4,
   degree: Degree,
+  /** Rows to leave after the splats. */
+  spare = 0,
 ): {
   splats: TgpuBuffer<d.WgslArray<typeof PackedSplat>> & StorageFlag;
   sh?: TgpuBuffer<d.WgslArray<d.U32>> & StorageFlag;
   release: () => void;
 } {
   const shWords = SH_WORDS[degree];
-  const splats = root.createBuffer(d.arrayOf(PackedSplat, outputCount)).$usage('storage');
+  const splats = root.createBuffer(d.arrayOf(PackedSplat, outputCount + spare)).$usage('storage');
   const sh =
     shWords > 0
       ? root.createBuffer(d.arrayOf(d.u32, outputCount * shWords)).$usage('storage')
@@ -560,6 +562,7 @@ export function createStreamState(
   /** The view, transform and budget the levels were last chosen for. */
   let chosenFor: number[] = [];
   let activeBlocks = 0;
+  let version = 0;
   let drawnSplats = 0;
   let residentSplats = 0;
   let frameCounter = 0;
@@ -882,6 +885,7 @@ export function createStreamState(
     // 4. Rebuild the block table when the selection or a fade changed: every current leaf first,
     // then whole outgoing fades only while they fit, so a fade never truncates a current leaf
     if (changed) {
+      version = (version + 1) & 0xffff;
       activeBlocks = 0;
       drawnSplats = 0;
       levelCounts.fill(0);
@@ -1032,6 +1036,10 @@ export function createStreamState(
     },
     get activeBlocks() {
       return activeBlocks;
+    },
+    /** Changes with the block table, and so with every splat it draws. */
+    get version() {
+      return version;
     },
     get drawn() {
       return drawnSplats;

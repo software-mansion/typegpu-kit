@@ -32,6 +32,8 @@ export interface RadixSorterOptions<
    * sorter's `kept` reads their number
    */
   skip?: number;
+  /** Reads how many elements to sort from the front, instead of the whole buffer */
+  count?: () => number;
   /**
    * Sorts `u32` keys by their low 16 bits and leaves the index each came from in its place, for
    * up to 2^24 elements. It ignores the options that shape keys and takes no `values`

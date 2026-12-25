@@ -14,7 +14,11 @@ import { recordingRoot } from '../src/testing.ts';
 const utf8 = (text: string) => new TextEncoder().encode(text);
 const tick = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function buildPly(count: number, coeffs = 0): Uint8Array {
+function buildPly(
+  count: number,
+  coeffs = 0,
+  place = (i: number): [number, number, number] => [i + 1, 2, 3],
+): Uint8Array {
   const rest = Array.from({ length: coeffs * 3 }, (_, i) => `f_rest_${i}`);
   const names = ['x', 'y', 'z', 'f_dc_0', 'f_dc_1', 'f_dc_2', ...rest, 'opacity'];
   names.push('scale_0', 'scale_1', 'scale_2', 'rot_0', 'rot_1', 'rot_2', 'rot_3');
@@ -26,7 +30,10 @@ function buildPly(count: number, coeffs = 0): Uint8Array {
       )
       .join('\n'),
   );
-  const vertex = (i: number) => [i + 1, 2, 3, 0, 0, 0, ...rest.map((_, k) => k * 0.01), 0, 0];
+  const vertex = (i: number) => {
+    const at = place(i);
+    return [...at, 0, 0, 0, ...rest.map((_, k) => k * 0.01 + at[0] * 0.1), 0, 0];
+  };
   const floats = Array.from({ length: count }, (_, i) =>
     vertex(i).concat(Math.log(0.5), Math.log(0.25), 1, 0, 0, 0),
   );
@@ -198,6 +205,31 @@ describe('splats readers', () => {
     new DataView(badSpz.buffer).setUint32(0, 0x5053474e, true);
     badSpz.set([2, 0, 0, 0, 1, 0, 0, 0, 4, 12], 4);
     await expect(splats.read(badSpz)).rejects.toThrow(RangeError);
+  });
+
+  it('orders the splats of a file by where they are, with their harmonics', async () => {
+    const count = 4096;
+    const spots = Array.from({ length: count }, (_, i): [number, number, number] => [
+      Math.sin(i * 12.9) * 4,
+      Math.sin(i * 78.2) * 4,
+      // One in a hundred lies far out, where the curve's cells are coarse
+      Math.sin(i * 37.7) * (i % 100 === 0 ? 900 : 4),
+    ]);
+    const [one, other] = await Promise.all(
+      // 2 731 shares no factor with the count, so it visits every spot once
+      [1, 2731].map((step) => splats.read(buildPly(count, 3, (i) => spots[(i * step) % count]!))),
+    );
+    expect(other!.source).toEqual(one!.source);
+
+    const { source } = one!;
+    if (source.kind !== 'packed') throw new Error('expected packed splats');
+    const at = new Float32Array(source.splats.buffer);
+    const step = (i: number) => Math.hypot(...[0, 1, 2].map((k) => at[i + 10 + k]! - at[i + k]!));
+    const steps = Array.from({ length: count - 1 }, (_, i) => step(i * 10)).toSorted(
+      (a, b) => a - b,
+    );
+    // Random neighbours in the 8-unit box lie about 5 apart
+    expect(steps[count / 2]).toBeLessThan(1);
   });
 
   it('reads around text in PLY comments, values that are not finite and SPZ axes', async () => {

@@ -189,6 +189,7 @@ Captures are trained in display sRGB. `create` and `stream` clamp their colours 
 
 - Pass `untone`, such as `tone.neutralInverse`, only to match bright specular highlights inside a tone-mapped HDR pass, or `untone: null` to skip decoding.
 - `splats.data` and `splats.from` take colours as linear already.
+- `read` puts the splats of a PLY, SPZ or `.splat` file in an order that keeps neighbours together, so an `index` in `edit` or `cloud.gpu` isn't the file's. `splats.data` keeps the order you give.
 - `edit` gets the capture's display colour before harmonics are added, and `shade` the linear colour with them.
 
 ## Shader hooks
@@ -216,12 +217,12 @@ Fill rate dominates: cost grows with covered screen area and overlap, so a close
 
 - Clamp `distanceRange`, or scale the scene with [`targets.resolution`](/kit/targets/#resolution-scale).
 - Cap `maxCount` or `capacity`, and pass `degree: 0` or `1` when view-dependent sheen is not needed.
-- The projected splats, their colours and order stay on the GPU, so skip `cloud.sort(pass)` while the camera, `settings` and everything `edit` and `shade` read hold still.
+- Call `cloud.sort(pass)` every frame: it projects and sorts nothing while the camera, `settings`, target size and stream hold still. A cloud with hooks, or from `splats.from`, does the work every time, since those can read anything, so skip the call yourself while what they read holds still.
 - `antialias` follows what the capture declares, else `false`. Match it to how the capture was trained.
 
 <Deep title="Projection, storage and conversion">
 
-- **Projection and sort** Each `sort(pass)` dispatches one projection per member, a 16-bit log-depth radix sort of the visible splats through [`sorter`](/kit/sorter/), and an indirect draw of quads. The plateau falloff reaches zero at `√8 ≈ 2.83σ`, and opacity above 1, up to 1.5625 in SOG v3, widens a solid core.
+- **Projection and sort** Each `sort(pass)` first compares what each member reads with the last frame, on the GPU. After a change it projects each member's runs of 256 splats that are on screen, or all of them if the cloud has an `edit`, then dispatches a 16-bit log-depth radix sort of the visible splats through [`sorter`](/kit/sorter/), and an indirect draw of quads. The plateau falloff reaches zero at `√8 ≈ 2.83σ`, and opacity above 1, up to 1.5625 in SOG v3, widens a solid core.
 - **TAA** Write `splats.reactive` as an extra output of the splat pass, into an `r8unorm` target, and give that target to [`taa`](/kit/taa/)'s `reactive` option for animated or edited clouds.
 - **Storage** A splat takes a 40 B `PackedSplat` and 0, 12, 24 or 48 B of `u8` harmonics for degrees 0 to 3, and each projected slot 48 B.
 - **Bindings** Projection binds 4 to 6 storage buffers and 3 uniforms for `create` and `stream`, leaving 2 to 4 of the 8 storage slots WebGPU guarantees for hooks. `from` binds up to 7, leaving at least 1, so its `shade` can't also read [`lamps`](/kit/lighting/) when it draws a `list`. Draws bind 2.

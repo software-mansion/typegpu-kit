@@ -6,5 +6,6 @@ Copied from TypeGPU's `packages/typegpu-algorithm/src` at `271d2310f`, the head 
 
 - `pipelines` on a sorter and a scan lists their pipelines, which `sorter.initAsync` hands to the kit's compiler.
 - `radix/` takes `skip`, a key whose elements the first pass leaves out, so later passes read only the others. Their number follows the tiles' counts, where the scan sums it, and `kept` reads it.
-- With `skip`, scatter workgroups past the retained count exit before the eight rounds of ranking.
+- `radix/` takes `count`, a GPU function giving how many elements to sort from the front.
+- With `skip` or `count`, workgroups past the last element a pass reads exit early: a count before it reads keys, a scatter before the eight rounds of ranking.
 - `order` sorts `u32` keys by their low 16 bits into the indices they came from. The first scatter packs the index above the byte the second one needs, so neither pass has a payload.

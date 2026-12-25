@@ -533,6 +533,14 @@ async function renderThrough(
   return { color, center: [...color.subarray(at * 4, at * 4 + 4), reactive[at]!] };
 }
 
+const random = (i: number) => Math.abs((Math.sin(i * 12.9898) * 43758.5453) % 1);
+
+/** Changes nothing, but a cloud with a hook projects every chunk, since a hook could move splats. */
+const untouched = (splat: splats.Splat) => {
+  'use gpu';
+  return splats.Splat(splat);
+};
+
 describe('splat projection on Dawn GPU', () => {
   it('draws through a lens shifted off centre as the same part of a wider view', async () => {
     const root = await gpuRoot();
@@ -582,6 +590,68 @@ describe('splat projection on Dawn GPU', () => {
     cloud.destroy();
   });
 
+  // The larger cloud projects through an indirect dispatch
+  it.each([64, 1100])('leaves out only chunks of %s that no view would show', async (clusters) => {
+    const root = await gpuRoot();
+    // Clusters of one chunk each around the eye, from specks to splats that reach across the view
+    const positions: number[] = [];
+    const scales: number[] = [];
+    for (let c = 0; c < clusters; c++) {
+      const [spread, size] = [0.1 + 2 * random(c * 5), 0.01 * 60 ** random(c * 5 + 1)];
+      for (let i = 0; i < 256; i++) {
+        const at = (c * 256 + i) * 7 + 1000;
+        for (let k = 0; k < 3; k++) {
+          const middle = 12 * random(c * 5 + 2 + k) - 6;
+          positions.push(middle + spread * (random(at + k) - 0.5));
+          scales.push(size * random(at + 3 + k));
+        }
+      }
+    }
+    const count = positions.length / 3;
+    const data = splats.data({
+      positions: new Float32Array(positions),
+      scales: new Float32Array(scales),
+      rotations: Float32Array.from({ length: count * 4 }, (_, i) => random(i + 9) - 0.5),
+      colors: Float32Array.from({ length: count * 3 }, (_, i) => random(i + 77)),
+      opacities: new Float32Array(count).fill(0.5),
+    });
+    const settings = { size: 0.8, rotation: d.vec4f(0, 0.6, 0, 0.8), splatScale: 1.2 };
+    const size = { width: SIZE, height: SIZE };
+    const screen = targets.create(root, size, {
+      color: { format: 'rgba8unorm', sampled: true },
+      all: { format: 'rgba8unorm', sampled: true },
+    });
+    screen.fit();
+    const camera = cameras.custom(root);
+    const scenes = [
+      [screen.color, splats.create(root, data, { settings })] as const,
+      [screen.all, splats.create(root, data, { settings, edit: untouched })] as const,
+    ].map(([color, cloud]) => {
+      const pass = passes.create(root, { camera, color });
+      return { color, cloud, pass, drawn: pass.add(cloud.drawing) };
+    });
+    const lenses = [
+      mat4.perspective(0.7, 1, 0.1, 50),
+      mat4.perspective(2, 1.6, 0.5, 5),
+      mat4.ortho(-2, 2, -1, 1, 0.1, 6),
+    ];
+    let lit = 0;
+    for (let k = 0; k < 24; k++) {
+      const eye = [0, 1, 2].map((axis) => 8 * random(k * 6 + axis) - 4);
+      const ahead = [0, 1, 2].map((axis) => 4 * random(k * 6 + 3 + axis) - 2);
+      camera.write(mat4.lookAt(eye, ahead, [0, 1, 0]), lenses[k % 3]!);
+      const [some, every] = await Promise.all(
+        scenes.map(async ({ color, cloud, pass, drawn }) => {
+          submit(root, cloud.sort, (frame) => pass.record(frame, [drawn]));
+          return readTexels(root, root.unwrap(color.output), Uint8Array, 4);
+        }),
+      );
+      expect(some, `view ${k}`).toEqual(every);
+      lit += every!.some((value, i) => i % 4 < 3 && value > 0) ? 1 : 0;
+    }
+    expect(lit).toBeGreaterThan(20);
+  });
+
   it('keeps harmonics beyond 1', async () => {
     const root = await gpuRoot();
     const sh = new Float32Array(9);
@@ -600,6 +670,132 @@ describe('splat projection on Dawn GPU', () => {
     const { center } = await renderThrough(root, cloud, mat4.perspective(1, 1, 0.1, 10), SIZE);
     expect(Math.abs(center[0]! - 1.8 * -basis(1, [0, 0, -1]) * 255)).toBeLessThan(3);
     cloud.destroy();
+  });
+});
+
+/**
+ * Draws two overlapping clouds in one group, the first with `spare` more splats out of view, and
+ * tells whether a frame projected them.
+ */
+async function still(root: TgpuRoot, view: cameras.View, edits: splats.Options = {}, spare = 0) {
+  // Only the projection's dispatch sizes are rows of `vec4u` made beside it, one per member
+  const made: ReturnType<typeof root.createBuffer>[] = [];
+  const watched = new Proxy(root, {
+    get(target, key) {
+      const value = Reflect.get(target, key);
+      if (key !== 'createBuffer') return typeof value === 'function' ? value.bind(target) : value;
+      return (...args: Parameters<typeof root.createBuffer>) => {
+        const buffer = root.createBuffer(...args);
+        made.push(buffer);
+        return buffer;
+      };
+    },
+  });
+  const size = { width: SIZE, height: SIZE };
+  const screen = targets.create(root, size, { color: { format: 'rgba8unorm', sampled: true } });
+  screen.fit();
+  const pass = passes.create(watched, { camera: view, color: screen.color });
+  const clouds = [
+    splats.create(
+      watched,
+      cloudOf(
+        [-0.2, 0, 0.3, 0.2, 0, -0.3, ...Array.from({ length: spare * 3 }, () => 90)],
+        [1, 0, 0, 0, 1, 0, ...Array.from({ length: spare * 3 }, () => 1)],
+      ),
+      edits,
+    ),
+    splats.create(watched, cloudOf([0, 0.2, 0], [0, 0, 1])),
+  ];
+  const both = splats.group(watched, clouds);
+  const drawn = pass.add(both.drawing);
+  const work = made.find(
+    ({ dataType }) => d.isWgslArray(dataType) && dataType.elementType === d.vec4u,
+  )!;
+  return {
+    size,
+    screen,
+    clouds,
+    async frame(outcome: 'submitted' | 'discarded' = 'submitted') {
+      screen.fit();
+      if (outcome === 'submitted') {
+        submit(root, both.sort, (frame) => pass.record(frame, [drawn]));
+      } else {
+        const compute = root.createCommandEncoder().beginComputePass();
+        both.sort(compute);
+        compute.end();
+      }
+      const texels = await readTexels(root, root.unwrap(screen.color.output), Uint8Array, 4);
+      const sizes = (await work.read()) as d.v4u[];
+      return { texels, projected: sizes.map((each) => each.y > 0) };
+    },
+  };
+}
+
+describe('splats at rest on Dawn GPU', () => {
+  it.each([
+    ['small', 0],
+    ['large', 2 ** 18],
+  ])(
+    'projects and sorts a %s cloud after every change it reads, and not between',
+    async (_, spare) => {
+      const root = await gpuRoot();
+      const view = look(root, SIZE, { fov: 0.8 });
+      const scene = await still(root, view, {}, spare);
+      const [a, b] = scene.clouds;
+      const other = root.createBuffer(splats.Settings, { ...splats.defaults, size: 0.5 });
+
+      let last = await scene.frame();
+      expect(last.projected).toEqual([true, true]);
+      const changes: [string, () => void][] = [
+        ['the camera', () => ((view.goal.yaw = 0.4), view.jump())],
+        ['one cloud of the group', () => b!.settings.patch({ position: d.vec3f(0.4, 0, 0) })],
+        ['opacity', () => a!.settings.patch({ opacity: 0.5 })],
+        ['settings written on the GPU', () => a!.settings.buffer.copyFrom(other)],
+        ['the size of the picture', () => Object.assign(scene.size, { width: SIZE / 2 })],
+      ];
+      for (const [what, change] of changes) {
+        const rest = await scene.frame();
+        expect(rest.projected, `before ${what}`).toEqual([false, false]);
+        expect(rest.texels, `before ${what}`).toEqual(last.texels);
+
+        change();
+        // A frame that never reaches the GPU leaves the work to the next one
+        await scene.frame('discarded');
+        last = await scene.frame();
+        expect(last.projected, what).toEqual([true, true]);
+        expect(last.texels, what).not.toEqual(rest.texels);
+      }
+    },
+  );
+
+  it('projects every frame under hooks and projections that can read anything', async () => {
+    const root = await gpuRoot();
+    const lift = root.createUniform(d.f32, 0);
+    const orbit = look(root, SIZE, { fov: 0.8 });
+    const bent = cameras.define({
+      current: () => {
+        'use gpu';
+        return orbit.uniform.$;
+      },
+      project: (world) => {
+        'use gpu';
+        return orbit.uniform.$.viewProjection * d.vec4f(world.x, world.y + lift.$, world.z, 1);
+      },
+    });
+    const edit = (splat: splats.Splat) => {
+      'use gpu';
+      const moved = splats.Splat(splat);
+      moved.position.y += lift.$;
+      return moved;
+    };
+    for (const scene of [await still(root, bent), await still(root, orbit, { edit })]) {
+      lift.write(0);
+      const before = await scene.frame();
+      lift.write(0.5);
+      const after = await scene.frame();
+      expect(after.projected).toEqual([true, true]);
+      expect(after.texels).not.toEqual(before.texels);
+    }
   });
 });
 

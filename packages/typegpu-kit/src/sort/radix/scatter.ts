@@ -24,11 +24,11 @@ export function makeScatterKernel(
   elementCount: number,
   numTiles: number,
   skip?: number,
+  count?: () => number,
 ): TgpuComputeFn {
   const { ioLayout, digitFn, writeOutput } = schemas;
-  const { needsBoundsCheck, limit, keeps } = makeReads(elementCount, numTiles, skip);
+  const { needsBoundsCheck, stops, limit, keeps } = makeReads(elementCount, numTiles, skip, count);
   const lastIndex = elementCount - 1;
-  const skips = skip !== undefined;
 
   return tgpu.computeFn({ workgroupSize: [TILE_THREADS], in: dispatchIn })(
     ({ lid, wid, numWorkgroups }) => {
@@ -41,7 +41,7 @@ export function makeScatterKernel(
       const tileBase = tileId * TILE_SIZE;
       const shift = shiftLayout.$.shift;
       const end = limit(shift);
-      if (skips) {
+      if (stops) {
         // The count comes from storage. Make the exit uniform before the barriers below
         if (localIdx === 0) {
           sharedEnd.$ = end;

@@ -153,7 +153,11 @@ export const normalOf = (splat: Splat): d.v3f => {
   return std.normalize(local + t * q.w + std.cross(q.xyz, t));
 };
 
-/** Columnar CPU arrays passed to `splats.data(columns)`, tightly packed per splat. */
+/**
+ * Columnar CPU arrays passed to `splats.data(columns)`, tightly packed per splat. Their order is
+ * the index `edit` and `gpu.splat` take. Keep neighbours in space close in it, since a frame leaves
+ * out runs of 256 splats that are off screen together.
+ */
 export interface Columns {
   /** `[x, y, z]` centres. */
   readonly positions: Float32Array;
@@ -340,7 +344,8 @@ export interface Options {
    */
   readonly antialias?: boolean;
   /**
-   * Replaces or culls (`opacity <= 0`) a splat before projection, once per splat. Default none.
+   * Replaces or culls (`opacity <= 0`) a splat before projection, once per splat. `read` reorders a
+   * PLY, SPZ or `.splat` file's splats, so `index` counts them in that order. Default none.
    * @gpu
    */
   readonly edit?: (splat: Splat, index: number) => Splat;
@@ -392,7 +397,7 @@ export interface StreamOptions extends Omit<Options, 'edit'> {
 
 /** GPU readers for `particles`, `picker` and custom kernels, reading splats as stored. */
 export interface SplatsGpu {
-  /** Reads the unpacked cloud-space `Splat` at index `i`. */
+  /** Reads the unpacked cloud-space `Splat` at index `i`, in the order `edit` counts them. */
   readonly splat: (index: number) => Splat;
   /** Reads the world-space centre of splat `i`. */
   readonly position: (index: number) => d.v3f;
@@ -416,24 +421,51 @@ export const GROUP_MEMBER = /* @__PURE__ */ Symbol('typegpu-kit:splats-group-mem
 
 type Storage<T extends d.AnyWgslData> = TgpuBuffer<d.WgslArray<T>> & StorageFlag;
 
+/** @internal What a cloud without hooks projects from that can change, packed to compare. */
+export const Inputs = /* @__PURE__ */ d.arrayOf(d.vec4f, 11);
+
 /** @hidden */
 export interface GroupTarget {
+  /**
+   * The splats of the runs on screen, packed to the front, then a row per run of every member, then
+   * a row per member. Of the rows for runs, `g` holds the `g`-th run on screen and where its splats
+   * go in `axes`, and `w` holds which of the `w`-th 32 runs are on screen in `color.x`, as bits. A
+   * member's row repeats the first two numbers of its `work` in `axes`. They share the buffer since
+   * shading hooks need the projection's other bindings.
+   */
   readonly projected: Storage<typeof ProjectedSplat>;
+  /** Where the members' rows start. */
+  readonly states: number;
   readonly keys: Storage<d.U32>;
   readonly order: Storage<d.U32>;
+  /**
+   * Each member's dispatch: its runs on screen, 1 or, in a frame that keeps the last order, 0, and
+   * 1. The last number counts the runs on screen up to and including this member.
+   */
+  readonly work: Storage<d.Vec4u>;
+  /** Each member's inputs in the last frame. */
+  readonly seen: Storage<typeof Inputs>;
+  /** Whether any member is `live`, so that every frame projects and sorts. */
+  readonly live: boolean;
 }
 
 /** @hidden */
 export interface GroupProjection {
+  /** Marks the runs on screen, then lists them and compares inputs. */
+  readonly cull: readonly { readonly pipeline: TgpuComputePipeline; readonly groups: number }[];
   readonly pipeline: TgpuComputePipeline;
-  readonly groups: number;
+  /** Workgroups for a small cloud, those past its last run return at once. Else as `work` says. */
+  readonly groups?: number;
   place(): void;
 }
 
 /** @hidden */
 export interface GroupMember {
   readonly capacity: number;
-  project(into: passes.Into, target: GroupTarget, offset: number): GroupProjection;
+  /** Whether hooks or rows can change what the cloud draws unseen by the comparison with the last frame. */
+  readonly live: boolean;
+  /** Projects as member `index`, whose rows of runs start at `firstRow`. */
+  project(into: passes.Into, target: GroupTarget, firstRow: number, index: number): GroupProjection;
 }
 
 /** Several clouds projected into one buffer and sorted together, blending in depth order. */
@@ -446,8 +478,9 @@ export interface Group extends Disposable {
    */
   readonly drawing: passes.Compound<d.Infer<typeof Seen>, d.Infer<typeof Corner>>;
   /**
-   * Projects, shades and sorts splats for every enabled colour description. Skip it only while the
-   * camera, target size, settings and everything the hooks read hold still.
+   * Projects, shades and sorts splats for every enabled colour description. Call it every frame:
+   * while the camera, target size, settings and stream hold still it keeps the last order. With
+   * hooks or table rows in any member it always runs, so skip it while what they read holds still.
    */
   sort(pass: TgpuComputePass): void;
   /** Compiles projection, sort, count and draw pipelines. */
