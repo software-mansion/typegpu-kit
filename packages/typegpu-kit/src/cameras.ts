@@ -430,6 +430,8 @@ export interface OrbitCamera extends CpuView, LastFrame {
    * `jump` applies them without easing.
    */
   readonly clip: { near: number; far: number };
+  /** Reports the option `distanceRange`, which `zoom` keeps to. */
+  readonly distanceRange: readonly [number, number];
   /** Reports the width divided by the height of the current view, from `size` at the last move. */
   readonly aspect: number;
   /**
@@ -770,32 +772,58 @@ export function turn<G extends Pick<Orbit, 'yaw' | 'pitch'>>(
 }
 
 export interface PanOptions {
-  /** Sets the view's height in the units of the drag, one camera distance of panning. */
+  /** Sets the view's height in the units of the drag. */
   readonly height: number;
 }
 
 /**
- * Pans an orbit's goal by a drag: the target moves across the view against the drag, one camera
- * distance per `height` dragged, so the scene follows the pointer. `web.orbitControls` pans by it.
+ * Pans an orbit's goal by a drag: the target moves across the view against the drag, so what lies
+ * as far as the target stays under the pointer. `web.orbitControls` pans by it.
  *
  * @param goal an orbit camera's goal, whose target it writes
  * @param dx the drag to the right, in pixels or points
  * @param dy the drag down, in pixels or points
  * @returns `goal`
  */
-export function pan<G extends Pick<Orbit, 'yaw' | 'pitch' | 'distance' | 'target'>>(
-  goal: G,
-  dx: number,
-  dy: number,
-  options: PanOptions,
-): G {
+export function pan<G extends Orbit>(goal: G, dx: number, dy: number, options: PanOptions): G {
   const { yaw, pitch, target } = goal;
-  const scale = goal.distance / options.height;
+  const scale = (2 * goal.distance * Math.tan(goal.fov / 2)) / options.height;
   const across = -dx * scale;
   const up = dy * scale;
   target[0] += across * Math.cos(yaw) - up * Math.sin(pitch) * Math.sin(yaw);
   target[1] += up * Math.cos(pitch);
   target[2] -= across * Math.sin(yaw) + up * Math.sin(pitch) * Math.cos(yaw);
+  return goal;
+}
+
+export interface ZoomOptions extends PanOptions {
+  /** Sets how far right of the view's middle the point to zoom towards lies, as a drag to it. */
+  readonly dx: number;
+  /** Sets how far below the view's middle the point lies. */
+  readonly dy: number;
+}
+
+/**
+ * Scales an orbit's goal distance within the camera's `distanceRange`. With a point, such as the
+ * pointer's, the target moves too, so what lies there stays there. `web.orbitControls` zooms by it.
+ *
+ * @param view an orbit camera, whose goal it writes
+ * @param by the factor to scale the distance by, above 1 farther
+ * @param at the point to zoom towards. Default the target
+ * @returns the camera's `goal`
+ */
+export function zoom(
+  view: Pick<OrbitCamera, 'goal' | 'distanceRange'>,
+  by: number,
+  at?: ZoomOptions,
+): Orbit {
+  const { goal, distanceRange } = view;
+  const distance = clamp(goal.distance * by, distanceRange);
+  if (at && goal.distance > 0) {
+    const moved = distance / goal.distance - 1;
+    pan(goal, at.dx * moved, at.dy * moved, at);
+  }
+  goal.distance = distance;
   return goal;
 }
 
@@ -894,6 +922,7 @@ export function orbit(root: TgpuRoot, options: OrbitOptions): OrbitCamera {
     goal,
     pose,
     clip,
+    distanceRange,
     get aspect() {
       return aspect;
     },

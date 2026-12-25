@@ -188,7 +188,14 @@ function element(rect = { left: 0, top: 0, width: 100, height: 100 }) {
 }
 
 const goal = (distance = 8) => ({
-  goal: { yaw: 0, pitch: 0, distance, target: [0, 0, 0] as [number, number, number] },
+  goal: {
+    yaw: 0,
+    pitch: 0,
+    distance,
+    // A view as tall as the distance to its target
+    fov: 2 * Math.atan(0.5),
+    target: [0, 0, 0] as [number, number, number],
+  },
 });
 
 describe('orbit controls', () => {
@@ -238,14 +245,17 @@ describe('orbit controls', () => {
     const controls = web.orbitControls(orbit, el, { pan: true, zoomSpeed: 0.01, onChange });
     send('pointerdown', { pointerId: 1, clientX: 0, clientY: 0 });
     send('pointermove', { pointerId: 1, buttons: 2, movementX: 10, movementY: 20 });
-    expect(orbit.goal).toMatchObject({ yaw: 0, target: [-1, 2, 0] });
-    send('wheel', { deltaY: 100 });
+    expect(orbit.goal.yaw).toBe(0);
+    orbit.goal.target.forEach((value, i) => expect(value).toBeCloseTo([-1, 2, 0][i]!));
+    // Zooms out from the pointer, a quarter of the view right of its middle
+    send('wheel', { deltaY: 100, clientX: 75, clientY: 50 });
     expect(orbit.goal.distance).toBeCloseTo(10 * Math.E);
+    expect(orbit.goal.target[0]).toBeCloseTo(-1 - 2.5 * (Math.E - 1));
     expect(onChange).toHaveBeenCalledTimes(2);
     controls.destroy();
     expect(() =>
       web.orbitControls({ goal: { yaw: 0, pitch: 0, distance: 1 } }, el, { pan: true }),
-    ).toThrow(/goal\.target/);
+    ).toThrow(/goal\.target and goal\.fov/);
 
     const middle = element();
     const turned = goal(10);

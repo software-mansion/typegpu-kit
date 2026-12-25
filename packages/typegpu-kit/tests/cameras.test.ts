@@ -104,7 +104,7 @@ describe('orbit camera', () => {
     expect(writesTo(recording, square.uniform)).toBe(before + 1);
   });
 
-  it('projects its target to the middle, places the eye as eyeOf does and pans along the screen', () => {
+  it('projects its target to the middle and places the eye as eyeOf does', () => {
     const recording = recordingRoot();
     const orbit = cameras.orbit(recording.root, {
       size,
@@ -113,19 +113,51 @@ describe('orbit camera', () => {
       yaw: Math.PI / 2,
       pitch: Math.PI / 4,
     });
-    const { viewProjection, position, right, up } = written(recording, orbit.uniform);
+    const { viewProjection, position } = written(recording, orbit.uniform);
     const clip = vec4.transformMat4([1, 2, 3, 1], viewProjection);
     near([clip[0]! / clip[3]!, clip[1]! / clip[3]!], [0, 0]);
     const out = [0, 0, 0];
     expect(cameras.eyeOf(orbit.pose, out)).toBe(out);
     near(position, out);
+  });
 
-    // 25 and 50 of a 100 tall view move a quarter and half of the distance 4
-    expect(cameras.pan(orbit.goal, 25, 50, { height: 100 })).toBe(orbit.goal);
-    near(
-      orbit.goal.target,
-      [1, 2, 3].map((value, axis) => value - right[axis]! + 2 * up[axis]!),
-    );
+  it('keeps the point under the pointer while it pans and zooms, within its distances', () => {
+    const { root } = recordingRoot();
+    const orbit = cameras.orbit(root, {
+      size,
+      target: [1, 2, 3],
+      distance: 8,
+      yaw: 0.7,
+      pitch: 0.4,
+      fov: 1.1,
+      distanceRange: [3, 20],
+    });
+    // The point the target's distance ahead, 40 right of and 25 above the middle of the view
+    const ray = { origin: [0, 0, 0], direction: [0, 0, 0] };
+    orbit.rayAt(140 / 200, 25 / 100, ray);
+    const middle = { origin: [0, 0, 0], direction: [0, 0, 0] };
+    orbit.rayAt(0.5, 0.5, middle);
+    const along = 8 / vec3.dot(ray.direction, middle.direction);
+    const point = vec3.addScaled(ray.origin, ray.direction, along);
+    const at = [0, 0, 0];
+
+    cameras.pan(orbit.goal, 10, -20, { height: 100 });
+    orbit.jump();
+    orbit.projectAt(point, at);
+    near(at.slice(0, 2), [150 / 200, 5 / 100]);
+    cameras.pan(orbit.goal, -10, 20, { height: 100 });
+    orbit.jump();
+
+    // Halfway through the easing too, and where the range ends the zoom
+    for (const by of [0.5, 0.1, 100]) {
+      cameras.zoom(orbit, by, { dx: 40, dy: -25, height: 100 });
+      for (const dt of [0.05, 10]) {
+        orbit.update(dt);
+        orbit.projectAt(point, at);
+        near(at.slice(0, 2), [140 / 200, 25 / 100]);
+      }
+    }
+    expect(orbit.pose.distance).toBe(20);
   });
 
   it('clamps its goal to the ranges, the floor and the reach', () => {

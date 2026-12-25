@@ -13,7 +13,13 @@
 
 import { tgpu, type TgpuRoot } from 'typegpu';
 import type { Schedule } from './animate.ts';
-import { pan as panBy, turn as turnBy } from './cameras.ts';
+import {
+  pan as panBy,
+  turn as turnBy,
+  zoom as zoomBy,
+  type Orbit,
+  type ZoomOptions,
+} from './cameras.ts';
 import { checkSize, configuration } from './canvases.ts';
 import type { Frame } from './frames.ts';
 import type * as videos from './video.ts';
@@ -343,6 +349,8 @@ export interface OrbitGoal {
   distance: number;
   /** Sets the orbit target that `pan` moves. */
   target?: [number, number, number];
+  /** Sets the vertical field of view, in radians, which `pan` moves by. */
+  fov?: number;
 }
 
 export interface OrbitControlsOptions {
@@ -361,8 +369,9 @@ export interface OrbitControlsOptions {
   readonly button?: 'primary' | 'secondary' | 'middle';
   /**
    * Enables panning with the secondary button, or the middle one when the secondary orbits, and
-   * with two fingers moving together. Moves `target` as `cameras.pan` does, with the element's
-   * height. Requires the goal to have a `target`. Default false.
+   * with two fingers moving together, and zooms towards the pointer or the fingers. Moves `target`
+   * as `cameras.pan` and `cameras.zoom` do, with the element's height. Requires the goal to have a
+   * `target` and a `fov`. Default false.
    */
   readonly pan?: boolean;
   /**
@@ -398,38 +407,49 @@ const BUTTONS = { primary: 1, secondary: 2, middle: 4 } as const;
 
 /**
  * Connects pointer input to an orbit camera's goal. Drag to orbit and use the wheel or pinch to
- * zoom. With `pan`, drag the other button to move the target. `update` eases the camera towards
- * the goal. Throws if `pan` is enabled but the goal has no target.
+ * zoom. With `pan`, drag the other button to move the target, and zoom towards the pointer. `update`
+ * eases the camera towards the goal. Throws if `pan` is enabled but the goal has no target or fov.
  *
  * @param orbit an orbit camera, whose goal it writes
  * @param element what takes the drag, the wheel and the pinch
  * @returns the controls, which you destroy to remove the listeners
  */
 export function orbitControls(
-  orbit: { readonly goal: OrbitGoal },
+  orbit: { readonly goal: OrbitGoal; readonly distanceRange?: readonly [number, number] },
   element: HTMLElement,
   options: OrbitControlsOptions = {},
 ): OrbitControls {
   const { sensitivity, zoomSpeed = 0.001, button = 'primary', pan = false } = options;
   const { page = false, onChange } = options;
   const borrowed = options.pointer !== undefined;
-  const { goal } = orbit;
-  if (pan && !goal.target) {
-    throw new Error('web.orbitControls requires goal.target when pan is enabled.');
+  const { goal, distanceRange = [0, Infinity] } = orbit;
+  if (pan && !(goal.target && goal.fov)) {
+    throw new Error('web.orbitControls requires goal.target and goal.fov when pan is enabled.');
   }
   const turning = BUTTONS[button];
   const panning = button === 'secondary' ? BUTTONS.middle : BUTTONS.secondary;
 
   const turn = (dx: number, dy: number) => turnBy(goal, dx, dy, { sensitivity });
 
-  const shift = (dx: number, dy: number) =>
-    panBy(goal as Required<OrbitGoal>, dx, dy, { height: Math.max(1, element.clientHeight) });
+  const height = () => Math.max(1, element.clientHeight);
+  const shift = (dx: number, dy: number) => panBy(goal as Orbit, dx, dy, { height: height() });
 
-  const fingers = pinching((by, dx, dy) => {
-    goal.distance *= by;
+  /** Zooms, with `pan` towards the point at `x` and `y` on the page. */
+  const zoom = (by: number, x: number, y: number) => {
+    let at: ZoomOptions | undefined;
+    if (pan) {
+      const box = element.getBoundingClientRect();
+      const [dx, dy] = [x - box.left - box.width / 2, y - box.top - box.height / 2];
+      at = { dx, dy, height: height() };
+    }
+    zoomBy({ goal: goal as Orbit, distanceRange }, by, at);
+    onChange?.();
+  };
+
+  const fingers = pinching((by, dx, dy, x, y) => {
     if (pan) shift(dx, dy);
     else if (button !== 'primary') turn(dx, dy);
-    onChange?.();
+    zoom(by, x, y);
   });
 
   const press = (event: PointerEvent) => {
@@ -451,11 +471,6 @@ export function orbitControls(
     onChange?.();
   };
 
-  const zoom = zoomer(page, zoomSpeed, (by) => {
-    goal.distance *= by;
-    onChange?.();
-  });
-
   // Touch drags otherwise scroll the page and cancel the pointer. In page mode, keep vertical
   // scrolling enabled
   const touchAction = element.style.touchAction;
@@ -468,7 +483,7 @@ export function orbitControls(
   element.addEventListener('pointerup', fingers.up, { signal });
   element.addEventListener('pointercancel', fingers.up, { signal });
   element.addEventListener('lostpointercapture', fingers.up, { signal });
-  element.addEventListener('wheel', zoom, { passive: false, signal });
+  element.addEventListener('wheel', zoomer(page, zoomSpeed, zoom), { passive: false, signal });
   if (pan || button === 'secondary') element.addEventListener('contextmenu', menu, { signal });
   if (turning === BUTTONS.middle || (pan && panning === BUTTONS.middle)) {
     element.addEventListener('mousedown', still, { signal });
@@ -493,10 +508,11 @@ function still(event: MouseEvent) {
 
 /**
  * Follows the pointers down on an element and reports each move of a pair as a pinch: the ratio of
- * their last spread to the new one, above 1 as they close, and the move of their midpoint in CSS
- * pixels. `move` returns whether the pair moved and leaves the event's own move in `moved`.
+ * their last spread to the new one, above 1 as they close, the move of their midpoint in CSS
+ * pixels and where it is on the page. `move` returns whether the pair moved and leaves the event's
+ * own move in `moved`.
  */
-function pinching(on: (by: number, dx: number, dy: number) => void) {
+function pinching(on: (by: number, dx: number, dy: number, x: number, y: number) => void) {
   const pointers = new Map<number, { x: number; y: number }>();
   const middle = { x: 0, y: 0 };
   const moved = { x: 0, y: 0 };
@@ -537,7 +553,8 @@ function pinching(on: (by: number, dx: number, dy: number) => void) {
       if (pointers.size !== 2) return false;
       const { x, y } = middle;
       const next = measure();
-      on(spread > 0 && next > 0 ? spread / next : 1, middle.x - x, middle.y - y);
+      const by = spread > 0 && next > 0 ? spread / next : 1;
+      on(by, middle.x - x, middle.y - y, middle.x, middle.y);
       spread = next;
       return true;
     },
@@ -559,14 +576,14 @@ const PINCH = { faster: 10, most: 30 };
  * A wheel listener that zooms by e^(deltaY × `speed`), and by a trackpad's pinch as far as the
  * fingers move. With `page`, it leaves the wheel to the page unless Ctrl or Command is held.
  */
-function zoomer(page: boolean, speed: number, zoom: (by: number) => void) {
+function zoomer(page: boolean, speed: number, zoom: (by: number, x: number, y: number) => void) {
   return (event: WheelEvent) => {
     if (page && !event.ctrlKey && !event.metaKey) return;
     event.preventDefault();
     // A mouse wheel turned with Ctrl held sends about 100 a notch, far more than a pinch
     const { deltaY } = event;
     const pinched = Math.max(-PINCH.most, Math.min(PINCH.most, deltaY)) * PINCH.faster;
-    zoom(Math.exp((event.ctrlKey ? pinched : deltaY) * speed));
+    zoom(Math.exp((event.ctrlKey ? pinched : deltaY) * speed), event.clientX, event.clientY);
   };
 }
 
@@ -637,8 +654,8 @@ export interface Pointer extends Disposable {
 export function pointer(element: HTMLElement, options: PointerOptions = {}): Pointer {
   const { page = false, menu: menus = true, zoom } = options;
   const state = { x: 0.5, y: 0.5, over: false, buttons: 0 };
-  const fingers = zoom && pinching(zoom);
-  const wheel = zoom && zoomer(page, 0.001, zoom);
+  const fingers = zoom && pinching((by) => zoom(by));
+  const wheel = zoom && zoomer(page, 0.001, (by) => zoom(by));
 
   const follow = (event: PointerEvent) => {
     const box = element.getBoundingClientRect();
