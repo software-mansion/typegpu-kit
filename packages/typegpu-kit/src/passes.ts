@@ -298,7 +298,8 @@ export interface Pass<O extends Outputs = Record<never, never>> extends Injectab
   begin(frame: Frame | TgpuCommandEncoder, options?: BeginOptions): TgpuRenderPass;
   /**
    * Draws into a render pass on targets like these, from `begin` or your own, or a bundle. Give it
-   * the `layer` that pass draws, where the targets have several.
+   * the `layer` that pass draws, where the targets have several. A bundle keeps the buffers and bind
+   * groups of the moment you record it, so record it again once the drawing replaces one.
    */
   draw(pass: TgpuRenderCommands, drawing: (pass: Pass<O>) => Drawn, layer?: number): void;
   /** Frees what every drawing made for these targets. Leaves the targets. */

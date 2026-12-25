@@ -77,6 +77,8 @@ scene.record(frame);
 
 ## Setting up a pass
 
+Create every drawing before the pass's `initAsync`: one you add later compiles on the frame that first draws it, which can stutter.
+
 `passes.create(root, plan)` takes what the pass draws into, and `pipe` [what its shaders read](#fills), such as a lighting:
 
 | Option       | Give it                                                                               |

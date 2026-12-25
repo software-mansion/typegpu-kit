@@ -405,7 +405,9 @@ export interface Options<T extends AnyTableDef> {
   /**
    * Sets the table capacity for its lifetime. Must be an integer in [1, 2^20], with slots from `0`
    * to `capacity - 1`. A row id uses enough bits for the slot and the rest for its generation. The
-   * generation has 29 bits at 8 rows and 12 bits at 2^20 rows.
+   * generation has 29 bits at 8 rows and 12 bits at 2^20 rows, and it starts over once a slot has
+   * been reused that often, about 4,000 times at 2^20 rows. An id held for longer may then name
+   * another row.
    */
   readonly capacity: number;
   /**
