@@ -295,7 +295,11 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   const asMeshes = solid.renderer();
   scene.add(asMeshes);
   light.shadow.add(asMeshes);
-  const final = finish.create(root, { format: surface.format, source: screen.hdr });
+  const final = finish.create(root, {
+    format: surface.format,
+    source: screen.hdr,
+    settings: { vignette: 0.35 },
+  });
 
   const flat = lighting.create(root, {
     settings: { sunIntensity: 0 },

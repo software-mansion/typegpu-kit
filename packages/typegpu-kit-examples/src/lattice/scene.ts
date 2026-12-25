@@ -180,6 +180,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     source: picture,
     tone: tone.aces,
     glow,
+    settings: { vignette: 0.35 },
   });
   const motion = createMotionView(root, {
     format: surface.format,

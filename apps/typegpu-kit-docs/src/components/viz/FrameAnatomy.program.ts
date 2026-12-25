@@ -279,7 +279,9 @@ export function createProgram({ bloomed = false }: Options = {}) {
   const final =
     source &&
     glow &&
-    attribute('finish', () => finish.create(root, { format: canvasFormat, source, glow }));
+    attribute('finish', () =>
+      finish.create(root, { format: canvasFormat, source, glow, settings: { vignette: 0.35 } }),
+    );
 
   let include: Include = { field: true, particles: true, readback: true, burst: true, fail: false };
   const owners: string[] = [];

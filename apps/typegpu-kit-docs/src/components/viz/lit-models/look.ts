@@ -95,7 +95,7 @@ export function createLook(
     source: aa,
     glow,
     grade: dusk,
-    settings: { glowIntensity: 0.2 },
+    settings: { glowIntensity: 0.2, vignette: 0.35 },
   });
 
   return {

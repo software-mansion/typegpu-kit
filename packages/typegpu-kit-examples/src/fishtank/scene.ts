@@ -79,7 +79,7 @@ export function createScene(root: TgpuRoot, surface: Surface, options: SceneOpti
     exposure: 1.2,
     threshold: bloom.defaults.threshold,
     glowIntensity: finish.defaults.glowIntensity,
-    vignette: finish.defaults.vignette,
+    vignette: 0.35,
   };
   const glow = bloom.create(root, { source: screen.hdr, settings: look });
   const final = finish.create(root, {

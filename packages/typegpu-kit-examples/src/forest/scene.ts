@@ -99,7 +99,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     format: surface.format,
     source: screen.hdr,
     glow,
-    settings: { exposure: 1.15 },
+    settings: { exposure: 1.15, vignette: 0.35 },
   });
   await pipelines.compile([light, scene, glow, final]);
 

@@ -154,6 +154,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     format: surface.format,
     source: screen.hdr,
     glow,
+    settings: { vignette: 0.35 },
   });
 
   const values = { impostors: true, sampling: 'blended' as impostors.Sampling };

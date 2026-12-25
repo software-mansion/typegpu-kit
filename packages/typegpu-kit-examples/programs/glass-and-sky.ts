@@ -62,7 +62,11 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
   // Opaque, then the sky, then glass
   scene.add(opaque, sky.background(), glass);
   light.shadow.add(opaque);
-  const final = finish.create(root, { format: surface.format, source: screen.hdr });
+  const final = finish.create(root, {
+    format: surface.format,
+    source: screen.hdr,
+    settings: { vignette: 0.35 },
+  });
   await pipelines.compile([sky, light, scene, final]);
 
   let baked = false;

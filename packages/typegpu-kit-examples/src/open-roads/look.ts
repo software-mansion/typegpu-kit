@@ -113,7 +113,7 @@ export function createLook(
     format: surface.format,
     source: aa,
     glow,
-    settings: { glowIntensity: GLOW.day },
+    settings: { glowIntensity: GLOW.day, vignette: 0.35 },
   });
 
   return {

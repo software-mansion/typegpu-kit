@@ -130,7 +130,13 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   const hdr = screen.hdr;
   const glow = bloom.create(root, { source: hdr, settings: { threshold: 4 } });
   const eye = finish.exposure(root, { source: hdr, settings: EYE });
-  const final = finish.create(root, { format: surface.format, source: hdr, glow, exposure: eye });
+  const final = finish.create(root, {
+    format: surface.format,
+    source: hdr,
+    glow,
+    exposure: eye,
+    settings: { vignette: 0.35 },
+  });
 
   const shapes: Record<Shape, meshPool.Model> = {
     disc: pool.add(disc(96, 32)),

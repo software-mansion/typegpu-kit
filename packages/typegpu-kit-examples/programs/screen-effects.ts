@@ -104,7 +104,13 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     const grain = 1 + (randf.sample() - 0.5) * lens.$.grain;
     return std.max((split + (color - around / 4) * lens.$.sharpen) * grain, d.vec3f());
   };
-  const final = finish.create(root, { format: surface.format, source: drawn, glow, grade: filmed });
+  const final = finish.create(root, {
+    format: surface.format,
+    source: drawn,
+    glow,
+    grade: filmed,
+    settings: { vignette: 0.35 },
+  });
   await pipelines.compile([light, scene, drawn, glow, final]);
 
   const turned = quat.identity();

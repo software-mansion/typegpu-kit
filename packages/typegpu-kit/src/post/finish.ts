@@ -39,8 +39,8 @@ export const Settings = /* @__PURE__ */ d.struct({
   /** Multiplies the source before tone mapping. */
   exposure: d.f32,
   /**
-   * Sets corner darkening from 0 for none to 1 for full darkening. With premultiplied alpha,
-   * corners fade out.
+   * Sets corner darkening from 0 for none, the default, to 1 for full darkening. With
+   * premultiplied alpha, corners fade out.
    */
   vignette: d.f32,
   /** Sets dither amplitude in 8-bit steps of the stored output. A value of 0 disables it. */
@@ -51,7 +51,7 @@ export const Settings = /* @__PURE__ */ d.struct({
 
 export const defaults: d.Infer<typeof Settings> = {
   exposure: 1,
-  vignette: 0.35,
+  vignette: 0,
   dither: 1,
   glowIntensity: 0.12,
 };
@@ -124,7 +124,7 @@ export interface Options {
    */
   readonly alpha?: 'opaque' | 'premultiplied';
   /**
-   * Sets initial values over `defaults`. Default `defaults`, with exposure 1, vignette 0.35,
+   * Sets initial values over `defaults`. Default `defaults`, with exposure 1, vignette 0,
    * dither 1 and glowIntensity 0.12.
    */
   readonly settings?: Partial<d.InferInput<typeof Settings>>;

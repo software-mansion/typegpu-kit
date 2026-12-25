@@ -214,7 +214,13 @@ export async function createScene(
   light.shadow.add(plinth, contours.drawing);
 
   const glow = bloom.create(root, { source: aa, settings: { threshold: 1.6 } });
-  const final = finish.create(root, { format: surface.format, source: aa, tone: tone.aces, glow });
+  const final = finish.create(root, {
+    format: surface.format,
+    source: aa,
+    tone: tone.aces,
+    glow,
+    settings: { vignette: 0.35 },
+  });
 
   await pipelines.compile([aa, light, scene, contours, glow, final]);
 

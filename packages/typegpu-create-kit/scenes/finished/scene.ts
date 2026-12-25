@@ -48,7 +48,12 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   scene.add(renderer);
   light.shadow.add(renderer);
   const glow = bloom.create(root, { source: screen.hdr });
-  const final = finish.create(root, { format: surface.format, source: screen.hdr, glow });
+  const final = finish.create(root, {
+    format: surface.format,
+    source: screen.hdr,
+    glow,
+    settings: { vignette: 0.35 },
+  });
   await pipelines.compile([light, scene, glow, final]);
   return {
     view,

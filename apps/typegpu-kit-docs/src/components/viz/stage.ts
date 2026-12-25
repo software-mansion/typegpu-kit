@@ -45,7 +45,7 @@ interface LitStageOptions {
   readonly clear?: readonly [number, number, number, number];
   /** Adds a bloom of the HDR picture to the finish, which `present` records. Default false. */
   readonly glow?: boolean;
-  /** The finish's options beside its format, source and glow. Default the finish's defaults. */
+  /** The finish's options beside its format, source and glow. Default a vignette of 0.35. */
   readonly finish?: Omit<finish.Options, 'format' | 'source' | 'glow'>;
 }
 
@@ -75,6 +75,7 @@ export function litStage(root: TgpuRoot, surface: Surface, options: LitStageOpti
     format: surface.format,
     source: hdr,
     ...(glow ? { glow } : {}),
+    settings: { vignette: 0.35 },
     ...options.finish,
   });
 

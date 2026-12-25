@@ -126,10 +126,15 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     exposure: finish.defaults.exposure,
     threshold: bloom.defaults.threshold,
     glowIntensity: finish.defaults.glowIntensity,
-    vignette: finish.defaults.vignette,
+    vignette: 0.35,
   };
   const glow = bloom.create(root, { source: blur });
-  const final = finish.create(root, { format: surface.format, source: blur, glow });
+  const final = finish.create(root, {
+    format: surface.format,
+    source: blur,
+    glow,
+    settings: { vignette: 0.35 },
+  });
 
   const writeDay = () => {
     daylight(values.hour, sky);
