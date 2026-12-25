@@ -252,7 +252,10 @@ export type Values<K extends AnyKind = Plain> = {
   readonly position?: table.FieldInput<d.Vec3f>;
   /** Sets rotation as a unit quaternion `[x, y, z, w]`. */
   readonly rotation?: table.FieldInput<d.Vec4f>;
-  /** Sets one scale factor for all axes or a separate factor per axis. */
+  /**
+   * Sets one scale factor for all axes or a separate factor per axis. A negative one mirrors the
+   * model, which turns its triangles over, so its materials must be `doubleSided`.
+   */
   readonly scale?: number | table.FieldInput<d.Vec3f>;
   readonly color?: table.FieldInput<d.Vec3f>;
   readonly roughness?: number;

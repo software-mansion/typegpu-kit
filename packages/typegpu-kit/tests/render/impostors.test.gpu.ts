@@ -89,8 +89,11 @@ function apart(seen: Uint8Array, shown: Uint8Array) {
   return { far: far / (SIZE * SIZE), mean: total / (SIZE * SIZE) };
 }
 
-/** A box with a ball on it, on the ground under a sun, as meshes and as one impostor. */
-async function scene(sampling: impostors.Sampling) {
+/**
+ * A box with a ball on it, on the ground under a sun, as meshes and as one impostor. `leaning`
+ * captures the ball that far to the side and draws the card mirrored, beside meshes that lean back.
+ */
+async function scene(sampling: impostors.Sampling, leaning = 0) {
   const root = await gpuRoot();
   const pool = meshPool.create(root);
   const box = pool.add(meshes.box({ width: 1, height: 2, depth: 1 }));
@@ -117,7 +120,7 @@ async function scene(sampling: impostors.Sampling) {
 
   const parts = [
     { model: box, position: [0, 1, 0], color: [0.8, 0.3, 0.2] },
-    { model: ball, position: [0, 2.4, 0], color: [0.2, 0.6, 0.9] },
+    { model: ball, position: [leaning, 2.4, 0], color: [0.2, 0.6, 0.9] },
   ] as const;
   const atlas = impostors.create(root, pool, parts, { views: 12, size: 128 });
   const capturing = root.createCommandEncoder();
@@ -128,10 +131,11 @@ async function scene(sampling: impostors.Sampling) {
   floor.add(ground, materials.matte(d.vec3f(0.7)));
   const solid = instances.create(root, pool, { capacity: 2 });
   for (const { model, position, color } of parts) {
-    solid.add(model, { position: [...position], color: [...color] });
+    const [x, y, z] = position;
+    solid.add(model, { position: [-x, y, z], color: [...color] });
   }
   const cards = instances.create(root, pool, { capacity: 1 });
-  cards.add(atlas.model);
+  cards.add(atlas.model, { scale: [leaning ? -1 : 1, 1, 1] });
 
   const drawn = described(root, view);
   const renderers = [
@@ -163,6 +167,14 @@ describe.each(SAMPLINGS)('impostors, %s', (sampling) => {
     const { far, mean } = apart(await meshesSeen(), await cardsSeen());
     expect(far).toBeLessThan(0.015);
     expect(mean).toBeLessThan(MEAN[sampling]);
+    root.destroy();
+  });
+
+  it('show it mirrored under a negative scale', async () => {
+    const { root, meshesSeen, cardsSeen } = await scene(sampling, 0.4);
+    const { far, mean } = apart(await meshesSeen(), await cardsSeen());
+    expect(far).toBeLessThan(0.02);
+    expect(mean).toBeLessThan(3);
     root.destroy();
   });
 

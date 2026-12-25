@@ -401,6 +401,7 @@ The [GPU debug panel](/kit/gpu-debug/) names pipelines by kind, with qualifiers 
 - **Pipelines** Two sets of one kind with the same renderer options compile a pipeline pair each. Renderers compile a pipeline per combination of `doubleSided`, `masked` and `textured` among all the pool's models, drawn by the set or not. A model added later with a new combination compiles on its first draw.
 - **Blending** An `alpha: 'blend'` material draws opaque; blending is the renderer's `blend` option. A render bundle draws the instances there were when it was recorded, so record it again when some are added or a model's `ready` resolves.
 - **Shading** Back-face lighting uses the interpolated normal, so a front face near an edge can get back lighting. With a prepass, only the prepass tests mesh masks for colour.
+- **Mirroring** A negative scale turns a model's triangles over, so give the model `doubleSided` materials, or it shows its inside. Impostor cards, and models mirrored in a glTF file, draw right as they are.
 - **Facing** Straight up or down leaves the yaw of `instances.toward` to the GPU's `atan2(0, 0)`. Rotate models that don't face +z with [`rotation`](/kit/gltf/#a-model-that-faces-another-way).
 
 </Rules>

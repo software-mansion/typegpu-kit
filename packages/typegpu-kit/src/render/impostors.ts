@@ -614,6 +614,8 @@ export function create(
     metallic: 0,
     emission: [0, 0, 0],
     textures: {},
+    // A card faces the camera, wound either way: a negative scale turns it over
+    doubleSided: true,
   } as const;
   const model = pool.add({ meshes: [{ ...QUAD, material }], images: [] }, { surface: card, group });
   const pieceList = partBuffer.as('readonly');
@@ -836,8 +838,11 @@ export function create(
     mipmaps.create(root, { output: texture }, { combine: mipmaps.mean }),
   );
 
+  let drawing: TgpuRenderPipeline[] | undefined;
   const record = (into: Frame | TgpuCommandEncoder) => {
     const encoder = encoderOf(into);
+    // The pool allocates its indices when first read, so not before it has every model
+    drawing ??= capturing.map((pipeline) => pipeline.withIndexBuffer(pool.indices));
     const compute = encoder.beginComputePass();
     const [emptying, boxing, reaching, enclosing] = fitters;
     compute.setPipeline(emptying);
@@ -875,9 +880,8 @@ export function create(
           depthStoreOp: 'discard',
         },
       });
-      pass.setIndexBuffer(pool.indices, 'uint32');
       for (const [index, { mesh }] of pieces.entries()) {
-        pass.setPipeline(capturing[index]);
+        pass.setPipeline(drawing[index]);
         pass.setBindGroup(pool.texturesOf(mesh.index));
         pass.drawIndexed(
           mesh.indexCount,
