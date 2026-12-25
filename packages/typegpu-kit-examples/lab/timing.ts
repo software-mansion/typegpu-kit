@@ -5,7 +5,10 @@ export const dawn = () =>
   createDawnRoot({
     features: ['timestamp-query'],
     optionalFeatures: ['indirect-first-instance', 'subgroups'],
-    dawn: ['enable-dawn-features=allow_unsafe_apis', 'disable-dawn-features=timestamp_quantization'],
+    dawn: [
+      'enable-dawn-features=allow_unsafe_apis',
+      'disable-dawn-features=timestamp_quantization',
+    ],
   });
 
 export interface Variant {

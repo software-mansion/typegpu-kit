@@ -28,7 +28,7 @@ it('order', async () => {
     ),
   });
   const live = flags.reduce((a, b) => a + b, 0);
-  const runs: Record<string, (() => Promise<number[]>)> = {
+  const runs: Record<string, () => Promise<number[]>> = {
     'reserved per workgroup (now)': async () => {
       const encoder = root.createCommandEncoder();
       const pass = encoder.beginComputePass();

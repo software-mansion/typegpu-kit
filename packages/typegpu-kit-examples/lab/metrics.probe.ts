@@ -31,7 +31,11 @@ it.each(names)('%s', async (name) => {
       const { warmUp, run } = driven(loop as never, scene.ready);
       await warmUp();
       await run(30);
-      const from = { writes: log.writes.length, events: log.events.length, state: log.state.length };
+      const from = {
+        writes: log.writes.length,
+        events: log.events.length,
+        state: log.state.length,
+      };
       await run(FRAMES);
       const writes = log.writes.slice(from.writes);
       const events = log.events.slice(from.events);

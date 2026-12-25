@@ -196,7 +196,7 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
       return Seen({ color: d.vec4f(std.mix(light, d.vec3f(1.6), ring), 1) });
     },
     draw(pass) {
-      for (let group = 0; group < GROUNDS.length; group++) listed.group(group).draw(pass);
+      for (const group of listed.groups) group.draw(pass);
     },
   });
 
@@ -252,7 +252,7 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
         color: d.vec4f(lit(color, 0.8, c.world, c.normal, d.f32(1)) + shine * dusk.$, 1),
       });
     },
-    draw: (pass) => raised.group(0).draw(pass),
+    draw: (pass) => raised.groups[0].draw(pass),
   };
 
   return {

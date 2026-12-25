@@ -90,7 +90,7 @@ export function createCoins(root: TgpuRoot, options: CoinsOptions) {
     },
 
     color: passes.shaded,
-    draw: (pass) => live.group(0).draw(pass),
+    draw: (pass) => live.groups[0].draw(pass),
   };
 
   function* vanish(id: RowId<typeof Coin>) {

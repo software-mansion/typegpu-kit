@@ -268,17 +268,14 @@ it('lights the same from a table, from a light function, and from the candidates
   });
 
   const lamps = table.create(root, lighting.PointLight, { capacity: LAMPS });
-  const rows = lamps.inject();
-  const cells = grid.create(root, {
-    capacity: LAMPS,
+  const cells = grid.create(root, lamps.live(), {
     low: d.vec3f(-9, 0, -9),
     size: d.vec3f(18, 3, 18),
     sight: SIGHT,
-    alive: lighting.PointLight.alive.pipe(rows),
-    position: lighting.PointLight.position.pipe(rows),
+    position: lamps.gpu.position,
   });
 
-  const candidates: grid.Candidates = cells.candidates();
+  const { candidates } = cells;
   const everySlot = (_position: d.v3f, _r: number) => {
     'use gpu';
     return lighting.Span({ first: 0, count: LAMPS });
@@ -292,7 +289,7 @@ it('lights the same from a table, from a light function, and from the candidates
     },
   };
 
-  const lampLight = tgpu.fn(lampAt).pipe(rows);
+  const lampLight = tgpu.fn(lampAt).pipe(lamps.inject());
   const lightings = {
     table: lighting.create(root, { settings: dark, points: { table: lamps } }),
     listed: lighting.create(root, { settings: dark, points: { table: lamps, candidates: listed } }),

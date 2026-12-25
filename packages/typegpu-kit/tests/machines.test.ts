@@ -1,9 +1,7 @@
-import { d, tgpu, type TgpuComputePass } from 'typegpu';
+import { d, tgpu } from 'typegpu';
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import * as machines from '../src/machines.ts';
 import type { State } from '../src/machines.ts';
-import type { Dispatches } from '../src/lists.ts';
-import * as frames from '../src/frames.ts';
 import { recordingRoot } from '../src/testing.ts';
 
 const STEP = 1 / 60;
@@ -18,7 +16,7 @@ describe('machines.define', () => {
       0,
       1,
       ['shut', 'open'],
-      ['push'],
+      { push: 1 },
     ]);
     expect(Door.nameOf(Door.open)).toBe('open');
     expectTypeOf(Door.open).toEqualTypeOf<State<'Door', 'open'>>();
@@ -45,7 +43,7 @@ describe('machines.define', () => {
       }),
     ).toThrow("sets `to` to 'fleee'");
     // @ts-expect-error -- a member's name
-    expect(() => machines.define('Dice', { states: { roll: {} } })).toThrow(
+    expect(() => machines.define('Dice', { states: { names: {} } })).toThrow(
       'as a definition member',
     );
     const Gait = machines.define('Gait', { states: { walk: {} } });
@@ -76,7 +74,7 @@ describe('machines.define', () => {
       ],
       [{ a: { next: [{ to: 'a', chance: 0.5, rate: 1 }] } }, 'has a chance and a rate'],
       [{ a: { next: [{ to: 'a', rate: 0 }] } }, 'has `rate` set to 0'],
-      [{ start: {} }, "reserves 'start' as a definition member"],
+      [{ events: {} }, "reserves 'events' as a definition member"],
       [{ b: {}, 1: {} }, "rejects numeric state name '1'"],
       [{ a: {}, ['__proto__']: {} }, "'__proto__' can't name a state"],
       [{ a: {} }, 'unique events', ['x', 'x']],
@@ -300,29 +298,9 @@ describe('machines.run', () => {
   });
 });
 
-/** A roll for resolving shaders: the row and its tick, in thousandths. */
-const counted = (i: number, tick: number) => {
-  'use gpu';
-  return d.f32(i + tick) / 1000;
-};
-
-/** The words of a buffer the rows wrote, by its label. */
-const wordsOf = (recording: ReturnType<typeof recordingRoot>, label: string) => {
-  const buffer = recording.log.writes.find((write) => write.buffer.label === label)?.buffer;
-  return buffer ? new Uint32Array(recording.bytes(buffer).buffer.slice(0)) : new Uint32Array();
-};
-
-type Stepping = { step(pass: TgpuComputePass, frame: frames.Frame): void };
-const stepOnce = (root: ReturnType<typeof recordingRoot>['root'], machine: Stepping) => {
-  const encoder = root.createCommandEncoder();
-  const pass = encoder.beginComputePass();
-  machine.step(pass, frames.manual().begin(encoder, 0));
-  pass.end();
-};
-
-describe('machines.create', () => {
-  const Herd = machines.define('Herd', {
-    events: ['startle', 'calm'],
+describe('machines.step', () => {
+  const Horse = machines.define('Horse', {
+    events: ['startle'],
     states: {
       graze: {
         next: [
@@ -330,278 +308,59 @@ describe('machines.create', () => {
           { to: 'walk', after: 2 },
         ],
       },
-      walk: { next: [{ to: 'graze', after: 1 }] },
-      flee: { next: [{ to: 'graze', on: 'calm' }] },
+      walk: {},
+      flee: {
+        next: [
+          {
+            to: 'graze',
+            after: () => {
+              'use gpu';
+              return 1.5;
+            },
+          },
+        ],
+      },
     },
   });
 
-  it('uploads starts and sends at the flush or else the step, adding to what no step took', () => {
-    const recording = recordingRoot();
-    const { root } = recording;
-    const herd = machines.create(root, Herd, { capacity: 8, step: STEP });
-    const rows = () => wordsOf(recording, 'Herd_rows');
-    const mail = () => wordsOf(recording, 'Herd_mail');
-    const manual = frames.manual();
-    let frame = manual.begin(root.createCommandEncoder(), 0);
-    const step = () => {
-      const pass = frame.encoder.beginComputePass();
-      herd.step(pass, frame);
-      pass.end();
-      frame.encoder.submit();
-      manual.settle(frame, 'submitted');
-    };
-    herd.start(3, Herd.flee);
-    herd.send.calm(3);
-    herd.send.startle(5);
-    expect(rows()[3 * 2]).toBe(undefined);
-    herd.flush(frame);
-    expect([rows()[3 * 2], rows()[3 * 2 + 1], mail()[3], mail()[5]]).toEqual([
-      Herd.flee,
-      0,
-      (0x80000000 | 2) >>> 0,
-      1,
-    ]);
-    herd.send.calm(5);
-    herd.flush(frame);
-    expect(mail()[5]).toBe(3);
-    step();
-    frame = manual.begin(root.createCommandEncoder(), 1);
-    herd.start(4, Herd.flee);
-    herd.send.calm(5);
-    step();
-    expect([rows()[4 * 2], mail()[5]]).toEqual([Herd.flee, 2]);
-  });
-
-  it('defers new inputs across passes and views and rejects a conflicting flush before writing', () => {
+  it('compiles waits into whole steps and binds nothing of its own', () => {
     const { root, log } = recordingRoot();
-    const herd = machines.create(root, Herd, { capacity: 4, step: STEP });
-    const manual = frames.manual();
-    const frame = manual.begin(root.createCommandEncoder(), 0);
-    const pass = frame.encoder.beginComputePass();
-    herd.step(pass, frame);
-    pass.end();
-    herd.start(2, Herd.walk);
-    herd.send.startle(3);
-    const before = log.writes.length;
-    const view = frame.with({ dt: STEP });
-    expect(() => herd.flush(view)).toThrow('before the first step');
-    const again = frame.encoder.beginComputePass();
-    herd.step(again, view);
-    again.end();
-    expect(log.writes).toHaveLength(before);
-    manual.settle(frame, 'discarded');
-    const retry = manual.begin(root.createCommandEncoder(), 1);
-    herd.flush(retry);
-    expect(log.writes.length).toBeGreaterThan(before);
-    manual.settle(retry, 'discarded');
+    const doing = root.createMutable(machines.Row);
+    const step = machines.step(Horse, STEP);
+    root
+      .createComputePipeline({
+        compute: tgpu.computeFn({ workgroupSize: [1] })(() => {
+          'use gpu';
+          doing.$ = step(0, doing.$, 0);
+        }),
+      })
+      .initSync();
+    const wgsl = log.shaders.at(-1)!;
+    expect(wgsl).toContain('>= 120u');
+    expect(wgsl.match(/var<(storage|uniform)/g)).toHaveLength(1);
   });
 
-  it('writes starts, and events alone, in consecutive slots at once', () => {
-    const recording = recordingRoot();
-    const { root, log } = recording;
-    const herd = machines.create(root, Herd, { capacity: 1024, step: STEP });
-    const before = log.writes.length;
-    for (let slot = 0; slot < 1000; slot++) herd.start(slot, Herd.walk);
-    herd.start(1010);
-    for (let slot = 1012; slot < 1016; slot++) herd.send.calm(slot);
-    herd.flush(frames.manual().begin(root.createCommandEncoder(), 0));
-    // The rows, the CPU's events, the kernels' events cleared, and the roll ticks
-    const writes = log.writes
-      .slice(before)
-      .map(({ buffer, offset, size }) => `${buffer.label} ${offset}+${size}`);
-    expect(writes.join(', ')).toBe(
-      'Herd_rows 0+8000, Herd_mail 0+4000, Herd_inbox 0+4000, Herd_ticks 0+4000, Herd_rows 8080+8, ' +
-        'Herd_mail 4040+4, Herd_inbox 4040+4, Herd_ticks 4040+4, Herd_mail 4048+16',
-    );
-    const rows = wordsOf(recording, 'Herd_rows');
-    expect([rows[999 * 2], rows[1010 * 2]]).toEqual([Herd.walk, Herd.graze]);
+  it('takes events only for a definition that has some, and refuses a step without a length', () => {
+    const Lamp = machines.define('Lamp', { states: { off: {}, on: {} } });
+    expectTypeOf<
+      Parameters<ReturnType<typeof machines.step<'Horse', 'walk', 'startle'>>>
+    >().toEqualTypeOf<[i: number, row: machines.Row, events: number]>();
+    // @ts-expect-error - a lamp has no events to give
+    void (() => machines.step(Lamp, STEP)(0, machines.start(Lamp.on, 0), 1));
+    // @ts-expect-error - a horse's events are what it was sent
+    void (() => machines.step(Horse, STEP)(0, machines.start(Horse.walk, 0)));
+    expect(() => machines.step(Horse, 0)).toThrow('dt must be a positive number of seconds');
   });
 
-  it('resolves a step and shaders that read the rows, naming the inject they miss', () => {
-    const recording = recordingRoot();
-    const { root } = recording;
-    const scared = root.createReadonly(d.arrayOf(d.f32, 64));
-    const Mood = machines.define('Mood', {
-      events: ['startle'],
-      states: {
-        calm: {
-          next: [
-            {
-              to: 'flee',
-              when: (i) => {
-                'use gpu';
-                return scared.$[i] > 0.5;
-              },
-            },
-            { to: 'flee', on: 'startle' },
-          ],
-        },
-        flee: { next: [{ to: 'calm', after: 1.5 }] },
-      },
-    });
-    const moods = machines.create(root, Mood, { capacity: 64, step: STEP });
-    stepOnce(root, moods);
-    const step = recording.log.shaders.at(-1)!;
-    expect(step).toContain('fn Mood_next');
-    expect(step).toContain('90u'); // 1.5 s at 60 steps a second
-
-    // A shader reads two sets of one definition through their bound members, with nothing piped
-    const others = machines.create(root, Mood, { capacity: 64, step: STEP });
-    const out = root.createMutable(d.arrayOf(d.f32, 64));
-    const read = tgpu.computeFn({ workgroupSize: [64], in: { gid: d.builtin.globalInvocationId } })(
-      ({ gid }) => {
-        'use gpu';
-        if (moods.gpu.state(gid.x) === Mood.flee) out.$[gid.x] = moods.gpu.since(gid.x);
-        others.gpu.send.startle(gid.x);
-      },
-    );
-    const wgsl = tgpu.resolve([root.createComputePipeline({ compute: read })]);
-    expect(wgsl.match(/var<storage, read_write> Mood_inbox\w*/g)).toEqual([
-      'var<storage, read_write> Mood_inbox',
-    ]);
-    expect(wgsl.match(/var<storage, read> Mood_rows\w*/g)).toEqual([
-      'var<storage, read> Mood_rows',
-    ]);
-
-    const unpiped = tgpu.computeFn({ workgroupSize: [1] })(() => {
-      'use gpu';
-      if (Herd.state(0) === Herd.flee) return;
-    });
-    expect(() => tgpu.resolve([root.createComputePipeline({ compute: unpiped })])).toThrow(
-      "The pipeline is missing a fill for `Herd`'s rows",
-    );
-  });
-
-  it('starts rows from kernels given kernelStarts, and rolls only in the step', () => {
+  it('refuses a roll outside a step', () => {
     const { root } = recordingRoot();
-    const Spark = machines.define('Spark', {
-      states: {
-        lit: {
-          enter: (i) => {
-            'use gpu';
-            if (Spark.roll(i) < 0.5) Spark.start(i, Spark.out);
-          },
-        },
-        out: {},
-      },
-    });
-    const spawn = tgpu.computeFn({
-      workgroupSize: [64],
-      in: { gid: d.builtin.globalInvocationId },
-    })(({ gid }) => {
+    const drawn = root.createMutable(d.f32);
+    const kernel = tgpu.computeFn({ workgroupSize: [1] })(() => {
       'use gpu';
-      Spark.start(gid.x, Spark.lit);
+      drawn.$ = machines.roll();
     });
-    const sparks = machines.create(root, Spark, {
-      capacity: 64,
-      step: STEP,
-      roll: counted,
-      kernelStarts: true,
-    });
-    const rolling = tgpu.computeFn({
-      workgroupSize: [1],
-      in: { gid: d.builtin.globalInvocationId },
-    })(() => {
-      'use gpu';
-      if (Spark.roll(0) > 2) return;
-    });
-    const resolve = (rows: Pick<typeof sparks, 'inject'>, compute: typeof spawn) =>
-      tgpu.resolve([root.pipe(rows.inject()).createComputePipeline({ compute })]);
-    stepOnce(root, sparks);
-    expect(resolve(sparks, spawn)).toContain('atomicStore');
-    const unstarted = machines.create(root, Spark, { capacity: 64, step: STEP, roll: counted });
-    expect(() => resolve(unstarted, spawn)).toThrow('given `kernelStarts`');
-    expect(() => resolve(sparks, rolling)).toThrow('only in step guards, hooks');
-  });
-
-  it('lists rows by state in the step, for a kernel dispatched or a draw made over a list', () => {
-    const { root, log } = recordingRoot();
-    const out = root.createMutable(d.arrayOf(d.f32, 100));
-    const herd = machines.create(root, Herd, {
-      capacity: 100,
-      step: STEP,
-      lists: [Herd.flee, Herd.walk],
-    });
-    const listed = herd.lists.flee;
-    expectTypeOf(listed).toEqualTypeOf<Dispatches>();
-    // @ts-expect-error -- only selected states have lists
-    expect(herd.lists.graze).toBeUndefined();
-    const flee = tgpu.computeFn({ workgroupSize: [64], in: { gid: d.builtin.globalInvocationId } })(
-      ({ gid }) => {
-        'use gpu';
-        if (gid.x >= listed.count()) return;
-        const i = listed.slot(gid.x);
-        out.$[i] = herd.gpu.since(i);
-      },
+    expect(() => root.createComputePipeline({ compute: kernel }).initSync()).toThrow(
+      'Call `machines.roll` only in the guards',
     );
-    const fleeing = root.createComputePipeline({ compute: flee });
-    const encoder = root.createCommandEncoder();
-    const pass = encoder.beginComputePass();
-    const before = log.events.length;
-    herd.step(pass, frames.manual().begin(encoder, 0));
-    pass.setPipeline(fleeing);
-    listed.dispatch(pass);
-    pass.end();
-    expect(log.events.slice(before, -1)).toEqual(['dispatch', 'dispatch', 'dispatch-indirect']);
-    expect(log.shaders.join('\n')).toContain('workgroupBarrier');
-    herd.destroy();
-    expect(log.alive().join()).not.toContain('Herd_');
-
-    const options = { capacity: 4, step: STEP };
-    expect(() =>
-      machines.create(root, Herd, { ...options, lists: [Herd.flee, Herd.flee] }),
-    ).toThrow("'flee' twice");
-    expect(() =>
-      machines.create(root, Herd, { ...options, lists: [3 as typeof Herd.flee] }),
-    ).toThrow("isn't a state of 'Herd'");
-    const Other = machines.define('Other', { states: { flee: {} } });
-    // @ts-expect-error -- a state of another definition
-    machines.create(root, Herd, { ...options, lists: [Other.flee] }).destroy();
-
-    // Per-state indirect draws turn named state lists into Draws & Dispatches
-    const drawn = machines.create(root, Herd, {
-      ...options,
-      lists: [Herd.flee, Herd.graze],
-      draws: { flee: { vertexCount: 6 } },
-    });
-    expect([typeof drawn.lists.flee.draw, typeof drawn.lists.flee.dispatch]).toEqual([
-      'function',
-      'function',
-    ]);
-    // @ts-expect-error -- graze has no draw configured
-    expect(drawn.lists.graze.draw).toBeUndefined();
-    expect(() =>
-      machines.create(root, Herd, {
-        ...options,
-        lists: [Herd.flee],
-        // @ts-expect-error -- graze is not in lists
-        draws: { graze: { vertexCount: 6 } },
-      }),
-    ).toThrow(/not in `lists`/);
-  });
-
-  it('rolls from randf by default, starts ticks where `random` draws, and checks its options', () => {
-    const recording = recordingRoot();
-    const { root } = recording;
-    const Coin = machines.define('Coin', {
-      states: { heads: { next: [{ to: 'tails', chance: 0.5 }] }, tails: {} },
-    });
-    const coins = machines.create(root, Coin, { capacity: 4, step: STEP, random: () => 0.25 });
-    coins.start(2);
-    stepOnce(root, coins);
-    expect(recording.log.shaders.at(-1)).toContain('randSeed2');
-    expect(wordsOf(recording, 'Coin_ticks')[2]).toBe(2 ** 22);
-
-    expect(() => machines.create(root, Herd, { capacity: 0, step: STEP })).toThrow('capacity');
-    expect(() => machines.create(root, Herd, { capacity: 4, step: 0 })).toThrow(
-      'step must be a positive',
-    );
-    const limited = recordingRoot({ limits: { maxComputeWorkgroupsPerDimension: 4 } });
-    expect(() => machines.create(limited.root, Herd, { capacity: 257, step: STEP })).toThrow(
-      'The largest capacity it allows is 256.',
-    );
-    const herd = machines.create(root, Herd, { capacity: 4, step: STEP });
-    expect(() => herd.send.startle(4)).toThrow('slots 0 to 3, not 4');
-    expect(() => herd.start(0, 7 as typeof Herd.flee)).toThrow('no state 7');
   });
 });

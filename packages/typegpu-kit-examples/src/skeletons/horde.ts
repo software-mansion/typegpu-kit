@@ -1,12 +1,5 @@
 import * as poses from '@typegpu/kit/poses';
-import {
-  instances,
-  machines,
-  pipelines,
-  rows,
-  type MeshPool,
-  type meshPool,
-} from '@typegpu/kit';
+import { instances, machines, pipelines, rows, type MeshPool, type meshPool } from '@typegpu/kit';
 import * as grid from '@typegpu/kit/grid';
 import { random } from 'math/random';
 import { mat4 } from 'wgpu-matrix';
@@ -234,21 +227,25 @@ export function createHorde(root: TgpuRoot, pool: MeshPool, options: HordeOption
   };
 
   // The grid sorts the skeletons once a frame, before the steps whose hooks walk it
-  const cells = grid.create(root, { capacity: count }, {
-    low: d.vec3f(-radius - SIGHT, -SIGHT / 2, -radius - SIGHT),
-    size: d.vec3f((radius + SIGHT) * 2, SIGHT, (radius + SIGHT) * 2),
-    sight: SIGHT,
-    item: Neighbour,
-    position: (k) => {
-      'use gpu';
-      const at = placeOf(k);
-      return d.vec3f(at.x, 0, at.y);
+  const cells = grid.create(
+    root,
+    { capacity: count },
+    {
+      low: d.vec3f(-radius - SIGHT, -SIGHT / 2, -radius - SIGHT),
+      size: d.vec3f((radius + SIGHT) * 2, SIGHT, (radius + SIGHT) * 2),
+      sight: SIGHT,
+      item: Neighbour,
+      position: (k) => {
+        'use gpu';
+        const at = placeOf(k);
+        return d.vec3f(at.x, 0, at.y);
+      },
+      itemOf: (k) => {
+        'use gpu';
+        return Neighbour({ at: placeOf(k), slot: k });
+      },
     },
-    itemOf: (k) => {
-      'use gpu';
-      return Neighbour({ at: placeOf(k), slot: k });
-    },
-  });
+  );
 
   /** A number from `low` to `high`, drawn by the skeleton a step is on. */
   const roughly = tgpu.fn(

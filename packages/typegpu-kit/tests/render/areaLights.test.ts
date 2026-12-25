@@ -227,7 +227,8 @@ describe('with shadows', () => {
     expect(() => areaLights.create(root, lights, { shadow: { ...shadow, count: 5 } })).toThrow(
       /1 to 4 shadows/,
     );
-    const rows = table.view(areaLights.AreaLight, { ...lights.buffers });
+    const { host } = lights.buffers;
+    const rows = table.view(areaLights.AreaLight, { host: host!, live: lights.live() });
     // @ts-expect-error a view has no rows on the CPU to place cameras from
     expect(() => areaLights.create(root, rows, { shadow })).toThrow();
   });

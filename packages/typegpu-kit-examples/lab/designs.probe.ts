@@ -24,7 +24,8 @@ it('command queue against writeBuffer runs', async () => {
         if (gid.x >= count.$) return;
         const at = gid.x * WORDS;
         const slot = read.$[at] * 8;
-        for (const k of tgpu.unroll([0, 1, 2, 3, 4, 5, 6, 7])) rows.$[slot + k] = read.$[at + 1 + k];
+        for (const k of tgpu.unroll([0, 1, 2, 3, 4, 5, 6, 7]))
+          rows.$[slot + k] = read.$[at + 1 + k];
       },
     ),
   });
@@ -43,7 +44,11 @@ it('command queue against writeBuffer runs', async () => {
     for (let round = 0; round < 60; round++) {
       let t = performance.now();
       for (const slot of slots) enemies.fields.place.set(ids[slot], round, slot, 0, 1);
-      if (round === 0) root.device.queue.writeBuffer = (...args) => (calls++, write.apply(root.device.queue, args));
+      if (round === 0)
+        root.device.queue.writeBuffer = (...args) => (
+          calls++,
+          write.apply(root.device.queue, args)
+        );
       enemies.flush();
       if (round === 0) root.device.queue.writeBuffer = write;
       root.device.queue.submit([]);
@@ -104,7 +109,10 @@ it('one arena', async () => {
   pass.dispatchWorkgroups(1);
   pass.end();
   root.device.queue.submit([encoder.finish()]);
-  console.log('arena, atomics and rows of one buffer:', (await takeErrors()).map((e) => e.slice(0, 260)));
+  console.log(
+    'arena, atomics and rows of one buffer:',
+    (await takeErrors()).map((e) => e.slice(0, 260)),
+  );
 
   // Typed rows read out of an untyped arena, field by field
   const count = 262144;
@@ -138,13 +146,17 @@ it('one arena', async () => {
       words.$[o + 3] = std.bitcastF32toU32(float(o + 3) + 0.016);
     }),
   });
-  const run = (pipeline: typeof a) => (pass: Parameters<Parameters<typeof ab>[1][0]['record']>[0]) => {
-    pass.setPipeline(pipeline);
-    pass.dispatchWorkgroups(count / 64);
-  };
-  show('262144 rows stepped', await ab(root, [
-    { name: 'typed array', record: run(a) },
-    { name: 'words of an arena', record: run(b) },
-  ]));
+  const run =
+    (pipeline: typeof a) => (pass: Parameters<Parameters<typeof ab>[1][0]['record']>[0]) => {
+      pass.setPipeline(pipeline);
+      pass.dispatchWorkgroups(count / 64);
+    };
+  show(
+    '262144 rows stepped',
+    await ab(root, [
+      { name: 'typed array', record: run(a) },
+      { name: 'words of an arena', record: run(b) },
+    ]),
+  );
   destroy();
 });

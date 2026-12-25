@@ -249,7 +249,10 @@ export function define<
     .$name(`${name}_device`) as unknown as TgpuAccessor<RowArray<D>>;
   const missing = tgpu.comptime(empty('live'));
   const population = tgpu.slot<Population>({
-    alive: missing,
+    alive: (_i) => {
+      'use gpu';
+      return missing();
+    },
     span: missing,
     get mask() {
       return missing();
@@ -633,7 +636,15 @@ export function create<T extends AnyTableDef>(
     const cpu = new ArrayBuffer(stride * kept);
     const buffer = storage(struct, label, kept);
     const template = new Uint8Array(stride);
-    return { struct, stride, buffer, gpu: root.unwrap(buffer), cpu, views: byteViews(cpu), template };
+    return {
+      struct,
+      stride,
+      buffer,
+      gpu: root.unwrap(buffer),
+      cpu,
+      views: byteViews(cpu),
+      template,
+    };
   };
 
   const host = makePart(parts.host, `${name}_host`);
@@ -688,7 +699,9 @@ export function create<T extends AnyTableDef>(
   const settle = (outcome: Outcome) => {
     if (outcome === 'submitted') submitted = true;
   };
-  let copiedIn: object | undefined;
+  // The frame that last kept history, and how many of its device rows it copied
+  let keptIn: object | undefined;
+  let copied = 0;
 
   // Each row has one dirty bit per device field, in as many 32-bit words as the fields need. A new
   // row marks every field, so it uploads whole
@@ -869,9 +882,9 @@ export function create<T extends AnyTableDef>(
     }
   };
 
-  /** Writes last frame's host rows, from what the last submitted flush uploaded. */
-  const keepHost = ({ views: { bytes }, stride }: Part) => {
-    if (submitted) {
+  /** Writes last frame's host rows, from what the last submitted frame uploaded. */
+  const keepHost = ({ views: { bytes }, stride }: Part, starts: boolean) => {
+    if (starts && submitted) {
       submitted = false;
       for (let k = 0; k < movedCount; k++) {
         const slot = moved[k];
@@ -899,15 +912,15 @@ export function create<T extends AnyTableDef>(
     }
   };
 
-  /** Copies the device rows to last frame's, before the frame's kernels move them. */
-  const keepDevice = (part: Part, carrier: Part['buffer'], target: Frame | TgpuCommandEncoder) => {
-    if (copiedIn === identityOf(target) || high === 0) return;
-    copiedIn = identityOf(target);
-    const encoder = root.unwrap(encoderOf(target));
+  /** Copies the device rows this frame has not copied yet to last frame's, before kernels move them. */
+  const keepDevice = (part: Part, carrier: Part['buffer'], encoder: GPUCommandEncoder) => {
+    if (copied >= high) return;
     const through = root.unwrap(carrier);
-    const size = high * part.stride;
-    encoder.copyBufferToBuffer(part.gpu, 0, through, 0, size);
-    encoder.copyBufferToBuffer(through, 0, part.gpu, capacity * part.stride, size);
+    const from = copied * part.stride;
+    const size = high * part.stride - from;
+    encoder.copyBufferToBuffer(part.gpu, from, through, from, size);
+    encoder.copyBufferToBuffer(through, from, part.gpu, capacity * part.stride + from, size);
+    copied = high;
   };
 
   const flush = (target?: Frame | TgpuCommandEncoder) => {
@@ -917,8 +930,11 @@ export function create<T extends AnyTableDef>(
           `The table '${name}' keeps history and needs the frame when you flush it. Call \`flush(frame)\`.`,
         );
       }
-      if (host) keepHost(host);
-      if (device && scratch) keepDevice(device, scratch, target);
+      const starts = keptIn !== identityOf(target);
+      keptIn = identityOf(target);
+      if (starts) copied = 0;
+      if (host) keepHost(host, starts);
+      if (device && scratch) keepDevice(device, scratch, root.unwrap(encoderOf(target)));
       onSettle(target, settle);
     }
 

@@ -50,7 +50,7 @@ const intoOf = (root: TgpuRoot) => {
 };
 
 /** Draws `wakes` alone through `view` into a cleared 64 by 64 target and reads it back. */
-async function drawn(root: TgpuRoot, wakes: trails.Ribbon, view: cameras.View) {
+async function drawn(root: TgpuRoot, wakes: trails.Trails, view: cameras.View) {
   const { screen, into } = intoOf(root);
   const seen = into.pipe(view.inject());
   const encoder = root.createCommandEncoder();
@@ -115,9 +115,8 @@ it('keeps the newest `length` points a kernel pushes, newest first, after the wr
       results.$[k] = d.vec4f(wakes.pointAt(1, k), 0);
     }
   });
-  const injected = root.pipe(wakes.inject());
-  const pushing = injected.createComputePipeline({ compute: pushOne });
-  const reading = injected.createComputePipeline({ compute: read });
+  const pushing = root.createComputePipeline({ compute: pushOne });
+  const reading = root.createComputePipeline({ compute: read });
 
   wakes.write(1, [-1, 0, 0, -0.5, 0, 0]);
   for (let i = 0; i < 4; i++) {
@@ -159,15 +158,13 @@ it('empties one trail from a kernel, so a respawn starts a new line where it lan
     results.$[0] = d.vec4f(d.f32(wakes.held(0)), d.f32(wakes.held(1)), 0, 0);
     results.$[1] = d.vec4f(wakes.pointAt(1, 0), 0);
   });
-  const injected = root.pipe(wakes.inject());
-
   wakes.write(0, [1, 0, 0, 2, 0, 0]);
   wakes.write(1, [-1, 0, 0, -0.5, 0, 0, 0, 0, 0]);
   const encoder = root.createCommandEncoder();
   const pass = encoder.beginComputePass();
-  pass.setPipeline(injected.createComputePipeline({ compute: respawn }));
+  pass.setPipeline(root.createComputePipeline({ compute: respawn }));
   pass.dispatchWorkgroups(1);
-  pass.setPipeline(injected.createComputePipeline({ compute: read }));
+  pass.setPipeline(root.createComputePipeline({ compute: read }));
   pass.dispatchWorkgroups(1);
   pass.end();
   encoder.submit();

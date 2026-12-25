@@ -74,13 +74,11 @@ export interface Draws extends Group {
 }
 
 export interface Lists<G extends Group = Group> extends Disposable {
-  /** Returns a group's rows, the same object on each call. */
-  group(g: number): G;
+  /** Gives each group's rows. */
+  readonly groups: readonly G[];
   /** Reports how many rows each group can hold, the source's capacity. */
   readonly capacity: number;
-  /** Reports the number of groups. */
-  readonly groups: number;
-  /** Returns the slot of entry `i` of a group, which can vary, as `group(g).slot` does for one. */
+  /** Returns the slot of entry `i` of a group, which can vary, as `groups[g].slot` does for one. */
   readonly slot: (group: number, i: number) => number;
   /** Stores the groups' slots, `capacity` words each. */
   readonly slots: TgpuBuffer<d.WgslArray<d.U32>> & StorageFlag;
@@ -129,7 +127,7 @@ export function create(root: TgpuRoot, source: rows.Live, options: Options): Lis
     throw new RangeError(`lists.create: got ${groups} groups but ${draws.length} draws.`);
   }
   checkDispatch(root, 'lists.create', 'capacity', capacity * threads, rows.WORKGROUP);
-  checkStorage(root, 'lists.create', `${groups} groups of slots`, capacity * groups * 4);
+  checkStorage(root, 'lists.create', "the groups' slots", capacity * groups * 4);
 
   const slotsBuffer = root
     .createBuffer(d.arrayOf(d.u32, capacity * groups))
@@ -162,7 +160,7 @@ export function create(root: TgpuRoot, source: rows.Live, options: Options): Lis
 
   const slot = (group: number, i: number) => {
     'use gpu';
-    return slots.$[d.u32(group) * capacity + i];
+    return slots.$[d.u32(group) * capacity + d.u32(i)];
   };
 
   const append = tgpu
@@ -242,9 +240,8 @@ export function create(root: TgpuRoot, source: rows.Live, options: Options): Lis
   };
 
   return {
-    group: (g) => all[g],
+    groups: all,
     capacity,
-    groups,
     slot,
     slots: slotsBuffer,
     args: argsBuffer,

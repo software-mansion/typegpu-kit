@@ -70,14 +70,7 @@ export interface StateSpec<K extends string, E extends string> {
   readonly next?: readonly Transition<K, E>[];
 }
 
-const RESERVED = [
-  'name',
-  'names',
-  'events',
-  'nameOf',
-  'on',
-  '~parts',
-] as const;
+const RESERVED = ['name', 'names', 'events', 'nameOf', '~parts'] as const;
 type Reserved = (typeof RESERVED)[number];
 
 const numeric = (name: string) => String(Number(name)) === name;
@@ -128,12 +121,11 @@ export interface Members<N extends string, K extends string, E extends string> {
   readonly name: N;
   /** Lists states in order. Each state's index is its number. Machines start in the first state. */
   readonly names: readonly K[];
-  /** Lists events in order. */
-  readonly events: readonly E[];
+  /** Gives each event's bit, for the `events` a GPU step takes, as in `Gait.events.startle`. */
+  readonly events: { readonly [P in E]: number };
   /** Returns a state name for labels and logs. */
   nameOf(state: State<N, K>): K;
-  /** Gives each event's bit, for the `events` a GPU step takes, as in `Gait.on.startle`. */
-  readonly on: { readonly [P in E]: number };
+
   readonly '~parts': readonly Compiled[];
 }
 
@@ -149,7 +141,7 @@ export type AnyDefinition = Members<any, any, any>;
 export type StateOf<D extends AnyDefinition> = State<D['name'], D['names'][number]>;
 
 /** Extracts the event names from a definition. */
-export type EventOf<D extends AnyDefinition> = D['events'][number];
+export type EventOf<D extends AnyDefinition> = keyof D['events'] & string;
 
 /** JavaScript lists integer keys first, so numeric state names would change the declared order. */
 type Unnumbered = {
@@ -190,7 +182,7 @@ function fillShares(next: readonly Edge[], dt: number, bounds: Float64Array) {
  * key. Throws for undeclared transition targets or events, invalid delays, chances or rates,
  * chances that sum above 1, or a transition with both a chance and a rate. Also throws for missing
  * states, duplicate events, more than 31 events, numeric state names or reserved names such as
- * `on` and `__proto__`.
+ * `events` and `__proto__`.
  *
  * @param name a label for types and WGSL
  * @param spec the events, then the states; machines start in the first
@@ -284,13 +276,13 @@ export function define<const N extends string, K extends string, const E extends
   const definition: Record<string, unknown> = {
     name,
     names,
-    events,
+    events: Object.fromEntries(events.map((event, bit) => [event, 2 ** bit])),
     nameOf: (value: State<N, K>) => {
       const found = names[value];
       if (found === undefined) throw new RangeError(`${where} has no state ${value}.`);
       return found;
     },
-    on: Object.fromEntries(events.map((event, bit) => [event, 2 ** bit])),
+
     '~parts': compiled,
   };
   names.forEach((key, index) => {
@@ -378,15 +370,12 @@ export function run<N extends string, K extends string, E extends string>(
   };
 
   const send = Object.fromEntries(
-    def.events.map((event, bit) => {
-      const mask = 2 ** bit;
-      return [
-        event,
-        (i = 0) => {
-          inbox[at(i)] |= mask;
-        },
-      ];
-    }),
+    Object.entries<number>(def.events).map(([event, mask]) => [
+      event,
+      (i = 0) => {
+        inbox[at(i)] |= mask;
+      },
+    ]),
   ) as Running<N, K, E>['send'];
 
   const step = (elapsed: number) => {
@@ -494,7 +483,9 @@ const stepping = /* @__PURE__ */ tgpu.slot(false);
 const seed = /* @__PURE__ */ tgpu.privateVar(d.u32);
 const stream = /* @__PURE__ */ tgpu.privateVar(d.u32);
 const refuseRoll = /* @__PURE__ */ tgpu.comptime((): number => {
-  throw new Error('Call `machines.roll` only in the guards, hooks and `after` functions of a step.');
+  throw new Error(
+    'Call `machines.roll` only in the guards, hooks and `after` functions of a step.',
+  );
 });
 
 /**
@@ -568,9 +559,7 @@ function pickFn(def: AnyDefinition, dt: number) {
           // Tests of an edge's own fields resolve in JS, keeping always-true conditions out of WGSL
           if (e.mask === 0 || (events & e.mask) !== 0) {
             if (
-              e.after === undefined
-                ? e.wait === 0 || age >= e.wait
-                : d.f32(age) * dt >= e.after(i)
+              e.after === undefined ? e.wait === 0 || age >= e.wait : d.f32(age) * dt >= e.after(i)
             ) {
               if (!e.rolled || (drawn >= e.from && drawn < e.until)) {
                 if (e.when === undefined || e.when(i)) return d.u32(e.to);
@@ -615,7 +604,7 @@ export function step<N extends string, K extends string, E extends string>(
     .fn((i: number, row: d.InferGPU<typeof Row>, events: number) => {
       'use gpu';
       seed.$ = row.seed;
-      stream.$ = d.u32(i) * 2 + 1;
+      stream.$ = (d.u32(i) * d.u32(2654435769)) | 1;
       if (row.age === ENTERING) {
         enter(i, row.state);
         return Row({ state: row.state, age: 0, seed: seed.$ });
@@ -629,7 +618,7 @@ export function step<N extends string, K extends string, E extends string>(
     })
     .with(stepping, true)
     .$name(`${name}_step`);
-  if (def.events.length > 0) return stepped as unknown as Step<E>;
+  if (Object.keys(def.events).length > 0) return stepped as unknown as Step<E>;
   const quiet = (i: number, row: d.InferGPU<typeof Row>) => {
     'use gpu';
     return stepped(i, row, 0);

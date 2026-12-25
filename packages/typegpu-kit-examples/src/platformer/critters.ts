@@ -238,7 +238,7 @@ export function createCritters(root: TgpuRoot, options: CrittersOptions) {
     },
 
     color: passes.shaded,
-    draw: (pass) => live.group(0).draw(pass),
+    draw: (pass) => live.groups[0].draw(pass),
   };
 
   return {

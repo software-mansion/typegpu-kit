@@ -285,7 +285,6 @@ export function createSchool(root: TgpuRoot, options: SchoolOptions) {
     moved.rotation = instances.toward(moved.velocity);
   });
 
-
   return {
     settings,
 

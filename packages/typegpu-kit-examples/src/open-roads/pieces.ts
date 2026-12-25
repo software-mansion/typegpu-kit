@@ -144,7 +144,7 @@ export function createPieces(root: TgpuRoot, options: PiecesOptions) {
       from,
       start,
       draw(pass) {
-        for (let g = 0; g < groups; g++) listedRows.group(g).draw(pass);
+        for (const each of listedRows.groups) each.draw(pass);
       },
     };
   };

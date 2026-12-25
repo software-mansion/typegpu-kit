@@ -531,7 +531,6 @@ export function createFireworks(
     if (randf.sample() < SHELL_SHEDS) shed(shell.position, shell.velocity * -1, EMBER_GOLD);
   });
 
-
   const owned = [shells, stars, embers, smoke];
 
   return {
@@ -574,8 +573,7 @@ export function createFireworks(
       for (const system of owned) system.compact(pass, ahead);
       flashing.compact(pass, ahead);
     },
-    initAsync: () =>
-      pipelines.compile([shells, stars, embers, smoke, followStars, followShells]),
+    initAsync: () => pipelines.compile([shells, stars, embers, smoke, followStars, followShells]),
     destroy() {
       for (const system of owned) system.destroy();
       streaks.destroy();

@@ -1265,7 +1265,10 @@ export function from<T extends AnyTableDef>(
       live: () => live,
       ...(list
         ? { gpuCount: list.count, listIndex: list.slot }
-        : { ...(live.span && { cpuSpan: live.span }), ...(live.alive && { gpuAlive: live.alive }) }),
+        : {
+            ...(live.span && { cpuSpan: live.span }),
+            ...(live.alive && { gpuAlive: live.alive }),
+          }),
       destroy() {},
     },
     {

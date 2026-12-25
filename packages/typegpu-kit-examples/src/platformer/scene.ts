@@ -149,7 +149,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       art.fit();
       sheet.fit();
 
-
       const compute = frame.encoder.beginComputePass();
       game.update(frame, compute);
       effects.spawn(compute, frame);

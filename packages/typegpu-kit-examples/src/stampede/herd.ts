@@ -571,14 +571,7 @@ export function createHerd(root: TgpuRoot, options: HerdOptions) {
     },
     initAsync: () => pipelines.compile([cells, run]),
     destroy() {
-      for (const resource of [
-        state,
-        traitData,
-        watched,
-        obstacles.buffer,
-        poseIds.buffer,
-        cells,
-      ]) {
+      for (const resource of [state, traitData, watched, obstacles.buffer, poseIds.buffer, cells]) {
         resource.destroy();
       }
     },

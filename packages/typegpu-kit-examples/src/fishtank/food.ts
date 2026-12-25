@@ -153,7 +153,6 @@ export function createFood(root: TgpuRoot, options: FoodOptions) {
     }
   });
 
-
   const at = (vertexIndex: number, instanceIndex: number) => {
     'use gpu';
     const slot = live.slot(0, instanceIndex);
@@ -185,7 +184,7 @@ export function createFood(root: TgpuRoot, options: FoodOptions) {
     color: passes.shaded,
     primitive: { cullMode: 'back' },
     inject: () => options.water.inject(),
-    draw: (pass) => live.group(0).draw(pass),
+    draw: (pass) => live.groups[0].draw(pass),
   };
 
   return {

@@ -771,7 +771,7 @@ export function create<S extends Schema = typeof Particle>(
   );
 
   const shown = lists.create(root, live, { draws: [{ vertexCount: 4 }] });
-  const listed = shown.group(0);
+  const listed = shown.groups[0];
 
   // Keys the list's entries, then sorts its slots by them in place
   const sorting =

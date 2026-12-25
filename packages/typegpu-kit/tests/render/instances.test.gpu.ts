@@ -877,19 +877,13 @@ it.each(['list', 'draws', 'culled'])(
     const trees = table.create(root, Tree, { capacity: 64 });
     for (let i = 0; i < 48; i++) trees.add({ x: -1, tint: [1, 0, 0] });
     trees.add({ x: 1, tint: [0, 1, 0] });
-    const bins = lists.create(root, {
-      mode: 'append',
-      capacity: 64,
-      capacities: [2, 3],
-      draws: [geometry, geometry],
-      firstInstance: true,
-    });
+    const bins = lists.create(root, { capacity: 64 }, { draws: [geometry, geometry] });
     const emit = tgpu.computeFn({ workgroupSize: [1] })(() => {
       'use gpu';
       bins.append(1, 48);
     });
     const producer = root.createComputePipeline({ compute: emit });
-    const order = bins.group(1);
+    const order = bins.groups[1];
     const renderer = instances.from(root, trees, {
       geometry,
       pool,

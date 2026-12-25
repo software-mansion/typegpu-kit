@@ -81,7 +81,7 @@ export function dispatch(live: Live, pass: TgpuComputePass) {
  * Builds a kernel that calls `body` with the slot of every live row.
  *
  * @param root the root, or `root.pipe(fill)` for what `body` reads
- * @param live the rows, such as `enemies.live()`, `list.group(0)` or `{ capacity: 1024 }`
+ * @param live the rows, such as `enemies.live()`, `list.groups[0]` or `{ capacity: 1024 }`
  * @param body a `'use gpu'` function of a row's slot
  * @returns a kernel you dispatch
  */

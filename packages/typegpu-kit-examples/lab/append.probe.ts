@@ -8,7 +8,11 @@ import { ab, dawn, show } from './timing.ts';
 it('append', async () => {
   const { root, takeErrors, destroy } = await dawn();
   for (const capacity of [4096, 65536, 1048576]) {
-    for (const [share, groups] of [[1, 1], [0.1, 1], [1, 8]] as const) {
+    for (const [share, groups] of [
+      [1, 1],
+      [0.1, 1],
+      [1, 8],
+    ] as const) {
       const rows = root.createReadonly(
         d.arrayOf(d.vec4u, capacity),
         Array.from({ length: capacity }, (_, i) =>
@@ -51,12 +55,13 @@ it('append', async () => {
         }),
       });
       const [a, b] = [simple(64), simple(256)];
-      const run = (pipeline: typeof a, size: number) => (pass: Parameters<typeof old.compact>[0]) => {
-        pass.setPipeline(pipeline);
-        pass.dispatchWorkgroups(capacity / size);
-        pass.setPipeline(reset);
-        pass.dispatchWorkgroups(1);
-      };
+      const run =
+        (pipeline: typeof a, size: number) => (pass: Parameters<typeof old.compact>[0]) => {
+          pass.setPipeline(pipeline);
+          pass.dispatchWorkgroups(capacity / size);
+          pass.setPipeline(reset);
+          pass.dispatchWorkgroups(1);
+        };
       const result = await ab(
         root,
         [

@@ -13,7 +13,6 @@ import { randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { STEP_SECONDS, type Herd } from './herd.ts';
 
-
 /** Horse speeds where hoof dust begins and reaches maximum emission. */
 const KICK_FROM = 5;
 const KICK_FULL = 14;

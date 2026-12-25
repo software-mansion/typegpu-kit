@@ -230,7 +230,10 @@ export function createWater(root: TgpuRoot, clay: Clay, formats: Formats) {
   /** Whether tile `t` holds water. None does after a reset, before a step sorts again. */
   const held = (t: d.v3i) => {
     'use gpu';
-    if (std.any(std.lt(t, d.vec3i())) || std.any(std.ge(t, d.vec3i(TILES[0], TILES[1], TILES[2])))) {
+    if (
+      std.any(std.lt(t, d.vec3i())) ||
+      std.any(std.ge(t, d.vec3i(TILES[0], TILES[1], TILES[2])))
+    ) {
       return false;
     }
     return sim.$.alive > 0 && std.atomicLoad(soaked.$[tileAt(t)]) === sim.$.step;
@@ -238,7 +241,7 @@ export function createWater(root: TgpuRoot, clay: Clay, formats: Formats) {
 
   /** The tiles whose fine voxels the surface fills, a workgroup each. */
   const filled = lists.create(root, { capacity: TILE_COUNT }, { threads: WG, label: 'tiles' });
-  const tiles = filled.group(0);
+  const tiles = filled.groups[0];
 
   /** Tiles holding water in and around the surface kernel's tile. */
   const tally = tgpu.workgroupVar(d.atomic(d.u32));
@@ -431,7 +434,6 @@ export function createWater(root: TgpuRoot, clay: Clay, formats: Formats) {
   };
 
   const fluidNormalAt = tetrahedralNormal(fluidAt, CELL * 0.5);
-
 
   return {
     spawn,
