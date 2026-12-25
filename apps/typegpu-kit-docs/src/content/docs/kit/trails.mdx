@@ -61,6 +61,8 @@ canvas.record(frame);
 
 The [solar system](/examples/solar-system/) pushes each comet's trail from the kernel that moves it. To draw only some trails, list them with [`draws: [trails.drawOf(length)]`](/kit/lists/) and pass the group as `draws`.
 
+{/* words: ribbon, streak, motion trail, comet */}
+
 ## From the CPU
 
 `write(trail, positions)` replaces a trail with x, y, z values oldest first, keeping the newest `length`; `write(trail, [])` clears it. That frame's kernel pushes append to it. A closed loop repeats its first point, and under a flat camera `z` is depth.

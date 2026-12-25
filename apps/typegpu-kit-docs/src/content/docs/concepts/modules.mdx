@@ -214,6 +214,8 @@ export type Damping = ReturnType<typeof createDamping>;
 
 Schemas and functions capturing no instance's resources live at module scope; the factory validates and allocates, and recording methods only record. A test builds it on [`recordingRoot`](/kit/testing/). [Write a module](/tutorials/write-a-module/) builds one step by step, from its first kernel to its test.
 
+To join a program's own shaders, accessors made in `create` close over the instance's resources, and `inject()` fills placeholders that carry `unfilled` defaults. Resources that are swapped go in `bindings.layout(entries).bind(resources)` parts, or a sampled target's own `$` and `part`.
+
 <Deep title="In a package">
 
 A package exports each module as a namespace. The module's file calls its factory `create` and its options `Options`, and the package entry re-exports the file:

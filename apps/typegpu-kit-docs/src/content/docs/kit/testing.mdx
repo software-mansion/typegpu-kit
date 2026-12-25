@@ -25,6 +25,8 @@ const submits = log.submissions;
 root.destroy();
 ```
 
+{/* words: Vitest, headless, CI, Node, dawn */}
+
 ## The log
 
 <Rules>
@@ -212,6 +214,8 @@ it('frees what it made when destroyed', () => {
 ```
 
 ## On a real GPU
+
+{/* words: dawn.node, WebGPU in Node, compile WGSL */}
 
 A recording root resolves WGSL without compiling it. `*.test.gpu.ts` tests on dawn.node, with roots from `gpuRoot()` in `@typegpu/kit/testing/dawn`, catch compiler errors and check results:
 

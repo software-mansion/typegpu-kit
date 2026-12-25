@@ -27,7 +27,8 @@ export function Chest({ paused, away, onOpen }: ChestProps) {
   const pressed = useSharedValue(false);
   const over = useSharedValue(0);
   const [options] = useState(() => ({ pressed, over }));
-  const { canvas } = useScene(createResting, options, {
+  const { canvas } = useScene(createResting, {
+    options,
     device,
     on: 'ui',
     paused: paused || away,

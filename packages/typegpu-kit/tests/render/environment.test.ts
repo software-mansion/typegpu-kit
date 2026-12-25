@@ -133,4 +133,37 @@ describe('environment', () => {
     for (let i = 1; i <= steps; i++) expect(Math.abs(red[i] - red[i - 1])).toBeLessThan(5e-4);
     expect(red[steps]).toBe(0);
   });
+
+  it('clips the strongest source out of a panorama and returns the light it took as a sun', () => {
+    const [width, height, ceiling] = [64, 32, 30];
+    const texels = Float16Array.from({ length: width * height * 4 }, () => 2);
+    const fill = (xs: number[], ys: number[], rgb: number[]) => {
+      for (const y of ys) for (const x of xs) texels.set(rgb, (y * width + x) * 4);
+    };
+    fill([15, 16], [23, 24], [Infinity, 90, 2]); // a lamp below, facing -z
+    fill([46, 47, 48, 49], [7, 8], [4000, 2030, 2]); // a sun above, facing +z
+
+    const taken = environment.clip(
+      { width, height, pixels: new Uint16Array(texels.buffer) },
+      ceiling,
+    );
+    const left = new Float16Array(taken.image.pixels.buffer);
+    expect(Math.max(...left)).toBe(ceiling);
+    expect(taken.direction[0]).toBeCloseTo(0);
+    expect(taken.direction[1] / taken.direction[2]).toBeCloseTo(1, 0);
+
+    // What a surface facing the sun loses to the clip, it gets back from the sun
+    const lost = [0, 0, 0];
+    for (let i = 0; i < width * height; i++) {
+      const up = (0.5 - (Math.floor(i / width) + 0.5) / height) * Math.PI;
+      const around = (((i % width) + 0.5) / width - 0.5) * 2 * Math.PI;
+      const from = [Math.cos(up) * Math.cos(around), Math.sin(up), Math.cos(up) * Math.sin(around)];
+      const facing = from.reduce((sum, c, axis) => sum + c * taken.direction[axis], 0);
+      if (facing <= 0) continue;
+      const share = (facing * Math.cos(up) * 2 * Math.PI) / (width * height);
+      for (let c = 0; c < 3; c++) lost[c] += (texels[i * 4 + c] - left[i * 4 + c]) * share;
+    }
+    taken.color.forEach((c, i) => expect(c * taken.intensity).toBeCloseTo(lost[i], 3));
+    expect(Math.max(...taken.color)).toBe(1);
+  });
 });

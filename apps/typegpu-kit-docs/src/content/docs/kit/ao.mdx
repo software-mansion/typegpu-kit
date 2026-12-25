@@ -70,6 +70,8 @@ scene.record(frame);
 
 [A finished look for model scenes](/recipes/lit-models/) records it beside sun shadows, TAA and bloom.
 
+{/* words: SSAO, GTAO, ambient occlusion, contact shadows, creases */}
+
 ## Normals
 
 The trace rebuilds normals from depth, keeping edges sharp but losing thin geometry and close corners. Write vertex normals in the prepass with `ao.normal`, an `rg16float` [output](/kit/passes/), and pass the target as `normal`. Drawings need a vertex `normal`, as instances have, and unwritten pixels fall back to depth.

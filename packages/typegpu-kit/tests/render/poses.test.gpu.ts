@@ -245,11 +245,17 @@ const rowsOf = (placed: d.m4x4f, inverseBind: ArrayLike<number>) =>
   });
 
 it('places joints on the CPU where animate places them on the GPU', async () => {
+  // Off the other clips' axis
+  const nod: poses.ClipData = {
+    ...bend,
+    name: 'nod',
+    channels: [{ ...bend.channels[0]!, values: [0, 0, 0, 1, Math.SQRT1_2, 0, 0, Math.SQRT1_2] }],
+  };
   const { figures, run } = await posing((root) =>
     poses.create(
       root,
       leg,
-      { bend, slow, both: [bend, slow], sway, rest },
+      { bend, slow, nod, both: [bend, slow], sway, rest },
       { capacity: POSES, layers: { upper: { joints: ['knee'] }, added: { add: true } } },
     ),
   );
@@ -258,7 +264,7 @@ it('places joints on the CPU where animate places them on the GPU', async () => 
   figures.play(along, 'sway', 0.1, { layer: 'upper', fade: 0.5 });
   // A base blending to another clip under a weighed additive layer
   const blended = figures.add('bend', 0);
-  figures.play(blended, 'slow', 0, { layer: 'added', weight: 0.6 });
+  figures.play(blended, 'nod', 0, { layer: 'added', weight: 0.6 });
   figures.play(blended, 'sway', 0.2, { fade: 0.4 });
   // A clip held at its end with a layer fading out
   const held = figures.add('sway', 0, { loop: false });

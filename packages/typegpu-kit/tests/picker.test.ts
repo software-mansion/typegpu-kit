@@ -65,24 +65,6 @@ describe('picker', () => {
     expect(recording.log.events).not.toContain('dispatch');
   });
 
-  it('creates nothing in a steady frame that picks and reads', () => {
-    const { recording, hits } = setup({ hz: 30 });
-    const loop = frames.create(recording.root, (frame) => {
-      const pass = frame.encoder.beginComputePass();
-      hits.pick(pass, 0.05, 0.1);
-      pass.end();
-      hits.result.capture(frame);
-    });
-
-    loop.run(0);
-    loop.run(0.1);
-    const before = recording.log.counts();
-
-    loop.run(0.2);
-    loop.run(0.3);
-    expect(recording.log.counts()).toEqual(before);
-  });
-
   it('copies a tap without hz in the frame that picked, and in no other', async () => {
     const { recording, hits } = setup();
     let tap: [number, number] | undefined;

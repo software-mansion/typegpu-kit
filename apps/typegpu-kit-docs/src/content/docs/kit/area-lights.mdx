@@ -63,6 +63,8 @@ The lights themselves are invisible, so draw a glowing surface where each one is
 
 Reflections blur with the same roughness as the [lighting](/kit/lighting/)'s. In a matte scene, `specular: false` drops them along with the two small tables they read. The lighting's `reflect` and `attenuation` hooks take light from one direction, so they don't apply to panels.
 
+{/* words: rectangle light, softbox, neon, emissive screen, LTC, window light */}
+
 ## Placing panels
 
 A row holds the panel's centre in `position` and two arrows from it: `right` to the middle of its right edge and `up` to the middle of its top edge. `areaLights.facing(direction, width, height)` makes both from the way the panel shines.

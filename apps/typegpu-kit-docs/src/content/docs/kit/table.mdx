@@ -51,6 +51,8 @@ enemies.remove(id);
 
 </Rules>
 
+{/* words: entities, ECS, structs of data, storage buffer rows */}
+
 ## Borrowed rows
 
 If you already store a definition's fields on the GPU, `table.view(def, buffers)` gives `table.Rows` over your buffers while they live. Say which slots hold rows with `live`, as `{ capacity, alive }`, `{ capacity, count }` for the first ones or another table's `live()`; without it every slot does. A [list](/kit/lists/) names slots but cannot tell whether one is live, so visit it with [`rows.each`](/kit/rows/) instead.

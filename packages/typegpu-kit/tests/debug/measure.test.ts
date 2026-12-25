@@ -28,9 +28,9 @@ function command(name: string, pass: number, start: number, end: number, split =
 /**
  * Instrumentation whose drives replay ten frames back to back, each a compute pass and the canvas
  * pass, whose start Dawn on Metal writes early. Split per dispatch, the pass takes twice as long.
- * The last whole frame's compute pass takes `hitch` milliseconds longer.
+ * The first `instant` whole frames end within a tick of the GPU's clock.
  */
-function replaying(count = 10, hitch = 0) {
+function replaying(instant = 0) {
   const drives: DriveOptions[] = [];
   let clock = 10;
   let passes = 0;
@@ -40,7 +40,7 @@ function replaying(count = 10, hitch = 0) {
     [Symbol.dispose]() {},
     async drive(hooks, options) {
       drives.push(options);
-      for (let i = 0; i < count; i++) {
+      for (let i = 0; i < 10; i++) {
         hooks.frameStarted(i * options.interval);
         // Every callback of a frame reports its timestamp
         hooks.frameStarted(i * options.interval);
@@ -53,8 +53,8 @@ function replaying(count = 10, hitch = 0) {
               command('canvas', ++passes, at + 4, at + 4.5),
             ]
           : [
-              command('fill + blur', ++passes, at, at + 2 + (i === count - 1 ? hitch : 0)),
-              command('canvas', ++passes, at - 1, at + 2.5),
+              command('fill + blur', ++passes, at, i < instant ? at : at + 2),
+              command('canvas', ++passes, at - 1, i < instant ? at - 1 : at + 2.5),
               // A pass the program times itself
               { ...command('profiled', ++passes, at, at), timestamps: 'own' as const },
             ];
@@ -106,6 +106,17 @@ it('measures whole frames and divides their passes as the split ones do', async 
       'gpu  untimed  profiled',
     ].join('\n'),
   );
+});
+
+it('counts frames too short for the clock as no time, rather than leaving them out', async () => {
+  const { instrumentation } = replaying(6);
+  const { gpu, parts } = await measure(instrumentation, { seconds: 1, dt: 1 / 60, detail: 'pass' });
+
+  expect(gpu).toEqual({ median: 0, low: 0, high: 2.5, max: 2.5 });
+  expect(parts.map(({ name, ms }) => [name, round(ms)])).toEqual([
+    ['fill + blur', 0.8],
+    ['canvas', 0.2],
+  ]);
 });
 
 it('drives only whole frames per pass, and rejects a measurement of no time', async () => {

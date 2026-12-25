@@ -36,7 +36,7 @@ it('sorts u32 keys in place with their payload, keeping ties in order', async ()
   expectSorted(
     await gpuRoot({ optionalFeatures: ['subgroups'] }),
     d.u32,
-    Array.from({ length: COUNT }, (_, i) => (i * 7919) % 613),
+    Array.from({ length: COUNT }, (_, i) => ((i * 7919) % 613) * 6007),
     { keyBits: 24 },
     (a, b) => a - b,
   ));

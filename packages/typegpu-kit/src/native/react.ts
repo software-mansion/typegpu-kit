@@ -14,8 +14,8 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { AppState, PixelRatio, type LayoutChangeEvent } from 'react-native';
 import type { CanvasRef } from 'react-native-webgpu';
 import { isWorkletFunction } from 'react-native-worklets';
-import { FEATURES, watch, type CanvasOptions } from '../hosting.ts';
-import { teardown } from '../owned.ts';
+import { FEATURES, watch, type CanvasOptions, type SceneOptions } from '../hosting.ts';
+import { defined, teardown } from '../owned.ts';
 import type { FixedSize } from '../targets.ts';
 import * as runtimes from './runtimes.ts';
 import { useProvidedDevice } from './device.ts';
@@ -26,6 +26,7 @@ import {
   type HostOptions,
   type SceneRuntime,
   type Scene,
+  type Stage,
 } from './host.ts';
 
 export type { CreateScene, Hosted, SceneRuntime, Scene, Stage } from './host.ts';
@@ -117,14 +118,12 @@ export interface SceneHandle<S extends Scene> {
  * `const send = scene?.send`, which also sends the value when the scene restarts.
  *
  * @param createScene a worklet unless `on` is `'js'`
- * @param options the scene's third argument
- * @param hosting where the scene runs, its device and whether it is paused
+ * @param hosting the scene's `options`, where the scene runs, its device and whether it is paused
  * @returns props for the `<Canvas>`, the hosted scene once it runs, and its first error
  */
 export function useScene<Options extends object, S extends Scene>(
   createScene: CreateScene<Options, S>,
-  options: Options,
-  hosting: UseSceneOptions<S> = {},
+  hosting: UseSceneOptions<S> & SceneOptions<Options>,
 ): SceneHandle<S> {
   const {
     on = 'worker',
@@ -158,6 +157,7 @@ export function useScene<Options extends object, S extends Scene>(
   const stoppedRef = useRef(stopped);
   stoppedRef.current = stopped;
 
+  const options = hosting.options ?? ({} as Options);
   const latest = useRef(options);
   latest.current = options;
   const ratio = useRef(maxPixelRatio);
@@ -258,7 +258,8 @@ export function useScene<Options extends object, S extends Scene>(
       .then(() => {
         if (!live || failed) return;
 
-        hosted = host(createScene, latestFunctions(latest), {
+        hosted = host(createScene, {
+          options: latestFunctions(latest),
           on: placement,
           device,
           context,
@@ -266,17 +267,19 @@ export function useScene<Options extends object, S extends Scene>(
           height: initial.height,
           pixelRatio: PixelRatio.get(),
           paused: stoppedRef.current,
-          ...(ratio.current === undefined ? {} : { maxPixelRatio: ratio.current }),
-          ...(fixed.current === undefined ? {} : { size: fixed.current }),
-          ...(format === undefined ? {} : { format }),
-          ...(alphaMode === undefined ? {} : { alphaMode }),
-          ...(usage === undefined ? {} : { usage }),
-          ...(colorSpace === undefined ? {} : { colorSpace }),
-          ...(toneMappingMode === undefined ? {} : { toneMapping: { mode: toneMappingMode } }),
-          ...(onFrame === undefined ? {} : { onFrame }),
-          ...(maxRate === undefined ? {} : { maxRate }),
-          // With on: 'js', host watches the device too; ignore keeps it running while watching reports
-          ...(keepUncaptured && on === 'js' ? { onUncaptured: ignore } : {}),
+          ...defined({
+            maxPixelRatio: ratio.current,
+            size: fixed.current,
+            format,
+            alphaMode,
+            usage,
+            colorSpace,
+            toneMapping: toneMappingMode && { mode: toneMappingMode },
+            onFrame,
+            maxRate,
+            // With on: 'js', host watches the device too; ignore keeps it running while watching reports
+            onUncaptured: keepUncaptured && on === 'js' ? ignore : undefined,
+          }),
           onError: (next) => live && report(next),
         });
         setScene(hosted);
@@ -319,7 +322,7 @@ export function useScene<Options extends object, S extends Scene>(
 
   // The scene starts at the latest cap, so its first run only repeats it
   useEffect(() => {
-    scene?.setMaxPixelRatio(maxPixelRatio);
+    scene?.send(ratioStage, maxPixelRatio);
   }, [scene, maxPixelRatio]);
 
   useEffect(() => {
@@ -381,10 +384,12 @@ function latestFunctions<Options extends object>(latest: { readonly current: Opt
 
 function ignore() {}
 
-function sizeStage(
-  { surface }: { readonly surface: { setSize(size: FixedSize | undefined): void } },
-  next: FixedSize | undefined,
-) {
+function ratioStage({ surface }: Stage<Scene>, next: number | undefined) {
+  'worklet';
+  surface.setMaxPixelRatio(next);
+}
+
+function sizeStage({ surface }: Stage<Scene>, next: FixedSize | undefined) {
   'worklet';
   surface.setSize(next);
 }

@@ -8,18 +8,18 @@ Rendering, post-processing and simulation modules on TypeGPU for the web and Rea
 - `packages/typegpu-kit/src/geometry` contains TypeGPU's geometry, public at `@typegpu/kit/geometry`, and `src/sort` its radix sort, which only `sorter` imports. Edit them only as their READMEs say.
 - `packages/typegpu-create-kit` contains `@typegpu/create-kit`, run by `npm create @typegpu/kit`, which writes `template/` with one of `scenes/`, the Starter scenes page's scenes, at the kit's version.
 - `packages/typegpu-kit-pull` shares the box and card animation between the docs and native app.
-- `packages/typegpu-kit-examples` contains the examples, private and shared by the docs and the native app in `apps/typegpu-kit-native`. Each lives in `src/<name>/`, its test in `tests/`.
+- `packages/typegpu-kit-examples` contains the examples, private and shared by the docs and the native app in `apps/typegpu-kit-native`. Each lives in `src/<name>/`. `programs/` holds one file per task, under 150 lines, which the kit's `docs/` ships for agents to copy; its first line says the task in the words people search for.
 - `apps/typegpu-kit-docs` contains the Starlight docs, with module headers in `src/contracts` and the example pages' web host in `src/examples`.
 
 Post-processing, particles, rendering, text, glTF and geometry import only public core files, the subpath entries and files re-exported flat such as `inject.ts`, by relative path. Core imports none of them, and they reach the radix sort through `sorter`. `layering.test.ts` enforces this.
 
 ## Examples
 
-Each example directory contains `meta.json`, modules, `scene.ts`, and its posters `poster.webp` and `poster-small.webp`. Add `assets.ts` when the scene needs files, and `ui.ts` when it shows texts, game buttons or an image picker. List the example in the package's `src/index.ts`, and give its `meta.json` a `category` from the `categories` exported there, `games` for a game, and a card `rarity` from `RARITIES` in `packages/typegpu-kit-pull/src/rarity.ts`. Its directory name is its key in figures, tests and URLs: `/examples/lattice/`. After changing how an example looks, render posters on dawn.node with `pnpm --filter typegpu-kit-examples posters`, or some with `POSTERS=forest,blockfall`.
+Each example directory contains `meta.json`, modules, `scene.ts`, and its posters `poster.webp` and `poster-small.webp`. Add `assets.ts` when the scene needs files, and `ui.ts` when it shows texts, game buttons or an image picker. List the example in the package's `src/index.ts`, and give its `meta.json` a `category` from the `categories` exported there, `games` for a game, and a card `rarity` from `RARITIES` in `packages/typegpu-kit-pull/src/rarity.ts`. Its directory name is its key in figures, tests and URLs: `/examples/lattice/`. After changing how an example looks, render posters on dawn.node with `pnpm --filter typegpu-kit-examples posters`, or some with `POSTERS=forest,blockfall`, and its picture in `tests/looks/` with `LOOKS=record pnpm test:gpu looks`.
 
 Export `createScene(root, surface, options?)` from `scene.ts`, returning the `ExampleScene` that the package's `src/contract.ts` describes. Draw the whole frame into `surface.view(frame)`. Keep the animation loop and DOM outside the scene. In `destroy()`, free targets, large buffers, models, the modules the scene made and anything it registered with something that outlives it. Leave small uniforms, samplers, bind groups and descriptions to the garbage collector. An unreferenced resource is not a leak.
 
-One host runs every example page, gallery card and figure, so examples carry no page code. Test each example with `describeExample` from `tests/utils/examples.ts`, which checks its steady frames and settings on `recordingRoot()`, and pin its passes and pipeline count.
+One host runs every example page, gallery card and figure, so examples carry no page code. `tests/scenes.test.ts` runs every example on `recordingRoot()`: its steady frames, resizes, settings and UI, with its pipeline count in a snapshot. Add a line to its `setups` when an example needs smaller options there, and a test file of its own, with `building`, only for behaviour the pictures cannot show.
 
 An example that ships models, textures or captures credits its source and licence (CC0 or CC BY 4.0) in its description. Lint rejects `console`, TODO comments and `any` in examples.
 
@@ -42,9 +42,9 @@ The docs build keeps every address in `apps/typegpu-kit-docs/src/build/addresses
 
 The kit ships the React Native patches in `packages/typegpu-kit/patches/`. "Setting up a project" on `apps/typegpu-kit-docs/src/content/docs/setup.mdx`, between `BEGIN:setup` and `END:setup`, names those files; the gate checks that they match.
 
-Run `pnpm --filter typegpu-kit-docs agents` to regenerate the untracked `packages/typegpu-kit/docs/`. Write the kit's agent guide, the skill `packages/typegpu-kit/skills/typegpu-kit/SKILL.md`, by hand, in two parts:
+Run `pnpm --filter typegpu-kit-docs agents` to regenerate the untracked `packages/typegpu-kit/docs/`. It holds a card per module in `api/`, the pages as Markdown with each long one cut at its headings, and the programs. Write the kit's agent guide, the skill `packages/typegpu-kit/skills/typegpu-kit/SKILL.md`, by hand, in two parts:
 
-- Its "Find it before you build it" index grows with the kit. Each line gives one need, the modules for it and a file to start from. Give a new module or capability a line, and split a line that passes 256 bytes.
+- Its "Find it before you build it" index grows with the kit. Each line gives one need in the words someone new would use, the modules for it and the file to read, as a path in `docs/`. Give a new module or capability a line, and split a line that passes 256 bytes.
 - Everything outside the index is rules, 8 KB together. Add one only for a mistake an agent makes after reading the module's page. At the limit, move a rule to its page; never shorten other lines to fit.
 
 The gate checks both sizes and rejects a module the skill never names, a `namespace.member` the kit no longer exports, and an example link whose example stops using the module its sentence names. The kit's build opens each module's `.d.ts` with its guide and examples.
@@ -115,7 +115,7 @@ Follow these rules when you add GPU functionality or change a public API. [How t
 Follow the kit's agent guide, `packages/typegpu-kit/skills/typegpu-kit/SKILL.md`, through its GPU code and platform notes, and read the `typegpu` skill, `node_modules/typegpu/skills/typegpu/SKILL.md`, before writing TypeGPU code. In addition, in the kit's modules:
 
 - Export, inject and fill as the module rules and API shape above say, with members over an instance's own resources, an `unfilled` default on every placeholder other modules read and swappable resources in `bindings.layout` parts.
-- Tag a module's header with `@binds` lines, one per group of accessors a shader reads, giving its storage and uniform buffers per stage. modules.md's table and the binding budget come from them.
+- Tag a module's header with `@binds` lines, one per group of accessors a shader reads, giving its storage and uniform buffers per stage. The cards in `docs/api/` and the binding budget come from them.
 - Fill an accessor of a buffer that both kernels and vertex stages read with `byStage(buffer)`, read-only in the vertex stage.
 
 ## Style

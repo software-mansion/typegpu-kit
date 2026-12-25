@@ -36,7 +36,7 @@ const fromAbove = (root: TgpuRoot) => {
 /** An eye 2 above the ground looking down -z. */
 const lookingOut = (root: TgpuRoot) => {
   const eye = cameras.custom(root);
-  eye.write(mat4.lookAt([0, 2, 0], [0, 2, -1], [0, 1, 0]), mat4.perspective(0.8, 1, 0.1, 500));
+  eye.write(mat4.lookAt([2, 2, 0], [2, 2, -1], [0, 1, 0]), mat4.perspective(0.8, 1, 0.1, 500));
   return eye;
 };
 

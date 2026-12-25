@@ -38,6 +38,8 @@ backToFront.sort(compute); // then draw splat `order[i]` as instance i
 compute.end();
 ```
 
+{/* words: radix sort, sort keys, depth sort, back to front */}
+
 ## Keys
 
 Keys are `u32`, `i32` or `f32`, sorted eight bits a pass, so `keyBits` sets the cost. Integers within a `range` take the bits `max - min` needs, 10 for ids below 1 000; `f32` keys with a `range` sort in `2^keyBits` steps, 16 bits enough for screen depths; without one, all 32 bits, negatives first.

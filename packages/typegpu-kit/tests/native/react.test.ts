@@ -113,7 +113,7 @@ function mountSky(
 ) {
   const context = fakeContext();
   const view = mount(
-    ({ options, settings }: Props) => useScene(createScene, options, { device, ...settings }),
+    ({ options, settings }: Props) => useScene(createScene, { options, device, ...settings }),
     props,
   );
   view.current.canvas.ref.current = { getContext: () => context } as unknown as CanvasRef;
@@ -316,7 +316,7 @@ it('requests a device with the optional features the adapter has, and destroys i
   });
 
   const settings = { optionalFeatures: ['timestamp-query', 'float32-filterable'] } as const;
-  const view = mount(() => useScene(sky, { label: 'sky' }, settings), {});
+  const view = mount(() => useScene(sky, { ...settings, options: { label: 'sky' } }), {});
   view.current.canvas.ref.current = { getContext: () => context } as unknown as CanvasRef;
 
   const layoutEvent = { nativeEvent: { layout: { width: 100, height: 50 } } };

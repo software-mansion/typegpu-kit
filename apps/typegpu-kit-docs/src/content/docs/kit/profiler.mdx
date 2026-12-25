@@ -38,6 +38,8 @@ shadow.ms;
 
 A timer is a handle; its name is a label. Make up to `capacity`, 16 by default, at setup; `timers` lists them. A CPU clock around `queue.onSubmittedWorkDone()` includes other work and can't split passes. The [GPU debug panel](/kit/gpu-debug/#profiling-from-the-address) times a page without changing its code.
 
+{/* words: timestamp query, GPU time, milliseconds per pass */}
+
 ## What a timing means
 
 A timing spans a pass's first and last timestamps, waiting included, and passes overlap: tile-based GPUs, as in Apple devices and most phones, start the next pass's vertices while fragments finish. So don't add times to measure a frame, and expect the canvas pass, which starts early and waits, to make a cheap tone map look expensive. Each timing starts no earlier than the pass timed before it, so call `writes(frame)` as you record each pass.

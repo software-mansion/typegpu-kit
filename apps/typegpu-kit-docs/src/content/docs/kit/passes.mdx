@@ -73,6 +73,8 @@ scene.record(frame);
 
 <a id="drawing-into-your-own-texture"></a>
 
+{/* words: render pass, scene, draw order */}
+
 ## Setting up a pass
 
 `passes.create(root, plan)` takes what the pass draws into, and `pipe` [what its shaders read](#fills), such as a lighting:
@@ -242,6 +244,8 @@ outline.add(
 </Deep>
 
 <Deep title="Several pipelines, and pipelines of your own" id="compound-drawings" tag="internals">
+
+{/* words: custom shader, own vertex and fragment functions, own pipeline */}
 
 A drawing is a function of the pass it draws in, which returns what to draw. `passes.drawing` writes that function for one pipeline. Write it yourself for several, or for buffers each pass needs its own of, such as a list of what it sees, whose kernels go in a `prepare(pass)` beside `draw`:
 

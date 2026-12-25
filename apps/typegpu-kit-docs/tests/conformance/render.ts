@@ -71,9 +71,9 @@ export const fixtures: Fixtures = {
           const paths = lines.create(root, { capacity: 2, length: 4 });
           canvas.add(paths.drawing);
           await others(() => canvas.initAsync());
-          paths.write(0, [0, 0, 0, 1, 1, 0, 2, 0, 0], { width: 0.1 });
           return {
             frame: (frame) => {
+              paths.write(0, [0, 0, 0, 1, 1, 0, 2, 0, 0], { width: 0.1 });
               canvas.record(frame);
             },
             destroy: () => {

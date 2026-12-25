@@ -39,7 +39,11 @@ await Promise.all([
 ]);
 ```
 
+{/* words: shader compile stutter, warm up */}
+
 ## Compiling
+
+{/* words: loading bar, progress, preload */}
 
 <Rules>
 
@@ -57,6 +61,8 @@ WebKit builds Metal state at the first draw, one pipeline at a time, presenting 
 :::
 
 ## Bindings per stage
+
+{/* words: too many storage buffers, maxStorageBuffersPerShaderStage */}
 
 WebGPU guarantees each stage 8 storage buffers, 12 uniform buffers, 16 textures, 16 samplers and 4 storage textures, and a device can allow more if requested. A binding counts in every stage its entry is visible to: TypeGPU's automatic group shows it only to stages that read it, while a `tgpu.bindGroupLayout` entry, such as a [shared layout](/kit/bindings/)'s, shows it to all unless it sets `visibility`. A lit renderer adds up the camera, lighting, shadows and hooks.
 

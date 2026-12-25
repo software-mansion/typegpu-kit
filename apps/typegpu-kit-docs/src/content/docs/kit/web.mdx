@@ -44,6 +44,8 @@ const hosted = web.host(createScene, {
 window.addEventListener('pagehide', () => hosted.destroy(), { once: true });
 ```
 
+{/* words: canvas, HTML page, browser */}
+
 ## Hosting
 
 <Module id="kit/hosting" />
@@ -52,7 +54,7 @@ A scene is the `createScene(root, surface, options)` function a scene file expor
 
 ### On the web
 
-`web.host(createScene, options, hosting)` passes `options` to `createScene`, omitted when optional, and takes the canvas, features and page hooks in `hosting`. Call `hosted.send` from DOM events and `hosted.destroy()` on unmount; in React, start the host in an effect and destroy it in its cleanup.
+`web.host(createScene, { canvas, options })` passes `options` to `createScene`, required when the scene needs them, and takes the canvas, features and page hooks beside them. Call `hosted.send` from DOM events and `hosted.destroy()` on unmount; in React, start the host in an effect and destroy it in its cleanup.
 
 - **`attach`** runs once the scene is up and returns a cleanup function or `{ destroy() }`, such as `web.orbitControls` or `web.pointer`, freed before the scene. Other return values throw.
 - **`send(fn, ...args)` and `run`** wait for setup and call `fn` with `{ scene, root, surface, loop, ready }`, as `pause()` and `resume()` wait. `await hosted.run((s) => s)` takes the stage once.
@@ -97,6 +99,8 @@ Managing the root and loop yourself, make it with `web.surface(root, canvas)` an
 
 ## Pointer input
 
+{/* words: mouse, touch, click, pointer position */}
+
 `web.pointer(element, options)` tracks mouse, touch and pen input in the 0 to 1 coordinates (+y down) that a camera's [`rayAt`](/kit/cameras/) takes. Create it inside [`attach`](#on-the-web) so it disposes with the scene.
 
 ```ts twoslash
@@ -135,7 +139,7 @@ if (mouse.over) {
 
 <Rules>
 
-- **Staging** `stage(root, surface, createScene, options, hosting)` creates a scene and scheduled loop; `schedule: false` disables automatic frames. The first error from a frame, `onFrame`, `ready` or the device stops the frames and reaches `onError` once, and a frame you `run` also rethrows it. `destroy()` runs every step even if one throws, calls `release` last for host resources, then rethrows the error, or an `AggregateError` of several.
+- **Staging** `stage(root, surface, createScene, { options, … })` creates a scene and scheduled loop; `schedule: false` disables automatic frames. The first error from a frame, `onFrame`, `ready` or the device stops the frames and reaches `onError` once, and a frame you `run` also rethrows it. `destroy()` runs every step even if one throws, calls `release` last for host resources, then rethrows the error, or an `AggregateError` of several.
 - **Watching** `watch(device, onError)` reports the first uncaptured error or unexpected device loss once, ignoring deliberate destruction, until disposed. `local(create)` gives a value on the calling thread the `send` and `run` handle [`runtimes.own`](/kit/runtimes/) gives on a worker.
 - **Types** `Scene` has `frame` and optional `destroy` and `ready`. `CreateScene` makes it from `(root, surface, options)`, `Stage` holds it with host resources, and `HostOptions` is what `web.host` and the React Native `host` share.
 
@@ -166,17 +170,14 @@ declare const hud: HTMLElement;
 // ---cut---
 import * as web from '@typegpu/kit/web';
 
-const hosted = web.host(
-  createScene,
-  { board: 1 },
-  {
-    canvas,
-    maxPixelRatio: 1.5,
-    optionalFeatures: ['timestamp-query'],
-    onFrame: ({ scene }) => (hud.textContent = `${scene.score}`),
-    onError: (error) => (hud.textContent = String(error)),
-  },
-);
+const hosted = web.host(createScene, {
+  canvas,
+  options: { board: 1 },
+  maxPixelRatio: 1.5,
+  optionalFeatures: ['timestamp-query'],
+  onFrame: ({ scene }) => (hud.textContent = `${scene.score}`),
+  onError: (error) => (hud.textContent = String(error)),
+});
 
 canvas.addEventListener('pointerdown', ({ offsetX, offsetY }) =>
   hosted.send(({ scene }) => scene.point(offsetX, offsetY)),

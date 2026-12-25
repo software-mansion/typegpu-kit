@@ -27,6 +27,8 @@ const soften = post.create(root, {
 
 Record it into a view with `soften.record(frame, view)`, or into a [target](/kit/targets/) with `soften.record(frame, screen.soft)`, which draws in the target's region. Neither `post.create` nor `post.fxaa` needs `destroy()`. An effect needing only this pixel's colour fits in the [final pass](/kit/finish/#another-target) as a `post.Pixel`.
 
+{/* words: full-screen effect, custom effect, blur, filter */}
+
 ## FXAA
 
 Where [MSAA](/kit/targets/) samples more per pass and [TAA](/kit/taa/) over frames, Timothy Lottes' FXAA 3.11 smooths the finished image's stepped edges in one full-screen pass.

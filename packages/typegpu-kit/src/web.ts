@@ -20,15 +20,16 @@ import type * as videos from './video.ts';
 import {
   FEATURES,
   local,
-  stage,
+  mount,
   type CanvasOptions,
   type CreateScene,
   type Hosted as AnyHosted,
   type HostOptions as AnyHostOptions,
   type Scene,
+  type SceneOptions,
   type Stage as AnyStage,
 } from './hosting.ts';
-import { asError, freeEach } from './owned.ts';
+import { asError } from './owned.ts';
 import type { ColorFormat, FixedSize, Surface as Base } from './targets.ts';
 
 export type { CreateScene, Scene } from './hosting.ts';
@@ -724,88 +725,43 @@ export interface HostOptions<S extends Scene> extends AnyHostOptions<S, Surface>
    * `indirect-first-instance`, which culled instances use. Default none.
    */
   readonly optionalFeatures?: Iterable<GPUFeatureName>;
-  /**
-   * Receives each uncaptured GPU error and keeps the scene running, for an optional effect whose
-   * failure should not stop it. A lost device still reaches `onError` and stops the scene. Default
-   * none: the first uncaptured error stops it.
-   * @cpu
-   */
-  readonly onUncaptured?: (error: Error) => void;
 }
 
 /**
  * Runs a scene on a canvas with a root, surface, frame loop and animation. `destroy` tears them
- * down in order. Use `send` to control the scene or `onFrame` to read it. If scene options are
- * optional, call `host(createScene, { canvas })`. Throws if both `device` and `root` are supplied.
+ * down in order. Use `send` to control the scene or `onFrame` to read it. Throws if both `device` and
+ * `root` are supplied.
  *
  * @param createScene the scene file's `createScene`
- * @param options the scene's third argument
- * @param hosting the canvas, the device or root, and what the page runs beside the scene
+ * @param hosting the scene's `options`, the canvas, the device or root, and what the page runs beside
+ * the scene
  * @returns a hosted scene you send closures to and destroy
  */
-export function host<S extends Scene>(
-  createScene: CreateScene<Record<never, never>, S>,
-  hosting: HostOptions<S>,
-): Hosted<S>;
 export function host<Options, S extends Scene>(
   createScene: CreateScene<Options, S>,
-  options: Options,
-  hosting: HostOptions<S>,
-): Hosted<S>;
-export function host<Options, S extends Scene>(
-  createScene: CreateScene<Options, S>,
-  ...rest: [HostOptions<S>] | [Options, HostOptions<S>]
+  hosting: HostOptions<S> & SceneOptions<Options>,
 ): Hosted<S> {
-  const [options, hosting] = rest.length === 1 ? [{} as Options, rest[0]] : rest;
-  const {
-    canvas,
-    device,
-    root: given,
-    optionalFeatures = [],
-    schedule,
-    maxRate,
-    onFrame,
-    attach,
-    onUncaptured,
-  } = hosting;
+  const { canvas, device, root: given, optionalFeatures = [] } = hosting;
   const report = hosting.onError ?? ((error: unknown) => console.error(error));
   if (device && given) {
     throw new Error('web.host accepts either device or root. A root already provides its device.');
   }
 
-  const create = async () => {
-    let root = given;
-    let canvasSurface: Surface | undefined;
-
-    const release = () =>
-      freeEach([
-        () => canvasSurface?.destroy(),
-        () => {
-          if (!given) root?.destroy();
-        },
-      ]);
-
-    try {
-      root ??= device
-        ? tgpu.initFromDevice({ device })
-        : await tgpu.init({ device: { optionalFeatures: [...FEATURES, ...optionalFeatures] } });
-
-      canvasSurface = surface(root, canvas, hosting);
-
-      return await stage(root, canvasSurface, createScene, options, {
-        onError: (error) => report(asError(error)),
-        watch: root.device,
-        release,
-        ...(schedule === undefined ? {} : { schedule }),
-        ...(maxRate ? { maxRate } : {}),
-        ...(onFrame ? { onFrame } : {}),
-        ...(attach ? { attach } : {}),
-        ...(onUncaptured ? { onUncaptured } : {}),
-      });
-    } catch (error) {
-      freeEach([release], [error]);
-    }
-  };
+  const create = () =>
+    mount(
+      createScene,
+      { ...hosting, onError: (error) => report(asError(error)) },
+      {
+        root:
+          given ??
+          (() =>
+            device
+              ? tgpu.initFromDevice({ device })
+              : tgpu.init({ device: { optionalFeatures: [...FEATURES, ...optionalFeatures] } })),
+        surface: (root) => surface(root, canvas, hosting),
+        watched: true,
+      },
+    );
 
   const owned = local(create, { onError: report });
   return {

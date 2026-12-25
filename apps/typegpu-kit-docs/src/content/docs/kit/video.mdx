@@ -39,6 +39,8 @@ feed.update(frame); // each frame, before passes that read feed.texture
 
 `feed.frames` and `feed.time`, read after `update`, describe the picture just recorded, reverting if the frame is discarded; `feed.time` matches a model's result to its frame. `feed.frameSize` tells portrait from landscape.
 
+{/* words: webcam, camera feed, getUserMedia, video texture */}
+
 ## Fitting
 
 `fit` handles a shape mismatch: `'cover'`, the default, crops the overhang, `'contain'` leaves transparent black around the frame and `'stretch'` distorts it. One render pass fits, turns by `rotation` and mirrors, writing a uniform only when those change. `feed.crop` gives the texture's `origin` and `extent` on the upright frame.

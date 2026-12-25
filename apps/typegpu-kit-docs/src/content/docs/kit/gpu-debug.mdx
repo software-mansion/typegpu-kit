@@ -28,6 +28,8 @@ button.addEventListener('click', () => (debug.running ? debug.stop() : debug.sta
 
 `start()` mounts the panel and `stop()` removes it; `destroy()` also removes the patches, as installing again does. Call `start()` right after `install()` to profile from the first frame, as this site's examples do for `?debug`, such as the [fish tank](/examples/fishtank/?debug).
 
+{/* words: performance overlay, stats, slow frame, FPS counter */}
+
 ## Profiling from the address
 
 For a page [`web.host`](/kit/web/#on-the-web) runs, install the panel before the host's device, only when the address asks:

@@ -34,6 +34,8 @@ const box = pool.add(meshes.roundedBox());
 const ball = pool.add(meshes.sphere());
 ```
 
+{/* words: geometry, box, sphere, plane, primitive */}
+
 ## Shapes
 
 Each shape is centred at the origin. Each vertex is a `meshes.Vertex` with `position`, an outward `normal` and `uv` coordinates.
@@ -171,6 +173,8 @@ A sprite is a square facing the camera. Read a 2 × 2 `plane` through `position.
 </Deep>
 
 <Deep title="Geometry that changes" id="refilling-a-mesh" tag="customizing">
+
+{/* words: dynamic mesh, terrain chunk, voxel, change the triangles */}
 
 A pool's meshes stay as you added them. Draw geometry that changes while the program runs, such as an edited terrain chunk, as a [drawing](/kit/passes/#drawings) whose vertex function reads the buffer your kernel writes, or [bake](#three-ways-to-draw-a-shape) it alone and call `updateVertices` when it changes.
 

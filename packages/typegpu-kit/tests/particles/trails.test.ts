@@ -48,17 +48,6 @@ describe('trails', () => {
     ]);
   });
 
-  it('creates nothing in a steady frame', () => {
-    const { recording, wakes, frame } = setup();
-    frame();
-    const before = recording.log.counts();
-
-    wakes.write(1, [0, 0, 0, 1, 0, 0]);
-    frame();
-    frame();
-    expect(recording.log.counts()).toEqual(before);
-  });
-
   it('writes the newest points it keeps, oldest first, and the ring that finds them', () => {
     const { recording, root, wakes } = setup();
     wakes.write(1, [0, 0, 0, 1, 0, 0, 2, 0, 0, 3, 0, 0, 4, 0, 0, 5, 0, 0]);

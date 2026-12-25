@@ -63,6 +63,8 @@ scene.record(frame);
 
 <a id="changing-the-light"></a>
 
+{/* words: sun, directional light, PBR, ambient */}
+
 ## Sun, sky and fog
 
 `light.settings` holds the sun, sky and fog. `patch` uploads the fields you give, so the sun can move every frame and its [shadow](#shadows) follows:
@@ -112,6 +114,8 @@ Convert screen colours to linear light with `srgbToLinear` from `@typegpu/color`
 <a id="spot-lights"></a>
 
 ## Point and spot lights
+
+{/* words: spotlight, lamp, torch, flashlight, headlight, cone */}
 
 <PointLights says="Point lights ride on moving balls and light the floor and the balls around them. Each light falls to nothing at its range, and one kernel moves every light without the CPU writing a position." />
 
@@ -279,6 +283,8 @@ const ember = (heat: number) => {
 
 <Deep title="Daylight, fog and fixed options" tag="customizing">
 
+{/* words: fog, haze, atmosphere, distance fade */}
+
 <Rules>
 
 - **The sun** Shaders normalize the direction and scale colours by intensity, so slider values go in directly; a zero direction turns the sun off. [`environment.sunAt(hour, latitude, declination)`](/kit/environment/#daylight) and `environment.sunColor(direction)` give its place and colour.
@@ -290,6 +296,8 @@ const ember = (heat: number) => {
 </Deep>
 
 <Deep title="Cascades fitted to the view" tag="rendering">
+
+{/* words: CSM, cascaded shadow maps, large world */}
 
 <ExampleFigure
   example="stampede"
@@ -331,6 +339,8 @@ Casters draw once per cascade. An [instances](/kit/instances/#culling) renderer 
 </Deep>
 
 <Deep title="Point and spot shadows" tag="rendering">
+
+{/* words: lamp shadow, omnidirectional, cube shadow map */}
 
 <ExampleFigure
   example="night-market"

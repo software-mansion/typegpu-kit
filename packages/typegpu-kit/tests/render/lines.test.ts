@@ -68,17 +68,6 @@ describe('lines', () => {
     expect(() => (paths.shown = 4)).toThrow('`shown` takes an integer from 0 to the capacity, 3');
   });
 
-  it('creates nothing in a steady frame', () => {
-    const { recording, paths, frame } = setup();
-    frame();
-    const before = recording.log.counts();
-
-    paths.write(1, [0, 0, 0, 1, 0, 0]);
-    frame();
-    frame();
-    expect(recording.log.counts()).toEqual(before);
-  });
-
   it('writes points with the distance along the line, and the count it keeps', () => {
     const { recording, root, paths } = setup();
     paths.write(1, [0, 0, 0, 3, 4, 0, 3, 4, 2, 9, 9, 9, 7, 7, 7], {

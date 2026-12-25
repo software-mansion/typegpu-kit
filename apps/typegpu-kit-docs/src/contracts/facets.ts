@@ -91,7 +91,7 @@ export interface Fact {
   readonly note?: readonly Part[] | undefined;
 }
 
-/** The order cards and modules.md list facts in. */
+/** The order cards list facts in. */
 export const factKeys: readonly FactKey[] = [
   'kind',
   'records',
@@ -575,7 +575,7 @@ export function cardOf(module: ModuleContract, modules: readonly ModuleContract[
   };
 }
 
-// Markdown, for the kit's docs/modules.md and the review printout
+// Markdown, for the kit's docs/api/ and the review printout
 
 /** A part as Markdown: code and identifiers in backticks, an example by its key. */
 function partMarkdown(part: Part) {
@@ -616,7 +616,7 @@ export function markdownOf(parts: readonly Part[] | undefined): string {
 const noted = (value: string, note: readonly Part[] | undefined) =>
   note ? `${value}: ${markdownOf(note)}` : value;
 
-/** A fact as modules.md writes it: `**label** value: note.` */
+/** A fact as a card in docs/api/ writes it: `**label** value: note.` */
 export function factMarkdown(fact: Fact): string {
   const pairs = fact.pairs?.map((pair) => `\`${pair.method}\` ${pair.pill.text}`).join(', ');
   const entries = fact.entries
@@ -629,20 +629,3 @@ export function factMarkdown(fact: Fact): string {
 
 /** The field of the options object that holds an options type: `shadow` of `options.shadow`. */
 export const fieldOf = (table: Options) => table.parameter.split('.').slice(1).join('.');
-
-/** Name the factories that take this options type and its enclosing field, if any. */
-function takenText(table: Options): string {
-  const field = fieldOf(table);
-  const factories = table.takenBy.join(', ');
-  return field ? `${field} in ${factories}` : factories;
-}
-
-/** Each options type as modules.md writes it: its name, then its fields, `?` on optional ones. */
-export function optionsMarkdown(options: readonly Options[]): string | undefined {
-  if (options.length === 0) return undefined;
-  const tables = options.map((table) => {
-    const fields = table.fields.map((field) => `\`${field.name}${field.optional ? '?' : ''}\``);
-    return `\`${table.name}\` (${takenText(table)}) ${fields.join(', ')}`;
-  });
-  return `**options** ${tables.join('; ')}.`;
-}

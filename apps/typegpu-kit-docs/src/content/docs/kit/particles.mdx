@@ -69,6 +69,8 @@ frames.animate(
 
 </Rules>
 
+{/* words: particle system, emitter, sparks, smoke, fire, rain */}
+
 ## The pool
 
 `particles.create` makes the pool and its drawing. To draw only some of the particles, or some another way, list them from `sparks.live()` with [`draws: [particles.QUAD]`](/kit/lists/) and draw the group with `particles.sprites(root, sparks, { draws })`, which takes its own `place` and `shade`.
@@ -204,6 +206,8 @@ Debris, smoke and dust join a scene when its sun and lamps light them. Pipe a [l
 
 ## Solids to bounce off
 
+{/* words: collision, floor, bounce, ground */}
+
 `particles.collide(solid, { bounce, friction })` makes an `update`, to pass or call from yours, that keeps particles out of a solid's signed `distance(p)`, negative inside. A particle nearer than half its `size` moves out along the gradient, bouncing back the `bounce` share of its speed and losing the `friction` share along the surface each step it touches. Give `gradient(p)` to save 4 calls of `distance`. Distances from [`@typegpu/sdf`](https://www.npmjs.com/package/@typegpu/sdf) work, and `std.min` of two is their union. It runs before motion, so a particle can sink by one step's travel before bouncing out.
 
 ## Fields of your own
@@ -252,6 +256,8 @@ const smoke = particles.create(root, {
 Keys are `f32` of where the particle draws this frame, NaN last. Each `compact` sorts the whole capacity with [`sorter`](/kit/sorter/) in its compute pass: a key buffer, one dispatch and four radix passes. A system in two passes sorts for its own camera only.
 
 ## Where they meet the scene
+
+{/* words: soft particles, depth fade, smoke */}
 
 Flat cards cut a hard line where smoke crosses the ground. `soft` fades a particle as the scene behind it nears: give it the scene's depth, one layer at the targets' size and viewport, and add the drawing to a pass that [tests that depth without writing it](/kit/passes/#sampling-the-depth-you-test). Each pixel loads the depth once.
 

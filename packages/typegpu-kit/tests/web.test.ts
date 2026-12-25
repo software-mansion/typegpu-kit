@@ -295,7 +295,9 @@ it('reports the pointer from 0 to 1 across the element, +y down, through a drag,
   const { element: el, send } = element({ left: 100, top: 50, width: 400, height: 200 });
   const seen: [string, number, number][] = [];
   const zooms: number[] = [];
+  const move = vi.fn();
   const pointer = web.pointer(el, {
+    move,
     down: (x, y) => seen.push(['down', x, y]),
     up: (x, y) => seen.push(['up', x, y]),
     leave: () => seen.push(['leave', 0, 0]),
@@ -306,6 +308,7 @@ it('reports the pointer from 0 to 1 across the element, +y down, through a drag,
   expect([pointer.x, pointer.y, pointer.over]).toEqual([0.25, 0.25, true]);
   send('pointerdown', { pointerId: 1, clientX: 300, clientY: 200, buttons: 1 });
   send('pointermove', { clientX: 700, clientY: 250, buttons: 1 });
+  expect(move).toHaveBeenLastCalledWith(1.5, 1, expect.anything());
   send('pointerleave', { buttons: 1 });
   expect([pointer.x, pointer.y, pointer.over, pointer.buttons]).toEqual([1.5, 1, true, 1]);
   send('pointerup', { clientX: 700, clientY: 250, buttons: 0 });
@@ -322,6 +325,9 @@ it('reports the pointer from 0 to 1 across the element, +y down, through a drag,
   send('pointerdown', { pointerId: 1, clientX: 200, clientY: 0 });
   send('pointerdown', { pointerId: 2, clientX: 300, clientY: 0 });
   send('pointermove', { pointerId: 2, clientX: 400, clientY: 0 });
+  // One finger left zooms nothing
+  send('pointerup', { pointerId: 2, clientX: 400, clientY: 0 });
+  send('pointermove', { pointerId: 1, clientX: 0, clientY: 0 });
   expect(zooms).toEqual([Math.exp(0.1), 0.5]);
   pointer.destroy();
   expect(el.style.touchAction).toBe('auto');
@@ -349,18 +355,15 @@ describe('host', () => {
     const { canvas, context } = fakePage();
     const display = steppedSchedule();
     const seen: string[] = [];
-    const hosted = web.host(
-      counting,
-      { label: 'reef' },
-      {
-        canvas,
-        device: root.device,
-        format,
-        schedule: display,
-        onFrame: ({ scene }, { time, dt }) =>
-          seen.push(`${scene.label} ${scene.frames} ${time} ${dt}`),
-      },
-    );
+    const hosted = web.host(counting, {
+      options: { label: 'reef' },
+      canvas,
+      device: root.device,
+      format,
+      schedule: display,
+      onFrame: ({ scene }, { time, dt }) =>
+        seen.push(`${scene.label} ${scene.frames} ${time} ${dt}`),
+    });
     hosted.send(({ scene }) => seen.push(`sent ${scene.frames}`));
     await settle();
     display.step(1000, 1062.5);
@@ -386,11 +389,14 @@ describe('host', () => {
     expect(display.waiting).toBe(false);
 
     const capped = steppedSchedule();
-    const at60 = web.host(
-      counting,
-      { label: 'reef' },
-      { canvas, device: root.device, format, schedule: capped, maxRate: () => 60 },
-    );
+    const at60 = web.host(counting, {
+      options: { label: 'reef' },
+      canvas,
+      device: root.device,
+      format,
+      schedule: capped,
+      maxRate: () => 60,
+    });
     await settle();
     capped.step(1000, 1008.3, 1016.7, 1025);
     expect(log.submissions).toBe(6);
@@ -402,20 +408,17 @@ describe('host', () => {
     const { canvas } = fakePage();
     const destroyRoot = vi.spyOn(root, 'destroy');
     const order: string[] = [];
-    const hosted = web.host(
-      counting,
-      { label: 'reef' },
-      {
-        canvas,
-        root,
-        format,
-        schedule: false,
-        attach: ({ scene }) => {
-          order.push(`attach ${scene.label}`);
-          return { destroy: () => order.push('detach') };
-        },
+    const hosted = web.host(counting, {
+      options: { label: 'reef' },
+      canvas,
+      root,
+      format,
+      schedule: false,
+      attach: ({ scene }) => {
+        order.push(`attach ${scene.label}`);
+        return { destroy: () => order.push('detach') };
       },
-    );
+    });
     await hosted.run(({ loop }) => loop.run(0));
     expect(await hosted.run(({ scene }) => scene.frames)).toBe(1);
     hosted.destroy();
@@ -430,7 +433,7 @@ describe('host', () => {
     const needing = () => web.host(counting, { canvas, root });
     void needing;
     expect(() =>
-      web.host(counting, { label: 'reef' }, { canvas, root, device: root.device }),
+      web.host(counting, { options: { label: 'reef' }, canvas, root, device: root.device }),
     ).toThrow(/either device or root/);
   });
 
@@ -441,11 +444,14 @@ describe('host', () => {
     const events = new EventTarget();
     Object.assign(root.device, { addEventListener: events.addEventListener.bind(events) });
     const onError = vi.fn();
-    const hosted = web.host(
-      counting,
-      { label: 'reef' },
-      { canvas, device: root.device, format, schedule: display, onError },
-    );
+    const hosted = web.host(counting, {
+      options: { label: 'reef' },
+      canvas,
+      device: root.device,
+      format,
+      schedule: display,
+      onError,
+    });
     hosted.send(sent);
     hosted.send(sent);
     await settle();
@@ -510,6 +516,7 @@ it('paces frames so the GPU has at most inFlight frames of work unfinished', asy
   animation.destroy();
   expect(await waits(3)).toBe(false);
   expect(times).toEqual([0, 0.01, 0.02]);
+  expect(web.paced(queue, { inFlight: 1 })).toBeDefined();
   expect(() => web.paced(queue, { inFlight: 0 })).toThrow('above 0');
   expect(() => web.paced(queue, { inFlight: 1.5 })).toThrow('integer');
 });

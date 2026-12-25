@@ -1,0 +1,77 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`afterimage > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `10`;
+
+exports[`area-lights > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `19`;
+
+exports[`benthos > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `11`;
+
+exports[`blockfall > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `30`;
+
+exports[`censer > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `20`;
+
+exports[`classroom > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `18`;
+
+exports[`cloister > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `15`;
+
+exports[`dominoes > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `25`;
+
+exports[`ember-mirror > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `13`;
+
+exports[`falling-sand > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `69`;
+
+exports[`fireworks > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `56`;
+
+exports[`fishtank > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `32`;
+
+exports[`flow-field > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `3`;
+
+exports[`forest > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `18`;
+
+exports[`hex-isle > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `12`;
+
+exports[`jellies > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `20`;
+
+exports[`jelly-world > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `8`;
+
+exports[`jump-flood > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `6`;
+
+exports[`kinetic > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `17`;
+
+exports[`lattice > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `17`;
+
+exports[`night-market > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `38`;
+
+exports[`ocean > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `30`;
+
+exports[`open-roads > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `68`;
+
+exports[`platformer > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `23`;
+
+exports[`plume > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `38`;
+
+exports[`quiver-trees > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `56`;
+
+exports[`raymarch > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `4`;
+
+exports[`robot-arm > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `37`;
+
+exports[`skeletons > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `51`;
+
+exports[`slime-mould > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `11`;
+
+exports[`solar-system > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `15`;
+
+exports[`sph-sculpt > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `34`;
+
+exports[`spider > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `15`;
+
+exports[`splat-world > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `17`;
+
+exports[`stampede > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `48`;
+
+exports[`star-map > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `8`;
+
+exports[`survey-model > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `16`;
+
+exports[`turntable > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `18`;

@@ -143,6 +143,13 @@ describe('meshPool', () => {
     ]);
   });
 
+  it('samples with the anisotropy it was created with', () => {
+    const { root } = recordingRoot();
+    const sampler = vi.spyOn(root, 'createSampler');
+    meshPool.create(root, { anisotropy: 8 });
+    expect(sampler.mock.calls.map(([options]) => options.maxAnisotropy)).toEqual([8]);
+  });
+
   it('keeps the extras it was created with, as their struct lays them out, zero where none', () => {
     const { root, log, bytes } = recordingRoot();
     const pool = meshPool.create(root, {

@@ -201,8 +201,8 @@ export async function build<Options, S extends web.Scene>(
       surface,
       (gpuRoot, target, settings) =>
         module.createScene(gpuRoot, print?.surface ?? target, settings),
-      given,
       {
+        options: given,
         schedule: false,
         watch: device,
         onError: fails,

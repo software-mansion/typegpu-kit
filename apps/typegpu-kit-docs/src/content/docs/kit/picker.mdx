@@ -73,6 +73,8 @@ if (found !== undefined) select(found);
 
 </Rules>
 
+{/* words: raycast, click, hover, select, hit test, mouse over */}
+
 ## Which one
 
 `rank` maps a `picker.Candidate` to 0 to 1, lowest winning and ties going to the lower index. A candidate holds its `index`, `gap` from the point as a fraction of the screen diagonal, linear `depth` from near to far, world `position` and the `ray` through the point, as `cameras.rayOf` gives it. `picker.byPointer`, the default, ranks by `gap`, for wisps under a finger; `picker.byEye` by `depth`, for overlapping stars; a rank reading a uniform switches, as the star map's `nearest` does.

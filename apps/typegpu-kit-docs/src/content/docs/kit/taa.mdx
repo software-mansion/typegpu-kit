@@ -76,7 +76,11 @@ final.record(frame, surface.view(frame));
 
 [A finished look for model scenes](/recipes/lit-models/) runs it after a scene lit with shadows and ambient occlusion, before bloom and the final pass.
 
+{/* words: antialiasing, jagged edges, shimmer */}
+
 ## Drawing below the output size
+
+{/* words: upscaling, render scale, super resolution */}
 
 Drawing fewer pixels saves fragment work, and stretching them blurs. Over a jitter cycle TAA samples each output pixel at many positions, so given `size` it resolves a scene drawn at a lower [resolution](/kit/targets/#resolution-scale) up to that size; the edge figure above shows it at two thirds:
 
@@ -111,6 +115,8 @@ These creation options change the resolve shader or history textures, adding no 
 - **Smaller history** `history: 'auto'` halves it with `'rg11b10ufloat-renderable'`, keeping `rgba16float` under `disocclusion`; low `blend` can band gradients.
 
 ## Newly visible surfaces
+
+{/* words: ghosting, smearing, trails behind moving things */}
 
 A foreground object that moves away can leave its colour on the background. With `depth` and a `disocclusion` threshold in normalized depth, such as `0.001`, the resolve drops history whose depth lies further than that outside the range around the pixel, projected through the previous camera if there is one. Jittered edges stay in range and keep their antialiasing; allow for half-float rounding and motion along the view. Within a pixel of a depth edge, the colour clamp limits mixing.
 

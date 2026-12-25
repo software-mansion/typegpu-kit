@@ -44,6 +44,8 @@ glow.record(frame);
 
 Passes and effects keep the handle, such as `screen.hdr`, and read its current texture each frame, so a resize needs no work from you.
 
+{/* words: render target, framebuffer, render texture */}
+
 ## Specs and presets
 
 Each key names a target and gives its **spec**. Two presets cover most scenes:
@@ -82,12 +84,16 @@ const screen = targets.create(root, surface, {
 
 ## Resizing with the surface
 
+{/* words: canvas size, window resize, device pixel ratio */}
+
 A set makes each texture when it is first read. When the source's size has changed, the next read destroys every texture, and each is made again as it is read. A size that changes while a frame records waits for the next one. `screen.fit()` returns `true` once after such a change, for what you rebuild with it.
 
 - The source is any `SizeSource`: a [canvas surface](/kit/web/), a fixed-height getter, or a plain object, which makes a texture of your own to [draw into](/kit/passes/#drawing-into-your-own-texture).
 - `screen.destroy()`, or `using`, destroys the textures.
 
 ## Resolution scale
+
+{/* words: dynamic resolution, render scale, frame budget, slow GPU */}
 
 Draw fewer pixels when the GPU is busy. `resolution` is the fraction of each side to draw, read as each pass opens, and `targets.resolution` adjusts it from [GPU timings](/kit/profiler/#following-gpu-time):
 

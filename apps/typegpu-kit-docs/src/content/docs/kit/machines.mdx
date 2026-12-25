@@ -57,6 +57,8 @@ export const Gait = machines.define('Gait', {
 
 </Rules>
 
+{/* words: state machine, enemy AI, FSM, behaviour */}
+
 ## Every step
 
 A row's machine is a `machines.Row` in the row itself: its state, the steps since it entered and the seed of its rolls, 12 bytes. The function `machines.step(Gait, dt)` returns takes that machine and the events the row received, runs the hooks of the transition it makes and gives back the machine to store. You call it where the row is already loaded, so the horse that moves and the horse that decides are one kernel:
