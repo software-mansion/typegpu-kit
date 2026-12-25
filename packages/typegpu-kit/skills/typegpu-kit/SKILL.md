@@ -54,7 +54,7 @@ Search `docs/` for a word you know from elsewhere, such as skybox or raycast, be
   - Ghost trails behind moving things under `taa`: `disocclusion`, `reactive`; `kit/taa/newly-visible-surfaces.md`.
   - Glow: `bloom`; `kit/finish/how-bloom-blurs.md`. Tone curves, ACES or AgX: `tone`, `finish`; `kit/finish/tone-curves.md`. A grade: `finish` with `grade`; `kit/finish.md`.
   - Auto exposure: `finish.exposure`; `kit/finish/adapting-exposure.md`. Depth of field: `dof`; `kit/dof.md`, `examples/hex-isle/`.
-  - A full-screen effect of your own: `post.create`, `post.sample`, `post.texel`; `kit/post.md`.
+  - An effect of your own, such as motion blur, outlines, sharpening or grain: `post.picture` keeps a picture others read, `post.create` draws where you say, `finish`'s `grade` comes last; `kit/post.md`.
   - A surface's colours or a model's textures: `materials`; `kit/lighting/what-a-surface-is-made-of.md`. Your own lighting model, `octEncode`, `ggx`: `shading`; `kit/shading.md`.
   - A lighting hook for one renderer: `renderer.pipe((cfg) => cfg.with(shading.fog, fog))`; `kit/shading/your-own-shading.md`.
   - Water: `examples/fireworks/lake.ts`.
@@ -134,7 +134,7 @@ frame(frame: Frame) {
 }
 ```
 
-The loop submits once. Modules take the pass, encoder or frame their methods name and never submit. Compile with one `pipelines.compile([...])` list, and free your textures, non-uniform buffers and modules with one `for (const made of [...]) made.destroy()` loop. Cameras, `finish`, `post` and `mipmaps` have no `destroy`: leave uniforms, samplers, bind groups and pipelines to the garbage collector.
+The loop submits once. Modules take the pass, encoder or frame their methods name and never submit. Compile with one `pipelines.compile([...])` list, and free your textures, non-uniform buffers and modules with one `for (const made of [...]) made.destroy()` loop. Cameras, `finish`, `mipmaps` and `post`, but for `post.picture`, have no `destroy`: leave uniforms, samplers, bind groups and pipelines to the garbage collector.
 
 ## Structure your program
 

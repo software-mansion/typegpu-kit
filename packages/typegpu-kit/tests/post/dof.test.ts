@@ -169,8 +169,9 @@ describe('dof', () => {
     await lens.initAsync();
     expect(recording.log.pipelines - pipelines).toBe(4);
     await finishPass.initAsync();
-    const final = recording.log.shaders.find((code) => code.includes('part0_blurred'))!;
-    expect(new Set(final.match(/@group\(\d+\)/g)).size).toBe(4);
+    const final = recording.log.shaders.find((code) => /part\d_blurred/.test(code))!;
+    // The kit's uniforms, and one group for the source, the glow and the lens
+    expect(new Set(final.match(/@group\(\d+\)/g)).size).toBe(2);
     expect(final.match(/: texture_(?:depth_)?2d/g)).toHaveLength(5);
     expect(final.match(/: sampler;/g)).toHaveLength(2);
     expect(final.match(/var<uniform>/g)?.length).toBeLessThanOrEqual(12);

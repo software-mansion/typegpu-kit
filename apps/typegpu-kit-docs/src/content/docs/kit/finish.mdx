@@ -240,7 +240,7 @@ An effect choosing its own samples, such as a blur, takes a [full-screen pass of
 
 <Rules>
 
-- **Recording** `record(frame, view, { timestampWrites, viewport })` times the pass under one [profiler](/kit/profiler/) timer and can draw into a letterbox rectangle, clearing the rest.
+- **Recording** `record(frame, into, { timestampWrites, viewport })` draws into a view or a target's region, times the pass under one [profiler](/kit/profiler/) timer and can draw into a letterbox rectangle, clearing the rest.
 - **Source** A single-sampled, sampled float [target](/kit/targets/) or an effect with an `output`, read fresh on each draw, with one bind group cached per texture. Give `region` to override one drawn below full [resolution](/kit/targets/#resolution-scale). Glow is any `output` with an optional `region`.
 - **Stage order** `beforeTone`, glow, exposure, `tone`, `grade`, vignette, sRGB encoding and dither. Zero settings still cost their work; omit stages with no `glow`, `tone: null`, no `grade` or `encode: false`.
 - **Lifecycle** `finish.create` owns nothing large; only `finish.exposure` and `bloom.create` need `destroy()`. Convert screen-picked sRGB once with `srgbToLinear` from `@typegpu/color`, on the CPU too.

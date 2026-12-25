@@ -194,11 +194,12 @@ describe('regions', () => {
     expect([glow.region.width, glow.region.height]).toEqual([16, 8]);
     expect(recording.log.textures).toBe(textures);
     expect(recording.log.bindGroups).toBe(bindGroups);
-    // The source's and three levels' parts for the bloom, and finish's regions.
-    expect(recording.log.writes.length).toBe(writes + 5);
-
-    // Finish reads its part of the source, and the glow's part of the output.
-    const regions = recording.bytes(recording.log.writes.at(-1)!.buffer);
-    expect([...new Float32Array(regions.slice().buffer)]).toEqual([32, 16, 16, 8]);
+    // The source's and three levels' parts for the bloom, and finish's part of the source and glow.
+    expect(recording.log.writes.length).toBe(writes + 6);
+    const regions = recording.log.writes.slice(-2).map(({ buffer }) => recording.bytes(buffer));
+    expect(regions.map((bytes) => [...new Float32Array(bytes.slice().buffer)])).toEqual([
+      [32, 16],
+      [16, 8],
+    ]);
   });
 });

@@ -107,22 +107,17 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   scene.add(renderer, environment.background(sky));
   light.shadow.add(renderer);
   const air = createAtmosphere(root, view, light, {
-    size,
     source: screen.hdr,
     depth: screen.depth,
+    enabled: () => values.shafts,
   });
-  const picture = {
-    get output() {
-      return values.shafts ? air.screen.hdr.output : screen.hdr.output;
-    },
-  };
   const glow = bloom.create(root, {
-    source: picture,
+    source: air,
     levels: 5,
     enabled: () => values.bloom,
     settings: { threshold: 0.9, spread: 1.1 },
   });
-  const echo = createFeedback(root, size, glow, { source: picture });
+  const echo = createFeedback(root, size, glow, { source: air });
   const signal = createSignal(root, size);
   const processed = finish.create(root, {
     format: surface.format,
@@ -189,7 +184,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
         clean.record(frame, surface.view(frame));
         return;
       }
-      if (values.shafts) air.record(frame);
+      air.record(frame);
       glow.record(frame);
       trail.halfLife = values.feedback ? values.persistence : 0;
       trail.bloom = 0.22;

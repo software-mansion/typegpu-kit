@@ -1,12 +1,4 @@
-import {
-  cameras,
-  shading,
-  targets,
-  type Frame,
-  type Lighting,
-  type SizeSource,
-  post,
-} from '@typegpu/kit';
+import { cameras, post, shading, type Lighting, type targets } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { ordered } from './signal.ts';
 
@@ -14,10 +6,13 @@ export function createAtmosphere(
   root: TgpuRoot,
   view: cameras.View,
   light: Lighting,
-  options: { size: SizeSource; source: post.Rendered; depth: targets.Target<typeof targets.DEPTH> },
+  options: {
+    source: post.Rendered;
+    depth: targets.Target<typeof targets.DEPTH>;
+    enabled: () => boolean;
+  },
 ) {
-  const { size, source, depth } = options;
-  const screen = targets.create(root, size, { hdr: { format: 'rgba16float', sampled: true } });
+  const { source, depth, enabled } = options;
   const fragment = (uv: d.v2f) => {
     'use gpu';
     const dimensions = std.textureDimensions(depth.$);
@@ -51,20 +46,10 @@ export function createAtmosphere(
     const picture = post.sample(uv).xyz;
     return d.vec4f(picture + shafts, 1);
   };
-  const effect = post.create(root, {
+  return post.picture(root, {
     source,
-    format: screen.hdr.format,
+    enabled,
     shared: [depth],
     fragment: tgpu.fn(fragment).pipe(view.inject()).pipe(light.inject()),
   });
-  return {
-    screen,
-    initAsync: effect.initAsync,
-    record(frame: Frame) {
-      effect.record(frame, screen.hdr.view);
-    },
-    destroy() {
-      screen.destroy();
-    },
-  };
 }

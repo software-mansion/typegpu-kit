@@ -1,5 +1,6 @@
 import * as pipelines from '../pipelines.ts';
-import { memo, passInto } from '../memo.ts';
+import { passInto, sizeOf } from '../memo.ts';
+import * as targets from '../targets.ts';
 import {
   type Attachable,
   type FloatTexture,
@@ -14,13 +15,16 @@ import {
   std,
   tgpu,
   type TgpuCommandEncoder,
+  type TgpuFragmentFn,
   type TgpuRenderCommands,
   type TgpuRoot,
   type TgpuTexture,
   type TgpuUniform,
+  type WithBinding,
 } from 'typegpu';
 import { encoderOf, type Frame } from '../frames.ts';
-import type * as profiler from '../profiler.ts';
+import type { Inject } from '../inject.ts';
+import * as profiler from '../profiler.ts';
 import * as bindings from '../bindings.ts';
 
 export type { Rendered, FloatTexture } from '../targets.ts';
@@ -45,12 +49,6 @@ export function sourceOf({
     },
     region,
   };
-}
-
-/** @hidden */
-export function sharedOf(root: TgpuRoot, shared: Options['shared']) {
-  if (!shared || 'inject' in shared) return shared;
-  return shared.length ? bindings.share(root, shared) : undefined;
 }
 
 /**
@@ -82,7 +80,20 @@ export const within = (at: d.v2f, region: d.v2f, size: d.v2f) => {
 };
 
 /** What an effect draws into: a view, or a target, whose `region` it then follows. */
-export type Destination = GPUTextureView | (Attachable & { readonly region?: SizeSource });
+export type Destination = GPUTextureView | Pick<Attachable, 'view' | 'region'>;
+
+/** A rectangle of the output in pixels, from its top-left corner. */
+export interface Viewport {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface RecordOptions extends profiler.Timed {
+  /** Draws into this rectangle, such as a letterbox, and clears the rest. Default all of it. */
+  readonly viewport?: Viewport;
+}
 
 export interface Options {
   /** Supplies the picture read by `sample` and `texel`. */
@@ -108,17 +119,19 @@ export interface Effect extends pipelines.Warmable {
   /** Draws into a render pass you opened. */
   draw(pass: TgpuRenderCommands): void;
   /** Records a pass of its own that draws into a view or a target. */
-  record(target: Frame | TgpuCommandEncoder, into: Destination, options?: profiler.Timed): void;
+  record(target: Frame | TgpuCommandEncoder, into: Destination, options?: RecordOptions): void;
 }
 
-const sourceLayout = /* @__PURE__ */ tgpu.bindGroupLayout({
-  source: { texture: d.texture2d(d.f32) },
-});
+const sourceLayout = /* @__PURE__ */ bindings.layout({ source: { texture: d.texture2d(d.f32) } });
 const outside = (): never => {
-  throw new Error('Unfilled post.sample or post.texel. Use them in the fragment of post.create.');
+  throw new Error(
+    'Unfilled post.sample or post.texel. Use them in the fragment of an effect or the grade of a final pass.',
+  );
 };
+const read = /* @__PURE__ */ tgpu.accessor(d.texture2d(d.f32), outside);
 const active = /* @__PURE__ */ tgpu.accessor(d.vec2f, outside);
-const filtering = /* @__PURE__ */ tgpu.accessor(d.sampler(), outside);
+/** @hidden */
+export const filtering = /* @__PURE__ */ tgpu.accessor(d.sampler(), outside);
 
 /** Samples the active picture with linear filtering, stopping at its edge texels. */
 export const sample = /* @__PURE__ */ tgpu.fn(
@@ -127,13 +140,8 @@ export const sample = /* @__PURE__ */ tgpu.fn(
 )((uv) => {
   'use gpu';
   const part = active.$;
-  const size = d.vec2f(std.textureDimensions(sourceLayout.$.source));
-  return std.textureSampleLevel(
-    sourceLayout.$.source,
-    filtering.$,
-    within((uv * part) / size, part, size),
-    0,
-  );
+  const size = d.vec2f(std.textureDimensions(read.$));
+  return std.textureSampleLevel(read.$, filtering.$, within((uv * part) / size, part, size), 0);
 });
 
 /** Returns one source texel in active picture coordinates. */
@@ -147,10 +155,12 @@ export const texel = /* @__PURE__ */ tgpu.fn(
 
 /**
  * Draws a full-screen triangle. The fragment chooses every tap with `post.sample`.
- * @owns 1 or 2 buffers, a sampler, a pipeline, source bind groups, bindings with shared parts:
- * both passes keep the active size. FXAA also keeps its settings.
- * @allocates on first use and change: bind groups for a new source or shared resources
- * @records one triangle in the caller's pass or a pass on the supplied view
+ * @owns 1 or 2 buffers, a sampler, a pipeline, targets, bindings with shared parts:
+ * every effect keeps the active size, FXAA its settings and `picture` a texture for its result.
+ * @allocates on first use and change: bind groups for a new source or shared resources, and a
+ * picture's texture for a new size
+ * @records one triangle in the caller's pass or a pass on the supplied view, after whatever wrote
+ * the source
  *
  * @returns an effect you draw into a pass or record on a view
  */
@@ -161,64 +171,146 @@ export function create<T>(
   },
 ): Effect;
 export function create(root: TgpuRoot, options: Options): Effect {
-  return effect(root, options);
-}
-
-function effect(root: TgpuRoot, options: Options, encoded = false): Effect {
-  const { format, fragment: pixel, label = 'post' } = options;
-  const source = sourceOf(options);
-  const shared = sharedOf(root, options.shared);
-  const part = root.createUniform(d.vec2f);
-  const sampler = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+  const { fragment: pixel } = options;
   const fragment = tgpu.fragmentFn({ in: { uv: d.vec2f }, out: d.vec4f })(({ uv }) => {
     'use gpu';
     return pixel(uv);
   });
-  const pipeline = (shared ? root.pipe(shared.inject()) : root)
+  return effect(root, { ...options, fragment });
+}
+
+/** What the kit's own effects set beyond `Options`. */
+interface Internals {
+  /** Takes the `uv`, and built-ins its type leaves out. */
+  readonly fragment: TgpuFragmentFn<{ uv: d.Vec2f }, d.Vec4f>;
+  /** Binds these with the source. Default none. */
+  readonly parts?: readonly bindings.Shareable[];
+  readonly fill?: Inject;
+  /** Clears what a viewport leaves. Default transparent. */
+  readonly clear?: GPUColor;
+  /** Runs before each draw. Default nothing. */
+  readonly prepare?: () => void;
+}
+
+/** @hidden */
+export function effect(root: TgpuRoot, options: Omit<Options, 'fragment'> & Internals) {
+  const { format, fragment, shared = [], parts = [], label = 'post', prepare } = options;
+  const source = sourceOf(options);
+  const own = sourceLayout.bind({ source });
+  const listed = 'inject' in shared ? [] : shared;
+  const groups = [bindings.share(root, [own, ...parts, ...listed])];
+  if ('inject' in shared) groups.push(shared);
+  const part = root.createUniform(d.vec2f);
+  const sampler = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+  const shares = groups.reduce<WithBinding>((cfg, group) => cfg.pipe(group.inject()), root);
+  const pipeline = (options.fill ? shares.pipe(options.fill) : shares)
+    .with(read, () => own.$.source)
     .with(active, part)
     .with(filtering, () => sampler.$)
-    .createRenderPipeline({
-      vertex: common.fullScreenTriangle,
-      fragment,
-      targets: { format },
-    })
+    .createRenderPipeline({ vertex: common.fullScreenTriangle, fragment, targets: { format } })
     .$name(label);
-
-  const bound = memo((texture: FloatTexture) => {
-    const { format: stored } = texture.props;
-    if (encoded && stored.endsWith('-srgb')) {
-      throw new Error(
-        `FXAA uses encoded colour to detect edges. Sampling ${stored} decodes that colour. Draw the picture into ${stored.replace('-srgb', '')} instead.`,
-      );
-    }
-    return pipeline.with(root.createBindGroup(sourceLayout, { source: texture }));
-  });
 
   const written: [number, number] = [0, 0];
   const draw = (pass: TgpuRenderCommands) => {
-    const texture = source.output;
-    if (fitRegion(written, texture, source.region)) part.write(written);
-    pass.setPipeline(bound(texture));
-    shared?.bind(pass);
+    if (fitRegion(written, source.output, source.region)) part.write(written);
+    prepare?.();
+    pass.setPipeline(pipeline);
+    for (const group of groups) group.bind(pass);
     pass.draw(3);
   };
-
-  const into = passInto();
+  const into = passInto(options.clear, label);
 
   return {
     initAsync: (compile = pipelines.compile) => compile([pipeline]),
-
     draw,
 
-    record(target, destination, timing) {
+    record(target, destination, recording) {
       const handle = 'view' in destination ? destination : undefined;
       const view = handle?.view ?? (destination as GPUTextureView);
-      const pass = encoderOf(target).beginRenderPass(into(view, timing?.timestampWrites));
-      const region = handle?.region;
-      if (region) pass.setViewport(0, 0, region.width, region.height, 0, 1);
+      const pass = encoderOf(target).beginRenderPass(into(view, recording?.timestampWrites));
+      const region = recording?.viewport ?? handle?.region;
+      if (region) {
+        const { x = 0, y = 0 } = region as Partial<Viewport>;
+        pass.setViewport(x, y, region.width, region.height, 0, 1);
+      }
       draw(pass);
       pass.end();
     },
+  } satisfies Effect;
+}
+
+/** A picture an effect draws into a texture of its own, for the effects after it to read. */
+export interface Picture extends Rendered, pipelines.Warmable, Disposable {
+  /** Provides the picture, or the source while off. */
+  readonly output: FloatTexture;
+  /** Gives the part of `output` that holds the picture. */
+  readonly region: SizeSource;
+  /** Reports whether `record` draws this frame, from the `enabled` option. */
+  readonly enabled: boolean;
+  /** Compiles the pipeline. */
+  initAsync(compile?: pipelines.Compile): Promise<void>;
+  /** Records the pass after whatever wrote the source. Records nothing while off. */
+  record(target: Frame | TgpuCommandEncoder, options?: profiler.Timed): void;
+  /** Destroys the texture. */
+  destroy(): void;
+}
+
+export interface PictureOptions extends Omit<Options, 'format'> {
+  /**
+   * Turns the effect on or off, read at every `record`. While off, `output` is the source. Default
+   * always on.
+   * @cpu
+   */
+  readonly enabled?: () => boolean;
+}
+
+/**
+ * Creates an effect that keeps its picture in an `rgba16float` texture the size of its source, so
+ * bloom, the final pass or another effect takes it as their `source`.
+ *
+ * @returns a picture you record every frame and destroy
+ */
+export function picture<T>(
+  root: TgpuRoot,
+  options: {
+    readonly [K in keyof PictureOptions]: K extends 'source'
+      ? T & RenderedInput<T>
+      : PictureOptions[K];
+  },
+): Picture;
+export function picture(root: TgpuRoot, options: PictureOptions): Picture {
+  const { enabled = () => true } = options;
+  const source = sourceOf(options);
+  const full = sizeOf(source);
+  const held = targets.create(root, full, { picture: targets.HDR });
+  const drawing = create(root, { ...options, format: targets.HDR.format });
+  const into = {
+    get view() {
+      return held.picture.view;
+    },
+    get region() {
+      return source.region ?? full;
+    },
+  };
+  return {
+    get output() {
+      return enabled() ? held.picture.output : source.output;
+    },
+    get region() {
+      return into.region;
+    },
+    get enabled() {
+      return enabled();
+    },
+    initAsync: drawing.initAsync,
+
+    record(target, timing) {
+      if (enabled()) drawing.record(target, into, timing);
+      else if (timing?.timestampWrites) profiler.untimedFrame(target, timing.timestampWrites);
+    },
+
+    destroy: held.destroy,
+    [Symbol.dispose]: held.destroy,
   };
 }
 
@@ -278,6 +370,15 @@ const LUMA = /* @__PURE__ */ d.vec3f(0.299, 0.587, 0.114);
 const lumaAt = (at: d.v2f) => {
   'use gpu';
   return std.dot(sample(at).xyz, LUMA);
+};
+
+/** Returns a texture that sampling leaves as the screen shows it, or throws. */
+const encoded = (texture: FloatTexture) => {
+  const { format } = texture.props;
+  if (!format.endsWith('-srgb')) return texture;
+  throw new Error(
+    `FXAA uses encoded colour to detect edges. Sampling ${format} decodes that colour. Draw the picture into ${format.replace('-srgb', '')} instead.`,
+  );
 };
 
 /**
@@ -391,16 +492,18 @@ export function fxaa(root: TgpuRoot, options: FxaaOptions): Fxaa {
   };
   return {
     settings,
-    ...effect(
-      root,
-      {
-        source: options.source,
-        format,
-        fragment,
-        label: 'fxaa',
-        ...(options.region && { region: options.region }),
+    ...create(root, {
+      source: {
+        get output() {
+          return encoded(options.source.output);
+        },
+        get region() {
+          return options.region ?? options.source.region;
+        },
       },
-      true,
-    ),
+      format,
+      fragment,
+      label: 'fxaa',
+    }),
   };
 }
