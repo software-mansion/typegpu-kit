@@ -119,7 +119,7 @@ With npm or Yarn, use worklets' own [Bundle Mode patches](https://github.com/sof
 
 - `moduleNames` lists every package worklets import from, subpaths included. `relativePaths`, matched after the last `node_modules`, lists the kit and your file of one-line [hosted scene](/kit/native/#hosting-a-scene) worklets; a bare `src` would also forward Reanimated's imports and crash its animations.
 - Import `'react-native-webgpu'` first in `index.ts`, since Bundle Mode's inline requires would otherwise install `navigator.gpu` late.
-- Import kit subpaths, such as `@typegpu/kit/frames`, since Metro keeps every file it reaches; the flat helpers live at `@typegpu/kit/inject` (`byStage`, `unfilled`, `Checked`, `Inject`), `@typegpu/kit/owner` and `@typegpu/kit/memo`.
+- Import kit subpaths, such as `@typegpu/kit/frames`, since Metro keeps every file it reaches; the flat helpers live at `@typegpu/kit/inject` (`byStage`, `unfilled`, `Checked`, `Inject`), `@typegpu/kit/scope` and `@typegpu/kit/memo`.
 
 The [surface page](/kit/web/) draws the first frame on a React Native canvas, and [Platforms](/platforms/) lists requirements.
 
@@ -148,7 +148,7 @@ Each kit minor runs on the TypeGPU range its peer dependencies name. Patch relea
 
 Core protocol declarations are snapshotted in `contract.api.md`:
 
-- [`frames`](/kit/frames/), `Frame`, `LoopFrame`, `Outcome` and `owner`, with the helpers `Inject`, `Injectable`, `byStage`, `unfilled`, `Checked` and `Accept`
+- [`frames`](/kit/frames/), `Frame`, `LoopFrame`, `Outcome` and `scope`, with the helpers `Inject`, `Injectable`, `byStage`, `unfilled`, `Checked` and `Accept`
 - the [drawing contract](/kit/passes/#drawings) of `passes`, including `Pass`, `Drawing`, `Drawn` and `Output`
 - `cameras.View`, `cameras.current`, `cameras.project` and the `Camera` schema, along with `Produces`, `FloatTexture`, `Rendered` and `post.Pixel`
 - `rows.Live`, `rows.Slots`, `rows.List`, `table.Rows`, `Compile` and `Warmable`, the [hosting](/kit/web/#hosting) types `Scene`, `CreateScene` and `Surface`, and the recorder in [`@typegpu/kit/testing`](/kit/testing/)

@@ -8,6 +8,7 @@ import {
   picker,
   profiler,
   readback,
+  scope,
   sorter,
   table,
   targets,
@@ -65,6 +66,17 @@ export const kit: Fixtures = {
         },
       };
     },
+  },
+
+  'kit/scope': {
+    setup: (root) => ({
+      create: (others) => {
+        const its = scope(root);
+        const values = its.createBuffer(d.f32).$usage('storage');
+        others(() => its.unwrap(values));
+        return { frame: () => void its.unwrap(values), destroy: () => its.destroy() };
+      },
+    }),
   },
 
   'kit/cameras': {

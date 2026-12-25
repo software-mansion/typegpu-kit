@@ -115,16 +115,15 @@ it('uploads a radius at flush, without a submit', () => {
 Code that draws to the screen takes a [`Surface`](/kit/web/#drawing-to-it). `offscreenSurface(root, { width, height, format })` backs one with a texture on a recording or real root, so tests run scene frames without a canvas.
 
 ```ts twoslash
-import { frames, type Frame, type Surface } from '@typegpu/kit';
-import type { TgpuRoot } from 'typegpu';
+import { frames, scope, type Frame, type Scope, type Surface } from '@typegpu/kit';
 type Scene = { frame(frame: Frame): void };
-declare function createScene(root: TgpuRoot, surface: Surface): Promise<Scene>;
+declare function createScene(root: Scope, surface: Surface): Promise<Scene>;
 // ---cut---
 import { offscreenSurface, recordingRoot } from '@typegpu/kit/testing';
 
 const { root } = recordingRoot();
 const surface = offscreenSurface(root, { width: 64, height: 36, format: 'bgra8unorm' });
-const scene = await createScene(root, surface);
+const scene = await createScene(scope(root), surface);
 
 frames.create(root, (frame) => scene.frame(frame)).run(0);
 ```
@@ -160,17 +159,16 @@ Node and dawn.node lack `createImageBitmap`, so a [mesh pool](/kit/meshes/#mesh-
 Run a couple of frames so first-use objects exist, then take the counts, run more and compare:
 
 ```ts twoslash title="scene.test.ts"
-import { frames, type Frame, type Surface } from '@typegpu/kit';
+import { frames, scope, type Frame, type Scope, type Surface } from '@typegpu/kit';
 import { offscreenSurface, recordingRoot } from '@typegpu/kit/testing';
-import type { TgpuRoot } from 'typegpu';
 import { expect, it } from 'vitest';
 type Scene = { frame(frame: Frame): void };
-declare function createScene(root: TgpuRoot, surface: Surface): Promise<Scene>;
+declare function createScene(root: Scope, surface: Surface): Promise<Scene>;
 // ---cut---
 it('creates nothing in a steady frame', async () => {
   const { root, log } = recordingRoot();
   const surface = offscreenSurface(root, { width: 64, height: 36, format: 'bgra8unorm' });
-  const scene = await createScene(root, surface);
+  const scene = await createScene(scope(root), surface);
   const loop = frames.create(root, (frame) => scene.frame(frame));
 
   loop.run(0);
@@ -220,18 +218,17 @@ it('frees what it made when destroyed', () => {
 A recording root resolves WGSL without compiling it. `*.test.gpu.ts` tests on dawn.node, with roots from `gpuRoot()` in `@typegpu/kit/testing/dawn`, catch compiler errors and check results:
 
 ```ts twoslash title="compile.test.gpu.ts"
-import { frames, type Frame, type Surface } from '@typegpu/kit';
+import { frames, scope, type Frame, type Scope, type Surface } from '@typegpu/kit';
 import { offscreenSurface } from '@typegpu/kit/testing';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
-import type { TgpuRoot } from 'typegpu';
 import { it } from 'vitest';
 type Scene = { frame(frame: Frame): void };
-declare function createScene(root: TgpuRoot, surface: Surface): Promise<Scene>;
+declare function createScene(root: Scope, surface: Surface): Promise<Scene>;
 // ---cut---
 it('runs the flow field on a real device', async () => {
   const root = await gpuRoot();
   const surface = offscreenSurface(root, { width: 64, height: 36, format: 'bgra8unorm' });
-  const scene = await createScene(root, surface); // Dawn compiles the WGSL here
+  const scene = await createScene(scope(root), surface); // Dawn compiles the WGSL here
 
   frames.create(root, (frame) => scene.frame(frame)).run(0); // and validates the frame here
 }); // fails here on any uncaptured WebGPU error, and destroys the device

@@ -46,23 +46,22 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
 
     **Pass:** [passes.create](/kit/passes/) binds the outputs, clears to `ROOM` and supplies `camera: view` to every shader in the pass.
 
-    **Teardown:** [free the textures and non-uniform buffers the scene makes](/concepts/modules/#freeing-what-a-scene-made) in `destroy()`. Leave uniforms, samplers, bind groups and pipelines to the garbage collector.
+    **Teardown:** the host [frees what the scene makes](/concepts/modules/#freeing-what-a-scene-made) from `root`, its [`Scope`](/kit/pipelines/#scope).
 
     </Deep>
 
-    Each frame eases the camera, fits the targets to the canvas, records the scene pass and draws the final pass onto the canvas. [`pipelines.compile`](/kit/pipelines/) compiles both passes before the first frame, and `view` is returned so `index.ts` can turn the camera.
+    Each frame eases the camera, fits the targets to the canvas, records the scene pass and draws the final pass onto the canvas. [`root.compile`](/kit/pipelines/#scope) compiles both passes before the first frame, and `view` is returned so `index.ts` can turn the camera.
 
     ```ts twoslash title="scene.ts"
     // @filename: ../../packages/typegpu-kit-examples/src/dominoes/scene-tutorial-1.ts
     // ---cut---
-    import { cameras, finish, passes, pipelines, targets, tone } from '@typegpu/kit';
-    import type { Frame, Surface } from '@typegpu/kit';
-    import type { TgpuRoot } from 'typegpu';
+    import { cameras, finish, passes, targets, tone } from '@typegpu/kit';
+    import type { Frame, Scope, Surface } from '@typegpu/kit';
 
     /** Linear colour of the dim room. The floor fades into it. */
     const ROOM = [0.07, 0.05, 0.035] as const;
 
-    export async function createScene(root: TgpuRoot, surface: Surface) {
+    export async function createScene(root: Scope, surface: Surface) {
       const screen = targets.create(root, surface, {
         scene: { format: 'rgba16float', samples: 4 },
         depth: { format: 'depth24plus', samples: 4 },
@@ -93,7 +92,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
         tone: tone.aces,
         settings: { exposure: 0.85, vignette: 0.45 },
       });
-      await pipelines.compile([scene, final]);
+      await root.compile();
 
       return {
         view,
@@ -105,10 +104,6 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
           pass.end();
 
           final.record(frame, surface.view(frame));
-        },
-
-        destroy() {
-          screen.destroy();
         },
       };
     }
@@ -246,7 +241,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
     scene.record(frame);
     ```
 
-    [`skyReflection`](/kit/lighting/#changing-the-light) scales sky reflections on shiny surfaces apart from sky illumination. Compile `light` with the passes, and free `scene`, `floor`, `light` and `pool` in `destroy()`.
+    [`skyReflection`](/kit/lighting/#changing-the-light) scales sky reflections on shiny surfaces apart from sky illumination.
 
     <DominoStage stage="floor">
       Drag to turn the camera. The walnut boards catch the low, warm sun and fade into the dim room.
@@ -300,18 +295,13 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
         ...materials.glossy(PALETTE[1], ROUGHNESS),
       });
       set.flush();
-      return {
-        set,
-        destroy() {
-          set.destroy();
-        },
-      };
+      return { set };
       // ---cut-start---
     }
     // ---cut-end---
     ```
 
-    Create the dominoes from the floor's pool, add `scene.add(dominoes.set.renderer())` after the floor and call `dominoes.destroy()` in `destroy()`.
+    Create the dominoes from the floor's pool and add `scene.add(dominoes.set.renderer())` after the floor.
 
     <DominoStage stage="one">
       Look at the rounded edges of the first domino. Its saffron lacquer has a soft highlight, but
@@ -1092,8 +1082,6 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
     // ---cut-end---
     ```
 
-    `createTopple` also returns `initAsync: (compile = pipelines.compile) => compile([hits, falling, placing, pushing])` and a `destroy()` that frees the picker, the counter and the motion buffer.
-
     The `ghost` coroutine in `scene.ts` plays the run by itself: after a second it projects the first domino with `view.projectAt` and taps there, and once the count holds for 2.5 seconds it calls `rise()`, clears the counter and repeats while the camera circles. A press on the canvas stops it.
 
     The scene exposes `settings.values` (`{ share: 1, sun: 24, auto: true }`), `settings.write(key)`, which moves the sun or rebuilds the layout, and `settings.actions.reset`. `pointing.press` sets `values.auto = false`. Lowering `share` trims the spirals first. The instance set has full capacity, so changing it allocates nothing.
@@ -1161,7 +1149,6 @@ occlusion.record(frame);
 ```
 
 - Give the scene pass `shared: [occlusion]`. It binds the occlusion through a shared layout and dims the pass's ambient light, so pipelines keep working when a resize replaces the texture.
-- Add `prepass` and `occlusion` to `pipelines.compile`, and free `early` and `occlusion` in `destroy()`.
 - The `occlusion` setting [turns it off](/kit/ao/#turning-it-off) through `enabled`, and `view` shows it alone in grey through a second final pass, as in [another target](/kit/finish/#another-target).
 
 ## What's in the example

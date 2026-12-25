@@ -150,7 +150,7 @@ export function examplesReadme() {
   const harness = harnessFiles.map((file) => `\`${file}\``);
   return `# Examples
 
-Each directory holds one example. Its \`scene.ts\` exports \`createScene(root, surface, options?)\`, which builds the example's modules and returns a scene: \`frame(frame)\` records a frame and its optional \`destroy()\` frees its textures, non-uniform buffers and modules. The modules beside it are the example's own.
+Each directory holds one example. Its \`scene.ts\` exports \`createScene(root, surface, options?)\`, which builds the example's modules and returns a scene, whose \`frame(frame)\` records a frame. Its \`root\` is a \`Scope\`, which compiles the scene and frees what it made. The modules beside it are the example's own.
 
 ${harness.slice(0, -1).join(', ')} and ${harness.at(-1)} here, and an example's own \`ui.ts\` and \`assets.ts\`, belong to the docs site's host, which runs every example with its settings panel, buttons and files. They are not part of \`@typegpu/kit\`, and a program of your own needs none of them. The other files here are helpers several examples share.
 

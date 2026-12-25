@@ -98,7 +98,6 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
        targets: { format },
      });
      return {
-       initAsync: () => drawing.initAsync(),
        draw(pass: TgpuRenderCommands) {
          pass.setPipeline(drawing);
          pass.draw(3);
@@ -117,7 +116,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
 
    **`world`** is a [uniform](https://docs.swmansion.com/TypeGPU/fundamentals/buffers/), values shared by every pixel. TypeScript writes it and shaders read `world.$`.
 
-   **Pipelines** pair a vertex and a fragment function. They compile asynchronously, so `createAgar` returns `initAsync` beside `draw`.
+   **Pipelines** pair a vertex and a fragment function. They compile while the scene loads, in its `root.compile()`.
 
    **Linear and sRGB:** shaders mix colours in linear light. `hex` converts sRGB hex values, and `linearToSrgb` encodes the output for the canvas until the final pass takes over in step 8.
 
@@ -128,17 +127,17 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
    ```ts twoslash title="scene.ts"
    // @filename: ../../packages/typegpu-kit-examples/src/slime-mould/scene-tutorial-1.ts
    // ---cut---
-   import type { Frame, Surface } from '@typegpu/kit';
-   import { d, type TgpuRoot } from 'typegpu';
+   import type { Frame, Scope, Surface } from '@typegpu/kit';
+   import { d } from 'typegpu';
    import { createAgar, World } from './agar.ts';
 
-   export async function createScene(root: TgpuRoot, surface: Surface) {
+   export async function createScene(root: Scope, surface: Surface) {
      const world = root.createUniform(World, {
        size: d.vec2f(surface.width, surface.height),
        time: 0,
      });
      const agar = createAgar(root, world, { format: surface.format });
-     await agar.initAsync();
+     await root.compile();
 
      return {
        frame(frame: Frame) {
@@ -152,7 +151,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
    }
    ```
 
-   The scene has nothing to free yet: uniforms and pipelines go to the [garbage collector](/concepts/modules/#freeing-what-a-scene-made). The canvas shows near-black agar darkening toward the edges.
+   `root` is a [`Scope`](/kit/pipelines/#scope), so the host [frees what the scene makes](/concepts/modules/#freeing-what-a-scene-made). The canvas shows near-black agar darkening toward the edges.
 
 2. **Create and move the agents.**
 
@@ -254,7 +253,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
    });
    ```
 
-   Assigning fields on `agent` writes back into the buffer. Wrap both kernels in pipelines, compile them in `initAsync: (compile = pipelines.compile) => compile([scattering, moving])`, and return `scatter(encoder)`, which records its own pass, and `move(pass)`, which dispatches into yours.
+   Assigning fields on `agent` writes back into the buffer. Wrap both kernels in pipelines, and return `scatter(encoder)`, which records its own pass, and `move(pass)`, which dispatches into yours.
 
    One step per frame would run twice as fast at 120 Hz. A [fixed step](/kit/clock/#fixed-step) counts the steps that fit in the elapsed time and carries the rest to the next frame:
 
@@ -262,26 +261,24 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
 
    ```ts twoslash title="scene.ts"
    // @filename: ../../packages/typegpu-kit-examples/src/slime-mould/scene-tutorial-2.ts
-   import { clock, type Frame } from '@typegpu/kit';
+   import { clock, type Frame, type Scope } from '@typegpu/kit';
    import type { TgpuCommandEncoder, TgpuComputePass, TgpuRoot, TgpuUniform } from 'typegpu';
    import type { World } from './agar.ts';
-   declare const root: TgpuRoot, world: TgpuUniform<typeof World>, frame: Frame;
+   declare const root: Scope, world: TgpuUniform<typeof World>, frame: Frame;
    declare function createAgents(
      root: TgpuRoot,
      options: { size: number; capacity: number },
    ): {
-     initAsync(): Promise<unknown>;
      set(values: { count: number; speed: number }): void;
      scatter(encoder: TgpuCommandEncoder): void;
      move(pass: TgpuComputePass): void;
-     destroy(): void;
    };
    // ---cut---
    // Inside createScene
    const STEP = 1 / 60;
    const sim = clock.fixedStep({ step: STEP });
    const agents = createAgents(root, { size: 2048, capacity: 1_000_000 });
-   await agents.initAsync();
+   await root.compile();
    agents.set({ count: 400_000, speed: 1.2 });
    let scattering = true;
 
@@ -343,7 +340,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
    });
    ```
 
-   The texture has a `reading` view to sample and a `writing` view to store a cell. `take` runs one thread per cell in 16 × 16 workgroups. `createTrail` returns `size`, `deposit`, `at`, `initAsync` and `spread(pass)`, which dispatches `Math.ceil(2048 / 16)` groups each way.
+   The texture has a `reading` view to sample and a `writing` view to store a cell. `take` runs one thread per cell in 16 × 16 workgroups. `createTrail` returns `size`, `deposit`, `at` and `spread(pass)`, which dispatches `Math.ceil(2048 / 16)` groups each way.
 
    Pass the trail to `createAgents`, add `deposit: d.f32` to `Physarum`, and end `move` with a drop:
 
@@ -379,7 +376,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
    });
    ```
 
-   The `add` [blend state](/kit/pipelines/#blend-states) adds the colour to the agar. Veins returns `initAsync` and `draw` like agar. Run `trail.spread(pass)` after `agents.move(pass)` and draw the veins after the agar.
+   The `add` [blend state](/kit/pipelines/#blend-states) adds the colour to the agar. Veins returns `draw` like agar. Run `trail.spread(pass)` after `agents.move(pass)` and draw the veins after the agar.
 
    <SlimeStage stage="specks">
      Watch the specks spread from the centre as the 16 384 awake agents walk. Each speck shows only
@@ -483,7 +480,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
    // ---cut-end---
    ```
 
-   Each dispatch sees the previous one's writes. `TRAIL` holds the starting values the controls reuse later. Return `settings: spread` and compile both pipelines in `initAsync`.
+   Each dispatch sees the previous one's writes. `TRAIL` holds the starting values the controls reuse later. Return `settings: spread`.
 
    <SlimeStage stage="spread">
      Watch the trails fade behind the agents. With no steering yet, their walks spread the blob into
@@ -853,16 +850,16 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
 
    ```ts twoslash title="scene.ts"
    // @filename: ../../packages/typegpu-kit-examples/src/slime-mould/scene-tutorial-4.ts
-   import { pipelines, targets, type Frame, type Surface } from '@typegpu/kit';
+   import { targets, type Frame, type Scope, type Surface } from '@typegpu/kit';
    import { bloom, finish } from '@typegpu/kit';
-   import { d, type TgpuRoot, type TgpuUniform } from 'typegpu';
+   import { d, type TgpuUniform } from 'typegpu';
    import type { World } from './agar.ts';
    import type { createAgar } from './agar.ts';
    import type { createAgents } from './agents.ts';
    import type { Oats } from './oats.ts';
    import type { Trail } from './trail.ts';
    import type { createVeins } from './veins.ts';
-   declare const root: TgpuRoot, surface: Surface, world: TgpuUniform<typeof World>, frame: Frame;
+   declare const root: Scope, surface: Surface, world: TgpuUniform<typeof World>, frame: Frame;
    declare const agar: ReturnType<typeof createAgar>, oats: Oats, trail: Trail;
    declare const agents: ReturnType<typeof createAgents>, veins: ReturnType<typeof createVeins>;
    // ---cut---
@@ -877,7 +874,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
      glow,
      settings: { glowIntensity: 0.2, vignette: 0.3 },
    });
-   await pipelines.compile([agar, oats, trail, agents, veins, glow, final]);
+   await root.compile();
 
    // Inside frame
    if (screen.fit()) world.patch({ size: d.vec2f(screen.width, screen.height) });
@@ -888,20 +885,9 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
 
    glow.record(frame);
    final.record(frame, surface.view(frame));
-
-   // In the returned scene
-   // ---cut-start---
-   const scene = {
-     // ---cut-end---
-     destroy() {
-       for (const made of [screen, oats, trail, agents, glow]) made.destroy();
-     },
-     // ---cut-start---
-   };
-   // ---cut-end---
    ```
 
-   `final.record` opens, draws and ends its own pass on the canvas. On resize, `screen.fit()` rebuilds the target and returns `true`. [`pipelines.compile`](/kit/pipelines/) compiles all seven helpers in parallel before the first frame. A `glow` slider patches `final.settings` with `glowIntensity: 0.2 * values.glow`.
+   `final.record` opens, draws and ends its own pass on the canvas. On resize, `screen.fit()` rebuilds the target and returns `true`. `root.compile()` compiles every pipeline before the first frame. A `glow` slider patches `final.settings` with `glowIntensity: 0.2 * values.glow`.
 
    <Hidden card="slime-mould">
      <ExampleFigure
