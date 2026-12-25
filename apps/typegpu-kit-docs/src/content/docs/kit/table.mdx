@@ -208,7 +208,24 @@ const defecting = root.createComputePipeline({ compute: defect });
 
 ### Writing device fields
 
-Kernels write through `enemy.device` and read through getters. Device rows bind read-write in compute and read-only in render pipelines, where writing fails with `readonly buffers cannot be mutated`. Host rows are read-only everywhere.
+Kernels read through getters and write through `enemy.device`, whose row is a reference: assign its fields, as the whole row can't be.
+
+```ts twoslash
+import { d, type TgpuRoot } from 'typegpu';
+import { rows, table } from '@typegpu/kit';
+declare const root: TgpuRoot;
+const Enemy = table.define('Enemy', { device: { position: d.vec3f, velocity: d.vec3f } });
+declare const enemies: table.Table<typeof Enemy>;
+const enemy = enemies.gpu;
+// ---cut---
+const walking = rows.each(root, enemies.live(), (i) => {
+  'use gpu';
+  const row = enemy.device.$[i];
+  row.position += row.velocity * (1 / 60);
+});
+```
+
+Device rows bind read-write in compute and read-only in render pipelines, where writing fails with `readonly buffers cannot be mutated`. Host rows are read-only everywhere.
 
 ### Reading neighbours while writing them
 

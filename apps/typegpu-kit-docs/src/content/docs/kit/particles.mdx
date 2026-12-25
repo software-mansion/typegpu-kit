@@ -73,7 +73,51 @@ frames.animate(
 
 ## The pool
 
+{/* words: custom particle shader, mesh particles, own particle pipeline */}
+
 `particles.create` makes the pool and its drawing. To draw only some of the particles, or some another way, list them from `sparks.live()` with [`draws: [particles.QUAD]`](/kit/lists/) and draw the group with `particles.sprites(root, sparks, { draws })`, which takes its own `place` and `shade`.
+
+A drawing of your own reads the pool. This one draws each spark as a small box, from a list with the box as its draw:
+
+```ts twoslash
+import { d, type TgpuRoot } from 'typegpu';
+import { cameras, lists, passes, type Frame, type Particles } from '@typegpu/kit';
+import { meshes } from '@typegpu/kit/geometry';
+declare const root: TgpuRoot, scene: passes.Pass, frame: Frame, sparks: Particles;
+// ---cut---
+const box = meshes.unindexed(meshes.box());
+const boxes = lists.create(root, sparks.live(), { draws: [box] });
+const [shown] = boxes.groups;
+const Chip = d.struct({ position: d.vec4f, normal: d.vec3f, color: d.vec3f });
+
+const chips = passes.drawing({
+  Vertex: Chip,
+  at: (vertexIndex, instanceIndex) => {
+    'use gpu';
+    const spark = sparks.drawnParticle(shown.slot(instanceIndex));
+    const corner = box.vertexAt(vertexIndex);
+    return Chip({
+      position: cameras.toClip(spark.position + corner.position * spark.size),
+      normal: corner.normal,
+      color: spark.color.rgb,
+    });
+  },
+  pixelOf: (chip) => {
+    'use gpu';
+    return d.vec4f(chip.color * (chip.normal.y * 0.5 + 0.5), 1);
+  },
+  draw: (pass) => shown.draw(pass),
+});
+scene.add(chips);
+
+// Each frame, after `spawn` and the steps
+const pass = frame.encoder.beginComputePass();
+sparks.compact(pass, 0); // sets how far `drawnParticle` moves ahead
+boxes.compact(pass);
+pass.end();
+```
+
+For quads, `sparks.listed` is such a group already, filled by `sparks.compact`.
 
 <ParticleRing />
 

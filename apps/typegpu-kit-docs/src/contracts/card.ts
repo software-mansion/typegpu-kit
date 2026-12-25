@@ -135,7 +135,7 @@ const aliases = (contract: ModuleContract) =>
   );
 
 /** Past this many characters, a type taken by position hides the call it is in. */
-const LONG = 60;
+const LONG = 80;
 
 /** A call as a declaration writes it: `poses.create(root, skin: SkinData, { capacity }): Poses`. */
 const callOf = (line: Call) =>

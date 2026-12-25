@@ -268,33 +268,49 @@ const orb: passes.Drawing = (pass) => {
 };
 ```
 
-A pipeline of your own takes `...pass.state` and returns `color`, `motion` and the outputs by name. Return it from such a function to draw it in the pass:
+A pipeline of your own takes `...pass.state` and returns `color`, `motion` and the outputs by name, and `pass.inject()` fills the camera and what you piped into the pass. This flare faces the camera and adds its light:
 
 ```ts twoslash
-import { common, d, tgpu, type TgpuRoot } from 'typegpu';
-import { passes, pipelines, type Surface } from '@typegpu/kit';
-declare const root: TgpuRoot, surface: Surface;
+import { d, std, tgpu, type TgpuRoot } from 'typegpu';
+import { cameras, passes, pipelines } from '@typegpu/kit';
+declare const root: TgpuRoot, scene: passes.Pass;
 // ---cut---
-const gradient = tgpu.fragmentFn({ in: { uv: d.vec2f }, out: { color: d.vec4f } })(({ uv }) => {
+const vertex = tgpu.vertexFn({
+  in: { vertexIndex: d.builtin.vertexIndex },
+  out: { position: d.builtin.position, local: d.vec2f },
+})(({ vertexIndex }) => {
   'use gpu';
-  return { color: d.vec4f(uv, 0, 1) };
+  const local = d.vec2f(d.f32(vertexIndex & 1), d.f32(vertexIndex >>> 1)) * 2 - 1;
+  const eye = cameras.current.$;
+  return { position: cameras.toClip(eye.right * local.x + eye.up * local.y), local };
 });
-const own: passes.Drawing = (pass) => {
+const fragment = tgpu.fragmentFn({ in: { local: d.vec2f }, out: { color: d.vec4f } })(({
+  local,
+}) => {
+  'use gpu';
+  return { color: d.vec4f(1, 0.6, 0.2, 0) * std.saturate(1 - std.length(local)) };
+});
+
+const flare: passes.Drawing = (pass) => {
+  const { targets = {}, depthStencil, ...state } = pass.state;
   const pipeline = root.pipe(pass.inject()).createRenderPipeline({
-    vertex: common.fullScreenTriangle,
-    fragment: gradient,
-    ...pass.state,
+    vertex,
+    fragment,
+    ...state,
+    targets: { ...targets, color: { ...targets.color!, blend: pipelines.blend.add } },
+    ...(depthStencil && { depthStencil: { ...depthStencil, depthWriteEnabled: false } }),
+    primitive: { topology: 'triangle-strip' },
   });
   return {
     draw(into) {
       into.setPipeline(pipeline);
-      into.draw(3);
+      into.draw(4);
     },
+    // `compile` takes TypeGPU's pipelines as they are
     initAsync: (compile = pipelines.compile) => compile([pipeline]),
   };
 };
-const scene = passes.create(root, { color: surface });
-scene.add(own);
+scene.add(flare);
 ```
 
 The other way round, `scene.draw(pass, drawing)` draws a kit drawing in a render pass or bundle you opened yourself, on targets of the same formats and samples.

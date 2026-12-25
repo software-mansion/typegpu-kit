@@ -339,7 +339,34 @@ In shaders, `instances.rotate(q, v)` rotates `v` by a unit quaternion and `insta
 
 #### Moved by your kernels
 
-With `transform: 'device'`, the transform joins the kind's `device` fields. A kernel over the live rows, [`rows.each(root, school.live(), move)`](/kit/rows/), reads the set's `gpu` getters and writes `school.gpu.device.$[i]`. `add` uploads the initial row, and a CPU write to a device field overwrites the kernel's at the next `flush`. Add [`history`](#motion) for motion.
+With `transform: 'device'`, the transform joins the kind's `device` fields, which a kernel over the [live rows](/kit/rows/) moves:
+
+```ts twoslash
+import { d, std, type TgpuRoot } from 'typegpu';
+import { instances, rows, type Frame, type meshPool } from '@typegpu/kit';
+declare const root: TgpuRoot, pool: meshPool.MeshPool, frame: Frame;
+// ---cut---
+const Drone = instances.define('Drone', {
+  device: { velocity: d.vec3f },
+  transform: 'device',
+});
+const drones = instances.create(root, pool, { kind: Drone, capacity: 4096 });
+const drone = drones.gpu;
+
+const flying = rows.each(root, drones.live(), (i) => {
+  'use gpu';
+  const row = drone.device.$[i]; // a reference: write its fields, never the whole row
+  row.position += row.velocity * (1 / 60);
+  row.rotation = instances.toward(std.normalize(row.velocity));
+});
+
+// Each step, before the passes that draw them
+const pass = frame.encoder.beginComputePass();
+flying.dispatch(pass);
+pass.end();
+```
+
+`add` uploads the initial row, and a CPU write to a device field overwrites the kernel's at the next upload. Add [`history`](#motion) for motion.
 
 #### Placed from your own data
 
