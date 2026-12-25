@@ -12,6 +12,8 @@ import {
 import * as pipelines from '../pipelines.ts';
 
 const WORKGROUP = 256;
+/** Holds the first list of a run of active ones, which a dispatch makes along y. */
+const Run = /* @__PURE__ */ tgpu.bindGroupLayout({ first: { uniform: d.u32 } }).$name('run');
 /** Words that hold one bit per row of a block. */
 const WORDS = WORKGROUP / 32;
 
@@ -51,7 +53,7 @@ export interface Culling {
 /**
  * Creates two kernels that keep the rows `seen` accepts, whatever draws them. The first marks and
  * counts them by block and group. The second places each after the ones before it, so the order
- * stays the listing's. Both make every active list in one dispatch, along y.
+ * stays the listing's. Both make a run of active lists in one dispatch, along y.
  */
 export function createCulling(root: TgpuRoot, cfg: WithBinding, options: CullingOptions): Culling {
   const { capacity, groups, lists, listed, groupOf, seen, found, active } = options;
@@ -65,8 +67,6 @@ export function createCulling(root: TgpuRoot, cfg: WithBinding, options: Culling
           marks: d.arrayOf(d.u32, blocks * WORDS * lists),
           sums: d.arrayOf(d.u32, blocks * lists),
           counts: d.arrayOf(d.atomic(d.u32), groups * lists),
-          /** Lists the active lists. */
-          order: d.arrayOf(d.u32, lists),
         })
         .$name('Scratch'),
     )
@@ -79,9 +79,9 @@ export function createCulling(root: TgpuRoot, cfg: WithBinding, options: Culling
 
   const scratch = scratchBuffer.as('mutable');
   const visible = visibleBuffer.as('mutable');
-  const orderAt = d.memoryLayoutOf(scratchBuffer.dataType, (each) => each.order).offset;
-  const order = new Uint32Array(lists);
-  const written = new Uint32Array(lists).fill(0xffffffff);
+  const runs = Array.from({ length: lists }, (_, first) =>
+    root.createBindGroup(Run, { first: root.createBuffer(d.u32, first).$usage('uniform') }),
+  );
 
   const seenInBlock = tgpu.workgroupVar(d.arrayOf(d.atomic(d.u32), WORDS));
   const seenOfGroup = tgpu.workgroupVar(d.arrayOf(d.atomic(d.u32), groups));
@@ -95,7 +95,7 @@ export function createCulling(root: TgpuRoot, cfg: WithBinding, options: Culling
 
   const mark = tgpu.computeFn({ workgroupSize: [WORKGROUP], in: builtins })(({ gid, lid, wid }) => {
     'use gpu';
-    const list = scratch.$.order[gid.y];
+    const list = Run.$.first + gid.y;
     const t = gid.x;
     if (t < listed.$[0]) {
       const slot = listed.$[t + 1];
@@ -127,7 +127,7 @@ export function createCulling(root: TgpuRoot, cfg: WithBinding, options: Culling
     wid,
   }) => {
     'use gpu';
-    const list = scratch.$.order[gid.y];
+    const list = Run.$.first + gid.y;
     let earlier = d.u32(0);
     for (let block = lid; block < wid.x; block += WORKGROUP) {
       earlier += scratch.$.sums[list * blocks + block];
@@ -156,28 +156,23 @@ export function createCulling(root: TgpuRoot, cfg: WithBinding, options: Culling
 
   const marking = cfg.createComputePipeline({ compute: mark }).$name('mark');
   const placing = cfg.createComputePipeline({ compute: place }).$name('place');
-  const { queue } = root.device;
 
   return {
     visible: visibleBuffer,
 
     record(pass, rows) {
       if (rows === 0) return;
-      let count = 0;
-      let same = true;
-      for (let k = 0; k < lists; k++) {
-        if (!active(k)) continue;
-        same &&= written[count] === k;
-        written[count] = k;
-        order[count++] = k;
-      }
-      if (count === 0) return;
-      if (!same) queue.writeBuffer(root.unwrap(scratchBuffer), orderAt, order, 0, count);
       const across = Math.ceil(rows / WORKGROUP);
-      pass.setPipeline(marking);
-      pass.dispatchWorkgroups(across, count);
-      pass.setPipeline(placing);
-      pass.dispatchWorkgroups(across, count);
+      for (const kernel of [marking, placing]) {
+        pass.setPipeline(kernel);
+        for (let k = 0; k < lists; k++) {
+          if (!active(k)) continue;
+          const first = k;
+          while (k + 1 < lists && active(k + 1)) k++;
+          pass.setBindGroup(Run, runs[first]);
+          pass.dispatchWorkgroups(across, k + 1 - first);
+        }
+      }
     },
 
     initAsync: (compile = pipelines.compile) => compile([marking, placing]),

@@ -30,7 +30,7 @@ it('lists the rows each active list takes in order, by group, frame after frame'
   /** Where each list's rows of a group start and how many there are. */
   const spans = root.createBuffer(d.arrayOf(d.vec2u, GROUPS * LISTS)).$usage('storage');
   const span = spans.as('mutable');
-  let skipped = 1;
+  let on: number[] = [];
   const culling = createCulling(root, root, {
     capacity: CAPACITY,
     groups: GROUPS,
@@ -45,13 +45,14 @@ it('lists the rows each active list takes in order, by group, frame after frame'
       'use gpu';
       span.$[list * GROUPS + group] = d.vec2u(first, count);
     },
-    active: (list) => list !== skipped,
+    active: (list) => on.includes(list),
   });
 
-  const frame = async () => {
+  /** Submits a frame that culls each of `records` in turn, and reads what every list holds. */
+  const frame = async (...records: number[][]) => {
     const encoder = root.createCommandEncoder();
     const pass = encoder.beginComputePass();
-    culling.record(pass, FIRST.length + SECOND.length);
+    for (on of records) culling.record(pass, FIRST.length + SECOND.length);
     pass.end();
     encoder.submit();
     const [visible, found] = await Promise.all([culling.visible.read(), spans.read()]);
@@ -65,8 +66,9 @@ it('lists the rows each active list takes in order, by group, frame after frame'
 
   const listOf = (list: number) =>
     [FIRST, [], SECOND].map((rows: number[]) => rows.filter(SEEN[list]!));
-  for (let i = 0; i < 2; i++) expect(await frame()).toEqual([listOf(0), [[], [], []], listOf(2)]);
-  skipped = -1;
-  expect(await frame()).toEqual([listOf(0), listOf(1), listOf(2)]);
+  const none = [[], [], []];
+  expect(await frame([0], [2])).toEqual([listOf(0), none, listOf(2)]);
+  expect(await frame([0, 2])).toEqual([listOf(0), none, listOf(2)]);
+  expect(await frame([0, 1, 2])).toEqual([listOf(0), listOf(1), listOf(2)]);
   root.destroy();
 });

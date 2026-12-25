@@ -8,15 +8,16 @@
  * @binds 1 uniform: the pool's materials, in the vertex and fragment stages
  * @binds 1 uniform: a masked or textured mesh's texture settings, in the fragment stage
  * @binds 1 storage: a renderer's vertex stage, the live rows or a culling renderer's visible rows
- * @binds 2 storage, 1 uniform: a culling renderer's marking kernel, where `place`, `bounds` and
- * `distance` run: the live rows, its scratch and the pool's materials
+ * @binds 2 storage, 2 uniform: a culling renderer's marking kernel, where `place`, `bounds` and
+ * `distance` run: the live rows, its scratch, the pool's materials and the first layer it lists
  * @requires indirect-first-instance option `cull: true` draws indirectly; without the feature it
  * warns and draws every instance at its nearest level
- * @owns a table, a buffer, culling buffers, culling pipelines: the rows and the live ones by model;
- * and for each pass a renderer is added to, its pipelines, colour, with a depth pipeline before it
- * with `prepass`, or depth alone, and with `cull` 3 buffers and 2 kernels
+ * @owns a table, a buffer, culling buffers, culling pipelines, culling bind groups: the rows and the
+ * live ones by model; and for each pass a renderer is added to, its pipelines, colour, with a depth
+ * pipeline before it with `prepass`, or depth alone, and with `cull` 3 buffers, 2 kernels, and a
+ * uniform and bind group per layer
  * @records what each pass built of a renderer, in that pass, after uploading what changed. With
- * `cull` it has a `prepare`, which dispatches two kernels before
+ * `cull` it has a `prepare`, which dispatches two kernels before, once per run of active layers
  */
 
 import * as cameras from '../cameras.ts';
@@ -853,7 +854,7 @@ export function create<K extends AnyKind = Plain, const H extends boolean = fals
   const orderAt = new Uint32Array(capacity);
   let changed = false;
   let warned = false;
-  const cullings: Pick<Culling, 'destroy'>[] = [];
+  const cullings = new Set<Pick<Culling, 'destroy'>>();
 
   const flush = (target?: Frame | TgpuCommandEncoder) => {
     rows.flush(target);
@@ -986,7 +987,7 @@ export function create<K extends AnyKind = Plain, const H extends boolean = fals
         drawBuffer.destroy();
       },
     };
-    cullings.push(made);
+    cullings.add(made);
     return made;
   };
 
@@ -1035,17 +1036,17 @@ export function create<K extends AnyKind = Plain, const H extends boolean = fals
       // A shadow's camera is the light's, which can't measure how far a viewer stands
       const picks = cull === true && (!pass.biased || viewer !== undefined);
       if (cull) levelsOf(pass.layers, picks);
-      let culled: ReturnType<typeof cullingOf> | undefined;
+      const culled: ReturnType<typeof cullingOf>[] = [];
       /**
        * The lists, built once the pool has its models, whose levels size them. A level added later
        * takes new ones, and new pipelines to read them, and the frame may still use the old.
        */
       const lists = () => {
-        if (cull && !culled?.fits()) {
-          culled = cullingOf(pass, picks);
+        if (cull && !culled.at(-1)?.fits()) {
+          culled.push(cullingOf(pass, picks));
           pipelinesOf = pipelinesFor();
         }
-        return culled;
+        return culled.at(-1);
       };
 
       /** Fills the reading of a mesh's look, shared by every pipeline that draws it. */
@@ -1197,7 +1198,12 @@ export function create<K extends AnyKind = Plain, const H extends boolean = fals
           await compile(culling ? [...made, culling] : [...made]);
         },
 
-        destroy: () => culled?.destroy(),
+        destroy() {
+          for (const each of culled) {
+            cullings.delete(each);
+            each.destroy();
+          }
+        },
       };
     };
 
