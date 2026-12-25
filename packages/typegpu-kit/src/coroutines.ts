@@ -134,7 +134,7 @@ export function create(): Coroutines {
       passed += dt;
       const ended = passed >= wait.seconds - ROUNDING;
       wait.each?.(ended ? 1 : passed / wait.seconds);
-      if (ended) passed = wait.seconds > 0 ? passed - wait.seconds : 0;
+      if (ended) passed = wait.seconds > 0 ? Math.max(0, passed - wait.seconds) : 0;
       return ended && !done;
     };
 

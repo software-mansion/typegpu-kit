@@ -64,6 +64,12 @@ describe('coroutines', () => {
     for (let i = 0; i < 6; i++) scheduler.run(0.2);
     [0.3, 0.7, 1, 2, 2].forEach((t, i) => expect(seen[i]).toBeCloseTo(t));
     expect(seen).toHaveLength(5);
+
+    // Frame times that sum to a hair under the wait before it
+    seen.length = 0;
+    scheduler.start(ramps());
+    for (let i = 0; i < 40; i++) scheduler.run(1 / 120);
+    expect(Math.min(...seen)).toBe(0);
   });
 
   it('waits on conditions, promises and other coroutines, and hands results back', async () => {
