@@ -458,6 +458,8 @@ const seeds = (count: number) =>
   });
 /** Looks for what stands before the sun at this many places. */
 const LOOKS = 12;
+/** Keeps a surface that leaves a cascade's depth just before the map's empty texels, which are 1. */
+const LAST = 0.9999;
 
 /**
  * Makes a `sunShadow` hook whose edges are sharp where a shadow starts and soften with the distance
@@ -494,8 +496,8 @@ export const softSun = (angle: number, samples = 24): SunShadowHook => {
       const uv = std.saturate(middle + looks.$[i] * widest * across);
       const at = std.min(std.floor(uv * size), size - 1);
       const off = ((at + 0.5) / size - middle) / across;
-      const ahead =
-        clip.z + std.dot(slope, off) - std.textureLoad(shadowDepth.$, d.vec2i(at), index, 0);
+      const own = std.min(clip.z + std.dot(slope, off), LAST);
+      const ahead = own - std.textureLoad(shadowDepth.$, d.vec2i(at), index, 0);
       if (ahead > 0) {
         before += ahead;
         blocked += 1;
@@ -508,7 +510,7 @@ export const softSun = (angle: number, samples = 24): SunShadowHook => {
     let lit = d.f32(0);
     for (let i = d.u32(0); i < samples; i++) {
       const uv = std.saturate(middle + places.$[i] * radius * across);
-      const depth = clip.z + std.dot(slope, (uv - middle) / across);
+      const depth = std.min(clip.z + std.dot(slope, (uv - middle) / across), LAST);
       lit += std.textureSampleCompareLevel(shadowDepth.$, shadowSampler.$, uv, index, depth);
     }
     return lit / samples;
