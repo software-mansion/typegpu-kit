@@ -40,7 +40,8 @@ Search `docs/` for a word you know from elsewhere, such as skybox or raycast, be
   - An encoder you own, without `frames.create`: `frames.manual()`; `kit/frames/an-encoder-you-own.md`.
   - Pause, step, or cap the frame rate with `maxRate` on `frames.animate` or a host: `kit/frames/running-the-loop.md`.
 - Look
-  - Sun shadows, near and far with `cascades`: `lighting` with `shadow`; `kit/lighting/shadows.md`, `kit/lighting/cascades-fitted-to-the-view.md`. For a pipeline without a lighting: `lighting.sunShadow`; `kit/lighting/your-own-sun-shadow.md`.
+  - Sun shadows, near and far with `cascades`: `lighting` with `shadow`; `kit/lighting/shadows.md`, `kit/lighting/cascades-fitted-to-the-view.md`.
+  - Shadow edges that soften with distance: `shading.softSun`. A sun shadow for a pipeline without a lighting: `lighting.sunShadow`; `kit/lighting/your-own-sun-shadow.md`.
   - Lamps from a table: `lighting.points` in `lights`; `kit/lighting/point-lights.md`, `examples/night-market/`. Their shadows: `lighting.pointShadow`; `kit/lighting/point-and-spot-shadows.md`.
   - Lamps in a shader of your own, without a lighting: `lighting.points`; `kit/lighting/lamps-in-a-shader-without-a-lighting.md`.
   - Many small lights: the `candidates` of `lighting.points`; `kit/lighting/only-the-lights-that-reach.md`, `recipes/dark-scenes.md`. A still lamp's shadow, kept: `redraw`; `kit/lighting/caching-still-shadows.md`.

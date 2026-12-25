@@ -199,6 +199,21 @@ scene.record(frame);
 
 The map covers a square `extent` units wide around `center`, and surfaces outside it are lit. A wider square spreads each texel over more ground, so keep it small, or give a large world an `eye` for [cascades](#cascades-fitted-to-the-view). `await light.initAsync()` compiles the casters, and `light.destroy()` frees the maps.
 
+A real sun is a disc, so a shadow is sharp at a chair's feet and soft under its back. `shading.softSun(angle)` shades edges that way, with `angle` how wide the sun looks in radians:
+
+```ts twoslash
+import type { TgpuRoot } from 'typegpu';
+import { lighting, shading } from '@typegpu/kit';
+declare const root: TgpuRoot;
+// ---cut---
+const light = lighting.create(root, {
+  shadow: { extent: 9 },
+  shading: { sunShadow: shading.softSun(0.05) },
+});
+```
+
+{/* words: PCSS, percentage-closer soft shadows, contact hardening, penumbra */}
+
 ## Going deeper
 
 <Deep title="Your own shading" tag="customizing">

@@ -713,3 +713,59 @@ it('lights and shadows a kernel that has no lighting, from a sun and two tables 
   ]);
   root.destroy();
 });
+
+it('softens the sun shadow by how far off what casts it is, in a map of either kind', async () => {
+  const root = await gpuRoot();
+  const view = fromAbove(root);
+  // Edges at x = 1 of tiles 1 and 3 above the ground, under a sun 0.1 rad wide
+  for (const height of [1, 3]) {
+    for (const sun of [
+      lighting.sunShadow(root, { extent: 8, size: 512 }),
+      lighting.sunShadow(root, { size: 1024, eye: view, cascades: 2, far: 30 }),
+    ]) {
+      sun.aim([0, 1, 0]);
+      const tile = passes.drawing({
+        Vertex: Corner,
+        at: (vertex: number) => {
+          'use gpu';
+          const corner = corners.$[vertex];
+          return Corner({
+            position: cameras.current.$.viewProjection * d.vec4f(corner.x, height, corner.y, 1),
+          });
+        },
+        draw: (pass) => pass.draw(6),
+      });
+      sun.add(tile);
+
+      const half = height * 0.05;
+      const places = [0.5, 1 - half * 1.5, 1 - half / 2, 1, 1 + half / 2, 1 + half * 1.5, 1.9];
+      const at = root.createReadonly(
+        d.arrayOf(d.vec3f, places.length),
+        places.map((x) => d.vec3f(x, 0, 0)),
+      );
+      const out = root.createMutable(d.arrayOf(d.f32, places.length));
+      const soft = shading.softSun(0.1);
+      const kernel = tgpu.computeFn({
+        workgroupSize: [1],
+        in: { gid: d.builtin.globalInvocationId },
+      })(({ gid }) => {
+        'use gpu';
+        out.$[gid.x] = soft(shading.pointAt(at.$[gid.x], d.vec3f(0, 1, 0)));
+      });
+      const pipeline = root
+        .pipe(view.inject())
+        .pipe(sun.inject())
+        .createComputePipeline({ compute: kernel });
+      dispatchOnce(root, pipeline, places.length, (frame) => sun.record(frame));
+
+      const [under, inside, darker, middle, lighter, outside, open] = await out.read();
+      expect([under, inside, outside, open]).toEqual([0, 0, 1, 1]);
+      expect(darker).toBeGreaterThan(0.05);
+      expect(darker).toBeLessThan(0.35);
+      expect(middle).toBeCloseTo(0.5, 0);
+      expect(lighter).toBeGreaterThan(0.65);
+      expect(lighter).toBeLessThan(0.95);
+    }
+  }
+  root.destroy();
+});

@@ -17,6 +17,7 @@ import {
   pcf,
   pointShadowing,
   shadowDepth,
+  shadowSampler,
   shadowShape,
   shadowView,
 } from './shared.ts';
@@ -446,6 +447,72 @@ export const cascadeShadowed = (point: Point, index: number) => {
 export const sunShadowed = (point: Point) => {
   'use gpu';
   return cascadeShadowed(point, cascadeOf(point).index);
+};
+
+/** Points of a disc of radius 1, spread evenly as a sunflower's seeds, from its middle outwards. */
+const seeds = (count: number) =>
+  Array.from({ length: count }, (_, i) => {
+    const out = Math.sqrt((i + 0.5) / count);
+    return d.vec2f(Math.cos(i * 2.399963) * out, Math.sin(i * 2.399963) * out);
+  });
+/** Looks for what stands before the sun at this many places. */
+const LOOKS = 12;
+
+/**
+ * Makes a `sunShadow` hook whose edges are sharp where a shadow starts and soften with the distance
+ * from what casts it, as under a real sun. It reads the shadow's own map and works in cascades. An
+ * edge spans at most `samples` texels of the map, which keeps it free of steps without noise.
+ *
+ * @param angle how wide the sun looks, in radians. Earth's is 0.009, and 0.03 to 0.1 shows more
+ * @param samples comparisons for a point near a shadow's edge, and so the widest edge in texels
+ * @returns the hook, for a lighting's `shading.sunShadow`
+ */
+export const softSun = (angle: number, samples = 24): SunShadowHook => {
+  const looks = tgpu.const(d.arrayOf(d.vec2f, LOOKS), seeds(LOOKS));
+  const places = tgpu.const(d.arrayOf(d.vec2f, samples), seeds(samples));
+  const furthest = samples / 2;
+  const softShadowed = (point: Point) => {
+    'use gpu';
+    const index = cascadeOf(point).index;
+    if (shadowShape.$ === null || index < 0) return d.f32(1);
+    const cascade = shadowView.$.cascades[index];
+    const lifted = point.position + point.normal * (cascade.texel * shadowShape.$.lift);
+    const clip = (shadowView.$.light * d.vec4f(lifted, 1)).xyz * cascade.scale + cascade.offset;
+    const middle = clip.xy * d.vec2f(0.5, -0.5) + 0.5;
+    // Turns world units across the sun into the map's, and its depth along the point's own surface
+    const across = d.vec2f(0.5, -0.5) * cascade.scale.xy;
+    const normal = (shadowView.$.light * d.vec4f(point.normal, 0)).xyz;
+    const slope = normal.xy * (-cascade.scale.z / std.max(normal.z, 0.1));
+
+    const size = d.vec2f(std.textureDimensions(shadowDepth.$));
+    const widest = std.min((clip.z / -cascade.scale.z) * (angle / 2), cascade.texel * furthest);
+    let blocked = d.f32(0);
+    let before = d.f32(0);
+    for (let i = d.u32(0); i < LOOKS; i++) {
+      // Measured at the texel's middle, so a slope never shades itself
+      const uv = std.saturate(middle + looks.$[i] * widest * across);
+      const at = std.min(std.floor(uv * size), size - 1);
+      const off = ((at + 0.5) / size - middle) / across;
+      const ahead =
+        clip.z + std.dot(slope, off) - std.textureLoad(shadowDepth.$, d.vec2i(at), index, 0);
+      if (ahead > 0) {
+        before += ahead;
+        blocked += 1;
+      }
+    }
+    if (blocked === 0) return d.f32(1);
+
+    const apart = before / blocked / -cascade.scale.z;
+    const radius = std.clamp(apart * (angle / 2), cascade.texel, cascade.texel * furthest);
+    let lit = d.f32(0);
+    for (let i = d.u32(0); i < samples; i++) {
+      const uv = std.saturate(middle + places.$[i] * radius * across);
+      const depth = clip.z + std.dot(slope, (uv - middle) / across);
+      lit += std.textureSampleCompareLevel(shadowDepth.$, shadowSampler.$, uv, index, depth);
+    }
+    return lit / samples;
+  };
+  return softShadowed;
 };
 
 /**
