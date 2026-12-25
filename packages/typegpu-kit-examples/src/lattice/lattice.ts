@@ -1,4 +1,4 @@
-import { cameras, history, passes } from '@typegpu/kit';
+import { cameras, history, passes, type Frame } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 
@@ -81,19 +81,21 @@ const pixelOf = (corner: Point) => {
  * evaluation reads the last-frame angle.
  */
 export function createLattice(root: TgpuRoot) {
-  const turned = history.create(root, d.f32, { usage: 'uniform' });
+  const now = root.createUniform(d.f32);
+  const before = root.createUniform(d.f32);
+  let shown = 0;
   const drawing: passes.Drawing<typeof Corner, Lit> = {
     Vertex: Corner,
     at,
     pixelOf,
     color: passes.shaded,
     primitive: { cullMode: 'back' },
-    inject: () => (cfg) => cfg.with(turn, turned.reading),
+    inject: () => (cfg) => cfg.with(turn, history.temporal(now, before)),
     draw: (pass) => pass.draw(beam.vertexCount, BEAMS),
   };
   const plain: passes.Drawing<typeof Corner, Lit> = {
     ...drawing,
-    inject: () => (cfg) => cfg.with(turn, turned.current.as('uniform')),
+    inject: () => (cfg) => cfg.with(turn, now),
   };
 
   return {
@@ -103,7 +105,17 @@ export function createLattice(root: TgpuRoot) {
      * motion.
      */
     plain,
-    turned,
-    destroy: () => turned.destroy(),
+    /** Turns the lattice to `angle` this frame. */
+    turn(angle: number, frame: Frame) {
+      now.write(angle);
+      before.write(shown);
+      frame.onSettle((outcome) => {
+        if (outcome === 'submitted') shown = angle;
+      });
+    },
+    destroy() {
+      now.buffer.destroy();
+      before.buffer.destroy();
+    },
   };
 }

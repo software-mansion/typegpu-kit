@@ -79,18 +79,19 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
   };
 
   const listOf = (name: string, alive: (i: number) => boolean) =>
-    lists.create(root, {
-      capacity: CELLS,
-      draws: draws.slice(0, GROUNDS.length),
-      span: cells,
-      group: (i) => {
-        'use gpu';
-        const look = LOOKS.$[shown.$[i].look & 255];
-        return std.select(look.x, look.z, (shown.$[i].look & PAVED) !== 0);
+    lists.create(
+      root,
+      { capacity: CELLS, span: cells, alive },
+      {
+        draws: draws.slice(0, GROUNDS.length),
+        group: (i) => {
+          'use gpu';
+          const look = LOOKS.$[shown.$[i].look & 255];
+          return std.select(look.x, look.z, (shown.$[i].look & PAVED) !== 0);
+        },
+        label: `ground ${name}`,
       },
-      alive,
-      label: `ground ${name}`,
-    });
+    );
   const visible = listOf('shown', (i) => {
     'use gpu';
     const cell = grid.cellAt(i);
@@ -103,20 +104,19 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
     const steep = relief.steepIn(grid.cellAt(i)) > 0.15;
     return (h.look & 255) !== 0 || h.height > 0.02 || display.flipAt(i).x !== 0 || steep;
   });
-  const raised = lists.create(root, {
-    capacity: CELLS,
-    draws: [draws[MESHES.indexOf('deck')]],
-    span: cells,
-    alive: (i) => {
-      'use gpu';
-      return shown.$[i].height > 0 || display.flipAt(i).x !== 0;
-    },
-    label: 'decks',
-  });
+  const lifted = (i: number) => {
+    'use gpu';
+    return shown.$[i].height > 0 || display.flipAt(i).x !== 0;
+  };
+  const raised = lists.create(
+    root,
+    { capacity: CELLS, span: cells, alive: lifted },
+    { draws: [draws[MESHES.indexOf('deck')]], label: 'decks' },
+  );
 
   const tilesOf = (
     label: string,
-    listed: lists.Lists,
+    listed: lists.Lists<lists.Draws>,
   ): passes.Drawing<typeof TileCorner, d.Infer<typeof Seen>> => ({
     ...drawnFrom(pool),
     label,
@@ -196,7 +196,7 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
       return Seen({ color: d.vec4f(std.mix(light, d.vec3f(1.6), ring), 1) });
     },
     draw(pass) {
-      for (let group = 0; group < GROUNDS.length; group++) listed.draw(pass, group);
+      for (let group = 0; group < GROUNDS.length; group++) listed.group(group).draw(pass);
     },
   });
 
@@ -252,7 +252,7 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
         color: d.vec4f(lit(color, 0.8, c.world, c.normal, d.f32(1)) + shine * dusk.$, 1),
       });
     },
-    draw: (pass) => raised.draw(pass, 0),
+    draw: (pass) => raised.group(0).draw(pass),
   };
 
   return {

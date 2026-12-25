@@ -5,7 +5,7 @@ import { checkDispatch } from './dispatchLimit.ts';
 import type { Inject } from './inject.ts';
 import * as pipelines from './pipelines.ts';
 import { create as createReadback, type Readback } from './readback.ts';
-import type { Live } from './table.ts';
+import type { Live } from './rows.ts';
 import type { SizeSource } from './targets.ts';
 
 /** Marks a pick that found no candidate, as returned by `found`. */

@@ -25,7 +25,8 @@ import * as passes from '../passes.ts';
 
 import { encoderOf, type Frame } from '../frames.ts';
 import { unfilled, type Inject } from '../inject.ts';
-import type { AnyTableDef, List, Props, RowOf, Rows } from '../table.ts';
+import type { List } from '../rows.ts';
+import type { AnyTableDef, Props, RowOf, Rows } from '../table.ts';
 import type { Draws } from '../lists.ts';
 import {
   d,

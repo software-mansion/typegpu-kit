@@ -1,10 +1,10 @@
 import * as grid from '@typegpu/kit/grid';
 import { srgbToLinear } from '@typegpu/color';
-import { instances, materials, meshPool, pipelines } from '@typegpu/kit';
+import { instances, materials, meshPool, pipelines, rows } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
 import { randf } from '@typegpu/noise';
 import { random } from 'math/random';
-import { d, std, tgpu, type TgpuComputePass, type TgpuRoot, type TgpuUniform } from 'typegpu';
+import { d, std, type TgpuComputePass, type TgpuRoot, type TgpuUniform } from 'typegpu';
 import type { Food } from './food.ts';
 import { TANK, type Water } from './water.ts';
 
@@ -98,7 +98,6 @@ const CRUISE = 0.5;
 /** Maximum fractional variation from a species' top speed. */
 const VARIETY = 0.15;
 
-const WORKGROUP = 64;
 const TAU = Math.PI * 2;
 
 /** Sorted snapshot of fish positions and velocities. Steering reads it while fish move. */
@@ -197,8 +196,7 @@ export function createSchool(root: TgpuRoot, options: SchoolOptions) {
 
   const fish = school.gpu;
   const pellet = options.food.table.gpu;
-  const cells = grid.create(root, {
-    ...school.live(),
+  const cells = grid.create(root, school.live(), {
     low: LOW,
     size: TANK,
     sight: SIGHT,
@@ -214,14 +212,8 @@ export function createSchool(root: TgpuRoot, options: SchoolOptions) {
     },
   });
 
-  const steerKernel = tgpu.computeFn({
-    workgroupSize: [WORKGROUP],
-    in: { gid: d.builtin.globalInvocationId },
-  })(({ gid }) => {
+  const steer = rows.each(root, school.live(), (i) => {
     'use gpu';
-    const i = gid.x;
-    if (!fish.alive(i)) return;
-
     const position = fish.position(i);
     const velocity = fish.velocity(i);
     const species = fish.mesh(i);
@@ -293,14 +285,13 @@ export function createSchool(root: TgpuRoot, options: SchoolOptions) {
     moved.rotation = instances.toward(moved.velocity);
   });
 
-  const steerPipeline = root.createComputePipeline({ compute: steerKernel });
 
   return {
     settings,
 
     renderer: school.renderer().pipe(water.inject()),
     flush: school.flush,
-    initAsync: () => pipelines.compile([cells, steerPipeline]),
+    initAsync: () => pipelines.compile([cells, steer]),
 
     /** Adds every species' fish at random through the tank, each heading its own way. */
     populate() {
@@ -332,10 +323,8 @@ export function createSchool(root: TgpuRoot, options: SchoolOptions) {
     },
 
     step(pass: TgpuComputePass) {
-      const workgroups = Math.ceil(school.span / WORKGROUP);
       cells.sort(pass);
-      pass.setPipeline(steerPipeline);
-      pass.dispatchWorkgroups(workgroups);
+      steer.dispatch(pass);
     },
 
     destroy() {

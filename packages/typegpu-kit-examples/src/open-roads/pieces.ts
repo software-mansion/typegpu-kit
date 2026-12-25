@@ -56,7 +56,7 @@ interface Kind {
 
 interface Source {
   readonly label: string;
-  readonly lists: lists.Scan;
+  readonly lists: lists.Lists<lists.Draws>;
   readonly from: TgpuBuffer<d.WgslArray<typeof Piece>> & StorageFlag;
   readonly start: number;
   readonly draw: (pass: TgpuRenderCommands) => void;
@@ -116,7 +116,7 @@ export function createPieces(root: TgpuRoot, options: PiecesOptions) {
     const listed = from.as('readonly');
     const base = modelOf(names[0]);
     const groups = names.length * (far ? 2 : 1);
-    const groupFn = tgpu
+    const group = tgpu
       .fn(
         [d.u32],
         d.u32,
@@ -128,25 +128,23 @@ export function createPieces(root: TgpuRoot, options: PiecesOptions) {
         return row.model - base + std.select(d.u32(0), names.length, coarse);
       })
       .pipe(camera.inject());
-    const listedRows = lists.create(root, {
-      capacity: from.dataType.elementCount,
-      draws: draws.slice(start, start + groups),
-      span,
-      group: groupFn,
-      alive: (i) => {
-        'use gpu';
-        const row = listed.$[i];
-        return row.model < NOTHING && (!cull || seen(row.position));
-      },
-      label,
-    });
+    const alive = (i: number) => {
+      'use gpu';
+      const row = listed.$[i];
+      return row.model < NOTHING && (!cull || seen(row.position));
+    };
+    const listedRows = lists.create(
+      root,
+      { capacity: from.dataType.elementCount, span, alive },
+      { draws: draws.slice(start, start + groups), group, label },
+    );
     return {
       label,
       lists: listedRows,
       from,
       start,
       draw(pass) {
-        for (let group = 0; group < groups; group++) listedRows.draw(pass, group);
+        for (let g = 0; g < groups; g++) listedRows.group(g).draw(pass);
       },
     };
   };

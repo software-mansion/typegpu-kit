@@ -7,6 +7,7 @@ import {
   materials,
   meshPool,
   picker,
+  rows,
   shading,
   type SizeSource,
 } from '@typegpu/kit';
@@ -30,7 +31,6 @@ import {
 
 /** `Circuit.around` of a body that circles only the sun. */
 const NONE = 0xffffffff;
-const WORKGROUP = 64;
 /** The sun, the planets in order, then the Moon. */
 const BODIES = PLANETS.length + 2;
 /** Points round each orbit's closed path. */
@@ -316,19 +316,13 @@ export function createPlanets(root: TgpuRoot, view: OrbitCamera, size: SizeSourc
     return d.vec3f(std.cos(angle), 0, -std.sin(angle)) * orbit.radius;
   };
 
-  const move = tgpu.computeFn({
-    workgroupSize: [WORKGROUP],
-    in: { gid: d.builtin.globalInvocationId },
-  })(({ gid }) => {
+  const move = rows.each(root.pipe(inject), { capacity: BODIES }, (i) => {
     'use gpu';
-    const i = gid.x;
-    if (i >= BODIES) return;
     const orbit = Circuit(orbits.$[i]);
     let position = circle(orbit, time.$);
     if (orbit.around !== NONE) position += circle(Circuit(orbits.$[orbit.around]), time.$);
     bodies.$[i] = Body({ position, spin: orbit.spin * time.$ });
   });
-  const moving = root.pipe(inject).createComputePipeline({ compute: move });
 
   const picks = picker.create(root, {
     camera: view,
@@ -395,7 +389,7 @@ export function createPlanets(root: TgpuRoot, view: OrbitCamera, size: SizeSourc
     /** Picks the planet nearest a point in points, which reaches the CPU a frame or more later. */
     picks,
     inject: () => inject,
-    initAsync: () => pipelines.compile([moving, picks]),
+    initAsync: () => pipelines.compile([move, picks]),
 
     /**
      * Clears the orbit paths from round `planet`'s band and its details, `width` world units wide
@@ -412,8 +406,7 @@ export function createPlanets(root: TgpuRoot, view: OrbitCamera, size: SizeSourc
     /** Moves every body to `seconds` of simulated time. */
     move(pass: TgpuComputePass, seconds: number) {
       time.write(seconds);
-      pass.setPipeline(moving);
-      pass.dispatchWorkgroups(Math.ceil(BODIES / WORKGROUP));
+      move.dispatch(pass);
     },
 
     destroy() {

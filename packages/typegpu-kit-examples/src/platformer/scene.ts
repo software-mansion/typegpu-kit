@@ -149,8 +149,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       art.fit();
       sheet.fit();
 
-      coins.table.flush();
-      critters.table.flush();
 
       const compute = frame.encoder.beginComputePass();
       game.update(frame, compute);

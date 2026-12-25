@@ -5,13 +5,14 @@ import {
   Particle,
   passes,
   pipelines,
+  rows,
   table,
   type Particles,
 } from '@typegpu/kit';
 import type { Injectable } from '@typegpu/kit/inject';
 import { randf } from '@typegpu/noise';
 import { sdDisk, sdRoundedBox2d } from '@typegpu/sdf';
-import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+import { d, std, type TgpuRoot } from 'typegpu';
 import { avatar } from './avatar.ts';
 import { DUST } from './effects.ts';
 import { HALF } from './hero.ts';
@@ -34,8 +35,6 @@ const Critter = table.define('Critter', {
     squashedAt: d.f32,
   },
 });
-
-const WORKGROUP = 64;
 
 /** Seconds a squashed critter stays flat before it goes. */
 const VANISH = 0.5;
@@ -128,7 +127,7 @@ export function createCritters(root: TgpuRoot, options: CrittersOptions) {
     capacity,
     defaults: { heading: 1, squashedAt: -1 },
   });
-  const live = lists.create(root, { ...critters.live(), draws: [quad] });
+  const live = lists.create(root, critters.live(), { draws: [quad] });
   const critter = critters.gpu;
 
   // Read contacts every frame to minimise stomp-bounce latency
@@ -154,14 +153,8 @@ export function createCritters(root: TgpuRoot, options: CrittersOptions) {
     }
   };
 
-  const stepKernel = tgpu.computeFn({
-    workgroupSize: [WORKGROUP],
-    in: { gid: d.builtin.globalInvocationId },
-  })(({ gid }) => {
+  const stepping = rows.each(root.pipe(options.avatar.inject()), critters.live(), (i) => {
     'use gpu';
-    const i = gid.x;
-    if (!critter.alive(i)) return;
-
     const row = critter.device.$[i];
     if (row.squashedAt >= 0) return;
 
@@ -245,12 +238,8 @@ export function createCritters(root: TgpuRoot, options: CrittersOptions) {
     },
 
     color: passes.shaded,
-    draw: (pass) => live.draw(pass, 0),
+    draw: (pass) => live.group(0).draw(pass),
   };
-
-  const stepPipeline = root
-    .pipe(options.avatar.inject())
-    .createComputePipeline({ compute: stepKernel });
 
   return {
     table: critters,
@@ -259,7 +248,7 @@ export function createCritters(root: TgpuRoot, options: CrittersOptions) {
     contacts,
 
     drawing,
-    initAsync: () => pipelines.compile([live, stepPipeline]),
+    initAsync: () => pipelines.compile([live, stepping]),
 
     reset(level: Level) {
       critters.clear();
@@ -268,14 +257,7 @@ export function createCritters(root: TgpuRoot, options: CrittersOptions) {
       });
     },
 
-    /** Records one step after `table.flush()`. */
-    step(pass: TgpuComputePass) {
-      const workgroups = Math.ceil(critters.span / WORKGROUP);
-      if (workgroups > 0) {
-        pass.setPipeline(stepPipeline);
-        pass.dispatchWorkgroups(workgroups);
-      }
-    },
+    step: stepping.dispatch,
 
     destroy() {
       critters.destroy();

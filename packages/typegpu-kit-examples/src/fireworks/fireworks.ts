@@ -3,6 +3,7 @@ import {
   Particle,
   particles,
   pipelines,
+  rows,
   shading,
   trails,
   type Frame,
@@ -12,8 +13,6 @@ import type { Inject } from '@typegpu/kit/inject';
 import { perlin2d, randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 
-const WORKGROUP = 64;
-const workgroups = (span: number) => Math.ceil(span / WORKGROUP);
 const GRAVITY = 9.81;
 /** Hertz of the glitter on crackle stars and flashes. */
 const GLITTER_HZ = 17;
@@ -504,22 +503,18 @@ export function createFireworks(
     }),
   });
 
-  const followStars = tgpu.computeFn({
-    workgroupSize: [WORKGROUP],
-    in: { id: d.builtin.globalInvocationId },
-  })(({ id }) => {
+  const followStars = rows.each(root, { capacity: capacity.stars }, (i) => {
     'use gpu';
-    if (id.x >= stars.span) return;
     // Empty a dead star's streak so its points stop drawing
-    if (!stars.alive(id.x)) {
-      streaks.reset(id.x);
+    if (!stars.alive(i)) {
+      streaks.reset(i);
       return;
     }
-    const star = stars.particle(id.x);
+    const star = stars.particle(i);
     const traits = traitsOf.$[star.pattern];
     // Reset the streak on birth because the slot may retain an earlier star's points
-    if (star.steps === 1) streaks.reset(id.x);
-    if (star.steps % traits.every === 0 || star.steps === 1) streaks.push(id.x, star.position);
+    if (star.steps === 1) streaks.reset(i);
+    if (star.steps % traits.every === 0 || star.steps === 1) streaks.push(i, star.position);
 
     randf.seed3(d.vec3f(star.position.xy, star.age + star.seed));
     if (randf.sample() < traits.sheds) {
@@ -528,21 +523,14 @@ export function createFireworks(
     }
   });
 
-  const followShells = tgpu.computeFn({
-    workgroupSize: [WORKGROUP],
-    in: { id: d.builtin.globalInvocationId },
-  })(({ id }) => {
+  const followShells = rows.each(root, shells.live(), (i) => {
     'use gpu';
-    if (id.x >= shells.span) return;
-    if (!shells.alive(id.x)) return;
-    const shell = shells.particle(id.x);
-    tails.push(id.x, shell.position);
+    const shell = shells.particle(i);
+    tails.push(i, shell.position);
     randf.seed3(d.vec3f(shell.position.xz, shell.age + shell.seed));
     if (randf.sample() < SHELL_SHEDS) shed(shell.position, shell.velocity * -1, EMBER_GOLD);
   });
 
-  const starsFollowed = root.createComputePipeline({ compute: followStars });
-  const shellsFollowed = root.createComputePipeline({ compute: followShells });
 
   const owned = [shells, stars, embers, smoke];
 
@@ -580,16 +568,14 @@ export function createFireworks(
         flashing.step(pass);
         smoke.step(pass);
         embers.step(pass);
-        pass.setPipeline(starsFollowed);
-        pass.dispatchWorkgroups(workgroups(stars.span));
-        pass.setPipeline(shellsFollowed);
-        pass.dispatchWorkgroups(workgroups(shells.span));
+        followStars.dispatch(pass);
+        followShells.dispatch(pass);
       }
       for (const system of owned) system.compact(pass, ahead);
       flashing.compact(pass, ahead);
     },
     initAsync: () =>
-      pipelines.compile([shells, stars, embers, smoke, starsFollowed, shellsFollowed]),
+      pipelines.compile([shells, stars, embers, smoke, followStars, followShells]),
     destroy() {
       for (const system of owned) system.destroy();
       streaks.destroy();

@@ -384,7 +384,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     const frame = warmup.begin(warm, now);
     const warming = frame.encoder.beginComputePass();
     for (let i = 0; i < PREWARM_CHUNK; i++) {
-      herd.step(warming, frame);
+      herd.step(warming);
       dust.step(warming);
     }
     dust.compact(warming, 0);
@@ -413,7 +413,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       const compute = frame.encoder.beginComputePass();
       dust.spawn(compute, frame);
       for (let i = 0; i < steps; i++) {
-        herd.step(compute, frame);
+        herd.step(compute);
         dust.step(compute);
       }
       dust.compact(compute, sim.ahead);

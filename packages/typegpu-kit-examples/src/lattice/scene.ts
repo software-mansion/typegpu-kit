@@ -223,10 +223,8 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       view.update(frame.dt);
       screen.fit();
 
-      if (values.speed !== 0) {
-        turned += frame.dt * values.speed;
-        lattice.turned.write(turned);
-      }
+      turned += frame.dt * values.speed;
+      lattice.turn(turned, frame);
 
       const compute = frame.encoder.beginComputePass();
       embers.spawn(compute, frame);
@@ -234,7 +232,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       embers.compact(compute, sim.ahead);
       compute.end();
 
-      lattice.turned.record(frame);
       const pass = scene.begin(frame);
       if (values.beams) beams[values.turn].draw(pass);
       if (values.sky) skyDrawn.draw(pass);

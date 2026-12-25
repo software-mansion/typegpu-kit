@@ -1,45 +1,14 @@
 /**
- * Defines states and transitions for machines that run on the CPU or for each table row on the
- * GPU.
+ * Defines states and transitions for machines that run on the CPU or for each row on the GPU, where
+ * a row keeps its machine in a field of its own.
  *
  * @module
- * @injects definition its definition's rows, events and starts, for guards, hooks and code written
- * over any rows of the definition; each set's `gpu` members carry its own
- * @binds 1 storage: `state(i)`, the rows
- * @binds 1 storage, 1 uniform: `since(i)`, the rows and the step's length
- * @binds 1 storage: `send`, the events kernels send
- * @binds 1 storage: `start`, the starts kernels make
- * @binds 2 storage: `lists` slot and count, the source slots and indirect arguments
- * @owns 3 to 5 buffers, a uniform, a pipeline, lists with `lists`: the rows, the CPU's starts
- * and events, the events kernels send when the definition has any, the starts kernels make with
- * `kernelStarts`, the ticks that seed rolls, the step's length, the step and, with `lists`, the
- * rows in those states
- * @records `step(pass, frame)` at each fixed step. The first step on an encoder uploads queued
- * starts and events with `queue.writeBuffer`. Call `flush(frame)` to upload them before a read.
- * Dispatch work over `lists` after the step whose lists it reads.
+ * @binds what the guards and hooks read
+ * @owns nothing: the rows are yours
+ * @records nothing: call `step`'s function from a kernel that visits the rows, such as `rows.each`
  */
 
-import {
-  d,
-  std,
-  tgpu,
-  type StorageFlag,
-  type TgpuAccessor,
-  type TgpuBuffer,
-  type TgpuComputePass,
-  type TgpuGenericFn,
-  type TgpuMutableAccessor,
-  type TgpuRoot,
-  type TgpuSlot,
-} from 'typegpu';
-import { randf } from '@typegpu/noise';
-import * as pipelines from './pipelines.ts';
-import { checkDispatch } from './dispatchLimit.ts';
-import { unfilled, type Inject } from './inject.ts';
-import * as frames from './frames.ts';
-import * as lists from './lists.ts';
-import { memo } from './memo.ts';
-import type { Live } from './table.ts';
+import { d, tgpu } from 'typegpu';
 import { named } from './named.ts';
 
 declare const stateBrand: unique symbol;
@@ -106,11 +75,7 @@ const RESERVED = [
   'names',
   'events',
   'nameOf',
-  'state',
-  'since',
-  'send',
-  'start',
-  'roll',
+  'on',
   '~parts',
 ] as const;
 type Reserved = (typeof RESERVED)[number];
@@ -121,17 +86,12 @@ const numeric = (name: string) => String(Number(name)) === name;
 const ENTERS = 1;
 const ENTERS_LATER = 2;
 
-/** Reserves one bit per event in a `u32`, leaving one bit for starts. */
+/** Reserves one bit per event in a `u32`. */
 const MAX_EVENTS = 31;
-const START = 0x80000000;
 /** Reports that no transition matched, distinct from a transition back to the same state. */
-export const NONE = 0xffffffff;
-const MAX_CAPACITY = 2 ** 24;
-/** Wrapping below 2^24 keeps the tick and slot exactly representable as `f32` seeds. */
-const TICKS = 0xffffff;
-const WORKGROUP = 64;
-/** Live lists hold at most this many groups. */
-const LISTS = 256;
+const NONE = 0xffffffff;
+/** The age of a row whose next step enters its state. */
+const ENTERING = 0xffffffff;
 /**
  * Allows rounding error in sums of CPU step durations when comparing against `after`, in seconds.
  */
@@ -155,63 +115,29 @@ interface Compiled {
   readonly rolls: boolean;
 }
 
-const rowSchema = () => d.struct({ state: d.u32, age: d.u32 });
-type RowSchema = ReturnType<typeof rowSchema>;
+/**
+ * Holds one row's machine: its state, the steps since it entered and the seed of its rolls. Put it
+ * in the row's struct. A zeroed one is in the first state, without having run its `enter`.
+ */
+export const Row = d.struct({ state: d.u32, age: d.u32, seed: d.u32 }).$name('Machine');
+export type Row = d.Infer<typeof Row>;
 
-interface Parts {
-  readonly states: readonly Compiled[];
-  readonly row: RowSchema;
-  readonly rows: TgpuAccessor<d.WgslArray<RowSchema>>;
-  readonly inbox: TgpuMutableAccessor<d.WgslArray<d.Atomic<d.U32>>>;
-  readonly starts: TgpuMutableAccessor<d.WgslArray<d.Atomic<d.U32>>>;
-  readonly ticks: TgpuMutableAccessor<d.WgslArray<d.U32>>;
-  readonly roller: TgpuSlot<(i: number, tick: number) => number>;
-  readonly dt: TgpuAccessor<d.F32>;
-}
-
-/** Provides state names and shader functions shared by every definition. */
+/** Provides state names and event bits shared by every definition. */
 export interface Members<N extends string, K extends string, E extends string> {
   /** Labels types and WGSL. It is not a lookup key. */
   readonly name: N;
   /** Lists states in order. Each state's index is its number. Machines start in the first state. */
   readonly names: readonly K[];
-  /** Lists events in order. Each event's bit is its index. */
+  /** Lists events in order. */
   readonly events: readonly E[];
   /** Returns a state name for labels and logs. */
   nameOf(state: State<N, K>): K;
-  /**
-   * Reads the state of row `i` in a shader written over any rows of the definition, such as a
-   * guard. A `machines.create`'s `gpu.state` reads its own rows.
-   */
-  readonly state: TgpuGenericFn<(i: number) => State<N, K>>;
-  /** Reads the time spent in the current state by row `i`, in seconds measured as whole steps. */
-  readonly since: TgpuGenericFn<(i: number) => number>;
-  /** Sends events to row `i` for its next step. Available only in compute shaders. */
-  readonly send: { readonly [P in E]: TgpuGenericFn<(i: number) => void> };
-  /**
-   * Starts row `i` in `state` at its next step, which runs `enter` and drops the row's events.
-   * Available only in compute shaders, for rows created with `kernelStarts`.
-   */
-  readonly start: TgpuGenericFn<(i: number, state: State<N, K>) => void>;
-  /**
-   * Draws a fresh number in [0, 1) for row `i` using the rows' `roll` function. Available in step
-   * guards, hooks and `after` functions. The step calls `after` functions every time. To keep a
-   * random duration, draw it in `enter` and store it.
-   */
-  readonly roll: TgpuGenericFn<(i: number) => number>;
-  readonly '~parts': Parts;
+  /** Gives each event's bit, for the `events` a GPU step takes, as in `Gait.on.startle`. */
+  readonly on: { readonly [P in E]: number };
+  readonly '~parts': readonly Compiled[];
 }
 
-/**
- * Gives a definition's shader members bound to one set of machine rows: `state`, `since`, `send`
- * and `start`, which read those rows in any pipeline without a fill.
- */
-type GpuMembers<N extends string, K extends string, E extends string> = Pick<
-  Members<N, K, E>,
-  'state' | 'since' | 'send' | 'start'
->;
-
-/** Defines states, transitions and shader functions that read machine rows. Needs no root. */
+/** Defines states and transitions. Needs no root. */
 export type Definition<N extends string, K extends string, E extends string> = Members<N, K, E> & {
   readonly [P in K]: State<N, P>;
 };
@@ -256,7 +182,7 @@ function fillShares(next: readonly Edge[], dt: number, bounds: Float64Array) {
 
 /**
  * Declares states, ordered transitions and events for a state machine. Each state can run hooks
- * when entered or left. Use `run` on the CPU with plain functions, or `create` on the GPU with
+ * when entered or left. Use `run` on the CPU with plain functions, or `step` on the GPU with
  * shader functions that take row slots. Needs no root, so define it where the resources its hooks
  * read live.
  *
@@ -264,11 +190,11 @@ function fillShares(next: readonly Edge[], dt: number, bounds: Float64Array) {
  * key. Throws for undeclared transition targets or events, invalid delays, chances or rates,
  * chances that sum above 1, or a transition with both a chance and a rate. Also throws for missing
  * states, duplicate events, more than 31 events, numeric state names or reserved names such as
- * `state` and `__proto__`.
+ * `on` and `__proto__`.
  *
  * @param name a label for types and WGSL
  * @param spec the events, then the states; machines start in the first
- * @returns a definition that `run` runs on the CPU and `create` runs per row on the GPU
+ * @returns a definition that `run` runs on the CPU and `step` runs per row on the GPU
  */
 export function define<const N extends string, K extends string, const E extends string = never>(
   name: N,
@@ -355,72 +281,6 @@ export function define<const N extends string, K extends string, const E extends
     return { enter, exit, next: edges, rolls: edges.some((edge) => edge.rolled) };
   });
 
-  const row = rowSchema().$name(`${name}Row`);
-  const rows = tgpu
-    .accessor(
-      d.arrayOf(row),
-      unfilled(`\`${name}\`'s rows`, 'states', `a \`machines.create\` of \`${name}\``),
-    )
-    .$name(`${name}_rows`);
-  const inbox = tgpu
-    .mutableAccessor(
-      d.arrayOf(d.atomic(d.u32)),
-      unfilled(`\`${name}\`'s events`, 'states', `a \`machines.create\` of \`${name}\``),
-    )
-    .$name(`${name}_inbox`);
-  const dt = tgpu
-    .accessor(
-      d.f32,
-      unfilled(`\`${name}\`'s step`, 'states', `a \`machines.create\` of \`${name}\``),
-    )
-    .$name(`${name}_dt`);
-  const starts = tgpu
-    .mutableAccessor(
-      d.arrayOf(d.atomic(d.u32)),
-      unfilled(
-        `\`${name}\`'s starts from kernels`,
-        'states',
-        `a \`machines.create\` of \`${name}\` given \`kernelStarts\``,
-      ),
-    )
-    .$name(`${name}_starts`);
-  const ticks = tgpu
-    .mutableAccessor(d.arrayOf(d.u32), (): never => {
-      throw new Error(`Call \`${name}.roll\` only in step guards, hooks and \`after\` functions.`);
-    })
-    .$name(`${name}_ticks`);
-  const roller = tgpu.slot<(i: number, tick: number) => number>().$name(`${name}_roller`);
-
-  const state = named(`${name}_state`, (i: number) => {
-    'use gpu';
-    return rows.$[i].state;
-  }) as unknown as TgpuGenericFn<(i: number) => State<N, K>>;
-  const since = named(`${name}_since`, (i: number) => {
-    'use gpu';
-    return d.f32(rows.$[i].age) * dt.$;
-  });
-  const send = Object.fromEntries(
-    events.map((event, bit) => {
-      const mask = 2 ** bit;
-      const fn = named(`${name}_send_${event}`, (i: number) => {
-        'use gpu';
-        std.atomicOr(inbox.$[i], d.u32(mask));
-      });
-      return [event, fn];
-    }),
-  ) as Members<N, K, E>['send'];
-
-  const startRow = named(`${name}_start`, (i: number, to: number) => {
-    'use gpu';
-    std.atomicStore(starts.$[i], d.u32(to) + 1);
-  }) as unknown as TgpuGenericFn<(i: number, state: State<N, K>) => void>;
-  const roll = named(`${name}_roll`, (i: number) => {
-    'use gpu';
-    const tick = (ticks.$[i] + 1) & TICKS;
-    ticks.$[i] = tick;
-    return roller.$(i, tick);
-  });
-
   const definition: Record<string, unknown> = {
     name,
     names,
@@ -430,21 +290,8 @@ export function define<const N extends string, K extends string, const E extends
       if (found === undefined) throw new RangeError(`${where} has no state ${value}.`);
       return found;
     },
-    state,
-    since,
-    send,
-    start: startRow,
-    roll,
-    '~parts': {
-      states: compiled,
-      row,
-      rows,
-      inbox,
-      starts,
-      ticks,
-      roller,
-      dt,
-    } satisfies Parts,
+    on: Object.fromEntries(events.map((event, bit) => [event, 2 ** bit])),
+    '~parts': compiled,
   };
   names.forEach((key, index) => {
     definition[key] = index;
@@ -507,8 +354,7 @@ export function run<N extends string, K extends string, E extends string>(
   if (!Number.isInteger(count) || count < 1) {
     throw new RangeError(`machines.run: count must be a whole number, 1 or more, got ${count}.`);
   }
-  const parts = def['~parts'];
-  const states = parts.states;
+  const states = def['~parts'];
   const current = new Uint32Array(count);
   const age = new Float64Array(count);
   const entering = new Uint8Array(count).fill(ENTERS);
@@ -643,26 +489,59 @@ export function run<N extends string, K extends string, E extends string>(
   };
 }
 
+/** Marks code that a step runs, where `roll` has a row's seed. */
+const stepping = /* @__PURE__ */ tgpu.slot(false);
+const seed = /* @__PURE__ */ tgpu.privateVar(d.u32);
+const stream = /* @__PURE__ */ tgpu.privateVar(d.u32);
+const refuseRoll = /* @__PURE__ */ tgpu.comptime((): number => {
+  throw new Error('Call `machines.roll` only in the guards, hooks and `after` functions of a step.');
+});
+
 /**
- * Builds a shader function for a kernel that owns its state. Pass the row, current state,
- * age in steps including this step, event bits in definition order and a roll in [0, 1).
- * Returns the first matching destination or `NONE`. It runs no entry or exit hooks.
- * Use pure guards and delays.
- *
- * @param def the machine whose transitions to test
- * @param dt the duration of one step in seconds
- * @returns a shader function that selects the next state
+ * Draws the row's next number in [0, 1), in a guard, a hook or an `after` function that a GPU step
+ * runs. A step calls `after` functions every time, so to keep a random duration, draw it in `enter`
+ * and store it.
  */
-export function transition(def: AnyDefinition, dt: number) {
-  if (!(dt > 0 && Number.isFinite(dt)))
-    throw new RangeError('Expected a positive step in seconds.');
-  return evaluator(def, dt);
+export const roll = (): number => {
+  'use gpu';
+  if (!stepping.$) return refuseRoll();
+  // PCG, one stream per slot, so rows that start from one seed still differ
+  const at = seed.$ * d.u32(747796405) + stream.$;
+  seed.$ = at;
+  const word = ((at >>> ((at >>> 28) + 4)) ^ at) * d.u32(277803737);
+  return d.f32(((word >>> 22) ^ word) >>> 8) / 16777216;
+};
+
+/**
+ * Gives the machine of a row that enters `state` at its next step, which runs the state's `enter`
+ * and drops the row's events. Write it where the row is written, on the CPU or from a kernel.
+ *
+ * @param seeded varies the rolls of rows with the same slot, such as from `Math.random() * 2 ** 32`
+ * @returns the row's machine
+ */
+export const start = (state: number, seeded: number): Row => {
+  'use gpu';
+  return Row({ state: d.u32(state), age: ENTERING, seed: d.u32(seeded) });
+};
+
+/** Builds a function that runs state `current`'s `enter` or `exit` hook, if it has one. */
+function hookFn(label: string, states: readonly Compiled[], hook: 'enter' | 'exit') {
+  const hooks = states.flatMap((state, index) => {
+    const fn = state[hook];
+    return fn ? [{ index, fn }] : [];
+  });
+  return named(label, (i: number, current: number) => {
+    'use gpu';
+    for (const h of tgpu.unroll(hooks)) {
+      if (current === h.index) h.fn(i);
+    }
+  });
 }
 
-function evaluator(def: AnyDefinition, dt: number, draw?: (i: number) => number) {
-  const { name, '~parts': parts } = def;
+/** Builds a function that returns the destination of the first transition that holds, or `NONE`. */
+function pickFn(def: AnyDefinition, dt: number) {
   // Unrolls every state's transitions into one function, in the order `run` checks them
-  const table = parts.states
+  const table = def['~parts']
     .map((state, s) => {
       const shares = new Float64Array(state.next.length * 2);
       fillShares(state.next, dt, shares);
@@ -680,588 +559,80 @@ function evaluator(def: AnyDefinition, dt: number, draw?: (i: number) => number)
       return { state: s, rolls: state.rolls, edges };
     })
     .filter((s) => s.edges.length > 0);
-  return named(
-    `${name}_next`,
-    (i: number, current: number, age: number, ev: number, roll: number) => {
-      'use gpu';
-      for (const s of tgpu.unroll(table)) {
-        if (current === s.state) {
-          const drawn = s.rolls && draw !== undefined ? draw(i) : roll;
-          for (const e of tgpu.unroll(s.edges)) {
-            // Tests of an edge's own fields resolve in JS, keeping always-true conditions out of WGSL
-            if (e.mask === 0 || (ev & e.mask) === e.mask) {
-              if (
-                e.after === undefined
-                  ? e.wait === 0 || age >= e.wait
-                  : d.f32(age) * dt >= e.after(i)
-              ) {
-                if (!e.rolled || (drawn >= e.from && drawn < e.until)) {
-                  if (e.when === undefined || e.when(i)) return d.u32(e.to);
-                }
+  return named(`${def.name}_next`, (i: number, current: number, age: number, events: number) => {
+    'use gpu';
+    for (const s of tgpu.unroll(table)) {
+      if (current === s.state) {
+        const drawn = s.rolls ? roll() : 0;
+        for (const e of tgpu.unroll(s.edges)) {
+          // Tests of an edge's own fields resolve in JS, keeping always-true conditions out of WGSL
+          if (e.mask === 0 || (events & e.mask) !== 0) {
+            if (
+              e.after === undefined
+                ? e.wait === 0 || age >= e.wait
+                : d.f32(age) * dt >= e.after(i)
+            ) {
+              if (!e.rolled || (drawn >= e.from && drawn < e.until)) {
+                if (e.when === undefined || e.when(i)) return d.u32(e.to);
               }
             }
           }
-          return d.u32(NONE);
         }
+        return d.u32(NONE);
       }
-      return d.u32(NONE);
-    },
-  );
-}
-
-export interface Options<N extends string = string, L extends string = string> {
-  /** Sets the number of row slots, from `0` to `capacity - 1`. Must be an integer in [1, 2^24]. */
-  readonly capacity: number;
-  /**
-   * Sets the length of a step in seconds, such as a fixed-step clock's `sim.step`. Transitions
-   * compile it into their waits and rate shares.
-   */
-  readonly step: number;
-  /**
-   * Tests whether slot `i` holds a live row, such as a table's `live()` function. Skips dead rows.
-   * Default every slot is live.
-   * @gpu
-   */
-  readonly alive?: (i: number) => boolean;
-  /**
-   * Returns the highest live slot plus one, read at an encoder's first `step`, such as a table's from
-   * `live()`. Skips the slots above it. Default `capacity`.
-   * @cpu
-   */
-  readonly span?: Live['span'];
-  /**
-   * Draws a number in [0, 1) for row `i` at each step, for transitions with a chance or rate.
-   * `tick` counts steps from a random start and wraps below 2^24. Also supplies the definition's
-   * `roll(i)`. Default `randf.seed2(d.vec2f(d.f32(i), d.f32(tick)))`, then `randf.sample()`.
-   * @gpu
-   */
-  readonly roll?: (i: number, tick: number) => number;
-  /**
-   * Allows compute shaders to start rows with the definition's `start(i, state)`. Uses one word
-   * per row and one load per step. Default false.
-   */
-  readonly kernelStarts?: boolean;
-  /**
-   * Lists rows in these states after each step into `lists`, for kernels that run over them.
-   * Uses one word per row for each listed state. Accepts at most 256 states. Default none.
-   */
-  readonly lists?: readonly State<NoInfer<N>, L>[];
-  /**
-   * Optional indirect draws per listed state, turning each named `lists[state]` into a
-   * `lists.Draws & lists.Dispatches` handle. Keys must appear in `lists`. Default none.
-   */
-  readonly draws?: Partial<Record<NoInfer<L>, lists.IndirectDraw>>;
-  /**
-   * Draws a number in [0, 1) to set the initial roll tick of a row started from the CPU. Default
-   * `Math.random`.
-   * @cpu
-   */
-  readonly random?: () => number;
-}
-
-/** Runs one state machine per row on the GPU. */
-export interface Machines<
-  N extends string,
-  K extends string,
-  E extends string,
-  L extends K = never,
-  D extends L = never,
-> extends Disposable {
-  /** Holds the definition the rows run, from `machines.define`. */
-  readonly definition: Definition<N, K, E>;
-  /** Reports the number of row slots, from the `capacity` option. */
-  readonly capacity: number;
-  /** Reports the step duration in seconds, from the `step` option. */
-  readonly dt: number;
-  /** Lists the rows in each requested state by name after the last step. */
-  readonly lists: {
-    readonly [P in L]: P extends D ? lists.Draws & lists.Dispatches : lists.Dispatches;
-  };
-  /**
-   * Provides the definition's `state`, `since`, `send` and `start` bound to these rows, such as
-   * `gaits.gpu.state(i)`. `start` needs `kernelStarts`.
-   */
-  readonly gpu: GpuMembers<N, K, E>;
-  /**
-   * Fills the definition's `state`, `since`, `send` and, with `kernelStarts`, `start`, for code
-   * written over any rows of the definition, such as guards.
-   */
-  inject(): Inject;
-  /**
-   * Adds `fill` to the step pipeline, such as a table's `inject()` for guards and hooks. Returns
-   * the same rows with that fill.
-   */
-  pipe(fill: Inject): Machines<N, K, E, L, D>;
-  /**
-   * Starts row `slot` in `state` when the CPU writes are uploaded. Defaults to the first state.
-   * Runs `enter` at the next step.
-   */
-  start(slot: number, state?: State<N, K>): void;
-  /** Sends an event to a row for its next step. That step drops the event if unused. */
-  readonly send: { readonly [P in E]: (slot: number) => void };
-  /**
-   * Uploads CPU starts and events since the last upload. `step` does this too. Call before the
-   * frame's steps when the frame may read this state without recording a step.
-   */
-  flush(frame: frames.Frame): void;
-  /**
-   * Uploads pending CPU starts and events, records one step for every live row, then lists the
-   * rows in each state of `lists`. Later steps in the same encoder upload nothing, so what you start
-   * or send after its first step waits for the next encoder. Guards and hooks are row-local: another
-   * row's state reads from before or after that row's step, and an event to another row may reach
-   * this step or the next.
-   */
-  step(pass: TgpuComputePass, frame: frames.Frame): void;
-  /** Compiles the step pipeline and the pipelines of its lists. Calling it is optional. */
-  initAsync(compile?: pipelines.Compile): Promise<void>;
-  /** Stores one row per slot, with its state and the number of steps spent in it. */
-  readonly rows: TgpuBuffer<d.WgslArray<RowSchema>> & StorageFlag;
-  /** Destroys the buffers and lists. */
-  destroy(): void;
-}
-
-/** Seeds `randf` by row and tick, then samples it. */
-const randomRoll = (i: number, tick: number) => {
-  'use gpu';
-  randf.seed2(d.vec2f(d.f32(i), d.f32(tick)));
-  return randf.sample();
-};
-
-/** Builds a function that runs state `current`'s `enter` or `exit` hook, if it has one. */
-function hookFn(label: string, states: readonly Compiled[], hook: 'enter' | 'exit') {
-  const hooks = states.flatMap((state, index) => {
-    const fn = state[hook];
-    return fn ? [{ index, fn }] : [];
-  });
-  return named(label, (i: number, current: number) => {
-    'use gpu';
-    for (const h of tgpu.unroll(hooks)) {
-      if (current === h.index) h.fn(i);
     }
+    return d.u32(NONE);
   });
 }
+
+type Step<E extends string> = [E] extends [never]
+  ? (i: number, row: d.InferGPU<typeof Row>) => d.InferGPU<typeof Row>
+  : (i: number, row: d.InferGPU<typeof Row>, events: number) => d.InferGPU<typeof Row>;
 
 /**
- * Creates a GPU state machine for every slot in a table or another set of rows. Rows start in the
- * first state without running `enter`. Call `start(slot)` when adding a row. Shaders read rows
- * with `gpu.state(i)` and `gpu.since(i)`, and send events with `gpu.send`. Throws for invalid
- * capacity or step duration, a capacity whose threads, 64 to a workgroup, pass the device's
- * `maxComputeWorkgroupsPerDimension`, invalid or duplicate listed states, more than 256 lists, or
- * lists exceeding `maxStorageBufferBindingSize`.
+ * Builds the shader function that steps row `i`: it takes the row's machine, with the bits of the
+ * events it received when the definition has any, runs the hooks of the transition it makes and
+ * returns the machine to store. Guards and hooks read `i`'s other fields themselves. A guard that
+ * reads another row's state reads it from before or after that row's step.
  *
  * @param def the definition, from `machines.define`
- * @param options.alive whether a slot holds a live row, such as a table's from `rows.live()`,
- * spread into the options with its capacity
- * @returns rows you step at each fixed step and destroy
+ * @param dt the length of a step in seconds, such as a fixed-step clock's `sim.step`. Transitions
+ * compile it into their waits and rate shares
+ * @returns a `'use gpu'` function to call once per row and step
  */
-export function create<
-  N extends string,
-  K extends string,
-  E extends string,
-  L extends K = never,
-  D extends Partial<Record<L, lists.IndirectDraw>> = {},
->(
-  root: TgpuRoot,
-  def: Definition<N, K, E>,
-  options: Options<N, L> & { readonly draws?: D },
-): Machines<N, K, E, L, Extract<keyof D, L>> {
-  const {
-    capacity,
-    step: dt,
-    alive,
-    span,
-    roll = randomRoll,
-    kernelStarts = false,
-    lists: selected = [],
-    draws: stateDraws,
-    random = Math.random,
-  } = options;
-  const parts = def['~parts'];
-  const name = def.name;
-  const where = `machines.create('${name}')`;
-  if (!Number.isInteger(capacity) || capacity < 1 || capacity > MAX_CAPACITY) {
-    throw new RangeError(
-      `${where}: capacity must be a whole number in [1, 2^24], got ${capacity}.`,
-    );
-  }
-  checkDispatch(root, where, 'capacity', capacity, WORKGROUP);
+export function step<N extends string, K extends string, E extends string>(
+  def: Members<N, K, E>,
+  dt: number,
+): Step<E> {
   if (!(dt > 0 && Number.isFinite(dt))) {
-    throw new RangeError(`${where}: step must be a positive number of seconds, got ${dt}.`);
+    throw new RangeError(`machines.step: dt must be a positive number of seconds, got ${dt}.`);
   }
-  if (selected.length > LISTS) {
-    throw new RangeError(
-      `${where} accepts up to ${LISTS} states in \`lists\`. Got ${selected.length}.`,
-    );
-  }
-  for (const [k, listed] of selected.entries()) {
-    if (!(Number.isInteger(listed) && listed >= 0 && listed < parts.states.length)) {
-      throw new RangeError(`${where}: lists has ${listed}, which isn't a state of '${name}'.`);
-    }
-    if (selected.indexOf(listed) !== k) {
-      throw new Error(`${where}: lists has '${def.names[listed]}' twice.`);
-    }
-  }
-  if (stateDraws) {
-    const listedNames = new Set<string>(selected.map((state) => def.names[state]));
-    for (const key of Object.keys(stateDraws)) {
-      if (!listedNames.has(key)) {
-        throw new Error(`${where}: draws names '${key}', which is not in \`lists\`.`);
-      }
-    }
-  }
-  const rowsBuffer = root
-    .createBuffer(d.arrayOf(parts.row, capacity))
-    .$usage('storage')
-    .$name(`${name}_rows`);
-  const mailBuffer = root
-    .createBuffer(d.arrayOf(d.u32, capacity))
-    .$usage('storage')
-    .$name(`${name}_mail`);
-  const inboxBuffer =
-    def.events.length > 0
-      ? root
-          .createBuffer(d.arrayOf(d.atomic(d.u32), capacity))
-          .$usage('storage')
-          .$name(`${name}_inbox`)
-      : undefined;
-  const startsBuffer = kernelStarts
-    ? root
-        .createBuffer(d.arrayOf(d.atomic(d.u32), capacity))
-        .$usage('storage')
-        .$name(`${name}_starts`)
-    : undefined;
-  const ticksBuffer = root
-    .createBuffer(d.arrayOf(d.u32, capacity))
-    .$usage('storage')
-    .$name(`${name}_ticks`);
-  const listed =
-    selected.length > 0
-      ? lists.create(root, {
-          capacity,
-          groups: selected.length,
-          ...(stateDraws && {
-            draws: selected.map((state) => stateDraws[def.names[state] as L] ?? { vertexCount: 0 }),
-          }),
-          label: `${name}_lists`,
-        })
-      : undefined;
-  const views = Object.fromEntries(
-    selected.map((state, index) => {
-      const stateName = def.names[state] as L;
-      const view = listed!.group(index);
-      if (!stateDraws || stateDraws[stateName]) return [stateName, view];
-      return [
-        stateName,
-        {
-          capacity: view.capacity,
-          workgroupSize: view.workgroupSize,
-          count: view.count,
-          slot: view.slot,
-          dispatch: view.dispatch,
-        },
-      ];
-    }),
-  ) as Machines<N, K, E, L, Extract<keyof D, L>>['lists'];
-  const stepUniform = root.createUniform(d.struct({ dt: d.f32, count: d.u32 }), {
-    dt,
-    count: capacity,
-  });
-  const stepDt = () => {
-    'use gpu';
-    return stepUniform.$.dt;
-  };
-  const whole = span === undefined;
-  const rowCount = () => {
-    'use gpu';
-    return whole ? d.u32(capacity) : stepUniform.$.count;
-  };
-  const destroy = () => {
-    for (const buffer of [rowsBuffer, mailBuffer, ticksBuffer]) buffer.destroy();
-    inboxBuffer?.destroy();
-    startsBuffer?.destroy();
-    listed?.destroy();
-  };
-  const rowsGpu = root.unwrap(rowsBuffer);
-  const mailGpu = root.unwrap(mailBuffer);
-  const inboxGpu = inboxBuffer && root.unwrap(inboxBuffer);
-  const startsGpu = startsBuffer && root.unwrap(startsBuffer);
-  const ticksGpu = root.unwrap(ticksBuffer);
-  const queue = root.device.queue;
-
-  const reading = rowsBuffer.as('readonly');
-  const writing = rowsBuffer.as('mutable');
-  const mailing = mailBuffer.as('mutable');
-  const sending = inboxBuffer?.as('mutable');
-  const starting = startsBuffer?.as('mutable');
-  const ticking = ticksBuffer.as('mutable');
-
-  const filling =
-    (rows: typeof reading | typeof writing): Inject =>
-    (cfg) => {
-      let filled = cfg.with(parts.rows, rows).with(parts.dt, stepDt);
-      if (sending) filled = filled.with(parts.inbox, sending);
-      if (starting) filled = filled.with(parts.starts, starting);
-      return filled;
-    };
-  const inject = filling(reading);
-  const gpu: GpuMembers<N, K, E> = {
-    state: def.state.pipe(inject),
-    since: def.since.pipe(inject),
-    send: Object.fromEntries(
-      def.events.map((event) => [event, def.send[event].pipe(inject)]),
-    ) as GpuMembers<N, K, E>['send'],
-    start: def.start.pipe(inject),
-  };
-  // Step hooks must read the same mutable rows and roll data as the step
-  const stepping: Inject = (cfg) => {
-    const filled = filling(writing)(cfg);
-    return filled.with(parts.ticks, ticking).with(parts.roller, roll);
-  };
-
-  const pick = evaluator(def, dt, def.roll);
-  const enter = hookFn(`${name}_enter`, parts.states, 'enter');
-  const exit = hookFn(`${name}_exit`, parts.states, 'exit');
-  const RowOf = parts.row;
-
-  const advance = named(`${name}_advance`, (i: number) => {
-    'use gpu';
-    if (alive !== undefined && !alive(i)) return d.u32(NONE);
-
-    const row = RowOf(writing.$[i]);
-    let ev = mailing.$[i];
-    if (ev !== 0) {
-      mailing.$[i] = 0;
-    }
-    // Load before exchanging so rows with no events do not write
-    if (sending !== undefined && std.atomicLoad(sending.$[i]) !== 0) {
-      ev = ev | std.atomicExchange(sending.$[i], 0);
-    }
-    // A start step only enters the state. Kernel starts override CPU starts, whose flush has
-    // already written the whole row. They store state plus one so zero means no start
-    if (starting !== undefined) {
-      if (std.atomicLoad(starting.$[i]) !== 0) {
-        const to = std.atomicExchange(starting.$[i], 0) - 1;
-        writing.$[i] = RowOf({ state: to, age: 0 });
-        enter(i, to);
-        return to;
-      }
-    }
-    if ((ev & START) !== 0) {
-      enter(i, row.state);
-      return row.state;
-    }
-
-    const age = row.age + 1;
-    const to = pick(i, row.state, age, ev, d.f32(0));
-    if (to === NONE) {
-      writing.$[i].age = age;
-      return row.state;
-    }
-    exit(i, row.state);
-    writing.$[i] = RowOf({ state: to, age: 0 });
-    enter(i, to);
-    return to;
-  });
-
-  const kernel = tgpu
-    .computeFn({
-      workgroupSize: [WORKGROUP],
-      in: { gid: d.builtin.globalInvocationId },
-    })(({ gid }) => {
+  const { name, '~parts': states } = def;
+  const pick = pickFn(def, dt);
+  const enter = hookFn(`${name}_enter`, states, 'enter');
+  const exit = hookFn(`${name}_exit`, states, 'exit');
+  const stepped = tgpu
+    .fn((i: number, row: d.InferGPU<typeof Row>, events: number) => {
       'use gpu';
-      const i = gid.x;
-      if (i >= rowCount()) return;
-      advance(i);
+      seed.$ = row.seed;
+      stream.$ = d.u32(i) * 2 + 1;
+      if (row.age === ENTERING) {
+        enter(i, row.state);
+        return Row({ state: row.state, age: 0, seed: seed.$ });
+      }
+      const age = row.age + 1;
+      const to = pick(i, row.state, age, d.u32(events));
+      if (to === NONE) return Row({ state: row.state, age, seed: seed.$ });
+      exit(i, row.state);
+      enter(i, to);
+      return Row({ state: to, age: 0, seed: seed.$ });
     })
+    .with(stepping, true)
     .$name(`${name}_step`);
-
-  // Listing synchronises the workgroup, so every thread reaches it
-  const groups = selected.map((state, group) => ({ state, group }));
-  const listing = listed
-    ? tgpu
-        .computeFn({
-          workgroupSize: [WORKGROUP],
-          in: { gid: d.builtin.globalInvocationId },
-        })(({ gid }) => {
-          'use gpu';
-          const i = gid.x;
-          let which = d.u32(NONE);
-          if (i < rowCount()) {
-            const state = advance(i);
-            for (const g of tgpu.unroll(groups)) {
-              if (state === g.state) which = d.u32(g.group);
-            }
-          }
-          listed.list(which, i);
-        })
-        .$name(`${name}_step`)
-    : undefined;
-
-  // Keep flushed starts and events until a step consumes them, because another flush may occur
-  // first
-  const starts = new Int32Array(capacity).fill(-1);
-  const mail = new Uint32Array(capacity);
-  const posted = new Uint32Array(capacity);
-  const dirty = new Uint32Array(capacity);
-  const marked = new Uint8Array(capacity);
-  const flown = new Uint32Array(capacity);
-  const flownMarked = new Uint8Array(capacity);
-  let dirtyCount = 0;
-  let flownCount = 0;
-  const guard = frames.uploadGuard(`${where}: flush before the first step on this encoder.`);
-  let steppedIn: frames.Frame['encoder'] | undefined;
-  // Queue writes survive discard. Keep the uploaded bits for merging until a step consumes them.
-  const settle = (outcome: frames.Outcome) => {
-    steppedIn = undefined;
-    if (outcome === 'discarded') return;
-    for (let k = 0; k < flownCount; k++) {
-      flownMarked[flown[k]] = 0;
-      posted[flown[k]] = 0;
-    }
-    flownCount = 0;
+  if (def.events.length > 0) return stepped as unknown as Step<E>;
+  const quiet = (i: number, row: d.InferGPU<typeof Row>) => {
+    'use gpu';
+    return stepped(i, row, 0);
   };
-  let count = capacity;
-  // CPU starts clear pending kernel events and starts as they upload the row and its roll tick
-  const started = new Uint32Array(capacity * 2);
-  const seeds = new Uint32Array(capacity);
-  const empty = inboxGpu || startsGpu ? new Uint32Array(capacity) : undefined;
-
-  const mark = (slot: number) => {
-    if (!(Number.isInteger(slot) && slot >= 0 && slot < capacity)) {
-      throw new RangeError(`${where} has slots 0 to ${capacity - 1}, not ${slot}.`);
-    }
-    if (marked[slot] === 0) {
-      marked[slot] = 1;
-      dirty[dirtyCount++] = slot;
-    }
-  };
-
-  const send = Object.fromEntries(
-    def.events.map((event, bit) => {
-      const mask = 2 ** bit;
-      return [
-        event,
-        (slot: number) => {
-          mark(slot);
-          mail[slot] |= mask;
-        },
-      ];
-    }),
-  ) as Machines<N, K, E, L>['send'];
-
-  const words = (target: GPUBuffer, cpu: Uint32Array, from: number, rows: number) =>
-    queue.writeBuffer(target, from * 4, cpu.buffer, from * 4, rows * 4);
-  const startRuns = runs((from, rows) => {
-    queue.writeBuffer(rowsGpu, from * 8, started.buffer, from * 8, rows * 8);
-    words(mailGpu, posted, from, rows);
-    if (inboxGpu && empty) words(inboxGpu, empty, from, rows);
-    if (startsGpu && empty) words(startsGpu, empty, from, rows);
-    words(ticksGpu, seeds, from, rows);
-  });
-  const mailRuns = runs((from, rows) => words(mailGpu, posted, from, rows));
-
-  const flush = (frame: frames.Frame) => {
-    if (dirtyCount === 0) return;
-    guard(true, undefined, frame.encoder);
-    if (steppedIn) throw new Error(`${where}: settle the previous step before flushing.`);
-    for (let k = 0; k < dirtyCount; k++) {
-      const slot = dirty[k];
-      marked[slot] = 0;
-      const bits = (posted[slot] | mail[slot]) >>> 0;
-      const state = starts[slot];
-      if (state >= 0) {
-        startRuns.add(slot);
-        started[slot * 2] = state;
-        started[slot * 2 + 1] = 0;
-        posted[slot] = (bits | START) >>> 0;
-        seeds[slot] = Math.floor(random() * (TICKS + 1));
-        starts[slot] = -1;
-      } else {
-        posted[slot] = bits;
-        mailRuns.add(slot);
-      }
-      mail[slot] = 0;
-      if (flownMarked[slot] === 0) {
-        flownMarked[slot] = 1;
-        flown[flownCount++] = slot;
-      }
-    }
-    startRuns.end();
-    mailRuns.end();
-    dirtyCount = 0;
-  };
-
-  const make = (fills: Inject): Machines<N, K, E, L, Extract<keyof D, L>> => {
-    const built = memo(() =>
-      root
-        .pipe(fills)
-        .pipe(stepping)
-        .createComputePipeline({ compute: listing ?? kernel })
-        .$name(`${name}_stepping`),
-    );
-
-    return {
-      definition: def,
-      capacity,
-      dt,
-      lists: views,
-      gpu,
-      inject: () => inject,
-      pipe: (fill) => make((cfg) => fill(fills(cfg))),
-      start(slot, state = 0 as State<N, K>) {
-        if (!(Number.isInteger(state) && state >= 0 && state < parts.states.length)) {
-          throw new RangeError(`'${name}' has no state ${state}.`);
-        }
-        mark(slot);
-        starts[slot] = state;
-      },
-      send,
-      flush,
-      step(pass, frame) {
-        const encoder = frame.encoder;
-        if (encoder !== steppedIn) {
-          if (steppedIn)
-            throw new Error(`${where}: settle the previous step before changing encoders.`);
-          flush(frame);
-          steppedIn = encoder;
-          frames.onSettle(frame, settle);
-          const rows = Math.min(typeof span === 'function' ? span() : (span ?? capacity), capacity);
-          if (rows !== count) {
-            count = rows;
-            stepUniform.patch({ count });
-          }
-        }
-        guard(false, pass, encoder);
-        pass.setPipeline(built());
-        pass.dispatchWorkgroups(Math.ceil(count / WORKGROUP));
-        listed?.finish(pass);
-      },
-      initAsync: (compile = pipelines.compile) => compile(listed ? [built(), listed] : [built()]),
-      rows: rowsBuffer,
-      destroy,
-      [Symbol.dispose]: destroy,
-    };
-  };
-
-  return make((cfg) => cfg);
-}
-
-/** Joins consecutive slots into one `write` of the rows from `from`. */
-function runs(write: (from: number, rows: number) => void) {
-  let from = 0;
-  let to = 0;
-  const end = () => {
-    if (to > from) write(from, to - from);
-    from = to;
-  };
-  return {
-    add(slot: number) {
-      if (slot !== to) {
-        end();
-        from = slot;
-      }
-      to = slot + 1;
-    },
-    end,
-  };
+  return quiet as Step<E>;
 }
