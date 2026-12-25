@@ -233,11 +233,5 @@ export function createYard(
     reach: wallAt + 2,
     /** The braziers' flames, for `lighting.points`. */
     flames: { light: flameLight, count: rims.length },
-
-    destroy() {
-      ground.destroy();
-      stone.destroy();
-      iron.destroy();
-    },
   };
 }

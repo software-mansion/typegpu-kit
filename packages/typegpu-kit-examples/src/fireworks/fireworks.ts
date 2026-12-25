@@ -2,7 +2,6 @@ import {
   lighting,
   Particle,
   particles,
-  pipelines,
   rows,
   shading,
   trails,
@@ -242,10 +241,6 @@ export function createFlashes(root: TgpuRoot, options: { step: number }) {
     /** The system, which `createFireworks` emits into, steps and draws. */
     particles: flashes,
     capacity: flashes.capacity,
-    initAsync: () => flashes.initAsync(),
-    destroy() {
-      flashes.destroy();
-    },
     brightness,
     /** Flash lights for `lighting.points`. */
     light: lightOf,
@@ -572,12 +567,6 @@ export function createFireworks(
       }
       for (const system of owned) system.compact(pass, ahead);
       flashing.compact(pass, ahead);
-    },
-    initAsync: () => pipelines.compile([shells, stars, embers, smoke, followStars, followShells]),
-    destroy() {
-      for (const system of owned) system.destroy();
-      streaks.destroy();
-      tails.destroy();
     },
   };
 }

@@ -5,16 +5,15 @@ import {
   lighting,
   meshPool,
   passes,
-  pipelines,
   targets,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import * as clips from '@typegpu/kit/clips';
 import { meshes } from '@typegpu/kit/geometry';
 import * as gltf from '@typegpu/kit/gltf';
 import * as poses from '@typegpu/kit/poses';
-import type { TgpuRoot } from 'typegpu';
 
 export interface Options {
   /** A rigged `.glb`, from `await gltf.load(url)`. */
@@ -31,7 +30,7 @@ export interface Options {
 /** Each figure's vertices follow the joints of the pose its row names. */
 const Figure = instances.define('Figure', poses.posed);
 
-export async function createScene(root: TgpuRoot, surface: Surface, options: Options) {
+export async function createScene(root: Scope, surface: Surface, options: Options) {
   const { model, moves = model } = options;
   const view = cameras.orbit(root, { size: surface, target: [0, 1, 0], distance: 5, pitch: 0.3 });
   const light = lighting.create(root, { shadow: { extent: 12 } });
@@ -62,7 +61,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
   const renderers = [people.renderer().pipe(figures.inject()), floor.renderer()];
   scene.add(...renderers);
   light.shadow.add(...renderers);
-  await Promise.all([body.ready, pipelines.compile([figures, light, scene])]);
+  await Promise.all([body.ready, root.compile()]);
 
   let walking = false;
   let turned = false;
@@ -84,9 +83,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
       compute.end();
       light.shadow.record(frame);
       scene.record(frame);
-    },
-    destroy() {
-      for (const made of [scene, light, figures, people, floor, pool, screen]) made.destroy();
     },
   };
 }

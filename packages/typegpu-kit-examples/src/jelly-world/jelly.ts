@@ -580,13 +580,9 @@ export function createJelly(
     });
 
   return {
-    initAsync: () => pipeline.initAsync(),
     draw(pass: TgpuRenderPass) {
       pass.setPipeline(pipeline);
       pass.draw(3);
-    },
-    destroy() {
-      noise.destroy();
     },
   };
 }

@@ -177,9 +177,5 @@ export function createGround(root: TgpuRoot, image: Picture) {
         .with(sand, () => view.$)
         .with(colorSampler, () => forColor.$)
         .with(heightSampler, () => forHeight.$),
-    destroy() {
-      texture.destroy();
-      noise.destroy();
-    },
   };
 }

@@ -124,8 +124,6 @@ export function createStars(
   });
 
   return {
-    initAsync: () => pipeline.initAsync(),
-
     draw(pass: TgpuRenderCommands) {
       pass.setPipeline(pipeline);
       pass.draw(4, count);

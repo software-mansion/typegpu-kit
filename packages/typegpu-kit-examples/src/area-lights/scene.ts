@@ -11,18 +11,18 @@ import {
   materials,
   meshPool,
   passes,
-  pipelines,
   skins,
   table,
   targets,
   tone,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
 import * as poses from '@typegpu/kit/poses';
 import { clamp } from 'math';
-import { d, type TgpuRoot } from 'typegpu';
+import { d } from 'typegpu';
 import { quatn } from 'wgpu-matrix';
 import type { Loaded } from '../assets.ts';
 import type { Pointing } from '../contract.ts';
@@ -70,11 +70,7 @@ const yawed = (yaw: number) => quatn.fromAxisAngle([0, 1, 0], yaw);
 const wrapped = (angle: number) => angle - Math.PI * 2 * Math.round(angle / (Math.PI * 2));
 
 /** Lights two figures in a dark room from doorways that slide open and shut. */
-export async function createScene(
-  root: TgpuRoot,
-  surface: Surface,
-  options: Loaded<typeof assets>,
-) {
+export async function createScene(root: Scope, surface: Surface, options: Loaded<typeof assets>) {
   const values = { ...defaults };
   const screen = targets.create(root, surface, {
     scene: { format: HDR, samples: SAMPLES },
@@ -201,12 +197,7 @@ export async function createScene(
     glow,
     settings: { glowIntensity: 0.05, vignette: 0.2 },
   });
-  await Promise.all([
-    walkerBody.ready,
-    robotBody.ready,
-    figures.initAsync(),
-    pipelines.compile([areas, early, scene, glow, final]),
-  ]);
+  await Promise.all([walkerBody.ready, robotBody.ready, root.compile()]);
 
   const slide = ({ id, box, ahead, back, color, power, width }: Door) => {
     const intensity = power * values.brightness;
@@ -317,11 +308,6 @@ export async function createScene(
       scene.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      const owned = [screen, areas, lights, figures, pool, people, room, glow];
-      for (const made of owned) made.destroy();
     },
   };
 }

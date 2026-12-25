@@ -1,9 +1,8 @@
 // What every host of the examples shares: creating a scene with its files, reading its shape and
 // readings as copyable data, and the warm-up under the loading cover
 
-import type { Surface } from '@typegpu/kit';
+import type { Scope, Surface } from '@typegpu/kit';
 import type { Stage } from '@typegpu/kit/hosting';
-import type { TgpuRoot } from 'typegpu';
 import { resolve } from './assets.ts';
 import type { ExampleScene, Loading } from './contract.ts';
 import { exampleOf } from './index.ts';
@@ -32,7 +31,7 @@ export async function filesOf(key: string, loading: Loading): Promise<object> {
  */
 export async function create(
   key: string,
-  root: TgpuRoot,
+  root: Scope,
   surface: Surface,
   loading: Loading,
   options: object = {},

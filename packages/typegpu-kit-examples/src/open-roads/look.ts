@@ -4,7 +4,6 @@ import {
   finish,
   lighting,
   passes,
-  pipelines,
   shading,
   taa,
   targets,
@@ -122,8 +121,6 @@ export function createLook(
     prepass,
     scene,
 
-    initAsync: () => pipelines.compile([prepass, occlusion, light, scene, aa, glow, final]),
-
     /** Turns day into night, at `dark` from 0 to 1. */
     darken(dark: number) {
       const between = (day: number, night: number) => day + (night - day) * dark;
@@ -149,12 +146,6 @@ export function createLook(
       aa.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      for (const made of [scene, prepass, light, glow, aa, occlusion, screen, early]) {
-        made.destroy();
-      }
     },
   };
 }

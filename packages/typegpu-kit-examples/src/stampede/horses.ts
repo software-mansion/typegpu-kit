@@ -267,13 +267,6 @@ export function createHorses(root: TgpuRoot, pool: MeshPool, options: HorsesOpti
     populate,
     /** Shows which horses are cards. */
     tint: (show: boolean) => tinted.write(show ? d.vec4f(...TINT, 1) : d.vec4f(1)),
-    initAsync: counting.initAsync,
     count: counting.dispatch,
-
-    destroy() {
-      tally.destroy();
-      horses.destroy();
-      atlas.destroy();
-    },
   };
 }

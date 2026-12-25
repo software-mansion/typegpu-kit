@@ -3,7 +3,6 @@ import {
   environment,
   lighting,
   materials,
-  pipelines,
   shading,
   skies,
   targets,
@@ -805,12 +804,6 @@ export function createRender(
       pass.setPipeline(painting);
       pass.setBindGroup(groups.paint);
       pass.dispatchWorkgroups(...pixels);
-    },
-
-    initAsync: () =>
-      pipelines.compile([bakingNoise, sky, coning, tracing, watering, shadowing, painting]),
-    destroy() {
-      for (const made of [sky, light, noise, noiseCache, screen]) made.destroy();
     },
   };
 }

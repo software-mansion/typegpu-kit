@@ -7,15 +7,15 @@ import {
   lighting,
   meshPool,
   passes,
-  pipelines,
   post,
   targets,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
 import { randf } from '@typegpu/noise';
-import { d, std, tgpu, type TgpuRoot } from 'typegpu';
+import { d, std, tgpu } from 'typegpu';
 import { quat } from 'wgpu-matrix';
 
 /** The share of a frame the shutter stays open, and the samples along each pixel's path. */
@@ -23,7 +23,7 @@ const SHUTTER = 0.5;
 const TAPS = 12;
 const Lens = d.struct({ sharpen: d.f32, fringe: d.f32, grain: d.f32, seconds: d.f32 });
 
-export async function createScene(root: TgpuRoot, surface: Surface) {
+export async function createScene(root: Scope, surface: Surface) {
   const view = cameras.orbit(root, { size: surface, target: [0, 0, 0], distance: 7, pitch: 0.3 });
   const light = lighting.create(root);
   const pool = meshPool.create(root);
@@ -111,7 +111,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     grade: filmed,
     settings: { vignette: 0.35 },
   });
-  await pipelines.compile([light, scene, drawn, glow, final]);
+  await root.compile();
 
   const turned = quat.identity();
   return {
@@ -129,9 +129,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       drawn.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
-    },
-    destroy() {
-      for (const made of [scene, drawn, glow, things, pool, light, screen]) made.destroy();
     },
   };
 }

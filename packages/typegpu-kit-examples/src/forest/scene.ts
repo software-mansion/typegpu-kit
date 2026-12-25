@@ -6,13 +6,13 @@ import {
   lighting,
   meshPool,
   passes,
-  pipelines,
   targets,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import type { Inject } from '@typegpu/kit/inject';
-import { d, type TgpuRoot } from 'typegpu';
+import { d } from 'typegpu';
 import type { Settings } from '../settings.ts';
 import { aerial, sky, SUN } from './air.ts';
 import { createGround } from './ground.ts';
@@ -35,7 +35,7 @@ export interface SceneOptions {
  * Draws swaying trees across a plain. GPU culling limits drawings to the camera view and shadow
  * casters to the sun view.
  */
-export async function createScene(root: TgpuRoot, surface: Surface, options: SceneOptions = {}) {
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions = {}) {
   const { trees = TREES } = options;
   const screen = targets.create(root, surface, {
     scene: { format: HDR, samples: SAMPLES },
@@ -101,7 +101,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     glow,
     settings: { exposure: 1.15, vignette: 0.35 },
   });
-  await pipelines.compile([light, scene, glow, final]);
+  await root.compile();
 
   const settings: Settings<typeof values> = {
     values,
@@ -127,10 +127,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       scene.record(frame, { drawings: drawn.shown });
       glow.record(frame);
       final.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      for (const made of [screen, light, pool, ground, things, glow]) made.destroy();
     },
   };
 }

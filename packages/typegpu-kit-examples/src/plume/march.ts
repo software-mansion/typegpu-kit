@@ -1,5 +1,5 @@
 import { linearToSrgb } from '@typegpu/color';
-import { cameras, passes, pipelines, targets, tone, type Frame, type Surface } from '@typegpu/kit';
+import { cameras, passes, targets, tone, type Frame, type Surface } from '@typegpu/kit';
 import { randf } from '@typegpu/noise';
 import {
   common,
@@ -464,7 +464,6 @@ export function createPlumeMarch(
   return {
     params,
     shadowAt,
-    initAsync: (compile = pipelines.compile) => compile(Object.values(kernels)),
     updateLight(pass: TgpuComputePass) {
       pass.setPipeline(kernels.reduce);
       dispatch(pass, cellGroups);
@@ -482,12 +481,6 @@ export function createPlumeMarch(
       presentPass.setPipeline(kernels.present);
       presentPass.draw(3);
       presentPass.end();
-    },
-    destroy() {
-      reduced.destroy();
-      medium.texture.destroy();
-      lightField.texture.destroy();
-      params.buffer.destroy();
     },
   };
 }

@@ -1,5 +1,5 @@
 import * as video from '@typegpu/kit/video';
-import { images, cameras, pipelines, tone, type Injectable } from '@typegpu/kit';
+import { images, cameras, tone, type Injectable } from '@typegpu/kit';
 import { srgbToLinear } from '@typegpu/color';
 import { perlin3d } from '@typegpu/noise';
 import {
@@ -92,7 +92,6 @@ export function createMirror(
 
   return {
     framing,
-    initAsync: () => pipelines.compile([reflecting, smoke]),
 
     /** Draws the reflection into the caller's pass. */
     draw(pass: TgpuRenderCommands) {

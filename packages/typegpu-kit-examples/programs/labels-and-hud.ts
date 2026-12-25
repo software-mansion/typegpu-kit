@@ -5,14 +5,14 @@ import {
   lighting,
   meshPool,
   passes,
-  pipelines,
   targets,
   text,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
-import { d, std, type TgpuRoot } from 'typegpu';
+import { d, std } from 'typegpu';
 
 export interface Options {
   /** `text.read(json, atlas)` of `@typegpu/kit/fonts/inter.json` and `inter.rgba`, or of your own. */
@@ -30,7 +30,7 @@ const outlined = (fragment: text.Fragment) => {
   return d.vec4f(fragment.color.xyz * fill * alpha, alpha);
 };
 
-export async function createScene(root: TgpuRoot, surface: Surface, options: Options) {
+export async function createScene(root: Scope, surface: Surface, options: Options) {
   const view = cameras.orbit(root, { size: surface, target: [0, 0.6, 0], distance: 8, pitch: 0.4 });
   const light = lighting.create(root);
   const pool = meshPool.create(root);
@@ -60,7 +60,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
     .pipe(light.inject());
   // Text blends over what is drawn, so it comes last
   scene.add(things.renderer(), tags.drawing, hud.drawing);
-  await pipelines.compile([scene]);
+  await root.compile();
 
   let shown = -1;
   let score = 0;
@@ -77,9 +77,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
       }
       view.update(frame.dt);
       scene.record(frame);
-    },
-    destroy() {
-      for (const made of [scene, tags, hud, font, things, pool, light, screen]) made.destroy();
     },
   };
 }

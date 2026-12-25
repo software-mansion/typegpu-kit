@@ -1,6 +1,5 @@
 import {
   cameras,
-  pipelines,
   shading,
   targets,
   type Frame,
@@ -352,7 +351,6 @@ export function createMarch(
     get output() {
       return output.hdr.output;
     },
-    initAsync: () => pipelines.compile(Object.values(kernels)),
     /** Records finding the bricks the smoke fills and lighting it, after the smoke's `advect`. */
     light(pass: TgpuComputePass) {
       pass.setPipeline(kernels.occupancy);
@@ -371,12 +369,6 @@ export function createMarch(
       pass.setPipeline(kernels.composite);
       pass.draw(3);
       pass.end();
-    },
-    destroy() {
-      output.destroy();
-      reduced.destroy();
-      lit.texture.destroy();
-      occupied.texture.destroy();
     },
   };
 }

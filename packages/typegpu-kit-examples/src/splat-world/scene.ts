@@ -2,17 +2,17 @@ import {
   cameras,
   clock,
   finish,
-  owner,
   passes,
-  pipelines,
   skies,
+  scope,
   targets,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import * as splats from '@typegpu/kit/splats';
 import { perlin3d } from '@typegpu/noise';
-import { d, std, tgpu, type TgpuRoot } from 'typegpu';
+import { d, std, tgpu } from 'typegpu';
 import { mat4 } from 'wgpu-matrix';
 import type { Loaded } from '../assets.ts';
 import type { Pointing } from '../contract.ts';
@@ -174,8 +174,7 @@ const input = (plus: boolean, minus: boolean) => (plus ? 1 : 0) - (minus ? 1 : 0
  * First-person walkthrough of a 5-million-Gaussian sunlit penthouse streamed across four
  * antialiased SOG v3 LOD tiers, with one-shot GPU collision baking and continuous swept sliding.
  */
-export async function createScene(root: TgpuRoot, surface: Surface, options: SplatWorldOptions) {
-  const own = owner();
+export async function createScene(root: Scope, surface: Surface, options: SplatWorldOptions) {
   const maxBudget = options.capacity ?? 1_500_000;
   const values = {
     budget: Math.min(1_050_000, maxBudget),
@@ -184,12 +183,10 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Spl
     effect: 'none' as Effect,
     slice: 2.2,
   };
-  const screen = own(
-    targets.create(root, surface, {
-      hdr: { format: 'rgba16float', sampled: true },
-      depth: { format: 'depth24plus' },
-    }),
-  );
+  const screen = targets.create(root, surface, {
+    hdr: { format: 'rgba16float', sampled: true },
+    depth: { format: 'depth24plus' },
+  });
 
   const first = PRESETS[0]!;
   const eye: V3 = [...first.eye];
@@ -231,52 +228,45 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Spl
     cloudPos: d.vec3f(0),
     eye: d.vec3f(...eye),
   });
-  own({ destroy: () => fxUni.buffer.destroy() });
 
   const baselineCount = countBaseline(options.world.meta.tree);
   const decode = options.world.decode && { decode: options.world.decode };
   const lod = splats.readLod(options.world.meta, options.world.load, { degree: 2, ...decode });
-  const worldField = own(createField(root, lod.bounds, 'residence-field'));
+  const worldField = createField(root, lod.bounds, 'residence-field');
   const worldEdit = editOver(worldField);
   let worldBaked = false;
   let worldFailed = false;
-  const world = own(
-    splats.stream(root, lod, {
-      camera: view,
-      capacity: maxBudget,
-      label: 'residence',
-      onError: () => {
-        if (worldBaked) return;
-        worldFailed = true;
-        world.setBudget(values.budget);
-        settled?.();
-      },
-      edit: (s, chunk) => {
-        'use gpu';
-        return worldEdit(s, chunk.level);
-      },
-    }),
-  );
+  const world = splats.stream(root, lod, {
+    camera: view,
+    capacity: maxBudget,
+    label: 'residence',
+    onError: () => {
+      if (worldBaked) return;
+      worldFailed = true;
+      world.setBudget(values.budget);
+      settled?.();
+    },
+    edit: (s, chunk) => {
+      'use gpu';
+      return worldEdit(s, chunk.level);
+    },
+  });
   // The coarsest level alone while the collider bakes, then `values.budget`
   world.setBudget(1);
-  const worldCollider = own(
-    createCollider(root, world, worldField, {
-      bounds: lod.bounds,
-      initialEye: first.eye,
-      label: 'residence-collider',
-    }),
-  );
+  const worldCollider = createCollider(root, world, worldField, {
+    bounds: lod.bounds,
+    initialEye: first.eye,
+    label: 'residence-collider',
+  });
 
-  const scenePass = own(
-    passes
-      .create(root, {
-        label: 'splat-world',
-        camera: view,
-        color: screen.hdr,
-        depth: screen.depth,
-      })
-      .pipe((cfg) => cfg.with(effectUniform, fxUni)),
-  );
+  const scenePass = passes
+    .create(root, {
+      label: 'splat-world',
+      camera: view,
+      color: screen.hdr,
+      depth: screen.depth,
+    })
+    .pipe((cfg) => cfg.with(effectUniform, fxUni));
   const sky = skies.background(tgpu.fn([d.vec3f], d.vec3f)(daylightSky));
   scenePass.add(sky, world.drawing);
   const residence = { drawings: [sky, world.drawing] };
@@ -287,7 +277,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Spl
     tone: null,
     settings: { vignette: 0.14 },
   });
-  await pipelines.compile([world, worldCollider, scenePass, final], options);
+  await root.compile(options);
 
   // A dropped capture brings its own field and collider
   let custom:
@@ -457,35 +447,31 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Spl
         maxCount: 1_500_000,
         ...decode,
       });
-      if (serial !== loadSerial) return splats.close(data);
+      if (root.destroyed || serial !== loadSerial) return splats.close(data);
       const fit = fitDropped(data.bounds);
       const dropEye: V3 = [0, 1.6, -6.5];
-      const slot = owner();
+      const slot = scope(root);
       let adopted = false;
       try {
-        const field = slot(createField(root, fit.worldBounds, 'dropped-field'));
+        const field = createField(slot, fit.worldBounds, 'dropped-field');
         const droppedEdit = editOver(field);
-        const cloud = slot(
-          splats.create(root, data, {
-            label: 'dropped-splat',
-            settings: { position: fit.position, size: fit.size, splatScale: values.splatScale },
-            edit: (s) => {
-              'use gpu';
-              return droppedEdit(s, 0);
-            },
-          }),
-        );
-        const collider = slot(
-          createCollider(root, cloud, field, {
-            bounds: fit.worldBounds,
-            initialEye: dropEye,
-            label: 'dropped-collider',
-          }),
-        );
+        const cloud = splats.create(slot, data, {
+          label: 'dropped-splat',
+          settings: { position: fit.position, size: fit.size, splatScale: values.splatScale },
+          edit: (s) => {
+            'use gpu';
+            return droppedEdit(s, 0);
+          },
+        });
+        const collider = createCollider(slot, cloud, field, {
+          bounds: fit.worldBounds,
+          initialEye: dropEye,
+          label: 'dropped-collider',
+        });
         scenePass.add(cloud.drawing);
-        slot(() => scenePass.remove(cloud.drawing));
-        await pipelines.compile([cloud, collider, scenePass]);
-        if (serial !== loadSerial) return;
+        slot.add(() => scenePass.remove(cloud.drawing));
+        await root.compile();
+        if (root.destroyed || serial !== loadSerial) return;
         clearCustom();
         const { position, size } = fit;
         const drawings = [sky, cloud.drawing];
@@ -629,11 +615,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Spl
         }
       }
       final.record(frame, surface.view(frame));
-    },
-    destroy() {
-      loadSerial++;
-      clearCustom();
-      own.destroy();
     },
   };
 }

@@ -417,12 +417,6 @@ export function createBlocks(root: TgpuRoot, options: BlocksOptions) {
     solid: solidRenderer,
     /** Add ghosts after solid blocks so they blend over them. */
     ghosts: ghostRenderer,
-
-    destroy() {
-      solid.destroy();
-      ghosts.destroy();
-      pool.destroy();
-    },
   };
 }
 

@@ -41,7 +41,6 @@ export function createFeedback(
     shared: [trail.before, lightMap],
   });
   return {
-    initAsync: effect.initAsync,
     get output() {
       return trail.now.output;
     },
@@ -55,7 +54,5 @@ export function createFeedback(
       uniform.write(state);
       effect.record(frame, trail.now);
     },
-
-    destroy: trail.destroy,
   };
 }

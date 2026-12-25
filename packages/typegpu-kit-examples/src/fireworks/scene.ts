@@ -4,19 +4,19 @@ import {
   clock,
   finish,
   frames,
-  type Frame,
   lighting,
-  type meshPool,
   passes,
-  pipelines,
   readback,
-  type Surface,
   targets,
   tone,
+  type Frame,
+  type meshPool,
+  type Scope,
+  type Surface,
 } from '@typegpu/kit';
 import { perlin2d } from '@typegpu/noise';
 import { clamp } from 'math';
-import { d, std, type TgpuRoot } from 'typegpu';
+import { d, std } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createFireworks, createFlashes, FIREWORKS } from './fireworks.ts';
@@ -120,7 +120,7 @@ export interface SceneOptions {
 }
 
 /** Runs fireworks over a castle and lake. Each burst lights the castle and the smoke. */
-export async function createScene(root: TgpuRoot, surface: Surface, options: SceneOptions) {
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
   const screen = targets.create(root, surface, {
     color: { format: HDR, samples: SAMPLES },
     depth: { format: 'depth24plus', samples: SAMPLES },
@@ -242,10 +242,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     },
   };
 
-  await Promise.all([
-    castle.ready,
-    pipelines.compile([flashes, light, fireworks, scene, lake, lowRes, glow, eye, final], options),
-  ]);
+  await Promise.all([castle.ready, root.compile(options)]);
 
   // A spawn's bursts upload before its submission runs, so each launch gets a submission
   const warmup = frames.manual();
@@ -305,24 +302,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       glow.record(frame);
       eye.record(frame);
       final.record(frame, surface.view(frame));
-    },
-    destroy() {
-      for (const made of [
-        screen,
-        noise,
-        flashes,
-        light,
-        fireworks,
-        lake,
-        castle,
-        land,
-        lowRes,
-        glow,
-        eye,
-        lights,
-      ]) {
-        made.destroy();
-      }
     },
   };
 }

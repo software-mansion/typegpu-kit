@@ -301,10 +301,5 @@ export function createAbyss(
 
     /** The water behind everything, for a pass with the camera. */
     water: skies.background(tgpu.fn(backdrop).pipe(noise.inject())),
-
-    destroy() {
-      snow.destroy();
-      noise.destroy();
-    },
   };
 }

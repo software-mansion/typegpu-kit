@@ -7,12 +7,12 @@ import {
   finish,
   lighting,
   passes,
-  pipelines,
   targets,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
-import { d, type TgpuRoot } from 'typegpu';
+import { d } from 'typegpu';
 import { CELLS, createBlockfall, DEPTH, HEIGHT, PIECE, WIDTH, type Score } from './game.ts';
 import { createBlocks } from './blocks.ts';
 import { createShards } from './shards.ts';
@@ -41,7 +41,7 @@ export interface SceneOptions {
  * MSAA, ambient occlusion, stone chips, bloom and a final pass. Its `ui` binds the buttons `ui.ts`
  * declares to `game` and `view`.
  */
-export async function createScene(root: TgpuRoot, surface: Surface, options: SceneOptions = {}) {
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions = {}) {
   const screen = targets.create(root, surface, {
     color: { format: HDR, samples: SAMPLES },
     depth: { format: 'depth24plus', samples: SAMPLES },
@@ -129,13 +129,13 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     settings: STAGE.finish,
   });
 
-  await pipelines.compile([prepass, occlusion, light, keyShadow, scene, glow, final]);
+  await root.compile();
 
   let now = 0;
   let brokeAt = -Infinity;
   let swelling = false;
   let score = '';
-  const scheduler = coroutines.create();
+  const scheduler = root.add(coroutines.create());
   const game = createBlockfall({
     blocks,
     scheduler,
@@ -194,23 +194,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       scene.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      scheduler.destroy();
-      for (const made of [
-        screen,
-        early,
-        blocks,
-        stage,
-        shards,
-        occlusion,
-        keyShadow,
-        light,
-        glow,
-      ]) {
-        made.destroy();
-      }
     },
   };
 }

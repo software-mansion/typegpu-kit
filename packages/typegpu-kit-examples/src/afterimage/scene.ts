@@ -5,14 +5,14 @@ import {
   lighting,
   meshPool,
   passes,
-  pipelines,
   skies,
   targets,
   tone,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
-import { d, std, type TgpuRoot } from 'typegpu';
+import { d, std } from 'typegpu';
 import type { Settings } from '../settings.ts';
 import { createArcade, ROOM, type Part } from './arcade.ts';
 import { createAtmosphere } from './atmosphere.ts';
@@ -48,7 +48,7 @@ const reach = (target: ArrayLike<number>, yaw: number, pitch: number) =>
     across(target[2], Math.cos(pitch) * Math.cos(yaw), ROOM.z),
   );
 
-export async function createScene(root: TgpuRoot, surface: Surface, options: SceneOptions) {
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
   const values = {
     compare: 'processed' as 'processed' | 'clean',
     lines: 320,
@@ -133,10 +133,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     tone: tone.aces,
     settings: LOOK,
   });
-  await Promise.all([
-    arcade.ready,
-    pipelines.compile([light, scene, air, glow, echo, processed, clean], options),
-  ]);
+  await Promise.all([arcade.ready, root.compile(options)]);
 
   const settings: Settings<typeof values> = {
     values,
@@ -190,9 +187,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       trail.bloom = 0.22;
       echo.record(frame, trail);
       processed.record(frame, surface.view(frame));
-    },
-    destroy() {
-      for (const made of [screen, light, arcade, air, glow, echo]) made.destroy();
     },
   };
 }

@@ -146,10 +146,6 @@ export async function createTerrain(root: TgpuRoot, pool: meshPool.MeshPool) {
 
   return {
     drawing: field.renderer().pipe((cfg) => cfg.with(shading.fog, fog)),
-    destroy() {
-      field.destroy();
-      grid.destroy();
-    },
 
     /** Ground height on the rendered triangle at a position. */
     heightAt(x: number, z: number) {

@@ -163,11 +163,6 @@ export function createLand(root: TgpuRoot) {
 
   return {
     renderer: field.renderer(),
-
-    destroy() {
-      field.destroy();
-      pool.destroy();
-    },
   };
 }
 

@@ -4,13 +4,13 @@ import {
   clock,
   finish,
   passes,
-  pipelines,
   targets,
   tone,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
-import { d, type TgpuRoot } from 'typegpu';
+import { d } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createAbyss, WATER } from './abyss.ts';
@@ -24,7 +24,7 @@ export interface SceneOptions {
 
 /** Deep water with marine snow, bloom and a final pass. */
 export async function createScene(
-  root: TgpuRoot,
+  root: Scope,
   surface: Surface,
   { snow = 24_000 }: SceneOptions = {},
 ) {
@@ -63,7 +63,7 @@ export async function createScene(
   const abyss = createAbyss(root, { camera: view, time, step: sim.step, count: snow });
   scene.add(abyss.water, abyss.snow.drawing);
 
-  await pipelines.compile([scene, glow, final]);
+  await root.compile();
   abyss.fill();
 
   const look = { folder: 'look' };
@@ -116,10 +116,6 @@ export async function createScene(
       scene.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      for (const made of [screen, glow, abyss]) made.destroy();
     },
   };
 }

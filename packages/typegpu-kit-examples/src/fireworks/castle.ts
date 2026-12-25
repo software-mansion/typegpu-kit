@@ -171,9 +171,5 @@ export function createCastle(
   return {
     renderer: scenery.renderer(),
     ready: Promise.all([...loaded.values()].map((model) => model.ready)),
-    destroy() {
-      scenery.destroy();
-      pool.destroy();
-    },
   };
 }

@@ -5,14 +5,14 @@ import {
   lighting,
   meshPool,
   passes,
-  pipelines,
   shading,
   targets,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
-import { std, type TgpuRoot } from 'typegpu';
+import { std } from 'typegpu';
 
 const EYE = 1.7;
 /** Metres a second. */
@@ -29,7 +29,7 @@ const Tower = instances.define('Tower', {
   },
 });
 
-export async function createScene(root: TgpuRoot, surface: Surface) {
+export async function createScene(root: Scope, surface: Surface) {
   // At distance 0 the eye stands at the target and looks from there
   const view = cameras.orbit(root, {
     size: surface,
@@ -68,7 +68,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   const renderer = things.renderer();
   scene.add(renderer);
   light.shadow.add(renderer);
-  await pipelines.compile([light, scene]);
+  await root.compile();
 
   /** How far each second goes ahead and to the right, from the held keys. */
   const held = { ahead: 0, right: 0 };
@@ -93,9 +93,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
 
       light.shadow.record(frame);
       scene.record(frame);
-    },
-    destroy() {
-      for (const made of [scene, light, things, pool, screen]) made.destroy();
     },
   };
 }

@@ -352,9 +352,5 @@ export function createTissue(root: TgpuRoot, options: TissueOptions) {
       count = next;
       tentacles.shown = next * TENTACLES;
     },
-
-    destroy() {
-      tentacles.destroy();
-    },
   };
 }

@@ -7,15 +7,15 @@ import {
   lighting,
   meshPool,
   passes,
-  pipelines,
   shading,
   table,
   targets,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
-import { std, type TgpuRoot } from 'typegpu';
+import { std } from 'typegpu';
 
 /** Your own shader in every lit surface: the bars of a cage around each lamp. */
 const caged: shading.AttenuationHook = (point, toLight, distance, range, slot) => {
@@ -24,7 +24,7 @@ const caged: shading.AttenuationHook = (point, toLight, distance, range, slot) =
   return bars * shading.reaching(point, toLight, distance, range, slot);
 };
 
-export async function createScene(root: TgpuRoot, surface: Surface) {
+export async function createScene(root: Scope, surface: Surface) {
   const view = cameras.orbit(root, { size: surface, target: [0, 0.5, 0], distance: 9, pitch: 0.5 });
   // Each lamp is a row: move it, dim it or remove it like any other row
   const lamps = table.create(root, lighting.SpotLight, { capacity: 8 });
@@ -76,7 +76,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     glow,
     settings: { vignette: 0.35 },
   });
-  await pipelines.compile([light, shadow, scene, glow, final]);
+  await root.compile();
 
   return {
     view,
@@ -92,10 +92,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       scene.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
-    },
-    destroy() {
-      for (const made of [scene, glow, light, shadow, lamps, things, flames, pool, screen])
-        made.destroy();
     },
   };
 }

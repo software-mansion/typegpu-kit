@@ -48,7 +48,7 @@ exports[`open-roads > compiles while loading, creates nothing and submits once i
 
 exports[`platformer > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `27`;
 
-exports[`plume > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `38`;
+exports[`plume > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `39`;
 
 exports[`quiver-trees > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `56`;
 
@@ -74,4 +74,4 @@ exports[`star-map > compiles while loading, creates nothing and submits once in 
 
 exports[`survey-model > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `16`;
 
-exports[`turntable > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `18`;
+exports[`turntable > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `19`;

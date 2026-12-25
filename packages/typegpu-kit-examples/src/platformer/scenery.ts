@@ -187,9 +187,5 @@ export function createScenery(root: TgpuRoot, time: TgpuUniform<d.F32>, level: L
 
   return {
     drawing,
-
-    destroy() {
-      tiles.buffer.destroy();
-    },
   };
 }

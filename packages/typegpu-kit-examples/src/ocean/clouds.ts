@@ -1,12 +1,4 @@
-import {
-  cameras,
-  history,
-  pipelines,
-  targets,
-  tone,
-  type Frame,
-  type SizeSource,
-} from '@typegpu/kit';
+import { cameras, history, targets, tone, type Frame, type SizeSource } from '@typegpu/kit';
 import { memo } from '@typegpu/kit/memo';
 import { perlin3d, randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
@@ -722,8 +714,6 @@ export function createClouds(
   let noiseBaked = false;
 
   return {
-    initAsync: () =>
-      pipelines.compile([bakeNoise, bakeDensity, bakeLighting, bakeShadow, viewKernel, resolve]),
     /** The light and transmittance along any ray, for an environment's bake; see `marcher`. */
     march: (eye: d.v3f, ray: d.v3f, pixel: number) => {
       'use gpu';
@@ -787,11 +777,6 @@ export function createClouds(
         .with(pass)
         .with(resolveGroupOf(fresh, pair.read.output, pair.write.output))
         .dispatchWorkgroups(...groups);
-    },
-    destroy() {
-      for (const resource of [noise, density, lighting, shadowMap, half, gradients]) {
-        resource.destroy();
-      }
     },
   };
 }

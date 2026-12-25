@@ -5,14 +5,14 @@ import {
   finish,
   lighting,
   passes,
-  pipelines,
   table,
   targets,
   type Frame,
   type meshPool,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
-import { d, std, type TgpuRoot } from 'typegpu';
+import { d, std } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import type { ModelName } from './island.ts';
@@ -57,7 +57,7 @@ export interface SceneOptions {
   readonly onProgress?: (fraction: number) => void;
 }
 
-export async function createScene(root: TgpuRoot, surface: Surface, options: SceneOptions) {
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
   const screen = targets.create(root, surface, {
     color: { format: HDR, samples: SAMPLES },
     depth: { format: 'depth24plus', samples: SAMPLES },
@@ -179,10 +179,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     },
   } satisfies Pointing;
 
-  await Promise.all([
-    isle.ready,
-    pipelines.compile([light, scene, prepass, blur, glow, final], options),
-  ]);
+  await Promise.all([isle.ready, root.compile(options)]);
 
   return {
     view,
@@ -209,10 +206,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       blur.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      for (const made of [screen, isle, houses, light, early, blur, glow]) made.destroy();
     },
   };
 }

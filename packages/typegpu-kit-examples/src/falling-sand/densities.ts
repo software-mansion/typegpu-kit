@@ -88,14 +88,9 @@ export function createDensities(root: TgpuRoot, cells: Cells) {
       'use gpu';
       return std.textureLoad(streams.reading.$, cell, 0).xyz;
     },
-    initAsync: () => measuring.initAsync(),
     measure(pass: TgpuComputePass) {
       pass.setPipeline(measuring);
       pass.dispatchWorkgroups(GROUPS.x, GROUPS.y);
-    },
-    destroy() {
-      vapour.destroy();
-      streams.destroy();
     },
   };
 }

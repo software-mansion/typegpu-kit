@@ -10,18 +10,18 @@ import {
   materials,
   meshPool,
   passes,
-  pipelines,
   shading,
   table,
   targets,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
 import { srgbToLinear } from '@typegpu/color';
 import { clamp } from 'math';
 import { quat, vec3, type Mat4, type Quat, type Vec3Arg } from 'wgpu-matrix';
-import { d, std, tgpu, type TgpuRoot } from 'typegpu';
+import { d, std, tgpu } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createArm, HAND, LINKS, TIP, WRIST } from './arm.ts';
@@ -153,7 +153,7 @@ const wrapped = (angle: number) => angle - Math.round(angle / TAU) * TAU;
  * A toy robot arm on a workbench under a desk lamp, sorting painted blocks into a tower of each
  * colour. Its joints are solved on the CPU.
  */
-export async function createScene(root: TgpuRoot, surface: Surface) {
+export async function createScene(root: Scope, surface: Surface) {
   const screen = targets.create(root, surface, {
     scene: { format: HDR, samples: SAMPLES },
     depth: { format: 'depth24plus', samples: SAMPLES },
@@ -308,7 +308,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   /** Smooths what MSAA leaves stepped: edges of the glowing ring, the bulb and bright highlights. */
   const smooth = post.fxaa(root, { format: surface.format, source: screen.ldr });
 
-  await pipelines.compile([prepass, occlusion, light, lampShadow, scene, glow, final, smooth]);
+  await root.compile();
 
   const values = {
     /** Maximum joint speed in radians per second. */
@@ -461,24 +461,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       glow.record(frame);
       final.record(frame, screen.ldr);
       smooth.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      for (const made of [
-        screen,
-        early,
-        occlusion,
-        lamps,
-        lampShadow,
-        light,
-        pool,
-        things,
-        painted,
-        bench,
-        glow,
-      ]) {
-        made.destroy();
-      }
     },
   };
 }

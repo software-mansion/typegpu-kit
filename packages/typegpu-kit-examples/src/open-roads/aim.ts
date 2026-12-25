@@ -1,6 +1,5 @@
 // Where the pointer meets the land, followed down its ray on the GPU, and the ring/cell frame
 
-import { pipelines } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { BOX9, type Grid } from './grid.ts';
 import { SEA, type Ground } from './land.ts';
@@ -74,8 +73,6 @@ export function createAim(
       const frame = std.saturate((0.05 - rim) / fw + 1) * std.step(0, rim) * brush.$.frame * framed;
       return std.max(ring, frame) * d.f32(aimed.$.on);
     },
-
-    initAsync: () => pipelines.compile([cast]),
 
     cast(pass: TgpuComputePass, along: d.InferInput<typeof Ray>) {
       ray.write(along);

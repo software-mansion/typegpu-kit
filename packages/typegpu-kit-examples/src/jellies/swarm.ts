@@ -1,4 +1,4 @@
-import { picker, pipelines, type cameras, type SizeSource } from '@typegpu/kit';
+import { picker, type cameras, type SizeSource } from '@typegpu/kit';
 import type { Inject } from '@typegpu/kit/inject';
 import { perlin3d } from '@typegpu/noise';
 import { mulberry32 } from 'math/random';
@@ -425,7 +425,6 @@ export function createSwarm(root: TgpuRoot, camera: cameras.View, options: Swarm
 
   return {
     tissue,
-    initAsync: () => pipelines.compile([hits, swimming, trailing, startling]),
 
     /** Moves the jellies one fixed step, then their strands. */
     step(pass: TgpuComputePass) {
@@ -454,15 +453,6 @@ export function createSwarm(root: TgpuRoot, camera: cameras.View, options: Swarm
       count = next;
       tissue.show(next);
       counted.write(next);
-    },
-
-    destroy() {
-      tissue.destroy();
-      hits.destroy();
-      jellyBuffer.destroy();
-      strandBuffer.destroy();
-      pointBuffer.destroy();
-      lastBuffer.destroy();
     },
   };
 }

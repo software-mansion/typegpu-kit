@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { frames } from '@typegpu/kit';
+import { frames, scope } from '@typegpu/kit';
 import { offscreenSurface, recordingRoot } from '@typegpu/kit/testing';
 import { expect, it } from 'vitest';
 
@@ -102,7 +102,7 @@ it.each(scenes)(
     const { root, log } = recordingRoot();
     const surface = offscreenSurface(root, { width: 64, height: 36, format: 'bgra8unorm' });
     const { createScene } = await import(`../scenes/${name}/scene.ts`);
-    const scene = await createScene(root, surface);
+    const scene = await createScene(scope(root), surface);
     const loop = frames.create(root, scene.frame);
 
     loop.run(0);
@@ -121,7 +121,7 @@ it('draws the shader scene in one pass', async () => {
   const { root, log } = recordingRoot();
   const surface = offscreenSurface(root, { width: 64, height: 36, format: 'bgra8unorm' });
   const { createScene } = await import('../scenes/shader/scene.ts');
-  const scene = await createScene(root, surface);
+  const scene = await createScene(scope(root), surface);
   frames.create(root, scene.frame).run(0);
 
   expect(log.events).toEqual(['begin-render', 'draw', 'end-render', 'submit']);
@@ -132,7 +132,7 @@ it('steps the simulation scene in one compute pass, then draws it', async () => 
   const { root, log } = recordingRoot({ features: ['indirect-first-instance'] });
   const surface = offscreenSurface(root, { width: 64, height: 36, format: 'bgra8unorm' });
   const { createScene } = await import('../scenes/simulation/scene.ts');
-  const scene = await createScene(root, surface);
+  const scene = await createScene(scope(root), surface);
   const loop = frames.create(root, scene.frame);
   loop.run(0);
   loop.run(0.04);

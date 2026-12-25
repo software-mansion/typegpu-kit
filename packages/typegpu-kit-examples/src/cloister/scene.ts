@@ -6,7 +6,6 @@ import {
   lighting,
   meshPool,
   passes,
-  pipelines,
   shading,
   skies,
   table,
@@ -14,10 +13,11 @@ import {
   targets,
   tone,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import type { Inject } from '@typegpu/kit/inject';
-import { d, std, tgpu, type TgpuRoot } from 'typegpu';
+import { d, std, tgpu } from 'typegpu';
 import type { Settings } from '../settings.ts';
 import { DUSK, sky } from './sky.ts';
 
@@ -103,7 +103,7 @@ export interface SceneOptions {
  * tiled paving, rotated border and atlas panels move their uvs with `KHR_texture_transform`, and
  * its ambient occlusion comes baked on a second uv set, which a setting turns off or shows alone.
  */
-export async function createScene(root: TgpuRoot, surface: Surface, options: SceneOptions) {
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
   const values = {
     /** Darkens the sky's light by the occlusion baked on the second uv set, or shows it alone. */
     occlusion: 'baked' as (typeof SHOWN)[number],
@@ -188,11 +188,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     settings: LOOK,
   });
 
-  await Promise.all([
-    masonry.ready,
-    lanterns.ready,
-    pipelines.compile([light, lampShadow, aa, scene, glow, final], options),
-  ]);
+  await Promise.all([masonry.ready, lanterns.ready, root.compile(options)]);
 
   const settings: Settings<typeof values> = {
     values,
@@ -230,11 +226,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       aa.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      for (const made of [screen, pool, walls, glass, lamps, lampShadow, light, aa, glow])
-        made.destroy();
     },
   };
 }

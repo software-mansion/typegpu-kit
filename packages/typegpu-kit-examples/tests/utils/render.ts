@@ -1,4 +1,4 @@
-import { frames, type Frame, type images, type Surface } from '@typegpu/kit';
+import { frames, scope, type Frame, type images, type Scope, type Surface } from '@typegpu/kit';
 import { offscreenSurface } from '@typegpu/kit/testing';
 import { gpuRoot, type GpuRoot } from '@typegpu/kit/testing/dawn';
 import { mulberry32 } from 'math/random';
@@ -54,7 +54,7 @@ interface Drawn {
   destroy?(): void;
 }
 
-export type Make = (root: TgpuRoot, surface: Surface) => Promise<Drawn>;
+export type Make = (root: Scope, surface: Surface) => Promise<Drawn>;
 
 /**
  * Renders the scene `create` makes on dawn.node, the same on every run: each frame waits for the
@@ -75,8 +75,9 @@ export async function render(
   const unseeded = Math.random;
   const seed = mulberry32.create(1);
   Math.random = () => mulberry32.sample(seed);
+  const its = scope(root);
   try {
-    const scene = await create(root, surface);
+    const scene = await create(its, surface);
     const loop = frames.create(root, (frame) => scene.frame(frame));
     try {
       const state = { drawing: scene.ready === undefined };
@@ -115,6 +116,7 @@ export async function render(
     }
   } finally {
     Math.random = unseeded;
+    its.destroy();
     surface.destroy();
     root.destroy();
   }

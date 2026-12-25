@@ -1,4 +1,4 @@
-import { frames } from '@typegpu/kit';
+import { frames, scope } from '@typegpu/kit';
 import { offscreenSurface } from '@typegpu/kit/testing';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { it } from 'vitest';
@@ -29,7 +29,8 @@ it.each(runs)(
   async (_, key, options, features) => {
     const root = await gpuRoot({ optionalFeatures: features as GPUFeatureName[] });
     const surface = offscreenSurface(root, { width: 64, height: 36, format: 'bgra8unorm' });
-    const scene = await create(key, root, surface, fromDisk, options);
+    const its = scope(root);
+    const scene = await create(key, its, surface, fromDisk, options);
     const loop = frames.create(root, (frame) => scene.frame(frame));
 
     // A scene that compiles inside its frames, as behind a page's cover, gets them until it draws,
@@ -46,6 +47,7 @@ it.each(runs)(
     await root.device.queue.onSubmittedWorkDone();
 
     scene.destroy?.();
+    its.destroy();
     root.destroy();
   },
   // The quiver trees read four scans.

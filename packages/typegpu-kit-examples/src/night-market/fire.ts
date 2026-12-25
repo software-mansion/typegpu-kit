@@ -89,10 +89,6 @@ export function createFire(root: TgpuRoot, options: { step: number; at: Vec3 }) 
     spawn: fire.spawn,
     step: fire.step,
     compact: fire.compact,
-    initAsync: () => fire.initAsync(),
-    destroy() {
-      fire.destroy();
-    },
 
     /** Burns at `strength`, 1 for the full fire: more and larger flames, and more embers. */
     burn(strength: number) {

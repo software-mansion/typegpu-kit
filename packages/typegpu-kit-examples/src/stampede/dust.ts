@@ -3,7 +3,6 @@ import {
   materials,
   Particle,
   particles,
-  pipelines,
   rows,
   shading,
   type Lighting,
@@ -118,10 +117,6 @@ export function createDust(root: TgpuRoot, options: DustOptions) {
     drawing: dust.drawing,
     spawn: dust.spawn,
     compact: dust.compact,
-    destroy() {
-      dust.destroy();
-    },
-    initAsync: () => pipelines.compile([dust, kick]),
     /** Emits a dust ring at a thunderclap. */
     clap(at: readonly [number, number, number]) {
       dust.burst({

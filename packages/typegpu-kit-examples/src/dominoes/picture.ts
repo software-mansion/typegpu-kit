@@ -1,7 +1,7 @@
 import { linearRgbToOklab, srgbToLinear } from '@typegpu/color';
 import { clamp } from 'math';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot, type TgpuTexture } from 'typegpu';
-import { images, pipelines, rows } from '@typegpu/kit';
+import { images, rows } from '@typegpu/kit';
 import type { Picture } from '../contract.ts';
 import type { Dominoes } from './dominoes.ts';
 import { COLUMNS, ROWS } from './field.ts';
@@ -111,8 +111,6 @@ export function createPicture(root: TgpuRoot, { set }: Dominoes) {
   let changed = true;
 
   return {
-    initAsync: () => pipelines.compile([sunset.drawing, paint]),
-
     /**
      * Crops `picture` to fill the field. Creates its texture and mips when the page receives a
      * dropped file.
@@ -142,12 +140,6 @@ export function createPicture(root: TgpuRoot, { set }: Dominoes) {
       }
       pass.setBindGroup(image);
       paint.dispatch(pass);
-    },
-
-    destroy() {
-      sunset.texture.destroy();
-      palette.buffer.destroy();
-      shown?.destroy();
     },
   };
 }

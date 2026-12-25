@@ -292,8 +292,5 @@ export function createCritters(root: TgpuRoot, world: Ground) {
         if (i + 1 > 0 && i + 1 < POINTS - 1) loads[i + 1] += t;
       }
     },
-    destroy() {
-      rows.destroy();
-    },
   };
 }

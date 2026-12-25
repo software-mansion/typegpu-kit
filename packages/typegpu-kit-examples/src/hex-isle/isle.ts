@@ -133,11 +133,5 @@ export function createIsle(
     },
 
     renderer,
-
-    destroy() {
-      for (const house of houses) lights.remove(house);
-      pieces.destroy();
-      pool.destroy();
-    },
   };
 }

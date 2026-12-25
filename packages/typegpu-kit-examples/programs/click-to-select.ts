@@ -6,17 +6,17 @@ import {
   meshPool,
   passes,
   picker,
-  pipelines,
   targets,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
-import { d, type TgpuRoot } from 'typegpu';
+import { d } from 'typegpu';
 
 const SIDE = 8;
 
-export async function createScene(root: TgpuRoot, surface: Surface) {
+export async function createScene(root: Scope, surface: Surface) {
   const view = cameras.orbit(root, { size: surface, target: [0, 0, 0], distance: 14, pitch: 0.7 });
   const light = lighting.create(root);
   const pool = meshPool.create(root);
@@ -46,7 +46,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     .create(root, { color: screen.color, resolve: surface, depth: screen.depth, camera: view })
     .pipe(light.inject());
   scene.add(boxes.renderer());
-  await pipelines.compile([hits, scene]);
+  await root.compile();
 
   let tap: { x: number; y: number } | undefined;
   let selected: instances.Id | undefined;
@@ -75,9 +75,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
         tap = undefined;
       }
       scene.record(frame);
-    },
-    destroy() {
-      for (const made of [scene, hits, boxes, pool, light, screen]) made.destroy();
     },
   };
 }

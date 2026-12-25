@@ -1,3 +1,4 @@
+import { scope } from '@typegpu/kit';
 import { census } from '@typegpu/kit/debug';
 import { offscreenSurface, recordingRoot } from '@typegpu/kit/testing';
 import { expect, it } from 'vitest';
@@ -10,13 +11,12 @@ it('binds at most 8 storage buffers a stage, the machine step 5 of them', async 
   const { root } = recordingRoot({ features: ['indirect-first-instance'] });
   const counted = census.create(root);
   const surface = offscreenSurface(root, { width: 64, height: 36, format: 'bgra8unorm' });
-  const scene = await createScene(root, surface, { ...files, count: 8 });
+  await createScene(scope(root), surface, { ...files, count: 8 });
 
   expect(counted.overBudget).toEqual([]);
   const step = counted.pipelines.find(({ label }) => label === 'Doing')!;
   const storage = step.bindings.filter(({ kind }) => kind === 'storage');
   expect(storage).toHaveLength(5);
 
-  scene.destroy();
   counted.destroy();
 });

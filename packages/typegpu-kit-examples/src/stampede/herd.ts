@@ -1,4 +1,4 @@
-import { machines, picker, pipelines, rows } from '@typegpu/kit';
+import { machines, picker, rows } from '@typegpu/kit';
 import { byStage } from '@typegpu/kit/inject';
 import * as grid from '@typegpu/kit/grid';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
@@ -565,12 +565,6 @@ export function createHerd(root: TgpuRoot, options: HerdOptions) {
     sizeOf: (i: number) => {
       'use gpu';
       return traits.$[i].size;
-    },
-    initAsync: () => pipelines.compile([cells, run]),
-    destroy() {
-      for (const resource of [state, traitData, watched, obstacles.buffer, poseIds.buffer, cells]) {
-        resource.destroy();
-      }
     },
   };
 }

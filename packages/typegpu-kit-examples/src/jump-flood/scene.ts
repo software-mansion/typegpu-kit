@@ -1,5 +1,5 @@
-import type { Frame, Surface } from '@typegpu/kit';
-import { d, type TgpuRoot } from 'typegpu';
+import type { Frame, Scope, Surface } from '@typegpu/kit';
+import { d } from 'typegpu';
 import type { Settings } from '../settings.ts';
 import { createJumpFlood } from './jump-flood.ts';
 import { createMap } from './map.ts';
@@ -17,7 +17,7 @@ export interface SceneOptions {
  * A territory map whose regions are the Voronoi cells of drifting towns, rebuilt each frame by
  * jump flooding in one compute pass.
  */
-export async function createScene(root: TgpuRoot, surface: Surface, options: SceneOptions = {}) {
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions = {}) {
   const time = root.createUniform(d.f32);
   const map = createMap(root, { size: SIZE, seeds: SEEDS });
 
@@ -30,7 +30,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     paint: map.paint,
     immediates: options.immediates,
   });
-  await flood.initAsync();
+  await root.compile();
   const values = { passes: flood.passes, immediates: flood.immediates };
   const supported = root.enabledWgslLanguageFeatures.has('immediate_address_space');
 
@@ -62,10 +62,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       });
       flood.draw(output);
       output.end();
-    },
-
-    destroy() {
-      for (const made of [flood, map]) made.destroy();
     },
   };
 }

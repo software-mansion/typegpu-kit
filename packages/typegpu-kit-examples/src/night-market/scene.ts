@@ -6,17 +6,17 @@ import {
   finish,
   lighting,
   passes,
-  pipelines,
   skies,
   table,
   taa,
   targets,
   tone,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import { vec3 } from 'wgpu-matrix';
-import { d, type TgpuRoot } from 'typegpu';
+import { d } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createStalls, FIRE, type Models } from './stalls.ts';
@@ -123,7 +123,7 @@ export interface SceneOptions {
  * depth of field keeps the potions sharp and opens the lights behind them into discs before the
  * bloom.
  */
-export async function createScene(root: TgpuRoot, surface: Surface, options: SceneOptions) {
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
   const values = {
     /** Draws the point and spot shadows; without them the lights shine through every crate. */
     shadows: true,
@@ -256,11 +256,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     settings: LOOK,
   });
 
-  await Promise.all([
-    market.ready,
-    people.ready,
-    pipelines.compile([light, lampShadow, aa, scene, people, blur, glow, final], options),
-  ]);
+  await Promise.all([market.ready, people.ready, root.compile(options)]);
 
   const settings: Settings<typeof values> = {
     values,
@@ -344,23 +340,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       blur.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      for (const made of [
-        screen,
-        lamps,
-        lampShadow,
-        light,
-        aa,
-        market,
-        people,
-        rain,
-        fire,
-        blur,
-        glow,
-      ])
-        made.destroy();
     },
   };
 }

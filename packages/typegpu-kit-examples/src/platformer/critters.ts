@@ -4,7 +4,6 @@ import {
   lists,
   Particle,
   passes,
-  pipelines,
   rows,
   table,
   type Particles,
@@ -247,7 +246,6 @@ export function createCritters(root: TgpuRoot, options: CrittersOptions) {
     contacts,
 
     drawing,
-    initAsync: () => pipelines.compile([live, stepping]),
 
     reset(level: Level) {
       critters.clear();
@@ -257,12 +255,6 @@ export function createCritters(root: TgpuRoot, options: CrittersOptions) {
     },
 
     step: stepping.dispatch,
-
-    destroy() {
-      critters.destroy();
-      live.destroy();
-      contacts.destroy();
-    },
   };
 }
 

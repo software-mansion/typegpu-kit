@@ -102,7 +102,6 @@ export function createCoins(root: TgpuRoot, options: CoinsOptions) {
   return {
     table: coins,
     compact: live.compact,
-    initAsync: () => live.initAsync(),
     drawing,
 
     reset(level: Level) {
@@ -135,11 +134,6 @@ export function createCoins(root: TgpuRoot, options: CoinsOptions) {
       }
 
       return count;
-    },
-
-    destroy() {
-      coins.destroy();
-      live.destroy();
     },
   };
 }

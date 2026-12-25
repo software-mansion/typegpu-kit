@@ -3,13 +3,13 @@ import {
   cameras,
   environment,
   finish,
-  pipelines,
   targets,
   tone,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
-import { d, type TgpuRoot } from 'typegpu';
+import { d } from 'typegpu';
 import type { Settings } from '../settings.ts';
 import { createAtmosphere } from './atmosphere.ts';
 import { createClouds } from './clouds.ts';
@@ -57,7 +57,7 @@ const LONGEST_STEP = 0.1;
  * A near gale at dusk: FFT waves with foam where the crests compress, and a low sun under a cloud
  * deck lighting the backs of the raised waves and laying a glint path to the eye.
  */
-export async function createScene(root: TgpuRoot, surface: Surface) {
+export async function createScene(root: Scope, surface: Surface) {
   const values = { wind: 20, sun: 0.5, clouds: 1 };
   const screen = targets.create(root, surface, {
     hdr: { format: HDR, sampled: true },
@@ -115,7 +115,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     tone: tone.agx,
     settings: { exposure: 1, vignette: 0.3, glowIntensity: 0.08 },
   });
-  await pipelines.compile([waves, foam, atmosphere, clouds, light, sea, glow, metering, final]);
+  await root.compile();
 
   let rebuild = true;
   let rebake = true;
@@ -224,11 +224,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       glow.record(frame);
       metering.record(frame);
       final.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      for (const made of [screen, waves, foam, atmosphere, clouds, light, sea, glow, metering])
-        made.destroy();
     },
   };
 }

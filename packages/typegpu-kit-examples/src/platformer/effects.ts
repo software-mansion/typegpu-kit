@@ -1,4 +1,4 @@
-import { particles, pipelines, type Frame, type Particle } from '@typegpu/kit';
+import { particles, type Frame, type Particle } from '@typegpu/kit';
 import { d, std, type TgpuRoot, type TgpuComputePass } from 'typegpu';
 
 /** Dust colour and opacity. Opaque dust lies on the front card, beside the sprites. */
@@ -54,7 +54,6 @@ export function createEffects(root: TgpuRoot, options: { step: number }) {
       dust.compact(pass, ahead);
       sparks.compact(pass, ahead);
     },
-    initAsync: () => pipelines.compile([dust, sparks]),
 
     /** Emits dust at the hero's feet. */
     puff(x: number, y: number) {
@@ -79,11 +78,6 @@ export function createEffects(root: TgpuRoot, options: { step: number }) {
         life: 0.5,
         color: GOLD,
       });
-    },
-
-    destroy() {
-      dust.destroy();
-      sparks.destroy();
     },
   };
 }

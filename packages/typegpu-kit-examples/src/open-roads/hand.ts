@@ -1,7 +1,7 @@
 // The heaps you raise: tapping narrows the surrounding 7x7 patch in workgroup shared memory,
 // hovering tries a card instantly, and taking or leaving hands the heap back to the planner
 
-import { pipelines, readback, type Frame } from '@typegpu/kit';
+import { readback, type Frame } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { crosses, STEPS, type Grid } from './grid.ts';
 import { WET, type Ground } from './land.ts';
@@ -215,8 +215,6 @@ export function createHand(
   const busy = () => next !== undefined || !heard() || opened() !== undefined;
 
   return {
-    initAsync: () => pipelines.compile([act, adopt]),
-
     get busy() {
       return busy();
     },
@@ -287,7 +285,5 @@ export function createHand(
       acted = false;
       tried = 0;
     },
-
-    destroy: () => reader.destroy(),
   };
 }

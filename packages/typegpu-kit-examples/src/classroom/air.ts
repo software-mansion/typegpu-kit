@@ -308,10 +308,5 @@ export function createAir(root: TgpuRoot, options: AirOptions) {
       adding.record(frame, { clear: false });
       last = frame.index;
     },
-    initAsync: () => pipelines.compile([scattering, summing, adding, motes]),
-    destroy() {
-      for (const texture of [...scattered, summed]) texture.destroy();
-      motes.destroy();
-    },
   };
 }

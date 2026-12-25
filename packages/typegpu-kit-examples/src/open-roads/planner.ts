@@ -2,7 +2,7 @@
 // rivers run, the tiles that no longer fit solve again, roads that lead nowhere go and the rest
 // link up. Only a finished map is shown. Painting on starts it over once it is done
 
-import { pipelines, type Frame } from '@typegpu/kit';
+import { type Frame } from '@typegpu/kit';
 import type { TgpuComputePass, TgpuRoot } from 'typegpu';
 import { createCollapse } from './collapse.ts';
 import type { Grid } from './grid.ts';
@@ -59,8 +59,6 @@ export function createPlanner(root: TgpuRoot, grid: Grid, land: Ground) {
     get asked() {
       return choices !== undefined || (stage !== 'rest' && making === 'heap');
     },
-
-    initAsync: () => pipelines.compile([survey, wave, links]),
 
     /** Plans the map again, as the land has changed. */
     start() {
@@ -144,10 +142,6 @@ export function createPlanner(root: TgpuRoot, grid: Grid, land: Ground) {
       wave.reset();
       enter('rest');
       choices = undefined;
-    },
-
-    destroy() {
-      for (const made of [links, wave, survey, plan]) made.destroy();
     },
   };
 }

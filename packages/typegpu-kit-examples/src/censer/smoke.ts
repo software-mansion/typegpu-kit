@@ -1,4 +1,3 @@
-import { pipelines } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { dispatch, groups, inside, kernel, volume, WORKGROUP } from './cells.ts';
 import { ALL_SOLID, createPressure, STEPS } from './pressure.ts';
@@ -434,7 +433,6 @@ export function createSmoke(root: TgpuRoot, options: SmokeOptions) {
     },
     /** The smoke and heat averaged over each of the air's cells, as the last step left them. */
     averaged: averaged.read,
-    initAsync: () => pipelines.compile([...Object.values(kernels), solver]),
     /**
      * Records the first half of a step into a compute pass: finds the solids, then moves the air
      * and the smoke and measures how much the moved air spreads. `matter` changes here.
@@ -461,11 +459,6 @@ export function createSmoke(root: TgpuRoot, options: SmokeOptions) {
       solver.solve(pass);
       pass.setPipeline(kernels.project);
       dispatch(pass, cellGroups);
-    },
-    destroy() {
-      for (const each of [velocity, advected, solids, curls, averaged, ...matter])
-        each.texture.destroy();
-      solver.destroy();
     },
   };
 }

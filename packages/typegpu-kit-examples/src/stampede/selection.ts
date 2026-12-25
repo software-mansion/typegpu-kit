@@ -129,16 +129,9 @@ export function createLabel(root: TgpuRoot, options: LabelOptions) {
   const writing = root.createComputePipeline({ compute: writeName });
   return {
     drawing: label.drawing,
-    initAsync: () => writing.initAsync(),
     write(pass: TgpuComputePass) {
       pass.setPipeline(writing);
       pass.dispatchWorkgroups(1);
-    },
-
-    destroy() {
-      label.destroy();
-      names.destroy();
-      sans.destroy();
     },
   };
 }

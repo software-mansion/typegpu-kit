@@ -106,9 +106,5 @@ export function createLattice(root: TgpuRoot) {
         if (outcome === 'submitted') shown = angle;
       });
     },
-    destroy() {
-      now.buffer.destroy();
-      before.buffer.destroy();
-    },
   };
 }

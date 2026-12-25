@@ -1,4 +1,4 @@
-import { frames, pipelines, readback, type Frame } from '@typegpu/kit';
+import { frames, readback, scope, type Frame, type Scope } from '@typegpu/kit';
 import * as splats from '@typegpu/kit/splats';
 import {
   d,
@@ -59,16 +59,15 @@ export interface Lattice {
  * The baked collision field, made before its cloud so the cloud's hooks can read `shade` and
  * `params`. Each cell packs its squared distance to a wall in cells and its f16 floor height.
  */
-export interface CollisionField extends Disposable {
+export interface CollisionField {
   readonly lattice: Lattice;
   readonly buffer: TgpuBuffer<typeof FieldArray> & StorageFlag;
   readonly params: TgpuUniform<typeof FieldParams>;
   /** Tints walls, the floor, the clearance contour and the player's footprint near `eye`. */
   readonly shade: (color: d.v3f, worldPos: d.v3f, eye: d.v3f) => d.v3f;
-  destroy(): void;
 }
 
-export interface SplatCollider extends Disposable {
+export interface SplatCollider {
   readonly ready: boolean;
   /** Solid 5 cm cells in the baked field. */
   readonly solidCount: number;
@@ -82,8 +81,6 @@ export interface SplatCollider extends Disposable {
     target: readonly [number, number, number],
     clearance?: number,
   ): [number, number, number];
-  initAsync(compile?: pipelines.Compile): Promise<void>;
-  destroy(): void;
 }
 
 const snap = (v: number, step: number) => Math.floor(v / step) * step;
@@ -169,14 +166,7 @@ export function createField(
     return out;
   };
 
-  let destroyed = false;
-  const destroy = () => {
-    if (destroyed) return;
-    destroyed = true;
-    buffer.destroy();
-    params.buffer.destroy();
-  };
-  return { lattice, buffer, params, shade, destroy, [Symbol.dispose]: destroy };
+  return { lattice, buffer, params, shade };
 }
 
 const rotateVec = (q: d.v4f, v: d.v3f) => {
@@ -298,16 +288,18 @@ export interface ColliderOptions {
  * runs on the CPU against a C¹ B-spline of the clearance.
  */
 export function createCollider(
-  root: TgpuRoot,
+  root: Scope,
   cloud: Pick<splats.Splats, 'capacity' | 'gpu' | 'settings'>,
   field: CollisionField,
   options: ColliderOptions,
 ): SplatCollider {
   const { bounds, initialEye, label = 'splat-collider' } = options;
   const { lattice } = field;
-  const scratchA = root.createBuffer(ScratchArray).$usage('storage');
-  const scratchB = root.createBuffer(ScratchArray).$usage('storage');
-  const groundBuf = root.createBuffer(d.arrayOf(d.f32, GROUND_TILES)).$usage('storage');
+  /** What only the bake needs, freed after it. */
+  const baking = scope(root);
+  const scratchA = baking.createBuffer(ScratchArray).$usage('storage');
+  const scratchB = baking.createBuffer(ScratchArray).$usage('storage');
+  const groundBuf = baking.createBuffer(d.arrayOf(d.f32, GROUND_TILES)).$usage('storage');
   const scratchAMut = scratchA.as('mutable');
   const scratchBMut = scratchB.as('mutable');
   const groundRead = groundBuf.as('readonly');
@@ -480,22 +472,13 @@ export function createCollider(
     fieldMut.$[idx] = best | floor;
   });
 
-  const groundReadback = readback.create(root, scratchB, { as: Uint32Array, staging: 1 });
-  const fieldReadback = readback.create(root, field.buffer, { as: Uint32Array, staging: 1 });
+  const groundReadback = readback.create(baking, scratchB, { as: Uint32Array, staging: 1 });
+  const fieldReadback = readback.create(baking, field.buffer, { as: Uint32Array, staging: 1 });
 
   let groundHeights = new Float32Array(GROUND_TILES);
   let groundSupported = new Uint8Array(GROUND_TILES);
   const distField = new Float32Array(CELLS);
   let solidCells = 0;
-  let destroyed = false;
-  let tempFreed = false;
-  const freeTemp = () => {
-    if (tempFreed) return;
-    tempFreed = true;
-    for (const each of [groundReadback, fieldReadback, scratchA, scratchB, groundBuf]) {
-      each.destroy();
-    }
-  };
 
   const splatGroups = Math.ceil(cloud.capacity / THREADS);
   const cellGroups = Math.ceil(CELLS / THREADS);
@@ -553,7 +536,7 @@ export function createCollider(
   const ready = () => stage === stages.length;
 
   const record = (frame: Frame) => {
-    if (destroyed || ready()) return;
+    if (root.destroyed || ready()) return;
     if (waiting) {
       const { readback: waited, done } = stages[stage]!;
       waited.capture(frame);
@@ -561,7 +544,7 @@ export function createCollider(
       done(pending);
       pending = undefined;
       waiting = false;
-      if (++stage === stages.length) return freeTemp();
+      if (++stage === stages.length) return baking.destroy();
     }
     if (inFlight) return;
     inFlight = true;
@@ -569,22 +552,22 @@ export function createCollider(
     dispatch(frame);
     result.next().then(
       (data) => {
-        if (!destroyed) pending = data;
+        if (!root.destroyed) pending = data;
       },
       () => {
-        if (destroyed) return;
+        if (root.destroyed) return;
         waiting = false;
         if (++retries > 2) {
           distField.fill(TARGET_CLEAR * 2);
           stage = stages.length;
-          freeTemp();
+          baking.destroy();
         }
       },
     );
     result.capture(frame);
     frames.onSettle(frame, (outcome) => {
       inFlight = false;
-      if (!destroyed && outcome === 'submitted') waiting = true;
+      if (!root.destroyed && outcome === 'submitted') waiting = true;
     });
   };
 
@@ -814,17 +797,6 @@ export function createCollider(
     ground,
     move,
     findClear,
-    async initAsync(compile = pipelines.compile) {
-      await compile([groundPipe, scatterPipe, filterPipe, edtXPipe, edtZPipe]);
-    },
-    destroy() {
-      if (destroyed) return;
-      destroyed = true;
-      freeTemp();
-    },
-    [Symbol.dispose]() {
-      handle.destroy();
-    },
   };
   return handle;
 }

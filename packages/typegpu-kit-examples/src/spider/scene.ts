@@ -7,14 +7,14 @@ import {
   materials,
   meshPool,
   passes,
-  pipelines,
   targets,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
 import { quat, vec3, type Quat, type Vec3 } from 'math';
-import { d, std, type TgpuRoot } from 'typegpu';
+import { d, std } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createTerrain } from './terrain.ts';
@@ -100,7 +100,7 @@ const tube = (from: number, to: number) =>
  * Solves spider legs and body on the CPU with pmndrs/math. Draws instances under a sun while
  * walking toward the pointer or wandering.
  */
-export async function createScene(root: TgpuRoot, surface: Surface) {
+export async function createScene(root: Scope, surface: Surface) {
   const screen = targets.create(root, surface, {
     scene: { format: HDR, samples: SAMPLES },
     depth: { format: 'depth24plus', samples: SAMPLES },
@@ -183,7 +183,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     settings: { exposure: 0.8, glowIntensity: 0.05, vignette: 0.35 },
   });
 
-  await pipelines.compile([light, scene, glow, final]);
+  await root.compile();
 
   const settings: Settings<typeof values> = {
     values,
@@ -285,10 +285,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       scene.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      for (const made of [screen, light, pool, ground, things, glow]) made.destroy();
     },
   };
 }
