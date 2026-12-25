@@ -1,0 +1,369 @@
+diff --git a/packages/typegpu-kit-examples/src/afterimage/scene.ts b/packages/typegpu-kit-examples/src/afterimage/scene.ts
+index c0d9b9e40..7eeac5104 100644
+--- a/packages/typegpu-kit-examples/src/afterimage/scene.ts
++++ b/packages/typegpu-kit-examples/src/afterimage/scene.ts
+@@ -168,7 +168,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
+     frame(frame: Frame) {
+       if (values.swing) time += frame.dt;
+       arcade.swing(Math.sin(time * 1.13 + 0.4) * 0.28);
+-      arcade.set.flush();
+ 
+       const { goal } = view;
+       const cut =
+diff --git a/packages/typegpu-kit-examples/src/area-lights/scene.ts b/packages/typegpu-kit-examples/src/area-lights/scene.ts
+index 2f3081ffa..c9e5d1529 100644
+--- a/packages/typegpu-kit-examples/src/area-lights/scene.ts
++++ b/packages/typegpu-kit-examples/src/area-lights/scene.ts
+@@ -318,8 +318,6 @@ export async function createScene(
+ 
+       screen.fit();
+       lights.flush();
+-      people.flush();
+-      room.flush();
+       figures.animate(frame, seconds);
+       if (areas.shadow.enabled) early.record(frame, surfaces);
+       areas.shadow.record(frame, cast);
+diff --git a/packages/typegpu-kit-examples/src/blockfall/blocks.ts b/packages/typegpu-kit-examples/src/blockfall/blocks.ts
+index 457e5afc7..8608476f6 100644
+--- a/packages/typegpu-kit-examples/src/blockfall/blocks.ts
++++ b/packages/typegpu-kit-examples/src/blockfall/blocks.ts
+@@ -416,8 +416,6 @@ export function createBlocks(root: TgpuRoot, options: BlocksOptions) {
+       }
+       starting.clear();
+ 
+-      solid.flush();
+-      ghosts.flush();
+     },
+ 
+     pool,
+diff --git a/packages/typegpu-kit-examples/src/blockfall/scene.ts b/packages/typegpu-kit-examples/src/blockfall/scene.ts
+index b71e05b6d..396306a8a 100644
+--- a/packages/typegpu-kit-examples/src/blockfall/scene.ts
++++ b/packages/typegpu-kit-examples/src/blockfall/scene.ts
+@@ -187,7 +187,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
+       screen.fit();
+       early.fit();
+       blocks.update(frame);
+-      shards.chips.flush();
+ 
+       const compute = frame.encoder.beginComputePass();
+       for (let steps = effects.update(frame.dt); steps > 0; steps--) {
+diff --git a/packages/typegpu-kit-examples/src/classroom/scene.ts b/packages/typegpu-kit-examples/src/classroom/scene.ts
+index 55700d9eb..c3eb230f4 100644
+--- a/packages/typegpu-kit-examples/src/classroom/scene.ts
++++ b/packages/typegpu-kit-examples/src/classroom/scene.ts
+@@ -245,7 +245,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
+ 
+     frame(frame: Frame) {
+       view.update(frame.dt);
+-      room.flush();
+       if (values.sunbeams) {
+         const steps = sim.update(frame.dt);
+         const compute = frame.encoder.beginComputePass();
+diff --git a/packages/typegpu-kit-examples/src/cloister/scene.ts b/packages/typegpu-kit-examples/src/cloister/scene.ts
+index 0f78b6090..96ba3a7ed 100644
+--- a/packages/typegpu-kit-examples/src/cloister/scene.ts
++++ b/packages/typegpu-kit-examples/src/cloister/scene.ts
+@@ -232,8 +232,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
+       view.update(frame.dt);
+       flicker();
+       lamps.flush();
+-      walls.flush();
+-      glass.flush();
+ 
+       screen.fit();
+       light.pointShadow.record(frame, cast, STILL);
+diff --git a/packages/typegpu-kit-examples/src/dominoes/dominoes.ts b/packages/typegpu-kit-examples/src/dominoes/dominoes.ts
+index f0759e7d8..661f6347c 100644
+--- a/packages/typegpu-kit-examples/src/dominoes/dominoes.ts
++++ b/packages/typegpu-kit-examples/src/dominoes/dominoes.ts
+@@ -113,7 +113,6 @@ export function createDominoes(
+     run.forEach((each, i) => {
+       set.write(ids[i], { prev: idOf(each.prev), next: [idOf(each.next[0]), idOf(each.next[1])] });
+     });
+-    set.flush();
+   };
+   lay(options.layout, options.share);
+ 
+diff --git a/packages/typegpu-kit-examples/src/dominoes/floor.ts b/packages/typegpu-kit-examples/src/dominoes/floor.ts
+index 07e07160a..03db0f1fe 100644
+--- a/packages/typegpu-kit-examples/src/dominoes/floor.ts
++++ b/packages/typegpu-kit-examples/src/dominoes/floor.ts
+@@ -65,6 +65,5 @@ const Floor = instances.define('Floor', {
+ export function createFloor(root: TgpuRoot, pool: MeshPool) {
+   const boards = instances.create(root, pool, { kind: Floor, capacity: 1 });
+   boards.add(pool.add(meshes.plane({ width: 4000, depth: 4000 })), { position: [0, 0, -400] });
+-  boards.flush();
+   return boards;
+ }
+diff --git a/packages/typegpu-kit-examples/src/fireworks/land.ts b/packages/typegpu-kit-examples/src/fireworks/land.ts
+index 292ab8f2c..164eb05cc 100644
+--- a/packages/typegpu-kit-examples/src/fireworks/land.ts
++++ b/packages/typegpu-kit-examples/src/fireworks/land.ts
+@@ -113,7 +113,6 @@ export function createLand(root: TgpuRoot) {
+   const pool = meshPool.create(root, meshPool.roomFor([shape]));
+   const field = instances.create(root, pool, { kind: Land, capacity: 1 });
+   field.add(pool.add(shape));
+-  field.flush();
+ 
+   return {
+     renderer: field.renderer(),
+diff --git a/packages/typegpu-kit-examples/src/fireworks/scene.ts b/packages/typegpu-kit-examples/src/fireworks/scene.ts
+index 63328584b..fb845a4ab 100644
+--- a/packages/typegpu-kit-examples/src/fireworks/scene.ts
++++ b/packages/typegpu-kit-examples/src/fireworks/scene.ts
+@@ -293,7 +293,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
+       if (!sim.paused) {
+         show.advance(frame.dt, values.rate, values.show === 'auto', fireworks.launch);
+       }
+-      castle.flush();
+ 
+       const compute = frame.encoder.beginComputePass();
+       fireworks.record(compute, frame, steps, sim.ahead);
+diff --git a/packages/typegpu-kit-examples/src/fishtank/scene.ts b/packages/typegpu-kit-examples/src/fishtank/scene.ts
+index f8c45155f..7fc96f043 100644
+--- a/packages/typegpu-kit-examples/src/fishtank/scene.ts
++++ b/packages/typegpu-kit-examples/src/fishtank/scene.ts
+@@ -186,8 +186,6 @@ export function createScene(root: TgpuRoot, surface: Surface, options: SceneOpti
+       screen.fit();
+ 
+       if (!sim.paused) vent(frame.dt);
+-      school.flush();
+-      floor.flush();
+ 
+       const compute = frame.encoder.beginComputePass();
+       bubbles.spawn(compute, frame);
+diff --git a/packages/typegpu-kit-examples/src/forest/ground.ts b/packages/typegpu-kit-examples/src/forest/ground.ts
+index 858ca018e..84079cc00 100644
+--- a/packages/typegpu-kit-examples/src/forest/ground.ts
++++ b/packages/typegpu-kit-examples/src/forest/ground.ts
+@@ -22,6 +22,5 @@ export function createGround(root: TgpuRoot, pool: meshPool.MeshPool, options: {
+   const { size } = options;
+   const plain = instances.create(root, pool, { kind: Moss, capacity: 1 });
+   plain.add(pool.add(meshes.plane({ width: size, depth: size })));
+-  plain.flush();
+   return plain;
+ }
+diff --git a/packages/typegpu-kit-examples/src/forest/scene.ts b/packages/typegpu-kit-examples/src/forest/scene.ts
+index 2c08ed105..0110687dc 100644
+--- a/packages/typegpu-kit-examples/src/forest/scene.ts
++++ b/packages/typegpu-kit-examples/src/forest/scene.ts
+@@ -119,7 +119,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
+         blown.write(travelled);
+       }
+ 
+-      things.flush();
+       const drawn = values.cull ? culled : unculled;
+       if (values.cull) {
+         const pass = frame.encoder.beginComputePass();
+diff --git a/packages/typegpu-kit-examples/src/hex-isle/scene.ts b/packages/typegpu-kit-examples/src/hex-isle/scene.ts
+index dd93f6caf..cc86e7e50 100644
+--- a/packages/typegpu-kit-examples/src/hex-isle/scene.ts
++++ b/packages/typegpu-kit-examples/src/hex-isle/scene.ts
+@@ -199,8 +199,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
+         writeDay();
+       }
+ 
+-      isle.pieces.flush();
+-      houses.flush();
+       screen.fit();
+       light.shadow.record(frame, casters);
+ 
+diff --git a/packages/typegpu-kit-examples/src/kinetic/scene.ts b/packages/typegpu-kit-examples/src/kinetic/scene.ts
+index e17c7fb54..9af4d5435 100644
+--- a/packages/typegpu-kit-examples/src/kinetic/scene.ts
++++ b/packages/typegpu-kit-examples/src/kinetic/scene.ts
+@@ -241,7 +241,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
+         dirty = false;
+       }
+       screen.fit();
+-      pieces.flush();
+       light.shadow.record(frame, casters);
+       scene.record(frame, drawn);
+       glow.record(frame);
+diff --git a/packages/typegpu-kit-examples/src/night-market/scene.ts b/packages/typegpu-kit-examples/src/night-market/scene.ts
+index ef5ec4cf2..47feab6cc 100644
+--- a/packages/typegpu-kit-examples/src/night-market/scene.ts
++++ b/packages/typegpu-kit-examples/src/night-market/scene.ts
+@@ -326,7 +326,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
+       fire.burn(values.fire);
+ 
+       people.step(seconds, frame.dt);
+-      market.solid.flush();
+       market.glowing.flush(frame);
+       people.flush(frame);
+       lamps.flush();
+diff --git a/packages/typegpu-kit-examples/src/quiver-trees/scene.ts b/packages/typegpu-kit-examples/src/quiver-trees/scene.ts
+index 47b3595b2..dae54fc51 100644
+--- a/packages/typegpu-kit-examples/src/quiver-trees/scene.ts
++++ b/packages/typegpu-kit-examples/src/quiver-trees/scene.ts
+@@ -215,7 +215,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
+       view.update(frame.dt);
+       screen.fit();
+ 
+-      for (const set of instanceSets) set.flush();
+       const drawn = values.impostors ? withCards : meshesOnly;
+       const culling = frame.encoder.beginComputePass();
+       for (const renderer of drawn.culled) renderer.cull(culling);
+diff --git a/packages/typegpu-kit-examples/src/robot-arm/bench.ts b/packages/typegpu-kit-examples/src/robot-arm/bench.ts
+index ed7579163..4f76200fc 100644
+--- a/packages/typegpu-kit-examples/src/robot-arm/bench.ts
++++ b/packages/typegpu-kit-examples/src/robot-arm/bench.ts
+@@ -204,9 +204,6 @@ export function createBench(root: TgpuRoot, pool: MeshPool) {
+     });
+   }
+ 
+-  top.flush();
+-  board.flush();
+-  props.flush();
+ 
+   return {
+     drawings: [top.renderer(), board.renderer(), props.renderer()],
+diff --git a/packages/typegpu-kit-examples/src/robot-arm/scene.ts b/packages/typegpu-kit-examples/src/robot-arm/scene.ts
+index 1d1cb29d8..a78579b32 100644
+--- a/packages/typegpu-kit-examples/src/robot-arm/scene.ts
++++ b/packages/typegpu-kit-examples/src/robot-arm/scene.ts
+@@ -468,8 +468,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
+       placeArm(blocks.fingers);
+       placeBlocks();
+ 
+-      things.flush();
+-      painted.flush();
+       light.pointShadow.record(frame, casters);
+       prepass.record(frame, shapes);
+       occlusion.record(frame);
+diff --git a/packages/typegpu-kit-examples/src/skeletons/yard.ts b/packages/typegpu-kit-examples/src/skeletons/yard.ts
+index 9ffc0ba80..e638828de 100644
+--- a/packages/typegpu-kit-examples/src/skeletons/yard.ts
++++ b/packages/typegpu-kit-examples/src/skeletons/yard.ts
+@@ -223,9 +223,6 @@ export function createYard(
+     });
+   };
+ 
+-  ground.flush();
+-  stone.flush();
+-  iron.flush();
+ 
+   return {
+     ground,
+diff --git a/packages/typegpu-kit-examples/src/solar-system/planets.ts b/packages/typegpu-kit-examples/src/solar-system/planets.ts
+index 04b913a16..d26bd4d72 100644
+--- a/packages/typegpu-kit-examples/src/solar-system/planets.ts
++++ b/packages/typegpu-kit-examples/src/solar-system/planets.ts
+@@ -378,7 +378,6 @@ export function createPlanets(root: TgpuRoot, view: OrbitCamera, size: SizeSourc
+   }
+   const { radius, color, accent } = MOON;
+   faceted.add(ball, { body: BODIES - 1, radius, tilt: 0, color, accent, pattern: PLAIN });
+-  faceted.flush();
+ 
+   let chosen = { planet: NONE, width: 0, grow: 1 };
+ 
+diff --git a/packages/typegpu-kit-examples/src/spider/scene.ts b/packages/typegpu-kit-examples/src/spider/scene.ts
+index 8557b7fc5..96dd29a8c 100644
+--- a/packages/typegpu-kit-examples/src/spider/scene.ts
++++ b/packages/typegpu-kit-examples/src/spider/scene.ts
+@@ -282,7 +282,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
+       things.write(marker, marked);
+ 
+       screen.fit();
+-      things.flush();
+       light.shadow.record(frame, casters);
+       scene.record(frame, shown);
+       glow.record(frame);
+diff --git a/packages/typegpu-kit-examples/src/spider/terrain.ts b/packages/typegpu-kit-examples/src/spider/terrain.ts
+index 8f4b82ac8..5881c5e5f 100644
+--- a/packages/typegpu-kit-examples/src/spider/terrain.ts
++++ b/packages/typegpu-kit-examples/src/spider/terrain.ts
+@@ -145,7 +145,6 @@ export async function createTerrain(root: TgpuRoot, pool: meshPool.MeshPool) {
+ 
+   const field = instances.create(root, pool, { kind: Ground, capacity: 1 });
+   field.add(mesh);
+-  field.flush();
+ 
+   return {
+     drawing: field.renderer().pipe((cfg) => cfg.with(shading.fog, fog)),
+diff --git a/packages/typegpu-kit-examples/src/stampede/horses.ts b/packages/typegpu-kit-examples/src/stampede/horses.ts
+index 9523f9864..4f505eef9 100644
+--- a/packages/typegpu-kit-examples/src/stampede/horses.ts
++++ b/packages/typegpu-kit-examples/src/stampede/horses.ts
+@@ -319,8 +319,6 @@ export function createLevels(root: TgpuRoot, pool: MeshPool, options: LevelsOpti
+ 
+   return {
+     flush() {
+-      bodies.flush();
+-      cards.flush();
+     },
+     capture: tally.capture,
+     get counts() {
+diff --git a/packages/typegpu-kit-examples/src/stampede/land.ts b/packages/typegpu-kit-examples/src/stampede/land.ts
+index c76dd54a9..9c0a0b864 100644
+--- a/packages/typegpu-kit-examples/src/stampede/land.ts
++++ b/packages/typegpu-kit-examples/src/stampede/land.ts
+@@ -160,7 +160,6 @@ export function createLand(root: TgpuRoot) {
+   const pool = meshPool.create(root, meshPool.roomFor([shape]));
+   const field = instances.create(root, pool, { kind: Land, capacity: 1 });
+   field.add(pool.add(shape));
+-  field.flush();
+ 
+   return {
+     renderer: field.renderer(),
+diff --git a/packages/typegpu-kit-examples/src/stampede/scene.ts b/packages/typegpu-kit-examples/src/stampede/scene.ts
+index 5d61e24ec..76c25a2bf 100644
+--- a/packages/typegpu-kit-examples/src/stampede/scene.ts
++++ b/packages/typegpu-kit-examples/src/stampede/scene.ts
+@@ -375,7 +375,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
+     ),
+   ]);
+ 
+-  scenery.flush();
+   const warmup = frames.manual();
+   // Advance the herd centre per warm-up chunk so steering follows it
+   for (; now < PREWARM_SECONDS; now += PREWARM_CHUNK * STEP_SECONDS) {
+diff --git a/packages/typegpu-kit-examples/src/survey-model/scene.ts b/packages/typegpu-kit-examples/src/survey-model/scene.ts
+index 29629c699..a1e6edafa 100644
+--- a/packages/typegpu-kit-examples/src/survey-model/scene.ts
++++ b/packages/typegpu-kit-examples/src/survey-model/scene.ts
+@@ -275,7 +275,6 @@ export async function createScene(
+       contours.record(frame.encoder);
+ 
+       screen.fit();
+-      things.flush();
+       light.shadow.record(frame, casters);
+       scene.record(frame, drawn);
+       aa.record(frame);
+diff --git a/packages/typegpu-kit-examples/src/turntable/scene.ts b/packages/typegpu-kit-examples/src/turntable/scene.ts
+index 0914ef96e..4ff148b9b 100644
+--- a/packages/typegpu-kit-examples/src/turntable/scene.ts
++++ b/packages/typegpu-kit-examples/src/turntable/scene.ts
+@@ -175,7 +175,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Tur
+     const [, , y, material] = parts[i]!;
+     plinth.add(shapes[i]!, { position: [0, y, 0], ...material });
+   }
+-  plinth.flush();
+ 
+   const plinthRenderer = plinth.renderer();
+   const staticDraws = [
+diff --git a/packages/typegpu-kit/src/render/instances.ts b/packages/typegpu-kit/src/render/instances.ts
+index fe3aad249..03a417cb8 100644
+--- a/packages/typegpu-kit/src/render/instances.ts
++++ b/packages/typegpu-kit/src/render/instances.ts
+@@ -1616,6 +1616,7 @@ function createSet<K extends SomeKind>(
+     };
+ 
+     return (pass: TgpuRenderCommands, layer: number) => {
++      if (!history) flush();
+       const replaying = !culling && pass.resourceType === 'render-bundle-encoder';
+       const records = replaying ? replayed() : culling?.draws;
+       const layered = culling ? layer * meshCount * RECORD : 0;
+@@ -1664,7 +1665,10 @@ function createSet<K extends SomeKind>(
+     compile,
+     source: root.pipe(pool.inject()).pipe(rows.inject()),
+     lookAt: (i) => pool.meshes[i],
+-    count: () => listedRows,
++    count() {
++      if (!history) flush();
++      return listedRows;
++    },
+     allocate(cfg, into) {
+       entries ??= root.createUniform(d.u32);
+       changed = true;
