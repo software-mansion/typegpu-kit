@@ -12,9 +12,8 @@ const scenes = import.meta.glob<{
   load?: (loading: Loading) => Promise<object>;
 }>('../src/components/viz/*.scene.ts', { eager: true });
 
-// Culled instances draw through one pipeline with indirect-first-instance, which nearly every
-// device has for a program that asks, and through one that reads each draw's mesh from a bind group
-// without it.
+// Culled instances draw indirectly with indirect-first-instance, which nearly every device has for
+// a program that asks, and draw every instance without it.
 const devices: [string, GPUFeatureName[]][] = [
   ['with indirect-first-instance', ['indirect-first-instance']],
   ['without it', []],
