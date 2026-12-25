@@ -518,7 +518,8 @@ function geometryOf(file: File, { draco, uvs1: everyUvs1 = false }: ReadOptions<
     const { primitive } = entry;
     const { attributes = {}, mode = 4, material } = primitive;
     const known = primitives.get(primitive);
-    if (known) return known;
+    // A rigid placement reads no joints, which a skinned one of the same primitive needs
+    if (known && (known.arrays.joints || !shape.names.includes('joints'))) return known;
 
     const compressed = primitive.extensions?.[DRACO];
     const { count, corners, names } = shape;
@@ -542,6 +543,9 @@ function geometryOf(file: File, { draco, uvs1: everyUvs1 = false }: ReadOptions<
     const arrays: Arrays = {};
     for (const name of names) {
       const semantic = ATTRIBUTES[name];
+      if (attributes[semantic] === undefined) {
+        throw new Error(`A primitive of a skinned mesh has no ${semantic}.`);
+      }
       const array = file.accessor(
         attributes[semantic],
         semantic,
