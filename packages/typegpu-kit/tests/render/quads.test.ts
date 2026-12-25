@@ -1,3 +1,4 @@
+import * as lists from '../../src/lists.ts';
 import * as passes from '../../src/passes.ts';
 import * as pipelines from '../../src/pipelines.ts';
 import * as quads from '../../src/render/quads.ts';
@@ -54,4 +55,31 @@ it('draws the live rows in one draw, allocates nothing and skips an empty table'
     [4, 3],
     [4, 3],
   ]);
+});
+
+const drawn = (live: Parameters<typeof quads.each>[0]) => {
+  const calls: string[] = [];
+  const pass = {
+    draw: (...counts: number[]) => calls.push(`draw ${counts}`),
+    drawIndirect: () => calls.push('indirect'),
+  };
+  quads
+    .each(live, () => {
+      'use gpu';
+      return quads.anchored(d.vec2f(), d.vec2f(1));
+    })
+    .draw(pass as never);
+  return calls;
+};
+
+it('draws a list by its own command, or up to its capacity when made without one', () => {
+  const { root } = recordingRoot();
+  const cards = table.create(root, Card, { capacity: 8 });
+  const own = lists.create(root, cards.live(), { draws: [quads.STRIP] });
+  const bare = lists.create(root, cards.live());
+  const compute = root.createCommandEncoder().beginComputePass();
+  own.compact(compute);
+  compute.end();
+  expect(drawn(own.groups[0])).toEqual(['indirect']);
+  expect(drawn(bare.groups[0])).toEqual(['draw 4,8']);
 });

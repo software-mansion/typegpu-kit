@@ -245,8 +245,9 @@ export interface Strips {
  */
 export function each(live: Live | Draws<typeof STRIP>, quadOf: (row: number) => Quad): Strips {
   const { capacity, alive, slot } = live;
-  // An indirect draw already stops at a list's count
-  const count = 'draw' in live ? undefined : live.count;
+  // A list made without `draws` still has one, of no vertices. Its count is then read here
+  const list = 'draw' in live && live.command.vertexCount > 0 ? live : undefined;
+  const count = list ? undefined : live.count;
   return {
     Vertex: Corner,
     at: (vertexIndex, instanceIndex) => {
@@ -270,7 +271,7 @@ export function each(live: Live | Draws<typeof STRIP>, quadOf: (row: number) => 
     interpolate: { size: 'flat' },
     primitive: { topology: 'triangle-strip' },
     draw(pass) {
-      if ('draw' in live) return live.draw(pass);
+      if (list) return list.draw(pass);
       const span = live.span ? live.span() : capacity;
       if (span > 0) pass.draw(STRIP.vertexCount, span);
     },
