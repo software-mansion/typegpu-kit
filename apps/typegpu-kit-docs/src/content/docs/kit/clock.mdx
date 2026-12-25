@@ -41,7 +41,7 @@ pass.end();
 
 <Rules>
 
-- **Steps a frame** `update(dt)` returns the steps to run, at most `maxSteps`, 4 by default, carrying up to another `maxSteps` of leftover time and dropping the rest; with [`frames.animate`](/kit/frames/#running-the-loop)'s `maxDt`, no extra clamp is needed.
+- **Steps a frame** `update(dt)` returns the steps to run, at most `maxSteps`, carrying up to another `maxSteps` of leftover time and dropping the rest; with [`frames.animate`](/kit/frames/#running-the-loop)'s `maxDt`, no extra clamp is needed. By default `maxSteps` covers 1/15 s, and at least 4 steps, so a game slows down below 15 frames a second. A higher limit keeps time on slower frames and costs them more steps.
 - **Fixed length** A kernel can bake in `step` and dispatch once per step in one pass; per-step values come from [a count of the steps](#a-value-per-step). Write `time` to a uniform for animation that follows the simulation, and `ahead` to extrapolate between steps.
 - **Changing the step** Setting `step`, say to fit steps into an adjustable beat, takes effect at the next advancing `update`. [Particles](/kit/particles/) and [machines](/kit/machines/) read it once, when created. With `steady: true`, a frame longer than both before it counts as the longer of those, so one slow frame adds no catch-up.
 

@@ -45,6 +45,13 @@ describe('fixed step', () => {
     expect(sim.update(0.01)).toBe(0);
   });
 
+  it('keeps time down to 15 frames a second with a short step', () => {
+    const sim = clock.fixedStep({ step: 1 / 240 });
+    expect(sim.update(1 / 30)).toBe(8);
+    expect(sim.update(1 / 15)).toBe(16);
+    expect(sim.update(1)).toBe(16);
+  });
+
   it('runs steps of a new length on the time it carries, keeping the time stepped', () => {
     const sim = clock.fixedStep({ step: 0.25, maxSteps: 4 });
     expect(sim.update(0.6)).toBe(2); // 0.1 s carried
