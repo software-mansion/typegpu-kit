@@ -116,13 +116,21 @@ const radianceOf = /* @__PURE__ */ tgpu.slot((texel: d.v4f) => {
   return texel.xyz;
 });
 
-const tap = (uv: d.v2f, offset: d.v2f) => {
-  'use gpu';
-  const size = d.vec2f(std.textureDimensions(layout.$.source));
-  const region = layout.$.region;
-  const at = within((uv * region + offset) / size, region, size);
+type Picture = d.texture2d<d.F32>;
 
-  return radianceOf.$(std.textureSampleLevel(layout.$.source, layout.$.sampler, at, 0));
+const tap = (
+  source: Picture,
+  linear: d.sampler,
+  region: d.v2f,
+  uv: d.v2f,
+  x: number,
+  y: number,
+) => {
+  'use gpu';
+  const size = d.vec2f(std.textureDimensions(source));
+  const at = within((uv * region + d.vec2f(x, y)) / size, region, size);
+
+  return radianceOf.$(std.textureSampleLevel(source, linear, at, 0));
 };
 
 const Boxes = /* @__PURE__ */ d.struct({
@@ -133,23 +141,23 @@ const Boxes = /* @__PURE__ */ d.struct({
   bottomRight: d.vec3f,
 });
 
-const boxes = (uv: d.v2f) => {
+const boxes = (source: Picture, linear: d.sampler, region: d.v2f, uv: d.v2f) => {
   'use gpu';
-  const a = tap(uv, d.vec2f(-2, -2));
-  const b = tap(uv, d.vec2f(0, -2));
-  const c = tap(uv, d.vec2f(2, -2));
-  const e = tap(uv, d.vec2f(-2, 0));
-  const f = tap(uv, d.vec2f());
-  const g = tap(uv, d.vec2f(2, 0));
-  const h = tap(uv, d.vec2f(-2, 2));
-  const i = tap(uv, d.vec2f(0, 2));
-  const j = tap(uv, d.vec2f(2, 2));
+  const a = tap(source, linear, region, uv, -2, -2);
+  const b = tap(source, linear, region, uv, 0, -2);
+  const c = tap(source, linear, region, uv, 2, -2);
+  const e = tap(source, linear, region, uv, -2, 0);
+  const f = tap(source, linear, region, uv, 0, 0);
+  const g = tap(source, linear, region, uv, 2, 0);
+  const h = tap(source, linear, region, uv, -2, 2);
+  const i = tap(source, linear, region, uv, 0, 2);
+  const j = tap(source, linear, region, uv, 2, 2);
 
   const inner =
-    tap(uv, d.vec2f(-1, -1)) +
-    tap(uv, d.vec2f(1, -1)) +
-    tap(uv, d.vec2f(-1, 1)) +
-    tap(uv, d.vec2f(1, 1));
+    tap(source, linear, region, uv, -1, -1) +
+    tap(source, linear, region, uv, 1, -1) +
+    tap(source, linear, region, uv, -1, 1) +
+    tap(source, linear, region, uv, 1, 1);
 
   return Boxes({
     inner: inner * 0.25,
@@ -185,11 +193,13 @@ export const threshold = (color: d.v3f) => {
   return color * (kept / std.max(brightness, 0.0001));
 };
 
-const prefilter = /* @__PURE__ */ tgpu.fragmentFn({ in: { uv: d.vec2f }, out: d.vec4f })(({
-  uv,
-}) => {
+/**
+ * Halves the top-left `region` texels of a picture with 13 taps, weighing down single bright pixels
+ * that would flicker. The first step of a glow of your own.
+ */
+export const first = (source: Picture, linear: d.sampler, region: d.v2f, uv: d.v2f) => {
   'use gpu';
-  const box = boxes(uv);
+  const box = boxes(source, linear, region, uv);
   const sum =
     karis(box.inner, 0.5) +
     karis(box.topLeft, 0.125) +
@@ -197,37 +207,34 @@ const prefilter = /* @__PURE__ */ tgpu.fragmentFn({ in: { uv: d.vec2f }, out: d.
     karis(box.bottomLeft, 0.125) +
     karis(box.bottomRight, 0.125);
 
-  return d.vec4f(brightOf.$(sum.xyz / sum.w), 1);
-});
+  return sum.xyz / sum.w;
+};
 
-const downsample = /* @__PURE__ */ tgpu.fragmentFn({ in: { uv: d.vec2f }, out: d.vec4f })(({
-  uv,
-}) => {
+/** Halves the top-left `region` texels of a level with 13 taps. */
+export const down = (source: Picture, linear: d.sampler, region: d.v2f, uv: d.v2f) => {
   'use gpu';
-  const box = boxes(uv);
+  const box = boxes(source, linear, region, uv);
   const corners = box.topLeft + box.topRight + box.bottomLeft + box.bottomRight;
 
-  return d.vec4f(box.inner * 0.5 + corners * 0.125, 1);
-});
+  return box.inner * 0.5 + corners * 0.125;
+};
 
-const upsample = /* @__PURE__ */ tgpu.fragmentFn({ in: { uv: d.vec2f }, out: d.vec4f })(({
-  uv,
-}) => {
+/** Spreads a level over the one twice its size, with taps `r` texels apart. Draw it with `blend.add`. */
+export const up = (source: Picture, linear: d.sampler, region: d.v2f, uv: d.v2f, r: number) => {
   'use gpu';
-  const r = settings.$.spread;
   const edges =
-    tap(uv, d.vec2f(-r, 0)) +
-    tap(uv, d.vec2f(r, 0)) +
-    tap(uv, d.vec2f(0, -r)) +
-    tap(uv, d.vec2f(0, r));
+    tap(source, linear, region, uv, -r, 0) +
+    tap(source, linear, region, uv, r, 0) +
+    tap(source, linear, region, uv, 0, -r) +
+    tap(source, linear, region, uv, 0, r);
   const corners =
-    tap(uv, d.vec2f(-r, -r)) +
-    tap(uv, d.vec2f(r, -r)) +
-    tap(uv, d.vec2f(-r, r)) +
-    tap(uv, d.vec2f(r, r));
+    tap(source, linear, region, uv, -r, -r) +
+    tap(source, linear, region, uv, r, -r) +
+    tap(source, linear, region, uv, -r, r) +
+    tap(source, linear, region, uv, r, r);
 
-  return d.vec4f((tap(uv, d.vec2f()) * 4 + edges * 2 + corners) / 16, 1);
-});
+  return (tap(source, linear, region, uv, 0, 0) * 4 + edges * 2 + corners) / 16;
+};
 
 /**
  * Creates bloom from a chain of half-size textures. Each level downsamples with 13 taps, then a
@@ -274,17 +281,30 @@ export function create(root: TgpuRoot, options: Options): Bloom {
   const sampler = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
 
   const configured = root.with(settings, uniform).with(brightOf, options.bright ?? threshold);
-  const pipeline = (fragment: typeof downsample, blend?: GPUBlendState, cfg = configured) =>
+  const lit = source.radiance ? configured.with(radianceOf, source.radiance) : configured;
+  const pipeline = (color: (uv: d.v2f) => d.v3f, blend?: GPUBlendState, cfg = configured) =>
     cfg.createRenderPipeline({
       vertex: common.fullScreenTriangle,
-      fragment,
+      fragment: ({ uv }) => {
+        'use gpu';
+        return d.vec4f(color(uv), 1);
+      },
       targets: blend ? { format: FORMAT, blend } : { format: FORMAT },
     });
 
-  const lit = source.radiance ? configured.with(radianceOf, source.radiance) : configured;
-  const first = pipeline(prefilter, undefined, lit);
-  const down = pipeline(downsample);
-  const up = pipeline(upsample, pipelines.blend.add);
+  const prefilter = (uv: d.v2f) => {
+    'use gpu';
+    return brightOf.$(first(layout.$.source, layout.$.sampler, layout.$.region, uv));
+  };
+  const firstDraw = pipeline(prefilter, undefined, lit);
+  const downDraw = pipeline((uv) => {
+    'use gpu';
+    return down(layout.$.source, layout.$.sampler, layout.$.region, uv);
+  });
+  const upDraw = pipeline((uv) => {
+    'use gpu';
+    return up(layout.$.source, layout.$.sampler, layout.$.region, uv, settings.$.spread);
+  }, pipelines.blend.add);
 
   // Keep region uniforms allocated and write only changed values, in texels
   const reads = Array.from({ length: levels + 1 }, () =>
@@ -298,11 +318,11 @@ export function create(root: TgpuRoot, options: Options): Bloom {
 
   // Keep each bind group on its pass pipeline so a frame only sets the pipeline on the pass. Only
   // the first pass reads the source, so a new source rebuilds one group, not the chain's
-  const prefilterOf = memo((texture: FloatTexture) => first.with(group(texture, 0)));
+  const prefilterOf = memo((texture: FloatTexture) => firstDraw.with(group(texture, 0)));
   const chainOf = memo((views: readonly GPUTextureView[]) => ({
     // Downsamples after the prefilter, from level 1
-    downPipelines: views.slice(1).map((_, level) => down.with(group(views[level], level + 1))),
-    upPipelines: views.map((view, level) => up.with(group(view, level + 1))),
+    downPipelines: views.slice(1).map((_, level) => downDraw.with(group(views[level], level + 1))),
+    upPipelines: views.map((view, level) => upDraw.with(group(view, level + 1))),
     downPasses: views.map((view): PassDescriptor => ({
       colorAttachments: { view, loadOp: 'clear', storeOp: 'store' },
     })),
@@ -349,7 +369,7 @@ export function create(root: TgpuRoot, options: Options): Bloom {
       return enabled();
     },
 
-    initAsync: (compile = pipelines.compile) => compile([first, down, up]),
+    initAsync: (compile = pipelines.compile) => compile([firstDraw, downDraw, upDraw]),
 
     record(target, timing) {
       const encoder = encoderOf(target);
