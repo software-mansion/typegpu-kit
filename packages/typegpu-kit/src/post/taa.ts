@@ -231,6 +231,12 @@ const fromYCoCg = (color: d.v3f) => {
   return std.max(rgb, d.vec3f());
 };
 
+/** Brings HDR into 0 to 1, so one bright pixel doesn't widen the box around its neighbours. */
+const dim = (rgb: d.v3f) => {
+  'use gpu';
+  return rgb / (1 + std.max(rgb.x, std.max(rgb.y, rgb.z)));
+};
+
 const NEAR = [-1, 0, 1];
 
 /** Lanczos-2 at `x` output pixels, from -2 to 2, as a polynomial. */
@@ -388,12 +394,8 @@ export function create(root: TgpuRoot, options: Options): Taa {
   /** The world position of the surface at a source pixel with depth `z`. */
   const surfaceAt = (pixel: d.v2f, z: number) => {
     'use gpu';
-    const ray = cameras.rayOf(cameras.current.$, ndcOf(pixel));
-    // Use clip z and w, linear along the ray, to reconstruct the surface distance from depth
-    const start = cameras.current.$.viewProjection * d.vec4f(ray.origin, 1);
-    const along = cameras.current.$.viewProjection * d.vec4f(ray.direction, 0);
-    const t = (start.z - z * start.w) / (z * along.w - along.z);
-    return ray.origin + ray.direction * t;
+    const eye = cameras.current.$;
+    return eye.position + cameras.fromEye(eye, ndcOf(pixel), z);
   };
 
   const cameraMotion = (pixel: d.v2f, z: number) => {
@@ -435,8 +437,8 @@ export function create(root: TgpuRoot, options: Options): Taa {
   const stored = (color: d.v3f) => {
     'use gpu';
     const rgb = fromYCoCg(color);
-    if (packed || sanitized) return std.min(rgb, limit);
-    return rgb;
+    const rest = std.max(1 - std.max(rgb.x, std.max(rgb.y, rgb.z)), 1 / LARGEST);
+    return std.min(rgb / rest, limit);
   };
 
   const clean = (rgb: d.v3f) => {
@@ -471,7 +473,7 @@ export function create(root: TgpuRoot, options: Options): Taa {
         if (upscaled || !cross || x === 0 || y === 0) {
           const at = std.clamp(pixel + d.vec2i(x, y), d.vec2i(), last);
           const texel = std.textureLoad(sources.$.source, at, 0);
-          const rgb = sanitized ? clean(texel.xyz) : texel.xyz;
+          const rgb = dim(sanitized ? clean(texel.xyz) : texel.xyz);
           const color = toYCoCg(rgb);
           if (x === 0 && y === 0) {
             current = d.vec3f(color);
@@ -481,13 +483,10 @@ export function create(root: TgpuRoot, options: Options): Taa {
             sum += color;
             squares += color * color;
           }
-          // A YCoCg box reaches colours outside the RGB range nearby, so sharpen within RGB
-          if (sharpen > 0) {
+          // A YCoCg box reaches colours outside the RGB range nearby, so bound within RGB
+          if (sharpen > 0 || upscaled) {
             low = std.min(low, rgb);
             high = std.max(high, rgb);
-          } else if (upscaled) {
-            low = std.min(low, color);
-            high = std.max(high, color);
           }
           if (upscaled) gather(at, color);
           if (depths !== undefined) {
@@ -508,11 +507,9 @@ export function create(root: TgpuRoot, options: Options): Taa {
     const mean = sum / count;
     if (upscaled) current = gathered.$.color / std.max(gathered.$.weight, 0.0001);
     // Bound the filter's ringing and the sharpening
-    if (sharpen > 0) {
+    if (sharpen > 0 || upscaled) {
       const sharpened = fromYCoCg(current + (current - mean) * sharpen);
       current = toYCoCg(std.clamp(sharpened, low, high));
-    } else if (upscaled) {
-      current = std.clamp(current, low, high);
     }
 
     let travelled = d.vec2f();
@@ -571,15 +568,15 @@ export function create(root: TgpuRoot, options: Options): Taa {
       }
       extent *= std.mix(1, ratio, held);
     }
-    const away = toYCoCg(historyAt(before)) - mean;
+    const away = toYCoCg(dim(historyAt(before))) - mean;
     const reach = std.abs(away) / extent;
     const furthest = std.max(reach.x, std.max(reach.y, reach.z));
     const previous = mean + away / std.max(furthest, 1);
 
-    // Weight by brightness to reduce flicker from bright pixels, the current frame by how much
-    // of the filter its samples cover, and history by what `reactive` leaves of it
-    let now = settings.$.blend / (1 + std.max(current.x, 0));
-    let then = (1 - settings.$.blend) / (1 + std.max(previous.x, 0));
+    // Weight the current frame by how much of the filter its samples cover, and history by what
+    // `reactive` leaves of it
+    let now = settings.$.blend;
+    let then = 1 - settings.$.blend;
     if (upscaled) now *= std.mix(1, std.saturate(gathered.$.weight), held);
     if (masks !== undefined) reaction = std.textureLoad(masks.$.reactive, pixel, 0).x;
     if (reactive !== undefined) then *= 1 - std.clamp(reaction, 0, RESPONSIVE);

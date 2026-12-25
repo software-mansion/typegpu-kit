@@ -96,7 +96,11 @@ it('settles an edge on a share of each pixel and follows a moving rectangle with
   expect((await shown()).slice(9, 12)).toEqual([0, 1, 1]);
   switched.on = true;
   for (let i = 0; i < 12; i++) frame();
-  closeTo(await shown(), [...Array<number>(10).fill(0), 0.630859375, ...Array<number>(21).fill(1)]);
+  closeTo(await shown(), [
+    ...Array<number>(10).fill(0),
+    0.5908203125,
+    ...Array<number>(21).fill(1),
+  ]);
 
   // Eight pixels wide, moving right 0.7 pixels a frame, printed by the first resolve
   for (let i = 0; i < 16; i++) {
@@ -106,8 +110,8 @@ it('settles an edge on a share of each pixel and follows a moving rectangle with
   closeTo(
     await shown(),
     [
-      0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.0498046875, 0.49462890625, 0.99951171875, 1, 1, 1, 1,
-      1, 0.93408203125, 0.41357421875, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.0498046875, 0.4931640625, 0.99951171875, 1, 1, 1, 1,
+      1, 0.9326171875, 0.4091796875, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     ],
   );
 });
