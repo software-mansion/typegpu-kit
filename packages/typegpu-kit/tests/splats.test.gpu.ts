@@ -8,6 +8,7 @@ import * as pipelines from '../src/pipelines.ts';
 import * as splats from '../src/render/splats.ts';
 import * as targets from '../src/targets.ts';
 import { gpuRoot } from '../src/testing/dawn.ts';
+import { Work } from '../src/render/splats/types.ts';
 
 /** Reads a texture back with its rows packed tight. */
 async function readTexels<T extends Uint8Array | Float32Array>(
@@ -672,7 +673,6 @@ describe('splat projection on Dawn GPU', () => {
  * tells whether a frame projected them.
  */
 async function still(root: TgpuRoot, view: cameras.View, edits: splats.Options = {}, spare = 0) {
-  // Only the projection's dispatch sizes are rows of `vec4u` made beside it, one per member
   const made: ReturnType<typeof root.createBuffer>[] = [];
   const watched = new Proxy(root, {
     get(target, key) {
@@ -702,7 +702,7 @@ async function still(root: TgpuRoot, view: cameras.View, edits: splats.Options =
   const both = splats.group(watched, clouds);
   pass.add(both.drawing);
   const work = made.find(
-    ({ dataType }) => d.isWgslArray(dataType) && dataType.elementType === d.vec4u,
+    ({ dataType }) => d.isWgslArray(dataType) && dataType.elementType === Work,
   )!;
   return {
     size,
@@ -717,7 +717,7 @@ async function still(root: TgpuRoot, view: cameras.View, edits: splats.Options =
         compute.end();
       }
       const texels = await readTexels(root, root.unwrap(screen.color.output), Uint8Array, 4);
-      const sizes = (await work.read()) as d.v4u[];
+      const sizes = (await work.read()) as d.Infer<typeof Work>[];
       return { texels, projected: sizes.map((each) => each.y > 0) };
     },
   };

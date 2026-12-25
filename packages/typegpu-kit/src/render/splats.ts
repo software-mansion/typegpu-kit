@@ -12,9 +12,10 @@
  * native pass compositing.
  *
  * @module
- * @submits setup `create` bounds each run of 256 splats in a setup compute pass, after one that
- * decodes static SOG data, whose staging textures and pipeline are freed there. `stream` never submits — it records decodes into
- * the caller's `frame.encoder` during `update(frame)`.
+ * @submits setup `create` without `edit` bounds each run of 256 splats in a setup compute pass,
+ * after one that decodes static SOG data, whose staging textures and pipeline are freed there.
+ * `stream` never submits: it records decodes into the caller's `frame.encoder` during
+ * `update(frame)`.
  * @allocates when a streamed chunk is larger than any before it: reusable staging textures and
  * their bind group in `stream.update(frame)`
  * @binds 6 storage, 3 uniform: the projection kernel for `create` and `stream` (up to 3 source or
@@ -65,7 +66,13 @@ import * as sorter from '../sorter.ts';
 import type { Live } from '../rows.ts';
 import type { AnyTableDef, RowOf, Rows } from '../table.ts';
 import * as shading from './shading.ts';
-import { ActiveBlock, createStreamState, decodeStaticSog, THREADS } from './splats/stream.ts';
+import {
+  ActiveBlock,
+  createStreamState,
+  decodeStaticSog,
+  projectedBytes,
+  THREADS,
+} from './splats/stream.ts';
 import {
   Chunk,
   Corner,
@@ -79,6 +86,7 @@ import {
   SH_LIMIT,
   SH_WORDS,
   Splat,
+  Work,
   type Data,
   type Degree,
   type FromOptions,
@@ -495,8 +503,8 @@ function buildColor(
   const live = members.some((m) => m.live);
   const work = root
     .createBuffer(
-      d.arrayOf(d.vec4u, members.length),
-      members.map(() => d.vec4u(0, 1, 1, 0)),
+      d.arrayOf(Work, members.length),
+      members.map(() => ({ x: 0, y: 1, z: 1, w: 0 })),
     )
     .$usage('storage', 'indirect');
   const seen = root.createBuffer(d.arrayOf(Inputs, members.length)).$usage('storage');
@@ -589,7 +597,7 @@ function buildGroup(
     capacity += m.capacity;
     runs += Math.ceil(m.capacity / THREADS);
   }
-  const bytes = (runs * (THREADS + 1) + members.length) * d.sizeOf(ProjectedSplat);
+  const bytes = projectedBytes(runs, members.length);
   checkStorage(root, 'splats', `${capacity} projected splats`, bytes);
 
   const colors = new Set<{
@@ -1148,13 +1156,14 @@ function buildCloud(
 export function create(root: TgpuRoot, source: Data, options: Options = {}): Splats {
   const { count, degree, source: internal } = source;
   const shWords = SH_WORDS[degree];
-  const splatBytes = (count + Math.ceil(count / THREADS)) * d.sizeOf(PackedSplat);
+  const runs = Math.ceil(count / THREADS);
+  // An `edit` may move any splat, so its cloud reads no bounds
+  const chunks = options.edit ? 0 : runs;
+  const splatBytes = (count + chunks) * d.sizeOf(PackedSplat);
   checkStorage(root, 'splats.create', `${count} splats`, splatBytes);
   checkStorage(root, 'splats.create', `degree ${degree} harmonics`, count * shWords * 4);
-  const projectedBytes = count * d.sizeOf(ProjectedSplat);
-  checkStorage(root, 'splats.create', `${count} projected splats`, projectedBytes);
+  checkStorage(root, 'splats.create', `${count} projected splats`, projectedBytes(runs));
 
-  const chunks = Math.ceil(count / THREADS);
   const enc = root.createCommandEncoder();
   let release: (() => void) | undefined;
   let splatsBuf: TgpuBuffer<d.WgslArray<typeof PackedSplat>> & StorageFlag;
@@ -1174,7 +1183,7 @@ export function create(root: TgpuRoot, source: Data, options: Options = {}): Spl
     }
   }
 
-  boundChunks(root, enc, splatsBuf, count);
+  if (chunks) boundChunks(root, enc, splatsBuf, count);
   enc.submit();
   release?.();
 

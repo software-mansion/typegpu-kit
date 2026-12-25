@@ -412,6 +412,14 @@ export const ProjectedSplat = /* @__PURE__ */ d.struct({
 /** @hidden */
 export const GROUP_MEMBER = /* @__PURE__ */ Symbol('typegpu-kit:splats-group-member');
 
+/**
+ * A member's indirect dispatch, and how many runs are on screen up to it. Separate numbers and not a
+ * vector, since writing one component of a vector may touch the others, which more lanes read.
+ *
+ * @internal
+ */
+export const Work = /* @__PURE__ */ d.struct({ x: d.u32, y: d.u32, z: d.u32, w: d.u32 });
+
 type Storage<T extends d.AnyWgslData> = TgpuBuffer<d.WgslArray<T>> & StorageFlag;
 
 /** @internal What a cloud without hooks projects from that can change, packed to compare. */
@@ -435,7 +443,7 @@ export interface GroupTarget {
    * Each member's dispatch: its runs on screen, 1 or, in a frame that keeps the last order, 0, and
    * 1. The last number counts the runs on screen up to and including this member.
    */
-  readonly work: Storage<d.Vec4u>;
+  readonly work: Storage<typeof Work>;
   /** Each member's inputs in the last frame. */
   readonly seen: Storage<typeof Inputs>;
   /** Whether any member is `live`, so that every frame projects and sorts. */

@@ -30,6 +30,9 @@ import {
 } from './types.ts';
 
 export const THREADS = 256;
+/** The size of what a pass projects: `runs` of 256 splats, a row for each and one for each cloud. */
+export const projectedBytes = (runs: number, clouds = 1) =>
+  (runs * (THREADS + 1) + clouds) * d.sizeOf(ProjectedSplat);
 const PAGE_SHIFT = 12;
 const PAGE_SIZE = 1 << PAGE_SHIFT;
 const PAGE_MASK = PAGE_SIZE - 1;
@@ -459,8 +462,7 @@ export function createStreamState(
   const capacity = maxBlocks * THREADS;
   const limits = root.device.limits;
   const limit = Math.min(limits.maxStorageBufferBindingSize, limits.maxBufferSize);
-  const projectedBytes = capacity * d.sizeOf(ProjectedSplat);
-  checkStorage(root, 'splats.stream', `${capacity} projected splats`, projectedBytes);
+  checkStorage(root, 'splats.stream', `${capacity} projected splats`, projectedBytes(maxBlocks));
   const maxPoolPages = Math.floor(limit / (Math.max(40, shWords * 4) * PAGE_SIZE));
   const minPages = Math.max(
     coarsestPages + maxRefinePages,
