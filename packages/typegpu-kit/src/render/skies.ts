@@ -372,8 +372,7 @@ const farPlane = (far: number) => {
  * the scene's camera. It lies on the far plane and tests depth without writing it, so add it after
  * the opaque drawings, where early depth testing skips covered pixels, and before translucent ones.
  * It writes only colour: every other output, such as TAA's motion, keeps its clear value, as where
- * nothing drew. Depth must clear to 1, as it does by default, or to 0 in a pass with
- * `reversed: true`. Pipe the function's fills in, such as `tgpu.fn(f).pipe(sky.inject())`.
+ * nothing drew. Depth must clear to the far plane, as a pass does by default. Pipe the function's fills in, such as `tgpu.fn(f).pipe(sky.inject())`.
  *
  * @param lightFrom a `'use gpu'` function from a direction to its light, such as `environment.backdrop`
  * @returns a drawing for `scene.add`
