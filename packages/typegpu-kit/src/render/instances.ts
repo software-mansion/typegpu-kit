@@ -1742,7 +1742,13 @@ function createSet<K extends SomeKind>(
 
     inject: () => rows.inject(),
 
-    live: () => rows.live(),
+    live: () => ({
+      ...rows.live(),
+      span() {
+        if (!history) flush();
+        return rows.span;
+      },
+    }),
 
     renderer: (settings = {}) => make(settings, (cfg) => cfg),
 
