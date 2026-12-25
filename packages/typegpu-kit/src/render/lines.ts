@@ -781,8 +781,8 @@ export function create(root: TgpuRoot, options: Options): Lines {
       ...(blend === 'opaque'
         ? { alphaToCoverage: true }
         : { blend: typeof blend === 'string' ? pipelines.blend[blend] : blend }),
+      indices: indexBuffer,
       draw(pass) {
-        pass.setIndexBuffer(indexBuffer, 'uint32');
         if (draws) draws.draw(pass);
         else if (list) pass.drawIndexed(total, list.capacity);
         else if (shown > 0) pass.drawIndexed(total, shown * segments);

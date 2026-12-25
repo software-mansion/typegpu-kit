@@ -50,12 +50,6 @@ describe('meshPool', () => {
     expect(geometry.inject()).toBe(pool.inject());
     expect(geometry).not.toHaveProperty('destroy');
     expect(log.alive()).toEqual(alive);
-    const encoder = root.createCommandEncoder();
-    const pass = encoder.beginRenderPass({ colorAttachments: [] });
-    const set = vi.spyOn(pass, 'setIndexBuffer');
-    geometry.bind(pass);
-    expect(set).toHaveBeenCalledWith(pool.indices, 'uint32');
-    pass.end();
     expect(() => meshPool.source(pool, { ...mesh })).toThrow('another pool');
     pool.destroy();
     expect(log.alive({ uniforms: false })).toEqual([]);

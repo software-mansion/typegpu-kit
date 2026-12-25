@@ -253,8 +253,8 @@ export function createCards(root: TgpuRoot, { camera, pool, meshOf }: CardsOptio
         const rim = std.smoothstep(BORDER, BORDER * 0.7, face.w) * c.over;
         return d.vec4f(std.mix(color * light * (1 - dusk.$ * 0.35), RIM, rim), 1);
       },
+      indices: pool.indices,
       draw(pass) {
-        pass.setIndexBuffer(pool.indices, 'uint32');
         meshes.forEach(({ indexCount, firstIndex, baseVertex }, kind) => {
           if (states[kind].dealt > 0) pass.drawIndexed(indexCount, 1, firstIndex, baseVertex, kind);
         });

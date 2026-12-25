@@ -201,8 +201,8 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
           const ring = aim.markAt(c.world.xz, std.saturate(2 - c.state.x));
           return d.vec4f(std.mix(light, d.vec3f(1.6), ring), 1);
         },
+        indices: pool.indices,
         draw(pass) {
-          pass.setIndexBuffer(pool.indices, 'uint32');
           for (const group of listed.groups) group.draw(pass);
         },
       })
@@ -259,10 +259,8 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
         }
         return d.vec4f(lit(color, 0.8, c.world, c.normal, d.f32(1)) + shine * dusk.$, 1);
       },
-      draw(pass) {
-        pass.setIndexBuffer(pool.indices, 'uint32');
-        raised.groups[0].draw(pass);
-      },
+      indices: pool.indices,
+      draw: raised.groups[0].draw,
     })
     .pipe(drawnFrom(pool));
 

@@ -181,7 +181,7 @@ Its shaders read what you pipe into it, so one drawing serves two sources: `beam
 
 #### Indexed draws
 
-Set the indices in `draw`, as `pass.setIndexBuffer(indices, 'uint32')` before `pass.drawIndexed(count)`.
+Give the drawing its `indices` buffer, and call `pass.drawIndexed(count)` in `draw`. A pipeline of your own takes them with `pipeline.withIndexBuffer(indices)`. TypeGPU prefers a buffer set with `pass.setIndexBuffer`, so that call would replace the indices of every later drawing in the pass.
 
 #### Indirect draws
 

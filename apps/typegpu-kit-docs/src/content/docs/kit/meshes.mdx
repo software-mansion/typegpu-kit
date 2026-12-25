@@ -274,7 +274,7 @@ Node and dawn.node need a decoder too. Pass it through scene options as in [Test
 
 <Deep title="In your own shaders and borrowed geometry" id="in-your-own-shaders" tag="shaders">
 
-`meshPool.source(pool, mesh)` lends one mesh's geometry to [`instances.from`](/kit/instances/#borrowed-rows) while the pool lives. Shaders built from `root.pipe(pool.inject())` call `meshPool.vertexAt(i)`, which decodes a pool vertex into the geometry vertex type; bind `pool.indices` and draw a mesh range.
+`meshPool.source(pool, mesh)` lends one mesh's geometry to [`instances.from`](/kit/instances/#borrowed-rows) while the pool lives. Shaders built from `root.pipe(pool.inject())` call `meshPool.vertexAt(i)`, which decodes a pool vertex into the geometry vertex type; draw a mesh range with `pipeline.withIndexBuffer(pool.indices)`.
 
 <Rules>
 

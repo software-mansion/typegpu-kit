@@ -18,6 +18,7 @@ import {
   d,
   std,
   tgpu,
+  type IndexFlag,
   type TgpuBuffer,
   type TgpuCommandEncoder,
   type TgpuRenderCommands,
@@ -170,7 +171,12 @@ export interface DrawingOptions<
   P extends Pixel = Pixel,
 > extends Shaders<V, P> {
   /**
-   * Records the draw. The pipeline is set, and `pass.setIndexBuffer` sets indices.
+   * Holds the indices that `pass.drawIndexed` reads. Give them here, since `pass.setIndexBuffer`
+   * would override those of every later drawing in the pass. Default none.
+   */
+  readonly indices?: TgpuBuffer<d.BaseData> & IndexFlag;
+  /**
+   * Records the draw. The pipeline and `indices` are set.
    * @cpu
    */
   draw(pass: TgpuRenderCommands): void;
@@ -284,7 +290,9 @@ export function drawing<
   options: DrawingOptions<V, P> & { readonly only?: W },
 ): Fillable<W extends string ? never : d.Infer<V>> {
   return fillable((pass) => {
-    const made = pass.pipeline(options);
+    const { indices } = options;
+    const pipeline = pass.pipeline(options);
+    const made = indices ? pipeline.withIndexBuffer(indices) : pipeline;
     return {
       draw(into) {
         into.setPipeline(made);

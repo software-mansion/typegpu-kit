@@ -2299,7 +2299,7 @@ export function from<T extends table.AnyTableDef>(
         return () => pipeline;
       },
       drawer(of, textures, culling) {
-        const pipeline = of(0, !!culling);
+        const pipeline = of(0, !!culling).withIndexBuffer(geometry.indices);
         const textured = pool && textures(0);
         let bound = pipeline;
         let previous: ReturnType<MeshPool['texturesOf']> | undefined;
@@ -2312,7 +2312,6 @@ export function from<T extends table.AnyTableDef>(
             }
           }
           pass.setPipeline(bound);
-          geometry.bind(pass);
           if (culling) pass.drawIndexedIndirect(culling.draws, layer * RECORD * 4);
           else if (draws) draws.draw(pass);
           else pass.drawIndexed(indexCount, capacity, firstIndex, baseVertex, 0);

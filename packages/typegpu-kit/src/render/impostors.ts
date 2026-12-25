@@ -994,6 +994,7 @@ export function create(
           depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
           multisample: { count: MSAA },
         });
+      made = made.withIndexBuffer(pool.indices);
       looks.set(key, made);
     }
     return made;
@@ -1055,7 +1056,6 @@ export function create(
           depthStoreOp: 'discard',
         },
       });
-      pass.setIndexBuffer(pool.indices, 'uint32');
       for (const [index, { mesh }] of pieces.entries()) {
         pass.setPipeline(capturing[index]);
         pass.setBindGroup(pool.texturesOf(mesh.index));

@@ -14,7 +14,6 @@ import {
   type TgpuComputePipeline,
   type TgpuReadonly,
   type TgpuRoot,
-  type TgpuRenderCommands,
   type UniformFlag,
 } from 'typegpu';
 import { octDecode, octEncode } from './shading.ts';
@@ -302,8 +301,6 @@ export interface Geometry {
   readonly positionAt: typeof positionAt;
   readonly vertexAt: typeof vertexAt;
   inject(): Inject;
-  /** Sets the index buffer before a direct or indirect draw. */
-  bind(pass: TgpuRenderCommands): void;
 }
 
 function checkOwned(list: readonly Mesh[], mesh: Mesh) {
@@ -331,9 +328,8 @@ export function sourceOf(geometry: Geometry) {
  */
 export function source(pool: MeshPool, mesh: Mesh): Geometry {
   checkOwned(pool.meshes, mesh);
-  const { indices } = pool;
   const made: Geometry = {
-    indices,
+    indices: pool.indices,
     firstIndex: mesh.firstIndex,
     indexCount: mesh.indexCount,
     baseVertex: mesh.baseVertex,
@@ -341,7 +337,6 @@ export function source(pool: MeshPool, mesh: Mesh): Geometry {
     positionAt,
     vertexAt,
     inject: pool.inject,
-    bind: (pass) => pass.setIndexBuffer(indices, 'uint32'),
   };
   sources.set(made, { pool, mesh });
   return made;

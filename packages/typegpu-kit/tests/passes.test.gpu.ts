@@ -30,6 +30,8 @@ async function read(root: TgpuRoot, texture: GPUTexture, bytes: number, layer = 
   return (x: number, y: number) => new DataView(data, y * row + x * bytes);
 }
 
+const Corner = d.struct({ position: d.vec4f });
+
 const flat = (depth: number) =>
   ({
     ...passes.fullScreen,
@@ -303,6 +305,68 @@ it('draws a TypeGPU pipeline of your own beside kit drawings', async () => {
   root.destroy();
 });
 
+// Each quarter of the width has four vertices, so the indices alone say which one a draw covers
+const quarterAt = (vertexIndex: number, _instanceIndex: number) => {
+  'use gpu';
+  const x = std.intdiv(vertexIndex, d.u32(4)) + (vertexIndex & 1);
+  const corner = d.vec2f(d.f32(x) * 0.5 - 1, d.f32(vertexIndex & 2) - 1);
+  return Corner({ position: d.vec4f(corner, 0, 1) });
+};
+
+it('reads the indices of each drawing in a pass, and of a pipeline of your own', async () => {
+  const root = await gpuRoot();
+  const screen = targets.create(root, size, { color: { format: 'rgba8unorm' } });
+  const scene = passes.create(root, screen);
+  const over = (quarter: number) =>
+    root
+      .createBuffer(
+        d.arrayOf(d.u32, 6),
+        [0, 1, 2, 2, 1, 3].map((k) => quarter * 4 + k),
+      )
+      .$usage('index');
+  const drawing = (quarter: number) =>
+    passes.drawing({
+      Vertex: Corner,
+      at: quarterAt,
+      pixelOf: () => {
+        'use gpu';
+        return d.vec4f(1, 0, 0, 1);
+      },
+      indices: over(quarter),
+      draw: (pass) => pass.drawIndexed(6),
+    });
+  const pipeline = root
+    .createRenderPipeline({
+      ...scene.state,
+      vertex: ({ $vertexIndex }) => {
+        'use gpu';
+        return { $position: quarterAt($vertexIndex, 0).position };
+      },
+      fragment: () => {
+        'use gpu';
+        return { color: d.vec4f(0, 1, 0, 1) };
+      },
+    })
+    .withIndexBuffer(over(3));
+  const [first, second] = [drawing(0), drawing(1)];
+  await pipelines.compile([first(scene), second(scene), pipeline]);
+
+  const encoder = root.createCommandEncoder();
+  const begun = scene.begin(encoder);
+  scene.draw(begun, first);
+  scene.draw(begun, second);
+  begun.setPipeline(pipeline);
+  begun.drawIndexed(6);
+  begun.end();
+  encoder.submit();
+  const shown = await read(root, root.unwrap(screen.color.output), 4);
+  expect([4, 12, 20, 28].map((x) => shown(x, 4).getUint32(0, true))).toEqual([
+    0xff0000ff, 0xff0000ff, 0, 0xff00ff00,
+  ]);
+  expect(await root.takeErrors()).toEqual([]);
+  root.destroy();
+});
+
 it('draws kit drawings in a render pass of your own', async () => {
   const root = await gpuRoot();
   const { color, depth, picture } = targets.create(root, size, {
@@ -361,7 +425,6 @@ it('draws into the layer each pass is for, through the view of that layer', asyn
     views.write(k, mat4.lookAt([x, 0, 5], [x, 0, 0], [0, 1, 0]), projection);
   }
   const casters = passes.create(root, { depth, camera: views });
-  const Corner = d.struct({ position: d.vec4f });
   casters.add(
     passes.drawing({
       Vertex: Corner,

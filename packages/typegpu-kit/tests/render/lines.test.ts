@@ -58,7 +58,6 @@ describe('lines', () => {
     const pass = {
       drawIndexed: (_indices: number, instances: number) => draws.push(instances),
       setPipeline: () => {},
-      setIndexBuffer: () => {},
     } as unknown as TgpuRenderCommands;
 
     for (const shown of [3, 1, 0]) {

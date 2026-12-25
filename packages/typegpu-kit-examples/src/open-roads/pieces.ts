@@ -142,7 +142,6 @@ export function createPieces(root: TgpuRoot, options: PiecesOptions) {
       from,
       start,
       draw(pass) {
-        pass.setIndexBuffer(pool.indices, 'uint32');
         for (const each of listedRows.groups) each.draw(pass);
       },
     };
@@ -249,6 +248,7 @@ export function createPieces(root: TgpuRoot, options: PiecesOptions) {
           }
           return d.vec4f(light * shade.$ + shine * dusk.$, 1);
         },
+        indices: pool.indices,
         draw: source.draw,
       })
       .pipe(drawnFrom(pool));
