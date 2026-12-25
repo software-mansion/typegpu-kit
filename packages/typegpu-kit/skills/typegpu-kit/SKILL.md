@@ -68,7 +68,7 @@ Search `docs/` for a word you know from elsewhere, such as skybox or raycast, be
   - Animation layers, where a joint is: `poses` (`@typegpu/kit/poses`); `kit/poses.md`, `kit/poses/where-a-joint-is.md`, `examples/night-market/people.ts`.
   - One animation from a file, sampled, trimmed or mirrored without a GPU: `clips`; `kit/poses/adapting-clips.md`.
   - A sword in a hand, one skeleton for many characters: `skins` with `attach`, `rebind`; `kit/poses.md`, `examples/skeletons/horde.ts`.
-  - Feet on uneven ground, an arm that reaches (IK): `poses` with `solve`, `poses.placed`, `poses.place`; `kit/poses/joints-of-your-own.md`.
+  - Feet on uneven ground, an arm that reaches (IK), a head that looks: `poses` with `solve`, `poses.reach`, `poses.aim`; `kit/poses/joints-of-your-own.md`.
   - A Gaussian splat capture: `splats` (`@typegpu/kit/splats`); `kit/splats.md`, `examples/turntable/`. Streamed: `splats.stream`; `kit/splats/streaming-multi-lod-scenes.md`.
   - Smoke, sparks, dust, rain: `particles`; `kit/particles.md`, `examples/night-market/rain.ts`. Only some, or drawn by your own shader: `kit/particles/the-pool.md`. Lit, soft or sorted: `kit/particles/lit-by-the-scene.md`.
   - Ribbons behind moving things: `trails`; `kit/trails.md`, `examples/solar-system/comets.ts`.

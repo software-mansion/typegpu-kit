@@ -5,7 +5,6 @@ import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { d, std, tgpu, type TgpuComputePass, type TgpuReadonly, type TgpuRoot } from 'typegpu';
 import { expect, it } from 'vitest';
 import type * as clips from '../../src/render/clips.ts';
-import * as instances from '../../src/render/instances.ts';
 import * as meshPool from '../../src/render/meshPool.ts';
 import * as poses from '../../src/render/poses.ts';
 import * as skins from '../../src/render/skins.ts';
@@ -497,55 +496,6 @@ const arm: skins.SkinData = {
 };
 const [UPPER, LOWER, HAND] = [1, 2, 3];
 
-/** Where joint `joint` is in the pose being solved. */
-const atJoint = (joint: number) => {
-  'use gpu';
-  return poses.placed(d.u32(joint)).columns[3].xyz;
-};
-
-/** Turns joint `joint` in place, taking the unit direction `from` to `to`, including 180° flips. */
-const aim = (joint: number, from: d.v3f, to: d.v3f) => {
-  'use gpu';
-  const index = d.u32(joint);
-  const dot = std.dot(from, to);
-  let turn = d.vec4f(0, 0, 0, 1);
-  if (dot < -0.9999) {
-    const axis = std.select(d.vec3f(0, 1, 0), d.vec3f(1, 0, 0), std.abs(from.x) < 0.9);
-    turn = d.vec4f(std.normalize(std.cross(from, axis)), 0);
-  } else {
-    turn = std.normalize(d.vec4f(std.cross(from, to), 1 + dot));
-  }
-  const m = poses.placed(index);
-  poses.place(
-    index,
-    d.mat4x4f(
-      d.vec4f(instances.rotate(turn, m.columns[0].xyz), 0),
-      d.vec4f(instances.rotate(turn, m.columns[1].xyz), 0),
-      d.vec4f(instances.rotate(turn, m.columns[2].xyz), 0),
-      m.columns[3],
-    ),
-  );
-};
-
-/** Solves the two-bone `arm` towards `target`, bending the elbow towards +z. */
-const reachFor = (target: d.v3f) => {
-  'use gpu';
-  const shoulder = atJoint(UPPER);
-  const elbow = atJoint(LOWER);
-  const upper = std.distance(shoulder, elbow);
-  const lower = std.distance(elbow, atJoint(HAND));
-  const reach = target - shoulder;
-  const far = std.clamp(std.length(reach), std.abs(upper - lower) + 1e-4, upper + lower);
-  const way = std.normalize(reach);
-
-  // The elbow bends towards +z, as far along the way as the law of cosines puts it
-  const along = (upper * upper + far * far - lower * lower) / (2 * far);
-  const side = std.normalize(d.vec3f(0, 0, 1) - way * way.z);
-  const crook = way * along + side * std.sqrt(std.max(upper * upper - along * along, 0));
-  aim(UPPER, std.normalize(elbow - shoulder), std.normalize(crook));
-  aim(LOWER, std.normalize(atJoint(HAND) - atJoint(LOWER)), std.normalize(way * far - crook));
-};
-
 it('reaches a goal per pose with two bones a `solve` places, this frame and last', async () => {
   const goals = [d.vec3f(1, 1.5, 0.5), d.vec3f(-0.6, 2, 0.9), d.vec3f(0.2, 0.4, -1.2)];
   const moved = [d.vec3f(0.9, 1.2, 0.8), d.vec3f(-0.4, 2.3, 0.7), d.vec3f(0.5, 0.3, -1)];
@@ -567,7 +517,7 @@ it('reaches a goal per pose with two bones a `solve` places, this frame and last
         },
         solve: (slot) => {
           'use gpu';
-          reachFor(goal.$[slot]);
+          poses.reach(UPPER, LOWER, HAND, goal.$[slot], d.vec3f(0, 0, 1));
         },
       },
     );
@@ -583,32 +533,26 @@ it('reaches a goal per pose with two bones a `solve` places, this frame and last
     // The hand turned with the arm: a metre back along it is the elbow, a metre from the shoulder
     const elbow = std.sub(position, now.columns[1].xyz);
     expect(std.distance(elbow, d.vec3f(0, 1, 0))).toBeCloseTo(1, 4);
+    expect(elbow.z).toBeGreaterThan(moved[i]!.z / 2);
   });
 });
 
-it('reaches a goal directly opposite the arm at full extension (180° flip)', async () => {
-  // At rest the arm points straight up (+y) from (0, 1, 0); reach straight down (-y) to (0, -1, 0)
-  const opposite = d.vec3f(0, -1, 0);
+// At rest the arm points straight up from its shoulder at (0, 1, 0)
+it.each([
+  ['directly opposite the arm, at full length', d.vec3f(0, -1, 0), d.vec3f(0, 0, 1)],
+  ['along the way its elbow bends', d.vec3f(0, 2, 0), d.vec3f(0, 1, 0)],
+])('reaches a goal %s', async (_where, goal, crook) => {
+  const solve = () => {
+    'use gpu';
+    poses.reach(UPPER, LOWER, HAND, goal, crook);
+  };
   const { figures, run } = await finding(
-    (root) =>
-      poses.create(
-        root,
-        arm,
-        { rest },
-        {
-          capacity: 1,
-          solve: () => {
-            'use gpu';
-            reachFor(opposite);
-          },
-        },
-      ),
+    (root) => poses.create(root, arm, { rest }, { capacity: 1, solve }),
     HAND,
   );
-  const id = figures.add('rest', 0);
-  const [found] = await run(0, id);
-  expectClose(found!.position, opposite);
-  expectClose(found!.now.columns[3].xyz, opposite);
+  const [found] = await run(0, figures.add('rest', 0));
+  expectClose(found!.position, goal);
+  expectClose(found!.now.columns[3].xyz, goal);
 });
 
 it('places joints under a parent of any scale, and leaves those under a flat one', async () => {

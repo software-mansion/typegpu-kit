@@ -188,72 +188,32 @@ The joints buffer holds this frame's joints and last frame's, which code compile
 
 </Rules>
 
-<Deep title="A two-bone reach" tag="customizing">
-
-An arm reaches a goal by turning two joints: find the elbow from both bone lengths, turn the upper arm towards it, and turn the lower arm towards the goal. A solver looping over a long chain keeps its own matrices and places each joint once.
+Two functions do the usual work inside `solve`. `poses.reach` bends an arm or a leg so its end meets a goal, and `poses.aim` turns one joint, such as a head, towards something:
 
 ```ts twoslash
-import { instances, skins, type ClipData } from '@typegpu/kit';
+import { skins, type ClipData } from '@typegpu/kit';
 import * as poses from '@typegpu/kit/poses';
-import { d, std, tgpu } from 'typegpu';
+import { d, tgpu } from 'typegpu';
 const root = await tgpu.init();
 declare const skin: skins.SkinData, idle: ClipData;
 // ---cut---
-const at = (joint: number) => {
-  'use gpu';
-  return poses.placed(d.u32(joint)).columns[3].xyz;
-};
-const aim = (joint: number, from: d.v3f, to: d.v3f) => {
-  'use gpu';
-  const index = d.u32(joint);
-  const dot = std.dot(from, to);
-  let turn = d.vec4f(0, 0, 0, 1);
-  if (dot < -0.9999) {
-    const axis = std.select(d.vec3f(0, 1, 0), d.vec3f(1, 0, 0), std.abs(from.x) < 0.9);
-    turn = d.vec4f(std.normalize(std.cross(from, axis)), 0);
-  } else {
-    turn = std.normalize(d.vec4f(std.cross(from, to), 1 + dot));
-  }
-  const m = poses.placed(index);
-  poses.place(
-    index,
-    d.mat4x4f(
-      d.vec4f(instances.rotate(turn, m.columns[0].xyz), 0),
-      d.vec4f(instances.rotate(turn, m.columns[1].xyz), 0),
-      d.vec4f(instances.rotate(turn, m.columns[2].xyz), 0),
-      m.columns[3],
-    ),
-  );
-};
-
 const jointOf = (name: string) => skins.jointNamed(skin, name);
-const [UPPER, LOWER, HAND] = ['upperarm.r', 'lowerarm.r', 'hand.r'].map(jointOf);
-const goals = root.createReadonly(d.arrayOf(d.vec3f, 64)); // by pose slot
+const [UPPER, LOWER, HAND, HEAD] = ['upperarm.r', 'lowerarm.r', 'hand.r', 'head'].map(jointOf);
+const goals = root.createReadonly(d.arrayOf(d.vec3f, 64)); // in model space, by pose slot
 
 const solve = (slot: number) => {
   'use gpu';
-  const shoulder = at(UPPER);
-  const elbow = at(LOWER);
-  const upper = std.distance(shoulder, elbow);
-  const lower = std.distance(elbow, at(HAND));
-  const reach = goals.$[slot] - shoulder;
-  const far = std.clamp(std.length(reach), std.abs(upper - lower) + 1e-4, upper + lower);
-  const way = std.normalize(reach);
-
-  // The elbow bends towards -z, as far along the way as the law of cosines puts it
-  const along = (upper * upper + far * far - lower * lower) / (2 * far);
-  const side = std.normalize(d.vec3f(0, 0, -1) + way * way.z);
-  const bent = way * along + side * std.sqrt(std.max(upper * upper - along * along, 0));
-
-  aim(UPPER, std.normalize(elbow - shoulder), std.normalize(bent));
-  aim(LOWER, std.normalize(at(HAND) - at(LOWER)), std.normalize(way * far - bent));
+  const goal = goals.$[slot];
+  // The elbow points backwards
+  poses.reach(UPPER, LOWER, HAND, goal, d.vec3f(0, 0, -1));
+  // The head looks at the goal, along its own z axis
+  const head = poses.placed(HEAD);
+  poses.aim(HEAD, head.columns[2].xyz, goal - head.columns[3].xyz);
 };
 const figures = poses.create(root, skin, { idle }, { capacity: 64, solve });
 ```
 
-Both bones need positive length, the goal must differ from the shoulder, and the way to it from the z axis the elbow bends along.
-
-</Deep>
+Both bones need a length. A goal past their reach leaves the limb straight towards it, so move the goal rather than switch `reach` on, or mix it with where the clip holds the hand, `poses.placed(HAND).columns[3].xyz`.
 
 ## One rig, many characters
 
@@ -331,7 +291,7 @@ Each joint reads 2 keys for a clip, 4 for a crossfade or a line and 8 for a line
 <Rules>
 
 - **Counts** Four joints per vertex, 256 per skin, weights in steps of 1/255, and a base plus three layers, each blending from one other clip, so an interrupted blend can pop.
-- **Blending** Masks are whole subtrees and lines one number, with no 2D blend spaces, no inverse kinematics beyond what you write in `solve`, and no morph targets.
+- **Blending** Masks are whole subtrees and lines one number, with no 2D blend spaces, no inverse kinematics past two bones but what you write in `solve`, and no morph targets.
 - **Reading joints** `jointAt` leaves out `local`, `solve` and kernel plays and walks the parents on the CPU. Moving the skin root doesn't move the instance; animate walks in place and move instances at the planted foot's pace.
 - **Cost** Every pose updates each frame, even for hidden instances.
 - **Culling** `poses.around` needs the `skin` in the data you add to the pool, as `gltf.read` and `skins` return it. Without it, posed instances always draw.

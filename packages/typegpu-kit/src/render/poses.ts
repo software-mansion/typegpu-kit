@@ -557,6 +557,77 @@ export const place = /* @__PURE__ */ tgpu
   })
   .$name('poses_place');
 
+/** Turns a direction, the first three of four floats, by unit quaternion `q`. */
+const rotated = (q: d.v4f, direction: d.v4f) => {
+  'use gpu';
+  const twice = std.cross(q.xyz, direction.xyz) * 2;
+  return d.vec4f(direction.xyz + twice * q.w + std.cross(q.xyz, twice), 0);
+};
+
+/** The unit direction square to unit `way` that is nearest `wanted`, or any where that has none. */
+const square = (way: d.v3f, wanted: d.v3f) => {
+  'use gpu';
+  let side = wanted - way * std.dot(wanted, way);
+  if (std.dot(side, side) <= 1e-8 * std.dot(wanted, wanted)) {
+    side = std.cross(way, std.select(d.vec3f(0, 1, 0), d.vec3f(1, 0, 0), std.abs(way.x) < 0.9));
+  }
+  return std.normalize(side);
+};
+
+/**
+ * Turns joint `joint` of the pose being solved about its own place, the shortest way that takes the
+ * direction `from` to `to`, both in model space and of any length. For example, a head follows a
+ * target with `poses.aim(HEAD, m.columns[2].xyz, target - m.columns[3].xyz)`, where `m` is
+ * `poses.placed(HEAD)`. Call it from `solve`.
+ */
+export const aim = /* @__PURE__ */ tgpu
+  .fn([d.u32, d.vec3f, d.vec3f])((joint, from, to) => {
+    'use gpu';
+    const a = std.normalize(from);
+    const b = std.normalize(to);
+    let turn = d.vec4f(std.cross(a, b), 1 + std.dot(a, b));
+    // Opposite directions leave the axis open, so take one across them
+    if (turn.w < 1e-4) turn = d.vec4f(square(a, d.vec3f()), 0);
+    turn = std.normalize(turn);
+
+    const m = placed(joint);
+    const x = rotated(turn, m.columns[0]);
+    const y = rotated(turn, m.columns[1]);
+    place(joint, d.mat4x4f(x, y, rotated(turn, m.columns[2]), m.columns[3]));
+  })
+  .$name('poses_aim');
+
+/**
+ * Turns joints `upper` and `lower` of the pose being solved so that `tip` meets `goal`, or comes as
+ * near as the two bones reach. Between them, `lower` points along `bend`, such as forwards for a
+ * knee and backwards for an elbow. `goal` and `bend` are in model space, and joints between the
+ * three follow as they are. The tip turns with its bone; `poses.place` it after to hold it level.
+ * Call it from `solve`.
+ */
+export const reach = /* @__PURE__ */ tgpu
+  .fn([d.u32, d.u32, d.u32, d.vec3f, d.vec3f])((upper, lower, tip, goal, bend) => {
+    'use gpu';
+    const root = placed(upper).columns[3].xyz;
+    const middle = placed(lower).columns[3].xyz - root;
+    const end = placed(tip).columns[3].xyz - root;
+    const a = std.length(middle);
+    const b = std.distance(middle, end);
+    const near = std.abs(a - b) + 1e-4 * (a + b);
+    const far = std.clamp(std.distance(goal, root), near, a + b);
+    let way = goal - root;
+    if (std.dot(way, way) < 1e-12) way = d.vec3f(middle);
+    way = std.normalize(way);
+
+    // As far along the way as the law of cosines puts the middle joint, then out along `bend`
+    const along = (a * a + far * far - b * b) / (2 * far);
+    const out = std.sqrt(std.max(a * a - along * along, 0));
+    const crook = way * along + square(way, bend) * out;
+    aim(upper, middle, crook);
+    const from = placed(tip).columns[3].xyz - placed(lower).columns[3].xyz;
+    aim(lower, from, way * far - crook);
+  })
+  .$name('poses_reach');
+
 const halfNow = () => {
   'use gpu';
   return clock.$.now;
