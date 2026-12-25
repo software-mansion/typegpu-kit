@@ -133,7 +133,7 @@ describe('module contracts', () => {
         "passes.DrawingOptions": 15,
         "passes.Plan": 13,
         "react.UseSceneOptions": 14,
-        "taa.Options": 15,
+        "taa.Options": 13,
         "trails.Options": 13,
         "web.HostOptions": 18,
       }

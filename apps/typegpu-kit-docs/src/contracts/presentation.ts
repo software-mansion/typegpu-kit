@@ -35,7 +35,7 @@ export const commonFields: Readonly<Record<string, Readonly<Record<string, reado
     SpriteOptions: ['blend', 'place', 'shade'],
   },
   'kit/taa': {
-    Options: ['motion', 'camera', 'sharpen', 'settings'],
+    Options: ['motion', 'camera', 'reactive', 'settings'],
   },
 };
 

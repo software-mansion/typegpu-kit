@@ -111,18 +111,12 @@ const aa = taa.create(root, { source, motion: screen.motion, depth, camera: view
 These creation options change the resolve shader or history textures, adding no passes.
 
 - **Fewer reads** `clamp: 'cross'` reads the centre and four neighbours, so diagonals can flicker more; at `size` reconstruction still reads nine.
-- **Soft detail** `sharpen` adds a share of the difference from the neighbourhood average, limited to nearby colours' range. `sanitize` caps linear values, zeroing nonfinite and negative channels first.
-- **Smaller history** `history: 'auto'` halves it with `'rg11b10ufloat-renderable'`, keeping `rgba16float` under `disocclusion`; low `blend` can band gradients.
-
-## Newly visible surfaces
-
-{/* words: ghosting, smearing, trails behind moving things */}
-
-A foreground object that moves away can leave its colour on the background. With `depth` and a `disocclusion` threshold in normalized depth, such as `0.001`, the resolve drops history whose depth lies further than that outside the range around the pixel, projected through the previous camera if there is one. Jittered edges stay in range and keep their antialiasing; allow for half-float rounding and motion along the view. Within a pixel of a depth edge, the colour clamp limits mixing.
-
-Depth lives in the alpha of history and `aa.output`, so write alpha 1 when drawing it to a premultiplied canvas, or reversed depth's 0 lets the page through.
+- **Broken values** `sanitize` caps linear values, zeroing nonfinite and negative channels first.
+- **Smaller history** `history: 'auto'` halves it with `'rg11b10ufloat-renderable'`; low `blend` can band gradients.
 
 ## Translucent and dithered drawings
+
+{/* words: ghosting, smearing, trails behind moving things */}
 
 Particles, additive glows and dithered fades change without motion to explain it and leave trails the clamp can't catch. A `reactive` texture the size of the source sets how much history each pixel drops; write it from the drawings that need it:
 
@@ -170,5 +164,5 @@ const scene = passes.create(root, {
 
 ## Limits
 
-- The kit's model materials sample without a mip bias, so at `size` they stay as blurred as the drawn size. Output alpha is 1 or more, or scene depth with `disocclusion`; source opacity is lost.
-- A drawing without motion takes what's under it. Moving instances, trails, text and poses dim without their own. Lines thinner than a drawn pixel can lose most of their brightness, though not their glow: alpha keeps the luminance left out, which bloom adds through `aa.radiance`. `disocclusion` and `'rg11b10ufloat'` leave no room for it.
+- The kit's model materials sample without a mip bias, so at `size` they stay as blurred as the drawn size. Output alpha is 1 or more; source opacity is lost.
+- A drawing without motion takes what's under it. Moving instances, trails, text and poses dim without their own. Lines thinner than a drawn pixel can lose most of their brightness, though not their glow: alpha keeps the luminance left out, which bloom adds through `aa.radiance`. `'rg11b10ufloat'` leaves no room for it.

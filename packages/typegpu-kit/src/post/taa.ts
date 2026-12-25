@@ -53,7 +53,7 @@ export interface Options {
    * Supplies sampled scene depth without stencil, or `null` for a picture drawn without depth.
    * Motion then follows the nearest surrounding surface to avoid smearing moving edges over the
    * background. With `null`, motion is read at each pixel. `record` reads depth on every call
-   * when you supply `motion`, `camera` or `disocclusion`.
+   * when you supply `motion` or `camera`.
    */
   readonly depth: (Produces<Depth> & { readonly region?: SizeSource }) | null;
   /**
@@ -89,21 +89,13 @@ export interface Options {
   readonly reactive?: Produces<FloatTexture> | 'alpha' | null;
   /**
    * Sets the format of both histories. `'auto'` takes `'rg11b10ufloat'`, half the size, on a
-   * device with `'rg11b10ufloat-renderable'` and without `disocclusion`. Default `'rgba16float'`.
+   * device with `'rg11b10ufloat-renderable'`. Default `'rgba16float'`.
    */
   readonly history?: 'auto' | 'rgba16float' | 'rg11b10ufloat';
   /** Measures colour spread over nine pixels, or a `'cross'` of five. Default `'box'`. */
   readonly clamp?: 'box' | 'cross';
-  /** Adds this share of local contrast, within the range of nearby colours. Default 0. */
-  readonly sharpen?: number;
   /** Caps RGB at this positive value and zeroes negative and nonfinite channels. Default off. */
   readonly sanitize?: number;
-  /**
-   * Rejects history whose normalized depth lies further than this outside the range of depths
-   * around the pixel, as the preceding camera saw them. Requires `depth`, and keeps it in the
-   * alpha of `output`. Default off.
-   */
-  readonly disocclusion?: number;
   /**
    * Turns TAA on or off, read at every `record`. While off, it records nothing, jitters nothing and
    * `output` is the source, and it starts afresh when back on. Default always on.
@@ -131,9 +123,9 @@ export interface Taa extends Rendered, Disposable {
   /** Holds the current clip-space offset used by `jitter`, for custom jitter shaders. */
   readonly offset: TgpuUniform<d.Vec2f>;
   /**
-   * Provides the antialiased image, its alpha 1 plus the luminance `radiance` adds, or the depth
-   * `disocclusion` keeps. It is the history texture written by the last `record`, alternating
-   * between two textures, or the source while disabled. Its size is `size`, else the source's, and changes to it replace both
+   * Provides the antialiased image, its alpha 1 plus the luminance `radiance` adds. It is the
+   * history texture written by the last `record`, alternating between two textures, or the source
+   * while disabled. Its size is `size`, else the source's, and changes to it replace both
    * textures. Consumer `memo` instances keep a bind group per texture.
    */
   readonly output: FloatTexture;
@@ -311,31 +303,22 @@ export function create(root: TgpuRoot, options: Options): Taa {
   const source = sourceOf(options);
   const moving = motionMap !== undefined;
   const reprojected = depth !== null && view !== undefined;
-  const rejecting = options.disocclusion !== undefined;
-  const dilated = depth !== null && (moving || reprojected || rejecting);
+  const dilated = depth !== null && (moving || reprojected);
   const upscaled = options.size !== undefined;
   const reactive = options.reactive ?? undefined;
-  const { sharpen = 0, sanitize = LARGEST, disocclusion = 0 } = options;
+  const { sanitize = LARGEST } = options;
   const mask = reactive === 'alpha' ? undefined : reactive;
   const cross = options.clamp === 'cross';
   const count = cross ? 5 : 9;
   const sanitized = options.sanitize !== undefined;
-  for (const [name, value] of Object.entries({ sharpen, disocclusion })) {
-    if (!(value >= 0 && value < Infinity)) {
-      throw new RangeError(`TAA \`${name}\` must be finite and at least 0, got ${value}.`);
-    }
-  }
   if (!(sanitize > 0)) throw new RangeError(`TAA \`sanitize\` must be above 0, got ${sanitize}.`);
-  if (rejecting && !depth) throw new Error('TAA `disocclusion` needs `depth`.');
-  const packable = !rejecting && root.device.features.has('rg11b10ufloat-renderable');
+  const packable = root.device.features.has('rg11b10ufloat-renderable');
   const packed = options.history === 'rg11b10ufloat' || (options.history === 'auto' && packable);
   if (packed && !packable) {
-    throw new Error(
-      "TAA 'rg11b10ufloat' history needs 'rg11b10ufloat-renderable' and no `disocclusion`.",
-    );
+    throw new Error("TAA 'rg11b10ufloat' history needs 'rg11b10ufloat-renderable'.");
   }
   /** Whether alpha is free for the luminance `radiance` adds. */
-  const lit = !rejecting && !packed;
+  const lit = !packed;
   const format = packed ? 'rg11b10ufloat' : 'rgba16float';
   const most = d.vec3f(Math.min(sanitize, LARGEST));
   // The largest values of 11 bits, and of blue's 10
@@ -487,8 +470,7 @@ export function create(root: TgpuRoot, options: Options): Taa {
     let low = d.vec3f(LARGEST);
     let high = d.vec3f(-LARGEST);
     let reaction = d.f32(0);
-    let deep = d.f32(1);
-    let around = d.vec2f(1, 0);
+    let alpha = d.f32(1);
     let luma = d.f32(0);
     let lumas = d.vec2f();
     for (const y of tgpu.unroll(NEAR)) {
@@ -511,17 +493,13 @@ export function create(root: TgpuRoot, options: Options): Taa {
             if (lit) lumas += d.vec2f(bright, bright * bright);
           }
           // A YCoCg box reaches colours outside the RGB range nearby, so bound within RGB
-          if (sharpen > 0 || upscaled) {
+          if (upscaled) {
             low = std.min(low, rgb);
             high = std.max(high, rgb);
           }
           if (upscaled) gather(at, color);
           if (depths !== undefined) {
             const z = std.textureLoad(depths.$.depth, at, 0);
-            if (rejecting) {
-              if (x === 0 && y === 0) deep = z;
-              around = d.vec2f(std.min(around.x, z), std.max(around.y, z));
-            }
             if (cameras.reversed.$ ? z > nearest : z < nearest) {
               nearest = z;
               nearestAt = d.vec2i(at);
@@ -532,11 +510,10 @@ export function create(root: TgpuRoot, options: Options): Taa {
     }
 
     const mean = sum / count;
-    if (upscaled) current = gathered.$.color / std.max(gathered.$.weight, 0.0001);
-    // Bound the filter's ringing and the sharpening
-    if (sharpen > 0 || upscaled) {
-      const sharpened = fromYCoCg(current + (current - mean) * sharpen);
-      current = toYCoCg(std.clamp(sharpened, low, high));
+    if (upscaled) {
+      // Bound the filter's ringing
+      const rebuilt = gathered.$.color / std.max(gathered.$.weight, 0.0001);
+      current = toYCoCg(std.clamp(fromYCoCg(rebuilt), low, high));
     }
 
     let travelled = d.vec2f();
@@ -554,23 +531,10 @@ export function create(root: TgpuRoot, options: Options): Taa {
     const before = position.xy + travelled * shown;
     let lost = state.$.valid === 0 || before.x < 0 || before.y < 0;
     lost = lost || before.x > shown.x || before.y > shown.y;
-    if (rejecting) {
-      // Jitter puts either side of an edge at the centre, so accept any depth between those near
-      if (reprojected) {
-        const least = clipBefore(surfaceAt(d.vec2f(pixel) + 0.5, around.x));
-        const greatest = clipBefore(surfaceAt(d.vec2f(pixel) + 0.5, around.y));
-        around = d.vec2f(least.z / least.w, greatest.z / greatest.w);
-        lost = lost || least.w <= 0 || greatest.w <= 0;
-      }
-      const at = d.vec2i(std.min(before, shown - 0.5));
-      const kept = std.textureLoad(picture.before.$, at, 0).w;
-      lost = lost || kept < std.min(around.x, around.y) - disocclusion;
-      lost = lost || kept > std.max(around.x, around.y) + disocclusion;
-    }
     if (lost) {
       const rgb = stored(current);
-      if (lit) deep = 1 + std.max(luma - luminance(rgb), 0);
-      return d.vec4f(rgb, deep);
+      if (lit) alpha = 1 + std.max(luma - luminance(rgb), 0);
+      return d.vec4f(rgb, alpha);
     }
 
     let extent = std.max(
@@ -619,9 +583,9 @@ export function create(root: TgpuRoot, options: Options): Taa {
       const usual = lumas.x / count;
       const stray = std.sqrt(std.max(lumas.y / count - usual * usual, 0)) * settings.$.spread;
       const kept = std.clamp(luminance(undimmed(past)), usual - stray, usual + stray);
-      deep = 1 + std.max(std.mix(kept, luma, now) - luminance(rgb), 0);
+      alpha = 1 + std.max(std.mix(kept, luma, now) - luminance(rgb), 0);
     }
-    return d.vec4f(rgb, deep);
+    return d.vec4f(rgb, alpha);
   });
 
   if (

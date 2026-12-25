@@ -51,7 +51,7 @@ Search `docs/` for a word you know from elsewhere, such as skybox or raycast, be
   - Sky, stars, reflections, light from an `.hdr`, six images or a studio without a file: `environment`; `kit/environment.md`, `examples/kinetic/`.
   - Dark corners and creases (SSAO): `ao`; `kit/ao.md`, `examples/robot-arm/`. Under MSAA it reads a depth prepass you draw: `examples/dominoes/`.
   - Smooth edges: MSAA is `samples: 4` in `targets.create`; `taa` for shading too; `kit/taa.md`, `examples/survey-model/`; `post.fxaa` for less work; `kit/post.md`.
-  - Ghost trails behind moving things under `taa`: `disocclusion`, `reactive`; `kit/taa/newly-visible-surfaces.md`.
+  - Ghost trails behind moving things under `taa`: `motion`, `reactive`; `kit/taa/translucent-and-dithered-drawings.md`.
   - Glow: `bloom`; `kit/finish/how-bloom-blurs.md`. Tone curves, ACES or AgX: `tone`, `finish`; `kit/finish/tone-curves.md`. A grade: `finish` with `grade`; `kit/finish.md`.
   - Auto exposure: `finish.exposure`; `kit/finish/adapting-exposure.md`. Depth of field: `dof`; `kit/dof.md`, `examples/hex-isle/`.
   - An effect of your own, such as motion blur, outlines, sharpening or grain: `post.picture` keeps a picture others read, `post.create` draws where you say, `finish`'s `grade` comes last; `kit/post.md`, `programs/screen-effects.ts`.
