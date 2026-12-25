@@ -181,8 +181,10 @@ The bake throws if the atlas doesn't fit one page of Glyph's packer.
 | `align`    | `'center'` | Horizontal anchor position within each line, `'left'`, `'center'` or `'right'`.                                                                                         |
 | `baseline` | `'middle'` | Vertical anchor position within the block, `'top'`, `'cap'` for the top of the first line's capitals, `'middle'`, `'alphabetic'` for the first baseline, or `'bottom'`. |
 | `tracking` | `0`        | Space added after each character but the last of a line, in em.                                                                                                         |
+| `wrap`     | none       | Width past which text goes on to the next line, in the units of `em`. Breaks between words and between Chinese and Japanese characters.                                 |
+| `leading`  | the font's | Distance between baselines, in em.                                                                                                                                      |
 
-Line breaks start lines; text doesn't wrap. `write` returns the layout's `width`, `height` and `lines`, valid until the next `write`, to size a panel. To measure without drawing, `text.typesetter(capacity).set(font, text, options)` returns the same layout and stops allocating once it fits the longest text. `text.metrics(data)` measures without a root, in Node, a worker or before `tgpu.init`.
+`write` returns the layout's `width`, `height` and `lines`, valid until the next `write`, to size a panel. To measure without drawing, `text.typesetter(capacity).set(font, text, options)` returns the same layout and stops allocating once it fits the longest text. `text.metrics(data)` measures without a root, in Node, a worker or before `tgpu.init`.
 
 ```ts twoslash
 import { text } from '@typegpu/kit';
@@ -284,7 +286,7 @@ Text sets can share a font; destroy them before it.
 
 <Rules>
 
-- **Layout** Left-to-right Latin text, one glyph per character, with advances and pair kerning. No ligatures, bidirectional text, shaped scripts such as Arabic and Indic, Chinese and Japanese sets, wrapping, ellipses, line spacing, hyphenation, tabs or fallback fonts; on the web, use Glyph's layout engine beside it.
+- **Layout** Left-to-right Latin text, one glyph per character, with advances and pair kerning. No ligatures, bidirectional text, shaped scripts such as Arabic and Indic, Chinese and Japanese sets, ellipses, hyphenation, tabs or fallback fonts; on the web, use Glyph's layout engine beside it.
 - **Atlas bytes** The atlas is raw RGBA because react-native-webgpu 0.17.0's `createImageBitmap` premultiplies alpha, corrupting the fourth channel. Serve it compressed: Inter's is 617 KB, 191 KB gzipped. Label rows have no scale field; read one in a custom `place`, as the swelling "+1" does.
 
 </Rules>
