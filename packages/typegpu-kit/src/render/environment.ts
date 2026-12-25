@@ -325,6 +325,16 @@ const sunThrough = (r: number, mu: number) => {
 };
 
 /**
+ * Returns the light that has already scattered twice or more, with the sun at cosine `mu` from up:
+ * Hillaire's multiple scattering, fitted to this atmosphere.
+ */
+const scattered = (mu: number) => {
+  'use gpu';
+  const slant = std.max(mu + 0.1213, 1e-3);
+  return d.vec3f(0.0253, 0.0338, 0.0545) * std.exp(d.vec3f(-0.2917, -0.3158, -0.3144) / slant);
+};
+
+/**
  * Returns the colour of sunlight at the ground with the sun in `direction`, for a sun of
  * intensity 1 above the atmosphere: white overhead, orange low and black below the horizon. Set
  * the lighting's `sunColor` to it with `daylight`. It runs on the CPU and in shaders.
@@ -387,11 +397,12 @@ export const sky = (
     const radius = std.length(position);
     const height = radius - EARTH;
     const extinction = extinctionAt(height);
-    const scattering =
-      RAYLEIGH * (std.exp(-height / RAYLEIGH_HEIGHT) * rayleighPhase) +
-      d.vec3f(MIE * std.exp(-height / MIE_HEIGHT) * miePhase);
-    const reached = sunThrough(radius, std.dot(position, sun) / radius);
-    light += std.exp((depth + extinction * (step * 0.5)) * -1) * scattering * reached * step;
+    const air = RAYLEIGH * std.exp(-height / RAYLEIGH_HEIGHT);
+    const dust = MIE * std.exp(-height / MIE_HEIGHT);
+    const above = std.dot(position, sun) / radius;
+    const once = (air * rayleighPhase + dust * miePhase) * sunThrough(radius, above);
+    const added = once + (air + dust) * scattered(above);
+    light += std.exp((depth + extinction * (step * 0.5)) * -1) * added * step;
     depth += extinction * step;
   }
 
