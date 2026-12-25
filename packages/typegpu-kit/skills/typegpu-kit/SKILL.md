@@ -12,7 +12,7 @@ Read this file before writing GPU code and after compaction. Paths here start at
 
 1. The whole program nearest your task, in `programs/`. Each is one file under 150 lines, tested, that exports `createScene` for a host. Copy it and change it.
 2. The index line for each feature you add, and the part of the guide it names. A guide page lists its parts, a file each.
-3. The module's card, `api/instances.md`: every option, member and default, as TypeScript, with what it records and binds. `modules.md` lists them all.
+3. The module's card, `api/instances.md`: the module joined to a shader or pass of your own, then every option, member and default as TypeScript, with what it records and binds. `modules.md` lists them all.
 4. An example, `examples/`, for technique at full size. Copy its modules and frame, not its look.
 
 Search `docs/` for a word you know from elsewhere, such as skybox or raycast, before the kit's source. TypeGPU itself: the `typegpu` skill, `node_modules/typegpu/skills/typegpu/SKILL.md`. On 0.x, patches are non-breaking and minors may change any API.
@@ -95,9 +95,19 @@ Search `docs/` for a word you know from elsewhere, such as skybox or raycast, be
   - Last frame's vertices for motion vectors: `history`; `kit/history.md`. A value per key: `memo`. Many resources freed together: `owner`; `concepts/modules/freeing-what-a-scene-made.md`.
   - A shader or scene tested in Vitest without a browser: `@typegpu/kit/testing`; `kit/testing.md`. A missing fill and other errors: `concepts/modules/errors-and-their-causes.md`; `cameras.current` wants `camera: view` or `view.inject()`.
 
+## Join modules to your own code
+
+A module is a piece of your frame. Join it first, as the start of its card does, then set options. It joins in three places:
+
+- Your shader calls its `'use gpu'` members, such as `ao.at(position)`, with its `inject()` in your pipeline.
+- Your function fills its hook: `material` of a kind, `grade`, `ambient`, `attenuation`, `shade`.
+- Your pass or `passes.drawing` stands beside its `record` or `drawing` in the frame.
+
+When no option fits, write the function or pass.
+
 ## The shape of a program
 
-A host such as `web.host(createScene, { canvas, options })` owns the root, surface and loop; DOM and input stay there. `createScene(root, surface, options)` makes everything once, compiles it and returns `frame` and `destroy`. Record a frame in this order, leaving out what you lack:
+A host such as `web.host(createScene, { canvas, options })`, or your own page, owns the root, surface and loop; DOM and input stay there. `createScene(root, surface, options)` makes everything once, compiles it and returns `frame` and `destroy`. Record a frame in this order, leaving out what you lack:
 
 ```ts
 frame(frame: Frame) {
@@ -129,7 +139,7 @@ Split by system into files of 100 to 400 lines, as the examples do.
 - Put things that shade alike in one instance set, with per-object values in its kind's fields.
 - Type a fill that several renderers share as `Inject`: `const fill: Inject = (cfg) => cfg.with(dayTime, timeUniform)`.
 
-A module others reuse borrows the root, asks for the smallest protocol (`Produces<T>`, `Frame`, `cameras.View`, `table.List`, `Compile`), and frees only what it made. Accessors made in `create` close over the instance's own resources; `inject()` fills placeholders with `unfilled` defaults; swappable resources go in `bindings.layout(entries).bind(resources)` parts or sampled targets' own `$` and `part`. `concepts/modules/writing-a-module.md` builds one.
+A module others reuse borrows the root, asks for the smallest protocol (`Produces<T>`, `Frame`, `cameras.View`, `table.List`, `Compile`), and frees only what it made: `concepts/modules/writing-a-module.md`.
 
 ## GPU code
 

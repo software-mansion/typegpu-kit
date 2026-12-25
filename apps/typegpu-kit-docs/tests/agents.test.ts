@@ -92,6 +92,14 @@ describe("the kit's guide", () => {
     expect(unrouted, 'Say what each is for in "Find it before you build it"').toEqual([]);
   });
 
+  it('joins the modules to a shader of the author’s own in all but the two starter programs', () => {
+    const plain = [...docs.files]
+      .filter(([path, text]) => path.startsWith('programs/') && !text.includes("'use gpu'"))
+      .map(([path]) => path);
+
+    expect(plain.toSorted()).toEqual(['programs/finished.ts', 'programs/lit-box.ts']);
+  });
+
   it('names only members its modules export', () => {
     const unknown = spans.flatMap(({ code }) => unknownMembers(code, namespaces));
 

@@ -111,13 +111,15 @@ function declared(contract: ModuleContract) {
 }
 
 /**
- * docs/api/<module>.md: what a module's calls take and return as declarations, with each field's
- * meaning and default beside it, then what it does in a frame. `links` leads to its guide.
+ * docs/api/<module>.md: the module `joined` to an author's own code, what its calls take and return
+ * as declarations, with each field's meaning and default beside it, then what it does in a frame.
+ * `links` leads to its guide.
  */
 export function cardMarkdown(
   contract: ModuleContract,
   contracts: readonly ModuleContract[],
   links: string,
+  joined?: string,
 ) {
   const card = cardOf(contract, contracts);
   const { lines, rest } = card.signature;
@@ -125,6 +127,7 @@ export function cardMarkdown(
   return [
     `# ${contract.namespace}`,
     `${sentence(contract.summary)} ${links}`,
+    joined && `Joined to your own code:\n\n\`\`\`ts\n${joined}\n\`\`\``,
     [
       '```ts',
       importOf(contract),

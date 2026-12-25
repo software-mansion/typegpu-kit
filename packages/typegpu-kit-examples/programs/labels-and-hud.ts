@@ -12,7 +12,7 @@ import {
   type Surface,
 } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
-import type { TgpuRoot } from 'typegpu';
+import { d, std, type TgpuRoot } from 'typegpu';
 
 export interface Options {
   /** `text.read(json, atlas)` of `@typegpu/kit/fonts/inter.json` and `inter.rgba`, or of your own. */
@@ -20,6 +20,15 @@ export interface Options {
 }
 
 const NAMES = ['Ada', 'Grace', 'Katherine'];
+
+/** Your own shader over the glyphs: a black outline, so names read over anything. */
+const outlined = (fragment: text.Fragment) => {
+  'use gpu';
+  const width = std.min(2, fragment.reach - 0.5);
+  const fill = std.saturate(fragment.distance + 0.5);
+  const alpha = std.saturate(fragment.round + width + 0.5) * fragment.color.w;
+  return d.vec4f(fragment.color.xyz * fill * alpha, alpha);
+};
 
 export async function createScene(root: TgpuRoot, surface: Surface, options: Options) {
   const view = cameras.orbit(root, { size: surface, target: [0, 0.6, 0], distance: 8, pitch: 0.4 });
@@ -30,7 +39,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
   const font = text.font(root, options.font);
 
   // In the world, turned to the camera, 0.35 units tall
-  const tags = text.create(root, font, { capacity: NAMES.length, length: 16 });
+  const tags = text.create(root, font, { capacity: NAMES.length, length: 16, shade: outlined });
   NAMES.forEach((name, i) => {
     const x = (i - 1) * 2.2;
     things.add(ball, { position: [x, 0.5, 0], color: [0.8, 0.45, 0.2] });

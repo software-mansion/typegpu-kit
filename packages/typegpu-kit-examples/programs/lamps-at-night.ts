@@ -8,13 +8,21 @@ import {
   meshPool,
   passes,
   pipelines,
+  shading,
   table,
   targets,
   type Frame,
   type Surface,
 } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
-import type { TgpuRoot } from 'typegpu';
+import { std, type TgpuRoot } from 'typegpu';
+
+/** Your own shader in every lit surface: the bars of a cage around each lamp. */
+const caged: shading.AttenuationHook = (point, toLight, distance, range, slot) => {
+  'use gpu';
+  const bars = std.smoothstep(-0.95, -0.7, std.cos(std.atan2(toLight.z, toLight.x) * 6));
+  return bars * shading.reaching(point, toLight, distance, range, slot);
+};
 
 export async function createScene(root: TgpuRoot, surface: Surface) {
   const view = cameras.orbit(root, { size: surface, target: [0, 0.5, 0], distance: 9, pitch: 0.5 });
@@ -26,6 +34,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   const light = lighting.create(root, {
     points: { table: lamps },
     pointShadow: { count: 2 },
+    shading: { attenuation: caged },
     settings: { sunColor: [0, 0, 0], skyTop: [0.01, 0.012, 0.03], skyBottom: [0.004, 0.004, 0.01] },
   });
   const lantern = lamps.add({

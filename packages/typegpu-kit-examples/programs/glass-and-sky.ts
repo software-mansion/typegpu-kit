@@ -14,10 +14,17 @@ import {
   type Surface,
 } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
-import { tgpu, type TgpuRoot } from 'typegpu';
+import { d, std, tgpu, type TgpuRoot } from 'typegpu';
+
+/** Your own shader as the sky: the kit's daylight, with a warm band at the horizon. */
+const dusk = (direction: d.v3f) => {
+  'use gpu';
+  const glow = std.exp(std.abs(direction.y) * -10);
+  return environment.daylight(direction) + d.vec3f(1, 0.4, 0.15) * glow;
+};
 
 export interface Options {
-  /** The bytes of an equirectangular Radiance `.hdr`. Default a daylight sky. */
+  /** The bytes of an equirectangular Radiance `.hdr`. Default `dusk`. */
   readonly hdr?: Uint8Array<ArrayBuffer>;
 }
 
@@ -30,7 +37,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
     shading: { ambient: sky.ambient },
   });
   const panorama = options.hdr && images.create(root, images.decodeHdr(options.hdr));
-  const source = sky.add(panorama ?? tgpu.fn(environment.daylight).pipe(light.inject()));
+  const source = sky.add(panorama ?? tgpu.fn(dusk).pipe(light.inject()));
 
   const pool = meshPool.create(root, { capacity: 2 });
   const ball = pool.add(meshes.sphere({ radius: 0.8 }));

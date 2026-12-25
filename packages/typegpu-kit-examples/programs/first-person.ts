@@ -6,23 +6,35 @@ import {
   meshPool,
   passes,
   pipelines,
+  shading,
   targets,
   type Frame,
   type Surface,
 } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
-import type { TgpuRoot } from 'typegpu';
+import { std, type TgpuRoot } from 'typegpu';
 import { mat4 } from 'wgpu-matrix';
 
 const EYE = 1.7;
 const SPEED = 4;
+
+/** Your own shader in the kit's renderer: a dark band every two metres up a wall. */
+const Tower = instances.define('Tower', {
+  material: (pixel, base) => {
+    'use gpu';
+    const wall = shading.Material(base);
+    const band = std.saturate(std.cos(pixel.point.position.y * Math.PI) * 3 + 0.5);
+    wall.color = base.color * std.mix(0.4, 1, band);
+    return wall;
+  },
+});
 
 export async function createScene(root: TgpuRoot, surface: Surface) {
   const view = cameras.custom(root);
   const light = lighting.create(root, { shadow: { eye: view, cascades: 3, far: 60 } });
   const pool = meshPool.create(root, { capacity: 2 });
   const box = pool.add(meshes.box());
-  const things = instances.create(root, pool, { capacity: 65 });
+  const things = instances.create(root, pool, { kind: Tower, capacity: 65 });
   things.add(pool.add(meshes.plane()), { scale: 80, color: [0.3, 0.34, 0.3] });
   for (let i = 0; i < 64; i++) {
     const height = 1 + (i % 5);

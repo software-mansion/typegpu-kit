@@ -225,11 +225,26 @@ export function renderPages(
       ...(users.length > 0 ? [`Examples: ${users.join(', ')}.`] : []),
       `Source: \`${contract.file}\`.`,
     ];
-    files.set(file, `${cardMarkdown(contract, contracts, links.join(' '))}\n`);
+    const [page = ''] = shown.get(contract.id)?.split('#') ?? [];
+    const joined = joinedIn(pages.get(page) ?? '', contract.namespace);
+    files.set(file, `${cardMarkdown(contract, contracts, links.join(' '), joined)}\n`);
   }
 
   files.set(modulesFile, renderModules(contracts, sections, skill, example));
   return { files, sections };
+}
+
+/**
+ * The shortest block of a page that joins the module to a shader of the author's own, else the first
+ * that uses the module.
+ */
+function joinedIn(page: string, namespace: string) {
+  const uses = new RegExp(`\\b${namespace}\\.\\w`);
+  const blocks = [...page.matchAll(/^```tsx?\n([^]*?)\n```$/gm)]
+    .map(([, code = '']) => code)
+    .filter((code) => uses.test(code));
+  const shaders = blocks.filter((code) => code.includes("'use gpu'"));
+  return shaders.toSorted((a, b) => a.length - b.length)[0] ?? blocks[0];
 }
 
 const idOf = (path: string) => path.replace(/\.md$/, '');
