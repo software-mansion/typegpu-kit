@@ -68,9 +68,9 @@ A frame that stops before `capture(frame)` drops its marks; with your own encode
 
 ```ts
 scene.begin(frame, { timestampWrites: sceneTime.writes(frame) });
-scene.record(frame, drawn, { timestampWrites: sceneTime.writes(frame) });
+scene.record(frame, { timestampWrites: sceneTime.writes(frame) });
 glow.record(frame, { timestampWrites: bloom.writes(frame) });
-light.shadow.record(frame, casters, { timestampWrites: shadow.writes(frame) });
+light.shadow.record(frame, { timestampWrites: shadow.writes(frame) });
 ```
 
 `destroy()` frees the query set and buffers, after which `capture` does nothing.

@@ -146,7 +146,7 @@ The **first rule** is that your program owns the device, the loop, the encoder, 
 
 A glow makes the bright rings bleed light. It needs the frame in a **high dynamic range** (HDR) texture for a blur to read. Three modules cover it:
 
-- [`targets`](/kit/targets/) holds a set of textures that follow the canvas size. `fit()` replaces them when the size changes.
+- [`targets`](/kit/targets/) holds a set of textures that follow the canvas size. The set replaces them when the size changes.
 - [`bloom`](/kit/finish/#bloom) blurs the bright parts of a texture into a glow texture.
 - [`finish`](/kit/finish/), the final pass, brings HDR colour into the canvas's range and adds the glow.
 
@@ -175,7 +175,6 @@ const drawing = root.createRenderPipeline({
 });
 
 frames.create(root, (frame) => {
-  screen.fit();
   const pass = frame.encoder.beginRenderPass({ colorAttachments: { view: screen.hdr.view } });
   pass.setPipeline(drawing);
   pass.draw(3);
@@ -332,25 +331,22 @@ declare const ripple: { heightAt(uv: d.v2f): number };
 // ---cut---
 import { passes } from '@typegpu/kit';
 
-const Seen = d.struct({ color: d.vec4f }); // what a pixel looks like
-
 const scene = passes.create(root, { color: screen.hdr });
-const water = scene.add({
+const water = passes.drawing({
   ...passes.fullScreen, // one triangle over the screen, carrying uv
-  pixelOf: (corner: d.Infer<typeof passes.fullScreen.Vertex>) => {
+  pixelOf: (corner) => {
     'use gpu';
-    return Seen({ color: d.vec4f(0.2, 0.6, 1, 1) * ripple.heightAt(corner.uv) });
+    return d.vec4f(0.2, 0.6, 1, 1) * ripple.heightAt(corner.uv);
   },
-  color: passes.shaded, // writes the pixel's colour as it is
-  draw: (pass) => pass.draw(3),
 });
+scene.add(water);
 
-frames.create(root, (frame) => scene.record(frame, [water]));
+frames.create(root, (frame) => scene.record(frame));
 ```
 
-`scene.add` builds the pipeline that writes every target the description lists, so adding a motion target makes the same drawing write motion.
+`scene.add` builds the pipeline that writes every target of the pass, so adding a motion target makes the same drawing write motion.
 
-The **seventh rule** is that scenes are described once. Every renderer hands over a drawing and the description compiles its pipelines, so a shadow or an effect needs no renderer edits. [Scenes and passes](/concepts/scenes-and-passes/) covers outputs, shadows and other views.
+The **seventh rule** is that scenes are described once. Every renderer hands over a drawing and the pass compiles its pipelines, so a shadow or an effect needs no renderer edits. [Scenes and passes](/concepts/scenes-and-passes/) covers outputs, shadows and other views.
 
 ## The smallest protocol
 

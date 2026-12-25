@@ -19,7 +19,7 @@ import * as gltf from '@typegpu/kit/gltf';
 import { meshes } from '@typegpu/kit/geometry';
 import { decoded } from 'typegpu-kit-examples/models.ts';
 import { readFromDisk, white } from 'typegpu-kit-examples/testing';
-import type { Fixtures } from './harness.ts';
+import { allocated, type Fixtures } from './harness.ts';
 
 const size = { width: 64, height: 36 };
 const FIRST_INSTANCE = ['indirect-first-instance'];
@@ -66,17 +66,15 @@ export const fixtures: Fixtures = {
       const view = cameras.orbit(root, { size, target: [0, 0, 0], distance: 5 });
       return {
         create: async (others) => {
-          // The description holds the viewport the lines read.
-          const canvas = others(() => passes.create(root, { color: surface }).pipe(view.inject()));
+          // The pass holds the viewport the lines read.
+          const canvas = others(() => passes.create(root, { color: surface, camera: view }));
           const paths = lines.create(root, { capacity: 2, length: 4 });
-          const drawn = canvas.add(paths.drawing);
-          await others(() => drawn.initAsync());
+          canvas.add(paths.drawing);
+          await others(() => canvas.initAsync());
           paths.write(0, [0, 0, 0, 1, 1, 0, 2, 0, 0], { width: 0.1 });
           return {
             frame: (frame) => {
-              const pass = canvas.begin(frame);
-              drawn.draw(pass);
-              pass.end();
+              canvas.record(frame);
             },
             destroy: () => {
               paths.destroy();
@@ -95,11 +93,12 @@ export const fixtures: Fixtures = {
         hdr: { format: 'rgba16float', sampled: true },
         depth: { format: 'depth24plus' },
       });
-      screen.fit();
+      allocated(screen);
       const pass = passes.create(root, {
         camera: view,
         color: screen.hdr,
-        depthTest: screen.depth,
+        depth: screen.depth,
+        depthReadOnly: true,
       });
       const data = splats.data({
         positions: new Float32Array([0, 0, 0, 0.5, 0, 0]),
@@ -111,16 +110,15 @@ export const fixtures: Fixtures = {
       return {
         create: () => {
           const cloud = splats.create(root, data);
-          const drawn = pass.add(cloud.drawing);
+          pass.add(cloud.drawing);
           return {
             frame: (frame) => {
               const cp = frame.encoder.beginComputePass();
               cloud.sort(cp);
               cp.end();
-              pass.record(frame, [drawn], { clear: false });
+              pass.record(frame, { clear: false });
             },
             destroy: () => {
-              drawn.destroy();
               cloud.destroy();
               screen.destroy();
             },
@@ -171,11 +169,14 @@ export const fixtures: Fixtures = {
         hdr: { format: 'rgba16float' },
         depth: { format: 'depth24plus' },
       });
-      screen.fit();
+      allocated(screen);
       const scene = passes
-        .create(root, { color: screen.hdr, depth: screen.depth })
-        .pipe(view.inject())
-        .beneath(light.inject());
+        .create(root, {
+          color: screen.hdr,
+          depth: screen.depth,
+          camera: view,
+        })
+        .pipe(light.inject());
       // What the renderer's pipelines bind of the lighting and the pool, theirs.
       root.unwrap(light.settings.buffer);
       root.unwrap(pool.texturesOf(box.meshes[0].index));
@@ -183,13 +184,13 @@ export const fixtures: Fixtures = {
       return {
         create: () => {
           const things = instances.create(root, pool, { capacity: 8 });
-          const drawn = scene.add(things.renderer({ cull: true }));
+          scene.add(things.renderer({ cull: true }));
           const id = things.add(box, { position: [0, 0, 0] });
           let x = 0;
           return {
             frame: (frame) => {
               things.write(id, { position: [(x += 0.01), 0, 0] });
-              scene.record(frame, drawn);
+              scene.record(frame);
             },
             destroy: () => things.destroy(),
           };
@@ -213,7 +214,7 @@ export const fixtures: Fixtures = {
             frame: ({ encoder }) => {
               lamps.write(lamp, { intensity: 2 });
               lamps.flush();
-              light.shadow.record(encoder, []);
+              light.shadow.record(encoder);
             },
             destroy: () => light.destroy(),
           };
@@ -250,7 +251,7 @@ export const fixtures: Fixtures = {
         normal: { format: 'rg16float', sampled: true },
         depth: { format: 'depth32float', sampled: true },
       });
-      early.fit();
+      allocated(early);
       return {
         create: () => {
           const occlusion = ao.create(root, {
@@ -261,7 +262,6 @@ export const fixtures: Fixtures = {
           });
           return {
             frame: ({ encoder }) => {
-              early.fit();
               occlusion.record(encoder);
             },
             destroy: () => occlusion.destroy(),
@@ -279,7 +279,7 @@ export const fixtures: Fixtures = {
         normal: { format: 'rg16float', sampled: true },
         depth: { format: 'depth32float', sampled: true },
       });
-      early.fit();
+      allocated(early);
       const pool = meshPool.create(root);
       const things = instances.create(root, pool, { capacity: 1 });
       things.add(pool.add(meshes.box()));
@@ -302,13 +302,13 @@ export const fixtures: Fixtures = {
               twoSided: true,
             },
           });
-          const cast = others(() => areas.shadow.add(things.renderer()));
+          others(() => areas.shadow.add(things.renderer()));
           areas.shadow.cast(lamps);
           return {
             frame: (frame) => {
               things.flush();
               lights.flush();
-              areas.shadow.record(frame, cast);
+              areas.shadow.record(frame);
             },
             destroy: () => areas.destroy(),
           };

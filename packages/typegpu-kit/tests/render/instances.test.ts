@@ -13,7 +13,6 @@ import * as lighting from '../../src/render/lighting.ts';
 import * as materials from '../../src/render/materials.ts';
 import * as meshPool from '../../src/render/meshPool.ts';
 import * as shading from '../../src/render/shading.ts';
-import * as taa from '../../src/post/taa.ts';
 
 const FIRST_INSTANCE = ['indirect-first-instance'];
 
@@ -24,21 +23,22 @@ const hdr = (root: TgpuRoot, view: cameras.View, samples = 1) => {
     { width: 1, height: 1 },
     { hdr: { format: 'rgba16float', samples }, depth: { format: 'depth24plus', samples } },
   );
-  screen.fit();
   return passes.create(root, { color: screen.hdr, depth: screen.depth, camera: view });
 };
 
-/** A layered depth description of `layers`, active while `active` says. */
+/** A shadow's pass into `layers` of depth, active while `active` says. */
 const layeredCasters = (root: TgpuRoot, layers: number, active?: (k: number) => boolean) => {
   const target = targets.create(
     root,
     { width: 4, height: 4 },
     { depth: { format: 'depth16unorm', layers } },
   );
-  target.fit();
-  return passes
-    .create(root, { depth: target.depth, ...(active && { active }) })
-    .pipe(cameras.layered(root, layers).inject());
+  return passes.create(root, {
+    depth: target.depth,
+    camera: cameras.layered(root, layers),
+    bias: { constant: 2 },
+    ...(active && { active }),
+  });
 };
 
 /** A pool with a box and a plane, a camera and a lighting. */
@@ -183,21 +183,14 @@ function framesOf(root: TgpuRoot, log: RecordingLog) {
   };
 }
 
-/** Runs a drawing's compute work in a pass of its own, as a scene that opens its passes does. */
-const prepare = (frame: Frame, drawn: Pick<passes.Drawn, 'prepare'>) => {
-  const pass = frame.encoder.beginComputePass();
-  drawn.prepare?.(pass);
+/** Draws `renderer` in a pass begun by hand, after preparing it in one of its own. */
+const byHand = (frame: Frame, into: passes.Pass, renderer: instances.Renderer) => {
+  const kernels = frame.encoder.beginComputePass();
+  into.prepare(kernels, renderer);
+  kernels.end();
+  const pass = into.begin(frame);
+  into.draw(pass, renderer);
   pass.end();
-};
-
-/** Draws `drawn` into a render pass of the frame, after preparing it. */
-const drawing = (drawn: Pick<passes.Drawn, 'draw' | 'prepare'>) => (frame: Frame) => {
-  prepare(frame, drawn);
-  const pass = frame.encoder.beginRenderPass({
-    colorAttachments: { view: {} as GPUTextureView },
-  });
-  drawn.draw(pass);
-  return pass;
 };
 
 /** The floats of the first `rows` 80-byte rows of `buffer`. */
@@ -259,7 +252,8 @@ describe('instances', () => {
     const { pool, box, view, light } = scene(root);
     const pair = pool.add({ meshes: [part([1, 0, 0, 1]), part([0, 0, 1, 1])], images: [] });
     const things = instances.create(root, pool, { capacity: 4 });
-    const drawn = hdr(root, view).add(things.renderer().pipe(light.inject()));
+    const into = hdr(root, view);
+    into.add(things.renderer().pipe(light.inject()));
     const before = log.pipelines;
     for (let i = 0; i < 3; i++) things.add(box, { position: [i, 0, 0] });
     const id = things.add(pair);
@@ -269,7 +263,7 @@ describe('instances', () => {
     const frame = framesOf(root, log);
     const draws = () => {
       const from = calls.length;
-      frame((each) => drawing(drawn)(each).end());
+      frame((each) => into.record(each));
       return calls.slice(from).filter(([name]) => name === 'drawIndexed');
     };
     // The box's rows are listed first, so the pair's start at the fourth
@@ -286,8 +280,9 @@ describe('instances', () => {
     const light = lighting.create(root, { shadow: {} });
     const things = instances.create(root, pool, { capacity: 1024 });
     const renderer = things.renderer().pipe(light.inject());
-    const drawn = hdr(root, view).add(renderer);
-    const cast = light.shadow.add(renderer);
+    const into = hdr(root, view);
+    into.add(renderer);
+    light.shadow.add(renderer);
     const model = pool.add({
       meshes: [part([1, 1, 1, 1], TEXTURED)],
       images: [{ width: 1, height: 1, pixels: new Uint8Array([255, 0, 0, 255]) }],
@@ -300,8 +295,8 @@ describe('instances', () => {
     const record = () => {
       const before = calls.length;
       frame((each) => {
-        light.shadow.record(each, [cast]);
-        drawing(drawn)(each).end();
+        light.shadow.record(each);
+        into.record(each);
       });
       return calls.slice(before);
     };
@@ -335,10 +330,10 @@ describe('instances', () => {
     const before = log.pipelines;
     await Promise.all([lit.initAsync(), light.shadow.initAsync()]);
     expect(log.pipelines - before).toBe(1 + BAKES);
-    const cast = light.shadow.add(renderer);
+    light.shadow.add(renderer);
     await light.shadow.initAsync();
     expect(log.pipelines - before).toBe(2 + BAKES);
-    const events = framesOf(root, log)((frame) => light.shadow.record(frame, [cast]));
+    const events = framesOf(root, log)((frame) => light.shadow.record(frame));
     expect(events.slice(events.indexOf('begin-render'))).toEqual([
       'begin-render',
       'draw-indexed',
@@ -412,7 +407,7 @@ describe('instances', () => {
     expect(maskedColor.match(/textureSample\(\s*color\b/g)).toHaveLength(1);
   });
 
-  it('culls for each description it was added to, in a pass of its own while that is enabled', async () => {
+  it('culls for each pass it was added to, in kernels of its own while that is enabled', async () => {
     const { root, log } = recordingRoot({ features: FIRST_INSTANCE });
     const { pool, box, plane, view } = scene(root);
     let on = true;
@@ -420,8 +415,8 @@ describe('instances', () => {
     const things = instances.create(root, pool, { capacity: 600 });
     const renderer = things.renderer({ cull: true }).pipe(light.inject());
     const lit = hdr(root, view);
-    const inView = lit.add(renderer);
-    const inShadow = light.shadow.add(renderer);
+    lit.add(renderer);
+    light.shadow.add(renderer);
     for (let i = 0; i < 300; i++) things.add(box, { position: [i, 0, 0] });
 
     const before = log.pipelines;
@@ -431,31 +426,31 @@ describe('instances', () => {
 
     const run = framesOf(root, log);
     const record = (frame: Frame) => {
-      prepare(frame, inView);
-      light.shadow.record(frame, [inShadow]);
+      byHand(frame, lit, renderer);
+      light.shadow.record(frame);
     };
-    const shadowed = ['begin-render', 'draw-indexed-indirect', 'end-render'];
-    expect(run(record)).toEqual([...CULL, ...CULL, ...shadowed, 'submit']);
+    const drawn = ['begin-render', 'draw-indexed-indirect', 'end-render'];
+    expect(run(record)).toEqual([...CULL, ...drawn, ...CULL, ...drawn, 'submit']);
     const steady = log.counts();
     run(record);
     expect(log.counts()).toEqual(steady);
 
     // A mesh draws only while it has instances
     const flat = things.add(plane);
-    expect(run(record).filter((event) => event.startsWith('draw'))).toHaveLength(2);
+    expect(run(record).filter((event) => event.startsWith('draw'))).toHaveLength(4);
     things.remove(flat);
-    expect(run(record).filter((event) => event.startsWith('draw'))).toHaveLength(1);
+    expect(run(record).filter((event) => event.startsWith('draw'))).toHaveLength(2);
     on = false;
-    expect(run(record)).toEqual([...CULL, 'submit']);
+    expect(run(record)).toEqual([...CULL, ...drawn, 'submit']);
   });
 
-  it('culls every layer of a layered description in one pair of dispatches, drawing each its own list', async () => {
+  it('culls every layer of a pass in one pair of dispatches, drawing each its own list', async () => {
     const { root, log } = recordingRoot({ features: FIRST_INSTANCE });
     const { pool, box, plane, light } = scene(root);
     const things = instances.create(root, pool, { capacity: 600 });
     const renderer = things.renderer({ cull: true }).pipe(light.inject());
     const casters = layeredCasters(root, 3);
-    const drawn = casters.add(renderer);
+    casters.add(renderer);
     for (let i = 0; i < 300; i++) things.add(i % 2 ? box : plane, { position: [i, 0, 0] });
 
     const before = log.pipelines;
@@ -465,7 +460,7 @@ describe('instances', () => {
 
     const { named } = watch(root);
     const run = framesOf(root, log);
-    const record = (frame: Frame) => casters.record(frame, drawn);
+    const record = (frame: Frame) => casters.record(frame);
     const cast = ['begin-render', 'draw-indexed-indirect', 'draw-indexed-indirect', 'end-render'];
     expect(run(record)).toEqual([...CULL, ...cast, ...cast, ...cast, 'submit']);
     expect(named('dispatchWorkgroups').map((call) => call.slice(1, 3))).toEqual([
@@ -487,13 +482,13 @@ describe('instances', () => {
     const light = lighting.create(root, { shadow: { eye: view, cascades: 3, far: 50 } });
     const things = instances.create(root, pool, { capacity: 4 });
     things.add(box);
-    const cast = light.shadow.add(things.renderer({ cull: true }));
+    light.shadow.add(things.renderer({ cull: true }));
     await light.shadow.initAsync();
     const { named } = watch(root);
     const run = framesOf(root, log);
     const culled = (redraw?: (cascade: number) => boolean) => {
       const before = named('dispatchWorkgroups').length;
-      run((frame) => light.shadow.record(frame, cast, { redraw }));
+      run((frame) => light.shadow.record(frame, { redraw }));
       return named('dispatchWorkgroups')
         .slice(before)
         .map(([, , lists]) => lists);
@@ -562,12 +557,12 @@ describe('instances', () => {
     expect(warn).not.toHaveBeenCalled();
     const lit = hdr(root, view);
     const light = lighting.create(root);
-    const drawn = [1, 2].map(() => lit.add(things.renderer({ cull: true }).pipe(light.inject())));
+    for (let k = 0; k < 2; k++) lit.add(things.renderer({ cull: true }).pipe(light.inject()));
     expect(warn.mock.calls).toEqual([
       [expect.stringMatching(/lacks 'indirect-first-instance'.*culled 'Instance'/)],
     ]);
     things.add(box);
-    const events = framesOf(root, log)((frame) => lit.record(frame, drawn));
+    const events = framesOf(root, log)((frame) => lit.record(frame));
     expect(events.filter((event) => event.includes('draw'))).toEqual([
       'draw-indexed',
       'draw-indexed',
@@ -583,7 +578,7 @@ describe('instances', () => {
     expect(() => layeredCasters(root, 18).add(things.renderer({ cull: true }))).toThrow(
       "the set's 1048576 instances for each layer and level of detail, 18 lists here, and a draw reaches 2^24 entries. Give 'Instance' a capacity of 932067 at most.",
     );
-    // Each level of detail takes a list, where an eye tells how far it is
+    // Each level of detail takes a list, where the shadow has an eye to measure from
     pool.lod(box, plane, { from: 5 });
     layeredCasters(root, 16).add(things.renderer({ cull: true }));
     expect(() => layeredCasters(root, 16).add(things.renderer({ cull: true, eye: view }))).toThrow(
@@ -604,15 +599,15 @@ describe('instances', () => {
         depth: { format: 'depth24plus' },
       },
     );
-    screen.fit();
     const moving = passes
       .create(root, {
         color: screen.hdr,
-        outputs: { motion: { target: screen.motion, write: taa.motion } },
+        motion: screen.motion,
         depth: screen.depth,
+        camera: view,
       })
-      .pipe(view.inject());
-    const drawn = moving.add(things.renderer().pipe(light.inject()));
+      .pipe(light.inject());
+    moving.add(things.renderer());
     await moving.initAsync();
     things.add(box);
 
@@ -626,7 +621,7 @@ describe('instances', () => {
       const before = log.writes.length;
       run((frame) => {
         things.flush(frame);
-        moving.record(frame, drawn);
+        moving.record(frame);
       });
       return log.writes.slice(before).filter(({ buffer }) => buffer.label.endsWith('_host')).length;
     });
@@ -636,9 +631,9 @@ describe('instances', () => {
     // Only the author has that frame, so a pass can't list a new instance by itself
     things.add(box);
     const encoder = root.createCommandEncoder();
-    expect(() => moving.record(encoder, drawn)).toThrow('flush(frame)');
+    expect(() => moving.record(encoder)).toThrow('flush(frame)');
     things.flush(encoder);
-    moving.record(encoder, drawn);
+    moving.record(encoder);
   });
 });
 
@@ -708,15 +703,10 @@ describe('kinds', () => {
       const set = instances.create(root, pool, { capacity: 4 });
       set.add(model);
       const lit = hdr(root, view, samples);
-      const built = lit.add(set.renderer(options).pipe(light.inject()));
+      lit.add(set.renderer({ ...options }).pipe(light.inject()));
       const shaders = log.shaders.length;
       await lit.initAsync();
-      const events = frame((each) => {
-        prepare(each, built);
-        const pass = lit.begin(each.encoder);
-        built.draw(pass);
-        pass.end();
-      });
+      const events = frame((each) => lit.record(each));
       const fragments = log.shaders.slice(shaders).filter((code) => code.includes('@fragment'));
       return {
         draws: events.filter((event) => event.startsWith('draw')).length,

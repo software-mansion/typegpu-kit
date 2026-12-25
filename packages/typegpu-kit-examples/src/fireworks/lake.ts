@@ -66,8 +66,6 @@ const ripplesAt = (place: d.v2f, time: number) => {
 };
 
 const Corner = d.struct({ position: d.vec4f, world: d.vec3f, clip: d.vec4f });
-const Seen = d.struct({ color: d.vec4f });
-
 interface LakeOptions {
   /** The scene's camera, whose reflection the mirror draws. */
   readonly view: cameras.OrbitCamera;
@@ -94,51 +92,56 @@ export function createLake(root: TgpuRoot, { view, light, size, time, noise }: L
   };
   const reflected: Inject = (cfg) => cfg.with(cameras.current, reflectedView).with(mirrored, true);
   const reflection = passes
-    .create(root, { color: mirror.hdr, depth: mirror.depth, label: 'mirror' })
-    .pipe(reflected)
-    .beneath(light.inject());
+    .create(root, {
+      color: mirror.hdr,
+      depth: mirror.depth,
+      label: 'mirror',
+    })
+    .pipe(light.inject())
+    .pipe(reflected);
 
   const smooth = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
 
-  const water: passes.Drawing<typeof Corner, d.Infer<typeof Seen>> = {
-    label: 'water',
-    Vertex: Corner,
-    at: (vertexIndex: number, _instanceIndex: number) => {
-      'use gpu';
-      const world = plane.vertexAt(vertexIndex).position;
-      const clip = cameras.toClip(world);
-      return Corner({ position: clip, world, clip });
-    },
-    pixelOf: (corner) => {
-      'use gpu';
-      const toEye = cameras.current.$.position - corner.world;
-      const distance = std.length(toEye);
-      const toward = toEye / distance;
-      const calm = std.saturate(1 - distance / CALM_METRES);
+  const water = passes
+    .drawing({
+      label: 'water',
+      Vertex: Corner,
+      at: (vertexIndex: number, _instanceIndex: number) => {
+        'use gpu';
+        const world = plane.vertexAt(vertexIndex).position;
+        const clip = cameras.toClip(world);
+        return Corner({ position: clip, world, clip });
+      },
+      pixelOf: (corner) => {
+        'use gpu';
+        const toEye = cameras.current.$.position - corner.world;
+        const distance = std.length(toEye);
+        const toward = toEye / distance;
+        const calm = std.saturate(1 - distance / CALM_METRES);
 
-      const place = corner.world.xz;
-      const here = ripplesAt(place, time.$);
-      const dx = ripplesAt(place + d.vec2f(RIPPLE_STEP_METRES, 0), time.$) - here;
-      const dz = ripplesAt(place + d.vec2f(0, RIPPLE_STEP_METRES), time.$) - here;
-      const normal = std.normalize(d.vec3f(-dx * calm, RIPPLE_STEP_METRES, -dz * calm));
+        const place = corner.world.xz;
+        const here = ripplesAt(place, time.$);
+        const dx = ripplesAt(place + d.vec2f(RIPPLE_STEP_METRES, 0), time.$) - here;
+        const dz = ripplesAt(place + d.vec2f(0, RIPPLE_STEP_METRES), time.$) - here;
+        const normal = std.normalize(d.vec3f(-dx * calm, RIPPLE_STEP_METRES, -dz * calm));
 
-      const screen = (corner.clip.xy / corner.clip.w) * d.vec2f(-0.5, -0.5) + 0.5;
-      const shift =
-        (normal.xz * (RIPPLE_SHIFT * RIPPLE_SHIFT_METRES)) / std.max(distance, RIPPLE_SHIFT_METRES);
-      const above = std.textureSampleLevel(mirror.hdr.$, smooth.$, screen + shift, 0).xyz;
+        const screen = (corner.clip.xy / corner.clip.w) * d.vec2f(-0.5, -0.5) + 0.5;
+        const shift =
+          (normal.xz * (RIPPLE_SHIFT * RIPPLE_SHIFT_METRES)) /
+          std.max(distance, RIPPLE_SHIFT_METRES);
+        const above = std.textureSampleLevel(mirror.hdr.$, smooth.$, screen + shift, 0).xyz;
 
-      const cosine = std.saturate(std.dot(normal, toward));
-      const fresnel = REFLECTANCE + (1 - REFLECTANCE) * std.pow(1 - cosine, 5);
-      const haze = std.saturate(distance / HAZE_METRES);
-      const color = std.mix(DEEP + above * fresnel, HORIZON, haze * haze);
-      return Seen({ color: d.vec4f(color, 1) });
-    },
-    color: passes.shaded,
-    inject: () => noise.inject(),
-    draw(pass) {
-      pass.draw(plane.vertexCount);
-    },
-  };
+        const cosine = std.saturate(std.dot(normal, toward));
+        const fresnel = REFLECTANCE + (1 - REFLECTANCE) * std.pow(1 - cosine, 5);
+        const haze = std.saturate(distance / HAZE_METRES);
+        const color = std.mix(DEEP + above * fresnel, HORIZON, haze * haze);
+        return d.vec4f(color, 1);
+      },
+      draw(pass) {
+        pass.draw(plane.vertexCount);
+      },
+    })
+    .pipe(noise.inject());
 
   return {
     picture: mirror.hdr,
@@ -146,9 +149,8 @@ export function createLake(root: TgpuRoot, { view, light, size, time, noise }: L
     reflection,
     water,
     /** Draws the reflection before the scene samples it. */
-    record(frame: Frame, drawn: readonly passes.Drawn[]) {
-      mirror.fit();
-      reflection.record(frame, drawn);
+    record(frame: Frame) {
+      reflection.record(frame);
     },
     initAsync: () => reflection.initAsync(),
     destroy() {

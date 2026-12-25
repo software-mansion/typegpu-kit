@@ -47,10 +47,10 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   const stage = litStage(root, surface, {
     camera: { target: [0.1, 0.4, 0.8], distance: 8, pitch: 0.7, yaw: 0.3 },
   });
-  const { view, screen } = stage;
+  const { view } = stage;
 
   let sunDirection: [number, number, number] = [0.4, 1, 0.3];
-  // A description holds what is added to it, so a new lighting gets new passes
+  // A pass holds what is added to it, so a new lighting gets a new pass
   const lit = (texels: number, filter: Filter) => {
     const light = lighting.create(root, {
       settings: { ...SKY, sunDirection },
@@ -58,10 +58,12 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     });
     const scene = stage.lit(light);
     const renderer = things.renderer();
-    return { light, scene, shown: scene.add(renderer), cast: light.shadow.add(renderer) };
+    scene.add(renderer);
+    light.shadow.add(renderer);
+    return { light, scene };
   };
 
-  let { light, scene, shown, cast } = lit(START.texels, START.filter);
+  let { light, scene } = lit(START.texels, START.filter);
 
   /** Puts the sun `angle` radians around the scene. */
   const aim = (angle: number) => {
@@ -77,18 +79,17 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     /** Replaces the lighting with one whose shadow has `texels` a side and `filter` comparisons. */
     remake(texels: number, filter: Filter) {
       light.destroy();
-      ({ light, scene, shown, cast } = lit(texels, filter));
+      ({ light, scene } = lit(texels, filter));
     },
 
     frame(frame: Frame) {
       view.update(frame.dt);
-      screen.fit();
 
       things.flush();
 
-      light.shadow.record(frame, cast);
+      light.shadow.record(frame);
 
-      scene.record(frame, shown);
+      scene.record(frame);
       stage.present(frame);
     },
 

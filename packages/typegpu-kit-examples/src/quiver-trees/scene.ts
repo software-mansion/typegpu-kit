@@ -96,7 +96,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       resolve: screen.hdr,
       clearColor: [...HAZE, 1],
     })
-    .beneath(light.inject());
+    .pipe(light.inject());
 
   const pool = meshPool.create(root);
   const plane = meshes.plane({ width: GROUND_SIDE, depth: GROUND_SIDE });
@@ -133,13 +133,16 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   }
 
   // The ground casts no shadow, and nothing below it receives one
-  const ground = scene.add(groundSet.renderer().pipe(gravel.inject()));
+  const ground = groundSet.renderer().pipe(gravel.inject());
 
-  /** A renderer's drawings in the scene and in the shadow. */
-  const lit = (renderer: instances.Renderer) => ({
-    shown: [ground, scene.add(renderer)],
-    casters: [light.shadow.add(renderer)],
-  });
+  scene.add(ground);
+
+  /** Adds a renderer to the scene and the shadow, and returns what a frame draws in each. */
+  const lit = (renderer: instances.Renderer) => {
+    scene.add(renderer);
+    light.shadow.add(renderer);
+    return { shown: { drawings: [ground, renderer] }, casters: { drawings: [renderer] } };
+  };
   // Cards overlap across the plain, so depth goes first and each pixel shades once
   const distant = things.renderer({ cull: true, eye: view, prepass: true });
   const readAs = (sampling: impostors.Sampling) => lit(distant.pipe(impostors.sampled(sampling)));
@@ -171,8 +174,8 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       const { sampling } = values;
       let reading = readings.get(sampling);
       if (!reading) {
-        const drawings = readAs(sampling);
-        reading = pipelines.compile([...drawings.shown, ...drawings.casters]).then(() => drawings);
+        const list = readAs(sampling);
+        reading = pipelines.compile([light, scene]).then(() => list);
         readings.set(sampling, reading);
       }
       const list = await reading;
@@ -186,7 +189,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
 
     frame(frame: Frame) {
       view.update(frame.dt);
-      screen.fit();
 
       const drawn = values.impostors ? withCards : meshesOnly;
       light.shadow.record(frame, drawn.casters);

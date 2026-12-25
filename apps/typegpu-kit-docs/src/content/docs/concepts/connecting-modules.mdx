@@ -12,12 +12,12 @@ import Inject from '../../../components/viz/Inject.astro';
 
 Snow drifting with the wind, fish steering around neighbours, a floor darkening where things touch it: each is a shader in one module reading resources another owns. What you read picks one of four ways:
 
-| You want to read                            | You write                                                   | What supplies it                                                          |
-| ------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------- |
-| one instance's own data                     | a **member**, such as `reds.gpu`, `sparks.emit` or `windAt` | nothing more, because it carries its fill                                 |
-| a texture a module takes as an option       | a **handle**, such as `source: screen.hdr`                  | the module, which reads the handle's `output` each time it records        |
-| textures that get replaced, in your shaders | a **shared part**, such as `shared: [occlusion]`            | the description, which binds it on every pass it opens                    |
-| a piece each pipeline chooses               | a **placeholder**, such as `cameras.current`                | `camera: view` on a description, or the `inject()` of the module it names |
+| You want to read                            | You write                                                   | What supplies it                                                   |
+| ------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------ |
+| one instance's own data                     | a **member**, such as `reds.gpu`, `sparks.emit` or `windAt` | nothing more, because it carries its fill                          |
+| a texture a module takes as an option       | a **handle**, such as `source: screen.hdr`                  | the module, which reads the handle's `output` each time it records |
+| textures that get replaced, in your shaders | a **shared part**, such as `shared: [occlusion]`            | the pass, which binds it each time it opens                        |
+| a piece each pipeline chooses               | a **placeholder**, such as `cameras.current`                | `camera: view` on a pass, or the `inject()` of the module it names |
 
 Nothing is looked up by name, so one shader reads two tables, two cameras draw one scene, and a forgotten connection is an error naming what to add.
 
@@ -67,7 +67,7 @@ export function createSnow(root: TgpuRoot, weather: ReturnType<typeof createWeat
 
 An **instance's members carry their fill**: made in `create` over its resources, so the pipeline needs nothing more, and one kernel reads `reds.gpu` and `blues.gpu`.
 
-A **placeholder is filled by the pipeline**, with the last fill piped, as in `root.pipe(view.inject())`. A **hook** such as `cameras.current` lets two descriptions draw the same drawings through two cameras. A **definition's members**, such as `Enemy.position(i)`, exist before any table, so code over them works with any table of it, filled by the table's `inject()`.
+A **placeholder is filled by the pipeline**, with the last fill piped, as in `root.pipe(view.inject())`. A **hook** such as `cameras.current` lets two passes draw the same drawings through two cameras. A **definition's members**, such as `Enemy.position(i)`, exist before any table, so code over them works with any table of it, filled by the table's `inject()`.
 
 The figure shows what a pipeline binds as you call members, definitions or the camera hook and pipe in fills.
 
@@ -95,7 +95,7 @@ const dust = particles.create(root, {
 });
 ```
 
-A callback can read `cameras.current.$` without a fill, since the pass description fills the camera.
+A callback can read `cameras.current.$` without a fill, since the pass fills the camera.
 
 </Deep>
 
@@ -165,8 +165,13 @@ const occlusion = ao.create(root, { camera: view, depth: early.depth });
 const light = lighting.create(root);
 
 const scene = passes
-  .create(root, { color: screen.hdr, depth: screen.depth, camera: view, shared: [occlusion] })
-  .beneath(light.inject()); // placeholders: the sun, the lights, the shadow
+  .create(root, {
+    color: screen.hdr,
+    depth: screen.depth,
+    camera: view,
+    shared: [occlusion],
+  })
+  .pipe(light.inject()); // placeholders: the sun, the lights, the shadow
 ```
 
 You can now let any shader read any module, and swap what it reads without touching the shader. [Ambient occlusion](/kit/ao/) runs this scene in full, and [Write a module](/tutorials/write-a-module/) builds a module of your own.

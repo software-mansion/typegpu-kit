@@ -89,9 +89,9 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   const stage = litStage(root, surface, {
     camera: { target: [0, 0, 0.3], distance: 11, pitch: 0.8, yaw: 0.5 },
   });
-  const { view, screen, final } = stage;
+  const { view, final } = stage;
   const scene = stage.lit(light);
-  const drawn = [scene.add(things.renderer()), scene.add(lamps.renderer())];
+  scene.add(things.renderer(), lamps.renderer());
 
   const carried: { light: RowId<typeof MovingPointLight>; lamp: instances.Id<typeof Lamp> }[] = [];
   let range = RANGE;
@@ -134,7 +134,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
 
     frame(frame: Frame) {
       view.update(frame.dt);
-      screen.fit();
       time.write(frame.time);
       things.flush();
       lamps.flush();
@@ -147,7 +146,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
         compute.end();
       }
 
-      scene.record(frame, drawn);
+      scene.record(frame);
       stage.present(frame);
     },
 

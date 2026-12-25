@@ -31,14 +31,11 @@ import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 Share it with the pass that shades, and the lighting dims that pass's ambient light by itself:
 
 ```ts twoslash
-import type { d, TgpuRoot } from 'typegpu';
+import type { TgpuRoot } from 'typegpu';
 import { targets, type cameras, type Frame, type Surface } from '@typegpu/kit';
 declare const root: TgpuRoot, surface: Surface, view: cameras.View, frame: Frame;
 const screen = targets.create(root, surface, { hdr: targets.HDR, depth: targets.DEPTH });
-declare const floor: passes.Drawing<
-  d.WgslStruct<{ position: d.Vec4f; normal: d.Vec3f }>,
-  { color: d.v4f }
->;
+declare const floor: passes.Drawing;
 // ---cut---
 import { ao, lighting, passes } from '@typegpu/kit';
 
@@ -50,23 +47,26 @@ const occlusion = ao.create(root, { camera: view, depth: early.depth });
 
 const light = lighting.create(root);
 const scene = passes
-  .create(root, { color: screen.hdr, depth: screen.depth, camera: view, shared: [occlusion] })
-  .beneath(light.inject());
-const shapes = [prepass.add(floor)];
-const drawn = [scene.add(floor)];
+  .create(root, {
+    color: screen.hdr,
+    depth: screen.depth,
+    camera: view,
+    shared: [occlusion],
+  })
+  .pipe(light.inject());
+prepass.add(floor);
+scene.add(floor);
 
 // Each frame, in this order
-early.fit();
-screen.fit();
-prepass.record(frame, shapes);
+prepass.record(frame);
 occlusion.record(frame);
-scene.record(frame, drawn);
+scene.record(frame);
 ```
 
 - `shared: [occlusion]` puts it in the scene's [shared group](/kit/passes/#buffers-and-textures-of-your-own) and fills `shading.occlusion`. Without it, the scene draws undimmed.
 - `shading.shade` multiplies the material's `occlusion` by it before the `ambient` hook, so baked occlusion stays and glossy highlights dim naturally. Direct lights keep their shadows.
 - `occlusion.at(position)` reads it in shaders of your own.
-- Draw only opaque drawings in the prepass. A translucent surface reads 1, except close in front of an opaque one, whose occlusion it takes.
+- Draw only opaque drawings in the prepass. A translucent surface reads 1, except close in front of an opaque one, whose occlusion it takes. For glass or water that near, leave it out: `glass.pipe((cfg) => cfg.with(shading.occlusion, null))`.
 
 [A finished look for model scenes](/recipes/lit-models/) records it beside sun shadows, TAA and bloom.
 

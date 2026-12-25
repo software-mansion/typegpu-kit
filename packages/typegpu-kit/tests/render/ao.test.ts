@@ -1,12 +1,16 @@
 import * as bindings from '../../src/bindings.ts';
 import * as cameras from '../../src/cameras.ts';
 import * as frames from '../../src/frames.ts';
+import * as passes from '../../src/passes.ts';
+import * as pipelines from '../../src/pipelines.ts';
 import * as targets from '../../src/targets.ts';
 import type * as profiler from '../../src/profiler.ts';
 import { recordingRoot, type RecordingRoot } from '@typegpu/kit/testing';
 import { d, tgpu } from 'typegpu';
 import { describe, expect, it } from 'vitest';
 import * as ao from '../../src/render/ao.ts';
+import * as lighting from '../../src/render/lighting.ts';
+import * as materials from '../../src/render/materials.ts';
 import * as shading from '../../src/render/shading.ts';
 import { recorded } from '../recorded.ts';
 
@@ -21,7 +25,6 @@ function setup(options: { normal?: boolean; region?: targets.SizeSource } = {}) 
     normal: { format: 'rg16float', scale: 0.5, sampled: true },
     depth: { format: 'depth32float', scale: 0.5, sampled: true },
   });
-  early.fit();
   const view = cameras.orbit(root, { size, target: [0, 0, 0], distance: 6 });
   const switched = { on: true };
   const occlusion = ao.create(root, {
@@ -53,6 +56,19 @@ const stateOf = ({ log, bytes }: RecordingRoot) => {
   return { width, height, settled };
 };
 const PASSES = ['begin-render', 'draw', 'end-render', 'begin-render', 'draw', 'end-render'];
+
+/** A white wall that fills the screen, shaded with all the kit's light. */
+const lit = (label: string, blend?: GPUBlendState) =>
+  passes.drawing({
+    ...passes.fullScreen,
+    label,
+    ...(blend && { blend }),
+    pixelOf: () => {
+      'use gpu';
+      const point = shading.pointAt(d.vec3f(), d.vec3f(0, 1, 0));
+      return d.vec4f(shading.shade(materials.matte(d.vec3f(1)), point), 1);
+    },
+  });
 
 describe('ao', () => {
   it('traces and denoises, blending with the last frame until it is stale', async () => {
@@ -130,7 +146,6 @@ describe('ao', () => {
     const early = targets.create(root, size, {
       depth: { format: 'depth32float', sampled: true },
     });
-    early.fit();
     const prepassView = cameras.orbit(root, { size, target: [0, 0, 0], distance: 6 });
     const otherView = cameras.orbit(root, { size, target: [0, 0, 0], distance: 6 });
     const occlusion = ao.create(root, { camera: prepassView, depth: early.depth });
@@ -153,5 +168,29 @@ describe('ao', () => {
 
     expect(cameraUniformCount(compileWith(prepassView))).toBe(1);
     expect(cameraUniformCount(compileWith(otherView))).toBe(2);
+  });
+
+  it('leaves out a drawing that fills no occlusion over the shared one', () => {
+    const { root, log } = recordingRoot();
+    const size = { width: 32, height: 32 };
+    const early = targets.create(root, size, {
+      color: { format: 'rgba16float' },
+      depth: { format: 'depth32float', sampled: true },
+    });
+    const camera = cameras.orbit(root, { size, target: [0, 0, 0], distance: 6 });
+    const occlusion = ao.create(root, { camera, depth: early.depth });
+    const light = lighting.create(root);
+    const scene = passes
+      .create(root, { color: early.color, camera, shared: [occlusion] })
+      .pipe(light.inject());
+    const glass = lit('glass', pipelines.blend.over);
+    scene.add(
+      lit('stone'),
+      glass.pipe((cfg) => cfg.with(shading.occlusion, null)),
+    );
+    scene.record(root.createCommandEncoder());
+
+    const reads = (label: string) => log.shadersOf?.(label).join().includes('texture_2d<f32>');
+    expect([reads('stone'), reads('glass')]).toEqual([true, false]);
   });
 });

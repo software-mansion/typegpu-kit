@@ -90,7 +90,7 @@ const material = new THREE.MeshBasicNodeMaterial({ map });
 scene.add(new THREE.Mesh(new THREE.PlaneGeometry(), material));
 ```
 
-Make a new `ExternalTexture` when the kit replaces the texture, as [`targets.fit()`](/kit/targets/) does on resize.
+Make a new `ExternalTexture` when the kit replaces the texture, as [targets](/kit/targets/) do on resize.
 
 ## Kit post on three's image
 
@@ -127,7 +127,6 @@ const final = finish.create(root, { format: screen.format, source, glow });
 const loop = frames.create(root, (frame) => {
   renderer.setRenderTarget(image);
   renderer.render(scene, camera);
-  hdr.fit();
   const copy = { texture: root.unwrap(source.output) };
   root.unwrap(frame.encoder).copyTextureToTexture({ texture: rendered }, copy, [width, height]);
   glow.record(frame);
@@ -135,7 +134,7 @@ const loop = frames.create(root, (frame) => {
 });
 ```
 
-The copy reads one image a frame. On resize, call `image.setSize`, read its texture again and `hdr.fit()`.
+The copy reads one image a frame. On resize, call `image.setSize`, and read its texture again.
 
 ## Kit lines, text or particles over three's scene
 
@@ -147,16 +146,16 @@ const paths = lines.create(root, { capacity: 1, length: 2 });
 paths.write(0, [0, 0, 0, 0, 2, 0], { width: 0.03, color: [0.3, 0.8, 1, 1] });
 
 const overlay = passes.create(root, { color: screen, camera: view });
-const drawn = overlay.add(paths.drawing);
+overlay.add(paths.drawing);
 
 const loop = frames.create(root, (frame) => {
   renderer.render(scene, camera);
   view.write(camera.matrixWorldInverse.elements, camera.projectionMatrix.elements);
-  overlay.record(frame, drawn, { clear: false });
+  overlay.record(frame, { clear: false });
 });
 ```
 
-[Text](/kit/text/) and [particles](/kit/particles/) add to the same description. A `Screen` has colour only, so the overlay draws over three's objects.
+[Text](/kit/text/) and [particles](/kit/particles/) add to the same pass. A `Screen` has colour only, so the overlay draws over three's objects.
 
 ## vgpu
 

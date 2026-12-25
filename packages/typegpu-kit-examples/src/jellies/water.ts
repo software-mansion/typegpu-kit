@@ -34,8 +34,6 @@ export const Stir = d.struct({
 });
 
 /** What the tank's drawings give their colour output, premultiplied. */
-export const Seen = d.struct({ color: d.vec4f });
-export type Seen = d.Infer<typeof Seen>;
 
 /** Seconds since the scene started. */
 export const timeOf = tgpu.accessor(d.f32);

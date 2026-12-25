@@ -84,7 +84,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
   const stage = litStage(root, surface, {
     camera: { target: [0, 0, 0], distance: 38, pitch: 1.1, yaw: 0.3 },
   });
-  const { view, screen, final } = stage;
+  const { view, final } = stage;
   const eye = cameras.custom(root);
   const lookAt = mat4.create();
   const lens = mat4.perspective(0.8, 1, 0.1, 100);
@@ -94,7 +94,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
   const renderer = trees
     .renderer({ cull: true, eye })
     .pipe((cfg) => cfg.with(instances.distance, stretched));
-  const drawn = [scene.add(renderer), scene.add(props.renderer())];
+  scene.add(renderer, props.renderer());
   let angle = 0;
 
   /** Places the eye on its walk, and its marker with it. */
@@ -117,8 +117,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
     frame(frame: Frame) {
       walk(frame.dt);
       view.update(frame.dt);
-      screen.fit();
-      scene.record(frame, drawn);
+      scene.record(frame);
       stage.present(frame);
     },
 

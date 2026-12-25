@@ -17,6 +17,7 @@ import {
   type Frame,
   type Surface,
 } from '@typegpu/kit';
+import type { Inject } from '@typegpu/kit/inject';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import type { Picture } from '../contract.ts';
 import type { Settings } from '../settings.ts';
@@ -177,22 +178,22 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     depth: screen.depth,
     camera: view,
   });
+  const baked: Inject = (cfg) =>
+    cfg
+      .with(switches, switched)
+      .with(daylight, dayMap.createView(d.texture2d(d.f32)))
+      .with(lampLight, lampMap.createView(d.texture2d(d.f32)))
+      .with(lightmapFiltering, () => filtering.$);
   const scene = passes
     .create(root, {
       camera: view,
       color: screen.hdr,
       depth: screen.depth,
-      outputs: { motion: { target: screen.motion, write: taa.motion } },
+      motion: screen.motion,
       jitter: aa.jitter,
     })
-    .pipe((cfg) =>
-      cfg
-        .with(switches, switched)
-        .with(daylight, dayMap.createView(d.texture2d(d.f32)))
-        .with(lampLight, lampMap.createView(d.texture2d(d.f32)))
-        .with(lightmapFiltering, () => filtering.$),
-    )
-    .beneath(light.inject());
+    .pipe(light.inject())
+    .pipe(baked);
 
   const sim = clock.fixedStep({ step: STEP });
   const dust = createAir(root, {
@@ -204,9 +205,10 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
 
   const furniture = room.renderer();
   // The sky behind the windows is the gradient the daylight was baked under
-  const clear = [scene.add(furniture), scene.add(environment.background(environment.gradient))];
-  const dusty = [...clear, scene.add(dust.drawing)];
-  const cast = [light.shadow.add(furniture)];
+  const clear = [furniture, environment.background(environment.gradient)];
+  const dusty = [...clear, dust.drawing];
+  scene.add(...dusty);
+  light.shadow.add(furniture);
 
   const glow = bloom.create(root, { source: aa, settings: BLOOM });
   const final = finish.create(root, {
@@ -251,9 +253,8 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
         compute.end();
       }
 
-      screen.fit();
-      light.shadow.record(frame, cast, still);
-      scene.record(frame, values.sunbeams ? dusty : clear);
+      light.shadow.record(frame, still);
+      scene.record(frame, { drawings: values.sunbeams ? dusty : clear });
       if (values.sunbeams) dust.record(frame);
       aa.record(frame);
       glow.record(frame);

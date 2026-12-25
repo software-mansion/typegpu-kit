@@ -69,7 +69,6 @@ function shadowed(count: 1 | 2 | 3 | 4 = 2) {
     depth: { format: 'depth32float', sampled: true },
     normal: { format: 'rg16float', sampled: true },
   });
-  early.fit();
   const pool = meshPool.create(root);
   const things = instances.create(root, pool, { capacity: 1 });
   things.add(pool.add(meshes.box()));
@@ -77,6 +76,7 @@ function shadowed(count: 1 | 2 | 3 | 4 = 2) {
   void pool.indices;
   const lights = lightsIn(root);
   const lamps = [0, 1, 2].map((x) => lights.add({ position: [x, 0, 3] }));
+  void [early.depth.output, early.normal.output];
   const held = log.alive({ uniforms: false });
   const switched = { on: true };
   const areas = areaLights.create(root, lights, {
@@ -89,7 +89,7 @@ function shadowed(count: 1 | 2 | 3 | 4 = 2) {
       enabled: () => switched.on,
     },
   });
-  const casters = areas.shadow.add(things.renderer());
+  areas.shadow.add(things.renderer());
   areas.shadow.cast(lamps.slice(0, count));
 
   const manual = frames.manual();
@@ -98,7 +98,7 @@ function shadowed(count: 1 | 2 | 3 | 4 = 2) {
     const made = manual.begin(root.createCommandEncoder(), tick++ / 60);
     things.flush();
     lights.flush();
-    areas.shadow.record(made, casters, redraw && { redraw });
+    areas.shadow.record(made, redraw && { redraw });
     if (outcome === 'submitted') made.encoder.submit();
     manual.settle(made, outcome);
   };
@@ -182,7 +182,7 @@ describe('with shadows', () => {
 
   it('writes each end of a timer once, from passes that draw while a panel casts', () => {
     const { areas, root, things, lamps, switched, frame } = shadowed(1);
-    const casters = areas.shadow.add(things.renderer());
+    areas.shadow.add(things.renderer());
     const querySet = root.device.createQuerySet({ type: 'timestamp', count: 2 });
     const timestampWrites = { querySet, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 };
     const written = (redraw = true) => {
@@ -199,7 +199,7 @@ describe('with shadows', () => {
           return begin(pass);
         });
       }
-      areas.shadow.record(encoder, casters, { timestampWrites, redraw: () => redraw });
+      areas.shadow.record(encoder, { timestampWrites, redraw: () => redraw });
       expect(kinds.size).toBe(1);
       return writes.filter((index) => index !== undefined);
     };

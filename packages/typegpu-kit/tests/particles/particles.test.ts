@@ -10,7 +10,7 @@ import * as particles from '../../src/particles/particles.ts';
 const step = 1 / 60;
 
 /** A canvas's passes, which draw into it alone. */
-const canvasOf = (root: TgpuRoot, format: GPUTextureFormat = 'rgba16float') =>
+const canvasOf = (root: TgpuRoot, format: targets.ColorFormat = 'rgba16float') =>
   passes.create(root, { color: offscreenSurface(root, { width: 4, height: 3, format }) });
 
 function setup(capacity = 256, options: Partial<particles.Options> = {}) {
@@ -162,7 +162,7 @@ describe('particles', () => {
         other: { format: 'depth32float', sampled: true },
       },
     );
-    screen.fit();
+    const { output: next } = screen.other;
     let behind = screen.depth.output;
     const depth = {
       get output() {
@@ -176,8 +176,12 @@ describe('particles', () => {
       blend: 'over',
       soft: { depth },
     });
-    const scene = passes.create(root, { color: screen.hdr, depthTest: screen.depth });
-    const drawn = [scene.add(sparks.drawing), scene.add(smoke.drawing)];
+    const scene = passes.create(root, {
+      color: screen.hdr,
+      depth: screen.depth,
+      depthReadOnly: true,
+    });
+    scene.add(sparks.drawing, smoke.drawing);
     const frame = () => {
       smoke.burst({ count: 4, position: [0, 0, 0] });
       const encoder = root.createCommandEncoder();
@@ -189,7 +193,7 @@ describe('particles', () => {
       sparks.compact(compute, 0);
       smoke.compact(compute, 0);
       compute.end();
-      scene.record(encoder, drawn);
+      scene.record(encoder);
       encoder.submit();
       host.settle(batch, 'submitted');
     };
@@ -202,7 +206,7 @@ describe('particles', () => {
     frame();
     expect(recording.log.counts()).toEqual(steady);
 
-    behind = screen.other.output;
+    behind = next;
     frame();
     expect(recording.log.counts()).toEqual({
       ...steady,

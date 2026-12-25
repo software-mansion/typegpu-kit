@@ -85,7 +85,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       resolve: screen.hdr,
       clearColor: [...HORIZON, 1],
     })
-    .beneath(light.inject());
+    .pipe(light.inject());
 
   const skeletons = createHorde(root, pool, { models, count, radius, step: STEP });
   const fire = createFire(root, light, { rims: yard.rims, step: STEP });
@@ -93,15 +93,8 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   const renderer = skeletons.horde.renderer({ cull: true }).pipe(skeletons.poses.inject());
   const stone = yard.stone.renderer();
   const iron = yard.iron.renderer();
-  const drawn = [
-    scene.add(yard.ground.renderer()),
-    scene.add(stone),
-    scene.add(iron),
-    scene.add(renderer),
-    scene.add(night),
-    ...fire.drawings.map((drawing) => scene.add(drawing)),
-  ];
-  const casters = [light.shadow.add(renderer), light.shadow.add(stone), light.shadow.add(iron)];
+  scene.add(yard.ground.renderer(), stone, iron, renderer, night, ...fire.drawings);
+  light.shadow.add(renderer, stone, iron);
 
   const glow = bloom.create(root, {
     source: screen.hdr,
@@ -141,9 +134,8 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       fire.record(compute, frame, burning, flames.ahead);
       compute.end();
 
-      screen.fit();
-      light.shadow.record(frame, casters);
-      scene.record(frame, drawn);
+      light.shadow.record(frame);
+      scene.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
     },

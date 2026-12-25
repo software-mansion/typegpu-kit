@@ -113,7 +113,7 @@ export interface Environment extends Disposable {
    * Draws the environment at `settings.blur` where nothing else drew, as `environment.background`
    * does. Add it after the opaque drawings.
    */
-  background(options?: BackgroundOptions): passes.Compound;
+  background(options?: BackgroundOptions): passes.Drawing;
   /**
    * Fills `environment.reflection`, `irradiance`, `backdrop` and `ambient` for
    * pipelines created from the configuration it is piped into.
@@ -501,8 +501,6 @@ export function stars(options: StarsOptions = {}): (direction: d.v3f) => d.Infer
   return star;
 }
 
-const Behind = d.struct({ color: d.vec4f });
-type Behind = d.Infer<typeof Behind>;
 type Screen = d.Infer<typeof passes.ScreenVertex>;
 
 /** Configures a background. */
@@ -530,44 +528,31 @@ const farPlane = (far: number) => {
  * the scene's camera. It lies on the far plane and tests depth without writing it, so add it after
  * the opaque drawings, where early depth testing skips covered pixels, and before translucent ones.
  * It writes only colour: every other output, such as TAA's motion, keeps its clear value, as where
- * nothing drew. Depth must clear to 1, as it does by default, or to 0 in a description with
+ * nothing drew. Depth must clear to 1, as it does by default, or to 0 in a pass with
  * `reversed: true`. Pipe the function's fills in, such as `tgpu.fn(f).pipe(sky.inject())`.
  *
  * @param lightFrom a `'use gpu'` function from a direction to its light, such as `environment.backdrop`
  * @returns a drawing for `scene.add`
  */
-export function background(lightFrom: LightFrom, options: BackgroundOptions = {}): passes.Compound {
-  const pixelOf = (screen: Screen): Behind => {
+export function background(lightFrom: LightFrom, options: BackgroundOptions = {}): passes.Drawing {
+  const pixelOf = (screen: Screen) => {
     'use gpu';
     const ndc = d.vec2f(screen.uv.x * 2 - 1, 1 - screen.uv.y * 2);
     const ray = cameras.rayOf(cameras.current.$, ndc);
-    return Behind({ color: d.vec4f(lightFrom(ray.direction), 1) });
+    return d.vec4f(lightFrom(ray.direction), 1);
   };
-  const drawingFor = (reversed: boolean): passes.Drawing<typeof passes.ScreenVertex, Behind> => ({
-    label: options.label ?? 'environment background',
-    Vertex: passes.ScreenVertex,
-    at: farPlane(reversed ? 0 : 1),
-    pixelOf,
-    color: passes.shaded,
-    depthStencil: {
-      depthWriteEnabled: false,
-      depthCompare: reversed ? 'greater-equal' : 'less-equal',
-    },
-    draw: (pass) => pass.draw(3),
-  });
-  const [standard, reversed] = [false, true].map(drawingFor);
-  return {
-    build(into) {
-      const drawing = into.reversed ? reversed : standard;
-      const bare = into.without(...Object.values(into.outputs));
-      const drawn = bare.add(drawing);
-      return {
-        draw: (pass) => drawn.draw(pass),
-        initAsync: (compile) => drawn.initAsync(compile),
-        destroy: () => drawn.destroy(),
-      };
-    },
-  };
+  return (pass) =>
+    passes.drawing({
+      label: options.label ?? 'environment background',
+      ...passes.fullScreen,
+      at: farPlane(pass.reversed ? 0 : 1),
+      pixelOf,
+      only: 'color',
+      depthStencil: {
+        depthWriteEnabled: false,
+        depthCompare: pass.reversed ? 'greater-equal' : 'less-equal',
+      },
+    })(pass);
 }
 
 /** What `clip` returns: the clipped panorama and the strongest source it took, as a sun. */

@@ -41,17 +41,16 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       depth: screen.depth,
       camera: view,
     })
-    .beneath(light.inject());
-  const shown = scene.add(renderer);
-  const cast = light.shadow.add(renderer);
+    .pipe(light.inject());
+  scene.add(renderer);
+  light.shadow.add(renderer);
   await pipelines.compile([light, scene]);
   return {
     view,
     frame(frame: Frame) {
       view.update(frame.dt);
-      screen.fit();
-      light.shadow.record(frame, cast);
-      scene.record(frame, shown);
+      light.shadow.record(frame);
+      scene.record(frame);
     },
     destroy() {
       light.destroy();

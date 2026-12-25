@@ -146,7 +146,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       clearColor: [...ROOM, 1],
       shared: [occlusion],
     })
-    .beneath(light.inject());
+    .pipe(light.inject());
 
   const pool = meshPool.create(root);
   const floor = createFloor(root, pool);
@@ -165,9 +165,9 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
 
   const boards = floor.renderer();
   const run = dominoes.set.renderer();
-  const drawn = [scene.add(boards), scene.add(run), scene.add(dust.drawing)];
-  const casters = [light.shadow.add(run)];
-  const shapes = [prepass.add(boards), prepass.add(run)];
+  scene.add(boards, run, dust.drawing);
+  light.shadow.add(run);
+  prepass.add(boards, run);
 
   const glow = bloom.create(root, {
     source: screen.hdr,
@@ -309,8 +309,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     frame(frame: Frame) {
       if (values.auto) drift(frame.dt * DRIFT_SPEED * Math.cos(frame.time * DRIFT_SWING));
       view.update(frame.dt);
-      screen.fit();
-      early.fit();
       if (values.auto) haunting ??= scheduler.start(ghost());
       else stopGhost();
       scheduler.run(frame);
@@ -327,10 +325,10 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       compute.end();
       topple.counts.capture(frame);
 
-      light.shadow.record(frame, casters);
-      if (values.occlusion) prepass.record(frame, shapes);
+      light.shadow.record(frame);
+      if (values.occlusion) prepass.record(frame);
       occlusion.record(frame);
-      scene.record(frame, drawn);
+      scene.record(frame);
 
       glow.record(frame);
       outputs[values.view].record(frame, surface.view(frame));

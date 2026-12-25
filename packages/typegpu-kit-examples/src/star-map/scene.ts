@@ -120,8 +120,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   const sans = text.font(root, options.font);
   const label = createLabel(root, sans);
   const overlay = passes.create(root, { color: surface, camera: view });
-  const callout = overlay.add(label.shapes);
-  const labelled = overlay.add(label.text);
+  overlay.add(label.shapes, label.text);
   const final = finish.create(root, {
     format: surface.format,
     source: screen.hdr,
@@ -215,7 +214,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       label.tick(time);
       view.goal.yaw += frame.dt * DRIFT;
       view.update(frame.dt);
-      screen.fit();
 
       const compute = frame.encoder.beginComputePass();
       const at = pressed ?? pointer;
@@ -234,8 +232,8 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       // The label draws over the finished frame, so neither bloom nor tone mapping touches it
       const output = overlay.begin(frame);
       final.draw(output);
-      callout.draw(output);
-      labelled.draw(output);
+      overlay.draw(output, label.shapes);
+      overlay.draw(output, label.text);
       output.end();
     },
 

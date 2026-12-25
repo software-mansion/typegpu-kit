@@ -100,17 +100,16 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       depth: screen.depth,
       camera: view,
     })
-    .beneath(light.inject());
-  const shown = scene.add(renderer);
-  const cast = light.shadow.add(renderer);
+    .pipe(light.inject());
+  scene.add(renderer);
+  light.shadow.add(renderer);
   await pipelines.compile([light, scene]);
   return {
     view,
     frame(frame: Frame) {
       view.update(frame.dt);
-      screen.fit();
-      light.shadow.record(frame, cast);
-      scene.record(frame, shown);
+      light.shadow.record(frame);
+      scene.record(frame);
     },
     destroy() {
       light.destroy();
@@ -126,7 +125,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
 - [`lighting.create`](/kit/lighting/) holds the sun, and its `shadow` group gives it a [shadow map](/kit/lighting/#shadows).
 - [`meshPool`](/kit/meshes/#mesh-pool) stores the box's vertices and [`instances`](/kit/instances/) the rows drawn from them. Each pass uploads the rows that changed before it draws them.
 - [`targets`](/kit/targets/) allocates multisampled colour and depth at the surface's size. `fit` reallocates them when the canvas resizes.
-- [`passes`](/kit/passes/) describes the pass that draws into them and resolves into the surface. `camera: view` gives its drawings the camera, and `beneath(light.inject())` the light.
+- [`passes`](/kit/passes/) describes the pass that draws into them and resolves into the surface. `camera: view` gives its drawings the camera, and `pipe(light.inject())` the light.
 - `scene.add(renderer)` and `light.shadow.add(renderer)` build the renderer's pipelines for the lit pass and for the shadow map. A frame records the shadow map first, then the pass that reads it.
 
 The scene returns its `view`, so the page can connect [orbit controls](/kit/cameras/#orbit-controls) to it:
@@ -204,9 +203,9 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       depth: screen.depth,
       camera: view,
     })
-    .beneath(light.inject());
-  const shown = scene.add(renderer);
-  const cast = light.shadow.add(renderer);
+    .pipe(light.inject());
+  scene.add(renderer);
+  light.shadow.add(renderer);
   const glow = bloom.create(root, { source: screen.hdr });
   const final = finish.create(root, { format: surface.format, source: screen.hdr, glow });
   await pipelines.compile([light, scene, glow, final]);
@@ -214,9 +213,8 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     view,
     frame(frame: Frame) {
       view.update(frame.dt);
-      screen.fit();
-      light.shadow.record(frame, cast);
-      scene.record(frame, shown);
+      light.shadow.record(frame);
+      scene.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
     },
@@ -316,7 +314,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     clearColor: [0.004, 0.006, 0.016, 1],
     camera: view,
   });
-  const shown = scene.add(motes.drawing);
+  scene.add(motes.drawing);
   await pipelines.compile([motes, scene]);
   return {
     view,
@@ -327,7 +325,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       for (let steps = sim.update(frame.dt); steps > 0; steps--) motes.step(compute);
       motes.compact(compute, sim.ahead);
       compute.end();
-      scene.record(frame, shown);
+      scene.record(frame);
     },
     destroy() {
       motes.destroy();

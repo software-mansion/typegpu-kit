@@ -45,7 +45,7 @@ export const UNWRITTEN = 4;
 
 const missingLight = (): never => {
   throw new Error(
-    'The pipeline is missing a fill for the lighting settings. Give the pass description `.beneath(light.inject())` or create the pipeline from `root.pipe(light.inject())`. Use the lighting instance from `lighting.create` as `light`.',
+    'The pipeline is missing a fill for the lighting settings. Pipe it into the pass or pipeline that shades, as in `passes.create(root, plan).pipe(light.inject())`. Use the lighting instance from `lighting.create` as `light`.',
   );
 };
 export const lightSettings = tgpu.accessor(LightSettings, missingLight);

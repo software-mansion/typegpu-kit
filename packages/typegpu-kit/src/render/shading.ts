@@ -517,7 +517,7 @@ export const sunShare = (point: Point) => {
 
 /**
  * Returns the share of ambient light that reaches a world position past the geometry around it. An
- * occlusion from `ao.create` fills it in every description that shares it. Default null, all of it.
+ * occlusion from `ao.create` fills it in every pass that shares it. Default null, all of it.
  */
 export const occlusion = /* @__PURE__ */ tgpu.slot<((position: d.v3f) => number) | null>(null);
 

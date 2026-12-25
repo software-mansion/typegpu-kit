@@ -46,14 +46,17 @@ const areas = areaLights.create(root, panels);
 const light = lighting.create(root, { settings: { sunIntensity: 0 }, lights: [areas] });
 
 const scene = passes
-  .create(root, { color: screen.hdr, depth: screen.depth, camera: view })
-  .beneath(light.inject());
-const drawn = scene.add(things.renderer());
+  .create(root, {
+    color: screen.hdr,
+    depth: screen.depth,
+    camera: view,
+  })
+  .pipe(light.inject());
+scene.add(things.renderer());
 
 // Each frame
-screen.fit();
 panels.flush();
-scene.record(frame, drawn);
+scene.record(frame);
 ```
 
 The lights themselves are invisible, so draw a glowing surface where each one is, such as a thin box with `materials.glow`.
@@ -90,7 +93,7 @@ const early = targets.create(root, surface, {
 const prepass = passes.create(root, {
   depth: early.depth,
   camera: view,
-  outputs: { normal: { target: early.normal, write: ao.normal } },
+  outputs: { normal: { target: early.normal, ...ao.normal } },
 });
 const areas = areaLights.create(root, panels, {
   shadow: { camera: view, depth: early.depth, normal: early.normal },
@@ -103,21 +106,19 @@ const scene = passes
     camera: view,
     shared: [areas.shadow],
   })
-  .beneath(light.inject());
+  .pipe(light.inject());
 
 const renderer = things.renderer();
-const first = prepass.add(renderer);
-const casters = areas.shadow.add(renderer);
-const drawn = scene.add(renderer);
+prepass.add(renderer);
+areas.shadow.add(renderer);
+scene.add(renderer);
 areas.shadow.cast([ceiling]); // ids from `panels.add`
 
 // Each frame, in this order
-early.fit();
-screen.fit();
 panels.flush();
-prepass.record(frame, first);
-areas.shadow.record(frame, casters);
-scene.record(frame, drawn);
+prepass.record(frame);
+areas.shadow.record(frame);
+scene.record(frame);
 ```
 
 At `scale: 0.5` the shadows cost a fraction of what they do at full size, and their soft edges look much the same. Leave `scale` out when small objects need crisper shadows where they touch the floor.

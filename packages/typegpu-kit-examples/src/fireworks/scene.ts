@@ -168,30 +168,30 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       resolve: screen.hdr,
       shared: [lake.picture, lowRes.picture],
     })
-    .beneath(light.inject());
+    .pipe(light.inject());
   const landRenderer = land.renderer;
   const castleRenderer = castle.renderer;
-  const occluding = [lowRes.occluders.add(landRenderer), lowRes.occluders.add(castleRenderer)];
-  const smoke = lowRes.matter.add(fireworks.smoke);
+  lowRes.occluders.add(landRenderer, castleRenderer);
+  lowRes.matter.add(fireworks.smoke);
 
   // The sky fills what the solid drawings leave, before the light that blends over it
-  const drawn = [
-    scene.add(landRenderer),
-    scene.add(castleRenderer),
-    scene.add(lake.water),
-    scene.add(sky),
-    scene.add(lowRes.over),
-    ...fireworks.sprites.map((drawing) => scene.add(drawing)),
-    ...fireworks.streaks.map((drawing) => scene.add(drawing)),
-  ];
-  const reflected = [
-    lake.reflection.add(landRenderer),
-    lake.reflection.add(castleRenderer),
-    lake.reflection.add(sky),
-    lake.reflection.add(fireworks.smoke),
-    ...fireworks.sprites.map((drawing) => lake.reflection.add(drawing)),
-    ...fireworks.streaks.map((drawing) => lake.reflection.add(drawing)),
-  ];
+  scene.add(
+    landRenderer,
+    castleRenderer,
+    lake.water,
+    sky,
+    lowRes.over,
+    ...fireworks.sprites,
+    ...fireworks.streaks,
+  );
+  lake.reflection.add(
+    landRenderer,
+    castleRenderer,
+    sky,
+    fireworks.smoke,
+    ...fireworks.sprites,
+    ...fireworks.streaks,
+  );
 
   const glow = bloom.create(root, { source: screen.hdr, settings: BLOOM });
   const eye = finish.exposure(root, { source: screen.hdr, settings: EYE });
@@ -299,11 +299,9 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       compute.end();
       lights.capture(frame);
 
-      screen.fit();
-
-      lowRes.record(frame, occluding, smoke);
-      lake.record(frame, reflected);
-      scene.record(frame, drawn);
+      lowRes.record(frame);
+      lake.record(frame);
+      scene.record(frame);
       glow.record(frame);
       eye.record(frame);
       final.record(frame, surface.view(frame));

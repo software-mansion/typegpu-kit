@@ -318,8 +318,6 @@ export function createAreaSmooth(root: TgpuRoot, options: AreaShadowOptions, sha
 
     /** Keeps the textures that shading binds while no shadow draws. */
     rest() {
-      maps.fit();
-      picture.fit();
       picture.reset();
     },
 
@@ -329,7 +327,6 @@ export function createAreaSmooth(root: TgpuRoot, options: AreaShadowOptions, sha
       opening: profiler.Split['opening'],
       closing: profiler.Split['closing'],
     ) {
-      maps.fit();
       screen.turn(target);
       const encoder = encoderOf(target);
       tracing.record(encoder, into(maps.rays.view, opening));

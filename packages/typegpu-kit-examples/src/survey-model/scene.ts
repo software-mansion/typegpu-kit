@@ -148,7 +148,7 @@ export async function createScene(
       jitter: aa.jitter,
       clearColor: [...BACKDROP, 1],
     })
-    .beneath(light.inject());
+    .pipe(light.inject());
 
   const pool = meshPool.create(root);
   const slab = pool.add(
@@ -210,8 +210,8 @@ export async function createScene(
   const contours = createContours(root, { width: values.width, dashed: values.dashed });
 
   const plinth = things.renderer();
-  const drawn = [scene.add(plinth), scene.add(grid.drawing), scene.add(contours.drawing)];
-  const casters = [light.shadow.add(plinth), light.shadow.add(contours.drawing)];
+  scene.add(plinth, grid.drawing, contours.drawing);
+  light.shadow.add(plinth, contours.drawing);
 
   const glow = bloom.create(root, { source: aa, settings: { threshold: 1.6 } });
   const final = finish.create(root, { format: surface.format, source: aa, tone: tone.aces, glow });
@@ -274,9 +274,8 @@ export async function createScene(
 
       contours.record(frame.encoder);
 
-      screen.fit();
-      light.shadow.record(frame, casters);
-      scene.record(frame, drawn);
+      light.shadow.record(frame);
+      scene.record(frame);
       aa.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));

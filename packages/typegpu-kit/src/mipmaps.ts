@@ -95,8 +95,8 @@ function sampled(from: TgpuTexture, what: string): asserts from is TgpuTexture &
  * Creates what fills a texture's mip levels, every array layer of each, from the level above. A
  * level of odd size leaves the last texels of the one above out, unless `coverage` is set.
  *
- * Call `fit()` before `initAsync` or `record`. Both read the current textures. Replacements
- * must keep the destination format and storage usage.
+ * `initAsync` and `record` read the current textures. Replacements must keep the destination
+ * format and storage usage.
  *
  * @owns a pipeline, bind groups per level: the kernel or the draw that fills a level, and the
  * views each level reads and writes

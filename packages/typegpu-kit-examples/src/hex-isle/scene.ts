@@ -88,18 +88,18 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       resolve: screen.hdr,
       clearColor: sky.horizon,
     })
-    .beneath(light.inject());
+    .pipe(light.inject());
 
   const isle = createIsle(root, houses, time, options.models);
-  const shown = scene.add(isle.renderer);
-  const casters = [light.shadow.add(isle.renderer)];
+  scene.add(isle.renderer);
+  light.shadow.add(isle.renderer);
 
   /** The isle's depth again at half resolution, as the scene's depth is multisampled. */
   const early = targets.create(root, surface, {
     depth: { format: 'depth32float', scale: 0.5, sampled: true },
   });
   const prepass = passes.create(root, { camera: view, depth: early.depth, label: 'prepass' });
-  const shapes = [prepass.add(isle.renderer)];
+  prepass.add(isle.renderer);
 
   const lens = root.createUniform(Lens, { pointer: d.vec2f(0.5), pointing: 0 });
   const focusing = (distance: number, uv: d.v2f) => {
@@ -195,14 +195,12 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       }
 
       houses.flush();
-      screen.fit();
-      light.shadow.record(frame, casters);
+      light.shadow.record(frame);
 
       if (blur.enabled) {
-        early.fit();
-        prepass.record(frame, shapes);
+        prepass.record(frame);
       }
-      scene.record(frame, shown);
+      scene.record(frame);
       blur.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));

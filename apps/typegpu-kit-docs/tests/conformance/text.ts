@@ -33,22 +33,20 @@ export const fixtures: Fixtures = {
       const view = cameras.orbit(root, { size, target: [0, 0, 0], distance: 5 });
       return {
         create: async (others) => {
-          // The description holds the viewport the screen text reads.
-          const canvas = others(() => passes.create(root, { color: surface }).pipe(view.inject()));
+          // The pass holds the viewport the screen text reads.
+          const canvas = others(() => passes.create(root, { color: surface, camera: view }));
           const labels = text.create(root, sans, {
             camera: view,
             capacity: 2,
             length: 8,
             place: text.screen,
           });
-          const drawn = canvas.add(labels.drawing);
-          await others(() => drawn.initAsync());
+          canvas.add(labels.drawing);
+          await others(() => canvas.initAsync());
           return {
             frame: (frame) => {
               labels.write(0, `t ${frame.index % 10}`, { em: 0.2 });
-              const pass = canvas.begin(frame);
-              drawn.draw(pass);
-              pass.end();
+              canvas.record(frame);
             },
             destroy: () => {
               labels.destroy();

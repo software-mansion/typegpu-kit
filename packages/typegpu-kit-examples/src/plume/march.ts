@@ -198,7 +198,7 @@ export function createPlumeMarch(
 
   const marchFrag = tgpu.fragmentFn({
     in: { uv: d.vec2f, position: d.builtin.position },
-    out: marching.out,
+    out: { color: d.vec4f, behind: d.vec4f, nearest: d.vec4f },
   })(({ uv, position }) => {
     'use gpu';
     const camera = cameras.current.$;
@@ -362,7 +362,7 @@ export function createPlumeMarch(
 
   const presentFrag = tgpu.fragmentFn({
     in: { uv: d.vec2f, position: d.builtin.position },
-    out: presenting.out,
+    out: { color: d.vec4f },
   })(({ uv, position }) => {
     'use gpu';
     const pixel = d.vec2i(position.xy);
@@ -472,7 +472,6 @@ export function createPlumeMarch(
       dispatch(pass, cellGroups);
     },
     record(frame: Frame) {
-      reduced.fit();
       const marchPass = marching.begin(frame);
       marchPass.setPipeline(kernels.march);
       marchPass.setBindGroup(fluid.matter);

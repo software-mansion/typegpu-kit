@@ -4,10 +4,17 @@ import * as frames from '../../src/frames.ts';
 import * as passes from '../../src/passes.ts';
 import * as targets from '../../src/targets.ts';
 import { type Frame } from '../../src/frames.ts';
-import { type Shared as SharedBindings } from '../../src/bindings.ts';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { meshes } from '@typegpu/kit/geometry';
-import { d, std, tgpu, type TgpuRenderPass, type TgpuRoot } from 'typegpu';
+import {
+  d,
+  std,
+  tgpu,
+  type TgpuComputePass,
+  type TgpuRenderCommands,
+  type TgpuRenderPass,
+  type TgpuRoot,
+} from 'typegpu';
 import { expect, it } from 'vitest';
 import * as ao from '../../src/render/ao.ts';
 import * as instances from '../../src/render/instances.ts';
@@ -52,7 +59,7 @@ function orthographic(
   return { uniform, inject: () => (cfg) => cfg.with(cameras.current, uniform) };
 }
 
-/** A colour target and depth per device, and passes that draw into them. */
+/** A colour target and depth per device. */
 const described = new WeakMap<TgpuRoot, ReturnType<typeof screenFor>>();
 const screenFor = (root: TgpuRoot) => {
   const screen = targets.create(
@@ -60,21 +67,23 @@ const screenFor = (root: TgpuRoot) => {
     { width: SIZE, height: SIZE },
     { color: { format: 'rgba8unorm' }, depth: { format: 'depth24plus' } },
   );
-  screen.fit();
-  return { screen, into: passes.create(root, { color: screen.color, depth: screen.depth }) };
+  return screen;
 };
 const screenOf = (root: TgpuRoot) => {
   const made = described.get(root) ?? screenFor(root);
   described.set(root, made);
   return made;
 };
-/** Each renderer added to passes into the root's targets, seen through `view`. */
+/** Each renderer, drawing in a pass into the root's targets, seen through `view`. */
 const addedTo = (root: TgpuRoot, view: cameras.View, ...renderers: instances.Renderer[]) => {
-  const { screen } = screenOf(root);
-  const into = passes
-    .create(root, { color: screen.color, depth: screen.depth })
-    .pipe(view.inject());
-  return renderers.map((renderer) => into.add(renderer));
+  const { color, depth } = screenOf(root);
+  const into = passes.create(root, { color, depth, camera: view });
+  into.add(...renderers);
+  return renderers.map((renderer) => ({
+    prepare: (kernels: TgpuComputePass) => into.prepare(kernels, renderer),
+    draw: (pass: TgpuRenderCommands) => into.draw(pass, renderer),
+    initAsync: into.initAsync,
+  }));
 };
 
 type Pixels = (x: number, y: number) => number[];
@@ -102,20 +111,19 @@ async function everyByte(root: TgpuRoot, texture: GPUTexture) {
 function drawer(
   root: TgpuRoot,
   sets: { flush(): void }[],
-  renderers: Pick<passes.Drawn, 'draw' | 'prepare'>[],
+  renderers: Pick<ReturnType<typeof addedTo>[number], 'prepare' | 'draw'>[],
   before?: (frame: Frame) => void,
-  shared?: SharedBindings,
 ) {
-  const { screen, into } = screenOf(root);
+  const screen = screenOf(root);
+  const into = passes.create(root, screen);
   const color = root.unwrap(screen.color.output);
   const loop = frames.create(root, (frame) => {
     for (const set of sets) set.flush();
     before?.(frame);
     const compute = frame.encoder.beginComputePass();
-    for (const renderer of renderers) renderer.prepare?.(compute);
+    for (const renderer of renderers) renderer.prepare(compute);
     compute.end();
     const pass = into.begin(frame);
-    if (shared) pass.setBindGroup(shared.layout, shared.group());
     for (const renderer of renderers) renderer.draw(pass);
     pass.end();
   });
@@ -231,18 +239,16 @@ it.each([1, 4])(
         depth: { format: 'depth24plus', samples },
       },
     );
-    screen.fit();
     const into = passes
       .create(root, {
         color: screen.drawn,
         ...(samples > 1 && { resolve: screen.color }),
         depth: screen.depth,
+        camera: orthographic(root),
       })
-      .pipe(orthographic(root).inject());
-    const drawn = into.add(
-      things.renderer({ cull: true }).pipe(lighting.create(root, { settings: dark }).inject()),
-    );
-    const loop = frames.create(root, (frame) => into.record(frame, drawn));
+      .pipe(lighting.create(root, { settings: dark }).inject());
+    into.add(things.renderer({ cull: true }));
+    const loop = frames.create(root, (frame) => into.record(frame));
     const shares = async (z: number) => {
       things.write(id, { position: [0, 0, z] });
       loop.run(0);
@@ -265,6 +271,44 @@ it.each([1, 4])(
     root.destroy();
   },
 );
+
+it('leaves in depth alone the pixels that colour shows of each level across a fade', async () => {
+  const root = await gpuRoot({ features: FIRST_INSTANCE });
+  const pool = meshPool.create(root);
+  const [left, right] = [-1, 1].map((side) =>
+    pool.add({ meshes: [half(side, [1, 0, 0])], images: [] }),
+  );
+  pool.lod(left, right, { from: 10, fade: 2 });
+  const things = instances.create(root, pool, { capacity: 1 });
+  things.add(left, { position: [0, 0, -0.5] });
+  const screen = targets.create(
+    root,
+    { width: SIZE, height: SIZE },
+    {
+      color: { format: 'rgba8unorm' },
+      depth: { format: 'depth24plus' },
+      alone: { format: 'depth32float' },
+    },
+  );
+  const camera = orthographic(root);
+  const light = lighting.create(root, { settings: dark });
+  const renderer = things.renderer({ cull: true }).pipe(light.inject());
+  const encoder = root.createCommandEncoder();
+  for (const pass of [
+    passes.create(root, { color: screen.color, depth: screen.depth, camera }),
+    passes.create(root, { depth: screen.alone, camera }),
+  ]) {
+    pass.record(encoder, { drawings: [renderer] });
+  }
+  encoder.submit();
+  const color = await everyByte(root, root.unwrap(screen.color.output));
+  const bytes = await everyByte(root, root.unwrap(screen.alone.output));
+  const shown = [...new Float32Array(bytes.buffer)].map((deep) => deep < 1);
+  expect(shown).toEqual(shown.map((_, i) => color[i * 4 + 3]! > 0));
+  // A quarter of the near half and three quarters of the far one
+  expect(shown.filter(Boolean)).toHaveLength(512);
+  root.destroy();
+});
 
 it('draws a pool that was empty as it compiled, and levels it gains later', async () => {
   const root = await gpuRoot({ features: FIRST_INSTANCE });
@@ -294,14 +338,11 @@ it('leaves a later drawing of the pass the indices it brings', async () => {
   const pool = meshPool.create(root);
   const things = instances.create(root, pool, { capacity: 1 });
   things.add(pool.add(meshes.box()));
-  const { screen } = screenOf(root);
-  const into = passes
-    .create(root, { color: screen.color, depth: screen.depth })
-    .pipe(orthographic(root).inject());
+  const { color, depth } = screenOf(root);
+  const into = passes.create(root, { color, depth, camera: orthographic(root) });
   // Vertices 0 to 3 are one point, so only this buffer's indices cover the target
   const Flat = d.struct({ position: d.vec4f });
-  const Green = d.struct({ color: d.vec4f });
-  const over = into.add({
+  const over = passes.drawing({
     Vertex: Flat,
     at: (i: number) => {
       'use gpu';
@@ -310,17 +351,17 @@ it('leaves a later drawing of the pass the indices it brings', async () => {
     },
     pixelOf: () => {
       'use gpu';
-      return Green({ color: d.vec4f(0, 1, 0, 1) });
+      return d.vec4f(0, 1, 0, 1);
     },
-    color: passes.shaded,
     indices: root.createBuffer(d.arrayOf(d.u32, 3), [4, 5, 6]).$usage('index'),
     draw: (pass) => pass.drawIndexed(3),
   });
-  const renderer = into.add(
-    things.renderer().pipe(lighting.create(root, { settings: dark }).inject()),
-  );
-  const at = await drawer(root, [things], [renderer, over])();
-  expect(at(0, 0)).toEqual([0, 255, 0, 255]);
+  into.add(things.renderer().pipe(lighting.create(root, { settings: dark }).inject()), over);
+  const encoder = root.createCommandEncoder();
+  into.record(encoder);
+  encoder.submit();
+  const pixels = await everyByte(root, root.unwrap(color.output));
+  expect([...pixels.subarray(0, 4)]).toEqual([0, 255, 0, 255]);
   root.destroy();
 });
 
@@ -589,7 +630,7 @@ it('replays a render bundle of a culling renderer, with the instances live in ea
     [things],
     [
       {
-        prepare: drawn!.prepare!,
+        prepare: drawn!.prepare,
         draw: (pass) => (pass as TgpuRenderPass).executeBundles([bundle]),
       },
     ],
@@ -618,24 +659,18 @@ it.each([1, 4])('writes normals with no colour and no lighting, at %i samples', 
       depth: { format: 'depth24plus', samples },
     },
   );
-  early.fit();
-  const prepass = passes
-    .create(root, {
-      depth: early.depth,
-      outputs: {
-        drawn: {
-          target: early.drawn,
-          write: ao.normal,
-          ...(samples > 1 && { resolve: early.normal }),
-        },
-      },
-    })
-    .pipe(orthographic(root).inject());
-  const drawn = prepass.add(things.renderer());
+  const prepass = passes.create(root, {
+    depth: early.depth,
+    camera: orthographic(root),
+    outputs: {
+      drawn: { target: early.drawn, ...ao.normal, ...(samples > 1 && { resolve: early.normal }) },
+    },
+  });
+  prepass.add(things.renderer());
   await prepass.initAsync();
   frames
     .create(root, (frame) => {
-      prepass.record(frame, drawn);
+      prepass.record(frame);
     })
     .run(0);
 
@@ -701,7 +736,7 @@ it.each([
         root,
         orthographic(root),
         solid.renderer().pipe(light.inject()),
-        film.renderer(blend).pipe(light.inject()),
+        film.renderer({ ...blend }).pipe(light.inject()),
       ),
     )();
     expect(at(0, 0.8)).toEqual([...[...behind].map((c) => c * 255), 255]);
@@ -728,10 +763,8 @@ it('shadows what is behind a caster from the sun, inside the square it follows',
   const things = instances.create(root, pool, { capacity: 1024 });
   wallAndBox(things, pool.add(meshes.box()));
   const renderer = things.renderer().pipe(light.inject());
-  const cast = light.shadow.add(renderer);
-  const draw = drawOne(root, things, renderer, (frame) =>
-    light.shadow.record(frame.encoder, [cast]),
-  );
+  light.shadow.add(renderer);
+  const draw = drawOne(root, things, renderer, (frame) => light.shadow.record(frame.encoder));
   const shadowed = async () => (await draw())(-1.5, 0)[0] === 0;
 
   let at = await draw();
@@ -772,9 +805,9 @@ it.each(FEATURES)(
     const [plain, culled] = await Promise.all(
       [false, true].map(async (cull) => {
         const renderer = things.renderer({ cull }).pipe(light.inject());
-        const cast = light.shadow.add(renderer);
+        light.shadow.add(renderer);
         const draw = drawer(root, [things], addedTo(root, view, renderer), (frame) => {
-          light.shadow.record(frame.encoder, [cast]);
+          light.shadow.record(frame.encoder, { drawings: [renderer] });
         });
         return everyPixel(await draw());
       }),
@@ -927,14 +960,15 @@ it('draws sets of two pools in one pass, with the rows a frame that threw left b
     const box = pool.add(meshes.box());
     return { box, things: instances.create(root, pool, { capacity: 4, history }) };
   });
-  const { screen, into } = screenOf(root);
-  const drawn = sets.flatMap(({ things }) =>
-    addedTo(root, orthographic(root), things.renderer({ cull: true }).pipe(light.inject())),
-  );
+  const { color, depth } = screenOf(root);
+  const into = passes
+    .create(root, { color, depth, camera: orthographic(root) })
+    .pipe(light.inject());
+  into.add(...sets.map(({ things }) => things.renderer({ cull: true })));
   let fails = true;
   const loop = frames.create(root, (frame) => {
     sets[1]!.things.flush(frame);
-    into.record(frame, drawn);
+    into.record(frame);
     if (fails) throw new Error('later in the frame');
   });
 
@@ -949,7 +983,7 @@ it('draws sets of two pools in one pass, with the rows a frame that threw left b
   expect(() => loop.run(0)).toThrow('later in the frame');
   fails = false;
   loop.run(1);
-  const pixels = await everyByte(root, root.unwrap(screen.color.output));
+  const pixels = await everyByte(root, root.unwrap(color.output));
   const at = (x: number) => [...pixels.subarray((32 * SIZE + x) * 4, (32 * SIZE + x) * 4 + 4)];
   expect([at(16), at(48)]).toEqual([RED, [0, 255, 0, 255]]);
 });
@@ -991,11 +1025,11 @@ it("draws a program's own impostor from a distance on, lit and shadowed as its m
       things.add(box, { position: [0, 0, -1], scale: [4, 4, 0.2], ...white });
       things.add(model, { position: [-0.5, 0, 1], scale: 1.5, ...white });
       const renderer = things.renderer({ cull: true, eye: view }).pipe(light.inject());
-      const cast = light.shadow.add(renderer);
       const drawn = addedTo(root, view, renderer);
-      return everyPixel(
-        await drawer(root, [things], drawn, (frame) => light.shadow.record(frame, cast))(),
-      ).map(([red]) => red!);
+      const shadowed = drawer(root, [things], drawn, (frame) =>
+        light.shadow.record(frame, { drawings: [renderer] }),
+      );
+      return everyPixel(await shadowed()).map(([red]) => red!);
     }),
   );
   const apart = meshesSeen!.map((red, i) => Math.abs(red - cardsSeen![i]!));

@@ -44,7 +44,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
 
     **HDR:** `hdr` (`rgba16float`) keeps highlights above `1` until `finish` tone-maps them and applies `vignette`.
 
-    **Pass description:** [passes.create](/kit/passes/) binds the outputs, clears to `ROOM` and supplies `camera: view` to every shader in the pass.
+    **Pass:** [passes.create](/kit/passes/) binds the outputs, clears to `ROOM` and supplies `camera: view` to every shader in the pass.
 
     **Teardown:** [free the textures and non-uniform buffers the scene makes](/concepts/modules/#freeing-what-a-scene-made) in `destroy()`. Leave uniforms, samplers, bind groups and pipelines to the garbage collector.
 
@@ -100,7 +100,6 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
 
         frame(frame: Frame) {
           view.update(frame.dt);
-          screen.fit();
 
           const pass = scene.begin(frame);
           pass.end();
@@ -190,7 +189,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
     - Light values are linear: a sun intensity of 5.6 lights a white surface facing it to 5.6, and the final pass maps that into the screen's range.
     - `sunAt(degrees)` returns the direction toward a sun that many degrees above the horizon.
     - The blue sky cools the shadows, `skyBottom` warms shaded sides with light bounced off the floor, and fog fades distant surfaces into the room.
-    - `beneath(light.inject())` lights every drawing added to the scene, and `scene.add` builds the floor's pipelines for that pass.
+    - `pipe(light.inject())` lights every drawing added to the scene, and `scene.add` builds the floor's pipelines for that pass.
 
     ```ts twoslash title="scene.ts"
     // @filename: ../../packages/typegpu-kit-examples/src/dominoes/scene-tutorial-3.ts
@@ -229,22 +228,22 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
 
     const light = lighting.create(root, { settings: LIGHT });
     const scene = passes
-      // ---cut-start---
       .create(root, {
+        // ---cut-start---
         color: screen.scene,
         depth: screen.depth,
         camera: view,
         resolve: screen.hdr,
         clearColor: [...ROOM, 1],
+        // ---cut-end---
       })
-      // ---cut-end---
-      .beneath(light.inject());
+      .pipe(light.inject());
     const pool = meshPool.create(root);
     const floor = createFloor(root, pool);
-    const drawn = [scene.add(floor.renderer())];
+    scene.add(floor.renderer());
 
     // Inside frame(frame)
-    scene.record(frame, drawn);
+    scene.record(frame);
     ```
 
     [`skyReflection`](/kit/lighting/#changing-the-light) scales sky reflections on shiny surfaces apart from sky illumination. Compile `light` with the passes, and free `floor`, `light` and `pool` in `destroy()`.
@@ -463,10 +462,10 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
     const SHADOW = { size: 4096, extent: 560, filter: 9, center: [0, 0, -80] } as const;
 
     const light = lighting.create(root, { settings: LIGHT, shadow: SHADOW });
-    const casters = [light.shadow.add(dominoes.set.renderer())];
+    light.shadow.add(dominoes.set.renderer());
 
     // Inside frame(frame), before the scene pass
-    light.shadow.record(frame, casters);
+    light.shadow.record(frame);
 
     // When the sun's height changes
     light.settings.patch({ sunDirection: sunAt(degrees) });
@@ -1154,15 +1153,15 @@ const depth = { format: 'depth32float', scale: 0.5, sampled: true } as const;
 const early = targets.create(root, surface, { depth });
 const prepass = passes.create(root, { depth: early.depth, camera: view });
 const occlusion = ao.create(root, { camera: view, depth: early.depth, settings: { radius: 2.5 } });
-const shapes = [prepass.add(floor.renderer()), prepass.add(dominoes.set.renderer())];
+prepass.add(floor.renderer(), dominoes.set.renderer());
 
 // Inside frame, after the shadow pass
-prepass.record(frame, shapes);
+prepass.record(frame);
 occlusion.record(frame);
 ```
 
 - Give the scene pass `shared: [occlusion]`. It binds the occlusion through a shared layout and dims the pass's ambient light, so pipelines keep working when a resize replaces the texture.
-- Fit `early` with `screen`, add `prepass` and `occlusion` to `pipelines.compile`, and free `early` and `occlusion` in `destroy()`.
+- Add `prepass` and `occlusion` to `pipelines.compile`, and free `early` and `occlusion` in `destroy()`.
 - The `occlusion` setting [turns it off](/kit/ao/#turning-it-off) through `enabled`, and `view` shows it alone in grey through a second final pass, as in [another target](/kit/finish/#another-target).
 
 ## What's in the example

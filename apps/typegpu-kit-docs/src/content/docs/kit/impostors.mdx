@@ -19,7 +19,7 @@ Distant models spend thousands of triangles on a few pixels. An **impostor** dra
 import type { TgpuRoot } from 'typegpu';
 import { lighting, passes, type meshPool } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
-declare const root: TgpuRoot, pool: meshPool.MeshPool, scene: passes.Description;
+declare const root: TgpuRoot, pool: meshPool.MeshPool, scene: passes.Pass;
 const light = lighting.create(root, { shadow: {} });
 // ---cut---
 import { instances } from '@typegpu/kit';
@@ -41,8 +41,8 @@ const oaks = instances.create(root, pool, { capacity: 20_000 });
 oaks.add(atlas.model, { position: [12, 0, -40], scale: 1.2 });
 
 const renderer = oaks.renderer({ cull: true });
-const drawn = scene.add(renderer);
-const cast = light.shadow.add(renderer);
+scene.add(renderer);
+light.shadow.add(renderer);
 ```
 
 `atlas.model` is a [pool](/kit/meshes/#mesh-pool) model like any other, a single card. Place it by itself, as here, or draw it in place of a model from a distance on:
@@ -57,7 +57,7 @@ const atlas = impostors.create(root, pool, tree);
 pool.lod(tree, atlas.model, { from: 60, fade: 10 });
 ```
 
-One set and one [culling renderer](/kit/instances/#by-distance) then draw trees near and cards far. Opaque impostors need a description with depth.
+One set and one [culling renderer](/kit/instances/#by-distance) then draw trees near and cards far. Opaque impostors need a pass with depth.
 
 ## Capturing
 

@@ -72,7 +72,7 @@ export function createScene(root: TgpuRoot, surface: Surface, options: SceneOpti
       resolve: screen.hdr,
       clearColor: [...CLEAR],
     })
-    .beneath(light.inject());
+    .pipe(light.inject());
 
   /** The settings bloom and the final pass share, which the panel's look folder tunes. */
   const look = {
@@ -112,14 +112,8 @@ export function createScene(root: TgpuRoot, surface: Surface, options: SceneOpti
   const { bubbles, vent } = createBubbles(root, { step: sim.step });
 
   // Only the fish cast shadows, and crumbs blend over the opaque drawings before them
-  const drawn = [
-    scene.add(floor.renderer),
-    scene.add(school.renderer),
-    scene.add(food.pellets),
-    scene.add(food.crumbs),
-    scene.add(bubbles.drawing),
-  ];
-  const casters = [light.shadow.add(school.renderer)];
+  scene.add(floor.renderer, school.renderer, food.pellets, food.crumbs, bubbles.drawing);
+  light.shadow.add(school.renderer);
 
   const values = { ...steering, paused: false, ...look };
 
@@ -185,7 +179,6 @@ export function createScene(root: TgpuRoot, surface: Surface, options: SceneOpti
 
       time.write(frame.time);
       view.update(frame.dt);
-      screen.fit();
 
       if (!sim.paused) vent(frame.dt);
       school.flush();
@@ -203,8 +196,8 @@ export function createScene(root: TgpuRoot, surface: Surface, options: SceneOpti
       compute.end();
       food.capture(frame);
 
-      light.shadow.record(frame, casters);
-      scene.record(frame, drawn);
+      light.shadow.record(frame);
+      scene.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
     },

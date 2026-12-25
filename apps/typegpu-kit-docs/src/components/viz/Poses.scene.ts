@@ -94,14 +94,12 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Ski
     camera: { target: [0, 1, 0], distance: 4.6, yaw: 0.35, pitch: 0.2, pitchRange: [0.02, 1.3] },
     samples: SAMPLES,
   });
-  const { view, screen, final } = stage;
+  const { view, final } = stage;
   const scene = stage.lit(light);
 
   const posed = fighters.renderer().pipe(figures.inject());
-  const fightersShown = scene.add(posed);
-  const cast = light.shadow.add(posed);
-  const floorShown = scene.add(floor.renderer());
-  const shown = [floorShown, fightersShown];
+  scene.add(floor.renderer(), posed);
+  light.shadow.add(posed);
 
   await Promise.all([
     minion.ready,
@@ -148,23 +146,20 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Ski
     frame(frame: Frame) {
       now = frame.time;
       view.update(frame.dt);
-      screen.fit();
       fighters.flush();
       floor.flush();
 
       const compute = frame.encoder.beginComputePass();
       figures.animate(compute, now);
       compute.end();
-      light.shadow.record(frame, cast);
+      light.shadow.record(frame);
 
-      scene.record(frame, shown);
+      scene.record(frame);
       stage.present(frame);
     },
 
     destroy() {
-      fightersShown.destroy();
-      cast.destroy();
-      floorShown.destroy();
+      scene.destroy();
       fighters.destroy();
       floor.destroy();
       figures.destroy();

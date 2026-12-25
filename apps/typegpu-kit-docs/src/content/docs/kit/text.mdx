@@ -50,12 +50,12 @@ const tags = text.create(root, sans, {
   place: text.pinned,
 });
 const canvas = passes.create(root, { color: surface, camera: view });
-const drawn = canvas.add(tags.drawing);
+canvas.add(tags.drawing);
 
 tags.write(0, 'Lantern', { em: 18, baseline: 'bottom' });
 tags.labels.patch({ 0: { position: [2, 1.5, 0], color: [1, 0.8, 0.4, 1] } });
 
-frames.animate(frames.create(root, (frame) => canvas.record(frame, drawn)));
+frames.animate(frames.create(root, (frame) => canvas.record(frame)));
 ```
 
 <Rules>
@@ -203,7 +203,7 @@ const [width, height] = [panel.width, panel.height]; // in points, as em is
 | `text.pinned` | A point in the world; the text stays as large wherever it is.     | Points      |
 | `text.screen` | Pixels from the drawn region's top-left in x and y, depth in z.   | Points      |
 
-- A point is the [`passes.viewport`](/kit/passes/#pixels-and-points)'s `pixelRatio` pixels, so labels keep their size across screens and low-resolution targets. `text.screen` takes pixels, so multiply pointer offsets by `pixelRatio` ([picker](/kit/picker/) does it for you), and `position.z` from 0, nearest, to 1 for either depth direction. It needs no camera; the others use the set's or the description's.
+- A point is the [`passes.viewport`](/kit/passes/#pixels-and-points)'s `pixelRatio` pixels, so labels keep their size across screens and low-resolution targets. `text.screen` takes pixels, so multiply pointer offsets by `pixelRatio` ([picker](/kit/picker/) does it for you), and `position.z` from 0, nearest, to 1 for either depth direction. It needs no camera; the others use the set's or the pass's.
 
 A custom `place` is a `'use gpu'` function of `position`, `offset` and a `text.Placed`: `label`, `glyph`, `pen` and `em`. Read sizes from `passes.viewport.$` and the camera from `cameras.current.$`, and [fill](/concepts/connecting-modules/) other modules on it, as in `place: tgpu.fn(wobble).pipe(noise.inject())`. To make a rising "+1" swell, multiply the offset by a scale read from a buffer by `label`, which the kernel moving it can write.
 

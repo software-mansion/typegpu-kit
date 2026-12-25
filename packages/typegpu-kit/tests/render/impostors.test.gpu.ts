@@ -3,7 +3,6 @@ import * as cameras from '../../src/cameras.ts';
 import * as frames from '../../src/frames.ts';
 import * as passes from '../../src/passes.ts';
 import * as targets from '../../src/targets.ts';
-import { type Drawn } from '../../src/passes.ts';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { meshes } from '@typegpu/kit/geometry';
 import { d, type TgpuRoot } from 'typegpu';
@@ -34,11 +33,7 @@ function described(root: TgpuRoot, view: cameras.View) {
     { width: SIZE, height: SIZE },
     { color: { format: 'rgba8unorm' }, depth: { format: 'depth24plus' } },
   );
-  screen.fit();
-  return {
-    screen,
-    into: passes.create(root, { color: screen.color, depth: screen.depth }).pipe(view.inject()),
-  };
+  return { screen, into: passes.create(root, { ...screen, camera: view }) };
 }
 
 /** Draws the casters' shadow and then the renderers into the cleared targets, and reads them. */
@@ -46,15 +41,15 @@ function drawer(
   root: TgpuRoot,
   { screen, into }: ReturnType<typeof described>,
   light: lighting.Lighting & { shadow: lighting.Shadow },
-  renderers: Drawn[],
-  casters: Drawn[],
+  renderers: instances.Renderer[],
+  casters: instances.Renderer[],
 ) {
   const { device } = root;
   const color = root.unwrap(screen.color.output);
 
   const loop = frames.create(root, (frame) => {
-    light.shadow.record(frame, casters);
-    into.record(frame, renderers);
+    light.shadow.record(frame, { drawings: casters });
+    into.record(frame, { drawings: renderers });
   });
 
   return async () => {
@@ -138,21 +133,18 @@ async function scene(sampling: impostors.Sampling, leaning = 0) {
   cards.add(atlas.model, { scale: [leaning ? -1 : 1, 1, 1] });
 
   const drawn = described(root, view);
-  const renderers = [
-    floor.renderer().pipe(light.inject()),
-    solid.renderer().pipe(light.inject()),
-    cards.renderer().pipe(light.inject()).pipe(impostors.sampled(sampling)),
-  ];
-  const [grounds, asMeshes, asCards] = renderers.map((renderer) => drawn.into.add(renderer));
-  const [groundsCast, meshesCast, cardsCast] = renderers.map((renderer) =>
-    light.shadow.add(renderer),
-  );
+  const grounds = floor.renderer().pipe(light.inject());
+  const asMeshes = solid.renderer().pipe(light.inject());
+  const asCards = cards.renderer().pipe(light.inject()).pipe(impostors.sampled(sampling));
 
   return {
     root,
-    meshesSeen: drawer(root, drawn, light, [grounds!, asMeshes!], [groundsCast!, meshesCast!]),
-    cardsSeen: drawer(root, drawn, light, [grounds!, asCards!], [groundsCast!, cardsCast!]),
-    meshesUnderCards: drawer(root, drawn, light, [grounds!, asMeshes!], [groundsCast!, cardsCast!]),
+    view,
+    asMeshes,
+    asCards,
+    meshesSeen: drawer(root, drawn, light, [grounds, asMeshes], [grounds, asMeshes]),
+    cardsSeen: drawer(root, drawn, light, [grounds, asCards], [grounds, asCards]),
+    meshesUnderCards: drawer(root, drawn, light, [grounds, asMeshes], [grounds, asCards]),
   };
 }
 
@@ -185,6 +177,49 @@ describe.each(SAMPLINGS)('impostors, %s', (sampling) => {
     expect(mean).toBeLessThan(0.5);
     root.destroy();
   });
+});
+
+it('leave the depth of their meshes in a prepass, without the lag that a shadow map needs', async () => {
+  const { root, view, asMeshes, asCards } = await scene('blended');
+  const maps = targets.create(
+    root,
+    { width: SIZE, height: SIZE },
+    { meshes: { format: 'depth32float' }, cards: { format: 'depth32float' } },
+  );
+  const encoder = root.createCommandEncoder();
+  const reads = [
+    { depth: maps.meshes, drawing: asMeshes },
+    { depth: maps.cards, drawing: asCards },
+  ].map(({ depth, drawing }) => {
+    passes.create(root, { depth, camera: view }).record(encoder, { drawings: [drawing] });
+    const buffer = root.device.createBuffer({
+      size: SIZE * SIZE * 4,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+    root
+      .unwrap(encoder)
+      .copyTextureToBuffer(
+        { texture: root.unwrap(depth.output) },
+        { buffer, bytesPerRow: SIZE * 4 },
+        [SIZE, SIZE],
+      );
+    return async () => {
+      await buffer.mapAsync(GPUMapMode.READ);
+      return new Float32Array(buffer.getMappedRange().slice(0));
+    };
+  });
+  encoder.submit();
+  const [solid, flat] = await Promise.all(reads.map((each) => each()));
+  // How far a depth lies from the eye, under the camera's projection
+  const { near, far } = view.clip;
+  const away = (depth: number) => (near * far) / (far - depth * (far - near));
+  const gaps = [...solid.keys()]
+    .filter((i) => solid[i] < 1 && flat[i] < 1)
+    .map((i) => away(flat[i]) - away(solid[i]));
+  expect(gaps.length).toBeGreaterThan(300);
+  // A shadow map's lag is a third of a unit here
+  expect(Math.abs(gaps.reduce((sum, gap) => sum + gap, 0) / gaps.length)).toBeLessThan(0.05);
+  root.destroy();
 });
 
 /** A square of side 2 facing +z, of `material`, with its uvs' (0, 0) at the top left. */
@@ -260,14 +295,12 @@ it('captures every pose phase beyond the bound mesh’s box, preserving each and
     position: [3, 0, 10],
   });
   const into = described(root, view);
-  const asMesh = into.into.add(solid.renderer().pipe(light.inject()).pipe(figures.inject()));
-  const asCard = into.into.add(
-    cards
-      .renderer()
-      .pipe(light.inject())
-      .pipe(impostors.sampled('nearest'))
-      .pipe((cfg) => cfg.with(impostors.phase, Captured.shown)),
-  );
+  const asMesh = solid.renderer().pipe(light.inject()).pipe(figures.inject());
+  const asCard = cards
+    .renderer()
+    .pipe(light.inject())
+    .pipe(impostors.sampled('nearest'))
+    .pipe((cfg) => cfg.with(impostors.phase, Captured.shown));
   expect(atlas.phases).toBe(posed.length);
   for (const [phase, current] of posed.entries()) {
     solid.write(body, { pose: current });

@@ -57,14 +57,7 @@ const scene = passes
 const noMotion = scene.without('motion');
 ```
 
-```ts twoslash title="0.2"
-import { ao, cameras, lighting, passes, taa, targets, type Surface } from '@typegpu/kit';
-import type { TgpuRoot } from 'typegpu';
-declare const root: TgpuRoot;
-declare const surface: Surface;
-const view = cameras.orbit(root, { size: surface, target: [0, 0, 0], distance: 6, reversed: true });
-const light = lighting.create(root);
-// ---cut---
+```ts title="0.2"
 const screen = targets.create(root, surface, {
   hdr: targets.HDR,
   depth: targets.DEPTH,

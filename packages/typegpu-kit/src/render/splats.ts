@@ -32,12 +32,12 @@
  * @binds 2 storage, 2 uniform: depth-only shadow/cutout vertex stage for packed/stream clouds; 0 in fragment
  * @owns buffers, textures, pipelines, bind groups, a sorter: the packed splat and inline SH
  * storage (or paged pools and block table for `stream`), cloud settings, and for each colour pass
- * description the projected splats, keys, order, draw and dispatch arguments, the last frame's
+ * pass the projected splats, keys, order, draw and dispatch arguments, the last frame's
  * inputs, view uniform, kernels, draw pipeline and sorter. A `group` owns one shared projected/sort/draw set sized across all members.
  * @records `stream.update(frame)` records at most one SOG decode compute pass into `frame.encoder`
  * when a fetched unit arrives. `sort(pass)` records per member two small dispatches, which list
  * its runs on screen and compare its inputs, and a projection of those runs, then one 16-bit radix
- * sort and one count dispatch per enabled colour description. While no member's inputs changed, the
+ * sort and one count dispatch per enabled colour pass. While no member's inputs changed, the
  * projections and the sort's steps exit early or run no workgroups. `drawing` records one indirect
  * draw of 4 vertices per visible splat in a colour pass, and one instanced 4-vertex draw per active
  * splat in a depth-only pass.
@@ -74,7 +74,6 @@ import {
   normalOf,
   PackedSplat,
   ProjectedSplat,
-  Seen,
   Settings,
   SH_LIMIT,
   SH_WORDS,
@@ -100,7 +99,6 @@ export {
   defaults,
   normalOf,
   reactive,
-  Seen,
   Settings,
   Splat,
   type Bounds,
@@ -478,10 +476,10 @@ function checkStorageLimit(root: TgpuRoot, bytes: number, what: string) {
   }
 }
 
-/** Shared projected splats, sort, visible count and indirect draw for one colour description. */
+/** Shared projected splats, sort, visible count and indirect draw for one colour pass. */
 function buildColor(
   root: TgpuRoot,
-  into: passes.Into,
+  into: passes.Pass,
   runs: number,
   members: readonly GroupMember[],
   label?: string,
@@ -534,46 +532,41 @@ function buildColor(
   const projRead = projected.as('readonly');
   const orderRead = order.as('readonly');
 
-  const renderPipe = into.pipeline(
-    {
-      ...(label && { label: `${label}-draw` }),
-      Vertex: Corner,
-      color: passes.shaded,
-      // Every corner of a splat has the same `w`, and the same of these
-      flat: ['color', 'world', 'core'],
-      linear: ['gauss'],
-      primitive: { topology: 'triangle-strip' },
-      translucent: true,
-      at: (vertexIndex: number, instanceIndex: number) => {
-        'use gpu';
-        const p = projRead.$[orderRead.$[instanceIndex]!]!;
-        const c = QUAD.$[vertexIndex]!;
-        const pos =
-          p.center + std.unpack2x16float(p.axes.x) * c.x + std.unpack2x16float(p.axes.y) * c.y;
-        return Corner({
-          position: d.vec4f(pos, p.depth, 1),
-          gauss: c * p.radius,
-          color: d.vec4f(std.unpack2x16float(p.color.x), std.unpack2x16float(p.color.y)),
-          world: p.world,
-          core: p.core,
-        });
-      },
-      pixelOf: (v) => {
-        'use gpu';
-        const r2 = std.dot(v.gauss, v.gauss);
-        if (r2 > 8) std.discard();
-        let s2 = r2;
-        if (v.core > 0) {
-          const s = std.max(0, std.sqrt(r2) - RADIUS_CAP * v.core) / (1 - v.core);
-          s2 = s * s;
-        }
-        const alpha = v.color.w * std.max(0, std.exp(-0.5 * s2) - GAUSS_FLOOR) * GAUSS_INV_SPAN;
-        if (alpha < ALPHA_CUTOFF) std.discard();
-        return Seen({ world: v.world, color: d.vec4f(v.color.xyz * alpha, alpha) });
-      },
+  const renderPipe = into.pipeline({
+    ...(label && { label: `${label}-draw` }),
+    Vertex: Corner,
+    // Every corner of a splat has the same `w`, and the same of these
+    interpolate: { color: 'flat', world: 'flat', core: 'flat' },
+    primitive: { topology: 'triangle-strip' },
+    blend: pipelines.blend.over,
+    at: (vertexIndex: number, instanceIndex: number) => {
+      'use gpu';
+      const p = projRead.$[orderRead.$[instanceIndex]!]!;
+      const c = QUAD.$[vertexIndex]!;
+      const pos =
+        p.center + std.unpack2x16float(p.axes.x) * c.x + std.unpack2x16float(p.axes.y) * c.y;
+      return Corner({
+        position: d.vec4f(pos, p.depth, 1),
+        gauss: c * p.radius,
+        color: d.vec4f(std.unpack2x16float(p.color.x), std.unpack2x16float(p.color.y)),
+        world: p.world,
+        core: p.core,
+      });
     },
-    root.pipe(into.inject()),
-  );
+    pixelOf: (v) => {
+      'use gpu';
+      const r2 = std.dot(v.gauss, v.gauss);
+      if (r2 > 8) std.discard();
+      let s2 = r2;
+      if (v.core > 0) {
+        const s = std.max(0, std.sqrt(r2) - RADIUS_CAP * v.core) / (1 - v.core);
+        s2 = s * s;
+      }
+      const alpha = v.color.w * std.max(0, std.exp(-0.5 * s2) - GAUSS_FLOOR) * GAUSS_INV_SPAN;
+      if (alpha < ALPHA_CUTOFF) std.discard();
+      return d.vec4f(v.color.xyz * alpha, alpha);
+    },
+  });
 
   return {
     target: { projected, states, keys, order, work, seen, live } satisfies GroupTarget,
@@ -591,13 +584,11 @@ function buildColor(
   };
 }
 
-type Drawing = passes.Compound<d.Infer<typeof Seen>, d.Infer<typeof Corner>>;
-
 /** Colour and depth drawing shared by single clouds and multi-cloud `group`. */
 function buildGroup(
   root: TgpuRoot,
   members: readonly GroupMember[],
-  depthSources: readonly Drawing[],
+  depthSources: readonly ((pass: passes.Pass) => passes.Drawn)[],
   label: string | undefined,
 ): Group {
   const starts: number[] = [];
@@ -611,13 +602,13 @@ function buildGroup(
   checkStorageLimit(root, bytes, `projected buffer (${capacity})`);
 
   const colors = new Set<{
-    readonly into: passes.Into;
+    readonly into: passes.Pass;
     readonly color: ReturnType<typeof buildColor>;
     readonly projections: readonly GroupProjection[];
     readonly warm: pipelines.Warmable[];
   }>();
-  const builts = new Set<passes.Built>();
-  const track = (built: passes.Built, forget: () => void): passes.Built => {
+  const builts = new Set<passes.Drawn>();
+  const track = (built: passes.Drawn, forget: () => void): passes.Drawn => {
     const tracked = {
       ...built,
       destroy() {
@@ -632,48 +623,46 @@ function buildGroup(
 
   const handle: Group = {
     capacity,
-    drawing: {
-      build(into) {
-        if (into.depthOnly) {
-          const depths = depthSources.map((src) => src.build(into));
-          return track(
-            {
-              draw(pass: TgpuRenderCommands, layer: number) {
-                for (const each of depths) each.draw(pass, layer);
-              },
-              async initAsync(compile = pipelines.compile) {
-                await Promise.all(depths.map((each) => each.initAsync(compile)));
-              },
-              destroy() {
-                for (const each of depths) each.destroy?.();
-              },
-            },
-            () => {},
-          );
-        }
-        const color = buildColor(root, into, runs, members, label);
-        const projections = members.map((m, k) =>
-          m.project(into, color.target, runs * THREADS + starts[k]!, k),
-        );
-        const warm = [
-          ...projections.flatMap((p) => [...p.cull.map((step) => step.pipeline), p.pipeline]),
-          ...color.warm,
-        ];
-        const entry = { into, color, projections, warm };
-        colors.add(entry);
+    drawing(into) {
+      if (!into.state.targets) {
+        const depths = depthSources.map((drawing) => drawing(into as passes.Pass));
         return track(
           {
-            draw: color.draw,
-            initAsync: (compile = pipelines.compile) => compile(warm),
-            destroy: color.destroy,
+            draw(pass: TgpuRenderCommands, layer: number) {
+              for (const each of depths) each.draw(pass, layer);
+            },
+            async initAsync(compile = pipelines.compile) {
+              await Promise.all(depths.map((each) => each.initAsync(compile)));
+            },
+            destroy() {
+              for (const each of depths) each.destroy?.();
+            },
           },
-          () => colors.delete(entry),
+          () => {},
         );
-      },
+      }
+      const color = buildColor(root, into, runs, members, label);
+      const projections = members.map((m, k) =>
+        m.project(into, color.target, runs * THREADS + starts[k]!, k),
+      );
+      const warm = [
+        ...projections.flatMap((p) => [...p.cull.map((step) => step.pipeline), p.pipeline]),
+        ...color.warm,
+      ];
+      const entry = { into, color, projections, warm };
+      colors.add(entry);
+      return track(
+        {
+          draw: color.draw,
+          initAsync: (compile = pipelines.compile) => compile(warm),
+          destroy: color.destroy,
+        },
+        () => colors.delete(entry),
+      );
     },
     sort(pass: TgpuComputePass) {
       for (const { into, color, projections } of colors) {
-        if (!into.enabled) continue;
+        if (!into.active()) continue;
         for (const projection of projections) {
           projection.place();
           for (const { pipeline, groups } of projection.cull) {
@@ -1032,87 +1021,70 @@ function buildCloud(
   };
 
   const DepthCorner = d.struct({ position: d.vec4f, gauss: d.vec2f });
-  const depth: Drawing = {
-    build(into) {
-      const pipe = into.pipeline(
-        {
-          ...(label && { label: `${label}-depth` }),
-          Vertex: DepthCorner,
-          primitive: { topology: 'triangle-strip' },
-          at: (vertexIndex: number, instanceIndex: number) => {
-            'use gpu';
-            const hidden = DepthCorner({ position: d.vec4f(0, 0, 2, 1), gauss: d.vec2f(0) });
-            let phys = instanceIndex;
-            let level = d.u32(0);
-            let shown = d.f32(1);
-            if (isStream) {
-              const blk = blocksRead!.$[instanceIndex >>> 8]!;
-              if ((instanceIndex & 255) >= blk.count) return hidden;
-              phys = blk.first + (instanceIndex & 255);
-              level = blk.level;
-              shown = blk.shown;
-            } else {
-              if (hasGpuCount && instanceIndex >= gpuCount!()) return hidden;
-              if (hasList) phys = listIndex!(instanceIndex);
-              if (hasGpuAlive && !gpuAlive!(phys)) return hidden;
-            }
-            let s = readSplat(phys);
-            if (isStream) {
-              s.opacity = s.opacity * shown;
-              if (hasEditChunk) s = editChunk!(s, Chunk({ level, shown }));
-            } else if (hasEdit) {
-              s = edit!(s, phys);
-            }
+  const depth = passes.drawing({
+    ...(label && { label: `${label}-depth` }),
+    Vertex: DepthCorner,
+    primitive: { topology: 'triangle-strip' },
+    at: (vertexIndex: number, instanceIndex: number) => {
+      'use gpu';
+      const hidden = DepthCorner({ position: d.vec4f(0, 0, 2, 1), gauss: d.vec2f(0) });
+      let phys = instanceIndex;
+      let level = d.u32(0);
+      let shown = d.f32(1);
+      if (isStream) {
+        const blk = blocksRead!.$[instanceIndex >>> 8]!;
+        if ((instanceIndex & 255) >= blk.count) return hidden;
+        phys = blk.first + (instanceIndex & 255);
+        level = blk.level;
+        shown = blk.shown;
+      } else {
+        if (hasGpuCount && instanceIndex >= gpuCount!()) return hidden;
+        if (hasList) phys = listIndex!(instanceIndex);
+        if (hasGpuAlive && !gpuAlive!(phys)) return hidden;
+      }
+      let s = readSplat(phys);
+      if (isStream) {
+        s.opacity = s.opacity * shown;
+        if (hasEditChunk) s = editChunk!(s, Chunk({ level, shown }));
+      } else if (hasEdit) {
+        s = edit!(s, phys);
+      }
 
-            const cfg = settingsUni.$;
-            const effAlpha = s.opacity * cfg.opacity;
-            const peak = std.min(effAlpha, 1);
-            const solid = std.max(cfg.solid, ALPHA_CUTOFF);
-            if (peak <= solid) return hidden;
+      const cfg = settingsUni.$;
+      const effAlpha = s.opacity * cfg.opacity;
+      const peak = std.min(effAlpha, 1);
+      const solid = std.max(cfg.solid, ALPHA_CUTOFF);
+      if (peak <= solid) return hidden;
 
-            const cq = std.normalize(cfg.rotation);
-            const worldPos = rotateVec(cq, s.position * cfg.size) + cfg.position;
-            const clip = cameras.toClip(worldPos);
-            if (clip.w <= 1e-6 || clip.z < 0 || clip.z > clip.w) return hidden;
+      const cq = std.normalize(cfg.rotation);
+      const worldPos = rotateVec(cq, s.position * cfg.size) + cfg.position;
+      const clip = cameras.toClip(worldPos);
+      if (clip.w <= 1e-6 || clip.z < 0 || clip.z > clip.w) return hidden;
 
-            const wq = mulQuat(cq, std.normalize(s.rotation));
-            const ws = std.max(s.scale * (cfg.size * cfg.splatScale), d.vec3f(1e-6));
-            const el = projectEllipse(
-              std.transpose(cameras.current.$.viewProjection),
-              clip,
-              d.f32(1),
-              d.f32(1),
-              wq,
-              ws,
-              d.f32(0),
-              false,
-            );
-            const cut = profileRadius(peak, plateauCore(effAlpha), solid);
-            const c = QUAD.$[vertexIndex]!;
-            const pos =
-              clip.xy / clip.w +
-              el.major * (el.sig1 * cut * c.x) +
-              el.minor * (el.sig2 * cut * c.y);
-            return DepthCorner({ position: d.vec4f(pos, clip.z / clip.w, 1), gauss: c });
-          },
-          cutout: (v) => {
-            'use gpu';
-            return std.dot(v.gauss, v.gauss) > 1;
-          },
-        },
-        root.pipe(into.inject()),
+      const wq = mulQuat(cq, std.normalize(s.rotation));
+      const ws = std.max(s.scale * (cfg.size * cfg.splatScale), d.vec3f(1e-6));
+      const el = projectEllipse(
+        std.transpose(cameras.current.$.viewProjection),
+        clip,
+        d.f32(1),
+        d.f32(1),
+        wq,
+        ws,
+        d.f32(0),
+        false,
       );
-      return {
-        draw(pass: TgpuRenderCommands) {
-          const count = active();
-          if (count <= 0) return;
-          pass.setPipeline(pipe);
-          pass.draw(4, count);
-        },
-        initAsync: (compile = pipelines.compile) => compile([pipe]),
-      };
+      const cut = profileRadius(peak, plateauCore(effAlpha), solid);
+      const c = QUAD.$[vertexIndex]!;
+      const pos =
+        clip.xy / clip.w + el.major * (el.sig1 * cut * c.x) + el.minor * (el.sig2 * cut * c.y);
+      return DepthCorner({ position: d.vec4f(pos, clip.z / clip.w, 1), gauss: c });
     },
-  };
+    cutout: (v) => {
+      'use gpu';
+      return std.dot(v.gauss, v.gauss) > 1;
+    },
+    draw: (pass) => pass.draw(4, active()),
+  });
 
   const member: GroupMember = {
     capacity,

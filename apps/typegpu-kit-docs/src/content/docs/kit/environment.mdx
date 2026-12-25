@@ -37,12 +37,16 @@ const day = sky.add(tgpu.fn(environment.daylight).pipe(light.inject()));
 await sky.initAsync();
 
 const scene = passes
-  .create(root, { color: screen.hdr, depth: screen.depth, camera: view })
-  .beneath(light.inject());
-const behind = scene.add(sky.background()); // add after opaque drawings
+  .create(root, {
+    color: screen.hdr,
+    depth: screen.depth,
+    camera: view,
+  })
+  .pipe(light.inject());
+scene.add(sky.background()); // after the opaque drawings
 
 sky.bake(frame, day); // in the first frame
-scene.record(frame, [behind]); // after the scene's opaque drawings
+scene.record(frame);
 ```
 
 `sky.ambient`, carrying its own fills, replaces the lighting's sky gradient with diffuse light and reflections at each material's roughness.

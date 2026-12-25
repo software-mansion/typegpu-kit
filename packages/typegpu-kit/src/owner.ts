@@ -51,7 +51,7 @@ export interface Owner extends Disposable {
 
 /**
  * Collects what a scene or module makes, to compile and free it all in one call each. Pass each
- * thing through it as you make it, pipelines and pass descriptions too, and return its `destroy`
+ * thing through it as you make it, pipelines and passes too, and return its `destroy`
  * as your own. Take a resource that is replaced during the module's life, such as a texture that
  * follows the canvas size, as one cleanup that frees the current one. What it takes after
  * `destroy`, such as a model that finished loading late, it frees at once.

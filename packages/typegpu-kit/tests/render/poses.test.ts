@@ -23,7 +23,6 @@ const hdr = (root: TgpuRoot, view: cameras.View, samples = 1) => {
       depth: { format: 'depth24plus', samples },
     },
   );
-  screen.fit();
   return passes.create(root, { color: screen.hdr, depth: screen.depth, camera: view });
 };
 

@@ -104,9 +104,14 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   };
   // Beneath a drawing's own fills, so the backdrop reads the lighting and the environment
   const scene = passes
-    .create(root, { color: screen.color, resolve: screen.hdr, depth: screen.depth, camera: view })
-    .beneath(light.inject())
-    .beneath(sky.inject());
+    .create(root, {
+      color: screen.color,
+      resolve: screen.hdr,
+      depth: screen.depth,
+      camera: view,
+    })
+    .pipe(light.inject())
+    .pipe(sky.inject());
   const pool = meshPool.create(root);
   const mobile = mobileOf(TOP);
   const pieces = instances.create(root, pool, { capacity: mobile.parts.length });
@@ -119,12 +124,8 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     label: 'wires',
   });
   // The backdrop fills what the pieces leave, and the wires blend their edges over both
-  const drawn = [
-    scene.add(renderer),
-    scene.add(environment.background(behind)),
-    scene.add(wires.drawing),
-  ];
-  const casters = [light.shadow.add(renderer)];
+  scene.add(renderer, environment.background(behind), wires.drawing);
+  light.shadow.add(renderer);
 
   const hdr = screen.hdr;
   const glow = bloom.create(root, { source: hdr, settings: { threshold: 4 } });
@@ -239,9 +240,8 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
         sky.bake(frame, sources[values.sky]);
         dirty = false;
       }
-      screen.fit();
-      light.shadow.record(frame, casters);
-      scene.record(frame, drawn);
+      light.shadow.record(frame);
+      scene.record(frame);
       glow.record(frame);
       eye.record(frame);
       final.record(frame, surface.view(frame));

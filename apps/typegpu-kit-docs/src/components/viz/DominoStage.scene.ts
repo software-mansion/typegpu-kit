@@ -39,7 +39,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
     clear: [...ROOM, 1],
     finish: { tone: tone.aces, settings: { exposure: 0.85, vignette: 0.45 } },
   });
-  const { view, screen, final } = lit;
+  const { view, final } = lit;
   const light = lighting.create(root, { settings: LIGHT, ...(shadowed ? { shadow: SHADOW } : {}) });
   const scene = lit.lit(light);
 
@@ -54,11 +54,12 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
   const topple =
     dominoes && dust ? createTopple(root, { view, surface, dominoes, dust }) : undefined;
 
-  const drawn = [
-    scene.add(floor.renderer()),
-    ...(dominoes ? [scene.add(dominoes.set.renderer())] : []),
-  ];
-  const casters = dominoes && light.shadow ? [light.shadow.add(dominoes.set.renderer())] : [];
+  scene.add(floor.renderer());
+  if (dominoes) {
+    const standing = dominoes.set.renderer();
+    scene.add(standing);
+    light.shadow?.add(standing);
+  }
 
   await Promise.all([
     scene.initAsync(),
@@ -76,7 +77,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
     view,
 
     /** The dominoes standing, and the draws the scene pass records for them and the floor. */
-    counts: { dominoes: dominoes?.set.count ?? 0, draws: drawn.length },
+    counts: { dominoes: dominoes?.set.count ?? 0, draws: dominoes ? 2 : 1 },
 
     /** Puts the sun `degrees` above the floor. */
     sun(degrees: number) {
@@ -92,7 +93,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
 
     frame(frame: Frame) {
       view.update(frame.dt);
-      screen.fit();
 
       if (topple && dominoes) {
         if (untilPush >= 0) {
@@ -106,8 +106,8 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
         compute.end();
       }
 
-      light.shadow?.record(frame, casters);
-      scene.record(frame, drawn);
+      light.shadow?.record(frame);
+      scene.record(frame);
       lit.present(frame);
     },
 

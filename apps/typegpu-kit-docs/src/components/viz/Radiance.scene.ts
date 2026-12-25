@@ -92,7 +92,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
   const stage = litStage(root, surface, {
     camera: { target: [0, 0, 0.2], distance: 7.2, pitch: 1.1, yaw: 0.1 },
   });
-  const { view, screen, final } = stage;
+  const { view, final } = stage;
 
   /** The field at `texels` a side, the lighting that reads it, and the passes it lights. */
   const fieldOf = (texels: Size) => {
@@ -162,16 +162,15 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
         },
       },
     });
-    // A description holds what is added to it, so a new lighting gets new passes
+    // A pass keeps the lighting piped into it, so a new lighting gets new passes
     const scene = stage.lit(light);
-    const shown = scene.add(things.renderer());
+    scene.add(things.renderer());
 
     return {
       texels,
       field,
       drawing,
       scene,
-      shown,
 
       initAsync: () => Promise.all([drawing.initAsync(), field.initAsync(), scene.initAsync()]),
 
@@ -228,9 +227,8 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
 
       glows.flush();
       view.update(frame.dt);
-      screen.fit();
 
-      const { texels, drawing, field, scene, shown } = current;
+      const { texels, drawing, field, scene } = current;
       things.flush();
       const compute = frame.encoder.beginComputePass();
       compute.setPipeline(drawing);
@@ -238,7 +236,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
       field.run({ pass: compute });
       compute.end();
 
-      scene.record(frame, shown);
+      scene.record(frame);
       stage.present(frame);
     },
 

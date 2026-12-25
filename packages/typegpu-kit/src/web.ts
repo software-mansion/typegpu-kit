@@ -29,7 +29,7 @@ import {
   type Stage as AnyStage,
 } from './hosting.ts';
 import { asError, freeEach } from './owned.ts';
-import type { Surface as Base, FixedSize } from './targets.ts';
+import type { ColorFormat, FixedSize, Surface as Base } from './targets.ts';
 
 export type { CreateScene, Scene } from './hosting.ts';
 export type { FixedSize } from './targets.ts';
@@ -111,7 +111,7 @@ export function surface(
   options: SurfaceOptions = {},
 ): Surface {
   let maxRatio = checkRatio(options.maxPixelRatio ?? 2);
-  const format = options.format ?? navigator.gpu.getPreferredCanvasFormat();
+  const format = (options.format ?? navigator.gpu.getPreferredCanvasFormat()) as ColorFormat;
 
   const maxSize = root.device.limits.maxTextureDimension2D;
   const clamp = (size: number) => Math.max(1, Math.min(maxSize, Math.round(size)));

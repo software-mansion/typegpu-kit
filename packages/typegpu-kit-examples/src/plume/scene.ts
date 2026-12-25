@@ -234,12 +234,12 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Plu
         }),
       );
       const voxel = voxelizer.prepare(cloud);
-      const draws = {
-        depth: its(depthPass.add(cloud.drawing)),
-        color: its(scenePass.add(cloud.drawing)),
-      };
-      await Promise.all([pipelines.compile(its), pipelines.compile([voxel])]);
-      return { scan, cloud, voxel, draws, destroy: its.destroy };
+      for (const pass of [depthPass, scenePass]) {
+        pass.add(cloud.drawing);
+        its(() => pass.remove(cloud.drawing));
+      }
+      await Promise.all([pipelines.compile(its), pipelines.compile([depthPass, scenePass, voxel])]);
+      return { scan, cloud, voxel, drawings: [cloud.drawing], destroy: its.destroy };
     } catch (error) {
       its.destroy();
       throw error;
@@ -428,7 +428,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Plu
       }
 
       view.update(dt);
-      screen.fit();
       rotate(dt);
       fluid.params.patch({ pulse, time, spin: d.vec3f(spin[0]!, spin[1]!, spin[2]!) });
       air.params.patch({ time });
@@ -451,8 +450,8 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Plu
       standing.cloud.sort(compute);
       compute.end();
 
-      depthPass.record(frame, [standing.draws.depth]);
-      scenePass.record(frame, [standing.draws.color]);
+      depthPass.record(frame, standing);
+      scenePass.record(frame, standing);
       air.record(frame);
     },
 

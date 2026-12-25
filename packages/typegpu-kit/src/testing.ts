@@ -13,7 +13,7 @@ import type { Schedule } from './animate.ts';
 import { checkSize } from './canvases.ts';
 import { observeDouble } from './debug/observeDouble.ts';
 import type { ObservationSink } from './debug/sink.ts';
-import type { FixedSize, Surface } from './targets.ts';
+import type { ColorFormat, FixedSize, Surface } from './targets.ts';
 
 /**
  * Records WebGPU calls and object creation. Object counts exclude `submissions`. Use them to check
@@ -790,7 +790,7 @@ export interface OffscreenSurfaceOptions {
   /** Sets the texture height in pixels. */
   readonly height: number;
   /** Sets the texture format, as a canvas preferred format would. */
-  readonly format: GPUTextureFormat;
+  readonly format: ColorFormat;
   /** Sets the reported `pixelRatio`, as for a canvas on a phone. Default 1. */
   readonly pixelRatio?: number;
 }

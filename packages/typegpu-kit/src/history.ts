@@ -67,8 +67,6 @@ export interface HistoryTexture<S extends targets.PersistentSpec> extends Dispos
   readonly before: targets.Target<S>;
   /** Counts the turns whose frames submitted, for noise that differs from frame to frame. */
   readonly count: number;
-  /** Fits both textures to their size, as `turn` does. */
-  fit(): void;
   /**
    * Starts the next picture and returns whether `before` holds the last one. It does not on the
    * first turn, after a resize or a `reset`. A frame that is discarded turns back, so the next one
@@ -99,9 +97,6 @@ export function texture<const S extends targets.PersistentSpec>(
   const sides = targets.pair(both.odd, both.even) as unknown as targets.Pair<S>;
   let kept = false;
   let count = 0;
-  const fit = () => {
-    if (both.fit()) kept = false;
-  };
   const destroy = () => both.destroy();
 
   return {
@@ -112,10 +107,8 @@ export function texture<const S extends targets.PersistentSpec>(
       return count;
     },
 
-    fit,
-
     turn(target) {
-      fit();
+      if (both.fit()) kept = false;
       const held = kept;
       sides.swap();
       count++;

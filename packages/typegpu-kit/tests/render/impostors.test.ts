@@ -86,7 +86,6 @@ describe('impostors', () => {
         { width: 1, height: 1 },
         { hdr: { format: 'rgba16float' }, depth: { format: 'depth24plus' } },
       );
-      screen.fit();
       const lit = passes.create(root, { color: screen.hdr, depth: screen.depth, camera: view });
       lit.add(
         things.renderer().pipe(lighting.create(root).inject()).pipe(impostors.sampled(sampling)),

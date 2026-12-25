@@ -269,11 +269,17 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Spl
 
   const scenePass = own(
     passes
-      .create(root, { label: 'splat-world', camera: view, color: screen.hdr, depth: screen.depth })
-      .beneath((cfg) => cfg.with(effectUniform, fxUni)),
+      .create(root, {
+        label: 'splat-world',
+        camera: view,
+        color: screen.hdr,
+        depth: screen.depth,
+      })
+      .pipe((cfg) => cfg.with(effectUniform, fxUni)),
   );
-  const skyDraw = scenePass.add(environment.background(tgpu.fn([d.vec3f], d.vec3f)(daylightSky)));
-  const worldDraw = scenePass.add(world.drawing);
+  const sky = environment.background(tgpu.fn([d.vec3f], d.vec3f)(daylightSky));
+  scenePass.add(sky, world.drawing);
+  const residence = { drawings: [sky, world.drawing] };
   // `splats` decodes display sRGB to linear and `finish` encodes it back, with no tone curve
   const final = finish.create(root, {
     format: surface.format,
@@ -288,7 +294,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Spl
     | {
         readonly cloud: splats.Splats;
         readonly collider: SplatCollider;
-        readonly drawn: passes.Drawn;
+        readonly drawings: readonly passes.Drawing<splats.Corner>[];
         readonly position: V3;
         readonly size: number;
         readonly destroy: () => void;
@@ -476,12 +482,14 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Spl
             label: 'dropped-collider',
           }),
         );
-        const drawn = slot(scenePass.add(cloud.drawing));
-        await pipelines.compile([cloud, collider, drawn]);
+        scenePass.add(cloud.drawing);
+        slot(() => scenePass.remove(cloud.drawing));
+        await pipelines.compile([cloud, collider, scenePass]);
         if (serial !== loadSerial) return;
         clearCustom();
         const { position, size } = fit;
-        custom = { cloud, collider, drawn, position, size, destroy: slot.destroy, baked: false };
+        const drawings = [sky, cloud.drawing];
+        custom = { cloud, collider, drawings, position, size, destroy: slot.destroy, baked: false };
         adopted = true;
         eye.splice(0, 3, ...dropEye);
         eyeOffset = dropEye[1];
@@ -559,7 +567,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Spl
       time += dt;
       stepWalk(dt, activeCollider());
       syncCamera();
-      screen.fit();
 
       const mode = EFFECTS.indexOf(values.effect);
       dissolve += ((mode === 5 ? 1 : 0) - dissolve) * clock.ease(dt, 2.5);
@@ -590,7 +597,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Spl
         const cp = frame.encoder.beginComputePass({ label: 'sort dropped splat' });
         custom.cloud.sort(cp);
         cp.end();
-        scenePass.record(frame, [skyDraw, custom.drawn]);
+        scenePass.record(frame, custom);
       } else {
         const moved = world.update(frame);
         if (
@@ -616,7 +623,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Spl
         const cp = frame.encoder.beginComputePass({ label: 'sort streamed splats' });
         world.sort(cp);
         cp.end();
-        scenePass.record(frame, [skyDraw, worldDraw]);
+        scenePass.record(frame, residence);
         if (worldBaked && !bakedThisFrame && !moved && world.drawn > 0 && world.loading === 0) {
           settled?.();
         }

@@ -460,7 +460,7 @@ const card: Surface = {
     material.color = base.color * (color.rgb / kept);
     let position =
       impostor.position + rotate(rotation, (subjectShape.$.center + shown / kept) * scale);
-    if (passes.depthOnly.$) {
+    if (passes.biased.$) {
       // Views of a point disagree on its depth by a few texels, so a card casts that far behind
       // what it shows and doesn't shadow itself
       const texel =
@@ -816,6 +816,7 @@ export function create(
           depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
           multisample: { count: MSAA },
         });
+      made = made.withIndexBuffer(pool.indices);
       looks.set(key, made);
     }
     return made;

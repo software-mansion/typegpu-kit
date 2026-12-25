@@ -108,7 +108,8 @@ export function createScene(root: TgpuRoot, surface: Surface) {
       label: 'zigzags',
     });
     write(set);
-    return { set, drawn: canvas.add(set.drawing) };
+    canvas.add(set.drawing);
+    return set;
   };
 
   let shown = make();
@@ -117,15 +118,15 @@ export function createScene(root: TgpuRoot, surface: Surface) {
     /** Makes the set again: a new join, cap or units means new pipelines. */
     remake(next: Look) {
       look = next;
-      shown.drawn.destroy();
-      shown.set.destroy();
+      canvas.remove(shown.drawing);
+      shown.destroy();
       shown = make();
     },
 
     /** World units across the lines, or across the middle row in points. */
     widen(across: number) {
       width = across;
-      write(shown.set);
+      write(shown);
     },
 
     dash(dashed: boolean) {
@@ -140,14 +141,13 @@ export function createScene(root: TgpuRoot, surface: Surface) {
         look.units === 'points' &&
         (measured[0] !== surface.width || measured[1] !== surface.height)
       ) {
-        write(shown.set);
+        write(shown);
       }
-      canvas.record(frame, shown.drawn);
+      canvas.record(frame);
     },
 
     destroy() {
-      shown.drawn.destroy();
-      shown.set.destroy();
+      shown.destroy();
       shape.buffer.destroy();
       canvas.destroy();
     },

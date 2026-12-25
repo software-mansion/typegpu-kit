@@ -40,8 +40,6 @@ const Corner = d.struct({
   color: d.vec3f,
   glints: d.f32,
 });
-const Seen = d.struct({ color: d.vec4f });
-
 /** Where a rock is round the sun at `time`, from orbital elements seeded by its index. */
 const orbitAt = (time: number) => {
   'use gpu';
@@ -93,10 +91,10 @@ export function createBelt(root: TgpuRoot, options: { count: number }) {
   const { count } = options;
   const time = root.createUniform(d.f32);
 
-  const drawing: passes.Drawing<typeof Corner, d.Infer<typeof Seen>> = {
+  const drawing = passes.drawing({
     label: 'belt',
     Vertex: Corner,
-    flat: ['color', 'glints'],
+    interpolate: { color: 'flat', glints: 'flat' },
     at: (vertexIndex: number, instanceIndex: number) => {
       'use gpu';
       randf.seed(d.f32(instanceIndex) + 1);
@@ -132,14 +130,13 @@ export function createBelt(root: TgpuRoot, options: { count: number }) {
         GLINT_SHARPNESS,
       );
       const lit = corner.color * (SUNLIGHT * day + SHADE) + GLINT * (glint * day * corner.glints);
-      return Seen({ color: d.vec4f(lit, 1) });
+      return d.vec4f(lit, 1);
     },
-    color: passes.shaded,
     // Hidden by the bodies, the belt leaves depth alone so orbit paths and labels read over it
     depthStencil: { depthWriteEnabled: false, depthCompare: 'less' },
     primitive: { cullMode: 'back' },
     draw: (pass) => pass.draw(rock.vertexCount, count),
-  };
+  });
 
   return {
     drawing,

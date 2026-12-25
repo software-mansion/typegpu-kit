@@ -83,7 +83,7 @@ A hook passed to `lighting.create` binds its resources in every lit pipeline, ag
 const ground = terrain.renderer().pipe((cfg) => cfg.with(shading.fog, paintedFog));
 ```
 
-A renderer's `pipe` runs after the lighting and replaces its fill, as `root.pipe(light.inject()).with(shading.reflect, shading.lambert)` does for your pipelines. [Pipelines](/kit/pipelines/#bindings-per-stage) lists the bindings.
+What you `pipe` into a renderer comes after the pass's lighting and replaces its fill, as `root.pipe(light.inject()).with(shading.reflect, shading.lambert)` does for your pipelines. [Pipelines](/kit/pipelines/#bindings-per-stage) lists the bindings.
 
 ## Clear surfaces
 

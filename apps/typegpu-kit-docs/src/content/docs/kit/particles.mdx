@@ -42,7 +42,7 @@ const sparks = particles.create(root, {
   settings: { gravity: [0, -9, 0], drag: 0.8 },
 });
 const canvas = passes.create(root, { color: surface, camera: view });
-const drawn = canvas.add(sparks.drawing);
+canvas.add(sparks.drawing);
 await canvas.initAsync();
 
 sparks.burst({ count: 40, position: [0, 1, 0], scatter: 4, color: [4, 2, 0.5, 1], life: 0.8 });
@@ -54,14 +54,14 @@ frames.animate(
     for (let steps = sim.update(frame.dt); steps > 0; steps--) sparks.step(compute);
     sparks.compact(compute, sim.ahead);
     compute.end();
-    canvas.record(frame, drawn);
+    canvas.record(frame);
   }),
 );
 ```
 
 <Rules>
 
-- **Compiling** `canvas.initAsync()` compiles the [pass description](/kit/passes/)'s drawing pipelines and the particle kernels; a system without a drawing uses `sparks.initAsync()`.
+- **Compiling** `canvas.initAsync()` compiles the [pass](/kit/passes/)'s drawing pipelines and the particle kernels; a system without a drawing uses `sparks.initAsync()`.
 - **Each frame** Call `spawn`, `step` per fixed step, then `compact`. Particles spawned after the steps appear but move from the next step. One `spawn(pass, frame)` per encoder: a second burst upload throws, even in another pass or through `frame.with({ dt })`.
 - **Capacity** `step` and `compact` run one thread per slot, dead ones included, so size capacity for the most live at once. Drawing visits live particles only, and the live count stays on the GPU unless you [read it](#how-many-are-alive).
 - **Between steps** `compact(compute, sim.ahead)` extrapolates drawing by the time left after the fixed steps, so motion updates every frame of a 120 Hz display. Pass 0 to draw where the last step left them.
@@ -216,10 +216,10 @@ Debris, smoke and dust join a scene when its sun and lamps light them. Pipe a [l
 
 ## Outputs
 
-Each pixel gets `particles.Seen`, world position and premultiplied colour, and each vertex `particles.Corner`: clip `position`, `world`, `local` and `slot`. Outputs needing more fail to type-check at `add`; drop them with `without` ([target outputs](/kit/passes/#what-each-target-gets)).
+Each vertex is a `particles.Corner`: clip `position`, `world`, `local` and `slot`. [Outputs](/kit/passes/#what-each-target-gets) needing more fail to type-check at `add`.
 
 - Particles test the depth without writing it, so draw them after opaque renderers.
-- `taa.motion` is velocity times the time between frames, reconstructed backward for particles born this frame. A system added to several descriptions draws the same particles into each.
+- Motion is velocity times the time between frames, reconstructed backward for particles born this frame. A system added to several passes draws the same particles into each.
 
 ## The order they draw in
 
@@ -249,11 +249,11 @@ const smoke = particles.create(root, {
 });
 ```
 
-Keys are `f32` of where the particle draws this frame, NaN last. Each `compact` sorts the whole capacity with [`sorter`](/kit/sorter/) in its compute pass: a key buffer, one dispatch and four radix passes. A system in two descriptions sorts for its own camera only.
+Keys are `f32` of where the particle draws this frame, NaN last. Each `compact` sorts the whole capacity with [`sorter`](/kit/sorter/) in its compute pass: a key buffer, one dispatch and four radix passes. A system in two passes sorts for its own camera only.
 
 ## Where they meet the scene
 
-Flat cards cut a hard line where smoke crosses the ground. `soft` fades a particle as the scene behind it nears: give it the scene's depth, one layer at the targets' size and viewport, and add the drawing to a description that [tests that depth without writing it](/kit/passes/#sampling-the-depth-you-test). Each pixel loads the depth once.
+Flat cards cut a hard line where smoke crosses the ground. `soft` fades a particle as the scene behind it nears: give it the scene's depth, one layer at the targets' size and viewport, and add the drawing to a pass that [tests that depth without writing it](/kit/passes/#sampling-the-depth-you-test). Each pixel loads the depth once.
 
 Any kernel can start particles with `sparks.emit`, as the fish tank's food sheds crumbs from the kernel counting bites.
 

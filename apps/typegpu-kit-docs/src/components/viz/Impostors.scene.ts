@@ -3,7 +3,6 @@ import {
   cameras,
   passes,
   targets,
-  type Drawn,
   type Frame,
   type Surface,
   finish,
@@ -292,10 +291,10 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       clearColor: [...SKY],
       camera: view,
     })
-    .beneath(light.inject());
+    .pipe(light.inject());
   const asMeshes = solid.renderer();
-  const meshesShown = scene.add(asMeshes);
-  const meshesCast = light.shadow.add(asMeshes);
+  scene.add(asMeshes);
+  light.shadow.add(asMeshes);
   const final = finish.create(root, { format: surface.format, source: screen.hdr });
 
   const flat = lighting.create(root, {
@@ -316,7 +315,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       clearColor: [0.02, 0.025, 0.03, 1],
       camera: panelView,
     })
-    .beneath(flat.inject());
+    .pipe(flat.inject());
   const panelFinal = finish.create(root, {
     format: surface.format,
     source: panelScreen.hdr,
@@ -325,8 +324,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   });
 
   interface Reading {
-    readonly shown: Drawn;
-    readonly cast: Drawn;
+    readonly drawings: readonly instances.Renderer[];
     readonly ready: Promise<unknown>;
   }
 
@@ -352,7 +350,8 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       tiles.add(atlas.model, { ...placed, color: [DIM, DIM, DIM] }),
     );
     const brightness = ids.map(() => DIM);
-    const tilesShown = panel.add(tiles.renderer().pipe(impostors.sampled('nearest')));
+    const laid = tiles.renderer().pipe(impostors.sampled('nearest'));
+    panel.add(laid);
 
     const readings = new Map<impostors.Sampling, Reading>();
     return {
@@ -360,17 +359,17 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       atlas,
       cards,
       tiles,
-      tilesShown,
-      ready: tilesShown.initAsync(),
+      laid,
+      ready: panel.initAsync(),
 
       read(sampling: impostors.Sampling) {
         let reading = readings.get(sampling);
         if (!reading) {
           const renderer = cards.renderer().pipe(impostors.sampled(sampling));
-          const cardsShown = scene.add(renderer);
-          const cast = light.shadow.add(renderer);
-          const ready = Promise.all([cardsShown.initAsync(), cast.initAsync()]);
-          reading = { shown: cardsShown, cast, ready };
+          scene.add(renderer);
+          light.shadow.add(renderer);
+          const ready = Promise.all([scene.initAsync(), light.shadow.initAsync()]);
+          reading = { drawings: [asMeshes, renderer], ready };
           readings.set(sampling, reading);
         }
         return reading;
@@ -390,11 +389,11 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       },
 
       destroy() {
-        for (const { shown: cardsShown, cast } of readings.values()) {
-          cardsShown.destroy();
-          cast.destroy();
+        for (const { drawings } of readings.values()) {
+          scene.remove(drawings[1]);
+          light.shadow.remove(drawings[1]);
         }
-        tilesShown.destroy();
+        panel.remove(laid);
         cards.destroy();
         tiles.destroy();
         atlas.destroy();
@@ -409,14 +408,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   {
     const first = captured(wanted.views);
     const reading = first.read(wanted.sampling);
-    await Promise.all([
-      first.ready,
-      reading.ready,
-      scene.initAsync(),
-      light.shadow.initAsync(),
-      final.initAsync(),
-      panelFinal.initAsync(),
-    ]);
+    await Promise.all([first.ready, reading.ready, final.initAsync(), panelFinal.initAsync()]);
     current = { captured: first, reading };
   }
 
@@ -467,12 +459,10 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     frame(frame: Frame) {
       // The figure draws only when asked, so the view goes straight to where it was turned
       view.jump();
-      screen.fit();
 
       const { captured: now, reading } = current;
-      light.shadow.record(frame, [meshesCast, reading.cast]);
-
-      scene.record(frame, [meshesShown, reading.shown]);
+      light.shadow.record(frame, reading);
+      scene.record(frame, reading);
 
       const width = region.width;
       if (shown.atlas) {
@@ -486,8 +476,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
         );
 
         panelView.update(0);
-        panelScreen.fit();
-        panel.record(frame, now.tilesShown);
+        panel.record(frame, { drawings: [now.laid] });
       }
 
       const last = frame.encoder.beginRenderPass({
@@ -505,8 +494,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
 
     destroy() {
       current.captured.destroy();
-      meshesShown.destroy();
-      meshesCast.destroy();
+      scene.destroy();
       solid.destroy();
       pool.destroy();
       light.destroy();

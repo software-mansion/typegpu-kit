@@ -209,7 +209,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       clearColor: [...ROOM, 1],
       shared: [occlusion],
     })
-    .beneath(light.inject());
+    .pipe(light.inject());
 
   const pool = meshPool.create(root);
   const shape = {
@@ -232,9 +232,9 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   const bench = createBench(root, pool);
   const painted = instances.create(root, pool, { kind: Painted, capacity: BLOCKS.length });
   const drawings = [renderer, painted.renderer(), ...bench.drawings];
-  const shown = drawings.map((drawing) => scene.add(drawing));
-  const casters = drawings.map((drawing) => light.pointShadow.add(drawing));
-  const shapes = drawings.map((drawing) => prepass.add(drawing));
+  scene.add(...drawings);
+  prepass.add(...drawings);
+  light.pointShadow.add(...drawings);
   const lamp = lamps.add({
     ...bench.lamp,
     cone: lighting.cone(0.35, 0.85),
@@ -446,8 +446,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
 
     frame(frame: Frame) {
       view.update(frame.dt);
-      early.fit();
-      screen.fit();
 
       if (!following) {
         wander(frame.time);
@@ -459,10 +457,10 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       placeArm(blocks.fingers);
       placeBlocks();
 
-      light.pointShadow.record(frame, casters);
-      prepass.record(frame, shapes);
+      light.pointShadow.record(frame);
+      prepass.record(frame);
       occlusion.record(frame);
-      scene.record(frame, shown);
+      scene.record(frame);
       glow.record(frame);
       final.record(frame, screen.ldr.view);
       smooth.record(frame, surface.view(frame));

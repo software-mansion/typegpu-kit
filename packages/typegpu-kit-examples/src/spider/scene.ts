@@ -138,7 +138,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       resolve: screen.hdr,
       clearColor: [...HAZE, 1],
     })
-    .beneath(light.inject());
+    .pipe(light.inject());
 
   const pool = meshPool.create(root);
   const ground = await createTerrain(root, pool);
@@ -149,8 +149,8 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
 
   const things = instances.create(root, pool, { capacity: 80 });
   const renderer = things.renderer();
-  const shown = [scene.add(renderer), scene.add(ground.drawing)];
-  const casters = [light.shadow.add(renderer)];
+  scene.add(renderer, ground.drawing);
+  light.shadow.add(renderer);
 
   const values = { ...GAIT };
   const walker = createWalker(heightAt, values);
@@ -281,9 +281,8 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       vec3.set(ringAt, walker.goal[0], walker.goal[1] + RING_LIFT, walker.goal[2]);
       things.write(marker, marked);
 
-      screen.fit();
-      light.shadow.record(frame, casters);
-      scene.record(frame, shown);
+      light.shadow.record(frame);
+      scene.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
     },

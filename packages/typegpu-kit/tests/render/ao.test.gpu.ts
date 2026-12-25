@@ -14,12 +14,14 @@ const SIZE = 64;
 const Vertex = d.struct({ position: d.vec4f, normal: d.vec3f });
 type Vec3 = readonly [number, number, number];
 
+type Quad = passes.Drawing<d.Infer<typeof Vertex>>;
+
 /** A quad from `origin` along `u` and `v`, facing along `u × v`. */
-const quad = (origin: Vec3, u: Vec3, v: Vec3): passes.Drawing<typeof Vertex, unknown> => {
+const quad = (origin: Vec3, u: Vec3, v: Vec3): Quad => {
   const o = d.vec3f(...origin);
   const a = d.vec3f(...u);
   const b = d.vec3f(...v);
-  return {
+  return passes.drawing({
     Vertex,
     at: (vertexIndex: number) => {
       'use gpu';
@@ -33,17 +35,10 @@ const quad = (origin: Vec3, u: Vec3, v: Vec3): passes.Drawing<typeof Vertex, unk
     },
     pixelOf: () => {
       'use gpu';
-      return 0;
+      return d.vec4f(1);
     },
-    color: passes.output(d.vec4f, {
-      write: () => {
-        'use gpu';
-        return d.vec4f(1);
-      },
-    }),
-    primitive: { cullMode: 'none' },
     draw: (pass) => pass.draw(6),
-  };
+  });
 };
 
 const floor = quad([-10, 0, 10], [20, 0, 0], [0, 0, -20]);
@@ -53,7 +48,7 @@ const wall = quad([0, 0, 10], [0, 0, -20], [0, 10, 0]);
 async function visibilityAt(
   root: TgpuRoot,
   eye: Vec3,
-  shapes: readonly passes.Drawing<typeof Vertex, unknown>[],
+  shapes: readonly Quad[],
   normals: boolean,
   projection = mat4.perspective(0.8, 1, 0.1, 100),
   reversed = false,
@@ -70,17 +65,12 @@ async function visibilityAt(
       depth: { format: 'depth32float', sampled: true },
     },
   );
-  early.fit();
-  const prepass = (
-    normals
-      ? passes.create(root, {
-          outputs: { normal: { target: early.normal, write: ao.normal } },
-          depth: early.depth,
-          reversed,
-        })
-      : passes.create(root, { depth: early.depth, reversed })
-  ).pipe(view.inject());
-  const drawn = shapes.map((shape) => prepass.add(shape as never));
+  const prepass = passes.create(root, {
+    depth: early.depth,
+    camera: view,
+    outputs: normals ? { normal: { target: early.normal, ...ao.normal } } : {},
+  });
+  prepass.add(...shapes);
   const occlusion = ao.create(root, {
     camera: view,
     depth: early.depth,
@@ -89,7 +79,7 @@ async function visibilityAt(
   await Promise.all([occlusion.initAsync(), prepass.initAsync()]);
 
   const encoder = root.createCommandEncoder();
-  prepass.record(encoder, drawn);
+  prepass.record(encoder);
   occlusion.record(encoder);
   encoder.submit();
 
@@ -202,15 +192,14 @@ it('repeats itself on a still picture without `temporal`', async () => {
     { width: SIZE, height: SIZE },
     { depth: { format: 'depth32float', sampled: true } },
   );
-  early.fit();
   const camera = cameras.custom(root);
   camera.write(mat4.lookAt([2, 1.5, 2], [0, 0, 0], [0, 1, 0]), mat4.perspective(0.8, 1, 0.1, 100));
   const prepass = passes.create(root, { depth: early.depth, camera });
-  const drawn = [floor, wall].map((shape) => prepass.add(shape as never));
+  prepass.add(floor, wall);
   const occlusion = ao.create(root, { camera, depth: early.depth, temporal: false });
   const next = async () => {
     const encoder = root.createCommandEncoder();
-    prepass.record(encoder, drawn);
+    prepass.record(encoder);
     occlusion.record(encoder);
     encoder.submit();
     return pixels(root, occlusion.output);
@@ -329,7 +318,6 @@ it('fills shading.occlusion through its own camera, rejects off-frustum points a
     { width: SIZE, height: SIZE },
     { depth: { format: 'depth32float', sampled: true } },
   );
-  early.fit();
   const off = ao.create(root, { camera: mainView, depth: early.depth, enabled: () => false });
   const encoder = root.createCommandEncoder();
   off.record(encoder);
@@ -382,7 +370,6 @@ it('accumulates temporally across panning, clears trails, resets and handles off
       depth: { format: 'depth32float', sampled: true },
     },
   );
-  early.fit();
 
   const projected: [number, number, number] = [0, 0, 0];
   const sampleAt = (view: cameras.CustomCamera, point: Vec3, halves: Float16Array) => {
@@ -396,12 +383,11 @@ it('accumulates temporally across panning, clears trails, resets and handles off
   const perspective = mat4.perspective(0.8, 1, 0.1, 100);
   const eye: Vec3 = [2, 1.5, 2];
   const prepass = passes.create(root, {
-    outputs: { normal: { target: early.normal, write: ao.normal } },
+    outputs: { normal: { target: early.normal, ...ao.normal } },
     depth: early.depth,
     camera: view,
   });
-  const drawnFloor = prepass.add(floor as never);
-  const drawnWall = prepass.add(wall as never);
+  prepass.add(floor, wall);
   const occlusion = ao.create(root, { camera: view, depth: early.depth, normal: early.normal });
   await Promise.all([occlusion.initAsync(), prepass.initAsync()]);
 
@@ -409,11 +395,11 @@ it('accumulates temporally across panning, clears trails, resets and handles off
     from: Vec3,
     target: Vec3,
     projection: Float32Array,
-    shapes: readonly passes.Drawn[],
+    shapes: readonly Quad[],
   ) => {
     view.write(mat4.lookAt(from, target, [0, 1, 0]), projection);
     const encoder = root.createCommandEncoder();
-    prepass.record(encoder, shapes);
+    prepass.record(encoder, { drawings: shapes });
     occlusion.record(encoder);
     encoder.submit();
     return pixels(root, occlusion.output);
@@ -427,7 +413,7 @@ it('accumulates temporally across panning, clears trails, resets and handles off
     last = sampleAt(
       view,
       [0.02, 0, 0],
-      await render(eye, [0, 0, 0], perspective, [drawnFloor, drawnWall]),
+      await render(eye, [0, 0, 0], perspective, [floor, wall]),
     ).vis;
   }
   expect(last).toBeLessThan(0.7);
@@ -439,11 +425,7 @@ it('accumulates temporally across panning, clears trails, resets and handles off
   let shiftedPx = SIZE / 2;
   for (let i = 1; i <= 4; i++) {
     target = [i * 0.15, 0, -i * 0.15];
-    const hit = sampleAt(
-      view,
-      [0.02, 0, 0],
-      await render(eye, target, perspective, [drawnFloor, drawnWall]),
-    );
+    const hit = sampleAt(view, [0.02, 0, 0], await render(eye, target, perspective, [floor, wall]));
     expect(Number.isFinite(hit.vis)).toBe(true);
     expect(hit.vis).toBeLessThan(0.75);
     shiftedPx = hit.px;
@@ -451,14 +433,13 @@ it('accumulates temporally across panning, clears trails, resets and handles off
   expect(Math.abs(shiftedPx - SIZE / 2)).toBeGreaterThan(4);
 
   // Removing the wall clears trails; restoring it with reset() reflects the corner immediately
-  await render(eye, target, perspective, [drawnFloor]);
+  await render(eye, target, perspective, [floor]);
   expect(
-    sampleAt(view, [0.02, 0, 0], await render(eye, target, perspective, [drawnFloor])).vis,
+    sampleAt(view, [0.02, 0, 0], await render(eye, target, perspective, [floor])).vis,
   ).toBeGreaterThan(0.95);
   occlusion.reset();
   expect(
-    sampleAt(view, [0.02, 0, 0], await render(eye, target, perspective, [drawnFloor, drawnWall]))
-      .vis,
+    sampleAt(view, [0.02, 0, 0], await render(eye, target, perspective, [floor, wall])).vis,
   ).toBeLessThan(0.7);
 
   const offOrtho = mat4.ortho(-1, 5, -1, 5, 0.1, 100);
@@ -469,7 +450,7 @@ it('accumulates temporally across panning, clears trails, resets and handles off
       [2 + i * 0.08, 1.5, 2 - i * 0.08],
       [i * 0.08, 0, -i * 0.08],
       offOrtho,
-      [drawnFloor, drawnWall],
+      [floor, wall],
     );
   }
   const orthoCrease = sampleAt(view, [0.02, 0, 0], orthoHalves).vis;

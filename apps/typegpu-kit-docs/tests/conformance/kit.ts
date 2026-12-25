@@ -174,24 +174,19 @@ export const kit: Fixtures = {
     setup: (root, surface) => ({
       create: () => {
         const canvas = passes.create(root, { color: surface });
-        const triangle = canvas.add({
+        const triangle = passes.drawing({
           ...passes.fullScreen,
           pixelOf: () => {
             'use gpu';
             return d.vec4f(1);
           },
-          color: passes.output(d.vec4f, {
-            write: (pixel: d.v4f) => {
-              'use gpu';
-              return d.vec4f(pixel);
-            },
-          }),
           draw: (pass) => pass.draw(3),
         });
+        canvas.add(triangle);
         return {
           frame: (frame) => {
             const pass = canvas.begin(frame);
-            triangle.draw(pass);
+            canvas.draw(pass, triangle);
             pass.end();
           },
           destroy: () => canvas.destroy(),
@@ -327,7 +322,10 @@ export const kit: Fixtures = {
           hdr: { format: 'rgba16float' },
           depth: { format: 'depth24plus' },
         });
-        return { frame: () => void screen.fit(), destroy: () => screen.destroy() };
+        return {
+          frame: () => void [screen.hdr.output, screen.depth.output],
+          destroy: () => screen.destroy(),
+        };
       },
     }),
   },

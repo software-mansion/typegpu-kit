@@ -17,7 +17,7 @@ import { avatar } from './avatar.ts';
 import { DUST } from './effects.ts';
 import { HALF } from './hero.ts';
 import { BAT, WALKER, type Level } from './level.ts';
-import { eyes, quad, snapped, sprite, TEXELS, type ArtOptions, type Seen } from './sprites.ts';
+import { eyes, quad, snapped, sprite, TEXELS, type ArtOptions } from './sprites.ts';
 
 const Critter = table.define('Critter', {
   host: {
@@ -191,10 +191,10 @@ export function createCritters(root: TgpuRoot, options: CrittersOptions) {
     return sdRoundedBox2d(wing, d.vec2f(0.38, 0.12), 0.1);
   };
 
-  const drawing: passes.Drawing<typeof Corner, Seen> = {
+  const drawing = passes.drawing({
     label: 'critters',
     Vertex: Corner,
-    flat: ['facing'],
+    interpolate: { facing: 'flat' },
 
     at: (vertexIndex, instanceIndex) => {
       'use gpu';
@@ -237,9 +237,8 @@ export function createCritters(root: TgpuRoot, options: CrittersOptions) {
       return sprite(SHELL * (0.75 + 0.25 * std.step(-0.3, local.y)));
     },
 
-    color: passes.shaded,
     draw: (pass) => live.groups[0].draw(pass),
-  };
+  });
 
   return {
     table: critters,

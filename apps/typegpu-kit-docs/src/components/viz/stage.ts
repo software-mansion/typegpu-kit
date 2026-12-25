@@ -96,7 +96,7 @@ export function litStage(root: TgpuRoot, surface: Surface, options: LitStageOpti
           clearColor: [...clear],
           ...(resolved && { resolve: resolved.hdr }),
         })
-        .beneath(light.inject());
+        .pipe(light.inject());
     },
 
     /** Records the glow, if any, and draws the finish onto the surface. */

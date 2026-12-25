@@ -9,7 +9,7 @@
  * projection and `cameras.reversed` for the depth convention
  * @binds 1 uniform: `cameras.current.$`, the camera's matrices
  * @binds 1 uniform: `cameras.previous.$` or `cameras.current.$` in code compiled with `history.previously`
- * @binds 1 uniform: `cameras.layered`, every layer's view, beside the layer its description binds
+ * @binds 1 uniform: `cameras.layered`, every layer's view, beside the layer its pass binds
  * @owns 2 buffers: the current and previous camera uniforms. Writes when the view or size
  * changes and once more in the next frame. `cameras.layered` owns 1 buffer, writing a layer's view
  * when it changes
@@ -29,7 +29,7 @@ import { mat4, vec3, type Mat4Arg } from 'wgpu-matrix';
 import * as clock from './clock.ts';
 import { temporal } from './history.ts';
 import { unfilled, type Inject, type Injectable } from './inject.ts';
-import { layer as drawn, layerCount } from './passes.ts';
+import { layer as drawn } from './passes.ts';
 import type { SizeSource } from './targets.ts';
 
 export const Camera = /* @__PURE__ */ d.struct({
@@ -264,6 +264,8 @@ export interface CpuView {
 /** Supplies a camera to a pipeline and its depth convention to a pass. */
 export interface View extends Injectable {
   readonly reversed?: boolean;
+  /** Counts its views, when it has one for each layer of a pass. Default one for every layer. */
+  readonly layers?: number;
 }
 
 export interface DefineHooks {
@@ -326,10 +328,9 @@ export interface CustomCamera extends CpuView, LastFrame {
 /** Configures a camera's depth. */
 export interface DepthOptions {
   /**
-   * Projects reversed depth, 1 at the near plane and 0 at the far plane. Passing this camera to
-   * `passes.create(root, { camera, ... })` sets `depthClear: 0` and `depthCompare: 'greater'`
-   * automatically (otherwise pass `reversed: true` on the pass). `inject()` fills
-   * `cameras.reversed` with it. Default false.
+   * Projects reversed depth, 1 at the near plane and 0 at the far plane. A pass with this `camera`
+   * clears its depth to 0 and draws what is `greater`. `inject()` fills `cameras.reversed` with it.
+   * Default false.
    */
   readonly reversed?: boolean;
 }
@@ -665,7 +666,7 @@ function lens(root: TgpuRoot, reversedDepth: boolean): CustomCamera & { settle()
   };
 }
 
-/** Holds a view per layer of a description drawn into layers, such as a shadow cascade each. */
+/** Holds a view per layer of a pass into layers, such as a shadow cascade each. */
 export interface LayeredCamera extends View {
   readonly reversed: boolean;
   /** Reports the number of views. */
@@ -673,9 +674,9 @@ export interface LayeredCamera extends View {
   /** Holds the views, one `Camera` per layer, zeros until written. */
   readonly uniform: TgpuUniform<d.WgslArray<typeof Camera>>;
   /**
-   * Fills `cameras.current` with the view of the layer drawn, read through `passes.layer`. Pipe it into a
-   * description of targets with as many `layers`; a pipeline of a description drawn into another
-   * number of layers throws as it builds. In other pipelines `cameras.current.$` is view 0.
+   * Fills `cameras.current` with the view of the layer drawn, read through `passes.layer`, in a
+   * pass that takes this as its `camera` into targets of as many `layers`. In other pipelines
+   * `cameras.current.$` is view 0.
    */
   inject(): Inject;
   /**
@@ -687,12 +688,12 @@ export interface LayeredCamera extends View {
 }
 
 /**
- * Creates a view for each layer of a description drawn into layers, in one uniform array. It
+ * Creates a view for each layer of a pass into layers, in one uniform array. It
  * keeps no previous views, so `cameras.current.$` reads the current view in code compiled with
  * `history.previously`.
  *
  * @param root the root that owns the uniform
- * @param count the number of layers, the `layers` of the targets the description draws into
+ * @param count the number of layers, the `layers` of the targets the pass draws into
  * @returns views you write
  */
 export function layered(root: TgpuRoot, count: number, options: DepthOptions = {}): LayeredCamera {
@@ -712,18 +713,7 @@ export function layered(root: TgpuRoot, count: number, options: DepthOptions = {
     )(() => Camera(uniform.$[drawn.$]))
     .$name('layer view');
 
-  // Runs while each pipeline resolves, inside the fills of the description it belongs to
-  const checked = () => {
-    const described = layerCount.$;
-    if (described > 1 && described !== count) {
-      throw new Error(
-        `The camera from \`cameras.layered\` has ${count} views. The pass description draws ${described} layers. Give the camera and the pass description the same layer count.`,
-      );
-    }
-    return view;
-  };
-  // A plain function filling an accessor runs at resolution, as `byStage` does
-  const inject = fills(checked, checked, reversedDepth);
+  const inject = fills(view, view, reversedDepth);
 
   return {
     layers: count,

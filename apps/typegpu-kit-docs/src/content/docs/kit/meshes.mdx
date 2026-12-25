@@ -280,7 +280,7 @@ Shaders built from `root.pipe(pool.inject())` call `meshPool.vertexAt(i)`, which
 ```ts twoslash
 import { cameras, lists, meshPool, passes, table, type Frame } from '@typegpu/kit';
 import { d, tgpu, type TgpuRoot } from 'typegpu';
-declare const root: TgpuRoot, frame: Frame, scene: passes.Description, view: cameras.OrbitCamera;
+declare const root: TgpuRoot, frame: Frame, scene: passes.Pass, view: cameras.OrbitCamera;
 declare const pool: meshPool.MeshPool, boulder: meshPool.Model;
 // ---cut---
 const Rock = table.define('Rock', { host: { position: d.vec3f, size: d.f32 } });
@@ -297,10 +297,9 @@ const live = lists.create(root, inView, { draws: [mesh] });
 const [seen] = live.groups;
 
 const Corner = d.struct({ position: d.vec4f, normal: d.vec3f });
-const drawn = scene.add({
+const drawing = passes.drawing({
   Vertex: Corner,
   indices: pool.indices,
-  inject: () => pool.inject(),
   at: (vertexIndex, instanceIndex) => {
     'use gpu';
     const row = seen.slot(instanceIndex);
@@ -314,11 +313,12 @@ const drawn = scene.add({
   },
   draw: (pass) => seen.draw(pass),
 });
+scene.add(drawing.pipe(pool.inject()));
 
 const compute = frame.encoder.beginComputePass();
 live.compact(compute); // uploads the rocks that changed, then lists those in view
 compute.end();
-scene.record(frame, drawn);
+scene.record(frame);
 ```
 
 The [open roads](/examples/open-roads/) town draws its pool this way.

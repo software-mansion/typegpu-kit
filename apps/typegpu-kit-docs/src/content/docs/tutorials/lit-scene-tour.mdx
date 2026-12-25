@@ -54,7 +54,7 @@ The box and the slab share a shape, stored once in a [`meshPool`](/kit/meshes/#m
   scene="lit"
   from="const screen ="
   to="await pipelines.compile"
-  says="Targets hold colour and depth, a pass description joins them to the camera and the light, and the renderer is added to the pass and to the sun's shadow."
+  says="Targets hold colour and depth, a pass joins them to the camera and the light, and the renderer is added to the pass and to the sun's shadow."
 >
 
 [`targets`](/kit/targets/) makes the textures to draw into, colour and depth, four samples a pixel for smooth edges. [`passes.create`](/kit/passes/) joins them to the camera and light, and the renderer is added to the scene and to the shadow, which sees the same boxes from the sun.

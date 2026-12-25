@@ -54,17 +54,7 @@ export { owner, type Cleanup, type Freeable, type Ownable, type Owner } from './
 export { memo } from './memo.ts';
 
 export * as passes from './passes.ts';
-export type {
-  AnyDrawing,
-  Compound,
-  Description as PassDescription,
-  Drawable,
-  Drawing,
-  Drawn,
-  Output,
-  OutputRef,
-  Shaders,
-} from './passes.ts';
+export type { Drawing, Drawn, Output, Pass } from './passes.ts';
 
 export * as picker from './picker.ts';
 export type { Picker } from './picker.ts';

@@ -58,22 +58,19 @@ Every frame runs the `frame()` function returned by `createScene`:
 
 ```ts twoslash title="src/scene.ts"
 import type { cameras, Frame, Lighting, passes } from '@typegpu/kit';
-declare const view: cameras.OrbitCamera, scene: passes.Description, screen: { fit(): void };
+declare const view: cameras.OrbitCamera, scene: passes.Pass;
 declare const light: Lighting & { shadow: NonNullable<Lighting['shadow']> };
-declare const shown: passes.Drawn, cast: passes.Drawn;
 // ---cut---
 function frame(frame: Frame) {
   view.update(frame.dt);
-  screen.fit();
-  light.shadow.record(frame, cast);
-  scene.record(frame, shown);
+  light.shadow.record(frame);
+  scene.record(frame);
 }
 ```
 
 - `view.update(frame.dt)` eases the orbit camera towards where you dragged it.
-- `screen.fit()` resizes the colour and depth targets when the canvas size changes.
-- `light.shadow.record(frame, cast)` uploads the rows that changed, then draws the boxes from the sun into the shadow map.
-- `scene.record(frame, shown)` draws the lit boxes, reading that shadow map.
+- `light.shadow.record(frame)` uploads the rows that changed, then draws the boxes from the sun into the shadow map.
+- `scene.record(frame)` draws the lit boxes, reading that shadow map.
 
 Everything runs in the order you write it, into one encoder the host submits when `frame` returns.
 

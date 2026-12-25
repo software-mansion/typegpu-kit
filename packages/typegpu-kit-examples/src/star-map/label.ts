@@ -64,8 +64,6 @@ const Callout = d.struct({
 });
 
 const Corner = d.struct({ position: d.vec4f, local: d.vec2f });
-const Seen = d.struct({ color: d.vec4f });
-
 const ease = (t: number) => {
   'use gpu';
   const s = std.saturate(t);
@@ -170,7 +168,7 @@ export function createLabel(root: TgpuRoot, font: Font) {
   set.labels.patch({ [NAME]: { color: NAME_COLOR }, [DISTANCE]: { color: DISTANCE_COLOR } });
 
   /** One quad round the callout, shaded with distances to its ring, leader and plate. */
-  const shapes: passes.Drawing<typeof Corner, d.Infer<typeof Seen>> = {
+  const shapes = passes.drawing({
     label: 'star callout',
     Vertex: Corner,
     at: (vertexIndex: number, _instanceIndex: number) => {
@@ -218,14 +216,13 @@ export function createLabel(root: TgpuRoot, font: Font) {
       color = over(color, EDGE * cover(std.abs(box + BORDER / 2) - BORDER / 2, pixels) * opening);
       const line = std.max(cover(ring, pixels), cover(leader, pixels));
       color = over(color, d.vec4f(ACCENT, 1) * line);
-      return Seen({ color });
+      return color;
     },
-    color: passes.shaded,
     blend: pipelines.blend.over,
     depthStencil: { depthWriteEnabled: false, depthCompare: 'always' },
     primitive: { topology: 'triangle-strip' },
     draw: (pass) => pass.draw(4),
-  };
+  });
 
   /** What the callout uniform holds. */
   const state = { position: d.vec3f(), since: 0, now: 0, width: 0, open: 0 };

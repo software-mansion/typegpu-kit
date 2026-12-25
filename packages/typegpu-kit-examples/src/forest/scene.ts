@@ -66,8 +66,13 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     shadow: { extent: 80 },
   });
   const scene = passes
-    .create(root, { camera: view, color: screen.scene, depth: screen.depth, resolve: screen.hdr })
-    .beneath(light.inject());
+    .create(root, {
+      camera: view,
+      color: screen.scene,
+      depth: screen.depth,
+      resolve: screen.hdr,
+    })
+    .pipe(light.inject());
 
   const pool = meshPool.create(root);
   const ground = createGround(root, pool, { size: PLAIN });
@@ -83,13 +88,11 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   const culling = things.renderer({ cull: true }).pipe(gusts);
   const plain = things.renderer().pipe(gusts);
   // The sky fills what the ground and the trees leave
-  const floor = scene.add(ground.renderer());
-  const skyDrawn = scene.add(sky);
-  const culled = {
-    shown: [floor, scene.add(culling), skyDrawn],
-    cast: [light.shadow.add(culling)],
-  };
-  const unculled = { shown: [floor, scene.add(plain), skyDrawn], cast: [light.shadow.add(plain)] };
+  const floor = ground.renderer();
+  const culled = { shown: [floor, culling, sky], cast: [culling] };
+  const unculled = { shown: [floor, plain, sky], cast: [plain] };
+  scene.add(floor, culling, plain, sky);
+  light.shadow.add(culling, plain);
 
   const glow = bloom.create(root, { source: screen.hdr });
   const final = finish.create(root, {
@@ -112,7 +115,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
 
     frame(frame: Frame) {
       view.update(frame.dt);
-      screen.fit();
 
       if (values.wind !== 0) {
         travelled += frame.dt * values.wind * GUSTS;
@@ -120,9 +122,9 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       }
 
       const drawn = values.cull ? culled : unculled;
-      light.shadow.record(frame, drawn.cast);
+      light.shadow.record(frame, { drawings: drawn.cast });
 
-      scene.record(frame, drawn.shown);
+      scene.record(frame, { drawings: drawn.shown });
       glow.record(frame);
       final.record(frame, surface.view(frame));
     },

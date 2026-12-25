@@ -1,7 +1,7 @@
 import { cameras, lighting, materials, passes, shading, table } from '@typegpu/kit';
 import * as grid from '@typegpu/kit/grid';
 import { perlin3d, randf } from '@typegpu/noise';
-import { d, std, tgpu, type TgpuFn, type TgpuRoot, type TgpuUniform } from 'typegpu';
+import { d, std, tgpu, type TgpuFn, type TgpuRoot } from 'typegpu';
 import { KNOBS } from './knobs.ts';
 
 /** The most birds the table holds: 32 × 32, so the table's plate lays out square. */
@@ -322,8 +322,6 @@ const Corner = d.struct({
   lamp: d.f32,
 });
 
-const Lit = d.struct({ color: d.vec4f });
-
 /** The ground's and the birds' materials. */
 const GREY = d.vec3f(0.62, 0.63, 0.66);
 const GROUND = d.vec3f(0.05, 0.052, 0.055);
@@ -365,7 +363,7 @@ export function birdsDrawing(
   birds: table.Table<typeof Bird>,
   lamps: Lamps,
   options: { length: number },
-): passes.Drawing<typeof Corner, d.Infer<typeof Lit>> & { settings: TgpuUniform<typeof Look> } {
+) {
   const look = root.createUniform(Look, { length: options.length, shape: 1 });
   const at = (vertexIndex: number, slot: number) => {
     'use gpu';
@@ -403,38 +401,34 @@ export function birdsDrawing(
     });
   };
 
-  return {
-    settings: look,
-    label: 'birds',
-    Vertex: Corner,
-    at,
-    pixelOf: (corner) => {
-      'use gpu';
-      let normal = std.normalize(corner.normal);
-      if (std.dot(normal, shading.towardsSun()) < 0) normal = normal * -1;
-      const glow = std.saturate(lamps.settings.$.intensity) * corner.lamp;
-      const material = materials.glossy(std.mix(GREY, d.vec3f(0.05), glow), 0.7);
-      material.emission = LAMP * (glow * 1.3);
-      return Lit({
-        color: d.vec4f(shading.shade(material, shading.pointAt(corner.world, normal)), 1),
-      });
-    },
-    color: passes.shaded,
-    flat: ['lamp'],
-    primitive: { cullMode: 'none' },
-    inject: () => (cfg) => cfg.pipe(birds.inject()),
-    draw: (pass) => {
-      if (birds.span > 0) pass.draw(6, birds.span);
-    },
-  };
+  const drawing = passes
+    .drawing({
+      label: 'birds',
+      Vertex: Corner,
+      at,
+      pixelOf: (corner) => {
+        'use gpu';
+        let normal = std.normalize(corner.normal);
+        if (std.dot(normal, shading.towardsSun()) < 0) normal = normal * -1;
+        const glow = std.saturate(lamps.settings.$.intensity) * corner.lamp;
+        const material = materials.glossy(std.mix(GREY, d.vec3f(0.05), glow), 0.7);
+        material.emission = LAMP * (glow * 1.3);
+        return d.vec4f(shading.shade(material, shading.pointAt(corner.world, normal)), 1);
+      },
+      interpolate: { lamp: 'flat' },
+      primitive: { cullMode: 'none' },
+      draw: (pass) => {
+        if (birds.span > 0) pass.draw(6, birds.span);
+      },
+    })
+    .pipe(birds.inject());
+  return { drawing, settings: look };
 }
 
 const GroundCorner = d.struct({ position: d.vec4f, world: d.vec3f, normal: d.vec3f });
 
 /** A flat ground at y = 0, `reach` metres every way, lit by the sun and the lamps. */
-export function groundDrawing(
-  reach: number,
-): passes.Drawing<typeof GroundCorner, d.Infer<typeof Lit>> {
+export function groundDrawing(reach: number) {
   const at = (vertexIndex: number, _instance: number) => {
     'use gpu';
     const corners = [
@@ -454,7 +448,7 @@ export function groundDrawing(
     });
   };
 
-  return {
+  return passes.drawing({
     label: 'ground',
     Vertex: GroundCorner,
     at,
@@ -462,9 +456,8 @@ export function groundDrawing(
       'use gpu';
       const ground = materials.glossy(GROUND, 0.95);
       const lit = shading.shade(ground, shading.pointAt(corner.world, d.vec3f(0, 1, 0)));
-      return Lit({ color: d.vec4f(lit, 1) });
+      return d.vec4f(lit, 1);
     },
-    color: passes.shaded,
     draw: (pass) => pass.draw(6),
-  };
+  });
 }

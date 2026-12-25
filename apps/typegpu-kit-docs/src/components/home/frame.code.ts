@@ -53,20 +53,13 @@ export const LIT = {
   skyBottom: d.vec3f(0.05, 0.05, 0.05),
 };
 
-const Normal = d.struct({ normal: d.vec3f });
-
 /** The normals each renderer saw, as 0 to 1 per axis, for the stack. */
-const normals = passes.output(d.vec4f, {
-  varyings: Normal,
-  vary: (corner: { normal: d.v3f }) => {
+const normals = {
+  write: (_color: d.v4f, corner: { normal: d.v3f }) => {
     'use gpu';
-    return Normal({ normal: corner.normal });
+    return d.vec4f(std.normalize(corner.normal) * 0.5 + 0.5, 1);
   },
-  write: (_pixel: unknown, carried) => {
-    'use gpu';
-    return d.vec4f(std.normalize(carried.normal) * 0.5 + 0.5, 1);
-  },
-});
+};
 
 /** Bloom's bright part, of blue light alone: the lamps and their pools glow, the grey doesn't. */
 const lampGlow = (color: d.v3f) => {
@@ -141,16 +134,15 @@ export function createFrame(root: TgpuRoot, screen: Screen, view: cameras.View, 
   // #endregion
 
   // #region normals
-  const scene = passes
-    .create(root, {
-      color: screen.hdr, depth: screen.depth, camera: view, shared: [light.shadow],
-      outputs: { normals: { target: screen.normals, write: normals } },
-      clearColor: [0.01, 0.011, 0.013, 1], label: 'scene',
-    })
-    .beneath(light.inject());
+  const scene = passes.create(root, {
+    color: screen.hdr, depth: screen.depth, camera: view, shared: [light.shadow],
+    outputs: { normals: { target: screen.normals, ...normals } },
+    clearColor: [0.01, 0.011, 0.013, 1], label: 'scene',
+  }).pipe(light.inject());
+  const ground = groundDrawing(30);
   const chevrons = birdsDrawing(root, birds, lamps, { length: knob.length });
-  const shown = [scene.add(groundDrawing(30)), scene.add(chevrons)];
-  const cast = [light.shadow.add(chevrons)]; // [shadow]
+  scene.add(ground, chevrons.drawing);
+  light.shadow.add(chevrons.drawing); // [shadow]
   // #endregion
 
   // #region bloom
@@ -171,6 +163,6 @@ export function createFrame(root: TgpuRoot, screen: Screen, view: cameras.View, 
   // #endregion
 
   return {
-    birds, rows, cells, steering, lamps, light, scene, chevrons, shown, cast, glow, print, final,
+    birds, rows, cells, steering, lamps, light, scene, ground, chevrons, glow, print, final,
   };
 }
