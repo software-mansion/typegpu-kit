@@ -386,8 +386,6 @@ function build(root: TgpuRoot, options: Lens, materialize: boolean): Gather {
   });
 
   const steps = ringSteps(rings);
-  // The centre and 8r taps on each ring r
-  const taps = 1 + 4 * rings * (rings + 1);
 
   /** Gathers rings of taps around each half-resolution texel, near and far fields apart. */
   const gatherRings = tgpu.fragmentFn({ in: INPUT, out: d.vec4f })(({ position }) => {
@@ -440,8 +438,9 @@ function build(root: TgpuRoot, options: Lens, materialize: boolean): Gather {
       }
     }
 
-    // Each tap stands for an equal share of the disc, which the near field covers this much of
-    const alpha = std.saturate((near.w * Math.PI * spread * spread) / taps);
+    // The disc holds 4 * rings² taps' worth of area. Twice the share the near field covers makes
+    // it opaque from its own silhouette outwards, as no picture is behind it
+    const alpha = std.saturate((near.w * Math.PI * spread * spread) / (2 * rings * rings));
     const front = near.xyz / std.max(near.w, 1e-6);
     const back = std.select(far.xyz / std.max(far.w, 1e-6), front, far.w <= 0);
     return d.vec4f(std.mix(back, front, alpha), alpha);
