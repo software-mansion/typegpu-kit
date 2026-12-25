@@ -93,6 +93,12 @@ export function createTissue(root: TgpuRoot, options: TissueOptions) {
   const { jellies, strands, points } = options;
   let count = options.count;
 
+  // A row passed on straight from a storage buffer reads wrong on some Adreno drivers
+  const jellyAt = (i: number) => {
+    'use gpu';
+    return Jelly(jellies.$[i]);
+  };
+
   const skinAt = (vertexIndex: number, instanceIndex: number) => {
     'use gpu';
     const quad = std.intdiv(vertexIndex, d.u32(6));
@@ -102,7 +108,7 @@ export function createTissue(root: TgpuRoot, options: TissueOptions) {
     const v = std.max(d.f32(ring + corner.y) / RINGS, 0.01);
     const around = (d.f32(segment + corner.x) / SEGMENTS) * Math.PI * 2;
 
-    const jelly = Jelly(jellies.$[instanceIndex]);
+    const jelly = jellyAt(instanceIndex);
     const time = timeOf.$;
     const here = bellPoint(jelly, time, v, around);
     const down = bellPoint(jelly, time, v + 0.01, around) - here;
