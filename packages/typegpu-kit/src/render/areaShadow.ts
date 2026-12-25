@@ -2,7 +2,6 @@ import type * as cameras from '../cameras.ts';
 import type { Frame } from '../frames.ts';
 import type { AnyPart } from '../bindings.ts';
 import type { Produces } from '../inject.ts';
-import type { RecordOptions } from '../passes.ts';
 import * as pipelines from '../pipelines.ts';
 import * as profiler from '../profiler.ts';
 import type { RowId, Table } from '../table.ts';
@@ -16,7 +15,7 @@ import {
   createLightShadows,
   NO_SLOT,
   type Placing,
-  type Redraw,
+  type RecordOptions,
   type ShadowPasses,
 } from './shadowMap.ts';
 
@@ -55,7 +54,7 @@ export interface AreaShadowOptions {
 }
 
 /** Configures one frame's `record`. */
-export interface AreaShadowRecordOptions extends RecordOptions, Redraw<RowId> {}
+export type AreaShadowRecordOptions = RecordOptions<RowId>;
 
 /**
  * The shadows of the area lights that `cast` picks. Use `areas.shadow.add(renderer)` to build

@@ -286,7 +286,7 @@ const ember = (heat: number) => {
 - **Occlusion** `occlusion` is the share of ambient light that reaches the surface, from 0 in a crevice to 1 in the open. Presets set 1.
 - **The point** A `shading.Point` holds the world `position`, unit `normal`, `view` toward the eye, and `uv` and `uv1`, the second from a mesh's `uvs1`. `shading.pointAt(position, normal)` normalizes the normal and zeroes both UVs. An instance's [`material` function](/kit/instances/#kinds) receives mesh UVs.
 - **Model textures** `materials.textured`, `mappedNormal` and `masked` apply model textures. `textured` reads occlusion from the red channel of glTF's occlusion texture. See [mesh-pool textures](/kit/meshes/#textures).
-- **Small highlights** A smooth surface's highlight can be smaller than a pixel and sparkle. `materials.antialiased(material, normal)` widens roughness where the normal turns within a pixel. Kit renderers apply it unless `specularAntialiasing` is `false`.
+- **Small highlights** A smooth surface's highlight can be smaller than a pixel and sparkle. `materials.antialiased(material, normal)` widens roughness where the normal turns within a pixel. Kit renderers apply it.
 
 </Rules>
 

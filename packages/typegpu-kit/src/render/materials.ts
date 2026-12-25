@@ -144,8 +144,8 @@ export const textured = (material: Material, point: Point) => {
 /**
  * Returns `material` with its roughness widened where `normal` turns within a pixel, so a smooth
  * surface's highlight covers whole pixels and holds steady as it moves, as Filament's specular
- * antialiasing does. Kit renderers apply it unless `specularAntialiasing` is false. Call it only in
- * a fragment shader, in uniform control flow, with the normal the shading reads.
+ * antialiasing does. Kit renderers apply it. Call it only in a fragment shader, in uniform control
+ * flow, with the normal the shading reads.
  */
 export const antialiased = (material: Material, normal: d.v3f) => {
   'use gpu';

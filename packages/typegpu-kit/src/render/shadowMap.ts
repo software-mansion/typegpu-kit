@@ -80,7 +80,7 @@ export interface Redraw<T> {
 }
 
 /** Configures one frame's `record` of a shadow. */
-export interface RecordOptions<T> extends passes.RecordOptions, Redraw<T> {}
+export interface RecordOptions<T> extends Omit<passes.RecordOptions, 'layer'>, Redraw<T> {}
 
 /** What `place` fills for every group of layers. */
 export interface Placing {
