@@ -298,7 +298,7 @@ export interface MeshPool<E extends Extras = {}> extends Disposable {
   readonly models: readonly Model[];
   /** Lists what the pool's models draw, by part index. */
   readonly parts: readonly Part[];
-  /** Holds all mesh indices, relative to each mesh `baseVertex`. */
+  /** Holds all mesh indices, relative to each mesh `baseVertex`. Throws while the pool is empty. */
   readonly indices: TgpuBuffer<d.WgslArray<d.U32>> & IndexFlag & StorageFlag;
   /**
    * Adds a shape, or a model such as `gltf.read` returns, and decodes its images in the
@@ -763,6 +763,11 @@ export function create<E extends Extras = {}>(
   let made: Held | undefined;
   const held = () => {
     if (!made) {
+      if (vertices + room.vertices === 0) {
+        throw new Error(
+          'A pipeline reads this mesh pool, which is empty. Add a model before you compile, or give the pool `room`.',
+        );
+      }
       made = allocate();
       for (const fill of waiting) fill(made);
       waiting.length = 0;

@@ -38,6 +38,9 @@ const quads = (mesh: Partial<meshPool.MeshData>) => ({
 describe('meshPool', () => {
   it('allocates for what it holds and bakes it when a pipeline first reads it, then takes what it has room for', () => {
     const { root, log } = recordingRoot();
+    const none = meshPool.create(root);
+    expect(() => none.indices).toThrow('which is empty');
+    none.destroy();
     const pool = meshPool.create(root, { room: { vertices: 24, indices: 36 } });
     const box = meshes.box();
     const [indexed] = pool.add(box).meshes;
