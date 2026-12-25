@@ -94,7 +94,7 @@ export type Fill = Injectable | Inject;
 ## passes.ts
 
 ```ts
-export interface Pass<O extends Outputs = Outputs> extends Injectable, Disposable {
+export interface Pass<O extends Outputs = Record<never, never>> extends Injectable, Disposable {
     readonly outputs: O;
     readonly state: PassState;
     readonly layers: number;

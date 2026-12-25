@@ -174,7 +174,7 @@ describe('the pipelines a pass builds', () => {
         return d.f32(0.25);
       },
     });
-    expect(tgpu.resolve([own])).toContain('raised(deep, 3.0517578125e-5f, 2f)');
+    expect(tgpu.resolve([own])).toContain('raised(own, 3.0517578125e-5f, 2f)');
     expect(lastBuilt(root)(own).depthStencil).toMatchObject({
       depthBias: 2,
       depthBiasSlopeScale: 2,
