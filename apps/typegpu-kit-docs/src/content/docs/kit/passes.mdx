@@ -74,6 +74,8 @@ scene.record(frame, drawn);
 
 <a id="drawing-into-your-own-texture"></a>
 
+{/* words: render pass, scene, draw order */}
+
 ## Setting up a pass
 
 `passes.create(root, plan)` takes what the pass draws into and the camera it looks through:
@@ -262,6 +264,8 @@ const skyDrawn = scene.instead(scene.outputs.motion, still).add(sky);
 </Deep>
 
 <Deep title="Compound drawings and pipelines of your own" id="compound-drawings" tag="internals">
+
+{/* words: custom shader, own vertex and fragment functions, own pipeline */}
 
 A `passes.Compound` builds several pipelines in `build(into)` and returns a `passes.Built` that draws them in order, freeing what it allocated when destroyed.
 

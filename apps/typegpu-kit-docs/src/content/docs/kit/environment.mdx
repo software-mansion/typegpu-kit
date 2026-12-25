@@ -47,6 +47,8 @@ scene.record(frame, [behind]); // after the scene's opaque drawings
 
 `sky.ambient`, carrying its own fills, replaces the lighting's sky gradient with diffuse light and reflections at each material's roughness.
 
+{/* words: image-based lighting, IBL, HDRI, skybox, reflections, sky */}
+
 ## Daylight
 
 `environment.daylight` scatters the lighting's sun through air and ozone: blue by day, bright at the horizon, red at sunset. The lighting's sky gradient adds to it and alone remains at night, so keep `skyTop` and `skyBottom` dark.
@@ -60,6 +62,8 @@ scene.record(frame, [behind]); // after the scene's opaque drawings
 </Rules>
 
 ## Custom environments
+
+{/* words: HDRI, panorama, equirectangular, cubemap */}
 
 `sky.add(source)` takes an equirectangular panorama, such as an [`.hdr`](/kit/images/#hdr-images) with +Y up, centre +X and left quarter −Z as Blender writes it, a 6-layer cube map in WebGPU order, or a `'use gpu'` function from a direction to its light. Add every source while loading, then bake one:
 

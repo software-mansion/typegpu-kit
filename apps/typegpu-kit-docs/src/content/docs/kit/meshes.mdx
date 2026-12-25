@@ -37,6 +37,8 @@ const ball = pool.add(meshes.sphere(), encoder);
 encoder.submit();
 ```
 
+{/* words: geometry, box, sphere, plane, primitive */}
+
 ## Shapes
 
 Each shape is centred at the origin. Each vertex is a `meshes.Vertex` with `position`, an outward `normal` and `uv` coordinates.
@@ -174,6 +176,8 @@ A sprite is a square facing the camera. Read a 2 × 2 `plane` through `position.
 </Deep>
 
 <Deep title="Refilling a mesh in place" id="refilling-a-mesh" tag="customizing">
+
+{/* words: dynamic mesh, terrain chunk, voxel, change the triangles */}
 
 `pool.refill(mesh, shape, frame)` bakes new triangles over a mesh you added as a shape, for geometry that changes while the program runs, such as an edited terrain chunk. The mesh keeps its index and ranges, so every instance and renderer of it draws the new shape.
 

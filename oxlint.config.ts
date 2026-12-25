@@ -48,6 +48,7 @@ export default defineConfig({
       // The examples are the kit's checks, read line by line, and run on React Native too, as
       // do the pull and the app that hosts them there.
       files: [
+        'packages/typegpu-kit-examples/programs/**',
         'packages/typegpu-kit-examples/src/**',
         'packages/typegpu-kit-pull/src/**',
         'apps/typegpu-kit-docs/src/examples/**',

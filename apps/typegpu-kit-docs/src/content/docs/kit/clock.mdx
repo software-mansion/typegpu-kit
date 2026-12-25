@@ -33,6 +33,8 @@ if (giCadence.due(frame.dt)) gi.step(pass, giCadence.dt);
 pass.end();
 ```
 
+{/* words: timestep, physics rate, delta time */}
+
 ## Fixed step
 
 <Rules>
@@ -107,6 +109,8 @@ Values that change between one algorithm's passes belong in its module: the [jum
 
 ## Easing towards a goal
 
+{/* words: lerp, smooth, damping, tween */}
+
 A fixed fraction a frame moves faster at 144 Hz than at 60 Hz. `clock.ease(dt, rate)` returns `1 - Math.exp(-dt * rate)`, closing the gap at the same pace at any rate, as [cameras](/kit/cameras/#goal-and-update) do:
 
 ```ts twoslash
@@ -122,6 +126,8 @@ follow += (goal - follow) * clock.ease(frame.dt, 8);
 ```
 
 ## Springs
+
+{/* words: spring, bounce, overshoot, tween */}
 
 A spring has speed of its own, so it overshoots and settles; knock it through its `velocity`. `clock.spring` solves each step exactly, stable at any rate and through long frames. `damping` of `2 * Math.sqrt(stiffness)` settles fastest without bouncing. A vector spring moves the `value` you pass in place, without allocating, and setting `value` jumps while keeping `velocity`.
 

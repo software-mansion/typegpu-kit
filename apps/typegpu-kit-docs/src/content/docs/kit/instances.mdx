@@ -52,6 +52,8 @@ scene.record(frame, drawn);
 
 `pool` is a [mesh pool](/kit/meshes/#mesh-pool) holding the shared geometry, and `scene` a [pass description](/kit/passes/). [A finished look for model scenes](/recipes/lit-models/) draws one set of glTF models with shadows, ambient occlusion, TAA and bloom.
 
+{/* words: instancing, many objects, draw calls, entities */}
+
 ## Rows
 
 `things.add(mesh, values)` returns an id. Every value is optional:
@@ -80,6 +82,8 @@ Call `things.flush()` once a frame, then record the passes that draw the set, sh
 - `drawn.destroy()` removes a drawing, and `things.destroy()` frees the set.
 
 ### Culling
+
+{/* words: frustum culling, visibility, off-screen objects */}
 
 With `cull: true`, each pass draws only what its camera may see: the scene through `view`, the [shadow](/kit/lighting/#shadows) through the sun. Record `renderer.cull(pass)` after `things.flush()`, before the shadow and scene passes:
 
@@ -133,6 +137,8 @@ A kind can also bend the mesh, place rows from your own data, cut holes or carry
 ## Going deeper
 
 <Deep title="What a kind can replace" tag="customizing">
+
+{/* words: vertex displacement, dissolve, per-instance material, custom attributes */}
 
 The fish tank's fish keep velocity, beat their tails and have pale bellies:
 
@@ -243,6 +249,8 @@ The renderer supplies an `instances.Corner` per vertex and an `instances.Lit` pe
 
 <Deep title="Less detail with distance (`from`, `to`, `fade`)" id="by-distance" tag="customizing">
 
+{/* words: LOD, level of detail, simpler meshes far away */}
+
 <ByDistance />
 
 A culling renderer with `from` and `to` draws instances from `from` up to `to` metres from `eye`. Split a set between renderers, or near meshes and distant [impostors](/kit/impostors/) between sets:
@@ -278,6 +286,8 @@ const casts = renderers.map((renderer) => light.shadow.add(renderer));
 </Deep>
 
 <Deep title="Transparency" tag="rendering">
+
+{/* words: glass, see-through, transparent, alpha blending, window */}
 
 With `blend: 'translucent'`, instances draw [translucent](/kit/passes/#translucent-drawings) from premultiplied colour and opacity, blended in draw order, with no depth writes or shadows, into descriptions with colour only. Keep blended objects in a separate set drawn after the opaque ones.
 
@@ -323,6 +333,8 @@ In shaders, `instances.rotate(q, v)` rotates `v` by a unit quaternion and `insta
 </Deep>
 
 <Deep title="Rows driven by your kernels" tag="customizing">
+
+{/* words: compute shader, kernel, transforms moved on the GPU */}
 
 #### Moved by your kernels
 

@@ -2,11 +2,11 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { dirname, join, posix } from 'node:path';
 import { moved } from '../build/moved.ts';
 import { buildIndex, rowsOf } from '../components/site/nav.ts';
+import { cardMarkdown, sentence } from './card.ts';
 import { moduleById, type ModuleContract } from './contract.ts';
 import { extractContracts, repoRoot } from './extract.ts';
-import { cardOf, factMarkdown, importOf, kinds, optionsMarkdown, type FactKey } from './facets.ts';
 import { convertPage, frontmatterOf, modulesOf, relink } from './markdown.ts';
-import { textOf } from './signature.ts';
+import { relinked, splitPages } from './split.ts';
 
 /** The kit's guide for coding agents, an Agent Skill that TanStack Intent finds by the package's keyword. */
 export const skillFile = join(repoRoot, 'packages/typegpu-kit/skills/typegpu-kit/SKILL.md');
@@ -14,6 +14,9 @@ export const skillFile = join(repoRoot, 'packages/typegpu-kit/skills/typegpu-kit
 export const docsDir = join(repoRoot, 'packages/typegpu-kit/docs');
 export const pagesDir = join(repoRoot, 'apps/typegpu-kit-docs/src/content/docs');
 export const examplesDir = join(repoRoot, 'packages/typegpu-kit-examples/src');
+/** Whole programs, one a task, and the starter scenes of `npm create @typegpu/kit`. */
+export const programsDir = join(repoRoot, 'packages/typegpu-kit-examples/programs');
+const startersDir = join(repoRoot, 'packages/typegpu-create-kit/scenes');
 /** The site's figures. A folder named for a recipe holds the files that recipe shows. */
 export const vizDir = join(repoRoot, 'apps/typegpu-kit-docs/src/components/viz');
 /** Project setup, whose setup between its BEGIN:setup and END:setup comments names the patches. */
@@ -23,178 +26,23 @@ export const setupPage = join(pagesDir, 'setup.mdx');
 export const kitVersion = (): string =>
   JSON.parse(readFileSync(join(repoRoot, 'packages/typegpu-kit/package.json'), 'utf8')).version;
 
-/** The index of every module in docs/. */
+const site = 'https://docs.swmansion.com/typegpu-kit/';
+
+/** Every module in docs/, a line each: what it is for, its card, its guide and an example. */
 export const modulesFile = 'modules.md';
 
-/** Every module in docs/, a line each: its import, its guide and an example that calls it. */
-export const routesFile = 'routes.md';
+/** A module's card in docs/: `api/taa.md`. */
+export const cardFile = (contract: ModuleContract) => `api/${contract.id.split('/')[1]}.md`;
 
 /** The examples' files that belong to the docs site's host, which runs them, rather than to the kit. */
 export const harnessFiles = ['contract.ts', 'hosts.ts', 'settings.ts', 'ui.ts', 'assets.ts'];
 
-const GLOSSARY = [
-  'Each entry links the import to its page and lists factories, purpose and non-default facts.',
-  `**kind** describes the module. ${(['cpu', 'shader', 'platform', 'tool'] as const).map((kind) => `${kind} means ${kinds[kind]}`).join('; ')}. By default it is a module that ${kinds.module}.`,
-  '**platform** names the supported platform.',
-  '**records** lists recording methods and their compute pass, render pass, encoder or frame arguments. **owns** lists resources, **allocates** says when recording allocates, and **lifecycle** lists compilation and cleanup methods.',
-  "**injects** describes placeholders filled by `inject()`: hooks and a definition's members, one instance per pipeline, piped as `root.pipe(x.inject())`. An instance's members carry their fill, so one pipeline reads several instances.",
-  '**needs** names module arguments. **reads** names modules whose fills the calling pipeline needs. **requires** names device features. **submits** declares independent submissions.',
-  "Exports follow the factories. Each options type lists its fields, with `?` marking optional fields. A field that takes a `'use gpu'` function, which runs in a shader, says so; other functions run on the CPU.",
-  'The entry ends with its source file and examples. Example source is in `examples/<key>/`, and `examples/README.md` says how to run one.',
-].join(' ');
-
-/** Facts the line leaves to other places: the table of bindings, and the examples at its end. */
-const elsewhere = new Set<FactKey>(['binds', 'usedBy']);
-
-const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
-
 /**
- * A module's line in modules.md, and the head of its card on a page: everything its contract says.
- * `listed` leaves out the options' fields, which the card lists after it.
+ * docs/modules.md: a line per module with what it is for, its card, its section in `sections` and,
+ * when an example calls it, the first of those the `skill` or their use picks. `example` links one,
+ * as a page does.
  */
-export function lineOf(
-  contract: ModuleContract,
-  contracts: readonly ModuleContract[],
-  page?: string,
-  listed = false,
-) {
-  const card = cardOf(contract, contracts);
-  const { lines, rest } = card.signature;
-  const signatures = [...lines.map(textOf), ...rest].map((text) => `\`${text}\``).join(', ');
-  // The docs site's host doesn't ship in docs/
-  const shown = contract.usedBy.filter((key) => !key.startsWith('hosts/'));
-  const examples = shown.length > 0 ? `; ${shown.join(', ')}` : '';
-  const imported = `\`${importOf(contract)}\``;
-
-  return [
-    `${page ? `[${imported}](${page})` : imported}:`,
-    signatures ? `${signatures}.` : undefined,
-    sentence(contract.summary),
-    ...card.facts.filter((fact) => !elsewhere.has(fact.key)).map(factMarkdown),
-    listed ? undefined : optionsMarkdown(card.options),
-    `\`${contract.file}\`${examples}.`,
-  ]
-    .filter(Boolean)
-    .join(' ');
-}
-
-/** Code in backticks, double ones around code that holds one. */
-const ticked = (text: string) => (text.includes('`') ? `\`\` ${text} \`\`` : `\`${text}\``);
-
-/** A field or member as a list item: its type or signature, its doc and its default. */
-const item = (head: string, doc?: string, fallback?: string) => {
-  const words = [doc && sentence(doc), fallback && `Default ${sentence(fallback)}`];
-  return `- ${[ticked(head), ...words].filter(Boolean).join(' ')}`;
-};
-
-/** A field or value with its type. */
-const typed = (name: string, optional: boolean | undefined, type: string) =>
-  `${name}${optional ? '?' : ''}: ${type}`;
-
-/**
- * Each options type and each handle of a module as its card on a page lists them: a line per field
- * or member, with its type or signature, its doc and its default.
- */
-export function listingsOf(contract: ModuleContract) {
-  return [
-    ...contract.options.map((table) => {
-      const field = table.parameter.includes('.') ? ` as ${ticked(table.parameter)}` : '';
-      return [
-        `${ticked(table.name)}, taken by ${table.takenBy.map(ticked).join(', ')}${field}:`,
-        ...table.fields.map((each) =>
-          item(
-            typed(each.name, each.optional, each.type),
-            each.gpu ? `A \`'use gpu'\` function. ${each.doc ?? ''}`.trim() : each.doc,
-            each.default,
-          ),
-        ),
-      ].join('\n');
-    }),
-    ...contract.structs.map((struct) =>
-      [
-        `${ticked(struct.name)}, a schema:`,
-        ...struct.fields.map((each) => item(typed(each.name, false, each.type), each.doc)),
-      ].join('\n'),
-    ),
-    ...contract.handles.map((handle) =>
-      [
-        `${ticked(handle.name)}, from ${handle.from.map(ticked).join(', ')}:`,
-        ...handle.members.map((each) =>
-          item(each.signature ?? typed(each.name, each.optional, each.type!), each.doc),
-        ),
-      ].join('\n'),
-    ),
-  ];
-}
-
-/** A module's card on a page: its line, then its options types and handles. */
-export const cardMarkdown = (contract: ModuleContract, contracts: readonly ModuleContract[]) =>
-  [lineOf(contract, contracts, undefined, true), ...listingsOf(contract)].join('\n\n');
-
-/**
- * The index: a glossary, then one line per module, under its package. `pages` gives a module's
- * section in docs/, `kit/frames.md#x`, which the line links.
- */
-export function renderIndex(
-  contracts: readonly ModuleContract[],
-  pages: ReadonlyMap<string, string> = new Map(),
-) {
-  const lines = [
-    `- \`${contracts[0]?.package}\``,
-    ...contracts.map((contract) => `  - ${lineOf(contract, contracts, pages.get(contract.id))}`),
-  ];
-
-  return [GLOSSARY, '', ...lines].join('\n');
-}
-
-/**
- * What each module's accessors bind in a stage, a row per `@binds`, for budgeting a stage's 8. Its
- * columns are padded as the formatter pads them.
- */
-export function renderBinds(contracts: readonly ModuleContract[]) {
-  const rows = contracts.flatMap((contract) =>
-    contract.binds.map((each) => [
-      `\`${contract.namespace}\``,
-      String(each.storage),
-      String(each.uniform),
-      sentence(each.note),
-    ]),
-  );
-
-  const head = ['Module', 'Storage', 'Uniform', 'When a shader reads'];
-  const widths = head.map((title, i) =>
-    Math.max(title.length, ...rows.map((row) => row[i].length)),
-  );
-  const line = (cells: readonly string[]) =>
-    `| ${cells.map((cell, i) => cell.padEnd(widths[i])).join(' | ')} |`;
-
-  return [line(head), line(widths.map((width) => '-'.repeat(width))), ...rows.map(line)].join('\n');
-}
-
-/** docs/modules.md: the index, then the table of bindings. */
 export function renderModules(
-  contracts: readonly ModuleContract[],
-  pages: ReadonlyMap<string, string>,
-) {
-  return [
-    '# Modules',
-    '',
-    renderIndex(contracts, pages),
-    '',
-    '## What modules bind',
-    '',
-    "What a stage binds when its shaders read a module's accessors, from the contracts, for budgeting a stage's 8 storage and 12 uniform buffers, the minimum WebGPU guarantees. A buffer counts once however many accessors read it.",
-    '',
-    renderBinds(contracts),
-    '',
-  ].join('\n');
-}
-
-/**
- * docs/routes.md: a line per module with its import, its section in `sections` and, when an example
- * calls it, the first of those the `skill` or their use picks. `example` links one, as a page does.
- */
-export function renderRoutes(
   contracts: readonly ModuleContract[],
   sections: ReadonlyMap<string, string>,
   skill: string,
@@ -204,22 +52,21 @@ export function renderRoutes(
   const picks = skillPicks(skill, contracts);
   const lines = contracts.map((contract) => {
     const [key] = examplesOf(contract, files, picks);
-    const imported = contract.flat
-      ? `import { ${namesOf(contract)} } from '${contract.specifier}'`
-      : importOf(contract);
+    const from = contract.specifier === contract.package ? '' : ` from \`${contract.specifier}\``;
+    const guide = sections.get(contract.id);
     return [
-      `- \`${contract.namespace}\`: \`${imported}\``,
-      `[guide](${sections.get(contract.id) ?? modulesFile})`,
+      `- [\`${contract.namespace}\`](${cardFile(contract)})${from}: ${sentence(contract.summary)}`,
+      ...(guide ? [`[Guide](${guide})`] : []),
       ...(key
-        ? [`[${key}](${relink(`/examples/${key}/`, routesFile, modulesFile, example)})`]
+        ? [`[${key}](${relink(`/examples/${key}/`, modulesFile, modulesFile, example)})`]
         : []),
-    ].join('; ');
+    ].join(' ');
   });
 
   return [
-    '# Routes',
+    '# Modules',
     '',
-    `Each module's import, its guide and an example that calls it. [${modulesFile}](${modulesFile}) adds factories, options and facts.`,
+    `Each module links its card: its calls, options and members, and what it binds in a stage. Import it from \`${contracts[0]?.package}\` unless its line says otherwise.`,
     '',
     ...lines,
     '',
@@ -275,6 +122,29 @@ export function recipeFiles(pages = pageFiles(), dir = vizDir) {
   return files;
 }
 
+/** What each starter scene is, by its name in docs/programs/, and its folder in the starter. */
+const starters = {
+  'full-screen-shader': ['shader', 'One fragment shader over the whole screen, as on Shadertoy.'],
+  'lit-box': ['lit', 'A lit mesh on a floor with a sun shadow: the smallest 3D scene.'],
+  swirl: ['simulation', 'Particles stepped by a compute shader at a fixed rate.'],
+  finished: [
+    'finished',
+    'An HDR scene with a shadow, bloom and the final pass: the frame to grow.',
+  ],
+} as const;
+
+/** Every whole program, by path from docs/: `programs/click-to-select.ts`. */
+export function programFiles() {
+  const files = new Map<string, string>();
+  for (const [name, [folder, line]] of Object.entries(starters)) {
+    const scene = readFileSync(join(startersDir, folder, 'scene.ts'), 'utf8');
+    files.set(`programs/${name}.ts`, `// ${line}\n${scene}`);
+  }
+  for (const file of readdirSync(programsDir).toSorted())
+    files.set(`programs/${file}`, readFileSync(join(programsDir, file), 'utf8'));
+  return files;
+}
+
 /** docs/examples/README.md: what an example is, which files are the host's, and how to run one. */
 export function examplesReadme() {
   const harness = harnessFiles.map((file) => `\`${file}\``);
@@ -304,56 +174,89 @@ export interface Docs {
   readonly sections: ReadonlyMap<string, string>;
 }
 
+/** Pages read from start to end, which stay in one file. */
+const whole = (path: string) => /^(tutorials\/|migrating-to-)/.test(path);
+
 /**
- * The pages as Markdown, modules.md and routes.md, in memory, as docs/ and the site serve them.
- * `example` gives an example's file from its slug where a page links it, by default its folder.
+ * The pages as Markdown, long ones in parts, each module's card and modules.md, in memory, as docs/
+ * and the site serve them. `example` gives an example's file from its slug where a page links it, by
+ * default its folder.
  */
 export function renderPages(
   contracts: readonly ModuleContract[],
   example?: (slug: string) => string,
 ): Docs {
-  const files = new Map<string, string>();
-  const sections = new Map<string, string>();
-
+  const pages = new Map<string, string>();
+  const shown = new Map<string, string>();
   for (const { id, file } of pageFiles()) {
     const page = convertPage(id, readFileSync(file, 'utf8'), {
-      module: (each) => cardMarkdown(moduleById(contracts, each), contracts),
+      card: (each) => cardFile(moduleById(contracts, each)),
       index: modulesFile,
       example,
     });
-    files.set(page.path, id === 'index' ? routed(page.text) : page.text);
-    for (const [each, anchor] of page.modules) {
-      sections.set(each, `${page.path}${anchor ? `#${anchor}` : ''}`);
-    }
+    pages.set(page.path, page.text);
+    for (const [each, anchor] of page.modules)
+      shown.set(each, `${page.path}${anchor ? `#${anchor}` : ''}`);
   }
+
+  const { files: split, placeOf } = splitPages(pages, whole);
+  const files = new Map(split);
+  const sections = new Map([...shown].map(([each, place]) => [each, placeOf(place)]));
 
   // A page that moved keeps its Markdown address, as a pointer to where its content is
   for (const [from, to] of Object.entries(moved)) {
     const [page = '', anchor] = to.split('#');
-    const target = `${page.replace(/\/$/, '')}.md${anchor ? `#${anchor}` : ''}`;
+    const target = placeOf(`${page.replace(/\/$/, '')}.md${anchor ? `#${anchor}` : ''}`);
     const href = posix.relative(posix.dirname(from), target);
     files.set(`${from}.md`, `# Moved\n\nThis page is at [${target}](${href}).\n`);
   }
 
-  files.set(modulesFile, renderModules(contracts, sections));
-  files.set(
-    routesFile,
-    renderRoutes(contracts, sections, readFileSync(skillFile, 'utf8'), example),
-  );
+  const skill = readFileSync(skillFile, 'utf8');
+  const code = exampleFiles();
+  const picks = skillPicks(skill, contracts);
+  for (const contract of contracts) {
+    const file = cardFile(contract);
+    const guide = sections.get(contract.id);
+    const users = examplesOf(contract, code, picks).map(
+      (key) => `[${key}](${relink(`/examples/${key}/`, file, modulesFile, example)})`,
+    );
+    const links = [
+      ...(guide ? [`Guide: [${guide}](${posix.relative('api', guide)}).`] : []),
+      ...(users.length > 0 ? [`Examples: ${users.join(', ')}.`] : []),
+      `Source: \`${contract.file}\`.`,
+    ];
+    files.set(file, `${cardMarkdown(contract, contracts, links.join(' '))}\n`);
+  }
+
+  files.set(modulesFile, renderModules(contracts, sections, skill, example));
   return { files, sections };
 }
 
-/** The overview as Markdown, with the way to routes.md before its first section. */
-function routed(text: string) {
-  const route = `[${routesFile}](${routesFile}) gives each module's import, guide and an example on one line.`;
-  const at = text.search(/^## /m);
-  return at < 0 ? `${text}\n${route}\n` : `${text.slice(0, at)}${route}\n\n${text.slice(at)}`;
-}
+const idOf = (path: string) => path.replace(/\.md$/, '');
 
-/** docs/, in memory: the pages, modules.md, routes.md, the examples and the recipes' files. */
+/** Pages for people learning the kit, which docs/ links on the site rather than ship. */
+const siteOnly = (id: string) =>
+  /^(tutorials|getting-started|how-to-read|starter-scenes)(\/|$)/.test(id);
+
+/**
+ * docs/, in memory: the pages, the cards, modules.md, the programs, the examples and the recipes'
+ * files.
+ */
 export function renderDocs(contracts: readonly ModuleContract[]): Docs {
   const { files, sections } = renderPages(contracts);
-  const all = new Map(files);
+  const all = new Map(
+    [...files]
+      .filter(([path]) => !siteOnly(idOf(path)))
+      .map(([path, text]) => [
+        path,
+        relinked(text, (href) => {
+          const [target = '', anchor] = href.split('#');
+          const id = idOf(posix.join(posix.dirname(path), target));
+          return siteOnly(id) ? `${site}${id}/${anchor ? `#${anchor}` : ''}` : href;
+        }),
+      ]),
+  );
+  for (const [path, text] of programFiles()) all.set(path, text);
   for (const [path, text] of exampleFiles()) all.set(path, text);
   for (const [path, text] of recipeFiles()) all.set(path, text);
   all.set('examples/README.md', examplesReadme());
@@ -368,21 +271,29 @@ function namesOf(contract: ModuleContract) {
   return names.length > 0 ? names.join(', ') : contract.namespace;
 }
 
+/** The files of docs/ the skill names, as `kit/finish.md` or `examples/forest/`. */
+export const pathsOf = (skill: string) => [
+  ...new Set(
+    [...skill.matchAll(/`((?:api|concepts|examples|kit|programs|recipes|setup)\/[^`]*)`/g)].map(
+      ([, path]) => path!,
+    ),
+  ),
+];
+
 /**
- * Each link to an example in the skill's own words, with the names its sentence puts in code
- * before it, since the link before: `ao` for robot-arm in "Creases: `ao`; [robot-arm](…)".
+ * Each example the skill names, with the names its sentence puts in code before it, since the
+ * example before: `ao` for robot-arm in "Creases: `ao`; `examples/robot-arm/`".
  */
 export function exampleLinks(skill: string) {
   const links: { href: string; names: string[] }[] = [];
-  const parts = skill.split('\n').flatMap((line) => line.split(/(?<=\.) /));
+  const parts = skill.split('\n').flatMap((line) => line.split(/(?<=\.`?) /));
   for (const part of parts) {
-    let from = 0;
-    for (const match of part.matchAll(/\]\((\.\.\/\.\.\/docs\/examples\/[^)]+)\)/g)) {
-      const names = [...part.slice(from, match.index).matchAll(/`([^`]+)`/g)].flatMap(
-        ([, code]) => code!.match(/\b[a-zA-Z]\w*/g) ?? [],
-      );
-      links.push({ href: match[1], names });
-      from = match.index + match[0].length;
+    let names: string[] = [];
+    for (const [, code] of part.matchAll(/`([^`]+)`/g)) {
+      if (code!.startsWith('examples/')) {
+        links.push({ href: code!, names });
+        names = [];
+      } else if (!code!.endsWith('.md')) names.push(...(code!.match(/\b[a-zA-Z]\w*/g) ?? []));
     }
   }
   return links;
@@ -393,7 +304,7 @@ function skillPicks(skill: string, contracts: readonly ModuleContract[]) {
   const known = new Set(contracts.filter((each) => !each.flat).map((each) => each.namespace));
   const picks = new Map<string, string[]>();
   for (const { href, names } of exampleLinks(skill)) {
-    const key = href.match(/docs\/examples\/([\w-]+)\//)?.[1];
+    const key = href.match(/^examples\/([\w-]+)\//)?.[1];
     if (!key) continue;
     for (const name of names.filter((each) => known.has(each))) {
       picks.set(name, [...new Set([...(picks.get(name) ?? []), key])]);
@@ -561,7 +472,7 @@ export function renderLlms(
     '',
     `These pages describe \`@typegpu/kit\` ${version}. ${installed}`,
     '',
-    `Every page is served as Markdown at its address with \`.md\` in place of the trailing slash. [${modulesFile}](${href(modulesFile)}) lists every module with its import, factories, options and bindings. [${routesFile}](${href(routesFile)}) is the short way in: each module's import, guide and an example on one line.`,
+    `Every page is served as Markdown at its address with \`.md\` in place of the trailing slash. [${modulesFile}](${href(modulesFile)}) says what each module is for, and links its card with every option and member, its guide and an example. A long page lists its parts, a file each.`,
     ...groups.flatMap((group) => ['', `## ${group.label}`, '', ...group.pages.map(line)]),
     '',
   ].join('\n');

@@ -51,6 +51,8 @@ enemies.remove(id);
 
 </Rules>
 
+{/* words: entities, ECS, structs of data, storage buffer rows */}
+
 ## Borrowed rows
 
 If you already store a definition's fields on the GPU, `table.view(def, buffers)` gives `table.Rows` over your buffers while they live. A `table.Live` describes sparse slots to test before use; a `table.List` gives dense indices, `i < list.count()`, mapped back with `list.slot(i)`. Both carry a capacity, so consumers size buffers before the first frame.

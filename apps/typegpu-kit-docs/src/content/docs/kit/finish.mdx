@@ -50,7 +50,11 @@ final.record(frame, surface.view(frame));
 
 Add [FXAA](/kit/post/#fxaa), [TAA](/kit/taa/) or [depth of field](/kit/dof/) around it. To draw a HUD into the same pass, open it yourself and call `final.draw(pass)`.
 
+{/* words: post-processing, tone mapping, last pass */}
+
 ## Tone curves
+
+{/* words: tone mapping, ACES, AgX, filmic, Khronos neutral */}
 
 <Module id="kit/tone" />
 
@@ -67,6 +71,8 @@ Add [FXAA](/kit/post/#fxaa), [TAA](/kit/taa/) or [depth of field](/kit/dof/) aro
 Any curve from `@typegpu/color`, such as `hable`, fits `tone` too.
 
 ## Bloom
+
+{/* words: glow, emissive */}
 
 <Module id="kit/bloom" />
 
@@ -98,6 +104,8 @@ The first four belong to the final pass, the last three to bloom, so one object 
 
 ## Grading
 
+{/* words: colour grading, LUT, vignette, film grain, tint */}
+
 `grade(color, uv)` runs on display-range colour after the tone curve and before the vignette. This one cools the shadows:
 
 ```ts twoslash
@@ -120,6 +128,8 @@ const final = finish.create(root, { format: 'bgra8unorm', source: screen.hdr, gr
 ## Going deeper
 
 <Deep title="Adapting exposure" tag="rendering">
+
+{/* words: auto exposure, eye adaptation, brightness */}
 
 `finish.exposure` meters the picture each frame and eases exposure on the GPU, as an eye adapts:
 

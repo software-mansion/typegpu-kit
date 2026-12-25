@@ -41,6 +41,8 @@ const barkAt = (uv: d.v2f) => {
 
 `create` makes the texture at the image's size, writes it and generates its mips; `bark.destroy()` frees it. A sampler needs no destroy.
 
+{/* words: texture, load an image, PNG, JPEG */}
+
 ## Colour or data
 
 An 8-bit image holds colour, shown in sRGB, or data such as normals or roughness. Colour goes into `rgba8unorm-srgb`, which samples as linear light; data into `rgba8unorm` with `color: 'linear'`, which samples the bytes as they are:
@@ -58,6 +60,8 @@ const sharp = images.create(root, icon, { mips: false });
 
 ## HDR images
 
+{/* words: HDRI, skybox, .hdr, RGBE */}
+
 A Radiance `.hdr` file holds light brighter than white, such as a sky panorama that an [environment](/kit/environment/) bakes into light. `images.decodeHdr(bytes)`, or `decode` with MIME type `images.HDR`, decodes it into half floats, and `create` stores them in `rgba16float`. Values clamp at 65 504, below a photographed sun. The decoder reads flat and run-length RGBE rows from the top, as Poly Haven writes them, and throws for other orientations and XYZE.
 
 ## Packed HDR
@@ -66,9 +70,13 @@ Some HDR files store light in 8-bit channels, such as RGBM's `rgb × a × range`
 
 ## Arrays and cube maps
 
+{/* words: cubemap, skybox faces, texture array */}
+
 `images.array(root, pictures)` makes a 2D array, one image per layer, sampled through `d.texture2dArray(d.f32)` with the layer index. `images.cube(root, faces)` makes a cube map from six square faces in WebGPU's order, +x, −x, +y, −y, +z, −z, sampled through `d.textureCube(d.f32)` with a direction.
 
 ## Samplers
+
+{/* words: tiling, repeat, wrap, anisotropy */}
 
 `images.sampler(root, options)` filters linearly across mips and repeats past the edge. `wrap` takes WebGPU's address modes; `anisotropy`, up to 16, sharpens grazing surfaces, and needs linear filtering.
 

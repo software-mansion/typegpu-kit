@@ -43,7 +43,8 @@ Order sections by **how many programs need them**, from the 99% path down to spe
 2. **Core tier** (at most ~250 words): open with the live figure (if any), one sentence on what you get, one clause of design rationale where it helps, an optional folded `<Bridge>` ("In other libraries") to ground the concept before the code, and the smallest `ts twoslash` usage block (10 to 20 visible lines, setup above `// ---cut---`).
 3. **Common tier**: the options, patterns and per-frame calls most programs meet, ordered by how many programs need them. Keep lists to at most five items and bullets to at most 25 words.
 4. **Deep tier**: wrap specialist customization (the 0.01% paths), `<Rules>` blocks, Memory, Errors and Limits in `<Deep title="…">`. `<Deep>` renders collapsed on the site so newcomers can stop early, stays expanded in the `.md` export and package docs for coding agents, preserves its headings and anchors, and opens automatically when a link or search result lands inside it.
-5. Use `## Limits` (or a `<Deep title="Limits">` section) only for constraints a reader must design around. Omit coverage notes, dated findings and project history. Delete the section if nothing remains.
+5. **Words**: under the heading a search should land on, add `{/* words: glass, see-through, alpha blending */}` with what people coming from other engines call it. It shows only in the Markdown that agents search. Leave out words the text already has.
+6. Use `## Limits` (or a `<Deep title="Limits">` section) only for constraints a reader must design around. Omit coverage notes, dated findings and project history. Delete the section if nothing remains.
 
 ## The module header
 

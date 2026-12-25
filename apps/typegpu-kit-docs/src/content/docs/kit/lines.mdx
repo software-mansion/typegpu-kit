@@ -46,6 +46,8 @@ canvas.record(frame, drawn); // each frame
 - A set's options fix its [pass description](/kit/passes/) pipeline, so other joins, caps, units or blending need another set.
 - `paths.shown` limits the draw to lines below it, so a `capacity` sized for the most lines costs nothing past it.
 
+{/* words: thick line, wire, cable, curve, outline, path */}
+
 ## Points from kernels
 
 A kernel writes points with `setPoint(line, i, point)` and counts with `setCount(line, count)`, filling `along`, the distance from the first point that `write` computes, or leaving it 0. The [survey model](/examples/survey-model/) traces 41 contour rings this way. Record it before the pass that draws the set; `pointAt(line, i)` and `held(line)` read the set in other shaders.

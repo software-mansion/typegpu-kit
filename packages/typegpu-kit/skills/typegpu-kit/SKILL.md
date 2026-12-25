@@ -8,127 +8,116 @@ metadata:
 
 # Building on TypeGPU Kit
 
-Read this file before writing GPU code and after compaction. Before each feature, read [Find it before you build it](#find-it-before-you-build-it). Links are relative to this file.
+Read this file before writing GPU code and after compaction. Paths here start at the kit's docs, `../../docs/` from this file. Read in this order and stop when you can write the code:
 
-- Docs: Markdown in [docs](../../docs/index.md). Open each module's page under `../../docs/kit/` before using it; its card lists every option and member. [modules.md](../../docs/modules.md) gives each module's import, factories, options, ownership, recording methods and bindings; search it before the kit's source. Each declaration in `dist/` opens with its page and examples.
-- Examples: [docs/examples](../../docs/examples/README.md) holds every example's source; each exports `createScene` for a host. The harness files its README names are the docs site's, not kit API. Copy an example's modules, frame and file layout, not its look: each picks techniques for its own scene. Before calling a look done, compare it with [the finished look](../../docs/recipes/lit-models.md) and try each stage it adds.
-- TypeGPU itself: the `typegpu` skill, at `node_modules/typegpu/skills/typegpu/SKILL.md` in the project. It ships with TypeGPU and matches the installed version.
-- Versions: [Versions](../../docs/setup.md#versions). On 0.x, patches are non-breaking and minors may change any API.
+1. The whole program nearest your task, in `programs/`. Each is one file under 150 lines, tested, that exports `createScene` for a host. Copy it and change it.
+2. The index line for each feature you add, and the part of the guide it names. A guide page lists its parts, a file each.
+3. The module's card, `api/instances.md`: every option, member and default, as TypeScript, with what it records and binds. `modules.md` lists them all.
+4. An example, `examples/`, for technique at full size. Copy its modules and frame, not its look.
+
+Search `docs/` for a word you know from elsewhere, such as skybox or raycast, before the kit's source. TypeGPU itself: the `typegpu` skill, `node_modules/typegpu/skills/typegpu/SKILL.md`. On 0.x, patches are non-breaking and minors may change any API.
 
 ## Find it before you build it
 
-Look up each feature here before writing it. Each line names its modules and a file to start from.
-
+- Programs
+  - A full-screen shader: `programs/full-screen-shader.ts`. A lit mesh with a sun shadow: `programs/lit-box.ts`.
+  - The frame to grow, HDR with shadow, bloom and `finish`: `programs/finished.ts`. With occlusion and TAA too: `recipes/lit-models/look.ts`.
+  - Click, hover or raycast to select an object: `programs/click-to-select.ts`.
+  - A glTF character, skeletal animation clips and their crossfade: `programs/character.ts`.
+  - A first-person (FPS) or other camera the program steers: `programs/first-person.ts`.
+  - A HUD score in the corner of the screen, a name label (billboard) over each thing: `programs/labels-and-hud.ts`.
+  - Glass and transparent things, an HDRI or baked sky as skybox and light: `programs/glass-and-sky.ts`.
+  - A spot light with a cone, a moving lamp, their shadows, night: `programs/lamps-at-night.ts`.
+  - Meshes moved by a compute shader that reads its neighbours (boids, crowd): `programs/flock.ts`.
+  - Particles that swirl: `programs/swirl.ts`. Bursts of sparks that bounce and leave trails: `programs/sparks.ts`.
+  - A colour grade, vignette and a PNG screenshot of the frame: `programs/grade-and-screenshot.ts`.
 - Start
-  - A project, a scene on a page: [set up a project](../../docs/setup.md#setting-up-a-project), [host a scene](../../docs/kit/web.md#hosting).
-  - A scene on React Native: `useScene`, or `host` without React. For a callback result, pass a worklet or use `on: 'js'`; [on React Native](../../docs/kit/native.md#hosting-a-scene).
-  - GPU work on a React Native worker, and values between runtimes: `runtimes`; [the runtime pieces](../../docs/kit/runtimes.md).
-  - A host of your own: `hosting`; [a host of your own](../../docs/kit/web.md#a-host-of-your-own).
-  - A submitted or discarded encoder: `frame.onSettle`; a completed tick, even idle: `frame.afterSubmit`; [after the submit](../../docs/kit/frames.md#after-the-submit).
-  - Recording into an encoder you own without `frames.create`: `frames.manual()`; [an encoder you own](../../docs/kit/frames.md#an-encoder-you-own).
-  - A frame-rate cap, such as a 30/60/max setting: `maxRate` on `frames.animate` or a host; [running the loop](../../docs/kit/frames.md#running-the-loop).
+  - A project: `setup/setting-up-a-project.md`. A scene on a page: `web.host`; `kit/web/hosting.md`.
+  - A scene in a React Native component: `useScene`, or `host` without React; `kit/native/hosting-a-scene.md`. For a callback result, pass a worklet or use `on: 'js'`.
+  - GPU work on a React Native worker, values between runtimes: `runtimes`; `kit/runtimes.md`.
+  - A host of your own: `hosting`; `kit/web/a-host-of-your-own.md`.
+  - Work after the submit: `frame.onSettle` for a submitted or discarded encoder, `frame.afterSubmit` for a completed one; `kit/frames/after-the-submit.md`.
+  - An encoder you own, without `frames.create`: `frames.manual()`; `kit/frames/an-encoder-you-own.md`.
+  - Pause, step, or cap the frame rate with `maxRate` on `frames.animate` or a host: `kit/frames/running-the-loop.md`.
 - Look
-  - Many models, finished: shadows, occlusion, TAA and bloom in one file to copy, [look.ts](../../docs/recipes/lit-models/look.ts), which [the finished look](../../docs/recipes/lit-models.md) explains.
-  - Sun shadows: `lighting` with `shadow` or `lighting.sunShadow`, read through `shading`; lamp shadows: `lighting.pointShadow`; [robot-arm](../../docs/examples/robot-arm/).
-  - A still lamp's shadow layers, kept while no caster near it moves: [`redraw`](../../docs/kit/lighting.md), through `prepare` before culling.
-  - Darker sky light in corners and creases, smooth without TAA (`ao.normal`, `reset()`, `ao.from`): `ao`; [ao](../../docs/kit/ao.md), [robot-arm](../../docs/examples/robot-arm/).
-  - `ao` under an MSAA scene: it reads a single-sampled depth prepass you draw; [dominoes](../../docs/examples/dominoes/).
-  - Smooth edges: `taa`; [survey-model](../../docs/examples/survey-model/).
-  - TAA with packed history, a five-tap clamp, sharpening or an HDR ceiling: [choosing the resolve](../../docs/kit/taa.md#choosing-the-resolve).
-  - TAA trails on newly visible surfaces or particles: `taa` with `disocclusion` or `reactive`, including source alpha; [newly visible surfaces](../../docs/kit/taa.md#newly-visible-surfaces).
-  - Smooth edges for less work: `post.fxaa`; [fxaa](../../docs/kit/post.md#fxaa), [robot-arm](../../docs/examples/robot-arm/).
-  - Glow, tone, colour and `beforeTone`: `bloom`, `tone`, `finish` and its `grade`; [finish](../../docs/kit/finish.md).
-  - Light that adapts to the picture: `finish.exposure`; [adapting exposure](../../docs/kit/finish.md#adapting-exposure).
-  - An effect of your own between them: `post.create` with `post.sample` and `post.texel`; [post](../../docs/kit/post.md).
-  - What surfaces are made of: `materials`, from colours or a model's textures.
-  - Sky, stars, light from the surroundings, pure `environment.sky`: `environment`, `environment.sunShown`; [kinetic](../../docs/examples/kinetic/).
-  - Lamps, headlights, many small lights and custom `lighting.local`: `lighting` points; [night-market](../../docs/examples/night-market/), [dark scenes](../../docs/recipes/dark-scenes.md).
-  - Screens, windows, softboxes and other glowing rectangles, with soft shadows from up to 4: `areaLights` beside `lighting`, on `ao.normal`'s prepass; [area-lights](../../docs/examples/area-lights/).
-  - Pure GPU shading helpers (`octEncode`, `octDecode`, `reconstructWorldPos`, `ggx`): `shading`; [shading](../../docs/kit/shading.md).
-  - A lighting hook for only the renderers that read it: `renderer.pipe((cfg) => cfg.with(shading.fog, fog))`.
-  - Depth of field: `dof`, or `dof.gather` folded into `finish.create` via `beforeTone`; [a single final pass](../../docs/kit/dof.md#a-single-final-pass), [hex-isle](../../docs/examples/hex-isle/).
-  - Water: [fireworks/lake.ts](../../docs/examples/fireworks/lake.ts).
+  - Sun shadows, near and far with `cascades`: `lighting` with `shadow`; `kit/lighting/shadows.md`, `kit/lighting/cascades-fitted-to-the-view.md`.
+  - Lamps from a table and their shadows: `lighting` with `points` and `pointShadow`; `kit/lighting/point-lights.md`, `kit/lighting/point-and-spot-shadows.md`, `examples/night-market/`.
+  - Many small lights: `points.candidates`; `kit/lighting/only-the-lights-that-reach.md`, `recipes/dark-scenes.md`. A still lamp's shadow, kept: `redraw`; `kit/lighting/caching-still-shadows.md`.
+  - Fog that fades distant things, daylight: `lighting` settings and `shading.fog`; `kit/lighting/daylight-fog-and-fixed-options.md`.
+  - Glowing rectangles that light the room, such as screens, windows and neon: `areaLights`; `kit/area-lights.md`, `examples/area-lights/`.
+  - Sky, stars, reflections, light from an `.hdr` file or six images: `environment`; `kit/environment.md`, `examples/kinetic/`.
+  - Dark corners and creases (SSAO): `ao`; `kit/ao.md`, `examples/robot-arm/`. Under MSAA it reads a depth prepass you draw: `examples/dominoes/`.
+  - Smooth edges: MSAA is `samples: 4` in `targets.create`; `taa` for shading too; `kit/taa.md`, `examples/survey-model/`; `post.fxaa` for less work; `kit/post.md`.
+  - Ghost trails behind moving things under `taa`: `disocclusion`, `reactive`; `kit/taa/newly-visible-surfaces.md`.
+  - Glow: `bloom`; `kit/finish/how-bloom-blurs.md`. Tone curves, ACES or AgX: `tone`, `finish`; `kit/finish/tone-curves.md`. A grade: `finish` with `grade`; `kit/finish.md`.
+  - Auto exposure: `finish.exposure`; `kit/finish/adapting-exposure.md`. Depth of field: `dof`; `kit/dof.md`, `examples/hex-isle/`.
+  - A full-screen effect of your own: `post.create`, `post.sample`, `post.texel`; `kit/post.md`.
+  - A surface's colours or a model's textures: `materials`; `kit/lighting/what-a-surface-is-made-of.md`. Your own lighting model, `octEncode`, `ggx`: `shading`; `kit/shading.md`.
+  - A lighting hook for one renderer: `renderer.pipe((cfg) => cfg.with(shading.fog, fog))`; `kit/shading/your-own-shading.md`.
+  - Water: `examples/fireworks/lake.ts`.
 - Things in the scene
-  - Many models with per-object colour or state: `meshPool`, `instances` with a kind, or `instances.from` over `meshPool.source`; [hex-isle/isle.ts](../../docs/examples/hex-isle/isle.ts).
-  - Per-vertex colours or other attributes: read `pool.extra` directly and pass them through `carry`; [mesh pool](../../docs/kit/meshes.md#mesh-pool).
-  - A mesh whose triangles change, such as an edited terrain chunk: `pool.refill`; [refilling a mesh](../../docs/kit/meshes.md#refilling-a-mesh).
-  - An instance hidden: its kind's `visible` hook; freed: `remove`.
-  - Meshes that grow, sway or topple: a kind's `deform`, with `bounds` when culling; [forest/trees.ts](../../docs/examples/forest/trees.ts).
-  - Thousands of objects, most off screen: `renderer({ cull: true })`; [forest](../../docs/examples/forest/).
-  - Distant trees, crowds or props as cards: `impostors` (`@typegpu/kit/impostors`); [impostors](../../docs/kit/impostors.md), [quiver-trees](../../docs/examples/quiver-trees/).
-  - Gaussian splats (SOG v2/v3, PLY, SPZ, `.splat`, `splats.from`, `splats.group`, GPU `edit`/`shade`): `splats` (`@typegpu/kit/splats`); [splats](../../docs/kit/splats.md), [turntable](../../docs/examples/turntable/).
-  - Streamed multi-LOD Gaussian splats (`lod-meta.json`): `splats.readLod`, `splats.stream`; [streaming multi-LOD](../../docs/kit/splats.md#streaming-multi-lod-scenes), [splat-world](../../docs/examples/splat-world/).
-  - A model whose files sit beside it: `gltf.load` (`@typegpu/kit/gltf`); [models in several files](../../docs/kit/gltf.md#models-in-several-files).
-  - People, animals, walking characters, and a joint's place on the CPU or GPU: `poses` (`@typegpu/kit/poses`); [poses](../../docs/kit/poses.md), [night-market/people.ts](../../docs/examples/night-market/people.ts).
-  - An arm that reaches, feet on the ground, inverse kinematics: `poses` with `solve`, `poses.placed` and `poses.place`; [joints of your own](../../docs/kit/poses.md#joints-of-your-own).
-  - Wires, cables, outlines, paths: `lines`; [survey-model/contours.ts](../../docs/examples/survey-model/contours.ts).
-  - Lines, joins and circles in a shader (`@typegpu/kit/geometry`): `polylineVariableWidth`, `lineVariableWidth`, `circle`; [lines](../../docs/kit/lines.md).
-  - Trails: `trails`, or composable `trails.ribbon`; [trails](../../docs/kit/trails.md), [solar-system/comets.ts](../../docs/examples/solar-system/comets.ts).
-  - Smoke, sparks, dust, rain: `particles`, or `particles.pool` with `particles.sprites`; [night-market/rain.ts](../../docs/examples/night-market/rain.ts).
-  - Lit, soft or sorted particles: `shade` piped with `light.inject()`, `soft` or `order`; [particles](../../docs/kit/particles.md).
-  - Labels in the world and CPU text layout: `text` (`text.font`, `text.read`, `text.typesetter`); [star-map/label.ts](../../docs/examples/star-map/label.ts).
-  - A font baked at build time: `bake` from `@typegpu/kit/fontBaker`; [baking a font](../../docs/kit/text.md#baking-a-font).
-  - A mesh or shader of your own: `meshes` (`@typegpu/kit/geometry`) and [passes](../../docs/kit/passes.md).
-  - Native MRT pipelines with `out: pass.out` and `...pass.state`, or `depthTest` with sampled depth: [passes](../../docs/kit/passes.md).
-  - Flat target sets (`screen.hdr`, `hdr.$`, `targets.pair`), shared `bindings` and `images`: [targets](../../docs/kit/targets.md), [bindings](../../docs/kit/bindings.md).
-  - A texture baked from a function of position: `images.baker`; [baker](../../docs/kit/images.md#baker).
-  - A texture's mip levels and conservative odd-edge depth mips: `mipmaps`; [mipmaps](../../docs/kit/images.md#mipmaps).
-  - A camera feed: `video` (`@typegpu/kit/video`); [video](../../docs/kit/video.md), [ember-mirror](../../docs/examples/ember-mirror/).
+  - Many meshes, each with its own colour or state: `meshPool`, `instances`; `kit/instances.md`, `kit/instances/rows.md`, `examples/hex-isle/isle.ts`.
+  - An instance hidden: its kind's `visible`; freed: `remove`. Fields, motion or material of your own per instance, swaying meshes: `instances.define`; `kit/instances/kinds.md`, `examples/forest/trees.ts`.
+  - Instances moved from a compute shader (`transform: 'device'`): `instances`; `kit/instances/rows-driven-by-your-kernels.md`.
+  - Objects outside the camera skipped: `renderer({ cull: true })`; `kit/instances/culling.md`. Simpler meshes with distance (LOD): `renderer({ from, to, fade })`; `kit/instances/by-distance.md`.
+  - Distant trees and crowds as cards: `impostors` (`@typegpu/kit/impostors`); `kit/impostors.md`, `examples/quiver-trees/`.
+  - Triangles that change, such as a terrain chunk: `pool.refill`; `kit/meshes/refilling-a-mesh.md`. Vertex attributes of your own: `pool.extra`; `kit/meshes/extra-vertex-attributes.md`.
+  - A `.glb` or `.gltf` file: `gltf.load` (`@typegpu/kit/gltf`); `kit/gltf.md`. Draco: `gltf.draco`; `kit/gltf/draco-meshes.md`.
+  - Animation layers, a sword in a hand, where a joint is: `poses` (`@typegpu/kit/poses`); `kit/poses.md`, `kit/poses/where-a-joint-is.md`, `examples/night-market/people.ts`.
+  - Feet on uneven ground, an arm that reaches (IK): `poses` with `solve`, `poses.placed`, `poses.place`; `kit/poses/joints-of-your-own.md`.
+  - A Gaussian splat capture: `splats` (`@typegpu/kit/splats`); `kit/splats.md`, `examples/turntable/`. Streamed: `splats.stream`; `kit/splats/streaming-multi-lod-scenes.md`.
+  - Smoke, sparks, dust, rain: `particles`; `kit/particles.md`, `examples/night-market/rain.ts`. Lit, soft or sorted: `kit/particles/lit-by-the-scene.md`.
+  - Ribbons behind moving things: `trails`; `kit/trails.md`, `examples/solar-system/comets.ts`.
+  - Wires, outlines, paths: `lines`; `kit/lines.md`, `examples/survey-model/contours.ts`. In a shader: `lineVariableWidth`, `polylineVariableWidth` (`@typegpu/kit/geometry`).
+  - Text: `text`; `kit/text.md`, `examples/star-map/label.ts`. A font baked from a TTF: `bake` (`@typegpu/kit/fontBaker`); `kit/text/baking-a-font.md`.
+  - A texture from an image file: `images`; `kit/images.md`. Tiling and cube maps: `kit/images/colour-or-data.md`. Baked from a function: `images.baker`; `kit/images/baker.md`. Mip levels: `mipmaps`; `kit/images/mipmaps.md`.
+  - A webcam or video texture: `video` (`@typegpu/kit/video`); `kit/video.md`, `examples/ember-mirror/`.
+  - Your own vertex and fragment functions or pipeline in the scene pass: `passes.drawing`, or `pass.out` with `...pass.state`; `kit/passes/drawings.md`, `kit/passes/compound-drawings.md`.
+  - Render targets that follow the canvas size, in pairs or per level: `targets`; `kit/targets.md`. Resources that are swapped: `bindings`; `kit/bindings.md`.
 - Input
-  - Turn, pan and zoom: `cameras.orbit` and `web.orbitControls`, or `cameras.turn` and `cameras.pan` from any drag.
-  - Custom camera projection or zero-root view: `cameras.define` and `cameras.project`; [a view for a pass](../../docs/kit/cameras.md#a-view-for-a-pass).
-  - Click, hover or exact-shape pick an object: `picker` (`pick`); [picker](../../docs/kit/picker.md), [dominoes/topple.ts](../../docs/examples/dominoes/topple.ts).
-  - Rays through an off-axis or sheared projection: `cameras.custom`, `view.rayAt` and `cameras.rayOf`; [a camera of your own](../../docs/kit/cameras.md#a-camera-of-your-own).
-  - The ground under the pointer: `web.pointer`, then `view.rayAt` and `cameras.hitHeight`.
-  - DOM over a world point: `view.projectAt`, 0 to 1 across the surface, +y down, as `view.rayAt` takes.
+  - Orbit, pan and zoom with the mouse or fingers: `cameras.orbit`, `web.orbitControls`; `kit/cameras/orbit-controls.md`.
+  - A projection of your own, such as orthographic: `cameras.custom`, `cameras.define`; `kit/cameras/a-camera-of-your-own.md`.
+  - The object under the pointer: `picker`; `kit/picker.md`, `examples/dominoes/topple.ts`.
+  - The ground under the pointer: `web.pointer`, `view.rayAt`, `cameras.hitHeight`; `kit/cameras/on-the-cpu.md`. HTML such as a tooltip over a world point: `view.projectAt`.
 - Simulation
-  - Fixed steps and easing: `clock.fixedStep`, `clock.ease`, `clock.spring`; [clock](../../docs/kit/clock.md), [slime-mould](../../docs/examples/slime-mould/).
-  - A sequence over frames: `coroutines` (`@typegpu/kit/coroutines`); [coroutines](../../docs/kit/coroutines.md).
-  - Meshes moved by kernels: `instances`; [dominoes/dominoes.ts](../../docs/examples/dominoes/dominoes.ts).
-  - Rows of your own on the GPU, or borrowed buffers via `table.view`: `table`; [platformer/critters.ts](../../docs/examples/platformer/critters.ts).
-  - Dense GPU scan and append lists (`Draws`, `Dispatches`): `lists`; [lists](../../docs/kit/lists.md).
-  - States, transitions and per-state dispatch lists (`flight.lists`): `machines`; [machines](../../docs/kit/machines.md).
-  - Neighbours, flocks, crowds (`sorted` dispatch list): `grid`; [fishtank/school.ts](../../docs/examples/fishtank/school.ts).
-  - Results and counters on the CPU (`readback.create`, `readback.batch`, `readback.counters`): `readback`; [readback](../../docs/kit/readback.md).
-  - Sums, bounds or packed offsets across a workgroup's invocations: `workgroup`; [workgroup](../../docs/kit/workgroup.md).
-  - Keys sorted with a payload, such as splats back to front: `sorter`; [sorter](../../docs/kit/sorter.md).
-  - An effect you can scrub: compute it from seed and age, as in [scrubbed effects](../../docs/recipes/scrubbed-effects.md).
+  - Physics at a fixed timestep: `clock.fixedStep`; `kit/clock.md`, `examples/slime-mould/`. Easing and springs: `clock.ease`, `clock.spring`; `kit/clock/a-value-per-step.md`.
+  - A cutscene or scripted sequence that waits: `coroutines` (`@typegpu/kit/coroutines`); `kit/coroutines.md`.
+  - Rows of your own on the GPU, or borrowed with `table.view`: `table`; `kit/table.md`, `examples/platformer/critters.ts`.
+  - Lists a kernel fills, drawn or dispatched indirectly: `lists`; `kit/lists.md`. States such as idle and chase per row: `machines`; `kit/machines.md`.
+  - Neighbours within a radius: `grid`; `kit/grid.md`, `examples/fishtank/school.ts`. Keys sorted with a payload: `sorter`; `kit/sorter.md`.
+  - GPU results, counts and scores on the CPU: `readback`, `readback.counters`; `kit/readback.md`, `kit/readback/counters.md`.
+  - Sums and offsets across a workgroup: `workgroup`; `kit/workgroup.md`. An effect you can scrub: `recipes/scrubbed-effects.md`.
 - Running well
-  - WGSL by pipeline label: `log.shadersOf?.(label)` on `recordingRoot()`; [the log](../../docs/kit/testing.md#the-log).
-  - A loading screen and scoped concurrency cap: `pipelines.compile`; [compiling](../../docs/kit/pipelines.md#compiling).
-  - Device and portable binding limits: `pipelines.bindingsOf(pipeline, { limits: root.device.limits })`, `over` and `overPortable`; [bindings per stage](../../docs/kit/pipelines.md#bindings-per-stage).
-  - A frame budget and dynamic render scale: `targets.resolution`; [resolution scale](../../docs/kit/targets.md#resolution-scale), [jelly-world](../../docs/examples/jelly-world/).
-  - A value cached per key: `memo`.
-  - Part of a large array uploaded: `buffer.write(typed.buffer, { endOffset })`.
-  - Optional collection of many resources: [`owner`](../../docs/concepts/modules.md#collecting-with-an-owner).
-  - GPU time per pass (`timer.writes(frame)`): `profiler`; [profiler](../../docs/kit/profiler.md).
-  - Every pass and dispatch timed on the page or RN: `gpuDebug` (`@typegpu/kit/debug`), `GpuDebugPanel` (`@typegpu/kit/debug/gpuDebugPanel`); [GPU debug](../../docs/kit/gpu-debug.md).
-  - Modules, pipelines, resources, frames and errors streamed to a tool: `observe` (`@typegpu/kit/debug/recording`); [observing](../../docs/kit/gpu-debug.md#observing-devices).
-  - Frames timed from code (`@typegpu/kit/debug/recording`): `instrument`, `createRecorder`, `watchFrames`; [without the panel](../../docs/kit/gpu-debug.md#without-the-panel).
-  - Pipelines, their bindings per stage and late compiles, counted: `census` (`@typegpu/kit/debug`); [census](../../docs/kit/pipelines.md#census).
-  - Previous-frame transforms and vertex state for motion vectors: `history`; [history](../../docs/kit/history.md).
+  - A loading bar while pipelines compile: `pipelines.compile`; `kit/pipelines/compiling.md`. Too many buffers in a stage: `pipelines.bindingsOf`; `kit/pipelines/bindings-per-stage.md`.
+  - Dynamic resolution, a lower render scale when the GPU is slow: `targets.resolution`; `kit/targets/resolution-scale.md`, `examples/jelly-world/`.
+  - GPU time per pass on the page: `gpuDebug` (`@typegpu/kit/debug`), on React Native `GpuDebugPanel`; `kit/gpu-debug.md`. In code: `profiler`; `kit/profiler.md`.
+  - Pipelines and late compiles counted: `census` (`@typegpu/kit/debug`); `kit/pipelines/census.md`. Frames and devices recorded for a tool: `observe`, `createRecorder` (`@typegpu/kit/debug/recording`); `kit/gpu-debug/observing-devices.md`.
+  - Last frame's vertices for motion vectors: `history`; `kit/history.md`. A value per key: `memo`. Many resources freed together: `owner`; `concepts/modules/freeing-what-a-scene-made.md`.
+  - A shader or scene tested in Vitest without a browser: `@typegpu/kit/testing`; `kit/testing.md`. A missing fill and other errors: `concepts/modules/errors-and-their-causes.md`; `cameras.current` wants `camera: view` or `view.inject()`.
 
 ## The shape of a program
 
-A program owns a root, a surface (`web.surface` or `native.surface`), a loop (`frames.create`) and `frames.animate`, which runs it:
+A host such as `web.host(createScene, { canvas })` owns the root, surface and loop; DOM and input stay there. `createScene(root, surface, options)` makes everything once, compiles it and returns `frame` and `destroy`. Record a frame in this order, leaving out what you lack:
 
 ```ts
-const root = await tgpu.init();
-const surface = web.surface(root, canvas);
-// modules, buffers and pipelines: made once, here
-const loop = frames.create(root, (frame) => {
-  // passes and modules' recording methods, in order
-  const pass = frame.encoder.beginRenderPass({ colorAttachments: { view: surface.view(frame) } });
-  pass.end();
-});
-frames.animate(loop);
+frame(frame: Frame) {
+  view.update(frame.dt);
+  screen.fit(); // before any pass
+  rows.flush(); // CPU writes, each table and instance set
+  const compute = frame.encoder.beginComputePass();
+  // figures.animate, simulation steps, cells.sort, solids.cull, hits.pick
+  compute.end();
+  light.shadow.record(frame, casters);
+  prepass.record(frame, depthOnly);
+  occlusion.record(frame);
+  scene.record(frame, drawn); // opaque, then sky, then translucent
+  smooth.record(frame); // taa
+  glow.record(frame);
+  final.record(frame, surface.view(frame));
+}
 ```
 
-The loop submits once. Modules take the pass, encoder or frame their methods name and never submit. When you manage your own encoder, wrap it in `frames.manual()` so `readback`, `profiler` and temporal modules settle on the same `Frame` protocol.
-
-Export `createScene(root, surface, options)` for `web.host` or `useScene`. Return `frame`, drawing into `surface.view(frame)`, and optional `destroy`. DOM and input stay in the host. Use one `pipelines.compile([...])` list and one `for (const made of [...]) made.destroy()` loop for your textures, non-uniform buffers and modules.
-
-Leave uniforms, samplers, bind groups, layouts and pipelines to the garbage collector.
+The loop submits once. Modules take the pass, encoder or frame their methods name and never submit. Compile with one `pipelines.compile([...])` list, and free your textures, non-uniform buffers and modules with one `for (const made of [...]) made.destroy()` loop. Cameras, `finish`, `post` and `mipmaps` have no `destroy`: leave uniforms, samplers, bind groups and pipelines to the garbage collector.
 
 ## Structure your program
 
@@ -140,7 +129,7 @@ Split by system into files of 100 to 400 lines, as the examples do.
 - Put things that shade alike in one instance set, with per-object values in its kind's fields.
 - Type a fill that several renderers share as `Inject`: `const fill: Inject = (cfg) => cfg.with(dayTime, timeUniform)`.
 
-A module others reuse borrows the root, asks for the smallest protocol (`Produces<T>`, `Frame`, `cameras.View`, `table.List`, `Compile`), and frees only what it made. Accessors made in `create` close over the instance's own resources; `inject()` fills placeholders with `unfilled` defaults; swappable resources go in `bindings.layout(entries).bind(resources)` parts or sampled targets' own `$` and `part`. [Write a module](../../docs/tutorials/write-a-module.md) builds one.
+A module others reuse borrows the root, asks for the smallest protocol (`Produces<T>`, `Frame`, `cameras.View`, `table.List`, `Compile`), and frees only what it made. Accessors made in `create` close over the instance's own resources; `inject()` fills placeholders with `unfilled` defaults; swappable resources go in `bindings.layout(entries).bind(resources)` parts or sampled targets' own `$` and `part`. `concepts/modules/writing-a-module.md` builds one.
 
 ## GPU code
 
@@ -163,11 +152,11 @@ A module others reuse borrows the root, asks for the smallest protocol (`Produce
 - Take `fwidth`, `dpdx`, `dpdy` before a per-pixel branch or `return`.
 - Far from the origin, interpolate eye-relative positions for derivatives and noise.
 - Write GPU methods as properties, `alive: (i) => { 'use gpu'; ... }`, not shorthand methods.
-- `tsc` accepts three mistakes that resolving a shader reports. Copy a named vector, matrix or struct when you assign or return it: `agent.velocity = d.vec3f(velocity)`. Write a struct literal's fields in its schema's order. Hold constants a shader indexes in `tgpu.const(d.arrayOf(d.f32, n), values)`, as [solar-system/planets.ts](../../docs/examples/solar-system/planets.ts) does.
+- `tsc` accepts three mistakes that resolving a shader reports. Copy a named vector, matrix or struct when you assign or return it: `agent.velocity = d.vec3f(velocity)`. Write a struct literal's fields in its schema's order. Hold constants a shader indexes in `tgpu.const(d.arrayOf(d.f32, n), values)`, as `examples/solar-system/planets.ts` does.
 
 ## Platforms
 
-Before writing code for Safari, Firefox or React Native, read [platforms](../../docs/platforms.md). On React Native, import subpaths such as `@typegpu/kit/frames`, and flat helpers from theirs, such as `@typegpu/kit/inject`. Specialist modules live on subpaths: `@typegpu/kit/gltf`, `@typegpu/kit/video`, `@typegpu/kit/impostors`, `@typegpu/kit/splats`, `@typegpu/kit/coroutines`, `@typegpu/kit/poses`, `@typegpu/kit/geometry`, `@typegpu/kit/debug`.
+Before writing code for Safari, Firefox or React Native, read `platforms.md`. On React Native, import subpaths such as `@typegpu/kit/frames`, and flat helpers from theirs, such as `@typegpu/kit/inject`. Specialist modules live on subpaths: `@typegpu/kit/gltf`, `@typegpu/kit/video`, `@typegpu/kit/impostors`, `@typegpu/kit/splats`, `@typegpu/kit/coroutines`, `@typegpu/kit/poses`, `@typegpu/kit/geometry`, `@typegpu/kit/debug`.
 
 ## Testing
 

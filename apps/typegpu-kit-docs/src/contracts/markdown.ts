@@ -4,8 +4,8 @@ import { terms } from '../components/site/terms.ts';
 import { sliceStarter } from '../components/viz/beat.ts';
 
 export interface PageOptions {
-  /** A module's card where the page shows one, as Markdown. */
-  readonly module: (id: string) => string;
+  /** A module's card, from the docs' root: `api/taa.md`. */
+  readonly card: (id: string) => string;
   /** Where every module is listed, from the docs' root. */
   readonly index: string;
   /** An example's file from the docs' root, by its slug: `examples/lattice`, or `examples` for the
@@ -383,12 +383,10 @@ export function convertPage(id: string, source: string, options: PageOptions): C
     if (held.length === 0 || extra <= 0) return;
     for (let i = from + 1; i < to; i++) lines[i] = lines[i].slice(extra);
   };
-  /** A module's card, quoted, its links relinked. */
-  const card = (indent: string, module: string) =>
-    options
-      .module(module)
-      .split('\n')
-      .map((line) => `${indent}>${line ? ` ${relinkLine(line, path, options)}` : ''}`);
+  const card = (module: string) => {
+    const file = options.card(module);
+    return `Every option and member: [${file}](${posix.relative(dirname(path), file)}).`;
+  };
   const openQuote = (indent: string, label: string, directive: boolean) => {
     emit('');
     emit(`${indent}> **${label}**`);
@@ -418,6 +416,8 @@ export function convertPage(id: string, source: string, options: PageOptions): C
       continue;
     }
 
+    const spoken = /^\{\/\* words: (.*) \*\/\}$/.exec(trimmed);
+    if (spoken) paragraph(indent, `Words: ${spoken[1]}`);
     if (trimmed.startsWith('{/*')) {
       while (!lines[i].includes('*/}')) i++;
       continue;
@@ -539,9 +539,7 @@ export function convertPage(id: string, source: string, options: PageOptions): C
       } else if (tag.name === 'Module') {
         const module = attribute('id')!;
         modules.set(module, anchor);
-        emit('');
-        for (const each of card(indent, module)) emit(each);
-        emit('');
+        paragraph(indent, card(module));
       } else if (tag.name === 'LinkCard') {
         const href = relink(attribute('href')!, path, options.index, options.example);
         const label = attribute('title')!;
@@ -588,7 +586,7 @@ export function convertPage(id: string, source: string, options: PageOptions): C
   const description = fields.get('description');
   if (description) head.push('', description);
   if (listed.length === 1) {
-    head.push('', ...card('', listed[0]));
+    head.push('', card(listed[0]));
     modules.set(listed[0], '');
   }
 

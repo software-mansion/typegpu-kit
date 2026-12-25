@@ -63,6 +63,8 @@ const gaits = machines.create(root, Gait, { capacity: 8192, step: sim.step });
 
 </Rules>
 
+{/* words: state machine, enemy AI, FSM, behaviour */}
+
 ## Every step
 
 `gaits.gpu` members read a row's state, `gaits.gpu.state(i)`, and seconds in it, `gaits.gpu.since(i)`, and send events from compute shaders, `gaits.gpu.send.startle(i)`, with no fill:

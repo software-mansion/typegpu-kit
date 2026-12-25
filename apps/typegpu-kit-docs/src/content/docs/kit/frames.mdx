@@ -37,6 +37,8 @@ const loop = frames.create(root, (frame) => {
 frames.animate(loop); // calls loop.run(seconds) at every animation frame
 ```
 
+{/* words: render loop, requestAnimationFrame, game loop */}
+
 ## Every frame
 
 Each turn hands your synchronous recorder a `LoopFrame`. `dt` is seconds since the previous completed frame, `0` on the first; `time` is seconds since the first, and `index` counts frames before this one. `frames.animate` clamps stalls to `maxDt`, 0.1 s by default, so `time` drifts from `performance.now()`, which gives wall time.
@@ -44,6 +46,8 @@ Each turn hands your synchronous recorder a `LoopFrame`. `dt` is seconds since t
 <a id="running-the-loop"></a>
 
 ## Pause, step and stop
+
+{/* words: pause, resume, single step */}
 
 Given a `surface`, `frames.animate` pauses animation and time while the canvas is paused:
 

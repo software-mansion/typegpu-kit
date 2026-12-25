@@ -49,6 +49,8 @@ frames.create(root, (frame) => {
 <a id="a-view-for-a-pass"></a>
 <a id="goal-and-update"></a>
 
+{/* words: view matrix, projection, field of view, zoom */}
+
 ## Orbiting and moving
 
 Pass `camera: view` to [`passes.create`](/kit/passes/). Use `orbit` around a subject, `flat` for an orthographic plane, `custom` for your own matrices and `layered` for one view per layer.
@@ -78,6 +80,8 @@ const view = cameras.orbit(root, {
 
 ### Orbit controls
 
+{/* words: mouse, touch, drag, pinch, wheel */}
+
 `web.orbitControls(view, element, options)` writes mouse, wheel and touch gestures to `view.goal`. Create it inside [`attach`](/kit/web/#on-the-web) so it disposes with the scene.
 
 - **Orbit, zoom and pan** A primary drag orbits by `sensitivity`, 0.008 rad per pixel. The wheel scales distance by e<sup>deltaY·zoomSpeed</sup> and a pinch by the spread's ratio. `pan: true` pans with the secondary button, or the middle when the secondary orbits, and two fingers.
@@ -88,6 +92,8 @@ const view = cameras.orbit(root, {
 <a id="on-the-cpu"></a>
 
 ## Rays from the pointer
+
+{/* words: raycast, unproject, mouse to world, ground point, tooltip, HTML over an object */}
 
 Every kit camera keeps a CPU copy of the view the frame draws, as the last `update`, `write` or `jump` left it, so picking allocates nothing:
 
@@ -197,6 +203,8 @@ Orbit and flat cameras store the replaced view in `update` and `jump`, and the c
 </Deep>
 
 <Deep title="Custom projections" id="a-camera-of-your-own" tag="customizing">
+
+{/* words: first-person, FPS camera, free look, fly, orthographic, isometric */}
 
 #### Supplying matrices (`cameras.custom`)
 

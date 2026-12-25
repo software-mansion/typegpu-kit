@@ -59,6 +59,8 @@ pass.end();
 
 Record poses before the passes that draw them, in a compute pass you can share with [culling](/kit/instances/#culling), and await `figures.initAsync()` with the passes so the first `animate` doesn't stall compiling.
 
+{/* words: skeletal animation, skinning, rig, bones, character */}
+
 ## Clips
 
 <Rules>
@@ -70,6 +72,8 @@ Record poses before the passes that draw them, in a compute pass you can share w
 </Rules>
 
 ## Playing
+
+{/* words: crossfade, blend, transition between clips, animation state */}
 
 <Rules>
 
@@ -83,6 +87,8 @@ Record poses before the passes that draw them, in a compute pass you can share w
 Walking and running blended by speed need their feet in step. A **line** is two or more clips playing at one shared phase, mixed by a number: `mix` 1.5 samples halfway between the second and third. The cycle lasts the mixed durations, and changing `mix` keeps the phase, so the clips must put the same foot down at the same share; [shift](#adapting-clips) one that doesn't. `from`, `speed`, `loop` and fades act on the cycle as on a clip.
 
 ## Layers and masks
+
+{/* words: upper body, additive animation, aim while walking */}
 
 A **layer** plays a clip over the base on the subtrees of the joints it names, such as an arm holding a [lantern](#things-held) while the body walks. Name up to three at creation:
 
@@ -163,6 +169,8 @@ Each vertex blends four joint matrices, normals rotating along, before a kind's 
 The joints buffer holds this frame's joints and last frame's, which code compiled with [`history.previously`](/kit/history/), as a [TAA](/kit/taa/) motion output is, reads with no extra binding, so a swinging arm draws its own motion. Call `animate` every frame a pose draws, even paused. A new pose shows no motion its first frame, and moving instances need [`history: true`](/kit/instances/#motion) for their transforms.
 
 ## Joints of your own
+
+{/* words: inverse kinematics, IK, foot placement, look at, procedural animation */}
 
 `local` turns a head toward a target, reaches with a hand or follows a simulation. It takes the clip's placement, joint index and pose slot and returns a copy, `poses.Placement(played)`, relative to the parent; index your data by `figures.slotOf(id)`, and play `poses.rest` for joints `local` alone drives.
 
@@ -250,9 +258,13 @@ Both bones need positive length, the goal must differ from the shoulder, and the
 
 ## Things held
 
+{/* words: attach a weapon, sword, hand, socket, bone */}
+
 `poses.attach` binds a sword, shield or lantern modelled in a joint's space, or given an `offset` into it, to that joint, fixing normals and winding for mirrored binds. Add it beside the body with its own instance row and the same pose. A missing joint throws with the list.
 
 ## Where a joint is
+
+{/* words: bone position, attach, hand */}
 
 `figures.jointAt(id, joint, time)` finds a joint on the CPU where `animate` places it before `local` and `solve`, for a muzzle flash or a camera on a hand; multiply by the instance's transform for world space.
 

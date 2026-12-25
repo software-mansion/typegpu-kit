@@ -71,7 +71,7 @@ Required peers are `typegpu`, `@typegpu/noise` and `@typegpu/color`. Optional pe
 
 ## Coding agents
 
-Point your coding agent at `skills/typegpu-kit/SKILL.md` in this package. It holds the kit's rules and an index of every module, linked to the docs as Markdown in `docs/`, which also holds the examples' source. TypeGPU ships its own skill at `node_modules/typegpu/skills/typegpu/SKILL.md`. Install both with `pnpm dlx @tanstack/intent@latest install`, or name both paths in your own `AGENTS.md`.
+Point your coding agent at `skills/typegpu-kit/SKILL.md` in this package. It holds the kit's rules and an index of what to read for each need in `docs/`: whole programs to copy, a card for every module, the guide as Markdown and the examples' source. TypeGPU ships its own skill at `node_modules/typegpu/skills/typegpu/SKILL.md`. Install both with `pnpm dlx @tanstack/intent@latest install`, or name both paths in your own `AGENTS.md`.
 
 ## License
 

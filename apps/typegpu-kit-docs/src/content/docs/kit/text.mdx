@@ -71,6 +71,8 @@ The [solar system](/examples/solar-system/) bends its labels around each planet 
 
 Kernels write glyphs too. `quads` holds `length` `text.Quad` entries per label. `tags.setQuad(label, k, quad)` sets glyph `k`, with `pen` and `em` in `place`'s units and `glyph` the font index plus 1, or 0 to hide (indices and advances from `font.glyphOf` and `font.advance`). `tags.erase(label)` hides a label before a kernel writes fewer glyphs. To show text a kernel picks, `write` each choice into a set you never draw and copy with `setQuad(0, k, bank.quadAt(choice, k))`, as the [stampede](/examples/stampede/) names the horse under the pointer.
 
+{/* words: label, HUD, font, score, UI */}
+
 ## Loading a font
 
 The package ships Inter SemiBold baked as `@typegpu/kit/fonts/inter.json` and `inter.rgba`, the two files a bake writes. `text.read(json, atlas)` takes the JSON as text or data and the atlas bytes, and returns a `Baked` of `data` and `atlas` for `text.font`. It throws, naming the field, for another version, a bad field or an atlas that isn't 4 bytes per texel.
@@ -193,6 +195,8 @@ const [width, height] = [panel.width, panel.height]; // in points, as em is
 ```
 
 ## Placing text
+
+{/* words: billboard, HUD, overlay, nameplate, name tag, facing the camera, screen corner */}
 
 `place` converts a glyph corner to clip space from the label's `position` and the corner offset:
 

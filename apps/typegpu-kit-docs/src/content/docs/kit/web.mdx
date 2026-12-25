@@ -44,6 +44,8 @@ const hosted = web.host(createScene, {
 window.addEventListener('pagehide', () => hosted.destroy(), { once: true });
 ```
 
+{/* words: canvas, HTML page, browser */}
+
 ## Hosting
 
 <Module id="kit/hosting" />
@@ -96,6 +98,8 @@ Managing the root and loop yourself, make it with `web.surface(root, canvas)` an
 />
 
 ## Pointer input
+
+{/* words: mouse, touch, click, pointer position */}
 
 `web.pointer(element, options)` tracks mouse, touch and pen input in the 0 to 1 coordinates (+y down) that a camera's [`rayAt`](/kit/cameras/) takes. Create it inside [`attach`](#on-the-web) so it disposes with the scene.
 

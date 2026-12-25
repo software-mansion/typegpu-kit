@@ -44,6 +44,8 @@ glow.record(frame);
 
 Passes and effects keep the handle, such as `screen.hdr`, and read its current texture each frame, so a resize needs no work from you.
 
+{/* words: render target, framebuffer, render texture */}
+
 ## Specs and presets
 
 Each key names a target and gives its **spec**. Two presets cover most scenes:
@@ -82,6 +84,8 @@ const screen = targets.create(root, surface, {
 
 ## Resizing with the surface
 
+{/* words: canvas size, window resize, device pixel ratio */}
+
 Call `screen.fit()` once a frame, before recording passes that use the targets. When the source's size changed, it destroys every texture, creates new ones and returns `true`.
 
 - A [pass description](/kit/passes/) throws when it begins a pass into a set that no longer fits, and `screen.fitted` reports the same check.
@@ -89,6 +93,8 @@ Call `screen.fit()` once a frame, before recording passes that use the targets. 
 - `screen.destroy()`, or `using`, destroys the textures.
 
 ## Resolution scale
+
+{/* words: dynamic resolution, render scale, frame budget, slow GPU */}
 
 Draw fewer pixels when the GPU is busy. `resolution` is the fraction of each side to draw, read by each `fit()`, and `targets.resolution` adjusts it from [GPU timings](/kit/profiler/#following-gpu-time):
 

@@ -150,7 +150,7 @@ Core protocol declarations are snapshotted in `contract.api.md`:
 
 ## Coding agents
 
-The kit ships a guide for coding agents, the skill `skills/typegpu-kit/SKILL.md`. It lists the kit's rules and links these pages as Markdown in the package's `docs/`, with every module's contract and the examples' source. `typegpu` ships its own `skills/typegpu/SKILL.md`, and each skill matches its package's installed version.
+The kit ships a guide for coding agents, the skill `skills/typegpu-kit/SKILL.md`. It lists the kit's rules and names what to read for each need in the package's `docs/`: whole programs to copy, a card for every module, these pages as Markdown and the examples' source. `typegpu` ships its own `skills/typegpu/SKILL.md`, and each skill matches its package's installed version.
 
 The site serves each page as Markdown at its address with `.md`, listed in `llms.txt` and naming the kit version, and both send an agent in a project with the kit installed to the package's `docs/`. The skill, `docs/index.md` and `docs/modules.md` are package exports, so `import.meta.resolve('@typegpu/kit/docs/index.md')` finds the index.
 
