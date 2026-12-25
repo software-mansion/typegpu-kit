@@ -14,7 +14,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { AppState, PixelRatio, type LayoutChangeEvent } from 'react-native';
 import type { CanvasRef } from 'react-native-webgpu';
 import { isWorkletFunction } from 'react-native-worklets';
-import { watch, type CanvasOptions } from '../hosting.ts';
+import { FEATURES, watch, type CanvasOptions } from '../hosting.ts';
 import { teardown } from '../owned.ts';
 import type { FixedSize } from '../targets.ts';
 import * as runtimes from './runtimes.ts';
@@ -49,8 +49,9 @@ export interface UseSceneOptions<S extends Scene = Scene> extends CanvasOptions 
    */
   readonly device?: GPUDevice;
   /**
-   * Requests these features when the adapter supports them, such as `indirect-first-instance`.
-   * Read only when requesting a device. Default none.
+   * Requests these features when the adapter supports them, such as `timestamp-query`, beside
+   * `indirect-first-instance`, which culled instances use. Read only when requesting a device.
+   * Default none.
    */
   readonly optionalFeatures?: Iterable<GPUFeatureName>;
   /**
@@ -357,7 +358,8 @@ async function requestDevice(optionalFeatures: Iterable<GPUFeatureName> = []) {
   const adapter = await navigator.gpu.requestAdapter();
   if (!adapter) throw new Error('No GPU adapter.');
   // react-native-webgpu adds implicit-device-synchronization to every device it requests
-  const requiredFeatures = [...optionalFeatures].filter((feature) => adapter.features.has(feature));
+  const wanted = new Set([...FEATURES, ...optionalFeatures]);
+  const requiredFeatures = [...wanted].filter((feature) => adapter.features.has(feature));
   return adapter.requestDevice({ requiredFeatures });
 }
 

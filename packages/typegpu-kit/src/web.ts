@@ -18,6 +18,7 @@ import { checkSize, configuration } from './canvases.ts';
 import type { Frame } from './frames.ts';
 import type * as videos from './video.ts';
 import {
+  FEATURES,
   local,
   stage,
   type CanvasOptions,
@@ -719,8 +720,8 @@ export interface HostOptions<S extends Scene> extends AnyHostOptions<S, Surface>
   /** Supplies the canvas for the scene. */
   readonly canvas: HTMLCanvasElement;
   /**
-   * Requests these features when the adapter supports them, such as `timestamp-query`. Default
-   * none.
+   * Requests these features when the adapter supports them, such as `timestamp-query`, beside
+   * `indirect-first-instance`, which culled instances use. Default none.
    */
   readonly optionalFeatures?: Iterable<GPUFeatureName>;
   /**
@@ -787,7 +788,7 @@ export function host<Options, S extends Scene>(
     try {
       root ??= device
         ? tgpu.initFromDevice({ device })
-        : await tgpu.init({ device: { optionalFeatures } });
+        : await tgpu.init({ device: { optionalFeatures: [...FEATURES, ...optionalFeatures] } });
 
       canvasSurface = surface(root, canvas, hosting);
 

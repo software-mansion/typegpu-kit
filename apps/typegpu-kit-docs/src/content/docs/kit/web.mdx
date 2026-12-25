@@ -172,7 +172,7 @@ const hosted = web.host(
   {
     canvas,
     maxPixelRatio: 1.5,
-    optionalFeatures: ['timestamp-query', 'indirect-first-instance'],
+    optionalFeatures: ['timestamp-query'],
     onFrame: ({ scene }) => (hud.textContent = `${scene.score}`),
     onError: (error) => (hud.textContent = String(error)),
   },

@@ -125,7 +125,7 @@ Blockfall's `scene.ts` runs unchanged on the web. `blockfall` is a worklet calli
 <Rules>
 
 - **Worker** One per component, named after `createScene` and reused since worklets can't destroy runtimes, paced by `vsync` with the [timer floor](#what-it-costs) of [`runtimes.worker`](/kit/runtimes/).
-- **Device** The nearest `<GPUDeviceProvider>`'s, or one it requests with the adapter's `optionalFeatures` and destroys after the scene.
+- **Device** The nearest `<GPUDeviceProvider>`'s, or one it requests and destroys after the scene, with `indirect-first-instance` for culled instances and your `optionalFeatures` where the adapter has them. Give a provider's device the feature yourself.
 - **Errors** [`hosting.watch`](/kit/web/#a-host-of-your-own) on the JS thread releases the scene at the first device error or loss, which stops every scene on a shared device. Scheduled work stores its first error in `error`; a scene error stops frames, while a failing sent closure leaves them running.
 - **Restarting** Remount with a new `key`, or give it a new `<Canvas>`. After a provider's device is lost, remount the provider too. Teardown runs on the scene's runtime after any frame in flight, and a StrictMode remount starts after it.
 - **Resizing** Layout and `maxPixelRatio` resize the surface, `AppState` pauses it, and `paused` stops a canvas scrolled away, asking the display for no frames.

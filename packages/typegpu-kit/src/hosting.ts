@@ -19,6 +19,14 @@ import { emptyHolder, freeEach, owned, settles } from './owned.ts';
 import type { Surface } from './targets.ts';
 
 /**
+ * Lists the features a host requests of every adapter that has them. Without the first, culled
+ * instances draw everything.
+ *
+ * @hidden
+ */
+export const FEATURES: readonly GPUFeatureName[] = ['indirect-first-instance'];
+
+/**
  * Defines a callback invoked where a value lives. On React Native, worklets run on the calling
  * runtime. Other functions run on the React Native JS thread with copied arguments. Elsewhere,
  * callbacks are plain functions.
