@@ -22,7 +22,7 @@ import type { RadixSorterOptions } from './types.ts';
 type KeyBuffer = TgpuBuffer<d.WgslArray<RadixKeyType>> & StorageFlag;
 type ValueBuffer = TgpuBuffer<d.WgslArray<d.AnyWgslData>> & StorageFlag;
 
-function makeCopyKernel(schemas: RadixSchemas, size: number, numTiles: number) {
+function makeCopyKernel(schemas: RadixSchemas, kept: () => number, numTiles: number) {
   const { ioLayout, writeOutput } = schemas;
 
   return tgpu.computeFn({ workgroupSize: [TILE_THREADS], in: dispatchIn })(
@@ -33,9 +33,10 @@ function makeCopyKernel(schemas: RadixSchemas, size: number, numTiles: number) {
       }
 
       const tileBase = tileId * TILE_SIZE;
+      const end = kept();
       for (const k of tgpu.unroll(std.range(KEYS_PER_THREAD))) {
         const idx = tileBase + k * TILE_THREADS + lid.x;
-        if (idx < size) {
+        if (idx < end) {
           writeOutput(ioLayout.$.src[idx] as number, idx, idx);
         }
       }
@@ -164,11 +165,23 @@ export function createRadixSorter<
     };
   });
 
+  const hist = histBuffer.as('readonly');
+  const skips = skip !== undefined;
+  const counts = count !== undefined;
+
+  function kept(): number {
+    'use gpu';
+    if (skips) {
+      return hist.$[histSize] as number;
+    }
+    return counts ? std.min(count!(), size) : d.u32(size);
+  }
+
   const finalCopy = endsInTemp
     ? (() => {
         const { io, vals } = ioBindGroups(tempKeys, outKeys, 0, tempValues, outValues);
         const copy = root
-          .createComputePipeline({ compute: makeCopyKernel(schemas, size, numTiles) })
+          .createComputePipeline({ compute: makeCopyKernel(schemas, kept, numTiles) })
           .with(io);
         return vals ? copy.with(vals) : copy;
       })()
@@ -182,18 +195,6 @@ export function createRadixSorter<
     ...(finalCopy ? [finalCopy] : []),
     ...scan.pipelines,
   ];
-
-  const hist = histBuffer.as('readonly');
-  const skips = skip !== undefined;
-  const counts = count !== undefined;
-
-  function kept(): number {
-    'use gpu';
-    if (skips) {
-      return hist.$[histSize] as number;
-    }
-    return counts ? std.min(count!(), size) : d.u32(size);
-  }
 
   return {
     size,
