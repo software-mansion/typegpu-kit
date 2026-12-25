@@ -153,7 +153,7 @@ A module others reuse borrows the root, asks for the smallest protocol (`Produce
 - Store per-object values in buffers; captured constants create separate pipelines.
 - Split uniforms by update rate and write settings only when they change. Keep evolving state on the GPU.
 - An instance's members, such as `enemies.gpu`, `emit` or `add`, read it in any pipeline, two tables of one definition in one kernel. Pipe fills only into placeholders, hooks such as the camera and a definition's members: `root.pipe(module.inject())`, `passes.create(root, { color, camera: view }).pipe(light.inject())`, `tgpu.fn(f).pipe(other.inject())`.
-- Describe a pass once with `passes.create(root, plan)` and `add` drawings to it. `pipe` returns a new pass or drawing, and the last fill wins. Use `...pass.state` for pipelines of your own, and `only: 'color'` for a drawing that leaves motion and outputs alone.
+- Describe a pass once with `passes.create(root, plan)` and `add` drawings to it. `pipe` returns a new pass or drawing; the last fill wins. Use `...pass.state` for pipelines of your own, and `only: 'color'` to leave motion and outputs alone.
 - Keep vertex-moving state in `history`, or give its table or instances `history: true`; outputs reading last frame's vertices use `history.previously`.
 - Read vertex-stage storage read-only: `buffer.as('readonly')`, table members like `boids.gpu.position(i)`, or `byStage(buffer)`.
 - For portability, use at most 8 storage and 12 uniform buffers per stage. The device may allow more.
