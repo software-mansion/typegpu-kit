@@ -198,7 +198,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       attenuation: softShadow,
     },
     points: { table: lamps },
-    pointShadow: lighting.pointShadow({ count: 1, filter: 4, size: 1024 }),
+    pointShadow: { count: 1, filter: 4, size: 1024 },
   });
   const scene = passes
     .create(root, {

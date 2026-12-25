@@ -10,7 +10,6 @@ import {
   passes,
   pipelines,
   finish,
-  shading,
   targets,
   tone,
   type Frame,

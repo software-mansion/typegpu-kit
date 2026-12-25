@@ -8,7 +8,6 @@ import {
   lighting,
   passes,
   pipelines,
-  shading,
   targets,
   type Frame,
   type Surface,
@@ -89,7 +88,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     settings: STAGE.settings,
     shadow: { size: 2048, extent: 16, center: MIDDLE, filter: 9 },
     points: { table: stage.lamps },
-    pointShadow: lighting.pointShadow({ count: 1, size: 1024, filter: 9 }),
+    pointShadow: { count: 1, size: 1024, filter: 9 },
   });
   light.pointShadow.cast([stage.key]);
   const scene = passes

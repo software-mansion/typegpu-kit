@@ -141,7 +141,7 @@ describe('ao', () => {
       const kernel = tgpu.computeFn({ workgroupSize: [1] })(() => {
         'use gpu';
         const eye = cameras.current.$.position;
-        written.$ = shading.occlusion.$(eye + d.vec3f(0, 0, -1));
+        written.$ = shading.occlusion.$!(eye + d.vec3f(0, 0, -1));
       });
       return tgpu.resolve([
         root

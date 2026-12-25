@@ -10,13 +10,11 @@ import * as cameras from '../cameras.ts';
 
 import { d, std, tgpu } from 'typegpu';
 import {
-  areasReflected,
   beams,
   LightSettings,
   lightSettings,
+  moreLights,
   pcf,
-  pointLights,
-  pointsArriving,
   pointShadowing,
   shadowDepth,
   shadowShape,
@@ -512,12 +510,9 @@ export const sunShare = (point: Point) => {
 
 /**
  * Returns the share of ambient light that reaches a world position past the geometry around it. An
- * occlusion from `ao.create` fills it in every description that shares it. Default 1.
+ * occlusion from `ao.create` fills it in every description that shares it. Default null, all of it.
  */
-export const occlusion = /* @__PURE__ */ tgpu.slot<(position: d.v3f) => number>((_position) => {
-  'use gpu';
-  return d.f32(1);
-});
+export const occlusion = /* @__PURE__ */ tgpu.slot<((position: d.v3f) => number) | null>(null);
 
 /** Computes sunlight reflected at the point through `sunShare` and `reflect`. */
 export const sun = (material: Material, point: Point) => {
@@ -535,8 +530,7 @@ export const sun = (material: Material, point: Point) => {
 export const direct = (material: Material, point: Point) => {
   'use gpu';
   let color = sun(material, point);
-  if (pointLights.$ !== null) color += pointLights.$(material, point);
-  if (areasReflected.$ !== null) color += areasReflected.$(material, point);
+  for (const lights of tgpu.unroll(moreLights.$)) color += lights.reflected(material, point);
   return color;
 };
 
@@ -544,7 +538,7 @@ export const direct = (material: Material, point: Point) => {
 export const unfogged = (material: Material, point: Point) => {
   'use gpu';
   const open = Material(material);
-  open.occlusion *= occlusion.$(point.position);
+  if (occlusion.$ !== null) open.occlusion *= occlusion.$(point.position);
   return ambient.$(open, point) + material.emission + direct(material, point);
 };
 
@@ -594,6 +588,8 @@ export const incoming = (position: d.v3f) => {
   point.position = d.vec3f(position);
   const sky = (env.skyTop + env.skyBottom) * (0.5 * env.skyIntensity);
   let light = env.sunColor * (env.sunIntensity * sunShare(point)) + sky;
-  if (pointsArriving.$ !== null) light += pointsArriving.$(point);
+  for (const lights of tgpu.unroll(moreLights.$)) {
+    if (lights.arriving !== undefined) light += lights.arriving(point);
+  }
   return light;
 };

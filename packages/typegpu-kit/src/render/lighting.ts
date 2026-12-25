@@ -1,17 +1,17 @@
 import { type Checked, type Inject } from '../inject.ts';
 import { type Candidates } from '../grid.ts';
 import { define, type Table } from '../table.ts';
-import { d, std, tgpu, type TgpuRoot, type TgpuUniform } from 'typegpu';
+import { d, std, type TgpuRoot, type TgpuUniform } from 'typegpu';
 import {
   beams,
   LightSettings,
   lightSettings,
   Light,
   pointLightFields,
-  pointLights,
-  pointsArriving,
   pointShadowing,
   shadowShape,
+  type Lights,
+  moreLights,
   Spot,
   spotLightFields,
 } from './shared.ts';
@@ -24,7 +24,7 @@ import {
 } from './shadow.ts';
 import {
   createPointShadow,
-  type Lamps,
+  type LampTable,
   type PointShadow,
   type PointShadowOptions,
 } from './pointShadow.ts';
@@ -34,7 +34,6 @@ import {
   ambient,
   attenuation,
   beam,
-  falloff,
   fog as fogHook,
   Material,
   reflect,
@@ -47,7 +46,7 @@ import {
   type SunShadowHook,
 } from './shading.ts';
 
-export { Light, Spot } from './shared.ts';
+export { Light, Spot, type Lights } from './shared.ts';
 export { fitSlices } from './shadow.ts';
 export type {
   PointShadow,
@@ -196,6 +195,11 @@ export interface Options {
   readonly shading?: Shading;
   /** Enables point lights from a table or a function. Default none. */
   readonly points?: PointsOptions;
+  /**
+   * Adds other kinds of light, such as an `areaLights.create` gives or your own `reflected`
+   * function. Default none.
+   */
+  readonly lights?: readonly Lights[];
   /** Enables and configures the shadow from the sun. Default none. */
   readonly shadow?: ShadowOptions;
   /**
@@ -322,18 +326,22 @@ type PointTable = Pick<
 >;
 type SpotTable = PointTable & Pick<typeof SpotLight, 'aim' | 'cone'>;
 
-interface Source {
+/** Reads point and spot lights by slot, from a table or a function. */
+interface Lamps {
+  /** Returns a light's position and, in w, its range. */
   readonly reach: (slot: number) => d.v4f;
   /** Tests a slot whose range reaches the point. Without it, every such slot is live. */
   readonly live?: (slot: number) => boolean;
+  /** Returns a light's colour and, in w, its intensity. */
   readonly glow: (slot: number) => d.v4f;
+  /** Returns the share of a light's cone towards `-toLight`, where lights have cones. */
+  readonly cone: ((toLight: d.v3f, slot: number) => number) | null;
 }
 
 /** Candidates whose index is the slot when they have no `slot`. */
 type Slots = Omit<Candidates, 'slot'> & Partial<Pick<Candidates, 'slot'>>;
 
-// Empty slots retain light data, so a passing range test must also check the live bit
-const tableSource = (rows: PointTable): Source => {
+const lampsIn = (rows: PointTable | SpotTable): Lamps => {
   const lightReach = (slot: number) => {
     'use gpu';
     return d.vec4f(rows.position(slot), rows.range(slot));
@@ -342,48 +350,45 @@ const tableSource = (rows: PointTable): Source => {
     'use gpu';
     return d.vec4f(rows.color(slot), rows.intensity(slot));
   };
-  return { reach: lightReach, live: rows.alive, glow: lightGlow };
-};
-
-const tableCone = (rows: SpotTable) => {
+  if (!('aim' in rows)) return { reach: lightReach, live: rows.alive, glow: lightGlow, cone: null };
   const spotCone = (toLight: d.v3f, slot: number) => {
     'use gpu';
     return beam(toLight, rows.aim(slot), rows.cone(slot));
   };
-  return spotCone;
+  // Empty slots retain light data, so a passing range test must also check the live bit
+  return { reach: lightReach, live: rows.alive, glow: lightGlow, cone: spotCone };
 };
 
-// The compiler merges these calls when both results are needed
-const functionSource = (lightAt: (slot: number) => Light | Spot): Source => {
+// The compiler merges the calls when several results are needed
+const lampsFrom = ({ light, spot }: LightPoints | SpotPoints): Lamps => {
+  const lightAt: (slot: number) => Light = (light ?? spot)!;
   const lightReach = (slot: number) => {
     'use gpu';
-    const light = lightAt(slot);
-    return d.vec4f(light.position, light.range);
+    const lamp = lightAt(slot);
+    return d.vec4f(lamp.position, lamp.range);
   };
   const lightGlow = (slot: number) => {
     'use gpu';
-    const light = lightAt(slot);
-    return d.vec4f(light.color, light.intensity);
+    const lamp = lightAt(slot);
+    return d.vec4f(lamp.color, lamp.intensity);
   };
-  return { reach: lightReach, glow: lightGlow };
-};
-
-const functionCone = (spotAt: (slot: number) => Spot) => {
+  if (!spot) return { reach: lightReach, glow: lightGlow, cone: null };
   const spotCone = (toLight: d.v3f, slot: number) => {
     'use gpu';
-    const spot = spotAt(slot);
-    return beam(toLight, spot.aim, spot.cone);
+    const lamp = spot(slot);
+    return beam(toLight, lamp.aim, lamp.cone);
   };
-  return spotCone;
+  return { reach: lightReach, glow: lightGlow, cone: spotCone };
 };
 
 /**
- * The range test must surround `reflect` so out-of-range lights skip reflection even if the
- * compiler flattens the loop. Colour and intensity load only for a light whose share is above 0.
+ * Sums the lights that reach a point, reflected by a material or as they arrive. The range test must
+ * surround `reflect` so out-of-range lights skip reflection even if the compiler flattens the loop.
+ * Colour and intensity load only for a light whose share is above 0.
  */
-const candidateLights = (candidates: Slots, source: Source, reflects: boolean) => {
-  const { ranges, range: rangeOf, slot: slotOf } = candidates;
-  const { reach: reachOf, live, glow: glowOf } = source;
+const sumOf = (slots: Slots, lamps: Lamps, reflects: boolean) => {
+  const { ranges, range: rangeOf, slot: slotOf } = slots;
+  const { reach: reachOf, live, glow: glowOf } = lamps;
 
   const pointLightSum = (material: Material, point: Point) => {
     'use gpu';
@@ -415,12 +420,11 @@ const candidateLights = (candidates: Slots, source: Source, reflects: boolean) =
   return pointLightSum;
 };
 
-/** The point-light loops: reflected by a material, and arriving from every direction. */
-const loopsOf = (candidates: Slots, source: Source) => {
-  const arriving = candidateLights(candidates, source, false);
+const lightsOf = (slots: Slots, lamps: Lamps): Lights => {
+  const arriving = sumOf(slots, lamps, false);
   return {
-    reflected: candidateLights(candidates, source, true),
-    arriving: (point: Point) => {
+    reflected: sumOf(slots, lamps, true),
+    arriving: (point) => {
       'use gpu';
       return arriving(Material(), point);
     },
@@ -470,102 +474,26 @@ function validatePoints(points: PointsOptions) {
   }
 }
 
-/** Light arriving before visibility, the surface cosine and the material response. */
-export const Incident = /* @__PURE__ */ d.struct({
-  slot: d.u32,
-  direction: d.vec3f,
-  distance: d.f32,
-  range: d.f32,
-  radiance: d.vec3f,
-});
+// Every lighting over the same kind of table shares one loop
+const tables = /* @__PURE__ */ [PointLight, MovingPointLight, SpotLight, MovingSpotLight].map(
+  (rows) => {
+    const lamps = lampsIn(rows);
+    return { lamps, lights: lightsOf(everySlot(rows.span), lamps) };
+  },
+);
 
-export interface LocalLights {
-  integrate<S extends d.AnyWgslData>(
-    context: S,
-    evaluate: (ctx: d.InferGPU<S>, light: d.InferGPU<typeof Incident>) => d.v3f,
-  ): (position: d.v3f, ctx: d.InferGPU<S>) => d.v3f;
-}
-
-/**
- * Sums your response to each local light that reaches a position.
- * @binds 2 storage, 1 uniform: a table's host rows, live bits and span, plus a storage
- * buffer for device positions when present. A function and candidates bind their own inputs.
- *
- * @param points the light table or shader readers and optional candidate selection
- * @returns an integrator that builds a shader function for your light response
- */
-export function local(points: PointsOptions): LocalLights {
-  validatePoints(points);
-  const rows = points.table?.gpu;
-  const source = rows ? tableSource(rows) : functionSource((points.light ?? points.spot)!);
-  const coneOf = rows
-    ? 'aim' in rows
-      ? tableCone(rows)
-      : undefined
-    : points.spot
-      ? functionCone(points.spot)
-      : undefined;
-  const count = points.count ?? 0;
+/** Returns what reads the lights of `points`, and their sums. */
+const readerOf = (points: PointsOptions) => {
+  const { table: given, candidates, count = 0 } = points;
+  const kind = given && ('aim' in given.fields ? 2 : 0) + (given.buffers.device ? 1 : 0);
+  if (kind !== undefined && !candidates) return tables[kind];
+  const lamps = kind !== undefined ? tables[kind].lamps : lampsFrom(points as LightPoints);
   const span = () => {
     'use gpu';
     return d.u32(count);
   };
-  const {
-    ranges,
-    range: rangeOf,
-    slot: slotOf,
-  } = points.candidates ?? everySlot(rows?.span ?? span);
-  const { reach, live, glow } = source;
-  return {
-    integrate(Context, evaluate) {
-      return tgpu.fn(
-        [d.vec3f, Context],
-        d.vec3f,
-      )((position, ctx) => {
-        'use gpu';
-        let sum = d.vec3f();
-        for (let r = d.u32(0); r < ranges; r++) {
-          const slots = rangeOf(position, r);
-          const end = slots.first + slots.count;
-          for (let i = d.u32(slots.first); i < end; i++) {
-            const slot = slotOf === undefined ? i : slotOf(i);
-            if (live !== undefined && !live(slot)) continue;
-            const lamp = reach(slot);
-            const delta = lamp.xyz - position;
-            const squared = std.dot(delta, delta);
-            if (lamp.w <= 0 || squared <= 0 || squared >= lamp.w * lamp.w) continue;
-            const distance = std.sqrt(squared);
-            const direction = delta / distance;
-            const share =
-              falloff(distance, lamp.w) * (coneOf === undefined ? 1 : coneOf(direction, slot));
-            if (share > 0) {
-              const color = glow(slot);
-              sum += evaluate(
-                ctx,
-                Incident({
-                  slot,
-                  direction,
-                  distance,
-                  range: lamp.w,
-                  radiance: color.xyz * (color.w * share),
-                }),
-              );
-            }
-          }
-        }
-        return sum;
-      });
-    },
-  };
-}
-
-const tables = /* @__PURE__ */ [PointLight, MovingPointLight, SpotLight, MovingSpotLight].map(
-  (rows) => {
-    const source = tableSource(rows);
-    const spread = 'aim' in rows ? tableCone(rows) : undefined;
-    return { source, cone: spread, loops: loopsOf(everySlot(rows.span), source) };
-  },
-);
+  return { lamps, lights: lightsOf(candidates ?? everySlot(span), lamps) };
+};
 
 /**
  * Creates lighting with a sun, sky and fog. It can also read point lights from a table or a
@@ -611,15 +539,13 @@ export function create(root: TgpuRoot, options: Options = {}) {
   const hooks = options.shading ?? {};
   const points = options.points;
   if (points) validatePoints(points);
-  const { table: given, light: lightAt, spot: spotAt, candidates, count } = points ?? {};
-  const moving = given ? given.buffers.device !== undefined : false;
-  const cones = given ? 'aim' in given.fields : spotAt !== undefined;
+  const given = points?.table;
   if (options.pointShadow && !given) {
     throw new Error(
       'To use `pointShadow`, give `lighting.create` a `points.table`. Point shadows require lights placed by the CPU.',
     );
   }
-  if (options.pointShadow && moving) {
+  if (options.pointShadow && given?.buffers.device) {
     throw new Error(
       'Point shadows require lights placed by the CPU. The lights in `points.table` move on the device. For `pointShadow`, supply a table of `lighting.PointLight` or `lighting.SpotLight`.',
     );
@@ -634,29 +560,19 @@ export function create(root: TgpuRoot, options: Options = {}) {
   const sun = initial.sunDirection;
   if (shadow && sun) shadow.aim([sun[0], sun[1], sun[2]]);
   const lamps =
-    options.pointShadow && createPointShadow(root, options.pointShadow, given as Lamps, sampler!);
+    options.pointShadow &&
+    createPointShadow(root, options.pointShadow, given as LampTable, sampler!);
 
-  const span = () => {
-    'use gpu';
-    return d.u32(count ?? 0);
-  };
-  const lightFrom = lightAt ?? spotAt;
-  const tabled = given ? tables[(cones ? 2 : 0) + (moving ? 1 : 0)] : undefined;
-  const source = lightFrom ? functionSource(lightFrom) : tabled?.source;
-  const loops =
-    source && (candidates || lightFrom)
-      ? loopsOf(candidates ?? everySlot(span), source)
-      : tabled?.loops;
-  const spot = !cones ? undefined : spotAt ? functionCone(spotAt) : tabled?.cone;
+  const read = points && readerOf(points);
+  const lights = [...(read ? [read.lights] : []), ...(options.lights ?? [])];
 
   // Preserve hooks set on the pipeline unless the options override them, and drop the loops and
   // shadows of a lighting piped before this one
   const inject: Inject = (cfg) => {
     let lit = cfg
       .with(lightSettings, settings)
-      .with(pointLights, loops?.reflected ?? null)
-      .with(pointsArriving, loops?.arriving ?? null)
-      .with(beams, spot ?? null)
+      .with(moreLights, lights)
+      .with(beams, read?.lamps.cone ?? null)
       .with(shadowShape, null)
       .with(pointShadowing, null);
     if (hooks.reflect) lit = lit.with(reflect, hooks.reflect);

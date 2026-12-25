@@ -77,7 +77,7 @@ export interface PointShadow extends ShadowPasses {
 }
 
 /** A table of lights the CPU places, with or without cones. */
-export type Lamps = Table<typeof PointLight> | Table<typeof SpotLight>;
+export type LampTable = Table<typeof PointLight> | Table<typeof SpotLight>;
 
 const FACES = 6;
 /** Places one light's shadow. */
@@ -128,7 +128,7 @@ const faceOf = (away: d.v3f, faces: number) => {
 export function createPointShadow(
   root: TgpuRoot,
   options: PointShadowOptions,
-  table: Lamps,
+  table: LampTable,
   sampler: ReturnType<typeof comparison>,
 ): PointShadow {
   const { count = 1, size = 512, filter = 4, lift = 1 } = options;

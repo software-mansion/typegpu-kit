@@ -167,12 +167,12 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     settings: MOON,
     points: { table: lamps },
     shadow: { eye: view, cascades: 2, far: 40, size: 1024 },
-    pointShadow: lighting.pointShadow({
+    pointShadow: {
       resizable: true,
       count: 4,
       filter: 9,
       enabled: () => values.shadows,
-    }),
+    },
   });
   const aa = taa.create(root, {
     source: screen.hdr,

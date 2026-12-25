@@ -283,7 +283,7 @@ it('fills shading.occlusion through its own camera, rejects off-frustum points a
   const kernel = tgpu.computeFn({ workgroupSize: [1] })(() => {
     'use gpu';
     const at = [points[0], points[1], points[2], points[3], points[4]];
-    for (let i = 0; i < 5; i++) written.$[i] = shading.occlusion.$(at[i]);
+    for (let i = 0; i < 5; i++) written.$[i] = shading.occlusion.$!(at[i]);
   });
   const shared = bindings.share(root, [occlusion]);
   root
