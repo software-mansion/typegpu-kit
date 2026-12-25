@@ -69,7 +69,7 @@ export const glow = (color: d.v3f, strength: number) => {
 export const uvOf = (uvs: d.Infer<typeof TextureUvs>, uv: d.v2f, uv1: d.v2f) => {
   'use gpu';
   let picked = d.vec2f(uv);
-  if (keepsSecondSet.$) picked = std.select(uv, uv1, uvs.uvSet === 1);
+  if (keepsSecondSet.$()) picked = std.select(uv, uv1, uvs.uvSet === 1);
   const at = d.vec3f(picked, 1);
   return d.vec2f(std.dot(uvs.u, at), std.dot(uvs.v, at));
 };

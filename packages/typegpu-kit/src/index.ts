@@ -140,7 +140,7 @@ export * as ao from './render/ao.ts';
 export * as shading from './render/shading.ts';
 export type { AreaLights } from './render/areaLights.ts';
 export type { Environment } from './render/environment.ts';
-export type { HistoryInstances, Instances, Renderer } from './render/instances.ts';
+export type { Instances, Renderer } from './render/instances.ts';
 export type { Lighting, PointShadow } from './render/lighting.ts';
 export type { Lines } from './render/lines.ts';
 export type { Mesh, MeshPool } from './render/meshPool.ts';

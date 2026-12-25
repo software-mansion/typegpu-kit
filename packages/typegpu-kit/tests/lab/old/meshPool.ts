@@ -914,7 +914,7 @@ export function create<E extends Extras = {}>(root: TgpuRoot, options: Options<E
       .with(influences, influenced)
       .with(extents, extentWords.as('readonly'))
       // Fill the switch either way, so a pool without the set undoes one piped before it
-      .with(keepsSecondSet, uvs1Data !== undefined);
+      .with(keepsSecondSet, tgpu.comptime((): boolean => uvs1Data !== undefined));
     return uvs1Data ? pool.with(secondUvs, uvs1Data.as('readonly')) : pool;
   };
 

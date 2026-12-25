@@ -1,7 +1,6 @@
 import { appendFileSync } from 'node:fs';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
-import { meshes } from '@typegpu/kit/geometry';
-import { d, tgpu, type TgpuRoot } from 'typegpu';
+import { d, type TgpuRoot } from 'typegpu';
 import { it } from 'vitest';
 import * as lists from '../../src/lists.ts';
 

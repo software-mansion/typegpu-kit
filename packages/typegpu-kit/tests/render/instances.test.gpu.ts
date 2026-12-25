@@ -1,5 +1,3 @@
-import * as table from '../../src/table.ts';
-import * as lists from '../../src/lists.ts';
 import { Camera } from '../../src/cameras.ts';
 import * as cameras from '../../src/cameras.ts';
 import * as frames from '../../src/frames.ts';
@@ -9,15 +7,7 @@ import { type Frame } from '../../src/frames.ts';
 import { type Shared as SharedBindings } from '../../src/bindings.ts';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { meshes } from '@typegpu/kit/geometry';
-import {
-  d,
-  std,
-  tgpu,
-  type IndirectFlag,
-  type TgpuBuffer,
-  type TgpuRenderPass,
-  type TgpuRoot,
-} from 'typegpu';
+import { d, tgpu, type TgpuRenderPass, type TgpuRoot } from 'typegpu';
 import { expect, it } from 'vitest';
 import * as ao from '../../src/render/ao.ts';
 import * as instances from '../../src/render/instances.ts';
@@ -89,23 +79,39 @@ const addedTo = (root: TgpuRoot, view: cameras.View, ...renderers: instances.Ren
 
 type Pixels = (x: number, y: number) => number[];
 
+/** Reads every byte of a target. */
+async function everyByte(root: TgpuRoot, texture: GPUTexture) {
+  const { device } = root;
+  const buffer = device.createBuffer({
+    size: SIZE * SIZE * 4,
+    usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+  });
+  const encoder = device.createCommandEncoder();
+  encoder.copyTextureToBuffer({ texture }, { buffer, bytesPerRow: SIZE * 4 }, [SIZE, SIZE]);
+  device.queue.submit([encoder.finish()]);
+  await buffer.mapAsync(GPUMapMode.READ);
+  const pixels = new Uint8Array(buffer.getMappedRange().slice(0));
+  buffer.destroy();
+  return pixels;
+}
+
 /**
- * Updates the sets, runs `before` and draws the renderers into the cleared targets, then reads
- * their pixels.
+ * Updates the sets, runs `before`, prepares the renderers and draws them into the cleared targets,
+ * then reads their pixels.
  */
 function drawer(
   root: TgpuRoot,
   sets: { flush(): void }[],
-  renderers: { draw(pass: TgpuRenderPass): void }[],
+  renderers: Pick<passes.Drawn, 'draw' | 'prepare'>[],
   before?: (frame: Frame) => void,
   shared?: SharedBindings,
 ) {
-  const { device } = root;
   const { screen, into } = screenOf(root);
   const color = root.unwrap(screen.color.output);
   const loop = frames.create(root, (frame) => {
     for (const set of sets) set.flush();
     before?.(frame);
+    for (const renderer of renderers) renderer.prepare(frame);
     const pass = into.begin(frame);
     if (shared) pass.setBindGroup(shared.layout, shared.group());
     for (const renderer of renderers) renderer.draw(pass);
@@ -115,19 +121,7 @@ function drawer(
   let time = 0;
   return async (): Promise<Pixels> => {
     loop.run(time++);
-    const buffer = device.createBuffer({
-      size: SIZE * SIZE * 4,
-      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-    });
-    const encoder = device.createCommandEncoder();
-    encoder.copyTextureToBuffer({ texture: color }, { buffer, bytesPerRow: SIZE * 4 }, [
-      SIZE,
-      SIZE,
-    ]);
-    device.queue.submit([encoder.finish()]);
-    await buffer.mapAsync(GPUMapMode.READ);
-    const pixels = new Uint8Array(buffer.getMappedRange().slice(0));
-    buffer.destroy();
+    const pixels = await everyByte(root, color);
     return (x, y) => {
       const at = (Math.floor(32 - 16 * y) * SIZE + Math.floor(16 * x + 32)) * 4;
       return [...pixels.subarray(at, at + 4)];
@@ -153,15 +147,6 @@ const drawOne = (
     before,
   );
 
-/** Culls each renderer in a compute pass of the frame. */
-const culling =
-  (...renderers: instances.Renderer[]) =>
-  (frame: Frame) => {
-    const pass = frame.encoder.beginComputePass();
-    for (const renderer of renderers) renderer.cull(pass);
-    pass.end();
-  };
-
 /** Every pixel of the target, row by row. */
 const everyPixel = (at: Pixels) =>
   Array.from({ length: SIZE * SIZE }, (_, i) =>
@@ -169,7 +154,7 @@ const everyPixel = (at: Pixels) =>
   );
 
 /** A white wall facing the camera, and a white box before it. */
-const wallAndBox = (things: instances.Instances, box: meshPool.Mesh) => {
+const wallAndBox = (things: instances.Instances, box: meshPool.Model) => {
   things.add(box, { position: [0, 0, -1], scale: [4, 4, 0.2], ...materials.matte(d.vec3f(1)) });
   things.add(box, { position: [0, 0, 1], ...materials.matte(d.vec3f(1)) });
 };
@@ -178,127 +163,104 @@ const wallAndBox = (things: instances.Instances, box: meshPool.Mesh) => {
 const QUARTER_Z = [0, 0, Math.SQRT1_2, Math.SQRT1_2] as const;
 const EIGHTH_Y = [0, Math.sin(Math.PI / 8), 0, Math.cos(Math.PI / 8)] as const;
 
-const pool64 = (root: TgpuRoot, options: Partial<meshPool.Options> = {}) =>
-  meshPool.create(root, { capacity: 64, vertices: 64, indices: 64, ...options });
-
-/** A property of `target`, with methods bound to it. */
-const bound = (target: object, key: string | symbol) => {
-  const value: unknown = Reflect.get(target, key);
-  return typeof value === 'function' ? value.bind(target) : value;
-};
-
-/** Four boxes along x, two of each mesh, in listing order, and how many of them `filled` says. */
-function filledRow(root: TgpuRoot) {
-  const pool = meshPool.create(root, { vertices: 64, indices: 128, capacity: 2 });
-  const box = pool.add(meshes.box());
-  const small = pool.add(meshes.box({ width: 0.8, height: 0.8, depth: 0.8 }));
-  const filled = root.createBuffer(d.u32, 4).$usage('storage');
-  const count = filled.as('readonly');
-  const things = instances.create(root, pool, {
-    capacity: 4,
-    filled: () => {
-      'use gpu';
-      return count.$;
-    },
-  });
-  const xs = [-1.5, -0.5, 0.5, 1.5];
-  xs.forEach((x, i) =>
-    things.add(i < 2 ? box : small, { position: [x, 0, 0], scale: 0.6, emission: [1, 0, 0] }),
-  );
-  const lit = (pixels: Pixels) => xs.map((x) => pixels(x, 0)[0] === 255);
-  return { things, filled, lit, light: lighting.create(root, { settings: dark }) };
-}
-
-it.each([false, true])(
-  'culls only the rows before filled, resetting the draws of meshes past it (firstInstance %s)',
-  async (firstInstance) => {
-    const root = await gpuRoot({ features: firstInstance ? FIRST_INSTANCE : [] });
-    const { things, filled, lit, light } = filledRow(root);
-    const renderer = things.renderer({ cull: true }).pipe(light.inject());
-    const [drawn] = addedTo(root, orthographic(root), renderer);
-    // The draw records each indirect draw reads, by buffer and byte offset
-    const records: [TgpuBuffer<d.AnyWgslData>, number][] = [];
-    const recording = {
-      draw: (pass: TgpuRenderPass) =>
-        drawn!.draw(
-          new Proxy(pass, {
-            get: (target, key) =>
-              key === 'drawIndexedIndirect'
-                ? (buffer: TgpuBuffer<d.AnyWgslData> & IndirectFlag, offset: number) => {
-                    records.push([buffer, offset]);
-                    target.drawIndexedIndirect(buffer, offset);
-                  }
-                : bound(target, key),
-          }),
-        ),
+it.each(FEATURES)(
+  'shows a model of several meshes from one row, each with its own look (%s)',
+  async (_mode, features) => {
+    const root = await gpuRoot({ features: [...features] });
+    const pool = meshPool.create(root);
+    const half = (side: number, emission: readonly [number, number, number]) => {
+      const mesh = square({ emission });
+      for (let i = 0; i < 12; i += 3) mesh.positions[i] = mesh.positions[i]! / 2 + side / 2;
+      return mesh;
     };
-    const shown = drawer(root, [things], [recording], culling(renderer));
+    const flag = pool.add({ meshes: [half(-1, [1, 0, 0]), half(1, [0, 1, 0])], images: [] });
+    const box = pool.add(meshes.box());
+    const light = lighting.create(root, { settings: dark });
+    const things = instances.create(root, pool, { capacity: 8 });
+    things.add(box, { position: [0, 1.5, 0], scale: 0.5, ...materials.glow(d.vec3f(0, 0, 1), 1) });
+    const left = things.add(flag, { position: [-1, 0, 0], scale: 0.5 });
+    things.add(flag, { position: [1, 0, 0], scale: 0.5, emission: [1, 1, 0] });
+    expect(things.count).toBe(3);
 
-    filled.write(9);
-    expect(lit(await shown())).toEqual([true, true, true, true]);
-    // Each mesh draws its two listed rows, not the rows past them up to 9
-    const counts = await Promise.all(
-      records.map(async ([buffer, offset]) => ((await buffer.read()) as number[])[offset / 4 + 1]),
-    );
-    expect(counts).toEqual([2, 2]);
-    for (const [count, shows] of [
-      [1, [true, false, false, false]],
-      [3, [true, true, true, false]],
-      [0, [false, false, false, false]],
-    ] as const) {
-      filled.write(count);
-      expect(lit(await shown())).toEqual(shows);
+    const GREEN = [0, 255, 0, 255];
+    const YELLOW = [255, 255, 0, 255];
+    for (const cull of [false, true]) {
+      const renderer = things.renderer({ cull }).pipe(light.inject());
+      const draw = drawOne(root, things, renderer);
+      let at = await draw();
+      expect([at(-1.25, 0), at(-0.75, 0), at(0.75, 0), at(1.25, 0)]).toEqual([
+        RED,
+        GREEN,
+        YELLOW,
+        YELLOW,
+      ]);
+      things.write(left, { visible: 0, position: [-1, -1, 0] } as never);
+      at = await draw();
+      expect([at(-1.25, 0), at(-1.25, -1), at(-0.75, -1)]).toEqual([NONE, RED, GREEN]);
+      things.write(left, { position: [-1, 0, 0] });
     }
+    things.remove(left);
+    const at = await drawOne(root, things)();
+    expect([at(-1.25, 0), at(0.75, 0), at(0, 1.5)]).toEqual([NONE, YELLOW, [0, 0, 255, 255]]);
     root.destroy();
   },
 );
 
-it('lists a caster inside the fade band exactly once, handing over at the callback distance', async () => {
-  const root = await gpuRoot({ features: FIRST_INSTANCE });
-  const pool = meshPool.create(root, { vertices: 32, indices: 36, capacity: 1 });
-  const box = pool.add(meshes.box());
-  const counted = root.createMutable(d.arrayOf(d.atomic(d.u32), 2));
-  const Kind = instances.define('CountedCaster', {
-    host: { counter: d.u32 },
-    bounds: (row, base) => {
-      'use gpu';
-      std.atomicAdd(counted.$[row.counter], d.u32(1));
-      return instances.Sphere(base);
-    },
-  });
-  const near = instances.create(root, pool, { kind: Kind, capacity: 1 });
-  const far = instances.create(root, pool, { kind: Kind, capacity: 1 });
-  near.add(box, { counter: 0 });
-  far.add(box, { counter: 1 });
-  const view = orthographic(root);
-  const distance = root.createUniform(d.f32, 10.5);
-  const handoff = () => {
-    'use gpu';
-    return distance.$;
-  };
-  const light = lighting.create(root, { shadow: { size: 64, extent: 8 } });
-  const renderers = [
-    near.renderer({ cull: true, to: handoff, fade: 2, eye: view }).pipe(light.inject()),
-    far.renderer({ cull: true, from: handoff, fade: 2, eye: view }).pipe(light.inject()),
-  ];
-  renderers.forEach((renderer) => light.shadow.add(renderer));
-  const cull = async () => {
-    near.flush();
-    far.flush();
-    const encoder = root.createCommandEncoder();
-    const pass = encoder.beginComputePass();
-    for (const renderer of renderers) renderer.cull(pass);
-    pass.end();
-    encoder.submit();
-    const count = await counted.buffer.read();
-    counted.buffer.clear();
-    return count;
-  };
-  expect(await cull()).toEqual([1, 0]);
-  distance.write(9.5);
-  expect(await cull()).toEqual([0, 1]);
-  root.destroy();
-});
+it.each([1, 4])(
+  'hands a model over to its coarser level across the fade, %i samples',
+  async (samples) => {
+    const root = await gpuRoot({ features: FIRST_INSTANCE });
+    const pool = meshPool.create(root);
+    const near = pool.add({ meshes: [square({ emission: [1, 0, 0] })], images: [] });
+    pool.lod(near, pool.add({ meshes: [square({ emission: [0, 1, 0] })], images: [] }), {
+      from: 10,
+      fade: 2,
+    });
+    const things = instances.create(root, pool, { capacity: 1 });
+    const id = things.add(near);
+    const screen = targets.create(
+      root,
+      { width: SIZE, height: SIZE },
+      {
+        drawn: { format: 'rgba8unorm', samples },
+        color: { format: 'rgba8unorm' },
+        depth: { format: 'depth24plus', samples },
+      },
+    );
+    screen.fit();
+    const into = passes
+      .create(root, {
+        color: screen.drawn,
+        ...(samples > 1 && { resolve: screen.color }),
+        depth: screen.depth,
+      })
+      .pipe(orthographic(root).inject());
+    const drawn = into.add(
+      things.renderer({ cull: true }).pipe(lighting.create(root, { settings: dark }).inject()),
+    );
+    const loop = frames.create(root, (frame) => into.record(frame, drawn));
+    const shares = async (z: number) => {
+      things.write(id, { position: [0, 0, z] });
+      loop.run(0);
+      const texture = root.unwrap((samples > 1 ? screen.color : screen.drawn).output);
+      const pixels = await everyByte(root, texture);
+      let red = 0;
+      let green = 0;
+      for (let i = 0; i < pixels.length; i += 4) {
+        red += pixels[i]! / 255;
+        green += pixels[i + 1]! / 255;
+      }
+      // The square covers 32 by 32 pixels
+      return [red / 1024, green / 1024];
+    };
+    expect(await shares(2)).toEqual([1, 0]);
+    expect(await shares(-2)).toEqual([0, 1]);
+    const [red, green] = await shares(-0.5);
+    expect(red! + green!).toBeCloseTo(1, 2);
+    expect(red).toBeCloseTo(0.25, 1);
+    root.destroy();
+  },
+);
 
 /** A square from -1 to 1 facing +z, uv (0, 0) at its top left, made of `material`. */
 function square(material: Partial<meshPool.MaterialData>): meshPool.MeshData {
@@ -337,7 +299,7 @@ const emissive = (transform?: meshPool.TextureTransformData) =>
 
 it('decodes the vertices and indices it baked, as the shapes and a model give them', async () => {
   const root = await gpuRoot();
-  const pool = meshPool.create(root, { capacity: 64, vertices: 1024, indices: 4096 });
+  const pool = meshPool.create(root);
   const shapes = [meshes.sphere({ segments: 8, rings: 6 }), meshes.unindexed(meshes.box())];
   const added = shapes.map((shape) => pool.add(shape));
   const given = square({});
@@ -373,7 +335,7 @@ it('decodes the vertices and indices it baked, as the shapes and a model give th
     expect(got.uv.y).toBeCloseTo(want.uv[1]!, uvDigits);
   };
   shapes.forEach((shape, s) => {
-    const { baseVertex, vertexCount, firstIndex, indexCount } = added[s]!;
+    const { baseVertex, vertexCount, firstIndex, indexCount } = added[s]!.meshes[0]!;
     for (let i = 0; i < vertexCount; i++) {
       const want = shape.vertexAt(i);
       expectVertex(vertices[baseVertex + i]!, { ...want, uv: [want.uv.x, want.uv.y] }, 2);
@@ -399,7 +361,7 @@ it('decodes the vertices and indices it baked, as the shapes and a model give th
 
 it("multiplies an instance's factors by its mesh's textures, where the uv and its transform say", async () => {
   const root = await gpuRoot({ features: FIRST_INSTANCE });
-  const pool = pool64(root);
+  const pool = meshPool.create(root);
   const model = pool.add({ meshes: [emissive()], images: [CHECKER] });
   const corner = [image(2, RED, BLACK, BLACK, BLACK)];
   const quarter = pool.add({ meshes: [emissive({ rotation: Math.PI / 2 })], images: corner });
@@ -433,7 +395,7 @@ it("multiplies an instance's factors by its mesh's textures, where the uv and it
 
 it('bends normals by a normal texture, +x along u and +y up the image, as far as normalScale says', async () => {
   const root = await gpuRoot({ features: FIRST_INSTANCE });
-  const pool = pool64(root);
+  const pool = meshPool.create(root, { room: { vertices: 32, indices: 64 } });
   // Normals leaning 45° towards +x, and towards +y, in tangent space; scaled to nothing, the flat
   // normal, which the sun only grazes.
   for (const [texel, towards, normalScale, sign, expected] of [
@@ -465,21 +427,18 @@ it.each(FEATURES)(
   "cuts away what a material's mask leaves, and shows a two-sided mesh's back (%s)",
   async (_mode, features) => {
     const root = await gpuRoot({ features: [...features] });
-    const pool = pool64(root);
+    const pool = meshPool.create(root);
     const clear = [255, 0, 0, 0];
     const texel = { image: 0, sampler: NEAREST };
     const glowing = { emission: [1, 1, 1] as const, textures: { color: texel, emission: texel } };
-    const model = pool.add({
-      meshes: [
-        square({ ...glowing, alpha: 'mask' }),
-        square(glowing),
-        square({ emission: [0, 1, 0], doubleSided: true }),
-        square({ emission: [0, 1, 0] }),
-      ],
-      images: [image(2, RED, clear, clear, RED)],
-    });
-    await model.ready;
-    const [cut, whole, twoSided, oneSided] = model.meshes;
+    const images = [image(2, RED, clear, clear, RED)];
+    const [cut, whole, twoSided, oneSided] = [
+      square({ ...glowing, alpha: 'mask' }),
+      square(glowing),
+      square({ emission: [0, 1, 0], doubleSided: true }),
+      square({ emission: [0, 1, 0] }),
+    ].map((mesh) => pool.add({ meshes: [mesh], images }));
+    await Promise.all([cut!.ready, whole!.ready]);
     const things = instances.create(root, pool, { capacity: 1024 });
     const draw = drawOne(root, things);
     things.add(cut!, { position: [-1.5, 0.75, 0], scale: 0.5 });
@@ -506,7 +465,7 @@ it.each(FEATURES)(
   async (_mode, features) => {
     const root = await gpuRoot({ features: [...features] });
     expect(root.device.features.has('indirect-first-instance')).toBe(features.length > 0);
-    const pool = meshPool.create(root, { capacity: 64, vertices: 1024, indices: 4096 });
+    const pool = meshPool.create(root);
     const box = pool.add(meshes.box());
     const ball = pool.add(meshes.sphere({ segments: 16, rings: 8 }));
     const things = instances.create(root, pool, { capacity: 8 });
@@ -538,47 +497,54 @@ it.each(FEATURES)(
   },
 );
 
-it.each(FEATURES)(
-  'replays a render bundle recorded once, with the instances live in each frame (%s)',
-  async (_mode, features) => {
-    const root = await gpuRoot({ features: [...features] });
-    const pool = meshPool.create(root, { capacity: 64, vertices: 1024, indices: 4096 });
-    const ball = pool.add(meshes.sphere({ segments: 16, rings: 8 }));
-    const box = pool.add(meshes.box());
-    const light = lighting.create(root, { settings: dark });
-    const things = instances.create(root, pool, { capacity: 8 });
-    const [drawn] = addedTo(root, orthographic(root), things.renderer().pipe(light.inject()));
+it('replays a render bundle of a culling renderer, with the instances live in each frame', async () => {
+  const root = await gpuRoot({ features: FIRST_INSTANCE });
+  const pool = meshPool.create(root);
+  const ball = pool.add(meshes.sphere({ segments: 16, rings: 8 }));
+  const box = pool.add(meshes.box());
+  const light = lighting.create(root, { settings: dark });
+  const things = instances.create(root, pool, { capacity: 8 });
+  const renderer = things.renderer({ cull: true }).pipe(light.inject());
+  const [drawn] = addedTo(root, orthographic(root), renderer);
 
-    // A bundle records the meshes in use, so the ball and the box are added before it; the box's
-    // rows start after the ball's.
-    const blue = [0, 0, 255, 255];
-    things.add(ball, { position: [0, 1.2, 0], scale: 0.6, ...materials.glow(d.vec3f(0, 0, 1), 1) });
-    const red = things.add(box, {
-      position: [-1.2, 0, 0],
-      scale: 0.8,
-      ...materials.glow(d.vec3f(1, 0, 0), 1),
-    });
-    const bundler = root['~unstable'].createRenderBundleEncoder({
-      colorFormats: ['rgba8unorm'],
-      depthStencilFormat: 'depth24plus',
-    });
-    drawn!.draw(bundler);
-    const bundle = bundler.finish();
-    const draw = drawer(root, [things], [{ draw: (pass) => pass.executeBundles([bundle]) }]);
+  // A bundle records the meshes in use, so the ball and the box are added before it; the box's
+  // rows start after the ball's.
+  const blue = [0, 0, 255, 255];
+  things.add(ball, { position: [0, 1.2, 0], scale: 0.6, ...materials.glow(d.vec3f(0, 0, 1), 1) });
+  const red = things.add(box, {
+    position: [-1.2, 0, 0],
+    scale: 0.8,
+    ...materials.glow(d.vec3f(1, 0, 0), 1),
+  });
+  const bundler = root['~unstable'].createRenderBundleEncoder({
+    colorFormats: ['rgba8unorm'],
+    depthStencilFormat: 'depth24plus',
+  });
+  drawn!.draw(bundler);
+  const bundle = bundler.finish();
+  const draw = drawer(
+    root,
+    [things],
+    [
+      {
+        prepare: drawn!.prepare,
+        draw: (pass) => (pass as TgpuRenderPass).executeBundles([bundle]),
+      },
+    ],
+  );
 
-    let at = await draw();
-    expect([at(-1.2, 0), at(0, 1.2)]).toEqual([RED, blue]);
-    things.add(box, { position: [1.2, 0, 0], scale: 0.8, ...materials.glow(d.vec3f(0, 1, 0), 1) });
-    things.remove(red);
-    at = await draw();
-    expect([at(1.2, 0), at(-1.2, 0), at(0, 1.2)]).toEqual([[0, 255, 0, 255], NONE, blue]);
-    root.destroy();
-  },
-);
+  let at = await draw();
+  expect([at(-1.2, 0), at(0, 1.2)]).toEqual([RED, blue]);
+  things.add(box, { position: [1.2, 0, 0], scale: 0.8, ...materials.glow(d.vec3f(0, 1, 0), 1) });
+  things.remove(red);
+  at = await draw();
+  expect([at(1.2, 0), at(-1.2, 0), at(0, 1.2)]).toEqual([[0, 255, 0, 255], NONE, blue]);
+  root.destroy();
+});
 
 it.each([1, 4])('writes normals with no colour and no lighting, at %i samples', async (samples) => {
   const root = await gpuRoot({ features: FIRST_INSTANCE });
-  const pool = pool64(root);
+  const pool = meshPool.create(root);
   const things = instances.create(root, pool, { capacity: 4 });
   things.add(pool.add(meshes.box()), { rotation: EIGHTH_Y });
   const early = targets.create(
@@ -607,7 +573,6 @@ it.each([1, 4])('writes normals with no colour and no lighting, at %i samples', 
   await prepass.initAsync();
   frames
     .create(root, (frame) => {
-      things.flush();
       prepass.record(frame, drawn);
     })
     .run(0);
@@ -651,16 +616,16 @@ it.each([
     middle: [128, 0, 128, 255],
   },
   {
-    blend: { blend: 'clear', transmit: [0.25, 1, 0] },
-    behind: d.vec3f(1),
-    // White behind passes as the tint, not by half; the film's own light is still halved.
-    middle: [64, 255, 128, 255],
+    blend: { blend: 'clear' },
+    behind: d.vec3f(1, 0, 0),
+    // A clear film's own glow, half of it, over half the red behind.
+    middle: [128, 0, 128, 255],
   },
 ] as const)(
   'blends a $blend.blend renderer by opacity, premultiplied, over the opaque ones',
   async ({ blend, behind, middle }) => {
     const root = await gpuRoot({ features: FIRST_INSTANCE });
-    const pool = pool64(root);
+    const pool = meshPool.create(root);
     const box = pool.add(meshes.box());
     const light = lighting.create(root, { settings: dark });
     const solid = instances.create(root, pool, { capacity: 1 });
@@ -690,7 +655,7 @@ it.each([
 
 it('shadows what is behind a caster from the sun, inside the square it follows', async () => {
   const root = await gpuRoot({ features: FIRST_INSTANCE });
-  const pool = pool64(root);
+  const pool = meshPool.create(root);
   let on = true;
   const light = lighting.create(root, {
     ...SUN_LIT,
@@ -727,7 +692,7 @@ it.each(FEATURES)(
   'culls nothing it would draw, and casts the shadows of what only the sun sees (%s)',
   async (_mode, features) => {
     const root = await gpuRoot({ features: [...features] });
-    const pool = pool64(root);
+    const pool = meshPool.create(root);
     const box = pool.add(meshes.box());
     const light = lighting.create(root, {
       ...SUN_LIT,
@@ -747,7 +712,6 @@ it.each(FEATURES)(
         const renderer = things.renderer({ cull }).pipe(light.inject());
         const cast = light.shadow.add(renderer);
         const draw = drawer(root, [things], addedTo(root, view, renderer), (frame) => {
-          if (cull) culling(renderer)(frame);
           light.shadow.record(frame.encoder, [cast]);
         });
         return everyPixel(await draw());
@@ -767,7 +731,7 @@ it.each(FEATURES)(
 
 it('draws a kind that its kernels move, through its own deform and material', async () => {
   const root = await gpuRoot({ features: FIRST_INSTANCE });
-  const pool = pool64(root);
+  const pool = meshPool.create(root);
   const box = pool.add(meshes.box());
   // Under the dark lighting, only the kind's material can make it red.
   const Mover = instances.define('Mover', {
@@ -842,7 +806,7 @@ it.each([
   'places a kind from data of its own and hides what it says, shaded as the renderer says (%s)',
   async (_mode, cull) => {
     const root = await gpuRoot({ features: FIRST_INSTANCE });
-    const pool = pool64(root);
+    const pool = meshPool.create(root);
     const box = pool.add(meshes.box());
     const where = root
       .createBuffer(d.arrayOf(d.vec3f, 2), [d.vec3f(-1.2, 0, 0), d.vec3f(1.2, 0, 0)])
@@ -852,7 +816,7 @@ it.each([
       .renderer({ shade: unlit, cull })
       .pipe(lighting.create(root, { settings: dark }).inject())
       .pipe((cfg) => cfg.with(spots, where.as('readonly')));
-    const draw = drawOne(root, markers, renderer, cull ? culling(renderer) : undefined);
+    const draw = drawOne(root, markers, renderer);
 
     // Their own position fields say the origin; the buffer says where they are.
     markers.add(box, { spot: 0, color: [1, 0, 0] });
@@ -862,72 +826,6 @@ it.each([
     markers.write(right, { hidden: 1 });
     at = await draw();
     expect([at(1.2, 0), at(-1.2, 0)]).toEqual([NONE, RED]);
-    root.destroy();
-  },
-);
-
-it.each(['list', 'draws', 'culled'])(
-  'draws a high source slot through a borrowed %s and clears an empty order',
-  async (mode) => {
-    const root = await gpuRoot({ features: FIRST_INSTANCE });
-    const pool = meshPool.create(root, { capacity: 4, vertices: 128, indices: 256 });
-    pool.add(meshes.plane());
-    const geometry = meshPool.source(pool, pool.add(meshes.box()));
-    const Tree = table.define('Tree', { host: { x: d.f32, tint: d.vec3f } });
-    const trees = table.create(root, Tree, { capacity: 64 });
-    for (let i = 0; i < 48; i++) trees.add({ x: -1, tint: [1, 0, 0] });
-    trees.add({ x: 1, tint: [0, 1, 0] });
-    const bins = lists.create(root, {
-      mode: 'append',
-      capacity: 64,
-      capacities: [2, 3],
-      draws: [geometry, geometry],
-      firstInstance: true,
-    });
-    const emit = tgpu.computeFn({ workgroupSize: [1] })(() => {
-      'use gpu';
-      bins.append(1, 48);
-    });
-    const producer = root.createComputePipeline({ compute: emit });
-    const order = bins.group(1);
-    const renderer = instances.from(root, trees, {
-      geometry,
-      pool,
-      cull: mode === 'culled',
-      ...(mode === 'draws' ? { draws: order } : { list: order }),
-      place: (tree) => {
-        'use gpu';
-        return instances.Placement({
-          rotation: d.vec4f(0, 0, 0, 1),
-          position: d.vec3f(tree.x, 0, 0),
-          scale: d.vec3f(1),
-        });
-      },
-      surface: (pixel, base) => {
-        'use gpu';
-        const material = shading.Material(base);
-        material.color = d.vec3f(pixel.instance.tint);
-        return instances.Shaded({ point: pixel.point, material });
-      },
-      shade: unlit,
-    });
-    let publish = true;
-    const draw = drawer(root, [trees], addedTo(root, orthographic(root), renderer), (frame) => {
-      const pass = frame.encoder.beginComputePass();
-      if (publish) {
-        pass.setPipeline(producer);
-        pass.dispatchWorkgroups(1);
-      }
-      bins.finish(pass);
-      if (mode === 'culled') renderer.cull(pass);
-      pass.end();
-    });
-    const first = await draw();
-    expect(first(1, 0)).toEqual([0, 255, 0, 255]);
-    expect(first(-1, 0)[0]).toBe(0);
-    publish = false;
-    expect((await draw())(1, 0)[1]).toBe(0);
-    renderer.destroy();
     root.destroy();
   },
 );

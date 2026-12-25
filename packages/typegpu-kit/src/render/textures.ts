@@ -12,11 +12,8 @@ import type { Decode, EncodedImage, ImageSource } from '../images.ts';
  */
 export const TextureUvs = d.struct({ u: d.vec3f, v: d.vec3f, uvSet: d.u32 });
 
-/**
- * Tells shaders whether the pool keeps a second uv set. `meshPool.create` fills it with `uvs1`, and
- * without it shaders read the first set only.
- */
-export const keepsSecondSet = tgpu.slot(false);
+/** Tells shaders whether a mesh of the pool has a second uv set. Without one they read the first. */
+export const keepsSecondSet = tgpu.slot(tgpu.comptime((): boolean => false));
 
 /**
  * This schema holds texture sampling factors. Shapes use normal scale 0, occlusion strength 1,
