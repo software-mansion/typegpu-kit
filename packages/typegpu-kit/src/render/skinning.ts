@@ -2,7 +2,15 @@ import * as table from '../table.ts';
 import { unfilled } from '../inject.ts';
 import { meshes } from '../geometry/index.ts';
 import { d, std, tgpu } from 'typegpu';
-import { boundsOf, influencesAt, partAt, partsOf, Sphere, type Vertex } from './meshPool.ts';
+import {
+  boundsOf,
+  Influences,
+  influencesAt,
+  partAt,
+  partsOf,
+  Sphere,
+  type Vertex,
+} from './meshPool.ts';
 
 // What `poses` animates and its vertices read, which only the kit's own code and tests see
 
@@ -64,11 +72,10 @@ export const jointHalf = tgpu.accessor(d.u32, missing);
 
 const Rows = d.struct({ x: d.vec4f, y: d.vec4f, z: d.vec4f });
 
-const blended = (i: number, id: number) => {
+const blended = (influences: d.Infer<typeof Influences>, id: number) => {
   'use gpu';
   // Read jointCount first so missing injection reports the poses rather than their table
   const joints = jointCount.$;
-  const influences = influencesAt(i);
   const first = Pose.slotOf(id) * joints;
   const half = jointHalf.$;
   // A mesh without joints keeps its place, such as a sword beside the hand that holds it
@@ -86,10 +93,20 @@ const blended = (i: number, id: number) => {
   return Rows({ x, y, z });
 };
 
+/**
+ * Returns the matrix that moves a vertex in pose `id`, for vertices you keep outside a mesh pool:
+ * `joints` are its four joints in the skin and `weights` add up to 1.
+ */
+export const skinMatrix = (id: number, joints: d.v4u, weights: d.v4f) => {
+  'use gpu';
+  const rows = blended(Influences({ joints, weights }), id);
+  return std.transpose(d.mat4x4f(rows.x, rows.y, rows.z, d.vec4f(0, 0, 0, 1)));
+};
+
 /** Transforms the position of pool vertex `i` by the weighted joints in pose `id`. */
 export const skinnedPosition = (i: number, position: d.v3f, id: number) => {
   'use gpu';
-  const rows = blended(i, id);
+  const rows = blended(influencesAt(i), id);
   const p = d.vec4f(position, 1);
   return d.vec3f(std.dot(rows.x, p), std.dot(rows.y, p), std.dot(rows.z, p));
 };
@@ -100,7 +117,7 @@ export const skinnedPosition = (i: number, position: d.v3f, id: number) => {
  */
 export const skinned = (i: number, vertex: Vertex, id: number) => {
   'use gpu';
-  const rows = blended(i, id);
+  const rows = blended(influencesAt(i), id);
   const p = d.vec4f(vertex.position, 1);
   const n = vertex.normal;
   // The cofactors turn a normal as the inverse transpose does, so stretched joints shade right

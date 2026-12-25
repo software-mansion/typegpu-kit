@@ -43,7 +43,7 @@ import { PoseTime, jointCount, jointHalf, Playing, Pose, poseJoints, Track } fro
 import { inverted, jointNamed, type SkinData } from './skins.ts';
 
 export { Placement } from './meshPool.ts';
-export { around, posed, skinned, skinnedPosition } from './skinning.ts';
+export { around, posed, skinMatrix, skinned, skinnedPosition } from './skinning.ts';
 
 /** These options describe a layer played over the base. */
 export interface LayerOptions {

@@ -271,7 +271,7 @@ const figure = passes.drawing({
 scene.add(figure.pipe(pool.inject()).pipe(figures.inject()));
 ```
 
-A depth pass needs only `poses.skinnedPosition(i, meshPool.positionAt(i), pose.$)`.
+A depth pass needs only `poses.skinnedPosition(i, meshPool.positionAt(i), pose.$)`. For vertices in a layout of your own, without a pool, `poses.skinMatrix(pose.$, joints, weights)` returns the matrix that moves one.
 
 ## Memory
 

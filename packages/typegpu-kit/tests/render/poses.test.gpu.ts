@@ -87,7 +87,10 @@ async function posing<P extends poses.Poses>(
     'use gpu';
     const i = start + lid;
     const position = poses.skinnedPosition(i, meshPool.positionAt(i), asked.$[wid.x]);
-    placed.$[wid.x * VERTICES + lid] = d.vec4f(position, 1);
+    const bound = meshPool.influencesAt(i);
+    const skin = poses.skinMatrix(asked.$[wid.x], bound.joints, bound.weights);
+    const off = std.distance((skin * d.vec4f(meshPool.positionAt(i), 1)).xyz, position);
+    placed.$[wid.x * VERTICES + lid] = d.vec4f(position, off);
     if (lid > 0) return;
     const sphere = poses.around(asked.$[wid.x], armed.index);
     around.$[wid.x] = d.vec4f(sphere.center, sphere.radius);
@@ -135,8 +138,9 @@ async function posing<P extends poses.Poses>(
     const [values, both, balls] = await Promise.all([output.read(), rows.read(), spheres.read()]);
     // Whatever a test plays, culling keeps every vertex in sight
     posed.forEach((_, k) => {
-      for (const { xyz } of values.slice(k * VERTICES, (k + 1) * VERTICES)) {
+      for (const { xyz, w: off } of values.slice(k * VERTICES, (k + 1) * VERTICES)) {
         expect(std.distance(xyz, balls[k].xyz)).toBeLessThanOrEqual(balls[k].w + 1e-5);
+        expect(off).toBeLessThan(1e-5);
       }
     });
     const flat = (from: number) =>
