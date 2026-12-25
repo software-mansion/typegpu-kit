@@ -170,54 +170,56 @@ export interface Built<S> extends RecordingRoot, Driven {
 
 type CreateScene<O, S> = (root: TgpuRoot, surface: Surface, options: O) => S | Promise<S>;
 
-export interface Contract<O = object> {
-  /** Render and compute pipelines the scene has created by its steady frames. */
-  readonly pipelines: number;
-  /** Scene options every build starts from, over the page's, such as fewer trees. */
+/** What a test sets beside what the example's page does. */
+export interface Setup<O = object> {
+  /** Scene options, such as fewer trees. */
   readonly options?: Partial<O>;
-  /** Device features the recording root reports, such as `indirect-first-instance`. Default none. */
-  readonly features?: readonly GPUFeatureName[];
   /** Seconds between the frames `next`, `run` and `warmUp` run. Default 0.04. */
   readonly gap?: number;
 }
 
 /**
- * Describes an example as the page runs it, from its key: builds its scene with its files on
- * `recordingRoot()` and a 64 × 36 `offscreenSurface()`, and checks what every example keeps: a
- * steady frame creates nothing, submits once and holds the contract's pipelines, `destroy` frees
- * every texture and buffer the scene made other than uniforms, a resize replaces the textures
- * without new pipelines, and each value has a knob, in range, that writes.
- * `body` adds the example's own tests, building the scene with `build`, which takes options over
- * the page's.
+ * Returns a function that builds an example's scene as its page does, on `recordingRoot()` and a
+ * 64 × 36 surface, with its files and features. It takes options over the setup's.
  */
-export function describeExample<O, S extends ExampleScene>(
+export function building<O, S extends ExampleScene>(
   key: string,
   createScene: CreateScene<O, S>,
-  contract: Contract<O>,
-  body?: (build: (options?: Partial<O>) => Promise<Built<S>>) => void,
+  setup: Setup<O> = {},
 ) {
-  const example = exampleOf(key);
-
+  const features = exampleOf(key).features as GPUFeatureName[] | undefined;
   let files: Promise<object> | undefined;
 
-  const build = async (options: Partial<O> = {}): Promise<Built<S>> => {
+  return async (options: Partial<O> = {}): Promise<Built<S>> => {
     files ??= filesOf(key, fromDisk);
-    const recording = recordingRoot(contract.features ? { features: contract.features } : {});
+    const recording = recordingRoot(features ? { features } : {});
     const { root } = recording;
     const surface = offscreenSurface(root, { width: 64, height: 36, format: 'bgra8unorm' });
 
     const scene = await begin(
-      await createScene(root, surface, {
-        ...(await files),
-        ...contract.options,
-        ...options,
-      } as O),
+      await createScene(root, surface, { ...(await files), ...setup.options, ...options } as O),
     );
     const loop = frames.create(root, scene.frame);
-    return { ...recording, surface, scene, loop, ...driven(loop, scene.ready, contract.gap) };
+    return { ...recording, surface, scene, loop, ...driven(loop, scene.ready, setup.gap) };
   };
+}
 
-  describe(example.title, () => {
+/**
+ * Describes what every example keeps: a steady frame creates nothing and submits once, `destroy`
+ * frees every texture and buffer the scene made other than uniforms, a resize replaces the textures
+ * without new pipelines, and each value has a knob, in range, that writes. A snapshot counts the
+ * pipelines it compiles.
+ */
+export function describeExample(key: string, setup?: Setup) {
+  const example = exampleOf(key);
+  const build = building(
+    key,
+    async (root, surface, options: object) =>
+      (await example.scene()).createScene(root, surface, options),
+    setup,
+  );
+
+  describe(key, () => {
     it('compiles while loading, creates nothing and submits once in a steady frame, and frees what it made', async () => {
       const { log, scene, loop, run, warmUp } = await build();
       const { blocking } = log;
@@ -230,7 +232,7 @@ export function describeExample<O, S extends ExampleScene>(
       await run(4);
       expect(log.counts()).toEqual(counts);
       expect(log.submissions - submissions, 'submits in four frames').toBe(4);
-      expect(log.pipelines, 'pipelines').toBe(contract.pipelines);
+      expect(log.pipelines).toMatchSnapshot('pipelines');
 
       loop.destroy();
       scene.destroy?.();
@@ -310,8 +312,6 @@ export function describeExample<O, S extends ExampleScene>(
       await checkUi(example.ui ?? {}, scene.ui ?? {}, () => next());
       await run(1);
     });
-
-    body?.(build);
   });
 }
 

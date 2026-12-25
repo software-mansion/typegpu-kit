@@ -8,7 +8,7 @@ Rendering, post-processing and simulation modules on TypeGPU for the web and Rea
 - `packages/typegpu-kit/src/geometry` contains TypeGPU's geometry, public at `@typegpu/kit/geometry`, and `src/sort` its radix sort, which only `sorter` imports. Edit them only as their READMEs say.
 - `packages/typegpu-create-kit` contains `@typegpu/create-kit`, run by `npm create @typegpu/kit`, which writes `template/` with one of `scenes/`, the Starter scenes page's scenes, at the kit's version.
 - `packages/typegpu-kit-pull` shares the box and card animation between the docs and native app.
-- `packages/typegpu-kit-examples` contains the examples, private and shared by the docs and the native app in `apps/typegpu-kit-native`. Each lives in `src/<name>/`, its test in `tests/`. `programs/` holds one file per task, under 150 lines, which the kit's `docs/` ships for agents to copy; its first line says the task in the words people search for.
+- `packages/typegpu-kit-examples` contains the examples, private and shared by the docs and the native app in `apps/typegpu-kit-native`. Each lives in `src/<name>/`. `programs/` holds one file per task, under 150 lines, which the kit's `docs/` ships for agents to copy; its first line says the task in the words people search for.
 - `apps/typegpu-kit-docs` contains the Starlight docs, with module headers in `src/contracts` and the example pages' web host in `src/examples`.
 
 Post-processing, particles, rendering, text, glTF and geometry import only public core files, the subpath entries and files re-exported flat such as `inject.ts`, by relative path. Core imports none of them, and they reach the radix sort through `sorter`. `layering.test.ts` enforces this.
@@ -19,7 +19,7 @@ Each example directory contains `meta.json`, modules, `scene.ts`, and its poster
 
 Export `createScene(root, surface, options?)` from `scene.ts`, returning the `ExampleScene` that the package's `src/contract.ts` describes. Draw the whole frame into `surface.view(frame)`. Keep the animation loop and DOM outside the scene. In `destroy()`, free targets, large buffers, models, the modules the scene made and anything it registered with something that outlives it. Leave small uniforms, samplers, bind groups and descriptions to the garbage collector. An unreferenced resource is not a leak.
 
-One host runs every example page, gallery card and figure, so examples carry no page code. Test each example with `describeExample` from `tests/utils/examples.ts`, which checks its steady frames and settings on `recordingRoot()`, and pin its passes and pipeline count.
+One host runs every example page, gallery card and figure, so examples carry no page code. `tests/scenes.test.ts` runs every example on `recordingRoot()`: its steady frames, resizes, settings and UI, with its pipeline count in a snapshot. Add a line to its `setups` when an example needs smaller options there, and a test file of its own, with `building`, only for behaviour the pictures cannot show.
 
 An example that ships models, textures or captures credits its source and licence (CC0 or CC BY 4.0) in its description. Lint rejects `console`, TODO comments and `any` in examples.
 
