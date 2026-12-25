@@ -226,7 +226,7 @@ The `pixelRatio` is the one in `size`, 1 by default, and `maxPixelRatio` doesn't
 
 #### When the size changes
 
-A `ResizeObserver` watches the canvas's device-pixel box, so the drawing buffer matches the screen pixel for pixel, or CSS size times ratio, rounded, without it. A change reaches the canvas at the next `view()`, the frame your [render targets](/kit/targets/) `fit()` it, so it never clears a frame already drawn.
+A `ResizeObserver` watches the canvas's device-pixel box, so the drawing buffer matches the screen pixel for pixel, or CSS size times ratio, rounded, without it. A change reaches the canvas at the next `view()`, the frame your [render targets](/kit/targets/) follow it, so it never clears a frame already drawn.
 
 <Aside type="caution" title="WebKit">
   Safari has no device-pixel box. The size is rounded from CSS pixels, and a ratio change without a

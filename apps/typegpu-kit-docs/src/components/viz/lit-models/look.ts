@@ -80,15 +80,14 @@ export function createLook(
     camera: view,
     enabled: () => stages.taa,
   });
-  const scene = passes
-    .create(root, {
-      color: screen.hdr,
-      depth: screen.depth,
-      camera: view,
-      jitter: aa.jitter,
-      shared: [occlusion],
-    })
-    .beneath(light.inject());
+  const scene = passes.create(root, {
+    color: screen.hdr,
+    depth: screen.depth,
+    camera: view,
+    fills: [light],
+    jitter: aa.jitter,
+    shared: [occlusion],
+  });
   const glow = bloom.create(root, { source: aa, enabled: () => stages.bloom });
   const final = finish.create(root, {
     format: surface.format,
@@ -98,29 +97,21 @@ export function createLook(
     settings: { glowIntensity: 0.2 },
   });
 
-  const shapes: passes.Drawn[] = [];
-  const casters: passes.Drawn[] = [];
-  const drawn: passes.Drawn[] = [];
-
   return {
     light,
 
     /** Draws `renderer` in the prepass, the sun's shadow and the scene. */
     add(renderer: instances.Renderer) {
-      shapes.push(prepass.add(renderer));
-      casters.push(light.shadow.add(renderer));
-      drawn.push(scene.add(renderer));
+      for (const pass of [prepass, light.shadow, scene]) pass.add(renderer);
     },
 
     initAsync: () => pipelines.compile([prepass, occlusion, light, scene, aa, glow, final]),
 
     record(frame: Frame) {
-      early.fit();
-      screen.fit();
-      light.shadow.record(frame, casters); // a depth pass per cascade
-      if (stages.occlusion) prepass.record(frame, shapes);
+      light.shadow.record(frame); // a depth pass per cascade
+      if (stages.occlusion) prepass.record(frame);
       occlusion.record(frame); // reads the prepass
-      scene.record(frame, drawn); // reads the shadow and the occlusion
+      scene.record(frame); // reads the shadow and the occlusion
       aa.record(frame);
       glow.record(frame); // reads TAA's picture
       final.record(frame, surface.view(frame));

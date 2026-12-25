@@ -3,7 +3,6 @@ import * as cameras from '../cameras.ts';
 import { onSettle, type Frame, type Outcome } from '../frames.ts';
 import type { Inject } from '../inject.ts';
 import * as passes from '../passes.ts';
-import type { Drawn } from '../passes.ts';
 import * as pipelines from '../pipelines.ts';
 import { untimedFrame } from '../profiler.ts';
 import type { RowId } from '../table.ts';
@@ -51,10 +50,7 @@ export interface Resizable {
  * The members shadows share: they draw depth from a light into layers of a map, with casters that
  * `add` builds with depth bias.
  */
-export interface ShadowPasses extends Disposable {
-  /** Builds a caster's depth pipeline with the shadow's bias and returns its draw methods. */
-  add<V extends passes.Drawing['Vertex'], S>(drawing: passes.Drawing<V, S>): Drawn;
-  add<S, X>(drawing: passes.Compound<S, X>): Drawn;
+export interface ShadowPasses extends Pick<passes.Pass, 'add' | 'remove'>, Disposable {
   /** Reports whether `record` draws this frame, from the `enabled` option. */
   readonly enabled: boolean;
   /** Reports how many layers the map has. */
@@ -65,7 +61,7 @@ export interface ShadowPasses extends Disposable {
   inject(): Inject;
   /** Compiles the casters' pipelines. */
   initAsync(compile?: pipelines.Compile): Promise<void>;
-  /** Destroys the casters `add` built and frees their map. */
+  /** Destroys what the casters made for it and frees their map. */
   destroy(): void;
 }
 
@@ -82,7 +78,7 @@ export interface Redraw<T> {
 }
 
 /** Configures one frame's `record` of a shadow. */
-export interface RecordOptions<T> extends Omit<passes.BeginOptions<never>, 'layer'>, Redraw<T> {}
+export interface RecordOptions<T> extends passes.RecordOptions, Redraw<T> {}
 
 /** What `place` fills for every group of layers. */
 export interface Placing {
@@ -186,7 +182,6 @@ export function createShadowMap<S extends d.AnyWgslData, T>(
     },
     { depth: { format, sampled: true, layers } },
   );
-  map.fit();
   const sampled = () => map.depth.output.createView(d.textureDepth2dArray()).$name(label);
   const texture = { output: sampled() };
   const part = options.resizable ? shadowMap.bind({ map: texture }) : undefined;
@@ -209,8 +204,7 @@ export function createShadowMap<S extends d.AnyWgslData, T>(
     depth: map.depth,
     camera: views,
     bias: { constant: bias.constant ?? 2, slope: bias.slope ?? 2 },
-    enabled,
-    active: (layer) => !selected || picked[layer] === 1,
+    active: (layer) => enabled() && (!selected || picked[layer] === 1),
     label,
   });
 
@@ -289,7 +283,8 @@ export function createShadowMap<S extends d.AnyWgslData, T>(
     },
 
     handle: {
-      add: (drawing: never): Drawn => into.add(drawing),
+      add: into.add,
+      remove: into.remove,
 
       get size() {
         return size;
@@ -308,11 +303,7 @@ export function createShadowMap<S extends d.AnyWgslData, T>(
       },
 
       /** Returns whether a layer drew, and so whether it wrote the start of `timestampWrites`. */
-      record(
-        frame: Frame | TgpuCommandEncoder,
-        casters: Drawn | readonly Drawn[],
-        given: RecordOptions<T> = ALL,
-      ) {
+      record(frame: Frame | TgpuCommandEncoder, given: RecordOptions<T> = ALL) {
         if (selected) update();
         if (!selected) choose(given.redraw);
         const draws = picked.includes(1);
@@ -325,7 +316,7 @@ export function createShadowMap<S extends d.AnyWgslData, T>(
           onSettle(frame, settle);
           selected = true;
           try {
-            into.record(frame, casters, given);
+            into.record(frame, given);
           } finally {
             selected = false;
           }
@@ -342,7 +333,6 @@ export function createShadowMap<S extends d.AnyWgslData, T>(
           fits?.(next);
           checkSize(root, next);
           size = next;
-          map.fit();
           texture.output = sampled();
           for (let k = 0; k < groups; k++) moved(k);
           update();

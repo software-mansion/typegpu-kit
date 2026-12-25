@@ -17,7 +17,6 @@ function setup() {
       out: { format },
     },
   );
-  screen.fit();
   return { root, screen, recording };
 }
 

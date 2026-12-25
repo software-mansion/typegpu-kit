@@ -63,9 +63,12 @@ export function createLook(
   const early = targets.create(root, surface, {
     depth: { format: 'depth32float', scale: 0.5, sampled: true },
   });
-  const prepass = passes
-    .create(root, { depth: early.depth, camera: view, label: 'prepass' })
-    .pipe(fills);
+  const prepass = passes.create(root, {
+    depth: early.depth,
+    camera: view,
+    label: 'prepass',
+    fills: [fills],
+  });
   const occlusion = ao.create(root, {
     camera: view,
     depth: early.depth,
@@ -92,18 +95,16 @@ export function createLook(
     depth: screen.depth,
     camera: view,
   });
-  const scene = passes
-    .create(root, {
-      color: screen.hdr,
-      depth: screen.depth,
-      camera: view,
-      outputs: { motion: { target: screen.motion, write: taa.motion } },
-      jitter: aa.jitter,
-      shared: [occlusion],
-      clearColor: [AIR.x, AIR.y, AIR.z, 1],
-    })
-    .pipe(fills)
-    .beneath(light.inject());
+  const scene = passes.create(root, {
+    color: screen.hdr,
+    depth: screen.depth,
+    camera: view,
+    motion: screen.motion,
+    jitter: aa.jitter,
+    shared: [occlusion],
+    clearColor: [AIR.x, AIR.y, AIR.z, 1],
+    fills: [light, fills],
+  });
   const glow = bloom.create(root, { source: aa });
   const final = finish.create(root, {
     format: surface.format,
@@ -112,19 +113,11 @@ export function createLook(
     settings: { glowIntensity: GLOW.day },
   });
 
-  const shapes: passes.Drawn[] = [];
-  const casters: passes.Drawn[] = [];
-  const drawn: passes.Drawn[] = [];
-
   return {
     light,
 
     prepass,
     scene,
-    /** What each frame draws: every shape in the prepass, the scene and the shadow. */
-    shapes,
-    drawn,
-    casters,
 
     initAsync: () => pipelines.compile([prepass, occlusion, light, scene, aa, glow, final]),
 
@@ -146,12 +139,10 @@ export function createLook(
 
     /** Draws the frame. The shadows hold unless something `stirred`. */
     record(frame: Frame, stirred: boolean) {
-      early.fit();
-      screen.fit();
-      light.shadow.record(frame, casters, { redraw: () => stirred });
-      prepass.record(frame, shapes);
+      light.shadow.record(frame, { redraw: () => stirred });
+      prepass.record(frame);
       occlusion.record(frame);
-      scene.record(frame, drawn);
+      scene.record(frame);
       aa.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));

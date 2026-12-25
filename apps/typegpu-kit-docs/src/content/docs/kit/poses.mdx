@@ -17,7 +17,7 @@ A skinned character binds vertices to joints such as hips, knees and hands. A **
 import { instances, meshPool, passes, type Frame, type Lighting } from '@typegpu/kit';
 import * as gltf from '@typegpu/kit/gltf';
 import { d, type TgpuRoot } from 'typegpu';
-declare const root: TgpuRoot, scene: passes.Description, pool: meshPool.MeshPool;
+declare const root: TgpuRoot, scene: passes.Pass, pool: meshPool.MeshPool;
 declare const light: Lighting & { shadow: NonNullable<Lighting['shadow']> };
 declare const knightFile: ArrayBuffer, clipFile: ArrayBuffer, frame: Frame, now: number;
 // ---cut---
@@ -41,9 +41,9 @@ const Guard = instances.define('Guard', {
 });
 
 const guards = instances.create(root, pool, { kind: Guard, capacity: 64 });
-const renderer = guards.renderer().pipe(figures.inject());
-const drawn = scene.add(renderer);
-const cast = light.shadow.add(renderer);
+const renderer = guards.renderer({ fills: [figures] });
+scene.add(renderer);
+light.shadow.add(renderer);
 
 const pose = figures.add('idle', 0);
 guards.add(pool.add(knight), { position: [2, 0, 0], pose });

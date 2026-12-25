@@ -43,7 +43,7 @@ await Promise.all([
 
 <Rules>
 
-- **The list** `compile([field, final])` calls `initAsync()` on a copy of the list, TypeGPU pipelines, pass descriptions or modules, and resolves when all compile.
+- **The list** `compile([field, final])` calls `initAsync()` on a copy of the list, TypeGPU pipelines, passes or modules, and resolves when all compile.
 - **Budget** Starting a compile resolves WGSL on the main thread; `budget`, 8 ms by default, bounds how long `compile` starts them, at least one, before yielding. More budget makes frames late without compiling faster.
 - **In flight** `maxInFlight` caps concurrent pipelines. A composite `Warmable` takes the scoped `Compile` as `initAsync(compile = pipelines.compile)` and passes it to nested warmups, even after an `await`. `sorter`, a grid's `radix` binning and first-use pipelines fall outside the cap.
 - **Progress** `onProgress(fraction)` runs per finished item; if it throws, `compile` stops calling it and adds its error to the rejection.

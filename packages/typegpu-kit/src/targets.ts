@@ -2,9 +2,9 @@
  * @module
  * @requires float32-filterable optional permits filtering single-sampled 32-bit float targets
  * @binds 0 storage: one sampled texture per shared target
- * @allocates on first fit and resize: one texture per target and its views
- * @owns a texture per target: replaced as a set when the size changes
- * @records `fit()` before the passes that use the targets; it returns true after a rebuild.
+ * @allocates when first read, and again after a resize: a target's texture and its views
+ * @owns a texture per target: replaced when the size changes
+ * @records nothing. Targets follow their source's size by themselves
  */
 
 import {
@@ -58,7 +58,7 @@ interface Kept extends Common {
   readonly transient?: false;
   /**
    * Values above 1 make a 2D array with one attachment view per layer in
-   * `layers`. A description given `layers` draws into one layer per pass, and shaders sample the
+   * `layers`. A pass draws each layer in a render pass of its own, and shaders sample the
    * whole array as `texture_2d_array` or `texture_depth_2d_array`. Layered attachments have one
    * sample and one mip level. Default 1.
    */
@@ -97,10 +97,15 @@ interface StorageOnly extends Omit<Stored, 'render' | 'samples' | 'transient'> {
 export type PersistentSpec = Unstored | Stored | StorageOnly;
 export type Spec = PersistentSpec | Transient;
 
+/** Formats a depth attachment can have. */
+export type DepthFormat = Extract<GPUTextureFormat, `depth${string}` | 'stencil8'>;
+/** Formats a colour attachment can have. */
+export type ColorFormat = Exclude<GPUTextureFormat, DepthFormat>;
+
 export const HDR = { format: 'rgba16float', sampled: true } as const;
 export const DEPTH = { format: 'depth24plus', sampled: true } as const;
 
-/** Supplies a size in pixels, such as a canvas surface. Read at each `fit`. */
+/** Supplies a size in pixels, such as a canvas surface. */
 export interface SizeSource {
   /** Reports the width in pixels. */
   readonly width: number;
@@ -117,7 +122,7 @@ export interface SizeSource {
  */
 export interface Surface extends SizeSource, Disposable {
   /** Reports the format of its textures, which pipelines that draw into it target. */
-  readonly format: GPUTextureFormat;
+  readonly format: ColorFormat;
   /** Reports the drawing-buffer size in pixels. */
   readonly width: number;
   /** Reports the drawing-buffer height in pixels. */
@@ -200,13 +205,15 @@ export type FloatTexture = TgpuTexture<{
 }> &
   SampledFlag;
 
-type DepthFormat = 'depth16unorm' | 'depth24plus' | 'depth32float';
-
 /**
  * This type accepts a sampled depth target without stencil, using `depth16unorm`, `depth24plus`
  * or `depth32float`, as the modules that read depth take it.
  */
-export type Depth = TgpuTexture<{ size: readonly number[]; format: DepthFormat; sampleCount?: 1 }> &
+export type Depth = TgpuTexture<{
+  size: readonly number[];
+  format: 'depth16unorm' | 'depth24plus' | 'depth32float';
+  sampleCount?: 1;
+}> &
   SampledFlag;
 
 export type Rendered = Produces<FloatTexture> & { readonly region?: SizeSource | undefined };
@@ -260,9 +267,9 @@ type Texture<S extends Spec> = TgpuTexture<
 
 export interface Options {
   /**
-   * Sets the fraction of each side to draw, capped at 1 and read at each `fit()`. Textures keep
-   * the source size, so changing resolution allocates nothing. Passes use viewports for the drawn
-   * regions, and sampling reads only those regions. Default 1.
+   * Sets the fraction of each side to draw, at most 1. Textures keep the source size, so changing
+   * resolution allocates nothing. Passes use viewports for the drawn regions, and sampling reads
+   * only those regions. Change it between frames. Default 1.
    * @cpu
    */
   readonly resolution?: number | (() => number) | Pick<Resolution, 'scale'>;
@@ -292,82 +299,62 @@ export type Read<S extends Spec> = S['format'] extends `depth${string}`
       ? d.WgslTextureMultisampled2d<Channel<S['format']>>
       : d.WgslTexture2d<Channel<S['format']>>;
 
-export interface Attachable {
-  /** View of the current texture at mip 0, suitable for a render pass attachment. */
+/** What a pass draws into. It stays the same while the set reallocates its texture. */
+export interface Attachable<
+  F extends GPUTextureFormat = GPUTextureFormat,
+> extends Produces<TgpuTexture> {
+  readonly spec: Spec;
+  readonly format: F;
+  /** Reports the part of the texture drawn, in pixels, smaller than it below full resolution. */
+  readonly region: SizeSource;
+  /** Holds a view of mip 0 and layer 0. */
   readonly view: GPUTextureView;
-  /** Views of every mip level of the current texture, from level 0. */
+  /** Holds a view of each mip level, from level 0. */
   readonly levels: readonly GPUTextureView[];
-  /** Views of every layer of a 2D array target, or one view for a single layer. */
+  /** Holds a view of each layer. */
   readonly layers: readonly GPUTextureView[];
-  /** True when the target discards its contents after each pass (memoryless where supported). */
+  /** Reports whether each pass discards the contents. */
   readonly transient: boolean;
 }
 
-export type Target<S extends Spec = Spec, N extends string = string> = Produces<Texture<S>> & {
-  /** Key of this target in its `targets.create` declaration. */
-  readonly name: N;
-  /** Specification passed to `targets.create`. */
-  readonly spec: S;
-  /** Texture format of this target. */
-  readonly format: S['format'];
-  /** Active drawn region in pixels, updated by `fit()` under dynamic resolution. */
-  readonly region: SizeSource;
-  /** Monotonic counter incremented whenever `fit()` reallocates the texture (or a pair swaps). */
-  readonly revision: number;
-} & (S extends { render: false } ? {} : Attachable) &
+export type Target<S extends Spec = Spec> = Produces<Texture<S>> &
+  Pick<Attachable<S['format']>, 'format' | 'region'> & { readonly spec: S } & (S extends {
+    render: false;
+  }
+    ? {}
+    : Pick<Attachable, 'view' | 'levels' | 'layers' | 'transient'>) &
   (S extends { sampled: true }
     ? {
-        /** WGSL sampled texture accessor filled when `part` is shared with a pipeline. */
+        /** Samples the target in a shader whose pass or layout has it in `shared`. */
         readonly $: TgpuAccessor<Read<S>>['$'];
-        /** Binding part to pass in `shared: [target]` (or `shared: [target.part]`) to read `$`. */
         readonly part: bindings.Part;
       }
     : {});
 
-export type AnyTarget = Target<Spec>;
-
 interface SetMembers extends SizeSource, Disposable {
   readonly pixelRatio: number;
-  readonly memoryless: boolean;
-  readonly fitted: boolean;
-  /** Allocates on first use and resize. Updates active regions and reports a rebuild. */
+  /**
+   * Returns whether the size has changed since the last call, for state kept beside the textures,
+   * such as history to start again. Targets follow the size without it.
+   */
   fit(): boolean;
   destroy(): void;
 }
 
 export type Targets<S extends Partial<Record<string, Spec>> = Record<never, never>> = SetMembers & {
-  readonly [K in keyof S]: Target<NonNullable<S[K]>, K & string>;
+  readonly [K in keyof S]: Target<NonNullable<S[K]>>;
 };
 
-const reserved = [
-  'width',
-  'height',
-  'pixelRatio',
-  'fitted',
-  'memoryless',
-  'fit',
-  'destroy',
-] as const satisfies readonly (keyof SetMembers)[];
 type ValidSpecs<S> = {
   readonly [K in keyof S]: Accept<
     S[K],
-    K extends (typeof reserved)[number]
-      ? `'${K}' is a member of every set; rename the target`
+    K extends keyof SetMembers
+      ? `'${K & string}' is a member of every set; rename the target`
       : NonNullable<S[K]> extends Checked<NonNullable<S[K]>, Spec>
         ? never
         : Checked<NonNullable<S[K]>, Spec>
   >;
 };
-
-/**
- * Lists the targets in declaration order.
- *
- * @param set the targets to enumerate
- * @returns pairs of names and target handles
- */
-export function entries(set: Targets): readonly (readonly [string, AnyTarget])[] {
-  return Object.entries(set).filter(([key]) => !reserved.some((name) => name === key));
-}
 
 function entry(root: TgpuRoot, spec: Spec): TgpuLayoutEntry {
   const { format } = spec;
@@ -400,193 +387,122 @@ function entry(root: TgpuRoot, spec: Spec): TgpuLayoutEntry {
 }
 
 interface Backing {
-  output: TgpuTexture;
-  raw: GPUTexture;
-  levels: GPUTextureView[];
-  layers: GPUTextureView[];
-  depth?: GPUTextureView;
+  readonly output: TgpuTexture;
+  readonly levels: readonly GPUTextureView[];
+  readonly layers: readonly GPUTextureView[];
+  readonly depth: GPUTextureView | undefined;
 }
 
-const internal = /* @__PURE__ */ Symbol('target');
-const FITTED = /* @__PURE__ */ Symbol.for('typegpu-kit:target-fitted');
-const viewTextures = /* @__PURE__ */ new WeakMap<GPUTextureView, GPUTexture>();
-
-/** @hidden */
-export function textureOfView(view: GPUTextureView): GPUTexture | undefined {
-  return viewTextures.get(view);
+/** Where a handle finds its texture and region, which a pair alternates. */
+interface Slot {
+  readonly root: TgpuRoot;
+  readonly name: string;
+  readonly spec: Spec;
+  readonly backing: Backing;
+  readonly region: Required<SizeSource>;
 }
-interface Source {
-  root: TgpuRoot;
-  current(): Backing;
-  region: SizeSource;
-  readonly revision: number;
-  readonly fitted: boolean;
-}
+const slots = /* @__PURE__ */ new WeakMap<object, Slot>();
 
-function transient(spec: Spec) {
-  return spec.transient ?? ((spec.samples ?? 1) > 1 && !spec.sampled);
-}
+const isTransient = (spec: Spec) =>
+  spec.transient ?? ((spec.samples ?? 1) > 1 && !spec.sampled && !spec.storage);
 
-function handle(name: string, spec: Spec, source: Source) {
-  const { current, region } = source;
+function handle(at: () => Slot) {
+  const { root, name, spec } = at();
   const target = {
-    name,
     spec,
     format: spec.format,
-    region,
-    get revision() {
-      return source.revision;
+    transient: isTransient(spec),
+    region: {
+      get width() {
+        return at().region.width;
+      },
+      get height() {
+        return at().region.height;
+      },
+      get pixelRatio() {
+        return at().region.pixelRatio;
+      },
     },
     get output() {
-      return current().output;
+      return at().backing.output;
+    },
+    get view() {
+      return at().backing.levels[0];
+    },
+    get levels() {
+      return at().backing.levels;
+    },
+    get layers() {
+      return at().backing.layers;
     },
   };
-  Object.defineProperty(target, internal, { value: source });
-  Object.defineProperty(target, FITTED, { value: () => source.fitted });
-  if (spec.render !== false) {
-    Object.defineProperties(target, {
-      view: { enumerable: true, get: () => current().levels[0] },
-      levels: { enumerable: true, get: () => current().levels },
-      layers: { enumerable: true, get: () => current().layers },
-      transient: { enumerable: true, value: transient(spec) },
-    });
-  }
-  if (spec.sampled) {
-    const input = {
-      get output() {
-        const backing = current();
-        return backing.depth ?? backing.output;
-      },
-    };
-    const layout = bindings.layout({ [name]: entry(source.root, spec) });
-    const part = layout.bind(
+  if (!spec.sampled) return target;
+
+  const input = {
+    get output() {
+      const { depth, output } = at().backing;
+      return depth ?? output;
+    },
+  };
+  const part = bindings
+    .layout({ [name]: entry(root, spec) })
+    .bind(
       { [name]: input } as bindings.Inputs<bindings.Entries>,
       `target '${name}' is read but not shared`,
     );
-    Object.defineProperties(target, {
-      part: { enumerable: true, value: part },
-      $: { enumerable: true, get: () => part.$[name] },
-    });
-  }
+  Object.defineProperties(target, { part: { value: part }, $: { get: () => part.$[name] } });
   return target;
 }
 
-// TypeGPU limits storage formats in its types. Check untyped specs before allocating, too.
-function storageFormat(format: GPUTextureFormat) {
-  return (
-    /^(r|rg|rgba)(8|16)(unorm|snorm|uint|sint)$/.test(format) ||
-    /^(r|rg|rgba)((16|32)float|32[su]int)$/.test(format) ||
-    format === 'bgra8unorm' ||
-    format === 'rgb10a2unorm' ||
-    format === 'rgb10a2uint' ||
-    format === 'rg11b10ufloat'
-  );
-}
-
-function validate(root: TgpuRoot, name: string, spec: Spec) {
-  if (reserved.some((key) => key === name))
-    throw new Error(`'${name}' is a member of every set; rename the target.`);
-  if (spec.scale !== undefined && (!Number.isFinite(spec.scale) || spec.scale <= 0)) {
-    throw new RangeError(
-      `Target '${name}' requires scale to be a finite number above 0, got ${spec.scale}.`,
-    );
-  }
-  const mipped = (spec.mips ?? 1) > 1;
-  if (spec.transient && (spec.sampled || spec.storage || mipped))
-    throw new Error(`Target '${name}' is transient. Leave sampling, storage and mip levels off.`);
-  const multisampled = (spec.samples ?? 1) > 1;
-  if (multisampled && (spec.storage || mipped))
-    throw new Error(
-      `Target '${name}' is multisampled. Set samples to 1 for storage or mip levels.`,
-    );
-  if (spec.render === false && !spec.storage)
-    throw new Error(`Target '${name}' needs storage: true.`);
-  if (spec.storage && !storageFormat(spec.format)) {
-    throw new Error(`Target '${name}' cannot use ${spec.format} for storage.`);
-  }
-  const { layers } = spec;
-  if (layers !== undefined) {
-    const most = root.device.limits.maxTextureArrayLayers;
-    if (!Number.isInteger(layers) || layers < 1 || layers > most)
-      throw new RangeError(`Target '${name}' needs 1 to ${most} layers, got ${layers}.`);
-    if (layers > 1 && (multisampled || (mipped && spec.render !== false)))
-      throw new Error(
-        `Target '${name}' sets \`layers\`. Omit \`layers\` to set \`samples\` or \`mips\` above 1.`,
-      );
-  }
-}
-
-function allocate(
-  root: TgpuRoot,
-  name: string,
-  spec: Spec,
-  width: number,
-  height: number,
-  memoryless: boolean,
-): Backing {
-  const layers = spec.layers ?? 1;
+function allocate({ root, name, spec }: Slot, width: number, height: number): Backing {
+  const { layers = 1, samples = 1 } = spec;
   const mips = Math.min(spec.mips ?? 1, 1 + Math.floor(Math.log2(Math.max(width, height))));
   const output = root
     .createTexture({
       size: layers > 1 ? [width, height, layers] : [width, height],
       format: spec.format,
-      sampleCount: spec.samples ?? 1,
+      sampleCount: samples,
       mipLevelCount: mips,
     })
     .$name(name);
-  try {
-    // The spec checks storage formats before the inferred format widens to GPUTextureFormat.
-    const usage = output as unknown as { $usage(...usages: string[]): void };
-    if (spec.render !== false) usage.$usage(transient(spec) && memoryless ? 'transient' : 'render');
-    if (spec.sampled) usage.$usage('sampled');
-    if (spec.storage) usage.$usage('storage');
-    const raw = root.unwrap(output);
-    const trackView = (view: GPUTextureView) => {
-      viewTextures.set(view, raw);
-      return view;
-    };
-    const backing: Backing = { output, raw, levels: [], layers: [] };
-    if (spec.sampled && spec.format.endsWith('-stencil8')) {
-      backing.depth = trackView(
-        raw.createView({
-          aspect: 'depth-only',
-          format: spec.format === 'depth24plus-stencil8' ? 'depth24plus' : 'depth32float',
-          dimension: layers > 1 ? '2d-array' : '2d',
-        }),
-      );
-    }
-    if (spec.render !== false) {
-      const one = layers > 1 ? ({ dimension: '2d', arrayLayerCount: 1 } as const) : {};
-      for (let level = 0; level < mips; level++)
-        backing.levels.push(
-          trackView(raw.createView({ ...one, baseMipLevel: level, mipLevelCount: 1 })),
-        );
-      backing.layers.push(backing.levels[0]);
-      for (let layer = 1; layer < layers; layer++)
-        backing.layers.push(trackView(raw.createView({ ...one, baseArrayLayer: layer })));
-    }
-    return backing;
-  } catch (error) {
-    output.destroy();
-    throw error;
-  }
-}
+  // The spec's type checks storage formats before the format widens here
+  const usage = output as unknown as { $usage(...usages: string[]): void };
+  const memoryless = isTransient(spec) && 'TRANSIENT_ATTACHMENT' in GPUTextureUsage;
+  if (spec.render !== false) usage.$usage(memoryless ? 'transient' : 'render');
+  if (spec.sampled) usage.$usage('sampled');
+  if (spec.storage) usage.$usage('storage');
 
-function checkResolution(value: number) {
-  if (!Number.isFinite(value) || value <= 0) {
-    throw new RangeError(
-      `targets.create requires resolution to be a finite number above 0, got ${value}.`,
-    );
-  }
-  return Math.min(1, value);
+  const raw = root.unwrap(output);
+  const viewed = (at: GPUTextureViewDescriptor) =>
+    raw.createView({ ...(layers > 1 && { dimension: '2d', arrayLayerCount: 1 }), ...at });
+  const count = spec.render === false ? 0 : 1;
+  const levels = Array.from({ length: count * mips }, (_, level) =>
+    viewed({ baseMipLevel: level, mipLevelCount: 1 }),
+  );
+  return {
+    output,
+    levels,
+    layers: levels
+      .slice(0, 1)
+      .concat(
+        Array.from({ length: count * (layers - 1) }, (_, k) =>
+          viewed({ baseArrayLayer: k + 1, mipLevelCount: 1 }),
+        ),
+      ),
+    depth:
+      spec.sampled && spec.format.endsWith('-stencil8')
+        ? raw.createView({ aspect: 'depth-only', dimension: layers > 1 ? '2d-array' : '2d' })
+        : undefined,
+  };
 }
 
 /**
- * Creates stable target handles. Call `fit()` before using their textures or views.
+ * Creates targets that follow a size. A target's texture is made when it is first read, and made
+ * again at the new size by the first read after a resize, so hold the target, never its `output`.
  *
  * @param source the size the targets follow
  * @param specs the format, usage and size rules for each named target
- * @returns a set of targets you fit before drawing and destroy after use
+ * @returns a set of targets you destroy after use
  */
 export function create<const S extends Partial<Record<string, object>>>(
   root: TgpuRoot,
@@ -598,123 +514,90 @@ export function create(
   root: TgpuRoot,
   source: SizeSource,
   specs: Partial<Record<string, Spec>>,
-  options: Options = {},
+  { resolution: detail = 1 }: Options = {},
 ): Targets {
-  const memoryless = 'TRANSIENT_ATTACHMENT' in GPUTextureUsage;
-  const maxSize = root.device.limits.maxTextureDimension2D;
-  const { resolution: detail = 1 } = options;
-  if (typeof detail === 'number') checkResolution(detail);
-  const fraction = () =>
-    checkResolution(
+  const most = root.device.limits.maxTextureDimension2D;
+  const share = () =>
+    Math.min(
+      1,
       typeof detail === 'function' ? detail() : typeof detail === 'number' ? detail : detail.scale,
     );
+  const backings = new Map<string, Backing>();
   let width = 0;
   let height = 0;
-  let measured = 0;
+  let changed = false;
   let destroyed = false;
+
+  const release = () => {
+    for (const { output } of backings.values()) output.destroy();
+    backings.clear();
+  };
+  /** Follows the source, which reading any member does first. */
+  const follow = () => {
+    const w = pixels(source.width);
+    const h = pixels(source.height);
+    if (w === width && h === height) return;
+    release();
+    width = w;
+    height = h;
+    changed = true;
+  };
+
   const set = {
     __proto__: null,
-    memoryless,
     get width() {
+      follow();
       return width;
     },
     get height() {
+      follow();
       return height;
     },
     get pixelRatio() {
       return source.pixelRatio ?? 1;
     },
-    get fitted() {
-      return (
-        !destroyed &&
-        pixels(source.width) === width &&
-        pixels(source.height) === height &&
-        fraction() === measured
-      );
+    fit() {
+      follow();
+      const was = changed;
+      changed = false;
+      return was;
     },
-    fit,
-    destroy,
-    [Symbol.dispose]: destroy,
+    destroy() {
+      destroyed = true;
+      release();
+    },
+    [Symbol.dispose]: () => set.destroy(),
   };
-  const slots = Object.entries(specs).flatMap(([name, spec]) => {
-    if (!spec) return [];
-    validate(root, name, spec);
-    const slot = {
+  for (const [name, spec] of Object.entries(specs)) {
+    if (!spec) continue;
+    const { scale = 1 } = spec;
+    const sized = (side: number) => Math.min(most, pixels(side * scale));
+    const slot: Slot = {
       root,
       name,
       spec,
       region: {
-        width: 0,
-        height: 0,
+        get width() {
+          return sized(set.width * share());
+        },
+        get height() {
+          return sized(set.height * share());
+        },
         get pixelRatio() {
-          return (source.pixelRatio ?? 1) * (measured || 1) * (spec.scale ?? 1);
+          return set.pixelRatio * share() * scale;
         },
       },
-      revision: 0,
-      get fitted() {
-        return set.fitted;
-      },
-      backing: undefined as Backing | undefined,
-      current() {
-        if (!slot.backing)
-          throw new Error(
-            `Target '${name}' ${destroyed ? 'was destroyed' : 'needs fit() before use'}.`,
-          );
-        return slot.backing;
+      get backing() {
+        if (destroyed) throw new Error(`Target '${name}' was destroyed.`);
+        follow();
+        let made = backings.get(name);
+        if (!made) backings.set(name, (made = allocate(slot, sized(width), sized(height))));
+        return made;
       },
     };
-    Object.defineProperty(set, name, { enumerable: true, value: handle(name, spec, slot) });
-    return [slot];
-  });
-  function release() {
-    for (const slot of slots) {
-      slot.backing?.output.destroy();
-      slot.backing = undefined;
-    }
-    width = height = 0;
-  }
-  function destroy() {
-    destroyed = true;
-    release();
-  }
-  function fit() {
-    if (destroyed) throw new Error('Cannot fit a destroyed target set.');
-    const w = pixels(source.width);
-    const h = pixels(source.height);
-    const resized = w !== width || h !== height;
-    const scale = fraction();
-    if (resized) {
-      release();
-      try {
-        for (const slot of slots) {
-          const factor = slot.spec.scale ?? 1;
-          slot.backing = allocate(
-            root,
-            slot.name,
-            slot.spec,
-            Math.min(maxSize, pixels(w * factor)),
-            Math.min(maxSize, pixels(h * factor)),
-            memoryless,
-          );
-          slot.revision++;
-        }
-      } catch (error) {
-        release();
-        throw error;
-      }
-      width = w;
-      height = h;
-    }
-    if (resized || scale !== measured) {
-      for (const slot of slots) {
-        const size: readonly number[] = slot.current().output.props.size;
-        const factor = slot.spec.scale ?? 1;
-        slot.region.width = Math.min(size[0], pixels(w * scale * factor));
-        slot.region.height = Math.min(size[1], pixels(h * scale * factor));
-      }
-      measured = scale;
-    }
-    return resized;
+    const target = handle(() => slot);
+    slots.set(target, slot);
+    Object.defineProperty(set, name, { enumerable: true, value: target });
   }
   return set;
 }
@@ -725,76 +608,22 @@ export interface Pair<S extends PersistentSpec> {
   swap(outcome?: Outcome): void;
 }
 
-function normalized(spec: Spec) {
-  return [
-    spec.format,
-    spec.samples ?? 1,
-    spec.layers ?? 1,
-    spec.mips ?? 1,
-    spec.scale ?? 1,
-    spec.sampled ?? false,
-    spec.storage ?? false,
-    spec.render ?? true,
-  ];
-}
-
 /**
- * Borrows two matching targets. Pass `swap` to `frame.onSettle` to turn only on submission.
+ * Borrows two targets with the same spec. Pass `swap` to `frame.onSettle` to turn only on
+ * submission.
  *
  * @param a the initial read target
  * @param b the initial write target
  * @returns read and write handles whose roles you can swap
  */
 export function pair<S extends PersistentSpec>(a: Target<S>, b: Target<S>): Pair<S> {
-  const first = (a as Target<S> & { [internal]: Source })[internal];
-  const second = (b as Target<S> & { [internal]: Source })[internal];
-  if (a === b) throw new Error('A pair needs two distinct targets.');
-  if (first.root !== second.root) throw new Error('A pair needs targets on the same root.');
-  if (transient(a.spec) || transient(b.spec)) throw new Error('A pair needs persistent targets.');
-  const other = normalized(b.spec);
-  if (normalized(a.spec).some((value, i) => value !== other[i]))
-    throw new Error('A pair needs matching target specs.');
+  const sides = [slots.get(a)!, slots.get(b)!];
   let swaps = 0;
-  function side(name: string, offset: number) {
-    const selected = () => (swaps % 2 === offset ? first : second);
-    function current() {
-      const left = first.current();
-      const right = second.current();
-      if (left.raw === right.raw) throw new Error('A pair needs distinct backing textures.');
-      if (
-        left.raw.width !== right.raw.width ||
-        left.raw.height !== right.raw.height ||
-        first.region.width !== second.region.width ||
-        first.region.height !== second.region.height
-      )
-        throw new Error('A pair needs matching full and active extents.');
-      return swaps % 2 === offset ? left : right;
-    }
-    return handle(name, offset === 0 ? a.spec : b.spec, {
-      root: first.root,
-      current,
-      get revision() {
-        return swaps + first.revision + second.revision;
-      },
-      get fitted() {
-        return first.fitted && second.fitted;
-      },
-      region: {
-        get width() {
-          return selected().region.width;
-        },
-        get height() {
-          return selected().region.height;
-        },
-        get pixelRatio() {
-          return selected().region.pixelRatio ?? 1;
-        },
-      },
-    }) as unknown as Target<S>;
-  }
+  const side = (offset: number) =>
+    handle(() => sides[(swaps + offset) % 2]) as unknown as Target<S>;
   return {
-    read: side(a.name, 0),
-    write: side(b.name, 1),
+    read: side(0),
+    write: side(1),
     swap(outcome) {
       if (outcome !== 'discarded') swaps++;
     },

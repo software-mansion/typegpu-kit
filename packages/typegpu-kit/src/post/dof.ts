@@ -578,10 +578,6 @@ function build(root: TgpuRoot, options: Lens, materialize: boolean): Gather {
     });
   };
 
-  const fit = () => {
-    chain.fit();
-    result?.fit();
-  };
   const destroy = () => {
     chain.destroy();
     result?.destroy();
@@ -611,7 +607,6 @@ function build(root: TgpuRoot, options: Lens, materialize: boolean): Gather {
     record(target, recording) {
       const writes = recording?.timestampWrites;
       const on = enabled();
-      fit();
       measure(on ? 1 : 0);
       if (!on) {
         if (writes) profiler.untimedFrame(target, writes);
@@ -635,7 +630,6 @@ function build(root: TgpuRoot, options: Lens, materialize: boolean): Gather {
     output: {
       get() {
         if (!enabled()) return source.output;
-        fit();
         return result.picture.output;
       },
     },

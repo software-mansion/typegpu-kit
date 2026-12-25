@@ -54,7 +54,6 @@ const screen = targets.create(root, surface, { hdr: targets.HDR, ldr });
 const final = finish.create(root, { format: 'rgba8unorm', source: screen.hdr });
 const smooth = post.fxaa(root, { format: surface.format, source: screen.ldr });
 
-screen.fit();
 // Draw the scene into screen.hdr here.
 final.record(frame, screen.ldr.view);
 smooth.record(frame, surface.view(frame));

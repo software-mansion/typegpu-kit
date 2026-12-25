@@ -74,14 +74,15 @@ describe('environment', () => {
       hdr: { format: 'rgba16float' },
       depth: { format: 'depth24plus' },
     });
-    screen.fit();
-    const scene = passes
-      .create(root, { color: screen.hdr, depth: screen.depth })
-      .pipe(view.inject())
-      .pipe(light.inject());
-    const behind = scene.add(sky.background());
+    const scene = passes.create(root, {
+      color: screen.hdr,
+      depth: screen.depth,
+      camera: view,
+      fills: [light],
+    });
+    scene.add(sky.background());
     const encoder = root.createCommandEncoder();
-    scene.record(encoder, behind);
+    scene.record(encoder);
     encoder.submit();
     expect(log.shaders.some((wgsl) => wgsl.includes('texture_cube<f32>'))).toBe(true);
 

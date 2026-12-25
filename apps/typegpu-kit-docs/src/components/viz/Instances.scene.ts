@@ -52,9 +52,9 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
   const stage = litStage(root, surface, {
     camera: { target: [0, 0, 0], distance: reach(0), pitch: 0.75, yaw: 0.4 },
   });
-  const { view, screen, final } = stage;
+  const { view, final } = stage;
   const scene = stage.lit(light);
-  const drawn = scene.add(things.renderer());
+  scene.add(things.renderer());
 
   const ids: instances.Id[] = [];
 
@@ -92,10 +92,9 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
       }
 
       view.update(motion ? frame.dt : SETTLED);
-      screen.fit();
       things.flush();
 
-      scene.record(frame, drawn);
+      scene.record(frame);
       stage.present(frame);
     },
 

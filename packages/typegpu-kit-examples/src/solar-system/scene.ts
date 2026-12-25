@@ -92,14 +92,14 @@ export async function createScene(
   const belt = createBelt(root, { count: rocks });
   const comets = createComets(root, { tailWidth: values.tailWidth });
 
-  const drawn = [
-    scene.add(planets.renderer),
-    scene.add(space),
-    scene.add(belt.drawing),
-    scene.add(planets.paths),
-    scene.add(comets.tails.drawing),
-    scene.add(labels.drawing),
-  ];
+  scene.add(
+    planets.renderer,
+    space,
+    belt.drawing,
+    planets.paths,
+    comets.tails.drawing,
+    labels.drawing,
+  );
 
   const glow = bloom.create(root, {
     source: screen.hdr,
@@ -157,7 +157,6 @@ export async function createScene(
 
       view.goal.yaw += DRIFT * frame.dt;
       view.update(frame.dt);
-      screen.fit();
 
       const steps = sim.update(frame.dt * values.speed);
       const seconds = sim.time + sim.ahead;
@@ -175,7 +174,7 @@ export async function createScene(
       if (pointer) planets.picks.result.capture(frame);
       pointer = undefined;
 
-      scene.record(frame, drawn);
+      scene.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
     },

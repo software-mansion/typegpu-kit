@@ -61,7 +61,6 @@ export function createAtmosphere(
     screen,
     initAsync: effect.initAsync,
     record(frame: Frame) {
-      screen.fit();
       effect.record(frame, screen.hdr.view);
     },
     destroy() {

@@ -1,5 +1,6 @@
 import { cameras, history, passes, type Frame } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
+import type { Inject } from '@typegpu/kit/inject';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 
 /** Nodes along each side of the lattice, a unit apart. */
@@ -22,9 +23,7 @@ const EMBER = d.vec3f(2.4, 0.7, 0.15);
 const beam = meshes.unindexed(meshes.box());
 
 const Corner = d.struct({ position: d.vec4f, world: d.vec3f, normal: d.vec3f });
-const Seen = d.struct({ world: d.vec3f, color: d.vec4f });
 type Point = d.Infer<typeof Corner>;
-type Lit = d.Infer<typeof Seen>;
 
 /** Rotation about y in radians. History provides the last-frame value. */
 const turn = tgpu.accessor(d.f32);
@@ -73,8 +72,18 @@ const pixelOf = (corner: Point) => {
   'use gpu';
   const light = std.max(std.dot(std.normalize(corner.normal), SUN), 0);
   const glow = std.exp((-HALF - corner.world.y) * 0.9);
-  return Seen({ world: corner.world, color: d.vec4f(STEEL * (0.06 + light) + EMBER * glow, 1) });
+  return d.vec4f(STEEL * (0.06 + light) + EMBER * glow, 1);
 };
+
+const turnedBy = (fill: Inject) =>
+  passes.drawing({
+    Vertex: Corner,
+    at,
+    pixelOf,
+    primitive: { cullMode: 'back' },
+    fills: [fill],
+    draw: (pass) => pass.draw(beam.vertexCount, BEAMS),
+  });
 
 /**
  * Draws a rotating lattice into scene passes. Rotation uses history so last-frame vertex
@@ -84,27 +93,14 @@ export function createLattice(root: TgpuRoot) {
   const now = root.createUniform(d.f32);
   const before = root.createUniform(d.f32);
   let shown = 0;
-  const drawing: passes.Drawing<typeof Corner, Lit> = {
-    Vertex: Corner,
-    at,
-    pixelOf,
-    color: passes.shaded,
-    primitive: { cullMode: 'back' },
-    inject: () => (cfg) => cfg.with(turn, history.temporal(now, before)),
-    draw: (pass) => pass.draw(beam.vertexCount, BEAMS),
-  };
-  const plain: passes.Drawing<typeof Corner, Lit> = {
-    ...drawing,
-    inject: () => (cfg) => cfg.with(turn, now),
-  };
 
   return {
-    drawing,
+    drawing: turnedBy((cfg) => cfg.with(turn, history.temporal(now, before))),
     /**
      * The same beams using a plain rotation uniform, so motion vectors contain only camera
      * motion.
      */
-    plain,
+    plain: turnedBy((cfg) => cfg.with(turn, now)),
     /** Turns the lattice to `angle` this frame. */
     turn(angle: number, frame: Frame) {
       now.write(angle);

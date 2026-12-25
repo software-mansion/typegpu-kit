@@ -78,20 +78,20 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     avatar,
     dust: effects.dust,
   });
-  const drawn = [
-    scene.add(scenery.drawing),
-    scene.add(coins.drawing),
-    scene.add(critters.drawing),
-    scene.add(effects.dust.drawing),
-    scene.add(effects.sparks.drawing),
-    scene.add(avatar.drawing),
-  ];
+  scene.add(
+    scenery.drawing,
+    coins.drawing,
+    critters.drawing,
+    effects.dust.drawing,
+    effects.sparks.drawing,
+    avatar.drawing,
+  );
 
   // The paper is already in display colour space, so skip tone mapping and encoding
   const sheet = targets.create(root, surface, { color: { format: 'rgba8unorm', sampled: true } });
   const print = passes.create(root, { color: sheet.color });
   const paper = createPaper(root, { art: art.color, size: pixels });
-  const printed = [print.add(paper.drawing)];
+  print.add(paper.drawing);
   const final = finish.create(root, {
     format: surface.format,
     source: sheet.color,
@@ -146,8 +146,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       }
       time.write(frame.time);
       scheduler.run(frame);
-      art.fit();
-      sheet.fit();
 
       const compute = frame.encoder.beginComputePass();
       game.update(frame, compute);
@@ -166,9 +164,9 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       view.goal.y = clamp(hero.position[1] + ABOVE, VIEW / 2, level.height - VIEW / 2);
       view.update(frame.dt);
 
-      scene.record(frame, drawn);
+      scene.record(frame);
       paper.record(frame);
-      print.record(frame, printed);
+      print.record(frame);
       final.record(frame, surface.view(frame));
     },
 

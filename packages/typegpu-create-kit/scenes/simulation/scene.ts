@@ -72,7 +72,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     clearColor: [0.004, 0.006, 0.016, 1],
     camera: view,
   });
-  const shown = scene.add(motes.drawing);
+  scene.add(motes.drawing);
   await pipelines.compile([motes, scene]);
   return {
     view,
@@ -83,7 +83,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       for (let steps = sim.update(frame.dt); steps > 0; steps--) motes.step(compute);
       motes.compact(compute, sim.ahead);
       compute.end();
-      scene.record(frame, shown);
+      scene.record(frame);
     },
     destroy() {
       motes.destroy();

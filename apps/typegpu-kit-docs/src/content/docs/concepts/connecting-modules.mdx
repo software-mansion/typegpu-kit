@@ -67,7 +67,7 @@ export function createSnow(root: TgpuRoot, weather: ReturnType<typeof createWeat
 
 An **instance's members carry their fill**: made in `create` over its resources, so the pipeline needs nothing more, and one kernel reads `reds.gpu` and `blues.gpu`.
 
-A **placeholder is filled by the pipeline**, with the last fill piped, as in `root.pipe(view.inject())`. A **hook** such as `cameras.current` lets two descriptions draw the same drawings through two cameras. A **definition's members**, such as `Enemy.position(i)`, exist before any table, so code over them works with any table of it, filled by the table's `inject()`.
+A **placeholder is filled by the pipeline**, with the last fill piped, as in `root.pipe(view.inject())`. A **hook** such as `cameras.current` lets two passes draw the same drawings through two cameras. A **definition's members**, such as `Enemy.position(i)`, exist before any table, so code over them works with any table of it, filled by the table's `inject()`.
 
 The figure shows what a pipeline binds as you call members, definitions or the camera hook and pipe in fills.
 
@@ -95,7 +95,7 @@ const dust = particles.create(root, {
 });
 ```
 
-A callback can read `cameras.current.$` without a fill, since the pass description fills the camera.
+A callback can read `cameras.current.$` without a fill, since the pass fills the camera.
 
 </Deep>
 
@@ -164,9 +164,13 @@ import { ao, lighting, passes } from '@typegpu/kit';
 const occlusion = ao.create(root, { camera: view, depth: early.depth });
 const light = lighting.create(root);
 
-const scene = passes
-  .create(root, { color: screen.hdr, depth: screen.depth, camera: view, shared: [occlusion] })
-  .beneath(light.inject()); // placeholders: the sun, the lights, the shadow
+const scene = passes.create(root, {
+  color: screen.hdr,
+  depth: screen.depth,
+  camera: view,
+  shared: [occlusion],
+  fills: [light],
+}); // placeholders: the sun, the lights, the shadow
 ```
 
 You can now let any shader read any module, and swap what it reads without touching the shader. [Ambient occlusion](/kit/ao/) runs this scene in full, and [Write a module](/tutorials/write-a-module/) builds a module of your own.

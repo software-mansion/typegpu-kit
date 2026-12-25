@@ -112,15 +112,6 @@ export const repo: Workspace = {
   vendored: ['./geometry'],
   overrides: repoOverrides,
   notes: {
-    'kit/passes': {
-      'Description.out': {
-        doc: 'Holds the fragment output schema of `color` and of each extra output, for the `out` of a pipeline of your own. A description of depth alone has no fragment output and leaves it out.',
-      },
-      'Description.state': {
-        doc: 'Holds the multisample, depth and colour target state for a pipeline of your own.',
-      },
-    },
-
     'kit/dof': {
       'Lens.camera': { doc: 'Supplies the camera that turns `depth` into eye distance.' },
       'Lens.depth': { doc: "Supplies the scene's sampled depth handle." },
@@ -461,7 +452,6 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
   const wait = exported(moduleSymbolOf(coroutinesFile), 'Wait', '@typegpu/kit/coroutines');
   const partSymbol = kitPart('bindings', 'Part');
   const boundSymbol = kitPart('bindings', 'Bound');
-  const outputSymbol = kitPart('passes', 'Output');
   const renderPass = checker.getDeclaredTypeOfSymbol(tgpu('TgpuRenderPass'));
   const computePass = checker.getDeclaredTypeOfSymbol(tgpu('TgpuComputePass'));
   const anyWgslData = dataType('AnyWgslData');
@@ -911,7 +901,7 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
     const type = checker.getTypeOfSymbol(symbol);
     if (isOneOf(type, gpuFunctions)) return 'functions';
     if (isOneOf(type, accessorSymbols)) return 'accessors';
-    if (isOneOf(type, new Set([outputSymbol]))) return 'outputs';
+    if (type.getProperty('write')) return 'outputs';
     if (checker.isTypeAssignableTo(type, anyWgslData)) return 'schemas';
     if (isData(type)) return 'constants';
     if (isOneOf(type, filledSymbols) || !foreign(type)) return 'helpers';

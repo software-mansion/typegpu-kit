@@ -2,7 +2,7 @@ import type * as cameras from '../cameras.ts';
 import type { Frame } from '../frames.ts';
 import type { AnyPart } from '../bindings.ts';
 import type { Produces } from '../inject.ts';
-import type { Drawn } from '../passes.ts';
+import type { RecordOptions } from '../passes.ts';
 import * as pipelines from '../pipelines.ts';
 import * as profiler from '../profiler.ts';
 import type { RowId, Table } from '../table.ts';
@@ -58,7 +58,7 @@ export interface AreaShadowOptions {
 export type AreaShadowPrepareOptions = Redraw<RowId>;
 
 /** Configures one frame's `record`. */
-export interface AreaShadowRecordOptions extends profiler.Timed, AreaShadowPrepareOptions {}
+export interface AreaShadowRecordOptions extends RecordOptions, AreaShadowPrepareOptions {}
 
 /**
  * The shadows of the area lights that `cast` picks. Use `areas.shadow.add(renderer)` to build
@@ -85,15 +85,11 @@ export interface AreaShadow extends Omit<ShadowPasses, 'inject'> {
   prepare(options?: AreaShadowPrepareOptions): void;
   /**
    * Places each shadow at its light from the table's CPU rows, draws the layers of each light that
-   * `redraw` picks with the casters built by `add`, a depth pass per layer, then sends rays from
+   * `redraw` picks with the casters added, a depth pass per layer, then sends rays from
    * each pixel to each panel and smooths what they find, in three passes. Call it after the pass
    * that draws `depth` and `normal`, before the passes that shade.
    */
-  record(
-    frame: Frame | TgpuCommandEncoder,
-    casters: Drawn | readonly Drawn[],
-    options?: AreaShadowRecordOptions,
-  ): void;
+  record(frame: Frame | TgpuCommandEncoder, options?: AreaShadowRecordOptions): void;
 }
 
 /**
@@ -393,15 +389,11 @@ export function createAreaShadow(
   const shadow: AreaShadow = Object.assign(handle, {
     part: smooth.part,
 
-    record(
-      frame: Frame | TgpuCommandEncoder,
-      casters: Drawn | readonly Drawn[],
-      given?: AreaShadowRecordOptions,
-    ) {
+    record(frame: Frame | TgpuCommandEncoder, given?: AreaShadowRecordOptions) {
       const writes = given?.timestampWrites;
       const { opening, closing } = profiler.split(writes);
-      const drew = record(frame, casters, {
-        redraw: given?.redraw,
+      const drew = record(frame, {
+        ...given,
         timestampWrites: opening as profiler.TimestampWrites | undefined,
       });
       // Recording places the shadows, which finds the lights that are gone or light nothing

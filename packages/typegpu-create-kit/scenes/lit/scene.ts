@@ -34,25 +34,23 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     color: { format: surface.format, samples: 4 },
     depth: { format: 'depth24plus', samples: 4 },
   });
-  const scene = passes
-    .create(root, {
-      color: screen.color,
-      resolve: surface,
-      depth: screen.depth,
-      camera: view,
-    })
-    .beneath(light.inject());
-  const shown = scene.add(renderer);
-  const cast = light.shadow.add(renderer);
+  const scene = passes.create(root, {
+    color: screen.color,
+    resolve: surface,
+    depth: screen.depth,
+    camera: view,
+    fills: [light],
+  });
+  scene.add(renderer);
+  light.shadow.add(renderer);
   await pipelines.compile([light, scene]);
   return {
     view,
     frame(frame: Frame) {
       view.update(frame.dt);
-      screen.fit();
       things.flush();
-      light.shadow.record(frame, cast);
-      scene.record(frame, shown);
+      light.shadow.record(frame);
+      scene.record(frame);
     },
     destroy() {
       light.destroy();

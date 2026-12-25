@@ -3,15 +3,7 @@ import { unfilled, type Inject } from '@typegpu/kit/inject';
 import { sdRoundedBox2d } from '@typegpu/sdf';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { HALF, type Hero } from './hero.ts';
-import {
-  eyes,
-  quad,
-  snapped,
-  sprite as front,
-  TEXELS,
-  type ArtOptions,
-  type Seen,
-} from './sprites.ts';
+import { eyes, quad, snapped, sprite as front, TEXELS, type ArtOptions } from './sprites.ts';
 
 const Avatar = d.struct({
   /** Interpolated draw position between fixed steps. */
@@ -89,7 +81,7 @@ export function createAvatar(root: TgpuRoot, options: ArtOptions) {
 
   const inject = (): Inject => (cfg) => cfg.with(avatar, state);
 
-  const drawing: passes.Drawing<typeof Corner, Seen> = {
+  const drawing = passes.drawing({
     label: 'hero',
     Vertex: Corner,
 
@@ -121,10 +113,9 @@ export function createAvatar(root: TgpuRoot, options: ArtOptions) {
       return front(BODY * (0.8 + 0.2 * std.step(-0.2, local.y)));
     },
 
-    color: passes.shaded,
-    inject,
+    fills: [inject()],
     draw: (pass) => pass.draw(quad.vertexCount),
-  };
+  });
 
   return {
     inject,

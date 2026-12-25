@@ -1,7 +1,6 @@
 import type { CpuRay, CpuView } from '../cameras.ts';
 import type { Frame } from '../frames.ts';
 import type { Inject } from '../inject.ts';
-import type { Drawn } from '../passes.ts';
 import {
   checkFilter,
   comparison,
@@ -163,16 +162,12 @@ export interface SunShadow extends ShadowPasses {
    */
   prepare(options?: ShadowPrepareOptions): void;
   /**
-   * Clears the map in a depth pass per cascade that `redraw` picks and draws the casters built by
-   * `add`. Call this while recording each frame, before drawing shaded surfaces. When disabled, it
+   * Clears the map in a depth pass per cascade that `redraw` picks and draws the casters
+   * added. Call this while recording each frame, before drawing shaded surfaces. When disabled, it
    * draws nothing and makes every point sunlit. A frame that draws no cascade writes a timer's
    * timestamps from an empty compute pass.
    */
-  record(
-    frame: Frame | TgpuCommandEncoder,
-    casters: Drawn | readonly Drawn[],
-    options?: ShadowRecordOptions,
-  ): void;
+  record(frame: Frame | TgpuCommandEncoder, options?: ShadowRecordOptions): void;
 }
 
 /** This sun shadow covers a square that `follow` centres. */

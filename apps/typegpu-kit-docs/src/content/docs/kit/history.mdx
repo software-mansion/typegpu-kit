@@ -84,7 +84,6 @@ State that moves a drawing, such as the lattice's turn, goes in two uniforms rea
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { cameras, passes, targets, type Frame, type Surface } from '@typegpu/kit';
 declare const root: TgpuRoot, surface: Surface, view: cameras.View, frame: Frame;
-declare const motion: passes.Output<unknown, { readonly position: d.v4f }>;
 const screen = targets.create(root, surface, {
   hdr: { format: 'rgba16float', sampled: true },
   motion: { format: 'rg16float', sampled: true },
@@ -92,13 +91,12 @@ const screen = targets.create(root, surface, {
 const scene = passes.create(root, {
   color: screen.hdr,
   camera: view,
-  outputs: { motion: { target: screen.motion, write: motion } },
+  motion: screen.motion,
 });
 const Corner = d.struct({ position: d.vec4f });
-const Seen = d.struct({ color: d.vec4f });
 const pixelOf = (_corner: d.Infer<typeof Corner>) => {
   'use gpu';
-  return Seen({ color: d.vec4f(1) });
+  return d.vec4f(1);
 };
 // ---cut---
 import { history } from '@typegpu/kit';
@@ -115,14 +113,14 @@ const at = (vertexIndex: number, _instanceIndex: number) => {
   const world = d.vec3f(std.cos(angle), std.sin(angle), 0);
   return Corner({ position: cameras.toClip(world) });
 };
-const spinner = scene.add({
+const spinner = passes.drawing({
   Vertex: Corner,
   at,
   pixelOf,
-  color: passes.shaded,
-  inject: () => (cfg) => cfg.with(turn, history.temporal(now, before)),
+  fills: [(cfg) => cfg.with(turn, history.temporal(now, before))],
   draw: (pass) => pass.draw(3),
 });
+scene.add(spinner);
 
 // Each frame, before the pass that draws it
 before.write(angle);

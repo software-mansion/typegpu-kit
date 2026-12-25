@@ -148,7 +148,8 @@ export function createScene(root: TgpuRoot, surface: Surface) {
 
     const moving = root.createComputePipeline({ compute: orbit });
     set.write(THREAD, line());
-    return { set, moving, drawn: canvas.add(set.drawing) };
+    canvas.add(set.drawing);
+    return { set, moving };
   };
 
   let shown = make(START);
@@ -191,7 +192,7 @@ export function createScene(root: TgpuRoot, surface: Surface) {
 
     /** Makes the set again: a new length, join, cap or blend means new pipelines. */
     remake(look: Look) {
-      shown.drawn.destroy();
+      canvas.remove(shown.set.drawing);
       shown.set.destroy();
       shown = make(look);
     },
@@ -225,11 +226,10 @@ export function createScene(root: TgpuRoot, surface: Surface) {
         compute.end();
       }
 
-      canvas.record(frame, shown.drawn);
+      canvas.record(frame);
     },
 
     destroy() {
-      shown.drawn.destroy();
       shown.set.destroy();
       orbits.buffer.destroy();
       angles.buffer.destroy();

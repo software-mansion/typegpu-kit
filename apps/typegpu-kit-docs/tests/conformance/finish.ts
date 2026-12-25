@@ -1,5 +1,5 @@
 import { cameras, targets, bloom, dof, post, finish, taa } from '@typegpu/kit';
-import type { Fixtures } from './harness.ts';
+import { allocated, type Fixtures } from './harness.ts';
 
 const size = { width: 64, height: 36 };
 
@@ -11,7 +11,7 @@ const screenOf = (root: Parameters<typeof targets.create>[0]) => {
     motion: { format: 'rg16float', sampled: true },
     depth: { format: 'depth24plus', sampled: true },
   });
-  screen.fit();
+  allocated(screen);
   return screen;
 };
 
@@ -24,7 +24,6 @@ export const fixtures: Fixtures = {
           const glow = bloom.create(root, { source: screen.hdr, levels: 3 });
           return {
             frame: ({ encoder }) => {
-              screen.fit();
               glow.record(encoder);
             },
             destroy: () => glow.destroy(),
@@ -43,7 +42,6 @@ export const fixtures: Fixtures = {
           const blur = dof.create(root, { camera: view, source: screen.hdr, depth: screen.depth });
           return {
             frame: ({ encoder }) => {
-              screen.fit();
               blur.record(encoder);
             },
             destroy: () => blur.destroy(),
@@ -61,7 +59,6 @@ export const fixtures: Fixtures = {
           const eye = finish.exposure(root, { source: screen.hdr });
           return {
             frame: ({ encoder, dt }) => {
-              screen.fit();
               eye.record(encoder, { dt });
             },
             destroy: () => eye.destroy(),
@@ -82,7 +79,6 @@ export const fixtures: Fixtures = {
           });
           return {
             frame: (frame) => {
-              screen.fit();
               const pass = frame.encoder.beginRenderPass({
                 colorAttachments: [
                   { view: surface.view(frame), loadOp: 'clear', storeOp: 'store' },
@@ -115,7 +111,6 @@ export const fixtures: Fixtures = {
           });
           return {
             frame: (frame) => {
-              screen.fit();
               glow.record(frame);
               const pass = frame.encoder.beginRenderPass({
                 colorAttachments: [
@@ -146,7 +141,6 @@ export const fixtures: Fixtures = {
           });
           return {
             frame: ({ encoder }) => {
-              screen.fit();
               aa.record(encoder);
             },
             destroy: () => aa.destroy(),

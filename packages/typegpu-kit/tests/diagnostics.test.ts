@@ -42,10 +42,18 @@ it('names the kit constraint at the mistake and contextually types inline hooks'
     [23, 2339],
     [31, 2339],
   ]);
-  expect(found['descriptions.ts'].map(({ line }) => line)).toEqual([23, 52, 64]);
-  expect(found['descriptions.ts'][0].message).toContain('render: false');
-  expect(found['descriptions.ts'][1].message).toContain("target 'id' needs");
-  expect(found['descriptions.ts'][2].message).toContain("'uv'");
+  const described = found['descriptions.ts'];
+  expect(described.map(({ line }) => line)).toEqual([23, 25, 53, 61, 67, 74]);
+  for (const [i, words] of [
+    "missing the following properties from type 'Attachable<ColorFormat>': view",
+    '"depth24plus"',
+    "'id' is missing",
+    "'uv' does not exist",
+    "'v3f' is missing the following properties from type 'v4f'",
+    "because property 'color' has conflicting types",
+  ].entries()) {
+    expect(described[i].message).toContain(words);
+  }
   expect(found['rows.ts']).toHaveLength(1);
   expect(found['rows.ts'][0].message).toContain('"Shot"');
   expect(found['rows.ts'][0].message).toContain('"Enemy"');
@@ -56,7 +64,7 @@ it('names the kit constraint at the mistake and contextually types inline hooks'
     expect(found[file]).toHaveLength(2);
     expect(found[file][0].message).toContain(`"${key} is not an option here"`);
   }
-  expect(found['inputs.ts']).toHaveLength(11);
+  expect(found['inputs.ts']).toHaveLength(9);
   expect(found['inputs.ts'][0].message).toContain('sampled: true');
   expect(found['inputs.ts'][1].message).toContain(
     'Pass a target or { output } instead of a function',
@@ -72,6 +80,4 @@ it('names the kit constraint at the mistake and contextually types inline hooks'
     'Pass a target or { output } instead of a function',
   );
   expect(found['inputs.ts'][8].message).toContain('sampled: true');
-  expect(found['inputs.ts'][9].message).toContain('"other"');
-  expect(found['inputs.ts'][10].message).toContain('"depth24plus"');
 }, 60_000);

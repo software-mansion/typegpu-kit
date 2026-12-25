@@ -20,10 +20,10 @@
  * @owns a table, 2 buffers, culling buffers, culling pipelines, bind groups: the rows, the live
  * ones per mesh and, once a render bundle draws them, their draws; with culling, a uniform of how
  * many rows it lists from; without `indirect-first-instance`, a uniform and a bind group per mesh
- * drawn indirectly; and a culling renderer's 3 buffers and 2 kernels for each description it is
+ * drawn indirectly; and a culling renderer's 3 buffers and 2 kernels for each pass it is
  * added to, 4 and 3 with `filled`, which own its pipelines, colour, with a depth pipeline before it
  * for a kind with a surface, or depth alone
- * @records what each description built of a renderer, in its pass; `flush()` once a frame, before
+ * @records what each pass built of a renderer, in its pass; `flush()` once a frame, before
  * them, uploads what changed; a culling renderer's `cull` in a compute pass after the flush, which
  * with `filled` dispatches one thread, then both kernels indirectly.
  */
@@ -35,8 +35,7 @@ import * as table from '../table.ts';
 import type { Draws } from '../lists.ts';
 import type { List } from '../rows.ts';
 import { type Props, type RowId, type TableDef } from '../table.ts';
-import { type Inject } from '../inject.ts';
-import { type Into } from '../passes.ts';
+import { filling, type Fill, type Inject } from '../inject.ts';
 import type { meshes } from '../geometry/index.ts';
 import {
   d,
@@ -52,6 +51,7 @@ import {
   type TgpuRenderPipeline,
   type TgpuRoot,
   type TgpuUniform,
+  type Configurable,
   type WithBinding,
 } from 'typegpu';
 import type { Frame } from '../frames.ts';
@@ -178,7 +178,7 @@ export interface KindOptions<H extends Props, D extends Props, M extends Moved> 
    * Returns the instance transform from custom data, such as a simulation buffer. All passes use
    * it, including culling and distance limits from `from` and `to`. It runs for each vertex in
    * every pass; when it does heavy work, a kernel that writes device rows once a frame costs less.
-   * Attach its fills with `pipe` or the renderer `pipe` method. Default the instance `position`,
+   * Attach its fills with `pipe` or the renderer's `fills`. Default the instance `position`,
    * `rotation` and `scale`.
    * @gpu
    */
@@ -397,10 +397,6 @@ const Carrying = d.struct({
 });
 type Carrying = d.Infer<typeof Carrying>;
 
-/** This schema holds the shaded pixel colour. Blended renderers use premultiplied colour. */
-export const Lit = d.struct({ color: d.vec4f });
-export type Lit = d.Infer<typeof Lit>;
-
 const Cast = d.struct({ position: d.vec4f });
 
 type Look = Pick<Mesh, 'doubleSided' | 'masked' | 'textured'>;
@@ -410,7 +406,7 @@ const primitiveOf = (look: Look) => ({ cullMode: look.doubleSided ? 'none' : 'ba
 export interface RendererOptions {
   /**
    * Selects how instances write colour and depth. `'opaque'` writes depth. `'translucent'` blends
-   * premultiplied opacity over earlier drawings without writing depth (`translucent: true`) and
+   * premultiplied opacity over earlier drawings without writing depth and
    * draws only in colour passes, after opaque renderers. `'clear'` draws in the same way
    * but adds reflections at full strength through `shading.shadeClear`, so glass and clear
    * plastic retain highlights at any opacity. With `transmit`, it blends over in draw order.
@@ -482,12 +478,16 @@ export interface RendererOptions {
    * draws once.
    */
   readonly prepass?: boolean;
+  /**
+   * Fills what the kind's callbacks read in every pipeline and kernel of the renderer, such as
+   * `[water]`, after the pass's fills. Default none.
+   */
+  readonly fills?: readonly Fill[];
 }
 
 /**
- * This renderer draws a set into pass descriptions. Add it to a colour description with
- * `scene.add(renderer)` or a depth-only description with `light.shadow.add(renderer)`. Each
- * description builds pipelines for its camera and, with `cull`, keeps its own visibility list.
+ * Draws a set. Add it to every pass that shows it, such as `scene.add(renderer)` and
+ * `light.shadow.add(renderer)`. Each pass builds pipelines for its camera and, with `cull`, keeps its own visibility list.
  *
  * A renderer draws the meshes that have instances, in the order they gained them: without
  * culling one direct draw each, with culling one indirect draw each. Render bundles also draw
@@ -498,20 +498,15 @@ export interface RendererOptions {
  * `indirect-first-instance` use a pipeline of their own that reads the mesh from a bind group, or
  * one per mesh where the pipeline has no group left.
  */
-export interface Renderer extends passes.Compound<Lit, Corner> {
+export interface Renderer {
+  (pass: passes.Pass<passes.Outputs<Corner>>): passes.Drawn;
   /**
-   * Records visible-instance lists for each enabled description that contains this renderer, for
-   * the layers it reports `active`, such as those a shadow's `prepare` picked. Call this after
+   * Records visible-instance lists for each pass that holds this renderer, for the layers it
+   * reports `active`, such as those a shadow's `prepare` picked. Call this after
    * `flush()` and any kernels that move instances, before drawing. Throws unless the renderer has
    * `cull: true`.
    */
   cull(pass: TgpuComputePass): void;
-  /**
-   * Returns this renderer with `fill` applied to every pipeline and kernel it builds. The fill
-   * runs after lighting and before the pass camera. Use it for resources read by kind callbacks,
-   * as in `school.renderer().pipe(water.inject())`.
-   */
-  pipe(fill: Inject): Renderer;
 }
 
 /**
@@ -558,9 +553,8 @@ export interface Instances<K extends AnyKind = AnyKind> extends Omit<
    */
   flush(target?: Frame | TgpuCommandEncoder): void;
   /**
-   * Creates a renderer for colour and shadow pass descriptions, lit by the lighting each
-   * description gives through `beneath`. Use `pipe` to fill resources read by kind callbacks, or
-   * another lighting.
+   * Creates a renderer to `add` to passes with colour and to shadows, lit by the lighting among
+   * each pass's `fills`.
    */
   renderer(options?: RendererOptions): Renderer;
 }
@@ -698,9 +692,9 @@ const pointOf = (corner: Corner) => {
   return Point({ position: world, normal: bent, view, uv: corner.uv, uv1: corner.uv1 });
 };
 
-const depthOf = (position: d.v3f) => {
+const depthOf = (position: d.v4f) => {
   'use gpu';
-  const clip = cameras.toClip(position);
+  const clip = cameras.toClip(position.xyz);
   return std.saturate(clip.z / clip.w);
 };
 
@@ -936,15 +930,15 @@ function shadersOf<I>(
     let made = materialAt(corner, point, sampled);
     if (smoothing.$) made = antialiased(made, point.normal);
     if (clearing.$) {
-      return Lit({ color: clearAt(made, point, Row.opacity(corner.row)) * coverage });
+      return clearAt(made, point, Row.opacity(corner.row)) * coverage;
     }
 
     const color = shading.$(made, point);
     if (blended.$) {
       const opacity = Row.opacity(corner.row) * coverage;
-      return Lit({ color: d.vec4f(color * opacity, opacity) });
+      return d.vec4f(color * opacity, opacity);
     }
-    return Lit({ color: d.vec4f(color, coverage) });
+    return d.vec4f(color, coverage);
   };
 
   const lit = (corner: Corner) => {
@@ -983,7 +977,7 @@ function shadersOf<I>(
     if (cutting.$) {
       if (masked(corner.uv, corner.uv1, Row.opacity(corner.row))) std.discard();
     }
-    return Lit({ color: d.vec4f(0, 0, 0, coverage) });
+    return d.vec4f(0, 0, 0, coverage);
   };
 
   /** Blended surfaces scale their opacity by coverage. */
@@ -999,21 +993,21 @@ function shadersOf<I>(
     if (smoothing.$) made = antialiased(made, here.point.normal);
     if (clearing.$) {
       const cleared = clearAt(made, here.point, Row.opacity(corner.row));
-      return Lit({ color: cleared * coverage });
+      return cleared * coverage;
     }
     const color = shading.$(made, here.point);
     if (blended.$) {
       const opacity = Row.opacity(corner.row) * coverage;
-      return Lit({ color: d.vec4f(color * opacity, opacity) });
+      return d.vec4f(color * opacity, opacity);
     }
-    return Lit({ color: d.vec4f(color, coverage) });
+    return d.vec4f(color, coverage);
   };
 
   /** The samples an opaque pixel writes in its fade, with its coverage folded in. */
-  const kept = (corner: Corner, shown: Lit) => {
+  const kept = (corner: Corner, shown: d.v4f) => {
     'use gpu';
     let samples = keptSamples(corner.row);
-    if (cuts && !blended.$) samples = coveredSamples(samples, shown.color.w);
+    if (cuts && !blended.$) samples = coveredSamples(samples, shown.w);
     return samples;
   };
 
@@ -1043,10 +1037,10 @@ function shadersOf<I>(
         standard(point, corner.row, colorOf(corner)),
       );
       if (here.coverage < 0.5) std.discard();
-      return d.vec3f(here.point.position);
+      return d.vec4f(here.point.position, 1);
     }
     if (cuts && coverageOf(corner, point) < 0.5) std.discard();
-    return d.vec3f(surfaceAt(corner, point).point.position);
+    return d.vec4f(surfaceAt(corner, point).point.position, 1);
   };
 
   const sphereOf = (row: number) => {
@@ -1662,22 +1656,23 @@ function createSet<K extends SomeKind>(
     byMesh,
     drawer,
     compile,
-    source: root.pipe(pool.inject()).pipe(rows.inject()),
+    root,
+    source: (cfg) => cfg.pipe(pool.inject()).pipe(rows.inject()),
     lookAt: (i) => pool.meshes[i],
     count: () => listedRows,
-    allocate(cfg, into) {
+    allocate(cfg, pass) {
       entries ??= root.createUniform(d.u32);
       changed = true;
       return createCulling(root, cfg, {
         meshes: meshCount,
         capacity,
-        layers: into.layers,
+        layers: pass.layers,
         firstInstance,
         listed,
         entries,
         meshOf: shaders.meshOf,
         seen: shaders.seen,
-        active: into.active,
+        active: pass.active,
         filled,
       });
     },
@@ -1750,7 +1745,7 @@ function createSet<K extends SomeKind>(
       },
     }),
 
-    renderer: (settings = {}) => make(settings, (cfg) => cfg),
+    renderer: (settings = {}) => make(settings),
 
     destroy,
     [Symbol.dispose]: destroy,
@@ -1761,12 +1756,14 @@ type PipelineOf = (mesh: number, indirect: boolean) => TgpuRenderPipeline;
 
 interface Batch {
   name: string;
-  source: WithBinding;
+  root: TgpuRoot;
+  /** Fills what the rows and their geometry hold. */
+  source: Inject;
   shaders: Shaders;
   lists: Set<Culling>;
   lookAt(index: number): Look;
   count(): number;
-  allocate(cfg: WithBinding, into: Into): Culling;
+  allocate(cfg: WithBinding, pass: passes.Pass): Culling;
   byMesh(
     culling: Culling | undefined,
     key: (look: Look) => string,
@@ -1776,7 +1773,7 @@ interface Batch {
     of: PipelineOf,
     textures: (mesh: number) => boolean,
     culling: Culling | undefined,
-  ): passes.Built['draw'];
+  ): passes.Drawn['draw'];
   compile(
     warm: pipelines.Compile,
     kinds: readonly PipelineOf[],
@@ -1786,6 +1783,7 @@ interface Batch {
 
 function renderers({
   name,
+  root,
   source,
   shaders,
   lists,
@@ -1796,8 +1794,9 @@ function renderers({
   drawer,
   compile,
 }: Batch) {
-  const make = (settings: RendererOptions, fills: Inject): Renderer => {
+  return (settings: RendererOptions): Renderer => {
     const { blend = 'opaque', cull = false, eye: viewer, transmit, prepass = false } = settings;
+    const fills = filling(settings.fills ?? []);
     const { from: nearLimit = 0, to = Infinity, fade = 0 } = settings;
     const translucent = blend !== 'opaque';
     const ranged = settings.from !== undefined || settings.to !== undefined;
@@ -1869,8 +1868,7 @@ function renderers({
     });
     const eyeOf = viewer ? position.pipe(viewer.inject()) : position;
 
-    // Apply caller fills after lighting so they can override hooks, then apply the pass camera
-    const start = source.with(eye, eyeOf);
+    const start: Inject = (cfg) => cfg.pipe(source).with(eye, eyeOf);
     const reads = (look: Look) => settings.textured !== false && look.textured;
     // Keep colour textures for alpha masking only when the mesh reads textures
     const masks = (look: Look) => reads(look) && look.masked;
@@ -1884,61 +1882,55 @@ function renderers({
         .filter(Boolean)
         .join(' ');
 
-    const culled: { readonly culling: Culling; readonly into: Into }[] = [];
-    const listOf = (cfg: WithBinding, into: Into) => {
-      const culling = allocate(cfg, into);
+    const culled: Culling[] = [];
+    const listOf = (pass: passes.Pass, seen: typeof cast) => {
+      const cfg = root.pipe(pass.inject()).pipe(start).pipe(fills).with(band, seen);
+      const culling = allocate(cfg, pass);
       lists.add(culling);
-      culled.push({ culling, into });
+      culled.push(culling);
       return culling;
     };
 
     const dropped = (culling: Culling | undefined) => {
       if (!culling) return;
-      culled.splice(
-        culled.findIndex((each) => each.culling === culling),
-        1,
-      );
+      culled.splice(culled.indexOf(culling), 1);
       if (lists.delete(culling)) culling.destroy();
     };
 
-    const casting = (into: Into): passes.Built => {
-      const cfg = start.pipe(into.inject()).pipe(fills).with(band, cast);
-      const culling = cull ? listOf(cfg, into) : undefined;
+    const casting = (pass: passes.Pass): passes.Drawn => {
+      const culling = cull ? listOf(pass, cast) : undefined;
       const castOf = byMesh(culling, castKey, (reading, look) => {
-        const label = labelOf(look, 'cast');
-        const primitive = primitiveOf(look);
-        // A caster reads only the colour alpha, leaving the surface material untextured
+        const made = {
+          label: labelOf(look, 'cast'),
+          primitive: primitiveOf(look),
+          // A caster reads only the colour alpha, leaving the surface material untextured
+          fills: [
+            (cfg: Configurable) =>
+              cfg
+                .pipe(start)
+                .pipe(fills)
+                .with(band, cast)
+                .pipe(reading)
+                .with(texturing, false)
+                .with(cutting, masks(look)),
+          ],
+        };
+        const { Vertex, at, cutAway: cutout } = shaders;
         if (surfaced) {
-          return into.pipeline(
-            {
-              label,
-              Vertex: shaders.Vertex,
-              at: shaders.at,
-              pixelOf: surfaced.placing,
-              depthOf: surfaced.depthOf,
-              invariant: true,
-              primitive,
-            },
-            cfg.pipe(reading).with(texturing, false).with(cutting, masks(look)),
-          );
+          const { placing, depthOf: deep } = surfaced;
+          return pass.pipeline({
+            ...made,
+            Vertex,
+            at,
+            pixelOf: placing,
+            depthOf: deep,
+            invariant: true,
+          });
         }
         if (masks(look) || shaders.cuts) {
-          return into.pipeline(
-            {
-              label,
-              Vertex: shaders.Vertex,
-              at: shaders.at,
-              cutout: shaders.cutAway,
-              invariant: true,
-              primitive,
-            },
-            cfg.pipe(reading).with(texturing, false).with(cutting, masks(look)),
-          );
+          return pass.pipeline({ ...made, Vertex, at, cutout, invariant: true });
         }
-        return into.pipeline(
-          { label, Vertex: Cast, at: shaders.cast, primitive },
-          cfg.pipe(reading),
-        );
+        return pass.pipeline({ ...made, Vertex: Cast, at: shaders.cast });
       });
       const drawCast = drawer(castOf, castsMasked, culling);
 
@@ -1949,32 +1941,32 @@ function renderers({
       };
     };
 
-    const lighting = (into: Into, colored: boolean): passes.Built => {
+    const lighting = (pass: passes.Pass, colored: boolean): passes.Drawn => {
       // A prepass writes the depth the colour pass shades where it is equal
       const covers = colored && prepass && !translucent;
-      if (covers && !into.depthFormat) {
+      if (covers && !pass.state.depthStencil) {
         throw new Error('A renderer with prepass: true draws into passes with depth.');
       }
 
-      const seeing = start.pipe(fills).with(band, shown);
-      const culling = cull ? listOf(seeing.pipe(into.inject()), into) : undefined;
-      const described = start.pipe(into.inject());
-      const lit = (settings.shade ? described.with(shading, settings.shade) : described)
-        .pipe(fills)
-        .with(blended, translucent)
-        .with(clearing, blend === 'clear')
-        .with(transmitting, transmit !== undefined)
-        .with(transmittance, d.vec3f(...(transmit ?? [1, 1, 1])))
-        .with(smoothing, settings.specularAntialiasing ?? true)
-        .with(band, shown);
-      const corners = {
-        Vertex: shaders.Vertex,
-        at: shaders.at,
-        color: passes.shaded,
-        invariant: true,
+      const culling = cull ? listOf(pass, shown) : undefined;
+      const multisampled = pass.state.multisample !== undefined;
+      const lit = (reading: Inject, look: Look) => (cfg: Configurable) => {
+        const begun = cfg.pipe(start);
+        return (settings.shade ? begun.with(shading, settings.shade) : begun)
+          .pipe(fills)
+          .with(blended, translucent)
+          .with(clearing, blend === 'clear')
+          .with(transmitting, transmit !== undefined)
+          .with(transmittance, d.vec3f(...(transmit ?? [1, 1, 1])))
+          .with(smoothing, settings.specularAntialiasing ?? true)
+          .with(band, shown)
+          .pipe(reading)
+          .with(texturing, reads(look))
+          .with(twoSided, look.doubleSided)
+          .with(covering, multisampled);
       };
+      const corners = { Vertex: shaders.Vertex, at: shaders.at, invariant: true };
 
-      const multisampled = into.samples > 1;
       // A multisampled fade hands over samples, which WebGPU won't mix with alpha to coverage
       const handing = multisampled && shown.fades;
       // Alpha to coverage reads the colour target, so outputs alone take their samples by mask
@@ -1984,50 +1976,40 @@ function renderers({
       const coverOf =
         (covers || !colored) &&
         byMesh(culling, colorKey, (reading, look) =>
-          into.pipeline(
-            {
-              ...corners,
-              label: labelOf(look, 'cover'),
-              primitive: primitiveOf(look),
-              pixelOf: shaders.covered,
-              ...coverage,
-            },
-            lit
-              .pipe(reading)
-              .with(texturing, reads(look))
-              .with(twoSided, look.doubleSided)
-              .with(cutting, masks(look))
-              .with(covering, multisampled)
-              .with(masking, handing),
-          ),
+          pass.pipeline({
+            ...corners,
+            label: labelOf(look, 'cover'),
+            primitive: primitiveOf(look),
+            pixelOf: shaders.covered,
+            ...coverage,
+            fills: [
+              (cfg) => lit(reading, look)(cfg).with(cutting, masks(look)).with(masking, handing),
+            ],
+          }),
         );
       const colorOf =
         colored &&
         byMesh(culling, colorKey, (reading, look) =>
-          into.pipeline(
-            {
-              ...corners,
-              label: labelOf(look),
-              primitive: primitiveOf(look),
-              pixelOf: surfaced ? surfaced.showing : shaders.lit,
-              ...(translucent && (transmit ? { blend: THROUGH } : { translucent: true })),
-              ...(shaders.cuts && !translucent && !covers && !handing && { alphaToCoverage: true }),
-              ...(handing && !translucent && { sampleMask: shaders.kept }),
-              depthStencil: covers
-                ? { depthWriteEnabled: false, depthCompare: 'equal' }
-                : translucent
-                  ? { depthWriteEnabled: false }
-                  : {},
-            },
-            lit
-              .pipe(reading)
-              .with(texturing, reads(look))
-              .with(twoSided, look.doubleSided)
-              .with(cutting, masks(look) && !covers)
-              .with(covering, multisampled)
-              .with(prepassed, covers)
-              .with(masking, handing && !translucent),
-          ),
+          pass.pipeline({
+            ...corners,
+            label: labelOf(look),
+            primitive: primitiveOf(look),
+            pixelOf: surfaced ? surfaced.showing : shaders.lit,
+            ...(translucent && { blend: transmit ? THROUGH : pipelines.blend.over }),
+            ...(shaders.cuts && !translucent && !covers && !handing && { alphaToCoverage: true }),
+            ...(handing && !translucent && { sampleMask: shaders.kept }),
+            ...(covers && { depthStencil: { depthWriteEnabled: false, depthCompare: 'equal' } }),
+            fills: [
+              (cfg) =>
+                lit(
+                  reading,
+                  look,
+                )(cfg)
+                  .with(cutting, masks(look) && !covers)
+                  .with(prepassed, covers)
+                  .with(masking, handing && !translucent),
+            ],
+          }),
         );
 
       const drawCover = coverOf && drawer(coverOf, bindsTextures, culling);
@@ -2036,11 +2018,11 @@ function renderers({
       // Set the blend constant on the parent pass because bundles do not own one
       const constant = transmit && ([...transmit, 1] as const);
       return {
-        draw(pass, layer) {
-          if (drawCover) drawCover(pass, layer);
-          if (constant && pass.resourceType === 'render-pass')
-            (pass as TgpuRenderPass).setBlendConstant(constant);
-          if (drawColor) drawColor(pass, layer);
+        draw(into, layer) {
+          if (drawCover) drawCover(into, layer);
+          if (constant && into.resourceType === 'render-pass')
+            (into as TgpuRenderPass).setBlendConstant(constant);
+          if (drawColor) drawColor(into, layer);
         },
         initAsync: (warm = pipelines.compile) =>
           compile(
@@ -2052,30 +2034,23 @@ function renderers({
       };
     };
 
-    return {
-      build(into) {
-        const { depthOnly } = into;
-        const colored = !depthOnly && into.out?.color !== undefined;
-        if (translucent && !colored) {
-          throw new Error(
-            `A renderer with blend: '${blend}' leaves depth alone; add it to passes with colour.`,
-          );
-        }
-        return depthOnly ? casting(into) : lighting(into, colored);
-      },
-
-      cull(pass) {
-        if (!cull) throw new Error('This renderer was created without `cull: true`.');
-        for (const { culling, into } of culled) {
-          if (into.enabled) culling.record(pass, count());
-        }
-      },
-
-      pipe: (fill) => make(settings, (cfg) => fill(fills(cfg))),
+    const renderer = (pass: passes.Pass) => {
+      const { targets } = pass.state;
+      const colored = targets !== undefined && 'color' in targets;
+      if (translucent && !colored) {
+        throw new Error(
+          `A renderer with blend: '${blend}' leaves depth alone; add it to passes with colour.`,
+        );
+      }
+      return targets ? lighting(pass, colored) : casting(pass);
     };
+    return Object.assign(renderer, {
+      cull(kernels: TgpuComputePass) {
+        if (!cull) throw new Error('This renderer was created without `cull: true`.');
+        for (const culling of culled) culling.record(kernels, count());
+      },
+    });
   };
-
-  return make;
 }
 
 /** Draws one indexed geometry in list order. Match the indirect command to its index range. */
@@ -2148,7 +2123,6 @@ export type FromOptions<I> = RendererOptions & {
 
 /** Frees only the visible lists built for this renderer. */
 export interface Borrowed extends Renderer, Disposable {
-  pipe(fill: Inject): Borrowed;
   destroy(): void;
 }
 
@@ -2276,16 +2250,17 @@ export function from<T extends table.AnyTableDef>(
   const lists = new Set<Culling>();
   const make = renderers({
     name: 'instances',
-    source: root.pipe(geometry.inject()).pipe(rows.inject()),
+    root,
+    source: (cfg) => cfg.pipe(geometry.inject()).pipe(rows.inject()),
     lists,
     shaders: { ...shaders, posed: !!pose, unbounded: !!deform && !bounds },
     lookAt: () => look,
     count: () => capacity,
-    allocate(cfg, into) {
+    allocate(cfg, pass) {
       const culling = createCulling(root, cfg, {
         meshes: 1,
         capacity,
-        layers: into.layers,
+        layers: pass.layers,
         firstInstance: false,
         listed: order,
         entries: capacity,
@@ -2294,10 +2269,10 @@ export function from<T extends table.AnyTableDef>(
           return d.u32(0);
         },
         seen: shaders.seen,
-        active: into.active,
+        active: pass.active,
       });
-      const args = new Uint32Array(into.layers * RECORD);
-      for (let k = 0; k < into.layers; k++)
+      const args = new Uint32Array(pass.layers * RECORD);
+      for (let k = 0; k < pass.layers; k++)
         args.set([indexCount, 0, firstIndex, baseVertex, 0], k * RECORD);
       root.device.queue.writeBuffer(root.unwrap(culling.draws), 0, args);
       return culling;
@@ -2348,11 +2323,5 @@ export function from<T extends table.AnyTableDef>(
     for (const each of lists) each.destroy();
     lists.clear();
   };
-  const borrow = (renderer: Renderer): Borrowed => ({
-    ...renderer,
-    pipe: (fill) => borrow(renderer.pipe(fill)),
-    destroy,
-    [Symbol.dispose]: destroy,
-  });
-  return borrow(make(options, (cfg) => cfg));
+  return Object.assign(make(options), { destroy, [Symbol.dispose]: destroy });
 }

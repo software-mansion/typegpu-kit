@@ -200,16 +200,15 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     points: { table: lamps },
     pointShadow: { count: 1, filter: 4, size: 1024 },
   });
-  const scene = passes
-    .create(root, {
-      color: screen.scene,
-      depth: screen.depth,
-      camera: view,
-      resolve: screen.hdr,
-      clearColor: [...ROOM, 1],
-      shared: [occlusion],
-    })
-    .beneath(light.inject());
+  const scene = passes.create(root, {
+    color: screen.scene,
+    depth: screen.depth,
+    camera: view,
+    resolve: screen.hdr,
+    clearColor: [...ROOM, 1],
+    shared: [occlusion],
+    fills: [light],
+  });
 
   const pool = meshPool.create(root, { capacity: 64 });
   const shape = {
@@ -232,9 +231,9 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   const bench = createBench(root, pool);
   const painted = instances.create(root, pool, { kind: Painted, capacity: BLOCKS.length });
   const drawings = [renderer, painted.renderer(), ...bench.drawings];
-  const shown = drawings.map((drawing) => scene.add(drawing));
-  const casters = drawings.map((drawing) => light.pointShadow.add(drawing));
-  const shapes = drawings.map((drawing) => prepass.add(drawing));
+  scene.add(...drawings);
+  prepass.add(...drawings);
+  light.pointShadow.add(...drawings);
   const lamp = lamps.add({
     ...bench.lamp,
     cone: lighting.cone(0.35, 0.85),
@@ -446,8 +445,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
 
     frame(frame: Frame) {
       view.update(frame.dt);
-      early.fit();
-      screen.fit();
 
       if (!following) {
         wander(frame.time);
@@ -461,10 +458,10 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
 
       things.flush();
       painted.flush();
-      light.pointShadow.record(frame, casters);
-      prepass.record(frame, shapes);
+      light.pointShadow.record(frame);
+      prepass.record(frame);
       occlusion.record(frame);
-      scene.record(frame, shown);
+      scene.record(frame);
       glow.record(frame);
       final.record(frame, screen.ldr.view);
       smooth.record(frame, surface.view(frame));

@@ -41,8 +41,6 @@ const Corner = d.struct({
   shines: d.u32,
   seed: d.f32,
 });
-const Seen = d.struct({ color: d.vec4f });
-
 const SHINES = { nothing: 0, windows: 1, headlights: 2, lamp: 3 };
 const WARM = d.vec3f(1, 0.62, 0.26);
 const PALE = d.vec3f(0.85, 0.92, 1);
@@ -176,9 +174,9 @@ export function createPieces(root: TgpuRoot, options: PiecesOptions) {
   const culled = [...ground.culled, shown.standing.lists, shown.cars.lists];
   const settled = [...ground.settled, casting.lists];
 
-  const solidsOf = (source: Source): passes.Drawing<typeof Corner, d.Infer<typeof Seen>> => {
+  const solidsOf = (source: Source) => {
     const listed = source.from.as('readonly');
-    return {
+    return passes.drawing({
       ...drawnFrom(pool),
       label: source.label,
       Vertex: Corner,
@@ -244,10 +242,10 @@ export function createPieces(root: TgpuRoot, options: PiecesOptions) {
             shine = WARM * 6;
           }
         }
-        return Seen({ color: d.vec4f(light * shade.$ + shine * dusk.$, 1) });
+        return d.vec4f(light * shade.$ + shine * dusk.$, 1);
       },
       draw: source.draw,
-    };
+    });
   };
 
   return {

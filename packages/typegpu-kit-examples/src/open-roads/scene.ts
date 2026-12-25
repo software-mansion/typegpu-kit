@@ -113,17 +113,10 @@ export async function createScene(
   const { water, sides } = createWaters(grid, land, aim, relief, () => values.size);
   const { prepass, scene } = look;
   const { shadow } = look.light;
-  look.shapes.push(prepass.add(pieces.tiles), prepass.add(pieces.decks));
-  look.shapes.push(prepass.add(water), prepass.add(sides));
-  look.drawn.push(scene.add(pieces.tiles), scene.add(pieces.decks));
-  look.drawn.push(scene.add(water), scene.add(sides));
-  for (const drawing of pieces.solids) {
-    look.shapes.push(prepass.add(drawing));
-    look.drawn.push(scene.add(drawing));
-  }
-  const { tiles, standing } = pieces.casters;
-  look.casters.push(shadow.add(tiles), shadow.add(pieces.decks), shadow.add(standing));
-  look.drawn.push(scene.add(environment.background(sky)), scene.add(pieces.cards.drawing));
+  const { tiles, decks, solids, cards, casters } = pieces;
+  prepass.add(tiles, decks, water, sides, ...solids);
+  shadow.add(casters.tiles, decks, casters.standing);
+  scene.add(tiles, decks, water, sides, ...solids, environment.background(sky), cards.drawing);
   await pipelines.compile([map, pieces, look]);
 
   let now = 0;

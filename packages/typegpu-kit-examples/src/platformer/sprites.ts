@@ -32,14 +32,10 @@ export interface ArtOptions {
   readonly time: TgpuUniform<d.F32>;
 }
 
-/** A pixel's colour and card, which every drawing of the game writes unchanged. */
-export const Seen = d.struct({ color: d.vec4f });
-export type Seen = d.Infer<typeof Seen>;
-
-/** A sprite's colour on the front card. */
+/** A sprite's colour, with the front card in alpha. */
 export const sprite = (color: d.v3f) => {
   'use gpu';
-  return Seen({ color: d.vec4f(color, onCard(CARDS.sprites)) });
+  return d.vec4f(color, onCard(CARDS.sprites));
 };
 
 /** Rounds a world position to the texel grid, so a moving sprite keeps its exact pixels. */

@@ -18,16 +18,13 @@ function setup() {
     { width: 4, height: 3 },
     { color: { format: 'rgba16float' }, depth: { format: 'depth24plus' } },
   );
-  screen.fit();
-  const into = passes.create(root, { color: screen.color }).pipe(view.inject());
+  const into = passes.create(root, { color: screen.color, camera: view });
   const wakes = trails.create(root, { capacity: 3, length: 4 });
-  const drawn = into.add(wakes.drawing);
+  into.add(wakes.drawing);
 
   const frame = () => {
     const encoder = root.createCommandEncoder();
-    const pass = into.begin(encoder);
-    drawn.draw(pass);
-    pass.end();
+    into.record(encoder);
     encoder.submit();
   };
 

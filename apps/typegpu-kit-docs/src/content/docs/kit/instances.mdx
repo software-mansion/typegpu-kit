@@ -28,9 +28,12 @@ import { cameras, lighting, passes, targets, type Frame, type Surface } from '@t
 import type { TgpuRoot } from 'typegpu';
 declare const root: TgpuRoot, surface: Surface, view: cameras.OrbitCamera, frame: Frame;
 const screen = targets.create(root, surface, { depth: targets.DEPTH });
-const scene = passes
-  .create(root, { color: surface, depth: screen.depth, camera: view })
-  .beneath(lighting.create(root).inject());
+const scene = passes.create(root, {
+  color: surface,
+  depth: screen.depth,
+  camera: view,
+  fills: [lighting.create(root)],
+});
 // ---cut---
 import { instances, meshPool } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
@@ -42,12 +45,12 @@ const ball = pool.add(meshes.sphere());
 const things = instances.create(root, pool, { capacity: 10_000 });
 things.add(box, { position: [0, 0.5, 0], color: [0.62, 0.24, 0.16] });
 const moon = things.add(ball, { scale: 0.5 });
-const drawn = scene.add(things.renderer());
+scene.add(things.renderer());
 
 // Each frame
 things.write(moon, { position: [2 * Math.cos(frame.time), 1.5, 2 * Math.sin(frame.time)] });
 things.flush();
-scene.record(frame, drawn);
+scene.record(frame);
 ```
 
 `pool` is a [mesh pool](/kit/meshes/#mesh-pool) holding the shared geometry, and `scene` a [pass description](/kit/passes/). [A finished look for model scenes](/recipes/lit-models/) draws one set of glTF models with shadows, ambient occlusion, TAA and bloom.
@@ -75,8 +78,8 @@ To move rows every frame without allocating, keep a field handle, `const positio
 
 Call `things.flush()` once a frame, then record the passes that draw the set, shadows first.
 
-- `things.renderer()` returns a [drawing](/kit/passes/#drawings), lit by the lighting its description gives through [`beneath`](/kit/passes/#fills). Add it to several descriptions to draw the set in each.
-- List the description and lighting in [`pipelines.compile`](/kit/pipelines/) while loading, or each pipeline compiles on its first draw.
+- `things.renderer()` returns a [drawing](/kit/passes/#drawings), lit by the lighting in its pass's [`fills`](/kit/passes/#fills). Add it to several passes to draw the set in each.
+- List the pass and lighting in [`pipelines.compile`](/kit/pipelines/) while loading, or each pipeline compiles on its first draw.
 - `drawn.destroy()` removes a drawing, and `things.destroy()` frees the set.
 
 ### Culling
@@ -87,20 +90,20 @@ With `cull: true`, each pass draws only what its camera may see: the scene throu
 import { lighting, passes, type Frame, type instances } from '@typegpu/kit';
 import type { TgpuRoot } from 'typegpu';
 declare const root: TgpuRoot, frame: Frame, things: instances.Instances;
-declare const scene: passes.Description;
+declare const scene: passes.Pass;
 const light = lighting.create(root, { shadow: {} });
 // ---cut---
 const renderer = things.renderer({ cull: true });
-const drawn = scene.add(renderer);
-const cast = light.shadow.add(renderer); // each keeps a list of its own
+scene.add(renderer);
+light.shadow.add(renderer); // each keeps a list of its own
 
 // After things.flush() each frame
 const culling = frame.encoder.beginComputePass();
 renderer.cull(culling);
 culling.end();
 
-light.shadow.record(frame, [cast]);
-scene.record(frame, drawn);
+light.shadow.record(frame);
+scene.record(frame);
 ```
 
 [`from` and `to`](#by-distance) draw distant instances with less detail.
@@ -197,7 +200,7 @@ Every function is optional and can read uniforms and buffers, such as `time.$`. 
 - **Bounds** A culling renderer of a kind with `deform` needs `bounds`, since the mesh's own sphere no longer holds the bent vertices.
 - **Coverage** `coverage` runs before `material` or `surface` and reads no material. With multisampling it picks the covered samples, without it drops pixels below half. Blended renderers scale opacity by it. A kind without masks or `coverage` keeps early depth testing.
 - **Prepass** `prepass: true` suits an opaque renderer whose meshes overlap under a heavy `material` or `surface`, such as impostor cards. It draws depth first with `coverage`, masks and fade, then shades where depth matches, for a second pass over the vertices.
-- **Pipelines** Each kind compiles a colour pipeline per description and a depth pipeline for shadows, so keep per-instance differences in row fields. `Instances` takes a set of any kind, `Instances<typeof Fish>` one of that kind with its fields. Only `define` with `transform: 'device'` returns a kind whose transform kernels write.
+- **Pipelines** Each kind compiles a colour pipeline per pass and a depth pipeline for shadows, so keep per-instance differences in row fields. `Instances` takes a set of any kind, `Instances<typeof Fish>` one of that kind with its fields. Only `define` with `transform: 'device'` returns a kind whose transform kernels write.
 
 </Rules>
 
@@ -225,7 +228,7 @@ Fill what kind functions read through the renderer's `pipe`, such as `.pipe((cfg
 | `transmit`             | none            | Under `'clear'`, the share of each colour behind that shows through: a [tint](#glass)                             |
 | `textured`             | `true`          | `false` ignores mesh textures and masks                                                                           |
 | `specularAntialiasing` | `true`          | `false` keeps sharp highlights on flat-shaded faces                                                               |
-| `cull`                 | `false`         | `true` draws into each description only what its camera may see                                                   |
+| `cull`                 | `false`         | `true` draws into each pass only what its camera may see                                                          |
 | `from`                 | 0               | Draws only instances at least this far from `eye`; a number or a `'use gpu'` function of the row's slot           |
 | `to`                   | every distance  | Draws only instances nearer than this to `eye`, as `from`                                                         |
 | `fade`                 | 0               | Metres around `from` and `to` across which it hands its samples over                                              |
@@ -233,11 +236,11 @@ Fill what kind functions read through the renderer's `pipe`, such as `.pipe((cfg
 | `shade`                | `shading.shade` | Outgoing light from the material: unlit, toon or debug shading. `'clear'` always uses `shadeClear`                |
 | `prepass`              | `false`         | `true` draws an opaque renderer's depth first, then shades where the depth is equal                               |
 
-`things.renderer().pipe(other.inject())` lights one renderer with another lighting.
+`things.renderer({ fills: [other] })` lights one renderer with another lighting.
 
 #### Other outputs
 
-The renderer supplies an `instances.Corner` per vertex and an `instances.Lit` per pixel, from which outputs such as motion for [antialiasing over time](/kit/taa/) are computed. See [Passes](/kit/passes/#what-each-target-gets).
+The renderer supplies an `instances.Corner` per vertex, from which outputs such as motion for [antialiasing over time](/kit/taa/) are computed. See [Passes](/kit/passes/#what-each-target-gets).
 
 </Deep>
 
@@ -251,7 +254,7 @@ A culling renderer with `from` and `to` draws instances from `from` up to `to` m
 import { lighting, passes, type cameras, type instances } from '@typegpu/kit';
 import type * as impostors from '@typegpu/kit/impostors';
 import type { TgpuRoot } from 'typegpu';
-declare const root: TgpuRoot, view: cameras.OrbitCamera, scene: passes.Description;
+declare const root: TgpuRoot, view: cameras.OrbitCamera, scene: passes.Pass;
 declare const trees: instances.Instances, cards: instances.Instances<typeof impostors.Impostor>;
 declare const atlas: ReturnType<typeof impostors.create>;
 const light = lighting.create(root, { shadow: {} });
@@ -261,10 +264,10 @@ const far = { from: 40, fade: 8, eye: view };
 
 const renderers = [
   trees.renderer({ cull: true, ...near }),
-  cards.renderer({ cull: true, ...far }).pipe(atlas.inject()),
+  cards.renderer({ cull: true, ...far, fills: [atlas] }),
 ];
-const drawn = renderers.map((renderer) => scene.add(renderer));
-const casts = renderers.map((renderer) => light.shadow.add(renderer));
+scene.add(...renderers);
+light.shadow.add(...renderers);
 ```
 
 <Rules>
@@ -383,7 +386,7 @@ Culling writes draw counts on the GPU and draws indirectly. With `indirect-first
 
 - **The test** Each row tests the sphere around its mesh's box, transformed by the row; model meshes and held items use their own boxes. Visible rows keep set order across frames, so blended objects don't flicker.
 - **Kernels** `cull` dispatches two kernels over live rows per active description, after any kernels that move the set. Shadow work is skipped while shadows are off.
-- **Layers** In a description with [layers](/kit/passes/#layers), each layer keeps its own list, and the two kernels still dispatch once for all of them. A shadow's [`prepare`](/kit/lighting/#culling-only-the-layers-that-draw) leaves out layers it won't draw.
+- **Layers** In a pass with [layers](/kit/passes/#layers), each layer keeps its own list, and the two kernels still dispatch once for all of them. A shadow's [`prepare`](/kit/lighting/#culling-only-the-layers-that-draw) leaves out layers it won't draw.
 - **In your shaders** `cameras.sees(cameras.current.$, center, radius)` is the same test, for example in a [live lists](/kit/lists/) `alive` callback.
 
 </Rules>
@@ -416,7 +419,7 @@ The [GPU debug panel](/kit/gpu-debug/) names pipelines by kind, with qualifiers 
 | ------- | ---------------------------------------------------------------------------------------------------------- |
 | a row   | 80 bytes plus kind fields, or 48 bytes per part with `transform: 'device'`, plus 4 bytes in the live list. |
 | a set   | 4 bytes per mesh of pool capacity, and 20 more for draw arguments in a render bundle.                      |
-| culling | Per description and layer, 8 bytes per row of capacity and 28 bytes per mesh of pool capacity.             |
+| culling | Per pass and layer, 8 bytes per row of capacity and 28 bytes per mesh of pool capacity.                    |
 | history | Twice the row bytes again, for last frame's rows and the frame's uploads.                                  |
 
 #### Errors
@@ -438,8 +441,8 @@ The [GPU debug panel](/kit/gpu-debug/) names pipelines by kind, with qualifiers 
 | `Renderer distances require from >= 0, to > from and fade >= 0. …`, a `RangeError`                     | `renderer`, for a negative `from` or `fade`, or a `to` not beyond `from` |
 | `A renderer with transmit requires blend: 'clear'.`                                                    | `renderer`                                                               |
 | `Each transmit channel must be from 0 to 1. Received [1, 1.5, 1].`, a `RangeError`                     | `renderer`                                                               |
-| `A renderer with blend: 'translucent' leaves depth alone; …`, or `'clear'`                             | `light.shadow.add`, or `add` on any description of depth alone           |
-| `A renderer with prepass: true draws into passes with depth.`                                          | `add` on a description without depth                                     |
+| `A renderer with blend: 'translucent' leaves depth alone; …`, or `'clear'`                             | `light.shadow.add`, or `add` on any pass of depth alone                  |
+| `A renderer with prepass: true draws into passes with depth.`                                          | `add` on a pass without depth                                            |
 | ``This renderer was created without `cull: true`.``                                                    | `cull`                                                                   |
 
 #### Limits

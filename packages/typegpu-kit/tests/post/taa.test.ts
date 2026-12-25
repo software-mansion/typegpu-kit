@@ -22,7 +22,6 @@ function setup(
     motion: { format: 'rg16float', sampled: true },
     depth: { format: 'depth24plus', sampled: true },
   });
-  screen.fit();
   const switched = { on: true };
   const aa = taa.create(root, {
     source: screen.hdr,
@@ -102,8 +101,6 @@ describe('taa', () => {
       },
       { resolution: () => resolution },
     );
-    screen.fit();
-    screen.fit();
     const aa = taa.create(root, {
       source: screen.hdr,
       region: screen.hdr.region,
@@ -113,7 +110,6 @@ describe('taa', () => {
       enabled: () => on,
     });
     const frame = () => {
-      screen.fit();
       const encoder = root.createCommandEncoder();
       aa.record(encoder);
       encoder.submit();
@@ -180,7 +176,6 @@ describe('taa', () => {
 
     const before = aa.output;
     size.width = 128;
-    screen.fit();
     frame();
     expect(aa.output).not.toBe(before);
     expect(stateOf(recording)).toEqual({ region: [128, 32], valid: 0 });
@@ -206,25 +201,21 @@ describe('taa', () => {
       jitter: aa.jitter,
     });
     const Vertex = d.struct({ position: d.vec4f });
-    const drawn = scene.add({
-      draw: (pass) => pass.draw(3),
-      Vertex,
-      at: () => {
-        'use gpu';
-        return Vertex({ position: d.vec4f(0, 0, 0, 1) });
-      },
-      pixelOf: () => {
-        'use gpu';
-        return Vertex();
-      },
-      color: passes.output(d.vec4f, {
-        write: () => {
+    scene.add(
+      passes.drawing({
+        Vertex,
+        at: () => {
+          'use gpu';
+          return Vertex({ position: d.vec4f(0, 0, 0, 1) });
+        },
+        pixelOf: () => {
           'use gpu';
           return d.vec4f(1);
         },
+        draw: (pass) => pass.draw(3),
       }),
-    });
-    scene.record(root.createCommandEncoder(), drawn);
+    );
+    scene.record(root.createCommandEncoder());
     const wgsl = recording.log.shaders.join('\n');
     expect(wgsl).toMatch(/var<uniform> \w+: vec2f/);
 

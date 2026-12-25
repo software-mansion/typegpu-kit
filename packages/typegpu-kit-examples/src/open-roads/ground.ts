@@ -49,8 +49,6 @@ const DeckCorner = d.struct({
   rise: d.f32,
   cuts: d.vec2f,
 });
-const Seen = d.struct({ color: d.vec4f });
-
 export interface GroundOptions {
   readonly pool: Pool;
   readonly draws: readonly meshPool.Mesh[];
@@ -117,90 +115,96 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
   const tilesOf = (
     label: string,
     listed: lists.Lists<lists.Draws>,
-  ): passes.Drawing<typeof TileCorner, d.Infer<typeof Seen>> => ({
-    ...drawnFrom(pool),
-    label,
-    Vertex: TileCorner,
-    at: (vertexIndex, instanceIndex) => {
-      'use gpu';
-      const i = listed.slot(pool.extra.draw(vertexIndex), instanceIndex);
-      const here = shown.$[i];
-      const cell = grid.cellAt(i);
-      const v = meshPool.vertexAt(vertexIndex);
-      const turn = LOOKS.$[here.look & 255].y;
-      const local = quarterTurn(v.position, turn);
-      const share = std.saturate(local.xz + 0.5);
-      const surface = relief.surfaceIn(cell, share);
-      const middle = relief.surfaceIn(cell, d.vec2f(0.5));
-      const card = cardOf(i, middle);
-      const away = d.vec2f(STEPS.$[here.side & 3]);
-      const axis = d.vec3f(-away.y, 0, away.x);
-      const flat = local.xz * std.mix(d.f32(1), CUT, card.w);
-      const pt = d.vec3f(flat.x, std.max(v.position.y, THIN * card.w) - GROUND, flat.y);
-      const h = std.mix(surface.xy, middle.xy, card.z);
-      const at = grid.worldAt(d.vec2f(cell) + 0.5);
-      const world =
-        d.vec3f(at.x, std.mix(h.x, h.y, ago.$) + card.x + card.z * 0.5, at.y) +
-        around(pt, axis, card.y);
-      const n = quarterTurn(v.normal, turn);
-      const slope = relief.leanIn(cell, share) * (n.y * (1 - card.z));
-      const leant = std.normalize(n - d.vec3f(slope.x, 0, slope.y));
-      const guess = std.select(d.f32(0), 1 + d.f32(here.yours), (here.look & GUESS) !== 0);
-      const sown =
-        here.look === here.next &&
-        here.at >= 0 &&
-        (here.look & d.u32(255 | PAVED)) === 0 &&
-        here.site.farm > 0.5 &&
-        middle.w <= middle.x + 0.02;
-      const farm = std.select(d.f32(0), std.saturate((grid.now.$.time - here.at) / 0.8), sown);
-      return TileCorner({
-        position: cameras.toClip(world),
-        world,
-        normal: around(leant, axis, card.y),
-        state: d.vec4f(guess, surface.z, surface.x - surface.w, farm),
-        paint: std.select(pool.extra.paint(vertexIndex), UNDERSIDE, v.normal.y < -0.5),
-        share: d.vec3f(share, leant.y),
-      });
-    },
-    pixelOf: (c) => {
-      'use gpu';
-      const wide = std.fwidth(c.world.xz);
-      const kind = kindOf(c.paint);
-      const bank = std.abs(c.normal.y) < 0.15;
-      const liftY = std.select(std.select(d.f32(0), 1, bank), 1.4, kind === KIND.back);
-      const normal = std.normalize(c.normal + d.vec3f(0, liftY, 0));
-      let ground = d.vec3f();
-      if (kind === KIND.ground) {
-        const up = std.select(c.share.z, 1, bank);
-        ground = groundAt(c.world, wide, up, c.state.yzw, grid.cellsAt(c.world.xz));
-      }
-      let light = d.vec3f();
-      if (c.state.x > 0.5 || kind === KIND.back) {
-        const face = faceOf(kind, c.share.xy, std.mix(hex('#f7efdf'), ground, 0.4));
-        const rim =
-          std.smoothstep(BORDER * 1.9, BORDER * 1.6, face.w) * std.smoothstep(0.3, 0.6, normal.y);
-        const shaded = lit(face.xyz, 0.7, c.world, normal, d.f32(1));
-        light =
-          std.mix(shaded, RIM, rim * std.saturate(c.state.x - 1)) +
-          SHINE.$[kind] * (dusk.$ * (0.45 + std.max(normal.y, 0) * 0.55));
-      } else if (kind === KIND.river) {
-        light = waterLit(c.world, normal, RIVER_DEPTH, d.f32(1), c.state.y);
-      } else {
-        const sw = SWATCHES.$[c.paint & 15];
-        const g = kind === KIND.ground;
-        light =
-          lit(std.select(sw.xyz, ground, g), std.select(sw.w, 0.92, g), c.world, normal, d.f32(1)) *
-          shade.$;
-      }
-      const ring = aim.markAt(c.world.xz, std.saturate(2 - c.state.x));
-      return Seen({ color: d.vec4f(std.mix(light, d.vec3f(1.6), ring), 1) });
-    },
-    draw(pass) {
-      for (const group of listed.groups) group.draw(pass);
-    },
-  });
+  ): passes.Drawing<d.Infer<typeof TileCorner>> =>
+    passes.drawing({
+      ...drawnFrom(pool),
+      label,
+      Vertex: TileCorner,
+      at: (vertexIndex, instanceIndex) => {
+        'use gpu';
+        const i = listed.slot(pool.extra.draw(vertexIndex), instanceIndex);
+        const here = shown.$[i];
+        const cell = grid.cellAt(i);
+        const v = meshPool.vertexAt(vertexIndex);
+        const turn = LOOKS.$[here.look & 255].y;
+        const local = quarterTurn(v.position, turn);
+        const share = std.saturate(local.xz + 0.5);
+        const surface = relief.surfaceIn(cell, share);
+        const middle = relief.surfaceIn(cell, d.vec2f(0.5));
+        const card = cardOf(i, middle);
+        const away = d.vec2f(STEPS.$[here.side & 3]);
+        const axis = d.vec3f(-away.y, 0, away.x);
+        const flat = local.xz * std.mix(d.f32(1), CUT, card.w);
+        const pt = d.vec3f(flat.x, std.max(v.position.y, THIN * card.w) - GROUND, flat.y);
+        const h = std.mix(surface.xy, middle.xy, card.z);
+        const at = grid.worldAt(d.vec2f(cell) + 0.5);
+        const world =
+          d.vec3f(at.x, std.mix(h.x, h.y, ago.$) + card.x + card.z * 0.5, at.y) +
+          around(pt, axis, card.y);
+        const n = quarterTurn(v.normal, turn);
+        const slope = relief.leanIn(cell, share) * (n.y * (1 - card.z));
+        const leant = std.normalize(n - d.vec3f(slope.x, 0, slope.y));
+        const guess = std.select(d.f32(0), 1 + d.f32(here.yours), (here.look & GUESS) !== 0);
+        const sown =
+          here.look === here.next &&
+          here.at >= 0 &&
+          (here.look & d.u32(255 | PAVED)) === 0 &&
+          here.site.farm > 0.5 &&
+          middle.w <= middle.x + 0.02;
+        const farm = std.select(d.f32(0), std.saturate((grid.now.$.time - here.at) / 0.8), sown);
+        return TileCorner({
+          position: cameras.toClip(world),
+          world,
+          normal: around(leant, axis, card.y),
+          state: d.vec4f(guess, surface.z, surface.x - surface.w, farm),
+          paint: std.select(pool.extra.paint(vertexIndex), UNDERSIDE, v.normal.y < -0.5),
+          share: d.vec3f(share, leant.y),
+        });
+      },
+      pixelOf: (c) => {
+        'use gpu';
+        const wide = std.fwidth(c.world.xz);
+        const kind = kindOf(c.paint);
+        const bank = std.abs(c.normal.y) < 0.15;
+        const liftY = std.select(std.select(d.f32(0), 1, bank), 1.4, kind === KIND.back);
+        const normal = std.normalize(c.normal + d.vec3f(0, liftY, 0));
+        let ground = d.vec3f();
+        if (kind === KIND.ground) {
+          const up = std.select(c.share.z, 1, bank);
+          ground = groundAt(c.world, wide, up, c.state.yzw, grid.cellsAt(c.world.xz));
+        }
+        let light = d.vec3f();
+        if (c.state.x > 0.5 || kind === KIND.back) {
+          const face = faceOf(kind, c.share.xy, std.mix(hex('#f7efdf'), ground, 0.4));
+          const rim =
+            std.smoothstep(BORDER * 1.9, BORDER * 1.6, face.w) * std.smoothstep(0.3, 0.6, normal.y);
+          const shaded = lit(face.xyz, 0.7, c.world, normal, d.f32(1));
+          light =
+            std.mix(shaded, RIM, rim * std.saturate(c.state.x - 1)) +
+            SHINE.$[kind] * (dusk.$ * (0.45 + std.max(normal.y, 0) * 0.55));
+        } else if (kind === KIND.river) {
+          light = waterLit(c.world, normal, RIVER_DEPTH, d.f32(1), c.state.y);
+        } else {
+          const sw = SWATCHES.$[c.paint & 15];
+          const g = kind === KIND.ground;
+          light =
+            lit(
+              std.select(sw.xyz, ground, g),
+              std.select(sw.w, 0.92, g),
+              c.world,
+              normal,
+              d.f32(1),
+            ) * shade.$;
+        }
+        const ring = aim.markAt(c.world.xz, std.saturate(2 - c.state.x));
+        return d.vec4f(std.mix(light, d.vec3f(1.6), ring), 1);
+      },
+      draw(pass) {
+        for (const group of listed.groups) group.draw(pass);
+      },
+    });
 
-  const decks: passes.Drawing<typeof DeckCorner, d.Infer<typeof Seen>> = {
+  const decks = passes.drawing({
     ...drawnFrom(pool),
     label: 'decks',
     Vertex: DeckCorner,
@@ -248,12 +252,10 @@ export function createGround(root: TgpuRoot, options: GroundOptions) {
         color = std.mix(INK.$[kind], hex('#f7efdf'), 0.18 + gap * 0.82);
         shine = SHINE.$[kind] * ((1 - gap) * 0.35);
       }
-      return Seen({
-        color: d.vec4f(lit(color, 0.8, c.world, c.normal, d.f32(1)) + shine * dusk.$, 1),
-      });
+      return d.vec4f(lit(color, 0.8, c.world, c.normal, d.f32(1)) + shine * dusk.$, 1);
     },
     draw: (pass) => raised.groups[0].draw(pass),
-  };
+  });
 
   return {
     tiles: tilesOf('ground shown', visible),

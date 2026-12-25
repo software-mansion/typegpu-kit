@@ -34,17 +34,15 @@ export const fixtures: Fixtures = {
       const view = cameras.orbit(root, { size, target: [0, 0, 0], distance: 5 });
       return {
         create: async (others) => {
-          // The description holds the viewport the lines read.
-          const canvas = others(() => passes.create(root, { color: surface }).pipe(view.inject()));
+          // The pass holds the viewport the lines read.
+          const canvas = others(() => passes.create(root, { color: surface, camera: view }));
           const wakes = trails.create(root, { capacity: 4, length: 8 });
-          const drawn = canvas.add(wakes.drawing);
-          await others(() => drawn.initAsync());
+          canvas.add(wakes.drawing);
+          await others(() => canvas.initAsync());
           return {
             frame: (frame) => {
               wakes.write(1, [0, 0, 0, 1, 1, 0]);
-              const pass = canvas.begin(frame);
-              drawn.draw(pass);
-              pass.end();
+              canvas.record(frame);
             },
             destroy: () => {
               wakes.destroy();

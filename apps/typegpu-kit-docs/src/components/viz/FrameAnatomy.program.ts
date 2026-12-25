@@ -260,16 +260,16 @@ export function createProgram({ bloomed = false }: Options = {}) {
         const targetsOfScene = targets.create(root, SIZE, {
           hdr: { format: 'rgba16float', sampled: true },
         });
-        targetsOfScene.fit();
         root.unwrap(targetsOfScene.hdr.output);
         return targetsOfScene;
       })
     : undefined;
   const scene = described.create(root, { color: screen?.hdr ?? canvas.color, camera });
-  const { sparks, drawn } = attribute('particles', () => {
+  const sparks = attribute('particles', () => {
     const system = particles.create(root, { capacity: 256, step: sim.step, dimensions: 2 });
     root.unwrap(system.pool); // the pool is the particles', though the readback uses it first
-    return { sparks: system, drawn: scene.add(system.drawing) };
+    scene.add(system.drawing);
+    return system;
   });
   // At the display's rate, so every frame captures
   const probe = attribute('readback', () => readback.create(root, sparks.pool, { hz: RATE }));
@@ -321,10 +321,9 @@ export function createProgram({ bloomed = false }: Options = {}) {
 
     if (include.readback) as('readback.capture', () => probe.capture(frame));
 
-    canvas.fit();
     const pass = scene.begin(frame);
     if (include.field) as('field.draw', () => field.draw(pass));
-    if (include.particles) as('particles.draw', () => drawn.draw(pass));
+    if (include.particles) as('particles.draw', () => scene.draw(pass, sparks.drawing));
     pass.end();
 
     if (glow && final) {

@@ -47,7 +47,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
     bursts: 128,
     settings: values(),
   });
-  const drawn = canvas.add(sparks.drawing);
+  canvas.add(sparks.drawing);
   const writeForces = () => sparks.settings.write(values());
 
   const stats = { born: 0, queued: 0 };
@@ -117,7 +117,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
       sparks.compact(compute, sim.ahead);
       compute.end();
 
-      canvas.record(frame, drawn);
+      canvas.record(frame);
     },
 
     /** Ends every particle in the next frame's encoder. */

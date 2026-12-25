@@ -145,8 +145,8 @@ export interface Trails extends Disposable {
    */
   readonly settings: TgpuUniform<typeof Settings>;
   /**
-   * Draws trails with at least two points, newest first, as `lines` when added to a pass
-   * description. It tests depth without writing it.
+   * Draws trails with at least two points, newest first, as `lines` when added to a
+   * pass. It tests depth without writing it.
    */
   readonly drawing: lines.Lines['drawing'];
   /** Destroys the buffers and the lines. */
@@ -182,7 +182,7 @@ const atLeast = (name: string, value: number, least: number) => {
  * @records `drawing`, added to passes, after the passes that push; `clear` whenever you like.
  * @param options.width a `'use gpu'` function; it and `shade` carry the fills of what they read,
  * such as `tgpu.fn(swell).pipe(noise.inject())`. The ribbons face the camera of the pass
- * description they are drawn in, which `width` and `shade` read too
+ * they are drawn in, which `width` and `shade` read too
  * @returns a set of trails you destroy
  */
 export function create(root: TgpuRoot, options: Options): Trails {

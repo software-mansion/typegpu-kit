@@ -26,7 +26,7 @@ import { trails } from '@typegpu/kit';
 
 const wakes = trails.create(root, { capacity: 64, length: 48, settings: { width: 0.2 } });
 const canvas = passes.create(root, { color: surface, camera: view });
-const drawn = canvas.add(wakes.drawing);
+canvas.add(wakes.drawing);
 
 const follow = tgpu.computeFn({
   workgroupSize: [64],
@@ -46,14 +46,14 @@ for (let steps = sim.update(frame.dt); steps > 0; steps--) {
   compute.dispatchWorkgroups(1);
 }
 compute.end();
-canvas.record(frame, drawn);
+canvas.record(frame);
 ```
 
 <Rules>
 
 - **Pushing** adds a point, dropping the oldest past `length`. Push once per fixed step, not per frame, from one thread per trail per dispatch.
 - **Resetting** `reset(trail)` clears a trail from a kernel, counting as its push, so a respawned object leaves no streak; the thread can push after it. `clear(frame)` clears all.
-- **Drawing** One indexed draw in a [pass description](/kit/passes/) renders trails of two points or more, blended and depth-tested without writing ([outputs](/kit/passes/#what-each-target-gets)), so draw them after opaque renderers.
+- **Drawing** One indexed draw in a [pass](/kit/passes/) renders trails of two points or more, blended and depth-tested without writing ([outputs](/kit/passes/#what-each-target-gets)), so draw them after opaque renderers.
 - **Default ribbon** tapers from `settings.width` to zero at the oldest point a full trail holds, in `settings.color`, brightest at its centre; `wakes.settings.patch({ width: 0.4 })` changes it.
 - **The head** `head: sparks.drawnAt` draws the newest end where its [particle](/kit/particles/) is drawn, `ahead` of the last step, as the [fireworks](/examples/fireworks/) streaks do.
 

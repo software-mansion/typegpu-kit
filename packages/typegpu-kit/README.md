@@ -20,8 +20,6 @@ const final = finish.create(root, { format: surface.format, source: screen.hdr, 
 
 frames.animate(
   frames.create(root, (frame) => {
-    screen.fit();
-
     const scene = frame.encoder.beginRenderPass({ colorAttachments: { view: screen.hdr.view } });
     // the scene, in linear colour
     scene.end();

@@ -335,7 +335,6 @@ export function create(root: TgpuRoot, options: Options): Bloom {
     settings: uniform,
 
     get output() {
-      chain.fit();
       return chain.glow.output;
     },
 
@@ -350,7 +349,6 @@ export function create(root: TgpuRoot, options: Options): Bloom {
     record(target, timing) {
       const encoder = encoderOf(target);
       const timestampWrites = timing?.timestampWrites;
-      chain.fit();
       const views = chain.glow.levels;
       measure(views.length);
       if (!enabled()) {

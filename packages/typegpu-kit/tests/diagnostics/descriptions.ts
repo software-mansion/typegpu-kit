@@ -13,56 +13,62 @@ const screen = targets.create(
   },
 );
 
-const id = passes.output(d.u32, {
-  write: (pixel: { id: number }) => {
+const id = {
+  write: (_color: d.v4f, vertex: { id: number }) => {
     'use gpu';
-    return pixel.id;
+    return d.vec4u(vertex.id);
   },
-});
+};
 
 export const storage = passes.create(root, { color: screen.scratch, depth: screen.depth });
+
+export const swapped = passes.create(root, { color: screen.depth });
 
 const scene = passes.create(root, {
   color: screen.hdr,
   depth: screen.depth,
-  outputs: { id: { target: screen.id, write: id } },
+  outputs: { id: { target: screen.id, ...id } },
 });
 
 const Corner = d.struct({ position: d.vec4f });
-const Glow = d.struct({ color: d.vec4f });
 
 // `passes.drawing` infers the vertex and the pixel, so its callbacks need no annotations
-const embers = passes.drawing({
+const ember = {
   Vertex: Corner,
   at: () => {
     'use gpu';
     return Corner();
   },
+  draw: () => {},
+};
+const embers = passes.drawing({
+  ...ember,
   pixelOf: (vertex) => {
     'use gpu';
-    return Glow({ color: d.vec4f(vertex.position.z) });
+    return d.vec4f(vertex.position.z);
   },
-  color: passes.shaded,
-  draw: (pass) => pass.draw(3),
 });
 
-export const any: passes.AnyDrawing = embers;
-
 // Embers carry no id for the `id` target
-export const missing = scene.add(embers);
-export const left = scene.without(scene.outputs.id).add(embers);
+scene.add(embers);
+scene.add(passes.drawing({ ...ember, colorOnly: true }));
 
 // A field the vertex lacks is an error where it is read
 export const lacking = passes.drawing({
-  Vertex: Corner,
-  at: () => {
-    'use gpu';
-    return Corner();
-  },
+  ...ember,
   pixelOf: (vertex) => {
     'use gpu';
-    return Glow({ color: d.vec4f(vertex.uv.x) });
+    return d.vec4f(vertex.uv.x);
   },
-  color: passes.shaded,
-  draw: (pass) => pass.draw(3),
 });
+
+export const flat = passes.drawing({
+  ...ember,
+  pixelOf: () => {
+    'use gpu';
+    return d.vec3f(1);
+  },
+});
+
+// An output can't take the name of a target the plan has a field for
+export const named = passes.create(root, { outputs: { color: { target: screen.hdr } } });

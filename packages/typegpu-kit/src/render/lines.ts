@@ -1,5 +1,5 @@
 /**
- * Draws polylines as a drawing for pass descriptions, in one draw for a whole set. Points come from
+ * Draws polylines as a drawing for passes, in one draw for a whole set. Points come from
  * the set's buffer, written on the CPU or by kernels, or from a `'use gpu'` function evaluated as
  * the lines draw. Each segment is shaped on the screen by `@typegpu/kit/geometry`'s
  * `polylineVariableWidth`, with joins and caps, and its edges are antialiased from their distance
@@ -122,19 +122,6 @@ export const Corner = d.struct({
   line: d.u32,
 });
 
-/** This schema provides the surface to pass outputs. */
-export const Seen = d.struct({
-  /** Holds the point on the centre line in world space. */
-  world: d.vec3f,
-  /** Holds the tube normal, as `Fragment.normal`. */
-  normal: d.vec3f,
-  /**
-   * Holds the premultiplied colour returned by `shade`. An `opaque` set holds `xyz / w` instead, with
-   * alpha the share of samples the line covers, 1 without multisampling.
-   */
-  color: d.vec4f,
-});
-
 /**
  * This type accepts a join or cap from `lines.joins` or `lines.caps`, or a `'use gpu'` function
  * with the same signature.
@@ -237,7 +224,7 @@ export interface Options {
   readonly shade?: (fragment: Fragment) => d.v4f;
   /**
    * Selects `over` or `add` to blend in draw order without writing depth, `opaque` to write depth,
-   * or a blend state. Opaque lines turn coverage into samples in a multisampled description and
+   * or a blend state. Opaque lines turn coverage into samples in a multisampled pass and
    * cut their edges at half coverage elsewhere. Default `over`.
    */
   readonly blend?: Blend;
@@ -284,8 +271,8 @@ export interface Lines extends Disposable {
    * and `color` give one value for the line or one per point. Use `write(line, [])` to empty a line.
    */
   write(line: number, positions: ArrayLike<number>, options?: WriteOptions): void;
-  /** Draws the `shown` lines in one draw when added to a pass description. */
-  readonly drawing: passes.Drawing<typeof Corner, d.Infer<typeof Seen>> & { inject(): Inject };
+  /** Draws the `shown` lines in one draw when added to a pass. */
+  readonly drawing: passes.Drawing<d.Infer<typeof Corner>>;
   /** Destroys the point, count and index buffers. */
   destroy(): void;
 }
@@ -385,7 +372,7 @@ const checked = (name: string, value: number, least: number) => {
 
 /**
  * Creates a set of polylines drawn in one draw. They are shaped for the camera of the pass
- * description they are drawn in, which `point`, `count` and `shade` read too. Throws unless
+ * pass they are drawn in, which `point`, `count` and `shade` read too. Throws unless
  * `capacity` is an integer of at least 1 and `length` an integer of at least 2.
  *
  * @param options.point a `'use gpu'` function; it, `count` and `shade` carry the fills of what they
@@ -754,7 +741,7 @@ export function create(root: TgpuRoot, options: Options): Lines {
         color = d.vec4f(whole, color.w);
       }
     }
-    return Seen({ world: corner.world, normal, color });
+    return color;
   };
 
   const limit = tgpu.const(d.f32, miterLimit);
@@ -783,34 +770,25 @@ export function create(root: TgpuRoot, options: Options): Lines {
   };
   const total = indices.length;
   let shown = capacity;
-  const blending: Pick<
-    passes.Drawing,
-    'blend' | 'translucent' | 'depthStencil' | 'alphaToCoverage'
-  > =
-    blend === 'opaque'
-      ? { alphaToCoverage: true }
-      : {
-          blend: typeof blend === 'string' ? pipelines.blend[blend] : blend,
-          depthStencil: { depthWriteEnabled: false },
-        };
 
-  const drawing: Lines['drawing'] = {
+  const drawing = passes.drawing({
     label,
     Vertex: Corner,
     at,
     pixelOf,
-    color: passes.shaded,
     linear: ['segment', 'rim'],
     flat: ['radii'],
-    ...blending,
-    inject: () => drawn,
+    ...(blend === 'opaque'
+      ? { alphaToCoverage: true }
+      : { blend: typeof blend === 'string' ? pipelines.blend[blend] : blend }),
+    fills: [drawn],
     indices: indexBuffer,
     draw(pass) {
       if (draws) draws.draw(pass);
       else if (list) pass.drawIndexed(total, list.capacity);
       else if (shown > 0) pass.drawIndexed(total, shown * segments);
     },
-  };
+  });
 
   const queue = root.device.queue;
   // Made on the first write, so a set whose points come from kernels or `point` stages nothing

@@ -1,6 +1,5 @@
 import type { Frame } from '../frames.ts';
 import type { Inject } from '../inject.ts';
-import type { Drawn } from '../passes.ts';
 import type { RowId, Table } from '../table.ts';
 import type { PointLight, SpotLight } from './lighting.ts';
 import type { Point } from './shading.ts';
@@ -64,16 +63,12 @@ export interface PointShadow extends ShadowPasses {
   prepare(options?: PointShadowPrepareOptions): void;
   /**
    * Places each shadow at its light from the table's CPU rows, then clears and draws the layers of
-   * each shadowed light that `redraw` picks with the casters built by `add`, a depth pass per
+   * each shadowed light that `redraw` picks with the casters added, a depth pass per
    * layer. Call this while recording each frame, before drawing shaded surfaces. A removed light
    * frees its shadow. A frame that draws no layer writes a timer's timestamps from an empty
    * compute pass.
    */
-  record(
-    frame: Frame | TgpuCommandEncoder,
-    casters: Drawn | readonly Drawn[],
-    options?: PointShadowRecordOptions,
-  ): void;
+  record(frame: Frame | TgpuCommandEncoder, options?: PointShadowRecordOptions): void;
 }
 
 /** A table of lights the CPU places, with or without cones. */

@@ -144,7 +144,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
 
     frame(frame: Frame) {
       view.update(frame.dt);
-      screen.fit();
       if (values.speed !== 0) {
         turned += frame.dt * values.speed;
         place();

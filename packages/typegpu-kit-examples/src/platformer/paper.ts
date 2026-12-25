@@ -8,7 +8,7 @@ import {
 } from '@typegpu/kit';
 import { memo } from '@typegpu/kit/memo';
 import { d, std, tgpu, type TgpuRoot, type TgpuTexture } from 'typegpu';
-import { CARDS, cardOf, Seen } from './sprites.ts';
+import { CARDS, cardOf } from './sprites.ts';
 
 type Picture = TgpuTexture & { usableAsSampled: true };
 
@@ -76,7 +76,7 @@ const blurred = (screen: d.Infer<typeof passes.ScreenVertex>, direction: d.v2i, 
     if (art) value = casters(std.round(cardOf(read.w)));
     sum += tap.weights * value;
   }
-  return Seen({ color: sum });
+  return sum;
 };
 
 /** Blurs the casters of each channel across the art. */
@@ -150,7 +150,7 @@ const pixelOf = (screen: d.Infer<typeof passes.ScreenVertex>) => {
   const off = (screen.uv - LAMP.at) * d.vec2f(aspect, 1);
   const pool = std.exp(-std.dot(off, off) * LAMP.falloff);
   color *= WARM * std.mix(LAMP.rim, LAMP.centre, pool);
-  return Seen({ color: d.vec4f(color, 1) });
+  return d.vec4f(color, 1);
 };
 
 /**
@@ -168,40 +168,37 @@ export function createPaper(root: TgpuRoot, options: { art: Produces<Picture>; s
   const sourceOf = memo((texture: Picture) => root.createBindGroup(Source, { source: texture }));
   const blur = (
     label: string,
-    shade: (screen: d.Infer<typeof passes.ScreenVertex>) => Seen,
+    shade: (screen: d.Infer<typeof passes.ScreenVertex>) => d.v4f,
     read: Produces<Picture>,
-  ): passes.Drawing<typeof passes.ScreenVertex, Seen> => ({
-    label,
-    ...passes.fullScreen,
-    pixelOf: shade,
-    color: passes.shaded,
-    draw(pass) {
-      pass.setBindGroup(sourceOf(read.output));
-      pass.draw(3);
-    },
-  });
+  ) =>
+    passes.drawing({
+      label,
+      ...passes.fullScreen,
+      pixelOf: shade,
+      draw(pass) {
+        pass.setBindGroup(sourceOf(read.output));
+        pass.draw(3);
+      },
+    });
   const blurs = [
     passes.create(root, { color: across.color }),
     passes.create(root, { color: down.color }),
   ];
-  const drawn = [
-    [blurs[0].add(blur('shadows across', castersAcross, art))],
-    [blurs[1].add(blur('shadows down', castersDown, across.color))],
-  ];
+  blurs[0].add(blur('shadows across', castersAcross, art));
+  blurs[1].add(blur('shadows down', castersDown, across.color));
 
   const printOf = memo((picture: Picture, shadows: Picture) =>
     root.createBindGroup(Art, { art: picture, shadows, smooth }),
   );
-  const drawing: passes.Drawing<typeof passes.ScreenVertex, Seen> = {
+  const drawing = passes.drawing({
     label: 'paper',
     ...passes.fullScreen,
     pixelOf,
-    color: passes.shaded,
     draw(pass) {
       pass.setBindGroup(printOf(art.output, down.color.output));
       pass.draw(3);
     },
-  };
+  });
 
   return {
     /** Add it to the pass that prints the paper, after `record` in each frame. */
@@ -210,10 +207,7 @@ export function createPaper(root: TgpuRoot, options: { art: Produces<Picture>; s
 
     /** Blurs the shadow masks from the art drawn this frame. */
     record(frame: Frame) {
-      across.fit();
-      down.fit();
-      blurs[0].record(frame, drawn[0]);
-      blurs[1].record(frame, drawn[1]);
+      for (const pass of blurs) pass.record(frame);
     },
 
     destroy() {

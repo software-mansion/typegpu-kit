@@ -21,7 +21,6 @@ function setup(options: { normal?: boolean; region?: targets.SizeSource } = {}) 
     normal: { format: 'rg16float', scale: 0.5, sampled: true },
     depth: { format: 'depth32float', scale: 0.5, sampled: true },
   });
-  early.fit();
   const view = cameras.orbit(root, { size, target: [0, 0, 0], distance: 6 });
   const switched = { on: true };
   const occlusion = ao.create(root, {
@@ -130,7 +129,6 @@ describe('ao', () => {
     const early = targets.create(root, size, {
       depth: { format: 'depth32float', sampled: true },
     });
-    early.fit();
     const prepassView = cameras.orbit(root, { size, target: [0, 0, 0], distance: 6 });
     const otherView = cameras.orbit(root, { size, target: [0, 0, 0], distance: 6 });
     const occlusion = ao.create(root, { camera: prepassView, depth: early.depth });

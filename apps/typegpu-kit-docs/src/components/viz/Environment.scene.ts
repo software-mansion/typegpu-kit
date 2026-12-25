@@ -54,7 +54,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Env
     clear: [0, 0, 0, 0],
     glow: true,
   });
-  const { view, screen, final } = stage;
+  const { view, final } = stage;
   const sky = environment.create(root);
   const light = lighting.create(root, {
     shadow: { eye: view, cascades: 2 },
@@ -66,8 +66,8 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Env
   const spheres = instances.create(root, pool, { capacity: 8 });
   const renderer = spheres.renderer();
   // The background draws at the far plane, where the spheres leave the depth clear
-  const drawn = [scene.add(renderer), scene.add(sky.background())];
-  const casters = [light.shadow.add(renderer)];
+  scene.add(renderer, sky.background());
+  light.shadow.add(renderer);
 
   const ball = pool.add(meshes.sphere({ radius: 0.5, segments: 48, rings: 24 }));
   for (const [i, roughness] of ROUGHNESS.entries()) {
@@ -146,10 +146,9 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Env
       if (dirty) sky.bake(frame, sources[shown]);
       dirty = false;
 
-      screen.fit();
       spheres.flush();
-      light.shadow.record(frame, casters);
-      scene.record(frame, drawn);
+      light.shadow.record(frame);
+      scene.record(frame);
       stage.present(frame);
     },
 

@@ -271,8 +271,8 @@ export function createBlocks(root: TgpuRoot, options: BlocksOptions) {
   const solid = instances.create(root, pool, { kind: Block, capacity: capacity + 1 });
   const ghosts = instances.create(root, pool, { kind: Block, capacity: options.ghosts });
   const timed: Inject = (cfg) => cfg.with(clock, options.time);
-  const solidRenderer = solid.renderer().pipe(timed);
-  const ghostRenderer = ghosts.renderer({ blend: 'translucent' }).pipe(timed);
+  const solidRenderer = solid.renderer({ fills: [timed] });
+  const ghostRenderer = ghosts.renderer({ blend: 'translucent', fills: [timed] });
 
   const rows = new Map<BlockId, Row>();
   const starting = new Set<Row>();

@@ -91,7 +91,7 @@ export function createScene(root: TgpuRoot, surface: Surface, options: Options) 
     shade,
   });
   const canvas = passes.create(root, { color: surface, camera: view });
-  const drawn = canvas.add(label.drawing);
+  canvas.add(label.drawing);
   label.labels.patch({ 0: { color: d.vec4f(INK, 1) } });
 
   let words: string = START.words;
@@ -134,7 +134,7 @@ export function createScene(root: TgpuRoot, surface: Surface, options: Options) 
 
     frame(frame: Frame) {
       view.update(frame.dt);
-      canvas.record(frame, drawn);
+      canvas.record(frame);
     },
 
     destroy() {

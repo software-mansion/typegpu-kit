@@ -768,7 +768,6 @@ export function createRender(
   const shadowing = piped.createComputePipeline({ compute: shadowKernel });
   const painting = piped.createComputePipeline({ compute: paintKernel });
 
-  screen.fit();
   let groups = groupsFor();
 
   return {

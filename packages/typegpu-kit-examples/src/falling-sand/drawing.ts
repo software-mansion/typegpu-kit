@@ -111,8 +111,6 @@ const DIAGNOSTIC_EMISSION_GAIN = 0.25;
 
 export type View = 'cave' | 'radiance' | 'medium';
 const VIEWS: Record<View, number> = { cave: 0, radiance: 1, medium: 2 };
-const Seen = d.struct({ color: d.vec4f });
-
 /** Quantised stone shade around 1, with strata, grain and cracks. */
 const stoneAt = (p: d.v2f, beds: number) => {
   'use gpu';
@@ -360,26 +358,24 @@ export function createDrawing(
     'use gpu';
     const pixel = corner.uv * GRID;
     const at = d.vec2i(std.floor(pixel));
-    if (view.$ === VIEWS.radiance) return Seen({ color: d.vec4f(light.radianceAt(pixel), 1) });
+    if (view.$ === VIEWS.radiance) return d.vec4f(light.radianceAt(pixel), 1);
     if (view.$ === VIEWS.medium) {
       const medium = light.mediumAt(at);
       const color =
         medium.rgb * DIAGNOSTIC_EMISSION_GAIN + EXTINCTION_TINT * std.min(medium.a, OPAQUE);
-      return Seen({ color: d.vec4f(color, 1) });
+      return d.vec4f(color, 1);
     }
 
     const cell = cells.cellAt(at);
     const color = veiled(caveColor(cell, at), pixel, cells.traitsOf(cell).kind);
-    return Seen({ color: d.vec4f(color, 1) });
+    return d.vec4f(color, 1);
   };
 
-  const drawing: passes.Drawing<typeof passes.fullScreen.Vertex, d.Infer<typeof Seen>> = {
+  const drawing = passes.drawing({
     ...passes.fullScreen,
     label: 'cave',
     pixelOf,
-    color: passes.shaded,
-    draw: (pass) => pass.draw(3),
-  };
+  });
 
   return {
     drawing,

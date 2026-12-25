@@ -132,13 +132,6 @@ export interface Stream {
   rate: number;
 }
 
-/** This schema provides world position and colour to pass outputs. */
-export const Seen = d.struct({
-  /** Holds the point on the particle quad in world space. */
-  world: d.vec3f,
-  /** Holds the premultiplied colour returned by `shade`. */
-  color: d.vec4f,
-});
 /**
  * This schema describes a particle quad corner with clip position, world position, local
  * coordinates and pool slot.
@@ -299,12 +292,12 @@ export interface System extends Disposable {
    */
   compact(pass: TgpuComputePass, ahead: number): void;
   /**
-   * Provides the particle drawing for pass descriptions, as in `scene.add(system.drawing)`. It
-   * supplies colour, world position and corner data to outputs, tests depth without writing it
-   * and draws the list from the last `compact`. With `soft`, it also binds the `soft` depth. The
-   * description `initAsync` also compiles system kernels.
+   * Provides the particle drawing for passes, as in `scene.add(system.drawing)`. It supplies
+   * colour, world position and corner data to outputs, tests depth without writing it and draws
+   * the list from the last `compact`. With `soft`, it also binds the `soft` depth. The pass's
+   * `initAsync` also compiles system kernels.
    */
-  readonly drawing: passes.Drawing<typeof Corner, d.Infer<typeof Seen>>;
+  readonly drawing: passes.Drawing<d.Infer<typeof Corner>>;
   /** Ends every particle, recorded into `target`, a frame or an encoder. */
   clear(target: Frame | TgpuCommandEncoder): void;
   /** Destroys the pool, its counter, the burst queue and the live lists. */
@@ -542,7 +535,7 @@ export function sprites<S extends Schema>(
 
   const pixelOf = (corner: d.Infer<typeof Corner>) => {
     'use gpu';
-    return Seen({ world: corner.world, color: shade(particleAt(corner.slot), corner.local) });
+    return shade(particleAt(corner.slot), corner.local);
   };
 
   const softPixelOf = (corner: d.Infer<typeof Corner>) => {
@@ -557,7 +550,7 @@ export function sprites<S extends Schema>(
       fade = std.saturate((cameras.distanceOf(view, z) - own) / (reach * particle.size));
     }
     if (fade <= 0) std.discard();
-    return Seen({ world: corner.world, color: shade(particle, corner.local) * fade });
+    return shade(particle, corner.local) * fade;
   };
   const softGroup =
     soft &&
@@ -569,28 +562,25 @@ export function sprites<S extends Schema>(
       return root.createBindGroup(softLayout, { depth: deep.createView(d.textureDepth2d()) });
     });
 
-  return {
+  return passes.drawing({
     label: options.label ?? 'particles',
     Vertex: Corner,
     at,
     pixelOf: soft ? softPixelOf : pixelOf,
-    color: passes.shaded,
     blend: typeof blend === 'string' ? pipelines.blend[blend] : blend,
-    depthStencil: { depthWriteEnabled: false },
     primitive: { topology: 'triangle-strip' },
-    ...(camera && { inject: () => camera.inject() }),
+    ...(camera && { fills: [camera] }),
     draw(pass) {
       if (softGroup) pass.setBindGroup(softGroup(soft.depth.output));
       draws.draw(pass);
     },
-  };
+  });
 }
 
 /**
  * Creates a GPU particle system. CPU bursts and kernel `emit` calls allocate ring slots. Fixed
  * steps move particles, and a list of the live ones draws them.
  *
- * @injects member `emit` and the pool, which read its own buffers in any pipeline
  * @binds 2 storage: `emit`, the pool and its ring counter
  * @binds 1 storage: `alive` or `particle`, the pool
  * @binds 1 storage, 1 uniform: `drawnAt`, the pool and the last `compact`'s `ahead`
@@ -602,10 +592,10 @@ export function sprites<S extends Schema>(
  * @owns 6 or 7 buffers, 2 or 3 pipelines, bind groups, `lists`, a sorter with `order`: the
  * pool, its ring counter, the burst queue and three uniforms; with `order`, the keys and their
  * kernel, and the sorter that orders the live list by them; with `soft`, the groups of the last
- * two depths; the list of live particles. Each description `drawing` is added to builds its
+ * two depths; the list of live particles. Each pass `drawing` is added to builds its
  * pipeline.
  * @records `spawn` once a submission before `compact`, `step` once per fixed step, `compact` once
- * after the steps, then the draw a description added `drawing` as; `clear` whenever you like.
+ * after the steps, then the draw a pass added `drawing` as; `clear` whenever you like.
  * @param options.update a `'use gpu'` function; it and the other shader callbacks carry the fills of what
  * they read beside the camera, such as `tgpu.fn(rise).pipe(noise.inject())`
  * @returns a system you destroy
@@ -869,7 +859,13 @@ export function create<S extends Schema = typeof Particle>(
     pool: poolBuffer,
     args: shown.args,
     listed,
-    drawing: { ...drawing, initAsync },
+    drawing: (pass) => {
+      const drawn = drawing(pass);
+      return {
+        ...drawn,
+        initAsync: (compile = pipelines.compile) => compile([drawn, { initAsync }]),
+      };
+    },
     initAsync,
 
     burst(burst) {

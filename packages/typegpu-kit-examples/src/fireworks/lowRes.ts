@@ -6,9 +6,7 @@ import {
   type Frame,
   type SizeSource,
 } from '@typegpu/kit';
-import { d, std, type TgpuRoot } from 'typegpu';
-
-const Seen = d.struct({ color: d.vec4f });
+import { std, type TgpuRoot } from 'typegpu';
 
 /**
  * Draws translucent matter such as smoke at reduced resolution to lower fragment cost. Renders
@@ -24,30 +22,26 @@ export function createLowRes(
     picture: { format: 'rgba16float', sampled: true, scale },
     depth: { format: 'depth24plus', scale },
   });
-  const cleared = { clear: [low.picture] };
   const occluders = passes.create(root, { camera: view, depth: low.depth, label: 'smoke depth' });
   const matter = passes.create(root, {
     camera: view,
     color: low.picture,
     depth: low.depth,
+    depthReadOnly: true,
     label: 'smoke',
   });
 
   const smooth = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
-  const over: passes.Drawing<typeof passes.ScreenVertex, d.Infer<typeof Seen>> = {
+  const over = passes.drawing({
     ...passes.fullScreen,
     label: 'smoke over',
     pixelOf: (corner) => {
       'use gpu';
-      return Seen({ color: std.textureSampleLevel(low.picture.$, smooth.$, corner.uv, 0) });
+      return std.textureSampleLevel(low.picture.$, smooth.$, corner.uv, 0);
     },
-    color: passes.shaded,
     blend: pipelines.blend.over,
     depthStencil: { depthWriteEnabled: false, depthCompare: 'always' },
-    draw(pass) {
-      pass.draw(3);
-    },
-  };
+  });
 
   return {
     picture: low.picture,
@@ -58,10 +52,9 @@ export function createLowRes(
     /** Add this composite drawing at the matter's position in scene draw order. */
     over,
     /** Draws low-resolution matter over the foreground depth. */
-    record(frame: Frame, foreground: readonly passes.Drawn[], drawn: passes.Drawn) {
-      low.fit();
-      occluders.record(frame, foreground);
-      matter.record(frame, drawn, cleared);
+    record(frame: Frame) {
+      occluders.record(frame);
+      matter.record(frame);
     },
     initAsync: () => pipelines.compile([occluders, matter]),
     destroy() {

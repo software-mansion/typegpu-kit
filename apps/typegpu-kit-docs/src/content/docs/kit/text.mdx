@@ -50,12 +50,12 @@ const tags = text.create(root, sans, {
   place: text.pinned,
 });
 const canvas = passes.create(root, { color: surface, camera: view });
-const drawn = canvas.add(tags.drawing);
+canvas.add(tags.drawing);
 
 tags.write(0, 'Lantern', { em: 18, baseline: 'bottom' });
 tags.labels.patch({ 0: { position: [2, 1.5, 0], color: [1, 0.8, 0.4, 1] } });
 
-frames.animate(frames.create(root, (frame) => canvas.record(frame, drawn)));
+frames.animate(frames.create(root, (frame) => canvas.record(frame)));
 ```
 
 <Rules>

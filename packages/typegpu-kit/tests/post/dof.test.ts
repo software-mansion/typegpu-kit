@@ -15,12 +15,11 @@ function setup(options: { autofocus?: boolean; enabled?: () => boolean } = {}) {
   const screen = targets.create(root, size, {
     hdr: { format: 'rgba16float', sampled: true },
   });
-  screen.fit();
   const early = targets.create(root, size, {
     depth: { format: 'depth32float', scale: 0.5, sampled: true },
   });
-  early.fit();
   const view = cameras.orbit(root, { size, target: [0, 0, 0], distance: 6 });
+  void [screen.hdr.output, early.depth.output];
   const before = recording.log.alive({ uniforms: false });
   const blur = dof.create(root, {
     camera: view,
@@ -98,8 +97,6 @@ describe('dof', () => {
     const early = targets.create(root, size, {
       depth: { format: 'depth32float', sampled: true },
     });
-    screen.fit();
-    early.fit();
     const view = cameras.orbit(root, { size, target: [0, 0, 0], distance: 6 });
     const blur = dof.create(root, {
       camera: view,
@@ -114,7 +111,7 @@ describe('dof', () => {
   });
 
   it('shows the circle through a shared part that follows a resize, keeping the pipelines', () => {
-    const { recording, root, size, screen, early, blur, frame } = setup();
+    const { recording, root, size, blur, frame } = setup();
     const shared = bindings.share(root, [blur]);
     const focusView = finish.create(root, {
       format: 'bgra8unorm',
@@ -143,8 +140,6 @@ describe('dof', () => {
     const pipelines = recording.log.pipelines;
     const textures = recording.log.textures;
     size.width = 128;
-    screen.fit();
-    early.fit();
     record();
     // The source and the depth, then the five of the depth of field
     expect(recording.log.textures - textures).toBe(2 + 5);

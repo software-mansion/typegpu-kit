@@ -22,7 +22,6 @@ const hdr = (root: TgpuRoot, view: cameras.View, samples = 1) => {
       depth: { format: 'depth24plus', samples },
     },
   );
-  screen.fit();
   return passes.create(root, { color: screen.hdr, depth: screen.depth, camera: view });
 };
 
@@ -112,12 +111,7 @@ describe('impostors', () => {
 
     const shaders = log.shaders.length;
     for (const sampling of ['nearest', 'blended', 'parallax'] as const) {
-      await compiled(
-        root,
-        view,
-        light,
-        cards.renderer().pipe(light.inject()).pipe(atlas.inject(sampling)),
-      );
+      await compiled(root, view, light, cards.renderer({ fills: [light, atlas.inject(sampling)] }));
     }
     const fragments = log.shaders.slice(shaders).filter((code) => code.includes('@fragment'));
     expect(fragments).toHaveLength(3);
