@@ -1,4 +1,4 @@
-import { cameras, passes, pipelines, text, type Font } from '@typegpu/kit';
+import { cameras, passes, pipelines, quads, text, type Font } from '@typegpu/kit';
 import { sdRoundedBox2d } from '@typegpu/sdf';
 import { d, std, type TgpuRoot } from 'typegpu';
 
@@ -30,6 +30,8 @@ const TAU = Math.PI * 2;
 const DIAGONAL = Math.SQRT1_2;
 /** Points of slack round the callout's quad, for antialiasing. */
 const SLACK = 2;
+/** The callout's lower corner. */
+const LOW = d.vec2f(-RING - SLACK);
 /** Clip-space x and y past which the callout flips to the star's left or below it. */
 const FLIP = d.vec2f(0.35, 0.55);
 
@@ -63,7 +65,6 @@ const Callout = d.struct({
   open: d.u32,
 });
 
-const Corner = d.struct({ position: d.vec4f, local: d.vec2f });
 const ease = (t: number) => {
   'use gpu';
   const s = std.saturate(t);
@@ -167,25 +168,28 @@ export function createLabel(root: TgpuRoot, font: Font) {
   });
   set.labels.patch({ [NAME]: { color: NAME_COLOR }, [DISTANCE]: { color: DISTANCE_COLOR } });
 
+  const open = () => {
+    'use gpu';
+    return callout.$.open === 1;
+  };
+
   /** One quad round the callout, shaded with distances to its ring, leader and plate. */
   const shapes = passes.drawing({
     label: 'star callout',
-    Vertex: Corner,
-    at: (vertexIndex: number, _instanceIndex: number) => {
+    ...quads.each({ capacity: 1, alive: open }, () => {
       'use gpu';
       const plate = plateSize();
-      const low = d.vec2f(-RING - SLACK);
       const high = d.vec2f(PLATE_X + plate.x, ELBOW + plate.y / 2) + SLACK;
-      const corner = d.vec2f(d.f32(vertexIndex & 1), d.f32(vertexIndex >>> 1));
-      const local = std.mix(low, high, corner);
-      const position = text.pinned(callout.$.position, local * sides());
-      // A cleared label collapses beyond the far plane
-      const hidden = d.vec4f(0, 0, 2, 1);
-      return Corner({ position: std.select(hidden, position, callout.$.open === 1), local });
-    },
-    pixelOf: (corner) => {
+      const quad = quads.pinned(callout.$.position, high - LOW);
+      // Mirrored about the star, as `place` mirrors the plate
+      const side = sides();
+      quad.right *= side.x;
+      quad.up *= side.y;
+      return quads.moved(quad, (LOW + high) / 2);
+    }),
+    pixelOf: ({ local, size }) => {
       'use gpu';
-      const p = corner.local;
+      const p = local + LOW + size / 2;
       const t = since();
       const pixels = passes.viewport.$.pixelRatio;
 
@@ -220,8 +224,6 @@ export function createLabel(root: TgpuRoot, font: Font) {
     },
     blend: pipelines.blend.over,
     depthStencil: { depthWriteEnabled: false, depthCompare: 'always' },
-    primitive: { topology: 'triangle-strip' },
-    draw: (pass) => pass.draw(4),
   });
 
   /** What the callout uniform holds. */

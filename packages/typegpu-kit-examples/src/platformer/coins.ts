@@ -1,9 +1,9 @@
 import * as coroutines from '@typegpu/kit/coroutines';
-import { cameras, lists, passes, table, type RowId } from '@typegpu/kit';
+import { lists, passes, quads, table, type RowId } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
 import { HALF } from './hero.ts';
 import type { Level } from './level.ts';
-import { quad, snapped, sprite, type ArtOptions } from './sprites.ts';
+import { snapped, sprite, type ArtOptions } from './sprites.ts';
 
 const Coin = table.define('Coin', {
   host: {
@@ -31,8 +31,6 @@ const GOLD = d.vec3f(1, 0.8, 0.22);
 const RIM = d.vec3f(0.78, 0.47, 0.1);
 const SHINE = d.vec3f(1, 0.97, 0.8);
 
-const Corner = d.struct({ position: d.vec4f, local: d.vec2f });
-
 export interface CoinsOptions extends ArtOptions {
   readonly capacity: number;
   /** Runs taken coins' flights. */
@@ -44,7 +42,7 @@ export function createCoins(root: TgpuRoot, options: CoinsOptions) {
   const { capacity, time, scheduler } = options;
 
   const coins = table.create(root, Coin, { capacity, defaults: { takenAt: -1 } });
-  const live = lists.create(root, coins.live(), { draws: [quad] });
+  const live = lists.create(root, coins.live(), { draws: [quads.STRIP] });
   const coin = coins.gpu;
   const taken = coins.fields.takenAt;
 
@@ -53,43 +51,31 @@ export function createCoins(root: TgpuRoot, options: CoinsOptions) {
 
   const drawing = passes.drawing({
     label: 'coins',
-    Vertex: Corner,
-
-    at: (vertexIndex, instanceIndex) => {
+    ...quads.each(live.groups[0], (row) => {
       'use gpu';
-      const slot = live.slot(0, instanceIndex);
-      const corner = quad.vertexAt(vertexIndex).position.xz;
-      const center = coin.position(slot);
-
-      const takenAt = coin.takenAt(slot);
+      const center = coin.position(row);
+      const takenAt = coin.takenAt(row);
       const age = std.select(0, time.$ - takenAt, takenAt >= 0);
-      const size = RADIUS * std.saturate(1 - age / VANISH);
+      const size = 2 * RADIUS * std.saturate(1 - age / VANISH);
 
       // Retain some width so the coin remains visible edge-on
       const turn = std.abs(std.cos(time.$ * SPIN.rate + center.x * SPIN.stagger));
-      const across = std.max(turn, SPIN.edge);
-      const world = snapped(center + d.vec2f(0, age * RISE)) + corner * d.vec2f(across, 1) * size;
+      const at = snapped(center + d.vec2f(0, age * RISE));
+      return quads.facing(d.vec3f(at, 0), d.vec2f(std.max(turn, SPIN.edge), 1) * size);
+    }),
 
-      return Corner({
-        position: cameras.toClip(d.vec3f(world, 0)),
-        local: corner,
-      });
+    cutout: ({ local, size }) => {
+      'use gpu';
+      return std.length(local / size) > 0.5;
     },
 
-    cutout: (corner) => {
+    pixelOf: ({ local, size }) => {
       'use gpu';
-      return std.length(corner.local) > 1;
-    },
-
-    pixelOf: (corner) => {
-      'use gpu';
-      const local = corner.local;
-      if (std.length(local) > 0.72) return sprite(RIM);
-      if (std.abs(local.x + local.y * 0.5 + 0.2) < 0.18) return sprite(SHINE);
+      const at = (local / size) * 2;
+      if (std.length(at) > 0.72) return sprite(RIM);
+      if (std.abs(at.x + at.y * 0.5 + 0.2) < 0.18) return sprite(SHINE);
       return sprite(GOLD);
     },
-
-    draw: (pass) => live.groups[0].draw(pass),
   });
 
   function* vanish(id: RowId<typeof Coin>) {
