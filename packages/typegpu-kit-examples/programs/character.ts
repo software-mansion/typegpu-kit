@@ -10,6 +10,7 @@ import {
   type Frame,
   type Surface,
 } from '@typegpu/kit';
+import * as clips from '@typegpu/kit/clips';
 import { meshes } from '@typegpu/kit/geometry';
 import * as gltf from '@typegpu/kit/gltf';
 import * as poses from '@typegpu/kit/poses';
@@ -44,7 +45,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
   const figures = poses.create(
     root,
     model.skin!,
-    { idle: poses.clip(moves, options.idle), walk: poses.clip(moves, options.walk) },
+    { idle: clips.named(moves, options.idle), walk: clips.named(moves, options.walk) },
     { capacity: 4 },
   );
 

@@ -311,7 +311,7 @@ const rowsOf = (placed: d.m4x4f, inverseBind: ArrayLike<number>) =>
 
 it('places joints on the CPU where animate places them on the GPU', async () => {
   // Off the other clips' axis
-  const nod: poses.ClipData = {
+  const nod: clips.ClipData = {
     ...bend,
     name: 'nod',
     channels: [{ ...bend.channels[0]!, values: [0, 0, 0, 1, Math.SQRT1_2, 0, 0, Math.SQRT1_2] }],
