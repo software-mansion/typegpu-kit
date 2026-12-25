@@ -87,7 +87,6 @@ export async function createScene(root: Scope, surface: Surface) {
       flames.fields.position.set(flame, x, 1, z);
 
       view.update(frame.dt);
-      lamps.flush(); // the lighting reads the table straight from its buffer
       shadow.record(frame);
       scene.record(frame);
       glow.record(frame);

@@ -247,7 +247,6 @@ export async function createScene(root: Scope, surface: Surface) {
     range: 30,
   });
   lampShadow.cast([lamp]);
-  lamps.flush();
 
   const boxes = BLOCKS.map(([colour], i) =>
     painted.add(shape.toy, {

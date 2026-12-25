@@ -180,7 +180,6 @@ export function createScene(root: Scope, surface: Surface, options: SceneOptions
       view.update(frame.dt);
 
       if (!sim.paused) vent(frame.dt);
-      school.flush();
 
       const compute = frame.encoder.beginComputePass();
       bubbles.spawn(compute, frame);

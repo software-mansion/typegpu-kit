@@ -78,7 +78,7 @@ export async function render(
   const its = scope(root);
   try {
     const scene = await create(its, surface);
-    const loop = frames.create(root, (frame) => scene.frame(frame));
+    const loop = frames.create(its, (frame) => scene.frame(frame));
     try {
       const state = { drawing: scene.ready === undefined };
       const ready = scene.ready?.then(() => (state.drawing = true));

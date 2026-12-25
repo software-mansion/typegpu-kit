@@ -245,7 +245,7 @@ web.host(createScene, { canvas, options: { boxes: 3 } });
 - **Rows:** an instance is one row, however many meshes its model has, so `capacity` counts instances. The `mesh` field is `model`.
 - **Per mesh values:** `add` takes no callback per mesh. Edit the mesh's `material` before `pool.add`, or read `pixel.mesh` in the kind's [`material`](/kit/instances/#what-a-kind-can-replace).
 - **Groups:** join models that move as one with `pool.group([body, sword])`.
-- **`flush()`:** passes and [`rows.each`](/kit/rows/) call it. Keep it before other kernels and render bundles, and `flush(frame)` with `history: true`.
+- **`flush()`:** drawings, [`rows.each`](/kit/rows/) and a loop made from the [scope](/kit/pipelines/#scope) call it, so drop it in a hosted scene. Keep it on a plain root before kernels of your own, and `flush(frame)` with `history: true`. With `upload: 'manual'` only your `flush()` uploads.
 - **Posed kinds:** replace `pose` with [`poses.posed`](/kit/poses/), as in `instances.define('Guard', poses.posed)`, or call `poses.skinned` in `deform`.
 - **`deform`** returns a whole vertex: copy `meshPool.Vertex(vertex)`, change it and return it. It runs in shadows too, so `deformShadow` is gone.
 - **`bounds`** returns a sphere in object space, before the row's transform. World-space bounds cull the wrong instances without an error.

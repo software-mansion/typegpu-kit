@@ -126,7 +126,6 @@ A host such as `web.host(createScene, { canvas, options })`, or your own page, o
 ```ts
 frame(frame: Frame) {
   view.update(frame.dt);
-  lamps.flush(); // tables the lighting reads
   const compute = frame.encoder.beginComputePass();
   // figures.animate, simulation steps, cells.sort, hits.pick
   compute.end();

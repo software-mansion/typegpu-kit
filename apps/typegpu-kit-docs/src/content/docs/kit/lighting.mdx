@@ -134,7 +134,7 @@ lamps.fields.position.set(torch, 0.5, 2, 0);
 lamps.remove(torch);
 ```
 
-- Call `lamps.flush()` each frame before shading. The table is yours to flush and destroy.
+- A loop made from the lamps' [scope](/kit/pipelines/#scope) uploads them each frame. On a plain root, call `lamps.flush()` before submit.
 - Light falls off with the inverse square of distance, eased to zero at `range`.
 - Every lit pixel visits each slot, so size the table to your lights, or visit [only those that reach](#only-the-lights-that-reach).
 - `lights` takes several tables, each with a loop of its own, beside other kinds such as [area lights](/kit/area-lights/).
@@ -155,7 +155,6 @@ spots.add({
   aim: [0, -1, 0],
   cone: lighting.cone(0.3, 0.55),
 });
-spots.flush();
 const light = lighting.create(root, { lights: [lighting.points(spots)] });
 ```
 
@@ -387,7 +386,7 @@ const sign = lamps.add({
 shadow.cast([fire, sign]); // six faces for the fire, one layer for the sign
 shadow.add(things.renderer());
 
-// Each frame, after lamps.flush()
+// Each frame
 shadow.record(frame); // seven depth passes
 ```
 
@@ -452,7 +451,7 @@ Every lit pixel visits each light slot, up to a table's highest live slot or a f
 
 <Rules>
 
-- **Each frame** Call `lamps.flush()`, then `cells.sort(pass)` in a compute pass, before shading.
+- **Each frame** Call `cells.sort(pass)` in a compute pass, before shading.
 - **The candidates** `cells.candidates` names nine ranges over the surrounding cells and adds two storage buffers to each shading stage. Lights beyond `sight` can be missed, and a repeated slot adds its light twice.
 - **Your own candidates** A `grid.Candidates` has `ranges`, `range(position, r)` returning `first` and `count`, and `slot(index)`. For one list, return `lighting.Span({ first: 0, count })`.
 

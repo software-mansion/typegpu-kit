@@ -319,7 +319,6 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       people.step(seconds, frame.dt);
       market.glowing.flush(frame);
       people.flush(frame);
-      lamps.flush();
 
       const compute = frame.encoder.beginComputePass();
       people.animate(compute, seconds);

@@ -35,7 +35,7 @@ const id = enemies.add({ species: 2, position: [4, 0, 1] });
 enemies.fields.tint.set(id, 1, 0, 0, 1);
 
 frames.create(root, (frame) => {
-  enemies.flush(); // uploads what changed, before submit
+  enemies.flush(); // a table made from a scope needs no call
   // ... passes
 });
 
@@ -85,7 +85,7 @@ The generation takes the bits the slot leaves, and an old id is valid again once
 
 <TableFlush />
 
-Writes wait on the CPU until the first dispatch over the table's [live rows](/kit/rows/), which uploads them, as does listing them or sorting them in a grid. Uploads run before the frame's commands, so a write between two dispatches of one frame changes what the first reads too. When nothing visits the table, call `flush()` once per frame before submit. It uploads written host rows in runs, bridging gaps under 4 KB; each run of written device fields in a row, so a kernel's field between two keeps its value; new rows whole; runs meeting across rows as one; and the live bits and span.
+Writes wait on the CPU until the first dispatch over the table's [live rows](/kit/rows/), which uploads them, as does listing them or sorting them in a grid. A loop made from the same [scope](/kit/pipelines/#scope), as a [host](/kit/web/#hosting) makes, uploads the rest before each submit. Uploads run before the frame's commands, so a write between two dispatches of one frame changes what the first reads too. On a plain root, call `flush()` once per frame for a table nothing visits. With `upload: 'manual'`, only `flush()` uploads, so you choose the frame your writes land in. An upload sends written host rows in runs, bridging gaps under 4 KB; each run of written device fields in a row, so a kernel's field between two keeps its value; new rows whole; runs meeting across rows as one; and the live bits and span.
 
 ### Last frame's rows
 

@@ -20,7 +20,7 @@ A screen, a window or a softbox lights a room from its whole face, so its reflec
   />
 </Hidden>
 
-`areaLights.create` borrows the table. List the result in the lighting's `lights`, and every surface it lights reflects the panels:
+`areaLights.create` borrows the table, whose changes [upload before each submit](/kit/table/#uploading-changes). List the result in the lighting's `lights`, and every surface it lights reflects the panels:
 
 ```ts twoslash
 import { cameras, meshPool, targets, type Frame, type Surface } from '@typegpu/kit';
@@ -52,7 +52,6 @@ const scene = passes
 scene.add(things.renderer());
 
 // Each frame
-panels.flush();
 scene.record(frame);
 ```
 
@@ -114,7 +113,6 @@ scene.add(renderer);
 areas.shadow.cast([ceiling]); // ids from `panels.add`
 
 // Each frame, in this order
-panels.flush();
 prepass.record(frame);
 areas.shadow.record(frame);
 scene.record(frame);

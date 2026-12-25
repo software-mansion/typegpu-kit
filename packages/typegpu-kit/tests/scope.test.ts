@@ -1,11 +1,13 @@
 import { d, tgpu } from 'typegpu';
 import { expect, it } from 'vitest';
+import * as frames from '../src/frames.ts';
 import * as passes from '../src/passes.ts';
 import * as pipelines from '../src/pipelines.ts';
 import * as bloom from '../src/post/bloom.ts';
 import * as profiler from '../src/profiler.ts';
 import * as readback from '../src/readback.ts';
 import { join, scope } from '../src/scope.ts';
+import * as table from '../src/table.ts';
 import * as targets from '../src/targets.ts';
 import { recordingRoot } from '../src/testing.ts';
 
@@ -163,4 +165,24 @@ it('compiles a scope inside it within the same limit', async () => {
   });
   await page.compile({ maxInFlight: 1 });
   expect(limits).toEqual([false]);
+});
+
+it('uploads its tables before each submit of its loop, but manual ones only at flush', () => {
+  const { root, bytes } = recordingRoot();
+  const page = scope(root);
+  const Lamp = table.define('Lamp', { host: { power: d.f32 } });
+  const lamps = table.create(scope(page), Lamp, { capacity: 1 });
+  const held = table.create(page, Lamp, { capacity: 1, upload: 'manual' });
+  const powerIn = (of: typeof lamps) => new Float32Array(bytes(of.buffers.host!).buffer)[0];
+  const loop = frames.create(page, (frame) => {
+    void frame.encoder;
+    lamps.add({ power: 2 });
+    held.add({ power: 3 });
+  });
+
+  loop.run(0);
+  expect([powerIn(lamps), powerIn(held)]).toEqual([2, 0]);
+  held.flush();
+  expect(powerIn(held)).toBe(3);
+  page.destroy();
 });

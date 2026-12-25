@@ -56,6 +56,7 @@ export interface Scope extends TgpuRoot, Disposable {
     readonly destroyed: boolean;
     compile(options?: pipelines.CompileOptions): Promise<void>;
     add<T extends Cleanup>(item: T): T;
+    flush(): void;
     destroy(): void;
 }
 

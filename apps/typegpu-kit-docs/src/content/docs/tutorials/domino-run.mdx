@@ -161,12 +161,11 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
     export function createFloor(root: TgpuRoot, pool: MeshPool) {
       const boards = instances.create(root, pool, { kind: Floor, capacity: 1 });
       boards.add(pool.add(meshes.plane({ width: 4000, depth: 4000 })), { position: [0, 0, -400] });
-      boards.flush();
       return boards;
     }
     ```
 
-    `pool.add` stores a mesh, `boards.add` writes an instance row on the CPU and `flush` uploads changed rows. The pass that draws `renderer()` shades it with its lighting.
+    `pool.add` stores a mesh, `boards.add` writes an instance row on the CPU, which uploads before the next submit. The pass that draws `renderer()` shades it with its lighting.
 
     `woodAt` lays out 16 cm × 1.8 m boards with Perlin grain, antialiased seams and a fade into the room past 3.5 m.
 
@@ -294,7 +293,6 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
         rotation: turned(-1.67),
         ...materials.glossy(PALETTE[1], ROUGHNESS),
       });
-      set.flush();
       return { set };
       // ---cut-start---
     }
@@ -419,7 +417,6 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
     run.forEach((each, i) => {
       set.write(ids[i], { prev: idOf(each.prev), next: [idOf(each.next[0]), idOf(each.next[1])] });
     });
-    set.flush();
     ```
 
     Add every row before writing the links, since a link can point to a later domino. All 1 474 rows share one mesh, so one draw renders them all.

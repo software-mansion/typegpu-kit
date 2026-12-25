@@ -113,7 +113,6 @@ export function createDominoes(
     run.forEach((each, i) => {
       set.write(ids[i], { prev: idOf(each.prev), next: [idOf(each.next[0]), idOf(each.next[1])] });
     });
-    set.flush();
   };
   lay(options.layout, options.share);
 

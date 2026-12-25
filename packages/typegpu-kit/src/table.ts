@@ -12,8 +12,8 @@
  * @owns 3 or 4 buffers: the host and device rows, the live bits and the span; a part without fields
  * has no buffer. With `history`, a part's buffer holds last frame's rows after its own, and 1 more
  * carries the device rows there
- * @records nothing without `history`: a dispatch over `live()` uploads the frame's changes, and
- * `flush()` does for a table no dispatch visits. With `history`, `flush(frame)` once a frame, before
+ * @records nothing without `history`: a dispatch over `live()` uploads the frame's changes, as does
+ * each submit of a loop made from the same scope, or `flush()`. With `history`, `flush(frame)` once a frame, before
  * the passes that read the table, records the copies of the device rows.
  */
 
@@ -32,6 +32,7 @@ import {
   type TgpuUniform,
 } from 'typegpu';
 import { encoderOf, identityOf, type Frame } from './frames.ts';
+import { join } from './scope.ts';
 import {
   byteViews,
   componentsOf,
@@ -422,6 +423,12 @@ export interface Options<T extends AnyTableDef> {
    * Default false.
    */
   readonly history?: boolean;
+  /**
+   * With `'manual'`, only `flush` uploads what the CPU writes, such as to hold writes back from the
+   * frame being recorded. Default when a dispatch or a draw visits the rows, and at each submit of
+   * a loop made from the same scope.
+   */
+  readonly upload?: 'manual';
 }
 
 /** Reads a population without taking ownership of its buffers. */
@@ -700,6 +707,7 @@ export function create<T extends AnyTableDef>(
   let high = 0;
 
   const destroy = () => {
+    leave();
     for (const buffer of [host?.buffer, device?.buffer, scratch, liveBuffer]) buffer?.destroy();
   };
 
@@ -1032,11 +1040,13 @@ export function create<T extends AnyTableDef>(
     capacity,
     history,
   );
+  const pulled = !history && options.upload !== 'manual';
+  const leave = pulled ? join(root, { flush }) : () => {};
   const live: Slots = {
     capacity,
     alive: population.gpu.alive,
     span() {
-      if (!history) flush();
+      if (pulled) flush();
       return high;
     },
   };

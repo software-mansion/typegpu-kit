@@ -91,6 +91,7 @@ level.destroy();
 
 - **Compiling** `compile(options)` takes the options of `pipelines.compile` and covers passes, what drawings build for them and scopes made inside, also what is made while it runs. Call it again after making more. Make a pipeline few readers need after it, and it waits.
 - **Freeing** `destroy()` frees the last first and keeps the root and device. Making anything from the scope then throws, so check `destroyed` after an await that may outlive it.
+- **Uploading** `flush()` uploads what the CPU wrote to the scope's [tables](/kit/table/#uploading-changes), except those with `history` or `upload: 'manual'`. A loop made from the scope calls it before each submit.
 - **Other things** `add(item)` takes a function or anything with `destroy()`, such as a listener's cleanup, a drawing's removal from an outer pass or what another root made, and frees it at once in an ended scope.
 - **Scopes inside** A scope made from a scope ends with it, or earlier with its own `destroy()`. Give each part you replace one: a pass or pipeline you drop otherwise stays with the outer scope until it ends.
 - **Drawings on an outer pass** compile with that pass, so call the outer scope's `compile`.

@@ -285,7 +285,6 @@ export function createSchool(root: TgpuRoot, pool: MeshPool, options: SchoolOpti
     settings,
 
     renderer: school.renderer().pipe(water.inject()),
-    flush: school.flush,
 
     /** Adds every species' fish at random through the tank, each heading its own way. */
     populate() {

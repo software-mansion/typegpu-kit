@@ -1,4 +1,5 @@
 import type { TgpuCommandEncoder, TgpuComputePass, TgpuRoot } from 'typegpu';
+import { flush } from './scope.ts';
 import type { SizeSource } from './targets.ts';
 
 export { animate, type AnimateOptions, type Animation, type Schedule } from './animate.ts';
@@ -277,6 +278,7 @@ export function manual(): ManualFrames {
 
 /**
  * Runs a synchronous recorder with a clock. Borrows the root and creates an encoder on demand.
+ * Made from a scope, it uploads what the CPU wrote to the scope's tables before each submit.
  *
  * @submits always each encoder you use, at `frame.submit()` or when your recorder returns
  * @param record your frame, recorded into each frame's encoder
@@ -296,6 +298,7 @@ export function create(root: TgpuRoot, record: (frame: LoopFrame) => void): Fram
     let outcome: Outcome = 'discarded';
     try {
       if (batch.encoder) {
+        flush(root);
         batch.encoder.submit();
         outcome = 'submitted';
       }

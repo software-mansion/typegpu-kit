@@ -219,7 +219,6 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       seconds += frame.dt;
       view.update(frame.dt);
       flicker();
-      lamps.flush();
 
       lampShadow.record(frame, STILL);
       scene.record(frame);

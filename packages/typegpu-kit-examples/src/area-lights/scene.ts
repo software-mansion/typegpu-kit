@@ -301,7 +301,6 @@ export async function createScene(root: Scope, surface: Surface, options: Loaded
       }
       walk(seconds, frame.dt);
 
-      lights.flush();
       figures.animate(frame, seconds);
       if (areas.shadow.enabled) early.record(frame);
       areas.shadow.record(frame);

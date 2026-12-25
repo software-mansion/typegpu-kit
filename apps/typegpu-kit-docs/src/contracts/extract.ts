@@ -1598,11 +1598,13 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
           isRoot(checker.getTypeOfSymbol(each)),
         );
         creates ||= rooted;
-        // A function that returns only a cleanup, such as `join`, registers with what the root
-        // belongs to and makes nothing of its own
+        // A function that returns nothing, such as `flush`, or only a cleanup, such as `join`, works
+        // on what the root belongs to and makes nothing of its own
         const result = signature?.getReturnType();
         const cleanup = !!result?.getCallSignatures().length && !result.getProperties().length;
-        if (rooted && declaration && !cleanup) nested.add(declaration.getSourceFile().fileName);
+        const nothing = !!result && (result.flags & ts.TypeFlags.Void) !== 0;
+        if (rooted && declaration && !cleanup && !nothing)
+          nested.add(declaration.getSourceFile().fileName);
       }
 
       ts.forEachChild(node, read);

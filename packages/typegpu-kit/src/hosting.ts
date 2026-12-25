@@ -367,7 +367,7 @@ export async function stage<Options, S extends Scene, Canvas extends Pausing>(
 
     // Call `frame` on the scene, so a class scene keeps its `this`. Return an async frame's
     // promise, which the frames reject before submitting
-    const recorder = createFrames(root, (frame) => {
+    const recorder = createFrames(its, (frame) => {
       const recorded: unknown = made.frame(frame);
       return settles(recorded) ? recorded : onFrame?.(staged, frame);
     });

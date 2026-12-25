@@ -196,7 +196,6 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         writeDay();
       }
 
-      houses.flush();
       light.shadow.record(frame);
 
       if (blur.enabled) {
