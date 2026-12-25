@@ -88,7 +88,7 @@ scene.record(frame);
 | `outputs`    | [Extra targets](#what-each-target-gets) written beside `color`, such as an id.        |
 | `shared`     | [Buffers and textures](#buffers-and-textures-of-your-own) that all your shaders read. |
 
-Every attachment needs the same size and samples, which WebGPU checks. The pass sets the viewport and scissor for targets that draw below full resolution.
+Every attachment needs the same size, samples and layers. The pass sets the viewport and scissor for targets that draw below full resolution.
 
 [Instances](/kit/instances/), [particles](/kit/particles/) and [lines](/kit/lines/) supply **drawings**: a function that places each vertex, a `pixelOf` that gives the colour at a pixel, and a draw call. One drawing goes into any number of passes, such as the scene, a prepass and a shadow map, and each builds the pipeline for its own targets.
 

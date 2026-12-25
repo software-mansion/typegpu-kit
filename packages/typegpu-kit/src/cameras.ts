@@ -264,6 +264,8 @@ export interface CpuView {
 /** Supplies a camera to a pipeline and its depth convention to a pass. */
 export interface View extends Injectable {
   readonly reversed?: boolean;
+  /** Counts its views, when it has one for each layer of a pass. Default one for every layer. */
+  readonly layers?: number;
 }
 
 export interface DefineHooks {

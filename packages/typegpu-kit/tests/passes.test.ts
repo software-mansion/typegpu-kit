@@ -433,6 +433,22 @@ describe('the attachments of a pass', () => {
     expect(() => tested.record(encoder)).toThrow('transient: false');
   });
 
+  it('names what does not fit together, which WebGPU would leave out or report late', () => {
+    const { root } = recordingRoot();
+    const { color, msaa, depth, map } = targets.create(root, size, {
+      color: targets.HDR,
+      msaa: { format: 'rgba16float', samples: 4 },
+      depth: targets.DEPTH,
+      map: { format: 'depth16unorm', layers: 3 },
+    });
+    expect(() => passes.create(root, { color: msaa, depth })).toThrow('`depth` has samples 1');
+    expect(() => passes.create(root, { color, depth: map })).toThrow(
+      '`depth` has samples 1 and layers 3',
+    );
+    const camera = cameras.layered(root, 2);
+    expect(() => passes.create(root, { depth: map, camera })).toThrow('camera has 2 views');
+  });
+
   it('tests a depth it only reads, sampled in the same pass', () => {
     const { root } = recordingRoot();
     const { color, depth } = targets.create(root, size, {

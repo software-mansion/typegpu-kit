@@ -164,6 +164,7 @@ export interface Output<X = never, P = Unsaid<X>> {
 ```ts
 export interface View extends Injectable {
     readonly reversed?: boolean;
+    readonly layers?: number;
 }
 
 export declare const current: TgpuAccessor<d.WgslStruct<{

@@ -35,7 +35,7 @@ import { freeEach } from './owned.ts';
 import { stagesOf, type Channel } from './passShaders.ts';
 import * as pipelines from './pipelines.ts';
 import { opening, untimedFrame, type Timed } from './profiler.ts';
-import type { Attachable, ColorFormat, DepthFormat, SizeSource, Surface } from './targets.ts';
+import type { Attachable, ColorFormat, DepthFormat, SizeSource, Spec, Surface } from './targets.ts';
 
 export { reversed };
 
@@ -378,6 +378,7 @@ const layered = /* @__PURE__ */ tgpu
 
 type Attachment = ColorTarget | DepthTarget | Screen;
 const isScreen = (target: Attachment): target is Screen => !('output' in target);
+const specOf = (target: Attachment): Partial<Spec> => (isScreen(target) ? {} : target.spec);
 const regionOf = (target: Attachment) => (isScreen(target) ? target : target.region);
 const viewOf = (target: Attachment, frame: Frame | TgpuCommandEncoder, at: number) =>
   isScreen(target) ? target.view(frame as Frame) : target.layers[at];
@@ -453,15 +454,26 @@ export function create<const O extends Outputs = Record<never, never>>(
   const { camera, active = () => true, label } = plan;
   const channels = channelsOf(plan as Plan);
   const { depth: deep, depthReadOnly = false } = plan;
-  const attachments: Attachment[] = [
-    ...channels.flatMap(({ target, resolve }) => (resolve ? [target, resolve] : [target])),
-    ...(deep ? [deep] : []),
-  ];
-  const [main] = attachments;
-  if (!main) throw new Error('passes: give the pass a target.');
-  const fades = attachments.some((target) => !isScreen(target) && target.transient);
+  const attached = [...channels, ...(deep ? [{ key: 'depth', target: deep }] : [])];
+  const [lead] = attached;
+  if (!lead) throw new Error('passes: give the pass a target.');
+  const { target: main } = lead;
+  const { samples = 1, layers = 1 } = specOf(main);
+  // WebGPU would skip the layers that only one target has, and reports samples late, without a name
+  for (const { key, target } of attached) {
+    const { samples: each = 1, layers: count = 1 } = specOf(target);
+    if (each === samples && count === layers) continue;
+    throw new Error(
+      `passes: \`${key}\` has samples ${each} and layers ${count}, and \`${lead.key}\` samples ${samples} and layers ${layers}. A pass needs the same for all its targets.`,
+    );
+  }
+  if ((camera?.layers ?? layers) !== layers) {
+    throw new Error(
+      `passes: the camera has ${camera?.layers} views, and the targets have ${layers} layers. A layered camera needs a view for each.`,
+    );
+  }
+  const fades = attached.some(({ target }) => !isScreen(target) && target.transient);
   const region = regionOf(main);
-  const { samples = 1, layers = 1 } = isScreen(main) ? {} : main.spec;
   const backwards = camera?.reversed ?? false;
 
   const state: PassState = {

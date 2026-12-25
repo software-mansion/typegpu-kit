@@ -26,8 +26,8 @@ interface Common {
   readonly render?: true;
   readonly format: GPUTextureFormat;
   /**
-   * Scales each side relative to the set size. Rounds up to whole pixels, with a minimum of 1.
-   * Default 1.
+   * Scales each side relative to the set size, above 0. Rounds up to whole pixels, with a minimum
+   * of 1. Default 1.
    */
   readonly scale?: number;
   /**
@@ -573,6 +573,9 @@ export function create(
   for (const [name, spec] of Object.entries(specs)) {
     if (!spec) continue;
     const { scale = 1 } = spec;
+    if (!(scale > 0)) {
+      throw new RangeError(`Target '${name}' needs a \`scale\` above 0, got ${scale}.`);
+    }
     const sized = (side: number) => Math.min(most, pixels(side * scale));
     const slot: Slot = {
       root,
