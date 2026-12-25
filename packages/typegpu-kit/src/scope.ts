@@ -30,6 +30,11 @@ export interface Scope extends TgpuRoot, Disposable {
    */
   add<T extends Cleanup>(item: T): T;
   /**
+   * Uploads what the CPU wrote to every table made from this scope and the scopes inside it, but
+   * those with `upload: 'manual'` or `history`. A loop made from the scope calls it before each submit.
+   */
+  flush(): void;
+  /**
    * Frees every buffer, texture and query set made from this scope and the scopes inside it, and
    * what it was given, the last first. When one throws, frees the rest, then rethrows. Keeps the
    * device, and later calls do nothing.
@@ -46,6 +51,7 @@ interface Inside {
   readonly base: TgpuRoot;
   readonly held: Set<Held>;
   readonly warm: Set<pipelines.Warmable>;
+  readonly uploads: Set<() => void>;
 }
 
 const insides = new WeakMap<object, Inside>();
@@ -56,17 +62,27 @@ const insides = new WeakMap<object, Inside>();
  *
  * @returns a function that takes it back, for the module's own `destroy`
  */
-export function join(root: TgpuRoot, module: Partial<Held & pipelines.Warmable>): () => void {
+export function join(
+  root: TgpuRoot,
+  module: Partial<Held & pipelines.Warmable & { flush(): void }>,
+): () => void {
   const inside = insides.get(root);
-  const { initAsync, destroy } = module;
+  const { initAsync, destroy, flush } = module;
   const warming = initAsync && { initAsync };
   const held = destroy && { destroy };
   if (warming) inside?.warm.add(warming);
   if (held) inside?.held.add(held);
+  if (flush) inside?.uploads.add(flush);
   return () => {
     if (warming) inside?.warm.delete(warming);
     if (held) inside?.held.delete(held);
+    if (flush) inside?.uploads.delete(flush);
   };
+}
+
+/** Uploads what the CPU wrote to the tables of the scope that `root` is, or nothing for a plain root. */
+export function flush(root: TgpuRoot): void {
+  for (const upload of insides.get(root)?.uploads ?? []) upload();
 }
 
 /**
@@ -91,6 +107,7 @@ export function scope(root: TgpuRoot): Scope {
   const base = outer?.base ?? root;
   const held = new Set<Held>();
   const warm = new Set<pipelines.Warmable>();
+  const uploads = new Set<() => void>();
   const uncompiled = new Set<pipelines.Warmable>();
   let destroyed = false;
   let sweepAt = 64;
@@ -146,6 +163,7 @@ export function scope(root: TgpuRoot): Scope {
     const last = [...held].toReversed();
     held.clear();
     warm.clear();
+    uploads.clear();
     uncompiled.clear();
     freeEach(last.map((each) => () => each.destroy()));
   };
@@ -168,6 +186,7 @@ export function scope(root: TgpuRoot): Scope {
       else held.add(free);
       return item;
     },
+    flush: () => flush(self),
     destroy,
     [Symbol.dispose]: destroy,
   };
@@ -184,10 +203,11 @@ export function scope(root: TgpuRoot): Scope {
     },
   }) as Scope;
 
-  insides.set(self, { base, held, warm });
+  insides.set(self, { base, held, warm, uploads });
   const leave = join(root, {
     initAsync: (start = pipelines.compile) => compile(start),
     destroy,
+    flush: () => flush(self),
   });
   return self;
 }

@@ -1,3 +1,4 @@
+import { flush } from './scope.ts';
 import type { TgpuCommandEncoder, TgpuComputePass, TgpuRoot } from 'typegpu';
 import type { SizeSource } from './targets.ts';
 
@@ -296,6 +297,7 @@ export function create(root: TgpuRoot, record: (frame: LoopFrame) => void): Fram
     let outcome: Outcome = 'discarded';
     try {
       if (batch.encoder) {
+        flush(root);
         batch.encoder.submit();
         outcome = 'submitted';
       }

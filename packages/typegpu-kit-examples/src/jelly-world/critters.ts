@@ -275,7 +275,6 @@ export function createCritters(root: TgpuRoot, world: Ground) {
         rows.write(ids[i], figure);
         if (nearJellyBox(figure.bound)) mask |= 1 << i;
       }
-      rows.flush();
       if (mask !== nearMask) near.write(mask);
       nearMask = mask;
     },

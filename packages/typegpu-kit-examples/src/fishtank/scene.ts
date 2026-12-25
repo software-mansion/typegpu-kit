@@ -181,7 +181,6 @@ export function createScene(root: TgpuRoot, surface: Surface, options: SceneOpti
       view.update(frame.dt);
 
       if (!sim.paused) vent(frame.dt);
-      school.flush();
 
       const compute = frame.encoder.beginComputePass();
       bubbles.spawn(compute, frame);

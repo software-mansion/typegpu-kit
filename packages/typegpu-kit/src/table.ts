@@ -17,6 +17,7 @@
  * the passes that read the table, records the copies of the device rows.
  */
 
+import { join } from './scope.ts';
 import {
   d,
   std,
@@ -422,6 +423,12 @@ export interface Options<T extends AnyTableDef> {
    * Default false.
    */
   readonly history?: boolean;
+  /**
+   * With `'manual'`, only `flush` uploads what the CPU writes, such as to hold writes back from the
+   * frame being recorded. Default when a dispatch or a draw visits the rows, and at each submit of
+   * a loop made from the same scope.
+   */
+  readonly upload?: 'manual';
 }
 
 /** Reads a population without taking ownership of its buffers. */
@@ -700,6 +707,7 @@ export function create<T extends AnyTableDef>(
   let high = 0;
 
   const destroy = () => {
+    leave();
     for (const buffer of [host?.buffer, device?.buffer, scratch, liveBuffer]) buffer?.destroy();
   };
 
@@ -1038,11 +1046,13 @@ export function create<T extends AnyTableDef>(
     capacity,
     history,
   );
+  const pulled = !history && options.upload !== 'manual';
+  const leave = pulled ? join(root, { flush }) : () => {};
   const live: Slots = {
     capacity,
     alive: population.gpu.alive,
     span() {
-      if (!history) flush();
+      if (pulled) flush();
       return high;
     },
   };

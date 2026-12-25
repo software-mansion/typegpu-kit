@@ -310,7 +310,6 @@ export async function createScene(
       }
       walk(seconds, frame.dt);
 
-      lights.flush();
       figures.animate(frame, seconds);
       if (areas.shadow.enabled) early.record(frame);
       areas.shadow.record(frame);

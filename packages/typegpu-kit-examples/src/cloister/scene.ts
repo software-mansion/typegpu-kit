@@ -223,7 +223,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       seconds += frame.dt;
       view.update(frame.dt);
       flicker();
-      lamps.flush();
 
       lampShadow.record(frame, STILL);
       scene.record(frame);

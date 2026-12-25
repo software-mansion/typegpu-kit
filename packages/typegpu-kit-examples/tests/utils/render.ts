@@ -1,4 +1,4 @@
-import { frames, type Frame, type images, type Surface } from '@typegpu/kit';
+import { frames, scope, type Frame, type images, type Surface } from '@typegpu/kit';
 import { offscreenSurface } from '@typegpu/kit/testing';
 import { gpuRoot, type GpuRoot } from '@typegpu/kit/testing/dawn';
 import { mulberry32 } from 'math/random';
@@ -76,8 +76,9 @@ export async function render(
   const seed = mulberry32.create(1);
   Math.random = () => mulberry32.sample(seed);
   try {
-    const scene = await create(root, surface);
-    const loop = frames.create(root, (frame) => scene.frame(frame));
+    const its = scope(root);
+    const scene = await create(its, surface);
+    const loop = frames.create(its, (frame) => scene.frame(frame));
     try {
       const state = { drawing: scene.ready === undefined };
       const ready = scene.ready?.then(() => (state.drawing = true));

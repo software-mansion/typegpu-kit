@@ -199,7 +199,6 @@ export function createWorld(root: TgpuRoot) {
       moving = false;
       // The first frame's shadows are baked from the table, so it is written even without time
       if (step <= 0) {
-        props.flush();
         return false;
       }
 
@@ -235,7 +234,6 @@ export function createWorld(root: TgpuRoot) {
         fields.squash.set(prop.id, std.clamp(grow.velocity * GROW.squash, -GROW.most, GROW.most));
         fields.sway.set(prop.id, Math.sin(elapsed * SWAY.rate + prop.heading) * SWAY.reach);
       }
-      props.flush();
       return flipped;
     },
 

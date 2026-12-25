@@ -75,7 +75,6 @@ export function createStage(root: TgpuRoot, options: { step: number }) {
     intensity: KEY.intensity,
     range: KEY.range,
   });
-  lamps.flush();
 
   const embers = particles.create(root, {
     capacity: 128,

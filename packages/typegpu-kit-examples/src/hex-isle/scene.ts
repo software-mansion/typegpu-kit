@@ -199,7 +199,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
         writeDay();
       }
 
-      houses.flush();
       light.shadow.record(frame);
 
       if (blur.enabled) {
