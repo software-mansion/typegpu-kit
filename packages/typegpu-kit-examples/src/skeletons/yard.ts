@@ -223,9 +223,6 @@ export function createYard(
     });
   };
 
-  ground.flush();
-  stone.flush();
-  iron.flush();
 
   return {
     ground,
