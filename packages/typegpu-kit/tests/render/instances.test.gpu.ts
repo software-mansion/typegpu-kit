@@ -196,7 +196,7 @@ it.each(FEATURES)(
         YELLOW,
         YELLOW,
       ]);
-      things.write(left, { visible: 0, position: [-1, -1, 0] } as never);
+      things.write(left, { position: [-1, -1, 0] });
       at = await draw();
       expect([at(-1.25, 0), at(-1.25, -1), at(-0.75, -1)]).toEqual([NONE, RED, GREEN]);
       things.write(left, { position: [-1, 0, 0] });
