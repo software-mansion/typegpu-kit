@@ -220,7 +220,11 @@ export type Depth = TgpuTexture<{
 }> &
   SampledFlag;
 
-export type Rendered = Produces<FloatTexture> & { readonly region?: SizeSource | undefined };
+export type Rendered = Produces<FloatTexture> & {
+  readonly region?: SizeSource | undefined;
+  /** Returns the radiance a texel of `output` stands for, where that isn't its colour. */
+  readonly radiance?: ((texel: d.v4f) => d.v3f) | undefined;
+};
 
 /** @hidden */
 export type RenderedInput<T> = Accept<

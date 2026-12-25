@@ -68,7 +68,7 @@ final.record(frame, surface.view(frame));
 - **Still vertices** A full-screen sky uses `only: 'color'` ([outputs](/kit/passes/#what-each-target-gets)). Unwritten pixels keep the clear value, where `passes.moved(motion)` is false; with `camera` and `depth` the resolve rebuilds camera motion from depth, else they stay fixed.
 - **Depth** is required; pass `null` for a 2D picture, which then reads motion per pixel. Omit `motion` when no vertices move, as in the [jelly slider](/examples/jelly-world/): nothing binds or writes it, and pixels follow the camera, given `camera` and `depth`.
 - **Jitter** cycles 8 subpixel offsets, or more [at `size`](#drawing-below-the-output-size), advanced by GPU copies. `aa.offset` holds the clip-space offset, and `aa.unjitter(uv)`, top-left UV, traces a full-screen ray through the jittered sample.
-- **The resolve** clamps history within `spread` standard deviations of nearby colours, takes `blend` of the current frame, downweights bright values and, with `depth`, uses the nearest surface's motion. `await aa.initAsync()` compiles it.
+- **The resolve** clamps history within `spread` standard deviations of nearby colours, takes `blend` of the current frame, measures both as a tone curve shows them so edges beside bright lights stay smooth, and, with `depth`, uses the nearest surface's motion. `await aa.initAsync()` compiles it.
 - **Resetting** Call `reset()` after a camera cut; resizes, region changes and turning it on reset too. A frame that never submits leaves history alone.
 - **Turning off** While the `enabled` option returns false, `record` zeroes the jitter and records nothing, and `output` is the source, so keep calling `record` and keep `aa` as the next source. Every post-processing `source` takes `aa`, reading its alternating `output` and `region` per call. `record` takes the frame or an encoder, and `{ timestampWrites }` for a [profiler](/kit/profiler/) timer.
 
@@ -170,5 +170,5 @@ const scene = passes.create(root, {
 
 ## Limits
 
-- The kit's model materials sample without a mip bias, so at `size` they stay as blurred as the drawn size. Output alpha is 1, or scene depth with `disocclusion`; source opacity is lost.
-- A drawing without motion takes what's under it. Moving instances, trails, text and poses dim without their own. Lines thinner than a drawn pixel can lose most of their brightness.
+- The kit's model materials sample without a mip bias, so at `size` they stay as blurred as the drawn size. Output alpha is 1 or more, or scene depth with `disocclusion`; source opacity is lost.
+- A drawing without motion takes what's under it. Moving instances, trails, text and poses dim without their own. Lines thinner than a drawn pixel can lose most of their brightness, though not their glow: alpha keeps the luminance left out, which bloom adds through `aa.radiance`. `disocclusion` and `'rg11b10ufloat'` leave no room for it.

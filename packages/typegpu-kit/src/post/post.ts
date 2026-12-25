@@ -48,6 +48,7 @@ export function sourceOf({
       return source.output;
     },
     region,
+    radiance: source.radiance,
   };
 }
 

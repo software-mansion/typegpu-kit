@@ -199,6 +199,7 @@ export type FloatTexture = TgpuTexture<{
 
 export type Rendered = Produces<FloatTexture> & {
     readonly region?: SizeSource | undefined;
+    readonly radiance?: ((texel: d.v4f) => d.v3f) | undefined;
 };
 
 export interface Surface extends SizeSource, Disposable {

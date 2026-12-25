@@ -2,6 +2,7 @@ import * as cameras from '../../src/cameras.ts';
 import * as frames from '../../src/frames.ts';
 import * as history from '../../src/history.ts';
 import * as passes from '../../src/passes.ts';
+import * as post from '../../src/post/post.ts';
 import * as targets from '../../src/targets.ts';
 import type { SizeSource } from '../../src/targets.ts';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
@@ -30,7 +31,11 @@ const white = () => {
 
 const clipX = (pixel: number) => (pixel / SIZE) * 2 - 1;
 
-async function setup() {
+async function setup(brightness = 1) {
+  const bright = () => {
+    'use gpu';
+    return d.vec4f(d.vec3f(brightness), 1);
+  };
   const root = await gpuRoot();
   const screen = targets.create(
     root,
@@ -62,7 +67,7 @@ async function setup() {
       .drawing({
         Vertex: Corner,
         at,
-        pixelOf: white,
+        pixelOf: bright,
         draw: (pass) => pass.draw(6),
       })
       .pipe((cfg) => cfg.with(span, history.temporal(now, before))),
@@ -114,6 +119,45 @@ it('settles an edge on a share of each pixel and follows a moving rectangle with
       1, 0.9326171875, 0.4091796875, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     ],
   );
+});
+
+it('shows the share of a pixel a lamp covers and gives bloom most of its light', async () => {
+  const { root, aa, placed, frame, switched } = await setup(40);
+  const lit = post.picture(root, {
+    source: aa,
+    fragment: (uv) => {
+      'use gpu';
+      return d.vec4f(aa.radiance(post.sample(uv)), 1);
+    },
+  });
+  const read = async () => {
+    const encoder = root.createCommandEncoder();
+    lit.record(encoder);
+    encoder.submit();
+    return {
+      shown: (await row(root, root.unwrap(aa.output), 16))[11]!,
+      light: (await row(root, root.unwrap(lit.output), 16))[11]!,
+    };
+  };
+  // Covers pixel 10 and a quarter of pixel 11, whose mean is 10
+  placed.at = d.vec2f(clipX(10), clipX(11.25));
+  for (let i = 0; i < 56; i++) frame();
+  const cycle: { shown: number; light: number }[] = [];
+  for (let i = 0; i < 8; i++) {
+    frame();
+    cycle.push(await read());
+  }
+  const mean = (key: 'shown' | 'light') => cycle.reduce((sum, each) => sum + each[key], 0) / 8;
+  expect(mean('shown')).toBeLessThan(1);
+  // The box around history takes some of it
+  expect(mean('light')).toBeGreaterThan(7);
+  expect(mean('light')).toBeLessThan(12);
+
+  // The source's alpha means nothing while off
+  switched.on = false;
+  frame();
+  const off = await read();
+  expect(off.light).toBeCloseTo(off.shown);
 });
 
 // A rectangle standing still in the world, x from 0 to 2.5, that writes no motion, under a camera

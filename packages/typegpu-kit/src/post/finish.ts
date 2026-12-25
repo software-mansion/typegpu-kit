@@ -247,7 +247,7 @@ export function create(root: TgpuRoot, options: Options): Finish {
     if (beforeTone !== undefined) read = beforeTone(read, uv);
     let color = read.xyz;
     let coverage = d.f32(1);
-    if (covered) coverage = read.w;
+    if (covered) coverage = std.saturate(read.w);
 
     if (light !== undefined) {
       const lit = glowAt(uv) * settings.$.glowIntensity;

@@ -633,5 +633,7 @@ function build(root: TgpuRoot, options: Lens, materialize: boolean): Gather {
       },
     },
     region: { get: () => (enabled() ? areas.source : (source.region ?? full)) },
+    // The picture keeps the source's alpha
+    radiance: { value: source.radiance },
   }) as Dof;
 }

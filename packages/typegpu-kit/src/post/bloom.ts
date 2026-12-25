@@ -111,6 +111,10 @@ const settings = /* @__PURE__ */ tgpu.accessor(Settings, (): never => {
   );
 });
 const brightOf = /* @__PURE__ */ tgpu.slot<(color: d.v3f) => d.v3f>();
+const radianceOf = /* @__PURE__ */ tgpu.slot((texel: d.v4f) => {
+  'use gpu';
+  return texel.xyz;
+});
 
 const tap = (uv: d.v2f, offset: d.v2f) => {
   'use gpu';
@@ -118,7 +122,7 @@ const tap = (uv: d.v2f, offset: d.v2f) => {
   const region = layout.$.region;
   const at = within((uv * region + offset) / size, region, size);
 
-  return std.textureSampleLevel(layout.$.source, layout.$.sampler, at, 0).xyz;
+  return radianceOf.$(std.textureSampleLevel(layout.$.source, layout.$.sampler, at, 0));
 };
 
 const Boxes = /* @__PURE__ */ d.struct({
@@ -270,14 +274,15 @@ export function create(root: TgpuRoot, options: Options): Bloom {
   const sampler = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
 
   const configured = root.with(settings, uniform).with(brightOf, options.bright ?? threshold);
-  const pipeline = (fragment: typeof downsample, blend?: GPUBlendState) =>
-    configured.createRenderPipeline({
+  const pipeline = (fragment: typeof downsample, blend?: GPUBlendState, cfg = configured) =>
+    cfg.createRenderPipeline({
       vertex: common.fullScreenTriangle,
       fragment,
       targets: blend ? { format: FORMAT, blend } : { format: FORMAT },
     });
 
-  const first = pipeline(prefilter);
+  const lit = source.radiance ? configured.with(radianceOf, source.radiance) : configured;
+  const first = pipeline(prefilter, undefined, lit);
   const down = pipeline(downsample);
   const up = pipeline(upsample, pipelines.blend.add);
 

@@ -17,6 +17,7 @@ import {
   type TgpuUniform,
 } from 'typegpu';
 import { encoderOf, type Frame } from '../frames.ts';
+import { luminance } from './tone.ts';
 import { fitRegion, within, type FloatTexture, type Rendered, sourceOf } from './post.ts';
 
 export const Settings = /* @__PURE__ */ d.struct({
@@ -130,9 +131,9 @@ export interface Taa extends Rendered, Disposable {
   /** Holds the current clip-space offset used by `jitter`, for custom jitter shaders. */
   readonly offset: TgpuUniform<d.Vec2f>;
   /**
-   * Provides the antialiased image, its alpha 1 or the depth `disocclusion` keeps. It is the
-   * history texture written by the last `record`, alternating between two textures, or the source
-   * while disabled. Its size is `size`, else the source's, and changes to it replace both
+   * Provides the antialiased image, its alpha 1 plus the luminance `radiance` adds, or the depth
+   * `disocclusion` keeps. It is the history texture written by the last `record`, alternating
+   * between two textures, or the source while disabled. Its size is `size`, else the source's, and changes to it replace both
    * textures. Consumer `memo` instances keep a bind group per texture.
    */
   readonly output: FloatTexture;
@@ -141,6 +142,8 @@ export interface Taa extends Rendered, Disposable {
    * region, which is also the region while disabled.
    */
   readonly region: SizeSource;
+  /** Gives bloom the radiance of highlights thinner than a pixel, which `output` shows dimmed. */
+  readonly radiance: (texel: d.v4f) => d.v3f;
   /** Reports whether `record` resolves this frame, from the `enabled` option. */
   readonly enabled: boolean;
   /** Resets history to the current frame, for example after a camera cut. */
@@ -237,6 +240,15 @@ const dim = (rgb: d.v3f) => {
   return rgb / (1 + std.max(rgb.x, std.max(rgb.y, rgb.z)));
 };
 
+/**
+ * Scales a resolved colour to the luminance it stands for. A resolve shows how much of each pixel a
+ * highlight covers, which dims one thinner than a pixel, so alpha adds the luminance left out to 1.
+ */
+const undimmed = (texel: d.v4f) => {
+  'use gpu';
+  return texel.xyz * (1 + std.max(texel.w - 1, 0) / std.max(luminance(texel.xyz), 0.0001));
+};
+
 const NEAR = [-1, 0, 1];
 
 /** Lanczos-2 at `x` output pixels, from -2 to 2, as a polynomial. */
@@ -322,6 +334,8 @@ export function create(root: TgpuRoot, options: Options): Taa {
       "TAA 'rg11b10ufloat' history needs 'rg11b10ufloat-renderable' and no `disocclusion`.",
     );
   }
+  /** Whether alpha is free for the luminance `radiance` adds. */
+  const lit = !rejecting && !packed;
   const format = packed ? 'rg11b10ufloat' : 'rgba16float';
   const most = d.vec3f(Math.min(sanitize, LARGEST));
   // The largest values of 11 bits, and of blue's 10
@@ -352,9 +366,16 @@ export function create(root: TgpuRoot, options: Options): Taa {
     return uv - offset.$ * d.vec2f(0.5, -0.5);
   };
 
+  const radiance = (texel: d.v4f) => {
+    'use gpu';
+    // The jitter is zero only while off, when alpha is the source's
+    if (std.allEq(offset.$, d.vec2f())) return texel.xyz;
+    return undimmed(texel);
+  };
+
   const tap = (x: number, y: number) => {
     'use gpu';
-    return std.textureSampleLevel(picture.before.$, sampler.$, d.vec2f(x, y), 0).xyz;
+    return std.textureSampleLevel(picture.before.$, sampler.$, d.vec2f(x, y), 0);
   };
 
   const historyAt = (at: d.v2f) => {
@@ -381,7 +402,7 @@ export function create(root: TgpuRoot, options: Options): Taa {
       tap(high.x, mid.y) * (w3.x * w12.y) +
       tap(mid.x, high.y) * (w12.x * w3.y);
     const weight = w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
-    return std.max(sum / weight, d.vec3f());
+    return std.max(sum / weight, d.vec4f());
   };
 
   /** The unjittered NDC of a source pixel. */
@@ -468,20 +489,26 @@ export function create(root: TgpuRoot, options: Options): Taa {
     let reaction = d.f32(0);
     let deep = d.f32(1);
     let around = d.vec2f(1, 0);
+    let luma = d.f32(0);
+    let lumas = d.vec2f();
     for (const y of tgpu.unroll(NEAR)) {
       for (const x of tgpu.unroll(NEAR)) {
         if (upscaled || !cross || x === 0 || y === 0) {
           const at = std.clamp(pixel + d.vec2i(x, y), d.vec2i(), last);
           const texel = std.textureLoad(sources.$.source, at, 0);
-          const rgb = dim(sanitized ? clean(texel.xyz) : texel.xyz);
+          const drawn = sanitized ? clean(texel.xyz) : texel.xyz;
+          const rgb = dim(drawn);
           const color = toYCoCg(rgb);
+          const bright = luminance(drawn);
           if (x === 0 && y === 0) {
             current = d.vec3f(color);
+            luma = bright;
             reaction = texel.w;
           }
           if (!cross || x === 0 || y === 0) {
             sum += color;
             squares += color * color;
+            if (lit) lumas += d.vec2f(bright, bright * bright);
           }
           // A YCoCg box reaches colours outside the RGB range nearby, so bound within RGB
           if (sharpen > 0 || upscaled) {
@@ -540,7 +567,11 @@ export function create(root: TgpuRoot, options: Options): Taa {
       lost = lost || kept < std.min(around.x, around.y) - disocclusion;
       lost = lost || kept > std.max(around.x, around.y) + disocclusion;
     }
-    if (lost) return d.vec4f(stored(current), deep);
+    if (lost) {
+      const rgb = stored(current);
+      if (lit) deep = 1 + std.max(luma - luminance(rgb), 0);
+      return d.vec4f(rgb, deep);
+    }
 
     let extent = std.max(
       std.sqrt(std.max(squares / count - mean * mean, d.vec3f())) * settings.$.spread,
@@ -568,7 +599,8 @@ export function create(root: TgpuRoot, options: Options): Taa {
       }
       extent *= std.mix(1, ratio, held);
     }
-    const away = toYCoCg(dim(historyAt(before))) - mean;
+    const past = historyAt(before);
+    const away = toYCoCg(dim(past.xyz)) - mean;
     const reach = std.abs(away) / extent;
     const furthest = std.max(reach.x, std.max(reach.y, reach.z));
     const previous = mean + away / std.max(furthest, 1);
@@ -580,7 +612,16 @@ export function create(root: TgpuRoot, options: Options): Taa {
     if (upscaled) now *= std.mix(1, std.saturate(gathered.$.weight), held);
     if (masks !== undefined) reaction = std.textureLoad(masks.$.reactive, pixel, 0).x;
     if (reactive !== undefined) then *= 1 - std.clamp(reaction, 0, RESPONSIVE);
-    return d.vec4f(stored((current * now + previous * then) / (now + then)), deep);
+    now /= now + then;
+    const rgb = stored(std.mix(previous, current, now));
+    if (lit) {
+      // Averages luminance as it was drawn, in a box of its own
+      const usual = lumas.x / count;
+      const stray = std.sqrt(std.max(lumas.y / count - usual * usual, 0)) * settings.$.spread;
+      const kept = std.clamp(luminance(undimmed(past)), usual - stray, usual + stray);
+      deep = 1 + std.max(std.mix(kept, luma, now) - luminance(rgb), 0);
+    }
+    return d.vec4f(rgb, deep);
   });
 
   if (
@@ -628,6 +669,7 @@ export function create(root: TgpuRoot, options: Options): Taa {
     jitter,
     unjitter,
     offset,
+    radiance,
 
     get output() {
       return enabled() ? picture.now.output : source.output;
