@@ -269,7 +269,7 @@ const cast = light.shadow.add(renderer);
 - **No levels** `pool.group([tree])` before `pool.lod` makes a model of the same meshes without the levels.
 - **Shadows** A shadow's camera is the sun's, so without `eye` shadows draw every instance at its nearest level.
 - **Fading** Across `fade` metres, both levels draw a share of each instance. With multisampling they trade whole samples, without it a 4 × 4 screen-door pattern. Shadows switch without fading. Fading discards pixels or masks samples, which weakens early depth rejection.
-- **Levels** A model has four at most. Add them from near to far, before the first pipeline compiles.
+- **Levels** A model has four at most. Add them from near to far. One added after the first pipeline compiles makes the culling renderers compile again as they next draw.
 
 </Rules>
 
@@ -390,6 +390,7 @@ The [GPU debug panel](/kit/gpu-debug/) names pipelines by kind, with qualifiers 
 | `Slot 3 holds no row.`                                                                                 | `idAt`, for a free slot                                         |
 | `The set 'Fish' keeps history and gained or lost instances since its last flush. …`                    | `record` or `draw`, before `flush(frame)`                       |
 | `The kind 'Fish' uses deform. Supply bounds before enabling culling.`                                  | `renderer`, with `cull: true`                                   |
+| `Culling lists the set's 1048576 instances for each layer and level of detail, 18 lists here, …`       | `add` on a description, past 2^24 entries for all its lists     |
 | `A renderer with blend: 'translucent' leaves depth alone; …`, or `'clear'`                             | `light.shadow.add`, or `add` on any description of depth alone  |
 | `A renderer with prepass: true draws into passes with depth.`                                          | `add` on a description without depth                            |
 

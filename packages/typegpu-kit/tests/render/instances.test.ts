@@ -552,6 +552,23 @@ describe('instances', () => {
     expect([things.count, things.has(floor)]).toEqual([0, false]);
   });
 
+  it('refuses to cull more rows for more views than a draw can index', () => {
+    const { root } = recordingRoot({ features: FIRST_INSTANCE });
+    const { pool, box, plane, view } = scene(root);
+    const things = instances.create(root, pool, { capacity: 2 ** 20 });
+    layeredCasters(root, 16).add(things.renderer({ cull: true }));
+    layeredCasters(root, 18).add(things.renderer());
+    expect(() => layeredCasters(root, 18).add(things.renderer({ cull: true }))).toThrow(
+      "the set's 1048576 instances for each layer and level of detail, 18 lists here, and a draw reaches 2^24 entries. Give 'Instance' a capacity of 932067 at most.",
+    );
+    // Each level of detail takes a list, where an eye tells how far it is
+    pool.lod(box, plane, { from: 5 });
+    layeredCasters(root, 16).add(things.renderer({ cull: true }));
+    expect(() => layeredCasters(root, 16).add(things.renderer({ cull: true, eye: view }))).toThrow(
+      '32 lists here',
+    );
+  });
+
   it('keeps history for motion when the CPU moves a row', async () => {
     const { root, log } = recordingRoot();
     const { pool, box, view, light } = scene(root);

@@ -887,10 +887,21 @@ export function create<K extends AnyKind = Plain, const H extends boolean = fals
     primitive: { cullMode: look.doubleSided ? 'none' : 'back' } as const,
   });
 
+  /** The levels to list for each layer, 1 unless `picks`. An instance index must reach every list. */
+  const levelsOf = (layers: number, picks: boolean) => {
+    const levels = picks ? Math.max(0, ...pool.parts.map(({ level }) => level)) + 1 : 1;
+    const lists = layers * levels;
+    const most = Math.floor((ENTRY_MASK + 1) / lists);
+    if (capacity <= most) return levels;
+    throw new RangeError(
+      `Culling lists the set's ${capacity} instances for each layer and level of detail, ${lists} lists here, and a draw reaches 2^24 entries. Give '${name}' a capacity of ${most} at most.`,
+    );
+  };
+
   /** Lists what each layer and level of a description sees, with an indirect draw per part. */
   const cullingOf = (into: Into, cfg: WithBinding, picks: boolean) => {
     const { layers } = into;
-    const levels = picks ? Math.max(...pool.parts.map(({ level }) => level)) + 1 : 1;
+    const levels = levelsOf(layers, picks);
     const drawBuffer = root
       .createBuffer(d.arrayOf(d.u32, MOST * RECORD * layers))
       .$usage('storage', 'indirect')
@@ -939,6 +950,9 @@ export function create<K extends AnyKind = Plain, const H extends boolean = fals
     const made = {
       ...culling,
       draws: drawBuffer,
+
+      /** Whether the lists still hold every level, which the pool can add. */
+      fits: () => pool.parts.length === drawable || levelsOf(layers, picks) === levels,
 
       writeRanges() {
         const { length } = pool.parts;
@@ -997,10 +1011,20 @@ export function create<K extends AnyKind = Plain, const H extends boolean = fals
         .with(clearing, blend === 'clear');
 
       // A shadow's camera is the light's, which can't measure how far a viewer stands
-      const levels = cull === true && (!depthOnly || viewer !== undefined);
+      const picks = cull === true && (!depthOnly || viewer !== undefined);
+      if (cull) levelsOf(into.layers, picks);
       let culled: ReturnType<typeof cullingOf> | undefined;
-      /** The lists, built once the pool has its models, whose levels size them. */
-      const lists = () => (cull ? (culled ??= cullingOf(into, cfg, levels)) : undefined);
+      /**
+       * The lists, built once the pool has its models, whose levels size them. A level added later
+       * takes new ones, and new pipelines to read them, and the frame may still use the old.
+       */
+      const lists = () => {
+        if (cull && !culled?.fits()) {
+          culled = cullingOf(into, cfg, picks);
+          pipelinesOf = pipelinesFor();
+        }
+        return culled;
+      };
 
       /** Fills the reading of a mesh's look, shared by every pipeline that draws it. */
       const sourceOf = (look: Look) => {
@@ -1077,28 +1101,32 @@ export function create<K extends AnyKind = Plain, const H extends boolean = fals
       const stages = depthOnly
         ? [castOf]
         : [...(covers ? [coverOf] : []), ...(colored ? [colorOf] : [])];
-      const pipelinesOf = stages.map((stage) => {
-        const byLook = new Map<string, Map<Surface | undefined, TgpuRenderPipeline>>();
-        const byPart: TgpuRenderPipeline[] = [];
-        return ({ index, mesh }: Part, fades: boolean) => {
-          const known = byPart[index];
-          if (known) return known;
-          const { surface, doubleSided, masked: cut, textured } = mesh;
-          const look: Look = { surface, doubleSided, masked: cut, textured, fades };
-          const key = `${doubleSided} ${cut} ${!depthOnly && textured} ${fades}`;
-          let bySurface = byLook.get(key);
-          if (!bySurface) byLook.set(key, (bySurface = new Map()));
-          let pipeline = bySurface.get(surface);
-          if (!pipeline) {
-            // On the pipeline, for one set on the pass would outlast it and win over later drawings'
-            pipeline = stage(look).withIndexBuffer(pool.indices);
-            bySurface.set(surface, pipeline);
-          }
-          return (byPart[index] = pipeline);
-        };
-      });
+      const pipelinesFor = () =>
+        stages.map((stage) => {
+          const byLook = new Map<string, Map<Surface | undefined, TgpuRenderPipeline>>();
+          const byPart: TgpuRenderPipeline[] = [];
+          return ({ index, mesh }: Part, fades: boolean) => {
+            // A level added later can make the one before it fade
+            const at = fades ? index + MOST : index;
+            const known = byPart[at];
+            if (known) return known;
+            const { surface, doubleSided, masked: cut, textured } = mesh;
+            const look: Look = { surface, doubleSided, masked: cut, textured, fades };
+            const key = `${doubleSided} ${cut} ${!depthOnly && textured} ${fades}`;
+            let bySurface = byLook.get(key);
+            if (!bySurface) byLook.set(key, (bySurface = new Map()));
+            let pipeline = bySurface.get(surface);
+            if (!pipeline) {
+              // On the pipeline, for one set on the pass would outlast it and win over later drawings'
+              pipeline = stage(look).withIndexBuffer(pool.indices);
+              bySurface.set(surface, pipeline);
+            }
+            return (byPart[at] = pipeline);
+          };
+        });
+      let pipelinesOf = pipelinesFor();
       /** Whether a part shares a crossfade with another level, which depth-only passes skip. */
-      const fadesOf = (part: Part) => levels && !depthOnly && part.fades;
+      const fadesOf = (part: Part) => picks && !depthOnly && part.fades;
       const reads = ({ masked: cut, textured, surface }: Mesh) =>
         surface !== undefined || (depthOnly ? cut : textured);
 
@@ -1121,7 +1149,7 @@ export function create<K extends AnyKind = Plain, const H extends boolean = fals
               if (slots.length === 0) continue;
               for (const part of model.parts) {
                 const { mesh, level, index } = part;
-                if (level > 0 && !levels) break;
+                if (level > 0 && !picks) break;
                 const pipeline = pipelineOf(part, fadesOf(part));
                 if (pipeline !== set) pass.setPipeline((set = pipeline));
                 if (reads(mesh)) pass.setBindGroup(pool.texturesOf(mesh.index));
@@ -1141,9 +1169,7 @@ export function create<K extends AnyKind = Plain, const H extends boolean = fals
           const culling = lists();
           // A set can add any model later, but shows a card alone only when it already does
           const drawn = pool.models.flatMap(({ index, meshes: [first], parts }) =>
-            first.surface && !runOf[index]
-              ? []
-              : parts.filter(({ level }) => level === 0 || levels),
+            first.surface && !runOf[index] ? [] : parts.filter(({ level }) => level === 0 || picks),
           );
           const made = new Set(
             drawn.flatMap((part) => pipelinesOf.map((of) => of(part, fadesOf(part)))),

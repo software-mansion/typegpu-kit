@@ -266,6 +266,29 @@ it.each([1, 4])(
   },
 );
 
+it('draws a pool that was empty as it compiled, and levels it gains later', async () => {
+  const root = await gpuRoot({ features: FIRST_INSTANCE });
+  const pool = meshPool.create(root, { room: { vertices: 4, indices: 6 } });
+  const things = instances.create(root, pool, { capacity: 4 });
+  const renderer = things
+    .renderer({ cull: true })
+    .pipe(lighting.create(root, { settings: dark }).inject());
+  const [drawn] = addedTo(root, orthographic(root), renderer);
+  await drawn!.initAsync();
+  const draw = drawer(root, [things], [drawn!]);
+  expect((await draw())(0, 0)).toEqual(NONE);
+
+  const glowing = (emission: readonly [number, number, number]) =>
+    pool.add({ meshes: [square({ emission })], images: [] });
+  const near = glowing([1, 0, 0]);
+  things.add(near);
+  expect((await draw())(0, 0)).toEqual(RED);
+  // The eye is 10 metres away
+  pool.lod(near, glowing([0, 1, 0]), { from: 5 });
+  expect((await draw())(0, 0)).toEqual([0, 255, 0, 255]);
+  root.destroy();
+});
+
 it('leaves a later drawing of the pass the indices it brings', async () => {
   const root = await gpuRoot();
   const pool = meshPool.create(root);
@@ -910,6 +933,7 @@ it('draws sets of two pools in one pass, with the rows a frame that threw left b
   );
   let fails = true;
   const loop = frames.create(root, (frame) => {
+    sets[1]!.things.flush(frame);
     into.record(frame, drawn);
     if (fails) throw new Error('later in the frame');
   });
