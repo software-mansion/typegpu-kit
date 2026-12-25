@@ -233,7 +233,7 @@ export interface RecordOptions<O extends Outputs = Record<never, never>> extends
   readonly drawings?: readonly ((pass: Pass<O>) => Drawn)[];
 }
 
-export interface Pass<O extends Outputs = Outputs> extends Injectable, Disposable {
+export interface Pass<O extends Outputs = Record<never, never>> extends Injectable, Disposable {
   readonly outputs: O;
   /** Holds the state that a pipeline of your own needs to draw into the pass. */
   readonly state: PassState;
@@ -476,18 +476,18 @@ export function create<const O extends Outputs = Record<never, never>>(
 
   const drawn = new Map<Drawing, Drawn>();
   const added = new Map<Drawing, Drawn>();
-  const drawnBy = (drawing: Drawing) => {
-    let made = drawn.get(drawing);
-    if (!made) drawn.set(drawing, (made = drawing(pass as unknown as Pass)));
+  const drawnBy = (item: Drawing) => {
+    let made = drawn.get(item);
+    if (!made) drawn.set(item, (made = item(pass as unknown as Pass)));
     return made;
   };
-  const free = (drawing: Drawing) => {
-    const made = drawn.get(drawing);
-    drawn.delete(drawing);
-    added.delete(drawing);
+  const free = (item: Drawing) => {
+    const made = drawn.get(item);
+    drawn.delete(item);
+    added.delete(item);
     made?.destroy?.();
   };
-  const destroy = () => freeEach([...drawn.keys()].map((drawing) => () => free(drawing)));
+  const destroy = () => freeEach([...drawn.keys()].map((item) => () => free(item)));
 
   const open = (
     target: Frame | TgpuCommandEncoder,
@@ -559,9 +559,9 @@ export function create<const O extends Outputs = Record<never, never>>(
     },
 
     add(...drawings) {
-      for (const drawing of drawings as Drawing[]) added.set(drawing, drawnBy(drawing));
+      for (const item of drawings as Drawing[]) added.set(item, drawnBy(item));
     },
-    remove: (drawing) => free(drawing as Drawing),
+    remove: (item) => free(item as Drawing),
 
     async initAsync(compile = pipelines.compile) {
       const done = new Set<Drawn>();
@@ -598,7 +598,7 @@ export function create<const O extends Outputs = Record<never, never>>(
 
     begin: (target, { clear = true, timestampWrites } = BEGIN) =>
       open(target, clear, 0, timestampWrites),
-    draw: (into, drawing) => drawnBy(drawing as Drawing).draw(into, 0),
+    draw: (into, item) => drawnBy(item as Drawing).draw(into, 0),
 
     destroy,
     [Symbol.dispose]: destroy,

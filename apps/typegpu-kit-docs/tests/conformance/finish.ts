@@ -1,5 +1,5 @@
 import { cameras, targets, bloom, dof, post, finish, taa } from '@typegpu/kit';
-import { made, type Fixtures } from './harness.ts';
+import { allocated, type Fixtures } from './harness.ts';
 
 const size = { width: 64, height: 36 };
 
@@ -11,7 +11,7 @@ const screenOf = (root: Parameters<typeof targets.create>[0]) => {
     motion: { format: 'rg16float', sampled: true },
     depth: { format: 'depth24plus', sampled: true },
   });
-  made(screen);
+  allocated(screen);
   return screen;
 };
 

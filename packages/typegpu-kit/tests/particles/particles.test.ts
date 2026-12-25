@@ -10,7 +10,7 @@ import * as particles from '../../src/particles/particles.ts';
 const step = 1 / 60;
 
 /** A canvas's passes, which draw into it alone. */
-const canvasOf = (root: TgpuRoot, format: GPUTextureFormat = 'rgba16float') =>
+const canvasOf = (root: TgpuRoot, format: targets.ColorFormat = 'rgba16float') =>
   passes.create(root, { color: offscreenSurface(root, { width: 4, height: 3, format }) });
 
 function setup(capacity = 256, options: Partial<particles.Options> = {}) {

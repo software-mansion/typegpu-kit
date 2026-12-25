@@ -144,12 +144,12 @@ export function share(root: TgpuRoot, parts: readonly Shareable[]): Shared {
       const key = `part${i}_${name}`;
       entries[key] = part.entries[name];
       places.push({ key, name, part });
-      Object.defineProperty(values, name, { get: () => layout.$[key] });
+      Object.defineProperty(values, name, { get: () => shared.$[key] });
     }
     const own = 'part' in item && item.inject?.();
     return own ? [part.inject(values), own] : [part.inject(values)];
   });
-  const layout = tgpu.bindGroupLayout(entries).$name('shared');
+  const shared = tgpu.bindGroupLayout(entries).$name('shared');
   const inject = filling(fills);
 
   const resourceAt = ({ part, name }: (typeof places)[number]): object => {
@@ -166,7 +166,7 @@ export function share(root: TgpuRoot, parts: readonly Shareable[]): Shared {
       node = child;
     }
     node.group ??= root.createBindGroup(
-      layout,
+      shared,
       Object.fromEntries(places.map((place) => [place.key, resourceAt(place)])) as Record<
         string,
         LayoutEntryToInput<TgpuLayoutEntry>
@@ -176,9 +176,9 @@ export function share(root: TgpuRoot, parts: readonly Shareable[]): Shared {
   };
 
   return {
-    layout,
+    layout: shared,
     inject: () => inject,
     group,
-    bind: (pass) => pass.setBindGroup(layout, group()),
+    bind: (pass) => pass.setBindGroup(shared, group()),
   };
 }

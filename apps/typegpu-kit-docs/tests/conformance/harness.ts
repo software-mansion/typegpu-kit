@@ -34,8 +34,8 @@ export interface Fixture {
 export type Fixtures = Record<string, Fixture>;
 
 /** Makes targets now, which their first read would make, and count as the module's that reads. */
-export const made = (screen: Record<string, unknown>) => {
-  for (const target of Object.values(screen)) (target as targets.Target).output;
+export const allocated = (screen: object) => {
+  for (const target of Object.values(screen)) void (target as targets.Target).output;
 };
 
 /** The GPU objects `@owns` counts, as the recording log names them. */

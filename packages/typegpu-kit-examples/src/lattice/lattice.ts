@@ -75,21 +75,22 @@ const pixelOf = (corner: Point) => {
   return d.vec4f(STEEL * (0.06 + light) + EMBER * glow, 1);
 };
 
+const turnedBy = (fill: Inject) =>
+  passes.drawing({
+    Vertex: Corner,
+    at,
+    pixelOf,
+    primitive: { cullMode: 'back' },
+    fills: [fill],
+    draw: (pass) => pass.draw(beam.vertexCount, BEAMS),
+  });
+
 /**
  * Draws a rotating lattice into scene passes. Rotation uses history so last-frame vertex
  * evaluation reads the last-frame angle.
  */
 export function createLattice(root: TgpuRoot) {
   const turned = history.create(root, d.f32, { usage: 'uniform' });
-  const turnedBy = (fill: Inject) =>
-    passes.drawing({
-      Vertex: Corner,
-      at,
-      pixelOf,
-      primitive: { cullMode: 'back' },
-      fills: [fill],
-      draw: (pass) => pass.draw(beam.vertexCount, BEAMS),
-    });
 
   return {
     drawing: turnedBy((cfg) => cfg.with(turn, turned.reading)),

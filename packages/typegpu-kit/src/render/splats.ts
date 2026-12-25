@@ -584,14 +584,11 @@ function buildColor(
   };
 }
 
-/** A pass into depth alone, so without outputs. */
-type Bare = passes.Pass<Record<never, never>>;
-
 /** Colour and depth drawing shared by single clouds and multi-cloud `group`. */
 function buildGroup(
   root: TgpuRoot,
   members: readonly GroupMember[],
-  depthSources: readonly ((pass: Bare) => passes.Drawn)[],
+  depthSources: readonly ((pass: passes.Pass) => passes.Drawn)[],
   label: string | undefined,
 ): Group {
   const starts: number[] = [];
@@ -628,7 +625,7 @@ function buildGroup(
     capacity,
     drawing(into) {
       if (!into.state.targets) {
-        const depths = depthSources.map((drawing) => drawing(into as Bare));
+        const depths = depthSources.map((drawing) => drawing(into as passes.Pass));
         return track(
           {
             draw(pass: TgpuRenderCommands, layer: number) {

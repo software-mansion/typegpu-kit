@@ -1910,8 +1910,15 @@ function renderers({
         };
         const { Vertex, at, cutAway: cutout } = shaders;
         if (surfaced) {
-          const { placing: pixelOf, depthOf } = surfaced;
-          return pass.pipeline({ ...made, Vertex, at, pixelOf, depthOf, invariant: true });
+          const { placing, depthOf: deep } = surfaced;
+          return pass.pipeline({
+            ...made,
+            Vertex,
+            at,
+            pixelOf: placing,
+            depthOf: deep,
+            invariant: true,
+          });
         }
         if (masks(look) || shaders.cuts) {
           return pass.pipeline({ ...made, Vertex, at, cutout, invariant: true });
@@ -1937,8 +1944,8 @@ function renderers({
       const culling = cull ? listOf(pass, shown) : undefined;
       const multisampled = pass.state.multisample !== undefined;
       const lit = (reading: Inject, look: Look) => (cfg: Configurable) => {
-        const placed = cfg.pipe(start);
-        return (settings.shade ? placed.with(shading, settings.shade) : placed)
+        const begun = cfg.pipe(start);
+        return (settings.shade ? begun.with(shading, settings.shade) : begun)
           .pipe(fills)
           .with(blended, translucent)
           .with(clearing, blend === 'clear')

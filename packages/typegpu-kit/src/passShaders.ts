@@ -90,9 +90,9 @@ export function stagesOf<V extends VertexStruct, P extends Pixel>(
     });
 
   const fields = Vertex.propTypes as Record<string, d.AnyWgslData>;
-  const own = shaded || cutout ? Object.keys(fields).filter((key) => key !== 'position') : [];
+  const carried = shaded || cutout ? Object.keys(fields).filter((key) => key !== 'position') : [];
   const between: Values = {};
-  for (const key of own) {
+  for (const key of carried) {
     const schema = fields[key];
     // Integers cross stages only flat
     between[key] =
@@ -118,7 +118,8 @@ export function stagesOf<V extends VertexStruct, P extends Pixel>(
     const out = Out();
     if (jitter !== undefined) out.position = jitter(corner.position);
     else out.position = std.copy(corner.position);
-    for (const key of tgpu.unroll(own)) out[key] = std.copy((corner as Record<string, never>)[key]);
+    for (const key of tgpu.unroll(carried))
+      out[key] = std.copy((corner as Record<string, never>)[key]);
     if (moving) {
       // Motion goes without the jitter, which would show as movement
       out.clip_now = std.copy(corner.position);
@@ -159,7 +160,7 @@ export function stagesOf<V extends VertexStruct, P extends Pixel>(
     'use gpu';
     const corner = Vertex() as d.Infer<V>;
     corner.position = std.copy(input.position);
-    for (const key of tgpu.unroll(own)) (corner as Values)[key] = std.copy(input[key]);
+    for (const key of tgpu.unroll(carried)) (corner as Values)[key] = std.copy(input[key]);
     if (cutout !== undefined) {
       if (cutout(corner)) std.discard();
     }
@@ -171,8 +172,8 @@ export function stagesOf<V extends VertexStruct, P extends Pixel>(
     if (moving) out.motion = d.vec4f(uvOf(input.clip_before) - uvOf(input.clip_now), 0, 0);
     for (const extra of tgpu.unroll(extras)) out[extra.key] = extra.write(colorOf(pixel), corner);
     if (depthOf !== undefined) {
-      const deep = depthOf(pixel);
-      out.fragDepth = biased ? raised(deep, d.f32(constant), d.f32(slope)) : deep;
+      const own = depthOf(pixel);
+      out.fragDepth = biased ? raised(own, d.f32(constant), d.f32(slope)) : own;
     }
     if (sampleMask !== undefined) out.sampleMask = sampleMask(corner, pixel);
     return out;
@@ -183,11 +184,11 @@ export function stagesOf<V extends VertexStruct, P extends Pixel>(
     ...stages,
     fragment,
     targets: Object.fromEntries(
-      channels.map(({ key, format, blend: own, write }) => {
+      channels.map(({ key, format, blend: over, write }) => {
         const main = key === 'color';
-        const blended = main ? blend : own;
+        const blended = main ? blend : over;
         // A drawing that leaves an output out clears it, or keeps what is there when it blends
-        const kept = !main && (colorOnly ? !!(blend ?? own) : !write && key !== 'motion');
+        const kept = !main && (colorOnly ? !!(blend ?? over) : !write && key !== 'motion');
         const mask = kept || writeMask === 0 ? 0 : main ? writeMask : undefined;
         return [
           key,

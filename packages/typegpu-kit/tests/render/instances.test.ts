@@ -179,11 +179,7 @@ const culling =
 
 /** Draws `renderer` into a render pass of the frame, after flushing `things`. */
 const drawing =
-  (
-    things: { flush(): void },
-    into: passes.Pass<Record<never, never>>,
-    renderer: instances.Renderer,
-  ) =>
+  (things: { flush(): void }, into: passes.Pass, renderer: instances.Renderer) =>
   (frame: Frame) => {
     things.flush();
     const pass = frame.encoder.beginRenderPass({

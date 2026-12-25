@@ -72,11 +72,11 @@ function scene() {
     camera: orbit(root),
     outputs: { id: { target: screen.id, ...id } },
   });
-  return { ...recording, pass, screen, built: built(root) };
+  return { ...recording, pass, screen, built: lastBuilt(root) };
 }
 
 /** Returns the descriptor of the last pipeline built, once `pipeline` compiles. */
-function built(root: TgpuRoot) {
+function lastBuilt(root: TgpuRoot) {
   const made = vi.spyOn(root.device, 'createRenderPipeline');
   return (pipeline: { initSync(): void }) => {
     pipeline.initSync();
@@ -175,7 +175,10 @@ describe('the pipelines a pass builds', () => {
       },
     });
     expect(tgpu.resolve([own])).toContain('raised(deep, 3.0517578125e-5f, 2f)');
-    expect(built(root)(own).depthStencil).toMatchObject({ depthBias: 2, depthBiasSlopeScale: 2 });
+    expect(lastBuilt(root)(own).depthStencil).toMatchObject({
+      depthBias: 2,
+      depthBiasSlopeScale: 2,
+    });
   });
 
   it('draws nearer over farther whichever way the camera keeps its depth', () => {
@@ -280,23 +283,23 @@ describe('the drawings of a pass', () => {
   });
 });
 
-describe('a pass into layers', () => {
-  const layered = () => {
-    const recording = recordingRoot();
-    const { root } = recording;
-    const { depth } = targets.create(root, size, { depth: { format: 'depth16unorm', layers: 3 } });
-    const shown = [true, true, true];
-    const pass = passes.create(root, {
-      depth,
-      label: 'casters',
-      camera: cameras.layered(root, 3),
-      active: (layer) => shown[layer]!,
-    });
-    const drawn: number[] = [];
-    pass.add(() => ({ draw: (_, layer) => drawn.push(layer), initAsync: async () => {} }));
-    return { ...recording, pass, depth, shown, drawn };
-  };
+const layered = () => {
+  const recording = recordingRoot();
+  const { root } = recording;
+  const { depth } = targets.create(root, size, { depth: { format: 'depth16unorm', layers: 3 } });
+  const shown = [true, true, true];
+  const pass = passes.create(root, {
+    depth,
+    label: 'casters',
+    camera: cameras.layered(root, 3),
+    active: (layer) => shown[layer]!,
+  });
+  const drawn: number[] = [];
+  pass.add(() => ({ draw: (_, layer) => drawn.push(layer), initAsync: async () => {} }));
+  return { ...recording, pass, depth, shown, drawn };
+};
 
+describe('a pass into layers', () => {
   it('records a pass into each active layer, and tells drawings which', () => {
     const { pass, depth, shown, drawn } = layered();
     const { encoder, descriptors } = watch();

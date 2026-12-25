@@ -201,8 +201,7 @@ export interface ShadowRecordOptions extends passes.RecordOptions, ShadowPrepare
  * The members shadows share: they draw depth from a light into layers of a map, with casters that
  * `add` builds with depth bias.
  */
-export interface ShadowPasses
-  extends Pick<passes.Pass<Record<never, never>>, 'add' | 'remove'>, Disposable {
+export interface ShadowPasses extends Pick<passes.Pass, 'add' | 'remove'>, Disposable {
   /** Reports whether `record` draws this frame, from the `enabled` option. */
   readonly enabled: boolean;
   /** Reports how many layers the map has. */

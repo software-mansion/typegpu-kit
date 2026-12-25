@@ -19,7 +19,7 @@ import * as gltf from '@typegpu/kit/gltf';
 import { meshes } from '@typegpu/kit/geometry';
 import { decoded } from 'typegpu-kit-examples/models.ts';
 import { readFromDisk, white } from 'typegpu-kit-examples/testing';
-import { made, type Fixtures } from './harness.ts';
+import { allocated, type Fixtures } from './harness.ts';
 
 const size = { width: 64, height: 36 };
 const FIRST_INSTANCE = ['indirect-first-instance'];
@@ -93,7 +93,7 @@ export const fixtures: Fixtures = {
         hdr: { format: 'rgba16float', sampled: true },
         depth: { format: 'depth24plus' },
       });
-      made(screen);
+      allocated(screen);
       const pass = passes.create(root, {
         camera: view,
         color: screen.hdr,
@@ -169,7 +169,7 @@ export const fixtures: Fixtures = {
         hdr: { format: 'rgba16float' },
         depth: { format: 'depth24plus' },
       });
-      made(screen);
+      allocated(screen);
       const scene = passes.create(root, {
         color: screen.hdr,
         depth: screen.depth,
@@ -253,7 +253,7 @@ export const fixtures: Fixtures = {
         normal: { format: 'rg16float', sampled: true },
         depth: { format: 'depth32float', sampled: true },
       });
-      made(early);
+      allocated(early);
       return {
         create: () => {
           const occlusion = ao.create(root, {
@@ -281,7 +281,7 @@ export const fixtures: Fixtures = {
         normal: { format: 'rg16float', sampled: true },
         depth: { format: 'depth32float', sampled: true },
       });
-      made(early);
+      allocated(early);
       const pool = meshPool.create(root, { capacity: 1 });
       const things = instances.create(root, pool, { capacity: 1 });
       things.add(pool.add(meshes.box()));

@@ -154,16 +154,17 @@ it('writes motion from last frame’s camera and instances, without the jitter',
   root.destroy();
 });
 
+const left = (vertex: d.Infer<typeof passes.ScreenVertex>) => {
+  'use gpu';
+  return vertex.position.x < SIZE / 2;
+};
+
 it('writes depth alone with the bias, and casts a cut-out into it', async () => {
   const root = await gpuRoot();
   const { biased, map } = targets.create(root, size, {
     biased: { format: 'depth32float' },
     map: { format: 'depth32float' },
   });
-  const left = (vertex: d.Infer<typeof passes.ScreenVertex>) => {
-    'use gpu';
-    return vertex.position.x < SIZE / 2;
-  };
   const shadow = passes.create(root, { depth: biased, bias: { constant: 64 } });
   shadow.add(
     passes.drawing(flat(0.75)),
