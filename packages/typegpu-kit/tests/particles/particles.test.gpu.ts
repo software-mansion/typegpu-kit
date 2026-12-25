@@ -2,6 +2,7 @@ import * as frames from '../../src/frames.ts';
 import * as cameras from '../../src/cameras.ts';
 import * as lists from '../../src/lists.ts';
 import * as passes from '../../src/passes.ts';
+import * as quads from '../../src/render/quads.ts';
 import * as targets from '../../src/targets.ts';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { d, std, type TgpuRoot } from 'typegpu';
@@ -468,7 +469,7 @@ it('draws the particles of a list with a look of their own', async () => {
       'use gpu';
       return sparks.particle(i).kind;
     },
-    draws: [particles.QUAD, particles.QUAD],
+    draws: [quads.STRIP, quads.STRIP],
   });
   const into = passes.create(root, { color: screen.color }).pipe(view.inject());
   into.add(

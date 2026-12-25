@@ -75,7 +75,7 @@ frames.animate(
 
 {/* words: custom particle shader, mesh particles, own particle pipeline */}
 
-`particles.create` makes the pool and its drawing. To draw only some of the particles, or some another way, list them from `sparks.live()` with [`draws: [particles.QUAD]`](/kit/lists/) and draw the group with `particles.sprites(sparks, { draws })`, which takes its own `place` and `shade`.
+`particles.create` makes the pool and its drawing. To draw only some of the particles, or some another way, list them from `sparks.live()` with [`draws: [quads.STRIP]`](/kit/lists/) and draw the group with `particles.sprites(sparks, { draws })`, which takes its own `place` and `shade`.
 
 A drawing of your own reads the pool. This one draws each spark as a small box, from a list with the box as its draw:
 

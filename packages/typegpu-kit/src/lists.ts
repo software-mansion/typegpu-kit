@@ -27,7 +27,7 @@ import * as pipelines from './pipelines.ts';
 import * as rows from './rows.ts';
 import { checkDispatch, checkStorage, type Checked } from './inject.ts';
 
-/** Draws vertices without an index buffer, such as `particles.QUAD`. */
+/** Draws vertices without an index buffer, such as `quads.STRIP`. */
 export interface VertexDraw {
   readonly vertexCount: number;
   readonly firstVertex?: number;

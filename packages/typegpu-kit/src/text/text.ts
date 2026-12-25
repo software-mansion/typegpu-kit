@@ -42,7 +42,7 @@ export const Label = d.struct({
  * This schema holds a glyph pen position, font index plus 1 and label units per em. A glyph
  * index of 0 draws nothing.
  */
-export const Quad = d.struct({ pen: d.vec2f, glyph: d.u32, em: d.f32 });
+export const GlyphSlot = d.struct({ pen: d.vec2f, glyph: d.u32, em: d.f32 });
 
 /** This schema describes a glyph fragment passed to `shade`. */
 export const Fragment = d.struct({
@@ -204,7 +204,7 @@ export interface TextSet extends Disposable {
   readonly capacity: number;
   /** Reports the most glyphs a label draws, from the `length` option. */
   readonly length: number;
-  /** Fills `move`, `setLabel`, `setQuad`, `quadAt` and `erase` with this set, as their defaults do. */
+  /** Fills `move`, `setLabel`, `setGlyph`, `glyphAt` and `erase` with this set, as their defaults do. */
   inject(): Inject;
   /** Moves a label anchor from a kernel. */
   readonly move: (label: number, position: d.v3f) => void;
@@ -214,11 +214,11 @@ export interface TextSet extends Disposable {
    * Sets glyph `k` below `length` from a kernel. `glyph` is the font index plus 1, or 0 to omit it. `pen` and `em` use the units of `place`. If you
    * also use CPU `write`, erase unused glyphs yourself.
    */
-  readonly setQuad: (label: number, k: number, quad: d.Infer<typeof Quad>) => void;
+  readonly setGlyph: (label: number, k: number, slot: d.Infer<typeof GlyphSlot>) => void;
   /**
-   * Reads glyph `k` of a label from a kernel, such as one copying a label `write` laid out into another set. Returns an empty quad outside the set.
+   * Reads glyph `k` of a label from a kernel, such as one copying a label `write` laid out into another set. Returns an empty slot outside the set.
    */
-  readonly quadAt: (label: number, k: number) => d.Infer<typeof Quad>;
+  readonly glyphAt: (label: number, k: number) => d.Infer<typeof GlyphSlot>;
   /** Erases every glyph in a label from a kernel, as `write(label, '')` does on the CPU. */
   readonly erase: (label: number) => void;
   /**
@@ -226,8 +226,8 @@ export interface TextSet extends Disposable {
    * upload selected fields, or `move` and `setLabel` to write from a kernel.
    */
   readonly labels: TgpuBuffer<d.WgslArray<typeof Label>> & StorageFlag;
-  /** Holds `length` quads per label in label order. `write` and `setQuad` fill them. */
-  readonly quads: TgpuBuffer<d.WgslArray<typeof Quad>> & StorageFlag;
+  /** Holds `length` glyph slots per label in label order. `write` and `setGlyph` fill them. */
+  readonly glyphs: TgpuBuffer<d.WgslArray<typeof GlyphSlot>> & StorageFlag;
   /**
    * Lays out and uploads only the specified label. Use `write(label, '')` to empty it. Returns
    * the layout, valid until the next `write`. Throws for a label outside the set or an `em` value
@@ -239,7 +239,7 @@ export interface TextSet extends Disposable {
    * writing it.
    */
   readonly drawing: passes.Fillable<d.Infer<typeof Corner>>;
-  /** Destroys the label and quad buffers. */
+  /** Destroys the label and glyph buffers. */
   destroy(): void;
 }
 
@@ -248,12 +248,12 @@ export interface TextSet extends Disposable {
  * glyph quads place it in world or screen space. Throws unless `capacity` and `length` are
  * integers of at least 1.
  *
- * @injects member `move`, `setLabel`, `setQuad`, `quadAt` and `erase`, which write its own
+ * @injects member `move`, `setLabel`, `setGlyph`, `glyphAt` and `erase`, which write its own
  * buffers in any pipeline
- * @binds 3 storage, 1 uniform: the drawing, the quads, the labels and the font's glyphs, and
+ * @binds 3 storage, 1 uniform: the drawing, the glyph slots, the labels and the font's glyphs, and
  * `passes.viewport` with `text.screen` or `text.pinned`
  * @binds 1 storage: `move` or `setLabel`, the labels
- * @binds 1 storage: `setQuad`, `quadAt` or `erase`, the quads
+ * @binds 1 storage: `setGlyph`, `glyphAt` or `erase`, the glyph slots
  * @records `drawing`, added to passes, after the passes that move the labels.
  * @param font the font it draws with, which it borrows
  * @param options.place a `'use gpu'` function; it and `shade` carry the fills of what they read
@@ -276,7 +276,7 @@ export function create(root: TgpuRoot, font: Font, options: Options): TextSet {
   const place = options.place ?? facing;
   const shade = options.shade ?? fill;
 
-  const quadsBuffer = root.createBuffer(d.arrayOf(Quad, capacity * length)).$usage('storage');
+  const slotsBuffer = root.createBuffer(d.arrayOf(GlyphSlot, capacity * length)).$usage('storage');
   const labelsBuffer = root
     .createBuffer(
       d.arrayOf(Label, capacity),
@@ -286,10 +286,10 @@ export function create(root: TgpuRoot, font: Font, options: Options): TextSet {
 
   // Per-set accessors filled with its own buffers, so one kernel can write to several text sets
   const labelRows = byStage(labelsBuffer);
-  const quadRows = byStage(quadsBuffer);
+  const slotRows = byStage(slotsBuffer);
   const labels = tgpu.accessor(d.arrayOf(Label), labelRows);
-  const quads = tgpu.accessor(d.arrayOf(Quad), quadRows);
-  const inject: Inject = (cfg) => cfg.with(labels, labelRows).with(quads, quadRows);
+  const slots = tgpu.accessor(d.arrayOf(GlyphSlot), slotRows);
+  const inject: Inject = (cfg) => cfg.with(labels, labelRows).with(slots, slotRows);
 
   const move = (label: number, position: d.v3f) => {
     'use gpu';
@@ -303,22 +303,22 @@ export function create(root: TgpuRoot, font: Font, options: Options): TextSet {
     labels.$[label] = Label(value);
   };
 
-  const setQuad = (label: number, k: number, quad: d.Infer<typeof Quad>) => {
+  const setGlyph = (label: number, k: number, slot: d.Infer<typeof GlyphSlot>) => {
     'use gpu';
     if (label >= capacity || k >= length) return;
-    quads.$[d.u32(label) * length + d.u32(k)] = Quad(quad);
+    slots.$[d.u32(label) * length + d.u32(k)] = GlyphSlot(slot);
   };
 
-  const quadAt = (label: number, k: number) => {
+  const glyphAt = (label: number, k: number) => {
     'use gpu';
-    if (label >= capacity || k >= length) return Quad();
-    return Quad(quads.$[d.u32(label) * length + d.u32(k)]);
+    if (label >= capacity || k >= length) return GlyphSlot();
+    return GlyphSlot(slots.$[d.u32(label) * length + d.u32(k)]);
   };
 
   const erase = (label: number) => {
     'use gpu';
     if (label >= capacity) return;
-    for (let k = d.u32(0); k < length; k++) quads.$[d.u32(label) * length + k] = Quad();
+    for (let k = d.u32(0); k < length; k++) slots.$[d.u32(label) * length + k] = GlyphSlot();
   };
 
   const glyphs = font.glyphs.as('readonly');
@@ -333,8 +333,8 @@ export function create(root: TgpuRoot, font: Font, options: Options): TextSet {
     'use gpu';
     const label = std.intdiv(instanceIndex, d.u32(length));
     const k = instanceIndex - label * length;
-    const quad = quads.$[instanceIndex];
-    if (quad.glyph === 0) {
+    const slot = slots.$[instanceIndex];
+    if (slot.glyph === 0) {
       // Collapse all corners beyond the far plane to produce no fragments
       return Corner({
         position: d.vec4f(0, 0, 2, 1),
@@ -348,16 +348,16 @@ export function create(root: TgpuRoot, font: Font, options: Options): TextSet {
     }
 
     // Order the strip bottom-left, bottom-right, top-left, top-right
-    const glyph = glyphs.$[quad.glyph - 1];
+    const glyph = glyphs.$[slot.glyph - 1];
     const corner = d.vec2f(d.f32(vertexIndex & 1), d.f32(vertexIndex >>> 1));
-    const offset = quad.pen + std.mix(glyph.plane.xy, glyph.plane.zw, corner) * quad.em;
+    const offset = slot.pen + std.mix(glyph.plane.xy, glyph.plane.zw, corner) * slot.em;
     const uv = d.vec2f(
       std.mix(glyph.uv.x, glyph.uv.z, corner.x),
       std.mix(glyph.uv.w, glyph.uv.y, corner.y),
     );
 
     const row = labels.$[label];
-    const placed = Placed({ label, glyph: k, pen: quad.pen, em: quad.em });
+    const placed = Placed({ label, glyph: k, pen: slot.pen, em: slot.em });
     return Corner({
       position: place(row.position, offset, placed),
       uv,
@@ -365,7 +365,7 @@ export function create(root: TgpuRoot, font: Font, options: Options): TextSet {
       color: row.color,
       label,
       glyph: k,
-      local: offset / quad.em,
+      local: offset / slot.em,
     });
   };
 
@@ -427,7 +427,7 @@ export function create(root: TgpuRoot, font: Font, options: Options): TextSet {
   };
 
   const queue = root.device.queue;
-  const quadsGpu = root.unwrap(quadsBuffer);
+  const slotsGpu = root.unwrap(slotsBuffer);
   const laid = typeset.create(length);
   const staging = new ArrayBuffer(length * 16);
   const floats = new Float32Array(staging);
@@ -435,7 +435,7 @@ export function create(root: TgpuRoot, font: Font, options: Options): TextSet {
   const held = new Uint32Array(capacity);
 
   const destroy = () => {
-    quadsBuffer.destroy();
+    slotsBuffer.destroy();
     labelsBuffer.destroy();
   };
   return {
@@ -446,11 +446,11 @@ export function create(root: TgpuRoot, font: Font, options: Options): TextSet {
 
     move,
     setLabel,
-    setQuad,
-    quadAt,
+    setGlyph,
+    glyphAt,
     erase,
     labels: labelsBuffer,
-    quads: quadsBuffer,
+    glyphs: slotsBuffer,
 
     write(label, text, layoutOptions) {
       if (!Number.isInteger(label) || label < 0 || label >= capacity) {
@@ -472,7 +472,7 @@ export function create(root: TgpuRoot, font: Font, options: Options): TextSet {
       words.fill(0, placed * 4, written * 4);
       held[label] = placed;
 
-      if (written > 0) queue.writeBuffer(quadsGpu, label * length * 16, staging, 0, written * 16);
+      if (written > 0) queue.writeBuffer(slotsGpu, label * length * 16, staging, 0, written * 16);
       return laid;
     },
 

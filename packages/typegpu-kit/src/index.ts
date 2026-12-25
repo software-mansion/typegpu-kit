@@ -129,6 +129,7 @@ export * as lighting from './render/lighting.ts';
 export * as lines from './render/lines.ts';
 export * as materials from './render/materials.ts';
 export * as meshPool from './render/meshPool.ts';
+export * as quads from './render/quads.ts';
 export * as ao from './render/ao.ts';
 export * as shading from './render/shading.ts';
 export * as skies from './render/skies.ts';

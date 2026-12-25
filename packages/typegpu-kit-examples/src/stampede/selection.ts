@@ -117,7 +117,7 @@ export function createLabel(root: TgpuRoot, options: LabelOptions) {
       return;
     }
     for (let k = d.u32(0); k < LONGEST; k++)
-      label.setQuad(0, k, names.quadAt(member % NAMES.length, k));
+      label.setGlyph(0, k, names.glyphAt(member % NAMES.length, k));
     label.setLabel(
       0,
       text.Label({

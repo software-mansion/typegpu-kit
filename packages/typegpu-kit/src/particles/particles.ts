@@ -7,6 +7,7 @@ import * as pipelines from '../pipelines.ts';
 import * as sorter from '../sorter.ts';
 import { byStage, checkDispatch, checkStorage } from '../inject.ts';
 import * as rows from '../rows.ts';
+import { STRIP } from '../render/quads.ts';
 import { randf } from '@typegpu/noise';
 import {
   d,
@@ -136,9 +137,6 @@ export interface Stream {
   end(): void;
 }
 
-/** Draws one particle, for the `draws` of a list that `sprites` draws. */
-export const QUAD = { vertexCount: 4 } as const satisfies lists.VertexDraw;
-
 /**
  * This schema describes a particle quad corner with clip position, world position, local
  * coordinates and pool slot.
@@ -267,7 +265,7 @@ export interface System extends Disposable {
    * Lists the live particles since the last `compact`, for trails, other drawings and kernels that
    * reuse it.
    */
-  readonly listed: lists.Draws<typeof QUAD>;
+  readonly listed: lists.Draws<typeof STRIP>;
   /** Compiles the spawn, step and compaction pipelines. Calling it is optional. */
   initAsync(compile?: pipelines.Compile): Promise<void>;
   /**
@@ -300,8 +298,8 @@ export type SpriteOptions<S extends Schema = typeof Particle> = Pick<
   Options<S>,
   'camera' | 'blend' | 'place' | 'shade' | 'label'
 > & {
-  /** Draws the particles of a list whose draw is `QUAD`. Default the system's own. */
-  readonly draws?: lists.Draws<typeof QUAD>;
+  /** Draws the particles of a list whose draw is `quads.STRIP`. Default the system's own. */
+  readonly draws?: lists.Draws<typeof STRIP>;
 };
 
 /** A particle system of schema `S`, with the members that read and write its particles. */
@@ -785,7 +783,7 @@ export function create<S extends Schema = typeof Particle>(
     { label: 'particles_step' },
   );
 
-  const shown = lists.create(root, live, { draws: [QUAD] });
+  const shown = lists.create(root, live, { draws: [STRIP] });
   const listed = shown.groups[0];
 
   // Keys the list's entries, then sorts its slots by them in place

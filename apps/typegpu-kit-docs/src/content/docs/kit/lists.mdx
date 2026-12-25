@@ -46,7 +46,7 @@ The vertex shader reads its slot with `cubes.slot(instanceIndex)`. Each group ha
 
 - **Grouping** Group by mesh or pipeline; rows sharing both stay one group and branch on a field, as the platformer's walkers and bats do. Without `group` all live rows are group 0, and a row whose group is `lists.NONE` is left out.
 - **Liveness** Any [source of live rows](/kit/rows/#what-has-live-rows) can be listed, including another list's group. To list some of a table's rows, give an `alive` of your own over its `live()`.
-- **Draws** A group's type carries its draw, so [trails](/kit/trails/) and [`particles.sprites`](/kit/particles/#the-pool) take only a group listed for them, with `trails.drawOf(length)` or `particles.QUAD`.
+- **Draws** A group's type carries its draw, so [trails](/kit/trails/) and [`particles.sprites`](/kit/particles/#the-pool) take only a group listed for them, with `trails.drawOf(length)` or `quads.STRIP`.
 - **Compacting** `compact` visits the rows live as it records, so later rows show next frame. `draw` and `dispatch` throw before a `compact` or `finish`, though a render bundle can record earlier.
 
 </Rules>

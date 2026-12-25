@@ -69,7 +69,7 @@ frames.animate(frames.create(root, (frame) => canvas.record(frame)));
 
 The [solar system](/examples/solar-system/) bends its labels around each planet with a custom `place` and types them on glyph by glyph.
 
-Kernels write glyphs too. `quads` holds `length` `text.Quad` entries per label. `tags.setQuad(label, k, quad)` sets glyph `k`, with `pen` and `em` in `place`'s units and `glyph` the font index plus 1, or 0 to hide (indices and advances from `font.glyphOf` and `font.advance`). `tags.erase(label)` hides a label before a kernel writes fewer glyphs. To show text a kernel picks, `write` each choice into a set you never draw and copy with `setQuad(0, k, bank.quadAt(choice, k))`, as the [stampede](/examples/stampede/) names the horse under the pointer.
+Kernels write glyphs too. `tags.glyphs` holds `length` `text.GlyphSlot` entries per label. `tags.setGlyph(label, k, slot)` sets glyph `k`, with `pen` and `em` in `place`'s units and `glyph` the font index plus 1, or 0 to hide (indices and advances from `font.glyphOf` and `font.advance`). `tags.erase(label)` hides a label before a kernel writes fewer glyphs. To show text a kernel picks, `write` each choice into a set you never draw and copy with `setQuad(0, k, bank.quadAt(choice, k))`, as the [stampede](/examples/stampede/) names the horse under the pointer.
 
 {/* words: label, HUD, font, score, UI */}
 
@@ -260,7 +260,7 @@ const score = text.create(root, sans, {
 });
 ```
 
-A full two-pixel outline needs 25 pixels per em with the shipped bake; wider effects fill the quad with boxes, so bake small text for them with a wider `--pixel-range`. `glyph` and `local` animate labels without rewriting quads, as this typewriter fades in glyphs below a rising count under a vertical gradient:
+A full two-pixel outline needs 25 pixels per em with the shipped bake; wider effects fill the quad with boxes, so bake small text for them with a wider `--pixel-range`. `glyph` and `local` animate labels without rewriting glyphs, as this typewriter fades in glyphs below a rising count under a vertical gradient:
 
 ```ts twoslash
 import { d, std, tgpu } from 'typegpu';
@@ -298,7 +298,7 @@ Text blends `'over'` the scene, or `'add'` for glow or any `GPUBlendState`, and 
 | ------------- | -------------------------------------------------------------------------------------------- |
 | `font.atlas`  | An `rgba8unorm` texture with three sharp-distance channels and one rounded-distance channel. |
 | `font.glyphs` | A storage buffer of each glyph's quad in em and its cell of the atlas, 32 bytes a glyph.     |
-| `quads`       | `capacity * length` entries of 16 bytes each, storing pen, glyph and em in a storage buffer. |
+| `glyphs`      | `capacity * length` entries of 16 bytes each, storing pen, glyph and em in a storage buffer. |
 | `labels`      | A storage buffer of each label's `text.Label`, 32 bytes.                                     |
 
 Text sets can share a font; destroy them before it.

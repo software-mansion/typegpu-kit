@@ -171,7 +171,7 @@ describe('text', () => {
     });
     await warmed(into, swelled);
     expect(recording.log.shaders.at(-1)).toMatch(
-      /Placed\(label, k, \(\*quad\)\.pen, \(\*quad\)\.em\)/,
+      /Placed\(label, k, \(\*slot\)\.pen, \(\*slot\)\.em\)/,
     );
   });
 });
