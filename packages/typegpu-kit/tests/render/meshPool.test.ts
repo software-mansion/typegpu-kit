@@ -298,6 +298,25 @@ describe('meshPool', () => {
     ]);
   });
 
+  it('adds up the room of its items, and refuses a mesh whose vertices or indices do not fit', () => {
+    const room = { meshes: 2, vertices: 10, indices: 20 };
+    expect(meshPool.roomFor([quads({}), quad(), room, room])).toEqual({
+      vertices: 32,
+      indices: 58,
+      capacity: 7,
+    });
+
+    const one = { meshes: [quad()], images: [] };
+    for (const [vertices, indices] of [
+      [100, 11],
+      [7, 100],
+    ]) {
+      const pool = meshPool.create(recordingRoot().root, { vertices, indices, capacity: 3 });
+      pool.add(one);
+      expect(() => pool.add(one)).toThrow('needs 4 vertices and 6 indices');
+    }
+  });
+
   it('samples with the anisotropy it was created with', () => {
     const { root } = recordingRoot();
     const sampler = vi.spyOn(root, 'createSampler');
