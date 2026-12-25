@@ -3,7 +3,6 @@ import * as cameras from '../../src/cameras.ts';
 import * as frames from '../../src/frames.ts';
 import * as passes from '../../src/passes.ts';
 import * as targets from '../../src/targets.ts';
-import { type Drawn } from '../../src/passes.ts';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { meshes } from '@typegpu/kit/geometry';
 import { d, type TgpuRoot } from 'typegpu';
@@ -26,11 +25,7 @@ function described(root: TgpuRoot, view: cameras.View) {
     { width: SIZE, height: SIZE },
     { color: { format: 'rgba8unorm' }, depth: { format: 'depth24plus' } },
   );
-  screen.fit();
-  return {
-    screen,
-    into: passes.create(root, { color: screen.color, depth: screen.depth }).pipe(view.inject()),
-  };
+  return { screen, into: passes.create(root, { ...screen, camera: view }) };
 }
 
 /** Draws the casters' shadow and then the renderers into the cleared targets, and reads them. */
@@ -39,18 +34,16 @@ function drawer(
   { screen, into }: ReturnType<typeof described>,
   sets: { flush(): void }[],
   light: lighting.Lighting & { shadow: lighting.Shadow },
-  renderers: Drawn[],
-  casters: Drawn[],
+  renderers: instances.Renderer[],
+  casters: instances.Renderer[],
 ) {
   const { device } = root;
   const color = root.unwrap(screen.color.output);
 
   const loop = frames.create(root, (frame) => {
     for (const set of sets) set.flush();
-    light.shadow.record(frame.encoder, casters);
-    const pass = into.begin(frame);
-    for (const renderer of renderers) renderer.draw(pass);
-    pass.end();
+    light.shadow.record(frame.encoder, { drawings: casters });
+    into.record(frame, { drawings: renderers });
   });
 
   return async () => {
@@ -132,35 +125,15 @@ async function scene(features: GPUFeatureName[], sampling: impostors.Sampling) {
 
   const drawn = described(root, view);
   const sets = [floor, solid, cards];
-  const renderers = [
-    floor.renderer().pipe(light.inject()),
-    solid.renderer().pipe(light.inject()),
-    cards.renderer().pipe(light.inject()).pipe(atlas.inject(sampling)),
-  ];
-  const [grounds, asMeshes, asCards] = renderers.map((renderer) => drawn.into.add(renderer));
-  const [groundsCast, meshesCast, cardsCast] = renderers.map((renderer) =>
-    light.shadow.add(renderer),
-  );
+  const grounds = floor.renderer({ fills: [light] });
+  const asMeshes = solid.renderer({ fills: [light] });
+  const asCards = cards.renderer({ fills: [light, atlas.inject(sampling)] });
 
   return {
     root,
-    meshesSeen: drawer(
-      root,
-      drawn,
-      sets,
-      light,
-      [grounds!, asMeshes!],
-      [groundsCast!, meshesCast!],
-    ),
-    cardsSeen: drawer(root, drawn, sets, light, [grounds!, asCards!], [groundsCast!, cardsCast!]),
-    meshesUnderCards: drawer(
-      root,
-      drawn,
-      sets,
-      light,
-      [grounds!, asMeshes!],
-      [groundsCast!, cardsCast!],
-    ),
+    meshesSeen: drawer(root, drawn, sets, light, [grounds, asMeshes], [grounds, asMeshes]),
+    cardsSeen: drawer(root, drawn, sets, light, [grounds, asCards], [grounds, asCards]),
+    meshesUnderCards: drawer(root, drawn, sets, light, [grounds, asMeshes], [grounds, asCards]),
   };
 }
 
@@ -277,8 +250,8 @@ it('captures every pose phase beyond the bound mesh’s box, preserving each and
     position: [3, 0, 10],
   });
   const into = described(root, view);
-  const asMesh = into.into.add(solid.renderer().pipe(light.inject()).pipe(figures.inject()));
-  const asCard = into.into.add(cards.renderer().pipe(light.inject()).pipe(atlas.inject('nearest')));
+  const asMesh = solid.renderer({ fills: [light, figures] });
+  const asCard = cards.renderer({ fills: [light, atlas.inject('nearest')] });
   expect(atlas.phases).toBe(posed.length);
   for (const [phase, current] of posed.entries()) {
     solid.write(body, { pose: current });

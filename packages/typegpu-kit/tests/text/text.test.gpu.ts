@@ -76,10 +76,7 @@ async function drawn(root: TgpuRoot, labels: TextSet, pixelRatio = 1) {
   const { screen, into } = intoOf(root, pixelRatio);
   const host = frames.manual();
   const frame = host.begin(root.createCommandEncoder(), 0);
-  const words = into.add(labels.drawing);
-  const pass = into.begin(frame);
-  words.draw(pass);
-  pass.end();
+  into.record(frame, { drawings: [labels.drawing] });
   frame.encoder.submit();
   host.settle(frame, 'submitted');
 

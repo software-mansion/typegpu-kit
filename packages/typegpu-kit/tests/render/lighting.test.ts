@@ -2,6 +2,7 @@ import * as bindings from '../../src/bindings.ts';
 import { Camera } from '../../src/cameras.ts';
 import * as cameras from '../../src/cameras.ts';
 import * as frames from '../../src/frames.ts';
+import { drawing } from '../../src/passes.ts';
 import * as table from '../../src/table.ts';
 import * as grid from '@typegpu/kit/grid';
 import { recordingRoot } from '@typegpu/kit/testing';
@@ -100,7 +101,7 @@ const fitted = (root: TgpuRoot, shadow: Partial<lighting.FittedShadowOptions> = 
   });
   return { eye, light };
 };
-const passes = (events: readonly string[]) =>
+const drawnIn = (events: readonly string[]) =>
   events.filter((event) => event === 'begin-render').length;
 
 const cascadesOf = (floats: Float32Array) =>
@@ -114,14 +115,14 @@ const spotOf = (_slot: number) => ({}) as lighting.Spot;
 
 const Corner = d.struct({ position: d.vec4f });
 /** A caster of one triangle at the origin. */
-const caster = {
+const caster = drawing({
   Vertex: Corner,
   at: (_vertex: number, _instance: number) => {
     'use gpu';
     return Corner({ position: cameras.current.$.viewProjection * d.vec4f(0, 0, 0, 1) });
   },
-  draw: (pipeline: { draw(count: number): void }) => pipeline.draw(3),
-};
+  draw: (pass) => pass.draw(3),
+});
 
 /** The storage and uniform buffers a shader binds beside the kernel's output and camera. */
 const boundBy = (wgsl: string) => [
@@ -152,16 +153,16 @@ const market = (root: TgpuRoot, count = 2, enabled?: () => boolean) => {
     range: 8,
     cone: [...lighting.cone(0.9, 1.2)] as [number, number],
   });
-  const cast = light.pointShadow.add(caster);
+  light.pointShadow.add(caster);
   let options: lighting.PointShadowRecordOptions | undefined;
   const loop = frames.create(root, (frame) => {
     lamps.flush();
-    light.pointShadow.record(frame, cast, options);
+    light.pointShadow.record(frame, options);
   });
   const drawn = (log: { events: string[] }, t: number) =>
-    passes(recorded(log as never, () => loop.run(t)));
+    drawnIn(recorded(log as never, () => loop.run(t)));
   const recordWith = (next: typeof options) => (options = next);
-  return { light, lamps, fire, sign, wide, cast, loop, drawn, recordWith };
+  return { light, lamps, fire, sign, wide, loop, drawn, recordWith };
 };
 
 describe('lighting', () => {
@@ -319,7 +320,7 @@ describe('lighting', () => {
     });
     const shared = bindings.share(root, [light.shadow]);
     shadeOnce(root, light, { before: shared.inject() });
-    const loop = frames.create(root, (frame) => light.shadow.record(frame.encoder, []));
+    const loop = frames.create(root, (frame) => light.shadow.record(frame.encoder));
     const compiled = log.pipelines;
     const group = shared.group();
     loop.run(0);
@@ -352,7 +353,7 @@ describe('lighting', () => {
     shadeOnce(root, light);
     const compiled = log.pipelines;
     const { textures } = log;
-    const loop = frames.create(root, (frame) => light.shadow.record(frame.encoder, []));
+    const loop = frames.create(root, (frame) => light.shadow.record(frame.encoder));
     const writes = log.writes.length;
     on = false;
     loop.run(0);
@@ -362,7 +363,7 @@ describe('lighting', () => {
     on = true;
     loop.run(2);
     expect(light.shadow.enabled).toBe(true);
-    expect(passes(log.events)).toBe(1);
+    expect(drawnIn(log.events)).toBe(1);
     expect([log.pipelines, log.textures]).toEqual([compiled, textures]);
     // Each change writes the shading's light space alone
     expect(log.writes.slice(writes).map(({ size }) => size)).toEqual([SUN, SUN]);
@@ -373,10 +374,10 @@ describe('lighting', () => {
       const { root, log } = recordingRoot();
       const built = (light: lighting.Shadowed) => {
         const from = log.pipelines;
-        const cast = light.shadow.add(caster);
-        const loop = frames.create(root, (frame) => light.shadow.record(frame, cast));
+        light.shadow.add(caster);
+        const loop = frames.create(root, (frame) => light.shadow.record(frame));
         loop.run(0);
-        const drawn = passes(recorded(log, () => loop.run(1)));
+        const drawn = drawnIn(recorded(log, () => loop.run(1)));
         return { pipelines: log.pipelines - from, drawn };
       };
       const single = built(lighting.create(root, { shadow: {} }));
@@ -394,7 +395,7 @@ describe('lighting', () => {
     it('writes nothing for a still eye, fits again as it turns or reaches further, creating nothing', () => {
       const { root, log, bytes } = recordingRoot();
       const { eye, light } = fitted(root);
-      const loop = frames.create(root, (frame) => light.shadow.record(frame, []));
+      const loop = frames.create(root, (frame) => light.shadow.record(frame));
       const sun = () => floatsOf(bytes(log.writes.findLast(({ size }) => size === SUN)!.buffer));
       loop.run(0);
       const counts = log.counts();
@@ -433,9 +434,9 @@ describe('lighting', () => {
       const { eye, light } = fitted(root, { enabled: () => on });
       let picked = -1;
       const loop = frames.create(root, (frame) =>
-        light.shadow.record(frame, [], { redraw: (cascade) => cascade === picked }),
+        light.shadow.record(frame, { redraw: (cascade) => cascade === picked }),
       );
-      const drawn = (t: number) => passes(recorded(log, () => loop.run(t)));
+      const drawn = (t: number) => drawnIn(recorded(log, () => loop.run(t)));
       expect(drawn(0)).toBe(3); // nothing drawn yet
       expect(drawn(1)).toBe(0);
       picked = 2;
@@ -459,10 +460,10 @@ describe('lighting', () => {
     const still = { redraw: () => false };
     let dropped = false;
     const loop = frames.create(root, (frame) => {
-      light.shadow.record(frame, [], still);
+      light.shadow.record(frame, still);
       if (dropped) throw new Error('dropped');
     });
-    const drawn = (record: () => void) => passes(recorded(log, record));
+    const drawn = (record: () => void) => drawnIn(recorded(log, record));
     dropped = true;
     expect(drawn(() => expect(() => loop.run(0)).toThrow('dropped'))).toBe(1);
     dropped = false;
@@ -470,8 +471,8 @@ describe('lighting', () => {
     expect(drawn(() => loop.run(2))).toBe(0);
     const encoder = root.createCommandEncoder();
     light.shadow.aim([1, 1, 0]);
-    expect(drawn(() => light.shadow.record(encoder, [], still))).toBe(1);
-    expect(drawn(() => light.shadow.record(encoder, [], still))).toBe(1);
+    expect(drawn(() => light.shadow.record(encoder, still))).toBe(1);
+    expect(drawn(() => light.shadow.record(encoder, still))).toBe(1);
     // Back where the last submitted frame drew, over a layer the encoder overwrote, which may
     // still submit after any frame that draws it again
     light.shadow.aim([0.4, 1, 0.3]);

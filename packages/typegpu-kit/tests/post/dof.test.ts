@@ -21,6 +21,7 @@ function setup(options: { autofocus?: boolean; radius?: dof.Radius; rings?: 2 | 
   });
   early.fit();
   const view = cameras.orbit(root, { size, target: [0, 0, 0], distance: 6 });
+  void [screen.hdr.output, early.depth.output];
   const before = recording.log.alive({ uniforms: false });
   const blur = dof.create(root, {
     camera: view,

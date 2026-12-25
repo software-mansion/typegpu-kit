@@ -112,12 +112,7 @@ describe('impostors', () => {
 
     const shaders = log.shaders.length;
     for (const sampling of ['nearest', 'blended', 'parallax'] as const) {
-      await compiled(
-        root,
-        view,
-        light,
-        cards.renderer().pipe(light.inject()).pipe(atlas.inject(sampling)),
-      );
+      await compiled(root, view, light, cards.renderer({ fills: [light, atlas.inject(sampling)] }));
     }
     const fragments = log.shaders.slice(shaders).filter((code) => code.includes('@fragment'));
     expect(fragments).toHaveLength(3);

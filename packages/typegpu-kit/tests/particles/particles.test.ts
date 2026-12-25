@@ -163,6 +163,7 @@ describe('particles', () => {
       },
     );
     screen.fit();
+    const { output: next } = screen.other;
     let behind = screen.depth.output;
     const depth = {
       get output() {
@@ -176,8 +177,12 @@ describe('particles', () => {
       blend: 'over',
       soft: { depth },
     });
-    const scene = passes.create(root, { color: screen.hdr, depthTest: screen.depth });
-    const drawn = [scene.add(sparks.drawing), scene.add(smoke.drawing)];
+    const scene = passes.create(root, {
+      color: screen.hdr,
+      depth: screen.depth,
+      depthReadOnly: true,
+    });
+    scene.add(sparks.drawing, smoke.drawing);
     const frame = () => {
       smoke.burst({ count: 4, position: [0, 0, 0] });
       const encoder = root.createCommandEncoder();
@@ -189,7 +194,7 @@ describe('particles', () => {
       sparks.compact(compute, 0);
       smoke.compact(compute, 0);
       compute.end();
-      scene.record(encoder, drawn);
+      scene.record(encoder);
       encoder.submit();
       host.settle(batch, 'submitted');
     };
@@ -202,7 +207,7 @@ describe('particles', () => {
     frame();
     expect(recording.log.counts()).toEqual(steady);
 
-    behind = screen.other.output;
+    behind = next;
     frame();
     expect(recording.log.counts()).toEqual({
       ...steady,

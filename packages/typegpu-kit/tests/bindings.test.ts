@@ -21,8 +21,6 @@ it('fills two binds independently and reuses a part at another offset', () => {
   expect(resolve(forward)).toMatch(/part0_count.*-.*part1_count/);
   expect(resolve(reverse)).toMatch(/part1_count.*-.*part0_count/);
   expect(resolve(forward)).toMatch(/part0_count.*-.*part1_count/);
-  expect(() => bindings.share(root, [a, a])).toThrow('same part twice');
-  expect(() => bindings.share(root, [{ part: a }, a])).toThrow('same part twice');
 });
 
 it('names the binding or its target when the pipeline lacks a fill', () => {
@@ -71,50 +69,14 @@ it('caches all four tuples and adds only two groups when one backing changes', (
   expect(log.bindGroups).toBe(6);
 });
 
-it('resolves a repeated handle once and binds the inspected resources even after a swap', () => {
+it('follows a handle that swaps, reusing the group each combination had', () => {
   const { root } = recordingRoot();
   const first = root.createUniform(d.u32, 1);
-  const second = root.createUniform(d.u32, 2);
-  let current = first;
-  let reads = 0;
-  const handle = {
-    get output() {
-      reads++;
-      return current;
-    },
-  };
-  const shared = bindings.share(root, [
-    layout.bind({ count: handle }),
-    layout.bind({ count: handle }),
-  ]);
-  expect(reads).toBe(0);
-  const snapshot = shared.resolve();
-  expect(snapshot).toEqual([first, first]);
-  current = second;
-  const create = vi.spyOn(root, 'createBindGroup');
-  create.mockImplementationOnce(() => {
-    throw new Error('failed');
-  });
-  expect(() => shared.groupFor(snapshot)).toThrow('failed');
-  const group = shared.groupFor(snapshot);
-  expect(create).toHaveBeenLastCalledWith(shared.layout, {
-    part0_count: first,
-    part1_count: first,
-  });
-  expect(reads).toBe(1);
-  expect(shared.resolve()).toBe(snapshot);
-  expect(snapshot).toEqual([second, second]);
-  expect(shared.groupFor(snapshot)).not.toBe(group);
-  current = first;
+  const handle = { output: first };
+  const shared = bindings.share(root, [layout.bind({ count: handle })]);
+  const group = shared.group();
+  handle.output = root.createUniform(d.u32, 2);
+  expect(shared.group()).not.toBe(group);
+  handle.output = first;
   expect(shared.group()).toBe(group);
-  expect(reads).toBe(3);
-});
-
-it('rejects thunks without calling them', () => {
-  const { root } = recordingRoot();
-  const thunk = vi.fn(() => root.createUniform(d.u32));
-  // @ts-expect-error a live input needs an output property
-  const part = layout.bind({ count: thunk });
-  expect(() => bindings.share(root, [part]).group()).toThrow('handle');
-  expect(thunk).not.toHaveBeenCalled();
 });

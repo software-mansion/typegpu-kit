@@ -26,13 +26,11 @@ function setup() {
     length: 8,
     place: text.screen,
   });
-  const drawn = into.add(labels.drawing);
+  into.add(labels.drawing);
 
   const frame = () => {
     const encoder = root.createCommandEncoder();
-    const pass = into.begin(encoder);
-    drawn.draw(pass);
-    pass.end();
+    into.record(encoder, { drawings: [labels.drawing] });
     encoder.submit();
   };
 

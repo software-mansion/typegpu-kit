@@ -23,16 +23,10 @@ const at = (vertexIndex: number, _instanceIndex: number) => {
   const x = std.mix(span.$.x, span.$.y, d.f32(xs[vertexIndex]));
   return Corner({ position: d.vec4f(x, d.f32(ys[vertexIndex]), 0.5, 1) });
 };
-const pixelOf = (_corner: d.Infer<typeof Corner>) => {
+const white = () => {
   'use gpu';
-  return Corner();
+  return d.vec4f(1);
 };
-const white = passes.output(d.vec4f, {
-  write: () => {
-    'use gpu';
-    return d.vec4f(1);
-  },
-});
 
 const clipX = (pixel: number) => (pixel / SIZE) * 2 - 1;
 
@@ -56,25 +50,24 @@ async function setup() {
   const scene = passes.create(root, {
     color: screen.hdr,
     depth: screen.depth,
-    outputs: { motion: { target: screen.motion, write: taa.motion } },
+    motion: screen.motion,
     jitter: aa.jitter,
   });
   const placed = history.create(root, d.vec2f, { usage: 'uniform' });
-  const rectangle = scene.add({
-    Vertex: Corner,
-    at,
-    pixelOf,
-    color: white,
-    inject: () => (cfg) => cfg.with(span, placed.reading),
-    draw: (pass) => pass.draw(6),
-  });
+  scene.add(
+    passes.drawing({
+      Vertex: Corner,
+      at,
+      pixelOf: white,
+      fills: [(cfg) => cfg.with(span, placed.reading)],
+      draw: (pass) => pass.draw(6),
+    }),
+  );
   await Promise.all([aa.initAsync(), scene.initAsync()]);
 
   const loop = frames.create(root, (frame) => {
     placed.record(frame);
-    const pass = scene.begin(frame.encoder);
-    rectangle.draw(pass);
-    pass.end();
+    scene.record(frame);
     aa.record(frame.encoder);
   });
   const frame = () => loop.run(0);
@@ -123,10 +116,6 @@ const still = (vertexIndex: number, _instanceIndex: number) => {
   const world = d.vec3f(d.f32(xs[vertexIndex]) * 2.5, d.f32(ys[vertexIndex]) * 10, 0);
   return Point({ position: cameras.current.$.viewProjection * d.vec4f(world, 1) });
 };
-const placeless = (_point: d.Infer<typeof Point>) => {
-  'use gpu';
-  return Point();
-};
 
 async function panning(withCamera: boolean, withMotion = true, reversed = false) {
   const root = await gpuRoot();
@@ -147,22 +136,22 @@ async function panning(withCamera: boolean, withMotion = true, reversed = false)
     depth: screen.depth,
     ...(withCamera && { camera: view }),
   });
-  const scene = passes
-    .create(root, {
-      color: screen.hdr,
-      depth: screen.depth,
-      outputs: { motion: { target: screen.motion, write: taa.motion } },
-      jitter: aa.jitter,
-      ...(reversed && { depthClear: 0, depthCompare: 'greater' as const }),
-    })
-    .pipe(view.inject());
-  const rectangle = scene.without(scene.outputs.motion).add({
-    Vertex: Point,
-    at: still,
-    pixelOf: placeless,
-    color: white,
-    draw: (pass) => pass.draw(6),
+  const scene = passes.create(root, {
+    color: screen.hdr,
+    depth: screen.depth,
+    motion: screen.motion,
+    camera: view,
+    jitter: aa.jitter,
   });
+  scene.add(
+    passes.drawing({
+      Vertex: Point,
+      at: still,
+      pixelOf: white,
+      colorOnly: true,
+      draw: (pass) => pass.draw(6),
+    }),
+  );
   await Promise.all([aa.initAsync(), scene.initAsync()]);
 
   // Column-major: a 90° perspective into WebGPU's depth from 0 to 1, near 0.1 and far 100, or
@@ -175,9 +164,7 @@ async function panning(withCamera: boolean, withMotion = true, reversed = false)
     const eye = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -x, 0, -5, 1]);
     view.write(eye, projection);
     const encoder = root.createCommandEncoder();
-    const pass = scene.begin(encoder);
-    rectangle.draw(pass);
-    pass.end();
+    scene.record(encoder);
     aa.record(encoder);
     encoder.submit();
   };
@@ -323,17 +310,18 @@ async function ringsThrough(
     'use gpu';
     return rings(Texel({ position: texel.position, uv: aa.unjitter(texel.uv) }));
   };
-  const drawn = scene.add({
-    Vertex: Texel,
-    at: plate,
-    pixelOf: traced ? trace : rings,
-    color: passes.shaded,
-    draw: (pass) => pass.draw(3),
-  });
+  scene.add(
+    passes.drawing({
+      Vertex: Texel,
+      at: plate,
+      pixelOf: traced ? trace : rings,
+      draw: (pass) => pass.draw(3),
+    }),
+  );
   if (options.frames === 0) aa.enable(false);
   for (let i = 0; i < Math.max(1, options.frames); i++) {
     const encoder = root.createCommandEncoder();
-    scene.record(encoder, drawn);
+    scene.record(encoder);
     aa.record(encoder);
     encoder.submit();
   }

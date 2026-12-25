@@ -292,7 +292,7 @@ describe('splats on recordingRoot', () => {
     });
     const both = splats.group(root, [a, b]);
     expect(both.capacity).toBe(16);
-    const drawn = pass.add(both.drawing);
+    pass.add(both.drawing);
     await pipelines.compile([both, pass]);
     screen.fit();
 
@@ -300,7 +300,7 @@ describe('splats on recordingRoot', () => {
       const compute = frame.encoder.beginComputePass();
       both.sort(compute);
       compute.end();
-      pass.record(frame, [drawn]);
+      pass.record(frame);
     });
     loop.run(0);
     const counts = log.counts();
@@ -336,7 +336,7 @@ describe('splats.stream on recordingRoot', () => {
     const lod = splats.readLod(fixture.meta, fixture.load, { degree: 1, decode: fixture.decode });
     expect([lod.levels, lod.count]).toEqual([2, 192]);
     const streamed = splats.stream(root, lod, { camera: view, capacity: 512, label: 'town' });
-    const drawn = pass.add(streamed.drawing);
+    pass.add(streamed.drawing);
     await pipelines.compile([streamed, pass]);
     screen.fit();
     expect(log.submissions).toBe(0);
@@ -349,7 +349,7 @@ describe('splats.stream on recordingRoot', () => {
       const compute = frame.encoder.beginComputePass();
       streamed.sort(compute);
       compute.end();
-      pass.record(frame, [drawn]);
+      pass.record(frame);
       if (outcome === 'submitted') encoder.submit();
       manual.settle(frame, outcome);
       return changed;

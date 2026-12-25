@@ -692,9 +692,9 @@ const pointOf = (corner: Corner) => {
   return Point({ position: world, normal: bent, view, uv: corner.uv, uv1: corner.uv1 });
 };
 
-const depthOf = (position: d.v3f) => {
+const depthOf = (position: d.v4f) => {
   'use gpu';
-  const clip = cameras.toClip(position);
+  const clip = cameras.toClip(position.xyz);
   return std.saturate(clip.z / clip.w);
 };
 
@@ -1037,10 +1037,10 @@ function shadersOf<I>(
         standard(point, corner.row, colorOf(corner)),
       );
       if (here.coverage < 0.5) std.discard();
-      return d.vec3f(here.point.position);
+      return d.vec4f(here.point.position, 1);
     }
     if (cuts && coverageOf(corner, point) < 0.5) std.discard();
-    return d.vec3f(surfaceAt(corner, point).point.position);
+    return d.vec4f(surfaceAt(corner, point).point.position, 1);
   };
 
   const sphereOf = (row: number) => {

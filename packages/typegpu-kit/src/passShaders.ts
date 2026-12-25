@@ -1,6 +1,6 @@
 import { d, std, tgpu, type TgpuFragmentFn, type TgpuVertexFn } from 'typegpu';
 import * as history from './history.ts';
-import type { PassState, Plan, Shaders, VertexStruct } from './passes.ts';
+import type { PassState, Pixel, Plan, Shaders, VertexStruct } from './passes.ts';
 
 /** One colour attachment, as a drawing's stages write it. */
 export interface Channel {
@@ -56,7 +56,7 @@ const fragmentShell = tgpu.fragmentFn as unknown as Shell<
 >;
 
 /** Builds the stages and state that `createRenderPipeline` takes to draw `shaders` into a pass. */
-export function stagesOf<V extends VertexStruct, P>(
+export function stagesOf<V extends VertexStruct, P extends Pixel>(
   { jitter, bias = {} }: Pick<Plan, 'jitter' | 'bias'>,
   { depthStencil: deep, multisample }: PassState,
   channels: readonly Channel[],

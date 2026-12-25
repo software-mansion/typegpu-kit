@@ -656,9 +656,9 @@ export interface LayeredCamera extends View {
   /** Holds the views, one `Camera` per layer, zeros until written. */
   readonly uniform: TgpuUniform<d.WgslArray<typeof Camera>>;
   /**
-   * Fills `cameras.current` with the view of the layer drawn, read through `passes.layer`. Pipe it into a
-   * description of targets with as many `layers`; a pipeline of a description drawn into another
-   * number of layers throws as it builds. In other pipelines `cameras.current.$` is view 0.
+   * Fills `cameras.current` with the view of the layer drawn, read through `passes.layer`, in a
+   * pass that takes this as its `camera` into targets of as many `layers`. In other pipelines
+   * `cameras.current.$` is view 0.
    */
   inject(): Inject;
   /**
@@ -670,12 +670,12 @@ export interface LayeredCamera extends View {
 }
 
 /**
- * Creates a view for each layer of a description drawn into layers, in one uniform array. It
+ * Creates a view for each layer of a pass into layers, in one uniform array. It
  * keeps no previous views, so `cameras.current.$` reads the current view in code compiled with
  * `history.previously`.
  *
  * @param root the root that owns the uniform
- * @param count the number of layers, the `layers` of the targets the description draws into
+ * @param count the number of layers, the `layers` of the targets the pass draws into
  * @returns views you write
  */
 export function layered(root: TgpuRoot, count: number, options: DepthOptions = {}): LayeredCamera {

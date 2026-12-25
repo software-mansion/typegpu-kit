@@ -6,6 +6,7 @@ import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { d, std, tgpu, type TgpuComputePipeline, type TgpuRoot } from 'typegpu';
 import { expect, it } from 'vitest';
 import { mat4 } from 'wgpu-matrix';
+import * as passes from '../../src/passes.ts';
 import * as lighting from '../../src/render/lighting.ts';
 import * as materials from '../../src/render/materials.ts';
 import * as shading from '../../src/render/shading.ts';
@@ -463,7 +464,7 @@ it('shades from the cascade that holds each point, sharp near the eye and out to
     d.arrayOf(d.f32, 3),
     depths.map((depth) => -depth),
   );
-  const roofs = light.shadow.add({
+  const roofs = passes.drawing({
     Vertex: Corner,
     at: (vertex: number, instance: number) => {
       'use gpu';
@@ -491,7 +492,9 @@ it('shades from the cascade that holds each point, sharp near the eye and out to
     .pipe(light.inject())
     .createComputePipeline({ compute: kernel });
 
-  dispatchOnce(root, probing, probes.length, (frame) => light.shadow.record(frame, roofs));
+  dispatchOnce(root, probing, probes.length, (frame) =>
+    light.shadow.record(frame, { drawings: [roofs] }),
+  );
 
   const read = await output.read();
   expect(read.map((each) => each.x)).toEqual([0, 0, 1, 1, 2, 2]);
@@ -522,7 +525,7 @@ it('shadows an awning from a point light on both sides of where two cube faces m
     d.vec4f(1, 0, 0.4, 0.5),
     d.vec4f(20, 0, 0.2, 0.2),
   ]);
-  const cast = light.pointShadow.add({
+  const cast = passes.drawing({
     Vertex: Corner,
     at: (vertex: number, instance: number) => {
       'use gpu';
@@ -579,7 +582,7 @@ it('shadows an awning from a point light on both sides of where two cube faces m
 
   dispatchOnce(root, probing, probes.length, (frame) => {
     lamps.flush();
-    light.pointShadow.record(frame, cast);
+    light.pointShadow.record(frame, { drawings: [cast] });
   });
 
   // The tile's shadow runs from x = 1.2 to 2.8 and z = -1 to 1 on the awning.

@@ -62,12 +62,12 @@ async function scene(reversed: boolean) {
   letters.labels.patch({ 0: { position: [-3.8, 2.6, 0.8] }, 1: { position: [-3.8, -1.4, 0] } });
   for (const label of [0, 1]) letters.write(label, 'H', { em: 1.2, align: 'left' });
 
-  const drawn = [
-    into.add(things.renderer().pipe(lighting.create(root, { settings: dark }).inject())),
-    into.add(environment.background(blue)),
-    into.add(sparks.drawing),
-    into.add(letters.drawing),
-  ];
+  into.add(
+    things.renderer({ fills: [lighting.create(root, { settings: dark })] }),
+    environment.background(blue),
+    sparks.drawing,
+    letters.drawing,
+  );
   await into.initAsync();
 
   const host = frames.manual();
@@ -79,7 +79,7 @@ async function scene(reversed: boolean) {
   sparks.spawn(compute, frame);
   sparks.compact(compute, 0);
   compute.end();
-  into.record(encoder, drawn);
+  into.record(encoder);
   encoder.submit();
   host.settle(frame, 'submitted');
 

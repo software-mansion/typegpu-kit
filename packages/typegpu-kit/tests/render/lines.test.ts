@@ -1,3 +1,4 @@
+import type { TgpuRenderCommands } from 'typegpu';
 import * as cameras from '../../src/cameras.ts';
 import * as lines from '../../src/render/lines.ts';
 import * as passes from '../../src/passes.ts';
@@ -19,26 +20,19 @@ function setup(options: Partial<lines.Options> = {}) {
     { color: { format: 'rgba16float' }, depth: { format: 'depth24plus' } },
   );
   screen.fit();
-  const into = passes
-    .create(root, { color: screen.color, depth: screen.depth })
-    .pipe(view.inject());
+  const into = passes.create(root, { color: screen.color, depth: screen.depth, camera: view });
   const paths = lines.create(root, { capacity: 3, length: 4, ...options });
-  const drawn = into.add(paths.drawing);
 
   const frame = () => {
     const encoder = root.createCommandEncoder();
-    const pass = into.begin(encoder);
-    drawn.draw(pass);
-    pass.end();
+    into.record(encoder, { drawings: [paths.drawing] });
     encoder.submit();
   };
 
   /** Draws `set` once, which creates its buffers. */
   const drawOnce = (set: lines.Lines) => {
     const encoder = root.createCommandEncoder();
-    const pass = into.begin(encoder);
-    into.add(set.drawing).draw(pass);
-    pass.end();
+    into.record(encoder, { drawings: [set.drawing] });
     encoder.submit();
   };
 
@@ -60,17 +54,17 @@ describe('lines', () => {
   });
 
   it('draws the segments of the shown lines alone, and refuses a count past its capacity', () => {
-    const { paths } = setup({ closed: true });
+    const { paths, into } = setup({ closed: true });
     const draws: number[] = [];
     const pass = {
       drawIndexed: (_indices: number, instances: number) => draws.push(instances),
-    } as unknown as Parameters<typeof paths.drawing.draw>[0];
+      setPipeline: () => {},
+    } as unknown as TgpuRenderCommands;
 
-    paths.drawing.draw(pass);
-    paths.shown = 1;
-    paths.drawing.draw(pass);
-    paths.shown = 0;
-    paths.drawing.draw(pass);
+    for (const shown of [3, 1, 0]) {
+      paths.shown = shown;
+      into.draw(pass, paths.drawing);
+    }
     expect(draws).toEqual([3 * 4, 4]);
     expect(() => (paths.shown = 4)).toThrow('`shown` takes an integer from 0 to the capacity, 3');
   });

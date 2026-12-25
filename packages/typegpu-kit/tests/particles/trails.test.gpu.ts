@@ -32,7 +32,7 @@ const unit = (_point: trails.Sample) => {
   return d.f32(1);
 };
 
-/** A 64 by 64 target per device, and passes that draw into it. */
+/** A 64 by 64 target per device, kept between draws. */
 const targetsOf = new WeakMap<TgpuRoot, ReturnType<typeof described>>();
 const described = (root: TgpuRoot) => {
   const screen = targets.create(
@@ -41,9 +41,9 @@ const described = (root: TgpuRoot) => {
     { color: { format: 'rgba8unorm' } },
   );
   screen.fit();
-  return { screen, into: passes.create(root, { color: screen.color }) };
+  return screen;
 };
-const intoOf = (root: TgpuRoot) => {
+const screenOf = (root: TgpuRoot) => {
   const made = targetsOf.get(root) ?? described(root);
   targetsOf.set(root, made);
   return made;
@@ -51,13 +51,11 @@ const intoOf = (root: TgpuRoot) => {
 
 /** Draws `wakes` alone through `view` into a cleared 64 by 64 target and reads it back. */
 async function drawn(root: TgpuRoot, wakes: trails.Ribbon, view: cameras.View) {
-  const { screen, into } = intoOf(root);
-  const seen = into.pipe(view.inject());
+  const screen = screenOf(root);
+  const into = passes.create(root, { color: screen.color, camera: view });
   const encoder = root.createCommandEncoder();
-  const ribbons = seen.add(wakes.drawing);
-  const pass = seen.begin(encoder);
-  ribbons.draw(pass);
-  pass.end();
+  into.add(wakes.drawing);
+  into.record(encoder);
   encoder.submit();
 
   const pixels = await readPixels(root, root.unwrap(screen.color.output));

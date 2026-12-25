@@ -45,7 +45,8 @@ export type VertexStruct = d.WgslStruct<{ position: d.Vec4f }>;
 export type ColorFormat = Exclude<GPUTextureFormat, DepthFormat>;
 /** Formats a depth attachment can have. */
 export type DepthFormat = Extract<GPUTextureFormat, `depth${string}` | 'stencil8'>;
-export type Screen = Pick<Surface, 'format' | 'view'> & SizeSource;
+export type Screen = Pick<Surface, 'format' | 'view'> &
+  SizeSource & { readonly output?: undefined };
 export type ColorTarget = Attachable<ColorFormat>;
 export type DepthTarget = Attachable<DepthFormat>;
 export type ClearColor = readonly [number, number, number, number];
@@ -87,7 +88,7 @@ export interface Plan<O extends Outputs = Outputs> {
    */
   readonly motion?: ColorTarget;
   /** Sets further targets by name. Default none. */
-  readonly outputs?: O;
+  readonly outputs?: O & { readonly [K in 'color' | 'motion']?: never };
   /** Fills the camera, and sets `reversed` from it. Default none. */
   readonly camera?: View;
   /**
@@ -119,8 +120,11 @@ export interface Plan<O extends Outputs = Outputs> {
   readonly label?: string;
 }
 
+/** What a drawing leaves at a pixel: its colour, or a struct with that and what `depthOf` reads. */
+export type Pixel = d.v4f | { readonly color: d.v4f };
+
 /** Describes the pipeline of a drawing, whose stages the pass writes. */
-export interface Shaders<V extends VertexStruct = VertexStruct, P = unknown> {
+export interface Shaders<V extends VertexStruct = VertexStruct, P extends Pixel = Pixel> {
   /** Labels the pipeline in captures. Default none. */
   readonly label?: string;
   /** Holds a vertex: its `position` in clip space, and what it carries to pixels. */
@@ -178,10 +182,10 @@ export interface Shaders<V extends VertexStruct = VertexStruct, P = unknown> {
 }
 
 /** Describes a drawing with one pipeline, for `passes.drawing`. */
-export interface DrawingOptions<V extends VertexStruct = VertexStruct, P = unknown> extends Shaders<
-  V,
-  P
-> {
+export interface DrawingOptions<
+  V extends VertexStruct = VertexStruct,
+  P extends Pixel = Pixel,
+> extends Shaders<V, P> {
   /** Binds these indices to the pipeline. Default none. */
   readonly indices?: TgpuBuffer<d.BaseData> & IndexFlag;
   /** Records the draw. The pass has set the pipeline. */
@@ -240,7 +244,7 @@ export interface Pass<O extends Outputs = Outputs> extends Injectable, Disposabl
   /** Fills the camera and the pass's `fills` for a pipeline or kernel of your own. */
   inject(): Inject;
   /** Builds a pipeline that writes the pass's targets. Drawings with several call it for each. */
-  pipeline<V extends VertexStruct, P>(shaders: Shaders<V, P>): TgpuRenderPipeline;
+  pipeline<V extends VertexStruct, P extends Pixel>(shaders: Shaders<V, P>): TgpuRenderPipeline;
   /**
    * Builds drawings for this pass, which `record` draws in the order added. Each is built once,
    * and one that `record` or `draw` meets first is built there, which holds the frame until it
@@ -269,7 +273,7 @@ export interface Pass<O extends Outputs = Outputs> extends Injectable, Disposabl
  *
  * @returns a drawing to `add` to passes
  */
-export function drawing<V extends VertexStruct, P, const C extends boolean = false>(
+export function drawing<V extends VertexStruct, P extends Pixel, const C extends boolean = false>(
   options: DrawingOptions<V, P> & { readonly colorOnly?: C },
 ): Drawing<C extends true ? never : d.Infer<V>> {
   return (pass) => {

@@ -16,6 +16,7 @@ import {
   type IndirectFlag,
   type TgpuBuffer,
   type TgpuRenderPass,
+  type TgpuRenderCommands,
   type TgpuRoot,
 } from 'typegpu';
 import { expect, it } from 'vitest';
@@ -62,7 +63,7 @@ function orthographic(
   return { uniform, inject: () => (cfg) => cfg.with(cameras.current, uniform) };
 }
 
-/** A colour target and depth per device, and passes that draw into them. */
+/** A colour target and depth per device. */
 const described = new WeakMap<TgpuRoot, ReturnType<typeof screenFor>>();
 const screenFor = (root: TgpuRoot) => {
   const screen = targets.create(
@@ -70,21 +71,21 @@ const screenFor = (root: TgpuRoot) => {
     { width: SIZE, height: SIZE },
     { color: { format: 'rgba8unorm' }, depth: { format: 'depth24plus' } },
   );
-  screen.fit();
-  return { screen, into: passes.create(root, { color: screen.color, depth: screen.depth }) };
+  return screen;
 };
 const screenOf = (root: TgpuRoot) => {
   const made = described.get(root) ?? screenFor(root);
   described.set(root, made);
   return made;
 };
-/** Each renderer added to passes into the root's targets, seen through `view`. */
+/** Each renderer, drawing in a pass into the root's targets, seen through `view`. */
 const addedTo = (root: TgpuRoot, view: cameras.View, ...renderers: instances.Renderer[]) => {
-  const { screen } = screenOf(root);
-  const into = passes
-    .create(root, { color: screen.color, depth: screen.depth })
-    .pipe(view.inject());
-  return renderers.map((renderer) => into.add(renderer));
+  const { color, depth } = screenOf(root);
+  const into = passes.create(root, { color, depth, camera: view });
+  into.add(...renderers);
+  return renderers.map((renderer) => ({
+    draw: (pass: TgpuRenderCommands) => into.draw(pass, renderer),
+  }));
 };
 
 type Pixels = (x: number, y: number) => number[];
@@ -101,7 +102,8 @@ function drawer(
   shared?: SharedBindings,
 ) {
   const { device } = root;
-  const { screen, into } = screenOf(root);
+  const screen = screenOf(root);
+  const into = passes.create(root, screen);
   const color = root.unwrap(screen.color.output);
   const loop = frames.create(root, (frame) => {
     for (const set of sets) set.flush();
@@ -148,7 +150,7 @@ const drawOne = (
     addedTo(
       root,
       orthographic(root),
-      renderer ?? things.renderer().pipe(lighting.create(root, { settings: dark }).inject()),
+      renderer ?? things.renderer({ fills: [lighting.create(root, { settings: dark })] }),
     ),
     before,
   );
@@ -214,7 +216,7 @@ it.each([false, true])(
   async (firstInstance) => {
     const root = await gpuRoot({ features: firstInstance ? FIRST_INSTANCE : [] });
     const { things, filled, lit, light } = filledRow(root);
-    const renderer = things.renderer({ cull: true }).pipe(light.inject());
+    const renderer = things.renderer({ cull: true, fills: [light] });
     const [drawn] = addedTo(root, orthographic(root), renderer);
     // The draw records each indirect draw reads, by buffer and byte offset
     const records: [TgpuBuffer<d.AnyWgslData>, number][] = [];
@@ -278,8 +280,8 @@ it('lists a caster inside the fade band exactly once, handing over at the callba
   };
   const light = lighting.create(root, { shadow: { size: 64, extent: 8 } });
   const renderers = [
-    near.renderer({ cull: true, to: handoff, fade: 2, eye: view }).pipe(light.inject()),
-    far.renderer({ cull: true, from: handoff, fade: 2, eye: view }).pipe(light.inject()),
+    near.renderer({ cull: true, to: handoff, fade: 2, eye: view, fills: [light] }),
+    far.renderer({ cull: true, from: handoff, fade: 2, eye: view, fills: [light] }),
   ];
   renderers.forEach((renderer) => light.shadow.add(renderer));
   const cull = async () => {
@@ -455,7 +457,7 @@ it('bends normals by a normal texture, +x along u and +y up the image, as far as
     });
     const things = instances.create(root, pool, { capacity: 1024 });
     things.add(model);
-    const [r] = (await drawOne(root, things, things.renderer().pipe(light.inject()))())(0, 0);
+    const [r] = (await drawOne(root, things, things.renderer({ fills: [light] }))())(0, 0);
     expect(Math.abs(r! - expected), `${towards} × ${sign}, ${normalScale}`).toBeLessThanOrEqual(2);
   }
   root.destroy();
@@ -547,7 +549,7 @@ it.each(FEATURES)(
     const box = pool.add(meshes.box());
     const light = lighting.create(root, { settings: dark });
     const things = instances.create(root, pool, { capacity: 8 });
-    const [drawn] = addedTo(root, orthographic(root), things.renderer().pipe(light.inject()));
+    const [drawn] = addedTo(root, orthographic(root), things.renderer({ fills: [light] }));
 
     // A bundle records the meshes in use, so the ball and the box are added before it; the box's
     // rows start after the ball's.
@@ -590,25 +592,19 @@ it.each([1, 4])('writes normals with no colour and no lighting, at %i samples', 
       depth: { format: 'depth24plus', samples },
     },
   );
-  early.fit();
-  const prepass = passes
-    .create(root, {
-      depth: early.depth,
-      outputs: {
-        drawn: {
-          target: early.drawn,
-          write: ao.normal,
-          ...(samples > 1 && { resolve: early.normal }),
-        },
-      },
-    })
-    .pipe(orthographic(root).inject());
-  const drawn = prepass.add(things.renderer());
+  const prepass = passes.create(root, {
+    depth: early.depth,
+    camera: orthographic(root),
+    outputs: {
+      drawn: { target: early.drawn, ...ao.normal, ...(samples > 1 && { resolve: early.normal }) },
+    },
+  });
+  prepass.add(things.renderer());
   await prepass.initAsync();
   frames
     .create(root, (frame) => {
       things.flush();
-      prepass.record(frame, drawn);
+      prepass.record(frame);
     })
     .run(0);
 
@@ -673,8 +669,8 @@ it.each([
       addedTo(
         root,
         orthographic(root),
-        solid.renderer().pipe(light.inject()),
-        film.renderer(blend).pipe(light.inject()),
+        solid.renderer({ fills: [light] }),
+        film.renderer({ ...blend, fills: [light] }),
       ),
     )();
     expect(at(0, 0.8)).toEqual([...[...behind].map((c) => c * 255), 255]);
@@ -700,11 +696,9 @@ it('shadows what is behind a caster from the sun, inside the square it follows',
   // from -0.5 to 0.5.
   const things = instances.create(root, pool, { capacity: 1024 });
   wallAndBox(things, pool.add(meshes.box()));
-  const renderer = things.renderer().pipe(light.inject());
-  const cast = light.shadow.add(renderer);
-  const draw = drawOne(root, things, renderer, (frame) =>
-    light.shadow.record(frame.encoder, [cast]),
-  );
+  const renderer = things.renderer({ fills: [light] });
+  light.shadow.add(renderer);
+  const draw = drawOne(root, things, renderer, (frame) => light.shadow.record(frame.encoder));
   const shadowed = async () => (await draw())(-1.5, 0)[0] === 0;
 
   let at = await draw();
@@ -744,11 +738,11 @@ it.each(FEATURES)(
     const view = orthographic(root);
     const [plain, culled] = await Promise.all(
       [false, true].map(async (cull) => {
-        const renderer = things.renderer({ cull }).pipe(light.inject());
-        const cast = light.shadow.add(renderer);
+        const renderer = things.renderer({ cull, fills: [light] });
+        light.shadow.add(renderer);
         const draw = drawer(root, [things], addedTo(root, view, renderer), (frame) => {
           if (cull) culling(renderer)(frame);
-          light.shadow.record(frame.encoder, [cast]);
+          light.shadow.record(frame.encoder, { drawings: [renderer] });
         });
         return everyPixel(await draw());
       }),
@@ -848,10 +842,14 @@ it.each([
       .createBuffer(d.arrayOf(d.vec3f, 2), [d.vec3f(-1.2, 0, 0), d.vec3f(1.2, 0, 0)])
       .$usage('storage');
     const markers = instances.create(root, pool, { kind: Marker, capacity: 4 });
-    const renderer = markers
-      .renderer({ shade: unlit, cull })
-      .pipe(lighting.create(root, { settings: dark }).inject())
-      .pipe((cfg) => cfg.with(spots, where.as('readonly')));
+    const renderer = markers.renderer({
+      shade: unlit,
+      cull,
+      fills: [
+        lighting.create(root, { settings: dark }),
+        (cfg) => cfg.with(spots, where.as('readonly')),
+      ],
+    });
     const draw = drawOne(root, markers, renderer, cull ? culling(renderer) : undefined);
 
     // Their own position fields say the origin; the buffer says where they are.

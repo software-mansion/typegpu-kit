@@ -202,25 +202,21 @@ describe('taa', () => {
       jitter: aa.jitter,
     });
     const Vertex = d.struct({ position: d.vec4f });
-    const drawn = scene.add({
-      draw: (pass) => pass.draw(3),
-      Vertex,
-      at: () => {
-        'use gpu';
-        return Vertex({ position: d.vec4f(0, 0, 0, 1) });
-      },
-      pixelOf: () => {
-        'use gpu';
-        return Vertex();
-      },
-      color: passes.output(d.vec4f, {
-        write: () => {
+    scene.add(
+      passes.drawing({
+        Vertex,
+        at: () => {
+          'use gpu';
+          return Vertex({ position: d.vec4f(0, 0, 0, 1) });
+        },
+        pixelOf: () => {
           'use gpu';
           return d.vec4f(1);
         },
+        draw: (pass) => pass.draw(3),
       }),
-    });
-    scene.record(root.createCommandEncoder(), drawn);
+    );
+    scene.record(root.createCommandEncoder());
     const wgsl = recording.log.shaders.join('\n');
     expect(wgsl).toMatch(/var<uniform> \w+: vec2f/);
 
