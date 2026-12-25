@@ -45,6 +45,8 @@ export { Light, Spot, type Lights } from './shared.ts';
 export { fitSlices } from './shadow.ts';
 export {
   pointShadow,
+  type Lamp,
+  type LampsBySlot,
   type PointShadow,
   type PointShadowOptions,
   type PointShadowRecordOptions,
@@ -294,8 +296,11 @@ export interface PointsOptions {
    * with a function.
    */
   readonly candidates?: Candidates;
-  /** Shadows these lights with what `lighting.pointShadow` made for their table. Default none. */
-  readonly shadow?: PointShadow;
+  /**
+   * Shadows these lights with what `lighting.pointShadow` made for their table, or for a function of
+   * the same slots. Default none.
+   */
+  readonly shadow?: PointShadow | PointShadow<number>;
 }
 
 /** The lights `points` gives, whose functions also take fills of their own with `with` and `pipe`. */
@@ -441,7 +446,7 @@ export function points(
     throw new Error('`lighting.points` requires `count` or `candidates` with a light function.');
   }
   // Shadows find their lights by slot, so another table's would darken the wrong ones
-  if (shadow && 'fields' in source && shadow.lights !== source) {
+  if (shadow && 'fields' in shadow.lights && shadow.lights !== source) {
     throw new Error('`lighting.points`: this `shadow` was made for the lights of another table.');
   }
   // Each source has slots of its own, so its cones and shadows fill its loop alone

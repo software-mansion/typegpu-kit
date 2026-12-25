@@ -609,6 +609,32 @@ describe('lighting', () => {
       expect(log.alive({ uniforms: false })).toEqual([]);
     });
 
+    it("places shadows at a program's own lights as it does at a table's, and frees one that goes", () => {
+      const { root, log, bytes } = recordingRoot();
+      const { shadow, lamps, fire, sign, loop } = market(root);
+      shadow.cast([fire, sign]);
+      loop.run(0);
+      const size = 2 * SHADOW;
+      const last = () => bytes(log.writes.findLast((write) => write.size === size)!.buffer);
+      const fromTable = last().slice();
+      expect([lamps.slotOf(fire), lamps.slotOf(sign)]).toEqual([0, 1]);
+
+      const held: lighting.Lamp[] = [
+        { position: [0, 1, 0], range: 10 },
+        { position: [3, 3, 0], range: 8, aim: [0, -1, 0], cone: lighting.cone(0.3, 0.6) },
+      ];
+      const own = lighting.pointShadow(root, (slot) => held[slot], { count: 2, size: 256 });
+      own.cast([0, 1]);
+      const manual = frames.create(root, (frame) => own.record(frame));
+      manual.run(0);
+      expect(last()).toEqual(fromTable);
+      held.length = 1;
+      manual.run(1);
+      expect(new Uint32Array(last().slice().buffer)[SHADOW / 4 + 96]).toBe(0xffffffff);
+      // A shadow of slots can join any lights that count the same slots
+      lighting.points(lamps, { shadow: own });
+    });
+
     it('casts only from lights the CPU places, as many as it has shadows for', () => {
       const { root } = recordingRoot();
       const movers = table.create(root, lighting.MovingPointLight, { capacity: 4 });
