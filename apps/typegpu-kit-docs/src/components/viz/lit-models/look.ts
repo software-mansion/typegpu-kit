@@ -5,7 +5,6 @@ import {
   lighting,
   passes,
   pipelines,
-  shading,
   taa,
   targets,
   tone,
@@ -30,20 +29,9 @@ export interface LookOptions {
   /** The size of the gaps the occlusion darkens, in world units. */
   readonly crease: number;
   readonly light: Partial<d.InferInput<typeof lighting.Settings>>;
-  /** The stages that run, read every frame. Call `apply` after changing `taa` or `bloom`. */
+  /** The stages that run, read every frame. */
   readonly stages: Stages;
 }
-
-/** How strongly the glow adds to the picture. */
-const GLOW = 0.2;
-
-/** Sky light, dimmed where nearby surfaces hide the sky. */
-const occludedSky = (material: shading.Material, point: shading.Point) => {
-  'use gpu';
-  const open = shading.Material(material);
-  open.occlusion *= ao.at(point.position);
-  return shading.hemisphere(open, point);
-};
 
 /** Cools the shadows and warms the lights after the tone curve. */
 const dusk = (color: d.v3f, _uv: d.v2f) => {
@@ -72,7 +60,6 @@ export function createLook(
     enabled: () => stages.occlusion,
   });
   const light = lighting.create(root, {
-    shading: { ambient: occludedSky },
     shadow: {
       eye: view,
       cascades: 2,
@@ -91,6 +78,7 @@ export function createLook(
     source: screen.hdr,
     depth: screen.depth,
     camera: view,
+    enabled: () => stages.taa,
   });
   const scene = passes
     .create(root, {
@@ -101,8 +89,14 @@ export function createLook(
       shared: [occlusion],
     })
     .beneath(light.inject());
-  const glow = bloom.create(root, { source: aa });
-  const final = finish.create(root, { format: surface.format, source: aa, glow, grade: dusk });
+  const glow = bloom.create(root, { source: aa, enabled: () => stages.bloom });
+  const final = finish.create(root, {
+    format: surface.format,
+    source: aa,
+    glow,
+    grade: dusk,
+    settings: { glowIntensity: 0.2 },
+  });
 
   const shapes: passes.Drawn[] = [];
   const casters: passes.Drawn[] = [];
@@ -118,12 +112,6 @@ export function createLook(
       drawn.push(scene.add(renderer));
     },
 
-    /** Applies `stages` to TAA and the final pass, which keep their own state. */
-    apply() {
-      aa.enable(stages.taa);
-      final.settings.patch({ glowIntensity: stages.bloom ? GLOW : 0 });
-    },
-
     initAsync: () => pipelines.compile([prepass, occlusion, light, scene, aa, glow, final]),
 
     record(frame: Frame) {
@@ -134,7 +122,7 @@ export function createLook(
       occlusion.record(frame); // reads the prepass
       scene.record(frame, drawn); // reads the shadow and the occlusion
       aa.record(frame);
-      if (stages.bloom) glow.record(frame); // reads TAA's picture
+      glow.record(frame); // reads TAA's picture
       final.record(frame, surface.view(frame));
     },
 

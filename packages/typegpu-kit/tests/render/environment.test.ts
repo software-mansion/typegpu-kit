@@ -101,22 +101,6 @@ describe('environment', () => {
     expect(shaded.match(/var<uniform>/g)).toHaveLength(4);
     expect(shaded.match(/texture_cube<f32>/g)).toHaveLength(1);
     expect(shaded.match(/var<storage/g)).toHaveLength(1);
-
-    // Instance-bound sky.occluded carries the environment fills without extra pipe(sky.inject())
-    const occludedLight = lighting.create(root, {
-      shading: {
-        ambient: (material, point) => {
-          'use gpu';
-          return sky.occluded(material, point, 0.5);
-        },
-      },
-    });
-    root
-      .pipe(view.inject())
-      .pipe(occludedLight.inject())
-      .createComputePipeline({ compute: kernel })
-      .initSync();
-    expect(log.shaders.at(-1)!.match(/texture_cube<f32>/g)).toHaveLength(1);
   });
 
   it('puts the noon sun straight up at the equator on an equinox, and the 6h sun to the east', () => {

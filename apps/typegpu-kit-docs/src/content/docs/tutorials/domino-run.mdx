@@ -1133,7 +1133,7 @@ The second layout is a portrait of 100 columns and 60 rows, 6 100 dominoes with 
 
 The example darkens the sky light under each domino and in the spirals' gaps with [ambient occlusion](/kit/ao/). Without it, the floor under a domino gets as much sky as open floor, and the dominoes seem to hover.
 
-`ao.create` reads single-sample depth, and the scene's depth has four samples per pixel. So the floor and dominoes draw again into `early`, a half-resolution `depth32float` target. The `ambient` hook scales `material.occlusion` by `ao.at`, and a 2.5 cm `radius`, a little under the gap between dominoes, darkens only the creases.
+`ao.create` reads single-sample depth, and the scene's depth has four samples per pixel. So the floor and dominoes draw again into `early`, a half-resolution `depth32float` target. The lighting dims its ambient light wherever a pass shares the occlusion, and a 2.5 cm `radius`, a little under the gap between dominoes, darkens only the creases.
 
 ```ts twoslash title="scene.ts"
 // @filename: ../../packages/typegpu-kit-examples/src/dominoes/scene-tutorial-9.ts
@@ -1141,26 +1141,16 @@ import type { Frame, OrbitCamera, Surface } from '@typegpu/kit';
 import type { TgpuRoot } from 'typegpu';
 import type { Dominoes } from './dominoes.ts';
 import type { createFloor } from './floor.ts';
-import { LIGHT, SHADOW } from './scene.ts';
 declare const root: TgpuRoot, surface: Surface, view: OrbitCamera, frame: Frame;
 declare const floor: ReturnType<typeof createFloor>, dominoes: Dominoes;
 // ---cut---
-import { ao, lighting, passes, shading, targets } from '@typegpu/kit';
+import { ao, passes, targets } from '@typegpu/kit';
 
-const occludedSky = (material: shading.Material, point: shading.Point) => {
-  'use gpu';
-  const open = shading.Material(material);
-  open.occlusion *= ao.at(point.position);
-  return shading.hemisphere(open, point);
-};
-
-// Inside createScene, before the lighting
+// Inside createScene, before the scene pass
 const depth = { format: 'depth32float', scale: 0.5, sampled: true } as const;
 const early = targets.create(root, surface, { depth });
 const prepass = passes.create(root, { depth: early.depth, camera: view });
 const occlusion = ao.create(root, { camera: view, depth: early.depth, settings: { radius: 2.5 } });
-const sky = { ambient: occludedSky };
-const light = lighting.create(root, { settings: LIGHT, shading: sky, shadow: SHADOW });
 const shapes = [prepass.add(floor.renderer()), prepass.add(dominoes.set.renderer())];
 
 // Inside frame, after the shadow pass
@@ -1168,7 +1158,7 @@ prepass.record(frame, shapes);
 occlusion.record(frame);
 ```
 
-- Give the scene pass `shared: [occlusion]`. It binds the occlusion through a shared layout and fills `ao.at`, so pipelines keep working when a resize replaces the texture.
+- Give the scene pass `shared: [occlusion]`. It binds the occlusion through a shared layout and dims the pass's ambient light, so pipelines keep working when a resize replaces the texture.
 - Fit `early` with `screen`, add `prepass` and `occlusion` to `pipelines.compile`, and free `early` and `occlusion` in `destroy()`.
 - The `occlusion` setting [turns it off](/kit/ao/#turning-it-off) through `enabled`, and `view` shows it alone in grey through a second final pass, as in [another target](/kit/finish/#another-target).
 

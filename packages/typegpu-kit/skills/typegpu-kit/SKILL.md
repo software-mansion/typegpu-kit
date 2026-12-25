@@ -29,9 +29,9 @@ Look up each feature here before writing it. Each line names its modules and a f
   - A frame-rate cap, such as a 30/60/max setting: `maxRate` on `frames.animate` or a host; [running the loop](../../docs/kit/frames.md#running-the-loop).
 - Look
   - Many models, finished: shadows, occlusion, TAA and bloom in one file to copy, [look.ts](../../docs/recipes/lit-models/look.ts), which [the finished look](../../docs/recipes/lit-models.md) explains.
-  - Sun shadows: `lighting` with `shadow` or `lighting.sunShadow`, read through `shading`; lamp shadows: `lighting.pointShadow`; [robot-arm](../../docs/examples/robot-arm/).
+  - Sun shadows: `lighting` with `shadow`, read through `shading`; lamp shadows: its `pointShadow`; [robot-arm](../../docs/examples/robot-arm/).
   - A still lamp's shadow layers, kept while no caster near it moves: [`redraw`](../../docs/kit/lighting.md), through `prepare` before culling.
-  - Darker sky light in corners and creases, smooth without TAA (`ao.normal`, `reset()`, `ao.from`): `ao`; [ao](../../docs/kit/ao.md), [robot-arm](../../docs/examples/robot-arm/).
+  - Darker sky light in corners and creases, smooth without TAA (`ao.normal`, `reset()`): `ao`, shared with the lit pass; [ao](../../docs/kit/ao.md), [robot-arm](../../docs/examples/robot-arm/).
   - `ao` under an MSAA scene: it reads a single-sampled depth prepass you draw; [dominoes](../../docs/examples/dominoes/).
   - Smooth edges: `taa`; [survey-model](../../docs/examples/survey-model/).
   - TAA with packed history, a five-tap clamp, sharpening or an HDR ceiling: [choosing the resolve](../../docs/kit/taa.md#choosing-the-resolve).
@@ -42,8 +42,8 @@ Look up each feature here before writing it. Each line names its modules and a f
   - An effect of your own between them: `post.create` with `post.sample` and `post.texel`; [post](../../docs/kit/post.md).
   - What surfaces are made of: `materials`, from colours or a model's textures.
   - Sky, stars, light from the surroundings, pure `environment.sky`: `environment`, `environment.sunShown`; [kinetic](../../docs/examples/kinetic/).
-  - Lamps, headlights, many small lights and custom `lighting.local`: `lighting` points; [night-market](../../docs/examples/night-market/), [dark scenes](../../docs/recipes/dark-scenes.md).
-  - Screens, windows, softboxes and other glowing rectangles, with soft shadows from up to 4: `areaLights` beside `lighting`, on `ao.normal`'s prepass; [area-lights](../../docs/examples/area-lights/).
+  - Lamps, headlights and many small lights: `lighting` points; [night-market](../../docs/examples/night-market/), [dark scenes](../../docs/recipes/dark-scenes.md).
+  - Screens, windows, softboxes and other glowing rectangles, with soft shadows from up to 4: `areaLights` in `lighting`'s `lights`, on `ao.normal`'s prepass; [area-lights](../../docs/examples/area-lights/).
   - Pure GPU shading helpers (`octEncode`, `octDecode`, `reconstructWorldPos`, `ggx`): `shading`; [shading](../../docs/kit/shading.md).
   - A lighting hook for only the renderers that read it: `renderer.pipe((cfg) => cfg.with(shading.fog, fog))`.
   - Depth of field: `dof`, or `dof.gather` folded into `finish.create` via `beforeTone`; [a single final pass](../../docs/kit/dof.md#a-single-final-pass), [hex-isle](../../docs/examples/hex-isle/).

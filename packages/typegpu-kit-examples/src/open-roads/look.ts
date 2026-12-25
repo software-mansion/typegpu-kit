@@ -42,13 +42,6 @@ const GLOW = { day: 0.12, night: 0.34 };
 /** The gaps the occlusion darkens, in tiles. */
 const CREASE = 0.5;
 
-const occludedSky = (material: shading.Material, point: shading.Point) => {
-  'use gpu';
-  const open = shading.Material(material);
-  open.occlusion *= ao.at(point.position);
-  return shading.hemisphere(open, point);
-};
-
 /** Clouds nobody sees, whose shadows drift over the land: how wide, how fast and how dark. */
 const CLOUDS = { scale: 0.021, drift: d.vec2f(0.012, 0.007), shade: 0.5 };
 
@@ -84,7 +77,7 @@ export function createLook(
       ...DAY,
       fogDensity: HAZE,
     },
-    shading: { ambient: occludedSky, sunShadow: softened },
+    shading: { sunShadow: softened },
     shadow: { extent: 128, size: 4096, filter: 9 },
   });
 

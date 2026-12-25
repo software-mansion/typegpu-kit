@@ -51,8 +51,7 @@ async function shaded(
   });
   root
     .pipe(view.inject())
-    .pipe(lighting.create(root, { settings: dark }).inject())
-    .pipe(areas.inject())
+    .pipe(lighting.create(root, { settings: dark, lights: [areas] }).inject())
     .createComputePipeline({ compute: kernel })
     .dispatchWorkgroups(Math.ceil(count / 64));
   return (await output.read()).map(({ x }) => x);
@@ -290,8 +289,7 @@ async function stageOf(options: StageOptions) {
       camera: view,
       shared: [areas.shadow],
     })
-    .beneath(lighting.create(root, { settings: dark }).inject())
-    .beneath(areas.inject());
+    .beneath(lighting.create(root, { settings: dark, lights: [areas] }).inject());
   const cast = areas.shadow.add(things.renderer());
   const first = writing.add(things.renderer());
   const drawn = scene.add(things.renderer());

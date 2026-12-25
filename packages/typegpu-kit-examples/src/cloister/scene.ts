@@ -148,11 +148,11 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   const light = lighting.create(root, {
     settings: DUSK,
     points: { table: lamps },
-    pointShadow: lighting.pointShadow({
+    pointShadow: {
       count: LANTERNS.length,
       filter: 9,
       enabled: () => values.shadows,
-    }),
+    },
   });
   const flames = LANTERNS.map((position) => lamps.add({ position, ...LANTERN }));
   light.pointShadow.cast(flames);

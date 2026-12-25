@@ -2,9 +2,9 @@ import * as pipelines from '../pipelines.ts';
 import * as cameras from '../cameras.ts';
 import * as history from '../history.ts';
 import * as passes from '../passes.ts';
-import * as targets from '../targets.ts';
-import type * as profiler from '../profiler.ts';
-import { memo, passInto } from '../memo.ts';
+import { untimedFrame, type Timed } from '../profiler.ts';
+import * as bindings from '../bindings.ts';
+import { areaOf, fullscreen, passInto, sizeOf } from '../memo.ts';
 import type { Produces } from '../inject.ts';
 import { type Depth, type DepthInput, type RenderedInput, type SizeSource } from '../targets.ts';
 import {
@@ -12,12 +12,11 @@ import {
   d,
   std,
   tgpu,
-  type TgpuBindGroup,
   type TgpuCommandEncoder,
   type TgpuRoot,
   type TgpuUniform,
 } from 'typegpu';
-import { onSettle, encoderOf, type Frame, type Outcome } from '../frames.ts';
+import { encoderOf, type Frame } from '../frames.ts';
 import { fitRegion, within, type FloatTexture, type Rendered, sourceOf } from './post.ts';
 
 export const Settings = /* @__PURE__ */ d.struct({
@@ -104,6 +103,12 @@ export interface Options {
    * alpha of `output`. Default off.
    */
   readonly disocclusion?: number;
+  /**
+   * Turns TAA on or off, read at every `record`. While off, it records nothing, jitters nothing and
+   * `output` is the source, and it starts afresh when back on. Default always on.
+   * @cpu
+   */
+  readonly enabled?: () => boolean;
   /** Sets initial values over `defaults`. Default `defaults`, with blend 0.1 and spread 1. */
   readonly settings?: Partial<d.InferInput<typeof Settings>>;
 }
@@ -136,23 +141,18 @@ export interface Taa extends Rendered, Disposable {
    * region, which is also the region while disabled.
    */
   readonly region: SizeSource;
-  /** Reports whether TAA is on, as the last `enable` set it. */
+  /** Reports whether `record` resolves this frame, from the `enabled` option. */
   readonly enabled: boolean;
-  /**
-   * Enables or disables TAA. When disabled, jitter is zero from the next frame, `record` records
-   * nothing and `output` returns the source. Enabling it again resets history.
-   */
-  enable(on: boolean): void;
   /** Resets history to the current frame, for example after a camera cut. */
   reset(): void;
   /** Compiles the pipeline. The first recording binds its source and histories. Calling it is optional. */
   initAsync(compile?: pipelines.Compile): Promise<void>;
   /**
    * Records the resolve after source and motion passes, then sets jitter for the next frame.
-   * Records nothing while disabled. Optional timer writes measure the resolve. Given a frame, a
-   * resolve that never submits leaves the history as it was.
+   * Records nothing while off. Optional timer writes measure the resolve. A frame that is
+   * discarded gives back the output before it, and the next builds on that.
    */
-  record(target: Frame | TgpuCommandEncoder, options?: profiler.Timed): void;
+  record(target: Frame | TgpuCommandEncoder, options?: Timed): void;
   /** Destroys the history textures and the jitter sequence. */
   destroy(): void;
 }
@@ -231,19 +231,10 @@ const LARGEST = 65504;
 /** The most `reactive` takes away from history, so some always remains. */
 const RESPONSIVE = 0.9;
 
-const layout = /* @__PURE__ */ tgpu.bindGroupLayout({
-  source: { texture: d.texture2d(d.f32) },
-  history: { texture: d.texture2d(d.f32) },
-});
-const movingLayout = /* @__PURE__ */ tgpu.bindGroupLayout({
-  source: { texture: d.texture2d(d.f32) },
-  motion: { texture: d.texture2d(d.f32) },
-  history: { texture: d.texture2d(d.f32) },
-});
-const depthLayout = /* @__PURE__ */ tgpu.bindGroupLayout({
-  depth: { texture: d.textureDepth2d() },
-});
-const reactiveLayout = /* @__PURE__ */ tgpu.bindGroupLayout({
+const sourceLayout = /* @__PURE__ */ bindings.layout({ source: { texture: d.texture2d(d.f32) } });
+const motionLayout = /* @__PURE__ */ bindings.layout({ motion: { texture: d.texture2d(d.f32) } });
+const depthLayout = /* @__PURE__ */ bindings.layout({ depth: { texture: d.textureDepth2d() } });
+const reactiveLayout = /* @__PURE__ */ bindings.layout({
   reactive: { texture: d.texture2d(d.f32) },
 });
 
@@ -312,10 +303,9 @@ type ReactiveInput<T> = T extends 'alpha' | null | undefined ? T : RenderedInput
  *
  * @allocates on resize: targets for the new size and the bind groups of its passes; so does a new
  * source, motion, depth or reactive texture
- * @owns targets, 4 buffers, a sampler, a pipeline, 2 to 4 bind groups: two histories, each frame
- * written into one from the other, the settings, the region and whether to blend, the jitter and
- * its sequence, a group each for the frames that read either history with the source and
- * `motion`, one for `depth` and one for `reactive`
+ * @owns a history with two pictures, 4 buffers, a sampler, a pipeline: each frame drawn into one
+ * picture from the other; the settings, the region and whether to blend, the jitter and its
+ * sequence
  * @requires rg11b10ufloat-renderable option `history: 'rg11b10ufloat'` needs it
  * @binds 1 uniform: `jitter` and `unjitter`, this frame's offset
  * @records `record` after the passes that draw the source and the motion, before what reads
@@ -342,13 +332,12 @@ export function create<S, D, M = undefined, R = undefined>(
   },
 ): Taa;
 export function create(root: TgpuRoot, options: Options): Taa {
-  const { motion: moved, depth, camera: view } = options;
+  const { motion: motionMap, depth, camera: view, enabled = () => true } = options;
   const source = sourceOf(options);
-  const moving = moved !== undefined;
+  const moving = motionMap !== undefined;
   const reprojected = depth !== null && view !== undefined;
   const rejecting = options.disocclusion !== undefined;
   const dilated = depth !== null && (moving || reprojected || rejecting);
-  const pictures = moving ? movingLayout : layout;
   const upscaled = options.size !== undefined;
   const reactive = options.reactive ?? undefined;
   const { sharpen = 0, sanitize = LARGEST, disocclusion = 0 } = options;
@@ -375,29 +364,13 @@ export function create(root: TgpuRoot, options: Options): Taa {
   // The largest values of 11 bits, and of blue's 10
   const limit = packed ? std.min(most, d.vec3f(65024, 65024, 64512)) : most;
 
-  const full: SizeSource = {
-    get width() {
-      return source.output.props.size[0];
-    },
-    get height() {
-      return source.output.props.size[1] ?? 1;
-    },
-  };
-  // The source texture at the last `record`, which history follows without `size`
-  let latest: FloatTexture | undefined;
-  const taken: SizeSource = {
-    get width() {
-      return latest!.props.size[0];
-    },
-    get height() {
-      return latest!.props.size[1] ?? 1;
-    },
-  };
-
-  const screen = targets.create(root, options.size ?? taken, {
-    even: { format, sampled: true },
-    odd: { format, sampled: true },
-  });
+  const full = sizeOf(source);
+  const picture = history.texture(root, options.size ?? full, { format, sampled: true });
+  const size = sizeOf(picture.now);
+  const sources = sourceLayout.bind({ source });
+  const motions = motionMap && motionLayout.bind({ motion: motionMap });
+  const depths = dilated && depth ? depthLayout.bind({ depth }) : undefined;
+  const masks = mask && reactiveLayout.bind({ reactive: mask });
   const offsets = offsetsOf(upscaled ? MOST : COUNT);
   const settings = root.createUniform(Settings, { ...defaults, ...options.settings });
   const state = root.createUniform(State);
@@ -418,12 +391,12 @@ export function create(root: TgpuRoot, options: Options): Taa {
 
   const tap = (x: number, y: number) => {
     'use gpu';
-    return std.textureSampleLevel(pictures.$.history, sampler.$, d.vec2f(x, y), 0).xyz;
+    return std.textureSampleLevel(picture.before.$, sampler.$, d.vec2f(x, y), 0).xyz;
   };
 
   const historyAt = (at: d.v2f) => {
     'use gpu';
-    const size = d.vec2f(std.textureDimensions(pictures.$.history));
+    const whole = d.vec2f(std.textureDimensions(picture.before.$));
     const part = state.$.region;
     const middle = std.floor(at - 0.5) + 0.5;
     const f = at - middle;
@@ -433,9 +406,9 @@ export function create(root: TgpuRoot, options: Options): Taa {
     const w3 = f * f * (f * 0.5 - 0.5);
     const w12 = w1 + w2;
     // History at `size` fills its texture
-    const low = within((middle - 1) / size, upscaled ? size : part, size);
-    const mid = within((middle + w2 / w12) / size, upscaled ? size : part, size);
-    const high = within((middle + 2) / size, upscaled ? size : part, size);
+    const low = within((middle - 1) / whole, upscaled ? whole : part, whole);
+    const mid = within((middle + w2 / w12) / whole, upscaled ? whole : part, whole);
+    const high = within((middle + 2) / whole, upscaled ? whole : part, whole);
 
     // Omit low-weight corner taps and renormalize the remaining weights
     const sum =
@@ -478,7 +451,7 @@ export function create(root: TgpuRoot, options: Options): Taa {
   const gatherAt = (position: d.v2f) => {
     'use gpu';
     const part = state.$.region;
-    const ratio = d.vec2f(std.textureDimensions(pictures.$.history)) / part;
+    const ratio = d.vec2f(std.textureDimensions(picture.before.$)) / part;
     const here = position / ratio;
     gathered.$ = Gathered({
       ratio,
@@ -534,12 +507,12 @@ export function create(root: TgpuRoot, options: Options): Taa {
     let high = d.vec3f(-LARGEST);
     let reaction = d.f32(0);
     let deep = d.f32(1);
-    let depths = d.vec2f(1, 0);
+    let around = d.vec2f(1, 0);
     for (const y of tgpu.unroll(NEAR)) {
       for (const x of tgpu.unroll(NEAR)) {
         if (upscaled || !cross || x === 0 || y === 0) {
           const at = std.clamp(pixel + d.vec2i(x, y), d.vec2i(), last);
-          const texel = std.textureLoad(pictures.$.source, at, 0);
+          const texel = std.textureLoad(sources.$.source, at, 0);
           const rgb = sanitized ? clean(texel.xyz) : texel.xyz;
           const color = toYCoCg(rgb);
           if (x === 0 && y === 0) {
@@ -559,11 +532,11 @@ export function create(root: TgpuRoot, options: Options): Taa {
             high = std.max(high, color);
           }
           if (upscaled) gather(at, color);
-          if (dilated) {
-            const z = std.textureLoad(depthLayout.$.depth, at, 0);
+          if (depths !== undefined) {
+            const z = std.textureLoad(depths.$.depth, at, 0);
             if (rejecting) {
               if (x === 0 && y === 0) deep = z;
-              depths = d.vec2f(std.min(depths.x, z), std.max(depths.y, z));
+              around = d.vec2f(std.min(around.x, z), std.max(around.y, z));
             }
             if (cameras.reversed.$ ? z > nearest : z < nearest) {
               nearest = z;
@@ -585,8 +558,8 @@ export function create(root: TgpuRoot, options: Options): Taa {
     }
 
     let travelled = d.vec2f();
-    if (moving) {
-      travelled = std.textureLoad(movingLayout.$.motion, nearestAt, 0).xy;
+    if (motions !== undefined) {
+      travelled = std.textureLoad(motions.$.motion, nearestAt, 0).xy;
       if (!written(travelled)) {
         travelled = d.vec2f();
         if (reprojected) travelled = cameraMotion(d.vec2f(nearestAt) + 0.5, nearest);
@@ -594,23 +567,23 @@ export function create(root: TgpuRoot, options: Options): Taa {
     } else if (reprojected) {
       travelled = cameraMotion(d.vec2f(nearestAt) + 0.5, nearest);
     }
-    let size = d.vec2f(part);
-    if (upscaled) size = part * gathered.$.ratio;
-    const before = position.xy + travelled * size;
+    let shown = d.vec2f(part);
+    if (upscaled) shown = part * gathered.$.ratio;
+    const before = position.xy + travelled * shown;
     let lost = state.$.valid === 0 || before.x < 0 || before.y < 0;
-    lost = lost || before.x > size.x || before.y > size.y;
+    lost = lost || before.x > shown.x || before.y > shown.y;
     if (rejecting) {
-      // Jitter puts either side of an edge at the centre, so accept any depth between those around
+      // Jitter puts either side of an edge at the centre, so accept any depth between those near
       if (reprojected) {
-        const least = clipBefore(surfaceAt(d.vec2f(pixel) + 0.5, depths.x));
-        const greatest = clipBefore(surfaceAt(d.vec2f(pixel) + 0.5, depths.y));
-        depths = d.vec2f(least.z / least.w, greatest.z / greatest.w);
+        const least = clipBefore(surfaceAt(d.vec2f(pixel) + 0.5, around.x));
+        const greatest = clipBefore(surfaceAt(d.vec2f(pixel) + 0.5, around.y));
+        around = d.vec2f(least.z / least.w, greatest.z / greatest.w);
         lost = lost || least.w <= 0 || greatest.w <= 0;
       }
-      const at = d.vec2i(std.min(before, size - 0.5));
-      const kept = std.textureLoad(pictures.$.history, at, 0).w;
-      lost = lost || kept < std.min(depths.x, depths.y) - disocclusion;
-      lost = lost || kept > std.max(depths.x, depths.y) + disocclusion;
+      const at = d.vec2i(std.min(before, shown - 0.5));
+      const kept = std.textureLoad(picture.before.$, at, 0).w;
+      lost = lost || kept < std.min(around.x, around.y) - disocclusion;
+      lost = lost || kept > std.max(around.x, around.y) + disocclusion;
     }
     if (lost) return d.vec4f(stored(current), deep);
 
@@ -650,7 +623,7 @@ export function create(root: TgpuRoot, options: Options): Taa {
     let now = settings.$.blend / (1 + std.max(current.x, 0));
     let then = (1 - settings.$.blend) / (1 + std.max(previous.x, 0));
     if (upscaled) now *= std.mix(1, std.saturate(gathered.$.weight), held);
-    if (mask !== undefined) reaction = std.textureLoad(reactiveLayout.$.reactive, pixel, 0).x;
+    if (masks !== undefined) reaction = std.textureLoad(masks.$.reactive, pixel, 0).x;
     if (reactive !== undefined) then *= 1 - std.clamp(reaction, 0, RESPONSIVE);
     return d.vec4f(stored((current * now + previous * then) / (now + then)), deep);
   });
@@ -662,100 +635,36 @@ export function create(root: TgpuRoot, options: Options): Taa {
   ) {
     throw new Error('taa: reversed disagrees with camera.reversed.');
   }
-  const viewed = view ? root.pipe(view.inject()) : root;
-  const pipeline = (
-    options.reversed === undefined ? viewed : viewed.with(cameras.reversed, options.reversed)
-  )
-    .createRenderPipeline({
-      vertex: common.fullScreenTriangle,
-      fragment,
-      targets: { format },
-    })
-    .$name('taa');
-
-  // Keep one memo entry per history texture and share the depth group. Store groups on the
-  // pipeline so recording only sets the pipeline on the pass
-  const depthGroup = memo((deep: Depth) =>
-    root.createBindGroup(depthLayout, { depth: deep.createView(d.textureDepth2d()) }),
-  );
-  const reactiveGroup = memo((quick: FloatTexture) =>
-    root.createBindGroup(reactiveLayout, { reactive: quick }),
-  );
-  const pictured = memo(
-    (picture: FloatTexture, motions: FloatTexture | undefined, read: FloatTexture) => {
-      const group = motions
-        ? root.createBindGroup(movingLayout, { source: picture, motion: motions, history: read })
-        : root.createBindGroup(layout, { source: picture, history: read });
-      // Create the groups on the device now, so `initAsync` can bind both histories ahead
-      root.unwrap(group);
-      return group;
-    },
-  );
-  const bound = memo((group: TgpuBindGroup, deep?: Depth, quick?: FloatTexture) => {
-    let held = pipeline.with(group);
-    if (deep) {
-      const deepGroup = depthGroup(deep);
-      root.unwrap(deepGroup);
-      held = held.with(deepGroup);
-    }
-    if (quick) {
-      const quickGroup = reactiveGroup(quick);
-      root.unwrap(quickGroup);
-      held = held.with(quickGroup);
-    }
-    return held;
+  const { reversed } = options;
+  const parts = [sources, motions, picture.before, depths, masks].filter((part) => !!part);
+  const { pipeline, record } = fullscreen(root, parts, (cfg) => {
+    const viewed = view ? cfg.pipe(view.inject()) : cfg;
+    return (reversed === undefined ? viewed : viewed.with(cameras.reversed, reversed))
+      .createRenderPipeline({ vertex: common.fullScreenTriangle, fragment, targets: { format } })
+      .$name('taa');
   });
-  const boundTo = (read: FloatTexture) => {
-    const motionTexture = moved?.output;
-    const deep = dilated ? depth?.output : undefined;
-    const quick = mask?.output;
-    return bound(pictured(latest!, motionTexture, read), deep, quick);
-  };
   const into = passInto();
 
-  let enabled = true;
-  let fresh = true;
-  let parity = 0;
-  let index = 0;
-  // A resolve whose encoder never submits wrote no history, so the next one starts where it did
-  const start = { parity: 0, index: 0, fresh: true };
-  const settle = (outcome: Outcome) => {
-    if (outcome === 'discarded') {
-      parity = start.parity;
-      index = start.index;
-      fresh ||= start.fresh;
-    }
-  };
-  const measured = { width: 0, height: 0, valid: -1, phases: COUNT };
   const fitted = [0, 0];
-
-  const measure = () => {
-    fitRegion(fitted, latest!, source.region);
+  const part = areaOf(fitted);
+  let blends = -1;
+  let jittered = false;
+  /** Starts the frame's picture, writing the region and whether to blend when either changes. */
+  const turn = (target: Frame | TgpuCommandEncoder) => {
+    const moved = fitRegion(fitted, source.output, source.region);
     const [width, height] = fitted;
-    if (width !== measured.width || height !== measured.height) {
+    if (moved) {
       sequence.write(offsets.map(([x, y]) => d.vec2f((x * 2) / width, (y * 2) / height)));
       // History at `size` stays put while the source region changes
-      if (!upscaled) fresh = true;
+      if (!upscaled) picture.reset();
     }
-    if (upscaled) {
-      const area = (screen.width / width) * (screen.height / height);
-      measured.phases = Math.min(MOST, Math.ceil(COUNT * area - 1e-6));
-    }
-
-    const valid = enabled && !fresh ? 1 : 0;
-    if (width !== measured.width || height !== measured.height || valid !== measured.valid) {
-      state.write({ region: d.vec2f(width, height), valid });
-      measured.width = width;
-      measured.height = height;
-      measured.valid = valid;
-    }
-    // After any resize, so a discarded one starts afresh again
-    start.fresh = fresh;
-    fresh = false;
+    const valid = picture.turn(target) ? 1 : 0;
+    if (moved || valid !== blends) state.write({ region: d.vec2f(width, height), valid });
+    blends = valid;
   };
 
   const destroy = () => {
-    screen.destroy();
+    picture.destroy();
     sequence.destroy();
   };
 
@@ -766,65 +675,45 @@ export function create(root: TgpuRoot, options: Options): Taa {
     offset,
 
     get output() {
-      if (!enabled) return source.output;
-      latest = source.output;
-      if (screen.fit()) fresh = true;
-      return parity === 1 ? screen.even.output : screen.odd.output;
+      if (!enabled()) return source.output;
+      picture.fit();
+      return picture.now.output;
     },
 
     get region() {
-      return upscaled && enabled ? screen : (source.region ?? full);
+      return upscaled && enabled() ? size : (source.region ?? full);
     },
 
     get enabled() {
-      return enabled;
+      return enabled();
     },
 
-    enable(on) {
-      if (on === enabled) return;
-      enabled = on;
-      fresh = true;
-      // Once per toggle: the next frames draw without jitter until TAA records again
-      if (!on) offset.write(d.vec2f());
-    },
-
-    reset() {
-      fresh = true;
-    },
+    reset: () => picture.reset(),
 
     initAsync: (compile = pipelines.compile) => compile([pipeline]),
 
     record(target, timing) {
-      if (!enabled) return;
-      start.parity = parity;
-      start.index = index;
-      start.fresh = fresh;
-      onSettle(target, settle);
-
-      latest = source.output;
-      const encoder = encoderOf(target);
-      const timestampWrites = timing?.timestampWrites;
-      if (screen.fit()) fresh = true;
-      measure();
-
-      const reading = parity === 0 ? screen.odd.output : screen.even.output;
-      const writing = parity === 0 ? screen.even.view : screen.odd.view;
-      const pass = encoder.beginRenderPass(into(writing, timestampWrites));
-      if (!upscaled && (measured.width < taken.width || measured.height < taken.height)) {
-        pass.setViewport(0, 0, measured.width, measured.height, 0, 1);
+      if (!enabled()) {
+        // Reaches the queue before this frame's passes, so they draw without jitter too
+        if (jittered) offset.write(d.vec2f());
+        jittered = false;
+        picture.reset();
+        if (timing?.timestampWrites) untimedFrame(target, timing.timestampWrites);
+        return;
       }
-      pass.setPipeline(boundTo(reading));
-      pass.draw(3);
-      pass.end();
-      parity = 1 - parity;
+      turn(target);
+      const encoder = encoderOf(target);
+      record(encoder, into(picture.now.view, timing?.timestampWrites), upscaled ? size : part);
 
-      // Copy the next jitter offset through the encoder to avoid a CPU write each frame
-      index = (index + 1) % measured.phases;
+      // Copy the next jitter offset through the encoder, as this frame's passes read the last
+      const area = (size.width * size.height) / (part.width * part.height);
+      const phases = upscaled ? Math.min(MOST, Math.ceil(COUNT * area - 1e-6)) : COUNT;
+      jittered = true;
       root
         .unwrap(encoder)
         .copyBufferToBuffer(
           root.unwrap(sequence),
-          index * d.sizeOf(d.vec2f),
+          (picture.count % phases) * d.sizeOf(d.vec2f),
           root.unwrap(offset.buffer),
           0,
           d.sizeOf(d.vec2f),

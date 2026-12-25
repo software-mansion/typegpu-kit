@@ -9,10 +9,16 @@ import type { RowId, Table } from '../table.ts';
 import type { Depth, SizeSource } from '../targets.ts';
 import { d, std, tgpu, type TgpuCommandEncoder, type TgpuRoot } from 'typegpu';
 import { mat4 } from 'wgpu-matrix';
-import type { Normal } from './ao.ts';
+import type { Normal } from './screen.ts';
 import type { AreaLight } from './areaLights.ts';
 import { createAreaSmooth } from './areaSmooth.ts';
-import { castingLights, NO_SLOT, type Placing, type ShadowPasses } from './shadow.ts';
+import {
+  createLightShadows,
+  NO_SLOT,
+  type Placing,
+  type Redraw,
+  type ShadowPasses,
+} from './shadowMap.ts';
 
 export interface AreaShadowOptions {
   /** Supplies the camera that drew `depth`, which must keep its previous view. */
@@ -49,16 +55,7 @@ export interface AreaShadowOptions {
 }
 
 /** Chooses the lights that draw this frame, for `prepare` or `record`. */
-export interface AreaShadowPrepareOptions {
-  /**
-   * Chooses which cast lights draw their layers this frame. A light it skips keeps the layers it
-   * drew last, so a still light over still casters can skip until something it sees moves. A
-   * light still draws when it gains a shadow, when its row moves, turns, changes size or range,
-   * and after a frame with `enabled` false. Default every light.
-   * @cpu
-   */
-  readonly redraw?: (light: RowId) => boolean;
-}
+export type AreaShadowPrepareOptions = Redraw<RowId>;
 
 /** Configures one frame's `record`. */
 export interface AreaShadowRecordOptions extends profiler.Timed, AreaShadowPrepareOptions {}
@@ -72,8 +69,6 @@ export interface AreaShadowRecordOptions extends profiler.Timed, AreaShadowPrepa
 export interface AreaShadow extends Omit<ShadowPasses, 'inject'> {
   /** Gives the number of shadows. */
   readonly count: number;
-  /** Gives the width and height of each layer of the map in texels. */
-  readonly size: number;
   /** Holds what shading reads. Share it with the passes that shade. */
   readonly part: AnyPart;
   /**
@@ -170,7 +165,7 @@ export function createAreaShadow(
   options: AreaShadowOptions,
   table: Table<typeof AreaLight>,
 ) {
-  const { count = 1, size = 1024, enabled = () => true } = options;
+  const { count = 1, size = 1024 } = options;
   const faces = options.twoSided ? 2 : 1;
   const maps = faces * PARTS;
   if (![1, 2, 3, 4].includes(count)) {
@@ -225,24 +220,17 @@ export function createAreaShadow(
     return used * PARTS;
   };
 
-  const {
-    uniform,
-    faces: used,
-    layered,
-    handle,
-  } = castingLights(root, {
+  const { uniform, depth, used, handle } = createLightShadows(root, {
     count,
-    faces: maps,
+    each: maps,
     Shadow: PanelShadow,
     lights: { has: (id) => table.has(id as Id), slotOf: (id) => table.slotOf(id as Id) },
     size,
     format: 'depth32float',
     // Occluders are told from the surface by their place, so the depth needs no bias
     bias: { constant: 0, slope: 0 },
-    enabled,
+    ...(options.enabled && { enabled: options.enabled }),
     label: 'area shadow',
-    resizable: false,
-    name: 'areaShadowMap',
     place,
   });
   const comparing = root.createComparisonSampler({
@@ -307,8 +295,8 @@ export function createAreaShadow(
       }
       const ends = (deep - d.vec2f(near, nearer)) * span;
       const hides =
-        std.textureSampleCompareLevel(layered.depth, comparing.$, uv, layer, ends.x) -
-        std.textureSampleCompareLevel(layered.depth, comparing.$, uv, layer, ends.y);
+        std.textureSampleCompareLevel(depth.$, comparing.$, uv, layer, ends.x) -
+        std.textureSampleCompareLevel(depth.$, comparing.$, uv, layer, ends.y);
       if (hides > toss) return d.f32(0);
     }
     return d.f32(1);
@@ -397,9 +385,9 @@ export function createAreaShadow(
     return d.f32(1);
   };
 
-  const { record, initAsync } = handle;
+  const { record, initAsync, destroy: destroyMap } = handle;
   const destroy = () => {
-    layered.destroy();
+    destroyMap();
     smooth.destroy();
   };
   const shadow: AreaShadow = Object.assign(handle, {
@@ -417,7 +405,7 @@ export function createAreaShadow(
         timestampWrites: opening as profiler.TimestampWrites | undefined,
       });
       // Recording places the shadows, which finds the lights that are gone or light nothing
-      if (used.every((layers) => layers === 0)) {
+      if (!used.some(Boolean)) {
         if (writes) profiler.untimedFrame(frame, writes);
         smooth.rest();
         return;

@@ -115,6 +115,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   const glow = bloom.create(root, {
     source: picture,
     levels: 5,
+    enabled: () => values.bloom,
     settings: { threshold: 0.9, spread: 1.1 },
   });
   const echo = createFeedback(root, size, glow, { source: picture });
@@ -187,10 +188,10 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
         return;
       }
       if (values.shafts) air.record(frame);
-      if (values.bloom) glow.record(frame);
+      glow.record(frame);
       signal.fit();
       trail.halfLife = values.feedback ? values.persistence : 0;
-      trail.bloom = values.bloom ? 0.22 : 0;
+      trail.bloom = 0.22;
       echo.record(frame, trail);
       processed.record(frame, surface.view(frame));
     },

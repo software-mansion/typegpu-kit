@@ -167,18 +167,19 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     settings: MOON,
     points: { table: lamps },
     shadow: { eye: view, cascades: 2, far: 40, size: 1024 },
-    pointShadow: lighting.pointShadow({
+    pointShadow: {
       resizable: true,
       count: 4,
       filter: 9,
       enabled: () => values.shadows,
-    }),
+    },
   });
   const aa = taa.create(root, {
     source: screen.hdr,
     motion: screen.motion,
     depth: screen.depth,
     camera: view,
+    enabled: () => values.taa,
   });
   // Beneath a drawing's own fills, so the ground shades with the market's lighting
   const scene = passes
@@ -242,19 +243,14 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     source: aa,
     depth: screen.depth,
     autofocus: { pull: PULL },
+    enabled: () => values.dof,
     settings: { focus: potions, aperture: values.aperture, limit: LIMIT },
   });
 
-  // Depth of field reads TAA's output, and bloom and the final pass read the blur while it is on
-  const picture = {
-    get output() {
-      return values.dof ? blur.output : aa.output;
-    },
-  };
-  const glow = bloom.create(root, { source: picture, settings: BLOOM });
+  const glow = bloom.create(root, { source: blur, settings: BLOOM });
   const final = finish.create(root, {
     format: surface.format,
-    source: picture,
+    source: blur,
     tone: tone.aces,
     glow,
     settings: LOOK,
@@ -279,7 +275,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     },
     write() {
       light.pointShadow.setSize(values.map);
-      aa.enable(values.taa);
       blur.settings.patch({ aperture: values.aperture });
     },
   };
@@ -348,7 +343,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       light.pointShadow.record(frame, lampCast);
       scene.record(frame, drawn);
       aa.record(frame);
-      if (values.dof) blur.record(frame);
+      blur.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
     },

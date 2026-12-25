@@ -11,6 +11,7 @@ import {
   sorter,
   table,
   targets,
+  history,
   images,
 } from '@typegpu/kit';
 import * as video from '@typegpu/kit/video';
@@ -302,6 +303,15 @@ export const kit: Fixtures = {
           },
           destroy: () => blocks.destroy(),
         };
+      },
+    }),
+  },
+
+  'kit/history': {
+    setup: (root, surface) => ({
+      create: () => {
+        const picture = history.texture(root, surface, { format: 'rgba16float' });
+        return { frame: (frame) => void picture.turn(frame), destroy: () => picture.destroy() };
       },
     }),
   },

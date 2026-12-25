@@ -24,11 +24,11 @@ import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 <Bridge hint="Three.js · Babylon.js · Unity">
   Three.js offers the TSL `ao` node, Babylon.js has `SSAO2RenderingPipeline` and Unity URP has an
   SSAO Renderer Feature. In the kit, `ao` reads a depth prepass and uses GTAO with built-in temporal
-  accumulation to estimate how much sky light reaches each point. Multiply `material.occlusion` by
-  `ao.at(point.position)` in your ambient hook to darken indirect light.
+  accumulation to estimate how much sky light reaches each point. Sharing it with the lit pass
+  darkens the indirect light there.
 </Bridge>
 
-Shading reads it at a world position with `ao.at`:
+Share it with the pass that shades, and the lighting dims that pass's ambient light by itself:
 
 ```ts twoslash
 import type { d, TgpuRoot } from 'typegpu';
@@ -40,7 +40,7 @@ declare const floor: passes.Drawing<
   { color: d.v4f }
 >;
 // ---cut---
-import { lighting, ao, passes, shading } from '@typegpu/kit';
+import { ao, lighting, passes } from '@typegpu/kit';
 
 const early = targets.create(root, surface, {
   depth: { format: 'depth32float', scale: 0.5, sampled: true },
@@ -48,13 +48,7 @@ const early = targets.create(root, surface, {
 const prepass = passes.create(root, { depth: early.depth, camera: view });
 const occlusion = ao.create(root, { camera: view, depth: early.depth });
 
-const sky = (material: shading.Material, point: shading.Point) => {
-  'use gpu';
-  const open = shading.Material(material);
-  open.occlusion *= ao.at(point.position);
-  return shading.hemisphere(open, point);
-};
-const light = lighting.create(root, { shading: { ambient: sky } });
+const light = lighting.create(root);
 const scene = passes
   .create(root, { color: screen.hdr, depth: screen.depth, camera: view, shared: [occlusion] })
   .beneath(light.inject());
@@ -69,8 +63,9 @@ occlusion.record(frame);
 scene.record(frame, drawn);
 ```
 
-- `shared: [occlusion]` puts it in the scene's [shared group](/kit/passes/#buffers-and-textures-of-your-own) and fills `ao.at`.
-- Scaling `open.occlusion` preserves baked occlusion and lets `shading.hemisphere` dim glossy highlights naturally; direct lights keep their shadows.
+- `shared: [occlusion]` puts it in the scene's [shared group](/kit/passes/#buffers-and-textures-of-your-own) and fills `shading.occlusion`. Without it, the scene draws undimmed.
+- `shading.shade` multiplies the material's `occlusion` by it before the `ambient` hook, so baked occlusion stays and glossy highlights dim naturally. Direct lights keep their shadows.
+- `occlusion.at(position)` reads it in shaders of your own.
 - Draw only opaque drawings in the prepass, so translucent surfaces find no matching depth and read 1.
 
 [A finished look for model scenes](/recipes/lit-models/) records it beside sun shadows, TAA and bloom.
@@ -89,9 +84,7 @@ By default, `temporal: true` rotates samples across frames and blends each pixel
 
 ## The depth it reads
 
-For depth stored differently, `ao.from(root, options)` takes perspective `depthAt`, `viewPosition`, `toEye` and `radiusPixels` callbacks, plus `normalAt` and `shared`. It runs spatially with no temporal history.
-
-- Use `depth32float`; `depth16unorm` bands far away, which the trace sees as creases. `scale: 0.5` costs a quarter and keeps contact shadows; `ao.at` blends the 4 nearest texels.
+- Use `depth32float`; `depth16unorm` bands far away, which the trace sees as creases. `scale: 0.5` costs a quarter and keeps contact shadows; shading blends the 4 nearest texels.
 - Draw a single-sampled prepass, since multisampled depth can't be read, and give `region` for a [resolution scale](/kit/targets/#resolution-scale).
 
 ## Settings
@@ -121,20 +114,19 @@ occlusion.record(frame);
 
 ## Resizing
 
-A depth resize replaces the occlusion's textures at the next `record`, so shading reads `occlusion.part` through a [shared group](/kit/bindings/), `shared: [occlusion]`; reading `ao.at` outside one throws as the pipeline builds.
+A depth resize replaces the occlusion's textures at the next `record`, so shading reads `occlusion.part` through a [shared group](/kit/bindings/), `shared: [occlusion]`; reading `occlusion.at` outside one throws as the pipeline builds.
 
 ## What it binds
 
-- `ao.at` binds a shared texture and state uniform, plus the occlusion's camera when it differs from the pass's.
+- `occlusion.at` binds a shared texture and state uniform, plus the occlusion's camera when it differs from the pass's.
 - The trace binds depth, normal, camera, settings and state.
 - The denoise binds raw occlusion, settings and state, plus history and both current and previous cameras with `temporal`.
 - `occlusion.output` is `rg16float`: visibility in red, eye distance in green, drawn in `occlusion.region`. [Intermediate targets](/kit/finish/#intermediate-targets) shows how to view it.
 
 ## Limits
 
-- Perspective and orthographic cameras work; off-axis projections walk the wrong points.
-- `ao.at` projects through the occlusion's `camera` and returns 1 outside its frustum (past a half-texel apron); `ao.from` uses the pass's camera.
+- Shading projects through the occlusion's `camera` and reads 1 outside its frustum, past a half-texel apron.
 - Only surfaces drawn in the prepass occlude, so creases fade at viewport edges.
 - Few steps leave closed corners lighter and miss thin occluders near the eye.
 
-To keep screen-edge corners shadowed in wide views, draw the prepass into a wider `cameras.custom` (divide projection scales `[0]` and `[5]` by `1.15`, and multiply target `scale` by `1.15`) and pass it to `ao.create`. `ao.at` projects into it automatically.
+To keep screen-edge corners shadowed in wide views, draw the prepass into a wider `cameras.custom` (divide projection scales `[0]` and `[5]` by `1.15`, and multiply target `scale` by `1.15`) and pass it to `ao.create`. Shading projects into it automatically.

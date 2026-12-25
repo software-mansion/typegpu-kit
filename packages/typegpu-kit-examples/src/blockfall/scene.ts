@@ -8,7 +8,6 @@ import {
   lighting,
   passes,
   pipelines,
-  shading,
   targets,
   type Frame,
   type Surface,
@@ -31,14 +30,6 @@ const SWELL = { seconds: 0.7, intensity: 0.3 };
 const TARGET = [WIDTH / 2, HEIGHT / 2 - 0.4, DEPTH / 2] as const;
 /** How far occluders darken sky light, in cells: about a block, for the creases between them. */
 const CREASE = 0.8;
-
-/** Darkens the sky light in creases, between blocks and where they meet the floor. */
-const occludedSky = (material: shading.Material, point: shading.Point) => {
-  'use gpu';
-  const open = shading.Material(material);
-  open.occlusion *= ao.at(point.position);
-  return shading.hemisphere(open, point);
-};
 
 export interface SceneOptions {
   /** Receives the score at startup and after each clear. */
@@ -95,10 +86,9 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
 
   const light = lighting.create(root, {
     settings: STAGE.settings,
-    shading: { ambient: occludedSky },
     shadow: { size: 2048, extent: 16, center: MIDDLE, filter: 9 },
     points: { table: stage.lamps },
-    pointShadow: lighting.pointShadow({ count: 1, size: 1024, filter: 9 }),
+    pointShadow: { count: 1, size: 1024, filter: 9 },
   });
   light.pointShadow.cast([stage.key]);
   const scene = passes

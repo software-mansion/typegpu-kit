@@ -23,8 +23,10 @@ function setup(
     depth: { format: 'depth24plus', sampled: true },
   });
   screen.fit();
+  const switched = { on: true };
   const aa = taa.create(root, {
     source: screen.hdr,
+    enabled: () => switched.on,
     ...(!options.still && { motion: screen.motion }),
     depth: options.depth ? screen.depth : null,
     ...options.resolve,
@@ -39,7 +41,7 @@ function setup(
     ...new Float32Array(recording.bytes(root.unwrap(aa.offset.buffer)).slice().buffer),
   ];
 
-  return { recording, root, size, screen, aa, frame, offset };
+  return { recording, root, size, screen, aa, frame, offset, switched };
 }
 
 /** The resolve's state uniform: the region it reads, and whether it blends with last frame. */
@@ -90,6 +92,7 @@ describe('taa', () => {
     const { root } = recording;
     const size = { width: 64, height: 32 };
     let resolution = 1;
+    let on = true;
     const screen = targets.create(
       root,
       size,
@@ -107,6 +110,7 @@ describe('taa', () => {
       depth: null,
       size: screen,
       reactive: screen.reactive,
+      enabled: () => on,
     });
     const frame = () => {
       screen.fit();
@@ -156,12 +160,12 @@ describe('taa', () => {
     expect(recording.log.writes.length).toBe(writes);
 
     // Off, it hands back the source in its own region
-    aa.enable(false);
+    on = false;
     expect([aa.output, aa.region]).toEqual([screen.hdr.output, screen.hdr.region]);
   });
 
   it('blends from the second frame on, starts over after a reset, a resize or turning on, and records nothing while off', () => {
-    const { recording, size, screen, aa, frame, offset } = setup();
+    const { recording, size, screen, aa, frame, offset, switched } = setup();
 
     frame();
     expect(stateOf(recording)).toEqual({ region: [64, 32], valid: 0 });
@@ -182,12 +186,12 @@ describe('taa', () => {
     expect(stateOf(recording)).toEqual({ region: [128, 32], valid: 0 });
 
     // Off, it records nothing, draws without jitter and hands back the source
-    aa.enable(false);
+    switched.on = false;
     recording.log.events.length = 0;
     frame();
     expect([aa.enabled, aa.output, offset()]).toEqual([false, screen.hdr.output, [0, 0]]);
     expect(recording.log.events).toEqual(['submit']);
-    aa.enable(true);
+    switched.on = true;
     frame();
     expect(stateOf(recording).valid).toBe(0);
     frame();
@@ -195,7 +199,7 @@ describe('taa', () => {
   });
 
   it('moves the scene’s vertices by eight offsets under a pixel in turn, and by none while off', () => {
-    const { recording, root, screen, aa, frame, offset } = setup();
+    const { recording, root, screen, aa, frame, offset, switched } = setup();
     const scene = passes.create(root, {
       color: screen.hdr,
       depth: screen.depth,
@@ -238,7 +242,7 @@ describe('taa', () => {
     expect(new Set(offsets.slice(0, 8).map(String)).size).toBe(8);
     expect(offsets[8]).toEqual(offsets[0]);
 
-    aa.enable(false);
+    switched.on = false;
     frame();
     expect(offset()).toEqual([0, 0]);
   });

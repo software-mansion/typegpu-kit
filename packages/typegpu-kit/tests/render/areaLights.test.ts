@@ -43,24 +43,21 @@ describe('without shadows', () => {
     expect(log.alive({ uniforms: false })).toEqual([]);
   });
 
-  it('adds itself only to pipelines that inject it, without a trace of shadows', () => {
+  it('adds up in a lighting that lists it, beside another, without a trace of shadows', () => {
     const { root, log } = recordingRoot();
     const view = cameras.orbit(root, { size, target: [0, 0, 0], distance: 6 });
-    const light = lighting.create(root);
-    const areas = areaLights.create(root, lightsIn(root));
-    const lit = root.pipe(view.inject()).pipe(light.inject());
-    const shaderOf = (cfg: typeof lit) => {
-      cfg.createComputePipeline({ compute: kernel }).initSync();
+    const shaderOf = (...lights: lighting.Lights[]) => {
+      const light = lighting.create(root, { lights });
+      const lit = root.pipe(view.inject()).pipe(light.inject());
+      lit.createComputePipeline({ compute: kernel }).initSync();
       return log.shaders.at(-1)!;
     };
+    const areas = () => areaLights.create(root, lightsIn(root));
 
-    const plain = shaderOf(lit);
-    expect(plain).not.toMatch(/areaLight|ltc/i);
-    const added = shaderOf(lit.pipe(areas.inject()));
-    expect(added).toMatch(/areaLightSum/);
-    expect(added).not.toMatch(/PanelShadow|texture_depth/);
-    // The pipeline before is no different for the area lights beside it
-    expect(shaderOf(lit)).toBe(plain);
+    expect(shaderOf()).not.toMatch(/areaLight|ltc/i);
+    const both = shaderOf(areas(), areas());
+    expect(both.match(/fn areaLightSum/g)).toHaveLength(2);
+    expect(both).not.toMatch(/PanelShadow|texture_depth/);
   });
 });
 
@@ -106,7 +103,7 @@ function shadowed(count: 1 | 2 | 3 | 4 = 2) {
   /** Whether the last frame read the one before. */
   const settled = () => {
     const state = log.writes.findLast((write) => write.buffer.size === 16)!;
-    return new Uint32Array(bytes(state.buffer).slice().buffer)[2] === 1;
+    return new Uint32Array(bytes(state.buffer).slice().buffer)[3] === 1;
   };
   return {
     ...recording,
@@ -154,10 +151,8 @@ describe('with shadows', () => {
     frame();
     expect(settled()).toBe(true);
 
-    // A discarded frame never wrote what the next would build on
+    // A discarded frame gives way to the one before it
     frame('discarded');
-    frame();
-    expect(settled()).toBe(false);
     frame();
     expect(settled()).toBe(true);
 

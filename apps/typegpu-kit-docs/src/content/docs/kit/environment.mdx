@@ -85,22 +85,7 @@ sky.bake(frame, panorama);
 
 ## Ambient occlusion
 
-`sky.occluded(material, point, visibility)` darkens `sky.ambient`'s light by `visibility` on top of the material's `occlusion`; sharp reflections dim less face-on and more at grazing angles. Pair it with [ambient occlusion](/kit/ao/), passing `shared: [occlusion]` to the scene. Reflections follow the lighting's `skyReflection`.
-
-```ts twoslash
-import type { TgpuRoot } from 'typegpu';
-import { environment, lighting, ao } from '@typegpu/kit';
-declare const root: TgpuRoot, sky: environment.Environment;
-// ---cut---
-const light = lighting.create(root, {
-  shading: {
-    ambient: (material, point) => {
-      'use gpu';
-      return sky.occluded(material, point, ao.at(point.position));
-    },
-  },
-});
-```
+The material's `occlusion` darkens `sky.ambient`'s light; sharp reflections dim less face-on and more at grazing angles. [Ambient occlusion](/kit/ao/) multiplies into it wherever you share it, with `shared: [occlusion]` on the scene. Reflections follow the lighting's `skyReflection`.
 
 ## Going deeper
 

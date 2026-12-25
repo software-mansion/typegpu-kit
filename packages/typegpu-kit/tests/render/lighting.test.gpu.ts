@@ -502,7 +502,7 @@ it('shadows an awning from a point light on both sides of where two cube faces m
   const light = lighting.create(root, {
     settings: dark,
     points: { table: lamps },
-    pointShadow: lighting.pointShadow({ count: 2, size: 512, filter: 1 }),
+    pointShadow: { count: 2, size: 512, filter: 1 },
   });
   const lamp = lamps.add({ position: [0, 0, 0], range: 10 });
   const spot = lamps.add({
@@ -644,5 +644,62 @@ it('gives the same falloff, cone and beam on the CPU as in a shader', async () =
   expect(gpu.map(({ beam }) => beam > 0 && beam < 1)).toContain(true);
   expect(gpu.map(({ beam }) => beam)).toContain(0);
   expect(gpu.at(-1)!.falloff).toBe(0);
+  root.destroy();
+});
+
+it('shadows a kernel that has no lighting, from a sun and a lamp made on their own', async () => {
+  const root = await gpuRoot();
+  const lamps = pointsIn(root, 1);
+  const lamp = lamps.add({ position: [0, 2, 0], range: 10 });
+  const sun = lighting.sunShadow(root, { extent: 8, size: 512, filter: 1 });
+  sun.aim([0, 1, 0]);
+  const shadows = lighting.pointShadow(root, lamps, { size: 512, filter: 1 });
+  shadows.cast([lamp]);
+
+  // A tile from -1 to 1, 1 above the ground, so the lamp 2 above throws it twice as wide
+  const tile = {
+    Vertex: Corner,
+    at: (vertex: number) => {
+      'use gpu';
+      const corner = corners.$[vertex];
+      return Corner({
+        position: cameras.current.$.viewProjection * d.vec4f(corner.x, 1, corner.y, 1),
+      });
+    },
+    draw: (pass: { draw(vertices: number): void }) => pass.draw(6),
+  };
+  const [bySun, byLamp] = [sun.add(tile), shadows.add(tile)];
+
+  const probes = [0.5, 1.5, 2.5].map((x) => d.vec3f(x, 0, 0));
+  const at = root.createBuffer(d.arrayOf(d.vec3f, 3), probes).$usage('storage').as('readonly');
+  const output = root.createBuffer(d.arrayOf(d.vec2f, 3)).$usage('storage');
+  const out = output.as('mutable');
+  const kernel = tgpu.computeFn({ workgroupSize: [1], in: { gid: d.builtin.globalInvocationId } })(
+    ({ gid }) => {
+      'use gpu';
+      const point = shading.pointAt(at.$[gid.x], d.vec3f(0, 1, 0));
+      const toLamp = d.vec3f(0, 2, 0) - point.position;
+      const distance = std.length(toLamp);
+      const lit = shading.lampShadowed(point, toLamp / distance, distance, 0);
+      out.$[gid.x] = d.vec2f(shading.sunShadowed(point), lit);
+    },
+  );
+  const pipeline = root
+    .pipe(fromAbove(root).inject())
+    .pipe(sun.inject())
+    .pipe(shadows.inject())
+    .createComputePipeline({ compute: kernel });
+
+  dispatchOnce(root, pipeline, 3, (frame) => {
+    lamps.flush();
+    sun.record(frame, bySun);
+    shadows.record(frame, byLamp);
+  });
+
+  expect((await output.read()).map((each) => [each.x, each.y])).toEqual([
+    [0, 0],
+    [1, 0],
+    [1, 1],
+  ]);
   root.destroy();
 });

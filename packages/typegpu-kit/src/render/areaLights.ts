@@ -6,14 +6,14 @@
  * @module
  */
 
-import type { Checked, Inject } from '../inject.ts';
+import type { Checked } from '../inject.ts';
 import type { Compile } from '../pipelines.ts';
 import { define, type Rows, type Table } from '../table.ts';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { createAreaShadow, type AreaShadow, type AreaShadowOptions } from './areaShadow.ts';
 import { REFLECTANCE, TRANSFORM } from './ltcTables.ts';
 import type { Material, Point } from './shading.ts';
-import { areasReflected } from './shared.ts';
+import type { Lights } from './shared.ts';
 
 export type {
   AreaShadow,
@@ -107,7 +107,7 @@ export interface Options {
   readonly shadow?: AreaShadowOptions;
 }
 
-export interface AreaLights extends Disposable {
+export interface AreaLights extends Lights, Disposable {
   /**
    * Returns the light a surface reflects from these lights, for a shader that doesn't call
    * `shading.shade` or `shading.direct`. It carries its own fills, but with `shadow` it also reads
@@ -115,11 +115,6 @@ export interface AreaLights extends Disposable {
    * @gpu
    */
   readonly reflected: (material: Material, point: Point) => d.v3f;
-  /**
-   * Adds these lights to `shading.shade` and `shading.direct` in pipelines created from the
-   * configuration it is piped into, beside the lighting's own `inject()`.
-   */
-  inject(): Inject;
   /** Provides the lights' shadows when enabled in the options. */
   readonly shadow?: AreaShadow;
   /** Compiles the pipelines of the shadows. Resolves at once without them. */
@@ -413,8 +408,8 @@ const areaLoop = (
 
 /**
  * Creates area lights from the rows of a table of `areaLights.AreaLight`, which you flush and
- * destroy. Pipe `inject()` into each pipeline beside the lighting's, and `shading.shade` adds
- * them to the sun and point lights.
+ * destroy. Give them to a lighting as `lights: [areas]`, and `shading.shade` adds them to the sun and
+ * point lights.
  *
  * Reflections follow GGX and diffuse light follows Lambert, by linearly transformed cosines. The
  * lighting's `reflect` and `attenuation` hooks don't apply, because each takes light from one
@@ -428,15 +423,14 @@ const areaLoop = (
  * with the passes that shade. A point they show that the depth doesn't, such as one behind glass,
  * takes the shadow of the nearest surface like it.
  *
- * @injects hook the area lights that `shading.shade` and `shading.direct` add
  * @binds 2 storage, 1 uniform: the table's rows, live bits and span, beside two textures and a
  * sampler
  * @binds 0 storage, 2 uniform: with `shadow`, each shadow's place and the size of the depth, plus the
  * shadow's camera when the pass has another, beside three shared textures
  * @allocates on resize: five textures for a new depth size and the bind groups of their passes; so
  * does a new depth or normal texture
- * @owns 0 to 2 textures, 0 to 3 samplers, 0 to 2 buffers, targets, a cameras.layered, passes, 0 to 3
- * pipelines, bind groups: the fits of GGX, 48 KB, or nothing without `specular`; with `shadow`, its
+ * @owns 0 to 2 textures, 0 to 3 samplers, 0 to 2 buffers, targets, a history, a cameras.layered,
+ * passes, 0 to 3 pipelines, bind groups: the fits of GGX, 48 KB, or nothing without `specular`; with `shadow`, its
  * places, the frame's state, the views of its layers, the depth array, 17 MB a shadow or 34 MB with
  * `twoSided` at the default size, the passes that draw it and the three that trace and smooth
  * @records `shadow.record` with what was added to it, after the pass that draws `depth` and
@@ -467,7 +461,6 @@ export function create(
     options.shadow && createAreaShadow(root, options.shadow, lights as Table<typeof AreaLight>);
   const lobes = specular ? createLobes(root) : undefined;
   const reflected = areaLoop(lights.gpu, lobes, shadows);
-  const inject: Inject = (cfg) => cfg.with(areasReflected, reflected);
   const destroy = () => {
     lobes?.destroy();
     shadows?.handle.destroy();
@@ -476,7 +469,6 @@ export function create(
   return {
     reflected,
     ...(shadows && { shadow: shadows.handle }),
-    inject: () => inject,
     async initAsync(compile) {
       await shadows?.handle.initAsync(compile);
     },

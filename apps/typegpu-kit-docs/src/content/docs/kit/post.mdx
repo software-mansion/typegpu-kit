@@ -25,7 +25,7 @@ const soften = post.create(root, {
 });
 ```
 
-Record it into a view with `soften.record(frame, view)`, or pass `target: screen.soft` instead of `format` and call `soften.record(frame)`, which follows the [target](/kit/targets/) and its region and, sampled, chains `soften` as a later `source`. Neither `post.create` nor `post.fxaa` needs `destroy()`. An effect needing only this pixel's colour fits in the [final pass](/kit/finish/#another-target) as a `post.Pixel`.
+Record it into a view with `soften.record(frame, view)`, or into a [target](/kit/targets/) with `soften.record(frame, screen.soft)`, which draws in the target's region. Neither `post.create` nor `post.fxaa` needs `destroy()`. An effect needing only this pixel's colour fits in the [final pass](/kit/finish/#another-target) as a `post.Pixel`.
 
 ## FXAA
 

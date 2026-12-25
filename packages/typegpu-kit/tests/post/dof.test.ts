@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import * as dof from '../../src/post/dof.ts';
 import { recorded } from '../recorded.ts';
 
-function setup(options: { autofocus?: boolean; radius?: dof.Radius; rings?: 2 | 3 } = {}) {
+function setup(options: { autofocus?: boolean; enabled?: () => boolean } = {}) {
   const recording = recordingRoot();
   const { root } = recording;
   const size = { width: 64, height: 32 };
@@ -73,6 +73,16 @@ describe('dof', () => {
     expect(recording.log.alive({ uniforms: false })).toHaveLength(before.length + 5);
     blur.destroy();
     expect(recording.log.alive({ uniforms: false })).toEqual(before);
+  });
+
+  it('hands back the source while off, recording nothing', () => {
+    let on = true;
+    const { recording, screen, blur, frame } = setup({ enabled: () => on });
+    frame();
+    expect(blur.output).not.toBe(screen.hdr.output);
+    on = false;
+    expect(recorded(recording.log, frame)).toEqual(['submit']);
+    expect(blur.output).toBe(screen.hdr.output);
   });
 
   it('calls the radius it is given, which reads the focus under a point', async () => {

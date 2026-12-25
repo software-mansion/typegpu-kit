@@ -6,6 +6,7 @@ import * as bindings from '../../src/bindings.ts';
 import * as cameras from '../../src/cameras.ts';
 import * as ao from '../../src/render/ao.ts';
 import * as passes from '../../src/passes.ts';
+import * as shading from '../../src/render/shading.ts';
 import * as targets from '../../src/targets.ts';
 
 const SIZE = 64;
@@ -142,7 +143,7 @@ it('sees the same floor and corner through an orthographic view', async () => {
   root.destroy();
 });
 
-it('reads the occlusion at a world position through ao.at', async () => {
+it('reads the occlusion at a world position', async () => {
   const root = await gpuRoot();
   const { visibility, view, occlusion } = await visibilityAt(
     root,
@@ -157,12 +158,11 @@ it('reads the occlusion at a world position through ao.at', async () => {
   const kernel = tgpu.computeFn({ workgroupSize: [1] })(() => {
     'use gpu';
     const at = [points[0], points[1], points[2], points[3]];
-    for (let i = 0; i < 4; i++) written.$[i] = ao.at(at[i]);
+    for (let i = 0; i < 4; i++) written.$[i] = occlusion.at(at[i]);
   });
   const shared = bindings.share(root, [occlusion]);
   const pipeline = root
     .pipe(view.inject())
-    .pipe(occlusion.inject())
     .pipe(shared.inject())
     .createComputePipeline({ compute: kernel });
   pipeline.with(shared.group()).dispatchWorkgroups(1);
@@ -252,7 +252,7 @@ it('keeps wide-FOV walls, grazing floors, depth steps and infinite reversed silh
   root.destroy();
 });
 
-it('projects ao.at through the occlusion camera, rejects off-frustum points and returns 1 while disabled', async () => {
+it('fills shading.occlusion through its own camera, rejects off-frustum points and returns 1 while disabled', async () => {
   const root = await gpuRoot();
   const overscan = mat4.perspective(0.8, 1, 1.5, 10);
   overscan[0] /= 1.25;
@@ -283,7 +283,7 @@ it('projects ao.at through the occlusion camera, rejects off-frustum points and 
   const kernel = tgpu.computeFn({ workgroupSize: [1] })(() => {
     'use gpu';
     const at = [points[0], points[1], points[2], points[3], points[4]];
-    for (let i = 0; i < 5; i++) written.$[i] = ao.at(at[i]);
+    for (let i = 0; i < 5; i++) written.$[i] = shading.occlusion.$!(at[i]);
   });
   const shared = bindings.share(root, [occlusion]);
   root
@@ -320,64 +320,30 @@ it('projects ao.at through the occlusion camera, rejects off-frustum points and 
   root.destroy();
 });
 
-it('traces an open floor and a corner through ao.from custom callbacks', async () => {
+it('sees the same corner through a lens shifted off its axis', async () => {
   const root = await gpuRoot();
-  const near = 0.1;
-  const far = 100;
-  const tanHalf = Math.tan(0.4);
-  const projection = mat4.perspective(0.8, 1, near, far);
-  const view = cameras.custom(root);
-  const early = targets.create(
-    root,
-    { width: SIZE, height: SIZE },
-    { depth: { format: 'depth32float', sampled: true } },
-  );
-  early.fit();
-  const prepass = passes.create(root, { depth: early.depth, camera: view });
-  const drawnFloor = prepass.add(floor as never);
-  const drawnWall = prepass.add(wall as never);
+  const straight = mat4.perspective(1.2, 1, 0.1, 100);
+  const shifted = mat4.clone(straight);
+  shifted[8] = 0.6;
+  shifted[9] = -0.4;
 
-  const occlusion = ao.from(root, {
-    region: { width: SIZE, height: SIZE },
-    shared: [early.depth],
-    depthAt: (uv) => {
-      'use gpu';
-      const p = std.clamp(d.vec2i(uv * SIZE), d.vec2i(), d.vec2i(SIZE - 1));
-      return std.textureLoad(early.depth.$, p, 0);
-    },
-    toEye: (z) => {
-      'use gpu';
-      if (z >= 1) return d.f32(0);
-      return (near * far) / (far - z * (far - near));
-    },
-    viewPosition: (uv, z) => {
-      'use gpu';
-      const dist = (near * far) / (far - z * (far - near));
-      const ndc = uv * d.vec2f(2, -2) + d.vec2f(-1, 1);
-      return d.vec3f(ndc * (tanHalf * dist), dist);
-    },
-    radiusPixels: (dist, _uv, reach) => {
-      'use gpu';
-      return (reach * (SIZE / 2)) / (dist * tanHalf);
-    },
-  });
-  await Promise.all([occlusion.initAsync(), prepass.initAsync()]);
+  for (const normals of [false, true]) {
+    const open = await visibilityAt(root, [3, 2, 3], [floor], normals, shifted);
+    for (let i = 0; i < SIZE * SIZE; i++) {
+      expect(open.halves[i * 2]).toBeGreaterThan(0.98);
+    }
 
-  const measure = async (eye: Vec3, shapes: readonly passes.Drawn[]) => {
-    const up: Vec3 = eye[0] === 0 && eye[2] === 0 ? [0, 0, -1] : [0, 1, 0];
-    view.write(mat4.lookAt(eye, [0, 0, 0], up), projection);
-    const encoder = root.createCommandEncoder();
-    prepass.record(encoder, shapes);
-    occlusion.record(encoder);
-    encoder.submit();
-    const halves = await pixels(root, occlusion.output);
-    return halves[((SIZE / 2) * SIZE + SIZE / 2) * 2];
-  };
-
-  expect(await measure([0, 4, 0], [drawnFloor])).toBeGreaterThan(0.98);
-  const corner = await measure([2, 1.5, 2], [drawnFloor, drawnWall]);
-  expect(corner).toBeLessThan(0.7);
-  expect(corner).toBeGreaterThan(0.03);
+    const [plain, moved] = await Promise.all(
+      [straight, shifted].map(async (projection) => {
+        const seen = await visibilityAt(root, [2, 1.5, 2], [floor, wall], normals, projection);
+        const at = [0, 0, 0];
+        seen.view.projectAt([0.02, 0, 0], at);
+        const pixel = Math.floor(at[1] * SIZE) * SIZE + Math.floor(at[0] * SIZE);
+        return seen.halves[pixel * 2];
+      }),
+    );
+    expect(Math.abs(plain - moved)).toBeLessThan(0.08);
+  }
   root.destroy();
 });
 
@@ -470,7 +436,6 @@ it('accumulates temporally across panning, clears trails, resets and handles off
       .vis,
   ).toBeLessThan(0.7);
 
-  // Off-center orthographic panning exercises cameras.rayOf world reconstruction
   const offOrtho = mat4.ortho(-1, 5, -1, 5, 0.1, 100);
   occlusion.reset();
   let orthoHalves!: Float16Array;

@@ -59,7 +59,7 @@ frames.create(root, (frame) => {
 - **Radius** A fraction of picture height, negative in front of the focus: by default the thin-lens `0.5 × aperture × k × (1 / focus − 1 / distance)`, `k` half the vertical [projection scale](/kit/cameras/), capped by `limit`.
 - **Units** `aperture` shares world units with distances: a 50 mm lens at f/2 in metres opens 0.025. Larger openings make a scene look smaller, like a macro lens.
 - **Depth** Any size, read by UV, single-sampled, so draw a depth prepass under an MSAA scene, as hex isle does at half resolution.
-- **Turning it off** Skip `record` and hand bloom and the final pass a handle whose `output` getter picks the current picture. `record(frame, { timestampWrites })` times the 5 render passes under one [profiler](/kit/profiler/) timer.
+- **Turning it off** While the `enabled` option returns false, `record` draws nothing and `output` is the source, so bloom and the final pass keep reading `blur`. `record(frame, { timestampWrites })` times the 5 render passes under one [profiler](/kit/profiler/) timer.
 
 </Rules>
 

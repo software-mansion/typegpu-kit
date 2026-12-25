@@ -10,7 +10,6 @@ import {
   passes,
   pipelines,
   finish,
-  shading,
   targets,
   tone,
   type Frame,
@@ -70,14 +69,6 @@ export const SHADOW = { size: 4096, extent: 560, filter: 9, center: [0, 0, -80] 
 
 /** How far occluders darken sky light, in centimetres: a little under the gap between dominoes. */
 const CREASE = 2.5;
-
-/** Darkens the sky light in creases, such as under each domino and between close ones. */
-const occludedSky = (material: shading.Material, point: shading.Point) => {
-  'use gpu';
-  const open = shading.Material(material);
-  open.occlusion *= ao.at(point.position);
-  return shading.hemisphere(open, point);
-};
 
 /** Shows visibility as stored, white in the open and black in a closed crease. */
 const grey = (color: d.v3f) => {
@@ -144,7 +135,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
 
   const light = lighting.create(root, {
     settings: { ...LIGHT, sunDirection: sunAt(values.sun) },
-    shading: { ambient: occludedSky },
     shadow: SHADOW,
   });
   const scene = passes

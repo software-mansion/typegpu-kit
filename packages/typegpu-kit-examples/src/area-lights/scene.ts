@@ -96,8 +96,6 @@ export async function createScene(
     pitchRange: [0.05, 1.3],
     distanceRange: [3, 14],
   });
-  const light = lighting.create(root, { settings: { sunIntensity: 0, skyIntensity: 0.012 } });
-
   const lights = table.create(root, areaLights.AreaLight, {
     capacity: DOORS.length,
     defaults: { ...areaLights.WHITE, range: 20 },
@@ -110,6 +108,10 @@ export async function createScene(
       count: DOORS.length,
       enabled: () => values.shadows,
     },
+  });
+  const light = lighting.create(root, {
+    settings: { sunIntensity: 0, skyIntensity: 0.012 },
+    lights: [areas],
   });
 
   // Both figures share the walker's skeleton, so one set of poses moves them
@@ -193,8 +195,7 @@ export async function createScene(
       resolve: screen.hdr,
       shared: [areas.shadow],
     })
-    .beneath(light.inject())
-    .beneath(areas.inject());
+    .beneath(light.inject());
   const posed = () => people.renderer().pipe(figures.inject());
   const cast = areas.shadow.add(posed());
   const surfaces = [early.add(posed()), early.add(room.renderer())];

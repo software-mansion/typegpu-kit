@@ -58,14 +58,6 @@ const ROOM = [0.012, 0.009, 0.007] as const;
 /** How far occluders darken sky light: about the gap under a block's bevel. */
 const CREASE = 0.25;
 
-/** Darkens sky light in creases, such as between stacked blocks and round the arm's foot. */
-const occludedSky = (material: shading.Material, point: shading.Point) => {
-  'use gpu';
-  const open = shading.Material(material);
-  open.occlusion *= ao.at(point.position);
-  return shading.hemisphere(open, point);
-};
-
 /** World radius of the bulb's disc, which sets how wide the lamp's shadows soften. */
 const BULB_RADIUS = 0.04;
 /** Shadow samples across the bulb's disc, on a sunflower spiral, as offsets along its two axes. */
@@ -203,11 +195,10 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       fogDensity: 0.02,
     },
     shading: {
-      ambient: occludedSky,
       attenuation: softShadow,
     },
     points: { table: lamps },
-    pointShadow: lighting.pointShadow({ count: 1, filter: 4, size: 1024 }),
+    pointShadow: { count: 1, filter: 4, size: 1024 },
   });
   const scene = passes
     .create(root, {
