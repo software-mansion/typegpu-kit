@@ -301,7 +301,7 @@ try {
       "export { Placement, rotate } from '@typegpu/kit/instances';",
       { esbuild: 12_900, vite: 17_100 },
     ],
-    ['lighting', "export { WHITE } from '@typegpu/kit/lighting';", { esbuild: 5_950, vite: 6_950 }],
+    ['lighting', "export { cone } from '@typegpu/kit/lighting';", { esbuild: 5_950, vite: 6_950 }],
     // Plain data, which needs no TypeGPU
     ['clips', "export { sample } from '@typegpu/kit/clips';", { esbuild: 950, vite: 1_750 }],
     ['skins', "export { rebind } from '@typegpu/kit/skins';", { esbuild: 1_000, vite: 1_750 }],
