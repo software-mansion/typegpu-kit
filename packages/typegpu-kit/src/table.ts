@@ -269,14 +269,20 @@ export function define<
     fields[key] = named(`${name}_${key}`, getter(device as never, back, key));
   }
 
-  const whole = d.struct({ ...hostFields, ...deviceFields }).$name(`${name}Row`);
+  // A table of one part already has its row's struct
+  const only = deviceStruct ? (hostStruct ? undefined : device) : host;
+  const whole = only
+    ? (hostStruct ?? deviceStruct)!
+    : d.struct({ ...hostFields, ...deviceFields }).$name(`${name}Row`);
+  const onlyRows = only as unknown as TgpuAccessor<RowArray<Props>>;
   const hostRows = host as unknown as TgpuAccessor<RowArray<Props>>;
   const deviceRows = device as unknown as TgpuAccessor<RowArray<Props>>;
 
   const row = (i: number) => {
     'use gpu';
-    const result = whole() as Record<string, unknown>;
     const at = d.u32(i) + back.$;
+    if (only !== undefined) return std.copy(onlyRows.$[at]);
+    const result = whole() as Record<string, unknown>;
     for (const key of tgpu.unroll(hostKeys)) result[key] = std.copy(hostRows.$[at][key]);
     for (const key of tgpu.unroll(deviceKeys)) result[key] = std.copy(deviceRows.$[at][key]);
 
