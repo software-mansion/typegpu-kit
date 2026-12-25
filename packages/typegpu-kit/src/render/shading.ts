@@ -510,6 +510,15 @@ export const sunShare = (point: Point) => {
   return sunShadow.$(point);
 };
 
+/**
+ * Returns the share of ambient light that reaches a world position past the geometry around it. An
+ * occlusion from `ao.create` fills it in every description that shares it. Default 1.
+ */
+export const occlusion = /* @__PURE__ */ tgpu.slot<(position: d.v3f) => number>((_position) => {
+  'use gpu';
+  return d.f32(1);
+});
+
 /** Computes sunlight reflected at the point through `sunShare` and `reflect`. */
 export const sun = (material: Material, point: Point) => {
   'use gpu';
@@ -531,10 +540,12 @@ export const direct = (material: Material, point: Point) => {
   return color;
 };
 
-/** Computes light before fog, including ambient light, emission, sunlight and point lights. */
+/** Computes light before fog: ambient light dimmed by `occlusion`, emission, sun and lights. */
 export const unfogged = (material: Material, point: Point) => {
   'use gpu';
-  return ambient.$(material, point) + material.emission + direct(material, point);
+  const open = Material(material);
+  open.occlusion *= occlusion.$(point.position);
+  return ambient.$(open, point) + material.emission + direct(material, point);
 };
 
 /**

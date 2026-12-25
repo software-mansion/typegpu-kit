@@ -3,17 +3,18 @@ import * as cameras from '../../src/cameras.ts';
 import * as frames from '../../src/frames.ts';
 import * as targets from '../../src/targets.ts';
 import type * as profiler from '../../src/profiler.ts';
-import { recordingRoot } from '@typegpu/kit/testing';
-import { d, std, tgpu } from 'typegpu';
+import { recordingRoot, type RecordingRoot } from '@typegpu/kit/testing';
+import { d, tgpu } from 'typegpu';
 import { describe, expect, it } from 'vitest';
 import * as ao from '../../src/render/ao.ts';
+import * as shading from '../../src/render/shading.ts';
 import { recorded } from '../recorded.ts';
 
 const cameraUniformCount = (wgsl: string) =>
   wgsl.match(/var<uniform>\s+\w+:\s*Camera\b/g)?.length ?? 0;
 
 function setup(
-  options: { temporal?: boolean; normal?: boolean; region?: targets.SizeSource } = {},
+  options: { normal?: boolean; region?: targets.SizeSource } = {},
 ) {
   const recording = recordingRoot();
   const { root } = recording;
@@ -30,7 +31,6 @@ function setup(
     depth: early.depth,
     enabled: () => switched.on,
     ...(options.normal && { normal: early.normal }),
-    ...(options.temporal !== undefined && { temporal: options.temporal }),
     ...(options.region && { region: options.region }),
   });
   const begun: (GPURenderPassDescriptor | GPUComputePassDescriptor | undefined)[] = [];
@@ -47,47 +47,44 @@ function setup(
   return { recording, root, size, early, view, occlusion, switched, begun, frame };
 }
 
+/** The last state written: the region, the frame and whether the last picture counts. */
+const stateOf = ({ log, bytes }: RecordingRoot) => {
+  const written = bytes(log.writes.at(-1)!.buffer).slice().buffer;
+  const [width, height] = new Float32Array(written);
+  const [, , , settled] = new Uint32Array(written);
+  return { width, height, settled };
+};
+const PASSES = ['begin-render', 'draw', 'end-render', 'begin-render', 'draw', 'end-render'];
+
 describe('ao', () => {
-  it('traces, denoises and keeps temporal history by default, writing nothing in a steady frame', async () => {
+  it('traces and denoises, blending with the last frame until it is stale', async () => {
     const region = { width: 31.5, height: 15.2 };
     const { recording, occlusion, frame } = setup({ region });
     await occlusion.initAsync();
     expect(recording.log.pipelines).toBe(2);
     for (const wgsl of recording.log.shaders) expect(wgsl).not.toContain('var<storage');
 
-    // Frame 1 seeds history (valid = 0); frame 2 enables blending (valid = 1); frame 3+ is steady
     frame();
-    expect([occlusion.region.width, occlusion.region.height]).toEqual([32, 16]);
+    expect(stateOf(recording)).toEqual({ width: 32, height: 16, settled: 0 });
+    expect(occlusion.region).toMatchObject({ width: 32, height: 16 });
+    frame();
     frame();
     const counts = recording.log.counts();
     const writes = recording.log.writes.length;
-    expect(recorded(recording.log, frame)).toEqual([
-      'begin-render',
-      'draw',
-      'end-render',
-      'begin-render',
-      'draw',
-      'end-render',
-      'copy-texture',
-      'copy-buffer',
-      'submit',
-    ]);
+    expect(recorded(recording.log, frame)).toEqual([...PASSES, 'submit']);
     expect(recording.log.counts()).toEqual(counts);
-    expect(recording.log.writes.length).toBe(writes);
+    expect(recording.log.writes.length).toBe(writes + 1);
+    expect(stateOf(recording).settled).toBe(1);
 
-    // reset() and region changes each invalidate history for one frame, then return to zero writes
     for (const invalidate of [
       () => occlusion.reset(),
       () => ((region.width = 24), (region.height = 12)),
     ]) {
-      const before = recording.log.writes.length;
       invalidate();
       frame();
-      expect(recording.log.writes.length).toBe(before + 1);
+      expect(stateOf(recording).settled).toBe(0);
       frame();
-      expect(recording.log.writes.length).toBe(before + 2);
-      frame();
-      expect(recording.log.writes.length).toBe(before + 2);
+      expect(stateOf(recording).settled).toBe(1);
     }
 
     occlusion.destroy();
@@ -96,83 +93,40 @@ describe('ao', () => {
     ).toEqual([]);
   });
 
-  it('skips history and copies when temporal is false, writing nothing in a steady frame', async () => {
-    const { recording, occlusion, frame } = setup({ temporal: false });
-    await occlusion.initAsync();
-    expect(recording.log.pipelines).toBe(2);
-    for (const wgsl of recording.log.shaders) expect(wgsl).not.toContain('var<storage');
-
-    frame();
-    const counts = recording.log.counts();
-    const writes = recording.log.writes.length;
-    expect(recorded(recording.log, frame)).toEqual([
-      'begin-render',
-      'draw',
-      'end-render',
-      'begin-render',
-      'draw',
-      'end-render',
-      'submit',
-    ]);
-    expect(recording.log.counts()).toEqual(counts);
-    expect(recording.log.writes.length).toBe(writes);
-  });
-
-  it('invalidates history on discarded frames and when disabled then re-enabled', () => {
+  it('starts over after a discarded frame and while disabled', () => {
     const { root, recording, occlusion, switched } = setup();
     const manual = frames.manual();
     let tick = 0;
     const step = (discard = false) => {
       const f = manual.begin(root.createCommandEncoder(), tick++ / 60);
       occlusion.record(f);
+      const { settled } = stateOf(recording);
       if (!discard) f.encoder.submit();
       manual.settle(f, discard ? 'discarded' : 'submitted');
+      return settled;
     };
 
-    // Discarded first frame keeps history unseeded (valid stays 0, then flips to 1)
-    step(true);
-    let w = recording.log.writes.length;
-    step();
-    expect(recording.log.writes.length).toBe(w);
-    step();
-    expect(recording.log.writes.length).toBe(w + 1);
+    expect([step(true), step(), step()]).toEqual([0, 0, 1]);
+    const { output } = occlusion;
+    expect(step(true)).toBe(1);
+    // The discarded frame drew over the other picture, so the last one that submitted stays
+    expect(occlusion.output).toBe(output);
+    expect([step(), step()]).toEqual([0, 1]);
 
-    // Discarded frame after seeding invalidates history (valid 1 -> 0 -> 1)
-    w = recording.log.writes.length;
-    step(true);
-    step();
-    expect(recording.log.writes.length).toBe(w + 1);
-    step();
-    expect(recording.log.writes.length).toBe(w + 2);
-
-    // Discarded frame after reset() keeps history fresh on the next submitted frame
-    occlusion.reset();
-    step(true);
-    w = recording.log.writes.length;
-    step();
-    expect(recording.log.writes.length).toBe(w);
-    step();
-    expect(recording.log.writes.length).toBe(w + 1);
-
-    // Disabled clears once, then records nothing; re-enabling reseeds history (valid 0 -> 1)
+    // Disabled clears once, again after a discarded clear, then records nothing
     switched.on = false;
     expect(
       recorded(recording.log, () => {
+        step(true);
         step();
         step();
       }),
-    ).toEqual(['begin-render', 'end-render', 'submit', 'submit']);
+    ).toEqual(['begin-render', 'end-render', 'begin-render', 'end-render', 'submit', 'submit']);
     switched.on = true;
-    w = recording.log.writes.length;
-    expect(recorded(recording.log, step).filter((event) => event === 'draw')).toHaveLength(2);
-    expect(recording.log.writes.length).toBe(w + 1);
-    step();
-    expect(recording.log.writes.length).toBe(w + 2);
-    step();
-    expect(recording.log.writes.length).toBe(w + 2);
+    expect([step(), step()]).toEqual([0, 1]);
   });
 
-  it('deduplicates camera uniforms when ao.at matches the pass camera and binds both when distinct', () => {
+  it("dims shading's ambient light through its own camera when shared", () => {
     const { root } = recordingRoot();
     const size = { width: 32, height: 32 };
     const early = targets.create(root, size, {
@@ -183,14 +137,13 @@ describe('ao', () => {
     const otherView = cameras.orbit(root, { size, target: [0, 0, 0], distance: 6 });
     const occlusion = ao.create(root, { camera: prepassView, depth: early.depth });
     const shared = bindings.share(root, [occlusion]);
-    const out = root.createBuffer(d.f32).$usage('storage');
-    const written = out.as('mutable');
+    const written = root.createBuffer(d.f32).$usage('storage').as('mutable');
 
     const compileWith = (passView: cameras.View) => {
       const kernel = tgpu.computeFn({ workgroupSize: [1] })(() => {
         'use gpu';
         const eye = cameras.current.$.position;
-        written.$ = ao.at(eye + d.vec3f(0, 0, -1));
+        written.$ = shading.occlusion.$(eye + d.vec3f(0, 0, -1));
       });
       return tgpu.resolve([
         root
@@ -200,72 +153,7 @@ describe('ao', () => {
       ]);
     };
 
-    const sameWgsl = compileWith(prepassView);
-    const otherWgsl = compileWith(otherView);
-
-    expect(cameraUniformCount(sameWgsl)).toBe(1);
-    expect(cameraUniformCount(otherWgsl)).toBe(2);
-  });
-
-  it('resolves ao.from without camera uniforms and writes nothing in a steady frame', async () => {
-    const { root, log } = recordingRoot();
-    const region = { width: 32, height: 16 };
-    const early = targets.create(root, region, {
-      depth: { format: 'depth32float', sampled: true },
-    });
-    early.fit();
-    const fromOptions = {
-      region,
-      shared: [early.depth],
-      temporal: true,
-      depthAt: (uv: d.v2f) => {
-        'use gpu';
-        const p = d.vec2i(uv * d.vec2f(32, 16));
-        return std.textureLoad(early.depth.$, p, 0);
-      },
-      toEye: (z: number) => {
-        'use gpu';
-        return z < 1 ? 1 / (1 - z * 0.99) : 0;
-      },
-      viewPosition: (uv: d.v2f, z: number) => {
-        'use gpu';
-        const dist = 1 / (1 - z * 0.99);
-        return d.vec3f((uv * d.vec2f(2, -2) + d.vec2f(-1, 1)) * dist, dist);
-      },
-      radiusPixels: (dist: number, _uv: d.v2f, reach: number) => {
-        'use gpu';
-        return (reach * 16) / dist;
-      },
-    };
-    // Even if an options object carries `temporal: true` structurally, `ao.from` stays spatial
-    const occlusion = ao.from(root, fromOptions);
-
-    await occlusion.initAsync();
-    expect(log.pipelines).toBe(2);
-    for (const wgsl of log.shaders) {
-      expect(wgsl).not.toContain('var<storage');
-      expect(cameraUniformCount(wgsl)).toBe(0);
-    }
-
-    const run = () => {
-      const encoder = root.createCommandEncoder();
-      occlusion.record(encoder);
-      encoder.submit();
-    };
-    run();
-    const counts = log.counts();
-    const writes = log.writes.length;
-    expect(recorded(log, run)).toEqual([
-      'begin-render',
-      'draw',
-      'end-render',
-      'begin-render',
-      'draw',
-      'end-render',
-      'submit',
-    ]);
-    expect(log.counts()).toEqual(counts);
-    expect(log.writes.length).toBe(writes);
-    occlusion.destroy();
+    expect(cameraUniformCount(compileWith(prepassView))).toBe(1);
+    expect(cameraUniformCount(compileWith(otherView))).toBe(2);
   });
 });

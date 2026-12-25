@@ -37,14 +37,6 @@ export interface LookOptions {
 /** How strongly the glow adds to the picture. */
 const GLOW = 0.2;
 
-/** Sky light, dimmed where nearby surfaces hide the sky. */
-const occludedSky = (material: shading.Material, point: shading.Point) => {
-  'use gpu';
-  const open = shading.Material(material);
-  open.occlusion *= ao.at(point.position);
-  return shading.hemisphere(open, point);
-};
-
 /** Cools the shadows and warms the lights after the tone curve. */
 const dusk = (color: d.v3f, _uv: d.v2f) => {
   'use gpu';
@@ -72,7 +64,6 @@ export function createLook(
     enabled: () => stages.occlusion,
   });
   const light = lighting.create(root, {
-    shading: { ambient: occludedSky },
     shadow: {
       eye: view,
       cascades: 2,

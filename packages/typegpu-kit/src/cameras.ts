@@ -124,6 +124,23 @@ export const distanceOf = (view: Camera, depth: number) => {
   return (eye.z - depth * eye.w) / (depth * ahead.w - ahead.z);
 };
 
+/**
+ * Returns the vector from the eye to what a depth value holds at `ndc`, with coordinates from -1 to
+ * 1 and +y up. Add `view.position` for the world position. The projection may be perspective or
+ * orthographic, and may shift or shear the image. Read the depth as for `distanceOf`.
+ */
+export const fromEye = (view: Camera, ndc: d.v2f, depth: number) => {
+  'use gpu';
+  const m = view.viewProjection;
+  const forward = forwardOf(view);
+  const ahead = m * d.vec4f(forward, 0);
+  const eye = m * d.vec4f(view.position, 1);
+  const lens = d.vec2f((m * d.vec4f(view.right, 0)).x, (m * d.vec4f(view.up, 0)).y);
+  const distance = (eye.z - depth * eye.w) / (depth * ahead.w - ahead.z);
+  const at = (ndc * (eye.w + ahead.w * distance) - ahead.xy * distance - eye.xy) / lens;
+  return view.right * at.x + view.up * at.y + forward * distance;
+};
+
 export const Ray = /* @__PURE__ */ d.struct({
   origin: d.vec3f,
   /** Gives the unit ray direction. */

@@ -9,7 +9,7 @@ import type { RowId, Table } from '../table.ts';
 import type { Depth, SizeSource } from '../targets.ts';
 import { d, std, tgpu, type TgpuCommandEncoder, type TgpuRoot } from 'typegpu';
 import { mat4 } from 'wgpu-matrix';
-import type { Normal } from './ao.ts';
+import type { Normal } from './screen.ts';
 import type { AreaLight } from './areaLights.ts';
 import { createAreaSmooth } from './areaSmooth.ts';
 import { castingLights, NO_SLOT, type Placing, type ShadowPasses } from './shadow.ts';

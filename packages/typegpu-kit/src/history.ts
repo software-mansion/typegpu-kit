@@ -1,11 +1,13 @@
 /**
  * Keeps the previous frame's state for motion vectors and reprojection. Code compiled with
  * `previously` reads the previous values supplied by `temporal` fills. `history.create` keeps
- * buffer state for those fills.
+ * buffer state for those fills, and `history.picture` a texture that each frame draws from the last.
  *
  * @module
- * @owns 3 buffers: current state, previous state and pending writes
- * @records `record` once a frame, before the passes and kernels that read or move the state.
+ * @owns 3 buffers: current state, previous state and pending writes. `history.picture` owns 2 textures
+ * @allocates on resize: both textures of a `history.picture`
+ * @records `record` once a frame, before the passes and kernels that read or move the state;
+ * `turn` before the pass that draws a `history.picture`.
  */
 
 import {
@@ -25,6 +27,7 @@ import {
 } from 'typegpu';
 import { encoderOf, identityOf, onSettle, type Frame, type Outcome } from './frames.ts';
 import { byStage } from './inject.ts';
+import * as targets from './targets.ts';
 
 /** Selects which frame resolved code reads. `previously` resolves code with `'previous'`. */
 export const epoch = /* @__PURE__ */ tgpu.slot<'current' | 'previous'>('current');
@@ -209,6 +212,85 @@ export function create<T extends d.AnyWgslData, U extends Usage>(
       if (pending) return;
       pending = true;
       onSettle(frame, settle);
+    },
+
+    destroy,
+    [Symbol.dispose]: destroy,
+  };
+}
+
+/** Holds a picture and the one before it, for passes that blend each frame with the last. */
+export interface Picture<S extends targets.PersistentSpec> extends Disposable {
+  /** Holds the picture of the last `turn`: draw it, then read it until the next. */
+  readonly now: targets.Target<S>;
+  /** Holds the picture before `now`. */
+  readonly before: targets.Target<S>;
+  /** Counts the turns whose frames submitted, for noise that differs from frame to frame. */
+  readonly count: number;
+  /** Fits both textures to their size, as `turn` does. */
+  fit(): void;
+  /**
+   * Starts the next picture and returns whether `before` holds the last one. It does not on the
+   * first turn, after a resize, a `reset` or a frame that was discarded, which turns back.
+   */
+  turn(target: Frame | TgpuCommandEncoder): boolean;
+  /** Forgets the last picture, such as after a camera cut. */
+  reset(): void;
+  /** Destroys both textures. */
+  destroy(): void;
+}
+
+/**
+ * Creates two textures that take turns, so a pass can read the last picture while it draws the next.
+ *
+ * @param size the size both follow
+ * @param spec the spec of both, as `targets.create` takes it
+ * @returns a picture you turn once per recording and destroy
+ */
+export function picture<const S extends targets.PersistentSpec>(
+  root: TgpuRoot,
+  size: targets.SizeSource,
+  spec: S,
+): Picture<S> {
+  const general: targets.PersistentSpec = spec;
+  const both = targets.create(root, size, { odd: general, even: general });
+  // TypeScript cannot resolve a target's conditional members for generic S
+  const sides = targets.pair(both.odd, both.even) as unknown as targets.Pair<S>;
+  let kept = false;
+  let count = 0;
+  const settle = (outcome: Outcome) => {
+    if (outcome === 'submitted') return;
+    sides.swap();
+    count--;
+    kept = false;
+  };
+  const fit = () => {
+    if (both.fit()) kept = false;
+  };
+  const destroy = () => both.destroy();
+
+  return {
+    now: sides.read,
+    before: sides.write,
+
+    get count() {
+      return count;
+    },
+
+    fit,
+
+    turn(target) {
+      fit();
+      const settled = kept;
+      sides.swap();
+      count++;
+      kept = true;
+      onSettle(target, settle);
+      return settled;
+    },
+
+    reset() {
+      kept = false;
     },
 
     destroy,

@@ -6,7 +6,7 @@ import * as pipelines from '../pipelines.ts';
 import * as profiler from '../profiler.ts';
 import * as targets from '../targets.ts';
 import type { Depth } from '../targets.ts';
-import type { Normal } from './ao.ts';
+import type { Normal } from './screen.ts';
 import type { AreaShadowOptions } from './areaShadow.ts';
 import { octDecode } from './shading.ts';
 import { UNWRITTEN } from './shared.ts';
