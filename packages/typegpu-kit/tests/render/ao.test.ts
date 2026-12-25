@@ -91,7 +91,7 @@ describe('ao', () => {
     ).toEqual([]);
   });
 
-  it('starts over after a discarded frame and while disabled', () => {
+  it('builds on the last submitted frame past a discarded one, and starts over once disabled', () => {
     const { root, recording, occlusion, switched } = setup();
     const manual = frames.manual();
     let tick = 0;
@@ -109,7 +109,7 @@ describe('ao', () => {
     expect(step(true)).toBe(1);
     // The discarded frame drew over the other picture, so the last one that submitted stays
     expect(occlusion.output).toBe(output);
-    expect([step(), step()]).toEqual([0, 1]);
+    expect([step(), step()]).toEqual([1, 1]);
 
     // Disabled clears once, again after a discarded clear, then records nothing
     switched.on = false;

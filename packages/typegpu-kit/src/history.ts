@@ -232,7 +232,8 @@ export interface HistoryTexture<S extends targets.PersistentSpec> extends Dispos
   fit(): void;
   /**
    * Starts the next picture and returns whether `before` holds the last one. It does not on the
-   * first turn, after a resize, a `reset` or a frame that was discarded, which turns back.
+   * first turn, after a resize or a `reset`. A frame that is discarded turns back, so the next one
+   * still builds on the last picture that a frame submitted.
    */
   turn(target: Frame | TgpuCommandEncoder): boolean;
   /** Forgets the last picture, such as after a camera cut. */
@@ -258,12 +259,13 @@ export function texture<const S extends targets.PersistentSpec>(
   // TypeScript cannot resolve a target's conditional members for generic S
   const sides = targets.pair(both.odd, both.even) as unknown as targets.Pair<S>;
   let kept = false;
+  let settled = false;
   let count = 0;
   const settle = (outcome: Outcome) => {
     if (outcome === 'submitted') return;
     sides.swap();
     count--;
-    kept = false;
+    kept &&= settled;
   };
   const fit = () => {
     if (both.fit()) kept = false;
@@ -282,7 +284,7 @@ export function texture<const S extends targets.PersistentSpec>(
 
     turn(target) {
       fit();
-      const settled = kept;
+      settled = kept;
       sides.swap();
       count++;
       kept = true;

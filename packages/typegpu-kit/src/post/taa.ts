@@ -150,7 +150,7 @@ export interface Taa extends Rendered, Disposable {
   /**
    * Records the resolve after source and motion passes, then sets jitter for the next frame.
    * Records nothing while off. Optional timer writes measure the resolve. A frame that is
-   * discarded gives back the output before it, and the next starts afresh.
+   * discarded gives back the output before it, and the next builds on that.
    */
   record(target: Frame | TgpuCommandEncoder, options?: Timed): void;
   /** Destroys the history textures and the jitter sequence. */

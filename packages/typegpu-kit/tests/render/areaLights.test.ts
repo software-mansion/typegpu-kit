@@ -151,10 +151,8 @@ describe('with shadows', () => {
     frame();
     expect(settled()).toBe(true);
 
-    // A discarded frame never wrote what the next would build on
+    // A discarded frame gives way to the one before it
     frame('discarded');
-    frame();
-    expect(settled()).toBe(false);
     frame();
     expect(settled()).toBe(true);
 
