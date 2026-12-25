@@ -298,7 +298,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
 }
 ```
 
-A game adds parts beside the props, such as a [picker](/kit/picker/) for the piece under the pointer, recorded in a compute pass, or [lines](/kit/lines/) for a selection outline. To draw the outline with the props, add it to the scene description in `createLook`. To draw it over the finished picture, add it to a separate description that loads the canvas colour, recorded after `look.record`.
+A game adds parts beside the props, such as a [picker](/kit/picker/) for the piece under the pointer, recorded in a compute pass, or [lines](/kit/lines/) for a selection outline. To draw the outline with the props, add it to the scene's pass in `createLook`. To draw it over the finished picture, add it to a pass of its own that loads the canvas colour, recorded after `look.record`.
 
 ## What each stage costs
 

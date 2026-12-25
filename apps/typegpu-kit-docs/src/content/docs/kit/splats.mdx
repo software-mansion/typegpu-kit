@@ -204,7 +204,7 @@ Captures are trained in display sRGB. `create` and `stream` clamp their colours 
 `'use gpu'` hooks change splats every frame, and a hook you leave out compiles nothing:
 
 - **`edit(splat, index)`**, on `create` and `stream`, runs once per splat before projection. Copy it with `splats.Splat(splat)`, change `position`, `scale`, `rotation`, `opacity` or `color`, and return an `opacity` of 0 or less to cull it.
-- **`shade(splat, point)`**, on `create`, `stream` and `from`, runs once per surviving splat after its colour is decoded. `point.normal` is the shortest axis facing the camera, from `splats.normalOf`, and the lighting in the pass's `fills` is filled.
+- **`shade(splat, point)`**, on `create`, `stream` and `from`, runs once per surviving splat after its colour is decoded. `point.normal` is the shortest axis facing the camera, from `splats.normalOf`, and the lighting piped into the pass is filled.
 - **`cloud.gpu`** gives `splat(i)`, `position(i)` and `radius(i)`, so [`particles`](/kit/particles/) and the [`picker`](/kit/picker/) read centres and radii directly.
 
 `splats.from(root, rows, { splat, list? })` draws the rows of a [`table`](/kit/table/) as Gaussians without a copy. `splat(row, index)` returns a `splats.Splat` in cloud space, and `list` limits it to a [`lists`](/kit/lists/) output.

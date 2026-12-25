@@ -189,7 +189,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
     - Light values are linear: a sun intensity of 5.6 lights a white surface facing it to 5.6, and the final pass maps that into the screen's range.
     - `sunAt(degrees)` returns the direction toward a sun that many degrees above the horizon.
     - The blue sky cools the shadows, `skyBottom` warms shaded sides with light bounced off the floor, and fog fades distant surfaces into the room.
-    - `fills: [light]` lights every drawing added to the scene, and `scene.add` builds the floor's pipelines for that pass.
+    - `pipe(light.inject())` lights every drawing added to the scene, and `scene.add` builds the floor's pipelines for that pass.
 
     ```ts twoslash title="scene.ts"
     // @filename: ../../packages/typegpu-kit-examples/src/dominoes/scene-tutorial-3.ts

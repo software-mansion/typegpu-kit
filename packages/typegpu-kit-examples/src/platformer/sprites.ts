@@ -26,7 +26,7 @@ export const cardOf = (alpha: number) => {
   return alpha * TOP;
 };
 
-/** What every drawing of the game reads besides the camera, which the scene's description fills. */
+/** What every drawing of the game reads besides the camera, which the scene's pass fills. */
 export interface ArtOptions {
   /** Frame-clock time in seconds. */
   readonly time: TgpuUniform<d.F32>;

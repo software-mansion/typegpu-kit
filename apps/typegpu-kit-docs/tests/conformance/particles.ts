@@ -12,7 +12,7 @@ export const fixtures: Fixtures = {
         create: () => {
           const sparks = particles.create(root, { camera: view, capacity: 64, step: sim.step });
           return {
-            // No draw: the pipeline a description builds of `drawing` is the description's.
+            // No draw: the pipeline a pass builds of `drawing` is the pass's.
             frame: (frame) => {
               sparks.burst({ count: 8, position: [0, 0, 0], scatter: 1 });
               const pass = frame.encoder.beginComputePass();

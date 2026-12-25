@@ -87,8 +87,6 @@ export type Accept<T, E> = [E] extends [never] ? T : E;
 export interface Produces<T> {
     readonly output: T;
 }
-
-export type Fill = Injectable | Inject;
 ```
 
 ## passes.ts
@@ -102,6 +100,7 @@ export interface Pass<O extends Outputs = Record<never, never>> extends Injectab
     readonly region: SizeSource;
     active(layer?: number): boolean;
     inject(): Inject;
+    pipe(fill: Inject): Pass<O>;
     pipeline<V extends VertexStruct, P extends Pixel>(shaders: Shaders<V, P>): TgpuRenderPipeline;
     add(...drawings: ((pass: Pass<O>) => Drawn)[]): void;
     remove(drawing: (pass: Pass<O>) => Drawn): void;
@@ -123,10 +122,8 @@ export interface Plan<O extends Outputs = Outputs> {
         readonly [K in 'color' | 'motion']?: never;
     };
     readonly camera?: View;
-    readonly fills?: readonly Fill[];
     readonly shared?: readonly bindings.Shareable[];
     readonly jitter?: (position: d.v4f) => d.v4f;
-    readonly reversed?: boolean;
     readonly bias?: {
         readonly constant?: number;
         readonly slope?: number;
@@ -142,6 +139,10 @@ export interface PassState {
 }
 
 export type Drawing<X = never> = (pass: Pass<Outputs<X>>) => Drawn;
+
+export interface Fillable<X = never> extends Drawing<X> {
+    pipe(fill: Inject): this;
+}
 
 export interface Drawn {
     draw(pass: TgpuRenderCommands, layer: number): void;

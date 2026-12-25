@@ -31,13 +31,13 @@ Behind the colour you see is depth, which decides what is in front, often motion
 
 ## Three words
 
-|                 | What it is                                                                  | In other libraries                                |
-| --------------- | --------------------------------------------------------------------------- | ------------------------------------------------- |
-| **Target**      | a texture the pass draws into                                               | a colour or depth attachment of a render target   |
-| **Description** | which targets a pass fills, what it writes and which camera it uses, if any | a render pass setup with optional camera bindings |
-| **Drawing**     | something that can be drawn: boxes, particles, text                         | a mesh or renderable with its material            |
+|             | What it is                                                                | In other libraries                              |
+| ----------- | ------------------------------------------------------------------------- | ----------------------------------------------- |
+| **Target**  | a texture the pass draws into                                             | a colour or depth attachment of a render target |
+| **Pass**    | its targets, what it writes in each, its camera and what its shaders read | a render pass setup with camera bindings        |
+| **Drawing** | something that can be drawn: boxes, particles, text                       | a mesh or renderable with its material          |
 
-[`passes.create`](/kit/passes/) makes a description, and each renderer hands you a drawing:
+[`passes.create`](/kit/passes/) makes a pass, and each renderer hands you a drawing:
 
 ```ts twoslash
 import type { TgpuRoot } from 'typegpu';
@@ -138,7 +138,7 @@ An **output** is a value each drawing writes at every pixel beside its colour. T
 - **Motion** A pass with a `motion` target computes it from each drawing's vertices this frame and last, for [TAA](/kit/taa/). [`history`](/kit/history/) keeps last frame's state for `history.previously` to read, so a table made with `history: true` gives instances your kernels move correct motion.
 - **An id** An output whose `write` takes the vertex's `id` serves a pick of your own. The [picker](/kit/picker/) needs none, because it projects candidates instead.
 
-A drawing that lacks an output's data fails to type-check in `scene.add`. Give it the field, or `colorOnly: true` to leave the outputs alone. A [pipeline of your own](/kit/passes/#compound-drawings) fits with `...pass.state`, returning the colour and each output by name.
+A drawing that lacks an output's data fails to type-check in `scene.add`. Give it the field, or `only: 'color'` to leave the outputs alone. A [pipeline of your own](/kit/passes/#compound-drawings) fits with `...pass.state`, returning the colour and each output by name.
 
 ## Several views
 

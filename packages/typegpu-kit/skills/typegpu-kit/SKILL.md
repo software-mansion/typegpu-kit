@@ -45,7 +45,7 @@ Look up each feature here before writing it. Each line names its modules and a f
   - Lamps, headlights and many small lights: `lighting` points; [night-market](../../docs/examples/night-market/), [dark scenes](../../docs/recipes/dark-scenes.md).
   - Screens, windows, softboxes and other glowing rectangles, with soft shadows from up to 4: `areaLights` in `lighting`'s `lights`, on `ao.normal`'s prepass; [area-lights](../../docs/examples/area-lights/).
   - Pure GPU shading helpers (`octEncode`, `octDecode`, `reconstructWorldPos`, `ggx`): `shading`; [shading](../../docs/kit/shading.md).
-  - A lighting hook for only the renderers that read it: `renderer({ fills: [(cfg) => cfg.with(shading.fog, fog)] })`.
+  - A lighting hook for only the renderers that read it: `things.renderer().pipe((cfg) => cfg.with(shading.fog, fog))`.
   - Depth of field: `dof`, or `dof.gather` folded into `finish.create` via `beforeTone`; [a single final pass](../../docs/kit/dof.md#a-single-final-pass), [hex-isle](../../docs/examples/hex-isle/).
   - Water: [fireworks/lake.ts](../../docs/examples/fireworks/lake.ts).
 - Things in the scene
@@ -152,8 +152,8 @@ A module others reuse borrows the root, asks for the smallest protocol (`Produce
 - Take randomness and noise from `@typegpu/noise` (`randf`, `perlin2d`, `perlin3d`); never hand-write a hash.
 - Store per-object values in buffers; captured constants create separate pipelines.
 - Split uniforms by update rate and write settings only when they change. Keep evolving state on the GPU.
-- An instance's members, such as `enemies.gpu`, `emit` or `add`, read it in any pipeline, two tables of one definition in one kernel. Pipe fills only into placeholders, hooks such as the camera and a definition's members: `root.pipe(module.inject())`, `passes.create(root, { color, depth, camera: view })`, `tgpu.fn(f).pipe(other.inject())`.
-- Describe a pass once with `passes.create(root, plan)` and `add` drawings to it. A drawing's own `fills` win over the pass's. Use `...pass.state` for pipelines of your own, and `colorOnly` for a drawing that leaves motion and outputs alone.
+- An instance's members, such as `enemies.gpu`, `emit` or `add`, read it in any pipeline, two tables of one definition in one kernel. Pipe fills only into placeholders, hooks such as the camera and a definition's members: `root.pipe(module.inject())`, `passes.create(root, { color, depth, camera: view }).pipe(light.inject())`, `tgpu.fn(f).pipe(other.inject())`.
+- Describe a pass once with `passes.create(root, plan)` and `add` drawings to it. `pipe` returns a new pass, renderer or drawing, so keep what it returns; the last fill wins, a drawing's over its pass's. Use `...pass.state` for pipelines of your own, and `only: 'color'` for a drawing that leaves motion and outputs alone.
 - Keep vertex-moving state in `history`, or give its table or instances `history: true`; outputs reading last frame's vertices use `history.previously`.
 - Read vertex-stage storage read-only: `buffer.as('readonly')`, table members like `boids.gpu.position(i)`, or `byStage(buffer)`.
 - For portability, use at most 8 storage and 12 uniform buffers per stage. The device may allow more.

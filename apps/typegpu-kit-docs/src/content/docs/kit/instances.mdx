@@ -54,7 +54,7 @@ things.flush();
 scene.record(frame);
 ```
 
-`pool` is a [mesh pool](/kit/meshes/#mesh-pool) holding the shared geometry, and `scene` a [pass description](/kit/passes/). [A finished look for model scenes](/recipes/lit-models/) draws one set of glTF models with shadows, ambient occlusion, TAA and bloom.
+`pool` is a [mesh pool](/kit/meshes/#mesh-pool) holding the shared geometry, and `scene` a [pass](/kit/passes/). [A finished look for model scenes](/recipes/lit-models/) draws one set of glTF models with shadows, ambient occlusion, TAA and bloom.
 
 ## Rows
 
@@ -79,7 +79,7 @@ To move rows every frame without allocating, keep a field handle, `const positio
 
 Call `things.flush()` once a frame, then record the passes that draw the set, shadows first.
 
-- `things.renderer()` returns a [drawing](/kit/passes/#drawings), lit by the lighting in its pass's [`fills`](/kit/passes/#fills). Add it to several passes to draw the set in each.
+- `things.renderer()` returns a [drawing](/kit/passes/#drawings), lit by the lighting [piped into its pass](/kit/passes/#fills). Add it to several passes to draw the set in each.
 - List the pass and lighting in [`pipelines.compile`](/kit/pipelines/) while loading, or each pipeline compiles on its first draw.
 - `drawn.destroy()` removes a drawing, and `things.destroy()` frees the set.
 
@@ -221,7 +221,7 @@ Fill what kind functions read through the renderer's `pipe`, such as `.pipe((cfg
 
 <Deep title="Every renderer option" id="renderers" tag="customizing">
 
-`things.renderer(options)` draws the set. Several renderers can draw one set, and one renderer can join several descriptions.
+`things.renderer(options)` draws the set. Several renderers can draw one set, and one renderer can join several passes.
 
 | Option                 | Default         |                                                                                                                   |
 | ---------------------- | --------------- | ----------------------------------------------------------------------------------------------------------------- |
@@ -237,7 +237,7 @@ Fill what kind functions read through the renderer's `pipe`, such as `.pipe((cfg
 | `shade`                | `shading.shade` | Outgoing light from the material: unlit, toon or debug shading. `'clear'` always uses `shadeClear`                |
 | `prepass`              | `false`         | `true` draws an opaque renderer's depth first, then shades where the depth is equal                               |
 
-`things.renderer({ fills: [other] })` lights one renderer with another lighting.
+`things.renderer().pipe(other.inject())` lights one renderer with another lighting, or fills what its kind's callbacks read. It comes after the pass's own, and the last one wins.
 
 #### Other outputs
 
@@ -273,7 +273,7 @@ light.shadow.add(...renderers);
 
 <Rules>
 
-- **Distance** From `eye` to each row's `position`, the same in every description, shadows included.
+- **Distance** From `eye` to each row's `position`, the same in every pass, shadows included.
 - **Thresholds** `from` and `to` can be shader callbacks of the row's slot that read uniforms, to change without recompiling. Keep `from` below `to`.
 - **Fading** Across `fade` metres, the renderer draws a falling share of each instance, and the adjoining renderer with the same `fade` draws the rest. With multisampling they trade whole samples, without it a 4 × 4 screen-door pattern. Shadows switch without fading. Fading discards pixels or masks samples, which weakens early depth rejection.
 
@@ -386,7 +386,7 @@ Culling writes draw counts on the GPU and draws indirectly. With `indirect-first
 <Rules>
 
 - **The test** Each row tests the sphere around its mesh's box, transformed by the row; model meshes and held items use their own boxes. Visible rows keep set order across frames, so blended objects don't flicker.
-- **Kernels** `cull` dispatches two kernels over live rows per active description, after any kernels that move the set. Shadow work is skipped while shadows are off.
+- **Kernels** `cull` dispatches two kernels over live rows per active pass, after any kernels that move the set. Shadow work is skipped while shadows are off.
 - **Layers** In a pass with [layers](/kit/passes/#layers), each layer keeps its own list, and the two kernels still dispatch once for all of them. A shadow's [`prepare`](/kit/lighting/#culling-only-the-layers-that-draw) leaves out layers it won't draw.
 - **In your shaders** `cameras.sees(cameras.current.$, center, radius)` is the same test, for example in a [live lists](/kit/lists/) `alive` callback.
 

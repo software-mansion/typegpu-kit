@@ -190,7 +190,7 @@ For a texture only a compute shader writes, set `storage: true` and `render: fal
 
 </Deep>
 
-<Deep title="Opening passes without a description" tag="internals">
+<Deep title="Opening passes without `passes`" tag="internals">
 
 Read `screen.hdr.output` for the current texture or `screen.hdr.view` for an attachment. Plain TypeGPU passes draw a multisampled scene into `hdr`, then `hdr` onto the canvas:
 

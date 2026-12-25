@@ -299,7 +299,7 @@ export function createAbyss(
       snow.burst({ count, position: [0, 0, 0], area: [BOX.x, BOX.y, BOX.z], life: 1e9 });
     },
 
-    /** The water behind everything, for a description piped with the camera. */
+    /** The water behind everything, for a pass with the camera. */
     water: environment.background(tgpu.fn(backdrop).pipe(noise.inject())),
 
     destroy() {

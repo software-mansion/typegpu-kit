@@ -162,7 +162,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
         },
       },
     });
-    // A description holds what is added to it, so a new lighting gets new passes
+    // A pass keeps the lighting piped into it, so a new lighting gets new passes
     const scene = stage.lit(light);
     scene.add(things.renderer());
 

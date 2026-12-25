@@ -30,7 +30,7 @@ import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
       label: 'Skip embers',
       values: { view: 'motion', into: 'without motion' },
       note: 'The embers still draw into colour but leave motion alone, so the motion beneath them stays.',
-      code: 'colorOnly: true',
+      code: "only: 'color'",
     },
   ]}
   says="A sky, beams and embers are drawn in one pass into colour, TAA motion and depth. The pass works out the motion of each drawing, and only the beams appear in depth because the sky and embers test depth without writing it."
@@ -39,7 +39,7 @@ import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
   camera. Open **All controls** to see the depth, or to leave out the sky, the beams or the embers.
 </ExampleFigure>
 
-Describe a pass once by its targets and what fills its shaders, and it builds a matching pipeline for every drawing you add, so the whole scene writes the same colour, depth and extra targets. You record the pass yourself and choose what runs before, after and inside it.
+Describe a pass once by its targets, pipe in what its shaders read, and it builds a matching pipeline for every drawing you add, so the whole scene writes the same colour, depth and extra targets. You record the pass yourself and choose what runs before, after and inside it.
 
 <Bridge hint="Unity">
   Where a URP `ScriptableRenderPass` declares inputs and outputs in `RecordRenderGraph`,
@@ -75,7 +75,7 @@ scene.record(frame);
 
 ## Setting up a pass
 
-`passes.create(root, plan)` takes what the pass draws into and what its shaders read:
+`passes.create(root, plan)` takes what the pass draws into, and `pipe` [what its shaders read](#fills), such as a lighting:
 
 | Option       | Give it                                                                               |
 | ------------ | ------------------------------------------------------------------------------------- |
@@ -83,7 +83,6 @@ scene.record(frame);
 | `resolve`    | The single-sample destination, when `color` is multisampled.                          |
 | `depth`      | The depth the pass tests and writes, or only tests with `depthReadOnly`.              |
 | `camera`     | The [view](/kit/cameras/) every drawing uses. It also sets the direction of depth.    |
-| `fills`      | [What shaders read](#fills), such as a lighting.                                      |
 | `clearColor` | The colour behind everything. Default `[0, 0, 0, 0]`.                                 |
 | `motion`     | A target for how far each pixel moved, which [TAA](/kit/taa/) reads.                  |
 | `outputs`    | [Extra targets](#what-each-target-gets) written beside `color`, such as an id.        |
@@ -151,7 +150,7 @@ const scene = passes.create(root, {
 scene.add(beams);
 ```
 
-`write` asks for the vertex fields it reads, and TypeScript rejects a drawing whose vertices lack them. A drawing with `colorOnly: true`, such as a sky, leaves motion and the outputs as where nothing drew, and goes into any pass.
+`write` asks for the vertex fields it reads, and TypeScript rejects a drawing whose vertices lack them. A drawing with `only: 'color'`, such as a sky, leaves motion and the outputs as where nothing drew, and goes into any pass.
 
 ## Going deeper
 
@@ -171,12 +170,18 @@ const sky = passes.drawing({
     'use gpu';
     return d.vec4f(corner.uv.y, 0.2, 0.4, 1);
   },
-  colorOnly: true,
+  only: 'color',
 });
 scene.add(sky);
 ```
 
-`blend` draws over what is there and leaves depth alone. `depthStencil` overrides the pass's depth state.
+`blend` draws over what is there and leaves depth alone. `depthStencil` overrides the pass's depth state. `interpolate: { color: 'flat' }` carries a field from a triangle's first vertex, and `'linear'` along the screen.
+
+Its shaders read what you pipe into it, so one drawing serves two sources: `beams.pipe((cfg) => cfg.with(turn, now))`.
+
+#### Indexed draws
+
+Set the indices in `draw`, as `pass.setIndexBuffer(indices, 'uint32')` before `pass.drawIndexed(count)`.
 
 #### Indirect draws
 
@@ -244,24 +249,36 @@ const orb: passes.Drawing = (pass) => {
 };
 ```
 
-A pipeline of your own takes `...pass.state` and returns `color`, `motion` and the outputs by name:
+A pipeline of your own takes `...pass.state` and returns `color`, `motion` and the outputs by name. Return it from such a function to draw it in the pass:
 
 ```ts twoslash
 import { common, d, tgpu, type TgpuRoot } from 'typegpu';
-import { passes, type Surface } from '@typegpu/kit';
+import { passes, pipelines, type Surface } from '@typegpu/kit';
 declare const root: TgpuRoot, surface: Surface;
 // ---cut---
-const pass = passes.create(root, { color: surface });
-const fragment = tgpu.fragmentFn({ in: { uv: d.vec2f }, out: { color: d.vec4f } })(({ uv }) => {
+const gradient = tgpu.fragmentFn({ in: { uv: d.vec2f }, out: { color: d.vec4f } })(({ uv }) => {
   'use gpu';
   return { color: d.vec4f(uv, 0, 1) };
 });
-const pipeline = root.pipe(pass.inject()).createRenderPipeline({
-  vertex: common.fullScreenTriangle,
-  fragment,
-  ...pass.state,
-});
+const own: passes.Drawing = (pass) => {
+  const pipeline = root.pipe(pass.inject()).createRenderPipeline({
+    vertex: common.fullScreenTriangle,
+    fragment: gradient,
+    ...pass.state,
+  });
+  return {
+    draw(into) {
+      into.setPipeline(pipeline);
+      into.draw(3);
+    },
+    initAsync: (compile = pipelines.compile) => compile([pipeline]),
+  };
+};
+const scene = passes.create(root, { color: surface });
+scene.add(own);
 ```
+
+The other way round, `scene.draw(pass, drawing)` draws a kit drawing in a render pass or bundle you opened yourself, on targets of the same formats and samples.
 
 </Deep>
 
@@ -281,7 +298,9 @@ Ordinary alpha blending draws back to front, testing depth without writing it. T
 
 <Deep title="Fills, viewport units and shared bindings" id="fills" tag="internals">
 
-A pass fills the `camera`, then its `fills`, then a drawing's own `fills`, and a later one wins. Each takes a module, such as a lighting, or a function `(cfg) => cfg.with(slot, value)`.
+Passes, renderers and drawings take fills as TypeGPU's roots and functions do, with `pipe`: a module's `inject()`, or a function `(cfg) => cfg.with(slot, value)`. The `camera` comes first, then each fill piped into the pass, then each piped into the drawing, and the last one wins.
+
+`pipe` returns a new pass or drawing and leaves the first as it was. Passes made from one share its targets and keep their own drawings.
 
 #### Pixels and points
 
@@ -289,7 +308,7 @@ A pass fills the `camera`, then its `fills`, then a drawing's own `fills`, and a
 
 #### Buffers and textures of your own
 
-`shared` takes targets, [binding parts](/kit/bindings/) and modules with a part, which the pass fills into its pipelines and binds once when it opens. A fixed uniform can stay in the drawing's closure.
+`shared` takes targets, [binding parts](/kit/bindings/) and modules with a part, which the pass fills into its pipelines and binds as it opens. A fixed uniform can stay in the drawing's closure.
 
 </Deep>
 
