@@ -339,7 +339,7 @@ When a simulation already has [rows](/kit/table/#borrowed-rows), add the set's c
 
 <Deep title="Culling cost, order and bounds" tag="internals">
 
-Culling writes draw counts on the GPU and draws indirectly, after two kernels in a compute pass before each description's pass. It needs the feature `indirect-first-instance`, which all but a fraction of a percent of devices have: request it as `tgpu.init({ device: { optionalFeatures: ['indirect-first-instance'] } })`. Without it, a culling renderer draws every instance at its nearest level.
+Culling writes draw counts on the GPU and draws indirectly, after two kernels in a compute pass before each description's pass. It needs the feature `indirect-first-instance`, which all but a fraction of a percent of devices have. The [hosts](/platforms/#device-features) request it; for a root of your own, write `tgpu.init({ device: { optionalFeatures: ['indirect-first-instance'] } })`. Without it, a culling renderer logs a warning and draws every instance at its nearest level.
 
 <Rules>
 

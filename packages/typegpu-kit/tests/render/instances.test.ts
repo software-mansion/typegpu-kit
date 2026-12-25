@@ -6,7 +6,7 @@ import { type Frame } from '../../src/frames.ts';
 import { recordingRoot, type RecordingLog } from '@typegpu/kit/testing';
 import { meshes } from '@typegpu/kit/geometry';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
-import { describe, expect, expectTypeOf, it } from 'vitest';
+import { describe, expect, expectTypeOf, it, onTestFinished, vi } from 'vitest';
 import { recorded } from '../recorded.ts';
 import * as instances from '../../src/render/instances.ts';
 import * as lighting from '../../src/render/lighting.ts';
@@ -550,6 +550,28 @@ describe('instances', () => {
     expect(() => things.add(meshPool.create(root).add(meshes.box()))).toThrow('another pool');
     things.clear();
     expect([things.count, things.has(floor)]).toEqual([0, false]);
+  });
+
+  it('draws every instance on a device that cannot cull, and says so once', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(nothing);
+    onTestFinished(() => warn.mockRestore());
+    const { root, log } = recordingRoot();
+    const { pool, box, view } = scene(root);
+    const things = instances.create(root, pool, { capacity: 4 });
+    things.renderer();
+    expect(warn).not.toHaveBeenCalled();
+    const lit = hdr(root, view);
+    const light = lighting.create(root);
+    const drawn = [1, 2].map(() => lit.add(things.renderer({ cull: true }).pipe(light.inject())));
+    expect(warn.mock.calls).toEqual([
+      [expect.stringMatching(/lacks 'indirect-first-instance'.*culled 'Instance'/)],
+    ]);
+    things.add(box);
+    const events = framesOf(root, log)((frame) => lit.record(frame, drawn));
+    expect(events.filter((event) => event.includes('draw'))).toEqual([
+      'draw-indexed',
+      'draw-indexed',
+    ]);
   });
 
   it('refuses to cull more rows for more views than a draw can index', () => {

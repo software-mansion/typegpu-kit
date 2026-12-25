@@ -11,7 +11,7 @@
  * @binds 2 storage, 1 uniform: a culling renderer's marking kernel, where `place`, `bounds` and
  * `distance` run: the live rows, its scratch and the pool's materials
  * @requires indirect-first-instance option `cull: true` draws indirectly; without the feature it
- * draws every instance at its nearest level
+ * warns and draws every instance at its nearest level
  * @owns a table, a buffer, culling buffers, culling pipelines: the rows and the live ones by model;
  * and a culling renderer's 3 buffers and 2 kernels for each description it is added to, which own
  * its pipelines, colour, with a depth pipeline before it with `prepass`, or depth alone
@@ -314,7 +314,8 @@ export interface RendererOptions {
   readonly blend?: 'opaque' | 'translucent' | 'clear';
   /**
    * Draws only what each description's camera sees, and each model's level of detail for its
-   * `distance`. Without it, a renderer draws every instance at its nearest level. Default false.
+   * `distance`. Without it, a renderer draws every instance at its nearest level. So does one on a
+   * device without `indirect-first-instance`, which logs a warning. Default false.
    */
   readonly cull?: boolean;
   /**
@@ -837,6 +838,7 @@ export function create<K extends AnyKind = Plain, const H extends boolean = fals
   const modelAt = new Uint16Array(capacity);
   const orderAt = new Uint32Array(capacity);
   let changed = false;
+  let warned = false;
   const cullings: Pick<Culling, 'destroy'>[] = [];
 
   const flush = (target?: Frame | TgpuCommandEncoder) => {
@@ -983,7 +985,14 @@ export function create<K extends AnyKind = Plain, const H extends boolean = fals
       throw new Error(`The kind '${name}' uses deform. Supply bounds before enabling culling.`);
     }
     // Without the feature an indirect draw past the first instance draws nothing, so draw them all
-    const cull = settings.cull && root.device.features.has('indirect-first-instance');
+    const indirect = root.device.features.has('indirect-first-instance');
+    if (settings.cull && !indirect && !warned) {
+      warned = true;
+      console.warn(
+        `The device lacks 'indirect-first-instance', so culled '${name}' instances all draw, at their nearest level. Request it: \`tgpu.init({ device: { optionalFeatures: ['indirect-first-instance'] } })\`.`,
+      );
+    }
+    const cull = settings.cull && indirect;
     const position = tgpu.fn(
       [],
       d.vec3f,
