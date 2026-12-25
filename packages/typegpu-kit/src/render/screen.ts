@@ -1,6 +1,7 @@
 import * as bindings from '../bindings.ts';
 import * as cameras from '../cameras.ts';
 import type { Frame } from '../frames.ts';
+import { fullscreen, sizeOf } from '../fullscreen.ts';
 import * as history from '../history.ts';
 import type { Produces } from '../inject.ts';
 import * as targets from '../targets.ts';
@@ -69,14 +70,7 @@ export function createScreen<const S extends targets.PersistentSpec>(
   spec: S,
 ) {
   const { camera, depth, normal } = prepass;
-  const size: SizeSource = {
-    get width() {
-      return depth.output.props.size[0];
-    },
-    get height() {
-      return depth.output.props.size[1] ?? 1;
-    },
-  };
+  const size = sizeOf(depth);
   const picture = history.picture(root, size, spec);
   const state = root.createUniform(State);
   const depths = depthLayout.bind({ depth });
@@ -155,18 +149,19 @@ export function createScreen<const S extends targets.PersistentSpec>(
   };
 
   const region = d.vec2f();
+  const drawn: SizeSource = {
+    get width() {
+      return region.x;
+    },
+    get height() {
+      return region.y;
+    },
+  };
   return {
     size,
     picture,
     state,
-    region: {
-      get width() {
-        return region.x;
-      },
-      get height() {
-        return region.y;
-      },
-    } as SizeSource,
+    region: drawn,
     faced,
     clamped,
     depthAt,
@@ -178,18 +173,14 @@ export function createScreen<const S extends targets.PersistentSpec>(
 
     /** Creates a pass over every pixel, whose fragment may also read `parts`. */
     pass(parts: readonly bindings.Shareable[], create: (cfg: WithBinding) => TgpuRenderPipeline) {
-      const shared = bindings.share(root, [depths, ...(normals ? [normals] : []), ...parts]);
-      const pipeline = create(root.pipe(camera.inject()).pipe(shared.inject()));
+      const read = [depths, ...(normals ? [normals] : []), ...parts];
+      const { pipeline, record } = fullscreen(root, read, (cfg) =>
+        create(cfg.pipe(camera.inject())),
+      );
       return {
         pipeline,
-        record(encoder: TgpuCommandEncoder, into: TgpuRenderPassDescriptor) {
-          const pass = encoder.beginRenderPass(into);
-          pass.setViewport(0, 0, region.x, region.y, 0, 1);
-          pass.setPipeline(pipeline);
-          shared.bind(pass);
-          pass.draw(3);
-          pass.end();
-        },
+        record: (encoder: TgpuCommandEncoder, into: TgpuRenderPassDescriptor) =>
+          record(encoder, into, drawn),
       };
     },
 

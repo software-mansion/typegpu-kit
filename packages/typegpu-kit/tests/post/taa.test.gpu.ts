@@ -48,10 +48,12 @@ async function setup() {
     },
   );
   screen.fit();
+  const switched = { on: true };
   const aa = taa.create(root, {
     source: screen.hdr,
     motion: screen.motion,
     depth: screen.depth,
+    enabled: () => switched.on,
   });
   const scene = passes.create(root, {
     color: screen.hdr,
@@ -79,7 +81,7 @@ async function setup() {
   });
   const frame = () => loop.run(0);
 
-  return { root, aa, placed, frame };
+  return { root, aa, placed, frame, switched };
 }
 
 /** The red channel of a row of an `rgba16float` SIZE × SIZE texture. */
@@ -87,15 +89,15 @@ const row = async (root: TgpuRoot, texture: GPUTexture, y: number) =>
   (await reds(root, texture, SIZE, SIZE))[y]!;
 
 it('settles an edge on a share of each pixel and follows a moving rectangle without a trail', async () => {
-  const { root, aa, placed, frame } = await setup();
+  const { root, aa, placed, frame, switched } = await setup();
   const shown = () => row(root, root.unwrap(aa.output), 16);
 
   // The edge crosses pixel 10 three tenths in, so seven tenths of it are white.
   placed.write(d.vec2f(clipX(10.3), 1));
-  aa.enable(false);
+  switched.on = false;
   frame();
   expect((await shown()).slice(9, 12)).toEqual([0, 1, 1]);
-  aa.enable(true);
+  switched.on = true;
   for (let i = 0; i < 12; i++) frame();
   closeTo(await shown(), [...Array<number>(10).fill(0), 0.630859375, ...Array<number>(21).fill(1)]);
 
@@ -312,6 +314,7 @@ async function ringsThrough(
     source: screen.hdr,
     depth: null,
     region: screen.hdr.region,
+    enabled: () => options.frames > 0,
     ...(options.size && { size: options.size }),
   });
   const { traced = false } = options;
@@ -330,7 +333,6 @@ async function ringsThrough(
     color: passes.shaded,
     draw: (pass) => pass.draw(3),
   });
-  if (options.frames === 0) aa.enable(false);
   for (let i = 0; i < Math.max(1, options.frames); i++) {
     const encoder = root.createCommandEncoder();
     scene.record(encoder, drawn);
