@@ -377,9 +377,12 @@ const begun = (track: Track, playing: Playing, now: number, fade: number) => {
 /** A layer still fading in fades out from the share it shows. */
 const ended = (track: Track, now: number, fade: number) => {
   'use gpu';
-  const { playing, weight } = track;
-  const fadeStart = now - fade * (1 - shownOf(track, now));
-  return Track({ playing: nothing(), previous: playing, fadeStart, fade, weight });
+  const next = Track(track);
+  next.playing = nothing();
+  next.previous = Playing(track.playing);
+  next.fadeStart = now - fade * (1 - shownOf(track, now));
+  next.fade = fade;
+  return next;
 };
 
 /** Moves a line to `mix`, keeping its phase as its cycle goes from `before` to `after` seconds. */
@@ -415,7 +418,7 @@ const begin = (
 export const play = /* @__PURE__ */ tgpu
   .fn([d.u32, d.u32, d.u32, d.f32, d.f32])((id, clip, layer, fade, from) => {
     'use gpu';
-    if (layer <= LAYERS) begin(id, layer, clip, 1, from, fade);
+    if (layer <= LAYERS) begin(id, layer, clip, d.u32(1), from, fade);
   })
   .$name('poses_play');
 
@@ -423,7 +426,7 @@ export const play = /* @__PURE__ */ tgpu
 export const once = /* @__PURE__ */ tgpu
   .fn([d.u32, d.u32, d.u32, d.f32])((id, clip, layer, fade) => {
     'use gpu';
-    if (layer <= LAYERS) begin(id, layer, clip, 0, 0, fade);
+    if (layer <= LAYERS) begin(id, layer, clip, d.u32(0), d.f32(0), fade);
   })
   .$name('poses_once');
 
@@ -890,7 +893,7 @@ export function create<const C extends string, const L extends string = never>(
   /** How a clip or line differs from its first key, at its phase. */
   const delta = (playing: Playing, now: number, joint: number) => {
     'use gpu';
-    return differenceOf(sampled(playing, now, joint), mixedAt(aroundOf(playing), 0, joint));
+    return differenceOf(sampled(playing, now, joint), mixedAt(aroundOf(playing), d.f32(0), joint));
   };
 
   const getters = [Pose.track0, Pose.track1, Pose.track2, Pose.track3] as const;
