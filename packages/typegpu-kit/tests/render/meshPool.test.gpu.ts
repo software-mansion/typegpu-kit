@@ -52,9 +52,9 @@ it('bakes one shape added twice, around another, into each mesh its own ranges a
   root.destroy();
 });
 
-it('unfolds normals, reconstructs world coordinates and evaluates GGX', async () => {
+it('unfolds normals and evaluates GGX', async () => {
   const root = await gpuRoot();
-  const result = root.createMutable(d.arrayOf(d.vec4f, 4));
+  const result = root.createMutable(d.arrayOf(d.vec4f, 3));
   const compute = tgpu.computeFn({ workgroupSize: [1] })(() => {
     'use gpu';
     const pole = shading.octEncode(d.vec3f(0, 0, -1));
@@ -62,22 +62,14 @@ it('unfolds normals, reconstructs world coordinates and evaluates GGX', async ()
     result.$[1] = d.vec4f(shading.octDecode(pole), shading.ggx(d.f32(1), 0.25));
     const folded = shading.octEncode(d.vec3f(-0.6, 0, -0.8));
     result.$[2] = d.vec4f(shading.octDecode(folded), shading.ggx(0.5, 0.25));
-    const inverse = d.mat4x4f(
-      d.vec4f(1, 0, 0, 0),
-      d.vec4f(0, 1, 0, 0),
-      d.vec4f(0, 0, 1, 0),
-      d.vec4f(2, 0, 0, 2),
-    );
-    result.$[3] = d.vec4f(shading.reconstructWorldPos(d.vec2f(0.25, 0.125), 0.5, inverse), 1);
   });
   root.createComputePipeline({ compute }).dispatchWorkgroups(1);
-  const [encoded, pole, folded, world] = await result.read();
+  const [encoded, pole, folded] = await result.read();
   expect([...encoded]).toEqual([1, 1, 0, 0]);
   expect([...pole]).toEqual([0, 0, -1, 4]);
   expect(folded.x).toBeCloseTo(-0.6, 5);
   expect(folded.y).toBeCloseTo(0, 5);
   expect(folded.z).toBeCloseTo(-0.8, 5);
   expect(folded.w).toBeCloseTo(0.25 / 0.8125 ** 2, 5);
-  expect([...world]).toEqual([0.75, 0.375, 0.25, 1]);
   root.destroy();
 });

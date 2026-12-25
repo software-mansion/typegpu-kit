@@ -3,7 +3,7 @@
  * read its shadows.
  *
  * @module
- * @binds 0 storage: `octEncode`, `octDecode`, `reconstructWorldPos`, `ggx`, `pbr` and `lambert`
+ * @binds 0 storage: `octEncode`, `octDecode`, `ggx`, `pbr` and `lambert`
  */
 
 import * as cameras from '../cameras.ts';
@@ -41,14 +41,6 @@ export const octDecode = (e: d.v2f): d.v3f => {
   const z = 1 - std.abs(e.x) - std.abs(e.y);
   const fold = std.saturate(-z);
   return std.normalize(d.vec3f(e - signs(e) * fold, z));
-};
-
-/** Reconstructs a world position from top-left UV coordinates and WebGPU depth in [0, 1]. */
-export const reconstructWorldPos = (uv: d.v2f, depth: number, invViewProj: d.m4x4f): d.v3f => {
-  'use gpu';
-  const clip = d.vec4f(uv.x * 2 - 1, 1 - uv.y * 2, depth, 1);
-  const world = invViewProj * clip;
-  return world.xyz / world.w;
 };
 
 /**
@@ -143,8 +135,8 @@ export const towardsSun = () => {
 
 /**
  * Returns point-light attenuation at `distance` using inverse-square falloff. The factor `(1 -
- * (distance / range)^4)^2` eases it to zero at `range`, as in glTF and Unreal. Both distances
- * use world units. It runs on the CPU and in shaders.
+ * (distance / range)^4)^2` eases it to zero at `range`, as in Unreal and a little sooner than glTF
+ * suggests. Both distances use world units. It runs on the CPU and in shaders.
  */
 export const falloff = (distance: number, range: number) => {
   'use gpu';
