@@ -711,7 +711,7 @@ export const vertexAt = (i: number) => {
  */
 export const uv1At = (i: number) => {
   'use gpu';
-  if (keepsSecondSet.$) return d.vec2f(secondUvs.$[i]);
+  if (keepsSecondSet.$()) return d.vec2f(secondUvs.$[i]);
   return d.vec2f();
 };
 
