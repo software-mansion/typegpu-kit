@@ -65,6 +65,22 @@ scene.record(frame);
 
 </Rules>
 
+## Without a file
+
+`environment.studio` is a photographer's studio, a softbox overhead and three around, for a model or a product that needs light and reflections but no outdoors. It reads no lighting, so add it as it is. The sun stays your key light and casts the shadow:
+
+```ts twoslash
+import type { TgpuRoot } from 'typegpu';
+import { environment, lighting } from '@typegpu/kit';
+declare const root: TgpuRoot;
+// ---cut---
+const sky = environment.create(root, { settings: { blur: 0.5 } });
+const studio = sky.add(environment.studio);
+const light = lighting.create(root, { shading: { ambient: sky.ambient }, shadow: {} });
+```
+
+{/* words: studio lighting, softbox, neutral environment, product viewer, RoomEnvironment */}
+
 ## Fog
 
 Give the lighting `fog: sky.fog` beside `ambient: sky.ambient`, and [`fogDensity`](/kit/lighting/#sun-sky-and-fog) fades distant things into the sky behind them, so the ground meets it without an edge. `fogColor` then does nothing.

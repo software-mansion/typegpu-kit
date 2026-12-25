@@ -402,6 +402,42 @@ export const sky = (
   return (light * PI + seen) * intensity + skyGradient(direction, ground, zenith);
 };
 
+/** The lights of `studio`: which way each hangs, half its width and height there, and its light. */
+const PANELS = /* @__PURE__ */ [
+  { towards: d.vec3f(0, 1, 0), size: d.vec2f(0.35, 0.25), light: 2.5 },
+  { towards: d.vec3f(-0.77, 0.5, 0.4), size: d.vec2f(0.3, 0.6), light: 2.5 },
+  { towards: d.vec3f(0.86, 0.35, 0.37), size: d.vec2f(0.12, 0.7), light: 2.5 },
+  { towards: d.vec3f(0.35, 0.3, -0.89), size: d.vec2f(0.5, 0.15), light: 2 },
+].map(({ towards, ...panel }) => {
+  const front = std.normalize(towards);
+  const right = std.normalize(
+    std.cross(d.vec3f(0, front.y > 0.99 ? 0 : 1, front.y > 0.99 ? 1 : 0), front),
+  );
+  return { ...panel, front, right, up: std.cross(front, right) };
+});
+
+/**
+ * Returns the light of a photographer's studio: a softbox overhead, one at each side and one
+ * behind, in a grey room with a darker floor. It gives metal and gloss something to reflect without
+ * a file to load, and a white matte surface facing up about 0.7, which leaves room for the
+ * lighting's sun as the key light. It reads no lighting: `sky.add(environment.studio)`.
+ */
+export const studio = (direction: d.v3f) => {
+  'use gpu';
+  let light = d.vec3f(std.mix(0.08, 0.22, std.smoothstep(-0.3, 0.6, direction.y)));
+  for (const panel of tgpu.unroll(PANELS)) {
+    const ahead = std.dot(direction, panel.front);
+    const at = d.vec2f(std.dot(direction, panel.right), std.dot(direction, panel.up));
+    const inside = std.smoothstep(
+      d.vec2f(),
+      d.vec2f(0.06),
+      panel.size - std.abs(at / std.max(ahead, 1e-3)),
+    );
+    if (ahead > 0) light += panel.light * inside.x * inside.y;
+  }
+  return light;
+};
+
 /** The cosine from the sun's centre where its disc's bright core ends. */
 const SUN_CORE = 0.99999;
 

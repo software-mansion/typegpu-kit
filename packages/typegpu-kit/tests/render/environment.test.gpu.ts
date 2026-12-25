@@ -167,6 +167,13 @@ it('fogs what is far in the colour of the sky behind it, and what is below in th
   near(below, [1, 0, 0], 1);
 });
 
+it('lights a white matte surface in the studio to about 0.7 from above and less from below', async () => {
+  const root = await gpuRoot();
+  const { diffuse } = await bakeAndRead(root, environment.create(root), environment.studio);
+  expect(diffuse[2].x).toBeCloseTo(0.7, 1);
+  expect(diffuse[3].x).toBeLessThan(0.15);
+});
+
 it('lights the ground with sunlight that the air reddens as the sun sets', () => {
   const noon = environment.sunColor(d.vec3f(0, 1, 0));
   const dusk = environment.sunColor(d.vec3f(1, 0.03, 0));
