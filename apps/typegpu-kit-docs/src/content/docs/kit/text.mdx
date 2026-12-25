@@ -69,7 +69,7 @@ frames.animate(frames.create(root, (frame) => canvas.record(frame)));
 
 The [solar system](/examples/solar-system/) bends its labels around each planet with a custom `place` and types them on glyph by glyph.
 
-Kernels write glyphs too. `tags.glyphs` holds `length` `text.GlyphSlot` entries per label. `tags.setGlyph(label, k, slot)` sets glyph `k`, with `pen` and `em` in `place`'s units and `glyph` the font index plus 1, or 0 to hide (indices and advances from `font.glyphOf` and `font.advance`). `tags.erase(label)` hides a label before a kernel writes fewer glyphs. To show text a kernel picks, `write` each choice into a set you never draw and copy with `setQuad(0, k, bank.quadAt(choice, k))`, as the [stampede](/examples/stampede/) names the horse under the pointer.
+Kernels write glyphs too. `tags.glyphs` holds `length` `text.GlyphSlot` entries per label. `tags.setGlyph(label, k, slot)` sets glyph `k`, with `pen` and `em` in `place`'s units and `glyph` the font index plus 1, or 0 to hide (indices and advances from `font.glyphOf` and `font.advance`). `tags.erase(label)` hides a label before a kernel writes fewer glyphs. To show text a kernel picks, `write` each choice into a set you never draw and copy with `setGlyph(0, k, bank.glyphAt(choice, k))`, as the [stampede](/examples/stampede/) names the horse under the pointer.
 
 {/* words: label, HUD, font, score, UI */}
 

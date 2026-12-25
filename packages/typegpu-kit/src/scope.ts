@@ -17,7 +17,7 @@ export type Cleanup = (() => void) | { destroy(): void };
 
 /** A root that owns what is made from it, for any function that takes a `TgpuRoot`. */
 export interface Scope extends TgpuRoot, Disposable {
-  /** Reports whether `destroy` has run. Making anything from the scope then throws. */
+  /** Reports whether `destroy` has run. Making a buffer, texture or query set then throws. */
   readonly destroyed: boolean;
   /**
    * Compiles every pipeline made from this scope and the scopes inside it, including those made

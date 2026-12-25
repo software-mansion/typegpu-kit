@@ -59,7 +59,7 @@ Every source describes itself as a `rows.Live`, so `each`, [live lists](/kit/lis
 
 ## A source of your own
 
-`capacity` is all a source needs. `alive(slot)` skips holes, `span()` tells the CPU how far to dispatch, and `count()`, `slot(entry)` and `dispatch(pass)` describe rows a kernel gathered. A source that gives `count` and `slot` is a `rows.List`, which [instances](/kit/instances/#borrowed-rows) draw.
+`capacity` is all a source needs. `alive(slot)` skips holes, `span()` tells the CPU how far to dispatch, and `count()`, `slot(entry)` and `dispatch(pass)` describe rows a kernel gathered. A source that gives `count` and `slot` is a `rows.List`, which [quads](/kit/quads/) and [lines](/kit/lines/) draw.
 
 To visit a list's entries rather than their slots, as code that keeps values in a grid's sorted order does, leave `slot` out:
 
