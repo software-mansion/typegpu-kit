@@ -137,7 +137,9 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
         d.f32(std.countOneBits(chosen.$.options)) + 14,
         yours,
       );
-      cell.speed += ((cards * CARD - cell.height) * 210 - cell.speed * 21) * dt;
+      // Solved for the end of the frame, so a long frame settles the stack instead of launching it
+      cell.speed =
+        (cell.speed + (cards * CARD - cell.height) * 210 * dt) / (1 + (21 + 210 * dt) * dt);
       cell.height += cell.speed * dt;
     } else if (cell.height > 0) {
       if (cell.at < 0 && cell.look !== cell.next) cell.speed = std.min(cell.speed, 0);
