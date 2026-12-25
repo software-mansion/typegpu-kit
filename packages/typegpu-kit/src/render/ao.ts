@@ -232,27 +232,21 @@ const occlusionAt = /* @__PURE__ */ tgpu.slot<(position: d.v3f) => number>((_pos
   'use gpu';
   return missingAo();
 });
-const Facing = d.struct({ normal: d.vec3f });
 
 /**
  * This output writes the vertex `normal`, as `instances.Corner` carries it, into an `rg16float`
  * target for `ao.create`'s `normal`. It stores the world normal folded onto an octahedron.
  * Where nothing drew, occlusion takes normals from depth.
  */
-export const normal = /* @__PURE__ */ passes.output(d.vec2f, {
-  clear: d.vec2f(UNWRITTEN),
-  varyings: Facing,
-  vary: (corner: { readonly normal: d.v3f }) => {
+export const normal = {
+  clearColor: [UNWRITTEN, UNWRITTEN, 0, 0],
+  write: (_color: d.v4f, vertex: { readonly normal: d.v3f }) => {
     'use gpu';
-    return Facing({ normal: corner.normal });
+    const len2 = std.dot(vertex.normal, vertex.normal);
+    if (!(len2 > 1e-12)) return d.vec4f(UNWRITTEN, UNWRITTEN, 0, 0);
+    return d.vec4f(octEncode(vertex.normal * std.inverseSqrt(len2)), 0, 0);
   },
-  write: (_pixel: unknown, facing) => {
-    'use gpu';
-    const len2 = std.dot(facing.normal, facing.normal);
-    if (!(len2 > 1e-12)) return d.vec2f(UNWRITTEN);
-    return octEncode(facing.normal * std.inverseSqrt(len2));
-  },
-});
+} satisfies Omit<passes.Output<{ readonly normal: d.v3f }>, 'target'>;
 
 /**
  * Returns the visibility of sky light at a world position, from 0 in a closed crease to 1 in the

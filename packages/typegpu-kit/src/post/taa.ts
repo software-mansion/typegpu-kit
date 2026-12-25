@@ -44,7 +44,7 @@ export interface Options {
    */
   readonly source: Rendered;
   /**
-   * Supplies the motion texture written by `motion`. Each vector is the preceding UV position
+   * Supplies the texture that a pass's `motion` fills. Each vector is the preceding UV position
    * minus the current UV position. `record` reads it on every call. Default none, which moves
    * every pixel as `camera` moves `depth`, or keeps it in place without both.
    */
@@ -58,7 +58,7 @@ export interface Options {
   readonly depth: (Produces<Depth> & { readonly region?: SizeSource }) | null;
   /**
    * Supplies the scene camera with its preceding view, such as `cameras.orbit`. With `depth`,
-   * pixels without renderer-written motion reconstruct motion from depth and camera movement.
+   * pixels where no drawing wrote motion reconstruct motion from depth and camera movement.
    * Without both, these pixels stay in place. Default none.
    */
   readonly camera?: cameras.View;
@@ -156,49 +156,6 @@ export interface Taa extends Rendered, Disposable {
   /** Destroys the history textures and the jitter sequence. */
   destroy(): void;
 }
-
-const Clips = /* @__PURE__ */ d.struct({ current: d.vec4f, previous: d.vec4f });
-
-/**
- * The unwritten-motion marker must exceed on-screen motion and be exact in `rg16float`. Such
- * pixels reconstruct motion from depth and camera movement.
- */
-const UNWRITTEN = 16384;
-
-/**
- * Tells whether a renderer wrote this `taa.motion` value. Pixels no renderer drew keep the
- * output's clear value.
- */
-export const written = (motion: d.v2f) => {
-  'use gpu';
-  return motion.x <= UNWRITTEN / 2;
-};
-
-/** UV y increases downwards. The constant half-offset cancels when subtracting positions. */
-const uvOf = (clip: d.v4f) => {
-  'use gpu';
-  return (clip.xy / clip.w) * d.vec2f(0.5, -0.5);
-};
-
-/**
- * This output writes surface motion into an `rg16float` target. It stores preceding UV position
- * minus current UV position. It computes the preceding position by compiling renderer vertex
- * code with `history.previously`, which reads the preceding camera and values of other
- * `temporal` fills.
- */
-export const motion = /* @__PURE__ */ passes.output(d.vec2f, {
-  clear: d.vec2f(UNWRITTEN),
-  varyings: Clips,
-  previous: true,
-  vary: (current: { position: d.v4f }, previous: { position: d.v4f }) => {
-    'use gpu';
-    return Clips({ current: current.position, previous: previous.position });
-  },
-  write: (_pixel: unknown, clips) => {
-    'use gpu';
-    return uvOf(clips.previous) - uvOf(clips.current);
-  },
-});
 
 const clipBefore = /* @__PURE__ */ history.previously(cameras.toClip);
 const eyeBefore = /* @__PURE__ */ history.previously(() => {
@@ -468,7 +425,8 @@ export function create(root: TgpuRoot, options: Options): Taa {
 
   const cameraMotion = (pixel: d.v2f, z: number) => {
     'use gpu';
-    return uvOf(clipBefore(surfaceAt(pixel, z))) - ndcOf(pixel) * d.vec2f(0.5, -0.5);
+    const before = clipBefore(surfaceAt(pixel, z));
+    return (before.xy / before.w - ndcOf(pixel)) * d.vec2f(0.5, -0.5);
   };
 
   // Private, so a resolve without `size` declares none of it
@@ -587,7 +545,7 @@ export function create(root: TgpuRoot, options: Options): Taa {
     let travelled = d.vec2f();
     if (moving) {
       travelled = std.textureLoad(movingLayout.$.motion, nearestAt, 0).xy;
-      if (!written(travelled)) {
+      if (!passes.moved(travelled)) {
         travelled = d.vec2f();
         if (reprojected) travelled = cameraMotion(d.vec2f(nearestAt) + 0.5, nearest);
       }

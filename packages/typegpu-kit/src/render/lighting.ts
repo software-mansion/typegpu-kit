@@ -32,7 +32,6 @@ import {
 } from './shadow.ts';
 import * as pipelines from '../pipelines.ts';
 import type * as passes from '../passes.ts';
-import type { Drawn } from '../passes.ts';
 import { type Frame } from '../frames.ts';
 import { mat4, vec3 } from 'wgpu-matrix';
 import {
@@ -789,8 +788,7 @@ export interface PointShadowPrepareOptions {
 }
 
 /** Configures one frame's `record`. */
-export interface PointShadowRecordOptions
-  extends Omit<passes.BeginOptions<never>, 'layer'>, PointShadowPrepareOptions {}
+export interface PointShadowRecordOptions extends passes.RecordOptions, PointShadowPrepareOptions {}
 
 /**
  * The shadows of the point and spot lights that `cast` picks: depth from each light, six layers
@@ -821,16 +819,12 @@ export interface PointShadow extends ShadowPasses {
   prepare(options?: PointShadowPrepareOptions): void;
   /**
    * Places each shadow at its light from the table's CPU rows, then clears and draws the layers of
-   * each shadowed light that `redraw` picks with the casters built by `add`, a depth pass per
+   * each shadowed light that `redraw` picks with the casters added, a depth pass per
    * layer. Call this while recording each frame, before drawing shaded surfaces. A removed light
    * frees its shadow. A frame that draws no layer writes a timer's timestamps from an empty
    * compute pass.
    */
-  record(
-    frame: Frame | TgpuCommandEncoder,
-    casters: Drawn | readonly Drawn[],
-    options?: PointShadowRecordOptions,
-  ): void;
+  record(frame: Frame | TgpuCommandEncoder, options?: PointShadowRecordOptions): void;
 }
 
 export interface PointShadowDefinition<S extends PointShadow = PointShadow> {

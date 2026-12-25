@@ -135,12 +135,6 @@ const fill = (fragment: Fragment) => {
   return d.vec4f(fragment.color.xyz * alpha, alpha);
 };
 
-/** This schema provides the label index and shaded colour to pass outputs. */
-export const Seen = d.struct({
-  label: d.u32,
-  /** Holds the premultiplied colour returned by `shade`. */
-  color: d.vec4f,
-});
 /** This schema describes a glyph quad corner for outputs that read the vertex. */
 export const Corner = d.struct({
   /** Holds the clip position returned by `place`. */
@@ -235,7 +229,7 @@ export interface TextSet extends Disposable {
    * Draws all labels when added to a canvas or scene pass description. It tests depth without
    * writing it.
    */
-  readonly drawing: passes.Drawing<typeof Corner, d.Infer<typeof Seen>>;
+  readonly drawing: passes.Drawing<d.Infer<typeof Corner>>;
   /** Destroys the label and quad buffers. */
   destroy(): void;
 }
@@ -393,7 +387,7 @@ export function create(root: TgpuRoot, font: Font, options: Options): TextSet {
         reach: span / 2,
       }),
     );
-    return Seen({ label: corner.label, color });
+    return color;
   };
 
   const drawn: Inject = (cfg) => {
@@ -451,19 +445,17 @@ export function create(root: TgpuRoot, font: Font, options: Options): TextSet {
       return laid;
     },
 
-    drawing: {
+    drawing: passes.drawing({
       label: options.label ?? 'text',
       Vertex: Corner,
       at,
       pixelOf,
-      color: passes.shaded,
       blend: typeof blend === 'string' ? pipelines.blend[blend] : blend,
-      depthStencil: { depthWriteEnabled: false },
       flat: ['bounds', 'color'],
       primitive: { topology: 'triangle-strip' },
-      inject: () => drawn,
+      inject: drawn,
       draw: (pass) => pass.draw(4, capacity * length),
-    },
+    }),
 
     destroy,
     [Symbol.dispose]: destroy,

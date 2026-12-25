@@ -29,7 +29,7 @@ import { mat4, vec3, type Mat4Arg } from 'wgpu-matrix';
 import * as clock from './clock.ts';
 import { temporal } from './history.ts';
 import { unfilled, type Inject, type Injectable } from './inject.ts';
-import { layer as drawn, layerCount } from './passes.ts';
+import { layer as drawn } from './passes.ts';
 import type { SizeSource } from './targets.ts';
 
 export const Camera = /* @__PURE__ */ d.struct({
@@ -695,18 +695,7 @@ export function layered(root: TgpuRoot, count: number, options: DepthOptions = {
     )(() => Camera(uniform.$[drawn.$]))
     .$name('layer view');
 
-  // Runs while each pipeline resolves, inside the fills of the description it belongs to
-  const checked = () => {
-    const described = layerCount.$;
-    if (described > 1 && described !== count) {
-      throw new Error(
-        `The camera from \`cameras.layered\` has ${count} views. The pass description draws ${described} layers. Give the camera and the pass description the same layer count.`,
-      );
-    }
-    return view;
-  };
-  // A plain function filling an accessor runs at resolution, as `byStage` does
-  const inject = fills(checked, checked, reversedDepth);
+  const inject = fills(view, view, reversedDepth);
 
   return {
     layers: count,

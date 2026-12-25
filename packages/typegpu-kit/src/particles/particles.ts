@@ -132,13 +132,6 @@ export interface Stream {
   rate: number;
 }
 
-/** This schema provides world position and colour to pass outputs. */
-export const Seen = d.struct({
-  /** Holds the point on the particle quad in world space. */
-  world: d.vec3f,
-  /** Holds the premultiplied colour returned by `shade`. */
-  color: d.vec4f,
-});
 /**
  * This schema describes a particle quad corner with clip position, world position, local
  * coordinates and pool slot.
@@ -314,7 +307,7 @@ export interface System extends Disposable {
    * and draws the list from the last `compact`. With `soft`, it also binds the `soft` depth. The
    * description `initAsync` also compiles system kernels.
    */
-  readonly drawing: passes.Drawing<typeof Corner, d.Infer<typeof Seen>>;
+  readonly drawing: passes.Drawing<d.Infer<typeof Corner>>;
   /** Ends every particle, recorded into `target`, a frame or an encoder. */
   clear(target: Frame | TgpuCommandEncoder): void;
   /** Destroys the pool, its counter, the burst queue and the live lists. */
@@ -910,7 +903,7 @@ export function sprites<S extends Schema>(
 
   const pixelOf = (corner: d.Infer<typeof Corner>) => {
     'use gpu';
-    return Seen({ world: corner.world, color: shade(particleAt(corner.slot), corner.local) });
+    return shade(particleAt(corner.slot), corner.local);
   };
 
   const softPixelOf = (corner: d.Infer<typeof Corner>) => {
@@ -925,7 +918,7 @@ export function sprites<S extends Schema>(
       fade = std.saturate((cameras.distanceOf(view, z) - own) / (reach * particle.size));
     }
     if (fade <= 0) std.discard();
-    return Seen({ world: corner.world, color: shade(particle, corner.local) * fade });
+    return shade(particle, corner.local) * fade;
   };
   const softGroup =
     soft &&
@@ -937,22 +930,20 @@ export function sprites<S extends Schema>(
       return root.createBindGroup(softLayout, { depth: deep.createView(d.textureDepth2d()) });
     });
 
-  return {
+  return passes.drawing({
     label: options.label ?? 'particles',
     Vertex: Corner,
     at,
     pixelOf: soft ? softPixelOf : pixelOf,
-    color: passes.shaded,
     blend: typeof blend === 'string' ? pipelines.blend[blend] : blend,
-    depthStencil: { depthWriteEnabled: false },
     primitive: { topology: 'triangle-strip' },
-    ...(camera && { inject: () => camera.inject() }),
+    ...(camera && { inject: camera.inject() }),
     draw(pass) {
       if (softGroup) pass.setBindGroup(softGroup(soft.depth.output));
       if (draws) draws.draw(pass);
       else pass.draw(4, list.capacity);
     },
-  };
+  });
 }
 
 /**
@@ -1043,7 +1034,13 @@ export function create<S extends Schema = typeof Particle>(
     args: live.args,
     listed,
     initAsync,
-    drawing: { ...drawing, initAsync },
+    drawing: (pass) => {
+      const drawn = drawing(pass);
+      return {
+        ...drawn,
+        initAsync: (compile = pipelines.compile) => compile([drawn, { initAsync }]),
+      };
+    },
     compact(pass, by) {
       system.setAhead(by);
       live.compact(pass);

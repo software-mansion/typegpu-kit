@@ -3,12 +3,11 @@ import * as passes from '../passes.ts';
 import * as targets from '../targets.ts';
 import { type Part as BindingPart } from '../bindings.ts';
 import { type CpuRay, type CpuView } from '../cameras.ts';
-import { type Drawn } from '../passes.ts';
 import { onSettle, type Frame, type Outcome } from '../frames.ts';
 import { type Inject } from '../inject.ts';
 import { type SizeSource } from '../targets.ts';
 import * as pipelines from '../pipelines.ts';
-import { untimedFrame, type TimestampWrites } from '../profiler.ts';
+import { untimedFrame } from '../profiler.ts';
 import { type RowId } from '../table.ts';
 import { d, type TgpuCommandEncoder, type TgpuRoot } from 'typegpu';
 import { mat4 } from 'wgpu-matrix';
@@ -196,17 +195,14 @@ export interface ShadowPrepareOptions {
 }
 
 /** Configures one frame's `record` of the sun's shadow. */
-export interface ShadowRecordOptions
-  extends Omit<passes.BeginOptions<never>, 'layer'>, ShadowPrepareOptions {}
+export interface ShadowRecordOptions extends passes.RecordOptions, ShadowPrepareOptions {}
 
 /**
  * The members shadows share: they draw depth from a light into layers of a map, with casters that
  * `add` builds with depth bias.
  */
-export interface ShadowPasses extends Disposable {
-  /** Builds a caster's depth pipeline with the shadow's bias and returns its draw methods. */
-  add<V extends passes.Drawing['Vertex'], S>(drawing: passes.Drawing<V, S>): Drawn;
-  add<S, X>(drawing: passes.Compound<S, X>): Drawn;
+export interface ShadowPasses
+  extends Pick<passes.Pass<Record<never, never>>, 'add' | 'remove'>, Disposable {
   /** Reports whether `record` draws this frame, from the `enabled` option. */
   readonly enabled: boolean;
   /** Reports how many layers the map has. */
@@ -244,16 +240,12 @@ export interface SunShadow extends ShadowPasses {
    */
   prepare(options?: ShadowPrepareOptions): void;
   /**
-   * Clears the map in a depth pass per cascade that `redraw` picks and draws the casters built by
-   * `add`. Call this while recording each frame, before drawing shaded surfaces. When disabled, it
-   * draws nothing and makes every point sunlit. A frame that draws no cascade writes a timer's
-   * timestamps from an empty compute pass.
+   * Clears the map in a depth pass per cascade that `redraw` picks and draws the casters added.
+   * Call this while recording each frame, before drawing shaded surfaces. When disabled, it draws
+   * nothing and makes every point sunlit. A frame that draws no cascade writes a timer's timestamps
+   * from an empty compute pass.
    */
-  record(
-    frame: Frame | TgpuCommandEncoder,
-    casters: Drawn | readonly Drawn[],
-    options?: ShadowRecordOptions,
-  ): void;
+  record(frame: Frame | TgpuCommandEncoder, options?: ShadowRecordOptions): void;
 }
 
 /** This sun shadow covers a square that `follow` centres. */
@@ -439,7 +431,6 @@ interface DepthLayersOptions {
   readonly layers: number;
   readonly format: 'depth16unorm' | 'depth24plus' | 'depth32float';
   readonly bias: { readonly constant?: number; readonly slope?: number };
-  readonly enabled: () => boolean;
   /** Reports whether a layer draws this frame, for culling. */
   readonly active: (layer: number) => boolean;
   /** Names the pass in captures. */
@@ -453,7 +444,7 @@ interface DepthLayersOptions {
  * casters into one layer, for the sun's shadow and the lamps'.
  */
 export function depthLayers(root: TgpuRoot, options: DepthLayersOptions) {
-  const { layers, format, bias, enabled, active, label, name } = options;
+  const { layers, format, bias, active, label, name } = options;
   let size = options.size;
   checkSize(root, size);
 
@@ -477,7 +468,6 @@ export function depthLayers(root: TgpuRoot, options: DepthLayersOptions) {
     depth: map.depth,
     camera: views,
     bias: { constant: bias.constant ?? 2, slope: bias.slope ?? 2 },
-    enabled,
     active,
     label,
   });
@@ -493,8 +483,6 @@ export function depthLayers(root: TgpuRoot, options: DepthLayersOptions) {
     get size() {
       return size;
     },
-
-    add: (drawing: never): Drawn => into.add(drawing),
 
     /** Replaces the map at a new size, and returns whether the size changed. */
     resize(next: number) {
@@ -573,8 +561,7 @@ export function createShadow(
     layers: count,
     format,
     bias,
-    enabled,
-    active: (layer) => !selected || picked[layer] === 1,
+    active: (layer) => enabled() && (!selected || picked[layer] === 1),
     label: 'shadow',
     resizable: options.resizable ?? false,
     name: 'shadowMap',
@@ -638,10 +625,6 @@ export function createShadow(
   const pending = new Uint8Array(count);
   /** The cascades recorded into an encoder alone, which may submit after any later frame. */
   const raw = new Uint8Array(count);
-  const recording = {
-    clear: true as boolean | readonly never[],
-    timestampWrites: undefined as TimestampWrites | undefined,
-  };
 
   /** Whether cascade `k`'s layer holds the placement written now: the light's axes and its own. */
   const current = (k: number) => {
@@ -768,9 +751,8 @@ export function createShadow(
   };
 
   const common = {
-    add(drawing: never): Drawn {
-      return layered.add(drawing);
-    },
+    add: into.add,
+    remove: into.remove,
 
     get size() {
       return layered.size;
@@ -802,11 +784,7 @@ export function createShadow(
       unsure = false;
     },
 
-    record(
-      frame: Frame | TgpuCommandEncoder,
-      casters: Drawn | readonly Drawn[],
-      given: ShadowRecordOptions = UNSET,
-    ) {
+    record(frame: Frame | TgpuCommandEncoder, given: ShadowRecordOptions = UNSET) {
       if (!selected) choose(given.redraw);
       const framed = 'encoder' in frame;
       const kept = framed && !unsure;
@@ -826,11 +804,9 @@ export function createShadow(
       }
       if (kept) onSettle(frame, confirm);
 
-      recording.clear = given.clear ?? true;
-      recording.timestampWrites = given.timestampWrites;
       selected = true;
       try {
-        into.record(frame, casters, recording);
+        into.record(frame, given);
       } finally {
         selected = false;
       }
@@ -848,7 +824,7 @@ export function createShadow(
     }),
 
     get enabled() {
-      return into.enabled;
+      return enabled();
     },
 
     layers: count,
@@ -906,7 +882,7 @@ export function createShadow(
 }
 
 /** Configures one frame's `record` of shadows that `cast` gives to lights. */
-interface CastRecordOptions extends Omit<passes.BeginOptions<never>, 'layer'> {
+interface CastRecordOptions extends passes.RecordOptions {
   readonly redraw?: ((light: RowId) => boolean) | undefined;
 }
 
@@ -914,6 +890,7 @@ interface CastingOptions<S extends d.WgslStruct<{ slot: d.U32 }>> extends Omit<
   DepthLayersOptions,
   'layers' | 'active'
 > {
+  readonly enabled: () => boolean;
   /** Sets how many lights cast at once, each with `faces` layers. */
   readonly count: number;
   readonly faces: number;
@@ -969,7 +946,7 @@ export function castingLights<S extends d.WgslStruct<{ slot: d.U32 }>>(
   const layered = depthLayers(root, {
     ...options,
     layers,
-    active: (layer) => !selected || picked[layer] === 1,
+    active: (layer) => enabled() && (!selected || picked[layer] === 1),
   });
   const { part, views, into } = layered;
   const Shadows = d.arrayOf(Shadow, count);
@@ -1077,10 +1054,6 @@ export function castingLights<S extends d.WgslStruct<{ slot: d.U32 }>>(
     }
   };
 
-  const recording = {
-    clear: true as boolean | readonly never[],
-    timestampWrites: undefined as TimestampWrites | undefined,
-  };
   const handle = {
     count,
 
@@ -1088,9 +1061,8 @@ export function castingLights<S extends d.WgslStruct<{ slot: d.U32 }>>(
       return layered.size;
     },
 
-    add(drawing: never): Drawn {
-      return layered.add(drawing);
-    },
+    add: into.add,
+    remove: into.remove,
 
     cast(ids: readonly RowId[]) {
       if (ids.length > count) {
@@ -1124,11 +1096,7 @@ export function castingLights<S extends d.WgslStruct<{ slot: d.U32 }>>(
     },
 
     /** Returns whether a layer drew, and so whether it wrote the start of `timestampWrites`. */
-    record(
-      frame: Frame | TgpuCommandEncoder,
-      casters: Drawn | readonly Drawn[],
-      given: CastRecordOptions = EVERY,
-    ) {
+    record(frame: Frame | TgpuCommandEncoder, given: CastRecordOptions = EVERY) {
       if (!selected) choose(given.redraw);
       const framed = 'encoder' in frame;
       const kept = framed && !unsure;
@@ -1148,11 +1116,9 @@ export function castingLights<S extends d.WgslStruct<{ slot: d.U32 }>>(
       }
       if (kept) onSettle(frame, confirm);
 
-      recording.clear = given.clear ?? true;
-      recording.timestampWrites = given.timestampWrites;
       selected = true;
       try {
-        into.record(frame, casters, recording);
+        into.record(frame, given);
       } finally {
         selected = false;
       }
@@ -1172,7 +1138,7 @@ export function castingLights<S extends d.WgslStruct<{ slot: d.U32 }>>(
     }),
 
     get enabled() {
-      return into.enabled;
+      return enabled();
     },
 
     layers,

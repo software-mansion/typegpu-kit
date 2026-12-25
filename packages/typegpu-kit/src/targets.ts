@@ -292,7 +292,14 @@ export type Read<S extends Spec> = S['format'] extends `depth${string}`
       ? d.WgslTextureMultisampled2d<Channel<S['format']>>
       : d.WgslTexture2d<Channel<S['format']>>;
 
-export interface Attachable {
+/** What a pass draws into. It stays the same while the set reallocates its texture. */
+export interface Attachable<
+  F extends GPUTextureFormat = GPUTextureFormat,
+> extends Produces<TgpuTexture> {
+  readonly spec: Spec;
+  readonly format: F;
+  /** Reports the part of the texture drawn, in pixels, smaller than it below full resolution. */
+  readonly region: SizeSource;
   /** View of the current texture at mip 0, suitable for a render pass attachment. */
   readonly view: GPUTextureView;
   /** Views of every mip level of the current texture, from level 0. */
@@ -314,7 +321,9 @@ export type Target<S extends Spec = Spec, N extends string = string> = Produces<
   readonly region: SizeSource;
   /** Monotonic counter incremented whenever `fit()` reallocates the texture (or a pair swaps). */
   readonly revision: number;
-} & (S extends { render: false } ? {} : Attachable) &
+} & (S extends { render: false }
+    ? {}
+    : Pick<Attachable, 'view' | 'levels' | 'layers' | 'transient'>) &
   (S extends { sampled: true }
     ? {
         /** WGSL sampled texture accessor filled when `part` is shared with a pipeline. */
