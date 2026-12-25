@@ -460,28 +460,23 @@ export function orbitControls(
   // scrolling enabled
   const touchAction = element.style.touchAction;
   if (!borrowed) element.style.touchAction = page ? 'pan-y' : 'none';
-  const menus = pan || button === 'secondary';
-  const middle = turning === BUTTONS.middle || (pan && panning === BUTTONS.middle);
 
-  element.addEventListener('pointerdown', press);
-  element.addEventListener('pointermove', drag);
-  element.addEventListener('pointerup', fingers.up);
-  element.addEventListener('pointercancel', fingers.up);
-  element.addEventListener('lostpointercapture', fingers.up);
-  element.addEventListener('wheel', zoom, { passive: false });
-  if (menus) element.addEventListener('contextmenu', menu);
-  if (middle) element.addEventListener('mousedown', still);
+  const listening = new AbortController();
+  const { signal } = listening;
+  element.addEventListener('pointerdown', press, { signal });
+  element.addEventListener('pointermove', drag, { signal });
+  element.addEventListener('pointerup', fingers.up, { signal });
+  element.addEventListener('pointercancel', fingers.up, { signal });
+  element.addEventListener('lostpointercapture', fingers.up, { signal });
+  element.addEventListener('wheel', zoom, { passive: false, signal });
+  if (pan || button === 'secondary') element.addEventListener('contextmenu', menu, { signal });
+  if (turning === BUTTONS.middle || (pan && panning === BUTTONS.middle)) {
+    element.addEventListener('mousedown', still, { signal });
+  }
 
   const destroy = () => {
     if (!borrowed) element.style.touchAction = touchAction;
-    element.removeEventListener('pointerdown', press);
-    element.removeEventListener('pointermove', drag);
-    element.removeEventListener('pointerup', fingers.up);
-    element.removeEventListener('pointercancel', fingers.up);
-    element.removeEventListener('lostpointercapture', fingers.up);
-    element.removeEventListener('wheel', zoom);
-    if (menus) element.removeEventListener('contextmenu', menu);
-    if (middle) element.removeEventListener('mousedown', still);
+    listening.abort();
   };
 
   return { destroy, [Symbol.dispose]: destroy };
@@ -672,25 +667,20 @@ export function pointer(element: HTMLElement, options: PointerOptions = {}): Poi
   const touchAction = element.style.touchAction;
   element.style.touchAction = page ? 'pan-y' : 'none';
 
-  element.addEventListener('pointermove', move);
-  element.addEventListener('pointerdown', down);
-  element.addEventListener('pointerup', up);
-  element.addEventListener('pointercancel', up);
-  element.addEventListener('pointerleave', leave);
-  if (fingers) element.addEventListener('lostpointercapture', fingers.up);
-  if (wheel) element.addEventListener('wheel', wheel, { passive: false });
-  if (!menus) element.addEventListener('contextmenu', menu);
+  const listening = new AbortController();
+  const { signal } = listening;
+  element.addEventListener('pointermove', move, { signal });
+  element.addEventListener('pointerdown', down, { signal });
+  element.addEventListener('pointerup', up, { signal });
+  element.addEventListener('pointercancel', up, { signal });
+  element.addEventListener('pointerleave', leave, { signal });
+  if (fingers) element.addEventListener('lostpointercapture', fingers.up, { signal });
+  if (wheel) element.addEventListener('wheel', wheel, { passive: false, signal });
+  if (!menus) element.addEventListener('contextmenu', menu, { signal });
 
   const destroy = () => {
     element.style.touchAction = touchAction;
-    element.removeEventListener('pointermove', move);
-    element.removeEventListener('pointerdown', down);
-    element.removeEventListener('pointerup', up);
-    element.removeEventListener('pointercancel', up);
-    element.removeEventListener('pointerleave', leave);
-    if (fingers) element.removeEventListener('lostpointercapture', fingers.up);
-    if (wheel) element.removeEventListener('wheel', wheel);
-    if (!menus) element.removeEventListener('contextmenu', menu);
+    listening.abort();
   };
 
   return {

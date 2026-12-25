@@ -170,19 +170,19 @@ type Input = Partial<PointerEvent & WheelEvent>;
 
 /** An element that runs every listener of an event's type, as a pointer and controls share it. */
 function element(rect = { left: 0, top: 0, width: 100, height: 100 }) {
-  const listeners: [string, (event: Input) => void][] = [];
+  type Listening = { signal: AbortSignal };
+  const listeners: [string, (event: Input) => void, Listening][] = [];
   const target = {
     clientHeight: 100,
     style: { touchAction: 'auto' },
     getBoundingClientRect: () => rect,
     setPointerCapture: vi.fn(),
-    addEventListener: (type: string, listener: (event: Input) => void) =>
-      listeners.push([type, listener]),
-    removeEventListener: vi.fn(),
+    addEventListener: (type: string, listener: (event: Input) => void, on: Listening) =>
+      listeners.push([type, listener, on]),
   } as unknown as HTMLElement;
   const send = (type: string, event: Input) => {
-    for (const [on, listener] of listeners)
-      if (on === type) listener({ preventDefault: vi.fn(), ...event });
+    for (const [on, listener, { signal }] of listeners)
+      if (on === type && !signal.aborted) listener({ preventDefault: vi.fn(), ...event });
   };
   return { element: target, send, has: (type: string) => listeners.some(([on]) => on === type) };
 }
@@ -208,7 +208,8 @@ describe('orbit controls', () => {
     expect(orbit.goal.distance).toBe(4);
     controls[Symbol.dispose]();
     expect(el.style.touchAction).toBe('auto');
-    expect(el.removeEventListener).toHaveBeenCalledTimes(6);
+    send('wheel', { deltaY: 100 });
+    expect(orbit.goal.distance).toBe(4);
   });
 
   it('orbit with the secondary button and two fingers, leaving the primary button to others', () => {
@@ -242,7 +243,6 @@ describe('orbit controls', () => {
     expect(orbit.goal.distance).toBeCloseTo(10 * Math.E);
     expect(onChange).toHaveBeenCalledTimes(2);
     controls.destroy();
-    expect(el.removeEventListener).toHaveBeenCalledTimes(7);
     expect(() =>
       web.orbitControls({ goal: { yaw: 0, pitch: 0, distance: 1 } }, el, { pan: true }),
     ).toThrow(/goal\.target/);
