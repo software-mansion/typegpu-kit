@@ -746,7 +746,7 @@ function buildCloud(
   const active = () => (pool ? pool.count() * THREADS : Math.min(capacity, span?.() ?? capacity));
   let destroyed = false;
 
-  const live = hasEdit || hasEditChunk || hasShade || hasUntone || hasList || hasGpuAlive;
+  const live = hasEdit || hasEditChunk || hasShade || hasUntone || source.rows !== undefined;
   const project: GroupMember['project'] = (into, target, firstRow, index) => {
     const culls = !!source.bounds && !hasEdit;
     const runs = Math.ceil(capacity / THREADS);

@@ -471,7 +471,7 @@ export interface GroupMember {
 
 /** Several clouds projected into one buffer and sorted together, blending in depth order. */
 export interface Group extends Disposable {
-  /** Splats across every member, the length of the shared sort buffers. */
+  /** Splats across every member. */
   readonly capacity: number;
   /**
    * Draws every member, added instead of their own drawings: one indirect draw in a pass with

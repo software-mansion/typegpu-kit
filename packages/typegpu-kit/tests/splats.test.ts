@@ -268,28 +268,28 @@ describe('splats readers', () => {
   });
 });
 
+const Dot = table.define('Dot', { host: { pos: d.vec3f } });
+const splat = (row: table.RowOf<typeof Dot>) => {
+  'use gpu';
+  return splats.Splat({
+    position: row.pos,
+    opacity: 1,
+    scale: d.vec3f(0.1),
+    rotation: d.vec4f(0, 0, 0, 1),
+    color: d.vec3f(1),
+  });
+};
+
 describe('splats on recordingRoot', () => {
   it('groups static and table-driven clouds with zero steady-frame allocations', async () => {
     const { root, log } = recordingRoot();
     const { screen, pass } = stage(root);
-    const Dot = table.define('Dot', { host: { pos: d.vec3f } });
     const rows = table.create(root, Dot, { capacity: 8 });
     rows.add({ pos: d.vec3f(0, 0, 0) });
     rows.flush();
 
     const a = splats.create(root, await splats.read(buildPly(8, 3)), { label: 'test' });
-    const b = splats.from(root, rows, {
-      splat: (row) => {
-        'use gpu';
-        return splats.Splat({
-          position: row.pos,
-          opacity: 1,
-          scale: d.vec3f(0.1),
-          rotation: d.vec4f(0, 0, 0, 1),
-          color: d.vec3f(1),
-        });
-      },
-    });
+    const b = splats.from(root, rows, { splat });
     const both = splats.group(root, [a, b]);
     expect(both.capacity).toBe(16);
     pass.add(both.drawing);
@@ -309,6 +309,21 @@ describe('splats on recordingRoot', () => {
 
     for (const each of [loop, both, a, b, rows, pass, screen]) each.destroy();
     expect(log.alive({ uniforms: false })).toHaveLength(0);
+  });
+
+  it('rests a static cloud, but none over rows, which can change unseen', async () => {
+    const { root, log } = recordingRoot();
+    const { pass } = stage(root);
+    const compares = async (cloud: splats.Splats) => {
+      const from = log.shaders.length;
+      pass.add(cloud.drawing);
+      await pass.initAsync();
+      return log.shaders.slice(from).some((code) => code.includes('fn moves'));
+    };
+    expect(await compares(splats.create(root, await splats.read(buildPly(8, 3))))).toBe(true);
+    const { host } = table.create(root, Dot, { capacity: 8 }).buffers;
+    const borrowed = splats.from(root, table.view(Dot, { host: host! }), { splat });
+    expect(await compares(borrowed)).toBe(false);
   });
 
   it('decodes a static SOG in one setup submit and keeps no staging textures', () => {
