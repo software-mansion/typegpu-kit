@@ -100,7 +100,10 @@ export interface Plan<O extends Outputs = Outputs> {
    * @gpu
    */
   readonly jitter?: (position: d.v4f) => d.v4f;
-  /** Pushes depth away from the eye, as shadow maps need. Default none. */
+  /**
+   * Pushes depth away from the eye, as shadow maps need. Drawings take a pass with one, even of
+   * zero, for a shadow map. Default none.
+   */
   readonly bias?: { readonly constant?: number; readonly slope?: number };
   /**
    * Returns whether a layer draws in this frame, or the whole pass, layer 0, without layers.

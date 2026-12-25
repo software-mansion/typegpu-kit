@@ -108,7 +108,7 @@ const menu = { occlusion: true };
 const enabled = () => menu.occlusion;
 const occlusion = ao.create(root, { camera: view, depth: early.depth, enabled });
 // in the frame
-if (menu.occlusion) prepass.record(frame, shapes);
+if (menu.occlusion) prepass.record(frame);
 occlusion.record(frame);
 ```
 

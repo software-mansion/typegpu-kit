@@ -106,7 +106,7 @@ particles.step(compute);
 wind.step(compute);
 compute.end();
 
-light.shadow.record(frame, { drawings: casters }); // opens and ends its own depth pass
+light.shadow.record(frame); // opens and ends its own depth pass
 
 const pass = scene.begin(frame);
 scene.draw(pass, terrain);

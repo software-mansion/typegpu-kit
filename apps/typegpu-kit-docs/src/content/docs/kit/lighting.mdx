@@ -456,7 +456,7 @@ To light particles in a kernel, call `shading.incoming(position)` in a pipeline 
 
 <Rules>
 
-- **Casters** `light.shadow.add(renderer)` builds biased depth pipelines, compiled when the lighting is in [`pipelines.compile`](/kit/pipelines/); `cast.destroy()` removes one.
+- **Casters** `light.shadow.add(renderer)` builds biased depth pipelines, compiled when the lighting is in [`pipelines.compile`](/kit/pipelines/); `light.shadow.remove(renderer)` takes one out.
 - **Direction** The shadow follows `sunDirection` at its next `record`, or `aim(direction)`.
 - **Coverage** A wider `extent` spreads each texel over more ground: Blockfall's 2048 texels across 16 units give about 1/128 of a block per texel.
 - **The type** `light.shadow` exists only when the options give a shadow; type a lighting parameter as `lighting.Shadowed`, or `lighting.PointShadowed` for [lamp shadows](#point-and-spot-shadows). Time it with a [profiler](/kit/profiler/) through `{ timestampWrites: shadow.writes(frame) }`. A layer takes `size² × 2` bytes in `depth16unorm`, else `size² × 4`.

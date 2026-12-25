@@ -204,7 +204,7 @@ For rows the GPU selects, read `slot(instanceIndex)` from a [list's group](/kit/
 
 #### Depth alone
 
-A pass of only `depth` and a camera draws a prepass or a shadow, from drawings with or without `pixelOf`. Give a shadow a `bias`, such as `{ constant: 2, slope: 2 }`, which also sets [impostor cards](/kit/impostors/) back so they don't shadow themselves. `cutout` discards holes in a leaf or fence in the depth pass too.
+A pass of only `depth` and a camera draws a prepass or a shadow, from drawings with or without `pixelOf`. Give a shadow a `bias`, such as `{ constant: 2, slope: 2 }`. Drawings know a shadow by it: [impostor cards](/kit/impostors/) sit back so they don't shadow themselves, and [culled instances](/kit/instances/#culling) take levels of detail from their `eye`. `cutout` discards holes in a leaf or fence in the depth pass too.
 
 </Deep>
 

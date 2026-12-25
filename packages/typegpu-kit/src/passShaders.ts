@@ -143,7 +143,7 @@ export function stagesOf<V extends VertexStruct, P extends Pixel>(
 
   const constant = (bias.constant ?? 0) * (deep ? biasStep(deep.format) : 0);
   const slope = bias.slope ?? 0;
-  const biased = constant !== 0 || slope !== 0;
+  const raises = constant !== 0 || slope !== 0;
   const fragment = fragmentShell({
     in: { position: d.builtin.position, ...between },
     out: shaded
@@ -171,7 +171,7 @@ export function stagesOf<V extends VertexStruct, P extends Pixel>(
       out[extra.key] = extra.write(colorOf(pixel), corner, pixel);
     if (depthOf !== undefined) {
       const own = depthOf(pixel);
-      out.fragDepth = biased ? raised(own, d.f32(constant), d.f32(slope)) : own;
+      out.fragDepth = raises ? raised(own, d.f32(constant), d.f32(slope)) : own;
     }
     if (sampleMask !== undefined) out.sampleMask = sampleMask(corner, pixel);
     return out;
