@@ -350,6 +350,10 @@ const seenIn = (cell: d.v2f, start: d.v3f, ray: d.v3f, shot: number) => {
   const depth = (0.5 - shape.a / std.max(color.a, 1e-4)) * (2 * radius);
   const at = basis.right * across.x - basis.up * across.y + crossing.direction * depth;
   if (!refining.$) covered = color.a;
+  // Smaller mips average thin leaves below the cutoff, so raise coverage by a quarter a level
+  const texels = d.f32(std.textureDimensions(atlasLayout.$.albedo).x);
+  const level = std.max(std.log2(std.max(std.length(dx), std.length(dy)) * texels), 0);
+  covered *= 1 + level * 0.25;
   return Seen({ color, shape, at, covered });
 };
 
