@@ -429,8 +429,8 @@ const areaLoop = (
  * shadow's camera when the pass has another, beside three shared textures
  * @allocates on resize: five textures for a new depth size and the bind groups of their passes; so
  * does a new depth or normal texture
- * @owns 0 to 2 textures, 0 to 3 samplers, 0 to 2 buffers, targets, a history, a cameras.layered, passes, 0 to 3
- * pipelines, bind groups: the fits of GGX, 48 KB, or nothing without `specular`; with `shadow`, its
+ * @owns 0 to 2 textures, 0 to 3 samplers, 0 to 2 buffers, targets, a history, a cameras.layered,
+ * passes, 0 to 3 pipelines, bind groups: the fits of GGX, 48 KB, or nothing without `specular`; with `shadow`, its
  * places, the frame's state, the views of its layers, the depth array, 17 MB a shadow or 34 MB with
  * `twoSided` at the default size, the passes that draw it and the three that trace and smooth
  * @records `shadow.record` with what was added to it, after the pass that draws `depth` and

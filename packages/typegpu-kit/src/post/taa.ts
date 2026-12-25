@@ -303,8 +303,9 @@ type ReactiveInput<T> = T extends 'alpha' | null | undefined ? T : RenderedInput
  *
  * @allocates on resize: targets for the new size and the bind groups of its passes; so does a new
  * source, motion, depth or reactive texture
- * @owns a history, 4 buffers, a sampler, a pipeline: two pictures, each frame drawn into one from
- * the other; the settings, the region and whether to blend, the jitter and its sequence
+ * @owns a history with two pictures, 4 buffers, a sampler, a pipeline: each frame drawn into one
+ * picture from the other; the settings, the region and whether to blend, the jitter and its
+ * sequence
  * @requires rg11b10ufloat-renderable option `history: 'rg11b10ufloat'` needs it
  * @binds 1 uniform: `jitter` and `unjitter`, this frame's offset
  * @records `record` after the passes that draw the source and the motion, before what reads

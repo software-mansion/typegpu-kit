@@ -188,8 +188,9 @@ export const normal = /* @__PURE__ */ passes.output(d.vec2f, {
  * @binds 0 storage, 2 uniform: `at` in a pass whose camera differs from the occlusion's also binds the occlusion's camera
  * @allocates on resize: three textures for a new depth size and the bind groups of its passes; so
  * does a new depth or normal texture
- * @owns a history, targets, 2 buffers, 2 pipelines: two pictures that take turns as the denoised
- * and the last one, and the raw occlusion; the settings and the state; the trace and the denoise
+ * @owns a history with two pictures, targets, 2 buffers, 2 pipelines: the denoised picture and the
+ * last one, which take turns, and the raw occlusion; the settings and the state; the trace and the
+ * denoise
  * @records `record` after the pass that draws `depth`, before the passes that shade. While disabled,
  * one pass clears the output.
  * @param options.camera the camera that drew `depth`, which `at` also projects through
