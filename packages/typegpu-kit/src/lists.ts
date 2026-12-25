@@ -6,8 +6,8 @@
  * @binds 1 storage: `count`, the indirect records
  * @binds 2 storage: `append`, the slots and their counts
  * @binds 2 storage: `finish`, the counts and the indirect records
- * @owns 3 buffers, a `rows.each` to gather, a `rows.each` to publish: the slots each group holds,
- * their counts and the indirect records
+ * @owns 3 or 4 buffers, one or two kernels to gather, a `rows.each` to publish: the slots each
+ * group holds, their counts and the indirect records, and with one group a bit per source row
  * @records `compact` in a compute pass, or `finish` after kernels of yours that `append`, then
  * `draw` or `dispatch` each group.
  */
@@ -20,6 +20,7 @@ import {
   type StorageFlag,
   type TgpuBuffer,
   type TgpuComputePass,
+  type TgpuMutable,
   type TgpuRoot,
 } from 'typegpu';
 import * as pipelines from './pipelines.ts';
@@ -124,6 +125,8 @@ export interface Lists<G extends readonly Group[] = readonly Group[]> extends Di
 /** A group no lists have, so `compact` and `append` skip the row. */
 export const NONE = 0xffffffff;
 
+const BLOCK = 256; // threads that list one group in its source's order
+const WORDS = BLOCK / 32;
 const DRAW = 5; // words of a drawIndexedIndirect record; a drawIndirect record reads the first 4
 const DISPATCH = 3;
 
@@ -197,15 +200,22 @@ export function create(root: TgpuRoot, source: rows.Live, options: Options = {})
     })
     .$name(`${label}_append`);
 
-  const listing = rows.each(
-    root,
-    source,
-    (i) => {
-      'use gpu';
-      append(groupOf === undefined ? d.u32(0) : d.u32(groupOf(i)), i);
-    },
-    { label: `${label}_compact` },
-  );
+  const ordered =
+    groups === 1 && !source.dispatch
+      ? inOrder(root, source, groupOf, { slots: written, counts, label })
+      : undefined;
+  const freed = ordered?.destroy;
+  const listing =
+    ordered ??
+    rows.each(
+      root,
+      source,
+      (i) => {
+        'use gpu';
+        append(groupOf === undefined ? d.u32(0) : d.u32(groupOf(i)), i);
+      },
+      { label: `${label}_compact` },
+    );
 
   const finishing = rows.each(
     root,
@@ -263,6 +273,7 @@ export function create(root: TgpuRoot, source: rows.Live, options: Options = {})
   };
   const destroy = () => {
     for (const buffer of [slotsBuffer, countsBuffer, argsBuffer]) buffer.destroy();
+    freed?.();
   };
 
   return {
@@ -280,5 +291,93 @@ export function create(root: TgpuRoot, source: rows.Live, options: Options = {})
     initAsync: (compile = pipelines.compile) => compile([listing, finishing]),
     destroy,
     [Symbol.dispose]: destroy,
+  };
+}
+
+interface Into {
+  readonly slots: TgpuMutable<d.WgslArray<d.U32>>;
+  readonly counts: TgpuMutable<d.WgslArray<d.Atomic<d.U32>>>;
+  readonly label: string;
+}
+
+/**
+ * Lists one group in its source's order, the same every frame, so see-through rows never swap. The
+ * first kernel marks a block's rows with a bit each, the second places each after those before it.
+ */
+function inOrder(root: TgpuRoot, source: rows.Live, groupOf: Options['group'], into: Into) {
+  const { capacity, alive, span } = source;
+  const { slots, counts, label } = into;
+  const blocks = Math.ceil(capacity / BLOCK);
+  const Scratch = d.struct({
+    marks: d.arrayOf(d.u32, blocks * WORDS),
+    sums: d.arrayOf(d.u32, blocks),
+  });
+  const scratchBuffer = root.createBuffer(Scratch).$usage('storage').$name(`${label}_marks`);
+  const scratch = scratchBuffer.as('mutable');
+  const marked = tgpu.workgroupVar(d.arrayOf(d.atomic(d.u32), WORDS));
+  const before = tgpu.workgroupVar(d.atomic(d.u32));
+  const block = tgpu.computeFn({
+    workgroupSize: [BLOCK],
+    in: {
+      gid: d.builtin.globalInvocationId,
+      lid: d.builtin.localInvocationIndex,
+      wid: d.builtin.workgroupId,
+    },
+  });
+
+  const mark = block(({ gid, lid, wid }) => {
+    'use gpu';
+    const i = gid.x;
+    if (
+      i < capacity &&
+      (alive === undefined || alive(i)) &&
+      (groupOf === undefined || groupOf(i) === 0)
+    ) {
+      std.atomicOr(marked.$[lid >>> 5], d.u32(1) << (lid & 31));
+    }
+    std.workgroupBarrier();
+    if (lid > 0) return;
+    let sum = d.u32(0);
+    for (const word of tgpu.unroll(std.range(WORDS))) {
+      const bits = std.atomicLoad(marked.$[word]);
+      scratch.$.marks[wid.x * WORDS + word] = bits;
+      sum += std.countOneBits(bits);
+    }
+    scratch.$.sums[wid.x] = sum;
+    std.atomicAdd(counts.$[0], sum);
+  });
+
+  const place = block(({ gid, lid, wid }) => {
+    'use gpu';
+    let earlier = d.u32(0);
+    for (let k = lid; k < wid.x; k += BLOCK) earlier += scratch.$.sums[k];
+    std.atomicAdd(before.$, earlier);
+    std.workgroupBarrier();
+
+    const own = scratch.$.marks[wid.x * WORDS + (lid >>> 5)];
+    const bit = d.u32(1) << (lid & 31);
+    if ((own & bit) === 0) return;
+    let at = std.atomicLoad(before.$) + std.countOneBits(own & (bit - 1));
+    for (let word = d.u32(0); word < lid >>> 5; word++) {
+      at += std.countOneBits(scratch.$.marks[wid.x * WORDS + word]);
+    }
+    slots.$[at] = gid.x;
+  });
+
+  const kernels = [
+    root.createComputePipeline({ compute: mark }).$name(`${label}_mark`),
+    root.createComputePipeline({ compute: place }).$name(`${label}_place`),
+  ];
+  return {
+    dispatch(pass: TgpuComputePass) {
+      const across = Math.ceil((span ? span() : capacity) / BLOCK);
+      if (across === 0) return;
+      for (const kernel of kernels) {
+        pass.setPipeline(kernel);
+        pass.dispatchWorkgroups(across);
+      }
+    },
+    initAsync: (compile = pipelines.compile) => compile(kernels),
+    destroy: () => scratchBuffer.destroy(),
   };
 }

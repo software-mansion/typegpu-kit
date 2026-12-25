@@ -38,6 +38,28 @@ it('lists every live row once, in its group, across workgroups', async () => {
   root.destroy();
 });
 
+it("lists one group in its source's order, across workgroups and at any fill", async () => {
+  const root = await gpuRoot();
+  const capacity = 1000;
+  const blocks = table.create(root, Block, { capacity });
+  const live = lists.create(root, blocks.live(), { draws: [{ vertexCount: 3 }] });
+  const loop = frames.create(root, (frame) => {
+    const pass = frame.encoder.beginComputePass();
+    live.compact(pass);
+    pass.end();
+  });
+  const ids = Array.from({ length: capacity }, () => blocks.add({}));
+  for (const [now, keep] of [1, 3, 300, capacity].entries()) {
+    ids.forEach((id, slot) => slot % keep !== 0 && blocks.has(id) && blocks.remove(id));
+    loop.run(now);
+    const [args, slots] = await Promise.all([live.args.read(), live.slots.read()]);
+    const listed = ids.flatMap((id, slot) => (blocks.has(id) ? [slot] : []));
+    expect(args[1]).toBe(listed.length);
+    expect(slots.slice(0, listed.length)).toEqual(listed);
+  }
+  root.destroy();
+});
+
 it('lists what kernels append from any branch, and visits a list, or a list of it, once a row', async () => {
   const root = await gpuRoot();
   const capacity = 1000;

@@ -111,4 +111,4 @@ A kernel cannot visit a group of the lists it appends to, since one buffer holds
 
 ## Limits
 
-- Every group has room for the whole source, so the `groups × capacity × 4`-byte slot list has to fit one storage binding, 128 MiB by default. `create` throws past it, and past the workgroups one dispatch may take. Order within a group changes between frames, so draw overlapping see-through groups in a stable order of your own.
+- Every group has room for the whole source, so the `groups × capacity × 4`-byte slot list has to fit one storage binding, 128 MiB by default. `create` throws past it, and past the workgroups one dispatch may take. A list with one group keeps its source's order. With several, order within a group changes between frames, so draw overlapping see-through groups in a stable order of your own.

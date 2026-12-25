@@ -271,7 +271,7 @@ Each vertex is a `particles.Corner`: clip `position`, `world`, `local` and `slot
 
 ## The order they draw in
 
-Live particles draw in no set order, so under `blend: 'over'` a far puff can cover a near one. `order` returns a key per particle, drawn ascending; key by depth in view to draw back to front:
+Live particles draw in slot order, so under `blend: 'over'` a far puff can cover a near one. `order` returns a key per particle, drawn ascending; key by depth in view to draw back to front:
 
 ```ts twoslash
 import { std, tgpu } from 'typegpu';

@@ -30,7 +30,7 @@ describe('particles', () => {
   it('compiles a spawn, a step and live lists, and the draw each description adds', async () => {
     const { recording, sparks } = setup();
     await sparks.initAsync();
-    expect(recording.log.pipelines).toBe(4);
+    expect(recording.log.pipelines).toBe(5);
 
     // A description's warm-up compiles its drawings' kernels too.
     const { log, root: second } = recordingRoot();
@@ -43,7 +43,7 @@ describe('particles', () => {
     const canvas = canvasOf(second);
     canvas.add(embers.drawing);
     await canvas.initAsync();
-    expect(log.pipelines).toBe(5);
+    expect(log.pipelines).toBe(6);
     expect(log.shaders.filter((code) => code.includes('@vertex'))).toHaveLength(1);
   });
 
