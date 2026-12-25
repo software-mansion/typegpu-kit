@@ -1,7 +1,7 @@
 ---
 title: Sprites and cards
 description: Draw pictures, sprites, panels, bars, tiles and upright cards as one flat rectangle per row, in the world or on the screen.
-modules: [kit/quads, kit/sdf]
+modules: [kit/quads]
 ---
 
 import Deep from '../../../components/site/Deep.astro';
@@ -14,7 +14,7 @@ A photo on a wall, a health bar and the panel behind a menu are all a rectangle 
 
 ```ts twoslash
 import { d, tgpu } from 'typegpu';
-import { cameras, frames, passes, pipelines, quads, sdf, table } from '@typegpu/kit';
+import { cameras, frames, passes, pipelines, quads, table } from '@typegpu/kit';
 import { sdRoundedBox2d } from '@typegpu/sdf';
 import * as web from '@typegpu/kit/web';
 const root = await tgpu.init();
@@ -37,7 +37,7 @@ const drawn = passes.drawing({
   pixelOf: ({ local, size }) => {
     'use gpu';
     const edge = sdRoundedBox2d(local, size / 2, 0.2);
-    return d.vec4f(0.2, 0.6, 1, 1) * sdf.fill(edge);
+    return d.vec4f(0.2, 0.6, 1, 1) * quads.fill(edge);
   },
 });
 canvas.add(drawn);
@@ -61,9 +61,7 @@ Anything can lie on a quad. Give [text](/kit/text/#placing-text) a `place` that 
 
 ## Edges
 
-<Module id="kit/sdf" />
-
-`fringed` draws one pixel past the sides, for a `pixelOf` that fades there. `coverage` is how much of the pixel a square-cornered quad covers, so a star smaller than a pixel dims rather than flickers. For any other shape, give `sdf.fill` a 2D distance, such as one of `@typegpu/sdf`'s, and `sdf.stroke` for a border inside its edge. Both work as well on a mesh or a whole picture.
+`fringed` draws one pixel past the sides, for a `pixelOf` that fades there. `coverage` is how much of the pixel a square-cornered quad covers, so a star smaller than a pixel dims rather than flickers. For any other shape, give `quads.fill` a 2D distance, such as one of `@typegpu/sdf`'s, and `quads.stroke` for a border inside its edge. Both work as well on a mesh or a whole picture.
 
 - **Cut-outs** Return true from the drawing's `cutout` where a picture is clear. The quad writes depth and casts its outline as a shadow.
 - **Tiles** Move every tile from one quad by whole units, without `fringed`. They share their corners exactly, so no gap shows.

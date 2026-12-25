@@ -6,7 +6,6 @@ import {
   passes,
   pipelines,
   quads,
-  sdf,
   table,
   text,
   type Frame,
@@ -75,7 +74,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
     pixelOf: ({ local, size, row }) => {
       'use gpu';
       const picture = std.textureSample(layers.$, smooth.$, quads.uvOf(local, size), layer(row));
-      return picture * sdf.fill(sdRoundedBox2d(local, size / 2, 0.16));
+      return picture * quads.fill(sdRoundedBox2d(local, size / 2, 0.16));
     },
   });
 
@@ -122,9 +121,9 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
     pixelOf: ({ local, size }) => {
       'use gpu';
       const edge = sdRoundedBox2d(local, size / 2, 18);
-      const border = sdf.stroke(edge, 1);
+      const border = quads.stroke(edge, 1);
       const color = std.mix(d.vec3f(0.1, 0.12, 0.17), d.vec3f(0.55, 0.7, 0.95), border);
-      return d.vec4f(color, 1) * sdf.fill(edge);
+      return d.vec4f(color, 1) * quads.fill(edge);
     },
   });
 

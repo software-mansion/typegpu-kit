@@ -151,7 +151,7 @@ export const turned = (quad: Quad, angle: number) => {
 
 /**
  * Draws a quad a pixel past its sides, for a `pixelOf` that fades its edges by `coverage` or
- * `sdf.fill`. Give it the quad last, once turned and moved.
+ * `fill`. Give it the quad last, once turned and moved.
  */
 export const fringed = (quad: Quad) => {
   'use gpu';
@@ -203,6 +203,33 @@ export const coverage = (local: d.v2f, size: d.v2f) => {
     std.min(at + half, d.vec2f(0.5)) - std.max(at - half, d.vec2f(-0.5)),
   );
   return covered.x * covered.y;
+};
+
+/** Returns how much one pixel changes `distance`. */
+const pixelSpan = (distance: number) => {
+  'use gpu';
+  return std.max(std.length(d.vec2f(std.dpdx(distance), std.dpdy(distance))), 1e-6);
+};
+
+/**
+ * Returns the share of the pixel inside a shape, from the distance to its edge, negative inside.
+ * Multiply a premultiplied colour by it. Call it outside branches, in a fragment shader.
+ */
+export const fill = (distance: number) => {
+  'use gpu';
+  return std.saturate(0.5 - distance / pixelSpan(distance));
+};
+
+/**
+ * Returns the share of the pixel in a band inside a shape's edge, `width` wide in the units of
+ * `distance`. Add to `distance` to move the band inwards. Call it where you call `fill`.
+ */
+export const stroke = (distance: number, width: number) => {
+  'use gpu';
+  const pixel = pixelSpan(distance);
+  return (
+    std.saturate(0.5 - distance / pixel) - std.saturate(0.5 - (distance + d.f32(width)) / pixel)
+  );
 };
 
 /** What `passes.drawing` needs to draw quads, beside a `pixelOf`. */

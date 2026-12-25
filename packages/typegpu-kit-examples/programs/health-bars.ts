@@ -8,7 +8,6 @@ import {
   passes,
   pipelines,
   quads,
-  sdf,
   targets,
   text,
   type Frame,
@@ -62,10 +61,10 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
       'use gpu';
       const edge = sdRoundedBox2d(local, size / 2, BAR.y / 2);
       const left = health(row);
-      const filled = d.f32(quads.uvOf(local, size).x < left) * sdf.fill(edge + 1.5);
+      const filled = d.f32(quads.uvOf(local, size).x < left) * quads.fill(edge + 1.5);
       const fill = std.mix(d.vec3f(0.95, 0.25, 0.2), d.vec3f(0.4, 0.85, 0.4), left);
       const color = std.mix(d.vec3f(0.05, 0.06, 0.08), fill, filled);
-      return d.vec4f(color, 1) * sdf.fill(edge);
+      return d.vec4f(color, 1) * quads.fill(edge);
     },
   });
 
@@ -81,9 +80,9 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
       const plate = d.vec4f(0.05, 0.06, 0.08, 0.85);
       // A coin, 24 points wide, at the left
       const coin = sdDisk(local + d.vec2f(size.x / 2 - 20, 0), 12);
-      const gold = d.vec3f(1, 0.75, 0.2) * (1 - 0.3 * sdf.stroke(coin + 3, 2));
-      const color = std.mix(plate, d.vec4f(gold, 1), sdf.fill(coin));
-      return color * sdf.fill(sdRoundedBox2d(local, size / 2, 20));
+      const gold = d.vec3f(1, 0.75, 0.2) * (1 - 0.3 * quads.stroke(coin + 3, 2));
+      const color = std.mix(plate, d.vec4f(gold, 1), quads.fill(coin));
+      return color * quads.fill(sdRoundedBox2d(local, size / 2, 20));
     },
   });
   const font = text.font(root, options.font);

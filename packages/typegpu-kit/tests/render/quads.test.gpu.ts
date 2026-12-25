@@ -3,7 +3,6 @@ import * as lists from '../../src/lists.ts';
 import * as passes from '../../src/passes.ts';
 import * as pipelines from '../../src/pipelines.ts';
 import * as quads from '../../src/render/quads.ts';
-import * as sdf from '../../src/render/sdf.ts';
 import * as sorter from '../../src/sorter.ts';
 import * as table from '../../src/table.ts';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
@@ -71,7 +70,7 @@ const X = d.vec3f(1, 0, 0);
 /** Up a quad on the ground whose right is `X`. */
 const AWAY = d.vec3f(0, 0, -1);
 
-/** One quad placed by a uniform, that shows its `coverage` and an `sdf.fill` of it rounded. */
+/** One quad placed by a uniform, that shows its `coverage` and an `quads.fill` of it rounded. */
 function measured(root: TgpuRoot, ground: boolean) {
   const Shape = d.struct({ middle: d.vec3f, size: d.vec2f, turn: d.f32, radius: d.f32 });
   const shape = root.createUniform(Shape);
@@ -88,7 +87,7 @@ function measured(root: TgpuRoot, ground: boolean) {
       const radius = shape.$.radius;
       const past = std.abs(local) - size * 0.5 + radius;
       const box = std.length(std.max(past, d.vec2f())) + std.min(std.max(past.x, past.y), 0);
-      return d.vec4f(quads.coverage(local, size), sdf.fill(box - radius), 0, 1);
+      return d.vec4f(quads.coverage(local, size), quads.fill(box - radius), 0, 1);
     },
   });
   return { shape, drawing };

@@ -65,7 +65,7 @@ Search `docs/` for a word you know from elsewhere, such as skybox or raycast, be
   - Objects outside the camera skipped: `renderer({ cull: true })`; `kit/instances/culling.md`. Simpler meshes with distance (LOD): `pool.lod`, with `cull`; `kit/instances/by-distance.md`.
   - Distant trees and crowds as cards: `impostors` (`@typegpu/kit/impostors`), a level of `pool.lod`; `kit/impostors.md`, `examples/quiver-trees/`.
   - Sprites, sprite sheets, billboards, 2D cards, tiles, health bars, HUD panels: `quads` in `passes.drawing`; `kit/quads.md`, `programs/cards-2d.ts`, `programs/sprite-crowd.ts`.
-  - Rounded corners, circles, borders and other 2D shapes with smooth edges: `sdf.fill` and `sdf.stroke` over a distance from `@typegpu/sdf`; `kit/quads.md`.
+  - Rounded corners, circles, borders and other 2D shapes with smooth edges: `quads.fill` and `quads.stroke` over a distance from `@typegpu/sdf`; `kit/quads.md`.
   - Cut-out cards with depth and shadows, such as trees: `quads.along` with `cutout`; `programs/tree-cards.ts`.
   - Triangles that change, such as a terrain chunk: a drawing over a buffer your kernel writes; `kit/meshes/standalone-shapes-baking-and-sprites.md`. Vertex attributes of your own: a buffer in the pool's order; `kit/meshes/extra-vertex-attributes.md`.
   - A traced, lace or billboard surface of your own on some meshes of a pool: `pool.add(shape, { surface })`; `kit/meshes/a-surface-of-your-own.md`.
