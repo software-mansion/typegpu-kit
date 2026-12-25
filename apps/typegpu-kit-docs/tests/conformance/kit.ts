@@ -17,7 +17,7 @@ import {
 import * as video from '@typegpu/kit/video';
 import * as grid from '@typegpu/kit/grid';
 import { d } from 'typegpu';
-import type { Fixtures } from './harness.ts';
+import type { Fixture, Fixtures } from './harness.ts';
 
 const size = { width: 64, height: 36 };
 const Block = table.define('Block', { host: { pos: d.vec3f } });
@@ -26,6 +26,31 @@ const origin = () => {
   'use gpu';
   return d.vec3f();
 };
+
+/** Picks each frame, and reads back in the frames that picked or `hz` times a second. */
+const picking = (rate: Pick<picker.Options, 'hz'> = {}): Fixture => ({
+  setup: (root) => {
+    const view = cameras.orbit(root, { size, target: [0, 0, 0], distance: 5 });
+    return {
+      create: () => {
+        const hits = picker.create(
+          root,
+          { capacity: 64 },
+          { camera: view, size, position: origin, ...rate },
+        );
+        return {
+          frame: (frame) => {
+            const pass = frame.encoder.beginComputePass();
+            hits.pick(pass, 10, 10);
+            pass.end();
+            hits.result.capture(frame);
+          },
+          destroy: () => hits.destroy(),
+        };
+      },
+    };
+  },
+});
 
 export const kit: Fixtures = {
   'kit/bindings': {
@@ -211,29 +236,8 @@ export const kit: Fixtures = {
     },
   },
 
-  'kit/picker': {
-    setup: (root) => {
-      const view = cameras.orbit(root, { size, target: [0, 0, 0], distance: 5 });
-      return {
-        create: () => {
-          const hits = picker.create(
-            root,
-            { capacity: 64 },
-            { camera: view, size, position: origin },
-          );
-          return {
-            frame: (frame) => {
-              const pass = frame.encoder.beginComputePass();
-              hits.pick(pass, 10, 10);
-              pass.end();
-              hits.result.capture(frame);
-            },
-            destroy: () => hits.destroy(),
-          };
-        },
-      };
-    },
-  },
+  'kit/picker': picking(),
+  'kit/picker.hz': picking({ hz: 30 }),
 
   'kit/profiler': {
     features: ['timestamp-query'],
