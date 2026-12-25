@@ -426,7 +426,6 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
   };
   const typegpuFile = resolved('typegpu');
   const kitFile = resolved('@typegpu/kit');
-  const coroutinesFile = resolved('@typegpu/kit/coroutines');
 
   // A file whose text hasn't changed keeps the source the previous program parsed
   const host = ts.createCompilerHost(compilerOptions);
@@ -443,7 +442,6 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
       ...packages.flatMap((pkg) => pkg.entries.map((entry) => entry.file)),
       typegpuFile,
       kitFile,
-      coroutinesFile,
     ],
     options: compilerOptions,
     host,
@@ -491,7 +489,6 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
 
   const rootSymbol = tgpu('TgpuRoot');
   const frame = kitPart('frames', 'Frame');
-  const wait = exported(moduleSymbolOf(coroutinesFile), 'Wait', '@typegpu/kit/coroutines');
   const partSymbol = kitPart('bindings', 'Part');
   const boundSymbol = kitPart('bindings', 'Bound');
   const renderPass = checker.getDeclaredTypeOfSymbol(tgpu('TgpuRenderPass'));
@@ -819,15 +816,6 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
     }
     return undefined;
   };
-
-  const waitMembers = new Set(
-    wait.declarations?.flatMap((each) =>
-      ts.isInterfaceDeclaration(each) ? each.members.map((member) => member) : [],
-    ),
-  );
-  const skipped = (property: ts.Symbol) =>
-    foreignSymbol(property) ||
-    !!property.declarations?.some((each) => waitMembers.has(each as ts.TypeElement));
 
   const parameterText = (parameter: ts.Symbol) => {
     const declaration = parameter.valueDeclaration;
@@ -1220,7 +1208,7 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
   ): Member[] => {
     const { known, some } = propertiesOf(type);
     return [...some, ...known].flatMap((property): Member[] => {
-      if (skipped(property) || hidden(property) || isDispose(property)) return [];
+      if (foreignSymbol(property) || hidden(property) || isDispose(property)) return [];
       if (property.name.startsWith('~')) return [];
 
       const path = `${prefix}${property.name}`;
@@ -1514,7 +1502,7 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
 
     const visit = (type: ts.Type, prefix: string, depth: number) => {
       for (const property of checker.getPropertiesOfType(type)) {
-        if (skipped(property)) continue;
+        if (foreignSymbol(property)) continue;
 
         const propertyType = checker.getNonNullableType(checker.getTypeOfSymbol(property));
         const signatures = propertyType.getCallSignatures();

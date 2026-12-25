@@ -231,8 +231,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   /** Where this frame picks for a click. */
   let pressed: [number, number] | undefined;
   const clicks = coroutines.create();
-  /** Resumes once this frame's pick is free, so a second click in a frame picks in the next. */
-  const pickFree = coroutines.wait({ ready: () => !pressed });
   /** What the herd fears, written each frame. */
   const threats = {
     pointer: [0, 0, 0] as Vec3,
@@ -327,7 +325,8 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
 
   /** Follows the horse a click picks, or claps on the `ground` it hit when it finds no horse. */
   function* click(x: number, y: number, ground: Vec3 | undefined) {
-    yield* pickFree;
+    // A second click in a frame picks in the next
+    if (pressed) yield* coroutines.when(() => !pressed);
     pressed = [x, y];
     const taken = yield* coroutines.until(picked.result.next());
     if (taken !== null) {
@@ -396,7 +395,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       clapAge += seconds;
 
       steerView(frame.dt);
-      clicks.run(frame);
+      clicks.run(frame.dt);
       threaten();
 
       const compute = frame.encoder.beginComputePass();

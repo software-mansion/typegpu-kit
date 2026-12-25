@@ -145,7 +145,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
         input.jump = held;
       }
       time.write(frame.time);
-      scheduler.run(frame);
+      scheduler.run(frame.dt);
 
       const compute = frame.encoder.beginComputePass();
       game.update(frame, compute);

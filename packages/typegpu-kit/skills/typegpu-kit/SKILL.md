@@ -87,7 +87,7 @@ Search `docs/` for a word you know from elsewhere, such as skybox or raycast, be
   - The ground under the pointer: `web.pointer`, `view.rayAt`, `cameras.hitHeight`; `kit/cameras/on-the-cpu.md`. HTML such as a tooltip over a world point: `view.projectAt`.
 - Simulation
   - Physics at a fixed timestep: `clock.fixedStep`; `kit/clock.md`, `examples/slime-mould/`. Easing and springs: `clock.ease`, `clock.spring`; `kit/clock/a-value-per-step.md`.
-  - A cutscene or scripted sequence that waits: `coroutines` (`@typegpu/kit/coroutines`); `kit/coroutines.md`.
+  - A tween, timeline, cutscene or sequence that waits: `coroutines` (`@typegpu/kit/coroutines`); `kit/coroutines.md`. Pause and slow motion: `kit/clock/a-game-loop.md`.
   - Rows of your own on the GPU, or borrowed with `table.view`: `table`; `kit/table.md`, `examples/platformer/critters.ts`.
   - A kernel that runs once per live row of a table, list, grid or particle system: `rows.each`; `kit/rows.md`, `examples/stampede/herd.ts`.
   - Lists a kernel fills, drawn or dispatched indirectly: `lists`; `kit/lists.md`, `examples/platformer/coins.ts`. States such as idle and chase per row: `machines`; `kit/machines.md`, `examples/skeletons/horde.ts`.

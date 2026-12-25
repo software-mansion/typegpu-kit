@@ -11,6 +11,8 @@ import FixedStep from '../../../components/viz/FixedStep.astro';
 
 A simulation stepped by frame time behaves differently at each display rate. With a **fixed step** it advances in steps of one length, and `clock.fixedStep` says how many to run this frame. A **cadence** says when rarer work is due, and easing and springs keep their pace at any rate.
 
+Each takes the frame's `dt`, which [`frames.animate`](/kit/frames/) supplies. For a sequence, such as a cutscene or a tween, use [coroutines](/kit/coroutines/).
+
 <Hidden card="benthos">
   <FixedStep />
 </Hidden>
@@ -44,6 +46,38 @@ pass.end();
 - **Changing the step** Setting `step`, say to fit steps into an adjustable beat, takes effect at the next advancing `update`. [Particles](/kit/particles/) and [machines](/kit/machines/) read it once, when created. With `steady: true`, a frame longer than both before it counts as the longer of those, so one slow frame adds no catch-up.
 
 </Rules>
+
+## A game loop
+
+{/* words: slow motion, pause menu, bullet time, interpolation, jitter */}
+
+One scaled `dt` slows or stops the whole game, while the camera keeps the real one. Draw between the last two steps, or bodies judder whenever a frame runs one step more than the last:
+
+```ts twoslash
+import { cameras, clock, type Frame } from '@typegpu/kit';
+import * as coroutines from '@typegpu/kit/coroutines';
+declare const view: cameras.OrbitCamera, scheduler: coroutines.Coroutines;
+declare const body: { x: number; speed: number };
+declare function draw(x: number): void;
+// ---cut---
+const game = { speed: 1 }; // 0 pauses, 0.25 is slow motion
+const sim = clock.fixedStep({ step: 1 / 60 });
+let before = body.x;
+
+function frame(frame: Frame) {
+  const dt = frame.dt * game.speed;
+  for (let steps = sim.update(dt); steps > 0; steps--) {
+    before = body.x;
+    body.x += body.speed * sim.step;
+  }
+  scheduler.run(dt);
+
+  draw(before + (body.x - before) * sim.alpha);
+  view.update(frame.dt);
+}
+```
+
+A body on the GPU can keep its last position in its row, or go `sim.ahead` seconds along its velocity.
 
 ## A value per step
 

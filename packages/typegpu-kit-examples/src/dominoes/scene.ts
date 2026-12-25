@@ -207,7 +207,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
 
   const scheduler = coroutines.create();
   /** The ghost finger while automatic replay runs. */
-  let haunting: coroutines.Coroutine<void> | undefined;
+  let haunting: coroutines.Coroutine | undefined;
   const stopGhost = () => {
     haunting?.cancel();
     haunting = undefined;
@@ -258,15 +258,14 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   } satisfies Pointing;
 
   const onScreen = [0, 0, 0];
-  const beforeTap = coroutines.seconds(BEFORE_TAP);
   /** Taps the first domino, then stands the run up once no domino has fallen for a while. */
   function* ghost() {
     for (;;) {
-      while (topple.rising) yield* coroutines.nextFrame;
-      yield* beforeTap;
+      while (topple.rising) yield* coroutines.nextFrame();
+      yield* coroutines.seconds(BEFORE_TAP);
       if (view.projectAt(dominoes.first, onScreen)) topple.tap(onScreen[0], onScreen[1]);
       for (let quiet = 0, seen = 0; ;) {
-        const { dt } = yield* coroutines.nextFrame;
+        const dt = yield* coroutines.nextFrame();
         const fallen = topple.counts.latest?.fallen ?? 0;
         quiet = fallen === seen ? quiet + dt : 0;
         seen = fallen;
@@ -311,7 +310,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       view.update(frame.dt);
       if (values.auto) haunting ??= scheduler.start(ghost());
       else stopGhost();
-      scheduler.run(frame);
+      scheduler.run(frame.dt);
 
       if (clearing) topple.counts.clear(frame);
       clearing = false;

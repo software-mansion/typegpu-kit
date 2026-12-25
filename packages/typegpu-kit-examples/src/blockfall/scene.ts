@@ -169,7 +169,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       time.write(frame.time);
       game.update(frame);
       now = frame.time;
-      scheduler.run(frame);
+      scheduler.run(frame.dt);
       swell();
 
       view.update(frame.dt);

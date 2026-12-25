@@ -1,13 +1,12 @@
 ---
 title: Coroutines
-description: Functions that pause at yield* and resume when your frame calls the scheduler.
+description: Sequences written top to bottom that wait at yield* and go on in a later frame.
 modules: [kit/coroutines]
 ---
 
 import CoroutineSteps from '../../../components/viz/CoroutineSteps.astro';
-import CoroutineTimeline from '../../../components/viz/CoroutineTimeline.astro';
 
-A door opening half a second after its switch, a level loading while the game draws, a pick waiting for the GPU: a frame loop tracks these with flags and timers. A **coroutine** pauses at `yield*` and resumes when your frame calls the scheduler, never between frames as an `async` function can.
+A door that opens half a second after its switch, a round that ends, flashes and starts again: a frame loop tracks these with flags and timers. A **coroutine** writes them top to bottom. It waits at `yield*` and goes on when your frame calls `run`, so it stops when the game does.
 
 <CoroutineSteps />
 
@@ -22,121 +21,88 @@ const scheduler = coroutines.create();
 
 function* openDoor() {
   yield* coroutines.seconds(0.5);
-
-  while (door.open < 1) {
-    const frame = yield* coroutines.nextFrame;
-    door.open = Math.min(door.open + frame.dt * 2, 1);
-  }
+  yield* coroutines.seconds(0.5, (t) => {
+    door.open = t;
+  });
 }
 
 onSwitch(() => scheduler.start(openDoor()));
 
-// In the frame, where the coroutines' work belongs, before drawing the door
-scheduler.run(frame); // resumes every coroutine whose wait is over
+// Each frame, before drawing the door
+scheduler.run(frame.dt);
 ```
 
-{/* words: cutscene, timeline, sequence, wait, delay, script */}
+{/* words: cutscene, timeline, sequence, wait, delay, script, tween, animation */}
 
 ## Waits
 
-| Wait                    | Resumes with     | When                                                                            |
-| ----------------------- | ---------------- | ------------------------------------------------------------------------------- |
-| `coroutines.nextFrame`  | the frame        | at the next frame's `run`                                                       |
-| `coroutines.frames(n)`  | the frame        | `n` frames later                                                                |
-| `coroutines.seconds(s)` | the frame        | once the scheduler's `time` has advanced by `s`                                 |
-| `coroutines.budget(ms)` | the frame        | in the same frame while it has run for less than `ms` since resuming, else next |
-| a coroutine             | its return value | when it finishes; its error is thrown here                                      |
-| `coroutines.until(p)`   | `p`'s value      | at the first `run` after promise `p` settles; a rejection is thrown here        |
+| Wait                        | Goes on                                                                    |
+| --------------------------- | -------------------------------------------------------------------------- |
+| `coroutines.seconds(s)`     | after `s` seconds                                                          |
+| `coroutines.seconds(s, on)` | after `s` seconds, calling `on(t)` each frame with `t` from 0 to exactly 1 |
+| `coroutines.nextFrame()`    | at the next `run`, with its `dt`                                           |
+| `coroutines.when(ready)`    | at a `run` where `ready()` is true, from the next one                      |
+| `coroutines.until(promise)` | once it settles, with its value, or throwing its error at the `yield*`     |
 
-- A wait that could never resume, such as `coroutines.seconds(NaN)`, throws when made. `frames(n)`, `seconds(s)` and `budget(ms)` allocate, so make them outside hot loops.
-- `seconds` counts `frame.time`, or `coroutines.create({ time: () => sim.time })` for a [fixed step's](/kit/clock/#fixed-step), pausing with the game. `budget` uses `performance.now()`, or your `now`.
+- **Tweens** Shape `t` with any easing curve, such as `std.smoothstep(0, 1, t)`. To chase a goal that moves, use a [spring or `clock.ease`](/kit/clock/#easing-towards-a-goal) instead.
+- **Timing** Waits in a row keep time at any frame rate: each starts where the last one ended, not at the frame that noticed.
 
-:::caution[Always `yield*`]
-`yield* fetch(url)` and a bare `yield` are type errors; write `yield* coroutines.until(fetch(url))`.
-:::
+## Pause and slow motion
 
-## Coroutines that wait on coroutines
-
-A started coroutine is also a wait. `yield* scheduler.child(pick(x, y))` starts `pick` as a child and resumes with its return, as `await` does. Here `pick` asks the [picker](/kit/picker/) for the candidate under a point and waits for its [readback](/kit/readback/):
+`run(dt)` takes the seconds that passed in your game, so the same clock drives everything:
 
 ```ts twoslash
-import type { TgpuRoot } from 'typegpu';
-import { frames, type picker } from '@typegpu/kit';
+import type { Frame } from '@typegpu/kit';
 import * as coroutines from '@typegpu/kit/coroutines';
-declare const root: TgpuRoot, hits: picker.Picker;
-declare function select(candidate: number): void;
+declare const frame: Frame;
+declare const paused: boolean;
+const scheduler = coroutines.create();
 // ---cut---
+if (!paused) scheduler.run(frame.dt * 0.25); // quarter speed
+```
+
+After a [fixed step](/kit/clock/#fixed-step), pass `steps * sim.step`.
+
+## One inside another, and side by side
+
+`yield* pick(x, y)` runs another `function*` in place and gives what it returns. `scheduler.start` runs one beside it. Here `pick` asks the [picker](/kit/picker/) what lies under a point and waits for its [readback](/kit/readback/):
+
+```ts twoslash
+import type { picker } from '@typegpu/kit';
+import * as coroutines from '@typegpu/kit/coroutines';
+declare const hits: picker.Picker;
+declare function flash(candidate: number): coroutines.Routine;
+declare function shake(): coroutines.Routine;
 const scheduler = coroutines.create();
 let point: [number, number] | undefined;
-
-const loop = frames.create(root, (frame) => {
-  scheduler.run(frame); // before the passes, so a pick asked for here is recorded below
-
-  const compute = frame.encoder.beginComputePass();
-  if (point) hits.pick(compute, ...point);
-  point = undefined;
-  compute.end();
-  hits.result.capture(frame); // after the pass that picks
-  // ... your render passes
-});
-
+// ---cut---
 function* pick(x: number, y: number) {
-  point = [x, y];
+  point = [x, y]; // the frame passes it to `hits.pick`
   return yield* coroutines.until(hits.result.next()); // a frame or two later
 }
 
-function* game() {
-  const candidate = yield* scheduler.child(pick(10, 20));
+function* select(x: number, y: number) {
+  const candidate = yield* pick(x, y);
   //    ^?
-  yield* coroutines.seconds(0.5);
-  if (candidate !== null) select(candidate);
+  if (candidate === null) return;
+
+  const beside = scheduler.start(shake());
+  yield* flash(candidate);
+  yield* coroutines.when(() => beside.done);
 }
 
-const main = scheduler.start(game());
-main.cancel(); // runs finally blocks and disposes `using` resources
+const selecting = scheduler.start(select(0.5, 0.5));
+selecting.cancel(); // runs its `finally` blocks
 ```
 
-`start`, from anywhere, and `child`, inside a running coroutine, return a coroutine with `status` (`running`, `done`, `failed` or `cancelled`), `result`, `error` and `cancel()`. One started by a running coroutine starts in the same frame, at once if yielded, and a waiter resumes in the frame its awaited coroutine finishes.
+A coroutine outlives the one that started it. To end both together, cancel it in a `finally` block, or declare it with `using`.
 
-<CoroutineTimeline />
+## Errors and cancelling
 
-## A wait of your own
-
-`coroutines.until(promise)` and `coroutines.deferred()`, which a callback resolves or rejects, cover most waits. `coroutines.wait` makes one from these members:
-
-| Member                | Called                                                                                           |
-| --------------------- | ------------------------------------------------------------------------------------------------ |
-| `ready(frame, since)` | at every `run` until it returns true                                                             |
-| `value(frame)`        | optionally, once it is ready; the coroutine resumes with what it returns, or else with the frame |
-| `begin(frame)`        | optionally, in the frame a coroutine yields it, once per coroutine                               |
-| `leave()`             | optionally, when a coroutine waiting on it is cancelled before it is ready                       |
-
-A coroutine cancelled from `ready` or `value` stops there, with no `value` after `leave` and no `leave` after ready. `since` holds the yielding frame's `index` and scheduler `time`, which `clock(frame)` reads later, plus `resumedAt` and `now()`. One wait can serve many coroutines without allocating:
-
-```ts twoslash
-import * as coroutines from '@typegpu/kit/coroutines';
-// ---cut---
-const flag = { set: false };
-const raised = coroutines.wait({ ready: () => flag.set });
-```
-
-## Errors
-
-A throwing coroutine leaves the frame and the others running; `run` never throws. A waiter gets the error at its `yield*`, as `await` does, and otherwise `onError` reports it, `reportError` or `console.error` by default. A wait throwing in `begin`, `ready` or `value`, a bare `yield` of a non-wait, and a `yield*` of a coroutine that waits on the yielder, itself included, throw at the `yield*`.
-
-## Cancelling
-
-- `coroutine.cancel()` closes the generator at once, running `finally` and `using` disposal; its wait gets `leave`, and its waiters an error. `scheduler.destroy()` cancels all, and later starts come back cancelled.
-- Children end with their owner, cancelled first, as cancelling `game` runs `pick`'s `finally` before its own. A `start`ed coroutine outlives a cancelled waiter, and a promise's work outlives its.
-
-:::caution[No `yield*` in a `finally` that cancelling runs]
-A cancelled coroutine never resumes, so the scheduler reports such a `yield*` through `onError`, skips the rest of that block and runs the cleanup around it.
-:::
-
-## What coroutines are not for
-
-Order work inside a frame by call order, check a [cadence](/kit/clock/#cadences) beside a pass for work such as GI every fourth frame, and connect modules through arguments; no module requires coroutines.
+- An error ends the coroutine and leaves `run`, as any error in a frame does.
+- `cancel()` ends a coroutine where it waits, running its `finally` blocks and `using` disposals; a `yield*` in one of them ends it there. `scheduler.destroy()` cancels all.
 
 ## Limits
 
-- A resumed coroutine's stack trace shows `run`, not where it started. Copies read last frame's results when `run` precedes the passes, and nothing warns of that frame of delay.
+- Results read back before `run` in a frame are last frame's. No module needs coroutines: order work inside a frame by call order, and run rarer work on a [cadence](/kit/clock/#cadences).
+- A condition that is always true still waits a frame each time, so a loop around `when` runs once a frame.

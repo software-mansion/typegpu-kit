@@ -6,7 +6,7 @@
  * - `@typegpu/kit/poses` — skeletal animation, blending clips on the GPU
  * - `@typegpu/kit/impostors` — octahedral billboard impostor baking and drawing
  * - `@typegpu/kit/splats` — 3D Gaussian splats, SOG v2/v3 and streamed multi-LOD rendering
- * - `@typegpu/kit/coroutines` — frame-driven async coroutines
+ * - `@typegpu/kit/coroutines` — sequences that wait at `yield*` and go on in a later frame
  * - `@typegpu/kit/video` — video frame textures
  * - `@typegpu/kit/geometry` — procedural meshes and curves
  * - `@typegpu/kit/web`, `@typegpu/kit/native` — browser and React Native hosts, surfaces and input

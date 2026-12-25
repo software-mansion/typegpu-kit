@@ -31,7 +31,7 @@ const probe = readback.create(root, hits, { hz: 30 });
 frames.create(root, (frame) => {
   // ... the pass that writes `hits`
   probe.capture(frame); // after it
-  scheduler.run(frame);
+  scheduler.run(frame.dt);
 
   const polled = probe.take(); // polled: each new value once, or undefined
   if (polled) onHits(polled[0]);
