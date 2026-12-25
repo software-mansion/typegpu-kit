@@ -19,7 +19,7 @@ import type { Frame } from './frames.ts';
 import type * as videos from './video.ts';
 import {
   local,
-  stage,
+  mount,
   type CanvasOptions,
   type CreateScene,
   type Hosted as AnyHosted,
@@ -28,7 +28,7 @@ import {
   type SceneOptions,
   type Stage as AnyStage,
 } from './hosting.ts';
-import { asError, freeEach } from './owned.ts';
+import { asError } from './owned.ts';
 import type { Surface as Base, FixedSize } from './targets.ts';
 
 export type { CreateScene, Scene } from './hosting.ts';
@@ -746,35 +746,19 @@ export function host<Options, S extends Scene>(
     throw new Error('web.host accepts either device or root. A root already provides its device.');
   }
 
-  const create = async () => {
-    let root = given;
-    let canvasSurface: Surface | undefined;
-
-    const release = () =>
-      freeEach([
-        () => canvasSurface?.destroy(),
-        () => {
-          if (!given) root?.destroy();
-        },
-      ]);
-
-    try {
-      root ??= device
-        ? tgpu.initFromDevice({ device })
-        : await tgpu.init({ device: { optionalFeatures } });
-
-      canvasSurface = surface(root, canvas, hosting);
-
-      return await stage(root, canvasSurface, createScene, {
-        ...hosting,
-        onError: (error) => report(asError(error)),
-        watch: root.device,
-        release,
-      });
-    } catch (error) {
-      freeEach([release], [error]);
-    }
-  };
+  const create = () =>
+    mount(
+      createScene,
+      { ...hosting, onError: (error) => report(asError(error)) },
+      {
+        root:
+          given ??
+          (() =>
+            device ? tgpu.initFromDevice({ device }) : tgpu.init({ device: { optionalFeatures } })),
+        surface: (root) => surface(root, canvas, hosting),
+        watched: true,
+      },
+    );
 
   const owned = local(create, { onError: report });
   return {

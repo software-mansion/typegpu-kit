@@ -15,7 +15,7 @@ import { AppState, PixelRatio, type LayoutChangeEvent } from 'react-native';
 import type { CanvasRef } from 'react-native-webgpu';
 import { isWorkletFunction } from 'react-native-worklets';
 import { watch, type CanvasOptions, type SceneOptions } from '../hosting.ts';
-import { teardown } from '../owned.ts';
+import { defined, teardown } from '../owned.ts';
 import type { FixedSize } from '../targets.ts';
 import * as runtimes from './runtimes.ts';
 import { useProvidedDevice } from './device.ts';
@@ -265,17 +265,19 @@ export function useScene<Options extends object, S extends Scene>(
           height: initial.height,
           pixelRatio: PixelRatio.get(),
           paused: stoppedRef.current,
-          ...(ratio.current === undefined ? {} : { maxPixelRatio: ratio.current }),
-          ...(fixed.current === undefined ? {} : { size: fixed.current }),
-          ...(format === undefined ? {} : { format }),
-          ...(alphaMode === undefined ? {} : { alphaMode }),
-          ...(usage === undefined ? {} : { usage }),
-          ...(colorSpace === undefined ? {} : { colorSpace }),
-          ...(toneMappingMode === undefined ? {} : { toneMapping: { mode: toneMappingMode } }),
-          ...(onFrame === undefined ? {} : { onFrame }),
-          ...(maxRate === undefined ? {} : { maxRate }),
-          // With on: 'js', host watches the device too; ignore keeps it running while watching reports
-          ...(keepUncaptured && on === 'js' ? { onUncaptured: ignore } : {}),
+          ...defined({
+            maxPixelRatio: ratio.current,
+            size: fixed.current,
+            format,
+            alphaMode,
+            usage,
+            colorSpace,
+            toneMapping: toneMappingMode && { mode: toneMappingMode },
+            onFrame,
+            maxRate,
+            // With on: 'js', host watches the device too; ignore keeps it running while watching reports
+            onUncaptured: keepUncaptured && on === 'js' ? ignore : undefined,
+          }),
           onError: (next) => live && report(next),
         });
         setScene(hosted);

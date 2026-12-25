@@ -17,11 +17,11 @@
 
 import { installWebGPU } from 'react-native-webgpu';
 import { isWorkletFunction, UIRuntimeId } from 'react-native-worklets';
-import { tgpu, type TgpuRoot } from 'typegpu';
+import { tgpu } from 'typegpu';
 // Use named imports because worklets does not forward namespace imports
 import {
   local,
-  stage,
+  mount,
   type CreateScene,
   type Hosted as Base,
   type HostOptions as BaseOptions,
@@ -30,7 +30,7 @@ import {
   type Stage as BaseStage,
 } from '../hosting.ts';
 import { checkDevice, surface as canvasSurface, type Surface as CanvasSurface } from '../native.ts';
-import { asError, freeEach } from '../owned.ts';
+import { asError, defined, freeEach } from '../owned.ts';
 import type { FixedSize } from '../targets.ts';
 import { relay, type Relay } from './relay.ts';
 import * as runtimes from './runtimes.ts';
@@ -116,14 +116,8 @@ export function host<Options, S extends Scene>(
   // The worklet copies these, so name each one and read it through any getter
   const surfaceOptions = {
     pixelRatio,
-    ...(maxPixelRatio === undefined ? {} : { maxPixelRatio }),
-    ...(size === undefined ? {} : { size }),
-    ...(format === undefined ? {} : { format }),
-    ...(alphaMode === undefined ? {} : { alphaMode }),
-    ...(usage === undefined ? {} : { usage }),
-    ...(colorSpace === undefined ? {} : { colorSpace }),
-    ...(toneMapping === undefined ? {} : { toneMapping }),
-    ...(paused ? { paused } : {}),
+    paused,
+    ...defined({ maxPixelRatio, size, format, alphaMode, usage, colorSpace, toneMapping }),
   };
   const where = typeof on === 'string' ? `the ${on} runtime` : on.name;
 
@@ -168,7 +162,6 @@ export function host<Options, S extends Scene>(
     schedule === undefined && (on === 'worker' || typeof on === 'object')
       ? orFree(() => relay(runtime!), made)
       : undefined;
-  const frames = schedule ?? vsync;
   const report = onError
     ? runtime
       ? runtimes.callable(onError)
@@ -177,14 +170,13 @@ export function host<Options, S extends Scene>(
         'worklet';
         console.error(error);
       };
-  const staging = {
-    ...scene,
-    ...(frames === undefined ? {} : { schedule: frames }),
-    ...(maxRate ? { maxRate } : {}),
-    ...(onFrame ? { onFrame } : {}),
-    ...(attach ? { attach } : {}),
-    ...(elsewhere || !onUncaptured ? {} : { onUncaptured }),
-  };
+  const staging = defined({
+    schedule: schedule ?? vsync,
+    maxRate,
+    onFrame,
+    attach,
+    onUncaptured: elsewhere ? undefined : onUncaptured,
+  });
 
   const runtimeName = runtime?.name;
   const fail = (error: unknown) => {
@@ -192,44 +184,31 @@ export function host<Options, S extends Scene>(
     report(asError(error, runtimeName));
   };
 
-  const create = async () => {
+  const create = () => {
     'worklet';
-    let root: TgpuRoot | undefined = given;
-    let surface: CanvasSurface | undefined;
-
-    // Stop the relay even if scene setup fails
-    const release = () =>
-      freeEach([
-        () => vsync?.destroy(),
-        () => made?.destroy(),
-        () => surface?.destroy(),
-        () => {
-          if (!given) root?.destroy();
+    return mount(
+      createScene,
+      { ...scene, ...staging, onError: fail },
+      {
+        root:
+          given ??
+          (() => {
+            if (elsewhere) installWebGPU(); // the UI runtime and runtimes of your own may not have it yet
+            return tgpu.initFromDevice({ device: device! });
+          }),
+        surface: (root) => {
+          const canvas = canvasSurface(root, { getContext: () => context }, surfaceOptions);
+          canvas.resize(width, height);
+          if (paused) vsync?.hold(true);
+          return canvas;
         },
-      ]);
-
-    try {
-      if (elsewhere) installWebGPU(); // the UI runtime and runtimes of your own may not have it yet
-
-      root ??= tgpu.initFromDevice({ device: device! });
-      const canvas = { getContext: () => context };
-      surface = canvasSurface(root, canvas, surfaceOptions);
-      surface.resize(width, height);
-      if (paused) vsync?.hold(true);
-
-      return await stage(root, surface, createScene, {
-        ...staging,
-        // Device events reach only the JS thread
-        ...(elsewhere ? {} : { watch: root.device }),
-        onError: fail,
-        release,
-      });
-    } catch (error) {
-      freeEach([release], [error]);
-    }
+        watched: !elsewhere, // device events reach only the JS thread
+        release: () => freeEach([() => vsync?.destroy(), () => made?.destroy()]),
+      },
+    );
   };
 
-  const owning = onError ? { onError } : {};
+  const owning = defined({ onError });
   const owned = orFree(
     () => (runtime ? runtimes.own(runtime, create, owning) : local(create, owning)),
     vsync,
