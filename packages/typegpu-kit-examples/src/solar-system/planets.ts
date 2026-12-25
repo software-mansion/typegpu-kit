@@ -324,9 +324,9 @@ export function createPlanets(root: TgpuRoot, view: OrbitCamera, size: SizeSourc
     bodies.$[i] = Body({ position, spin: orbit.spin * time.$ });
   });
 
-  const picks = picker.create(root, {
+  const planets = { capacity: PLANETS.length };
+  const picks = picker.create(root, planets, {
     camera: view,
-    capacity: PLANETS.length,
     size,
     position: (i) => {
       'use gpu';

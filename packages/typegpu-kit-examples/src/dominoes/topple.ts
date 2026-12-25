@@ -251,19 +251,21 @@ export function createTopple(
     row.position = middleOf(i, moved.angle);
   });
 
-  const hits = picker.create(root, {
-    camera: view,
+  // Only standing dominoes accept a push
+  const standing = {
     capacity,
+    alive: (i: number) => {
+      'use gpu';
+      return domino.alive(i) && domino.angle(i) === 0;
+    },
+  };
+  const hits = picker.create(root, standing, {
+    camera: view,
     size: surface,
     position: domino.position,
     radius: () => {
       'use gpu';
       return HEIGHT / 2;
-    },
-    // Only standing dominoes accept a push
-    alive: (i: number) => {
-      'use gpu';
-      return domino.alive(i) && domino.angle(i) === 0;
     },
   });
 
