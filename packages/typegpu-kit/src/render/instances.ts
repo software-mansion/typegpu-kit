@@ -707,10 +707,9 @@ function shadersOf<I>(
       if (metres >= part.far + part.fadeFar * fades) return false;
     }
 
-    const own = partsOf(model, 0);
     let low = d.vec3f(3.4e38);
     let high = d.vec3f(-3.4e38);
-    for (let i = own.x; i < own.x + own.y; i++) {
+    for (let i = drawn.x; i < drawn.x + drawn.y; i++) {
       const box = boundsOf(partAt(i).mesh);
       low = std.min(low, box.center - box.half);
       high = std.max(high, box.center + box.half);

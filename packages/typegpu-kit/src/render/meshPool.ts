@@ -1025,6 +1025,7 @@ export function create(root: TgpuRoot, options: Options = {}): MeshPool {
     lod(model, coarse, { from, fade = 0 }) {
       const last = model.parts.at(-1)!.level;
       if (last + 1 === LODS) throw new Error(`A model has ${LODS} levels of detail at most.`);
+      append(model as Model & { parts: Writable[] }, last + 1, coarse.meshes, from, fade);
       for (const part of model.parts as Writable[]) {
         const { index, level } = part;
         if (level !== last) continue;
@@ -1033,7 +1034,6 @@ export function create(root: TgpuRoot, options: Options = {}): MeshPool {
         partFloats[index * PART_WORDS + 13] = fade;
         writeParts(index, 1);
       }
-      append(model as Model & { parts: Writable[] }, last + 1, coarse.meshes, from, fade);
     },
 
     inject: () => inject,
