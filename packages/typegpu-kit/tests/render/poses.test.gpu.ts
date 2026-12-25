@@ -60,8 +60,8 @@ async function posing<P extends poses.Poses>(
   before?: (root: TgpuRoot, poses: P) => Kernel,
 ) {
   const root = await gpuRoot();
-  const pool = meshPool.create(root, { vertices: 16, indices: 16, capacity: 2 });
-  pool.add({ meshes: [shin], images: [] });
+  const pool = meshPool.create(root);
+  const start = pool.add({ meshes: [shin], images: [] }).meshes[0]!.baseVertex;
   pool.add(poses.attach({ meshes: [blade], images: [] }, leg, 'knee'));
   const figures = make(root);
   const kernel = before?.(root, figures);
@@ -79,7 +79,8 @@ async function posing<P extends poses.Poses>(
     in: { wid: d.builtin.workgroupId, lid: d.builtin.localInvocationIndex },
   })(({ wid, lid }) => {
     'use gpu';
-    const position = poses.skinnedPosition(lid, meshPool.positionAt(lid), asked.$[wid.x]);
+    const i = start + lid;
+    const position = poses.skinnedPosition(i, meshPool.positionAt(i), asked.$[wid.x]);
     placed.$[wid.x * VERTICES + lid] = d.vec4f(position, 1);
   });
 

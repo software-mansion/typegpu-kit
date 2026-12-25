@@ -169,7 +169,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     frame(frame: Frame) {
       if (values.swing) time += frame.dt;
       arcade.swing(Math.sin(time * 1.13 + 0.4) * 0.28);
-      arcade.set.flush();
 
       const { goal } = view;
       const cut =

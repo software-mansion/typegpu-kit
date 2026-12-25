@@ -177,12 +177,14 @@ type Writes = Readonly<Record<string, Write | undefined>>;
 
 export interface Built {
     draw(pass: TgpuRenderCommands, layer: number): void;
+    prepare?(target: Frame | TgpuCommandEncoder): void;
     initAsync(compile?: pipelines.Compile): Promise<void>;
     destroy?(): void;
 }
 
 export interface Drawn extends Disposable {
     draw(pass: TgpuRenderCommands): void;
+    prepare(target: Frame | TgpuCommandEncoder): void;
     initAsync(compile?: pipelines.Compile): Promise<void>;
     destroy(): void;
 }

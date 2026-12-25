@@ -2,7 +2,6 @@ import { recordingRoot } from '@typegpu/kit/testing';
 import { meshes } from '@typegpu/kit/geometry';
 import { d, tgpu } from 'typegpu';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import * as frames from '../../src/frames.ts';
 import * as materials from '../../src/render/materials.ts';
 import * as meshPool from '../../src/render/meshPool.ts';
 
@@ -37,191 +36,32 @@ const quads = (mesh: Partial<meshPool.MeshData>) => ({
 });
 
 describe('meshPool', () => {
-  it('borrows indexed ranges and shader reads from the owning pool', () => {
+  it('allocates for what it holds and bakes it when a pipeline first reads it, then takes what it has room for', () => {
     const { root, log } = recordingRoot();
-    const pool = meshPool.create(root, meshPool.roomFor([quad(), quad()]));
-    const {
-      meshes: [, mesh],
-    } = pool.add(quads({}));
-    const alive = log.alive();
-    const geometry = meshPool.source(pool, mesh);
-    expect(geometry).toMatchObject({ firstIndex: 6, indexCount: 6, baseVertex: 4, vertexCount: 4 });
-    expect(geometry.indices).toBe(pool.indices);
-    expect(geometry.inject()).toBe(pool.inject());
-    expect(geometry).not.toHaveProperty('destroy');
-    expect(log.alive()).toEqual(alive);
-    const encoder = root.createCommandEncoder();
-    const pass = encoder.beginRenderPass({ colorAttachments: [] });
-    const set = vi.spyOn(pass, 'setIndexBuffer');
-    geometry.bind(pass);
-    expect(set).toHaveBeenCalledWith(pool.indices, 'uint32');
-    pass.end();
-    expect(() => meshPool.source(pool, { ...mesh })).toThrow('another pool');
+    const pool = meshPool.create(root, { room: { vertices: 24, indices: 36 } });
+    const box = meshes.box();
+    const [indexed] = pool.add(box).meshes;
+    const [flat] = pool.add(meshes.unindexed(box)).meshes;
+    // An unindexed shape gets one index per vertex
+    expect(indexed).toMatchObject({ vertexCount: 24, indexCount: 36 });
+    expect(flat).toMatchObject({ vertexCount: 36, indexCount: 36 });
+    expect(flat!.baseVertex - indexed!.baseVertex).toBe(24);
+    expect(flat!.firstIndex - indexed!.firstIndex).toBe(36);
+    expect(pool.meshes).toEqual([indexed, flat]);
+    expect(pool.texturesOf(0)).toBe(pool.texturesOf(1));
+    expect([log.pipelines, log.events]).toEqual([0, []]);
+
+    const bake = ['begin-compute', 'dispatch', 'end-compute', 'submit'];
+    void pool.indices;
+    expect(log.events).toEqual([...bake, ...bake]);
+    pool.add(box);
+    expect(log.events).toEqual([...bake, ...bake, ...bake]);
+    expect(() => pool.add(box)).toThrow('has 0 vertices and 0 indices left');
     pool.destroy();
     expect(log.alive({ uniforms: false })).toEqual([]);
   });
 
-  it('bakes each shape into the next ranges, each in a pass submitted at once', () => {
-    const { root, log } = recordingRoot();
-    const pool = meshPool.create(root, { vertices: 100, indices: 200, capacity: 4 });
-    const box = meshes.box();
-
-    const indexed = pool.add(box);
-    const flat = pool.add(meshes.unindexed(box));
-
-    expect(indexed).toMatchObject({
-      index: 0,
-      firstIndex: 0,
-      indexCount: 36,
-      baseVertex: 0,
-      vertexCount: 24,
-    });
-    // An unindexed shape gets one index per vertex.
-    expect(flat).toMatchObject({
-      index: 1,
-      firstIndex: 36,
-      indexCount: 36,
-      baseVertex: 24,
-      vertexCount: 36,
-    });
-    expect(pool.meshes).toEqual([indexed, flat]);
-    // An instance of a shape starts as white chalk.
-    expect(flat.material).toEqual({
-      color: [1, 1, 1],
-      roughness: 1,
-      metallic: 0,
-      emission: [0, 0, 0],
-      opacity: 1,
-    });
-    for (const index of [-1, 0.5, 2]) expect(() => pool.texturesOf(index)).toThrow('no mesh');
-    expect(pool.texturesOf(0)).toBe(pool.texturesOf(1));
-    expect(log.pipelines).toBe(2);
-    expect(log.events).toEqual([
-      'begin-compute',
-      'dispatch',
-      'end-compute',
-      'submit',
-      'begin-compute',
-      'dispatch',
-      'end-compute',
-      'submit',
-    ]);
-  });
-
-  it('refills a shape in place, resetting its box first, and creates nothing at all', () => {
-    const { root, log } = recordingRoot();
-    const pool = meshPool.create(root, { vertices: 100, indices: 200, capacity: 4 });
-    const box = meshes.box();
-    const mesh = pool.add(box);
-    const added = { ...mesh };
-    const kept = () => log.alive().filter((name) => /ranges|startingBoxes/.test(name));
-    expect(kept()).toEqual(['[Buffer "startingBoxes"]', '[Buffer "ranges"]']);
-
-    const smaller = { ...box, vertexCount: 12, indexCount: 18 };
-    const loop = frames.create(root, (frame) => pool.refill(mesh, smaller, frame));
-    const steady = log.counts();
-    log.events.length = 0;
-    loop.run(0);
-    expect(log.counts()).toEqual(steady);
-    expect(log.events).toEqual([
-      'copy-buffer',
-      'begin-compute',
-      'dispatch',
-      'end-compute',
-      'submit',
-    ]);
-    expect(log.pipelines).toBe(1);
-    expect(mesh).toEqual(added);
-
-    pool.destroy();
-    expect(kept()).toEqual([]);
-  });
-
-  it('refuses a refill that the mesh or the encoder cannot take, before it changes anything', () => {
-    const { root, log } = recordingRoot();
-    const pool = meshPool.create(root, { vertices: 100, indices: 200, capacity: 4 });
-    const box = meshes.box();
-    const mesh = pool.add(box);
-    const model = pool.add(quads({})).meshes[0]!;
-    const other = meshPool.create(root, meshPool.roomFor([box])).add(box);
-    const encoder = root.createCommandEncoder();
-    const writes = log.writes.length;
-    const events = log.events.length;
-
-    expect(() => pool.refill(other, box, encoder)).toThrow('another pool');
-    expect(() => pool.refill(model, box, encoder)).toThrow('Mesh 1 came from a model');
-    expect(() => pool.refill(mesh, { ...box, topology: 'line-list' }, encoder)).toThrow(
-      'got line-list',
-    );
-    expect(() => pool.refill(mesh, { ...box, vertexCount: -1 }, encoder)).toThrow('whole number');
-    expect(() => pool.refill(mesh, { ...box, vertexCount: 1.5 }, encoder)).toThrow('whole number');
-    const negativeIndices = { ...box, indexCount: -3 };
-    const fiveIndices = { ...box, indexCount: 5 };
-    const emptyWithIndices = { ...box, vertexCount: 0, indexCount: 3 };
-    expect(() => pool.refill(mesh, negativeIndices, encoder)).toThrow('whole number');
-    expect(() => pool.refill(mesh, fiveIndices, encoder)).toThrow('multiples of three');
-    expect(() => pool.refill(mesh, emptyWithIndices, encoder)).toThrow('at least one vertex');
-    expect(() => pool.refill(mesh, { ...box, vertexCount: 25 }, encoder)).toThrow(
-      'Mesh 0 has room for 24 vertices and 36 indices. The shape needs 25 vertices and 36 indices.',
-    );
-    const longer = { ...box, indexCount: 39 };
-    expect(() => pool.refill(mesh, longer, encoder)).toThrow('39 indices');
-    // A shape whose vertexAt fails to compile leaves the encoder and uniform untouched
-    const broken = {
-      ...box,
-      vertexAt: (() => ({})) as unknown as meshPool.Shape['vertexAt'],
-    };
-    expect(() => pool.refill(mesh, broken, encoder)).toThrow();
-    expect([log.writes.length, log.events.length]).toEqual([writes, events]);
-
-    pool.refill(mesh, box, encoder);
-    expect(() => pool.refill(mesh, box, encoder)).toThrow('This encoder already bakes mesh 0');
-    const fresh = pool.add(box, encoder);
-    expect(() => pool.refill(fresh, box, encoder)).toThrow('This encoder already bakes mesh 3');
-    encoder.submit();
-    frames
-      .create(root, (frame) => {
-        pool.refill(mesh, box, frame);
-        expect(() => pool.refill(mesh, box, frame.with({ dt: 0 }))).toThrow('already bakes');
-        // The next batch has its own encoder
-        frame.submit();
-        pool.refill(mesh, box, frame);
-      })
-      .run(0);
-
-    pool.destroy();
-    const after = log.alive();
-    expect(() => pool.refill(mesh, box, root.createCommandEncoder())).toThrow('destroyed');
-    expect(log.alive()).toEqual(after);
-  });
-
-  it('discards a refill with its frame, and skips a discarded add once refilled', () => {
-    const { root, log } = recordingRoot();
-    const box = meshes.box();
-    const pool = meshPool.create(root, meshPool.roomFor([box, box]));
-    const host = frames.manual();
-
-    // A refill in a discarded frame is discarded with it
-    const mesh = pool.add(box);
-    const frame = host.begin(root.createCommandEncoder(), 0);
-    pool.refill(mesh, box, frame);
-    const before = log.submissions;
-    host.settle(frame, 'discarded');
-    expect(log.submissions - before).toBe(0);
-
-    // An add in a discarded frame skips resubmit if a refill already replaced it
-    const addedFrame = host.begin(root.createCommandEncoder(), 0);
-    const added = pool.add(box, addedFrame);
-    const other = root.createCommandEncoder();
-    pool.refill(added, box, other);
-    other.submit();
-    const beforeAdd = log.submissions;
-    host.settle(addedFrame, 'discarded');
-    expect(log.submissions - beforeAdd).toBe(0);
-    pool.destroy();
-  });
-
-  it('binds a second uv set for uv1At only in a pool made with uvs1, and reads zero without, even piped after one with', async () => {
+  it('binds a second uv set for uv1At only when a mesh has one, and reads zero without, even piped after one with', async () => {
     const { root, log } = recordingRoot();
     const out = root.createBuffer(d.vec2f).$usage('storage').as('mutable');
     const compute = tgpu.computeFn({ workgroupSize: [1] })(() => {
@@ -229,9 +69,11 @@ describe('meshPool', () => {
       const uvs = meshPool.textureLayout.$.reading.uvs.color;
       out.$ = materials.uvOf(uvs, d.vec2f(), meshPool.uv1At(d.u32(0)));
     });
-    const [plain, lit] = [false, true].map((uvs1) =>
-      meshPool.create(root, { vertices: 16, indices: 16, capacity: 2, uvs1 }),
-    );
+    const [plain, lit] = [quad(), { ...quad(), uvs1: new Float32Array(8) }].map((mesh) => {
+      const pool = meshPool.create(root);
+      pool.add({ meshes: [mesh], images: [] });
+      return pool;
+    });
     for (const piped of [
       root.pipe(plain!.inject()),
       root.pipe(lit!.inject()),
@@ -249,43 +91,39 @@ describe('meshPool', () => {
 
   it('copies a model in with a write per buffer, and starts its instances at its factors', () => {
     const { root, log, bytes } = recordingRoot();
-    const pool = meshPool.create(root, { vertices: 100, indices: 200, capacity: 4 });
+    const pool = meshPool.create(root);
     pool.add(meshes.box());
-
-    const model = pool.add({
-      meshes: [quad(), quad({ color: [1, 0.5, 0, 0.25], roughness: 0.5, metallic: 0 })],
-      images: [],
-    });
-    expect(model.meshes.map((mesh) => [mesh.index, mesh.baseVertex, mesh.firstIndex])).toEqual([
-      [1, 24, 36],
-      [2, 28, 42],
-    ]);
-    expect(model.meshes[1].material).toEqual({
+    const second = quad({ color: [1, 0.5, 0, 0.25], roughness: 0.5, metallic: 0 });
+    const mesh = pool.add({ meshes: [quad(), second], images: [] }).meshes[1]!;
+    expect(mesh.material).toEqual({
       color: [1, 0.5, 0],
       roughness: 0.5,
       metallic: 0,
       emission: [0, 0, 0],
       opacity: 0.25,
     });
-    // No pipeline: the arrays are written as they are, with normals and uvs packed on the CPU.
+    const box = log.writes.find((write) => write.size === 24 && write.offset === 2 * 24);
+    // A mesh of the same arrays, such as one in another colour, shares their vertices
+    const again = pool.add({ meshes: [{ ...second, material: quad().material }], images: [] });
+    expect(again.meshes[0]).toMatchObject({ index: 3, baseVertex: mesh.baseVertex });
+    void pool.indices;
+    // No pipeline but the box's: the arrays are written as they are, normals and uvs packed
     expect(log.pipelines).toBe(1);
-
-    const [positions, attributes, indices, box] = log.writes.slice(-4);
-    expect([positions!.offset, attributes!.offset, indices!.offset, box!.offset]).toEqual([
-      28 * 12,
-      28 * 8,
-      42 * 4,
-      2 * 24,
+    const [positions, attributes, indices] = log.writes.slice(-3);
+    expect([positions!.offset, attributes!.offset, indices!.offset]).toEqual([
+      mesh.baseVertex * 12,
+      mesh.baseVertex * 8,
+      mesh.firstIndex * 4,
     ]);
     // The quad's box, from (0, 0, 0) to (1, 1, 0), in bits whose unsigned order is the floats'.
     const bits = new Uint32Array(bytes(box!.buffer).buffer, 2 * 24, 6);
     expect([...bits].map(fromOrdered)).toEqual([0, 0, 0, 1, 1, 0]);
-    expect([...new Uint32Array(bytes(indices!.buffer).buffer, 42 * 4, 6)]).toEqual([
+    expect([...new Uint32Array(bytes(indices!.buffer).buffer, mesh.firstIndex * 4, 6)]).toEqual([
       0, 1, 2, 0, 2, 3,
     ]);
 
     // +z folds to the centre, -z to a corner and +x to an edge; uvs are half floats.
-    const words = new Uint32Array(bytes(attributes!.buffer).buffer, 28 * 8, 8);
+    const words = new Uint32Array(bytes(attributes!.buffer).buffer, mesh.baseVertex * 8, 8);
     expect([...words].map((word) => word.toString(16))).toEqual([
       '0',
       '3c000000',
@@ -301,18 +139,16 @@ describe('meshPool', () => {
   it('keeps the extras it was created with, as their struct lays them out, zero where none', () => {
     const { root, log, bytes } = recordingRoot();
     const pool = meshPool.create(root, {
-      vertices: 16,
-      indices: 64,
-      capacity: 4,
       extra: { tint: d.vec3f, weight: d.f32, layer: d.u32 },
     });
-    const before = log.writes.length;
     const tint = new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1]);
     const layer = new Uint32Array([7, 8, 9, 10]);
     const [plain, extra] = pool.add(quads({ extra: { tint, layer } })).meshes;
 
-    // The plain quad gives none, so only the second writes them.
-    expect(log.writes.length - before).toBe(9);
+    // The plain quad gives none, so only the second writes them
+    const before = log.writes.length;
+    void pool.indices;
+    expect(log.writes.length - before).toBe(2 * 3 + 1);
     const written = log.writes.at(-1)!;
     // A vec3f, an f32 beside it and a u32 take 20 bytes, laid 32 apart.
     expect(written.offset).toBe(extra!.baseVertex * 32);
@@ -339,7 +175,7 @@ describe('meshPool', () => {
     });
 
     const { root } = recordingRoot();
-    const pool = meshPool.create(root, { capacity: 64 });
+    const pool = meshPool.create(root);
     const png = { bytes: new Uint8Array([1, 2, 3]), mimeType: 'image/png' };
     const textured = quad({ textures: { color: { image: 0 } } });
     const options = { colorSpaceConversion: 'none', premultiplyAlpha: 'none' };

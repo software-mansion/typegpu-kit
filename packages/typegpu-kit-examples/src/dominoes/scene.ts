@@ -148,7 +148,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     })
     .beneath(light.inject());
 
-  const pool = meshPool.create(root, { capacity: 2 });
+  const pool = meshPool.create(root);
   const floor = createFloor(root, pool);
   const dominoes = createDominoes(root, { pool, layout: values.layout, share: values.share });
   const picture = createPicture(root, dominoes);

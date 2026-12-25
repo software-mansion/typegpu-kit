@@ -561,6 +561,11 @@ export const drawing = <V extends VertexStruct, P>(spec: Drawing<V, P>): Drawing
 export interface Drawn extends Disposable {
   /** Records the drawing into a pass returned by the description's `begin`. */
   draw(pass: TgpuRenderCommands): void;
+  /**
+   * Uploads and records what the drawing needs before its pass, such as its list of visible
+   * objects. `record` calls it. Call it before `begin` when you open the pass yourself.
+   */
+  prepare(target: Frame | TgpuCommandEncoder): void;
   /** Compiles the drawing's pipelines. The description's `initAsync` also compiles them. */
   initAsync(compile?: pipelines.Compile): Promise<void>;
   /**
@@ -580,6 +585,8 @@ export interface Built {
    * for per-layer work such as a visible list for each.
    */
   draw(pass: TgpuRenderCommands, layer: number): void;
+  /** Uploads and records what `draw` reads, outside a pass, before `record` opens its passes. */
+  prepare?(target: Frame | TgpuCommandEncoder): void;
   initAsync(compile?: pipelines.Compile): Promise<void>;
   destroy?(): void;
 }
@@ -711,7 +718,7 @@ interface Recording<A, W> extends Disposable {
    */
   begin(frame: Frame | TgpuCommandEncoder, options?: BeginOptions<Clearable<A>>): TgpuRenderPass;
   /**
-   * Begins a pass, draws `drawn` or each drawing in a list in order, then ends the pass. Reuse the
+   * Prepares each drawing, begins a pass, draws them in order, then ends the pass. Reuse the
    * list to avoid allocating each frame. Call `begin` yourself when you need to choose drawings
    * per frame. Records nothing while `enabled` is false.
    */
@@ -742,6 +749,11 @@ const drawInto = (begun: TgpuRenderPass, drawn: Drawn | readonly Drawn[]) => {
   if ('draw' in drawn) drawn.draw(begun);
   else for (const each of drawn) each.draw(begun);
   begun.end();
+};
+
+const prepareAll = (target: Frame | TgpuCommandEncoder, drawn: Drawn | readonly Drawn[]) => {
+  if ('draw' in drawn) drawn.prepare(target);
+  else for (const each of drawn) each.prepare(target);
 };
 
 const UNLAYERED =
@@ -870,6 +882,7 @@ function describe(
         }
         built.draw(into, layout.begun.get(into) ?? 0);
       },
+      prepare: (target) => built.prepare?.(target),
       initAsync: (compile = pipelines.compile) => built.initAsync(compile),
       destroy,
       [Symbol.dispose]: destroy,
@@ -959,7 +972,10 @@ function describe(
 
     record(target, drawn, options = BEGIN) {
       if (!layout.enabled()) return;
-      if (options.layer !== undefined) return drawInto(pass.begin(target, options), drawn);
+      if (options.layer !== undefined) {
+        prepareAll(target, drawn);
+        return drawInto(pass.begin(target, options), drawn);
+      }
 
       // One pass per active layer, timed from the start of the first to the end of the last
       const { clear = true, timestampWrites } = options;
@@ -974,6 +990,7 @@ function describe(
         if (timestampWrites) untimedFrame(target, timestampWrites);
         return;
       }
+      prepareAll(target, drawn);
       for (let at = first; at <= last; at++) {
         if (!layout.active(at)) continue;
         const timed = timestampWrites && opening(timestampWrites, at === first, at === last);

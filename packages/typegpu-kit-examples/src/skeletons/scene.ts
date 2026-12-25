@@ -58,7 +58,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     pitchRange: [0.04, 1.4],
     distanceRange: [4, radius * 3],
   });
-  const pool = meshPool.create(root, { capacity: 64 });
+  const pool = meshPool.create(root);
   const sim = clock.fixedStep({ step: STEP });
   const flames = clock.fixedStep({ step: STEP });
   const yard = createYard(root, pool, { radius, gates: GATES });
@@ -138,7 +138,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
 
       const compute = frame.encoder.beginComputePass();
       skeletons.animate(compute, sim.time + sim.ahead, steps);
-      renderer.cull(compute);
       fire.record(compute, frame, burning, flames.ahead);
       compute.end();
 

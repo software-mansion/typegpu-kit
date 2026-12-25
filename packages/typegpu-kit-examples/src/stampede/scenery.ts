@@ -130,16 +130,13 @@ export function createScenery(
   placed: readonly Placed[],
 ) {
   const loaded = new Map(SCENERY.map((name) => [name, pool.add(models[name])] as const));
-  const things = instances.create(root, pool, {
-    capacity: placed.reduce((sum, { model }) => sum + models[model].meshes.length, 0),
-  });
+  const things = instances.create(root, pool, { capacity: placed.length });
   for (const { model, position, yaw, scale } of placed) {
     const rotation = quat.fromAxisAngle(UP, yaw);
     things.add(loaded.get(model)!, { position, rotation, scale, color: DRY_LEAVES });
   }
   return {
     ready: Promise.all([...loaded.values()].map((model) => model.ready)),
-    flush: things.flush,
     destroy() {
       things.destroy();
     },

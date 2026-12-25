@@ -107,13 +107,13 @@ const Member = d.struct({
   doing: machines.Row,
 });
 
-/** One row per mesh, the body and each thing it holds, placed by the march from its member. */
+/** A skeleton with what it holds, placed by the march from its member. */
 export const Skeleton = instances.define('Skeleton', {
   transform: 'device',
-  host: { pose: d.u32, member: d.u32 },
-  pose: (skeleton) => {
+  host: { pose: d.u32 },
+  deform: (vertex, skeleton, i) => {
     'use gpu';
-    return skeleton.pose;
+    return poses.skinned(i, vertex, skeleton.pose);
   },
   bounds: (skeleton) => {
     'use gpu';
@@ -140,21 +140,21 @@ function clipsOf(models: Models) {
   return Object.fromEntries(pairs) as Record<Clip, poses.ClipData>;
 }
 
-/** Adds each character's meshes to `pool`, rebound to `skin`, with what it holds. */
+/** Adds each character to `pool`, rebound to `skin`, with what it holds. */
 function arm(pool: MeshPool, models: Models, skin: poses.SkinData) {
   // KayKit weapons face backwards in the hand slot, so they turn half a turn about their grip
   const grip = mat4.rotationY(Math.PI);
   const held = (name: ModelName, joint: string, placed?: { offset: Float32Array }) =>
-    pool.add(poses.attach(models[name], skin, joint, placed)).meshes;
+    pool.add(poses.attach(models[name], skin, joint, placed));
   return Object.fromEntries(
     CHARACTER_NAMES.map((name) => {
       const { right, left }: { right: ModelName; left?: ModelName } = CHARACTERS[name];
       const body = pool.add(poses.rebind(models[name], models[name].skin!, skin));
-      const meshes = [...body.meshes, ...held(right, 'handslot.r', { offset: grip })];
-      if (left) meshes.push(...held(left, 'handslot.l'));
-      return [name, { meshes }];
+      const parts = [body, held(right, 'handslot.r', { offset: grip })];
+      if (left) parts.push(held(left, 'handslot.l'));
+      return [name, pool.group(parts)];
     }),
-  ) as Record<Character, { meshes: meshPool.Mesh[] }>;
+  ) as Record<Character, meshPool.Model>;
 }
 
 export interface HordeOptions {
@@ -186,8 +186,7 @@ export function createHorde(root: TgpuRoot, pool: MeshPool, options: HordeOption
   const { idle, walk, taunt, death, resurrect, hit } = figures.clips;
 
   const armed = arm(pool, models, skin);
-  const parts = Math.max(...CHARACTER_NAMES.map((name) => armed[name].meshes.length));
-  const horde = instances.create(root, pool, { kind: Skeleton, capacity: count * parts });
+  const horde = instances.create(root, pool, { kind: Skeleton, capacity: count });
   const now = root.createUniform(d.f32);
 
   const initial: d.InferInput<typeof Member>[] = [];
@@ -200,8 +199,8 @@ export function createHorde(root: TgpuRoot, pool: MeshPool, options: HordeOption
     const wakes = random.float(dice, ...WAKING);
     const pose = figures.add('awaken', wakes, { loop: false });
     const { attack } = CHARACTERS[character];
-    horde.add(armed[character], { pose, member: i });
-    initial.push({
+    const row = horde.slotOf(horde.add(armed[character], { pose }));
+    initial[row] = {
       start: at,
       goal: at,
       turn: d.vec2f(yaw, yaw),
@@ -213,7 +212,7 @@ export function createHorde(root: TgpuRoot, pool: MeshPool, options: HordeOption
       lands: LANDS[attack],
       swing: clips[attack].duration,
       doing: machines.Row(),
-    });
+    };
   }
   const members = root.createBuffer(d.arrayOf(Member, count), initial).$usage('storage');
   const member = members.as('mutable');
@@ -434,10 +433,9 @@ export function createHorde(root: TgpuRoot, pool: MeshPool, options: HordeOption
   const skeleton = horde.gpu;
   const marching = rows.each(root, horde.live(), (i) => {
     'use gpu';
-    const k = skeleton.member(i);
-    const one = member.$[k];
+    const one = member.$[i];
     const yaw = std.mix(one.turn.x, one.turn.y, std.smoothstep(0, TURNING, now.$ - one.departs));
-    const at = placeOf(k);
+    const at = placeOf(i);
 
     const row = skeleton.device.$[i];
     row.position = d.vec3f(at.x, 0, at.y);

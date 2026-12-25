@@ -43,7 +43,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
   const light = lighting.create(root, { settings: LIGHT, ...(shadowed ? { shadow: SHADOW } : {}) });
   const scene = lit.lit(light);
 
-  const pool = meshPool.create(root, { capacity: 2 });
+  const pool = meshPool.create(root);
   const floor = createFloor(root, pool);
   const share = stage === 'one' ? 1 / LAYOUTS.run.length : 1;
   const dominoes =

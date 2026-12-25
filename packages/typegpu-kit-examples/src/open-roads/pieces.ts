@@ -79,10 +79,7 @@ export function createPieces(root: TgpuRoot, options: PiecesOptions) {
     const paint = paintsOf(mesh.extra!.color!);
     return { ...mesh, extra: { paint, draw: new Uint32Array(paint.length).fill(draw) } };
   });
-  const pool = meshPool.create(root, {
-    ...meshPool.roomFor(looks),
-    extra: { draw: d.u32, paint: d.u32 },
-  });
+  const pool = meshPool.create(root, { extra: { draw: d.u32, paint: d.u32 } });
   const { meshes: draws } = pool.add({ images: [], meshes: looks });
 
   const laying = createLaying(root, grid, land, display, relief);

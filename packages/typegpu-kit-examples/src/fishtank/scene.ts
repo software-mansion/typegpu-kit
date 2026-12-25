@@ -4,6 +4,7 @@ import {
   clock,
   finish,
   lighting,
+  meshPool,
   passes,
   pipelines,
   targets,
@@ -96,7 +97,8 @@ export function createScene(root: TgpuRoot, surface: Surface, options: SceneOpti
   });
   /** The boids' weights, which the panel tunes. */
   const steering = { separation: 0.9, alignment: 1.2, cohesion: 0.7, wander: 1.2, appetite: 6 };
-  const school = createSchool(root, {
+  const pool = meshPool.create(root);
+  const school = createSchool(root, pool, {
     time,
     // Fish extrapolate by `ahead`; particles extrapolate themselves
     step: sim.step,
@@ -106,7 +108,7 @@ export function createScene(root: TgpuRoot, surface: Surface, options: SceneOpti
     settings: steering,
     water,
   });
-  const floor = createFloor(root, water);
+  const floor = createFloor(root, pool, water);
   const { bubbles, vent } = createBubbles(root, { step: sim.step });
 
   // Only the fish cast shadows, and crumbs blend over the opaque drawings before them
@@ -187,7 +189,6 @@ export function createScene(root: TgpuRoot, surface: Surface, options: SceneOpti
 
       if (!sim.paused) vent(frame.dt);
       school.flush();
-      floor.flush();
 
       const compute = frame.encoder.beginComputePass();
       bubbles.spawn(compute, frame);
@@ -209,7 +210,9 @@ export function createScene(root: TgpuRoot, surface: Surface, options: SceneOpti
     },
 
     destroy() {
-      for (const made of [screen, water, light, glow, food, school, floor, bubbles]) made.destroy();
+      for (const made of [screen, water, light, glow, food, school, floor, bubbles, pool]) {
+        made.destroy();
+      }
     },
   };
 }

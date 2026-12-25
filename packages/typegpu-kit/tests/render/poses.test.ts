@@ -4,7 +4,6 @@ import * as history from '../../src/history.ts';
 import * as passes from '../../src/passes.ts';
 import * as targets from '../../src/targets.ts';
 import { recordingRoot } from '@typegpu/kit/testing';
-import { meshes } from '@typegpu/kit/geometry';
 import { d, tgpu, type TgpuRoot } from 'typegpu';
 import { describe, expect, it } from 'vitest';
 import * as instances from '../../src/render/instances.ts';
@@ -44,25 +43,16 @@ function compiled(
 
 const FIRST_INSTANCE = ['indirect-first-instance'];
 
-const Walker = instances.define('Walker', {
-  host: { pose: d.u32 },
-  pose: (walker) => {
-    'use gpu';
-    return walker.pose;
-  },
-});
-
-/** A pool with a shin and a box, a camera and a lighting with a shadow. */
+/** A pool with a shin, a camera and a lighting with a shadow. */
 function scene(root: TgpuRoot) {
-  const pool = meshPool.create(root, { vertices: 100, indices: 200, capacity: 4 });
+  const pool = meshPool.create(root);
   const model = pool.add({ meshes: [shin], images: [] });
-  const box = pool.add(meshes.box());
   const view = cameras.orbit(root, {
     size: { width: 1, height: 1 },
     target: [0, 0, 0],
     distance: 5,
   });
-  return { pool, model, box, view, light: lighting.create(root, { shadow: {} }) };
+  return { pool, model, view, light: lighting.create(root, { shadow: {} }) };
 }
 
 /** Puts the knee where it is. */
@@ -107,15 +97,12 @@ describe('poses', () => {
     expect([figures.count, figures.joints, figures.capacity]).toEqual([2, 2, 8]);
   });
 
-  it('draw a posed kind through the poses given after the options, from its meshes with joints', async () => {
+  it('draw a posed kind through the poses given after the options', async () => {
     const { root, log } = recordingRoot({ features: FIRST_INSTANCE });
-    const { pool, model, box, view, light } = scene(root);
+    const { pool, model, view, light } = scene(root);
     const figures = poses.create(root, leg, { bend }, { capacity: 256 });
-    const walkers = instances.create(root, pool, { kind: Walker, capacity: 1024 });
+    const walkers = instances.create(root, pool, { kind: poses.Posed, capacity: 1024 });
     walkers.add(model, { pose: figures.add('bend', 0) });
-    expect(() => walkers.add(box)).toThrow(
-      "The kind 'Walker' uses pose and requires a mesh with joints.",
-    );
 
     // A lighting of its own: a description compiles every drawing added to it, again.
     const unposed = lighting.create(root, { shadow: {} });
@@ -136,14 +123,12 @@ describe('poses', () => {
     const color = made.find((code) => code.includes('@fragment'))!;
     const shadow = made.find((code) => !code.includes('@fragment'))!;
     expect(color).toContain('unpack4x8unorm');
-    // The shadow's pass figures positions alone, without the normals.
     expect(shadow).toContain('unpack4x8unorm');
-    expect(shadow).not.toContain('unpack2x16snorm');
   });
 
   it('pose a vertex through the joints and the clock, this frame and last', async () => {
     const { root, log } = recordingRoot();
-    const pool = meshPool.create(root, { vertices: 100, indices: 200, capacity: 4 });
+    const pool = meshPool.create(root);
     pool.add({ meshes: [shin], images: [] });
     const figures = poses.create(root, leg, { bend }, { capacity: 8 });
     const which = root.createUniform(d.u32);

@@ -17,7 +17,7 @@ import { meshes } from '@typegpu/kit/geometry';
 import { d, type TgpuRoot } from 'typegpu';
 import type { Picture } from '../contract.ts';
 import type { Settings } from '../settings.ts';
-import { createGround, Ground } from './ground.ts';
+import { createGround, gravelly } from './ground.ts';
 import { CLEARING, MODELS, plant, RADIUS, type ModelName } from './plain.ts';
 
 const SAMPLES = 4;
@@ -98,76 +98,53 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     })
     .beneath(light.inject());
 
-  const plain = meshes.plane({ width: GROUND_SIDE, depth: GROUND_SIDE });
-  const pool = meshPool.create(
-    root,
-    // The ground, the models and the card their atlases share
-    meshPool.roomFor([plain, ...MODELS.map((name) => options.models[name]), impostors.CARD]),
-  );
-  const groundMesh = pool.add(plain);
+  const pool = meshPool.create(root);
+  const plane = meshes.plane({ width: GROUND_SIDE, depth: GROUND_SIDE });
+  const plain = pool.add(plane, { surface: gravelly });
   const models = MODELS.map((name) => pool.add(options.models[name]));
-  const cardModel = pool.add(impostors.CARD);
   // Wait for model textures before capturing them
-  await Promise.all([...models, cardModel].map((model) => model.ready));
-  const card = cardModel.meshes[0];
-  const atlases = models.map((model, i) =>
-    impostors.create(root, pool, model, {
-      card,
+  await Promise.all(models.map((model) => model.ready));
+  // The same meshes without a card in the distance, to compare
+  const bare = models.map((model) => pool.group([model]));
+  const atlases = models.map((model, i) => {
+    const size = CARD_TEXELS[MODELS[i]];
+    const atlas = impostors.create(root, pool, model, {
       views: 8,
-      size: CARD_TEXELS[MODELS[i]],
+      size,
+      roughness: CARD_ROUGHNESS,
       ...options.atlas,
-    }),
-  );
+    });
+    pool.lod(model, atlas.model, { from: NEAR, fade: FADE });
+    return atlas;
+  });
   const capturing = root.createCommandEncoder();
   for (const atlas of atlases) atlas.record(capturing);
   capturing.submit();
 
-  const planted = plant(count);
-  const rows = planted.reduce((sum, { model }) => sum + models[model].meshes.length, 0);
   const gravel = createGround(root, options.ground);
-  const groundSet = instances.create(root, pool, { kind: Ground, capacity: 1 });
-  groundSet.add(groundMesh, materials.matte(d.vec3f(1)));
-  const things = instances.create(root, pool, { capacity: rows });
-  const cards = models.map((_, i) =>
-    instances.create(root, pool, {
-      kind: impostors.Impostor,
-      capacity: planted.filter(({ model }) => model === i).length,
-    }),
-  );
-  for (const { model, position, rotation, scale, shade } of planted) {
-    const placed = { position, rotation, scale, color: [shade, shade, shade] } as const;
+  const groundSet = instances.create(root, pool, { capacity: 1 });
+  groundSet.add(plain, materials.matte(d.vec3f(1)));
+  const things = instances.create(root, pool, { capacity: count });
+  const bareThings = instances.create(root, pool, { capacity: count });
+  for (const { model, position, rotation, scale, shade } of plant(count)) {
+    const placed = { position, rotation, scale, color: [shade, shade, shade] };
     things.add(models[model], placed);
-    cards[model].add(card, { ...placed, roughness: CARD_ROUGHNESS });
+    bareThings.add(bare[model], placed);
   }
-  const instanceSets = [groundSet, things, ...cards];
-
-  /** A renderer with its drawings in the scene and in the shadow. */
-  const lit = (renderer: instances.Renderer) => ({
-    renderer,
-    shown: scene.add(renderer),
-    cast: light.shadow.add(renderer),
-  });
-  type Lit = ReturnType<typeof lit>;
-  const drawingsOf = ({ shown, cast }: Lit) => [shown, cast];
 
   // The ground casts no shadow, and nothing below it receives one
   const ground = scene.add(groundSet.renderer().pipe(gravel.inject()));
 
-  /** The renderers a frame culls, shadows and draws. */
-  const drawList = (renderers: readonly Lit[]) => ({
-    culled: renderers.map(({ renderer }) => renderer),
-    casters: renderers.map(({ cast }) => cast),
-    shown: [ground, ...renderers.map(({ shown }) => shown)],
+  /** A renderer's drawings in the scene and in the shadow. */
+  const lit = (renderer: instances.Renderer) => ({
+    shown: [ground, scene.add(renderer)],
+    casters: [light.shadow.add(renderer)],
   });
+  // Cards overlap across the plain, so depth goes first and each pixel shades once
+  const distant = things.renderer({ cull: true, eye: view, prepass: true });
+  const readAs = (sampling: impostors.Sampling) => lit(distant.pipe(impostors.sampled(sampling)));
 
-  const everywhere = lit(things.renderer({ cull: true }));
-  const near = lit(things.renderer({ cull: true, to: NEAR, fade: FADE, eye: view }));
-  // Cards overlap across the plain, so their depth goes first and each pixel shades once
-  const far = { cull: true, from: NEAR, fade: FADE, eye: view, prepass: true } as const;
-
-  /** Adds a card renderer per model reading its atlas by `sampling`. */
-  const readAs = (sampling: impostors.Sampling) =>
-    cards.map((set, i) => lit(set.renderer(far).pipe(atlases[i].inject(sampling))));
+  const meshesOnly = lit(bareThings.renderer({ cull: true }));
 
   const glow = bloom.create(root, { source: screen.hdr });
   const final = finish.create(root, {
@@ -177,11 +154,9 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   });
 
   const values = { impostors: true, sampling: 'blended' as impostors.Sampling };
-  // The scene and the shadow compile the first mode's cards with the rest of their drawings
-  let withCards = drawList([near, ...readAs(values.sampling)]);
+  let withCards = readAs(values.sampling);
   const readings = new Map([[values.sampling, Promise.resolve(withCards)]]);
   await pipelines.compile([light, scene, glow, final], options);
-  const meshesOnly = drawList([everywhere]);
 
   const settings: Settings<typeof values> = {
     values,
@@ -196,10 +171,8 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       const { sampling } = values;
       let reading = readings.get(sampling);
       if (!reading) {
-        const renderers = readAs(sampling);
-        reading = pipelines
-          .compile(renderers.flatMap(drawingsOf))
-          .then(() => drawList([near, ...renderers]));
+        const drawings = readAs(sampling);
+        reading = pipelines.compile([...drawings.shown, ...drawings.casters]).then(() => drawings);
         readings.set(sampling, reading);
       }
       const list = await reading;
@@ -215,11 +188,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       view.update(frame.dt);
       screen.fit();
 
-      for (const set of instanceSets) set.flush();
       const drawn = values.impostors ? withCards : meshesOnly;
-      const culling = frame.encoder.beginComputePass();
-      for (const renderer of drawn.culled) renderer.cull(culling);
-      culling.end();
       light.shadow.record(frame, drawn.casters);
 
       scene.record(frame, drawn.shown);
@@ -228,7 +197,8 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     },
 
     destroy() {
-      for (const made of [screen, light, pool, gravel, ...atlases, ...instanceSets, glow]) {
+      const sets = [groundSet, things, bareThings];
+      for (const made of [screen, light, pool, gravel, ...atlases, ...sets, glow]) {
         made.destroy();
       }
     },

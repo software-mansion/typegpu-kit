@@ -150,7 +150,7 @@ export async function createScene(
     })
     .beneath(light.inject());
 
-  const pool = meshPool.create(root, { capacity: 64 });
+  const pool = meshPool.create(root);
   const slab = pool.add(
     meshes.roundedBox({
       width: PLINTH.half * 2,
@@ -275,7 +275,6 @@ export async function createScene(
       contours.record(frame.encoder);
 
       screen.fit();
-      things.flush();
       light.shadow.record(frame, casters);
       scene.record(frame, drawn);
       aa.record(frame);

@@ -1,6 +1,6 @@
 import * as grid from '@typegpu/kit/grid';
 import { srgbToLinear } from '@typegpu/color';
-import { instances, materials, meshPool, pipelines, rows } from '@typegpu/kit';
+import { instances, materials, pipelines, rows, type MeshPool } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
 import { randf } from '@typegpu/noise';
 import { random } from 'math/random';
@@ -153,7 +153,7 @@ export interface SchoolOptions {
 }
 
 /** Steers fish of three species as boids in a neighbour grid, and draws them as instances. */
-export function createSchool(root: TgpuRoot, options: SchoolOptions) {
+export function createSchool(root: TgpuRoot, pool: MeshPool, options: SchoolOptions) {
   const { capacity, step, ahead, time, water } = options;
 
   /**
@@ -176,7 +176,9 @@ export function createSchool(root: TgpuRoot, options: SchoolOptions) {
       const t = vertex.uv.x;
       const beat = std.sin(time.$ * BEAT.rate + fish.phase - t * BEAT.wave) * BEAT.sway * t * t;
       const swum = std.length(fish.velocity) * ahead.$;
-      return vertex.position + d.vec3f(beat, 0, swum / fish.scale.z);
+      const swimming = meshes.Vertex(vertex);
+      swimming.position += d.vec3f(beat, 0, swum / fish.scale.z);
+      return swimming;
     },
 
     material: (pixel) => {
@@ -188,9 +190,7 @@ export function createSchool(root: TgpuRoot, options: SchoolOptions) {
     },
   });
 
-  const shapes = SPECIES.map(({ body }) => bodyOf(body));
-  const pool = meshPool.create(root, meshPool.roomFor(shapes));
-  const bodies = shapes.map((shape) => pool.add(shape));
+  const bodies = SPECIES.map(({ body }) => pool.add(bodyOf(body)));
   const school = instances.create(root, pool, { kind: Fish, capacity });
   const settings = root.createUniform(SchoolSettings, options.settings);
 
@@ -206,7 +206,7 @@ export function createSchool(root: TgpuRoot, options: SchoolOptions) {
       'use gpu';
       return Neighbour({
         position: fish.position(i),
-        species: fish.mesh(i),
+        species: fish.model(i),
         velocity: fish.velocity(i),
       });
     },
@@ -216,7 +216,7 @@ export function createSchool(root: TgpuRoot, options: SchoolOptions) {
     'use gpu';
     const position = fish.position(i);
     const velocity = fish.velocity(i);
-    const species = fish.mesh(i);
+    const species = fish.model(i);
     randf.seed4(d.vec4f(position, d.f32(i)));
 
     // Separate from all nearby fish, but align and gather only with the same species
@@ -328,7 +328,6 @@ export function createSchool(root: TgpuRoot, options: SchoolOptions) {
 
     destroy() {
       school.destroy();
-      pool.destroy();
       cells.destroy();
     },
   };

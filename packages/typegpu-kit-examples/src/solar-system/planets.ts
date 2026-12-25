@@ -285,16 +285,14 @@ export function createPlanets(root: TgpuRoot, view: OrbitCamera, size: SizeSourc
     return std.min(clear, std.mix(1, std.smoothstep(0, margin, gapOf(picture, over)), above));
   };
 
-  const pool = meshPool.create(root, { capacity: 2 });
-  const encoder = root.createCommandEncoder();
-  const ball = pool.add(meshes.icosphere({ radius: 1, segments: 2 }), encoder);
+  const pool = meshPool.create(root);
+  const ball = pool.add(meshes.icosphere({ radius: 1, segments: 2 }));
   const torus = meshes.torus({ radius: 1, tube: 0.12, ringSegments: 48, tubeSegments: 4 });
-  const ring = pool.add(meshes.transform(torus, std.scaling4(d.vec3f(1, 0.25, 1))), encoder);
-  encoder.submit();
+  const ring = pool.add(meshes.transform(torus, std.scaling4(d.vec3f(1, 0.25, 1))));
 
   const capacity = BODIES + SATURN_RINGS.length;
   const faceted = instances.create(root, pool, { kind: Faceted, capacity });
-  const renderer = faceted.renderer({ shade: sunlit }).pipe(inject);
+  const renderer = faceted.renderer().pipe((cfg) => inject(cfg).with(instances.shade, sunlit));
 
   const time = root.createUniform(d.f32);
   const orbits = root.createReadonly(d.arrayOf(Circuit, BODIES), [
@@ -378,7 +376,6 @@ export function createPlanets(root: TgpuRoot, view: OrbitCamera, size: SizeSourc
   }
   const { radius, color, accent } = MOON;
   faceted.add(ball, { body: BODIES - 1, radius, tilt: 0, color, accent, pattern: PLAIN });
-  faceted.flush();
 
   let chosen = { planet: NONE, width: 0, grow: 1 };
 

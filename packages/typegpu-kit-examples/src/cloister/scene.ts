@@ -130,14 +130,13 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     far: 100,
   });
 
-  // The model carries a second uv set, so the room it takes keeps one
   const { meshes, images } = options.model;
-  const pool = meshPool.create(root, meshPool.roomFor([options.model]));
+  const pool = meshPool.create(root);
   const masonry = pool.add({ meshes: meshes.filter((mesh) => !isLantern(mesh)), images });
   const lanterns = pool.add({ meshes: meshes.filter(isLantern), images });
 
-  const walls = instances.create(root, pool, { kind: Masonry, capacity: meshes.length });
-  const glass = instances.create(root, pool, { kind: Masonry, capacity: meshes.length });
+  const walls = instances.create(root, pool, { kind: Masonry, capacity: 1 });
+  const glass = instances.create(root, pool, { kind: Masonry, capacity: 1 });
   walls.add(masonry);
   glass.add(lanterns);
 
@@ -232,8 +231,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       view.update(frame.dt);
       flicker();
       lamps.flush();
-      walls.flush();
-      glass.flush();
 
       screen.fit();
       light.pointShadow.record(frame, cast, STILL);

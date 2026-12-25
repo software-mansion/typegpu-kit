@@ -133,18 +133,18 @@ export const fixtures: Fixtures = {
   'kit/impostors': {
     features: FIRST_INSTANCE,
     setup: (root) => {
-      const pool = meshPool.create(root, { vertices: 200, indices: 400, capacity: 4 });
+      const pool = meshPool.create(root, { room: { vertices: 8, indices: 12 } });
       const box = pool.add(meshes.box());
       const plane = pool.add(meshes.plane());
-      const card = pool.add(impostors.CARD).meshes[0];
+      void pool.indices;
       return {
         create: () => {
           // Captured in the first frame; instances draw the atlas through their own pipelines.
           const atlas = impostors.create(
             root,
             pool,
-            [{ mesh: box }, { mesh: plane, position: [0, 1, 0] }],
-            { card, views: 2, size: 16 },
+            [{ model: box }, { model: plane, position: [0, 1, 0] }],
+            { views: 2, size: 16 },
           );
           let captured = false;
           return {
@@ -163,7 +163,7 @@ export const fixtures: Fixtures = {
   'kit/instances': {
     features: FIRST_INSTANCE,
     setup: (root) => {
-      const pool = meshPool.create(root, { vertices: 200, indices: 400, capacity: 4 });
+      const pool = meshPool.create(root);
       const box = pool.add(meshes.box());
       const view = cameras.orbit(root, { size, target: [0, 0, 0], distance: 5 });
       const light = lighting.create(root);
@@ -178,24 +178,18 @@ export const fixtures: Fixtures = {
         .beneath(light.inject());
       // What the renderer's pipelines bind of the lighting and the pool, theirs.
       root.unwrap(light.settings.buffer);
-      root.unwrap(pool.texturesOf(box.index));
+      root.unwrap(pool.texturesOf(box.meshes[0].index));
+      void pool.indices;
       return {
         create: () => {
           const things = instances.create(root, pool, { capacity: 8 });
-          const renderer = things.renderer({ cull: true });
-          const drawn = scene.add(renderer);
+          const drawn = scene.add(things.renderer({ cull: true }));
           const id = things.add(box, { position: [0, 0, 0] });
           let x = 0;
           return {
             frame: (frame) => {
               things.write(id, { position: [(x += 0.01), 0, 0] });
-              things.flush();
-              const compute = frame.encoder.beginComputePass();
-              renderer.cull(compute);
-              compute.end();
-              const pass = scene.begin(frame);
-              drawn.draw(pass);
-              pass.end();
+              scene.record(frame, drawn);
             },
             destroy: () => things.destroy(),
           };
@@ -233,9 +227,10 @@ export const fixtures: Fixtures = {
       const body = await warrior();
       return {
         create: async () => {
-          const pool = meshPool.create(root, { vertices: 1 << 13, indices: 1 << 15, capacity: 8 });
+          const pool = meshPool.create(root);
           pool.add(meshes.box());
           await pool.add(body).ready;
+          void pool.indices;
           return {
             // A renderer binds each mesh's textures as it draws it.
             frame: () => {
@@ -285,9 +280,11 @@ export const fixtures: Fixtures = {
         depth: { format: 'depth32float', sampled: true },
       });
       early.fit();
-      const pool = meshPool.create(root, { capacity: 1 });
+      const pool = meshPool.create(root);
       const things = instances.create(root, pool, { capacity: 1 });
       things.add(pool.add(meshes.box()));
+      things.flush();
+      void pool.indices;
       const lights = table.create(root, areaLights.AreaLight, {
         capacity: 2,
         defaults: areaLights.WHITE,

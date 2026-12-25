@@ -1,6 +1,6 @@
 ---
 title: Impostors
-description: Capture mesh models into an atlas and draw lit, shadowed cards.
+description: Capture models into an atlas and draw lit, shadowed cards in the distance.
 modules: [kit/impostors]
 ---
 
@@ -27,70 +27,72 @@ import * as impostors from '@typegpu/kit/impostors';
 
 const trunk = pool.add(meshes.cylinder({ radius: 0.14, height: 1.8 }));
 const crown = pool.add(meshes.icosphere({ radius: 1.6, segments: 2 }));
-const card = pool.add(impostors.CARD).meshes[0]; // once, for every atlas
 
-const atlas = impostors.create(
-  root,
-  pool,
-  [
-    { mesh: trunk, position: [0, 0.9, 0], color: [0.07, 0.04, 0.02] },
-    { mesh: crown, position: [0, 3, 0], color: [0.11, 0.23, 0.02] },
-  ],
-  { card },
-);
-// Record the views while loading, after baking the shapes
+const atlas = impostors.create(root, pool, [
+  { model: trunk, position: [0, 0.9, 0], color: [0.07, 0.04, 0.02] },
+  { model: crown, position: [0, 3, 0], color: [0.11, 0.23, 0.02] },
+]);
+// Record the views while loading
 const loading = root.createCommandEncoder();
 atlas.record(loading);
 loading.submit();
 
-const oaks = instances.create(root, pool, { kind: impostors.Impostor, capacity: 20_000 });
-oaks.add(card, { position: [12, 0, -40], scale: 1.2, roughness: 0.9 });
+const oaks = instances.create(root, pool, { capacity: 20_000 });
+oaks.add(atlas.model, { position: [12, 0, -40], scale: 1.2 });
 
-const renderer = oaks.renderer().pipe(atlas.inject());
+const renderer = oaks.renderer({ cull: true });
 const drawn = scene.add(renderer);
 const cast = light.shadow.add(renderer);
 ```
 
-The renderer works like an [instances](/kit/instances/) renderer; opaque impostors need a description with depth. `impostors.cards(root, rows, { atlas, place, draws })`, or `list` for a dense slot list, draws the same rows as a nearby mesh.
+`atlas.model` is a [pool](/kit/meshes/#mesh-pool) model like any other, a single card. Place it by itself, as here, or draw it in place of a model from a distance on:
+
+```ts twoslash
+import type { TgpuRoot } from 'typegpu';
+import { type meshPool } from '@typegpu/kit';
+import * as impostors from '@typegpu/kit/impostors';
+declare const root: TgpuRoot, pool: meshPool.MeshPool, tree: meshPool.Model;
+// ---cut---
+const atlas = impostors.create(root, pool, tree);
+pool.lod(tree, atlas.model, { from: 60, fade: 10 });
+```
+
+One set and one [culling renderer](/kit/instances/#by-distance) then draw trees near and cards far. Opaque impostors need a description with depth.
 
 ## Capturing
 
 <Rules>
 
-- **Subjects** A mesh, model or list of pieces, each a pool mesh with `position`, `rotation`, `scale` and a colour multiplying its textures. Every atlas shares the one `impostors.CARD` mesh you add to the pool.
-- **Recording** `atlas.record(frame)` records bounding-sphere kernels, a pass per view and [mipmaps](/kit/images/#mipmaps), after shape baking and `model.ready`; record again when the subject changes.
+- **Subjects** A model, or a list of pieces, each a pool model with `position`, `rotation`, `scale` and a colour multiplying its textures.
+- **Recording** `atlas.record(frame)` records bounding-sphere kernels, a pass per view and [mipmaps](/kit/images/#mipmaps), after `model.ready`; record again when the subject changes.
 - **Views** A grid of `views` per side over the upper hemisphere, or the sphere with `hemisphere: false`, each storing colour, coverage, normal and depth. Double-sided and masked meshes keep their look.
-- **Invalid options** `views` outside 2 to 16, `size` not a power of two from 16 to 512, no meshes, or another pool's mesh or card throw.
+- **Invalid options** `views` outside 2 to 16, `size` not a power of two from 16 to 512, no models, or another pool's model throw.
 
 </Rules>
 
-To capture animation, give a piece a `pose` from `options.poses`, a set of [poses](/kit/poses/); an array of live poses, all one length, makes a phase each, which a row's `phase` selects, as the stampede's six gallop phases. A single pose or unposed piece repeats across phases.
+To capture animation, give a piece a `pose` from `options.poses`, a set of [poses](/kit/poses/); an array of live poses, all one length, makes a phase each, which the renderer's [`impostors.phase`](/kit/instances/#fills) selects per row, as the stampede's six gallop phases. A single pose or unposed piece repeats across phases.
 
 ## Drawing
 
 <Rules>
 
-- **Facing** The card faces the camera through the subject centre, fitted to the projected box. Row `color` multiplies the atlas; roughness, metallic and emission come from the row.
+- **Facing** The card faces the camera through the subject centre, fitted to the projected box. A row's colour, metallic and emission apply as they do to a mesh; roughness is the row's or the atlas's `roughness`. The kind's `material` runs on cards too, with the captured colour in `base`.
 - **Shading point** Each pixel shades at the captured point. Shadow depth sits 12 texels farther from the light, so views that disagree don't self-shadow.
 - **Coverage** selects samples under MSAA, else drops pixels below half. Overlapping cards, such as a forest, draw best with `prepass: true`; `blend: 'translucent'` composites without depth. `cull: true` tests the captured subject's sphere.
 
 </Rules>
 
-## Moving cards on the device
-
-`impostors.define` adds kind fields and chooses who writes transforms, as `instances.define` does, with a device `phase` (past the last clamps) that kernels can set. A [`place`](/kit/instances/#placed-from-your-own-data) and `visible` read a simulation's own buffer instead.
-
 ## Sampling
 
-Atlas sampling determines pixel cost. `atlas.inject(sampling)` defaults to `'blended'`:
+Atlas sampling determines pixel cost. Pipe `impostors.sampled(sampling)` into the renderer to change it from `'blended'`:
 
-| Renderer is piped          | Reads                                                                 | Samples a pixel |
-| -------------------------- | --------------------------------------------------------------------- | --------------- |
-| `atlas.inject('nearest')`  | Selects the nearest view, switching as the camera turns.              | 2               |
-| `atlas.inject()`           | Blends the three nearest views, weighted by direction.                | 6               |
-| `atlas.inject('parallax')` | Blends three views with depth-based ray correction for close viewing. | 18              |
+| Renderer is piped               | Reads                                                                 | Samples a pixel |
+| ------------------------------- | --------------------------------------------------------------------- | --------------- |
+| `impostors.sampled('nearest')`  | Selects the nearest view, switching as the camera turns.              | 2               |
+| nothing                         | Blends the three nearest views, weighted by direction.                | 6               |
+| `impostors.sampled('parallax')` | Blends three views with depth-based ray correction for close viewing. | 18              |
 
-A `prepass` adds 1, 3 or 3 coverage samples. [`from` and `to`](/kit/instances/#by-distance) let near cards use `'parallax'` and far ones `'nearest'` from one atlas, as the [quiver trees](/examples/quiver-trees/)' distant trees and boulders do.
+A `prepass` adds 1, 3 or 3 coverage samples. The [quiver trees](/examples/quiver-trees/) draw their distant trees and boulders this way.
 
 ## A stampede
 
@@ -110,7 +112,7 @@ Six gallop and four walk phases of 25 views at 64 texels; each horse picks its s
 | an atlas  | 8 bytes per texel per view per phase, plus one third for mipmaps. Defaults use 25 MB; 6 views, 6 phases and size 64 use 9 MB. |
 | capturing | Four samples at 12 bytes per texel for one view, retained until `destroy` for recapture. Size 128 uses 786 KB.                |
 
-`atlas.destroy()` frees an atlas; the card stays in the pool.
+`atlas.destroy()` frees an atlas; its card keeps one of the pool's 256 mesh places.
 
 ## Limits
 

@@ -161,7 +161,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Tur
   );
 
   // A slate plinth that takes the splats' shadow: top, rim and base
-  const pool = own(meshPool.create(root, { capacity: 16 }));
+  const pool = own(meshPool.create(root));
   const plinth = own(instances.create(root, pool, { capacity: 4 }));
   const parts = [
     [0.96, 0.08, -0.04, SLATE],
@@ -175,7 +175,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Tur
     const [, , y, material] = parts[i]!;
     plinth.add(shapes[i]!, { position: [0, y, 0], ...material });
   }
-  plinth.flush();
 
   const plinthRenderer = plinth.renderer();
   const staticDraws = [

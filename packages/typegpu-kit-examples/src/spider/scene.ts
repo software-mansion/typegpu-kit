@@ -140,7 +140,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     })
     .beneath(light.inject());
 
-  const pool = meshPool.create(root, { capacity: 64 });
+  const pool = meshPool.create(root);
   const ground = await createTerrain(root, pool);
   const { heightAt } = ground;
   const ball = pool.add(meshes.sphere({ radius: 1 }));
@@ -282,7 +282,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       things.write(marker, marked);
 
       screen.fit();
-      things.flush();
       light.shadow.record(frame, casters);
       scene.record(frame, shown);
       glow.record(frame);

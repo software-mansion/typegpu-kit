@@ -127,12 +127,6 @@ const Chip = instances.define('Chip', {
     });
   },
 
-  visible: (chip) => {
-    'use gpu';
-    const age = clock.$ - chip.bornAt;
-    return age >= 0 && age < chip.life;
-  },
-
   carry: (vertexIndex) => {
     'use gpu';
     return d.vec4f(meshPool.vertexAt(vertexIndex).normal, 0);
@@ -181,7 +175,7 @@ export interface ShardsOptions {
   /** The pool holding `chip`. */
   readonly pool: meshPool.MeshPool;
   /** A unit box, which a chip stretches. */
-  readonly chip: meshPool.Mesh;
+  readonly chip: meshPool.Model;
 }
 
 /** Breaks cleared blocks into painted stone chips and a little sandstone dust. */

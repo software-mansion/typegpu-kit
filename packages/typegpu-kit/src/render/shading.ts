@@ -98,6 +98,13 @@ export const Point = d.struct({
 
 export type Point = d.InferGPU<typeof Point>;
 
+/**
+ * This schema holds what a pixel shows: a point, which can lie off the mesh, its material and the
+ * share of the pixel it covers, from 0 to 1.
+ */
+export const Shaded = d.struct({ point: Point, material: Material, coverage: d.f32 });
+export type Shaded = d.InferGPU<typeof Shaded>;
+
 /** The largest finite half float, which `shade` keeps every channel at or below. */
 const BRIGHTEST = 65504;
 

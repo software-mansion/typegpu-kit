@@ -183,11 +183,7 @@ interface Placing {
  * lamps, their glass and the glowing panes don't.
  */
 function createBuilder(root: TgpuRoot, models: Models) {
-  const cord = meshes.cylinder({ radialSegments: 8 });
-  const pool = meshPool.create(
-    root,
-    meshPool.roomFor([...MODELS.map((name) => models[name]), cord]),
-  );
+  const pool = meshPool.create(root);
 
   // Each model is its body and, where it has one, its glowing part, which sets its own emission
   const bodies = new Map<ModelName, meshPool.Model>();
@@ -198,7 +194,7 @@ function createBuilder(root: TgpuRoot, models: Models) {
     bodies.set(name, pool.add({ meshes: all.filter((mesh) => !isGlow(mesh)), images }));
     if (glow.length > 0) glows.set(name, pool.add({ meshes: glow, images }));
   }
-  const rope = pool.add(cord);
+  const rope = pool.add(meshes.cylinder({ radialSegments: 8 }));
   const ready = Promise.all([...bodies.values(), ...glows.values()].map((model) => model.ready));
 
   const solid = instances.create(root, pool, { capacity: 512 });

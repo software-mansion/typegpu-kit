@@ -156,7 +156,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Mod
     frame(frame: Frame) {
       if (turning) view.goal.yaw += frame.dt * TURN;
       view.update(frame.dt);
-      props.flush();
       look.record(frame);
     },
 

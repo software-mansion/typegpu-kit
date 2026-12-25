@@ -239,7 +239,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
       })
       // ---cut-end---
       .beneath(light.inject());
-    const pool = meshPool.create(root, { capacity: 2 });
+    const pool = meshPool.create(root);
     const floor = createFloor(root, pool);
     const drawn = [scene.add(floor.renderer())];
 

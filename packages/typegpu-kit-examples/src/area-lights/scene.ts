@@ -60,14 +60,6 @@ const PACE = 0.8;
 
 export const defaults = { width: 1.3, floor: 0.36, brightness: 1, shadows: true };
 
-const Person = instances.define('Person', {
-  host: { pose: d.u32 },
-  pose: (row) => {
-    'use gpu';
-    return row.pose;
-  },
-});
-
 const yawed = (yaw: number) => quatn.fromAxisAngle([0, 1, 0], yaw);
 /** Wraps an angle to between -π and π. */
 const wrapped = (angle: number) => angle - Math.PI * 2 * Math.round(angle / (Math.PI * 2));
@@ -123,17 +115,13 @@ export async function createScene(
     { moving: [clip('Idle_A'), clip('Walking_A')], idle: clip('Idle_B') },
     { capacity: 2 },
   );
-  const bodies = [options.walker, poses.rebind(options.robot, options.robot.skin!, skin)] as const;
-  const ground = meshes.plane({ width: ROOM.side * 2, depth: ROOM.depth });
-  const cube = meshes.box();
-  const space = meshPool.roomFor([...bodies, ground, cube]);
-  const pool = meshPool.create(root, space);
-  const [walkerBody, robotBody] = [pool.add(bodies[0]), pool.add(bodies[1])];
-  const plane = pool.add(ground);
-  const block = pool.add(cube);
+  const pool = meshPool.create(root);
+  const walkerBody = pool.add(options.walker);
+  const robotBody = pool.add(poses.rebind(options.robot, options.robot.skin!, skin));
+  const plane = pool.add(meshes.plane({ width: ROOM.side * 2, depth: ROOM.depth }));
+  const block = pool.add(meshes.box());
 
-  // One row for each mesh of a figure
-  const people = instances.create(root, pool, { kind: Person, capacity: space.capacity });
+  const people = instances.create(root, pool, { kind: poses.Posed, capacity: 2 });
   // Nothing seen lies behind the walls or the doorways, so they stay out of the shadow maps
   const room = instances.create(root, pool, { capacity: 4 + DOORS.length });
 
@@ -319,8 +307,6 @@ export async function createScene(
 
       screen.fit();
       lights.flush();
-      people.flush();
-      room.flush();
       figures.animate(frame, seconds);
       if (areas.shadow.enabled) early.record(frame, surfaces);
       areas.shadow.record(frame, cast);
