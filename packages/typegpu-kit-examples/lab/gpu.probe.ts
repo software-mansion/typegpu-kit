@@ -48,7 +48,9 @@ it.each(names)('%s', async (name) => {
   const which: Which[] = ['before', 'after'];
   const scenes = [];
   for (const each of which) scenes.push(await play(root, each, name, size));
-  const samples = which.map(() => ({ compute: [], render: [], cpu: [] }) as Record<string, number[]>);
+  const samples = which.map(
+    () => ({ compute: [], render: [], cpu: [] }) as Record<string, number[]>,
+  );
   for (let f = 0; f < FRAMES + 40; f++) {
     for (const k of f % 2 ? [0, 1] : [1, 0]) {
       kinds = [];

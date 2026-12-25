@@ -108,17 +108,24 @@ const kernelWeight = (r: d.v3f) => {
   return std.max(1 - std.length(r) / CELL, 0);
 };
 
+const tileAt = (t: d.v3i) => {
+  'use gpu';
+  return d.u32(t.x + TILES[0] * (t.y + TILES[1] * t.z));
+};
+
 /**
  * Water as particles kept in grid order. Each step sorts the particles into `@typegpu/kit/grid`,
  * then solves pressure with double density relaxation (Clavet et al. 2005) over sorted indices,
- * where neighbours sit next to each other in memory. The grid lists the tiles holding water, so no
- * pass touches the whole box.
+ * where neighbours sit next to each other in memory. A kernel over the sorted particles marks
+ * the tiles they touch, so no pass touches the whole box.
  */
 export function createWater(root: TgpuRoot, clay: Clay, formats: Formats) {
   const spawn = root.createUniform(Spawn);
 
   /** Particles in slot order, predicted by `integrate`; `relax` writes them back in sorted order. */
   const state = root.createBuffer(d.arrayOf(Particle, POOL)).$usage('storage');
+  /** The step that last found water in each tile, counted from 1. */
+  const soaked = root.createMutable(d.arrayOf(d.atomic(d.u32), TILE_COUNT));
   /** Each particle's far and near pressure as an f16 pair, by sorted index. */
   const pressure = root.createBuffer(d.arrayOf(d.u32, POOL)).$usage('storage');
   const sim = root.createMutable(Sim);
@@ -151,13 +158,13 @@ export function createWater(root: TgpuRoot, clay: Clay, formats: Formats) {
     return std.min(sim.$.alive + born, POOL);
   };
 
-  const alive = (i: number) => {
+  const isAlive = (i: number) => {
     'use gpu';
     return i < end() && stateIn.$[i].vel.w > 0;
   };
   const cells = grid.create(
     root,
-    { capacity: POOL, alive },
+    { capacity: POOL, alive: isAlive },
     {
       low: d.vec3f(),
       size: WORLD,
@@ -215,12 +222,6 @@ export function createWater(root: TgpuRoot, clay: Clay, formats: Formats) {
     sim.$.step += 1;
   });
 
-  /** The step that last found water in each tile, counted from 1. */
-  const soaked = root.createMutable(d.arrayOf(d.atomic(d.u32), TILE_COUNT));
-  const tileAt = (t: d.v3i) => {
-    'use gpu';
-    return d.u32(t.x + TILES[0] * (t.y + TILES[1] * t.z));
-  };
   const soak = rows.each(root, sorted, function soak(k) {
     'use gpu';
     const t = d.vec3i(std.floor(cells.neighbourAt(k).pos.xyz / COARSE));

@@ -360,7 +360,7 @@ The **eighth rule** is to ask for the smallest protocol that does the job, so yo
 
 - **A texture in a shader** A shader reads `screen.hdr.$` when you share that sampled target.
 - **A camera** A drawing can take any [`cameras.View`](/kit/cameras/#a-view-for-a-pass).
-- **Rows** A kernel that visits selected rows can take a [`table.List`](/kit/table/#borrowed-rows) from a grid or from [lists](/kit/lists/).
+- **Rows** A kernel that visits selected rows can take a [`rows.Live`](/kit/rows/#what-has-live-rows) from a table, a grid or [lists](/kit/lists/).
 - **A frame** Use `Frame` for recording and callbacks. Only the loop's `LoopFrame` can submit. If you already own the encoder, [`frames.manual()`](/kit/frames/#an-encoder-you-own) lets you report the outcome to the modules.
 - **A compiler** For warmup, forward the [scoped `Compile`](/kit/pipelines/#compiling) to every child, including those you create after an `await`.
 

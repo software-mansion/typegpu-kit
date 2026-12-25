@@ -8,17 +8,13 @@ import GaitMachine from '../../../components/viz/GaitMachine.astro';
 import Hidden from '../../../components/album/Hidden.astro';
 import Rules from '../../../components/site/Rules.astro';
 
-A horse may walk, gallop, graze or bolt. By hand that takes a state field, a start time, transition checks each step, cumulative probabilities and two speed thresholds against flicker. A **state machine** defines states and transitions once, run per GPU row with `machines.create` or on the CPU with `machines.run`.
+A horse may walk, gallop, graze or bolt. By hand that takes a state field, a start time, transition checks each step, cumulative probabilities and two speed thresholds against flicker. A **state machine** defines states and transitions once. `machines.step` runs it for a GPU row in a kernel of yours, and `machines.run` runs it on the CPU.
 
 <Hidden card="stampede">
   <GaitMachine />
 </Hidden>
 
 ```ts twoslash
-import { tgpu } from 'typegpu';
-import { clock } from '@typegpu/kit';
-const root = await tgpu.init();
-const sim = clock.fixedStep({ step: 1 / 60 });
 declare function paceOf(i: number): number;
 declare function calm(i: number): boolean;
 // ---cut---
@@ -49,8 +45,6 @@ export const Gait = machines.define('Gait', {
     bolting: { next: [{ to: 'galloping', after: 2 }] },
   },
 });
-
-const gaits = machines.create(root, Gait, { capacity: 8192, step: sim.step });
 ```
 
 <Rules>
@@ -59,109 +53,106 @@ const gaits = machines.create(root, Gait, { capacity: 8192, step: sim.step });
 - **States** Machines start in the first. A state is a WGSL literal: `Gait.galloping` is 1. Leaving `galloping` below 4.2 m/s and `walking` above 5.2 keeps a horse between them from flickering.
 - **Chances** take consecutive shares of one roll a step, so `0.05`, `0.15` and `0.3` take 5, 15 and 30 %. A `rate` matches once per `1 / rate` seconds on average at any step length, so a calm horse grazes every 33 s.
 - **Shared transitions** declared outside, like `startled`, need `as const`. The definition needs no root; define it where its guards and hooks reach what they read, such as the herd's factory.
-- **Errors** Undeclared targets and events, and states named like numbers or members such as `state`, fail to type-check and throw, as do negative delays, chances past 1, or a chance and a rate together.
+- **Errors** Undeclared targets and events, and states named like numbers or members such as `events`, fail to type-check and throw, as do negative delays, chances past 1, or a chance and a rate together.
 
 </Rules>
 
 ## Every step
 
-`gaits.gpu` members read a row's state, `gaits.gpu.state(i)`, and seconds in it, `gaits.gpu.since(i)`, and send events from compute shaders, `gaits.gpu.send.startle(i)`, with no fill:
+A row's machine is a `machines.Row` in the row itself: its state, the steps since it entered and the seed of its rolls, 12 bytes. The function `machines.step(Gait, dt)` returns takes that machine and the events the row received, runs the hooks of the transition it makes and gives back the machine to store. You call it where the row is already loaded, so the horse that moves and the horse that decides are one kernel:
 
 ```ts twoslash
 import { d, std, tgpu } from 'typegpu';
-import { clock, frames, machines } from '@typegpu/kit';
+import { clock, frames, machines, table } from '@typegpu/kit';
 const root = await tgpu.init();
-const COUNT = 8192;
-declare const cruise: { $: number }, thunder: { $: d.v2f }, placeOf: (i: number) => d.v2f;
+declare const cruise: { $: number }, thunder: { $: d.v2f };
 const states = { walking: {}, galloping: {}, grazing: {}, bolting: {} };
 const Gait = machines.define('Gait', { events: ['startle'], states });
 const sim = clock.fixedStep({ step: 1 / 60 });
-const gaits = machines.create(root, Gait, { capacity: COUNT, step: sim.step });
 // ---cut---
-const gait = gaits.gpu;
-const move = tgpu.computeFn({ workgroupSize: [64], in: { gid: d.builtin.globalInvocationId } })(({
-  gid,
-}) => {
-  'use gpu';
-  const i = gid.x;
-  if (i >= COUNT) return;
+import { rows } from '@typegpu/kit';
 
-  let wanted = cruise.$;
-  if (gait.state(i) === Gait.grazing) wanted = 0;
-  if (gait.state(i) === Gait.bolting) wanted = 15.5;
-  // ... ease the horse's pace towards wanted, and move it
-  if (std.distance(placeOf(i), thunder.$) < 30) gait.send.startle(i);
+const Horse = table.define('Horse', {
+  device: { place: d.vec2f, pace: d.f32, gait: machines.Row, events: d.u32 },
 });
-const movement = root.createComputePipeline({ compute: move });
+const horses = table.create(root, Horse, { capacity: 8192 });
+const { device } = horses.gpu;
+const nextGait = machines.step(Gait, sim.step);
+
+const moving = rows.each(root, horses.live(), (i) => {
+  'use gpu';
+  const horse = device.$[i];
+  let wanted = cruise.$;
+  if (horse.gait.state === Gait.grazing) wanted = 0;
+  if (horse.gait.state === Gait.bolting) wanted = 15.5;
+  // ... ease the horse's pace towards wanted, and move it
+
+  let events = horse.events; // what the CPU sent since the last step
+  if (std.distance(horse.place, thunder.$) < 30) events |= Gait.events.startle;
+  horse.events = 0;
+  horse.gait = nextGait(i, horse.gait, events);
+});
 
 frames.create(root, (frame) => {
   const pass = frame.encoder.beginComputePass();
-  for (let s = sim.update(frame.dt); s > 0; s--) {
-    pass.setPipeline(movement);
-    pass.dispatchWorkgroups(COUNT / 64);
-    gaits.step(pass, frame);
-  }
+  for (let s = sim.update(frame.dt); s > 0; s--) moving.dispatch(pass);
   pass.end();
 });
 ```
 
-`step(pass, frame)` updates every live row once: a newly started row runs its state's `enter`, others advance a step and check transitions, running the old `exit` and the new `enter`, shader functions of the row. Ongoing work goes in your kernels, as `move` branches on `gait.state(i)`. The [skeletons](/examples/skeletons/)' 300 machines roll each action in `enter`, start clips with the [poses](/kit/poses/#kernels-driving-poses) verbs and walk a [neighbour grid](/kit/grid/) to attack.
+The [skeletons](/examples/skeletons/)' 300 machines roll each action in `enter`, start clips with the [poses](/kit/poses/#kernels-driving-poses) verbs and walk a [neighbour grid](/kit/grid/) to attack.
 
 <Rules>
 
-- **Members** Guards and hooks read the definition's members, such as `Gait.state(i)`, never `gaits.gpu`, which the step binds read-write. `state` is the old one in `exit` and the new in `enter`; a self-transition runs both and restarts `since`, which a guard reads from before the step.
-- **Events** last until the row's next step, so those sent after a frame's last step, or by a hook to its own row, wait a step. Guards and hooks are exact for their own row only; compare rows in a kernel after the step.
-- **Delays** `after` rounds up to whole steps, or takes `(i) => …` seconds per row, evaluated every step, so roll a fixed random delay in `enter` into a field.
-- **Rolls** States with chances or rates roll once a step from `randf`, seeded by row and step, or your `roll(i, tick)`, such as blue noise, which `Gait.roll(i)` reads in guards and hooks.
-- **Fills** `pipe(fill)` also reaches `alive` and `roll`. `alive` skips empty slots, and a table's `live()` caps threads at the span: `machines.create(root, Gait, { ...horses.live(), step: sim.step })`. Read `rows` back for tests or displays.
+- **Starting rows** A zeroed machine is in the first state without its `enter`. `machines.start(Gait.galloping, seed)`, on the CPU or in a kernel, is a machine that enters its state at the next step and drops the events waiting for it, so write it where you write the row: `horses.add({ gait: machines.start(Gait.galloping, 7) })`.
+- **Events** are bits you keep where you like and clear when you step. From the CPU, `horses.fields.events.set(id, Gait.events.startle)`; from a kernel, set the bit in the row. When several threads send to one row, keep the events in an atomic buffer. A definition without events gives a function that takes none.
+- **Guards and hooks** get the row's slot and read its other fields themselves. A write a hook makes to the row's machine is replaced by the returned one. Guards and hooks are exact for their own row only; compare rows in a kernel after the step.
+- **Time** `after` rounds up to whole steps of `dt`, or takes `(i) => …` seconds per row, evaluated every step, so roll a fixed random delay in `enter` into a field. The seconds in a state are `d.f32(horse.gait.age) * dt`.
+- **Rolls** A state with chances or rates rolls once a step. Guards and hooks draw more with `machines.roll()`, each a new number. Rows started from one seed still differ, and a seed repeats a run exactly.
 
 </Rules>
 
 ## Work in one state
 
-A group of 32 lanes runs a branch when any of its rows takes it, so scattered bolting horses make nearly every group run the bolt branch. `lists` collects rows by state each step, to dispatch a kernel over one state's list:
+A group of 32 lanes runs a branch when any of its rows takes it, so scattered bolting horses make nearly every group run the bolt branch. [List](/kit/lists/#listing-from-your-own-kernel) the rows by state as you step them, a group a state, and run a kernel over one group:
 
 ```ts twoslash
-import { frames, clock, machines } from '@typegpu/kit';
+import { frames, clock, machines, table } from '@typegpu/kit';
 import { d, tgpu } from 'typegpu';
 const root = await tgpu.init();
 declare function flee(i: number): void;
 const states = { walking: {}, galloping: {}, grazing: {}, bolting: {} };
-const Gait = machines.define('Gait', { events: ['startle'], states });
+const Gait = machines.define('Gait', { states });
 const sim = clock.fixedStep({ step: 1 / 60 });
+const Horse = table.define('Horse', { device: { gait: machines.Row } });
+const horses = table.create(root, Horse, { capacity: 8192 });
+const { device } = horses.gpu;
+const nextGait = machines.step(Gait, sim.step);
 // ---cut---
-const gaits = machines.create(root, Gait, {
-  capacity: 8192,
-  step: sim.step,
-  lists: [Gait.bolting],
-});
-const bolting = gaits.lists.bolting;
-const bolt = tgpu.computeFn({
-  workgroupSize: [64],
-  in: { gid: d.builtin.globalInvocationId },
-})(({ gid }) => {
+import { lists, rows } from '@typegpu/kit';
+
+const byGait = lists.create(root, horses.live(), { groups: Gait.names.length });
+const stepping = rows.each(root, horses.live(), (i) => {
   'use gpu';
-  if (gid.x >= bolting.count()) return;
-  flee(bolting.slot(gid.x)); // ... away from the thunder
+  const gait = nextGait(i, device.$[i].gait);
+  device.$[i].gait = machines.Row(gait);
+  byGait.append(gait.state, i);
 });
-const fleeing = root.createComputePipeline({ compute: bolt });
+const fleeing = rows.each(root, byGait.groups[Gait.bolting], (i) => {
+  'use gpu';
+  flee(i); // ... away from the thunder
+});
 
 frames.create(root, (frame) => {
   const pass = frame.encoder.beginComputePass();
   for (let s = sim.update(frame.dt); s > 0; s--) {
-    gaits.step(pass, frame);
-    pass.setPipeline(fleeing);
-    bolting.dispatch(pass);
+    stepping.dispatch(pass);
+    byGait.finish(pass);
+    fleeing.dispatch(pass);
   }
   pass.end();
 });
 ```
-
-A `State<N, K>` is a number whose type keeps the machine and key, so `lists: [Flight.flying]` gives `flight.lists.flying`, a [dispatch list](/kit/lists/#running-over-a-group) of rows ending the step in flight. A kernel owning its state calls `machines.transition(Flight, dt)` at setup for a function of row, state, age in steps, event bits and roll, returning the first match or `machines.NONE`, without hooks.
-
-## Starting rows
-
-Rows sit in the first state without its `enter`. `start(slot, state?)` puts a row in a state, skipping the old `exit` and dropping waiting events, and runs `enter` at the next step, as the stampede starts its herd galloping. The first step on an encoder uploads starts and events, one write per run of slots; later ones wait for the next encoder, and `flush(frame)` uploads them in a frame that may draw without stepping. With `kernelStarts: true`, `gaits.gpu.start(i, Gait.bolting)` starts rows from compute shaders, winning over a CPU start in the same step.
 
 ## On the CPU
 
@@ -207,24 +198,22 @@ A hook's event reaches the step after, and each timed transition can add up to a
 
 ## On the GPU and on the CPU
 
-|                                  | `machines.create`                                                                                                                                       | `machines.run`                                |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
-| Machines                         | a row a slot, `capacity` of them; `alive` skips some                                                                                                    | `count`, which all step                       |
-| Guards, hooks, `after` functions | `'use gpu'` functions of the slot                                                                                                                       | plain functions of the index                  |
-| Time in a state                  | whole steps of the `step` given to `create`                                                                                                             | the seconds each `step(dt)` adds              |
-| The first state                  | rows sit in it without its `enter`                                                                                                                      | its `enter` runs at the first step            |
-| Rolls                            | `randf` or your `roll(i, tick)`, from a tick `random()` starts; `Gait.roll(i)` in guards and hooks                                                      | `random()`                                    |
-| State and time                   | `gaits.gpu.state(i)`, `gaits.gpu.since(i)` in shaders                                                                                                   | `state(i)`, `since(i)`                        |
-| Events                           | `send` on the CPU, `gaits.gpu.send` in compute shaders                                                                                                  | `send`                                        |
-| Starts                           | `start(slot)` on the CPU, read once the next step or `flush(frame)` uploads it; `gaits.gpu.start(i, state)` in compute shaders, read from the next step | `start(i)`, read at once, telling `subscribe` |
+|                                  | `machines.step`                                          | `machines.run`                          |
+| -------------------------------- | -------------------------------------------------------- | --------------------------------------- |
+| Machines                         | A `machines.Row` in each of your rows.                   | `count`, which all step.                |
+| Guards, hooks, `after` functions | `'use gpu'` functions of the slot.                       | Plain functions of the index.           |
+| Time in a state                  | Whole steps of the `dt` you gave, in `age`.              | The seconds each `step(dt)` adds.       |
+| The first state                  | Zeroed rows sit in it without its `enter`.               | Its `enter` runs at the first step.     |
+| Rolls                            | From the row's seed. `machines.roll()` in guards, hooks. | `random()`.                             |
+| Events                           | The bits you pass to the step.                           | `send`.                                 |
+| Starts                           | `machines.start(state, seed)`, stored in the row.        | `start(i, state)`, telling `subscribe`. |
 
 ## Limits
 
 <Rules>
 
 - **Flat** No nested states, concurrent regions or history; one transition a step; at most 31 events.
-- **Capacity** `create` throws past 64 × `maxComputeWorkgroupsPerDimension` slots, 4 194 240 by default. GPU `after` and `since` compile in the `step` given at creation; other lengths read wrong.
-- **Dead rows** keep their last state; start the slot again for its next row. CPU starts roll from a `random` tick, so seed it for repeatable runs.
-- **One instance** A definition's functions read the last instance piped in; `gpu` members read their own, so one kernel reads two. The step uses 2 to 7 storage buffers and one uniform, leaving guards and hooks 1 to 6.
+- **One step length** `after` and `rate` compile in the `dt` given to `machines.step`; stepping at another rate runs them faster or slower.
+- **Bindings** The step binds nothing of its own, so guards and hooks have what your kernel leaves of the 8 storage buffers.
 
 </Rules>

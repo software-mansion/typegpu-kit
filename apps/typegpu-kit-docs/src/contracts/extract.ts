@@ -120,11 +120,7 @@ export const repo: Workspace = {
         doc: 'Holds the multisample, depth and colour target state for a pipeline of your own.',
       },
     },
-    'kit/lists': {
-      'ScanOptions.span': { doc: 'Needs `alive`.' },
-      'Scan.group': { doc: 'With `draws`, it draws the group too.' },
-      'Append.group': { doc: 'With `draws`, it draws the group too.' },
-    },
+
     'kit/dof': {
       'Lens.camera': { doc: 'Supplies the camera that turns `depth` into eye distance.' },
       'Lens.depth': { doc: "Supplies the scene's sampled depth handle." },

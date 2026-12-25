@@ -328,7 +328,7 @@ it('sorts a list by source position, and lists its slots and copies in turn', as
     const expected = [101, 9, 55].slice(0, n).toSorted((a, b) => a - b);
     const result = (await output.read()).map((v) => [v.x, v.y]);
     expect(result.slice(0, n)).toEqual(expected.map((i) => [i, i + 1]));
-    expect(result.slice(n)).toEqual(Array(4 - n).fill([0, 0]));
+    expect(result.slice(n)).toEqual(Array.from({ length: 4 - n }, () => [0, 0]));
   }
   root.destroy();
 });

@@ -142,17 +142,14 @@ const view = cameras.orbit(root, { size: { width: 8, height: 6 }, target: [0, 0,
 // ---cut---
 const balls = root.createReadonly(d.arrayOf(d.vec4f, 256));
 
-const seen = lists.create(root, {
-  capacity: 256,
-  draws: [{ vertexCount: 36 }],
-  alive: tgpu
-    .fn((i: number) => {
-      'use gpu';
-      const ball = balls.$[i];
-      return cameras.sees(cameras.current.$, ball.xyz, ball.w);
-    })
-    .pipe(view.inject()),
-});
+const inView = tgpu
+  .fn((i: number) => {
+    'use gpu';
+    const ball = balls.$[i];
+    return cameras.sees(cameras.current.$, ball.xyz, ball.w);
+  })
+  .pipe(view.inject());
+const seen = lists.create(root, { capacity: 256, alive: inView }, { draws: [{ vertexCount: 36 }] });
 ```
 
 A module reading a camera of its own takes it as an option and pipes it in, as `particles.create` does.

@@ -68,7 +68,7 @@ it('draws and dispatches each group at its own record, once something listed it'
 
 it('lets one shader read two lists, each through its own slots', () => {
   const { root, blocks, live } = setup();
-  const cubes = lists.create(root, blocks.live(), {});
+  const cubes = lists.create(root, blocks.live());
   const out = root.createMutable(d.arrayOf(d.u32, 2));
   const kernel = tgpu.computeFn({ workgroupSize: [1] })(() => {
     'use gpu';
@@ -83,8 +83,8 @@ it('lets one shader read two lists, each through its own slots', () => {
 it('rejects what the device or the draws cannot take, at the literal that says it', () => {
   const { root } = recordingRoot({ limits: { maxComputeWorkgroupsPerDimension: 4 } });
   const small = recordingRoot({ limits: { maxStorageBufferBindingSize: 8 } }).root;
-  expect(() => lists.create(small, { capacity: 4 }, {})).toThrow(/takes 16 bytes/);
-  expect(() => lists.create(root, { capacity: 257 }, {})).toThrow(
+  expect(() => lists.create(small, { capacity: 4 })).toThrow(/takes 16 bytes/);
+  expect(() => lists.create(root, { capacity: 257 })).toThrow(
     'The largest capacity it allows is 256.',
   );
   expect(() => lists.create(root, { capacity: 4 }, { groups: 3, draws: DRAWS })).toThrow(
@@ -92,8 +92,8 @@ it('rejects what the device or the draws cannot take, at the literal that says i
   );
   // @ts-expect-error -- no such option
   lists.create(root, { capacity: 8 }, { typo: true }).destroy();
-  // @ts-expect-error -- the rows come second, not among the options
-  expect(() => lists.create(root, { capacity: 8 })).toThrow();
-  const list: rows.List = lists.create(root, { capacity: 8 }, {}).groups[0];
+  // @ts-expect-error -- the draws are options, after the rows
+  lists.create(root, { capacity: 8, draws: DRAWS }).destroy();
+  const list: rows.List = lists.create(root, { capacity: 8 }).groups[0];
   expect(list.capacity).toBe(8);
 });

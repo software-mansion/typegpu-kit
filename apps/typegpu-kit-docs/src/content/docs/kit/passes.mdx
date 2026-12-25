@@ -174,7 +174,7 @@ The drawing's `color` is an output writer. `passes.shaded` writes a `color: d.ve
 
 #### Indirect draws
 
-For rows the GPU selects, read `instanceSlot(instanceIndex)` from a [draw list](/kit/lists/) in the vertex shader and call the list's `draw(pass)` in the drawing.
+For rows the GPU selects, read `slot(instanceIndex)` from a [list's group](/kit/lists/) in the vertex shader and call the group's `draw(pass)` in the drawing.
 
 #### Depth alone
 

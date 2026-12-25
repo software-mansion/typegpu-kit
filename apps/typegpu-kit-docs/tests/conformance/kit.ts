@@ -4,8 +4,6 @@ import {
   passes,
   lists,
   bindings,
-  history,
-  machines,
   mipmaps,
   picker,
   profiler,
@@ -23,14 +21,6 @@ import type { Fixtures } from './harness.ts';
 const size = { width: 64, height: 36 };
 const Block = table.define('Block', { host: { pos: d.vec3f } });
 const Item = d.struct({ position: d.vec3f });
-const Herd = machines.define('Herd', {
-  events: ['startle'],
-  states: {
-    graze: { next: [{ to: 'flee', on: 'startle' }] },
-    flee: { next: [{ to: 'graze', after: 1 }] },
-  },
-});
-
 const origin = () => {
   'use gpu';
   return d.vec3f();
@@ -62,14 +52,13 @@ export const kit: Fixtures = {
 
   'kit/lists': {
     setup: (root) => {
-      const rows = table.create(root, Block, { capacity: 64 });
-      rows.add(); // a live row, so compact has slots to test
+      const blocks = table.create(root, Block, { capacity: 64 });
+      blocks.add(); // a live row, so compact has slots to test
       return {
         create: () => {
-          const live = lists.create(root, { ...rows.live(), draws: [{ vertexCount: 6 }] });
+          const live = lists.create(root, blocks.live(), { draws: [{ vertexCount: 6 }] });
           return {
             frame: ({ encoder }) => {
-              rows.flush();
               const pass = encoder.beginComputePass();
               live.compact(pass);
               pass.end();
@@ -110,22 +99,21 @@ export const kit: Fixtures = {
   'kit/grid': {
     setup: (root) => ({
       create: () => {
-        const cells = grid.create(root, {
-          capacity: 64,
-          low: d.vec3f(-1),
-          size: d.vec3f(2),
-          sight: 1,
-          item: Item,
-          alive: () => {
-            'use gpu';
-            return true;
+        const cells = grid.create(
+          root,
+          { capacity: 64 },
+          {
+            low: d.vec3f(-1),
+            size: d.vec3f(2),
+            sight: 1,
+            item: Item,
+            position: origin,
+            itemOf: () => {
+              'use gpu';
+              return Item();
+            },
           },
-          position: origin,
-          itemOf: () => {
-            'use gpu';
-            return Item();
-          },
-        });
+        );
         return {
           frame: ({ encoder }) => {
             const pass = encoder.beginComputePass();
@@ -179,43 +167,6 @@ export const kit: Fixtures = {
         },
       };
     },
-  },
-
-  'kit/history': {
-    setup: (root) => ({
-      create: () => {
-        const state = history.create(root, d.vec4f, { initial: d.vec4f(1) });
-        return {
-          frame: (frame) => {
-            state.write(d.vec4f(2));
-            state.record(frame);
-          },
-          destroy: () => state.destroy(),
-        };
-      },
-    }),
-  },
-
-  'kit/machines': {
-    setup: (root) => ({
-      create: () => {
-        const herd = machines.create(root, Herd, {
-          capacity: 64,
-          step: 1 / 60,
-          lists: [Herd.flee],
-        });
-        herd.start(3, Herd.graze);
-        return {
-          frame: (frame) => {
-            herd.send.startle(3);
-            const pass = frame.encoder.beginComputePass();
-            herd.step(pass, frame);
-            pass.end();
-          },
-          destroy: () => herd.destroy(),
-        };
-      },
-    }),
   },
 
   'kit/passes': {
@@ -342,14 +293,14 @@ export const kit: Fixtures = {
   'kit/table': {
     setup: (root) => ({
       create: () => {
-        const rows = table.create(root, Block, { capacity: 64 });
-        const id = rows.add({ pos: d.vec3f(1) });
+        const blocks = table.create(root, Block, { capacity: 64 });
+        const id = blocks.add({ pos: d.vec3f(1) });
         return {
           frame: () => {
-            rows.write(id, { pos: d.vec3f(2) });
-            rows.flush();
+            blocks.write(id, { pos: d.vec3f(2) });
+            blocks.flush();
           },
-          destroy: () => rows.destroy(),
+          destroy: () => blocks.destroy(),
         };
       },
     }),

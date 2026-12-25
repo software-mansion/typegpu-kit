@@ -36,7 +36,7 @@ export function createProgram() {
     host: gpu.unwrap(enemies.buffers.host!),
     device: gpu.unwrap(enemies.buffers.device!),
     live: gpu.unwrap(enemies.buffers.live),
-    span: gpu.unwrap(enemies.buffers.index.buffer),
+    span: gpu.unwrap(enemies.buffers.span.buffer),
   };
 
   const ids: (RowId<typeof Enemy> | undefined)[] = Array.from({ length: SLOTS }, () => undefined);

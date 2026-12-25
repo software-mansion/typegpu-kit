@@ -168,8 +168,6 @@ export interface Grid<T extends d.AnyWgslData> extends Disposable {
  * in one workgroup, and places the items. Its cost follows the span and the lines holding items,
  * not the box. Items of one cell land in any order.
  *
- * @injects member `walk`, `around`, `range`, `neighbour`, `slot`, `neighbourAt` and `sorted`,
- * which read its own buffers in any pipeline
  * @binds 1 uniform: `walk` or `around`, the box
  * @binds 2 storage: `range` and `neighbour` or `neighbourAt`, each cell's sorted range and each item's copy
  * @binds 1 storage: `slot` or `sorted.slot`, the sorted slots

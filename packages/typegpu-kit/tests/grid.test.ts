@@ -8,6 +8,11 @@ import { recordingRoot } from '../src/testing.ts';
 const Item = d.struct({ position: d.vec3f });
 const BOX = { low: d.vec3f(-4, 0, -4), size: d.vec3f(8, 2, 8), sight: 1 };
 
+const origin = () => {
+  'use gpu';
+  return d.vec3f();
+};
+
 function setup(live: Partial<rows.Live> = {}, box: Partial<typeof BOX> = {}, workgroups?: number) {
   const recording = recordingRoot({
     limits: workgroups ? { maxComputeWorkgroupsPerDimension: workgroups } : {},
@@ -93,11 +98,7 @@ it('binds two storage buffers for a walk, a third for its slots, and needs nothi
 it('keeps no copies without `item`, and says so to a shader that reads one', () => {
   const kept = setup();
   const { log, root } = recordingRoot();
-  const position = () => {
-    'use gpu';
-    return d.vec3f();
-  };
-  const bare = grid.create(root, { capacity: 256 }, { ...BOX, position });
+  const bare = grid.create(root, { capacity: 256 }, { ...BOX, position: origin });
   step(kept.root, kept.cells);
   step(root, bare);
   // Besides its places, the first grid holds the copies

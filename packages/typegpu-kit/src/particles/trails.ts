@@ -154,8 +154,10 @@ export interface Trails extends Disposable {
 }
 
 /**
- * Returns the indirect draw of trails of `length` points, for the `draws` of the list that selects
- * them.
+ * Gives the indirect draw of a trail, for the `draws` of the list that selects trails.
+ *
+ * @param length the points each trail holds
+ * @returns the draw, whose instances are trails
  */
 export const drawOf = (length: number) => ({ indexCount: 48 * (length - 1) });
 
@@ -171,8 +173,6 @@ const atLeast = (name: string, value: number, least: number) => {
  * them as `lines`. Throws unless `capacity` is an integer of at least 1 and `length` is an integer
  * of at least 2.
  *
- * @injects member `push`, `reset`, `pointAt` and `held`, which read its own buffers in any
- * pipeline
  * @binds 2 storage: `push` or `pointAt`, the points and the rings
  * @binds 1 storage: `held` or `reset` alone, the rings
  * @binds 2 storage, 2 uniform: `drawing`, the points and the rings, the settings and

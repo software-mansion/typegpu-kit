@@ -1,9 +1,11 @@
 // Kill tests of the designs that lost: one command queue for every CPU write (D4), one arena
 // buffer for every row (D5), one buffer per column (D3).
-import { d, std, tgpu } from 'typegpu';
+import { d, std, tgpu, type TgpuComputePass } from 'typegpu';
 import { it } from 'vitest';
 import { table } from '@typegpu/kit';
 import { ab, dawn, show } from './timing.ts';
+
+const mid = (list: number[]) => list.toSorted((a, b) => a - b)[list.length >> 1].toFixed(4);
 
 it('command queue against writeBuffer runs', async () => {
   const { root, destroy } = await dawn();
@@ -65,7 +67,6 @@ it('command queue against writeBuffer runs', async () => {
       time.queue.push(performance.now() - t);
       if (round % 10 === 0) await root.device.queue.onSubmittedWorkDone();
     }
-    const mid = (list: number[]) => list.toSorted((a, b) => a - b)[list.length >> 1].toFixed(4);
     count.write(slots.length);
     const [gpu] = await ab(root, [
       {
@@ -146,11 +147,10 @@ it('one arena', async () => {
       words.$[o + 3] = std.bitcastF32toU32(float(o + 3) + 0.016);
     }),
   });
-  const run =
-    (pipeline: typeof a) => (pass: Parameters<Parameters<typeof ab>[1][0]['record']>[0]) => {
-      pass.setPipeline(pipeline);
-      pass.dispatchWorkgroups(count / 64);
-    };
+  const run = (made: typeof a) => (into: TgpuComputePass) => {
+    into.setPipeline(made);
+    into.dispatchWorkgroups(count / 64);
+  };
   show(
     '262144 rows stepped',
     await ab(root, [

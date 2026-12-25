@@ -20,7 +20,7 @@ const ROWS: Readonly<Record<string, readonly [string, string, string]>> = {
   benthos: ['/kit/clock/', 'Clock', 'keeping time'],
   blockfall: ['/kit/table/#removing-rows', 'Tables', 'rows that come and go'],
   censer: ['/kit/targets/', 'Render targets', 'textures that share a size'],
-  classroom: ['/kit/history/#a-buffers-history', 'History', "last frame's state"],
+  classroom: ['/kit/history/#where-last-frames-value-comes-from', 'History', "last frame's state"],
   cloister: ['/kit/bindings/', 'Shared bindings', 'resources that modules share'],
   turntable: ['/kit/splats/', 'Gaussian splats', 'splats sorted on the GPU'],
   'splat-world': ['/kit/sorter/', 'Sorter', 'sorting keys and payloads on the GPU'],

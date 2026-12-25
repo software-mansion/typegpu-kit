@@ -3,7 +3,6 @@
  * a row keeps its machine in a field of its own.
  *
  * @module
- * @binds what the guards and hooks read
  * @owns nothing: the rows are yours
  * @records nothing: call `step`'s function from a kernel that visits the rows, such as `rows.each`
  */
@@ -334,7 +333,6 @@ export interface Running<N extends string, K extends string, E extends string> {
  * Runs a definition on the CPU with every machine in the first state. Runs that state's `enter` at
  * the first step. Throws unless `count` is an integer above 0.
  *
- * @allocates never in a step
  * @param def the definition, from `machines.define`
  * @returns machines that step when you call `step`
  */
@@ -378,7 +376,7 @@ export function run<N extends string, K extends string, E extends string>(
     ]),
   ) as Running<N, K, E>['send'];
 
-  const step = (elapsed: number) => {
+  const advance = (elapsed: number) => {
     const dt = Number.isFinite(elapsed) && elapsed > 0 ? elapsed : 0;
     // Events sent by hooks must wait until the next step
     const taken = inbox;
@@ -470,7 +468,7 @@ export function run<N extends string, K extends string, E extends string>(
         notify();
       }
     },
-    step,
+    step: advance,
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);

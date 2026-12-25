@@ -6,7 +6,9 @@ import { it } from 'vitest';
 import { play, type Which } from './scenes.ts';
 import { dawn } from './timing.ts';
 
-const names = (process.env.EXAMPLES ?? 'platformer,fishtank,night-market,fireworks,falling-sand').split(',');
+const names = (
+  process.env.EXAMPLES ?? 'platformer,fishtank,night-market,fireworks,falling-sand'
+).split(',');
 const FRAMES = Number(process.env.FRAMES ?? 180);
 const size = { width: 640, height: 360 };
 const out = `${import.meta.dirname}/looks`;
@@ -26,7 +28,11 @@ async function picture(which: Which, name: string) {
     usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
   });
   const encoder = device.createCommandEncoder();
-  encoder.copyTextureToBuffer({ texture: scene.surface.texture }, { buffer: staging, bytesPerRow }, size);
+  encoder.copyTextureToBuffer(
+    { texture: scene.surface.texture },
+    { buffer: staging, bytesPerRow },
+    size,
+  );
   device.queue.submit([encoder.finish()]);
   await staging.mapAsync(GPUMapMode.READ);
   const pixels = new Uint8Array(staging.getMappedRange().slice(0));
@@ -51,8 +57,13 @@ it.each(names)('%s', async (name) => {
   const old = await picture('before', name);
   const again = await picture('before', name);
   const now = await picture('after', name);
-  console.log(`${name.padEnd(13)} old/old ${difference(old, again)}   old/new ${difference(old, now)}`);
+  console.log(
+    `${name.padEnd(13)} old/old ${difference(old, again)}   old/new ${difference(old, now)}`,
+  );
   const raw = { ...size, channels: 4 as const };
   const both = Buffer.concat([old, now]);
-  await sharp(both, { raw: { ...raw, height: size.height * 2 } }).removeAlpha().png().toFile(`${out}/${name}.png`);
+  await sharp(both, { raw: { ...raw, height: size.height * 2 } })
+    .removeAlpha()
+    .png()
+    .toFile(`${out}/${name}.png`);
 });

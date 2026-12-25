@@ -59,7 +59,7 @@ canvas.record(frame, drawn);
 
 </Rules>
 
-The [solar system](/examples/solar-system/) pushes each comet's trail from the kernel that moves it. To select paths yourself, keep positions in `trails.history(root, options)` and draw `trails.ribbon(history, options)` with `point` and `draws` or `list`, as for [sprites](/kit/particles/#the-pool).
+The [solar system](/examples/solar-system/) pushes each comet's trail from the kernel that moves it. To draw only some trails, list them with [`draws: [trails.drawOf(length)]`](/kit/lists/) and pass the group as `draws`.
 
 ## From the CPU
 

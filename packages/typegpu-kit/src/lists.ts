@@ -2,12 +2,12 @@
  * Lists live rows by group on the GPU, with one indirect draw and one indirect dispatch per group.
  *
  * @module
- * @injects member `slot` and `count`, which read its own buffers in any pipeline
  * @binds 1 storage: `slot`, the listed slots
  * @binds 1 storage: `count`, the indirect records
  * @binds 2 storage: `append`, the slots and their counts
  * @binds 2 storage: `finish`, the counts and the indirect records
- * @owns 3 buffers, 2 pipelines: the listed slots per group, their counts and the indirect records
+ * @owns 3 buffers, a `rows.each` to gather, a `rows.each` to publish: the slots each group holds,
+ * their counts and the indirect records
  * @records `compact` in a compute pass, or `finish` after kernels of yours that `append`, then
  * `draw` or `dispatch` each group.
  */
@@ -117,9 +117,9 @@ const DISPATCH = 3;
 export function create<const O extends Options>(
   root: TgpuRoot,
   source: rows.Live,
-  options: Checked<O, Options> & Options,
+  options?: Checked<O, Options> & Options,
 ): Lists<O extends { readonly draws: readonly IndirectDraw[] } ? Draws : Group>;
-export function create(root: TgpuRoot, source: rows.Live, options: Options): Lists<Draws> {
+export function create(root: TgpuRoot, source: rows.Live, options: Options = {}): Lists<Draws> {
   const { group: groupOf, draws, threads = 1, label = 'live' } = options;
   const { capacity } = source;
   const groups = options.groups ?? draws?.length ?? 1;

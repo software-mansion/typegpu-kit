@@ -8,7 +8,13 @@ import { dawn } from './timing.ts';
 
 const horse = d.memoryLayoutOf(herd.Horse, (one) => one.doing.state).offset;
 const cases = [
-  { name: 'skeletons', states: 10, now: { label: 'members', stride: 64, offset: 52 }, old: 'Doing_rows', options: { count: 4000 } },
+  {
+    name: 'skeletons',
+    states: 10,
+    now: { label: 'members', stride: 64, offset: 52 },
+    old: 'Doing_rows',
+    options: { count: 4000 },
+  },
   {
     name: 'stampede',
     states: 3,

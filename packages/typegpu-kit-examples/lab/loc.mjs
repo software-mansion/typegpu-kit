@@ -12,7 +12,9 @@ function codeLines(text) {
     let at = from;
     const mark = (a, b) => {
       // Token text between children, without its comments
-      const between = text.slice(a, b).replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (c) => c.replace(/[^\n]/g, ' '));
+      const between = text
+        .slice(a, b)
+        .replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (c) => c.replace(/[^\n]/g, ' '));
       const line = source.getLineAndCharacterOfPosition(a).line;
       between.split('\n').forEach((part, k) => part.trim() && lines.add(line + k));
     };

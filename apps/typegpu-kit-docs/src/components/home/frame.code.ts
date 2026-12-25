@@ -112,8 +112,8 @@ export function createFrame(root: TgpuRoot, screen: Screen, view: cameras.View, 
   // #endregion
 
   // #region grid
-  const cells = grid.create(root, { // [grid]
-    ...birds.live(), low: LOW, size: AIR, sight: 1.4, item: Seen, // [grid]
+  const cells = grid.create(root, birds.live(), { // [grid]
+    low: LOW, size: AIR, sight: 1.4, item: Seen, // [grid]
     position: Bird.position.pipe(birds.inject()), // [grid]
     itemOf: seenOf.pipe(birds.inject()), // [grid]
   }); // [grid]
@@ -136,7 +136,7 @@ export function createFrame(root: TgpuRoot, screen: Screen, view: cameras.View, 
   const light = lighting.create(root, { // [lit]
     settings: { ...LIT, sunDirection }, // [lit]
     shadow, // [shadow]
-    points: { light: lamps.light, candidates: cells.candidates() }, // [grid,lit]
+    points: { light: lamps.light, candidates: cells.candidates }, // [grid,lit]
   }); // [lit]
   // #endregion
 

@@ -21,6 +21,8 @@ const mulberry = (seed: number) => () => {
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 };
 
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 /** Starts an example and returns what runs its next frame, `1 / 60` s on. */
 export async function play(
   root: TgpuRoot,
@@ -41,11 +43,10 @@ export async function play(
     Math.random = random;
     loop.run(frame++ / 60);
   };
-  let ready = scene.ready === undefined;
-  const readiness = scene.ready?.then(() => (ready = true));
-  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const state = { ready: scene.ready === undefined };
+  const readiness = scene.ready?.then(() => (state.ready = true));
   await Promise.race([readiness, wait(4000)]);
-  while (!ready) {
+  while (!state.ready) {
     next();
     await Promise.race([readiness, wait(10)]);
   }

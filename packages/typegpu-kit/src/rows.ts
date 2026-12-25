@@ -4,7 +4,8 @@
  * a function once per live row.
  *
  * @module
- * @binds what tells the rows apart: 1 storage and 1 uniform for a table's, 2 storage for a list's
+ * @binds 1 storage, 1 uniform: a kernel over a table's rows, its live bits and span
+ * @binds 2 storage: a kernel over a list's rows, its slots and their count
  * @owns 1 pipeline: `each`'s kernel
  * @records `dispatch` in a compute pass you opened, once per step or frame
  */
@@ -70,7 +71,13 @@ export interface EachOptions {
   readonly label?: string;
 }
 
-/** Dispatches the pipeline set on `pass` over `live`. */
+/**
+ * Dispatches a pipeline of your own over live rows, `WORKGROUP` threads a workgroup.
+ *
+ * @param live the rows, as `each` takes them
+ * @param pass a compute pass with the pipeline set
+ * @returns nothing; an empty table dispatches nothing
+ */
 export function dispatch(live: Live, pass: TgpuComputePass) {
   if (live.dispatch) return live.dispatch(pass);
   const threads = live.span ? live.span() : live.capacity;

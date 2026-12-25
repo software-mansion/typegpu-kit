@@ -276,15 +276,14 @@ export function createSteering<Name extends string>(
     return steer.$.time;
   };
   const names = Object.keys(rules) as Name[];
-  const pipelinesOf = (kernel: typeof flock, onGrid: boolean) =>
+  const pipelinesOf = (kernel: typeof flock) =>
     Object.fromEntries(
       names.map((name) => {
-        const base = root.pipe(birds.inject());
-        const cfg = onGrid ? base.pipe(cells.inject()) : base;
         const called = tgpu.fn([Seen, Near], d.vec3f)(rules[name]);
         return [
           name,
-          cfg
+          root
+            .pipe(birds.inject())
             .with(airTime, air)
             .with(tuned, tuning)
             .with(rule, called)
@@ -292,8 +291,8 @@ export function createSteering<Name extends string>(
         ];
       }),
     ) as Record<Name, ReturnType<typeof root.createComputePipeline>>;
-  const flocking = pipelinesOf(flock, true);
-  const drifting = pipelinesOf(drift, false);
+  const flocking = pipelinesOf(flock);
+  const drifting = pipelinesOf(drift);
 
   return {
     /** What the steering reads each step: the pointer, the time, the sight and the startle. */

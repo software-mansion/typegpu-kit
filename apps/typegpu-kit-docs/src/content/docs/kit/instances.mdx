@@ -352,10 +352,10 @@ const Orb = table.define('Orb', {
   device: { position: d.vec3f },
 });
 const orbs = table.create(root, Orb, { capacity: 128 });
-const live = lists.create(root, { ...orbs.live() });
+const live = lists.create(root, orbs.live());
 const drawn = instances.from(root, orbs, {
   geometry: meshPool.source(pool, ball),
-  list: live.group(0),
+  list: live.groups[0],
   place: (row) => {
     'use gpu';
     return { position: row.position, rotation: d.vec4f(0, 0, 0, 1), scale: d.vec3f(1) };

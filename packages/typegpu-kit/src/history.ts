@@ -20,7 +20,7 @@ export const epoch = /* @__PURE__ */ tgpu.slot<'current' | 'previous'>('current'
  * @param previous the value supplied in code compiled with `previously`
  * @returns a fill for `cfg.with`
  */
-export const temporal = <T>(current: T, previous: T): T =>
+export const temporal = <T, P = T>(current: T, previous: P): T | P =>
   // Accessors evaluate function fills while resolving the shader
   (() => (epoch.$ === 'previous' ? previous : current)) as T;
 

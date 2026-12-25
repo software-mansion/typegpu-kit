@@ -63,8 +63,8 @@ Look up each feature here before writing it. Each line names its modules and a f
   - An arm that reaches, feet on the ground, inverse kinematics: `poses` with `solve`, `poses.placed` and `poses.place`; [joints of your own](../../docs/kit/poses.md#joints-of-your-own).
   - Wires, cables, outlines, paths: `lines`; [survey-model/contours.ts](../../docs/examples/survey-model/contours.ts).
   - Lines, joins and circles in a shader (`@typegpu/kit/geometry`): `polylineVariableWidth`, `lineVariableWidth`, `circle`; [lines](../../docs/kit/lines.md).
-  - Trails: `trails`, or composable `trails.ribbon`; [trails](../../docs/kit/trails.md), [solar-system/comets.ts](../../docs/examples/solar-system/comets.ts).
-  - Smoke, sparks, dust, rain: `particles`, or `particles.pool` with `particles.sprites`; [night-market/rain.ts](../../docs/examples/night-market/rain.ts).
+  - Trails: `trails`; [trails](../../docs/kit/trails.md), [solar-system/comets.ts](../../docs/examples/solar-system/comets.ts).
+  - Smoke, sparks, dust, rain: `particles`, or `particles.sprites` over a list of some; [night-market/rain.ts](../../docs/examples/night-market/rain.ts).
   - Lit, soft or sorted particles: `shade` piped with `light.inject()`, `soft` or `order`; [particles](../../docs/kit/particles.md).
   - Labels in the world and CPU text layout: `text` (`text.font`, `text.read`, `text.typesetter`); [star-map/label.ts](../../docs/examples/star-map/label.ts).
   - A font baked at build time: `bake` from `@typegpu/kit/fontBaker`; [baking a font](../../docs/kit/text.md#baking-a-font).
@@ -86,9 +86,10 @@ Look up each feature here before writing it. Each line names its modules and a f
   - A sequence over frames: `coroutines` (`@typegpu/kit/coroutines`); [coroutines](../../docs/kit/coroutines.md).
   - Meshes moved by kernels: `instances`; [dominoes/dominoes.ts](../../docs/examples/dominoes/dominoes.ts).
   - Rows of your own on the GPU, or borrowed buffers via `table.view`: `table`; [platformer/critters.ts](../../docs/examples/platformer/critters.ts).
-  - Dense GPU scan and append lists (`Draws`, `Dispatches`): `lists`; [lists](../../docs/kit/lists.md).
-  - States, transitions and per-state dispatch lists (`flight.lists`): `machines`; [machines](../../docs/kit/machines.md).
-  - Neighbours, flocks, crowds (`sorted` dispatch list): `grid`; [fishtank/school.ts](../../docs/examples/fishtank/school.ts).
+  - A kernel over live rows of a table, list, grid or buffer (`rows.each`, `rows.Live`): `rows`; [stampede/herd.ts](../../docs/examples/stampede/herd.ts).
+  - Live rows gathered on the GPU, by group, with their indirect draws and dispatches: `lists`; [platformer/coins.ts](../../docs/examples/platformer/coins.ts).
+  - States and transitions, stepped in a row of yours (`machines.step`, `machines.Row`) or on the CPU: `machines`; [skeletons/horde.ts](../../docs/examples/skeletons/horde.ts).
+  - Neighbours, flocks, crowds (`sorted` rows): `grid`; [fishtank/school.ts](../../docs/examples/fishtank/school.ts).
   - Results and counters on the CPU (`readback.create`, `readback.batch`, `readback.counters`): `readback`; [readback](../../docs/kit/readback.md).
   - Sums, bounds or packed offsets across a workgroup's invocations: `workgroup`; [workgroup](../../docs/kit/workgroup.md).
   - Keys sorted with a payload, such as splats back to front: `sorter`; [sorter](../../docs/kit/sorter.md).
@@ -140,7 +141,7 @@ Split by system into files of 100 to 400 lines, as the examples do.
 - Put things that shade alike in one instance set, with per-object values in its kind's fields.
 - Type a fill that several renderers share as `Inject`: `const fill: Inject = (cfg) => cfg.with(dayTime, timeUniform)`.
 
-A module others reuse borrows the root, asks for the smallest protocol (`Produces<T>`, `Frame`, `cameras.View`, `table.List`, `Compile`), and frees only what it made. Accessors made in `create` close over the instance's own resources; `inject()` fills placeholders with `unfilled` defaults; swappable resources go in `bindings.layout(entries).bind(resources)` parts or sampled targets' own `$` and `part`. [Write a module](../../docs/tutorials/write-a-module.md) builds one.
+A module others reuse borrows the root, asks for the smallest protocol (`Produces<T>`, `Frame`, `cameras.View`, `rows.Live`, `Compile`), and frees only what it made. Accessors made in `create` close over the instance's own resources; `inject()` fills placeholders with `unfilled` defaults; swappable resources go in `bindings.layout(entries).bind(resources)` parts or sampled targets' own `$` and `part`. [Write a module](../../docs/tutorials/write-a-module.md) builds one.
 
 ## GPU code
 
