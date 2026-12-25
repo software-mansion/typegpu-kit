@@ -265,7 +265,10 @@ export function createHorses(root: TgpuRoot, pool: MeshPool, options: HorsesOpti
     get counts() {
       return tally.latest;
     },
-    renderer: horses.renderer({ cull: true, eye: view }).pipe(posed.poses.inject()),
+    renderer: horses
+      .renderer({ cull: true, eye: view })
+      .pipe(posed.poses.inject())
+      .pipe(impostors.sampled('nearest')),
     populate,
     /** Shows which horses are cards. */
     tint: (show: boolean) => tinted.write(show ? d.vec3f(...TINT) : d.vec3f(1)),
