@@ -26,6 +26,7 @@ import {
   type HostOptions,
   type SceneRuntime,
   type Scene,
+  type Stage,
 } from './host.ts';
 
 export type { CreateScene, Hosted, SceneRuntime, Scene, Stage } from './host.ts';
@@ -320,7 +321,7 @@ export function useScene<Options extends object, S extends Scene>(
 
   // The scene starts at the latest cap, so its first run only repeats it
   useEffect(() => {
-    scene?.setMaxPixelRatio(maxPixelRatio);
+    scene?.send(ratioStage, maxPixelRatio);
   }, [scene, maxPixelRatio]);
 
   useEffect(() => {
@@ -381,10 +382,12 @@ function latestFunctions<Options extends object>(latest: { readonly current: Opt
 
 function ignore() {}
 
-function sizeStage(
-  { surface }: { readonly surface: { setSize(size: FixedSize | undefined): void } },
-  next: FixedSize | undefined,
-) {
+function ratioStage({ surface }: Stage<Scene>, next: number | undefined) {
+  'worklet';
+  surface.setMaxPixelRatio(next);
+}
+
+function sizeStage({ surface }: Stage<Scene>, next: FixedSize | undefined) {
   'worklet';
   surface.setSize(next);
 }
