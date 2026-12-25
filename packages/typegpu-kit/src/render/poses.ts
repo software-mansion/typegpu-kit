@@ -12,8 +12,8 @@
  * clock that says which half of the joints to read
  * @binds 2 storage, 2 uniform: `jointPosition` or `jointMatrix`, every pose's joints, the joints'
  * binds, the poses' slots and the clock
- * @binds 2 storage, 2 uniform: a kernel calling `play`, `once`, `stop`, `mix`, `weigh` or
- * `seconds`, the plays, the clips, the clock and the poses' slots
+ * @binds 2 storage, 2 uniform: a kernel calling `play`, `once`, `stop`, `mix`, `weigh`, `pace`
+ * or `seconds`, the plays, the clips, the clock and the poses' slots
  * @owns a table, 4 buffers, a uniform, a pipeline: the plays, the clips' keys and spans, the joints'
  * parents, binds, inverse binds and masks, every pose's joints in two halves, the clock, and the
  * kernel that finds them
@@ -180,6 +180,12 @@ export interface Poses<C extends string = string, L extends string = string> ext
    * weighing it throws.
    */
   weigh(id: Id, weight: number, on?: Pick<Play<L>, 'layer'>): void;
+  /**
+   * Plays the clip on the base or `on.layer` at `speed` from `time`, going on from where it is. 0
+   * holds it there, and negative speeds play backwards. A fade in progress goes on, from a clip that
+   * keeps its own speed. A call with the speed it has writes nothing.
+   */
+  pace(id: Id, speed: number, time: number, on?: Pick<Play<L>, 'layer'>): void;
   /** Fades `stop.layer` out over `stop.fade` seconds from `time`, back to the pose beneath. */
   stop(id: Id, time: number, stop?: Stop<L>): void;
   /** Returns how many seconds into its clip or cycle the base or `on.layer` is at `time`. */
@@ -368,6 +374,16 @@ const continued = (playing: Playing, now: number, before: number, after: number)
   return playing.offset + now * playing.speed * (1 / before - 1 / after);
 };
 
+/** Where a play's cycle continues at `speed`: from its end when over, still waiting when ahead. */
+const paced = (playing: Playing, now: number, duration: number, speed: number) => {
+  'use gpu';
+  let phase = phaseOf(playing, now, duration);
+  if (playing.loops === 0) {
+    phase = std.select(std.max(phase, 0), std.min(phase, 1), playing.speed >= 0);
+  }
+  return phase - (now * speed) / duration;
+};
+
 // What a verb makes of a track in a kernel. The poses' methods build the same tracks as plain
 // objects, as copying a struct on the CPU costs more than the rest of a call
 
@@ -468,6 +484,24 @@ export const weigh = /* @__PURE__ */ tgpu
     store(slot, layer, next);
   })
   .$name('poses_weigh');
+
+/**
+ * Plays the clip on `layer` of pose `id` at `speed`, going on from where it is: 0 holds it there. A
+ * clip `play` or `once` starts goes at speed 1 until this.
+ */
+export const pace = /* @__PURE__ */ tgpu
+  .fn([d.u32, d.f32, d.u32])((id, speed, layer) => {
+    'use gpu';
+    if (layer > LAYERS) return;
+    const slot = Pose.slotOf(id);
+    const next = Track(slotTrack(slot, layer));
+    if (next.playing.clip === NONE || next.playing.speed === speed) return;
+    const duration = aroundOf(next.playing).duration;
+    next.playing.offset = paced(next.playing, clock.$.time, duration, speed);
+    next.playing.speed = speed;
+    store(slot, layer, next);
+  })
+  .$name('poses_pace');
 
 /** Returns how many seconds into its clip or cycle `layer` of pose `id` is, or 0 when stopped. */
 export const seconds = /* @__PURE__ */ tgpu
@@ -1325,6 +1359,15 @@ export function create<const C extends string, const L extends string = never>(
         );
       const track = trackOf(id, lane);
       if (track.weight !== weight) save(id, lane, { ...track, weight });
+    },
+
+    pace(id, speed, time, { layer } = {}) {
+      const lane = laneOf(layer);
+      const track = trackOf(id, lane);
+      const { playing } = track;
+      if (playing.clip === NONE || playing.speed === speed) return;
+      const offset = paced(playing, time, cycleLength(playing), speed);
+      save(id, lane, { ...track, playing: { ...playing, offset, speed } });
     },
 
     stop(id, time, { layer, fade = 0 } = {}) {
