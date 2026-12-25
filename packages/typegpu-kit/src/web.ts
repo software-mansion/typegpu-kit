@@ -881,12 +881,6 @@ export function host<Options, S extends Scene>(
   let shown: Surface | undefined;
 
   const create = async () => {
-    // Browsers take the devices of hidden pages, and may refuse them another
-    if (shown && document.hidden) {
-      await new Promise((visible) =>
-        document.addEventListener('visibilitychange', visible, { once: true }),
-      );
-    }
     let restarts = false;
     const init = async () => {
       if (device) return tgpu.initFromDevice({ device });
@@ -925,6 +919,11 @@ export function host<Options, S extends Scene>(
   let owned = start();
   const restart = () => {
     if (destroyed) return;
+    // Browsers take the devices of hidden pages, and may refuse them another
+    if (document.hidden) {
+      document.addEventListener('visibilitychange', restart, { once: true });
+      return;
+    }
     owned.destroy();
     owned = start();
   };
