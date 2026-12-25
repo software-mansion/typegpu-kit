@@ -281,6 +281,7 @@ light.shadow.add(renderer);
 - **No levels** `pool.group([tree])` before `pool.lod` makes a model of the same meshes without the levels.
 - **Shadows** A shadow's camera is the sun's, so without `eye` shadows draw every instance at its nearest level.
 - **Fading** Across `fade` metres, both levels draw a share of each instance. With multisampling they trade whole samples, without it a 4 × 4 screen-door pattern. Shadows switch without fading. Fading discards pixels or masks samples, which weakens early depth rejection.
+- **Coarser files** [`gltfpack -si 0.2 -i tree.glb -o tree-far.glb`](https://meshoptimizer.org/gltf/) keeps a fifth of the triangles. A posed model's levels need the joints of its skin, in the same order.
 - **Levels** A model has four at most. Add them from near to far. One added after the first pipeline compiles makes the culling renderers compile again as they next draw.
 
 </Rules>
