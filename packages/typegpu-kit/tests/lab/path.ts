@@ -77,7 +77,7 @@ export async function after(root: TgpuRoot, surface: Surface, file: ArrayBuffer)
   const figures = poses.create(root, data.skin!, { walk }, { capacity: 1024 });
   const pool = meshPool.create(root);
   const knight = pool.add(data);
-  const crowd = instances.create(root, pool, { kind: instances.Posed, capacity: 1024 });
+  const crowd = instances.create(root, pool, { kind: poses.Posed, capacity: 1024 });
   for (let i = 0; i < 1024; i++) {
     crowd.add(knight, { position: spread(i), pose: figures.add('walk', i * 0.1) });
   }

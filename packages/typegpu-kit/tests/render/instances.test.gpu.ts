@@ -7,7 +7,7 @@ import { type Frame } from '../../src/frames.ts';
 import { type Shared as SharedBindings } from '../../src/bindings.ts';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { meshes } from '@typegpu/kit/geometry';
-import { d, tgpu, type TgpuRenderPass, type TgpuRoot } from 'typegpu';
+import { d, std, tgpu, type TgpuRenderPass, type TgpuRoot } from 'typegpu';
 import { expect, it } from 'vitest';
 import * as ao from '../../src/render/ao.ts';
 import * as instances from '../../src/render/instances.ts';
@@ -777,7 +777,9 @@ it('draws a kind that its kernels move, through its own deform and material', as
     transform: 'device',
     deform: (vertex) => {
       'use gpu';
-      return vertex.position * d.vec3f(3, 1, 1);
+      const stretched = meshes.Vertex(vertex);
+      stretched.position *= d.vec3f(3, 1, 1);
+      return stretched;
     },
     material: (pixel) => {
       'use gpu';
@@ -819,7 +821,7 @@ const unlit = (material: shading.Material) => {
   return d.vec3f(material.color);
 };
 
-/** A kind placed from a buffer of its own, hidden by a field. */
+/** A kind placed from a buffer of its own, hidden by a field that takes its scale to 0. */
 const Marker = instances.define('Marker', {
   host: { spot: d.u32, hidden: d.u32 },
   place: (marker) => {
@@ -827,12 +829,8 @@ const Marker = instances.define('Marker', {
     return instances.Placement({
       rotation: d.vec4f(0, 0, 0, 1),
       position: spots.$[marker.spot],
-      scale: d.vec3f(0.8),
+      scale: d.vec3f(0.8) * (1 - d.f32(marker.hidden)),
     });
-  },
-  visible: (marker) => {
-    'use gpu';
-    return marker.hidden === 0;
   },
 });
 
@@ -850,9 +848,9 @@ it.each([
       .$usage('storage');
     const markers = instances.create(root, pool, { kind: Marker, capacity: 4 });
     const renderer = markers
-      .renderer({ shade: unlit, cull })
+      .renderer({ cull })
       .pipe(lighting.create(root, { settings: dark }).inject())
-      .pipe((cfg) => cfg.with(spots, where.as('readonly')));
+      .pipe((cfg) => cfg.with(spots, where.as('readonly')).with(instances.shade, unlit));
     const draw = drawOne(root, markers, renderer);
 
     // Their own position fields say the origin; the buffer says where they are.
@@ -901,4 +899,55 @@ it('draws sets of two pools in one pass, with the rows a frame that threw left b
   const pixels = await everyByte(root, root.unwrap(screen.color.output));
   const at = (x: number) => [...pixels.subarray((32 * SIZE + x) * 4, (32 * SIZE + x) * 4 + 4)];
   expect([at(16), at(48)]).toEqual([RED, [0, 255, 0, 255]]);
+});
+
+/** A ball traced on a card that faces the eye, as a program writes an impostor of its own. */
+const traced: meshPool.Surface = {
+  deform: (vertex) => {
+    'use gpu';
+    const eye = cameras.current.$;
+    const card = meshes.Vertex(vertex);
+    card.position = eye.right * vertex.position.x - eye.up * vertex.position.z;
+    return card;
+  },
+  show: (point, where, base) => {
+    'use gpu';
+    const across = (point.position - where.position) / (where.scale.x * 0.5);
+    const left = 1 - std.dot(across, across);
+    const normal = across + point.view * std.sqrt(std.max(left, 0));
+    const shown = shading.Point(point);
+    shown.normal = std.normalize(normal);
+    shown.position = where.position + normal * (where.scale.x * 0.5);
+    return shading.Shaded({ point: shown, material: base, coverage: std.step(0, left) });
+  },
+};
+
+it("draws a program's own impostor from a distance on, lit and shadowed as its mesh is", async () => {
+  const root = await gpuRoot({ features: FIRST_INSTANCE });
+  const pool = meshPool.create(root);
+  const box = pool.add(meshes.box());
+  const ball = pool.add(meshes.sphere({ segments: 64, rings: 32 }));
+  const far = pool.group([ball]);
+  pool.lod(far, pool.add(meshes.plane(), { surface: traced }), { from: 5 });
+  const light = lighting.create(root, { ...SUN_LIT, shadow: { size: 512, extent: 8, filter: 1 } });
+  const view = orthographic(root);
+  const [meshesSeen, cardsSeen] = await Promise.all(
+    [ball, far].map(async (model) => {
+      const things = instances.create(root, pool, { capacity: 4 });
+      const white = materials.matte(d.vec3f(1));
+      things.add(box, { position: [0, 0, -1], scale: [4, 4, 0.2], ...white });
+      things.add(model, { position: [-0.5, 0, 1], scale: 1.5, ...white });
+      const renderer = things.renderer({ cull: true, eye: view }).pipe(light.inject());
+      const cast = light.shadow.add(renderer);
+      const drawn = addedTo(root, view, renderer);
+      return everyPixel(
+        await drawer(root, [things], drawn, (frame) => light.shadow.record(frame, cast))(),
+      ).map(([red]) => red!);
+    }),
+  );
+  const apart = meshesSeen!.map((red, i) => Math.abs(red - cardsSeen![i]!));
+  expect(apart.filter((each) => each > 0).length).toBeGreaterThan(0);
+  // Silhouettes and the shadow's edge differ by a pixel, out of 4096
+  expect(apart.filter((each) => each > 12).length).toBeLessThan(60);
+  root.destroy();
 });

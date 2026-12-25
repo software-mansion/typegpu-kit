@@ -9,14 +9,14 @@ import Rules from '../../../components/site/Rules.astro';
 import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 import Poses from '../../../components/viz/Poses.astro';
 
-A skinned character binds vertices to joints such as hips, knees and hands. A **pose** plays a clip, a kernel computes its joints each frame, and an instance kind with a `pose` follows them in colour and shadow passes.
+A skinned character binds vertices to joints such as hips, knees and hands. A **pose** plays a clip, a kernel computes its joints each frame, and `poses.skinned` moves the vertices by them in colour and shadow passes.
 
 <Poses />
 
 ```ts twoslash
 import { instances, meshPool, passes, type Frame, type Lighting } from '@typegpu/kit';
 import * as gltf from '@typegpu/kit/gltf';
-import { d, type TgpuRoot } from 'typegpu';
+import type { TgpuRoot } from 'typegpu';
 declare const root: TgpuRoot, scene: passes.Description, pool: meshPool.MeshPool;
 declare const light: Lighting & { shadow: NonNullable<Lighting['shadow']> };
 declare const knightFile: ArrayBuffer, clipFile: ArrayBuffer, frame: Frame, now: number;
@@ -32,15 +32,7 @@ const figures = poses.create(
   { capacity: 256 },
 );
 
-const Guard = instances.define('Guard', {
-  host: { pose: d.u32 },
-  pose: (guard) => {
-    'use gpu';
-    return guard.pose;
-  },
-});
-
-const guards = instances.create(root, pool, { kind: Guard, capacity: 64 });
+const guards = instances.create(root, pool, { kind: poses.Posed, capacity: 64 });
 const renderer = guards.renderer().pipe(figures.inject());
 const drawn = scene.add(renderer);
 const cast = light.shadow.add(renderer);
@@ -56,6 +48,8 @@ const pass = frame.encoder.beginComputePass();
 figures.animate(pass, now);
 pass.end();
 ```
+
+`poses.Posed` is an instance kind with a `pose` field. A kind of your own calls `poses.skinned` in its [`deform`](/kit/instances/#what-a-kind-can-replace), before or after a bend: `deform: (vertex, guard, i) => { 'use gpu'; return poses.skinned(i, vertex, guard.pose); }`.
 
 Record poses before the passes that draw them, and await `figures.initAsync()` with the passes so the first `animate` doesn't stall compiling.
 
@@ -156,7 +150,7 @@ A crowd's kernels know each member's speed and mood, so they start, stop and mix
 
 ## Every frame
 
-Each vertex blends four joint matrices, normals rotating along, before a kind's `deform`. With `cull: true`, rows use their model's bind-pose sphere; give the kind [`bounds`](/kit/instances/#culling) when poses reach past it, as a lying body does. The kernel binds 6 storage buffers and 2 uniforms (leaving 2 storage bindings under WebGPU's 8-buffer minimum), plus what `local` and `solve` read.
+Each vertex blends four joint matrices, normals rotating along. A mesh without joints, such as a hat grouped with a head, keeps its place. With `cull: true`, `poses.Posed` tests its model's bind-pose sphere; give a kind of your own [`bounds`](/kit/instances/#what-a-kind-can-replace) when poses reach past it, as a lying body does. The kernel binds 6 storage buffers and 2 uniforms (leaving 2 storage bindings under WebGPU's 8-buffer minimum), plus what `local` and `solve` read.
 
 ## Motion vectors
 

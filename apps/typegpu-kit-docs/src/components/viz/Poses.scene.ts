@@ -63,7 +63,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Ski
   );
   const ground = pool.add(meshes.plane({ width: 12, depth: 12 }));
 
-  const fighters = instances.create(root, pool, { kind: instances.Posed, capacity: 2 });
+  const fighters = instances.create(root, pool, { kind: poses.Posed, capacity: 2 });
   // glTF characters face +z, towards the camera
   fighters.add(pool.group([minion, sword]), { pose, position: [-0.9, 0, 0] });
   fighters.add(pool.group([rogue, sword]), { pose, position: [0.9, 0, 0] });

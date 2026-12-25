@@ -162,7 +162,7 @@ export function createPeople(root: TgpuRoot, options: PeopleOptions) {
   };
   // They walk, so they keep last frame's rows for TAA's motion
   const people = instances.create(root, pool, {
-    kind: instances.Posed,
+    kind: poses.Posed,
     capacity: 2,
     history: true,
   });
@@ -172,7 +172,7 @@ export function createPeople(root: TgpuRoot, options: PeopleOptions) {
     pose: figures.add('idle', 0, { from: 0.7 }),
     at: options.seller,
     yaw: 0,
-    id: undefined as unknown as instances.Id<typeof instances.Posed>,
+    id: undefined as unknown as instances.Id<typeof poses.Posed>,
     /** The clip a tap waves, with her free left hand. */
     waveClip: 'waveLeft' as const,
     waving: -Infinity,
@@ -206,7 +206,7 @@ export function createPeople(root: TgpuRoot, options: PeopleOptions) {
 
   const customer = {
     pose: figures.add('moving', 0, { mix: 0 }),
-    id: undefined as unknown as instances.Id<typeof instances.Posed>,
+    id: undefined as unknown as instances.Id<typeof poses.Posed>,
     metres: 0,
     speed: 0,
     yaw: 0,
@@ -220,7 +220,7 @@ export function createPeople(root: TgpuRoot, options: PeopleOptions) {
   const { position, rotation } = people.fields;
   const turned = quat.create();
   const place = (
-    id: instances.Id<typeof instances.Posed>,
+    id: instances.Id<typeof poses.Posed>,
     x: number,
     y: number,
     z: number,

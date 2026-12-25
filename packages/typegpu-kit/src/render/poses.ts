@@ -2,11 +2,11 @@
  * This module animates skinned models by computing pose joints on the GPU each frame. It bakes
  * skin clips into a buffer. Each pose plays a clip or a line of clips on its base, blends from the
  * preceding one, and plays up to three layers over it, each masked to some joints and replacing or
- * adding. Vertices in an instance kind with `pose` follow those joints, and read last frame's in
- * code compiled with `history.previously`.
+ * adding. Vertices follow those joints through `skinned`, in an instance kind's `deform` or a vertex
+ * function of your own, and read last frame's in code compiled with `history.previously`.
  *
  * @module
- * @injects definition every pose's joints, which the vertices of a kind with a `pose` read, and the
+ * @injects definition every pose's joints, which `skinned` reads, and the
  * plays the verbs write, for a pipeline piped `figures.inject()`
  * @binds 1 storage, 2 uniform: a skinned vertex, every pose's joints, the poses' slots and the
  * clock that says which half of the joints to read
@@ -37,19 +37,37 @@ import {
   type TgpuRoot,
 } from 'typegpu';
 import { mat4d, quatd } from 'wgpu-matrix';
-import type { ModelData } from './meshPool.ts';
+import { define, Sphere } from './instances.ts';
+import { Placement, type ModelData } from './meshPool.ts';
 import {
   PoseTime,
   jointCount,
   jointHalf,
-  Placement,
   Playing,
   Pose,
   poseJoints,
+  skinned,
   Track,
 } from './skinning.ts';
 
-export { Placement, skinned, skinnedPosition } from './skinning.ts';
+export { Placement } from './meshPool.ts';
+export { skinned, skinnedPosition } from './skinning.ts';
+
+/**
+ * An instance kind whose `pose` field holds the pose that moves each instance, as `add` returns it.
+ * Culling reads the bind pose's box, so a kind of your own gives `bounds` when clips reach past it.
+ */
+export const Posed = /* @__PURE__ */ define('Posed', {
+  host: { pose: d.u32 },
+  deform: (vertex, instance, i) => {
+    'use gpu';
+    return skinned(i, vertex, instance.pose);
+  },
+  bounds: (_instance, base) => {
+    'use gpu';
+    return Sphere(base);
+  },
+});
 
 type Triple = readonly [number, number, number];
 
@@ -277,7 +295,7 @@ export interface Poses<C extends string = string, L extends string = string> ext
   animate(target: Frame | TgpuCommandEncoder | TgpuComputePass, time: number): void;
   /**
    * Fills joint and play resources for pipelines created from the configuration you pipe it
-   * into. Apply this to the renderer of a kind with `pose`, and to kernels calling the verbs.
+   * into: a renderer of posed instances, a pipeline of your own, or a kernel calling the verbs.
    */
   inject(): Inject;
   /** Compiles the kernel that finds the joints. Calling it is optional. */

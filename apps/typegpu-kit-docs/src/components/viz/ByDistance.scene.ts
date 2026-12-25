@@ -51,12 +51,12 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
   const card = linear(0.9, 0.62, 0.3);
   const far = box.meshes[0].index;
   const fade = root.createUniform(d.f32, options.fade ?? 2);
+  /** Stretches the distance around the hand-over, so one level fades across any width. */
+  const stretched = (_row: number, metres: number) => {
+    'use gpu';
+    return REACH + ((metres - REACH) * WIDEST) / std.max(fade.$, 0.01);
+  };
   const Tree = instances.define('Tree', {
-    // Stretches the distance around the hand-over, so one level fades across any width
-    distance: (_, metres) => {
-      'use gpu';
-      return REACH + ((metres - REACH) * WIDEST) / std.max(fade.$, 0.01);
-    },
     material: (pixel) => {
       'use gpu';
       if (pixel.mesh === far) return materials.matte(card);
@@ -91,7 +91,10 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
 
   const scene = stage.lit(light);
 
-  const drawn = [scene.add(trees.renderer({ cull: true, eye })), scene.add(props.renderer())];
+  const renderer = trees
+    .renderer({ cull: true, eye })
+    .pipe((cfg) => cfg.with(instances.distance, stretched));
+  const drawn = [scene.add(renderer), scene.add(props.renderer())];
   let angle = 0;
 
   /** Places the eye on its walk, and its marker with it. */

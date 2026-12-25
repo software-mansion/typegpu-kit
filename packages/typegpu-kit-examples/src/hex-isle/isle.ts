@@ -1,5 +1,6 @@
 import { srgbToLinear } from '@typegpu/color';
 import { instances, meshPool, shading, type lighting } from '@typegpu/kit';
+import { meshes } from '@typegpu/kit/geometry';
 import { d, std, tgpu, type TgpuRoot, type TgpuUniform } from 'typegpu';
 import { layout, LOOP, MODELS, type ModelName } from './island.ts';
 
@@ -51,13 +52,15 @@ const Piece = instances.define('Piece', {
     const c = std.cos(angle);
     const s = std.sin(angle);
     const at = vertex.position;
-    const spun = d.vec3f(at.x * c - at.y * s, at.x * s + at.y * c, at.z);
-    if (piece.drift === 0) return spun;
+    const moved = meshes.Vertex(vertex);
+    moved.position = d.vec3f(at.x * c - at.y * s, at.x * s + at.y * c, at.z);
+    if (piece.drift === 0) return moved;
 
     // Divide world displacement by cloud scale because deformation uses unrotated local
     // coordinates
     const travelled = std.fract((piece.position.x + clock.$ * piece.drift) / LOOP + 0.5) - 0.5;
-    return spun + d.vec3f((travelled * LOOP - piece.position.x) / piece.scale.x, 0, 0);
+    moved.position.x += (travelled * LOOP - piece.position.x) / piece.scale.x;
+    return moved;
   },
 
   material: (pixel, base) => {

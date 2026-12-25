@@ -61,9 +61,11 @@ const casting = (shaders: string[]) =>
 const BAKES = 2;
 
 /** A deform that reads the uv, so the shadow's pass needs the whole vertex. */
-const wave = (vertex: instances.Vertex) => {
+const wave = (vertex: meshPool.Vertex) => {
   'use gpu';
-  return vertex.position + d.vec3f(vertex.uv.x, 0, 0);
+  const waved = meshes.Vertex(vertex);
+  waved.position.x += vertex.uv.x;
+  return waved;
 };
 
 /** `v` turned by the unit quaternion `q`, on the CPU. */
@@ -563,15 +565,15 @@ const toon = (
   return material.color * radiance * std.step(0.5, std.dot(point.normal, direction));
 };
 
-const wholly = (pixel: instances.Pixel<unknown>, base: shading.Material) => {
-  'use gpu';
-  return instances.Shaded({ point: pixel.point, material: base });
-};
-
-const lace = (pixel: instances.Pixel<unknown>) => {
-  'use gpu';
-  return std.step(0.5, std.fract(pixel.point.uv.x * 8));
-};
+/** Shows the mesh as it is, with stripes cut out of it unless it says it is solid. */
+const surfaceOf = (solid: boolean): meshPool.Surface => ({
+  solid,
+  show: (point, _where, base) => {
+    'use gpu';
+    const coverage = std.step(0.5, std.fract(point.uv.x * 8));
+    return shading.Shaded({ point, material: base, coverage });
+  },
+});
 
 describe('kinds', () => {
   it("lay their own fields after every instance's, and move the transform to the device part", () => {
@@ -605,14 +607,18 @@ describe('kinds', () => {
   });
 
   it('draw a surface once, cutting out only by its coverage, and twice when asked for a prepass', async () => {
-    const Whole = instances.define('Whole', { surface: wholly });
-    const Lace = instances.define('Lace', { surface: wholly, coverage: lace });
     const { root, log } = recordingRoot({ features: FIRST_INSTANCE });
-    const { pool, box, view, light } = scene(root, { vertices: 3, indices: 3 });
+    const { pool, view, light } = scene(root);
+    const mask = { meshes: [part([1, 1, 1, 1], { alpha: 'mask' })], images: [] };
+    const [whole, lace, masked] = [
+      pool.add(meshes.box(), { surface: surfaceOf(true) }),
+      pool.add(meshes.box(), { surface: surfaceOf(false) }),
+      pool.add(mask, { surface: surfaceOf(true) }),
+    ];
     const frame = framesOf(root, log);
-    const drawn = async (kind: typeof Whole | typeof Lace, options = {}, samples = 1) => {
-      const set = instances.create(root, pool, { kind: kind as typeof Whole, capacity: 4 });
-      set.add(box);
+    const drawn = async (model: meshPool.Model, options = {}, samples = 1) => {
+      const set = instances.create(root, pool, { capacity: 4 });
+      set.add(model);
       const lit = hdr(root, view, samples);
       const built = lit.add(set.renderer(options).pipe(light.inject()));
       const shaders = log.shaders.length;
@@ -630,18 +636,21 @@ describe('kinds', () => {
       };
     };
 
-    expect(await drawn(Whole)).toEqual({ draws: 1, discards: [false] });
-    expect(await drawn(Lace)).toEqual({ draws: 1, discards: [true] });
-    expect(await drawn(Lace, { prepass: true })).toEqual({ draws: 2, discards: [false, true] });
+    // The other model the set could add, a plain box, has a pipeline of its own
+    expect(await drawn(whole)).toEqual({ draws: 1, discards: [false, false] });
+    expect(await drawn(lace)).toEqual({ draws: 1, discards: [false, true] });
+    expect(await drawn(lace, { prepass: true })).toEqual({
+      draws: 2,
+      discards: [false, false, false, true],
+    });
     // Multisampled, coverage selects samples, sharpened to a pixel
     const sampled = log.shaders.length;
-    await drawn(Lace, {}, 4);
+    await drawn(lace, {}, 4);
     expect(log.shaders.slice(sampled).some((code) => code.includes('fwidth'))).toBe(true);
 
     // A mesh's mask cuts a surface too, in the prepass alone where there is one
-    pool.add({ meshes: [part([1, 1, 1, 1], { alpha: 'mask' })], images: [] });
-    expect((await drawn(Whole)).discards).toEqual([false, true]);
-    expect((await drawn(Whole, { prepass: true })).discards).toEqual([false, false, false, true]);
+    expect((await drawn(masked)).discards).toEqual([false, true]);
+    expect((await drawn(masked, { prepass: true })).discards).toEqual([false, false, false, true]);
   });
 
   it('pipe fills into their pipelines, after the lighting so one can fill its hooks', async () => {

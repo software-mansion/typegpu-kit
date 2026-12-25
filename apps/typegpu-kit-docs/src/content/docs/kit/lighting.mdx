@@ -489,7 +489,7 @@ A custom caster is a drawing with a `Vertex` holding a clip-space `position`, an
 <Rules>
 
 - **Depth only** Casters need neither `pixelOf` nor `color`. With `pixelOf` and `depthOf`, a drawing can supply another point's depth, as [impostors](/kit/impostors/) do.
-- **Cutouts** A drawing with `cutout` casts only its figure, and the shadow pass runs `cutout` alone. Masked meshes and a kind's [`coverage`](/kit/instances/#what-a-kind-can-replace) cast the same way.
+- **Cutouts** A drawing with `cutout` casts only its figure, and the shadow pass runs `cutout` alone. Masked meshes and a mesh's own [`surface`](/kit/meshes/#a-surface-of-your-own) cast the same way.
 - **Indices and fills** Give `indices` for `drawIndexed` and fill dependencies with `inject()`.
 
 </Rules>

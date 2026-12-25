@@ -177,7 +177,9 @@ export function createSchool(root: TgpuRoot, pool: MeshPool, options: SchoolOpti
       const t = vertex.uv.x;
       const beat = std.sin(time.$ * BEAT.rate + fish.phase - t * BEAT.wave) * BEAT.sway * t * t;
       const swum = std.length(fish.velocity) * ahead.$;
-      return vertex.position + d.vec3f(beat, 0, swum / fish.scale.z);
+      const swimming = meshes.Vertex(vertex);
+      swimming.position += d.vec3f(beat, 0, swum / fish.scale.z);
+      return swimming;
     },
 
     material: (pixel) => {

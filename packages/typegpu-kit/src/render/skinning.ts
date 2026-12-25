@@ -2,16 +2,9 @@ import * as table from '../table.ts';
 import { unfilled } from '../inject.ts';
 import { meshes } from '../geometry/index.ts';
 import { d, std, tgpu } from 'typegpu';
-import { influencesAt } from './meshPool.ts';
+import { influencesAt, type Vertex } from './meshPool.ts';
 
-// Keep pose bindings here so instances can read them without importing the module that defines Pose
-
-/**
- * This schema holds a unit quaternion, position and scale per axis. Instance transforms use
- * world space; joint transforms use parent space.
- */
-export const Placement = d.struct({ rotation: d.vec4f, position: d.vec3f, scale: d.vec3f });
-export type Placement = d.InferGPU<typeof Placement>;
+// What `poses` animates and its vertices read, which only the kit's own code and tests see
 
 /**
  * This schema selects a clip or line and whether it loops. Its cycle is at `offset + time * speed /
@@ -69,9 +62,11 @@ const blended = (i: number, id: number) => {
   const influences = influencesAt(i);
   const first = Pose.slotOf(id) * joints;
   const half = jointHalf.$;
-  let x = d.vec4f();
-  let y = d.vec4f();
-  let z = d.vec4f();
+  // A mesh without joints keeps its place, such as a sword beside the hand that holds it
+  const still = std.select(0, 1, std.allEq(influences.weights, d.vec4f()));
+  let x = d.vec4f(still, 0, 0, 0);
+  let y = d.vec4f(0, still, 0, 0);
+  let z = d.vec4f(0, 0, still, 0);
   for (const k of tgpu.unroll([0, 1, 2, 3])) {
     const at = half + (first + influences.joints[k]) * 3;
     const weight = influences.weights[k];
@@ -82,7 +77,7 @@ const blended = (i: number, id: number) => {
   return Rows({ x, y, z });
 };
 
-/** Transforms `position` for vertex `i` by the weighted joints in pose `id`. */
+/** Transforms the position of pool vertex `i` by the weighted joints in pose `id`. */
 export const skinnedPosition = (i: number, position: d.v3f, id: number) => {
   'use gpu';
   const rows = blended(i, id);
@@ -90,8 +85,11 @@ export const skinnedPosition = (i: number, position: d.v3f, id: number) => {
   return d.vec3f(std.dot(rows.x, p), std.dot(rows.y, p), std.dot(rows.z, p));
 };
 
-/** Transforms the position and normal of vertex `i` by the weighted joints in pose `id`. */
-export const skinned = (i: number, vertex: d.InferGPU<typeof meshes.Vertex>, id: number) => {
+/**
+ * Moves pool vertex `i` by the weighted joints in pose `id`, such as in a kind's `deform`. A mesh
+ * without joints stays where it is.
+ */
+export const skinned = (i: number, vertex: Vertex, id: number) => {
   'use gpu';
   const rows = blended(i, id);
   const p = d.vec4f(vertex.position, 1);

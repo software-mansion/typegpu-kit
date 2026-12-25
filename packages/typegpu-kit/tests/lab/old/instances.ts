@@ -75,7 +75,8 @@ import {
   type Model,
 } from './meshPool.ts';
 import { fog, Material, Point, shade, shadeClear } from '../../../src/render/shading.ts';
-import { Placement, skinned, skinnedPosition } from '../../../src/render/skinning.ts';
+import { Placement } from '../../../src/render/meshPool.ts';
+import { skinned, skinnedPosition } from '../../../src/render/skinning.ts';
 
 // Pack each vec3f with a scalar to fill a 16-byte row in both layouts
 
@@ -138,7 +139,7 @@ export type InstanceOf<H, D, M> = d.InferGPU<d.WgslStruct<HostOf<H, M> & DeviceO
 /** This type describes a vertex decoded by `meshPool.vertexAt`. */
 export type Vertex = d.InferGPU<typeof meshes.Vertex>;
 
-export { Placement } from '../../../src/render/skinning.ts';
+export { Placement } from '../../../src/render/meshPool.ts';
 
 /** This schema describes a world-space sphere for testing instance visibility. */
 export const Sphere = d.struct({ center: d.vec3f, radius: d.f32 });

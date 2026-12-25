@@ -51,8 +51,9 @@ Look up each feature here before writing it. Each line names its modules and a f
 - Things in the scene
   - Many models with per-object colour or state: `meshPool`, `instances` with a kind; [hex-isle/isle.ts](../../docs/examples/hex-isle/isle.ts).
   - Per-vertex colours or other attributes: read `pool.extra` directly and pass them through `carry`; [mesh pool](../../docs/kit/meshes.md#mesh-pool).
+  - An impostor, lace or traced surface of your own: `pool.add(shape, { surface })`; [a surface](../../docs/kit/meshes.md#a-surface-of-your-own).
   - Fewer triangles in the distance: `pool.lod(model, coarse, { from, fade })` with `cull: true`; [less detail with distance](../../docs/kit/instances.md#by-distance).
-  - An instance hidden: its kind's `visible` hook; freed: `remove`.
+  - An instance hidden: a scale of 0; freed: `remove`.
   - Meshes that grow, sway or topple: a kind's `deform`, with `bounds` when culling; [forest/trees.ts](../../docs/examples/forest/trees.ts).
   - Thousands of objects, most off screen: `renderer({ cull: true })`; [forest](../../docs/examples/forest/).
   - Distant trees, crowds or props as cards: `impostors` (`@typegpu/kit/impostors`), as a level of `pool.lod`; [impostors](../../docs/kit/impostors.md), [quiver-trees](../../docs/examples/quiver-trees/).

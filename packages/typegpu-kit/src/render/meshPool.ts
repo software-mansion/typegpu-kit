@@ -10,7 +10,7 @@ import {
   type TgpuBuffer,
   type TgpuRoot,
 } from 'typegpu';
-import { octDecode, octEncode } from './shading.ts';
+import { octDecode, octEncode, type Material, type Point, type Shaded } from './shading.ts';
 import { ordered, orderedOnCpu, unordered } from './ordered.ts';
 import * as workgroup from '../workgroup.ts';
 import { createTextures, keepsSecondSet, type TexturesData } from './textures.ts';
@@ -49,10 +49,49 @@ export interface Factors {
   readonly opacity: number;
 }
 
-/** A surface that replaces a mesh's own in every pass, as an impostor's card does. */
+/**
+ * This schema holds a unit quaternion, position and scale per axis. Instance transforms use
+ * world space; joint transforms use parent space.
+ */
+export const Placement = d.struct({ rotation: d.vec4f, position: d.vec3f, scale: d.vec3f });
+export type Placement = d.InferGPU<typeof Placement>;
+
+/** This type describes a vertex as `vertexAt` decodes it. */
+export type Vertex = d.InferGPU<typeof meshes.Vertex>;
+
+/**
+ * What a mesh shows in place of its triangles' own surface, in every pass and for every kind that
+ * draws it: an impostor's card, a traced sphere or ground with depth. A kind's `material` runs on
+ * what it shows. `row` is the instance's slot, which the getters of its kind read.
+ */
 export interface Surface {
-  /** @hidden Builds the surface's hooks over a kind's placement and phase. */
-  readonly '~hooks': object;
+  /**
+   * Moves a vertex in object space, in place of the kind's `deform`, such as to turn a card towards
+   * the camera. The pixel's point gets its `uv`, which can hold two numbers of your own. Default
+   * the mesh's vertex.
+   * @gpu
+   */
+  readonly deform?: (vertex: Vertex, where: Placement, row: number) => Vertex;
+  /**
+   * Returns what a pixel shows. `point` is the point on the mesh and `base` the look of the instance
+   * and its mesh. The colour pass shades the returned point at the mesh's depth, and a shadow pass
+   * writes the point's own. With multisampling its coverage picks a share of the samples;
+   * otherwise pixels below one half are discarded.
+   * @gpu
+   */
+  readonly show: (point: Point, where: Placement, base: Material, row: number) => Shaded;
+  /**
+   * Says that `show` always covers the whole pixel, so depth can hide a pixel before it runs.
+   * Default false.
+   */
+  readonly solid?: boolean;
+}
+
+export interface AddOptions {
+  /** Replaces the surface of the item's meshes. Default none. */
+  readonly surface?: Surface;
+  /** Binds this group where the meshes' textures would go, for `surface` to read. */
+  readonly group?: TgpuBindGroup;
 }
 
 /** This type describes one mesh of a pool: its ranges, its material and how it draws. */
@@ -64,7 +103,7 @@ export interface Mesh {
   readonly baseVertex: number;
   readonly vertexCount: number;
   readonly material: Factors;
-  /** Indicates whether the mesh has joints and weights for a kind with `pose`. */
+  /** Indicates whether the mesh has joints and weights, which `poses.skinned` follows. */
   readonly skinned: boolean;
   /**
    * Indicates whether back faces draw and receive light from their side, as specified by glTF
@@ -75,7 +114,7 @@ export interface Mesh {
   readonly masked: boolean;
   /** Indicates whether the mesh reads textures because its material names one or masks alpha. */
   readonly textured: boolean;
-  /** @hidden */
+  /** Holds the surface it was added with, which replaces its own. */
   readonly surface?: Surface;
 }
 
@@ -262,10 +301,10 @@ export interface MeshPool<E extends Extras = {}> extends Disposable {
    * Adds a shape, or a model such as `gltf.read` returns, and decodes its images in the
    * background. The pool sizes its buffers to what it holds when the first pipeline that reads it
    * compiles, uploads the models and bakes the shapes then, so what a shape reads must live until
-   * then. Throws past 256 meshes, for a texture
+   * then. Meshes that hold the same arrays share their vertices. Throws past 256 meshes, for a texture
    * of a missing image, and without `room` once the buffers exist.
    */
-  add(item: Shape | ModelData<E>): Model;
+  add(item: Shape | ModelData<E>, options?: AddOptions): Model;
   /** Makes one model of several that share a place and a pose, such as a figure and its sword. */
   group(models: readonly Model[]): Model;
   /**
@@ -282,10 +321,12 @@ export interface MeshPool<E extends Extras = {}> extends Disposable {
    * `materials.textured`. Untextured meshes and pending uploads share the fallback group.
    */
   texturesOf(index: number): TgpuBindGroup;
-  /** @hidden Adds a quad that draws `surface`, reading `group`. */
-  readonly '~card': (surface: Surface, group: () => TgpuBindGroup, material: Factors) => Model;
-  /** @hidden Holds each mesh's box in `ordered` words. */
-  readonly '~boxes': TgpuBuffer<d.WgslArray<d.Atomic<d.U32>>> & StorageFlag;
+  /**
+   * Sets the box of mesh `index`, in a kernel of yours that measures what the mesh's `surface`
+   * shows. Culling and `boundsOf` read it.
+   * @gpu
+   */
+  readonly enclose: (index: number, low: d.v3f, high: d.v3f) => void;
   /** Destroys the buffers and textures. */
   destroy(): void;
 }
@@ -603,15 +644,19 @@ function check(model: ModelData<Extras>) {
 /** A part as its pool keeps it, whose fade a later level sets. */
 type Writable = Omit<Part, 'fades'> & { fades: boolean };
 
-const isShape = (item: Shape | ModelData<Extras>): item is Shape => 'vertexAt' in item;
+/** The arrays of a mesh that its vertices and indices come from. */
+const ARRAYS = [
+  'positions',
+  'normals',
+  'uvs',
+  'uvs1',
+  'indices',
+  'joints',
+  'weights',
+  'extra',
+] as const;
 
-/** A quad on the ground every impostor draws, at the start of every pool. */
-const QUAD = {
-  positions: new Float32Array([-0.5, 0, 0.5, 0.5, 0, 0.5, -0.5, 0, -0.5, 0.5, 0, -0.5]),
-  normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]),
-  uvs: new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]),
-  indices: new Uint32Array([0, 1, 3, 0, 3, 2]),
-};
+const isShape = (item: Shape | ModelData<Extras>): item is Shape => 'vertexAt' in item;
 
 /**
  * Creates shared vertex storage and an index buffer, with bounds, materials and textures per mesh.
@@ -665,8 +710,8 @@ export function create<E extends Extras = {}>(
   const groups: (() => TgpuBindGroup)[] = [];
   const models: Model[] = [];
   const parts: Part[] = [];
-  let vertices = QUAD.positions.length / 3;
-  let indices = QUAD.indices.length;
+  let vertices = 0;
+  let indices = 0;
   let hasUvs1 = false;
   let hasJoints = false;
 
@@ -753,7 +798,6 @@ export function create<E extends Extras = {}>(
         );
       }
     });
-  upload({ baseVertex: 0, firstIndex: 0 }, QUAD);
 
   /** Writes the shape's vertices, indices and box in a compute pass of its own. */
   const bake = (mesh: Mesh, shape: Shape) =>
@@ -804,26 +848,23 @@ export function create<E extends Extras = {}>(
       encoder.submit();
     });
 
-  const take = (mesh: Omit<Mesh, 'index' | 'firstIndex' | 'baseVertex'>, card = false): Mesh => {
+  /** Gives a mesh its index and its ranges, those of `like` when it has the same arrays. */
+  const take = (mesh: Omit<Mesh, 'index' | 'firstIndex' | 'baseVertex'>, like?: Mesh): Mesh => {
     if (meshList.length === MOST) throw new Error(`A mesh pool holds ${MOST} meshes at most.`);
     if (
       made &&
-      !card &&
+      !like &&
       (vertices + mesh.vertexCount > made.vertices || indices + mesh.indexCount > made.indices)
     ) {
       throw new Error(
         `A pipeline already reads this mesh pool, which has ${made.vertices - vertices} vertices and ${made.indices - indices} indices left, and the mesh needs ${mesh.vertexCount} and ${mesh.indexCount}. Add every model before you compile, or give the pool \`room\`.`,
       );
     }
-    const taken: Mesh = {
-      ...mesh,
-      index: meshList.length,
-      firstIndex: card ? 0 : indices,
-      baseVertex: card ? 0 : vertices,
-    };
+    const { firstIndex, baseVertex } = like ?? { firstIndex: indices, baseVertex: vertices };
+    const taken: Mesh = { ...mesh, index: meshList.length, firstIndex, baseVertex };
     meshList.push(taken);
     groups.push(() => textures.fallback);
-    if (!card) {
+    if (!like) {
       vertices += mesh.vertexCount;
       indices += mesh.indexCount;
     }
@@ -875,7 +916,7 @@ export function create<E extends Extras = {}>(
 
   const READY = Promise.resolve();
 
-  const addShape = (shape: Shape) => {
+  const addShape = (shape: Shape, { surface, group }: AddOptions) => {
     if (shape.topology !== 'triangle-list') {
       throw new Error(`A mesh pool holds triangle lists, got ${shape.topology}.`);
     }
@@ -888,37 +929,55 @@ export function create<E extends Extras = {}>(
       doubleSided: false,
       masked: false,
       textured: false,
+      ...(surface && { surface }),
     });
+    if (group) groups[mesh.index] = () => group;
     bake(mesh, shape);
     return modelOf([mesh], READY);
   };
 
   const dropped = new Set<string>();
-  const addModel = (data: ModelData<Extras>) => {
+  /** What each mesh was added from, by its indices, as long as something else holds them. */
+  const sources = new WeakMap<
+    Uint32Array,
+    { readonly from: MeshData<Extras>; readonly mesh: Mesh }
+  >();
+
+  const addModel = (data: ModelData<Extras>, { surface, group }: AddOptions) => {
     check(data);
     const added = data.meshes.map((each) => {
+      const known = sources.get(each.indices);
+      const like = known && ARRAYS.every((key) => known.from[key] === each[key]) && known.mesh;
       const { color, roughness, metallic, emission, textures: slots, alpha } = each.material;
       const masked = alpha === 'mask';
-      const mesh = take({
-        vertexCount: each.positions.length / 3,
-        indexCount: each.indices.length,
-        material: {
-          color: [color[0], color[1], color[2]],
-          roughness,
-          metallic,
-          emission: [...emission],
-          opacity: color[3],
+      const mesh = take(
+        {
+          vertexCount: each.positions.length / 3,
+          indexCount: each.indices.length,
+          material: {
+            color: [color[0], color[1], color[2]],
+            roughness,
+            metallic,
+            emission: [...emission],
+            opacity: color[3],
+          },
+          skinned: !!each.joints,
+          doubleSided: each.material.doubleSided ?? false,
+          masked,
+          textured: masked || Object.values(slots).some(Boolean),
+          ...(surface && { surface }),
         },
-        skinned: !!each.joints,
-        doubleSided: each.material.doubleSided ?? false,
-        masked,
-        textured: masked || Object.values(slots).some(Boolean),
-      });
+        like || undefined,
+      );
+      if (group) groups[mesh.index] = () => group;
       if (!made) {
         hasUvs1 ||= each.uvs1 !== undefined;
         hasJoints ||= each.joints !== undefined;
       }
-      upload(mesh, each);
+      if (!like) {
+        sources.set(each.indices, { from: each, mesh });
+        upload(mesh, each);
+      }
       queue.writeBuffer(root.unwrap(extentData), mesh.index * BOX_BYTES, boxOf(each.positions));
       for (const [name, values] of Object.entries(each.extra ?? {})) {
         if (!values || name in extra || dropped.has(name)) continue;
@@ -932,14 +991,14 @@ export function create<E extends Extras = {}>(
     });
 
     const uploading = data.meshes.map(async ({ material }, i) => {
-      if (!added[i].textured) return;
+      if (group || !added[i].textured) return;
       const { normalScale = 1, occlusionStrength = 1, alpha, alphaCutoff = 0.5 } = material;
-      const group = textures.groupOf(material.textures, data.images, {
+      const read = textures.groupOf(material.textures, data.images, {
         normalScale,
         occlusionStrength,
         alphaCutoff: alpha === 'mask' ? alphaCutoff : 0,
       });
-      const loaded = group instanceof Promise ? await group : group;
+      const loaded = read instanceof Promise ? await read : read;
       groups[added[i].index] = () => loaded;
     });
     return modelOf(
@@ -957,7 +1016,8 @@ export function create<E extends Extras = {}>(
       .with(secondUvs, () => held().uvs1!.as('readonly').$)
       .with(influences, () => {
         const bound = held().influences;
-        if (!bound) throw new Error('The mesh pool has no model with joints for `pose` to move.');
+        if (!bound)
+          throw new Error('The mesh pool has no model with joints for `skinned` to move.');
         return bound.as('readonly').$;
       })
       .with(extents, extentWords.as('readonly'))
@@ -975,6 +1035,15 @@ export function create<E extends Extras = {}>(
       return std.copy((extras.$[i] as Record<string, d.v4f>)[name]);
     };
     return reader;
+  };
+
+  const boxWords = extentData.as('mutable');
+  const boxed = (index: number, low: d.v3f, high: d.v3f) => {
+    'use gpu';
+    for (const axis of tgpu.unroll([0, 1, 2])) {
+      std.atomicStore(boxWords.$[index * 6 + axis], ordered(low[axis]));
+      std.atomicStore(boxWords.$[index * 6 + 3 + axis], ordered(high[axis]));
+    }
   };
 
   const destroy = () => {
@@ -1003,7 +1072,7 @@ export function create<E extends Extras = {}>(
       return held().elements;
     },
 
-    add: (item) => (isShape(item) ? addShape(item) : addModel(item)),
+    add: (item, how = {}) => (isShape(item) ? addShape(item, how) : addModel(item, how)),
 
     group: (joined) =>
       modelOf(
@@ -1032,25 +1101,7 @@ export function create<E extends Extras = {}>(
     inject: () => inject,
 
     texturesOf: (index) => groups[index](),
-    '~boxes': extentData,
-
-    '~card': (surface, group, material) => {
-      const mesh = take(
-        {
-          vertexCount: QUAD.positions.length / 3,
-          indexCount: QUAD.indices.length,
-          material,
-          skinned: false,
-          doubleSided: false,
-          masked: false,
-          textured: false,
-          surface,
-        },
-        true,
-      );
-      groups[mesh.index] = group;
-      return modelOf([mesh], READY);
-    },
+    enclose: boxed,
 
     destroy,
     [Symbol.dispose]: destroy,

@@ -118,9 +118,9 @@ const Member = d.struct({
 export const Skeleton = instances.define('Skeleton', {
   transform: 'device',
   host: { pose: d.u32 },
-  pose: (skeleton) => {
+  deform: (vertex, skeleton, i) => {
     'use gpu';
-    return skeleton.pose;
+    return poses.skinned(i, vertex, skeleton.pose);
   },
   bounds: (skeleton) => {
     'use gpu';

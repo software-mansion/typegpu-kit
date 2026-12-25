@@ -1,54 +1,51 @@
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
-import { meshes } from '@typegpu/kit/geometry';
 import { d } from 'typegpu';
 import { expect, it } from 'vitest';
-import * as passes from '../../src/passes.ts';
-import { createCulling, ENTRY_BITS, RECORD } from '../../src/render/culling.ts';
-import * as meshPool from '../../src/render/meshPool.ts';
+import { createCulling } from '../../src/render/culling.ts';
 
 const CAPACITY = 1000;
-const LAYERS = 3;
+const GROUPS = 3;
+const LISTS = 3;
 const FIRST = Array.from({ length: 600 }, (_, i) => i);
 const SECOND = Array.from({ length: 300 }, (_, i) => 899 - i);
 
-/** Layer 0 sees rows not divisible by 3, layer 1 every row, and layer 2 the even rows. */
-const seen = (row: number) => {
+/** List 0 takes rows not divisible by 3, list 1 every row, and list 2 the even rows. */
+const seen = (row: number, list: number) => {
   'use gpu';
-  if (passes.layer.$ === 0) return row % 3 !== 0;
-  if (passes.layer.$ === 1) return true;
+  if (list === 0) return row % 3 !== 0;
+  if (list === 1) return true;
   return row % 2 === 0;
 };
 const SEEN = [(row: number) => row % 3 !== 0, () => true, (row: number) => row % 2 === 0];
 
-/**
- * 900 rows over several workgroups: model 0 lists rows 0 to 599, model 1 none, and model 2, of two
- * parts, rows 600 to 899 backwards.
- */
-it('lists the rows each active layer sees in order, with a draw per part, frame after frame', async () => {
-  const root = await gpuRoot({ features: ['indirect-first-instance'] });
-  const pool = meshPool.create(root);
-  const box = pool.add(meshes.box());
-  pool.add(meshes.plane());
-  const pair = pool.group([box, box]);
+/** 900 rows over several workgroups: group 0 holds rows 0 to 599, group 2 rows 600 to 899 backwards. */
+it('lists the rows each active list takes in order, by group, frame after frame', async () => {
+  const root = await gpuRoot();
   const listed = root.createReadonly(d.arrayOf(d.u32, CAPACITY + 1), [
     FIRST.length + SECOND.length,
     ...FIRST,
     ...SECOND,
     ...Array<number>(CAPACITY - FIRST.length - SECOND.length).fill(0),
   ]);
+  /** Where each list's rows of a group start and how many there are. */
+  const spans = root.createBuffer(d.arrayOf(d.vec2u, GROUPS * LISTS)).$usage('storage');
+  const span = spans.as('mutable');
   let skipped = 1;
-  const culling = createCulling(root, root.pipe(pool.inject()), {
-    pool,
+  const culling = createCulling(root, root, {
     capacity: CAPACITY,
-    layers: LAYERS,
-    levels: 1,
+    groups: GROUPS,
+    lists: LISTS,
     listed,
-    modelOf: (slot) => {
+    groupOf: (slot) => {
       'use gpu';
       return d.u32(slot >= 600) * 2;
     },
     seen,
-    active: (layer) => layer !== skipped,
+    found: (list, group, first, count) => {
+      'use gpu';
+      span.$[list * GROUPS + group] = d.vec2u(first, count);
+    },
+    active: (list) => list !== skipped,
   });
 
   const frame = async () => {
@@ -57,28 +54,19 @@ it('lists the rows each active layer sees in order, with a draw per part, frame 
     culling.record(pass, FIRST.length + SECOND.length);
     pass.end();
     encoder.submit();
-    const [culled, draws] = await Promise.all([culling.culled.read(), culling.draws.read()]);
-    return Array.from({ length: LAYERS }, (_, layer) => {
-      const drawOf = ({ index }: meshPool.Part) => {
-        const at = (layer * meshPool.MOST + index) * RECORD;
-        const [indexCount, count, , , first] = draws.slice(at, at + RECORD);
-        expect(indexCount).toBe(36);
-        expect(first! >>> ENTRY_BITS).toBe(count ? index : 0);
-        const start = first! & 0xffffff;
-        return culled.slice(start, start + count!);
-      };
-      return [box, pair].map((model) => model.parts.map(drawOf));
-    });
+    const [visible, found] = await Promise.all([culling.visible.read(), spans.read()]);
+    return Array.from({ length: LISTS }, (_, list) =>
+      Array.from({ length: GROUPS }, (__, group) => {
+        const { x, y } = found[list * GROUPS + group]!;
+        return visible.slice(x, x + y);
+      }),
+    );
   };
 
-  const listsOf = (layer: number) => {
-    const rows = [FIRST, SECOND].map((each) => each.filter(SEEN[layer]!));
-    return [[rows[0]], [rows[1], rows[1]]];
-  };
-  for (let i = 0; i < 2; i++) {
-    expect(await frame()).toEqual([listsOf(0), [[[]], [[], []]], listsOf(2)]);
-  }
+  const listOf = (list: number) =>
+    [FIRST, [], SECOND].map((rows: number[]) => rows.filter(SEEN[list]!));
+  for (let i = 0; i < 2; i++) expect(await frame()).toEqual([listOf(0), [[], [], []], listOf(2)]);
   skipped = -1;
-  expect(await frame()).toEqual([listsOf(0), listsOf(1), listsOf(2)]);
+  expect(await frame()).toEqual([listOf(0), listOf(1), listOf(2)]);
   root.destroy();
 });

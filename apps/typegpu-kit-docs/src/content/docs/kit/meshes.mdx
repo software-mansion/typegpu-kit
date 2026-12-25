@@ -227,9 +227,104 @@ Node and dawn.node need a decoder too. Pass it through scene options as in [Test
 
 </Deep>
 
+<Deep title="A surface of your own (`surface`)" id="a-surface-of-your-own" tag="customizing">
+
+`pool.add(item, { surface })` replaces what an item's triangles show, for every kind and pass that draws them: a traced ball, lace, ground with depth. [Impostors](/kit/impostors/) are written this way. This ball costs two triangles, shades and casts as a round one, and stands in for a sphere from 40 metres on:
+
+```ts twoslash
+import { cameras, meshPool, shading } from '@typegpu/kit';
+import { meshes } from '@typegpu/kit/geometry';
+import { std } from 'typegpu';
+declare const pool: meshPool.MeshPool, ball: meshPool.Model;
+// ---cut---
+const traced: meshPool.Surface = {
+  // Turns the plane to the camera, a shadow's camera included
+  deform: (vertex) => {
+    'use gpu';
+    const eye = cameras.current.$;
+    const card = meshes.Vertex(vertex);
+    card.position = eye.right * vertex.position.x - eye.up * vertex.position.z;
+    return card;
+  },
+  show: (point, where, base) => {
+    'use gpu';
+    const radius = where.scale.x * 0.5;
+    const across = (point.position - where.position) / radius;
+    const left = 1 - std.dot(across, across);
+    const shown = shading.Point(point);
+    shown.normal = std.normalize(across + point.view * std.sqrt(std.max(left, 0)));
+    shown.position = where.position + shown.normal * radius;
+    return shading.Shaded({ point: shown, material: base, coverage: std.step(0, left) });
+  },
+};
+
+pool.lod(ball, pool.add(meshes.plane(), { surface: traced }), { from: 40 });
+```
+
+<Rules>
+
+- **`deform`** moves a vertex in object space, in place of the kind's, given the instance's transform and its `row`. The point's `uv` is the one it returns, so it can hold two numbers of yours.
+- **`show`** returns the point, its material and how much of the pixel it covers. Colour shades that point at the mesh's own depth; shadows write the point's. `base` is the look of the row and mesh, and the kind's `material` then runs on the result.
+- **Coverage** With multisampling, coverage picks a share of the samples; without it, pixels below half drop. Say `solid: true` when `show` always covers the pixel, so depth can hide it before it runs.
+- **Bindings** `group` binds a group of yours where the item's textures would go. Fill anything else `show` reads through the renderer's `pipe`.
+- **Bounds** Culling reads the item's box. When a kernel of yours finds a better one, it calls `pool.enclose(mesh.index, low, high)`.
+
+</Rules>
+
+</Deep>
+
 <Deep title="In your own shaders" id="in-your-own-shaders" tag="shaders">
 
-Shaders built from `root.pipe(pool.inject())` call `meshPool.vertexAt(i)`, which decodes a pool vertex into the geometry vertex type; bind `pool.indices` and draw a mesh range.
+Shaders built from `root.pipe(pool.inject())` call `meshPool.vertexAt(i)`, which decodes a pool vertex into the geometry vertex type; bind `pool.indices` and draw a mesh range. This [drawing](/kit/passes/#drawings) shows a table's rows that the camera sees, without instances:
+
+```ts twoslash
+import { cameras, lists, meshPool, passes, table, type Frame } from '@typegpu/kit';
+import { d, tgpu, type TgpuRoot } from 'typegpu';
+declare const root: TgpuRoot, frame: Frame, scene: passes.Description, view: cameras.OrbitCamera;
+declare const pool: meshPool.MeshPool, boulder: meshPool.Model;
+// ---cut---
+const Rock = table.define('Rock', { host: { position: d.vec3f, size: d.f32 } });
+const rocks = table.create(root, Rock, { capacity: 4096 });
+const [mesh] = boulder.meshes;
+
+const alive = (i: number) => {
+  'use gpu';
+  const sees = cameras.sees(cameras.current.$, rocks.gpu.position(i), rocks.gpu.size(i));
+  return rocks.gpu.alive(i) && sees;
+};
+const seen = lists.create(root, {
+  ...rocks.live(),
+  alive: tgpu.fn(alive).pipe(view.inject()),
+  draws: [mesh],
+});
+
+const Corner = d.struct({ position: d.vec4f, normal: d.vec3f });
+const drawn = scene.add({
+  Vertex: Corner,
+  indices: pool.indices,
+  inject: () => pool.inject(),
+  at: (vertexIndex, instanceIndex) => {
+    'use gpu';
+    const row = seen.slot(0, instanceIndex);
+    const vertex = meshPool.vertexAt(vertexIndex);
+    const world = vertex.position * rocks.gpu.size(row) + rocks.gpu.position(row);
+    return Corner({ position: cameras.toClip(world), normal: vertex.normal });
+  },
+  pixelOf: (corner) => {
+    'use gpu';
+    return d.vec4f(corner.normal * 0.5 + 0.5, 1);
+  },
+  draw: (pass) => seen.draw(pass, 0),
+});
+
+rocks.flush();
+const compute = frame.encoder.beginComputePass();
+seen.compact(compute);
+compute.end();
+scene.record(frame, drawn);
+```
+
+The [open roads](/examples/open-roads/) town draws its pool this way.
 
 <Rules>
 
@@ -257,30 +352,24 @@ Shaders built from `root.pipe(pool.inject())` call `meshPool.vertexAt(i)`, which
 
 A bake throws given both `encoder` and `pass`, or a buffer too small for its counts. `concat` throws for differing schemas or topologies, `attach` for a field the vertex has.
 
-| Message                                                          | Thrown by                                                                                                    |
-| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `The mesh pool is full (64 meshes).`                             | `add`, past the pool's `capacity`                                                                            |
-| `The mesh pool has room for 120 vertices and 400 indices. …`     | `add`, for a shape or a model that doesn't fit                                                               |
-| `A mesh pool holds triangle lists, got line-list.`               | `add` and `refill`, for a shape of another topology                                                          |
-| `A triangle list needs indices in multiples of three, got 5.`    | `add` and `refill`, for a shape whose index count isn't a multiple of three                                  |
-| `Mesh 3 has room for 24 vertices and 36 indices. …`              | `refill`, for a shape larger than the one the mesh was added as                                              |
-| `Mesh 3 came from a model. …`                                    | `refill`, for a mesh that `add` made from a model                                                            |
-| `This encoder already bakes mesh 3. …`                           | `refill`, for a mesh added or refilled earlier in the same encoder                                           |
-| `The mesh pool has been destroyed.`                              | `refill`, after `destroy()`                                                                                  |
-| `The mesh belongs to another pool.`                              | `refill` and `source`                                                                                        |
-| `Mesh 2 of the model has …`                                      | `add`, for a model whose arrays don't agree, naming the count that is off                                    |
-| `Mesh 2 of the model supplies extra 'tint' as Int32Array. …`     | `add`, for an extra in another array than its type reads                                                     |
-| `Mesh 2 of the model reads uv set 1 in its emission texture…`    | `add`, for a texture reading `uvs1` that the mesh lacks or the pool doesn't keep                             |
-| ``This platform lacks `createImageBitmap`. …``                   | `add`, for a model with encoded images on a runtime without it, given no `decode`                            |
-| `The mesh pool was destroyed before its images were …`           | `ready`, rejected                                                                                            |
-| `The mesh pool has no skinned model. …`                          | a pipeline that reads joints, such as a posed kind's renderer, compiled before the pool held a skinned model |
-| `The pipeline is missing a fill for the mesh pool's vertices. …` | a pipeline that calls `vertexAt` without `root.pipe(pool.inject())`                                          |
+| Message                                                               | Thrown by                                                                                |
+| --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `A mesh pool holds 256 meshes at most.`                               | `add`, past the 256th mesh                                                               |
+| `The models of a mesh pool draw 256 parts at most, over every level.` | `add`, `group` and `lod`                                                                 |
+| `A model has 4 levels of detail at most.`                             | `lod`                                                                                    |
+| `A pipeline already reads this mesh pool, which has …`                | `add` after the first pipeline compiled, without `room`                                  |
+| `A mesh pool holds triangle lists, got line-list.`                    | `add`, for a shape of another topology                                                   |
+| `Mesh 2 of the model has …`                                           | `add`, for a model whose arrays don't agree, naming the count that is off                |
+| ``This platform lacks `createImageBitmap`. …``                        | `add`, for a model with encoded images on a runtime without it, given no `decode`        |
+| `The mesh pool was destroyed before its images were …`                | `ready`, rejected                                                                        |
+| ``The mesh pool has no model with joints for `skinned` to move.``     | a pipeline that calls `poses.skinned`, compiled before the pool held a model with joints |
+| `The pipeline is missing a fill for the mesh pool's vertices. …`      | a pipeline that calls `vertexAt` without `root.pipe(pool.inject())`                      |
 
 </Deep>
 
 <Deep title="Limits" tag="limits">
 
-- The pool's size is fixed at creation, and a material's textures share one sampler.
+- A material's textures share one sampler.
 - Indices use `u32` because WGSL has no 16-bit storage. UVs use half floats, precise to 1/2048 below 1 and 1/16 between 64 and 128, so large tiled UV values can drift.
 - Normal maps use per-pixel screen-space derivatives without tangents. Maps baked with MikkTSpace tangents can differ near UV seams or stretched coordinates.
 

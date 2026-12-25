@@ -173,9 +173,9 @@ export function createHorses(root: TgpuRoot, pool: MeshPool, options: HorsesOpti
         scale: horse.scale,
       });
     },
-    pose: (horse) => {
+    deform: (vertex, horse, i) => {
       'use gpu';
-      return herd.horses.$[horse.member].pose;
+      return poses.skinned(i, vertex, herd.horses.$[horse.member].pose);
     },
     bounds: (horse) => {
       'use gpu';
@@ -183,20 +183,6 @@ export function createHorses(root: TgpuRoot, pool: MeshPool, options: HorsesOpti
         center: herd.drawnAt(horse.member) + d.vec3f(0, BODY_HEIGHT, 0) * horse.scale,
         radius: BODY_RADIUS * horse.scale.x,
       });
-    },
-    distance: (horse, metres) => {
-      'use gpu';
-      if (selectedOf(horse.member)) return 0;
-      return metres + SWAP_METRES - herd.controls.$.handOff;
-    },
-    phase: (horse) => {
-      'use gpu';
-      const cycle = herd.horses.$[horse.member].phase;
-      return std.select(
-        CARD_GALLOP + (d.u32(cycle * CARD_WALK) % CARD_WALK),
-        d.u32(cycle * CARD_GALLOP) % CARD_GALLOP,
-        herd.gaits.gpu.state(horse.member) === herd.gaits.definition.galloping,
-      );
     },
     material: (pixel, base) => {
       'use gpu';
@@ -219,6 +205,23 @@ export function createHorses(root: TgpuRoot, pool: MeshPool, options: HorsesOpti
       return lit;
     },
   });
+  /** Moves the hand-off to the cards by the slider, and keeps the selected horses skinned. */
+  const distanceOf = (row: number, metres: number) => {
+    'use gpu';
+    if (selectedOf(Horse.member(row))) return 0;
+    return metres + SWAP_METRES - herd.controls.$.handOff;
+  };
+  /** The captured stride a card shows, a gallop's or a walk's. */
+  const strideOf = (row: number) => {
+    'use gpu';
+    const member = Horse.member(row);
+    const cycle = herd.horses.$[member].phase;
+    return std.select(
+      CARD_GALLOP + (d.u32(cycle * CARD_WALK) % CARD_WALK),
+      d.u32(cycle * CARD_GALLOP) % CARD_GALLOP,
+      herd.gaits.gpu.state(member) === herd.gaits.definition.galloping,
+    );
+  };
   const atlas = impostors.create(root, pool, [{ model: body, pose: posed.captured }], {
     views: ATLAS_VIEWS,
     size: ATLAS_TEXELS,
@@ -268,7 +271,8 @@ export function createHorses(root: TgpuRoot, pool: MeshPool, options: HorsesOpti
     renderer: horses
       .renderer({ cull: true, eye: view })
       .pipe(posed.poses.inject())
-      .pipe(impostors.sampled('nearest')),
+      .pipe(impostors.sampled('nearest'))
+      .pipe((cfg) => cfg.with(instances.distance, distanceOf).with(impostors.phase, strideOf)),
     populate,
     /** Shows which horses are cards. */
     tint: (show: boolean) => tinted.write(show ? d.vec3f(...TINT) : d.vec3f(1)),

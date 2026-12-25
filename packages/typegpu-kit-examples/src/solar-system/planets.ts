@@ -292,7 +292,7 @@ export function createPlanets(root: TgpuRoot, view: OrbitCamera, size: SizeSourc
 
   const capacity = BODIES + SATURN_RINGS.length;
   const faceted = instances.create(root, pool, { kind: Faceted, capacity });
-  const renderer = faceted.renderer({ shade: sunlit }).pipe(inject);
+  const renderer = faceted.renderer().pipe((cfg) => inject(cfg).with(instances.shade, sunlit));
 
   const time = root.createUniform(d.f32);
   const orbits = root.createReadonly(d.arrayOf(Circuit, BODIES), [

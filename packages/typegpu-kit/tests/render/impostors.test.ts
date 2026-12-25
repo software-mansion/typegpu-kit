@@ -50,7 +50,9 @@ describe('impostors', () => {
   });
 
   it('free what they own when destroyed', () => {
-    const { root, log, pool, box } = scene();
+    const { root, log } = recordingRoot();
+    const pool = meshPool.create(root, { room: { vertices: 4, indices: 6 } });
+    const box = pool.add(meshes.box());
     void pool.indices;
     const before = log.alive();
     const atlas = impostors.create(root, pool, box, { size: 16 });

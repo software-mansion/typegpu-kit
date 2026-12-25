@@ -93,11 +93,8 @@ describe('meshPool', () => {
     const { root, log, bytes } = recordingRoot();
     const pool = meshPool.create(root);
     pool.add(meshes.box());
-    const model = pool.add({
-      meshes: [quad(), quad({ color: [1, 0.5, 0, 0.25], roughness: 0.5, metallic: 0 })],
-      images: [],
-    });
-    const mesh = model.meshes[1]!;
+    const second = quad({ color: [1, 0.5, 0, 0.25], roughness: 0.5, metallic: 0 });
+    const mesh = pool.add({ meshes: [quad(), second], images: [] }).meshes[1]!;
     expect(mesh.material).toEqual({
       color: [1, 0.5, 0],
       roughness: 0.5,
@@ -106,6 +103,9 @@ describe('meshPool', () => {
       opacity: 0.25,
     });
     const box = log.writes.find((write) => write.size === 24 && write.offset === 2 * 24);
+    // A mesh of the same arrays, such as one in another colour, shares their vertices
+    const again = pool.add({ meshes: [{ ...second, material: quad().material }], images: [] });
+    expect(again.meshes[0]).toMatchObject({ index: 3, baseVertex: mesh.baseVertex });
     void pool.indices;
     // No pipeline but the box's: the arrays are written as they are, normals and uvs packed
     expect(log.pipelines).toBe(1);
@@ -148,7 +148,7 @@ describe('meshPool', () => {
     // The plain quad gives none, so only the second writes them
     const before = log.writes.length;
     void pool.indices;
-    expect(log.writes.length - before).toBe(3 * 3 + 1);
+    expect(log.writes.length - before).toBe(2 * 3 + 1);
     const written = log.writes.at(-1)!;
     // A vec3f, an f32 beside it and a u32 take 20 bytes, laid 32 apart.
     expect(written.offset).toBe(extra!.baseVertex * 32);

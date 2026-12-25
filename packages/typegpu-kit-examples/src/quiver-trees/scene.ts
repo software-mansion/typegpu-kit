@@ -17,7 +17,7 @@ import { meshes } from '@typegpu/kit/geometry';
 import { d, type TgpuRoot } from 'typegpu';
 import type { Picture } from '../contract.ts';
 import type { Settings } from '../settings.ts';
-import { createGround, Ground } from './ground.ts';
+import { createGround, gravelly } from './ground.ts';
 import { CLEARING, MODELS, plant, RADIUS, type ModelName } from './plain.ts';
 
 const SAMPLES = 4;
@@ -99,10 +99,13 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     .beneath(light.inject());
 
   const pool = meshPool.create(root);
-  const plain = pool.add(meshes.plane({ width: GROUND_SIDE, depth: GROUND_SIDE }));
+  const plane = meshes.plane({ width: GROUND_SIDE, depth: GROUND_SIDE });
+  const plain = pool.add(plane, { surface: gravelly });
   const models = MODELS.map((name) => pool.add(options.models[name]));
   // Wait for model textures before capturing them
   await Promise.all(models.map((model) => model.ready));
+  // The same meshes without a card in the distance, to compare
+  const bare = models.map((model) => pool.group([model]));
   const atlases = models.map((model, i) => {
     const size = CARD_TEXELS[MODELS[i]];
     const atlas = impostors.create(root, pool, model, {
@@ -119,11 +122,14 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   capturing.submit();
 
   const gravel = createGround(root, options.ground);
-  const groundSet = instances.create(root, pool, { kind: Ground, capacity: 1 });
+  const groundSet = instances.create(root, pool, { capacity: 1 });
   groundSet.add(plain, materials.matte(d.vec3f(1)));
   const things = instances.create(root, pool, { capacity: count });
+  const bareThings = instances.create(root, pool, { capacity: count });
   for (const { model, position, rotation, scale, shade } of plant(count)) {
-    things.add(models[model], { position, rotation, scale, color: [shade, shade, shade] });
+    const placed = { position, rotation, scale, color: [shade, shade, shade] };
+    things.add(models[model], placed);
+    bareThings.add(bare[model], placed);
   }
 
   // The ground casts no shadow, and nothing below it receives one
@@ -138,7 +144,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   const distant = things.renderer({ cull: true, eye: view, prepass: true });
   const readAs = (sampling: impostors.Sampling) => lit(distant.pipe(impostors.sampled(sampling)));
 
-  const meshesOnly = lit(things.renderer({ cull: true, lods: false }));
+  const meshesOnly = lit(bareThings.renderer({ cull: true }));
 
   const glow = bloom.create(root, { source: screen.hdr });
   const final = finish.create(root, {
@@ -191,7 +197,8 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     },
 
     destroy() {
-      for (const made of [screen, light, pool, gravel, ...atlases, groundSet, things, glow]) {
+      const sets = [groundSet, things, bareThings];
+      for (const made of [screen, light, pool, gravel, ...atlases, ...sets, glow]) {
         made.destroy();
       }
     },

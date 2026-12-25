@@ -224,14 +224,8 @@ it('captures every pose phase beyond the bound mesh’s box, preserving each and
   compute.end();
   atlas.record(encoder);
   encoder.submit();
-  const Captured = instances.define('Captured', {
-    host: { shown: d.u32 },
-    phase: (row) => {
-      'use gpu';
-      return row.shown;
-    },
-  });
-  const solid = instances.create(root, pool, { kind: instances.Posed, capacity: 1 });
+  const Captured = instances.define('Captured', { host: { shown: d.u32 } });
+  const solid = instances.create(root, pool, { kind: poses.Posed, capacity: 1 });
   const body = solid.add(model, { pose });
   const cards = instances.create(root, pool, { kind: Captured, capacity: 1 });
   const card = cards.add(atlas.model);
@@ -248,7 +242,11 @@ it('captures every pose phase beyond the bound mesh’s box, preserving each and
   const into = described(root, view);
   const asMesh = into.into.add(solid.renderer().pipe(light.inject()).pipe(figures.inject()));
   const asCard = into.into.add(
-    cards.renderer().pipe(light.inject()).pipe(impostors.sampled('nearest')),
+    cards
+      .renderer()
+      .pipe(light.inject())
+      .pipe(impostors.sampled('nearest'))
+      .pipe((cfg) => cfg.with(impostors.phase, Captured.shown)),
   );
   expect(atlas.phases).toBe(posed.length);
   for (const [phase, current] of posed.entries()) {

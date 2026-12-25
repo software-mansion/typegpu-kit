@@ -119,7 +119,7 @@ export async function createScene(
   const plane = pool.add(meshes.plane({ width: ROOM.side * 2, depth: ROOM.depth }));
   const block = pool.add(meshes.box());
 
-  const people = instances.create(root, pool, { kind: instances.Posed, capacity: 2 });
+  const people = instances.create(root, pool, { kind: poses.Posed, capacity: 2 });
   // Nothing seen lies behind the walls or the doorways, so they stay out of the shadow maps
   const room = instances.create(root, pool, { capacity: 4 + DOORS.length });
 

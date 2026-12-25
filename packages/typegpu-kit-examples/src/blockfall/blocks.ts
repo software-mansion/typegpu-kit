@@ -144,7 +144,9 @@ const Block = instances.define('Block', {
     const cleared = flashed(block.clearedAt);
 
     // Divide world displacement by scale because deformation uses local block units
-    return vertex.position * (1 - cleared * cleared) + (at - block.position) / block.scale;
+    const slid = meshes.Vertex(vertex);
+    slid.position = vertex.position * (1 - cleared * cleared) + (at - block.position) / block.scale;
+    return slid;
   },
 
   carry: (vertexIndex) => {
