@@ -36,6 +36,7 @@ import {
   type Stage as AnyStage,
 } from './hosting.ts';
 import { asError } from './owned.ts';
+import { join } from './scope.ts';
 import type { ColorFormat, FixedSize, Surface as Base } from './targets.ts';
 
 export type { CreateScene, Scene } from './hosting.ts';
@@ -223,12 +224,14 @@ export function surface(
 
   let paused = options.paused ?? false;
   const destroy = () => {
+    leave();
     observer.disconnect();
     if (configured.get(canvas) !== destroy) return;
     configured.delete(canvas);
     context.unconfigure();
   };
   configured.set(canvas, destroy);
+  const leave = join(root, { destroy });
 
   return {
     context,

@@ -6,12 +6,11 @@ import {
   lighting,
   meshPool,
   passes,
-  pipelines,
   targets,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
-import type { TgpuRoot } from 'typegpu';
 import type { Model } from '../models.ts';
 import type { Settings } from '../settings.ts';
 import { createHorde, type ModelName } from './horde.ts';
@@ -39,7 +38,7 @@ export interface SceneOptions {
  * low moon and between braziers. The view starts over the yard, looking
  * from one gate to the opposite one.
  */
-export async function createScene(root: TgpuRoot, surface: Surface, options: SceneOptions) {
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
   const { models, count = 300 } = options;
   const radius = Math.sqrt(count) * SPREAD;
 
@@ -107,7 +106,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     settings: { exposure: 1.3, glowIntensity: 0.12, vignette: 0.3 },
   });
 
-  await pipelines.compile([light, scene, skeletons, fire, glow, final]);
+  await root.compile();
 
   const values = {
     /** Horde time multiplier relative to page time. */
@@ -138,10 +137,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       scene.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      for (const made of [screen, pool, yard, light, skeletons, fire, glow]) made.destroy();
     },
   };
 }

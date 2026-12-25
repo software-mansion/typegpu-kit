@@ -8,17 +8,17 @@ import {
   lighting,
   meshPool,
   passes,
-  pipelines,
   shading,
   skies,
   taa,
   targets,
   tone,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import type { Inject } from '@typegpu/kit/inject';
-import { d, std, tgpu, type TgpuRoot } from 'typegpu';
+import { d, std, tgpu } from 'typegpu';
 import type { Picture } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createAir } from './air.ts';
@@ -119,7 +119,7 @@ export interface SceneOptions {
  * light and shadow live. The sky's light, the sun's bounce and the lamps' light come baked on the
  * model's second uv set, and settings turn the baked daylight, the occlusion and the lamps off.
  */
-export async function createScene(root: TgpuRoot, surface: Surface, options: SceneOptions) {
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
   const values = {
     /** Lights the room by the daylight baked on its second uv set, or by the live sky. */
     gi: true,
@@ -221,10 +221,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     settings: LOOK,
   });
 
-  await Promise.all([
-    model.ready,
-    pipelines.compile([light, aa, scene, dust, glow, final], options),
-  ]);
+  await Promise.all([model.ready, root.compile(options)]);
 
   const settings: Settings<typeof values> = {
     values,
@@ -261,12 +258,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       aa.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      for (const made of [screen, pool, room, light, dayMap, lampMap, aa, dust, glow]) {
-        made.destroy();
-      }
     },
   };
 }

@@ -321,7 +321,6 @@ export function createPeople(root: TgpuRoot, options: PeopleOptions) {
   };
 
   return {
-    initAsync: () => figures.initAsync(),
     animate: figures.animate,
     ready: Promise.all(Object.values(bodies).map((body) => body.ready)),
     renderer: people.renderer().pipe(figures.inject()),
@@ -339,12 +338,6 @@ export function createPeople(root: TgpuRoot, options: PeopleOptions) {
         fade: WAVE_IN,
       });
       person.waving = now + wave.duration;
-    },
-
-    destroy() {
-      figures.destroy();
-      people.destroy();
-      pool.destroy();
     },
   };
 }

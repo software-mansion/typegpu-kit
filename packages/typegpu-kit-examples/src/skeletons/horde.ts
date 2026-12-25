@@ -3,7 +3,6 @@ import {
   clips,
   instances,
   machines,
-  pipelines,
   rows,
   skins,
   type MeshPool,
@@ -443,8 +442,6 @@ export function createHorde(root: TgpuRoot, pool: MeshPool, options: HordeOption
     members,
     Doing,
 
-    initAsync: () => pipelines.compile([figures, cells, acting, marching]),
-
     /**
      * Takes `steps` fixed steps of the machine, then figures and moves the skeletons at `time`. The
      * steps start clips at `time` too.
@@ -455,13 +452,6 @@ export function createHorde(root: TgpuRoot, pool: MeshPool, options: HordeOption
       for (let s = 0; s < steps; s++) acting.dispatch(pass);
       figures.animate(pass, time);
       marching.dispatch(pass);
-    },
-
-    destroy() {
-      horde.destroy();
-      figures.destroy();
-      cells.destroy();
-      members.destroy();
     },
   };
 }

@@ -1,5 +1,5 @@
-import { clock, pipelines, targets, type Frame, type Surface, bloom, finish } from '@typegpu/kit';
-import { d, type TgpuRoot } from 'typegpu';
+import { clock, targets, bloom, finish, type Frame, type Scope, type Surface } from '@typegpu/kit';
+import { d } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createAgents } from './agents.ts';
@@ -24,7 +24,7 @@ export interface SceneOptions {
 }
 
 /** A Physarum slime mould whose agents follow and lay a trail, fed by oats a tap drops. */
-export async function createScene(root: TgpuRoot, surface: Surface, options: SceneOptions = {}) {
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions = {}) {
   const { count = 400_000, grid = 2048 } = options;
   const values = {
     count,
@@ -72,7 +72,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     glow,
     settings: { glowIntensity: GLOW, vignette: 0.3 },
   });
-  await pipelines.compile([agar, oats, trail, agents, veins, glow, final]);
+  await root.compile();
 
   let scattering = true;
   /** Growth start time, in simulated seconds. */
@@ -157,10 +157,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
 
       glow.record(frame);
       final.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      for (const made of [screen, oats, trail, agents, glow]) made.destroy();
     },
   };
 }

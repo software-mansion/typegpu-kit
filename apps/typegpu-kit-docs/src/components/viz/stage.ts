@@ -87,10 +87,13 @@ export function litStage(root: TgpuRoot, surface: Surface, options: LitStageOpti
     /** The HDR picture the passes draw, which the finish reads. */
     hdr,
 
-    /** Passes through the stage's camera, lit by `light`. A new lighting needs new passes. */
-    lit(light: Injectable) {
+    /**
+     * Passes through the stage's camera, lit by `light`. A new lighting needs new passes, made from
+     * `from` so they end with it. Default the stage's root.
+     */
+    lit(light: Injectable, from = root) {
       return passes
-        .create(root, {
+        .create(from, {
           color: screen.color,
           depth: screen.depth,
           camera: view,
@@ -108,11 +111,6 @@ export function litStage(root: TgpuRoot, surface: Surface, options: LitStageOpti
       });
       final.draw(pass);
       pass.end();
-    },
-
-    destroy() {
-      screen.destroy();
-      glow?.destroy();
     },
   };
 }

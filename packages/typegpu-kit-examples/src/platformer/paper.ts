@@ -1,11 +1,4 @@
-import {
-  passes,
-  pipelines,
-  targets,
-  type Frame,
-  type Produces,
-  type SizeSource,
-} from '@typegpu/kit';
+import { passes, targets, type Frame, type Produces, type SizeSource } from '@typegpu/kit';
 import { memo } from '@typegpu/kit/memo';
 import { d, std, tgpu, type TgpuRoot, type TgpuTexture } from 'typegpu';
 import { CARDS, cardOf } from './sprites.ts';
@@ -203,16 +196,10 @@ export function createPaper(root: TgpuRoot, options: { art: Produces<Picture>; s
   return {
     /** Add it to the pass that prints the paper, after `record` in each frame. */
     drawing,
-    initAsync: () => pipelines.compile(blurs),
 
     /** Blurs the shadow masks from the art drawn this frame. */
     record(frame: Frame) {
       for (const pass of blurs) pass.record(frame);
-    },
-
-    destroy() {
-      across.destroy();
-      down.destroy();
     },
   };
 }

@@ -3,14 +3,14 @@ import {
   clock,
   readback,
   passes,
-  pipelines,
   targets,
-  type Frame,
-  type Surface,
   bloom,
   finish,
+  type Frame,
+  type Scope,
+  type Surface,
 } from '@typegpu/kit';
-import { d, std, type TgpuRoot } from 'typegpu';
+import { d, std } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createCells, HEIGHT, WIDTH } from './cells.ts';
@@ -52,7 +52,7 @@ const reinhard = (color: d.v3f) => {
 };
 
 /** Sand, water, lava, wood and crystal stepped cell by cell, lit through a radiance field. */
-export async function createScene(root: TgpuRoot, surface: Surface) {
+export async function createScene(root: Scope, surface: Surface) {
   const values = {
     paint: 'sand' as Paint,
     /** Brush radius in cells. */
@@ -178,19 +178,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     },
   };
 
-  await pipelines.compile([
-    cells,
-    cave,
-    embers,
-    rules,
-    emission,
-    densities,
-    light,
-    scene,
-    glow,
-    final,
-    diagnostic,
-  ]);
+  await root.compile();
 
   const warm = root.createCommandEncoder();
   cave.record(warm);
@@ -260,23 +248,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
 
       const output = values.view === 'cave' ? final : diagnostic;
       output.record(frame, surface.view(frame), { viewport });
-    },
-
-    destroy() {
-      for (const made of [
-        counts,
-        cells,
-        cave,
-        embers,
-        rules,
-        glows,
-        densities,
-        light,
-        screen,
-        glow,
-      ]) {
-        made.destroy();
-      }
     },
   };
 }

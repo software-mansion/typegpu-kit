@@ -1472,7 +1472,7 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
     const handles = new Map<string, Handle>();
     for (const { name, declared: signature } of factories) {
       for (const { name: handle, type } of resultsOf(module, signature)) {
-        // Callable ones too, such as an owner, by their members
+        // Callable ones too, such as a drawing, by their members
         const object = parts(type).some((part) => (part.flags & ts.TypeFlags.Object) !== 0);
         if (!handle || !object) continue;
 
@@ -1598,7 +1598,11 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
           isRoot(checker.getTypeOfSymbol(each)),
         );
         creates ||= rooted;
-        if (rooted && declaration) nested.add(declaration.getSourceFile().fileName);
+        // A function that returns only a cleanup, such as `join`, registers with what the root
+        // belongs to and makes nothing of its own
+        const result = signature?.getReturnType();
+        const cleanup = !!result?.getCallSignatures().length && !result.getProperties().length;
+        if (rooted && declaration && !cleanup) nested.add(declaration.getSourceFile().fileName);
       }
 
       ts.forEachChild(node, read);

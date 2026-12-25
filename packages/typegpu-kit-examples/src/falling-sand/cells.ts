@@ -274,9 +274,6 @@ export const gridTexture = (root: TgpuRoot) => {
   return {
     writing: texture.createView(d.textureStorage2d('rgba16float', 'write-only')),
     reading: texture.createView(d.texture2d(d.f32)),
-    destroy() {
-      texture.destroy();
-    },
   };
 };
 
@@ -368,16 +365,10 @@ export function createCells(root: TgpuRoot) {
     kindAt,
     opaqueAt,
     reliefAt,
-    initAsync: () => shaping.initAsync(),
     /** Recomputes relief after cells move. */
     shape(pass: TgpuComputePass) {
       pass.setPipeline(shaping);
       pass.dispatchWorkgroups(GROUPS.x, GROUPS.y);
-    },
-    destroy() {
-      buffer.destroy();
-      materials.buffer.destroy();
-      relief.destroy();
     },
   };
 }

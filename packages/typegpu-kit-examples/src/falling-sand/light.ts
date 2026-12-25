@@ -1,4 +1,3 @@
-import { pipelines } from '@typegpu/kit';
 import { perlin2d } from '@typegpu/noise';
 import * as hrc from '@typegpu/radiance-cascades/holographic';
 import {
@@ -241,16 +240,10 @@ export function createLight(
     shineAt,
     faceAt,
     mediumAt,
-    initAsync: () => pipelines.compile([field, filling]),
     solve(pass: TgpuComputePass) {
       pass.setPipeline(filling);
       pass.dispatchWorkgroups(GROUPS.x, GROUPS.y);
       field.run({ pass });
-    },
-    destroy() {
-      glow.destroy();
-      thickness.destroy();
-      field.destroy();
     },
   };
 }

@@ -152,9 +152,5 @@ export function createLake(root: TgpuRoot, { view, light, size, time, noise }: L
     record(frame: Frame) {
       reflection.record(frame);
     },
-    initAsync: () => reflection.initAsync(),
-    destroy() {
-      mirror.destroy();
-    },
   };
 }

@@ -137,9 +137,6 @@ export function createScenery(
   }
   return {
     ready: Promise.all([...loaded.values()].map((model) => model.ready)),
-    destroy() {
-      things.destroy();
-    },
     renderer: things.renderer({ cull: true }),
   };
 }

@@ -1,4 +1,4 @@
-import { frames } from '@typegpu/kit';
+import { frames, scope } from '@typegpu/kit';
 import type { CreateScene, Scene } from '@typegpu/kit/hosting';
 import { offscreenSurface, recordingRoot } from '@typegpu/kit/testing';
 import { describe, expect, it } from 'vitest';
@@ -25,7 +25,8 @@ describe.each(Object.entries(scenes))('%s', (_path, { createScene, load }) => {
     const options = await load?.(fromDisk);
     const { root, log } = recordingRoot({ features: ['indirect-first-instance'] });
     const surface = offscreenSurface(root, { width: 64, height: 40, format: 'bgra8unorm' });
-    const scene = await createScene(root, surface, options);
+    const its = scope(root);
+    const scene = await createScene(its, surface, options);
     const loop = frames.create(root, scene.frame);
     log.events.length = 0;
 
@@ -38,6 +39,8 @@ describe.each(Object.entries(scenes))('%s', (_path, { createScene, load }) => {
 
     loop.destroy();
     scene.destroy?.();
+    its.destroy();
+    expect(log.alive({ uniforms: false })).toEqual(['[Texture "offscreen surface"]']);
   });
 });
 

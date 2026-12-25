@@ -4,7 +4,6 @@ import {
   Particle,
   particles,
   passes,
-  pipelines,
   readback,
   rows,
   table,
@@ -193,7 +192,6 @@ export function createFood(root: TgpuRoot, options: FoodOptions) {
 
     crumbs: crumbs.drawing,
     capture: counted.capture,
-    initAsync: () => pipelines.compile([live, crumbs, crumble]),
 
     pellets: drawing,
 
@@ -235,15 +233,6 @@ export function createFood(root: TgpuRoot, options: FoodOptions) {
     compact(pass: TgpuComputePass, ahead: number) {
       live.compact(pass);
       crumbs.compact(pass, ahead);
-    },
-
-    destroy() {
-      pellets.destroy();
-      live.destroy();
-      crumbs.destroy();
-      counters.destroy();
-      seenBuffer.destroy();
-      counted.destroy();
     },
   };
 }

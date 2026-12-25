@@ -9,16 +9,15 @@ import {
   meshPool,
   passes,
   picker,
-  pipelines,
   readback,
   skies,
   targets,
   tone,
   type Baked,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
-import type { TgpuRoot } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Model } from '../models.ts';
 import type { Settings } from '../settings.ts';
@@ -133,7 +132,7 @@ const herdTarget = (around: number, out: Vec3): Vec3 => {
  * Runs a galloping herd around a valley. Uses skins near the camera, cards farther away and GPU
  * panic propagation between neighbours.
  */
-export async function createScene(root: TgpuRoot, surface: Surface, options: SceneOptions) {
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
   const { horse, count = 4096, random } = options;
   const values = {
     count,
@@ -230,7 +229,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   const pointer = { x: 0.5, y: 0.5, over: false, movedAt: -LONG_AGO_SECONDS };
   /** Where this frame picks for a click. */
   let pressed: [number, number] | undefined;
-  const clicks = coroutines.create();
+  const clicks = root.add(coroutines.create());
   /** What the herd fears, written each frame. */
   const threats = {
     pointer: [0, 0, 0] as Vec3,
@@ -356,14 +355,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     herd.threat.patch(threats);
   };
 
-  await Promise.all([
-    horses.ready,
-    scenery.ready,
-    pipelines.compile(
-      [light, scene, posed.poses, herd, picked, horses, label, dust, glow, final],
-      options,
-    ),
-  ]);
+  await Promise.all([horses.ready, scenery.ready, root.compile(options)]);
 
   const warmup = frames.manual();
   // Advance the herd centre per warm-up chunk so steering follows it
@@ -423,26 +415,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       scene.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      clicks.destroy();
-      for (const made of [
-        following,
-        picked,
-        label,
-        dust,
-        horses,
-        herd,
-        posed.poses,
-        scenery,
-        pool,
-        land,
-        screen,
-        light,
-        glow,
-      ])
-        made.destroy();
     },
   };
 }

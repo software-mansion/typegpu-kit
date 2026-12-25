@@ -99,10 +99,11 @@ Search `docs/` for a word you know from elsewhere, such as skybox or raycast, be
   - Sums and offsets across a workgroup: `workgroup`; `kit/workgroup.md`. An effect you can scrub: `recipes/scrubbed-effects.md`.
 - Running well
   - A loading bar while pipelines compile: `pipelines.compile`; `kit/pipelines/compiling.md`. Too many buffers in a stage: `pipelines.bindingsOf`; `kit/pipelines/bindings-per-stage.md`.
+  - A scene, level or part compiled and freed in one call each: `scope`, the root a host gives a scene; `kit/pipelines/scope.md`.
   - Dynamic resolution, a lower render scale when the GPU is slow: `targets.resolution`; `kit/targets/resolution-scale.md`, `examples/jelly-world/`.
   - GPU time per pass on the page: `gpuDebug` (`@typegpu/kit/debug`), on React Native `GpuDebugPanel`; `kit/gpu-debug.md`. In code: `profiler`; `kit/profiler.md`.
   - Pipelines and late compiles counted: `census` (`@typegpu/kit/debug`); `kit/pipelines/census.md`. Frames and devices recorded for a tool: `observe`, `createRecorder` (`@typegpu/kit/debug/recording`); `kit/gpu-debug/observing-devices.md`.
-  - Last frame's vertices for motion vectors: `history`; `kit/history.md`. A value per key: `memo`. Many resources freed together: `owner`; `concepts/modules/freeing-what-a-scene-made.md`.
+  - Last frame's vertices for motion vectors: `history`; `kit/history.md`. A value per key: `memo`.
   - A shader or scene tested in Vitest without a browser: `@typegpu/kit/testing`; `kit/testing.md`. A missing fill and other errors: `concepts/modules/errors-and-their-causes.md`; `cameras.current` wants `camera: view` or `view.inject()`.
 
 ## Join modules to your own code
@@ -117,7 +118,7 @@ When no option fits, write the function or pass.
 
 ## The shape of a program
 
-A host such as `web.host(createScene, { canvas, options })`, or your own page, owns the root, surface and loop; DOM and input stay there. `createScene(root, surface, options)` makes everything once, compiles it and returns `frame` and `destroy`. Record a frame in this order, leaving out what you lack:
+A host such as `web.host(createScene, { canvas, options })`, or your own page, owns the root, surface and loop; DOM and input stay there. `createScene(root, surface, options)` makes everything once from its `root`, a `Scope`, awaits `root.compile()` and returns `frame`. Record a frame in this order, leaving out what you lack:
 
 ```ts
 frame(frame: Frame) {
@@ -136,14 +137,14 @@ frame(frame: Frame) {
 }
 ```
 
-The loop submits once. Modules take the pass, encoder or frame their methods name and never submit. Compile with one `pipelines.compile([...])` list, and free your textures, non-uniform buffers and modules with one `for (const made of [...]) made.destroy()` loop. Cameras, `finish`, `mipmaps` and `post`, but for `post.picture`, have no `destroy`: leave uniforms, samplers, bind groups and pipelines to the garbage collector.
+The loop submits once. Modules take the pass, encoder or frame their methods name and never submit. The host frees what `root` made: write no compile list and no `destroy`. Give it anything else with `root.add(item)`, and make a part you replace or free early from its own `scope(root)`. With a plain root, use `pipelines.compile([...])` and each module's `destroy`.
 
 ## Structure your program
 
 Split by system into files of 100 to 400 lines, as the examples do.
 
 - `scene.ts` makes the shared pieces, such as the mesh pool, camera, lighting, passes and post-processing, adds each system's drawings and records the frame in order.
-- Give each system, such as roads, lamps, traffic or water, its own file: a factory `create(root, …)` that takes the shared pieces it reads and returns its renderers or drawings, an `update` for the frame, and `destroy` if needed.
+- Give each system, such as roads, lamps, traffic or water, its own file: a factory `create(root, …)` that takes the shared pieces it reads and returns its renderers or drawings, and an `update` for the frame.
 - Keep simulation and game rules free of GPU imports. A system writes instance rows and buffers when its state changes, not every frame.
 - Put things that shade alike in one instance set, with per-object values in its kind's fields.
 - Type a fill that several renderers share as `Inject`: `const fill: Inject = (cfg) => cfg.with(dayTime, timeUniform)`.
@@ -154,7 +155,7 @@ A module others reuse borrows the root, asks for the smallest protocol (`Produce
 
 - Write a kernel over live rows with `rows.each`, and others as `tgpu.computeFn` with `workgroupSize` and a bounds check, not as guarded compute pipelines.
 - Your recording methods read `frame.encoder` on each call.
-- Factories allocate, `pipelines.compile` compiles (thread `compile` through `initAsync(compile)`), frames record.
+- Factories allocate, `root.compile` compiles (in a module, thread `compile` through `initAsync(compile)`), frames record.
 - Pass live textures as `Produces<T>` (`screen.hdr`, `pair.write`, `{ output: tex }`), never functions; hold the target, never its `output` or `view`, which a resize replaces.
 - Take randomness and noise from `@typegpu/noise` (`randf`, `perlin2d`, `perlin3d`); never hand-write a hash.
 - Store per-object values in buffers; captured constants create separate pipelines.

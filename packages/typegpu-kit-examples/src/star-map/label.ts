@@ -273,9 +273,5 @@ export function createLabel(root: TgpuRoot, font: Font) {
       write(time);
       animating = time - state.since < SETTLED;
     },
-
-    destroy() {
-      set.destroy();
-    },
   };
 }

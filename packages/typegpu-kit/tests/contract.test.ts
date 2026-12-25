@@ -20,7 +20,7 @@ const CONTRACT: Record<string, readonly [file: string, ...names: string[]]> = {
   Frame: ['frames.ts', 'Frame'],
   LoopFrame: ['frames.ts', 'LoopFrame'],
   Outcome: ['frames.ts', 'Outcome'],
-  owner: ['owner.ts', 'Owner', 'owner'],
+  scope: ['scope.ts', 'Scope', 'scope'],
   Inject: ['inject.ts', 'Inject'],
   Injectable: ['inject.ts', 'Injectable'],
   byStage: ['inject.ts', 'byStage'],

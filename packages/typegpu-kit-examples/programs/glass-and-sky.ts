@@ -8,14 +8,14 @@ import {
   lighting,
   meshPool,
   passes,
-  pipelines,
   skies,
   targets,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
-import { d, std, tgpu, type TgpuRoot } from 'typegpu';
+import { d, std, tgpu } from 'typegpu';
 
 /** Your own shader as the sky: the kit's daylight, with a warm band at the horizon. */
 const dusk = (direction: d.v3f) => {
@@ -29,7 +29,7 @@ export interface Options {
   readonly hdr?: Uint8Array<ArrayBuffer>;
 }
 
-export async function createScene(root: TgpuRoot, surface: Surface, options: Options = {}) {
+export async function createScene(root: Scope, surface: Surface, options: Options = {}) {
   const view = cameras.orbit(root, { size: surface, target: [0, 0.8, 0], distance: 6, pitch: 0.2 });
   // The sky lights every surface; `blur` softens only the background
   const sky = environment.create(root, { settings: { blur: 0.1 } });
@@ -68,7 +68,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
     source: screen.hdr,
     settings: { vignette: 0.35 },
   });
-  await pipelines.compile([sky, light, scene, final]);
+  await root.compile();
 
   let baked = false;
   return {
@@ -80,10 +80,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
       light.shadow.record(frame);
       scene.record(frame);
       final.record(frame, surface.view(frame));
-    },
-    destroy() {
-      panorama?.destroy();
-      for (const made of [scene, light, sky, solids, glasses, pool, screen]) made.destroy();
     },
   };
 }

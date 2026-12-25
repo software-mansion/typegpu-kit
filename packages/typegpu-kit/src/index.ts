@@ -49,7 +49,7 @@ export {
 export * as machines from './machines.ts';
 export type { AnyDefinition, Definition, Running, State } from './machines.ts';
 
-export { owner, type Cleanup, type Freeable, type Ownable, type Owner } from './owner.ts';
+export { scope, type Cleanup, type Scope } from './scope.ts';
 
 export { memo } from './memo.ts';
 

@@ -1,4 +1,3 @@
-import { pipelines } from '@typegpu/kit';
 import { perlin2d, randf } from '@typegpu/noise';
 import { sdLine, sdRoundedBox2d } from '@typegpu/sdf';
 import { d, std, tgpu, type TgpuCommandEncoder, type TgpuRoot } from 'typegpu';
@@ -428,7 +427,6 @@ export function createCave(root: TgpuRoot, cells: Cells) {
   let resetting = true;
 
   return {
-    initAsync: () => pipelines.compile([outlining, starting, painting]),
     /** Queues a stroke in cell coordinates, with y pointing down. */
     stroke(
       from: readonly [number, number],
@@ -464,9 +462,6 @@ export function createCave(root: TgpuRoot, cells: Cells) {
     reset() {
       resetting = true;
       pending.length = 0;
-    },
-    destroy() {
-      for (const rows of [strokes, prisms, timbers, solid]) rows.buffer.destroy();
     },
   };
 }

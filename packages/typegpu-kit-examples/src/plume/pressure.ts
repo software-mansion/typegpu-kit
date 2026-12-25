@@ -1,4 +1,3 @@
-import { pipelines } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { dispatch, groups, inside, kernel, STEPS, type Vec3 } from './cells.ts';
 
@@ -246,7 +245,6 @@ export function createPressure(root: TgpuRoot, cells: Vec3) {
     pressure: grids[0]!.value,
     rhs: grids[0]!.rhs,
     mask: grids[0]!.mask,
-    initAsync: (compile = pipelines.compile) => compile(Object.values(kernels)),
     updateMasks(pass: TgpuComputePass) {
       for (let k = 0; k + 1 < LEVELS; k++) {
         between(pass, 'coarsen', k, k + 1);
@@ -264,13 +262,6 @@ export function createPressure(root: TgpuRoot, cells: Vec3) {
       for (let k = LEVELS - 2; k >= 0; k--) {
         between(pass, 'prolong', k, k);
         smooth(pass, k, k === 0 ? FINEST : SMOOTHING);
-      }
-    },
-    destroy() {
-      for (const each of grids) {
-        each.value.destroy();
-        each.rhs.destroy();
-        each.mask.destroy();
       }
     },
   };

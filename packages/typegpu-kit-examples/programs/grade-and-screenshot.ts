@@ -6,14 +6,14 @@ import {
   lighting,
   meshPool,
   passes,
-  pipelines,
   targets,
   tone,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
-import { d, std, type TgpuRoot } from 'typegpu';
+import { d, std } from 'typegpu';
 
 const Grade = d.struct({ amount: d.f32 });
 
@@ -24,7 +24,7 @@ export interface Shot {
   readonly pixels: Uint8ClampedArray<ArrayBuffer>;
 }
 
-export async function createScene(root: TgpuRoot, surface: Surface) {
+export async function createScene(root: Scope, surface: Surface) {
   const view = cameras.orbit(root, { size: surface, target: [0, 0, 0], distance: 2.5, pitch: 0.4 });
   const light = lighting.create(root);
   const pool = meshPool.create(root);
@@ -53,7 +53,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       return std.mix(color, color * d.vec3f(0.8, 0.95, 1.2), shadows * settings.$.amount);
     },
   });
-  await pipelines.compile([scene, final]);
+  await root.compile();
 
   let shot: ((shot: Shot) => void) | undefined;
 
@@ -108,9 +108,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       final.record(frame, surface.view(frame));
       if (shot) capture(frame, shot);
       shot = undefined;
-    },
-    destroy() {
-      for (const made of [scene, things, pool, light, screen]) made.destroy();
     },
   };
 }

@@ -1,4 +1,12 @@
-import { cameras, particles, passes, pipelines, type Frame, type Surface } from '@typegpu/kit';
+import {
+  cameras,
+  particles,
+  passes,
+  pipelines,
+  type Frame,
+  type Scope,
+  type Surface,
+} from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
 import { randf } from '@typegpu/noise';
 import { d, std, type TgpuRoot } from 'typegpu';
@@ -61,7 +69,7 @@ export function createSparks(root: TgpuRoot) {
 }
 
 /** One blast drawn at whatever moment the page sets, with nothing kept between frames. */
-export async function createScene(root: TgpuRoot, surface: Surface) {
+export async function createScene(root: Scope, surface: Surface) {
   const view = cameras.orbit(root, {
     size: surface,
     target: [0, 0.6, 0],
@@ -71,7 +79,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   const canvas = passes.create(root, { color: surface, clearColor: [...CLEAR], camera: view });
   const { since, drawing } = createSparks(root);
   canvas.add(drawing);
-  await canvas.initAsync();
+  await root.compile();
 
   let seconds = 0.3;
   let written: number | undefined;

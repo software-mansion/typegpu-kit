@@ -1,4 +1,4 @@
-import { cameras, lines, materials, pipelines, rows, shading } from '@typegpu/kit';
+import { cameras, lines, materials, rows, shading } from '@typegpu/kit';
 import { d, std, type TgpuCommandEncoder, type TgpuRoot } from 'typegpu';
 import { heightAt, isIndex, LEVELS, levelOf, liftedOf, REACH, SHORE, tints } from './terrain.ts';
 
@@ -181,7 +181,6 @@ export function createContours(root: TgpuRoot, options: { width: number; dashed:
 
   return {
     drawing: rings.drawing,
-    initAsync: () => pipelines.compile([trace, measure, move]),
 
     /** Records a compute pass that traces and measures the rings, once while loading. */
     trace(encoder: TgpuCommandEncoder) {
@@ -233,10 +232,6 @@ export function createContours(root: TgpuRoot, options: { width: number; dashed:
       if (picked === hovered) return;
       hovered = picked;
       shape.patch({ hovered });
-    },
-
-    destroy() {
-      rings.destroy();
     },
   };
 }

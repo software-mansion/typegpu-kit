@@ -29,8 +29,5 @@ export function createFloor(root: TgpuRoot, pool: MeshPool, water: Water) {
   sand.add(pool.add(meshes.plane({ width: TANK.x, depth: TANK.z })));
   return {
     renderer: sand.renderer().pipe(water.inject()),
-    destroy() {
-      sand.destroy();
-    },
   };
 }

@@ -22,17 +22,12 @@ export function createLabel(root: TgpuRoot, font: Font) {
 
   return {
     view: page.ink.output.createView(),
-    initAsync: () => paint.initAsync(),
     /** Draws `value` into the texture unless it already shows it. */
     show(frame: Frame, value: number) {
       if (value === shown) return;
       shown = value;
       tags.write(0, String(value), { em: DIGITS.em, align: 'right' });
       paint.record(frame);
-    },
-    destroy() {
-      page.destroy();
-      tags.destroy();
     },
   };
 }

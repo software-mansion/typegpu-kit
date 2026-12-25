@@ -380,7 +380,5 @@ export function createCards(root: TgpuRoot, { camera, pool, looks, meshOf }: Car
       laid = undefined;
       for (const card of states) card.dealt = 0;
     },
-
-    destroy: () => buffer.destroy(),
   };
 }

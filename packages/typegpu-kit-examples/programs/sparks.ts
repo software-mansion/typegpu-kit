@@ -7,13 +7,13 @@ import {
   Particle,
   particles,
   passes,
-  pipelines,
   targets,
   trails,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
-import { d, std, type TgpuRoot } from 'typegpu';
+import { d, std } from 'typegpu';
 
 const COUNT = 2048;
 
@@ -35,7 +35,7 @@ const shade = (spark: Particle, local: d.v2f) => {
   return d.vec4f(spark.color.rgb * (disc * (1 - spark.age / spark.life)), 0);
 };
 
-export async function createScene(root: TgpuRoot, surface: Surface) {
+export async function createScene(root: Scope, surface: Surface) {
   const view = cameras.orbit(root, { size: surface, target: [0, 2, 0], distance: 10, pitch: 0.2 });
   const sim = clock.fixedStep({ step: 1 / 60 });
 
@@ -76,7 +76,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     glow,
     settings: { vignette: 0.35 },
   });
-  await pipelines.compile([sparks, scene, glow, final]);
+  await root.compile();
 
   let next = 0;
   return {
@@ -107,9 +107,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       scene.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
-    },
-    destroy() {
-      for (const made of [scene, glow, sparks, tails, screen]) made.destroy();
     },
   };
 }

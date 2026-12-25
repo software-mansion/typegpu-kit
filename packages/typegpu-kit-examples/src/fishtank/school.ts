@@ -1,6 +1,6 @@
 import * as grid from '@typegpu/kit/grid';
 import { srgbToLinear } from '@typegpu/color';
-import { instances, materials, pipelines, rows, type MeshPool } from '@typegpu/kit';
+import { instances, materials, rows, type MeshPool } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
 import { randf } from '@typegpu/noise';
 import { random } from 'math/random';
@@ -286,7 +286,6 @@ export function createSchool(root: TgpuRoot, pool: MeshPool, options: SchoolOpti
 
     renderer: school.renderer().pipe(water.inject()),
     flush: school.flush,
-    initAsync: () => pipelines.compile([cells, steer]),
 
     /** Adds every species' fish at random through the tank, each heading its own way. */
     populate() {
@@ -320,11 +319,6 @@ export function createSchool(root: TgpuRoot, pool: MeshPool, options: SchoolOpti
     step(pass: TgpuComputePass) {
       cells.sort(pass);
       steer.dispatch(pass);
-    },
-
-    destroy() {
-      school.destroy();
-      cells.destroy();
     },
   };
 }

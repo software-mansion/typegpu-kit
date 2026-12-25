@@ -9,10 +9,11 @@ import {
   pipelines,
   targets,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import { random } from 'math/random';
-import { d, type TgpuRoot } from 'typegpu';
+import { d } from 'typegpu';
 import type { Settings } from '../settings.ts';
 import { createSchool } from './school.ts';
 import { createFood } from './food.ts';
@@ -35,7 +36,7 @@ export type SceneOptions = pipelines.CompileOptions;
  * Builds a fish tank with boids, food, sand, bubbles, bloom and a final pass. Frames compile
  * pipelines before drawing. `ready` settles when compilation finishes.
  */
-export function createScene(root: TgpuRoot, surface: Surface, options: SceneOptions = {}) {
+export function createScene(root: Scope, surface: Surface, options: SceneOptions = {}) {
   const screen = targets.create(root, surface, {
     scene: { format: HDR, samples: SAMPLES },
     depth: { format: 'depth24plus', samples: SAMPLES },
@@ -120,11 +121,9 @@ export function createScene(root: TgpuRoot, surface: Surface, options: SceneOpti
   school.populate();
 
   let compiled = false;
-  const ready = pipelines
-    .compile([light, scene, glow, final, food, school, bubbles], options)
-    .then(() => {
-      compiled = true;
-    });
+  const ready = root.compile(options).then(() => {
+    compiled = true;
+  });
 
   let now = 0;
 
@@ -200,12 +199,6 @@ export function createScene(root: TgpuRoot, surface: Surface, options: SceneOpti
       scene.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      for (const made of [screen, water, light, glow, food, school, floor, bubbles, pool]) {
-        made.destroy();
-      }
     },
   };
 }

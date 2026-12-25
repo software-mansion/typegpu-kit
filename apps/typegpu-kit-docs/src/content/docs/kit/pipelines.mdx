@@ -1,7 +1,7 @@
 ---
 title: Pipeline warm-up
-description: Compile pipelines behind a loading screen, list each stage's bindings, and find the pipelines warm-up missed.
-modules: [kit/pipelines, kit/census]
+description: Compile pipelines behind a loading screen, own a scene's resources with a scope, list each stage's bindings, and find the pipelines warm-up missed.
+modules: [kit/pipelines, kit/scope, kit/census]
 ---
 
 import Hidden from '../../../components/album/Hidden.astro';
@@ -59,6 +59,43 @@ await Promise.all([
 :::caution[WebKit compiles at the first draw]
 WebKit builds Metal state at the first draw, one pipeline at a time, presenting nothing meanwhile. Draw frames behind the loading screen until frame times settle.
 :::
+
+## Scope
+
+<Module id="kit/scope" />
+
+`scope(root)` returns a root that owns what is made from it. Pass it wherever a root goes, then compile and free it all in one call each. [Hosts](/kit/web/#hosting) give every scene one and free it after the scene:
+
+```ts twoslash
+import type { TgpuRoot } from 'typegpu';
+import type { MeshPool, passes, targets } from '@typegpu/kit';
+declare const root: TgpuRoot,
+  pool: MeshPool,
+  scene: passes.Pass,
+  screen: targets.Targets<{ hdr: typeof targets.HDR }>;
+// ---cut---
+import { bloom, instances, scope } from '@typegpu/kit';
+
+const level = scope(root);
+const enemies = instances.create(level, pool, { capacity: 64 }).renderer();
+const glow = bloom.create(level, { source: screen.hdr });
+scene.add(enemies);
+level.add(() => scene.remove(enemies));
+await level.compile();
+
+// when the level is over
+level.destroy();
+```
+
+<Rules>
+
+- **Compiling** `compile(options)` takes the options of `pipelines.compile` and covers passes, what drawings build for them and scopes made inside, also what is made while it runs. Call it again after making more. Make a pipeline few readers need after it, and it waits.
+- **Freeing** `destroy()` frees the last first and keeps the root and device. Making anything from the scope then throws, so check `destroyed` after an await that may outlive it.
+- **Other things** `add(item)` takes a function or anything with `destroy()`, such as a listener's cleanup, a drawing's removal from an outer pass or what another root made, and frees it at once in an ended scope.
+- **Scopes inside** A scope made from a scope ends with it, or earlier with its own `destroy()`. Give each part you replace one: a pass or pipeline you drop otherwise stays with the outer scope until it ends.
+- **Drawings on an outer pass** compile with that pass, so call the outer scope's `compile`.
+
+</Rules>
 
 ## Bindings per stage
 

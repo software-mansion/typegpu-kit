@@ -6,15 +6,15 @@ import {
   Particle,
   particles,
   passes,
-  pipelines,
   taa,
   targets,
   tone,
   type Frame,
   type Rendered,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
-import { d, std, type TgpuRoot } from 'typegpu';
+import { d, std } from 'typegpu';
 import type { Settings } from '../settings.ts';
 import { createDepthView } from './depth.ts';
 import { createLattice, HALF } from './lattice.ts';
@@ -85,7 +85,7 @@ const glowing = (ember: Particle, local: d.v2f) => {
  * Draws rotating beams and rising embers over a sky. Passes write colour, depth and motion for
  * TAA to blend with the last frame.
  */
-export async function createScene(root: TgpuRoot, surface: Surface) {
+export async function createScene(root: Scope, surface: Surface) {
   const values = { ...defaults, paused: false };
   // The motion and depth views read their targets texel for texel, so they show the full scale
   const screen = targets.create(
@@ -192,7 +192,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   });
   const outputs = { picture: final, motion, depth };
 
-  await pipelines.compile([aa, up, scene, embers, glow, final, motion, depth]);
+  await root.compile();
 
   const settings: Settings<typeof values> = {
     values,
@@ -248,10 +248,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       if (values.view === 'picture') glow.record(frame);
 
       outputs[values.view].record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      for (const made of [screen, aa, up, lattice, embers, glow]) made.destroy();
     },
   };
 }

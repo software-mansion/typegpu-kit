@@ -55,10 +55,6 @@ export function createProps(
     renderer: props.renderer(),
     /** Settles once every model's textures are on the GPU. */
     ready: Promise.all([...added.values()].map((model) => model.ready)),
-    destroy() {
-      props.destroy();
-      pool.destroy();
-    },
   };
 }
 ```
@@ -210,8 +206,6 @@ function createLook() {
       for (const pass of [prepass, light.shadow, scene]) pass.add(renderer);
     },
 
-    initAsync: () => pipelines.compile([prepass, occlusion, light, scene, aa, glow, final]),
-
     record(frame: Frame) {
       light.shadow.record(frame); // a depth pass per cascade
       if (stages.occlusion) prepass.record(frame);
@@ -221,34 +215,20 @@ function createLook() {
       glow.record(frame); // reads TAA's picture
       final.record(frame, surface.view(frame));
     },
-
-    destroy() {
-      scene.destroy();
-      prepass.destroy();
-      light.destroy();
-      glow.destroy();
-      aa.destroy();
-      occlusion.destroy();
-      screen.destroy();
-      early.destroy();
-    },
   };
   // ---cut-after---
 }
 ```
 
-Each pass frees what its drawings made, and the lighting frees its shadow casters.
-
 ## The scene
 
-`scene.ts` owns the camera, hands it to the look and adds the props' renderer:
+`scene.ts` owns the camera, hands it to the look and adds the props' renderer. Its root is a [`Scope`](/kit/pipelines/#scope), which compiles and frees what the look and the props make:
 
 ```ts twoslash title="scene.ts"
 // @filename: src/components/viz/lit-models/scene.ts
 // ---cut---
-import { cameras, pipelines, type Frame, type Surface } from '@typegpu/kit';
+import { cameras, type Frame, type Scope, type Surface } from '@typegpu/kit';
 import type * as gltf from '@typegpu/kit/gltf';
-import type { TgpuRoot } from 'typegpu';
 import { createLook } from './look.ts';
 import { createProps, type Placement } from './props.ts';
 
@@ -258,7 +238,7 @@ export interface SceneOptions {
   readonly placements: readonly Placement[];
 }
 
-export async function createScene(root: TgpuRoot, surface: Surface, options: SceneOptions) {
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
   const view = cameras.orbit(root, {
     size: surface,
     target: [0, 0.2, 0.5],
@@ -273,17 +253,13 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     stages: { shadows: true, occlusion: true, taa: true, bloom: true },
   });
   look.add(props.renderer);
-  await Promise.all([props.ready, pipelines.compile([look])]);
+  await Promise.all([props.ready, root.compile()]);
 
   return {
     view,
     frame(frame: Frame) {
       view.update(frame.dt);
       look.record(frame);
-    },
-    destroy() {
-      look.destroy();
-      props.destroy();
     },
   };
 }

@@ -5,7 +5,7 @@ import { building } from './utils/examples.ts';
 const build = building('plume', createScene);
 
 it('rotates the scan when dragging on it, orbits elsewhere, and spins cleanly without allocations', async () => {
-  const { log, scene, run, warmUp } = await build();
+  const { log, scene, end, run, warmUp } = await build();
   await warmUp();
   await run(2);
 
@@ -34,11 +34,11 @@ it('rotates the scan when dragging on it, orbits elsewhere, and spins cleanly wi
   expect(scene.settings.values.objectPitch).toBe(0);
   expect(scene.settings.values.spinScan).toBe(false);
 
-  scene.destroy();
+  end();
 });
 
 it('turns the scan rather than a lamp hidden behind it', async () => {
-  const { scene, run, warmUp } = await build();
+  const { scene, end, run, warmUp } = await build();
   await warmUp();
   const { values } = scene.settings;
   Object.assign(values, { lightAngle: 178, lightElevation: -6 });
@@ -50,5 +50,5 @@ it('turns the scan rather than a lamp hidden behind it', async () => {
   expect(values.objectYaw).not.toBe(0);
   expect(values.lightAngle).toBe(178);
 
-  scene.destroy();
+  end();
 });

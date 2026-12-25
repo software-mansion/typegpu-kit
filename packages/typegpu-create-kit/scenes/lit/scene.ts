@@ -4,15 +4,14 @@ import {
   lighting,
   meshPool,
   passes,
-  pipelines,
   targets,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
-import type { TgpuRoot } from 'typegpu';
 
-export async function createScene(root: TgpuRoot, surface: Surface) {
+export async function createScene(root: Scope, surface: Surface) {
   const view = cameras.orbit(root, {
     size: surface,
     target: [0, 0, 0],
@@ -44,20 +43,13 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     .pipe(light.inject());
   scene.add(renderer);
   light.shadow.add(renderer);
-  await pipelines.compile([light, scene]);
+  await root.compile();
   return {
     view,
     frame(frame: Frame) {
       view.update(frame.dt);
       light.shadow.record(frame);
       scene.record(frame);
-    },
-    destroy() {
-      scene.destroy();
-      light.destroy();
-      things.destroy();
-      pool.destroy();
-      screen.destroy();
     },
   };
 }

@@ -39,7 +39,6 @@ export function createMotionView(
   );
 
   return {
-    initAsync: () => pipeline.initAsync(),
     /** Draws into a pass of its own on `view`, such as `surface.view(frame)`. */
     record(frame: Frame, view: GPUTextureView) {
       const pass = frame.encoder.beginRenderPass({ colorAttachments: { view } });

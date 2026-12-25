@@ -1,6 +1,5 @@
-import { text, type Frame, type Surface } from '@typegpu/kit';
+import { text, type Frame, type Scope, type Surface } from '@typegpu/kit';
 import * as gltf from '@typegpu/kit/gltf';
-import type { TgpuRoot } from 'typegpu';
 import * as character from '../../programs/character.ts';
 import * as click from '../../programs/click-to-select.ts';
 import * as firstPerson from '../../programs/first-person.ts';
@@ -16,13 +15,12 @@ import { fontFromDisk, readFromDisk, white } from './examples.ts';
 
 interface Program {
   frame(frame: Frame): void;
-  destroy(): void;
 }
 
 const model = async (name: string) => gltf.read(await readFromDisk(`skeletons/models/${name}.glb`));
 
 /** Every program in `programs/`, with the files it needs. */
-export const programs: Record<string, (root: TgpuRoot, surface: Surface) => Promise<Program>> = {
+export const programs: Record<string, (root: Scope, surface: Surface) => Promise<Program>> = {
   'click-to-select': click.createScene,
   character: async (root, surface) =>
     character.createScene(root, surface, {

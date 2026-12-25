@@ -9,15 +9,15 @@ import {
   meshPool,
   mipmaps,
   passes,
-  pipelines,
   shading,
   skies,
   targets,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
-import { d, std, type TgpuRoot } from 'typegpu';
+import { d, std } from 'typegpu';
 
 /** How many times slower light travels in the glass. */
 const INDEX = 1.5;
@@ -26,7 +26,7 @@ const THICKNESS = 0.8;
 /** How wide the roughest glass blurs, as a share of the picture's height. */
 const BLUR = 0.05;
 
-export async function createScene(root: TgpuRoot, surface: Surface) {
+export async function createScene(root: Scope, surface: Surface) {
   const view = cameras.orbit(root, {
     size: surface,
     target: [0, 0.6, 0],
@@ -96,7 +96,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     source: screen.hdr,
     settings: { vignette: 0.35 },
   });
-  await pipelines.compile([sky, light, scene, behind, over, final]);
+  await root.compile();
 
   let baked = false;
   return {
@@ -110,9 +110,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       behind.record(frame); // what the glass will look through
       over.record(frame, { clear: false });
       final.record(frame, surface.view(frame));
-    },
-    destroy() {
-      for (const made of [scene, over, light, sky, solids, glasses, pool, screen]) made.destroy();
     },
   };
 }

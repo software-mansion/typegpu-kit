@@ -1,6 +1,6 @@
 // Draws what stands on the map via GPU-compacted indirect draw lists with distance LOD
 
-import { cameras, lists, meshPool, passes, pipelines } from '@typegpu/kit';
+import { cameras, lists, meshPool, passes } from '@typegpu/kit';
 import { randf } from '@typegpu/noise';
 import {
   d,
@@ -260,8 +260,6 @@ export function createPieces(root: TgpuRoot, options: PiecesOptions) {
     glow,
     cards,
 
-    initAsync: () => pipelines.compile([laying, traffic, glow, ...culled, ...settled]),
-
     lay(pass: TgpuComputePass, across: number) {
       size = across;
       laying.step(pass);
@@ -280,12 +278,6 @@ export function createPieces(root: TgpuRoot, options: PiecesOptions) {
     reset() {
       laying.reset();
       cards.reset();
-    },
-
-    destroy() {
-      const made = [pool, laying, carRows, traffic, glow, cards, ...culled, ...settled];
-      for (const each of made) each.destroy();
-      looks.buffer.destroy();
     },
   };
 }

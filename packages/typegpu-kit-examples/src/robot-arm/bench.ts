@@ -206,11 +206,6 @@ export function createBench(root: TgpuRoot, pool: MeshPool) {
 
   return {
     drawings: [top.renderer(), board.renderer(), props.renderer()],
-    destroy() {
-      top.destroy();
-      board.destroy();
-      props.destroy();
-    },
     /** Where the lamp's light starts and the way it shines, for a spot light. */
     lamp: {
       position: [bulb[0], bulb[1], bulb[2]] as Triple,

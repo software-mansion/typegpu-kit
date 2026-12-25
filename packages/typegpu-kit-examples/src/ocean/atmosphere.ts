@@ -1,4 +1,3 @@
-import { pipelines } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 
 /** Planet and atmosphere radii in kilometres. */
@@ -338,13 +337,6 @@ export function createAtmosphere(root: TgpuRoot) {
   };
 
   return {
-    initAsync: () =>
-      pipelines.compile([
-        transmittancePipeline,
-        multiScatterPipeline,
-        skyViewPipeline,
-        lightingPipeline,
-      ]),
     skyRadiance,
     /** A unit vector towards the sun. */
     sunDirection: () => {
@@ -395,10 +387,6 @@ export function createAtmosphere(root: TgpuRoot) {
         .with(pass)
         .dispatchWorkgroups(Math.ceil(SKY_VIEW_SIZE.x / TILE), Math.ceil(SKY_VIEW_SIZE.y / TILE));
       lightingPipeline.with(pass).dispatchWorkgroups(1);
-    },
-    destroy() {
-      for (const lut of [transmittanceLut, multiScatterLut, skyViewLut]) lut.texture.destroy();
-      sunlight.buffer.destroy();
     },
   };
 }

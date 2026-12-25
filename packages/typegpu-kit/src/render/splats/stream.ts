@@ -12,6 +12,7 @@ import type * as cameras from '../../cameras.ts';
 import * as frames from '../../frames.ts';
 import type { Frame } from '../../frames.ts';
 import type * as images from '../../images.ts';
+import { join } from '../../scope.ts';
 import { closePictures, decodeUtf8, loadSogUnit, openSog, validateSog } from './readers.ts';
 import {
   LOD,
@@ -1018,6 +1019,18 @@ export function createStreamState(
     return changed;
   };
 
+  const destroy = () => {
+    if (destroyed) return;
+    destroyed = true;
+    leave();
+    for (const controller of fetching.values()) controller?.abort();
+    fetching.clear();
+    for (const unit of readyQueue) closePictures(unit.pictures);
+    readyQueue.length = 0;
+    if (!pendingDecode) freePool();
+  };
+  const leave = join(root, { destroy });
+
   return {
     capacity,
     degree,
@@ -1051,13 +1064,6 @@ export function createStreamState(
     get levels() {
       return levelCounts;
     },
-    destroy() {
-      destroyed = true;
-      for (const controller of fetching.values()) controller?.abort();
-      fetching.clear();
-      for (const unit of readyQueue) closePictures(unit.pictures);
-      readyQueue.length = 0;
-      if (!pendingDecode) freePool();
-    },
+    destroy,
   };
 }

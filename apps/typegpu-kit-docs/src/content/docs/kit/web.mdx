@@ -25,12 +25,11 @@ Mount a scene on a web canvas with resizing, pixel-ratio capping and pointer inp
 </Bridge>
 
 ```ts twoslash
-import type { cameras, Frame, Surface } from '@typegpu/kit';
-import type { TgpuRoot } from 'typegpu';
+import type { cameras, Frame, Scope, Surface } from '@typegpu/kit';
 declare function createScene(
-  root: TgpuRoot,
+  root: Scope,
   surface: Surface,
-): Promise<{ view: cameras.OrbitCamera; frame(frame: Frame): void; destroy(): void }>;
+): Promise<{ view: cameras.OrbitCamera; frame(frame: Frame): void }>;
 const canvas = document.querySelector('canvas')!;
 // ---cut---
 import * as web from '@typegpu/kit/web';
@@ -50,7 +49,7 @@ window.addEventListener('pagehide', () => hosted.destroy(), { once: true });
 
 <Module id="kit/hosting" />
 
-A scene is the `createScene(root, surface, options)` function a scene file exports, returning `frame` and an optional `destroy` and `ready`. A host manages the device, error listeners, surface and frame loop and frees them in order: `web.host` on the web, [`useScene`](/kit/native/#a-react-component) on React Native.
+A scene is the `createScene(root, surface, options)` function a scene file exports, returning `frame` and an optional `destroy` and `ready`. Its root is a [`Scope`](/kit/pipelines/#scope), which the host frees after the scene, so `destroy` is only for what the scope can't free. A host manages the device, error listeners, surface and frame loop and frees them in order: `web.host` on the web, [`useScene`](/kit/native/#a-react-component) on React Native.
 
 ### On the web
 
@@ -68,11 +67,9 @@ A scene is the `createScene(root, surface, options)` function a scene file expor
 Use the `Surface` type from `@typegpu/kit` in scenes shared across web, React Native and [tests](/kit/testing/#a-frame-without-a-canvas), and always read the attachment from `surface.view(frame)` so pending resizes apply and React Native presents after submit:
 
 ```ts twoslash
-import type { TgpuRoot } from 'typegpu';
-// ---cut---
-import type { Frame, Surface } from '@typegpu/kit';
+import type { Frame, Scope, Surface } from '@typegpu/kit';
 
-export function createScene(root: TgpuRoot, surface: Surface) {
+export function createScene(root: Scope, surface: Surface) {
   return {
     frame(frame: Frame) {
       const pass = frame.encoder.beginRenderPass({
@@ -180,15 +177,13 @@ A page with several canvases can pass one root of its own as `root` to every hos
 With scene options, page hooks and features:
 
 ```ts twoslash
-import type { Frame, Surface } from '@typegpu/kit';
-import type { TgpuRoot } from 'typegpu';
+import type { Frame, Scope, Surface } from '@typegpu/kit';
 interface Game {
   frame(frame: Frame): void;
-  destroy?(): void;
   point(x: number, y: number): void;
   readonly score: number;
 }
-declare function createScene(root: TgpuRoot, surface: Surface, options: { board: number }): Game;
+declare function createScene(root: Scope, surface: Surface, options: { board: number }): Game;
 declare const canvas: HTMLCanvasElement;
 declare const hud: HTMLElement;
 // ---cut---
@@ -227,16 +222,15 @@ A benchmark, GPU capture or offline render needs a fixed pixel size. `size` sets
 
 ```ts twoslash
 import { tgpu } from 'typegpu';
-import type { TgpuRoot } from 'typegpu';
-import { frames, type Frame, type Surface } from '@typegpu/kit';
+import { frames, scope, type Frame, type Scope, type Surface } from '@typegpu/kit';
 const root = await tgpu.init();
 const canvas = document.querySelector('canvas')!;
-declare function createScene(root: TgpuRoot, surface: Surface): { frame(frame: Frame): void };
+declare function createScene(root: Scope, surface: Surface): { frame(frame: Frame): void };
 // ---cut---
 import * as web from '@typegpu/kit/web';
 
 const surface = web.surface(root, canvas, { size: { width: 2560, height: 1440 } });
-const scene = createScene(root, surface);
+const scene = createScene(scope(root), surface);
 const loop = frames.create(root, (frame) => scene.frame(frame));
 
 for (let i = 0; i < 600; i++) loop.run(i / 60);

@@ -1,12 +1,4 @@
-import {
-  type Frame,
-  cameras,
-  Particle,
-  particles,
-  pipelines,
-  shading,
-  type Lighting,
-} from '@typegpu/kit';
+import { type Frame, cameras, Particle, particles, shading, type Lighting } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 
 type Vec3 = readonly [number, number, number];
@@ -149,7 +141,6 @@ export function createFire(
   }
 
   return {
-    initAsync: () => pipelines.compile([fire, smoke]),
     /** Smoke first, so the flames add their light over it. */
     drawings: [smoke.drawing, fire.drawing],
 
@@ -163,11 +154,6 @@ export function createFire(
       }
       fire.compact(pass, ahead);
       smoke.compact(pass, ahead);
-    },
-
-    destroy() {
-      fire.destroy();
-      smoke.destroy();
     },
   };
 }

@@ -5,10 +5,11 @@ import {
   materials,
   meshPool,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
-import { d, std, type TgpuRoot } from 'typegpu';
+import { d, std } from 'typegpu';
 import { mat4 } from 'wgpu-matrix';
 import { linear, litStage, SKY } from './stage.ts';
 
@@ -37,7 +38,7 @@ export interface Options {
   readonly fade?: Fade;
 }
 
-export async function createScene(root: TgpuRoot, surface: Surface, options: Options = {}) {
+export async function createScene(root: Scope, surface: Surface, options: Options = {}) {
   const { motion = true } = options;
 
   const pool = meshPool.create(root);
@@ -84,7 +85,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
   const stage = litStage(root, surface, {
     camera: { target: [0, 0, 0], distance: 38, pitch: 1.1, yaw: 0.3 },
   });
-  const { view, final } = stage;
+  const { view } = stage;
   const eye = cameras.custom(root);
   const lookAt = mat4.create();
   const lens = mat4.perspective(0.8, 1, 0.1, 100);
@@ -108,7 +109,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
     props.write(walker, { position });
   };
 
-  await Promise.all([scene.initAsync(), final.initAsync()]);
+  await root.compile();
 
   return {
     /** Hands over across `metres` from now on. */
@@ -119,13 +120,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
       view.update(frame.dt);
       scene.record(frame);
       stage.present(frame);
-    },
-
-    destroy() {
-      for (const each of [trees, props]) each.destroy();
-      pool.destroy();
-      light.destroy();
-      stage.destroy();
     },
   };
 }

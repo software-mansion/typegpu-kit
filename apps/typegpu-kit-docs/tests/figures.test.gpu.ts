@@ -1,4 +1,4 @@
-import { frames } from '@typegpu/kit';
+import { frames, scope } from '@typegpu/kit';
 import type { CreateScene, Scene } from '@typegpu/kit/hosting';
 import { offscreenSurface } from '@typegpu/kit/testing';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
@@ -24,12 +24,14 @@ describe.each(devices)('%s', (_name, features) => {
     const options = await load?.(fromDisk);
     const root = await gpuRoot({ features });
     const surface = offscreenSurface(root, { width: 64, height: 64, format: 'rgba8unorm' });
-    const scene = await createScene(root, surface, options);
+    const its = scope(root);
+    const scene = await createScene(its, surface, options);
     const loop = frames.create(root, scene.frame);
     for (let i = 0; i < 3; i++) loop.run(i / 60);
     await root.device.queue.onSubmittedWorkDone();
     loop.destroy();
     scene.destroy?.();
+    its.destroy();
     root.destroy();
   });
 });

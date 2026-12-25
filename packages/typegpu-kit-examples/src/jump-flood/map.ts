@@ -102,8 +102,5 @@ export function createMap(root: TgpuRoot, options: { size: number; seeds: number
     .with(perlin2d.getJunctionGradientSlot, gradients.getJunctionGradient);
   return {
     paint,
-    destroy() {
-      gradients.destroy();
-    },
   };
 }

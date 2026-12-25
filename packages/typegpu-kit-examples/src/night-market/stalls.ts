@@ -484,7 +484,7 @@ function hangLantern({ glowing, rope, bodyOf, glowOf, topOf }: Builder, anchor: 
  */
 export function createStalls(root: TgpuRoot, models: Models) {
   const builder = createBuilder(root, models);
-  const { place, solid, glowing, pool } = builder;
+  const { place, solid, glowing } = builder;
   buildStreet(builder);
   const { top, front } = buildTable(builder);
   const lamps = buildLamps(builder);
@@ -522,11 +522,5 @@ export function createStalls(root: TgpuRoot, models: Models) {
     /** Where the potions stand, the focus at the start. */
     potions: [TABLE.at[0], top + 0.3, front] as Vec3,
     swing,
-
-    destroy() {
-      solid.destroy();
-      glowing.destroy();
-      pool.destroy();
-    },
   };
 }

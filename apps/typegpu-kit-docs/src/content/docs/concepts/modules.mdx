@@ -34,57 +34,49 @@ A few setup calls submit on their own, such as [`meshPool.add(shape)`](/kit/mesh
 
 ### Freeing what a scene made
 
-A scene follows the same cycle: compile before the first frame with [`pipelines.compile`](/kit/pipelines/) and free what it made in `destroy`:
+A scene follows the same cycle. The root a host gives it is a [`Scope`](/kit/pipelines/#scope), which owns what is made from it: `root.compile()` compiles every pipeline before the first frame, and the host frees the rest when the scene ends:
 
 ```ts twoslash
-import { d, tgpu } from 'typegpu';
-import { cameras, clock, particles, passes, pipelines, type Frame } from '@typegpu/kit';
-import * as web from '@typegpu/kit/web';
-const root = await tgpu.init();
-const surface = web.surface(root, document.querySelector('canvas')!);
-const sim = clock.fixedStep({ step: 1 / 60 });
+import { bloom, clock, finish, particles, passes, targets } from '@typegpu/kit';
+import { cameras, type Frame, type Scope, type Surface } from '@typegpu/kit';
 // ---cut---
-const view = cameras.orbit(root, { size: surface, target: [0, 0.4, 0], distance: 5 });
-const canvas = passes.create(root, { color: surface, camera: view });
-const time = root.createUniform(d.f32);
-const sparks = particles.create(root, { camera: view, capacity: 2048, step: sim.step });
-canvas.add(sparks.drawing);
-await pipelines.compile([canvas]);
+export async function createScene(root: Scope, surface: Surface) {
+  const view = cameras.orbit(root, { size: surface, target: [0, 0.4, 0], distance: 5 });
+  const screen = targets.create(root, surface, { hdr: targets.HDR });
+  const canvas = passes.create(root, { color: screen.hdr, camera: view });
+  const sim = clock.fixedStep({ step: 1 / 60 });
+  const sparks = particles.create(root, { capacity: 2048, step: sim.step });
+  canvas.add(sparks.drawing);
+  const glow = bloom.create(root, { source: screen.hdr });
+  const final = finish.create(root, { format: surface.format, source: screen.hdr, glow });
+  await root.compile();
 
-const scene = {
-  view,
-  frame(frame: Frame) {
-    time.write(frame.time);
-    view.update(frame.dt);
-    canvas.record(frame);
-  },
-  destroy: () => sparks.destroy(),
-};
+  return {
+    view,
+    frame(frame: Frame) {
+      view.update(frame.dt);
+      canvas.record(frame);
+      glow.record(frame);
+      final.record(frame, surface.view(frame));
+    },
+  };
+}
 ```
 
-Loop over several things it made, `for (const made of [screen, sparks, glow]) made.destroy()`, and leave out the root, the surface and the host's resources. Free a texture or buffer a resize replaces at that moment, and the current one in `destroy`.
+Give the scope what else must end with the scene, such as `root.add(coroutines.create())` or a listener's cleanup. Make what comes and goes, such as a level, from a scope of its own.
 
-<Deep title="Collecting with an owner">
+<Deep title="With a plain root">
 
-The optional `owner` collects resources to free with one call:
+A scope is a convenience, and no module needs one. With a plain root, list what compiles and what you free:
 
-```ts twoslash
-import { tgpu } from 'typegpu';
-import { bloom, owner, pipelines, targets } from '@typegpu/kit';
-import * as web from '@typegpu/kit/web';
-const root = await tgpu.init();
-const surface = web.surface(root, document.querySelector('canvas')!);
-// ---cut---
-const own = owner();
-const screen = own(targets.create(root, surface, { hdr: targets.HDR }));
-const glow = own(bloom.create(root, { source: screen.hdr }));
-await pipelines.compile(own);
+```ts
+await pipelines.compile([canvas, glow, final]);
 
 // when the program closes
-own.destroy();
+for (const made of [canvas, sparks, glow, screen]) made.destroy();
 ```
 
-`own(item)` returns the item, and `own.destroy()` frees the last first, and later items at once. After an await that can outlive it, `own.usable()` throws if the owner was destroyed.
+Leave out the root, the surface and what you were handed. Free a texture or buffer you replace at that moment.
 
 </Deep>
 

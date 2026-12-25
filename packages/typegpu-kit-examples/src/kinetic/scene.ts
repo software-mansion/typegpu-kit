@@ -9,17 +9,17 @@ import {
   materials,
   meshPool,
   passes,
-  pipelines,
   finish,
   shading,
   skies,
   targets,
   images,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
-import { d, tgpu, type TgpuRoot } from 'typegpu';
+import { d, tgpu } from 'typegpu';
 import type { Settings } from '../settings.ts';
 import { disc, LOOKS, mobileOf, place, TOP, WIRE, type Shape } from './mobile.ts';
 
@@ -77,7 +77,7 @@ export interface SceneOptions {
 }
 
 /** A hanging mobile turning under a sky that an environment bakes and lights it with. */
-export async function createScene(root: TgpuRoot, surface: Surface, options: SceneOptions) {
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
   const screen = targets.create(root, surface, {
     color: { format: HDR, samples: SAMPLES },
     depth: { format: 'depth24plus', samples: SAMPLES },
@@ -164,7 +164,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     studio: sky.add(panoramas.studio),
   };
 
-  await pipelines.compile([sky, light, scene, glow, eye, final]);
+  await root.compile();
 
   const values = {
     sky: 'daylight' as Sky,
@@ -252,22 +252,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       glow.record(frame);
       eye.record(frame);
       final.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      for (const made of [
-        screen,
-        sky,
-        light,
-        pool,
-        pieces,
-        wires,
-        glow,
-        eye,
-        ...Object.values(panoramas),
-      ]) {
-        made.destroy();
-      }
     },
   };
 }

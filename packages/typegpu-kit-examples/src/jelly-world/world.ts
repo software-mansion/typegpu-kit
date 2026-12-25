@@ -240,7 +240,6 @@ export function createWorld(root: TgpuRoot) {
     },
 
     inject: props.inject,
-    destroy: props.destroy,
   };
 }
 

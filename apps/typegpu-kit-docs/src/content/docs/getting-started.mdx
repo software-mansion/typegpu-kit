@@ -80,12 +80,11 @@ Everything runs in the order you write it, into one encoder the host submits whe
 
 ```ts twoslash title="src/index.ts"
 // @filename: scene.ts
-import type { cameras, Frame, Surface } from '@typegpu/kit';
-import type { TgpuRoot } from 'typegpu';
+import type { cameras, Frame, Scope, Surface } from '@typegpu/kit';
 export declare function createScene(
-  root: TgpuRoot,
+  root: Scope,
   surface: Surface,
-): Promise<{ view: cameras.OrbitCamera; frame(frame: Frame): void; destroy(): void }>;
+): Promise<{ view: cameras.OrbitCamera; frame(frame: Frame): void }>;
 // @filename: index.ts
 // ---cut---
 import * as web from '@typegpu/kit/web';

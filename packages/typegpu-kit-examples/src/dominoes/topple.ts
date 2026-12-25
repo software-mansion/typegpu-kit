@@ -2,7 +2,6 @@ import {
   readback,
   Particle,
   picker,
-  pipelines,
   rows,
   shading,
   type cameras,
@@ -284,7 +283,6 @@ export function createTopple(
 
   return {
     counts,
-    initAsync: () => pipelines.compile([hits, fall, place, pushing]),
 
     /** Picks and pushes a domino at `x, y`, from 0 to 1 across the canvas from its top left. */
     tap(x: number, y: number) {
@@ -325,12 +323,6 @@ export function createTopple(
         fall.dispatch(pass);
         place.dispatch(pass);
       }
-    },
-
-    destroy() {
-      hits.destroy();
-      counts.destroy();
-      motion.buffer.destroy();
     },
   };
 }

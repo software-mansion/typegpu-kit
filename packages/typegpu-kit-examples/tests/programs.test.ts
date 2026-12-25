@@ -1,5 +1,5 @@
 import { readdirSync } from 'node:fs';
-import { frames } from '@typegpu/kit';
+import { frames, scope } from '@typegpu/kit';
 import { offscreenSurface, recordingRoot } from '@typegpu/kit/testing';
 import { expect, it } from 'vitest';
 import { settle } from './utils/examples.ts';
@@ -17,7 +17,8 @@ it.each(Object.entries(programs))(
   async (_, make) => {
     const { root, log } = recordingRoot();
     const surface = offscreenSurface(root, { width: 64, height: 36, format: 'bgra8unorm' });
-    const scene = await make(root, surface);
+    const its = scope(root);
+    const scene = await make(its, surface);
     const loop = frames.create(root, (frame) => scene.frame(frame));
     const run = async (from: number, to: number) => {
       for (let i = from; i < to; i++) {
@@ -34,7 +35,7 @@ it.each(Object.entries(programs))(
     expect(log.counts()).toEqual(counts);
 
     loop.destroy();
-    scene.destroy();
-    expect(log.alive({ uniforms: false })).toEqual(['[Texture "offscreen surface"]']);
+    its.destroy();
+    expect(log.alive()).toEqual(['[Texture "offscreen surface"]']);
   },
 );

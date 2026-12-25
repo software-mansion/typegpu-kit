@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { frames, type Frames, type Surface, type images } from '@typegpu/kit';
+import { frames, scope, type Frames, type Scope, type Surface, type images } from '@typegpu/kit';
 import * as gltf from '@typegpu/kit/gltf';
 import {
   offscreenSurface,
@@ -10,7 +10,6 @@ import {
   type RecordingRoot,
 } from '@typegpu/kit/testing';
 import { createDecoderModule } from 'draco3d';
-import type { TgpuRoot } from 'typegpu';
 import { describe, expect, it } from 'vitest';
 import type { ExampleScene, Loading, Read } from '../../src/contract.ts';
 import { begin, filesOf, readingsOf, shapeOf } from '../../src/hosts.ts';
@@ -163,12 +162,16 @@ export function driven(loop: Frames, ready: PromiseLike<unknown> | undefined, ga
 
 /** An example's scene on `recordingRoot()`, and its frames. */
 export interface Built<S> extends RecordingRoot, Driven {
+  /** The scope the scene made its resources from. */
+  readonly root: Scope;
   readonly surface: OffscreenSurface;
   readonly scene: S;
   readonly loop: Frames;
+  /** Stops the loop, then ends the scene and its scope as a host does. */
+  end(): void;
 }
 
-type CreateScene<O, S> = (root: TgpuRoot, surface: Surface, options: O) => S | Promise<S>;
+type CreateScene<O, S> = (root: Scope, surface: Surface, options: O) => S | Promise<S>;
 
 /** What a test sets beside what the example's page does. */
 export interface Setup<O = object> {
@@ -202,17 +205,31 @@ export function building<O, S extends ExampleScene>(
     const { root } = recording;
     const surface = offscreenSurface(root, { width: 64, height: 36, format: 'bgra8unorm' });
 
+    const its = scope(root);
     const scene = await begin(
-      await createScene(root, surface, { ...(await files), ...setup.options, ...options } as O),
+      await createScene(its, surface, { ...(await files), ...setup.options, ...options } as O),
     );
     const loop = frames.create(root, scene.frame);
-    return { ...recording, surface, scene, loop, ...driven(loop, scene.ready, setup.gap) };
+    const end = () => {
+      loop.destroy();
+      scene.destroy?.();
+      its.destroy();
+    };
+    return {
+      ...recording,
+      root: its,
+      surface,
+      scene,
+      loop,
+      end,
+      ...driven(loop, scene.ready, setup.gap),
+    };
   };
 }
 
 /**
- * Describes what every example keeps: a steady frame creates nothing and submits once, `destroy`
- * frees every texture and buffer the scene made other than uniforms, a resize replaces the textures
+ * Describes what every example keeps: a steady frame creates nothing and submits once, ending
+ * the scene frees every texture and buffer it made, a resize replaces the textures
  * without new pipelines, and each value has a knob, in range, that writes. A snapshot counts the
  * pipelines it compiles.
  */
@@ -227,7 +244,7 @@ export function describeExample(key: string, setup?: Setup) {
 
   describe(key, () => {
     it('compiles while loading, creates nothing and submits once in a steady frame, and frees what it made', async () => {
-      const { log, scene, loop, run, warmUp } = await build();
+      const { log, end, run, warmUp } = await build();
       const { blocking } = log;
       await warmUp();
       await run(6);
@@ -242,8 +259,7 @@ export function describeExample(key: string, setup?: Setup) {
       const lone = log.shaders.flatMap((code) => code.match(LONE_VEC3) ?? []);
       expect(lone, 'buffers of a bare vec3, which Safari 27.2 fails to compile').toEqual([]);
 
-      loop.destroy();
-      scene.destroy?.();
+      end();
       expect(log.alive({ uniforms: false }), 'textures and buffers left after destroy').toEqual([
         '[Texture "offscreen surface"]',
       ]);

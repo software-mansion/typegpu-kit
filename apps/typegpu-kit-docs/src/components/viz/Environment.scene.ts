@@ -4,14 +4,14 @@ import {
   lighting,
   materials,
   meshPool,
-  pipelines,
   images,
-  type Frame,
   skies,
+  type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
-import { d, tgpu, type TgpuRoot } from 'typegpu';
+import { d, tgpu } from 'typegpu';
 import type { Loading } from 'typegpu-kit-examples/contract';
 import { litStage } from './stage.ts';
 
@@ -48,7 +48,7 @@ const sunAt = (hour: number): [number, number, number] => {
 };
 
 /** Spheres from a mirror to rough metal and a matte one, lit by a sky an environment bakes. */
-export async function createScene(root: TgpuRoot, surface: Surface, options: EnvironmentOptions) {
+export async function createScene(root: Scope, surface: Surface, options: EnvironmentOptions) {
   const stage = litStage(root, surface, {
     camera: { target: [0, 0, 0], distance: 6.2, pitch: -0.1, fov: 0.6 },
     samples: 4,
@@ -84,10 +84,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Env
     daylight: sky.add(tgpu.fn(skies.daylight).pipe(light.inject())),
     meadow: sky.add(meadow),
   };
-  await Promise.all([
-    pipelines.compile([scene, light.shadow, stage.glow!, final]),
-    sky.initAsync(),
-  ]);
+  await root.compile();
 
   let shown: Sky = START.sky;
   let hour: number = START.hour;
@@ -151,16 +148,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Env
       light.shadow.record(frame);
       scene.record(frame);
       stage.present(frame);
-    },
-
-    destroy() {
-      scene.destroy();
-      spheres.destroy();
-      pool.destroy();
-      light.destroy();
-      stage.destroy();
-      sky.destroy();
-      meadow.destroy();
     },
   };
 }

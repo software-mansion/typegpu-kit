@@ -1,5 +1,13 @@
-import { clock, lighting, meshPool, particles, tone, type Frame, type Surface } from '@typegpu/kit';
-import { type TgpuRoot } from 'typegpu';
+import {
+  clock,
+  lighting,
+  meshPool,
+  particles,
+  tone,
+  type Frame,
+  type Scope,
+  type Surface,
+} from '@typegpu/kit';
 import { createDominoes, LAYOUTS } from 'typegpu-kit-examples/dominoes/dominoes.ts';
 import { createFloor } from 'typegpu-kit-examples/dominoes/floor.ts';
 import { LIGHT, ROOM, SHADOW, sunAt, VIEWS } from 'typegpu-kit-examples/dominoes/scene.ts';
@@ -19,7 +27,7 @@ const CLOSE = { target: [30, 2.4, 116], distance: 15, yaw: -0.6, pitch: 0.28 } a
 /** Seconds before the push, after the figure starts or the run stands up again. */
 const WAIT = 0.6;
 
-export async function createScene(root: TgpuRoot, surface: Surface, options: Options = {}) {
+export async function createScene(root: Scope, surface: Surface, options: Options = {}) {
   const { stage = 'run' } = options;
   const shadowed = stage === 'shadow' || stage === 'falling';
   const falling = stage === 'falling';
@@ -39,7 +47,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
     clear: [...ROOM, 1],
     finish: { tone: tone.aces, settings: { exposure: 0.85, vignette: 0.45 } },
   });
-  const { view, final } = lit;
+  const { view } = lit;
   const light = lighting.create(root, { settings: LIGHT, ...(shadowed ? { shadow: SHADOW } : {}) });
   const scene = lit.lit(light);
 
@@ -61,13 +69,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
     light.shadow?.add(standing);
   }
 
-  await Promise.all([
-    scene.initAsync(),
-    light.shadow?.initAsync(),
-    final.initAsync(),
-    topple?.initAsync(),
-    dust && dust.initAsync(),
-  ]);
+  await root.compile();
 
   /** Seconds until the push at the first domino, or -1 once it was pushed. */
   let untilPush = WAIT;
@@ -109,16 +111,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
       light.shadow?.record(frame);
       scene.record(frame);
       lit.present(frame);
-    },
-
-    destroy() {
-      topple?.destroy();
-      if (dust) dust.destroy();
-      dominoes?.set.destroy();
-      floor.destroy();
-      pool.destroy();
-      light.destroy();
-      lit.destroy();
     },
   };
 }

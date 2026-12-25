@@ -268,10 +268,5 @@ export function createShards(root: TgpuRoot, options: ShardsOptions) {
         color: SAND,
       });
     },
-
-    destroy() {
-      chips.destroy();
-      dust.destroy();
-    },
   };
 }

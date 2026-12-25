@@ -53,9 +53,9 @@ tsover, TypeGPU's fork of TypeScript, is optional. It type-checks vector operato
 
 | Entry | Contents |
 | --- | --- |
-| `@typegpu/kit` | Core modules as namespaces, such as `frames`, `passes`, `lighting` and `bloom`, and the helpers `byStage`, `unfilled`, `owner` and `memo` exported flat. |
+| `@typegpu/kit` | Core modules as namespaces, such as `frames`, `passes`, `lighting` and `bloom`, and the helpers `byStage`, `unfilled`, `scope` and `memo` exported flat. |
 | `@typegpu/kit/<module>` | One module, including specialist entries (`splats`, `gltf`, `poses`, `impostors`, `coroutines`, `video`). On React Native, import from these. |
-| `@typegpu/kit/inject`, `@typegpu/kit/owner`, `@typegpu/kit/memo` | The flat helpers, by subpath for React Native. |
+| `@typegpu/kit/inject`, `@typegpu/kit/scope`, `@typegpu/kit/memo` | The flat helpers, by subpath for React Native. |
 | `@typegpu/kit/geometry` | TypeGPU's geometry: meshes, lines, joins and caps. |
 | `@typegpu/kit/web` | A canvas surface, pointer input, orbit controls, video elements, and `web.host` for running a scene on a canvas. |
 | `@typegpu/kit/native` | A React Native canvas surface. |

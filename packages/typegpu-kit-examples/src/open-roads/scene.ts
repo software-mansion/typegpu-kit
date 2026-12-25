@@ -1,6 +1,6 @@
-import { cameras, pipelines, type Frame, skies, type Surface } from '@typegpu/kit';
+import { cameras, skies, type Frame, type Scope, type Surface } from '@typegpu/kit';
 import type { Inject } from '@typegpu/kit/inject';
-import { d, std, type TgpuRoot } from 'typegpu';
+import { d, std } from 'typegpu';
 import type { Loaded } from '../assets.ts';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
@@ -77,7 +77,7 @@ const towards = (from: number, goal: number, step: number) =>
  * will.
  */
 export async function createScene(
-  root: TgpuRoot,
+  root: Scope,
   surface: Surface,
   options: Loaded<typeof assets> & Partial<typeof defaults>,
 ) {
@@ -117,7 +117,7 @@ export async function createScene(
   prepass.add(tiles, decks, water, sides, ...solids);
   shadow.add(casters.tiles, decks, casters.standing);
   scene.add(tiles, decks, water, sides, ...solids, skies.background(sky), cards.drawing);
-  await pipelines.compile([map, pieces, look]);
+  await root.compile();
 
   let now = 0;
   /** The size of the map the lamps were last lit for, or 0 by day. */
@@ -328,10 +328,6 @@ export async function createScene(
       look.record(frame, stirred);
 
       if (values.again > 0 && map.still > values.again) map.sweep(true);
-    },
-
-    destroy() {
-      for (const each of [look, pieces, map]) each.destroy();
     },
   };
 }

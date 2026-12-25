@@ -119,9 +119,6 @@ export function createDominoes(
 
   return {
     set,
-    destroy() {
-      set.destroy();
-    },
     /** Position of the first domino, used by the automatic tap. */
     get first() {
       return first;

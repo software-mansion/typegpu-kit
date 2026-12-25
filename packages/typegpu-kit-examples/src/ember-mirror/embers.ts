@@ -1,5 +1,5 @@
 import type * as video from '@typegpu/kit/video';
-import { pipelines, Particle, particles, rows, tone } from '@typegpu/kit';
+import { Particle, particles, rows, tone } from '@typegpu/kit';
 import { srgbToLinear } from '@typegpu/color';
 import { perlin2d, randf } from '@typegpu/noise';
 import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
@@ -124,7 +124,6 @@ export function createEmbers(
   return {
     embers,
     settings,
-    initAsync: () => pipelines.compile([embers, shed]),
 
     /** Compares a new picture with the last and sheds embers where it moved. */
     shed(pass: TgpuComputePass, seconds: number) {
@@ -136,11 +135,6 @@ export function createEmbers(
     /** Forgets the last picture, so the next only records brightness. */
     reset() {
       primed = false;
-    },
-
-    destroy() {
-      embers.destroy();
-      brightness.buffer.destroy();
     },
   };
 }

@@ -1,4 +1,3 @@
-import { pipelines } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import {
   dispatch,
@@ -483,7 +482,6 @@ export function createPlumeFluid(
       return std.textureSampleLevel(matterLayout.$.matter, smooth.$, at, 0).x;
     },
     averaged: averaged.read,
-    initAsync: (compile = pipelines.compile) => compile([...Object.values(kernels), solver]),
     updateMasks(pass: TgpuComputePass) {
       pass.setPipeline(kernels.mask);
       dispatch(pass, cellGroups);
@@ -503,13 +501,6 @@ export function createPlumeFluid(
       carries = !carries;
       (moves ? stepMatter : stepVelocity)(pass);
       return moves;
-    },
-    destroy() {
-      for (const each of [velocity, advected, curls, averaged, predictedMatter, ...matter]) {
-        each.texture.destroy();
-      }
-      params.buffer.destroy();
-      solver.destroy();
     },
   };
 }

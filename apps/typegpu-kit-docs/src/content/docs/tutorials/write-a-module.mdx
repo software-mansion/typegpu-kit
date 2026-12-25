@@ -270,18 +270,17 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
    ```ts twoslash title="scene.ts"
    // @filename: ../../packages/typegpu-kit-examples/src/flow-field/scene-tutorial-1.ts
    // ---cut---
-   import type { Frame, Surface } from '@typegpu/kit';
-   import type { TgpuRoot } from 'typegpu';
+   import type { Frame, Scope, Surface } from '@typegpu/kit';
    import { createFlowField } from './flow-field.ts';
 
-   export async function createScene(root: TgpuRoot, surface: Surface) {
+   export async function createScene(root: Scope, surface: Surface) {
      const field = createFlowField(root, {
        count: 65_536,
        step: 1 / 60,
        format: surface.format,
        size: surface,
      });
-     await field.initAsync();
+     await root.compile();
      let seeding = true;
 
      return {
@@ -297,15 +296,11 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
          field.draw(pass);
          pass.end();
        },
-
-       destroy() {
-         field.destroy();
-       },
      };
    }
    ```
 
-   The root and surface belong to the host, so the scene frees only the field. The particles appear, scattered and still:
+   The root a host gives a scene is a [`Scope`](/kit/pipelines/#scope), which compiles and frees what the scene makes from it, the field included. The particles appear, scattered and still:
 
    <ExampleFigure
      example="flow-field"

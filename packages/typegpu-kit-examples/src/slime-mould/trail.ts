@@ -1,4 +1,3 @@
-import { pipelines } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 
 /** Integer units per deposit. Atomics require integer additions. */
@@ -89,7 +88,6 @@ export function createTrail(root: TgpuRoot, options: { size: number }) {
     deposit,
     at,
     settings: spread,
-    initAsync: () => pipelines.compile([blurringAcross, blurringDown]),
 
     spread(pass: TgpuComputePass) {
       pass.setPipeline(blurringAcross);
@@ -101,12 +99,6 @@ export function createTrail(root: TgpuRoot, options: { size: number }) {
     clear() {
       trail.clear();
       dropped.buffer.clear();
-    },
-
-    destroy() {
-      trail.destroy();
-      spare.destroy();
-      dropped.buffer.destroy();
     },
   };
 }

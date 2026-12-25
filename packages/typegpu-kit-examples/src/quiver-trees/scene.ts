@@ -8,13 +8,13 @@ import {
   materials,
   meshPool,
   passes,
-  pipelines,
   targets,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
-import { d, type TgpuRoot } from 'typegpu';
+import { d } from 'typegpu';
 import type { Picture } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createGround, gravelly } from './ground.ts';
@@ -59,7 +59,7 @@ export interface SceneOptions {
  * Draws nearby trees and boulders as meshes, with captured impostors farther away. GPU culling
  * tests camera and shadow views separately.
  */
-export async function createScene(root: TgpuRoot, surface: Surface, options: SceneOptions) {
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
   const { count = COUNT } = options;
   const screen = targets.create(root, surface, {
     scene: { format: HDR, samples: SAMPLES },
@@ -160,7 +160,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   const values = { impostors: true, sampling: 'blended' as impostors.Sampling };
   let withCards = readAs(values.sampling);
   const readings = new Map([[values.sampling, Promise.resolve(withCards)]]);
-  await pipelines.compile([light, scene, glow, final], options);
+  await root.compile(options);
 
   const settings: Settings<typeof values> = {
     values,
@@ -176,7 +176,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       let reading = readings.get(sampling);
       if (!reading) {
         const list = readAs(sampling);
-        reading = pipelines.compile([light, scene]).then(() => list);
+        reading = root.compile().then(() => list);
         readings.set(sampling, reading);
       }
       const list = await reading;
@@ -197,13 +197,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       scene.record(frame, drawn.shown);
       glow.record(frame);
       final.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      const sets = [groundSet, things, bareThings];
-      for (const made of [screen, light, pool, gravel, ...atlases, ...sets, glow]) {
-        made.destroy();
-      }
     },
   };
 }

@@ -5,12 +5,11 @@ import {
   clock,
   finish,
   passes,
-  pipelines,
   targets,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
-import type { TgpuRoot } from 'typegpu';
 import type { Settings } from '../settings.ts';
 import type { Camera } from '../ui.ts';
 import { createEmbers, SHEDDING } from './embers.ts';
@@ -30,7 +29,7 @@ const BLOOM = { threshold: 0.7 };
 const SAMPLED = { format: 'rgba16float', sampled: true } as const;
 
 /** Your camera as a dark mirror whose moving edges shed embers. */
-export async function createScene(root: TgpuRoot, surface: Surface) {
+export async function createScene(root: Scope, surface: Surface) {
   const values = {
     /** Change in brightness that counts as motion. Lower sheds from gentler movement. */
     sensitivity: SHEDDING.sensitivity,
@@ -110,7 +109,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     },
   };
 
-  await pipelines.compile([feed, fire, mirror, scene, glow, final]);
+  await root.compile();
 
   return {
     settings,
@@ -160,10 +159,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
 
       glow.record(frame);
       final.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      for (const made of [feed, live, fire, screen, glow]) made.destroy();
     },
   };
 }

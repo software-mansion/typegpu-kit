@@ -23,10 +23,9 @@ Start a scene on a worker:
 
 ```ts twoslash title="blockfall-host.ts"
 // @filename: scene.ts
-import type { Frame, Surface } from '@typegpu/kit';
-import type { TgpuRoot } from 'typegpu';
+import type { Frame, Scope, Surface } from '@typegpu/kit';
 export declare function createScene(
-  root: TgpuRoot,
+  root: Scope,
   surface: Surface,
   options: { onScore: (score: number) => void },
 ): Promise<{ frame(frame: Frame): void; destroy?(): void; game: { drop(): void } }>;
@@ -35,6 +34,7 @@ export declare function createScene(
 import { animate, create as createFrames } from '@typegpu/kit/frames';
 import { surface as canvasSurface } from '@typegpu/kit/native';
 import * as runtimes from '@typegpu/kit/native/runtimes';
+import { scope } from '@typegpu/kit/scope';
 import { tgpu } from 'typegpu';
 import { createScene } from './scene.ts';
 
@@ -61,7 +61,8 @@ export function startBlockfall(start: Start) {
       const surface = canvasSurface(root, { getContext: () => context }, { pixelRatio });
       surface.resize(size.width, size.height);
 
-      const scene = await createScene(root, surface, options);
+      const its = scope(root);
+      const scene = await createScene(its, surface, options);
       const loop = createFrames(root, (frame) => scene.frame(frame));
       const animation = animate(loop, { surface, schedule: display, onError: console.error });
 
@@ -69,6 +70,7 @@ export function startBlockfall(start: Start) {
         animation.destroy();
         loop.destroy();
         scene.destroy?.();
+        its.destroy();
         surface.destroy();
         root.destroy();
       };

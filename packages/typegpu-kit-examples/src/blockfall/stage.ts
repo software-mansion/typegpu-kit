@@ -92,10 +92,5 @@ export function createStage(root: TgpuRoot, options: { step: number }) {
     lamps,
     key,
     embers,
-
-    destroy() {
-      lamps.destroy();
-      embers.destroy();
-    },
   };
 }

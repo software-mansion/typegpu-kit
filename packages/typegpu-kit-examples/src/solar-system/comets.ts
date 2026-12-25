@@ -66,14 +66,8 @@ export function createComets(root: TgpuRoot, options: { tailWidth: number }) {
 
   return {
     tails,
-    initAsync: move.initAsync,
 
     /** Records one step in the caller's compute pass. */
     step: move.dispatch,
-
-    destroy() {
-      tails.destroy();
-      orbits.buffer.destroy();
-    },
   };
 }

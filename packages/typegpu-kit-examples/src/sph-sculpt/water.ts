@@ -1,4 +1,4 @@
-import { lists, pipelines, rows } from '@typegpu/kit';
+import { lists, rows } from '@typegpu/kit';
 import * as grid from '@typegpu/kit/grid';
 import { randf } from '@typegpu/noise';
 import {
@@ -464,24 +464,6 @@ export function createWater(root: TgpuRoot, clay: Clay, formats: Formats) {
       const pass = encoder.beginComputePass();
       cells.sort(pass);
       pass.end();
-    },
-
-    initAsync: () =>
-      pipelines.compile([
-        cells,
-        filled,
-        integrate,
-        recounting,
-        soak,
-        density,
-        relax,
-        surfacing,
-        coarsening,
-      ]),
-    destroy() {
-      for (const made of [state, pressure, sim.buffer, soaked.buffer, surface, cells, filled]) {
-        made.destroy();
-      }
     },
   };
 }

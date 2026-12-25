@@ -135,10 +135,5 @@ export function createArcade(root: TgpuRoot, model: Readonly<Record<Part, meshPo
       turn[3] = Math.cos(radians / 2);
       set.write(pendulum, { rotation: turn });
     },
-
-    destroy() {
-      set.destroy();
-      pool.destroy();
-    },
   };
 }

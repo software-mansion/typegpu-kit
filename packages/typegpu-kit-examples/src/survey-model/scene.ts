@@ -8,17 +8,17 @@ import {
   materials,
   meshPool,
   passes,
-  pipelines,
   shading,
   taa,
   targets,
   tone,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import { caps, meshes } from '@typegpu/kit/geometry';
 import { srgbToLinear } from '@typegpu/color';
-import { d, std, type TgpuRoot } from 'typegpu';
+import { d, std } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createContours } from './contours.ts';
@@ -101,7 +101,7 @@ const graticule = () => {
  * shadow.
  */
 export async function createScene(
-  root: TgpuRoot,
+  root: Scope,
   surface: Surface,
   { taa: temporal = true, dashed = true, width = 0.03, sun = 0.86 } = {},
 ) {
@@ -222,7 +222,7 @@ export async function createScene(
     settings: { vignette: 0.35 },
   });
 
-  await pipelines.compile([aa, light, scene, contours, glow, final]);
+  await root.compile();
 
   // Trace the rings once to read their radii for picking
   const tracing = root.createCommandEncoder();
@@ -285,10 +285,6 @@ export async function createScene(
       aa.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      for (const made of [screen, aa, light, pool, things, grid, contours, glow]) made.destroy();
     },
   };
 }

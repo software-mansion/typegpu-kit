@@ -1,6 +1,5 @@
 import {
   cameras,
-  pipelines,
   type OrbitCamera,
   instances,
   lines,
@@ -386,7 +385,6 @@ export function createPlanets(root: TgpuRoot, view: OrbitCamera, size: SizeSourc
     /** Picks the planet nearest a point in points, which reaches the CPU a frame or more later. */
     picks,
     inject: () => inject,
-    initAsync: () => pipelines.compile([move, picks]),
 
     /**
      * Clears the orbit paths from round `planet`'s band and its details, `width` world units wide
@@ -404,15 +402,6 @@ export function createPlanets(root: TgpuRoot, view: OrbitCamera, size: SizeSourc
     move(pass: TgpuComputePass, seconds: number) {
       time.write(seconds);
       move.dispatch(pass);
-    },
-
-    destroy() {
-      paths.destroy();
-      picks.destroy();
-      faceted.destroy();
-      pool.destroy();
-      placed.destroy();
-      orbits.buffer.destroy();
     },
   };
 }

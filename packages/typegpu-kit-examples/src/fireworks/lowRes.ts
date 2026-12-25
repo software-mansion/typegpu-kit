@@ -56,9 +56,5 @@ export function createLowRes(
       occluders.record(frame);
       matter.record(frame);
     },
-    initAsync: () => pipelines.compile([occluders, matter]),
-    destroy() {
-      low.destroy();
-    },
   };
 }

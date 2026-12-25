@@ -291,9 +291,5 @@ export async function createModel(root: TgpuRoot, censer: Censer) {
     drawing,
     /** Lays the chain's links where its particles are now. */
     update: lay,
-    destroy() {
-      mesh.destroy();
-      links.buffer.destroy();
-    },
   };
 }

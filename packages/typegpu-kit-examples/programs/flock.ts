@@ -7,15 +7,15 @@ import {
   lighting,
   meshPool,
   passes,
-  pipelines,
   rows,
   targets,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
 import { randf } from '@typegpu/noise';
-import { d, std, type TgpuRoot } from 'typegpu';
+import { d, std } from 'typegpu';
 
 const COUNT = 4096;
 const SIGHT = 1.5;
@@ -32,7 +32,7 @@ const Settings = d.struct({ align: d.f32, cohere: d.f32, separate: d.f32, speed:
 /** From -1 to 1. */
 const random = () => Math.random() * 2 - 1;
 
-export async function createScene(root: TgpuRoot, surface: Surface) {
+export async function createScene(root: Scope, surface: Surface) {
   const view = cameras.orbit(root, { size: surface, target: [0, 0, 0], distance: 40, pitch: 0.4 });
   const light = lighting.create(root);
   const pool = meshPool.create(root);
@@ -103,7 +103,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     .create(root, { color: screen.color, resolve: surface, depth: screen.depth, camera: view })
     .pipe(light.inject());
   scene.add(boids.renderer());
-  await pipelines.compile([cells, steering, scene]);
+  await root.compile();
 
   const sim = clock.fixedStep({ step: STEP });
   return {
@@ -117,9 +117,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       }
       compute.end();
       scene.record(frame);
-    },
-    destroy() {
-      for (const made of [scene, cells, boids, pool, light, screen]) made.destroy();
     },
   };
 }

@@ -1,5 +1,13 @@
-import { clock, pipelines, targets, type Frame, type Surface, finish } from '@typegpu/kit';
-import { common, d, std, tgpu, type TgpuRoot } from 'typegpu';
+import {
+  clock,
+  pipelines,
+  targets,
+  finish,
+  type Frame,
+  type Scope,
+  type Surface,
+} from '@typegpu/kit';
+import { common, d, std, tgpu } from 'typegpu';
 import { createAgar, hex, sheetAt, World } from 'typegpu-kit-examples/slime-mould/agar.ts';
 import { createAgents } from 'typegpu-kit-examples/slime-mould/agents.ts';
 import { createOats } from 'typegpu-kit-examples/slime-mould/oats.ts';
@@ -26,7 +34,7 @@ const HALO = hex(0xc8803a);
 /** The example's grid, which its sensor distance is measured on. */
 const EXAMPLE = 2048;
 
-export async function createScene(root: TgpuRoot, surface: Surface, options: Options = {}) {
+export async function createScene(root: Scope, surface: Surface, options: Options = {}) {
   const { stage = 'sensing', count = 100_000, grid = 1024 } = options;
   const steering = stage === 'sensing' || stage === 'food';
   const fed = stage === 'food';
@@ -69,14 +77,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
     targets: { format: HDR, blend: pipelines.blend.add },
   });
 
-  await Promise.all([
-    final.initAsync(),
-    agar.initAsync(),
-    trail.initAsync(),
-    oats?.initAsync(),
-    agents.initAsync(),
-    veins.initAsync(),
-  ]);
+  await root.compile();
 
   // The specks are each step's drops alone; later stages keep and blur the trail as the example does
   trail.settings.write(stage === 'specks' ? { keep: 0, blur: 0 } : { keep: 0.93, blur: 1 });
@@ -134,13 +135,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
       });
       final.draw(output);
       output.end();
-    },
-
-    destroy() {
-      agents.destroy();
-      trail.destroy();
-      oats?.destroy();
-      screen.destroy();
     },
   };
 }

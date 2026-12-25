@@ -1,6 +1,5 @@
 // What the map shows: each cell's tile, wave-cascade countdown, flipping guess cards and deck height
 
-import { pipelines } from '@typegpu/kit';
 import { perlin2d, randf } from '@typegpu/noise';
 import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { CELLS, STEPS, type Grid } from './grid.ts';
@@ -216,7 +215,6 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
       if (cell.look !== cell.next || cell.at < 0) return d.u32(0);
       return roadsOf(cell.look & 255);
     },
-    initAsync: () => pipelines.compile([publish, change]),
     open: () => (left = WAVE_TIME),
     reopen: () => (left = Math.max(left, HEAP_TIME)),
     publish(pass: TgpuComputePass, made: Made) {
@@ -234,9 +232,6 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
       left = 0;
       buffer.clear();
       choice.clear();
-    },
-    destroy() {
-      for (const made of [buffer, choice]) made.destroy();
     },
   };
 }

@@ -8,14 +8,14 @@ import {
   ao,
   particles,
   passes,
-  pipelines,
   finish,
   targets,
   tone,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
-import { d, tgpu, type TgpuRoot } from 'typegpu';
+import { d, tgpu } from 'typegpu';
 import type { Picture, Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createDominoes, type Layout } from './dominoes.ts';
@@ -90,7 +90,7 @@ const DRIFT_SWING = 0.1;
  * Tap a domino to start a wave along the run or reveal a portrait on the backs of a fallen
  * field.
  */
-export async function createScene(root: TgpuRoot, surface: Surface) {
+export async function createScene(root: Scope, surface: Surface) {
   const values = {
     layout: 'run' as Layout,
     /** Fraction of the layout to display, in wave order. */
@@ -192,20 +192,9 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   /** The final pass for each `view`. */
   const outputs = { picture: final, occlusion: occlusionView };
 
-  await pipelines.compile([
-    prepass,
-    occlusion,
-    light,
-    scene,
-    picture,
-    dust,
-    topple,
-    glow,
-    final,
-    occlusionView,
-  ]);
+  await root.compile();
 
-  const scheduler = coroutines.create();
+  const scheduler = root.add(coroutines.create());
   /** The ghost finger while automatic replay runs. */
   let haunting: coroutines.Coroutine | undefined;
   const stopGhost = () => {
@@ -331,25 +320,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
 
       glow.record(frame);
       outputs[values.view].record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      for (const made of [
-        scheduler,
-        screen,
-        early,
-        occlusion,
-        light,
-        floor,
-        dominoes,
-        picture,
-        dust,
-        topple,
-        glow,
-        pool,
-      ]) {
-        made.destroy();
-      }
     },
   };
 }
