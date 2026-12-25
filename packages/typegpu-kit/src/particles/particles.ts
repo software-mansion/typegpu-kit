@@ -509,14 +509,14 @@ const rateOf = (rate: number) => {
  */
 export function sprites<S extends Schema, D = Produces<Depth>>(
   root: TgpuRoot,
-  system: Pick<Particles<S>, 'particle' | 'drawnParticle' | 'listed'>,
+  system: Pick<Particles<S>, 'pool' | 'particle' | 'drawnParticle' | 'listed'>,
   options: Omit<SpriteOptions<S>, 'soft'> & {
     readonly soft?: Omit<SoftOptions, 'depth'> & { readonly depth: D & DepthInput<D> };
   },
 ): System['drawing'];
 export function sprites<S extends Schema>(
   root: TgpuRoot,
-  system: Pick<Particles<S>, 'particle' | 'drawnParticle' | 'listed'>,
+  system: Pick<Particles<S>, 'pool' | 'particle' | 'drawnParticle' | 'listed'>,
   options: SpriteOptions<S>,
 ): System['drawing'] {
   const { particle: particleAt, drawnParticle: drawnParticleAt } = system;
@@ -856,7 +856,7 @@ export function create<S extends Schema = typeof Particle>(
 
   const drawing = sprites<typeof Particle>(
     root,
-    { particle: particleAt, drawnParticle: drawnParticleAt, listed },
+    { pool: poolBuffer, particle: particleAt, drawnParticle: drawnParticleAt, listed },
     options as unknown as SpriteOptions,
   );
 
