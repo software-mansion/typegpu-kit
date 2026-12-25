@@ -149,7 +149,7 @@ Each kit minor runs on the TypeGPU range its peer dependencies name. Patch relea
 Core protocol declarations are snapshotted in `contract.api.md`:
 
 - [`frames`](/kit/frames/), `Frame`, `LoopFrame`, `Outcome` and `owner`, with the helpers `Inject`, `Injectable`, `byStage`, `unfilled`, `Checked` and `Accept`
-- the [drawing contract](/kit/passes/#drawings) of `passes`, including `Pass`, `Drawing`, `Drawn`, `Output` and `Fill`
+- the [drawing contract](/kit/passes/#drawings) of `passes`, including `Pass`, `Drawing`, `Drawn` and `Output`
 - `cameras.View`, `cameras.current`, `cameras.project` and the `Camera` schema, along with `Produces`, `FloatTexture`, `Rendered` and `post.Pixel`
 - `rows.Live`, `rows.List`, `table.Rows`, `Compile` and `Warmable`, the [hosting](/kit/web/#hosting) types `Scene`, `CreateScene` and `Surface`, and the recorder in [`@typegpu/kit/testing`](/kit/testing/)
 - module conventions: the root comes first and is borrowed, `destroy()` frees only what the factory made, `initAsync()` is optional, and `inject()` can be called any number of times
