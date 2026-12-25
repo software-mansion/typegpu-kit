@@ -158,7 +158,6 @@ A module others reuse borrows the root, asks for the smallest protocol (`Produce
 - Read vertex-stage storage read-only: `buffer.as('readonly')`, table members like `boids.gpu.position(i)`, or `byStage(buffer)`.
 - For portability, use at most 8 storage and 12 uniform buffers per stage. The device may allow more.
 - A `grid` search that starts in a corner and stops early biases dense groups toward it.
-- Each lit point visits every point-light slot unless the `candidates` of `lighting.points`, from a grid whose `sight` covers every light's range, narrow them.
 - Write vector arithmetic as `a * b`, not `std.mul` and the like. Operators work only in `'use gpu'` functions; on the CPU, convert colours with `srgbToLinear` from `@typegpu/color`.
 - Shift `u32` right with `>>>`; wrap a left-hand literal in `d.u32`: `d.u32(0x32) >>> corner`.
 - Take `fwidth`, `dpdx`, `dpdy` before a per-pixel branch or `return`.
