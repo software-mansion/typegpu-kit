@@ -94,9 +94,14 @@ export const skinned = (i: number, vertex: Vertex, id: number) => {
   const rows = blended(i, id);
   const p = d.vec4f(vertex.position, 1);
   const n = vertex.normal;
+  // The cofactors turn a normal as the inverse transpose does, so stretched joints shade right
+  const x = std.cross(rows.y.xyz, rows.z.xyz);
+  const y = std.cross(rows.z.xyz, rows.x.xyz);
+  const z = std.cross(rows.x.xyz, rows.y.xyz);
+  const facing = std.sign(std.dot(rows.x.xyz, x));
   return meshes.Vertex({
     position: d.vec3f(std.dot(rows.x, p), std.dot(rows.y, p), std.dot(rows.z, p)),
-    normal: d.vec3f(std.dot(rows.x.xyz, n), std.dot(rows.y.xyz, n), std.dot(rows.z.xyz, n)),
+    normal: d.vec3f(std.dot(x, n), std.dot(y, n), std.dot(z, n)) * facing,
     uv: vertex.uv,
   });
 };
