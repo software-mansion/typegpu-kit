@@ -64,6 +64,8 @@ const parameter = z.strictObject({
   fields: z.array(field).optional(),
   /** The options object has fields besides `fields`. */
   more: z.boolean().optional(),
+  /** Its type as the source writes it, but for the root's and an options object's. */
+  type: z.string().optional(),
   /** What the factory does with it, from its `@param`. */
   note,
 });
@@ -116,6 +118,8 @@ const options = z.strictObject({
   alternatives: z.array(alternative).optional(),
   /** The types the parameter takes one of, this one among them: `ScanOptions`, `AppendOptions`. */
   variants: names.optional(),
+  /** The types its source says it extends. */
+  bases: names.optional(),
 });
 
 /** A member of a handle: a method by its short signature, or a value by its type. */
@@ -144,6 +148,17 @@ const handle = z.strictObject({
   /** The factories that return it. One that returns `Scan | Append` returns either. */
   from: names,
   members: z.array(member),
+  /** The types its source says it extends. */
+  bases: names.optional(),
+});
+
+/** Another type its declarations name: with its members, or as the source writes it. */
+const named = z.strictObject({
+  name: z.string(),
+  doc: note,
+  type: z.string().optional(),
+  members: z.array(member).optional(),
+  bases: names.optional(),
 });
 
 export const moduleContract = z.strictObject({
@@ -181,6 +196,8 @@ export const moduleContract = z.strictObject({
   options: z.array(options),
   /** What its factories return. */
   handles: z.array(handle),
+  /** Its other types that some module's declarations name. */
+  named: z.array(named),
   /**
    * module: takes a root and owns GPU resources. cpu: no GPU (`clock`, `coroutines`, `gltf`).
    * shader: `'use gpu'` functions only. platform: web/native glue (`web`, `native`). tool: dev and
@@ -247,6 +264,7 @@ export type OptionField = Options['fields'][number];
 export type Alternative = NonNullable<Options['alternatives']>[number];
 export type Handle = ModuleContract['handles'][number];
 export type Struct = ModuleContract['structs'][number];
+export type Named = ModuleContract['named'][number];
 export type Member = Handle['members'][number];
 
 /** What a module's tags say, as the contract holds it. */

@@ -65,15 +65,18 @@ interface Kept extends Common {
   readonly layers?: number;
 }
 
+/** Describes a target that kernels write too, as a storage texture. */
 interface Stored extends Kept {
   readonly format: d.WgslStorageTextureProps['format'];
   readonly storage: true;
 }
 
+/** Describes a target kept from pass to pass. */
 interface Unstored extends Kept {
   readonly storage?: false;
 }
 
+/** Describes a target whose contents end with its pass, such as multisampled colour and depth. */
 interface Transient extends Common {
   /**
    * Discards target contents at the end of each pass and clears at the start. Uses memoryless
@@ -88,6 +91,7 @@ interface Transient extends Common {
   readonly layers?: never;
 }
 
+/** Describes a texture that kernels write and no pass draws into. */
 interface StorageOnly extends Omit<Stored, 'render' | 'samples' | 'transient'> {
   readonly render: false;
   readonly samples?: never;
@@ -317,6 +321,10 @@ export interface Attachable<
   readonly transient: boolean;
 }
 
+/**
+ * Holds one target of a set, such as `screen.color`: what a pass draws into and, for a sampled one,
+ * `$` to read in shaders and the `part` that binds it.
+ */
 export type Target<S extends Spec = Spec> = Produces<Texture<S>> &
   Pick<Attachable<S['format']>, 'format' | 'region'> & { readonly spec: S } & (S extends {
     render: false;
@@ -345,6 +353,7 @@ export type Targets<S extends Partial<Record<string, Spec>> = Record<never, neve
   readonly [K in keyof S]: Target<NonNullable<S[K]>>;
 };
 
+/** Takes the targets by name, each a `Spec`, and shows a mistake in one as an error there. */
 type ValidSpecs<S> = {
   readonly [K in keyof S]: Accept<
     S[K],

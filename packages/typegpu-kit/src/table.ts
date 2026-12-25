@@ -379,6 +379,10 @@ export type HostField<T, D extends AnyTableDef> = FieldWrite<T, D> &
  */
 export type DeviceField<T, D extends AnyTableDef> = FieldWrite<T, D> & FieldSet<T, D>;
 
+/**
+ * Gives a handle per field, such as `rows.fields.position`: `write` takes a whole value, `set` its
+ * components, and `get` reads a host field.
+ */
 export type Fields<T extends AnyTableDef> = {
   readonly [K in keyof HostOf<T>]: HostField<HostOf<T>[K], T>;
 } & { readonly [K in keyof DeviceOf<T>]: DeviceField<DeviceOf<T>[K], T> };

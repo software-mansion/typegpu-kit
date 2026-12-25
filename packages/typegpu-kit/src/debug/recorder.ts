@@ -20,6 +20,7 @@ export const detailLabels: Record<Detail, string> = {
   dispatch: 'Per dispatch',
 };
 
+/** Holds the time of one part of a frame, such as a pass, a group or a pipeline's dispatches. */
 export interface Segment {
   name: string;
   ms: number;

@@ -1,6 +1,6 @@
-import type { ModuleContract, Options } from './contract.ts';
+import type { Member, ModuleContract, Options } from './contract.ts';
 import { cardOf, factMarkdown, importOf, type FactKey } from './facets.ts';
-import { textOf } from './signature.ts';
+import type { Line as Call } from './signature.ts';
 
 /** A field or member of a declaration: its line without the comment, and what the comment says. */
 interface Line {
@@ -11,8 +11,9 @@ interface Line {
 
 interface Declaration {
   readonly name: string;
-  readonly note: string;
+  readonly note: string | undefined;
   readonly lines: readonly Line[];
+  readonly bases?: readonly string[] | undefined;
 }
 
 /** What an agent decides with, past the calls and the declarations. */
@@ -50,10 +51,16 @@ const field = (each: Options['fields'][number]): Line => ({
   comment: comment(each.gpu && "'use gpu'", each.doc, each.default && `Default ${each.default}`),
 });
 
+const member = (each: Member): Line => ({
+  name: each.name,
+  code: each.signature ?? typed(each.name, each.optional, each.type!),
+  comment: comment(each.doc),
+});
+
 function declarationsOf(contract: ModuleContract): Declaration[] {
   return [
     ...contract.options.map((table) => ({
-      name: table.name,
+      ...table,
       note: `${table.takenBy.join(', ')} takes it${table.parameter.includes('.') ? ` as ${table.parameter}` : ''}`,
       lines: table.fields.map(field),
     })),
@@ -67,48 +74,75 @@ function declarationsOf(contract: ModuleContract): Declaration[] {
       })),
     })),
     ...contract.handles.map((handle) => ({
-      name: handle.name,
+      ...handle,
       note: `from ${handle.from.join(', ')}`,
-      lines: handle.members.map((each) => ({
-        name: each.name,
-        code: each.signature ?? typed(each.name, each.optional, each.type!),
-        comment: comment(each.doc),
-      })),
+      lines: handle.members.map(member),
     })),
+    ...contract.named.flatMap(({ members, ...each }) =>
+      members
+        ? [{ ...each, note: each.doc && sentence(each.doc), lines: members.map(member) }]
+        : [],
+    ),
   ];
 }
 
 const same = (a: Line, b: Line) => a.code === b.code && a.comment === b.comment;
+const holds = (each: Declaration, line: Line) => each.lines.some((twin) => same(line, twin));
 
 /**
- * The declaration `each` can extend, of those written before it: one whose every member it has by
- * name, repeating the most of them.
+ * Every options type, schema, handle and type they name. One leaves out the lines of a type it
+ * extends, when the card gives it, and names those another repeats: `goal, pose: as in Orbit`.
  */
-function baseOf(each: Declaration, before: readonly Declaration[]) {
-  const shared = (other: Declaration) =>
-    each.lines.filter((line) => other.lines.some((twin) => same(line, twin))).length;
-  return before
-    .filter((other) =>
-      other.lines.every((line) => each.lines.some(({ name }) => name === line.name)),
-    )
-    .toSorted((a, b) => shared(b) - shared(a))
-    .find((other) => shared(other) > 2);
-}
-
-/** Every options type, schema and handle, shortest first, each extending one it repeats. */
 function declared(contract: ModuleContract) {
   const all = declarationsOf(contract);
-  const written = all.toSorted((a, b) => a.lines.length - b.lines.length);
-  return all.map((each) => {
-    const base = baseOf(each, written.slice(0, written.indexOf(each)));
-    const own = each.lines.filter((line) => !base?.lines.some((twin) => same(line, twin)));
-    return [
-      `interface ${each.name}${base ? ` extends ${base.name}` : ''} { // ${each.note}`,
-      ...own.map((line) => `  ${line.code};${line.comment ? ` // ${line.comment}` : ''}`),
-      '}',
-    ].join('\n');
-  });
+  // The lines each writes out, shortest first
+  const own = new Map<Declaration, readonly Line[]>();
+  const texts = new Map<Declaration, string>();
+  for (const each of all.toSorted((a, b) => a.lines.length - b.lines.length)) {
+    const bases = all.filter(
+      (other) =>
+        other !== each &&
+        each.bases?.includes(other.name) &&
+        other.lines.every((line) => each.lines.some(({ name }) => name === line.name)),
+    );
+    const left = each.lines.filter((line) => !bases.some((base) => holds(base, line)));
+    const repeated = (lines: readonly Line[]) => left.filter((a) => lines.some((b) => same(a, b)));
+    const [twin, lines] = [...own]
+      .map(([other, written]) => [other, repeated(written)] as const)
+      .toSorted((a, b) => b[1].length - a[1].length)[0] ?? [undefined, []];
+    const borrowed = twin && lines.length > 3 ? lines : [];
+    const written = left.filter((line) => !borrowed.includes(line));
+    own.set(each, written);
+    texts.set(
+      each,
+      [
+        `interface ${each.name}${bases.length > 0 ? ` extends ${bases.map(({ name }) => name).join(', ')}` : ''} {${each.note ? ` // ${each.note}` : ''}`,
+        ...written.map((line) => `  ${line.code};${line.comment ? ` // ${line.comment}` : ''}`),
+        ...(borrowed.length > 0
+          ? [`  // ${borrowed.map(({ name }) => name).join(', ')}: as in ${twin!.name}`]
+          : []),
+        '}',
+      ].join('\n'),
+    );
+  }
+  return all.map((each) => texts.get(each)!);
 }
+
+/** The types a card gives on a line each, such as `type Rank = (candidate: Candidate) => number`. */
+const aliases = (contract: ModuleContract) =>
+  contract.named.flatMap(({ name, type, members, doc }) =>
+    members ? [] : [`type ${name}${type ? ` = ${type}` : ''};${doc ? ` // ${sentence(doc)}` : ''}`],
+  );
+
+/** Past this many characters, a type taken by position hides the call it is in. */
+const LONG = 60;
+
+/** A call as a declaration writes it: `poses.create(root, skin: SkinData, { capacity }): Poses`. */
+const callOf = (line: Call) =>
+  line.tokens
+    .map(({ text, type }) => (type && type.length < LONG ? `${text}: ${type}` : text))
+    .join('')
+    .replace(' → ', ': ');
 
 /**
  * docs/api/<module>.md: the module `joined` to an author's own code, what its calls take and return
@@ -122,8 +156,8 @@ export function cardMarkdown(
   joined?: string,
 ) {
   const card = cardOf(contract, contracts);
-  const { lines, rest } = card.signature;
-  const calls = [...lines.map((line) => textOf(line).replace(' → ', ': ')), ...rest];
+  const calls = card.signature.lines.map(callOf);
+  const named = aliases(contract);
   return [
     `# ${contract.namespace}`,
     `${sentence(contract.summary)} ${links}`,
@@ -133,6 +167,7 @@ export function cardMarkdown(
       importOf(contract),
       ...(calls.length > 0 ? ['', ...calls] : []),
       ...declared(contract).flatMap((each) => ['', each]),
+      ...(named.length > 0 ? ['', ...named] : []),
       '```',
     ].join('\n'),
     card.facts

@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
+import { cardMarkdown } from '../src/contracts/card.ts';
 import { moduleContract, type Factory } from '../src/contracts/contract.ts';
 import { extractContracts, repo } from '../src/contracts/extract.ts';
 
@@ -137,6 +138,39 @@ describe('module contracts', () => {
         "web.HostOptions": 18,
       }
     `);
+  });
+
+  it('give every factory, and every exported type that a card names', () => {
+    const given = new Map(
+      contracts.map((each) => [
+        each,
+        new Set(
+          [each.options, each.structs, each.handles, each.named].flat().map(({ name }) => name),
+        ),
+      ]),
+    );
+    const missing = contracts.flatMap((contract) => {
+      const card = cardMarkdown(contract, contracts, '');
+      const code = card
+        .split('```')
+        .at(-2)!
+        .replace(/\/\/.*$/gm, '');
+      const calls = contract.factories.filter(({ name }) => !code.includes(`${name}(`));
+      const types = [...code.matchAll(/(?<![\w.'"])(?:(\w+)\.)?([A-Z]\w*)/g)].filter(
+        ([, space, name = '']) => {
+          const from = contracts.filter((each) => (space ? each.namespace === space : true));
+          return (
+            from.some((each) => each.types.includes(name)) &&
+            !from.some((each) => given.get(each)!.has(name))
+          );
+        },
+      );
+      return [...calls.map(({ name }) => name), ...types.map(([text]) => text)].map(
+        (name) => `${contract.id}: ${name}`,
+      );
+    });
+
+    expect(missing, 'Give the type a TSDoc, or a form a card can write').toEqual([]);
   });
 
   it('describe every required field of an options type', () => {

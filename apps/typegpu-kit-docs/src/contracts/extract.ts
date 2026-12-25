@@ -13,6 +13,7 @@ import {
   type Kind,
   type Member,
   type ModuleContract,
+  type Named,
   type OptionField,
   type Options,
   type Parameter,
@@ -199,6 +200,8 @@ interface Analysis {
   readonly types: string[];
   readonly options: Options[];
   readonly handles: Handle[];
+  /** Its other types, exported or not, by name. */
+  readonly others: Map<string, ts.Symbol>;
   readonly creates: boolean;
   /** GPU objects its code creates, and the files of other modules' factories it calls with the root. */
   readonly made: Set<GpuObject>;
@@ -307,6 +310,45 @@ const writtenTypeOf = (parameter: ts.Symbol | undefined) => {
 
 /** Whether `b` has every name in `a`. */
 const within = (a: readonly string[], b: readonly string[]) => a.every((name) => b.includes(name));
+
+/** The types a list of fields, members or parameters names. */
+const typesIn = (each: readonly { type?: string | undefined }[]) =>
+  each.map(({ type = '' }) => type);
+
+/** Whether a contract declares a type. */
+const declares = ({ options, structs, handles, named }: ModuleContract, name: string) =>
+  [options, structs, handles, named].flat().some((each) => each.name === name);
+
+/** Whether a property holds a TypeGPU schema, which can be called too. */
+const isSchema = ({ valueDeclaration: node }: ts.Symbol) =>
+  !!node && ts.isPropertySignature(node) && /^d\.[A-Z]/.test(node.type?.getText() ?? '');
+
+/** A type's text on one line, without the TSDoc of an inline object type's fields. */
+const onOneLine = (text: string) =>
+  text
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\s+/g, ' ')
+    .replace(/;\s*}/g, ' }');
+
+/** The interface or type alias that declares a type. */
+const typeNodeOf = (symbol: ts.Symbol | undefined) =>
+  symbol?.declarations?.find(
+    (each): each is ts.InterfaceDeclaration | ts.TypeAliasDeclaration =>
+      ts.isInterfaceDeclaration(each) || ts.isTypeAliasDeclaration(each),
+  );
+
+/** The types a declaration extends or intersects, by name, `Omit<Table, 'flush'>` as `Table`. */
+function basesOf(symbol: ts.Symbol | undefined): { bases?: string[] } {
+  const node = typeNodeOf(symbol);
+  if (!node) return {};
+  const written = ts.isInterfaceDeclaration(node)
+    ? (node.heritageClauses ?? []).flatMap((clause) => [...clause.types])
+    : ts.isIntersectionTypeNode(node.type)
+      ? node.type.types.filter(ts.isTypeReferenceNode)
+      : [];
+  const bases = written.map((each) => /^(?:Omit<)?([\w.]+)/.exec(each.getText())![1]!);
+  return bases.length > 0 ? { bases } : {};
+}
 
 /** Where a field's function runs, from its `@gpu` or `@cpu` tag where it is typed. */
 const runsOf = (property: ts.Symbol) =>
@@ -1048,11 +1090,7 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
       {
         name: property.name,
         optional: (property.flags & ts.SymbolFlags.Optional) !== 0,
-        // Without the TSDoc of an inline object type's fields
-        type: written
-          .replace(/\/\*[\s\S]*?\*\//g, '')
-          .replace(/\s+/g, ' ')
-          .replace(/;\s*}/g, ' }'),
+        type: onOneLine(written),
         ...(fallback ? { default: fallback } : {}),
         ...(doc ? { doc } : {}),
         ...(note?.gpu || runsOf(property).includes('gpu') ? { gpu: true as const } : {}),
@@ -1187,7 +1225,7 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
 
       const path = `${prefix}${property.name}`;
       const held = checker.getNonNullableType(checker.getTypeOfSymbol(property));
-      const signatures = held.getCallSignatures();
+      const signatures = isSchema(property) ? [] : held.getCallSignatures();
       if (signatures.length === 0) {
         if (prefix) return [];
         const recorders = own(held)
@@ -1424,6 +1462,7 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
           fields: fieldsOf(module, symbol, alternatives),
           ...(alternatives.length > 0 ? { alternatives } : {}),
           ...(variants ? { variants: [...variants] } : {}),
+          ...basesOf(symbol),
         });
       }
       for (const nested of nestedOptionsOf(symbol, files)) {
@@ -1460,7 +1499,9 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
             if (symbol) tabulate(symbol, `${handle}.${path}`, parameterName(parameter));
           }
         });
-        if (members.length > 0) handles.set(handle, { name: handle, from: [name], members });
+        if (members.length > 0) {
+          handles.set(handle, { name: handle, from: [name], members, ...basesOf(symbolOf(type)) });
+        }
       }
     }
     const options = [...tables.values()];
@@ -1602,6 +1643,16 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
 
     const tabled = new Set([...options, ...handles.values()].map((table) => table.name));
     const structs = groups.schemas.flatMap((name) => structOf(name, module.exports.get(name)!));
+    const others = new Map<string, ts.Symbol>();
+    for (const file of files) {
+      for (const statement of sourceOf(file).statements) {
+        if (!ts.isInterfaceDeclaration(statement) && !ts.isTypeAliasDeclaration(statement))
+          continue;
+        others.set(statement.name.text, checker.getSymbolAtLocation(statement.name)!);
+      }
+    }
+    for (const name of types) others.set(name, module.exports.get(name)!);
+    for (const { name } of [...options, ...structs, ...handles.values()]) others.delete(name);
 
     return {
       factories,
@@ -1624,6 +1675,7 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
       types: types.filter((name) => !tabled.has(name)),
       options,
       handles: [...handles.values()],
+      others,
       creates,
       made,
       nested,
@@ -1924,6 +1976,8 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
         const direct = takes.find((take) => take.field === undefined);
 
         const entry: Parameter = { name: text.replace(/\?$/, '') };
+        const written = writtenTypeOf(parameter);
+        if (written && !isRoot(type)) entry.type = onOneLine(written.getText());
         if (text.endsWith('?')) entry.optional = true;
         if (isRoot(type)) entry.root = true;
         if (direct) entry.module = direct.module;
@@ -1951,6 +2005,7 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
             fields.push(field);
           }
 
+          delete entry.type;
           if (fields.length > 0) entry.fields = fields;
           if (fields.length > 0 && fields.length < properties.length) entry.more = true;
         }
@@ -2011,6 +2066,59 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
     for (const id of ids) visit(modules.find((module) => module.id === id));
     return [...used].toSorted();
   };
+  /**
+   * Another type of a module, as its card declares it. An alias that computes a type shows its words
+   * alone, and nothing without them, as an interface the module keeps to itself does.
+   */
+  const namedOf = (module: Module, name: string, symbol: ts.Symbol): Named | undefined => {
+    const node = typeNodeOf(symbol)!;
+    const doc = firstSentence(ts.displayPartsToString(symbol.getDocumentationComment(checker)));
+    const said = doc ? { doc } : {};
+    if (ts.isTypeAliasDeclaration(node) && !ts.isTypeLiteralNode(node.type)) {
+      const type = onOneLine(node.type.getText()).replace(/^\| /, '');
+      if (type.length < 160 && !/ extends |\bkeyof |\btypeof |~/.test(type)) {
+        return { name, ...said, type };
+      }
+      return doc ? { name, doc } : undefined;
+    }
+    if (!doc && !module.exports.has(name)) return undefined;
+    const members = membersOf(module, name, checker.getDeclaredTypeOfSymbol(symbol), () => {});
+    return { name, ...said, members, ...basesOf(symbol) };
+  };
+
+  /** Gives each contract the other types that its own declarations or another module's name. */
+  const nameTypes = (contracts: readonly ModuleContract[]) => {
+    const queue = contracts.flatMap((contract, i) =>
+      [
+        ...contract.factories.flatMap((each) => [each.returns ?? '', ...typesIn(each.parameters)]),
+        ...contract.options.flatMap((each) => typesIn(each.fields)),
+        ...contract.structs.flatMap((each) => typesIn(each.fields)),
+        ...contract.handles.flatMap((each) => typesIn(each.members)),
+      ].map((text) => [i, text] as const),
+    );
+
+    for (const [i, text] of queue) {
+      for (const [, space, name] of text.matchAll(/(?<![\w.'"])(?:(\w+)\.)?([A-Z]\w*)/g)) {
+        const at = space
+          ? contracts.findIndex((each) => each.namespace === space)
+          : [i, ...contracts.keys()].find(
+              (each) =>
+                declares(contracts[each]!, name!) ||
+                analyses.get(modules[each]!)!.others.has(name!),
+            );
+        const contract = contracts[at ?? -1];
+        const symbol = contract && analyses.get(modules[at!]!)!.others.get(name!);
+        if (!symbol || declares(contract, name!)) continue;
+        const named = namedOf(modules[at!]!, name!, symbol);
+        if (!named) continue;
+        contract.named.push(named);
+        for (const type of [named.type ?? '', ...typesIn(named.members ?? [])]) {
+          queue.push([at!, type]);
+        }
+      }
+    }
+  };
+
   const found = readUsage(workspace.examples, imports, workspace.pages, workspace.hosts);
   for (const id of new Set(Object.values(found).flat())) {
     if (!modules.some((module) => module.id === id)) {
@@ -2116,6 +2224,7 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
       types: analysis.types,
       options: analysis.options,
       handles: analysis.handles,
+      named: [],
       kind,
       records: analysis.records,
       injects,
@@ -2140,5 +2249,6 @@ export function extractContracts(workspace: Workspace = repo, previous?: Extract
     return contract;
   });
 
+  nameTypes(contracts);
   return { contracts, usage, issues: [...new Set(issues)], program };
 }
