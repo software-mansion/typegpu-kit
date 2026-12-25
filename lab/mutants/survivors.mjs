@@ -1,2 +1,0 @@
-import { readFileSync, readdirSync } from 'node:fs';
-for (const f of readdirSync('dense').filter((f) => /^D/.test(f)).sort()) { const r = JSON.parse(readFileSync('dense/' + f)); if (process.argv.slice(2).includes(r.module) && !r.hang && !r.failed.length && !r.broken.length) console.log(r.id, r.module, r.line, '|', r.context.slice(0, 120), '|', JSON.stringify(r.from.slice(0, 40)), '→', JSON.stringify(r.to.slice(0, 40))); }
