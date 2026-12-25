@@ -20,7 +20,7 @@ import {
 import * as bindings from './bindings.ts';
 import type { Timing } from './profiler.ts';
 import type { Accept, Checked, Produces } from './inject.ts';
-import type { Frame, Outcome } from './frames.ts';
+import { steady, type Frame, type Outcome } from './frames.ts';
 
 interface Common {
   readonly render?: true;
@@ -169,15 +169,15 @@ export function scaled(source: SizeSource, scale: number | (() => number)): Size
 
   return {
     get width() {
-      return source.width * factor();
+      return steady(source).width * factor();
     },
 
     get height() {
-      return source.height * factor();
+      return steady(source).height * factor();
     },
 
     get pixelRatio() {
-      return (source.pixelRatio ?? 1) * factor();
+      return (steady(source).pixelRatio ?? 1) * factor();
     },
   };
 }
@@ -499,6 +499,7 @@ function allocate({ root, name, spec }: Slot, width: number, height: number): Ba
 /**
  * Creates targets that follow a size. A target's texture is made when it is first read, and made
  * again at the new size by the first read after a resize, so hold the target, never its `output`.
+ * A size that changes while a frame records takes effect in the next frame.
  *
  * @param source the size the targets follow
  * @param specs the format, usage and size rules for each named target
@@ -534,8 +535,9 @@ export function create(
   };
   /** Follows the source, which reading any member does first. */
   const follow = () => {
-    const w = pixels(source.width);
-    const h = pixels(source.height);
+    const now = steady(source);
+    const w = pixels(now.width);
+    const h = pixels(now.height);
     if (w === width && h === height) return;
     release();
     width = w;
@@ -554,7 +556,7 @@ export function create(
       return height;
     },
     get pixelRatio() {
-      return source.pixelRatio ?? 1;
+      return steady(source).pixelRatio ?? 1;
     },
     fit() {
       follow();

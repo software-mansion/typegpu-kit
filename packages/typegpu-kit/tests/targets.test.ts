@@ -2,7 +2,7 @@ import { tgpu, d, std, type SampledFlag, type StorageFlag } from 'typegpu';
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import * as targets from '../src/targets.ts';
 import * as bindings from '../src/bindings.ts';
-import type { Frame } from '../src/frames.ts';
+import { create as loopOf, manual, type Frame } from '../src/frames.ts';
 import type { Timing } from '../src/profiler.ts';
 import { recordingRoot } from '../src/testing.ts';
 
@@ -75,6 +75,37 @@ describe('target sets', () => {
     size.width = 200;
     void screen.hdr.output;
     expect([screen.fit(), screen.fit()]).toEqual([true, false]);
+  });
+
+  it('takes a size that changes in a frame at the next one, whatever loop ends inside it', () => {
+    const { root } = recordingRoot();
+    const size = { width: 8, height: 8 };
+    const [near, far] = [size, targets.scaled(size, 2)].map((source) =>
+      targets.create(root, source, { hdr: targets.HDR }),
+    );
+    const widths = () => [near, far].map(({ hdr }) => root.unwrap(hdr.output).width);
+    const other = loopOf(root, () => void widths());
+    const record = (width: number) => {
+      const { output } = near.hdr;
+      size.width = width;
+      other.run(0);
+      return [near.hdr.output === output, ...widths()];
+    };
+    const seen: unknown[] = [];
+    const loop = loopOf(root, () => void seen.push(record(size.width * 2)));
+    loop.run(0);
+    loop.run(1);
+    expect(seen).toEqual([
+      [true, 8, 16],
+      [true, 16, 32],
+    ]);
+    expect(widths()).toEqual([32, 64]);
+
+    const host = manual();
+    const frame = host.begin(root.createCommandEncoder(), 0);
+    expect(record(8)).toEqual([true, 32, 64]);
+    host.settle(frame, 'submitted');
+    expect(widths()).toEqual([8, 16]);
   });
 
   it('refuses specs it cannot make, at the spec, keeping the other targets typed', () => {

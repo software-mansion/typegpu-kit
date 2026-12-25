@@ -1,4 +1,5 @@
 import type { TgpuCommandEncoder, TgpuComputePass, TgpuRoot } from 'typegpu';
+import type { SizeSource } from './targets.ts';
 
 export { animate, type AnimateOptions, type Animation, type Schedule } from './animate.ts';
 
@@ -113,8 +114,31 @@ function view<F extends Frame>(frame: F, dt: number): F {
   return Object.create(frame, { dt: { value: dt }, [whole]: { value: frame } });
 }
 
-// A compute pass doesn't expose its encoder. Only synchronous loops have an implicit scope.
-let active: { encoder: TgpuCommandEncoder | undefined } | undefined;
+/** One frame, open until it settles. A loop's has its encoder, which a compute pass can't tell. */
+interface Tick {
+  open: boolean;
+  encoder?: TgpuCommandEncoder | undefined;
+}
+let active: Tick | undefined;
+const held = /* @__PURE__ */ new WeakMap<SizeSource, SizeSource & { readonly tick: Tick }>();
+
+/**
+ * Reads a size as a frame first read it until that frame settles, so that textures change between
+ * frames. Each size remembers its frame, so other loops and hosts on the device don't end the hold.
+ *
+ * @hidden
+ * @param source the size to read
+ * @returns the size held, or `source` itself outside a frame
+ */
+export function steady(source: SizeSource): SizeSource {
+  const kept = held.get(source);
+  if (kept?.tick.open) return kept;
+  if (!active?.open) return source;
+  const { width, height, pixelRatio = 1 } = source;
+  const read = { width, height, pixelRatio, tick: active };
+  held.set(source, read);
+  return read;
+}
 
 /**
  * Guards queue writes against changing data a pass in the same batch already reads.
@@ -142,6 +166,8 @@ function timeline() {
   let seconds = 0;
   let index = 0;
   let recording: Frame | undefined;
+  let tick: Tick | undefined;
+  let outer: Tick | undefined;
   const pending: (() => void)[] = [];
   const settling: ((outcome: Outcome) => void)[] = [];
   const errors: unknown[] = [];
@@ -170,7 +196,7 @@ function timeline() {
       return previous;
     },
     errors,
-    begin(now: number, encoder: () => TgpuCommandEncoder): Frame {
+    begin(now: number, encoder: () => TgpuCommandEncoder, next: Tick): Frame {
       if (!Number.isFinite(now) || (previous !== undefined && now < previous)) {
         throw new RangeError(`Frame time must be finite and nondecreasing, got ${now}.`);
       }
@@ -197,6 +223,8 @@ function timeline() {
         },
       };
       recording = frame;
+      outer = active;
+      active = tick = next;
       return frame;
     },
     check,
@@ -207,6 +235,8 @@ function timeline() {
     },
     finish(completed: boolean) {
       recording = undefined;
+      tick!.open = false;
+      active = outer;
       if (completed) {
         origin ??= seconds;
         previous = seconds;
@@ -228,7 +258,7 @@ export function manual(): ManualFrames {
   return {
     begin(encoder, seconds) {
       if (busy) throw new Error('Manual frames cannot overlap.');
-      const frame = ticks.begin(seconds, () => encoder);
+      const frame = ticks.begin(seconds, () => encoder, { open: true });
       busy = true;
       return frame;
     },
@@ -254,7 +284,7 @@ export function manual(): ManualFrames {
  */
 export function create(root: TgpuRoot, record: (frame: LoopFrame) => void): Frames {
   const ticks = timeline();
-  const batch = { encoder: undefined as TgpuCommandEncoder | undefined };
+  let batch: Tick = { open: false };
   const encoder = () => (batch.encoder ??= root.createCommandEncoder());
   let running = false;
   let destroyed = false;
@@ -279,14 +309,13 @@ export function create(root: TgpuRoot, record: (frame: LoopFrame) => void): Fram
     run(seconds) {
       if (destroyed) return false;
       if (running) throw new Error('A frame cannot be recorded inside another frame.');
-      const frame = ticks.begin(seconds, encoder) as LoopFrame;
+      batch = { open: true };
+      const frame = ticks.begin(seconds, encoder, batch) as LoopFrame;
       frame.submit = () => {
         ticks.check(frame);
         if (!destroyed) submit(frame);
       };
       running = true;
-      const outer = active;
-      active = batch;
       let finished = false;
       try {
         const result: unknown = record(frame);
@@ -303,7 +332,6 @@ export function create(root: TgpuRoot, record: (frame: LoopFrame) => void): Fram
       batch.encoder = undefined;
       if (!finished) ticks.settle('discarded');
       ticks.finish(finished);
-      active = outer;
       running = false;
       if (ticks.errors.length) {
         const thrown = ticks.errors.splice(0);

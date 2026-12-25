@@ -82,7 +82,7 @@ const screen = targets.create(root, surface, {
 
 ## Resizing with the surface
 
-A set makes each texture when it is first read. When the source's size has changed, the next read destroys every texture, and each is made again as it is read. `screen.fit()` returns `true` once after such a change, for what you rebuild with it.
+A set makes each texture when it is first read. When the source's size has changed, the next read destroys every texture, and each is made again as it is read. A size that changes while a frame records waits for the next one. `screen.fit()` returns `true` once after such a change, for what you rebuild with it.
 
 - The source is any `SizeSource`: a [canvas surface](/kit/web/), a fixed-height getter, or a plain object, which makes a texture of your own to [draw into](/kit/passes/#drawing-into-your-own-texture).
 - `screen.destroy()`, or `using`, destroys the textures.
@@ -260,7 +260,7 @@ Below `resolution` 1, passes draw through a viewport into `screen.name.region`, 
 
 <Deep title="Fitting, rounding and failures" tag="internals">
 
-The old set goes first, so a resize never holds two. Change the size between frames, as surfaces do: a texture replaced inside a frame is still named by the passes recorded before it, and WebGPU rejects that frame. Sizes round up to whole pixels, from 1 to the device's `maxTextureDimension2D`. Reading `output` or a view before the first `fit()` or after `destroy()` throws, and a pass recorded with a destroyed texture fails at submit.
+The old set goes first, so a resize never holds two. A set keeps its size through a frame of a [loop](/kit/frames/) or `frames.manual()`. Without one, or with a surface's `setSize`, change the size between submits: WebGPU rejects commands that name a texture destroyed since. Sizes round up to whole pixels, from 1 to the device's `maxTextureDimension2D`. Reading `output` or a view after `destroy()` throws, and a pass recorded with a destroyed texture fails at submit.
 
 </Deep>
 
