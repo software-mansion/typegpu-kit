@@ -1049,7 +1049,7 @@ export function create<T extends AnyTableDef>(
     alive: population.gpu.alive,
     span() {
       if (pulled) flush();
-      return high;
+      return spanValue[0];
     },
   };
 
