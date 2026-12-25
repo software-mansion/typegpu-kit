@@ -131,6 +131,7 @@ export * as materials from './render/materials.ts';
 export * as meshPool from './render/meshPool.ts';
 export * as ao from './render/ao.ts';
 export * as shading from './render/shading.ts';
+export * as skies from './render/skies.ts';
 export * as skins from './render/skins.ts';
 export type { AreaLights } from './render/areaLights.ts';
 export type { ChannelData, ClipData } from './render/clips.ts';

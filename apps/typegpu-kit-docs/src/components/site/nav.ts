@@ -139,6 +139,7 @@ export const areas: readonly Area[] = [
           'kit/areaLights',
           'kit/materials',
           'kit/environment',
+          'kit/skies',
         ],
       },
       {

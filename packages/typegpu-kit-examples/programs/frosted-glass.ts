@@ -11,6 +11,7 @@ import {
   passes,
   pipelines,
   shading,
+  skies,
   targets,
   type Frame,
   type Surface,
@@ -33,7 +34,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     pitch: 0.2,
   });
   const sky = environment.create(root, { settings: { blur: 0.5 } });
-  const studio = sky.add(environment.studio);
+  const studio = sky.add(skies.studio);
   const light = lighting.create(root, { shadow: {}, shading: { ambient: sky.ambient } });
 
   const pool = meshPool.create(root);

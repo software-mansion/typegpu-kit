@@ -2,7 +2,6 @@ import {
   bloom,
   cameras,
   clock,
-  environment,
   finish,
   images,
   instances,
@@ -11,6 +10,7 @@ import {
   passes,
   pipelines,
   shading,
+  skies,
   taa,
   targets,
   tone,
@@ -205,7 +205,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
 
   const furniture = room.renderer();
   // The sky behind the windows is the gradient the daylight was baked under
-  const clear = [furniture, environment.background(environment.gradient)];
+  const clear = [furniture, skies.background(skies.gradient)];
   const dusty = [...clear, dust.drawing];
   scene.add(...dusty);
   light.shadow.add(furniture);

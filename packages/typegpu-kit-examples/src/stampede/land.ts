@@ -1,4 +1,4 @@
-import { cameras, environment, instances, materials, meshPool, shading } from '@typegpu/kit';
+import { cameras, instances, materials, meshPool, shading, skies } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
 import { srgbToLinear } from '@typegpu/color';
 import { perlin2d } from '@typegpu/noise';
@@ -181,5 +181,5 @@ export const sky = (direction: d.v3f) => {
   const up = std.saturate(direction.y);
   const color = std.mix(HAZE, ZENITH, std.pow(up, HORIZON_POWER));
   const glow = std.pow(toSun, 24) * 0.7 + std.pow(toSun, 400) * 3;
-  return color + SUN_GLOW * glow + environment.sunDisc(direction, SUN_DISC);
+  return color + SUN_GLOW * glow + skies.sunDisc(direction, SUN_DISC);
 };

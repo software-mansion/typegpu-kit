@@ -48,7 +48,8 @@ Search `docs/` for a word you know from elsewhere, such as skybox or raycast, be
   - Many small lights: the `candidates` of `lighting.points`; `kit/lighting/only-the-lights-that-reach.md`, `recipes/dark-scenes.md`. A still lamp's shadow, kept: `redraw`; `kit/lighting/caching-still-shadows.md`.
   - Fog in one colour, by direction or into the sky, daylight: `lighting` settings, `shading.fogIn` and `sky.fog`; `kit/lighting/daylight-fog-and-fixed-options.md`.
   - Glowing rectangles that light the room, such as screens, windows and neon: `areaLights` in `lights`; `kit/area-lights.md`, `examples/area-lights/`.
-  - Sky, stars, reflections, light from an `.hdr`, six images or a studio without a file: `environment`; `kit/environment.md`, `examples/kinetic/`.
+  - Reflections and soft light from an `.hdr`, six images, a sky or a studio: `environment`; `kit/environment.md`, `examples/kinetic/`.
+  - A sky behind the scene, sun by the hour, stars, or a studio without a file: `skies`; `kit/skies.md`, `examples/skeletons/`.
   - Dark corners and creases (SSAO): `ao`; `kit/ao.md`, `examples/robot-arm/`. Under MSAA it reads a depth prepass you draw: `examples/dominoes/`.
   - Smooth edges: MSAA is `samples: 4` in `targets.create`; `taa` for shading too; `kit/taa.md`, `examples/survey-model/`; `post.fxaa` for less work; `kit/post.md`.
   - Ghost trails behind moving things under `taa`: `motion`, `reactive`; `kit/taa/translucent-and-dithered-drawings.md`.

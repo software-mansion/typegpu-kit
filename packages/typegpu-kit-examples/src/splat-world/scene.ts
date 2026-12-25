@@ -1,11 +1,11 @@
 import {
   cameras,
   clock,
-  environment,
   finish,
   owner,
   passes,
   pipelines,
+  skies,
   targets,
   type Frame,
   type Surface,
@@ -277,7 +277,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Spl
       })
       .pipe((cfg) => cfg.with(effectUniform, fxUni)),
   );
-  const sky = environment.background(tgpu.fn([d.vec3f], d.vec3f)(daylightSky));
+  const sky = skies.background(tgpu.fn([d.vec3f], d.vec3f)(daylightSky));
   scenePass.add(sky, world.drawing);
   const residence = { drawings: [sky, world.drawing] };
   // `splats` decodes display sRGB to linear and `finish` encodes it back, with no tone curve

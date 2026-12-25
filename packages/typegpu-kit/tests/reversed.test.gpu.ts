@@ -3,15 +3,7 @@ import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { meshes } from '@typegpu/kit/geometry';
 import { d } from 'typegpu';
 import { expect, it } from 'vitest';
-import {
-  environment,
-  frames,
-  instances,
-  lighting,
-  meshPool,
-  particles,
-  text,
-} from '../src/index.ts';
+import { frames, instances, lighting, meshPool, particles, text, skies } from '../src/index.ts';
 import { inter } from './text/inter.ts';
 
 // 64 RGBA8 pixels make a 256-byte row; 8 pixels to the world unit, the origin centred.
@@ -64,7 +56,7 @@ async function scene(reversed: boolean) {
 
   into.add(
     things.renderer().pipe(lighting.create(root, { settings: dark }).inject()),
-    environment.background(blue),
+    skies.background(blue),
     sparks.drawing,
     letters.drawing,
   );

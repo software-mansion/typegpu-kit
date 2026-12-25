@@ -1,7 +1,6 @@
 import {
   bloom,
   cameras,
-  environment,
   finish,
   instances,
   lighting,
@@ -9,6 +8,7 @@ import {
   passes,
   pipelines,
   shading,
+  skies,
   table,
   taa,
   targets,
@@ -176,7 +176,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   const showing = root.createUniform(Shown, lookValues());
   const show: Inject = (cfg) => cfg.with(shown, showing);
   const stone = walls.renderer().pipe(show);
-  scene.add(stone, glass.renderer().pipe(show), environment.background(sky));
+  scene.add(stone, glass.renderer().pipe(show), skies.background(sky));
   lampShadow.add(stone);
 
   const glow = bloom.create(root, { source: aa, settings: BLOOM });

@@ -291,11 +291,7 @@ try {
   // stay under about 1.3 times what it bundles to, which losing any one mark exceeds
   const ceilings: [name: string, code: string, max: { esbuild: number; vite: number }][] = [
     ['shading', "export { Material } from '@typegpu/kit/shading';", { esbuild: 710, vite: 940 }],
-    [
-      'environment',
-      "export { sunAt } from '@typegpu/kit/environment';",
-      { esbuild: 3_800, vite: 4_800 },
-    ],
+    ['skies', "export { sunAt } from '@typegpu/kit/skies';", { esbuild: 3_800, vite: 4_800 }],
     [
       'instances',
       "export { Placement, rotate } from '@typegpu/kit/instances';",

@@ -12,6 +12,7 @@ import {
   pipelines,
   finish,
   shading,
+  skies,
   targets,
   images,
   type Frame,
@@ -100,7 +101,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   const sunShown = root.createUniform(d.f32);
   const behind = (direction: d.v3f) => {
     'use gpu';
-    return environment.backdrop(direction) + environment.sunDisc(direction, sunShown.$);
+    return environment.backdrop(direction) + skies.sunDisc(direction, sunShown.$);
   };
   // Beneath a drawing's own fills, so the backdrop reads the lighting and the environment
   const scene = passes
@@ -124,7 +125,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     label: 'wires',
   });
   // The backdrop fills what the pieces leave, and the wires blend their edges over both
-  scene.add(renderer, environment.background(behind), wires.drawing);
+  scene.add(renderer, skies.background(behind), wires.drawing);
   light.shadow.add(renderer);
 
   const hdr = screen.hdr;
@@ -157,7 +158,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     studio: images.create(root, suns.studio.image),
   };
   const sources: Record<Sky, environment.Prepared> = {
-    daylight: sky.add(tgpu.fn(environment.daylight).pipe(light.inject())),
+    daylight: sky.add(tgpu.fn(skies.daylight).pipe(light.inject())),
     meadow: sky.add(panoramas.meadow),
     venice: sky.add(panoramas.venice),
     studio: sky.add(panoramas.studio),
@@ -184,10 +185,10 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   const aim = () => {
     if (values.sky === 'daylight') {
       const sun = environment.turn(
-        environment.sunAt(values.hour, LATITUDE, MIDSUMMER),
+        skies.sunAt(values.hour, LATITUDE, MIDSUMMER),
         values.turn + NORTH,
       );
-      const color = environment.sunColor(sun).mul(environment.sunShown(sun));
+      const color = skies.sunColor(sun).mul(skies.sunShown(sun));
       light.settings.patch({
         skyTop: [0, 0, 0],
         skyBottom: [0, 0, 0],

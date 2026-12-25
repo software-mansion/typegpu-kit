@@ -3,6 +3,7 @@ import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { expect, it } from 'vitest';
 import * as cameras from '../../src/cameras.ts';
 import * as environment from '../../src/render/environment.ts';
+import * as skies from '../../src/render/skies.ts';
 import * as lighting from '../../src/render/lighting.ts';
 import * as shading from '../../src/render/shading.ts';
 import * as images from '../../src/images.ts';
@@ -124,11 +125,7 @@ it("bakes the lighting's gradient into the diffuse light that shading.hemisphere
     settings: { skyTop: [0.3, 0.4, 0.5], skyBottom: [0.1, 0.1, 0.12], skyIntensity: 2 },
   });
   const sky = environment.create(root, { size: 32 });
-  const { diffuse } = await bakeAndRead(
-    root,
-    sky,
-    tgpu.fn(environment.gradient).pipe(light.inject()),
-  );
+  const { diffuse } = await bakeAndRead(root, sky, tgpu.fn(skies.gradient).pipe(light.inject()));
 
   near(diffuse[2], [0.6, 0.8, 1]);
   near(diffuse[3], [0.2, 0.2, 0.24]);
@@ -169,15 +166,15 @@ it('fogs what is far in the colour of the sky behind it, and what is below in th
 
 it('lights a white matte surface in the studio to about 0.7 from above and less from below', async () => {
   const root = await gpuRoot();
-  const { diffuse } = await bakeAndRead(root, environment.create(root), environment.studio);
+  const { diffuse } = await bakeAndRead(root, environment.create(root), skies.studio);
   expect(diffuse[2].x).toBeCloseTo(0.7, 1);
   expect(diffuse[3].x).toBeLessThan(0.15);
 });
 
 it('lights the ground with sunlight that the air reddens as the sun sets', () => {
-  const noon = environment.sunColor(d.vec3f(0, 1, 0));
-  const dusk = environment.sunColor(d.vec3f(1, 0.03, 0));
-  const night = environment.sunColor(d.vec3f(1, -0.1, 0));
+  const noon = skies.sunColor(d.vec3f(0, 1, 0));
+  const dusk = skies.sunColor(d.vec3f(1, 0.03, 0));
+  const night = skies.sunColor(d.vec3f(1, -0.1, 0));
 
   expect(noon.x).toBeGreaterThan(0.9);
   expect(noon.z).toBeGreaterThan(0.75);
@@ -192,7 +189,7 @@ it('bakes a blue daylight sky, brighter at the horizon, that only the gradient l
   const day = await bakeAndRead(
     root,
     environment.create(root, { size: 32 }),
-    tgpu.fn(environment.daylight).pipe(noon.inject()),
+    tgpu.fn(skies.daylight).pipe(noon.inject()),
   );
   const zenith = day.reflected[12];
   const horizon = day.reflected[24];
@@ -212,7 +209,7 @@ it('bakes a blue daylight sky, brighter at the horizon, that only the gradient l
   const dark2 = await bakeAndRead(
     root,
     environment.create(root, { size: 32 }),
-    tgpu.fn(environment.daylight).pipe(night.inject()),
+    tgpu.fn(skies.daylight).pipe(night.inject()),
   );
   near(dark2.diffuse[2], [0.01, 0.02, 0.04], 3);
 });

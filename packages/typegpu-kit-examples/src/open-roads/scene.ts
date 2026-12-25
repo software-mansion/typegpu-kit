@@ -1,4 +1,4 @@
-import { cameras, environment, pipelines, type Frame, type Surface } from '@typegpu/kit';
+import { cameras, pipelines, type Frame, skies, type Surface } from '@typegpu/kit';
 import type { Inject } from '@typegpu/kit/inject';
 import { d, std, type TgpuRoot } from 'typegpu';
 import type { Loaded } from '../assets.ts';
@@ -116,7 +116,7 @@ export async function createScene(
   const { tiles, decks, solids, cards, casters } = pieces;
   prepass.add(tiles, decks, water, sides, ...solids);
   shadow.add(casters.tiles, decks, casters.standing);
-  scene.add(tiles, decks, water, sides, ...solids, environment.background(sky), cards.drawing);
+  scene.add(tiles, decks, water, sides, ...solids, skies.background(sky), cards.drawing);
   await pipelines.compile([map, pieces, look]);
 
   let now = 0;

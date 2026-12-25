@@ -1,12 +1,12 @@
 import {
   bloom,
   cameras,
-  environment,
   finish,
   lighting,
   meshPool,
   passes,
   pipelines,
+  skies,
   targets,
   tone,
   type Frame,
@@ -19,7 +19,7 @@ import { createAtmosphere } from './atmosphere.ts';
 import { createFeedback } from './feedback.ts';
 import { createSignal, PRECISION } from './signal.ts';
 
-/** A warm haze low down, cooling to blue overhead, for `environment.background`. */
+/** A warm haze low down, cooling to blue overhead, for `skies.background`. */
 const sky = (look: d.v3f) => {
   'use gpu';
   const up = std.saturate(look.y * 2);
@@ -104,7 +104,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     .pipe(light.inject());
   const arcade = createArcade(root, options.model);
   const renderer = arcade.set.renderer();
-  scene.add(renderer, environment.background(sky));
+  scene.add(renderer, skies.background(sky));
   light.shadow.add(renderer);
   const air = createAtmosphere(root, view, light, {
     source: screen.hdr,

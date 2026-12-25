@@ -5,6 +5,7 @@ import { recordingRoot } from '@typegpu/kit/testing';
 import { d, std, tgpu } from 'typegpu';
 import { describe, expect, it } from 'vitest';
 import * as environment from '../../src/render/environment.ts';
+import * as skies from '../../src/render/skies.ts';
 import * as lighting from '../../src/render/lighting.ts';
 import * as materials from '../../src/render/materials.ts';
 import * as shading from '../../src/render/shading.ts';
@@ -106,7 +107,7 @@ describe('environment', () => {
   });
 
   it('puts the noon sun straight up at the equator on an equinox, and the 6h sun to the east', () => {
-    const suns = [12, 6, 18].map((hour) => [...environment.sunAt(hour, 0, 0)]);
+    const suns = [12, 6, 18].map((hour) => [...skies.sunAt(hour, 0, 0)]);
     const toward = [
       [0, 1, 0],
       [1, 0, 0],
@@ -118,7 +119,7 @@ describe('environment', () => {
 
   it('fades the sun out across its bright core, to exactly 0 at the horizon without a jump', () => {
     const [set, middle, up] = [HORIZON, HORIZON + CORE / 2, HORIZON + CORE + 1e-4].map((y) =>
-      environment.sunShown(d.vec3f(Math.sqrt(1 - y * y), y, 0)),
+      skies.sunShown(d.vec3f(Math.sqrt(1 - y * y), y, 0)),
     );
     expect(set).toBe(0);
     expect(middle).toBeCloseTo(0.5, 3);
@@ -128,7 +129,7 @@ describe('environment', () => {
     const red = Array.from({ length: steps + 1 }, (_, i) => {
       const y = 0.004 + (HORIZON - 0.004) * (i / steps);
       const sun = d.vec3f(Math.sqrt(1 - y * y), y, 0);
-      return environment.sunColor(sun).x * environment.sunShown(sun);
+      return skies.sunColor(sun).x * skies.sunShown(sun);
     });
     for (let i = 1; i <= steps; i++) expect(Math.abs(red[i] - red[i - 1])).toBeLessThan(5e-4);
     expect(red[steps]).toBe(0);

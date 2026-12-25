@@ -1,4 +1,4 @@
-import { environment, lighting, particles, table } from '@typegpu/kit';
+import { lighting, particles, skies, table } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
 import { srgbToLinear } from '@typegpu/color';
 import { d, std, type TgpuRoot } from 'typegpu';
@@ -34,7 +34,7 @@ const gradient = (direction: d.v3f) => {
   return std.mix(DEEP, HIGH, std.smoothstep(-0.9, 0.5, direction.y));
 };
 
-export const backdrop = environment.background(gradient);
+export const backdrop = skies.background(gradient);
 
 /** The warm key, from high at the front left, out of view, and where it aims, low in the well. */
 const KEY = {

@@ -7,6 +7,7 @@ import {
   pipelines,
   images,
   type Frame,
+  skies,
   type Surface,
 } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
@@ -80,7 +81,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Env
 
   const meadow = images.create(root, options.image);
   const sources = {
-    daylight: sky.add(tgpu.fn(environment.daylight).pipe(light.inject())),
+    daylight: sky.add(tgpu.fn(skies.daylight).pipe(light.inject())),
     meadow: sky.add(meadow),
   };
   await Promise.all([
@@ -104,7 +105,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Env
       return;
     }
     const sun = sunAt(hour);
-    const color = environment.sunColor(d.vec3f(...sun));
+    const color = skies.sunColor(d.vec3f(...sun));
     light.settings.patch({
       sunDirection: sun,
       sunColor: [color.x, color.y, color.z],

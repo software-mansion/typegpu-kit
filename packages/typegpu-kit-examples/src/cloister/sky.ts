@@ -20,7 +20,7 @@ export const DUSK = {
   fogDensity: 0.01,
 } as const;
 
-/** The blue-hour sky in a direction, for `environment.background`. */
+/** The blue-hour sky in a direction, for `skies.background`. */
 export const sky = (look: d.v3f) => {
   'use gpu';
   const up = look.y;

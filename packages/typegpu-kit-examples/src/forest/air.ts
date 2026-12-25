@@ -1,4 +1,4 @@
-import { environment, shading } from '@typegpu/kit';
+import { shading, skies } from '@typegpu/kit';
 import { srgbToLinear } from '@typegpu/color';
 import { d, std } from 'typegpu';
 
@@ -31,4 +31,4 @@ const skyAt = (direction: d.v3f) => {
 };
 
 /** Draws the sky where the trees leave it. */
-export const sky = environment.background(skyAt);
+export const sky = skies.background(skyAt);

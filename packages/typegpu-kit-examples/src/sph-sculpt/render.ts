@@ -5,6 +5,7 @@ import {
   materials,
   pipelines,
   shading,
+  skies,
   targets,
   type Surface,
 } from '@typegpu/kit';
@@ -63,7 +64,7 @@ const SUN = std.normalize(d.vec3f(0.886, 0.4, 0.463));
  */
 const LIGHT = {
   sunDirection: [SUN.x, SUN.y, SUN.z],
-  sunColor: [...environment.sunColor(SUN)] as [number, number, number],
+  sunColor: [...skies.sunColor(SUN)] as [number, number, number],
   sunIntensity: 6,
   skyTop: [0.01, 0.012, 0.02],
   skyBottom: [0.01, 0.008, 0.006],
@@ -160,7 +161,7 @@ const hazeOf = (direction: d.v3f) => {
 /** The sky and the sun where a ray meets nothing. */
 const skyOf = (direction: d.v3f) => {
   'use gpu';
-  return hazeOf(direction) + environment.sunDisc(direction, SUN_DISC);
+  return hazeOf(direction) + skies.sunDisc(direction, SUN_DISC);
 };
 
 /** Where a ray meets the sea, or a negative distance where it misses or the island stands. */
@@ -257,7 +258,7 @@ export function createRender(
     settings: LIGHT,
     shading: { sunShadow: fromShadowPass, ambient: filled, reflect: waxy, fog: skyward },
   });
-  const daylight = sky.add(tgpu.fn(environment.daylight).pipe(light.inject()));
+  const daylight = sky.add(tgpu.fn(skies.daylight).pipe(light.inject()));
 
   // Perlin noise baked into a tiling volume: one filtered tap instead of eight gradients
   const noise = root

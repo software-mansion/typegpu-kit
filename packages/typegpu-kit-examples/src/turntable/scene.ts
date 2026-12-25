@@ -1,6 +1,5 @@
 import {
   cameras,
-  environment,
   finish,
   instances,
   lighting,
@@ -10,6 +9,7 @@ import {
   passes,
   pipelines,
   shading,
+  skies,
   targets,
   type Frame,
   type Surface,
@@ -177,7 +177,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Tur
   }
 
   const plinthRenderer = plinth.renderer();
-  const backdrop = environment.background(studioSky);
+  const backdrop = skies.background(studioSky);
 
   const final = finish.create(root, {
     format: surface.format,

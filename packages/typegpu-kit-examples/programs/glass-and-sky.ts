@@ -9,6 +9,7 @@ import {
   meshPool,
   passes,
   pipelines,
+  skies,
   targets,
   type Frame,
   type Surface,
@@ -20,7 +21,7 @@ import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 const dusk = (direction: d.v3f) => {
   'use gpu';
   const glow = std.exp(std.abs(direction.y) * -10);
-  return environment.daylight(direction) + d.vec3f(1, 0.4, 0.15) * glow;
+  return skies.daylight(direction) + d.vec3f(1, 0.4, 0.15) * glow;
 };
 
 export interface Options {
