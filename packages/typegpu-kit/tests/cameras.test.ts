@@ -385,6 +385,7 @@ describe('rays through the screen', () => {
       size,
       target: [1, 0, -3],
       distance: 7,
+      yaw: 0.5,
       pitch: 0.7,
     });
     const ray = { origin: [0, 0, 0], direction: [0, 0, 0] };

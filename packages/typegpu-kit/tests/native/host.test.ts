@@ -89,13 +89,13 @@ it('hosts a scene on the JS thread, on animation frames', async () => {
   expect(context.canvas).toEqual({ width: 200, height: 100 });
   expect(context.present).toHaveBeenCalledTimes(2);
 
-  hosted.resize(10, 10);
+  hosted.resize(10, 5);
   hosted.pause();
   await fake.settle();
   fake.display(32);
 
   expect(onFrame).toHaveBeenCalledTimes(2);
-  expect(context.canvas).toEqual({ width: 20, height: 20 });
+  expect(context.canvas).toEqual({ width: 20, height: 10 });
 
   hosted.resume();
   await fake.settle();

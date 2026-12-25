@@ -295,7 +295,9 @@ it('reports the pointer from 0 to 1 across the element, +y down, through a drag,
   const { element: el, send } = element({ left: 100, top: 50, width: 400, height: 200 });
   const seen: [string, number, number][] = [];
   const zooms: number[] = [];
+  const move = vi.fn();
   const pointer = web.pointer(el, {
+    move,
     down: (x, y) => seen.push(['down', x, y]),
     up: (x, y) => seen.push(['up', x, y]),
     leave: () => seen.push(['leave', 0, 0]),
@@ -306,6 +308,7 @@ it('reports the pointer from 0 to 1 across the element, +y down, through a drag,
   expect([pointer.x, pointer.y, pointer.over]).toEqual([0.25, 0.25, true]);
   send('pointerdown', { pointerId: 1, clientX: 300, clientY: 200, buttons: 1 });
   send('pointermove', { clientX: 700, clientY: 250, buttons: 1 });
+  expect(move).toHaveBeenLastCalledWith(1.5, 1, expect.anything());
   send('pointerleave', { buttons: 1 });
   expect([pointer.x, pointer.y, pointer.over, pointer.buttons]).toEqual([1.5, 1, true, 1]);
   send('pointerup', { clientX: 700, clientY: 250, buttons: 0 });
@@ -322,6 +325,9 @@ it('reports the pointer from 0 to 1 across the element, +y down, through a drag,
   send('pointerdown', { pointerId: 1, clientX: 200, clientY: 0 });
   send('pointerdown', { pointerId: 2, clientX: 300, clientY: 0 });
   send('pointermove', { pointerId: 2, clientX: 400, clientY: 0 });
+  // One finger left zooms nothing
+  send('pointerup', { pointerId: 2, clientX: 400, clientY: 0 });
+  send('pointermove', { pointerId: 1, clientX: 0, clientY: 0 });
   expect(zooms).toEqual([Math.exp(0.1), 0.5]);
   pointer.destroy();
   expect(el.style.touchAction).toBe('auto');
