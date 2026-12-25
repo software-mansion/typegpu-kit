@@ -13,6 +13,7 @@ import * as cameras from '../src/cameras.ts';
 import * as frames from '../src/frames.ts';
 import * as passes from '../src/passes.ts';
 import * as pipelines from '../src/pipelines.ts';
+import { split } from '../src/profiler.ts';
 import * as targets from '../src/targets.ts';
 import { offscreenSurface, recordingRoot } from '../src/testing.ts';
 import { stagesOf, type Stages } from './stages.ts';
@@ -541,6 +542,11 @@ describe('layers', () => {
       undefined,
       { querySet, endOfPassWriteIndex: 1 },
     ]);
+    // A scene that times earlier passes too gives the end alone
+    begun.length = 0;
+    const { closing } = split(timestampWrites);
+    casters.record(encoder, first, { timestampWrites: closing as typeof timestampWrites });
+    expect(begun.map(({ descriptor }) => descriptor.timestampWrites)).toEqual([undefined, closing]);
   });
 
   it('throws as a pipeline builds when its layered camera holds another number of views', () => {

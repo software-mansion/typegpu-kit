@@ -49,8 +49,8 @@ export function split(writes: TimestampWrites | undefined): Split {
  */
 export const opening = (writes: TimestampWrites, first: boolean, last: boolean) => {
   if (first && last) return writes;
-  if (first) return split(writes).opening;
-  // The caller times passes of its own after these when it gives no end
+  // The caller times passes of its own before or after these when it gives one index alone
+  if (first && writes.beginningOfPassWriteIndex !== undefined) return split(writes).opening;
   if (last && writes.endOfPassWriteIndex !== undefined) return split(writes).closing;
   return undefined;
 };
