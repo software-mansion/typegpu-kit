@@ -72,14 +72,16 @@ const drawn = (live: Parameters<typeof quads.each>[0]) => {
   return calls;
 };
 
-it('draws a list by its own command, or up to its capacity when made without one', () => {
+it('draws a list by its own command, or up to its capacity when that draws no quad', () => {
   const { root } = recordingRoot();
   const cards = table.create(root, Card, { capacity: 8 });
   const own = lists.create(root, cards.live(), { draws: [quads.STRIP] });
   const bare = lists.create(root, cards.live());
+  const pairs = lists.create(root, cards.live(), { draws: [{ vertexCount: 6 }] });
   const compute = root.createCommandEncoder().beginComputePass();
   own.compact(compute);
   compute.end();
   expect(drawn(own.groups[0])).toEqual(['indirect']);
   expect(drawn(bare.groups[0])).toEqual(['draw 4,8']);
+  expect(drawn(pairs.groups[0])).toEqual(['draw 4,8']);
 });

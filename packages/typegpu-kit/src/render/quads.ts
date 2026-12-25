@@ -225,8 +225,8 @@ export interface Strips {
  */
 export function each(live: Live | Draws<typeof STRIP>, quadOf: (row: number) => Quad): Strips {
   const { capacity, alive, slot } = live;
-  // A list made without `draws` still has one, of no vertices. Its count is then read here
-  const list = 'draw' in live && live.command.vertexCount > 0 ? live : undefined;
+  // A list with another draw, or none, gives its count here
+  const list = 'draw' in live && live.command.vertexCount === STRIP.vertexCount ? live : undefined;
   const count = list ? undefined : live.count;
   return {
     Vertex: Corner,
