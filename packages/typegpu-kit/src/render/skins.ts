@@ -34,10 +34,14 @@ export interface SkinData {
 }
 
 /**
- * Returns the index of the joint named `name`, as `solve` and `poses.jointMatrix` take it. Throws
- * listing the names the skin has.
+ * Finds the joint named `name`. Throws listing the names the skin has.
+ *
+ * @param skin the skin to look in
+ * @param name the joint's name in the file
+ * @returns its index, as a `solve` hook and `poses.jointMatrix` take it
  */
-export function jointNamed({ joints }: SkinData, name: string): number {
+export function jointNamed(skin: SkinData, name: string): number {
+  const { joints } = skin;
   const at = joints.findIndex((each) => each.name === name);
   if (at < 0) {
     const all = joints.map((each) => `'${each.name}'`);

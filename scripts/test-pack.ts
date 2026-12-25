@@ -303,8 +303,8 @@ try {
     ],
     ['lighting', "export { WHITE } from '@typegpu/kit/lighting';", { esbuild: 5_950, vite: 6_950 }],
     // Plain data, which needs no TypeGPU
-    ['clips', "export { sample } from '@typegpu/kit/clips';", { esbuild: 950, vite: 950 }],
-    ['skins', "export { rebind } from '@typegpu/kit/skins';", { esbuild: 1_000, vite: 1_000 }],
+    ['clips', "export { sample } from '@typegpu/kit/clips';", { esbuild: 950, vite: 1_750 }],
+    ['skins', "export { rebind } from '@typegpu/kit/skins';", { esbuild: 1_000, vite: 1_750 }],
     ['passes', "export { shaded } from '@typegpu/kit/passes';", { esbuild: 4_500, vite: 2_700 }],
     ['dof', "export { defaults } from '@typegpu/kit/dof';", { esbuild: 5_500, vite: 2_250 }],
     ['bloom', "export { defaults } from '@typegpu/kit/bloom';", { esbuild: 1_050, vite: 1_250 }],

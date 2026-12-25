@@ -49,23 +49,16 @@ export interface ClipData {
 export const rest: ClipData = { name: 'rest', duration: 0, channels: [] };
 
 /**
- * Samples `channel` at `time` seconds: it holds a step, mixes linear keys, slerps rotations and
- * follows cubic splines, and holds the first and last keys outside them. `poses.create` bakes a
- * clip's keys the same way.
+ * Writes `channel` at `time` into `out` from `offset`, as `sample` returns it.
  *
- * @param channel the keys, as `gltf.read` returns them
- * @param time seconds into the clip
- * @param out the array it writes three numbers into, or four for a rotation `[x, y, z, w]`
- * @param offset the index in `out` it writes from
- * @returns `out`, a new array unless you pass one
+ * @hidden
  */
-export function sample<T extends { [index: number]: number } = number[]>(
-  channel: ChannelData,
+export function valueAt(
+  { times, values, interpolation, path }: ChannelData,
   time: number,
-  out = [] as { [index: number]: number } as T,
-  offset = 0,
-): T {
-  const { times, values, interpolation, path } = channel;
+  out: { [index: number]: number },
+  offset: number,
+) {
   let low = 0;
   let high = times.length - 1;
   while (high - low > 1) {
@@ -109,6 +102,22 @@ export function sample<T extends { [index: number]: number } = number[]>(
     square += value * value;
   }
   if (width === 4) for (let c = 0; c < 4; c++) out[offset + c] /= Math.sqrt(square);
+}
+
+/**
+ * Samples `channel` at `time` seconds: it holds a step, mixes linear keys, slerps rotations and
+ * follows cubic splines, and holds the first and last keys outside them. `poses.create` bakes a
+ * clip's keys the same way.
+ *
+ * @param channel the keys, as `gltf.read` returns them
+ * @param time seconds into the clip
+ * @param out the array it fills
+ * @returns `out`, a new array unless you pass one, with three numbers, or four for a rotation
+ *   `[x, y, z, w]`
+ */
+export function sample(channel: ChannelData, time: number, out: number[] = []): number[] {
+  out.length = channel.path === 'rotation' ? 4 : 3;
+  valueAt(channel, time, out, 0);
   return out;
 }
 
@@ -187,7 +196,7 @@ export function shift(clip: ClipData, by: number, options: ResampleOptions = {})
     const values = new Float32Array(times.length * width);
     for (let k = 0; k < times.length; k++) {
       const at = (((times[k] + by) % duration) + duration) % duration;
-      sample(channel, at, values, k * width);
+      valueAt(channel, at, values, k * width);
     }
     return { ...channel, interpolation: 'linear' as const, times, values };
   });
@@ -244,7 +253,7 @@ const turning = (clip: ClipData, { joints }: SkinData) => {
   return (joint: number, time: number) => {
     const turn = quatd.copy(joints[joint].rotation);
     const channel = channels[joint];
-    if (channel) sample(channel, time, turn, 0);
+    if (channel) valueAt(channel, time, turn, 0);
     return turn;
   };
 };

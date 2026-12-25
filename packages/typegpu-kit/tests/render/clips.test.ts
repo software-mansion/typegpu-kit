@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import * as clips from '../../src/render/clips.ts';
 import { bend, leg } from './leg.ts';
 
-const near = (actual: ArrayLike<number>, expected: readonly number[]) =>
+const near = (actual: number[], expected: readonly number[]) =>
   expected.forEach((value, c) => expect(actual[c]).toBeCloseTo(value, 5));
 const EIGHTH_Z = [0, 0, Math.sin(Math.PI / 8), Math.cos(Math.PI / 8)];
 
@@ -16,9 +16,9 @@ it('samples rotations along the arc and cubic keys along their spline', () => {
     times: [0, 1],
     values: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0],
   };
-  const out = new Float32Array(5);
-  expect(clips.sample(eased, 0.25, out, 2)).toBe(out);
-  near(out, [0, 0, 0, 2 * (5 / 32), 0]);
+  const out = [1, 1, 1, 1];
+  expect(clips.sample(eased, 0.25, out)).toBe(out);
+  near(out, [0, 2 * (5 / 32), 0]);
 });
 
 /** A clip a second long that slides the hip along x, a key at each of `times`. */
