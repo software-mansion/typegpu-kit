@@ -396,6 +396,10 @@ export interface OrbitControlsOptions {
 
 export interface OrbitControls extends Disposable {
   /**
+   * Leaves the goal as it is while true, such as while the same drag moves an object. Starts false.
+   */
+  paused: boolean;
+  /**
    * Removes the listeners and restores the element's `touch-action`, unless a pointer set it. Also
    * `[Symbol.dispose]`.
    */
@@ -436,6 +440,7 @@ export function orbitControls(
 
   /** Zooms, with `pan` towards the point at `x` and `y` on the page. */
   const zoom = (by: number, x: number, y: number) => {
+    if (controls.paused) return;
     let at: ZoomOptions | undefined;
     if (pan) {
       const box = element.getBoundingClientRect();
@@ -447,6 +452,7 @@ export function orbitControls(
   };
 
   const fingers = pinching((by, dx, dy, x, y) => {
+    if (controls.paused) return;
     if (pan) shift(dx, dy);
     else if (button !== 'primary') turn(dx, dy);
     zoom(by, x, y);
@@ -458,7 +464,7 @@ export function orbitControls(
   };
 
   const drag = (event: PointerEvent) => {
-    if (fingers.move(event) || fingers.count > 2) return;
+    if (fingers.move(event) || fingers.count > 2 || controls.paused) return;
 
     const { x, y } = fingers.moved;
     if (pan && event.buttons === panning) {
@@ -494,7 +500,8 @@ export function orbitControls(
     listening.abort();
   };
 
-  return { destroy, [Symbol.dispose]: destroy };
+  const controls: OrbitControls = { paused: false, destroy, [Symbol.dispose]: destroy };
+  return controls;
 }
 
 function menu(event: Event) {

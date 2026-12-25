@@ -117,6 +117,7 @@ Raise `goal.distance` to ease back to a third-person view. With `canvas.requestP
 
 - **Orbit, zoom and pan** A primary drag orbits by `sensitivity`, 0.008 rad per pixel. The wheel scales distance by e<sup>deltaY·zoomSpeed</sup> and a pinch by the spread's ratio. `pan: true` pans with the secondary button, or the middle when the secondary orbits, and two fingers, and zooms towards the pointer.
 - **Beside the page or scene** The controls set the element's `touch-action` to `none`, and `destroy()` restores it. `page: true` sets `pan-y` instead, so vertical swipes and the wheel scroll the page, zooming only with Ctrl or ⌘. `button: 'secondary'` or `'middle'` leaves the primary button free for the scene; pass a shared [`web.pointer`](/kit/web/#pointer-input) as `pointer`, destroyed after the controls. Taps are yours: count a release near its press.
+- **Dragging an object** Set `controls.paused` while a drag moves an object instead of the view.
 - **Changes** `onChange` runs after each input that wrote the goal, for a view that draws only when asked.
 - **Custom bindings and React Native** `cameras.turn(goal, dx, dy, { sensitivity })`, `cameras.pan(goal, dx, dy, { height })` and `cameras.zoom(view, by, { dx, dy, height })` serve your own gestures, with the height in points on React Native. Write cumulative deltas through a [`runtimes.cell`](/kit/runtimes/#values-between-runtimes) when the scene runs off the JS thread. WebKit and Firefox for Android report touch `movementX` as 0, so use `clientX` changes.
 

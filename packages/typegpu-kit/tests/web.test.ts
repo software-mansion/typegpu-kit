@@ -213,6 +213,14 @@ describe('orbit controls', () => {
     send('pointermove', { pointerId: 1, clientX: 110, clientY: 100, buttons: 1, movementX: 0 });
     expect(orbit.goal.yaw).toBeCloseTo(-0.08);
     expect(orbit.goal.distance).toBe(4);
+    // An object being dragged by the same finger keeps the view still
+    controls.paused = true;
+    send('pointermove', { pointerId: 1, clientX: 150, clientY: 100, buttons: 1 });
+    send('wheel', { deltaY: 100 });
+    controls.paused = false;
+    send('pointermove', { pointerId: 1, clientX: 160, clientY: 100, buttons: 1 });
+    expect(orbit.goal.yaw).toBeCloseTo(-0.16);
+    expect(orbit.goal.distance).toBe(4);
     controls[Symbol.dispose]();
     expect(el.style.touchAction).toBe('auto');
     send('wheel', { deltaY: 100 });
