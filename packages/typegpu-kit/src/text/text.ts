@@ -16,6 +16,7 @@ export {
   type GlyphData,
   type Metrics,
 } from './font.ts';
+export { bake, canvas, type BakeOptions, type Drawer, type DrawnGlyph } from './drawn.ts';
 export {
   create as typesetter,
   type Layout,
@@ -134,6 +135,14 @@ const fill = (fragment: Fragment) => {
   const alpha = fragment.color.w * std.saturate(fragment.distance + 0.5);
   return d.vec4f(fragment.color.xyz * alpha, alpha);
 };
+
+const medianOf = (texel: d.v4f) => {
+  'use gpu';
+  return std.max(std.min(texel.x, texel.y), std.min(std.max(texel.x, texel.y), texel.z));
+};
+
+/** Most samples a pixel takes of text seen at an angle. */
+const TAPS = 4;
 
 /** This schema describes a glyph quad corner for outputs that read the vertex. */
 export const Corner = d.struct({
@@ -318,7 +327,7 @@ export function create(root: TgpuRoot, font: Font, options: Options): TextSet {
 
   const { width, height, distanceRange } = font.data.atlas;
   const halfTexel = d.vec2f(0.5 / width, 0.5 / height);
-  const range = d.vec2f(distanceRange / width, distanceRange / height);
+  const atlasSize = d.vec2f(width, height);
 
   const at = (vertexIndex: number, instanceIndex: number) => {
     'use gpu';
@@ -367,14 +376,36 @@ export function create(root: TgpuRoot, font: Font, options: Options): TextSet {
     const uv = corner.uv;
     const bounds = corner.bounds;
     // Clamp half a texel inside the cell so filtering cannot read a neighbouring glyph
-    const inside = std.clamp(uv, bounds.xy + halfTexel, bounds.zw - halfTexel);
-    const texel = std.textureSampleLevel(atlas.$, sampler.$, inside, 0);
-    const median = std.max(std.min(texel.x, texel.y), std.min(std.max(texel.x, texel.y), texel.z));
+    const low = bounds.xy + halfTexel;
+    const high = bounds.zw - halfTexel;
+    const texel = std.textureSampleLevel(atlas.$, sampler.$, std.clamp(uv, low, high), 0);
 
-    const dx = std.dpdx(uv);
-    const dy = std.dpdy(uv);
-    const pixelsPerUv = std.inverseSqrt(std.max(dx * dx + dy * dy, d.vec2f(1e-12)));
-    const span = std.max(0.5 * std.dot(range, pixelsPerUv), 1);
+    // Texels from this pixel to its neighbours. Text seen at an angle packs many into its long
+    // side, so take samples along it, each covering the edge by its own share of the pixel
+    const dx = std.dpdx(uv) * atlasSize;
+    const dy = std.dpdy(uv) * atlasSize;
+    let long = std.length(dx);
+    let short = std.length(dy);
+    let along = d.vec2f(dx);
+    if (short > long) {
+      along = d.vec2f(dy);
+      long = short;
+      short = std.length(dx);
+    }
+    const taps = d.u32(std.clamp(std.round(long / std.max(short, 1e-6)), 1, TAPS));
+    const across = std.max(short, long / d.f32(taps));
+    const span = std.max(distanceRange / std.max(across, 1e-6), 1);
+    let distance = (medianOf(texel) - 0.5) * span;
+    if (taps > 1) {
+      let covered = d.f32(0);
+      for (let i = d.u32(0); i < taps; i++) {
+        const near = uv + (along * ((d.f32(i) + 0.5) / d.f32(taps) - 0.5)) / atlasSize;
+        const sampled = std.textureSampleLevel(atlas.$, sampler.$, std.clamp(near, low, high), 0);
+        covered += std.clamp((medianOf(sampled) - 0.5) * span, -0.5, 0.5) / d.f32(taps);
+      }
+      // Their coverage at the edge, and the middle's distance away from it, for outlines
+      distance += covered - std.clamp(distance, -0.5, 0.5);
+    }
 
     const color = shade(
       Fragment({
@@ -382,7 +413,7 @@ export function create(root: TgpuRoot, font: Font, options: Options): TextSet {
         glyph: corner.glyph,
         local: corner.local,
         color: corner.color,
-        distance: (median - 0.5) * span,
+        distance,
         round: (texel.w - 0.5) * span,
         reach: span / 2,
       }),
