@@ -129,7 +129,7 @@ describe('module contracts', () => {
         "host.HostOptions": 21,
         "lighting.ShadowOptions": 15,
         "lines.Options": 16,
-        "particles.Options": 16,
+        "particles.Options": 15,
         "passes.DrawingOptions": 15,
         "passes.Plan": 13,
         "react.UseSceneOptions": 14,

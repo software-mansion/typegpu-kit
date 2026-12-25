@@ -202,7 +202,7 @@ it('fades a soft particle as the depth behind it nears, drops it behind, and kee
     color: { format: 'rgba8unorm' },
     depth: { format: 'depth32float', sampled: true },
   });
-  const soft = { depth: screen.depth, reach: 0.25 };
+  const shade = particles.soft(screen.depth, white, 0.25);
   // 6.4 pixels a unit, the near plane at z = 1 and the far plane at z = -1
   const flat = cameras.flat(root, { size, height: 10 });
   const smoke = particles.create(root, {
@@ -210,8 +210,7 @@ it('fades a soft particle as the depth behind it nears, drops it behind, and kee
     capacity: 3,
     step: STEP,
     blend: 'over',
-    shade: white,
-    soft,
+    shade,
   });
   const sky = cameras.orbit(root, { size, target: [0, 0, 0], distance: 5, far: Infinity });
   const cloud = particles.create(root, {
@@ -219,8 +218,7 @@ it('fades a soft particle as the depth behind it nears, drops it behind, and kee
     capacity: 1,
     step: STEP,
     blend: 'over',
-    shade: white,
-    soft,
+    shade,
   });
   // The scene lies at z = 0 on the left half and at the near plane on the right
   const seed = passes.create(root, { depth: screen.depth });
@@ -239,7 +237,7 @@ it('fades a soft particle as the depth behind it nears, drops it behind, and kee
   );
   const empty = passes.create(root, { depth: screen.depth });
   // Without a depth target, only the fade hides a particle behind the scene
-  const colour = passes.create(root, { color: screen.color });
+  const colour = passes.create(root, { color: screen.color, shared: [screen.depth] });
   colour.add(smoke.drawing, cloud.drawing);
   await Promise.all([seed.initAsync(), colour.initAsync()]);
   // Size 2 fades over half a unit: in front by more, by half that, and behind
@@ -474,7 +472,7 @@ it('draws the particles of a list with a look of their own', async () => {
   });
   const into = passes.create(root, { color: screen.color }).pipe(view.inject());
   into.add(
-    particles.sprites(root, sparks, {
+    particles.sprites(sparks, {
       draws: kinds.groups[1],
       shade: (spark: d.InferGPU<typeof Spark>) => {
         'use gpu';

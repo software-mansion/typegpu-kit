@@ -1,5 +1,5 @@
 import type { TgpuRoot } from 'typegpu';
-import { ao, bloom, cameras, dof, finish, particles, post, taa, targets } from '../../src/index.ts';
+import { ao, bloom, cameras, dof, finish, post, taa, targets } from '../../src/index.ts';
 
 declare const root: TgpuRoot;
 const size = { width: 16, height: 16 };
@@ -11,7 +11,7 @@ const screen = targets.create(root, size, {
   rawDepth: { format: 'depth24plus' },
 });
 
-// Unsampled targets and thunks produce a single named diagnostic across post, AO and particles
+// Unsampled targets and thunks produce a single named diagnostic across post and AO
 export const bloomUnsampled = bloom.create(root, { source: screen.plain });
 export const finishThunk = finish.create(root, {
   format: 'rgba8unorm',
@@ -33,11 +33,6 @@ export const dofUnsampledDepth = dof.create(root, {
   depth: screen.rawDepth,
 });
 export const aoUnsampledDepth = ao.create(root, { camera: view, depth: screen.rawDepth });
-export const particlesThunk = particles.create(root, {
-  capacity: 16,
-  step: 1 / 60,
-  soft: { depth: () => screen.depth.output },
-});
 export const postUnsampled = post.create(root, {
   source: screen.plain,
   format: 'rgba16float',

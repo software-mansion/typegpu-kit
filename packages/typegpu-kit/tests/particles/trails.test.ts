@@ -73,11 +73,11 @@ it('takes a list by its draw, as sprites do', () => {
   });
   const wakes = { capacity: 3, length: 4 };
   trails.create(root, { ...wakes, draws: groups[0] }).destroy();
-  particles.sprites(root, sparks, { draws: groups[1] });
+  particles.sprites(sparks, { draws: groups[1] });
 
   // @ts-expect-error -- trails draw with an index buffer
   expect(() => trails.create(root, { ...wakes, draws: groups[1] })).toThrow(RangeError);
   expect(() => trails.create(root, { ...wakes, draws: groups[2] })).toThrow('trails.drawOf(4)');
   // @ts-expect-error -- a sprite has four vertices
-  particles.sprites(root, sparks, { draws: groups[3] });
+  particles.sprites(sparks, { draws: groups[3] });
 });

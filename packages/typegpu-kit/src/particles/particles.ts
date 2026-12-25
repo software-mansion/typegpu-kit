@@ -5,9 +5,7 @@ import * as history from '../history.ts';
 import * as passes from '../passes.ts';
 import * as pipelines from '../pipelines.ts';
 import * as sorter from '../sorter.ts';
-import { byStage, checkDispatch, checkStorage, type Produces } from '../inject.ts';
-import { memo } from '../memo.ts';
-import { type Depth, type DepthInput } from '../targets.ts';
+import { byStage, checkDispatch, checkStorage } from '../inject.ts';
 import * as rows from '../rows.ts';
 import { randf } from '@typegpu/noise';
 import {
@@ -152,7 +150,8 @@ export const Corner = d.struct({
   slot: d.u32,
 });
 
-const softLayout = tgpu.bindGroupLayout({ depth: { texture: d.textureDepth2d() } });
+/** This type describes a corner in shaders, and a pixel of the quad in `shade`. */
+export type Corner = d.InferGPU<typeof Corner>;
 
 export interface Options<S extends Schema = typeof Particle> {
   /**
@@ -207,10 +206,12 @@ export interface Options<S extends Schema = typeof Particle> {
    */
   readonly place?: (particle: NoInfer<Of<S>>, corner: d.v2f) => d.v3f;
   /**
-   * Returns premultiplied colour for a quad fragment at `local` coordinates in [-1, 1]. It can read 7 more storage buffers. Default `softDisc`.
+   * Returns premultiplied colour for a quad fragment at `local` coordinates in [-1, 1]. `pixel`
+   * holds its `world` point, and its place on the target in `position.xy`. It can read 7 more
+   * storage buffers. Default `softDisc`.
    * @gpu
    */
-  readonly shade?: (particle: NoInfer<Of<S>>, local: d.v2f) => d.v4f;
+  readonly shade?: (particle: NoInfer<Of<S>>, local: d.v2f, pixel: Corner) => d.v4f;
   /**
    * Runs after a step ends a particle lifetime, with the particle and its slot. It can emit into
    * another system with that system's `emit`. It does not
@@ -225,28 +226,12 @@ export interface Options<S extends Schema = typeof Particle> {
    * motion. Default `defaults`.
    */
   readonly settings?: Partial<d.InferInput<typeof Settings>>;
-  /** Fades quads where they meet the scene. Default none. */
-  readonly soft?: SoftOptions;
   /**
    * Returns a key for each live particle at its drawn position, compared as `f32`. Quads draw in
    * ascending key order, reading the system's camera through `cameras.current`. Default none.
    * @gpu
    */
   readonly order?: (particle: NoInfer<Of<S>>) => number;
-}
-
-export interface SoftOptions {
-  /**
-   * Supplies the scene's sampled depth handle, the size of the targets the drawing draws into, such
-   * as `screen.depth`. Each draw reads its current texture, and a new texture rebuilds the bind
-   * group.
-   */
-  readonly depth: Produces<Depth>;
-  /**
-   * Sets how far in front of the scene a particle starts to fade, as a share of its `size`. It
-   * disappears where the scene is level with it. Default 0.5.
-   */
-  readonly reach?: number;
 }
 
 /**
@@ -298,8 +283,7 @@ export interface System extends Disposable {
   /**
    * Provides the particle drawing for passes, as in `scene.add(system.drawing)`. It supplies
    * colour, world position and corner data to outputs, tests depth without writing it and draws
-   * the list from the last `compact`. With `soft`, it also binds the `soft` depth. The pass's
-   * `initAsync` also compiles system kernels.
+   * the list from the last `compact`. The pass's `initAsync` also compiles system kernels.
    */
   readonly drawing: passes.Drawing<d.Infer<typeof Corner>>;
   /** Ends every particle, recorded into `target`, a frame or an encoder. */
@@ -311,7 +295,7 @@ export interface System extends Disposable {
 /** The options of a system's look, from the `Options` of the same names. */
 export type SpriteOptions<S extends Schema = typeof Particle> = Pick<
   Options<S>,
-  'camera' | 'blend' | 'place' | 'shade' | 'soft' | 'label'
+  'camera' | 'blend' | 'place' | 'shade' | 'label'
 > & {
   /** Draws the particles of a list whose draw is `QUAD`. Default the system's own. */
   readonly draws?: lists.Draws<typeof QUAD>;
@@ -371,6 +355,37 @@ export const glowingDisc = (particle: Particle, local: d.v2f) => {
   const left = std.saturate(1 - particle.age / particle.life);
   return d.vec4f(particle.color.xyz * (particle.color.w * (core + halo) * left * left), 0);
 };
+
+/**
+ * Makes a `shade` that fades another where the quad nears the scene, so smoke cuts no hard line
+ * into the ground. Draw it in a pass with the scene's depth in `shared`, which tests that depth
+ * with `depthReadOnly`.
+ *
+ * @param depth the scene's sampled depth, one layer the size of the pass's targets, such as
+ * `screen.depth`
+ * @param shade the look to fade
+ * @param reach how far in front of the scene the fade starts, as a share of the particle's `size`
+ * @returns a `'use gpu'` function that shades a particle
+ */
+export function soft<P extends Particle = Particle>(
+  depth: { readonly $: d.textureDepth2d },
+  shade: (particle: P, local: d.v2f, pixel: Corner) => d.v4f = softDisc,
+  reach = 0.5,
+) {
+  return (particle: P, local: d.v2f, pixel: Corner) => {
+    'use gpu';
+    const view = cameras.current.$;
+    const z = std.textureLoad(depth.$, d.vec2i(pixel.position.xy), 0);
+    let fade = d.f32(1);
+    // An infinite far plane puts empty sky at an infinite distance
+    if (z !== cameras.farDepth()) {
+      const own = std.dot(pixel.world - view.position, cameras.forwardOf(view));
+      fade = std.saturate((cameras.distanceOf(view, z) - own) / (reach * particle.size));
+    }
+    if (fade <= 0) std.discard();
+    return shade(particle, local, pixel) * fade;
+  };
+}
 
 /**
  * Places a corner on a camera-facing square of width `size`. This is the default `place`
@@ -502,26 +517,14 @@ const rateOf = (rate: number) => {
  * @param system the system that holds the particles
  * @returns a drawing you add to a pass
  */
-export function sprites<S extends Schema, D = Produces<Depth>>(
-  root: TgpuRoot,
-  system: Pick<Particles<S>, 'pool' | 'particle' | 'drawnParticle' | 'listed'>,
-  options: Omit<SpriteOptions<S>, 'soft'> & {
-    readonly soft?: Omit<SoftOptions, 'depth'> & { readonly depth: D & DepthInput<D> };
-  },
-): System['drawing'];
 export function sprites<S extends Schema>(
-  root: TgpuRoot,
   system: Pick<Particles<S>, 'pool' | 'particle' | 'drawnParticle' | 'listed'>,
   options: SpriteOptions<S>,
 ): System['drawing'] {
   const { particle: particleAt, drawnParticle: drawnParticleAt } = system;
-  const { draws = system.listed, camera, blend = 'add', soft } = options;
+  const { draws = system.listed, camera, blend = 'add' } = options;
   const place = options.place ?? facing;
   const shade = options.shade ?? softDisc;
-  const reach = soft?.reach ?? 0.5;
-  if (!(reach > 0 && Number.isFinite(reach))) {
-    throw new RangeError(`particles: \`soft.reach\` takes a finite share above 0, got ${reach}.`);
-  }
 
   const at = (vertexIndex: number, instanceIndex: number) => {
     'use gpu';
@@ -540,44 +543,17 @@ export function sprites<S extends Schema>(
 
   const pixelOf = (corner: d.Infer<typeof Corner>) => {
     'use gpu';
-    return shade(particleAt(corner.slot), corner.local);
+    return shade(particleAt(corner.slot), corner.local, corner);
   };
-
-  const softPixelOf = (corner: d.Infer<typeof Corner>) => {
-    'use gpu';
-    const particle = particleAt(corner.slot);
-    const view = cameras.current.$;
-    const z = std.textureLoad(softLayout.$.depth, d.vec2i(corner.position.xy), 0);
-    let fade = d.f32(1);
-    // An infinite far plane puts empty sky at an infinite distance
-    if (z !== cameras.farDepth()) {
-      const own = std.dot(corner.world - view.position, cameras.forwardOf(view));
-      fade = std.saturate((cameras.distanceOf(view, z) - own) / (reach * particle.size));
-    }
-    if (fade <= 0) std.discard();
-    return shade(particle, corner.local) * fade;
-  };
-  const softGroup =
-    soft &&
-    memo((deep: Depth) => {
-      const [, , layers = 1] = deep.props.size;
-      if (layers > 1) {
-        throw new Error(`particles: \`soft\` reads a depth of one layer, got ${layers} layers.`);
-      }
-      return root.createBindGroup(softLayout, { depth: deep.createView(d.textureDepth2d()) });
-    });
 
   const drawing = passes.drawing({
     label: options.label ?? 'particles',
     Vertex: Corner,
     at,
-    pixelOf: soft ? softPixelOf : pixelOf,
+    pixelOf,
     blend: typeof blend === 'string' ? pipelines.blend[blend] : blend,
     primitive: { topology: 'triangle-strip' },
-    draw(pass) {
-      if (softGroup) pass.setBindGroup(softGroup(soft.depth.output));
-      draws.draw(pass);
-    },
+    draw: (pass) => draws.draw(pass),
   });
   return camera ? drawing.pipe(camera.inject()) : drawing;
 }
@@ -592,29 +568,17 @@ export function sprites<S extends Schema>(
  * @binds 3 storage, 1 uniform: spawn reads the queue, ring counter, pool and burst count
  * @binds 1 storage, 1 uniform: the step reads the pool and settings
  * @binds 2 storage, 1 uniform: sprite vertices read the pool, the list and offset before camera fills
- * @binds 1 storage: sprite fragments read the pool, plus the camera for soft particles
- * @allocates on a new `soft` depth texture: a view and a bind group
+ * @binds 1 storage: sprite fragments read the pool
  * @owns 6 or 7 buffers, 2 or 3 pipelines, bind groups, `lists`, a sorter with `order`: the
  * pool, its ring counter, the burst queue and three uniforms; with `order`, the keys and their
- * kernel, and the sorter that orders the live list by them; with `soft`, the groups of the last
- * two depths; the list of live particles. Each pass `drawing` is added to builds its
- * pipeline.
+ * kernel, and the sorter that orders the live list by them; the list of live particles. Each pass
+ * `drawing` is added to builds its pipeline.
  * @records `spawn` once a submission before `compact`, `step` once per fixed step, `compact` once
  * after the steps, then the draw a pass added `drawing` as; `clear` whenever you like.
  * @param options.update a `'use gpu'` function; it and the other shader callbacks carry the fills of what
  * they read beside the camera, such as `tgpu.fn(rise).pipe(noise.inject())`
  * @returns a system you destroy
  */
-export function create<S extends Schema = typeof Particle, D = Produces<Depth>>(
-  root: TgpuRoot,
-  options: {
-    readonly [K in keyof Options<S>]: K extends 'soft'
-      ? {
-          readonly [P in keyof SoftOptions]: P extends 'depth' ? D & DepthInput<D> : SoftOptions[P];
-        }
-      : Options<S>[K];
-  },
-): Particles<S>;
 export function create<S extends Schema = typeof Particle>(
   root: TgpuRoot,
   options: Options<S>,
@@ -848,7 +812,6 @@ export function create<S extends Schema = typeof Particle>(
     compile([spawning, stepping, shown, ...(sorting ? [sorting.keying, sorting.sort] : [])]);
 
   const drawing = sprites<typeof Particle>(
-    root,
     { pool: poolBuffer, particle: particleAt, drawnParticle: drawnParticleAt, listed },
     options as unknown as SpriteOptions,
   );

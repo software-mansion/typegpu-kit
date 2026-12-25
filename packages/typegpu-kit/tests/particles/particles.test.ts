@@ -151,51 +151,35 @@ describe('particles', () => {
     expect(small.burst({ count: 1, position: at })).toBe(false);
   });
 
-  it('reads the scene depth only when soft, and binds a new group only for a new depth texture', () => {
+  it('reads the scene depth a pass shares only when soft, and allocates nothing once warm', () => {
     const { recording, root, view, sparks } = setup();
     const screen = targets.create(
       root,
       { width: 4, height: 3 },
-      {
-        hdr: { format: 'rgba16float' },
-        depth: { format: 'depth32float', sampled: true },
-        other: { format: 'depth32float', sampled: true },
-      },
+      { hdr: { format: 'rgba16float' }, depth: { format: 'depth32float', sampled: true } },
     );
-    const { output: next } = screen.other;
-    let behind = screen.depth.output;
-    const depth = {
-      get output() {
-        return behind;
-      },
-    };
     const smoke = particles.create(root, {
       camera: view,
       capacity: 64,
       step,
       blend: 'over',
-      soft: { depth },
+      shade: particles.soft(screen.depth),
     });
     const scene = passes.create(root, {
       color: screen.hdr,
       depth: screen.depth,
       depthReadOnly: true,
+      shared: [screen.depth],
     });
     scene.add(sparks.drawing, smoke.drawing);
     const frame = () => {
-      smoke.burst({ count: 4, position: [0, 0, 0] });
       const encoder = root.createCommandEncoder();
-      const host = frames.manual();
-      const batch = host.begin(encoder, 0);
       const compute = encoder.beginComputePass();
-      smoke.spawn(compute, batch);
-      smoke.step(compute);
       sparks.compact(compute, 0);
       smoke.compact(compute, 0);
       compute.end();
       scene.record(encoder);
       encoder.submit();
-      host.settle(batch, 'submitted');
     };
 
     frame();
@@ -205,14 +189,6 @@ describe('particles', () => {
     const steady = recording.log.counts();
     frame();
     expect(recording.log.counts()).toEqual(steady);
-
-    behind = next;
-    frame();
-    expect(recording.log.counts()).toEqual({
-      ...steady,
-      views: steady.views + 1,
-      bindGroups: steady.bindGroups + 1,
-    });
   });
 
   it('orders the live list by `order` in `compact`, allocating nothing once warm', () => {

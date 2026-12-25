@@ -75,7 +75,7 @@ frames.animate(
 
 {/* words: custom particle shader, mesh particles, own particle pipeline */}
 
-`particles.create` makes the pool and its drawing. To draw only some of the particles, or some another way, list them from `sparks.live()` with [`draws: [particles.QUAD]`](/kit/lists/) and draw the group with `particles.sprites(root, sparks, { draws })`, which takes its own `place` and `shade`.
+`particles.create` makes the pool and its drawing. To draw only some of the particles, or some another way, list them from `sparks.live()` with [`draws: [particles.QUAD]`](/kit/lists/) and draw the group with `particles.sprites(sparks, { draws })`, which takes its own `place` and `shade`.
 
 A drawing of your own reads the pool. This one draws each spark as a small box, from a list with the box as its draw:
 
@@ -178,7 +178,7 @@ const rise = (bubble: Particle, dt: number) => {
 
 Initialize at birth with [`born`](#when-one-is-born-or-dies). Callbacks read `cameras.current.$`; fill other modules on the callback, as `update: tgpu.fn(rise).pipe(noise.inject())` does for cached Perlin noise.
 
-`shade(particle, local)` returns premultiplied colour, `local` from -1 to 1. The default `particles.softDisc` is a blob fading with age. `particles.glowingDisc` is a bright core and halo with alpha 0, so both blends add its light, for embers as in the [ember mirror](/examples/ember-mirror/). The platformer keeps one system per blend:
+`shade(particle, local, pixel)` returns premultiplied colour, `local` from -1 to 1 and `pixel` a [corner](#outputs) with the `world` point. The default `particles.softDisc` is a blob fading with age. `particles.glowingDisc` is a bright core and halo with alpha 0, so both blends add its light, for embers as in the [ember mirror](/examples/ember-mirror/). The platformer keeps one system per blend:
 
 <Tabs>
 <TabItem label="Light with add blending">
@@ -301,7 +301,41 @@ Keys are `f32` of where the particle draws this frame, NaN last. Each `compact` 
 
 {/* words: soft particles, depth fade, smoke */}
 
-Flat cards cut a hard line where smoke crosses the ground. `soft` fades a particle as the scene behind it nears: give it the scene's depth, one layer at the targets' size and viewport, and add the drawing to a pass that [tests that depth without writing it](/kit/passes/#sampling-the-depth-you-test). Each pixel loads the depth once.
+Flat cards cut a hard line where smoke crosses the ground. `particles.soft(depth, shade, reach)` makes a `shade` that fades another as the scene behind it nears, from `reach` times the particle's `size` away. Draw it in a pass that [shares the depth it tests](/kit/passes/#sampling-the-depth-you-test):
+
+```ts twoslash
+import { tgpu } from 'typegpu';
+import { cameras, clock, particles, passes, targets, type Frame } from '@typegpu/kit';
+import * as web from '@typegpu/kit/web';
+const root = await tgpu.init();
+const surface = web.surface(root, document.querySelector('canvas')!);
+const view = cameras.orbit(root, { size: surface, target: [0, 0, 0], distance: 8 });
+const sim = clock.fixedStep({ step: 1 / 60 });
+declare const frame: Frame;
+// ---cut---
+const screen = targets.create(root, surface, {
+  hdr: { format: 'rgba16float', sampled: true },
+  depth: { format: 'depth24plus', sampled: true },
+});
+const smoke = particles.create(root, {
+  capacity: 1024,
+  step: sim.step,
+  blend: 'over',
+  shade: particles.soft(screen.depth, particles.softDisc, 0.5),
+});
+
+const air = passes.create(root, {
+  color: screen.hdr,
+  depth: screen.depth,
+  depthReadOnly: true,
+  shared: [screen.depth],
+  camera: view,
+});
+air.add(smoke.drawing);
+
+// Each frame, after the pass that draws the scene into the same targets
+air.record(frame, { clear: false });
+```
 
 Any kernel can start particles with `sparks.emit`, as the fish tank's food sheds crumbs from the kernel counting bites.
 
