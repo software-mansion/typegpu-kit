@@ -146,7 +146,9 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
       cell.speed -= 13 * dt;
       cell.height += cell.speed * dt;
       if (cell.height <= 0) {
-        cell.speed = std.select(d.f32(0), -cell.speed * 0.24, cell.speed < -0.9);
+        // Rests once a rebound can't outlast the next frame's gravity
+        const rebounds = cell.speed < std.min(-0.9, -54 * dt);
+        cell.speed = std.select(d.f32(0), -cell.speed * 0.24, rebounds);
         cell.height = std.max(cell.speed * dt, 0);
       }
     }
