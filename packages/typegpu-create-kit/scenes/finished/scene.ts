@@ -26,7 +26,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     shadow: { extent: 12 },
     settings: { sunDirection: [-0.6, 0.7, 0.5] },
   });
-  const pool = meshPool.create(root, { capacity: 1 });
+  const pool = meshPool.create(root);
   const box = pool.add(meshes.box());
   const things = instances.create(root, pool, { capacity: 2 });
   things.add(box, { position: [0, 0.5, 0], emission: [2, 0.4, 0.1] });
@@ -55,7 +55,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     frame(frame: Frame) {
       view.update(frame.dt);
       screen.fit();
-      things.flush();
       light.shadow.record(frame, cast);
       scene.record(frame, shown);
       glow.record(frame);

@@ -38,7 +38,7 @@ export interface Options {
 export async function createScene(root: TgpuRoot, surface: Surface, options: Options = {}) {
   const { motion = true } = options;
 
-  const pool = meshPool.create(root, { vertices: 2048, indices: 8192, capacity: 2 });
+  const pool = meshPool.create(root);
   const shapes = [pool.add(meshes.box()), pool.add(meshes.sphere())];
   const looks = [
     materials.glossy(linear(0.5, 0.66, 0.98), 0.4),

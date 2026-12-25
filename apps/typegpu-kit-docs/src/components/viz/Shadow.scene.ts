@@ -17,8 +17,8 @@ const EXTENT = 9;
 /** The sun's height above the horizon, in radians. */
 const ELEVATION = 0.75;
 
-export function createScene(root: TgpuRoot, surface: Surface) {
-  const pool = meshPool.create(root, { vertices: 2048, indices: 10240, capacity: 3 });
+export async function createScene(root: TgpuRoot, surface: Surface) {
+  const pool = meshPool.create(root);
   const box = pool.add(meshes.box());
   const ball = pool.add(meshes.sphere());
   const ring = pool.add(meshes.torus());
@@ -69,6 +69,7 @@ export function createScene(root: TgpuRoot, surface: Surface) {
     light.settings.patch({ sunDirection });
   };
   aim((START.sun * Math.PI) / 180);
+  await Promise.all([scene.initAsync(), light.shadow.initAsync()]);
 
   return {
     aim,

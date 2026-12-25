@@ -522,7 +522,12 @@ const cardHooks: SurfaceHooks = <I>(
 /** One surface for every atlas, as cards differ only in the group they bind. */
 const SURFACE: Surface = { '~hooks': cardHooks };
 
-/** Reads the views around each card by `sampling`, piped into the renderer. */
+/**
+ * Reads the views around each card by `sampling`, `'nearest'` without it.
+ *
+ * @param sampling how many views a card mixes, and whether it uses their depth
+ * @returns a fill you pipe into the renderer
+ */
 export const sampled =
   (sampling: Sampling): Inject =>
   (cfg) =>

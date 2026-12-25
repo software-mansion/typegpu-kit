@@ -80,7 +80,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
     PILLARS.map(([x, z]) => d.vec2f(x, z)),
   );
 
-  const pool = meshPool.create(root, { vertices: 512, indices: 1024, capacity: 1 });
+  const pool = meshPool.create(root);
   const box = pool.add(meshes.box());
   const things = instances.create(root, pool, { capacity: 1 + PILLARS.length });
   const stone = materials.matte(linear(0.5, 0.5, 0.48));

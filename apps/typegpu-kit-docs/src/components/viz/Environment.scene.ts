@@ -62,7 +62,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Env
   });
   const scene = stage.lit(light);
 
-  const pool = meshPool.create(root, { capacity: 64 });
+  const pool = meshPool.create(root);
   const spheres = instances.create(root, pool, { capacity: 8 });
   const renderer = spheres.renderer();
   // The background draws at the far plane, where the spheres leave the depth clear

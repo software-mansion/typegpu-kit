@@ -43,7 +43,7 @@ const Lamp = instances.define('Lamp', {
 });
 
 export async function createScene(root: TgpuRoot, surface: Surface) {
-  const pool = meshPool.create(root, { vertices: 2048, indices: 8192, capacity: 2 });
+  const pool = meshPool.create(root);
   const box = pool.add(meshes.box());
   const ball = pool.add(meshes.sphere());
 

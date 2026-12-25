@@ -243,16 +243,9 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     },
   };
 
-  const pool = meshPool.create(root, { vertices: 4096, indices: 16384, capacity: 256 });
+  const pool = meshPool.create(root);
   const ground = pool.add(meshes.plane({ width: 160, depth: 160 }));
   const shapes = PIECES.map(({ shape }) => pool.add(shape()));
-  const card = pool.add(impostors.CARD).meshes[0];
-  const pieces = PIECES.map(({ position, rotation, color }, i): impostors.Piece => ({
-    mesh: shapes[i],
-    position,
-    ...(rotation && { rotation }),
-    color: linear(...color),
-  }));
   const subject = enclose();
 
   const solid = instances.create(root, pool, { capacity: 1 + PIECES.length });
@@ -339,22 +332,27 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
 
   /** An atlas of `views` a side, its impostor, its views laid out, and each way it is read. */
   const captured = (views: number) => {
-    const atlas = impostors.create(root, pool, pieces, { card, views, size: SIZE });
+    // A pool keeps every card it gains, so each atlas gets a pool of its own
+    const captures = meshPool.create(root);
+    const pieces = PIECES.map(({ shape, position, rotation, color }): impostors.Piece => ({
+      model: captures.add(shape()),
+      position,
+      ...(rotation && { rotation }),
+      color: linear(...color),
+    }));
+    const atlas = impostors.create(root, captures, pieces, { views, size: SIZE, roughness: 0.9 });
     const capturing = root.createCommandEncoder();
     atlas.record(capturing);
     capturing.submit();
-    const cards = instances.create(root, pool, { kind: impostors.Impostor, capacity: 1 });
-    cards.add(card, { position: IMPOSTOR_AT, roughness: 0.9 });
+    const cards = instances.create(root, captures, { capacity: 1 });
+    cards.add(atlas.model, { position: IMPOSTOR_AT });
 
-    const tiles = instances.create(root, pool, {
-      kind: impostors.Impostor,
-      capacity: views * views,
-    });
+    const tiles = instances.create(root, captures, { capacity: views * views });
     const ids = layOut(views, subject).map((placed) =>
-      tiles.add(card, { ...placed, color: [DIM, DIM, DIM] }),
+      tiles.add(atlas.model, { ...placed, color: [DIM, DIM, DIM] }),
     );
     const brightness = ids.map(() => DIM);
-    const tilesShown = panel.add(tiles.renderer().pipe(atlas.inject('nearest')));
+    const tilesShown = panel.add(tiles.renderer().pipe(impostors.sampled('nearest')));
 
     const readings = new Map<impostors.Sampling, Reading>();
     return {
@@ -368,7 +366,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       read(sampling: impostors.Sampling) {
         let reading = readings.get(sampling);
         if (!reading) {
-          const renderer = cards.renderer().pipe(atlas.inject(sampling));
+          const renderer = cards.renderer().pipe(impostors.sampled(sampling));
           const cardsShown = scene.add(renderer);
           const cast = light.shadow.add(renderer);
           const ready = Promise.all([cardsShown.initAsync(), cast.initAsync()]);
@@ -400,6 +398,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
         cards.destroy();
         tiles.destroy();
         atlas.destroy();
+        captures.destroy();
       },
     };
   };
@@ -471,14 +470,9 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       screen.fit();
 
       const { captured: now, reading } = current;
-      solid.flush();
-      now.cards.flush();
       light.shadow.record(frame, [meshesCast, reading.cast]);
 
-      const pass = scene.begin(frame);
-      meshesShown.draw(pass);
-      reading.shown.draw(pass);
-      pass.end();
+      scene.record(frame, [meshesShown, reading.shown]);
 
       const width = region.width;
       if (shown.atlas) {
@@ -490,7 +484,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
           vec3.normalize(vec3.subtract(eye, subjectAt, toward), toward),
           wanted.sampling,
         );
-        now.tiles.flush();
 
         panelView.update(0);
         panelScreen.fit();

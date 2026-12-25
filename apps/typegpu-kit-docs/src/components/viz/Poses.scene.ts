@@ -2,7 +2,7 @@ import * as gltf from '@typegpu/kit/gltf';
 import * as poses from '@typegpu/kit/poses';
 import { instances, lighting, materials, meshPool, type Frame, type Surface } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
-import { d, type TgpuRoot } from 'typegpu';
+import type { TgpuRoot } from 'typegpu';
 import { mat4 } from 'wgpu-matrix';
 import { decoded, type Model } from 'typegpu-kit-examples/models.ts';
 import type { Loading } from 'typegpu-kit-examples/contract';
@@ -38,15 +38,6 @@ export async function load({ read, decode }: Pick<Loading, 'read' | 'decode'>) {
 
 export type SkinsOptions = Awaited<ReturnType<typeof load>>;
 
-/** A character whose vertices follow the pose its row names. */
-const Fighter = instances.define('Fighter', {
-  host: { pose: d.u32 },
-  pose: (fighter) => {
-    'use gpu';
-    return fighter.pose;
-  },
-});
-
 const SAMPLES = 4;
 
 export async function createScene(root: TgpuRoot, surface: Surface, options: SkinsOptions) {
@@ -64,7 +55,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Ski
   const figures = poses.create(root, rig, clips, { capacity: 1 });
   const pose = figures.add(START.clip, 0);
 
-  const pool = meshPool.create(root, { capacity: 8 });
+  const pool = meshPool.create(root);
   const minion = pool.add(models.minion);
   const rogue = pool.add(poses.rebind(models.rogue, models.rogue.skin!, rig));
   const sword = pool.add(
@@ -72,10 +63,10 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Ski
   );
   const ground = pool.add(meshes.plane({ width: 12, depth: 12 }));
 
-  const fighters = instances.create(root, pool, { kind: Fighter, capacity: 8 });
+  const fighters = instances.create(root, pool, { kind: instances.Posed, capacity: 2 });
   // glTF characters face +z, towards the camera
-  fighters.add({ meshes: [...minion.meshes, ...sword.meshes] }, { pose, position: [-0.9, 0, 0] });
-  fighters.add({ meshes: [...rogue.meshes, ...sword.meshes] }, { pose, position: [0.9, 0, 0] });
+  fighters.add(pool.group([minion, sword]), { pose, position: [-0.9, 0, 0] });
+  fighters.add(pool.group([rogue, sword]), { pose, position: [0.9, 0, 0] });
   const floor = instances.create(root, pool, { capacity: 1 });
   floor.add(ground, materials.matte(linear(0.42, 0.4, 0.36)));
 

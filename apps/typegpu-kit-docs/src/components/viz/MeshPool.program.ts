@@ -17,7 +17,9 @@ export const SHAPES = Object.keys(shapes) as Shape[];
 
 export function createProgram() {
   const { root } = recordingRoot();
-  const pool = meshPool.create(root, { vertices: VERTICES, indices: INDICES, capacity: 8 });
+  // The buffers start with the quad that impostor cards share
+  const pool = meshPool.create(root, { room: { vertices: VERTICES - 4, indices: INDICES - 6 } });
+  void pool.indices;
   const names: Shape[] = [];
 
   return {
