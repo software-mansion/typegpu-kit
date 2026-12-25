@@ -219,8 +219,7 @@ export function createHorses(root: TgpuRoot, pool: MeshPool, options: HorsesOpti
       return lit;
     },
   });
-  const captured = body.meshes.map((mesh) => ({ mesh, pose: posed.captured }));
-  const atlas = impostors.create(root, pool, captured, {
+  const atlas = impostors.create(root, pool, [{ model: body, pose: posed.captured }], {
     views: ATLAS_VIEWS,
     size: ATLAS_TEXELS,
     poses: posed.poses,
