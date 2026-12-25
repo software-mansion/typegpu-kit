@@ -40,14 +40,7 @@ import {
   type Vertex,
 } from './instances.ts';
 import { mappedNormal, masked, matte, textured } from './materials.ts';
-import {
-  boundsOf,
-  uv1At,
-  vertexAt,
-  type MeshPool,
-  type Model,
-  type Surface,
-} from './meshPool.ts';
+import { boundsOf, uv1At, vertexAt, type MeshPool, type Model, type Surface } from './meshPool.ts';
 import * as pipelines from '../pipelines.ts';
 import { ordered, unordered } from './ordered.ts';
 import { Material, Point, octEncode, octDecode } from './shading.ts';
@@ -523,7 +516,7 @@ const cardHooks: SurfaceHooks = <I>(
 const SURFACE: Surface = { '~hooks': cardHooks };
 
 /**
- * Reads the views around each card by `sampling`, `'nearest'` without it.
+ * Reads the views around each card by `sampling`, `'blended'` without it.
  *
  * @param sampling how many views a card mixes, and whether it uses their depth
  * @returns a fill you pipe into the renderer

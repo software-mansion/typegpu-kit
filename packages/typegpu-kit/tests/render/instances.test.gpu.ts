@@ -163,16 +163,18 @@ const wallAndBox = (things: instances.Instances, box: meshPool.Model) => {
 const QUARTER_Z = [0, 0, Math.SQRT1_2, Math.SQRT1_2] as const;
 const EIGHTH_Y = [0, Math.sin(Math.PI / 8), 0, Math.cos(Math.PI / 8)] as const;
 
+/** The left or right half of a square, glowing. */
+const half = (side: number, emission: readonly [number, number, number]) => {
+  const mesh = square({ emission });
+  for (let i = 0; i < 12; i += 3) mesh.positions[i] = mesh.positions[i]! / 2 + side / 2;
+  return mesh;
+};
+
 it.each(FEATURES)(
   'shows a model of several meshes from one row, each with its own look (%s)',
   async (_mode, features) => {
     const root = await gpuRoot({ features: [...features] });
     const pool = meshPool.create(root);
-    const half = (side: number, emission: readonly [number, number, number]) => {
-      const mesh = square({ emission });
-      for (let i = 0; i < 12; i += 3) mesh.positions[i] = mesh.positions[i]! / 2 + side / 2;
-      return mesh;
-    };
     const flag = pool.add({ meshes: [half(-1, [1, 0, 0]), half(1, [0, 1, 0])], images: [] });
     const box = pool.add(meshes.box());
     const light = lighting.create(root, { settings: dark });

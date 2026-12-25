@@ -55,7 +55,14 @@ import {
 } from 'typegpu';
 import type { Frame } from '../../../src/frames.ts';
 import { createCulling, RECORD, type Culling } from './culling.ts';
-import { antialiased, colorAt, cutBelow, mappedNormal, masked, texturedBy } from '../../../src/render/materials.ts';
+import {
+  antialiased,
+  colorAt,
+  cutBelow,
+  mappedNormal,
+  masked,
+  texturedBy,
+} from '../../../src/render/materials.ts';
 import {
   boundsOf,
   positionAt,

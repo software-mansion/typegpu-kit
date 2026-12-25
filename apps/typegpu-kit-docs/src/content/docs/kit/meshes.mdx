@@ -29,7 +29,7 @@ const root = await tgpu.init();
 import { meshPool } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
 
-const pool = meshPool.create(root, { capacity: 16 });
+const pool = meshPool.create(root);
 
 const encoder = root.createCommandEncoder();
 const box = pool.add(meshes.roundedBox(), encoder);
@@ -79,15 +79,15 @@ const mushroom = meshes.concat(
 
 A **mesh pool** stores vertices in shared storage buffers and indices in one index buffer, so one pipeline draws any mesh by its range without rebinding. [Instances](/kit/instances/) and [your own shaders](#in-your-own-shaders) draw from it.
 
-<MeshPool says="A mesh pool appends each shape or glTF model into contiguous vertex and index ranges inside one shared pair of GPU buffers, rejecting additions that exceed its fixed capacity." />
+<MeshPool says="A mesh pool appends each shape or glTF model into contiguous vertex and index ranges inside one shared pair of GPU buffers, which it sizes when the first pipeline compiles." />
 
-`add` returns a `Mesh` (or a `Model` with one mesh per material) holding its pool `index` and ranges `firstIndex`, `indexCount`, `baseVertex` and `vertexCount`. Meshes cannot be removed, but you can [refill](#refilling-a-mesh) one added as a shape.
+`add` takes a shape or a model and returns a `Model`, which [instances](/kit/instances/) place. Its `meshes`, one per material, hold their pool `index` and ranges `firstIndex`, `indexCount`, `baseVertex` and `vertexCount`. Models cannot be removed.
 
 ```ts twoslash
 import { tgpu } from 'typegpu';
 import { meshPool } from '@typegpu/kit';
 const root = await tgpu.init();
-const pool = meshPool.create(root, { capacity: 16 });
+const pool = meshPool.create(root);
 // ---cut---
 import * as gltf from '@typegpu/kit/gltf';
 
@@ -96,8 +96,8 @@ const tavern = pool.add(gltf.read(await response.arrayBuffer()));
 await tavern.ready; // wait for image decoding and uploads
 ```
 
-- **Sizing** Spread `meshPool.roomFor(items)` into the options to total mesh, vertex and index capacities for models such as `impostors.CARD`, meshes, shapes and counts, with `uvs1: true` when a mesh carries a second UV set.
-- **Baking shapes** `pool.add(shape, encoder)` bakes in a compute pass recorded into your encoder, or submits at once. Unindexed shapes get one index per vertex, and every bake computes bounds. The first bake of a shape's `vertexAt` and `indexAt` compiles a pipeline, blocking; name shapes in `shapes` to compile them with `initAsync` or [`pipelines.compile`](/kit/pipelines/).
+- **Sizing** The pool counts what you add and allocates once, when the first pipeline that reads it compiles, so add every model before then. `room: { vertices, indices }` leaves space for models added later, and `add` throws past it. A pool holds 256 meshes.
+- **Baking** The pool uploads models and bakes shapes when it allocates, in a submit of its own, and computes every mesh's bounds. Buffers a shape's `vertexAt` reads must live until then.
 - **Defaults** Shapes are white, roughness 1, metallic 0, single-sided, unmasked and untextured. Models keep their file's factors and textures.
 
 ## Going deeper
@@ -173,51 +173,9 @@ A sprite is a square facing the camera. Read a 2 × 2 `plane` through `position.
 
 </Deep>
 
-<Deep title="Refilling a mesh in place" id="refilling-a-mesh" tag="customizing">
+<Deep title="Geometry that changes" id="refilling-a-mesh" tag="customizing">
 
-`pool.refill(mesh, shape, frame)` bakes new triangles over a mesh you added as a shape, for geometry that changes while the program runs, such as an edited terrain chunk. The mesh keeps its index and ranges, so every instance and renderer of it draws the new shape.
-
-```ts twoslash
-import { d, tgpu } from 'typegpu';
-import { frames, meshPool } from '@typegpu/kit';
-const root = await tgpu.init();
-const pool = meshPool.create(root, { capacity: 16 });
-declare function digging(frame: frames.Frame): { changed: boolean; vertexCount: number };
-// ---cut---
-import { meshes } from '@typegpu/kit/geometry';
-
-const ROOM = 3 * 1024; // the most vertices the chunk will ever need
-const corners = root.createBuffer(d.arrayOf(meshes.Vertex, ROOM)).$usage('storage');
-const read = corners.as('readonly');
-
-const vertexAt = (i: number) => {
-  'use gpu';
-  return meshes.Vertex(read.$[i]);
-};
-const chunkOf = (vertexCount: number): meshPool.Shape => ({
-  schema: meshes.Vertex,
-  topology: 'triangle-list',
-  vertexCount,
-  vertexAt, // the same function every time
-});
-
-const chunk = pool.add(chunkOf(ROOM));
-
-const loop = frames.create(root, (frame) => {
-  const { changed, vertexCount } = digging(frame); // writes `corners`
-  if (changed) pool.refill(chunk, chunkOf(vertexCount), frame);
-  // then the passes that draw the chunk
-});
-```
-
-<Rules>
-
-- **Room** `add` sets the mesh's vertex and index limits; smaller refills collapse leftover triangles (which still cost vertex work), and zero indices empty it with a zero box. Model meshes can't be refilled.
-- **Pipelines** Bakes cache by `vertexAt` and `indexAt` identity; define them once (or keep the shape a builder returns) so refills don't recompile.
-- **Order** Passes before `refill` read the old mesh and box, and [culling](/kit/instances/#culling) after reads the new ones. Bake a mesh once per encoder (`add` counts), and submit before refilling elsewhere.
-- **Kept pictures** An [impostor](/kit/impostors/) atlas and a cached [`redraw`](/kit/lighting/#caching-still-shadows) shadow layer keep the old mesh until recorded again.
-
-</Rules>
+A pool's meshes stay as you added them. Draw geometry that changes while the program runs, such as an edited terrain chunk, as a [drawing](/kit/passes/#drawings) whose vertex function reads the buffer your kernel writes, or [bake](#three-ways-to-draw-a-shape) it alone and call `updateVertices` when it changes.
 
 </Deep>
 
@@ -225,11 +183,11 @@ const loop = frames.create(root, (frame) => {
 
 <Rules>
 
-- **Adding** `pool.add(model)` copies a [`gltf.read`](/kit/gltf/) model into the pool after validating every mesh. Empty models, too little room or mismatched normals, UVs, indices, joints or weights throw.
+- **Adding** `pool.add(model)` copies a [`gltf.read`](/kit/gltf/) model into the pool after validating every mesh. Empty models and mismatched normals, UVs or indices throw.
 - **Factors** Mesh `material` stores file factors, with colour alpha in `opacity`. Textures multiply these factors; [instance fields](/kit/instances/#rows) replace them. `doubleSided` draws back faces lit from their side, `normalScale` sets normal-map strength and `occlusionStrength` how far the occlusion texture darkens.
 - **Masking and textures** An `alpha: 'mask'` mesh cuts out pixels below `alphaCutoff` in colour and shadow passes, with alpha from texture alpha times instance opacity. A mesh that names a texture or masks alpha is `textured`; renderers read textures only for those.
 - **Vertex colours** Keep `COLOR_0` by declaring an [extra](#extra-vertex-attributes) named `color`; otherwise the pool drops non-white colours with one warning.
-- **Skinned meshes** keep joints and weights for [poses](/kit/poses/), in a buffer made with the first skinned model.
+- **Skinned meshes** keep joints and weights for [poses](/kit/poses/), in a buffer the pool makes when one of its models has them.
 
 </Rules>
 
@@ -249,7 +207,7 @@ Fields are 32-bit scalars or vectors, `d.f32` through `d.vec4i`, supplied in ver
 
 - **Kinds** Meshes have colour, metallic-roughness, normal, emission and occlusion textures, all with mipmaps. Colour and emission use sRGB; the others use linear values. Normal maps need no tangents. A material without a normal map skips normal mapping, since its reading's `normalScale` is 0.
 - **Transforms** Each texture's `transform` scales, rotates and offsets its coordinates, as glTF's `KHR_texture_transform` does, so a mesh can tile one texture and read another from an atlas, as the [cloister](/examples/cloister/) does.
-- **Second uv set** A texture with `uvSet: 1` reads `uvs1`, as a lightmap baked on its own unwrap does. The pool keeps `uvs1` only with `uvs1: true`, which `roomFor` sets, and `add` throws for a texture reading a set the pool can't keep. The cloister bakes occlusion and the [classroom](/examples/classroom/) its daylight on a second set.
+- **Second uv set** A texture with `uvSet: 1` reads `uvs1`, as a lightmap baked on its own unwrap does. The pool keeps `uvs1` when a mesh added before it allocates has them. The cloister bakes occlusion and the [classroom](/examples/classroom/) its daylight on a second set.
 - **Shared images** A material samples all its textures with the colour texture's sampler, or the first texture's, so give a lightmap's charts margins when the colour texture repeats. The pool decodes and uploads each image object once per format during `add` and shares identical bytes across models. Give changed pixels a new object. One image used for colour and normals decodes twice.
 - **Loading** Meshes draw untextured until `ready` settles, at once for a model without textures. Decode failures or destroying the pool first reject `ready`; failed decodes are not cached.
 
@@ -272,15 +230,15 @@ Node and dawn.node need a decoder too. Pass it through scene options as in [Test
 
 </Deep>
 
-<Deep title="In your own shaders and borrowed geometry" id="in-your-own-shaders" tag="shaders">
+<Deep title="In your own shaders" id="in-your-own-shaders" tag="shaders">
 
-`meshPool.source(pool, mesh)` lends one mesh's geometry to [`instances.from`](/kit/instances/#borrowed-rows) while the pool lives. Shaders built from `root.pipe(pool.inject())` call `meshPool.vertexAt(i)`, which decodes a pool vertex into the geometry vertex type; bind `pool.indices` and draw a mesh range.
+Shaders built from `root.pipe(pool.inject())` call `meshPool.vertexAt(i)`, which decodes a pool vertex into the geometry vertex type; bind `pool.indices` and draw a mesh range.
 
 <Rules>
 
 - **Vertex data** Depth passes can read only `meshPool.positionAt(i)`. `influencesAt(i)` reads joints and weights. `boundsOf(mesh.index)` returns the mesh box in local space.
 - **Textures** Bind `pool.texturesOf(mesh.index)` before drawing a textured mesh. In the fragment shader, use `materials.textured` and `materials.mappedNormal(normal, world, uv, uv1)`, with `uv1` from `meshPool.uv1At(i)`, which reads zero in a pool without `uvs1`. Discard where `materials.masked(uv, uv1, opacity)` asks, and draw double-sided meshes with `cullMode: 'none'`.
-- **Your own sampling** `meshPool.textureLayout` exposes the bind-group layout for custom sampling. `materials.uvOf(meshPool.textureLayout.$.reading.uvs.color, uv, uv1)` gives the coordinates the colour texture reads. It reads `uv1` only in a pipeline piped with the `inject()` of a pool made with `uvs1`.
+- **Your own sampling** `meshPool.textureLayout` exposes the bind-group layout for custom sampling. `materials.uvOf(meshPool.textureLayout.$.reading.uvs.color, uv, uv1)` gives the coordinates the colour texture reads. It reads `uv1` only in a pipeline piped with the `inject()` of a pool that keeps `uvs1`.
 
 </Rules>
 
@@ -288,13 +246,13 @@ Node and dawn.node need a decoder too. Pass it through scene options as in [Test
 
 <Deep title="Memory" tag="internals">
 
-| What     |                                                                                               |
-| -------- | --------------------------------------------------------------------------------------------- |
-| a pool   | 20 bytes per vertex and 4 per index of capacity. Defaults use about 2.4 MB.                   |
-| skinned  | 8 additional bytes per vertex of capacity after the first skinned model. Defaults add 512 KB. |
-| `uvs1`   | 8 additional bytes per vertex of capacity, as full floats. Defaults add 512 KB.               |
-| extras   | Struct size per vertex of capacity. A `d.vec4f` adds 1 MB at default capacity.                |
-| an image | 4 bytes per pixel plus one third for mipmaps, per format. A 1024 × 1024 image uses 5.6 MB.    |
+| What     |                                                                                            |
+| -------- | ------------------------------------------------------------------------------------------ |
+| a pool   | 20 bytes per vertex and 4 per index of what you add and its `room`, plus 27 KB of tables.  |
+| skinned  | 8 additional bytes per vertex when a model has joints.                                     |
+| `uvs1`   | 8 additional bytes per vertex when a model has a second set, as full floats.               |
+| extras   | Struct size per vertex. A `d.vec4f` adds 16 bytes.                                         |
+| an image | 4 bytes per pixel plus one third for mipmaps, per format. A 1024 × 1024 image uses 5.6 MB. |
 
 </Deep>
 

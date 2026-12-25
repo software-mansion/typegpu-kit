@@ -30,7 +30,7 @@ Look up each feature here before writing it. Each line names its modules and a f
 - Look
   - Many models, finished: shadows, occlusion, TAA and bloom in one file to copy, [look.ts](../../docs/recipes/lit-models/look.ts), which [the finished look](../../docs/recipes/lit-models.md) explains.
   - Sun shadows: `lighting` with `shadow` or `lighting.sunShadow`, read through `shading`; lamp shadows: `lighting.pointShadow`; [robot-arm](../../docs/examples/robot-arm/).
-  - A still lamp's shadow layers, kept while no caster near it moves: [`redraw`](../../docs/kit/lighting.md), through `prepare` before culling.
+  - A still lamp's shadow layers, kept while no caster near it moves: [`redraw`](../../docs/kit/lighting.md).
   - Darker sky light in corners and creases, smooth without TAA (`ao.normal`, `reset()`, `ao.from`): `ao`; [ao](../../docs/kit/ao.md), [robot-arm](../../docs/examples/robot-arm/).
   - `ao` under an MSAA scene: it reads a single-sampled depth prepass you draw; [dominoes](../../docs/examples/dominoes/).
   - Smooth edges: `taa`; [survey-model](../../docs/examples/survey-model/).
@@ -49,13 +49,13 @@ Look up each feature here before writing it. Each line names its modules and a f
   - Depth of field: `dof`, or `dof.gather` folded into `finish.create` via `beforeTone`; [a single final pass](../../docs/kit/dof.md#a-single-final-pass), [hex-isle](../../docs/examples/hex-isle/).
   - Water: [fireworks/lake.ts](../../docs/examples/fireworks/lake.ts).
 - Things in the scene
-  - Many models with per-object colour or state: `meshPool`, `instances` with a kind, or `instances.from` over `meshPool.source`; [hex-isle/isle.ts](../../docs/examples/hex-isle/isle.ts).
+  - Many models with per-object colour or state: `meshPool`, `instances` with a kind; [hex-isle/isle.ts](../../docs/examples/hex-isle/isle.ts).
   - Per-vertex colours or other attributes: read `pool.extra` directly and pass them through `carry`; [mesh pool](../../docs/kit/meshes.md#mesh-pool).
-  - A mesh whose triangles change, such as an edited terrain chunk: `pool.refill`; [refilling a mesh](../../docs/kit/meshes.md#refilling-a-mesh).
+  - Fewer triangles in the distance: `pool.lod(model, coarse, { from, fade })` with `cull: true`; [less detail with distance](../../docs/kit/instances.md#by-distance).
   - An instance hidden: its kind's `visible` hook; freed: `remove`.
   - Meshes that grow, sway or topple: a kind's `deform`, with `bounds` when culling; [forest/trees.ts](../../docs/examples/forest/trees.ts).
   - Thousands of objects, most off screen: `renderer({ cull: true })`; [forest](../../docs/examples/forest/).
-  - Distant trees, crowds or props as cards: `impostors` (`@typegpu/kit/impostors`); [impostors](../../docs/kit/impostors.md), [quiver-trees](../../docs/examples/quiver-trees/).
+  - Distant trees, crowds or props as cards: `impostors` (`@typegpu/kit/impostors`), as a level of `pool.lod`; [impostors](../../docs/kit/impostors.md), [quiver-trees](../../docs/examples/quiver-trees/).
   - Gaussian splats (SOG v2/v3, PLY, SPZ, `.splat`, `splats.from`, `splats.group`, GPU `edit`/`shade`): `splats` (`@typegpu/kit/splats`); [splats](../../docs/kit/splats.md), [turntable](../../docs/examples/turntable/).
   - Streamed multi-LOD Gaussian splats (`lod-meta.json`): `splats.readLod`, `splats.stream`; [streaming multi-LOD](../../docs/kit/splats.md#streaming-multi-lod-scenes), [splat-world](../../docs/examples/splat-world/).
   - A model whose files sit beside it: `gltf.load` (`@typegpu/kit/gltf`); [models in several files](../../docs/kit/gltf.md#models-in-several-files).

@@ -145,7 +145,7 @@ export interface Pixel<I> {
   readonly instance: I;
   /** Holds the pool index of the mesh, as in `model.meshes[0].index`. */
   readonly mesh: number;
-  /** Holds the values interpolated from `carry`, or zero without it. */
+  /** Holds the values interpolated from `carry`, which impostors don't run, or zero without it. */
   readonly carried: d.v4f;
 }
 
@@ -203,8 +203,8 @@ export interface Hooks<I> {
   /**
    * Returns four values to interpolate between vertices and hand to the fragment hooks as
    * `pixel.carried`. For example, read an extra attribute with `pool.extra.tint(vertexIndex)`.
-   * `vertexIndex` indexes the pool, as in `meshPool.vertexAt`. Default none, which omits four
-   * floats per vertex and sets `carried` to zero.
+   * `vertexIndex` indexes the pool, as in `meshPool.vertexAt`. Impostors don't call it. Default
+   * none, which omits four floats per vertex and sets `carried` to zero.
    * @gpu
    */
   readonly carry?: (vertexIndex: number, instance: I) => d.v4f;
@@ -969,6 +969,19 @@ export function create<K extends AnyKind = Plain, const H extends boolean = fals
 
   const source = root.pipe(pool.inject()).pipe(rows.inject());
 
+  const looksOf = (look: Look, what?: string) => ({
+    label: [
+      name,
+      what,
+      look.surface && 'card',
+      look.doubleSided && 'two-sided',
+      look.masked && 'masked',
+    ]
+      .filter(Boolean)
+      .join(' '),
+    primitive: { cullMode: look.doubleSided ? 'none' : 'back' } as const,
+  });
+
   const make = (settings: RendererOptions, fills: Inject): Renderer => {
     const { blend = 'opaque', eye: viewer, prepass = false, lods = true } = settings;
     const translucent = blend !== 'opaque';
@@ -1037,18 +1050,6 @@ export function create<K extends AnyKind = Plain, const H extends boolean = fals
         };
         return cfg.with(rowOf, row).with(cutting, look.masked).with(twoSided, look.doubleSided);
       };
-      const looksOf = (look: Look, what?: string) => ({
-        label: [
-          name,
-          what,
-          look.surface && 'card',
-          look.doubleSided && 'two-sided',
-          look.masked && 'masked',
-        ]
-          .filter(Boolean)
-          .join(' '),
-        primitive: { cullMode: look.doubleSided ? 'none' : 'back' } as const,
-      });
 
       const castOf = (look: Look) => {
         const shaders = shadersFor(look.surface);
@@ -1166,8 +1167,8 @@ export function create<K extends AnyKind = Plain, const H extends boolean = fals
                   pass.drawIndexedIndirect(draws, (layer * 256 + index) * RECORD * 4);
                 } else {
                   const { indexCount, firstIndex, baseVertex } = mesh;
-                  const start = ((index << ENTRY_BITS) | first) >>> 0;
-                  pass.drawIndexed(indexCount, slots.length, firstIndex, baseVertex, start);
+                  const instance = ((index << ENTRY_BITS) | first) >>> 0;
+                  pass.drawIndexed(indexCount, slots.length, firstIndex, baseVertex, instance);
                 }
               }
             }

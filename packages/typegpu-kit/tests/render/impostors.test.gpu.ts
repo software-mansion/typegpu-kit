@@ -247,7 +247,9 @@ it('captures every pose phase beyond the bound mesh’s box, preserving each and
   });
   const into = described(root, view);
   const asMesh = into.into.add(solid.renderer().pipe(light.inject()).pipe(figures.inject()));
-  const asCard = into.into.add(cards.renderer().pipe(light.inject()).pipe(impostors.sampled('nearest')));
+  const asCard = into.into.add(
+    cards.renderer().pipe(light.inject()).pipe(impostors.sampled('nearest')),
+  );
   expect(atlas.phases).toBe(posed.length);
   for (const [phase, current] of posed.entries()) {
     solid.write(body, { pose: current });

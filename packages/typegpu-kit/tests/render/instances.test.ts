@@ -156,7 +156,17 @@ const groupsIn = (calls: unknown[][]) =>
 const recordOf = (k: number, { index }: meshPool.Model) => (k * 256 + index) * 5 * 4;
 
 /** The first instance of a part's draw, whose rows begin at `entry` of the list. */
-const startOf = (part: number, entry: number) => part * 2 ** 24 + entry;
+const startOf = (index: number, entry: number) => index * 2 ** 24 + entry;
+
+/** The direct draw of `count` instances of a part. */
+const drawOf = ({ index, mesh }: meshPool.Part, count: number, entry: number) => [
+  'drawIndexed',
+  mesh.indexCount,
+  count,
+  mesh.firstIndex,
+  mesh.baseVertex,
+  startOf(index, entry),
+];
 
 const nothing = () => {};
 
@@ -172,15 +182,14 @@ function framesOf(root: TgpuRoot, log: RecordingLog) {
 }
 
 /** Draws `drawn` into a render pass of the frame, after preparing it. */
-const drawing =
-  (drawn: Pick<passes.Drawn, 'draw' | 'prepare'>) => (frame: Frame) => {
-    drawn.prepare(frame);
-    const pass = frame.encoder.beginRenderPass({
-      colorAttachments: { view: {} as GPUTextureView },
-    });
-    drawn.draw(pass);
-    return pass;
-  };
+const drawing = (drawn: Pick<passes.Drawn, 'draw' | 'prepare'>) => (frame: Frame) => {
+  drawn.prepare(frame);
+  const pass = frame.encoder.beginRenderPass({
+    colorAttachments: { view: {} as GPUTextureView },
+  });
+  drawn.draw(pass);
+  return pass;
+};
 
 /** The floats of the first `rows` 80-byte rows of `buffer`. */
 const rowsOf = (bytes: (buffer: never) => Uint8Array, buffer: unknown, rows: number) =>
@@ -246,14 +255,6 @@ describe('instances', () => {
       return calls.slice(from).filter(([name]) => name === 'drawIndexed');
     };
     // The box's rows are listed first, so the pair's start at the fourth
-    const drawOf = ({ index, mesh }: meshPool.Part, count: number, entry: number) => [
-      'drawIndexed',
-      mesh.indexCount,
-      count,
-      mesh.firstIndex,
-      mesh.baseVertex,
-      startOf(index, entry),
-    ];
     const boxes = drawOf(box.parts[0], 3, 1);
     expect(draws()).toEqual([boxes, ...pair.parts.map((each) => drawOf(each, 1, 4))]);
     expect(log.pipelines - before).toBe(1 + BAKES);
@@ -319,10 +320,7 @@ describe('instances', () => {
     const cast = light.shadow.add(renderer);
     await light.shadow.initAsync();
     expect(log.pipelines - before).toBe(2 + BAKES);
-    const events = framesOf(
-      root,
-      log,
-    )((frame) => light.shadow.record(frame, [cast]));
+    const events = framesOf(root, log)((frame) => light.shadow.record(frame, [cast]));
     expect(events.slice(events.indexOf('begin-render'))).toEqual([
       'begin-render',
       'draw-indexed',
@@ -351,7 +349,11 @@ describe('instances', () => {
       images: WHITE,
     });
     expect(
-      [...box.meshes, ...model.meshes].map((mesh) => [mesh.doubleSided, mesh.masked, mesh.textured]),
+      [...box.meshes, ...model.meshes].map((mesh) => [
+        mesh.doubleSided,
+        mesh.masked,
+        mesh.textured,
+      ]),
     ).toEqual([
       [false, false, false],
       [true, false, false],
@@ -390,7 +392,6 @@ describe('instances', () => {
     // Its colour pass samples the colour once, for both the mask and the material.
     const maskedColor = masking.find((code) => code.includes('textureSample(metallicRoughness'))!;
     expect(maskedColor.match(/textureSample\(\s*color\b/g)).toHaveLength(1);
-
   });
 
   it('culls for each description it was added to, in a pass of its own while that is enabled', async () => {

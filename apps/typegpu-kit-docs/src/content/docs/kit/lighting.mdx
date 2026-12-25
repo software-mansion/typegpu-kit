@@ -35,7 +35,7 @@ import { meshes } from '@typegpu/kit/geometry';
 import { d, type TgpuRoot } from 'typegpu';
 declare const root: TgpuRoot, surface: Surface, view: cameras.OrbitCamera, frame: Frame;
 const screen = targets.create(root, surface, { hdr: targets.HDR, depth: targets.DEPTH });
-const pool = meshPool.create(root, { capacity: 4 });
+const pool = meshPool.create(root);
 const ball = pool.add(meshes.sphere());
 // ---cut---
 import { instances, lighting, materials, passes } from '@typegpu/kit';
@@ -52,7 +52,6 @@ things.add(ball, materials.glossy(d.vec3f(0.62, 0.24, 0.16), 0.4));
 const drawn = scene.add(things.renderer());
 
 // Each frame
-things.flush();
 scene.record(frame, drawn);
 ```
 
@@ -383,7 +382,7 @@ The default `attenuation`, `shading.reaching`, multiplies in `shading.lampShadow
 `record` draws every cascade each frame. Pass `redraw` to choose the cascades that draw; the others keep their last layer. A `redraw` that always answers `false` suits casters that never move, such as terrain.
 
 - A cascade still draws on the first record, when its placement changes (the eye moves, the sun turns, or `aim`, `follow`, `setExtent` or `setFar` is called), after `setSize` and when the shadow comes back on.
-- A layer counts as drawn once its frame submits. A cascade recorded into a bare encoder draws on every `record`, since that encoder may submit late. With a [culling renderer](/kit/instances/#culling), give `redraw` to `prepare` before `renderer.cull` instead, as [for lamps](#culling-only-the-layers-that-draw).
+- A layer counts as drawn once its frame submits. A cascade recorded into a bare encoder draws on every `record`, since that encoder may submit late.
 
 #### Lights that hold still
 
@@ -394,7 +393,7 @@ Each layer is a depth pass over every caster. Pass `redraw` to choose the lights
 
 #### Culling only the layers that draw
 
-A [culling renderer](/kit/instances/#culling) culls every layer in `renderer.cull`, before `record` picks the lights. Give `redraw` to `prepare` before culling, after `cast` and moving lights, and `cull` culls only the layers that draw. A change between `prepare` and `record` drops the choice. The sun's shadow takes the same `prepare`.
+`record` picks the layers that draw, then a [culling renderer](/kit/instances/#culling) culls those alone. `prepare` picks them earlier, for kernels of yours that follow the choice, after `cast` and moving lights. A change between `prepare` and `record` drops the choice. The sun's shadow takes the same `prepare`.
 
 </Deep>
 

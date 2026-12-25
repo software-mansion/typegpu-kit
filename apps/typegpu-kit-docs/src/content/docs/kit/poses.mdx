@@ -51,13 +51,13 @@ guards.add(pool.add(knight), { position: [2, 0, 0], pose });
 // Blend from idle to walking over a third of a second
 figures.play(pose, 'walk', now, { fade: 0.3 });
 
-// After guards.flush(), before shadow and scene passes
+// Before the shadow and scene passes
 const pass = frame.encoder.beginComputePass();
 figures.animate(pass, now);
 pass.end();
 ```
 
-Record poses before the passes that draw them, in a compute pass you can share with [culling](/kit/instances/#culling), and await `figures.initAsync()` with the passes so the first `animate` doesn't stall compiling.
+Record poses before the passes that draw them, and await `figures.initAsync()` with the passes so the first `animate` doesn't stall compiling.
 
 ## Clips
 
@@ -156,7 +156,7 @@ A crowd's kernels know each member's speed and mood, so they start, stop and mix
 
 ## Every frame
 
-Each vertex blends four joint matrices, normals rotating along, before a kind's `deform`. With `cull: true`, rows use their mesh's bind-pose sphere; give the kind [`bounds`](/kit/instances/#culling) when poses reach past it, as a lying body does. The kernel binds 6 storage buffers and 2 uniforms (leaving 2 storage bindings under WebGPU's 8-buffer minimum), plus what `local` and `solve` read.
+Each vertex blends four joint matrices, normals rotating along, before a kind's `deform`. With `cull: true`, rows use their model's bind-pose sphere; give the kind [`bounds`](/kit/instances/#culling) when poses reach past it, as a lying body does. The kernel binds 6 storage buffers and 2 uniforms (leaving 2 storage bindings under WebGPU's 8-buffer minimum), plus what `local` and `solve` read.
 
 ## Motion vectors
 
@@ -250,7 +250,7 @@ Both bones need positive length, the goal must differ from the shoulder, and the
 
 ## Things held
 
-`poses.attach` binds a sword, shield or lantern modelled in a joint's space, or given an `offset` into it, to that joint, fixing normals and winding for mirrored binds. Add it beside the body with its own instance row and the same pose. A missing joint throws with the list.
+`poses.attach` binds a sword, shield or lantern modelled in a joint's space, or given an `offset` into it, to that joint, fixing normals and winding for mirrored binds. Make one model of it and the body with `pool.group([body, sword])`, or give it an instance and the same pose to take it away later. A missing joint throws with the list.
 
 ## Where a joint is
 

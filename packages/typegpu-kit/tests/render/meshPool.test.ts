@@ -43,11 +43,8 @@ describe('meshPool', () => {
     const [indexed] = pool.add(box).meshes;
     const [flat] = pool.add(meshes.unindexed(box)).meshes;
     // An unindexed shape gets one index per vertex
-    const span = (mesh: meshPool.Mesh) => [mesh.vertexCount, mesh.indexCount];
-    expect([span(indexed!), span(flat!)]).toEqual([
-      [24, 36],
-      [36, 36],
-    ]);
+    expect(indexed).toMatchObject({ vertexCount: 24, indexCount: 36 });
+    expect(flat).toMatchObject({ vertexCount: 36, indexCount: 36 });
     expect(flat!.baseVertex - indexed!.baseVertex).toBe(24);
     expect(flat!.firstIndex - indexed!.firstIndex).toBe(36);
     expect(pool.meshes).toEqual([indexed, flat]);

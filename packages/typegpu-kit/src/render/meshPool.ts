@@ -261,7 +261,8 @@ export interface MeshPool<E extends Extras = {}> extends Disposable {
   /**
    * Adds a shape, or a model such as `gltf.read` returns, and decodes its images in the
    * background. The pool sizes its buffers to what it holds when the first pipeline that reads it
-   * compiles, uploads the models and bakes the shapes then. Throws past 256 meshes, for a texture
+   * compiles, uploads the models and bakes the shapes then, so what a shape reads must live until
+   * then. Throws past 256 meshes, for a texture
    * of a missing image, and without `room` once the buffers exist.
    */
   add(item: Shape | ModelData<E>): Model;

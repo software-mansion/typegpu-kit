@@ -107,7 +107,6 @@ const cast = light.shadow.add(renderer); // depth alone, seen by the sun
 frames.animate(
   frames.create(root, (frame) => {
     screen.fit();
-    things.flush();
     light.shadow.record(frame, cast);
     scene.record(frame, drawn);
   }),

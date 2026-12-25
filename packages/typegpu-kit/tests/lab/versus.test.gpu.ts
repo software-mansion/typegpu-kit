@@ -65,7 +65,11 @@ function count(root: TgpuRoot) {
 interface Version {
   readonly name: string;
   /** Moves every character on the CPU, uploads and records the frame's passes. */
-  frame(encoder: ReturnType<TgpuRoot['createCommandEncoder']>, move: boolean, last?: GPURenderPassTimestampWrites): void;
+  frame(
+    encoder: ReturnType<TgpuRoot['createCommandEncoder']>,
+    move: boolean,
+    last?: GPURenderPassTimestampWrites,
+  ): void;
   readonly made: ReturnType<typeof count>;
 }
 
@@ -117,12 +121,14 @@ async function build(
     const pool = oldPool.create(root, oldPool.roomFor([data]));
     const model = pool.add(data as oldPool.ModelData);
     const things = oldInstances.create(root, pool, { capacity: characters * PARTS });
-    ids = Array.from({ length: characters }, (_, i) => things.add(model as never, { position: at(i) } as never));
-    const made = things.renderer({ cull }).pipe(light.inject());
+    ids = Array.from({ length: characters }, (_, i) =>
+      things.add(model as never, { position: at(i) } as never),
+    );
+    const drawing = things.renderer({ cull }).pipe(light.inject());
     flush = () => things.flush();
-    if (cull) culling = (pass) => made.cull(pass);
+    if (cull) culling = (pass) => drawing.cull(pass);
     fields = things.fields.position as never;
-    renderer = made as never;
+    renderer = drawing as never;
   } else {
     const pool = meshPool.create(root);
     const model = pool.add(data);
@@ -176,66 +182,112 @@ async function build(
 }
 
 const SCENES = [
-  { what: '4096 moving, culled, shadow', characters: 4096, spacing: 1.2, cull: true, shadow: true, move: true, repeats: 4 },
-  { what: '4096 still, culled, shadow', characters: 4096, spacing: 1.2, cull: true, shadow: true, move: false, repeats: 4 },
-  { what: '4096 still, culled', characters: 4096, spacing: 1.2, cull: true, shadow: false, move: false, repeats: 4 },
-  { what: '4096 still, unculled', characters: 4096, spacing: 1.2, cull: false, shadow: false, move: false, repeats: 4 },
-  { what: '16 close up, unculled', characters: 16, spacing: 0.7, cull: false, shadow: false, move: false, repeats: 64 },
+  {
+    what: '4096 moving, culled, shadow',
+    characters: 4096,
+    spacing: 1.2,
+    cull: true,
+    shadow: true,
+    move: true,
+    repeats: 4,
+  },
+  {
+    what: '4096 still, culled, shadow',
+    characters: 4096,
+    spacing: 1.2,
+    cull: true,
+    shadow: true,
+    move: false,
+    repeats: 4,
+  },
+  {
+    what: '4096 still, culled',
+    characters: 4096,
+    spacing: 1.2,
+    cull: true,
+    shadow: false,
+    move: false,
+    repeats: 4,
+  },
+  {
+    what: '4096 still, unculled',
+    characters: 4096,
+    spacing: 1.2,
+    cull: false,
+    shadow: false,
+    move: false,
+    repeats: 4,
+  },
+  {
+    what: '16 close up, unculled',
+    characters: 16,
+    spacing: 0.7,
+    cull: false,
+    shadow: false,
+    move: false,
+    repeats: 64,
+  },
 ];
 
-it.each(SCENES)('$what', async ({ what, characters, spacing, cull, shadow, move, repeats }) => {
-  const root = await gpuRoot({ features: ['indirect-first-instance', 'timestamp-query'] });
-  const { device } = root;
-  const versions: Version[] = [];
-  for (const name of ['old', 'new', 'early'] as const) {
-    versions.push(await build(root, name, characters, spacing, cull, shadow));
-  }
-
-  const querySet = device.createQuerySet({ type: 'timestamp', count: 2 });
-  const resolved = device.createBuffer({ size: 16, usage: 0x200 | 0x4 });
-  const read = device.createBuffer({ size: 16, usage: 0x1 | 0x8 });
-  // A pass without a dispatch writes no timestamp
-  const nothing = device.createComputePipeline({
-    layout: 'auto',
-    compute: { module: device.createShaderModule({ code: '@compute @workgroup_size(1) fn main() {}' }) },
-  });
-  const cpu: Record<string, number[]> = { old: [], new: [], early: [] };
-  const gpu: Record<string, number[]> = { old: [], new: [], early: [] };
-  for (let round = 0; round < 44; round++) {
-    for (const { name, frame } of round % 2 ? versions : versions.toReversed()) {
-      const start = performance.now();
-      const encoder = root.createCommandEncoder();
-      frame(encoder, move);
-      const commands = root.unwrap(encoder).finish();
-      const took = performance.now() - start;
-      device.queue.submit([commands]);
-
-      const timed = root.createCommandEncoder();
-      const raw = root.unwrap(timed);
-      const opening = raw.beginComputePass({
-        timestampWrites: { querySet, beginningOfPassWriteIndex: 0 },
-      });
-      opening.setPipeline(nothing);
-      opening.dispatchWorkgroups(1);
-      opening.end();
-      for (let i = 0; i < repeats; i++) {
-        frame(timed, false, i === repeats - 1 ? { querySet, endOfPassWriteIndex: 1 } : undefined);
-      }
-      raw.resolveQuerySet(querySet, 0, 2, resolved, 0);
-      raw.copyBufferToBuffer(resolved, 0, read, 0, 16);
-      timed.submit();
-      await read.mapAsync(1);
-      const [from, to] = new BigUint64Array(read.getMappedRange());
-      read.unmap();
-      if (round < 4) continue;
-      cpu[name]!.push(took);
-      gpu[name]!.push(Number(to! - from!) / 1e6 / repeats);
+it.each(SCENES)(
+  '$what',
+  async ({ what, characters, spacing, cull, shadow, move, repeats }) => {
+    const root = await gpuRoot({ features: ['indirect-first-instance', 'timestamp-query'] });
+    const { device } = root;
+    const versions: Version[] = [];
+    for (const name of ['old', 'new', 'early'] as const) {
+      versions.push(await build(root, name, characters, spacing, cull, shadow));
     }
-  }
-  report(`\n${what}`);
-  for (const { name, made } of versions) {
-    report(
-      `  ${name}: cpu ${median(cpu[name]!).toFixed(3)} ms, gpu ${median(gpu[name]!).toFixed(3)} ms, ${made.buffers} buffers of ${(made.bytes / 1e6).toFixed(2)} MB, ${made.pipelines} pipelines`,
-    );
-  }
-}, 60_000);
+
+    const querySet = device.createQuerySet({ type: 'timestamp', count: 2 });
+    const resolved = device.createBuffer({ size: 16, usage: 0x200 | 0x4 });
+    const read = device.createBuffer({ size: 16, usage: 0x1 | 0x8 });
+    // A pass without a dispatch writes no timestamp
+    const nothing = device.createComputePipeline({
+      layout: 'auto',
+      compute: {
+        module: device.createShaderModule({ code: '@compute @workgroup_size(1) fn main() {}' }),
+      },
+    });
+    const cpu: Record<string, number[]> = { old: [], new: [], early: [] };
+    const gpu: Record<string, number[]> = { old: [], new: [], early: [] };
+    for (let round = 0; round < 44; round++) {
+      for (const { name, frame } of round % 2 ? versions : versions.toReversed()) {
+        const start = performance.now();
+        const encoder = root.createCommandEncoder();
+        frame(encoder, move);
+        const commands = root.unwrap(encoder).finish();
+        const took = performance.now() - start;
+        device.queue.submit([commands]);
+
+        const timed = root.createCommandEncoder();
+        const raw = root.unwrap(timed);
+        const opening = raw.beginComputePass({
+          timestampWrites: { querySet, beginningOfPassWriteIndex: 0 },
+        });
+        opening.setPipeline(nothing);
+        opening.dispatchWorkgroups(1);
+        opening.end();
+        for (let i = 0; i < repeats; i++) {
+          frame(timed, false, i === repeats - 1 ? { querySet, endOfPassWriteIndex: 1 } : undefined);
+        }
+        raw.resolveQuerySet(querySet, 0, 2, resolved, 0);
+        raw.copyBufferToBuffer(resolved, 0, read, 0, 16);
+        timed.submit();
+        await read.mapAsync(1);
+        const [from, to] = new BigUint64Array(read.getMappedRange());
+        read.unmap();
+        if (round < 4) continue;
+        cpu[name]!.push(took);
+        gpu[name]!.push(Number(to! - from!) / 1e6 / repeats);
+      }
+    }
+    report(`\n${what}`);
+    for (const { name, made } of versions) {
+      report(
+        `  ${name}: cpu ${median(cpu[name]!).toFixed(3)} ms, gpu ${median(gpu[name]!).toFixed(3)} ms, ${made.buffers} buffers of ${(made.bytes / 1e6).toFixed(2)} MB, ${made.pipelines} pipelines`,
+      );
+    }
+  },
+  60_000,
+);

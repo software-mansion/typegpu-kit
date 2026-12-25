@@ -87,10 +87,7 @@ describe('impostors', () => {
       screen.fit();
       const lit = passes.create(root, { color: screen.hdr, depth: screen.depth, camera: view });
       lit.add(
-        things
-          .renderer()
-          .pipe(lighting.create(root).inject())
-          .pipe(impostors.sampled(sampling)),
+        things.renderer().pipe(lighting.create(root).inject()).pipe(impostors.sampled(sampling)),
       );
       await lit.initAsync();
     }

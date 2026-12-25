@@ -6,8 +6,11 @@ import * as lists from '../../src/lists.ts';
 
 const FEATURES: GPUFeatureName[] = ['indirect-first-instance', 'timestamp-query'];
 const report = (...what: unknown[]) =>
-  appendFileSync(process.env.LAB_OUT ?? '/dev/stdout', `${what.map((each) => (typeof each === 'string' ? each : JSON.stringify(each))).join(' ')}\n`);
-const median = (list: number[]) => list.sort((a, b) => a - b)[list.length >> 1];
+  appendFileSync(
+    process.env.LAB_OUT ?? '/dev/stdout',
+    `${what.map((each) => (typeof each === 'string' ? each : JSON.stringify(each))).join(' ')}\n`,
+  );
+const median = (list: number[]) => list.toSorted((a, b) => a - b)[list.length >> 1];
 
 /** The median GPU milliseconds of one `encode`, `repeats` of them per pair of timestamps. */
 async function gpuTimes(
@@ -80,7 +83,9 @@ struct Out { @builtin(position) at: vec4f, @location(0) @interpolate(flat) index
     await read.mapAsync(1);
     const got = new Uint32Array(read.getMappedRange().slice(0));
     read.unmap();
-    const right = got.every((value, i) => value >>> 24 === 201 && (value & 0xffffff) === 100000 + i);
+    const right = got.every(
+      (value, i) => value >>> 24 === 201 && (value & 0xffffff) === 100000 + i,
+    );
     report(`B: ${indirect ? 'indirect' : 'direct'}: part and index ${right ? 'survive' : 'LOST'}`);
   }
 });

@@ -9,7 +9,9 @@ it('bakes one shape added twice, around another, into each mesh its own ranges a
   const root = await gpuRoot();
   const brick = meshes.box({ width: 2, height: 3, depth: 4 });
   const pool = meshPool.create(root);
-  const [first, , second] = [brick, meshes.plane(), brick].map((shape) => pool.add(shape).meshes[0]!);
+  const [first, , second] = [brick, meshes.plane(), brick].map(
+    (shape) => pool.add(shape).meshes[0]!,
+  );
   const { vertexCount } = second!;
   const Baked = d.struct({ first: d.vec3f, second: d.vec3f, shape: d.vec3f });
   const output = root.createBuffer(d.arrayOf(Baked, vertexCount)).$usage('storage');

@@ -25,7 +25,7 @@ import Rules from '../../../components/site/Rules.astro';
 import { tgpu } from 'typegpu';
 import { instances, meshPool } from '@typegpu/kit';
 const root = await tgpu.init();
-const pool = meshPool.create(root, { capacity: 64 });
+const pool = meshPool.create(root);
 const things = instances.create(root, pool, { capacity: 1024 });
 // ---cut---
 import * as gltf from '@typegpu/kit/gltf';
@@ -36,7 +36,6 @@ const model = gltf.read(await response.arrayBuffer());
 const windmill = pool.add(model);
 await windmill.ready;
 things.add(windmill, { position: [2, 0, 0] });
-things.flush();
 ```
 
 `read` takes an `ArrayBuffer` or any view, from `fetch`, `readFileSync` or `expo-file-system`. [A finished look for model scenes](/recipes/lit-models/) lights many models with shadows, ambient occlusion, TAA and bloom.
@@ -50,7 +49,7 @@ import { tgpu } from 'typegpu';
 import { meshPool } from '@typegpu/kit';
 import * as gltf from '@typegpu/kit/gltf';
 const root = await tgpu.init();
-const pool = meshPool.create(root, { capacity: 64 });
+const pool = meshPool.create(root);
 // ---cut---
 const crate = await gltf.load('/models/space-kit/crate.glb');
 const crates = pool.add(crate);
@@ -138,7 +137,7 @@ import type { TgpuRoot } from 'typegpu';
 import { instances, meshPool } from '@typegpu/kit';
 import * as gltf from '@typegpu/kit/gltf';
 declare const root: TgpuRoot, bytes: ArrayBuffer;
-const pool = meshPool.create(root, { capacity: 16 });
+const pool = meshPool.create(root);
 const props = instances.create(root, pool, { capacity: 64 });
 // ---cut---
 const model = gltf.read(bytes, { parts: ['Barrel'] });
@@ -160,13 +159,13 @@ import type { TgpuRoot } from 'typegpu';
 import { instances, meshPool } from '@typegpu/kit';
 import * as gltf from '@typegpu/kit/gltf';
 declare const root: TgpuRoot, bytes: ArrayBuffer;
-const pool = meshPool.create(root, { capacity: 16 });
+const pool = meshPool.create(root);
 const props = instances.create(root, pool, { capacity: 256 });
 // ---cut---
 const model = gltf.read(bytes, { placements: true });
-const added = pool.add(model);
+const added = model.meshes.map((mesh) => pool.add({ meshes: [mesh], images: model.images }));
 for (const place of model.placements ?? []) {
-  props.add(added.meshes[place.mesh], place);
+  props.add(added[place.mesh], place);
 }
 ```
 
