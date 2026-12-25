@@ -112,6 +112,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     source: screen.hdr,
     depth: early.depth,
     radius: focusing,
+    enabled: () => values.focus !== 'off',
   });
 
   const values = {
@@ -127,14 +128,8 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     glowIntensity: finish.defaults.glowIntensity,
     vignette: finish.defaults.vignette,
   };
-  // Bloom and the final pass read the depth of field's output while it is on
-  const picture = {
-    get output() {
-      return values.focus === 'off' ? screen.hdr.output : blur.output;
-    },
-  };
-  const glow = bloom.create(root, { source: picture });
-  const final = finish.create(root, { format: surface.format, source: picture, glow });
+  const glow = bloom.create(root, { source: blur });
+  const final = finish.create(root, { format: surface.format, source: blur, glow });
 
   const writeDay = () => {
     daylight(values.hour, sky);
@@ -204,14 +199,12 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       screen.fit();
       light.shadow.record(frame, casters);
 
-      const blurring = values.focus !== 'off';
-      if (blurring) {
+      if (blur.enabled) {
         early.fit();
         prepass.record(frame, shapes);
       }
       scene.record(frame, shown);
-      if (blurring) blur.record(frame);
-
+      blur.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
     },

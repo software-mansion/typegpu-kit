@@ -136,7 +136,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Mod
     stages,
   });
   look.add(props.renderer);
-  look.apply();
   await Promise.all([props.ready, pipelines.compile([look])]);
 
   let turning = true;
@@ -147,7 +146,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Mod
     /** Turns `stage` on or off. */
     show(stage: Stage, shown: boolean) {
       stages[stage] = shown;
-      look.apply();
     },
 
     /** Starts or stops the view turning round the patch. */

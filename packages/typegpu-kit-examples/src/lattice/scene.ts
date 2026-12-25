@@ -117,8 +117,14 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     motion: screen.motion,
     depth: screen.depth,
   };
-  const aa = taa.create(root, resolved);
-  const up = taa.create(root, { ...resolved, size: surface });
+  // At full scale there is nothing to resolve up to
+  const upscaling = () => values.upscale && values.scale !== '100%';
+  const aa = taa.create(root, { ...resolved, enabled: () => values.taa && !upscaling() });
+  const up = taa.create(root, {
+    ...resolved,
+    size: surface,
+    enabled: () => values.taa && upscaling(),
+  });
   const picture: Rendered = {
     get output() {
       return up.enabled ? up.output : aa.output;
@@ -205,10 +211,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     },
 
     write() {
-      // At full scale there is nothing to resolve up to
-      const upscaling = values.upscale && values.scale !== '100%';
-      aa.enable(values.taa && !upscaling);
-      up.enable(values.taa && upscaling);
       sim.paused = values.paused;
     },
   };

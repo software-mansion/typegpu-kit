@@ -125,6 +125,7 @@ export async function createScene(
     source: screen.hdr,
     depth: screen.depth,
     camera: view,
+    enabled: () => values.taa,
   });
   const light = lighting.create(root, {
     settings: {
@@ -233,7 +234,6 @@ export async function createScene(
     },
 
     write() {
-      aa.enable(values.taa);
       contours.dashed = values.dashed;
       contours.width = values.width;
       light.settings.patch({ sunDirection: sunAt(values.sun) });
