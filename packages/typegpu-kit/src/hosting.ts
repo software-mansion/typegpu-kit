@@ -162,8 +162,8 @@ export interface Hosted<S extends Scene, Canvas extends Surface = Surface> exten
   resume(): void;
 }
 
-/** Adds a paused state to a surface. `animate` runs no frames while it is paused. */
-export type Pausing = Surface & { readonly paused: boolean };
+/** A surface you can pause. `animate` runs no frames while it is paused. */
+export type Pausing = Surface & { readonly paused: boolean; pause(): void; resume(): void };
 
 /** Configures a canvas on the web or React Native. */
 export interface CanvasOptions {
@@ -211,7 +211,7 @@ export interface HostOptions<
   readonly root?: TgpuRoot;
   /**
    * Supplies animation frames. With false, call `stage.loop.run(seconds)` to draw on demand.
-   * Default `requestAnimationFrame`, or display vsync on a React Native worker.
+   * Default `requestAnimationFrame`, or the display's frames on React Native.
    */
   readonly schedule?: Schedule | false;
   /**
@@ -281,6 +281,10 @@ export interface StageOptions<S extends Scene, Canvas extends Surface = Surface>
 /** Gives a host access to a stage and its lifecycle methods. */
 export interface Staged<S extends Scene, Canvas extends Surface = Surface>
   extends Stage<S, Canvas>, Disposable {
+  /** Pauses the surface and asks for no more animation frames. */
+  pause(): void;
+  /** Resumes the surface and its animation frames. */
+  resume(): void;
   /**
    * Stops the frames and reports `error` to `onError`, unless the stage has failed or been
    * destroyed. Use it for errors the host finds itself, such as a validation error scope around a
@@ -386,6 +390,11 @@ export async function stage<Options, S extends Scene, Canvas extends Pausing>(
       [Symbol.dispose]: recorder.destroy,
     };
 
+    const start = () => {
+      if (schedule === false || status !== 'running') return;
+      animation ??= animate(loop, { surface, onError: fail, ...defined({ schedule, maxRate }) });
+    };
+
     const staged: Staged<S, Canvas> = {
       scene: made,
       root: its,
@@ -396,15 +405,24 @@ export async function stage<Options, S extends Scene, Canvas extends Pausing>(
         return ready;
       },
 
+      pause() {
+        surface.pause();
+        animation?.destroy();
+        animation = undefined;
+      },
+
+      resume() {
+        surface.resume();
+        start();
+      },
+
       fail,
       destroy,
       [Symbol.dispose]: destroy,
     };
 
     detach = detachOf(attach?.(staged));
-    if (schedule !== false && status === 'running') {
-      animation = animate(loop, { surface, onError: fail, ...defined({ schedule, maxRate }) });
-    }
+    start();
 
     made.ready?.then(() => {
       ready = true;
@@ -424,7 +442,7 @@ export interface Mounting<Canvas extends Pausing> {
   readonly surface: (root: TgpuRoot) => Canvas & Disposable;
   /** Watches the root's device, on the one thread its events reach. */
   readonly watched: boolean;
-  /** Frees what paces the frames, before the surface and the root. Default none. */
+  /** Frees the worker the host made, before the surface and the root. Default none. */
   readonly release?: () => void;
 }
 
@@ -458,11 +476,13 @@ export async function mount<Options, S extends Scene, Canvas extends Pausing>(
   try {
     root = typeof given === 'function' ? await given() : given;
     surface = mounting.surface(root);
-    return await stage(root, surface, createScene, {
+    const staged = await stage(root, surface, createScene, {
       ...hosting,
       ...defined({ watch: mounting.watched ? root.device : undefined }),
       release,
     });
+    if (surface.paused) staged.pause();
+    return staged;
   } catch (error) {
     freeEach([release], [error]);
   }

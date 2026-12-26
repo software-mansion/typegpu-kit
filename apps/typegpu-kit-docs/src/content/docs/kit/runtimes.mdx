@@ -1,6 +1,6 @@
 ---
 title: Runtimes
-description: Worker runtimes, display vsync relays and cross-runtime values for running WebGPU scenes off the React Native JS thread.
+description: Worker runtimes whose frames follow the display, and values shared between runtimes, for running WebGPU scenes off the React Native JS thread.
 modules: [kit/runtimes]
 ---
 
@@ -8,16 +8,15 @@ import Rules from '../../../components/site/Rules.astro';
 
 `@typegpu/kit/native/runtimes` provides runtime creation, scheduling and cross-runtime calls. Hosted code uses the kit's normal API on its own runtime.
 
-| Piece                           | What it does                                                                                                                     |
-| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `runtimes.worker()`             | A runtime with WebGPU, whose zero-delay timers wait 2 ms, so react-native-webgpu's pump can't spin it                            |
-| `runtimes.vsync(runtime)`       | Frames for a worker at the display's vsync, relayed from the UI runtime; a worker's own `requestAnimationFrame` is a 16 ms timer |
-| `runtimes.own(runtime, create)` | Keeps a value on its runtime, reached by closures that run there, and catches what they throw                                    |
-| `runtimes.cell(fields)`         | Numbers and flags any runtime writes and reads without a lock or a wait for the UI thread                                        |
-| `runtimes.post(fn)`             | Calls `fn` on React Native with its arguments copied first                                                                       |
-| `runtimes.callable(fn)`         | Runs a worklet where it is called, and any other function through `post`                                                         |
-| `hosting.local(create)`         | The same handle as `own` on the calling thread, without worklets: the JS thread, the web and tests                               |
-| `runtimes.camera(runtime)`      | VisionCamera frames for a [video feed](/kit/video/#sources) on `runtime`, handed over from the camera thread                     |
+| Piece                           | What it does                                                                                                   |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `runtimes.worker()`             | A runtime with WebGPU, whose `requestAnimationFrame` follows the display and whose zero-delay timers wait 2 ms |
+| `runtimes.own(runtime, create)` | Keeps a value on its runtime, reached by closures that run there, and catches what they throw                  |
+| `runtimes.cell(fields)`         | Numbers and flags any runtime writes and reads without a lock or a wait for the UI thread                      |
+| `runtimes.post(fn)`             | Calls `fn` on React Native with its arguments copied first                                                     |
+| `runtimes.callable(fn)`         | Runs a worklet where it is called, and any other function through `post`                                       |
+| `hosting.local(create)`         | The same handle as `own` on the calling thread, without worklets: the JS thread, the web and tests             |
+| `runtimes.camera(runtime)`      | VisionCamera frames for a [video feed](/kit/video/#sources) on `runtime`, handed over from the camera thread   |
 
 Start a scene on a worker:
 
@@ -39,7 +38,6 @@ import { tgpu } from 'typegpu';
 import { createScene } from './scene.ts';
 
 const worker = runtimes.worker();
-const display = runtimes.vsync(worker);
 
 export interface Start {
   readonly device: GPUDevice;
@@ -64,7 +62,7 @@ export function startBlockfall(start: Start) {
       const its = scope(root);
       const scene = await createScene(its, surface, options);
       const loop = createFrames(root, (frame) => scene.frame(frame));
-      const animation = animate(loop, { surface, schedule: display, onError: console.error });
+      const animation = animate(loop, { surface, onError: console.error });
 
       const destroy = () => {
         animation.destroy();
@@ -101,7 +99,11 @@ blockfall.send(({ scene }) => {
 
 ## Frames on a worker
 
-`vsync(worker)` relays the UI runtime's display link: a requested frame runs at the next vsync, skipped while the previous one runs, which `missed()` counts. A cancelled or replaced request drops its relayed frame. With nothing requested the relay stops asking the display, and `destroy` stops it. Pass it to `animate` as `schedule`, in place of `requestAnimationFrame`, as a test passes one it steps by hand.
+On a runtime from `worker`, `requestAnimationFrame` runs at the display's vsync, so `animate` needs no `schedule`. On another worklet runtime it is a 16 ms timer.
+
+- The thread waits for the vsync, so closures sent and promises settled meanwhile run right before the next frame.
+- A frame that runs past the vsync is followed at once by the next one, without waiting for another.
+- No frames run while the app is in the background.
 
 ## Values between runtimes
 
@@ -122,7 +124,7 @@ pointer.read(here);
 
 ## With code you already have
 
-`own(worker, createRenderer)` and `vsync` hold and pace a renderer of your own, on any runtime, without `frames` or a kit scene, and `own(worker, warm)` compiles pipelines into Dawn's shared cache while the UI runtime draws. @typegpu/react's transferred resources keep working. Gesture worklets write cells or call `send`; a Reanimated shared value read on a worker waits for the UI thread.
+`own(worker, createRenderer)` holds a renderer of your own, which paces itself with the worker's `requestAnimationFrame`, without `frames` or a kit scene, and `own(worker, warm)` compiles pipelines into Dawn's shared cache while the UI runtime draws. @typegpu/react's transferred resources keep working. Gesture worklets write cells or call `send`; a Reanimated shared value read on a worker waits for the UI thread.
 
 ## Testing
 

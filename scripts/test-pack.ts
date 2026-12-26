@@ -71,9 +71,9 @@ try {
   const kit = path.join(temporary, 'node_modules/@typegpu/kit');
   const manifest = await json(path.join(kit, 'package.json'));
   const optional = new Map([
-    ['./native/runtimes', 'react-native-worklets'],
+    ['./native/runtimes', 'react-native-webgpu'],
     ['./debug/gpuDebugPanel', 'react-native-webgpu'],
-    ['./native/host', 'react-native-worklets'],
+    ['./native/host', 'react-native-webgpu'],
     ['./native/react', 'react'],
     ['./fontBaker', '@pmndrs/glyph'],
     ['./testing/dawn', 'webgpu'],

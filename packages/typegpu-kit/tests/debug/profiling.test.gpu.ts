@@ -16,7 +16,7 @@ import {
 import { create as createFrames } from '../../src/frames.ts';
 import { timestampsRead } from './timestamps.ts';
 
-/** A schedule stepped by hand, as a worker's display relay steps it. */
+/** A schedule stepped by hand. */
 function manualSchedule() {
   let pending: ((milliseconds: number) => void) | undefined;
   const schedule: Schedule = {

@@ -126,7 +126,7 @@ Blockfall's `scene.ts` runs unchanged on the web. `blockfall` is a worklet calli
 
 <Rules>
 
-- **Worker** One per component, named after `createScene` and reused since worklets can't destroy runtimes, paced by `vsync` with the [timer floor](#what-it-costs) of [`runtimes.worker`](/kit/runtimes/).
+- **Worker** One per component, named after `createScene` and reused since worklets can't destroy runtimes, with the frames and the [timer floor](#what-it-costs) of [`runtimes.worker`](/kit/runtimes/).
 - **Device** The nearest `<GPUDeviceProvider>`'s, or one it requests and destroys after the scene, with `indirect-first-instance` for culled instances and your `optionalFeatures` where the adapter has them. Give a provider's device the feature yourself.
 - **Errors** [`hosting.watch`](/kit/web/#a-host-of-your-own) on the JS thread releases the scene at the first device error or loss, which stops every scene on a shared device. Scheduled work stores its first error in `error`; a scene error stops frames, while a failing sent closure leaves them running.
 - **Restarting** Remount with a new `key`, or give it a new `<Canvas>`. After a provider's device is lost, remount the provider too. Teardown runs on the scene's runtime after any frame in flight, and a StrictMode remount starts after it.
@@ -144,7 +144,7 @@ Blockfall's `scene.ts` runs unchanged on the web. `blockfall` is a worklet calli
 const { canvas, scene, error } = useScene(blockfall, { on: 'ui', options: { onScore: setScore } });
 ```
 
-`'worker'` keeps scene work off the UI, and a runtime of your own shares one worker. `'ui'` shares Reanimated's runtime, so long frames delay the UI, for shared values read in the same frame. `'js'` runs at most 60 Hz, needs no worklet wrapper and debugs in React Native DevTools.
+`'worker'` keeps scene work off the UI, and a runtime of your own shares one worker. `'ui'` shares Reanimated's runtime, so long frames delay the UI, for shared values read in the same frame. `'js'` shares the thread with React, needs no worklet wrapper and debugs in React Native DevTools.
 
 ### Steering it
 
@@ -166,11 +166,11 @@ For a scene with two canvases or none, start it with the [runtime pieces](/kit/r
 
 ## Who does what
 
-| Runtime             | Holds                                                                   |
-| ------------------- | ----------------------------------------------------------------------- |
-| JS thread           | the device, `device.lost`, React state, the hook, assets                |
-| UI runtime          | the display link and its relay, Gesture Handler's callbacks, Reanimated |
-| the scene's runtime | the root, the modules, recording, submit, present and readback maps     |
+| Runtime             | Holds                                                               |
+| ------------------- | ------------------------------------------------------------------- |
+| JS thread           | the device, `device.lost`, React state, the hook, assets            |
+| UI runtime          | Gesture Handler's callbacks, Reanimated                             |
+| the scene's runtime | the root, the modules, recording, submit, present and readback maps |
 
 One runtime records into a canvas and its encoders. Others may share the device with `implicit-device-synchronization`, which a host running off the JS thread checks for, throwing into `useScene`'s `error` without it.
 
@@ -179,7 +179,7 @@ One runtime records into a canvas and its encoders. Others may share the device 
 <Rules>
 
 - **Setup** Bundle Mode with `importForwarding` and worklets' Metro patch ([setting up a project](/setup/#setting-up-a-project)), a one-line worklet for `createScene` and named imports inside worklets.
-- **The relay** A UI-runtime callback each display frame while the scene animates, none while paused. `destroy` releases the scene; the runtime stays alive.
+- **The worker** A thread that [waits for the display](/kit/runtimes/#frames-on-a-worker) between frames, so a promise there settles about once a frame while the scene animates. `destroy` releases the scene; the runtime stays alive.
 - **Timer floor** [`runtimes.worker`](/kit/runtimes/) delays zero-delay `setTimeout` by 2 ms, off with `timerFloor: 0`, restored by the worker's `destroy()`, which hosts call.
 - **Your worklets** abort a Release build when they throw; code sent through `send` is guarded.
 

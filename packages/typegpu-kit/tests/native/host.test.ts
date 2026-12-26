@@ -6,7 +6,7 @@ import type { Surface } from '../../src/targets.ts';
 import * as fake from '../fake-worklets.ts';
 
 vi.mock('react-native-worklets', () => import('../fake-worklets.ts'));
-vi.mock('react-native-webgpu', () => ({ installWebGPU: vi.fn() }));
+vi.mock('react-native-webgpu', () => import('../fake-webgpu.ts'));
 
 const nativeRuntimes = await import('../../src/native/runtimes.ts');
 const worklets = await import('react-native-worklets');
@@ -17,9 +17,9 @@ const RN = fake.RuntimeKind.ReactNative;
 
 beforeEach(() => {
   fake.reset();
+  vi.stubGlobal('navigator', { gpu: { getPreferredCanvasFormat: () => 'bgra8unorm' } });
   vi.stubGlobal('requestAnimationFrame', fake.requestAnimationFrame);
   vi.stubGlobal('cancelAnimationFrame', fake.cancelAnimationFrame);
-  vi.stubGlobal('navigator', { gpu: { getPreferredCanvasFormat: () => 'bgra8unorm' } });
 });
 
 afterEach(() => {
@@ -76,7 +76,7 @@ function counting(
   };
 }
 
-it('hosts a scene on the JS thread, on animation frames', async () => {
+it('hosts a scene on the JS thread, on frames of the display', async () => {
   const { context, options } = hosting('js');
   const onFrame = vi.fn();
   const hosted = host(counting, { ...options, options: { onFrame } });
@@ -174,15 +174,11 @@ it('refuses a plain createScene, an unshareable device and failing options befor
   expect(() => host(counting, { ...options, device, on: 'js' })).not.toThrow();
 });
 
-it.each([
-  ['scheduleOnUI', 'its own'],
-  ['scheduleOnRuntimeWithId', 'its own'],
-  ['scheduleOnRuntimeWithId', 'your'],
-] as const)('frees what it made when %s throws on %s worker', async (schedule, whose) => {
+it.each(['its own', 'your'])('frees what it made when %s worker takes no work', async (whose) => {
   const worker = { ...nativeRuntimes.worker(), destroy: vi.fn() };
   const { options } = hosting(whose === 'your' ? worker : 'worker');
   vi.spyOn(nativeRuntimes, 'worker').mockReturnValue(worker);
-  vi.spyOn(worklets, schedule).mockImplementationOnce(() => {
+  vi.spyOn(worklets, 'scheduleOnRuntimeWithId').mockImplementationOnce(() => {
     throw new Error('schedule');
   });
 
@@ -210,7 +206,7 @@ it.each([
   ['js', 'create'],
   ['worker', 'create (on TypeGPU Kit scene)'],
 ] as const)(
-  'stops the relay and releases the canvas when a scene on %s fails to start',
+  'asks for no frames and releases the canvas when a scene on %s fails to start',
   async (on, message) => {
     const onError = vi.fn();
     const { context, options } = hosting(on, onError);

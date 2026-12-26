@@ -12,12 +12,13 @@
  * @platform native
  * @flat
  * @owns a root on the device it is given unless it was given a root, the canvas's configuration, the
- * worker and display relay it creates, the scene's stage and what its `attach` returned
+ * worker it creates, the scene's stage and what its `attach` returned
  */
 
-import { installWebGPU } from 'react-native-webgpu';
+import { cancelAnimationFrame, installWebGPU, requestAnimationFrame } from 'react-native-webgpu';
 import { isWorkletFunction, UIRuntimeId } from 'react-native-worklets';
 import { tgpu } from 'typegpu';
+import type { Schedule } from '../animate.ts';
 // Use named imports because worklets does not forward namespace imports
 import {
   local,
@@ -28,11 +29,11 @@ import {
   type Scene,
   type SceneOptions,
   type Stage as BaseStage,
+  type Staged as BaseStaged,
 } from '../hosting.ts';
 import { checkDevice, surface as canvasSurface, type Surface as CanvasSurface } from '../native.ts';
 import { asError, defined, freeEach } from '../owned.ts';
 import type { FixedSize } from '../targets.ts';
-import { relay, type Relay } from './relay.ts';
 import * as runtimes from './runtimes.ts';
 
 export type { CreateScene, Scene } from '../hosting.ts';
@@ -153,10 +154,6 @@ export function host<Options, S extends Scene>(
       ? runtimes.worker({ name: createScene.name || 'TypeGPU Kit scene' })
       : undefined;
   const runtime = on === 'worker' ? made : placed(on);
-  const vsync =
-    schedule === undefined && (on === 'worker' || typeof on === 'object')
-      ? orFree(() => relay(runtime!), made)
-      : undefined;
   const report = onError
     ? runtime
       ? runtimes.callable(onError)
@@ -166,7 +163,7 @@ export function host<Options, S extends Scene>(
         console.error(error);
       };
   const staging = defined({
-    schedule: schedule ?? vsync,
+    schedule: schedule ?? (elsewhere ? undefined : display),
     maxRate,
     onFrame,
     attach,
@@ -194,11 +191,10 @@ export function host<Options, S extends Scene>(
         surface: (root) => {
           const canvas = canvasSurface(root, { getContext: () => context }, surfaceOptions);
           canvas.resize(width, height);
-          if (paused) vsync?.hold(true);
           return canvas;
         },
         watched: !elsewhere, // device events reach only the JS thread
-        release: () => freeEach([() => vsync?.destroy(), () => made?.destroy()]),
+        release: () => made?.destroy(),
       },
     );
   };
@@ -206,7 +202,6 @@ export function host<Options, S extends Scene>(
   const owning = defined({ onError });
   const owned = orFree(
     () => (runtime ? runtimes.own(runtime, create, owning) : local(create, owning)),
-    vsync,
     made,
   );
   const { send } = owned;
@@ -221,23 +216,25 @@ export function host<Options, S extends Scene>(
 
     pause() {
       'worklet';
-      send(pauseStage, vsync);
+      send(pauseStage);
     },
 
     resume() {
       'worklet';
-      send(resumeStage, vsync);
+      send(resumeStage);
     },
   };
 }
 
-/** Runs `start`, and destroys what was made before it if it throws. */
-function orFree<T>(start: () => T, ...made: ({ destroy(): void } | undefined)[]): T {
+// React Native's own frames are a timer that runs at 60 Hz at most on iOS
+const display: Schedule = { request: requestAnimationFrame, cancel: cancelAnimationFrame };
+
+/** Runs `start`, and destroys the worker made for it if it throws. */
+function orFree<T>(start: () => T, made: runtimes.WorkerRuntime | undefined): T {
   try {
     return start();
   } catch (error) {
-    const frees = made.map((each) => () => each?.destroy());
-    freeEach(frees, [error]);
+    freeEach([() => made?.destroy()], [error]);
   }
 }
 
@@ -247,23 +244,21 @@ function placed(on: Exclude<SceneRuntime, 'worker'>): runtimes.Runtime | undefin
   return on;
 }
 
+type Staged = BaseStaged<Scene, CanvasSurface>;
+
 function resizeStage({ surface }: Stage<Scene>, width: number, height: number) {
   'worklet';
   surface.resize(width, height);
 }
 
-// Hold the relay after the pause, so the animation sees one paused frame and starts again at a
-// dt of 0
-function pauseStage({ surface }: Stage<Scene>, vsync: Relay | undefined) {
+function pauseStage(staged: Staged) {
   'worklet';
-  surface.pause();
-  vsync?.hold(true);
+  staged.pause();
 }
 
-function resumeStage({ surface }: Stage<Scene>, vsync: Relay | undefined) {
+function resumeStage(staged: Staged) {
   'worklet';
-  surface.resume();
-  vsync?.hold(false);
+  staged.resume();
 }
 
 function crossing<Options>(options: Options): Options {
