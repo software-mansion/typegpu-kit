@@ -166,7 +166,7 @@ A crowd's kernels know each member's speed and mood, so they start, stop and mix
 
 ## Every frame
 
-Each vertex blends four joint matrices, and its normal stays square to the surface as joints stretch or mirror it. A mesh without joints, such as a hat grouped with a head, keeps its place. The kernel binds 6 storage buffers and 2 uniforms (leaving 2 storage bindings under WebGPU's 8-buffer minimum), plus what `local` and `solve` read.
+Each vertex blends the matrices of up to four joints, reading only those with a weight, and its normal stays square to the surface as joints stretch or mirror it. A mesh without joints, such as a hat grouped with a head, keeps its place. The kernel binds 6 storage buffers and 2 uniforms (leaving 2 storage bindings under WebGPU's 8-buffer minimum), plus what `local` and `solve` read.
 
 ## Motion vectors
 
