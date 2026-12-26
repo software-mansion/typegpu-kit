@@ -184,7 +184,8 @@ A pool's meshes stay as you added them. Draw geometry that changes while the pro
 
 <Rules>
 
-- **Adding** `pool.add(model)` copies a [`gltf.read`](/kit/gltf/) model into the pool after validating every mesh. Empty models and mismatched normals, UVs or indices throw.
+- **Adding** `pool.add(model)` takes a [`gltf.read`](/kit/gltf/) model after validating every mesh. Empty models and mismatched normals, UVs or indices throw.
+- **Meshes you generate** The pool reads a model's arrays when its first pipeline compiles, and stores the vertices of meshes that hold the same arrays once. Make new arrays for each mesh rather than refill one set.
 - **Factors** Mesh `material` stores file factors, with colour alpha in `opacity`. Textures multiply these factors; [instance fields](/kit/instances/#rows) replace them. `doubleSided` draws back faces lit from their side, `normalScale` sets normal-map strength and `occlusionStrength` how far the occlusion texture darkens.
 - **Masking and textures** An `alpha: 'mask'` mesh cuts out pixels below `alphaCutoff` in colour and shadow passes, with alpha from texture alpha times instance opacity. A mesh that names a texture or masks alpha is `textured`; renderers read textures only for those.
 - **Vertex colours** Colours a file paints its vertices with multiply the mesh's colour and opacity, whatever the instance's look. White ones cost nothing.
