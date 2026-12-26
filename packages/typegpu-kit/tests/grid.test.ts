@@ -60,7 +60,8 @@ it("sorts in the caller's pass over the span, and creates nothing once warm", ()
   cells.sorted.dispatch(pass);
   span = 0;
   cells.sort(pass);
-  expect(sizes).toEqual([4, 1, 4, 1]);
+  // Twice over the box's 16 lines, and twice over the span
+  expect(sizes).toEqual([16, 4, 1, 16, 4, 16, 1, 16]);
 
   step(root, cells);
   const warm = recording.log.counts();

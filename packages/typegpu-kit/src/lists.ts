@@ -108,10 +108,12 @@ export interface Lists<G extends readonly Group[] = readonly Group[]> extends Di
    */
   readonly args: TgpuBuffer<d.WgslArray<d.U32>> & IndirectFlag & StorageFlag;
   /**
-   * Adds a slot to a group, from any branch of a compute shader. Skips groups of `groups` or above.
-   * Record `finish` after the kernels that append, in place of `compact`. Slots land in any order.
+   * Adds a slot to a group, from any branch of a compute shader, and returns its entry there, as
+   * `groups[g].slot(entry)` finds it once finished. Returns `NONE` for a full group, or one of
+   * `groups` or above. Record `finish` after the kernels that append, in place of `compact`. Slots
+   * land in any order.
    */
-  readonly append: (group: number, slot: number) => void;
+  readonly append: (group: number, slot: number) => number;
   /** Publishes what kernels appended since the last `finish`. */
   finish(pass: TgpuComputePass): void;
   /** Lists the source's live rows. */
@@ -122,7 +124,7 @@ export interface Lists<G extends readonly Group[] = readonly Group[]> extends Di
   destroy(): void;
 }
 
-/** A group no lists have, so `compact` and `append` skip the row. */
+/** A group no lists have, so `compact` and `append` skip the row, and the entry of a skipped one. */
 export const NONE = 0xffffffff;
 
 const BLOCK = 256; // threads that list one group in its source's order
@@ -192,11 +194,16 @@ export function create(root: TgpuRoot, source: rows.Live, options: Options = {})
   };
 
   const append = tgpu
-    .fn([d.u32, d.u32])((group, i) => {
+    .fn(
+      [d.u32, d.u32],
+      d.u32,
+    )((group, i) => {
       'use gpu';
-      if (group >= groups) return;
+      if (group >= groups) return NONE;
       const at = std.atomicAdd(counts.$[group], 1);
-      if (at < capacity) written.$[group * capacity + at] = i;
+      if (at >= capacity) return NONE;
+      written.$[group * capacity + at] = i;
+      return at;
     })
     .$name(`${label}_append`);
 

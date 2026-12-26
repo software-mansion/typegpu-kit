@@ -118,6 +118,7 @@ pointer.read(here);
 - A cell is one synchronizable per field, read without a lock or allocation, one field at a time, so a read can mix two writes: fine for pointers and sticks, not for a transform.
 - It holds the latest value only; send taps and keys through `send`, which queues them.
 - `post(fn)` calls React Native code with arguments copied at each call. Worklet callbacks run on the calling runtime.
+- What a kit module returns, such as a mesh pool or a table, holds functions that work only on the runtime that made it. Send the data it is made from and create it where you draw.
 
 ## With code you already have
 

@@ -33,9 +33,6 @@ export const Walk = d.struct({
 });
 export type Walk = d.Infer<typeof Walk>;
 
-/** Counts the ranges around a point: three cells along x, in the home line and its eight neighbours. */
-const RANGES = 9;
-
 /**
  * Names the items near a point as ranges of indices, and maps each index to a slot. A grid's
  * `candidates` gives one, and `lighting.points` takes one, a grid's or your own. The ranges must
@@ -61,6 +58,8 @@ export interface Candidates {
 
 const Box = d.struct({ low: d.vec3f });
 const Range = d.struct({ first: d.u32, count: d.u32 });
+
+const SMALL = 64; // workgroups that pass over every line of a box
 
 const noItems = (): never => {
   throw new Error('This grid keeps no items to read. Create it with `item` and `itemOf`.');
@@ -162,7 +161,7 @@ export interface Grid<T extends d.AnyWgslData> extends Disposable {
  *
  * It counts the items of each cell with atomics, scans each line of cells along x that holds items
  * in one workgroup, and places the items. Its cost follows the span and the lines holding items,
- * not the box. Items of one cell land in any order.
+ * not the box, and a box of few lines scans them all. Items of one cell land in any order.
  *
  * @binds 1 uniform: `walk` or `around`, the box
  * @binds 2 storage: `next` and `neighbour` or `neighbourAt`, each cell's sorted range and each item's copy
@@ -190,6 +189,10 @@ export function create<T extends d.AnyWgslData = never>(
   const dims = d.vec3u(across(size.x), across(size.y), across(size.z));
   const line = dims.x;
   const lines = dims.y * dims.z;
+  // Lines a walk reads along y and z: the home one and its neighbours, or the only one
+  const nearY = dims.y > 1 ? 3 : 1;
+  const nearZ = dims.z > 1 ? 3 : 1;
+  const lineCount = nearY * nearZ;
   const cells = line * lines;
 
   /** Counts this sort's items, then holds where each cell's next one goes. */
@@ -251,6 +254,18 @@ export function create<T extends d.AnyWgslData = never>(
 
   // One workgroup per line, each thread taking consecutive cells
   const per = Math.ceil(line / rows.WORKGROUP);
+  // Checking an indirect dispatch costs more than passing over every line of a small box
+  const small = lines * per <= SMALL;
+  const lineAt = (at: number) => {
+    'use gpu';
+    if (small) return at;
+    return listIn.$[at];
+  };
+  const overLines = (pass: TgpuComputePass, pipeline: typeof clearing) => {
+    pass.setPipeline(pipeline);
+    if (small) pass.dispatchWorkgroups(lines);
+    else pass.dispatchWorkgroupsIndirect(header);
+  };
   const inLine = tgpu.computeFn({
     workgroupSize: [rows.WORKGROUP],
     in: { wid: d.builtin.workgroupId, lid: d.builtin.localInvocationIndex },
@@ -260,7 +275,7 @@ export function create<T extends d.AnyWgslData = never>(
   const clearing = root.createComputePipeline({
     compute: inLine(({ wid, lid }) => {
       'use gpu';
-      const at = listIn.$[wid.x];
+      const at = lineAt(wid.x);
       if (lid === 0) std.atomicStore(tallying.$.claimed[at], 0);
       for (let c = lid * per; c < std.min((lid + 1) * per, line); c++) {
         rangesOut.$[at * line + c] = d.vec2u();
@@ -274,6 +289,7 @@ export function create<T extends d.AnyWgslData = never>(
     const cell = keyOf(cellOf(position(i)));
     std.atomicAdd(tallying.$.cells[cell], 1);
     std.atomicAdd(tallying.$.items, 1);
+    if (small) return;
     const at = std.intdiv(cell, d.u32(line));
     if (std.atomicLoad(tallying.$.claimed[at]) === 0) {
       if (std.atomicExchange(tallying.$.claimed[at], 1) === 0) {
@@ -299,7 +315,7 @@ export function create<T extends d.AnyWgslData = never>(
   const reserving = root.createComputePipeline({
     compute: inLine(({ wid, lid }) => {
       'use gpu';
-      const from = listIn.$[wid.x] * line;
+      const from = lineAt(wid.x) * line;
       const first = lid * per;
       const end = std.min(first + per, line);
       let mine = d.u32(0);
@@ -347,14 +363,16 @@ export function create<T extends d.AnyWgslData = never>(
   };
 
   /**
-   * The keys of the first and last cell of range `r` around a cell, the first past the last for a
-   * range outside the grid. Range 0 is the home line, and the others lie 0, 1 or -1 cells from it
-   * along y and z.
+   * The keys of the first and last cell of range `r` around a cell, three cells along x, the first
+   * past the last for a range outside the grid. Range 0 is the home line, and the others lie 0, 1
+   * or -1 cells from it along y and z.
    */
   const cellsIn = (home: d.v3i, turn: d.v3i, r: number) => {
     'use gpu';
-    const y = home.y + turn.y * (((r + 1) % 3) - 1);
-    const z = home.z + turn.z * (((std.intdiv(r, 3) + 1) % 3) - 1);
+    let y = home.y;
+    let z = home.z;
+    if (nearY > 1) y += turn.y * (((r + 1) % 3) - 1);
+    if (nearZ > 1) z += turn.z * (((std.intdiv(r, nearY) + 1) % 3) - 1);
     if (y < 0 || z < 0 || y >= d.i32(dims.y) || z >= d.i32(dims.z)) return d.vec2u(1, 0);
     // Cells of a line sort in x order, so three adjacent cells form one sorted range
     const left = std.max(home.x - 1, 0);
@@ -373,7 +391,7 @@ export function create<T extends d.AnyWgslData = never>(
         on.rest = on.restEnd;
         return true;
       }
-      if (on.opened === RANGES) {
+      if (on.opened === lineCount) {
         on.at -= on.step;
         return false;
       }
@@ -451,20 +469,18 @@ export function create<T extends d.AnyWgslData = never>(
       return slotAt(near.$.at);
     },
     neighbourAt,
-    candidates: { ranges: RANGES, range: rangeAround, slot: slotAt },
+    candidates: { ranges: lineCount, range: rangeAround, slot: slotAt },
 
     initAsync: (compile = pipelines.compile) =>
       compile([clearing, counting, sizing, reserving, placing]),
 
     sort(pass) {
       sorted = true;
-      pass.setPipeline(clearing);
-      pass.dispatchWorkgroupsIndirect(header);
+      overLines(pass, clearing);
       counting.dispatch(pass);
       pass.setPipeline(sizing);
       pass.dispatchWorkgroups(1);
-      pass.setPipeline(reserving);
-      pass.dispatchWorkgroupsIndirect(header);
+      overLines(pass, reserving);
       placing.dispatch(pass);
     },
 

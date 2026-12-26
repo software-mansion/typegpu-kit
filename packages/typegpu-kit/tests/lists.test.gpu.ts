@@ -132,9 +132,11 @@ it('lists what kernels append from any branch, and visits a list, or a list of i
 it('holds the capacity of rows when more are appended, and lists none after an empty frame', async () => {
   const root = await gpuRoot();
   const bins = lists.create(root, { capacity: 70 }, { groups: 2 });
+  const entries = root.createMutable(d.arrayOf(d.u32, 200));
   const filling = rows.each(root, { capacity: 200 }, (i) => {
     'use gpu';
-    bins.append(1, i);
+    entries.$[i] = bins.append(1, i);
+    if (bins.append(2, i) !== lists.NONE) entries.$[i] = 0;
   });
   let fill = true;
   const loop = frames.create(root, (frame) => {
@@ -147,6 +149,10 @@ it('holds the capacity of rows when more are appended, and lists none after an e
   expect((await bins.args.read()).filter((_, i) => [1, 6, 10, 13].includes(i))).toEqual([
     0, 70, 0, 2,
   ]);
+  const [taken, slots] = await Promise.all([entries.read(), bins.slots.read()]);
+  const listed = taken.flatMap((entry, i) => (entry === lists.NONE ? [] : [[entry, i]]));
+  expect(listed.length).toBe(70);
+  expect(listed.every(([entry, i]) => slots[70 + entry!] === i)).toBe(true);
   fill = false;
   loop.run(1);
   expect((await bins.args.read()).filter((_, i) => [1, 6, 10, 13].includes(i))).toEqual([

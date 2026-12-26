@@ -279,6 +279,28 @@ it('finds from any point, inside the box or out, every alive item within sight',
   expect(expected.filter((each) => each > 0).length).toBeGreaterThan(queries.length / 2);
 });
 
+it('reads only the lines a flat box has, and finds the same neighbours', async () => {
+  const root = await gpuRoot();
+  const found = [d.vec3f(8, 1, 6), d.vec3f(8, 4, 1), d.vec3f(8, 1, 1)].map(async (size) => {
+    const points = scatter(600, size);
+    const { cells, read } = cellsOf(root, points, { size });
+    const counting = counter(root, cells, read, read, points.length);
+    const { ranges, range } = cells.candidates;
+    const total = root.createMutable(d.arrayOf(d.u32, points.length));
+    const adding = rows.each(root, { capacity: points.length }, (i) => {
+      'use gpu';
+      for (let r = 0; r < ranges; r++) total.$[i] += d.u32(range(read.$[i], r).count);
+    });
+    sortAnd(root, cells, counting.record, adding.dispatch);
+    const { seen, visits } = await counting.read();
+    expect(seen).toEqual(points.map((point) => within(points, point)));
+    expect(await total.read()).toEqual(visits);
+    return ranges;
+  });
+  expect(await Promise.all(found)).toEqual([3, 3, 1]);
+  root.destroy();
+});
+
 it('sorts a list by source position, and lists its slots and copies in turn', async () => {
   const root = await gpuRoot();
   const length = root.createUniform(d.u32, 3);
@@ -347,11 +369,13 @@ it('covers the box it moves to, sorted again', async () => {
   root.destroy();
 });
 
-it('sorts again after items move and die and the span changes, emptying what the last sort placed', async () => {
+// A box 4 high scans all its 24 lines, and one 16 high only those that hold items. Items move and die
+// and the span changes, so each sort has to empty what the last one placed.
+it.each([4, 16])('sorts a box %i high again after items move and die', async (height) => {
   const root = await gpuRoot();
   const count = 1200;
   // Lines of 100 cells take a counting reserve more than one workgroup's width
-  const long = d.vec3f(100, SIZE.y, SIZE.z);
+  const long = d.vec3f(100, height, SIZE.z);
   const first = scatter(count, long);
   // Most items move across the box; one in three dies
   const second = scatter(2 * count, long).slice(count);
