@@ -115,6 +115,21 @@ describe('own', () => {
     ]);
   });
 
+  it('runs a closure sent from the runtime that holds the value on the value itself', async () => {
+    const ui = { runtimeId: fake.UIRuntimeId, name: 'UI' };
+    const owned = runtimes.own(ui, () => ({ total: 0 }));
+
+    await onRuntime(ui, () => {
+      owned.send((value, add: number) => {
+        value.total += add;
+      }, 2);
+    });
+    const total = owned.run((value) => value.total);
+    await fake.settle();
+
+    await expect(total).resolves.toBe(2);
+  });
+
   it('runs a closure from React Native and returns its result', async () => {
     const worker = fake.createWorkletRuntime({ name: 'worker' });
     const owned = runtimes.own(worker, () => ({ total: 5 }));

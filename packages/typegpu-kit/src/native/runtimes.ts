@@ -164,7 +164,9 @@ export function own<T>(
 
     schedule(fn, ...args) {
       'worklet';
-      scheduleOnRuntimeWithId(runtimeId, fn, ...args);
+      // Worklets copies what it schedules, even to the runtime it is on, and the holder with it
+      if (holder.isHost) queueMicrotask(() => fn(...args));
+      else scheduleOnRuntimeWithId(runtimeId, fn, ...args);
     },
 
     back(settle, value) {
