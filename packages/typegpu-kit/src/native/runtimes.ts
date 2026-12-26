@@ -164,7 +164,9 @@ export function own<T>(
 
     schedule(fn, ...args) {
       'worklet';
-      scheduleOnHost(runtimeId, holder, fn, ...args);
+      // Worklets copies what it schedules, even to the runtime it is on, and the holder with it
+      if (holder.isHost) queueMicrotask(() => fn(...args));
+      else scheduleOnRuntimeWithId(runtimeId, fn, ...args);
     },
 
     back(settle, value) {
@@ -172,21 +174,6 @@ export function own<T>(
       scheduleOnRN(settle, copy(value) as typeof value);
     },
   });
-}
-
-/**
- * Calls `fn` on the runtime that hosts `held`. On that runtime it waits for a microtask instead,
- * because worklets copies what it schedules there too, a hosted value included.
- */
-function scheduleOnHost<Args extends unknown[]>(
-  runtimeId: number,
-  held: { readonly isHost: boolean },
-  fn: (...args: Args) => void,
-  ...args: Args
-) {
-  'worklet';
-  if (held.isHost) queueMicrotask(() => fn(...args));
-  else scheduleOnRuntimeWithId(runtimeId, fn, ...args);
 }
 
 /**
@@ -375,7 +362,7 @@ export function camera(runtime: Runtime): CameraSource {
   });
   const destroy = () => {
     'worklet';
-    scheduleOnHost(runtimeId, held, stopCamera, held);
+    scheduleOnRuntimeWithId(runtimeId, stopCamera, held);
   };
 
   return {
