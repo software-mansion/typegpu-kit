@@ -33,9 +33,6 @@ export const Walk = d.struct({
 });
 export type Walk = d.Infer<typeof Walk>;
 
-/** Counts the ranges around a point: three cells along x, in the home line and its eight neighbours. */
-const RANGES = 9;
-
 /**
  * Names the items near a point as ranges of indices, and maps each index to a slot. A grid's
  * `candidates` gives one, and `lighting.points` takes one, a grid's or your own. The ranges must
@@ -190,6 +187,10 @@ export function create<T extends d.AnyWgslData = never>(
   const dims = d.vec3u(across(size.x), across(size.y), across(size.z));
   const line = dims.x;
   const lines = dims.y * dims.z;
+  // Lines a walk reads along y and z: the home one and its neighbours, or the only one
+  const nearY = dims.y > 1 ? 3 : 1;
+  const nearZ = dims.z > 1 ? 3 : 1;
+  const lineCount = nearY * nearZ;
   const cells = line * lines;
 
   /** Counts this sort's items, then holds where each cell's next one goes. */
@@ -347,14 +348,16 @@ export function create<T extends d.AnyWgslData = never>(
   };
 
   /**
-   * The keys of the first and last cell of range `r` around a cell, the first past the last for a
-   * range outside the grid. Range 0 is the home line, and the others lie 0, 1 or -1 cells from it
-   * along y and z.
+   * The keys of the first and last cell of range `r` around a cell, three cells along x, the first
+   * past the last for a range outside the grid. Range 0 is the home line, and the others lie 0, 1
+   * or -1 cells from it along y and z.
    */
   const cellsIn = (home: d.v3i, turn: d.v3i, r: number) => {
     'use gpu';
-    const y = home.y + turn.y * (((r + 1) % 3) - 1);
-    const z = home.z + turn.z * (((std.intdiv(r, 3) + 1) % 3) - 1);
+    let y = home.y;
+    let z = home.z;
+    if (nearY > 1) y += turn.y * (((r + 1) % 3) - 1);
+    if (nearZ > 1) z += turn.z * (((std.intdiv(r, nearY) + 1) % 3) - 1);
     if (y < 0 || z < 0 || y >= d.i32(dims.y) || z >= d.i32(dims.z)) return d.vec2u(1, 0);
     // Cells of a line sort in x order, so three adjacent cells form one sorted range
     const left = std.max(home.x - 1, 0);
@@ -373,7 +376,7 @@ export function create<T extends d.AnyWgslData = never>(
         on.rest = on.restEnd;
         return true;
       }
-      if (on.opened === RANGES) {
+      if (on.opened === lineCount) {
         on.at -= on.step;
         return false;
       }
@@ -451,7 +454,7 @@ export function create<T extends d.AnyWgslData = never>(
       return slotAt(near.$.at);
     },
     neighbourAt,
-    candidates: { ranges: RANGES, range: rangeAround, slot: slotAt },
+    candidates: { ranges: lineCount, range: rangeAround, slot: slotAt },
 
     initAsync: (compile = pipelines.compile) =>
       compile([clearing, counting, sizing, reserving, placing]),

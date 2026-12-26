@@ -88,7 +88,7 @@ compute.end();
 
 <Rules>
 
-- **Cells** are `sight` wide, so the 27 cells a walk visits hold every item within `sight` and some further away. Test the distance, and `break` once you have enough.
+- **Cells** are `sight` wide, so the 27 cells a walk visits, or 9 in a box one cell high, hold every item within `sight` and some further away. Test the distance, and `break` once you have enough.
 - **Sorted copies** `sort` copies each `itemOf` result, in the `item` schema, so a kernel can move items while reading neighbours' pre-step values. Copy only what neighbours need, as the fish tank copies position, velocity and species.
 - **Slots** `cells.slot(near)` returns a neighbour's original slot, to act on it or skip the walker, at the cost of a third storage buffer; copying the index in `itemOf` costs four bytes a neighbour instead. Without `item` and `itemOf` the grid keeps no copies and shaders use `slot`.
 - **Every item** `cells.around(point)` walks in sorted order without random draws, for shaders reading every item, such as a fluid's density. `cells.candidates` names the same items as ranges for [`lighting.points`](/kit/lighting/#only-the-lights-that-reach).
@@ -96,7 +96,7 @@ compute.end();
 
 </Rules>
 
-Order matters when a walk stops early, such as after 16 neighbours: one starting at a corner sees mostly the −x, −y and −z sides, and a school steered by it drifts that way. The grid's walk reads nine lines of three cells along x. It starts at its own line, then goes along y, then z, each from the middle in a `randf` direction, so seed `randf` per item first:
+Order matters when a walk stops early, such as after 16 neighbours: one starting at a corner sees mostly the −x, −y and −z sides, and a school steered by it drifts that way. The grid's walk reads nine lines of three cells along x, or three lines in a box one cell high. It starts at its own line, then goes along y, then z, each from the middle in a `randf` direction, so seed `randf` per item first:
 
 <GridWalk mode="lean" />
 
