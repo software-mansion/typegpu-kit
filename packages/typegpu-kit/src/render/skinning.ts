@@ -86,7 +86,7 @@ const blended = (influences: d.Infer<typeof Influences>, id: number) => {
   for (const k of tgpu.unroll([0, 1, 2, 3])) {
     const weight = influences.weights[k];
     // Most vertices follow fewer than four joints, and the reads are what skinning costs on a phone
-    if (weight > 0) {
+    if (weight !== 0) {
       const at = half + (first + influences.joints[k]) * 3;
       x += poseJoints.$[at] * weight;
       y += poseJoints.$[at + 1] * weight;
