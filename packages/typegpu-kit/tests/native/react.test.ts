@@ -28,12 +28,7 @@ const appState = vi.hoisted(() => {
 vi.mock('react', () => import('../fake-react.ts'));
 vi.mock('react-native', () => ({ AppState: appState, PixelRatio: { get: () => 2 } }));
 vi.mock('react-native-worklets', () => import('../fake-worklets.ts'));
-vi.mock('react-native-webgpu', () => ({
-  installWebGPU: vi.fn(),
-  useMainDevice() {
-    throw new Error('No GPUDeviceProvider.');
-  },
-}));
+vi.mock('react-native-webgpu', () => import('../fake-webgpu.ts'));
 
 const { useScene } = await import('../../src/native/react.ts');
 const { recordingRoot } = await import('../../src/testing.ts');

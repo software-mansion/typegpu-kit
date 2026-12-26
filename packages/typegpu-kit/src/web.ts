@@ -934,8 +934,8 @@ export function host<Options, S extends Scene>(
   return {
     send: (...call) => owned.send(...call),
     run: (...call) => owned.run(...call),
-    pause: () => owned.send((staged) => staged.surface.pause()),
-    resume: () => owned.send((staged) => staged.surface.resume()),
+    pause: () => owned.send((staged) => staged.pause()),
+    resume: () => owned.send((staged) => staged.resume()),
     destroy,
     [Symbol.dispose]: destroy,
   };

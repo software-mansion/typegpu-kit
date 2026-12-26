@@ -11,7 +11,7 @@
  * @platform native
  */
 
-import { installWebGPU, type NativeVideoFrame } from 'react-native-webgpu';
+import { installWebGPU, requestAnimationFrame, type NativeBuffer } from 'react-native-webgpu';
 import {
   createShareable,
   createSynchronizable,
@@ -27,12 +27,9 @@ import {
 } from 'react-native-worklets';
 import type { Callback, OwnOptions, Owned } from '../hosting.ts';
 import { cloneError, emptyHolder, owned } from '../owned.ts';
-import type { Schedule } from '../animate.ts';
 import type { Rotation, Source } from '../video.ts';
-import { relay } from './relay.ts';
 
 export type { Callback, OwnOptions, Owned } from '../hosting.ts';
-export type { Schedule } from '../animate.ts';
 
 /** Identifies a worklet runtime or the UI runtime as `{ runtimeId: UIRuntimeId, name: 'UI' }`. */
 export type Runtime = Pick<WorkletRuntime, 'runtimeId' | 'name'>;
@@ -69,6 +66,7 @@ export function worker(options: WorkerOptions = {}): WorkerRuntime {
     initializer: () => {
       'worklet';
       installWebGPU();
+      followDisplay();
       if (timerFloor > 0) floorTimers(timerFloor);
     },
   });
@@ -82,6 +80,49 @@ export function worker(options: WorkerOptions = {}): WorkerRuntime {
   // Worklets holds a runtime weakly, so the worker keeps its object alive
   const held = { runtimeId, name, destroy, [Symbol.dispose]: destroy };
   return Object.defineProperty(held, 'runtime', { value: runtime });
+}
+
+/**
+ * Replaces the runtime's animation frames, a 16 ms timer, with the display's. The thread is held
+ * while it waits for one, so each callback goes behind what arrived meanwhile, and a closure sent
+ * during the wait reaches this frame instead of the next.
+ */
+function followDisplay() {
+  'worklet';
+  const timeout = globalThis.setTimeout;
+  const requests = new Map<number, (milliseconds: number) => void>();
+  let latest = 0;
+
+  globalThis.requestAnimationFrame = (callback) => {
+    const request = ++latest;
+    requests.set(request, callback);
+
+    // The request reaches the thread through a zero-delay timer, whose floor would cost each frame
+    // 2 ms
+    const floored = globalThis.setTimeout;
+    globalThis.setTimeout = timeout;
+    requestAnimationFrame((milliseconds) => {
+      timeout(() => {
+        const next = requests.get(request);
+        requests.delete(request);
+        try {
+          next?.(milliseconds);
+        } catch (error) {
+          // Uncaught, it would abort a release build
+          console.error(
+            'A frame failed on a worker runtime. Pass onError to animate to handle it.',
+            error,
+          );
+        }
+      }, 0);
+    });
+    globalThis.setTimeout = floored;
+
+    return request;
+  };
+  globalThis.cancelAnimationFrame = (request) => {
+    if (request) requests.delete(request);
+  };
 }
 
 type Floored = typeof setTimeout & { readonly unfloored?: typeof setTimeout };
@@ -98,26 +139,6 @@ function unfloorTimers() {
   'worklet';
   const { unfloored } = globalThis.setTimeout as Floored;
   if (unfloored) globalThis.setTimeout = unfloored;
-}
-
-export interface Vsync extends Schedule, Disposable {
-  /** Returns the number of display frames skipped while the runtime was running the prior frame. */
-  missed(): number;
-  /** Stops the relay. Also `[Symbol.dispose]`. */
-  destroy(): void;
-}
-
-/**
- * Relays display-linked frames from the UI runtime to a worker. A worker's own
- * `requestAnimationFrame` uses a 16 ms timer. Sends one frame at a time, skipping and counting
- * display frames that arrive while it runs. Asks the display for no frames while nothing requests
- * one. Pass it as `schedule` to `frames.animate` on that runtime.
- *
- * @param runtime the only runtime allowed to request these frames
- * @returns a schedule you destroy to stop the relay
- */
-export function vsync(runtime: Runtime): Vsync {
-  return relay(runtime);
 }
 
 /**
@@ -290,7 +311,7 @@ export interface CameraSource extends Source, Disposable {
 }
 
 interface Arrived {
-  readonly pixels: NativeVideoFrame;
+  readonly pixels: NativeBuffer;
   readonly width: number;
   readonly height: number;
   readonly rotation: Rotation;
@@ -345,16 +366,10 @@ export function camera(runtime: Runtime): CameraSource {
   return {
     write(frame) {
       'worklet';
-      // react-native-webgpu 0.23 renamed `createVideoFrameFromNativeBuffer`
-      const webgpu = RNWebGPU as typeof RNWebGPU & {
-        createNativeBufferFromPointer?: typeof RNWebGPU.createVideoFrameFromNativeBuffer;
-      };
       const buffer = frame.getNativeBuffer();
-      let pixels: NativeVideoFrame;
+      let pixels: NativeBuffer;
       try {
-        pixels = webgpu.createNativeBufferFromPointer
-          ? webgpu.createNativeBufferFromPointer(buffer.pointer)
-          : webgpu.createVideoFrameFromNativeBuffer(buffer.pointer);
+        pixels = RNWebGPU.createNativeBufferFromPointer(buffer.pointer);
       } finally {
         buffer.release();
       }
@@ -395,7 +410,7 @@ export function camera(runtime: Runtime): CameraSource {
 
 function hold(
   held: Shareable<Held>,
-  pixels: NativeVideoFrame,
+  pixels: NativeBuffer,
   width: number,
   height: number,
   rotation: Rotation,
