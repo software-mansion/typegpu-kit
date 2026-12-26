@@ -516,6 +516,39 @@ describe('the attachments of a pass', () => {
     surface.destroy();
   });
 
+  it('stores what the frame still needs, and no target it says nothing reads later', () => {
+    const { root } = recordingRoot();
+    const { hdr, msaa, mask, depth } = targets.create(root, size, {
+      hdr: targets.HDR,
+      msaa: { format: 'rgba16float', samples: 4, transient: false },
+      mask: { format: 'r8unorm', samples: 4, transient: false },
+      depth: { format: 'depth24plus-stencil8', samples: 4, transient: false },
+    });
+    const pass = passes.create(root, {
+      color: msaa,
+      resolve: hdr,
+      depth,
+      outputs: { mask: { target: mask } },
+    });
+    const { encoder, descriptors } = watch();
+    pass.record(encoder);
+    pass.record(encoder, { clear: false, discard: ['color', 'depth'] });
+    const [kept, last] = descriptors as [GPURenderPassDescriptor, GPURenderPassDescriptor];
+    expect([...kept.colorAttachments]).toMatchObject([{ storeOp: 'store' }, { storeOp: 'store' }]);
+    expect(kept.depthStencilAttachment).toMatchObject({ depthStoreOp: 'store' });
+    expect([...last.colorAttachments]).toMatchObject([
+      { storeOp: 'discard', resolveTarget: hdr.view },
+      { storeOp: 'store' },
+    ]);
+    expect(last.depthStencilAttachment).toMatchObject({
+      depthLoadOp: 'load',
+      depthStoreOp: 'discard',
+      stencilStoreOp: 'discard',
+    });
+    // @ts-expect-error a pass discards only targets of its own
+    pass.begin(encoder, { discard: ['motions'] }).end();
+  });
+
   it('throws rather than load a transient target, whose contents its last pass discarded', () => {
     const { root } = recordingRoot();
     const { msaa, depth, hdr } = targets.create(root, size, {
@@ -554,7 +587,7 @@ describe('the attachments of a pass', () => {
     });
     const pass = passes.create(root, { color, depth, depthReadOnly: true, shared: [depth] });
     const { encoder, descriptors } = watch();
-    pass.begin(encoder).end();
+    pass.begin(encoder, { discard: ['depth'] }).end();
     expect(descriptors[0]!.depthStencilAttachment).toEqual({
       view: depth.view,
       depthReadOnly: true,

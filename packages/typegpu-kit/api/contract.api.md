@@ -108,7 +108,7 @@ export interface Pass<O extends Outputs = Record<never, never>> extends Injectab
     initAsync(compile?: pipelines.Compile): Promise<void>;
     record(frame: Frame | TgpuCommandEncoder, options?: RecordOptions<O>): void;
     prepare(pass: TgpuComputePass, drawing: (pass: Pass<O>) => Drawn, layer?: number): void;
-    begin(frame: Frame | TgpuCommandEncoder, options?: BeginOptions): TgpuRenderPass;
+    begin(frame: Frame | TgpuCommandEncoder, options?: BeginOptions<O>): TgpuRenderPass;
     draw(pass: TgpuRenderCommands, drawing: (pass: Pass<O>) => Drawn, layer?: number): void;
     destroy(): void;
 }
@@ -121,7 +121,7 @@ export interface Plan<O extends Outputs = Outputs> {
     readonly depthReadOnly?: boolean;
     readonly motion?: ColorTarget;
     readonly outputs?: O & {
-        readonly [K in 'color' | 'motion']?: never;
+        readonly [K in 'color' | 'motion' | 'depth']?: never;
     };
     readonly camera?: View;
     readonly shared?: readonly bindings.Shareable[];
