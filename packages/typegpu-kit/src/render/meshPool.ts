@@ -273,9 +273,9 @@ export interface MeshPool extends Disposable {
    * Adds a shape, or a model such as `gltf.read` returns, and decodes its images in the
    * background. The pool sizes its buffers to what it holds when the first pipeline that reads it
    * compiles, uploads the models and bakes the shapes then, so what a shape reads must live until
-   * then. Meshes that hold the same arrays share their vertices. Throws past 256 meshes, for a texture
-   * of a missing image, and once the buffers exist, without `room` or for the pool's first joints,
-   * `uvs1` or `colors`.
+   * then, and a model's arrays must keep their values. Meshes that hold the same arrays share their
+   * vertices, so give each its own. Throws past 256 meshes, for a texture of a missing image, and
+   * once the buffers exist, without `room` or for the pool's first joints, `uvs1` or `colors`.
    */
   add(item: Shape | ModelData, options?: AddOptions): Model;
   /** Makes one model of several that share a place and a pose, such as a figure and its sword. */

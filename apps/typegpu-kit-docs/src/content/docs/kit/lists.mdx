@@ -105,6 +105,8 @@ spreading.dispatch(compute);
 burning.finish(compute); // publishes what was appended and starts the next list empty
 ```
 
+`append` returns the entry the slot took in its group, where a kernel can write more about it in a buffer of its own, or `lists.NONE` when it listed nothing.
+
 A kernel cannot visit a group of the lists it appends to, since one buffer holds the slots of all their groups. Append to lists of their own.
 
 [State machines](/kit/machines/#work-in-one-state) list rows by state this way.
