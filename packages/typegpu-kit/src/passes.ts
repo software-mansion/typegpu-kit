@@ -89,7 +89,7 @@ export interface Plan<O extends Outputs = Outputs> {
    */
   readonly motion?: ColorTarget;
   /** Sets further targets by name. Default none. */
-  readonly outputs?: O & { readonly [K in 'color' | 'motion']?: never };
+  readonly outputs?: O & { readonly [K in 'color' | 'motion' | 'depth']?: never };
   /** Fills the camera, whose `reversed` says which way depth runs. Default none. */
   readonly camera?: View;
   /** Binds these targets, parts and modules once for every pipeline of the pass. Default none. */
@@ -230,9 +230,14 @@ export interface PassState {
 }
 
 /** Configures the pass that `begin` or `record` opens. */
-export interface BeginOptions extends Timed {
+export interface BeginOptions<O extends Outputs = Record<never, never>> extends Timed {
   /** Clears the targets, or draws over what they hold. Default true. */
   readonly clear?: boolean;
+  /**
+   * Names the targets nothing reads after this pass, such as `['depth']`, which it leaves unstored.
+   * It still stores what they resolve into, and a `depthReadOnly` depth. Default none.
+   */
+  readonly discard?: readonly ('color' | 'motion' | 'depth' | (keyof O & string))[];
   /**
    * Draws one layer of targets with several, from 0. `begin` needs it there. Default every layer
    * for `record`.
@@ -241,7 +246,7 @@ export interface BeginOptions extends Timed {
 }
 
 /** Configures one `record`. */
-export interface RecordOptions<O extends Outputs = Record<never, never>> extends BeginOptions {
+export interface RecordOptions<O extends Outputs = Record<never, never>> extends BeginOptions<O> {
   /** Draws these in this order, such as a list chosen each frame. Default everything added. */
   readonly drawings?: readonly ((pass: Pass<O>) => Drawn)[];
 }
@@ -294,7 +299,7 @@ export interface Pass<O extends Outputs = Record<never, never>> extends Injectab
    */
   prepare(pass: TgpuComputePass, drawing: (pass: Pass<O>) => Drawn, layer?: number): void;
   /** Opens a render pass on the targets, for `draw` and pipelines of your own. */
-  begin(frame: Frame | TgpuCommandEncoder, options?: BeginOptions): TgpuRenderPass;
+  begin(frame: Frame | TgpuCommandEncoder, options?: BeginOptions<O>): TgpuRenderPass;
   /**
    * Draws into a render pass on targets like these, from `begin` or your own, or a bundle. Give it
    * the `layer` that pass draws, where the targets have several. A bundle keeps the buffers and bind
@@ -405,8 +410,7 @@ const specOf = (target: Attachment): Partial<Spec> => (isScreen(target) ? {} : t
 const regionOf = (target: Attachment) => (isScreen(target) ? target : target.region);
 const viewOf = (target: Attachment, frame: Frame | TgpuCommandEncoder, at: number) =>
   isScreen(target) ? target.view(frame as Frame) : target.layers[at];
-const storeOf = (target: Attachment): GPUStoreOp =>
-  !isScreen(target) && target.transient ? 'discard' : 'store';
+const isTransient = (target: Attachment) => !isScreen(target) && target.transient;
 
 /** What motion holds where nothing drew: beyond any on-screen motion, and exact in `rg16float`. */
 const UNMOVED = 16384;
@@ -445,9 +449,9 @@ function viewportOf(root: TgpuRoot, region: SizeSource) {
   let made: (TgpuBuffer<typeof Region> & UniformFlag) | undefined;
   const written = new Float32Array(4);
   const place = () => {
+    if (!made) return;
     const { width, height, pixelRatio = 1 } = region;
-    if (!made || (written[0] === width && written[1] === height && written[2] === pixelRatio))
-      return;
+    if (written[0] === width && written[1] === height && written[2] === pixelRatio) return;
     written[0] = width;
     written[1] = height;
     written[2] = pixelRatio;
@@ -497,7 +501,7 @@ export function create<const O extends Outputs = Record<never, never>>(
       `passes: the camera has ${camera?.layers} views, and the targets have ${layers} layers. A layered camera needs a view for each.`,
     );
   }
-  const fades = attached.some(({ target }) => !isScreen(target) && target.transient);
+  const fades = attached.some(({ target }) => isTransient(target));
   const region = regionOf(main);
   const backwards = camera?.reversed ?? false;
 
@@ -560,6 +564,7 @@ export function create<const O extends Outputs = Record<never, never>>(
     clear: boolean,
     at: number,
     timestampWrites: GPURenderPassTimestampWrites | undefined,
+    discard: readonly string[] | undefined,
   ) => {
     // Where a device has no transient attachments, WebGPU reports nothing and the pass reads zeros
     if (fades && (!clear || (depthReadOnly && deep?.transient))) {
@@ -568,13 +573,15 @@ export function create<const O extends Outputs = Record<never, never>>(
       );
     }
     const loadOp = clear ? 'clear' : 'load';
+    const storeOf = (key: string, to: Attachment) =>
+      isTransient(to) || discard?.includes(key) ? 'discard' : 'store';
     const colorAttachments = channels.map(
       (channel) =>
         ({
           view: viewOf(channel.target, target, at),
           ...(channel.resolve && { resolveTarget: viewOf(channel.resolve, target, at) }),
           loadOp,
-          storeOp: storeOf(channel.target),
+          storeOp: storeOf(channel.key, channel.target),
           clearValue: channel.clear,
         }) as const,
     );
@@ -592,9 +599,9 @@ export function create<const O extends Outputs = Record<never, never>>(
           : {
               view: deep.layers[at],
               depthLoadOp: loadOp,
-              depthStoreOp: storeOf(deep),
+              depthStoreOp: storeOf('depth', deep),
               depthClearValue: backwards ? 0 : 1,
-              ...(stencil && { stencilLoadOp: loadOp, stencilStoreOp: storeOf(deep) }),
+              ...(stencil && { stencilLoadOp: loadOp, stencilStoreOp: storeOf('depth', deep) }),
             },
       }),
       ...(timestampWrites && { timestampWrites }),
@@ -659,7 +666,9 @@ export function create<const O extends Outputs = Record<never, never>>(
     };
     /** Finds what a drawing made, for a frame, which should build few. */
     const met = (item: Drawing) => {
-      if (!drawn.get(item)?.has(inject) && ++late === MANY) {
+      const made = drawn.get(item)?.get(inject);
+      if (made) return made;
+      if (++late === MANY) {
         console.warn(
           `passes: ${MANY} drawings were built as they were drawn, each with its own pipelines. Make drawings, and passes with \`pipe\`, once instead of in each frame.`,
         );
@@ -692,7 +701,7 @@ export function create<const O extends Outputs = Record<never, never>>(
 
       initAsync,
 
-      record(target, { drawings, clear = true, layer: one, timestampWrites } = BEGIN) {
+      record(target, { drawings, clear = true, discard, layer: one, timestampWrites } = BEGIN) {
         const draws = (at: number) => (one === undefined || at === one) && active(at);
         // One pass per active layer, timed from the start of the first to the end of the last
         let first = -1;
@@ -722,7 +731,7 @@ export function create<const O extends Outputs = Record<never, never>>(
           if (!draws(at)) continue;
           const opens = at === first && !kernels;
           const timed = timestampWrites && opening(timestampWrites, opens, at === last);
-          const begun = open(target, clear, at, timed);
+          const begun = open(target, clear, at, timed, discard);
           for (const each of items) each.draw(begun, at);
           begun.end();
         }
@@ -730,8 +739,8 @@ export function create<const O extends Outputs = Record<never, never>>(
 
       prepare: (kernels, item, at) => prepare(kernels, met(item as Drawing), at),
 
-      begin: (target, { clear = true, layer: at, timestampWrites } = BEGIN) =>
-        open(target, clear, chosen(at), timestampWrites),
+      begin: (target, { clear = true, discard, layer: at, timestampWrites } = BEGIN) =>
+        open(target, clear, chosen(at), timestampWrites, discard),
       draw(into, item, at) {
         const one = chosen(at);
         bind(into, one);

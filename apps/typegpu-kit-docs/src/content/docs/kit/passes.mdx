@@ -131,6 +131,8 @@ scene.draw(pass, overlay);
 pass.end();
 ```
 
+On a phone, storing a target costs time and bandwidth. In the last pass that needs one, name it in `discard`, such as `scene.record(frame, { discard: ['depth'] })`, and it is not stored. A target that no pass ever loads or samples again is better [transient](/kit/targets/#transient-targets), which does this every time.
+
 <a id="what-each-target-gets"></a>
 <a id="outputs"></a>
 
