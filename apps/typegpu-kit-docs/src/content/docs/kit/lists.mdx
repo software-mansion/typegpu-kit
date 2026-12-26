@@ -81,6 +81,8 @@ live.compact(compute);
 walking.dispatch(compute);
 ```
 
+A group dispatches indirectly, and checking its count costs the CPU several times a plain dispatch. For a short function over a small table, leave out the group's `dispatch` and give the table's `span`, so the kernel visits that many entries and stops at the count: `{ capacity, count: walkers.count, slot: walkers.slot, span: critters.live().span }`.
+
 Without `draws`, `groups` sets how many there are. `threads: 64` gives every listed row a workgroup of its own, for rows that stand for a tile of work.
 
 ## Listing from your own kernel

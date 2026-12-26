@@ -59,6 +59,8 @@ export interface Candidates {
 const Box = d.struct({ low: d.vec3f });
 const Range = d.struct({ first: d.u32, count: d.u32 });
 
+const SMALL = 64; // workgroups that pass over every line of a box
+
 const noItems = (): never => {
   throw new Error('This grid keeps no items to read. Create it with `item` and `itemOf`.');
 };
@@ -159,7 +161,7 @@ export interface Grid<T extends d.AnyWgslData> extends Disposable {
  *
  * It counts the items of each cell with atomics, scans each line of cells along x that holds items
  * in one workgroup, and places the items. Its cost follows the span and the lines holding items,
- * not the box. Items of one cell land in any order.
+ * not the box, and a box of few lines scans them all. Items of one cell land in any order.
  *
  * @binds 1 uniform: `walk` or `around`, the box
  * @binds 2 storage: `next` and `neighbour` or `neighbourAt`, each cell's sorted range and each item's copy
@@ -252,6 +254,18 @@ export function create<T extends d.AnyWgslData = never>(
 
   // One workgroup per line, each thread taking consecutive cells
   const per = Math.ceil(line / rows.WORKGROUP);
+  // Checking an indirect dispatch costs more than passing over every line of a small box
+  const small = lines * per <= SMALL;
+  const lineAt = (at: number) => {
+    'use gpu';
+    if (small) return at;
+    return listIn.$[at];
+  };
+  const overLines = (pass: TgpuComputePass, pipeline: typeof clearing) => {
+    pass.setPipeline(pipeline);
+    if (small) pass.dispatchWorkgroups(lines);
+    else pass.dispatchWorkgroupsIndirect(header);
+  };
   const inLine = tgpu.computeFn({
     workgroupSize: [rows.WORKGROUP],
     in: { wid: d.builtin.workgroupId, lid: d.builtin.localInvocationIndex },
@@ -261,7 +275,7 @@ export function create<T extends d.AnyWgslData = never>(
   const clearing = root.createComputePipeline({
     compute: inLine(({ wid, lid }) => {
       'use gpu';
-      const at = listIn.$[wid.x];
+      const at = lineAt(wid.x);
       if (lid === 0) std.atomicStore(tallying.$.claimed[at], 0);
       for (let c = lid * per; c < std.min((lid + 1) * per, line); c++) {
         rangesOut.$[at * line + c] = d.vec2u();
@@ -275,6 +289,7 @@ export function create<T extends d.AnyWgslData = never>(
     const cell = keyOf(cellOf(position(i)));
     std.atomicAdd(tallying.$.cells[cell], 1);
     std.atomicAdd(tallying.$.items, 1);
+    if (small) return;
     const at = std.intdiv(cell, d.u32(line));
     if (std.atomicLoad(tallying.$.claimed[at]) === 0) {
       if (std.atomicExchange(tallying.$.claimed[at], 1) === 0) {
@@ -300,7 +315,7 @@ export function create<T extends d.AnyWgslData = never>(
   const reserving = root.createComputePipeline({
     compute: inLine(({ wid, lid }) => {
       'use gpu';
-      const from = listIn.$[wid.x] * line;
+      const from = lineAt(wid.x) * line;
       const first = lid * per;
       const end = std.min(first + per, line);
       let mine = d.u32(0);
@@ -461,13 +476,11 @@ export function create<T extends d.AnyWgslData = never>(
 
     sort(pass) {
       sorted = true;
-      pass.setPipeline(clearing);
-      pass.dispatchWorkgroupsIndirect(header);
+      overLines(pass, clearing);
       counting.dispatch(pass);
       pass.setPipeline(sizing);
       pass.dispatchWorkgroups(1);
-      pass.setPipeline(reserving);
-      pass.dispatchWorkgroupsIndirect(header);
+      overLines(pass, reserving);
       placing.dispatch(pass);
     },
 

@@ -139,5 +139,5 @@ Values in sorted order last until the next `sort`, and dispatching over `sorted`
 ## Limits
 
 - A walk costs three `randf` draws per item and step, and `position` and `itemOf` both read the position.
-- The cost follows the span and the lines of cells along x that hold items, and a cell's items land in any order. For an order that repeats exactly, sort the rows with a [sorter](/kit/sorter/).
+- The cost follows the span and the lines of cells along x that hold items, or all lines of a small box, and a cell's items land in any order. For an order that repeats exactly, sort the rows with a [sorter](/kit/sorter/).
 - `create` throws when the capacity at 64 a workgroup, or the occupied lines, could need more workgroups than `maxComputeWorkgroupsPerDimension`, 65 535 by default.

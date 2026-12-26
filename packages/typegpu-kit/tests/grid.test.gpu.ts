@@ -369,11 +369,13 @@ it('covers the box it moves to, sorted again', async () => {
   root.destroy();
 });
 
-it('sorts again after items move and die and the span changes, emptying what the last sort placed', async () => {
+// A box 4 high scans all its 24 lines, and one 16 high only those that hold items. Items move and die
+// and the span changes, so each sort has to empty what the last one placed.
+it.each([4, 16])('sorts a box %i high again after items move and die', async (height) => {
   const root = await gpuRoot();
   const count = 1200;
   // Lines of 100 cells take a counting reserve more than one workgroup's width
-  const long = d.vec3f(100, SIZE.y, SIZE.z);
+  const long = d.vec3f(100, height, SIZE.z);
   const first = scatter(count, long);
   // Most items move across the box; one in three dies
   const second = scatter(2 * count, long).slice(count);
