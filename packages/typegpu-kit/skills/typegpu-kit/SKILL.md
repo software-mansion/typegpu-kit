@@ -96,7 +96,7 @@ Search `docs/` for a word you know from elsewhere, such as skybox or raycast, be
   - A tween, timeline, cutscene or sequence that waits: `coroutines` (`@typegpu/kit/coroutines`); `kit/coroutines.md`. Pause and slow motion: `kit/clock/a-game-loop.md`.
   - Rows of your own on the GPU, or borrowed with `table.view`: `table`; `kit/table.md`, `examples/platformer/critters.ts`.
   - A kernel that runs once per live row of a table, list, grid or particle system: `rows.each`; `kit/rows.md`, `examples/stampede/herd.ts`.
-  - Lists a kernel fills, drawn or dispatched indirectly: `lists`; `kit/lists.md`, `examples/platformer/coins.ts`. States such as idle and chase per row: `machines`; `kit/machines.md`, `examples/skeletons/horde.ts`.
+  - Lists a kernel fills (`append` gives the entry), drawn or dispatched indirectly: `lists`; `kit/lists.md`, `examples/platformer/coins.ts`. States such as idle and chase per row: `machines`; `kit/machines.md`, `examples/skeletons/horde.ts`.
   - Neighbours within a radius: `grid`; `kit/grid.md`, `examples/fishtank/school.ts`. Keys sorted with a payload: `sorter`; `kit/sorter.md`.
   - GPU results, counts and scores on the CPU: `readback`, `readback.counters`; `kit/readback.md`, `kit/readback/counters.md`.
   - Sums and offsets across a workgroup: `workgroup`; `kit/workgroup.md`. An effect you can scrub: `recipes/scrubbed-effects.md`.

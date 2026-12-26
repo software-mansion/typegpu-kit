@@ -96,7 +96,7 @@ compute.end();
 
 </Rules>
 
-Order matters when a walk stops early, such as after 16 neighbours: one starting at a corner sees mostly the −x, −y and −z sides, and a school steered by it drifts that way. The grid's walk reads nine lines of three cells along x, or three lines in a box one cell high. It starts at its own line, then goes along y, then z, each from the middle in a `randf` direction, so seed `randf` per item first:
+Order matters when a walk stops early, such as after 16 neighbours: one starting at a corner sees mostly the −x, −y and −z sides, and a school steered by it drifts that way. The grid's walk reads nine lines of three cells along x, three in a box one cell high and one in a box of a single line. It starts at its own line, then goes along y, then z, each from the middle in a `randf` direction, so seed `randf` per item first:
 
 <GridWalk mode="lean" />
 

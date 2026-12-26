@@ -452,7 +452,7 @@ Every lit pixel visits each light slot, up to a table's highest live slot or a f
 <Rules>
 
 - **Each frame** Call `cells.sort(pass)` in a compute pass, before shading.
-- **The candidates** `cells.candidates` names nine ranges over the surrounding cells and adds two storage buffers to each shading stage. Lights beyond `sight` can be missed, and a repeated slot adds its light twice.
+- **The candidates** `cells.candidates` names up to nine ranges over the surrounding cells and adds two storage buffers to each shading stage. Lights beyond `sight` can be missed, and a repeated slot adds its light twice.
 - **Your own candidates** A `grid.Candidates` has `ranges`, `range(position, r)` returning `first` and `count`, and `slot(index)`. For one list, return `lighting.Span({ first: 0, count })`.
 
 </Rules>
