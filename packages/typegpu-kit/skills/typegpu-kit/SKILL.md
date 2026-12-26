@@ -103,6 +103,7 @@ Search `docs/` for a word you know from elsewhere, such as skybox or raycast, be
 - Running well
   - A loading bar while pipelines compile: `pipelines.compile`; `kit/pipelines/compiling.md`. Too many buffers in a stage: `pipelines.bindingsOf`; `kit/pipelines/bindings-per-stage.md`.
   - A scene, level or part compiled and freed in one call each: `scope`, the root a host gives a scene; `kit/pipelines/scope.md`.
+  - Targets a pass leaves unstored, to save a phone's bandwidth: `passes`, with `record(frame, { discard: ['depth'] })`; `kit/passes.md`, `kit/targets/transient-targets.md`.
   - Dynamic resolution, a lower render scale when the GPU is slow: `targets.resolution`; `kit/targets/resolution-scale.md`, `examples/jelly-world/`.
   - GPU time per pass on the page: `gpuDebug` (`@typegpu/kit/debug`), on React Native `GpuDebugPanel`; `kit/gpu-debug.md`. In code: `profiler`; `kit/profiler.md`.
   - Pipelines and late compiles counted: `census` (`@typegpu/kit/debug`); `kit/pipelines/census.md`. Frames and devices recorded for a tool: `observe`, `createRecorder` (`@typegpu/kit/debug/recording`); `kit/gpu-debug/observing-devices.md`.
