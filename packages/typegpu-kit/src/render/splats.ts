@@ -535,7 +535,7 @@ function buildColor(
     ...(label && { label: `${label}-draw` }),
     Vertex: Corner,
     // Every corner of a splat has the same `w`, and the same of these
-    interpolate: { color: 'flat', world: 'flat', core: 'flat' },
+    interpolate: { gauss: 'linear', color: 'flat', world: 'flat', core: 'flat' },
     primitive: { topology: 'triangle-strip' },
     blend: pipelines.blend.over,
     at: (vertexIndex: number, instanceIndex: number) => {
