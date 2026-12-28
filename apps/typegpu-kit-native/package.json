@@ -47,7 +47,7 @@
     "@babel/core": "^7.29.13",
     "@types/react": "catalog:native",
     "@webgpu/types": "catalog:types",
-    "babel-preset-expo": "~58.0.26",
+    "babel-preset-expo": "~58.0.27",
     "typescript": "catalog:types",
     "unplugin-typegpu": "catalog:"
   },
