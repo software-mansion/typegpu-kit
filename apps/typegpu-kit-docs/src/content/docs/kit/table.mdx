@@ -110,7 +110,7 @@ frames.create(root, (frame) => {
 
 <Rules>
 
-- **Flushing** A `HistoryTable`'s `flush` takes the frame or an encoder, before the passes that read the table, and throws without one. A frame that throws leaves its uploads to the next flush; dropping a bare encoder loses them.
+- **Flushing** A `HistoryTable`'s `flush` takes the frame or an encoder, before the passes that read the table, and throws without one. Its queued uploads land even if the frame throws or a bare encoder is dropped, while the device-row history copy runs only if the encoder submits.
 - **Second flush** lands what changed since the first and keeps last frame's rows. Commands between two flushes of the same fields read the second unless you `frame.submit()` between them.
 - **Rows** New rows start last frame where they are, not streaking from the origin. A host field the CPU writes moves from where it was, and a device field it writes starts where it lands, without motion. Only `previously` code reads last frame's rows.
 - **One buffer** Last frame's rows follow from slot `capacity` in the same buffer, binding nothing more, read through getters such as `enemy.position(i)`; `enemy.device.$[i]` is always current. Each frame copies device rows across the span once, and uploads last frame's host rows the frame after they change.

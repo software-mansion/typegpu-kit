@@ -18,8 +18,9 @@ Steer a camera by updating its `goal`, and call `update(dt)` once a frame to eas
 
 <Bridge hint="Three.js · Babylon.js · Unity">
   `cameras.orbit` is Three.js's `PerspectiveCamera` with `OrbitControls` or Babylon.js's
-  `ArcRotateCamera`, and `cameras.flat` an orthographic view. `view.rayAt` is Unity's
-  `Camera.ScreenPointToRay`, from 0 to 1 with the origin top left.
+  `ArcRotateCamera`, and `cameras.flat` an orthographic view. `view.rayAt` plays the role of Unity's
+  `Camera.ScreenPointToRay`, using 0 to 1 coordinates with the origin top left instead of
+  bottom-left pixels.
 </Bridge>
 
 ```ts twoslash
@@ -56,11 +57,11 @@ frames.create(root, (frame) => {
 Pass `camera: view` to [`passes.create`](/kit/passes/). Use `orbit` around a subject or, at `distance` 0, from where a person stands, `flat` for an orthographic plane, `custom` for your own matrices and `layered` for one view per layer.
 
 - **Steer via `goal`** Write `view.goal.target`, `yaw`, `pitch`, `distance` or `fov` from input or game logic; the `target` option is only the start, so write `goal.target` to follow something.
-- **Easing** `update(dt)` closes e<sup>−damping·dt</sup> of the gap, half every 50 ms at the default 14, and snaps under 1e-5. Yaw takes the shorter arc, so a goal crossing from near π to near −π turns only a little. A still camera writes nothing and allocates nothing.
+- **Easing** `update(dt)` leaves e<sup>−damping·dt</sup> of the gap, so it halves every 50 ms at the default 14, and snaps under 1e-5. Yaw takes the shorter arc, so a goal crossing from near π to near −π turns only a little. A still camera writes nothing and allocates nothing.
 - **Shots** `cameras.aim(view.goal, eye, target)` moves the goal to an eye position, for a cutscene, a camera behind a character or another view's place. `update` eases there, slower with a lower `view.damping`, and `view.jump()` cuts at once, keeping the replaced view as last frame's.
 - **Bounds and terrain** `pitchRange` and `distanceRange` clamp the goal. `floor(x, z)` raises pitch to keep the eye above hills, and `reach(target, yaw, pitch)` pulls the eye in from walls while `goal.distance` keeps the zoom, as in [Cloister](/examples/cloister/).
 - **CPU pose** `view.pose` matches the drawn frame, and `cameras.eyeOf(pose, out)` gives the eye, say for audio.
-- **Flat 2D views** `cameras.flat(root, { size, height })` is `height` world units tall, +y up, z from −1 to 1. `snap` rounds the centre to a texel of the `size` target so pixel art doesn't shimmer. `fit: { width, height, mode }` sets the height to `'cover'` or `'contain'` a rectangle on each resize, as in [ember mirror](/examples/ember-mirror/).
+- **Flat 2D views** `cameras.flat(root, { size, height })` is `height` world units tall, +y up, z from −1 to 1. `snap` rounds the centre to steps of a world distance, such as one texel of the target, so pixel art doesn't shimmer. `fit: { width, height, mode }` sets the height to `'cover'` or `'contain'` a rectangle on each resize, as in [ember mirror](/examples/ember-mirror/).
 
 The stampede keeps the eye 1.2 m above its hills:
 
@@ -127,7 +128,7 @@ Raise `goal.distance` to ease back to a third-person view. With `canvas.requestP
 
 {/* words: raycast, unproject, mouse to world, ground point, tooltip, HTML over an object */}
 
-Every kit camera keeps a CPU copy of the view the frame draws, as the last `update`, `write` or `jump` left it, so picking allocates nothing:
+Orbit, flat and custom cameras keep a CPU copy of the view the frame draws, as the last `update`, `write` or `jump` left it, so picking allocates nothing:
 
 - **`view.rayAt(x, y, out)` and `view.projectAt`** take surface coordinates, 0 to 1 with +y down, as [`web.pointer`](/kit/web/#pointer-input) reports. Type the ray as `cameras.CpuRay`. A `custom` camera projects nothing before its first `write`.
 - **`cameras.hitHeight(ray, height, out)`** returns the distance to the level plane at `height`, or `undefined` for a level or receding ray, or one at or below `{ grazing }`. A function `(x, z) => y` marches terrain up to `reach`, from `step` growing 4% a step, then bisects 16 times, allocation-free, as the [stampede](/examples/stampede/) finds the hills under the pointer.

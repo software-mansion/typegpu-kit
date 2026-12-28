@@ -163,7 +163,7 @@ follow += (goal - follow) * clock.ease(frame.dt, 8);
 
 {/* words: spring, bounce, overshoot, tween */}
 
-A spring has speed of its own, so it overshoots and settles; knock it through its `velocity`. `clock.spring` solves each step exactly, stable at any rate and through long frames. `damping` of `2 * Math.sqrt(stiffness)` settles fastest without bouncing. A vector spring moves the `value` you pass in place, without allocating, and setting `value` jumps while keeping `velocity`.
+A spring has speed of its own, so it overshoots and settles; knock it through its `velocity`. `clock.spring` solves each step exactly, stable at any rate and through long frames. `damping` of `2 * Math.sqrt(stiffness)` settles fastest without bouncing. A vector spring moves the `value` you pass in place without allocating. Setting a scalar spring's `value`, or editing a vector spring's elements in place, jumps while keeping `velocity`.
 
 ## Limits
 

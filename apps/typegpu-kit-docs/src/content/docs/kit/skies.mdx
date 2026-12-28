@@ -42,7 +42,7 @@ scene.add(skies.background(sky)); // after the opaque drawings
 <Rules>
 
 - **Sun direction** `skies.sunAt(hour, latitude, declination)`, in solar hours and radians (declination about 0.41 at northern midsummer), with +X east, +Y up and +Z south; `environment.turn` turns the compass.
-- **Sun colour** `skies.sunColor(direction)`, on the CPU, gives the share of `sunIntensity` reaching the ground; set the lighting's `sunColor` to it, times `skies.sunShown(direction)` for a gradual sunset, and expose for it, since air dims a low sun more than the sky.
+- **Sun colour** `skies.sunColor(direction)` (CPU or GPU) gives the share of `sunIntensity` reaching the ground; set the lighting's `sunColor` to it, times `skies.sunShown(direction)` for a gradual sunset, and expose for it, since air dims a low sun more than the sky.
 - **Sun disc** `skies.sunDisc(direction, brightness)` draws the disc over the sky behind a scene.
 
 </Rules>

@@ -128,7 +128,7 @@ interface Cache {
 }
 
 /**
- * Combines parts in order. A part can appear in several layouts and once in each.
+ * Combines parts in order. A part can appear in several layouts; pass each part once per share.
  * Pipe `shared.inject()` into the pipeline and call `shared.bind(pass)` before drawing or dispatching.
  *
  * @param parts the resources to bind together, in binding order

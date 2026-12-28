@@ -5,19 +5,21 @@ description: Upgrade from TypeGPU Kit 0.1 to 0.2 with the import map and core br
 
 TypeGPU Kit 0.2 trims the root barrel from 49 namespaces to 36, moves five specialist modules to subpaths and unifies target handles, pass plans, `camera` options and frame settlement.
 
+Upgrading from 0.1 straight to 0.3? Jump to [Migrating to 0.3](/migrating-to-0-3/#coming-from-01) so you don't rewrite passes, `fit()`, `live()` spreads, `pointShadow` or `machines` twice. This page covers 0.1 to 0.2, with notes where 0.3 changed an API again.
+
 ## Import map
 
-| 0.1 import                             | 0.2 replacement                                                                    |
-| -------------------------------------- | ---------------------------------------------------------------------------------- |
-| `dynamicResolution`                    | [`targets.resolution`](/kit/targets/#resolution-scale) (`Resolution` flat)         |
-| `counters`                             | [`readback.counters`](/kit/readback/#counters) (`Counters` flat)                   |
-| `baker`                                | [`images.baker`](/kit/images/#baker) (`Baker` flat)                                |
-| `exposure`                             | [`finish.exposure`](/kit/finish/#adapting-exposure), `finish.current`              |
-| `fxaa`                                 | [`post.fxaa`](/kit/post/#fxaa)                                                     |
-| `pointShadow`                          | the lighting's [`pointShadow`](/kit/lighting/#point-and-spot-shadows) option       |
-| `font`, `typeset`                      | [`text`](/kit/text/) (`text.font`, `text.read`, `text.metrics`, `text.typesetter`) |
-| `liveLists` (`@typegpu/kit/liveLists`) | [`lists`](/kit/lists/) (`@typegpu/kit/lists`)                                      |
-| `CameraBase` (on `cameras`)            | [`cameras.View`](/kit/cameras/)                                                    |
+| 0.1 import                             | 0.2 replacement                                                                                               |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `dynamicResolution`                    | [`targets.resolution`](/kit/targets/#resolution-scale) (`Resolution` flat)                                    |
+| `counters`                             | [`readback.counters`](/kit/readback/#counters) (`Counters` flat)                                              |
+| `baker`                                | [`images.baker`](/kit/images/#baker) (`Baker` flat)                                                           |
+| `exposure`                             | [`finish.exposure`](/kit/finish/#adapting-exposure), `finish.current`                                         |
+| `fxaa`                                 | [`post.fxaa`](/kit/post/#fxaa)                                                                                |
+| `pointShadow`                          | the lighting's [`pointShadow`](/kit/lighting/#point-and-spot-shadows) option (in 0.3, `lighting.pointShadow`) |
+| `font`, `typeset`                      | [`text`](/kit/text/) (`text.font`, `text.read`, `text.metrics`, `text.typesetter`)                            |
+| `liveLists` (`@typegpu/kit/liveLists`) | [`lists`](/kit/lists/) (`@typegpu/kit/lists`)                                                                 |
+| `CameraBase` (on `cameras`)            | [`cameras.View`](/kit/cameras/)                                                                               |
 
 `gltf`, `poses`, `impostors`, `coroutines` and `video` keep their APIs but leave the root barrel: import each from its subpath, such as `import * as gltf from '@typegpu/kit/gltf'`. `@typegpu/kit/fontBaker` stays a separate build-time entry.
 
@@ -30,10 +32,10 @@ TypeGPU Kit 0.2 trims the root barrel from 49 namespaces to 36, moves five speci
 
 ## Targets, passes, cameras and bindings
 
-- **Lazy `targets.create`:** `targets.create` no longer calls `fit()` at creation, so reading `.output`, `.view`, `.levels` or `.layers` during setup throws until the first `fit()`. Call `set.fit()` after `create` if setup code reads textures or views before the first frame.
-- **Target handles:** grouped records are gone (`set.textures.x` → `set.x.output`, `set.views.x` → `set.x.view`, `set.transient.x` → `set.x.transient`). Each target key also carries `.format`, `.revision`, `.region`, `.part`, `.levels`, `.layers`, `.spec` and `.$`. Use `targets.HDR`, `targets.DEPTH` and `targets.pair`.
+- **Lazy `targets.create`:** `targets.create` no longer calls `fit()` at creation, so reading `.output`, `.view`, `.levels` or `.layers` during setup throws until the first `fit()`. Call `set.fit()` after `create` if setup code reads textures or views before the first frame (in 0.3, targets allocate on first read, so `fit()` is no longer needed).
+- **Target handles:** grouped records are gone (`set.textures.x` → `set.x.output`, `set.views.x` → `set.x.view`, `set.transient.x` → `set.x.transient`). Each target key also carries `.format`, `.revision` (removed in 0.3), `.region`, `.part`, `.levels`, `.layers`, `.spec` and `.$`. Use `targets.HDR`, `targets.DEPTH` and `targets.pair`.
 - **No thunk inputs:** every texture input takes a `Produces<T>`, never `() => texture`. Pass a target or module handle directly, wrap a plain texture as `{ output: texture }` (such as `mipmaps.create(root, { output: texture }, …)`), or use a getter for a conditional source: `{ get output() { return cond ? a.output : b.output; } }`.
-- **Declarative `passes.create`:** `color`, `depth` and `Writes` on `passes` are gone. `passes.create` takes one plan `{ color, depth, depthTest, outputs, resolve, clearColor, camera, jitter, shared }` in place of `(root, targets, writes, options)`. `resolve` takes a target handle instead of `{ scene: 'hdr' }`, `clear` is renamed `clearColor` (read live each pass open), depth-only passes take `{ depth: set.depth }`, `depthTest` tests without writing, and `camera` sets `reversed` (a disagreeing `reversed` option throws). `scene.outputs.<name>` tokens replace string names in `without` and `instead`, and `scene.out` with `...scene.state` builds native pipelines.
+- **Declarative `passes.create`:** `color`, `depth` and `Writes` on `passes` are gone. `passes.create` takes one plan `{ color, depth, depthTest, outputs, resolve, clearColor, camera, jitter, shared }` in place of `(root, targets, writes, options)`. `resolve` takes a target handle instead of `{ scene: 'hdr' }`, `clear` is renamed `clearColor` (read live each pass open), depth-only passes take `{ depth: set.depth }`, `depthTest` tests without writing, and `camera` sets `reversed` (a disagreeing `reversed` option throws). `scene.outputs.<name>` tokens replace string names in `without` and `instead`, and `scene.out` with `...scene.state` builds native pipelines. (0.3 replaces `depthTest`, `without`, `instead`, `out` and `beneath`; see [Passes and drawings in 0.3](/migrating-to-0-3/#passes-and-drawings).)
 - **Camera options and precedence:** `ao`, `picker`, `taa`, `dof`, `particles`, `trails`, `lines` and `passes` take `camera` in options instead of positionally. `passes.create(root, { camera })` injects `camera` beneath a drawing's own `camera`, whereas 0.1's `.pipe(view.inject())` sat above it. Remove placeholder `camera` options on drawings such as `particles.create`, where `camera` is now optional and overrides the pass camera.
 - **Camera types and rays:** `CameraBase` becomes `cameras.View`, which has no `uniform`; hand-built cameras use `cameras.define({ current })`. `cameras.rayOf` and `rayAt` now intersect view planes directly, which produces the same rays with minor float rounding differences in TAA or ray-driven physics.
 - **Bindings:** `bindings.layout()` no longer exposes `$`, `entries` or `Layout`, and `Bound.replace` is gone; handles follow resizes through `Produces<T>`, `shared: [target]` or a bound part passed in. `bindings.layout(entries).bind(resources, message?)` takes a string instead of `{ unshared }`, `bindings.share(root, list)` takes an array instead of a record, and `shared: [occlusion]` replaces `.pipe(occlusion.inject())`.
@@ -111,8 +113,8 @@ host.settle(frame, 'submitted');
 
 ### Tables and lists
 
-- Spread a table's `...enemies.live()` instead of reading its `alive`.
-- `lists` adds `mode: 'append'` and filters an upstream list with `list: upstream.group(0)`. State machines rename `listed` to `lists`, with optional indirect `draws`.
+- Spread a table's `...enemies.live()` instead of reading its `alive` (in 0.3, pass `enemies.live()` as the second argument instead of spreading).
+- `lists` adds `mode: 'append'` and filters an upstream list with `list: upstream.group(0)`. State machines rename `listed` to `lists`, with optional indirect `draws`. (0.3 replaces these with `append`, `groups[0]` and `machines.step`; see [Simulation in 0.3](/migrating-to-0-3/#simulation).)
 - `trails` adds `trails.drawOf`.
 
 ### Post-processing and AO
@@ -123,7 +125,7 @@ host.settle(frame, 'submitted');
 ### Lighting and blends
 
 - `sky.ambient` is bound to its environment, so the lighting drops `.pipe(sky.inject())`.
-- `lighting.create` takes `pointShadow: { count, size, resizable }` inline in place of `pointShadow.define`, and the handle's `resize` is now `setSize`.
+- `lighting.create` takes `pointShadow: { count, size, resizable }` inline in place of `pointShadow.define`, and the handle's `resize` is now `setSize` (in 0.3, pass `lighting.pointShadow(root, lamps, …)` to `lighting.points`).
 - `particles`, `trails`, `lines` and `text` blend with `'over' | 'add' | 'opaque'` in place of `'translucent'`. `instances` keeps `'opaque' | 'translucent' | 'clear'`.
 
 See [Project setup](/setup/#versions) for 0.x versioning.

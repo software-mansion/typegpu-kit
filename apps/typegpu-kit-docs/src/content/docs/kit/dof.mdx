@@ -92,7 +92,7 @@ blur.record(frame);
 final.record(frame, surface.view(frame));
 ```
 
-A lens takes `camera` and `depth`, `autofocus` only when you call `aim`, or for a distance field `distanceAt` and `radius` alone.
+A lens takes `camera` and `depth`, and `autofocus` only when you call `aim`.
 
 ## Pulling focus
 
@@ -155,10 +155,10 @@ const focusView = finish.create(root, { format: 'bgra8unorm', source: blur, shar
 | Prepare   | source, depth                                | 0        | settings, regions, camera |
 | Tiles     | half-resolution picture                      | 0        | regions                   |
 | Reach     | tiles                                        | 0        | settings, regions         |
-| Gather    | half-resolution picture, reach               | 0        | settings, regions         |
+| Gather    | half-resolution picture, reach               | 0        | regions                   |
 | Composite | source, half-resolution picture, blur, depth | 1        | settings, regions, camera |
 
-No pass binds storage; `radius` adds what it reads to prepare and composite. After an `aim`, a one-thread compute pass moves the focus in a storage buffer and copies it into the settings.
+No pass binds storage; `radius` adds what it reads to prepare and composite. With `autofocus`, each `record` first moves the focus in a one-thread compute pass and copies it into the settings.
 
 ## What it's made of
 

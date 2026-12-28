@@ -67,7 +67,7 @@ Record poses before the passes that draw them, and await `figures.initAsync()` w
 - **Creating** `poses.create(root, skin, clips, options)` takes the skin from [`gltf.read`](/kit/gltf/#skins-and-clips) and `clips` keyed by the names `add` and `play` use. `clips.named(file, name)` finds one, throwing with the file's names.
 - **Shared rigs** Clips address joints by name, so they animate every character on the rig. Unanimated joints stay at rest.
 - **Baking** The CPU bakes every joint at even times that meet the clip's own keys, at least 20 a second, and a pose interpolates two. `hz` sets one rate for every clip.
-- **Errors** `create` throws for a clip moving no joints or naming two, a skin past 256 joints, or children listed before parents.
+- **Errors** `create` throws for a clip whose channels match no joint of the skin or a duplicate joint name, a skin past 256 joints, or children listed before parents.
 
 </Rules>
 
@@ -134,13 +134,13 @@ figures.stop(seller, now, { layer: 'wave', fade: 0.5 });
 
 - **Blending** Layers replace the pose beneath inside their mask by their weight, in the order of `layers`; joints outside every mask keep the base exactly. A lean a clip makes above its mask is lost, so [`clips.lean`](#adapting-clips) folds KayKit's hip-led `Waving` onto the spine.
 - **Fades** `joints` defaults to every joint; unknown names, more than three layers or one named `base` throw. An idle layer fades in from the pose beneath and `stop` fades it out; an interrupted fade goes on from where it was. The base can't stop.
-- **Weights** `weigh` changes a weight continuously; `play` takes `weight` too, else it keeps the current one, starting at 1. Every method's last argument takes `layer`, the base by default.
+- **Weights** `weigh` changes a weight continuously; `play` takes `weight` too, else it keeps the current one, starting at 1. Playback methods take `layer` in their options argument, defaulting to `'base'`; `weigh` and `stop` require a named layer.
 
 </Rules>
 
 ## Adding a layer
 
-An **additive** layer adds how its clip moves away from its first key to whatever lies beneath, so breathing, a flinch or a recoil plays the same over a walk or a wave, as the [night market](/examples/night-market/)'s pair breathe. No second bake is needed: rotations, positions and scales apply their difference by the layer's weight. A clip played once keeps adding its last difference until you `stop` it.
+A layer with `add: true` is **additive**: it adds how its clip moves away from its first key to whatever lies beneath, so breathing, a flinch or a recoil plays the same over a walk or a wave, as the [night market](/examples/night-market/)'s pair breathe. No second bake is needed: rotations, positions and scales apply their difference by the layer's weight. A clip played once keeps adding its last difference until you `stop` it.
 
 ## Adapting clips
 
@@ -150,7 +150,7 @@ A clip is plain data, so these return new ones on the CPU, as the night market l
 
 - `shift(clip, by)` starts a looping clip `by` seconds in. `lean(clip, skin, top, { from })` keeps `top`'s subtree and turns `top` as the joints above it turn, from `from`'s first key or the rest pose.
 - `mirror(clip, opposite, { across })` moves each channel to its `opposite` joint, reflected across `'x'` by default, for mirror-image rigs.
-- `shift` and `lean` resample into linear keys, spaced as `create` bakes them unless you pass `hz`.
+- `shift` resamples every channel, and `lean` resamples `top`'s rotation, into linear keys, spaced as `create` bakes them unless you pass `hz`.
 
 ## Kernels driving poses
 
@@ -285,7 +285,7 @@ A depth pass needs only `poses.skinnedPosition(i, meshPool.positionAt(i), pose.$
 
 A clip whose keys no even spacing meets, as exporters leave after dropping the ones they can interpolate, bakes at 60 keys a second. That is twice the memory of one keyed at 30, so for a long clip pass `hz` or export every key.
 
-Each joint reads 2 keys for a clip, 4 for a crossfade or a line and 8 for a line fading from a line, again per playing layer, and one or two more when additive. Call `figures.destroy()` once no drawing uses the buffers.
+Each joint reads 2 keys for a clip, 4 for a crossfade or a line and 8 for a line fading from a line, again per playing layer, and twice as many when additive, to read the first key. Call `figures.destroy()` once no drawing uses the buffers.
 
 ## Limits
 

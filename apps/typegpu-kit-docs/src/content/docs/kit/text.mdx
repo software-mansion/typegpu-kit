@@ -142,7 +142,7 @@ Read both files with `readFileSync`, resolving package files with `new URL(impor
 
 <Module id="kit/fontBaker" was="bake" />
 
-`typegpu-kit-bake-font` runs on Node and requires `@pmndrs/glyph` 0.1 installed alongside it.
+`typegpu-kit-bake-font` runs on Node 24.2 or later and requires `@pmndrs/glyph` 0.1 installed alongside it.
 
 ```sh
 typegpu-kit-bake-font --input Inter-SemiBold.ttf --output public/fonts/inter --characters "…↓"
@@ -190,7 +190,7 @@ await document.fonts.load('600 48px "Noto Sans JP"', lines.join(''));
 const noto = text.font(root, text.bake(text.canvas('600 48px "Noto Sans JP"'), lines.join('')));
 ```
 
-Pass every character the text can show, since others are blank. A hundred characters block their thread for 0.1 to 0.3 seconds on a laptop, so bake behind a loading screen or in a worker. The atlas holds one distance rather than three, so corners look rounder on text several times larger than the `48px` it was drawn at; raise the size for a title.
+Pass every character the text can show, since others are blank. Baking a hundred characters blocks the thread briefly, so bake behind a loading screen or in a worker. The atlas holds one distance rather than three, so corners look rounder on text several times larger than the `48px` it was drawn at; raise the size for a title.
 
 Elsewhere, `bake` takes a `Drawer` of your own, which returns each character's advance and coverage, such as from Skia on React Native.
 
@@ -308,6 +308,6 @@ Text sets can share a font; destroy them before it.
 <Rules>
 
 - **Layout** Left-to-right text, one glyph per character, with advances and pair kerning. No ligatures, bidirectional text, shaped scripts such as Arabic and Indic, coloured emoji, ellipses, hyphenation, tabs or fallback fonts. On the web, use Glyph's layout engine beside it.
-- **Atlas bytes** The atlas is raw RGBA because react-native-webgpu 0.17.0's `createImageBitmap` premultiplies alpha, corrupting the fourth channel. Serve it compressed: Inter's is 617 KB, 191 KB gzipped. Label rows have no scale field; read one in a custom `place`, as the swelling "+1" does.
+- **Atlas bytes** The atlas is raw RGBA because React Native's `createImageBitmap` premultiplies alpha, corrupting the fourth channel. Serve it compressed: Inter's is 617 KB, 193 KB gzipped. Label rows have no scale field; read one in a custom `place`, as the swelling "+1" does.
 
 </Rules>

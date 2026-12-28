@@ -120,7 +120,8 @@ export interface Ao extends Disposable {
   initAsync(compile?: pipelines.Compile): Promise<void>;
   /**
    * Records the trace and the denoise after the pass that draws `depth`, before the passes that
-   * shade. Optional timer writes measure both passes. When disabled, it writes no timestamps.
+   * shade. Optional timer writes measure both passes. While disabled, an empty compute pass still
+   * writes the timer's timestamps.
    */
   record(target: Frame | TgpuCommandEncoder, options?: profiler.Timed): void;
   /** Forgets the last frames on the next `record`, for example after a camera cut. */

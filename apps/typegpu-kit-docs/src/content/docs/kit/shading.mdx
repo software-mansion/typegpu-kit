@@ -26,13 +26,13 @@ const brick = (world: d.v3f, normal: d.v3f) => {
 
 `shade` calls five functions, which the `shading` options of `lighting.create` replace:
 
-| Slot                  | Called                             | Type                      | Its arguments                           | Default               |
-| --------------------- | ---------------------------------- | ------------------------- | --------------------------------------- | --------------------- |
-| `shading.reflect`     | For the sun and each point light   | `shading.ReflectHook`     | `material, point, direction, radiance`  | `shading.pbr`         |
-| `shading.ambient`     | Once, for the light from elsewhere | `shading.AmbientHook`     | `material, point`                       | `shading.hemisphere`  |
-| `shading.fog`         | Last, for the air before the eye   | `shading.FogHook`         | `point`                                 | `shading.heightFog`   |
-| `shading.sunShadow`   | Once, for how much sun reaches     | `shading.SunShadowHook`   | `point`                                 | `shading.sunShadowed` |
-| `shading.attenuation` | For each point light in range      | `shading.AttenuationHook` | `point, toLight, distance, range, slot` | `shading.reaching`    |
+| Slot                  | Called                                   | Type                      | Its arguments                           | Default               |
+| --------------------- | ---------------------------------------- | ------------------------- | --------------------------------------- | --------------------- |
+| `shading.reflect`     | For the sun and each point or spot light | `shading.ReflectHook`     | `material, point, direction, radiance`  | `shading.pbr`         |
+| `shading.ambient`     | Once, for the light from elsewhere       | `shading.AmbientHook`     | `material, point`                       | `shading.hemisphere`  |
+| `shading.fog`         | Last, for the air before the eye         | `shading.FogHook`         | `point`                                 | `shading.heightFog`   |
+| `shading.sunShadow`   | Once, for how much sun reaches           | `shading.SunShadowHook`   | `point`                                 | `shading.sunShadowed` |
+| `shading.attenuation` | For each point or spot light in range    | `shading.AttenuationHook` | `point, toLight, distance, range, slot` | `shading.reaching`    |
 
 <Rules>
 
@@ -71,7 +71,7 @@ const light = lighting.create(root, {
 
 - **Fog** `shading.fogIn(colorOf)` gives the height fog a colour in each direction from the eye, such as your sky's, so what is far melts into it. `shading.haze(point)`, 0 to 1, is how much that fog hides the point, for a hook of your own. `shading.settings()` reads `light.settings` without new pipelines.
 - **Matte shading** `shading.lambert` drops highlights for phones and flat art, tinting all reflection, metals included. `shading.unfogged`, `direct`, `sun` and `towardsSun` are the parts of shade, to combine differently.
-- **Ambient light** `shading.surrounded(material, point, irradiance, reflection)` combines diffuse and reflected light, occluding only the reflection ([lightmaps](/recipes/light-from-textures/#lightmaps)), from `shading.reflectionOf(point, roughness)`, `shading.reflectance` and `shading.specularOcclusion`.
+- **Ambient light** `shading.surrounded(material, point, irradiance, reflection)` combines diffuse and reflected light, occluding only the reflection ([lightmaps](/recipes/light-from-textures/#lightmaps)) with `shading.reflectance` and `shading.specularOcclusion`. Sample `reflection` along `shading.reflectionOf(point, roughness)`.
 
 </Rules>
 
@@ -104,7 +104,7 @@ const pane = (world: d.v3f, normal: d.v3f) => {
 };
 ```
 
-`opacity`, also `w`, scales diffuse, emission and fog, adding reflection whole, so a metal only fades its fog. [Instances](/kit/instances/#glass) with `blend: 'clear'` shade through it; it approximates intermediate metallic values.
+`opacity`, also `w`, scales diffuse light, emission and the light the fog adds, keeping reflection whole, so a metal only fades the fog's added light. [Instances](/kit/instances/#glass) with `blend: 'clear'` shade through it; it approximates intermediate metallic values.
 
 Glass that bends or blurs what is behind it needs that picture as a texture. Record the opaque scene, blur a copy with [`mipmaps`](/kit/images/#mipmaps), then draw the glass over it with `record(frame, { clear: false })` and a shade of its own, which reads the copy where the bent ray leaves the glass:
 
@@ -143,4 +143,4 @@ The pass that draws it takes `shared: [behind]`. Two such surfaces don't show in
 
 ## Deferred shading
 
-`shading.octEncode` and `shading.octDecode` pack a normal in two channels, and `shading.ggx(nh, alpha2)` gives the GGX distribution.
+`shading.octEncode` and `shading.octDecode` pack a normal in two channels, and `shading.ggx(nh, alpha2)` gives the GGX distribution times π.

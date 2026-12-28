@@ -47,7 +47,7 @@ pnpm add -D vite unplugin-typegpu typescript@npm:tsover@6.0.2 @webgpu/types
 
 tsover, TypeGPU's fork of TypeScript, is optional. It type-checks vector operators such as `a * b` in your `'use gpu'` functions. With plain TypeScript, write them as functions, such as `std.mul(a, b)`. The web entries need neither tsover nor React.
 
-[Setting up a project](https://docs.swmansion.com/typegpu-kit/setup/#setting-up-a-project) covers the bundler plugin and React Native. Upgrading from 0.2? See [Migrating to 0.3](https://docs.swmansion.com/typegpu-kit/migrating-to-0-3/).
+[Setting up a project](https://docs.swmansion.com/typegpu-kit/setup/#setting-up-a-project) covers the bundler plugin and React Native. Upgrading from 0.2 or 0.1? See [Migrating to 0.3](https://docs.swmansion.com/typegpu-kit/migrating-to-0-3/).
 
 ## Entries
 
@@ -65,7 +65,7 @@ tsover, TypeGPU's fork of TypeScript, is optional. It type-checks vector operato
 | `@typegpu/kit/fontBaker` | The font baker, also the `typegpu-kit-bake-font` command. |
 | `@typegpu/kit/fonts/*` | Inter Display SemiBold, baked for `text`. |
 
-Required peers are `typegpu`, `@typegpu/noise` and `@typegpu/color`. Optional peers belong to single entries: React Native hosts need `react-native`, `react-native-webgpu` and `react-native-worklets`, `useScene` needs `react`, the font baker `@pmndrs/glyph`, Dawn scripts `webgpu`, and Dawn tests `webgpu` and `vitest`.
+Required peers are `typegpu`, `@typegpu/noise` and `@typegpu/color`. Optional peers belong to single entries: React Native hosts need `react-native`, `react-native-webgpu` and `react-native-worklets`, `useScene` and `GpuDebugPanel` need `react`, the font baker `@pmndrs/glyph`, Dawn scripts `webgpu`, Dawn tests `webgpu` and `vitest`, and `@typegpu/kit/testing/warnings` needs `vitest`.
 
 ## Coding agents
 

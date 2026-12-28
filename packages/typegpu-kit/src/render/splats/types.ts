@@ -97,7 +97,7 @@ export const defaults: d.Infer<typeof Settings> = /* @__PURE__ */ Object.freeze(
 export const Chunk = /* @__PURE__ */ d.struct({
   /** LOD level of this splat's chunk (`0` is the finest). */
   level: d.u32,
-  /** Arrival fade in `(0, 1]` as a newly streamed refinement eases in. */
+  /** Level-transition fade in `(0, 1]` as a streamed refinement eases in or out. */
   shown: d.f32,
 });
 

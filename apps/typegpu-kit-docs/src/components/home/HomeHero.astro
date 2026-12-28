@@ -65,11 +65,22 @@ const CREATE = Object.fromEntries(MANAGERS.map((manager) => [manager.name, `${ma
           </div>
         )
       }
-      <pre class="install"><code id="home-install">{`${CREATE.pnpm} ${KIT}`}</code></pre>
+      <div class="install">
+        <pre><code id="home-install">{`${CREATE.npm} ${KIT}`}</code></pre>
+        <button class="copy" type="button">copy</button>
+      </div>
       {/* Says it with the package manager the reader picked in an install block, on any page. */}
       <script is:inline define:vars={{ key: MANAGER_KEY, create: CREATE, kit: KIT }}>
         const chosen = create[localStorage.getItem(key) ?? ''];
         if (chosen) document.getElementById('home-install').textContent = `${chosen} ${kit}`;
+      </script>
+      <script>
+        const button = document.querySelector<HTMLButtonElement>('.install .copy')!;
+        button.addEventListener('click', async () => {
+          await navigator.clipboard.writeText(document.getElementById('home-install')!.textContent);
+          button.textContent = 'copied';
+          setTimeout(() => (button.textContent = 'copy'), 1200);
+        });
       </script>
       <p class="hint">The kit draws the frame on the right. Scroll to see it built.</p>
     </div>
@@ -243,12 +254,39 @@ const CREATE = Object.fromEntries(MANAGERS.map((manager) => [manager.name, `${ma
 
   /* Under the buttons, quiet beside them */
   .install {
+    display: flex;
+    gap: var(--s-2);
+    align-items: center;
     width: max-content;
     max-width: 100%;
     margin: var(--s-4) 0 0;
-    overflow-x: auto;
     color: var(--muted);
     font: 13px/1.5 var(--font-mono);
+  }
+
+  .install pre {
+    margin: 0;
+    overflow-x: auto;
+    font: inherit;
+  }
+
+  .copy {
+    padding: 0 6px;
+    border: 1px solid var(--rule-strong);
+    border-radius: 2px;
+    background: none;
+    color: var(--muted);
+    font: 400 11px/18px var(--font-mono);
+    cursor: pointer;
+    transition:
+      border-color 0.15s,
+      color 0.15s;
+  }
+
+  .copy:hover,
+  .copy:focus-visible {
+    border-color: var(--rule-control);
+    color: var(--accent-high);
   }
 
   .actions {

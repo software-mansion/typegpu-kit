@@ -48,10 +48,11 @@ export interface OwnOptions {
 export interface Owned<T> extends Disposable {
   /**
    * Runs `fn` with the value on its runtime, after earlier sent calls. Any runtime can call it, so
-   * a gesture on the UI runtime can control a scene on a worker. Worklets copies `args` and caches
-   * objects by identity. If you change an object in place and send it again, the runtime receives
-   * the first copy. Send a new object after a change. If `fn` returns a promise, a rejection
-   * goes to `onError`.
+   * a gesture on the UI runtime can control a scene on a worker. Called from the value's own
+   * runtime, it runs in a microtask in place without copying arguments. Across runtimes, worklets
+   * copies `args` and caches objects by identity. If you change an object in place and send it
+   * again, the runtime receives the first copy. Send a new object after a change. If `fn` returns
+   * a promise, a rejection goes to `onError`.
    */
   send<Args extends unknown[]>(fn: (value: T, ...args: Args) => void, ...args: Args): void;
   /**
@@ -191,8 +192,8 @@ export interface CanvasOptions {
 
 /**
  * Configures `web.host` and the React Native `host` beyond their canvas options. On React Native,
- * these functions run on the scene runtime and must be worklets when the scene runs off the JS
- * thread.
+ * `schedule`, `maxRate`, `onFrame` and `attach` run on the scene runtime and must be worklets off
+ * the JS thread; `onError` may be a plain function or a worklet.
  */
 export interface HostOptions<
   S extends Scene,

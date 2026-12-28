@@ -163,9 +163,9 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
    // @filename: ../../packages/typegpu-kit-examples/src/slime-mould/agents-tutorial-1.ts
    import { randf } from '@typegpu/noise';
    import { d, std, tgpu, type TgpuRoot } from 'typegpu';
-   const WORKGROUP = 64;
    declare const root: TgpuRoot, size: number, capacity: number;
    // ---cut---
+   const WORKGROUP = 64;
    /** Initial agent count and fraction of blob cells occupied. */
    const SEED = 16384;
    const FILL = 0.2;
@@ -342,7 +342,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
 
    The texture has a `reading` view to sample and a `writing` view to store a cell. `take` runs one thread per cell in 16 × 16 workgroups. `createTrail` returns `size`, `deposit`, `at` and `spread(pass)`, which dispatches `Math.ceil(2048 / 16)` groups each way.
 
-   Pass the trail to `createAgents`, add `deposit: d.f32` to `Physarum`, and end `move` with a drop:
+   Pass the trail to `createAgents` in place of `size`, add `deposit: d.f32` to `Physarum` (0.5 in `agents.set`), and end `move` with a drop:
 
    ```ts
    trail.deposit(d.vec2i(agent.position), physarum.$.deposit);
@@ -551,8 +551,10 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
    const physarum = root.createUniform(d.struct({ alive: d.u32 }));
    declare const cellOf: (position: d.v2f) => number, toward: (angle: number) => d.v2f;
    declare const enter: (position: d.v2f) => boolean;
-   const [ROOM, CROWD, THINNING] = [5, 30, 0.05];
    // ---cut---
+   const ROOM = 5;
+   const CROWD = 30;
+   const THINNING = 0.05;
    const taken = root.createMutable(d.arrayOf(d.atomic(d.u32), size * size));
 
    
@@ -598,7 +600,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
 
    <Deep title="Wiring taken, grow and clear">
 
-   `enter(position)` increments the cell at `position`. Call it in `scatter` for each awake agent, clear `taken.buffer` before scattering, and update both cells when `move` crosses a cell boundary. A sleeper reuses its heading as a seed to try a new parent each step.
+   `cellOf(position)` gives the index of the cell a position is in, `cell.y * size + cell.x`. `enter(position)` increments the cell at `position`. Call it in `scatter` for each awake agent, clear `taken.buffer` before scattering, and update both cells when `move` crosses a cell boundary. A sleeper reuses its heading as a seed to try a new parent each step.
 
    `alive` in `Physarum` caps how many may wake. `grow(seconds, doubling)` doubles it from 16 384 every `doubling` seconds up to `count`. Call `agents.grow(sim.time, 2)` beside the time write.
 
@@ -887,7 +889,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
    final.record(frame, surface.view(frame));
    ```
 
-   `final.record` opens, draws and ends its own pass on the canvas. On resize, `screen.fit()` rebuilds the target and returns `true`. `root.compile()` compiles every pipeline before the first frame. A `glow` slider patches `final.settings` with `glowIntensity: 0.2 * values.glow`.
+   `final.record` opens, draws and ends its own pass on the canvas. Targets follow the surface's size on their own, and `screen.fit()` returns `true` when it changed, which is when `world` needs the new size. `root.compile()` compiles every pipeline before the first frame. A `glow` slider patches `final.settings` with `glowIntensity: 0.2 * values.glow`.
 
    <Hidden card="slime-mould">
      <ExampleFigure

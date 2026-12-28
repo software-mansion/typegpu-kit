@@ -50,7 +50,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
 
     </Deep>
 
-    Each frame eases the camera, fits the targets to the canvas, records the scene pass and draws the final pass onto the canvas. [`root.compile`](/kit/pipelines/#scope) compiles both passes before the first frame, and `view` is returned so `index.ts` can turn the camera.
+    Each frame eases the camera, records the scene pass and draws the final pass onto the canvas. [`root.compile`](/kit/pipelines/#scope) compiles both passes before the first frame, and `view` is returned so `index.ts` can turn the camera.
 
     ```ts twoslash title="scene.ts"
     // @filename: ../../packages/typegpu-kit-examples/src/dominoes/scene-tutorial-1.ts
@@ -533,11 +533,13 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
     import { Domino } from './dominoes.ts';
     declare const domino: import('@typegpu/kit').table.Table<typeof Domino>['gpu'];
     import { STEP } from './topple.ts';
-    declare const GRAVITY: number, TIP: number, WORKGROUP: number;
+    declare const GRAVITY: number, TIP: number;
     declare const leanLimit: (next: number) => number;
     const Motion = d.struct({ angle: d.f32, spin: d.f32, hit: d.f32 });
     declare const motion: TgpuMutable<d.WgslArray<typeof Motion>>;
     // ---cut---
+    const WORKGROUP = 64;
+
     const fall = tgpu.computeFn({
       workgroupSize: [WORKGROUP],
       in: { gid: d.builtin.globalInvocationId },
@@ -975,18 +977,17 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
 
     ```ts twoslash title="scene.ts"
     // @filename: ../../packages/typegpu-kit-examples/src/dominoes/scene-tutorial-7.ts
-    import type { FixedStep, Frame, OrbitCamera } from '@typegpu/kit';
+    import type { FixedStep, Frame } from '@typegpu/kit';
     import type { Lighting } from '@typegpu/kit';
     import type { TgpuComputePass, TgpuRoot } from 'typegpu';
     import { puff, STEP } from './topple.ts';
-    declare const root: TgpuRoot, view: OrbitCamera, sim: FixedStep, light: Lighting;
+    declare const root: TgpuRoot, sim: FixedStep, light: Lighting;
     declare const frame: Frame, compute: TgpuComputePass, steps: number;
     // ---cut---
     import { particles } from '@typegpu/kit';
     import { tgpu } from 'typegpu';
 
     const dust = particles.create(root, {
-      camera: view,
       capacity: 2048,
       step: STEP,
       blend: 'over',
@@ -1079,7 +1080,7 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
     // ---cut-end---
     ```
 
-    The `ghost` coroutine in `scene.ts` plays the run by itself: after a second it projects the first domino with `view.projectAt` and taps there, and once the count holds for 2.5 seconds it calls `rise()`, clears the counter and repeats while the camera circles. A press on the canvas stops it.
+    The `ghost` coroutine in `scene.ts` plays the run by itself: after a second it projects the first domino with `view.projectAt` and taps there, and once the count holds for 2.5 seconds it calls `rise()`, clears the counter and repeats while the camera drifts back and forth. A press on the canvas stops it.
 
     The scene exposes `settings.values` (`{ share: 1, sun: 24, auto: true }`), `settings.write(key)`, which moves the sun or rebuilds the layout, and `settings.actions.reset`. `pointing.press` sets `values.auto = false`. Lowering `share` trims the spirals first. The instance set has full capacity, so changing it allocates nothing.
 

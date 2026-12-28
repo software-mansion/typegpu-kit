@@ -451,8 +451,9 @@ Work in the project from [Getting started](/getting-started/#host-a-scene), with
      vertex,
      fragment,
      targets: { format, blend: pipelines.blend.add },
+     primitive: { topology: 'triangle-strip' },
      // ---cut-end---
-     // ...the same pass as before
+     // ...the same options as before
    });
    ```
 

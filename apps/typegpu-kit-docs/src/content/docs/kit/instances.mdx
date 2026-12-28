@@ -416,11 +416,11 @@ The [GPU debug panel](/kit/gpu-debug/) names pipelines by kind, with qualifiers 
 
 #### Memory
 
-| What    |                                                                                                            |
-| ------- | ---------------------------------------------------------------------------------------------------------- |
-| a row   | 80 bytes plus kind fields, or 48 bytes per part with `transform: 'device'`, plus 4 bytes in the live list. |
-| culling | Per pass and layer, 8 bytes per row of capacity and level of detail, and 5 KB of draw arguments.           |
-| history | Twice the row bytes again, for last frame's rows and the frame's uploads.                                  |
+| What    |                                                                                                                                |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| a row   | 80 bytes plus kind fields, or 48 bytes per part with `transform: 'device'`, plus 4 bytes in the live list.                     |
+| culling | Per pass and layer, 4 bytes per row of capacity and level of detail, the sums that pack them and 5 KB of draw arguments.       |
+| history | The row bytes again for last frame's host rows, and twice the device part for last frame's device rows and their staging copy. |
 
 #### Errors
 
@@ -441,7 +441,7 @@ The [GPU debug panel](/kit/gpu-debug/) names pipelines by kind, with qualifiers 
 
 <Rules>
 
-- **Pipelines** Two sets of one kind with the same renderer options compile a pipeline pair each. Renderers compile a pipeline per combination of `doubleSided`, `masked` and `textured` among all the pool's models, drawn by the set or not. A model added later with a new combination compiles on its first draw.
+- **Pipelines** Two sets of one kind with the same renderer options compile a pipeline pair each. Renderers compile a pipeline per combination of `doubleSided`, `masked`, `textured`, vertex colours, LOD fades and `surface` among the pool's models (skipping uninstanced `surface` models during warmup). A model added later with a new combination compiles on its first draw.
 - **Blending** An `alpha: 'blend'` material draws opaque; blending is the renderer's `blend` option. A render bundle draws the instances there were when it was recorded, so record it again when some are added or a model's `ready` resolves.
 - **Shading** Back-face lighting uses the interpolated normal, so a front face near an edge can get back lighting. With a prepass, only the prepass tests mesh masks for colour.
 - **Mirroring** A negative scale turns a model's triangles over, so give the model `doubleSided` materials, or it shows its inside. Impostor cards, and models mirrored in a glTF file, draw right as they are.

@@ -119,7 +119,7 @@ A photographed sun baked into nine harmonics rings and casts no shadow. `environ
 
 - **One pass** A bake can't be split across frames, so re-bake a moving sky at a capped rate.
 - **Distance** Reflections are infinitely far: they don't move with a surface or show the scene.
-- **One per pipeline** Two environments in one frame need two sets of pipelines.
+- **One per pipeline** Two environments filled through a lighting or `inject()` need two sets of pipelines. A shader of your own can mix two through each instance's `reflection` and `irradiance`.
 - **Memory** Each environment holds two cubes of 8 bytes a texel with mips: about 8 MB at size 256, four times per doubling, so 537 MB at 2048.
 - **Small cubes** Below size 256, the reflection cube has fewer than six roughness levels, so the roughest keeps 8 texels a side.
 

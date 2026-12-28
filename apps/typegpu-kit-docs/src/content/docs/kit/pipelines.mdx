@@ -47,9 +47,9 @@ await Promise.all([
 
 <Rules>
 
-- **The list** `compile([field, final])` calls `initAsync()` on a copy of the list, TypeGPU pipelines, passes or modules, and resolves when all compile.
+- **The list** `compile([field, final])` calls `initAsync()` on a copy of the list, TypeGPU pipelines, passes or modules, and resolves when all compile. Items start in list order, so put the pipelines that take longest first.
 - **Budget** Starting a compile resolves WGSL on the main thread; `budget`, 8 ms by default, bounds how long `compile` starts them, at least one, before yielding. More budget makes frames late without compiling faster.
-- **In flight** `maxInFlight` caps concurrent pipelines. A composite `Warmable` takes the scoped `Compile` as `initAsync(compile = pipelines.compile)` and passes it to nested warmups, even after an `await`. `sorter`, a grid's `radix` binning and first-use pipelines fall outside the cap.
+- **In flight** `maxInFlight` caps concurrent pipelines. A composite `Warmable` takes the scoped `Compile` as `initAsync(compile = pipelines.compile)` and passes it to nested warmups, even after an `await`. Pipelines compiled on first use fall outside the cap.
 - **Progress** `onProgress(fraction)` runs per finished item; if it throws, `compile` stops calling it and adds its error to the rejection.
 - **Failures** reject after every item finishes, several as an `AggregateError`. A missing `inject()` names the fill, and a stage over its limit [lists its bindings](#bindings-per-stage).
 - **Before recording** TypeGPU throws while a pipeline's `initAsync` is pending, so return from the recorder until the promise settles, or wait in a [coroutine](/kit/coroutines/) with `yield* coroutines.until(compiled)`.
@@ -90,7 +90,7 @@ level.destroy();
 
 <Rules>
 
-- **Compiling** `compile(options)` takes the options of `pipelines.compile` and covers passes, what drawings build for them and scopes made inside, also what is made while it runs. Call it again after making more. Make a pipeline few readers need after it, and it waits.
+- **Compiling** `compile(options)` takes the options of `pipelines.compile` and covers passes, what drawings build for them and scopes made inside, also what is made while it runs. Call it again after making more. Make a rarely used pipeline after `compile()`, and it compiles only on first use.
 - **Freeing** `destroy()` frees the last first and keeps the root and device. Making a buffer, texture or query set from the scope then throws, so check `destroyed` after an await that may outlive it.
 - **Uploading** `flush()` uploads what the CPU wrote to the scope's [tables](/kit/table/#uploading-changes), except those with `history` or `upload: 'manual'`. A loop made from the scope calls it before each submit.
 - **Other things** `add(item)` takes a function or anything with `destroy()`, such as a listener's cleanup, a drawing's removal from an outer pass or what another root made, and frees it at once in an ended scope.
@@ -153,4 +153,4 @@ root.createRenderPipeline({ vertex, fragment, targets: { format, blend: pipeline
 ## Limits
 
 - The budget covers only compile starts; use less at 120 Hz. Progress counts items, so pass a module's pipelines singly to count each.
-- Started compiles can't be cancelled, so an early typo surfaces after the slowest compile. Nothing warms pipelines the first frames don't use, and only pipelines compiled through `compile` fail with the binding list.
+- Started compiles can't be cancelled, so an early typo surfaces after the slowest compile. Warm-up covers only pipelines already created when `compile` runs, and only pipelines compiled through `compile` fail with the binding list.

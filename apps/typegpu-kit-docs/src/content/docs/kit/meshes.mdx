@@ -46,7 +46,7 @@ Each shape is centred at the origin. Each vertex is a `meshes.Vertex` with `posi
 | `plane()`      | `width`, `depth` default to 1, in xz with normal +y                       | `widthSegments`, `depthSegments` default to 1                   |
 | `sphere()`     | `radius` defaults to 0.5                                                  | `segments` around default to 32, `rings` default to 16          |
 | `cylinder()`   | `radius` defaults to 0.5, `height` defaults to 1, `caps` defaults to true | `radialSegments` default to 32, `heightSegments` default to 1   |
-| `torus()`      | `radius` defaults to 0.35, `tube` defaults to 0.15                        | `ringSegments` default to 48, `tubeSegments` default to 24      |
+| `torus()`      | `radius` defaults to 0.35, `tube` defaults to 0.15, in xz around +y       | `ringSegments` default to 48, `tubeSegments` default to 24      |
 | `icosphere()`  | `radius` defaults to 0.5                                                  | `segments` along each of its 20 triangles' edges default to 4   |
 | `capsule()`    | `radius` defaults to 0.25, `height` of the middle defaults to 0.5         | `segments` along each patch's edges default to 4                |
 | `roundedBox()` | `width`, `height`, `depth` default to 1, `radius` defaults to 0.1         | `segments` along each patch's edges default to 4                |
@@ -70,7 +70,7 @@ const mushroom = meshes.concat(
 );
 ```
 
-`meshes.transform(shape, matrix)` applies a `d.m4x4f`, normals included, and keeps winding when mirroring. `meshes.concat(a, b, ...)` joins shapes of one schema and topology into an indexed geometry. `meshes.map(shape, schema, fn)` converts each vertex to `schema`, and `meshes.attach(shape, struct, fn)` adds the fields `fn` returns.
+`meshes.transform(shape, matrix)` applies a `d.m4x4f`, normals included, and keeps winding when mirroring. `meshes.concat(a, b, ...)` joins shapes of one schema and topology into an indexed geometry. Every part joins one shader, so for a model of many parts, add them to a pool and join them with [`pool.group`](#mesh-pool) instead. `meshes.map(shape, schema, fn)` converts each vertex to `schema`, and `meshes.attach(shape, struct, fn)` adds the fields `fn` returns.
 
 ## Mesh pool
 
@@ -237,7 +237,7 @@ For a pixel to read it, return it from [`carry`](/kit/instances/#carried-from-ea
 
 #### Decoding off the main thread
 
-Images decode with `createImageBitmap`, which some runtimes lack. Radiance HDR files, with the MIME type `images.HDR`, decode in the kit on any thread. Encoded images without a decoder make `add` throw.
+Images decode with `createImageBitmap`, which some runtimes lack. Radiance HDR files, with the MIME type `images.HDR`, decode in the kit on any thread. Encoded images without a decoder reject `ready`.
 
 - **React Native** installs `createImageBitmap` on the JS thread only and ignores `colorSpaceConversion: 'none'`, so images with colour profiles may decode differently than on the web.
 - **Worklets**, including [hosted scenes](/kit/native/#hosting-a-scene), lack it. Decode on the JS thread with [`images.decodeBitmap`](/kit/images/#on-react-native) and pass the model in the scene's options, as below, or supply `decode` returning `{ width, height, pixels }`: four unpremultiplied bytes per pixel, rows from the top, as a Skia decoder can.
@@ -374,20 +374,20 @@ The [open roads](/examples/open-roads/) town draws its pool this way.
 
 A bake throws given both `encoder` and `pass`, or a buffer too small for its counts. `concat` throws for differing schemas or topologies, `attach` for a field the vertex has.
 
-| Message                                                               | Thrown by                                                                                |
-| --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `A mesh pool holds 256 meshes at most.`                               | `add`, past the 256th mesh                                                               |
-| `The models of a mesh pool draw 256 parts at most, over every level.` | `add`, `group` and `lod`                                                                 |
-| `A model has 4 levels of detail at most.`                             | `lod`                                                                                    |
-| `A pipeline reads this mesh pool, which is empty. …`                  | compiling a pipeline of yours, or `pool.indices`, before `add`                           |
-| `A pipeline already reads this mesh pool, which has …`                | `add` after the first pipeline compiled, without `room`                                  |
-| `A pipeline already reads this mesh pool, which holds no …`           | `add` after the first pipeline compiled, for the pool's first joints, `uvs1` or `colors` |
-| `A mesh pool holds triangle lists, got line-list.`                    | `add`, for a shape of another topology                                                   |
-| `Mesh 2 of the model has …`                                           | `add`, for a model whose arrays don't agree, naming the count that is off                |
-| ``This platform lacks `createImageBitmap`. …``                        | `add`, for a model with encoded images on a runtime without it, given no `decode`        |
-| `The mesh pool was destroyed before its images were …`                | `ready`, rejected                                                                        |
-| ``The mesh pool has no model with joints for `skinned` to move.``     | a pipeline that calls `poses.skinned`, compiled before the pool held a model with joints |
-| `The pipeline is missing a fill for the mesh pool's vertices. …`      | a pipeline that calls `vertexAt` without `root.pipe(pool.inject())`                      |
+| Message                                                               | Thrown by                                                                                 |
+| --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `A mesh pool holds 256 meshes at most.`                               | `add`, past the 256th mesh                                                                |
+| `The models of a mesh pool draw 256 parts at most, over every level.` | `add`, `group` and `lod`                                                                  |
+| `A model has 4 levels of detail at most.`                             | `lod`                                                                                     |
+| `A pipeline reads this mesh pool, which is empty. …`                  | compiling a pipeline of yours, or `pool.indices`, before `add`                            |
+| `A pipeline already reads this mesh pool, which has …`                | `add` after the first pipeline compiled, without `room`                                   |
+| `A pipeline already reads this mesh pool, which holds no …`           | `add` after the first pipeline compiled, for the pool's first joints, `uvs1` or `colors`  |
+| `A mesh pool holds triangle lists, got line-list.`                    | `add`, for a shape of another topology                                                    |
+| `Mesh 2 of the model has …`                                           | `add`, for a model whose arrays don't agree, naming the count that is off                 |
+| ``This runtime lacks `createImageBitmap`. …``                         | `ready`, rejected for a model with encoded images on a runtime without it and no `decode` |
+| `The mesh pool was destroyed before its images were …`                | `ready`, rejected                                                                         |
+| ``The mesh pool has no model with joints for `skinned` to move.``     | a pipeline that calls `poses.skinned`, compiled before the pool held a model with joints  |
+| `The pipeline is missing a fill for the mesh pool's vertices. …`      | a pipeline that calls `vertexAt` without `root.pipe(pool.inject())`                       |
 
 </Deep>
 

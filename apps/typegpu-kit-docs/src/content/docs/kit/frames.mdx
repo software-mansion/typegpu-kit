@@ -134,7 +134,7 @@ function frame(frame: LoopFrame) {
 <Rules>
 
 - **Per-step values** A step reads a value you can't supply otherwise, such as a library kernel's own uniform.
-- **Library submits** A library call that submits its own work, such as a mesh pool's `add` without an encoder, runs before your pending commands; submit first, or pass the encoder.
+- **Library submits** A library call that submits its own work, such as `images.create` generating mips, runs before your pending commands; submit first so earlier passes finish ahead of it.
 - **Risky commands** An invalid command voids its whole buffer, while earlier submits still run.
 - **An early start** Submitting the simulation before recording draws lets the GPU start sooner.
 

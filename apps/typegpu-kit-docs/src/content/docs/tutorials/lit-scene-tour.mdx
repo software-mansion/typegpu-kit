@@ -70,10 +70,10 @@ The box and the slab share a shape, stored once in a [`meshPool`](/kit/meshes/#m
   scene="lit"
   from="return {"
   to="return {"
-  says="Each frame updates the camera, fits the targets, uploads changed rows, then records the shadow and the scene."
+  says="Each frame updates the camera, then records the shadow and the scene."
 >
 
-`frame` runs for every picture in the order you write: move the camera, fit the targets, upload changed rows, draw the shadow, then the scene that reads it. No module hides that order, so a pass of your own goes anywhere. The host [frees what the scene made](/concepts/modules/#freeing-what-a-scene-made) from its `root`.
+`frame` runs for every picture in the order you write: move the camera, draw the shadow, then the scene that reads it. Targets follow the surface size on their own, and the pass uploads changed rows before drawing. No module hides that order, so a pass of your own goes anywhere. The host [frees what the scene made](/concepts/modules/#freeing-what-a-scene-made) from its `root`.
 
 **Check** What if you swapped the last two calls of `frame`? The scene would read the shadow from the frame before.
 

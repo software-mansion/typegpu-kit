@@ -638,9 +638,10 @@ export const unfogged = (material: Material, point: Point) => {
 };
 
 /**
- * Computes the final surface colour. It combines ambient light, shadowed sunlight, live point
- * lights and emission, then applies fog. Every channel stays at or below 65 504, the largest half
- * float. Create the pipeline from `root.pipe(light.inject())` after injecting the kit camera.
+ * Computes the final surface colour. It combines ambient light (dimmed by any shared occlusion),
+ * shadowed sunlight, any `lights` given to the lighting and emission, then applies fog. Every
+ * channel stays at or below 65 504, the largest half float. Create the pipeline from
+ * `root.pipe(light.inject())` after injecting the kit camera.
  */
 export const shade = (material: Material, point: Point) => {
   'use gpu';
