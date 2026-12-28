@@ -362,7 +362,9 @@ export function camera(runtime: Runtime): CameraSource {
   });
   const destroy = () => {
     'worklet';
-    scheduleOnRuntimeWithId(runtimeId, stopCamera, held);
+    // Scheduling on the runtime it is on would stop a copy
+    if (held.isHost) stopCamera(held);
+    else scheduleOnRuntimeWithId(runtimeId, stopCamera, held);
   };
 
   return {
