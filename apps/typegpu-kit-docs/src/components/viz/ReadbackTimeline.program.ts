@@ -114,7 +114,7 @@ export function createProgram({ latency = 3, slots = 3, hz = 30 }: Options = {})
       );
     }
 
-    scheduler.run(frame);
+    scheduler.run(frame.dt);
     column.latest = probe.latestFrame;
     column.value = probe.latest;
     if (columns.length > KEPT) columns.shift();

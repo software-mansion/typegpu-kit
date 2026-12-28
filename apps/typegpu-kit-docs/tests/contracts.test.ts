@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
+import { cardMarkdown } from '../src/contracts/card.ts';
 import { moduleContract, type Factory } from '../src/contracts/contract.ts';
 import { extractContracts, repo } from '../src/contracts/extract.ts';
 
@@ -109,6 +110,67 @@ describe('module contracts', () => {
         }),
       );
     expect(unsaid).toEqual([]);
+  });
+
+  it('pin each options type of more than ten fields, so that none grows unseen', () => {
+    const long = contracts.flatMap((each) =>
+      each.options
+        .filter(({ fields }) => fields.length > 10)
+        .map(({ name, fields }) => [`${each.namespace}.${name}`, fields.length]),
+    );
+
+    expect(
+      Object.fromEntries(long),
+      'Before adding a field, see if a function or pass of the caller can do it',
+    ).toMatchInlineSnapshot(`
+      {
+        "cameras.OrbitOptions": 14,
+        "finish.Options": 13,
+        "host.HostOptions": 21,
+        "lighting.ShadowOptions": 15,
+        "lines.Options": 16,
+        "particles.Options": 15,
+        "passes.DrawingOptions": 15,
+        "passes.Plan": 13,
+        "react.UseSceneOptions": 14,
+        "taa.Options": 13,
+        "trails.Options": 13,
+        "web.HostOptions": 18,
+      }
+    `);
+  });
+
+  it('give every factory, and every exported type that a card names', () => {
+    const given = new Map(
+      contracts.map((each) => [
+        each,
+        new Set(
+          [each.options, each.structs, each.handles, each.named].flat().map(({ name }) => name),
+        ),
+      ]),
+    );
+    const missing = contracts.flatMap((contract) => {
+      const card = cardMarkdown(contract, contracts, '');
+      const code = card
+        .split('```')
+        .at(-2)!
+        .replace(/\/\/.*$/gm, '');
+      const calls = contract.factories.filter(({ name }) => !code.includes(`${name}(`));
+      const types = [...code.matchAll(/(?<![\w.'"])(?:(\w+)\.)?([A-Z]\w*)/g)].filter(
+        ([, space, name = '']) => {
+          const from = contracts.filter((each) => (space ? each.namespace === space : true));
+          return (
+            from.some((each) => each.types.includes(name)) &&
+            !from.some((each) => given.get(each)!.has(name))
+          );
+        },
+      );
+      return [...calls.map(({ name }) => name), ...types.map(([text]) => text)].map(
+        (name) => `${contract.id}: ${name}`,
+      );
+    });
+
+    expect(missing, 'Give the type a TSDoc, or a form a card can write').toEqual([]);
   });
 
   it('describe every required field of an options type', () => {

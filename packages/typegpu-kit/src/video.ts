@@ -5,7 +5,6 @@
  * Sources supply frames, such as `web.video` reading a `<video>`.
  *
  * @module
- * @unstable
  */
 
 import { common, d, std, tgpu, type TgpuRoot } from 'typegpu';

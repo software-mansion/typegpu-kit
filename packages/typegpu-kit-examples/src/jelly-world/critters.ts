@@ -275,7 +275,6 @@ export function createCritters(root: TgpuRoot, world: Ground) {
         rows.write(ids[i], figure);
         if (nearJellyBox(figure.bound)) mask |= 1 << i;
       }
-      rows.flush();
       if (mask !== nearMask) near.write(mask);
       nearMask = mask;
     },
@@ -291,9 +290,6 @@ export function createCritters(root: TgpuRoot, world: Ground) {
         if (i > 0 && i < POINTS - 1) loads[i] += 1 - t;
         if (i + 1 > 0 && i + 1 < POINTS - 1) loads[i + 1] += t;
       }
-    },
-    destroy() {
-      rows.destroy();
     },
   };
 }

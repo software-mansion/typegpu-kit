@@ -11,7 +11,9 @@
 import { isBuffer, tgpu, type d, type TgpuBuffer, type TgpuRoot } from 'typegpu';
 import type { Schedule } from './animate.ts';
 import { checkSize } from './canvases.ts';
-import type { FixedSize, Surface } from './targets.ts';
+import { observeDouble } from './debug/observeDouble.ts';
+import type { ObservationSink } from './debug/sink.ts';
+import type { ColorFormat, FixedSize, Surface } from './targets.ts';
 
 /**
  * Records WebGPU calls and object creation. Object counts exclude `submissions`. Use them to check
@@ -93,6 +95,12 @@ export interface RecordingOptions {
    * Default the WebGPU default limits.
    */
   readonly limits?: Partial<Record<keyof GPUSupportedLimits, number>>;
+  /**
+   * Receives the modules, pipelines and resources the root creates, and a frame for each submit,
+   * with the uploads before it, as `observe` from `@typegpu/kit/debug/recording` reports them on a
+   * real device. Default none.
+   */
+  readonly sink?: ObservationSink;
 }
 
 /** The limits every WebGPU device supports, which a recording root reports. */
@@ -771,6 +779,7 @@ export function recordingRoot(options: RecordingOptions = {}): RecordingRoot {
       );
     },
   }) as unknown as GPUDevice;
+  if (options.sink) observeDouble(strict, options.sink);
 
   return { root: tgpu.initFromDevice({ device: strict }), log, bytes };
 }
@@ -781,7 +790,7 @@ export interface OffscreenSurfaceOptions {
   /** Sets the texture height in pixels. */
   readonly height: number;
   /** Sets the texture format, as a canvas preferred format would. */
-  readonly format: GPUTextureFormat;
+  readonly format: ColorFormat;
   /** Sets the reported `pixelRatio`, as for a canvas on a phone. Default 1. */
   readonly pixelRatio?: number;
 }

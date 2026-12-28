@@ -97,7 +97,6 @@ export function createVeins(
 
   return {
     look,
-    initAsync: () => drawing.initAsync(),
     draw(pass: TgpuRenderCommands) {
       pass.setPipeline(drawing);
       pass.draw(3);

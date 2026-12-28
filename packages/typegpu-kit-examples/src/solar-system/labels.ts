@@ -367,12 +367,5 @@ export function createLabels(root: TgpuRoot, font: Font, planets: { inject: () =
       choices.buffer.patch(changes);
       chosen = next;
     },
-
-    destroy() {
-      texts.destroy();
-      choices.buffer.destroy();
-      wraps.buffer.destroy();
-      extents.buffer.destroy();
-    },
   };
 }

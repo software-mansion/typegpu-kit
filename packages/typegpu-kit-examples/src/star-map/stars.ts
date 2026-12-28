@@ -1,4 +1,4 @@
-import { cameras, pipelines, type OrbitCamera } from '@typegpu/kit';
+import { pipelines, quads, type OrbitCamera } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuReadonly, type TgpuRenderCommands, type TgpuRoot } from 'typegpu';
 
 export const Star = d.struct({
@@ -92,14 +92,12 @@ export function createStars(
     'use gpu';
     const star = stars.$[instance];
     const lift = glow(instance);
-    const corner = d.vec2f(std.select(-1, 1, vertex % 2 === 1), std.select(-1, 1, vertex > 1));
     const reach = star.radius * (1 + lift * SWELL);
-    const world =
-      star.position +
-      (cameras.current.$.right * corner.x + cameras.current.$.up * corner.y) * reach;
+    const quad = quads.facing(star.position, d.vec2f(reach * 2));
+    const local = quads.cornerOf(quad, vertex);
     return {
-      position: cameras.toClip(world),
-      at: corner,
+      position: quads.toClip(quad, local),
+      at: local / reach,
       color: star.color,
       lift,
     };
@@ -124,8 +122,6 @@ export function createStars(
   });
 
   return {
-    initAsync: () => pipeline.initAsync(),
-
     draw(pass: TgpuRenderCommands) {
       pass.setPipeline(pipeline);
       pass.draw(4, count);

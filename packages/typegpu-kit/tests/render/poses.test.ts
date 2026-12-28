@@ -4,7 +4,6 @@ import * as history from '../../src/history.ts';
 import * as passes from '../../src/passes.ts';
 import * as targets from '../../src/targets.ts';
 import { recordingRoot } from '@typegpu/kit/testing';
-import { meshes } from '@typegpu/kit/geometry';
 import { d, tgpu, type TgpuRoot } from 'typegpu';
 import { describe, expect, it } from 'vitest';
 import * as instances from '../../src/render/instances.ts';
@@ -24,7 +23,6 @@ const hdr = (root: TgpuRoot, view: cameras.View, samples = 1) => {
       depth: { format: 'depth24plus', samples },
     },
   );
-  screen.fit();
   return passes.create(root, { color: screen.hdr, depth: screen.depth, camera: view });
 };
 
@@ -44,26 +42,31 @@ function compiled(
 
 const FIRST_INSTANCE = ['indirect-first-instance'];
 
-const Walker = instances.define('Walker', {
-  host: { pose: d.u32 },
-  pose: (walker) => {
-    'use gpu';
-    return walker.pose;
-  },
-});
-
-/** A pool with a shin and a box, a camera and a lighting with a shadow. */
+/** A pool with a shin, a camera and a lighting with a shadow. */
 function scene(root: TgpuRoot) {
-  const pool = meshPool.create(root, { vertices: 100, indices: 200, capacity: 4 });
+  const pool = meshPool.create(root);
   const model = pool.add({ meshes: [shin], images: [] });
-  const box = pool.add(meshes.box());
   const view = cameras.orbit(root, {
     size: { width: 1, height: 1 },
     target: [0, 0, 0],
     distance: 5,
   });
-  return { pool, model, box, view, light: lighting.create(root, { shadow: {} }) };
+  return { pool, model, view, light: lighting.create(root, { shadow: {} }) };
 }
+
+const Walker = instances.define('Walker', {
+  host: { pose: d.u32 },
+  deform: (vertex, walker, i) => {
+    'use gpu';
+    return poses.skinned(i, vertex, walker.pose);
+  },
+});
+
+/** Puts the knee where it is. */
+const solve = () => {
+  'use gpu';
+  poses.place(1, poses.placed(1));
+};
 
 describe('poses', () => {
   it('find every pose in one dispatch a frame, a workgroup a pose and a thread a joint', async () => {
@@ -82,7 +85,7 @@ describe('poses', () => {
     figures.add('rest', 0);
     let pipelineCount = 0;
     await figures.initAsync(async (items) => {
-      pipelineCount = ('warmables' in items ? items.warmables : items).length;
+      pipelineCount = items.length;
     });
     expect(pipelineCount).toBe(1);
     await figures.initAsync();
@@ -101,15 +104,14 @@ describe('poses', () => {
     expect([figures.count, figures.joints, figures.capacity]).toEqual([2, 2, 8]);
   });
 
-  it('draw a posed kind through the poses given after the options, from its meshes with joints', async () => {
+  it('draw a posed kind through the poses given after the options', async () => {
     const { root, log } = recordingRoot({ features: FIRST_INSTANCE });
-    const { pool, model, box, view, light } = scene(root);
+    const { pool, model, view, light } = scene(root);
     const figures = poses.create(root, leg, { bend }, { capacity: 256 });
     const walkers = instances.create(root, pool, { kind: Walker, capacity: 1024 });
     walkers.add(model, { pose: figures.add('bend', 0) });
-    expect(() => walkers.add(box)).toThrow(
-      "The kind 'Walker' uses pose and requires a mesh with joints.",
-    );
+    // Only the kind knows how far its clips reach
+    expect(() => walkers.renderer({ cull: true })).toThrow('Supply bounds');
 
     // A lighting of its own: a description compiles every drawing added to it, again.
     const unposed = lighting.create(root, { shadow: {} });
@@ -130,14 +132,12 @@ describe('poses', () => {
     const color = made.find((code) => code.includes('@fragment'))!;
     const shadow = made.find((code) => !code.includes('@fragment'))!;
     expect(color).toContain('unpack4x8unorm');
-    // The shadow's pass figures positions alone, without the normals.
     expect(shadow).toContain('unpack4x8unorm');
-    expect(shadow).not.toContain('unpack2x16snorm');
   });
 
   it('pose a vertex through the joints and the clock, this frame and last', async () => {
     const { root, log } = recordingRoot();
-    const pool = meshPool.create(root, { vertices: 100, indices: 200, capacity: 4 });
+    const pool = meshPool.create(root);
     pool.add({ meshes: [shin], images: [] });
     const figures = poses.create(root, leg, { bend }, { capacity: 8 });
     const which = root.createUniform(d.u32);
@@ -170,14 +170,42 @@ describe('poses', () => {
 
     for (const motion of [false, true]) {
       await shaded(motion);
-      // The pool's vertices and joints, the poses' joints; the pose's uniform, the slots and clock.
+      // The pool's vertices and joints, the poses' joints; the pose's uniform and the clock.
       const code = log.shaders.at(-1)!.split('@fragment')[0];
       expect(code.match(/var<storage/g)).toHaveLength(3);
-      expect(code.match(/var<uniform>/g)).toHaveLength(3);
+      expect(code.match(/var<uniform>/g)).toHaveLength(2);
     }
   });
 
-  it('write nothing on a steady frame whose mix and weight stay as they were', () => {
+  it('solve on one thread behind a barrier of its own, and only when given a solver', async () => {
+    const { root, log } = recordingRoot();
+    const codeOf = async (hooks: Partial<poses.Options>) => {
+      await poses.create(root, leg, { bend }, { capacity: 8, ...hooks }).initAsync();
+      return log.shaders.at(-1)!;
+    };
+    const plain = await codeOf({});
+    expect(plain.match(/workgroupBarrier\(\)/g)).toHaveLength(3);
+    expect(plain).not.toMatch(/poses_place|solve/);
+    const solved = await codeOf({ solve });
+    expect(solved.match(/workgroupBarrier\(\)/g)).toHaveLength(4);
+    expect(solved).toContain('poses_placed');
+
+    // `local` runs before the other joints are there to read, also beside a `solve`
+    const early = codeOf({
+      solve,
+      local: (played, joint) => {
+        'use gpu';
+        const out = poses.Placement(played);
+        out.position = poses.placed(d.u32(joint)).columns[3].xyz;
+        return out;
+      },
+    });
+    await expect(early).rejects.toThrow(
+      '`poses.placed` and `poses.place` work only in the `solve` hook given to `poses.create`.',
+    );
+  });
+
+  it('write nothing on a steady frame whose mix, weight and speed stay as they were', () => {
     const { root, log } = recordingRoot();
     const figures = poses.create(
       root,
@@ -191,6 +219,7 @@ describe('poses', () => {
     const loop = frames.create(root, (frame) => {
       figures.mix(id, 0.3, time);
       figures.weigh(id, 0.5, { layer: 'arms' });
+      figures.pace(id, 1, time);
       const pass = frame.encoder.beginComputePass();
       figures.animate(pass, time);
       pass.end();
@@ -210,23 +239,54 @@ describe('poses', () => {
     // One track of 52 bytes, then the clock.
     expect(log.writes.slice(changed).map(({ size }) => size)).toEqual([52, 12]);
   });
-});
 
-const near = (actual: number[], expected: readonly number[]) =>
-  expected.forEach((value, c) => expect(actual[c]).toBeCloseTo(value, 5));
-const EIGHTH_Z = [0, 0, Math.sin(Math.PI / 8), Math.cos(Math.PI / 8)];
+  it('show the base whole, whatever weight it plays with', () => {
+    const { root } = recordingRoot();
+    const figures = poses.create(root, leg, { bend }, { capacity: 2 });
+    const [whole, light] = [figures.add('bend', 0), figures.add('bend', 0)];
+    figures.play(light, 'bend', 0, { weight: 0 });
+    expect(figures.jointAt(light, 'knee', 0.5)).toEqual(figures.jointAt(whole, 'knee', 0.5));
+  });
 
-describe('clips on the CPU', () => {
-  it('sample rotations along the arc and cubic keys along their spline', () => {
-    near(poses.sample(bend.channels[0], 0.5), EIGHTH_Z);
-    // Flat tangents ease out of the first key: a quarter of the way in, 5/32 of the way along.
-    const eased: poses.ChannelData = {
-      joint: 'hip',
-      path: 'position',
-      interpolation: 'cubic',
-      times: [0, 1],
-      values: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0],
-    };
-    near(poses.sample(eased, 0.25), [0, 2 * (5 / 32), 0]);
+  it('rejects singular or non-finite inverse binds before allocating GPU resources', () => {
+    const { root, log } = recordingRoot();
+    const [hip, knee] = leg.joints;
+    const withBind = (inverseBind: readonly number[]) => ({
+      joints: [hip!, { ...knee!, inverseBind }],
+    });
+    const singular = Array.from({ length: 16 }, () => 0);
+    const nonFinite = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, Infinity, 0, 0, 1];
+    const notNumber = [1, 0, 0, 0, 0, NaN, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    const hugeF32 = [1e40, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    const singularF32 = [1, 1, 0, 0, 1, 1 + 1e-8, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    const overflow = [1e-5, 0, 0, 0, 0, 1e-5, 0, 0, 0, 0, 1e-5, 0, 1e35, 0, 0, 1];
+
+    expect(() => poses.create(root, withBind(singular), { bend }, { capacity: 2 })).toThrow(
+      "can't be inverted",
+    );
+    expect(() => poses.create(root, withBind(singularF32), { bend }, { capacity: 2 })).toThrow(
+      "can't be inverted",
+    );
+    expect(() => poses.create(root, withBind(nonFinite), { bend }, { capacity: 2 })).toThrow(
+      "isn't a number",
+    );
+    expect(() => poses.create(root, withBind(notNumber), { bend }, { capacity: 2 })).toThrow(
+      "isn't a number",
+    );
+    expect(() => poses.create(root, withBind(hugeF32), { bend }, { capacity: 2 })).toThrow(
+      "isn't a number",
+    );
+    expect(() => poses.create(root, withBind(overflow), { bend }, { capacity: 2 })).toThrow(
+      "can't be inverted as float32",
+    );
+    expect(log.alive()).toEqual([]);
+
+    // Invertible mirrored and small-scale binds stay legal
+    const mirrored = [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -1, 0, 1];
+    const tiny = [1e-11, 0, 0, 0, 0, 1e-11, 0, 0, 0, 0, 1e-11, 0, 0, 0, 0, 1];
+    for (const valid of [mirrored, tiny]) {
+      const figures = poses.create(root, withBind(valid), { bend }, { capacity: 2 });
+      figures.destroy();
+    }
   });
 });

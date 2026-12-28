@@ -51,7 +51,6 @@ interface KernelOptions {
 
 export interface Kernel {
   run(pass: TgpuComputePass): void;
-  initAsync(): Promise<unknown>;
 }
 
 export type Grid = ReturnType<typeof createGrid>;
@@ -109,7 +108,6 @@ export function createGrid(root: TgpuRoot) {
           pass.setPipeline(pipeline);
           pass.dispatchWorkgroups(Math.ceil((count || (size * fine + more) ** 2) / WORKGROUP));
         },
-        initAsync: () => pipeline.initAsync(),
       };
     },
 
@@ -141,9 +139,6 @@ export function createGrid(root: TgpuRoot) {
         swap() {
           latest = 1 - latest;
         },
-        destroy() {
-          for (const buffer of buffers) buffer.destroy();
-        },
       };
     },
 
@@ -151,7 +146,5 @@ export function createGrid(root: TgpuRoot) {
       size = across;
       now.write({ size, time, dt });
     },
-
-    destroy: () => gradients.destroy(),
   };
 }

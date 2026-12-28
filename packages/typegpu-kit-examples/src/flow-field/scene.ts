@@ -1,5 +1,5 @@
-import { clock, type Frame, type Surface } from '@typegpu/kit';
-import { d, type TgpuRoot } from 'typegpu';
+import { clock, type Frame, type Scope, type Surface } from '@typegpu/kit';
+import { d } from 'typegpu';
 import type { Settings } from '../settings.ts';
 import { createFlowField, FLOW } from './flow-field.ts';
 
@@ -7,7 +7,7 @@ const PARTICLES = 65_536;
 const BACKDROP = [0.01, 0.015, 0.03, 1] as const;
 
 /** Runs the flow field at a fixed step, seeding it in the first frame and after each `reseed`. */
-export async function createScene(root: TgpuRoot, surface: Surface) {
+export async function createScene(root: Scope, surface: Surface) {
   const sim = clock.fixedStep({ step: 1 / 60 });
   const ahead = root.createUniform(d.f32);
   const values = { ...FLOW, paused: false };
@@ -19,7 +19,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     size: surface,
     settings: values,
   });
-  await field.initAsync();
+  await root.compile();
 
   let seeding = true;
   let writes = 0;
@@ -70,10 +70,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       });
       field.draw(pass);
       pass.end();
-    },
-
-    destroy() {
-      field.destroy();
     },
   };
 }

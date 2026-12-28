@@ -2,6 +2,7 @@ import { d, tgpu } from 'typegpu';
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import * as frames from '../src/frames.ts';
 import * as history from '../src/history.ts';
+import * as lists from '../src/lists.ts';
 import * as table from '../src/table.ts';
 import { recordingRoot } from '../src/testing.ts';
 
@@ -19,13 +20,13 @@ function setup(options: Partial<table.Options<typeof Enemy>> = {}) {
     hostU32: () => new Uint32Array(bytes(enemies.buffers.host!).buffer),
     device: () => new Float32Array(bytes(enemies.buffers.device!).buffer),
     live: () => new Uint32Array(bytes(enemies.buffers.live).buffer),
-    index: () => new Uint32Array(bytes(enemies.buffers.index.buffer).buffer),
+    span: () => new Uint32Array(bytes(enemies.buffers.span.buffer).buffer),
   };
   const buffers = {
     host: root.unwrap(enemies.buffers.host!),
     device: root.unwrap(enemies.buffers.device!),
     live: root.unwrap(enemies.buffers.live),
-    span: root.unwrap(enemies.buffers.index.buffer),
+    span: root.unwrap(enemies.buffers.span.buffer),
   };
   const name = (buffer: GPUBuffer) =>
     Object.entries(buffers).find(([, each]) => each === buffer)?.[0] ?? 'other';
@@ -179,7 +180,7 @@ describe('slots and ids', () => {
     enemies.clear();
     expect([enemies.count, enemies.span, enemies.has(cleared)]).toEqual([0, 0, false]);
     flush();
-    expect([gpu.live()[0], gpu.index()[0]]).toEqual([0, 0]);
+    expect([gpu.live()[0], gpu.span()[0]]).toEqual([0, 0]);
     expect(() => enemies.add({ vel: null as never })).toThrow(TypeError);
     expect([enemies.count, enemies.span]).toEqual([0, 0]);
     expect(enemies.slotOf(enemies.add())).toBe(0);
@@ -239,7 +240,7 @@ describe('values and flush', () => {
     enemies.add();
     enemies.fields.health.set(b, 1);
     enemies.write(ids[3]!, { health: 1, vel: [1, 1] });
-    // Host rows join across gaps under 16 clean rows
+    // Host rows join across gaps under 4096 bytes of clean rows
     expect(flush()).toEqual([
       'host 32+192',
       'device 16+16',
@@ -249,11 +250,11 @@ describe('values and flush', () => {
       'span 0+4',
     ]);
 
-    const wide = setup({ capacity: 64 });
-    const many = Array.from({ length: 64 }, () => wide.enemies.add());
+    const wide = setup({ capacity: 512 });
+    const many = Array.from({ length: 512 }, () => wide.enemies.add());
     wide.flush();
-    for (const at of [0, 16, 33, 63]) wide.enemies.fields.scale.set(many[at]!, 2);
-    expect(wide.flush()).toEqual(['host 0+544', 'host 1056+32', 'host 2016+32']);
+    for (const at of [0, 128, 257, 511]) wide.enemies.fields.scale.set(many[at]!, 2);
+    expect(wide.flush()).toEqual(['host 0+4128', 'host 8224+32', 'host 16352+32']);
   });
 
   it('gives each device field past the 32nd a bit of its own', () => {
@@ -320,7 +321,7 @@ describe('shaders', () => {
   const targets = { format: 'rgba8unorm' } as const;
 
   it('binds device rows read-write in compute and read-only in render, named after the definition', () => {
-    const { root, enemies, gpu } = setup();
+    const { root, enemies } = setup();
     const piped = root.pipe(enemies.inject());
     const compute = tgpu.resolve([piped.createComputePipeline({ compute: step })]);
     const render = tgpu.resolve([piped.createRenderPipeline({ vertex, fragment, targets })]);
@@ -328,16 +329,13 @@ describe('shaders', () => {
       'var<storage, read> Enemy_host: array<EnemyHost, 8>',
       'var<storage, read> Enemy_live: array<u32, 1>',
       'var<storage, read_write> Enemy_device: array<EnemyDevice, 8>',
-      'var<uniform> Enemy_index: index',
+      'var<uniform> Enemy_span: u32',
     ]);
     expect(vars(render)).toEqual([
       'var<storage, read> Enemy_device: array<EnemyDevice, 8>',
       'var<storage, read> Enemy_host: array<EnemyHost, 8>',
     ]);
-    expect(compute).toContain(
-      'fn Enemy_slotOf(id: u32) -> u32 {\n  return (id & Enemy_index.mask);\n}',
-    );
-    expect(gpu.index()[1]).toBe(0b111);
+    expect(compute).toContain('fn Enemy_slotOf(id: u32) -> u32 {\n  return (id & 7u);\n}');
     const names = (compute + render)
       .match(/(?<=fn |struct )\w+/g)!
       .filter((n) => n.startsWith('Enemy'));
@@ -354,7 +352,7 @@ describe('shaders', () => {
       ]),
     );
     expect(() => tgpu.resolve([root.createComputePipeline({ compute: step })])).toThrow(
-      'The pipeline is missing a fill for `Enemy_index`. Create it from `root.pipe(rows.inject())`, where `rows` is a `table.create` of `Enemy`.',
+      'The pipeline is missing a fill for `Enemy_live`. Create it from `root.pipe(rows.inject())`, where `rows` is a `table.create` of `Enemy`.',
     );
   });
 
@@ -380,7 +378,7 @@ describe('shaders', () => {
       'var<storage, read> Enemy_live: array<u32, 1>',
       'var<storage, read_write> Enemy_device: array<EnemyDevice, 8>',
       'var<storage, read_write> Enemy_device_1: array<EnemyDevice, 8>',
-      'var<uniform> Enemy_index: index',
+      'var<uniform> Enemy_span: u32',
     ]);
     expect(() => tgpu.resolve([root.createComputePipeline({ compute: defect })])).toThrow(
       /The pipeline is missing a fill for `Enemy_device`/,
@@ -430,10 +428,10 @@ describe('history', () => {
     floats('Enemy_device')[0] = 9;
     frame();
     expect(rows(2)).toBe('2,5|9,20 from 2,5|9,20');
-    // A device write overwrites the kernel's, and moves from it
+    // A device write overwrites the kernel's, and starts last frame where it is
     enemies.fields.health.set(b, 30);
     frame();
-    expect(rows(2)).toBe('2,5|9,30 from 2,5|9,20');
+    expect(rows(2)).toBe('2,5|9,30 from 2,5|9,30');
   });
 
   it('flushes again what a frame that threw recorded, and keeps last frame through two flushes', () => {
@@ -456,7 +454,8 @@ describe('history', () => {
       enemies.flush(frame);
     };
     loop.run(2);
-    expect(rows(2)).toBe('2,5|20,50 from 1,5|10,50');
+    // The frame that threw counts as the last one
+    expect(rows(2)).toBe('2,5|20,50 from 2,5|20,50');
   });
 
   it('keeps what an early submit sent when its frame then throws, and last frame through submits', () => {
@@ -499,12 +498,12 @@ describe('history', () => {
     host.settle(first, 'submitted');
     expect(rows(1)).toBe('0|9 from 0|9');
     const second = host.begin(root.createCommandEncoder(), 2);
-    enemies.fields.health.set(id, 12);
+    enemies.fields.pos.set(id, 3, 0, 0);
     enemies.flush(second);
     enemies.flush(second.with({ dt: 0 }));
     second.encoder.submit();
     host.settle(second, 'submitted');
-    expect(rows(1)).toBe('0|12 from 0|9');
+    expect(rows(1)).toBe('3|9 from 0|9');
   });
 
   it('takes the frame to flush, and reads last frame’s rows in code compiled with previously', () => {
@@ -547,18 +546,19 @@ it('borrows both parts without a GPU allocation or a destroy handle', () => {
   const { root, log } = recordingRoot();
   const owner = table.create(root, Enemy, { capacity: 8, history: true });
   const before = log.counts();
-  // @ts-expect-error -- pass owner.live(), not the table itself
-  const raw: table.Live = owner;
-  void raw;
-  const sparse: table.Live = owner.live();
-  expect(sparse.alive).toBe(owner.gpu.alive);
-  const rows: table.Rows<typeof Enemy> = table.view(Enemy, owner.buffers);
-  expect(rows.capacity).toBe(8);
-  expect(rows.live().alive).toBe(rows.gpu.alive);
+  expect(owner.live().alive).toBe(owner.gpu.alive);
+  const { host, device } = owner.buffers;
+  const rows: table.Rows<typeof Enemy> = table.view(Enemy, { host: host!, device: device! });
+  expect(rows.capacity).toBe(16);
   expect(rows).not.toHaveProperty('destroy');
   expect(log.counts()).toEqual(before);
   // @ts-expect-error Enemy also needs a device buffer
   expect(() => table.view(Enemy, { host: owner.buffers.host! })).toThrow('device');
-  expect(() => table.view(Enemy, { ...owner.buffers, capacity: 17 })).toThrow('host');
+  expect(() => table.view(Enemy, { host: host!, device: device!, live: { capacity: 17 } })).toThrow(
+    'host',
+  );
+  const listed = lists.create(root, owner.live()).groups[0];
+  // @ts-expect-error a list names slots, so it cannot say whether one is live
+  table.view(Enemy, { host: host!, device: device!, live: listed });
   owner.destroy();
 });

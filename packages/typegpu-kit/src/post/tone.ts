@@ -32,8 +32,8 @@ export const aces = acesCurve;
 export const neutral = neutralCurve;
 
 /**
- * Applies Reinhard to luminance to preserve hues. The curve approaches white without reaching
- * it.
+ * Applies Reinhard to luminance to preserve hues. Luminance approaches 1 without reaching it, while
+ * a channel of a bright saturated colour can pass 1 and clip.
  */
 export const reinhard = (color: d.v3f) => {
   'use gpu';

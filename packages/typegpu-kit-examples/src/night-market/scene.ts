@@ -3,20 +3,20 @@ import {
   cameras,
   clock,
   dof,
-  environment,
   finish,
   lighting,
   passes,
-  pipelines,
+  skies,
   table,
   taa,
   targets,
   tone,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import { vec3 } from 'wgpu-matrix';
-import { d, type TgpuRoot } from 'typegpu';
+import { d } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createStalls, FIRE, type Models } from './stalls.ts';
@@ -123,7 +123,7 @@ export interface SceneOptions {
  * depth of field keeps the potions sharp and opens the lights behind them into discs before the
  * bloom.
  */
-export async function createScene(root: TgpuRoot, surface: Surface, options: SceneOptions) {
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
   const values = {
     /** Draws the point and spot shadows; without them the lights shine through every crate. */
     shadows: true,
@@ -161,24 +161,25 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
 
   const lamps = table.create(root, lighting.SpotLight, {
     capacity: LAMPS,
-    defaults: { ...lighting.WHITE_SPOT, range: 8 },
+    defaults: { range: 8 },
+  });
+  const lampShadow = lighting.pointShadow(root, lamps, {
+    resizable: true,
+    count: 4,
+    filter: 9,
+    enabled: () => values.shadows,
   });
   const light = lighting.create(root, {
     settings: MOON,
-    points: { table: lamps },
+    lights: [lighting.points(lamps, { shadow: lampShadow })],
     shadow: { eye: view, cascades: 2, far: 40, size: 1024 },
-    pointShadow: lighting.pointShadow({
-      resizable: true,
-      count: 4,
-      filter: 9,
-      enabled: () => values.shadows,
-    }),
   });
   const aa = taa.create(root, {
     source: screen.hdr,
     motion: screen.motion,
     depth: screen.depth,
     camera: view,
+    enabled: () => values.taa,
   });
   // Beneath a drawing's own fills, so the ground shades with the market's lighting
   const scene = passes
@@ -186,11 +187,11 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       color: screen.hdr,
       depth: screen.depth,
       camera: view,
-      outputs: { motion: { target: screen.motion, write: taa.motion } },
+      motion: screen.motion,
       jitter: aa.jitter,
-      shared: [light.pointShadow.part],
+      shared: [lampShadow.part],
     })
-    .beneath(light.inject());
+    .pipe(light.inject());
 
   const time = root.createUniform(d.f32);
   const market = createStalls(root, options.models);
@@ -217,21 +218,21 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     const spot = aim && cone ? { aim, cone: lighting.cone(cone[0], cone[1]) } : {};
     lamps.add({ position, color, intensity, range, ...spot });
   }
-  light.pointShadow.cast([lantern, blaze, ...signs]);
+  lampShadow.cast([lantern, blaze, ...signs]);
 
   // The sky fills what the market leaves, before the fire and rain blend over it
   const solid = market.solid.renderer();
-  const drawn = [
-    scene.add(createGround(time)),
-    scene.add(solid),
-    scene.add(market.glowing.renderer()),
-    scene.add(people.renderer),
-    scene.add(environment.background(sky)),
-    scene.add(fire.drawing),
-    scene.add(rain.drawing),
-  ];
-  const moonCast = [light.shadow.add(solid), light.shadow.add(people.renderer)];
-  const lampCast = [light.pointShadow.add(solid), light.pointShadow.add(people.renderer)];
+  scene.add(
+    createGround(time),
+    solid,
+    market.glowing.renderer(),
+    people.renderer,
+    skies.background(sky),
+    fire.drawing,
+    rain.drawing,
+  );
+  light.shadow.add(solid, people.renderer);
+  lampShadow.add(solid, people.renderer);
 
   // The potions are in focus at the start, and a tap pulls the focus to what it lands on
   const eye = cameras.eyeOf(view.goal, vec3.create());
@@ -242,29 +243,20 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     source: aa,
     depth: screen.depth,
     autofocus: { pull: PULL },
+    enabled: () => values.dof,
     settings: { focus: potions, aperture: values.aperture, limit: LIMIT },
   });
 
-  // Depth of field reads TAA's output, and bloom and the final pass read the blur while it is on
-  const picture = {
-    get output() {
-      return values.dof ? blur.output : aa.output;
-    },
-  };
-  const glow = bloom.create(root, { source: picture, settings: BLOOM });
+  const glow = bloom.create(root, { source: blur, settings: BLOOM });
   const final = finish.create(root, {
     format: surface.format,
-    source: picture,
+    source: blur,
     tone: tone.aces,
     glow,
     settings: LOOK,
   });
 
-  await Promise.all([
-    market.ready,
-    people.ready,
-    pipelines.compile([light, aa, scene, people, blur, glow, final], options),
-  ]);
+  await Promise.all([market.ready, people.ready, root.compile(options)]);
 
   const settings: Settings<typeof values> = {
     values,
@@ -278,8 +270,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       aperture: { label: 'aperture (m)', min: 0.02, max: 0.6, step: 0.01 },
     },
     write() {
-      light.pointShadow.setSize(values.map);
-      aa.enable(values.taa);
+      lampShadow.setSize(values.map);
       blur.settings.patch({ aperture: values.aperture });
     },
   };
@@ -326,10 +317,8 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       fire.burn(values.fire);
 
       people.step(seconds, frame.dt);
-      market.solid.flush();
       market.glowing.flush(frame);
       people.flush(frame);
-      lamps.flush();
 
       const compute = frame.encoder.beginComputePass();
       people.animate(compute, seconds);
@@ -343,19 +332,13 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       rain.compact(compute, sim.ahead);
       compute.end();
 
-      screen.fit();
-      light.shadow.record(frame, moonCast);
-      light.pointShadow.record(frame, lampCast);
-      scene.record(frame, drawn);
+      light.shadow.record(frame);
+      lampShadow.record(frame);
+      scene.record(frame);
       aa.record(frame);
-      if (values.dof) blur.record(frame);
+      blur.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      for (const made of [screen, lamps, light, aa, market, people, rain, fire, blur, glow])
-        made.destroy();
     },
   };
 }

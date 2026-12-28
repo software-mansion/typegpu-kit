@@ -49,10 +49,11 @@ export function createProgram(): Program {
     pass: undefined,
     split: false,
     pipelines: [],
+    pipelineIds: [],
     wgsl: [],
+    moduleIds: [],
     calls: 1,
     uses: [],
-    frame: 0,
     timestamps: 'written',
   }));
 

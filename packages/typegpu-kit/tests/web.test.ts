@@ -1,5 +1,5 @@
 import type { TgpuRoot } from 'typegpu';
-import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
+import { afterEach, describe, expect, expectTypeOf, it, onTestFinished, vi } from 'vitest';
 import { frames, type Frame, type Surface } from '../src/index.ts';
 import * as native from '../src/native.ts';
 import { recordingRoot, steppedSchedule } from '../src/testing.ts';
@@ -15,6 +15,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 function fakePage() {
   let resize: Resize | undefined;
   vi.stubGlobal('window', { devicePixelRatio: 2 });
+  vi.stubGlobal('document', { hidden: false });
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -170,25 +171,32 @@ type Input = Partial<PointerEvent & WheelEvent>;
 
 /** An element that runs every listener of an event's type, as a pointer and controls share it. */
 function element(rect = { left: 0, top: 0, width: 100, height: 100 }) {
-  const listeners: [string, (event: Input) => void][] = [];
+  type Listening = { signal: AbortSignal };
+  const listeners: [string, (event: Input) => void, Listening][] = [];
   const target = {
     clientHeight: 100,
     style: { touchAction: 'auto' },
     getBoundingClientRect: () => rect,
     setPointerCapture: vi.fn(),
-    addEventListener: (type: string, listener: (event: Input) => void) =>
-      listeners.push([type, listener]),
-    removeEventListener: vi.fn(),
+    addEventListener: (type: string, listener: (event: Input) => void, on: Listening) =>
+      listeners.push([type, listener, on]),
   } as unknown as HTMLElement;
   const send = (type: string, event: Input) => {
-    for (const [on, listener] of listeners)
-      if (on === type) listener({ preventDefault: vi.fn(), ...event });
+    for (const [on, listener, { signal }] of listeners)
+      if (on === type && !signal.aborted) listener({ preventDefault: vi.fn(), ...event });
   };
   return { element: target, send, has: (type: string) => listeners.some(([on]) => on === type) };
 }
 
 const goal = (distance = 8) => ({
-  goal: { yaw: 0, pitch: 0, distance, target: [0, 0, 0] as [number, number, number] },
+  goal: {
+    yaw: 0,
+    pitch: 0,
+    distance,
+    // A view as tall as the distance to its target
+    fov: 2 * Math.atan(0.5),
+    target: [0, 0, 0] as [number, number, number],
+  },
 });
 
 describe('orbit controls', () => {
@@ -206,9 +214,18 @@ describe('orbit controls', () => {
     send('pointermove', { pointerId: 1, clientX: 110, clientY: 100, buttons: 1, movementX: 0 });
     expect(orbit.goal.yaw).toBeCloseTo(-0.08);
     expect(orbit.goal.distance).toBe(4);
+    // An object being dragged by the same finger keeps the view still
+    controls.paused = true;
+    send('pointermove', { pointerId: 1, clientX: 150, clientY: 100, buttons: 1 });
+    send('wheel', { deltaY: 100 });
+    controls.paused = false;
+    send('pointermove', { pointerId: 1, clientX: 160, clientY: 100, buttons: 1 });
+    expect(orbit.goal.yaw).toBeCloseTo(-0.16);
+    expect(orbit.goal.distance).toBe(4);
     controls[Symbol.dispose]();
     expect(el.style.touchAction).toBe('auto');
-    expect(el.removeEventListener).toHaveBeenCalledTimes(6);
+    send('wheel', { deltaY: 100 });
+    expect(orbit.goal.distance).toBe(4);
   });
 
   it('orbit with the secondary button and two fingers, leaving the primary button to others', () => {
@@ -237,15 +254,17 @@ describe('orbit controls', () => {
     const controls = web.orbitControls(orbit, el, { pan: true, zoomSpeed: 0.01, onChange });
     send('pointerdown', { pointerId: 1, clientX: 0, clientY: 0 });
     send('pointermove', { pointerId: 1, buttons: 2, movementX: 10, movementY: 20 });
-    expect(orbit.goal).toMatchObject({ yaw: 0, target: [-1, 2, 0] });
-    send('wheel', { deltaY: 100 });
+    expect(orbit.goal.yaw).toBe(0);
+    orbit.goal.target.forEach((value, i) => expect(value).toBeCloseTo([-1, 2, 0][i]!));
+    // Zooms out from the pointer, a quarter of the view right of its middle
+    send('wheel', { deltaY: 100, clientX: 75, clientY: 50 });
     expect(orbit.goal.distance).toBeCloseTo(10 * Math.E);
+    expect(orbit.goal.target[0]).toBeCloseTo(-1 - 2.5 * (Math.E - 1));
     expect(onChange).toHaveBeenCalledTimes(2);
     controls.destroy();
-    expect(el.removeEventListener).toHaveBeenCalledTimes(7);
     expect(() =>
       web.orbitControls({ goal: { yaw: 0, pitch: 0, distance: 1 } }, el, { pan: true }),
-    ).toThrow(/goal\.target/);
+    ).toThrow(/goal\.target and goal\.fov/);
 
     const middle = element();
     const turned = goal(10);
@@ -268,10 +287,14 @@ describe('orbit controls', () => {
     expect(el.style.touchAction).toBe('pan-y');
     send('wheel', { deltaY: 100 });
     expect(orbit.goal.distance).toBe(8);
-    const pinch = { deltaY: 100, ctrlKey: true, preventDefault: vi.fn() };
+    // A trackpad's pinch that spreads the fingers by a fifth, as browsers report it
+    const pinch = { deltaY: -100 * Math.log(1.2), ctrlKey: true, preventDefault: vi.fn() };
     send('wheel', pinch);
-    expect(orbit.goal.distance).toBeCloseTo(8 * Math.exp(0.1));
+    expect(orbit.goal.distance).toBeCloseTo(8 / 1.2);
     expect(pinch.preventDefault).toHaveBeenCalled();
+    // A notch of a mouse wheel with Ctrl held
+    send('wheel', { deltaY: 100, ctrlKey: true });
+    expect(orbit.goal.distance).toBeCloseTo((8 / 1.2) * Math.exp(0.3));
 
     // A borrowed pointer keeps touch-action and capture, and its own page to the wheel
     const shared = element();
@@ -295,7 +318,9 @@ it('reports the pointer from 0 to 1 across the element, +y down, through a drag,
   const { element: el, send } = element({ left: 100, top: 50, width: 400, height: 200 });
   const seen: [string, number, number][] = [];
   const zooms: number[] = [];
+  const move = vi.fn();
   const pointer = web.pointer(el, {
+    move,
     down: (x, y) => seen.push(['down', x, y]),
     up: (x, y) => seen.push(['up', x, y]),
     leave: () => seen.push(['leave', 0, 0]),
@@ -306,6 +331,7 @@ it('reports the pointer from 0 to 1 across the element, +y down, through a drag,
   expect([pointer.x, pointer.y, pointer.over]).toEqual([0.25, 0.25, true]);
   send('pointerdown', { pointerId: 1, clientX: 300, clientY: 200, buttons: 1 });
   send('pointermove', { clientX: 700, clientY: 250, buttons: 1 });
+  expect(move).toHaveBeenLastCalledWith(1.5, 1, expect.anything());
   send('pointerleave', { buttons: 1 });
   expect([pointer.x, pointer.y, pointer.over, pointer.buttons]).toEqual([1.5, 1, true, 1]);
   send('pointerup', { clientX: 700, clientY: 250, buttons: 0 });
@@ -322,9 +348,61 @@ it('reports the pointer from 0 to 1 across the element, +y down, through a drag,
   send('pointerdown', { pointerId: 1, clientX: 200, clientY: 0 });
   send('pointerdown', { pointerId: 2, clientX: 300, clientY: 0 });
   send('pointermove', { pointerId: 2, clientX: 400, clientY: 0 });
+  // One finger left zooms nothing
+  send('pointerup', { pointerId: 2, clientX: 400, clientY: 0 });
+  send('pointermove', { pointerId: 1, clientX: 0, clientY: 0 });
   expect(zooms).toEqual([Math.exp(0.1), 0.5]);
   pointer.destroy();
   expect(el.style.touchAction).toBe('auto');
+});
+
+it('holds keys by name until the last comes up, the page loses focus or Command hides a release', () => {
+  const page = new EventTarget();
+  const seen: string[] = [];
+  const keys = web.keys(
+    { ahead: ['KeyW', 'ArrowUp'], back: ['KeyS'] },
+    {
+      target: page as Window,
+      down: (name, { repeat }) => seen.push(`${name} ${repeat ? 'again' : 'down'}`),
+      up: (name) => seen.push(`${name} up`),
+    },
+  );
+  const send = (type: string, init: Partial<KeyboardEvent> = {}, focused = false) => {
+    const event = Object.assign(new Event(type, { cancelable: true }), init);
+    const target = { closest: () => (focused ? {} : null) };
+    Object.defineProperty(event, 'target', { value: target });
+    page.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  expect(send('keydown', { code: 'KeyW' })).toBe(true);
+  send('keydown', { code: 'KeyW', repeat: true });
+  send('keydown', { code: 'ArrowUp' });
+  send('keyup', { code: 'KeyW' });
+  expect([keys.held('ahead'), keys.axis('back', 'ahead')]).toEqual([true, 1]);
+  send('keydown', { code: 'KeyS' });
+  expect(keys.axis('back', 'ahead')).toBe(0);
+  send('blur');
+  expect(keys.held('ahead') || keys.held('back')).toBe(false);
+  expect(seen).toEqual(['ahead down', 'ahead again', 'back down', 'ahead up', 'back up']);
+
+  // Keys of a focused control, shortcuts and other keys stay the page's
+  expect(send('keydown', { code: 'KeyW' }, true)).toBe(false);
+  expect(send('keydown', { code: 'KeyS', metaKey: true })).toBe(false);
+  expect(send('keydown', { code: 'KeyQ' })).toBe(false);
+  expect(keys.held('ahead') || keys.held('back')).toBe(false);
+  send('keydown', { code: 'KeyW' });
+  send('keyup', { code: 'MetaLeft', key: 'Meta' });
+  expect(keys.held('ahead')).toBe(false);
+
+  keys.press('back', true);
+  expect(keys.axis('back', 'ahead')).toBe(-1);
+  keys.press('back', false);
+  expect(keys.held('back')).toBe(false);
+  keys.destroy();
+  send('keydown', { code: 'KeyW' });
+  expect(keys.held('ahead')).toBe(false);
+  // @ts-expect-error only names it was given
+  expect(keys.held('up')).toBe(false);
 });
 
 /** A scene as the examples write one: it clears the canvas and counts its frames. */
@@ -349,18 +427,15 @@ describe('host', () => {
     const { canvas, context } = fakePage();
     const display = steppedSchedule();
     const seen: string[] = [];
-    const hosted = web.host(
-      counting,
-      { label: 'reef' },
-      {
-        canvas,
-        device: root.device,
-        format,
-        schedule: display,
-        onFrame: ({ scene }, { time, dt }) =>
-          seen.push(`${scene.label} ${scene.frames} ${time} ${dt}`),
-      },
-    );
+    const hosted = web.host(counting, {
+      options: { label: 'reef' },
+      canvas,
+      device: root.device,
+      format,
+      schedule: display,
+      onFrame: ({ scene }, { time, dt }) =>
+        seen.push(`${scene.label} ${scene.frames} ${time} ${dt}`),
+    });
     hosted.send(({ scene }) => seen.push(`sent ${scene.frames}`));
     await settle();
     display.step(1000, 1062.5);
@@ -386,11 +461,14 @@ describe('host', () => {
     expect(display.waiting).toBe(false);
 
     const capped = steppedSchedule();
-    const at60 = web.host(
-      counting,
-      { label: 'reef' },
-      { canvas, device: root.device, format, schedule: capped, maxRate: () => 60 },
-    );
+    const at60 = web.host(counting, {
+      options: { label: 'reef' },
+      canvas,
+      device: root.device,
+      format,
+      schedule: capped,
+      maxRate: () => 60,
+    });
     await settle();
     capped.step(1000, 1008.3, 1016.7, 1025);
     expect(log.submissions).toBe(6);
@@ -402,20 +480,17 @@ describe('host', () => {
     const { canvas } = fakePage();
     const destroyRoot = vi.spyOn(root, 'destroy');
     const order: string[] = [];
-    const hosted = web.host(
-      counting,
-      { label: 'reef' },
-      {
-        canvas,
-        root,
-        format,
-        schedule: false,
-        attach: ({ scene }) => {
-          order.push(`attach ${scene.label}`);
-          return { destroy: () => order.push('detach') };
-        },
+    const hosted = web.host(counting, {
+      options: { label: 'reef' },
+      canvas,
+      root,
+      format,
+      schedule: false,
+      attach: ({ scene }) => {
+        order.push(`attach ${scene.label}`);
+        return { destroy: () => order.push('detach') };
       },
-    );
+    });
     await hosted.run(({ loop }) => loop.run(0));
     expect(await hosted.run(({ scene }) => scene.frames)).toBe(1);
     hosted.destroy();
@@ -430,8 +505,61 @@ describe('host', () => {
     const needing = () => web.host(counting, { canvas, root });
     void needing;
     expect(() =>
-      web.host(counting, { label: 'reef' }, { canvas, root, device: root.device }),
+      web.host(counting, { options: { label: 'reef' }, canvas, root, device: root.device }),
     ).toThrow(/either device or root/);
+  });
+
+  it('makes the scene again on a new device when its own is lost, and stops when that fails', async () => {
+    vi.useFakeTimers({ toFake: ['performance'] });
+    onTestFinished(() => void vi.useRealTimers());
+    const { canvas } = fakePage();
+    const display = steppedSchedule();
+    const devices = Array.from({ length: 3 }, () => {
+      const { root } = recordingRoot();
+      const { promise: lost, resolve } = Promise.withResolvers<GPUDeviceLostInfo>();
+      Object.defineProperty(root.device, 'lost', { value: lost });
+      return { root, lose: () => resolve({ reason: 'unknown', message: 'reset' } as never) };
+    });
+    let made = 0;
+    const adapter = {
+      features: new Set(['indirect-first-instance']),
+      requestDevice: async () => devices[made++]!.root.device,
+    };
+    vi.stubGlobal('navigator', { gpu: { requestAdapter: async () => adapter } });
+    const onError = vi.fn();
+    const attached: string[] = [];
+    const hosted = web.host(counting, {
+      options: { label: 'reef' },
+      canvas,
+      format,
+      schedule: display,
+      onError,
+      attach: ({ scene }) => {
+        attached.push(scene.label);
+        return () => attached.push('detach');
+      },
+    });
+    const first = await hosted.run(({ scene }) => scene);
+    display.step(0);
+    hosted.pause();
+    vi.advanceTimersByTime(10_000);
+    devices[0]!.lose();
+    await settle();
+    expect(first.destroy).toHaveBeenCalledOnce();
+    expect(attached).toEqual(['reef', 'detach', 'reef']);
+    expect(await hosted.run(({ surface }) => surface.paused)).toBe(true);
+    hosted.resume();
+    await settle();
+    display.step(16, 32);
+    expect(await hosted.run(({ scene }) => scene.frames)).toBe(2);
+    expect(onError).not.toHaveBeenCalled();
+
+    // Lost at once, so the scene itself may be why
+    devices[1]!.lose();
+    await settle();
+    expect(made).toBe(2);
+    expect(onError).toHaveBeenCalledOnce();
+    hosted.destroy();
   });
 
   it('reports what throws, keeps drawing past sent closures and stops once at the device', async () => {
@@ -441,11 +569,14 @@ describe('host', () => {
     const events = new EventTarget();
     Object.assign(root.device, { addEventListener: events.addEventListener.bind(events) });
     const onError = vi.fn();
-    const hosted = web.host(
-      counting,
-      { label: 'reef' },
-      { canvas, device: root.device, format, schedule: display, onError },
-    );
+    const hosted = web.host(counting, {
+      options: { label: 'reef' },
+      canvas,
+      device: root.device,
+      format,
+      schedule: display,
+      onError,
+    });
     hosted.send(sent);
     hosted.send(sent);
     await settle();
@@ -510,6 +641,7 @@ it('paces frames so the GPU has at most inFlight frames of work unfinished', asy
   animation.destroy();
   expect(await waits(3)).toBe(false);
   expect(times).toEqual([0, 0.01, 0.02]);
+  expect(web.paced(queue, { inFlight: 1 })).toBeDefined();
   expect(() => web.paced(queue, { inFlight: 0 })).toThrow('above 0');
   expect(() => web.paced(queue, { inFlight: 1.5 })).toThrow('integer');
 });

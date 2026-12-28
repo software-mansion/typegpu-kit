@@ -2,22 +2,23 @@ import {
   bloom,
   cameras,
   clock,
-  environment,
   finish,
   images,
   instances,
   lighting,
   meshPool,
   passes,
-  pipelines,
   shading,
+  skies,
   taa,
   targets,
   tone,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
-import { d, std, tgpu, type TgpuRoot } from 'typegpu';
+import type { Inject } from '@typegpu/kit/inject';
+import { d, std, tgpu } from 'typegpu';
 import type { Picture } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createAir } from './air.ts';
@@ -118,7 +119,7 @@ export interface SceneOptions {
  * light and shadow live. The sky's light, the sun's bounce and the lamps' light come baked on the
  * model's second uv set, and settings turn the baked daylight, the occlusion and the lamps off.
  */
-export async function createScene(root: TgpuRoot, surface: Surface, options: SceneOptions) {
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
   const values = {
     /** Lights the room by the daylight baked on its second uv set, or by the live sky. */
     gi: true,
@@ -148,10 +149,9 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     far: 60,
   });
 
-  // The model carries a second uv set, so the room it takes keeps one
-  const pool = meshPool.create(root, meshPool.roomFor([options.model]));
+  const pool = meshPool.create(root);
   const model = pool.add(options.model);
-  const room = instances.create(root, pool, { kind: Room, capacity: options.model.meshes.length });
+  const room = instances.create(root, pool, { kind: Room, capacity: 1 });
   room.add(model);
 
   const light = lighting.create(root, {
@@ -173,27 +173,29 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   const filtering = images.sampler(root, { wrap: 'clamp-to-edge' });
 
   const aa = taa.create(root, {
+    // Else the sun mirrored in a polished seat fills the view with glow
+    sanitize: 64,
     source: screen.hdr,
     motion: screen.motion,
     depth: screen.depth,
     camera: view,
   });
+  const baked: Inject = (cfg) =>
+    cfg
+      .with(switches, switched)
+      .with(daylight, dayMap.createView(d.texture2d(d.f32)))
+      .with(lampLight, lampMap.createView(d.texture2d(d.f32)))
+      .with(lightmapFiltering, () => filtering.$);
   const scene = passes
     .create(root, {
       camera: view,
       color: screen.hdr,
       depth: screen.depth,
-      outputs: { motion: { target: screen.motion, write: taa.motion } },
+      motion: screen.motion,
       jitter: aa.jitter,
     })
-    .pipe((cfg) =>
-      cfg
-        .with(switches, switched)
-        .with(daylight, dayMap.createView(d.texture2d(d.f32)))
-        .with(lampLight, lampMap.createView(d.texture2d(d.f32)))
-        .with(lightmapFiltering, () => filtering.$),
-    )
-    .beneath(light.inject());
+    .pipe(light.inject())
+    .pipe(baked);
 
   const sim = clock.fixedStep({ step: STEP });
   const dust = createAir(root, {
@@ -205,9 +207,10 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
 
   const furniture = room.renderer();
   // The sky behind the windows is the gradient the daylight was baked under
-  const clear = [scene.add(furniture), scene.add(environment.background(environment.gradient))];
-  const dusty = [...clear, scene.add(dust.drawing)];
-  const cast = [light.shadow.add(furniture)];
+  const clear = [furniture, skies.background(skies.gradient)];
+  const dusty = [...clear, dust.drawing];
+  scene.add(...dusty);
+  light.shadow.add(furniture);
 
   const glow = bloom.create(root, { source: aa, settings: BLOOM });
   const final = finish.create(root, {
@@ -218,10 +221,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     settings: LOOK,
   });
 
-  await Promise.all([
-    model.ready,
-    pipelines.compile([light, aa, scene, dust, glow, final], options),
-  ]);
+  await Promise.all([model.ready, root.compile(options)]);
 
   const settings: Settings<typeof values> = {
     values,
@@ -245,7 +245,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
 
     frame(frame: Frame) {
       view.update(frame.dt);
-      room.flush();
       if (values.sunbeams) {
         const steps = sim.update(frame.dt);
         const compute = frame.encoder.beginComputePass();
@@ -253,19 +252,12 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
         compute.end();
       }
 
-      screen.fit();
-      light.shadow.record(frame, cast, still);
-      scene.record(frame, values.sunbeams ? dusty : clear);
+      light.shadow.record(frame, still);
+      scene.record(frame, { drawings: values.sunbeams ? dusty : clear });
       if (values.sunbeams) dust.record(frame);
       aa.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      for (const made of [screen, pool, room, light, dayMap, lampMap, aa, dust, glow]) {
-        made.destroy();
-      }
     },
   };
 }

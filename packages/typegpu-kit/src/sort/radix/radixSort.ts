@@ -14,7 +14,6 @@ import {
   RADIX_SIZE,
   type RadixKeyType,
   type RadixSchemas,
-  shiftLayout,
   TILE_SIZE,
   TILE_THREADS,
 } from './schemas.ts';
@@ -23,7 +22,7 @@ import type { RadixSorterOptions } from './types.ts';
 type KeyBuffer = TgpuBuffer<d.WgslArray<RadixKeyType>> & StorageFlag;
 type ValueBuffer = TgpuBuffer<d.WgslArray<d.AnyWgslData>> & StorageFlag;
 
-function makeCopyKernel(schemas: RadixSchemas, size: number, numTiles: number) {
+function makeCopyKernel(schemas: RadixSchemas, kept: () => number, numTiles: number) {
   const { ioLayout, writeOutput } = schemas;
 
   return tgpu.computeFn({ workgroupSize: [TILE_THREADS], in: dispatchIn })(
@@ -34,9 +33,10 @@ function makeCopyKernel(schemas: RadixSchemas, size: number, numTiles: number) {
       }
 
       const tileBase = tileId * TILE_SIZE;
+      const end = kept();
       for (const k of tgpu.unroll(std.range(KEYS_PER_THREAD))) {
         const idx = tileBase + k * TILE_THREADS + lid.x;
-        if (idx < size) {
+        if (idx < end) {
           writeOutput(ioLayout.$.src[idx] as number, idx, idx);
         }
       }
@@ -58,13 +58,16 @@ export function createRadixSorter<
   root: TgpuRoot,
   keys: TgpuBuffer<d.WgslArray<TKey>> & StorageFlag,
   options?: RadixSorterOptions<TKey, TValue>,
-): Sorter {
+): Sorter & { readonly kept: () => number } {
   const keyBuffer = keys as KeyBuffer;
   const valueBuffer = options?.values as ValueBuffer | undefined;
   const outKeys = (options?.out?.keys ?? keyBuffer) as KeyBuffer;
   const outValues = options?.out ? options.out.values : valueBuffer;
   const keyType = keyBuffer.dataType.elementType;
   const size = keyBuffer.dataType.elementCount;
+  const subgroups = options?.subgroups ?? true;
+  const skip = options?.skip;
+  const count = options?.count;
   const { keyBits, sortKey } = normalizeKey(keyType, options ?? {});
 
   if (size === 0) {
@@ -85,7 +88,12 @@ export function createRadixSorter<
     }
   }
 
-  const schemas = makeRadixSchemas(keyType, sortKey, valueBuffer?.dataType.elementType);
+  const schemas = makeRadixSchemas(
+    keyType,
+    sortKey,
+    valueBuffer?.dataType.elementType,
+    options?.order,
+  );
   const numPasses = Math.ceil(keyBits / RADIX_BITS);
   const numTiles = Math.ceil(size / TILE_SIZE);
   const tileDispatch = decomposeWorkgroups(numTiles);
@@ -94,7 +102,10 @@ export function createRadixSorter<
     (valueBuffer !== undefined && outValues?.buffer === valueBuffer.buffer);
   const endsInTemp = aliasesInput && numPasses % 2 === 1;
 
-  const histBuffer = root.createBuffer(d.arrayOf(d.u32, numTiles * RADIX_SIZE)).$usage('storage');
+  const histSize = numTiles * RADIX_SIZE;
+  const histBuffer = root
+    .createBuffer(d.arrayOf(d.u32, skip === undefined ? histSize : histSize + 1))
+    .$usage('storage');
   const tempKeys = root.createBuffer(d.arrayOf(keyType, size)).$usage('storage') as KeyBuffer;
   const tempValues =
     valueBuffer &&
@@ -106,23 +117,32 @@ export function createRadixSorter<
     owned.push(tempValues);
   }
 
-  const scanPlan = createPrefixScan(root, histBuffer, { operation: std.add, identityElement: 0 });
+  const scanPlan = createPrefixScan(root, histBuffer, {
+    operation: std.add,
+    identityElement: 0,
+    subgroups,
+  });
 
   const histBg = root.createBindGroup(histLayout, { hist: histBuffer });
   const countPipeline = root
-    .createComputePipeline({ compute: makeCountKernel(schemas, size, numTiles) })
+    .createComputePipeline({
+      compute: makeCountKernel(schemas, { elementCount: size, numTiles, subgroups, skip, count }),
+    })
     .with(histBg);
   const scatterPipeline = root
-    .createComputePipeline({ compute: makeScatterKernel(schemas, size, numTiles) })
+    .createComputePipeline({ compute: makeScatterKernel(schemas, size, numTiles, skip, count) })
     .with(histBg);
 
   function ioBindGroups(
     src: KeyBuffer,
     dst: KeyBuffer,
+    pass: number,
     srcVals?: ValueBuffer,
     dstVals?: ValueBuffer,
   ) {
-    const io = root.createBindGroup(schemas.ioLayout, { src, dst });
+    const shift = root.createBuffer(d.u32, pass * RADIX_BITS).$usage('uniform');
+    owned.push(shift);
+    const io = root.createBindGroup(schemas.ioLayout, { src, dst, shift });
     const vals =
       srcVals && dstVals
         ? root.createBindGroup(schemas.valuesLayout, { srcVals, dstVals })
@@ -136,24 +156,32 @@ export function createRadixSorter<
     const src = pass === 0 ? keyBuffer : toOut ? tempKeys : outKeys;
     const dstVals = toOut ? outValues : tempValues;
     const srcVals = pass === 0 ? valueBuffer : toOut ? tempValues : outValues;
-    const { io, vals } = ioBindGroups(src, dst, srcVals, dstVals);
+    const { io, vals } = ioBindGroups(src, dst, pass, srcVals, dstVals);
 
-    const shift = root.createBuffer(d.u32, pass * RADIX_BITS).$usage('uniform');
-    owned.push(shift);
-    const shiftBg = root.createBindGroup(shiftLayout, { shift });
-
-    const scatter = scatterPipeline.with(io).with(shiftBg);
+    const scatter = scatterPipeline.with(io);
     return {
-      count: countPipeline.with(io).with(shiftBg),
+      count: countPipeline.with(io),
       scatter: vals ? scatter.with(vals) : scatter,
     };
   });
 
+  const hist = histBuffer.as('readonly');
+  const skips = skip !== undefined;
+  const counts = count !== undefined;
+
+  function kept(): number {
+    'use gpu';
+    if (skips) {
+      return hist.$[histSize] as number;
+    }
+    return counts ? std.min(count!(), size) : d.u32(size);
+  }
+
   const finalCopy = endsInTemp
     ? (() => {
-        const { io, vals } = ioBindGroups(tempKeys, outKeys, tempValues, outValues);
+        const { io, vals } = ioBindGroups(tempKeys, outKeys, 0, tempValues, outValues);
         const copy = root
-          .createComputePipeline({ compute: makeCopyKernel(schemas, size, numTiles) })
+          .createComputePipeline({ compute: makeCopyKernel(schemas, kept, numTiles) })
           .with(io);
         return vals ? copy.with(vals) : copy;
       })()
@@ -171,6 +199,7 @@ export function createRadixSorter<
   return {
     size,
     pipelines,
+    kept,
 
     initSync(): void {
       for (const pipeline of pipelines) {

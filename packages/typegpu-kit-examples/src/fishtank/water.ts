@@ -58,9 +58,6 @@ export function createWater(root: TgpuRoot, time: TgpuUniform<d.F32>) {
   return {
     shading: water,
     inject: () => noise.inject(),
-    destroy() {
-      noise.destroy();
-    },
   };
 }
 

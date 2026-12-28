@@ -1,4 +1,3 @@
-import { pipelines } from '@typegpu/kit';
 import { randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { createWaveMips } from './wave-mips.ts';
@@ -363,14 +362,6 @@ export function createWaves(root: TgpuRoot) {
   };
 
   return {
-    initAsync: () =>
-      pipelines.compile([
-        initialPipeline,
-        evolvePipeline,
-        rowsPipeline,
-        columnsPipeline,
-        mips.pipeline,
-      ]),
     spectrum,
     cascades,
     step,
@@ -416,11 +407,6 @@ export function createWaves(root: TgpuRoot) {
       rowsPipeline.with(pass).with(rowsGroup).dispatchWorkgroups(ROWS, SIGNALS);
       columnsPipeline.with(pass).with(columnsGroup).dispatchWorkgroups(N, CASCADES);
       mips.record(pass);
-    },
-    destroy() {
-      for (const resource of [foam.buffer, amplitudes.buffer, omegas.buffer, lattice, ...maps]) {
-        resource.destroy();
-      }
     },
   };
 }

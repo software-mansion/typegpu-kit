@@ -50,7 +50,6 @@ export function createAgar(
   });
 
   return {
-    initAsync: () => drawing.initAsync(),
     draw(pass: TgpuRenderCommands) {
       pass.setPipeline(drawing);
       pass.draw(3);

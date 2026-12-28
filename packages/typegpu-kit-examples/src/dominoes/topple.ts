@@ -2,7 +2,7 @@ import {
   readback,
   Particle,
   picker,
-  pipelines,
+  rows,
   shading,
   type cameras,
   type Particles,
@@ -44,8 +44,6 @@ export const rewound = (back: number) => {
   'use gpu';
   return back * (0.35 + 0.65 * back);
 };
-
-const WORKGROUP = 64;
 
 /** Next-step values, copied to the table after all dominoes have read the current step. */
 const Motion = d.struct({ angle: d.f32, spin: d.f32, hit: d.f32 });
@@ -192,13 +190,8 @@ export function createTopple(
   };
 
   /** Steps each domino: impacts start its spin, gravity tips it, and what it leans on stops it. */
-  const fall = tgpu.computeFn({
-    workgroupSize: [WORKGROUP],
-    in: { gid: d.builtin.globalInvocationId },
-  })(({ gid }) => {
+  const fall = rows.each(root, set.live(), (i) => {
     'use gpu';
-    const i = gid.x;
-    if (i >= domino.span() || !domino.alive(i)) return;
     let angle = domino.angle(i);
     let spin = domino.spin(i);
 
@@ -246,13 +239,8 @@ export function createTopple(
     motion.$[i] = Motion({ angle, spin, hit });
   });
 
-  const place = tgpu.computeFn({
-    workgroupSize: [WORKGROUP],
-    in: { gid: d.builtin.globalInvocationId },
-  })(({ gid }) => {
+  const place = rows.each(root, set.live(), (i) => {
     'use gpu';
-    const i = gid.x;
-    if (i >= domino.span() || !domino.alive(i)) return;
     const moved = Motion(motion.$[i]);
     const row = domino.device.$[i];
     row.angle = moved.angle;
@@ -262,19 +250,21 @@ export function createTopple(
     row.position = middleOf(i, moved.angle);
   });
 
-  const hits = picker.create(root, {
-    camera: view,
+  // Only standing dominoes accept a push
+  const standing = {
     capacity,
+    alive: (i: number) => {
+      'use gpu';
+      return domino.alive(i) && domino.angle(i) === 0;
+    },
+  };
+  const hits = picker.create(root, standing, {
+    camera: view,
     size: surface,
     position: domino.position,
     radius: () => {
       'use gpu';
       return HEIGHT / 2;
-    },
-    // Only standing dominoes accept a push
-    alive: (i: number) => {
-      'use gpu';
-      return domino.alive(i) && domino.angle(i) === 0;
     },
   });
 
@@ -285,8 +275,6 @@ export function createTopple(
     domino.device.$[i].spin = KICK;
   });
 
-  const falling = root.createComputePipeline({ compute: fall });
-  const placing = root.createComputePipeline({ compute: place });
   const pushing = root.createComputePipeline({ compute: push });
 
   let tapped: [x: number, y: number] | undefined;
@@ -295,7 +283,6 @@ export function createTopple(
 
   return {
     counts,
-    initAsync: () => pipelines.compile([hits, falling, placing, pushing]),
 
     /** Picks and pushes a domino at `x, y`, from 0 to 1 across the canvas from its top left. */
     tap(x: number, y: number) {
@@ -332,19 +319,10 @@ export function createTopple(
         tapped = undefined;
       }
 
-      const groups = Math.ceil(set.span / WORKGROUP);
       for (let step = 0; step < steps; step++) {
-        pass.setPipeline(falling);
-        pass.dispatchWorkgroups(groups);
-        pass.setPipeline(placing);
-        pass.dispatchWorkgroups(groups);
+        fall.dispatch(pass);
+        place.dispatch(pass);
       }
-    },
-
-    destroy() {
-      hits.destroy();
-      counts.destroy();
-      motion.buffer.destroy();
     },
   };
 }

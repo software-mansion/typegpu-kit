@@ -1,6 +1,5 @@
 // The cars: each holds half a lane and advances when the next half is free, with timed junctions
 
-import { pipelines } from '@typegpu/kit';
 import { randf } from '@typegpu/noise';
 import {
   d,
@@ -206,7 +205,6 @@ export function createTraffic(
 
   return {
     buffer: carsBuffer,
-    initAsync: () => pipelines.compile([prepare, drive]),
 
     step(pass: TgpuComputePass, dt: number, count: number) {
       stamp = (stamp % (2 ** (32 - STAMP_SHIFT) - 1)) + 1;
@@ -214,10 +212,6 @@ export function createTraffic(
       frame.write({ dt: Math.min(dt, 0.05), stamp, cars: count });
       prepare.run(pass);
       drive.run(pass);
-    },
-
-    destroy() {
-      for (const made of [carsBuffer, lanesBuffer]) made.destroy();
     },
   };
 }

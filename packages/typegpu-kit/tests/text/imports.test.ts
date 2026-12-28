@@ -112,6 +112,7 @@ describe("the runtime's imports", () => {
     );
 
     expect(own.map(([file]) => path.basename(file)).toSorted()).toEqual([
+      'drawn.ts',
       'font.ts',
       'text.ts',
       'typeset.ts',

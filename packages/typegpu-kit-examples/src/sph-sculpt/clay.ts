@@ -1,4 +1,3 @@
-import { pipelines } from '@typegpu/kit';
 import { perlin2d } from '@typegpu/noise';
 import { opSmoothDifference, opSmoothUnion, sdRoundedBox3d } from '@typegpu/sdf';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
@@ -581,23 +580,6 @@ export function createClay(root: TgpuRoot, formats: Formats) {
         pass.setPipeline(storing);
         pass.setBindGroup(level.write);
         pass.dispatchWorkgroups(groups, groups, groups);
-      }
-    },
-
-    initAsync: () =>
-      pipelines.compile([heighting, originating, generating, editing, storing, mapping, aiming]),
-    destroy() {
-      for (const made of [
-        volume,
-        origin,
-        prims.buffer,
-        heights,
-        pick.buffer,
-        aim.buffer,
-        scratch,
-        map,
-      ]) {
-        made.destroy();
       }
     },
   };

@@ -7,7 +7,7 @@
  * Commands: compute sky, render amber, copy green, submit violet. Beside queue writes, which are
  * amber, render is violet and the submit the accent.
  * Density ramps: violet through pink and amber to near-white.
- * Runtime work: scene sky, app green, relay violet, sent closure amber.
+ * Runtime work: scene sky, app green, waiting violet, sent closure amber.
  * Errors, overflow, lost work and rejected items: red.
  * Scene materials, light and tone-mapped colour: source hues through Bayer dither.
  */

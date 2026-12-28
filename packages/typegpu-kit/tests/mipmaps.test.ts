@@ -117,7 +117,6 @@ it('follows flat targets and reuses both sides of a pair after each fit', async 
     levels.record(frame);
     pair.swap();
   });
-  screen.fit();
   const compile = vi.fn(async () => {});
   await levels.initAsync(compile);
   expect(compile).toHaveBeenCalledWith([
@@ -125,7 +124,6 @@ it('follows flat targets and reuses both sides of a pair after each fit', async 
   ]);
   for (const width of [8, 16]) {
     size.width = width;
-    screen.fit();
     loop.run(width);
     const first = log.counts();
     loop.run(width + 1);

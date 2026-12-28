@@ -3,9 +3,9 @@ import { dispatchIn, flatWorkgroupIndex } from '../dispatch.ts';
 import {
   histLayout,
   KEYS_PER_THREAD,
+  makeReads,
   RADIX_SIZE,
   type RadixSchemas,
-  shiftLayout,
   TILE_SIZE,
   TILE_THREADS,
 } from './schemas.ts';
@@ -16,14 +16,17 @@ const BITSET_WORDS = TILE_THREADS / BITSET_WORD_BITS;
 
 const runningTotal = tgpu.workgroupVar(d.arrayOf(d.u32, RADIX_SIZE));
 const digitBits = tgpu.workgroupVar(d.arrayOf(d.atomic(d.u32), BITSET_WORDS * RADIX_SIZE));
+const sharedEnd = tgpu.workgroupVar(d.u32);
 
 export function makeScatterKernel(
   schemas: RadixSchemas,
   elementCount: number,
   numTiles: number,
+  skip?: number,
+  count?: () => number,
 ): TgpuComputeFn {
   const { ioLayout, digitFn, writeOutput } = schemas;
-  const needsBoundsCheck = elementCount % TILE_SIZE !== 0;
+  const { needsBoundsCheck, stops, limit, keeps } = makeReads(schemas, elementCount, numTiles, skip, count);
   const lastIndex = elementCount - 1;
 
   return tgpu.computeFn({ workgroupSize: [TILE_THREADS], in: dispatchIn })(
@@ -35,7 +38,17 @@ export function makeScatterKernel(
       }
 
       const tileBase = tileId * TILE_SIZE;
-      const shift = shiftLayout.$.shift;
+      const shift = ioLayout.$.shift;
+      const end = limit(shift);
+      if (stops) {
+        // The count comes from storage. Make the exit uniform before the barriers below
+        if (localIdx === 0) {
+          sharedEnd.$ = end;
+        }
+        if (tileBase >= std.workgroupUniformLoad(sharedEnd.$)) {
+          return;
+        }
+      }
       const bitsetWord = localIdx >>> BITSET_WORD_SHIFT;
       const bitsetMask = d.u32(1) << (localIdx & (BITSET_WORD_BITS - 1));
       const earlierBits = bitsetMask - 1;
@@ -47,7 +60,7 @@ export function makeScatterKernel(
         const loadIdx = needsBoundsCheck ? std.min(globalIdx, lastIndex) : globalIdx;
         const key = ioLayout.$.src[loadIdx] as number;
         const digit = digitFn(key, shift);
-        const inBounds = needsBoundsCheck ? globalIdx < elementCount : true;
+        const inBounds = (needsBoundsCheck ? globalIdx < end : true) && keeps(key);
 
         if (inBounds) {
           std.atomicOr(digitBits.$[bitsetWord * RADIX_SIZE + digit] as d.atomicU32, bitsetMask);

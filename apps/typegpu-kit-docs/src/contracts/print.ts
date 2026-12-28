@@ -1,11 +1,12 @@
-import { renderIndex } from './agents.ts';
+import { cardMarkdown } from './card.ts';
 import { extractContracts } from './extract.ts';
 
 const started = performance.now();
 const { contracts, issues } = extractContracts();
 const seconds = ((performance.now() - started) / 1000).toFixed(2);
 
-console.log(renderIndex(contracts));
+for (const contract of contracts)
+  console.log(`${cardMarkdown(contract, contracts, contract.file)}\n`);
 
 const undefaulted = contracts.flatMap((contract) =>
   contract.options.flatMap((table) =>

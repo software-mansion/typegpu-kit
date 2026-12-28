@@ -39,6 +39,8 @@ feed.update(frame); // each frame, before passes that read feed.texture
 
 `feed.frames` and `feed.time`, read after `update`, describe the picture just recorded, reverting if the frame is discarded; `feed.time` matches a model's result to its frame. `feed.frameSize` tells portrait from landscape.
 
+{/* words: webcam, camera feed, getUserMedia, video texture */}
+
 ## Fitting
 
 `fit` handles a shape mismatch: `'cover'`, the default, crops the overhang, `'contain'` leaves transparent black around the frame and `'stretch'` distorts it. One render pass fits, turns by `rotation` and mirrors, writing a uniform only when those change. `feed.crop` gives the texture's `origin` and `extent` on the upright frame.
@@ -98,4 +100,4 @@ Any object with `latest(device, seen?)` is a source, returning a `video.Latest` 
 ## Limits
 
 - Importing needs Chrome 113, Safari 26 or Firefox 144 on Windows; a live view before its first frame needs Chrome 137.
-- Each copied frame creates a bind group. `runtimes.camera` needs VisionCamera 5 and react-native-webgpu 0.17.
+- Each copied frame creates a bind group. `runtimes.camera` needs VisionCamera 5; see [Project setup](/setup/) for the `react-native-webgpu` version.

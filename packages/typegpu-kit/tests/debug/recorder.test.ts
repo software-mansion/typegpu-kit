@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { GpuCommand } from '../../src/debug/instrument.ts';
+import type { GpuCommand } from '../../src/debug/commands.ts';
 import type { Access, GpuResource } from '../../src/debug/metadata.ts';
 import { createRecorder, perFrame } from '../../src/debug/recorder.ts';
 
@@ -15,11 +15,12 @@ function command(name: string, uses: [GpuResource, Access][] = [], ms?: number):
     pass: undefined,
     split: false,
     pipelines: [name],
+    pipelineIds: [],
     sequence: `${name.replaceAll(' + ', ' ')} `,
     wgsl: [],
+    moduleIds: [],
     calls: 1,
     uses: uses.map(([used, access]) => ({ resource: used, access })),
-    frame: 0,
     timestamps: 'written',
     ...(ms === undefined ? {} : { start: 1_000_000n, end: 1_000_000n + BigInt(ms * 1e6) }),
   };

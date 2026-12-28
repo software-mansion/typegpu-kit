@@ -1,4 +1,4 @@
-import { frames } from '@typegpu/kit';
+import { frames, scope } from '@typegpu/kit';
 import { offscreenSurface, recordingRoot } from '@typegpu/kit/testing';
 import { settle } from 'typegpu-kit-examples/testing';
 import { describe, expect, it } from 'vitest';
@@ -172,4 +172,31 @@ describe('module contracts, run', () => {
         expect(result.leaked, 'destroy() frees what it made').toEqual([]);
     });
   }
+});
+
+describe('modules made from a scope', () => {
+  it.each(Object.entries(fixtures))('%s compiles and is freed with it', async (_, fixture) => {
+    const { root, log } = recordingRoot(fixture.features ? { features: fixture.features } : {});
+    const surface = offscreenSurface(root, { width: 64, height: 36, format: 'bgra8unorm' });
+    const alive = log.alive();
+    const its = scope(root);
+    const { create } = await fixture.setup(its, surface);
+    const instance = await create((make) => make());
+    await its.compile();
+
+    const { blocking } = log;
+    const manual = frames.manual();
+    for (let tick = 0; tick < 3; tick++) {
+      const encoder = its.createCommandEncoder();
+      const frame = manual.begin(encoder, tick / 60);
+      instance.frame(frame);
+      encoder.submit();
+      manual.settle(frame, 'submitted');
+      await settle();
+    }
+    expect(log.blocking - blocking, 'pipelines a frame waited for').toBe(0);
+
+    its.destroy();
+    expect(since(alive, log.alive({ uniforms: false })), 'left after the scope').toEqual([]);
+  });
 });

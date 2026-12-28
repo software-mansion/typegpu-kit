@@ -21,6 +21,7 @@ import { fill, floatLayers, one, type Filled } from './fill.ts';
 import type { Frame } from './frames.ts';
 import type { Accept, Produces } from './inject.ts';
 import * as pipelines from './pipelines.ts';
+import { join } from './scope.ts';
 
 /** This type combines four texels, left to right and then top to bottom, into one. */
 export type Combine = (a: d.v4f, b: d.v4f, c: d.v4f, e: d.v4f) => d.v4f;
@@ -95,8 +96,8 @@ function sampled(from: TgpuTexture, what: string): asserts from is TgpuTexture &
  * Creates what fills a texture's mip levels, every array layer of each, from the level above. A
  * level of odd size leaves the last texels of the one above out, unless `coverage` is set.
  *
- * Call `fit()` before `initAsync` or `record`. Both read the current textures. Replacements
- * must keep the destination format and storage usage.
+ * `initAsync` and `record` read the current textures. Replacements must keep the destination
+ * format and storage usage.
  *
  * @owns a pipeline, bind groups per level: the kernel or the draw that fills a level, and the
  * views each level reads and writes
@@ -204,12 +205,12 @@ export function create(root: TgpuRoot, texture: Produces<TgpuTexture>, options: 
     latest = { target, from, filled };
     return filled;
   }
+  const initAsync = (compile = pipelines.compile) => current().initAsync(compile);
+  join(root, { initAsync });
   return {
     record(target) {
       current().record(target);
     },
-    initAsync(compile = pipelines.compile) {
-      return current().initAsync(compile);
-    },
+    initAsync,
   };
 }

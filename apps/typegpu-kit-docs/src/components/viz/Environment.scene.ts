@@ -4,13 +4,14 @@ import {
   lighting,
   materials,
   meshPool,
-  pipelines,
   images,
+  skies,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
-import { d, tgpu, type TgpuRoot } from 'typegpu';
+import { d, tgpu } from 'typegpu';
 import type { Loading } from 'typegpu-kit-examples/contract';
 import { litStage } from './stage.ts';
 
@@ -47,14 +48,14 @@ const sunAt = (hour: number): [number, number, number] => {
 };
 
 /** Spheres from a mirror to rough metal and a matte one, lit by a sky an environment bakes. */
-export async function createScene(root: TgpuRoot, surface: Surface, options: EnvironmentOptions) {
+export async function createScene(root: Scope, surface: Surface, options: EnvironmentOptions) {
   const stage = litStage(root, surface, {
     camera: { target: [0, 0, 0], distance: 6.2, pitch: -0.1, fov: 0.6 },
     samples: 4,
     clear: [0, 0, 0, 0],
     glow: true,
   });
-  const { view, screen, final } = stage;
+  const { view, final } = stage;
   const sky = environment.create(root);
   const light = lighting.create(root, {
     shadow: { eye: view, cascades: 2 },
@@ -62,12 +63,12 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Env
   });
   const scene = stage.lit(light);
 
-  const pool = meshPool.create(root, { capacity: 64 });
+  const pool = meshPool.create(root);
   const spheres = instances.create(root, pool, { capacity: 8 });
   const renderer = spheres.renderer();
   // The background draws at the far plane, where the spheres leave the depth clear
-  const drawn = [scene.add(renderer), scene.add(sky.background())];
-  const casters = [light.shadow.add(renderer)];
+  scene.add(renderer, sky.background());
+  light.shadow.add(renderer);
 
   const ball = pool.add(meshes.sphere({ radius: 0.5, segments: 48, rings: 24 }));
   for (const [i, roughness] of ROUGHNESS.entries()) {
@@ -80,13 +81,10 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Env
 
   const meadow = images.create(root, options.image);
   const sources = {
-    daylight: sky.add(tgpu.fn(environment.daylight).pipe(light.inject())),
+    daylight: sky.add(tgpu.fn(skies.daylight).pipe(light.inject())),
     meadow: sky.add(meadow),
   };
-  await Promise.all([
-    pipelines.compile([scene, light.shadow, stage.glow!, final]),
-    sky.initAsync(),
-  ]);
+  await root.compile();
 
   let shown: Sky = START.sky;
   let hour: number = START.hour;
@@ -104,7 +102,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Env
       return;
     }
     const sun = sunAt(hour);
-    const color = environment.sunColor(d.vec3f(...sun));
+    const color = skies.sunColor(d.vec3f(...sun));
     light.settings.patch({
       sunDirection: sun,
       sunColor: [color.x, color.y, color.z],
@@ -146,21 +144,9 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Env
       if (dirty) sky.bake(frame, sources[shown]);
       dirty = false;
 
-      screen.fit();
-      spheres.flush();
-      light.shadow.record(frame, casters);
-      scene.record(frame, drawn);
+      light.shadow.record(frame);
+      scene.record(frame);
       stage.present(frame);
-    },
-
-    destroy() {
-      scene.destroy();
-      spheres.destroy();
-      pool.destroy();
-      light.destroy();
-      stage.destroy();
-      sky.destroy();
-      meadow.destroy();
     },
   };
 }

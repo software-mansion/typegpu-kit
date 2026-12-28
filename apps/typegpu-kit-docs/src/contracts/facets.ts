@@ -54,7 +54,6 @@ export interface Links {
 }
 
 export type FactKey =
-  | 'stability'
   | 'kind'
   | 'platform'
   | 'records'
@@ -92,9 +91,8 @@ export interface Fact {
   readonly note?: readonly Part[] | undefined;
 }
 
-/** The order cards and modules.md list facts in. */
+/** The order cards list facts in. */
 export const factKeys: readonly FactKey[] = [
-  'stability',
   'kind',
   'records',
   'submits',
@@ -143,7 +141,7 @@ const submissions = { setup: 'while setting up', always: 'every frame, on its ow
 
 /**
  * What a card's labels state, each in a sentence: their tooltips, and the key on the page that
- * says how to read a card, in the key's order: the card's groups, then stability and examples.
+ * says how to read a card, in the key's order: the card's groups, then examples.
  */
 export const meanings: Readonly<Record<Exclude<FactKey, ExportGroup | 'types' | 'kind'>, string>> =
   {
@@ -158,13 +156,11 @@ export const meanings: Readonly<Record<Exclude<FactKey, ExportGroup | 'types' | 
     injects: 'What its inject() fills in a pipeline that reads it.',
     requires: 'Device features it needs or uses.',
     platform: 'It runs on one platform only.',
-    stability: 'Its names or shape may still change in a minor release.',
     usedBy: 'Examples that use it.',
   };
 
 /** The facet of each fact that has one: the colour of its dot and its pills. */
 export const facetOf: Readonly<Partial<Record<FactKey, Facet>>> = {
-  stability: 'exception',
   kind: 'kind',
   records: 'records',
   submits: 'exception',
@@ -192,9 +188,6 @@ export const kinds: Record<Kind, string> = {
   platform: 'platform helpers',
   tool: 'for development and tests',
 };
-
-/** What `unstable` means, beside the word on a card. */
-export const UNSTABLE = 'may change in any way in a minor release';
 
 export const capital = (text: string) => text[0].toUpperCase() + text.slice(1);
 
@@ -263,18 +256,6 @@ export function factsOf(module: ModuleContract, modules: readonly ModuleContract
     const facet = facetOf[key];
 
     switch (key) {
-      case 'stability': {
-        if (!module.unstable) return undefined;
-        return {
-          key,
-          label,
-          facet,
-          exception: true,
-          value: plain('unstable'),
-          note: plain(UNSTABLE),
-        };
-      }
-
       case 'kind': {
         const pill: Pill = { text: module.kind, facet: 'kind', title: capital(kinds[module.kind]) };
         if (module.kind === 'module') return undefined;
@@ -526,7 +507,6 @@ export function glanceOf(facts: readonly Fact[]): Fact[] {
       value.length > 0 ? [{ key, label, facet, exception, value }] : [];
 
     switch (key) {
-      case 'stability':
       case 'platform':
       case 'submits':
       case 'allocates':
@@ -564,7 +544,7 @@ export interface Card {
   /** Every fact that isn't its default, in `factKeys` order. */
   readonly facts: readonly Fact[];
   readonly signature: Signature;
-  /** The facts by the question each answers; stability sits in the title and examples close it. */
+  /** The facts by the question each answers; examples close the card. */
   readonly groups: readonly { readonly label: string; readonly facts: readonly Fact[] }[];
   /** What the module exports beside its factories, each group that has any. */
   readonly exports: readonly Fact[];
@@ -595,7 +575,7 @@ export function cardOf(module: ModuleContract, modules: readonly ModuleContract[
   };
 }
 
-// Markdown, for the kit's docs/modules.md and the review printout
+// Markdown, for the kit's docs/api/ and the review printout
 
 /** A part as Markdown: code and identifiers in backticks, an example by its key. */
 function partMarkdown(part: Part) {
@@ -636,7 +616,7 @@ export function markdownOf(parts: readonly Part[] | undefined): string {
 const noted = (value: string, note: readonly Part[] | undefined) =>
   note ? `${value}: ${markdownOf(note)}` : value;
 
-/** A fact as modules.md writes it: `**label** value: note.` */
+/** A fact as a card in docs/api/ writes it: `**label** value: note.` */
 export function factMarkdown(fact: Fact): string {
   const pairs = fact.pairs?.map((pair) => `\`${pair.method}\` ${pair.pill.text}`).join(', ');
   const entries = fact.entries
@@ -649,20 +629,3 @@ export function factMarkdown(fact: Fact): string {
 
 /** The field of the options object that holds an options type: `shadow` of `options.shadow`. */
 export const fieldOf = (table: Options) => table.parameter.split('.').slice(1).join('.');
-
-/** Name the factories that take this options type and its enclosing field, if any. */
-function takenText(table: Options): string {
-  const field = fieldOf(table);
-  const factories = table.takenBy.join(', ');
-  return field ? `${field} in ${factories}` : factories;
-}
-
-/** Each options type as modules.md writes it: its name, then its fields, `?` on optional ones. */
-export function optionsMarkdown(options: readonly Options[]): string | undefined {
-  if (options.length === 0) return undefined;
-  const tables = options.map((table) => {
-    const fields = table.fields.map((field) => `\`${field.name}${field.optional ? '?' : ''}\``);
-    return `\`${table.name}\` (${takenText(table)}) ${fields.join(', ')}`;
-  });
-  return `**options** ${tables.join('; ')}.`;
-}

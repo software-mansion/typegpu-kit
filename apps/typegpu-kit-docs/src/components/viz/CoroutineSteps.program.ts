@@ -6,11 +6,9 @@ import { recordingRoot } from '@typegpu/kit/testing';
 export const CODE = [
   'function* openDoor() {',
   '  yield* coroutines.seconds(0.5);',
-  '',
-  '  while (door.open < 1) {',
-  '    const frame = yield* coroutines.nextFrame;',
-  '    door.open = Math.min(door.open + frame.dt * 2, 1);',
-  '  }',
+  '  yield* coroutines.seconds(0.5, (t) => {',
+  '    door.open = t;',
+  '  });',
   '}',
 ];
 
@@ -44,18 +42,14 @@ export function createProgram() {
     paused = 2;
     yield* coroutines.seconds(0.5);
 
-    ran.push(4);
-    while (door.open < 1) {
-      ran.push(5);
-      paused = 5;
-      const frame = yield* coroutines.nextFrame;
-
-      ran.push(6);
-      door.open = Math.min(door.open + frame.dt * 2, 1);
+    ran.push(3);
+    paused = 3;
+    yield* coroutines.seconds(0.5, (t) => {
       ran.push(4);
-    }
+      door.open = t;
+    });
 
-    ran.push(8);
+    ran.push(6);
     paused = undefined;
     done = true;
   }
@@ -64,7 +58,7 @@ export function createProgram() {
   const loop = frames.create(recordingRoot().root, (frame) => {
     const resumed = paused;
     ran = [];
-    scheduler.run(frame);
+    scheduler.run(frame.dt);
     steps.push({ frame: frame.index, ran, paused, resumed, open: door.open, started, done });
   });
 

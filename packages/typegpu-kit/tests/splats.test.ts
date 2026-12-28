@@ -6,7 +6,7 @@ import type * as images from '../src/images.ts';
 import * as passes from '../src/passes.ts';
 import * as pipelines from '../src/pipelines.ts';
 import * as splats from '../src/render/splats.ts';
-import { floatToHalf } from '../src/render/splats/readers.ts';
+import { floatToHalf } from '../src/render/half.ts';
 import * as table from '../src/table.ts';
 import * as targets from '../src/targets.ts';
 import { recordingRoot } from '../src/testing.ts';
@@ -14,7 +14,11 @@ import { recordingRoot } from '../src/testing.ts';
 const utf8 = (text: string) => new TextEncoder().encode(text);
 const tick = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function buildPly(count: number, coeffs = 0): Uint8Array {
+function buildPly(
+  count: number,
+  coeffs = 0,
+  place = (i: number): [number, number, number] => [i + 1, 2, 3],
+): Uint8Array {
   const rest = Array.from({ length: coeffs * 3 }, (_, i) => `f_rest_${i}`);
   const names = ['x', 'y', 'z', 'f_dc_0', 'f_dc_1', 'f_dc_2', ...rest, 'opacity'];
   names.push('scale_0', 'scale_1', 'scale_2', 'rot_0', 'rot_1', 'rot_2', 'rot_3');
@@ -26,7 +30,10 @@ function buildPly(count: number, coeffs = 0): Uint8Array {
       )
       .join('\n'),
   );
-  const vertex = (i: number) => [i + 1, 2, 3, 0, 0, 0, ...rest.map((_, k) => k * 0.01), 0, 0];
+  const vertex = (i: number) => {
+    const at = place(i);
+    return [...at, 0, 0, 0, ...rest.map((_, k) => k * 0.01 + at[0] * 0.1), 0, 0];
+  };
   const floats = Array.from({ length: count }, (_, i) =>
     vertex(i).concat(Math.log(0.5), Math.log(0.25), 1, 0, 0, 0),
   );
@@ -158,6 +165,13 @@ async function settle(loop: frames.Frames, count = 30) {
   }
 }
 
+/** Leaf `i`'s ranges, `own` splats long, in a fine file of its own, a middle one shared by turns and a coarse one. */
+const rangesOf = (i: number, own: readonly number[], at: readonly number[]) => ({
+  '0': { file: 3 + i, offset: at[0]!, count: own[0]! },
+  '1': { file: 1 + (i % 2), offset: at[1]!, count: own[1]! },
+  '2': { file: 0, offset: at[2]!, count: 32 },
+});
+
 const offline = async () => {
   throw new Error('offline');
 };
@@ -182,7 +196,7 @@ describe('splats readers', () => {
     new Float32Array(raw.buffer, 0, 6).set([1, 2, 3, 0.1, 0.1, 0.1]);
     raw.fill(255, 24, 28).fill(255, 56, 60);
     const splat = await splats.read(raw);
-    expect([splat.count, splat.degree]).toEqual([2, 0]);
+    expect([splat.count, splat.degree, splat.bounds.min]).toEqual([2, 0, [0, -2, -3]]);
 
     const { meta, pictures } = sog(4, 2);
     expect(splats.readSog(meta, pictures).count).toBe(4);
@@ -191,6 +205,57 @@ describe('splats readers', () => {
     new DataView(badSpz.buffer).setUint32(0, 0x5053474e, true);
     badSpz.set([2, 0, 0, 0, 1, 0, 0, 0, 4, 12], 4);
     await expect(splats.read(badSpz)).rejects.toThrow(RangeError);
+  });
+
+  it('orders the splats of a file by where they are, with their harmonics', async () => {
+    const count = 4096;
+    const spots = Array.from({ length: count }, (_, i): [number, number, number] => [
+      Math.sin(i * 12.9) * 4,
+      Math.sin(i * 78.2) * 4,
+      // One in a hundred lies far out, where the curve's cells are coarse
+      Math.sin(i * 37.7) * (i % 100 === 0 ? 900 : 4),
+    ]);
+    const [one, other] = await Promise.all(
+      // 2 731 shares no factor with the count, so it visits every spot once
+      [1, 2731].map((step) => splats.read(buildPly(count, 3, (i) => spots[(i * step) % count]!))),
+    );
+    expect(other!.source).toEqual(one!.source);
+
+    const { source } = one!;
+    if (source.kind !== 'packed') throw new Error('expected packed splats');
+    const at = new Float32Array(source.splats.buffer);
+    const step = (i: number) => Math.hypot(...[0, 1, 2].map((k) => at[i + 10 + k]! - at[i + k]!));
+    const steps = Array.from({ length: count - 1 }, (_, i) => step(i * 10)).toSorted(
+      (a, b) => a - b,
+    );
+    // Random neighbours in the 8-unit box lie about 5 apart
+    expect(steps[count / 2]).toBeLessThan(1);
+  });
+
+  it('reads around text in PLY comments, values that are not finite and SPZ axes', async () => {
+    const ply = buildPly(20);
+    const comment = utf8('comment café end_header\n');
+    const noted = new Uint8Array(ply.length + comment.length);
+    noted.set(ply.subarray(0, 4));
+    noted.set(comment, 4);
+    noted.set(ply.subarray(4), 4 + comment.length);
+    // The first splat's y, after the header
+    const y = noted.length - 20 * 14 * 4 + 4;
+    new DataView(noted.buffer).setFloat32(y, NaN, true);
+    expect((await splats.read(noted)).bounds).toEqual({ min: [2, -2, -3], max: [20, -2, -3] });
+
+    const raw = buildSpz(3, 1, 0);
+    const spz = new Uint8Array(raw.length + 12);
+    spz.set(raw);
+    spz[14] = 2;
+    const record = new DataView(spz.buffer, raw.length);
+    const read = async (axes: number) => {
+      [0xadbe0003, 4, axes].forEach((word, k) => record.setUint32(k * 4, word, true));
+      return (await splats.read(spz)).bounds.min;
+    };
+    expect(await read(4)).toEqual([-0.5, 1.25, -2.5]);
+    expect(await read(6)).toEqual([-0.5, -1.25, 2.5]);
+    await expect(read(8)).rejects.toThrow(/coordinate system 8/);
   });
 
   it('validates SOG versions and texel capacity, clamps SH bands and packs halves', () => {
@@ -203,39 +268,38 @@ describe('splats readers', () => {
   });
 });
 
+const Dot = table.define('Dot', { host: { pos: d.vec3f } });
+const splat = (row: table.RowOf<typeof Dot>) => {
+  'use gpu';
+  return splats.Splat({
+    position: row.pos,
+    opacity: 1,
+    scale: d.vec3f(0.1),
+    rotation: d.vec4f(0, 0, 0, 1),
+    color: d.vec3f(1),
+  });
+};
+
 describe('splats on recordingRoot', () => {
   it('groups static and table-driven clouds with zero steady-frame allocations', async () => {
     const { root, log } = recordingRoot();
     const { screen, pass } = stage(root);
-    const Dot = table.define('Dot', { host: { pos: d.vec3f } });
     const rows = table.create(root, Dot, { capacity: 8 });
     rows.add({ pos: d.vec3f(0, 0, 0) });
     rows.flush();
 
     const a = splats.create(root, await splats.read(buildPly(8, 3)), { label: 'test' });
-    const b = splats.from(root, rows, {
-      splat: (row) => {
-        'use gpu';
-        return splats.Splat({
-          position: row.pos,
-          opacity: 1,
-          scale: d.vec3f(0.1),
-          rotation: d.vec4f(0, 0, 0, 1),
-          color: d.vec3f(1),
-        });
-      },
-    });
+    const b = splats.from(root, rows, { splat });
     const both = splats.group(root, [a, b]);
     expect(both.capacity).toBe(16);
-    const drawn = pass.add(both.drawing);
+    pass.add(both.drawing);
     await pipelines.compile([both, pass]);
-    screen.fit();
 
     const loop = frames.create(root, (frame) => {
       const compute = frame.encoder.beginComputePass();
       both.sort(compute);
       compute.end();
-      pass.record(frame, [drawn]);
+      pass.record(frame);
     });
     loop.run(0);
     const counts = log.counts();
@@ -247,10 +311,30 @@ describe('splats on recordingRoot', () => {
     expect(log.alive({ uniforms: false })).toHaveLength(0);
   });
 
+  it('rests a static cloud, but none over rows, which can change unseen', async () => {
+    const { root, log } = recordingRoot();
+    const { pass } = stage(root);
+    const compares = async (cloud: splats.Splats) => {
+      const from = log.shaders.length;
+      pass.add(cloud.drawing);
+      await pass.initAsync();
+      return log.shaders.slice(from).some((code) => code.includes('fn moves'));
+    };
+    expect(await compares(splats.create(root, await splats.read(buildPly(8, 3))))).toBe(true);
+    const { host } = table.create(root, Dot, { capacity: 8 }).buffers;
+    const borrowed = splats.from(root, table.view(Dot, { host: host! }), { splat });
+    expect(await compares(borrowed)).toBe(false);
+  });
+
   it('decodes a static SOG in one setup submit and keeps no staging textures', () => {
     const { root, log } = recordingRoot();
     const { meta, pictures } = sog(8);
-    const cloud = splats.create(root, splats.readSog(meta, pictures));
+    let open = 1;
+    const meansL = Object.assign({ close: () => open-- }, pictures.meansL);
+    splats.close(splats.readSog(meta, { ...pictures, meansL }));
+    expect(open).toBe(0);
+    // Through a structured clone, as from a worker
+    const cloud = splats.create(root, structuredClone(splats.readSog(meta, pictures)));
     expect(log.submissions).toBe(1);
     expect(log.alive({ uniforms: false }).filter((each) => each.startsWith('texture'))).toEqual([]);
     cloud.destroy();
@@ -266,9 +350,8 @@ describe('splats.stream on recordingRoot', () => {
     const lod = splats.readLod(fixture.meta, fixture.load, { degree: 1, decode: fixture.decode });
     expect([lod.levels, lod.count]).toEqual([2, 192]);
     const streamed = splats.stream(root, lod, { camera: view, capacity: 512, label: 'town' });
-    const drawn = pass.add(streamed.drawing);
+    pass.add(streamed.drawing);
     await pipelines.compile([streamed, pass]);
-    screen.fit();
     expect(log.submissions).toBe(0);
 
     const manual = frames.manual();
@@ -279,7 +362,7 @@ describe('splats.stream on recordingRoot', () => {
       const compute = frame.encoder.beginComputePass();
       streamed.sort(compute);
       compute.end();
-      pass.record(frame, [drawn]);
+      pass.record(frame);
       if (outcome === 'submitted') encoder.submit();
       manual.settle(frame, outcome);
       return changed;
@@ -365,11 +448,16 @@ describe('splats.stream on recordingRoot', () => {
     expect(log.alive({ uniforms: false })).toHaveLength(0);
   });
 
-  it('stops retrying failed fetches after reporting them', async () => {
+  it('reports a file that keeps failing once, and loads it when the network is back', async () => {
     const { root } = recordingRoot();
     const { view } = stage(root);
     const fixture = lodFixture();
-    const lod = splats.readLod(fixture.meta, offline, { degree: 0, decode: fixture.decode });
+    let [tries, online] = [0, false];
+    const load: splats.Load = (path) => {
+      tries++;
+      return online ? fixture.load(path) : offline();
+    };
+    const lod = splats.readLod(fixture.meta, load, { degree: 0, decode: fixture.decode });
     const errors: string[] = [];
     const streamed = splats.stream(root, lod, {
       camera: view,
@@ -377,14 +465,144 @@ describe('splats.stream on recordingRoot', () => {
       onError: (_error, file) => errors.push(file),
     });
     const loop = frames.create(root, (frame) => void streamed.update(frame));
-    for (let i = 0; i < 12; i++) {
-      loop.run(i / 60);
-      await tick(5);
-    }
-    expect(errors.length).toBeGreaterThan(0);
-    expect(streamed.loading).toBe(0);
+    const run = async (from: number, to: number) => {
+      for (let second = from; second < to; second += 0.25) {
+        loop.run(second);
+        await tick();
+      }
+    };
+    await run(0, 60);
+    expect(errors.toSorted()).toEqual([...fixture.meta.filenames].toSorted());
+    expect(tries).toBeLessThan(10 * errors.length);
+    online = true;
+    await run(60, 95);
+    expect([streamed.drawn > 0, streamed.loading]).toEqual([true, 0]);
     loop.destroy();
     streamed.destroy();
+  });
+
+  it('gives up files it draws in the meantime when wanted ones need their pages', async () => {
+    const { root } = recordingRoot();
+    const { view } = stage(root, 64, 12);
+    // Eight leaves take turns on two middle files, so each file still draws after half its leaves
+    // refine. Leaves behind the camera own the rest of every file
+    const P = 4096;
+    const fine = Array.from({ length: 8 }, (_, i) => (i === 7 ? P : 2 * P));
+    const names = ['coarse/', 'mid0/', 'mid1/', ...fine.map((_, i) => `${i}/`)];
+    const meta: splats.LodMeta = {
+      lodLevels: 3,
+      filenames: names.map((dir) => `${dir}meta.json`),
+      tree: {
+        bound: { min: [-4, -1, -101], max: [4, 1, 1] },
+        children: fine.flatMap((size, i) => [
+          {
+            bound: { min: [i - 4, -0.5, -0.5], max: [i - 3, 0.5, 0.5] },
+            lods: rangesOf(i, [3600, 1000], [0, (i >> 1) * 1000, i * 32]),
+          },
+          {
+            bound: { min: [-1, -1, -101], max: [1, 1, -100] },
+            lods: rangesOf(i, [size - 3600, 3000], [3600, 4000 + (i >> 1) * 3000, 256 + i * 32]),
+          },
+        ]),
+      },
+    };
+    const sizes = [512, 4 * P, 4 * P, ...fine];
+    const files = serve(Object.fromEntries(names.map((dir, i) => [dir, sog(sizes[i]!)])));
+    const world = splats.stream(root, splats.readLod(meta, files.load, files), {
+      camera: view,
+      capacity: 8 * P,
+    });
+    const loop = frames.create(root, (frame) => void world.update(frame));
+    world.setBudget(9000);
+    await settle(loop, 60);
+    expect(world.levels).toEqual([0, 8000, 256]);
+    world.setBudget(8 * P);
+    for (let i = 60; i < 180; i++) {
+      loop.run(i / 60);
+      await tick();
+    }
+    expect([world.levels, world.loading]).toEqual([[28_800, 0, 256], 0]);
+    loop.destroy();
+    world.destroy();
+  });
+
+  it('spends its budget on files that fit the pool, counting only leaves in view', async () => {
+    const { root } = recordingRoot();
+    const { view } = stage(root, 64, 12);
+    // Eight leaves in view, each with a fine file of four pages, share a middle file of two. Every
+    // fine file would fit the budget, but only three fit the pool. Eight more are behind the camera
+    const P = 4096;
+    const names = ['coarse/', 'mid/', ...Array.from({ length: 8 }, (_, i) => `${i}/`)];
+    const meta: splats.LodMeta = {
+      lodLevels: 3,
+      filenames: names.map((dir) => `${dir}meta.json`),
+      tree: {
+        bound: { min: [-4, -1, -101], max: [4, 1, 1] },
+        children: Array.from({ length: 8 }, (_, i) => [
+          {
+            bound: { min: [i - 4, -0.5, -0.5], max: [i - 3, 0.5, 0.5] },
+            lods: {
+              '0': { file: 2 + i, offset: 4 * P - 3000, count: 3000 },
+              '1': { file: 1, offset: i * 1000, count: 1000 },
+              '2': { file: 0, offset: i * 32, count: 32 },
+            },
+          },
+          {
+            bound: { min: [-1, -1, -101], max: [1, 1, -100] },
+            lods: { '2': { file: 0, offset: 256 + i * 480, count: 480 } },
+          },
+        ]).flat(),
+      },
+    };
+    const sizes = [P, 2 * P, ...Array.from({ length: 8 }, () => 4 * P)];
+    const files = serve(Object.fromEntries(names.map((dir, i) => [dir, sog(sizes[i]!)])));
+    const world = splats.stream(root, splats.readLod(meta, files.load, files), {
+      camera: view,
+      capacity: 8 * P,
+    });
+    const loop = frames.create(root, (frame) => void world.update(frame));
+    await settle(loop, 60);
+    expect([world.levels, world.loading]).toEqual([[9000, 5000, 3840], 0]);
+    // Less than the coarsest level holds, but room for two of the leaves in view
+    world.setBudget(2300);
+    await settle(loop, 60);
+    expect(world.levels).toEqual([0, 2000, 6 * 32 + 3840]);
+    loop.destroy();
+    world.destroy();
+  });
+
+  it('refines from files larger than its capacity', async () => {
+    const { root } = recordingRoot();
+    const { view } = stage(root);
+    // One small leaf of each of 12 files of five pages, at a capacity under two
+    const [fileSize, leafSize] = [20_000, 1000];
+    const filenames = ['coarse/', ...Array.from({ length: 12 }, (_, i) => `${i}/`)];
+    const meta: splats.LodMeta = {
+      lodLevels: 2,
+      filenames: filenames.map((dir) => `${dir}meta.json`),
+      tree: {
+        bound: box(-1, 1),
+        children: filenames.slice(1).map((_, i) => ({
+          bound: box(-1, 1),
+          lods: {
+            '0': { file: i + 1, offset: fileSize - leafSize, count: leafSize },
+            '1': { file: 0, offset: i * 100, count: 100 },
+          },
+        })),
+      },
+    };
+    const files = serve(
+      Object.fromEntries(filenames.map((dir, i) => [dir, sog(i ? fileSize : 1200)])),
+    );
+    const world = splats.stream(root, splats.readLod(meta, files.load, files), {
+      camera: view,
+      capacity: 5000,
+    });
+    const loop = frames.create(root, (frame) => void world.update(frame));
+    await settle(loop, 30);
+    expect(world.levels[0]).toBeGreaterThan(0);
+    loop.destroy();
+    world.destroy();
   });
 
   it('sizes the baseline pool from each file rounded to pages, so many files never deadlock', async () => {
@@ -415,9 +633,15 @@ describe('splats.stream on recordingRoot', () => {
       },
     );
     const streamed = splats.stream(root, lod, { camera: view, capacity: 10_000 });
-    const loop = frames.create(root, (frame) => void streamed.update(frame));
+    let most = 0;
+    const loop = frames.create(root, (frame) => {
+      streamed.update(frame);
+      most = Math.max(most, streamed.loading);
+    });
     await settle(loop, 40);
     expect([streamed.resident, streamed.loading]).toEqual([10 * perFile, 0]);
+    // Decoded pictures wait for a frame each, so no more are fetched than a few
+    expect(most).toBe(4);
     loop.destroy();
     streamed.destroy();
   });

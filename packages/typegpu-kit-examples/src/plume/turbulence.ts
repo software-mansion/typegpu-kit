@@ -1,4 +1,3 @@
-import { pipelines } from '@typegpu/kit';
 import { perlin3d } from '@typegpu/noise';
 import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { dispatch, groups, kernel } from './cells.ts';
@@ -48,14 +47,9 @@ export function createTurbulence(root: TgpuRoot) {
   return {
     texture: read,
     repeat,
-    initAsync: (compile = pipelines.compile) => compile([pipe]),
     bake(pass: TgpuComputePass) {
       pass.setPipeline(pipe);
       dispatch(pass, workgroups);
-    },
-    destroy() {
-      tile.destroy();
-      cache.destroy();
     },
   };
 }

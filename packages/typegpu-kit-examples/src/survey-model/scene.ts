@@ -8,17 +8,17 @@ import {
   materials,
   meshPool,
   passes,
-  pipelines,
   shading,
   taa,
   targets,
   tone,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import { caps, meshes } from '@typegpu/kit/geometry';
 import { srgbToLinear } from '@typegpu/color';
-import { d, std, type TgpuRoot } from 'typegpu';
+import { d, std } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createContours } from './contours.ts';
@@ -101,7 +101,7 @@ const graticule = () => {
  * shadow.
  */
 export async function createScene(
-  root: TgpuRoot,
+  root: Scope,
   surface: Surface,
   { taa: temporal = true, dashed = true, width = 0.03, sun = 0.86 } = {},
 ) {
@@ -125,6 +125,7 @@ export async function createScene(
     source: screen.hdr,
     depth: screen.depth,
     camera: view,
+    enabled: () => values.taa,
   });
   const light = lighting.create(root, {
     settings: {
@@ -147,9 +148,9 @@ export async function createScene(
       jitter: aa.jitter,
       clearColor: [...BACKDROP, 1],
     })
-    .beneath(light.inject());
+    .pipe(light.inject());
 
-  const pool = meshPool.create(root, { capacity: 64 });
+  const pool = meshPool.create(root);
   const slab = pool.add(
     meshes.roundedBox({
       width: PLINTH.half * 2,
@@ -209,13 +210,19 @@ export async function createScene(
   const contours = createContours(root, { width: values.width, dashed: values.dashed });
 
   const plinth = things.renderer();
-  const drawn = [scene.add(plinth), scene.add(grid.drawing), scene.add(contours.drawing)];
-  const casters = [light.shadow.add(plinth), light.shadow.add(contours.drawing)];
+  scene.add(plinth, grid.drawing, contours.drawing);
+  light.shadow.add(plinth, contours.drawing);
 
   const glow = bloom.create(root, { source: aa, settings: { threshold: 1.6 } });
-  const final = finish.create(root, { format: surface.format, source: aa, tone: tone.aces, glow });
+  const final = finish.create(root, {
+    format: surface.format,
+    source: aa,
+    tone: tone.aces,
+    glow,
+    settings: { vignette: 0.35 },
+  });
 
-  await pipelines.compile([aa, light, scene, contours, glow, final]);
+  await root.compile();
 
   // Trace the rings once to read their radii for picking
   const tracing = root.createCommandEncoder();
@@ -233,7 +240,6 @@ export async function createScene(
     },
 
     write() {
-      aa.enable(values.taa);
       contours.dashed = values.dashed;
       contours.width = values.width;
       light.settings.patch({ sunDirection: sunAt(values.sun) });
@@ -274,17 +280,11 @@ export async function createScene(
 
       contours.record(frame.encoder);
 
-      screen.fit();
-      things.flush();
-      light.shadow.record(frame, casters);
-      scene.record(frame, drawn);
+      light.shadow.record(frame);
+      scene.record(frame);
       aa.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      for (const made of [screen, aa, light, pool, things, grid, contours, glow]) made.destroy();
     },
   };
 }

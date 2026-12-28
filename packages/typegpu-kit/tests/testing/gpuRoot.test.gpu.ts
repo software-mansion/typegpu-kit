@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process';
+import { join } from 'node:path';
 import { expect, it, onTestFinished } from 'vitest';
 import { gpuRoot } from '../../src/testing/dawn.ts';
 
@@ -56,4 +58,22 @@ it.runIf(process.env.TGPU_GPU_EXPECT)('runs on the pinned adapter', async () => 
     process.env.TGPU_GPU_EXPECT!.toLowerCase(),
   );
   root.destroy();
+});
+
+it('runs outside a test runner, letting the process exit once the device settles', () => {
+  const script = `
+    const { createDawnRoot, settleDevice } = await import('./src/testing/dawnNode.ts');
+    const { root, takeErrors, destroy } = await createDawnRoot();
+    root.device.createBuffer({ size: 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.STORAGE });
+    await settleDevice(root.device);
+    console.log((await takeErrors()).length);
+    destroy();
+    console.log(typeof GPUDevice);
+  `;
+  const output = execFileSync('node', ['--input-type=module', '-e', script], {
+    cwd: join(import.meta.dirname, '../..'),
+    encoding: 'utf8',
+  });
+  // Dawn prints the uncaptured error first
+  expect(output).toMatch(/\n1\nundefined\n$/);
 });

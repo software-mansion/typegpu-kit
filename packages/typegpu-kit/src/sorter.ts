@@ -46,12 +46,31 @@ export interface Options<K extends Key = Key, V extends d.AnyWgslData = d.AnyWgs
    * @gpu
    */
   readonly key?: (key: number) => number;
+  /**
+   * Leaves out the elements with this key, such as culled ones, before `range` or `key` maps it.
+   * The others sort to the front, `kept` reads how many they are, and what follows them is
+   * undefined. Default none.
+   */
+  readonly skip?: number;
+  /**
+   * Reads on the GPU how many elements to sort, from the front, such as the rows a kernel wrote.
+   * What follows them is undefined, except that a sort of 0 elements writes none, for keys that
+   * change in some frames only. Default the buffer's length.
+   * @gpu
+   */
+  readonly count?: () => number;
 }
 
 /** This type sorts a key buffer, with its payload, each time it records. */
 export interface Sorter {
   /** Records the sort into a compute pass. */
   sort(pass: TgpuComputePass): void;
+  /**
+   * Reads how many elements the last sort kept. Without `skip` that is all it sorted, for which it
+   * reads `count` again.
+   * @gpu
+   */
+  readonly kept: () => number;
   /** Compiles the sort's pipelines. Calling it is optional. */
   initAsync(compile?: pipelines.Compile): Promise<void>;
   /** Destroys the buffers the sort made and keeps `keys` and its payload. */
@@ -62,7 +81,7 @@ export interface Sorter {
 /**
  * Creates a stable radix sort of a buffer of keys, eight bits a pass, which carries a payload
  * along. Keys that compare equal keep their order, so a sort repeats exactly. Its cost follows the
- * buffer's length and `keyBits`, not the keys' order. An `f32` sort ranks -0 and +0 equal.
+ * buffer's length, or `count`, and `keyBits`, not the keys' order. An `f32` sort ranks -0 and +0 equal.
  *
  * @param keys the buffer to sort, with `storage` usage
  * @returns a sorter you destroy
@@ -72,10 +91,40 @@ export function create<K extends Key, V extends d.AnyWgslData = d.AnyWgslData>(
   keys: Storage<K>,
   options: Options<K, V> = {},
 ): Sorter {
-  const radix = createRadixSorter(root, keys, options);
+  return wrap(createRadixSorter(root, keys, options));
+}
+
+/** The most keys `order` sorts, since it packs an index into 24 bits. */
+export const MAX_ORDER = 2 ** 24;
+
+/**
+ * Creates a stable sort of `u32` keys by their low 16 bits that leaves the index each came from in
+ * its place, such as the order to draw rows in. It takes half the memory of `create` with those
+ * indices as `values`, and no kernel has to write them.
+ *
+ * @param keys the buffer to sort, of at most `MAX_ORDER` keys, with `storage` usage. Write every
+ * key again before the next sort
+ * @returns a sorter you destroy
+ */
+export function order(
+  root: TgpuRoot,
+  keys: Storage<d.U32>,
+  options: Pick<Options, 'skip' | 'count'> = {},
+): Sorter {
+  const count = keys.dataType.elementCount;
+  if (count > MAX_ORDER) {
+    throw new RangeError(
+      `sorter: \`order\` sorts up to ${MAX_ORDER} keys, not ${count}. Use \`create\` with the indices as \`values\`.`,
+    );
+  }
+  return wrap(createRadixSorter(root, keys, { ...options, keyBits: 16, order: true }));
+}
+
+function wrap(radix: ReturnType<typeof createRadixSorter>): Sorter {
   const destroy = () => radix.destroy();
   return {
     sort: (pass) => radix.run({ pass }),
+    kept: radix.kept,
     initAsync: (compile = pipelines.compile) => compile(radix.pipelines),
     destroy,
     [Symbol.dispose]: destroy,

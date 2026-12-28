@@ -11,7 +11,6 @@ function setup(size = { width: 64, height: 32 }) {
   const recording = recordingRoot();
   const { root } = recording;
   const screen = targets.create(root, size, { hdr: { format: 'rgba16float', sampled: true } });
-  screen.fit();
   const source = screen.hdr;
 
   return { recording, root, size, screen, source };
@@ -33,6 +32,24 @@ describe('bloom', () => {
     // Four levels down, three back up.
     expect(passes(recording.log.events)).toBe(7);
     expect(recording.log.submissions).toBe(1);
+  });
+
+  it('clears its glow once while off', () => {
+    const { recording, root, source } = setup();
+    let on = false;
+    const glow = bloom.create(root, { source, levels: 4, enabled: () => on });
+    const frame = () => {
+      const encoder = root.createCommandEncoder();
+      const from = recording.log.events.length;
+      glow.record(encoder);
+      encoder.submit();
+      return passes(recording.log.events.slice(from));
+    };
+    expect([frame(), frame()]).toEqual([1, 0]);
+    on = true;
+    expect(frame()).toBe(7);
+    on = false;
+    expect([frame(), frame()]).toEqual([1, 0]);
   });
 });
 
@@ -75,7 +92,6 @@ describe('finish', () => {
 
     // The source, every level of the chain, and the glow.
     size.height = 64;
-    screen.fit();
     frame();
     expect(bind.mock.calls.length).toBeGreaterThan(initial + 2);
     const rebound = bind.mock.calls.length;
@@ -120,7 +136,6 @@ describe('fxaa', () => {
   it('compiles one pipeline and draws one triangle into the caller’s pass', async () => {
     const { recording, root, size } = setup();
     const screen = targets.create(root, size, { ldr: { format: 'rgba8unorm', sampled: true } });
-    screen.fit();
     const smooth = post.fxaa(root, { format: 'bgra8unorm', source: screen.ldr });
     await smooth.initAsync();
     expect(recording.log.pipelines).toBe(1);
@@ -146,7 +161,6 @@ describe('regions', () => {
       { hdr: { format: 'rgba16float', sampled: true } },
       { resolution: () => resolution },
     );
-    screen.fit();
     // A rendered picture brings its region along
     const picture = {
       get output() {
@@ -159,7 +173,6 @@ describe('regions', () => {
     const final = finish.create(root, { format: 'bgra8unorm', source: picture, glow });
 
     const frame = () => {
-      screen.fit();
       const encoder = root.createCommandEncoder();
       glow.record(encoder);
       const pass = encoder.beginRenderPass({ colorAttachments: { view: screen.hdr.view } });
@@ -181,11 +194,12 @@ describe('regions', () => {
     expect([glow.region.width, glow.region.height]).toEqual([16, 8]);
     expect(recording.log.textures).toBe(textures);
     expect(recording.log.bindGroups).toBe(bindGroups);
-    // The source's and three levels' parts for the bloom, and finish's regions.
-    expect(recording.log.writes.length).toBe(writes + 5);
-
-    // Finish reads its part of the source, and the glow's part of the output.
-    const regions = recording.bytes(recording.log.writes.at(-1)!.buffer);
-    expect([...new Float32Array(regions.slice().buffer)]).toEqual([32, 16, 16, 8]);
+    // The source's and three levels' parts for the bloom, and finish's part of the source and glow.
+    expect(recording.log.writes.length).toBe(writes + 6);
+    const regions = recording.log.writes.slice(-2).map(({ buffer }) => recording.bytes(buffer));
+    expect(regions.map((bytes) => [...new Float32Array(bytes.slice().buffer)])).toEqual([
+      [32, 16],
+      [16, 8],
+    ]);
   });
 });

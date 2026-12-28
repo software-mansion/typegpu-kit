@@ -1,81 +1,77 @@
 /**
- * This module stores mesh instances and builds renderers for colour and depth passes.
+ * This module stores instances of a mesh pool's models, one row each, and builds renderers that
+ * draw them in colour, depth and shadow passes.
  *
  * @module
  * @injects definition its kind's table, which your kernels read and write
  * @binds 1 storage: a field of its kind's table, per half, as a table's getters bind
- * @binds 1 uniform: the mesh of an indirect draw, in the vertex stage, without
- * `indirect-first-instance`
+ * @binds 1 uniform: the pool's materials, in the vertex and fragment stages
  * @binds 1 uniform: a masked or textured mesh's texture settings, in the fragment stage
- * @binds 1 storage: a renderer's vertex stage, where `filled` runs without culling, the live rows
- * per mesh or a culling renderer's visible rows
- * @binds 2 storage, 1 uniform: a culling renderer's marking kernel, where `place`, `visible` and
- * `bounds` run: the listing, its scratch and the listing's length, or with `filled` its dispatch
- * @binds 1 storage, 1 uniform: a culling renderer's sizing kernel, with `filled`, which runs there:
- * its dispatch and the listing's length
- * @requires indirect-first-instance option `cull: true`, and a render bundle, draw indirectly;
- * without it, each indirect draw binds a group holding its mesh, or draws through a pipeline per
- * mesh where the pipeline has no group left. A renderer drawn into a pass without `cull` draws
- * directly and needs none.
- * @owns a table, 2 buffers, culling buffers, culling pipelines, bind groups: the rows, the live
- * ones per mesh and, once a render bundle draws them, their draws; with culling, a uniform of how
- * many rows it lists from; without `indirect-first-instance`, a uniform and a bind group per mesh
- * drawn indirectly; and a culling renderer's 3 buffers and 2 kernels for each description it is
- * added to, 4 and 3 with `filled`, which own its pipelines, colour, with a depth pipeline before it
- * for a kind with a surface, or depth alone
- * @records what each description built of a renderer, in its pass; `flush()` once a frame, before
- * them, uploads what changed; a culling renderer's `cull` in a compute pass after the flush, which
- * with `filled` dispatches one thread, then both kernels indirectly.
+ * @binds 1 storage: a renderer's vertex stage, the live rows or a culling renderer's visible rows
+ * @binds 2 storage, 2 uniform: a culling renderer's marking kernel, where `place`, `bounds` and
+ * `distance` run: the live rows, its scratch, the pool's materials and the first layer it lists
+ * @requires indirect-first-instance option `cull: true` draws indirectly; without the feature it
+ * warns and draws every instance at its nearest level
+ * @owns a table, a buffer, culling buffers, culling pipelines, culling bind groups: the rows and the
+ * live ones by model; and for each pass a renderer is added to, its pipelines, colour, with a depth
+ * pipeline before it with `prepass`, or depth alone, and with `cull` 3 buffers, 2 kernels, and a
+ * uniform and bind group per layer
+ * @records what each pass built of a renderer, in that pass, after uploading what changed. With
+ * `cull` it has a `prepare`, which dispatches two kernels before, once per run of active layers
  */
 
 import * as cameras from '../cameras.ts';
 import * as passes from '../passes.ts';
 import * as pipelines from '../pipelines.ts';
 import * as table from '../table.ts';
-import type { Draws } from '../lists.ts';
 import { type Props, type RowId, type TableDef } from '../table.ts';
 import { type Inject } from '../inject.ts';
-import { type Into } from '../passes.ts';
-import type { meshes } from '../geometry/index.ts';
 import {
   d,
   std,
   tgpu,
-  type IndirectFlag,
-  type TgpuBindGroup,
-  type TgpuBuffer,
   type TgpuCommandEncoder,
   type TgpuComputePass,
-  type TgpuRenderCommands,
-  type TgpuRenderPass,
   type TgpuRenderPipeline,
   type TgpuRoot,
-  type TgpuUniform,
-  type WithBinding,
 } from 'typegpu';
-import type { Frame } from '../frames.ts';
-import { createCulling, RECORD, type Culling } from './culling.ts';
+import { type Frame } from '../frames.ts';
+import { createCulling, type Culling } from './culling.ts';
 import { antialiased, colorAt, cutBelow, mappedNormal, masked, texturedBy } from './materials.ts';
 import {
   boundsOf,
+  colorAt as vertexColorAt,
+  MOST,
+  partAt,
+  partsOf,
+  Placement,
   positionAt,
+  Sphere,
   uv1At,
   vertexAt,
-  sourceOf as meshSourceOf,
-  type Geometry,
   type Mesh,
   type MeshPool,
   type Model,
+  type Part,
+  type Surface,
+  type Vertex,
 } from './meshPool.ts';
-import { fog, Material, Point, shade, shadeClear } from './shading.ts';
-import { Placement, skinned, skinnedPosition } from './skinning.ts';
+import { Material, Point, Shaded, shade as shaded, shadeClear } from './shading.ts';
+
+export { Placement, Sphere } from './meshPool.ts';
+
+/** Words in a `drawIndexedIndirect` record. */
+const RECORD = 5;
+/** The bits of an instance index below its part, which hold an entry of a list. */
+const ENTRY_BITS = 24;
+const ENTRY_MASK = d.u32(0xffffff);
 
 // Pack each vec3f with a scalar to fill a 16-byte row in both layouts
 
 /** The host row uses 80 bytes per instance. */
 const placedHere = {
   position: d.vec3f,
-  mesh: d.u32,
+  model: d.u32,
   /** Stores rotation as a unit quaternion. */
   rotation: d.vec4f,
   scale: d.vec3f,
@@ -88,17 +84,17 @@ const placedHere = {
 
 /** The host row uses 48 bytes when kernels own the transform. */
 const looks = {
-  /** Holds the base colour in linear RGB, which the mesh's textures multiply. */
+  /** Holds the base colour in linear RGB, which textures multiply, or -1 for the mesh's own. */
   color: d.vec3f,
-  /** Holds the roughness, from 0 for a mirror to 1. */
+  /** Holds the roughness, from 0 for a mirror to 1, or -1 for the mesh's own. */
   roughness: d.f32,
-  /** Holds the emitted light in linear RGB. */
+  /** Holds the emitted light in linear RGB, or -1 for the mesh's own. */
   emission: d.vec3f,
-  /** Holds the metalness, from 0 to 1. */
+  /** Holds the metalness, from 0 to 1, or -1 for the mesh's own. */
   metallic: d.f32,
-  /** Holds the pool index of the mesh it draws. */
-  mesh: d.u32,
-  /** Holds how much the instance covers what lies behind it under a translucent renderer. */
+  /** Holds the pool index of the model it shows. */
+  model: d.u32,
+  /** Holds how much it covers what lies behind it when blended, or -1 for the mesh's own. */
   opacity: d.f32,
 };
 
@@ -112,48 +108,39 @@ const placement = {
   scale: d.vec3f,
 };
 
+/** What a row holds until something writes it: the mesh's own look. */
+const OWN = {
+  rotation: [0, 0, 0, 1],
+  scale: [1, 1, 1],
+  color: [-1, -1, -1],
+  roughness: -1,
+  emission: [-1, -1, -1],
+  metallic: -1,
+  opacity: -1,
+} as const;
+
 type Looks = typeof looks;
 type Placed = typeof placement;
 type Every = Placed & Looks;
 
-/**
- * This type selects whether the CPU or GPU kernels write instance positions, rotations and
- * scales.
- */
+/** This type selects whether the CPU or GPU kernels write positions, rotations and scales. */
 export type Moved = 'host' | 'device';
 
 type HostOf<H, M> = (M extends 'device' ? Looks : Placed & Looks) & H;
 type DeviceOf<D, M> = (M extends 'device' ? Placed : {}) & D;
 
-/** This type holds the transform, material and custom fields passed to kind callbacks. */
+/** This type holds the transform, material and custom fields passed to a kind's hooks. */
 export type InstanceOf<H, D, M> = d.InferGPU<d.WgslStruct<HostOf<H, M> & DeviceOf<D, M>>>;
 
-/** This type describes a vertex decoded by `meshPool.vertexAt`. */
-export type Vertex = d.InferGPU<typeof meshes.Vertex>;
-
-export { Placement } from './skinning.ts';
-
-/** This schema describes a world-space sphere for testing instance visibility. */
-export const Sphere = d.struct({ center: d.vec3f, radius: d.f32 });
-export type Sphere = d.InferGPU<typeof Sphere>;
-
-/**
- * This schema describes the surface at a pixel: a point, which can lie off the mesh, and a
- * material.
- */
-export const Shaded = d.struct({ point: Point, material: Material });
-export type Shaded = d.InferGPU<typeof Shaded>;
-
-/** @hidden A surface with its coverage, which an impostor works out from the same samples. */
-export const Covered = d.struct({ point: Point, material: Material, coverage: d.f32 });
-
-/** This type describes a pixel of an instance, as `coverage`, `material` and `surface` read it. */
+/** This type describes a pixel of an instance, as `material` reads it. */
 export interface Pixel<I> {
-  /** Holds the point on the mesh. */
+  /** Holds the point on the mesh, or the one its surface shows. */
   readonly point: Point;
   /** Holds the transform, material and custom fields of the instance. */
   readonly instance: I;
-  /** Holds the values interpolated from `carry`, or zero without it. */
+  /** Holds the pool index of the mesh, as in `model.meshes[0].index`. */
+  readonly mesh: number;
+  /** Holds the values interpolated from `carry`, else the vertex colour of a mesh with one, else 0. */
   readonly carried: d.v4f;
 }
 
@@ -163,132 +150,75 @@ type Base = { readonly [K in keyof Placed | keyof Looks]?: 'is a field of every 
   readonly [K in Reserved]?: 'is reserved by table.define';
 };
 
-export interface KindOptions<H extends Props, D extends Props, M extends Moved> {
+/** The functions of a kind that shaders call with an instance. Every one is optional. */
+export interface Hooks<I> {
+  /**
+   * Returns the instance transform from custom data, such as a simulation buffer. All passes use
+   * it, including culling and the distance that picks a level of detail. It runs for each vertex in
+   * every pass; when it does heavy work, a kernel that writes device rows once a frame costs less.
+   * Default the instance `position`, `rotation` and `scale`.
+   * @gpu
+   */
+  readonly place?: (instance: I) => Placement;
+  /**
+   * Moves a vertex in object space, before the instance transform, in every pass: `poses.skinned`
+   * for a pose, a bend for wind, or one after the other. `vertexIndex` indexes the pool, as in
+   * `meshPool.vertexAt`. A mesh whose `surface` has a `deform` keeps that. Default the mesh's vertex.
+   * @gpu
+   */
+  readonly deform?: (vertex: Vertex, instance: I, vertexIndex: number) => Vertex;
+  /**
+   * Returns the sphere culling tests, in object space as `deform` is. `base` surrounds the model's
+   * box. A kind with `deform` needs this function to cull: `poses.around` for a pose. Default
+   * `base`.
+   * @gpu
+   */
+  readonly bounds?: (instance: I, base: Sphere) => Sphere;
+  /**
+   * Returns four values to interpolate between vertices and hand to `material` as
+   * `pixel.carried`, such as from a buffer of your own. It takes the place of a mesh's vertex
+   * colours, which `meshPool.colorAt(vertexIndex)` reads. Default those colours, which multiply
+   * `base`, and none for a mesh without them, which passes four fewer floats.
+   * @gpu
+   */
+  readonly carry?: (vertexIndex: number, instance: I) => d.v4f;
+  /**
+   * Returns the material at a pixel. `base` combines the look of the instance and its mesh with the
+   * mesh textures, as `materials.textured` does, or is what the mesh's `surface` shows. Default
+   * `base`.
+   * @gpu
+   */
+  readonly material?: (pixel: Pixel<I>, base: Material) => Material;
+}
+
+export interface KindOptions<H extends Props, D extends Props, M extends Moved> extends Hooks<
+  InstanceOf<NoInfer<H>, NoInfer<D>, M>
+> {
   /** Adds fields written on the CPU, as in `table.define`. Default none. */
   readonly host?: H & Base;
   /** Adds fields written by GPU kernels. Default none. */
   readonly device?: D & Base;
   /**
    * Stores position, rotation and scale in device fields when set to `'device'`, so kernels can
-   * write them. A kind typed as moved on the device requires it. Default `'host'`.
+   * write them. Default `'host'`.
    */
   readonly transform?: M;
-  /**
-   * Returns the instance transform from custom data, such as a simulation buffer. All passes use
-   * it, including culling and distance limits from `from` and `to`. It runs for each vertex in
-   * every pass; when it does heavy work, a kernel that writes device rows once a frame costs less.
-   * Attach its fills with `pipe` or the renderer `pipe` method. Default the instance `position`,
-   * `rotation` and `scale`.
-   * @gpu
-   */
-  readonly place?: (instance: InstanceOf<H, D, M>) => Placement;
-  /**
-   * Controls visibility in every renderer and pass, including shadows, without removing the
-   * instance. Culling renderers omit hidden instances from their lists. Other renderers collapse
-   * their triangles. Default always.
-   * @gpu
-   */
-  readonly visible?: (instance: InstanceOf<H, D, M>) => boolean;
-  /**
-   * Selects the pose that moves the vertices by their joints. Return an id from the
-   * `poses.create` instance injected into the renderer. Both passes apply the pose and rotate
-   * normals before `deform`. Culling uses the mesh bounds in the bind pose, so supply `bounds`
-   * if animation extends beyond them. Meshes must have joints. Default none, which uses the bind
-   * pose.
-   * @gpu
-   */
-  readonly pose?: (instance: InstanceOf<H, D, M>) => number;
-  /**
-   * Moves a vertex in object space before the instance transform. Colour and shadow passes both
-   * apply this function. The shadow pass must then read the whole vertex instead of its position
-   * alone. Normals remain as the mesh or pose supplies them. Default none, which uses the mesh
-   * or posed position.
-   * @gpu
-   */
-  readonly deform?: (vertex: Vertex, instance: InstanceOf<H, D, M>) => d.v3f;
-  /**
-   * Controls whether the shadow pass applies `deform`. Set this to `false` for motion too small
-   * to affect the shadow, such as a tail beat. The shadow pass can then read positions alone.
-   * Default `true`.
-   */
-  readonly deformShadow?: boolean;
-  /**
-   * Returns the world-space sphere for culling. `base` surrounds the mesh box after the instance
-   * transform. A kind with `deform` must provide this function to support culling. Default
-   * `base`.
-   * @gpu
-   */
-  readonly bounds?: (instance: InstanceOf<H, D, M>, base: Sphere) => Sphere;
-  /**
-   * Returns four values to interpolate between vertices and hand to the fragment hooks as
-   * `pixel.carried`. For example, read an extra attribute with `pool.extra.tint(vertexIndex)`.
-   * `vertexIndex` indexes the pool, as in `meshPool.vertexAt`. Default none, which omits four
-   * floats per vertex and sets `carried` to zero.
-   * @gpu
-   */
-  readonly carry?: (vertexIndex: number, instance: InstanceOf<H, D, M>) => d.v4f;
-  /**
-   * Returns the material at a pixel. `base` combines the instance material fields with the mesh
-   * textures, as `materials.textured` does. Default `base`.
-   * @gpu
-   */
-  readonly material?: (pixel: Pixel<InstanceOf<H, D, M>>, base: Material) => Material;
-  /**
-   * Replaces the mesh surface at each pixel, as an impostor does. `pixel.point` is the point on
-   * the mesh and `base` its material. The colour pass shades the returned point at the mesh
-   * depth. The shadow pass calls this after `deform` and writes the returned point depth, so
-   * shadows follow the shaded surface. Mesh masks apply in both passes. A kind can supply either
-   * `material` or `surface`. Default none, which uses the mesh surface.
-   * @gpu
-   */
-  readonly surface?: (pixel: Pixel<InstanceOf<H, D, M>>, base: Material) => Shaded;
-  /**
-   * Returns how much of the pixel the instance covers, from 0 to 1, to cut holes in its shape,
-   * such as lace, or leaves on a card. It runs before `material` or `surface`, in every pass,
-   * shadows included, and reads no material, so it costs no texture samples of its own. With
-   * multisampling, coverage selects a share of samples; otherwise, pixels below one half are
-   * discarded. Blended renderers scale opacity by it. Default none: the instance covers every
-   * pixel it rasterises, and opaque renderers keep early depth testing.
-   * @gpu
-   */
-  readonly coverage?: (pixel: Pixel<InstanceOf<H, D, M>>) => number;
 }
 
-interface Shaders {
-  /** Describes the `Corner` returned by `at`, including values from `carry`. */
-  readonly Vertex: typeof Corner;
-  readonly at: ReturnType<typeof shadersOf>['at'];
-  readonly cast: ReturnType<typeof shadersOf>['cast'];
-  readonly lit: ReturnType<typeof shadersOf>['lit'];
-  /** Provides surface data for colour passes, and the surface point for depth-only passes. */
-  readonly surfaced: ReturnType<typeof shadersOf>['surfaced'];
-  /** Gives a depth prepass the coverage of each pixel. */
-  readonly covered: ReturnType<typeof shadersOf>['covered'];
-  /** Gives a multisampled pixel in a fade the samples it keeps. */
-  readonly kept: ReturnType<typeof shadersOf>['kept'];
-  /** Tells a depth-only pass which pixels the mesh mask or `coverage` cut away. */
-  readonly cutAway: ReturnType<typeof shadersOf>['cutAway'];
-  /** Indicates whether the kind has `coverage`. */
-  readonly cuts: boolean;
-  /** Tests whether the pipeline camera can see an instance row. */
-  readonly seen: (row: number) => boolean;
-  readonly meshOf: (row: number) => number;
-  /** Indicates whether `deform` can move vertices beyond the mesh boxes without custom bounds. */
-  readonly unbounded: boolean;
-  /** Indicates whether a pose moves vertices and therefore requires meshes with joints. */
-  readonly posed: boolean;
-}
+type Shaders = ReturnType<typeof shadersOf>;
 
-/**
- * This type combines an instance table definition with its drawing shaders. It needs no root.
- */
+/** This type combines an instance table definition with its hooks. It needs no root. */
 export type Kind<
   N extends string = string,
   H extends Props = {},
   D extends Props = {},
   M extends Moved = Moved,
 > = TableDef<N, HostOf<H, M>, DeviceOf<D, M>> & {
-  readonly '~kind': Shaders & {
+  readonly '~kind': {
+    /** Builds the shaders of meshes with a surface or without, and with vertex colours or without. */
+    readonly shadersFor: (surface?: Surface, colored?: boolean) => Shaders;
+    /** Indicates whether `deform` can move vertices beyond the mesh boxes without `bounds`. */
+    readonly unbounded: boolean;
     readonly moved: M;
     /** Describes custom fields for type checking only. */
     readonly own?: d.InferInput<d.WgslStruct<H & D>>;
@@ -297,9 +227,6 @@ export type Kind<
 
 // oxlint-disable-next-line typescript/no-explicit-any -- matches a kind of any fields
 export type AnyKind = Kind<string, any, any, Moved>;
-
-/** Any kind, with the fields it declares; its own code needs no wildcard. */
-type SomeKind = Kind<string, Props, Props, Moved>;
 
 type Plain = Kind<'Instance', {}, {}, 'host'>;
 
@@ -312,17 +239,20 @@ export type Id<K extends AnyKind = Plain> = RowId<K>;
 type OwnOf<K extends AnyKind> = NonNullable<K['~kind']['own']>;
 
 /**
- * These values set the transform, material and custom fields in `add` and `write`. All are
- * optional. Vectors also take any array of numbers, such as a `Float32Array` from a math library.
- * You can spread in a value from `materials`. Omitted fields keep their values. On creation, the
- * transform is the identity and material factors come from the mesh, with white chalk for shapes.
- * Mesh textures multiply these factors.
+ * These values set the transform, look and custom fields in `add` and `write`. All are optional.
+ * Vectors also take any array of numbers, such as a `Float32Array` from a math library. You can
+ * spread in a value from `materials`. Omitted fields keep their values. A new instance has the
+ * identity transform and shows each mesh's own material, white chalk for shapes. A look you give
+ * replaces that of every mesh of the model, and mesh textures multiply it.
  */
 export type Values<K extends AnyKind = Plain> = {
   readonly position?: table.FieldInput<d.Vec3f>;
   /** Sets rotation as a unit quaternion `[x, y, z, w]`. */
   readonly rotation?: table.FieldInput<d.Vec4f>;
-  /** Sets one scale factor for all axes or a separate factor per axis. */
+  /**
+   * Sets one scale factor for all axes or a separate factor per axis. A negative one mirrors the
+   * model, which turns its triangles over, so its materials must be `doubleSided`.
+   */
   readonly scale?: number | table.FieldInput<d.Vec3f>;
   readonly color?: table.FieldInput<d.Vec3f>;
   readonly roughness?: number;
@@ -335,43 +265,21 @@ export type Values<K extends AnyKind = Plain> = {
   readonly opacity?: number;
 } & ([keyof OwnOf<K>] extends [never] ? unknown : Partial<OwnOf<K>>);
 
-/**
- * Provides one handle per field, as a table's `fields` does, except the mesh. A handle given a
- * model's id writes every mesh of the model and reads its first.
- */
-export type Fields<K extends AnyKind = Plain> = Omit<table.Fields<K>, 'mesh'>;
-
-export interface Options<K extends AnyKind = Plain> {
-  /**
-   * Selects a kind from `instances.define`. Default a plain kind with a transform and material.
-   */
+export interface Options<K extends AnyKind = Plain, H extends boolean = boolean> {
+  /** Selects a kind from `instances.define`. Default one with a transform and a look. */
   readonly kind?: K;
-  /**
-   * Limits the number of rows. A mesh instance uses one row; a model instance uses one row per
-   * mesh.
-   */
+  /** Limits the number of instances. An instance takes one row, however many meshes it shows. */
   readonly capacity: number;
   /**
-   * Sets values for fields that `add` omits. They replace the mesh's material factors. Default
-   * none: the identity transform, the mesh's material and zero for custom fields.
+   * Sets values for fields that `add` omits. Default none: the identity transform, each mesh's
+   * material and zero for custom fields.
    */
   readonly defaults?: Values<K>;
   /**
    * Keeps last frame's rows, as a table's `history` does, so motion follows every instance that
-   * moves, whether the CPU or a kernel moves it. `create` then returns `HistoryInstances`, whose
-   * `flush` takes the frame. Default false.
+   * moves, whether the CPU or a kernel moves it. `flush` then takes the frame. Default false.
    */
-  readonly history?: boolean;
-  /**
-   * Returns how many of the listed rows hold instances this frame, for a set whose rows a kernel
-   * fills. Rows count mesh by mesh, each mesh's in the order it lists them, where a removal moves
-   * its last row into the freed place. Rows from that index on count as hidden. Culling renderers
-   * cull only the rows before it, sized on the GPU. Other renderers collapse the rest, as for
-   * `visible`, and read it in the vertex stage, so it reads storage through a read-only view.
-   * Default every listed row.
-   * @gpu
-   */
-  readonly filled?: () => number;
+  readonly history?: H;
 }
 
 /** This schema holds a mesh corner position and the values interpolated across pixels. */
@@ -382,248 +290,102 @@ export const Corner = d.struct({
   uv: d.vec2f,
   uv1: d.vec2f,
   row: d.u32,
+  /** Holds the pool's part, which `meshPool.partAt` reads. */
+  part: d.u32,
 });
 export type Corner = d.Infer<typeof Corner>;
 
-const Carrying = d.struct({
-  position: d.vec4f,
-  world: d.vec3f,
-  normal: d.vec3f,
-  uv: d.vec2f,
-  uv1: d.vec2f,
-  row: d.u32,
-  carried: d.vec4f,
-});
+const Carrying = d.struct({ ...Corner.propTypes, carried: d.vec4f });
 type Carrying = d.Infer<typeof Carrying>;
-
-/** This schema holds the shaded pixel colour. Blended renderers use premultiplied colour. */
-export const Lit = d.struct({ color: d.vec4f });
-export type Lit = d.Infer<typeof Lit>;
 
 const Cast = d.struct({ position: d.vec4f });
 
-type Look = Pick<Mesh, 'doubleSided' | 'masked' | 'textured'>;
-
-const primitiveOf = (look: Look) => ({ cullMode: look.doubleSided ? 'none' : 'back' }) as const;
-
 export interface RendererOptions {
   /**
-   * Selects how instances write colour and depth. `'opaque'` writes depth. `'translucent'` blends
-   * premultiplied opacity over earlier drawings without writing depth (`translucent: true`) and
-   * draws only in colour passes, after opaque renderers. `'clear'` draws in the same way
-   * but adds reflections at full strength through `shading.shadeClear`, so glass and clear
-   * plastic retain highlights at any opacity. With `transmit`, it blends over in draw order.
-   * Default `'opaque'`.
+   * Selects how the renderer combines with what is behind it. `'translucent'` blends the shaded
+   * colour by the instance `opacity`. `'clear'` blends only reflected light by it, as glass does,
+   * and keeps highlights whole. Both test depth without writing it, so draw them after opaque
+   * drawings. Default `'opaque'`.
    */
   readonly blend?: 'opaque' | 'translucent' | 'clear';
   /**
-   * Sets the linear fraction of each background colour channel that passes through under `blend:
-   * 'clear'`. It replaces `1 - opacity` with one tint for the renderer. Instance opacity still
-   * scales diffuse light and emission. The renderer compiles this colour into shaders and sets
-   * it as the blend constant on every draw. Pixels with partial `surface` coverage receive the
-   * same tint. Default none, which uses instance opacity.
-   */
-  readonly transmit?: readonly [number, number, number];
-  /**
-   * Computes the surface colour for an opaque or `'translucent'` renderer. Supply this for unlit,
-   * toon or debug shading. Default `shading.shade`.
-   * @gpu
-   */
-  readonly shade?: (material: Material, point: Point) => d.v3f;
-  /**
-   * Set to `false` to ignore mesh textures: textured meshes then draw with their untextured
-   * factors and without alpha masks, and a custom `material` function receives those factors as
-   * `base`. Default `true`, which reads textures on meshes whose `textured` is set.
-   */
-  readonly textured?: boolean;
-  /**
-   * Widens roughness where the normal turns within a pixel with `materials.antialiased`, so smooth
-   * highlights stay steady as they move. Set it to `false` for flat-shaded art whose faces should
-   * keep sharp highlights. Default `true`.
-   */
-  readonly specularAntialiasing?: boolean;
-  /**
-   * Enables GPU culling against each pass camera using spheres around mesh boxes. Call `cull`
-   * each frame to list visible instances in set order. Throws if the kind has `deform` without
-   * `bounds`. Default `false`.
+   * Draws only what each pass's camera sees, and each model's level of detail for its
+   * `distance`. Without it, a renderer draws every instance at its nearest level. So does one on a
+   * device without `indirect-first-instance`, which logs a warning. Default false.
    */
   readonly cull?: boolean;
   /**
-   * Sets the minimum distance from `eye` in metres, measured to the instance position. Within
-   * `fade` metres around each endpoint, the renderer fades in or out: by whole samples of each
-   * instance with multisampling, and by an ordered pattern of pixels without. Renderers with
-   * matching endpoints and `fade` exchange them without a gap. Depth-only passes, including
-   * shadows, switch at the endpoints without fading.
-   *
-   * A shader callback can return a distance for each row slot and carry fills with `pipe`.
-   * Values must keep `from` below `to`. Requires `cull: true`. Default 0.
-   * @gpu
-   */
-  readonly from?: number | ((row: number) => number);
-  /**
-   * Sets the exclusive maximum distance from `eye` in metres, with the same rules as `from`.
-   * Default every distance.
-   * @gpu
-   */
-  readonly to?: number | ((row: number) => number);
-  /** Sets the fade width around `from` and `to` in metres. Default 0. */
-  readonly fade?: number;
-  /**
-   * Provides the camera for measuring distance for `from` and `to` in every pass, including
-   * shadows. Default none, which throws if the renderer uses `from` or `to`.
+   * Sets the view levels of detail measure distance from. Default the pass's camera. A shadow's
+   * camera is the light's, so without this shadows draw every instance at its nearest level.
    */
   readonly eye?: cameras.View;
   /**
-   * Draws an opaque renderer twice: first its depth, running only `coverage` and the mesh masks,
-   * then its colour where the depth is equal, so each pixel shades once. It costs a second pass
-   * over the vertices, and pays off for a heavy `material` or `surface` drawn over itself many
-   * times, such as a forest of impostors. Requires passes with depth. Default `false`, which
-   * draws once.
+   * Draws depth before colour, so each pixel shades once where instances overlap, such as cards or
+   * masked leaves. Opaque renderers only. Default false.
    */
   readonly prepass?: boolean;
 }
 
-/**
- * This renderer draws a set into pass descriptions. Add it to a colour description with
- * `scene.add(renderer)` or a depth-only description with `light.shadow.add(renderer)`. Each
- * description builds pipelines for its camera and, with `cull`, keeps its own visibility list.
- *
- * A renderer draws the meshes that have instances, in the order they gained them: without
- * culling one direct draw each, with culling one indirect draw each. Render bundles also draw
- * indirectly so replay reads live instance counts. A bundle draws the meshes that had instances
- * when it was recorded; record it again after a mesh without instances gains one, and once a
- * model's `ready` resolves. Meshes with
- * the same back-face, alpha-mask and texture settings share pipelines. Indirect draws without
- * `indirect-first-instance` use a pipeline of their own that reads the mesh from a bind group, or
- * one per mesh where the pipeline has no group left.
- */
-export interface Renderer extends passes.Compound<Lit, Corner> {
-  /**
-   * Records visible-instance lists for each enabled description that contains this renderer, for
-   * the layers it reports `active`, such as those a shadow's `prepare` picked. Call this after
-   * `flush()` and any kernels that move instances, before drawing. Throws unless the renderer has
-   * `cull: true`.
-   */
-  cull(pass: TgpuComputePass): void;
-  /**
-   * Returns this renderer with `fill` applied to every pipeline and kernel it builds. The fill
-   * runs after lighting and before the pass camera. Use it for resources read by kind callbacks,
-   * as in `school.renderer().pipe(water.inject())`.
-   */
-  pipe(fill: Inject): Renderer;
-}
+/** Draws a set of instances. Add it to each pass that shows them. */
+export type Renderer = passes.Fillable<Corner>;
 
-/**
- * A set of instances is a table of its kind whose `add` takes a mesh: `fields`, `live()`,
- * `buffers`, `inject()` and `flush` work as they do on a table. An id names an instance; a model
- * instance takes a row per mesh under one id, so `count` counts instances while `capacity` and
- * `span` count rows.
- */
-export interface Instances<K extends AnyKind = AnyKind> extends Omit<
+/** A table of instances, whose rows each show one model of the pool. */
+export interface Instances<K extends AnyKind = AnyKind, H extends boolean = false> extends Omit<
   table.Table<K>,
-  'add' | 'write' | 'fields'
+  'add' | 'write' | 'flush' | 'fields'
 > {
-  /** Gives the kind of its rows, `options.kind` or `instances.Instance`. */
+  /** Gives the kind of its rows. */
   readonly kind: K;
-  /** Gives the number of live mesh or model instances. */
-  readonly count: number;
-  /**
-   * Adds an instance of a mesh, model or group of meshes from the pool. Each mesh uses a row,
-   * and all rows move and change together under one id. `values` may be a function of each mesh,
-   * to give a model's meshes values of their own. Throws if a mesh belongs to another pool, the
-   * group is empty, a posed kind receives a mesh without joints or the set is full. When `values`
-   * or a write throws, it adds no row and rethrows.
-   */
-  add(
-    mesh: Mesh | Pick<Model, 'meshes'>,
-    values?: Values<K> | ((mesh: Mesh, index: number) => Values<K>),
-  ): Id<K>;
-  /**
-   * Writes the supplied fields and keeps the rest. At the next `flush`, device fields written
-   * here overwrite kernel writes.
-   */
+  /** Adds an instance of `model` and returns its id. Throws when the set is full. */
+  add(model: Model, values?: Values<K>): Id<K>;
   write(id: Id<K>, values: Values<K>): void;
+  /** Provides one handle per field, as a table's `fields` does, except the model `add` sets. */
+  readonly fields: Omit<table.Fields<K>, 'model'>;
   /**
-   * Provides one handle per field, which writes without allocating. Keep a handle outside a loop
-   * instead of reading `fields.x` inside it.
+   * Uploads what changed since the last flush. A pass that draws the set does it as it records, so
+   * call it yourself only before a kernel reads the rows or a render bundle replays. With
+   * `history`, call it once a frame before both, as it takes the frame.
    */
-  readonly fields: Fields<K>;
-  /** Returns the id of the instance that holds `slot`, such as a slot a picker found. */
-  idAt(slot: number): Id<K>;
-  /**
-   * Uploads changed rows. When instances are added or removed, it also uploads live rows per
-   * mesh and updates draw counts. Call this once per frame before drawing. `HistoryInstances`
-   * take the frame or its encoder and throw without one.
-   */
-  flush(target?: Frame | TgpuCommandEncoder): void;
-  /**
-   * Creates a renderer for colour and shadow pass descriptions, lit by the lighting each
-   * description gives through `beneath`. Use `pipe` to fill resources read by kind callbacks, or
-   * another lighting.
-   */
+  readonly flush: true extends H
+    ? (target: Frame | TgpuCommandEncoder) => void
+    : (target?: Frame | TgpuCommandEncoder) => void;
+  /** Creates a renderer, which every pass that shows the instances can share. */
   renderer(options?: RendererOptions): Renderer;
 }
 
-/** A set of instances created with `history`, which keeps last frame's rows. */
-export interface HistoryInstances<K extends AnyKind = AnyKind> extends Omit<Instances<K>, 'flush'> {
-  /**
-   * Uploads changed rows, as `Instances.flush` does, and records into `target`, a frame or an
-   * encoder, the copies that keep last frame's rows. Call this once per frame before drawing.
-   */
-  flush(target: Frame | TgpuCommandEncoder): void;
-}
+/**
+ * Lights the renderer's surfaces, `shading.shade` by default, with the lighting piped into its
+ * pass. Fill it for one renderer: `renderer().pipe((cfg) => cfg.with(instances.shade, unlit))`.
+ */
+export const shade = /* @__PURE__ */ tgpu.slot<(material: Material, point: Point) => d.v3f>(shaded);
 
-/** The blend constant tints the background before adding the fragment colour. */
-const THROUGH: GPUBlendState = Object.freeze({
-  color: Object.freeze({ srcFactor: 'one', dstFactor: 'constant', operation: 'add' }),
-  alpha: pipelines.blend.over.alpha,
-});
+/**
+ * Returns the distance that picks the level of detail of the instance at `row`, which stands
+ * `metres` from the eye, `metres` by default. Fill it for one renderer, with 0 to keep an instance
+ * at its nearest level.
+ */
+export const distance = /* @__PURE__ */ tgpu.slot<(row: number, metres: number) => number>(
+  (_row, metres) => {
+    'use gpu';
+    return metres;
+  },
+);
 
-const rowOf = tgpu.slot<(instanceIndex: number) => number>();
-/** Whether an instance lies past a set's `filled`, in a renderer without culling. */
-const pastFilled = tgpu.slot<((instanceIndex: number) => boolean) | null>(null);
-/** A direct draw's first instance is its mesh's first listing entry. */
-const directEntry = (instanceIndex: number) => {
-  'use gpu';
-  return instanceIndex;
-};
-/** Indirect draws without `firstInstance` read the mesh they draw from a group set per draw. */
-// Only the vertex stage reads the mesh, so the fragment stage keeps its uniform for others
-const Meshing = tgpu
-  .bindGroupLayout({ mesh: { uniform: d.u32, visibility: ['vertex'] } })
-  .$name('meshing');
+const rowOf = tgpu.slot<(entry: number) => number>();
 const blended = tgpu.slot(false);
 const clearing = tgpu.slot(false);
-const transmitting = tgpu.slot(false);
-const transmittance = tgpu.slot(d.vec3f(1));
-
-/** The transmitted share must also pass through the fog in front of the background. */
-const clearAt = (made: Material, point: Point, opacity: number) => {
-  'use gpu';
-  const cleared = shadeClear(made, point, opacity);
-  if (!transmitting.$) return cleared;
-  const behind = d.vec3f(1 - opacity) - transmittance.$;
-  return d.vec4f(cleared.xyz + fog.$(point).added * behind, cleared.w);
-};
-const texturing = tgpu.slot(true);
-const smoothing = tgpu.slot(true);
-const shading = /* @__PURE__ */ tgpu.slot<(material: Material, point: Point) => d.v3f>(shade);
+const texturing = tgpu.slot(false);
 const twoSided = tgpu.slot(false);
 const cutting = tgpu.slot(false);
 const covering = tgpu.slot(false);
 const prepassed = tgpu.slot(false);
-/** Whether the pipeline hands samples over through its sample mask rather than discarding. */
-const masking = tgpu.slot(false);
-const band = tgpu.slot<{
-  near: boolean;
-  far: boolean;
-  low: (row: number) => number;
-  high: (row: number) => number;
-  fades: boolean;
-  fade: number;
-}>();
+/** How a part in a crossfade gives up pixels: its samples through the mask, or whole pixels. */
+const fading = tgpu.slot<'none' | 'samples' | 'pixels'>('none');
+/** Whether a renderer picks levels of detail by distance rather than always the nearest. */
+const levelled = tgpu.slot(false);
 const eye = tgpu.accessor(d.vec3f);
 
+/** Orders a 4×4 block of pixels so a rising share of them fades evenly. */
 const thresholdAt = (pixel: d.v2f) => {
   'use gpu';
   const x = d.u32(pixel.x) & 3;
@@ -633,19 +395,7 @@ const thresholdAt = (pixel: d.v2f) => {
   return (d.f32(index) + 0.5) / 16;
 };
 
-/** The thresholds the renderer keeps at `distance`, from `x` up to but not including `y`. */
-const keptRange = (distance: number, row: number) => {
-  'use gpu';
-  let range = d.vec2f(0, 1);
-  if (band.$.far) range.y = std.saturate((band.$.high(row) - distance) / band.$.fade);
-  if (band.$.near) range.x = std.saturate((band.$.low(row) - distance) / band.$.fade + 1);
-  return range;
-};
-
-/**
- * The share of `kept` samples that `coverage` selects, one bit each, as alpha to coverage would.
- * Choosing among the kept samples leaves no edge without samples while a renderer hands over.
- */
+/** Sets bits of `kept` for the share of samples that `coverage` covers. */
 const coveredSamples = (kept: number, coverage: number) => {
   'use gpu';
   const count = d.u32(passes.sampleCount.$);
@@ -662,11 +412,7 @@ const coveredSamples = (kept: number, coverage: number) => {
   return covered;
 };
 
-/**
- * The share of the pixel an instance covers. Opaque drawings discard what they cover too little
- * of; with multisampling, the share, sharpened to one pixel, selects samples by alpha to
- * coverage, and otherwise it is whole. Blended drawings scale their opacity by it.
- */
+/** Turns coverage into what a pixel writes, and discards a pixel it leaves empty. */
 const shareOf = (raw: number) => {
   'use gpu';
   let coverage = d.f32(raw);
@@ -697,9 +443,9 @@ const pointOf = (corner: Corner) => {
   return Point({ position: world, normal: bent, view, uv: corner.uv, uv1: corner.uv1 });
 };
 
-const depthOf = (position: d.v3f) => {
+const depthOf = (position: d.v4f) => {
   'use gpu';
-  const clip = cameras.toClip(position);
+  const clip = cameras.toClip(position.xyz);
   return std.saturate(clip.z / clip.w);
 };
 
@@ -711,8 +457,8 @@ export const rotate = (q: d.v4f, v: d.v3f) => {
 };
 
 /**
- * Returns a unit quaternion that points mesh +z along `direction` and keeps +y up. glTF models
- * face +z. `direction` can have any length.
+ * Returns the rotation that turns a model facing +z towards `direction` and keeps it upright, for a
+ * kernel or a kind's `place`.
  */
 export const toward = (direction: d.v3f) => {
   'use gpu';
@@ -732,350 +478,252 @@ const placed = (where: Placement, local: d.v3f) => {
   return rotate(where.rotation, local * where.scale) + where.position;
 };
 
+/** Hidden instances collapse beyond the far plane so they produce no fragments. */
+const HIDDEN = d.vec4f(0, 0, 2, 1);
+
 type ShaderRow<I> = { readonly [K in keyof Every]: (slot: number) => d.InferGPU<Every[K]> } & {
   readonly row: (slot: number) => I;
 };
 
 function shadersOf<I>(
-  Row: Omit<ShaderRow<I>, keyof Placed>,
+  Row: ShaderRow<I>,
   PixelOf: d.WgslStruct,
-  hooks: {
-    readonly pose: ((instance: I) => number) | undefined;
-    readonly deform: ((vertex: Vertex, instance: I) => d.v3f) | undefined;
-    readonly carry: ((vertexIndex: number, instance: I) => d.v4f) | undefined;
-    readonly material: ((pixel: Pixel<I>, base: Material) => Material) | undefined;
-    readonly surface: ((pixel: Pixel<I>, base: Material) => Shaded) | undefined;
-    readonly coverage: ((pixel: Pixel<I>) => number) | undefined;
-    readonly coveredSurface:
-      | ((pixel: Pixel<I>, base: Material) => d.Infer<typeof Covered>)
-      | undefined;
-    readonly bounds: ((instance: I, base: Sphere) => Sphere) | undefined;
-    readonly placementOf: (slot: number) => Placement;
-    readonly visible: ((instance: I) => boolean) | undefined;
-    readonly deformShadow: boolean;
-    readonly geometry?: Geometry;
-    readonly pooled?: boolean;
-  },
+  hooks: Hooks<I>,
+  surface: Surface | undefined,
+  colored: boolean,
 ) {
-  const {
-    pose,
-    deform,
-    carry,
-    material,
-    surface,
-    coverage: share,
-    bounds,
-    placementOf,
-    visible,
-  } = hooks;
-  const { coveredSurface } = hooks;
-  const { deformShadow, geometry, pooled = true } = hooks;
-  const vertexOf = geometry?.vertexAt ?? vertexAt;
-  const positionOf = geometry?.positionAt ?? positionAt;
+  const { place, bounds, material } = hooks;
+  const tinted = colored && !hooks.carry;
+  const carry = tinted ? vertexColorAt : hooks.carry;
+  const turn = surface?.deform;
+  const deform = turn ? undefined : hooks.deform;
+  const show = surface?.show;
+  const cuts = surface !== undefined && !surface.solid;
 
-  /** Hidden instances collapse beyond the far plane so they produce no fragments. */
-  const hidden = d.vec4f(0, 0, 2, 1);
-
-  const posedAt = (vertexIndex: number, row: number) => {
+  const placementOf = (row: number) => {
     'use gpu';
-    if (pose !== undefined) {
-      return skinned(vertexIndex, vertexOf(vertexIndex), pose(Row.row(row)));
-    }
-    return vertexOf(vertexIndex);
-  };
-
-  const shaped = (vertex: Vertex, row: number) => {
-    'use gpu';
-    if (deform !== undefined) return deform(vertex, Row.row(row));
-    return d.vec3f(vertex.position);
-  };
-
-  const castAt = (vertexIndex: number, row: number) => {
-    'use gpu';
-    if (deform !== undefined && deformShadow) return shaped(posedAt(vertexIndex, row), row);
-    if (pose !== undefined) {
-      return skinnedPosition(vertexIndex, positionOf(vertexIndex), pose(Row.row(row)));
-    }
-    return positionOf(vertexIndex);
-  };
-
-  /** Tests the mask and shares its colour sample with the material. */
-  const colorOf = (corner: Corner) => {
-    'use gpu';
-    let sampled = d.vec4f(1);
-    if (texturing.$ || cutting.$) sampled = colorAt(corner.uv, corner.uv1);
-    if (cutting.$) {
-      if (cutBelow(sampled.a, Row.opacity(corner.row))) std.discard();
-    }
-    return sampled;
-  };
-
-  const standard = (point: Point, row: number, color: d.v4f) => {
-    'use gpu';
-    const factors = Material({
-      color: Row.color(row),
-      roughness: Row.roughness(row),
-      emission: Row.emission(row),
-      metallic: Row.metallic(row),
-      occlusion: 1,
+    if (place !== undefined) return Placement(place(Row.row(row)));
+    return Placement({
+      rotation: Row.rotation(row),
+      position: Row.position(row),
+      scale: Row.scale(row),
     });
-    if (texturing.$) return texturedBy(factors, point, color);
-    return factors;
-  };
-
-  const carriedOf = (corner: Corner) => {
-    'use gpu';
-    if (carry !== undefined) return d.vec4f((corner as Carrying).carried);
-    return d.vec4f();
-  };
-
-  const pixelOf = (corner: Corner, point: Point) => {
-    'use gpu';
-    const instance = Row.row(corner.row);
-    return PixelOf({ point, instance, carried: carriedOf(corner) }) as unknown as Pixel<I>;
-  };
-
-  const materialAt = (corner: Corner, point: Point, color: d.v4f) => {
-    'use gpu';
-    const base = standard(point, corner.row, color);
-    if (material !== undefined) return material(pixelOf(corner, point), base);
-    return base;
   };
 
   const at = (vertexIndex: number, instanceIndex: number) => {
     'use gpu';
-    if (pastFilled.$ !== null && pastFilled.$(instanceIndex)) {
-      if (carry !== undefined) {
-        const skipped = Carrying();
-        skipped.position = d.vec4f(hidden);
-        return skipped;
-      }
-      const skipped = Corner();
-      skipped.position = d.vec4f(hidden);
-      return skipped;
-    }
     const row = rowOf.$(instanceIndex);
+    const part = instanceIndex >>> ENTRY_BITS;
     const where = placementOf(row);
-    const local = posedAt(vertexIndex, row);
-    const world = placed(where, shaped(local, row));
+    let local = vertexAt(vertexIndex);
+    if (turn !== undefined) local = turn(local, where, row);
+    if (deform !== undefined) local = deform(local, Row.row(row), vertexIndex);
+    const world = placed(where, local.position);
     let position = cameras.toClip(world);
-    if (visible !== undefined && !visible(Row.row(row))) position = d.vec4f(hidden);
+    if (std.allEq(where.scale, d.vec3f())) position = d.vec4f(HIDDEN);
     const normal = rotate(where.rotation, local.normal / where.scale);
     const uv1 = uv1At(vertexIndex);
     if (carry !== undefined) {
       const carried = carry(vertexIndex, Row.row(row));
-      return Carrying({ position, world, normal, uv: local.uv, uv1, row, carried });
+      return Carrying({ position, world, normal, uv: local.uv, uv1, row, part, carried });
     }
-    return Corner({ position, world, normal, uv: local.uv, uv1, row });
+    return Corner({ position, world, normal, uv: local.uv, uv1, row, part });
   };
 
+  /** Reads positions alone, for a depth-only pass whose pixels need nothing else. */
   const cast = (vertexIndex: number, instanceIndex: number) => {
     'use gpu';
-    if (pastFilled.$ !== null && pastFilled.$(instanceIndex)) return Cast({ position: hidden });
     const row = rowOf.$(instanceIndex);
-    const world = placed(placementOf(row), castAt(vertexIndex, row));
-    let position = cameras.toClip(world);
-    if (visible !== undefined && !visible(Row.row(row))) position = d.vec4f(hidden);
-    return Cast({ position });
+    let local = positionAt(vertexIndex);
+    if (deform !== undefined) {
+      local = d.vec3f(deform(vertexAt(vertexIndex), Row.row(row), vertexIndex).position);
+    }
+    return Cast({ position: cameras.toClip(placed(placementOf(row), local)) });
+  };
+
+  /** The colour of the vertices around a pixel, for the look to multiply. */
+  const tintOf = (corner: Corner) => {
+    'use gpu';
+    if (tinted) return d.vec4f((corner as Carrying).carried);
+    return d.vec4f(1);
+  };
+
+  const opacityOf = (corner: Corner) => {
+    'use gpu';
+    const given = Row.opacity(corner.row);
+    return std.select(given, partAt(corner.part).opacity, given < 0) * tintOf(corner).w;
+  };
+
+  const pixelOf = (corner: Corner, point: Point) => {
+    'use gpu';
+    let carried = d.vec4f();
+    if (carry !== undefined) carried = d.vec4f((corner as Carrying).carried);
+    const instance = Row.row(corner.row);
+    const mesh = partAt(corner.part).mesh;
+    return PixelOf({ point, instance, mesh, carried }) as unknown as Pixel<I>;
+  };
+
+  /** The look of the instance, or of its mesh where the instance leaves it, with textures. */
+  const standard = (corner: Corner, point: Point, sampled: d.v4f) => {
+    'use gpu';
+    const row = corner.row;
+    const own = partAt(corner.part);
+    const color = Row.color(row);
+    const roughness = Row.roughness(row);
+    const emission = Row.emission(row);
+    const metallic = Row.metallic(row);
+    const factors = Material({
+      color: std.select(color, own.color, color.x < 0) * tintOf(corner).xyz,
+      roughness: std.select(roughness, own.roughness, roughness < 0),
+      emission: std.select(emission, own.emission, emission.x < 0),
+      metallic: std.select(metallic, own.metallic, metallic < 0),
+      occlusion: 1,
+    });
+    if (texturing.$) return texturedBy(factors, point, sampled);
+    return factors;
   };
 
   const distanceOf = (row: number) => {
     'use gpu';
-    return std.distance(eye.$, placementOf(row).position);
+    return distance.$(row, std.distance(eye.$, placementOf(row).position));
   };
 
-  const handedOver = (pixel: d.v4f, row: number) => {
+  /** The thresholds a part keeps in its crossfades, from `x` up to but not including `y`. */
+  const keptRange = (corner: Corner) => {
     'use gpu';
-    const range = keptRange(distanceOf(row), row);
-    const threshold = thresholdAt(pixel.xy);
-    return threshold < range.x || threshold >= range.y;
-  };
-
-  /**
-   * The samples the renderer keeps, one bit each. The instance's share rounds to whole samples,
-   * the same in every pixel, so the resolve blends the whole instance alike, without a pattern.
-   */
-  const keptSamples = (row: number) => {
-    'use gpu';
-    const range = keptRange(distanceOf(row), row);
-    if (range.x <= 0 && range.y >= 1) return d.u32(0xffffffff);
-    const count = d.u32(passes.sampleCount.$);
-    let kept = d.u32(0);
-    for (let sample = d.u32(0); sample < count; sample++) {
-      const threshold = (d.f32(sample) + 0.5) / d.f32(count);
-      if (threshold >= range.x && threshold < range.y) kept = kept | (d.u32(1) << sample);
+    const part = partAt(corner.part);
+    const metres = distanceOf(corner.row);
+    let range = d.vec2f(0, 1);
+    if (part.fadeFar > 0) {
+      range.y = std.saturate((part.far + part.fadeFar / 2 - metres) / part.fadeFar);
     }
-    return kept;
+    if (part.fadeNear > 0) {
+      range.x = std.saturate((part.near - part.fadeNear / 2 - metres) / part.fadeNear + 1);
+    }
+    return range;
   };
 
-  const coverageOf = (corner: Corner, point: Point) => {
-    'use gpu';
-    if (share !== undefined) return d.f32(share(pixelOf(corner, point)));
-    return d.f32(1);
-  };
-  const cuts = share !== undefined;
-
-  /** Discards what fades out of range. */
+  /** Discards a pixel another level draws. */
   const handOver = (corner: Corner) => {
     'use gpu';
-    if (band.$.fades && !masking.$) {
-      if (handedOver(corner.position, corner.row)) std.discard();
+    if (fading.$ === 'pixels') {
+      const range = keptRange(corner);
+      const threshold = thresholdAt(corner.position.xy);
+      if (threshold < range.x || threshold >= range.y) std.discard();
     }
   };
 
-  /** Discards what fades out of range or its alpha cuts away, and returns its sampled colour. */
-  const keptColor = (corner: Corner) => {
+  /** The samples an opaque pixel writes in a crossfade, with its coverage folded in. */
+  const kept = (corner: Corner, shown: d.v4f) => {
     'use gpu';
-    handOver(corner);
-    return colorOf(corner);
+    const range = keptRange(corner);
+    const count = d.u32(passes.sampleCount.$);
+    let samples = d.u32(0);
+    for (let sample = d.u32(0); sample < count; sample++) {
+      const threshold = (d.f32(sample) + 0.5) / d.f32(count);
+      if (threshold >= range.x && threshold < range.y) samples = samples | (d.u32(1) << sample);
+    }
+    if (cuts && !blended.$) samples = coveredSamples(samples, shown.w);
+    return samples;
   };
 
-  const shadedLit = (corner: Corner, point: Point, sampled: d.v4f, coverage: number) => {
+  /** What a pixel shows before the kind's `material`. The mesh's mask discards it. */
+  const shownAt = (corner: Corner, point: Point) => {
     'use gpu';
-    let made = materialAt(corner, point, sampled);
-    if (smoothing.$) made = antialiased(made, point.normal);
-    if (clearing.$) {
-      return Lit({ color: clearAt(made, point, Row.opacity(corner.row)) * coverage });
+    let sampled = d.vec4f(1);
+    if (texturing.$ || cutting.$) sampled = colorAt(corner.uv, corner.uv1);
+    if (cutting.$) {
+      if (cutBelow(sampled.a, opacityOf(corner))) std.discard();
     }
-
-    const color = shading.$(made, point);
-    if (blended.$) {
-      const opacity = Row.opacity(corner.row) * coverage;
-      return Lit({ color: d.vec4f(color * opacity, opacity) });
-    }
-    return Lit({ color: d.vec4f(color, coverage) });
+    const base = standard(corner, point, sampled);
+    if (show !== undefined) return show(point, placementOf(corner.row), base, corner.row);
+    return Shaded({ point, material: base, coverage: 1 });
   };
 
   const lit = (corner: Corner) => {
     'use gpu';
-    // Coverage reads the point, which otherwise waits until the discards have run
-    if (cuts && !prepassed.$) {
-      const point = pointOf(corner);
-      const coverage = shareOf(coverageOf(corner, point));
-      const sampled = keptColor(corner);
-      return shadedLit(corner, point, sampled, coverage);
+    handOver(corner);
+    const here = shownAt(corner, pointOf(corner));
+    let coverage = d.f32(1);
+    if (cuts && !prepassed.$) coverage = shareOf(here.coverage);
+    let made = Material(here.material);
+    if (material !== undefined) made = material(pixelOf(corner, here.point), made);
+    made = antialiased(made, here.point.normal);
+    if (clearing.$) {
+      return shadeClear(made, here.point, opacityOf(corner)) * coverage;
     }
-    const sampled = keptColor(corner);
-    return shadedLit(corner, pointOf(corner), sampled, d.f32(1));
+    const color = shade.$(made, here.point);
+    if (blended.$) {
+      const opacity = opacityOf(corner) * coverage;
+      return d.vec4f(color * opacity, opacity);
+    }
+    return d.vec4f(color, coverage);
   };
 
-  const surfaceAt = (corner: Corner, point: Point) => {
-    'use gpu';
-    const pixel = pixelOf(corner, point);
-    const base = standard(point, corner.row, colorOf(corner));
-    if (coveredSurface !== undefined) {
-      const here = coveredSurface(pixel, base);
-      return Shaded({ point: here.point, material: here.material });
-    }
-    return Shaded(surface!(pixel, base));
-  };
-
-  /**
-   * A depth prepass writes what the instance covers, with its coverage as alpha for alpha to
-   * coverage, so the colour pass shades each pixel once where the depth is equal.
-   */
+  /** What a prepass writes: the coverage alone. */
   const covered = (corner: Corner) => {
     'use gpu';
-    let coverage = d.f32(1);
-    if (cuts) coverage = shareOf(coverageOf(corner, pointOf(corner)));
     handOver(corner);
-    if (cutting.$) {
-      if (masked(corner.uv, corner.uv1, Row.opacity(corner.row))) std.discard();
-    }
-    return Lit({ color: d.vec4f(0, 0, 0, coverage) });
-  };
-
-  /** Blended surfaces scale their opacity by coverage. */
-  const showing = (corner: Corner) => {
-    'use gpu';
-    // Discard by coverage before the surface, so pixels a card leaves empty skip its work
-    const point = pointOf(corner);
     let coverage = d.f32(1);
-    if (cuts && !prepassed.$) coverage = shareOf(coverageOf(corner, point));
-    handOver(corner);
-    const here = surfaceAt(corner, point);
-    let made = Material(here.material);
-    if (smoothing.$) made = antialiased(made, here.point.normal);
-    if (clearing.$) {
-      const cleared = clearAt(made, here.point, Row.opacity(corner.row));
-      return Lit({ color: cleared * coverage });
+    if (cuts) {
+      coverage = shareOf(shownAt(corner, pointOf(corner)).coverage);
+    } else if (cutting.$) {
+      if (masked(corner.uv, corner.uv1, opacityOf(corner))) std.discard();
     }
-    const color = shading.$(made, here.point);
-    if (blended.$) {
-      const opacity = Row.opacity(corner.row) * coverage;
-      return Lit({ color: d.vec4f(color * opacity, opacity) });
-    }
-    return Lit({ color: d.vec4f(color, coverage) });
+    return d.vec4f(0, 0, 0, coverage);
   };
 
-  /** The samples an opaque pixel writes in its fade, with its coverage folded in. */
-  const kept = (corner: Corner, shown: Lit) => {
-    'use gpu';
-    let samples = keptSamples(corner.row);
-    if (cuts && !blended.$) samples = coveredSamples(samples, shown.color.w);
-    return samples;
-  };
-
-  /** Tells a depth-only pass of a mesh what its mask or `coverage` cut away. */
+  /** Tells a pass of depth alone what a mask cut away. */
   const cutAway = (corner: Corner) => {
     'use gpu';
-    // Take the coverage first, so its derivatives run for every pixel
-    let coverage = d.f32(1);
-    if (cuts) coverage = coverageOf(corner, pointOf(corner));
-    let away = false;
-    if (cutting.$) away = masked(corner.uv, corner.uv1, Row.opacity(corner.row));
-    if (cuts) away = away || coverage < 0.5;
-    return away;
+    handOver(corner);
+    if (cutting.$) return masked(corner.uv, corner.uv1, opacityOf(corner));
+    return false;
   };
 
-  /**
-   * Places a depth-only pixel of a surface, discarding what its coverage cuts away. A surface that
-   * works out its own coverage takes both from one set of samples, which costs less here than
-   * discarding first.
-   */
+  /** Gives a pass of depth alone the point a surface shows. */
   const placing = (corner: Corner) => {
     'use gpu';
-    const point = pointOf(corner);
-    if (coveredSurface !== undefined) {
-      const here = coveredSurface(
-        pixelOf(corner, point),
-        standard(point, corner.row, colorOf(corner)),
-      );
+    handOver(corner);
+    const here = shownAt(corner, pointOf(corner));
+    if (cuts) {
       if (here.coverage < 0.5) std.discard();
-      return d.vec3f(here.point.position);
     }
-    if (cuts && coverageOf(corner, point) < 0.5) std.discard();
-    return d.vec3f(surfaceAt(corner, point).point.position);
+    return d.vec4f(here.point.position, 1);
   };
 
-  const sphereOf = (row: number) => {
+  const seen = (row: number, level: number) => {
     'use gpu';
     const where = placementOf(row);
-    if (!pooled && bounds !== undefined) {
-      return bounds(Row.row(row), Sphere({ center: where.position, radius: d.f32(0) }));
+    if (std.allEq(where.scale, d.vec3f())) return false;
+    const model = Row.model(row);
+    const drawn = partsOf(model, level);
+    if (drawn.y === 0) return false;
+    if (levelled.$) {
+      const part = partAt(drawn.x);
+      const fades = std.select(d.f32(0.5), d.f32(0), passes.biased.$);
+      const metres = distanceOf(row);
+      if (metres < part.near - part.fadeNear * fades) return false;
+      if (metres >= part.far + part.fadeFar * fades) return false;
     }
-    const box = boundsOf(Row.mesh(row));
-    const sphere = Sphere({
-      center: placed(where, box.center),
-      radius: std.length(box.half * where.scale),
-    });
-    if (bounds !== undefined) return bounds(Row.row(row), sphere);
-    return sphere;
-  };
 
-  const seen = (row: number) => {
-    'use gpu';
-    if (visible !== undefined && !visible(Row.row(row))) return false;
-    if (band.$.near && distanceOf(row) < band.$.low(row)) return false;
-    if (band.$.far && distanceOf(row) >= band.$.high(row)) return false;
-    if (!pooled && bounds === undefined) return true;
-    const sphere = sphereOf(row);
-    return cameras.sees(cameras.current.$, sphere.center, sphere.radius);
-  };
-
-  const meshOf = (row: number) => {
-    'use gpu';
-    return Row.mesh(row);
+    let low = d.vec3f(3.4e38);
+    let high = d.vec3f(-3.4e38);
+    for (let i = drawn.x; i < drawn.x + drawn.y; i++) {
+      const box = boundsOf(partAt(i).mesh);
+      low = std.min(low, box.center - box.half);
+      high = std.max(high, box.center + box.half);
+    }
+    const center = (low + high) * 0.5;
+    const half = (high - low) * 0.5;
+    const view = cameras.current.$;
+    if (bounds !== undefined) {
+      const sphere = bounds(Row.row(row), Sphere({ center, radius: std.length(half) }));
+      const scale = std.abs(where.scale);
+      const most = std.max(scale.x, std.max(scale.y, scale.z));
+      return cameras.sees(view, placed(where, sphere.center), sphere.radius * most);
+    }
+    return cameras.sees(view, placed(where, center), std.length(half * where.scale));
   };
 
   return {
@@ -1083,28 +731,21 @@ function shadersOf<I>(
     at,
     cast,
     lit,
-    surfaced: (surface ?? coveredSurface) && { showing, placing, depthOf },
     covered,
     kept,
     cutAway,
     cuts,
+    placing,
     seen,
-    meshOf,
   };
-}
-
-/** Lets an impostor hand over a surface that works out its own coverage. */
-interface Hidden<I> {
-  readonly '~covered'?: (pixel: Pixel<I>, base: Material) => d.Infer<typeof Covered>;
 }
 
 const BASE = new Set([...Object.keys(placement), ...Object.keys(looks)]);
 
 /**
- * Defines an instance kind with custom fields, transform ownership and callbacks for vertex
- * motion or materials. Each kind uses colour and shadow pipelines per renderer. `name` brands
- * set ids, as in `Id<typeof Fish>`, and labels the table and WGSL. Throws if both `material` and
- * `surface` are supplied, or a custom field duplicates a built-in or reserved name.
+ * Defines an instance kind with custom fields, transform ownership and hooks for vertex motion or
+ * materials. `name` brands set ids, as in `Id<typeof Fish>`, and labels the table and WGSL. Throws
+ * if a custom field duplicates a built-in one.
  *
  * @param name a label for ids and WGSL
  * @returns a kind to give `instances.create` as `kind`
@@ -1113,28 +754,10 @@ export function define<
   const N extends string,
   H extends Props = {},
   D extends Props = {},
-  M extends 'host' = 'host',
->(name: N, options?: KindOptions<H, D, M>): Kind<N, H, D, M>;
-// A kind whose transform kernels own says so at run time too
-export function define<
-  const N extends string,
-  H extends Props = {},
-  D extends Props = {},
-  M extends Moved = Moved,
->(name: N, options: KindOptions<H, D, M> & { readonly transform: M }): Kind<N, H, D, M>;
-export function define<
-  const N extends string,
-  H extends Props = {},
-  D extends Props = {},
   M extends Moved = 'host',
 >(name: N, options: KindOptions<H, D, M> = {}): Kind<N, H, D, M> {
-  const { host = {}, device = {}, transform = 'host' as M, deform, material, surface } = options;
-  const { coverage } = options;
-  const { '~covered': coveredSurface } = options as Hidden<InstanceOf<H, D, M>>;
-  const { pose, bounds, place, visible, carry, deformShadow = true } = options;
-  if (material && surface)
-    throw new Error(`The kind '${name}' must supply either material or surface, not both.`);
-
+  type I = InstanceOf<H, D, M>;
+  const { host = {}, device = {}, transform = 'host' as M, ...hooks } = options;
   for (const key of [...Object.keys(host), ...Object.keys(device)]) {
     if (BASE.has(key))
       throw new Error(`'${key}' is a built-in instance field. Choose another name.`);
@@ -1149,710 +772,239 @@ export function define<
     HostOf<H, M>,
     DeviceOf<D, M>
   > &
-    ShaderRow<InstanceOf<H, D, M>>;
-
-  const fields: ShaderRow<InstanceOf<H, D, M>> = Row;
-  const placementOf = (row: number) => {
-    'use gpu';
-    if (place !== undefined) return Placement(place(Row.row(row)));
-    return Placement({
-      rotation: fields.rotation(row),
-      position: fields.position(row),
-      scale: fields.scale(row),
-    });
-  };
+    ShaderRow<I>;
 
   const PixelOf = d
-    .struct({ point: Point, instance: Row['~parts'].row, carried: d.vec4f })
+    .struct({ point: Point, instance: Row['~parts'].row, mesh: d.u32, carried: d.vec4f })
     .$name(`${name}Pixel`);
-  const shaders = shadersOf<InstanceOf<H, D, M>>(Row, PixelOf, {
-    pose,
-    deform,
-    carry,
-    material,
-    surface,
-    coverage,
-    coveredSurface,
-    bounds,
-    placementOf,
-    visible,
-    deformShadow,
-  });
-  const unbounded = deform !== undefined && bounds === undefined;
+
+  const made = [new Map<Surface | undefined, Shaders>(), new Map<Surface | undefined, Shaders>()];
+  const shadersFor = (surface?: Surface, colored = false) => {
+    const bySurface = made[Number(colored)];
+    let shaders = bySurface.get(surface);
+    if (!shaders) {
+      bySurface.set(surface, (shaders = shadersOf<I>(Row, PixelOf, hooks, surface, colored)));
+    }
+    return shaders;
+  };
 
   return Object.assign(Row, {
-    '~kind': { ...shaders, unbounded, posed: pose !== undefined, moved: transform },
+    '~kind': {
+      shadersFor,
+      unbounded: hooks.deform !== undefined && hooks.bounds === undefined,
+      moved: transform,
+    },
   });
 }
 
-/**
- * The plain kind, with a transform and material, that a set without `kind` stores. Its getters
- * read a plain set in shaders filled by the set's `inject()`.
- */
+/** The kind of a set created without one, with a transform and a look. */
 export const Instance: Plain = /* @__PURE__ */ define('Instance');
 
-/** A table's field handle with its types erased. */
-interface Handle<K extends SomeKind> {
-  write(id: Id<K>, value: unknown): void;
-  set?(id: Id<K>, x: number, y?: number, z?: number, w?: number): void;
-  get?(id: Id<K>, out?: unknown): unknown;
+/** What a mesh needs of its pipeline, which meshes of the same look share. */
+interface Look {
+  readonly surface: Surface | undefined;
+  readonly doubleSided: boolean;
+  readonly masked: boolean;
+  readonly textured: boolean;
+  readonly tinted: boolean;
+  readonly fades: boolean;
 }
-
-type RowInput = { readonly [F in keyof Values]?: Values[F] | undefined } & {
-  readonly mesh?: number;
-};
 
 /**
- * Creates a set of mesh instances with transforms, materials and optional custom fields. Each
- * instance uses a row, and renderers draw one list of live rows per mesh.
+ * Creates a set of instances with transforms, looks and optional custom fields. Each instance
+ * shows one model of the pool, whatever its number of meshes.
  *
- * @param pool the mesh pool whose meshes it draws
- * @param options.kind a kind from `instances.define`
- * @returns a set of instances you flush every frame and destroy
+ * @param pool the mesh pool whose models it draws
+ * @returns a set of instances you destroy
  */
-export function create(
+export function create<K extends AnyKind = Plain, const H extends boolean = false>(
   root: TgpuRoot,
   pool: MeshPool,
-  options: Options & { readonly kind?: Plain; readonly history: true },
-): HistoryInstances<Plain>;
-export function create(
-  root: TgpuRoot,
-  pool: MeshPool,
-  options: Options & { readonly kind?: Plain },
-): Instances<Plain>;
-// A set typed with a kind of its own is given that kind at run time too
-export function create<K extends AnyKind>(
-  root: TgpuRoot,
-  pool: MeshPool,
-  options: Options<K> & { readonly kind: K; readonly history: true },
-): HistoryInstances<K>;
-export function create<K extends AnyKind>(
-  root: TgpuRoot,
-  pool: MeshPool,
-  options: Options<K> & { readonly kind: K },
-): Instances<K>;
-export function create<K extends SomeKind>(
-  root: TgpuRoot,
-  pool: MeshPool,
-  options: Options<K>,
-): Instances<K> | Instances<Plain> {
-  const kind = options.kind;
-  return kind ? createSet(root, pool, kind, options) : createSet(root, pool, Instance, options);
-}
-
-function createSet<K extends SomeKind>(
-  root: TgpuRoot,
-  pool: MeshPool,
-  kind: K,
-  options: Omit<Options<K>, 'kind'>,
-): Instances<K> {
+  options: Options<K, H>,
+): Instances<K, H> {
+  const kind = (options.kind ?? Instance) as K;
   const { name } = kind['~parts'];
-  const { capacity, history = false, filled } = options;
-  const shaders = kind['~kind'];
+  const { shadersFor, unbounded } = kind['~kind'];
+  const { capacity, history = false } = options;
 
-  // Material defaults replace the mesh's factors, so they apply after them in `add`
-  const { color, roughness, metallic, emission, opacity, ...placing } = options.defaults ?? {};
-  const looking = { color, roughness, metallic, emission, opacity };
-
-  // The kind adds fields to the built-ins but cannot redeclare them. Normalize scalar scale
-  // before passing these values through the table's mapped type.
-  const rowValues = (given: RowInput): table.Values<K> => {
+  const rowValues = (given: Values): table.Values<K> => {
     const { scale } = given;
     const values = typeof scale === 'number' ? { ...given, scale: [scale, scale, scale] } : given;
     return values as table.Values<K>;
   };
-  const looksDefault = Object.values(looking).some((value) => value !== undefined)
-    ? rowValues(looking)
-    : undefined;
   const rows = table.create(root, kind, {
     capacity,
-    history,
-    defaults: rowValues({
-      rotation: [0, 0, 0, 1],
-      scale: [1, 1, 1],
-      color: [1, 1, 1],
-      roughness: 1,
-      opacity: 1,
-      ...placing,
-    }),
+    history: history as boolean,
+    // `flush` uploads the rows with the listing, so a scope never uploads one without the other
+    upload: 'manual',
+    defaults: rowValues({ ...OWN, ...options.defaults }),
   });
-  const firstInstance = root.device.features.has('indirect-first-instance');
-  const meshCount = pool.capacity;
 
-  // Upload mesh start offsets before grouped live rows. Use firstInstance to select each range,
-  // or read the start through the mesh's group in indirect draws without that feature
-  const runs: number[][] = Array.from({ length: meshCount }, () => []);
-  const meshAt = new Uint32Array(capacity);
-  const orderAt = new Uint32Array(capacity);
-  const packed = new Uint32Array(meshCount + capacity);
+  // The live slots by model after their count, so a part's instances start where its model's do
   const listing = root
-    .createBuffer(d.arrayOf(d.u32, meshCount + capacity))
+    .createBuffer(d.arrayOf(d.u32, capacity + 1))
     .$usage('storage')
     .$name(`${name}_listing`);
   const listed = listing.as('readonly');
-
-  const args = new Uint32Array(meshCount * RECORD);
-  const staged = new Uint32Array(meshCount * RECORD);
-  const queue = root.device.queue;
-  const listingGpu = root.unwrap(listing);
-
-  // Use indirect draws in bundles so replay reads live instance counts
-  let replays: (TgpuBuffer<d.WgslArray<d.U32>> & IndirectFlag) | undefined;
-
-  let listedRows = 0;
-  let entries: TgpuUniform<d.U32> | undefined;
-  const lists = new Set<Culling>();
-  /** Meshes with rows in the order they gained them, and those emptied since the last `flush`. */
-  const drawn: number[] = [];
-  const isDrawn = new Uint8Array(meshCount);
-  // An indirect draw without firstInstance starts at instance 0, so a group names its mesh
-  const meshings: TgpuBindGroup<(typeof Meshing)['entries']>[] = [];
+  const packed = new Uint32Array(capacity + 1);
+  const runs: { readonly model: Model; readonly slots: number[]; first: number }[] = [];
+  const runOf: ((typeof runs)[number] | undefined)[] = [];
+  const modelAt = new Uint16Array(capacity);
+  const orderAt = new Uint32Array(capacity);
   let changed = false;
-
-  const list = (slot: number, mesh: number) => {
-    const run = runs[mesh];
-    meshAt[slot] = mesh;
-    orderAt[slot] = run.length;
-    run.push(slot);
-  };
-
-  const unlist = (slot: number) => {
-    const run = runs[meshAt[slot]];
-    const order = orderAt[slot];
-    const last = run.pop()!;
-    if (last !== slot) {
-      run[order] = last;
-      orderAt[last] = order;
-    }
-  };
-
-  const uploadReplays = (into: TgpuBuffer<d.WgslArray<d.U32>> & IndirectFlag) => {
-    staged.set(args);
-    if (!firstInstance) for (let mesh = 0; mesh < meshCount; mesh++) staged[mesh * RECORD + 4] = 0;
-    queue.writeBuffer(root.unwrap(into), 0, staged.buffer);
-  };
-
-  const replayed = () => {
-    if (!replays) {
-      replays = root
-        .createBuffer(d.arrayOf(d.u32, meshCount * RECORD))
-        .$usage('indirect')
-        .$name(`${name}_replays`);
-      uploadReplays(replays);
-    }
-    return replays;
-  };
+  let warned = false;
+  const cullings = new Set<Pick<Culling, 'destroy'>>();
 
   const flush = (target?: Frame | TgpuCommandEncoder) => {
     rows.flush(target);
     if (!changed) return;
     changed = false;
-
-    let next = meshCount;
-    let kept = 0;
-    for (const mesh of drawn) {
-      const run = runs[mesh];
-      // A bundle that drew this mesh keeps reading its record, so an empty mesh draws nothing
-      if (run.length === 0) {
-        args[mesh * RECORD + 1] = 0;
-        isDrawn[mesh] = 0;
-        continue;
-      }
-      drawn[kept++] = mesh;
-      packed[mesh] = next;
-      packed.set(run, next);
-      args[mesh * RECORD + 1] = run.length;
-      args[mesh * RECORD + 4] = next;
-      next += run.length;
+    let next = 1;
+    for (const run of runs) {
+      run.first = next;
+      packed.set(run.slots, next);
+      next += run.slots.length;
     }
-    drawn.length = kept;
-    queue.writeBuffer(listingGpu, 0, packed.buffer, 0, next * 4);
-    listedRows = next - meshCount;
-    if (replays) uploadReplays(replays);
-    if (!entries || lists.size === 0) return;
-    entries.write(listedRows);
-    staged.set(args);
-    for (let mesh = 0; mesh < meshCount; mesh++) {
-      staged[mesh * RECORD + 1] = 0;
-      staged[mesh * RECORD + 4] = 0;
-    }
-    for (const each of lists) {
-      const draws = root.unwrap(each.draws);
-      for (let k = 0; k < each.layers; k++) {
-        queue.writeBuffer(draws, k * staged.byteLength, staged.buffer);
-      }
-    }
+    packed[0] = next - 1;
+    root.device.queue.writeBuffer(root.unwrap(listing), 0, packed, 0, next);
   };
 
-  /** A model's rows after its first, by the first's id. */
-  const together = new Map<Id<K>, Id<K>[]>();
-  /** The slot of the first row of the instance that holds each slot. */
-  const firstOf = new Uint32Array(capacity);
-  let count = 0;
-
-  const write = (id: Id<K>, given: Values<K>) => {
-    const values = rowValues(given);
-    rows.write(id, values);
-
-    const others = together.get(id);
-    if (others) for (const other of others) rows.write(other, values);
-  };
-
-  /** Adds and lists a row for `mesh`, into `added` before writing it, so a failed add can undo it. */
-  const addRow = (mesh: Mesh, values: table.Values<K>, added: Id<K>[]) => {
-    const id = rows.add(rowValues({ mesh: mesh.index }));
-    list(rows.slotOf(id), mesh.index);
-    added.push(id);
-    changed = true;
-    // Write mesh material first so omitted instance fields retain mesh factors
-    rows.write(id, rowValues(mesh.material));
-    if (looksDefault) rows.write(id, looksDefault);
-    rows.write(id, values);
-
-    if (!isDrawn[mesh.index]) {
-      isDrawn[mesh.index] = 1;
-      drawn.push(mesh.index);
-      args[mesh.index * RECORD] = mesh.indexCount;
-      args[mesh.index * RECORD + 2] = mesh.firstIndex;
-      args[mesh.index * RECORD + 3] = mesh.baseVertex;
-    }
-  };
-
-  const add = (
-    target: Mesh | Pick<Model, 'meshes'>,
-    given?: Values<K> | ((mesh: Mesh, index: number) => Values<K>),
-  ) => {
-    const meshes = 'meshes' in target ? target.meshes : [target];
-    if (meshes.length === 0) throw new Error('The model has no meshes.');
-    if (meshes.some((mesh) => pool.meshes[mesh.index] !== mesh)) {
-      throw new Error('The mesh belongs to another pool.');
-    }
-    if (shaders.posed && meshes.some((mesh) => !mesh.skinned)) {
-      throw new Error(`The kind '${name}' uses pose and requires a mesh with joints.`);
-    }
-    if (rows.count + meshes.length > capacity) {
-      throw new Error(
-        `The instance set cannot fit this model within its ${capacity}-row capacity. A model takes one row per mesh.`,
-      );
-    }
-
-    const each = typeof given === 'function' ? given : undefined;
-    const shared = rowValues(typeof given === 'function' || given === undefined ? {} : given);
-    const added: Id<K>[] = [];
-    try {
-      for (let i = 0; i < meshes.length; i++) {
-        addRow(meshes[i], each ? rowValues(each(meshes[i], i)) : shared, added);
-      }
-    } catch (error) {
-      // A model adds whole or not at all
-      for (const row of added) {
-        unlist(rows.slotOf(row));
-        rows.remove(row);
-      }
-      throw error;
-    }
-    const [id, ...others] = added;
-    if (others.length > 0) together.set(id!, others);
-    const first = rows.slotOf(id!);
-    firstOf[first] = first;
-    for (const other of others) firstOf[rows.slotOf(other)] = first;
-    count += 1;
-    return id!;
-  };
-
-  /** Wraps a table's field handle so a model's id reaches every row of the model. */
-  const fanned = ({ write: each, set, get }: Handle<K>) => {
-    const result: Handle<K> = {
-      write(id, value) {
-        each(id, value);
-        const others = together.get(id);
-        if (others) for (const other of others) each(other, value);
-      },
-    };
-    if (set) {
-      // Pass every component on so the table's handle for the field's arity takes what it needs
-      result.set = (id, x, y, z, w) => {
-        set(id, x, y, z, w);
-        const others = together.get(id);
-        if (others) for (const other of others) set(other, x, y, z, w);
-      };
-    }
-    if (get) result.get = get;
-    return result;
-  };
-  const fields = Object.fromEntries(
-    Object.entries(rows.fields as Record<string, Handle<K>>)
-      .filter(([key]) => key !== 'mesh')
-      .map(([key, handle]) => [key, fanned(handle)]),
-  ) as unknown as Fields<K>;
-
-  // Pipelines that read the mesh from its group, rather than compiling it in
-  const grouped = new WeakSet<TgpuRenderPipeline>();
-  const fits = (pipeline: TgpuRenderPipeline) =>
-    tgpu.resolveWithContext([pipeline]).usedBindGroupLayouts.length <=
-    root.device.limits.maxBindGroups;
-
-  const byMesh = (
-    culling: Culling | undefined,
-    keyOf: (look: Look) => string,
-    make: (reading: Inject, look: Look) => TgpuRenderPipeline,
-  ) => {
-    const selected = culling?.culled.as('readonly') ?? listed;
-    // Each layer's list starts after the lists of the layers before it
-    const perLayer = culling !== undefined && culling.layers > 1;
-    const span = meshCount + capacity;
-    const listedRow = (instanceIndex: number) => {
-      'use gpu';
-      return selected.$[instanceIndex];
-    };
-    /** Reads rows from the list of `mesh`, or of the mesh in the draw's group without one. */
-    const rowsOf = (mesh?: number) => {
-      const meshRow = (instanceIndex: number) => {
-        'use gpu';
-        const start = perLayer ? passes.layer.$ * span : d.u32(0);
-        const which = mesh === undefined ? Meshing.$.mesh : d.u32(mesh);
-        return selected.$[selected.$[start + which] + instanceIndex];
-      };
-      return meshRow;
-    };
-    /** Fills `rowOf`, and without culling `pastFilled`, given the listing entry each instance draws. */
-    const readerOf = (
-      row: (instanceIndex: number) => number,
-      entry: (i: number) => number,
-    ): Inject => {
-      if (culling || !filled) return (cfg) => cfg.with(rowOf, row);
-      const past = (instanceIndex: number) => {
-        'use gpu';
-        return entry(instanceIndex) - meshCount >= d.u32(filled());
-      };
-      return (cfg) => cfg.with(rowOf, row).with(pastFilled, past);
-    };
-    const meshEntry = (mesh?: number) => (instanceIndex: number) => {
-      'use gpu';
-      const which = mesh === undefined ? Meshing.$.mesh : d.u32(mesh);
-      return listed.$[which] + instanceIndex;
-    };
-    const direct = new Map<string, TgpuRenderPipeline>();
-    const meshed = new Map<string, TgpuRenderPipeline>();
-    // Looks whose pipelines have no room for one more group
-    const crowded = new Set<string>();
-    const perMesh: TgpuRenderPipeline[] = [];
-
-    return (mesh: number, indirect: boolean) => {
-      const look = pool.meshes[mesh];
-      const key = keyOf(look);
-      if (!indirect || firstInstance) {
-        let pipeline = direct.get(key);
-        if (!pipeline) direct.set(key, (pipeline = make(readerOf(listedRow, directEntry), look)));
-        return pipeline;
-      }
-      if (!meshed.has(key) && !crowded.has(key)) {
-        const made = make(readerOf(rowsOf(), meshEntry()), look);
-        if (fits(made)) {
-          grouped.add(made);
-          meshed.set(key, made);
-        } else {
-          crowded.add(key);
-        }
-      }
-      const pipeline = meshed.get(key);
-      if (pipeline && !meshings[mesh]) {
-        const index = root.createBuffer(d.u32, mesh).$usage('uniform');
-        meshings[mesh] = root.createBindGroup(Meshing, {
-          mesh: index.$name(`${name}_mesh_${mesh}`),
-        });
-        root.unwrap(meshings[mesh]);
-      }
-      if (pipeline) return pipeline;
-      // A crowded look compiles each mesh's start into a pipeline of its own
-      let alone = perMesh[mesh];
-      if (!alone) perMesh[mesh] = alone = make(readerOf(rowsOf(mesh), meshEntry(mesh)), look);
-      return alone;
-    };
-  };
-
-  /**
-   * Keep bindings on the pipeline so later draws in the pass retain their own resources. Each mesh
-   * sets its bound pipeline on the pass; consecutive meshes with the same pipeline and textures
-   * share one, so the pass binds it once, unless an indirect draw binds its mesh's group too. Bind
-   * again after texture upload. Depth-only passes need textures only for alpha masks. Culling and
-   * bundle draws use indirect counts; direct draws use CPU counts from `flush`.
-   */
-  const drawer = (
-    pipelineOf: (mesh: number, indirect: boolean) => TgpuRenderPipeline,
-    withTextures: (mesh: number) => boolean,
-    culling: Culling | undefined,
-  ) => {
-    type Group = ReturnType<MeshPool['texturesOf']> | undefined;
-    type Indexed = ReturnType<TgpuRenderPipeline['withIndexBuffer']>;
-    const bound: Indexed[] = [];
-    const groups: Group[] = [];
-    const shared = new Map<TgpuRenderPipeline, Map<Group, Indexed>>();
-
-    const boundOf = (pipeline: TgpuRenderPipeline, group: Group) => {
-      let byGroup = shared.get(pipeline);
-      if (!byGroup) shared.set(pipeline, (byGroup = new Map()));
-
-      let result = byGroup.get(group);
-      if (!result) {
-        const indexed = pipeline.withIndexBuffer(pool.indices);
-        result = group ? indexed.with(group) : indexed;
-        byGroup.set(group, result);
-      }
-      return result;
-    };
-
-    const meshedBy = new Map<Indexed, Indexed[]>();
-    const bind = (mesh: number, group: Group, indirect: boolean) => {
-      const pipeline = pipelineOf(mesh, indirect);
-      const made = boundOf(pipeline, group);
-      if (!grouped.has(pipeline)) return made;
-      let ofMesh = meshedBy.get(made);
-      if (!ofMesh) meshedBy.set(made, (ofMesh = []));
-      let withMesh = ofMesh[mesh];
-      if (!withMesh) ofMesh[mesh] = withMesh = made.with(meshings[mesh]);
-      return withMesh;
-    };
-
-    return (pass: TgpuRenderCommands, layer: number) => {
-      const replaying = !culling && pass.resourceType === 'render-bundle-encoder';
-      const records = replaying ? replayed() : culling?.draws;
-      const layered = culling ? layer * meshCount * RECORD : 0;
-
-      for (const mesh of drawn) {
-        const at = mesh * RECORD;
-        if (!records && args[at + 1] === 0) continue;
-
-        const group = withTextures(mesh) ? pool.texturesOf(mesh) : undefined;
-        let drawing: Indexed;
-        if (replaying) {
-          drawing = bind(mesh, group, true);
-        } else {
-          if (!bound[mesh] || groups[mesh] !== group) {
-            bound[mesh] = bind(mesh, group, records !== undefined);
-            groups[mesh] = group;
-          }
-          drawing = bound[mesh];
-        }
-
-        pass.setPipeline(drawing);
-        if (records) pass.drawIndexedIndirect(records, (layered + at) * 4);
-        else pass.drawIndexed(args[at], args[at + 1], args[at + 2], args[at + 3], args[at + 4]);
-      }
-    };
-  };
-
-  const compile = async (
-    warm: pipelines.Compile,
-    kinds: readonly ((mesh: number, indirect: boolean) => TgpuRenderPipeline)[],
-    culling: Culling | undefined,
-  ) => {
-    const indirect = culling !== undefined;
-    const compiled = new Set(
-      pool.meshes.flatMap(({ index }) => kinds.map((of) => of(index, indirect))),
+  /** Uploads what changed for a pass that draws the set. Only the author has the frame of `history`. */
+  const refresh = () => {
+    if (!history) return flush();
+    if (!changed) return;
+    throw new Error(
+      `The set '${name}' keeps history and gained or lost instances since its last flush. Call \`flush(frame)\` once a frame, before the passes that draw it.`,
     );
-    await warm(culling ? [...compiled, culling] : [...compiled]);
   };
 
-  const make = renderers({
-    name,
-    shaders,
-    lists,
-    byMesh,
-    drawer,
-    compile,
-    source: root.pipe(pool.inject()).pipe(rows.inject()),
-    lookAt: (i) => pool.meshes[i],
-    count: () => listedRows,
-    allocate(cfg, into) {
-      entries ??= root.createUniform(d.u32);
-      changed = true;
-      return createCulling(root, cfg, {
-        meshes: meshCount,
-        capacity,
-        layers: into.layers,
-        firstInstance,
-        listed,
-        entries,
-        meshOf: shaders.meshOf,
-        seen: shaders.seen,
-        active: into.active,
-        filled,
-      });
-    },
+  const unlist = (slot: number) => {
+    const { slots } = runOf[modelAt[slot]]!;
+    const last = slots.pop()!;
+    if (last !== slot) {
+      slots[orderAt[slot]] = last;
+      orderAt[last] = orderAt[slot];
+    }
+    changed = true;
+  };
+
+  const looksOf = (look: Look, what?: string) => ({
+    label: [
+      name,
+      what,
+      look.surface && 'surface',
+      look.doubleSided && 'two-sided',
+      look.masked && 'masked',
+    ]
+      .filter(Boolean)
+      .join(' '),
+    primitive: { cullMode: look.doubleSided ? 'none' : 'back' } as const,
   });
 
-  const destroy = () => {
-    rows.destroy();
-    listing.destroy();
-    replays?.destroy();
-    for (const each of lists) each.destroy();
-    lists.clear();
+  /** The levels to list for each layer, 1 unless `picks`. An instance index must reach every list. */
+  const levelsOf = (layers: number, picks: boolean) => {
+    const levels = picks ? Math.max(0, ...pool.parts.map(({ level }) => level)) + 1 : 1;
+    const lists = layers * levels;
+    const most = Math.floor((ENTRY_MASK + 1) / lists);
+    if (capacity <= most) return levels;
+    throw new RangeError(
+      `Culling lists the set's ${capacity} instances for each layer and level of detail, ${lists} lists here, and a draw reaches 2^24 entries. Give '${name}' a capacity of ${most} at most.`,
+    );
   };
 
-  return {
-    kind,
-    capacity,
+  /** Lists what each layer and level of a pass sees, with an indirect draw per part. */
+  const cullingOf = (into: passes.Pass, picks: boolean) => {
+    const { layers } = into;
+    const levels = levelsOf(layers, picks);
+    const drawBuffer = root
+      .createBuffer(d.arrayOf(d.u32, MOST * RECORD * layers))
+      .$usage('storage', 'indirect')
+      .$name('draws');
+    const draws = drawBuffer.as('mutable');
+    const { model } = kind as unknown as ShaderRow<unknown>;
+    const { seen } = shadersFor();
+    // Each invocation reads the layer it culls for, not the layer of a pass
+    const culledLayer = tgpu.privateVar(d.u32);
+    const layerOf = tgpu
+      .fn(
+        [],
+        d.u32,
+      )(() => culledLayer.$)
+      .$name('culledLayer');
 
-    get count() {
-      return count;
-    },
+    const culling: Culling = createCulling(
+      root,
+      root.pipe(into.inject()).with(levelled, picks).with(passes.layer, layerOf),
+      {
+        capacity,
+        groups: MOST,
+        lists: layers * levels,
+        listed,
+        groupOf: model,
+        seen: (slot, list) => {
+          'use gpu';
+          culledLayer.$ = std.intdiv(list, levels);
+          return seen(slot, list % levels);
+        },
+        found: (list, shown, first, count) => {
+          'use gpu';
+          const parts = partsOf(shown, list % levels);
+          for (let part = parts.x; part < parts.x + parts.y; part++) {
+            const record = (std.intdiv(list, levels) * MOST + part) * RECORD;
+            draws.$[record + 1] = count;
+            draws.$[record + 4] = (part << ENTRY_BITS) | first;
+          }
+        },
+        active: (list) => into.active(Math.floor(list / levels)),
+      },
+    );
 
-    get span() {
-      return rows.span;
-    },
+    /** How many parts have their mesh's ranges in the draws. */
+    let drawable = 0;
+    const made = {
+      ...culling,
+      draws: drawBuffer,
 
-    buffers: rows.buffers,
-    fields,
+      /** Whether the lists still hold every level, which the pool can add. */
+      fits: () => pool.parts.length === drawable || levelsOf(layers, picks) === levels,
 
-    add,
-    write,
+      writeRanges() {
+        const { length } = pool.parts;
+        if (length === drawable) return;
+        const words = new Uint32Array(length * RECORD);
+        for (const { index, mesh } of pool.parts) {
+          words.set([mesh.indexCount, 0, mesh.firstIndex, mesh.baseVertex, 0], index * RECORD);
+        }
+        for (let k = 0; k < layers; k++) {
+          root.device.queue.writeBuffer(root.unwrap(drawBuffer), k * MOST * RECORD * 4, words);
+        }
+        drawable = length;
+      },
 
-    remove(id) {
-      for (const row of [id, ...(together.get(id) ?? [])]) {
-        unlist(rows.slotOf(row));
-        rows.remove(row);
-      }
-      together.delete(id);
-      count -= 1;
-      changed = true;
-    },
-
-    clear() {
-      rows.clear();
-      for (const run of runs) run.length = 0;
-      together.clear();
-      count = 0;
-      changed = true;
-    },
-
-    has: rows.has,
-
-    slotOf: rows.slotOf,
-
-    idAt: (slot) => {
-      rows.idAt(slot); // throws for a free slot
-      return rows.idAt(firstOf[slot]);
-    },
-
-    flush,
-
-    gpu: rows.gpu,
-
-    inject: () => rows.inject(),
-
-    live: () => rows.live(),
-
-    renderer: (settings = {}) => make(settings, (cfg) => cfg),
-
-    destroy,
-    [Symbol.dispose]: destroy,
+      destroy() {
+        culling.destroy();
+        drawBuffer.destroy();
+      },
+    };
+    cullings.add(made);
+    return made;
   };
-}
 
-type PipelineOf = (mesh: number, indirect: boolean) => TgpuRenderPipeline;
-
-interface Batch {
-  name: string;
-  source: WithBinding;
-  shaders: Shaders;
-  lists: Set<Culling>;
-  lookAt(index: number): Look;
-  count(): number;
-  allocate(cfg: WithBinding, into: Into): Culling;
-  byMesh(
-    culling: Culling | undefined,
-    key: (look: Look) => string,
-    build: (reading: Inject, look: Look) => TgpuRenderPipeline,
-  ): PipelineOf;
-  drawer(
-    of: PipelineOf,
-    textures: (mesh: number) => boolean,
-    culling: Culling | undefined,
-  ): passes.Built['draw'];
-  compile(
-    warm: pipelines.Compile,
-    kinds: readonly PipelineOf[],
-    culling: Culling | undefined,
-  ): Promise<void>;
-}
-
-function renderers({
-  name,
-  source,
-  shaders,
-  lists,
-  lookAt,
-  count,
-  allocate,
-  byMesh,
-  drawer,
-  compile,
-}: Batch) {
-  const make = (settings: RendererOptions, fills: Inject): Renderer => {
-    const { blend = 'opaque', cull = false, eye: viewer, transmit, prepass = false } = settings;
-    const { from: nearLimit = 0, to = Infinity, fade = 0 } = settings;
+  const make = (settings: RendererOptions, fills: Inject = (cfg) => cfg): Renderer => {
+    const { blend = 'opaque', eye: viewer, prepass = false } = settings;
     const translucent = blend !== 'opaque';
-    const ranged = settings.from !== undefined || settings.to !== undefined;
-    const { surfaced } = shaders;
-
-    if (cull && shaders.unbounded) {
+    if (settings.cull && unbounded) {
       throw new Error(`The kind '${name}' uses deform. Supply bounds before enabling culling.`);
     }
-
-    if (transmit && blend !== 'clear') {
-      throw new Error(`A renderer with transmit requires blend: 'clear'.`);
-    }
-    if (transmit && !transmit.every((share) => share >= 0 && share <= 1)) {
-      throw new RangeError(
-        `Each transmit channel must be from 0 to 1. Received [${transmit.join(', ')}].`,
+    // Without the feature an indirect draw past the first instance draws nothing, so draw them all
+    const indirect = root.device.features.has('indirect-first-instance');
+    if (settings.cull && !indirect && !warned) {
+      warned = true;
+      console.warn(
+        `The device lacks 'indirect-first-instance', so culled '${name}' instances all draw, at their nearest level. Request it: \`tgpu.init({ device: { optionalFeatures: ['indirect-first-instance'] } })\`.`,
       );
     }
-    if (ranged && !cull) throw new Error('A renderer with from or to requires cull: true.');
-    if (ranged && !viewer) {
-      throw new Error('A renderer with from or to requires eye.');
-    }
-    if (
-      !(fade >= 0) ||
-      (typeof nearLimit === 'number' && !(nearLimit >= 0)) ||
-      (typeof to === 'number' && !(to > 0)) ||
-      (typeof nearLimit === 'number' && typeof to === 'number' && !(to > nearLimit))
-    ) {
-      throw new RangeError(
-        `Renderer distances require from >= 0, to > from and fade >= 0. Received from ${nearLimit}, to ${to}, fade ${fade}.`,
-      );
-    }
-    // Extend colour and culling distance limits by half the fade width. Depth-only passes switch
-    // at the limits
-    const near = typeof nearLimit === 'function' || nearLimit > 0;
-    const far = typeof to === 'function' || to < Infinity;
-    const lowAt = typeof nearLimit === 'function' ? nearLimit : undefined;
-    const highAt = typeof to === 'function' ? to : undefined;
-    const low = (row: number) => {
-      'use gpu';
-      if (lowAt !== undefined) return lowAt(row);
-      return d.f32(nearLimit as number);
-    };
-    const high = (row: number) => {
-      'use gpu';
-      if (highAt !== undefined) return highAt(row);
-      return d.f32(to as number);
-    };
-    const shown = {
-      near,
-      far,
-      low: (row: number) => {
-        'use gpu';
-        return low(row) - fade / 2;
-      },
-      high: (row: number) => {
-        'use gpu';
-        return high(row) + fade / 2;
-      },
-      fades: fade > 0,
-      fade,
-    };
-    const cast = { near, far, low, high, fades: false, fade };
+    const cull = settings.cull && indirect;
     const position = tgpu.fn(
       [],
       d.vec3f,
@@ -1860,492 +1012,263 @@ function renderers({
       'use gpu';
       return d.vec3f(cameras.current.$.position);
     });
-    const eyeOf = viewer ? position.pipe(viewer.inject()) : position;
-
-    // Apply caller fills after lighting so they can override hooks, then apply the pass camera
-    const start = source.with(eye, eyeOf);
-    const reads = (look: Look) => settings.textured !== false && look.textured;
-    // Keep colour textures for alpha masking only when the mesh reads textures
-    const masks = (look: Look) => reads(look) && look.masked;
-    const castKey = (look: Look) => `${look.doubleSided} ${masks(look)}`;
-    const colorKey = (look: Look) => `${castKey(look)} ${reads(look)}`;
-    const bindsTextures = (mesh: number) => reads(lookAt(mesh));
-    // Read colour textures in depth-only passes only for alpha masks
-    const castsMasked = (mesh: number) => masks(lookAt(mesh));
-    const labelOf = (look: Look, what?: string) =>
-      [name, what, look.doubleSided && 'two-sided', masks(look) && 'masked']
-        .filter(Boolean)
-        .join(' ');
-
-    const culled: { readonly culling: Culling; readonly into: Into }[] = [];
-    const listOf = (cfg: WithBinding, into: Into) => {
-      const culling = allocate(cfg, into);
-      lists.add(culling);
-      culled.push({ culling, into });
-      return culling;
-    };
-
-    const dropped = (culling: Culling | undefined) => {
-      if (!culling) return;
-      culled.splice(
-        culled.findIndex((each) => each.culling === culling),
-        1,
-      );
-      if (lists.delete(culling)) culling.destroy();
-    };
-
-    const casting = (into: Into): passes.Built => {
-      const cfg = start.pipe(into.inject()).pipe(fills).with(band, cast);
-      const culling = cull ? listOf(cfg, into) : undefined;
-      const castOf = byMesh(culling, castKey, (reading, look) => {
-        const label = labelOf(look, 'cast');
-        const primitive = primitiveOf(look);
-        // A caster reads only the colour alpha, leaving the surface material untextured
-        if (surfaced) {
-          return into.pipeline(
-            {
-              label,
-              Vertex: shaders.Vertex,
-              at: shaders.at,
-              pixelOf: surfaced.placing,
-              depthOf: surfaced.depthOf,
-              invariant: true,
-              primitive,
-            },
-            cfg.pipe(reading).with(texturing, false).with(cutting, masks(look)),
-          );
-        }
-        if (masks(look) || shaders.cuts) {
-          return into.pipeline(
-            {
-              label,
-              Vertex: shaders.Vertex,
-              at: shaders.at,
-              cutout: shaders.cutAway,
-              invariant: true,
-              primitive,
-            },
-            cfg.pipe(reading).with(texturing, false).with(cutting, masks(look)),
-          );
-        }
-        return into.pipeline(
-          { label, Vertex: Cast, at: shaders.cast, primitive },
-          cfg.pipe(reading),
-        );
-      });
-      const drawCast = drawer(castOf, castsMasked, culling);
-
-      return {
-        draw: drawCast,
-        initAsync: (warm = pipelines.compile) => compile(warm, [castOf], culling),
-        destroy: () => dropped(culling),
-      };
-    };
-
-    const lighting = (into: Into, colored: boolean): passes.Built => {
-      // A prepass writes the depth the colour pass shades where it is equal
-      const covers = colored && prepass && !translucent;
-      if (covers && !into.depthFormat) {
-        throw new Error('A renderer with prepass: true draws into passes with depth.');
-      }
-
-      const seeing = start.pipe(fills).with(band, shown);
-      const culling = cull ? listOf(seeing.pipe(into.inject()), into) : undefined;
-      const described = start.pipe(into.inject());
-      const lit = (settings.shade ? described.with(shading, settings.shade) : described)
-        .pipe(fills)
+    const own: Inject = (cfg) =>
+      cfg
+        .pipe(pool.inject())
+        .pipe(rows.inject())
+        .with(eye, viewer ? position.pipe(viewer.inject()) : position)
         .with(blended, translucent)
-        .with(clearing, blend === 'clear')
-        .with(transmitting, transmit !== undefined)
-        .with(transmittance, d.vec3f(...(transmit ?? [1, 1, 1])))
-        .with(smoothing, settings.specularAntialiasing ?? true)
-        .with(band, shown);
-      const corners = {
-        Vertex: shaders.Vertex,
-        at: shaders.at,
-        color: passes.shaded,
-        invariant: true,
+        .with(clearing, blend === 'clear');
+
+    const build = (into: passes.Pass): passes.Drawn => {
+      const pass = into.pipe(fills).pipe(own);
+      const { targets, depthStencil, multisample } = pass.state;
+      const colored = targets !== undefined && 'color' in targets;
+      const covers = !translucent && (!colored || (prepass && depthStencil !== undefined));
+      const multisampled = multisample !== undefined;
+      if (translucent && !colored) {
+        throw new Error(
+          `A renderer with blend: '${blend}' leaves depth alone; add it to passes with colour.`,
+        );
+      }
+
+      // A shadow's camera is the light's, which can't measure how far a viewer stands
+      const picks = cull === true && (!pass.biased || viewer !== undefined);
+      if (cull) levelsOf(pass.layers, picks);
+      const culled: ReturnType<typeof cullingOf>[] = [];
+      /**
+       * The lists, built once the pool has its models, whose levels size them. A level added later
+       * takes new ones, and new pipelines to read them, and the frame may still use the old.
+       */
+      const lists = () => {
+        if (cull && !culled.at(-1)?.fits()) {
+          culled.push(cullingOf(pass, picks));
+          pipelinesOf = pipelinesFor();
+        }
+        return culled.at(-1);
       };
 
-      const multisampled = into.samples > 1;
-      // A multisampled fade hands over samples, which WebGPU won't mix with alpha to coverage
-      const handing = multisampled && shown.fades;
-      // Alpha to coverage reads the colour target, so outputs alone take their samples by mask
-      const coverage = colored
-        ? { writeMask: 0, ...(handing ? { sampleMask: shaders.kept } : { alphaToCoverage: true }) }
-        : multisampled && { sampleMask: shaders.kept };
-      const coverOf =
-        (covers || !colored) &&
-        byMesh(culling, colorKey, (reading, look) =>
-          into.pipeline(
-            {
-              ...corners,
-              label: labelOf(look, 'cover'),
-              primitive: primitiveOf(look),
-              pixelOf: shaders.covered,
-              ...coverage,
-            },
-            lit
-              .pipe(reading)
-              .with(texturing, reads(look))
-              .with(twoSided, look.doubleSided)
-              .with(cutting, masks(look))
-              .with(covering, multisampled)
-              .with(masking, handing),
-          ),
-        );
-      const colorOf =
-        colored &&
-        byMesh(culling, colorKey, (reading, look) =>
-          into.pipeline(
-            {
-              ...corners,
-              label: labelOf(look),
-              primitive: primitiveOf(look),
-              pixelOf: surfaced ? surfaced.showing : shaders.lit,
-              ...(translucent && (transmit ? { blend: THROUGH } : { translucent: true })),
-              ...(shaders.cuts && !translucent && !covers && !handing && { alphaToCoverage: true }),
-              ...(handing && !translucent && { sampleMask: shaders.kept }),
-              depthStencil: covers
-                ? { depthWriteEnabled: false, depthCompare: 'equal' }
-                : translucent
-                  ? { depthWriteEnabled: false }
-                  : {},
-            },
-            lit
-              .pipe(reading)
-              .with(texturing, reads(look))
-              .with(twoSided, look.doubleSided)
-              .with(cutting, masks(look) && !covers)
-              .with(covering, multisampled)
-              .with(prepassed, covers)
-              .with(masking, handing && !translucent),
-          ),
-        );
-
-      const drawCover = coverOf && drawer(coverOf, bindsTextures, culling);
-      const drawColor = colorOf && drawer(colorOf, bindsTextures, culling);
-
-      // Set the blend constant on the parent pass because bundles do not own one
-      const constant = transmit && ([...transmit, 1] as const);
-      return {
-        draw(pass, layer) {
-          if (drawCover) drawCover(pass, layer);
-          if (constant && pass.resourceType === 'render-pass')
-            (pass as TgpuRenderPass).setBlendConstant(constant);
-          if (drawColor) drawColor(pass, layer);
-        },
-        initAsync: (warm = pipelines.compile) =>
-          compile(
-            warm,
-            [colorOf, coverOf].filter((each) => each !== false),
-            culling,
-          ),
-        destroy: () => dropped(culling),
-      };
-    };
-
-    return {
-      build(into) {
-        const { depthOnly } = into;
-        const colored = !depthOnly && into.out?.color !== undefined;
-        if (translucent && !colored) {
-          throw new Error(
-            `A renderer with blend: '${blend}' leaves depth alone; add it to passes with colour.`,
-          );
-        }
-        return depthOnly ? casting(into) : lighting(into, colored);
-      },
-
-      cull(pass) {
-        if (!cull) throw new Error('This renderer was created without `cull: true`.');
-        for (const { culling, into } of culled) {
-          if (into.enabled) culling.record(pass, count());
-        }
-      },
-
-      pipe: (fill) => make(settings, (cfg) => fill(fills(cfg))),
-    };
-  };
-
-  return make;
-}
-
-/** Draws one indexed geometry in list order. Match the indirect command to its index range. */
-export type FromOptions<I> = RendererOptions & {
-  /** Supplies the indexed geometry to draw for each row. */
-  readonly geometry: Geometry;
-  /**
-   * Overrides the mesh's pool. Default the pool from `meshPool.source(pool, mesh)`, or none.
-   */
-  readonly pool?: MeshPool;
-  /**
-   * Places a row in world space.
-   * @gpu
-   */
-  readonly place: (instance: I) => Placement;
-  /**
-   * Replaces the shaded surface, including its position. Default the mesh surface.
-   * @gpu
-   */
-  readonly surface?: (pixel: Pixel<I>, base: Material) => Shaded;
-  /**
-   * Changes the base material without moving the surface. Default the base material.
-   * @gpu
-   */
-  readonly material?: (pixel: Pixel<I>, base: Material) => Material;
-  /**
-   * Sets the fraction of the pixel the instance covers. Default 1.
-   * @gpu
-   */
-  readonly coverage?: (pixel: Pixel<I>) => number;
-  /**
-   * Tests whether to draw a row. Default true.
-   * @gpu
-   */
-  readonly visible?: (instance: I) => boolean;
-  /**
-   * Selects a skinning pose for the row. Default no skinning.
-   * @gpu
-   */
-  readonly pose?: (instance: I) => number;
-  /**
-   * Moves a vertex before placing the instance. Default no deformation.
-   * @gpu
-   */
-  readonly deform?: (vertex: Vertex, instance: I) => d.v3f;
-  /** Applies the deformation in shadow passes too. Default true. */
-  readonly deformShadow?: boolean;
-  /**
-   * Passes a value from the vertex to the pixel. Default a zero vector.
-   * @gpu
-   */
-  readonly carry?: (vertexIndex: number, instance: I) => d.v4f;
-  /**
-   * Adjusts the culling sphere. Default the mesh sphere or a point at the instance position.
-   * @gpu
-   */
-  readonly bounds?: (instance: I, base: Sphere) => Sphere;
-} & (
-    | {
-        /** Selects source slots with an indirect draw. Default none, which requires `list`. */
-        readonly draws: Draws;
-        readonly list?: never;
-      }
-    | {
-        /** Selects source slots in list order. Default none, which requires `draws`. */
-        readonly list: table.List;
-        readonly draws?: never;
-      }
-  );
-
-/** Frees only the visible lists built for this renderer. */
-export interface Borrowed extends Renderer, Disposable {
-  pipe(fill: Inject): Borrowed;
-  destroy(): void;
-}
-
-/**
- * Borrows rows, geometry and a draw command or list. A list draws its capacity and skips
- * vertices past its count before reading a slot. Supply bounds for culling custom geometry.
- *
- * @param rows the table rows that supply each instance
- * @returns a renderer you destroy before releasing the borrowed resources
- */
-export function from<T extends table.AnyTableDef>(
-  root: TgpuRoot,
-  rows: table.Rows<T>,
-  options: FromOptions<table.RowOf<T>>,
-): Borrowed {
-  const {
-    geometry,
-    draws,
-    list,
-    place,
-    material,
-    surface,
-    coverage,
-    visible,
-    pose,
-    deform,
-    carry,
-    bounds,
-  } = options;
-  if (!!draws === !!list) throw new Error('instances.from needs either draws or list.');
-  if (material && surface) throw new Error('Supply either material or surface.');
-  const order = draws ?? list;
-  const { capacity } = order;
-  const { firstIndex, indexCount, baseVertex } = geometry;
-  const origin = meshSourceOf(geometry);
-  const pool = options.pool ?? origin?.pool;
-  const mesh =
-    options.pool && options.pool !== origin?.pool
-      ? options.pool.meshes.find(
-          (m) =>
-            m.firstIndex === firstIndex &&
-            m.baseVertex === baseVertex &&
-            m.indexCount === indexCount,
-        )
-      : (origin?.mesh ??
-        pool?.meshes.find(
-          (m) =>
-            m.firstIndex === firstIndex &&
-            m.baseVertex === baseVertex &&
-            m.indexCount === indexCount,
-        ));
-  if (pool && (!mesh || pool.indices !== geometry.indices))
-    throw new Error('The geometry does not belong to this pool.');
-  if (pose && mesh && !mesh.skinned) throw new Error('A posed mesh needs joints.');
-  if (options.cull && !mesh && !bounds) throw new Error('Supply bounds to cull custom geometry.');
-  const look = mesh ?? { doubleSided: false, masked: false, textured: false };
-  const factors = mesh?.material;
-  const color = d.vec3f(...(factors?.color ?? [1, 1, 1]));
-  const emission = d.vec3f(...(factors?.emission ?? [0, 0, 0]));
-  const roughness = factors?.roughness ?? 1;
-  const metallic = factors?.metallic ?? 0;
-  const opacity = factors?.opacity ?? 1;
-  const index = mesh?.index ?? 0;
-  const gpu = rows.gpu as unknown as table.Getters<Props> &
-    Pick<TableDef<string, Props, Props>, 'host' | 'device'>;
-  // The pixel schema needs the combined row, while Rows exposes its two buffer schemas.
-  const schema = d.struct({
-    ...gpu.host.schema.elementType.propTypes,
-    ...gpu.device.schema.elementType.propTypes,
-  });
-  const keys = Object.keys(schema.propTypes);
-  const PixelOf = d.struct({ point: Point, instance: schema, carried: d.vec4f });
-  const row = (slot: number) => {
-    'use gpu';
-    const copy = schema() as Record<string, unknown>;
-    for (const key of tgpu.unroll(keys)) copy[key] = std.copy(gpu[key](slot));
-    return copy as table.RowOf<T>;
-  };
-  const placementOf = (slot: number) => {
-    'use gpu';
-    return Placement(place(row(slot)));
-  };
-  const shaderRow = {
-    row,
-    mesh: () => {
-      'use gpu';
-      return d.u32(index);
-    },
-    color: () => {
-      'use gpu';
-      return d.vec3f(color);
-    },
-    emission: () => {
-      'use gpu';
-      return d.vec3f(emission);
-    },
-    roughness: () => {
-      'use gpu';
-      return d.f32(roughness);
-    },
-    metallic: () => {
-      'use gpu';
-      return d.f32(metallic);
-    },
-    opacity: () => {
-      'use gpu';
-      return d.f32(opacity);
-    },
-  };
-  const shaders = shadersOf(shaderRow, PixelOf, {
-    geometry,
-    pooled: !!mesh,
-    placementOf,
-    material,
-    surface,
-    coverage,
-    visible,
-    pose,
-    deform,
-    carry,
-    bounds,
-    deformShadow: options.deformShadow ?? true,
-    coveredSurface: (options as Hidden<table.RowOf<T>>)['~covered'],
-  });
-  const lists = new Set<Culling>();
-  const make = renderers({
-    name: 'instances',
-    source: root.pipe(geometry.inject()).pipe(rows.inject()),
-    lists,
-    shaders: { ...shaders, posed: !!pose, unbounded: !!deform && !bounds },
-    lookAt: () => look,
-    count: () => capacity,
-    allocate(cfg, into) {
-      const culling = createCulling(root, cfg, {
-        meshes: 1,
-        capacity,
-        layers: into.layers,
-        firstInstance: false,
-        listed: order,
-        entries: capacity,
-        meshOf: () => {
+      /** Fills the reading of a mesh's look, shared by every pipeline that draws it. */
+      const reading = (look: Look) => {
+        const entries = lists()?.visible.as('readonly') ?? listed;
+        const row = (instanceIndex: number) => {
           'use gpu';
-          return d.u32(0);
+          return entries.$[instanceIndex & ENTRY_MASK];
+        };
+        return pass.pipe((cfg) =>
+          cfg.with(rowOf, row).with(cutting, look.masked).with(twoSided, look.doubleSided),
+        );
+      };
+
+      const castOf = (look: Look) => {
+        const {
+          Vertex,
+          at,
+          cast,
+          cutAway: cutout,
+          placing,
+        } = shadersFor(look.surface, look.tinted);
+        const named = looksOf(look, 'cast');
+        const shown = reading(look).pipe((cfg) => cfg.with(fading, look.fades ? 'pixels' : 'none'));
+        if (look.surface)
+          return shown.pipeline({ ...named, Vertex, at, pixelOf: placing, depthOf });
+        if (look.masked || look.fades) return shown.pipeline({ ...named, Vertex, at, cutout });
+        return shown.pipeline({ ...named, Vertex: Cast, at: cast });
+      };
+
+      const visible = (look: Look, what?: string) => {
+        const { Vertex, at, kept } = shadersFor(look.surface, look.tinted);
+        // A multisampled fade hands over samples, which WebGPU won't mix with alpha to coverage
+        const hands = look.fades && multisampled && !translucent;
+        return {
+          stages: { ...looksOf(look, what), Vertex, at, ...(hands && { sampleMask: kept }) },
+          hands,
+          kept,
+          shown: reading(look).pipe((cfg) =>
+            cfg
+              .with(texturing, look.textured)
+              .with(covering, multisampled)
+              .with(fading, !look.fades ? 'none' : hands ? 'samples' : 'pixels'),
+          ),
+        };
+      };
+      const coverOf = (look: Look) => {
+        const { stages, hands, kept, shown } = visible(look, 'cover');
+        return shown.pipeline({
+          ...stages,
+          pixelOf: shadersFor(look.surface, look.tinted).covered,
+          // Alpha to coverage reads the colour target, so other passes take their samples by mask
+          ...(colored
+            ? { only: 'depth', alphaToCoverage: !hands }
+            : multisampled && { sampleMask: kept }),
+        });
+      };
+      const colorOf = (look: Look) => {
+        const { stages, hands, shown } = visible(look);
+        const { lit, cuts } = shadersFor(look.surface, look.tinted);
+        return shown
+          .pipe((cfg) => cfg.with(cutting, look.masked && !covers).with(prepassed, covers))
+          .pipeline({
+            ...stages,
+            pixelOf: lit,
+            ...(translucent && { blend: pipelines.blend.over }),
+            alphaToCoverage: cuts && !translucent && !covers && !hands,
+            ...(covers && { depthStencil: { depthWriteEnabled: false, depthCompare: 'equal' } }),
+          });
+      };
+      /** The pipelines that draw a mesh, in the order a pass sets them. */
+      const stages = targets
+        ? [...(covers ? [coverOf] : []), ...(colored ? [colorOf] : [])]
+        : [castOf];
+      const pipelinesFor = () =>
+        stages.map((stage) => {
+          const byLook = new Map<string, Map<Surface | undefined, TgpuRenderPipeline>>();
+          const byPart: TgpuRenderPipeline[] = [];
+          return ({ index, mesh }: Part, fades: boolean) => {
+            // A level added later can make the one before it fade
+            const at = fades ? index + MOST : index;
+            const known = byPart[at];
+            if (known) return known;
+            const { surface, doubleSided, masked: cut, colored: tinted } = mesh;
+            const textured = mesh.textured && targets !== undefined;
+            const look: Look = { surface, doubleSided, masked: cut, textured, tinted, fades };
+            const key = `${doubleSided} ${cut} ${textured} ${tinted} ${fades}`;
+            let bySurface = byLook.get(key);
+            if (!bySurface) byLook.set(key, (bySurface = new Map()));
+            let pipeline = bySurface.get(surface);
+            if (!pipeline) {
+              // On the pipeline, for one set on the pass would outlast it and win over later drawings'
+              pipeline = stage(look).withIndexBuffer(pool.indices);
+              bySurface.set(surface, pipeline);
+            }
+            return (byPart[at] = pipeline);
+          };
+        });
+      let pipelinesOf = pipelinesFor();
+      /** Whether a part shares a crossfade with another level, which shadows skip. */
+      const fadesOf = (part: Part) => picks && !pass.biased && part.fades;
+      const reads = ({ masked: cut, textured, surface }: Mesh) =>
+        surface !== undefined || (targets ? textured : cut);
+
+      return {
+        ...(cull && {
+          prepare(kernels: TgpuComputePass) {
+            refresh();
+            const culling = lists()!;
+            culling.writeRanges();
+            culling.record(kernels, packed[0]);
+          },
+        }),
+
+        draw(commands, layer) {
+          refresh();
+          const draws = lists()?.draws;
+          for (const pipelineOf of pipelinesOf) {
+            let set: TgpuRenderPipeline | undefined;
+            for (const { model, slots, first } of runs) {
+              if (slots.length === 0) continue;
+              for (const part of model.parts) {
+                const { mesh, level, index } = part;
+                if (level > 0 && !picks) break;
+                const pipeline = pipelineOf(part, fadesOf(part));
+                if (pipeline !== set) commands.setPipeline((set = pipeline));
+                if (reads(mesh)) commands.setBindGroup(pool.texturesOf(mesh.index));
+                if (draws) {
+                  commands.drawIndexedIndirect(draws, (layer * MOST + index) * RECORD * 4);
+                } else {
+                  const { indexCount, firstIndex, baseVertex } = mesh;
+                  const instance = ((index << ENTRY_BITS) | first) >>> 0;
+                  commands.drawIndexed(indexCount, slots.length, firstIndex, baseVertex, instance);
+                }
+              }
+            }
+          }
         },
-        seen: shaders.seen,
-        active: into.active,
-      });
-      const args = new Uint32Array(into.layers * RECORD);
-      for (let k = 0; k < into.layers; k++)
-        args.set([indexCount, 0, firstIndex, baseVertex, 0], k * RECORD);
-      root.device.queue.writeBuffer(root.unwrap(culling.draws), 0, args);
-      return culling;
-    },
-    byMesh(culling, _key, build) {
-      const culled = culling?.culled.as('readonly');
-      const slot = culled
-        ? (i: number) => {
-            'use gpu';
-            return culled.$[passes.layer.$ * (capacity + 1) + 1 + i];
+
+        async initAsync(compile = pipelines.compile) {
+          const culling = lists();
+          // A set can add any model later, but shows a card alone only when it already does
+          const drawn = pool.models.flatMap(({ index, meshes: [first], parts }) =>
+            first.surface && !runOf[index] ? [] : parts.filter(({ level }) => level === 0 || picks),
+          );
+          const made = new Set(
+            drawn.flatMap((part) => pipelinesOf.map((of) => of(part, fadesOf(part)))),
+          );
+          await compile(culling ? [...made, culling] : [...made]);
+        },
+
+        destroy() {
+          for (const each of culled) {
+            cullings.delete(each);
+            each.destroy();
           }
-        : (draws?.instanceSlot ?? order.slot);
-      const past = (i: number) => {
-        'use gpu';
-        return i >= d.u32(order.count());
+        },
       };
-      const pipeline = build((cfg) => {
-        const reading = cfg.with(rowOf, slot);
-        return list && !culled ? reading.with(pastFilled, past) : reading;
-      }, look);
-      return () => pipeline;
-    },
-    drawer(of, textures, culling) {
-      const pipeline = of(0, !!culling);
-      const textured = pool && textures(0);
-      let bound = pipeline;
-      let previous: ReturnType<MeshPool['texturesOf']> | undefined;
-      return (pass, layer) => {
-        if (textured) {
-          const group = pool.texturesOf(index);
-          if (previous !== group) {
-            previous = group;
-            bound = pipeline.with(group);
-          }
-        }
-        pass.setPipeline(bound);
-        geometry.bind(pass);
-        if (culling) pass.drawIndexedIndirect(culling.draws, layer * RECORD * 4);
-        else if (draws) draws.draw(pass);
-        else pass.drawIndexed(indexCount, capacity, firstIndex, baseVertex, 0);
-      };
-    },
-    compile(warm, kinds, culling) {
-      return warm([...kinds.map((of) => of(0, !!culling)), ...(culling ? [culling] : [])]);
-    },
-  });
-  const destroy = () => {
-    for (const each of lists) each.destroy();
-    lists.clear();
+    };
+
+    return Object.assign(build, {
+      pipe: (fill: Inject) => make(settings, (cfg) => fill(fills(cfg))),
+    }) as Renderer;
   };
-  const borrow = (renderer: Renderer): Borrowed => ({
-    ...renderer,
-    pipe: (fill) => borrow(renderer.pipe(fill)),
+
+  const destroy = () => {
+    rows.destroy();
+    listing.destroy();
+    for (const culling of cullings) culling.destroy();
+  };
+
+  return {
+    ...rows,
+    kind,
+
+    get count() {
+      return rows.count;
+    },
+
+    get span() {
+      return rows.span;
+    },
+
+    live: () => ({
+      ...rows.live(),
+      span() {
+        if (!history) flush();
+        return rows.live().span!();
+      },
+    }),
+
+    add(model: Model, values?: Values<K>) {
+      if (pool.models[model.index] !== model) {
+        throw new Error('The model belongs to another pool.');
+      }
+      const id = rows.add(rowValues({ ...values, model: model.index } as Values));
+      let run = runOf[model.index];
+      if (!run) runs.push((run = runOf[model.index] = { model, slots: [], first: 0 }));
+      const slot = rows.slotOf(id);
+      modelAt[slot] = model.index;
+      orderAt[slot] = run.slots.length;
+      run.slots.push(slot);
+      changed = true;
+      return id;
+    },
+
+    write: (id: Id<K>, values: Values<K>) => rows.write(id, rowValues(values)),
+
+    remove(id: Id<K>) {
+      unlist(rows.slotOf(id));
+      rows.remove(id);
+    },
+
+    clear() {
+      rows.clear();
+      for (const run of runs) run.slots.length = 0;
+      changed = true;
+    },
+
+    flush,
+    renderer: (settings: RendererOptions = {}) => make(settings),
+
     destroy,
     [Symbol.dispose]: destroy,
-  });
-  return borrow(make(options, (cfg) => cfg));
+  } as unknown as Instances<K, H>;
 }

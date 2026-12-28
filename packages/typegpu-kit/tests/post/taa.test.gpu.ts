@@ -2,6 +2,7 @@ import * as cameras from '../../src/cameras.ts';
 import * as frames from '../../src/frames.ts';
 import * as history from '../../src/history.ts';
 import * as passes from '../../src/passes.ts';
+import * as post from '../../src/post/post.ts';
 import * as targets from '../../src/targets.ts';
 import type { SizeSource } from '../../src/targets.ts';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
@@ -23,20 +24,18 @@ const at = (vertexIndex: number, _instanceIndex: number) => {
   const x = std.mix(span.$.x, span.$.y, d.f32(xs[vertexIndex]));
   return Corner({ position: d.vec4f(x, d.f32(ys[vertexIndex]), 0.5, 1) });
 };
-const pixelOf = (_corner: d.Infer<typeof Corner>) => {
+const white = () => {
   'use gpu';
-  return Corner();
+  return d.vec4f(1);
 };
-const white = passes.output(d.vec4f, {
-  write: () => {
-    'use gpu';
-    return d.vec4f(1);
-  },
-});
 
 const clipX = (pixel: number) => (pixel / SIZE) * 2 - 1;
 
-async function setup() {
+async function setup(brightness = 1) {
+  const bright = () => {
+    'use gpu';
+    return d.vec4f(d.vec3f(brightness), 1);
+  };
   const root = await gpuRoot();
   const screen = targets.create(
     root,
@@ -47,39 +46,44 @@ async function setup() {
       depth: { format: 'depth24plus', sampled: true },
     },
   );
-  screen.fit();
+  const switched = { on: true };
   const aa = taa.create(root, {
     source: screen.hdr,
     motion: screen.motion,
     depth: screen.depth,
+    enabled: () => switched.on,
   });
   const scene = passes.create(root, {
     color: screen.hdr,
     depth: screen.depth,
-    outputs: { motion: { target: screen.motion, write: taa.motion } },
+    motion: screen.motion,
     jitter: aa.jitter,
   });
-  const placed = history.create(root, d.vec2f, { usage: 'uniform' });
-  const rectangle = scene.add({
-    Vertex: Corner,
-    at,
-    pixelOf,
-    color: white,
-    inject: () => (cfg) => cfg.with(span, placed.reading),
-    draw: (pass) => pass.draw(6),
-  });
+  const now = root.createUniform(d.vec2f);
+  const before = root.createUniform(d.vec2f);
+  const placed = { at: d.vec2f(), shown: d.vec2f() };
+  scene.add(
+    passes
+      .drawing({
+        Vertex: Corner,
+        at,
+        pixelOf: bright,
+        draw: (pass) => pass.draw(6),
+      })
+      .pipe((cfg) => cfg.with(span, history.temporal(now, before))),
+  );
   await Promise.all([aa.initAsync(), scene.initAsync()]);
 
   const loop = frames.create(root, (frame) => {
-    placed.record(frame);
-    const pass = scene.begin(frame.encoder);
-    rectangle.draw(pass);
-    pass.end();
+    now.write(placed.at);
+    before.write(placed.shown);
+    placed.shown = placed.at;
+    scene.record(frame);
     aa.record(frame.encoder);
   });
   const frame = () => loop.run(0);
 
-  return { root, aa, placed, frame };
+  return { root, aa, placed, frame, switched };
 }
 
 /** The red channel of a row of an `rgba16float` SIZE × SIZE texture. */
@@ -87,30 +91,73 @@ const row = async (root: TgpuRoot, texture: GPUTexture, y: number) =>
   (await reds(root, texture, SIZE, SIZE))[y]!;
 
 it('settles an edge on a share of each pixel and follows a moving rectangle without a trail', async () => {
-  const { root, aa, placed, frame } = await setup();
+  const { root, aa, placed, frame, switched } = await setup();
   const shown = () => row(root, root.unwrap(aa.output), 16);
 
   // The edge crosses pixel 10 three tenths in, so seven tenths of it are white.
-  placed.write(d.vec2f(clipX(10.3), 1));
-  aa.enable(false);
+  placed.at = d.vec2f(clipX(10.3), 1);
+  switched.on = false;
   frame();
   expect((await shown()).slice(9, 12)).toEqual([0, 1, 1]);
-  aa.enable(true);
+  switched.on = true;
   for (let i = 0; i < 12; i++) frame();
-  closeTo(await shown(), [...Array<number>(10).fill(0), 0.630859375, ...Array<number>(21).fill(1)]);
+  closeTo(await shown(), [
+    ...Array<number>(10).fill(0),
+    0.5908203125,
+    ...Array<number>(21).fill(1),
+  ]);
 
   // Eight pixels wide, moving right 0.7 pixels a frame, printed by the first resolve
   for (let i = 0; i < 16; i++) {
-    placed.write(d.vec2f(clipX(4 + i * 0.7), clipX(12 + i * 0.7)));
+    placed.at = d.vec2f(clipX(4 + i * 0.7), clipX(12 + i * 0.7));
     frame();
   }
   closeTo(
     await shown(),
     [
-      0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.0498046875, 0.49462890625, 0.99951171875, 1, 1, 1, 1,
-      1, 0.93408203125, 0.41357421875, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.0498046875, 0.4931640625, 0.99951171875, 1, 1, 1, 1,
+      1, 0.9326171875, 0.4091796875, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     ],
   );
+});
+
+it('shows the share of a pixel a lamp covers and gives bloom most of its light', async () => {
+  const { root, aa, placed, frame, switched } = await setup(40);
+  const lit = post.picture(root, {
+    source: aa,
+    fragment: (uv) => {
+      'use gpu';
+      return d.vec4f(aa.radiance(post.sample(uv)), 1);
+    },
+  });
+  const read = async () => {
+    const encoder = root.createCommandEncoder();
+    lit.record(encoder);
+    encoder.submit();
+    return {
+      shown: (await row(root, root.unwrap(aa.output), 16))[11]!,
+      light: (await row(root, root.unwrap(lit.output), 16))[11]!,
+    };
+  };
+  // Covers pixel 10 and a quarter of pixel 11, whose mean is 10
+  placed.at = d.vec2f(clipX(10), clipX(11.25));
+  for (let i = 0; i < 56; i++) frame();
+  const cycle: { shown: number; light: number }[] = [];
+  for (let i = 0; i < 8; i++) {
+    frame();
+    cycle.push(await read());
+  }
+  const mean = (key: 'shown' | 'light') => cycle.reduce((sum, each) => sum + each[key], 0) / 8;
+  expect(mean('shown')).toBeLessThan(1);
+  // The box around history takes some of it
+  expect(mean('light')).toBeGreaterThan(7);
+  expect(mean('light')).toBeLessThan(12);
+
+  // The source's alpha means nothing while off
+  switched.on = false;
+  frame();
+  const off = await read();
+  expect(off.light).toBeCloseTo(off.shown);
 });
 
 // A rectangle standing still in the world, x from 0 to 2.5, that writes no motion, under a camera
@@ -122,10 +169,6 @@ const still = (vertexIndex: number, _instanceIndex: number) => {
   const ys = [-1, -1, 1, 1, -1, 1];
   const world = d.vec3f(d.f32(xs[vertexIndex]) * 2.5, d.f32(ys[vertexIndex]) * 10, 0);
   return Point({ position: cameras.current.$.viewProjection * d.vec4f(world, 1) });
-};
-const placeless = (_point: d.Infer<typeof Point>) => {
-  'use gpu';
-  return Point();
 };
 
 async function panning(withCamera: boolean, withMotion = true, reversed = false) {
@@ -139,7 +182,6 @@ async function panning(withCamera: boolean, withMotion = true, reversed = false)
       depth: { format: 'depth24plus', sampled: true },
     },
   );
-  screen.fit();
   const view = cameras.custom(root, { reversed });
   const aa = taa.create(root, {
     source: screen.hdr,
@@ -147,22 +189,22 @@ async function panning(withCamera: boolean, withMotion = true, reversed = false)
     depth: screen.depth,
     ...(withCamera && { camera: view }),
   });
-  const scene = passes
-    .create(root, {
-      color: screen.hdr,
-      depth: screen.depth,
-      outputs: { motion: { target: screen.motion, write: taa.motion } },
-      jitter: aa.jitter,
-      ...(reversed && { depthClear: 0, depthCompare: 'greater' as const }),
-    })
-    .pipe(view.inject());
-  const rectangle = scene.without(scene.outputs.motion).add({
-    Vertex: Point,
-    at: still,
-    pixelOf: placeless,
-    color: white,
-    draw: (pass) => pass.draw(6),
+  const scene = passes.create(root, {
+    color: screen.hdr,
+    depth: screen.depth,
+    motion: screen.motion,
+    camera: view,
+    jitter: aa.jitter,
   });
+  scene.add(
+    passes.drawing({
+      Vertex: Point,
+      at: still,
+      pixelOf: white,
+      only: 'color',
+      draw: (pass) => pass.draw(6),
+    }),
+  );
   await Promise.all([aa.initAsync(), scene.initAsync()]);
 
   // Column-major: a 90° perspective into WebGPU's depth from 0 to 1, near 0.1 and far 100, or
@@ -175,9 +217,7 @@ async function panning(withCamera: boolean, withMotion = true, reversed = false)
     const eye = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -x, 0, -5, 1]);
     view.write(eye, projection);
     const encoder = root.createCommandEncoder();
-    const pass = scene.begin(encoder);
-    rectangle.draw(pass);
-    pass.end();
+    scene.record(encoder);
     aa.record(encoder);
     encoder.submit();
   };
@@ -307,11 +347,11 @@ async function ringsThrough(
     { hdr: { format: 'rgba16float', sampled: true } },
     { resolution: options.resolution ?? 1 },
   );
-  screen.fit();
   const aa = taa.create(root, {
     source: screen.hdr,
     depth: null,
     region: screen.hdr.region,
+    enabled: () => options.frames > 0,
     ...(options.size && { size: options.size }),
   });
   const { traced = false } = options;
@@ -323,17 +363,17 @@ async function ringsThrough(
     'use gpu';
     return rings(Texel({ position: texel.position, uv: aa.unjitter(texel.uv) }));
   };
-  const drawn = scene.add({
-    Vertex: Texel,
-    at: plate,
-    pixelOf: traced ? trace : rings,
-    color: passes.shaded,
-    draw: (pass) => pass.draw(3),
-  });
-  if (options.frames === 0) aa.enable(false);
+  scene.add(
+    passes.drawing({
+      Vertex: Texel,
+      at: plate,
+      pixelOf: traced ? trace : rings,
+      draw: (pass) => pass.draw(3),
+    }),
+  );
   for (let i = 0; i < Math.max(1, options.frames); i++) {
     const encoder = root.createCommandEncoder();
-    scene.record(encoder, drawn);
+    scene.record(encoder);
     aa.record(encoder);
     encoder.submit();
   }

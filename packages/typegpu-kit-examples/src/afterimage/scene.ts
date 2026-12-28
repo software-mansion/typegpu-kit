@@ -1,25 +1,25 @@
 import {
   bloom,
   cameras,
-  environment,
   finish,
   lighting,
   meshPool,
   passes,
-  pipelines,
+  skies,
   targets,
   tone,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
-import { d, std, type TgpuRoot } from 'typegpu';
+import { d, std } from 'typegpu';
 import type { Settings } from '../settings.ts';
 import { createArcade, ROOM, type Part } from './arcade.ts';
 import { createAtmosphere } from './atmosphere.ts';
 import { createFeedback } from './feedback.ts';
 import { createSignal, PRECISION } from './signal.ts';
 
-/** A warm haze low down, cooling to blue overhead, for `environment.background`. */
+/** A warm haze low down, cooling to blue overhead, for `skies.background`. */
 const sky = (look: d.v3f) => {
   'use gpu';
   const up = std.saturate(look.y * 2);
@@ -48,7 +48,7 @@ const reach = (target: ArrayLike<number>, yaw: number, pitch: number) =>
     across(target[2], Math.cos(pitch) * Math.cos(yaw), ROOM.z),
   );
 
-export async function createScene(root: TgpuRoot, surface: Surface, options: SceneOptions) {
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
   const values = {
     compare: 'processed' as 'processed' | 'clean',
     lines: 320,
@@ -96,28 +96,28 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     shadow: { center: [-3, 4, -2.5], extent: 44, size: 2048, filter: 4, lift: 0.5 },
   });
   const scene = passes
-    .create(root, { camera: view, color: screen.hdr, depth: screen.depth })
-    .beneath(light.inject());
+    .create(root, {
+      camera: view,
+      color: screen.hdr,
+      depth: screen.depth,
+    })
+    .pipe(light.inject());
   const arcade = createArcade(root, options.model);
   const renderer = arcade.set.renderer();
-  const drawn = [scene.add(renderer), scene.add(environment.background(sky))];
-  const cast = [light.shadow.add(renderer)];
+  scene.add(renderer, skies.background(sky));
+  light.shadow.add(renderer);
   const air = createAtmosphere(root, view, light, {
-    size,
     source: screen.hdr,
     depth: screen.depth,
+    enabled: () => values.shafts,
   });
-  const picture = {
-    get output() {
-      return values.shafts ? air.screen.hdr.output : screen.hdr.output;
-    },
-  };
   const glow = bloom.create(root, {
-    source: picture,
+    source: air,
     levels: 5,
+    enabled: () => values.bloom,
     settings: { threshold: 0.9, spread: 1.1 },
   });
-  const echo = createFeedback(root, size, glow, { source: picture });
+  const echo = createFeedback(root, size, glow, { source: air });
   const signal = createSignal(root, size);
   const processed = finish.create(root, {
     format: surface.format,
@@ -133,10 +133,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     tone: tone.aces,
     settings: LOOK,
   });
-  await Promise.all([
-    arcade.ready,
-    pipelines.compile([light, scene, air, glow, echo, processed, clean], options),
-  ]);
+  await Promise.all([arcade.ready, root.compile(options)]);
 
   const settings: Settings<typeof values> = {
     values,
@@ -168,7 +165,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     frame(frame: Frame) {
       if (values.swing) time += frame.dt;
       arcade.swing(Math.sin(time * 1.13 + 0.4) * 0.28);
-      arcade.set.flush();
 
       const { goal } = view;
       const cut =
@@ -178,24 +174,19 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       last.yaw = goal.yaw;
       last.pitch = goal.pitch;
       last.distance = goal.distance;
-      screen.fit();
       view.update(frame.dt);
-      light.shadow.record(frame, cast);
-      scene.record(frame, drawn);
+      light.shadow.record(frame);
+      scene.record(frame);
       if (values.compare === 'clean') {
         clean.record(frame, surface.view(frame));
         return;
       }
-      if (values.shafts) air.record(frame);
-      if (values.bloom) glow.record(frame);
-      signal.fit();
+      air.record(frame);
+      glow.record(frame);
       trail.halfLife = values.feedback ? values.persistence : 0;
-      trail.bloom = values.bloom ? 0.22 : 0;
+      trail.bloom = 0.22;
       echo.record(frame, trail);
       processed.record(frame, surface.view(frame));
-    },
-    destroy() {
-      for (const made of [screen, light, arcade, air, glow, echo]) made.destroy();
     },
   };
 }

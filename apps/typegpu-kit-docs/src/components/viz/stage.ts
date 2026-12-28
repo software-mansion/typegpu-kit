@@ -45,7 +45,7 @@ interface LitStageOptions {
   readonly clear?: readonly [number, number, number, number];
   /** Adds a bloom of the HDR picture to the finish, which `present` records. Default false. */
   readonly glow?: boolean;
-  /** The finish's options beside its format, source and glow. Default the finish's defaults. */
+  /** The finish's options beside its format, source and glow. Default a vignette of 0.35. */
   readonly finish?: Omit<finish.Options, 'format' | 'source' | 'glow'>;
 }
 
@@ -75,6 +75,7 @@ export function litStage(root: TgpuRoot, surface: Surface, options: LitStageOpti
     format: surface.format,
     source: hdr,
     ...(glow ? { glow } : {}),
+    settings: { vignette: 0.35 },
     ...options.finish,
   });
 
@@ -86,17 +87,20 @@ export function litStage(root: TgpuRoot, surface: Surface, options: LitStageOpti
     /** The HDR picture the passes draw, which the finish reads. */
     hdr,
 
-    /** Passes through the stage's camera, lit by `light`. A new lighting needs new passes. */
-    lit(light: Injectable) {
+    /**
+     * Passes through the stage's camera, lit by `light`. A new lighting needs new passes, made from
+     * `from` so they end with it. Default the stage's root.
+     */
+    lit(light: Injectable, from = root) {
       return passes
-        .create(root, {
+        .create(from, {
           color: screen.color,
           depth: screen.depth,
           camera: view,
           clearColor: [...clear],
           ...(resolved && { resolve: resolved.hdr }),
         })
-        .beneath(light.inject());
+        .pipe(light.inject());
     },
 
     /** Records the glow, if any, and draws the finish onto the surface. */
@@ -107,11 +111,6 @@ export function litStage(root: TgpuRoot, surface: Surface, options: LitStageOpti
       });
       final.draw(pass);
       pass.end();
-    },
-
-    destroy() {
-      screen.destroy();
-      glow?.destroy();
     },
   };
 }

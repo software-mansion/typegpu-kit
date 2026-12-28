@@ -3,7 +3,7 @@ import {
   materials,
   Particle,
   particles,
-  pipelines,
+  rows,
   shading,
   type Lighting,
 } from '@typegpu/kit';
@@ -12,7 +12,6 @@ import { randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { STEP_SECONDS, type Herd } from './herd.ts';
 
-const WORKGROUP = 64;
 /** Horse speeds where hoof dust begins and reaches maximum emission. */
 const KICK_FROM = 5;
 const KICK_FULL = 14;
@@ -91,13 +90,8 @@ export function createDust(root: TgpuRoot, options: DustOptions) {
       .pipe((cfg) => cfg.with(shading.reflect, scatter).with(shading.sunShadow, unshadowed)),
   });
 
-  const kick = tgpu.computeFn({
-    workgroupSize: [WORKGROUP],
-    in: { gid: d.builtin.globalInvocationId },
-  })(({ gid }) => {
+  const kick = rows.each(root, herd.live, (i) => {
     'use gpu';
-    const i = gid.x;
-    if (i >= herd.controls.$.count) return;
     const horse = herd.horses.$[i];
     const speed = std.length(horse.velocity);
     const kicking = std.saturate((speed - KICK_FROM) / (KICK_FULL - KICK_FROM));
@@ -117,17 +111,12 @@ export function createDust(root: TgpuRoot, options: DustOptions) {
       }),
     );
   });
-  const kicking = root.createComputePipeline({ compute: kick });
 
   return {
     settings,
     drawing: dust.drawing,
     spawn: dust.spawn,
     compact: dust.compact,
-    destroy() {
-      dust.destroy();
-    },
-    initAsync: () => pipelines.compile([dust, kicking]),
     /** Emits a dust ring at a thunderclap. */
     clap(at: readonly [number, number, number]) {
       dust.burst({
@@ -144,8 +133,7 @@ export function createDust(root: TgpuRoot, options: DustOptions) {
     /** Steps dust and emits hoof puffs. Record after the herd step. */
     step(pass: TgpuComputePass) {
       dust.step(pass);
-      pass.setPipeline(kicking);
-      pass.dispatchWorkgroups(Math.ceil(herd.count / WORKGROUP));
+      kick.dispatch(pass);
     },
   };
 }

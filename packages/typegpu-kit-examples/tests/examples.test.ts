@@ -92,14 +92,13 @@ describe('the examples', () => {
     expect(wrong).toEqual([]);
   });
 
-  it.each(found)('%s has a scene, a poster and a test, and no page code', async (key) => {
+  it.each(found)('%s has a scene and a poster, and no page code', async (key) => {
     for (const file of ['meta.json', 'scene.ts', 'poster.webp', 'poster-small.webp']) {
       expect(existsSync(at(`../src/${key}/${file}`)), `${key}/${file}`).toBe(true);
     }
     for (const file of ['index.ts', 'index.html']) {
       expect(existsSync(at(`../src/${key}/${file}`)), `${key}/${file}`).toBe(false);
     }
-    expect(existsSync(at(`./${key}.test.ts`)), `tests/${key}.test.ts`).toBe(true);
 
     const example = exampleOf(key);
     expect((await example.scene()).createScene).toBeTypeOf('function');

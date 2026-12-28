@@ -230,12 +230,15 @@ it('guards uploads across passes and views until the encoder changes', () => {
     .create(root, (f) => {
       const v = f.with({ dt: 0 });
       const pass = v.encoder.beginComputePass();
-      guard(true, pass);
+      guard(pass, v.encoder);
       pass.end();
-      frames.create(root, (inner) => guard(true, undefined, inner.encoder)).run(0);
-      expect(() => guard(true)).toThrow('duplicate');
+      const next = v.encoder.beginComputePass();
+      expect(() => guard(next, v.encoder)).toThrow('duplicate');
+      next.end();
       v.submit();
-      expect(() => guard(true)).not.toThrow();
+      const later = v.encoder.beginComputePass();
+      expect(() => guard(later, v.encoder)).not.toThrow();
+      later.end();
     })
     .run(0);
 });

@@ -1,10 +1,11 @@
 import * as images from '../../images.ts';
+import { floatToHalf } from '../half.ts';
 import {
   LOD,
   SH_COEFFS,
   SH_FLIP_YZ,
+  SH_LIMIT,
   SH_WORDS,
-  SOURCE,
   type Bounds,
   type Columns,
   type Data,
@@ -23,89 +24,142 @@ import {
 
 const SH_C0 = 0.28209479177387814;
 const SPZ_MAGIC = 0x5053474e; // 'NGSP' little-endian
+/** `SPZ_ADOBE_coordinate_system`, and the systems of its payload that turn into Y-up by `flip`. */
+const SPZ_AXES = 0xadbe0003;
+const [SPZ_RUB, SPZ_RDF] = [4, 6];
 const ZIP_LOCAL = 0x04034b50;
 const SH_BAND_COEFFS = [0, 3, 8, 15, 24] as const;
 
 const sigmoid = (x: number) => 1 / (1 + Math.exp(-x));
 const unlog = (v: number) => Math.sign(v) * (Math.exp(Math.abs(v)) - 1);
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
-const quantizeSh = (value: number) => clamp(Math.round(value * 128 + 128), 0, 255);
+/** Stores an SH coefficient as the signed square root of its share of `SH_LIMIT`. */
+const quantizeSh = (value: number) => {
+  const root = Math.sqrt(Math.min(Math.abs(value || 0) / SH_LIMIT, 1));
+  return Math.floor(Math.sign(value || 0) * root * 127 + 128.5);
+};
 const snorm = (v: number) => Math.round(clamp(v, -1, 1) * 32767) & 0xffff;
 const capped = (source: Degree, wanted: Degree | undefined) =>
   Math.min(source, wanted ?? source) as Degree;
 
-const f32Scratch = /* @__PURE__ */ new Float32Array(1);
-const u32Scratch = /* @__PURE__ */ new Uint32Array(f32Scratch.buffer);
+type Vec = ArrayLike<number>;
+type Point = readonly [x: number, y: number, z: number];
 
-/** Packs a float into IEEE-754 half-float bits (round-to-nearest-even, clamped to ±65504). */
-export function floatToHalf(value: number): number {
-  if (Number.isNaN(value)) return 0;
-  f32Scratch[0] = clamp(value, -65_504, 65_504);
-  const bits = u32Scratch[0]!;
-  const sign = (bits >>> 16) & 0x8000;
-  const exponent = (bits >>> 23) & 0xff;
-  if (exponent < 102) return sign;
-  let wide = (bits & 0x7fffffff) - (112 << 23);
-  let shift = 13;
-  if (exponent <= 112) {
-    wide = (bits & 0x7fffff) | 0x800000;
-    shift = 126 - exponent;
-  }
-  const even = (wide >>> shift) & 1;
-  return sign | ((wide + (1 << (shift - 1)) - 1 + even) >>> shift);
+/** Finds a splat in its source by index. Opacity apart, since only framing asks for it. */
+interface Finder {
+  readonly pointOf: (i: number) => Point;
+  readonly opacityOf: (i: number) => number;
 }
 
 /** Framing bounds: 4th–96th percentile of up to 4096 opaque splats, else the full AABB. */
-function framingBounds(f32: Float32Array, u32: Uint32Array, count: number): Bounds {
-  const min = [Infinity, Infinity, Infinity] as [number, number, number];
-  const max = [-Infinity, -Infinity, -Infinity] as [number, number, number];
-  for (let o = 0; o < count * 10; o += 10) {
-    for (let k = 0; k < 3; k++) {
-      if (f32[o + k]! < min[k]!) min[k] = f32[o + k]!;
-      if (f32[o + k]! > max[k]!) max[k] = f32[o + k]!;
-    }
-  }
+function framingBounds(count: number, { pointOf, opacityOf }: Finder): Bounds {
   const step = Math.max(1, count / 4096);
   const cap = Math.min(count, 4096);
   const axes = [new Float32Array(cap), new Float32Array(cap), new Float32Array(cap)];
   let taken = 0;
   for (let at = 0; at < count && taken < cap; at += step) {
-    const o = Math.floor(at) * 10;
-    // Half-float opacity in colorBA's high bits, above about 0.14
-    const h = u32[o + 9]! >>> 16;
-    if (h >= 0x8000 || h <= 0x307a) continue;
-    for (let k = 0; k < 3; k++) axes[k]![taken] = f32[o + k]!;
+    // Above about 0.14
+    const opacity = floatToHalf(opacityOf(Math.floor(at)));
+    if (opacity >= 0x8000 || opacity <= 0x307a) continue;
+    const point = pointOf(Math.floor(at));
+    if (!Number.isFinite(point[0] + point[1] + point[2])) continue;
+    for (let k = 0; k < 3; k++) axes[k]![taken] = point[k]!;
     taken++;
   }
-  if (taken < 16) return { min, max };
   const sorted = axes.map((axis) => axis.subarray(0, taken));
   for (const axis of sorted) axis.sort();
   const at = (k: number, fraction: number) => {
     const i = fraction * (taken - 1);
     return sorted[k]![fraction < 0.5 ? Math.floor(i) : Math.ceil(i)]!;
   };
-  const core: Bounds = {
-    min: [at(0, 0.04), at(1, 0.04), at(2, 0.04)],
-    max: [at(0, 0.96), at(1, 0.96), at(2, 0.96)],
-  };
-  const span = Math.max(...core.max.map((high, k) => high - core.min[k]!));
-  return span > 0 ? core : { min, max };
+  if (taken >= 16) {
+    const core: Bounds = {
+      min: [at(0, 0.04), at(1, 0.04), at(2, 0.04)],
+      max: [at(0, 0.96), at(1, 0.96), at(2, 0.96)],
+    };
+    if (core.max.some((high, k) => high > core.min[k]!)) return core;
+  }
+  const min = [Infinity, Infinity, Infinity] as [number, number, number];
+  const max = [-Infinity, -Infinity, -Infinity] as [number, number, number];
+  for (let i = 0; i < count; i++) {
+    const point = pointOf(i);
+    const finite = Number.isFinite(point[0] + point[1] + point[2]);
+    for (let k = 0; k < 3; k++) {
+      const value = finite ? Math.fround(point[k]!) : 0;
+      min[k] = Math.min(min[k]!, value);
+      max[k] = Math.max(max[k]!, value);
+    }
+  }
+  return { min, max };
 }
 
-type Vec = ArrayLike<number>;
+/**
+ * The row of each splat along a Morton curve, so that each run of neighbours in memory is one in
+ * space. Its cells are fine around the framed middle and grow outwards, for captures strewn to the
+ * horizon.
+ */
+function alongCurve(count: number, { pointOf }: Finder, { min, max }: Bounds) {
+  const half = Math.max(1e-6, ...max.map((high, k) => (high - min[k]!) / 2));
+  // A coordinate's ten bits, two apart, to interleave with the other axes
+  const spread = Uint32Array.from({ length: 1024 }, (_, cell) => {
+    let bits = 0;
+    for (let bit = 0; bit < 10; bit++) bits |= ((cell >>> bit) & 1) << (bit * 3);
+    return bits;
+  });
+  const keys = new Uint32Array(count);
+  const [low, high] = [new Uint32Array(2 ** 15 + 1), new Uint32Array(2 ** 15 + 1)];
+  for (let i = 0; i < count; i++) {
+    const point = pointOf(i);
+    let key = 0;
+    for (let k = 0; k < 3; k++) {
+      const at = (point[k]! - (min[k]! + max[k]!) / 2) / half;
+      key |= spread[Math.floor((at / (1 + Math.abs(at)) + 1) * 511.99)]! << k;
+    }
+    keys[i] = key;
+    low[(key & 0x7fff) + 1]!++;
+    high[(key >>> 15) + 1]!++;
+  }
+  for (let v = 0; v < 2 ** 15; v++) {
+    low[v + 1]! += low[v]!;
+    high[v + 1]! += high[v]!;
+  }
+  const [byLow, rows] = [new Uint32Array(count), new Uint32Array(count)];
+  for (let i = 0; i < count; i++) byLow[low[keys[i]! & 0x7fff]!++] = i;
+  for (const i of byLow) rows[i] = high[keys[i]! >>> 15]!++;
+  return rows;
+}
 
-/** Collects splats into `PackedSplat` words, flipping `(x, y, z) -> (x, -y, -z)` for Y-down sources. */
-function packer(count: number, flip: boolean) {
+const isGzip = (bytes: Uint8Array) => bytes[0] === 0x1f && bytes[1] === 0x8b && bytes[2] === 8;
+
+/**
+ * Collects splats into `PackedSplat` words, flipping `(x, y, z) -> (x, -y, -z)` for Y-down sources.
+ * A splat with a value that isn't finite, as failed training leaves, becomes an invisible one.
+ * `finder` finds splats ahead, to frame them and to give each its row, unless `keepOrder`.
+ */
+function packer(count: number, flip: boolean, finder: Finder, keepOrder = false) {
+  const turned: Finder = {
+    ...finder,
+    pointOf(i) {
+      const [x, y, z] = finder.pointOf(i);
+      return flip ? [x, -y, -z] : [x, y, z];
+    },
+  };
+  const bounds = framingBounds(count, turned);
+  const rows = keepOrder ? undefined : alongCurve(count, turned, bounds);
   const splats = new Uint32Array(count * 10);
   const f32 = new Float32Array(splats.buffer);
   return {
+    /** Packs splat `i` and returns its row. */
     put(i: number, p: Vec, s: Vec, q: Vec, c: Vec, opacity: number) {
+      const row = rows ? rows[i]! : i;
       const len = Math.hypot(q[0]!, q[1]!, q[2]!, q[3]!);
+      const sum = p[0]! + p[1]! + p[2]! + s[0]! + s[1]! + s[2]! + c[0]! + c[1]! + c[2]!;
+      if (!Number.isFinite(sum + len + opacity)) return row;
       let [x, y, z, w] =
         len < 1e-8 ? [0, 0, 0, 1] : [q[0]! / len, q[1]! / len, q[2]! / len, q[3]! / len];
       // 180° about X: `q_x * q`
       if (flip) [x, y, z, w] = [w!, -z!, y!, -x!];
-      const o = i * 10;
+      const o = row * 10;
       for (let k = 0; k < 3; k++) {
         f32[o + k] = flip && k > 0 ? -p[k]! : p[k]!;
         f32[o + 3 + k] = s[k]!;
@@ -114,18 +168,22 @@ function packer(count: number, flip: boolean) {
       splats[o + 7] = (snorm(z!) | (snorm(w!) << 16)) >>> 0;
       splats[o + 8] = (floatToHalf(c[0]!) | (floatToHalf(c[1]!) << 16)) >>> 0;
       splats[o + 9] = (floatToHalf(c[2]!) | (floatToHalf(opacity) << 16)) >>> 0;
+      return row;
     },
     data(degree: Degree, sh: Uint32Array | undefined, display: boolean, aa: boolean): Data {
       return {
         count,
         degree,
-        bounds: framingBounds(f32, splats, count),
-        [SOURCE]: { kind: 'packed', splats, ...(sh && { sh }), display, antialiased: aa },
+        bounds,
+        source: { kind: 'packed', splats, ...(sh && { sh }), display, antialiased: aa },
       };
     },
   };
 }
 
+/** What the flip of `(y, z)` does to each channel of `coeffs` coefficients. */
+const shSigns = (coeffs: number) =>
+  Array.from({ length: coeffs * 3 }, (_, j) => SH_FLIP_YZ[Math.floor(j / 3)]!);
 /** Inline SH bytes for `count` splats of `degree`, or none at degree 0. */
 const shBytes = (count: number, degree: Degree) =>
   degree > 0 ? new Uint8Array(count * SH_WORDS[degree] * 4) : undefined;
@@ -180,7 +238,15 @@ export function data(columns: Columns): Data {
       `splats: expected 0, 3, 8 or 15 SH coefficients per splat, got ${coeffs}.`,
     );
   }
-  const out = packer(count, false);
+  const out = packer(
+    count,
+    false,
+    {
+      pointOf: (i) => [positions[i * 3]!, positions[i * 3 + 1]!, positions[i * 3 + 2]!],
+      opacityOf: (i) => opacities[i]!,
+    },
+    true,
+  );
   for (let i = 0; i < count; i++) {
     const [p3, p4] = [i * 3, i * 4];
     out.put(
@@ -210,8 +276,9 @@ const PLY_SIZES: Record<string, number | undefined> = /* @__PURE__ */ Object.fro
 );
 
 function readPly(bytes: Uint8Array, options: ReadOptions): Data {
-  const headText = decodeUtf8(bytes.subarray(0, Math.min(bytes.byteLength, 65_536)));
-  const end = /end_header\r?\n/.exec(headText);
+  // One character per byte, so that text in a comment never shifts where the data starts
+  const headText = Array.from(bytes.subarray(0, 65_536), (b) => String.fromCharCode(b)).join('');
+  const end = /^end_header\r?\n/m.exec(headText);
   if (!end) throw new Error('splats.read: PLY header missing end_header.');
   const headerEnd = end.index + end[0].length;
 
@@ -292,30 +359,43 @@ function readPly(bytes: Uint8Array, options: ReadOptions): Data {
   const sourceDegree = sourceCoeffs >= 15 ? 3 : sourceCoeffs >= 8 ? 2 : sourceCoeffs >= 3 ? 1 : 0;
   const degree = capped(sourceDegree, options.degree);
   const keep = SH_COEFFS[degree];
+  const signs = shSigns(keep);
   const restOffsets = Array.from({ length: keep }, (_, k) =>
     fields(`f_rest_${k}`, `f_rest_${sourceCoeffs + k}`, `f_rest_${sourceCoeffs * 2 + k}`),
   ).flat();
 
   const sourceCount = vertexCount!;
   const count = clampCount(sourceCount, options.maxCount);
-  const out = packer(count, true);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const baseOf = (i: number) => headerEnd + Math.floor((i * sourceCount) / count) * stride;
+  const opacityAt = (at: number) => {
+    const value = view.getFloat32(at, true);
+    return linear ? value : sigmoid(value);
+  };
+  const out = packer(count, true, {
+    pointOf(i) {
+      const base = baseOf(i);
+      const f = (off: number) => view.getFloat32(base + off, true);
+      return [f(px), f(py), f(pz)];
+    },
+    opacityOf: (i) => opacityAt(baseOf(i) + op),
+  });
   const sh = shBytes(count, degree);
   const shStride = SH_WORDS[degree] * 4;
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   for (let i = 0; i < count; i++) {
-    const base = headerEnd + Math.floor((i * sourceCount) / count) * stride;
+    const base = baseOf(i);
     const f = (off: number) => view.getFloat32(base + off, true);
-    out.put(
+    const row = out.put(
       i,
       [f(px), f(py), f(pz)],
       [Math.exp(f(sc0)), Math.exp(f(sc1)), Math.exp(f(sc2))],
       [f(r1), f(r2), f(r3), f(r0)],
       [0.5 + SH_C0 * f(dc0), 0.5 + SH_C0 * f(dc1), 0.5 + SH_C0 * f(dc2)],
-      linear ? f(op) : sigmoid(f(op)),
+      opacityAt(base + op),
     );
     if (!sh) continue;
     for (let j = 0; j < keep * 3; j++) {
-      sh[i * shStride + j] = quantizeSh(f(restOffsets[j]!) * SH_FLIP_YZ[Math.floor(j / 3)]!);
+      sh[row * shStride + j] = quantizeSh(f(restOffsets[j]!) * signs[j]!);
     }
   }
   return out.data(degree, shWords(sh), true, antialiased);
@@ -324,10 +404,17 @@ function readPly(bytes: Uint8Array, options: ReadOptions): Data {
 function readSplat(bytes: Uint8Array, options: ReadOptions): Data {
   const sourceCount = bytes.byteLength / 32;
   const count = clampCount(sourceCount, options.maxCount);
-  const out = packer(count, true);
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const baseOf = (i: number) => Math.floor((i * sourceCount) / count) * 32;
+  const out = packer(count, true, {
+    pointOf(i) {
+      const f = (at: number) => view.getFloat32(baseOf(i) + at, true);
+      return [f(0), f(4), f(8)];
+    },
+    opacityOf: (i) => bytes[baseOf(i) + 27]! / 255,
+  });
   for (let i = 0; i < count; i++) {
-    const base = Math.floor((i * sourceCount) / count) * 32;
+    const base = baseOf(i);
     const f = (at: number) => view.getFloat32(base + at, true);
     const b = (at: number) => bytes[base + at]!;
     const q = (at: number) => (b(at) - 128) / 128;
@@ -358,7 +445,7 @@ async function decompress(bytes: Uint8Array, format: CompressionFormat): Promise
 }
 
 async function readSpz(bytes: Uint8Array, options: ReadOptions): Promise<Data> {
-  const raw = bytes[0] === 0x1f && bytes[1] === 0x8b ? await decompress(bytes, 'gzip') : bytes;
+  const raw = isGzip(bytes) ? await decompress(bytes, 'gzip') : bytes;
   if (raw.byteLength < 16) throw new RangeError('splats.read: SPZ header is truncated.');
   const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
   if (view.getUint32(0, true) !== SPZ_MAGIC) {
@@ -370,14 +457,15 @@ async function readSpz(bytes: Uint8Array, options: ReadOptions): Promise<Data> {
   }
   const points = view.getUint32(8, true);
   const [sourceDegree, fractionalBits] = [raw[12]!, raw[13]!];
-  if (sourceDegree > 3 || fractionalBits > 24) {
+  if (sourceDegree > 4 || fractionalBits > 24) {
     throw new RangeError(
       `splats.read: SPZ degree ${sourceDegree} or ${fractionalBits} bits too high.`,
     );
   }
-  const sourceBytes = SH_COEFFS[sourceDegree as Degree] * 3;
-  const degree = capped(sourceDegree as Degree, options.degree);
+  const sourceBytes = SH_BAND_COEFFS[sourceDegree as 0 | 1 | 2 | 3 | 4] * 3;
+  const degree = capped(Math.min(sourceDegree, 3) as Degree, options.degree);
   const keepBytes = SH_COEFFS[degree] * 3;
+  const signs = shSigns(SH_COEFFS[degree]);
   const count = clampCount(points, options.maxCount);
 
   const alphaOff = 16 + points * 9;
@@ -390,18 +478,40 @@ async function readSpz(bytes: Uint8Array, options: ReadOptions): Promise<Data> {
     throw new RangeError('splats.read: SPZ payload is truncated.');
   }
 
-  const out = packer(count, false);
-  const sh = shBytes(count, degree);
-  const shStride = SH_WORDS[degree] * 4;
+  let axes = SPZ_RUB;
+  if (raw[14]! & 2) {
+    // Records of a type, a byte length and a payload
+    let at = shOff + points * sourceBytes;
+    for (; at + 12 <= raw.byteLength; at += 8 + view.getUint32(at + 4, true)) {
+      if (view.getUint32(at, true) === SPZ_AXES) axes = view.getUint32(at + 8, true) || SPZ_RUB;
+    }
+  }
+  if (axes !== SPZ_RUB && axes !== SPZ_RDF) {
+    throw new Error(
+      `splats.read: SPZ coordinate system ${axes} unsupported (RUB and RDF supported).`,
+    );
+  }
+
+  const flip = axes === SPZ_RDF;
   const posScale = 1 / (1 << fractionalBits);
   const read24 = (at: number) => {
     const v = raw[at]! | (raw[at + 1]! << 8) | (raw[at + 2]! << 16);
     return (v & 0x800000 ? v | ~0xffffff : v) * posScale;
   };
+  const sourceOf = (i: number) => Math.floor((i * points) / count);
+  const out = packer(count, flip, {
+    pointOf(i) {
+      const p = 16 + sourceOf(i) * 9;
+      return [read24(p), read24(p + 3), read24(p + 6)];
+    },
+    opacityOf: (i) => raw[alphaOff + sourceOf(i)]! / 255,
+  });
+  const sh = shBytes(count, degree);
+  const shStride = SH_WORDS[degree] * 4;
   const color = (at: number) => 0.5 + SH_C0 * ((raw[at]! / 255 - 0.5) / 0.15);
   const scale = (at: number) => Math.exp(raw[at]! / 16 - 10);
   for (let i = 0; i < count; i++) {
-    const src = Math.floor((i * points) / count);
+    const src = sourceOf(i);
     const [p, c, s] = [16 + src * 9, colorOff + src * 3, scaleOff + src * 3];
     const q = [0, 0, 0, 0];
     if (version === 3) {
@@ -422,7 +532,7 @@ async function readSpz(bytes: Uint8Array, options: ReadOptions): Promise<Data> {
       for (let k = 0; k < 3; k++) q[k] = raw[r + k]! / 127.5 - 1;
       q[3] = Math.sqrt(Math.max(0, 1 - q[0]! ** 2 - q[1]! ** 2 - q[2]! ** 2));
     }
-    out.put(
+    const row = out.put(
       i,
       [read24(p), read24(p + 3), read24(p + 6)],
       [scale(s), scale(s + 1), scale(s + 2)],
@@ -430,10 +540,11 @@ async function readSpz(bytes: Uint8Array, options: ReadOptions): Promise<Data> {
       [color(c), color(c + 1), color(c + 2)],
       raw[alphaOff + src]! / 255,
     );
-    sh?.set(
-      raw.subarray(shOff + src * sourceBytes, shOff + src * sourceBytes + keepBytes),
-      i * shStride,
-    );
+    if (!sh) continue;
+    for (let j = 0; j < keepBytes; j++) {
+      const value = (raw[shOff + src * sourceBytes + j]! - 128) / 128;
+      sh[row * shStride + j] = quantizeSh(flip ? value * signs[j]! : value);
+    }
   }
   return out.data(degree, shWords(sh), true, (raw[14]! & 1) !== 0);
 }
@@ -502,7 +613,7 @@ export function readSog(meta: SogMeta, pictures: SogPictures, options: ReadSogOp
     count: clampCount(meta.count, options.maxCount),
     degree,
     bounds: { min: [mins[0]!, -maxs[1]!, -maxs[2]!], max: [maxs[0]!, -mins[1]!, -mins[2]!] },
-    [SOURCE]: { kind: 'sog', sourceBands, antialiased, meta, pictures },
+    source: { kind: 'sog', sourceBands, antialiased, meta, pictures },
   };
 }
 
@@ -559,6 +670,16 @@ const closePicture = (pic: images.Picture | undefined) => {
 /** Closes every decoded plane that holds a bitmap. */
 export function closePictures({ shN, ...planes }: SogPictures) {
   [...Object.values(planes), shN?.labels, shN?.centroids].forEach(closePicture);
+}
+
+/**
+ * Closes the bitmaps a SOG capture was decoded into, which a browser otherwise frees late. Call it
+ * once `create` has made every cloud you want from it. Other captures hold none.
+ * @param capture the `Data` from `read` or `readSog`
+ * @returns nothing
+ */
+export function close(capture: Data): void {
+  if (capture.source.kind === 'sog') closePictures(capture.source.pictures);
 }
 
 /** Loads the WebP planes declared by a SOG `meta.json` through a generic `readFile(name)` reader. */
@@ -627,11 +748,10 @@ async function readSogZip(bytes: Uint8Array, options: ReadOptions): Promise<Data
 export async function read(source: Uint8Array, options: ReadOptions = {}): Promise<Data> {
   const magic =
     source.byteLength >= 4 && new DataView(source.buffer, source.byteOffset).getUint32(0, true);
-  const gzip = source[0] === 0x1f && source[1] === 0x8b;
   if (decodeUtf8(source.subarray(0, 3)) === 'ply' && (source[3] === 0x0a || source[3] === 0x0d)) {
     return readPly(source, options);
   }
-  if (gzip || magic === SPZ_MAGIC) return readSpz(source, options);
+  if (isGzip(source) || magic === SPZ_MAGIC) return readSpz(source, options);
   if (magic === ZIP_LOCAL) return readSogZip(source, options);
   if (source.byteLength > 0 && source.byteLength % 32 === 0) {
     const view = new DataView(source.buffer, source.byteOffset, 24);

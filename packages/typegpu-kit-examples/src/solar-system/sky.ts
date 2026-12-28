@@ -1,4 +1,4 @@
-import { environment } from '@typegpu/kit';
+import { skies } from '@typegpu/kit';
 import { perlin3d } from '@typegpu/noise';
 import { d, std } from 'typegpu';
 
@@ -10,7 +10,7 @@ const BELOW = d.vec3f(0.003, 0.005, 0.016);
 const BAND = d.vec3f(0.018, 0.012, 0.034);
 const BAND_AXIS = d.vec3f(0.35, 0.9, -0.25);
 /** A star in a fifth of the cells, 0.9 pixels across so none falls between pixels. */
-const starAt = environment.stars({ cells: 72, chance: 0.2, size: 0.9 });
+const starAt = skies.stars({ cells: 72, chance: 0.2, size: 0.9 });
 const STAR_BRIGHTNESS = 0.55;
 /** A power distribution gives many faint stars and a few bright ones. */
 const STAR_SPREAD = 6;
@@ -37,4 +37,4 @@ const spaceAt = (direction: d.v3f) => {
 };
 
 /** Deep space: a blue-violet gradient, a faint band of haze and sparse stars. */
-export const space = environment.background(spaceAt);
+export const space = skies.background(spaceAt);

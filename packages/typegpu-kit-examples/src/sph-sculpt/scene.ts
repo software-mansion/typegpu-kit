@@ -2,14 +2,13 @@ import {
   clock,
   finish,
   post,
-  pipelines,
   readback,
   targets,
   tone,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
-import type { TgpuRoot } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import type { Bound } from '../ui.ts';
@@ -30,7 +29,7 @@ const CARVE = 0.8;
  * Claybook's clay and water on an island: an 8-bit SDF volume with a mip chain, ray traced in
  * compute, and SPH water on the neighbour grid. Drag to dig, or to raise clay while build is down.
  */
-export async function createScene(root: TgpuRoot, surface: Surface) {
+export async function createScene(root: Scope, surface: Surface) {
   const formats = formatsOf(root);
   const clay = createClay(root, formats);
   const water = createWater(root, clay, formats);
@@ -112,7 +111,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     },
   };
 
-  await pipelines.compile([clay, water, render, final, smooth]);
+  await root.compile();
 
   return {
     view: camera,
@@ -187,15 +186,10 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       if (steps > 0 || restarting) water.surface(pass);
       render.record(pass);
       pass.end();
-      display.fit();
-      final.record(frame, display.ldr.view);
+      final.record(frame, display.ldr);
       smooth.record(frame, surface.view(frame));
       alive.capture(frame);
       restarting = false;
-    },
-
-    destroy() {
-      for (const made of [clay, water, render, display, alive]) made.destroy();
     },
   };
 }

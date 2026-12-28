@@ -1,6 +1,6 @@
-import { images, type Frame, type Surface } from '@typegpu/kit';
+import { images, type Frame, type Scope, type Surface } from '@typegpu/kit';
 import { linearToSrgb } from '@typegpu/color';
-import { common, d, std, tgpu, type TgpuRoot } from 'typegpu';
+import { common, d, std, tgpu } from 'typegpu';
 import type { Loading } from 'typegpu-kit-examples/contract';
 
 export const LEVELS = ['mips', 'none'] as const;
@@ -43,7 +43,7 @@ const ground = tgpu.fragmentFn({ in: { uv: d.vec2f }, out: d.vec4f })(({ uv }) =
 });
 
 /** A plane of sand to the horizon, through a texture with or without mips, as colour or data, and a sampler. */
-export function createScene(root: TgpuRoot, surface: Surface, options: TexturesOptions) {
+export function createScene(root: Scope, surface: Surface, options: TexturesOptions) {
   const made = {
     srgb: {
       mips: images.create(root, options.sand),
@@ -99,13 +99,6 @@ export function createScene(root: TgpuRoot, surface: Surface, options: TexturesO
       pass.setBindGroup(groups[color][levels][filter]);
       pass.draw(3);
       pass.end();
-    },
-
-    destroy() {
-      for (const texture of [...Object.values(made.srgb), ...Object.values(made.linear)]) {
-        texture.destroy();
-      }
-      aspect.buffer.destroy();
     },
   };
 }

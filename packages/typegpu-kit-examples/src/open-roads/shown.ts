@@ -1,6 +1,5 @@
 // What the map shows: each cell's tile, wave-cascade countdown, flipping guess cards and deck height
 
-import { pipelines } from '@typegpu/kit';
 import { perlin2d, randf } from '@typegpu/noise';
 import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { CELLS, STEPS, type Grid } from './grid.ts';
@@ -138,14 +137,18 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
         d.f32(std.countOneBits(chosen.$.options)) + 14,
         yours,
       );
-      cell.speed += ((cards * CARD - cell.height) * 210 - cell.speed * 21) * dt;
+      // Solved for the end of the frame, so a long frame settles the stack instead of launching it
+      cell.speed =
+        (cell.speed + (cards * CARD - cell.height) * 210 * dt) / (1 + (21 + 210 * dt) * dt);
       cell.height += cell.speed * dt;
     } else if (cell.height > 0) {
       if (cell.at < 0 && cell.look !== cell.next) cell.speed = std.min(cell.speed, 0);
       cell.speed -= 13 * dt;
       cell.height += cell.speed * dt;
       if (cell.height <= 0) {
-        cell.speed = std.select(d.f32(0), -cell.speed * 0.24, cell.speed < -0.9);
+        // Rests once a rebound can't outlast the next frame's gravity
+        const rebounds = cell.speed < std.min(-0.9, -54 * dt);
+        cell.speed = std.select(d.f32(0), -cell.speed * 0.24, rebounds);
         cell.height = std.max(cell.speed * dt, 0);
       }
     }
@@ -216,7 +219,6 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
       if (cell.look !== cell.next || cell.at < 0) return d.u32(0);
       return roadsOf(cell.look & 255);
     },
-    initAsync: () => pipelines.compile([publish, change]),
     open: () => (left = WAVE_TIME),
     reopen: () => (left = Math.max(left, HEAP_TIME)),
     publish(pass: TgpuComputePass, made: Made) {
@@ -234,9 +236,6 @@ export function createDisplay(root: TgpuRoot, grid: Grid, land: Ground, planner:
       left = 0;
       buffer.clear();
       choice.clear();
-    },
-    destroy() {
-      for (const made of [buffer, choice]) made.destroy();
     },
   };
 }

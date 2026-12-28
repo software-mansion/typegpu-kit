@@ -18,9 +18,9 @@ particles.create(root, {
 
 instances.define('Fish', {
   host: { belly: d.vec3f },
-  visible: (fish) => {
+  carry: (_, fish) => {
     'use gpu';
-    return fish.belly.x > fish.fins;
+    return d.vec4f(fish.belly, fish.fins);
   },
 });
 

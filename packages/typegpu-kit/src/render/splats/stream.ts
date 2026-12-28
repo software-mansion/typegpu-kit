@@ -12,6 +12,8 @@ import type * as cameras from '../../cameras.ts';
 import * as frames from '../../frames.ts';
 import type { Frame } from '../../frames.ts';
 import type * as images from '../../images.ts';
+import { checkStorage } from '../../inject.ts';
+import { join } from '../../scope.ts';
 import { closePictures, decodeUtf8, loadSogUnit, openSog, validateSog } from './readers.ts';
 import {
   LOD,
@@ -19,6 +21,7 @@ import {
   ProjectedSplat,
   SH_COEFFS,
   SH_FLIP_YZ,
+  SH_LIMIT,
   SH_WORDS,
   type Degree,
   type Lod,
@@ -27,12 +30,16 @@ import {
 } from './types.ts';
 
 export const THREADS = 256;
+/** The size of what a pass projects: `runs` of 256 splats, a row for each and one for each cloud. */
+export const projectedBytes = (runs: number, clouds = 1) =>
+  (runs * (THREADS + 1) + clouds) * d.sizeOf(ProjectedSplat);
 const PAGE_SHIFT = 12;
 const PAGE_SIZE = 1 << PAGE_SHIFT;
 const PAGE_MASK = PAGE_SIZE - 1;
 const SH_C0 = 0.28209479177387814;
 const MAX_FETCHES = 4;
-const MAX_RETRIES = 2;
+/** Seconds before a failed file is fetched again, doubling up to the last, and when to report it. */
+const [FIRST_RETRY, LAST_RETRY, REPORT_AT] = [0.25, 30, 3];
 const ARRIVAL_SECONDS = 0.32;
 const SH_BAND_COEFFS = [0, 3, 8, 15, 24] as const;
 
@@ -102,9 +109,11 @@ const sogQuatV3 = (packed: d.v4f) => {
   return d.vec4f(p * std.select(Math.PI / 2, std.sin(t) / r, r > 1e-6), std.cos(t));
 };
 
+/** `quantizeSh` on the GPU. */
 const quantByte = (value: number) => {
   'use gpu';
-  return d.u32(std.clamp(std.floor(value * 128 + 128.5), 0, 255));
+  const root = std.sqrt(std.saturate(std.abs(value) / SH_LIMIT));
+  return d.u32(std.sign(value) * root * 127 + 128.5);
 };
 
 /**
@@ -238,9 +247,7 @@ function paramsOf(
 }
 
 const planeTexture = (root: TgpuRoot, width: number, height: number) =>
-  root['~unstable']
-    .createTexture({ size: [width, height], format: 'rgba8unorm' })
-    .$usage('sampled', 'render');
+  root.createTexture({ size: [width, height], format: 'rgba8unorm' }).$usage('sampled', 'render');
 
 type PlaneTexture = ReturnType<typeof planeTexture>;
 
@@ -284,13 +291,15 @@ export function decodeStaticSog(
   outputCount: number,
   sourceBands: 0 | 1 | 2 | 3 | 4,
   degree: Degree,
+  /** Rows to leave after the splats. */
+  spare = 0,
 ): {
   splats: TgpuBuffer<d.WgslArray<typeof PackedSplat>> & StorageFlag;
   sh?: TgpuBuffer<d.WgslArray<d.U32>> & StorageFlag;
   release: () => void;
 } {
   const shWords = SH_WORDS[degree];
-  const splats = root.createBuffer(d.arrayOf(PackedSplat, outputCount)).$usage('storage');
+  const splats = root.createBuffer(d.arrayOf(PackedSplat, outputCount + spare)).$usage('storage');
   const sh =
     shWords > 0
       ? root.createBuffer(d.arrayOf(d.u32, outputCount * shWords)).$usage('storage')
@@ -444,6 +453,8 @@ export function createStreamState(
     }
   }
   const coarsestPages = coarsestFiles.reduce((sum, file) => sum + filePages[file]!, 0);
+  /** Pages a refinement adds, none for the coarsest files, which always stay. */
+  const pagesOf = (file: number) => (coarsestSet.has(file) ? 0 : filePages[file]!);
 
   // The pool holds every coarsest file, room for refinements and decode headroom
   const coarsestCount = leaves.reduce((s, l) => s + (l.lods[l.coarsest]?.count ?? 0), 0);
@@ -451,11 +462,7 @@ export function createStreamState(
   const capacity = maxBlocks * THREADS;
   const limits = root.device.limits;
   const limit = Math.min(limits.maxStorageBufferBindingSize, limits.maxBufferSize);
-  if (capacity * d.sizeOf(ProjectedSplat) > limit) {
-    throw new RangeError(
-      `splats.stream: ${capacity} projected slots exceed the device storage limit (${limit} B). Lower capacity.`,
-    );
-  }
+  checkStorage(root, 'splats.stream', `${capacity} projected splats`, projectedBytes(maxBlocks));
   const maxPoolPages = Math.floor(limit / (Math.max(40, shWords * 4) * PAGE_SIZE));
   const minPages = Math.max(
     coarsestPages + maxRefinePages,
@@ -467,8 +474,14 @@ export function createStreamState(
       `splats.stream: a pool of ${minPages * PAGE_SIZE} splats exceeds the device storage limit (${limit} B). Lower capacity or degree.`,
     );
   }
-  const wanted = Math.max(budgetCap * 2, coarsestCount + budgetCap) + maxFilePages * PAGE_SIZE;
-  const totalPages = Math.min(Math.max(minPages, Math.ceil(wanted / PAGE_SIZE)), maxPoolPages);
+  // Files load whole, so even a small budget needs room for the largest refinement
+  const wantedPages =
+    maxFilePages +
+    Math.max(
+      coarsestPages + maxRefinePages,
+      Math.ceil(Math.max(budgetCap * 2, coarsestCount + budgetCap) / PAGE_SIZE),
+    );
+  const totalPages = Math.min(Math.max(minPages, wantedPages), maxPoolPages);
   const poolSize = totalPages * PAGE_SIZE;
   // One largest file of headroom, so an upgrade can always decode beside the pinned files
   const pageCap = Math.max(coarsestPages, totalPages - maxFilePages);
@@ -534,15 +547,21 @@ export function createStreamState(
   const leafScore = new Float64Array(leaves.length);
   const fileRefs = new Uint32Array(filenames.length);
   const fileMaxScore = new Float64Array(filenames.length);
-  const failCounts = new Uint8Array(filenames.length);
+  const failCounts = new Uint16Array(filenames.length);
+  const retryAt = new Float64Array(filenames.length);
+  /** Files that can never load, as they don't fit. */
   const failedFiles = new Set<number>();
+  let clock = 0;
 
   const blockU32 = new Uint32Array(maxBlocks * 4);
   const blockF32 = new Float32Array(blockU32.buffer);
   const levelCounts = Array.from({ length: info.meta.lodLevels }, () => 0);
 
   let eye: V3 = [0, 0, 0];
+  /** The view, transform and budget the levels were last chosen for. */
+  let chosenFor: number[] = [];
   let activeBlocks = 0;
+  let version = 0;
   let drawnSplats = 0;
   let residentSplats = 0;
   let frameCounter = 0;
@@ -560,10 +579,8 @@ export function createStreamState(
     paramsUni.buffer.destroy();
   };
 
-  const reportError = (fileIndex: number, error: unknown) => {
-    failedFiles.add(fileIndex);
+  const reportError = (fileIndex: number, error: unknown) =>
     onError?.(error, filenames[fileIndex] ?? String(fileIndex));
-  };
 
   /** Loads one SOG unit: a bundled `.sog` archive or a directory's `meta.json`. */
   const fetchFile = (fileIndex: number) => {
@@ -572,7 +589,8 @@ export function createStreamState(
       resident.has(fileIndex) ||
       fetching.has(fileIndex) ||
       failedFiles.has(fileIndex) ||
-      fetching.size >= MAX_FETCHES ||
+      clock < retryAt[fileIndex]! ||
+      fetching.size + readyQueue.length >= MAX_FETCHES ||
       readyQueue.some((u) => u.fileIndex === fileIndex)
     ) {
       return;
@@ -608,18 +626,23 @@ export function createStreamState(
     };
 
     run().then(
-      () => fetching.delete(fileIndex),
+      () => {
+        fetching.delete(fileIndex);
+        failCounts[fileIndex] = 0;
+      },
       (error: unknown) => {
         fetching.delete(fileIndex);
         if (destroyed || controller?.signal.aborted) return;
-        if (++failCounts[fileIndex]! > MAX_RETRIES) reportError(fileIndex, error);
+        const fails = ++failCounts[fileIndex]!;
+        retryAt[fileIndex] = clock + Math.min(FIRST_RETRY * 2 ** (fails - 1), LAST_RETRY);
+        if (fails === REPORT_AT) reportError(fileIndex, error);
       },
     );
   };
 
-  /** Evicts least-recently-used unpinned refinements until `needed` pages are free. */
-  const reservePages = (needed: number, pinned: Set<number>): number[] | undefined => {
-    const victims = [...resident].filter(([file]) => !coarsestSet.has(file) && !pinned.has(file));
+  /** Evicts least-recently-used refinements that `keep` doesn't hold until `needed` pages are free. */
+  const evict = (needed: number, keep: (file: number) => boolean) => {
+    const victims = [...resident].filter(([file]) => !coarsestSet.has(file) && !keep(file));
     victims.sort(([, a], [, b]) => a.lastUsed - b.lastUsed);
     for (const [file, victim] of victims) {
       if (freePages.length >= needed) break;
@@ -627,6 +650,10 @@ export function createStreamState(
       residentSplats -= victim.count;
       resident.delete(file);
     }
+  };
+
+  const reservePages = (needed: number, pinned: Set<number>): number[] | undefined => {
+    evict(needed, (file) => pinned.has(file));
     if (freePages.length < needed) return undefined;
     const taken = freePages.splice(-needed);
     taken.reverse();
@@ -681,25 +708,20 @@ export function createStreamState(
     return -1;
   };
 
-  const update = (frame: Frame): boolean => {
-    if (destroyed) return false;
-    frameCounter++;
-    const cfg = transform();
-    const frustum = frustumOf(view);
-    if (frustum) eye = frustum.eye;
+  /** Chooses each leaf's level from the view, within the budget and the pages of the pool. */
+  const choose = (frustum: ReturnType<typeof frustumOf>, cfg: StreamTransform) => {
     // The eye in cloud space, for distance scoring
     const [x, y, z, w] = cfg.rotation;
     const scale = 1 / Math.max(Math.abs(cfg.size), 1e-6);
     const local = sub(eye, cfg.position).map((v) => v * scale);
     const capEye = rotate([-x, -y, -z, w], vec(local));
 
-    // 1. Score refinement steps for leaves in the frustum; the rest stay at their coarsest
-    const steps: { index: number; score: number; from: number; to: number; delta: number }[] = [];
-    let budgetUsed = 0;
+    // Score refinement steps for leaves in the frustum; the rest stay at their coarsest, outside
+    // the budget
+    const steps: { index: number; score: number; to: number }[] = [];
+    let inView = 0;
     for (let i = 0; i < leaves.length; i++) {
       const leaf = leaves[i]!;
-      budgetUsed += leaf.lods[leaf.coarsest]!.count;
-      leafDesired[i] = leaf.coarsest;
       if (frustum) {
         const [wx, wy, wz] = rotate(cfg.rotation, leaf.center);
         const center: V3 = [
@@ -710,78 +732,87 @@ export function createStreamState(
         const r = leaf.radius * Math.abs(cfg.size) * Math.max(1, cfg.splatScale);
         if (frustum.planes.some((p) => dot(p, center) + p[3] < -r)) continue;
       }
+      inView += leaf.lods[leaf.coarsest]!.count;
 
       // Pad the box distance by a quarter radius and cap the radius, so huge sky or outlier
       // chunks around the camera never steal level-0 budget from compact foreground detail
       const away = capEye.map((v, k) => Math.max(leaf.min[k]! - v, 0, v - leaf.max[k]!));
       const dist = Math.max(Math.hypot(...away) + leaf.radius * 0.25, 0.25);
-      const drawn = leafDrawn[i]!;
-      // Each finer level is worth half the one before, as splats shrink by about half
+      // Each finer level is worth half the one before, as splats shrink by about half. Files
+      // already here are worth more, so a small move of the camera doesn't swap them
       let score = Math.min(leaf.radius, 20) / dist;
-      for (let from = leaf.coarsest, to = from - 1; to >= 0; to--) {
+      for (let to = leaf.coarsest - 1; to >= 0; to--) {
         const ref = leaf.lods[to];
         if (!ref) continue;
-        const delta = Math.max(0, ref.count - leaf.lods[from]!.count);
-        steps.push({
-          index: i,
-          score: drawn >= 0 && drawn <= to ? score * 1.35 : score,
-          from,
-          to,
-          delta,
-        });
+        steps.push({ index: i, score: resident.has(ref.file) ? score * 1.35 : score, to });
         score /= 2;
-        from = to;
       }
     }
 
-    // Refine what shows largest first, each leaf a level at a time, until the budget is spent
+    // Refine what shows largest first while the splats fit the budget, and their files `room` pages.
+    // Files load whole, so one a leaf pays for is free for others: repeat until no step fits
     steps.sort((a, b) => b.score - a.score);
-    for (const { index, from, to, delta } of steps) {
-      if (leafDesired[index] !== from || budgetUsed + delta > activeBudget) continue;
-      budgetUsed += delta;
-      leafDesired[index] = to;
-    }
-
-    // Fit the chosen files inside `pageCap`, dropping the least valuable refinements first
-    fileRefs.fill(0);
+    const refine = (room: number) => {
+      fileRefs.fill(0);
+      leafScore.fill(0);
+      for (const [i, leaf] of leaves.entries()) {
+        leafDesired[i] = leaf.coarsest;
+        fileRefs[leaf.lods[leaf.coarsest]!.file]!++;
+      }
+      let splats = inView;
+      let pages = coarsestPages;
+      for (let refined = true; refined;) {
+        refined = false;
+        for (const { index, score, to } of steps) {
+          if (leafDesired[index]! <= to) continue;
+          const had = leaves[index]!.lods[leafDesired[index]!]!;
+          const wants = leaves[index]!.lods[to]!;
+          const more = splats + wants.count - had.count;
+          let held = pages;
+          if (fileRefs[wants.file] === 0) held += pagesOf(wants.file);
+          if (fileRefs[had.file] === 1 && had.file !== wants.file) held -= pagesOf(had.file);
+          if (more > activeBudget || held > room) continue;
+          [splats, pages] = [more, held];
+          fileRefs[had.file]!--;
+          fileRefs[wants.file]!++;
+          leafDesired[index] = to;
+          leafScore[index] = score;
+          refined = true;
+        }
+      }
+      return pages;
+    };
+    // Leaves that swap files together can fit where one at a time would not, so try freely first
+    if (refine(Infinity) > pageCap) refine(pageCap);
     fileMaxScore.fill(-1);
-    leafScore.fill(0);
-    for (const { index, to, score } of steps)
-      if (leafDesired[index] === to) leafScore[index] = score;
-    let pagesUsed = coarsestPages;
-    for (let i = 0; i < leaves.length; i++) {
-      const { file } = leaves[i]!.lods[leafDesired[i]!]!;
-      if (fileRefs[file] === 0 && !coarsestSet.has(file)) pagesUsed += filePages[file]!;
-      fileRefs[file]!++;
+    for (const [i, leaf] of leaves.entries()) {
+      const { file } = leaf.lods[leafDesired[i]!]!;
       fileMaxScore[file] = Math.max(fileMaxScore[file]!, leafScore[i]!);
     }
-    while (pagesUsed > pageCap) {
-      let drop = -1;
-      for (let f = 0; f < fileRefs.length; f++) {
-        if (
-          fileRefs[f]! > 0 &&
-          !coarsestSet.has(f) &&
-          (drop < 0 || fileMaxScore[f]! < fileMaxScore[drop]!)
-        ) {
-          drop = f;
-        }
-      }
-      if (drop < 0) break;
-      pagesUsed -= filePages[drop]!;
-      fileRefs[drop] = 0;
-      for (let i = 0; i < leaves.length; i++) {
-        const leaf = leaves[i]!;
-        const cur = leafDesired[i]!;
-        if (leaf.lods[cur]!.file !== drop) continue;
-        let fallback = cur + 1;
-        while (fallback < leaf.coarsest) {
-          const r = leaf.lods[fallback];
-          if (r && (coarsestSet.has(r.file) || fileRefs[r.file]! > 0)) break;
-          fallback++;
-        }
-        leafDesired[i] = fallback;
-        fileRefs[leaf.lods[fallback]!.file]!++;
-      }
+  };
+
+  const update = (frame: Frame): boolean => {
+    if (destroyed) return false;
+    frameCounter++;
+    clock += frame.dt;
+    const cfg = transform();
+    const frustum = frustumOf(view);
+    if (frustum) eye = frustum.eye;
+
+    // 1. Choose levels again only when what they depend on changed. Files that arrive don't count,
+    // so a still view settles instead of trading files
+    const seen = [
+      ...(frustum?.planes.flat() ?? []),
+      ...eye,
+      ...cfg.position,
+      cfg.size,
+      ...cfg.rotation,
+      cfg.splatScale,
+      activeBudget,
+    ];
+    if (seen.length !== chosenFor.length || seen.some((v, k) => v !== chosenFor[k])) {
+      chosenFor = seen;
+      choose(frustum, cfg);
     }
 
     // 2. Fetch the coarsest baseline first, then the wanted refinements
@@ -791,7 +822,9 @@ export function createStreamState(
       const ref = leaves[i]!.lods[leafDesired[i]!];
       if (ref && !resident.has(ref.file)) wantedFiles.add(ref.file);
     }
-    wantedFiles.forEach(fetchFile);
+    const mostVisible = [...wantedFiles];
+    mostVisible.sort((a, b) => fileMaxScore[b]! - fileMaxScore[a]!);
+    mostVisible.forEach(fetchFile);
 
     // 3. Draw each leaf at its wanted level, else a coarser resident one, else a finer one that
     // fits the blocks; fade between levels both ways and reverse a fade flipped midway
@@ -832,7 +865,7 @@ export function createStreamState(
         leafDrawn[i] = chosen;
         changed = true;
       } else if (leafShown[i]! < 1) {
-        leafShown[i] = Math.min(1, leafShown[i]! + Math.max(frame.dt, 1 / 60) / ARRIVAL_SECONDS);
+        leafShown[i] = Math.min(1, leafShown[i]! + (frame.dt || 1 / 60) / ARRIVAL_SECONDS);
         if (leafShown[i]! >= 1) leafPrevDrawn[i] = -1;
         else animating = true;
         changed = true;
@@ -842,6 +875,8 @@ export function createStreamState(
         pinned.add(outgoing.file);
         resident.get(outgoing.file)!.lastUsed = frameCounter;
       } else {
+        // An evicted level can't fade out, so the one that takes over shows at once
+        if (leafPrevDrawn[i]! >= 0) leafShown[i] = 1;
         leafPrevDrawn[i] = -1;
       }
     }
@@ -849,6 +884,7 @@ export function createStreamState(
     // 4. Rebuild the block table when the selection or a fade changed: every current leaf first,
     // then whole outgoing fades only while they fit, so a fade never truncates a current leaf
     if (changed) {
+      version = (version + 1) & 0xffff;
       activeBlocks = 0;
       drawnSplats = 0;
       levelCounts.fill(0);
@@ -920,13 +956,17 @@ export function createStreamState(
       const allowed = baseline ? totalPages : Math.max(0, totalPages - coarsestPages);
       const allocated = needed > allowed ? undefined : reservePages(needed, pinned);
       if (!allocated) {
-        // A refinement waits for pinned files to free pages; a baseline unit that cannot fit
-        // never will, so it fails instead of stalling
+        // A refinement takes the pages of files drawn only until wanted ones arrive. Leaves on them
+        // fall back a level next frame, and only then are the pages written. A baseline unit that
+        // cannot fit never will, so it fails instead of stalling
         if (!baseline && needed <= allowed) {
+          evict(needed, (file) => fileRefs[file]! > 0);
+          dirtySelection = true;
           readyQueue.unshift(unit);
           break;
         }
         closePictures(pictures);
+        failedFiles.add(fileIndex);
         reportError(
           fileIndex,
           new RangeError(`splats.stream: a unit of ${needed} pages cannot fit in the pool.`),
@@ -971,12 +1011,25 @@ export function createStreamState(
         pendingDecode = false;
         freePages.push(...allocated);
         closePictures(pictures);
+        failedFiles.add(fileIndex);
         reportError(fileIndex, error);
       }
       break;
     }
     return changed;
   };
+
+  const destroy = () => {
+    if (destroyed) return;
+    destroyed = true;
+    leave();
+    for (const controller of fetching.values()) controller?.abort();
+    fetching.clear();
+    for (const unit of readyQueue) closePictures(unit.pictures);
+    readyQueue.length = 0;
+    if (!pendingDecode) freePool();
+  };
+  const leave = join(root, { destroy });
 
   return {
     capacity,
@@ -989,11 +1042,15 @@ export function createStreamState(
     decodePipe,
     update,
     setBudget(count: number) {
-      activeBudget = Math.max(1, Math.min(budgetCap, Math.floor(count)));
+      activeBudget = Math.max(1, Math.min(budgetCap, Math.floor(count) || 1));
       dirtySelection = true;
     },
     get activeBlocks() {
       return activeBlocks;
+    },
+    /** Changes with the block table, and so with every splat it draws. */
+    get version() {
+      return version;
     },
     get drawn() {
       return drawnSplats;
@@ -1007,13 +1064,6 @@ export function createStreamState(
     get levels() {
       return levelCounts;
     },
-    destroy() {
-      destroyed = true;
-      for (const controller of fetching.values()) controller?.abort();
-      fetching.clear();
-      for (const unit of readyQueue) closePictures(unit.pictures);
-      readyQueue.length = 0;
-      if (!pendingDecode) freePool();
-    },
+    destroy,
   };
 }

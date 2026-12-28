@@ -1,11 +1,11 @@
-import { bloom, finish, targets, type Frame, type Surface } from '@typegpu/kit';
-import { common, d, std, tgpu, type TgpuRoot } from 'typegpu';
+import { bloom, finish, targets, type Frame, type Scope, type Surface } from '@typegpu/kit';
+import { common, d, std, tgpu } from 'typegpu';
 
 /** Bright enough at the crests that bloom has something to spread. */
 const TINT = d.vec4f(0.6, 1.8, 3, 1);
 
 /** The ripple How the kit works builds, drawn with or without the glow it adds. */
-export async function createScene(root: TgpuRoot, surface: Surface) {
+export async function createScene(root: Scope, surface: Surface) {
   const screen = targets.create(root, surface, { hdr: { format: 'rgba16float', sampled: true } });
   const hdr = screen.hdr;
   const aspect = root.createUniform(d.f32);
@@ -41,12 +41,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     glow,
     settings: { vignette: 0 },
   });
-  await Promise.all([
-    advancing.initAsync(),
-    drawing.initAsync(),
-    glow.initAsync(),
-    final.initAsync(),
-  ]);
+  await root.compile();
   const { glowIntensity } = finish.defaults;
   let glowing = true;
 
@@ -75,11 +70,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
 
       if (glowing) glow.record(frame);
       final.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      glow.destroy();
-      screen.destroy();
     },
   };
 }

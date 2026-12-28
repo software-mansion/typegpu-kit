@@ -27,14 +27,14 @@ Pass `--scene <name>` to skip the prompt (with npm, put `--` before it). Adding 
 
 ## Make three edits
 
-Three one-line edits to `src/scene.ts` show how the pieces connect:
+Three small edits to `src/scene.ts` show how the pieces connect:
 
 ```ts twoslash title="src/scene.ts"
 import { instances, lighting, meshPool } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
 import type { TgpuRoot } from 'typegpu';
 declare const root: TgpuRoot;
-const pool = meshPool.create(root, { capacity: 1 });
+const pool = meshPool.create(root);
 const box = pool.add(meshes.box());
 // ---cut---
 // 1. Swing the sun lower from the right so both shadows stretch across the slab
@@ -43,7 +43,8 @@ const light = lighting.create(root, {
   settings: { sunDirection: [0.8, 0.4, -0.3] },
 });
 
-// 2. Turn the first box blue and add a second box beside it (bump capacity to 3)
+// 2. Turn the first box blue
+// 3. Bump capacity to 3 and add a second box beside it
 const things = instances.create(root, pool, { capacity: 3 });
 things.add(box, { position: [0, 0.5, 0], color: [0.25, 0.72, 1] });
 things.add(box, { position: [1.5, 0.35, -0.6], scale: [0.7, 0.7, 0.7], color: [0.95, 0.8, 0.25] });
@@ -52,30 +53,25 @@ things.add(box, { position: [0, -0.1, 0], scale: [8, 0.2, 8], color: [0.14, 0.15
 
 Save, and Vite reloads. The second box casts its own shadow because both boxes share one renderer.
 
-## Read the five lines of a frame
+## Read a frame
 
 Every frame runs the `frame()` function returned by `createScene`:
 
 ```ts twoslash title="src/scene.ts"
-import type { cameras, Frame, instances, Lighting, passes } from '@typegpu/kit';
-declare const view: cameras.OrbitCamera, scene: passes.Description, screen: { fit(): void };
+import type { cameras, Frame, Lighting, passes } from '@typegpu/kit';
+declare const view: cameras.OrbitCamera, scene: passes.Pass;
 declare const light: Lighting & { shadow: NonNullable<Lighting['shadow']> };
-declare const things: ReturnType<typeof instances.create>, shown: passes.Drawn, cast: passes.Drawn;
 // ---cut---
 function frame(frame: Frame) {
   view.update(frame.dt);
-  screen.fit();
-  things.flush();
-  light.shadow.record(frame, cast);
-  scene.record(frame, shown);
+  light.shadow.record(frame);
+  scene.record(frame);
 }
 ```
 
 - `view.update(frame.dt)` eases the orbit camera towards where you dragged it.
-- `screen.fit()` resizes the colour and depth targets when the canvas size changes.
-- `things.flush()` uploads the rows that changed since the last frame.
-- `light.shadow.record(frame, cast)` draws the boxes from the sun into the shadow map.
-- `scene.record(frame, shown)` draws the lit boxes, reading that shadow map.
+- `light.shadow.record(frame)` uploads the rows that changed, then draws the boxes from the sun into the shadow map.
+- `scene.record(frame)` draws the lit boxes, reading that shadow map.
 
 Everything runs in the order you write it, into one encoder the host submits when `frame` returns.
 
@@ -85,12 +81,11 @@ Everything runs in the order you write it, into one encoder the host submits whe
 
 ```ts twoslash title="src/index.ts"
 // @filename: scene.ts
-import type { cameras, Frame, Surface } from '@typegpu/kit';
-import type { TgpuRoot } from 'typegpu';
+import type { cameras, Frame, Scope, Surface } from '@typegpu/kit';
 export declare function createScene(
-  root: TgpuRoot,
+  root: Scope,
   surface: Surface,
-): Promise<{ view: cameras.OrbitCamera; frame(frame: Frame): void; destroy(): void }>;
+): Promise<{ view: cameras.OrbitCamera; frame(frame: Frame): void }>;
 // @filename: index.ts
 // ---cut---
 import * as web from '@typegpu/kit/web';

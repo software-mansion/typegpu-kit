@@ -6,15 +6,15 @@ import {
   Particle,
   particles,
   passes,
-  pipelines,
   taa,
   targets,
   tone,
   type Frame,
   type Rendered,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
-import { d, std, type TgpuRoot } from 'typegpu';
+import { d, std } from 'typegpu';
 import type { Settings } from '../settings.ts';
 import { createDepthView } from './depth.ts';
 import { createLattice, HALF } from './lattice.ts';
@@ -85,7 +85,7 @@ const glowing = (ember: Particle, local: d.v2f) => {
  * Draws rotating beams and rising embers over a sky. Passes write colour, depth and motion for
  * TAA to blend with the last frame.
  */
-export async function createScene(root: TgpuRoot, surface: Surface) {
+export async function createScene(root: Scope, surface: Surface) {
   const values = { ...defaults, paused: false };
   // The motion and depth views read their targets texel for texel, so they show the full scale
   const screen = targets.create(
@@ -117,8 +117,14 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     motion: screen.motion,
     depth: screen.depth,
   };
-  const aa = taa.create(root, resolved);
-  const up = taa.create(root, { ...resolved, size: surface });
+  // At full scale there is nothing to resolve up to
+  const upscaling = () => values.upscale && values.scale !== '100%';
+  const aa = taa.create(root, { ...resolved, enabled: () => values.taa && !upscaling() });
+  const up = taa.create(root, {
+    ...resolved,
+    size: surface,
+    enabled: () => values.taa && upscaling(),
+  });
   const picture: Rendered = {
     get output() {
       return up.enabled ? up.output : aa.output;
@@ -136,7 +142,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     color: screen.hdr,
     depth: screen.depth,
     camera: view,
-    outputs: { motion: { target: screen.motion, write: taa.motion } },
+    motion: screen.motion,
     jitter,
   });
 
@@ -157,13 +163,16 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     life: 1e9,
   });
 
-  const beams = { history: scene.add(lattice.drawing), uniform: scene.add(lattice.plain) };
+  const beams = { history: lattice.drawing, uniform: lattice.plain };
+  // Writes the embers' colour alone, so TAA takes them for part of the background
+  const still: typeof embers.drawing = (pass) =>
+    embers.drawing({
+      ...pass,
+      pipeline: (shaders) => pass.pipeline({ ...shaders, only: 'color' }),
+    });
+  const rising = { scene: embers.drawing, 'without motion': still };
   // The sky leaves motion unwritten, so TAA reconstructs it from the far depth
-  const skyDrawn = scene.add(sky);
-  const rising = {
-    scene: scene.add(embers.drawing),
-    'without motion': scene.without(scene.outputs.motion).add(embers.drawing),
-  };
+  scene.add(beams.history, beams.uniform, sky, rising.scene, rising['without motion']);
 
   const glow = bloom.create(root, { source: picture });
   const final = finish.create(root, {
@@ -171,6 +180,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     source: picture,
     tone: tone.aces,
     glow,
+    settings: { vignette: 0.35 },
   });
   const motion = createMotionView(root, {
     format: surface.format,
@@ -182,7 +192,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   });
   const outputs = { picture: final, motion, depth };
 
-  await pipelines.compile([aa, up, scene, embers, glow, final, motion, depth]);
+  await root.compile();
 
   const settings: Settings<typeof values> = {
     values,
@@ -205,10 +215,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     },
 
     write() {
-      // At full scale there is nothing to resolve up to
-      const upscaling = values.upscale && values.scale !== '100%';
-      aa.enable(values.taa && !upscaling);
-      up.enable(values.taa && upscaling);
       sim.paused = values.paused;
     },
   };
@@ -221,12 +227,9 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
 
     frame(frame: Frame) {
       view.update(frame.dt);
-      screen.fit();
 
-      if (values.speed !== 0) {
-        turned += frame.dt * values.speed;
-        lattice.turned.write(turned);
-      }
+      turned += frame.dt * values.speed;
+      lattice.turn(turned);
 
       const compute = frame.encoder.beginComputePass();
       embers.spawn(compute, frame);
@@ -234,11 +237,10 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       embers.compact(compute, sim.ahead);
       compute.end();
 
-      lattice.turned.record(frame);
       const pass = scene.begin(frame);
-      if (values.beams) beams[values.turn].draw(pass);
-      if (values.sky) skyDrawn.draw(pass);
-      if (values.embers) rising[values.into].draw(pass);
+      if (values.beams) scene.draw(pass, beams[values.turn]);
+      if (values.sky) scene.draw(pass, sky);
+      if (values.embers) scene.draw(pass, rising[values.into]);
       pass.end();
 
       aa.record(frame);
@@ -246,10 +248,6 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       if (values.view === 'picture') glow.record(frame);
 
       outputs[values.view].record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      for (const made of [screen, aa, up, lattice, embers, glow]) made.destroy();
     },
   };
 }

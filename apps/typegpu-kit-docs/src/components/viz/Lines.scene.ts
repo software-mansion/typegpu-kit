@@ -1,6 +1,6 @@
-import { cameras, lines, passes, type Frame, type Surface } from '@typegpu/kit';
+import { cameras, lines, passes, scope, type Frame, type Scope, type Surface } from '@typegpu/kit';
 import { caps, joins } from '@typegpu/kit/geometry';
-import { d, type TgpuRoot } from 'typegpu';
+import { d } from 'typegpu';
 
 export const JOINS = { round: joins.round, miter: joins.miter, bevel: lines.joins.bevel } as const;
 export const CAPS = {
@@ -56,7 +56,7 @@ const Shape = d.struct({ dashed: d.u32 });
  * and width units the page chooses. In points, every row keeps the width the middle row has in
  * world units.
  */
-export function createScene(root: TgpuRoot, surface: Surface) {
+export function createScene(root: Scope, surface: Surface) {
   const view = cameras.orbit(root, {
     size: surface,
     target: [0, 0, 0],
@@ -97,7 +97,8 @@ export function createScene(root: TgpuRoot, surface: Surface) {
   };
 
   const make = () => {
-    const set = lines.create(root, {
+    const its = scope(root);
+    const set = lines.create(its, {
       capacity: ROWS.length,
       length: POINTS,
       units: look.units,
@@ -108,7 +109,9 @@ export function createScene(root: TgpuRoot, surface: Surface) {
       label: 'zigzags',
     });
     write(set);
-    return { set, drawn: canvas.add(set.drawing) };
+    canvas.add(set.drawing);
+    its.add(() => canvas.remove(set.drawing));
+    return { set, destroy: its.destroy };
   };
 
   let shown = make();
@@ -117,8 +120,7 @@ export function createScene(root: TgpuRoot, surface: Surface) {
     /** Makes the set again: a new join, cap or units means new pipelines. */
     remake(next: Look) {
       look = next;
-      shown.drawn.destroy();
-      shown.set.destroy();
+      shown.destroy();
       shown = make();
     },
 
@@ -142,14 +144,7 @@ export function createScene(root: TgpuRoot, surface: Surface) {
       ) {
         write(shown.set);
       }
-      canvas.record(frame, shown.drawn);
-    },
-
-    destroy() {
-      shown.drawn.destroy();
-      shown.set.destroy();
-      shape.buffer.destroy();
-      canvas.destroy();
+      canvas.record(frame);
     },
   };
 }

@@ -3,6 +3,7 @@ import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { expect, it } from 'vitest';
 import * as cameras from '../src/cameras.ts';
 import * as frames from '../src/frames.ts';
+import * as lists from '../src/lists.ts';
 import * as picker from '../src/picker.ts';
 
 const COUNT = 300;
@@ -12,7 +13,7 @@ const size = { width: 200, height: 100 };
 async function setup(
   places: Record<number, readonly [number, number, number]>,
   options: Partial<picker.Options> | ((root: TgpuRoot) => Partial<picker.Options>) = {},
-  reversed = false,
+  { reversed = false, span = COUNT } = {},
 ) {
   const root = await gpuRoot();
   const view = cameras.orbit(root, { size, target: [0, 0, 0], distance: 10, pitch: 0, reversed });
@@ -27,9 +28,16 @@ async function setup(
     positions.map((_, i) => i / 100),
   );
 
-  const hits = picker.create(root, {
-    camera: view,
+  const live = {
     capacity: COUNT,
+    span: () => span,
+    alive: (i: number) => {
+      'use gpu';
+      return i < span && i !== 7;
+    },
+  };
+  const hits = picker.create(root, live, {
+    camera: view,
     size,
     position: (i) => {
       'use gpu';
@@ -38,10 +46,6 @@ async function setup(
     radius: (i) => {
       'use gpu';
       return sizes.$[i];
-    },
-    alive: (i) => {
-      'use gpu';
-      return i !== 7;
     },
     ...(typeof options === 'function' ? options(root) : options),
   });
@@ -88,7 +92,8 @@ it('finds the candidate nearest the point within reach, and nothing out of reach
   const past = [-5, 0, 0] as const;
   const { root, pickAt, pixelOf } = await setup(
     { 3: a, 150: b, 7: [0, 0, 0], 151: past },
-    { span: () => 151 },
+    {},
+    { span: 151 },
   );
 
   const [ax, ay] = pixelOf(a);
@@ -102,6 +107,38 @@ it('finds the candidate nearest the point within reach, and nothing out of reach
   expect(await pickAt(cx - 8, cy)).toBe(picker.none);
   // Past the span, though its last workgroup runs for 151
   expect(await pickAt(...pixelOf(past))).toBe(picker.none);
+  root.destroy();
+});
+
+it('picks among the rows a list holds, by their slots', async () => {
+  const root = await gpuRoot();
+  const view = cameras.orbit(root, { size, target: [0, 0, 0], distance: 10 });
+  const every40th = lists.create(root, {
+    capacity: COUNT,
+    alive: (i) => {
+      'use gpu';
+      return i % 40 === 0;
+    },
+  });
+  const hits = picker.create(root, every40th.groups[0], {
+    camera: view,
+    size,
+    position: (i) => {
+      'use gpu';
+      return d.vec3f(d.f32(i) - 120, 0, 0);
+    },
+  });
+  const found = hits.result.next();
+  frames
+    .create(root, (frame) => {
+      const pass = frame.encoder.beginComputePass();
+      every40th.compact(pass);
+      hits.pick(pass, 0.5, 0.5);
+      pass.end();
+      hits.result.capture(frame);
+    })
+    .run(0);
+  await expect(found).resolves.toBe(120);
   root.destroy();
 });
 
@@ -145,7 +182,7 @@ it.each([false, true])(
           return std.select(d.f32(-1), d.f32(0), std.abs(candidate.depth - 0.5) < 0.01);
         },
       },
-      reversed,
+      { reversed },
     );
     expect(await pickAt(...pixelOf(halfway))).toBe(5);
     root.destroy();

@@ -296,8 +296,7 @@ export function create(root: TgpuRoot, surface: Surface, options: FaceOptions): 
   };
   const cardBuffer = root.createUniform(Card, card);
 
-  const Seen = d.struct({ color: d.vec4f });
-  const drawing: passes.Drawing<typeof passes.ScreenVertex, d.Infer<typeof Seen>> = {
+  const drawing = passes.drawing({
     ...passes.fullScreen,
     label: 'card',
     pixelOf: (corner) => {
@@ -354,15 +353,14 @@ export function create(root: TgpuRoot, surface: Surface, options: FaceOptions): 
       // The card over its shadow, premultiplied
       const alpha = cover + shadow * (1 - cover);
       const lit = color * cover + SHADOW_COLOR * (shadow * (1 - cover));
-      return Seen({ color: d.vec4f(lit, alpha) * kept });
+      return d.vec4f(lit, alpha) * kept;
     },
-    color: passes.shaded,
     blend: pipelines.blend.over,
     draw(pass) {
       pass.setBindGroup(foil.group);
       pass.draw(3);
     },
-  };
+  });
 
   // Type, placed on the card through the same projection, and shaded with it
   const place = (position: d.v3f, pen: d.v2f) => {
@@ -404,10 +402,10 @@ export function create(root: TgpuRoot, surface: Surface, options: FaceOptions): 
   const lines = setOf(mono, caption.mono);
 
   const paint = passes.create(root, { color: surface });
-  const drawnCard = paint.add(drawing);
-  const faceUp = [drawnCard, paint.add(titles.drawing), paint.add(lines.drawing)];
-  const backUp = [drawnCard];
-  const none: readonly passes.Drawn[] = [];
+  const faceUp = { drawings: [drawing, titles.drawing, lines.drawing] };
+  const backUp = { drawings: [drawing] };
+  const none = { drawings: [] };
+  paint.add(...faceUp.drawings);
   const forward = new Float64Array(9);
   const inverse = new Float64Array(9);
   const leaned = new Float64Array(9);
@@ -468,16 +466,6 @@ export function create(root: TgpuRoot, surface: Surface, options: FaceOptions): 
         foil.face.write(face);
       }
       paint.record(frame, showsBack ? backUp : faceUp);
-    },
-
-    destroy() {
-      paint.destroy();
-      titles.destroy();
-      lines.destroy();
-      display.destroy();
-      mono.destroy();
-      picture.destroy();
-      foil.cells.destroy();
     },
   };
 }

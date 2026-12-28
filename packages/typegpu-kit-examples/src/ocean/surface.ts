@@ -1,4 +1,4 @@
-import { cameras, environment, pipelines, type Environment } from '@typegpu/kit';
+import { cameras, environment, type Environment } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuRenderCommands, type TgpuRoot } from 'typegpu';
 import { fresnelWater, meanFresnel, roughFresnel, smithLambda, sunGlint } from './shading.ts';
 import type { Waves } from './waves.ts';
@@ -407,7 +407,6 @@ export function createSurface(
   });
 
   return {
-    initAsync: () => pipelines.compile([ocean, behind]),
     /** Centres the clipmap's levels under the eye; each snaps to twice its cell. */
     place(x: number, z: number) {
       for (const level of placed) {
@@ -425,11 +424,6 @@ export function createSurface(
       drawn.withIndexBuffer(plate).drawIndexed(mesh.plate.length, 1);
       drawn.withIndexBuffer(ring).drawIndexed(mesh.ring.length, LEVELS - 1, 0, 0, 1);
       behind.with(pass).with(clouds.group).draw(3);
-    },
-    destroy() {
-      grid.destroy();
-      plate.destroy();
-      ring.destroy();
     },
   };
 }

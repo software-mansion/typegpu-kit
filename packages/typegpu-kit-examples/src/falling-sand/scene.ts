@@ -3,14 +3,14 @@ import {
   clock,
   readback,
   passes,
-  pipelines,
   targets,
-  type Frame,
-  type Surface,
   bloom,
   finish,
+  type Frame,
+  type Scope,
+  type Surface,
 } from '@typegpu/kit';
-import { d, std, type TgpuRoot } from 'typegpu';
+import { d, std } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createCells, HEIGHT, WIDTH } from './cells.ts';
@@ -52,7 +52,7 @@ const reinhard = (color: d.v3f) => {
 };
 
 /** Sand, water, lava, wood and crystal stepped cell by cell, lit through a radiance field. */
-export async function createScene(root: TgpuRoot, surface: Surface) {
+export async function createScene(root: Scope, surface: Surface) {
   const values = {
     paint: 'sand' as Paint,
     /** Brush radius in cells. */
@@ -86,13 +86,12 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   const rules = createRules(root, { cells, counts, spark });
 
   const glows = targets.create(root, FIELD, { emission: SAMPLED });
-  glows.fit();
   const emission = passes.create(root, {
     camera: view,
     color: glows.emission,
-    clearColor: [0, 0, 0, 0],
+    label: 'ember light',
   });
-  const emitting = emission.add({ ...embers.drawing, label: 'ember light' });
+  emission.add(embers.drawing);
 
   const densities = createDensities(root, cells);
   const light = createLight(root, {
@@ -104,11 +103,9 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
   });
 
   const screen = targets.create(root, PICTURE, { hdr: SAMPLED });
-  screen.fit();
   const picture = createDrawing(root, { cells, light, densities, seconds });
   const scene = passes.create(root, { camera: view, color: screen.hdr });
-  const cavern = scene.add(picture.drawing);
-  const sparks = scene.add(embers.drawing);
+  scene.add(picture.drawing, embers.drawing);
 
   const hdr = screen.hdr;
   const glow = bloom.create(root, { source: hdr, ...BLOOM });
@@ -181,19 +178,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     },
   };
 
-  await pipelines.compile([
-    cells,
-    cave,
-    embers,
-    rules,
-    emission,
-    densities,
-    light,
-    scene,
-    glow,
-    final,
-    diagnostic,
-  ]);
+  await root.compile();
 
   const warm = root.createCommandEncoder();
   cave.record(warm);
@@ -247,7 +232,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
 
       const due = cadence.due(frame.dt);
       if (settling > 0 || (!values.paused && due)) {
-        emission.record(frame, emitting);
+        emission.record(frame);
         const gathering = frame.encoder.beginComputePass();
         light.solve(gathering);
         gathering.end();
@@ -255,31 +240,14 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       }
 
       const pass = scene.begin(frame);
-      cavern.draw(pass);
-      if (values.view === 'cave') sparks.draw(pass);
+      scene.draw(pass, picture.drawing);
+      if (values.view === 'cave') scene.draw(pass, embers.drawing);
       pass.end();
 
       if (values.view === 'cave') glow.record(frame);
 
       const output = values.view === 'cave' ? final : diagnostic;
       output.record(frame, surface.view(frame), { viewport });
-    },
-
-    destroy() {
-      for (const made of [
-        counts,
-        cells,
-        cave,
-        embers,
-        rules,
-        glows,
-        densities,
-        light,
-        screen,
-        glow,
-      ]) {
-        made.destroy();
-      }
     },
   };
 }

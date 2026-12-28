@@ -1,8 +1,9 @@
 // react-native-worklets on one thread, for tests. Each runtime has a queue that `settle` drains,
 // the current runtime follows promise continuations, a Shareable's value is reachable only on its
 // host, and animation frames remember the runtime that asked for them. Plain objects and arrays
-// sent to another runtime arrive as copies, and the same object sent again arrives as its first
-// copy, as worklets caches what it sends by identity. Worklets are the functions passed to
+// scheduled on a runtime, even the one that schedules them, arrive as copies, and the same object
+// sent again arrives as its first copy, as worklets caches what it sends by identity. So does a
+// Shareable its own host schedules. Worklets are the functions passed to
 // `worklet`; the Babel plugin, which marks them in an app, doesn't run in tests. It can't see what
 // a worklet captures, so captured values are shared.
 
@@ -33,7 +34,9 @@ const state = {
   initializers: new Map<number, (() => void) | undefined>(),
   /** What crosses by reference, as worklets' host objects do. */
   handles: new WeakSet<object>(),
-  /** The first copy of each plain object or array sent to another runtime. */
+  /** Each Shareable's host runtime. */
+  shareables: new WeakMap<object, number>(),
+  /** The first copy of each plain object or array sent to a runtime. */
   sent: new WeakMap<object, unknown>(),
 };
 
@@ -44,6 +47,7 @@ export function reset() {
   state.names.clear();
   state.initializers.clear();
   state.handles = new WeakSet();
+  state.shareables = new WeakMap();
   state.sent = new WeakMap();
 }
 
@@ -89,9 +93,14 @@ function copied(value: unknown): unknown {
   return Object.fromEntries(Object.entries(value).map(([key, field]) => [key, copied(field)]));
 }
 
-/** What arrives on another runtime: a copy of what the value held when it was first sent. */
+/** Whether `value` is a Shareable whose host is the current runtime. */
+const isHosted = (value: unknown): value is { readonly value: unknown } =>
+  typeof value === 'object' && value !== null && state.shareables.get(value) === state.current;
+
+/** What arrives on a runtime: a copy of what the value held when it was first sent. */
 function crossed(value: unknown): unknown {
   if (value instanceof Promise) throw new Error('[Worklets] Promises cannot be serialized.');
+  if (isHosted(value)) return { isHost: true, value: crossed(value.value) };
   if (!isPlain(value)) return value;
 
   let first = state.sent.get(value);
@@ -106,7 +115,7 @@ function crossed(value: unknown): unknown {
 }
 
 function schedule(runtime: number, fn: (...args: never[]) => unknown, args: unknown[]) {
-  const sent = runtime === state.current ? args : args.map(crossed);
+  const sent = args.map(crossed);
   state.tasks.push({ runtime, run: () => fn(...(sent as never[])) });
 }
 
@@ -137,7 +146,7 @@ export const scheduleOnRN = (fn: (...args: never[]) => unknown, ...args: unknown
 export function createShareable<T>(hostRuntimeId: number, initial: T) {
   const value = (hostRuntimeId === state.current ? initial : crossed(initial)) as T;
 
-  return handle({
+  const shareable = handle({
     get isHost() {
       return state.current === hostRuntimeId;
     },
@@ -147,6 +156,9 @@ export function createShareable<T>(hostRuntimeId: number, initial: T) {
       return value;
     },
   });
+  state.shareables.set(shareable, hostRuntimeId);
+
+  return shareable;
 }
 
 export function createSynchronizable<T>(initial: T) {

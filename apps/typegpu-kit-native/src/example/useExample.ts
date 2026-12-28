@@ -157,7 +157,8 @@ export function useExample(example: Example, files: object | undefined): Example
   };
   const warm = useDrawn(WARMUP_FRAMES);
   const { pixelRatio } = useSettings();
-  const { canvas, scene, error } = useScene(worklets.createExample, options, {
+  const { canvas, scene, error } = useScene(worklets.createExample, {
+    options,
     device,
     on: worker,
     onFrame: warm.onFrame,

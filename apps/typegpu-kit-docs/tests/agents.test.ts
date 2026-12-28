@@ -1,7 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { exampleFiles, exampleLinks, renderDocs, skillFile } from '../src/contracts/agents.ts';
+import {
+  exampleFiles,
+  exampleLinks,
+  pathsOf,
+  renderDocs,
+  renderPages,
+  skillFile,
+} from '../src/contracts/agents.ts';
 import type { ModuleContract } from '../src/contracts/contract.ts';
 import { extractContracts, repoRoot } from '../src/contracts/extract.ts';
 import { anchorsOf, convertPage, linksOf } from '../src/contracts/markdown.ts';
@@ -9,6 +16,7 @@ import { inlineCodeOf, namespaceMembers, unknownMembers } from './prose.ts';
 
 const extraction = extractContracts();
 const { contracts } = extraction;
+const site = renderPages(contracts);
 const docs = renderDocs(contracts);
 const skill = readFileSync(skillFile, 'utf8');
 
@@ -18,6 +26,8 @@ const kit = new Map([
   ...[...docs.files].map(([path, text]) => [`docs/${path}`, text] as const),
 ]);
 const pages = [...kit.keys()].filter((path) => path.endsWith('.md'));
+const kitHas = (path: string) =>
+  path.endsWith('/') ? [...kit.keys()].some((each) => each.startsWith(path)) : kit.has(path);
 
 const spans = await inlineCodeOf(skillFile);
 const namespaces = namespaceMembers(extraction);
@@ -48,7 +58,7 @@ describe("the kit's guide", () => {
           const [path = '', anchor] = href.split('#');
           const target = path ? posix.normalize(posix.join(posix.dirname(from), path)) : from;
           // A directory: an example, or all of them.
-          if (path.endsWith('/')) return ![...kit.keys()].some((each) => each.startsWith(target));
+          if (path.endsWith('/')) return !kitHas(target);
           const text = kit.get(target);
           if (text === undefined) return true;
           return anchor !== undefined && !anchorsOf(text).has(anchor);
@@ -57,6 +67,7 @@ describe("the kit's guide", () => {
     );
 
     expect(broken).toEqual([]);
+    expect(pathsOf(skill).filter((path) => !kitHas(`docs/${path}`))).toEqual([]);
   });
 
   it('keeps a Markdown file at every published page', () => {
@@ -66,8 +77,8 @@ describe("the kit's guide", () => {
     // Examples, their sources and the map are pages of the site alone
     const gone = published
       .filter((address) => !/#|^\/(examples|source|map)\//.test(address))
-      .map((address) => (address === '/' ? 'docs/index.md' : `docs${address.slice(0, -1)}.md`))
-      .filter((path) => !kit.has(path));
+      .map((address) => (address === '/' ? 'index.md' : `${address.slice(1, -1)}.md`))
+      .filter((path) => !site.files.has(path));
 
     expect(gone, 'Name where a moved page is in src/build/moved.ts').toEqual([]);
   });
@@ -81,6 +92,18 @@ describe("the kit's guide", () => {
     expect(unrouted, 'Say what each is for in "Find it before you build it"').toEqual([]);
   });
 
+  it('joins the modules to a shader of the author’s own in all but the starter and character programs', () => {
+    const plain = [...docs.files]
+      .filter(([path, text]) => path.startsWith('programs/') && !text.includes("'use gpu'"))
+      .map(([path]) => path);
+
+    expect(plain.toSorted()).toEqual([
+      'programs/character.ts',
+      'programs/finished.ts',
+      'programs/lit-box.ts',
+    ]);
+  });
+
   it('names only members its modules export', () => {
     const unknown = spans.flatMap(({ code }) => unknownMembers(code, namespaces));
 
@@ -90,9 +113,8 @@ describe("the kit's guide", () => {
   it('links examples that use every module named before them', () => {
     const files = [...exampleFiles()];
     const sourceOf = (href: string) => {
-      const path = href.replace(/^\.\.\/\.\.\/docs\//, '');
       return files
-        .filter(([each]) => (path.endsWith('/') ? each.startsWith(path) : each === path))
+        .filter(([each]) => (href.endsWith('/') ? each.startsWith(href) : each === href))
         .map(([, text]) => text)
         .join('\n');
     };
@@ -115,7 +137,7 @@ describe("the kit's guide", () => {
   });
 
   it('rejects an unknown component holding content rather than silently dropping prose', () => {
-    const pageOpts = { module: () => '', index: 'index.md' };
+    const pageOpts = { card: () => '', index: 'index.md' };
     expect(() => convertPage('x', '<Callout>\nA rule to keep.\n</Callout>', pageOpts)).toThrow(
       '<Callout> at line 1 holds content',
     );

@@ -1,8 +1,8 @@
-import { cameras, passes } from '@typegpu/kit';
+import { cameras, passes, pipelines } from '@typegpu/kit';
 import { randf } from '@typegpu/noise';
 import { d, std } from 'typegpu';
 import { quadCorner } from './tissue.ts';
-import { hazed, lightAt, Seen, stirAt, SUNLIGHT, timeOf } from './water.ts';
+import { hazed, lightAt, stirAt, SUNLIGHT, timeOf } from './water.ts';
 
 /** Motes of marine snow, and the box they drift down through. */
 const MOTES = 700;
@@ -62,16 +62,15 @@ const moteOf = (mote: d.Infer<typeof Mote>) => {
   const ends = std.smoothstep(0, 0.08, mote.fall) * (1 - std.smoothstep(0.9, 1, mote.fall));
   const alpha = (1 - std.smoothstep(0.2, 1, r)) * 0.45 * mote.coverage * ends;
   const lit = SUNLIGHT * (lightAt(mote.world, timeOf.$) * 0.9);
-  return Seen({ color: hazed(mote.world, lit * alpha, alpha) });
+  return hazed(mote.world, lit * alpha, alpha);
 };
 
 /** Marine snow drifting down through the tank, for scale and depth. */
-export const snow: passes.Drawing<typeof Mote, Seen> = {
+export const snow = passes.drawing({
   label: 'marine snow',
   Vertex: Mote,
   at: moteAt,
   pixelOf: moteOf,
-  color: passes.shaded,
-  translucent: true,
+  blend: pipelines.blend.over,
   draw: (pass) => pass.draw(6, MOTES),
-};
+});

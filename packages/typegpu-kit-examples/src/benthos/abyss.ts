@@ -1,4 +1,4 @@
-import { cameras, clock, environment, particles } from '@typegpu/kit';
+import { cameras, clock, particles, skies } from '@typegpu/kit';
 import { perlin2d, randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuRoot, type TgpuUniform } from 'typegpu';
 
@@ -299,12 +299,7 @@ export function createAbyss(
       snow.burst({ count, position: [0, 0, 0], area: [BOX.x, BOX.y, BOX.z], life: 1e9 });
     },
 
-    /** The water behind everything, for a description piped with the camera. */
-    water: environment.background(tgpu.fn(backdrop).pipe(noise.inject())),
-
-    destroy() {
-      snow.destroy();
-      noise.destroy();
-    },
+    /** The water behind everything, for a pass with the camera. */
+    water: skies.background(tgpu.fn(backdrop).pipe(noise.inject())),
   };
 }

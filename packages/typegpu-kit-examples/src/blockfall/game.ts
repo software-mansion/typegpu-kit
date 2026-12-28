@@ -163,10 +163,6 @@ export function createBlockfall(options: BlockfallOptions) {
   };
 
   const playing = () => !gravity.paused;
-  /** Resumes once `lock` stops the falling piece. */
-  const landed = coroutines.wait({ ready: () => !playing() });
-  const flashed = coroutines.seconds(CLEAR_TIME);
-  const cascaded = coroutines.seconds(CASCADE);
 
   /** Flashes and removes full layers, then drops blocks above them. */
   function* clear(layers: readonly number[]) {
@@ -174,7 +170,7 @@ export function createBlockfall(options: BlockfallOptions) {
       for (const id of layer(y)) blocks.flash(id!);
     }
 
-    yield* flashed;
+    yield* coroutines.seconds(CLEAR_TIME);
 
     let removed = 0;
     for (let y = 0; y < HEIGHT; y++) {
@@ -209,10 +205,10 @@ export function createBlockfall(options: BlockfallOptions) {
   function* gameOver() {
     for (let y = HEIGHT - 1; y >= 0; y--) {
       for (const id of layer(y)) if (id !== undefined) blocks.flash(id);
-      yield* cascaded;
+      yield* coroutines.seconds(CASCADE);
     }
 
-    yield* flashed;
+    yield* coroutines.seconds(CLEAR_TIME);
     for (const id of grid) if (id !== undefined) blocks.remove(id);
     grid.fill(undefined);
 
@@ -225,7 +221,8 @@ export function createBlockfall(options: BlockfallOptions) {
   function* play() {
     for (;;) {
       while (spawn()) {
-        yield* landed;
+        // `lock` stops the falling piece
+        yield* coroutines.when(() => !playing());
         const full = fullLayers();
         if (full.length > 0) yield* clear(full);
       }

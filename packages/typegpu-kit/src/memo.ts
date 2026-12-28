@@ -1,3 +1,15 @@
+import * as bindings from './bindings.ts';
+import { encoderOf, onSettle, type Frame, type Outcome } from './frames.ts';
+import type { SizeSource } from './targets.ts';
+import type {
+  TgpuCommandEncoder,
+  TgpuRenderPassDescriptor,
+  TgpuRenderPipeline,
+  TgpuRoot,
+  TgpuTexture,
+  WithBinding,
+} from 'typegpu';
+
 /** Limiting calls to four arguments avoids allocating an argument array. */
 type Args = readonly unknown[] & { readonly length: 0 | 1 | 2 | 3 | 4 };
 
@@ -70,6 +82,7 @@ export function memo<const A extends Args, R>(fn: (...args: A) => R): (...args: 
  * @hidden
  */
 export interface PassDescriptor {
+  label?: string;
   colorAttachments: {
     view: GPUTextureView;
     clearValue?: GPUColor;
@@ -86,13 +99,92 @@ export interface PassDescriptor {
  *
  * @hidden
  */
-export function passInto(clearValue: GPUColor = [0, 0, 0, 0]) {
+export function passInto(clearValue: GPUColor = [0, 0, 0, 0], label?: string) {
   const pass: PassDescriptor = {
+    ...(label !== undefined ? { label } : {}),
     colorAttachments: { view: undefined as never, clearValue, loadOp: 'clear', storeOp: 'store' },
   };
   return (view: GPUTextureView, timestampWrites?: GPURenderPassTimestampWrites) => {
     pass.colorAttachments.view = view;
     pass.timestampWrites = timestampWrites;
     return pass;
+  };
+}
+
+/**
+ * Follows the size of the texture that a handle holds now.
+ *
+ * @hidden
+ */
+export const sizeOf = (handle: { readonly output: Pick<TgpuTexture, 'props'> }): SizeSource => ({
+  get width() {
+    return handle.output.props.size[0];
+  },
+  get height() {
+    return handle.output.props.size[1] ?? 1;
+  },
+});
+
+/**
+ * Follows a pair of numbers as a size.
+ *
+ * @hidden
+ */
+export const areaOf = (pair: readonly number[]): SizeSource => ({
+  get width() {
+    return pair[0];
+  },
+  get height() {
+    return pair[1];
+  },
+});
+
+/**
+ * Clears the texture of an effect that is off to the value that changes nothing, once for each
+ * texture, and again after `forget` or a discarded frame.
+ *
+ * @hidden
+ */
+export function clearOnce(value: GPUColor) {
+  const into = passInto(value);
+  let cleared: object | undefined;
+  const settle = (outcome: Outcome) => {
+    if (outcome === 'discarded') cleared = undefined;
+  };
+  return {
+    clear(target: Frame | TgpuCommandEncoder, texture: object, view: GPUTextureView) {
+      if (cleared === texture) return;
+      cleared = texture;
+      onSettle(target, settle);
+      encoderOf(target).beginRenderPass(into(view)).end();
+    },
+    forget() {
+      cleared = undefined;
+    },
+  };
+}
+
+/**
+ * Creates a pass that draws every pixel of a region with a fragment that reads `parts`.
+ *
+ * @hidden
+ */
+export function fullscreen(
+  root: TgpuRoot,
+  parts: readonly bindings.Shareable[],
+  create: (cfg: WithBinding) => TgpuRenderPipeline,
+) {
+  const shared = bindings.share(root, parts);
+  const pipeline = create(root.pipe(shared.inject()));
+  return {
+    pipeline,
+    record(encoder: TgpuCommandEncoder, into: TgpuRenderPassDescriptor, region: SizeSource) {
+      const pass = encoder.beginRenderPass(into);
+      pass.setViewport(0, 0, region.width, region.height, 0, 1);
+      pass.setPipeline(pipeline);
+      shared.bind(pass);
+      pass.draw(3);
+      pass.end();
+    },
   };
 }

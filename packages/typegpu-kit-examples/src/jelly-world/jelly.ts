@@ -94,7 +94,7 @@ export const MOTION = 'rg16float';
 const SKY_DISTANCE = 15;
 
 const clipBefore = history.previously(cameras.toClip);
-/** A clip position in UV units, y down, as `taa.motion` takes them. */
+/** A clip position in UV units, y down, as a motion target holds them. */
 const uvOf = (clip: d.v4f) => {
   'use gpu';
   return (clip.xy / clip.w) * d.vec2f(0.5, -0.5);
@@ -580,13 +580,9 @@ export function createJelly(
     });
 
   return {
-    initAsync: () => pipeline.initAsync(),
     draw(pass: TgpuRenderPass) {
       pass.setPipeline(pipeline);
       pass.draw(3);
-    },
-    destroy() {
-      noise.destroy();
     },
   };
 }

@@ -109,8 +109,6 @@ export function createRaymarch(
   });
 
   return {
-    initAsync: () => pipeline.initAsync(),
-
     draw(pass: TgpuRenderCommands) {
       pass.setPipeline(pipeline);
       pass.draw(3);

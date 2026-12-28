@@ -196,9 +196,7 @@ export function createLaying(
 
   return {
     buffer,
-    initAsync: lay.initAsync,
     step: lay.run,
     reset: () => buffer.clear(),
-    destroy: () => buffer.destroy(),
   };
 }

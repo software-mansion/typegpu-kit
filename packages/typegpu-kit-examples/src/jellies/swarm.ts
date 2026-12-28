@@ -1,4 +1,4 @@
-import { picker, pipelines, type cameras, type SizeSource } from '@typegpu/kit';
+import { picker, type cameras, type SizeSource } from '@typegpu/kit';
 import type { Inject } from '@typegpu/kit/inject';
 import { perlin3d } from '@typegpu/noise';
 import { mulberry32 } from 'math/random';
@@ -292,6 +292,12 @@ export function createSwarm(root: TgpuRoot, camera: cameras.View, options: Swarm
     });
   });
 
+  // A row passed on straight from a storage buffer reads wrong on some Adreno drivers
+  const jellyAt = (i: number) => {
+    'use gpu';
+    return Jelly(jellies.$[i]);
+  };
+
   const trail = tgpu.computeFn({
     workgroupSize: [TRAIL_WORKGROUP],
     in: { gid: d.builtin.globalInvocationId },
@@ -301,7 +307,7 @@ export function createSwarm(root: TgpuRoot, camera: cameras.View, options: Swarm
     const jellyIndex = std.intdiv(i, d.u32(STRANDS));
     if (jellyIndex >= counted.$) return;
     const time = timeOf.$;
-    const jelly = Jelly(jellies.$[jellyIndex]);
+    const jelly = jellyAt(jellyIndex);
     const strand = strands.$[i];
     const arm = strand.arm > 0.5;
     const frame = frameOf(jelly.axis);
@@ -367,9 +373,16 @@ export function createSwarm(root: TgpuRoot, camera: cameras.View, options: Swarm
   });
 
   // The tapped jelly nearest the eye flashes, contracts hard and darts away from the tap
-  const hits = picker.create(root, {
-    camera,
+  const live = {
     capacity: MAX,
+    alive: (i: number) => {
+      'use gpu';
+      return i < counted.$;
+    },
+    span: () => count,
+  };
+  const hits = picker.create(root, live, {
+    camera,
     size: options.size,
     position: (i) => {
       'use gpu';
@@ -379,11 +392,6 @@ export function createSwarm(root: TgpuRoot, camera: cameras.View, options: Swarm
       'use gpu';
       return jellies.$[i].size * 1.4;
     },
-    alive: (i) => {
-      'use gpu';
-      return i < counted.$;
-    },
-    span: () => count,
     rank: picker.byEye,
   });
 
@@ -423,7 +431,6 @@ export function createSwarm(root: TgpuRoot, camera: cameras.View, options: Swarm
 
   return {
     tissue,
-    initAsync: () => pipelines.compile([hits, swimming, trailing, startling]),
 
     /** Moves the jellies one fixed step, then their strands. */
     step(pass: TgpuComputePass) {
@@ -452,15 +459,6 @@ export function createSwarm(root: TgpuRoot, camera: cameras.View, options: Swarm
       count = next;
       tissue.show(next);
       counted.write(next);
-    },
-
-    destroy() {
-      tissue.destroy();
-      hits.destroy();
-      jellyBuffer.destroy();
-      strandBuffer.destroy();
-      pointBuffer.destroy();
-      lastBuffer.destroy();
     },
   };
 }

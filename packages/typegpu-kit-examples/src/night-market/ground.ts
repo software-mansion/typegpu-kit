@@ -18,8 +18,6 @@ const STONE = srgbToLinear(d.vec3f(0.2, 0.19, 0.18));
 const GROUT = srgbToLinear(d.vec3f(0.07, 0.065, 0.06));
 
 const Corner = d.struct({ position: d.vec4f, world: d.vec3f });
-const Seen = d.struct({ color: d.vec4f });
-
 const corners = tgpu.const(
   d.arrayOf(d.vec2f, 6),
   [
@@ -58,7 +56,7 @@ const rippleAt = (place: d.v2f, seconds: number) => {
  * mirror the lights, rippled by the rain.
  */
 export function createGround(time: TgpuUniform<d.F32>) {
-  const drawing: passes.Drawing<typeof Corner, d.Infer<typeof Seen>> = {
+  const drawing = passes.drawing({
     label: 'ground',
     Vertex: Corner,
     at: (vertexIndex: number, _instanceIndex: number) => {
@@ -94,10 +92,9 @@ export function createGround(time: TgpuUniform<d.F32>) {
         materials.glossy(color, roughness),
         shading.pointAt(corner.world, normal),
       );
-      return Seen({ color: d.vec4f(lit, 1) });
+      return d.vec4f(lit, 1);
     },
-    color: passes.shaded,
     draw: (pass) => pass.draw(6),
-  };
+  });
   return drawing;
 }

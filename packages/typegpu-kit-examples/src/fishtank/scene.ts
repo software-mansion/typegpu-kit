@@ -4,14 +4,16 @@ import {
   clock,
   finish,
   lighting,
+  meshPool,
   passes,
   pipelines,
   targets,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import { random } from 'math/random';
-import { d, type TgpuRoot } from 'typegpu';
+import { d } from 'typegpu';
 import type { Settings } from '../settings.ts';
 import { createSchool } from './school.ts';
 import { createFood } from './food.ts';
@@ -34,7 +36,7 @@ export type SceneOptions = pipelines.CompileOptions;
  * Builds a fish tank with boids, food, sand, bubbles, bloom and a final pass. Frames compile
  * pipelines before drawing. `ready` settles when compilation finishes.
  */
-export function createScene(root: TgpuRoot, surface: Surface, options: SceneOptions = {}) {
+export function createScene(root: Scope, surface: Surface, options: SceneOptions = {}) {
   const screen = targets.create(root, surface, {
     scene: { format: HDR, samples: SAMPLES },
     depth: { format: 'depth24plus', samples: SAMPLES },
@@ -71,14 +73,14 @@ export function createScene(root: TgpuRoot, surface: Surface, options: SceneOpti
       resolve: screen.hdr,
       clearColor: [...CLEAR],
     })
-    .beneath(light.inject());
+    .pipe(light.inject());
 
   /** The settings bloom and the final pass share, which the panel's look folder tunes. */
   const look = {
     exposure: 1.2,
     threshold: bloom.defaults.threshold,
     glowIntensity: finish.defaults.glowIntensity,
-    vignette: finish.defaults.vignette,
+    vignette: 0.35,
   };
   const glow = bloom.create(root, { source: screen.hdr, settings: look });
   const final = finish.create(root, {
@@ -96,7 +98,8 @@ export function createScene(root: TgpuRoot, surface: Surface, options: SceneOpti
   });
   /** The boids' weights, which the panel tunes. */
   const steering = { separation: 0.9, alignment: 1.2, cohesion: 0.7, wander: 1.2, appetite: 6 };
-  const school = createSchool(root, {
+  const pool = meshPool.create(root);
+  const school = createSchool(root, pool, {
     time,
     // Fish extrapolate by `ahead`; particles extrapolate themselves
     step: sim.step,
@@ -106,29 +109,21 @@ export function createScene(root: TgpuRoot, surface: Surface, options: SceneOpti
     settings: steering,
     water,
   });
-  const floor = createFloor(root, water);
+  const floor = createFloor(root, pool, water);
   const { bubbles, vent } = createBubbles(root, { step: sim.step });
 
   // Only the fish cast shadows, and crumbs blend over the opaque drawings before them
-  const drawn = [
-    scene.add(floor.renderer),
-    scene.add(school.renderer),
-    scene.add(food.pellets),
-    scene.add(food.crumbs),
-    scene.add(bubbles.drawing),
-  ];
-  const casters = [light.shadow.add(school.renderer)];
+  scene.add(floor.renderer, school.renderer, food.pellets, food.crumbs, bubbles.drawing);
+  light.shadow.add(school.renderer);
 
   const values = { ...steering, paused: false, ...look };
 
   school.populate();
 
   let compiled = false;
-  const ready = pipelines
-    .compile([light, scene, glow, final, food, school, bubbles], options)
-    .then(() => {
-      compiled = true;
-    });
+  const ready = root.compile(options).then(() => {
+    compiled = true;
+  });
 
   let now = 0;
 
@@ -183,12 +178,8 @@ export function createScene(root: TgpuRoot, surface: Surface, options: SceneOpti
 
       time.write(frame.time);
       view.update(frame.dt);
-      screen.fit();
 
-      food.table.flush();
       if (!sim.paused) vent(frame.dt);
-      school.flush();
-      floor.flush();
 
       const compute = frame.encoder.beginComputePass();
       bubbles.spawn(compute, frame);
@@ -203,14 +194,10 @@ export function createScene(root: TgpuRoot, surface: Surface, options: SceneOpti
       compute.end();
       food.capture(frame);
 
-      light.shadow.record(frame, casters);
-      scene.record(frame, drawn);
+      light.shadow.record(frame);
+      scene.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      for (const made of [screen, water, light, glow, food, school, floor, bubbles]) made.destroy();
     },
   };
 }

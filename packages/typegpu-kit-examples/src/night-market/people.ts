@@ -1,8 +1,8 @@
-import { instances, machines, meshPool } from '@typegpu/kit';
+import { clips, instances, machines, meshPool, skins } from '@typegpu/kit';
 import * as poses from '@typegpu/kit/poses';
 import { clamp } from 'math';
 import { mat4n, quat, quatn, vec3n, type QuatArg } from 'wgpu-matrix';
-import { d, type TgpuRoot } from 'typegpu';
+import type { TgpuRoot } from 'typegpu';
 import type { Model } from '../models.ts';
 import { breathing, gripIn, opposite, raised } from './clips.ts';
 import { isGlow } from './stalls.ts';
@@ -73,13 +73,8 @@ const GLASS: Vec3 = [5, 4, 3];
 const GRIP = mat4n.rotationY(Math.PI);
 const UP = [0, 1, 0] as const;
 
-const Person = instances.define('Person', {
-  host: { pose: d.u32 },
-  pose: (row) => {
-    'use gpu';
-    return row.pose;
-  },
-});
+/** An instance that its pose moves. */
+const Figure = instances.define('Figure', poses.posed);
 
 /** Wraps `angle` in radians to -π through π. */
 const wrapped = (angle: number) => angle - Math.PI * 2 * Math.round(angle / (Math.PI * 2));
@@ -108,7 +103,7 @@ function hanging(lantern: Part, grip: QuatArg) {
 export interface PeopleOptions {
   readonly mage: Model;
   readonly rogue: Model;
-  readonly clips: { readonly clips: readonly poses.ClipData[] };
+  readonly clips: { readonly clips: readonly clips.ClipData[] };
   /** The lantern the seller holds, from the market's file. */
   readonly lantern: Part;
   /** Where the seller stands behind her table. */
@@ -126,22 +121,22 @@ export interface PeopleOptions {
  */
 export function createPeople(root: TgpuRoot, options: PeopleOptions) {
   const skin = options.mage.skin!;
-  const clip = (name: string) => poses.clip(options.clips, name);
+  const clip = (name: string) => clips.named(options.clips, name);
   const hold = clip(CLIPS.hold);
   const stand = clip(CLIPS.stand);
   // KayKit's wave leans the body away from the hand from the hips; masked to the spine, the
   // spine takes that lean
-  const wave = poses.lean(clip(CLIPS.wave), skin, 'spine', { from: stand });
+  const wave = clips.lean(clip(CLIPS.wave), skin, 'spine', { from: stand });
   const figures = poses.create(
     root,
     skin,
     {
-      moving: [stand, clip(CLIPS.walk), poses.shift(clip(CLIPS.run), RUN_LANDS)],
+      moving: [stand, clip(CLIPS.walk), clips.shift(clip(CLIPS.run), RUN_LANDS)],
       idle: clip(CLIPS.idle),
       hold,
       raise: raised(hold, skin),
       wave,
-      waveLeft: poses.mirror(wave, opposite),
+      waveLeft: clips.mirror(wave, opposite),
       breathe: breathing(skin),
     },
     {
@@ -155,27 +150,23 @@ export function createPeople(root: TgpuRoot, options: PeopleOptions) {
   );
 
   // The bodies, and the lantern hanging from the seller's right grip
-  const mage = poses.rebind(options.mage, skin, skin);
-  const rogue = poses.rebind(options.rogue, options.rogue.skin!, skin);
+  const mage = skins.rebind(options.mage, skin, skin);
+  const rogue = skins.rebind(options.rogue, options.rogue.skin!, skin);
   const { lantern } = options;
+  const lit = lantern.meshes.map((mesh) =>
+    isGlow(mesh) ? { ...mesh, material: { ...mesh.material, emission: GLASS } } : mesh,
+  );
   const offset = hanging(lantern, gripIn(hold, skin));
-  const carried = (meshes: Part['meshes']) =>
-    poses.attach({ meshes, images: lantern.images }, skin, 'handslot.r', { offset });
-  const iron = carried(lantern.meshes.filter((mesh) => !isGlow(mesh)));
-  const glass = carried(lantern.meshes.filter(isGlow));
-  const room = meshPool.roomFor([mage, rogue, iron, glass]);
-  const pool = meshPool.create(root, room);
+  const carried = skins.attach({ ...lantern, meshes: lit }, skin, 'handslot.r', { offset });
+  const pool = meshPool.create(root);
   const bodies = {
-    mage: pool.add(mage),
-    rogue: pool.add(rogue),
-    iron: pool.add(iron),
-    glass: pool.add(glass),
+    seller: pool.group([pool.add(mage), pool.add(carried)]),
+    customer: pool.add(rogue),
   };
-  // Each body once, a row for each of its meshes
   // They walk, so they keep last frame's rows for TAA's motion
   const people = instances.create(root, pool, {
-    kind: Person,
-    capacity: room.capacity,
+    kind: Figure,
+    capacity: 2,
     history: true,
   });
 
@@ -184,20 +175,14 @@ export function createPeople(root: TgpuRoot, options: PeopleOptions) {
     pose: figures.add('idle', 0, { from: 0.7 }),
     at: options.seller,
     yaw: 0,
-    id: undefined as unknown as instances.Id<typeof Person>,
+    id: undefined as unknown as instances.Id<typeof Figure>,
     /** The clip a tap waves, with her free left hand. */
     waveClip: 'waveLeft' as const,
     waving: -Infinity,
   };
   figures.play(seller.pose, 'hold', 0, { layer: 'lantern' });
   figures.play(seller.pose, 'breathe', 0, { layer: 'breath', from: 1.3 });
-  // One figure: the lantern's glass glows
-  const dressed = [...bodies.mage.meshes, ...bodies.iron.meshes, ...bodies.glass.meshes];
-  seller.id = people.add({ meshes: dressed }, (mesh) =>
-    bodies.glass.meshes.includes(mesh)
-      ? { pose: seller.pose, emission: GLASS }
-      : { pose: seller.pose },
-  );
+  seller.id = people.add(bodies.seller, { pose: seller.pose });
 
   // The customer's route by length, so a distance along it gives a place and a heading
   const route = [...ROUTE, [options.customer[0], options.customer[2]] as const];
@@ -224,7 +209,7 @@ export function createPeople(root: TgpuRoot, options: PeopleOptions) {
 
   const customer = {
     pose: figures.add('moving', 0, { mix: 0 }),
-    id: undefined as unknown as instances.Id<typeof Person>,
+    id: undefined as unknown as instances.Id<typeof Figure>,
     metres: 0,
     speed: 0,
     yaw: 0,
@@ -233,11 +218,11 @@ export function createPeople(root: TgpuRoot, options: PeopleOptions) {
   };
   figures.play(customer.pose, 'breathe', 0, { layer: 'breath', from: 2.1 });
   figures.weigh(customer.pose, 0.7, { layer: 'breath' });
-  customer.id = people.add(bodies.rogue, { pose: customer.pose });
+  customer.id = people.add(bodies.customer, { pose: customer.pose });
 
   const { position, rotation } = people.fields;
   const turned = quat.create();
-  const place = (id: instances.Id<typeof Person>, x: number, y: number, z: number, yaw: number) => {
+  const place = (id: instances.Id<typeof Figure>, x: number, y: number, z: number, yaw: number) => {
     position.set(id, x, y, z);
     rotation.write(id, quat.fromAxisAngle(UP, yaw, turned));
   };
@@ -336,11 +321,10 @@ export function createPeople(root: TgpuRoot, options: PeopleOptions) {
   };
 
   return {
-    initAsync: () => figures.initAsync(),
     animate: figures.animate,
-    flush: people.flush,
     ready: Promise.all(Object.values(bodies).map((body) => body.ready)),
     renderer: people.renderer().pipe(figures.inject()),
+    flush: people.flush,
     step,
 
     /** Waves the arm of whoever `ray` passes through first. */
@@ -354,12 +338,6 @@ export function createPeople(root: TgpuRoot, options: PeopleOptions) {
         fade: WAVE_IN,
       });
       person.waving = now + wave.duration;
-    },
-
-    destroy() {
-      figures.destroy();
-      people.destroy();
-      pool.destroy();
     },
   };
 }

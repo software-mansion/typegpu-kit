@@ -112,7 +112,6 @@ export function createOats(root: TgpuRoot, options: { size: number }) {
       'use gpu';
       return std.textureSampleLevel(reading.$, smooth.$, uv, 0).zw;
     },
-    initAsync: () => painting.initAsync(),
 
     set(strength: number) {
       written.strength = strength;
@@ -138,11 +137,6 @@ export function createOats(root: TgpuRoot, options: { size: number }) {
       if (!changed) return;
       changed = false;
       painting.record(encoder);
-    },
-
-    destroy() {
-      texture.destroy();
-      oats.buffer.destroy();
     },
   };
 }

@@ -58,7 +58,6 @@ async function frame(
     hdr: { format: 'rgba16float', sampled: true },
     output: { format: build[0].format },
   });
-  screen.fit();
 
   const source = screen.hdr;
   const glow = bloom.create(root, { source, settings: look, ...(bright && { bright }) });
@@ -165,7 +164,6 @@ async function smoothed(
     { width: WIDTH, height: HEIGHT },
     { ldr: { format: 'rgba8unorm', sampled: true }, output: { format } },
   );
-  screen.fit();
   const draw = root.createRenderPipeline({
     vertex: common.fullScreenTriangle,
     fragment: tgpu.fragmentFn({ in: { position: d.builtin.position }, out: d.vec4f })(
@@ -240,7 +238,6 @@ async function setup(region?: { width: number; height: number }) {
     adapted: { format: 'rgba8unorm' },
     manual: { format: 'rgba8unorm' },
   });
-  screen.fit();
   const source = screen.hdr;
   const eye = finish.exposure(root, { source, ...(region && { region }) });
 
@@ -316,7 +313,6 @@ it('blooms only positive channels and clamps reads to the active resolution regi
     { hdr: { format: 'rgba16float', sampled: true }, output: { format: 'rgba8unorm' } },
     { resolution: 0.5 },
   );
-  screen.fit();
 
   // Negative channels stay zero in float bloom output
   const glow = bloom.create(root, { source: screen.hdr, region: screen.hdr.region });

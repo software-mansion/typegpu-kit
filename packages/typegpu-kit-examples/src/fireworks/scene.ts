@@ -4,19 +4,19 @@ import {
   clock,
   finish,
   frames,
-  type Frame,
   lighting,
-  type meshPool,
   passes,
-  pipelines,
   readback,
-  type Surface,
   targets,
   tone,
+  type Frame,
+  type meshPool,
+  type Scope,
+  type Surface,
 } from '@typegpu/kit';
 import { perlin2d } from '@typegpu/noise';
 import { clamp } from 'math';
-import { d, std, type TgpuRoot } from 'typegpu';
+import { d, std } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createFireworks, createFlashes, FIREWORKS } from './fireworks.ts';
@@ -120,7 +120,7 @@ export interface SceneOptions {
 }
 
 /** Runs fireworks over a castle and lake. Each burst lights the castle and the smoke. */
-export async function createScene(root: TgpuRoot, surface: Surface, options: SceneOptions) {
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
   const screen = targets.create(root, surface, {
     color: { format: HDR, samples: SAMPLES },
     depth: { format: 'depth24plus', samples: SAMPLES },
@@ -148,7 +148,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       fogDensity: FOG_DENSITY_PER_METRE,
       fogFalloff: FOG_FALLOFF_PER_METRE,
     },
-    points: { count: flashes.capacity, light: flashes.light },
+    lights: [lighting.points({ light: flashes.light, count: flashes.capacity })],
   });
   const fireworks = createFireworks(root, flashes, light, {
     step: STEP_SECONDS,
@@ -168,30 +168,30 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       resolve: screen.hdr,
       shared: [lake.picture, lowRes.picture],
     })
-    .beneath(light.inject());
+    .pipe(light.inject());
   const landRenderer = land.renderer;
   const castleRenderer = castle.renderer;
-  const occluding = [lowRes.occluders.add(landRenderer), lowRes.occluders.add(castleRenderer)];
-  const smoke = lowRes.matter.add(fireworks.smoke);
+  lowRes.occluders.add(landRenderer, castleRenderer);
+  lowRes.matter.add(fireworks.smoke);
 
   // The sky fills what the solid drawings leave, before the light that blends over it
-  const drawn = [
-    scene.add(landRenderer),
-    scene.add(castleRenderer),
-    scene.add(lake.water),
-    scene.add(sky),
-    scene.add(lowRes.over),
-    ...fireworks.sprites.map((drawing) => scene.add(drawing)),
-    ...fireworks.streaks.map((drawing) => scene.add(drawing)),
-  ];
-  const reflected = [
-    lake.reflection.add(landRenderer),
-    lake.reflection.add(castleRenderer),
-    lake.reflection.add(sky),
-    lake.reflection.add(fireworks.smoke),
-    ...fireworks.sprites.map((drawing) => lake.reflection.add(drawing)),
-    ...fireworks.streaks.map((drawing) => lake.reflection.add(drawing)),
-  ];
+  scene.add(
+    landRenderer,
+    castleRenderer,
+    lake.water,
+    sky,
+    lowRes.over,
+    ...fireworks.sprites,
+    ...fireworks.streaks,
+  );
+  lake.reflection.add(
+    landRenderer,
+    castleRenderer,
+    sky,
+    fireworks.smoke,
+    ...fireworks.sprites,
+    ...fireworks.streaks,
+  );
 
   const glow = bloom.create(root, { source: screen.hdr, settings: BLOOM });
   const eye = finish.exposure(root, { source: screen.hdr, settings: EYE });
@@ -242,10 +242,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     },
   };
 
-  await Promise.all([
-    castle.ready,
-    pipelines.compile([flashes, light, fireworks, scene, lake, lowRes, glow, eye, final], options),
-  ]);
+  await Promise.all([castle.ready, root.compile(options)]);
 
   // A spawn's bursts upload before its submission runs, so each launch gets a submission
   const warmup = frames.manual();
@@ -293,39 +290,18 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       if (!sim.paused) {
         show.advance(frame.dt, values.rate, values.show === 'auto', fireworks.launch);
       }
-      castle.flush();
 
       const compute = frame.encoder.beginComputePass();
       fireworks.record(compute, frame, steps, sim.ahead);
       compute.end();
       lights.capture(frame);
 
-      screen.fit();
-
-      lowRes.record(frame, occluding, smoke);
-      lake.record(frame, reflected);
-      scene.record(frame, drawn);
+      lowRes.record(frame);
+      lake.record(frame);
+      scene.record(frame);
       glow.record(frame);
       eye.record(frame);
       final.record(frame, surface.view(frame));
-    },
-    destroy() {
-      for (const made of [
-        screen,
-        noise,
-        flashes,
-        light,
-        fireworks,
-        lake,
-        castle,
-        land,
-        lowRes,
-        glow,
-        eye,
-        lights,
-      ]) {
-        made.destroy();
-      }
     },
   };
 }

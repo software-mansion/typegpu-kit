@@ -76,11 +76,12 @@ it('requests a device with the features it can get, and draws on the canvas', as
   const { canvas, texture } = fakeCanvas(64, 2);
   const onError = vi.fn();
 
-  const hosted = web.host(
-    clearing,
-    {},
-    { canvas, format: 'rgba8unorm', optionalFeatures: ['timestamp-query'], onError },
-  );
+  const hosted = web.host(clearing, {
+    canvas,
+    format: 'rgba8unorm',
+    optionalFeatures: ['timestamp-query'],
+    onError,
+  });
   const device = await hosted.run(({ root }) => root.device);
   display.shift()?.(0);
 
@@ -98,7 +99,8 @@ it('requests a device with the features it can get, and draws on the canvas', as
   await pixels.mapAsync(GPUMapMode.READ);
 
   expect([...new Uint8Array(pixels.getMappedRange(), 0, 4)]).toEqual([51, 102, 153, 255]);
-  expect(device.features.has('timestamp-query')).toBe(true);
+  const requested = ['timestamp-query', 'indirect-first-instance'];
+  expect(requested.filter((feature) => device.features.has(feature))).toEqual(requested);
   expect(onError).not.toHaveBeenCalled();
 
   hosted.destroy();

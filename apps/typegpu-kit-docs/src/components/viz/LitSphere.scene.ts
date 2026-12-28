@@ -1,6 +1,14 @@
-import { cameras, type Frame, type Surface, lighting, materials, shading } from '@typegpu/kit';
+import {
+  cameras,
+  lighting,
+  materials,
+  shading,
+  type Frame,
+  type Scope,
+  type Surface,
+} from '@typegpu/kit';
 import { linearToSrgb } from '@typegpu/color';
-import { d, std, tgpu, type TgpuRoot } from 'typegpu';
+import { d, std, tgpu } from 'typegpu';
 
 export const PRESETS = ['matte', 'glossy', 'metal', 'glow'] as const;
 
@@ -66,7 +74,7 @@ const sphere = tgpu.fragmentFn({
   return d.vec4f(std.saturate(linearToSrgb(color)) * coverage, coverage);
 });
 
-export function createScene(root: TgpuRoot, surface: Surface) {
+export function createScene(root: Scope, surface: Surface) {
   const eye = cameras.flat(root, { size: surface, height: 2 });
   eye.update(0);
   const values = root.createUniform(Materials, presets(0.35));
@@ -117,12 +125,6 @@ export function createScene(root: TgpuRoot, surface: Surface) {
       pass.setPipeline(pipelines[reflect]);
       pass.draw(4, PRESETS.length);
       pass.end();
-    },
-
-    destroy() {
-      light.destroy();
-      values.buffer.destroy();
-      rects.buffer.destroy();
     },
   };
 }

@@ -1,14 +1,9 @@
-import * as poses from '@typegpu/kit/poses';
+import { clips, skins } from '@typegpu/kit';
 import { quatn, vec3n } from 'wgpu-matrix';
 
 type Vec3 = readonly [number, number, number];
 
-/** The joint of `skin` named `name`, which must exist. */
-const jointOf = (skin: poses.SkinData, name: string) => {
-  const joint = skin.joints.find((each) => each.name === name);
-  if (!joint) throw new Error(`The skin has no joint named '${name}'.`);
-  return joint;
-};
+const jointOf = (skin: skins.SkinData, name: string) => skin.joints[skins.jointNamed(skin, name)];
 
 /** A channel that turns or scales `joint` linearly through `values` at `times`. */
 const linear = (
@@ -16,7 +11,7 @@ const linear = (
   path: 'rotation' | 'scale',
   times: Float32Array,
   values: ArrayLike<number>,
-): poses.ChannelData => ({
+): clips.ChannelData => ({
   joint,
   path,
   interpolation: 'linear',
@@ -25,9 +20,9 @@ const linear = (
 });
 
 /** The rotation of joint `name` at `time` in `clip`, or its rest rotation without a channel. */
-function rotationIn(clip: poses.ClipData, skin: poses.SkinData, name: string, time: number) {
+function rotationIn(clip: clips.ClipData, skin: skins.SkinData, name: string, time: number) {
   const channel = clip.channels.find((c) => c.joint === name && c.path === 'rotation');
-  return channel ? poses.sample(channel, time) : [...jointOf(skin, name).rotation];
+  return channel ? clips.sample(channel, time) : [...jointOf(skin, name).rotation];
 }
 
 /** The right arm's joints, from the shoulder to the hand slot. */
@@ -36,7 +31,7 @@ const ARM = ['upperarm.r', 'lowerarm.r', 'wrist.r', 'hand.r', 'handslot.r'] as c
 const GRIP_AT = 0.5;
 
 /** The grip's rotation from the chest while a hold plays. Lanterns hang upright in it. */
-export function gripIn(hold: poses.ClipData, skin: poses.SkinData) {
+export function gripIn(hold: clips.ClipData, skin: skins.SkinData) {
   return ARM.reduce(
     (turned, name) => quatn.multiply(turned, rotationIn(hold, skin, name, GRIP_AT)),
     quatn.identity(),
@@ -55,7 +50,7 @@ const RAISE_SECONDS = 2.4;
  * Authors a right arm raised high, swaying a little. The rig ships no such clip. The wrist turns
  * so the grip keeps the hold's angle and a lantern in it still hangs upright.
  */
-export function raised(hold: poses.ClipData, skin: poses.SkinData): poses.ClipData {
+export function raised(hold: clips.ClipData, skin: skins.SkinData): clips.ClipData {
   const upper = jointOf(skin, 'upperarm.r');
   const lower = jointOf(skin, 'lowerarm.r');
   const along = vec3n.normalize(vec3n.transformQuat(lower.position, upper.rotation));
@@ -98,7 +93,7 @@ const SWELL = 1.04;
  * Authors a slow breath for an additive layer: the spine and chest lean back and the chest
  * swells, the head keeping level. Its first key is the rest pose, so it adds only the breath.
  */
-export function breathing(skin: poses.SkinData): poses.ClipData {
+export function breathing(skin: skins.SkinData): clips.ClipData {
   const times = Float32Array.from([0, 0.45, 0.75, 1], (share) => share * BREATH_SECONDS);
   const leans = [0, 1, 0.4, 0];
   const turned = (name: string, by: number) => {

@@ -3,8 +3,8 @@ import {
   environment,
   lighting,
   materials,
-  pipelines,
   shading,
+  skies,
   targets,
   type Surface,
 } from '@typegpu/kit';
@@ -63,7 +63,7 @@ const SUN = std.normalize(d.vec3f(0.886, 0.4, 0.463));
  */
 const LIGHT = {
   sunDirection: [SUN.x, SUN.y, SUN.z],
-  sunColor: [...environment.sunColor(SUN)] as [number, number, number],
+  sunColor: [...skies.sunColor(SUN)] as [number, number, number],
   sunIntensity: 6,
   skyTop: [0.01, 0.012, 0.02],
   skyBottom: [0.01, 0.008, 0.006],
@@ -160,7 +160,7 @@ const hazeOf = (direction: d.v3f) => {
 /** The sky and the sun where a ray meets nothing. */
 const skyOf = (direction: d.v3f) => {
   'use gpu';
-  return hazeOf(direction) + environment.sunDisc(direction, SUN_DISC);
+  return hazeOf(direction) + skies.sunDisc(direction, SUN_DISC);
 };
 
 /** Where a ray meets the sea, or a negative distance where it misses or the island stands. */
@@ -216,13 +216,10 @@ const filled = (material: shading.Material, point: shading.Point) => {
 };
 
 /** Fog in the colour of the sky at the horizon behind the point, so the sea melts into it. */
-const skyward = (point: shading.Point) => {
+const skyward = shading.fogIn((direction) => {
   'use gpu';
-  const away = point.view * -1;
-  const hidden = shading.haze(point);
-  const added = hazeOf(d.vec3f(away.x, 0, away.z)) * hidden;
-  return shading.Air({ added, through: d.vec3f(1 - hidden) });
-};
+  return hazeOf(d.vec3f(direction.x, 0, direction.z));
+});
 
 export const CHOICES = { radius: 0.7, shadows: true, occlusion: true };
 
@@ -260,7 +257,7 @@ export function createRender(
     settings: LIGHT,
     shading: { sunShadow: fromShadowPass, ambient: filled, reflect: waxy, fog: skyward },
   });
-  const daylight = sky.add(tgpu.fn(environment.daylight).pipe(light.inject()));
+  const daylight = sky.add(tgpu.fn(skies.daylight).pipe(light.inject()));
 
   // Perlin noise baked into a tiling volume: one filtered tap instead of eight gradients
   const noise = root
@@ -768,7 +765,6 @@ export function createRender(
   const shadowing = piped.createComputePipeline({ compute: shadowKernel });
   const painting = piped.createComputePipeline({ compute: paintKernel });
 
-  screen.fit();
   let groups = groupsFor();
 
   return {
@@ -808,12 +804,6 @@ export function createRender(
       pass.setPipeline(painting);
       pass.setBindGroup(groups.paint);
       pass.dispatchWorkgroups(...pixels);
-    },
-
-    initAsync: () =>
-      pipelines.compile([bakingNoise, sky, coning, tracing, watering, shadowing, painting]),
-    destroy() {
-      for (const made of [sky, light, noise, noiseCache, screen]) made.destroy();
     },
   };
 }

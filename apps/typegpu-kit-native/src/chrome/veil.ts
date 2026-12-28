@@ -106,7 +106,6 @@ export interface Veil {
   frame(frame: Frame): void;
   /** Starts the front that lifts the veil off the scene. */
   lift(): void;
-  destroy(): void;
 }
 
 /** Creates the veil scene; host it through `chrome/worklets.ts`. */
@@ -157,11 +156,6 @@ export function create(root: TgpuRoot, surface: Surface, options: VeilOptions): 
 
     lift() {
       lifting ??= now;
-    },
-
-    destroy() {
-      picture.destroy();
-      state.buffer.destroy();
     },
   };
 }

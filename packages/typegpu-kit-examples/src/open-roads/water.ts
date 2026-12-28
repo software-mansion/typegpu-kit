@@ -10,7 +10,6 @@ import { hex, RIVER_DEPTH, waterLit } from './palette.ts';
 import type { Relief } from './relief.ts';
 import { GROUND } from './rules.ts';
 
-const Seen = d.struct({ color: d.vec4f });
 const WaterCorner = d.struct({ position: d.vec4f, world: d.vec3f, water: d.vec3f });
 const SideCorner = d.struct({
   position: d.vec4f,
@@ -35,7 +34,7 @@ export function createWaters(
 ) {
   const { now } = grid;
 
-  const water: passes.Drawing<typeof WaterCorner, d.Infer<typeof Seen>> = {
+  const water = passes.drawing({
     label: 'water',
     Vertex: WaterCorner,
     at: (vertexIndex, instanceIndex) => {
@@ -72,15 +71,12 @@ export function createWaters(
         c.water.y,
         c.water.z,
       );
-      return Seen({
-        color: d.vec4f(std.mix(light, d.vec3f(1.6), aim.markAt(c.world.xz, d.f32(0))), 1),
-      });
+      return d.vec4f(std.mix(light, d.vec3f(1.6), aim.markAt(c.world.xz, d.f32(0))), 1);
     },
-    color: passes.shaded,
     draw: (pass) => pass.draw(6, across() ** 2),
-  };
+  });
 
-  const sides: passes.Drawing<typeof SideCorner, d.Infer<typeof Seen>> = {
+  const sides = passes.drawing({
     label: 'sides',
     Vertex: SideCorner,
     at: (vertexIndex, instanceIndex) => {
@@ -122,11 +118,10 @@ export function createWaters(
         (1 + grain * 0.5);
       if (c.water === 1) color = std.mix(hex('#296b94'), hex('#0d2e57'), std.saturate(under * 0.6));
       const mat = materials.glossy(color, std.select(d.f32(0.95), 0.25, c.water === 1));
-      return Seen({ color: d.vec4f(shading.shade(mat, shading.pointAt(c.world, c.normal)), 1) });
+      return d.vec4f(shading.shade(mat, shading.pointAt(c.world, c.normal)), 1);
     },
-    color: passes.shaded,
     draw: (pass) => pass.draw(12, across() * 4),
-  };
+  });
 
   return { water, sides };
 }

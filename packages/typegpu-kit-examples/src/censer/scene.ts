@@ -4,13 +4,12 @@ import {
   finish,
   lighting,
   passes,
-  pipelines,
   targets,
   tone,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
-import type { TgpuRoot } from 'typegpu';
 import { createCenser, STEP } from './censer.ts';
 import { createMarch } from './march.ts';
 import { createModel } from './model.ts';
@@ -30,7 +29,7 @@ export interface SceneOptions {
 }
 
 export async function createScene(
-  root: TgpuRoot,
+  root: Scope,
   surface: Surface,
   { emission = 1 }: SceneOptions = {},
 ) {
@@ -69,7 +68,7 @@ export async function createScene(
       depth: screen.depth,
       clearColor: [0.003, 0.003, 0.0035, 1],
     })
-    .beneath(light.inject());
+    .pipe(light.inject());
   const censer = createCenser(root);
   const model = await createModel(root, censer);
   model.update();
@@ -105,8 +104,8 @@ export async function createScene(
     tone: tone.aces,
     settings: { exposure: 0.6, vignette: 0.25, dither: 0 },
   });
-  const drawn = [scene.add(model.drawing)];
-  await pipelines.compile([scene, smoke, air, picture]);
+  scene.add(model.drawing);
+  await root.compile();
 
   // Half steps, so a frame at 120 Hz records one half of a smoke step and one at 60 Hz both. A
   // frame that misses the display records no catch-up on top of its own half
@@ -178,14 +177,10 @@ export async function createScene(
         }
         pass.end();
       }
-      screen.fit();
       view.update(frame.dt);
-      scene.record(frame, drawn);
+      scene.record(frame);
       air.record(frame);
       picture.record(frame, surface.view(frame));
-    },
-    destroy() {
-      for (const made of [screen, light, model, smoke, air]) made.destroy();
     },
   };
 }

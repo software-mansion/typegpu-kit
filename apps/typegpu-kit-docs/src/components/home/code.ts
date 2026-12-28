@@ -51,7 +51,7 @@ const SAYS: readonly Omit<Block, 'code'>[] = [
     part: 'birds',
     module: 'kit.table',
     says: 'the birds, a row each',
-    tells: "Each block holds one bird's nine words for position, heading and force.",
+    tells: "Each block holds one bird's position, velocity and force.",
   },
   {
     part: 'grid',

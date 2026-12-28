@@ -55,6 +55,5 @@ export function createHeights(root: TgpuRoot, relief: Relief) {
     },
 
     capture: (frame: Frame) => reader.capture(frame),
-    destroy: () => reader.destroy(),
   };
 }

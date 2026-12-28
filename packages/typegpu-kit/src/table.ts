@@ -7,14 +7,14 @@
  * of the definition; each table's `gpu` members carry its own
  * @binds 1 storage: a field, per part, host or device, such as `Boid.position(i)`; `row(i)` binds
  * both parts
- * @binds 1 storage, 1 uniform: `alive(i)`, the live bits and the span; `span()` and `slotOf(id)`
- * bind only the uniform
+ * @binds 1 storage, 1 uniform: `alive(i)`, the live bits and the span; `span()` binds only the
+ * uniform
  * @owns 3 or 4 buffers: the host and device rows, the live bits and the span; a part without fields
- * has no buffer. With `history`, a part's buffer holds last frame's rows after its own, and 2 more
- * per part hold the uploads and a copy on the way
- * @records `flush()` once a frame, before submit: it uploads the frame's changes with
- * `queue.writeBuffer`, which land before every later submit. With `history`, `flush(frame)` also
- * records copies that keep last frame's rows, before the passes that read the table.
+ * has no buffer. With `history`, a part's buffer holds last frame's rows after its own, and 1 more
+ * carries the device rows there
+ * @records nothing without `history`: a dispatch over `live()` uploads the frame's changes, as does
+ * each submit of a loop made from the same scope, or `flush()`. With `history`, `flush(frame)` once a frame, before
+ * the passes that read the table, records the copies of the device rows.
  */
 
 import {
@@ -31,7 +31,8 @@ import {
   type TgpuSlot,
   type TgpuUniform,
 } from 'typegpu';
-import { encoderOf, identityOf, onSettle, type Frame, type Outcome } from './frames.ts';
+import { encoderOf, identityOf, type Frame } from './frames.ts';
+import { join } from './scope.ts';
 import {
   byteViews,
   componentsOf,
@@ -46,6 +47,7 @@ import {
 import { temporal } from './history.ts';
 import { byStage, unfilled, type Inject } from './inject.ts';
 import { named } from './named.ts';
+import type { Slots } from './rows.ts';
 
 export type Props = Record<string, d.AnyWgslData>;
 export type RowArray<P extends Props> = d.WgslArray<d.WgslStruct<P>>;
@@ -61,14 +63,21 @@ export type RowId<T extends AnyTableDef = AnyTableDef> = number & { readonly [ro
 const MAX_CAPACITY = 2 ** 20;
 /** Marks every device field of a row as written. */
 const ALL = 0xffffffff;
-/** Host uploads bridge gaps of fewer clean rows than this. */
-const HOST_GAP = 16;
-/** A new row waits for its first flush: `FRESH`, or for the frame that recorded it: `HELD`. */
-const FRESH = 1;
-const HELD = 2;
+/** Bytes of clean rows a host upload bridges, about what one more `writeBuffer` call costs. */
+const HOST_GAP = 4096;
+/** With `history`, a new row starts where it is until a frame that shows it submits. */
+const ADDED = 1;
+const FLUSHED = 2;
 
-/** Shaders need the span and bitmask to extract a slot from an id. */
-const Index = d.struct({ span: d.u32, mask: d.u32 }).$name('index');
+/** Tells a definition's shaders which slots of a table hold rows. */
+interface Population {
+  readonly alive: (i: number) => boolean;
+  readonly span: () => number;
+  /** Masks a row id to its slot. */
+  readonly mask: number;
+}
+
+const slotBitsOf = (capacity: number) => Math.max(1, 32 - Math.clz32(capacity - 1));
 
 declare const schemaOf: unique symbol;
 /**
@@ -94,12 +103,11 @@ interface Parts<N extends string, H extends Props, D extends Props> {
   readonly device: d.WgslStruct<D> | undefined;
   /** Describes the whole row that `row(i)` returns. */
   readonly row: d.WgslStruct<H & D>;
-  readonly live: TgpuAccessor<d.WgslArray<d.U32>>;
-  readonly index: TgpuAccessor<typeof Index>;
-  readonly predicate: TgpuSlot<Live['alive'] | null>;
+  readonly population: TgpuSlot<Population>;
   /** Offsets slots to last frame's rows: `capacity` in code compiled with `previously`, else 0. */
   readonly back: TgpuAccessor<d.U32>;
   readonly writers: Readonly<Record<string, Writer>>;
+  readonly defaults: Readonly<Record<string, unknown>>;
   /** Counts the tables created from the definition, so each starts its generations elsewhere. */
   tables: number;
 }
@@ -151,6 +159,12 @@ type GpuMembers<T extends AnyTableDef> = Omit<
 /** Gives the whole row type as read by shaders, for helpers that take a row value. */
 export type RowOf<T extends AnyTableDef> = d.InferGPU<d.WgslStruct<HostOf<T> & DeviceOf<T>>>;
 
+function checkCapacity(capacity: number) {
+  if (!Number.isInteger(capacity) || capacity < 1 || capacity > MAX_CAPACITY) {
+    throw new RangeError(`A table's capacity must be an integer in [1, 2^20], got ${capacity}.`);
+  }
+}
+
 /**
  * Creates an array schema for host or device rows, for a buffer or history you manage. Throws if
  * capacity is not an integer in [1, 2^20] or the selected part has no fields.
@@ -165,9 +179,7 @@ export function rows<T extends AnyTableDef, P extends 'host' | 'device'>(
   part: P,
   capacity: number,
 ): RowArray<P extends 'host' ? HostOf<T> : DeviceOf<T>> {
-  if (!Number.isInteger(capacity) || capacity < 1 || capacity > MAX_CAPACITY) {
-    throw new RangeError(`A table's capacity must be an integer in [1, 2^20], got ${capacity}.`);
-  }
+  checkCapacity(capacity);
   const schema = def['~parts'][part];
   if (!schema) throw new Error(`The table '${def['~parts'].name}' has no ${part} part.`);
   return d.arrayOf(schema, capacity);
@@ -200,14 +212,18 @@ const RESERVED = new Set<string>([
  * definition itself brands row ids, as `RowId<typeof Enemy>`.
  *
  * @param name a label for ids and WGSL
- * @param parts the `host` fields the CPU writes and the `device` fields the GPU writes
+ * @param parts the `host` fields the CPU writes, the `device` fields the GPU writes, and the
+ * `defaults` a row starts with in every table made from it, over zero
  * @returns a definition whose getters shaders read and that `table.create` allocates
  */
 export function define<
   const N extends string,
   H extends Props & Unreserved = {},
   D extends Props & Unreserved & NotIn<H> = {},
->(name: N, parts: { host?: H; device?: D }): TableDef<N, H, D> {
+>(
+  name: N,
+  parts: { host?: H; device?: D; defaults?: Defaults<NoInfer<H & D>> },
+): TableDef<N, H, D> {
   const hostFields: Props = parts.host ?? {};
   const deviceFields: Props = parts.device ?? {};
   const hostKeys = Object.keys(hostFields);
@@ -241,9 +257,17 @@ export function define<
   const device = tgpu
     .accessor(d.arrayOf(deviceStruct ?? d.u32), deviceStruct ? empty('device') : undefined)
     .$name(`${name}_device`) as unknown as TgpuAccessor<RowArray<D>>;
-  const live = tgpu.accessor(d.arrayOf(d.u32), empty('live')).$name(`${name}_live`);
-  const index = tgpu.accessor(Index, empty('index')).$name(`${name}_index`);
-  const predicate = tgpu.slot<Live['alive'] | null>(null);
+  const missing = tgpu.comptime(empty('live'));
+  const population = tgpu.slot<Population>({
+    alive: (_i) => {
+      'use gpu';
+      return missing();
+    },
+    span: missing,
+    get mask() {
+      return missing();
+    },
+  });
   const back = tgpu.accessor(d.u32, 0).$name(`${name}_back`);
 
   // Building getters by key loses H and D, so restore the declared types with casts
@@ -255,14 +279,20 @@ export function define<
     fields[key] = named(`${name}_${key}`, getter(device as never, back, key));
   }
 
-  const whole = d.struct({ ...hostFields, ...deviceFields }).$name(`${name}Row`);
+  // A table of one part already has its row's struct
+  const only = deviceStruct ? (hostStruct ? undefined : device) : host;
+  const whole = only
+    ? (hostStruct ?? deviceStruct)!
+    : d.struct({ ...hostFields, ...deviceFields }).$name(`${name}Row`);
+  const onlyRows = only as unknown as TgpuAccessor<RowArray<Props>>;
   const hostRows = host as unknown as TgpuAccessor<RowArray<Props>>;
   const deviceRows = device as unknown as TgpuAccessor<RowArray<Props>>;
 
   const row = (i: number) => {
     'use gpu';
-    const result = whole() as Record<string, unknown>;
     const at = d.u32(i) + back.$;
+    if (only !== undefined) return std.copy(onlyRows.$[at]);
+    const result = whole() as Record<string, unknown>;
     for (const key of tgpu.unroll(hostKeys)) result[key] = std.copy(hostRows.$[at][key]);
     for (const key of tgpu.unroll(deviceKeys)) result[key] = std.copy(deviceRows.$[at][key]);
 
@@ -277,18 +307,17 @@ export function define<
 
     alive: named(`${name}_alive`, (i: number) => {
       'use gpu';
-      if (predicate.$ !== null) return i < index.$.span && predicate.$(i);
-      return i < index.$.span && ((live.$[i >>> 5] >>> (i & 31)) & 1) === 1;
+      return population.$.alive(i);
     }),
 
     span: named(`${name}_span`, () => {
       'use gpu';
-      return index.$.span;
+      return population.$.span();
     }),
 
     slotOf: named(`${name}_slotOf`, (id: number) => {
       'use gpu';
-      return id & index.$.mask;
+      return id & population.$.mask;
     }),
 
     '~parts': {
@@ -296,11 +325,10 @@ export function define<
       host: hostStruct as d.WgslStruct<H> | undefined,
       device: deviceStruct as d.WgslStruct<D> | undefined,
       row: whole as unknown as d.WgslStruct<H & D>,
-      live,
-      index,
-      predicate,
+      population,
       back,
       writers,
+      defaults: parts.defaults ?? {},
       tables: 0,
     },
   };
@@ -318,6 +346,8 @@ type Vec4 = d.Vec4f | d.Vec4i | d.Vec4u;
 export type FieldInput<T> = T extends Vec2 | Vec3 | Vec4
   ? d.InferInput<T> | ArrayLike<number>
   : d.InferInput<T>;
+
+type Defaults<P extends Props> = { readonly [K in keyof P]?: FieldInput<P[K]> };
 
 type Schemas<T extends AnyTableDef> = HostOf<T> & DeviceOf<T>;
 
@@ -368,6 +398,10 @@ export type HostField<T, D extends AnyTableDef> = FieldWrite<T, D> &
  */
 export type DeviceField<T, D extends AnyTableDef> = FieldWrite<T, D> & FieldSet<T, D>;
 
+/**
+ * Gives a handle per field, such as `rows.fields.position`: `write` takes a whole value, `set` its
+ * components, and `get` reads a host field.
+ */
 export type Fields<T extends AnyTableDef> = {
   readonly [K in keyof HostOf<T>]: HostField<HostOf<T>[K], T>;
 } & { readonly [K in keyof DeviceOf<T>]: DeviceField<DeviceOf<T>[K], T> };
@@ -376,50 +410,29 @@ export interface Options<T extends AnyTableDef> {
   /**
    * Sets the table capacity for its lifetime. Must be an integer in [1, 2^20], with slots from `0`
    * to `capacity - 1`. A row id uses enough bits for the slot and the rest for its generation. The
-   * generation has 29 bits at 8 rows and 12 bits at 2^20 rows.
+   * generation has 29 bits at 8 rows and 12 bits at 2^20 rows, and it starts over once a slot has
+   * been reused that often, about 4,000 times at 2^20 rows. An id held for longer may then name
+   * another row.
    */
   readonly capacity: number;
   /**
-   * Sets values for fields omitted by `add`. Without defaults, every field starts at zero. Default
-   * none.
+   * Sets values for fields omitted by `add`, over the definition's own `defaults`. Fields in
+   * neither start at zero. Default none.
    */
   readonly defaults?: Values<T>;
   /**
    * Keeps last frame's rows, which code compiled with `history.previously` reads, such as a
    * drawing's motion. `create` then returns a `HistoryTable`, whose `flush` takes the frame or its
-   * encoder: it copies the rows before the frame's changes, so a row added this frame starts where
-   * it is. Default false.
+   * encoder. A row added this frame starts where it is, and so does a device field the CPU writes.
+   * Default false.
    */
   readonly history?: boolean;
-}
-
-/**
- * Provides the capacity and live test for a module that runs over table slots. Spread it into that
- * module's options.
- */
-export interface Live<S extends number | (() => number) = number | (() => number)> {
-  /** Limits the number of source slots. Required without a list. Default the list capacity. */
-  readonly capacity: number;
   /**
-   * Tests whether a slot is live. Required without a list. Default all listed slots are live.
-   * @gpu
+   * With `'manual'`, only `flush` uploads what the CPU writes, such as to hold writes back from the
+   * frame being recorded. Default when a dispatch or a draw visits the rows, and at each submit of
+   * a loop made from the same scope.
    */
-  readonly alive: (i: number) => boolean;
-  /**
-   * Bounds the slots to visit. A getter supplies the current bound. Default the capacity.
-   * @cpu
-   */
-  readonly span?: S;
-}
-
-/** Visits source slots in dense order until the next publication. */
-export interface List {
-  /** Limits the number of entries. Source slots can be higher. */
-  readonly capacity: number;
-  /** Returns the current length in a shader. */
-  readonly count: () => number;
-  /** Maps an index below the current length to a source slot in a shader. */
-  readonly slot: (i: number) => number;
+  readonly upload?: 'manual';
 }
 
 /** Reads a population without taking ownership of its buffers. */
@@ -437,10 +450,10 @@ export interface Rows<T extends AnyTableDef = AnyTableDef> {
    */
   inject(): Inject;
   /**
-   * Returns the capacity and live test for live lists, a grid, a picker or state machines. Use
-   * `lists.create(root, { ...coins.live(), draws })`.
+   * Returns the live rows, for `rows.each`, lists, a grid or a picker. Reading a table through them
+   * uploads its changes, unless it keeps history.
    */
-  live(): Live<() => number>;
+  live(): Slots;
 }
 
 export interface Table<T extends AnyTableDef> extends Rows<T>, Disposable {
@@ -460,8 +473,8 @@ export interface Table<T extends AnyTableDef> extends Rows<T>, Disposable {
     readonly host: (TgpuBuffer<RowArray<HostOf<T>>> & StorageFlag) | undefined;
     readonly device: (TgpuBuffer<RowArray<DeviceOf<T>>> & StorageFlag) | undefined;
     readonly live: TgpuBuffer<d.WgslArray<d.U32>> & StorageFlag;
-    /** Holds the span and bitmask that shaders use to extract slots from ids. */
-    readonly index: TgpuUniform<typeof Index>;
+    /** Holds the highest live slot plus one. */
+    readonly span: TgpuUniform<d.U32>;
   };
   /**
    * Adds a row in the lowest free slot. Uses defaults for omitted fields. Throws when the table is
@@ -484,9 +497,10 @@ export interface Table<T extends AnyTableDef> extends Rows<T>, Disposable {
    */
   idAt(slot: number): RowId<T>;
   /**
-   * Uploads changes since the last flush with `queue.writeBuffer`. Writes reach the queue before
-   * the next submit. Call once per frame before passes that read the table. A `HistoryTable` takes
-   * the frame or its encoder and throws without one.
+   * Uploads changes since the last flush with `queue.writeBuffer`, which land before the next
+   * submit. A dispatch over `live()` does this too, and so does a loop made from the table's scope,
+   * so call it only for a table on a plain root that no dispatch visits before the submit. A
+   * `HistoryTable` takes the frame or its encoder and throws without one.
    */
   flush(target?: Frame | TgpuCommandEncoder): void;
   /** Destroys the storage buffers. */
@@ -501,83 +515,67 @@ type BorrowedPart<
   ? { readonly [Key in K]?: undefined }
   : { readonly [Key in K]: NonNullable<Table<T>['buffers'][Key]> };
 
-type ViewBuffers<T extends AnyTableDef> =
-  | Table<T>['buffers']
-  | (BorrowedPart<T, 'host', HostOf<T>> &
-      BorrowedPart<T, 'device', DeviceOf<T>> & {
-        readonly capacity?: number;
-        readonly alive?: Live['alive'];
-        readonly span?: Live<() => number>['span'];
-      });
+type ViewBuffers<T extends AnyTableDef> = BorrowedPart<T, 'host', HostOf<T>> &
+  BorrowedPart<T, 'device', DeviceOf<T>> & {
+    /**
+     * Tells which slots hold rows, such as another table's `live()`. Default every slot of the
+     * buffers does.
+     */
+    readonly live?: Slots;
+  };
 
 /**
- * Borrows table buffers or the parts made with `rows`. Standalone parts default to all slots live.
+ * Reads buffers you own, made with `rows`, as rows of a definition.
  *
  * @param def the table definition that describes each row
- * @param buffers the host and device storage and optional live slot information
+ * @param buffers the host and device storage, and which slots hold rows
  * @returns rows that read the supplied buffers
  */
 export function view<T extends AnyTableDef>(def: T, buffers: ViewBuffers<NoInfer<T>>): Rows<T> {
-  const capacity =
-    buffers.capacity ??
-    buffers.host?.dataType.elementCount ??
-    buffers.device?.dataType.elementCount;
-  if (
-    !capacity ||
-    !Number.isInteger(capacity) ||
-    capacity < 1 ||
-    capacity > MAX_CAPACITY ||
-    ('live' in buffers && buffers.live.dataType.elementCount < Math.ceil(capacity / 32))
-  ) {
-    throw new RangeError('A table view needs a valid capacity and enough live bits.');
-  }
+  const held = Math.min(
+    ...[buffers.host, buffers.device].map((buffer) => buffer?.dataType.elementCount ?? Infinity),
+  );
+  const live = buffers.live ?? { capacity: held };
+  const { capacity } = live;
   for (const key of ['host', 'device'] as const) {
-    const schema = def['~parts'][key];
-    const buffer = buffers[key];
-    if (
-      schema !== buffer?.dataType.elementType ||
-      (buffer && buffer.dataType.elementCount < capacity)
-    ) {
+    if (def['~parts'][key] !== buffers[key]?.dataType.elementType || held < capacity) {
       throw new Error(
         `The ${key} buffer must match the table definition and hold ${capacity} rows.`,
       );
     }
   }
-  return bindRows(def, buffers, capacity, 'span' in buffers ? buffers.span : undefined, false);
+  const whole = () => {
+    'use gpu';
+    return d.u32(capacity);
+  };
+  const { count: span = whole } = live;
+  const below = (i: number) => {
+    'use gpu';
+    return i < span();
+  };
+  const { alive = below } = live;
+  return bindRows(def, buffers.host, buffers.device, { alive, span }, () => live, capacity);
 }
-
-const allSlots = (_i: number) => {
-  'use gpu';
-  return true;
-};
 
 function bindRows<T extends AnyTableDef>(
   def: T,
-  buffers: ViewBuffers<T>,
+  host: Table<T>['buffers']['host'],
+  device: Table<T>['buffers']['device'],
+  test: Pick<Population, 'alive' | 'span'>,
+  live: () => Slots,
   capacity: number,
-  span: Live<() => number>['span'],
-  history: boolean,
+  history = false,
 ): Rows<T> {
-  const parts = def['~parts'];
-  const name = parts.name;
-  const liveRows = 'live' in buffers ? buffers.live.as('readonly') : undefined;
-  const index =
-    'index' in buffers
-      ? buffers.index
-      : Index({ span: capacity, mask: 2 ** Math.max(1, Math.ceil(Math.log2(capacity))) - 1 });
-  const alive = 'alive' in buffers && buffers.alive ? buffers.alive : allSlots;
-  const hostRows = buffers.host?.as('readonly');
-  const deviceRows = buffers.device && byStage(buffers.device);
-  const back = temporal(0, capacity);
+  const { name, writers, back, population } = def['~parts'];
+  const hostRows = host?.as('readonly');
+  const deviceRows = device && byStage(device);
+  const people: Population = { ...test, mask: 2 ** slotBitsOf(capacity) - 1 };
 
   const fill: Inject = (cfg) => {
-    const indexed = cfg.with(parts.index, index);
-    const counted = liveRows
-      ? indexed.with(parts.live, liveRows)
-      : indexed.with(parts.predicate, alive);
-    const result = history ? counted.with(parts.back, back) : counted;
-    const withHost = hostRows ? result.with(def.host, hostRows) : result;
-    return deviceRows ? withHost.with(def.device, deviceRows) : withHost;
+    let filled = cfg.with(population, people);
+    if (history) filled = filled.with(back, temporal(0, capacity));
+    if (hostRows) filled = filled.with(def.host, hostRows);
+    return deviceRows ? filled.with(def.device, deviceRows) : filled;
   };
   // Accessors filled with the same values as the definition's, so a pipeline that reads both
   // binds each buffer once
@@ -586,22 +584,18 @@ function bindRows<T extends AnyTableDef>(
     host: tgpu.accessor(def.host.schema, hostRows).$name(`${name}_host`),
     device: tgpu.accessor(def.device.schema, deviceRows).$name(`${name}_device`),
   };
-  for (const key of [...Object.keys(parts.writers), 'row', 'alive', 'span', 'slotOf']) {
+  for (const key of [...Object.keys(writers), 'row', 'alive', 'span', 'slotOf']) {
     gpu[key] = members[key].pipe(fill);
   }
-  const bound = gpu as GpuMembers<T>;
-  const live: Live<() => number> = { capacity, alive: bound.alive, ...(span && { span }) };
-
-  return { capacity, gpu: bound, inject: () => fill, live: () => live };
+  return { capacity, gpu: gpu as GpuMembers<T>, inject: () => fill, live };
 }
 
 /** A table created with `history`, which keeps last frame's rows. */
 export interface HistoryTable<T extends AnyTableDef> extends Omit<Table<T>, 'flush'> {
   /**
-   * Uploads changes since the last flush and records into `target`, a frame or an encoder, the
-   * copies that keep last frame's rows. Call once per frame before passes that read the table. A
-   * frame that throws leaves its copies to the next flush; an encoder can't, so a dropped one
-   * loses them.
+   * Uploads changes since the last flush, with the rows they replace, and records into `target`, a
+   * frame or an encoder, a copy of the device rows. Call once per frame before passes that read the
+   * table.
    */
   flush(target: Frame | TgpuCommandEncoder): void;
 }
@@ -614,23 +608,6 @@ interface Part {
   readonly cpu: ArrayBuffer;
   readonly views: ByteViews;
   readonly template: Uint8Array<ArrayBuffer>;
-  /** Holds last frame's rows and the frame's uploads, with `history`. */
-  readonly kept: Kept | undefined;
-}
-
-interface Kept {
-  readonly staged: TgpuBuffer<d.WgslArray> & StorageFlag;
-  /** Carries the rows to last frame's, since WebGPU copies within a buffer only through another. */
-  readonly scratch: TgpuBuffer<d.WgslArray> & StorageFlag;
-  readonly stagedGpu: GPUBuffer;
-  readonly scratchGpu: GPUBuffer;
-  /**
-   * Byte ranges uploaded since the last submitted flush, as start and end pairs, to copy into the
-   * current rows. Those before `recorded` are recorded into an encoder that has not submitted.
-   */
-  ranges: Uint32Array;
-  count: number;
-  recorded: number;
 }
 
 interface FieldInfo {
@@ -667,48 +644,31 @@ export function create<T extends AnyTableDef>(
   options: Options<T>,
 ): Table<T> {
   const { capacity, history = false } = options;
-  if (!Number.isInteger(capacity) || capacity < 1 || capacity > MAX_CAPACITY) {
-    throw new RangeError(`A table's capacity must be an integer in [1, 2^20], got ${capacity}.`);
-  }
+  checkCapacity(capacity);
 
-  const slotBits = Math.max(1, 32 - Math.clz32(capacity - 1));
+  const slotBits = slotBitsOf(capacity);
   const slotMask = (1 << slotBits) - 1;
   const lastGeneration = -1 >>> slotBits;
 
   const parts = def['~parts'];
   const { name } = parts;
-  const defaults = (options.defaults ?? {}) as Record<string, unknown>;
+  const defaults: Record<string, unknown> = { ...parts.defaults, ...options.defaults };
+  const { queue } = root.device;
 
+  // With `history`, last frame's rows follow the current ones in the same buffer
+  const kept = history ? capacity * 2 : capacity;
+  const storage = (struct: d.WgslStruct<Props>, label: string, length: number) =>
+    root
+      // Cast the generic struct so TypeGPU can check its storage usage
+      .createBuffer(d.arrayOf(struct as unknown as d.WgslStruct<{ x: d.U32 }>, length))
+      .$usage('storage')
+      .$name(label) as unknown as Part['buffer'];
   const makePart = (struct: d.WgslStruct<Props> | undefined, label: string): Part | undefined => {
     if (!struct) return undefined;
-
-    // Cast the generic struct so TypeGPU can check its storage usage
-    const make = (called: string, length: number) =>
-      root
-        .createBuffer(d.arrayOf(struct as unknown as d.WgslStruct<{ x: d.U32 }>, length))
-        .$usage('storage')
-        .$name(called) as unknown as Part['buffer'];
-    // With `history`, last frame's rows follow the current ones in the same buffer
-    const buffer = make(label, history ? capacity * 2 : capacity);
-
     const stride = d.sizeOf(struct);
-    const cpu = new ArrayBuffer(stride * capacity);
-
-    let kept: Kept | undefined;
-    if (history) {
-      const staged = make(`${label}_staged`, capacity);
-      const scratch = make(`${label}_scratch`, capacity);
-      kept = {
-        staged,
-        scratch,
-        stagedGpu: root.unwrap(staged),
-        scratchGpu: root.unwrap(scratch),
-        ranges: new Uint32Array(64),
-        count: 0,
-        recorded: 0,
-      };
-    }
-
+    const cpu = new ArrayBuffer(stride * kept);
+    const buffer = storage(struct, label, kept);
+    const template = new Uint8Array(stride);
     return {
       struct,
       stride,
@@ -716,13 +676,15 @@ export function create<T extends AnyTableDef>(
       gpu: root.unwrap(buffer),
       cpu,
       views: byteViews(cpu),
-      template: new Uint8Array(stride),
-      kept,
+      template,
     };
   };
 
   const host = makePart(parts.host, `${name}_host`);
   const device = makePart(parts.device, `${name}_device`);
+  // WebGPU copies within a buffer only through another
+  const scratch =
+    history && device ? storage(device.struct, `${name}_scratch`, capacity) : undefined;
 
   const words = Math.ceil(capacity / 32);
   const liveBits = new Uint32Array(words);
@@ -739,33 +701,38 @@ export function create<T extends AnyTableDef>(
     .$usage('storage')
     .$name(`${name}_live`);
   const liveGpu = root.unwrap(liveBuffer);
-
-  const indexUniform = root
-    .createUniform(Index, { span: 0, mask: slotMask })
-    .$name(`${name}_index`);
-  const indexGpu = root.unwrap(indexUniform.buffer);
+  const spanUniform = root.createUniform(d.u32).$name(`${name}_span`);
+  const spanGpu = root.unwrap(spanUniform.buffer);
   const spanValue = new Uint32Array(1);
 
   let count = 0;
   let high = 0;
 
   const destroy = () => {
-    for (const part of [host, device]) {
-      part?.buffer.destroy();
-      part?.kept?.staged.destroy();
-      part?.kept?.scratch.destroy();
-    }
-    liveBuffer.destroy();
+    leave();
+    for (const buffer of [host?.buffer, device?.buffer, scratch, liveBuffer]) buffer?.destroy();
   };
 
   // Host rows written since the last flush. Clean host rows match the GPU, so a flush uploads
-  // runs that bridge gaps under `HOST_GAP` rows, bounding the number of `writeBuffer` calls
-  const hostDirty = new Uint8Array(host ? capacity : 0);
-  const hostSlots = new Uint32Array(host ? capacity : 0);
+  // runs that bridge gaps of clean rows, bounding the number of `writeBuffer` calls
+  const hostGap = host ? Math.ceil(HOST_GAP / host.stride) : 0;
+  const hostDirty = new Uint8Array(host ? kept : 0);
+  const hostSlots = new Uint32Array(host ? kept : 0);
   let hostCount = 0;
   let liveLow = words;
   let liveHigh = -1;
-  let spanDirty = true;
+  let spanDirty = false;
+
+  // With `history`, the CPU writes last frame's host rows too, at `capacity` and above: `sent`
+  // holds what the last flush uploaded, and the rows it moved reach last frame's at the next frame's flush
+  const sent = new Uint8Array(history && host ? capacity * host.stride : 0);
+  const moved = new Uint32Array(history && host ? capacity : 0);
+  const isMoved = new Uint8Array(moved.length);
+  const fresh = new Uint8Array(moved.length);
+  let movedCount = 0;
+  // The frame that last kept history, and how many of its device rows it copied
+  let keptIn: object | undefined;
+  let copied = 0;
 
   // Each row has one dirty bit per device field, in as many 32-bit words as the fields need. A new
   // row marks every field, so it uploads whole
@@ -777,19 +744,6 @@ export function create<T extends AnyTableDef>(
   // A device field's bytes run to the next field's start, so written fields side by side upload
   // as one run across their padding. The last field runs to the end of the row
   const bounds = new Uint32Array(deviceFields + 1);
-  // With `history`, rows added since the last flush start last frame where they are now. Rows a
-  // flush recorded are held until its encoder submits, so a frame that throws leaves them to the
-  // next
-  const fresh = new Uint32Array(history ? capacity : 0);
-  const held = new Uint32Array(history ? capacity : 0);
-  const listed = new Uint8Array(history ? capacity : 0);
-  let freshCount = 0;
-  let heldCount = 0;
-  // Host rows change only through uploads, so last frame's copy is needed only after one
-  let hostMoved = false;
-  let hostRecorded = false;
-  // The frame whose flush recorded copies, until it finishes
-  let recording: object | undefined;
   const dirtySlots = new Uint32Array(device ? capacity : 0);
   let dirtyCount = 0;
 
@@ -849,11 +803,11 @@ export function create<T extends AnyTableDef>(
     hostSlots[hostCount++] = slot;
   };
 
-  /** The nearest written host row within `HOST_GAP` rows past `slot` in direction `step`, or -1. */
+  /** The nearest written host row within `hostGap` rows past `slot` in direction `step`, or -1. */
   const nearHost = (slot: number, step: 1 | -1) => {
-    for (let k = 1; k <= HOST_GAP; k++) {
+    for (let k = 1; k <= hostGap; k++) {
       const next = slot + k * step;
-      if (next < 0 || next >= capacity) return -1;
+      if (next < 0 || next >= kept) return -1;
       if (hostDirty[next] !== 0) return next;
     }
     return -1;
@@ -870,6 +824,10 @@ export function create<T extends AnyTableDef>(
     if (isClean(slot)) dirtySlots[dirtyCount++] = slot;
     dirty[slot * maskWords + word] |= bit;
   };
+
+  /** Uploads `[start, end)` of a part's CPU copy. */
+  const upload = (part: Part, start: number, end: number) =>
+    queue.writeBuffer(part.gpu, start, part.cpu, start, end - start);
 
   // The upload being gathered. A run that starts where it ends joins it, so an upload never
   // rewrites a field that a kernel owns
@@ -955,102 +913,101 @@ export function create<T extends AnyTableDef>(
     }
   };
 
-  /** Uploads `[start, end)` of a part's CPU copy, through its staging buffer with `history`. */
-  const upload = (part: Part, start: number, end: number) => {
-    const { kept } = part;
-    queue.writeBuffer(kept ? kept.stagedGpu : part.gpu, start, part.cpu, start, end - start);
-    if (!kept) return;
-    if (kept.count * 2 === kept.ranges.length) {
-      const grown = new Uint32Array(kept.ranges.length * 2);
-      grown.set(kept.ranges);
-      kept.ranges = grown;
-    }
-    kept.ranges[kept.count * 2] = start;
-    kept.ranges[kept.count * 2 + 1] = end;
-    kept.count += 1;
-  };
-
-  const kept = [host, device].filter(
-    (part): part is Part & { kept: Kept } => part?.kept !== undefined,
-  );
-  const list = (slot: number) => {
-    if ((listed[slot] & FRESH) !== 0) return;
-    listed[slot] |= FRESH;
-    fresh[freshCount++] = slot;
-  };
-
-  /** Settles the copies a flush recorded, once their encoder submits or at once for an encoder. */
-  const sent = (outcome: Outcome = 'submitted') => {
-    if (outcome === 'discarded') return;
-    for (const part of kept) part.kept.count = part.kept.recorded = 0;
-    for (let i = 0; i < heldCount; i++) listed[held[i]] &= ~HELD;
-    heldCount = 0;
-  };
-
-  /** Starts the next frame's copy of last frame's rows, once the frame that flushed finishes. */
-  const finished = () => {
-    hostMoved = hostRecorded;
-    hostRecorded = false;
-    recording = undefined;
-  };
-
-  /** Lists again the uploads and new rows of a frame that never finished. */
-  const unfinished = () => {
-    for (const part of kept) part.kept.recorded = 0;
-    for (let i = 0; i < heldCount; i++) {
-      listed[held[i]] &= ~HELD;
-      list(held[i]);
-    }
-    heldCount = 0;
-    // An early submit may have sent its host uploads
-    hostMoved ||= hostRecorded;
-    hostRecorded = false;
-    recording = undefined;
-  };
-
-  /**
-   * Copies the current rows to last frame's, unless this frame did already, then the uploads not
-   * yet recorded to the current rows, and new rows to both. Host rows that nothing uploaded last
-   * frame already match.
-   */
-  const keep = (raw: GPUCommandEncoder, again: boolean) => {
-    if (host?.kept && host.kept.count > 0) hostRecorded = true;
-    for (const part of kept) {
-      const { stagedGpu, scratchGpu, ranges } = part.kept;
-      const back = capacity * part.stride;
-      const span = high * part.stride;
-      if (!again && span > 0 && (part === device || hostMoved)) {
-        raw.copyBufferToBuffer(part.gpu, 0, scratchGpu, 0, span);
-        raw.copyBufferToBuffer(scratchGpu, 0, part.gpu, back, span);
+  /** Writes last frame's host rows, from what the last frame uploaded. */
+  const keepHost = ({ views: { bytes }, stride }: Part, starts: boolean) => {
+    if (starts) {
+      for (let k = 0; k < movedCount; k++) {
+        const slot = moved[k];
+        const at = slot * stride;
+        bytes.set(sent.subarray(at, at + stride), (capacity + slot) * stride);
+        markHost(capacity + slot);
+        isMoved[slot] = 0;
+        if (fresh[slot] === FLUSHED) fresh[slot] = 0;
       }
-      for (let i = part.kept.recorded; i < part.kept.count; i++) {
-        const start = ranges[i * 2];
-        const end = ranges[i * 2 + 1];
-        raw.copyBufferToBuffer(stagedGpu, start, part.gpu, start, end - start);
+      movedCount = 0;
+    }
+    for (let k = 0, written = hostCount; k < written; k++) {
+      const slot = hostSlots[k];
+      if (slot >= capacity) continue;
+      const at = slot * stride;
+      const row = bytes.subarray(at, at + stride);
+      sent.set(row, at);
+      if (fresh[slot] !== 0) {
+        fresh[slot] = FLUSHED;
+        bytes.set(row, (capacity + slot) * stride);
+        markHost(capacity + slot);
       }
-      part.kept.recorded = part.kept.count;
+      if (isMoved[slot] === 0) moved[movedCount++] = slot;
+      isMoved[slot] = 1;
+    }
+  };
 
-      // Copy runs of new rows that sit side by side as one
-      for (let i = 0; i < freshCount;) {
-        const first = fresh[i];
-        let last = first;
-        while (++i < freshCount && fresh[i] === last + 1) last++;
-        const start = first * part.stride;
-        raw.copyBufferToBuffer(
-          stagedGpu,
-          start,
-          part.gpu,
-          back + start,
-          (last + 1) * part.stride - start,
+  /** Copies the device rows this frame has not copied yet to last frame's, before kernels move them. */
+  const keepDevice = (part: Part, carrier: Part['buffer'], encoder: GPUCommandEncoder) => {
+    if (copied >= high) return;
+    const through = root.unwrap(carrier);
+    const from = copied * part.stride;
+    const size = high * part.stride - from;
+    encoder.copyBufferToBuffer(part.gpu, from, through, from, size);
+    encoder.copyBufferToBuffer(through, from, part.gpu, capacity * part.stride + from, size);
+    copied = high;
+  };
+
+  const flush = (target?: Frame | TgpuCommandEncoder) => {
+    if (history) {
+      if (!target) {
+        throw new Error(
+          `The table '${name}' keeps history and needs the frame when you flush it. Call \`flush(frame)\`.`,
         );
       }
+      const starts = keptIn !== identityOf(target);
+      keptIn = identityOf(target);
+      if (starts) copied = 0;
+      if (host) keepHost(host, starts);
+      if (device && scratch) keepDevice(device, scratch, root.unwrap(encoderOf(target)));
     }
-    for (let i = 0; i < freshCount; i++) {
-      const slot = fresh[i];
-      if ((listed[slot] & HELD) === 0) held[heldCount++] = slot;
-      listed[slot] = HELD;
+
+    if (host) {
+      for (let i = 0; i < hostCount; i++) {
+        let first = hostSlots[i];
+        if (hostDirty[first] === 0) continue;
+
+        for (let near = nearHost(first, -1); near >= 0; near = nearHost(first, -1)) first = near;
+        let last = first;
+        for (let near = nearHost(last, 1); near >= 0; near = nearHost(last, 1)) last = near;
+
+        hostDirty.fill(0, first, last + 1);
+        upload(host, first * host.stride, (last + 1) * host.stride);
+      }
+      hostCount = 0;
     }
-    freshCount = 0;
+
+    if (device) {
+      for (let i = 0; i < dirtyCount; i++) {
+        let slot = dirtySlots[i];
+        if (isClean(slot)) continue;
+
+        // Walk written rows side by side in order, so their runs that meet upload as one
+        while (slot > 0 && !isClean(slot - 1)) slot--;
+        for (; slot < capacity && !isClean(slot); slot++) runsOf(slot, device.stride);
+      }
+      if (runEnd > runStart) upload(device, runStart, runEnd);
+      runStart = runEnd = 0;
+      dirtyCount = 0;
+    }
+
+    if (liveHigh >= liveLow) {
+      const start = liveLow * 4;
+      queue.writeBuffer(liveGpu, start, liveBits.buffer, start, (liveHigh + 1) * 4 - start);
+      liveLow = words;
+      liveHigh = -1;
+    }
+
+    if (spanDirty) {
+      spanValue[0] = high;
+      queue.writeBuffer(spanGpu, 0, spanValue);
+      spanDirty = false;
+    }
   };
 
   const handles: Record<string, unknown> = {};
@@ -1058,16 +1015,45 @@ export function create<T extends AnyTableDef>(
     handles[key] = fieldHandle(info, slotOfId, markHost, markDevice);
   }
 
-  const queue = root.device.queue;
   const buffers: Table<T>['buffers'] = {
     capacity,
     host: host?.buffer as Table<T>['buffers']['host'],
     device: device?.buffer as Table<T>['buffers']['device'],
     live: liveBuffer,
-    index: indexUniform,
+    span: spanUniform,
   };
-  const population = bindRows(def, buffers, capacity, () => high, history);
-  const table: Table<T> = {
+  const bits = liveBuffer.as('readonly');
+  const test = {
+    alive: (i: number) => {
+      'use gpu';
+      return i < spanUniform.$ && ((bits.$[i >>> 5] >>> (i & 31)) & 1) === 1;
+    },
+    span: () => {
+      'use gpu';
+      return spanUniform.$;
+    },
+  };
+  const population: Rows<T> = bindRows(
+    def,
+    buffers.host,
+    buffers.device,
+    test,
+    () => live,
+    capacity,
+    history,
+  );
+  const pulled = !history && options.upload !== 'manual';
+  const leave = pulled ? join(root, { flush }) : () => {};
+  const live: Slots = {
+    capacity,
+    alive: population.gpu.alive,
+    span() {
+      if (pulled) flush();
+      return spanValue[0];
+    },
+  };
+
+  return {
     get count() {
       return count;
     },
@@ -1092,13 +1078,13 @@ export function create<T extends AnyTableDef>(
       if (host) {
         host.views.bytes.set(host.template, slot * host.stride);
         markHost(slot);
+        if (history) fresh[slot] = ADDED;
       }
 
       if (device) {
         device.views.bytes.set(device.template, slot * device.stride);
         for (let word = 0; word < maskWords; word++) markDevice(slot, word, full[word]);
       }
-      if (history) list(slot);
 
       if (values) {
         try {
@@ -1138,77 +1124,10 @@ export function create<T extends AnyTableDef>(
       return idOf(slot);
     },
 
-    flush(target) {
-      if (history && !target) {
-        throw new Error(
-          `The table '${name}' keeps history and needs the frame when you flush it. Call \`flush(frame)\`.`,
-        );
-      }
-      const frame = target && 'encoder' in target ? target : undefined;
-      const tick = frame && identityOf(frame);
-      if (recording && recording !== tick) unfinished();
-      if (host) {
-        for (let i = 0; i < hostCount; i++) {
-          let first = hostSlots[i];
-          if (hostDirty[first] === 0) continue;
-
-          for (let near = nearHost(first, -1); near >= 0; near = nearHost(first, -1)) first = near;
-          let last = first;
-          for (let near = nearHost(last, 1); near >= 0; near = nearHost(last, 1)) last = near;
-
-          hostDirty.fill(0, first, last + 1);
-          upload(host, first * host.stride, (last + 1) * host.stride);
-        }
-        hostCount = 0;
-      }
-
-      if (device) {
-        for (let i = 0; i < dirtyCount; i++) {
-          let slot = dirtySlots[i];
-          if (isClean(slot)) continue;
-
-          // Walk written rows side by side in order, so their runs that meet upload as one
-          while (slot > 0 && !isClean(slot - 1)) slot--;
-          for (; slot < capacity && !isClean(slot); slot++) runsOf(slot, device.stride);
-        }
-        if (runEnd > runStart) upload(device, runStart, runEnd);
-        runStart = runEnd = 0;
-        dirtyCount = 0;
-      }
-
-      if (liveHigh >= liveLow) {
-        const start = liveLow * 4;
-        queue.writeBuffer(liveGpu, start, liveBits.buffer, start, (liveHigh + 1) * 4 - start);
-        liveLow = words;
-        liveHigh = -1;
-      }
-
-      if (spanDirty) {
-        spanValue[0] = high;
-        queue.writeBuffer(indexGpu, 0, spanValue.buffer, 0, 4);
-        spanDirty = false;
-      }
-
-      if (history && target) {
-        keep(root.unwrap(encoderOf(target)), recording !== undefined);
-        if (!frame) {
-          sent();
-          finished();
-        } else {
-          onSettle(frame, sent);
-          if (!recording) {
-            recording = tick;
-            frame.afterSubmit(finished);
-          }
-        }
-      }
-    },
-
+    flush,
     destroy,
     [Symbol.dispose]: destroy,
   };
-
-  return table;
 }
 
 function fieldHandle(
@@ -1229,52 +1148,23 @@ function fieldHandle(
   const handle: Record<string, unknown> = {
     write(id: number, value: unknown) {
       const slot = slotOfId(id);
-      const offset = slot * stride + info.offset;
-      info.write(views, offset, value);
+      info.write(views, slot * stride + info.offset, value);
       touch(slot);
     },
   };
 
   if (!scalar) return handle;
 
-  // Separate arities avoid allocating an argument array for each set
-  if (components === 1) {
-    handle.set = (id: number, x: number) => {
-      const slot = slotOfId(id);
-      const offset = slot * stride + info.offset;
-      writeScalar(views, scalar, offset, x);
-      touch(slot);
-    };
-  } else if (components === 2) {
-    handle.set = (id: number, x: number, y: number) => {
-      const slot = slotOfId(id);
-      const offset = slot * stride + info.offset;
-      writeScalar(views, scalar, offset, x);
-      writeScalar(views, scalar, offset + 4, y);
-      touch(slot);
-    };
-  } else if (components === 3) {
-    handle.set = (id: number, x: number, y: number, z: number) => {
-      const slot = slotOfId(id);
-      const offset = slot * stride + info.offset;
-      writeScalar(views, scalar, offset, x);
-      writeScalar(views, scalar, offset + 4, y);
-      writeScalar(views, scalar, offset + 8, z);
-
-      touch(slot);
-    };
-  } else {
-    handle.set = (id: number, x: number, y: number, z: number, w: number) => {
-      const slot = slotOfId(id);
-      const offset = slot * stride + info.offset;
-      writeScalar(views, scalar, offset, x);
-      writeScalar(views, scalar, offset + 4, y);
-      writeScalar(views, scalar, offset + 8, z);
-      writeScalar(views, scalar, offset + 12, w);
-
-      touch(slot);
-    };
-  }
+  // Named components avoid allocating an argument array for each set
+  handle.set = (id: number, x: number, y: number, z: number, w: number) => {
+    const slot = slotOfId(id);
+    const offset = slot * stride + info.offset;
+    writeScalar(views, scalar, offset, x);
+    if (components > 1) writeScalar(views, scalar, offset + 4, y);
+    if (components > 2) writeScalar(views, scalar, offset + 8, z);
+    if (components > 3) writeScalar(views, scalar, offset + 12, w);
+    touch(slot);
+  };
 
   if (info.device) return handle;
 

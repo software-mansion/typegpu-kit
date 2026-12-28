@@ -315,12 +315,5 @@ export function createSlider(root: TgpuRoot, options: { start?: number } = {}) {
       end.write(cap);
       baking.record(pass);
     },
-    initAsync: () => baking.initAsync(),
-    destroy() {
-      texture.destroy();
-      points.buffer.destroy();
-      moved.buffer.destroy();
-      controls.buffer.destroy();
-    },
   };
 }

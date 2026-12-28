@@ -1,4 +1,4 @@
-import { taa, type Frame, type Produces } from '@typegpu/kit';
+import { passes, type Frame, type Produces } from '@typegpu/kit';
 import { memo } from '@typegpu/kit/memo';
 import { common, d, std, tgpu, type TgpuRoot, type TgpuTexture } from 'typegpu';
 
@@ -22,7 +22,7 @@ export function createMotionView(
   })(({ position }) => {
     'use gpu';
     const moved = std.textureLoad(layout.$.motion, d.vec2i(position.xy), 0).xy;
-    if (!taa.written(moved)) return d.vec4f(0, 0, 0, 1);
+    if (!passes.moved(moved)) return d.vec4f(0, 0, 0, 1);
     const pixels = moved * d.vec2f(std.textureDimensions(layout.$.motion));
     const shade = std.saturate(pixels / (SCALE * 2) + 0.5);
     return d.vec4f(shade.x, shade.y, 1 - shade.x, 1);
@@ -39,7 +39,6 @@ export function createMotionView(
   );
 
   return {
-    initAsync: () => pipeline.initAsync(),
     /** Draws into a pass of its own on `view`, such as `surface.view(frame)`. */
     record(frame: Frame, view: GPUTextureView) {
       const pass = frame.encoder.beginRenderPass({ colorAttachments: { view } });

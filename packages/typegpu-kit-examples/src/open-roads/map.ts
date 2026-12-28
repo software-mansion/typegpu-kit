@@ -2,7 +2,7 @@
 // the heap you raise and the ground they stand on. Its frame records them in the order they hand
 // over to each other, so a scene only says where the pointer is and what the brush holds
 
-import { pipelines, type cameras, type Frame } from '@typegpu/kit';
+import { type cameras, type Frame } from '@typegpu/kit';
 import { d, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { createAim } from './aim.ts';
 import { createGrid } from './grid.ts';
@@ -105,8 +105,6 @@ export function createMap(root: TgpuRoot) {
       return now - changedAt;
     },
 
-    initAsync: () => pipelines.compile([land, planner, display, hand, relief, aim]),
-
     sweep,
     /** Starts a map `across` cells wide. */
     resize(across: number) {
@@ -194,10 +192,6 @@ export function createMap(root: TgpuRoot) {
       planner.capture(frame);
       hand.capture(frame);
       if (stirred) heights.capture(frame);
-    },
-
-    destroy() {
-      for (const each of [heights, relief, hand, display, planner, land, grid]) each.destroy();
     },
   };
 }

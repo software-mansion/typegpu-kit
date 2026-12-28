@@ -9,6 +9,8 @@ const src = join(root, 'src');
 const areas = new Set(['post', 'particles', 'render', 'text', 'gltf', 'geometry']);
 /** The radix sort's own files and the only core file that imports it. */
 const sorting = new Set(['sort', 'sorter.ts']);
+/** Hosts and tools, which programs may leave out: only these files import them. */
+const optional = /^(hosting|web|native|canvases|debug|testing)(\.ts$|\/)/;
 const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
   name: string;
   exports: Record<string, string>;
@@ -45,7 +47,7 @@ function filesIn(dir: string): string[] {
   });
 }
 
-it('keeps higher-level modules on public files, core independent of them, and sort inside', () => {
+it('keeps areas on public files, core independent of areas, hosts and tools, and sort inside', () => {
   const offending: string[] = [];
   for (const file of filesIn(src)) {
     const area = relative(src, file).split('/')[0];
@@ -83,6 +85,16 @@ it('keeps higher-level modules on public files, core independent of them, and so
     const visit = (node: ts.Node) => {
       if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
         check(node.moduleSpecifier.text);
+        const target = relative(src, resolve(dirname(file), node.moduleSpecifier.text));
+        if (
+          optional.test(target) &&
+          !optional.test(relative(src, file)) &&
+          node.importClause?.phaseModifier !== ts.SyntaxKind.TypeKeyword
+        ) {
+          offending.push(
+            `${relative(root, file)} imports ${target}; a module needs no host or tool`,
+          );
+        }
       } else if (
         !core &&
         ts.isExportDeclaration(node) &&

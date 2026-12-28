@@ -13,7 +13,7 @@ export interface DispatchStep {
   workgroups: [number, number, number];
 }
 
-/** Sets the pipeline on a TypeGPU pass, which binds nothing again for the same pipeline. */
+/** Sets the pipeline on a TypeGPU pass, so dispatches create no bound pipeline */
 export function dispatch(
   pipeline: TgpuComputePipeline,
   pass: RunPass,
@@ -23,7 +23,7 @@ export function dispatch(
     pass.setPipeline(pipeline);
     pass.dispatchWorkgroups(...workgroups);
   } else {
-    pipeline.with(pass as TgpuComputePass).dispatchWorkgroups(...workgroups);
+    pipeline.with(pass as GPUComputePassEncoder).dispatchWorkgroups(...workgroups);
   }
 }
 

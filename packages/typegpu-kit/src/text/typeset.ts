@@ -1,7 +1,7 @@
 /**
  * This module lays out strings on the CPU using baked font advances and kerning. It aligns lines
- * separated by `\n`, `\r\n` or `\r`. It runs in plain JavaScript and allocates nothing once its
- * arrays fit the input.
+ * separated by `\n`, `\r\n` or `\r` and wraps long ones to a width. It runs in plain JavaScript
+ * and allocates nothing once its arrays fit the input.
  */
 
 import type { Metrics } from './font.ts';
@@ -21,6 +21,13 @@ export interface Options {
   readonly baseline?: 'top' | 'cap' | 'middle' | 'alphabetic' | 'bottom';
   /** Adds space after each character but the last of a line, in em. Default 0. */
   readonly tracking?: number;
+  /**
+   * Breaks lines between words, and between ideographs, to keep them within this width in the units
+   * of `em`. A word wider than it breaks inside. Default none, which breaks at newlines alone.
+   */
+  readonly wrap?: number;
+  /** Sets the distance between baselines, in em. Default the font's own. */
+  readonly leading?: number;
 }
 
 /** This type describes laid-out text: its size and each glyph's pen. */
@@ -58,6 +65,8 @@ const NEWLINE = 0xffffffff;
 const SPACE = 0x20;
 const LINE_FEED = 0x0a;
 const RETURN = 0x0d;
+/** The first of the East Asian scripts, whose lines break between any two characters. */
+const IDEOGRAPHS = 0x2e80;
 
 const step = (font: Metrics, glyph: number, next: number, tracking: number) =>
   font.advance(glyph) + (next === NEWLINE ? 0 : font.kerning(glyph, next) + tracking);
@@ -93,6 +102,7 @@ export function create(capacity: number): Typesetter {
 
   // Grow scratch arrays to the longest input so shorter layouts allocate nothing
   let run = new Uint32Array(64);
+  let codes = new Uint32Array(64);
   let starts = new Uint32Array(8);
   let ends = new Uint32Array(8);
   let widths = new Float32Array(8);
@@ -111,6 +121,29 @@ export function create(capacity: number): Typesetter {
     lines++;
   };
 
+  /** Ends lines within `limit` em from `from` to `to`, at the last break before each overflow. */
+  const wrapped = (font: Metrics, from: number, to: number, tracking: number, limit: number) => {
+    let first = from;
+    let gap = from;
+    let pen = 0;
+    for (let i = from; i < to; i++) {
+      const space = codes[i] === SPACE;
+      if (codes[i - 1] !== SPACE && (space || codes[i] >= IDEOGRAPHS)) gap = i;
+      if (!space && i > first && pen + font.advance(run[i]) > limit) {
+        const last = gap > first ? gap : i;
+        end(font, first, last, tracking);
+        first = last;
+        while (codes[first] === SPACE) first++;
+        // Measure again from the new line's first glyph
+        gap = first;
+        i = first;
+        pen = 0;
+      }
+      pen += step(font, run[i], i + 1 < to ? run[i + 1] : NEWLINE, tracking);
+    }
+    end(font, first, to, tracking);
+  };
+
   const layout: Mutable<Typesetter> = {
     count: 0,
     lines: 0,
@@ -121,12 +154,16 @@ export function create(capacity: number): Typesetter {
 
     set(font, text, options) {
       const { em, align = 'center', baseline = 'middle', tracking = 0 } = options;
+      const limit = (options.wrap ?? Infinity) / em;
       if (!(em > 0))
         throw new RangeError(
           `Set \`em\` above 0 when calling the typeset's \`set\` method. Got ${em}.`,
         );
 
-      if (run.length < text.length) run = new Uint32Array(text.length * 2);
+      if (run.length < text.length) {
+        run = new Uint32Array(text.length * 2);
+        codes = new Uint32Array(text.length * 2);
+      }
       lines = 0;
       let start = 0;
       let n = 0;
@@ -137,19 +174,20 @@ export function create(capacity: number): Typesetter {
 
         if (code === RETURN && text.charCodeAt(i + 1) === LINE_FEED) continue;
         if (code === LINE_FEED || code === RETURN) {
-          end(font, start, trimmed, tracking);
+          wrapped(font, start, trimmed, tracking, limit);
           n = start = trimmed;
         } else {
+          codes[n] = code;
           run[n++] = font.glyphOf(code);
           if (code !== SPACE) trimmed = n;
         }
       }
 
       // A trailing newline adds an empty line. An empty string has no lines
-      if (text.length > 0) end(font, start, trimmed, tracking);
+      if (text.length > 0) wrapped(font, start, trimmed, tracking, limit);
 
       const { ascender, descender, capHeight, lineGap } = font.data;
-      const advance = ascender - descender + lineGap;
+      const advance = options.leading ?? ascender - descender + lineGap;
       const bottom = descender - (lines - 1) * advance;
       const shift =
         baseline === 'top'

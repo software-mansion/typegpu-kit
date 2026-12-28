@@ -1,14 +1,13 @@
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
-import { randf } from '@typegpu/noise';
-import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+import { d, std, type TgpuRoot } from 'typegpu';
 import { afterEach, expect, it } from 'vitest';
+import * as lists from '../src/lists.ts';
 import * as machines from '../src/machines.ts';
-import * as frames from '../src/frames.ts';
-import type { Dispatches } from '../src/lists.ts';
+import * as rows from '../src/rows.ts';
+import * as table from '../src/table.ts';
 
 const STEP = 1 / 60;
-const ROWS = 256;
-const HALF = ROWS / 2;
+const COUNT = 4096;
 
 let cleanup: (() => void) | undefined;
 
@@ -23,41 +22,58 @@ async function setup() {
   return root;
 }
 
-/** Records `count` steps, each in its own pass, and submits them. */
-function steps(
+const Actor = table.define('Actor', {
+  device: { doing: machines.Row, inbox: d.u32 },
+});
+
+/** A table of `count` actors, and what steps them, `steps` at a time in one submit. */
+function actors(
   root: TgpuRoot,
-  rows: {
-    step(pass: TgpuComputePass, frame: frames.Frame): void;
-    flush(frame: frames.Frame): void;
-  },
   count: number,
+  next: (i: number, row: machines.Row, events: number) => machines.Row,
 ) {
-  const encoder = root.createCommandEncoder();
-  const manual = frames.manual();
-  const frame = manual.begin(encoder, 0);
-  rows.flush(frame);
-  for (let k = 0; k < count; k++) {
-    const pass = encoder.beginComputePass();
-    rows.step(pass, frame);
-    pass.end();
-  }
-  encoder.submit();
-  manual.settle(frame, 'submitted');
+  const all = table.create(root, Actor, { capacity: count });
+  const { device } = all.gpu;
+  const stepping = rows.each(root, all.live(), (i) => {
+    'use gpu';
+    const events = device.$[i].inbox;
+    device.$[i].inbox = 0;
+    device.$[i].doing = next(i, device.$[i].doing, events);
+  });
+  return {
+    all,
+    device,
+    step(steps = 1, ...then: rows.Each[]) {
+      const encoder = root.createCommandEncoder();
+      const pass = encoder.beginComputePass();
+      for (let k = 0; k < steps; k++) stepping.dispatch(pass);
+      for (const each of then) each.dispatch(pass);
+      pass.end();
+      encoder.submit();
+    },
+    read: async () => (await all.buffers.device!.read()).map(({ doing }) => doing),
+  };
 }
 
-it('steps every row on the GPU: guards, delays, hooks and events from the CPU', async () => {
-  const root = await setup();
-  const scared = root.createMutable(d.arrayOf(d.u32, ROWS));
-  const entered = root.createMutable(d.arrayOf(d.atomic(d.u32), ROWS));
-  const left = root.createMutable(d.arrayOf(d.atomic(d.u32), ROWS));
+const quiet =
+  (next: (i: number, row: machines.Row) => machines.Row) =>
+  (i: number, row: machines.Row, _events: number) => {
+    'use gpu';
+    return next(i, row);
+  };
 
+it('steps rows through guards, delays, hooks and the events the CPU writes', async () => {
+  const root = await setup();
+  const scared = root.createMutable(d.arrayOf(d.u32, 4));
+  const entered = root.createMutable(d.arrayOf(d.u32, 4));
+  const left = root.createMutable(d.arrayOf(d.u32, 4));
   const Mood = machines.define('Mood', {
     events: ['startle'],
     states: {
       calm: {
         enter: (i) => {
           'use gpu';
-          std.atomicAdd(entered.$[i], 1);
+          entered.$[i] += 1;
         },
         next: [
           {
@@ -73,137 +89,90 @@ it('steps every row on the GPU: guards, delays, hooks and events from the CPU', 
       flee: {
         exit: (i) => {
           'use gpu';
-          std.atomicAdd(left.$[i], 1);
+          left.$[i] += 1;
         },
         next: [{ to: 'calm', after: 0.5 }],
       },
     },
   });
-  const moods = machines.create(root, Mood, { capacity: ROWS, step: STEP });
-
-  for (let slot = 0; slot < ROWS; slot++) moods.start(slot);
-  scared.write(Array.from({ length: ROWS }, (_, i) => (i % 4 === 0 ? 1 : 0)));
-  steps(root, moods, 1); // enters calm
-
-  moods.send.startle(1);
-  moods.send.startle(2);
-  steps(root, moods, 1);
-
-  let rows = await moods.rows.read();
-  expect(rows.slice(0, 5).map((row) => Mood.nameOf(row.state as typeof Mood.calm))).toEqual([
-    'flee',
-    'flee',
-    'flee',
-    'calm',
-    'flee',
+  const { all, step, read } = actors(root, 4, machines.step(Mood, STEP));
+  const ids = [0, 1, 2, 3].map(() => all.add({ doing: machines.start(Mood.calm, 0) }));
+  scared.write([1, 0, 0, 0]);
+  step(); // enters calm
+  all.fields.inbox.set(ids[1], Mood.events.startle);
+  step();
+  const states = async () => (await read()).map(({ state, age }) => [state, age]);
+  expect(await states()).toEqual([
+    [Mood.flee, 0],
+    [Mood.flee, 0],
+    [Mood.calm, 1],
+    [Mood.calm, 1],
   ]);
-  expect(rows[3].age).toBe(1);
-  expect(rows[1].age).toBe(0);
-
-  // The event was taken once: the next step doesn't see it again.
-  scared.write(Array.from({ length: ROWS }, () => 0));
-  steps(root, moods, 30);
-  rows = await moods.rows.read();
-  expect(rows.slice(0, 5).map((row) => Mood.nameOf(row.state as typeof Mood.calm))).toEqual([
-    'calm',
-    'calm',
-    'calm',
-    'calm',
-    'calm',
+  // The event was taken once: back in calm after half a second, the row stays there
+  scared.write([0, 0, 0, 0]);
+  step(31);
+  expect(await states()).toEqual([
+    [Mood.calm, 1],
+    [Mood.calm, 1],
+    [Mood.calm, 32],
+    [Mood.calm, 32],
   ]);
-  const enters = await entered.read();
-  const exits = await left.read();
-  expect([enters[0], enters[1], enters[3]]).toEqual([2, 2, 1]);
-  expect([exits[0], exits[1], exits[3]]).toEqual([1, 1, 0]);
+  expect(await entered.read()).toEqual([2, 2, 1, 1]);
+  expect(await left.read()).toEqual([1, 1, 0, 0]);
 });
 
-it('takes events kernels send, and skips rows that aren’t live', async () => {
+it('starts a row once whatever is sent after it, from the CPU or a kernel, sent or discarded', async () => {
   const root = await setup();
-  const live = root.createReadonly(
-    d.arrayOf(d.u32, ROWS),
-    Array.from({ length: ROWS }, (_, i) => (i < ROWS / 2 ? 1 : 0)),
-  );
-  const Switch = machines.define('Switch', {
-    events: ['flip'],
-    states: { off: { next: [{ to: 'on', on: 'flip' }] }, on: {} },
-  });
-  const switches = machines.create(root, Switch, {
-    capacity: ROWS,
-    step: STEP,
-    alive: (i) => {
-      'use gpu';
-      return live.$[i] === 1;
+  const entered = root.createMutable(d.arrayOf(d.u32, 3));
+  const Ring = machines.define('Ring', {
+    events: ['fade'],
+    states: {
+      idle: { next: [{ to: 'idle', on: 'fade' }] },
+      burning: {
+        enter: (i) => {
+          'use gpu';
+          entered.$[i] += 1;
+        },
+        next: [{ to: 'idle', on: 'fade' }],
+      },
     },
   });
+  const { all, device, step, read } = actors(root, 3, machines.step(Ring, STEP));
+  const ids = [0, 1, 2].map(() => all.add());
+  step(3);
 
-  const flip = tgpu.computeFn({ workgroupSize: [64], in: { gid: d.builtin.globalInvocationId } })(({
-    gid,
-  }) => {
-    'use gpu';
-    if (gid.x < ROWS && gid.x % 2 === 0) Switch.send.flip(gid.x);
-  });
-  const flipping = root.pipe(switches.inject()).createComputePipeline({ compute: flip });
-
-  const encoder = root.createCommandEncoder();
-  const manual = frames.manual();
-  const frame = manual.begin(encoder, 0);
-  const pass = encoder.beginComputePass();
-  pass.setPipeline(flipping);
-  pass.dispatchWorkgroups(ROWS / 64);
-  switches.step(pass, frame);
-  pass.end();
-  encoder.submit();
-  manual.settle(frame, 'submitted');
-
-  const rows = await switches.rows.read();
-  const on = (i: number) => rows[i].state === Switch.on;
-  expect([on(0), on(1), on(2), on(ROWS / 2), on(ROWS / 2 + 1)]).toEqual([
-    true,
-    false,
-    true,
-    false,
-    false,
-  ]);
-  expect([rows[1].age, rows[ROWS / 2 + 1].age]).toEqual([1, 0]);
-});
-
-it('keeps events through a discarded step and between steps, and stops at the span', async () => {
-  const root = await setup();
-  const Pair = machines.define('Pair', {
-    events: ['left', 'right'],
-    states: { open: { next: [{ to: 'shut', on: 'left' }] }, shut: {} },
-  });
-  const pairs = machines.create(root, Pair, { capacity: ROWS, step: STEP, span: () => 3 });
-  const rows = async () => (await pairs.rows.read()).slice(0, 4).map((row) => [row.state, row.age]);
-
-  pairs.send.left(0);
-  pairs.start(2, Pair.shut);
-  const discarded = frames.manual();
-  const first = discarded.begin(root.createCommandEncoder(), 0);
-  const lost = first.encoder.beginComputePass();
-  pairs.step(lost, first);
+  // A start, a flush, then an event: the old mailbox lost the start here
+  all.fields.doing.write(ids[0], machines.start(Ring.burning, 1));
+  all.flush();
+  all.fields.inbox.set(ids[0], Ring.events.fade);
+  // A pass that is never submitted takes nothing
+  const lost = root.createCommandEncoder().beginComputePass();
+  rows
+    .each(root, all.live(), () => {
+      'use gpu';
+    })
+    .dispatch(lost);
   lost.end();
-  discarded.settle(first, 'discarded');
-  pairs.send.right(0);
-  const encoder = root.createCommandEncoder();
-  const manual = frames.manual();
-  const frame = manual.begin(encoder, 0);
-  const pass = encoder.beginComputePass();
-  pairs.step(pass, frame);
-  pairs.send.left(1);
-  pairs.step(pass, frame); // what was sent after the pass's first step waits for another pass
-  pass.end();
-  encoder.submit();
-  manual.settle(frame, 'submitted');
-  expect((await rows()).map(String)).toEqual(['1,1', '0,2', '1,1', '0,0']);
-
-  steps(root, pairs, 1);
-  expect((await rows())[1]).toEqual([Pair.shut, 0]);
+  // A kernel's start, over an event of its own
+  const lighting = rows.each(root, { capacity: 1 }, () => {
+    'use gpu';
+    device.$[1].inbox = Ring.events.fade;
+    device.$[1].doing = machines.start(Ring.burning, 1);
+  });
+  step(0, lighting);
+  step();
+  expect((await read()).map(({ state, age }) => [state, age])).toEqual([
+    [Ring.burning, 0],
+    [Ring.burning, 0],
+    [Ring.idle, 4],
+  ]);
+  step();
+  expect((await read())[0].state).toBe(Ring.burning);
+  expect(await entered.read()).toEqual([1, 1, 0]);
 });
 
-it('shares a roll among chances, from a roll function of the row and its tick', async () => {
+it('shares each step’s roll among chances and rates, anew at every step of a row', async () => {
   const root = await setup();
-  const COUNT = 4096;
   const Coin = machines.define('Coin', {
     states: {
       toss: {
@@ -212,269 +181,91 @@ it('shares a roll among chances, from a roll function of the row and its tick', 
           { to: 'tails', chance: 0.75 },
         ],
       },
-      heads: {},
-      tails: {},
+      heads: { next: [{ to: 'out', chance: 0.1 }] },
+      tails: { next: [{ to: 'out', rate: 1 }] },
+      out: {},
     },
   });
-  const coins = machines.create(root, Coin, {
-    capacity: COUNT,
-    step: STEP,
-    roll: (i, tick) => {
-      'use gpu';
-      randf.seed2(d.vec2f(d.f32(i), d.f32(tick)));
-      return randf.sample();
-    },
-  });
-  for (let slot = 0; slot < COUNT; slot++) coins.start(slot);
-  steps(root, coins, 2);
+  const { all, step, read } = actors(root, COUNT, quiet(machines.step(Coin, STEP)));
+  // One seed for every row: the slot still tells their rolls apart
+  for (let i = 0; i < COUNT; i++) all.add();
+  const share = async (state: number, of = COUNT) =>
+    (await read()).filter((row) => row.state === state).length / of;
+  step();
+  const [heads, tails] = [await share(Coin.heads), await share(Coin.tails)];
+  expect(heads + tails).toBe(1);
+  expect(Math.abs(heads - 0.25)).toBeLessThan(0.03);
 
-  const rows = await coins.rows.read();
-  const heads = rows.filter((row) => row.state === Coin.heads).length;
-  const tails = rows.filter((row) => row.state === Coin.tails).length;
-  expect(heads + tails).toBe(COUNT);
-  expect(heads / COUNT).toBeGreaterThan(0.22);
-  expect(heads / COUNT).toBeLessThan(0.28);
+  step(20);
+  expect(Math.abs((await share(Coin.heads)) / heads - 0.9 ** 20)).toBeLessThan(0.05);
+  step(40); // a second since the toss
+  expect(Math.abs((await share(Coin.tails)) / tails - Math.exp(-1))).toBeLessThan(0.05);
 });
 
-it('rolls anew at every step of a row', async () => {
+it('draws even, independent numbers in hooks, between rows and between entries', async () => {
   const root = await setup();
-  const COUNT = 4096;
-  const STEPS = 20;
-  const Fuse = machines.define('Fuse', {
-    states: { lit: { next: [{ to: 'out', chance: 0.1 }] }, out: {} },
-  });
-  const fuses = machines.create(root, Fuse, {
-    capacity: COUNT,
-    step: STEP,
-    roll: (i, tick) => {
-      'use gpu';
-      randf.seed2(d.vec2f(d.f32(i), d.f32(tick)));
-      return randf.sample();
-    },
-  });
-  for (let slot = 0; slot < COUNT; slot++) fuses.start(slot);
-  steps(root, fuses, STEPS + 1);
-
-  const rows = await fuses.rows.read();
-  const out = rows.filter((row) => row.state === Fuse.out).length / COUNT;
-  expect(out).toBeGreaterThan(1 - 0.9 ** STEPS - 0.03);
-  expect(out).toBeLessThan(1 - 0.9 ** STEPS + 0.03);
-});
-
-it('takes a rate as a share of each step, from the step’s length', async () => {
-  const root = await setup();
-  const COUNT = 4096;
-  const Ember = machines.define('Ember', {
-    states: { glowing: { next: [{ to: 'dark', rate: 1 }] }, dark: {} },
-  });
-  const embers = machines.create(root, Ember, {
-    capacity: COUNT,
-    step: STEP,
-    roll: (i, tick) => {
-      'use gpu';
-      randf.seed2(d.vec2f(d.f32(i), d.f32(tick)));
-      return randf.sample();
-    },
-  });
-  for (let slot = 0; slot < COUNT; slot++) embers.start(slot);
-  steps(root, embers, 1 + 60); // the enter, then a second
-
-  const rows = await embers.rows.read();
-  const dark = rows.filter((row) => row.state === Ember.dark).length / COUNT;
-  expect(dark).toBeGreaterThan(1 - Math.exp(-1) - 0.03);
-  expect(dark).toBeLessThan(1 - Math.exp(-1) + 0.03);
-});
-
-it('enters the states kernels start rows in, over the CPU’s start and the row’s events', async () => {
-  const root = await setup();
-  const entered = root.createMutable(d.arrayOf(d.atomic(d.u32), ROWS));
-  const Ring = machines.define('Ring', {
-    events: ['fade'],
-    states: {
-      idle: { next: [{ to: 'idle', on: 'fade' }] },
-      burning: {
-        enter: (i) => {
-          'use gpu';
-          std.atomicAdd(entered.$[i], 1);
-        },
-        next: [{ to: 'idle', on: 'fade' }],
-      },
-    },
-  });
-  const rings = machines.create(root, Ring, { capacity: ROWS, step: STEP, kernelStarts: true });
-  const spawn = tgpu.computeFn({ workgroupSize: [64], in: { gid: d.builtin.globalInvocationId } })(
-    ({ gid }) => {
-      'use gpu';
-      if (gid.x < HALF) {
-        Ring.send.fade(gid.x);
-        Ring.start(gid.x, Ring.burning);
-      }
-    },
-  );
-  const spawning = root.pipe(rings.inject()).createComputePipeline({ compute: spawn });
-
-  rings.start(0, Ring.idle);
-  rings.start(ROWS - 1, Ring.idle);
-  const encoder = root.createCommandEncoder();
-  const manual = frames.manual();
-  const frame = manual.begin(encoder, 0);
-  const pass = encoder.beginComputePass();
-  pass.setPipeline(spawning);
-  pass.dispatchWorkgroups(ROWS / 64);
-  rings.step(pass, frame);
-  pass.end();
-  encoder.submit();
-  manual.settle(frame, 'submitted');
-
-  const rows = await rings.rows.read();
-  const enters = await entered.read();
-  expect([rows[0].state, rows[HALF - 1].state, rows[HALF].state]).toEqual([
-    Ring.burning,
-    Ring.burning,
-    Ring.idle,
-  ]);
-  expect([enters[0], enters[1], enters[HALF]]).toEqual([1, 1, 0]);
-  // The fade sent with the start was dropped: the next step keeps them burning.
-  steps(root, rings, 1);
-  const after = await rings.rows.read();
-  expect([after[0].state, after[0].age]).toEqual([Ring.burning, 1]);
-});
-
-it('draws a fresh roll in a hook each time a row enters', async () => {
-  const root = await setup();
-  const drawn = root.createMutable(d.arrayOf(d.f32, ROWS * 2));
+  const drawn = root.createMutable(d.arrayOf(d.vec2f, COUNT));
   const Blink = machines.define('Blink', {
     states: {
       shut: { next: [{ to: 'open', after: STEP }] },
       open: {
         enter: (i) => {
           'use gpu';
-          // The first time at i, the second at ROWS + i.
-          if (drawn.$[i] === 0) drawn.$[i] = Blink.roll(i);
-          else drawn.$[ROWS + i] = Blink.roll(i);
+          drawn.$[i] = d.vec2f(drawn.$[i].y, machines.roll());
         },
         next: [{ to: 'shut', after: STEP }],
       },
     },
   });
-  const blinks = machines.create(root, Blink, {
-    capacity: ROWS,
-    step: STEP,
-    roll: (i, tick) => {
-      'use gpu';
-      randf.seed2(d.vec2f(d.f32(i), d.f32(tick)));
-      return randf.sample();
-    },
-  });
-  for (let slot = 0; slot < ROWS; slot++) blinks.start(slot);
-  steps(root, blinks, 5); // enter shut, open, shut, open
+  const { all, step } = actors(root, COUNT, quiet(machines.step(Blink, STEP)));
+  for (let i = 0; i < COUNT; i++) all.add();
+  step(3); // open, shut, open
 
-  const values = await drawn.read();
-  const first = values.slice(0, ROWS);
-  const second = values.slice(ROWS);
-  expect(first.every((value) => value > 0 && value < 1)).toBe(true);
-  expect(second.every((value) => value > 0 && value < 1)).toBe(true);
-  expect(new Set(first).size).toBeGreaterThan(ROWS * 0.95);
-  expect(first.filter((value, i) => value === second[i]).length).toBe(0);
-  const mean = first.reduce((sum, value) => sum + value, 0) / ROWS;
-  expect(mean).toBeGreaterThan(0.4);
-  expect(mean).toBeLessThan(0.6);
+  const pairs = (await drawn.read()).map(({ x, y }) => [x, y]);
+  const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / COUNT;
+  const spread = (a: number[], b: number[]) =>
+    mean(a.map((value, i) => (value - mean(a)) * (b[i] - mean(b)))) * 12;
+  const [first, second] = [0, 1].map((k) => pairs.map((pair) => pair[k]));
+  for (const values of [first, second]) {
+    expect(Math.min(...values)).toBeGreaterThanOrEqual(0);
+    expect(Math.max(...values)).toBeLessThan(1);
+    expect(Math.abs(mean(values) - 0.5)).toBeLessThan(0.02);
+    expect(Math.abs(spread(values, values) - 1)).toBeLessThan(0.06);
+  }
+  // One row's draws say nothing of its next, nor of the next row's
+  expect(Math.abs(spread(first, second))).toBeLessThan(0.06);
+  expect(Math.abs(spread(first, [...first.slice(1), first[0]]))).toBeLessThan(0.06);
 });
 
-it('lists the live rows in each listed state after every step, for a kernel over each', async () => {
+it('visits the rows a step left in each state, listed as it steps them', async () => {
   const root = await setup();
-  const COUNT = 1000; // not a whole number of workgroups
-  const visits = root.createMutable(d.arrayOf(d.atomic(d.u32), COUNT));
-  const live = root.createReadonly(
-    d.arrayOf(d.u32, COUNT),
-    Array.from({ length: COUNT }, (_, i) => (i % 10 === 9 ? 0 : 1)),
-  );
+  const count = 1000; // not a whole number of workgroups
   const Tide = machines.define('Tide', {
-    events: ['turn'],
-    states: { low: { next: [{ to: 'high', on: 'turn' }] }, high: {}, slack: {} },
+    states: { low: { next: [{ to: 'high', after: STEP }] }, high: {}, slack: {} },
   });
-  const tides = machines.create(root, Tide, {
-    capacity: COUNT,
-    step: STEP,
-    alive: (i) => {
-      'use gpu';
-      return live.$[i] === 1;
-    },
-    lists: [Tide.high, Tide.slack],
-  });
-  const lists = [tides.lists.high, tides.lists.slack];
-  const visitor = (listed: Dispatches, amount: number) =>
-    root.createComputePipeline({
-      compute: tgpu.computeFn({
-        workgroupSize: [64],
-        in: { gid: d.builtin.globalInvocationId },
-      })(({ gid }) => {
-        'use gpu';
-        if (gid.x >= listed.count()) return;
-        std.atomicAdd(visits.$[listed.slot(gid.x)], amount);
-      }),
-    });
-  const visiting = [visitor(lists[0], 1), visitor(lists[1], 100)];
-
-  for (let slot = 0; slot < COUNT; slot++) {
-    tides.start(slot, slot % 3 === 0 ? Tide.slack : Tide.low);
-  }
-  steps(root, tides, 1); // enters
-  for (let slot = 1; slot < COUNT; slot += 3) tides.send.turn(slot);
-  // Two steps, each followed by the work: a list holds what its own step listed.
-  const encoder = root.createCommandEncoder();
-  const manual = frames.manual();
-  const frame = manual.begin(encoder, 0);
-  const pass = encoder.beginComputePass();
-  for (let k = 0; k < 2; k++) {
-    tides.step(pass, frame);
-    for (const [group, pipeline] of visiting.entries()) {
-      pass.setPipeline(pipeline);
-      lists[group].dispatch(pass);
-    }
-  }
-  pass.end();
-  encoder.submit();
-  manual.settle(frame, 'submitted');
-
-  const counts = await visits.read();
-  const expected = Array.from({ length: COUNT }, (_, i) => {
-    if (i % 10 === 9) return 0;
-    return [200, 2, 0][i % 3];
-  });
-  expect(counts).toEqual(expected);
-});
-
-it('evaluates a transition from caller-owned inputs without machine buffers or hooks', async () => {
-  const root = await setup();
-  const Flight = machines.define('Flight', {
-    events: ['go'],
-    states: {
-      parked: { next: [{ to: 'flying', on: 'go', after: 1, chance: 0.5 }] },
-      flying: {
-        enter: () => {
-          throw new Error('unexpected entry');
-        },
-      },
-    },
-  });
-  const next = machines.transition(Flight, 0.5);
-  const output = root.createMutable(d.arrayOf(d.u32, 4));
-  const kernel = tgpu.computeFn({ workgroupSize: [1] })(() => {
+  const next = machines.step(Tide, STEP);
+  const byState = lists.create(root, { capacity: count }, { groups: Tide.names.length });
+  const { all, step } = actors(root, count, (i, row, _events) => {
     'use gpu';
-    const state = next(0, d.u32(Flight.parked), d.u32(2), d.u32(1), d.f32(0.25));
-    if (state === Flight.flying) output.$[0] = state;
-    output.$[1] = next(0, d.u32(Flight.parked), d.u32(1), d.u32(1), d.f32(0.25));
-    output.$[2] = next(0, d.u32(Flight.parked), d.u32(2), d.u32(0), d.f32(0.25));
-    output.$[3] = next(0, d.u32(Flight.parked), d.u32(2), d.u32(1), d.f32(0.75));
+    const stepped = next(i, row);
+    byState.append(stepped.state, i);
+    return stepped;
   });
-  const encoder = root.createCommandEncoder();
-  root.createComputePipeline({ compute: kernel }).with(encoder).dispatchWorkgroups(1);
-  encoder.submit();
-  expect(Array.from(await output.read())).toEqual([
-    Flight.flying,
-    machines.NONE,
-    machines.NONE,
-    machines.NONE,
-  ]);
+  const ids = Array.from({ length: count }, (_, i) =>
+    all.add({ doing: { state: i % 3 === 0 ? Tide.slack : Tide.low, age: 0, seed: 0 } }),
+  );
+  for (let i = 9; i < count; i += 10) all.remove(ids[i]);
+  const visits = root.createMutable(d.arrayOf(d.atomic(d.u32), count));
+  const visitor = (state: number, amount: number) =>
+    rows.each(root, byState.groups[state], (i) => {
+      'use gpu';
+      std.atomicAdd(visits.$[i], amount);
+    });
+  const publish: rows.Each = { dispatch: byState.finish, initAsync: byState.initAsync };
+  step(1, publish, visitor(Tide.high, 1), visitor(Tide.slack, 100));
+  const expected = Array.from({ length: count }, (_, i) => {
+    if (i % 10 === 9) return 0;
+    return i % 3 === 0 ? 100 : 1;
+  });
+  expect(await visits.read()).toEqual(expected);
 });

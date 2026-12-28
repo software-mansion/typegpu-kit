@@ -38,6 +38,8 @@ shadow.ms;
 
 A timer is a handle; its name is a label. Make up to `capacity`, 16 by default, at setup; `timers` lists them. A CPU clock around `queue.onSubmittedWorkDone()` includes other work and can't split passes. The [GPU debug panel](/kit/gpu-debug/#profiling-from-the-address) times a page without changing its code.
 
+{/* words: timestamp query, GPU time, milliseconds per pass */}
+
 ## What a timing means
 
 A timing spans a pass's first and last timestamps, waiting included, and passes overlap: tile-based GPUs, as in Apple devices and most phones, start the next pass's vertices while fragments finish. So don't add times to measure a frame, and expect the canvas pass, which starts early and waits, to make a cheap tone map look expensive. Each timing starts no earlier than the pass timed before it, so call `writes(frame)` as you record each pass.
@@ -66,11 +68,15 @@ Chrome rounds timestamps to 100 µs, so short passes read as zero or noise. `chr
 
 A frame that stops before `capture(frame)` drops its marks; with your own encoder use [manual frames](/kit/frames/#an-encoder-you-own). Kit modules take the writes in a last `profiler.Timed` argument:
 
-```ts
+```ts twoslash
+import type { bloom as blooms, Frame, lighting, passes, profiler } from '@typegpu/kit';
+declare const frame: Frame, scene: passes.Pass, glow: blooms.Bloom, light: lighting.Shadowed;
+declare const sceneTime: profiler.Timer, bloom: profiler.Timer, shadow: profiler.Timer;
+// ---cut---
 scene.begin(frame, { timestampWrites: sceneTime.writes(frame) });
-scene.record(frame, drawn, { timestampWrites: sceneTime.writes(frame) });
+scene.record(frame, { timestampWrites: sceneTime.writes(frame) });
 glow.record(frame, { timestampWrites: bloom.writes(frame) });
-light.shadow.record(frame, casters, { timestampWrites: shadow.writes(frame) });
+light.shadow.record(frame, { timestampWrites: shadow.writes(frame) });
 ```
 
 `destroy()` frees the query set and buffers, after which `capture` does nothing.

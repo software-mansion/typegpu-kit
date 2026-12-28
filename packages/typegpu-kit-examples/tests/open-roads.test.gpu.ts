@@ -1,4 +1,4 @@
-import { frames, pipelines } from '@typegpu/kit';
+import { frames, scope } from '@typegpu/kit';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
 import { d } from 'typegpu';
 import { afterEach, expect, it } from 'vitest';
@@ -96,12 +96,13 @@ afterEach(() => {
 });
 
 async function testMap() {
-  const root = await gpuRoot();
+  const device = await gpuRoot();
+  const root = scope(device);
   const map = createMap(root);
   const { grid, land, planner, display, hand, relief, aim } = map;
   const rows = root.createBuffer(d.arrayOf(Piece, MOST_CARS)).$usage('storage');
   const traffic = createTraffic(root, { grid, display, relief, rows });
-  await pipelines.compile([map, traffic]);
+  await root.compile();
 
   let work: 'paint' | 'plan' | 'show' | 'drive' | 'play' = 'paint';
   const state: { made: Made | undefined } = { made: undefined };
@@ -167,7 +168,7 @@ async function testMap() {
     begins = { levels: levels || brush.varied === 1 };
     for (pointed of points.length > 0 ? points : [undefined]) await run();
   };
-  made.push(root, map, rows, traffic, loop);
+  made.push(device, root, loop);
 
   const read = async () => {
     const cells = (await planner.wave.buffer.read()).slice(0, SIZE * SIZE);

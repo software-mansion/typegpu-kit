@@ -50,11 +50,8 @@ export const blend = /* @__PURE__ */ Object.freeze({
   straight: /* @__PURE__ */ Object.freeze({ color: STRAIGHT, alpha: OVER }),
 }) satisfies Record<string, GPUBlendState>;
 
-/** Compiles a list or an owner's pipelines within the calling module's limits. */
-export type Compile = (
-  items: readonly Warmable[] | { readonly warmables: readonly Warmable[] },
-  options?: CompileOptions,
-) => Promise<void>;
+/** Compiles a list of pipelines and modules within the calling module's limits. */
+export type Compile = (items: readonly Warmable[], options?: CompileOptions) => Promise<void>;
 
 /** Compiles a TypeGPU pipeline or a module's own pipelines. */
 export interface Warmable {
@@ -211,13 +208,13 @@ function tally(
  * frame loop starts. Waits for every started item to finish, then rejects if any failed or the
  * signal aborted.
  *
- * @param items a list of pipelines and modules that compile their own, or an owner that took them
+ * @param items a list of pipelines and modules that compile their own
  * @returns a promise that resolves once every item has compiled
  */
-export const compile: Compile = (from, options) => compileItems(from, options);
+export const compile: Compile = (items, options) => compileItems(items, options);
 
 async function compileItems(
-  from: Parameters<Compile>[0],
+  list: readonly Warmable[],
   options: CompileOptions = {},
   outer?: Limit,
   inheritedSignal?: AbortSignal,
@@ -239,7 +236,7 @@ async function compileItems(
   const childCompile: Compile = (items, childOptions) =>
     compileItems(items, childOptions, limit, signal, limits);
   // Snapshot the list, so an item added after the call can't keep it waiting
-  const items = [...('warmables' in from ? from.warmables : from)];
+  const items = [...list];
   const counted = tally(items, onProgress, childCompile, limits);
   let since = performance.now();
   for (const [i, item] of items.entries()) {

@@ -8,7 +8,17 @@ import type { ModuleContract, OptionField, Options } from './contract.ts';
  */
 export const commonFields: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
   'kit/passes': {
-    Plan: ['depth', 'color', 'resolve', 'clearColor', 'outputs', 'shared', 'camera'],
+    Plan: [
+      'color',
+      'resolve',
+      'clearColor',
+      'depth',
+      'camera',
+      'fills',
+      'motion',
+      'outputs',
+      'shared',
+    ],
   },
   'kit/instances': {
     KindOptions: ['host', 'device', 'transform', 'place', 'visible', 'material'],
@@ -25,7 +35,7 @@ export const commonFields: Readonly<Record<string, Readonly<Record<string, reado
     SpriteOptions: ['blend', 'place', 'shade'],
   },
   'kit/taa': {
-    Options: ['motion', 'camera', 'sharpen', 'settings'],
+    Options: ['motion', 'camera', 'reactive', 'settings'],
   },
 };
 

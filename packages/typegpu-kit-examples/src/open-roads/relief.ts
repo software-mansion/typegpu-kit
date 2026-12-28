@@ -1,6 +1,5 @@
 // The ground as it is drawn: eased corner heights, warmth, water level and central-diff slopes
 
-import { pipelines } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { bilerp, LARGEST, STEPS, type Grid } from './grid.ts';
 import { WET, type Ground } from './land.ts';
@@ -120,14 +119,10 @@ export function createRelief(root: TgpuRoot, grid: Grid, land: Ground, display: 
     surfaceAt,
     steepIn,
     leanIn,
-    initAsync: () => pipelines.compile([settle, commit]),
     step(pass: TgpuComputePass) {
       settle.run(pass);
       commit.run(pass);
     },
     reset: () => corners.clear(),
-    destroy() {
-      for (const made of [corners, eased]) made.destroy();
-    },
   };
 }

@@ -61,8 +61,6 @@ export function resting(root: TgpuRoot, surface: Surface, options: RestingOption
       }
       draw(frame, input);
     },
-
-    destroy() {},
   };
 }
 
@@ -76,6 +74,5 @@ export function pulled(root: TgpuRoot, surface: Surface, options: PulledOptions)
   const draw = boxOn(root, surface);
   return {
     frame: (frame) => draw(frame, options.box.value),
-    destroy() {},
   };
 }

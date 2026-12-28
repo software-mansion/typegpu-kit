@@ -61,6 +61,9 @@
     if (last.ran.length === 0) return `${head} openDoor is still waiting, so run skips it.`;
     if (last.ran[0] === 1) return `${head} run starts openDoor, which pauses at line ${last.paused}.`;
 
+    if (last.ran.length === 1 && last.ran[0] === 4)
+      return `${head} openDoor is still waiting, and line 4 opens the door ${Math.round(last.open * 100)}%.`;
+
     const resumed = `${head} run resumes openDoor after line ${last.resumed}`;
     if (last.done) return `${resumed}, and it runs to its end.`;
     return `${resumed}, and it pauses at line ${last.paused}.`;

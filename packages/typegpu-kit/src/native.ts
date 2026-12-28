@@ -16,7 +16,7 @@ import type { TgpuRoot } from 'typegpu';
 import { checkSize, configuration } from './canvases.ts';
 import { identityOf } from './frames.ts';
 import type { CanvasOptions } from './hosting.ts';
-import type { Surface as Base, FixedSize } from './targets.ts';
+import type { ColorFormat, FixedSize, Surface as Base } from './targets.ts';
 
 export type { FixedSize } from './targets.ts';
 
@@ -68,8 +68,8 @@ export interface Surface extends Base {
 }
 
 /**
- * Creates a react-native-webgpu canvas surface for presentation on the JS thread. Throws if the
- * canvas has no WebGPU context or the fixed size is invalid.
+ * Creates a react-native-webgpu canvas surface. Throws if the canvas has no WebGPU context or the
+ * fixed size is invalid.
  *
  * @param canvas the `CanvasRef` from a `<Canvas ref>`; its context's canvas holds the size
  * @param options.pixelRatio `PixelRatio.get()`
@@ -79,7 +79,7 @@ export function surface(root: TgpuRoot, canvas: Canvas, options: SurfaceOptions)
   const pixelRatio = checkRatio(options.pixelRatio, 'pixelRatio');
   const capped = (max = 2) => Math.min(pixelRatio, checkRatio(max, 'maxPixelRatio'));
   let ratio = capped(options.maxPixelRatio);
-  const format = options.format ?? navigator.gpu.getPreferredCanvasFormat();
+  const format = (options.format ?? navigator.gpu.getPreferredCanvasFormat()) as ColorFormat;
   const maxSize = root.device.limits.maxTextureDimension2D;
   let fixed = options.size && checkSize(options.size, maxSize, 'native.surface');
 

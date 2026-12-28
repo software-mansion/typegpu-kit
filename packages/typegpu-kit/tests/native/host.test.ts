@@ -6,7 +6,7 @@ import type { Surface } from '../../src/targets.ts';
 import * as fake from '../fake-worklets.ts';
 
 vi.mock('react-native-worklets', () => import('../fake-worklets.ts'));
-vi.mock('react-native-webgpu', () => ({ installWebGPU: vi.fn() }));
+vi.mock('react-native-webgpu', () => import('../fake-webgpu.ts'));
 
 const nativeRuntimes = await import('../../src/native/runtimes.ts');
 const worklets = await import('react-native-worklets');
@@ -17,9 +17,9 @@ const RN = fake.RuntimeKind.ReactNative;
 
 beforeEach(() => {
   fake.reset();
+  vi.stubGlobal('navigator', { gpu: { getPreferredCanvasFormat: () => 'bgra8unorm' } });
   vi.stubGlobal('requestAnimationFrame', fake.requestAnimationFrame);
   vi.stubGlobal('cancelAnimationFrame', fake.cancelAnimationFrame);
-  vi.stubGlobal('navigator', { gpu: { getPreferredCanvasFormat: () => 'bgra8unorm' } });
 });
 
 afterEach(() => {
@@ -76,10 +76,10 @@ function counting(
   };
 }
 
-it('hosts a scene on the JS thread, on animation frames', async () => {
+it('hosts a scene on the JS thread, on frames of the display', async () => {
   const { context, options } = hosting('js');
   const onFrame = vi.fn();
-  const hosted = host(counting, { onFrame }, options);
+  const hosted = host(counting, { ...options, options: { onFrame } });
 
   await fake.settle();
   fake.display(0);
@@ -89,13 +89,13 @@ it('hosts a scene on the JS thread, on animation frames', async () => {
   expect(context.canvas).toEqual({ width: 200, height: 100 });
   expect(context.present).toHaveBeenCalledTimes(2);
 
-  hosted.resize(10, 10);
+  hosted.resize(10, 5);
   hosted.pause();
   await fake.settle();
   fake.display(32);
 
   expect(onFrame).toHaveBeenCalledTimes(2);
-  expect(context.canvas).toEqual({ width: 20, height: 20 });
+  expect(context.canvas).toEqual({ width: 20, height: 10 });
 
   hosted.resume();
   await fake.settle();
@@ -130,7 +130,7 @@ it('paces a worker by the display, calls back on React Native, and asks for no f
     }),
   );
   const onFrame = (dt: number) => called.push([fake.currentRuntime(), dt]);
-  const hosted = host(scene, { onFrame }, options);
+  const hosted = host(scene, { ...options, options: { onFrame } });
 
   await fake.settle();
   await display(0);
@@ -161,30 +161,28 @@ it('refuses a plain createScene, an unshareable device and failing options befor
   };
   const worker = vi.spyOn(nativeRuntimes, 'worker');
 
-  expect(() => host(counting, {}, options)).toThrow(
+  expect(() => host(counting, options)).toThrow(
     "createScene must be a worklet to run on the worker runtime. In a file where Worklets forwards imports, pass a wrapper: (root, surface, options) => { 'worklet'; return createScene(root, surface, options); }",
   );
-  expect(() => host(fake.worklet(counting), {}, { ...options, device })).toThrow(
+  expect(() => host(fake.worklet(counting), { ...options, device })).toThrow(
     "The device lacks implicit-device-synchronization, so two threads can't share it. Request the feature in requiredFeatures",
   );
-  expect(() => host(fake.worklet(counting), failing, options)).toThrow('unreadable onFrame');
+  expect(() => host(fake.worklet(counting), { ...options, options: failing })).toThrow(
+    'unreadable onFrame',
+  );
   expect(worker).not.toHaveBeenCalled();
-  expect(() => host(counting, {}, { ...options, device, on: 'js' })).not.toThrow();
+  expect(() => host(counting, { ...options, device, on: 'js' })).not.toThrow();
 });
 
-it.each([
-  ['scheduleOnUI', 'its own'],
-  ['scheduleOnRuntimeWithId', 'its own'],
-  ['scheduleOnRuntimeWithId', 'your'],
-] as const)('frees what it made when %s throws on %s worker', async (schedule, whose) => {
+it.each(['its own', 'your'])('frees what it made when %s worker takes no work', async (whose) => {
   const worker = { ...nativeRuntimes.worker(), destroy: vi.fn() };
   const { options } = hosting(whose === 'your' ? worker : 'worker');
   vi.spyOn(nativeRuntimes, 'worker').mockReturnValue(worker);
-  vi.spyOn(worklets, schedule).mockImplementationOnce(() => {
+  vi.spyOn(worklets, 'scheduleOnRuntimeWithId').mockImplementationOnce(() => {
     throw new Error('schedule');
   });
 
-  expect(() => host(fake.worklet(counting), {}, options)).toThrow('schedule');
+  expect(() => host(fake.worklet(counting), options)).toThrow('schedule');
   await fake.settle();
   await display(0);
   expect(fake.requestedFrames()).toBe(0);
@@ -195,7 +193,7 @@ it('stops its frames when the scene never gets ready, and reports it once', asyn
   const onError = vi.fn();
   const { options } = hosting('js', onError);
   const frame = vi.fn();
-  host(() => ({ frame, destroy() {}, ready: Promise.reject(new Error('never')) }), {}, options);
+  host(() => ({ frame, destroy() {}, ready: Promise.reject(new Error('never')) }), options);
   await fake.settle();
   fake.display(0);
   fake.display(16);
@@ -208,7 +206,7 @@ it.each([
   ['js', 'create'],
   ['worker', 'create (on TypeGPU Kit scene)'],
 ] as const)(
-  'stops the relay and releases the canvas when a scene on %s fails to start',
+  'asks for no frames and releases the canvas when a scene on %s fails to start',
   async (on, message) => {
     const onError = vi.fn();
     const { context, options } = hosting(on, onError);
@@ -217,7 +215,6 @@ it.each([
       fake.worklet(() => {
         throw new Error('create');
       }),
-      {},
       options,
     );
     await fake.settle();
@@ -271,20 +268,17 @@ it('forwards onUncaptured on the JS thread and keeps frames running', async () =
   const onUncaptured = vi.fn();
   const onFrame = vi.fn();
 
-  host(
-    counting,
-    { onFrame },
-    {
-      on: 'js',
-      device,
-      context: context as unknown as GPUCanvasContext & { present(): void },
-      width: 100,
-      height: 50,
-      pixelRatio: 2,
-      onError,
-      onUncaptured,
-    },
-  );
+  host(counting, {
+    options: { onFrame },
+    on: 'js',
+    device,
+    context: context as unknown as GPUCanvasContext & { present(): void },
+    width: 100,
+    height: 50,
+    pixelRatio: 2,
+    onError,
+    onUncaptured,
+  });
   await fake.settle();
   events.dispatchEvent(Object.assign(new Event('uncapturederror'), { error: { message: 'soft' } }));
   fake.display(0);

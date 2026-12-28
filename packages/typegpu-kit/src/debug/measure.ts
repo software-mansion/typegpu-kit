@@ -1,4 +1,5 @@
-import type { GpuCommand, InstrumentHooks, Instrumentation } from './instrument.ts';
+import type { GpuCommand, InstrumentHooks } from './commands.ts';
+import type { Instrumentation } from './instrument.ts';
 import {
   addSegment,
   createBreakdown,
@@ -77,6 +78,7 @@ const splitDuration = 250;
 
 function collect(split: boolean) {
   const frames: Collected[] = [];
+  const frameOf = new WeakMap<GpuCommand, Collected>();
   let awaiting = 0;
   let last: number | undefined;
   let settle: (() => void) | undefined;
@@ -99,7 +101,7 @@ function collect(split: boolean) {
       const frame = frames.at(-1);
       if (!frame) return;
       for (const command of commands) {
-        command.frame = frames.length - 1;
+        frameOf.set(command, frame);
         frame.commands.push(command);
         if (command.timestamps === 'written') {
           frame.awaiting++;
@@ -110,7 +112,7 @@ function collect(split: boolean) {
     },
     timed(commands) {
       for (const command of commands) {
-        const frame = frames[command.frame];
+        const frame = frameOf.get(command);
         if (!frame || command.timestamps !== 'written') continue;
         frame.awaiting--;
         awaiting--;
@@ -139,8 +141,9 @@ function timeFrames(frames: Collected[]) {
   let floor = 0n;
   for (const frame of frames) {
     if (frame.dropped || frame.awaiting > 0) continue;
+    if (!frame.commands.some(({ timestamps }) => timestamps === 'written')) continue;
+    // Passes shorter than a tick of the GPU's clock read as no time, which counts too
     const timed = frame.commands.filter(isTimed);
-    if (timed.length === 0) continue;
     timings.push({ frame, timed, own: ownTimes(timed, floor) });
     for (const { end } of timed) if (end > floor) floor = end;
   }

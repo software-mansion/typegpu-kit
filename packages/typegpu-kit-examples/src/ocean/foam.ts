@@ -1,4 +1,4 @@
-import { images, mipmaps, pipelines } from '@typegpu/kit';
+import { images, mipmaps } from '@typegpu/kit';
 import { perlin2d } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 
@@ -87,7 +87,6 @@ export function createFoam(root: TgpuRoot, options: { direction: number }) {
   });
 
   return {
-    initAsync: () => pipelines.compile([bake, levels]),
     /**
      * Foam at an undisplaced point: the share of the pixel it hides, and the bubbles' brightness.
      * `age` runs from 0 for a fresh cap to 1 for spent foam; `footprint` is the pixel in metres.
@@ -116,9 +115,6 @@ export function createFoam(root: TgpuRoot, options: { direction: number }) {
     bake(pass: TgpuComputePass) {
       bake.record(pass);
       levels.record(pass);
-    },
-    destroy() {
-      for (const made of [tile, lattice]) made.destroy();
     },
   };
 }

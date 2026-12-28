@@ -220,7 +220,6 @@ describe('recordingRoot', () => {
     const group = memo((hdr: typeof screen.hdr.output) => root.createBindGroup(layout, { hdr }));
 
     const loop = frames.create(root, ({ encoder }) => {
-      screen.fit();
       const pass = encoder.beginRenderPass({ colorAttachments: { view: screen.output.view } });
       pass.setPipeline(blit);
       pass.setBindGroup(group(screen.hdr.output));

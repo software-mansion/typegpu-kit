@@ -1,17 +1,17 @@
 import {
   cameras,
   clock,
-  pipelines,
   profiler,
   targets,
-  type Frame,
-  type Surface,
   text,
   finish,
   taa,
   type Baked,
+  type Frame,
+  type Scope,
+  type Surface,
 } from '@typegpu/kit';
-import { d, std, type TgpuRoot } from 'typegpu';
+import { d, std } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createSlider, RANGE, STEP } from './slider.ts';
@@ -75,7 +75,7 @@ const endAt = (progress: number) => RANGE[0] + (RANGE[1] - RANGE[0]) * progress;
 const swayed = (swing: number) => endAt(SWAY.low + (SWAY.high - SWAY.low) * swing);
 
 /** A jelly slider marched per pixel over a tray, whose lever grows a jelly world of critters. */
-export async function createScene(root: TgpuRoot, surface: Surface, options: SceneOptions) {
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
   const gpu = profiler.create(root);
   const marchTime = gpu.timer('march');
   const outputTime = gpu.timer('output');
@@ -161,7 +161,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     now,
     scenery: land.scenery,
   });
-  await pipelines.compile([aa, final, slider, label, land, jelly]);
+  await root.compile();
 
   const moment = { front: 0, time: 0, seed: d.vec2f() };
   const ray: { origin: V3; direction: V3 } = { origin: [0, 0, 0], direction: [0, 0, 1] };
@@ -347,12 +347,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
 
       final.record(frame, surface.view(frame), { timestampWrites: outputTime.writes(frame) });
       gpu.capture(frame);
-    },
-
-    destroy() {
-      for (const made of [gpu, screen, aa, slider, sans, label, world, critters, land, jelly]) {
-        made.destroy();
-      }
     },
   };
 }

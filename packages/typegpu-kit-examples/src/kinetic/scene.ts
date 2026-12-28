@@ -9,17 +9,17 @@ import {
   materials,
   meshPool,
   passes,
-  pipelines,
   finish,
   shading,
+  skies,
   targets,
   images,
   type Frame,
-  type Mesh,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
-import { d, tgpu, type TgpuRoot } from 'typegpu';
+import { d, tgpu } from 'typegpu';
 import type { Settings } from '../settings.ts';
 import { disc, LOOKS, mobileOf, place, TOP, WIRE, type Shape } from './mobile.ts';
 
@@ -77,7 +77,7 @@ export interface SceneOptions {
 }
 
 /** A hanging mobile turning under a sky that an environment bakes and lights it with. */
-export async function createScene(root: TgpuRoot, surface: Surface, options: SceneOptions) {
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
   const screen = targets.create(root, surface, {
     color: { format: HDR, samples: SAMPLES },
     depth: { format: 'depth24plus', samples: SAMPLES },
@@ -101,14 +101,19 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   const sunShown = root.createUniform(d.f32);
   const behind = (direction: d.v3f) => {
     'use gpu';
-    return environment.backdrop(direction) + environment.sunDisc(direction, sunShown.$);
+    return environment.backdrop(direction) + skies.sunDisc(direction, sunShown.$);
   };
   // Beneath a drawing's own fills, so the backdrop reads the lighting and the environment
   const scene = passes
-    .create(root, { color: screen.color, resolve: screen.hdr, depth: screen.depth, camera: view })
-    .beneath(light.inject())
-    .beneath(sky.inject());
-  const pool = meshPool.create(root, { capacity: 64 });
+    .create(root, {
+      color: screen.color,
+      resolve: screen.hdr,
+      depth: screen.depth,
+      camera: view,
+    })
+    .pipe(light.inject())
+    .pipe(sky.inject());
+  const pool = meshPool.create(root);
   const mobile = mobileOf(TOP);
   const pieces = instances.create(root, pool, { capacity: mobile.parts.length });
   const renderer = pieces.renderer();
@@ -120,19 +125,21 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     label: 'wires',
   });
   // The backdrop fills what the pieces leave, and the wires blend their edges over both
-  const drawn = [
-    scene.add(renderer),
-    scene.add(environment.background(behind)),
-    scene.add(wires.drawing),
-  ];
-  const casters = [light.shadow.add(renderer)];
+  scene.add(renderer, skies.background(behind), wires.drawing);
+  light.shadow.add(renderer);
 
   const hdr = screen.hdr;
   const glow = bloom.create(root, { source: hdr, settings: { threshold: 4 } });
   const eye = finish.exposure(root, { source: hdr, settings: EYE });
-  const final = finish.create(root, { format: surface.format, source: hdr, glow, exposure: eye });
+  const final = finish.create(root, {
+    format: surface.format,
+    source: hdr,
+    glow,
+    exposure: eye,
+    settings: { vignette: 0.35 },
+  });
 
-  const shapes: Record<Shape, Mesh> = {
+  const shapes: Record<Shape, meshPool.Model> = {
     disc: pool.add(disc(96, 32)),
     ball: pool.add(meshes.sphere({ radius: 1, segments: 48, rings: 24 })),
   };
@@ -151,13 +158,13 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     studio: images.create(root, suns.studio.image),
   };
   const sources: Record<Sky, environment.Prepared> = {
-    daylight: sky.add(tgpu.fn(environment.daylight).pipe(light.inject())),
+    daylight: sky.add(tgpu.fn(skies.daylight).pipe(light.inject())),
     meadow: sky.add(panoramas.meadow),
     venice: sky.add(panoramas.venice),
     studio: sky.add(panoramas.studio),
   };
 
-  await pipelines.compile([sky, light, scene, glow, eye, final]);
+  await root.compile();
 
   const values = {
     sky: 'daylight' as Sky,
@@ -178,10 +185,10 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   const aim = () => {
     if (values.sky === 'daylight') {
       const sun = environment.turn(
-        environment.sunAt(values.hour, LATITUDE, MIDSUMMER),
+        skies.sunAt(values.hour, LATITUDE, MIDSUMMER),
         values.turn + NORTH,
       );
-      const color = environment.sunColor(sun).mul(environment.sunShown(sun));
+      const color = skies.sunColor(sun).mul(skies.sunShown(sun));
       light.settings.patch({
         skyTop: [0, 0, 0],
         skyBottom: [0, 0, 0],
@@ -240,29 +247,11 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
         sky.bake(frame, sources[values.sky]);
         dirty = false;
       }
-      screen.fit();
-      pieces.flush();
-      light.shadow.record(frame, casters);
-      scene.record(frame, drawn);
+      light.shadow.record(frame);
+      scene.record(frame);
       glow.record(frame);
       eye.record(frame);
       final.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      for (const made of [
-        screen,
-        sky,
-        light,
-        pool,
-        pieces,
-        wires,
-        glow,
-        eye,
-        ...Object.values(panoramas),
-      ]) {
-        made.destroy();
-      }
     },
   };
 }

@@ -1,6 +1,6 @@
-import type { Frame, Surface } from '@typegpu/kit';
+import type { Frame, Scope, Surface } from '@typegpu/kit';
 import { linearToSrgb } from '@typegpu/color';
-import { common, d, std, tgpu, type TgpuRoot } from 'typegpu';
+import { common, d, std, tgpu } from 'typegpu';
 import { FULL, GAIN, ramp } from 'typegpu-kit-examples/slime-mould/veins.ts';
 import { COLORS } from '../site/dither.ts';
 import { printColor } from './print.ts';
@@ -75,7 +75,7 @@ const strips = tgpu.fragmentFn({ in: { uv: d.vec2f, position: d.builtin.position
 );
 
 /** The slime mould's colour ramp, and a cross-section of trail drawn flat and through its tone. */
-export function createScene(root: TgpuRoot, surface: Surface) {
+export function createScene(root: Scope, surface: Surface) {
   const values = root.createUniform(Look, { gain: GAIN, picked: 0 });
   const pipeline = root.with(look, values).createRenderPipeline({
     vertex: common.fullScreenTriangle,
@@ -96,10 +96,6 @@ export function createScene(root: TgpuRoot, surface: Surface) {
       pass.setPipeline(pipeline);
       pass.draw(3);
       pass.end();
-    },
-
-    destroy() {
-      values.buffer.destroy();
     },
   };
 }

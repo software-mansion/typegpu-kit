@@ -61,7 +61,8 @@ function Face({
   const { device } = useGpu();
   const [options] = useState((): FaceOptions => ({ ...loaded, size, entry, pose }));
   const drawn = useDrawn(1);
-  const { canvas, error } = useScene(createFace, options, {
+  const { canvas, error } = useScene(createFace, {
+    options,
     device,
     on: 'ui',
     paused: still,

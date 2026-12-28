@@ -40,21 +40,19 @@ async function drawn(
     { width: SIZE, height: SIZE, pixelRatio },
     { color: { format: 'rgba8unorm' } },
   );
-  screen.fit();
-  const into = passes
-    .create(root, {
-      color: {
-        width: screen.width,
-        height: screen.height,
-        pixelRatio: screen.pixelRatio,
-        format: screen.color.format,
-        view: () => screen.color.view,
-      },
-    })
-    .pipe(view.inject());
+  const into = passes.create(root, {
+    color: {
+      width: screen.width,
+      height: screen.height,
+      pixelRatio: screen.pixelRatio,
+      format: screen.color.format,
+      view: () => screen.color.view,
+    },
+    camera: view,
+  });
   const host = frames.manual();
   const frame = host.begin(root.createCommandEncoder(), 0);
-  into.record(frame, into.add(set.drawing));
+  into.record(frame, { drawings: [set.drawing] });
   frame.encoder.submit();
   host.settle(frame, 'submitted');
   const red = await readRed(root, root.unwrap(screen.color.output));
@@ -178,16 +176,14 @@ it('hides what lies behind an opaque line, with and without multisampling', asyn
         depth: { format: 'depth24plus', samples },
       },
     );
-    screen.fit();
-    const into = passes
-      .create(root, {
-        color: screen.drawn,
-        depth: screen.depth,
-        ...(samples > 1 && { resolve: screen.color }),
-      })
-      .pipe(view.inject());
+    const into = passes.create(root, {
+      color: screen.drawn,
+      depth: screen.depth,
+      camera: view,
+      ...(samples > 1 && { resolve: screen.color }),
+    });
     const encoder = root.createCommandEncoder();
-    into.record(encoder, [into.add(front.drawing), into.add(behind.drawing)]);
+    into.record(encoder, { drawings: [front.drawing, behind.drawing] });
     encoder.submit();
     const shown = samples > 1 ? screen.color.output : screen.drawn.output;
     const red = await readRed(root, root.unwrap(shown));

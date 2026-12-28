@@ -58,7 +58,7 @@ import { meshes } from '@typegpu/kit/geometry';
 const COUNT = 400;
 const quad = meshes.unindexed(meshes.plane({ width: 2, depth: 2 }));
 
-const drawn = canvas.add({
+const sparks = passes.drawing({
   label: 'replayed sparks',
   Vertex: particles.Corner,
   at: (vertexIndex: number, instanceIndex: number) => {
@@ -70,18 +70,16 @@ const drawn = canvas.add({
   },
   pixelOf: (corner: d.Infer<typeof particles.Corner>) => {
     'use gpu';
-    const color = particles.softDisc(sparkAt(corner.slot), corner.local);
-    return particles.Seen({ world: corner.world, color });
+    return particles.softDisc(sparkAt(corner.slot), corner.local);
   },
-  color: passes.shaded,
   blend: pipelines.blend.add,
-  depthStencil: { depthWriteEnabled: false, depthCompare: 'less' },
   draw: (pass) => pass.draw(quad.vertexCount, COUNT),
 });
+canvas.add(sparks);
 
 // Each frame
 since.write(replay.time - blastAt);
-canvas.record(frame, drawn);
+canvas.record(frame);
 ```
 
 - Nothing is stored: the seed fixes each spark's look and `since` its place. A spark outside its life has size 0 but still runs its vertices, and each pixel recomputes it, so keep the work small.

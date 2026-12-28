@@ -20,13 +20,10 @@ interface BannerProps {
   readonly children: ReactNode;
 }
 
-/** The banner takes no options. */
-const NO_OPTIONS = {};
-
 /** Drifting dithered smoke behind the gallery's heading, lit where a finger rests on it. */
 export function Banner({ paused, children }: BannerProps) {
   const { device } = useGpu();
-  const { canvas, scene } = useScene(createBanner, NO_OPTIONS, {
+  const { canvas, scene } = useScene(createBanner, {
     device,
     on: 'ui',
     paused,

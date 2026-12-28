@@ -28,12 +28,7 @@ const appState = vi.hoisted(() => {
 vi.mock('react', () => import('../fake-react.ts'));
 vi.mock('react-native', () => ({ AppState: appState, PixelRatio: { get: () => 2 } }));
 vi.mock('react-native-worklets', () => import('../fake-worklets.ts'));
-vi.mock('react-native-webgpu', () => ({
-  installWebGPU: vi.fn(),
-  useMainDevice() {
-    throw new Error('No GPUDeviceProvider.');
-  },
-}));
+vi.mock('react-native-webgpu', () => import('../fake-webgpu.ts'));
 
 const { useScene } = await import('../../src/native/react.ts');
 const { recordingRoot } = await import('../../src/testing.ts');
@@ -113,7 +108,7 @@ function mountSky(
 ) {
   const context = fakeContext();
   const view = mount(
-    ({ options, settings }: Props) => useScene(createScene, options, { device, ...settings }),
+    ({ options, settings }: Props) => useScene(createScene, { options, device, ...settings }),
     props,
   );
   view.current.canvas.ref.current = { getContext: () => context } as unknown as CanvasRef;
@@ -307,7 +302,7 @@ it('requests a device with the optional features the adapter has, and destroys i
   device.destroy = () => void destroyed.push(context.configured);
 
   const requestDevice = vi.fn(async () => device);
-  const features = new Set(['implicit-device-synchronization', 'indirect-first-instance']);
+  const features = new Set(['indirect-first-instance', 'timestamp-query']);
   vi.stubGlobal('navigator', {
     gpu: {
       getPreferredCanvasFormat: () => 'bgra8unorm',
@@ -315,15 +310,17 @@ it('requests a device with the optional features the adapter has, and destroys i
     },
   });
 
-  const settings = { optionalFeatures: ['indirect-first-instance', 'timestamp-query'] } as const;
-  const view = mount(() => useScene(sky, { label: 'sky' }, settings), {});
+  const settings = { optionalFeatures: ['timestamp-query', 'float32-filterable'] } as const;
+  const view = mount(() => useScene(sky, { ...settings, options: { label: 'sky' } }), {});
   view.current.canvas.ref.current = { getContext: () => context } as unknown as CanvasRef;
 
   const layoutEvent = { nativeEvent: { layout: { width: 100, height: 50 } } };
   view.current.canvas.onLayout(layoutEvent as LayoutChangeEvent);
   await fake.settle();
 
-  expect(requestDevice.mock.calls).toEqual([[{ requiredFeatures: ['indirect-first-instance'] }]]);
+  expect(requestDevice.mock.calls).toEqual([
+    [{ requiredFeatures: ['indirect-first-instance', 'timestamp-query'] }],
+  ]);
   expect(started.map(({ label }) => label)).toEqual(['sky']);
   expect(context.configured).toBe(true);
 

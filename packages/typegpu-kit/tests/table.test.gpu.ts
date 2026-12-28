@@ -41,9 +41,7 @@ it('writes device rows in compute and reads them in render, with uploads in betw
   const step = gpu.createComputePipeline({ compute: hurt });
   const draw = gpu.createRenderPipeline({ vertex, fragment, targets: { format: 'rgba8unorm' } });
 
-  const target = root['~unstable']
-    .createTexture({ size: [4, 4], format: 'rgba8unorm' })
-    .$usage('render');
+  const target = root.createTexture({ size: [4, 4], format: 'rgba8unorm' }).$usage('render');
   const view = target.createView('render');
 
   const a = enemies.add({ damage: 1 });
@@ -115,7 +113,7 @@ it('moves rows between two tables of one definition with nothing piped', async (
     fragment,
     targets: { format: 'rgba8unorm' },
   });
-  const view = root['~unstable']
+  const view = root
     .createTexture({ size: [4, 4], format: 'rgba8unorm' })
     .$usage('render')
     .createView('render');
@@ -260,9 +258,12 @@ it('reads borrowed columns and writes the original device buffer through a view'
   const rows = table.view(Enemy, {
     host,
     device,
-    alive: (i) => {
-      'use gpu';
-      return i === 1;
+    live: {
+      capacity: 2,
+      alive: (i) => {
+        'use gpu';
+        return i === 1;
+      },
     },
   });
   const kernel = tgpu.computeFn({ workgroupSize: [2], in: { gid: d.builtin.globalInvocationId } })(

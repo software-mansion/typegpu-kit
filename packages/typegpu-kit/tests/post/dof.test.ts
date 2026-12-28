@@ -8,19 +8,18 @@ import { describe, expect, it } from 'vitest';
 import * as dof from '../../src/post/dof.ts';
 import { recorded } from '../recorded.ts';
 
-function setup(options: { autofocus?: boolean; radius?: dof.Radius; rings?: 2 | 3 } = {}) {
+function setup(options: { autofocus?: boolean; enabled?: () => boolean } = {}) {
   const recording = recordingRoot();
   const { root } = recording;
   const size = { width: 64, height: 32 };
   const screen = targets.create(root, size, {
     hdr: { format: 'rgba16float', sampled: true },
   });
-  screen.fit();
   const early = targets.create(root, size, {
     depth: { format: 'depth32float', scale: 0.5, sampled: true },
   });
-  early.fit();
   const view = cameras.orbit(root, { size, target: [0, 0, 0], distance: 6 });
+  void [screen.hdr.output, early.depth.output];
   const before = recording.log.alive({ uniforms: false });
   const blur = dof.create(root, {
     camera: view,
@@ -75,6 +74,16 @@ describe('dof', () => {
     expect(recording.log.alive({ uniforms: false })).toEqual(before);
   });
 
+  it('hands back the source while off, recording nothing', () => {
+    let on = true;
+    const { recording, screen, blur, frame } = setup({ enabled: () => on });
+    frame();
+    expect(blur.output).not.toBe(screen.hdr.output);
+    on = false;
+    expect(recorded(recording.log, frame)).toEqual(['submit']);
+    expect(blur.output).toBe(screen.hdr.output);
+  });
+
   it('calls the radius it is given, which reads the focus under a point', async () => {
     const recording = recordingRoot();
     const { root } = recording;
@@ -88,8 +97,6 @@ describe('dof', () => {
     const early = targets.create(root, size, {
       depth: { format: 'depth32float', sampled: true },
     });
-    screen.fit();
-    early.fit();
     const view = cameras.orbit(root, { size, target: [0, 0, 0], distance: 6 });
     const blur = dof.create(root, {
       camera: view,
@@ -104,7 +111,7 @@ describe('dof', () => {
   });
 
   it('shows the circle through a shared part that follows a resize, keeping the pipelines', () => {
-    const { recording, root, size, screen, early, blur, frame } = setup();
+    const { recording, root, size, blur, frame } = setup();
     const shared = bindings.share(root, [blur]);
     const focusView = finish.create(root, {
       format: 'bgra8unorm',
@@ -132,13 +139,16 @@ describe('dof', () => {
 
     const pipelines = recording.log.pipelines;
     const textures = recording.log.textures;
+    const writes = recording.log.writes.length;
     size.width = 128;
-    screen.fit();
-    early.fit();
     record();
     // The source and the depth, then the five of the depth of field
     expect(recording.log.textures - textures).toBe(2 + 5);
     expect(recording.log.pipelines).toBe(pipelines);
+    const [regions] = recording.log.writes.slice(writes);
+    expect([...new Float32Array(recording.bytes(regions.buffer).buffer, 0, 4)]).toEqual([
+      128, 32, 64, 16,
+    ]);
     frame();
   });
 
@@ -159,8 +169,9 @@ describe('dof', () => {
     await lens.initAsync();
     expect(recording.log.pipelines - pipelines).toBe(4);
     await finishPass.initAsync();
-    const final = recording.log.shaders.find((code) => code.includes('part0_blurred'))!;
-    expect(new Set(final.match(/@group\(\d+\)/g)).size).toBe(4);
+    const final = recording.log.shaders.find((code) => /part\d_blurred/.test(code))!;
+    // The kit's uniforms, and one group for the source, the glow and the lens
+    expect(new Set(final.match(/@group\(\d+\)/g)).size).toBe(2);
     expect(final.match(/: texture_(?:depth_)?2d/g)).toHaveLength(5);
     expect(final.match(/: sampler;/g)).toHaveLength(2);
     expect(final.match(/var<uniform>/g)?.length).toBeLessThanOrEqual(12);

@@ -1,7 +1,7 @@
 // Makes the roads one network: prunes country dead ends, seeds bare town blocks, labels networks,
 // floods costs outwards from each, and plans the cheapest links to join them all
 
-import { pipelines, readback } from '@typegpu/kit';
+import { readback } from '@typegpu/kit';
 import { randf } from '@typegpu/noise';
 import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import type { Collapse } from './collapse.ts';
@@ -237,7 +237,6 @@ export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Gr
 
   return {
     counts,
-    initAsync: () => pipelines.compile([gather, prune, unify, seed, flood, choose, pick, apply]),
     measure(pass: TgpuComputePass, size: number, streets: boolean) {
       seeds.write(streets ? 1 : 0);
       gather.run(pass);
@@ -256,9 +255,6 @@ export function createLinks(root: TgpuRoot, grid: Grid, wave: Collapse, land: Gr
     link(pass: TgpuComputePass) {
       reaches.bind(pass);
       for (const each of [choose, pick, apply]) each.run(pass);
-    },
-    destroy() {
-      for (const made of [parentsBuffer, bestBuffer, wantsBuffer, reaches, counts]) made.destroy();
     },
   };
 }

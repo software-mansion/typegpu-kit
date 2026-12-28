@@ -1,5 +1,5 @@
 import { linearToSrgb } from '@typegpu/color';
-import { cameras, passes, pipelines, targets, tone, type Frame, type Surface } from '@typegpu/kit';
+import { cameras, passes, targets, tone, type Frame, type Surface } from '@typegpu/kit';
 import { randf } from '@typegpu/noise';
 import {
   common,
@@ -198,7 +198,7 @@ export function createPlumeMarch(
 
   const marchFrag = tgpu.fragmentFn({
     in: { uv: d.vec2f, position: d.builtin.position },
-    out: marching.out,
+    out: { color: d.vec4f, behind: d.vec4f, nearest: d.vec4f },
   })(({ uv, position }) => {
     'use gpu';
     const camera = cameras.current.$;
@@ -362,7 +362,7 @@ export function createPlumeMarch(
 
   const presentFrag = tgpu.fragmentFn({
     in: { uv: d.vec2f, position: d.builtin.position },
-    out: presenting.out,
+    out: { color: d.vec4f },
   })(({ uv, position }) => {
     'use gpu';
     const pixel = d.vec2i(position.xy);
@@ -464,7 +464,6 @@ export function createPlumeMarch(
   return {
     params,
     shadowAt,
-    initAsync: (compile = pipelines.compile) => compile(Object.values(kernels)),
     updateLight(pass: TgpuComputePass) {
       pass.setPipeline(kernels.reduce);
       dispatch(pass, cellGroups);
@@ -472,7 +471,6 @@ export function createPlumeMarch(
       dispatch(pass, cellGroups);
     },
     record(frame: Frame) {
-      reduced.fit();
       const marchPass = marching.begin(frame);
       marchPass.setPipeline(kernels.march);
       marchPass.setBindGroup(fluid.matter);
@@ -483,12 +481,6 @@ export function createPlumeMarch(
       presentPass.setPipeline(kernels.present);
       presentPass.draw(3);
       presentPass.end();
-    },
-    destroy() {
-      reduced.destroy();
-      medium.texture.destroy();
-      lightField.texture.destroy();
-      params.buffer.destroy();
     },
   };
 }

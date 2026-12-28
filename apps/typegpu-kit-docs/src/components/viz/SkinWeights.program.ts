@@ -1,6 +1,5 @@
 import * as gltf from '@typegpu/kit/gltf';
-import type * as poses from '@typegpu/kit/poses';
-import { type meshPool } from '@typegpu/kit';
+import type { meshPool, skins } from '@typegpu/kit';
 import { mat4, quat, vec3 } from 'wgpu-matrix';
 import { clamp } from '../home/geometry.ts';
 
@@ -144,7 +143,7 @@ export interface Posed {
  */
 export function createProgram() {
   const model = gltf.read(arm());
-  const skin: poses.SkinData = model.skin!;
+  const skin: skins.SkinData = model.skin!;
   const mesh: meshPool.MeshData = model.meshes[0];
   const stored = (vertex: number) => mesh.positions.subarray(vertex * 3, vertex * 3 + 3);
 

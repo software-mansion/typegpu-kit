@@ -65,6 +65,5 @@ const Floor = instances.define('Floor', {
 export function createFloor(root: TgpuRoot, pool: MeshPool) {
   const boards = instances.create(root, pool, { kind: Floor, capacity: 1 });
   boards.add(pool.add(meshes.plane({ width: 4000, depth: 4000 })), { position: [0, 0, -400] });
-  boards.flush();
   return boards;
 }

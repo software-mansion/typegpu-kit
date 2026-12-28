@@ -1,4 +1,4 @@
-import { images, cameras, pipelines } from '@typegpu/kit';
+import { images, cameras } from '@typegpu/kit';
 import type { Injectable } from '@typegpu/kit/inject';
 import { perlin2d, randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot, type TgpuUniform } from 'typegpu';
@@ -447,7 +447,6 @@ export function createLand(
   return {
     scenery,
     bakeShadows: baking.record,
-    initAsync: () => pipelines.compile([baking, culling]),
     /**
      * Lists what each tile of a march `width` by `height` pixels may show, after the props and
      * critters move.
@@ -466,9 +465,6 @@ export function createLand(
         Math.ceil(width / TILE / CULL_GROUP),
         Math.ceil(height / TILE / CULL_GROUP),
       );
-    },
-    destroy() {
-      for (const made of [shadows, tiles]) made.destroy();
     },
   };
 }

@@ -1,4 +1,4 @@
-import { frames, history } from '@typegpu/kit';
+import { frames } from '@typegpu/kit';
 import { recordingRoot } from '@typegpu/kit/testing';
 import { d, type TgpuBuffer, type UniformFlag } from 'typegpu';
 import { floatsOf } from './program.ts';
@@ -23,7 +23,7 @@ export interface Snapshot {
   readonly index: number;
   /** What the frame wrote before its copies, if it wrote. */
   readonly written: Point | undefined;
-  /** `history.create`'s state, as the frame's passes read it. */
+  /** The state whose previous value the CPU writes too, as the frame's passes read it. */
   readonly kept: State;
   /** The buffers written straight into `current`, as the frame's passes read them. */
   readonly straight: State;
@@ -59,10 +59,11 @@ export function createProgram(): Program {
     return [x, y];
   };
 
-  const kept = history.create(root, d.vec2f, { usage: 'uniform' });
   const make = (): TgpuBuffer<d.Vec2f> & UniformFlag =>
     root.createBuffer(d.vec2f).$usage('uniform');
+  const kept = { current: make(), previous: make() };
   const straight = { current: make(), previous: make() };
+  let last: d.v2f | undefined;
 
   let index = 0;
   let notch = 0;
@@ -72,10 +73,11 @@ export function createProgram(): Program {
   const loop = frames.create(root, (frame) => {
     if (written) {
       const position = d.vec2f(...written);
-      kept.write(position);
+      kept.previous.write(last ?? position);
+      kept.current.write(position);
       straight.current.write(position);
-    }
-    kept.record(frame);
+      last = position;
+    } else if (last) kept.previous.write(last);
     straight.previous.copyFrom(straight.current, frame.encoder);
   });
 
@@ -101,9 +103,10 @@ export function createProgram(): Program {
 
     destroy() {
       loop.destroy();
-      kept.destroy();
-      straight.current.destroy();
-      straight.previous.destroy();
+      for (const { current, previous } of [kept, straight]) {
+        current.destroy();
+        previous.destroy();
+      }
     },
   };
 

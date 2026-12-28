@@ -34,8 +34,8 @@ export interface AnimateOptions {
    */
   readonly maxDt?: number;
   /**
-   * Supplies animation frames. Use `runtimes.vsync(worker)` on a React Native worker runtime, or a
-   * schedule you step by hand in a test. Default `requestAnimationFrame`.
+   * Supplies animation frames, such as a schedule you step by hand in a test. Default
+   * `requestAnimationFrame`, which `runtimes.worker` makes follow the display on React Native.
    */
   readonly schedule?: Schedule;
   /**
@@ -65,7 +65,7 @@ let watch: FrameWatch | undefined;
 
 /**
  * Wraps every frame that `animate` runs on this runtime, so a profiler can time frames where
- * there is no `requestAnimationFrame` to patch, such as on a React Native worker. Holds one watch
+ * it patches no `requestAnimationFrame`, such as on a React Native worker. Holds one watch
  * per runtime; a later call replaces it.
  *
  * @param next the watch, or undefined to stop watching

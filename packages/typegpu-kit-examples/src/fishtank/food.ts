@@ -4,8 +4,8 @@ import {
   Particle,
   particles,
   passes,
-  pipelines,
   readback,
+  rows,
   table,
   type RowId,
 } from '@typegpu/kit';
@@ -13,7 +13,7 @@ import type { Injectable } from '@typegpu/kit/inject';
 import { srgbToLinear } from '@typegpu/color';
 import { meshes } from '@typegpu/kit/geometry';
 import { randf } from '@typegpu/noise';
-import { d, std, tgpu, type TgpuComputePass, type TgpuRoot, type TgpuUniform } from 'typegpu';
+import { d, std, type TgpuComputePass, type TgpuRoot, type TgpuUniform } from 'typegpu';
 import { caustics, murk, TANK } from './water.ts';
 
 const cube = meshes.unindexed(meshes.box());
@@ -56,7 +56,6 @@ const SHED = { odds: 0.3, most: 4 };
 
 /** Reads of the bite counters per second. */
 const READS_HZ = 10;
-const WORKGROUP = 64;
 
 /** Rests a crumb that has sunk to the sand on it. */
 const settle = particles.collide(
@@ -78,8 +77,6 @@ const turnY = (p: d.v3f, angle: number) => {
 };
 
 const Corner = d.struct({ position: d.vec4f, world: d.vec3f, normal: d.vec3f });
-const Seen = d.struct({ color: d.vec4f });
-
 export interface FoodOptions {
   readonly capacity: number;
   /** The length of a step in seconds; see `particles.Options.step`. */
@@ -92,8 +89,8 @@ export interface FoodOptions {
 export function createFood(root: TgpuRoot, options: FoodOptions) {
   const { capacity, time } = options;
 
-  const rows = table.create(root, Pellet, { capacity });
-  const live = lists.create(root, { ...rows.live(), draws: [cube] });
+  const pellets = table.create(root, Pellet, { capacity });
+  const live = lists.create(root, pellets.live(), { draws: [cube] });
 
   const crumbs = particles.create(root, {
     capacity: 2048,
@@ -109,7 +106,7 @@ export function createFood(root: TgpuRoot, options: FoodOptions) {
   const seen = seenBuffer.as('mutable');
   const bites = counters.as('mutable');
   const uneaten: RowId<typeof Pellet>[] = [];
-  const pellet = rows.gpu;
+  const pellet = pellets.gpu;
 
   /** Pellet position at `now`. Sinks from its drop position, then rests on the sand. */
   const pelletPosition = (i: number, now: number) => {
@@ -127,14 +124,8 @@ export function createFood(root: TgpuRoot, options: FoodOptions) {
   };
 
   // Emit crumbs here because the boids kernel already uses the 8 storage buffers WebGPU guarantees
-  const crumbleKernel = tgpu.computeFn({
-    workgroupSize: [WORKGROUP],
-    in: { gid: d.builtin.globalInvocationId },
-  })(({ gid }) => {
+  const crumble = rows.each(root, pellets.live(), (i) => {
     'use gpu';
-    const i = gid.x;
-    if (!pellet.alive(i)) return;
-
     const bitten = std.atomicLoad(bites.$[i]);
     const fresh = std.min(bitten - seen.$[i], SHED.most);
     seen.$[i] = bitten;
@@ -159,8 +150,6 @@ export function createFood(root: TgpuRoot, options: FoodOptions) {
     }
   });
 
-  const crumblePipeline = root.createComputePipeline({ compute: crumbleKernel });
-
   const at = (vertexIndex: number, instanceIndex: number) => {
     'use gpu';
     const slot = live.slot(0, instanceIndex);
@@ -182,37 +171,36 @@ export function createFood(root: TgpuRoot, options: FoodOptions) {
     const light = above + LIT.around + caustics(corner.world, time.$) * LIT.caustics;
     const air = murk(std.length(cameras.current.$.position - corner.world), corner.world.y);
 
-    return Seen({ color: d.vec4f(COLOR * light * air.through + air.added, 1) });
+    return d.vec4f(COLOR * light * air.through + air.added, 1);
   };
 
-  const drawing: passes.Drawing<typeof Corner, d.Infer<typeof Seen>> = {
-    Vertex: Corner,
-    at,
-    pixelOf,
-    color: passes.shaded,
-    primitive: { cullMode: 'back' },
-    inject: () => options.water.inject(),
-    draw: (pass) => live.draw(pass, 0),
-  };
+  const drawing = passes
+    .drawing({
+      Vertex: Corner,
+      at,
+      pixelOf,
+      primitive: { cullMode: 'back' },
+      draw: (pass) => live.groups[0].draw(pass),
+    })
+    .pipe(options.water.inject());
 
   return {
-    table: rows,
+    table: pellets,
 
     pelletPosition,
     bite,
 
     crumbs: crumbs.drawing,
     capture: counted.capture,
-    initAsync: () => pipelines.compile([live, crumbs, crumblePipeline]),
 
     pellets: drawing,
 
     /** Drops a pellet below the surface. Does nothing at capacity. */
     drop(x: number, z: number, now: number) {
-      if (rows.count === capacity) return;
+      if (pellets.count === capacity) return;
 
-      const id = rows.add({ drop: [x, TANK.y - DROPPED, z], droppedAt: now });
-      const zeroed = { [rows.slotOf(id)]: 0 };
+      const id = pellets.add({ drop: [x, TANK.y - DROPPED, z], droppedAt: now });
+      const zeroed = { [pellets.slotOf(id)]: 0 };
       counters.patch(zeroed);
       seenBuffer.patch(zeroed);
 
@@ -228,20 +216,16 @@ export function createFood(root: TgpuRoot, options: FoodOptions) {
 
       for (let i = uneaten.length - 1; i >= 0; i--) {
         const id = uneaten[i];
-        if (eaten[rows.slotOf(id)] < MEAL) continue;
+        if (eaten[pellets.slotOf(id)] < MEAL) continue;
 
-        rows.remove(id);
+        pellets.remove(id);
         uneaten.splice(i, 1);
       }
     },
 
     /** Emits crumbs for this step's bites, then steps them. Record after the fish. */
     step(pass: TgpuComputePass) {
-      const workgroups = Math.ceil(rows.span / WORKGROUP);
-      if (workgroups > 0) {
-        pass.setPipeline(crumblePipeline);
-        pass.dispatchWorkgroups(workgroups);
-      }
+      crumble.dispatch(pass);
       crumbs.step(pass);
     },
 
@@ -249,15 +233,6 @@ export function createFood(root: TgpuRoot, options: FoodOptions) {
     compact(pass: TgpuComputePass, ahead: number) {
       live.compact(pass);
       crumbs.compact(pass, ahead);
-    },
-
-    destroy() {
-      rows.destroy();
-      live.destroy();
-      crumbs.destroy();
-      counters.destroy();
-      seenBuffer.destroy();
-      counted.destroy();
     },
   };
 }

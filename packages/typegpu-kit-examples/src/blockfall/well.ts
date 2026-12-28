@@ -1,4 +1,4 @@
-import { cameras, passes } from '@typegpu/kit';
+import { cameras, passes, pipelines } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
 import { srgbToLinear } from '@typegpu/color';
 import { d, std } from 'typegpu';
@@ -17,8 +17,6 @@ const SMALLEST_PIXEL = 1e-6;
 const cube = meshes.unindexed(meshes.box());
 
 const Corner = d.struct({ position: d.vec4f, world: d.vec3f, normal: d.vec3f });
-const Seen = d.struct({ color: d.vec4f });
-
 /**
  * Draws the well's far glass walls with a faint grid of its cells and gold edges, so its limits
  * read from any side without standing between the camera and the play. The plinth carries the
@@ -26,10 +24,10 @@ const Seen = d.struct({ color: d.vec4f });
  */
 export function createWell(
   size: readonly [width: number, height: number, depth: number],
-): passes.Drawing<typeof Corner, d.Infer<typeof Seen>> {
+): passes.Drawing<d.Infer<typeof Corner>> {
   const extent = d.vec3f(...size);
 
-  return {
+  return passes.drawing({
     Vertex: Corner,
 
     at: (vertexIndex) => {
@@ -69,14 +67,12 @@ export function createWell(
       const glow = std.max(lines * OPACITY.lines * fade, edges * OPACITY.edges);
       const alpha = std.saturate(OPACITY.walls * fade + glow) * wall;
       const tint = std.mix(GLASS, GOLD, glow / std.max(alpha, 1e-4));
-      return Seen({ color: d.vec4f(tint * alpha, alpha) });
+      return d.vec4f(tint * alpha, alpha);
     },
 
-    color: passes.shaded,
-    translucent: true,
-    depthStencil: { depthWriteEnabled: false, depthCompare: 'less' },
+    blend: pipelines.blend.over,
     // Front-face culling shows the inside of the far walls
     primitive: { cullMode: 'front' },
     draw: (pass) => pass.draw(cube.vertexCount),
-  };
+  });
 }

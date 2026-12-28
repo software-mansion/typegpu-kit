@@ -15,7 +15,7 @@ import Slider from './Slider.astro';
     <button data-action="send">send</button>
   </div>
   <figcaption class="viz-caption">
-    <b class="viz-try">Try</b> Raise the scene frame above 8.33 ms, one vsync at 120 Hz. On <code>'ui'</code> the app drops frames. On a worker the UI keeps running, and <code>missed()</code> counts the frames the scene missed. Press <code>send</code> to run a closure when the scene runtime is free.
+    <b class="viz-try">Try</b> Raise the scene frame above 8.33 ms, one vsync at 120 Hz. On <code>'ui'</code> the app drops frames. On a worker the UI keeps running, and each scene frame starts as soon as the last one ends. Press <code>send</code> to run a closure on the scene's runtime before its next frame.
   </figcaption>
 </figure>
 
@@ -46,14 +46,15 @@ import Slider from './Slider.astro';
   const FILL = {
     scene: 'var(--viz-b)',
     app: 'var(--viz-d)',
-    relay: 'var(--viz-e)',
     send: 'var(--viz-c)',
   } as const;
+  const WAIT = 'var(--viz-e)';
   const LEGEND = [
     ['scene frame', FILL.scene],
     ['app UI', FILL.app],
     ['sent closure', FILL.send],
-    ['dropped or missed', ''],
+    ['waits for vsync', WAIT],
+    ['dropped', ''],
   ] as const;
 
   each('runtime-lanes', (root) => {
@@ -92,6 +93,12 @@ import Slider from './Slider.astro';
         text(figure, 0, y + 4, NAMES[lane], lane === scene ? { class: 'strong' } : {});
         svg('line', { x1: LEFT, x2: width, y1: y, y2: y, stroke: 'var(--viz-line)', 'stroke-opacity': 0.4 }, figure);
         const busy = program.blocks.some((block) => block.lane === lane && block.end > from);
+        if (lane === 'worker' && scene === 'worker') {
+          svg('rect', {
+            x: LEFT, y: y - 2, width: width - LEFT, height: 4,
+            fill: stipple(figure, WAIT, 0.5),
+          }, figure);
+        }
         if (!busy && IDLE[lane]) text(figure, LEFT + 6, y + 4, IDLE[lane]);
       }
 
@@ -114,9 +121,9 @@ import Slider from './Slider.astro';
         }
       }
 
-      for (const mark of program.marks) {
-        if (mark.at < from) continue;
-        text(figure, x(mark.at), laneY(mark.lane) - 9, '×', { 'text-anchor': 'middle', style: 'fill: var(--viz-bad)' });
+      for (const at of program.drops) {
+        if (at < from) continue;
+        text(figure, x(at), laneY('ui') - 9, '×', { 'text-anchor': 'middle', style: 'fill: var(--viz-bad)' });
       }
 
       for (const sent of program.sends) {
@@ -148,11 +155,10 @@ import Slider from './Slider.astro';
       }
 
       const stats = program.stats(WINDOW);
-      const missed = program.on === 'worker' ? `missed() ${stats.missed}` : 'no relay';
       const last = program.sends.at(-1);
       const read = last?.read === undefined ? '' : ` · send read ${(last.read - last.at).toFixed(1)} ms after`;
       status.textContent =
-        `scene ${Math.round(stats.hz)} frames/s · app UI dropped ${stats.dropped} of ${stats.shown} · ${missed}${read}`;
+        `scene ${Math.round(stats.hz)} frames/s · app UI dropped ${stats.dropped} of ${stats.shown}${read}`;
 
       return ly + 8;
     }, 300);

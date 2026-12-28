@@ -1,6 +1,5 @@
 import {
   cameras,
-  pipelines,
   shading,
   targets,
   type Frame,
@@ -214,7 +213,7 @@ export function createMarch(
       outputs: { nearest: { target: reduced.nearest } },
       shared: [depth],
     })
-    .beneath(light.inject());
+    .pipe(light.inject());
   const compositing = passes.create(root, {
     camera: view,
     color: output.hdr,
@@ -223,7 +222,7 @@ export function createMarch(
   const march = tgpu.fragmentFn({
     in: { uv: d.vec2f, position: d.builtin.position },
     // The smoke a reduced pixel marched, and the view distance it marched up to in `x`
-    out: marching.out,
+    out: { color: d.vec4f, nearest: d.vec4f },
   })(({ uv, position }) => {
     'use gpu';
     const camera = cameras.current.$;
@@ -297,7 +296,7 @@ export function createMarch(
   /** The smoke marched at the reduced size over the picture, at the output's. */
   const composite = tgpu.fragmentFn({
     in: { position: d.builtin.position },
-    out: compositing.out,
+    out: { color: d.vec4f },
   })(({ position }) => {
     'use gpu';
     const pixel = d.vec2i(position.xy);
@@ -352,7 +351,6 @@ export function createMarch(
     get output() {
       return output.hdr.output;
     },
-    initAsync: () => pipelines.compile(Object.values(kernels)),
     /** Records finding the bricks the smoke fills and lighting it, after the smoke's `advect`. */
     light(pass: TgpuComputePass) {
       pass.setPipeline(kernels.occupancy);
@@ -362,8 +360,6 @@ export function createMarch(
     },
     /** Marches the smoke at the reduced size, then lays it over the picture into `output`. */
     record(frame: Frame) {
-      reduced.fit();
-      output.fit();
       const marchPass = marching.begin(frame);
       marchPass.setPipeline(kernels.march);
       marchPass.setBindGroup(smoke.matter);
@@ -373,12 +369,6 @@ export function createMarch(
       pass.setPipeline(kernels.composite);
       pass.draw(3);
       pass.end();
-    },
-    destroy() {
-      output.destroy();
-      reduced.destroy();
-      lit.texture.destroy();
-      occupied.texture.destroy();
     },
   };
 }

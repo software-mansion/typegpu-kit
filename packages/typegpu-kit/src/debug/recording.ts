@@ -3,7 +3,6 @@
  * mounting the panel.
  *
  * @module
- * @unstable
  * @kind tool
  * @platform web
  * @flat
@@ -15,14 +14,16 @@
  */
 
 export { type FrameWatch, watchFrames } from '../animate.ts';
-export {
-  instrument,
-  type GpuCommand,
-  type InstrumentHooks,
-  type InstrumentOptions,
-  type Instrumentation,
-} from './instrument.ts';
-export type { Access, GpuResource, GpuResourceUse } from './metadata.ts';
+export type { BufferCopy, GpuCommand, InstrumentHooks } from './commands.ts';
+export { instrument, type InstrumentOptions, type Instrumentation } from './instrument.ts';
+export type {
+  Access,
+  GpuResource,
+  GpuResourceUse,
+  LiveResource,
+  TrackOptions,
+} from './metadata.ts';
+export { observe, type Observation } from './observe.ts';
 export {
   createRecorder,
   type Bar,
@@ -33,3 +34,12 @@ export {
   type Segment,
   type Timings,
 } from './recorder.ts';
+export type {
+  DeviceErrorEvent,
+  DeviceSink,
+  ModuleEvent,
+  ObservationSink,
+  PipelineEvent,
+  PipelineStage,
+  ResourceEvent,
+} from './sink.ts';

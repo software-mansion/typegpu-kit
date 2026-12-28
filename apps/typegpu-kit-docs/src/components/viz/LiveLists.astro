@@ -7,15 +7,14 @@
   <div class="viz-controls" data-pagefind-ignore>
     <button data-action="shuffle">Shuffle</button>
     <button data-action="kill">Kill half</button>
-    <button data-action="first" aria-pressed="false">firstInstance</button>
   </div>
   <figcaption class="viz-caption">
-    <b class="viz-try">Try</b> Click a slot to change its kind or free it. Each kind starts at a fixed offset, encoded in separate pipelines or supplied through <code>firstInstance</code> so one pipeline can draw every kind.
+    <b class="viz-try">Try</b> Click a slot to change its kind or free it. Each kind has a group of its own, whose rows its draw reads from the front.
   </figcaption>
 </figure>
 
 <script>
-  import { action, each, toggle } from './figure.ts';
+  import { action, each } from './figure.ts';
   import { stipple, leader, fitWidth, seeded, svg, text } from './svg.ts';
 
   const SLOTS = 24;
@@ -35,7 +34,6 @@
     let selected = -1;
 
     const kinds = Array.from({ length: SLOTS }, () => (random() < 0.35 ? -1 : Math.floor(random() * 3)));
-    const first = toggle(action(root, 'first'), () => draw());
 
     const draw = fitWidth(figure, (width) => {
       const slots = Math.min(SLOTS, Math.floor((width - LEFT) / 20));
@@ -88,8 +86,8 @@
           cell(LEFT + i * step, y, i < live.length ? k : -1, i < live.length ? String(live[i]) : '', undefined, live[i] === selected);
         }
 
-        text(figure, 0, y + 36, first.on ? 'instanceSlot' : `slot(${k}, i)`);
-        text(figure, LEFT, y + 36, `instanceCount ${live.length} · firstInstance ${first.on ? k * slots : 0}`);
+        text(figure, 0, y + 36, `groups[${k}]`);
+        text(figure, LEFT, y + 36, `instanceCount ${live.length}`);
       });
 
       return HEIGHT;

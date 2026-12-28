@@ -12,26 +12,28 @@
  * @platform native
  * @flat
  * @owns a root on the device it is given unless it was given a root, the canvas's configuration, the
- * worker and display relay it creates, the scene's stage and what its `attach` returned
+ * worker it creates, the scene's stage and what its `attach` returned
  */
 
-import { installWebGPU } from 'react-native-webgpu';
+import { cancelAnimationFrame, installWebGPU, requestAnimationFrame } from 'react-native-webgpu';
 import { isWorkletFunction, UIRuntimeId } from 'react-native-worklets';
-import { tgpu, type TgpuRoot } from 'typegpu';
+import { tgpu } from 'typegpu';
+import type { Schedule } from '../animate.ts';
 // Use named imports because worklets does not forward namespace imports
 import {
   local,
-  stage,
+  mount,
   type CreateScene,
   type Hosted as Base,
   type HostOptions as BaseOptions,
   type Scene,
+  type SceneOptions,
   type Stage as BaseStage,
+  type Staged as BaseStaged,
 } from '../hosting.ts';
 import { checkDevice, surface as canvasSurface, type Surface as CanvasSurface } from '../native.ts';
-import { asError, freeEach } from '../owned.ts';
+import { asError, defined, freeEach } from '../owned.ts';
 import type { FixedSize } from '../targets.ts';
-import { relay, type Relay } from './relay.ts';
 import * as runtimes from './runtimes.ts';
 
 export type { CreateScene, Scene } from '../hosting.ts';
@@ -46,11 +48,6 @@ export type Stage<S extends Scene> = BaseStage<S, CanvasSurface>;
 export interface Hosted<S extends Scene> extends Base<S, CanvasSurface> {
   /** Updates the canvas layout size in points, as reported by `onLayout`. */
   resize(width: number, height: number): void;
-  /**
-   * Caps drawing-buffer pixels per point, as `maxPixelRatio` does, and resizes the surface. The
-   * scene keeps running, as it does on a new layout. Pass `undefined` for the default 2.
-   */
-  setMaxPixelRatio(ratio: number | undefined): void;
 }
 
 export interface HostOptions<S extends Scene = Scene> extends BaseOptions<S, CanvasSurface> {
@@ -77,10 +74,9 @@ export interface HostOptions<S extends Scene = Scene> extends BaseOptions<S, Can
 }
 
 /**
- * Hosts a scene on the runtime selected by `on`, with display-linked frames. If scene options are
- * optional, call `host(createScene, hosting)`. Top-level functions in `options` that are not
- * worklets run on the React Native JS thread with copied arguments, so `onScore: setScore` works
- * from a worker. A scene that needs the result takes a worklet or runs with `on: 'js'`. Device
+ * Hosts a scene on the runtime selected by `on`, with display-linked frames. Top-level
+ * functions in `options` that are not worklets run on the React Native JS thread with copied
+ * arguments, so `onScore: setScore` works from a worker. A scene that needs the result takes a worklet or runs with `on: 'js'`. Device
  * errors reach only the JS thread: with `on: 'js'` the host watches the device, and elsewhere you
  * listen with `hosting.watch(device, onError)`, as `useScene` does. Throws unless exactly one of
  * `device` and `root` is given. Off the JS thread, throws for a root, for a device without
@@ -88,24 +84,14 @@ export interface HostOptions<S extends Scene = Scene> extends BaseOptions<S, Can
  * functions that are not worklets.
  *
  * @param createScene a worklet unless `on` is `'js'`, which calls the scene file's `createScene`
- * @param options the scene's third argument
- * @param hosting the device, the canvas's context and size, and where the scene runs
+ * @param hosting the scene's `options`, the device, the canvas's context and size, and where the
+ * scene runs
  * @returns a hosted scene you resize, send closures to and destroy
  */
-export function host<S extends Scene>(
-  createScene: CreateScene<Record<never, never>, S>,
-  hosting: HostOptions<S>,
-): Hosted<S>;
 export function host<Options, S extends Scene>(
   createScene: CreateScene<Options, S>,
-  options: Options,
-  hosting: HostOptions<S>,
-): Hosted<S>;
-export function host<Options, S extends Scene>(
-  createScene: CreateScene<Options, S>,
-  ...rest: [HostOptions<S>] | [Options, HostOptions<S>]
+  hosting: HostOptions<S> & SceneOptions<Options>,
 ): Hosted<S> {
-  const [options, hosting] = rest.length === 1 ? [{} as Options, rest[0]] : rest;
   const {
     device,
     root: given,
@@ -126,14 +112,8 @@ export function host<Options, S extends Scene>(
   // The worklet copies these, so name each one and read it through any getter
   const surfaceOptions = {
     pixelRatio,
-    ...(maxPixelRatio === undefined ? {} : { maxPixelRatio }),
-    ...(size === undefined ? {} : { size }),
-    ...(format === undefined ? {} : { format }),
-    ...(alphaMode === undefined ? {} : { alphaMode }),
-    ...(usage === undefined ? {} : { usage }),
-    ...(colorSpace === undefined ? {} : { colorSpace }),
-    ...(toneMapping === undefined ? {} : { toneMapping }),
-    ...(paused ? { paused } : {}),
+    paused,
+    ...defined({ maxPixelRatio, size, format, alphaMode, usage, colorSpace, toneMapping }),
   };
   const where = typeof on === 'string' ? `the ${on} runtime` : on.name;
 
@@ -166,17 +146,14 @@ export function host<Options, S extends Scene>(
   }
 
   const elsewhere = on !== 'js';
-  const sceneOptions = elsewhere ? crossing(options) : options;
+  const scene = {
+    options: elsewhere ? crossing(hosting.options) : hosting.options,
+  } as SceneOptions<Options>;
   const made =
     on === 'worker'
       ? runtimes.worker({ name: createScene.name || 'TypeGPU Kit scene' })
       : undefined;
   const runtime = on === 'worker' ? made : placed(on);
-  const vsync =
-    schedule === undefined && (on === 'worker' || typeof on === 'object')
-      ? orFree(() => relay(runtime!), made)
-      : undefined;
-  const frames = schedule ?? vsync;
   const report = onError
     ? runtime
       ? runtimes.callable(onError)
@@ -185,13 +162,13 @@ export function host<Options, S extends Scene>(
         'worklet';
         console.error(error);
       };
-  const staging = {
-    ...(frames === undefined ? {} : { schedule: frames }),
-    ...(maxRate ? { maxRate } : {}),
-    ...(onFrame ? { onFrame } : {}),
-    ...(attach ? { attach } : {}),
-    ...(elsewhere || !onUncaptured ? {} : { onUncaptured }),
-  };
+  const staging = defined({
+    schedule: schedule ?? (elsewhere ? undefined : display),
+    maxRate,
+    onFrame,
+    attach,
+    onUncaptured: elsewhere ? undefined : onUncaptured,
+  });
 
   const runtimeName = runtime?.name;
   const fail = (error: unknown) => {
@@ -199,47 +176,32 @@ export function host<Options, S extends Scene>(
     report(asError(error, runtimeName));
   };
 
-  const create = async () => {
+  const create = () => {
     'worklet';
-    let root: TgpuRoot | undefined = given;
-    let surface: CanvasSurface | undefined;
-
-    // Stop the relay even if scene setup fails
-    const release = () =>
-      freeEach([
-        () => vsync?.destroy(),
-        () => made?.destroy(),
-        () => surface?.destroy(),
-        () => {
-          if (!given) root?.destroy();
+    return mount(
+      createScene,
+      { ...scene, ...staging, onError: fail },
+      {
+        root:
+          given ??
+          (() => {
+            if (elsewhere) installWebGPU(); // the UI runtime and runtimes of your own may not have it yet
+            return tgpu.initFromDevice({ device: device! });
+          }),
+        surface: (root) => {
+          const canvas = canvasSurface(root, { getContext: () => context }, surfaceOptions);
+          canvas.resize(width, height);
+          return canvas;
         },
-      ]);
-
-    try {
-      if (elsewhere) installWebGPU(); // the UI runtime and runtimes of your own may not have it yet
-
-      root ??= tgpu.initFromDevice({ device: device! });
-      const canvas = { getContext: () => context };
-      surface = canvasSurface(root, canvas, surfaceOptions);
-      surface.resize(width, height);
-      if (paused) vsync?.hold(true);
-
-      return await stage(root, surface, createScene, sceneOptions, {
-        ...staging,
-        // Device events reach only the JS thread
-        ...(elsewhere ? {} : { watch: root.device }),
-        onError: fail,
-        release,
-      });
-    } catch (error) {
-      freeEach([release], [error]);
-    }
+        watched: !elsewhere, // device events reach only the JS thread
+        release: () => made?.destroy(),
+      },
+    );
   };
 
-  const owning = onError ? { onError } : {};
+  const owning = defined({ onError });
   const owned = orFree(
     () => (runtime ? runtimes.own(runtime, create, owning) : local(create, owning)),
-    vsync,
     made,
   );
   const { send } = owned;
@@ -252,30 +214,27 @@ export function host<Options, S extends Scene>(
       send(resizeStage, nextWidth, nextHeight);
     },
 
-    setMaxPixelRatio(ratio) {
-      'worklet';
-      send(ratioStage, ratio);
-    },
-
     pause() {
       'worklet';
-      send(pauseStage, vsync);
+      send(pauseStage);
     },
 
     resume() {
       'worklet';
-      send(resumeStage, vsync);
+      send(resumeStage);
     },
   };
 }
 
-/** Runs `start`, and destroys what was made before it if it throws. */
-function orFree<T>(start: () => T, ...made: ({ destroy(): void } | undefined)[]): T {
+// React Native's own frames are a timer that runs at 60 Hz at most on iOS
+const display: Schedule = { request: requestAnimationFrame, cancel: cancelAnimationFrame };
+
+/** Runs `start`, and destroys the worker made for it if it throws. */
+function orFree<T>(start: () => T, made: runtimes.WorkerRuntime | undefined): T {
   try {
     return start();
   } catch (error) {
-    const frees = made.map((each) => () => each?.destroy());
-    freeEach(frees, [error]);
+    freeEach([() => made?.destroy()], [error]);
   }
 }
 
@@ -285,32 +244,25 @@ function placed(on: Exclude<SceneRuntime, 'worker'>): runtimes.Runtime | undefin
   return on;
 }
 
+type Staged = BaseStaged<Scene, CanvasSurface>;
+
 function resizeStage({ surface }: Stage<Scene>, width: number, height: number) {
   'worklet';
   surface.resize(width, height);
 }
 
-function ratioStage({ surface }: Stage<Scene>, ratio: number | undefined) {
+function pauseStage(staged: Staged) {
   'worklet';
-  surface.setMaxPixelRatio(ratio);
+  staged.pause();
 }
 
-// Hold the relay after the pause, so the animation sees one paused frame and starts again at a
-// dt of 0
-function pauseStage({ surface }: Stage<Scene>, vsync: Relay | undefined) {
+function resumeStage(staged: Staged) {
   'worklet';
-  surface.pause();
-  vsync?.hold(true);
-}
-
-function resumeStage({ surface }: Stage<Scene>, vsync: Relay | undefined) {
-  'worklet';
-  surface.resume();
-  vsync?.hold(false);
+  staged.resume();
 }
 
 function crossing<Options>(options: Options): Options {
-  if (options === null || typeof options !== 'object' || Array.isArray(options)) return options;
+  if (!options || typeof options !== 'object' || Array.isArray(options)) return options;
 
   const result = { ...options } as Record<string, unknown>;
   for (const key in result) {

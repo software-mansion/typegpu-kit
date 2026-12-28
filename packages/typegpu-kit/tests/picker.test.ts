@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import * as cameras from '../src/cameras.ts';
 import * as frames from '../src/frames.ts';
 import * as picker from '../src/picker.ts';
+import type * as rows from '../src/rows.ts';
 import { recordingRoot } from '../src/testing.ts';
 import { recorded } from './recorded.ts';
 
@@ -13,15 +14,14 @@ const position = () => {
   return d.vec3f();
 };
 
-function setup(options: Partial<picker.Options> = {}) {
+function setup(options: Partial<picker.Options> = {}, source: rows.Live = { capacity: 100 }) {
   const recording = recordingRoot();
   const { root } = recording;
   const size = { width: 200, height: 100 };
   const view = cameras.orbit(root, { size, target: [0, 0, 0], distance: 5 });
   const places = root.createReadonly(d.arrayOf(d.vec3f, 100));
-  const hits = picker.create(root, {
+  const hits = picker.create(root, source, {
     camera: view,
-    capacity: 100,
     size,
     position: (i) => {
       'use gpu';
@@ -34,9 +34,8 @@ function setup(options: Partial<picker.Options> = {}) {
 }
 
 describe('picker', () => {
-  it('picks in one dispatch a pass, at the second point, the latest size and the first span', () => {
-    let spans = 0;
-    const { recording, root, hits, size } = setup({ span: () => 70 + spans++ });
+  it('picks in one dispatch a pass, at the second point and the latest size', () => {
+    const { recording, root, hits, size } = setup();
     Object.assign(size, { width: 400, height: 200, pixelRatio: 2 });
     const writes = recording.log.writes.length;
 
@@ -52,46 +51,18 @@ describe('picker', () => {
     expect(recording.log.writes.slice(writes).map((write) => write.size)).toEqual([24, 4, 24, 4]);
     const pointer = recording.bytes(recording.log.writes.at(-2)!.buffer).slice().buffer;
     expect([...new Float32Array(pointer, 0, 5)]).toEqual([0.75, 0.5, 400, 200, 2]);
-    expect(new Uint32Array(pointer)[5]).toBe(70);
 
     const kernel = recording.log.shaders.at(-1)!;
     expect(kernel).toMatch(/let at = \(\w+\.at \* \(\*pixels\)\);/);
     expect(kernel).toMatch(/if \(\(gap > \(\(\w+\.reach \* ratio\) \+ across\)\)\)/);
   });
 
-  it('clears the key without a dispatch for an empty span, and keeps another within its slots', () => {
-    let span = 0;
-    const { recording, root, hits } = setup({ span: () => span });
+  it('clears the key without a dispatch over an empty table', () => {
+    const { recording, root, hits } = setup({}, { capacity: 100, span: () => 0 });
     const pass = root.createCommandEncoder().beginComputePass();
     hits.pick(pass, 0, 0);
     expect(recording.log.writes.at(-1)!.size).toBe(4);
     expect(recording.log.events).not.toContain('dispatch');
-
-    const kept = [-1, 70.5, 101, NaN].map((given) => {
-      span = given;
-      hits.pick(root.createCommandEncoder().beginComputePass(), 0, 0);
-      const pointer = recording.bytes(recording.log.writes.at(-2)!.buffer).slice().buffer;
-      return new Uint32Array(pointer)[5];
-    });
-    expect(kept).toEqual([0, 70, 100, 0]);
-  });
-
-  it('creates nothing in a steady frame that picks and reads', () => {
-    const { recording, hits } = setup({ hz: 30 });
-    const loop = frames.create(recording.root, (frame) => {
-      const pass = frame.encoder.beginComputePass();
-      hits.pick(pass, 0.05, 0.1);
-      pass.end();
-      hits.result.capture(frame);
-    });
-
-    loop.run(0);
-    loop.run(0.1);
-    const before = recording.log.counts();
-
-    loop.run(0.2);
-    loop.run(0.3);
-    expect(recording.log.counts()).toEqual(before);
   });
 
   it('copies a tap without hz in the frame that picked, and in no other', async () => {
@@ -168,16 +139,15 @@ describe('picker', () => {
   it('refuses a capacity it cannot index', () => {
     const { root, view, size } = setup();
 
-    expect(() => picker.create(root, { camera: view, capacity: 0, size, position })).toThrow(
-      RangeError,
+    const options = { camera: view, size, position };
+    expect(() => picker.create(root, { capacity: 0 }, options)).toThrow(RangeError);
+    expect(() => picker.create(root, { capacity: 2 ** 24 + 1 }, options)).toThrow(
+      'picker.create: `capacity` takes a whole number from 1 to 2^24, got 16777217.',
     );
-    expect(() =>
-      picker.create(root, { camera: view, capacity: 2 ** 24 + 1, size, position }),
-    ).toThrow('picker.create: `capacity` takes a whole number from 1 to 2^24, got 16777217.');
 
     const small = recordingRoot({ limits: { maxComputeWorkgroupsPerDimension: 4 } }).root;
     const near = cameras.orbit(small, { size, target: [0, 0, 0], distance: 5 });
-    expect(() => picker.create(small, { camera: near, capacity: 257, size, position })).toThrow(
+    expect(() => picker.create(small, { capacity: 257 }, { camera: near, size, position })).toThrow(
       'The largest capacity it allows is 256.',
     );
   });
@@ -193,7 +163,7 @@ it('picks through a defined view and retries a discarded manual capture', async 
       return camera.uniform.$;
     },
   });
-  const hits = picker.create(root, { camera: view, size, position, capacity: 1 });
+  const hits = picker.create(root, { capacity: 1 }, { camera: view, size, position });
   const host = frames.manual();
   const result = hits.result.next();
   for (const outcome of ['discarded', 'submitted'] as const) {
@@ -227,7 +197,7 @@ it('skips empty surfaces without resetting the key or recording a pick', () => {
 });
 
 it('repeats a discarded tap before retrying the copy, once per attempt', () => {
-  const { root, hits, recording } = setup({ span: 1 });
+  const { root, hits, recording } = setup();
   const host = frames.manual();
   for (let i = 0; i < 4; i++) {
     const frame = host.begin(root.createCommandEncoder(), i);

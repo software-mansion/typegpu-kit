@@ -1,6 +1,5 @@
 // Night lighting grid: street lamps and car headlights summed onto a 4x4 subcell grid
 
-import { pipelines } from '@typegpu/kit';
 import {
   d,
   std,
@@ -130,15 +129,11 @@ export function createGlow(root: TgpuRoot, { grid, display, cars }: GlowOptions)
       const c = std.floor(at);
       return litIn(d.vec2i(c), at - c) * dusk.$;
     },
-    initAsync: () => pipelines.compile([shine, beam, gather]),
     shine: shine.run,
     beam(pass: TgpuComputePass, count: number) {
       driving.write(count);
       beam.run(pass);
       gather.run(pass);
-    },
-    destroy() {
-      for (const made of [lampsBuffer, beamsBuffer, gatheredBuffer]) made.destroy();
     },
   };
 }

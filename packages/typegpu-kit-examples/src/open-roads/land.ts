@@ -1,6 +1,5 @@
 // The land under the tiles: height and climate per cell, painted by brushes or noise
 
-import { pipelines } from '@typegpu/kit';
 import { perlin2d } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { Hit } from './aim.ts';
@@ -184,7 +183,6 @@ export function createLand(root: TgpuRoot, grid: Grid) {
     aim: aimBuffer,
     brush,
     dryAt,
-    initAsync: () => pipelines.compile([find, slide, paint]),
     begin(pass: TgpuComputePass, levels: boolean) {
       even.start(pass);
       find.run(pass);
@@ -200,9 +198,6 @@ export function createLand(root: TgpuRoot, grid: Grid) {
     },
     reset() {
       for (const made of [landBuffer, sitesBuffer]) made.clear();
-    },
-    destroy() {
-      for (const made of [landBuffer, foundBuffer, sitesBuffer, aimBuffer, even]) made.destroy();
     },
   };
 }

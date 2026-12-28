@@ -56,6 +56,30 @@ describe('typeset', () => {
     expect(placed(laid).map(({ y }) => y)).toEqual([0, -2 * lineHeight()].map(Math.fround));
   });
 
+  it('wraps between words, inside a word too long for a line, and between ideographs', () => {
+    const wrapped = (value: string, wrap: number) => {
+      const laid = text.typesetter(64).set(sans, value, { em: 10, wrap: wrap * 10, ...LEFT });
+      const rows = Map.groupBy(placed(laid), ({ y }) => y);
+      return { laid, rows: [...rows.values()].map((row) => row.length) };
+    };
+    const words = wrapped('one two  three four', width('one two') + 0.01);
+    expect(words.rows).toEqual([6, 5, 4]);
+    expect(words.laid.width).toBeCloseTo(width('one two') * 10, 3);
+    expect(words.laid.lines).toBe(3);
+
+    const long = wrapped('incomprehensible', width('incom') + 0.01);
+    expect(long.rows).toEqual([5, 5, 6]);
+    expect(long.laid.width).toBeLessThanOrEqual((width('incom') + 0.01) * 10);
+    // The shipped font lacks these, so they take its blank advance and no slot
+    expect(wrapped('吾輩は猫である', sans.data.missing.advance * 3).laid.lines).toBe(3);
+    expect(wrapped('a b', 0).rows).toEqual([1, 1]);
+  });
+
+  it('sets lines `leading` em apart', () => {
+    const laid = text.typesetter(8).set(sans, 'a\nb', { em: 10, leading: 2, ...LEFT });
+    expect(placed(laid).map(({ y }) => y)).toEqual([0, -20]);
+  });
+
   it('puts the anchor at the left, centre or right of each line', () => {
     const value = 'wide line\nshort';
     const left = placed(text.typesetter(16).set(sans, value, { em: 1, align: 'left' }));

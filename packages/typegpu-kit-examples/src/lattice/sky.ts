@@ -1,4 +1,4 @@
-import { environment } from '@typegpu/kit';
+import { skies } from '@typegpu/kit';
 import { d, std } from 'typegpu';
 
 const ZENITH = d.vec3f(0.004, 0.006, 0.03);
@@ -13,4 +13,4 @@ const duskAt = (direction: d.v3f) => {
 };
 
 /** A dusk gradient behind everything, drawn after the beams. */
-export const sky = environment.background(duskAt, { label: 'sky' });
+export const sky = skies.background(duskAt, { label: 'sky' });

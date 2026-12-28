@@ -2,17 +2,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fake from '../fake-worklets.ts';
 
 vi.mock('react-native-worklets', () => import('../fake-worklets.ts'));
-vi.mock('react-native-webgpu', () => ({ installWebGPU: vi.fn() }));
+vi.mock('react-native-webgpu', () => import('../fake-webgpu.ts'));
 
-const { installWebGPU } = await import('react-native-webgpu');
+const webgpu = await import('react-native-webgpu');
+const { installWebGPU } = webgpu;
 const runtimes = await import('../../src/native/runtimes.ts');
 
 const RN = fake.RuntimeKind.ReactNative;
 
 beforeEach(() => {
   fake.reset();
-  vi.stubGlobal('requestAnimationFrame', fake.requestAnimationFrame);
-  vi.stubGlobal('cancelAnimationFrame', fake.cancelAnimationFrame);
+  // What a worker has before the kit installs the display's frames
+  vi.stubGlobal('requestAnimationFrame', vi.fn());
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
 });
 
 afterEach(() => {
@@ -30,135 +32,55 @@ function onRuntime(runtime: { runtimeId: number }, fn: () => void) {
 }
 
 describe('worker', () => {
-  it('installs WebGPU and floors zero-delay timers, with their arguments, until destroyed', async () => {
+  it('installs WebGPU and the frames of the display, which can be cancelled until they run and log what they throw', async () => {
+    const worker = runtimes.worker();
+    const frame = vi.fn();
+    const cancelled = vi.fn();
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const failing = new Error('frame');
+    let request = 0;
+    fake.initialize(worker.runtimeId);
+
+    await onRuntime(worker, () => {
+      request = requestAnimationFrame(cancelled);
+      requestAnimationFrame(() => {
+        throw failing;
+      });
+      requestAnimationFrame((milliseconds) => frame(milliseconds, fake.currentRuntime()));
+    });
+    fake.display(16);
+    cancelAnimationFrame(request);
+    await fake.settle();
+
+    expect(installWebGPU).toHaveBeenCalledOnce();
+    expect(frame.mock.calls).toEqual([[16, worker.runtimeId]]);
+    expect(cancelled).not.toHaveBeenCalled();
+    expect(logged).toHaveBeenCalledExactlyOnceWith(expect.any(String), failing);
+  });
+
+  it('floors zero-delay timers but not the wait for a frame, until destroyed', async () => {
     const worker = runtimes.worker({ timerFloor: 2 });
     const timeout = vi.fn(setTimeout);
+    // Its request goes through the runtime's setTimeout, as react-native-webgpu's does
+    vi.spyOn(webgpu, 'requestAnimationFrame').mockImplementation(() => {
+      setTimeout(callback, 0, 'frame');
+      return 1;
+    });
 
     vi.stubGlobal('setTimeout', timeout);
     fake.initialize(worker.runtimeId);
     setTimeout(callback, 0, 'payload');
     setTimeout(callback, 5);
+    requestAnimationFrame(callback);
     worker.destroy();
     await fake.settle();
 
-    expect(installWebGPU).toHaveBeenCalledOnce();
-    expect(timeout.mock.calls.slice(0, 2)).toEqual([
+    expect(timeout.mock.calls.slice(0, 3)).toEqual([
       [callback, 2, 'payload'],
       [callback, 5],
+      [callback, 0, 'frame'],
     ]);
     expect(globalThis.setTimeout).toBe(timeout);
-  });
-});
-
-describe('vsync', () => {
-  it('relays one display frame to the runtime per request', async () => {
-    const worker = fake.createWorkletRuntime({ name: 'worker' });
-    const display = runtimes.vsync(worker);
-    const seen: [number, number][] = [];
-    const frame = (milliseconds: number) => seen.push([milliseconds, fake.currentRuntime()]);
-
-    await fake.settle();
-    await onRuntime(worker, () => display.request(frame));
-    fake.display(16);
-    fake.display(24);
-    await fake.settle();
-
-    expect(seen).toEqual([[16, worker.runtimeId]]);
-    expect(display.missed()).toBe(0);
-  });
-
-  it('counts and skips display frames that come while a frame is running', async () => {
-    const worker = fake.createWorkletRuntime({ name: 'worker' });
-    const display = runtimes.vsync(worker);
-    const seen: number[] = [];
-
-    const frame = (milliseconds: number) => {
-      seen.push(milliseconds);
-      display.request(frame);
-      if (milliseconds === 16) fake.display(24); // the display ticks before this frame ends
-    };
-
-    await fake.settle();
-    await onRuntime(worker, () => display.request(frame));
-    fake.display(16);
-    await fake.settle();
-    fake.display(32);
-    await fake.settle();
-
-    expect(seen).toEqual([16, 32]);
-    expect(display.missed()).toBe(1);
-  });
-
-  it('cancels a request and stops relaying once destroyed', async () => {
-    const worker = fake.createWorkletRuntime({ name: 'worker' });
-    const display = runtimes.vsync(worker);
-    const frame = vi.fn();
-
-    await fake.settle();
-    await onRuntime(worker, () => display.cancel(display.request(frame)));
-    fake.display(16);
-    await fake.settle();
-
-    display.destroy();
-    await onRuntime(worker, () => display.request(frame));
-    fake.display(32);
-    fake.display(48);
-    await fake.settle();
-
-    expect(frame).not.toHaveBeenCalled();
-  });
-
-  it('drops a display frame already relayed when the request is destroyed or replaced', async () => {
-    const worker = fake.createWorkletRuntime({ name: 'worker' });
-    const display = runtimes.vsync(worker);
-    const first = vi.fn();
-    const second = vi.fn();
-
-    await fake.settle();
-    let request = 0;
-    await onRuntime(worker, () => (request = display.request(first)));
-    // Runs on the worker before the frame the display relays for the first request
-    fake.scheduleOnRuntimeWithId(worker.runtimeId, () => {
-      display.cancel(request);
-      display.request(second);
-    });
-    fake.display(16);
-    await fake.settle();
-    fake.display(32);
-    await fake.settle();
-    expect(second.mock.calls).toEqual([[32]]);
-
-    await onRuntime(worker, () => display.request(first));
-    fake.display(48);
-    display.destroy();
-    await fake.settle();
-    expect(first).not.toHaveBeenCalled();
-  });
-
-  it('asks the display for no frames while nothing requests one, and wakes once at a request', async () => {
-    const worker = fake.createWorkletRuntime({ name: 'worker' });
-    const display = runtimes.vsync(worker);
-    const frame = vi.fn();
-
-    await fake.settle();
-    fake.display(16);
-    expect(fake.requestedFrames()).toBe(0);
-
-    await onRuntime(worker, () => {
-      display.request(frame);
-      display.request(frame);
-    });
-    expect(fake.requestedFrames()).toBe(1);
-    fake.display(32);
-    await fake.settle();
-    expect(frame.mock.calls).toEqual([[32]]);
-  });
-
-  it('takes requests only on its runtime', async () => {
-    const worker = fake.createWorkletRuntime({ name: 'worker' });
-    const display = runtimes.vsync(worker);
-
-    expect(() => display.request(() => {})).toThrow('on worker only');
   });
 });
 
@@ -191,6 +113,21 @@ describe('own', () => {
       'add 2, total 3',
       'destroy',
     ]);
+  });
+
+  it('runs a closure sent from the runtime that holds the value on the value itself', async () => {
+    const ui = { runtimeId: fake.UIRuntimeId, name: 'UI' };
+    const owned = runtimes.own(ui, () => ({ total: 0 }));
+
+    await onRuntime(ui, () => {
+      owned.send((value, add: number) => {
+        value.total += add;
+      }, 2);
+    });
+    const total = owned.run((value) => value.total);
+    await fake.settle();
+
+    await expect(total).resolves.toBe(2);
   });
 
   it('runs a closure from React Native and returns its result', async () => {
@@ -417,13 +354,10 @@ describe('camera', () => {
     importExternalTexture: ({ source }: { source: Pixels }) => new External(source),
   } as unknown as GPUDevice;
 
-  // react-native-webgpu 0.23 renamed the function that wraps a buffer
-  const wraps = ['createNativeBufferFromPointer', 'createVideoFrameFromNativeBuffer'];
-
-  it.each(wraps)('shows every new frame and releases each once, with %s', async (wrap) => {
+  it('shows every new frame and releases each once', async () => {
     const pixels: Pixels[] = [];
     vi.stubGlobal('RNWebGPU', {
-      [wrap]: () => {
+      createNativeBufferFromPointer: () => {
         pixels.push(new Pixels());
         return pixels.at(-1);
       },
@@ -480,8 +414,8 @@ describe('camera', () => {
       feeds();
       read.push(camera.latest(device));
     });
-    camera.destroy();
-    await fake.settle();
+    // As a scene's own destroy does
+    await onRuntime(worker, () => camera.destroy());
     await onRuntime(thread, () => camera.write(cameraFrame(4n)));
 
     expect(read.slice(4).map((each) => each?.serial)).toEqual([3, 3, 3]);

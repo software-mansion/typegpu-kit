@@ -38,8 +38,7 @@ export interface Injectable {
 /**
  * Creates an accessor default that reports a missing `inject()` fill. A shader that reads it fails
  * to resolve with the module's name and the fill it needs. For example,
- * ``tgpu.accessor(d.arrayOf(d.u32), unfilled("a neighbour grid's cells", 'cells', 'the
- * `grid.create` it walks'))``.
+ * ``tgpu.accessor(Camera, unfilled('`cameras.current`', 'view', 'a camera'))``.
  *
  * @param what what the accessor holds, as the error names it
  * @param instance what the caller calls the module, in `root.pipe(instance.inject())`
@@ -78,12 +77,13 @@ type PropOf<U, K extends PropertyKey> = U extends unknown
     : never
   : never;
 
-// Module handles, such as a camera given as an `eye` or a `List`, are values, not options to check
+// Module handles, such as a camera given as an `eye`, a target or a `List`, are values, not options to check
 type Known<T, S> = T extends
   | readonly unknown[]
   | ((...args: never) => unknown)
   | Disposable
   | { inject(...args: never[]): unknown }
+  | { readonly output: unknown }
   | { readonly count: () => number; readonly slot: (i: number) => number }
   | { readonly resourceType: 'texture' | 'texture-view' | 'buffer' | 'sampler' }
   ? T
@@ -107,8 +107,27 @@ export type Checked<O, S> = O extends S
     : KnownOptions<O, S>
   : S;
 
-/** @hidden */
-export { checkDispatch } from './dispatchLimit.ts';
+/**
+ * Throws unless `count` threads, `size` to a workgroup, fit in the workgroups the device dispatches
+ * along one dimension, and names the largest count that fits.
+ *
+ * @hidden
+ */
+export function checkDispatch(
+  root: TgpuRoot,
+  where: string,
+  what: string,
+  count: number,
+  size: number,
+) {
+  const most = root.device.limits.maxComputeWorkgroupsPerDimension;
+  const groups = Math.ceil(count / size);
+  if (groups <= most) return;
+  throw new RangeError(
+    `${where} needs ${groups} workgroups along x for a \`${what}\` of ${count}. The device's \`maxComputeWorkgroupsPerDimension\` is ${most}. ` +
+      `The largest ${what} it allows is ${most * size}.`,
+  );
+}
 
 /** @hidden */
 export function checkStorage(root: TgpuRoot, where: string, what: string, bytes: number) {

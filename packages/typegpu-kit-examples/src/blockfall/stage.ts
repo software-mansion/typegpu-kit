@@ -1,4 +1,4 @@
-import { environment, lighting, particles, table } from '@typegpu/kit';
+import { lighting, particles, skies, table } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
 import { srgbToLinear } from '@typegpu/color';
 import { d, std, type TgpuRoot } from 'typegpu';
@@ -34,7 +34,7 @@ const gradient = (direction: d.v3f) => {
   return std.mix(DEEP, HIGH, std.smoothstep(-0.9, 0.5, direction.y));
 };
 
-export const backdrop = environment.background(gradient);
+export const backdrop = skies.background(gradient);
 
 /** The warm key, from high at the front left, out of view, and where it aims, low in the well. */
 const KEY = {
@@ -64,10 +64,7 @@ const EMBERS = {
  */
 export function createStage(root: TgpuRoot, options: { step: number }) {
   const { step } = options;
-  const lamps = table.create(root, lighting.SpotLight, {
-    capacity: 1,
-    defaults: { ...lighting.WHITE_SPOT },
-  });
+  const lamps = table.create(root, lighting.SpotLight, { capacity: 1 });
   const toward = KEY.aim.map((at, axis) => at - KEY.position[axis]);
   const length = Math.hypot(...toward);
   const key = lamps.add({
@@ -78,7 +75,6 @@ export function createStage(root: TgpuRoot, options: { step: number }) {
     intensity: KEY.intensity,
     range: KEY.range,
   });
-  lamps.flush();
 
   const embers = particles.create(root, {
     capacity: 128,
@@ -95,10 +91,5 @@ export function createStage(root: TgpuRoot, options: { step: number }) {
     lamps,
     key,
     embers,
-
-    destroy() {
-      lamps.destroy();
-      embers.destroy();
-    },
   };
 }

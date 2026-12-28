@@ -20,7 +20,7 @@ const CONTRACT: Record<string, readonly [file: string, ...names: string[]]> = {
   Frame: ['frames.ts', 'Frame'],
   LoopFrame: ['frames.ts', 'LoopFrame'],
   Outcome: ['frames.ts', 'Outcome'],
-  owner: ['owner.ts', 'Owner', 'owner'],
+  scope: ['scope.ts', 'Scope', 'scope'],
   Inject: ['inject.ts', 'Inject'],
   Injectable: ['inject.ts', 'Injectable'],
   byStage: ['inject.ts', 'byStage'],
@@ -28,14 +28,10 @@ const CONTRACT: Record<string, readonly [file: string, ...names: string[]]> = {
   Checked: ['inject.ts', 'Checked', 'KnownOptions'],
   Accept: ['inject.ts', 'Accept'],
   Produces: ['inject.ts', 'Produces'],
-  Drawing: ['passes.ts', 'Drawing'],
-  Compound: ['passes.ts', 'Compound'],
-  Into: ['passes.ts', 'Into', 'DrawingPass', 'Native', 'Plan', 'Writes'],
-  Built: ['passes.ts', 'Built'],
+  Pass: ['passes.ts', 'Pass', 'Plan', 'PassState'],
+  Drawing: ['passes.ts', 'Drawing', 'Fillable'],
   Drawn: ['passes.ts', 'Drawn'],
-  Output: ['passes.ts', 'Output', 'OutputKind', 'KindOf'],
-  OutputRef: ['passes.ts', 'OutputRef'],
-  'passes.output': ['passes.ts', 'output'],
+  Output: ['passes.ts', 'Output'],
   'cameras.View': ['cameras.ts', 'View'],
   'cameras.current': ['cameras.ts', 'current'],
   'cameras.project': ['cameras.ts', 'project'],
@@ -43,8 +39,9 @@ const CONTRACT: Record<string, readonly [file: string, ...names: string[]]> = {
   FloatTexture: ['targets.ts', 'FloatTexture'],
   Rendered: ['targets.ts', 'Rendered'],
   'post.Pixel': ['post/post.ts', 'Pixel'],
-  'table.Live': ['table.ts', 'Live'],
-  'table.List': ['table.ts', 'List'],
+  'rows.Live': ['rows.ts', 'Live'],
+  'rows.Slots': ['rows.ts', 'Slots'],
+  'rows.List': ['rows.ts', 'List'],
   'table.Rows': ['table.ts', 'Rows'],
   Compile: ['pipelines.ts', 'Compile'],
   Warmable: ['pipelines.ts', 'Warmable'],
@@ -63,10 +60,8 @@ const CONTRACT: Record<string, readonly [file: string, ...names: string[]]> = {
 
 const INTRO = `# The contract
 
-Snapshot of the kit's core protocols. \`tests/contract.test.ts\` prints them from the source
-and fails on any unexpected diff so public surface changes stay deliberate in review. Patch
-releases stay additive; 0.x minors may reshape APIs. Update the snapshot with
-\`pnpm vitest run --project='!*(gpu)' -u packages/typegpu-kit/tests/contract.test.ts\`.
+Snapshot of the kit's core protocol declarations, checked by \`tests/contract.test.ts\`.
+Update with \`pnpm vitest run --project='!*(gpu)' -u packages/typegpu-kit/tests/contract.test.ts\`.
 `;
 
 /** The names a top-level statement of a declaration file declares. */
@@ -131,7 +126,10 @@ it('names the same contract as the Versions list', () => {
     join(kit, '../../apps/typegpu-kit-docs/src/content/docs/setup.mdx'),
     'utf8',
   );
-  const list = page.split('## Versions')[1].split('  - how every module behaves')[0];
+  const list = page
+    .split('## Versions')[1]
+    .split('`contract.api.md`:')[1]
+    .split('- module conventions:')[0];
   const names = [...list.matchAll(/`([^`]+)`/g)]
     .map(([, name]) => name)
     .filter((name) => name !== 'passes');

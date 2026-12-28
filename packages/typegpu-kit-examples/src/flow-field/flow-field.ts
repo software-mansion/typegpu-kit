@@ -1,4 +1,4 @@
-import { pipelines, type SizeSource } from '@typegpu/kit';
+import { pipelines, rows, type SizeSource } from '@typegpu/kit';
 import { perlin2d, randf } from '@typegpu/noise';
 import {
   d,
@@ -10,7 +10,6 @@ import {
   type TgpuUniform,
 } from 'typegpu';
 
-const WORKGROUP = 64;
 const TAU = Math.PI * 2;
 
 /** Chance per step of respawning a particle elsewhere. Prevents particles collecting in sinks. */
@@ -64,26 +63,15 @@ export function createFlowField(root: TgpuRoot, options: FlowFieldOptions) {
   const viewport = root.createUniform(d.vec2f, d.vec2f(size.width, size.height));
   const seedValue = root.createUniform(d.f32);
 
-  const workgroups = Math.ceil(count / WORKGROUP);
-
-  const seedKernel = tgpu.computeFn({
-    workgroupSize: [WORKGROUP],
-    in: { gid: d.builtin.globalInvocationId },
-  })(({ gid }) => {
+  const seeding = rows.each(root, { capacity: count }, (i) => {
     'use gpu';
-    if (gid.x >= count) return;
-
-    randf.seed2(d.vec2f(d.f32(gid.x), seedValue.$));
-    writable.$[gid.x] = Particle({ position: spawn(), direction: d.vec2f() });
+    randf.seed2(d.vec2f(d.f32(i), seedValue.$));
+    writable.$[i] = Particle({ position: spawn(), direction: d.vec2f() });
   });
 
-  const stepKernel = tgpu.computeFn({
-    workgroupSize: [WORKGROUP],
-    in: { gid: d.builtin.globalInvocationId },
-  })(({ gid }) => {
+  const stepping = rows.each(root, { capacity: count }, (i) => {
     'use gpu';
-    if (gid.x >= count) return;
-    const particle = writable.$[gid.x];
+    const particle = writable.$[i];
 
     const aspect = viewport.$.x / viewport.$.y;
     const sample = particle.position * d.vec2f(aspect, 1) * settings.$.scale;
@@ -92,12 +80,12 @@ export function createFlowField(root: TgpuRoot, options: FlowFieldOptions) {
 
     let position = particle.position + direction * (settings.$.speed * step);
 
-    randf.seed3(d.vec3f(position, d.f32(gid.x)));
+    randf.seed3(d.vec3f(position, d.f32(i)));
     if (randf.sample() < RESPAWN || std.any(std.gt(std.abs(position), d.vec2f(1)))) {
       position = spawn();
     }
 
-    writable.$[gid.x] = Particle({ position, direction });
+    writable.$[i] = Particle({ position, direction });
   });
 
   const vertex = tgpu.vertexFn({
@@ -128,8 +116,6 @@ export function createFlowField(root: TgpuRoot, options: FlowFieldOptions) {
     return d.vec4f(color * (falloff * 0.5), falloff);
   });
 
-  const seedPipeline = root.createComputePipeline({ compute: seedKernel });
-  const stepPipeline = root.createComputePipeline({ compute: stepKernel });
   const drawPipeline = root.with(ahead, options.ahead ?? 0).createRenderPipeline({
     vertex,
     fragment,
@@ -142,18 +128,14 @@ export function createFlowField(root: TgpuRoot, options: FlowFieldOptions) {
 
   return {
     settings,
-    initAsync: () => pipelines.compile([seedPipeline, stepPipeline, drawPipeline]),
+    initAsync: () => pipelines.compile([seeding, stepping, drawPipeline]),
 
     seed(pass: TgpuComputePass) {
       seedValue.write(Math.random());
-      pass.setPipeline(seedPipeline);
-      pass.dispatchWorkgroups(workgroups);
+      seeding.dispatch(pass);
     },
 
-    step(pass: TgpuComputePass) {
-      pass.setPipeline(stepPipeline);
-      pass.dispatchWorkgroups(workgroups);
-    },
+    step: stepping.dispatch,
 
     draw(pass: TgpuRenderCommands) {
       if (size.width !== width || size.height !== height) {

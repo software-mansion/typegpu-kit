@@ -1,9 +1,10 @@
 import * as poses from '@typegpu/kit/poses';
 import {
-  type Frame,
+  clips,
   instances,
   machines,
-  pipelines,
+  rows,
+  skins,
   type MeshPool,
   type meshPool,
 } from '@typegpu/kit';
@@ -88,11 +89,6 @@ const CLOSE = 1.5;
 /** Metres a blow reaches, in front of the attacker. */
 const BLOW = 2;
 
-/** Pose-bound centre height above the feet in metres, for standing and fallen figures. */
-const MIDDLE = 1.2;
-/** Pose-bound radius in metres. */
-const REACH = 2.8;
-const WORKGROUP = 64;
 const NONE = 0xffffffff;
 
 /**
@@ -112,20 +108,13 @@ const Member = d.struct({
   attack: d.u32,
   lands: d.f32,
   swing: d.f32,
+  doing: machines.Row,
 });
 
-/** One row per mesh, the body and each thing it holds, placed by the march from its member. */
+/** A skeleton with what it holds, placed by the march from its member. */
 export const Skeleton = instances.define('Skeleton', {
   transform: 'device',
-  host: { pose: d.u32, member: d.u32 },
-  pose: (skeleton) => {
-    'use gpu';
-    return skeleton.pose;
-  },
-  bounds: (skeleton) => {
-    'use gpu';
-    return instances.Sphere({ center: skeleton.position + d.vec3f(0, MIDDLE, 0), radius: REACH });
-  },
+  ...poses.posed,
 });
 
 /** What a walk through the grid reads of each skeleton. */
@@ -142,26 +131,26 @@ type Models = Readonly<Record<ModelName, Model>>;
 /** Each clip `CLIPS` names, from the clip files. */
 function clipsOf(models: Models) {
   const files = ['skeleton-clips', 'melee-clips', 'hit-clips'] as const;
-  const clips = files.flatMap((file) => models[file].clips);
-  const pairs = Object.entries(CLIPS).map(([key, name]) => [key, poses.clip({ clips }, name)]);
-  return Object.fromEntries(pairs) as Record<Clip, poses.ClipData>;
+  const all = { clips: files.flatMap((file) => models[file].clips) };
+  const pairs = Object.entries(CLIPS).map(([key, name]) => [key, clips.named(all, name)]);
+  return Object.fromEntries(pairs) as Record<Clip, clips.ClipData>;
 }
 
-/** Adds each character's meshes to `pool`, rebound to `skin`, with what it holds. */
-function arm(pool: MeshPool, models: Models, skin: poses.SkinData) {
+/** Adds each character to `pool`, rebound to `skin`, with what it holds. */
+function arm(pool: MeshPool, models: Models, skin: skins.SkinData) {
   // KayKit weapons face backwards in the hand slot, so they turn half a turn about their grip
   const grip = mat4.rotationY(Math.PI);
   const held = (name: ModelName, joint: string, placed?: { offset: Float32Array }) =>
-    pool.add(poses.attach(models[name], skin, joint, placed)).meshes;
+    pool.add(skins.attach(models[name], skin, joint, placed));
   return Object.fromEntries(
     CHARACTER_NAMES.map((name) => {
       const { right, left }: { right: ModelName; left?: ModelName } = CHARACTERS[name];
-      const body = pool.add(poses.rebind(models[name], models[name].skin!, skin));
-      const meshes = [...body.meshes, ...held(right, 'handslot.r', { offset: grip })];
-      if (left) meshes.push(...held(left, 'handslot.l'));
-      return [name, { meshes }];
+      const body = pool.add(skins.rebind(models[name], models[name].skin!, skin));
+      const parts = [body, held(right, 'handslot.r', { offset: grip })];
+      if (left) parts.push(held(left, 'handslot.l'));
+      return [name, pool.group(parts)];
     }),
-  ) as Record<Character, { meshes: meshPool.Mesh[] }>;
+  ) as Record<Character, meshPool.Model>;
 }
 
 export interface HordeOptions {
@@ -184,8 +173,8 @@ export function createHorde(root: TgpuRoot, pool: MeshPool, options: HordeOption
   const { models, count, radius, step, random: dice = Math.random } = options;
 
   const skin = models.warrior.skin!;
-  const clips = clipsOf(models);
-  const figures = poses.create(root, skin, clips, {
+  const moves = clipsOf(models);
+  const figures = poses.create(root, skin, moves, {
     capacity: count,
     layers: { flinch: { joints: ['spine'], add: true } },
   });
@@ -193,8 +182,7 @@ export function createHorde(root: TgpuRoot, pool: MeshPool, options: HordeOption
   const { idle, walk, taunt, death, resurrect, hit } = figures.clips;
 
   const armed = arm(pool, models, skin);
-  const rows = Math.max(...CHARACTER_NAMES.map((name) => armed[name].meshes.length));
-  const horde = instances.create(root, pool, { kind: Skeleton, capacity: count * rows });
+  const horde = instances.create(root, pool, { kind: Skeleton, capacity: count });
   const now = root.createUniform(d.f32);
 
   const initial: d.InferInput<typeof Member>[] = [];
@@ -207,19 +195,20 @@ export function createHorde(root: TgpuRoot, pool: MeshPool, options: HordeOption
     const wakes = random.float(dice, ...WAKING);
     const pose = figures.add('awaken', wakes, { loop: false });
     const { attack } = CHARACTERS[character];
-    horde.add(armed[character], { pose, member: i });
-    initial.push({
+    const row = horde.slotOf(horde.add(armed[character], { pose }));
+    initial[row] = {
       start: at,
       goal: at,
       turn: d.vec2f(yaw, yaw),
       departs: 0,
       arrives: 1,
-      lasts: wakes + clips.awaken.duration,
+      lasts: wakes + moves.awaken.duration,
       pose,
       attack: figures.clips[attack],
       lands: LANDS[attack],
-      swing: clips[attack].duration,
-    });
+      swing: moves[attack].duration,
+      doing: machines.Row(),
+    };
   }
   const members = root.createBuffer(d.arrayOf(Member, count), initial).$usage('storage');
   const member = members.as('mutable');
@@ -233,34 +222,33 @@ export function createHorde(root: TgpuRoot, pool: MeshPool, options: HordeOption
   };
 
   // The grid sorts the skeletons once a frame, before the steps whose hooks walk it
-  const cells = grid.create(root, {
-    capacity: count,
-    low: d.vec3f(-radius - SIGHT, -SIGHT / 2, -radius - SIGHT),
-    size: d.vec3f((radius + SIGHT) * 2, SIGHT, (radius + SIGHT) * 2),
-    sight: SIGHT,
-    item: Neighbour,
-    alive: () => {
-      'use gpu';
-      return true;
+  const cells = grid.create(
+    root,
+    { capacity: count },
+    {
+      low: d.vec3f(-radius - SIGHT, -SIGHT / 2, -radius - SIGHT),
+      size: d.vec3f((radius + SIGHT) * 2, SIGHT, (radius + SIGHT) * 2),
+      sight: SIGHT,
+      item: Neighbour,
+      position: (k) => {
+        'use gpu';
+        const at = placeOf(k);
+        return d.vec3f(at.x, 0, at.y);
+      },
+      itemOf: (k) => {
+        'use gpu';
+        return Neighbour({ at: placeOf(k), slot: k });
+      },
     },
-    position: (k) => {
-      'use gpu';
-      const at = placeOf(k);
-      return d.vec3f(at.x, 0, at.y);
-    },
-    itemOf: (k) => {
-      'use gpu';
-      return Neighbour({ at: placeOf(k), slot: k });
-    },
-  });
+  );
 
-  /** A number from `low` to `high` drawn for skeleton `i`. */
+  /** A number from `low` to `high`, drawn by the skeleton a step is on. */
   const roughly = tgpu.fn(
-    [d.u32, d.f32, d.f32],
+    [d.f32, d.f32],
     d.f32,
-  )((i, low, high) => {
+  )((low, high) => {
     'use gpu';
-    return low + Doing.roll(i) * (high - low);
+    return low + machines.roll() * (high - low);
   });
 
   /**
@@ -275,21 +263,18 @@ export function createHorde(root: TgpuRoot, pool: MeshPool, options: HordeOption
     const facing = d.vec2f(std.sin(yaw), std.cos(yaw));
     let found = Neighbour({ at: d.vec2f(), slot: NONE });
     let best = d.f32(reach);
-    const near = cells.around(d.vec3f(here.x, 0, here.y));
-    for (let r = d.u32(0); r < grid.RANGES; r++) {
-      const range = cells.range(near, r);
-      for (let j = d.u32(0); j < range.count; j++) {
-        const other = cells.neighbour(range, j);
-        const away = other.at - here;
-        const gap = std.length(away);
-        // The states on their feet run from walking to striking
-        const state = Doing.state(other.slot);
-        const afoot = state >= Doing.walking && state <= Doing.striking;
-        const fits = blow ? std.dot(away, facing) > 0 : state !== Doing.walking;
-        if (other.slot !== i && gap < best && afoot && fits) {
-          best = gap;
-          found = Neighbour(other);
-        }
+    const near = d.ref(cells.around(d.vec3f(here.x, 0, here.y)));
+    while (cells.next(near)) {
+      const other = cells.neighbour(near);
+      const away = other.at - here;
+      const gap = std.length(away);
+      // The states on their feet run from walking to striking
+      const state = member.$[other.slot].doing.state;
+      const afoot = state >= Doing.walking && state <= Doing.striking;
+      const fits = blow ? std.dot(away, facing) > 0 : state !== Doing.walking;
+      if (other.slot !== i && gap < best && afoot && fits) {
+        best = gap;
+        found = Neighbour(other);
       }
     }
     return found;
@@ -329,8 +314,8 @@ export function createHorde(root: TgpuRoot, pool: MeshPool, options: HordeOption
   const wander = (i: number) => {
     'use gpu';
     const here = d.vec2f(member.$[i].goal);
-    const angle = roughly(i, 0, Math.PI * 2);
-    let to = here + d.vec2f(std.cos(angle), std.sin(angle)) * roughly(i, WALK[0], WALK[1]);
+    const angle = roughly(0, Math.PI * 2);
+    let to = here + d.vec2f(std.cos(angle), std.sin(angle)) * roughly(WALK[0], WALK[1]);
     const out = std.length(to) / radius;
     if (out > 1) to = to / out;
     const seconds = std.max(std.distance(to, here) / PACE, SHORTEST_WALK);
@@ -390,14 +375,14 @@ export function createHorde(root: TgpuRoot, pool: MeshPool, options: HordeOption
         enter: (i) => {
           'use gpu';
           poses.play(member.$[i].pose, idle, base, FADE, 0);
-          stand(i, roughly(i, IDLING[0], IDLING[1]));
+          stand(i, roughly(IDLING[0], IDLING[1]));
         },
         next: stood,
       },
       taunting: {
         enter: (i) => {
           'use gpu';
-          act(i, taunt, clips.taunt.duration);
+          act(i, taunt, moves.taunt.duration);
         },
         next: stood,
       },
@@ -406,7 +391,7 @@ export function createHorde(root: TgpuRoot, pool: MeshPool, options: HordeOption
       falling: {
         enter: (i) => {
           'use gpu';
-          act(i, death, clips.death.duration);
+          act(i, death, moves.death.duration);
         },
         next: [{ to: 'lying', after: lasted }],
       },
@@ -414,69 +399,59 @@ export function createHorde(root: TgpuRoot, pool: MeshPool, options: HordeOption
       lying: {
         enter: (i) => {
           'use gpu';
-          member.$[i].lasts = roughly(i, LYING[0], LYING[1]);
+          member.$[i].lasts = roughly(LYING[0], LYING[1]);
         },
         next: [{ to: 'rising', after: lasted }],
       },
       rising: {
         enter: (i) => {
           'use gpu';
-          act(i, resurrect, clips.resurrect.duration);
+          act(i, resurrect, moves.resurrect.duration);
         },
         next: stood,
       },
     },
   });
-  const doing = machines.create(root, Doing, { capacity: count, step }).pipe(figures.inject());
+  const nextDoing = machines.step(Doing, step);
+  const acting = rows.each(
+    root.pipe(figures.inject()),
+    { capacity: count },
+    (i) => {
+      'use gpu';
+      member.$[i].doing = nextDoing(i, member.$[i].doing);
+    },
+    { label: 'Doing' },
+  );
 
   const skeleton = horde.gpu;
-  const march = tgpu.computeFn({
-    workgroupSize: [WORKGROUP],
-    in: { gid: d.builtin.globalInvocationId },
-  })(({ gid }) => {
+  const marching = rows.each(root, horde.live(), (i) => {
     'use gpu';
-    const i = gid.x;
-    if (!skeleton.alive(i)) return;
-
-    const k = skeleton.member(i);
-    const one = member.$[k];
+    const one = member.$[i];
     const yaw = std.mix(one.turn.x, one.turn.y, std.smoothstep(0, TURNING, now.$ - one.departs));
-    const at = placeOf(k);
+    const at = placeOf(i);
 
     const row = skeleton.device.$[i];
     row.position = d.vec3f(at.x, 0, at.y);
     row.rotation = d.vec4f(0, std.sin(yaw / 2), 0, std.cos(yaw / 2));
   });
-  const marching = root.createComputePipeline({ compute: march });
 
   return {
     horde,
     poses: figures,
-    /** What each skeleton is doing, a machine row each. */
-    doing,
-
-    initAsync: () => pipelines.compile([figures, cells, doing, marching]),
+    /** The skeletons and what each is doing, a machine in every row. */
+    members,
+    Doing,
 
     /**
      * Takes `steps` fixed steps of the machine, then figures and moves the skeletons at `time`. The
      * steps start clips at `time` too.
      */
-    animate(pass: TgpuComputePass, frame: Frame, time: number, steps: number) {
-      horde.flush();
+    animate(pass: TgpuComputePass, time: number, steps: number) {
       now.write(time);
       if (steps > 0) cells.sort(pass);
-      for (let s = 0; s < steps; s++) doing.step(pass, frame);
+      for (let s = 0; s < steps; s++) acting.dispatch(pass);
       figures.animate(pass, time);
-      pass.setPipeline(marching);
-      pass.dispatchWorkgroups(Math.ceil(horde.span / WORKGROUP));
-    },
-
-    destroy() {
-      horde.destroy();
-      figures.destroy();
-      cells.destroy();
-      doing.destroy();
-      members.destroy();
+      marching.dispatch(pass);
     },
   };
 }

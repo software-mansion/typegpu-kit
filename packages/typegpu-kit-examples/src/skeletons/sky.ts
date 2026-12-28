@@ -1,4 +1,4 @@
-import { environment } from '@typegpu/kit';
+import { skies } from '@typegpu/kit';
 import { d, std } from 'typegpu';
 
 /** The sky at the horizon, which the fog matches so the far yard fades into it. */
@@ -10,7 +10,7 @@ const LOW = d.vec3f(...HORIZON);
 const ZENITH = d.vec3f(0.004, 0.007, 0.022);
 const TOWARD_MOON = std.normalize(d.vec3f(...MOON));
 const MOONLIGHT = d.vec3f(0.75, 0.85, 1);
-const starAt = environment.stars({ cells: 110, chance: 0.16, size: 0.7 });
+const starAt = skies.stars({ cells: 110, chance: 0.16, size: 0.7 });
 const STAR_WARM = d.vec3f(1, 0.85, 0.7);
 const STAR_COOL = d.vec3f(0.7, 0.8, 1);
 
@@ -28,4 +28,4 @@ const nightAt = (direction: d.v3f) => {
   return std.select(LOW, above + stars + MOONLIGHT * (disc + halo), up > 0);
 };
 
-export const night = environment.background(nightAt, { label: 'night sky' });
+export const night = skies.background(nightAt, { label: 'night sky' });

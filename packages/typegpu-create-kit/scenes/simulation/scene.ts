@@ -4,12 +4,12 @@ import {
   Particle,
   particles,
   passes,
-  pipelines,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import { perlin3d, randf } from '@typegpu/noise';
-import { d, std, type TgpuRoot } from 'typegpu';
+import { d, std } from 'typegpu';
 
 /** How many motes circle the eye, and how far from it they start again. */
 const MOTES = 12_000;
@@ -50,7 +50,7 @@ const glow = (mote: Particle, local: d.v2f) => {
   return d.vec4f(color * (edge * edge * 0.8), 0);
 };
 
-export async function createScene(root: TgpuRoot, surface: Surface) {
+export async function createScene(root: Scope, surface: Surface) {
   const view = cameras.orbit(root, {
     size: surface,
     target: [0, 0, 0],
@@ -72,8 +72,8 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
     clearColor: [0.004, 0.006, 0.016, 1],
     camera: view,
   });
-  const shown = scene.add(motes.drawing);
-  await pipelines.compile([motes, scene]);
+  scene.add(motes.drawing);
+  await root.compile();
   return {
     view,
     frame(frame: Frame) {
@@ -83,10 +83,7 @@ export async function createScene(root: TgpuRoot, surface: Surface) {
       for (let steps = sim.update(frame.dt); steps > 0; steps--) motes.step(compute);
       motes.compact(compute, sim.ahead);
       compute.end();
-      scene.record(frame, shown);
-    },
-    destroy() {
-      motes.destroy();
+      scene.record(frame);
     },
   };
 }

@@ -1,12 +1,4 @@
-import {
-  cameras,
-  history,
-  pipelines,
-  targets,
-  tone,
-  type Frame,
-  type SizeSource,
-} from '@typegpu/kit';
+import { cameras, history, targets, tone, type SizeSource } from '@typegpu/kit';
 import { memo } from '@typegpu/kit/memo';
 import { perlin3d, randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
@@ -536,9 +528,8 @@ export function createClouds(
       const up = std.max(ray.y, 0.001);
       const near = std.max((BASE - eye.y) / up, 0);
       const side =
-        (d.vec2f(std.sign(ray.xz)) * (EXTENT / 2) - eye.xz) /
-        std.max(std.abs(ray.xz), d.vec2f(1e-4));
-      const far = std.min((BASE + HEIGHT - eye.y) / up, std.min(std.abs(side.x), std.abs(side.y)));
+        (EXTENT / 2 - std.sign(ray.xz) * eye.xz) / std.max(std.abs(ray.xz), d.vec2f(1e-4));
+      const far = std.min((BASE + HEIGHT - eye.y) / up, std.min(side.x, side.y));
       const range = std.max(far - near, 0);
       const sun = atmosphere.sunDirection();
       const mu = std.clamp(std.dot(ray, sun), -1, 1);
@@ -715,15 +706,9 @@ export function createClouds(
   let turn = 0;
   const pair = targets.pair(half.even, half.odd);
   let started = false;
-  const advance = () => {
-    turn = (turn + 1) % 4096;
-    started = true;
-  };
   let noiseBaked = false;
 
   return {
-    initAsync: () =>
-      pipelines.compile([bakeNoise, bakeDensity, bakeLighting, bakeShadow, viewKernel, resolve]),
     /** The light and transmittance along any ray, for an environment's bake; see `marcher`. */
     march: (eye: d.v3f, ray: d.v3f, pixel: number) => {
       'use gpu';
@@ -746,7 +731,7 @@ export function createClouds(
     },
     /** The read group of the eye's view, for drawings that call `seen`. */
     get group() {
-      return readGroupOf(pair.write.output);
+      return readGroupOf(pair.read.output);
     },
     /** Moves the deck to `drift` metres from where it started. */
     move(drift: readonly [number, number]) {
@@ -769,11 +754,10 @@ export function createClouds(
       bakeShadow.with(pass).dispatchWorkgroups(SHADOW_SIZE / 8, SHADOW_SIZE / 8);
     },
     /** Records the march of half the eye's view, at half size, and its blend into the history. */
-    record(pass: TgpuComputePass, frame: Frame) {
+    record(pass: TgpuComputePass) {
       if (half.fit()) started = false;
       const whole = !started;
       shape.patch({ turn, blend: whole ? 1 : BLEND });
-      frame.afterSubmit(advance);
       const fresh = half.fresh.output;
       const [width, height] = fresh.props.size;
       const groups = [Math.ceil(width / 8), Math.ceil(height / 8)] as const;
@@ -782,16 +766,13 @@ export function createClouds(
         .with(pass)
         .with(writeGroupOf(fresh))
         .dispatchWorkgroups(Math.ceil(across / 8), groups[1]);
-      frame.onSettle(pair.swap);
       resolve
         .with(pass)
         .with(resolveGroupOf(fresh, pair.read.output, pair.write.output))
         .dispatchWorkgroups(...groups);
-    },
-    destroy() {
-      for (const resource of [noise, density, lighting, shadowMap, half, gradients]) {
-        resource.destroy();
-      }
+      pair.swap();
+      turn = (turn + 1) % 4096;
+      started = true;
     },
   };
 }

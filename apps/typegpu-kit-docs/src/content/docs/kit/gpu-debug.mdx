@@ -28,6 +28,8 @@ button.addEventListener('click', () => (debug.running ? debug.stop() : debug.sta
 
 `start()` mounts the panel and `stop()` removes it; `destroy()` also removes the patches, as installing again does. Call `start()` right after `install()` to profile from the first frame, as this site's examples do for `?debug`, such as the [fish tank](/examples/fishtank/?debug).
 
+{/* words: performance overlay, stats, slow frame, FPS counter */}
+
 ## Profiling from the address
 
 For a page [`web.host`](/kit/web/#on-the-web) runs, install the panel before the host's device, only when the address asks:
@@ -55,9 +57,9 @@ web.host(createScene, { canvas });
 <Rules>
 
 - **Graphs** GPU and CPU milliseconds per frame, 100 ms a column, with lines at 8.33 and 16.67 ms and legends of the largest contributors over five columns. GPU timings can lag half a second. Under vsync, `gpu 4.00ms at vsync` includes clock scaling, so compare passes within a frame and **Measure** a frame's cost. Hover a column to freeze the graphs, or tap one to pin it on a touch screen.
-- **Capture** records the next frame's passes, copies and uploads with timings and resource reads and writes, each read naming its last writer, such as `#2` or `earlier frame`, to the console as lines and data.
+- **Capture** records the next frame's passes, copies and uploads with timings and resource reads and writes, each read naming its last writer, such as `#2` or `earlier frame`, showing them in the panel and logging lines and data to the console.
 - **Save trace** downloads recent frames as a Chrome trace for [Perfetto](https://ui.perfetto.dev), and Measure runs frames back to back for a second at full clock ([measuring](#measuring)).
-- **Log** prints the last second's mean frame times, totals then contributors, with self-timed passes as `untimed`:
+- **Log** shows in the panel and logs to the console the last second's mean frame times, totals then contributors, with self-timed passes as `untimed`:
 
   ```
   [gpu debug]
@@ -96,7 +98,7 @@ report(debug.summary());
 
 They throw while idle, `Call gpuDebug.start() before capture(), trace(), summary() or measure().`, and concurrent `capture` calls share one, which `stop()` rejects. A `FrameCapture` serializes with `JSON.stringify` and has a `frame`, `commands` in submission order and `timings`: `'complete'`, `'dropped'` when query sets were busy or reads failed, `'late'` after two seconds, or `'none'` without timed commands. Each command has `index`, `kind` (`'render'`, `'compute'`, `'copy'` or `'upload'`), `displayName`, `label`, `pipelines`, `ms` as charged in the graph, `start` and `end` from the first timed command, `uses` with `access` modes, and `after`, each read's last writer in `from`.
 
-`debug.detail` reads or sets the [detail](#detail). `trace()` returns the last two seconds as a Chrome trace object, its clock aligned across one profiling session.
+`debug.detail` reads or sets the [detail](#detail), throwing while idle too. `trace()` returns the last two seconds as a Chrome trace object, its clock aligned across one profiling session.
 
 ## What it measures
 
@@ -165,12 +167,12 @@ Idle, the panel still adds `timestamp-query` and records object metadata as obje
 
 `<GpuDebugPanel>` shows the same graphs over a scene hosted with [`useScene`](/kit/native/#a-react-component), recording while mounted and timing frames on the scene's runtime, worker included, paused in the background. Request `timestamp-query` with the scene's device, or it shows CPU times only.
 
-- Its title bar has detail, **Measure**, **Capture** and **Log**, printing under the graph or to `onLog`; `onTrace` adds **Trace** with the Chrome trace as JSON. The arrow collapses it.
+- Its title bar has detail, **Measure**, **Capture** and **Log**, showing output under the graph, with `onLog` receiving **Log**'s summary; `onTrace` adds **Trace** with the Chrome trace as JSON. The arrow collapses it.
 - It draws with `device`, the nearest `<GPUDeviceProvider>`'s or its own, without recording itself. Its patches stay until the runtime ends, so earlier pipelines are named by label.
 
 ## Without the panel
 
-`@typegpu/kit/debug/recording` is the panel's instrumentation. `instrument()` patches WebGPU idle, one installation at a time, returning `start(hooks)`, `stop()` and `[Symbol.dispose]()`; `createRecorder()` makes the panel's hooks, whose `stop()` rejects a pending capture. Without `window`, frames are what `animate` runs, or pass `frames`. `watchFrames` wraps every frame `animate` runs on the runtime, such as a worker without `requestAnimationFrame`, calling the watch with the timestamp and `run`, once or several times to run frames back to back:
+`@typegpu/kit/debug/recording` is the panel's instrumentation. `instrument()` patches WebGPU idle, sharing one set of patches with the panel and every other tool, returning `start(hooks)`, `stop()` and `[Symbol.dispose]()`; `createRecorder()` makes the panel's hooks, whose `stop()` rejects a pending capture. Without `window`, frames are what `animate` runs, or pass `frames`. `watchFrames` wraps every frame `animate` runs on the runtime, such as a worker without `requestAnimationFrame`, calling the watch with the timestamp and `run`, once or several times to run frames back to back:
 
 ```ts twoslash
 declare function report(ms: number): void;
@@ -186,6 +188,31 @@ watchFrames(undefined); // stop
 ```
 
 A runtime holds one watch, held by `instrument()` with `frames: 'animate'` until disposed.
+
+## Observing devices
+
+`observe(sink)` reports what every device of the runtime creates and runs, for an inspector or a script. Give the sink only the events you read, since `frame` alone records frames:
+
+```ts twoslash
+import { observe } from '@typegpu/kit/debug/recording';
+
+const observation = observe(
+  {
+    pipeline: ({ label, status, error }) => console.log(label, status, error),
+    frame: ({ commands }) => console.log(commands.map((command) => command.displayName)),
+    error: ({ message, callsite }) => console.error(message, callsite),
+  },
+  { traceErrors: true, injectCopySrc: true },
+);
+const depth = observation.liveResources().find(({ label }) => label === 'depth');
+```
+
+Call it before the device is requested. The panel, the [census](/kit/pipelines/#census) and observations share the patches, which leave with the last of them, in any order.
+
+- **Identity** Modules, pipelines and resources have ids unique on the runtime, which captured commands list as `moduleIds` and `pipelineIds`.
+- **Commands** A captured dispatch lists its workgroup counts and what the pass had bound as it ran, and a buffer copy its range.
+- **Resources** `liveResources()` finds [targets](/kit/targets/) by name. With `injectCopySrc`, a tool can copy them out.
+- **Errors** `traceErrors` gives each validation error the call that caused it, taking it from the page's own error scopes.
 
 ## Limits
 

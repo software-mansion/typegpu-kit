@@ -1,12 +1,12 @@
 import {
   cameras,
-  pipelines,
   type OrbitCamera,
   instances,
   lines,
   materials,
   meshPool,
   picker,
+  rows,
   shading,
   type SizeSource,
 } from '@typegpu/kit';
@@ -30,7 +30,6 @@ import {
 
 /** `Circuit.around` of a body that circles only the sun. */
 const NONE = 0xffffffff;
-const WORKGROUP = 64;
 /** The sun, the planets in order, then the Moon. */
 const BODIES = PLANETS.length + 2;
 /** Points round each orbit's closed path. */
@@ -285,16 +284,14 @@ export function createPlanets(root: TgpuRoot, view: OrbitCamera, size: SizeSourc
     return std.min(clear, std.mix(1, std.smoothstep(0, margin, gapOf(picture, over)), above));
   };
 
-  const pool = meshPool.create(root, { capacity: 2 });
-  const encoder = root.createCommandEncoder();
-  const ball = pool.add(meshes.icosphere({ radius: 1, segments: 2 }), encoder);
+  const pool = meshPool.create(root);
+  const ball = pool.add(meshes.icosphere({ radius: 1, segments: 2 }));
   const torus = meshes.torus({ radius: 1, tube: 0.12, ringSegments: 48, tubeSegments: 4 });
-  const ring = pool.add(meshes.transform(torus, std.scaling4(d.vec3f(1, 0.25, 1))), encoder);
-  encoder.submit();
+  const ring = pool.add(meshes.transform(torus, std.scaling4(d.vec3f(1, 0.25, 1))));
 
   const capacity = BODIES + SATURN_RINGS.length;
   const faceted = instances.create(root, pool, { kind: Faceted, capacity });
-  const renderer = faceted.renderer({ shade: sunlit }).pipe(inject);
+  const renderer = faceted.renderer().pipe((cfg) => inject(cfg).with(instances.shade, sunlit));
 
   const time = root.createUniform(d.f32);
   const orbits = root.createReadonly(d.arrayOf(Circuit, BODIES), [
@@ -316,23 +313,17 @@ export function createPlanets(root: TgpuRoot, view: OrbitCamera, size: SizeSourc
     return d.vec3f(std.cos(angle), 0, -std.sin(angle)) * orbit.radius;
   };
 
-  const move = tgpu.computeFn({
-    workgroupSize: [WORKGROUP],
-    in: { gid: d.builtin.globalInvocationId },
-  })(({ gid }) => {
+  const move = rows.each(root.pipe(inject), { capacity: BODIES }, (i) => {
     'use gpu';
-    const i = gid.x;
-    if (i >= BODIES) return;
     const orbit = Circuit(orbits.$[i]);
     let position = circle(orbit, time.$);
     if (orbit.around !== NONE) position += circle(Circuit(orbits.$[orbit.around]), time.$);
     bodies.$[i] = Body({ position, spin: orbit.spin * time.$ });
   });
-  const moving = root.pipe(inject).createComputePipeline({ compute: move });
 
-  const picks = picker.create(root, {
+  const planets = { capacity: PLANETS.length };
+  const picks = picker.create(root, planets, {
     camera: view,
-    capacity: PLANETS.length,
     size,
     position: (i) => {
       'use gpu';
@@ -384,7 +375,6 @@ export function createPlanets(root: TgpuRoot, view: OrbitCamera, size: SizeSourc
   }
   const { radius, color, accent } = MOON;
   faceted.add(ball, { body: BODIES - 1, radius, tilt: 0, color, accent, pattern: PLAIN });
-  faceted.flush();
 
   let chosen = { planet: NONE, width: 0, grow: 1 };
 
@@ -395,7 +385,6 @@ export function createPlanets(root: TgpuRoot, view: OrbitCamera, size: SizeSourc
     /** Picks the planet nearest a point in points, which reaches the CPU a frame or more later. */
     picks,
     inject: () => inject,
-    initAsync: () => pipelines.compile([moving, picks]),
 
     /**
      * Clears the orbit paths from round `planet`'s band and its details, `width` world units wide
@@ -412,17 +401,7 @@ export function createPlanets(root: TgpuRoot, view: OrbitCamera, size: SizeSourc
     /** Moves every body to `seconds` of simulated time. */
     move(pass: TgpuComputePass, seconds: number) {
       time.write(seconds);
-      pass.setPipeline(moving);
-      pass.dispatchWorkgroups(Math.ceil(BODIES / WORKGROUP));
-    },
-
-    destroy() {
-      paths.destroy();
-      picks.destroy();
-      faceted.destroy();
-      pool.destroy();
-      placed.destroy();
-      orbits.buffer.destroy();
+      move.dispatch(pass);
     },
   };
 }

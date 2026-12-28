@@ -22,7 +22,7 @@ export interface Term {
   readonly home: string;
 }
 
-/** A term's name in an id: `pass-description`. */
+/** A term's name in an id: `recording-method`. */
 const termSlug = ({ term }: Term) => term.toLowerCase().replace(/[^a-z0-9]+/g, '-');
 
 /** The id of a term's popover on a page that uses it. */
@@ -103,7 +103,7 @@ export const terms: readonly Term[] = [
     also: ['drawings', 'a drawing', 'one drawing', 'translucent drawing', "drawing's"],
     alone: false,
     means:
-      'A drawing is what a renderer hands to a pass description: what each vertex carries to its pixels, what a pixel looks like and the draw call.',
+      'A drawing is what a renderer adds to a pass: what each vertex carries to its pixels, what a pixel looks like and the draw call.',
     home: '/concepts/scenes-and-passes/#every-renderer-is-a-drawing',
   },
   {
@@ -263,16 +263,11 @@ export const terms: readonly Term[] = [
     home: '/concepts/connecting-modules/#resources-that-are-replaced',
   },
   {
-    term: 'pass description',
-    also: [
-      'pass descriptions',
-      'description of passes',
-      'descriptions of passes',
-      'description',
-      'descriptions',
-    ],
+    term: 'pass',
+    also: ['scene pass', 'scene passes'],
+    alone: false,
     means:
-      'A pass description says once which textures a pass draws into and what each holds, and builds the pipeline for every drawing added to it.',
+      'A pass says once which textures it draws into and what each holds, and builds the pipeline for every drawing added to it.',
     home: '/concepts/scenes-and-passes/',
   },
   {
@@ -313,7 +308,7 @@ export const terms: readonly Term[] = [
     term: 'renderer',
     also: ['renderers'],
     means:
-      'A renderer draws one sort of thing, such as instances or particles, by handing a pass description a drawing.',
+      'A renderer draws one sort of thing, such as instances or particles, by giving a pass its drawing.',
     home: '/concepts/scenes-and-passes/#every-renderer-is-a-drawing',
   },
   {

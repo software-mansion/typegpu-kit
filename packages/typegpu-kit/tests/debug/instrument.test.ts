@@ -144,6 +144,7 @@ describe('timestamp slot disposal', () => {
     vi.stubGlobal('GPUComputePassEncoder', FakeComputePass);
     vi.stubGlobal('GPURenderPassEncoder', FakeRenderPass);
     vi.stubGlobal('GPUQueue', FakeQueue);
+    vi.stubGlobal('GPUBuffer', FakeBuffer);
     vi.stubGlobal(
       'GPUTexture',
       class {

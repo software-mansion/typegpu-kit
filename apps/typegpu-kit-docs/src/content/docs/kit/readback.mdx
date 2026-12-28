@@ -31,7 +31,7 @@ const probe = readback.create(root, hits, { hz: 30 });
 frames.create(root, (frame) => {
   // ... the pass that writes `hits`
   probe.capture(frame); // after it
-  scheduler.run(frame);
+  scheduler.run(frame.dt);
 
   const polled = probe.take(); // polled: each new value once, or undefined
   if (polled) onHits(polled[0]);
@@ -42,6 +42,8 @@ function* react() {
   onHits(counts[0]);
 }
 ```
+
+{/* words: read a buffer on the CPU, map, download, mapAsync */}
 
 ## Placing the capture
 
@@ -133,6 +135,8 @@ probe.destroy();
 A capture placed before the filling pass reads last frame's value unnoticed, and a readback reads one fixed buffer, not a varying list.
 
 ## Counters
+
+{/* words: count, score, atomic, statistics */}
 
 `readback.counters` keeps a **counter** per kind of event, such as a hit or a pickup. Kernels add to it and the CPU reads how much it grew a frame or two later, enough to update a score, play a sound or restart a level. Details of each event take a queue of your own.
 

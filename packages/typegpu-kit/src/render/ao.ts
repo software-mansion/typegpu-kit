@@ -1,15 +1,16 @@
-import * as bindings from '../bindings.ts';
+import type * as bindings from '../bindings.ts';
 import * as cameras from '../cameras.ts';
+import { encoderOf, type Frame } from '../frames.ts';
+import type { Accept, Inject, Produces } from '../inject.ts';
+import { clearOnce, passInto } from '../memo.ts';
 import * as passes from '../passes.ts';
 import * as pipelines from '../pipelines.ts';
-import * as targets from '../targets.ts';
 import * as profiler from '../profiler.ts';
-import { type Depth, type DepthInput, type SizeSource } from '../targets.ts';
-import type { Accept, Inject, Produces } from '../inject.ts';
-import { memo, passInto } from '../memo.ts';
-import { onSettle, encoderOf, type Frame, type Outcome } from '../frames.ts';
-import { octDecode, octEncode } from './shading.ts';
-import { randf } from '@typegpu/noise';
+import * as targets from '../targets.ts';
+import type { Depth, DepthInput, SizeSource } from '../targets.ts';
+import { CORNERS, createScreen, overlap, type Normal } from './screen.ts';
+import { occlusion, octEncode } from './shading.ts';
+import { UNWRITTEN } from './shared.ts';
 import {
   common,
   d,
@@ -22,6 +23,8 @@ import {
   type TgpuUniform,
 } from 'typegpu';
 
+export type { Normal } from './screen.ts';
+
 export const Settings = d.struct({
   /** Sets how far occluders count, in world units. */
   radius: d.f32,
@@ -33,14 +36,6 @@ export const defaults: d.Infer<typeof Settings> = {
   radius: 0.5,
   power: 2.2,
 };
-
-/** This type accepts the sampled `rg16float` target that `ao.normal` writes. */
-export type Normal = TgpuTexture<{
-  size: readonly number[];
-  format: 'rg16float';
-  sampleCount?: 1;
-}> &
-  SampledFlag;
 
 /** This type is the `rg16float` texture holding visibility in red and eye distance in green. */
 export type Occlusion = TgpuTexture<{ size: [number, number]; format: 'rg16float' }> & SampledFlag;
@@ -61,8 +56,8 @@ type NormalInput<T> = Accept<
       : never
 >;
 
-export interface Options extends CommonOptions {
-  /** Supplies the camera that drew `depth`, which shading's `cameras.current` must match. */
+export interface Options {
+  /** Supplies the camera that drew `depth`. Shading reads through it even in another view. */
   readonly camera: cameras.View;
   /**
    * Supplies a sampled depth texture drawn before shading, such as a half-resolution prepass.
@@ -74,59 +69,25 @@ export interface Options extends CommonOptions {
    * `record` reads it on every call. Default none, which takes normals from depth.
    */
   readonly normal?: Produces<Normal>;
-}
-
-export interface FromOptions extends CommonOptions {
-  /** Active size in pixels. All UVs start at its top left. */
-  readonly region: SizeSource;
   /**
-   * Reads device depth.
-   * @gpu
+   * Selects the part of the depth that holds the picture, from its top-left corner. `record` reads
+   * it on every call. Default the region of `depth`, else all of it.
    */
-  readonly depthAt: (uv: d.v2f) => number;
-  /**
-   * Returns a view position with positive z away from the eye.
-   * @gpu
-   */
-  readonly viewPosition: (uv: d.v2f, z: number) => d.v3f;
-  /**
-   * Returns positive eye distance, or zero for sky.
-   * @gpu
-   */
-  readonly toEye: (z: number, uv: d.v2f) => number;
-  /**
-   * Converts the world-space reach to a radius in active pixels.
-   * @gpu
-   */
-  readonly radiusPixels: (distance: number, uv: d.v2f, reach: number) => number;
-  /**
-   * Returns the view normal. Default reconstructed from depth.
-   * @gpu
-   */
-  readonly normalAt?: (uv: d.v2f) => d.v3f;
-  /** Supplies the readers. Default none. */
-  readonly shared?: readonly bindings.Shareable[] | bindings.Shared;
-}
-
-interface CommonOptions {
-  /**
-   * Turns the sample directions each frame, for TAA to average. Default false, the same
-   * directions every frame.
-   */
-  readonly temporal?: boolean;
+  readonly region?: SizeSource;
   /** Sets the directions per pixel, 1 to 3, with 3 steps each way. Default 2. */
   readonly slices?: 1 | 2 | 3;
   /**
-   * Selects the depth region from its top-left corner, such as `early.depth.region` when drawing below
-   * full resolution. `record` reads it on every call. Default the whole depth.
+   * Turns the directions every frame and blends each frame with the last, moved as `camera` moved.
+   * Pass false for single-frame renders or cameras that keep no previous view (`cameras.layered`,
+   * or `cameras.define` without `previous`). Default true.
    */
-  readonly region?: SizeSource;
+  readonly temporal?: boolean;
   /** Sets initial values over `defaults`. Default `defaults`, with radius 0.5 and power 2.2. */
   readonly settings?: Partial<d.InferInput<typeof Settings>>;
   /**
-   * Controls whether `record` traces in the current frame. When false, the first submitted pass
-   * clears `output` to full visibility and later ones record nothing. Skip the prepass yourself. The
-   * textures and pipelines stay allocated. Default always.
+   * Turns the occlusion on or off, read at every `record`. While off, the first `record` clears
+   * `output` to full visibility and later ones record nothing. Skip the prepass yourself. Default
+   * always on.
    * @cpu
    */
   readonly enabled?: () => boolean;
@@ -140,146 +101,93 @@ export interface Ao extends Disposable {
   readonly settings: TgpuUniform<typeof Settings>;
   /**
    * Provides the occlusion at the depth's size, visibility in red and eye distance along the view
-   * direction in green. A new depth size replaces the texture.
+   * direction in green. It alternates between two textures, which a new depth size replaces.
    */
   readonly output: Occlusion;
-  /** Gives the region of `output` that `record` writes, matching the depth region. */
+  /** Gives the part of `output` that the last `record` wrote. */
   readonly region: SizeSource;
-  /** Share this texture with the passes that read visibility. */
+  /** Share this texture with the passes that shade. */
   readonly part: bindings.AnyPart;
-  /** Samples visibility at top-left active UV and positive eye distance. */
-  readonly sampleAt: (uv: d.v2f, distance: number) => number;
-  /** Fills `ao.at` for pipelines created from the configuration it is piped into. */
+  /**
+   * Returns the visibility of sky light at a world position, from 0 in a closed crease to 1 in the
+   * open and wherever `camera` saw no such surface.
+   * @gpu
+   */
+  readonly at: (position: d.v3f) => number;
+  /** Fills `shading.occlusion` with `at`. A pass that shares the occlusion does the same. */
   inject(): Inject;
   /** Compiles the trace and denoise pipelines. Calling it is optional. */
   initAsync(compile?: pipelines.Compile): Promise<void>;
   /**
    * Records the trace and the denoise after the pass that draws `depth`, before the passes that
-   * shade, into a frame's encoder, read at the call, or into an encoder. Optional timer writes
-   * measure both passes. When disabled, it writes no timestamps, so use a profiler timer around
-   * it only while `enabled` is true.
+   * shade. Optional timer writes measure both passes. While disabled, an empty compute pass still
+   * writes the timer's timestamps.
    */
   record(target: Frame | TgpuCommandEncoder, options?: profiler.Timed): void;
-  /** Destroys the textures and the frame sequence. */
+  /** Forgets the last frames on the next `record`, for example after a camera cut. */
+  reset(): void;
+  /** Destroys the textures. */
   destroy(): void;
 }
 
-const State = d.struct({
-  /** Measures the drawn region in texels. */
-  region: d.vec2f,
-  /** Counts frames for `temporal`, cycling through `FRAMES`. */
-  frame: d.u32,
-});
-
-const FRAME_OFFSET = d.memoryLayoutOf(State, (s) => s.frame).offset;
-/** Frames before `temporal` repeats its directions. */
-const FRAMES = 16;
 /** Steps on each side of a slice. */
 const STEPS = 3;
-/** XeGTAO's defaults: the radius multiplier, the falloff range and the closest sample in texels. */
+/** XeGTAO's radius multiplier, falloff range and closest sample in texels. */
 const REACH = 1.457;
 const FALLOFF = 0.615;
 const CLOSEST = 1.3;
-/** Eye distances within this share of the distance count as the same surface. */
+/** Multipliers of low-discrepancy sequences, one for steps and two for frames. */
+const GOLDEN = 0.6180339887498949;
+const R2 = [0.7548776662466927, 0.5698402909980532] as const;
+/** Frames before the directions repeat, twice through the nine starts. */
+const FRAMES = 18;
+/** Pixels whose distances differ by less than this share are one surface, to shading and to the blur. */
 const SAME = 0.03;
-/** The `ao.normal` clear value, outside the octahedral square, marks a missing normal. */
-const UNWRITTEN = 4;
-const HALF_PI = Math.PI / 2;
-/** Full visibility at no distance, which `ao.at` matches nowhere. */
-const OPEN: GPUColor = [1, 0, 0, 0];
-
-/** Weighs a stored eye distance against another: 1 within `SAME`, 0 beyond twice that. */
-const sameSurface = (stored: number, distance: number) => {
-  'use gpu';
-  return std.saturate(2 - std.abs(stored - distance) / std.max(std.abs(distance) * SAME, 1e-4));
-};
-
-/** Holds what `ao.at` reads, shared with the pipelines that shade. */
-const shown = /* @__PURE__ */ bindings.layout({
-  occlusion: { texture: d.texture2d(d.f32) },
-});
-
-const missingAo = /* @__PURE__ */ tgpu.comptime((): never => {
-  throw new Error('Share the occlusion (`shared: [occlusion]`) before reading `ao.at`.');
-});
-const visibilityAt = /* @__PURE__ */ tgpu.slot<(uv: d.v2f, distance: number) => number>(
-  (_uv, _distance) => {
-    'use gpu';
-    return missingAo();
-  },
-);
-const Facing = d.struct({ normal: d.vec3f });
+const BLUR_SAME = 0.01;
+/** Neighbours further off than this share are not on one slope. */
+const STEEP = 0.07;
+/** Opposite neighbours of a pixel, by the step to one of them. */
+const PAIRS = [d.vec2i(1, 0), d.vec2i(0, 1), d.vec2i(1, 1), d.vec2i(1, -1)];
+/** Each frame counts for this much of the mean. */
+const BLEND = 0.125;
+/** No crease is darker, as light also bounces into it. */
+const DARKEST = 0.03;
+/** Half floats hold little more, so anything further is sky. */
+const FURTHEST = 65000;
 
 /**
  * This output writes the vertex `normal`, as `instances.Corner` carries it, into an `rg16float`
  * target for `ao.create`'s `normal`. It stores the world normal folded onto an octahedron.
  * Where nothing drew, occlusion takes normals from depth.
  */
-export const normal = /* @__PURE__ */ passes.output(d.vec2f, {
-  clear: d.vec2f(UNWRITTEN),
-  varyings: Facing,
-  vary: (corner: { readonly normal: d.v3f }) => {
+export const normal = {
+  clearColor: [UNWRITTEN, UNWRITTEN, 0, 0],
+  write: (_color: d.v4f, vertex: { readonly normal: d.v3f }) => {
     'use gpu';
-    return Facing({ normal: corner.normal });
+    const len2 = std.dot(vertex.normal, vertex.normal);
+    if (!(len2 > 1e-12)) return d.vec4f(UNWRITTEN, UNWRITTEN, 0, 0);
+    return d.vec4f(octEncode(vertex.normal * std.inverseSqrt(len2)), 0, 0);
   },
-  write: (_pixel: unknown, facing) => {
-    'use gpu';
-    return octEncode(std.normalize(facing.normal));
-  },
-});
-
-/**
- * Returns the visibility of sky light at a world position, from 0 in a closed crease to 1 in the
- * open. It projects the position through `cameras.current` and blends the 4 nearest texels whose eye
- * distance matches. Where none matches, such as on a translucent surface in front of the opaque
- * one, it returns 1. Call it from shading, such as an `ambient` hook, in a description that shares
- * the occlusion's part.
- */
-export const at = (position: d.v3f) => {
-  'use gpu';
-  const view = cameras.current.$;
-  const clip = cameras.toClip(position);
-  if (clip.w <= 0) return d.f32(1);
-
-  const uv = (clip.xy / clip.w) * d.vec2f(0.5, -0.5) + 0.5;
-  return visibilityAt.$(uv, std.dot(position - view.position, cameras.forwardOf(view)));
-};
-
-/**
- * A point in view space, x right, y up and z away from the eye, at a pixel centre. `project`
- * maps a pixel to x and y at a clip w of 1, scales in xy and offsets in zw, and `w` holds the
- * clip w at the eye and its change with distance, so x and y grow with distance under
- * perspective and stay fixed under orthographic projection.
- */
-const placed = (pixel: d.v2f, distance: number, project: d.v4f, w: d.v2f) => {
-  'use gpu';
-  return d.vec3f((pixel * project.xy + project.zw) * (w.x + distance * w.y), distance);
-};
-
-const traceLayout = tgpu.bindGroupLayout({ depth: { texture: d.textureDepth2d() } });
-const facingLayout = tgpu.bindGroupLayout({
-  depth: { texture: d.textureDepth2d() },
-  normal: { texture: d.texture2d(d.f32) },
-});
-const denoiseLayout = tgpu.bindGroupLayout({ raw: { texture: d.texture2d(d.f32) } });
+} satisfies Omit<passes.Output<{ readonly normal: d.v3f }>, 'target'>;
 
 /**
  * Creates ground-truth ambient occlusion (GTAO) from a depth texture drawn before shading. As
  * Jimenez and others describe it in 2016, a trace walks `slices` directions per pixel with 3 steps
- * each way and XeGTAO's falloff, and a denoise blurs 3 × 3 pixels of the same surface. Shading reads the result through
- * `ao.at`, usually in an `ambient` hook: `(material, point) => shading.hemisphere(material,
- * point) * ao.at(point.position)`, in a description that shares the occlusion's part.
+ * each way and XeGTAO's falloff, and a denoise averages 3 × 3 pixels of the same surface and, by
+ * default, the frames before. Sharing the occlusion with a pass dims the ambient light that
+ * `shading` adds there.
  *
- * @injects hook the visibility sampler for `ao.at`
- * @binds 0 storage, 1 uniform: `ao.at` and the instance sampler read the active region from the state uniform
- * @allocates on resize: two textures for a new depth size and the bind groups of its passes; so
+ * @injects hook `shading.occlusion`, which dims ambient light
+ * @binds 0 storage, 1 uniform: `at` reads the active region from the state uniform
+ * @binds 0 storage, 2 uniform: `at` in a pass whose camera differs from the occlusion's also binds the occlusion's camera
+ * @allocates on resize: three textures for a new depth size and the bind groups of its passes; so
  * does a new depth or normal texture
- * @owns targets, bindings with shared parts, 2 or 3 buffers, 2 pipelines, 2 bind groups: the raw and the denoised occlusion;
- * the settings, the region and frame, and with `temporal` the frame indices; the trace and the
- * denoise, with a group each
- * @records `record` after the pass that draws `depth`, before the passes that shade; with
- * `temporal`, a copy advances the frame. While disabled, one pass clears each output.
- * @param options.camera the camera that drew `depth`, which shading's `cameras.current` must match
+ * @owns a history with two pictures, targets, 2 buffers, 2 pipelines: the denoised picture and the
+ * last one, which take turns, and the raw occlusion; the settings and the state; the trace and the
+ * denoise
+ * @records `record` after the pass that draws `depth`, before the passes that shade. While disabled,
+ * one pass clears the output.
+ * @param options.camera the camera that drew `depth`, which `at` also projects through
  * @param options.depth the depth drawn before shading, read at every `record`
  * @param options.normal normals from `ao.normal` drawn with `depth`, read at every `record`
  * @param options.region the part of the depth that holds the picture, read at every `record`
@@ -296,428 +204,232 @@ export function create<D, N = undefined>(
   },
 ): Ao;
 export function create(root: TgpuRoot, options: Options): Ao {
-  return make(root, options, options.camera);
-}
-
-/**
- * Traces occlusion from your own depth and projection functions.
- *
- * @returns occlusion you record every frame and destroy
- */
-export function from(root: TgpuRoot, options: FromOptions): Ao {
-  return make(root, options);
-}
-
-function make(root: TgpuRoot, options: Options | FromOptions, view?: cameras.View): Ao {
-  const custom = 'depthAt' in options ? options : undefined;
-  const depth = 'depth' in options ? options.depth : undefined;
-  const normals = 'normal' in options ? options.normal : undefined;
-  const { temporal = false, slices = 2 } = options;
-  const active = options.region ?? depth?.region;
-  const shared =
-    custom?.shared &&
-    ('inject' in custom.shared
-      ? custom.shared
-      : custom.shared.length
-        ? bindings.share(root, custom.shared)
-        : undefined);
-  const { enabled = () => true } = options;
+  const { slices = 2, temporal = true, enabled = () => true } = options;
   if (![1, 2, 3].includes(slices)) {
     throw new RangeError(`The occlusion takes 1 to 3 slices, got ${slices}.`);
   }
-  const facing = normals !== undefined;
-  const pictures = facing ? facingLayout : traceLayout;
-
-  // The depth as `record` or `output` last took it, which the occlusion follows
-  let current: Depth | undefined;
-  const full: SizeSource = custom?.region ?? {
-    get width() {
-      return current!.props.size[0];
-    },
-    get height() {
-      return current!.props.size[1] ?? 1;
-    },
-  };
-
-  const maps = targets.create(root, full, {
-    raw: { format: 'rg16float', sampled: true },
-    occlusion: { format: 'rg16float', sampled: true },
-  });
+  const spec = { format: 'rg16float', sampled: true } as const;
+  const screen = createScreen(root, options, spec);
+  const { picture, state } = screen;
+  const maps = targets.create(root, screen.size, { raw: spec });
   const settings = root.createUniform(Settings, { ...defaults, ...options.settings });
-  const state = root.createUniform(State);
-  const sequence = temporal
-    ? root.createBuffer(
-        d.arrayOf(d.u32, FRAMES),
-        Array.from({ length: FRAMES }, (_, i) => i),
-      )
-    : undefined;
-  const part = shown.bind(
-    { occlusion: maps.occlusion },
-    'Share the occlusion texture before creating pipelines that read `ao.at`.',
-  );
-  const bilateral = (uv: d.v2f, distance: number) => {
+
+  /** Returns, in y, how much around a place is the surface there, and in x how much of it is open. */
+  const openIn = (seen: { readonly $: d.texture2d<d.F32> }) => (place: d.v3f) => {
     'use gpu';
-    const region = state.$.region;
-    const texel = uv * region - 0.5;
-    const corner = std.floor(texel);
-    const f = texel - corner;
-
-    const last = d.vec2i(region) - 1;
-
-    let sum = d.f32(0);
-    let total = d.f32(0);
-    for (const y of tgpu.unroll([0, 1])) {
-      for (const x of tgpu.unroll([0, 1])) {
-        const near = std.clamp(d.vec2i(corner) + d.vec2i(x, y), d.vec2i(), last);
-        const stored = std.textureLoad(part.$.occlusion, near, 0).xy;
-        const across = (x === 1 ? f.x : 1 - f.x) * (y === 1 ? f.y : 1 - f.y);
-        const weight = across * sameSurface(stored.y, distance);
-        sum += stored.x * weight;
-        total += weight;
-      }
+    let open = d.vec2f();
+    if (!screen.shows(place)) return open;
+    for (const corner of tgpu.unroll(CORNERS)) {
+      const near = screen.clamped(d.vec2i(std.floor(place.xy - 0.5) + corner));
+      const stored = std.textureLoad(seen.$, near, 0).xy;
+      const off = std.abs(stored.y - place.z) / (place.z * SAME);
+      open += d.vec2f(stored.x, 1) * (overlap(place.xy, corner) * std.saturate(2 - off));
     }
-
-    if (total < 1e-4) return d.f32(1);
-    return sum / total;
+    return open;
+  };
+  /** Returns how far from a point surfaces count, in world units. */
+  const reachOf = () => {
+    'use gpu';
+    return std.max(settings.$.radius * REACH, 1e-6);
   };
 
-  const uvAt = (pixel: d.v2i) => {
-    'use gpu';
-    const size = state.$.region;
-    return (std.clamp(d.vec2f(pixel), d.vec2f(), size - 1) + 0.5) / size;
-  };
+  const openNow = openIn(picture.now);
+  const openBefore = openIn(picture.before);
 
-  const depthAt = (pixel: d.v2i) => {
-    'use gpu';
-    if (custom !== undefined) return custom.depthAt(uvAt(pixel));
-    const last = d.vec2i(state.$.region) - 1;
-    return std.textureLoad(pictures.$.depth, std.clamp(pixel, d.vec2i(), last), 0);
-  };
+  const at = tgpu
+    .fn(
+      [d.vec3f],
+      d.f32,
+    )((position) => {
+      'use gpu';
+      const open = openNow(screen.placeOf(cameras.current.$, position));
+      if (open.y < 1e-4) return 1;
+      return open.x / open.y;
+    })
+    .pipe(options.camera.inject());
 
-  const pointAt = (pixel: d.v2i, project: d.v4f, w: d.v2f) => {
+  /**
+   * Returns the cosine from the eye to how high the surface at a pixel rises over the plane at
+   * `here`, or `lowest`, the plane's own, where it hides nothing.
+   */
+  const riseAt = (near: d.v2i, here: d.v3f, up: d.v3f, toEye: d.v3f, lowest: number) => {
     'use gpu';
-    if (custom !== undefined) return custom.viewPosition(uvAt(pixel), depthAt(pixel));
-    const distance = cameras.distanceOf(cameras.current.$, depthAt(pixel));
-    return placed(d.vec2f(pixel) + 0.5, distance, project, w);
-  };
-
-  /** The normal from the neighbour on each axis whose depth is nearer the centre's. */
-  const fromDepth = (pixel: d.v2i, center: d.v3f, project: d.v4f, w: d.v2f) => {
-    'use gpu';
-    const last = d.vec2i(state.$.region) - 1;
-    const left = pointAt(pixel - d.vec2i(1, 0), project, w);
-    const right = pointAt(pixel + d.vec2i(1, 0), project, w);
-    const above = pointAt(pixel - d.vec2i(0, 1), project, w);
-    const below = pointAt(pixel + d.vec2i(0, 1), project, w);
-
-    const rightward =
-      pixel.x === 0 ||
-      (pixel.x < last.x && std.abs(right.z - center.z) < std.abs(center.z - left.z));
-    const downward =
-      pixel.y === 0 ||
-      (pixel.y < last.y && std.abs(below.z - center.z) < std.abs(center.z - above.z));
-    const across = std.select(center - left, right - center, rightward);
-    const down = std.select(center - above, below - center, downward);
-    return std.normalize(std.cross(across, down));
-  };
-
-  const normalAt = (pixel: d.v2i, center: d.v3f, project: d.v4f, w: d.v2f) => {
-    'use gpu';
-    if (custom !== undefined && custom.normalAt !== undefined) return custom.normalAt(uvAt(pixel));
-    if (facing) {
-      const folded = std.textureLoad(facingLayout.$.normal, pixel, 0).xy;
-      if (folded.x < UNWRITTEN / 2) {
-        const world = octDecode(folded);
-        const eye = cameras.current.$;
-        return d.vec3f(
-          std.dot(world, eye.right),
-          std.dot(world, eye.up),
-          std.dot(world, cameras.forwardOf(eye)),
-        );
-      }
-    }
-    return fromDepth(pixel, center, project, w);
+    const kept = screen.clamped(near);
+    const there = screen.depthAt(kept);
+    const rise = screen.pointAt(kept, there) - here;
+    const far = std.length(rise);
+    const seen = std.all(std.eq(near, kept)) && there !== cameras.farDepth();
+    // Rounded to pixels, points of one plane lie a little over and under it
+    if (!seen || std.dot(rise, up) <= far * 2e-3) return lowest;
+    const counts = std.saturate((1 - far / reachOf()) / FALLOFF);
+    return std.mix(lowest, std.dot(rise, toEye) / far, counts);
   };
 
   /**
-   * The cosine of the horizon a sample gives, eased to the lowest one by XeGTAO's falloff, the
-   * reach and one over its falloff range in `falloff`.
+   * Finds how high the surfaces around a pixel rise in a few slices through its line of sight, and
+   * how much of the light from the hemisphere over its surface passes above them.
    */
-  const horizonOf = (
-    sample: d.v2f,
-    center: d.v3f,
-    toEye: d.v3f,
-    low: number,
-    project: d.v4f,
-    w: d.v2f,
-    falloff: d.v2f,
-  ) => {
-    'use gpu';
-    const pixel = d.vec2i(std.floor(sample));
-    const delta = pointAt(pixel, project, w) - center;
-    const length = std.length(delta);
-    // A sample off the region sees nothing, so it leaves the horizon low
-    const bounds = state.$.region;
-    const inside = sample.x >= 0 && sample.y >= 0 && sample.x < bounds.x && sample.y < bounds.y;
-    const weight = std.select(0, std.saturate((falloff.x - length) * falloff.y), inside);
-    return std.mix(low, std.dot(delta / std.max(length, 1e-6), toEye), weight);
-  };
-
-  const trace = tgpu.fragmentFn({
-    in: { position: d.builtin.position },
-    out: d.vec4f,
-  })(({ position }) => {
+  const trace = tgpu.fragmentFn({ in: { position: d.builtin.position }, out: d.vec4f })(({
+    position,
+  }) => {
     'use gpu';
     const pixel = d.vec2i(position.xy);
-    const z = depthAt(pixel);
-    const uv = position.xy / state.$.region;
-    let project = d.vec4f();
-    let w = d.vec2f();
-    let distance = d.f32();
-    let center = d.vec3f();
-    let toEye = d.vec3f();
-    const reach = settings.$.radius * REACH;
-    let spread = d.f32();
-    if (custom !== undefined) {
-      distance = custom.toEye(z, uv);
-      if (distance <= 0) return d.vec4f(1, 0, 0, 0);
-      center = custom.viewPosition(uv, z);
-      toEye = std.normalize(center * -1);
-      spread = custom.radiusPixels(distance, uv, reach);
-    } else {
-      if (cameras.reversed.$ ? z <= 0 : z >= 1) return d.vec4f(1, 0, 0, 0);
-      const eye = cameras.current.$;
-      const lens = cameras.lensOf(eye);
-      w = d.vec2f(
-        (eye.viewProjection * d.vec4f(eye.position, 1)).w,
-        (eye.viewProjection * d.vec4f(cameras.forwardOf(eye), 0)).w,
-      );
-      distance = cameras.distanceOf(eye, z);
-      const scale = d.vec2f(2, -2) / (lens * state.$.region);
-      project = d.vec4f(scale, d.vec2f(-1, 1) / lens);
-      center = placed(position.xy, distance, project, w);
-      toEye = std.select(d.vec3f(0, 0, -1), std.normalize(center * -1), w.y > 0);
-      spread = reach / ((w.x + distance * w.y) * scale.x);
-    }
-    const facingAt = normalAt(pixel, center, project, w);
+    const eye = cameras.current.$;
+    const z = screen.depthAt(pixel);
+    const here = screen.pointAt(pixel, z);
+    const distance = std.dot(here, cameras.forwardOf(eye));
+    if (z === cameras.farDepth() || distance > FURTHEST) return d.vec4f(1, 0, 0, 0);
 
-    const falloff = d.vec2f(reach, 1 / (FALLOFF * reach));
+    const toEye = cameras.towards(eye, eye.position + here);
+    const up = screen.normalAt(pixel, toEye);
+    const facing = std.max(std.dot(up, toEye), 1e-3);
+    const side = std.normalize(std.cross(eye.up, toEye));
+    const top = std.cross(toEye, side);
 
-    if (spread < CLOSEST) return d.vec4f(1, distance, 0, 0);
-    const closest = CLOSEST / spread;
+    // Every row and column of 3 × 3 pixels starts its slices in each third of a turn, and each
+    // pixel takes all nine starts in as many frames
+    const p = d.vec2u(pixel);
+    const frame = temporal ? state.$.frame % FRAMES : d.u32(0);
+    const start = (3 * ((p.x + p.y) % 3) + ((p.x + 2 * p.y) % 3) + 4 * frame) % 9;
+    const turn = (d.f32(start) + std.fract(0.5 + d.f32(frame) * R2[0])) / 9;
+    const jitter = std.fract(d.f32(start) * GOLDEN + d.f32(frame) * R2[1]);
 
-    // Each 3 × 3 block turns its slices through 9 even steps, which the denoise averages. With
-    // `temporal`, every frame turns them all further
-    let spin = d.f32(0.5);
-    if (temporal) {
-      randf.seed(d.f32(state.$.frame));
-      spin = randf.sample();
-      randf.seed3(d.vec3f(position.xy, d.f32(state.$.frame)));
-    } else randf.seed2(position.xy);
-    const block = d.vec2u(position.xy) % 3;
-    const turn = (d.f32(block.x + block.y * 3) + spin) / 9;
-    const jitter = randf.sample();
-
-    // Fade out for small screen radii, as XeGTAO does
-    let visibility = std.saturate((10 - spread) / 100) * 0.5;
+    const clip = eye.viewProjection * d.vec4f(eye.position + here, 1);
+    const scale = (d.vec2f(0.5, -0.5) * state.$.region * reachOf()) / clip.w;
+    let open = d.f32(0);
+    let most = d.f32(0);
     for (const slice of tgpu.unroll(std.range(slices))) {
-      const phi = ((slice + turn) / slices) * Math.PI;
-      const direction = d.vec3f(std.cos(phi), std.sin(phi), 0);
-      const omega = d.vec2f(direction.x, -direction.y) * spread;
+      const angle = ((slice + turn) / slices) * Math.PI;
+      const across = side * std.cos(angle) + top * std.sin(angle);
+      // Where the point goes in the picture, in pixels, as it moves by the reach along the slice
+      const moved = eye.viewProjection * d.vec4f(across, 0);
+      const step = (moved.xy - (clip.xy / clip.w) * moved.w) * scale;
+      const length = std.length(step);
+      const way = step / length;
 
-      const ortho = direction - toEye * std.dot(direction, toEye);
-      const axis = std.normalize(std.cross(ortho, toEye));
-      const projected = facingAt - axis * std.dot(facingAt, axis);
-      const projectedLength = std.length(projected);
-      const cosNormal = std.saturate(std.dot(projected, toEye) / std.max(projectedLength, 1e-6));
-      const n = std.sign(std.dot(ortho, projected)) * std.acos(cosNormal);
-
-      const low0 = std.cos(n + HALF_PI);
-      const low1 = std.cos(n - HALF_PI);
-      let horizon0 = d.f32(low0);
-      let horizon1 = d.f32(low1);
-      for (const step of tgpu.unroll(std.range(STEPS))) {
-        // Offset each step along the golden-ratio sequence, as XeGTAO does
-        const shift = std.fract(jitter + (slice + step * STEPS) * 0.6180339887498949);
-        const s = ((step + shift) / STEPS) * ((step + shift) / STEPS) + closest;
-        const offset = std.round(omega * s);
-        const ahead = position.xy + offset;
-        const behind = position.xy - offset;
-        horizon0 = std.max(horizon0, horizonOf(ahead, center, toEye, low0, project, w, falloff));
-        horizon1 = std.max(horizon1, horizonOf(behind, center, toEye, low1, project, w, falloff));
+      const slant = std.dot(up, across);
+      const lean = std.atan2(slant, facing);
+      most += facing + slant * lean;
+      for (const sign of tgpu.unroll([1, -1])) {
+        // The surface's own plane hides what is under it
+        const lowest = -sign * std.sin(lean);
+        let horizon = d.f32(lowest);
+        for (const k of tgpu.unroll(std.range(STEPS))) {
+          const s = (k + std.fract(jitter + (slice + k * STEPS) * GOLDEN)) / STEPS;
+          const away = d.vec2i(std.round(way * (length * s * s + CLOSEST)));
+          horizon = std.max(horizon, riseAt(pixel + away * sign, here, up, toEye, lowest));
+        }
+        // The integral of the light between the eye and the horizon, by the cosine to the normal
+        const sine = std.sqrt(std.saturate(1 - horizon * horizon));
+        const arc = std.acos(std.clamp(horizon, -1, 1)) - sine * horizon;
+        open += 0.5 * (facing * sine * sine + sign * slant * arc);
       }
-
-      const h0 = n + std.max(-std.acos(horizon1) - n, -HALF_PI);
-      const h1 = n + std.min(std.acos(horizon0) - n, HALF_PI);
-      const arc0 = (cosNormal + 2 * h0 * std.sin(n) - std.cos(2 * h0 - n)) / 4;
-      const arc1 = (cosNormal + 2 * h1 * std.sin(n) - std.cos(2 * h1 - n)) / 4;
-      // XeGTAO eases the projected length towards 1 against darkening on steep slopes
-      visibility += std.mix(projectedLength, 1, 0.05) * (arc0 + arc1);
     }
-
-    return d.vec4f(visibility / slices, distance, 0, 0);
+    return d.vec4f(open / most, distance, 0, 0);
   });
 
-  const denoise = tgpu.fragmentFn({
-    in: { position: d.builtin.position },
-    out: d.vec4f,
-  })(({ position }) => {
+  const denoise = tgpu.fragmentFn({ in: { position: d.builtin.position }, out: d.vec4f })(({
+    position,
+  }) => {
     'use gpu';
     const pixel = d.vec2i(position.xy);
-    const last = d.vec2i(state.$.region) - 1;
-    const middle = std.textureLoad(denoiseLayout.$.raw, pixel, 0).xy;
+    const middle = std.textureLoad(maps.raw.$, pixel, 0).xy;
+    if (middle.y === 0) return d.vec4f(1, 0, 0, 0);
 
-    let sum = d.f32(0);
-    let total = d.f32(0);
-    for (const y of tgpu.unroll([-1, 0, 1])) {
-      for (const x of tgpu.unroll([-1, 0, 1])) {
-        const near = std.clamp(pixel + d.vec2i(x, y), d.vec2i(), last);
-        const stored =
-          x === 0 && y === 0 ? d.vec2f(middle) : std.textureLoad(denoiseLayout.$.raw, near, 0).xy;
-        const weight = sameSurface(stored.y, middle.y);
-        sum += stored.x * weight;
-        total += weight;
+    let sum = d.f32(middle.x);
+    let total = d.f32(1);
+    let low = d.f32(middle.x);
+    let high = d.f32(middle.x);
+    for (const step of tgpu.unroll(PAIRS)) {
+      const a = std.textureLoad(maps.raw.$, screen.clamped(pixel + step), 0).xy;
+      const b = std.textureLoad(maps.raw.$, screen.clamped(pixel - step), 0).xy;
+      const opens = d.vec2f(a.x, b.x);
+      // On a slope, one is as much nearer as the other is further
+      const apart = std.abs(d.vec2f(a.y, b.y) - middle.y) / middle.y;
+      const bend = std.abs(a.y + b.y - 2 * middle.y) / middle.y;
+      const sloped = std.max(apart.x, apart.y) < STEEP;
+      const off = std.select(apart, std.min(apart, d.vec2f(bend)), sloped);
+      const weights = std.saturate(2 - off / BLUR_SAME);
+      sum += std.dot(opens, weights);
+      total += weights.x + weights.y;
+      const alike = std.gt(weights, d.vec2f(0.25));
+      const seen = std.select(d.vec2f(middle.x), opens, alike);
+      low = std.min(low, std.min(seen.x, seen.y));
+      high = std.max(high, std.max(seen.x, seen.y));
+    }
+
+    const power = settings.$.power;
+    let open = std.pow(sum / total, power);
+    if (temporal && state.$.settled === 1) {
+      const eye = cameras.current.$;
+      const world = eye.position + cameras.fromEyeAt(eye, screen.ndcOf(pixel), middle.y);
+      const before = openBefore(screen.placeOf(cameras.previous.$, world));
+      if (before.y > 0.05) {
+        const kept = std.clamp(before.x / before.y, std.pow(low, power), std.pow(high, power));
+        open = std.mix(kept, open, BLEND);
       }
     }
-
-    const open = std.pow(std.saturate(sum / total), settings.$.power);
-    return d.vec4f(std.max(open, 0.03), middle.y, 0, 0);
+    return d.vec4f(std.max(open, DARKEST), middle.y, 0, 0);
   });
 
-  const configured = view ? root.pipe(view.inject()) : shared ? root.pipe(shared.inject()) : root;
-  const traced = configured.createRenderPipeline({
-    vertex: common.fullScreenTriangle,
-    fragment: trace,
-    targets: { format: 'rg16float' },
-  });
-  const denoised = root.createRenderPipeline({
-    vertex: common.fullScreenTriangle,
-    fragment: denoise,
-    targets: { format: 'rg16float' },
-  });
-
-  // Keep each bind group on its pipeline so recording only sets the pipeline on the pass
-  const tracing = memo((deep: Depth, faced: Normal | undefined) => {
-    const sampled = deep.createView(d.textureDepth2d());
-    const group = faced
-      ? root.createBindGroup(facingLayout, { depth: sampled, normal: faced })
-      : root.createBindGroup(traceLayout, { depth: sampled });
-    return traced.with(group);
-  });
-  const denoising = memo((raw: TgpuTexture & SampledFlag) =>
-    denoised.with(root.createBindGroup(denoiseLayout, { raw })),
+  const passOf = (name: string, parts: readonly bindings.Shareable[], fragment: typeof trace) =>
+    screen.pass(parts, (cfg) =>
+      cfg
+        .createRenderPipeline({
+          vertex: common.fullScreenTriangle,
+          fragment,
+          targets: { format: spec.format },
+        })
+        .$name(name),
+    );
+  const tracing = passOf('ao trace', screen.seen, trace);
+  const denoising = passOf(
+    'ao denoise',
+    [maps.raw, ...(temporal ? [picture.before] : [])],
+    denoise,
   );
-  const into = passInto(OPEN);
+  const into = passInto([1, 0, 0, 0]);
 
-  const written = { width: 0, height: 0 };
-  const measure = () => {
-    const width = Math.max(1, Math.min(full.width, active?.width ?? full.width));
-    const height = Math.max(1, Math.min(full.height, active?.height ?? full.height));
-    if (width === written.width && height === written.height) return;
-    state.patch({ region: d.vec2f(width, height) });
-    written.width = width;
-    written.height = height;
-  };
-
-  // Whether a disabled occlusion cleared its output, which a resize replaces
-  let cleared = false;
-  let index = 0;
-  let previousIndex = 0;
-  let previousClear = false;
-  const settle = (outcome: Outcome) => {
-    if (outcome === 'discarded') {
-      index = previousIndex;
-      cleared = previousClear;
-    }
-  };
-  const follow = () => {
-    current = depth?.output;
-    if (!maps.fit()) return;
-    cleared = false;
-  };
-
+  const open = clearOnce([1, 0, 0, 0]);
+  const inject: Inject = (cfg) => cfg.with(occlusion, at);
   const destroy = () => {
     maps.destroy();
-    sequence?.destroy();
+    picture.destroy();
   };
 
-  const occluded: Ao = {
+  return {
     settings,
 
     get output() {
-      follow();
-      return maps.occlusion.output;
+      return picture.now.output;
     },
 
-    region: {
-      get width() {
-        return written.width;
-      },
+    region: screen.region,
+    part: picture.now.part,
+    at,
+    inject: () => inject,
 
-      get height() {
-        return written.height;
-      },
-    },
+    initAsync: (compile = pipelines.compile) => compile([tracing.pipeline, denoising.pipeline]),
 
-    part,
-
-    sampleAt: bilateral,
-    inject: () => (cfg) => cfg.with(visibilityAt, bilateral),
-
-    initAsync: (compile = pipelines.compile) => compile([traced, denoised]),
+    reset: () => picture.reset(),
 
     record(target, timing) {
-      follow();
-      const off = !enabled();
-      if (off && cleared && !timing?.timestampWrites) return;
       const encoder = encoderOf(target);
-      if (sequence || off !== cleared) {
-        previousIndex = index;
-        previousClear = cleared;
-        onSettle(target, settle);
-      }
-      if (off) {
-        if (!cleared) {
-          encoder.beginRenderPass(into(maps.occlusion.view)).end();
-        }
-        cleared = true;
-        if (timing?.timestampWrites) profiler.untimedFrame(encoder, timing.timestampWrites);
+      const writes = timing?.timestampWrites;
+      if (!enabled()) {
+        picture.reset();
+        open.clear(target, picture.now.output, picture.now.view);
+        if (writes) profiler.untimedFrame(encoder, writes);
         return;
       }
-      cleared = false;
-      measure();
-      const { opening, closing } = profiler.split(timing?.timestampWrites);
-      const below = written.width < full.width || written.height < full.height;
-
-      const tracePass = encoder.beginRenderPass(into(maps.raw.view, opening));
-      if (below) tracePass.setViewport(0, 0, written.width, written.height, 0, 1);
-      shared?.bind(tracePass);
-      tracePass.setPipeline(current ? tracing(current, normals?.output) : traced);
-      tracePass.draw(3);
-      tracePass.end();
-
-      const denoisePass = encoder.beginRenderPass(into(maps.occlusion.view, closing));
-      if (below) denoisePass.setViewport(0, 0, written.width, written.height, 0, 1);
-      denoisePass.setPipeline(denoising(maps.raw.output));
-      denoisePass.draw(3);
-      denoisePass.end();
-
-      if (!sequence) return;
-      // Copy the next frame index through the encoder to avoid a CPU write each frame
-      index = (index + 1) % FRAMES;
-      root
-        .unwrap(encoder)
-        .copyBufferToBuffer(
-          root.unwrap(sequence),
-          index * d.sizeOf(d.u32),
-          root.unwrap(state.buffer),
-          FRAME_OFFSET,
-          d.sizeOf(d.u32),
-        );
+      open.forget();
+      screen.turn();
+      const { opening, closing } = profiler.split(writes);
+      tracing.record(encoder, into(maps.raw.view, opening));
+      denoising.record(encoder, into(picture.now.view, closing));
     },
 
     destroy,
     [Symbol.dispose]: destroy,
   };
-  return occluded;
 }

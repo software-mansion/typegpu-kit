@@ -69,14 +69,18 @@ export const Tree = instances.define('Tree', {
     const height = tree.position.y + vertex.position.y * tree.scale.y;
     const gust = std.clamp(perlin2d.sample(tree.position.xz * GUST - WIND.xz * drift.$), -1, 1);
     const bend = WIND * (SWAY * height * height * (1 + gust));
-    return vertex.position + bend / tree.scale;
+    const bent = meshes.Vertex(vertex);
+    bent.position += bend / tree.scale;
+    return bent;
   },
 
   // The sphere top bounds every vertex height and therefore the maximum bend
-  bounds: (_tree, base) => {
+  bounds: (tree, base) => {
     'use gpu';
-    const top = base.center.y + base.radius;
-    return instances.Sphere({ center: base.center, radius: base.radius + 2 * SWAY * top * top });
+    const scale = tree.scale.y;
+    const top = tree.position.y + (base.center.y + base.radius) * scale;
+    const bend = (2 * SWAY * top * top) / scale;
+    return instances.Sphere({ center: base.center, radius: base.radius + bend });
   },
 
   material: (pixel, base) => {

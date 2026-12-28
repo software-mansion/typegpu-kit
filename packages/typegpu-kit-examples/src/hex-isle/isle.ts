@@ -1,5 +1,6 @@
 import { srgbToLinear } from '@typegpu/color';
 import { instances, meshPool, shading, type lighting } from '@typegpu/kit';
+import { meshes } from '@typegpu/kit/geometry';
 import { d, std, tgpu, type TgpuRoot, type TgpuUniform } from 'typegpu';
 import { layout, LOOP, MODELS, type ModelName } from './island.ts';
 
@@ -51,13 +52,15 @@ const Piece = instances.define('Piece', {
     const c = std.cos(angle);
     const s = std.sin(angle);
     const at = vertex.position;
-    const spun = d.vec3f(at.x * c - at.y * s, at.x * s + at.y * c, at.z);
-    if (piece.drift === 0) return spun;
+    const moved = meshes.Vertex(vertex);
+    moved.position = d.vec3f(at.x * c - at.y * s, at.x * s + at.y * c, at.z);
+    if (piece.drift === 0) return moved;
 
     // Divide world displacement by cloud scale because deformation uses unrotated local
     // coordinates
     const travelled = std.fract((piece.position.x + clock.$ * piece.drift) / LOOP + 0.5) - 0.5;
-    return spun + d.vec3f((travelled * LOOP - piece.position.x) / piece.scale.x, 0, 0);
+    moved.position.x += (travelled * LOOP - piece.position.x) / piece.scale.x;
+    return moved;
   },
 
   material: (pixel, base) => {
@@ -92,13 +95,12 @@ export function createIsle(
   time: TgpuUniform<d.F32>,
   data: Readonly<Record<ModelName, meshPool.ModelData>>,
 ) {
-  const pool = meshPool.create(root, meshPool.roomFor(MODELS.map((name) => data[name])));
+  const pool = meshPool.create(root);
   const models = new Map(MODELS.map((name) => [name, pool.add(data[name])]));
   const modelOf = (name: ModelName) => models.get(name)!;
 
   const island = layout();
-  const rows = island.pieces.reduce((sum, piece) => sum + modelOf(piece.model).meshes.length, 0);
-  const pieces = instances.create(root, pool, { kind: Piece, capacity: rows });
+  const pieces = instances.create(root, pool, { kind: Piece, capacity: island.pieces.length });
 
   for (const piece of island.pieces) {
     const { position, yaw, scale = 1, spin = 0, drift = 0, glow = 0 } = piece;
@@ -119,7 +121,6 @@ export function createIsle(
   let lit = 0;
 
   return {
-    pieces,
     /** Settles when all model textures reach the GPU. */
     ready: Promise.all([...models.values()].map((model) => model.ready)),
 
@@ -132,11 +133,5 @@ export function createIsle(
     },
 
     renderer,
-
-    destroy() {
-      for (const house of houses) lights.remove(house);
-      pieces.destroy();
-      pool.destroy();
-    },
   };
 }

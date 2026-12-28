@@ -354,15 +354,6 @@ export function createJumpFlood(
     /** Maximum flood-dispatch count. */
     passes: steps.length,
 
-    initAsync: () =>
-      pipelines.compile([
-        clearPipeline,
-        placePipeline,
-        flooding.pipeline,
-        neighboursPipeline,
-        drawPipeline,
-      ]),
-
     /** Places seeds, records the first `passes` flood dispatches and finds touching regions. */
     flood(pass: TgpuComputePass, passes = steps.length) {
       pass.setPipeline(clearPipeline);
@@ -408,12 +399,6 @@ export function createJumpFlood(
 
       pass.setPipeline(drawPipeline);
       pass.draw(3);
-    },
-
-    destroy() {
-      cells.destroy();
-      seeds.destroy();
-      touching.destroy();
     },
   };
 }

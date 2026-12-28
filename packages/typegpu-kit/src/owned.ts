@@ -38,6 +38,17 @@ export interface Place<T> {
   readonly runtime: string | undefined;
 }
 
+type Optional<T> = {
+  [K in keyof T as undefined extends T[K] ? K : never]?: Exclude<T[K], undefined>;
+};
+
+/** The fields that hold a value, to spread into options under `exactOptionalPropertyTypes`. */
+export function defined<T extends object>(fields: T): Optional<T> {
+  return Object.fromEntries(
+    Object.entries(fields).filter(([, value]) => value !== undefined),
+  ) as Optional<T>;
+}
+
 /** Creates a holder for a value whose creation has not finished. */
 export function emptyHolder<T>(): Holder<T> {
   return { phase: { state: 'pending', waiting: [] } };

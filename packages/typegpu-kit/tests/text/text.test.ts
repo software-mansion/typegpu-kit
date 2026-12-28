@@ -18,7 +18,6 @@ function setup() {
   const view = cameras.orbit(root, { size, target: [0, 0, 0], distance: 5 });
   const sans = text.font(root, inter);
   const screen = targets.create(root, size, { color: { format: 'rgba8unorm' } });
-  screen.fit();
   const into = passes.create(root, { color: screen.color });
   const labels = text.create(root, sans, {
     camera: view,
@@ -26,13 +25,11 @@ function setup() {
     length: 8,
     place: text.screen,
   });
-  const drawn = into.add(labels.drawing);
+  into.add(labels.drawing);
 
   const frame = () => {
     const encoder = root.createCommandEncoder();
-    const pass = into.begin(encoder);
-    drawn.draw(pass);
-    pass.end();
+    into.record(encoder, { drawings: [labels.drawing] });
     encoder.submit();
   };
 
@@ -174,7 +171,7 @@ describe('text', () => {
     });
     await warmed(into, swelled);
     expect(recording.log.shaders.at(-1)).toMatch(
-      /Placed\(label, k, \(\*quad\)\.pen, \(\*quad\)\.em\)/,
+      /Placed\(label, k, \(\*slot\)\.pen, \(\*slot\)\.em\)/,
     );
   });
 });

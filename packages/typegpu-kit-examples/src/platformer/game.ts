@@ -72,7 +72,7 @@ export function createPlatformer(
     },
 
     /**
-     * Steps the hero, critters and effects. Record after table flushes and before effect
+     * Steps the hero, critters and effects. Record before effect
      * spawning so dust and sparkles appear in the same frame.
      */
     update(frame: Frame, pass: TgpuComputePass) {

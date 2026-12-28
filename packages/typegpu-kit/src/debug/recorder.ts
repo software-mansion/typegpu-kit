@@ -1,4 +1,4 @@
-import type { GpuCommand, InstrumentHooks } from './instrument.ts';
+import type { GpuCommand, InstrumentHooks } from './commands.ts';
 import type { GpuResource } from './metadata.ts';
 
 export type Processor = 'gpu' | 'cpu';
@@ -20,6 +20,7 @@ export const detailLabels: Record<Detail, string> = {
   dispatch: 'Per dispatch',
 };
 
+/** Holds the time of one part of a frame, such as a pass, a group or a pipeline's dispatches. */
 export interface Segment {
   name: string;
   ms: number;
@@ -350,8 +351,8 @@ export function captureText({ frame, timings, commands }: FrameCapture): string 
   return [`frame ${frame} · timings ${timings}`, ...lines].join('\n');
 }
 
-function captureOf(frame: number, record: FrameRecord | undefined, late: boolean): FrameCapture {
-  const commands = record?.commands ?? [];
+/** Describes a frame's commands, with the times of those timed and what each one waited for. */
+export function captureOf(frame: number, commands: GpuCommand[], timings: Timings): FrameCapture {
   const lastWriter = new Map<GpuResource, number>();
   const timed = commands.filter(isTimed);
   const own = ownTimes(timed);
@@ -359,14 +360,6 @@ function captureOf(frame: number, record: FrameRecord | undefined, late: boolean
   const origin = timed.reduce((min, { start }) => earlier(min, start), timed[0]?.start ?? 0n);
   const sinceOrigin = (time: bigint | undefined) =>
     time === undefined ? undefined : Number(time - origin) / 1e6;
-
-  const timings: Timings = record?.dropped
-    ? 'dropped'
-    : late
-      ? 'late'
-      : commands.some((command) => command.timestamps === 'written')
-        ? 'complete'
-        : 'none';
 
   return {
     frame,
@@ -397,15 +390,17 @@ function captureOf(frame: number, record: FrameRecord | undefined, late: boolean
 }
 
 /** Use one trace origin so captures taken at different times line up. */
-function chromeTrace(commands: GpuCommand[], origin: bigint) {
-  const timed = commands.filter(isTimed);
+function chromeTrace(history: Map<number, FrameRecord>, origin: bigint) {
+  const timed = [...history].flatMap(([frame, { commands }]) =>
+    commands.filter(isTimed).map((command) => ({ frame, command })),
+  );
 
   return {
     traceEvents: [
       { name: 'process_name', ph: 'M', pid: 1, args: { name: 'GPU' } },
       { name: 'thread_name', ph: 'M', pid: 1, tid: 1, args: { name: 'compute' } },
       { name: 'thread_name', ph: 'M', pid: 1, tid: 2, args: { name: 'render' } },
-      ...timed.map((command) => ({
+      ...timed.map(({ frame, command }) => ({
         name: displayName(command),
         cat: command.kind,
         ph: 'X',
@@ -413,7 +408,7 @@ function chromeTrace(commands: GpuCommand[], origin: bigint) {
         tid: command.kind === 'compute' ? 1 : 2,
         ts: Number(command.start - origin) / 1000,
         dur: Number(command.end - command.start) / 1000,
-        args: { frame: command.frame, calls: command.calls, pipelines: command.pipelines },
+        args: { frame, calls: command.calls, pipelines: command.pipelines },
       })),
     ],
   };
@@ -428,6 +423,8 @@ function chromeTrace(commands: GpuCommand[], origin: bigint) {
 export function createRecorder(): Recorder {
   const frameTimes: number[] = [];
   const history = new Map<number, FrameRecord>();
+  // Recorders sharing an instrumentation number the frames of its commands apart
+  const frameOf = new WeakMap<GpuCommand, number>();
   const timeline: Bar[] = [];
   let frame = 0;
   let detail: Detail = 'dispatch';
@@ -471,7 +468,12 @@ export function createRecorder(): Recorder {
     if (pending.kind === 'awaiting') clearTimeout(pending.timeout);
     const { frame: captured, resolve } = pending;
     pending = undefined;
-    resolve(captureOf(captured, record, waiting));
+    const commands = record?.commands ?? [];
+    const written = commands.some((command) => command.timestamps === 'written');
+    const timings = written ? 'complete' : 'none';
+    resolve(
+      captureOf(captured, commands, record?.dropped ? 'dropped' : waiting ? 'late' : timings),
+    );
   }
 
   function addTime(record: FrameRecord, processor: Processor, name: string, ms: number, calls = 1) {
@@ -499,7 +501,8 @@ export function createRecorder(): Recorder {
     const timed = record.commands.filter(isTimed);
     const own = ownTimes(timed);
     const keys = passKeys(record.commands);
-    if (record.split) {
+    // Another recorder's capture can split the frame too
+    if (record.split || record.commands.some(({ split }) => split)) {
       breakdown.learn(timed, own, keys);
       return;
     }
@@ -586,9 +589,9 @@ export function createRecorder(): Recorder {
     submitted(commands) {
       const record = history.get(frame);
       for (const command of commands) {
-        command.frame = frame;
         if (!record) continue;
 
+        frameOf.set(command, frame);
         record.commands.push(command);
         if (command.timestamps === 'written') record.awaiting++;
         if (command.timestamps === 'dropped') record.dropped = true;
@@ -599,7 +602,7 @@ export function createRecorder(): Recorder {
       for (const command of commands) {
         if (command.start !== undefined) origin ??= command.start;
 
-        const record = history.get(command.frame);
+        const record = history.get(frameOf.get(command)!);
         if (!record || command.timestamps !== 'written') continue;
 
         record.awaiting--;
@@ -643,16 +646,12 @@ export function createRecorder(): Recorder {
       for (const record of history.values()) {
         if (record.time < since) continue;
         for (const command of record.commands) {
-          if (command.timestamps === 'own') untimed.add(displayName(command));
+          if (command.timestamps === 'own' && !command.split) untimed.add(displayName(command));
         }
       }
       return summarize(timeline, this.fps(), untimed);
     },
 
-    trace: () =>
-      chromeTrace(
-        [...history.values()].flatMap((record) => record.commands),
-        origin ?? 0n,
-      ),
+    trace: () => chromeTrace(history, origin ?? 0n),
   };
 }

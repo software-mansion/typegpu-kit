@@ -148,7 +148,8 @@ async function compile(
   );
 
   try {
-    execFileSync(path.join(repo, 'node_modules/.bin/tsc'), ['-p', config], { stdio: 'inherit' });
+    const tsc = path.join(repo, 'node_modules/typescript/bin/tsc');
+    execFileSync(process.execPath, [tsc, '-p', config], { stdio: 'inherit' });
   } finally {
     await rm(config);
   }

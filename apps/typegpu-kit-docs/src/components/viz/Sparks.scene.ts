@@ -1,5 +1,13 @@
-import { cameras, clock, passes, type Frame, type Surface, particles } from '@typegpu/kit';
-import { d, type TgpuRoot } from 'typegpu';
+import {
+  cameras,
+  clock,
+  passes,
+  particles,
+  type Frame,
+  type Scope,
+  type Surface,
+} from '@typegpu/kit';
+import { d } from 'typegpu';
 import { flatPoint } from './stage.ts';
 
 /** World units from the bottom of the view to the top. */
@@ -31,7 +39,7 @@ export interface Options {
  * Sparks for the particles page: one system on a flat camera, drawn straight into the surface.
  * Counts what it queues the way `burst` trims, so the page can show where the ring's head is.
  */
-export async function createScene(root: TgpuRoot, surface: Surface, options: Options = {}) {
+export async function createScene(root: Scope, surface: Surface, options: Options = {}) {
   const { capacity = CAPACITY } = options;
   const view = cameras.flat(root, { size: surface, height: HEIGHT });
   const sim = clock.fixedStep({ step: 1 / 60, maxSteps: 4 });
@@ -42,18 +50,17 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
   const sparks = particles.create(root, {
     capacity,
     step: sim.step,
-    dimensions: 2,
     blend: 'add',
     bursts: 128,
     settings: values(),
   });
-  const drawn = canvas.add(sparks.drawing);
+  canvas.add(sparks.drawing);
   const writeForces = () => sparks.settings.write(values());
 
   const stats = { born: 0, queued: 0 };
   let pick = 0;
   let clearing = false;
-  await canvas.initAsync();
+  await root.compile();
 
   const burst = (x: number, y: number, count: number, scatter = 4.5) => {
     const color = COLORS[pick++ % COLORS.length];
@@ -61,7 +68,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
       count,
       position: [x, y, 0],
       velocity: [0, 2.5, 0],
-      scatter,
+      scatter: [scatter, scatter, 0],
       color,
       size: 0.3,
       life: 1.4,
@@ -117,16 +124,12 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
       sparks.compact(compute, sim.ahead);
       compute.end();
 
-      canvas.record(frame, drawn);
+      canvas.record(frame);
     },
 
     /** Ends every particle in the next frame's encoder. */
     clear() {
       clearing = true;
-    },
-
-    destroy() {
-      sparks.destroy();
     },
   };
 }

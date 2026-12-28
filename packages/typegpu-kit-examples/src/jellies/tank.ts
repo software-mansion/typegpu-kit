@@ -1,4 +1,4 @@
-import { cameras, environment } from '@typegpu/kit';
+import { cameras, skies } from '@typegpu/kit';
 import { perlin3d } from '@typegpu/noise';
 import { d, std, tgpu } from 'typegpu';
 import {
@@ -67,4 +67,4 @@ const waterFrom = (direction: d.v3f) => {
 };
 
 /** The water behind the jellies, which blend over it. */
-export const water = environment.background(waterFrom, { label: 'water' });
+export const water = skies.background(waterFrom, { label: 'water' });

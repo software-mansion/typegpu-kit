@@ -22,6 +22,5 @@ export function createGround(root: TgpuRoot, pool: meshPool.MeshPool, options: {
   const { size } = options;
   const plain = instances.create(root, pool, { kind: Moss, capacity: 1 });
   plain.add(pool.add(meshes.plane({ width: size, depth: size })));
-  plain.flush();
   return plain;
 }

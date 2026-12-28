@@ -1,5 +1,13 @@
-import { clock, lighting, meshPool, particles, tone, type Frame, type Surface } from '@typegpu/kit';
-import { type TgpuRoot } from 'typegpu';
+import {
+  clock,
+  lighting,
+  meshPool,
+  particles,
+  tone,
+  type Frame,
+  type Scope,
+  type Surface,
+} from '@typegpu/kit';
 import { createDominoes, LAYOUTS } from 'typegpu-kit-examples/dominoes/dominoes.ts';
 import { createFloor } from 'typegpu-kit-examples/dominoes/floor.ts';
 import { LIGHT, ROOM, SHADOW, sunAt, VIEWS } from 'typegpu-kit-examples/dominoes/scene.ts';
@@ -19,7 +27,7 @@ const CLOSE = { target: [30, 2.4, 116], distance: 15, yaw: -0.6, pitch: 0.28 } a
 /** Seconds before the push, after the figure starts or the run stands up again. */
 const WAIT = 0.6;
 
-export async function createScene(root: TgpuRoot, surface: Surface, options: Options = {}) {
+export async function createScene(root: Scope, surface: Surface, options: Options = {}) {
   const { stage = 'run' } = options;
   const shadowed = stage === 'shadow' || stage === 'falling';
   const falling = stage === 'falling';
@@ -39,11 +47,11 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
     clear: [...ROOM, 1],
     finish: { tone: tone.aces, settings: { exposure: 0.85, vignette: 0.45 } },
   });
-  const { view, screen, final } = lit;
+  const { view } = lit;
   const light = lighting.create(root, { settings: LIGHT, ...(shadowed ? { shadow: SHADOW } : {}) });
   const scene = lit.lit(light);
 
-  const pool = meshPool.create(root, { capacity: 2 });
+  const pool = meshPool.create(root);
   const floor = createFloor(root, pool);
   const share = stage === 'one' ? 1 / LAYOUTS.run.length : 1;
   const dominoes =
@@ -54,19 +62,14 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
   const topple =
     dominoes && dust ? createTopple(root, { view, surface, dominoes, dust }) : undefined;
 
-  const drawn = [
-    scene.add(floor.renderer()),
-    ...(dominoes ? [scene.add(dominoes.set.renderer())] : []),
-  ];
-  const casters = dominoes && light.shadow ? [light.shadow.add(dominoes.set.renderer())] : [];
+  scene.add(floor.renderer());
+  if (dominoes) {
+    const standing = dominoes.set.renderer();
+    scene.add(standing);
+    light.shadow?.add(standing);
+  }
 
-  await Promise.all([
-    scene.initAsync(),
-    light.shadow?.initAsync(),
-    final.initAsync(),
-    topple?.initAsync(),
-    dust && dust.initAsync(),
-  ]);
+  await root.compile();
 
   /** Seconds until the push at the first domino, or -1 once it was pushed. */
   let untilPush = WAIT;
@@ -76,7 +79,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
     view,
 
     /** The dominoes standing, and the draws the scene pass records for them and the floor. */
-    counts: { dominoes: dominoes?.set.count ?? 0, draws: drawn.length },
+    counts: { dominoes: dominoes?.set.count ?? 0, draws: dominoes ? 2 : 1 },
 
     /** Puts the sun `degrees` above the floor. */
     sun(degrees: number) {
@@ -92,7 +95,6 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
 
     frame(frame: Frame) {
       view.update(frame.dt);
-      screen.fit();
 
       if (topple && dominoes) {
         if (untilPush >= 0) {
@@ -106,19 +108,9 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Opt
         compute.end();
       }
 
-      light.shadow?.record(frame, casters);
-      scene.record(frame, drawn);
+      light.shadow?.record(frame);
+      scene.record(frame);
       lit.present(frame);
-    },
-
-    destroy() {
-      topple?.destroy();
-      if (dust) dust.destroy();
-      dominoes?.set.destroy();
-      floor.destroy();
-      pool.destroy();
-      light.destroy();
-      lit.destroy();
     },
   };
 }

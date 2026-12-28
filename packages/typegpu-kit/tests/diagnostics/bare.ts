@@ -7,7 +7,7 @@ declare const pool: meshPool.MeshPool;
 // A parameter typed by a bare name takes every instance
 declare function fit(screen: targets.Targets): void;
 declare function flush(set: instances.Instances): void;
-declare function warm(description: passes.Description): void;
+declare function warm(pass: passes.Pass): void;
 declare function step(system: particles.System): void;
 
 const screen = targets.create(

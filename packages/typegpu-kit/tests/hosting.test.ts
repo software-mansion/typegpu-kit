@@ -151,21 +151,16 @@ describe('stage', () => {
   it('runs the scene with page code after each frame, and destroys it but not the root or the surface', async () => {
     const { root, log, surface, order, createScene, schedule, step, waiting } = staging();
 
-    const staged = await stage(
-      root,
-      surface,
-      createScene,
-      { name: 'reef' },
-      {
-        schedule,
-        onError: (error) => {
-          throw error;
-        },
-        onFrame: (held, frame) => {
-          order.push(`page ${held.scene === staged.scene} ${frame.index}`);
-        },
+    const staged = await stage(root, surface, createScene, {
+      options: { name: 'reef' },
+      schedule,
+      onError: (error) => {
+        throw error;
       },
-    );
+      onFrame: (held, frame) => {
+        order.push(`page ${held.scene === staged.scene} ${frame.index}`);
+      },
+    });
     step(0);
     step(16);
     expect(order).toEqual(['frame reef', 'page true 0', 'frame reef', 'page true 1']);
@@ -196,7 +191,6 @@ describe('stage', () => {
           destroy,
           ...(source === 'ready' ? { ready: Promise.reject(new Error(source)) } : {}),
         }),
-        undefined,
         {
           schedule,
           watch: device,
@@ -221,7 +215,11 @@ describe('stage', () => {
   it('reports nothing once destroyed, such as an error scope that resolves late', async () => {
     const { root, surface, createScene, schedule } = staging();
     const onError = vi.fn();
-    const staged = await stage(root, surface, createScene, { name: 'reef' }, { schedule, onError });
+    const staged = await stage(root, surface, createScene, {
+      options: { name: 'reef' },
+      schedule,
+      onError,
+    });
 
     staged.destroy();
     staged.fail(new Error('late'));
@@ -240,7 +238,7 @@ describe('stage', () => {
     }
     const onError = vi.fn();
 
-    const staged = await stage(root, surface, () => new Counter(), undefined, {
+    const staged = await stage(root, surface, () => new Counter(), {
       schedule,
       onError,
     });
@@ -254,7 +252,7 @@ describe('stage', () => {
     const { root, log, surface, schedule, step } = staging();
     const onError = vi.fn();
     const onFrame = vi.fn();
-    await stage(root, surface, () => ({ async frame() {}, destroy() {} }), undefined, {
+    await stage(root, surface, () => ({ async frame() {}, destroy() {} }), {
       schedule,
       onError,
       onFrame,
@@ -271,18 +269,12 @@ describe('stage', () => {
   it('runs every cleanup and release when some throw, then rethrows the first with the rest', async () => {
     const { root, surface, schedule, step, waiting } = staging();
     const release = vi.fn(throwing('release'));
-    const staged = await stage(
-      root,
-      surface,
-      () => ({ frame() {}, destroy: throwing('scene') }),
-      undefined,
-      {
-        schedule,
-        onError: () => {},
-        release,
-        attach: () => ({ destroy: throwing('attach') }),
-      },
-    );
+    const staged = await stage(root, surface, () => ({ frame() {}, destroy: throwing('scene') }), {
+      schedule,
+      onError: () => {},
+      release,
+      attach: () => ({ destroy: throwing('attach') }),
+    });
     step(0);
 
     let thrown: unknown;
@@ -306,16 +298,10 @@ describe('stage', () => {
 
   it('rethrows what createScene throws, and leaves the root and the surface to the host', async () => {
     const { root, log, surface, schedule } = staging();
-    const failing = stage(
-      root,
-      surface,
-      () => Promise.reject(new Error('createScene')),
-      {},
-      {
-        schedule,
-        onError: () => {},
-      },
-    );
+    const failing = stage(root, surface, () => Promise.reject(new Error('createScene')), {
+      schedule,
+      onError: () => {},
+    });
 
     await expect(failing).rejects.toThrow('createScene');
     expect(log.alive()).toEqual(['[Texture "offscreen surface"]']);
@@ -326,13 +312,11 @@ describe('stage', () => {
     const requested = vi.fn();
     vi.stubGlobal('requestAnimationFrame', requested);
 
-    const staged = await stage(
-      root,
-      surface,
-      createScene,
-      { name: 'reef' },
-      { schedule: false, onError: () => {} },
-    );
+    const staged = await stage(root, surface, createScene, {
+      options: { name: 'reef' },
+      schedule: false,
+      onError: () => {},
+    });
     staged.loop.run(0);
     vi.unstubAllGlobals();
 
@@ -348,7 +332,7 @@ describe('stage', () => {
       encoder.beginComputePass().end();
       if (broken) throw new Error('frame');
     };
-    const staged = await stage(root, surface, () => ({ frame }), undefined, {
+    const staged = await stage(root, surface, () => ({ frame }), {
       schedule: false,
       onError,
     });
@@ -361,7 +345,7 @@ describe('stage', () => {
     expect(log.submissions).toBe(1);
 
     const ready = Promise.reject(new Error('ready'));
-    const waiting = await stage(root, surface, () => ({ frame, ready }), undefined, {
+    const waiting = await stage(root, surface, () => ({ frame, ready }), {
       schedule: false,
       onError,
     });
@@ -372,7 +356,7 @@ describe('stage', () => {
     // The device fails while the scene is still being created
     const { device, uncaptured } = watchedDevice(root);
     let created!: (made: Scene) => void;
-    const late = stage(root, surface, () => new Promise<Scene>((r) => (created = r)), undefined, {
+    const late = stage(root, surface, () => new Promise<Scene>((r) => (created = r)), {
       schedule: false,
       watch: device,
       onError,
@@ -386,21 +370,16 @@ describe('stage', () => {
 
   it('frees what attach returned before the scene, then runs release', async () => {
     const { root, surface, order, createScene, schedule } = staging();
-    const staged = await stage(
-      root,
-      surface,
-      createScene,
-      { name: 'reef' },
-      {
-        schedule,
-        onError: () => {},
-        attach: (held) => {
-          order.push(`attach ${held.surface === surface}`);
-          return { destroy: () => order.push('detach') };
-        },
-        release: () => order.push('release'),
+    const staged = await stage(root, surface, createScene, {
+      options: { name: 'reef' },
+      schedule,
+      onError: () => {},
+      attach: (held) => {
+        order.push(`attach ${held.surface === surface}`);
+        return { destroy: () => order.push('detach') };
       },
-    );
+      release: () => order.push('release'),
+    });
 
     staged[Symbol.dispose]();
     staged.destroy();
@@ -416,18 +395,13 @@ describe('stage', () => {
   ])('rejects an invalid attachment at setup: %s', async (attachment) => {
     const { root, surface, order, createScene } = staging();
     await expect(
-      stage(
-        root,
-        surface,
-        createScene,
-        { name: 'reef' },
-        {
-          schedule: false,
-          onError: () => {},
-          // @ts-expect-error an attachment must be a cleanup function or have destroy()
-          attach: () => attachment,
-        },
-      ),
+      stage(root, surface, createScene, {
+        options: { name: 'reef' },
+        schedule: false,
+        onError: () => {},
+        // @ts-expect-error an attachment must be a cleanup function or have destroy()
+        attach: () => attachment,
+      }),
     ).rejects.toThrow('`attach` must return a cleanup function or an object with `destroy()`.');
     expect(order).toEqual(['destroy']);
   });
@@ -437,7 +411,7 @@ describe('stage', () => {
     const { promise, resolve } = Promise.withResolvers<void>();
     const onError = vi.fn();
 
-    const staged = await stage(root, surface, scene(promise), {}, { schedule, onError });
+    const staged = await stage(root, surface, scene(promise), { schedule, onError });
     expect(staged.ready).toBe(false);
     resolve();
     await settle();
@@ -451,18 +425,13 @@ it('keeps the frames running through uncaptured errors given onUncaptured, and s
   const { device, uncaptured, lose } = watchedDevice(root);
   const onError = vi.fn();
   const onUncaptured = vi.fn();
-  await stage(
-    root,
-    surface,
-    createScene,
-    { name: 'reef' },
-    {
-      schedule,
-      onError,
-      onUncaptured,
-      watch: device,
-    },
-  );
+  await stage(root, surface, createScene, {
+    options: { name: 'reef' },
+    schedule,
+    onError,
+    onUncaptured,
+    watch: device,
+  });
 
   uncaptured('bad');
   uncaptured('worse');

@@ -1,4 +1,4 @@
-import { environment } from '@typegpu/kit';
+import { skies } from '@typegpu/kit';
 import { d, std } from 'typegpu';
 
 const ZENITH = d.vec3f(0.0008, 0.0013, 0.0055);
@@ -7,7 +7,7 @@ export const HORIZON = d.vec3f(0.007, 0.009, 0.024);
 const HORIZON_FALLOFF = 0.45;
 const BELOW = d.vec3f(0.004, 0.005, 0.012);
 /** Stars in a seventh of the cells, 0.6 pixels across at any resolution. */
-const starAt = environment.stars({ cells: 110, chance: 0.14, size: 0.6 });
+const starAt = skies.stars({ cells: 110, chance: 0.14, size: 0.6 });
 const STAR_BRIGHTNESS = 0.6;
 /** A power distribution gives many faint stars and a few bright ones. */
 const STAR_SPREAD = 9;
@@ -38,5 +38,5 @@ export function nightSky(time: { readonly $: number }) {
     const below = std.mix(HORIZON, BELOW, std.saturate(-direction.y * 8));
     return std.select(below, above, direction.y > 0) + starlight(direction, time.$);
   };
-  return environment.background(nightAt, { label: 'night sky' });
+  return skies.background(nightAt, { label: 'night sky' });
 }

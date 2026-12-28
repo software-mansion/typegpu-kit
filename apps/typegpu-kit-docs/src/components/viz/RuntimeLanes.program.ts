@@ -9,8 +9,6 @@ export type Placement = 'worker' | 'ui' | 'js';
 export type Lane = 'js' | 'ui' | 'worker';
 export const LANES: readonly Lane[] = ['js', 'ui', 'worker'];
 
-/** The relay's own work on the UI runtime at each vsync, in milliseconds. */
-const RELAY = 0.1;
 /** A closure sent from a gesture, from the UI runtime to the scene's runtime. */
 const HOP = 0.4;
 /** A sent closure's own work. */
@@ -20,21 +18,14 @@ const KEEP = 1000;
 
 export interface Block {
   readonly lane: Lane;
-  /** The scene's frame, the app's own UI work, the relay's callback or a sent closure. */
-  readonly kind: 'scene' | 'app' | 'relay' | 'send';
+  /** The scene's frame, the app's own UI work or a sent closure. */
+  readonly kind: 'scene' | 'app' | 'send';
   readonly start: number;
   readonly end: number;
   /** A scene frame's `dt` from `animate`, in seconds. */
   dt?: number;
   /** A scene frame that is the first to start after a sent closure ran. */
   reads?: boolean;
-}
-
-export interface Mark {
-  readonly lane: Lane;
-  /** The app's UI frame of the vsync at `at` was late, or the relay counted it in `missed()`. */
-  readonly kind: 'dropped' | 'missed';
-  readonly at: number;
 }
 
 export interface Send {
@@ -53,8 +44,6 @@ export interface Stats {
   /** Vsyncs, each an app UI frame. */
   readonly shown: number;
   readonly dropped: number;
-  /** What the relay's `missed()` counted. */
-  readonly missed: number;
 }
 
 export interface Options {
@@ -71,7 +60,8 @@ export interface Program {
   /** Milliseconds since it started. */
   readonly now: number;
   readonly blocks: readonly Block[];
-  readonly marks: readonly Mark[];
+  /** The vsyncs whose app UI frame was late. */
+  readonly drops: readonly number[];
   readonly sends: readonly Send[];
   /** Read at each subsequent frame and vsync. */
   frame: number;
@@ -91,14 +81,15 @@ export function createProgram(options: Options = {}): Program {
   const random = seeded(7);
 
   const blocks: Block[] = [];
-  const marks: Mark[] = [];
+  const drops: number[] = [];
   const sends: Send[] = [];
   /** When each lane is free again. */
   const free: Record<Lane, number> = { js: 0, ui: 0, worker: 0 };
   let now = 0;
   let vsync = 0;
-  /** The frame the relay sent the worker, until it ends. */
-  let running = -Infinity;
+  /** The vsync of the scene's last frame, and whether that frame started after it. */
+  let framed = -1;
+  let late = false;
 
   let wanted: ((milliseconds: number) => void) | undefined;
   let requests = 0;
@@ -129,7 +120,7 @@ export function createProgram(options: Options = {}): Program {
       return now;
     },
     blocks,
-    marks,
+    drops,
     sends,
     frame: options.frame ?? 3.7,
     ui: options.ui ?? 3,
@@ -142,9 +133,14 @@ export function createProgram(options: Options = {}): Program {
       const until = now + ms;
       for (;;) {
         const at = vsync * VSYNC;
+        const next = due();
         const arriving = sends.find((sent) => sent.ran === undefined && sent.arrives <= until);
-        if (arriving && arriving.arrives <= at) {
+        if (arriving && arriving.arrives <= Math.min(at, next)) {
           arrive(arriving);
+          continue;
+        }
+        if (next < at && next <= until) {
+          fire(next, at - VSYNC);
           continue;
         }
         if (at > until) break;
@@ -155,7 +151,7 @@ export function createProgram(options: Options = {}): Program {
       now = until;
       const old = now - KEEP;
       prune(blocks, (block) => block.end < old);
-      prune(marks, (mark) => mark.at < old);
+      prune(drops, (at) => at < old);
       prune(sends, (sent) => (sent.read ?? Infinity) < old);
     },
 
@@ -163,15 +159,12 @@ export function createProgram(options: Options = {}): Program {
       const from = now - ms;
       const within = (at: number) => at > from && at <= now;
       const scenes = blocks.filter((block) => block.kind === 'scene' && within(block.start));
-      const count = (kind: Mark['kind']) =>
-        marks.filter((mark) => mark.kind === kind && within(mark.at)).length;
       const span = Math.min(ms, now);
 
       return {
         hz: span > 0 ? scenes.length / (span / 1000) : 0,
         shown: Math.floor(now / VSYNC) - Math.floor(Math.max(from, 0) / VSYNC),
-        dropped: count('dropped'),
-        missed: count('missed'),
+        dropped: drops.filter(within).length,
       };
     },
 
@@ -194,6 +187,18 @@ export function createProgram(options: Options = {}): Program {
     return program.frame * (spike ? tail : 0.92 + random() * 0.16);
   }
 
+  /**
+   * When the frame of the latest vsync starts off the UI runtime, as react-native-webgpu runs it:
+   * at the vsync, or as soon as the frame that ran into it ends. The JS thread is React's too, so
+   * there a late frame is followed by one that waits for its vsync.
+   */
+  function due() {
+    const latest = (vsync - 1) * VSYNC;
+    if (on === 'ui' || framed >= vsync - 1) return Infinity;
+    if (on === 'js' && late && free.js > latest) return Infinity;
+    return Math.max(latest, free[lane]);
+  }
+
   /** Runs the frame `animate` asked for, on the scene's lane, from `at`. */
   function fire(at: number, vsyncAt: number) {
     const callback = wanted;
@@ -201,7 +206,8 @@ export function createProgram(options: Options = {}): Program {
     wanted = undefined;
 
     const frame = job(lane, 'scene', at, cost());
-    running = frame.end;
+    framed = Math.round(vsyncAt / VSYNC);
+    late = frame.start > vsyncAt;
     for (const sent of sends) {
       if (sent.ran === undefined || sent.read !== undefined || sent.ran > frame.start) continue;
       sent.read = frame.start;
@@ -213,30 +219,25 @@ export function createProgram(options: Options = {}): Program {
     current = undefined;
   }
 
-  /** Runs UI callbacks each vsync and JS callbacks on alternate vsyncs. */
+  /** Runs the UI runtime's callbacks at a vsync. */
   function tick(at: number) {
     if (free.ui > at) {
       // Still busy from the last vsync: its callbacks wait, and the app shows no new frame
-      marks.push({ lane: 'ui', kind: 'dropped', at });
-    } else {
-      let from = at;
-      if (on === 'worker') {
-        from = job('ui', 'relay', at, RELAY).end;
-        if (wanted && running > at) marks.push({ lane: 'worker', kind: 'missed', at });
-        else if (wanted) fire(from, at);
-      }
-
-      const app = job('ui', 'app', from, program.ui);
-      if (app.end > at + VSYNC) marks.push({ lane: 'ui', kind: 'dropped', at });
-      if (on === 'ui') fire(app.end, at);
+      drops.push(at);
+      return;
     }
-
-    if (on === 'js' && vsync % 2 === 0 && free.js <= at) fire(at, at);
+    const app = job('ui', 'app', at, program.ui);
+    if (app.end > at + VSYNC) drops.push(at);
+    if (on === 'ui') fire(app.end, at);
   }
 
-  /** A sent closure runs once the scene's runtime is free, after what was sent before it. */
+  /**
+   * A sent closure runs once the scene's runtime is free, after what was sent before it. A worker
+   * between frames waits for the vsync, so the closure does too, and runs before the frame.
+   */
   function arrive(sent: Send) {
-    sent.ran = job(lane, 'send', sent.arrives, CLOSURE).start;
+    const waiting = on === 'worker' && free.worker <= sent.arrives;
+    sent.ran = job(lane, 'send', waiting ? vsync * VSYNC : sent.arrives, CLOSURE).start;
   }
 
   return program;

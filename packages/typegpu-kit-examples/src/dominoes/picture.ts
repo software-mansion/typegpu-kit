@@ -1,7 +1,7 @@
 import { linearRgbToOklab, srgbToLinear } from '@typegpu/color';
 import { clamp } from 'math';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot, type TgpuTexture } from 'typegpu';
-import { images, pipelines } from '@typegpu/kit';
+import { images, rows } from '@typegpu/kit';
 import type { Picture } from '../contract.ts';
 import type { Dominoes } from './dominoes.ts';
 import { COLUMNS, ROWS } from './field.ts';
@@ -39,7 +39,6 @@ const source = tgpu.bindGroupLayout({ image: { texture: d.texture2d(d.f32) } });
 
 /** Samples per cell side, averaged to one colour. */
 const SAMPLES = 4;
-const WORKGROUP = 64;
 
 /** Crops a `width × height` image with `levels` mips to fill the `COLUMNS × ROWS` field. */
 const framingOf = (width: number, height: number, levels: number) => {
@@ -98,19 +97,13 @@ export function createPicture(root: TgpuRoot, { set }: Dominoes) {
   };
 
   const domino = set.gpu;
-  const paint = tgpu.computeFn({
-    workgroupSize: [WORKGROUP],
-    in: { gid: d.builtin.globalInvocationId },
-  })(({ gid }) => {
+  const paint = rows.each(root, set.live(), (i) => {
     'use gpu';
-    const i = gid.x;
-    if (i >= domino.span() || !domino.alive(i)) return;
     const cell = domino.cell(i);
     if (cell.x < 0) return;
     domino.device.$[i].back = nearest(averageOver(cell));
   });
 
-  const painting = root.createComputePipeline({ compute: paint });
   let image = root.createBindGroup(source, { image: sunset.texture });
   /** The texture of the last image shown, which replaces the sunset. */
   let shown: TgpuTexture | undefined;
@@ -118,8 +111,6 @@ export function createPicture(root: TgpuRoot, { set }: Dominoes) {
   let changed = true;
 
   return {
-    initAsync: () => pipelines.compile([sunset.drawing, painting]),
-
     /**
      * Crops `picture` to fill the field. Creates its texture and mips when the page receives a
      * dropped file.
@@ -147,15 +138,8 @@ export function createPicture(root: TgpuRoot, { set }: Dominoes) {
         sunset.drawing.record(pass);
         sunsetDrawn = true;
       }
-      pass.setPipeline(painting);
       pass.setBindGroup(image);
-      pass.dispatchWorkgroups(Math.ceil(set.span / WORKGROUP));
-    },
-
-    destroy() {
-      sunset.texture.destroy();
-      palette.buffer.destroy();
-      shown?.destroy();
+      paint.dispatch(pass);
     },
   };
 }

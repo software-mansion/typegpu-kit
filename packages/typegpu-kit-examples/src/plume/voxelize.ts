@@ -1,4 +1,3 @@
-import { pipelines } from '@typegpu/kit';
 import type * as splats from '@typegpu/kit/splats';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import {
@@ -202,7 +201,6 @@ export function createVoxelizer(root: TgpuRoot, box: Box) {
     return {
       pipe,
       groups: Math.ceil(capacity / THREADS),
-      initAsync: (compile = pipelines.compile) => compile([pipe]),
     };
   };
 
@@ -266,13 +264,6 @@ export function createVoxelizer(root: TgpuRoot, box: Box) {
         pass.setPipeline(pipe);
         dispatch(pass, cellGroups);
       }
-    },
-    initAsync: (compile = pipelines.compile) => compile([clearPipe, ...cellPipes]),
-    destroy() {
-      grid.destroy();
-      solid.texture.destroy();
-      scratch.texture.destroy();
-      normals.texture.destroy();
     },
   };
 }

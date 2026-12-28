@@ -1,11 +1,10 @@
-import { cameras, lines, materials, pipelines, shading } from '@typegpu/kit';
-import { d, std, tgpu, type TgpuCommandEncoder, type TgpuRoot } from 'typegpu';
+import { cameras, lines, materials, rows, shading } from '@typegpu/kit';
+import { d, std, type TgpuCommandEncoder, type TgpuRoot } from 'typegpu';
 import { heightAt, isIndex, LEVELS, levelOf, liftedOf, REACH, SHORE, tints } from './terrain.ts';
 
 /** Points round each ring. */
 const POINTS = 192;
 const TOTAL = LEVELS * POINTS;
-const WORKGROUP = 64;
 /** Steps inward from `REACH` that find a ring's last crossing, and halvings that refine it. */
 const MARCH = 48;
 const HALVINGS = 10;
@@ -110,14 +109,10 @@ export function createContours(root: TgpuRoot, options: { width: number; dashed:
     return std.select(shape.$.width * THIN, shape.$.width, isIndex(ring));
   };
 
-  const trace = tgpu.computeFn({
-    workgroupSize: [WORKGROUP],
-    in: { gid: d.builtin.globalInvocationId },
-  })(({ gid }) => {
+  const trace = rows.each(root, { capacity: TOTAL }, (k) => {
     'use gpu';
-    if (gid.x >= TOTAL) return;
-    const ring = std.intdiv(gid.x, d.u32(POINTS));
-    const i = gid.x % POINTS;
+    const ring = std.intdiv(k, d.u32(POINTS));
+    const i = k % POINTS;
     const angle = (d.f32(i) / POINTS) * Math.PI * 2;
     const direction = d.vec2f(std.cos(angle), std.sin(angle));
     const r = radiusAt(direction, levelOf(ring));
@@ -135,41 +130,29 @@ export function createContours(root: TgpuRoot, options: { width: number; dashed:
   });
 
   /** Measures each ring's length from its first point, one ring a thread. */
-  const measure = tgpu.computeFn({
-    workgroupSize: [WORKGROUP],
-    in: { gid: d.builtin.globalInvocationId },
-  })(({ gid }) => {
+  const measure = rows.each(root, { capacity: LEVELS }, (ring) => {
     'use gpu';
-    if (gid.x >= LEVELS) return;
     let along = d.f32(0);
-    let before = rings.pointAt(gid.x, 0).position.xz;
+    let before = rings.pointAt(ring, 0).position.xz;
     for (let i = d.u32(1); i < POINTS; i++) {
-      const point = lines.ControlPoint(rings.pointAt(gid.x, i));
+      const point = lines.ControlPoint(rings.pointAt(ring, i));
       along += std.distance(point.position.xz, before);
       before = point.position.xz;
       point.along = along;
-      rings.setPoint(gid.x, i, point);
+      rings.setPoint(ring, i, point);
     }
   });
 
   /** Raises each point to its ring's height and sets its width. */
-  const move = tgpu.computeFn({
-    workgroupSize: [WORKGROUP],
-    in: { gid: d.builtin.globalInvocationId },
-  })(({ gid }) => {
+  const move = rows.each(root, { capacity: TOTAL }, (k) => {
     'use gpu';
-    if (gid.x >= TOTAL) return;
-    const ring = std.intdiv(gid.x, d.u32(POINTS));
-    const i = gid.x % POINTS;
+    const ring = std.intdiv(k, d.u32(POINTS));
+    const i = k % POINTS;
     const point = lines.ControlPoint(rings.pointAt(ring, i));
     point.position = d.vec3f(point.position.x, liftedOf(ring, shape.$.lift), point.position.z);
     point.width = widthOf(ring);
     rings.setPoint(ring, i, point);
   });
-
-  const tracing = root.createComputePipeline({ compute: trace });
-  const measuring = root.createComputePipeline({ compute: measure });
-  const moving = root.createComputePipeline({ compute: move });
 
   /** Each ring's radius at each point, read back once for picking. */
   let radii: Float32Array | undefined;
@@ -198,15 +181,12 @@ export function createContours(root: TgpuRoot, options: { width: number; dashed:
 
   return {
     drawing: rings.drawing,
-    initAsync: () => pipelines.compile([tracing, measuring, moving]),
 
     /** Records a compute pass that traces and measures the rings, once while loading. */
     trace(encoder: TgpuCommandEncoder) {
       const pass = encoder.beginComputePass();
-      pass.setPipeline(tracing);
-      pass.dispatchWorkgroups(Math.ceil(TOTAL / WORKGROUP));
-      pass.setPipeline(measuring);
-      pass.dispatchWorkgroups(1);
+      trace.dispatch(pass);
+      measure.dispatch(pass);
       pass.end();
     },
 
@@ -239,8 +219,7 @@ export function createContours(root: TgpuRoot, options: { width: number; dashed:
       changed = false;
       shape.patch({ lift: values.lift, width: values.width });
       const pass = encoder.beginComputePass();
-      pass.setPipeline(moving);
-      pass.dispatchWorkgroups(Math.ceil(TOTAL / WORKGROUP));
+      move.dispatch(pass);
       pass.end();
     },
 
@@ -253,10 +232,6 @@ export function createContours(root: TgpuRoot, options: { width: number; dashed:
       if (picked === hovered) return;
       hovered = picked;
       shape.patch({ hovered });
-    },
-
-    destroy() {
-      rings.destroy();
     },
   };
 }

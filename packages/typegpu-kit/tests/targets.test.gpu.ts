@@ -60,9 +60,8 @@ it('loads the read pair side, depth aspect, MSAA and storage-only texture throug
     shared.bind(pass);
     pass.dispatchWorkgroups(1);
     pass.end();
-    frame.onSettle(wet.swap);
+    wet.swap();
   });
-  screen.fit();
   even.output.write(new Uint8Array([255, 0, 0, 255]));
   odd.output.write(new Uint8Array([0, 0, 0, 255]));
   field.output.write(new Float32Array([0.75]));

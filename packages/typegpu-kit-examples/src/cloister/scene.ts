@@ -1,23 +1,23 @@
 import {
   bloom,
   cameras,
-  environment,
   finish,
   instances,
   lighting,
   meshPool,
   passes,
-  pipelines,
   shading,
+  skies,
   table,
   taa,
   targets,
   tone,
   type Frame,
+  type Scope,
   type Surface,
 } from '@typegpu/kit';
 import type { Inject } from '@typegpu/kit/inject';
-import { d, std, tgpu, type TgpuRoot } from 'typegpu';
+import { d, std, tgpu } from 'typegpu';
 import type { Settings } from '../settings.ts';
 import { DUSK, sky } from './sky.ts';
 
@@ -103,7 +103,7 @@ export interface SceneOptions {
  * tiled paving, rotated border and atlas panels move their uvs with `KHR_texture_transform`, and
  * its ambient occlusion comes baked on a second uv set, which a setting turns off or shows alone.
  */
-export async function createScene(root: TgpuRoot, surface: Surface, options: SceneOptions) {
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
   const values = {
     /** Darkens the sky's light by the occlusion baked on the second uv set, or shows it alone. */
     occlusion: 'baked' as (typeof SHOWN)[number],
@@ -130,32 +130,28 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     far: 100,
   });
 
-  // The model carries a second uv set, so the room it takes keeps one
   const { meshes, images } = options.model;
-  const pool = meshPool.create(root, meshPool.roomFor([options.model]));
+  const pool = meshPool.create(root);
   const masonry = pool.add({ meshes: meshes.filter((mesh) => !isLantern(mesh)), images });
   const lanterns = pool.add({ meshes: meshes.filter(isLantern), images });
 
-  const walls = instances.create(root, pool, { kind: Masonry, capacity: meshes.length });
-  const glass = instances.create(root, pool, { kind: Masonry, capacity: meshes.length });
+  const walls = instances.create(root, pool, { kind: Masonry, capacity: 1 });
+  const glass = instances.create(root, pool, { kind: Masonry, capacity: 1 });
   walls.add(masonry);
   glass.add(lanterns);
 
-  const lamps = table.create(root, lighting.PointLight, {
-    capacity: LANTERNS.length,
-    defaults: { ...lighting.WHITE },
+  const lamps = table.create(root, lighting.PointLight, { capacity: LANTERNS.length });
+  const lampShadow = lighting.pointShadow(root, lamps, {
+    count: LANTERNS.length,
+    filter: 9,
+    enabled: () => values.shadows,
   });
   const light = lighting.create(root, {
     settings: DUSK,
-    points: { table: lamps },
-    pointShadow: lighting.pointShadow({
-      count: LANTERNS.length,
-      filter: 9,
-      enabled: () => values.shadows,
-    }),
+    lights: [lighting.points(lamps, { shadow: lampShadow })],
   });
   const flames = LANTERNS.map((position) => lamps.add({ position, ...LANTERN }));
-  light.pointShadow.cast(flames);
+  lampShadow.cast(flames);
 
   const aa = taa.create(root, {
     source: screen.hdr,
@@ -168,10 +164,10 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       camera: view,
       color: screen.hdr,
       depth: screen.depth,
-      outputs: { motion: { target: screen.motion, write: taa.motion } },
+      motion: screen.motion,
       jitter: aa.jitter,
     })
-    .beneath(light.inject());
+    .pipe(light.inject());
 
   const lookValues = () => ({
     baked: values.occlusion === 'off' ? 0 : 1,
@@ -180,12 +176,8 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
   const showing = root.createUniform(Shown, lookValues());
   const show: Inject = (cfg) => cfg.with(shown, showing);
   const stone = walls.renderer().pipe(show);
-  const drawn = [
-    scene.add(stone),
-    scene.add(glass.renderer().pipe(show)),
-    scene.add(environment.background(sky)),
-  ];
-  const cast = [light.pointShadow.add(stone)];
+  scene.add(stone, glass.renderer().pipe(show), skies.background(sky));
+  lampShadow.add(stone);
 
   const glow = bloom.create(root, { source: aa, settings: BLOOM });
   const final = finish.create(root, {
@@ -196,11 +188,7 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
     settings: LOOK,
   });
 
-  await Promise.all([
-    masonry.ready,
-    lanterns.ready,
-    pipelines.compile([light, aa, scene, glow, final], options),
-  ]);
+  await Promise.all([masonry.ready, lanterns.ready, root.compile(options)]);
 
   const settings: Settings<typeof values> = {
     values,
@@ -231,20 +219,12 @@ export async function createScene(root: TgpuRoot, surface: Surface, options: Sce
       seconds += frame.dt;
       view.update(frame.dt);
       flicker();
-      lamps.flush();
-      walls.flush();
-      glass.flush();
 
-      screen.fit();
-      light.pointShadow.record(frame, cast, STILL);
-      scene.record(frame, drawn);
+      lampShadow.record(frame, STILL);
+      scene.record(frame);
       aa.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      for (const made of [screen, pool, walls, glass, lamps, light, aa, glow]) made.destroy();
     },
   };
 }

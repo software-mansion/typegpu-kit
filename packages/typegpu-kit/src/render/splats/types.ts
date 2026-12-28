@@ -11,9 +11,9 @@ import type * as cameras from '../../cameras.ts';
 import type { Frame } from '../../frames.ts';
 import type * as images from '../../images.ts';
 import * as passes from '../../passes.ts';
-import type * as pipelines from '../../pipelines.ts';
+import * as pipelines from '../../pipelines.ts';
 import type { Tone } from '../../post/tone.ts';
-import type { List, Live } from '../../table.ts';
+import type { List, Live } from '../../rows.ts';
 import type { Point } from '../shading.ts';
 
 type V3 = readonly [number, number, number];
@@ -97,7 +97,7 @@ export const defaults: d.Infer<typeof Settings> = /* @__PURE__ */ Object.freeze(
 export const Chunk = /* @__PURE__ */ d.struct({
   /** LOD level of this splat's chunk (`0` is the finest). */
   level: d.u32,
-  /** Arrival fade in `(0, 1]` as a newly streamed refinement eases in. */
+  /** Level-transition fade in `(0, 1]` as a streamed refinement eases in or out. */
   shown: d.f32,
 });
 
@@ -114,19 +114,19 @@ export const Corner = /* @__PURE__ */ d.struct({
 
 export type Corner = d.InferGPU<typeof Corner>;
 
-/** Pixel data produced by a splat drawing for pass outputs such as `reactive`. */
-export const Seen = /* @__PURE__ */ d.struct({ world: d.vec3f, color: d.vec4f });
-
-export type Seen = d.InferGPU<typeof Seen>;
-
-/** Pass output writing splat coverage as a TAA reactive mask (`r`) so edited clouds avoid ghosting. */
-export const reactive: passes.Output<{ readonly color: d.v4f }, unknown, 'float'> =
-  /* @__PURE__ */ passes.output(d.vec4f, {
-    write: (pixel: { readonly color: d.v4f }) => {
-      'use gpu';
-      return d.vec4f(pixel.color.w, 0, 0, 1);
-    },
-  });
+/**
+ * Writes splat coverage as a TAA reactive mask, in red, so edited clouds avoid ghosting. Spread it
+ * into a pass's `outputs`, as `{ target: screen.reactive, ...splats.reactive }`. It blends, so the
+ * coverage of splats that overlap builds up. The target's format must blend, such as `r8unorm`;
+ * `r32float` needs the `float32-blendable` feature.
+ */
+export const reactive = {
+  blend: pipelines.blend.over,
+  write: (color: d.v4f) => {
+    'use gpu';
+    return d.vec4f(color.w, 0, 0, color.w);
+  },
+};
 
 /**
  * Returns the shortest local axis of `splat` as a unit normal. Its sign follows the rotation alone;
@@ -146,7 +146,11 @@ export const normalOf = (splat: Splat): d.v3f => {
   return std.normalize(local + t * q.w + std.cross(q.xyz, t));
 };
 
-/** Columnar CPU arrays passed to `splats.data(columns)`, tightly packed per splat. */
+/**
+ * Columnar CPU arrays passed to `splats.data(columns)`, tightly packed per splat. Their order is
+ * the index `edit` and `gpu.splat` take. Keep neighbours in space close in it, since a frame leaves
+ * out runs of 256 splats that are off screen together.
+ */
 export interface Columns {
   /** `[x, y, z]` centres. */
   readonly positions: Float32Array;
@@ -254,16 +258,13 @@ export interface ReadLodOptions {
 }
 
 /** @hidden */
-export const SOURCE = /* @__PURE__ */ Symbol('typegpu-kit:splats-source');
-
-/** @hidden */
 export const LOD = /* @__PURE__ */ Symbol('typegpu-kit:splats-lod');
 
 /** @hidden */
 export type InternalSource =
   | {
       readonly kind: 'packed';
-      /** `PackedSplat` words and optional inline SH bytes `(b - 128) / 128`. */
+      /** `PackedSplat` words and optional inline SH bytes from `quantizeSh`. */
       readonly splats: Uint32Array;
       readonly sh?: Uint32Array;
       /** Whether base colour is display-encoded (captures) rather than linear (`data()`). */
@@ -278,14 +279,17 @@ export type InternalSource =
       readonly pictures: SogPictures;
     };
 
-/** Opaque splat dataset returned by `data`, `read` and `readSog`. Drop it once `create` uploads it. */
+/**
+ * Splat dataset returned by `data`, `read` and `readSog`. It is plain data, so a worker can read a
+ * capture and post it. Pass it to `close` and drop it once `create` uploads it.
+ */
 export interface Data {
   readonly count: number;
   readonly degree: Degree;
   /** Framing box: 4th–96th percentile of opaque splats for CPU captures, the SOG range for SOG. */
   readonly bounds: Bounds;
   /** @hidden */
-  readonly [SOURCE]: InternalSource;
+  readonly source: InternalSource;
 }
 
 /** @hidden */
@@ -333,7 +337,8 @@ export interface Options {
    */
   readonly antialias?: boolean;
   /**
-   * Replaces or culls (`opacity <= 0`) a splat before projection, once per splat. Default none.
+   * Replaces or culls (`opacity <= 0`) a splat before projection, once per splat. `read` reorders a
+   * PLY, SPZ or `.splat` file's splats, so `index` counts them in that order. Default none.
    * @gpu
    */
   readonly edit?: (splat: Splat, index: number) => Splat;
@@ -365,8 +370,9 @@ export interface StreamOptions extends Omit<Options, 'edit'> {
   /** CPU camera view supplying the frustum and eye position for LOD selection. */
   readonly camera: cameras.CpuView;
   /**
-   * Maximum splats projected and sorted per frame (rounded up to 256-splat blocks). The resident
-   * pool sizes to `1.5×`–`2×` this within device storage limits.
+   * The most splats in view that leaves refine up to. The coarsest level always draws, off screen
+   * outside this count, and fades between levels add up to a quarter. The resident pool holds
+   * twice this and the largest file, or more where files are large, within device storage limits.
    */
   readonly capacity: number;
   /**
@@ -375,7 +381,8 @@ export interface StreamOptions extends Omit<Options, 'edit'> {
    */
   readonly edit?: (splat: Splat, chunk: Chunk) => Splat;
   /**
-   * Called when a chunk fails after retries; aborts on `destroy()` are not reported. Default none.
+   * Called once a chunk fails three times in a row, or can't fit the pool. A chunk that fails is
+   * fetched again after longer and longer waits, up to 30 seconds. Default none.
    * @cpu
    */
   readonly onError?: (error: unknown, file: string) => void;
@@ -383,7 +390,7 @@ export interface StreamOptions extends Omit<Options, 'edit'> {
 
 /** GPU readers for `particles`, `picker` and custom kernels, reading splats as stored. */
 export interface SplatsGpu {
-  /** Reads the unpacked cloud-space `Splat` at index `i`. */
+  /** Reads the unpacked cloud-space `Splat` at index `i`, in the order `edit` counts them. */
   readonly splat: (index: number) => Splat;
   /** Reads the world-space centre of splat `i`. */
   readonly position: (index: number) => d.v3f;
@@ -405,38 +412,77 @@ export const ProjectedSplat = /* @__PURE__ */ d.struct({
 /** @hidden */
 export const GROUP_MEMBER = /* @__PURE__ */ Symbol('typegpu-kit:splats-group-member');
 
+/**
+ * A member's indirect dispatch, and how many runs are on screen up to it. Separate numbers and not a
+ * vector, since writing one component of a vector may touch the others, which more lanes read.
+ *
+ * @internal
+ */
+export const Work = /* @__PURE__ */ d.struct({ x: d.u32, y: d.u32, z: d.u32, w: d.u32 });
+
 type Storage<T extends d.AnyWgslData> = TgpuBuffer<d.WgslArray<T>> & StorageFlag;
+
+/** @internal What a cloud without hooks projects from that can change, packed to compare. */
+export const Inputs = /* @__PURE__ */ d.arrayOf(d.vec4f, 11);
 
 /** @hidden */
 export interface GroupTarget {
+  /**
+   * The splats of the runs on screen, packed to the front, then a row per run of every member, then
+   * a row per member. Of the rows for runs, `g` holds the `g`-th run on screen and where its splats
+   * go in `axes`, and `w` holds which of the `w`-th 32 runs are on screen in `color.x`, as bits. A
+   * member's row repeats the first two numbers of its `work` in `axes`. They share the buffer since
+   * shading hooks need the projection's other bindings.
+   */
   readonly projected: Storage<typeof ProjectedSplat>;
+  /** Where the members' rows start. */
+  readonly states: number;
   readonly keys: Storage<d.U32>;
   readonly order: Storage<d.U32>;
+  /**
+   * Each member's dispatch: its runs on screen, 1 or, in a frame that keeps the last order, 0, and
+   * 1. The last number counts the runs on screen up to and including this member.
+   */
+  readonly work: Storage<typeof Work>;
+  /** Each member's inputs in the last frame. */
+  readonly seen: Storage<typeof Inputs>;
+  /** Whether any member is `live`, so that every frame projects and sorts. */
+  readonly live: boolean;
 }
 
 /** @hidden */
 export interface GroupProjection {
+  /** Marks the runs on screen, then lists them and compares inputs. */
+  readonly cull: readonly { readonly pipeline: TgpuComputePipeline; readonly groups: number }[];
   readonly pipeline: TgpuComputePipeline;
-  readonly groups: number;
+  /** Workgroups for a small cloud, those past its last run return at once. Else as `work` says. */
+  readonly groups?: number;
   place(): void;
 }
 
 /** @hidden */
 export interface GroupMember {
   readonly capacity: number;
-  project(into: passes.Into, target: GroupTarget, offset: number): GroupProjection;
+  /** Whether hooks or rows can change what the cloud draws unseen by the comparison with the last frame. */
+  readonly live: boolean;
+  /** Projects as member `index`, whose rows of runs start at `firstRow`. */
+  project(into: passes.Pass, target: GroupTarget, firstRow: number, index: number): GroupProjection;
 }
 
 /** Several clouds projected into one buffer and sorted together, blending in depth order. */
 export interface Group extends Disposable {
-  /** Splats across every member, the length of the shared sort buffers. */
+  /** Splats across every member. */
   readonly capacity: number;
   /**
-   * Compound drawing for colour and depth-only descriptions, added instead of the members' own:
-   * one indirect draw per colour description, each member's own draw in a depth-only one.
+   * Draws every member, added instead of their own drawings: one indirect draw in a pass with
+   * colour, each member's own draw in one of depth alone.
    */
-  readonly drawing: passes.Compound<d.Infer<typeof Seen>, d.Infer<typeof Corner>>;
-  /** Projects, keys and sorts splats for every enabled colour description. Skip to reuse the order. */
+  readonly drawing: passes.Drawing<Corner>;
+  /**
+   * Projects, shades and sorts splats for every enabled colour pass. Call it every frame:
+   * while the camera, target size, settings and stream hold still it keeps the last order. With
+   * hooks or table rows in any member it always runs, so skip it while what they read holds still.
+   */
   sort(pass: TgpuComputePass): void;
   /** Compiles projection, sort, count and draw pipelines. */
   initAsync(compile?: pipelines.Compile): Promise<void>;
@@ -463,7 +509,10 @@ export interface Streamed extends Splats {
    * SOG decode into `frame.encoder`. Returns `true` when the drawn set changed.
    */
   update(frame: Frame): boolean;
-  /** Adjusts the live splat budget up to the `capacity` the stream was created with. */
+  /**
+   * Sets how many splats in view leaves refine up to, at most the `capacity` option. The coarsest
+   * level always draws.
+   */
   setBudget(count: number): void;
   /** Splats currently active in the drawn block table. */
   readonly drawn: number;
@@ -478,6 +527,11 @@ export interface Streamed extends Splats {
 /** Higher-order SH RGB coefficients, and `u32` words of inline `u8` SH, per splat by degree. */
 export const SH_COEFFS = [0, 3, 8, 15] as const;
 export const SH_WORDS = [0, 3, 6, 12] as const;
+/**
+ * The largest SH coefficient a `u8` holds. Bytes store its signed square root, which keeps steps
+ * fine near zero, where nearly all coefficients lie, and still reaches the few beyond 1.
+ */
+export const SH_LIMIT = 4;
 
 /** Sign per SH coefficient when flipping `(x, y, z) -> (x, -y, -z)`. */
 export const SH_FLIP_YZ = [-1, -1, 1, -1, 1, 1, -1, 1, -1, 1, -1, -1, 1, -1, 1] as const;
