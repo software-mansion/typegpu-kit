@@ -182,7 +182,7 @@ compute.end();
 
 - `run` submits nothing, and `field.output` keeps the light until the next run, so a [cadence](/kit/clock/#cadences) such as 30 Hz works, rerun when the board changes.
 - In clear air a glow of radius `r` gives about `asin(r / d) / π` of its colour at distance `d`, a tenth at three radii: light in a plane falls as one over distance.
-- Walls are dark opaque texels casting soft shadows, so wall points sample two texels out along the normal. Extinction is per texel; multiply by `SIDE / TEXELS` for per world unit. The field is flat: raised points get ground light and outside points the nearest edge, which `ambient` can fade or reject.
+- Walls are dark opaque texels casting soft shadows, so wall points sample two texels out along the normal. Extinction is per texel, so multiply a per-world-unit value by `SIDE / TEXELS`. The field is flat: raised points get ground light and outside points the nearest edge, which `ambient` can fade or reject.
 - Testing every glow per texel suits dozens. For thousands, `atomicAdd` fixed-point light per glow into a `u32` grid and convert per texel. `field.byteSize` gives its memory; the medium adds 8 bytes a texel.
 
 ## Bounced light

@@ -226,7 +226,7 @@ The **third rule** is that costs are stated and checked. Each module's page ends
 - **owns** lists what the module allocates, and **allocates** names anything it creates after setup, such as the bind group a [video feed](/kit/video/) makes for each camera frame it copies.
 - **binds** counts the storage buffers and uniforms its shaders add, against WebGPU's guaranteed 8 storage buffers per stage.
 - **records** says where its work goes and in which order, and **injects** names the accessors it fills, as [Modules connect through TypeGPU](#modules-connect-through-typegpu) explains.
-- **submits setup** marks the few calls that submit on their own, such as [`meshPool.add`](/kit/meshes/#mesh-pool) without an encoder, so you make them while loading.
+- **submits setup** marks the few modules that submit on their own during setup, such as a [mesh pool](/kit/meshes/#mesh-pool) baking shapes when its first pipeline compiles or [images](/kit/images/) generating mipmaps, so you prepare them while loading.
 
 </Deep>
 

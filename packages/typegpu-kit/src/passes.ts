@@ -158,8 +158,8 @@ export interface Shaders<V extends VertexStruct = VertexStruct, P extends Pixel 
   /** Default a triangle list without culling. */
   readonly primitive?: GPUPrimitiveState;
   /**
-   * Writes `'color'` and leaves motion and `outputs` as where nothing drew, for a sky or a tint,
-   * or writes `'depth'` alone, for a prepass. Default every target.
+   * Writes `'color'` and leaves motion and `outputs` as where nothing drew, or untouched when
+   * blended, for a sky or a tint; or writes `'depth'` alone, for a prepass. Default every target.
    */
   readonly only?: 'color' | 'depth';
   /** Covers as many samples as the colour's alpha says, in a pass with `color`. Default false. */

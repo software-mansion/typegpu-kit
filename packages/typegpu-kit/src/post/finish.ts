@@ -94,8 +94,8 @@ export interface Options {
    */
   readonly exposure?: Pick<Exposure, 'inject'>;
   /**
-   * Maps linear source colours to display range with `aces`, `neutral`, `reinhard` or a custom
-   * curve. Use `null` for sources already in display range. Default `neutral`.
+   * Maps linear source colours to display range with `aces`, `neutral`, `reinhard`, `agx` or a
+   * custom curve. Use `null` for sources already in display range. Default `neutral`.
    * @gpu
    */
   readonly tone?: Tone | null;

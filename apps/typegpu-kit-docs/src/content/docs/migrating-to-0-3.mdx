@@ -7,31 +7,44 @@ TypeGPU Kit 0.3 makes a [pass](/kit/passes/) draw what you add to it, gives a sc
 
 Work down the page: rename, fix what the type checker reports, then read [Changed defaults](#changed-defaults) for what it can't. On React Native, 0.3 needs `react-native-webgpu` 0.23.0 or later. The other peer dependencies and the React Native patches are the same as in 0.2.
 
+## Coming from 0.1
+
+Jump straight to 0.3 rather than porting to 0.2 first: 0.3 replaces 0.2's pass plan, `fit()`, `live()` spreads, `pointShadow` option and `machines.create`. From 0.1, apply these 0.2 changes that still hold in 0.3, then continue below:
+
+- **Imports renamed in 0.2:** `dynamicResolution` becomes [`targets.resolution`](/kit/targets/#resolution-scale), `counters` becomes [`readback.counters`](/kit/readback/#counters), `baker` becomes [`images.baker`](/kit/images/#baker), `exposure` becomes [`finish.exposure`](/kit/finish/#adapting-exposure) and `finish.current`, `fxaa` becomes [`post.fxaa`](/kit/post/#fxaa), `font` and `typeset` fold into [`text`](/kit/text/), `liveLists` becomes [`lists`](/kit/lists/), and `CameraBase` becomes [`cameras.View`](/kit/cameras/). Import `gltf`, `poses`, `impostors`, `coroutines` and `video` from their subpaths (`@typegpu/kit/gltf`, etc.).
+- **Removed in 0.2:** weighted-blended OIT (`accumulation`, `revealage`, `composite`), `encoderSubmit` and `pump()` (use [`frames.manual()`](/kit/frames/#an-encoder-you-own)), `mipmaps.of` (pass a target or `{ output: texture }`) and `post/source`.
+- **Conventions kept from 0.2:** read target handles directly (`set.x.output`, `set.x.view`, `set.x.transient`) instead of `set.textures.x`, pass `Produces<T>` handles instead of `() => texture` thunks, pass `camera` as an option instead of positionally, pass running seconds to `frames.manual()` and settle every frame with `host.settle(frame, outcome)`, pass `Frame` to capture/record/spawn calls, opt into `dof.gather` autofocus with `autofocus: true`, and use `'over' | 'add' | 'opaque'` blends on `particles`, `trails`, `lines` and `text`. See [Migrating to 0.2](/migrating-to-0-2/) for the full 0.1 to 0.2 list.
+
 ## Renames
 
-| 0.2                                                                          | 0.3                                                                             |
-| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `owner`, `Owner`, `@typegpu/kit/owner`                                       | [`scope`](/kit/pipelines/#scope), `Scope`, `@typegpu/kit/scope`                 |
-| `Ownable`, `Freeable`                                                        | `Cleanup`                                                                       |
-| `PassDescription`, `passes.Description`                                      | [`Pass`](/kit/passes/), `passes.Pass`                                           |
-| `AnyDrawing`, `Drawable`, `Compound`                                         | [`Drawing`](/kit/passes/#drawings)                                              |
-| `passes.Built`, `passes.Into`                                                | `passes.Drawn`, `passes.Pass`                                                   |
-| `beneath(fill)`                                                              | [`pipe(fill)`](/kit/passes/#fills)                                              |
-| `taa.motion`, `taa.written`                                                  | the pass's `motion` target, `passes.moved`                                      |
-| `environment.background`, `daylight`, `gradient`, `sky`, `stars`, `Star`     | [`skies`](/kit/skies/) with the same names                                      |
-| `environment.sunAt`, `sunColor`, `sunDisc`, `sunShown`, `LightFrom`          | `skies` with the same names                                                     |
-| `instances.Shaded`                                                           | `shading.Shaded`                                                                |
-| `HistoryInstances<K>`                                                        | [`Instances<K, true>`](/kit/instances/#motion)                                  |
-| `poses.clip`                                                                 | [`clips.named`](/kit/poses/#adapting-clips)                                     |
-| `poses.rest`, `sample`, `shift`, `mirror`, `lean`, `ClipData`, `ChannelData` | `clips` with the same names                                                     |
-| `poses.Resample`, `Mirror`, `Lean`                                           | `clips.ResampleOptions`, `MirrorOptions`, `LeanOptions`                         |
-| `poses.attach`, `rebind`, `SkinData`, `JointData`                            | [`skins`](/kit/poses/#one-rig-many-characters) with the same names              |
-| `table.List`, `table.Live`                                                   | [`rows.List`, `rows.Live`](/kit/rows/), and `rows.Slots` for a table's `live()` |
-| `text.Quad`, `setQuad`, `quadAt`, `quads`                                    | [`text.GlyphSlot`](/kit/text/), `setGlyph`, `glyphAt`, `glyphs`                 |
-| `finish.Viewport`, `finish.RecordOptions`                                    | the same names on [`post`](/kit/post/)                                          |
-| `GpuRootOptions` (`@typegpu/kit/testing/dawn`)                               | [`DawnRootOptions`](/kit/testing/#on-a-real-gpu)                                |
+| 0.2                                                                          | 0.3                                                                                 |
+| ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `owner`, `Owner`, `@typegpu/kit/owner`                                       | [`scope`](/kit/pipelines/#scope), `Scope`, `@typegpu/kit/scope`                     |
+| `Ownable`, `Freeable`, `hosting.Detach`                                      | `Cleanup`                                                                           |
+| `PassDescription`, `passes.Description`                                      | [`Pass`](/kit/passes/), `passes.Pass`                                               |
+| `AnyDrawing`, `Drawable`, `Compound`                                         | [`Drawing`](/kit/passes/#drawings)                                                  |
+| `passes.ColorAttachment`, `passes.DepthAttachment`                           | `passes.ColorTarget`, `passes.DepthTarget`                                          |
+| `passes.reversed`                                                            | `cameras.reversed`                                                                  |
+| `passes.Built`, `passes.Into`                                                | `passes.Drawn`, `passes.Pass`                                                       |
+| `beneath(fill)`                                                              | [`pipe(fill)`](/kit/passes/#fills)                                                  |
+| `taa.motion`, `taa.written`                                                  | the pass's `motion` target, `passes.moved`                                          |
+| `environment.background(fn, …)`, `daylight`, `gradient`, `sky`, `stars`      | [`skies`](/kit/skies/) with the same names. An environment keeps its `background()` |
+| `environment.sunAt`, `sunColor`, `sunDisc`, `sunShown`, `LightFrom`          | `skies` with the same names                                                         |
+| `instances.Shaded`                                                           | `shading.Shaded`                                                                    |
+| `instances.Sphere`, `instances.Vertex`                                       | `meshPool.Sphere`, `meshPool.Vertex`                                                |
+| `HistoryInstances<K>`                                                        | [`Instances<K, true>`](/kit/instances/#motion)                                      |
+| `lists`'s `workgroupSize` option                                             | `threads`                                                                           |
+| `grid.WORKGROUP`                                                             | `rows.WORKGROUP`                                                                    |
+| `poses.clip`                                                                 | [`clips.named`](/kit/poses/#adapting-clips)                                         |
+| `poses.rest`, `sample`, `shift`, `mirror`, `lean`, `ClipData`, `ChannelData` | `clips` with the same names                                                         |
+| `poses.Resample`, `Mirror`, `Lean`                                           | `clips.ResampleOptions`, `MirrorOptions`, `LeanOptions`                             |
+| `poses.attach`, `rebind`, `SkinData`, `JointData`                            | [`skins`](/kit/poses/#one-rig-many-characters) with the same names                  |
+| `table.List`, `table.Live`                                                   | [`rows.List`, `rows.Live`](/kit/rows/), and `rows.Slots` for a table's `live()`     |
+| `text.Quad`, `setQuad`, `quadAt`, `quads`                                    | [`text.GlyphSlot`](/kit/text/), `setGlyph`, `glyphAt`, `glyphs`                     |
+| `finish.Viewport`, `finish.RecordOptions`                                    | the same names on [`post`](/kit/post/)                                              |
+| `GpuRootOptions` (`@typegpu/kit/testing/dawn`)                               | [`DawnRootOptions`](/kit/testing/#on-a-real-gpu)                                    |
 
-`skies`, `clips`, `skins`, `rows` and `quads` are exported from `@typegpu/kit` and from their own subpaths. `poses`, `impostors`, `gltf`, `splats`, `coroutines` and `video` stay on subpaths only.
+`areaLights`, `skies`, `clips`, `skins`, `rows` and `quads` are exported from `@typegpu/kit` and from their own subpaths. `poses`, `impostors`, `gltf`, `splats`, `coroutines` and `video` stay on subpaths only. The option and handle types of anything removed below, such as `History`, `Machines` and `IndirectDispatcher`, went with it.
 
 ## Changed defaults
 
@@ -107,7 +120,7 @@ const sky = passes.drawing({
     'use gpu';
     return d.vec4f(corner.uv.y, 0.2, 0.4, 1);
   },
-  only: 'color', // leaves motion alone
+  only: 'color', // motion stays as where nothing drew
   depthStencil: { depthWriteEnabled: false },
 });
 scene.add(sky, things.renderer()); // drawn in this order
@@ -131,6 +144,7 @@ scene.record(frame);
 - **Kit outputs:** spread `ao.normal` and `splats.reactive` beside a target: `normal: { target, ...ao.normal }`. `splats.reactive` blends, which needs `float32-blendable` on an `r32float` target.
 - **Leaving outputs out:** replace `without(…)` with `only: 'color'` on the drawing. Replace `instead(…)` with a second pass that has its own `write`.
 - **Other options:** `enabled` becomes `active`, `shared` takes only an array and `clearColor` only four numbers. Replace `passes.jitter` with the `jitter` option.
+- **Reading a pass:** its `depthFormat`, `depthCompare` and `samples` are in `pass.state`, and `enabled` is `pass.active()`.
 - **No replacement:** `stencilClear`. Stencil clears to 0, so choose reference values for that.
 
 ### What a drawing takes
@@ -140,7 +154,7 @@ scene.record(frame);
 - **Blending:** replace `translucent: true` with `blend: pipelines.blend.over`.
 - **Interpolated fields:** replace `flat: ['id']` and `linear: ['uv']` with `interpolate: { id: 'flat', uv: 'linear' }`.
 - **Masks:** replace `writeMask: 0` with `only: 'depth'`. For other masks, build [a pipeline of your own](/kit/passes/#compound-drawings) from `pass.state`.
-- **Compounds:** a `Compound`'s `build(into)` becomes the drawing itself, `(pass) => ({ draw, initAsync })`. `into.pipeline(shaders, from)` becomes `pass.pipe(fill).pipeline(shaders)`.
+- **Compounds:** a `Compound`'s `build(into)` becomes the drawing itself, `(pass) => ({ draw: (renderPass, layer) => …, initAsync })`, where `draw` now receives the `layer` index second. `into.pipeline(shaders, from)` becomes `pass.pipe(fill).pipeline(shaders)`.
 - **Pipelines of your own:** drop `out: pass.out` and name the fragment's outputs `color`, `motion` and your own keys.
 
 ## Scenes and scope
@@ -221,9 +235,10 @@ web.host(createScene, { canvas, options: { boxes: 3 } });
 
 - **`fit()`:** delete it. [Targets](/kit/targets/) allocate when first read and resize themselves. `fit()` only says whether the size changed since you last asked.
 - **Pairs:** call [`pair.swap()`](/kit/targets/#alternating-targets) without arguments, once the passes that use the pair are recorded.
-- **Gone from targets:** `entries`, `name`, `revision` and `targets.textureOfView`. Keep your own keys, and use [`memo`](/kit/targets/#following-new-textures) to follow a new texture.
+- **Gone from targets:** `entries`, `name`, `revision`, `fitted`, `memoryless`, `targets.AnyTarget` and `targets.textureOfView`. Keep your own keys, and use [`memo`](/kit/targets/#following-new-textures) to follow a new texture.
 - **History of a picture:** [`history.texture(root, size, spec)`](/kit/history/) holds `now` and `before`. Call `turn()` in the frame that draws it.
 - **History of a buffer:** `history.create` is gone. Give a table [`history: true`](/kit/table/#last-frames-rows), or keep two buffers and fill the accessor with [`history.temporal(now, before)`](/kit/history/#where-last-frames-value-comes-from).
+- **Tables:** `table.buffers.index` becomes `table.buffers.span`, one `u32`. [`table.view(def, buffers)`](/kit/table/) takes only `host`, `device` and `live`, the slots that hold rows.
 - **Bindings:** a [shared group](/kit/bindings/#sharing)'s `resolve()` and `groupFor()` become `group()`.
 - **Cameras:** `cameras.pan` needs `fov` in its goal, as do orbit controls with `pan`.
 
@@ -240,9 +255,9 @@ web.host(createScene, { canvas, options: { boxes: 3 } });
 
 ## Meshes, instances, poses and clips
 
-- **Sizes:** call [`meshPool.create(root)`](/kit/meshes/#mesh-pool) without capacities. `room: { vertices, indices }` reserves space for meshes you add after the first pipeline compiles. `roomFor` and `pool.initAsync` are gone.
+- **Sizes:** call [`meshPool.create(root)`](/kit/meshes/#mesh-pool) without capacities, `uvs1` or `shapes`. `uvs1` allocates automatically when a mesh supplies it, and shapes go through `pool.add(shape)`. `room: { vertices, indices }` reserves space for meshes you add after the first pipeline compiles. `roomFor`, `pool.capacity` and `pool.initAsync` are gone.
 - **Models:** `pool.add` returns a `Model`, for shapes too. Its meshes are in `model.meshes`.
-- **Vertex data:** `extra` is gone. Colours go in the mesh's `colors`. Put [anything else](/kit/meshes/#extra-vertex-attributes) in a buffer you index by vertex.
+- **Vertex data:** `extra` and `gltf.Extra` are gone. Colours go in the mesh's `colors`. Put [anything else](/kit/meshes/#extra-vertex-attributes) in a buffer you index by vertex.
 - **Rows:** an instance is one row, however many meshes its model has, so `capacity` counts instances. The `mesh` field is `model`.
 - **Per mesh values:** `add` takes no callback per mesh. Edit the mesh's `material` before `pool.add`, or read `pixel.mesh` in the kind's [`material`](/kit/instances/#what-a-kind-can-replace).
 - **Groups:** join models that move as one with `pool.group([body, sword])`.
@@ -254,41 +269,41 @@ web.host(createScene, { canvas, options: { boxes: 3 } });
 - **`visible` and `filled`:** write a `scale` of 0 to hide a row, from the CPU, a kernel or `place`.
 - **Levels of detail:** replace `from`, `to` and `fade` on renderers with [`pool.lod(model, coarser, { from, fade })`](/kit/instances/#by-distance) and one renderer with `cull: true`.
 - **`shade`:** pipe it, `renderer.pipe((cfg) => cfg.with(instances.shade, toon))`.
-- **Borrowed rows:** `instances.from` and `impostors.cards` are gone. Add the capacity once and read your buffer in [`place`](/kit/instances/#placed-from-your-own-data), or draw the pool in a drawing of your own.
+- **Borrowed rows:** `instances.from`, `impostors.cards`, `meshPool.source`, `meshPool.sourceOf` and `meshPool.Geometry` are gone. Add the capacity once and read your buffer in [`place`](/kit/instances/#placed-from-your-own-data), or draw the pool in a drawing of your own.
 - **No replacement:** the renderer options `transmit`, `textured` and `specularAntialiasing`. For untextured meshes, delete the textures from the data before adding it.
-- **Impostors:** pass the pool, [`impostors.create(root, pool, model)`](/kit/impostors/). Pieces name a `model` instead of a `mesh`.
-- **Impostor cards:** add `atlas.model` as an instance, or as a level with `pool.lod(tree, atlas.model, { from: 60 })`. `impostors.define` and `CARD` are gone.
+- **Impostors:** drop `{ card }` from [`impostors.create(root, pool, model)`](/kit/impostors/), whose options are now optional, and pass a `Model` rather than a `Mesh`. Pieces name a `model` instead of a `mesh`.
+- **Impostor cards:** add `atlas.model` as an instance, or as a level with `pool.lod(tree, atlas.model, { from: 60 })`. `atlas.geometry`, `atlas.inject()`, `impostors.Impostor`, `impostors.define` and `CARD` are gone.
 - **Impostor sampling and phase:** pipe `impostors.sampled('nearest')` into the renderer, and fill `impostors.phase`.
 
 ## Particles, text, quads and lines
 
 - **Soft particles:** replace `soft: { depth, reach }` with [`shade: particles.soft(depth, shade, reach)`](/kit/particles/#where-they-meet-the-scene). Draw them in a pass with `depthReadOnly: true` that shares the depth.
 - **2D particles:** replace `dimensions: 2` with a burst's `scatter: [s, s, 0]`.
-- **Pools:** replace `particles.pool` with `particles.create`, and visit it with `rows.each(root, sparks.live(), …)`.
-- **Several looks:** list the particles with `draws: [quads.STRIP, …]` and give each group to `particles.sprites(system, { draws })`.
-- **Trails:** replace `trails.history` and `ribbon` with [`trails.create`](/kit/trails/). `trails.drawOf` takes the length.
+- **Pools:** replace `particles.pool` with `particles.create`, and visit it with `rows.each(root, sparks.live(), …)`. `system.span` and `system.inject()` are gone.
+- **Several looks:** list the particles with `draws: [quads.STRIP, …]` and give each group to `particles.sprites(system, { draws })`. The `list` option on `particles.sprites` is gone.
+- **Trails:** replace `trails.history` and `ribbon` with [`trails.create`](/kit/trails/). `trails.drawOf` takes the length, and the `point` option is gone.
 - **Lines and trails from a list** need an indexed draw, such as `trails.drawOf(length)`.
 - **`Seen` structs** of particles, lines, text and splats are gone. Outputs read each module's vertex instead.
 
 ## Post-processing
 
-- **Effects:** replace `post.create({ target })` with [`post.create({ format })` and `record(frame, target)`](/kit/post/). `RenderedEffect` and `TargetEffect` are gone.
+- **Effects:** replace `post.create({ target })` with [`post.create({ format })` and `record(frame, target)`](/kit/post/), or [`post.picture`](/kit/post/) when the effect should own its target and expose `output`. `RenderedEffect`, `TargetEffect` and `post.sharedOf` are gone.
 - **Turning off:** replace `aa.enable(on)` with an `enabled: () => on` option on `taa`, which `bloom` and `dof` take too.
 - **TAA:** `sharpen` and `disocclusion` have no replacement. Sharpen in a [`post`](/kit/post/) effect of your own.
-- **Depth of field:** [`dof`](/kit/dof/) needs a camera and a depth, so its `distanceAt` is gone.
+- **Depth of field:** [`dof`](/kit/dof/) needs a camera and a depth, so its `distanceAt` is gone, and its `shared` takes only an array.
 - **Occlusion:** `ao.at` becomes `occlusion.at`. `from` is gone, since any camera works, and so is `ao.sampleAt`.
 
 ## Simulation
 
 - **Kernels over rows:** replace a compute pipeline that checks `count` and reads `slot` with [`rows.each(root, group, (i) => …)`](/kit/lists/#running-over-a-group), then `dispatch(pass)`. It uploads the table's changes and sizes the dispatch.
 - **Sources:** [`lists`](/kit/lists/), [`grid`](/kit/grid/) and [`picker`](/kit/picker/) take the rows second, `create(root, table.live(), options)`. Don't spread `live()` into the options.
-- **Groups:** replace `live.group(0)`, `live.draw(pass, 0)`, `live.slot(0, k)` and `live.count(0)` with `draw`, `slot` and `count` on `live.groups[0]`.
+- **Groups:** replace `live.group(0)`, `live.draw(pass, 0)`, `live.dispatch(pass, 0)`, `live.slot(0, k)` and `live.count(0)` with `draw`, `dispatch`, `slot` and `count` on `live.groups[0]`. `workgroupSize` becomes `threads`, and `firstInstance`, `setDraw`, `dispatches`, `inject()`, `instanceSlot`, `Dispatches` and `IndirectDispatcher` are gone.
 - **Appending:** replace `list(group, i)` and `mode: 'append'` with [`append(group, i)`](/kit/lists/#listing-from-your-own-kernel) from any branch, then `finish(pass)`. Every group has room for the whole source, so `capacities` and `overflow` go.
-- **Grid walks:** replace the loops over `RANGES` with [`walk` or `around`, `next` and `neighbour`](/kit/grid/#a-neighbour-walk). Pass `cells.candidates` without calling it.
+- **Grid walks:** replace the loops over `RANGES` with [`walk` or `around`, `next`, `neighbour` and `slot(walk)`](/kit/grid/#a-neighbour-walk). Pass `cells.candidates` without calling it, and replace `cells.dispatch(pass)` with `rows.each(root, cells.sorted, …)`. `grid.counting`, `grid.radix`, the `binning` option, `cells.inject()`, `slotAt`, `count`, `capacity`, `WORKGROUP` and `BLOCK` are gone.
 - **Grid blocks:** `blocks`, `margin` and `dispatchBlocks` are gone. [Mark and list your own tiles](/kit/grid/#working-in-sorted-order).
 - **GPU state machines:** `machines.create` is gone. Keep a `machines.Row` in your row and call [`machines.step`](/kit/machines/#every-step) in your kernel. Start rows with `machines.start(state, seed)`, set events as bits, and list by state with `lists`.
 - **Coroutines, time:** [`run`](/kit/coroutines/) takes `dt`, not the frame, and `create()` takes no options. Errors leave `run` instead of going to `onError`.
-- **Coroutines, waits:** write `yield* nextFrame()`. Repeat it for `frames(n)`, and replace `wait({ ready })` and `deferred()` with `when(() => ready)`.
+- **Coroutines, waits:** delegate every wait with `yield*`: `yield* nextFrame()` (which now returns `dt`, not a `Frame`), `yield* seconds(…)`, `yield* until(…)` and `yield* when(…)`. Repeat `nextFrame()` for `frames(n)`, and replace `wait({ ready })` and `deferred()` with `when(() => ready)`.
 - **Coroutines, children:** replace `child` with `scheduler.start`, cancelled in a `finally`. `status`, `result` and `error` become `done`. `budget` has no replacement: check the time yourself, then wait a frame.
 
 ## New in 0.3

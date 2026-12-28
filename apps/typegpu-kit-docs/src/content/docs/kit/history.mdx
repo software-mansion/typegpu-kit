@@ -129,6 +129,28 @@ angle = frame.time;
 now.write(angle);
 ```
 
+## Last frame's picture
+
+For a pass that blends each frame with the last, `history.texture(root, size, spec)` pairs two targets of one spec. Call `turn()` once per recording: it swaps `now` and `before`, increments `count` and returns `false` on the first turn, after a resize or after `reset()`.
+
+```ts twoslash
+import { history, targets, type Frame, type Surface } from '@typegpu/kit';
+import type { TgpuRoot } from 'typegpu';
+declare const root: TgpuRoot, surface: Surface, frame: Frame;
+declare function blend(
+  frame: Frame,
+  into: targets.Target<typeof targets.HDR>,
+  prev: targets.Target<typeof targets.HDR>,
+  valid: boolean,
+): void;
+// ---cut---
+const trail = history.texture(root, surface, targets.HDR);
+
+// Each frame
+const hasBefore = trail.turn();
+blend(frame, trail.now, trail.before, hasBefore);
+```
+
 ## Limits
 
 - One previous frame only. A jump such as a teleport reads as motion for a frame.

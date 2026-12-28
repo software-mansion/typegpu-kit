@@ -68,8 +68,8 @@ export interface Surface extends Base {
 }
 
 /**
- * Creates a react-native-webgpu canvas surface for presentation on the JS thread. Throws if the
- * canvas has no WebGPU context or the fixed size is invalid.
+ * Creates a react-native-webgpu canvas surface. Throws if the canvas has no WebGPU context or the
+ * fixed size is invalid.
  *
  * @param canvas the `CanvasRef` from a `<Canvas ref>`; its context's canvas holds the size
  * @param options.pixelRatio `PixelRatio.get()`

@@ -428,7 +428,7 @@ const UNTIMED = {};
  * Throws for a `size` that is not a power of two from 16 to 2048, or `samples` below 1.
  *
  * @injects definition the cube, the harmonics and the settings that `environment.reflection`,
- * `irradiance`, `backdrop` and `ambient` read
+ * `irradiance`, `backdrop`, `ambient` and `fog` read
  * @binds 1 uniform: `reflection` reads the settings, reflection cube and filtering sampler
  * @binds 2 uniform: `irradiance` and `ambient` read the settings and harmonics
  * @owns 2 textures, 2 buffers, a sampler, 3 pipelines plus one per texture kind used and one per added function, bind groups: the

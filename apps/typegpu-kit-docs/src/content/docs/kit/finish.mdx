@@ -160,7 +160,7 @@ frames.create(root, (frame) => {
 
 - **Metering** `record(frame)` averages the log luminance of 4096 samples and aims exposure at `key` over that average, within `lowest` and `highest`, on the GPU for the same frame's final pass.
 - **Speed** Exposure eases in stops over `dt`, as [`clock.ease`](/kit/clock/#easing-towards-a-goal) does, at `rise` or `fall` per second; by default a flash dims three times faster than darkness brightens. The first `record`, or one on an encoder without `{ dt }`, jumps to the target.
-- **Trim and views** `final.settings.exposure` multiplies the adapted value. A second view takes its own `finish.exposure` and final pass. Read it through `finish.current` with `root.pipe(eye.inject())`. `eye.settings` patches like the others, without overlapping fields.
+- **Trim and views** The final pass's own `exposure` setting multiplies the adapted value. A second view takes its own `finish.exposure` and final pass. Read it through `finish.current` with `root.pipe(eye.inject())`. `eye.settings` patches like the others, without overlapping fields.
 
 </Rules>
 
@@ -279,6 +279,6 @@ A wide full-resolution blur needs hundreds of samples per pixel, so bloom blurs 
 <Deep title="Limits" tag="limits">
 
 - `tone` and `grade` compile into pipelines; switching them takes another final pass. Stage order is fixed, so a custom vignette or encoding goes in `grade` with `vignette: 0` and `encode: false`.
-- Built-in curves are per channel, shifting orange toward yellow and blue toward cyan; write a custom `tone` with `@typegpu/color`'s Oklab for better. `exposure` meters with one 256-thread workgroup at any resolution, floors luminance at 0.0001 and weighs every sample alike.
+- `tone.aces` works per channel, shifting orange toward yellow and blue toward cyan. The other curves hold hues better, and a custom `tone` in `@typegpu/color`'s Oklab can keep them. `exposure` meters with one 256-thread workgroup at any resolution, floors luminance at 0.0001 and weighs every sample alike.
 
 </Deep>

@@ -61,7 +61,7 @@ export function startBlockfall(start: Start) {
 
       const its = scope(root);
       const scene = await createScene(its, surface, options);
-      const loop = createFrames(root, (frame) => scene.frame(frame));
+      const loop = createFrames(its, (frame) => scene.frame(frame));
       const animation = animate(loop, { surface, onError: console.error });
 
       const destroy = () => {
@@ -93,13 +93,13 @@ blockfall.send(({ scene }) => {
 
 - **Any value** `own` keeps whatever `create` returns, built with the same setup as a web page.
 - **Named imports** let worklets load `createScene`, `createFrames`, `animate` and `tgpu` with their shaders on the worker; a namespace import is copied and uncallable there.
-- **Sends** made while `create` runs wait for it. `send` is a worklet, so a gesture on the UI runtime sends straight to the worker. It reuses cached argument copies, so send a new object, not a mutated one. `run` awaits an async closure on the value's runtime. Errors from `create`, sent closures or scheduling reach `onError`.
+- **Sends** made while `create` runs wait for it. `send` is a worklet, so a gesture on the UI runtime sends straight to the worker. Across runtimes, worklets reuses its cached copy of an object, so send a new object, not a mutated one. From the value's own runtime, `send` copies nothing and runs in a microtask. `run` awaits an async closure on the value's runtime. Errors from `create`, sent closures or scheduling reach `onError`.
 
 </Rules>
 
 ## Frames on a worker
 
-On a runtime from `worker`, `requestAnimationFrame` runs at the display's vsync, so `animate` needs no `schedule`. On another worklet runtime it is a 16 ms timer.
+On a runtime from `worker`, `requestAnimationFrame` runs at the display's vsync, so `animate` needs no `schedule`. On a plain `createWorkletRuntime` runtime it is a 16 ms timer; the UI runtime already follows the display.
 
 - The thread waits for the vsync, so closures sent and promises settled meanwhile run right before the next frame.
 - A frame that runs past the vsync is followed at once by the next one, without waiting for another.
@@ -119,7 +119,7 @@ pointer.read(here);
 
 - A cell is one synchronizable per field, read without a lock or allocation, one field at a time, so a read can mix two writes: fine for pointers and sticks, not for a transform.
 - It holds the latest value only; send taps and keys through `send`, which queues them.
-- `post(fn)` calls React Native code with arguments copied at each call. Worklet callbacks run on the calling runtime.
+- `post(fn)` calls React Native code from any runtime, copying the arguments at each call. `callable(fn)` does the same, but leaves a worklet as it is, to run where it is called.
 - What a kit module returns, such as a mesh pool or a table, holds functions that work only on the runtime that made it. Send the data it is made from and create it where you draw.
 
 ## With code you already have

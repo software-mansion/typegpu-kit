@@ -196,4 +196,4 @@ frameLoop(gpu, (f) => {
 ## Limits
 
 - None of this works on three's WebGL fallback, and `renderer.backend.device` and `.get` are internals that can change.
-- Each library draws in its own passes. An overlay hidden by three's objects needs a depth target both draw into, set up for [reversed depth](/kit/passes/#reversed-depth) with `reversed: true` on the custom camera over three's reversed buffer. The canvas has one owner: no `web.surface` over one three or vgpu configured.
+- Each library draws in its own passes. An overlay hidden by three's objects needs a depth target both draw into; pass `reversed: true` on the custom camera if three was created with `reversedDepthBuffer: true` ([reversed depth](/kit/passes/#reversed-depth)). The canvas has one owner: no `web.surface` over one three or vgpu configured.

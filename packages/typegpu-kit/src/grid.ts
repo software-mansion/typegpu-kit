@@ -104,7 +104,7 @@ interface GridOptions {
 export interface Grid<T extends d.AnyWgslData> extends Disposable {
   /**
    * Holds the source's rows in cell order after each sort, for `rows.each`, a dispatch or lists.
-   * Entries are the sorted indices that `index` returns.
+   * Entries are the sorted indices that `near.$.at` holds and `neighbourAt` reads.
    */
   readonly sorted: Group;
   /**

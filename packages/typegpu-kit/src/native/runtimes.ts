@@ -55,7 +55,8 @@ export interface WorkerRuntime extends Runtime, Disposable {
 }
 
 /**
- * Creates a worker runtime with WebGPU installed and a minimum delay for zero-delay timers.
+ * Creates a worker runtime with WebGPU installed, display-linked `requestAnimationFrame` and a
+ * minimum delay for zero-delay timers.
  *
  * @returns a runtime to `own` values on, which you destroy
  */

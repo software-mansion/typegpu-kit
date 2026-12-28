@@ -114,7 +114,7 @@ Search `docs/` for a word you know from elsewhere, such as skybox or raycast, be
 
 A module is a piece of your frame. Join it first, as the start of its card does, then set options. It joins in three places:
 
-- Your shader calls its `'use gpu'` members, such as `occlusion.at(position)` of an `ao`, with its `inject()` in your pipeline.
+- Your shader calls its `'use gpu'` members, such as `sparks.emit(p)`, or shares its part (`shared: [occlusion]`) to call `occlusion.at(position)`.
 - Your function fills its hook: `material` of a kind, `grade`, `ambient`, `attenuation`, `shade`.
 - Your pass or `passes.drawing` stands beside its `record` or `drawing` in the frame.
 
@@ -182,7 +182,6 @@ Before writing code for Safari, Firefox or React Native, read `platforms.md`. On
 
 ## Testing
 
-- Check shaders, bindings, variant fan-out and leaks without a GPU using `tgpu-inspect check <entry>` (from `typegpu-inspector`). Use `tgpu-inspect shot [--vs <ref>]`, `measure --vs <ref|variant>` (2560x1440 uncapped under `gpu-lock`), `peek [<target|buffer...>|--all]` (numeric stats, NaN%, auto-decoded buffers) and `dev` + `live` before writing throwaway browser or Dawn scripts.
 - On `recordingRoot()` with `offscreenSurface()`, pin passes and pipelines, check that steady frames create nothing and compare `log.alive({ uniforms: false })` before creation and after `destroy()`.
 - Run the frames a host or `animate` requests one at a time with `steppedSchedule()`.
 - Compile WGSL on dawn.node with `gpuRoot()` from `@typegpu/kit/testing/dawn` (or `createDawnRoot()` and `settleDevice()` from `@typegpu/kit/testing/dawn-node` outside Vitest); fail on TypeGPU warnings with the `@typegpu/kit/testing/warnings` setup file.

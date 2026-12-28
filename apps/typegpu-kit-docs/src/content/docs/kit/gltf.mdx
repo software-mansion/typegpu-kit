@@ -221,14 +221,14 @@ Convert these before shipping, with [`gltf-transform`](https://gltf-transform.de
 | textures only in KTX2     | `gltf-transform ktxdecompress in.glb out.glb` |
 
 - `read` refuses separate buffer and image files; [`load`](#models-in-several-files) fetches them, or `gltf-transform copy in.gltf out.glb` packs them. Required extensions beyond `KHR_mesh_quantization`, `KHR_materials_emissive_strength`, `KHR_texture_transform`, `KHR_node_visibility`, `EXT_mesh_gpu_instancing`, `EXT_texture_webp`, `EXT_texture_avif` and Draco throw.
-- It skips morph targets, cameras, lights, nodes `KHR_node_visibility` hides and `TEXCOORD_1` no texture reads, unless `{ uvs1: true }` keeps a lightmap unwrap. A texture reading it needs a pool with [`uvs1: true`](/kit/meshes/#textures), and later sets throw. `KHR_texture_transform` becomes the texture's [`transform`](/kit/meshes/#textures), as the [cloister](/examples/cloister/) reads from Blender. Lines and points throw: `gltf.read reads triangles, got a primitive of mode 1.`
+- It skips morph targets, cameras, lights, nodes `KHR_node_visibility` hides and `TEXCOORD_1` no texture reads, unless `{ uvs1: true }` keeps a lightmap unwrap. Add a model with `uvs1` before the [mesh pool](/kit/meshes/#textures) allocates its buffers; textures reading `TEXCOORD_2` or higher throw. `KHR_texture_transform` becomes the texture's [`transform`](/kit/meshes/#textures), as the [cloister](/examples/cloister/) reads from Blender. Lines and points throw: `gltf.read reads triangles, got a primitive of mode 1.`
 
 ## Broken files
 
 `read` checks every index, buffer view and accessor range before following it, which matters for player uploads:
 
 ```txt
-Accessor 0 exceeds its buffer view. It needs 12000000 bytes, but the view has 36.
+Accessor 0 exceeds its buffer view. It needs 12000000 bytes in steps of 12 or more, and the view has 36 in steps of 12.
 ```
 
 <Rules>

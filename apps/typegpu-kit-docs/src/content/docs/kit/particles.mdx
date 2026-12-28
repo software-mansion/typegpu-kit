@@ -335,7 +335,7 @@ const smoke = particles.create(root, {
 });
 ```
 
-Keys are `f32` of where the particle draws this frame, NaN last. Each `compact` sorts the whole capacity with [`sorter`](/kit/sorter/) in its compute pass: a key buffer, one dispatch and four radix passes. A system in two passes sorts for its own camera only.
+Keys are `f32` of where the particle draws this frame, NaN last. Each `compact` keys and sorts the live particles with [`sorter`](/kit/sorter/) in its compute pass: a key buffer, one dispatch and four radix passes. A system in two passes sorts for its own camera only.
 
 ## Where they meet the scene
 
@@ -402,7 +402,7 @@ To show the live count, [read back](/kit/readback/) word 1 of `args`, the indire
 | `live()`      | The live particles, for [`rows.each`](/kit/rows/), a grid, a picker or live lists.                                   |
 | `drawing`     | How the live particles draw, for `scene.add`.                                                                        |
 
-Standard particles use 64 bytes each. A 4096-slot pool takes 256 KiB plus live-list buffers. For custom fields, each queued burst also stores a particle, adding 64 bytes.
+Standard particles use 64 bytes each. A 4096-slot pool takes 256 KiB plus live-list buffers. For custom fields, each queued burst also stores a particle, adding one particle's bytes (at least 64).
 
 ## Errors
 
@@ -418,12 +418,12 @@ Standard particles use 64 bytes each. A 4096-slot pool takes 256 KiB plus live-l
 - **Lit particles** run the light loop for every pixel of every quad, so keep them small or few under many lights.
 - **Storage buffers** A stage binds at most 8 storage buffers. A system's own kernels and stages leave its callbacks this many:
 
-  | Runs in | Binds of its own                           | Left for               |
-  | ------- | ------------------------------------------ | ---------------------- |
-  | step    | the pool                                   | `update` and `died`: 7 |
-  | spawn   | the pool, its ring counter and burst queue | `born`: 5              |
-  | drawing | the pool and the live slots                | `place` and `shade`: 6 |
-  | keying  | the pool, keys, live slots and draws       | `order`: 4             |
+  | Runs in | Binds of its own                                  | Left for               |
+  | ------- | ------------------------------------------------- | ---------------------- |
+  | step    | the pool                                          | `update` and `died`: 7 |
+  | spawn   | the pool, its ring counter and burst queue        | `born`: 5              |
+  | drawing | the pool and live slots (vertex), pool (fragment) | `place`: 6, `shade`: 7 |
+  | keying  | the pool, keys, live slots and draws              | `order`: 4             |
 
   Each system `died` or `update` emits into takes 2, its pool and ring counter. `born` runs in every kernel that emits into the system, so what it reads counts there too. [Bindings per stage](/kit/pipelines/#bindings-per-stage) lists what each module binds.
 

@@ -127,7 +127,7 @@ A depth resize replaces the occlusion's textures at the next `record`, so shadin
 ## What it binds
 
 - `occlusion.at` binds a shared texture and state uniform, plus the occlusion's camera when it differs from the pass's.
-- The trace binds depth, normal, camera, settings and state.
+- The trace binds depth, optional normal, camera, settings and state.
 - The denoise binds raw occlusion, settings and state, plus history and both current and previous cameras with `temporal`.
 - `occlusion.output` is `rg16float`: visibility in red, eye distance in green, drawn in `occlusion.region`. [Intermediate targets](/kit/finish/#intermediate-targets) shows how to view it.
 

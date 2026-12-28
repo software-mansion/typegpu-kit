@@ -2,8 +2,8 @@
 
 <img src=".github/readme/hero.png" width="100%" alt="TypeGPU Kit, created by Software Mansion, over a frame of the Slime mould example" />
 
-[Documentation](https://docs.swmansion.com/typegpu-kit/) —
-[Getting started](https://docs.swmansion.com/typegpu-kit/getting-started/) —
+[Documentation](https://docs.swmansion.com/typegpu-kit/) ·
+[Getting started](https://docs.swmansion.com/typegpu-kit/getting-started/) ·
 [Examples](https://docs.swmansion.com/typegpu-kit/examples/)
 
 </div>
@@ -59,8 +59,8 @@ in your `'use gpu'` functions. With plain TypeScript, write them as functions, s
 `std.mul(a, b)`. The web entries need neither tsover nor React.
 
 [Setting up a project](https://docs.swmansion.com/typegpu-kit/setup/#setting-up-a-project)
-covers the bundler plugin and React Native. Upgrading from 0.1? See
-[Migrating to 0.2](https://docs.swmansion.com/typegpu-kit/migrating-to-0-2/).
+covers the bundler plugin and React Native. Upgrading from 0.2 or 0.1? See
+[Migrating to 0.3](https://docs.swmansion.com/typegpu-kit/migrating-to-0-3/).
 
 ## A frame
 
@@ -77,13 +77,13 @@ the final pass. Then it submits once.
   helpers for writing modules and a scope that compiles and frees what a scene made.
 - **Passes and targets:** scene passes, last-frame history, render targets that resize together,
   textures baked from a shader function, mip chains, cameras and shared bind groups.
-- **Data on the GPU:** tables of rows, live lists, state machines, a neighbour grid, workgroup
-  reduce and scan, and a radix sort.
+- **Data on the GPU:** tables of rows, row traversal, live lists, state machines, a neighbour grid,
+  workgroup reduce and scan, and a radix sort.
 - **Reading back:** buffer readback, event counters, a picker and dynamic resolution.
-- **Rendering:** shapes, a mesh pool that holds them and glTF models, instances, Gaussian splats
-  (PLY, SPZ, SOG v2/v3 and streamed multi-LOD), impostors, skinned poses, lines with joins, caps
-  and dashes, lighting with a sun, sky, fog, point lights and shadows, environment light, physically
-  based shading and materials, and ambient occlusion.
+- **Rendering:** shapes, a mesh pool that holds them and glTF models, instances, quads, Gaussian
+  splats (PLY, SPZ, SOG v2/v3 and streamed multi-LOD), impostors, skinned poses, lines with joins,
+  caps and dashes, lighting with a sun, skies, fog, point, spot and area lights and shadows,
+  environment light, physically based shading and materials, and ambient occlusion.
 - **Post-processing:** bloom, auto exposure, FXAA, TAA, depth of field, and a final pass with
   tone curves, grading, a vignette and dither.
 - **Particles and text:** particles with your own update and shading, trails, and MSDF text from
@@ -164,5 +164,5 @@ TypeGPU Kit, TypeGPU and other Software Mansion libraries.
 
 Since 2012 [Software Mansion](https://swmansion.com) is a software agency with experience in
 building web and mobile apps. We are Core React Native Contributors and experts in dealing with
-all kinds of React Native issues. We can help you build your next dream product –
+all kinds of React Native issues. We can help you build your next dream product:
 [Hire us](https://swmansion.com/contact/projects?utm_source=typegpu-kit&utm_medium=readme).

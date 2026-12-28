@@ -69,8 +69,8 @@ export interface FittedShadowOptions extends ShadowMapOptions {
    */
   readonly splits?: readonly number[];
   /**
-   * Places the cascades in the sun's light space whenever the shadow fits them: on each `record`,
-   * after `aim` and after `setFar`. Needs an `eye`. Default `lighting.fitSlices`, a sphere around
+   * Places the cascades in the sun's light space whenever the shadow fits them: at creation, on
+   * `setSize` and on each `record`. Needs an `eye`. Default `lighting.fitSlices`, a sphere around
    * each slice of the view, snapped to whole texels.
    * @cpu
    */

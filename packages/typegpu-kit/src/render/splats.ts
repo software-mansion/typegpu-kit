@@ -32,7 +32,7 @@
  * @binds 2 storage: the colour drawing's vertex stage (`projected` and `order`); 0 in fragment
  * @binds 2 storage, 2 uniform: depth-only shadow/cutout vertex stage for packed/stream clouds; 0 in fragment
  * @owns buffers, textures, pipelines, bind groups, a sorter: the packed splat and inline SH
- * storage (or paged pools and block table for `stream`), cloud settings, and for each colour pass
+ * storage (or paged pools and block table for `stream`), cloud settings, and for each colour
  * pass the projected splats, keys, order, draw and dispatch arguments, the last frame's
  * inputs, view uniform, kernels, draw pipeline and sorter. A `group` owns one shared projected/sort/draw set sized across all members.
  * @records `stream.update(frame)` records at most one SOG decode compute pass into `frame.encoder`
