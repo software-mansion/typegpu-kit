@@ -414,8 +414,8 @@ describe('camera', () => {
       feeds();
       read.push(camera.latest(device));
     });
-    camera.destroy();
-    await fake.settle();
+    // As a scene's own destroy does
+    await onRuntime(worker, () => camera.destroy());
     await onRuntime(thread, () => camera.write(cameraFrame(4n)));
 
     expect(read.slice(4).map((each) => each?.serial)).toEqual([3, 3, 3]);
