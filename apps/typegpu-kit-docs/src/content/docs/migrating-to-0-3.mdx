@@ -5,7 +5,7 @@ description: Upgrade a program from TypeGPU Kit 0.2 to 0.3, with every rename, r
 
 TypeGPU Kit 0.3 makes a [pass](/kit/passes/) draw what you add to it, gives a scene a [scope](/kit/pipelines/#scope) that frees it, and lets every module read [live rows](/kit/rows/) the same way. Most programs lose code: `fit`, `flush`, lists of drawn handles and most `destroy` functions go.
 
-Work down the page: rename, fix what the type checker reports, then read [Changed defaults](#changed-defaults) for what it can't. The peer dependencies and the React Native patches are the same as in 0.2.
+Work down the page: rename, fix what the type checker reports, then read [Changed defaults](#changed-defaults) for what it can't. On React Native, 0.3 needs `react-native-webgpu` 0.23.0 or later. The other peer dependencies and the React Native patches are the same as in 0.2.
 
 ## Renames
 
@@ -215,6 +215,7 @@ web.host(createScene, { canvas, options: { boxes: 3 } });
 - **Scene `destroy`:** keep it only for what the root didn't make, such as audio or a timer.
 - **Tests:** call `createScene(scope(root), surface)`.
 - **Pixel ratio on React Native:** `hosted.setMaxPixelRatio(n)` moves to the surface. Call `surface.setMaxPixelRatio(n)` in a closure you `send`, or change `useScene`'s `maxPixelRatio`.
+- **Frames on a React Native worker:** delete `runtimes.vsync(worker)` and the `schedule` you gave it to. On a runtime from [`runtimes.worker`](/kit/runtimes/), `requestAnimationFrame` follows the display.
 
 ## Frames, targets and history
 

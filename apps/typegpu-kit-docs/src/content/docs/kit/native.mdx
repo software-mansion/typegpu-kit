@@ -144,7 +144,7 @@ Blockfall's `scene.ts` runs unchanged on the web. `blockfall` is a worklet calli
 const { canvas, scene, error } = useScene(blockfall, { on: 'ui', options: { onScore: setScore } });
 ```
 
-`'worker'` keeps scene work off the UI, and a runtime of your own shares one worker. `'ui'` shares Reanimated's runtime, so long frames delay the UI, for shared values read in the same frame. `'js'` shares the thread with React, needs no worklet wrapper and debugs in React Native DevTools.
+`'worker'` keeps scene work off the UI, and a runtime of your own shares one worker. `'ui'` shares Reanimated's runtime, for shared values read in the same frame and, on Android, touches about one frame sooner, but long frames delay the UI. `'js'` shares the thread with React, needs no worklet wrapper and debugs in React Native DevTools.
 
 ### Steering it
 
