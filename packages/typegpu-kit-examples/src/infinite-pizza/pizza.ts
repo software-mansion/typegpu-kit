@@ -17,8 +17,8 @@ const CLOTH = color(0.045, 0.34, 0.27);
 const CLOTH_DARK = color(0.025, 0.255, 0.21);
 const CREAM = color(1, 0.95, 0.83);
 const STRING = color(1, 0.8, 0.42);
-const DOUGH = color(0.93, 0.68, 0.36);
-const BAKED = color(0.8, 0.43, 0.13);
+const DOUGH = color(0.98, 0.8, 0.53);
+const BAKED = color(0.84, 0.5, 0.19);
 const BURNT = color(0.24, 0.09, 0.03);
 const LIGHT = color(1, 0.96, 0.88);
 
@@ -56,6 +56,8 @@ const Pulled = d.struct({
   turn: d.vec2f,
   scale: d.f32,
   height: d.f32,
+  /** Its reach from `anchor` before scaling. */
+  size: d.f32,
 });
 export const nowhere = {
   chart: chartOf(identity, home),
@@ -64,6 +66,7 @@ export const nowhere = {
   turn: d.vec2f(1, 0),
   scale: 1,
   height: 0,
+  size: 0,
 };
 
 /** Which slice is missing, and how much of it, from 0 to 1. */
@@ -100,11 +103,11 @@ const crust = (z: d.v2f, r: number) => {
   const across = (r - CRUST) / PUFF;
   const out = z / r;
   const big = perlin2d.sampleWithGradient(z * 5);
-  const small = perlin2d.sampleWithGradient(z * 17 + 3);
+  const small = perlin2d.sampleWithGradient(z * 23 + 3);
   const round = std.sqrt(std.max(1 - across * across, 0.05));
   let tint = std.mix(DOUGH, BAKED, std.saturate(round * 0.9 + big.x * 0.9 - 0.1));
   // Leopard spots, where a bubble touched the oven's roof
-  tint = std.mix(tint, BURNT, std.smoothstep(0.16, 0.42, small.x + big.x * 0.45) * 0.85);
+  tint = std.mix(tint, BURNT, std.smoothstep(0.2, 0.62, small.x + big.x * 0.8) * 0.9);
   return Look({
     color: tint,
     slope: out * ((-across / round) * 0.95) + big.yz * 0.16 + small.yz * 0.14,
@@ -160,23 +163,25 @@ export function createPizza(root: TgpuRoot) {
     look.slope += normal * (std.smoothstep(0.045, 0, inner - gap) * 1.3 * far);
     const top = lit(look, lamp);
 
-    // Down in the cut: the cloth, in the shadow of the slice on the lamp's side
-    const wall = std.dot(normal, lamp);
-    const reach = 0.05 + 0.1 * std.saturate(wall + 0.5);
-    const shade = std.mix(0.22, 0.95, std.smoothstep(0, reach, std.abs(inner - gap)) * std.saturate(depth * 3));
-    const below = cloth(z) * shade;
+    // Down in the cut: the cloth, shaded by the wall toward the lamp, and the dough of the wall
+    // that faces the eye
+    const reach = 0.05 + 0.2 * std.saturate(0.2 - std.dot(normal, lamp) * 1.6);
+    const bright = std.smoothstep(0, reach, inner) * std.saturate(depth * 3);
+    const facing = std.saturate(std.dot(normal, inSlice(spot, d.vec2f(0, 1))) * 1.5);
+    const wall = std.smoothstep(foot, -foot, inner - 0.05 * facing) * std.saturate(depth * 4 - 1);
+    const below = std.mix(cloth(z) * std.mix(0.24, 0.9, bright), DOUGH * 0.42, wall * facing);
     const cover = std.smoothstep(-foot, foot, inner - gap) * far + (1 - far);
     let out = std.mix(below, top, cover);
 
     // Cheese across the cut: thick at the slices, thin at the middle, a mirror image beyond it
-    const stretch = std.smoothstep(0.02, 0.05, gap) * (1 - std.smoothstep(0.02, 0.2, depth));
+    const stretch = std.smoothstep(0.026, 0.05, gap) * (1 - std.smoothstep(0.02, 0.2, depth));
     if (stretch > 0) {
       const name = d.vec2f(sideName(spot, d.u32(side)).xy) * 0.013;
-      const web = perlin2d.sample(d.vec2f(along * 26, 0) + name) + 0.12;
+      const cell = along * 16 + perlin2d.sample(d.vec2f(along * 9, 0) + name) * 1.6;
       const t = std.saturate(inner / gap);
-      const hold = web - 0.34 * (1 - t * t);
-      const thin = std.smoothstep(0, 0.05 + foot, hold) * stretch * far;
-      const gooey = STRING * (0.55 + 0.6 * std.smoothstep(0, 0.25, hold)) + std.smoothstep(0.1, 0.22, hold) * 0.12;
+      const hold = 0.06 + 0.5 * t * t * t - std.abs(std.fract(cell) - 0.5);
+      const thin = std.smoothstep(-0.02 - foot * 8, 0.02 + foot * 8, hold) * stretch * far;
+      const gooey = STRING * (0.62 + 0.5 * std.smoothstep(0, 0.12, hold)) + std.smoothstep(0.04, 0.07, hold) * 0.08;
       out = std.mix(out, gooey, thin * (1 - cover));
     }
     return out;
@@ -193,10 +198,11 @@ export function createPizza(root: TgpuRoot) {
   const into = (pull: d.Infer<typeof Pulled>, z: d.v2f) => {
     'use gpu';
     const p = unposed(pull, z);
+    const past = pull.size - std.length(p - pull.anchor);
     const room = 1 - std.dot(p, p);
-    if (room < 0.002) return d.f32(-1);
+    if (past < 0 || room < 1e-4) return std.min(past, -0.1) * pull.scale;
     const s = sides(place(pull.chart, p).at);
-    return std.min(s.x, s.y, s.z) * room * 0.5 * pull.scale;
+    return std.min(std.min(s.x, s.y, s.z) * room * 0.5, past) * pull.scale;
   };
 
   const cheese = (under: d.v3f, z: d.v2f, pixel: number, first: number) => {
@@ -214,14 +220,14 @@ export function createPizza(root: TgpuRoot) {
       const middle = 4 * t * (1 - t);
       const sag = strand.bend * middle;
       const off = p - run * t - sag;
-      const thin = std.mix(1, 0.3, middle * std.smoothstep(0, 0.3, size));
-      const width = 0.02 * thin * std.saturate(strand.holds * 1.6 - middle * (1 - strand.holds) * 1.6);
+      const thin = 1 - 0.68 * middle * std.smoothstep(0, 0.3, size);
+      const width = 0.027 * thin * std.saturate(strand.holds - middle * (1 - strand.holds));
       const away = std.length(off) - width;
       if (away < best) {
         best = away;
         slope = off / std.max(width, 1e-4);
       }
-      near = opSmoothUnion(near, away, 0.022);
+      near = opSmoothUnion(near, away, 0.034);
     }
     const cover = std.smoothstep(pixel, -pixel, near);
     const shadow = std.smoothstep(0.03, 0, near) * 0.35;

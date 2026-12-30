@@ -15,7 +15,7 @@ import { createView } from './view.ts';
 const HDR = 'rgba16float';
 /** Half a cut's width at rest, and what a fast drag adds, in hyperbolic length. */
 const CUT = 0.016;
-const PULLED_OPEN = 0.085;
+const PULLED_OPEN = 0.065;
 /** Seconds between slices taken by nobody in particular, and until the first. */
 const HELPING = 3.4;
 const FIRST = 1.1;
@@ -128,6 +128,7 @@ export async function createScene(root: Scope, surface: Surface, options: Loaded
           turn: d.vec2f(Math.cos(pose.turn), Math.sin(pose.turn)),
           scale: pose.scale,
           height: pose.height,
+          size: pose.size,
         };
       }),
     );
@@ -161,7 +162,7 @@ export async function createScene(root: Scope, surface: Surface, options: Loaded
       const move = view.update(dt, values.wander);
       pulls.update(dt, move);
       for (const h of holes) h.age += dt;
-      const goal = view.pace * PULLED_OPEN * values.stretch;
+      const goal = Math.max(view.pace - 0.14, 0) * PULLED_OPEN * values.stretch;
       open += (goal - open) * (1 - Math.exp(-dt * (goal > open ? 14 : 5)));
 
       pizza.frame.write({

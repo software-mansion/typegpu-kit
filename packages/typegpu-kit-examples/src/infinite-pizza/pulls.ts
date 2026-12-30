@@ -16,8 +16,8 @@ import {
 export const PULLS = 3;
 export const STRINGS = 9;
 /** Seconds a slice hangs by its cheese, and in all. */
-const SNAP = 1.15;
-const LIFE = 2.3;
+const SNAP = 1.5;
+const LIFE = 2.6;
 /** How far the slice's inside reaches on screen once lifted, in disk radii. */
 const SIZE = 0.3;
 
@@ -29,8 +29,13 @@ const smooth = (t: number) => {
 /** Settles at 1 after swinging a little past it. */
 const spring = (t: number) => 1 - Math.exp(-5.5 * t) * Math.cos(9 * t);
 
-/** The slice's middle, 0.406 from its corner, and points along its three sides. */
+/** The slice's middle, 0.406 from its corner, its corners and points along its three sides. */
 const MIDDLE: Point = [0.406 * Math.cos(Math.PI / 8), 0.406 * Math.sin(Math.PI / 8)];
+const CORNERS: readonly Point[] = [
+  [0, 0],
+  [CORNER, 0],
+  [CORNER * Math.SQRT1_2, CORNER * Math.SQRT1_2],
+];
 const ROOTS: readonly Point[] = Array.from({ length: STRINGS }, (_, k) => {
   const side = k % 3;
   const t = 0.2 + 0.3 * Math.floor(k / 3) + 0.045 * side;
@@ -61,23 +66,31 @@ export interface Pose {
   readonly scale: number;
   readonly turn: number;
   readonly height: number;
+  /** The slice's reach from `anchor` in the pizza. */
+  readonly size: number;
 }
 
 export const poseOf = ({ map, age, away }: Pull): Pose => {
   const back = invert(map);
   const anchor = apply(back, MIDDLE);
-  const tip = apply(back, [0, 0]);
-  const size = Math.max(Math.hypot(tip[0] - anchor[0], tip[1] - anchor[1]), 0.004);
+  const size = Math.max(
+    ...CORNERS.map((corner) => {
+      const [x, y] = apply(back, corner);
+      return Math.hypot(x - anchor[0], y - anchor[1]);
+    }),
+    0.004,
+  );
   const lifted = spring(age / 0.55);
   const left = Math.max(age - SNAP, 0) / (LIFE - SNAP);
   // It strains against the cheese, then goes
-  const out = 0.36 * smooth(age / SNAP) + 3.1 * left * left;
+  const out = 0.52 * smooth(age / SNAP) + 3.1 * left * left;
   return {
     anchor,
     shift: [Math.cos(away) * out, Math.sin(away) * out],
     scale: mix(1, Math.max(SIZE / size, 1.12), smooth(age / 0.9) * 0.9) * (1 + 0.08 * (lifted - 1)),
     turn: 0.12 * Math.sin(age * 5) * smooth(age / 0.3) + left * 1.3,
     height: smooth(age / 0.5) + left,
+    size: size * 1.35,
   };
 };
 
@@ -94,11 +107,14 @@ export const stringsOf = (pull: Pull, pose: Pose) => {
   return ROOTS.map((root, k) => {
     const from = apply(back, root);
     // They give way one after another
-    const gives = SNAP * (0.62 + 0.38 * (((k * 5) % STRINGS) / (STRINGS - 1)));
+    const gives = SNAP * (0.74 + 0.3 * (((k * 5) % STRINGS) / (STRINGS - 1)));
     const to = carried(pose, from);
-    const swing = 0.035 * Math.sin(pull.age * 9 + k * 2.4) * smooth(pull.age / 0.4);
-    const run = Math.max(Math.hypot(to[0] - from[0], to[1] - from[1]), 1e-3);
-    const bend: Point = [(-(to[1] - from[1]) / run) * swing, ((to[0] - from[0]) / run) * swing + 0.03];
+    const [dx, dy] = [to[0] - from[0], to[1] - from[1]];
+    const run = Math.max(Math.hypot(dx, dy), 1e-3);
+    // Only sideways, so a point of the string stays beside its place on the straight line
+    const swing = 0.03 * Math.sin(pull.age * 9 + k * 2.4) * smooth(pull.age / 0.4);
+    const by = swing + (0.035 * dx) / run;
+    const bend: Point = [(-dy / run) * by, (dx / run) * by];
     return { from, to, bend, holds: 1 - smooth((pull.age - gives + 0.1) / 0.16) };
   });
 };

@@ -65,15 +65,15 @@ export function createBill(root: TgpuRoot, font: Font, surface: Surface) {
     centre = wide
       ? d.vec2f(width - full - Math.max((height - 2 * full) / 2, width * 0.03), height / 2)
       : d.vec2f(width / 2, height * 0.6);
-    const em = wide ? Math.min(width * 0.066, height * 0.12) : Math.min(width * 0.125, height * 0.075);
+    const em = wide ? Math.min(width * 0.056, height * 0.12) : Math.min(width * 0.125, height * 0.075);
     const left = wide ? width * 0.055 : width * 0.07;
     const top = wide ? height / 2 - em * 0.75 : centre.y - full - em * 2.75;
 
     const big = em * 0.95;
     write(SLICES, 'slices.', left + big * 2.18, top, em);
     write(PRICE, '$0.00 each.', left, top + em * 1.12, em);
-    const small = em * 0.56;
-    const base = top + em * 2.3;
+    const small = em * 0.72;
+    const base = top + em * 2.45;
     const sign = small * 0.6;
     let x = left + sign * 2.25;
     const line = eaten > 0 ? `- ${eaten} =` : '';
