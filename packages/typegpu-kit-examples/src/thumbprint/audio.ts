@@ -1,0 +1,81 @@
+// The sound of it: wind on the way down, water that follows the flood, and a bell for the unlock
+
+export type Sound = ReturnType<typeof createSound>;
+
+export function createSound() {
+  let context: AudioContext | undefined;
+  let water: { gain: GainNode; tone: BiquadFilterNode } | undefined;
+  let wind: { gain: GainNode; tone: BiquadFilterNode } | undefined;
+  let out: GainNode | undefined;
+  let level = 0.6;
+
+  const open = () => {
+    if (context || typeof AudioContext === 'undefined') return;
+    context = new AudioContext();
+    const limiter = new DynamicsCompressorNode(context, { threshold: -14, ratio: 12, attack: 0.004 });
+    out = new GainNode(context, { gain: level });
+    out.connect(limiter).connect(context.destination);
+    const { sampleRate } = context;
+    const noise = context.createBuffer(1, sampleRate * 3, sampleRate);
+    const data = noise.getChannelData(0);
+    let brown = 0;
+    for (let i = 0; i < data.length; i++) {
+      brown = (brown + 0.04 * (Math.random() * 2 - 1)) / 1.02;
+      data[i] = brown * 4;
+    }
+    const bed = (type: BiquadFilterType, frequency: number, rate: number) => {
+      const source = new AudioBufferSourceNode(context!, { buffer: noise, loop: true, playbackRate: rate });
+      const tone = new BiquadFilterNode(context!, { type, frequency, Q: 0.6 });
+      const gain = new GainNode(context!, { gain: 0 });
+      source.connect(tone).connect(gain).connect(out!);
+      source.start();
+      return { gain, tone };
+    };
+    water = bed('bandpass', 700, 1.6);
+    wind = bed('lowpass', 300, 0.7);
+  };
+
+  const strike = (frequency: number, after: number, loud: number, long: number) => {
+    if (!context || !out) return;
+    const at = context.currentTime + after;
+    for (const [ratio, share] of [[1, 1], [2.76, 0.35], [5.4, 0.12]] as const) {
+      const gain = new GainNode(context, { gain: 0 });
+      gain.gain.setValueAtTime(0, at);
+      gain.gain.linearRampToValueAtTime(loud * share, at + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, at + long / ratio ** 0.6);
+      const tone = new OscillatorNode(context, { frequency: frequency * ratio });
+      tone.connect(gain).connect(out);
+      tone.start(at);
+      tone.stop(at + long);
+    }
+  };
+
+  return {
+    /** Opens the audio on a real press, as browsers ask, with a soft tick. */
+    press() {
+      open();
+      void context?.resume();
+      strike(196, 0, 0.12, 0.35);
+    },
+    unlock() {
+      [392, 523.25, 659.25, 783.99].forEach((note, i) => strike(note, i * 0.11, 0.13, 2.6));
+    },
+    set volume(value: number) {
+      level = value;
+      if (context && out) out.gain.setTargetAtTime(value, context.currentTime, 0.05);
+    },
+    /** Follows the water's rush and the fall of the view, each from 0 to 1. */
+    update(rush: number, fall: number) {
+      if (!context || !water || !wind) return;
+      const now = context.currentTime;
+      water.gain.gain.setTargetAtTime(rush * 0.55, now, 0.25);
+      water.tone.frequency.setTargetAtTime(420 + rush * 700, now, 0.3);
+      wind.gain.gain.setTargetAtTime(fall * 0.7, now, 0.12);
+      wind.tone.frequency.setTargetAtTime(200 + fall * 900, now, 0.12);
+    },
+    destroy() {
+      void context?.close();
+      context = undefined;
+    },
+  };
+}

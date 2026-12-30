@@ -1,0 +1,113 @@
+// The day that passes while the finger holds: where the sun stands, what the sky sends down, and
+// the lighthouse beam that lights the lamps as it comes round
+
+import { d, std, type TgpuRoot } from 'typegpu';
+import { CORE } from './grid.ts';
+
+export const Day = d.struct({
+  sun: d.vec3f,
+  /** Seconds, for what drifts and ripples. */
+  time: d.f32,
+  sunColor: d.vec3f,
+  /** From 0 by day to 1 at night. */
+  night: d.f32,
+  zenith: d.vec3f,
+  /** The angle the beam has come round to since it was lit, in radians. */
+  swept: d.f32,
+  horizon: d.vec3f,
+  /** The beam's strength. */
+  beam: d.f32,
+  /** The finger's point on the glass. */
+  touch: d.vec2f,
+  /** How far from the finger the land has risen, and how high it stands. */
+  front: d.f32,
+  relief: d.f32,
+  /** The glow of the glyph, and of the ring that spreads from a press. */
+  glyph: d.f32,
+  pulse: d.f32,
+  /** How tall the hills stand, 1 as they were cut. */
+  hills: d.f32,
+});
+
+/** The hours the light passes through. Angles in degrees. */
+const HOURS = [
+  { at: 0, sun: [1.5, 0.66, 0.36], zenith: [0.2, 0.3, 0.5], horizon: [0.95, 0.62, 0.45], up: 14, turn: 118 },
+  { at: 0.45, sun: [2.7, 2.25, 1.6], zenith: [0.2, 0.38, 0.66], horizon: [0.72, 0.8, 0.86], up: 38, turn: 150 },
+  { at: 1, sun: [2.7, 1.75, 0.92], zenith: [0.2, 0.32, 0.56], horizon: [0.8, 0.68, 0.55], up: 27, turn: 205 },
+  { at: 1.5, sun: [1.7, 0.55, 0.22], zenith: [0.12, 0.14, 0.32], horizon: [0.95, 0.42, 0.3], up: 9, turn: 236 },
+  { at: 2, sun: [0.035, 0.06, 0.12], zenith: [0.006, 0.013, 0.035], horizon: [0.02, 0.035, 0.08], up: 32, turn: 250 },
+] as const;
+
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+
+/** The light at `hour`, from 0 at sunrise to 2 at night. */
+export function lightAt(hour: number) {
+  let i = 0;
+  while (i < HOURS.length - 2 && hour > HOURS[i + 1]!.at) i++;
+  const [a, b] = [HOURS[i]!, HOURS[i + 1]!];
+  const t = Math.min(1, Math.max(0, (hour - a.at) / (b.at - a.at)));
+  const s = t * t * (3 - 2 * t);
+  const color = (from: readonly number[], to: readonly number[]) =>
+    d.vec3f(lerp(from[0]!, to[0]!, s), lerp(from[1]!, to[1]!, s), lerp(from[2]!, to[2]!, s));
+  const up = (lerp(a.up, b.up, s) * Math.PI) / 180;
+  const turn = (lerp(a.turn, b.turn, s) * Math.PI) / 180;
+  return {
+    sun: d.vec3f(Math.cos(turn) * Math.cos(up), Math.sin(up), -Math.sin(turn) * Math.cos(up)),
+    sunColor: color(a.sun, b.sun),
+    zenith: color(a.zenith, b.zenith),
+    horizon: color(a.horizon, b.horizon),
+    night: Math.min(1, Math.max(0, (hour - 1.45) / 0.5)),
+  };
+}
+
+export function createDay(root: TgpuRoot) {
+  const uniform = root.createUniform(Day);
+
+  /** The share of the land's height that has risen at a point. */
+  const risen = (p: d.v2f) => {
+    'use gpu';
+    const its = uniform.$;
+    return its.relief * std.smoothstep(0, 1.6, its.front - std.distance(p, its.touch));
+  };
+
+  /** How far the beam has turned past a point since it was lit, in radians. */
+  const passed = (p: d.v2f) => {
+    'use gpu';
+    const to = p - CORE;
+    const turn = std.atan2(to.y, to.x + 1e-4) / (Math.PI * 2);
+    return uniform.$.swept - std.fract(turn + 0.72) * Math.PI * 2;
+  };
+
+  return {
+    uniform,
+    risen,
+    /** How tall the land stands at a point, as a share of how it was cut. */
+    tall: (p: d.v2f) => {
+      'use gpu';
+      return risen(p) * uniform.$.hills;
+    },
+    /** Whether the lamps at a point are lit, from 0 to 1. */
+    lit: (p: d.v2f) => {
+      'use gpu';
+      return std.smoothstep(0, 0.12, passed(p));
+    },
+    /** The beam's light at a point. */
+    beamAt: (p: d.v2f) => {
+      'use gpu';
+      const lap = std.fract(passed(p) / (Math.PI * 2) + 0.5) - 0.5;
+      const across = lap * Math.PI * 2 * 9;
+      const far = std.distance(p, CORE);
+      return (
+        (uniform.$.beam * std.exp(-across * across) * std.smoothstep(0.1, 0.5, far)) /
+        (0.35 + far * 0.3)
+      );
+    },
+    /** The sky's light from a direction. */
+    sky: (direction: d.v3f) => {
+      'use gpu';
+      const its = uniform.$;
+      return std.mix(its.horizon, its.zenith, std.sqrt(std.saturate(direction.y)));
+    },
+  };
+}
+export type DayLight = ReturnType<typeof createDay>;
