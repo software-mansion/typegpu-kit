@@ -111,8 +111,10 @@ export function createAudio() {
     /** Clicks past a tooth, and plucks the tune's note on every other one. */
     tooth(tooth: number, way: number) {
       if (!ready()) return;
-      const when = context!.currentTime;
-      if (when - last < 0.012) return;
+      // Teeth that pass within one frame click one after another, as far as an ear can follow
+      const now = context!.currentTime;
+      const when = Math.max(now, last + 0.014);
+      if (when > now + 0.06) return;
       last = when;
       hiss(when, 0.018, way > 0 ? 0.16 : 0.1, way > 0 ? 3600 : 2500, 1500);
       if (tooth % 2) return;

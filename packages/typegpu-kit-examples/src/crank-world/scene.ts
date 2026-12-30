@@ -18,10 +18,9 @@ import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createAudio } from './audio.ts';
 import { Bit, flatly, look, Look } from './bits.ts';
-import { createCrank } from './crank.ts';
+import { createCrank, createStroke } from './crank.ts';
 import { COLORS, createDevice, studio, TEETH, type ColorName } from './device.ts';
 import { createParade } from './parade.ts';
-import { createStroke } from './stroke.ts';
 
 const HDR = 'rgba16float';
 const SAMPLES = 4;
@@ -34,6 +33,8 @@ const FITS = 1.02;
 const OUTLINE = 1.7;
 /** The fewest pixels that still read as dots and as a line. */
 const LEAST = { spacing: 3, outline: 1.2 };
+/** The step in seconds that plays the show up to its opening. */
+const LEAD = 1 / 60;
 /** Paper and ink as light before the tone curve. */
 const PAPER = [1.16, 1.0, 0.76] as const;
 const INK = [0.012, 0.009, 0.014] as const;
@@ -91,7 +92,8 @@ export async function createScene(root: Scope, surface: Surface) {
   const pool = meshPool.create(root);
   const device = createDevice(root, pool);
   const bits = instances.create(root, pool, { kind: Bit, capacity: 1100 });
-  const parade = createParade(bits, pool);
+  const glows = instances.create(root, pool, { kind: Bit, capacity: 8 });
+  const parade = createParade(bits, glows, pool);
 
   const scene = passes
     .create(root, {
@@ -102,8 +104,10 @@ export async function createScene(root: Scope, surface: Surface) {
     })
     .pipe(light.inject());
   const solid = device.things.renderer();
-  const drawn = bits.renderer().pipe((cfg) => flatly(cfg).with(look, looks));
-  scene.add(solid, drawn, device.panes.renderer({ blend: 'clear' }));
+  const [drawn, glowing] = [bits, glows].map((each) =>
+    each.renderer().pipe((cfg) => flatly(cfg).with(look, looks)),
+  ) as [ReturnType<typeof bits.renderer>, ReturnType<typeof bits.renderer>];
+  scene.add(solid, drawn, glowing, device.panes.renderer({ blend: 'clear' }));
   light.shadow.add(solid, drawn);
 
   const glow = bloom.create(root, { source: screen.hdr, settings: { threshold: 1.6 } });
@@ -155,6 +159,24 @@ export async function createScene(root: Scope, surface: Surface) {
   let spaced = 0;
   let outlined = 0;
 
+  const move = (dt: number) => {
+    crank.update(dt, values.gearing);
+    const { yaw, pitch } = view.pose;
+    parade.update({
+      dt,
+      angle: crank.shown,
+      out: crank.out,
+      unwinding: crank.unwinding,
+      handled: crank.handled,
+      looking: [
+        -Math.sin(yaw) * Math.cos(pitch),
+        -Math.sin(pitch),
+        -Math.cos(yaw) * Math.cos(pitch),
+      ],
+    });
+    device.crank(crank.shown);
+  };
+
   return {
     view,
     settings,
@@ -181,21 +203,12 @@ export async function createScene(root: Scope, surface: Surface) {
       }
 
       const dt = Math.min(frame.dt, 0.05);
-      crank.update(dt, values.gearing);
-      device.crank(crank.shown);
       view.update(frame.dt);
-      const { yaw, pitch } = view.pose;
-      parade.update({
-        dt,
-        angle: crank.shown,
-        out: crank.out,
-        unwinding: crank.unwinding,
-        looking: [
-          -Math.sin(yaw) * Math.cos(pitch),
-          -Math.sin(pitch),
-          -Math.cos(yaw) * Math.cos(pitch),
-        ],
-      });
+      if (!baked) {
+        // The show opens on the last moment of its loop, which it plays up to unseen
+        while (crank.remaining > LEAD) move(LEAD);
+      }
+      move(dt);
       if (values.sound) audio.world(crank.unwinding, parade.risen);
 
       if (!baked) room.bake(frame, lights);

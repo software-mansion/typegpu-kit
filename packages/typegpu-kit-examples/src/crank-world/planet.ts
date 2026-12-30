@@ -65,7 +65,7 @@ export function createPlanet(bits: Bits, pool: meshPool.MeshPool) {
   const world = addPart(bits, globe, { size: 1, wrap: WRAP.round });
   // The lower half, inside out so it shows its inner face. Below the table it casts no shadow
   const night = pool.add(loft(ball(48, 24).map((skin) => skin.slice(0, 13).toReversed())));
-  const sky = addPart(bits, night, { size: NIGHT, wrap: WRAP.plain, tone: 0 });
+  const sky = addPart(bits, night, { size: NIGHT, wrap: WRAP.plain, tone: 1 });
   const dot = pool.add(loft(ball(8, 5)));
   const stars = Array.from({ length: STARS }, (_, k) => {
     // Golden-angle steps down a bowl, a little nearer than the night
@@ -73,7 +73,7 @@ export function createPlanet(bits: Bits, pool: meshPool.MeshPool) {
     const r = Math.sqrt(1 - y * y) * NIGHT * 0.95;
     const size = 0.018 + 0.04 * ((k * 0.618) % 1) ** 4;
     const at: Vec3 = [r * Math.cos(k * 2.4), y * NIGHT * 0.95, r * Math.sin(k * 2.4)];
-    return { at, part: addPart(bits, dot, { size, wrap: WRAP.plain, tone: 1 }) };
+    return { at, part: addPart(bits, dot, { size, wrap: WRAP.plain, tone: 0 }) };
   });
 
   let placed = false;

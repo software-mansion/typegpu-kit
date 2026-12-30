@@ -16,11 +16,14 @@ import {
   turn,
   type Bits,
   type Pose,
+  type Quat,
 } from './rig.ts';
 import type { Vec3 } from './shapes.ts';
 import { beside, edge, GEARS, leap, type World } from './ways.ts';
 
 const TAU = Math.PI * 2;
+/** The lamp's height in the lighthouse's own size. */
+const LAMP = 1.12;
 
 interface Settler {
   readonly who: FigureName;
@@ -32,78 +35,102 @@ interface Settler {
   readonly out?: number;
   /** Radians round the case where it gets out, from +x towards the front. */
   readonly at?: number;
-  /** How far out the world must be before it dares, and seconds it dawdles on the way back. */
-  readonly dares?: number;
+  /** Seconds it waits once the world wants out, and before it flies back. */
+  readonly waits?: number;
   readonly late?: number;
+  /** How fast it marches, 1 by default. */
+  readonly pace?: number;
   /** The lane it walks: on the case, or a table lane's distance from the case. */
   readonly lane?: 'case' | number;
 }
 
+/** How far out the world must be before anyone dares, and the least that keeps them out. */
+const DARES = { go: 0.35, stay: 0.2 };
+/** Seconds the way out takes, and the way back. */
+const WAY = { out: 1.7, back: 0.62 };
+/** The hero's step over the bezel: the shares of its way out in which it stands astride. */
+const ASTRIDE = { from: 0.24, to: 0.42 };
+
 const SETTLERS: readonly Settler[] = [
   {
     who: 'lighthouse',
-    round: 0.62,
-    along: -0.18,
-    home: 0.85,
-    out: 1.7,
-    at: 3.75,
-    dares: 0.4,
+    round: -0.7,
+    along: -0.2,
+    home: 0.82,
+    out: 1.75,
+    at: 1.55,
+    waits: 0.4,
     lane: 0.72,
+    pace: 0.45,
   },
   {
     who: 'keeper',
-    round: 0.95,
-    along: 0.35,
-    home: 0.52,
-    out: 1.0,
-    at: 4.35,
-    dares: 0.55,
+    round: -0.1,
+    along: 0.12,
+    home: 0.6,
+    out: 1.05,
+    at: 2.45,
+    waits: 0.85,
     lane: 0.72,
+    pace: 0.6,
   },
-  { who: 'house', round: 0.2, along: 0.42, home: 0.62, out: 1.15, at: 2.75, dares: 0.6, lane: 0.8 },
-  { who: 'house', round: 3.3, along: -0.3, home: 0.55, out: 1.05, at: 1.2, dares: 0.65, lane: 0.7 },
+  {
+    who: 'house',
+    round: -0.4,
+    along: 0.4,
+    home: 0.62,
+    out: 1.15,
+    at: 3.4,
+    waits: 1,
+    lane: 0.8,
+    pace: 0.65,
+  },
+  {
+    who: 'house',
+    round: 0.1,
+    along: -0.5,
+    home: 0.55,
+    out: 1.05,
+    at: 4.4,
+    waits: 1.1,
+    lane: 0.72,
+    pace: 0.8,
+  },
   {
     who: 'sheep',
-    round: 1.15,
-    along: -0.42,
+    round: 0.2,
+    along: -0.2,
     home: 0.42,
     out: 0.66,
-    at: 2.5,
-    dares: 0.3,
+    at: 2.75,
+    waits: 0.7,
     lane: 'case',
+    pace: 1.5,
   },
   {
     who: 'sheep',
-    round: 0.35,
-    along: 0.1,
+    round: 0.45,
+    along: 0.25,
     home: 0.42,
-    out: 0.64,
-    at: 3.1,
-    dares: 0.35,
+    out: 0.8,
+    at: 4.3,
+    waits: 0.75,
     lane: 'case',
+    pace: 1.5,
+    late: 0.95,
   },
   {
     who: 'sheep',
-    round: -0.4,
-    along: -0.35,
+    round: 0.3,
+    along: 0.05,
     home: 0.42,
     out: 0.86,
-    at: 2.2,
-    dares: 0.5,
-    lane: 0.55,
-  },
-  { who: 'sheep', round: 1.7, along: 0.15, home: 0.42, out: 0.84, at: 5.6, dares: 0.6, lane: 0.6 },
-  {
-    who: 'sheep',
-    round: 2.4,
-    along: 0.4,
-    home: 0.42,
-    out: 0.86,
-    at: 0.5,
-    dares: 0.5,
+    at: 2.9,
+    waits: 0.9,
     lane: 0.6,
-    late: 0.42,
+    pace: 0.62,
   },
+  { who: 'sheep', round: 0, along: 0.55, home: 0.42, out: 0.84, at: 1.0, waits: 1, lane: 0.6 },
   { who: 'house', round: 5.2, along: 0.12, home: 0.44 },
   { who: 'house', round: 1.55, along: -0.1, home: 0.4 },
   { who: 'house', round: 2.75, along: -0.42, home: 0.46 },
@@ -127,16 +154,77 @@ export function createSettlers(bits: Bits, shapes: Shapes, decals: Decals) {
     back: 1,
     base: times(turn(0, settler.round), turn(2, -Math.asin(settler.along))),
     high: ground(settler.round, settler.along),
-    /** Where it stood when the screen called it back, and how far out that was. */
-    left: { at: [0, 0, 0] as Vec3, progress: 1 },
+    /** Where it stood when the screen called it back, how far out that was, and the crank then. */
+    left: { at: [0, 0, 0] as Vec3, progress: 1, gone: 0 },
+    /** How far off its way a flight turned back in the air has put it, which it walks off. */
+    astray: [0, 0, 0] as Vec3,
   }));
+  type Living = (typeof settlers)[number];
+  let everyone = true;
+
+  /** Moves it out or back, each in its own time. */
+  const step = (settler: Living, { dt, gone, out, unwinding }: World) => {
+    const { left, late, along, waits = 0 } = settler;
+    const returns = unwinding || out < DARES.stay;
+    if (returns !== settler.waited < 0) settler.waited = 0;
+    // Counts up on the way out and down on the way back
+    settler.waited += returns ? -dt : out > DARES.go || settler.progress > 0 ? dt : 0;
+    if (returns) {
+      if (settler.progress > 0 && -settler.waited > (late ?? (along + 0.5) * 0.3)) {
+        settler.progress = Math.max(settler.progress - dt / WAY.back, 0);
+        settler.flying = true;
+        settler.back = 0;
+      }
+    } else if (settler.waited > waits || settler.progress > 0) {
+      settler.progress = Math.min(settler.progress + dt / WAY.out, 1);
+      if (settler.flying && settler.progress >= left.progress) settler.flying = false;
+    }
+    if (!returns) left.gone = gone;
+    const fade = Math.exp(-dt * 2.5);
+    settler.astray = settler.astray.map((value) => value * fade) as unknown as Vec3;
+  };
+
+  /** Its place on the way from `homely` to its lane, `p` of the way out. */
+  const wayOut = (settler: Living, homely: Vec3, course: number, p: number): Vec3 => {
+    const brink = edge(-course);
+    const round = (r: number, y: number): Vec3 => [Math.cos(course) * r, y, Math.sin(course) * r];
+    if (settler.lane === 'case') {
+      return leap(homely, round((1.12 + brink) / 2, 0.01), smooth(0, 0.75, p), 0.55);
+    }
+    if (settler.who === 'lighthouse') {
+      const { from, to } = ASTRIDE;
+      const bezel = round(1.02, 0.1);
+      if (p < to) return leap(homely, bezel, smooth(0, from, p), 0.6);
+      if (p < 0.55) return leap(bezel, round(brink - 0.1, 0.01), smooth(to, 0.55, p), 0.08);
+    } else if (p < 0.4) {
+      return leap(homely, round(1.22, 0.01), smooth(0, 0.4, p), 0.55);
+    } else if (p < 0.55) {
+      return round(mix(1.22, brink - 0.1, smooth(0.4, 0.55, p)), 0.01);
+    }
+    const [x, z] = beside(course, mix(0.3, settler.lane ?? 0, smooth(0.75, 1, p)));
+    return leap(round(brink - 0.1, 0.01), [x, TABLE, z], smooth(0.55, 0.78, p), 0.35);
+  };
+
+  /** The turn along its lane at `course`, half towards the audience like anyone on a stage. */
+  const marching = (settler: Living, course: number, facingUs: Quat) => {
+    const out = settler.lane === 'case' ? -0.5 : (settler.lane ?? 0);
+    const [ax, az] = beside(course - 0.04, out);
+    const [bx, bz] = beside(course + 0.04, out);
+    return between(turn(1, Math.atan2(ax - bx, az - bz)), facingUs, 0.36);
+  };
 
   return {
-    update({ dt, angle, out, unwinding, middle, radius, spun, within, facingUs }: World) {
-      const stride = angle * GEARS.stride;
-      const march = angle * GEARS.march;
+    /** Whether everyone is in the screen. */
+    get home() {
+      return everyone;
+    },
+
+    update(world: World) {
+      const { gone, unwinding, middle, radius, spun, within, facingUs } = world;
+      everyone = true;
       for (const settler of settlers) {
-        const { round, along, home, figure, lane, left, late, dares = Infinity } = settler;
+        const { round, along, home, figure, left } = settler;
+        step(settler, world);
         const stand = times(spun, settler.base);
         const up = rotated(stand, [0, 1, 0]);
         const high = radius * settler.high;
@@ -145,84 +233,64 @@ export function createSettlers(bits: Bits, shapes: Shapes, decals: Decals) {
           middle[1] + up[1] * high,
           middle[2] + up[2] * high,
         ];
-        if (unwinding || out < dares - 0.15) {
-          settler.waited += dt;
-          // It runs backwards with the crank first, then flies
-          if (settler.progress > 0 && settler.waited > (late ?? (along + 0.5) * 0.35)) {
-            settler.progress = Math.max(settler.progress - dt / 0.62, 0);
-            settler.flying = true;
-            settler.back = 0;
-          }
-        } else if (out > dares || settler.progress > 0) {
-          settler.waited = 0;
-          settler.progress = Math.min(settler.progress + dt / 1.7, 1);
-          // One turned back in mid-flight lands where it left
-          if (settler.progress >= left.progress) settler.flying = false;
-        }
         const p = settler.progress;
-        if (p <= 0 || lane === undefined || settler.at === undefined) {
+        if (p <= 0 || settler.lane === undefined || settler.at === undefined) {
           settler.flying = false;
-          settler.back = Math.min(settler.back + dt * 4, 1);
+          settler.back = Math.min(settler.back + world.dt * 4, 1);
           figure.draw({
             at: homely,
             turned: times(stand, turn(1, along * 3)),
             scale: home * radius * settler.back,
             inside: within,
             pull: 0,
-            stride,
+            stride: gone * GEARS.stride,
             up: 0,
           });
+          if (settler.who === 'lighthouse') decals.light(homely, spun, 0);
           continue;
         }
+        everyone = false;
 
-        const course = settler.at + -march * (lane === 'case' ? 1.6 : 1);
-        const onCase = lane === 'case';
-        const brink = edge(-course);
-        const firstR = onCase ? (1.12 + brink) / 2 : 1.22;
-        const first: Vec3 = [Math.cos(course) * firstR, 0.01, Math.sin(course) * firstR];
+        // One that dawdles digs its heels in. The others run backwards with the crank
+        const halted = settler.late !== undefined && (unwinding || settler.waited < 0);
+        const turned = halted ? left.gone : gone;
+        const course = settler.at - turned * GEARS.march * (settler.pace ?? 1);
         const size = settler.out ?? 1;
-        let at: Vec3;
-        if (onCase || p < 0.4) {
-          const t = onCase ? smooth(0, 0.75, p) : smooth(0, 0.4, p);
-          at = leap(homely, first, t, 0.55);
-        } else if (p < 0.5) {
-          const t = (p - 0.4) / 0.1;
-          at = [
-            Math.cos(course) * mix(firstR, brink, t),
-            0.01,
-            Math.sin(course) * mix(firstR, brink, t),
-          ];
+        const hero = settler.who === 'lighthouse';
+        let at = wayOut(settler, homely, course, p);
+        const flown = settler.flying ? clamp(p / left.progress) : 1;
+        if (settler.flying) {
+          const ends = leap(DRAIN, left.at, smooth(0, 1, flown), 1.2 * left.progress);
+          settler.astray = [ends[0] - at[0], ends[1] - at[1], ends[2] - at[2]];
+          at = ends;
         } else {
-          const from: Vec3 = [Math.cos(course) * brink, 0.01, Math.sin(course) * brink];
-          const [x, z] = beside(course, mix(0.3, lane as number, smooth(0.72, 1, p)));
-          at = leap(from, [x, TABLE, z], smooth(0.5, 0.74, p), 0.3);
+          const [x, y, z] = settler.astray;
+          at = [at[0] + x, at[1] + y, at[2] + z];
+          left.at = at;
+          left.progress = p;
         }
 
-        const flown = settler.flying ? clamp(p / left.progress) : 1;
-        if (settler.flying) at = leap(DRAIN, left.at, smooth(0, 1, flown), 1.2 * left.progress);
-        else settler.left = { at, progress: p };
-
-        // Faces the way it marches: along the lane, or straight out while it leaves
-        const [ax, az] = beside(course + 0.04, 0.6);
-        const [bx, bz] = beside(course - 0.04, 0.6);
-        const ahead = Math.atan2(bx - ax, bz - az);
-        const outwards = Math.atan2(Math.cos(course), Math.sin(course));
-        const leaving = turn(1, outwards);
-        // and, like anyone on a stage, turns half to the audience
-        const facing = between(leaving, between(turn(1, ahead), facingUs, 0.36), smooth(0.7, 1, p));
+        const leaving = turn(1, Math.atan2(Math.cos(course), Math.sin(course)));
+        const onwards = halted ? facingUs : marching(settler, course, facingUs);
+        const facing = between(leaving, onwards, smooth(0.7, 1, p));
+        const upright = hero ? ASTRIDE.from : 0.35;
+        const walked = turned * GEARS.stride * (0.75 / size + 0.25) + round;
+        // Over the bezel it takes one great step, a boot out on the lid and a boot still in
+        const striding = hero && p < 0.55;
         const pose: Pose = {
           at,
-          turned: between(stand, facing, smooth(0, 0.35, p)),
-          scale: mix(home * radius, size, smooth(0, 0.55, p)) * smooth(0, 0.7, flown),
-          inside: p < 0.12 && !settler.flying ? within : 0,
+          turned: between(stand, facing, smooth(0, upright, p)),
+          scale: mix(home * radius, size, smooth(0, upright * 1.3, p)) * smooth(0, 0.7, flown),
+          inside: p < 0.08 && !settler.flying ? within : 0,
           pull: settler.flying ? Math.sin(Math.PI * flown) * 0.5 : 0,
-          stride: stride * (0.75 / size + 0.25) + round,
-          up: smooth(0.1, 0.4, p),
+          stride: striding ? 0.5 * smooth(ASTRIDE.to, 0.55, p) : walked,
+          up: smooth(0.05, hero ? ASTRIDE.from : 0.4, p) * (striding ? 1.25 : 1),
         };
         figure.draw(pose);
-        if (settler.who === 'lighthouse') {
-          const sweep = turn(1, angle * GEARS.sweep);
-          decals.light(at, sweep, settler.flying ? 0 : smooth(0.7, 1, p));
+        if (hero) {
+          const lamp: Vec3 = [at[0], at[1] + LAMP * pose.scale, at[2]];
+          const sweep = turn(1, gone * GEARS.sweep);
+          decals.light(lamp, sweep, settler.flying ? 0 : smooth(0.6, 0.9, p));
         }
       }
     },

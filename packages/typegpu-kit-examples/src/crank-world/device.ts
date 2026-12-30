@@ -32,6 +32,8 @@ const BEVEL = 0.17;
 /** The crank's axle, along +x out of the case's side, and the length of its arm. */
 export const HUB = [CASE.half[0], -THICK / 2, 0] as const;
 export const ARM = 0.7;
+/** The middle of its grip along the axle, from the hub. */
+export const GRIP = 0.68;
 /** Teeth round the ratchet, which the crank clicks past. */
 export const TEETH = 16;
 
@@ -85,7 +87,7 @@ export const studio = tgpu.fn(
   const bars = std.smoothstep(0.012, 0.022, std.abs(slant - 0.13));
   const pane = std.smoothstep(0.0, 0.03, slant) * std.smoothstep(0.5, 0.46, slant) * bars;
   const window = pane * std.smoothstep(0.75, 0.7, std.abs(across)) * std.step(0, direction.y);
-  light += d.vec3f(1, 0.96, 0.9) * window * 5;
+  light += d.vec3f(1, 0.96, 0.9) * window * 2.6;
   const right = std.dot(direction, std.normalize(d.vec3f(0.9, 0.35, -0.1)));
   light += d.vec3f(0.85, 0.93, 1) * std.smoothstep(0.93, 0.965, right) * 2.2;
   return light;

@@ -9,19 +9,24 @@ import { addPart, between, mix, smooth, standing, times, turn, type Bits } from 
 import type { Vec3 } from './shapes.ts';
 import { beside, GEARS, leap, onward, type World } from './ways.ts';
 
-/** How high the whale is at an angle round the case: leaps where it shows its side. */
-const wave = (angle: number) => (Math.cos((angle - 0.95) * 2.4) - 0.3) / 0.7;
+/** How far beyond the case it swims, and where it comes up: at the front left and the back right. */
+const LANE = 1.2;
+const WAVES = { at: 2.3, apart: 3.3 };
+
+/** How high it is at an angle round the case, above the table when positive. */
+const wave = (angle: number) =>
+  (Math.cos(((angle - WAVES.at) * Math.PI * 2) / WAVES.apart) - 0.3) / 0.7;
 
 const swim = (angle: number): Vec3 => {
-  const [x, z] = beside(angle, 1.5);
+  const [x, z] = beside(angle, LANE);
   const lift = wave(angle);
-  return [x, TABLE + (lift > 0 ? lift * 1.7 : lift * 1.1) - 0.1, z];
+  return [x, TABLE + lift * (lift > 0 ? 1.45 : 1.1) - 0.1, z];
 };
 
-/** Adds the whale, which splashes on `decals`. The show opens on it halfway through its leap. */
+/** Adds the whale, which splashes on `decals`. */
 export function createWhale(bits: Bits, shapes: Shapes, decals: Decals) {
   const figure = createFigure(bits, shapes, 'whale');
-  let progress = 0.36;
+  let progress = 0;
   let above = true;
   const spray = Array.from({ length: 26 }, (_, k) => ({
     part: addPart(bits, shapes.ball, { size: 0.03 + (k % 4) * 0.014, wrap: WRAP.round, tone: 1 }),
@@ -41,10 +46,15 @@ export function createWhale(bits: Bits, shapes: Shapes, decals: Decals) {
   };
 
   return {
-    update({ dt, angle, out, unwinding, middle, radius, within }: World) {
+    /** Whether it is in the screen. */
+    get home() {
+      return progress === 0;
+    },
+
+    update({ dt, gone, out, unwinding, middle, radius, within }: World) {
       progress = onward(progress, dt, 1.5, 0.9, out > 0.2 && !unwinding);
       const w = progress;
-      const way = 2.45 - angle * 0.11;
+      const way = 2.5 - gone * 0.115;
       const den: Vec3 = [middle[0], middle[1] + radius * 0.55, middle[2] + radius * 0.6];
       const from = swim(way + 0.02);
       const to = swim(way - 0.02);
@@ -67,7 +77,7 @@ export function createWhale(bits: Bits, shapes: Shapes, decals: Decals) {
         scale: mix(0.16, 1.22, smooth(0, 0.7, w)) * (w > 0 ? 1 : 0),
         inside: w < 0.14 ? within : 0,
         pull: unwinding ? Math.sin(Math.PI * w) * 0.5 : 0,
-        stride: angle * GEARS.stride * 0.45,
+        stride: gone * GEARS.stride * 0.45,
         up: 1,
       });
       const over = at[1] > TABLE;

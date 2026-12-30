@@ -1,19 +1,41 @@
 // What everyone on the planet moves by: the crank's gears, the ways round the case, and the moment
 
 import { CASE } from './device.ts';
-import { mix, type Quat } from './rig.ts';
+import { mix, smooth, type Quat } from './rig.ts';
 import { outline, type Vec3 } from './shapes.ts';
 
-/** Radians the planet rolls, strides walked and radians marched per radian of the crank. */
-export const GEARS = { roll: 0.42, stride: 0.3, march: 0.085, sweep: 0.36 };
+const TAU = Math.PI * 2;
+
+/**
+ * Radians the planet rolls, strides walked and radians marched per radian of the crank. The show
+ * gains five turns of the crank, which roll the planet twice round.
+ */
+export const GEARS = { roll: 0.4, stride: 0.3, march: 0.055, sweep: 0.3 };
+
+/** Looks up an outline's radius at an angle, measured once. */
+const measured = (radius: (angle: number) => number) => {
+  const steps = 512;
+  const radii = Array.from({ length: steps }, (_, k) => radius((k / steps) * TAU));
+  return (angle: number) => {
+    const at = (((angle / TAU) % 1) + 1) * steps;
+    const k = Math.floor(at);
+    return mix(radii[k % steps]!, radii[(k + 1) % steps]!, at - k);
+  };
+};
 
 /** The lid's flat part and the case's edge, as radii at an angle. */
-export const edge = outline(CASE, 0.16);
-export const rim = outline(CASE, 0);
+export const edge = measured(outline(CASE, 0.16));
+export const rim = measured(outline(CASE, 0));
 
-/** A point round the case, `out` beyond its edge. */
+/** How much wider a way runs where the crank and the hand on it swing, at angle 0. */
+const clearing = (angle: number) => {
+  const away = Math.abs(angle - TAU * Math.round(angle / TAU));
+  return 1.15 * (1 - smooth(0.5, 1, away));
+};
+
+/** A point round the case, `out` beyond its edge and clear of the crank. */
 export const beside = (angle: number, out: number): [x: number, z: number] => {
-  const r = rim(-angle) + out;
+  const r = rim(-angle) + out + clearing(angle);
   return [Math.cos(angle) * r, Math.sin(angle) * r];
 };
 
@@ -29,6 +51,8 @@ export interface World {
   readonly dt: number;
   /** Radians the crank has turned, as its ratchet shows it. */
   readonly angle: number;
+  /** Radians it has turned since everyone was last at home, by which they all move. */
+  readonly gone: number;
   /** How far the world wants out, from 0 to 1, and whether the crank's spring takes it back. */
   readonly out: number;
   readonly unwinding: boolean;

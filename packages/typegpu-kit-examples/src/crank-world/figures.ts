@@ -163,8 +163,8 @@ const createKeeper = (add: AddPart, shapes: Shapes): Figure => {
       const on = raised(pose, lift, roll * 1.6);
       coat.put(on, [0, 0, 0]);
       head.put(on, [0, 0.47, 0.01]);
-      hat.put(on, [0, 0.52, -0.01], turn(0, -0.12));
-      for (const { side, part } of eyes) part.put(on, [side * 0.045, 0.475, 0.13]);
+      hat.put(on, [0, 0.555, -0.045], turn(0, -0.5));
+      for (const { side, part } of eyes) part.put(on, [side * 0.047, 0.5, 0.127]);
       for (const { side, arm, hand } of arms) {
         // Both arms up, waving after the lighthouse
         const swing = Math.sin(pose.stride * TAU + side) * 0.09;
