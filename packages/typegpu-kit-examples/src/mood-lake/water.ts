@@ -237,6 +237,11 @@ export function createWater(root: TgpuRoot, faces: Faces, cells: number) {
     const b = indexOf(at + down, gid.z);
     const beds = d.vec4f(ground.$[l], ground.$[r], ground.$[u], ground.$[b]);
     const depths = d.vec4f(water.$[l], water.$[r], water.$[u], water.$[b]);
+    // The teeth a cell leaves along a steep shore are smoothed away, for the eye alone
+    const drops = std.select(d.vec4f(depth), depths, std.gt(depths, d.vec4f(0.0012)));
+    if (depth > 0.0012) {
+      depth = std.mix(depth, std.dot(drops, d.vec4f(0.25)), 0.6);
+    }
     const surface = bed + depth;
     // Dry ground beside water keeps its shore flat, instead of climbing the bank
     const level = std.select(d.vec4f(surface), beds + depths, std.gt(depths, d.vec4f(0.0012)));

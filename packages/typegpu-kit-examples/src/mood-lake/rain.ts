@@ -10,7 +10,7 @@ export const FALLING = 0.55;
 /** Cells from a landed drop's middle to its edge. */
 const SPLASH = 9;
 /** The share of a drop that stays on dry ground. */
-const DRUNK = 0.015;
+const DRUNK = 0.005;
 /** How much more an eye makes of a drop. */
 const BRIMMING = 1.5;
 
@@ -58,17 +58,22 @@ export function createRain(root: TgpuRoot, faces: Faces, water: Water) {
     for (let tile = d.u32(0); tile < FACES; tile++) {
       const own = faces.$[tile]!;
       const at = d.vec2i(((world - own.place) / own.size - CORNER) / water.cell);
+      const span = d.vec2f(SPLASH * water.cell + 1);
       const p = (world - own.place) / own.size;
-      // Meadows drink most of a drop. Eyes and mouths keep it all
-      const relief = reliefAt(p, Face(own));
-      const kept = std.mix(DRUNK, 1, std.smoothstep(0.1, 0.5, relief.mouth)) + relief.eye * BRIMMING;
+      if (std.any(std.gt(std.abs(p), span))) continue;
       for (let y = -SPLASH; y <= SPLASH; y++) {
         for (let x = -SPLASH; x <= SPLASH; x++) {
           const cell = at + d.vec2i(x, y);
           if (cell.x < 0 || cell.y < 0 || cell.x >= water.cells || cell.y >= water.cells) continue;
           const away = std.length(d.vec2f(d.f32(x), d.f32(y))) / SPLASH;
+          if (away >= 1) continue;
+          // Meadows drink most of a drop. Eyes and mouths keep it all
+          const relief = reliefAt(CORNER + (d.vec2f(cell) + 0.5) * water.cell, Face(own));
+          const kept =
+            std.mix(DRUNK, 1, std.smoothstep(0.1, 0.5, relief.mouth)) +
+            std.smoothstep(0.35, 0.8, relief.eye) * BRIMMING;
           const i = water.indexOf(cell, tile);
-          water.water.$[i]! += (sky.drop * kept / own.size) * std.saturate(1 - away * away) ** 2;
+          water.water.$[i]! += (sky.drop * kept / own.size) * (1 - away * away) ** 2;
         }
       }
     }

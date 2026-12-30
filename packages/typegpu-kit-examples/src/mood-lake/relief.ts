@@ -139,6 +139,10 @@ export const reliefAt = (p: d.v2f, own: d.InferGPU<typeof Face>) => {
   const chin = alongSegment(q, corner.xy, d.vec2f(corner.x * 0.98, 1.02));
   const outlet = (1 - std.smoothstep(OUTLET.width * 0.35, OUTLET.width, chin.x)) * sorrow;
 
+  // Lids: a low wall round each eye, open only where its tears run
+  const lid =
+    std.exp(-(((inEye - 1.4) / 0.24) ** 2)) * 0.034 * std.smoothstep(0.075, 0.15, run) * own.tears;
+
   // Brows: ridges that tilt and lift with the mood
   let ridge = d.f32(9);
   let from = browAt(d.f32(-1), mood, own.frown);
@@ -159,6 +163,7 @@ export const reliefAt = (p: d.v2f, own: d.InferGPU<typeof Face>) => {
   const height =
     base +
     bank * (1 - rolled) +
+    lid +
     brow * BROW.height -
     std.max(crater * EYE.depth * std.mix(1, 0.12, own.shut), track * TRACK.depth * (1 + 0.5 * std.smoothstep(2.4, 1.2, inEye))) -
     cut;

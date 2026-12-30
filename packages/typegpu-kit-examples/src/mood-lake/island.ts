@@ -139,7 +139,7 @@ export function createIslands(
         const over = std.dot(flow, corner.p) * depth;
         const strand = perlin2d.sample(d.vec2f(turn * 34, corner.rise.x * 5 + clock.$ * 7));
         const fine = perlin2d.sample(d.vec2f(turn * 80, corner.rise.x * 14 + clock.$ * 12));
-        const sheet = std.smoothstep(0.0012, 0.004, over + strand * 0.0035);
+        const sheet = std.smoothstep(0.0008, 0.0032, over * (1 + strand * 1.3 + fine * 0.5));
         const white = std.saturate(0.32 + strand * 0.7 + fine * 0.6);
         const bulge = std.normalize(outward + d.vec3f(strand * 0.4, fine * 0.2, 0));
         const sun = sunAt(corner.world, outward);
@@ -222,8 +222,8 @@ export function createTable(options: {
       const shine = std.smoothstep(0.012, 0.004, std.abs(q.y + 0.035)) * filled * 0.35;
       const lipped = std.smoothstep(0.02, 0.0, std.abs(rim - 0.008)) * std.smoothstep(-0.05, 0.08, q.y);
       base = std.mix(base * (1 + lipped * 0.18), sunk + d.vec3f(shine), inside);
-      const soft = std.fwidth(depth) + 0.0004;
-      const cover = std.smoothstep(0.004 - soft, 0.004 + soft, depth);
+      const soft = std.fwidth(depth) + 0.0012;
+      const cover = std.smoothstep(0.003 - soft, 0.003 + soft, depth) * std.smoothstep(0.02, 0.09, rim);
       const ripple = surface.ripplesAt(world.xz, flow, depth);
       const normal = surface.normalOf(std.clamp(slope, d.vec2f(-0.8), d.vec2f(0.8)) + ripple);
       const puddle = surface.waterOver(world, base, normal, view, depth + 0.006, sun, open, d.f32(0), d.f32(0));
