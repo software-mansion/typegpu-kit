@@ -1,0 +1,12 @@
+{
+  "title": "Fish bowl",
+  "category": "techniques",
+  "rarity": "rare",
+  "description": "A goldfish bowl that is bigger inside. The water is the hyperbolic plane in a Poincaré disk, so the goldfish swim on for ever, smaller and smaller, and never reach the glass. Each pixel folds into one hexagon by reflections, and a drag moves the water by a true isometry. Tap to drop food.",
+  "line": "An endless school of goldfish that never reaches the glass.",
+  "order": 157,
+  "hint": "drag the water · tap to feed",
+  "poster": {
+    "seconds": 2
+  }
+}

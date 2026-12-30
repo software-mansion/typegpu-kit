@@ -1,0 +1,160 @@
+// Fish that leave their lanes for food, on the CPU: each swims along a geodesic to the pellet,
+// eats, then returns to the place its lane kept
+
+import {
+  ahead,
+  apart,
+  apply,
+  inverse,
+  lane,
+  reach,
+  settle,
+  SIDE,
+  slide,
+  STILL,
+  chain,
+  turn,
+  type Complex,
+  type Move,
+  type Tile,
+} from './plane.ts';
+
+/** Distance from a fish's middle to its mouth. */
+const MOUTH = 0.46;
+const RUSH = 1.9;
+const TURNS = 5;
+
+export interface Fish {
+  now: Move;
+  /** Takes the disk to the lane, and the fish's distance along it. */
+  track: Move;
+  along: number;
+  readonly name: number;
+  beat: number;
+  food: Food | undefined;
+}
+
+export interface Food {
+  at: Complex;
+  age: number;
+  /** 0 once eaten. */
+  size: number;
+}
+
+const bit = (sides: number, k: number) => (sides >> (k % 6)) & 1;
+
+export function createFeeding(limits: { fish: number; drops: number }) {
+  const fish: Fish[] = [];
+  const drops: Food[] = [];
+
+  const home = (one: Fish) => chain(one.track, ahead(-one.along));
+
+  /** The lane fish round a point, nearest first. */
+  const around = (tile: Tile, at: Complex, swum: number) => {
+    const found: { fish: Fish; far: number }[] = [];
+    for (let i = 0; i < 19; i++) {
+      const out = i === 0 ? 0 : i < 7 ? 0.35 : 0.6;
+      const probe = apply(slide(at), [out * Math.cos(i), out * Math.sin(i)]);
+      const here = settle(tile, probe);
+      for (let side = 0; side < 6; side++) {
+        const track = lane(here, side);
+        const lead = swum + (side % 2) * SIDE * 0.5;
+        const along = lead - Math.round(lead / SIDE) * SIDE;
+        const now = chain(track, ahead(-along));
+        const middle = apply(inverse(now), [0, 0]);
+        if (found.some((other) => apart(apply(inverse(other.fish.now), [0, 0]), middle) < 0.05)) {
+          continue;
+        }
+        const name =
+          side * 8 +
+          bit(here.sides, side + 2) * 4 +
+          bit(here.sides, side + 3) * 2 +
+          bit(here.sides, side + 4);
+        found.push({
+          fish: { now, track, along, name, beat: 0, food: undefined },
+          far: apart(middle, at),
+        });
+      }
+    }
+    return found.toSorted((a, b) => a.far - b.far);
+  };
+
+  return {
+    fish,
+    drops,
+    home,
+
+    drop(at: Complex, tile: Tile, swum: number, beat: number) {
+      const food: Food = { at, age: 0, size: 0.075 };
+      if (drops.length === limits.drops) drops.shift();
+      drops.push(food);
+      // Fish already out turn round for it first
+      for (const one of fish) one.food ??= food;
+      for (const { fish: one, far } of around(tile, at, swum)) {
+        if (fish.length === limits.fish || far > 2.3) break;
+        const place = apply(inverse(one.now), [0, 0]);
+        if (fish.some((other) => apart(apply(inverse(home(other)), [0, 0]), place) < 0.05)) continue;
+        fish.push({ ...one, beat, food });
+      }
+    },
+
+    /** Moves everything on the water with it. */
+    carry(move: Move) {
+      const back = inverse(move);
+      for (const one of fish) {
+        one.now = chain(back, one.now);
+        one.track = chain(back, one.track);
+      }
+      for (const drop of drops) drop.at = apply(move, drop.at);
+    },
+
+    update(dt: number, swimming: number) {
+      for (const drop of drops) drop.age += dt;
+      for (const one of fish) {
+        one.along += swimming;
+        const { food } = one;
+        const eaten = !food || food.size === 0;
+        if (eaten) one.food = undefined;
+        const place = home(one);
+        // While feeding, the mouth goes to the food; afterwards the fish aims ahead of its place
+        const goal = eaten ? apply(inverse(chain(place, ahead(-0.35))), [0, 0]) : food.at;
+        const seen = apply(one.now, goal);
+        const far = reach(seen);
+        const lost = apart(apply(inverse(one.now), [0, 0]), apply(inverse(place), [0, 0]));
+        if (eaten && lost < 0.7) {
+          // Close to home it eases into place
+          const off = chain(inverse(place), one.now);
+          const sign = off.a[0] < 0 ? -1 : 1;
+          const keep = Math.exp(-dt * 4);
+          const size = Math.hypot(...off.b) + Math.abs(off.a[1]);
+          one.now =
+            size < 0.004
+              ? place
+              : chain(
+                  place,
+                  chain(
+                    { a: [sign, off.a[1] * keep], b: [off.b[0] * keep, off.b[1] * keep] },
+                    STILL,
+                  ),
+                );
+          one.beat += dt * 9;
+          continue;
+        }
+        const angle = Math.atan2(seen[1], seen[0]);
+        const swing = Math.max(-TURNS * dt, Math.min(TURNS * dt, angle));
+        const facing = Math.max(0.25, Math.cos(angle));
+        const speed = eaten ? RUSH : RUSH * Math.min(1, Math.max(0, (far - MOUTH) * 3) + 0.12);
+        one.now = chain(one.now, chain(turn(-swing), ahead(-speed * facing * dt)));
+        one.beat += dt * 17;
+        if (!eaten && far < MOUTH + 0.05) food.size = Math.max(0, food.size - dt * 0.12);
+        if (!eaten && food.size < 0.02) food.size = 0;
+      }
+      for (let i = fish.length - 1; i >= 0; i--) {
+        const one = fish[i]!;
+        const off = chain(inverse(home(one)), one.now);
+        if (!one.food && Math.hypot(...off.b) + Math.abs(off.a[1]) < 0.005) fish.splice(i, 1);
+      }
+      while (drops[0] && drops[0].size === 0 && drops[0].age > 3) drops.shift();
+    },
+  };
+}

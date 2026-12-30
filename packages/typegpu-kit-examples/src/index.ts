@@ -8,6 +8,7 @@ import type { ExampleScene } from './contract.ts';
 import type { Bound, Ui } from './ui.ts';
 import afterimage from './afterimage/meta.json';
 import areaLights from './area-lights/meta.json';
+import fishBowl from './fish-bowl/meta.json';
 import fishtank from './fishtank/meta.json';
 import { ui as fishtankUi } from './fishtank/ui.ts';
 import platformer from './platformer/meta.json';
@@ -186,6 +187,7 @@ const list: Example[] = [
     assets: () => import('./plume/assets.ts'),
     ui: plumeUi,
   }),
+  example('fish-bowl', fishBowl, () => import('./fish-bowl/scene.ts')),
   example('fishtank', fishtank, () => import('./fishtank/scene.ts'), {
     ui: fishtankUi,
   }),
