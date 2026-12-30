@@ -4,7 +4,7 @@
 import { linearToSrgb } from '@typegpu/color';
 import { passes, tone, type Scope } from '@typegpu/kit';
 import { sdLine, sdRoundedBox2d } from '@typegpu/sdf';
-import { d, std } from 'typegpu';
+import { d, std, tgpu } from 'typegpu';
 import { sunOver } from './sun.ts';
 import type { Tables } from './tables.ts';
 import { COUNT, exposureOf } from './window.ts';
@@ -33,6 +33,8 @@ export const Page = d.struct({
   /** 1 while the button is down, and once everyone is happy. */
   pressed: d.f32,
   done: d.f32,
+  /** The idle loop's own pointer: its tip in pixels, how far it shows, and its press. */
+  pointer: d.vec4f,
   rows: d.arrayOf(Row, COUNT),
 });
 
@@ -41,13 +43,13 @@ export function createPage(root: Scope, tables: Tables) {
   const Vertex = d.struct({ position: d.vec4f, at: d.vec2f });
 
   /** A quad over a box with `room` pixels to spare. */
-  const cornerOf = (box: d.v4f, room: number, vertex: number) => {
+  const cornerOf = tgpu.fn([d.vec4f, d.f32, d.u32], Vertex)((box, room, vertex) => {
     'use gpu';
     const corner = d.vec2f(d.f32(vertex & 1), d.f32(vertex >>> 1)) * 2 - 1;
     const at = corner * (box.zw + room);
     const uv = (box.xy + at) / passes.viewport.$.size;
     return Vertex({ position: d.vec4f(uv.x * 2 - 1, 1 - uv.y * 2, 0, 1), at });
-  };
+  });
 
   const blend: GPUBlendState = {
     color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
@@ -87,7 +89,8 @@ export function createPage(root: Scope, tables: Tables) {
       // The sky low over the roofs, a little to the side of the sun
       const sun = sunOver(own.place, share * 24, page.$.season);
       const light = tables.daylightAt(sun.x);
-      const sky = tables.skyAt(5, 38, sun.x) * exposureOf(light.mean) * 1.15;
+      const up = 4 + std.clamp(sun.x - 4, 0, 40) * 0.9;
+      const sky = tables.skyAt(up, d.f32(38), sun.x) * exposureOf(light.mean) * 1.15;
 
       // Tall where the colleague can join, a thread where not
       const slotAt = share * SLOTS;
@@ -122,7 +125,7 @@ export function createPage(root: Scope, tables: Tables) {
       const solid = std.saturate(0.5 - core);
       color = std.mix(color, std.mix(INK, DONE, page.$.done), solid);
       alpha = std.max(alpha, solid);
-      return d.vec4f(tone.dither(color, position.xy, 1) * alpha, alpha);
+      return d.vec4f(tone.dither(color, position.xy, d.f32(1)) * alpha, alpha);
     },
   });
 
@@ -149,5 +152,37 @@ export function createPage(root: Scope, tables: Tables) {
     },
   });
 
-  return { page, calendar, button };
+  /** An arrow pointer that shows what a hand would do, while no hand does. */
+  const pointer = passes.drawing({
+    label: 'pointer',
+    Vertex,
+    draw: (pass) => pass.draw(4),
+    primitive: { topology: 'triangle-strip' },
+    blend,
+    at: (vertexIndex) => {
+      'use gpu';
+      const size = 26 * page.$.scale;
+      return cornerOf(d.vec4f(page.$.pointer.xy + size * 0.6, size, size), 0, vertexIndex);
+    },
+    pixelOf: ({ at }) => {
+      'use gpu';
+      const scale = page.$.scale * 1.35 * (1 - 0.14 * page.$.pointer.w);
+      const p = (at + 26 * page.$.scale * 0.6) / scale;
+      // The arrow's left edge, its slanted edge, and the notch its tail comes out of
+      const slant = (p.y - p.x) * -0.7071;
+      const foot = std.dot(p - d.vec2f(0, 17), d.vec2f(0.68, 0.733));
+      const head = std.max(std.max(-p.x, slant), foot);
+      const tail = sdRoundedBox2d(
+        d.vec2f((p.x - 6.6) * 0.92 - (p.y - 15) * 0.39, (p.x - 6.6) * 0.39 + (p.y - 15) * 0.92),
+        d.vec2f(1.5, 5),
+        0.5,
+      );
+      const shape = std.min(head, tail) * scale;
+      const alpha = std.saturate(0.5 - (shape - 1.6 * scale)) * page.$.pointer.z;
+      const fill = std.saturate(0.5 - shape);
+      return d.vec4f(std.mix(d.vec3f(1), INK, fill) * alpha, alpha);
+    },
+  });
+
+  return { page, calendar, button, pointer };
 }

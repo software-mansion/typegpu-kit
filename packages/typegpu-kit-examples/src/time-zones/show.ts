@@ -36,6 +36,10 @@ export function createShow(golden: number[]) {
   let pressed = 0;
   const pokes = new Float32Array(golden.length);
 
+  /** How far the loop's pointer shows, and how far it has gone from the playhead to the button. */
+  let ghost = 1;
+  let travel = 0;
+
   const touch = () => {
     rest = REST;
     sent = -1;
@@ -84,6 +88,12 @@ export function createShow(golden: number[]) {
     get pressed() {
       return pressed;
     },
+    get ghost() {
+      return ghost;
+    },
+    get travel() {
+      return smooth(travel);
+    },
     get done() {
       return smooth(apart * 1.4 - 0.4);
     },
@@ -126,6 +136,10 @@ export function createShow(golden: number[]) {
         down = clock > LOOP.press && clock < LOOP.send;
         letter = clock > LOOP.send && clock < LOOP.back;
       }
+      const idle = !held && rest === 0 && pace > 0;
+      ghost += ((idle ? 1 : 0) - ghost) * (1 - Math.exp(-dt * 9));
+      const away = clock > LOOP.sweep - 0.25 && clock < LOOP.back - 0.5;
+      travel = Math.min(1, Math.max(0, travel + (idle && away ? dt : -dt) / 0.5));
       pressed += ((down ? 1 : 0) - pressed) * (1 - Math.exp(-dt * 30));
       apart = Math.min(1, Math.max(0, apart + (letter ? dt : -dt * 1.8) / 1.1));
     },

@@ -22,10 +22,10 @@ export const Outdoors = d.struct({
 export const outdoors = tgpu.privateVar(Outdoors);
 
 /** The colour of something `far`, from 0 to 1, with linear `albedo`. */
-const lit = (albedo: d.v3f, far: number) => {
+const lit = tgpu.fn([d.vec3f, d.f32], d.vec3f)((albedo, far) => {
   'use gpu';
-  return std.mix(albedo * (outdoors.$.sky * 0.75 + outdoors.$.sun), outdoors.$.haze, far);
-};
+  return std.mix(albedo * (outdoors.$.sky * 0.62 + outdoors.$.sun), outdoors.$.haze, far);
+});
 
 /** Lays `color` over `under` where `distance` is negative. */
 const over = (under: d.v3f, color: d.v3f, distance: number) => {
@@ -34,11 +34,11 @@ const over = (under: d.v3f, color: d.v3f, distance: number) => {
 };
 
 /** A smooth hill's height at `x`. */
-const hill = (x: number, middle: number, width: number, height: number) => {
+const hill = tgpu.fn([d.f32, d.f32, d.f32, d.f32], d.f32)((x, middle, width, height) => {
   'use gpu';
   const t = (x - middle) / width;
   return height / (1 + t * t * t * t + t * t * 0.6);
-};
+});
 
 /** A ridge line of `octaves` folded waves, for mountains. */
 const ridge = (x: number, seed: number, height: number) => {
@@ -50,14 +50,10 @@ const ridge = (x: number, seed: number, height: number) => {
 };
 
 /** Rows of houses or towers `wide` across, from `low` to `high`, with windows that come on. */
-const blocks = (
-  under: d.v3f,
-  p: d.v2f,
-  paint: d.v3f,
-  shape: d.v4f,
-  far: number,
-  roof: number,
-) => {
+const blocks = tgpu.fn(
+  [d.vec3f, d.vec2f, d.vec3f, d.vec4f, d.f32, d.f32],
+  d.vec3f,
+)((under, p, paint, shape, far, roof) => {
   'use gpu';
   const wide = shape.x;
   const at = p.x / wide + shape.w * 0.37;
@@ -79,7 +75,7 @@ const blocks = (
   const glass = std.step(std.max(inside.x * 1.05, inside.y), 0.29) * std.step(0.03, tall - local.y);
   color = std.mix(color, warm * (1 - far * 0.6), glass * on);
   return over(under, color, wall);
-};
+});
 
 /** Water from the horizon down, with the sky in it. */
 const sea = (under: d.v3f, p: d.v2f, tint: d.v3f) => {
@@ -98,7 +94,7 @@ const palm = (p: d.v2f, foot: d.v2f, tall: number) => {
   const q = p - top;
   // Fronds, drooping arcs from the crown
   for (let i = 0; i < 5; i++) {
-    const way = (d.f32(i) - 2) * 0.12;
+    const way = (d.f32(i) - 2) * 0.15;
     const x = std.clamp(q.x, std.min(0, way), std.max(0, way));
     const fall = std.select(
       std.abs(q.x) * (0.5 - std.abs(way) * 4) + q.x * q.x * 5,

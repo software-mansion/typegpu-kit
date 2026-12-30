@@ -155,7 +155,12 @@ const headOf = (p: d.v3f) => {
   let skull = std.length(p * d.vec3f(1, 0.97, 1.03)) - HEAD;
   skull = opSmoothUnion(skull, sdSphere(q - d.vec3f(0.55, -0.05, 0), 0.115), 0.04);
   skull = opSmoothUnion(skull, sdSphere(p - d.vec3f(0, -0.08, 0.57), 0.078), 0.03);
-  let near = nearer(d.vec2f(skull, OF.skin), d.vec2f(hairOf(p), OF.hair));
+  const tucked = std.saturate(std.max(who.$.leftElbow.w, who.$.rightElbow.w));
+  let near = nearer(
+    d.vec2f(skull, OF.skin),
+    // Hair is tucked under a hat
+    d.vec2f(std.max(hairOf(p) + tucked * 0.05, p.y - 1.1 + tucked * 0.72), OF.hair),
+  );
 
   const cap = who.$.leftElbow.w;
   if (cap > 0.02) {
@@ -182,7 +187,7 @@ const headOf = (p: d.v3f) => {
   const hat = who.$.rightElbow.w;
   if (hat > 0.02) {
     const at = p - d.vec3f(0.1, 0.5, -0.02);
-    near = nearer(near, d.vec2f(cone(at, 0.3, 0.72) + (1 - hat) * 0.4, OF.hat));
+    near = nearer(near, d.vec2f(cone(at, 0.31, 0.6) + (1 - hat) * 0.4, OF.hat));
   }
   const shades = who.$.right.w;
   if (shades > 0.02) {

@@ -3,7 +3,7 @@
 
 import { linearToSrgb } from '@typegpu/color';
 import { passes, tone, type Scope } from '@typegpu/kit';
-import { randf } from '@typegpu/noise';
+import { perlin2d, randf } from '@typegpu/noise';
 import { sdRoundedBox2d } from '@typegpu/sdf';
 import { d, std, type TgpuBuffer, type TgpuUniform, type UniformFlag } from 'typegpu';
 import { field, KEYS, LAMP, Look, OF, Pose, row, toHead, who } from './body.ts';
@@ -19,8 +19,8 @@ export const VIEW = { tall: 2.95, foot: -0.5, horizon: 0.66 };
 const EYE = d.vec3f(0, 2.35, 9);
 /** Degrees of sky a unit spans, so a window takes in the sun from low over the roofs to mid-morning. */
 const DEGREES = 26;
-/** The sun is drawn this many times its size, as posters do. */
-const DISC = 0.267 * 5;
+/** The sun's radius in units, high up and low over the roofs, where posters like it large. */
+const DISC = { high: 0.055, low: 0.38 };
 const STEPS = 44;
 
 export const Pane = d.struct({
@@ -203,6 +203,8 @@ export function createWindows(root: Scope, options: WindowOptions) {
     row: d.u32,
     sky: d.vec3f,
     sun: d.vec3f,
+    /** The sun on the clouds, whose horizon lies lower. */
+    glow: d.vec3f,
     exposure: d.f32,
   });
 
@@ -211,7 +213,7 @@ export function createWindows(root: Scope, options: WindowOptions) {
     Vertex,
     draw: (pass) => pass.draw(4, COUNT),
     primitive: { topology: 'triangle-strip' },
-    interpolate: { sky: 'flat', sun: 'flat', exposure: 'flat' },
+    interpolate: { sky: 'flat', sun: 'flat', glow: 'flat', exposure: 'flat' },
     at: (vertexIndex, instanceIndex) => {
       'use gpu';
       const pane = panes.$[instanceIndex];
@@ -227,6 +229,7 @@ export function createWindows(root: Scope, options: WindowOptions) {
         row: instanceIndex,
         sky: light.sky * exposure,
         sun: (light.sun * exposure) / Math.PI,
+        glow: tables.daylightAt(pane.sun.x + 2.2).sun * exposure,
         exposure,
       });
     },
@@ -251,12 +254,16 @@ export function createWindows(root: Scope, options: WindowOptions) {
       let color = tables.skyAt(std.max(up, 0.05), wrapped, pane.sun.x) * vertex.exposure;
       const haze = tables.skyAt(1.2, wrapped, pane.sun.x) * vertex.exposure;
       const sunAt = d.vec2f(pane.sun.y / DEGREES, VIEW.horizon + pane.sun.x / DEGREES);
-      const disc = std.length(at - sunAt) - DISC / DEGREES;
+      const low = std.smoothstep(14, 1, pane.sun.x);
+      // Refraction flattens it as it sets
+      const disc =
+        std.length((at - sunAt) * d.vec2f(1, 1 + low * 0.13)) - std.mix(DISC.high, DISC.low, low);
       const share = std.saturate(0.5 - disc / fine);
       const glare = std.max(std.max(vertex.sun.x, vertex.sun.y), vertex.sun.z);
       const hot = vertex.sun / std.max(glare, 1e-3);
-      color = std.mix(color, hot * 4 + 0.3, share * std.saturate(glare * 6));
-      color += hot * 0.34 * std.exp(-std.max(disc, 0) * 5) * std.saturate(glare * 3);
+      const fiery = std.mix(d.vec3f(2.6), hot * 0.3 + d.vec3f(0.95, 0.66, 0.24), low);
+      const shines = std.saturate(glare * 6);
+      color += hot * 0.3 * std.exp(-std.max(disc, 0) * 5) * std.saturate(glare * 3) * (1 - low * 0.6);
       const speck = at * 11;
       randf.seed3(d.vec3f(std.floor(speck), d.f32(vertex.row)));
       if (randf.sample() > 0.8) {
@@ -268,12 +275,27 @@ export function createWindows(root: Scope, options: WindowOptions) {
         color += d.vec3f(0.85, 0.92, 1) * star * beat * std.smoothstep(-7, -13, pane.sun.x) * 0.9;
       }
 
+      // Streaks of cloud, which the sun still reaches after it has left the ground
+      const own = d.f32(vertex.row);
+      const drift =
+        d.vec2f(at.x * (0.42 + 0.05 * own) + time * 0.014, at.y * (1.7 + std.sin(own * 5) * 0.6)) +
+        d.vec2f(own * 7.31, own * 3.77);
+      const billow =
+        perlin2d.sample(drift) +
+        perlin2d.sample(drift * 2.3 + 3.1) * 0.5 +
+        perlin2d.sample(drift * 5.1 + 9.7) * 0.22;
+      const cloud = std.smoothstep(0.14 + 0.1 * std.sin(own * 2.6), 0.64, billow) * std.smoothstep(0.5, 1.1, at.y) * 0.85;
+      const facing = 0.16 + 0.5 * std.exp(-std.length(at - sunAt) * 0.9);
+      const lining = vertex.glow * facing + vertex.sky * 0.85;
+      color = std.mix(color, fiery, share * shines);
+      color = std.mix(color, lining, cloud * (1 - share * 0.5));
+
       // The city, lit where the sun stands on this side of it
       const behind = std.cos(pane.sun.y * DEGREE);
       const steep = std.sin(std.max(pane.sun.x, 0) * DEGREE);
       outdoors.$ = Outdoors({
         sky: vertex.sky + d.vec3f(0.006, 0.007, 0.012) * night,
-        sun: vertex.sun * (std.max(-behind, 0) * 0.75 + 0.12 + steep * 0.4),
+        sun: vertex.sun * (std.max(-behind, 0) * 0.45 + 0.025 + steep * 0.2),
         haze,
         night,
         fine,
@@ -318,7 +340,9 @@ export function createWindows(root: Scope, options: WindowOptions) {
         const albedo = paintOf(point, made, fine);
         const open = std.saturate(0.35 + field(point + normal * 0.16).x * 4.4);
         // The window lights from behind, and the room gives some of it back
-        let light = vertex.sky * (0.95 - normal.z * 0.2 + normal.y * 0.4) + d.vec3f(0.018, 0.017, 0.028);
+        const pale = d.vec3f(1.12, 1, 0.86) * tone.luminance(vertex.sky);
+        const room = std.mix(vertex.sky, pale, 0.6) * (1.25 + normal.y * 0.35);
+        let light = room + d.vec3f(0.03, 0.032, 0.055);
         const inside = std.smoothstep(-0.05, 0.25, behind);
         let shadow = d.f32(1);
         if (inside * glare > 0.01) {
@@ -358,7 +382,9 @@ export function createWindows(root: Scope, options: WindowOptions) {
       const bulb = std.length(at - d.vec2f(LAMP.x + pane.side, LAMP.y + 0.02));
       color += warm * lamp * (0.05 / (bulb * bulb * 6 + 0.14)) * 0.55;
 
-      let shown = linearToSrgb(tone.neutral(color));
+      // A little more colour than the eye would see, as film gives
+      const grey = d.vec3f(tone.luminance(color));
+      let shown = linearToSrgb(tone.neutral(std.max(grey + (color - grey) * 1.28, d.vec3f())));
 
       // Snores
       if (pane.asleep > 0.01) {
@@ -383,7 +409,7 @@ export function createWindows(root: Scope, options: WindowOptions) {
       shown = std.mix(shown, std.mix(NO, YES, pane.joins), std.saturate(plate + 0.5));
       const corner = std.min(pane.rect.w, pane.rect.z) * 0.12;
       const edge = sdRoundedBox2d(vertex.at, pane.rect.zw, corner);
-      return d.vec4f(tone.dither(shown, vertex.position.xy, 1), 1) * std.saturate(0.5 - edge);
+      return d.vec4f(tone.dither(shown, vertex.position.xy, d.f32(1)), 1) * std.saturate(0.5 - edge);
     },
   });
 }

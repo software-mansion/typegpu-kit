@@ -85,7 +85,7 @@ function pose(out: Float32Array, { act, night }: Role, t: number, who: number) {
     out[AT.cap] = 1;
     // Two of them never got as far as the switch
     out[AT.lamp] = who === 1 || who === 7 ? night : night * 0.1;
-    out[AT.screen] = night * 0.3;
+    out[AT.screen] = night * 0.8;
   } else if (act === 'yawn') {
     const gape = max(0, sin(t * 1.25)) ** 0.5;
     put(AT.head, [0.04, 1.3 + gape * 0.05 + breath, -0.2]);
@@ -110,7 +110,7 @@ function pose(out: Float32Array, { act, night }: Role, t: number, who: number) {
     out[AT.smile] = 1;
   } else if (act === 'party') {
     const hop = abs(sin(t * 4.2));
-    put(AT.head, [sin(t * 4.2) * 0.12, 1.33 + hop * 0.14, -0.26]);
+    put(AT.head, [sin(t * 4.2) * 0.12, 1.24 + hop * 0.12, -0.26]);
     face(sin(t * 2.1) * 0.3, -0.05, sin(t * 4.2) * 0.2);
     put(AT.chest, [sin(t * 4.2) * 0.05, 0.42 + hop * 0.12, -0.5]);
     put(AT.left, [-0.86 + sin(t * 4.2) * 0.12, 1.5 + hop * 0.22, -0.2]);

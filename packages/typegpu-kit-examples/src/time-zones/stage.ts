@@ -1,5 +1,6 @@
 // Where everything on the page goes, in pixels from the top left, for any shape of screen
 
+import { CAST } from './cast.ts';
 import { COUNT, VIEW } from './window.ts';
 
 export interface Box {
@@ -52,15 +53,15 @@ export function stageOf(width: number, height: number): Stage {
     width: across,
     height: down,
     unit,
-    side: (Math.floor(i / 3) + i) % 2 ? lean : -lean,
+    side: CAST[i]!.sits === 'right' ? lean : -lean,
   }));
   if (wide) {
     const foot = bar.y - s(30);
     return {
       scale, wide, panes, plate, bar,
       button: { x: margin, y: foot - s(46), width: column, height: s(46) },
-      title: { x: margin, y: margin + s(2), em: s(33), wrap: column + s(8) },
-      count: { x: margin - s(8), y: margin + s(355), em: s(212) },
+      title: { x: margin, y: margin + s(2), em: s(40), wrap: column + s(12) },
+      count: { x: margin - s(8), y: margin + s(372), em: s(212) },
       note: { x: margin, y: foot - s(112), em: s(16), wrap: column },
     };
   }

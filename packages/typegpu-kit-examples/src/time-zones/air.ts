@@ -1,7 +1,7 @@
 // The planet's air, in kilometres: how thick each gas is at a height, what a ray loses to it, and
 // the tables' coordinates. `tables.ts` integrates it
 
-import { d, std } from 'typegpu';
+import { d, std, tgpu } from 'typegpu';
 
 /** The ground's and the air's outer radius. */
 export const GROUND = 6360;
@@ -38,15 +38,15 @@ export const lossOf = (density: d.v3f, haze: number) => {
 };
 
 /** The way from radius `r` to the sphere of `radius` ahead, with the zenith's cosine `mu`, or -1. */
-export const wayTo = (r: number, mu: number, radius: number) => {
+export const wayTo = tgpu.fn([d.f32, d.f32, d.f32], d.f32)((r, mu, radius) => {
   'use gpu';
   const inside = r * r * (mu * mu - 1) + radius * radius;
   if (inside < 0) {
-    return d.f32(-1);
+    return -1;
   }
   const root = std.sqrt(inside);
   return std.select(-r * mu + root, -r * mu - root, radius < r);
-};
+});
 
 /** Whether a ray from `r` with the zenith's cosine `mu` runs into the ground. */
 export const grounded = (r: number, mu: number) => {
@@ -123,9 +123,9 @@ export const miePhase = (cosine: number) => {
 };
 
 /** A unit direction `height` degrees up and `around` degrees from the sun's bearing. */
-export const directionOf = (height: number, around: number) => {
+export const directionOf = tgpu.fn([d.f32, d.f32], d.vec3f)((height, around) => {
   'use gpu';
   const up = height * DEGREE;
   const turn = around * DEGREE;
   return d.vec3f(std.cos(up) * std.cos(turn), std.sin(up), std.cos(up) * std.sin(turn));
-};
+});

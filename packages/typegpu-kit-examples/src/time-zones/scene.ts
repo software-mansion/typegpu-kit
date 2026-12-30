@@ -25,7 +25,7 @@ import { COUNT, createWindows, Panes } from './window.ts';
 const PAPER = [0.957, 0.937, 0.894, 1] as const;
 const INK = [0.114, 0.106, 0.137] as const;
 const DONE = [0.07, 0.6, 0.42] as const;
-const NOTES = ['nobody', 'one of you', 'two of you', 'not even half', 'not even half', 'a bare majority', 'still no', 'so close'];
+const NOTES = ['', '', 'Two of you.', 'Not even half.', 'Not even half.', 'A bare majority.', 'Still no.', 'So close.'];
 
 export interface SceneOptions {
   readonly font: Baked;
@@ -56,7 +56,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       trim: linear(trim),
     })),
   });
-  const { page, calendar, button } = createPage(root, tables);
+  const { page, calendar, button, pointer } = createPage(root, tables);
   const labels = createLabels(root, options.font);
 
   const screen = targets.create(root, surface, { flat: { format: 'rgba8unorm', sampled: true } });
@@ -64,7 +64,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   wall.add(windows, calendar, button);
   const smooth = post.fxaa(root, { format: surface.format, source: screen.flat });
   const words = passes.create(root, { color: surface });
-  words.add(labels.drawing);
+  words.add(labels.drawing, pointer);
   await root.compile();
 
   const places = CAST.map(({ place: [north, east] }) => d.vec2f(north, east));
@@ -79,7 +79,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       let least = Infinity;
       for (let hour = 0; hour < 24; hour += 1 / 12) {
         const sun = sunOver(places[i]!, hour, sunny);
-        const cost = Math.abs(sun.x - 5) + Math.max(0, Math.abs(turnTo(sun.y, faces)) - 28);
+        const cost = Math.abs(sun.x - 1.1) + Math.max(0, Math.abs(turnTo(sun.y, faces)) - 40);
         if (cost < least) [best, least] = [hour, cost];
       }
       return best;
@@ -98,6 +98,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let free = CAST.map((_, i) => freeOf(i));
 
   const roles: Role[] = CAST.map(() => ({ act: 'work', night: 0 }));
+  /** Eased shares, from 0 to 1, of who joins, parties and sleeps. */
   const joined = new Float32Array(COUNT);
   const partying = new Float32Array(COUNT);
   const snoring = new Float32Array(COUNT);
@@ -156,6 +157,20 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     end: () => show.release(),
   };
 
+  /** Where the loop's own pointer is: on the playhead, or on the button. */
+  const pointerAt = () => {
+    const { bar, button: box } = stage;
+    const from = [bar.x + (bar.width * show.hour) / 24, bar.y + bar.height * 0.62] as const;
+    const to = [box.x + box.width * 0.72, box.y + box.height * 0.5] as const;
+    const t = show.travel;
+    return d.vec4f(
+      from[0] + (to[0] - from[0]) * t,
+      from[1] + (to[1] - from[1]) * t,
+      show.ghost,
+      Math.max(show.pressed, 1 - Math.min(1, t * 4)),
+    );
+  };
+
   return {
     settings,
     pointing,
@@ -168,7 +183,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       show.update(dt, values.pace);
 
       let count = 0;
-      const soft = clock.ease(dt, 14);
+      const soft = counted < 0 ? 1 : clock.ease(dt, 14);
       const each = CAST.map((who, i) => {
         const hour = show.hourOf(i);
         const local = localHour(who, hour, values.day);
@@ -217,6 +232,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         scale: stage.scale,
         pressed: show.pressed,
         done: show.done,
+        pointer: pointerAt(),
         rows: each.map(({ hour }, i) => ({
           place: places[i]!,
           hour: hour === 24 ? 24 : ((hour % 24) + 24) % 24,
@@ -225,7 +241,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       });
 
       if (count !== counted) {
-        if (counted >= 0) bounce.velocity = count === COUNT ? 9 : 3;
+        if (counted >= 0) bounce.velocity = count === COUNT ? 5 : 1.6;
         counted = count;
       }
       bounce.step(1, dt);
@@ -242,6 +258,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         tint: happy ? DONE : INK,
         head: hour / 24,
         pressed: show.pressed,
+        sent: happy,
       });
 
       if (stale) {

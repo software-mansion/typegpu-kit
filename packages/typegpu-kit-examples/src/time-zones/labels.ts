@@ -30,6 +30,7 @@ export interface Words {
   /** Where the playhead is, from 0 to 1, and how far the button is down. */
   readonly head: number;
   readonly pressed: number;
+  readonly sent: boolean;
 }
 
 export function createLabels(root: Scope, baked: text.Baked) {
@@ -72,11 +73,11 @@ export function createLabels(root: Scope, baked: text.Baked) {
       const s = (n: number) => n * scale;
       const tint: Tint = [...words.tint, 1];
       const left = { align: 'left', baseline: 'cap' } as const;
-      put(own('title'), words.title, [title.x, title.y], { ...left, em: title.em, wrap: title.wrap, leading: 1.02, tracking: -0.025 }, INK);
+      put(own('title'), words.title, [title.x, title.y], { ...left, em: title.em, wrap: title.wrap, leading: 1.04, tracking: -0.03 }, INK);
       put(own('count'), words.count, [count.x, count.y], { align: 'left', baseline: 'alphabetic', em: count.em * words.bounce, tracking: -0.05 }, tint);
-      put(own('of'), 'of 9', [count.x + count.em * 0.66, count.y], { align: 'left', baseline: 'alphabetic', em: count.em * 0.24, tracking: -0.03 }, tint);
+      put(own('of'), 'of 9', [count.x + count.em * 0.7, count.y], { align: 'left', baseline: 'alphabetic', em: count.em * 0.24, tracking: -0.03 }, tint);
       put(own('note'), words.note, [note.x, note.y], { ...left, em: note.em, wrap: note.wrap, leading: 1.2 }, FAINT);
-      put(own('button'), words.button, [button.x + button.width / 2, button.y + button.height / 2 + words.pressed * s(4)], { em: s(wide ? 18.5 : 15), align: 'center', baseline: 'middle', tracking: -0.01 }, INK);
+      put(own('button'), words.button, [button.x + button.width / 2, button.y + button.height / 2 + words.pressed * s(4)], { em: s(wide ? 18.5 : 15), align: 'center', baseline: 'middle', tracking: -0.01 }, words.sent ? PAPER : INK);
       const headX = bar.x + bar.width * words.head;
       const room = s(wide ? 48 : 40);
       put(own('clock'), words.clock, [Math.min(Math.max(headX + s(13), bar.x), bar.x + bar.width - room * 1.6), bar.y - s(12)], { em: s(wide ? 15 : 13), align: 'left', baseline: 'alphabetic' }, INK);

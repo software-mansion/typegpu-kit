@@ -140,7 +140,7 @@ export function createTables(root: Scope, haze: TgpuUniform<d.F32>) {
       const out = std.sqrt(1 - y * y);
       const ray = d.vec3f(out * std.cos(turn), y, out * std.sin(turn));
       const down = grounded(r, y);
-      const reach = std.max(0, wayTo(r, y, std.select(TOP, GROUND, down)));
+      const reach = std.max(0, wayTo(r, y, d.f32(std.select(TOP, GROUND, down))));
       const step = reach / AGAIN.steps;
       let left = d.vec3f(1);
       for (let k = 0; k < AGAIN.steps; k++) {
