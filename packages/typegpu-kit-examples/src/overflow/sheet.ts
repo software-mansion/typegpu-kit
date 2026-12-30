@@ -24,8 +24,6 @@ export const Sheet = d.struct({
   cell: d.f32,
   texel: d.f32,
   lean: d.vec2f,
-  time: d.f32,
-  dt: d.f32,
 });
 
 export function createSheet(root: TgpuRoot) {
@@ -49,8 +47,8 @@ export function createSheet(root: TgpuRoot) {
       });
     },
     /** Tips the page: `x` and `y` are how much it falls to the right and to the foot. */
-    move(x: number, y: number, time: number, dt: number) {
-      uniform.patch({ lean: d.vec2f(-x, -y), time, dt });
+    move(x: number, y: number) {
+      uniform.patch({ lean: d.vec2f(-x, -y) });
     },
     /** Where a page point lies in a texture of `side` texels that covers the longer side. */
     uv: (at: d.v2f) => {

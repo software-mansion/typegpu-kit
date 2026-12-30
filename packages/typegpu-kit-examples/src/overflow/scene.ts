@@ -18,7 +18,7 @@ import type { Settings } from '../settings.ts';
 import { createAudio } from './audio.ts';
 import { createDirector } from './director.ts';
 import { createGlaze } from './glaze.ts';
-import { layoutOf } from './layout.ts';
+import { layoutOf, type Layout } from './layout.ts';
 import { createLetters } from './letters.ts';
 import { createRelief } from './relief.ts';
 import { createSheet } from './sheet.ts';
@@ -33,12 +33,14 @@ export interface SceneOptions {
 const FOV = 0.36;
 /** How far the reader looks up the page from its foot, in radians. */
 const PITCH = -0.4;
+/** How far they look along it from close by the field's rim. */
+const LOW = -1.02;
 /** Seconds after the last touch for which the story sounds. */
 const LISTENS = 30;
 
 export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
   const values = { tension: 1, ripples: 1, story: true, sound: true };
-  let layout = layoutOf(surface);
+  let layout!: Layout;
 
   const screen = targets.create(root, surface, {
     hdr: { format: 'rgba16float', sampled: true },
@@ -82,7 +84,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       if (director.alone < LISTENS) audio.play(sound);
     },
   });
-  const sim = clock.fixedStep({ step: STEP, steady: true });
+  const sim = clock.fixedStep({ step: STEP, steady: true, maxSteps: 12 });
 
   let fitted = 0;
   /** How far the camera stands to see the whole page. */
@@ -92,13 +94,14 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     if (aspect === fitted) return;
     fitted = aspect;
     const next = layoutOf(surface);
+    const [width, height] = next.size;
+    const tan = Math.tan(FOV / 2);
+    far = Math.max((height * 0.52) / tan, (width * 0.525) / (tan * aspect)) + 0.03;
+    if (next === layout) return;
     layout = next;
     sheet.fit(layout);
     water.clear();
     director.restart(layout);
-    const [width, height] = layout.size;
-    const tan = Math.tan(FOV / 2);
-    far = Math.max((height * 0.52) / tan, (width * 0.525) / (tan * aspect)) + 0.03;
   };
 
   const seen = { origin: [0, 0, 0], direction: [0, 0, 0] };
@@ -161,14 +164,23 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const steps = sim.update(frame.dt);
       const span = steps * STEP;
       const { lean, close, weather } = director.update(span, values);
-      view.goal.yaw = -lean[0] * 0.8;
-      view.goal.pitch = PITCH + lean[1] * 0.75 - close * 0.26;
-      const { field } = layout;
-      const beside = (layout.size[1] / 2 - field.at[1] - field.half[1] * 1.3) * close * 0.05;
-      view.goal.target = [0, beside - 0.012, 0];
-      view.goal.distance = far * (1 - close * 0.06);
+      // From the rim, where it dips and the water will come over, back to the whole page
+      const [width, height] = layout.size;
+      const rim = [
+        layout.dips[0]!.x - width / 2,
+        height / 2 - layout.field.at[1] - layout.field.half[1],
+      ] as const;
+      view.goal.yaw = 0.16 * close - lean[0] * 0.8;
+      view.goal.pitch = PITCH + (LOW - PITCH) * close + lean[1] * 0.75;
+      const wide = width > height;
+      view.goal.target = [
+        rim[0] * close * (wide ? 1 : 0.4),
+        rim[1] * close * (wide ? 1 : 0.35) - 0.012,
+        0,
+      ];
+      view.goal.distance = far * (1 - close * (wide ? 0.6 : 0.2));
       view.update(frame.dt);
-      sheet.move(lean[0], lean[1], sim.time, STEP);
+      sheet.move(lean[0], lean[1]);
       water.weather.write(weather);
       // The sun stays in the room as the page tips under it
       const sun = [-0.52 - lean[0], 0.5 + lean[1], 0.72];
@@ -196,7 +208,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         letters.step(compute);
       }
       compute.end();
-      letters.draw(frame.encoder);
+      letters.record(frame.encoder);
       scene.record(frame);
       glow.record(frame);
       final.record(frame, screen.ldr);

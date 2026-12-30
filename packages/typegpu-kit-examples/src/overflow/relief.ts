@@ -9,12 +9,14 @@ import { TEXELS, THICK, type SheetState } from './sheet.ts';
 /** Texels the distance to a letter's edge reaches, inwards and outwards. */
 const REACH = 24;
 /** Heights of raised letters, by the size of their type. */
-const TALL_TYPE = 0.011;
+const TALL_TYPE = 0.007;
 const SMALL_TYPE = 0.0045;
 const CORNER = 0.045;
 /** How far the field's rim dips where water comes over first. */
 const DIP = 0.006;
-const MOST_PARTS = 12;
+/** How much higher the rim of a lock stands. */
+const LOCK = 0.02;
+const MOST_PARTS = 14;
 const MOST_WORDS = 16;
 
 /** Largest share of each distance: what a letter adds to one of the four kinds of type. */
@@ -44,7 +46,11 @@ const Form = d.struct({
   count: d.u32,
   /** Where the field's rim dips, by x and how much of the way. */
   dips: d.vec4f,
-  fieldFoot: d.f32,
+  /** The field's middle, by y. */
+  fieldMiddle: d.f32,
+  /** How far the rim has risen as a lock, from 0 to 1, and where its gate is, by x. */
+  lock: d.f32,
+  gateAt: d.f32,
   /** Where the big type ends, by y. */
   headFoot: d.f32,
 });
@@ -126,12 +132,18 @@ export function createRelief(root: TgpuRoot, font: Font, sheet: SheetState) {
           // The rim is a rounded bead that dips where the water will come over
           const across = std.saturate(away / RIM) * 2 - 1;
           let lip = part.lip;
-          if (part.lip === LIP && at.y > form.$.fieldFoot) {
-            lip -= DIP * dipAt(at.x);
+          if (part.lip === LIP) {
+            lip += LOCK * form.$.lock;
+            if (at.y > form.$.fieldMiddle) {
+              const gate = (at.x - form.$.gateAt) / 0.035;
+              lip -= DIP * dipAt(at.x) * (1 - form.$.lock);
+              lip -= (LOCK + LIP) * form.$.lock * std.exp(-gate * gate * gate * gate);
+            }
           }
           z += lip * std.sqrt(std.max(1 - across * across * across * across, 0));
         }
-        if (part.ink === 1) black = std.max(black, -away / texel);
+        // Ink reaches a little past the edge, down the side of what is raised
+        if (part.ink === 1) black = std.max(black, 1.6 - away / texel);
         if (part.ink === 2) accent = std.max(accent, -away / texel);
       }
 
@@ -139,7 +151,7 @@ export function createRelief(root: TgpuRoot, font: Font, sheet: SheetState) {
       const bevel = 3.5;
       z += std.select(SMALL_TYPE, TALL_TYPE, at.y < form.$.headFoot) * shoulder(type.x, bevel);
       z -= CUT * std.smoothstep(-0.5, 7, type.y);
-      black = std.max(black, type.x);
+      black = std.max(black, type.x + 0.8);
       // White type is cut into black
       z -= 0.003 * shoulder(type.z, bevel);
       black = std.min(black, -type.z);
@@ -223,7 +235,7 @@ export function createRelief(root: TgpuRoot, font: Font, sheet: SheetState) {
       const chosen = layout.segments[state.mode];
       const tick = { ...layout.check, half: [0.4, 0.4].map((k) => k * layout.check.half[0]) };
       const { field, plug } = layout;
-      const thumb = [state.gateAt ?? 0, field.at[1] + field.half[1] + RIM / 2] as const;
+      const foot = field.at[1] + field.half[1] + RIM / 2;
       const list = [
         ...layout.parts,
         // The plug's hole in the field's floor
@@ -235,18 +247,15 @@ export function createRelief(root: TgpuRoot, font: Font, sheet: SheetState) {
           bevel: 0.003,
           ...(state.open > 0.5 && { ink: 'black' as const }),
         },
-        ...(state.gateAt === undefined
-          ? []
-          : [
-              {
-                at: thumb,
-                half: [0.075, 0.011] as const,
-                radius: 0.011,
-                rise: 0.007,
-                bevel: 0.007,
-                ink: 'black' as const,
-              },
-            ]),
+        // The posts of the lock's gate
+        ...(state.lock > 0.1 ? [-1, 1] : []).map((side) => ({
+          at: [state.gateAt + side * 0.05, foot] as const,
+          half: [0.012, 0.014] as const,
+          radius: 0.012,
+          rise: 0.008,
+          bevel: 0.006,
+          ink: 'black' as const,
+        })),
         { ...chosen, radius: 0.02, rise: 0.012, bevel: 0.006 },
         // The check box's mark sinks out of the way as the box opens
         { ...tick, radius: 0.004, rise: 0.02 * (1 - state.open), bevel: 0.004, ink: 'accent' },
@@ -256,7 +265,7 @@ export function createRelief(root: TgpuRoot, font: Font, sheet: SheetState) {
           list.map((part, i) => [
             i,
             {
-              at: d.vec2f(...part.at),
+              at: d.vec2f(part.at[0]!, part.at[1]!),
               half: d.vec2f(part.half[0]!, part.half[1]!),
               radius: part.radius,
               rise: part.rise,
@@ -271,7 +280,9 @@ export function createRelief(root: TgpuRoot, font: Font, sheet: SheetState) {
       form.write({
         count: list.length,
         dips: d.vec4f(first!.x, first!.depth, second!.x, second!.depth),
-        fieldFoot: layout.field.at[1],
+        fieldMiddle: layout.field.at[1],
+        lock: state.lock,
+        gateAt: state.gateAt,
         headFoot: layout.field.at[1] - layout.field.half[1],
       });
       changed = true;
@@ -297,8 +308,9 @@ interface Shown {
   readonly over: boolean;
   /** How far the check box and the plug have opened, from 0 to 1. */
   readonly open: number;
-  /** Where the scroll bar's thumb stands, by x, when there is one. */
-  readonly gateAt?: number | undefined;
+  /** How far the rim has risen as a lock, from 0 to 1, and where its gate is, by x. */
+  readonly lock: number;
+  readonly gateAt: number;
 }
 
 export type Relief = ReturnType<typeof createRelief>;

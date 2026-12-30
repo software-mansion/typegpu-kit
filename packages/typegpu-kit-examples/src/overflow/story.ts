@@ -4,6 +4,8 @@
 import type { Mode } from './layout.ts';
 
 export const ANSWER = "i'm fine";
+/** Characters of it that stay when the others float off. */
+export const KEPT = 3;
 
 /** What the story asks of the page at a moment. */
 export interface Scene {
@@ -13,10 +15,15 @@ export interface Scene {
   readonly tip: number;
   /** How fast thin water dries, in units a second. */
   readonly dry: number;
-  /** Whether to look at the field from close by, 1, or at the whole page, 0. */
+  /** Whether to look at the field's rim from close by, 1, or at the whole page, 0. */
   readonly near: number;
+  /** How much harder than by itself the water clings to dry ground. */
+  readonly grip: number;
 }
 
+/** When the water breaks over the rim, and when the engraving is full. */
+const BREAKS = 2;
+const FULL = 5.8;
 /** When the page tips everything away, in seconds. */
 export const TIPS = 11;
 const EMPTY = 14;
@@ -51,7 +58,7 @@ export function createStory(acts: {
     update(dt: number): Scene {
       time += dt;
       beat(0.3, () => acts.type('.'));
-      beat(1.5, acts.loosen);
+      beat(BREAKS + 0.1, acts.loosen);
       beat(TIPS, () => acts.mode('visible'));
       beat(TIPS + 1.7, acts.sweep);
       beat(EMPTY, acts.empty);
@@ -59,16 +66,20 @@ export function createStory(acts: {
         beat(TYPES + i * PACE, () => acts.type(ANSWER[i]!));
       }
       let swell = 0;
-      if (time > 0.6 && time < 6.5) swell = 0.0034;
+      if (time > 0.6 && time < BREAKS) swell = 0.0028;
+      if (time > BREAKS && time < FULL) swell = 0.0056;
       if (time > EMPTY + 0.2 && time < EMPTY + 2.6) swell = 0.0095;
       const tip = time > TIPS && time < TIPS + 2.5 ? 0.55 : 0;
-      const dry = time > TIPS + 0.8 && time < EMPTY + 1 ? 0.03 : 0.0014;
+      let dry = time > FULL ? 0.0032 : 0.0014;
+      if (time > TIPS + 0.8) dry = 0.045;
+      if (time > EMPTY + 1) dry = 0.0014;
+      const grip = time < BREAKS ? 5 : 1;
       if (time > LENGTH) {
         time -= LENGTH;
         told = 0;
       }
-      const near = time < 1.35 || time > TYPES - 0.4 ? 1 : 0;
-      return { swell, tip, dry, near };
+      const near = time < BREAKS + 0.25 || time > LENGTH - 1.3 ? 1 : 0;
+      return { swell, tip, dry, near, grip };
     },
   };
 }

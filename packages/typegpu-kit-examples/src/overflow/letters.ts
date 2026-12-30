@@ -41,6 +41,7 @@ const Letter = d.struct({
   glyph: d.u32,
   /** How large it is drawn, from 0 to 1. */
   scale: d.f32,
+  /** 1 if it is held where it was typed, 2 if it is pinned there. */
   held: d.f32,
   /** Middle of its ink from the pen, in em. */
   middle: d.vec2f,
@@ -51,6 +52,8 @@ const Drive = d.struct({
   /** How hard letters stay where they were typed, and whether they are being taken away. */
   held: d.f32,
   shrink: d.f32,
+  /** Whether letters that were pinned stay while the others go. */
+  pinned: d.f32,
   /** Whether a lid keeps the letters in the field, and the field's middle and half size. */
   shut: d.f32,
   field: d.vec4f,
@@ -126,18 +129,22 @@ export function createLetters(
     const lifted = std.saturate((level + (THICKNESS * 0.5 - DRAFT) - ground) / 0.003 + 0.6);
     const free = std.max(lifted, 0.55) * afloat;
 
+    const hold = std.max(
+      std.min(own.held, 1) * drive.$.held,
+      std.step(1.5, own.held) * drive.$.pinned,
+    );
     let velocity =
       own.velocity + (stream - own.velocity) * std.saturate(dt * (3 + 14 * free) * afloat);
     // Aground it scrapes to a stop
     velocity *= std.exp(-dt * std.mix(16, 0.9, free));
     velocity += push * (dt * 2.6);
-    velocity += sheet.uniform.$.lean * (-dt * 3 * free);
-    velocity += (own.home - own.at) * (own.held * drive.$.held * dt * 60);
-    velocity *= std.exp(-own.held * drive.$.held * dt * 7);
+    velocity += sheet.uniform.$.lean * (-dt * 7 * free);
+    velocity += (own.home - own.at) * (hold * dt * 60);
+    velocity *= std.exp(-hold * dt * 7);
 
     let spin = own.spin * std.exp(-dt * std.mix(14, 1.6, free));
     spin += (turn / std.dot(size, size) - own.spin * 4) * dt * 1.4 * free;
-    spin += -own.angle * own.held * drive.$.held * dt * 40;
+    spin += -own.angle * hold * dt * 40;
     for (let j = d.u32(0); j < LETTERS; j++) {
       const other = Letter(before.$[j]!);
       if (j === i || other.glyph === 0) continue;
@@ -147,7 +154,7 @@ export function createLetters(
       const reach = other.half * other.scale;
       const theirs = std.min(reach.x, reach.y) + std.abs(reach.x - reach.y) * 0.35;
       const gap = mine + theirs - std.length(between);
-      if (gap > 0 && (own.held * drive.$.held < 0.5 || other.held < 0.5)) {
+      if (gap > 0 && (hold < 0.5 || other.held < 0.5)) {
         velocity += std.normalize(between + d.vec2f(1e-5, 0)) * (gap * dt * 90);
       }
     }
@@ -274,7 +281,8 @@ export function createLetters(
       half: readonly [number, number];
       middle: readonly [number, number];
       z: number;
-      held?: boolean;
+      /** Pins it, or lets it float at once. Held until the others go by default. */
+      held?: 'pinned' | 'free' | undefined;
       set?: boolean;
     }) {
       const at = d.vec2f(...letter.at);
@@ -292,7 +300,7 @@ export function createLetters(
           half: d.vec2f(...letter.half),
           glyph: letter.glyph + 1,
           scale: letter.set ? 1 : 0.35,
-          held: letter.held === false ? 0 : 1,
+          held: letter.held === 'pinned' ? 2 : letter.held === 'free' ? 0 : 1,
           middle: d.vec2f(...letter.middle),
         },
       });
@@ -303,6 +311,10 @@ export function createLetters(
       next = (next + LETTERS - 1) % LETTERS;
       letters.patch({ [next]: { glyph: 0 } });
     },
+    clear() {
+      letters.buffer.clear();
+      next = 0;
+    },
     write(values: d.InferInput<typeof Drive>) {
       drive.write(values);
     },
@@ -310,7 +322,8 @@ export function createLetters(
       pass.setPipeline(floating);
       pass.dispatchWorkgroups(1);
     },
-    draw(encoder: TgpuCommandEncoder) {
+    /** Draws them from above for the page's rays to read. */
+    record(encoder: TgpuCommandEncoder) {
       const pass = encoder.beginRenderPass({
         colorAttachments: { view: sky, clearValue: [-1, 0, 0, 0] },
       });

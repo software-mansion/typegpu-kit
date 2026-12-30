@@ -19,12 +19,15 @@ const DESK = hex(0xdfe3e6);
 /** Light each unit of water takes from red, green and blue. */
 const ABSORB = d.vec3f(27, 5, 2.4);
 /** What deep water scatters back. */
-const DEEP = hex(0x0a6fae);
+const SCATTER = hex(0x0a6fae);
 const SUN = d.vec3f(2.5, 2.32, 2.05);
 const SKY = d.vec3f(0.46, 0.53, 0.62);
 /** Highest point a ray can meet. */
-const TOP = 0.045;
-const STEPS = 34;
+const TOP = 0.056;
+/** Most of the relief lies between these heights, where a ray takes its finest steps. */
+const UPPER = 0.018;
+const LOWER = -0.034;
+const STEPS = 48;
 const SHADOWS = 32;
 const WATER_IOR = 1.33;
 
@@ -124,6 +127,7 @@ export function createGlaze(
       const up = rise * t + 0.0004;
       const height = solidAt(from.xy + drift * up);
       open = std.min(open, 0.5 + (from.z + up - height) / (up * 0.17 + 0.0018));
+      if (open <= 0) return d.f32(0);
     }
     return std.smoothstep(0, 1, open);
   };
@@ -154,14 +158,14 @@ export function createGlaze(
   /** Walks a ray down until it meets the relief, a letter or the water. */
   const walk = (origin: d.v3f, way: d.v3f) => {
     'use gpu';
-    const start = (TOP - origin.z) / way.z;
-    const end = (-THICK - 0.001 - origin.z) / way.z;
-    let near = start;
-    let far = end;
+    let near = (TOP - origin.z) / way.z;
+    let far = (-THICK - 0.001 - origin.z) / way.z;
     for (let i = 1; i <= STEPS; i++) {
-      // Finer steps near the page's face, where most of the relief lies
-      const s = d.f32(i) / STEPS;
-      const t = std.mix(start, end, s);
+      const k = d.f32(i);
+      let height = std.mix(TOP, UPPER, k / 9);
+      if (k > 9) height = std.mix(UPPER, LOWER, (k - 9) / 29);
+      if (k > 38) height = std.mix(LOWER, d.f32(-THICK - 0.001), (k - 38) / 10);
+      const t = (height - origin.z) / way.z;
       const p = origin + way * t;
       if (meets(p)) {
         far = t;
@@ -312,7 +316,7 @@ export function createGlaze(
     const mirror = std.reflect(way, normal);
     const rim = (1 - std.saturate(-std.dot(way, normal))) ** 4;
     let glass = under * std.mix(d.vec3f(0.93, 0.97, 0.96), d.vec3f(0.55, 0.72, 0.7), rim);
-    glass += room(mirror) * (0.055 + 0.6 * rim);
+    glass += room(mirror) * (0.035 + 0.6 * rim);
     glass += SUN * (std.saturate(std.dot(mirror, look.$.sun)) ** 300 * 6);
     return std.mix(under, glass, std.smoothstep(0.001, -0.001, edge) * std.saturate(look.$.lid));
   };
@@ -333,7 +337,7 @@ export function createGlaze(
     const through = std.exp(ABSORB * -path);
     let color = lit(floor, bent, below) * through;
     const cloud = 1 - std.exp(-path * 13);
-    color += DEEP * (SUN * 0.42 + SKY) * (cloud * 0.4);
+    color += SCATTER * (SUN * 0.42 + SKY) * (cloud * 0.4);
 
     const facing = std.saturate(-std.dot(way, normal));
     const fresnel = 0.03 + 0.97 * (1 - facing) ** 5;

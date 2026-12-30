@@ -46,9 +46,6 @@ export const Weather = d.struct({
   /** The field's middle and half size, and how high the lid's walls stand on its rim. */
   field: d.vec4f,
   wall: d.f32,
-  /** How far the gate in the rim is open, from 0 to 1, and where, by x. */
-  gate: d.f32,
-  gateAt: d.f32,
   /** Height a second that dries off everywhere. */
   dry: d.f32,
   /** The drain's middle and how hard it whirls. */
@@ -63,24 +60,36 @@ export const Weather = d.struct({
 
 export function createWater(root: TgpuRoot, options: { sheet: SheetState; relief: Relief }) {
   const { sheet, relief } = options;
-  const field = () => root.createMutable(d.arrayOf(d.f32, CELLS));
+  const cells = () => root.createMutable(d.arrayOf(d.f32, CELLS));
   /** Ground height with the page's lean in it. */
-  const bed = field();
-  const depth = field();
+  const bed = cells();
+  const depth = cells();
   /** Flux to the right and down, in square units a second. */
   const flux = root.createMutable(d.arrayOf(d.vec2f, CELLS));
   /** The fluxes of the next step, before they are rationed. */
   const fresh = root.createMutable(d.arrayOf(d.vec2f, CELLS));
   /** The share of what a cell would give that it has. */
-  const share = field();
+  const share = cells();
   /** How high water must stand to enter a cell while it is dry. */
-  const hold = field();
-  const ridge = field();
+  const hold = cells();
+  const ridge = cells();
   /** How wet the page is, and the line water left as it dried. */
   const mark = root.createMutable(d.arrayOf(d.vec2f, CELLS));
   /** How far the surface sags under its level near an edge it clings to. */
-  const sag = [field(), field()] as const;
+  const sag = [cells(), cells()] as const;
   const weather = root.createUniform(Weather);
+
+  const texture = () =>
+    root.createTexture({ size: [GRID, GRID], format: 'rgba16float' }).$usage('storage', 'sampled');
+  /** Surface height, its slope along x and y, and the depth. */
+  const skin = texture();
+  /** Velocity. */
+  const flow = texture();
+  /** How wet the page is, the line water left, and the finger's ridge. */
+  const marks = texture();
+  const skinView = skin.createView(d.texture2d(d.f32));
+  const flowView = flow.createView(d.texture2d(d.f32));
+  const marksView = marks.createView(d.texture2d(d.f32));
 
   const sheetU = sheet.uniform;
   const at = sheet.index;
@@ -102,7 +111,7 @@ export function createWater(root: TgpuRoot, options: { sheet: SheetState; relief
     in: { gid: d.builtin.globalInvocationId },
   });
 
-  /** Distance to the middle line of the field's rim, and how far along it the gate lies. */
+  /** 1 on the middle line of the field's rim, where the lid stands. */
   const wallAt = (p: d.v2f) => {
     'use gpu';
     const q = std.abs(p - weather.$.field.xy) - weather.$.field.zw - 0.009;
@@ -110,11 +119,11 @@ export function createWater(root: TgpuRoot, options: { sheet: SheetState; relief
     return std.step(away, 0.006);
   };
 
-  /** The rim and a little more, where the gate cuts through it. */
-  const wallNear = (p: d.v2f) => {
+  /** Whether a cell was wet when the last frame ended. */
+  const wasWet = (cell: d.v2i) => {
     'use gpu';
-    const q = std.abs(p - weather.$.field.xy) - weather.$.field.zw - 0.009;
-    return std.smoothstep(0.022, 0.014, std.abs(std.max(q.x, q.y)));
+    const near = std.clamp(cell, d.vec2i(0), sheetU.$.cells - 1);
+    return std.step(FILM, std.textureLoad(skinView.$, near, 0).w);
   };
 
   /** Shapes the ground, springs, drains and drying, once a frame. */
@@ -137,12 +146,7 @@ export function createWater(root: TgpuRoot, options: { sheet: SheetState; relief
     ridge.$[i] = std.max(kept, std.min(raised, kept + now.span * 0.7));
 
     let ground = relief.at(p).x + ridge.$[i];
-    const wall = wallAt(p);
-    ground += wall * now.wall;
-    const gate = (p.x - now.gateAt) / 0.035;
-    const foot = std.step(now.field.y, p.y);
-    ground -=
-      wallNear(p) * foot * now.gate * (now.wall + 0.014) * std.exp(-gate * gate * gate * gate);
+    ground += wallAt(p) * now.wall;
     const rim = std.any(std.lt(cell, d.vec2i(1))) || std.any(std.ge(cell, sheetU.$.cells - 1));
     if (rim) ground = -0.2;
     bed.$[i] = ground + leanAt(p);
@@ -178,10 +182,8 @@ export function createWater(root: TgpuRoot, options: { sheet: SheetState; relief
     // A line stays where the water's edge stood
     let shore = d.f32(0);
     if (wet > 0) {
-      if (depth.$[at(cell + d.vec2i(2, 0))]! < FILM) shore = 1;
-      if (depth.$[at(cell - d.vec2i(2, 0))]! < FILM) shore = 1;
-      if (depth.$[at(cell + d.vec2i(0, 2))]! < FILM) shore = 1;
-      if (depth.$[at(cell - d.vec2i(0, 2))]! < FILM) shore = 1;
+      const beside = wasWet(cell + d.vec2i(2, 0)) * wasWet(cell - d.vec2i(2, 0));
+      shore = 1 - beside * wasWet(cell + d.vec2i(0, 2)) * wasWet(cell - d.vec2i(0, 2));
     }
     const line = std.saturate(was.y + now.span * (shore * 0.35 - 0.022));
     mark.$[i] = d.vec2f(damp, line);
@@ -192,8 +194,7 @@ export function createWater(root: TgpuRoot, options: { sheet: SheetState; relief
     for (let k = 0; k < 8; k++) {
       const angle = (d.f32(k) / 8) * Math.PI * 2;
       const way = d.vec2i(std.round(d.vec2f(std.cos(angle), std.sin(angle)) * 4));
-      const near = std.clamp(cell + way, d.vec2i(0), sheetU.$.cells - 1);
-      wets += std.step(FILM, depth.$[at(near)]!);
+      wets += wasWet(cell + way);
     }
     const round = std.mix(1.7, 0.35, std.smoothstep(1, 6, wets));
     // Water clings to the rim's edge, least where the rim dips
@@ -267,14 +268,16 @@ export function createWater(root: TgpuRoot, options: { sheet: SheetState; relief
   });
 
   /** The four fluxes of a cell: out to the right and down, and in from the left and above. */
-  const fluxes = (cell: d.v2i) => {
+  const fluxesOf = (from: typeof flux) => (cell: d.v2i) => {
     'use gpu';
     const i = at(cell);
-    const own = fresh.$[i]!;
-    const left = std.select(d.f32(0), fresh.$[std.max(i - 1, 0)]!.x, cell.x > 0);
-    const above = std.select(d.f32(0), fresh.$[std.max(i - sheetU.$.cells.x, 0)]!.y, cell.y > 0);
+    const own = from.$[i]!;
+    const left = std.select(d.f32(0), from.$[std.max(i - 1, 0)]!.x, cell.x > 0);
+    const above = std.select(d.f32(0), from.$[std.max(i - sheetU.$.cells.x, 0)]!.y, cell.y > 0);
     return d.vec4f(own, left, above);
   };
+  const fluxes = fluxesOf(fresh);
+  const settled = fluxesOf(flux);
 
   const ration = kernel(({ gid }) => {
     'use gpu';
@@ -344,13 +347,6 @@ export function createWater(root: TgpuRoot, options: { sheet: SheetState; relief
       sag[(1 - from) as 0 | 1].$[i] = std.clamp(sum / (4 + stiff * 4), -0.002, deep * 0.98);
     });
 
-  const texture = () =>
-    root.createTexture({ size: [GRID, GRID], format: 'rgba16float' }).$usage('storage', 'sampled');
-  /** Surface height, its slope along x and y, and the depth. */
-  const skin = texture();
-  /** Velocity, the ridge's height and how wet and marked the page is, packed as 2 and 2. */
-  const flow = texture();
-  const marks = texture();
   const surface = root.createMutable(d.arrayOf(d.f32, CELLS));
 
   /** Surface height without the lean, reaching under the ground next to the water. */
@@ -375,11 +371,13 @@ export function createWater(root: TgpuRoot, options: { sheet: SheetState; relief
     let weight = d.f32(0);
     let cover = d.f32(0);
     let all = d.f32(0);
+    let lowest = ground;
     for (let y = -2; y <= 2; y++) {
       for (let x = -2; x <= 2; x++) {
         const j = at(cell + d.vec2i(x, y));
         const counts = std.exp(-d.f32(x * x + y * y) * 0.28);
         all += counts;
+        lowest = std.min(lowest, bed.$[j]!);
         if (depth.$[j]! > FILM) {
           cover += counts;
           const other = bed.$[j]! + depth.$[j]! - sag[0].$[j]!;
@@ -392,7 +390,7 @@ export function createWater(root: TgpuRoot, options: { sheet: SheetState; relief
       }
     }
     if (weight <= 0) {
-      surface.$[i] = ground - 0.0015 - lean;
+      surface.$[i] = lowest - 0.002 - lean;
       return;
     }
     const near = total / weight;
@@ -424,7 +422,7 @@ export function createWater(root: TgpuRoot, options: { sheet: SheetState; relief
     const slope = d.vec2f(across, along) / (2 * sheetU.$.cell);
     std.textureStore(skinStore.$, cell, d.vec4f(surface.$[i], slope, depth.$[i]));
 
-    const q = fluxes(cell);
+    const q = settled(cell);
     const speed = ((q.xy + q.zw) * 0.5) / std.max(depth.$[i], 0.0015);
     std.textureStore(flowStore.$, cell, d.vec4f(speed, 0, 0));
     std.textureStore(marksStore.$, cell, d.vec4f(mark.$[i], ridge.$[i], 1));
@@ -440,12 +438,6 @@ export function createWater(root: TgpuRoot, options: { sheet: SheetState; relief
   const showing = root.createComputePipeline({ compute: show });
 
   const smooth = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
-  const views = [skin, flow, marks].map((t) => t.createView(d.texture2d(d.f32)));
-  const [skinView, flowView, marksView] = views as [
-    (typeof views)[0],
-    (typeof views)[0],
-    (typeof views)[0],
-  ];
   const sample = {
     /** Surface height, its slope along x and y, and the depth, in units. */
     skin: (p: d.v2f) => {

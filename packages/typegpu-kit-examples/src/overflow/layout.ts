@@ -89,7 +89,7 @@ const wide = furnish({
   field: { ...box(0.8, 0.29, 0.722, 0.126), em: 0.29 },
   dips: [
     { x: 1.04, depth: 1 },
-    { x: 0.42, depth: 0.75 },
+    { x: 0.42, depth: 0.88 },
   ],
   plug: [1.43, 0.29],
   segments: {
@@ -116,10 +116,10 @@ const wide = furnish({
 
 const tall = furnish({
   size: [0.68, 1.36],
-  field: { ...box(0.34, 0.32, 0.296, 0.125), em: 0.15 },
+  field: { ...box(0.34, 0.32, 0.296, 0.125), em: 0.134 },
   dips: [
-    { x: 0.24, depth: 1 },
-    { x: 0.52, depth: 0.75 },
+    { x: 0.52, depth: 1 },
+    { x: 0.2, depth: 0.88 },
   ],
   plug: [0.585, 0.26],
   segments: {

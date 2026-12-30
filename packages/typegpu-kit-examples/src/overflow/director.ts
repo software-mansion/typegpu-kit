@@ -7,7 +7,7 @@ import { LIMIT, LIP, within, type Layout, type Mode, type Point } from './layout
 import type { Letters } from './letters.ts';
 import type { Relief } from './relief.ts';
 import { SLOPE } from './sheet.ts';
-import { ANSWER, createStory, TIPS } from './story.ts';
+import { ANSWER, createStory, KEPT, TIPS } from './story.ts';
 import { SPOTS, type Weather } from './water.ts';
 
 type Spot = d.InferInput<typeof Weather>['spots'][number];
@@ -59,9 +59,11 @@ export function createDirector(parts: {
   /** Water shut in under the lid since it closed. */
   let shut = 0;
   let gateAt = 0;
+  /** Whether the answer is the story's, which a reader's first key replaces. */
+  let told = true;
   let flow = 0;
   const landing: { at: Point; wait: number }[] = [];
-  const floats = { held: 1, shrink: 0 };
+  const floats = { held: 1, shrink: 0, pinned: 1 };
   let close = 1;
   const lean: [number, number] = [0, SLOPE];
   const tips = [0, 1].map(() => clock.spring({ stiffness: 30, damping: 9 }));
@@ -81,13 +83,17 @@ export function createDirector(parts: {
       }
     | undefined;
 
+  /** How far the rim has risen as a lock. */
+  const lock = clock.spring({ stiffness: 140, damping: 24 });
+
   const label = () =>
     relief.lay(layout, {
       mode,
       count: `${typed.length}/${LIMIT}`,
       over: typed.length > LIMIT,
       open: Math.round(opening.value * 8) / 8,
-      gateAt: mode === 'scroll' ? gateAt : undefined,
+      lock: Math.round(lock.value * 10) / 10,
+      gateAt,
     });
 
   /** The pen after a text, in em. */
@@ -107,13 +113,16 @@ export function createDirector(parts: {
     return LIP + over - SLOPE * (at[1] + half[1] - y);
   };
 
-  const type = (character: string, set = false) => {
+  /** Types a character, or one that is `set` there already. One without room falls `beside`. */
+  const type = (character: string, how?: 'set' | 'pinned', beside?: Point) => {
     const { field } = layout;
     const { em } = field;
+    const set = how === 'set';
     const glyph = font.glyphOf(character.codePointAt(0)!);
     const plane = font.data.glyphs[character]?.plane;
     const room = field.half[0] * 2 - 0.09;
-    const pen = (penAfter(typed) * em) % (room - em * 0.5);
+    const pen = penAfter(typed) * em;
+    const fits = pen < room - em * 0.35;
     typed += character;
     if (typed.length > LIMIT) {
       surge += SURGE;
@@ -123,15 +132,33 @@ export function createDirector(parts: {
     if (!plane || !font.inked(glyph)) return;
     // The atlas leaves a tenth of an em free around each glyph
     const middle: Point = [(plane[0] + plane[2]) / 2, (plane[1] + plane[3]) / 2];
+    const size = fits ? em : em * 0.62;
     const half: Point = [
-      ((plane[2] - plane[0]) / 2 - 0.1) * em,
-      ((plane[3] - plane[1]) / 2 - 0.1) * em,
+      ((plane[2] - plane[0]) / 2 - 0.1) * size,
+      ((plane[3] - plane[1]) / 2 - 0.1) * size,
     ];
-    const at: Point = [
+    let at: Point = [
       field.at[0] - field.half[0] + 0.05 + pen + middle[0] * em,
-      field.at[1] + em * 0.29 - middle[1] * em,
+      field.at[1] + em * 0.3 - middle[1] * em,
     ];
-    letters.add({ glyph, at, em, half, middle, z: set ? levelAt(at[1], BRIM) : 0.17, set });
+    if (!fits) {
+      const [x, y] = beside ?? [layout.dips[0]!.x, field.at[1] + field.half[1] * 0.4];
+      const turn = typed.length * 2.4;
+      at = [x + Math.cos(turn) * 0.07, y + Math.sin(turn) * 0.03];
+    }
+    let held: 'pinned' | 'free' | undefined;
+    if (how && typed.length <= KEPT) held = 'pinned';
+    if (!fits) held = 'free';
+    letters.add({
+      glyph,
+      at,
+      em: size,
+      half,
+      middle,
+      z: set ? levelAt(at[1], BRIM) : 0.17,
+      set,
+      held,
+    });
     if (!set) landing.push({ at, wait: 0.3 });
   };
 
@@ -140,6 +167,7 @@ export function createDirector(parts: {
     loosens = Infinity;
     floats.held = 1;
     floats.shrink = 0;
+    floats.pinned = 1;
     drained = false;
     label();
   };
@@ -154,7 +182,7 @@ export function createDirector(parts: {
 
   const story = createStory({
     type(character) {
-      type(character);
+      type(character, typed.length < KEPT ? 'pinned' : undefined);
       label();
       // The story's flood comes from its own swell
       surge = 0;
@@ -166,17 +194,26 @@ export function createDirector(parts: {
     },
     sweep: () => (floats.shrink = 1),
     empty,
-    mode: choose,
+    mode(to) {
+      floats.pinned = 0;
+      choose(to);
+    },
   });
 
   /** Gives the page to the reader. */
   const interrupt = () => {
     alone = 0;
+    floats.pinned = 0;
     if (floats.shrink) empty();
   };
 
   const write = (character: string) => {
     interrupt();
+    if (told) {
+      letters.clear();
+      empty();
+      told = false;
+    }
     type(character);
     label();
   };
@@ -199,13 +236,15 @@ export function createDirector(parts: {
       interrupt();
       if (!typed) return;
       const last = typed.at(-1)!;
+      if (typed.length > LIMIT) surge -= SURGE;
       typed = typed.slice(0, -1);
       if (font.inked(font.glyphOf(last.codePointAt(0)!))) letters.removeLast();
-      surge -= SURGE;
       label();
     },
     restart(to: Layout) {
       layout = to;
+      letters.clear();
+      told = true;
       gateAt = to.field.at[0] + to.field.half[0] * 0.45;
       typed = '';
       surge = 0;
@@ -213,11 +252,12 @@ export function createDirector(parts: {
       mode = 'visible';
       floats.held = 1;
       floats.shrink = 0;
+      floats.pinned = 1;
       loosens = Infinity;
       story.from(0);
       alone = PATIENCE;
       close = 1;
-      for (const letter of ANSWER) type(letter, true);
+      for (const letter of ANSWER) type(letter, 'set');
       label();
     },
 
@@ -284,14 +324,19 @@ export function createDirector(parts: {
       let dry = 0.0014;
       const wants: [number, number] = [0, 0];
       let near = 0;
+      let grip = 1;
 
       if (finger) alone = 0;
       else alone += dt;
       if (values.story && alone >= PATIENCE) {
         // A page someone played with is tipped empty first
         if (alone - dt < PATIENCE && story.time < TIPS) story.from(TIPS - 0.01);
+        told = true;
         const now = story.update(dt);
-        swell = now.swell;
+        grip = now.grip;
+        // A small field takes less to stand as high
+        const share = (field.half[0] * field.half[1]) / 0.091;
+        swell = now.swell * (now.grip > 1 ? share : Math.sqrt(share));
         wants[1] = now.tip;
         dry = now.dry;
         near = now.near;
@@ -323,7 +368,7 @@ export function createDirector(parts: {
         if (finger.does === 'dam') stroke = [finger.last, finger.at];
         if (finger.does === 'pour' && dt > 0) {
           if (Math.floor(finger.since / PACE) > Math.floor(before / PACE)) {
-            type(`${ANSWER} `[typed.length % (ANSWER.length + 1)]!);
+            type(`${ANSWER} `[typed.length % (ANSWER.length + 1)]!, undefined, finger.at);
             label();
           }
           spring(finger.at, 0.05, full ? 0 : POUR, -0.0004);
@@ -348,7 +393,14 @@ export function createDirector(parts: {
       // Ticking the box pulls the plug: the field empties there, and pools into the box
       const was = opening.value;
       opening.step(drained ? 1 : 0, dt);
-      if (Math.round(was * 8) !== Math.round(opening.value * 8)) label();
+      const stood = lock.value;
+      lock.step(mode === 'scroll' ? 1 : 0, dt);
+      if (
+        Math.round(was * 8) !== Math.round(opening.value * 8) ||
+        Math.round(stood * 10) !== Math.round(lock.value * 10)
+      ) {
+        label();
+      }
       if (drained) {
         spring(plug, 0.03, -0.02);
         spring(check.at, 0.03, -0.004);
@@ -357,7 +409,7 @@ export function createDirector(parts: {
         shut = Math.min(shut + (swell + (finger?.does === 'pour' ? POUR : 0)) * dt, SHUT);
       }
       lid.step(mode === 'hidden' ? 1 : 0, dt);
-      bulge.step(mode === 'hidden' ? shut * 4.2 : 0, dt);
+      bulge.step(mode === 'hidden' ? shut * 6 : 0, dt);
       while (spots.length < SPOTS) spots.push({ at: d.vec2f(-9), radius: 0.1, rate: 0, push: 0 });
 
       lean[0] = tips[0]!.step(most(wants[0]), dt);
@@ -382,11 +434,9 @@ export function createDirector(parts: {
           strokeTo: d.vec2f(...(stroke?.[1] ?? ([-9, -9] as const))),
           ridge: stroke ? 0.034 : 0,
           width: 0.034,
-          tension: TENSION * values.tension,
+          tension: TENSION * values.tension * grip,
           field: d.vec4f(...field.at, ...field.half),
-          wall: mode === 'hidden' || lid.value > 0.4 ? 0.09 : mode === 'scroll' ? 0.035 : 0,
-          gate: mode === 'scroll' ? 1 : 0,
-          gateAt,
+          wall: mode === 'hidden' || lid.value > 0.4 ? 0.09 : 0,
           dry,
           whirl: d.vec3f(...plug, drained ? 26 : 0),
           span: dt,
