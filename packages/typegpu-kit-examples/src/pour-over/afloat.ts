@@ -19,8 +19,11 @@ const Body = d.struct({
   /** From 0 on the ground to 1 afloat, and the longest it has floated since the brew began. */
   afloat: d.f32,
   sailed: d.f32,
-  /** How much of the stream has hit it, in seconds. */
+  /** Seconds the stream has just been on it, which fade as it moves on, and the most there were. */
+  under: d.f32,
   struck: d.f32,
+  /** From 0 to 1 once it has been struck for long enough. */
+  wrecked: d.f32,
 });
 
 /** The boatman's part in the story. */
@@ -138,7 +141,9 @@ export function createAfloat(root: TgpuRoot, pool: MeshPool, water: Water) {
         lean: d.vec2f(),
         afloat: 0,
         sailed: 0,
+        under: 0,
         struck: 0,
+        wrecked: 0,
       }),
     ),
   );
@@ -169,7 +174,9 @@ export function createAfloat(root: TgpuRoot, pool: MeshPool, water: Water) {
           body.velocity *= 1 - back;
           body.spin *= 1 - back;
           body.sailed *= 1 - back;
+          body.under *= 1 - back;
           body.struck *= 1 - back;
+          body.wrecked *= 1 - back;
         }
         const ahead = d.vec2f(std.cos(body.yaw), -std.sin(body.yaw));
         const beside = d.vec2f(-ahead.y, ahead.x);
@@ -212,8 +219,11 @@ export function createAfloat(root: TgpuRoot, pool: MeshPool, water: Water) {
         const struck = std.exp(-(near * near) / 0.06) * water.pour.$.flow;
         body.velocity += (hit / std.max(near, 0.02)) * (struck * STEP * 5.5);
         body.spin += struck * STEP * std.select(d.f32(5), d.f32(16), k === HOUSED);
-        // What counts as a hit is no wider than itself, so that a careful circle passes it by
-        body.struck += std.exp(-(near * near) / (half * half * 0.56)) * water.pour.$.flow * STEP;
+        // A careful circle passes it by, and a stream that stays on it has been aimed
+        const onto = std.exp(-(near * near) / (half * half * 1.6)) * water.pour.$.flow;
+        body.under += (onto - body.under * 1.2) * STEP;
+        body.struck = std.max(body.struck, body.under);
+        if (body.struck > LOST) body.wrecked = std.min(1, body.wrecked + STEP * 1.1);
         body.rising -= struck * STEP * 5;
 
         // The paper keeps it in, and the two keep apart
@@ -276,7 +286,7 @@ export function createAfloat(root: TgpuRoot, pool: MeshPool, water: Water) {
       const stroke = time * 4.4;
       // He turns his head to the lens as he looks up, and after his house once it has sailed
       const home = Body(bodies.$[HOUSED]);
-      const stare = std.smoothstep(LOST, LOST + 0.08, home.struck);
+      const stare = std.smoothstep(0, 0.4, home.wrecked);
       const rowing = hull.afloat * (1 - stare * 0.85);
       const lean = std.sin(stroke) * 0.24 * rowing;
       put(MAN, hull, seat, around(d.vec3f(0, 0, 1), -lean), SIZE.boat);
@@ -324,10 +334,10 @@ export function createAfloat(root: TgpuRoot, pool: MeshPool, water: Water) {
 
       home.lean += d.vec2f(std.sin(time * 1.3), std.sin(time * 1.7)) * (0.07 * home.afloat);
       // It ends up crooked, its lamps out after a last flicker
-      const wrecked = std.smoothstep(LOST, LOST + 0.3, home.struck);
+      const wrecked = std.smoothstep(0, 1, home.wrecked);
       home.lean += d.vec2f(0.3, -0.2) * wrecked;
       const flicker = std.step(0, std.sin(time * 41) + std.sin(time * 67));
-      rows.$[WALLED].lit = std.select(1 - wrecked, flicker, wrecked > 0 && wrecked < 0.98);
+      rows.$[WALLED].lit = std.select(1 - wrecked, flicker, wrecked > 0.02 && wrecked < 0.98);
       put(WALLED, home, d.vec3f(0, 0.012, 0), still, SIZE.house);
     }),
   });

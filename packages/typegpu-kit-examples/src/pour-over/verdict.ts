@@ -14,7 +14,7 @@ export interface Cup {
   readonly grams: number;
   /** How unevenly it went through the bed, from 0. */
   readonly uneven: number;
-  /** Seconds that whoever poured kept the stream on the house and on the boat. */
+  /** Seconds that whoever poured held the stream on the house and on the boat. */
   readonly houseStruck: number;
   readonly boatStruck: number;
 }
@@ -46,7 +46,7 @@ export function noteOf(cup: Cup, round: number, played: boolean): Note {
     );
   }
   if (grams < 70) return note(31, ['Damp.', 'Notes of dust, and of giving up.']);
-  if (played && boatStruck > 0.9) {
+  if (played && boatStruck > 0.5) {
     return note(38, ['Personal.', 'Bright acidity. He was sitting right there.']);
   }
   if (grams > 400) return note(47, ['A lake.', 'Mostly lake. He has asked for a motor.']);

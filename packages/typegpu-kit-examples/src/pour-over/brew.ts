@@ -146,7 +146,8 @@ export function createBrew({ bedAt, cue }: BrewOptions) {
         now.x = at[0];
         now.z = at[1];
       }
-      if (!now.playing) taken = 0;
+      // Only what the app was pouring as they took over is not theirs
+      if (!now.playing) taken = now.flow > 0 ? 0 : GRACE;
       now.playing = true;
       held = at;
     },
@@ -291,7 +292,8 @@ export function createBrew({ bedAt, cue }: BrewOptions) {
           launched = false;
           mourned = 0;
           now.playing = held !== undefined;
-          taken = 0;
+          taken = GRACE;
+          before = { house: 0, boat: 0 };
           round++;
         }
       }
