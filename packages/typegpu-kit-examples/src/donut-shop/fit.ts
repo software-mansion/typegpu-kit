@@ -39,6 +39,8 @@ export const Print = d.struct({
   crisp: d.f32,
   /** How much of the paper behind the characters is coloured, 0 for bare characters. */
   tint: d.f32,
+  /** The headline's right, its top, how softly the picture ends round it, and how far it does. */
+  caption: d.vec4f,
 });
 
 /** A printed cell: its glyph and stroke radius, and packed ink and paper with their opacity. */
@@ -103,7 +105,7 @@ export function createFit(
       const b = shape.b - wanted.b;
       const c = shape.c - wanted.c;
       const dislike = d.f32((glyph * 193 + cell * 71) % 101) / 101;
-      const common = std.select(d.f32(0), d.f32(0.06), glyph === QUERY || glyph === QUOTE);
+      const common = std.select(d.f32(0), d.f32(0.1), glyph === QUERY || glyph === QUOTE);
       const off =
         std.dot(a, a) +
         std.dot(b, b) +
@@ -167,7 +169,9 @@ export function createFit(
       if (line < TERMINAL.lines && column < TERMINAL.length) {
         glyph = terminal.$[line * TERMINAL.length + column];
       }
-      if (glyph !== 0) {
+      // Typed characters are one more than their glyph, so a space keeps its cell as well
+      if (glyph > 0) {
+        glyph -= 1;
         vivid = 0;
       } else if (solid > COUNT / 3) {
         const level = std.saturate(light / solid) * (RAMP.length - 0.01);
@@ -349,7 +353,7 @@ export function createFit(
       const codes = new Uint32Array(TERMINAL.lines * TERMINAL.length);
       for (const [row, line] of lines.entries())
         for (let i = 0; i < Math.min(line.length, TERMINAL.length); i++)
-          codes[row * TERMINAL.length + i] = glyphOf(line[i]!);
+          codes[row * TERMINAL.length + i] = glyphOf(line[i]!) + 1;
       terminal.buffer.write(codes.buffer);
     },
 

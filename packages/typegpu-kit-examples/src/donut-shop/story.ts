@@ -60,6 +60,7 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
   let idle = 0;
   let spin = 0;
   let spinning = 0.8;
+  let turning = false;
   let bites: [number, number, number, number][] = [];
   /** The part of a sprinkle still to fall. */
   let owed = 0;
@@ -107,6 +108,7 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
     landing: [0, 3.6, 0] as Point,
     stream: 0,
     rate: 0,
+    width: 0.34,
     runny: 0,
     /** Whether the icing runs at all. */
     flows: false,
@@ -135,7 +137,10 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
     state.left = [0, 0, 0, 9];
   };
 
-  const biteAt = (at: Point) => {
+  /** Whether bites have taken a point of the donut's space. */
+  const eaten = (own: Point) => bites.some(([x, , z, r]) => Math.hypot(own[0] - x, own[2] - z) < r);
+
+  const biteAt = (at: Point, letters = 230) => {
     const own = toOwn(pose, at);
     // The mouth closes from outside, over the middle of the tube
     const out = Math.hypot(own[0], own[2]) || 1;
@@ -143,10 +148,10 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
     const mouth: Point = [own[0] * reach, 0, own[2] * reach];
     if (bites.length === BITES) return;
     bites.push([...mouth, BITE]);
-    sprinkles.knock(mouth, BITE);
+    sprinkles.knock(eaten);
     recoil.velocity -= 13;
     held = CRUNCH;
-    effects.crumbs(toWorld(pose, mouth), 230, 1);
+    effects.crumbs(toWorld(pose, mouth), letters, 1);
     effects.sound('bite');
   };
 
@@ -161,9 +166,6 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
     iris.outsideOld = iris.insideOld = true;
     iris.open = 1;
   };
-
-  /** Whether bites have taken a point of the donut's space. */
-  const eaten = (own: Point) => bites.some(([x, , z, r]) => Math.hypot(own[0] - x, own[2] - z) < r);
 
   /** Hands the donut over, as far along as it is, or a new one if it has gone out. */
   const take = () => {
@@ -194,7 +196,9 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
     vec3n.set(x, mix(3.6, met, falling), z, landing);
     vec3n.set(x, 3.7 - 3.6 * smooth(CUES.poured, CUES.poured + 0.35, at), z, spout);
     state.stream = 0.25 * (1 - 0.7 * smooth(CUES.poured, CUES.poured + 0.35, at));
-    state.rate = at >= CUES.hit + 0.08 && at < CUES.poured + 0.1 ? 1.9 : 0;
+    state.rate =
+      at >= CUES.hit + 0.08 && at < CUES.poured + 0.1 ? (at < CUES.front ? 1.9 : 1.5) : 0;
+    state.width = 0.38;
   };
 
   const pourByHand = () => {
@@ -207,6 +211,7 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
     vec3n.set(poured[0], 3.7, poured[2], spout);
     state.stream = 0.15;
     state.rate = 2.2;
+    state.width = 0.34;
   };
 
   /** Drops sprinkles over the donut, `rate` a second. */
@@ -229,14 +234,14 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
       effects.splash(state.landing);
     }
     if (now(CUES.sprinkles)) effects.sound('sprinkle');
-    for (const [at, angle] of [
-      [CUES.bite, 1.2],
-      [CUES.another, 0.5],
+    for (const [at, angle, letters] of [
+      [CUES.bite, 1.2, 230],
+      [CUES.another, 0.5, 150],
     ] as const) {
       if (!now(at)) continue;
       const { point } = pointAt(angle, 0.5, 0);
       vec3n.transformQuat(point, flat, point);
-      biteAt(point);
+      biteAt(point, letters);
     }
     if (now(CUES.shut)) {
       effects.sound('shut');
@@ -321,7 +326,9 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
       recoil.step(0, dt);
       const calm = !hands && t > CUES.bite - 0.3 && t < CUES.box ? 0.12 : 0.55;
       spinning = mix(spinning, state.planet ? 1.4 : calm, clock.ease(dt, 3));
-      spin += spinning * dt;
+      // A hand turns it itself, and what it leaves turning goes on
+      if (!turning) spin += spinning * dt;
+      turning = false;
 
       // Flat on the counter, leaning to the hand, or tumbling as the old one did
       quatn.fromEuler(
@@ -383,6 +390,7 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
       state.typed += dt;
     },
 
+    take,
     /** The hand's part. Points are in the world, or nothing where it misses the donut. */
     lean(x: number, y: number) {
       hover.x = x;
@@ -399,6 +407,7 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
     },
     spin(by: number, dt: number) {
       take();
+      turning = true;
       spinning = by / Math.max(dt, 1 / 240);
       spin += by;
     },
@@ -416,12 +425,14 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
     get away() {
       return !hands && t >= CUES.box;
     },
-    /** Sends the order off as it is. */
+    /** Sends the order off as it is, once there is one on the counter. */
     send() {
-      if (!hands) return;
+      if (!hands && (t < CUES.hit || t >= CUES.box)) return;
       hands = false;
       poured = undefined;
       t = CUES.box;
     },
   };
 }
+
+export type Story = ReturnType<typeof createStory>;

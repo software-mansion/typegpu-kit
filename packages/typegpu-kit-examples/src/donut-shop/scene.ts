@@ -1,5 +1,6 @@
 import {
   cameras,
+  clock,
   passes,
   targets,
   text,
@@ -10,15 +11,16 @@ import {
 } from '@typegpu/kit';
 import { d } from 'typegpu';
 import { mat4, vec3n } from 'wgpu-matrix';
-import type { ExampleScene, Pointing } from '../contract.ts';
+import type { ExampleScene } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import type { Bound } from '../ui.ts';
 import { createKitchen } from './audio.ts';
 import { createApp, layoutOf, type Layout } from './app.ts';
-import { FLAVOURS, type Flavour } from './cues.ts';
+import { CUES, FLAVOURS, type Flavour } from './cues.ts';
 import { createCrumbs, LETTERS } from './crumbs.ts';
 import { BITES, createDonut } from './donut.ts';
 import { CAPACITY, createFit, SAMPLES } from './fit.ts';
+import { createHand } from './hand.ts';
 import { createIcing } from './icing.ts';
 import { createPrint } from './print.ts';
 import { placeBox, placeScooter, placeTown } from './props.ts';
@@ -31,9 +33,6 @@ import type { ui } from './ui.ts';
 
 /** The camera's distance from what it looks at. */
 const AWAY = 9;
-/** Screen speed of a drag, in screens a second, that spins the donut once a second. */
-const SPIN = 5;
-
 export interface SceneOptions {
   readonly font: Baked;
 }
@@ -110,7 +109,8 @@ export async function createScene(
   const app = createApp(root, text.font(root, options.font));
   const page = passes.create(root, { color: surface, label: 'page' });
   page.add(printer.page, printer.loose, app.drawing);
-  fit.say(['$ cc donut.c -o donut', '$ ./donut']);
+  // The spaces after them keep the donut off
+  fit.say(['$ cc donut.c -o donut  ', '$ ./donut --deliver  ']);
 
   const kitchen = createKitchen();
   const crumbs = createCrumbs();
@@ -176,64 +176,29 @@ export async function createScene(
     view.write(mat4.lookAt(eye, state.shot.focus, [0, 1, 0], looking), projection);
   };
 
-  // The hand: over the donut it pours or bites, beside it it spins or scatters
   const ray = { origin: [0, 0, 0] as Point, direction: [0, 0, 0] as Point };
-  const under = (x: number, y: number) => {
+  const lookThrough = (x: number, y: number) => {
     const across =
       (middle.x + (x * surface.width - middle.x) / middle.print) / (grid.columns * cell.width);
     const down =
       (middle.y + (y * surface.height - middle.y) / middle.print) / (grid.rows * cell.height);
     view.ray(across * 2 - 1, 1 - down * 2, ray);
-    const at = meet(story.state.pose, ray.origin, ray.direction);
-    return at && !story.eaten(toOwn(story.state.pose, at)) ? at : undefined;
+    return ray;
   };
-  /** Sends the order, and ends what the hand is doing. */
-  const send = () => {
-    stroke = 'none';
-    story.send();
-  };
-  let stroke: 'none' | 'pour' | 'spin' = 'none';
-  let lastX = 0;
-  let turned = 0;
-  const pointing: Pointing = {
-    move(x, y) {
-      story.lean(x - layout.x / surface.width, y - layout.y / surface.height);
+  const hand = createHand(story, {
+    under(x, y) {
+      const { origin, direction } = lookThrough(x, y);
+      const at = meet(state.pose, origin, direction);
+      return at && !story.eaten(toOwn(state.pose, at)) ? at : undefined;
     },
-    leave() {
-      story.lean(0, 0);
+    beside(x, y) {
+      const { origin, direction } = lookThrough(x, y);
+      const away = -origin[1] / direction[1];
+      return [origin[0] + direction[0] * away, 0, origin[2] + direction[2] * away];
     },
-    press(x, y) {
-      kitchen.start();
-      // A tap on the delivery brings a new donut, to start with sprinkles
-      const at = story.away ? undefined : under(x, y);
-      if (at) story.bite(at);
-      else {
-        if (story.away) {
-          story.scatter([0, 0, 0]);
-          return;
-        }
-        const { origin, direction } = ray;
-        const t = -origin[1] / direction[1];
-        story.scatter([origin[0] + direction[0] * t, 0, origin[2] + direction[2] * t]);
-      }
-    },
-    drag(x, y, start) {
-      if (!start && stroke === 'none') return;
-      const at = under(x, y);
-      if (start) {
-        kitchen.start();
-        stroke = at ? 'pour' : 'spin';
-        lastX = x;
-      }
-      if (stroke === 'pour') story.pour(at);
-      else turned += (x - lastX) * SPIN;
-      lastX = x;
-    },
-    end() {
-      stroke = 'none';
-      story.pour(undefined);
-    },
-  };
+    middle: () => ({ x: layout.x / surface.width, y: layout.y / surface.height }),
+    touched: () => kitchen.start(),
+  });
 
   const settings: Settings<typeof values> = {
     values,
@@ -250,7 +215,7 @@ export async function createScene(
       story.flavour = values.flavour;
       kitchen.on = values.sound;
     },
-    actions: { 'send it': () => send() },
+    actions: { 'send it': () => hand.send() },
   };
 
   const own: Point = [0, 0, 0];
@@ -258,6 +223,8 @@ export async function createScene(
   const down: Point = [0, 0, 0];
   const towards: Point = [0, 0, 0];
   const bites = Array.from({ length: BITES }, () => d.vec4f());
+  /** How far the picture gives way to the headline over it. */
+  let hush = 0;
   let comparing = false;
   let runs = 0;
 
@@ -295,13 +262,15 @@ export async function createScene(
       gravity: d.vec3f(...down),
       dt: dt / steps,
       pour: d.vec3f(...toOwn(pose, state.landing, own)),
-      width: 0.34,
+      width: state.width,
       color: d.vec3f(...story.color),
       rate: state.rate,
       runny: state.runny,
       keep: story.takeWipe() ? 0 : 1,
     });
 
+    const over = state.box.shown && (state.seconds >= CUES.open || (state.planet && !layout.wide));
+    hush += ((over ? 1 : 0) - hush) * clock.ease(dt, 9);
     const centre = onScreen(iris.centre);
     const far = Math.hypot(surface.width, surface.height) * 1.05;
     fit.print.write({
@@ -315,15 +284,18 @@ export async function createScene(
       crisp: values.contrast,
       origin: d.vec2f(middle.x * (1 - middle.print), middle.y * (1 - middle.print)),
       tint: values.tint,
+      caption: d.vec4f(app.area.right, app.area.top, app.area.margin, hush),
     });
 
     solids.clear();
     printer.clear();
     const { pitch, zoom } = state.shot;
     vec3n.set(0, Math.sin(pitch), Math.cos(pitch), towards);
+    // Gone before the night reaches them
+    const marks = iris.insideOld ? Math.max(0, 1 - iris.open * 3) : 1;
     if (!state.planet) {
       if (state.box.shown && state.box.walls > 0.2) sprinkles.place(solids, pose);
-      else sprinkles.print(printer, pose, towards, layout.unit * zoom, onScreen);
+      else sprinkles.print(printer, pose, towards, layout.unit * zoom * marks, onScreen);
     } else {
       placeTown(solids, pose);
       if (state.scooter.size > 0.05) placeScooter(solids, state.scooter, state.seconds, state.meal);
@@ -341,11 +313,11 @@ export async function createScene(
 
   return {
     settings,
-    pointing,
+    pointing: hand.pointing,
     ui: {
       counter: {
         compare: { press: () => void (comparing = true), release: () => void (comparing = false) },
-        send: { press: () => send() },
+        send: { press: () => hand.send() },
       },
     },
 
@@ -354,9 +326,7 @@ export async function createScene(
       runs += dt;
       fitGrid();
       behind.fit();
-      if (stroke !== 'none') story.hold();
-      if (stroke === 'spin' || turned) story.spin(turned, dt);
-      turned = 0;
+      hand.update(dt);
       story.update(dt);
       if (!state.planet && sprinkles.step(dt, state.pose, story.eaten)) kitchen.play('land');
       kitchen.pour(state.rate > 0 ? 1 : 0);

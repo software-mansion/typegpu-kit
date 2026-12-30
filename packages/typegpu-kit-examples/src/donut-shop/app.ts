@@ -66,8 +66,8 @@ export function createApp(root: TgpuRoot, font: Font) {
 
   let said: Status | undefined;
   let shape: Layout | undefined;
-  /** Where the headline is, in pixels: below `top` and left of `right`. */
-  const area = { top: 0, right: 0 };
+  /** Where the headline is, in pixels: below `top` and left of `right`, `margin` from the edges. */
+  const area = { top: 0, right: 0, margin: 0 };
   return {
     drawing: set.drawing,
     area,
@@ -107,7 +107,8 @@ export function createApp(root: TgpuRoot, font: Font) {
         leading: 0.94,
       });
       area.top = title ? foot - small * 1.75 - (lines - 1) * big * 0.94 - big : height;
-      area.right = margin + big * 5;
+      area.margin = margin;
+      area.right = wide ? margin + big * 5 : width;
       at(TITLE, margin, foot - small * 1.75 - (lines - 1) * big * 0.94);
     },
 

@@ -68,7 +68,12 @@ export function createPrint(root: TgpuRoot, fit: Fit, options: { letters: number
       const cover = std.saturate((gap * print.cell.x) / CELL.width + 0.5) * ink.w;
       const filled = std.select(cover, d.f32(0), printed.glyph === 0);
       const color = std.mix(std.mix(paper, under.xyz, under.w), ink.xyz, filled);
-      return d.vec4f(color, 1);
+      // The picture ends round the headline
+      const beside = std.max(point - d.vec2f(print.caption.x, 0), d.vec2f()).x;
+      const above = std.max(print.caption.y - point.y, 0);
+      const far = std.length(d.vec2f(beside, above)) / print.caption.z;
+      const hush = (1 - std.smoothstep(0, 2, far)) * print.caption.w;
+      return d.vec4f(std.mix(color, paper, hush), 1);
     },
   });
 

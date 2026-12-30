@@ -3,12 +3,13 @@
 import { describe, expect, it } from 'vitest';
 import { CUES } from '../src/donut-shop/cues.ts';
 import { BITES } from '../src/donut-shop/donut.ts';
+import { createHand } from '../src/donut-shop/hand.ts';
 import { createSprinkles } from '../src/donut-shop/sprinkles.ts';
-import { createStory } from '../src/donut-shop/story.ts';
+import { createStory, type Story } from '../src/donut-shop/story.ts';
+import { toOwn } from '../src/donut-shop/torus.ts';
 
 const quiet = { crumbs() {}, splash() {}, sound() {} };
-const start = () => createStory(createSprinkles(), quiet);
-type Story = ReturnType<typeof start>;
+const start = (sprinkles = createSprinkles()) => createStory(sprinkles, quiet);
 
 const run = (story: Story, seconds: number, dt = 1 / 60) => {
   for (let k = 0; k < Math.round(seconds / dt); k++) story.update(dt);
@@ -64,5 +65,96 @@ describe('donut-shop', () => {
     story.send();
     run(story, 0.1);
     expect(story.state.stream).toBe(0);
+  });
+
+  it('knocks off the sprinkles of the part a bite takes', () => {
+    const sprinkles = createSprinkles();
+    const story = start(sprinkles);
+    run(story, 3);
+    for (let k = 0; k < 90; k++) sprinkles.drop(Math.cos(k), 1.2, Math.sin(k));
+    for (let k = 0; k < 60; k++) sprinkles.step(1 / 60, story.state.pose, story.eaten);
+
+    /** Where they are, in the donut's space. */
+    const places = () => {
+      const found: number[][] = [];
+      const balls = {
+        add: (middle: ArrayLike<number>) => found.push(toOwn(story.state.pose, middle)),
+      };
+      sprinkles.place({ balls } as never, story.state.pose);
+      return found as [number, number, number][];
+    };
+    const before = places().length;
+    expect(before).toBeGreaterThan(60);
+    story.bite([0.4, 0.5, 1]);
+    expect(places().length).toBeLessThan(before);
+    expect(places().some(story.eaten)).toBe(false);
+  });
+});
+
+const angleOf = ({ state }: Story) => {
+  const [, y, , w] = state.pose.turn;
+  return 2 * Math.atan2(y!, w!);
+};
+
+describe("the hand on the donut shop's order", () => {
+  const at: [number, number, number] = [0.9, 0.5, 0];
+  /** The donut fills the right half of the screen. */
+  const reach = (story: Story) =>
+    createHand(story, {
+      under: (x) => (x > 0.5 ? at : undefined),
+      beside: () => [0, 0, 0],
+      middle: () => ({ x: 0.75, y: 0.5 }),
+      touched() {},
+    });
+
+  it('brings sprinkles, not a bite, with a tap on the delivery', () => {
+    const story = start();
+    const { pointing } = reach(story);
+    run(story, CUES.eating + 0.2);
+    // As hosts send a tap
+    pointing.drag!(0.8, 0.5, true);
+    run(story, 0.05);
+    pointing.end!();
+    pointing.press!(0.8, 0.5);
+    expect(story.bites).toHaveLength(0);
+    expect(story.away).toBe(false);
+  });
+
+  it('bites with a tap on the donut', () => {
+    const story = start();
+    const { pointing } = reach(story);
+    run(story, 2);
+    pointing.drag!(0.8, 0.5, true);
+    pointing.end!();
+    pointing.press!(0.8, 0.5);
+    expect(story.bites).toHaveLength(1);
+  });
+
+  it('turns the donut as far as the drag, once', () => {
+    const story = start();
+    const hand = reach(story);
+    run(story, 3);
+    hand.pointing.drag!(0.1, 0.5, true);
+    hand.update(1 / 60);
+    story.update(1 / 60);
+    const before = angleOf(story);
+    hand.pointing.drag!(0.2, 0.5, false);
+    hand.update(1 / 60);
+    story.update(1 / 60);
+    expect(angleOf(story) - before).toBeCloseTo(0.5, 1);
+  });
+
+  it('lets a sent order go, though the drag goes on', () => {
+    const story = start();
+    const hand = reach(story);
+    run(story, 2);
+    hand.pointing.drag!(0.1, 0.5, true);
+    hand.pointing.drag!(0.2, 0.5, false);
+    hand.send();
+    hand.pointing.drag!(0.3, 0.5, false);
+    hand.update(1 / 60);
+    run(story, 0.3);
+    expect(story.away).toBe(true);
+    expect(story.state.box.shown).toBe(true);
   });
 });

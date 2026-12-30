@@ -100,14 +100,9 @@ export function createSprinkles() {
       return landed;
     },
 
-    /** Knocks off every sprinkle within `radius` of a point of the donut's space. */
-    knock([x, y, z]: Point, radius: number) {
-      for (const one of sprinkles) {
-        if (!one.stuck || Math.hypot(one.at[0] - x, one.at[1] - y, one.at[2] - z) > radius)
-          continue;
-        one.gone = true;
-      }
-      sprinkles = sprinkles.filter((one) => !one.gone);
+    /** Knocks off every sprinkle where `eaten` says there is no donut left. */
+    knock(eaten: (own: Point) => boolean) {
+      sprinkles = sprinkles.filter((one) => !one.stuck || !eaten(one.at));
     },
 
     /** Keeps only those within `radius` of a point, as on the last crumb. */
