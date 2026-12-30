@@ -5,6 +5,7 @@ modules: [kit/text, kit/fontBaker]
 ---
 
 import Hidden from '../../../components/album/Hidden.astro';
+import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 import Module from '../../../components/site/Module.astro';
 import Rules from '../../../components/site/Rules.astro';
 import Text from '../../../components/viz/Text.astro';
@@ -193,6 +194,15 @@ const noto = text.font(root, text.bake(text.canvas('600 48px "Noto Sans JP"'), l
 Pass every character the text can show, since others are blank. Baking a hundred characters blocks the thread briefly, so bake behind a loading screen or in a worker. The atlas holds one distance rather than three, so corners look rounder on text several times larger than the `48px` it was drawn at; raise the size for a title.
 
 Elsewhere, `bake` takes a `Drawer` of your own, which returns each character's advance and coverage, such as from Skia on React Native.
+
+<Hidden card="word-search">
+  <ExampleFigure
+    example="word-search"
+    controls={['contrast', 'bold']}
+    says="A word search on newsprint. A red pen circles WHALE, and the letters of the page rise into a whale that dives back into the paper."
+    caption="Its capitals come from a Drawer that fills in rectangles, ellipses and strokes. Drag over a word you find in the grid, or tap it in the list."
+  />
+</Hidden>
 
 ## Layout
 
