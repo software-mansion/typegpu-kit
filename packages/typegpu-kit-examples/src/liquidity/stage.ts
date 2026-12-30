@@ -41,8 +41,13 @@ export const Stage = d.struct({
   broken: d.f32,
   /** How far the crash has pulled the land down, 0 to 1. */
   crash: d.f32,
-  /** The whale: where it lies along the chart, and the height of its middle, below `AWAY` while away. */
-  whale: d.vec2f,
+  /**
+   * The whale: where it lies along the chart, the height of its middle, below `AWAY` while away,
+   * whether it is stranded, and how far its eye is shut.
+   */
+  whale: d.vec4f,
+  /** How scared whoever swims is, 0 to 1. */
+  scared: d.f32,
   /** Brightness of the support line while it is held or alarmed. */
   hot: d.f32,
   /** The moon: world x and y in the plane of the chart, and its radius. */
@@ -99,7 +104,7 @@ export function layoutFor(width: number, height: number): Layout {
     tall,
     scale,
     origin,
-    book: tall ? 0 : Math.round(158 * unit),
+    book: tall ? 0 : Math.round(116 * unit),
     header: 58 * unit,
     volume: [base, base + strip],
     buy: [left, keysTop, key, keys],
@@ -152,6 +157,9 @@ export function createStage(root: TgpuRoot, surface: Surface) {
     crash: 0,
     whaleX: 2.5,
     whaleUp: AWAY,
+    stranded: 0,
+    blink: 0,
+    scared: 0,
     hot: 0,
     moon: [0, 0, 1] as [number, number, number],
   };
@@ -224,7 +232,8 @@ export function createStage(root: TgpuRoot, surface: Surface) {
         support: state.support,
         broken: state.broken,
         crash: state.crash,
-        whale: [state.whaleX, state.whaleUp],
+        whale: [state.whaleX, state.whaleUp, state.stranded, state.blink],
+        scared: state.scared,
         hot: state.hot,
         moon: state.moon,
         unit: layout.unit,

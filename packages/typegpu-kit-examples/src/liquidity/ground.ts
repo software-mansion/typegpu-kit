@@ -9,7 +9,7 @@ import {
 } from 'typegpu';
 import { type Market, SLOT, SLOTS } from './market.ts';
 import { CANDLE_DEPTH, DEPTH, type StageView, WIDTH } from './stage.ts';
-import { whaleTop } from './whale.ts';
+import { bulkAt } from './bulk.ts';
 
 /** Share of its slot a candle fills, and the width of its wick in world units. */
 const BODY = 0.66;
@@ -240,9 +240,8 @@ export function createGround(
     const at = (d.vec2f(gid.xy) + 0.5) / d.vec2f(columns, rows);
     const x = (at.x - 0.5) * WIDTH;
     const z = at.y * DEPTH;
-    // The whale lies on the bottom, and the water makes way for it
-    const whale = whaleTop(d.vec2f(x, z), uniform.$.whale);
-    const height = std.max(heightOf(x, z), whale);
+    // The water makes way for the whale
+    const height = std.max(heightOf(x, z), bulkAt(d.vec2f(x, z), uniform.$.whale));
     std.textureStore(writing.$, gid.xy, d.vec4f(height, 0, 0, 1));
   });
 

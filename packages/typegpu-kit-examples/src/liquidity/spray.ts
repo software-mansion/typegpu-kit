@@ -1,8 +1,9 @@
 import { type Frame, Particle, particles, readback } from '@typegpu/kit';
 import { randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+import { BACK } from './bulk.ts';
 import type { Skin } from './skin.ts';
-import { FLARE, landAt, type StageView, WIDTH } from './stage.ts';
+import { FLARE, gridAt, landAt, type StageView, WIDTH } from './stage.ts';
 import { STEP, type Water } from './water.ts';
 
 const CAPACITY = 6000;
@@ -37,6 +38,20 @@ export function createSpray(
     settings: { gravity: [0, -GRAVITY, 0], drag: 0.35 },
     blend: 'over',
     label: 'spray',
+    // They end where they fall
+    update: (drop) => {
+      'use gpu';
+      const next = Particle(drop);
+      const at = drop.position;
+      const uv = gridAt(at.x, at.z);
+      if (at.z < -0.1 && uv.y < 1 && drop.velocity.y < 0) {
+        const field = skin.fieldAt(uv);
+        if (at.y < field.x + field.y) {
+          next.life = 0;
+        }
+      }
+      return next;
+    },
     // Streaks along their way
     place: (drop, corner) => {
       'use gpu';
@@ -166,7 +181,7 @@ export function createSpray(
       if (whaleUp <= 0 || steps === 0) return;
       drops.burst({
         count: steps * 26,
-        position: [whaleX - 1.2, whaleUp + 1.05, -1.75],
+        position: [(whaleX - 1.15) * (1 + BACK * FLARE), whaleUp + 1.02, -BACK],
         area: [0.05, 0.02, 0.05],
         velocity: [0, 6.6, 0.2],
         scatter: [1, 3, 0.8],
@@ -185,7 +200,7 @@ export function createSpray(
         area: [0.2, 0.7, 0.2],
         velocity: [0, -7, 0],
         scatter: [0.2, 1, 0.2],
-        life: 0.5,
+        life: 1.2,
         size: 0.045,
         variance: 0.6,
         color: [0.5, 0.9, 1, 0.5],

@@ -1,4 +1,5 @@
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+import { backAt } from './bulk.ts';
 import type { Ground } from './ground.ts';
 import { CANDLE_DEPTH, DEPTH, type StageView, WIDTH } from './stage.ts';
 import type { Water } from './water.ts';
@@ -158,6 +159,13 @@ export function createSkin(root: TgpuRoot, stage: StageView, ground: Ground, wat
     return here.x + here.y;
   };
 
+  /** As high as anything stands there, with the whale's back. */
+  const crestAt = (at: d.v2f) => {
+    'use gpu';
+    const land = d.vec2f((at.x - 0.5) * WIDTH, at.y * DEPTH);
+    return std.max(topAt(at), backAt(land, uniform.$.whale.xy));
+  };
+
   /** Moonlight that arrives, and how open the sky is, at half the grid's size. */
   const shine = tgpu.computeFn({
     workgroupSize: [8, 8],
@@ -175,7 +183,9 @@ export function createSkin(root: TgpuRoot, stage: StageView, ground: Ground, wat
       if (spot.x < 0 || spot.x > 1 || spot.y > 1) {
         break;
       }
-      lit = std.min(lit, 0.5 + ((start + MOON.y * far - topAt(spot)) / far) * 5);
+      // What stands far off throws a fainter shadow
+      const faint = part * part * 0.9;
+      lit = std.min(lit, 0.5 + faint + ((start + MOON.y * far - crestAt(spot)) / far) * 5);
     }
     let shut = d.f32(0);
     for (const side of tgpu.unroll([

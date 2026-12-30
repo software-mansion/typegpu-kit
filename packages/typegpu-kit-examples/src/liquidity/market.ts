@@ -115,6 +115,7 @@ export function createMarket() {
       aim = LOWEST;
       // It has the chart to itself for a while
       age = -PAUSE;
+      for (const candle of candles) candle.fell = false;
       const live = candles.at(-1)!;
       live.volume = 1;
       live.fell = true;

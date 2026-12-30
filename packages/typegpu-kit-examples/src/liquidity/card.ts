@@ -17,3 +17,11 @@ export const toScreen = (size: d.v2f, points: d.v2f) => {
   const at = points / size;
   return d.vec4f(at.x * 2 - 1, 1 - at.y * 2, 0, 1);
 };
+
+/** Distance to an ellipsoid of radii `r`, near enough to march along. */
+export const ellipsoid = (p: d.v3f, r: d.v3f) => {
+  'use gpu';
+  const a = std.length(p / r);
+  const b = std.length(p / (r * r));
+  return (a * (a - 1)) / std.max(b, 1e-4);
+};

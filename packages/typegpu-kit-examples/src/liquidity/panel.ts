@@ -3,7 +3,8 @@ import { sdRoundedBox2d } from '@typegpu/sdf';
 import { d, std, type TgpuRoot } from 'typegpu';
 import type { Ground } from './ground.ts';
 import { quote, type Market } from './market.ts';
-import { AMBER, type Box, cover, DOWN, hex, NIGHT, type StageView, UP } from './stage.ts';
+import { Card, corner, toScreen } from './card.ts';
+import { AMBER, type Box, cover, DOWN, hex, LAYER, NIGHT, type StageView, UP } from './stage.ts';
 
 const PANEL = hex('#10141d');
 const EDGE = hex('#232a38');
@@ -175,6 +176,9 @@ export function createPanel(
         if (plan.$.field.z > 0) {
           colour = std.mix(colour, FIELD, cover(field, thin));
           colour = std.mix(colour, EDGE, cover(std.abs(field + 0.5) - 0.5, thin));
+          // What was bought lights up
+          const flash = std.exp(std.min(field, 0) * 0.08) * plan.$.pressed.x;
+          colour += UP * flash * 0.55 * cover(field, thin);
         }
         for (let i = 0; i < 2; i++) {
           let box = d.vec4f(plan.$.buy);
@@ -243,6 +247,26 @@ export function createPanel(
   });
   target.add(shapes, words.drawing);
 
+  /** The banner again, from `picture`, for what is not to be splashed. */
+  const notice = (picture: { readonly $: d.texture2d<d.F32> }) =>
+    passes.drawing({
+      label: 'banner',
+      Vertex: Card,
+      blend: pipelines.blend.over,
+      depthStencil: LAYER,
+      draw: (pass) => pass.draw(6),
+      at: (vertex) => {
+        'use gpu';
+        const box = plan.$.banner;
+        const local = corner(vertex) * (box.zw + 1) * plan.$.shown;
+        return Card({ position: toScreen(uniform.$.size, box.xy + local), local });
+      },
+      pixelOf: ({ position }) => {
+        'use gpu';
+        return std.textureLoad(picture.$, d.vec2i(position.xy), 0);
+      },
+    });
+
   const say = (
     label: number,
     line: string,
@@ -303,24 +327,23 @@ export function createPanel(
     put(L.sell, sx, sy - 8 * unit, hex('#ffffff'));
     say(L.sellSays, 'pulls the plug', 13 * unit, { align: 'center' });
     put(L.sellSays, sx, sy + 17 * unit, hex('#ffc9d0'));
-    if (field) {
-      say(L.amountName, 'Amount', 12 * unit);
-      put(L.amountName, field[0] + 16 * unit, field[1] + 21 * unit, QUIET);
-      say(L.amount, '700 000 litres', 20 * unit);
-      put(L.amount, field[0] + 16 * unit, field[1] + 48 * unit, INK);
-    }
+    const [fx, fy] = field ?? [0, 0];
+    say(L.amountName, 'Amount', 12 * unit);
+    put(L.amountName, fx + 16 * unit, fy + 21 * unit, QUIET, field ? 1 : 0);
+    say(L.amount, '700 000 litres', 20 * unit);
+    put(L.amount, fx + 16 * unit, fy + 48 * unit, INK, field ? 1 : 0);
     say(L.advice, 'Not financial advice. Barely plumbing.', 11 * unit);
     put(L.advice, 16 * unit, volume[0] + 14 * unit, QUIET, tall ? 0 : 0.9);
     const shown = book > 0 ? 1 : 0;
     const edge = width - book;
     say(L.bookName, 'Order book', 13 * unit);
-    put(L.bookName, edge + 14 * unit, header + 18 * unit, QUIET, shown);
+    put(L.bookName, edge + 10 * unit, header + 18 * unit, QUIET, shown);
     for (let i = 0; i < DEEP * 2; i++) {
       const y = header + 34 * unit + row * (i + (i < DEEP ? 0.5 : 2));
-      put(L.rows + i * 2, edge + 14 * unit, y, i < DEEP ? DOWN : UP, shown);
-      put(L.rows + i * 2 + 1, width - 14 * unit, y, QUIET, shown);
+      put(L.rows + i * 2, edge + 10 * unit, y, i < DEEP ? DOWN : UP, shown);
+      put(L.rows + i * 2 + 1, width - 10 * unit, y, QUIET, shown);
     }
-    put(L.middle, edge + 14 * unit, header + 34 * unit + row * (DEEP + 0.75), INK, shown);
+    put(L.middle, edge + 10 * unit, header + 34 * unit + row * (DEEP + 0.75), INK, shown);
     for (let i = 0; i < L.rows - L.axis; i++) {
       const y = 0.8 * (i + 1);
       say(L.axis + i, quote(y), 11 * unit, { align: 'right' });
@@ -353,7 +376,7 @@ export function createPanel(
       const alpha = layout.book > 0 ? Math.max(1 - stage.state.lift * 5, 0) * 0.8 : 0;
       put(
         L.axis + i,
-        layout.width - layout.book - 8 * unit,
+        layout.width - layout.book - 5 * unit,
         layout.origin[1] - (0.8 * (i + 1)) / layout.scale,
         QUIET,
         alpha,
@@ -376,6 +399,7 @@ export function createPanel(
   return {
     fit,
     tagAt,
+    notice,
     update(dt: number, market: Market, support: number, says: Says) {
       const { unit, width, tall } = stage.layout;
       fade();

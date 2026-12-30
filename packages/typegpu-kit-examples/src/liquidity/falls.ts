@@ -27,6 +27,13 @@ const Keys = d.struct({
   burst: d.f32,
 });
 
+const Rim = d.struct({
+  /** Height the water leaves a column at, how much does, and how much of the rim there is wet. */
+  crest: d.f32,
+  out: d.f32,
+  wet: d.f32,
+});
+
 const uvOf = (at: d.v2f) => {
   'use gpu';
   return d.vec2f(at.x / WIDTH + 0.5, (HIGH - at.y) / SPAN);
@@ -55,6 +62,9 @@ export function createFalls(
   const nowOut = sheets[0].createView(d.textureStorage2d(FORMAT, 'write-only'));
   const nextOut = sheets[1].createView(d.textureStorage2d(FORMAT, 'write-only'));
   const smooth = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+  const brims = root.createBuffer(d.arrayOf(Rim, COLUMNS)).$usage('storage');
+  const rims = brims.as('readonly');
+  const rimsOut = brims.as('mutable');
   const flux = water.flux.createView(d.texture2d(d.f32));
 
   /** Thickness, speed, foam and drift of the sheet at a point of the glass. */
@@ -62,6 +72,30 @@ export function createFalls(
     'use gpu';
     return std.textureSampleLevel(now.$, smooth.$, uvOf(at), 0);
   };
+
+  /** What comes over the rim, from the solver's front row. */
+  const brim = tgpu.computeFn({
+    workgroupSize: [64],
+    in: { gid: d.builtin.globalInvocationId },
+  })(({ gid }) => {
+    'use gpu';
+    const column = d.i32(((d.f32(gid.x) + 0.5) / COLUMNS) * ground.columns);
+    const field = skin.load(d.vec2i(column, 0));
+    // A sheet joins what comes through the gaps between candles
+    let out = d.f32(0);
+    let wet = d.f32(0);
+    let level = field.x + field.y;
+    for (let i = -4; i <= 4; i++) {
+      const beside = std.clamp(column + i * 5, 0, ground.columns - 1);
+      const other = skin.load(d.vec2i(beside, 0));
+      const deep = std.step(0.02, other.y);
+      out += std.textureLoad(flux.$, d.vec2i(beside, 0), 0).z / 9;
+      wet += deep / 9;
+      level = std.max(level, (other.x + other.y) * deep);
+    }
+    const rim = std.max(field.x, std.mix(uniform.$.support, 0, uniform.$.broken));
+    rimsOut.$[gid.x] = Rim({ crest: std.max(level, rim), out, wet });
+  });
 
   const run = tgpu.computeFn({
     workgroupSize: [8, 8],
@@ -96,28 +130,17 @@ export function createFalls(
     let foam = before.z * std.exp(-dt * 1.1) + ledge * before.x * dt * 90;
     foam += std.saturate(speed * 0.22 - 0.5) * std.abs(close) * dt * 60;
 
-    // What comes over the rim, from the solver's front row
-    const column = d.i32(uv.x * ground.columns);
-    const field = std.textureLoad(skin.field.$, d.vec2i(column, 0), 0);
-    // A sheet joins what comes through the gaps between candles
-    let out = d.f32(0);
-    let level = field.x + field.y;
-    for (let i = -4; i <= 4; i++) {
-      const beside = std.clamp(column + i * 5, 0, ground.columns - 1);
-      out += std.textureLoad(flux.$, d.vec2i(beside, 0), 0).z / 9;
-      const other = std.textureLoad(skin.field.$, d.vec2i(beside, 0), 0);
-      level = std.max(level, (other.x + other.y) * std.step(0.02, other.y));
-    }
-    const rim = std.max(field.x, std.mix(uniform.$.support, 0, uniform.$.broken));
-    const crest = std.max(level, rim);
+    const over = rims.$[gid.x];
+    const crest = over.crest;
+    const out = over.out;
     let fresh = speed;
     const burst = keys.$.burst;
     const front = crest - burst * (0.75 + 0.35 * grain.x + 0.25 * grain.w);
-    if (burst > 0 && at.y <= crest + 0.02 && at.y > front && level > field.x + 0.02) {
+    if (burst > 0 && at.y <= crest + 0.02 && at.y > front && over.wet > 0.5) {
       // The whole lake comes at once
-      thick = std.max(thick, 0.24 + grain.x * 0.3);
+      thick = std.max(thick, 0.2 + grain.x * 0.36);
       fresh = std.max(speed, FASTEST * 0.7);
-      foam = std.max(foam, 0.5 + grain.x * 0.5);
+      foam = std.max(foam, 0.3 + grain.x * 0.75);
     } else if (at.y <= crest + 0.02 && at.y >= crest - 0.16 && out > 0.0004) {
       const started = 0.9 + std.min(out, 3) * 0.6;
       thick = std.max(thick, std.min(out / started, 0.5) * (0.8 + grain.x * 0.9));
@@ -147,6 +170,7 @@ export function createFalls(
       std.textureLoad(next.$, std.max(at - d.vec2i(1, 0), d.vec2i()), 0);
     std.textureStore(nowOut.$, gid.xy, std.mix(here, beside / 2, 0.16));
   });
+  const brimming = root.createComputePipeline({ compute: brim });
   const running = root.createComputePipeline({ compute: run });
   const settling = root.createComputePipeline({ compute: settle });
 
@@ -243,6 +267,7 @@ export function createFalls(
     /** `burst` is how far a wall of water has fallen since the dam broke, or 0. */
     record(pass: TgpuComputePass, dt: number, burst: number) {
       keys.patch({ dt: Math.min(dt, 1 / 20), burst });
+      brimming.with(pass).dispatchWorkgroups(COLUMNS / 64);
       running.with(pass).dispatchWorkgroups(COLUMNS / 8, ROWS / 8);
       settling.with(pass).dispatchWorkgroups(COLUMNS / 8, ROWS / 8);
     },

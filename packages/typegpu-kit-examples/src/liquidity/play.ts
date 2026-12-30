@@ -11,6 +11,11 @@ const SUPPORT = 2.3;
 const POUR = 1.1;
 /** Seconds between sales that still count as a run on the pool. */
 const STREAK = 4;
+/** Seconds after the crash that the dam gives way. */
+export const BREAKS = 0.42;
+/** Seconds after the crash that the whale shuts its eyes, and how long it does. */
+const BLINKS = 1.05;
+const BLINK = 0.42;
 /** Height of the whale's middle on the bed of the drained lake. */
 const STRANDED = 0.7;
 /** Seconds of a round of the show. */
@@ -62,6 +67,8 @@ export function createPlay(
   let crashed = false;
   let sinceCrash = 0;
   let draining = false;
+  /** Whether a crash waits for the picture to have tilted. */
+  let doomed = false;
   let banner = { line: '', alarm: 0, left: 0 };
   const pressed: [number, number] = [0, 0];
   const cursor = { x: 0.62, y: 1.2, down: 0, shown: 0 };
@@ -92,8 +99,12 @@ export function createPlay(
     liftFrom = state.lift;
     sinceLift = 0;
   };
+  /** Lets the market fall, as soon as there is a landscape for it to take along. */
   const crash = () => {
-    if (crashed) return;
+    if (!crashed) doomed = true;
+  };
+  const plunge = () => {
+    doomed = false;
     crashed = true;
     sinceCrash = 0;
     market.plunge();
@@ -103,6 +114,7 @@ export function createPlay(
   const recover = () => {
     if (crashed) whale = 0;
     crashed = false;
+    doomed = false;
     sinceCrash = 0;
     sales = 0;
     supportAim = SUPPORT;
@@ -129,6 +141,7 @@ export function createPlay(
     pressed[1] = 1;
     play('key');
     tilt(true);
+    buys = 0;
     if (crashed) return;
     market.trade(-0.6);
     // Each sale lowers the dam, and the third in a row is too much for it
@@ -170,23 +183,34 @@ export function createPlay(
         draining = false;
         dive(0, 0);
         swimming = false;
+        cursor.shown = stage.layout.tall ? 0 : 1;
+        cursor.x = 0.56;
+        cursor.y = 0.66;
+        way = at(stage.layout.buy, 0.62);
       },
     },
-    // The candle that breaks out
+    // A purchase that breaks out
     { at: 0.2, run: () => market.trade(0.75) },
     {
       at: 0.55,
       run() {
-        announce('BREAKOUT', 0, 1.8);
+        pressed[0] = 1;
+        play('key');
+        announce('LIQUIDITY ADDED', 0, 1.3);
         tilt(true);
       },
     },
-    { at: 0.75, run: () => (flood = 1) },
-    { at: 1.75, run: jump },
+    {
+      at: 0.75,
+      run() {
+        flood = 1;
+        way = { x: 0.3, y: 1.2 };
+      },
+    },
+    { at: 1.85, run: jump },
     {
       at: 3,
       run() {
-        cursor.shown = stage.layout.tall ? 0 : 1;
         way = onSupport(SUPPORT);
       },
     },
@@ -260,6 +284,8 @@ export function createPlay(
         held = false;
         cursor.shown = 0;
         draining = false;
+        // Whoever comes early finds water too
+        if (flood > 0 || lifted === 0) bought = POUR * 1.5;
       }
       alone = 0;
       tilt(true);
@@ -313,6 +339,7 @@ export function createPlay(
       const seconds = lifted ? 2.3 : 1.25;
       state.lift = liftFrom + (lifted - liftFrom) * smooth(sinceLift / seconds);
       if (ready && state.lift > 0.6) jump();
+      if (doomed && state.lift === 1) plunge();
       state.gone = smooth((state.lift - 0.05) * 1.6);
       const before = sinceCrash;
       sinceCrash += dt;
@@ -329,13 +356,21 @@ export function createPlay(
       sinceBuy += dt;
       const falling = crashed && lifted ? 1 : 0;
       state.crash = falling ? smooth((sinceCrash - 0.3) / 0.9) : ease(state.crash, 0, dt, 2.5);
-      state.broken = falling ? smooth((sinceCrash - 0.42) / 0.16) : ease(state.broken, 0, dt, 5);
+      state.broken = falling ? smooth((sinceCrash - BREAKS) / 0.16) : ease(state.broken, 0, dt, 5);
+      state.stranded = ease(state.stranded, state.broken > 0.9 ? 1 : 0, dt, 2);
       state.whaleUp = ease(
         state.whaleUp,
         whale ? (crashed ? STRANDED : state.support + 0.12) : AWAY - 0.1,
         dt,
         whale ? (crashed ? 0.85 : 2.4) : 2.2,
       );
+      // One slow blink once stranded, and quick ones before
+      const slow = crashed
+        ? Math.sin(Math.min(Math.max((sinceCrash - BLINKS) / BLINK, 0), 1) * Math.PI)
+        : 0;
+      const quick = crashed ? 0 : Math.max(1 - Math.abs((sinceWhale % 2.7) - 1.3) * 11, 0);
+      state.blink = Math.max(slow, quick);
+      state.scared = ease(state.scared, whale > 0 || crashed ? 1 : 0, dt, 6);
       if (whale === 0 && state.whaleUp < AWAY) state.whaleUp = AWAY;
       if (whale > 0 && alone !== Infinity && !crashed && sinceWhale > 9) whale = 0;
       state.support = ease(state.support, supportAim, dt, held && alone !== Infinity ? 40 : 3.2);
@@ -348,7 +383,12 @@ export function createPlay(
       if (held && alone === Infinity) way = onSupport(state.support);
       cursor.x = ease(cursor.x, way.x, dt, held ? 30 : 5.5);
       cursor.y = ease(cursor.y, way.y, dt, held ? 30 : 5.5);
-      cursor.down = ease(cursor.down, held || pressed[1] > 0.3 ? 1 : 0, dt, 20);
+      cursor.down = ease(
+        cursor.down,
+        held || Math.max(pressed[0], pressed[1]) > 0.3 ? 1 : 0,
+        dt,
+        20,
+      );
 
       market.update(dt, state.time, 3.6 / pace, crashed ? 7 : 4);
 

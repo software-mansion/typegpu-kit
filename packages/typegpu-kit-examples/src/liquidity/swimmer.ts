@@ -3,7 +3,7 @@ import { opSmoothUnion, sdCapsule, sdRoundedBox2d, sdTorus } from '@typegpu/sdf'
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { Card, corner } from './card.ts';
 import type { Skin } from './skin.ts';
-import { cover, DEPTH, hex, landAt, LAYER, NIGHT, type StageView, WIDTH } from './stage.ts';
+import { AWAY, cover, DEPTH, hex, landAt, LAYER, NIGHT, type StageView, WIDTH } from './stage.ts';
 
 /** Half the size of the picture, in world units, and how big the swimmer is in it. */
 const HALF = 1;
@@ -22,6 +22,8 @@ const Body = d.struct({
   /** 1 while in the picture. */
   here: d.f32,
   turn: d.f32,
+  /** How far they have tipped over, going down the fall. */
+  tip: d.f32,
 });
 const Orders = d.struct({
   /** Where to fall in: grid x and distance, whether at all, and whether now. */
@@ -31,6 +33,8 @@ const Orders = d.struct({
   home: d.f32,
   exit: d.f32,
 });
+
+const Pixel = d.struct({ color: d.vec4f, depth: d.f32 });
 
 /** Someone in a rubber ring, buying the dip. The water carries them where it goes. */
 export function createSwimmer(root: TgpuRoot, stage: StageView, skin: Skin, font: Font) {
@@ -50,6 +54,7 @@ export function createSwimmer(root: TgpuRoot, stage: StageView, skin: Skin, font
       body.$.speed = d.vec2f();
       body.$.rise = 0;
       body.$.here = orders.$.drop.z;
+      body.$.tip = 0;
     }
     const uv = d.vec2f(body.$.at.x / WIDTH + 0.5, std.saturate(body.$.at.y / DEPTH));
     const field = skin.fieldAt(uv);
@@ -65,16 +70,22 @@ export function createSwimmer(root: TgpuRoot, stage: StageView, skin: Skin, font
         body.$.speed.y += dt * 6;
         body.$.at.y = std.max(body.$.at.y, 0.55);
       }
+      // Keeps before the whale
+      const whale = uniform.$.whale.y > AWAY && uniform.$.broken < 0.5;
+      if (whale && body.$.at.y > 0.6) {
+        body.$.speed.y -= dt * 7;
+      }
       // Once the dam is gone there is one way out
       body.$.speed.y -= dt * 15 * uniform.$.broken;
       // They stay where the picture is, and leave by the left fall
       const home = orders.$.home + (orders.$.exit - orders.$.home) * uniform.$.broken;
-      const pull = std.mix(d.f32(1.2), 6, uniform.$.broken);
+      const pull = std.mix(1.2 + uniform.$.scared * 4, 9, uniform.$.broken);
       body.$.speed.x -= (body.$.at.x - home) * dt * pull;
       const under = level + 0.02 - body.$.height;
       body.$.rise += (std.select(d.f32(-8), under * 110, under > 0) - body.$.rise * 7) * dt;
     } else {
       body.$.rise -= dt * 4;
+      body.$.tip += dt * 3.4;
     }
     body.$.at += body.$.speed * dt;
     body.$.height += body.$.rise * dt;
@@ -91,23 +102,91 @@ export function createSwimmer(root: TgpuRoot, stage: StageView, skin: Skin, font
     return d.vec3f(spot.x, seen.$.height, spot.y);
   };
 
-  const near = (p: d.v3f) => {
+  /** The water where they are. */
+  const waterHere = () => {
     'use gpu';
+    return skin.fieldAt(d.vec2f(seen.$.at.x / WIDTH + 0.5, seen.$.at.y / DEPTH));
+  };
+  const levelHere = () => {
+    'use gpu';
+    const field = waterHere();
+    return field.x + field.y;
+  };
+
+  /** Head over heels, as they go down. */
+  const tipped = (p: d.v3f) => {
+    'use gpu';
+    const c = std.cos(seen.$.tip);
+    const s = std.sin(seen.$.tip);
+    const up = p.y - 0.3;
+    return d.vec3f(p.x * c - up * s, p.x * s + up * c + 0.3, p.z);
+  };
+
+  const near = (from: d.v3f) => {
+    'use gpu';
+    const p = tipped(from);
     const ring = sdTorus(p, 0.62, 0.23);
     const chest = sdCapsule(p, d.vec3f(0, -0.1, 0), d.vec3f(0, 0.42, 0), 0.26);
     const head = std.length(p - d.vec3f(0, 0.95, 0.02)) - 0.31;
-    // One arm waves
-    const wave = std.sin(uniform.$.time * 7) * 0.18;
-    const arm = sdCapsule(p, d.vec3f(0.25, 0.42, 0), d.vec3f(0.68 + wave, 1.05, 0.05), 0.09);
-    const other = sdCapsule(p, d.vec3f(-0.25, 0.4, 0), d.vec3f(-0.62, 0.24, 0.3), 0.09);
+    // One arm waves; scared, both do
+    const scared = uniform.$.scared;
+    const wave = std.sin(uniform.$.time * 7) * 0.18 * (1 - scared);
+    const flail = std.sin(uniform.$.time * 21) * 0.24 * scared;
+    const arm = sdCapsule(
+      p,
+      d.vec3f(0.25, 0.42, 0),
+      d.vec3f(0.68 + wave + flail, 1.05, 0.05),
+      0.09,
+    );
+    const rest = d.vec3f(-0.62, 0.24, 0.3);
+    const thrown = d.vec3f(-0.68 + flail, 1.05, 0.05);
+    const other = sdCapsule(p, d.vec3f(-0.25, 0.4, 0), std.mix(rest, thrown, scared), 0.09);
     const skinned = opSmoothUnion(std.min(chest, head), std.min(arm, other), 0.08);
     return d.vec2f(std.min(ring, skinned), std.select(d.f32(1), d.f32(0), ring < skinned));
   };
+
+  /** The shade under the ring on the water, and the rings they paddle into it. */
+  const wake = passes.drawing({
+    label: 'wake',
+    Vertex: Card,
+    blend: pipelines.blend.over,
+    draw: (pass) => pass.draw(6),
+    at: (vertex) => {
+      'use gpu';
+      const local = corner(vertex) * 1.5;
+      if (seen.$.here <= 0 || seen.$.at.y <= 0) {
+        return Card({ position: d.vec4f(2, 2, 0, 1), local });
+      }
+      const field = waterHere();
+      const spot = place();
+      const world = d.vec3f(spot.x + local.x, field.x + field.y + 0.05, spot.z - local.y);
+      return Card({ position: cameras.toClip(world), local });
+    },
+    pixelOf: ({ local }) => {
+      'use gpu';
+      const far = std.length(local);
+      const time = uniform.$.time;
+      const field = waterHere();
+      // None while they are still in the air
+      const down =
+        std.saturate(1 - (seen.$.height - field.x - field.y) * 1.5) * std.step(0.02, field.y);
+      const shade = std.smoothstep(0.95, 0.35, std.length(local - d.vec2f(-0.12, -0.12))) * 0.6;
+      const pace = 1 + uniform.$.scared * 1.5;
+      const rings = std.smoothstep(0.55, 1, std.sin(far * 17 - time * 6 * pace));
+      const foam =
+        (rings * 0.4 + std.smoothstep(0.09, 0.02, std.abs(far - 0.64)) * 0.55) *
+        std.smoothstep(1.4, 0.6, far) *
+        std.step(0.55, far);
+      const alpha = std.max(shade, foam) * down;
+      return d.vec4f(d.vec3f(0.75, 0.96, 1) * foam * down, alpha);
+    },
+  });
 
   const figure = passes.drawing({
     label: 'swimmer',
     Vertex: Card,
     blend: pipelines.blend.over,
+    depthStencil: { depthWriteEnabled: false, depthCompare: 'less' },
     draw: (pass) => pass.draw(6),
     at: (vertex) => {
       'use gpu';
@@ -140,8 +219,15 @@ export function createSwimmer(root: TgpuRoot, stage: StageView, skin: Skin, font
         far += gap;
       }
       const alpha = std.saturate(1 - least / 0.04);
-      if (alpha <= 0) {
-        return d.vec4f();
+      // The water hides what is under it
+      const world = place() + p * (HALF / 1.45);
+      const dry = std.select(
+        d.f32(1),
+        std.smoothstep(-0.09, -0.04, world.y - levelHere()),
+        seen.$.at.y > 0,
+      );
+      if (alpha * dry <= 0) {
+        return Pixel({ color: d.vec4f(), depth: 1 });
       }
       const e = 0.02;
       const n = std.normalize(
@@ -151,17 +237,25 @@ export function createSwimmer(root: TgpuRoot, stage: StageView, skin: Skin, font
           0.0001 + near(p + d.vec3f(0, 0, e)).x - near(p - d.vec3f(0, 0, e)).x,
         ),
       );
-      const angle = std.atan2(p.z, p.x) + seen.$.turn;
+      const own = tipped(p);
+      const angle = std.atan2(own.z, own.x) + seen.$.turn;
       const stripe = std.step(0.5, std.fract((angle / 6.2832) * 6));
       let base = std.mix(RING, d.vec3f(0.95), stripe);
       if (near(p).y > 0.5) {
-        base = std.mix(SKIN, CAP, std.step(1.02, p.y) * std.step(std.abs(p.x), 0.33));
-        const eyes = std.length(d.vec2f(std.abs(p.x) - 0.12, p.y - 0.95));
-        base = std.mix(base, d.vec3f(0.01), std.step(eyes, 0.05) * std.step(0, p.z));
+        base = std.mix(SKIN, CAP, std.step(1.02, own.y) * std.step(std.abs(own.x), 0.33));
+        const eyes = std.length(d.vec2f(std.abs(own.x) - 0.12, own.y - 0.95));
+        base = std.mix(base, d.vec3f(0.01), std.step(eyes, 0.05) * std.step(0, own.z));
       }
       const light = std.saturate(n.y * 0.55 + n.z * 0.4 + n.x * 0.15) * 1.1 + 0.28;
       const rim = std.saturate(1 - n.z * 0.7 - n.y * 0.7) * 0.2;
-      return d.vec4f((base * light + d.vec3f(1, 0.85, 0.7) * rim) * alpha, alpha);
+      // A little nearer than it is, as the water would cut into its far side
+      const clip = cameras.toClip(world + std.normalize(uniform.$.eye - world) * 0.4);
+      const colour = base * light + d.vec3f(1, 0.85, 0.7) * rim;
+      return Pixel({ color: d.vec4f(colour, 1) * (alpha * dry), depth: clip.z / clip.w });
+    },
+    depthOf: ({ depth }) => {
+      'use gpu';
+      return depth;
     },
   });
 
@@ -213,6 +307,7 @@ export function createSwimmer(root: TgpuRoot, stage: StageView, skin: Skin, font
   let em = 0;
 
   return {
+    wake,
     figure,
     pill,
     words: words.drawing,
@@ -237,8 +332,9 @@ export function createSwimmer(root: TgpuRoot, stage: StageView, skin: Skin, font
       orders.write({
         drop: d.vec4f(x, z, there, drop ? 1 : 0),
         dt: Math.min(dt, 1 / 30),
-        home: tall ? 2.5 : 2.2,
-        exit: tall ? 2 : -2.2,
+        // Off to the side of what comes up
+        home: tall ? 2 : 2.2 - stage.state.scared * 3.3,
+        exit: tall ? 5.4 : -2.2,
       });
       drop = undefined;
       floating.with(pass).dispatchWorkgroups(1);

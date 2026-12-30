@@ -3,7 +3,7 @@ import { opSmoothUnion, sdRoundedBox2d } from '@typegpu/sdf';
 import { d, std, type TgpuRoot } from 'typegpu';
 import type { Ground } from './ground.ts';
 import type { Play } from './play.ts';
-import { Card, corner, toScreen } from './card.ts';
+import { Card, corner, ellipsoid, toScreen } from './card.ts';
 import { cover, hex, LAYER, type StageView } from './stage.ts';
 
 /** Half the size of the fish's picture, in its own units. */
@@ -37,13 +37,6 @@ const Pose = d.struct({
   /** Middle of the stamp on screen, in points. */
   seat: d.vec2f,
 });
-const ellipsoid = (p: d.v3f, r: d.v3f) => {
-  'use gpu';
-  const a = std.length(p / r);
-  const b = std.length(p / (r * r));
-  return (a * (a - 1)) / std.max(b, 1e-4);
-};
-
 /** What the crash leaves behind: a very wet fish and its stamp. */
 export function createFish(root: TgpuRoot, stage: StageView, ground: Ground, font: Font) {
   const { uniform } = stage;

@@ -22,20 +22,19 @@ import { createLand } from './land.ts';
 import { createLook } from './look.ts';
 import { createMarket } from './market.ts';
 import { createPanel } from './panel.ts';
-import { createPlay } from './play.ts';
+import { BREAKS, createPlay } from './play.ts';
 import { createPointer } from './pointer.ts';
 import { createSkin } from './skin.ts';
 import { createStage, DEPTH, FLARE, LAYER } from './stage.ts';
 import { createSpray } from './spray.ts';
 import { createSwimmer } from './swimmer.ts';
+import { createWhale } from './whale.ts';
 import { createWater, STEP } from './water.ts';
 
 const HDR = 'rgba16float';
 const SAMPLES = 4;
 /** Steps of the water a frame takes at most. */
 const MOST_STEPS = 4;
-/** Seconds after the crash that the dam gives way. */
-const BREAKS = 0.45;
 /** Depth that falls in a second of the heaviest rain. */
 const RAIN = 0.07;
 
@@ -97,6 +96,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     land.sky,
     land.near,
     land.far,
+    createWhale(stage, ground, skin),
     land.face,
     passes.drawing({
       ...passes.fullScreen,
@@ -110,8 +110,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       },
     }),
     falls.drawing,
+    swimmer.wake,
     swimmer.figure,
     spray.drops.drawing,
+    panel.notice(screen.ui),
     swimmer.pill,
     swimmer.words,
     ...fish.drawings,
@@ -200,6 +202,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   /** Does what someone asks for by a button beside the scene. */
   const take = (order: () => void) => {
+    audio.open();
     play.touch();
     order();
   };

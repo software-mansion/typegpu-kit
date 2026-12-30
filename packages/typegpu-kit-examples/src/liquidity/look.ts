@@ -1,8 +1,8 @@
 import { d, std } from 'typegpu';
+import { backAt, bulkAt } from './bulk.ts';
 import type { Ground } from './ground.ts';
 import { MOON, type Skin } from './skin.ts';
 import {
-  AWAY,
   CANDLE_DEPTH,
   DEPTH,
   DOWN,
@@ -11,15 +11,15 @@ import {
   hex,
   type StageView,
   UP,
+  WIDTH,
 } from './stage.ts';
-import { onWhale, whaleTop } from './whale.ts';
 
 const MOONLIGHT = d.vec3f(2.5, 2.15, 1.75);
 const SKYLIGHT = d.vec3f(0.223, 0.322, 0.484);
 const ROCK = hex('#3a4150');
 const ROCK_DARK = hex('#1a1e28');
-const SKIN = hex('#2d6590');
-const BELLY = hex('#c9d6da');
+/** The whale, deep in the water, and in what the water mirrors. */
+const BULK = hex('#1d4463');
 /** Colour water takes from light on its way through, a unit of depth. */
 const ABSORB = d.vec3f(2.1, 0.42, 0.3);
 const SHALLOW = d.vec3f(0.01, 0.66, 0.74);
@@ -67,12 +67,12 @@ export function createLook(stage: StageView, ground: Ground, skin: Skin) {
     return (colour * (0.3 + 0.55 * std.exp(-down * 1.4)) + colour * rim * 0.75) * live;
   };
 
-  /** Rock, candle or whale at a point of the land, lit. `wet` darkens it and makes it shine. */
+  /** Rock or candle at a point of the land, lit. `wet` darkens it and makes it shine. */
   const rock = (p: d.v3f, uv: d.v2f, wet: number, toEye: d.v3f) => {
     'use gpu';
     const slopes = skin.slopeAt(uv);
     const back = -p.z;
-    const grid = (uv.x - 0.5) * 16;
+    const grid = (uv.x - 0.5) * WIDTH;
     const grain = ground.grainLevel(d.vec2f(grid, back + p.y * 0.8) * 0.45, back * 0.3);
     const n = std.normalize(d.vec3f(-slopes.z - grain.y * 0.045, 1, slopes.w - grain.z * 0.045));
     const lights = skin.lightAt(uv);
@@ -93,40 +93,11 @@ export function createLook(stage: StageView, ground: Ground, skin: Skin) {
       base = std.mix(base, colour * 0.5, vein * 0.75 * inside);
       glow = colour * std.exp(-(back - CANDLE_DEPTH) * 1.9) * 0.42 * inside;
     }
-    let shine = d.f32(0.12);
-    let sharp = d.f32(24);
-    let front = d.f32(0);
 
-    const whale = uniform.$.whale;
-    const spot = d.vec2f(grid, back);
-    if (
-      whale.y > AWAY &&
-      std.max(whaleTop(spot, whale), whaleTop(spot + d.vec2f(0, 0.12), whale)) > p.y - 0.12
-    ) {
-      const on = onWhale(spot, whale.x);
-      const above = p.y - whale.y;
-      const belly = std.smoothstep(0.52, 0.4, above + on.x * 0.25);
-      const groove = std.smoothstep(0.25, 0.45, std.abs(std.fract(above * 6) - 0.5));
-      base = std.mix(SKIN * (0.8 + grain.x * 0.5), BELLY * (1 - groove * 0.22), belly);
-      // Its bulk fades into the depth
-      base = std.mix(base, SKIN * 0.4, std.smoothstep(-0.05, -0.5, above));
-      // An eye on the side that faces the glass, looking worried
-      const eye = d.vec2f(on.x * 2.55 + 1.52, above - 0.62);
-      const around = std.length(eye);
-      if (on.y < 0) {
-        base = std.mix(base, d.vec3f(1.7), std.smoothstep(0.2, 0.185, around));
-        const pupil = std.length(eye - d.vec2f(0.03, -0.025));
-        base = std.mix(base, d.vec3f(0.004), std.smoothstep(0.11, 0.095, pupil));
-        const spark = std.length(eye - d.vec2f(0.0, 0.03));
-        base = std.mix(base, d.vec3f(2.4), std.smoothstep(0.04, 0.03, spark));
-        const smile = std.abs(above - 0.18 - (on.x + 0.85) ** 2 * 1.6);
-        const lip = std.smoothstep(0.035, 0.015, smile) * std.step(on.x, -0.45);
-        base = std.mix(base, SKIN * 0.12, lip);
-      }
+    if (bulkAt(d.vec2f(grid, back), uniform.$.whale) > p.y - 0.12) {
+      // What is under water of the whale fades into the depth
+      base = d.vec3f(BULK);
       glow = d.vec3f();
-      front = d.f32(1);
-      shine = 0.6;
-      sharp = 70;
     } else if (back < CANDLE_DEPTH + 0.02 && found.index >= 0 && found.inside > -0.02) {
       const down = std.max(ground.candles.$[found.index].top - p.y, 0);
       const lid = glass(found.index, found.inside, down);
@@ -136,16 +107,14 @@ export function createLook(stage: StageView, ground: Ground, skin: Skin) {
     base *= 1 - 0.5 * wet;
     const facing = std.saturate(std.dot(n, MOON));
     const half = std.normalize(MOON + toEye);
-    const gleam = std.saturate(std.dot(n, half)) ** (sharp * (1 + wet * 3));
+    const gleam = std.saturate(std.dot(n, half)) ** (24 * (1 + wet * 3));
     const open = lights.y * lights.y;
     const rim = (1 - std.saturate(std.dot(n, toEye))) ** 3;
     const sky = SKYLIGHT * (0.45 + 0.55 * n.y) * open;
     let colour =
       base * (MOONLIGHT * facing * lights.x + sky) + glow * (0.35 + 0.65 * open) * base * 6;
-    // The screen itself lights what looks out of it
-    colour += base * d.vec3f(0.5, 0.62, 0.7) * front * std.saturate(std.dot(n, toEye) + 0.25);
     colour += glow * 0.12 + SKYLIGHT * rim * 0.12 * open;
-    colour += MOONLIGHT * gleam * lights.x * (shine + wet * 0.08) * facing;
+    colour += MOONLIGHT * gleam * lights.x * (0.12 + wet * 0.08) * facing;
     return std.min(colour, d.vec3f(3));
   };
 
@@ -215,6 +184,9 @@ export function createLook(stage: StageView, ground: Ground, skin: Skin) {
       }
       const uv = gridAt(at.x, at.z);
       const here = skin.fieldAt(uv);
+      if (backAt(d.vec2f((uv.x - 0.5) * WIDTH, -at.z), uniform.$.whale.xy) > at.y) {
+        return BULK * 0.8;
+      }
       if (here.x > at.y) {
         const found = ground.candleAt(at.x / (1 - at.z * FLARE));
         let colour = ROCK * 0.35 * skin.lightAt(uv).y;
