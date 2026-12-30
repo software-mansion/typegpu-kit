@@ -1,9 +1,10 @@
 import { vec3d } from 'wgpu-matrix';
 import { expect, test } from 'vitest';
-import { createDive, DEPTH } from '../src/dot-atlas/dive.ts';
-import { PACE, TOUR, VIEW } from '../src/dot-atlas/scene.ts';
+import { createDive, DEPTH, rayThrough, viewed } from '../src/dot-atlas/dive.ts';
+import { createScene, PACE, TOUR, VIEW } from '../src/dot-atlas/scene.ts';
 import { dotNear } from '../src/dot-atlas/geodesic.ts';
 import { createSteering } from '../src/dot-atlas/steering.ts';
+import { building } from './utils/examples.ts';
 
 const PHI = (1 + Math.sqrt(5)) / 2;
 /** Two corners of the icosahedron with an edge between them. */
@@ -22,10 +23,8 @@ const edge = (t: number) => {
 const diving = (seconds: number, rate = 60) => {
   const dive = createDive({ tour: TOUR, start: 0 });
   const rayAt = (x: number, y: number) => {
-    const { eye, eyeward, upward, right } = dive.place();
-    const ray = vec3d.addScaled(vec3d.negate(eyeward), right, (x * 2 - 1) * VIEW);
-    vec3d.addScaled(ray, upward, (1 - y * 2) * VIEW, ray);
-    return { eye, ray: vec3d.normalize(ray) };
+    const place = dive.place();
+    return { eye: place.eye, ray: rayThrough(place, (x * 2 - 1) * VIEW, (1 - y * 2) * VIEW) };
   };
   const { pointing, update } = createSteering(dive, {
     buttonAt: () => 0,
@@ -81,13 +80,52 @@ test('a stroke holds the dive, which goes on after it', () => {
   expect(dive.zoomed - held).toBeGreaterThan(1);
 });
 
-test('a dive goes on from anywhere', () => {
-  for (let k = 0; k < 60; k++) {
-    const { dive, pointing, run } = diving(0.5);
-    pointing.press!(0.3 + (k % 8) * 0.06, 0.3 + Math.floor(k / 8) * 0.06);
-    run(4);
+test.each([0.1, 0.5, PACE - 0.2, PACE])('taps at %f s dive to where they were', (time) => {
+  const goals = new Set<string>();
+  for (let k = 0; k < 64; k++) {
+    const { dive, pointing, run } = diving(time);
+    pointing.press!(0.3 + (k % 8) * 0.05, 0.3 + Math.floor(k / 8) * 0.05);
+    run(0.8);
+    goals.add(dive.level.goal.direction.join());
+    run(3);
     expect(dive.place().eye.every(Number.isFinite)).toBe(true);
   }
+  expect(goals.size).toBeGreaterThan(50);
+});
+
+test.each([
+  [0.05, 0.75],
+  [0.92, 0.2],
+  [0.5, 0.95],
+])('a ball tapped at %f, %f stays in view on the way to the middle', (x, y) => {
+  const { dive, pointing, run } = diving(3.3);
+  pointing.press!(x, y);
+  const { direction } = dive.level.goal;
+  const far = () => Math.max(...viewed(dive.place(), direction).map((v) => Math.abs(v) / VIEW));
+  const start = far();
+  for (let k = 0; k < 40; k++) {
+    run(1 / 60);
+    expect(far()).toBeLessThan(start + 0.06);
+  }
+  expect(far()).toBeLessThan(0.25);
+});
+
+test('a tap on the scene dives faster than leaving it alone', async () => {
+  const zoomed: number[] = [];
+  for (const tapped of [false, true]) {
+    const { scene, end, run, warmUp } = await building('dot-atlas', createScene)();
+    await warmUp();
+    await run(2);
+    if (tapped) {
+      // The zoom buttons cover the rest of so small a surface
+      scene.pointing.press!(0, 0.5);
+      scene.pointing.end!();
+    }
+    await run(20);
+    zoomed.push(scene.dive.zoomed);
+    end();
+  }
+  expect(zoomed[1]).toBeGreaterThan(zoomed[0] * 1.3);
 });
 
 test('a dot on an edge holds the same world in both of its faces', () => {

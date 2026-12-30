@@ -28,7 +28,7 @@ const FINAL = 1.3;
 /** Height over the dots, in their radii, below which a ray picks them as balls. */
 const BALLS = 50;
 /** Seconds the camera and the pin take to a dot pressed among the balls. */
-const GLIDE = 0.45;
+const GLIDE = 0.4;
 /** How a world faces the camera that arrives: straight on, north up. */
 const FRONT = vec3d.create(0, 0, 1);
 const NORTH = vec3d.create(0, 1, 0);
@@ -75,9 +75,9 @@ const leaning = (height: number) =>
   (1 - smoothLog(LEAN.full, LEAN.from, height)) * smoothLog(LEAN.upright, LEAN.until, height / DOT);
 
 /** Where the pin stands on a world it has come to: high up, so that the world shows under it. */
-const PERCH = vec3d.normalize(vec3d.create(0.12, 0.74, 0.66));
+const PERCH = vec3d.normalize(vec3d.create(0.12, 0.68, 0.72));
 /** Heights over a world between which the pin hops from where it arrived to the next goal. */
-const HOP = { from: 1.5, to: 0.45 };
+const HOP = { from: 1.02, to: 0.42 };
 
 /** The angle between unit vectors. The arc cosine has none for two that round to the same. */
 const angleOf = (a: Vec, b: Vec) => Math.atan2(vec3d.length(vec3d.cross(a, b)), vec3d.dot(a, b));
@@ -135,6 +135,33 @@ const under = (eye: Vec, ray: Vec): Vec => {
   const depth = nearest * nearest - vec3d.dot(eye, eye) + 1;
   const distance = depth > 0 ? nearest - Math.sqrt(depth) : nearest;
   return vec3d.normalize(vec3d.addScaled(eye, ray, distance));
+};
+
+/** Where a camera stands, and its axes: from what it looks at to it, and up and right on screen. */
+export interface Place {
+  readonly eye: Vec;
+  readonly eyeward: Vec;
+  readonly upward: Vec;
+  readonly right: Vec;
+}
+
+/**
+ * The ray through a point of the view, `x` right and `y` up of its middle. The view is
+ * stereographic, which draws a sphere as a circle wherever it is. Near the middle `x` and `y` are
+ * tangents, as in a flat perspective.
+ */
+export const rayThrough = ({ eyeward, upward, right }: Place, x: number, y: number): Vec => {
+  const ray = vec3d.scale(eyeward, (x * x + y * y) / 4 - 1);
+  vec3d.addScaled(ray, right, x, ray);
+  vec3d.addScaled(ray, upward, y, ray);
+  return vec3d.normalize(ray, ray);
+};
+
+/** Where in the view a point is, the inverse of `rayThrough`. */
+export const viewed = ({ eye, eyeward, upward, right }: Place, point: Vec): [number, number] => {
+  const away = vec3d.sub(point, eye);
+  const depth = (vec3d.length(away) - vec3d.dot(away, eyeward)) / 2;
+  return [vec3d.dot(away, right) / depth, vec3d.dot(away, upward) / depth];
 };
 
 export interface DiveOptions {
@@ -244,6 +271,10 @@ export function createDive({ tour, start }: DiveOptions) {
     get zoomed() {
       return level.depth * DEPTH - height;
     },
+    /** How far the camera has come to a goal pressed late, from 0 to 1. */
+    get glided() {
+      return Math.min(glided, 1);
+    },
     /** Height over the goal in radii of its dot. */
     get over() {
       return Math.exp(height) / DOT;
@@ -257,14 +288,27 @@ export function createDive({ tour, start }: DiveOptions) {
 
     /**
      * Dives to the dot a ray meets on this world, or the nearest to it. Among the balls only a
-     * press chooses another, and none once its world fills the view.
+     * press chooses another. Once the goal's fills the view, the ray chooses a dot on that one.
+     * Returns the depth of the world it chose on.
      */
     aim(eye: Vec, ray: Vec, pressed: boolean) {
       const over = Math.exp(height) / DOT;
-      if (over <= (pressed ? FINAL : TURNING.from)) return;
+      if (over <= FINAL) {
+        const turn = (level.turn ??= turnNow());
+        const from = vec3d.scale(vec3d.sub(eye, level.goal.direction), 1 / DOT);
+        const inner = levelAt(level.depth + 1);
+        const goal = dotNear(under(turned(turn, from), turned(turn, ray)));
+        if (vec3d.distance(goal.direction, inner.goal.direction) > 1e-9) {
+          inner.goal = goal;
+          inner.turn = undefined;
+          levels.delete(inner.depth + 1);
+        }
+        return inner.depth;
+      }
+      if (!pressed && over <= TURNING.from) return level.depth;
       const direction = under(eye, ray);
       const goal = (over < BALLS && dotOnRay(direction, eye, ray, DOT)) || dotNear(direction);
-      if (vec3d.distance(goal.direction, level.goal.direction) < 1e-9) return;
+      if (vec3d.distance(goal.direction, level.goal.direction) < 1e-9) return level.depth;
       if (over <= TURNING.from) {
         left = goalNow();
         glided = 0;
@@ -272,6 +316,7 @@ export function createDive({ tour, start }: DiveOptions) {
       level.goal = goal;
       level.turn = undefined;
       levels.delete(level.depth + 1);
+      return level.depth;
     },
 
     /** Turns the world under the camera by angles right and up on the screen. */

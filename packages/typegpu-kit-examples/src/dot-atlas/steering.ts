@@ -45,13 +45,14 @@ export function createSteering(dive: Dive, options: SteeringOptions) {
   let thrown = [0, 0];
   let wait = 0;
   let going = 1;
-  let hurry = false;
+  /** The world a pressed dot is on, until the dive is past it. */
+  let hurry: number | undefined;
   let steered = false;
   let pending = 0;
 
   const aimAt = (x: number, y: number, pressed = false) => {
     const { eye, ray } = rayAt(x, y);
-    dive.aim(eye, ray, pressed);
+    return dive.aim(eye, ray, pressed);
   };
 
   const stroking = () => travel > STROKE.length || held > STROKE.hold;
@@ -73,16 +74,16 @@ export function createSteering(dive: Dive, options: SteeringOptions) {
         wait = REST.zoom;
         return;
       }
-      aimAt(x, y, true);
+      hurry = aimAt(x, y, true);
       pointer = undefined;
       thrown = [0, 0];
-      hurry = true;
       wait = 0;
     },
     drag(x, y, start) {
       if (start) {
         touched();
         travel = held = 0;
+        stroke = [0, 0];
       } else if (grip) {
         stroke[0] += x - grip[0];
         stroke[1] += y - grip[1];
@@ -90,19 +91,22 @@ export function createSteering(dive: Dive, options: SteeringOptions) {
       }
       grip = [x, y];
       pointer = undefined;
-      if (travel > STROKE.length) hurry = false;
+      if (travel > STROKE.length) {
+        hurry = undefined;
+        steered = true;
+      }
     },
     end() {
       grip = undefined;
       // A press may come before the end of its own stroke, or after
-      if (!hurry && stroking()) wait = Math.max(wait, REST.drag);
+      if (hurry === undefined && stroking()) wait = Math.max(wait, REST.drag);
       travel = held = 0;
     },
     zoom(by) {
       steered = true;
       pending -= Math.log(by);
       wait = REST.zoom;
-      hurry = false;
+      hurry = undefined;
     },
   };
 
@@ -137,20 +141,23 @@ export function createSteering(dive: Dive, options: SteeringOptions) {
 
       wait = gripped ? wait : Math.max(wait - dt, 0);
       const goal = gripped || wait > 0 ? 0 : 1;
-      going += (goal - going) * clock.ease(dt, goal ? REGAIN[hurry ? 'pressed' : 'idle'] : 12);
+      going +=
+        (goal - going) *
+        clock.ease(dt, goal ? REGAIN[hurry === undefined ? 'idle' : 'pressed'] : 12);
       if (goal && going > 0.995) going = 1;
 
       // The dot to dive to: the one under a pointer, or after a stroke the one in the middle
       still += dt;
-      if (hurry) still = ATTENTION;
+      if (hurry !== undefined) still = ATTENTION;
       else if (pointer && still < ATTENTION) aimAt(...pointer);
       else if (travel > STROKE.length || Math.hypot(...thrown) > 1e-3) aimAt(0.5, 0.5);
 
       const taken = pending * clock.ease(dt, TAKE_UP);
       pending -= taken;
-      const before = dive.level;
-      dive.zoom(taken + dive.step(dt, seconds) * going * (hurry ? HURRY : 1), dt, PULL);
-      if (dive.level !== before) hurry = false;
+      // Among the balls the camera first turns to the one pressed, or it would leave the view
+      const speed = hurry === undefined ? 1 : dive.glided ** 2 * HURRY;
+      dive.zoom(taken + dive.step(dt, seconds) * going * speed, dt, PULL);
+      if (hurry !== undefined && dive.level.depth > hurry) hurry = undefined;
     },
   };
 }

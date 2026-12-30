@@ -4,7 +4,7 @@ import { d, std } from 'typegpu';
 import { vec3d } from 'wgpu-matrix';
 import type { Settings } from '../settings.ts';
 import { createAudio } from './audio.ts';
-import { createDive, DEPTH, DOT, type Stop } from './dive.ts';
+import { createDive, DEPTH, DOT, rayThrough, viewed, type Stop } from './dive.ts';
 import type { Vec } from './geodesic.ts';
 import { createHud } from './hud.ts';
 import { createInk } from './ink.ts';
@@ -43,14 +43,19 @@ const ALONE = { from: 2.4, to: 1.05, size: 0.55 };
 /** How far the scale plate jumps at a new unit. */
 const POP = 0.16;
 
+/** Radius of the pin's shadow, in points. */
+const SHADOW = 7;
 /** Points the pin rises on its hop from one goal to the next. */
 const HOP = 70;
 /** Seconds a newly chosen dot takes to its size. */
 const CHOOSING = 0.18;
 /** Notes of a dive from one world to the next. */
 const STEPS = 11;
-/** It lands once the camera is this near its dot, in radii of the dot. Points it hovers before. */
-const LANDING = { over: 170, hover: 20 };
+/**
+ * Height over its dot, in radii of it, from which the address gives the dot, and at which the pin
+ * lands on what turns out to be a world. Before that it hovers so many points above.
+ */
+const LANDING = { near: 170, over: 10, hover: 15 };
 
 export interface SceneOptions {
   /** The map's font. */
@@ -114,11 +119,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   };
 
   const rayAt = (x: number, y: number) => {
-    const { eye, eyeward, upward, right } = dive.place();
+    const place = dive.place();
     const [across, down] = spread();
-    const ray = vec3d.addScaled(vec3d.negate(eyeward), right, (x * 2 - 1) * across);
-    vec3d.addScaled(ray, upward, (1 - y * 2) * down, ray);
-    return { eye, ray: vec3d.normalize(ray, ray) };
+    return { eye: place.eye, ray: rayThrough(place, (x * 2 - 1) * across, (1 - y * 2) * down) };
   };
 
   const steering = createSteering(dive, {
@@ -201,19 +204,16 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let step = Math.floor((dive.zoomed / DEPTH) * STEPS);
 
   const writeHud = (dt: number) => {
-    const { eye, eyeward, upward, right } = dive.place();
     const { level, over } = dive;
     const goal = level.goal.direction;
 
     const { tip, hop } = dive.pin();
-    const away = vec3d.sub(tip, eye);
-    const depth = -vec3d.dot(away, eyeward);
+    const [x, y] = viewed(dive.place(), tip);
     const focal = short() / (2 * VIEW);
-    const at = [vec3d.dot(away, right), vec3d.dot(away, upward)].map((x) => (x / depth) * focal);
 
     const settled = chosen >= 1;
-    const low = over < LANDING.over;
-    const down = low && settled;
+    const low = over < LANDING.near;
+    const down = over < LANDING.over && settled;
     if (down && !landed) sound.land();
     landed = down;
     lift.step(down ? 0 : LANDING.hover, dt);
@@ -244,13 +244,16 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       unit,
       growth,
       pop: pop.value,
-      pin: [at[0], at[1]],
+      pin: [x * focal, y * focal],
       lift: Math.max(lift.value, 0) + Math.sin(hop * Math.PI) * HOP,
+      // Gone before the dot under it shows what it is
+      shadow: SHADOW * std.smoothstep(LANDING.near / 2, LANDING.near, over),
       squash: Math.min(Math.max(-lift.value, 0) * 0.05, 0.3),
     });
   };
 
   return {
+    dive,
     settings,
     pointing: steering.pointing,
 

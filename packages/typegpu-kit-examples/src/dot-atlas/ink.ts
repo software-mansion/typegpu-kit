@@ -20,8 +20,8 @@ const MERGED = 0.835;
 const FINE = EDGE / 2 ** FINEST;
 /** Doublings of a small world's dots over which its light comes up from nothing. */
 const DAWN = d.vec2f(0.8, 1.9);
-/** Doublings by which the world dived to dawns before those around it. */
-const FIRST = 0.4;
+/** Doublings by which the world dived to dawns late, before those around it, and those do. */
+const FIRST = d.vec2f(-0.35, 0.65);
 /**
  * How far apart the three directions start to grow, out of the 3 dots each one gains. At 1 they
  * take turns, which draws bars, and at 0 all are small at once.
@@ -48,7 +48,7 @@ export const World = d.struct({
 });
 
 export const Look = d.struct({
-  /** A pixel's ray: `ahead + right × x + up × y`, for x and y from -1 to 1. */
+  /** Where the view looks. `right` and `up` reach its sides, in the tangents `rayThrough` takes. */
   ahead: d.vec3f,
   /** Radians per pixel. */
   pixel: d.f32,
@@ -277,7 +277,8 @@ export function createInk(root: TgpuRoot, terrain: Terrain) {
   const pixelOf = (corner: d.Infer<typeof passes.ScreenVertex>) => {
     'use gpu';
     const at = d.vec2f(corner.uv.x * 2 - 1, 1 - corner.uv.y * 2);
-    const ray = std.normalize(look.$.ahead + look.$.right * at.x + look.$.up * at.y);
+    const aside = look.$.right * at.x + look.$.up * at.y;
+    const ray = std.normalize(look.$.ahead * (1 - std.dot(aside, aside) / 4) + aside);
     const pixel = look.$.pixel;
     const outer = World(look.$.outer);
     const inner = World(look.$.inner);
@@ -313,13 +314,13 @@ export function createInk(root: TgpuRoot, terrain: Terrain) {
             ink: inner.ink,
           });
           const seen = meet(eye, other.gap, turned, pixel);
-          let late = d.f32(FIRST);
+          let first = d.f32(0);
           if (std.distance(mark.middle, look.$.goal) < DOT) {
-            late *= 1 - look.$.chosen;
+            first = look.$.chosen;
           } else if (std.distance(mark.middle, look.$.last) < DOT) {
-            late *= look.$.chosen;
+            first = 1 - look.$.chosen;
           }
-          const marks = dotAt(other, turned, seen, false, late);
+          const marks = dotAt(other, turned, seen, false, std.mix(FIRST.y, FIRST.x, first));
           dot = std.mix(dot, 1 - dot, marks.cover);
         }
         const ground = std.mix(outer.ink, dot, mark.cover);

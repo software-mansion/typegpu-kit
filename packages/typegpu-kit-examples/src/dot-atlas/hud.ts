@@ -32,7 +32,7 @@ const PIN_SIZE = d.vec2f(48, 68);
 const PIN_ROOM = 62;
 
 const [TITLE, PLACE, UNIT] = [0, 1, 2];
-const EM = [20, 14, 28];
+const EM = [20, 15, 28];
 const LENGTH = 40;
 
 const Hud = d.struct({
@@ -43,6 +43,8 @@ const Hud = d.struct({
   /** How high the pin is over the ground in points, and how squashed. */
   lift: d.f32,
   squash: d.f32,
+  /** Radius of its shadow on the ground, in points. */
+  shadow: d.f32,
   bar: d.f32,
   scale: d.f32,
   /** How much larger the scale plate is as it takes the next unit. */
@@ -99,6 +101,7 @@ export function createHud(
     pin: d.vec2f(),
     lift: 0,
     squash: 0,
+    shadow: 0,
     bar: BAR.from,
     scale: 1,
     pop: 0,
@@ -183,7 +186,7 @@ export function createHud(
       const scale = hud.$.scale;
       const p = local / scale + d.vec2f(0, PIN_SIZE.y / 2 - 10);
       // Its shadow stays on the ground, smaller the higher the pin
-      const shadow = std.length(p * d.vec2f(1, 2.4)) - 7 / (1 + hud.$.lift * 0.05);
+      const shadow = std.length(p * d.vec2f(1, 2.4)) - hud.$.shadow / (1 + hud.$.lift * 0.05);
       const squash = 1 - hud.$.squash;
       const body = (p - d.vec2f(0, hud.$.lift)) / d.vec2f(1 / squash, squash);
       const shape = sdPin(body);
@@ -260,6 +263,7 @@ export function createHud(
       readonly pin: readonly [x: number, y: number];
       readonly lift: number;
       readonly squash: number;
+      readonly shadow: number;
     }) {
       const short = Math.min(surface.width, surface.height) / surface.pixelRatio / DESIGN;
       state.scale = Math.min(Math.max(short, SCALE.least), SCALE.most);
@@ -275,6 +279,7 @@ export function createHud(
       state.pop = next.pop;
       state.lift = Math.min(next.lift, Math.max(room / state.scale - PIN_ROOM, 0));
       state.squash = next.squash;
+      state.shadow = next.shadow;
       hud.write(state);
     },
   };
