@@ -7,6 +7,7 @@ modules: [kit/clock]
 import Hidden from '../../../components/album/Hidden.astro';
 import Rules from '../../../components/site/Rules.astro';
 import Cadence from '../../../components/viz/Cadence.astro';
+import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 import FixedStep from '../../../components/viz/FixedStep.astro';
 
 A simulation stepped by frame time behaves differently at each display rate. With a **fixed step** it advances in steps of one length, and `clock.fixedStep` says how many to run this frame. A **cadence** says when rarer work is due, and easing and springs keep their pace at any rate.
@@ -46,6 +47,16 @@ pass.end();
 - **Changing the step** Setting `step`, say to fit steps into an adjustable beat, takes effect at the next advancing `update`. [Particles](/kit/particles/) and [machines](/kit/machines/) read it once, when created. With `steady: true`, a frame longer than both before it counts as the longer of those, so one slow frame adds no catch-up.
 
 </Rules>
+
+<Hidden card="curtain-call">
+  <ExampleFigure
+    example="curtain-call"
+    controls={['weight', 'draught', 'sound']}
+    values={{ sound: false }}
+    says="A velvet curtain is solved in steps of 1/120 of a second, two for each frame at 60 a second and four at 30, so it falls and swings alike at either rate and holds together under a hard pull."
+    caption="Pull the velvet as hard as you can, then let go. Each step has the same length, so the cloth stays whole and swings alike on a slow display and a fast one."
+  />
+</Hidden>
 
 ## A game loop
 

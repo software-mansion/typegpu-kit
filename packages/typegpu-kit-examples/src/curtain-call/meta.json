@@ -2,9 +2,11 @@
   "title": "Curtain call",
   "category": "simulations",
   "rarity": "legendary",
-  "description": "A video player whose video hangs behind a velvet theatre curtain.",
-  "line": "A video player behind a velvet curtain.",
+  "description": "A video player whose video is behind a velvet theatre curtain. Press play and cords haul the velvet up on a tiny stage, where a magician pulls a rabbit from a hat, or the other way round. Pause and it drops shut in his face, so he pokes his nose through the gap. The scrubber is tied to the hems and drags them along. Pull the velvet aside yourself and he will catch you peeking. Forty-three thousand threads are solved as cloth on the GPU, and rest on each other in folds down to the gold fringe.",
+  "line": "Press play and the curtain goes up. Pause and it drops in his face.",
   "order": 125,
-  "hint": "press play · drag the velvet, or the scrubber tied to it",
-  "poster": { "seconds": 3 }
+  "hint": "press play · pull the velvet aside to peek · drag the scrubber to haul the curtain",
+  "poster": {
+    "seconds": 3
+  }
 }

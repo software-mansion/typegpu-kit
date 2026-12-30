@@ -24,6 +24,7 @@ const ROWS: Readonly<Record<string, readonly [string, string, string]>> = {
   cloister: ['/kit/bindings/', 'Shared bindings', 'resources that modules share'],
   turntable: ['/kit/splats/', 'Gaussian splats', 'splats sorted on the GPU'],
   'splat-world': ['/kit/sorter/', 'Sorter', 'sorting keys and payloads on the GPU'],
+  'curtain-call': ['/kit/clock/#fixed-step', 'Clock', 'steps of one length'],
   dominoes: [
     '/tutorials/domino-run/#going-further-with-a-portrait',
     'Domino run',
