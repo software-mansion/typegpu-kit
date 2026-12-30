@@ -49,6 +49,10 @@ export const View = d.struct({
   open: d.f32,
   /** How far its mouth falls open, from 0 to 1. */
   awe: d.f32,
+  /** How far the light narrows to the last gap. */
+  spot: d.f32,
+  /** Flash of the bar at 100 %. */
+  flash: d.f32,
   gloss: d.f32,
   /** Turn and shake of the case. */
   tilt: d.f32,
@@ -140,7 +144,8 @@ export function createLook(root: TgpuRoot, packing: Packing) {
       // Each blinks in its own time
       const beat = std.fract(step.$.time * 0.24 + seed * 17);
       const blink = std.abs(std.min(beat / 0.035, 1) * 2 - 1);
-      const lid = std.max(std.min(view.$.open, blink), 0.08);
+      // Nobody blinks at a photo like that
+      const lid = std.max(std.min(view.$.open, std.max(blink, view.$.awe)), 0.08);
       // A shut eye is a line like the mouth
       const shut = std.smoothstep(0.35, 0.15, lid);
       const line = cover(sdRoundedBox2d(eye, d.vec2f(0.17, 0.022), 0.022), w) * shut;
@@ -243,6 +248,12 @@ export function createLook(root: TgpuRoot, packing: Packing) {
         color *= tone;
       }
     }
+    // The light narrows to the last gap, with a ring closing on it
+    const far = std.distance(point, step.$.last.xy);
+    const lit = 1 - std.smoothstep(0.2, 0.62, far) * 0.34 * view.$.spot * cover(wall, pixel);
+    const closing = 0.3 - std.fract(step.$.time * 1.6) * 0.17;
+    const halo = cover(std.abs(far - closing) - 0.008, pixel) * view.$.spot;
+    color = std.mix(color * lit, WHITE, halo * std.smoothstep(0.31, 0.2, closing) * 0.9);
     return color;
   };
 
@@ -269,7 +280,7 @@ export function createLook(root: TgpuRoot, packing: Packing) {
       const lean = std.clamp((at.y - bar.y) / bar.w, -0.95, 0.95);
       const lit = tube(fill, d.vec3f(0, lean, std.sqrt(1 - lean * lean)), 0.7);
       const cut = std.mix(WHITE, lit, std.smoothstep(0.4, 1.6, gap));
-      color = std.mix(color, cut, cover(track, 1));
+      color = std.mix(color, std.mix(cut, WHITE, view.$.flash * 0.8), cover(track, 1));
     }
 
     const button = view.$.button;

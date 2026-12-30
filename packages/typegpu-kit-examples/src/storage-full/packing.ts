@@ -193,7 +193,12 @@ export function createPacking(root: TgpuRoot) {
         item.goal = std.min(item.goal * (1 + dt * 0.12), std.max(item.goal, 0.34));
       item.size = std.clamp(item.size, 0.006, item.goal);
       item.pressure = std.mix(item.pressure, pressure, 0.2);
-      if (sdCase(item.position, step.$.bag) > 0.12) item.state = THROWN;
+      if (sdCase(item.position, step.$.bag) > 0.12) {
+        // Squeezed out over the wall. Packed velocities are per step, thrown ones per second
+        item.state = THROWN;
+        item.age = 0;
+        item.velocity /= dt;
+      }
     }
     moving.$[i] = Item(item);
   });
@@ -263,8 +268,10 @@ export function createPacking(root: TgpuRoot) {
         moving.$[i].state = THROWN;
         moving.$[i].age = 0;
         moving.$[i].spin = (randf.sample() - 0.5) * 14;
+        // The other Others clear the stage first
+        const haste = std.select(d.f32(1), d.f32(1.9), moving.$[i].kind === OTHER);
         moving.$[i].velocity =
-          from * d.vec2f(3.4, 2.6) * (0.7 + randf.sample()) + kick * 1.6 + d.vec2f(0, -1.1);
+          from * d.vec2f(3.4, 2.6) * (0.7 + randf.sample()) * haste + kick * 1.6 + d.vec2f(0, -1.1);
       }
       return;
     }
@@ -288,8 +295,8 @@ export function createPacking(root: TgpuRoot) {
           born.state = PACKED;
         } else if (order === 5) {
           born.kind = LIKE;
-          born.size = 0.15;
-          born.goal = 0.15;
+          born.size = 0.17;
+          born.goal = 0.2;
         }
         if (order !== 4) holding.$[0] = slot;
         moving.$[slot] = Item(born);
@@ -375,6 +382,8 @@ export function createPacking(root: TgpuRoot) {
     hand: hand.as('readonly'),
     tiles,
     counts: read,
+    /** The counts themselves, to wait for before the first frame. */
+    tally: counts,
 
     /** Lays the grids over a case of `half` size and a screen from `from` to `to`, in world units. */
     fit(half: d.v2f, from: d.v2f, to: d.v2f) {

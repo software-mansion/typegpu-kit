@@ -4,7 +4,7 @@ import { d } from 'typegpu';
 export type Scene = 'fill' | 'last' | 'full' | 'arrive' | 'press' | 'burst' | 'alone';
 
 /** Seconds of each scene but `fill` and `last`, which wait for the measured share. */
-const LENGTHS = { full: 0.6, arrive: 0.6, press: 1.05, burst: 1, alone: 1.7 } as const;
+const LENGTHS = { full: 0.6, arrive: 0.6, press: 1.05, burst: 1, alone: 2.3 } as const;
 const NEXT = {
   full: 'arrive',
   arrive: 'press',
@@ -61,10 +61,14 @@ export function createStory(options: { pace: () => number }) {
     over: 0,
     open: 1,
     hand: d.vec2f(0, -2),
-    status: '',
+    status: 'Adding 47 screenshots',
     sweep: SWEEP.none,
     last: LAST.radius,
     awe: 0,
+    /** How far the light narrows to the last gap, from 0 to 1. */
+    spot: 0,
+    /** The kick the number gets at 100 %, fading from 1. */
+    kick: 0,
     order: ORDER.none,
   };
 
@@ -73,6 +77,7 @@ export function createStory(options: { pace: () => number }) {
     at = 0;
     waiting = 0;
     hovering = next === 'last';
+    if (next === 'full') state.kick = 1;
     if (hovering) orders.push({ order: ORDER.heart, hand: d.vec2f(LAST.x, HIGH) });
     if (next === 'arrive') orders.push({ order: ORDER.bring, hand: d.vec2f(-0.55, -1.9) });
     if (next === 'press') orders.push({ order: ORDER.release });
@@ -134,7 +139,8 @@ export function createStory(options: { pace: () => number }) {
         state.last = LAST.radius;
         // The files swell shut the last slivers, slower as they close
         state.swell = REST.swell * Math.min(Math.max((at - 3.2) / 1.2, 0), 1) ** 1.6;
-        waiting = (at > 4.3 && share > SETTLED) || at > 9 ? waiting + dt : 0;
+        const settled = !holding && ((at > 4.3 && share > SETTLED) || at > 9);
+        waiting = settled ? waiting + dt : 0;
         if (waiting > 0.35) enter('last');
       } else if (scene === 'last') {
         if (at > HOVER) letGo();
@@ -182,6 +188,9 @@ export function createStory(options: { pace: () => number }) {
 
       const gasp = scene === 'arrive' || scene === 'press' || scene === 'burst' ? 1 : 0;
       state.awe += (gasp - state.awe) * Math.min(dt * 12, 1);
+      const narrow = waiting > 0 || (scene === 'last' && at < HOVER + 0.15) ? 1 : 0;
+      state.spot += (narrow - state.spot) * Math.min(dt * 9, 1);
+      state.kick *= Math.exp(-dt * 7);
       const blinking = scene === 'alone' ? (at * 1.5) % 1 : 1;
       state.open = Math.abs(Math.min(blinking / 0.07, 1) * 2 - 1);
 
@@ -193,7 +202,7 @@ export function createStory(options: { pace: () => number }) {
       else if (scene === 'arrive') state.status = 'Adding 1 more photo';
       else if (scene === 'press') state.status = 'It will fit';
       else if (scene === 'burst') state.status = 'It did not fit';
-      else state.status = 'Other cannot be deleted';
+      else state.status = '1 item left';
     },
 
     /** The next order for the simulation, taken once a step. */

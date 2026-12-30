@@ -11,6 +11,8 @@ import { createStory, LAST, SWEEP, type Scene } from './story.ts';
 const STEP = 1 / 60;
 /** Steps before the first frame, which opens on a case already filling. */
 const HEAD_START = 15;
+/** Seconds a thrown file is drawn for, a little over its life. */
+const FALL = 2.4;
 /** Room between the case and the screen's sides, as a share of its width. */
 const FILLED = 0.93;
 const INK = d.vec4f(0.07, 0.11, 0.22, 1);
@@ -35,9 +37,8 @@ const percent = (share: number) => {
 const place = (x: number, y: number, color: d.v4f) => ({ position: d.vec3f(x, y, 0), color });
 
 const headline = (scene: Scene, share: number) => {
-  if (scene === 'alone') return '1 item left: Other';
-  if (share > 0 && share < 0.4)
-    return scene === 'burst' ? 'Storage almost empty' : 'Storage available';
+  if (scene === 'alone') return 'Other cannot be deleted';
+  if (share < 0.25) return scene === 'burst' ? 'Storage almost empty' : 'Storage available';
   return share >= 1 ? 'Storage full' : 'Storage almost full';
 };
 
@@ -76,15 +77,21 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let pressed = 0;
   let heard = 0;
   let creaked = 0;
-  let started = false;
   /** Seconds left in which a thrown file may still fall. */
   let falling = 0;
   const sizes = { title: 1, share: 1, status: 1, free: 1 };
 
   const write = (label: number, value: string, em: number, align: 'left' | 'right' | 'center') => {
-    if (written[label] === value) return;
-    written[label] = value;
+    const key = `${value} ${em.toFixed(1)}`;
+    if (written[label] === key) return;
+    written[label] = key;
     words.write(label, value, { em, align, baseline: 'middle', tracking: -0.02 });
+  };
+
+  const measure = (counts: ArrayLike<number>) => {
+    const cells = Math.max(counts[0]!, 1);
+    share = counts[1]! / cells;
+    for (let k = 0; k < shares.length; k++) shares[k] = counts[2 + k]! / cells;
   };
 
   /** Lays the page out for the surface's size: words and bar above, the case filling the rest. */
@@ -108,7 +115,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     Object.assign(page, { width, height, ratio });
 
     sizes.title = ((tall ? 27 : 44) * u) / ratio;
-    sizes.share = ((tall ? 74 : 104) * u) / ratio;
+    sizes.share = ((tall ? 68 : 104) * u) / ratio;
     sizes.status = ((tall ? 15 : 20) * u) / ratio;
     sizes.free = ((tall ? 14 : 17) * u) / ratio;
     const pill = tall
@@ -123,6 +130,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       [FREE]: place(pill.x, pill.y, d.vec4f(1)),
     });
     written.length = 0;
+    // A new shape leaves files outside the case
+    falling = FALL;
     look.view.patch({
       size: d.vec2f(width, height),
       scale: page.scale,
@@ -157,6 +166,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       hovering = false;
     },
     press(x, y) {
+      falling = FALL;
       audio.wake();
       if (onButton(x, y)) {
         pressed = 1;
@@ -168,6 +178,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       if (Math.abs(point.x) < half.x && Math.abs(point.y) < half.y) story.add(point, share);
     },
     drag(x, y, start) {
+      falling = FALL;
       const point = worldAt(x, y);
       pointer = point;
       if (start) audio.wake();
@@ -189,6 +200,22 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     readouts: { 'filled (measured)': () => percent(share) },
   };
 
+  layout();
+  packing.step.patch({
+    bag: bag(),
+    dt: STEP,
+    last: d.vec3f(LAST.x, LAST.y, story.state.last),
+    gap: 0.08,
+    growth: 2,
+    births: story.state.births,
+  });
+  const opening = root.createCommandEncoder();
+  const packs = opening.beginComputePass();
+  for (let i = 0; i < HEAD_START; i++) packing.advance(packs);
+  packs.end();
+  opening.submit();
+  measure(await packing.tally.read());
+
   return {
     settings,
     pointing,
@@ -198,14 +225,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const { state } = story;
       const steps = sim.update(frame.dt);
       const counts = packing.counts.take();
-      if (counts && counts[0]! > 0) {
-        share = counts[1]! / counts[0]!;
-        for (let k = 0; k < shares.length; k++) shares[k] = counts[2 + k]! / counts[0]!;
-      }
+      if (counts) measure(counts);
 
-      const runs = started ? Math.min(steps, 2) : HEAD_START;
+      const runs = Math.min(steps, 2);
       const before = story.scene;
-      if (steps > 0) story.update(Math.min(steps, 2) * STEP, share);
+      if (runs > 0) story.update(runs * STEP, share);
       if (story.scene !== before) {
         if (story.scene === 'full' && before === 'last') audio.done();
         if (story.scene === 'burst') audio.burst();
@@ -224,9 +248,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
           time: sim.time,
           dt: STEP,
           last: d.vec3f(LAST.x, LAST.y, state.last),
-          gap: started ? state.gap : 0.08,
+          gap: state.gap,
           swell: state.swell,
-          growth: started ? values.pace : 2,
+          growth: values.pace,
           order: state.order,
           sweep: state.sweep,
           births: state.births,
@@ -238,10 +262,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         packing.tiles.list(compute);
         compute.end();
         packing.capture(frame);
-        started = true;
       }
 
-      falling = story.holding || state.sweep !== SWEEP.none ? 2.4 : falling - frame.dt;
+      falling = story.holding || state.sweep !== SWEEP.none ? FALL : falling - frame.dt;
       if (runs > 0) state.sweep = SWEEP.none;
       pressed *= Math.exp(-frame.dt * 7);
       const time = sim.time;
@@ -264,6 +287,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         gaze,
         open: state.open,
         awe: state.awe,
+        spot: state.spot,
+        flash: state.kick,
         gloss: values.gloss,
         tilt: Math.sin(time * 71) * 0.006 * shake,
         shake: d.vec2f(Math.sin(time * 83) * 0.012 * shake, Math.sin(time * 97) * 0.01 * shake),
@@ -276,7 +301,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         const past = state.over > 0.03;
         const number = past ? `${(100 + state.over * 13).toFixed(0)}%` : percent(shown);
         const tall = page.height > page.width * 1.1;
-        write(SHARE, share > 0 ? number : '', sizes.share, tall ? 'left' : 'right');
+        write(SHARE, number, sizes.share * (1 + state.kick * 0.22), tall ? 'left' : 'right');
       }
       write(STATUS, state.status, sizes.status, 'left');
       write(FREE, 'Free up space', sizes.free, 'center');
