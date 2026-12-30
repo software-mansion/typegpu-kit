@@ -15,7 +15,8 @@ const MIE = 3.996e-3;
 const MIE_LOSS = 1.11;
 const MIE_HEIGHT = 1.6;
 const MIE_G = 0.78;
-const OZONE = d.vec3f(0.65e-3, 1.881e-3, 0.085e-3);
+/** Ozone's absorption, twice the Earth's: a low sun crosses less air here, and dusk keeps its blue. */
+const OZONE = d.vec3f(1.3e-3, 3.762e-3, 0.17e-3);
 const OZONE_CENTER = 25;
 const OZONE_WIDTH = 15;
 /** Radians over which the sun sets, wider than its disc for the light bent around the horizon. */

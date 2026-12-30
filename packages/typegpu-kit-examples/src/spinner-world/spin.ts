@@ -1,6 +1,6 @@
 const TAU = Math.PI * 2;
 /** Radians the sun runs for a drag over half the picture's height, once the ring is a horizon. */
-const PULL = 2.2;
+const PULL = 1.5;
 /** The ring's size, in half pictures, past which a drag runs along the horizon. */
 const WIDE = 1.2;
 /** How fast a flick dies down, a second, and radians a second below which the planet rests. */

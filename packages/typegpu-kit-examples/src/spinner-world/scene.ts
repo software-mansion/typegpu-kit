@@ -26,6 +26,9 @@ const HDR = 'rgba16float';
 /** Kilometres from the bench within which it is drawn, and the phone's next page with it. */
 const PLACE_NEAR = 4;
 const PAGE_NEAR = 0.03;
+/** The sine of the sun's depth at which the eye is fully open, and the stops it opens. */
+const DARK = 0.2;
+const NIGHT_STOPS = 4.5;
 /** Saturation and contrast after the tone curve. */
 const LOOK = { saturation: 1.5, contrast: 1.2 };
 
@@ -33,6 +36,8 @@ export interface SceneOptions {
   /** The words' font. */
   readonly font: Baked;
 }
+
+const unit = (value: number) => Math.min(1, Math.max(0, value));
 
 const grade = (color: d.v3f) => {
   'use gpu';
@@ -50,7 +55,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     hdr: { format: HDR, sampled: true },
     page: { format: HDR, sampled: true, storage: true, mips: 7 },
   });
-  const values = { speed: 1, air: 1.7, haze: 1, clouds: 0.6, exposure: 0 };
+  const values = { speed: 1, air: 1.4, haze: 0.8, clouds: 0.6, exposure: 0 };
   const air = createAir(root, { rayleigh: values.air, haze: values.haze });
   const noise = createNoise(root);
   const font = text.font(root, options.font);
@@ -94,15 +99,23 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   /** Seconds the wheel still has to travel. */
   let travel = 0;
   let aspect = 0;
+  /** How far the eye has opened to the night, from 0 to 1. */
+  let open = 0;
   let way = chart(1);
 
-  const show = (view: ReturnType<typeof spinner>, pose: Pose, t: number, caption: number) => {
+  const show = (
+    view: ReturnType<typeof spinner>,
+    pose: Pose,
+    t: number,
+    caption: number,
+    adapted: number,
+  ) => {
     const sun = sunAt(turnAt(t) + spin.turned, pose.tilt);
     view.eye.write({
       position: d.vec3f(...pose.position),
       pixel: (2 * pose.half) / screen.height,
       right: d.vec3f(...pose.right),
-      exposure: pose.exposure * 2 ** values.exposure,
+      exposure: pose.exposure * 2 ** (values.exposure + adapted * NIGHT_STOPS),
       up: d.vec3f(...pose.up),
       stars: pose.stars,
       forward: d.vec3f(...pose.forward),
@@ -110,9 +123,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       sun: d.vec3f(...sun),
       airglow: pose.airglow,
       clouds: values.clouds,
+      weather: pose.weather,
       cities: pose.cities,
       time,
       page: pose.page,
+      tint: pose.tint,
+      night: adapted,
     });
     view.page.write({ size: pose.ring / RING, middle: pose.middle, light: 1, caption });
     view.words.say(spin.days < 1 ? 'Loading…' : `Loading… day ${spin.days.toLocaleString('en')}`);
@@ -161,7 +177,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       travel -= step;
       clock = wrap(clock + (spin.held ? 0 : frame.dt * values.speed) + step);
       const pose = way.poseAt(clock);
-      show(here, pose, clock, spin.shown * Math.min(1, Math.max(0, pose.ring * 1.6 - 1.2)));
+      // The eye opens as the sun goes under at the bench, as a camera's exposure does
+      const [, height] = sunAt(turnAt(clock) + spin.turned, pose.tilt);
+      const dark = pose.grounded * unit((0.01 - height) / DARK);
+      open += (dark - open) * (1 - Math.exp(-frame.dt * 4));
+      const caption = spin.shown * unit(pose.ring * 1.6 - 1.2) * unit(pose.km / 0.0012 - 1);
+      show(here, pose, clock, caption, open);
       final.settings.patch({ glowIntensity: pose.glow });
       near = pose.km < PLACE_NEAR;
 
@@ -174,7 +195,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       }
       if (pose.km < PAGE_NEAR) {
         const ahead = way.poseAt(clock - TURN);
-        show(next, ahead, clock - TURN, 0);
+        show(next, ahead, clock - TURN, 0, 0);
         shown.write({ span: d.vec2f(...way.span), rows: screen.height });
         nextPass.record(frame);
         const pass = frame.encoder.beginComputePass();

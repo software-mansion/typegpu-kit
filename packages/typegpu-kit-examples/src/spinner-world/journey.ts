@@ -7,7 +7,7 @@ type Key = readonly [at: number, value: number];
 export type Vector = readonly [x: number, y: number, z: number];
 
 /** Seconds from one spinner to the next. */
-export const TURN = 12.4;
+export const TURN = 11.8;
 
 /** Latitude of the bench below the ring's top. */
 const BENCH = 0.27;
@@ -30,7 +30,7 @@ export const RING = 0.2;
 const PACE = (Math.PI * 2) / 1.25;
 /** When the days begin to lengthen, how fast they do, and how the last one creeps, in seconds. */
 const SLOWS = 0.5;
-const SLOWING = 1.05;
+const SLOWING = 1.0;
 const CREEP = 0.035;
 /** Where the sun stands when the way in ends, in radians before noon. */
 const ARRIVES = -0.12;
@@ -67,30 +67,38 @@ const through = (keys: readonly Key[]) => {
 };
 
 /** How much of the way out to the planet's axis the eye still stands. */
-const axis = through([[0, 1], [0.9, 1], [1.6, 0.93], [2.6, 0.4], [3.8, 0.04], [4.8, 0]]);
+const axis = through([[0, 1], [1.2, 1], [2.6, 0.82], [3.8, 0.4], [5, 0.06], [5.8, 0]]);
 /** Full angle of the lens over its short side. */
 const lens = through([[0, Math.log(0.1)], [0.6, Math.log(0.105)], [3.6, Math.log(0.8)], [5, Math.log(0.86)]]);
 /** Where the eye stands around the phone. */
 const pitch = through([
-  [0, BENCH], [3.8, BENCH], [5.4, 0.22], [6.8, 0.23], [8, 0.17], [9, 0.12], [10, 0.13], [10.9, 0.3],
-  [11.8, PHONE.pitch],
+  [0, BENCH], [3.8, BENCH], [5.3, 0.22], [6.4, 0.23], [7.3, 0.17], [8.2, 0.13], [9.1, 0.13], [10.2, 0.3],
+  [11.1, PHONE.pitch],
 ]);
-const yaw = through([[7, 0], [9, 0.1], [10.2, 0.34], [11, 0.32], [11.9, PHONE.yaw]]);
-/** How far above the phone the eye looks. */
-const above = through([[3, 0], [4.4, 0.05], [7, 0.02], [8.4, 0.1], [9.6, 0.08], [11.2, 0]]);
+/** Where the planet's edge ahead stands in the picture, in half pictures above its middle. */
+const edge = through([
+  [0, RING], [0.6, RING * 1.09], [1.6, 0.41], [2.6, 0.5], [3.8, 0.42], [5.4, 0.3], [8.2, 0.3],
+]);
+/** How far the eye has turned from that edge to the phone. */
+const turned = through([[7.4, 0], [9.6, 1]]);
 /** Stops of exposure. */
 const stops = through([
-  [0, 7.4], [0.5, 7.2], [1.5, 4.6], [2.6, 3.4], [4.5, 3.2], [7, 3.6], [9, 3.9], [12, 3.9],
+  [0, 7.4], [0.5, 7.2], [1.5, 4.6], [2.6, 3.7], [3.6, 4.7], [4.4, 4.6], [5.2, 3.5], [7, 3.6], [8.4, 3.8],
 ]);
 /** How far the sun stands from the ring's axis: a wide angle darkens the spinner's tail. */
-const tilt = through([[0, 0.4], [0.8, 0.38], [2.6, 0.32], [6, 0.31], [9, 0.294]]);
+const tilt = through([[0, 0.36], [0.8, 0.36], [2.6, 0.3], [8.4, 0.292]]);
 /** Brightness of the sun's own disc, and how much of its light blooms in the lens. */
-const glare = through([[2.2, 0], [3.2, 1.5], [5, 2.5], [7, 16], [9, 40]]);
-const glow = through([[0.35, 0], [1.6, 0.1], [11.2, 0.1], [12, 0]]);
+const glare = through([[3, 0], [3.6, 2], [5, 2.5], [6.5, 12], [8.2, 30]]);
+const glow = through([[0.35, 0], [1.6, 0.1], [10.6, 0.1], [11.4, 0]]);
+const grounded = through([[4.6, 0], [6.5, 1]]);
 /** Night's own light: airglow, stars and cities. */
 const track = through([[0, 0.00032], [0.6, 0.00028], [1.8, 0.0008], [4, 0.0005], [6, 0.0001], [7, 0]]);
-const stars = through([[0.4, 0], [1.8, 0.2], [5, 0.3], [8, 0.05]]);
-const cities = through([[0.3, 0], [1.5, 0.35], [3, 0.6], [6, 0.4], [8, 0.1]]);
+const stars = through([[0.4, 0], [1.8, 0.2], [5, 0.3], [7, 0.05]]);
+const cities = through([[0.3, 0], [1.5, 0.35], [2.6, 0.6], [3.6, 0.35], [5, 0.35], [7, 0.1]]);
+/** How much weather there is: a page has none. */
+const weather = through([[0.4, 0], [1.6, 1]]);
+/** How much colour shows: a page is grey, its spinner too. */
+const tint = through([[0.25, 0], [1.3, 1]]);
 /** The page's grey behind the spinner. */
 const page = through([[0, 0.0065], [0.5, 0.005], [1.6, 0]]);
 
@@ -133,6 +141,11 @@ export const sunAt = (turned: number, from: number): Vector => {
 export function chart(aspect: number) {
   /** The lens over the picture's half height: a narrow picture sees more up and down. */
   const spread = (t: number) => Math.tan(Math.exp(lens(t)) / 2) * Math.max(1, aspect ** -0.55);
+  // A narrow picture swings less far round, which keeps the sun in it
+  const swing = 0.36 * Math.min(1, 0.2 + 0.6 * aspect);
+  const yaw = through([
+    [6.5, 0], [8.2, swing * 0.3], [9.3, swing], [10.3, swing], [11.2, PHONE.yaw],
+  ]);
   /** Kilometres from the phone where its screen just covers the picture. */
   const end = Math.min(PHONE.width / aspect, PHONE.height) / (2 * spread(TURN) * 1000) / 1.02;
   const size = (km: number) => RADIUS / km;
@@ -144,13 +157,13 @@ export function chart(aspect: number) {
         [1.6, 0.44 * spread(1.6)],
         [2.6, 0.95 * spread(2.6)],
         [3.8, 2.5 * spread(3.8)],
-        [5.4, size(130)],
-        [6.8, size(17)],
-        [8, size(1.5)],
-        [9, size(0.09)],
-        [10, size(0.0052)],
-        [11, size(0.00125)],
-        [11.8, size(end * 2.1)],
+        [5.3, size(130)],
+        [6.4, size(14)],
+        [7.3, size(1)],
+        [8.2, size(0.075)],
+        [9.1, size(0.0062)],
+        [10.2, size(0.00145)],
+        [11.1, size(end * 2.1)],
         [TURN - 0.35, size(end * 1.05)],
         [TURN, size(end)],
       ] satisfies Key[]
@@ -160,16 +173,24 @@ export function chart(aspect: number) {
   const poseAt = (t: number) => {
     const km = RADIUS / Math.exp(reach(t));
     const from = facing(pitch(t), yaw(t));
-    const out = axis(t);
+    // Off the axis, but never so far down that the planet is in the way
+    const down = RADIUS * axis(t);
+    const height = from[1] * km + (km * km * (1 - from[1] ** 2)) / (2 * RADIUS);
+    const drop = down / (1 + (down / (0.62 * height)) ** 4) ** 0.25;
     const position: Vector = [
       from[0] * km + PHONE.middle[0] / 1000,
-      from[1] * km + (BASE + PHONE.middle[1]) / 1000 - RADIUS * out,
+      from[1] * km + (BASE + PHONE.middle[1]) / 1000 - drop,
       from[2] * km + PHONE.middle[2] / 1000,
     ];
-    const forward = scaled(facing(pitch(t) - above(t), yaw(t)), -1);
+    const half = spread(t);
+    // The edge ahead stands an angle above the planet's middle, however far the eye is
+    const [dx, dy, dz] = [position[0], position[1] + RADIUS, position[2]];
+    const away = Math.max(Math.hypot(dx, dy, dz), RADIUS * (1 + 1e-9));
+    const limb = -Math.atan2(dy, Math.hypot(dx, dz)) + Math.asin(RADIUS / away);
+    const ahead = limb - Math.atan(edge(t) * half);
+    const forward = scaled(facing(-ahead + (pitch(t) + ahead) * turned(t), yaw(t)), -1);
     const right = unit(cross(forward, [0, 1, 0]));
     const up = cross(right, forward);
-    const half = spread(t);
     return {
       position,
       forward,
@@ -181,10 +202,14 @@ export function chart(aspect: number) {
       /** The ring's radius against the picture's half height. */
       ring: Math.exp(reach(t)) / half,
       exposure: 2 ** stops(t),
+      /** How much the light on the ground sets the exposure. */
+      grounded: grounded(t),
       airglow: track(t),
       stars: stars(t),
       cities: cities(t),
       page: page(t),
+      weather: weather(t),
+      tint: tint(t),
       tilt: tilt(t),
       glare: glare(t),
       glow: glow(t),

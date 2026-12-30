@@ -1,5 +1,5 @@
 import { randf } from '@typegpu/noise';
-import { passes, skies } from '@typegpu/kit';
+import { passes, skies, tone } from '@typegpu/kit';
 import { d, std, type TgpuUniform } from 'typegpu';
 import { heightOf, meet, RADIUS, upAt, Veil, type Atmosphere } from './air.ts';
 import type { Noise } from './land.ts';
@@ -23,10 +23,14 @@ export const Eye = d.struct({
   airglow: d.f32,
   /** How cloudy it is, how bright the cities are, and the seconds that move the sea. */
   clouds: d.f32,
+  weather: d.f32,
   cities: d.f32,
   time: d.f32,
-  /** The page's grey, which gives way to space. */
+  /** The page's grey, which gives way to space, and how much colour shows in it. */
   page: d.f32,
+  tint: d.f32,
+  /** How far the eye has opened to the night on the ground, from 0 to 1. */
+  night: d.f32,
 });
 
 /** Kilometres of cloud base. */
@@ -43,8 +47,8 @@ const GLOW_DEPTH = 17;
 const AIRGLOW = d.vec3f(0.78, 0.95, 0.9);
 const CITY = d.vec3f(1, 0.56, 0.2);
 /** Cosines of the sun's edge, as large as a sun at a small planet's sunrise should be. */
-const SUN_EDGE = Math.cos(0.0125);
-const SUN_RIM = Math.cos(0.0118);
+const SUN_EDGE = Math.cos(0.0165);
+const SUN_RIM = Math.cos(0.0155);
 
 /** The eye's ray through a picture point, x and y from -1 to 1 with y up. */
 export const rayOf = (eye: d.Infer<typeof Eye>, at: d.v2f) => {
@@ -85,10 +89,10 @@ export function createPlanet(
     const cell = map / wide;
     const id = std.floor(cell);
     randf.seed3(d.vec3f(id, seed));
-    const spot = d.vec2f(randf.sample(), randf.sample()) * 0.5 + 0.25;
+    const spot = d.vec2f(randf.sample(), randf.sample()) * 0.76 + 0.12;
     const bright = std.pow(randf.sample(), 5);
     const apart = std.length(std.fract(cell) - spot);
-    return std.smoothstep(0.24, 0.02, apart) * (0.06 + bright * 1.6);
+    return std.smoothstep(0.22, 0.02, apart) * (0.06 + bright * 1.6);
   };
 
   const cities = (map: d.v2f, wide: number) => {
@@ -112,12 +116,15 @@ export function createPlanet(
   /** Clouds over a map point, 0 to 1. */
   const cover = (map: d.v2f, wide: number) => {
     'use gpu';
-    const base = noise.level(map / WEATHER + d.vec2f(0.12, 0.4), std.log2(std.max(wide / WEATHER, 1e-9) * 1024));
+    const base = noise.level(map / WEATHER + d.vec2f(0.62, 0.17), std.log2(std.max(wide / WEATHER, 1e-9) * 1024));
     const bend = map + base.xy * 60;
     const mid = noise.level(bend / 170, std.log2(std.max(wide / 170, 1e-9) * 1024));
     const fine = noise.level(bend / 23, std.log2(std.max(wide / 23, 1e-9) * 1024));
-    const thick = base.y * 0.9 + mid.x * 0.55 + fine.z * 0.16 - 0.03;
-    return std.smoothstep(0.1, 0.52, thick + (eye.$.clouds - 0.5) * 0.8);
+    // Weather gathers around the islet, which the eye falls through
+    const gathers = 0.03 * std.exp(-std.dot(map - d.vec2f(0, 30), map - d.vec2f(0, 30)) / (60 * 60));
+    const thick = base.y * 0.55 + mid.x * 1.05 + fine.z * 0.34 - 0.1 + gathers;
+    const wisps = noise.level(bend / 6.1, std.log2(std.max(wide / 6.1, 1e-9) * 1024)).z * 0.2;
+    return std.smoothstep(0.08, 0.6, thick + wisps + (eye.$.clouds - 0.5) * 0.8) * eye.$.weather;
   };
 
   /** The cloud layer where a ray crosses it, lit from above or from under by a low sun. */
@@ -141,19 +148,26 @@ export function createPlanet(
     const mu = std.dot(up, sun);
     // The layer's own shade: what stands towards the sun
     const toward = std.normalize(d.vec3f(sun.x, 0, sun.z)).xz;
-    const before = cover(map + toward * 5, wide + 2);
-    const facing = std.saturate(0.5 + (thick - before) * 0.9);
+    const before = cover(map + toward * 3, wide + 1);
+    const beyond = cover(map + toward * 13, wide + 4);
+    const facing = std.saturate(0.62 + (thick - before) * 1.9 - beyond * 0.32);
     const ahead = std.saturate(std.dot(dir, sun));
     const silver = 0.1 + 0.5 * std.pow(ahead, 6) * (1 - thick * 0.6);
     const light =
       air.sunlight(CLOUD, mu) * ((0.2 + silver) * facing * (0.35 + std.sqrt(std.saturate(mu + 0.1)))) * 0.55 +
       air.ambient(CLOUD, mu) * 1.3;
     // Seen edge-on, a thin layer closes up; near the eye it lets the view through
-    const opacity = thick * std.saturate(0.94 - 0.2 * slant) * std.smoothstep(0, 14, at + lead);
+    const opacity = thick * std.saturate(0.94 - 0.2 * slant) * std.smoothstep(0, 3, at + lead);
     return Veil({ at, light, opacity });
   };
 
   /** Light leaving the sea or the land where a ray ends. */
+  /** The night sky over the sea, once the eye has opened to it. */
+  const dark = (rise: number) => {
+    'use gpu';
+    return std.mix(d.vec3f(0.035, 0.07, 0.13), d.vec3f(0.006, 0.013, 0.04), std.sqrt(std.saturate(rise))) * (eye.$.night / eye.$.exposure);
+  };
+
   const ground = (origin: d.v3f, dir: d.v3f, at: number, sun: d.v3f, away: number) => {
     'use gpu';
     const p = origin + dir * at;
@@ -183,7 +197,7 @@ export function createPlanet(
     const glint = std.exp(-spread) / (Math.PI * rough * std.pow(facet, 4) * 4 * std.max(slant, 0.06));
     const broken = std.mix(std.saturate(1 + near.x * 2.4 + swell.x * 2), 1, std.saturate(wide * 12));
     const sea =
-      sky.light * fresnel +
+      (sky.light + dark(std.dot(lifted, up))) * fresnel +
       direct * glint * std.min(fresnel, 0.6) * broken * 0.35 +
       around * d.vec3f(0.01, 0.03, 0.045);
 
@@ -236,10 +250,11 @@ export function createPlanet(
       const low = heightOf(origin + dir * std.clamp(middle - lead, ends.x, to));
       const shell = std.exp(-std.pow((low - GLOW_HEIGHT) / GLOW_DEPTH, 2));
       if (!solid) {
-        color += AIRGLOW * (shell * eye.$.airglow);
+        color += AIRGLOW * (shell * eye.$.airglow) + dark(std.dot(upAt(origin), dir));
       }
     }
-    return d.vec4f(color * eye.$.exposure + eye.$.page, 1);
+    const seen = std.mix(d.vec3f(tone.luminance(color)), color, eye.$.tint);
+    return d.vec4f(seen * eye.$.exposure + eye.$.page, 1);
   },
     label: 'planet',
   });
