@@ -33,7 +33,7 @@ const DAM = 0.34;
 const Controls = d.struct({
   /** The paddles in the toggles' lips: middle, half width, and how far each is shut. */
   paddles: d.arrayOf(d.vec4f, ROWS),
-  /** Where each puck stands, and its radius. */
+  /** Where each puck stands, its radius, and the half height of the board it slides across. */
   pucks: d.arrayOf(d.vec4f, PUCKS),
   /** How thirsty each row is, from 1 while it is fed. */
   thirst: d.arrayOf(d.vec4f, ROWS + 1),
@@ -104,7 +104,8 @@ export function createWater(root: TgpuRoot, stone: Stone) {
     for (let k = 0; k < PUCKS; k++) {
       const puck = controls.$.pucks[k]!;
       const away = std.distance(p, puck.xy) - puck.z;
-      dam = std.max(dam, std.smoothstep(0.03, 0, away));
+      const board = std.abs(p - puck.xy) - d.vec2f(0.05, puck.w);
+      dam = std.max(dam, std.smoothstep(0.03, 0, std.min(away, std.max(board.x, board.y))));
     }
     for (let k = 0; k < ROWS; k++) {
       const paddle = controls.$.paddles[k]!;

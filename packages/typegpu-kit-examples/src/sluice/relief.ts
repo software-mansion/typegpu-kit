@@ -7,8 +7,9 @@ import * as sdf from '@typegpu/sdf';
 import { d, std, tgpu, type TgpuRoot, type TgpuUniform } from 'typegpu';
 import type { Grain } from './grain.ts';
 import { FILM, type Growth } from './growth.ts';
-import { MOST, ROWS, type Plan } from './layout.ts';
+import { APPEARANCE, MOST, ROWS, type Plan } from './layout.ts';
 import { CORNER, outlineOf, type Stone } from './stone.ts';
+import { sunlit } from './sunlight.ts';
 
 const srgb = (r: number, g: number, b: number) => srgbToLinear(d.vec3f(r, g, b));
 
@@ -54,11 +55,13 @@ export interface ReliefOptions {
   readonly growth: Growth;
   readonly grain: Grain;
   readonly seconds: TgpuUniform<d.F32>;
+  /** From a meadow, 0, to an orchard, 1. */
+  readonly orchard: TgpuUniform<d.F32>;
   readonly fill: Inject;
 }
 
 export function createRelief(root: TgpuRoot, options: ReliefOptions) {
-  const { stone, growth, grain, seconds, fill } = options;
+  const { stone, growth, grain, seconds, orchard, fill } = options;
   const { page } = stone;
 
   const indices = root
@@ -111,6 +114,14 @@ export function createRelief(root: TgpuRoot, options: ReliefOptions) {
     return color * (0.78 + 0.44 * speck) * (1 - 0.45 * pore);
   };
 
+  /** The place just inside the slab's edge that is nearest to `p`. */
+  const lipOf = (p: d.v2f) => {
+    'use gpu';
+    const core = std.clamp(p, d.vec2f(CORNER), page.$.size - CORNER);
+    const out = p - core;
+    return core + out * (std.min(std.length(out), CORNER - 0.04) / std.max(std.length(out), 0.001));
+  };
+
   const wall = (vertex: d.InferGPU<typeof ReliefVertex>, facing: d.v3f, level: number) => {
     'use gpu';
     const p = vertex.world;
@@ -125,7 +136,7 @@ export function createRelief(root: TgpuRoot, options: ReliefOptions) {
     const dry = shading.shade(material, shading.pointAt(p, normal));
 
     // What spills over the edge runs down it
-    const lip = std.clamp(vertex.page, d.vec2f(0.035), page.$.size - 0.035);
+    const lip = lipOf(vertex.page);
     const spilt = growth.surface(lip).x + (rough.z + 0.2) * 0.012;
     const curtain = grain.at(d.vec2f(along.x * 0.8, p.y * 0.16 + seconds.$ * 0.9), level);
     const threads = grain.at(d.vec2f(along.x * 2.3, p.y * 0.3 + seconds.$ * 1.3), level).w;
@@ -143,6 +154,7 @@ export function createRelief(root: TgpuRoot, options: ReliefOptions) {
     mud: number,
     under: number,
     level: number,
+    share: number,
     focus: number,
   ) => {
     'use gpu';
@@ -161,8 +173,8 @@ export function createRelief(root: TgpuRoot, options: ReliefOptions) {
     color = color * std.mix(d.vec3f(1), d.vec3f(0.56, 0.48, 0.43), cut);
     color = std.mix(color, GLAZE * 0.92, marks.y * (1 - marks.x) * (1 - under * 0.5));
     // Ground that has been wet and is dry again cracks
-    const caked = std.saturate(mud - damp * 1.3) * (1 - tile) * (1 - cut);
-    const crack = std.smoothstep(0.075, 0.02, marks.w) * (0.3 + 0.6 * caked);
+    const caked = std.saturate(mud * 1.3 - damp * 1.3) * (1 - tile) * (1 - cut);
+    const crack = std.smoothstep(0.075, 0.02, marks.w) * (0.34 + 0.8 * caked);
     color = color * (1 - crack * (1 - damp) * (1 - tile) * (1 - cut * 0.8));
     color = color * std.mix(d.vec3f(1), d.vec3f(0.5, 0.46, 0.42), damp * damp * 0.9);
 
@@ -196,12 +208,26 @@ export function createRelief(root: TgpuRoot, options: ReliefOptions) {
     color = std.mix(color, std.mix(BRICK, GLAZE, cut), painted * 0.92);
     rough = std.mix(rough, 0.45, painted);
 
+    // The half of the segmented control that the stream runs through is filled with its glaze
+    const control = page.$.controls[APPEARANCE]!;
+    const middle = (control.x + control.y) / 2;
+    const orchardSide = std.smoothstep(middle - 0.05, middle + 0.05, q.x);
+    const chosen = std.mix(1 - orchard.$, orchard.$, orchardSide);
+    const within = std.max(
+      std.max(control.x - q.x, q.x - control.y),
+      std.abs(q.y - control.z) - control.w,
+    );
+    const segment = std.smoothstep(0.04, -0.12, within);
+    const letters = marks.y * (1 - marks.x);
+    const inlay = std.mix(color, GLAZES.$[APPEARANCE]!, 0.62 * chosen * cut);
+    const words = GLAZE * std.mix(d.f32(0.42), d.f32(1.12), chosen);
+    color = std.mix(color, std.mix(inlay, words, letters), segment);
+
     const normal = std.normalize(d.vec3f(-slope.x, 1, -slope.y));
     const material = materials.glossy(color, rough);
     material.occlusion = form.z * form.z;
     const point = shading.pointAt(world, normal);
-    const lit = shading.shade(material, point);
-    return lit * (1 + focus);
+    return sunlit(material, point, share) * (1 + focus);
   };
 
   /** Slopes of the ripples that ride the current: two copies of a pattern, each reset in turn. */
@@ -249,20 +275,15 @@ export function createRelief(root: TgpuRoot, options: ReliefOptions) {
     const line = 1 - std.saturate(std.abs(net.z + mesh.z) * 3.2);
     const caustic = line * line * line * std.smoothstep(0.01, 0.07, deep) * std.exp(-deep * 7);
 
-    let color = ground(q, world, state, drift, mud, wet, level, caustic * 1.3);
+    const share = shading.sunShare(shading.pointAt(world, std.mix(facing, normal, wet)));
+    let color = ground(q, world, state, drift, mud, wet, level, share, caustic * 1.3);
     if (wet > 0) {
       const marks = stone.marks(p, level);
       const sun = shading.settings().sunDirection;
-      const share = shading.sunShare(shading.pointAt(world, d.vec3f(0, 1, 0)));
       const path = deep * (1.15 + 1 / std.max(view.y, 0.35));
       // Raised letters stand clear of the water, and carved ones glow with it
       const raised = marks.y * (1 - marks.x);
-      const inRow = std.fract((p.y - page.$.header) / page.$.row) * page.$.row;
-      const clear = page.$.clear;
-      const word =
-        std.smoothstep(clear.y, clear.y - 1.4, p.x) *
-        std.smoothstep(clear.z - 0.1, clear.z + 0.05, inRow) *
-        std.smoothstep(clear.w, clear.w - 0.2, inRow);
+      const word = std.smoothstep(1.2, 0, stone.wordsAway(p));
       const through = std.exp(ABSORBS * -path * (1 - 0.85 * raised) * (1 + 3 * word * marks.z));
       const glow = std.mix(0.6 + 0.5 * share, 1.45, word * marks.z);
       let water = color * through + LAGOON * (1 - through) * glow;
@@ -274,10 +295,10 @@ export function createRelief(root: TgpuRoot, options: ReliefOptions) {
       water = std.mix(water, sky, std.min(mirror * 1.7, 0.85));
       // The sun on the capillary waves, which tilt far more than the surface does
       const half = std.normalize(sun + view);
-      const fine = grain.at(p * 1.35 - drift.xy * seconds.$ * 0.02 + waves.xy * 0.03, level * 0.5);
+      const fine = ripples(p * 1.7 + waves.xy * 0.03, drift.xy * 1.7, level * 0.6);
       const sway = std.sin(seconds.$ * 3.2 + fine.z * 17 + waves.z * 9) * 0.5 + 0.5;
-      const facet = std.normalize(normal + d.vec3f(fine.x, 0, fine.y) * (0.34 + 0.2 * sway));
-      const glint = std.saturate(std.dot(facet, half)) ** 260;
+      const facet = std.normalize(normal + d.vec3f(fine.x, 0, fine.y) * (0.3 + 0.18 * sway));
+      const glint = std.saturate(std.dot(facet, half)) ** 190;
       water +=
         d.vec3f(1, 0.93, 0.8) *
         ((glint * 9) / (1 + level)) *
@@ -288,8 +309,12 @@ export function createRelief(root: TgpuRoot, options: ReliefOptions) {
       const torn = grain.at((p - drift.xy * std.fract(seconds.$) * 0.25) * 1.3, level);
       const threads = grain.at(d.vec2f(p.x * 1.7, p.y * 0.35 - seconds.$ * 0.7), level).w - 0.5;
       const ragged = (waves.z + torn.w - 0.5) * 0.35 + threads * 0.9;
-      const white = std.smoothstep(0.38, 0.85, drift.z * 1.1 + ragged * (0.4 + 0.6 * drift.z));
-      water = std.mix(water, d.vec3f(0.95, 0.98, 1) * (0.5 + 0.7 * share), white * 0.88);
+      const froth = std.smoothstep(0.38, 0.85, drift.z * 1.1 + ragged * (0.4 + 0.6 * drift.z));
+      // Where it falls, clear sheets show between white threads
+      const steep = std.smoothstep(0.7, 1.8, std.length(state.zw));
+      const strand = grain.at(d.vec2f(p.x * 2.6, world.y * 0.5 + seconds.$ * 1.1), level).w;
+      const white = std.mix(froth, std.smoothstep(0.4, 0.72, strand) * 0.8 + 0.12, steep);
+      water = std.mix(water, d.vec3f(0.92, 0.98, 1) * (0.76 + 0.44 * share), white * 0.88);
 
       // The skin of the water climbs the shore and catches the light
       const rim = std.smoothstep(0.022, 0.007, state.x) * std.smoothstep(0.0, 0.004, state.x);
@@ -333,7 +358,7 @@ export function createRelief(root: TgpuRoot, options: ReliefOptions) {
         const normal = std.normalize(d.vec3f(weave.x * 0.05, 1, weave.y * 0.05));
         const away = sdf.sdRoundedBox2d(p.xz, page.$.size / 2, CORNER);
         // Water that ran off the page: a puddle's stain, and froth where it lands
-        const lip = std.clamp(p.xz + page.$.size / 2, d.vec2f(0.035), page.$.size - 0.035);
+        const lip = lipOf(p.xz + page.$.size / 2);
         const ragged = away + (weave.z * 0.3 + (weave.w - 0.5) * 0.2) * 0.6;
         const stain =
           std.smoothstep(0.75, 0.6, ragged) * std.smoothstep(0.55, 0.9, growth.mud(lip));

@@ -6,19 +6,13 @@ import type { Controls } from './controls.ts';
 import { AIRPLANE, APPEARANCE, REFRESH, ROWS, VOLUME, type Plan, type V2 } from './layout.ts';
 
 /**
- * The play, in seconds: the first gate opens, the volume sinks and comes back, the stream turns to
- * the orchard, and the dam breaks.
+ * The play, in seconds: the first gate opens, the garden grows and the dam breaks. Every second
+ * round, the volume sinks and comes back and the stream turns to the orchard before that.
  */
-const PLAY = {
-  open: 1.5,
-  quiet: [10.2, 11.2],
-  loud: [12.4, 13.2],
-  orchard: 14,
-  flood: 18.4,
-  end: 22.4,
-} as const;
+const PLAY = { open: 0.7, quiet: [9, 10], loud: [11.6, 12.4], orchard: 13.4 } as const;
+const FLOOD = { short: 10.2, long: 18.2, rests: 3.4 };
 /** The camera's part: it comes to the first gate, follows the water down and draws back. */
-const SHOT = { near: [0.35, 1.4], down: [2.3, 6.2], far: [3.6, 8] } as const;
+const SHOT = { near: [0.1, 0.75], down: [1.2, 4.4], far: [2.2, 5.4] } as const;
 /** Seconds without a touch before the play goes on. */
 const PATIENCE = 16;
 /** Longest it waits for the water to come down the page. */
@@ -27,6 +21,8 @@ const LATEST = 14;
 const POUR = { radius: 0.34, rate: 1.7 };
 const LOUD = 0.86;
 const QUIET = 0.12;
+/** How far the pointer moves on a control before it slides it, in page units. */
+const GRIP = 0.12;
 
 const ease = (time: number, [from, to]: readonly [number, number]) => {
   const x = Math.min(1, Math.max(0, (time - from) / (to - from)));
@@ -56,8 +52,15 @@ export function createDirector(controls: Controls, tapped: Tapped) {
   let idle = Infinity;
   /** Seconds the play has waited for the water. */
   let late = 0;
+  let arrived = false;
   let playing = true;
+  /** Whether this round shows the volume and the orchard too. */
+  let long = false;
   let held: number | undefined;
+  let grabbed: V2 = [0, 0];
+  let slid = false;
+  /** Whether the pointer went down on a control, which a tap works, and not on the stone. */
+  let pressing = false;
   /** How near the camera is, and the place it looks at. */
   const shot = { close: 0, at: [0, 0] as V2 };
 
@@ -99,37 +102,41 @@ export function createDirector(controls: Controls, tapped: Tapped) {
       touch();
       if (start) {
         const k = under(plan, at);
-        if (k === 'reset') flood(plan);
         held = typeof k === 'number' ? k : undefined;
+        pressing = k !== undefined;
+        grabbed = at;
+        slid = false;
       }
       if (held !== undefined) {
-        slide(plan, held, at);
-        return;
+        slid ||= Math.hypot(at[0] - grabbed[0], at[1] - grabbed[1]) > GRIP;
+        if (slid) slide(plan, held, at);
       }
+      if (pressing) return;
       pour.x = at[0];
       pour.y = at[1];
       pour.w = POUR.rate;
     },
     end(plan: Plan) {
       // A toggle let go halfway falls to its nearer side
-      if (held !== undefined) {
+      if (held !== undefined && slid) {
         if (held !== VOLUME) controls.set(held, controls.goals[held]! > 0.5 ? 1 : 0);
         tapped(controls.puck(plan, held), held);
       }
       held = undefined;
       pour.w = 0;
     },
-    /** Moves on. The play waits for the water, which `arrived` in the last row. */
-    update(dt: number, plan: Plan, arrived: boolean) {
+    /** Moves on. The play waits for the water, which stands `deep` in the last row. */
+    update(dt: number, plan: Plan, deep: number) {
       if (!playing) {
         shot.close -= shot.close * clock.ease(dt, 4);
         if (held === undefined && pour.w === 0) idle += dt;
         if (idle < PATIENCE) return;
         // A flood wipes what was left, unless one just did, and the play starts over
         playing = true;
-        late = 0;
-        time = controls.washed(PATIENCE + 1) ? 0 : PLAY.flood - 0.01;
+        long = false;
+        time = controls.washed(PATIENCE + 1) ? 0 : FLOOD.short - 0.01;
       }
+      arrived ||= deep > 0.05;
       const before = time;
       const waits = !arrived && controls.fed(AIRPLANE) && late < LATEST;
       if (time + dt < PLAY.quiet[0] || !waits) time += dt;
@@ -139,23 +146,27 @@ export function createDirector(controls: Controls, tapped: Tapped) {
       if (at(PLAY.open)) {
         controls.set(REFRESH, 1);
         tapped(plan.tracks[REFRESH]!.from, REFRESH);
+        arrived = false;
         late = 0;
       }
-      if (time > PLAY.quiet[0] && time < PLAY.quiet[1]) {
-        controls.set(VOLUME, LOUD + (QUIET - LOUD) * ease(time, PLAY.quiet));
+      if (long) {
+        if (time > PLAY.quiet[0] && time < PLAY.quiet[1]) {
+          controls.set(VOLUME, LOUD + (QUIET - LOUD) * ease(time, PLAY.quiet));
+        }
+        if (time > PLAY.loud[0] && time < PLAY.loud[1]) {
+          controls.set(VOLUME, QUIET + (LOUD - QUIET) * ease(time, PLAY.loud));
+        }
+        if (at(PLAY.orchard)) {
+          controls.set(APPEARANCE, 0);
+          tapped(plan.tracks[APPEARANCE]!.from, APPEARANCE);
+        }
       }
-      if (time > PLAY.loud[0] && time < PLAY.loud[1]) {
-        controls.set(VOLUME, QUIET + (LOUD - QUIET) * ease(time, PLAY.loud));
+      const breaks = long ? FLOOD.long : FLOOD.short;
+      if (at(breaks)) flood(plan);
+      if (time >= breaks + FLOOD.rests) {
+        time = 0;
+        long = !long;
       }
-      if (at(PLAY.orchard)) {
-        controls.set(APPEARANCE, 0);
-        tapped(
-          [plan.controls[APPEARANCE]!.y - plan.unit, plan.tracks[APPEARANCE]!.to[1]],
-          APPEARANCE,
-        );
-      }
-      if (at(PLAY.flood)) flood(plan);
-      if (time >= PLAY.end) time = 0;
 
       shot.close = ease(time, SHOT.near) * (1 - ease(time, SHOT.far));
       const [top, bottom] = [plan.tracks[REFRESH]!.from, plan.tracks[AIRPLANE]!.from];

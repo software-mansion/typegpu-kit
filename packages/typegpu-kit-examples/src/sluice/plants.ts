@@ -6,6 +6,7 @@ import { randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuUniform } from 'typegpu';
 import { FLOWERS, GRASS, Plant, TREES, type Garden } from './garden.ts';
 import type { Stone } from './stone.ts';
+import { sunlit } from './sunlight.ts';
 
 const TAU = Math.PI * 2;
 
@@ -127,8 +128,8 @@ export function drawPlants(
     'use gpu';
     const material = materials.matte(color);
     const point = shading.pointAt(vertex.world, std.normalize(vertex.normal));
-    const sun = shading.sunShare(point);
-    return d.vec4f(shading.shade(material, point) + color * (sun * through), 1);
+    const share = shading.sunShare(point);
+    return d.vec4f(sunlit(material, point, share) + color * (share * through), 1);
   };
 
   const grass = passes

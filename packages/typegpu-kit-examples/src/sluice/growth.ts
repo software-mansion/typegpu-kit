@@ -11,7 +11,7 @@ import { SUBSTEPS, TICK, type Water } from './water.ts';
 const FADE = 0.85;
 /** Damp, moss and mud lost in a second without water. */
 const DRYING = 0.2;
-const WILTING = 0.34;
+const WILTING = 0.6;
 const CAKING = 0.035;
 const MOSSING = 1.05;
 /** Shallowest water that counts as water, in page units. */
@@ -84,13 +84,7 @@ export function createGrowth(root: TgpuRoot, stone: Stone, water: Water) {
     const patchy = perlin2d.sample(p * 1.7 + 31) + 0.6 * perlin2d.sample(p * 5.3 + 3);
 
     // The title and the labels keep their stone
-    const inRow = std.fract((p.y - page.$.header) / page.$.row) * page.$.row;
-    const clear = page.$.clear;
-    const named =
-      std.step(clear.x, p.x) *
-      std.step(p.x, clear.y) *
-      std.smoothstep(clear.z - 0.1, clear.z, inRow) *
-      std.smoothstep(clear.w + 0.1, clear.w, inRow);
+    const named = std.smoothstep(0.1, 0, stone.wordsAway(p));
     const reach = 1 + 1.2 * named + 5 * std.step(p.y, page.$.header - 0.05);
 
     let near = d.f32();
@@ -123,7 +117,7 @@ export function createGrowth(root: TgpuRoot, stone: Stone, water: Water) {
     // Moss follows its neighbours, or starts from the water's edge
     const start = std.smoothstep(0.86, 0.97, damp);
     const drowned = std.smoothstep(0.02, 0.05, held);
-    const room = std.smoothstep(0.34, 0.75, damp + patchy * 0.24 - named * 0.5) * (1 - drowned);
+    const room = std.smoothstep(0.34, 0.75, damp + patchy * 0.24 - named) * (1 - drowned);
     const goal = std.min(room, std.max(start, mossy + 0.02));
     let moss = was.y;
     if (goal > moss) {
@@ -143,6 +137,10 @@ export function createGrowth(root: TgpuRoot, stone: Stone, water: Water) {
     const fall = std.smoothstep(0.018, 0.06, highest - lowest) * std.step(0.0008, held);
     const rush = std.smoothstep(2.6, 7, std.length(speed));
     foam = std.max(std.mix(foam, froth, 0.65) * 0.935 - 0.002, rush * std.max(fall, 0.12) * wet);
+
+    const pour = water.controls.$.pour;
+    const splash = std.smoothstep(pour.z, pour.z * 0.3, std.distance(p, pour.xy));
+    foam = std.max(foam, splash * std.step(0.001, pour.w));
 
     const mud = std.max(was.w - CAKING * TICK * pace.$.y, damp);
     next.$[i] = d.vec4f(std.saturate(damp), std.saturate(moss), std.saturate(foam), mud);
@@ -173,9 +171,10 @@ export function createGrowth(root: TgpuRoot, stone: Stone, water: Water) {
     // A dry cell on the shore takes its neighbour's level, so that the waterline falls between
     let level = bed.$[i] + depth.$[i];
     let slope = d.vec2f();
-    // Nothing shows of what a puck lifts as it slides under
-    const lifted = bed.$[i] > rock.$[i].x + 0.12;
-    if (depth.$[i] < FILM || lifted) {
+    if (bed.$[i] > rock.$[i].x + 0.12) {
+      // Nothing shows of what a puck lifts as it slides under
+      level = -1;
+    } else if (depth.$[i] < FILM) {
       level = -1;
       for (let k = 0; k < 8; k++) {
         level = std.max(level, levelNear(at + RING.$[k]!, d.f32(-1)));

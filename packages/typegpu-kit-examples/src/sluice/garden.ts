@@ -12,7 +12,7 @@ import { TICK, type Water } from './water.ts';
 export const GRASS = 15_000;
 export const FLOWERS = 1100;
 /** Trees of the rows above the orchard, and of the rows it blossoms in. */
-const WILD = 14;
+const WILD = 9;
 const ORCHARD = 26;
 export const TREES = WILD + ORCHARD;
 const ALL = GRASS + FLOWERS + TREES;
@@ -71,15 +71,13 @@ export function createGarden(root: TgpuRoot, stone: Stone, water: Water, growth:
     if (tall > 0 && std.distance(p, page.$.stand) < 0.75 * page.$.unit + tall * 0.2) {
       return false;
     }
-    const inRow = p.y - page.$.header - std.floor((p.y - page.$.header) / page.$.row) * page.$.row;
-    const clear = page.$.clear;
-    const named =
-      p.y < page.$.header ||
-      (p.x > clear.x &&
-        p.x < clear.y &&
-        inRow > clear.z - tall * 0.1 &&
-        inRow < clear.w + tall * 0.7);
-    return !(named && randf.sample() > 0.12 * (1 - tall));
+    // The words stay clear, also of what stands below them and rises in front
+    const rises = d.vec2f(0, 0.06 + tall * 0.42);
+    const away = std.min(
+      stone.wordsAway(p),
+      std.min(stone.wordsAway(p - rises), stone.wordsAway(p - rises * 2)),
+    );
+    return away > 0.05 + tall * 0.3;
   };
 
   const sow = tgpu.computeFn({

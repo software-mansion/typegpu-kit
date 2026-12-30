@@ -1,10 +1,10 @@
 // The slab: a page carved into one block of sandstone. A bake turns the plan and the written
 // labels into heights, slopes, occlusion and masks, and into the bed the water runs over
 
-import { passes, targets, text, type Font } from '@typegpu/kit';
+import { mipmaps, passes, targets, text, type Font } from '@typegpu/kit';
 import { randf, perlin2d } from '@typegpu/noise';
 import * as sdf from '@typegpu/sdf';
-import { d, std, tgpu, type TgpuRoot } from 'typegpu';
+import { d, std, tgpu, type TgpuCommandEncoder, type TgpuRoot } from 'typegpu';
 import {
   Channel,
   CHANNELS,
@@ -28,8 +28,8 @@ const WALL = 3.5;
 /** Rounding of the slab's corners. */
 export const CORNER = 0.42;
 /** Depth of the title's letters and of the labels'. */
-const DEEP = 0.21;
-const SHALLOW = 0.205;
+const DEEP = 0.22;
+const SHALLOW = 0.225;
 const LETTERS = 32;
 
 export const gridKernel = tgpu.computeFn({
@@ -98,10 +98,10 @@ export function createStone(root: TgpuRoot, font: Font) {
   const FULL = [SHEET.width, SHEET.height] as const;
   const formed = root
     .createTexture({ size: FULL, format: 'rgba16float', mipLevelCount: 4 })
-    .$usage('storage', 'sampled', 'render');
+    .$usage('storage', 'sampled');
   const marked = root
     .createTexture({ size: FULL, format: 'rgba8unorm', mipLevelCount: 4 })
-    .$usage('storage', 'sampled', 'render');
+    .$usage('storage', 'sampled');
   /** Slopes in x and y, the share of sky seen, and the height. */
   const form = {
     writing: formed.createView(d.textureStorage2d('rgba16float'), { mipLevelCount: 1 }),
@@ -112,6 +112,9 @@ export function createStone(root: TgpuRoot, font: Font) {
     writing: marked.createView(d.textureStorage2d('rgba8unorm'), { mipLevelCount: 1 }),
     reading: marked.createView(d.texture2d(d.f32)),
   };
+  const levels = [formed, marked].map((output) =>
+    mipmaps.create(root, { output }, { combine: mipmaps.mean }),
+  );
   const smooth = root.createSampler({
     magFilter: 'linear',
     minFilter: 'linear',
@@ -141,6 +144,14 @@ export function createStone(root: TgpuRoot, font: Font) {
   const rowAt = (y: number) => {
     'use gpu';
     return std.clamp(std.floor((y - page.$.header) / page.$.row), 0, ROWS - 1);
+  };
+
+  /** Distance to the box of the nearest words in the row of `p`, or of the title. */
+  const wordsAway = (p: d.v2f) => {
+    'use gpu';
+    const row = d.i32(std.floor((p.y - page.$.header) / page.$.row));
+    const box = page.$.words[std.clamp(row + 1, 0, ROWS)]!;
+    return std.max(std.max(box.x - p.x, p.x - box.y), std.max(box.z - p.y, p.y - box.w));
   };
 
   /** Place across the icon tile of the row under `p`, from -1 to 1. */
@@ -208,7 +219,7 @@ export function createStone(root: TgpuRoot, font: Font) {
     const depth = std.mix(letters, 0.035, std.saturate(trough.y / 0.05));
     // The title's descender stops short of the first lip
     const kept = std.smoothstep(0.03, 0.09, std.abs(p.y - page.$.header));
-    const cut = std.max(channelAt(p, d.f32(0)), trough.x) * (1 - letter.y * 1.12);
+    const cut = std.max(channelAt(p, d.f32(0)), trough.x) * (1 - letter.y * 0.85);
     const rim = 0.038 * trough.z * std.smoothstep(0.06, 0, cut);
     return std.max(cut, letter.x * kept * depth) - trough.y - rim;
   };
@@ -331,10 +342,11 @@ export function createStone(root: TgpuRoot, font: Font) {
     rock,
     noise,
     rowAt,
+    wordsAway,
     form: sampleForm,
     marks: sampleMarks,
-    /** Carves `plan`, in submits of its own. */
-    carve(plan: Plan) {
+    /** Records the passes that carve `plan`, once for each. */
+    record(encoder: TgpuCommandEncoder, plan: Plan) {
       page.write(plan.page);
       channels.patch(Object.fromEntries(plan.channels.map((channel, i) => [i, channel])));
       troughs.patch(Object.fromEntries(plan.troughs.map((trough, i) => [i, trough])));
@@ -353,7 +365,6 @@ export function createStone(root: TgpuRoot, font: Font) {
         });
       });
 
-      const encoder = root.createCommandEncoder();
       writing.record(encoder);
       const pass = encoder.beginComputePass();
       kernels.forEach((kernel, i) => {
@@ -365,9 +376,7 @@ export function createStone(root: TgpuRoot, font: Font) {
           );
       });
       pass.end();
-      encoder.submit();
-      formed.generateMipmaps();
-      marked.generateMipmaps();
+      for (const sheet of levels) sheet.record(encoder);
     },
   };
 }

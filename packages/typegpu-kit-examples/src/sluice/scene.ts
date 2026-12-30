@@ -25,7 +25,16 @@ import { createGarden } from './garden.ts';
 import { createGauges, POND } from './gauges.ts';
 import { createGrain } from './grain.ts';
 import { createGrowth } from './growth.ts';
-import { BASE, DROP, plan as planPage, ROWS, terraceOf, TOP, type Plan } from './layout.ts';
+import {
+  APPEARANCE,
+  BASE,
+  DROP,
+  plan as planPage,
+  ROWS,
+  terraceOf,
+  TOP,
+  type Plan,
+} from './layout.ts';
 import { drawPlants } from './plants.ts';
 import { createProps } from './props.ts';
 import { createRelief } from './relief.ts';
@@ -37,8 +46,8 @@ const SUN = [-0.62, 0.66, -0.42] as const;
 const LENS = { fov: 0.36, pitch: 1.0 };
 /** Room left around the slab, as a share of the picture. */
 const MARGIN = 0.955;
-/** How far the camera comes in on the gate it looks at, and turns to it. */
-const CLOSE = { in: 0.42, turn: 0.72 };
+/** How far the camera comes in on the row it looks at, and turns to it. */
+const CLOSE = { in: 0.17, down: 0.55 };
 /** Change of shape that lays the page out again, and the seconds it has to last. */
 const RESHAPE = 0.06;
 const SETTLED = 0.25;
@@ -73,7 +82,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     distanceRange: [8, 60],
   });
   const light = lighting.create(root, {
-    shadow: { extent: 20, size: 4096, reach: 20, filter: 9 },
+    shadow: { extent: 23, size: 4096, reach: 20, filter: 9 },
     shading: { sunShadow: shading.softSun(0.035) },
     settings: {
       sunDirection: [...SUN],
@@ -90,8 +99,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const grain = createGrain(root);
   const water = createWater(root, stone);
   const growth = createGrowth(root, stone, water);
-  const relief = createRelief(root, { stone, growth, grain, seconds, fill });
   const garden = createGarden(root, stone, water, growth);
+  const { orchard } = garden;
+  const relief = createRelief(root, { stone, growth, grain, seconds, orchard, fill });
   const plants = drawPlants(stone, garden, seconds, fill);
   const props = createProps(root);
   const gauges = createGauges(root, stone, water);
@@ -127,7 +137,6 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     settings: { glowIntensity: 0.1, vignette: 0.22 },
   });
   await root.compile();
-  grain.bake();
 
   let page: Plan;
   let framed = 0;
@@ -145,7 +154,6 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     if (Math.abs(aspect / shaped - 1) > RESHAPE && (shaped === 0 || settled > SETTLED)) {
       shaped = aspect;
       page = planPage(aspect, font);
-      stone.carve(page);
       water.fit(...page.grid);
       relief.fit(page);
       bare = true;
@@ -184,13 +192,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   /** Points the camera at the whole slab, or nearer to where the director looks. */
   const look = () => {
     const { close, at } = director.shot;
-    const near = [at[0] - page.width / 2, BASE + DROP * 2, at[1] - page.height / 2] as const;
+    const near = [BASE + DROP * 2, at[1] - page.height / 2] as const;
     const [x, y, z] = whole.target;
-    const share = close * CLOSE.turn;
     view.goal.target = [
-      x + (near[0] - x) * share,
-      y + (near[1] - y) * share,
-      z + (near[2] - z) * share,
+      x,
+      y + (near[0] - y) * close * CLOSE.down,
+      z + (near[1] - z) * close * CLOSE.down,
     ];
     view.goal.distance = whole.distance * (1 - close * CLOSE.in);
     view.goal.yaw = values.sway ? Math.sin(sim.time * 0.31) * 0.045 : 0;
@@ -249,10 +256,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       screen.fit();
       fit(frame.dt);
       const steps = sim.update(frame.dt);
-      director.update(frame.dt, page, gauges.at(POND) > 0.05);
-      controls.update(frame.dt);
+      const dt = steps * TICK;
+      director.update(dt, page, gauges.at(POND));
+      controls.update(dt);
       seconds.write(sim.time);
-      garden.orchard.write(controls.orchard);
+      orchard.write(controls.orchard);
 
       for (let k = -1; k < ROWS; k++) thirst[k + 1]!.x = controls.thirst(k) * values.drought;
       for (let k = 0; k < ROWS; k++) {
@@ -261,6 +269,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         puck.x = x;
         puck.y = y;
         puck.z = page.tracks[k]!.radius;
+        puck.w = k === APPEARANCE ? 0.42 * page.unit : 0;
         const paddle = page.paddles[k];
         if (paddle) paddles[k] = d.vec4f(...paddle.at, paddle.half, controls.shut(k));
       }
@@ -276,6 +285,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         d.vec2f(values.growth, controls.drying ? 9 : controls.flooding ? 6 : values.drought),
       );
 
+      if (bare) {
+        grain.record(frame.encoder);
+        stone.record(frame.encoder, page);
+      }
       const compute = frame.encoder.beginComputePass();
       if (bare) {
         water.clear(compute);
@@ -295,7 +308,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       let running = 0;
       for (let k = 0; k < ROWS; k++) running += Math.min(1, gauges.at(k) / 0.12) / ROWS;
       audio.follow(running, controls.flooding, values.sound);
-      props.update(frame.dt, page, controls, gauges, sim.time);
+      props.update(dt, page, controls, gauges, sim.time);
       look();
       view.update(frame.dt);
       light.shadow!.record(frame);

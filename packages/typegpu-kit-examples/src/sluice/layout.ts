@@ -44,9 +44,9 @@ export const Trough = d.struct({ center: d.vec2f, half: d.vec2f, radius: d.f32, 
 export const CHANNELS = 80;
 /** Depths of the stream's bed, of its lips, of the channels to the words and of the pipes. */
 const CHUTE = 0.22;
-const LIP = 0.15;
-const THIN = 0.24;
-const PIPE = 0.26;
+const LIP = 0.165;
+const THIN = 0.25;
+const PIPE = 0.27;
 export const TROUGHS = 12;
 
 /** Height of the terrace of row `k`, at its middle. */
@@ -67,8 +67,8 @@ export const Page = d.struct({
   unit: d.f32,
   channels: d.u32,
   troughs: d.u32,
-  /** The label area kept clear of tall plants: left, right, top and bottom within a row. */
-  clear: d.vec4f,
+  /** The title's box, then each label's: left, right, top and bottom. */
+  words: d.arrayOf(d.vec4f, ROWS + 1),
   /** Middle and half size of the button in the header. */
   plaque: d.vec4f,
   /** Where the stream comes over each row's lip. */
@@ -157,6 +157,7 @@ export function plan(aspect: number, font: Font) {
       pipe(0.045 * size, [at, y - 0.3 * size], [at, y - 0.68 * size]);
     }
     pipe(0.13 * size, [x + 0.1 * size, y - 0.1 * size], [x + set.width + thin, y - 0.1 * size]);
+    boxes.push(d.vec4f(x, x + set.width, y - 0.76 * size, y + 0.23 * size));
     return x + set.width;
   };
 
@@ -174,6 +175,7 @@ export function plan(aspect: number, font: Font) {
   const topOf = (k: number) => header + k * row;
   const tracks: Track[] = [];
   const controls: d.v4f[] = [];
+  const boxes: d.v4f[] = [];
   const paddles: Paddle[] = [];
 
   // The title is the reservoir
@@ -218,12 +220,13 @@ export function plan(aspect: number, font: Font) {
     /** Where the stream runs into the word. */
     const end: V2 = [carve(LABELS[k]!, words, base, em) + thin * 0.75, base - 0.1 * em];
     // From the row above, over the lip and into the control
-    if (k > 0) dig(sill, k === APPEARANCE ? 0.2 : LIP, [x, top - 0.2], [x, top + 0.05]);
-    if (k > 0) dig(sill, CHUTE, [x, top + 0.05 + sill], [x, y]);
+    if (k > 0) dig(sill, k === APPEARANCE ? 0.215 : LIP, [x, top - 0.2], [x, top + 0.05]);
+    if (k > 0)
+      dig(sill, CHUTE, [x, top + 0.05 + sill], [x, k === VOLUME ? y + 0.2 * unit - sill : y]);
 
     if (k === VOLUME) {
       // A weir: the trough stands higher than the gutter its notches fall into
-      const gutter = y + 0.54 * unit;
+      const gutter = y + mix(0.64, 0.54, wide) * unit;
       const radius = 0.21 * unit;
       const [from, to] = [slide.left + radius, slide.right - radius];
       troughs.push({
@@ -236,9 +239,9 @@ export function plan(aspect: number, font: Font) {
         const at = mix(from + 0.42 * unit, to - 0.32 * unit, n / (NOTCHES - 1));
         dig(0.085 * unit, 0.15, [at, y], [at, gutter - 0.1]);
       }
-      dig(0.19 * stream, 0.29, [slide.right - 0.2, gutter], [slide.left, gutter]);
-      dig(thin, 0.29, [slide.left, gutter], end);
-      dig(sill, 0.2, [next, gutter], [next, top + row]);
+      dig(0.19 * stream, 0.28, [slide.right - 0.2, gutter], [slide.left, gutter]);
+      dig(thin, 0.28, [slide.left, gutter], end);
+      dig(sill, 0.215, [next, gutter], [next, top + row]);
       tracks.push({ from: [from, y], to: [to, y], radius: 0.29 * unit });
       controls.push(d.vec4f(slide.left, slide.right, y + 0.2 * unit, 0.5 * unit));
     } else if (k === APPEARANCE) {
@@ -255,7 +258,7 @@ export function plan(aspect: number, font: Font) {
           text: SIDES[side < 0 ? 0 : 1],
           x: x + side * (segment.half + gap) * 0.54,
           y: y + 0.15 * unit,
-          em: mix(0.25, 0.42, wide),
+          em: mix(0.27, 0.46, wide),
           align: 'center',
           raised: true,
         });
@@ -315,15 +318,17 @@ export function plan(aspect: number, font: Font) {
   dig(sill, 0.095, [pond.x + 0.1, pond.y + 0.1], [pond.x + 0.1, height + 0.4]);
   kerb(pond.x + 0.1 + sill + 0.12, right + toggle.half, height - 0.1, 0.06);
 
-  const widest = words + 9.4 * em;
   /** Where the plane is parked: right of its label, or on a phone on the last lip. */
   const stand: V2 = [
     mix(width * 0.3, words + 8.6 * em, wide),
     topOf(AIRPLANE) + mix(row * 0.82, middle, wide),
   ];
-  /** Where the pond is measured, and where the frog waits for it to fill. */
+  /** Where the pond is measured, and where the frog waits for it, by its plane. */
   const pad: V2 = [pond.x + 0.72 * unit, pond.y - 0.02];
-  const wait: V2 = [pond.x - mix(-1.9, 1.75, wide) * unit, height - 0.24];
+  const wait: V2 = [
+    mix(stand[0] - 0.95, pond.x - 1.75 * unit, wide),
+    height - mix(0.55, 0.24, wide),
+  ];
   /** Columns and rows of cells. */
   const cells = Math.sqrt(CELLS / (width * height));
   const grid = [Math.ceil(width * cells), Math.ceil(height * cells)] as const;
@@ -337,7 +342,7 @@ export function plan(aspect: number, font: Font) {
     unit,
     channels: channels.length,
     troughs: troughs.length,
-    clear: d.vec4f(left - 0.1, widest, middle - 0.5 * em, middle + 0.62 * em),
+    words: boxes,
     plaque: d.vec4f(plaque.x, plaque.y, ...plaque.half),
     lips: [...drops.map((x, k) => d.vec4f(x, topOf(k), 0, 0)), d.vec4f(...pad, 0, 0)],
     controls,

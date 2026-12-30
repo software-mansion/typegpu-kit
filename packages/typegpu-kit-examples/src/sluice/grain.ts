@@ -1,5 +1,6 @@
 import { perlin2d, randf } from '@typegpu/noise';
-import { d, std, type TgpuRoot } from 'typegpu';
+import { mipmaps } from '@typegpu/kit';
+import { d, std, type TgpuCommandEncoder, type TgpuRoot } from 'typegpu';
 import { gridKernel } from './stone.ts';
 
 const SIZE = 512;
@@ -13,7 +14,7 @@ const CELLS = 16;
 export function createGrain(root: TgpuRoot) {
   const texture = root
     .createTexture({ size: [SIZE, SIZE], format: 'rgba16float', mipLevelCount: 8 })
-    .$usage('storage', 'sampled', 'render');
+    .$usage('storage', 'sampled');
   const writing = texture.createView(d.textureStorage2d('rgba16float'), { mipLevelCount: 1 });
   const reading = texture.createView(d.texture2d(d.f32));
   const wrap = root.createSampler({
@@ -45,16 +46,18 @@ export function createGrain(root: TgpuRoot) {
   const noise = perlin2d.staticCache({ root, size: d.vec2u(CELLS, CELLS) });
   const kernel = root.pipe(noise.inject()).createComputePipeline({ compute: bake });
 
+  const levels = mipmaps.create(root, { output: texture }, { combine: mipmaps.mean });
+
   return {
     /** Slopes, height and grain at `uv` in tiles. Take `level` from the pixel's footprint. */
     at: (uv: d.v2f, level: number) => {
       'use gpu';
       return std.textureSampleLevel(reading.$, wrap.$, uv, d.f32(level));
     },
-    /** Fills the tile once, in a submit of its own. */
-    bake() {
-      kernel.dispatchWorkgroups(SIZE / 8, SIZE / 8);
-      texture.generateMipmaps();
+    /** Records the kernel that fills the tile, and its mip levels. */
+    record(encoder: TgpuCommandEncoder) {
+      kernel.with(encoder).dispatchWorkgroups(SIZE / 8, SIZE / 8);
+      levels.record(encoder);
     },
   };
 }
