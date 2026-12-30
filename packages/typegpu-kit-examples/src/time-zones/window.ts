@@ -7,6 +7,7 @@ import { perlin2d, randf } from '@typegpu/noise';
 import { sdRoundedBox2d } from '@typegpu/sdf';
 import { d, std, type TgpuBuffer, type TgpuUniform, type UniformFlag } from 'typegpu';
 import { field, KEYS, LAMP, Look, OF, Pose, row, toHead, who } from './body.ts';
+import { dogFace, faceAt } from './paint.ts';
 import { landAt, Outdoors, outdoors } from './land.ts';
 import type { Tables } from './tables.ts';
 
@@ -66,90 +67,22 @@ const softly = (normal: d.v3f, toward: d.v3f) => {
   return std.max(0, (std.dot(normal, toward) + 0.35) / 1.35);
 };
 
+const normalAt = (point: d.v3f) => {
+  'use gpu';
+  const e = d.vec2f(1, -1) * 0.004;
+  return std.normalize(
+    e.xyy * field(point + e.xyy).x +
+      e.yyx * field(point + e.yyx).x +
+      e.yxy * field(point + e.yxy).x +
+      e.xxx * field(point + e.xxx).x,
+  );
+};
+
 export function createWindows(root: Scope, options: WindowOptions) {
   const { tables, seconds } = options;
   const panes = options.panes.as('uniform');
   const poses = options.poses.as('uniform');
   const looks = root.createUniform(d.arrayOf(Look, COUNT), [...options.looks]);
-
-  const normalAt = (point: d.v3f) => {
-    'use gpu';
-    const e = d.vec2f(1, -1) * 0.004;
-    return std.normalize(
-      e.xyy * field(point + e.xyy).x +
-        e.yyx * field(point + e.yyx).x +
-        e.yxy * field(point + e.yxy).x +
-        e.xxx * field(point + e.xxx).x,
-    );
-  };
-
-  /** The face, painted on the head: eyes that close, a mouth that yawns or smiles, and cheeks. */
-  const faceAt = (p: d.v3f, skin: d.v3f, fine: number) => {
-    'use gpu';
-    if (p.z < 0) {
-      return d.vec3f(skin);
-    }
-    const q = d.vec2f(std.abs(p.x), p.y);
-    const ink = d.vec3f(0.022, 0.012, 0.014);
-    const open = who.$.head.w;
-    const smile = who.$.left.w;
-    const gape = who.$.chest.w;
-    let color = std.mix(
-      skin,
-      skin * d.vec3f(1.1, 0.5, 0.42),
-      0.55 * std.smoothstep(0.15, 0.03, std.length((q - d.vec2f(0.32, -0.13)) * d.vec2f(1, 1.25))),
-    );
-    // Eyes, squeezed to a curve as they close
-    const at = q - d.vec2f(0.205, 0.05);
-    const tall = 0.085 * open;
-    const ball = std.length(at * d.vec2f(1.45, 0.085 / std.max(tall, 0.012))) - 0.085;
-    const lid = std.max(std.abs(at.y + 0.02 - at.x * at.x * 5) - 0.013, std.abs(at.x) - 0.08);
-    const eye = std.select(lid, ball, open > 0.25);
-    color = std.mix(color, ink, std.saturate(0.5 - eye / fine));
-    const glint = std.length(at - d.vec2f(-0.012, 0.035)) - 0.02;
-    color = std.mix(color, d.vec3f(1), std.saturate(0.5 - glint / fine) * std.step(0.6, open));
-    const brow = std.max(
-      std.abs(q.y - 0.2 - open * 0.03 + q.x * q.x * 0.5) - 0.016,
-      std.abs(q.x - 0.2) - 0.075,
-    );
-    color = std.mix(color, skin * 0.28, std.saturate(0.5 - brow / fine));
-    // The mouth
-    const m = p.xy - d.vec2f(0, -0.235);
-    const curve = std.max(
-      std.abs(m.y - (m.x * m.x * 4.5 - 0.02) * smile) - 0.014,
-      std.abs(m.x) - 0.115,
-    );
-    color = std.mix(color, ink, std.saturate(0.5 - curve / fine) * std.step(gape, 0.3));
-    const wide = 0.07 + 0.045 * smile;
-    const hole = std.length(m * d.vec2f(1 / wide, 1 / std.max(0.15 * gape, 0.02))) * wide - wide;
-    const throat = std.mix(
-      d.vec3f(0.09, 0.012, 0.015),
-      d.vec3f(0.6, 0.12, 0.12),
-      std.smoothstep(-0.02, -0.1, m.y),
-    );
-    return std.mix(color, throat, std.saturate(0.5 - hole / fine) * std.step(0.3, gape));
-  };
-
-  const dogFace = (point: d.v3f, fur: d.v3f, fine: number) => {
-    'use gpu';
-    const p = point - d.vec3f(0, 1.16 + (who.$.more.w - 1) * 2.4, 0);
-    if (p.z < -0.1) {
-      return d.vec3f(fur);
-    }
-    const q = d.vec2f(std.abs(p.x), p.y);
-    // A pale blaze, and one brown eye patch
-    const pale = std.min(std.abs(p.x) - 0.09 - std.max(0, -p.y) * 0.5, std.length(p.xy + d.vec2f(0, 0.62)) - 0.3);
-    let color = std.mix(fur, d.vec3f(0.92, 0.85, 0.75), std.saturate(0.5 - pale / 0.03));
-    const eye = std.length((q - d.vec2f(0.19, 0.08)) * d.vec2f(1.2, 1)) - 0.07;
-    color = std.mix(color, d.vec3f(0.015), std.saturate(0.5 - eye / fine));
-    const glint = std.length(q - d.vec2f(0.18, 0.11)) - 0.02;
-    color = std.mix(color, d.vec3f(1), std.saturate(0.5 - glint / fine));
-    const smile = std.max(
-      std.abs(q.y + 0.31 + 0.07 * std.cos(q.x * 22)) - 0.013,
-      q.x - 0.14,
-    );
-    return std.mix(color, d.vec3f(0.03), std.saturate(0.5 - smile / fine) * std.step(0.3, p.z));
-  };
 
   const paintOf = (point: d.v3f, made: number, fine: number) => {
     'use gpu';
@@ -158,15 +91,15 @@ export function createWindows(root: Scope, options: WindowOptions) {
       case OF.desk:
         return d.vec3f(0.56, 0.36, 0.2);
       case OF.skin:
-        return faceAt(
-          toHead(point + d.vec3f(0, who.$.more.z * 2.6, 0)),
-          look.skin,
-          fine * 1.4,
-        );
+        return faceAt(toHead(point + d.vec3f(0, who.$.more.z * 2.6, 0)), look.skin, fine * 1.4);
       case OF.shirt: {
         const band = std.smoothstep(0.42, 0.5, std.abs(std.fract(point.y * 4.2) - 0.5));
         // Striped pyjamas under the nightcap
-        return std.mix(look.shirt, std.mix(look.shirt, d.vec3f(0.9), 0.75), band * who.$.leftElbow.w);
+        return std.mix(
+          look.shirt,
+          std.mix(look.shirt, d.vec3f(0.9), 0.75),
+          band * who.$.leftElbow.w,
+        );
       }
       case OF.hair:
         return d.vec3f(look.hair);
@@ -263,7 +196,8 @@ export function createWindows(root: Scope, options: WindowOptions) {
       const hot = vertex.sun / std.max(glare, 1e-3);
       const fiery = std.mix(d.vec3f(2.6), hot * 0.3 + d.vec3f(0.95, 0.66, 0.24), low);
       const shines = std.saturate(glare * 6);
-      color += hot * 0.3 * std.exp(-std.max(disc, 0) * 5) * std.saturate(glare * 3) * (1 - low * 0.6);
+      color +=
+        hot * 0.3 * std.exp(-std.max(disc, 0) * 5) * std.saturate(glare * 3) * (1 - low * 0.6);
       const speck = at * 11;
       randf.seed3(d.vec3f(std.floor(speck), d.f32(vertex.row)));
       if (randf.sample() > 0.8) {
@@ -284,7 +218,10 @@ export function createWindows(root: Scope, options: WindowOptions) {
         perlin2d.sample(drift) +
         perlin2d.sample(drift * 2.3 + 3.1) * 0.5 +
         perlin2d.sample(drift * 5.1 + 9.7) * 0.22;
-      const cloud = std.smoothstep(0.14 + 0.1 * std.sin(own * 2.6), 0.64, billow) * std.smoothstep(0.5, 1.1, at.y) * 0.85;
+      const cloud =
+        std.smoothstep(0.14 + 0.1 * std.sin(own * 2.6), 0.64, billow) *
+        std.smoothstep(0.5, 1.1, at.y) *
+        0.85;
       const facing = 0.16 + 0.5 * std.exp(-std.length(at - sunAt) * 0.9);
       const lining = vertex.glow * facing + vertex.sky * 0.85;
       color = std.mix(color, fiery, share * shines);
@@ -295,7 +232,7 @@ export function createWindows(root: Scope, options: WindowOptions) {
       const steep = std.sin(std.max(pane.sun.x, 0) * DEGREE);
       outdoors.$ = Outdoors({
         sky: vertex.sky + d.vec3f(0.006, 0.007, 0.012) * night,
-        sun: vertex.sun * (std.max(-behind, 0) * 0.45 + 0.025 + steep * 0.2),
+        sun: vertex.sun * (std.max(-behind, 0) * 0.3 + 0.025 + steep * 0.09),
         haze,
         night,
         fine,
@@ -366,7 +303,11 @@ export function createWindows(root: Scope, options: WindowOptions) {
         // Party lights that go round
         const beat = time * 3;
         const disco = d.vec3f(std.sin(beat), std.sin(beat + 2.1), std.sin(beat + 4.2)) * 0.5 + 0.5;
-        light += disco * disco * pane.party * softly(normal, d.vec3f(-0.5, 0.6, 0.62)) * (0.15 + 0.5 * night);
+        light +=
+          (disco * disco * 0.7 + 0.25) *
+          pane.party *
+          softly(normal, d.vec3f(-0.5, 0.6, 0.62)) *
+          (0.15 + 0.5 * night);
         let body = albedo * light * open;
         const rim = std.pow(1 - std.saturate(-std.dot(normal, ray)), 3);
         body += (vertex.sky * 0.5 + vertex.sun * inside * 0.35 * shadow) * rim * open;
@@ -399,7 +340,8 @@ export function createWindows(root: Scope, options: WindowOptions) {
           const bars = std.max(std.abs(std.abs(z.y) - 0.8) - 0.2, std.abs(z.x) - 0.85);
           const slant = std.max(std.abs(z.x - z.y * 0.75) - 0.27, std.abs(z.y) - 0.9);
           const ink = std.saturate(0.5 - (std.min(bars, slant) * size) / fine);
-          const alpha = ink * pane.asleep * std.smoothstep(0, 0.15, age) * std.smoothstep(1, 0.75, age);
+          const alpha =
+            ink * pane.asleep * std.smoothstep(0, 0.15, age) * std.smoothstep(1, 0.75, age);
           shown = std.mix(shown, d.vec3f(1), alpha * 0.95);
         }
       }
@@ -409,7 +351,9 @@ export function createWindows(root: Scope, options: WindowOptions) {
       shown = std.mix(shown, std.mix(NO, YES, pane.joins), std.saturate(plate + 0.5));
       const corner = std.min(pane.rect.w, pane.rect.z) * 0.12;
       const edge = sdRoundedBox2d(vertex.at, pane.rect.zw, corner);
-      return d.vec4f(tone.dither(shown, vertex.position.xy, d.f32(1)), 1) * std.saturate(0.5 - edge);
+      return (
+        d.vec4f(tone.dither(shown, vertex.position.xy, d.f32(1)), 1) * std.saturate(0.5 - edge)
+      );
     },
   });
 }

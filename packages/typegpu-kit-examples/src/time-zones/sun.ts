@@ -41,7 +41,8 @@ export const sunOver = (place: d.v2f, hour: number, season: d.v2f) => {
   const ahead = std.cos(north) * std.sin(tilt) - std.sin(north) * std.cos(tilt) * std.cos(turned);
   const height = std.asin(std.clamp(up, -1, 1)) / DEGREE;
   // Bennett's formula, in degrees, faded out below the horizon
-  const lift = 0.0167 / std.tan((std.max(height, -1) + 7.31 / (std.max(height, -1) + 4.4)) * DEGREE);
+  const lift =
+    0.0167 / std.tan((std.max(height, -1) + 7.31 / (std.max(height, -1) + 4.4)) * DEGREE);
   const refracted = height + lift * std.smoothstep(-3, -1, height);
   return d.vec2f(refracted, std.atan2(east, ahead) / DEGREE);
 };

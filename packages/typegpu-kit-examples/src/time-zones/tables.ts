@@ -198,11 +198,11 @@ export function createTables(root: Scope, haze: TgpuUniform<d.F32>) {
       const passed = std.exp(loss * -step);
       const kept = (left * (1 - passed)) / std.max(loss, d.vec3f(1e-9));
       const light = sunlit(r, mu) * kept;
-      const air = RAYLEIGH * density.x;
-      const aerosol = MIE.scatter * haze.$ * density.y;
-      byAir += light * air;
-      byAerosol += light * aerosol;
-      byBoth += scattered(r, mu) * kept * (air + aerosol);
+      const ofAir = RAYLEIGH * density.x;
+      const ofAerosol = MIE.scatter * haze.$ * density.y;
+      byAir += light * ofAir;
+      byAerosol += light * ofAerosol;
+      byBoth += scattered(r, mu) * kept * (ofAir + ofAerosol);
       left *= passed;
     }
     const gain = twilightGain(height);
@@ -212,7 +212,10 @@ export function createTables(root: Scope, haze: TgpuUniform<d.F32>) {
   });
 
   /** Where a view `up` degrees high and `around` degrees from the sun lies in the sky's tables. */
-  const skyUv = (up: number, around: number, sunHeight: number) => {
+  const skyUv = tgpu.fn(
+    [d.f32, d.f32, d.f32],
+    d.vec3f,
+  )((up, around, sunHeight) => {
     'use gpu';
     const size = d.vec3f(SKY.around, SKY.up, SKY.sun);
     const place = d.vec3f(
@@ -221,13 +224,16 @@ export function createTables(root: Scope, haze: TgpuUniform<d.F32>) {
       sunPlace(sunHeight),
     );
     return (place * (size - 1) + 0.5) / size;
-  };
+  });
 
   /**
    * The sky's light, where the sun outside the air is 1: `up` degrees above the horizon and
    * `around`, from -180 to 180, degrees from the sun's bearing.
    */
-  const skyAt = (up: number, around: number, sunHeight: number) => {
+  const skyAt = tgpu.fn(
+    [d.f32, d.f32, d.f32],
+    d.vec3f,
+  )((up, around, sunHeight) => {
     'use gpu';
     const uv = skyUv(up, around, sunHeight);
     const cosine = std.dot(directionOf(up, around), directionOf(sunHeight, 0));
@@ -236,7 +242,7 @@ export function createTables(root: Scope, haze: TgpuUniform<d.F32>) {
     const byBoth = std.textureSampleLevel(diffuseRead.$, smooth.$, uv, 0).xyz;
     const light = byAir * rayleighPhase(cosine) + byAerosol * miePhase(cosine) + byBoth;
     return light / twilightGain(sunHeight) + NIGHT * 1e-6;
-  };
+  });
 
   const bakeDaylight = tgpu.computeFn({
     workgroupSize: [16],

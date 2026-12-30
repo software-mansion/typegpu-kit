@@ -12,6 +12,7 @@ import {
 import { d } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
+import { createSound } from './audio.ts';
 import { createActing, type Role } from './acting.ts';
 import { CAST, clockFace, doing, joins, localHour } from './cast.ts';
 import { createLabels } from './labels.ts';
@@ -25,25 +26,46 @@ import { COUNT, createWindows, Panes } from './window.ts';
 const PAPER = [0.957, 0.937, 0.894, 1] as const;
 const INK = [0.114, 0.106, 0.137] as const;
 const DONE = [0.07, 0.6, 0.42] as const;
-const NOTES = ['', '', 'Two of you.', 'Not even half.', 'Not even half.', 'A bare majority.', 'Still no.', 'So close.'];
+const NOTES = [
+  '',
+  '',
+  'Two of you.',
+  'Not even half.',
+  'Not even half.',
+  'A bare majority.',
+  'Still no.',
+  'So close.',
+  'So close.',
+];
 
 export interface SceneOptions {
   readonly font: Baked;
 }
 
 /** The bearing from where a window faces to the sun, from -180 to 180 degrees. */
-const turnTo = (bearing: number, faces: number) =>
-  ((((bearing - faces) % 360) + 540) % 360) - 180;
+const turnTo = (bearing: number, faces: number) => ((((bearing - faces) % 360) + 540) % 360) - 180;
+
+const linear = (hex: string) => srgbToLinear(hexToRgb(hex));
+
+/** Whether a point is in a box, or `room` pixels from it. */
+const inside = (box: Stage['bar'], x: number, y: number, room: number) =>
+  x > box.x - room &&
+  x < box.x + box.width + room &&
+  y > box.y - room &&
+  y < box.y + box.height + room;
+
+/** A box as its middle and half size. */
+const middle = ({ x, y, width: w, height: h }: Stage['bar']) =>
+  d.vec4f(x + w / 2, y + h / 2, w / 2, h / 2);
 
 /** A meeting scheduler whose nine colleagues sit in front of their own real skies. */
 export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
-  const values = { day: 170, haze: 1, pace: 1 };
+  const values = { day: 170, haze: 1, pace: 1, sound: true };
   const haze = root.createUniform(d.f32, values.haze);
   const seconds = root.createUniform(d.f32);
   const tables = createTables(root, haze);
   const acting = createActing(root);
   const panes = root.createBuffer(Panes).$usage('uniform');
-  const linear = (hex: string) => srgbToLinear(hexToRgb(hex));
   const windows = createWindows(root, {
     tables,
     panes,
@@ -95,7 +117,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     }
     return d.vec3u(bits[0]! >>> 0, bits[1]! >>> 0, bits[2]! >>> 0);
   };
-  let free = CAST.map((_, i) => freeOf(i));
+  let open = CAST.map((_, i) => freeOf(i));
 
   const roles: Role[] = CAST.map(() => ({ act: 'work', night: 0 }));
   /** Eased shares, from 0 to 1, of who joins, parties and sleeps. */
@@ -105,8 +127,6 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const bounce = clock.spring({ stiffness: 260, damping: 15, value: 1 });
   let counted = -1;
   let stage: Stage = stageOf(surface.width, surface.height);
-  const inside = (box: Stage['bar'], x: number, y: number, room: number) =>
-    x > box.x - room && x < box.x + box.width + room && y > box.y - room && y < box.y + box.height + room;
 
   const settings: Settings<typeof values> = {
     values,
@@ -114,8 +134,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       day: { label: 'day of the year', min: 1, max: 365, step: 1 },
       haze: { min: 0.2, max: 6, step: 0.1 },
       pace: { label: 'idle pace', min: 0, max: 2, step: 0.05 },
+      sound: {},
     },
     write(key) {
+      sound.on = values.sound;
       if (key === 'haze' || !key) {
         haze.write(values.haze);
         stale = true;
@@ -123,17 +145,20 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       if (key === 'day' || !key) {
         season = seasonOf(values.day);
         sunny = d.vec2f(season.declination, season.ahead);
-        free = CAST.map((_, i) => freeOf(i));
+        open = CAST.map((_, i) => freeOf(i));
         show.golden = golden();
       }
     },
     actions: { 'make it an email': () => show.send() },
   };
 
+  const sound = createSound();
+  const joining = new Uint8Array(COUNT);
   let from = 0;
   let onBar = false;
   const pointing: Pointing = {
     press(x, y) {
+      sound.start();
       const px = x * surface.width;
       const py = y * surface.height;
       if (inside(stage.button, px, py, 8 * stage.scale)) return show.send();
@@ -146,6 +171,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     drag(x, y, start) {
       const px = x * surface.width;
       if (start) {
+        sound.start();
         onBar = inside(stage.bar, px, y * surface.height, 24 * stage.scale);
         from = px;
         show.hold();
@@ -160,12 +186,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   /** Where the loop's own pointer is: on the playhead, or on the button. */
   const pointerAt = () => {
     const { bar, button: box } = stage;
-    const from = [bar.x + (bar.width * show.hour) / 24, bar.y + bar.height * 0.62] as const;
+    const start = [bar.x + (bar.width * show.hour) / 24, bar.y + bar.height * 0.62] as const;
     const to = [box.x + box.width * 0.72, box.y + box.height * 0.5] as const;
     const t = show.travel;
     return d.vec4f(
-      from[0] + (to[0] - from[0]) * t,
-      from[1] + (to[1] - from[1]) * t,
+      start[0] + (to[0] - start[0]) * t,
+      start[1] + (to[1] - start[1]) * t,
       show.ghost,
       Math.max(show.pressed, 1 - Math.min(1, t * 4)),
     );
@@ -187,14 +213,17 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const each = CAST.map((who, i) => {
         const hour = show.hourOf(i);
         const local = localHour(who, hour, values.day);
-        const [, planned, saying] = doing(who, local);
+        // Nobody changes plans while the skies are on their way
+        const [, planned, saying] = doing(who, localHour(who, show.hour, values.day));
         const mailed = show.mailed(i);
         const act = show.actOf(i, planned);
         const sun = sunOver(places[i]!, hour, sunny);
-        const joining = mailed || joins(planned);
-        if (joining) count++;
+        const free = mailed || joins(planned);
+        if (free) count++;
+        if (counted >= 0 && free !== (joining[i] === 1) && !mailed) sound.turn(i, free);
+        joining[i] = free ? 1 : 0;
         roles[i] = { act, night: Math.min(1, Math.max(0, (3 - sun.x) / 8)) };
-        joined[i]! += ((joining ? 1 : 0) - joined[i]!) * soft;
+        joined[i]! += ((free ? 1 : 0) - joined[i]!) * soft;
         partying[i]! += ((act === 'party' ? 1 : 0) - partying[i]!) * soft;
         snoring[i]! += ((act === 'asleep' ? 1 : 0) - snoring[i]!) * soft;
         return {
@@ -223,8 +252,6 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
           plate: stage.plate,
         })),
       );
-      const middle = ({ x, y, width: w, height: h }: Stage['bar']) =>
-        d.vec4f(x + w / 2, y + h / 2, w / 2, h / 2);
       page.write({
         bar: middle(stage.bar),
         button: middle(stage.button),
@@ -236,12 +263,13 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         rows: each.map(({ hour }, i) => ({
           place: places[i]!,
           hour: hour === 24 ? 24 : ((hour % 24) + 24) % 24,
-          free: free[i]!,
+          free: open[i]!,
         })),
       });
 
       if (count !== counted) {
         if (counted >= 0) bounce.velocity = count === COUNT ? 5 : 1.6;
+        if (count === COUNT) sound.chord();
         counted = count;
       }
       bounce.step(1, dt);
@@ -250,7 +278,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       labels.update(stage, {
         title: happy ? 'This could have been an email' : 'Find a time that works for everyone',
         count: String(count),
-        note: happy ? 'Everyone answers at their own golden hour.' : `${clockFace(hour)} UTC works for ${count}. ${NOTES[count]}`,
+        note: happy
+          ? 'Everyone answers at their own golden hour.'
+          : `${clockFace(hour)} UTC works for ${count}. ${NOTES[count]}`,
         button: happy ? 'Sent' : 'Make it an email',
         clock: happy ? '' : clockFace(hour),
         each,
@@ -271,5 +301,6 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       smooth.record(frame.encoder, surface.view(frame));
       words.record(frame, { clear: false });
     },
+    destroy: () => sound.destroy(),
   };
 }

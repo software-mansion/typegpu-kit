@@ -127,7 +127,7 @@ export const CAST: readonly Colleague[] = [
     offset: [3, 3],
     faces: 263,
     sits: 'left',
-    skin: '#6b4230',
+    skin: '#7f503a',
     shirt: '#17a398',
     hair: '#171212',
     trim: '#ff9f1c',
@@ -170,12 +170,12 @@ export const CAST: readonly Colleague[] = [
     hair: '#15151c',
     trim: '#f25f5c',
     day: [
-      [0, 'asleep', 'on the keyboard'],
+      [0, 'asleep', 'ggggggggggggggg'],
       [7, 'yawn', 'one more dream'],
       [8.5, 'work', 'free'],
       [19, 'coffee', 'last train missed'],
       [21.5, 'yawn', 'typing with one eye'],
-      [23, 'asleep', 'on the keyboard'],
+      [23, 'asleep', 'ggggggggggggggg'],
     ],
   },
   {
@@ -217,9 +217,10 @@ export function doing(who: Colleague, local: number): Line {
   return now;
 }
 
+const two = (n: number) => String(n).padStart(2, '0');
+
 /** `13:45` of 13.75 hours. */
 export function clockFace(hours: number): string {
   const minutes = Math.floor((((hours % 24) + 24) % 24) * 60 + 0.01);
-  const two = (n: number) => String(n).padStart(2, '0');
   return `${two(Math.floor(minutes / 60))}:${two(minutes % 60)}`;
 }

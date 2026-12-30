@@ -2,9 +2,11 @@
   "title": "Time zones",
   "category": "worlds",
   "rarity": "epic",
-  "description": "PLACEHOLDER",
+  "description": "A meeting scheduler whose nine colleagues sit in front of their own real skies. The sun stands where it does over each city at that hour and date, and one set of tables, baked in compute for Rayleigh, Mie and ozone with multiple scattering, gives all nine windows and the calendar their light. Drag the hour and night sweeps through the grid. The colleagues are distance fields on springs, and no hour works for all of them.",
   "line": "Find a time that works for everyone, under nine real skies.",
   "order": 146,
-  "hint": "drag to change the hour · tap someone to wake them",
-  "poster": { "seconds": 2 }
+  "hint": "drag to change the hour · tap someone to stir them · press the button to give up",
+  "poster": {
+    "seconds": 2
+  }
 }

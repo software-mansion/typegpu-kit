@@ -20,9 +20,19 @@ export interface Stage {
   /** The nine rows of the calendar. */
   readonly bar: Box;
   readonly button: Box;
-  readonly title: { readonly x: number; readonly y: number; readonly em: number; readonly wrap: number };
+  readonly title: {
+    readonly x: number;
+    readonly y: number;
+    readonly em: number;
+    readonly wrap: number;
+  };
   readonly count: { readonly x: number; readonly y: number; readonly em: number };
-  readonly note: { readonly x: number; readonly y: number; readonly em: number; readonly wrap: number };
+  readonly note: {
+    readonly x: number;
+    readonly y: number;
+    readonly em: number;
+    readonly wrap: number;
+  };
 }
 
 export function stageOf(width: number, height: number): Stage {
@@ -58,7 +68,11 @@ export function stageOf(width: number, height: number): Stage {
   if (wide) {
     const foot = bar.y - s(30);
     return {
-      scale, wide, panes, plate, bar,
+      scale,
+      wide,
+      panes,
+      plate,
+      bar,
       button: { x: margin, y: foot - s(46), width: column, height: s(46) },
       title: { x: margin, y: margin + s(2), em: s(40), wrap: column + s(12) },
       count: { x: margin - s(8), y: margin + s(372), em: s(212) },
@@ -66,7 +80,11 @@ export function stageOf(width: number, height: number): Stage {
     };
   }
   return {
-    scale, wide, panes, plate, bar,
+    scale,
+    wide,
+    panes,
+    plate,
+    bar,
     button: { x: margin, y: margin + s(70), width: s(168), height: s(36) },
     title: { x: margin, y: margin, em: s(25), wrap: s(235) },
     count: { x: width - margin - s(108), y: margin + s(72), em: s(98) },

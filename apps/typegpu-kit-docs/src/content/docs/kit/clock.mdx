@@ -4,6 +4,7 @@ description: Simulation steps of a set length, work that is due every few frames
 modules: [kit/clock]
 ---
 
+import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 import Hidden from '../../../components/album/Hidden.astro';
 import Rules from '../../../components/site/Rules.astro';
 import Cadence from '../../../components/viz/Cadence.astro';
@@ -164,6 +165,15 @@ follow += (goal - follow) * clock.ease(frame.dt, 8);
 {/* words: spring, bounce, overshoot, tween */}
 
 A spring has speed of its own, so it overshoots and settles; knock it through its `velocity`. `clock.spring` solves each step exactly, stable at any rate and through long frames. `damping` of `2 * Math.sqrt(stiffness)` settles fastest without bouncing. A vector spring moves the `value` you pass in place without allocating. Setting a scalar spring's `value`, or editing a vector spring's elements in place, jumps while keeping `velocity`.
+
+<Hidden card="time-zones">
+  <ExampleFigure
+    example="time-zones"
+    controls={['day', 'haze']}
+    says="Nine colleagues in nine cities, each a pose of 36 numbers on one vector spring. Dragging the hour changes the pose they are pulled towards, and they flop, overshoot and settle at the same pace at any frame rate."
+    caption="Drag sideways to change the hour. Each colleague is one vector spring of 36 numbers, so they flop onto the keyboard, overshoot and settle."
+  />
+</Hidden>
 
 ## Limits
 

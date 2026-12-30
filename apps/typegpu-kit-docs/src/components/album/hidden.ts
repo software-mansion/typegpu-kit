@@ -57,6 +57,7 @@ const ROWS: Readonly<Record<string, readonly [string, string, string]>> = {
   stampede: ['/kit/machines/', 'State machines', 'states and the ways between them'],
   'star-map': ['/kit/picker/', 'Picker', 'what is under the pointer'],
   'survey-model': ['/kit/lines/', 'Lines', 'strokes with joins and caps'],
+  'time-zones': ['/kit/clock/#springs', 'Clock', 'values that overshoot and settle'],
 };
 
 /** Every card's hiding place, by example key. */

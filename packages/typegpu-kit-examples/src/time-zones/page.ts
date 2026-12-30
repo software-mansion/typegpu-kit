@@ -43,7 +43,10 @@ export function createPage(root: Scope, tables: Tables) {
   const Vertex = d.struct({ position: d.vec4f, at: d.vec2f });
 
   /** A quad over a box with `room` pixels to spare. */
-  const cornerOf = tgpu.fn([d.vec4f, d.f32, d.u32], Vertex)((box, room, vertex) => {
+  const cornerOf = tgpu.fn(
+    [d.vec4f, d.f32, d.u32],
+    Vertex,
+  )((box, room, vertex) => {
     'use gpu';
     const corner = d.vec2f(d.f32(vertex & 1), d.f32(vertex >>> 1)) * 2 - 1;
     const at = corner * (box.zw + room);
@@ -90,7 +93,7 @@ export function createPage(root: Scope, tables: Tables) {
       const sun = sunOver(own.place, share * 24, page.$.season);
       const light = tables.daylightAt(sun.x);
       const up = 4 + std.clamp(sun.x - 4, 0, 40) * 0.9;
-      const sky = tables.skyAt(up, d.f32(38), sun.x) * exposureOf(light.mean) * 1.15;
+      const sky = tables.skyAt(up, 38, sun.x) * exposureOf(light.mean) * 1.15;
 
       // Tall where the colleague can join, a thread where not
       const slotAt = share * SLOTS;
@@ -169,7 +172,7 @@ export function createPage(root: Scope, tables: Tables) {
       const scale = page.$.scale * 1.35 * (1 - 0.14 * page.$.pointer.w);
       const p = (at + 26 * page.$.scale * 0.6) / scale;
       // The arrow's left edge, its slanted edge, and the notch its tail comes out of
-      const slant = (p.y - p.x) * -0.7071;
+      const slant = (p.y - p.x) * -Math.SQRT1_2;
       const foot = std.dot(p - d.vec2f(0, 17), d.vec2f(0.68, 0.733));
       const head = std.max(std.max(-p.x, slant), foot);
       const tail = sdRoundedBox2d(

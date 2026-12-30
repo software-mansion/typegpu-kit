@@ -38,7 +38,10 @@ export const lossOf = (density: d.v3f, haze: number) => {
 };
 
 /** The way from radius `r` to the sphere of `radius` ahead, with the zenith's cosine `mu`, or -1. */
-export const wayTo = tgpu.fn([d.f32, d.f32, d.f32], d.f32)((r, mu, radius) => {
+export const wayTo = tgpu.fn(
+  [d.f32, d.f32, d.f32],
+  d.f32,
+)((r, mu, radius) => {
   'use gpu';
   const inside = r * r * (mu * mu - 1) + radius * radius;
   if (inside < 0) {
@@ -123,7 +126,10 @@ export const miePhase = (cosine: number) => {
 };
 
 /** A unit direction `height` degrees up and `around` degrees from the sun's bearing. */
-export const directionOf = tgpu.fn([d.f32, d.f32], d.vec3f)((height, around) => {
+export const directionOf = tgpu.fn(
+  [d.f32, d.f32],
+  d.vec3f,
+)((height, around) => {
   'use gpu';
   const up = height * DEGREE;
   const turn = around * DEGREE;

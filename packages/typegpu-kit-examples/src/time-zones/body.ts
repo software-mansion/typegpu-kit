@@ -118,10 +118,19 @@ const hairOf = (p: d.v3f) => {
       return opSmoothUnion(cap, sweep, 0.1);
     }
     case 4: {
-      // A full beard
-      const jaw = std.length(p - d.vec3f(0, -0.12, 0.02)) - 0.55;
-      const cheek = std.dot(p, d.vec3f(0, 0.94, 0.34)) + 0.12;
-      return std.min(cap, std.max(jaw, cheek));
+      // Windswept, with a full beard and a moustache
+      const tuft = opSmoothUnion(
+        sdCapsule(p, d.vec3f(-0.34, 0.4, 0.22), d.vec3f(0.12, 0.62, 0.16), 0.15),
+        sdCapsule(p, d.vec3f(0.1, 0.6, 0.1), d.vec3f(0.5, 0.56, 0), 0.13),
+        0.06,
+      );
+      const curl = 0.02 * std.sin(p.x * 21) * std.sin(p.y * 19);
+      const jaw = std.length(p - d.vec3f(0, -0.16, 0.03)) - 0.56 - curl;
+      const cheek = p.y * 0.9 - std.abs(p.x) * 0.42 + 0.36;
+      const beard = std.max(jaw, cheek);
+      const side = d.vec3f(std.abs(p.x), p.yz);
+      const lip = sdCapsule(side, d.vec3f(0.04, -0.165, 0.535), d.vec3f(0.17, -0.2, 0.49), 0.045);
+      return std.min(opSmoothUnion(std.max(shell, brow - 0.02), tuft, 0.1), std.min(beard, lip));
     }
     case 5: {
       // An afro
@@ -165,29 +174,30 @@ const headOf = (p: d.v3f) => {
   const cap = who.$.leftElbow.w;
   if (cap > 0.02) {
     // A nightcap that falls to one side
-    const gone = (1 - cap) * 0.5;
-    const band = std.length(
-      d.vec2f(std.length((p - d.vec3f(0, 0.3, -0.05)).xz) - 0.5, p.y - 0.3),
-    ) - 0.1;
-    let cloth = std.max(std.length(p - d.vec3f(0, 0.12, -0.05)) - 0.62, 0.3 - p.y);
+    // It drops onto the head from above
+    const gone = (1 - cap) * 0.28;
+    const c = p - d.vec3f(0, (1 - cap) * 1.1, 0);
+    const band =
+      std.length(d.vec2f(std.length((c - d.vec3f(0, 0.3, -0.05)).xz) - 0.5, c.y - 0.3)) - 0.1;
+    let cloth = std.max(std.length(c - d.vec3f(0, 0.12, -0.05)) - 0.62, 0.3 - c.y);
     cloth = opSmoothUnion(
       cloth,
-      sdCapsule(p, d.vec3f(0, 0.62, -0.08), d.vec3f(0.42, 0.86, -0.06), 0.19),
+      sdCapsule(c, d.vec3f(0, 0.62, -0.08), d.vec3f(0.42, 0.86, -0.06), 0.19),
       0.16,
     );
     cloth = opSmoothUnion(
       cloth,
-      sdCapsule(p, d.vec3f(0.42, 0.86, -0.06), d.vec3f(0.78, 0.5, 0), 0.1),
+      sdCapsule(c, d.vec3f(0.42, 0.86, -0.06), d.vec3f(0.78, 0.5, 0), 0.1),
       0.1,
     );
-    const ball = sdSphere(p - d.vec3f(0.8, 0.38, 0), 0.145);
+    const ball = sdSphere(c - d.vec3f(0.8, 0.38, 0), 0.145);
     near = nearer(near, d.vec2f(cloth + gone, OF.trim));
     near = nearer(near, d.vec2f(std.min(band, ball) + gone, OF.mug));
   }
   const hat = who.$.rightElbow.w;
   if (hat > 0.02) {
-    const at = p - d.vec3f(0.1, 0.5, -0.02);
-    near = nearer(near, d.vec2f(cone(at, 0.31, 0.6) + (1 - hat) * 0.4, OF.hat));
+    const at = p - d.vec3f(0.1, 0.5 + (1 - hat) * 1.1, -0.02);
+    near = nearer(near, d.vec2f(cone(at, 0.31, 0.6) + (1 - hat) * 0.25, OF.hat));
   }
   const shades = who.$.right.w;
   if (shades > 0.02) {
@@ -254,15 +264,15 @@ export const field = (point: d.v3f) => {
   near = nearer(near, d.vec2f(shade, OF.shade));
 
   // The mug and its handle
-  const cup = turned(point - who.$.mug.xyz, d.vec4f(std.sin(who.$.mug.w), 0, 0, std.cos(who.$.mug.w)));
+  const cup = turned(
+    point - who.$.mug.xyz,
+    d.vec4f(std.sin(who.$.mug.w), 0, 0, std.cos(who.$.mug.w)),
+  );
   const wall = d.vec2f(std.length(cup.xz) - 0.135, std.abs(cup.y) - 0.15);
   const solid = std.length(std.max(wall, d.vec2f())) + std.min(std.max(wall.x, wall.y), 0) - 0.02;
   const hollow = std.max(std.length(cup.xz) - 0.115, 0.06 - cup.y);
   const ring = d.vec2f(std.length(cup.xy - d.vec2f(0.17, 0)) - 0.085, cup.z);
-  near = nearer(
-    near,
-    d.vec2f(std.min(std.max(solid, -hollow), std.length(ring) - 0.028), OF.mug),
-  );
+  near = nearer(near, d.vec2f(std.min(std.max(solid, -hollow), std.length(ring) - 0.028), OF.mug));
 
   if (who.$.more.w > 0.01) {
     near = nearer(near, dogOf(point));
