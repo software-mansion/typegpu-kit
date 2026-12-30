@@ -64,7 +64,7 @@ export function createContacts(root: TgpuRoot, points: { readonly $: d.v4f[] }) 
     },
     {
       low: d.vec3f(-2, -0.62, -1.6),
-      size: d.vec3f(4, 1.8, 4.4),
+      size: d.vec3f(4, 2.4, 5),
       sight: DEEPEST + 0.005,
       item: Touch,
       position: (index) => {
@@ -119,7 +119,7 @@ export function createContacts(root: TgpuRoot, points: { readonly $: d.v4f[] }) 
     push: push.as('readonly'),
 
     /** Finds the contacts, before a step. */
-    find(pass: TgpuComputePass) {
+    prepare(pass: TgpuComputePass) {
       cells.sort(pass);
       pushing.dispatch(pass);
     },

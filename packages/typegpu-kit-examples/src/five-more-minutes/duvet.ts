@@ -35,9 +35,9 @@ const FASTEST = 11;
 const LEAVES = 0.08;
 /**
  * A billow: how high it lifts the duvet, how much higher the wave that runs down it, how far its
- * sides hang below its middle, its share of the way a substep, and its top speed.
+ * sides hang below its middle, the height of the ripples through it, its share of the way a substep, and its top speed.
  */
-const BILLOW = { high: 0.45, flies: 0.5, trails: 0.7, gain: 0.006, fastest: 5 };
+const BILLOW = { high: 0.45, flies: 0.5, trails: 0.7, ripples: 0.13, gain: 0.006, fastest: 5 };
 
 /**
  * Hands that can hold the duvet: the pointer, the sleeper's left and right, four that spread it
@@ -221,7 +221,9 @@ export function createDuvet(root: TgpuRoot) {
       const side = std.select(d.f32(-0.5), d.f32(0.5), gid.x < LAYER);
       // Air gathers under the middle, and the sides trail
       const wide = (d.f32(at.x) / (ACROSS - 1)) * 2 - 1;
-      const high = (BILLOW.high + BILLOW.flies * wave) * (1 - BILLOW.trails * wide * wide);
+      const ripple =
+        std.sin(wide * 5 + along * 7 - billow.$.y * 16) * BILLOW.ripples * std.sin(billow.$.y * 3);
+      const high = (BILLOW.high + BILLOW.flies * wave) * (1 - BILLOW.trails * wide * wide) + ripple;
       const way = bedAt(at, high + loft * side) - p;
       const far = std.max(std.length(way), 1e-6);
       p += way * (billow.$.x * std.min(BILLOW.gain, (BILLOW.fastest * DT) / far));
@@ -286,7 +288,7 @@ export function createDuvet(root: TgpuRoot) {
     const deep = std.dot(off, ray.$.direction);
     const wide = std.length(off - ray.$.direction * deep);
     if (wide > 0.3 || deep < 0) return;
-    const near = std.select(0.5 + wide, deep * 0.05, wide < SPACING);
+    const near = std.select(0.5 + wide, deep * 0.02, wide < SPACING);
     const key = (d.u32(std.saturate(near) * 65535) << 16) | gid.x;
     std.atomicMin(picked.$.key, key);
   });
@@ -294,9 +296,9 @@ export function createDuvet(root: TgpuRoot) {
   /** Moves what the pointer holds along a slope through where it took hold. */
   const drag = tgpu.computeFn({ workgroupSize: [1] })(() => {
     'use gpu';
+    const key = std.atomicLoad(picked.$.key);
+    std.atomicStore(picked.$.key, 0xffffffff);
     if (ray.$.picks === 1) {
-      const key = std.atomicLoad(picked.$.key);
-      std.atomicStore(picked.$.key, 0xffffffff);
       held.$.particle = PARTICLES;
       if (key !== 0xffffffff) {
         held.$.particle = key & 0xffff;
@@ -357,7 +359,7 @@ export function createDuvet(root: TgpuRoot) {
       steps.write(count * SUBSTEPS);
       tick.write({ done: 0 });
       for (let k = count + settling; k > 0; k--) {
-        contacts.find(pass);
+        contacts.prepare(pass);
         for (let part = 0; part < SUBSTEPS; part++) {
           pipelines.solve.with(pass).dispatchWorkgroups(GROUPS);
           pipelines.finish.with(pass).dispatchWorkgroups(GROUPS);

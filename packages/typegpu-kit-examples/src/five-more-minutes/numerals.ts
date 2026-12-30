@@ -68,6 +68,8 @@ export const Digit = d.struct({
   tilt: d.f32,
 });
 
+/** Changes of a digit a second. */
+const FLIPS = 5;
 /** Where the hour and the minutes' two digits stand, in digit heights, and the colon between them. */
 const PLACES = [-0.76, 0.22, 0.95];
 const COLON = -0.29;
@@ -170,7 +172,7 @@ export function createNumerals(root: TgpuRoot) {
         shown = minutes;
         changing = 1;
       }
-      changing = Math.max(0, changing - dt * 2.2);
+      changing = Math.max(0, changing - dt * FLIPS);
       for (const [k, each] of state.entries()) {
         const turning = next[k] !== each.shows || each.squash > 0;
         if (changing < 0.5) each.shows = next[k];

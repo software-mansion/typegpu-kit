@@ -1,14 +1,14 @@
 import type { Vec3 } from 'wgpu-matrix';
 import { LENGTH, PATCHES, SPACING, WIDTH } from './layout.ts';
 import { particleAt, vertexAt } from './quilt.ts';
-import { HOLDS, RAISED, type Story } from './story.ts';
+import { GRASP, RAISED, type Story } from './story.ts';
 
 type Triple = [number, number, number];
 type Now = Story['now'];
 type Joints = { readonly shoulders: readonly Vec3[]; readonly right: Vec3 };
 
 /** The hem's middle of each hand, in metres on the fabric. */
-const GRASPS = [WIDTH / 2 - HOLDS, WIDTH / 2 + HOLDS].map((x) => ({
+const GRASPS = [WIDTH / 2 - GRASP, WIDTH / 2 + GRASP].map((x) => ({
   particle: particleAt(x, SPACING * 2),
   vertex: vertexAt(x, SPACING * 0.5),
 }));
@@ -32,8 +32,9 @@ const BUTTON = {
   particle: particleAt(PATCHES.snooze.x, PATCHES.snooze.y),
 };
 
-/** Where the slap presses Snooze to, in the world. */
-const DENT: Triple = [-0.45, 0.1, 0.82];
+/** Where the sleeper holds Snooze up to be read, and where its slap presses it to, in the world. */
+const SHOWN: Triple = [-0.47, 0.36, 0.86];
+const DENT: Triple = [-0.45, 0.12, 0.84];
 
 /** Who holds the duvet, for its solver: the pointer by `grip`, the sleeper's hands and its feet. */
 export const gripsOf = (now: Now, grip: number) => [
@@ -41,7 +42,12 @@ export const gripsOf = (now: Now, grip: number) => [
   ...now.hands.map((hand, k) => ({
     ...(hand.on === 'hem'
       ? { goal: hand.target, particle: GRASPS[k].particle, pull: 9, fist: 0.13 }
-      : { goal: DENT, particle: BUTTON.particle, pull: 1.3, fist: 0.4 }),
+      : {
+          goal: hand.held > 0 ? DENT : SHOWN,
+          particle: BUTTON.particle,
+          pull: 1.3,
+          fist: hand.held > 0 ? 0.4 : 0.55,
+        }),
     grip: hand.grip,
   })),
   ...SPREADS.map(({ particle, goal }) => ({

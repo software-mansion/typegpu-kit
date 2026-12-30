@@ -233,7 +233,7 @@ export function createQuilt(root: TgpuRoot, duvet: Duvet, page: Page['ink']) {
     frameAt,
 
     /** Smooths the particles into the drawn surface, after the simulation's last step. */
-    skin(pass: TgpuComputePass) {
+    prepare(pass: TgpuComputePass) {
       placing.with(pass).dispatchWorkgroups(GROUPS);
       turning.with(pass).dispatchWorkgroups(GROUPS);
     },

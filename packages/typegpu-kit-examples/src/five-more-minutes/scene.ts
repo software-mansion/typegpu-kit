@@ -21,6 +21,7 @@ import { createAudio } from './audio.ts';
 import { createDuvet } from './duvet.ts';
 import { STEP } from './fabric.ts';
 import { graspsOf, gripsOf } from './grips.ts';
+import { WIDTH } from './layout.ts';
 import { createNoodles } from './noodles.ts';
 import { createNumerals } from './numerals.ts';
 import { createPage } from './page.ts';
@@ -40,7 +41,7 @@ const SAMPLES = 4;
 const HDR = 'rgba16float';
 /** The vertical field of view in radians, and the metres across the view always holds. */
 const FOV = 0.56;
-const HOLDS = 2.6;
+const SPANS = 2.6;
 /** Metres from the camera to the bed on a wide screen. */
 const NEAREST = 4.65;
 /** Steps the duvet has fallen towards the sleeper when the first frame shows. */
@@ -49,8 +50,15 @@ const SETTLING = 16;
 const MORNING = 24;
 /** Seconds from a stroke's start over which the fingers close on the fabric. */
 const CLOSE = 0.12;
+/** What the camera looks at, and on the caught face, on wide and tall screens. */
+const TARGET = [0, 0.6, 0] as const;
+const CLOSE_UP = { near: 0.36, wide: [0, 0.78, -0.4], tall: [0, 0.75, -0.2] } as const;
+/** How much farther away the camera steps from the flying duvet. */
+const STEPS_BACK = 0.14;
+/** The duvet before its first report. */
+const COVERED = { cover: 1, wide: WIDTH };
 
-const Dot = d.struct({
+const Touch = d.struct({
   at: d.vec2f,
   /** Height over width of the picture. */
   aspect: d.f32,
@@ -75,7 +83,7 @@ const sunAt = (late: number) => {
 
 /** Metres from the camera to the bed, so that the bed fits across the screen. */
 const distanceOf = ({ width, height }: { width: number; height: number }) =>
-  Math.max(NEAREST, (HOLDS / 2 / Math.tan(FOV / 2) / width) * height);
+  Math.max(NEAREST, (SPANS / 2 / Math.tan(FOV / 2) / width) * height);
 
 /** How far down it looks: a tall screen has the room to see the bed from above. */
 const pitchOf = ({ width, height }: { width: number; height: number }) =>
@@ -96,7 +104,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   });
   const view = cameras.orbit(root, {
     size: surface,
-    target: [0, 0.6, 0],
+    target: [...TARGET],
     distance: distanceOf(surface),
     yaw: 0,
     pitch: pitchOf(surface),
@@ -156,7 +164,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   light.shadow.add(...moving, ...room.casters);
 
   const glow = bloom.create(root, { source: screen.hdr, settings: { threshold: 1.5 } });
-  const touch = root.createUniform(Dot);
+  const touch = root.createUniform(Touch);
   const final = finish.create(root, {
     format: surface.format,
     source: screen.hdr,
@@ -166,7 +174,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     grade: (color, uv) => {
       'use gpu';
       const off = (uv - touch.$.at) * d.vec2f(1 / touch.$.aspect, 1);
-      const radius = 0.036 - touch.$.press * 0.007;
+      const radius = (0.036 - touch.$.press * 0.007) * std.min(1, 1 / std.sqrt(touch.$.aspect));
       const far = std.length(off) - radius;
       const disc = std.smoothstep(0.0018, -0.0018, far) * 0.42;
       const rim = std.smoothstep(0.0022, 0.0006, std.abs(far)) * 0.9;
@@ -197,6 +205,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const story = createStory((cue) => audio.cue(cue));
   const player = createPlayer({ view, story, audio, sense });
   let laid = false;
+  /** The distance the story last asked for, and how far a player has zoomed from it. */
+  let asked = view.goal.distance;
+  let zoom = 1;
   let wasTall = surface.height > surface.width;
   /** How far the touch dot shows, from 0 to 1. */
   let dot = 0;
@@ -224,10 +235,17 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       view.update(dt);
       player.update(dt);
       const { holding, pull, ray } = player.now;
-      story.update(dt, pull, values.grip, sense.latest?.cover ?? 1);
+      story.update(dt, pull, values.grip, sense.latest ?? COVERED);
       const { now } = story;
-      view.goal.distance = distanceOf(surface) * (1 + now.back * 0.2);
       const tall = surface.height > surface.width;
+      // Whoever plays may zoom, on top of where the story has the camera
+      zoom *= view.goal.distance / asked;
+      const near = 1 - now.close * (tall ? STEPS_BACK : CLOSE_UP.near);
+      view.goal.distance = distanceOf(surface) * (1 + now.back * STEPS_BACK) * near * zoom;
+      asked = view.goal.distance;
+      for (const [k, to] of (tall ? CLOSE_UP.tall : CLOSE_UP.wide).entries()) {
+        view.goal.target[k] = TARGET[k] + (to - TARGET[k]) * now.close;
+      }
       if (tall !== wasTall) view.goal.pitch = pitchOf(surface);
       wasTall = tall;
       sleeper.pose(now.pose);
@@ -244,8 +262,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       light.settings.patch({ sunDirection: sun.direction, sunColor: sun.color });
       light.shadow.aim(sun.direction);
       numerals.update(dt, minutes, now.shake, seconds);
-      page.show(frame, morning);
-      quilt.pressed.write(d.vec2f(...now.pressed));
+      page.record(frame, morning);
+      quilt.pressed.write(d.vec4f(...now.pressed, now.lit, 0));
 
       const grip = now.flying ? 1 : holding === undefined ? 0 : Math.min(1, holding / CLOSE);
       duvet.ray.write({
@@ -259,18 +277,17 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       duvet.billow.write(d.vec2f(now.toss, now.wave));
       duvet.hands.write(gripsOf(now, grip));
       noodles.grasps.write(graspsOf(now, sleeper.joints));
-      noodles.update(
-        sleeper,
-        now.hands.map((hand) => hand.curl),
-        seconds,
-        now.hands.map((hand) => hand.slack),
-        now.slapping,
-        now.snores,
-      );
+      noodles.update(sleeper, now, seconds, tall ? 0.72 : 1);
 
       const speed = dt > 0 ? Math.abs((pull ?? 0) - pulled) / dt : 0;
       pulled = pull ?? 0;
-      audio.follow(values.sound, now.ringing > 0, now.exposed ? 0 : 1, now.flying ? 3 : speed);
+      audio.follow(
+        values.sound,
+        now.ringing > 0,
+        now.snores > 0.5,
+        now.exposed ? 0 : 1,
+        now.flying ? 3 : speed,
+      );
 
       const steps = laid ? sim.update(dt) : 1;
       const compute = frame.encoder.beginComputePass();
@@ -291,9 +308,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         duvet.step(compute, steps, laid ? 0 : SETTLING);
         laid = true;
       }
-      quilt.skin(compute);
-      noodles.settle(compute);
-      sense.tell(compute);
+      quilt.prepare(compute);
+      noodles.prepare(compute);
+      sense.prepare(compute);
       compute.end();
       sense.reader.capture(frame);
 

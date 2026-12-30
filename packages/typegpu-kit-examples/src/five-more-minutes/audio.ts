@@ -145,9 +145,9 @@ export function createAudio() {
 
     /**
      * Follows a frame: the bells while it is `ringing`, as if from under the duvet by how much it
-     * `covers` them, snores while it is not, and cotton that rubs at `speed` metres a second.
+     * `covers` them, snores while the sleeper is `asleep`, and cotton that rubs at `speed` metres a second.
      */
-    follow(on: boolean, ringing: boolean, covers: number, speed: number) {
+    follow(on: boolean, ringing: boolean, asleep: boolean, covers: number, speed: number) {
       if (!ready()) return;
       const now = context!.currentTime;
       master!.gain.setTargetAtTime(on ? LOUD : 0, now, 0.03);
@@ -165,7 +165,7 @@ export function createAudio() {
           }
           strike += STRIKE;
         }
-      } else if (now > snore) {
+      } else if (asleep && now > snore) {
         snore = now + SNORE;
         // In through the nose, in flutters, and out as a whistle
         for (let k = 0; k < 13; k++) hiss(now + k * 0.075, 0.07, 0.12 + k * 0.014, 260, 340, 4);

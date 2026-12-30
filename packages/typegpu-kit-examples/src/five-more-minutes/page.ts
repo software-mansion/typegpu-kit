@@ -48,10 +48,10 @@ export function createPage(root: TgpuRoot, baked: Baked) {
   return {
     ink: page.ink,
     /** Names the morning after `snoozes`. */
-    show(frame: Frame, snoozes: number) {
+    record(frame: Frame, snoozes: number) {
       if (snoozes === shown) return;
       shown = snoozes;
-      const name = MORNINGS[snoozes % MORNINGS.length];
+      const name = MORNINGS[Math.min(snoozes, MORNINGS.length - 1)];
       words.write(2, name, { em: Math.min(78, 1150 / name.length) });
       paint.record(frame);
     },

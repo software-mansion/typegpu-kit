@@ -1,7 +1,7 @@
 import { readback } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import type { Duvet } from './duvet.ts';
-import { ACROSS, ALONG, DISC, PARTICLES, PATCHES } from './layout.ts';
+import { ACROSS, ALONG, DISC, PARTICLES, PATCHES, WIDTH } from './layout.ts';
 import { particleAt } from './quilt.ts';
 
 /** Particles between the ones that tell how much of the sleeper is covered. */
@@ -19,9 +19,13 @@ const Sense = d.struct({
   snooze: d.vec3f,
   cover: d.f32,
   stop: d.vec3f,
+  /** Metres between the duvet's sides, across its patches. */
+  wide: d.f32,
 });
 
 const SNOOZE = particleAt(PATCHES.snooze.x, PATCHES.snooze.y);
+const LEFT = particleAt(0, PATCHES.stop.y);
+const RIGHT = particleAt(WIDTH, PATCHES.stop.y);
 const STOP = particleAt(PATCHES.stop.x, PATCHES.stop.y);
 
 /** Reads back where the duvet and its patches really are, for taps and for the fight. */
@@ -53,6 +57,7 @@ export function createSense(root: TgpuRoot, duvet: Duvet) {
         snooze: duvet.points.$[SNOOZE].xyz,
         cover: std.select(d.f32(1), std.saturate(over / COVERS), rows > 0),
         stop: duvet.points.$[STOP].xyz,
+        wide: std.distance(duvet.points.$[LEFT].xyz, duvet.points.$[RIGHT].xyz),
       });
     }),
   });
@@ -65,7 +70,7 @@ export function createSense(root: TgpuRoot, duvet: Duvet) {
     },
 
     /** Records the report, after the duvet's last step. */
-    tell(pass: TgpuComputePass) {
+    prepare(pass: TgpuComputePass) {
       telling.with(pass).dispatchWorkgroups(1);
     },
 

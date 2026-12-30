@@ -20,6 +20,9 @@ const BUTTER = paint(0.96, 0.64, 0.16);
 const INDIGO = paint(0.15, 0.24, 0.5);
 const COCOA = paint(0.3, 0.16, 0.12);
 
+/** How much brighter than its dye a lit patch is. */
+const LIGHT = 1.1;
+
 /** The page's share of height that the name of the morning takes. */
 const NAME_ROWS = ROWS_OF_PAGE.label[1] - ROWS_OF_PAGE.label[0];
 
@@ -78,8 +81,8 @@ const stitches = (off: number, along: number, soft: number) => {
 /** How the duvet looks up close: cotton, a gingham lining, stitching, patches and embroidery. */
 export function createSewing(root: TgpuRoot, page: Page['ink']) {
   const smooth = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
-  /** How far each patch is pressed in, from 0 to 1. */
-  const pressed = root.createUniform(d.vec2f);
+  /** How far Snooze and Stop are pressed in, and how brightly Snooze is lit, from 0 to 1. */
+  const pressed = root.createUniform(d.vec4f);
 
   const pixelOf = (vertex: d.Infer<typeof Fabric>) => {
     'use gpu';
@@ -141,6 +144,7 @@ export function createSewing(root: TgpuRoot, page: Page['ink']) {
       const border = stitches(patch + 0.02, cloth.x + cloth.y, soft);
       felt = std.mix(felt, std.mix(dye, COTTON, 0.65), border * 0.9);
       felt = std.mix(felt, ink * satin, inked * within);
+      felt *= 1 + std.select(pressed.$.z, 0, isStop) * LIGHT;
       color = std.mix(color, felt, cover);
       sewn *= 1 - cover;
       // The name of the morning, embroidered straight onto the cotton
