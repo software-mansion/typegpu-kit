@@ -59,7 +59,7 @@ export function createDrink(options: {
       const glint = std.pow(std.saturate(std.dot(std.reflect(dir, n), toSun)), 90) * 2.6;
       const far = light.glowAt(p + std.reflect(dir, n) * 0.4);
       const above = light.glowAt(d.vec3f(p.x, TOP - 0.7, p.z));
-      return Bands({
+      const ice = Bands({
         low:
           sun.low * (lets + glint) +
           inner.low * d.vec4f(0.03, 0.03, 0.028, 0.026) +
@@ -77,6 +77,9 @@ export function createDrink(options: {
           0.003 +
           edge * 0.014,
       });
+      // Cubes too keep to the dark until the boat shows
+      const seenBy = 0.3 + 0.7 * world.$.shown;
+      return Bands({ low: ice.low * seenBy, high: ice.high * seenBy });
     }
     if (kind === d.f32(SAIL)) {
       // Canvas lets some of the sun through
@@ -248,7 +251,7 @@ export function createDrink(options: {
       const facing =
         std.step(0, std.dot(dir, to)) *
         std.smoothstep(0.94, 0.72, std.length(from.xz * world.$.right.xz) / INNER);
-      const disc = std.smoothstep(LENS * 1.04, LENS * 0.84, miss) * std.step(mirrored, 0.5);
+      const disc = std.smoothstep(LENS * 1.05, LENS * 0.76, miss) * std.step(mirrored, 0.5);
       const glitter = std.exp(-((miss / (LENS * 2.2)) ** 2)) * std.step(1.5, mirrored) * 1.5;
       color += clear * (SUN * facing * (disc + glitter));
       if (disc < 0.5) {

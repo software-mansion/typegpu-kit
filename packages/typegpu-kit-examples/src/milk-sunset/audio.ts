@@ -13,7 +13,14 @@ export function createAudio() {
 
   /** Starts the audio at the first touch, as browsers ask. */
   const wake = () => {
-    if (!on || context || typeof AudioContext === 'undefined') {
+    if (!on || typeof AudioContext === 'undefined') {
+      return;
+    }
+    if (context) {
+      // Browsers and phones suspend a context they started, as when the page is hidden
+      if (context.state === 'suspended') {
+        void context.resume();
+      }
       return;
     }
     context = new AudioContext();

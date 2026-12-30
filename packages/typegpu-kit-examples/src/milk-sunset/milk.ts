@@ -17,7 +17,7 @@ import {
 /** Seconds a step takes. */
 export const STEP = 1 / 60;
 const CELLS = GRID.flow;
-const FINE = GRID.milk;
+const MILK_CELLS = GRID.milk;
 /** Jacobi iterations a step. The pressure starts from the last step's. */
 const ITERATIONS = 19;
 /** How fast milk sinks, per unit of density over its surroundings. */
@@ -68,8 +68,8 @@ export function createMilk(root: TgpuRoot, noise: Noise) {
   const moved = volume(root, CELLS, 'milk moved velocity');
   const curl = volume(root, CELLS, 'milk curl');
   const pressure = ['a', 'b'].map((name) => volume(root, CELLS, `milk pressure ${name}`));
-  const milk = ['a', 'b'].map((name) => volume(root, FINE, `milk ${name}`));
-  const predicted = volume(root, FINE, 'milk predicted');
+  const milk = ['a', 'b'].map((name) => volume(root, MILK_CELLS, `milk ${name}`));
+  const predicted = volume(root, MILK_CELLS, 'milk predicted');
   const smooth = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
 
   const milkLayout = tgpu.bindGroupLayout({ milk: { texture: d.texture3d(d.f32) } });
@@ -260,27 +260,27 @@ export function createMilk(root: TgpuRoot, noise: Noise) {
 
   const predict = kernel(({ id }) => {
     'use gpu';
-    const from = back(centerOf(id, FINE), STEP);
+    const from = back(centerOf(id, MILK_CELLS), STEP);
     std.textureStore(predicted.write.$, id, d.vec4f(at(from), 0, 0, 0));
   });
 
   /** MacCormack's second half: adds back what the first blurred, within its neighbours' range. */
   const carry = kernel(({ id }) => {
     'use gpu';
-    const p = centerOf(id, FINE);
+    const p = centerOf(id, MILK_CELLS);
     const from = back(p, STEP);
     const ahead = back(p, -STEP);
     const guess = std.textureLoad(predicted.read.$, id, 0).x;
     const again = std.textureSampleLevel(predicted.read.$, smooth.$, uvwOf(ahead), 0).x;
     const own = std.textureLoad(milkLayout.$.milk, id, 0).x;
-    const corner = d.vec3i(std.floor(uvwOf(from) * FINE - 0.5));
+    const corner = d.vec3i(std.floor(uvwOf(from) * MILK_CELLS - 0.5));
     let low = d.f32(1e3);
     let high = d.f32(0);
     for (const k of tgpu.unroll(std.range(8))) {
       const cell = corner + d.vec3i(k & 1, (k >> 1) & 1, (k >> 2) & 1);
       const near = std.textureLoad(
         milkLayout.$.milk,
-        std.clamp(cell, d.vec3i(), d.vec3i(FINE - 1)),
+        std.clamp(cell, d.vec3i(), d.vec3i(MILK_CELLS - 1)),
         0,
       ).x;
       low = std.min(low, near);
@@ -354,9 +354,9 @@ export function createMilk(root: TgpuRoot, noise: Noise) {
       pass.setPipeline(projecting);
       dispatch(pass, CELLS);
       pass.setPipeline(predicting[current]!);
-      dispatch(pass, FINE);
+      dispatch(pass, MILK_CELLS);
       pass.setPipeline(carrying[current]!);
-      dispatch(pass, FINE);
+      dispatch(pass, MILK_CELLS);
       current = 1 - current;
     },
   };

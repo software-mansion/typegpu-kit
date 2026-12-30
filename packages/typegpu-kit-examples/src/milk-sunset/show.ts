@@ -34,14 +34,14 @@ const HEIGHTS = [0.6, 2.8] as const;
 /** Where it stands over a clear glass. */
 const NOON = 2.6;
 /** Where it stands beside the glass before that, and after the sun has set. */
-const BESIDE = { wide: 0.86, tall: 0.64 };
+const BESIDE = { wide: 0.86, tall: 0.54 };
 const DUSK = 0.6;
 /** How close the evening starts, between the whole bar and a sky alone. */
 const NEAR = 0.3;
 const MOST_MILK = 3.6;
 /** How far above the liqueur the olive hangs, and where it waits. */
 const MOON = 1.12;
-const AWAY = 4;
+const OUT = 4;
 
 const smooth = (from: number, to: number, x: number) => {
   const t = Math.min(1, Math.max(0, (x - from) / (to - from)));
@@ -79,7 +79,7 @@ export function createShow(onSound: (sound: Sound) => void) {
     keep: 1,
     /** The milk whose light the camera has got used to, in drops. */
     used: 0,
-    olive: AWAY,
+    olive: OUT,
   };
   const goal = {
     bearing: BESIDE.wide,
@@ -194,8 +194,11 @@ export function createShow(onSound: (sound: Sound) => void) {
      * has just landed, the thread that follows it, or none. Ends the pushes so far too.
      */
     take(steps: number) {
+      const { drop, since, stir } = state;
+      // A push is shared among the steps, and what is left of it works on in each
+      const share = pushed ? 1 / steps : 1;
+      const shared = [stir.px * share, stir.py * share, stir.pz * share] as const;
       pushed = false;
-      const { drop, since } = state;
       const milk = landing;
       landing = 0;
       const head = since < 0.12;
@@ -212,6 +215,7 @@ export function createShow(onSound: (sound: Sound) => void) {
         radius: head ? HEAD : THREAD.radius,
         density: milk > 0 ? milk * 14 : thread ? THREAD.density * steps * brought : 0,
         moves,
+        push: shared,
       };
     },
     /** How fast the milk settles now, per second. */
@@ -349,7 +353,7 @@ export function createShow(onSound: (sound: Sound) => void) {
       state.lift += (goal.lift - state.lift) * clock.ease(dt, 5);
       state.used += (state.milk - state.used) * clock.ease(dt, state.milk > state.used ? 0.55 : 2);
       state.swell += (1 - state.swell) * clock.ease(dt, 0.7);
-      state.olive += ((moon ? SEA + MOON : AWAY) - state.olive) * clock.ease(dt, 3.4);
+      state.olive += ((moon ? SEA + MOON : OUT) - state.olive) * clock.ease(dt, 3.4);
     },
     /** The torch's lens in the scene. */
     torch(): [number, number, number] {

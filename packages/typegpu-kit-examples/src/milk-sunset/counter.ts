@@ -57,7 +57,7 @@ export function createCounter(options: {
     'use gpu';
     const torch = bar.torchAlong(from, dir);
     if (torch.w >= 0) {
-      return torch.xyz * sharp;
+      return torch.xyz * (sharp * sharp);
     }
     return beyond(from, dir, sharp);
   };

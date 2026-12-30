@@ -148,6 +148,8 @@ export function createTumbler(options: {
         color += bar.lamps(std.normalize(below + d.vec3f(n.x * 1.4, 0.35, 1))) * 0.05;
       }
     }
+    // Thick glass at the edges takes light away
+    color *= 0.45 + 0.55 * std.smoothstep(0, 0.36, std.saturate(-std.dot(outward, dir)));
     // The rim's bright line
     color +=
       (seen(light.glowAt(d.vec3f(p.x * 0.8, TOP - 0.1, p.z * 0.8))) * 0.4 + 0.07) * (over * over);
@@ -175,7 +177,9 @@ export function createTumbler(options: {
     const soft = std.saturate(std.dot(n, sun) * 0.6 + 0.4);
     const key = std.saturate(std.dot(n, std.normalize(d.vec3f(-0.7, 0.4, 0.6))));
     const color = d.vec3f(1, 0.97, 0.93) * (0.12 + soft * 0.75 + key * 0.3);
-    return d.vec4f(color, std.smoothstep(1, 0.9, r));
+    // Wet milk: a glint towards the torch, bright enough to bloom
+    const glint = std.pow(std.saturate(std.dot(std.reflect(dir, n), sun)), 40) * 5;
+    return d.vec4f(color + glint, std.smoothstep(1, 0.9, r));
   };
 
   /** Direction of the ray through a point of the picture. */

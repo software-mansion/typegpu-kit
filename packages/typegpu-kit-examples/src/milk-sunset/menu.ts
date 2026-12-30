@@ -145,7 +145,10 @@ export function createMenu(root: TgpuRoot, surface: Surface, baked: Baked) {
   const lay = (state: {
     drink: number;
     clock: string;
+    /** Opacity of the buttons and swatches, of the names, and of the line and clock under them. */
     fade: number;
+    title: number;
+    caption: number;
     pressed: readonly number[];
   }) => {
     const { width, height } = surface;
@@ -186,7 +189,9 @@ export function createMenu(root: TgpuRoot, surface: Surface, baked: Baked) {
       write(LABEL.title, drink.name, tall ? 34 : 60, -0.035);
       write(LABEL.line, drink.line, tall ? 13.5 : 18);
 
-      let x = tall ? left - (148 + 76 + 84 + 20) * 0.5 * unit : left;
+      let x = tall
+        ? left - (BUTTONS.reduce((sum, { wide }) => sum + wide, 0) + 20) * 0.5 * unit
+        : left;
       BUTTONS.forEach(({ label, wide }, i) => {
         const w = wide * unit;
         boxes[DRINKS.length + i] = { x: x + w / 2, y: rows.buttons * unit, w, h: 44 * unit };
@@ -205,23 +210,23 @@ export function createMenu(root: TgpuRoot, surface: Surface, baked: Baked) {
       });
     }
 
-    const look = `${key}:${state.fade.toFixed(3)}:${state.pressed.map((p) => p.toFixed(2)).join()}`;
+    const look = `${key}:${state.fade.toFixed(3)}:${state.title.toFixed(3)}:${state.caption.toFixed(3)}:${state.pressed.map((p) => p.toFixed(2)).join()}`;
     if (look === looks) {
       return;
     }
     looks = look;
-    const at = (label: number, x: number, y: number, color: d.v4f, dim = 1) =>
+    const at = (label: number, x: number, y: number, color: d.v4f, fade = state.fade) =>
       labels.labels.patch({
         [label]: {
           position: d.vec3f(x, y, 0),
-          color: d.vec4f(color.x, color.y, color.z, color.w * state.fade * dim),
+          color: d.vec4f(color.x, color.y, color.z, color.w * fade),
         },
       });
-    at(LABEL.bar, left, rows.bar * unit, BRASS);
-    at(LABEL.motto, left, rows.motto * unit, DIM);
-    at(LABEL.title, left, rows.title * unit, CREAM);
-    at(LABEL.line, left, rows.line * unit, CREAM, 0.55);
-    at(LABEL.clock, left, rows.clock * unit, BRASS, 0.9);
+    at(LABEL.bar, left, rows.bar * unit, BRASS, state.title);
+    at(LABEL.motto, left, rows.motto * unit, DIM, state.title);
+    at(LABEL.title, left, rows.title * unit, CREAM, state.title);
+    at(LABEL.line, left, rows.line * unit, CREAM, 0.55 * state.caption);
+    at(LABEL.clock, left, rows.clock * unit, BRASS, 0.9 * state.caption);
     items.write(
       boxes.map(({ x, y, w, h }, i) => {
         const drinkAt = DRINKS[i];

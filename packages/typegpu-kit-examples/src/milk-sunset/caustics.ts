@@ -9,7 +9,7 @@ import type { Milk } from './milk.ts';
 
 const SIZE = 1024;
 /** The counter the map covers, from the glass's axis to each side. */
-const REACH = 4.6;
+const SPAN = 4.6;
 /** Rays across the sheet: round the glass and up it. */
 const ACROSS = 72;
 const UP = 64;
@@ -105,7 +105,7 @@ export function createCaustics(
       }
       const left = seen(through(depth, world.$.fat, world.$.violet * chord, inky * 0.7));
       return {
-        position: d.vec4f(ray.land.x / REACH, -ray.land.y / REACH, 0, 1),
+        position: d.vec4f(ray.land.x / SPAN, -ray.land.y / SPAN, 0, 1),
         stretch,
         color: std.max(left, d.vec3f()) * ray.light,
       };
@@ -132,8 +132,8 @@ export function createCaustics(
     /** Light the glass casts at x and z on the counter. */
     at: (p: d.v2f) => {
       'use gpu';
-      const uv = d.vec2f(p.x, p.y) / (2 * REACH) + 0.5;
-      const edge = std.smoothstep(1, 0.7, std.length(p) / REACH);
+      const uv = d.vec2f(p.x, p.y) / (2 * SPAN) + 0.5;
+      const edge = std.smoothstep(1, 0.7, std.length(p) / SPAN);
       // The lens is wide, so the light softens with distance
       const soft = 0.004 + 0.008 * std.saturate(std.length(p) - 1);
       let sum = std.textureSampleLevel(read.$, smooth.$, uv, 0).xyz * 2;
