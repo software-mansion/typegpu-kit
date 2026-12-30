@@ -5,6 +5,7 @@ modules: [kit/readback]
 ---
 
 import Hidden from '../../../components/album/Hidden.astro';
+import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 import Rules from '../../../components/site/Rules.astro';
 import ReadbackTimeline from '../../../components/viz/ReadbackTimeline.astro';
 import CountersTimeline from '../../../components/viz/CountersTimeline.astro';
@@ -101,6 +102,18 @@ const heights = root.createBuffer(d.arrayOf(d.f32, 256 * 256 + 128 * 128)).$usag
 // the second level, after the first's 256 × 256 floats
 const coarse = readback.create(root, heights, { as: Float32Array, offset: 256 * 256 * 4 });
 ```
+
+The numbers on these badges are such a range: a kernel counts the dots in each app's land into the first words of a buffer it also uses for itself, and only the counts come back.
+
+<Hidden card="badge-life">
+  <ExampleFigure
+    example="badge-life"
+    controls={['matrix', 'finger']}
+    values={{ sound: false }}
+    says="A phone's home screen whose unread badge bursts into 4 812 dots that gather into cells between the icons. Each app's badge shows how many dots are in its land, read back from the GPU 30 times a second."
+    caption="Drag to feed the dots, or tap an app to call them home. Each badge shows how many are in its app's land."
+  />
+</Hidden>
 
 ## Reading several buffers together
 

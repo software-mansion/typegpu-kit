@@ -49,7 +49,9 @@ export function createEyes(
       'use gpu';
       const eye = eyes.$;
       const grown = std.saturate((eye.mass - 30) / 160);
-      const radius = std.mix(std.mix(SMALL, LARGE, grown), LONE, will.$.alone) * std.smoothstep(0, 0.6, eye.open);
+      const radius =
+        std.mix(std.mix(SMALL, LARGE, grown), LONE, will.$.alone) *
+        std.smoothstep(0, 0.6, eye.open);
       const local = (d.vec2f(d.f32(vertex & 1), d.f32(vertex >>> 1)) * 2 - 1) * QUAD;
       const position = toClip(eye.position + local * radius);
       return Face({ position, local, middle: eye.position, radius, open: eye.open });

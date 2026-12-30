@@ -17,6 +17,7 @@ export interface Hiding {
 const ROWS: Readonly<Record<string, readonly [string, string, string]>> = {
   afterimage: ['/kit/finish/', 'Final pass', 'the last pass to the screen'],
   'area-lights': ['/kit/area-lights/', 'Area lights', 'light from a whole rectangle'],
+  'badge-life': ['/kit/readback/#reading-a-range', 'Readback', 'only the part you need'],
   benthos: ['/kit/clock/', 'Clock', 'keeping time'],
   blockfall: ['/kit/table/#removing-rows', 'Tables', 'rows that come and go'],
   censer: ['/kit/targets/', 'Render targets', 'textures that share a size'],

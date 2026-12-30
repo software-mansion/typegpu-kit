@@ -118,15 +118,31 @@ export function createHome(root: TgpuRoot, gpu: BoardGpu, sharp: TgpuUniform<typ
         for (let k = 0; k < 4; k++) {
           const half = std.select(d.f32(0.56), 0.3, k === 3);
           const at = p - d.vec2f(half - 0.56, d.f32(k) * 0.27 - 0.22);
-          color = std.mix(color, PENCIL, cover(sdRoundedBox2d(at, d.vec2f(half, 0.035), 0.035) * unit));
+          color = std.mix(
+            color,
+            PENCIL,
+            cover(sdRoundedBox2d(at, d.vec2f(half, 0.035), 0.035) * unit),
+          );
         }
         break;
       }
       case 4: {
         color = std.mix(color, PAPER, cover(sdDisk(p, 0.68) * unit));
-        color = std.mix(color, INK, cover((sdLine(p, d.vec2f(), d.vec2f(-0.27, -0.2)) - 0.055) * unit));
-        color = std.mix(color, INK, cover((sdLine(p, d.vec2f(), d.vec2f(0.12, -0.5)) - 0.04) * unit));
-        color = std.mix(color, OCHRE, cover((sdLine(p, d.vec2f(-0.05, -0.12), d.vec2f(0.2, 0.46)) - 0.018) * unit));
+        color = std.mix(
+          color,
+          INK,
+          cover((sdLine(p, d.vec2f(), d.vec2f(-0.27, -0.2)) - 0.055) * unit),
+        );
+        color = std.mix(
+          color,
+          INK,
+          cover((sdLine(p, d.vec2f(), d.vec2f(0.12, -0.5)) - 0.04) * unit),
+        );
+        color = std.mix(
+          color,
+          OCHRE,
+          cover((sdLine(p, d.vec2f(-0.05, -0.12), d.vec2f(0.2, 0.46)) - 0.018) * unit),
+        );
         color = std.mix(color, OCHRE, cover(sdDisk(p, 0.07) * unit));
         break;
       }
@@ -135,16 +151,28 @@ export function createHome(root: TgpuRoot, gpu: BoardGpu, sharp: TgpuUniform<typ
         bubble = std.min(bubble, sdLine(p, d.vec2f(-0.3, 0.2), d.vec2f(-0.44, 0.52)) - 0.09);
         color = std.mix(color, PAPER, cover(bubble * unit));
         for (let k = -1; k <= 1; k++) {
-          color = std.mix(color, TEAL, cover(sdDisk(p - d.vec2f(d.f32(k) * 0.27, -0.06), 0.085) * unit));
+          color = std.mix(
+            color,
+            TEAL,
+            cover(sdDisk(p - d.vec2f(d.f32(k) * 0.27, -0.06), 0.085) * unit),
+          );
         }
         break;
       }
       case 6: {
         color = std.mix(color, MEADOW, cover(sdDisk(p - d.vec2f(-0.75, 0.7), 0.75) * unit));
         color = std.mix(color, MIST, cover(sdDisk(p - d.vec2f(0.95, -0.75), 0.62) * unit));
-        color = std.mix(color, PAPER, cover((sdLine(p, d.vec2f(-1, -0.45), d.vec2f(1, 0.62)) - 0.09) * unit));
+        color = std.mix(
+          color,
+          PAPER,
+          cover((sdLine(p, d.vec2f(-1, -0.45), d.vec2f(1, 0.62)) - 0.09) * unit),
+        );
         let pin = sdDisk(p - d.vec2f(0.02, -0.2), 0.32);
-        pin = std.min(pin, sdLine(p, d.vec2f(0.02, 0), d.vec2f(0.02, 0.4)) - std.mix(0.21, 0.02, std.saturate(p.y / 0.4)));
+        pin = std.min(
+          pin,
+          sdLine(p, d.vec2f(0.02, 0), d.vec2f(0.02, 0.4)) -
+            std.mix(0.21, 0.02, std.saturate(p.y / 0.4)),
+        );
         color = std.mix(color, INK, cover(pin * unit));
         color = std.mix(color, PAPER, cover(sdDisk(p - d.vec2f(0.02, -0.2), 0.12) * unit));
         break;
@@ -158,9 +186,21 @@ export function createHome(root: TgpuRoot, gpu: BoardGpu, sharp: TgpuUniform<typ
         break;
       }
       case 8: {
-        color = std.mix(color, PAPER, cover(sdRoundedBox2d(p - d.vec2f(0, 0.04), d.vec2f(0.62, 0.42), 0.13) * unit));
-        color = std.mix(color, LEATHER, cover(sdBox2d(p - d.vec2f(0, -0.1), d.vec2f(0.62, 0.07)) * unit));
-        color = std.mix(color, OCHRE, cover(sdRoundedBox2d(p - d.vec2f(0.33, 0.24), d.vec2f(0.15, 0.07), 0.05) * unit));
+        color = std.mix(
+          color,
+          PAPER,
+          cover(sdRoundedBox2d(p - d.vec2f(0, 0.04), d.vec2f(0.62, 0.42), 0.13) * unit),
+        );
+        color = std.mix(
+          color,
+          LEATHER,
+          cover(sdBox2d(p - d.vec2f(0, -0.1), d.vec2f(0.62, 0.07)) * unit),
+        );
+        color = std.mix(
+          color,
+          OCHRE,
+          cover(sdRoundedBox2d(p - d.vec2f(0.33, 0.24), d.vec2f(0.15, 0.07), 0.05) * unit),
+        );
         break;
       }
       case 9: {
@@ -173,15 +213,25 @@ export function createHome(root: TgpuRoot, gpu: BoardGpu, sharp: TgpuUniform<typ
         break;
       }
       case 10: {
-        const q = d.vec2f((p.x + p.y) * 0.707, (p.y - p.x) * 0.707);
-        const leaf = std.max(sdDisk(q - d.vec2f(0.36, 0), 0.76), sdDisk(q + d.vec2f(0.36, 0), 0.76));
+        const q = d.vec2f((p.x + p.y) * Math.SQRT1_2, (p.y - p.x) * Math.SQRT1_2);
+        const leaf = std.max(
+          sdDisk(q - d.vec2f(0.36, 0), 0.76),
+          sdDisk(q + d.vec2f(0.36, 0), 0.76),
+        );
         color = std.mix(color, LEAF, cover(leaf * unit));
-        color = std.mix(color, VEIN, cover((sdLine(q, d.vec2f(0, -0.42), d.vec2f(0, 0.82)) - 0.03) * unit));
+        color = std.mix(
+          color,
+          VEIN,
+          cover((sdLine(q, d.vec2f(0, -0.42), d.vec2f(0, 0.82)) - 0.03) * unit),
+        );
         break;
       }
       case 12: {
         const q = p + d.vec2f(0.1, 0);
-        const side = std.max(std.dot(d.vec2f(q.x, std.abs(q.y)), d.vec2f(0.5, 0.866)) - 0.24, -q.x - 0.24);
+        const side = std.max(
+          std.dot(d.vec2f(q.x, std.abs(q.y)), d.vec2f(0.5, 0.866)) - 0.24,
+          -q.x - 0.24,
+        );
         color = std.mix(color, CREAM, cover((side - 0.08) * unit));
         break;
       }
@@ -219,7 +269,11 @@ export function createHome(root: TgpuRoot, gpu: BoardGpu, sharp: TgpuUniform<typ
     for (let k = 0; k < 9; k++) {
       const at = d.vec2f(d.f32(k % 3), d.f32(std.intdiv(k, 3))) - 1;
       const mini = sdRoundedBox2d(p - at * 0.54, d.vec2f(0.19), 0.09) * board.$.icon;
-      const tone = std.mix(tops.$[(k * 4 + 1) % APPS.length], bottoms.$[(k * 5 + 2) % APPS.length], 0.5);
+      const tone = std.mix(
+        tops.$[(k * 4 + 1) % APPS.length],
+        bottoms.$[(k * 5 + 2) % APPS.length],
+        0.5,
+      );
       color = std.mix(color, tone, cover(mini) * std.select(d.f32(0.75), 0, k === 8));
     }
     return color;
@@ -256,15 +310,19 @@ export function createHome(root: TgpuRoot, gpu: BoardGpu, sharp: TgpuUniform<typ
       // The button
       const press = buttonEdge(point);
       const cast = buttonEdge(point - d.vec2f(0.001, 0.006));
-      color *= 1 - 0.3 * std.exp(-std.max(cast, 0) * 110) * std.saturate(press * sharp.$.pixels + 0.5);
+      color *=
+        1 - 0.3 * std.exp(-std.max(cast, 0) * 110) * std.saturate(press * sharp.$.pixels + 0.5);
       const face = std.mix(PAPER, PEARL, std.saturate((point.y - board.$.button.y) * 20 + 0.5));
       color = std.mix(color, face, cover(press));
 
       // The battery at the right end of the status bar
       const cell = point - d.vec2f(board.$.half.x - 0.05, 0.026 - board.$.half.y);
-      const case_ = std.abs(sdRoundedBox2d(cell, d.vec2f(0.0135, 0.0065), 0.0028)) - 0.0007;
-      let battery = std.min(case_, sdRoundedBox2d(cell, d.vec2f(0.0108, 0.0038), 0.0012));
-      battery = std.min(battery, sdRoundedBox2d(cell - d.vec2f(0.0158, 0), d.vec2f(0.0009, 0.0024), 0.0008));
+      const shell = std.abs(sdRoundedBox2d(cell, d.vec2f(0.0135, 0.0065), 0.0028)) - 0.0007;
+      let battery = std.min(shell, sdRoundedBox2d(cell, d.vec2f(0.0108, 0.0038), 0.0012));
+      battery = std.min(
+        battery,
+        sdRoundedBox2d(cell - d.vec2f(0.0158, 0), d.vec2f(0.0009, 0.0024), 0.0008),
+      );
       for (let k = 0; k < 4; k++) {
         const tall = 0.0018 + d.f32(k) * 0.0016;
         const bar = cell - d.vec2f(d.f32(k) * 0.0052 - 0.043, 0.0065 - tall);

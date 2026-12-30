@@ -1,6 +1,15 @@
 import { memo, passes, type Produces } from '@typegpu/kit';
 import { sdRoundedBox2d } from '@typegpu/sdf';
-import { d, std, tgpu, type SampledFlag, type TgpuRoot, type TgpuReadonly, type TgpuTexture, type TgpuUniform } from 'typegpu';
+import {
+  d,
+  std,
+  tgpu,
+  type SampledFlag,
+  type TgpuRoot,
+  type TgpuReadonly,
+  type TgpuTexture,
+  type TgpuUniform,
+} from 'typegpu';
 import { APPS, BEAD, DOTS, type BoardGpu } from './board.ts';
 import { hex, type Sharp } from './home.ts';
 import type { Life } from './life.ts';
@@ -47,6 +56,13 @@ const Layers = tgpu.bindGroupLayout({
 const cornerOf = (vertex: number) => {
   'use gpu';
   return d.vec2f(d.f32(vertex & 1), d.f32(vertex >>> 1)) * 2 - 1;
+};
+
+/** The skin's height at a texel: 0 at a dot's edge, 1 at its top. */
+const heightAt = (at: d.v2i) => {
+  'use gpu';
+  const weight = std.textureLoad(Layers.$.field, at, 0).w;
+  return std.max(std.log(std.max(weight, 1e-4)) / FIRM, -1);
 };
 
 /**
@@ -177,13 +193,6 @@ export function createSkin(
     draw: (pass) => pass.draw(4, APPS.length),
   });
 
-  /** The skin's height at a texel: 0 at a dot's edge, 1 at its top. */
-  const heightAt = (at: d.v2i) => {
-    'use gpu';
-    const weight = std.textureLoad(Layers.$.field, at, 0).w;
-    return std.max(std.log(std.max(weight, 1e-4)) / FIRM, -1);
-  };
-
   const lacquer = passes.drawing({
     label: 'lacquer',
     ...passes.fullScreen,
@@ -201,7 +210,8 @@ export function createSkin(
       // The wave that reads wipes the glass with light
       const point = (uv * 2 - 1) * board.$.half;
       const crest = std.length(point - will.$.wave) - will.$.radius;
-      const sheen = std.exp(-std.abs(crest) * 60) + 0.5 * std.smoothstep(-0.2, 0, crest) * std.step(crest, 0);
+      const sheen =
+        std.exp(-std.abs(crest) * 60) + 0.5 * std.smoothstep(-0.2, 0, crest) * std.step(crest, 0);
       color += (d.vec3f(0.5) - color * 0.25) * sheen * will.$.reading * 0.75;
 
       const sample = std.textureLoad(Layers.$.field, at, 0);
@@ -222,7 +232,10 @@ export function createSkin(
       const apart = steep * BEAD * sharp.$.pixels;
       const whole = std.min(std.sqrt(std.saturate(1 - height)), apart * WIDEST);
       const lean = std.max(whole, std.min(apart * 0.85, 0.92));
-      const n = d.vec3f((slope / std.max(steep, 1e-5)) * -lean, std.sqrt(std.max(1 - lean * lean, 0)));
+      const n = d.vec3f(
+        (slope / std.max(steep, 1e-5)) * -lean,
+        std.sqrt(std.max(1 - lean * lean, 0)),
+      );
       const lit = std.max(std.dot(n, LIGHT), 0);
       const away = 1 - n.z;
       let skin = paint * (0.5 + 0.68 * lit);

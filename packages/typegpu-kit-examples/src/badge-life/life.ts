@@ -226,7 +226,8 @@ export function createLife(root: TgpuRoot, { board, appAt, badgeAt, iconAt, soli
         push -= toward * (1 - distance / NEAR) * PUSH * other.size;
       } else {
         const swell = 1 - std.abs(2 * distance - 1 - NEAR) / (1 - NEAR);
-        pull += toward * std.mix(tasteOf(kind, other.kind), 0.12, will.$.colony) * swell * other.size;
+        pull +=
+          toward * std.mix(tasteOf(kind, other.kind), 0.12, will.$.colony) * swell * other.size;
       }
     }
     // A dot just thrown flies over everything before it feels anything
@@ -278,7 +279,8 @@ export function createLife(root: TgpuRoot, { board, appAt, badgeAt, iconAt, soli
     }
     if (appAt(dot.position) === FOLDER) {
       const inside = iconAt(FOLDER) - dot.position;
-      push += inside * 14 * std.smoothstep(board.$.icon * 1.5, board.$.icon * 0.6, std.length(inside));
+      push +=
+        inside * 14 * std.smoothstep(board.$.icon * 1.5, board.$.icon * 0.6, std.length(inside));
     }
     const room = board.$.half - BEAD * 3;
     push += (std.clamp(dot.position, room * -1, room) - dot.position) * 900;
@@ -383,7 +385,9 @@ export function createLife(root: TgpuRoot, { board, appAt, badgeAt, iconAt, soli
       const flat = matrix.flat();
       tastes.write(
         Array.from({ length: 7 }, (_, k) =>
-          d.vec4f(...([0, 1, 2, 3].map((c) => flat[k * 4 + c] ?? 0) as [number, number, number, number])),
+          d.vec4f(
+            ...([0, 1, 2, 3].map((c) => flat[k * 4 + c] ?? 0) as [number, number, number, number]),
+          ),
         ),
       );
     },

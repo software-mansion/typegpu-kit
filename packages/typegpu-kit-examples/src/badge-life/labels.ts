@@ -31,13 +31,13 @@ export function createLabels(root: TgpuRoot, font: Font, { board }: BoardGpu) {
       const labels = Array.from({ length: COUNT }, () => ({ position: d.vec3f(), color: INK }));
       const put = (
         label: number,
-        words_: string,
+        line: string,
         [x, y]: readonly [number, number],
         em: number,
         color = INK,
         align: 'left' | 'center' = 'center',
       ) => {
-        words.write(label, words_, { em, align });
+        words.write(label, line, { em, align });
         labels[label] = { position: d.vec3f(x, y, 0), color };
       };
       APPS.forEach(({ name }, app) => {

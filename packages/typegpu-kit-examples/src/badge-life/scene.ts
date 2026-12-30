@@ -52,7 +52,10 @@ export async function createScene(
   let plan = planOf(surface.width, surface.height);
   const gpu = createBoard(root, plan);
   const finer = targets.scaled(surface, () =>
-    Math.min(2, Math.max(1, Math.floor(Math.sqrt(MOST / (surface.width * surface.height)) * 2) / 2)),
+    Math.min(
+      2,
+      Math.max(1, Math.floor(Math.sqrt(MOST / (surface.width * surface.height)) * 2) / 2),
+    ),
   );
   const screen = targets.create(root, finer, {
     home: PICTURE,
