@@ -33,7 +33,7 @@ export function createVillage(root: TgpuRoot, faces: Faces, water: Water, time: 
   const placed = (tile: number, p: d.v2f, height: number) => {
     'use gpu';
     const own = faces.$[tile]!;
-    return d.vec3f(own.place.x + p.x * own.size, height * own.size, own.place.y + p.y * own.size);
+    return d.vec3f(own.place.x + p.x * own.size, height * own.size + own.lift, own.place.y + p.y * own.size);
   };
 
   const pines = createToy(root, {

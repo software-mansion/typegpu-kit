@@ -4,7 +4,7 @@ import { Face, FACES, reliefAt, roughAt, type Faces } from './relief.ts';
 
 /** The square of table simulated around each face, in the face's units, and its left back corner. */
 export const SPAN = 2.7;
-export const CORNER = d.vec2f(-1.35, -1.12);
+export const CORNER = d.vec2f(-1.35, -1.08);
 /** Seconds of one step, and the flow steps inside it. */
 export const STEP = 1 / 60;
 const SUBSTEPS = 4;
@@ -22,9 +22,9 @@ const PIPE = 0.075;
 /** Drag per second on any flow, and what thin films add. */
 const DRAG = { deep: 0.45, film: 0.0035 };
 /** Depth that dry and wet ground hold before water starts to run, which gathers it in rivulets. */
-const HOLD = { dry: 0.003, wet: 0.0012, table: 0.009 };
+const HOLD = { dry: 0.003, wet: 0.0012, table: 0.014 };
 /** Depth lost each second: by films, by everything on the table, and by everything in the sun. */
-const LOSS = { film: 0.0007, table: 0.006, sun: 0.004 };
+const LOSS = { film: 0.0007, table: 0.003, sun: 0.004 };
 /** The most that water carves, how fast, and how fast the ground heals. */
 const CARVE = { most: 0.01, rate: 0.3, heal: 0.12 };
 
@@ -209,7 +209,7 @@ export function createWater(root: TgpuRoot, faces: Faces, cells: number) {
     const sun = weather.$.sun;
     const film = 1 - std.smoothstep(0.002, 0.006, depth);
     depth -=
-      STEP * (LOSS.film * film + LOSS.table * std.select(d.f32(0), 1, onTable) + LOSS.sun * sun * film);
+      STEP * (LOSS.film * film + (LOSS.table + depth * 0.6) * std.select(d.f32(0), 1, onTable) + LOSS.sun * sun * film);
     depth = std.max(depth, 0);
     water.$[i] = depth;
 
@@ -307,8 +307,6 @@ export function createWater(root: TgpuRoot, faces: Faces, cells: number) {
     cell,
     weather,
     ground,
-    flow: flows[0]!,
-    rising,
     water,
     traces,
     noise,

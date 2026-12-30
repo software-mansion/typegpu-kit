@@ -17,6 +17,8 @@ export interface Person {
   look: [number, number];
   shut: number;
   frown: number;
+  /** Height off the table. */
+  lift: number;
   /** How deep tears have cut its cheeks. */
   tears: number;
   /** How wet the last seconds were, from 0 to 1. */
@@ -47,6 +49,7 @@ export function createStory(layout: () => Layout) {
     look: [0, 0],
     shut: 0,
     frown: 0,
+    lift: 0,
     tears: 0,
     soaked: 0,
   }));
@@ -162,6 +165,10 @@ export function createStory(layout: () => Layout) {
         one.x += (seat.x - one.x) * ease;
         one.z += (seat.z - one.z) * ease;
         one.size += (seat.size - one.size) * ease;
+        // The smaller one hops over the other on its way
+        const left = Math.hypot(seat.x - one.x, seat.z - one.z);
+        const hop = place[i] === 0 && left > 0.03 ? Math.min(left, 0.9) : 0;
+        one.lift += (hop - one.lift) * clock.ease(dt, hop > one.lift ? 14 : 9);
         const most = DRIFT * dt;
         one.mood += Math.min(Math.max((wanted[i]! - one.mood) * dt * 5, -most), most);
 

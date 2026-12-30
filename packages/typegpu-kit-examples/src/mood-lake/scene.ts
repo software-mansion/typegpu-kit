@@ -16,6 +16,7 @@ import { d, std } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createIslands, createTable, Groove } from './island.ts';
+import { createSounds } from './audio.ts';
 import { FOV, layoutFor, PITCH } from './layout.ts';
 import { ink, SUN } from './light.ts';
 import { createRain } from './rain.ts';
@@ -48,6 +49,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   let layout = layoutFor(surface.width / surface.height);
   const story = createStory(() => layout);
+  const sounds = createSounds();
   const sim = clock.fixedStep({ step: STEP, maxSteps: 3 });
   const time = root.createUniform(d.f32);
   const faces = root.createUniform(d.arrayOf(Face, FACES));
@@ -202,6 +204,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     },
     press(x, y) {
       story.touch();
+      sounds.wake();
       const low = tableAt(x, y, 0);
       if (low && near(low)) {
         slide(low.x);
@@ -209,10 +212,14 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       }
       const at = tableAt(x, y, 0.3);
       const face = at ? story.faceAt(at.x, at.z) : -1;
-      if (face >= 0 && face !== story.chosen()) story.choose(face);
+      if (face >= 0 && face !== story.chosen()) {
+        story.choose(face);
+        sounds.knock();
+      }
     },
     drag(x, y, start) {
       story.touch();
+      if (start) sounds.wake();
       const low = tableAt(x, y, 0);
       if (start) sliding = low !== undefined && near(low);
       if (sliding) {
@@ -253,8 +260,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   };
 
   let shown = story.wanted;
+  let moved = 1;
+  let arched = false;
   return {
-    debug: water,
+    destroy: sounds.destroy,
     view,
     settings,
     pointing,
@@ -264,6 +273,14 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       story.update(frame.dt);
       values.mood = story.wanted;
       shown += (story.wanted - shown) * clock.ease(frame.dt, 9);
+
+      // Land that moves pushes water about
+      const mood = story.people[story.chosen()]!.mood;
+      const rush = frame.dt > 0 ? Math.abs(mood - moved) / frame.dt : 0;
+      moved = mood;
+      sounds.update(story.cloud.pour * Math.min(values.rain, 1), Math.min(rush, 1), values.sound);
+      if (story.rainbow > 0 && !arched) sounds.chime();
+      arched = story.rainbow > 0;
 
       const steps = sim.update(frame.dt);
       const { cloud } = story;
@@ -276,6 +293,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
           shut: one.shut,
           frown: one.frown,
           tears: one.tears,
+          lift: one.lift,
         })),
       );
       const { slider } = layout;

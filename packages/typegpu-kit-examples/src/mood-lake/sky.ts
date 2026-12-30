@@ -71,7 +71,7 @@ export function createSky(
         const p = (land - own.place) / own.size;
         if (std.dot(p, p) < 0.97) {
           const skin = water.skinAt(p, tile);
-          floor = (skin.x + skin.y) * own.size;
+          floor = (skin.x + skin.y) * own.size + own.lift;
         }
       }
       randf.seed2(d.vec2f(d.f32(i), 7));

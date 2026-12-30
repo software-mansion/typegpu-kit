@@ -71,7 +71,7 @@ export function createSurface(
     const still2 = perlin2d.sampleWithGradient(p * 17 - d.vec2f(time * 0.4, time * 0.6)).yz;
     const speed = std.length(velocity);
     return (
-      slope * (0.13 * std.saturate(speed * 1.6)) +
+      slope * (0.08 * std.saturate(speed * 1.6)) +
       (still + still2) * (0.03 * std.smoothstep(0.004, 0.04, depth))
     );
   };
@@ -145,8 +145,17 @@ export function createSurface(
         sun *
         (0.12 + sheen);
     const eyed = std.smoothstep(0.2, 0.6, water.marksAt(p, tile).x);
+    // Foam drawn out into threads along the flow
+    const speed = std.length(drift.xy) + 1e-4;
+    const ahead = drift.xy / speed;
+    const thread = d.vec2f(
+      std.dot(p, ahead) * 7 - (clock.$ % 64) * 4,
+      std.dot(p, d.vec2f(-ahead.y, ahead.x)) * 38,
+    );
     const foamy =
-      std.saturate(here.w * 1.2 - 0.25 + perlin2d.sample(p * 34 - drift.xy * (clock.$ % 8)) * 0.4) * 0.6;
+      std.saturate(here.w * 0.9 - 0.3 + perlin2d.sample(thread) * 0.7) *
+      std.smoothstep(0.1, 0.5, here.w) *
+      0.75;
     let wet = waterOver(world, litBed, normal, view, depth, sun, open, foamy * cover, eyed);
     // A bright spark in each eye, which its ripples shake
     const eye = eyeAt(std.sign(p.x + 1e-6), own.look);

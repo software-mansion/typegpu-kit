@@ -22,6 +22,8 @@ export const Face = d.struct({
   frown: d.f32,
   /** How deep tears have cut their way down its cheeks, from 0 to 1. */
   tears: d.align(16, d.f32),
+  /** How far it is off the table while it changes places, in world units. */
+  lift: d.f32,
 });
 
 /** Every face, for shaders. */
@@ -38,7 +40,7 @@ const BROW = { x: 0.35, z: -0.6, half: 0.2, width: 0.06, height: 0.075 };
 const MOUTH = { depth: 0.17, bank: 0.05, steps: 9 };
 /** Channels from the eyes to the mouth, and from the mouth's corners off the chin. */
 const TRACK = { width: 0.085, depth: 0.05 };
-const OUTLET = { width: 0.055, depth: 0.13 };
+const OUTLET = { width: 0.07, depth: 0.105 };
 
 /** What the ground is at a point: its height, and how much it belongs to each feature. */
 export const Relief = d.struct({
@@ -152,7 +154,7 @@ export const reliefAt = (p: d.v2f, own: d.InferGPU<typeof Face>) => {
     CHIN + SLOPE * (1 - p.y) + DOME * (1 - radius * radius) - RIM.drop * rolled * rolled;
   const cut = std.max(
     mouth * std.mix(0.085, MOUTH.depth, joy),
-    outlet * std.mix(OUTLET.depth, 0.1, chin.y),
+    outlet * std.mix(OUTLET.depth, 0.085, chin.y),
   );
   const height =
     base +

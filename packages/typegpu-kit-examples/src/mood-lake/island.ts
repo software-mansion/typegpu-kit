@@ -7,7 +7,7 @@ import type { Surfaces } from './surface.ts';
 import type { Water } from './water.ts';
 
 /** Quads across an island's top, and the rows of its side. */
-const GRID = 256;
+const GRID = 176;
 const ROWS = 3;
 const TOP = (GRID + 1) ** 2;
 const AROUND = GRID * 4;
@@ -97,7 +97,7 @@ export function createIslands(
         const rise = top * (1 - down);
         const world = d.vec3f(
           own.place.x + p.x * own.size,
-          rise * own.size,
+          rise * own.size + own.lift,
           own.place.y + p.y * own.size,
         );
         return Corner({
@@ -139,7 +139,7 @@ export function createIslands(
         const over = std.dot(flow, corner.p) * depth;
         const strand = perlin2d.sample(d.vec2f(turn * 34, corner.rise.x * 5 + clock.$ * 7));
         const fine = perlin2d.sample(d.vec2f(turn * 80, corner.rise.x * 14 + clock.$ * 12));
-        const sheet = std.smoothstep(0.0012, 0.004, over + strand * 0.0012);
+        const sheet = std.smoothstep(0.0012, 0.004, over + strand * 0.0035);
         const white = std.saturate(0.32 + strand * 0.7 + fine * 0.6);
         const bulge = std.normalize(outward + d.vec3f(strand * 0.4, fine * 0.2, 0));
         const sun = sunAt(corner.world, outward);
@@ -191,11 +191,14 @@ export function createTable(options: {
       for (let i = d.u32(0); i < FACES; i++) {
         const own = faces.$[i]!;
         const p = (world.xz - own.place) / own.size;
-        const gap = std.max(std.length(p) - 1, 0);
+        const gap = std.max(std.length(p) - 1, 0) + own.lift * 0.6;
         open *= 1 - 0.55 * std.exp(-gap * 9) - 0.18 * std.exp(-gap * 2.5);
         const there = water.skinAt(p, i);
         // Fades out before the simulated square ends
-        const far = std.smoothstep(1.34, 1.2, std.abs(p.x)) * std.smoothstep(1.56, 1.4, p.y);
+        const far =
+          std.smoothstep(1.34, 1.2, std.abs(p.x)) *
+          std.smoothstep(1.61, 1.45, p.y) *
+          std.smoothstep(0.02, 0, own.lift);
         const deep = there.y * far * std.step(1.0, std.length(p));
         if (deep > depth) {
           depth = deep;
@@ -223,7 +226,7 @@ export function createTable(options: {
       const cover = std.smoothstep(0.004 - soft, 0.004 + soft, depth);
       const ripple = surface.ripplesAt(world.xz, flow, depth);
       const normal = surface.normalOf(std.clamp(slope, d.vec2f(-0.8), d.vec2f(0.8)) + ripple);
-      const puddle = surface.waterOver(world, base, normal, view, depth, sun, open, d.f32(0), d.f32(0));
+      const puddle = surface.waterOver(world, base, normal, view, depth + 0.006, sun, open, d.f32(0), d.f32(0));
       return d.vec4f(std.mix(base, puddle, cover), 1);
     },
     draw(pass) {
