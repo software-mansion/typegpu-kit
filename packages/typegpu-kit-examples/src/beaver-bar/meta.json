@@ -2,8 +2,8 @@
   "title": "Beaver bar",
   "category": "simulations",
   "rarity": "epic",
-  "description": "An installer whose progress bar is a river, and the reason it always sticks at 99 %. Water runs down a landscape of about 295,000 cells through virtual pipes that never lose a drop. It carries its bed off and sets it down elsewhere, wets the ground and floods whatever lies lower. The percentage is measured from how far the river still flows, and held only while the beaver stares at you. It runs backwards once the last gorge is dammed and the lake lifts the roof off the farm. Dig a channel round the dam, steal the logs or drag the cloud. The beaver, a distance field with fur, puts back what you break.",
-  "line": "A progress bar that is a river, and the beaver who keeps it at 99 %.",
+  "description": "An installer whose progress bar is a river, and the reason it always sticks at 99 per cent. Water runs down a landscape of about 295,000 cells through virtual pipes that never lose a drop. It carries its bed off and sets it down elsewhere, wets the ground and floods whatever lies lower. The percentage is measured from how far the river still flows, and held only while the beaver stares at you. It runs backwards once the last gorge is dammed and the lake lifts the roof off the farm. Dig a channel round the dam, steal the logs or drag the cloud. The beaver, a distance field with fur, puts back what you break.",
+  "line": "A progress bar that is a river, and the beaver who keeps it at 99 per cent.",
   "order": 132,
   "hint": "pull a log out · drag on the land to dig · tap the beaver · drag the cloud",
   "poster": {

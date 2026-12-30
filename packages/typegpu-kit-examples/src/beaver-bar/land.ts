@@ -181,7 +181,7 @@ export function createLand(
     const block = d.vec2f(along + std.fract(std.floor(course) * 0.5), course);
     const joint = std.abs(std.fract(block) - 0.5);
     const mortar = std.smoothstep(0.4, 0.47, std.max(joint.x * 0.94 + 0.03, joint.y));
-    const tone = std.fract(std.sin(std.dot(std.floor(block), d.vec2f(12.7, 78.2))) * 437.5);
+    const tone = std.saturate(perlin2d.sample(std.floor(block) * 0.73 + 0.37) * 0.8 + 0.5);
     const laid =
       std.mix(ROCK[0], ROCK[1], 0.35 + tone * 0.9) * (1.25 + coarse * 0.2) * (1 - mortar * 0.6);
     const built = std.smoothstep(BASIN - 0.35, BASIN - 0.2, at.x) * drawn.y;
