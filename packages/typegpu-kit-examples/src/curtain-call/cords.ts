@@ -6,8 +6,10 @@ import { COLS, HALVES, HEM } from './layout.ts';
 import type { Velvet } from './velvet.ts';
 
 /** Segments of a cord, and its radius in world units. */
-const SEGMENTS = 28;
+const SEGMENTS = 40;
 const RADIUS = 0.0085;
+/** How far from the sill a slack cord starts to bend over it. */
+const SOFT = 0.22;
 /** Kinds of cord, one of each to a half: from the knob, from the pulley, and up from the pulley. */
 const KINDS = 3;
 
@@ -46,9 +48,11 @@ export function createCords(cloth: Cloth, velvet: Velvet) {
       // Slack, it lies along the sill; the knob pulls it taut
       const sill = std.mix(knob.y, -rig.$.window.y + 0.014, std.smoothstep(0, 0.16, t));
       const low = line.y - sag * arc;
-      const lies = std.smoothstep(-0.05, 0.05, sill - low);
-      const y = std.mix(low, std.max(sill, low), lies);
-      const at = d.vec3f(line.x, y, line.z + 0.17 * arc);
+      // A smooth maximum, so it bends over the sill without a corner
+      const near = std.max(SOFT - std.abs(sill - low), 0) / SOFT;
+      const y = std.max(sill, low) + near * near * SOFT * 0.25;
+      const lies = std.smoothstep(-SOFT, SOFT, sill - low);
+      const at = d.vec3f(line.x, y, line.z + 0.17 * arc * (1 - lies * 0.75));
       // Over the sill it lies on the card, before it goes in through the window
       const over = 1 - std.smoothstep(0, 0.14, at.y + rig.$.window.y);
       return d.vec3f(at.xy, std.max(at.z, std.mix(at.z, 0.03, over)));
