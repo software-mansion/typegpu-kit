@@ -43,6 +43,45 @@ export const Body = d.struct({
   depth: d.vec2f,
 });
 
+interface Fitted {
+  readonly spine: readonly d.v4f[];
+  readonly legs: readonly d.v4f[];
+  readonly tail: readonly d.v4f[];
+  readonly head: d.v4f;
+  readonly bounds: d.v4f;
+  readonly depth: d.v2f;
+}
+/** Fits the board's rectangle that rays must hit to every joint, as the eye sees it. */
+export const fit = (body: Fitted, eye: d.v3f) => {
+  const box = [1e3, 1e3, -1e3, -1e3];
+  const deep = [1e3, -1e3];
+  const add = (point: d.v4f, r: number) => {
+    // Its near and its far side lie apart on the board
+    for (const z of [point.z - r, point.z + r]) {
+      const near = eye.z / (eye.z - z);
+      const x = eye.x + (point.x - eye.x) * near;
+      const y = eye.y + (point.y - eye.y) * near;
+      const reach = r * near + 0.02;
+      box[0] = Math.min(box[0]!, x - reach);
+      box[1] = Math.min(box[1]!, y - reach);
+      box[2] = Math.max(box[2]!, x + reach);
+      box[3] = Math.max(box[3]!, y + reach);
+    }
+    deep[0] = Math.min(deep[0]!, point.z - r);
+    deep[1] = Math.max(deep[1]!, point.z + r);
+  };
+  for (const point of body.spine) add(point, point.w * 1.3);
+  for (const point of body.legs) add(point, point.w * 1.6);
+  for (const point of body.tail) add(point, point.w * 1.2);
+  add(body.head, body.head.w * 1.75);
+  body.bounds.x = box[0]!;
+  body.bounds.y = box[1]!;
+  body.bounds.z = box[2]!;
+  body.bounds.w = box[3]!;
+  body.depth.x = deep[0]!;
+  body.depth.y = deep[1]!;
+};
+
 /** What a ray leaves in the source picture. */
 export const Mark = d.struct({
   /** Light on black fur, which its characters are lit by. */

@@ -2,10 +2,10 @@
   "title": "Captcha beast",
   "category": "games",
   "rarity": "legendary",
-  "description": "A toy picture challenge that cheats: the cat you must select walks out of its square. The squares look into one raymarched scene, drawn in characters that a compute pass matches by shape: it measures the ink in six regions of every cell, sharpens it against the regions around, and takes the character whose own ink lies nearest. The bars are solid, so the cat passes in front of one while its tail is still behind another. Tick the squares around it to box it in, or hold still until it falls asleep.",
+  "description": "A toy picture challenge that cheats: the cat you must select walks out of its square. The squares look into one raymarched scene, drawn in characters that a compute pass matches by shape: it measures the ink in six regions of every cell, sharpens it against the regions around, and takes the character whose own ink lies nearest. The bars are solid, so the cat passes in front of one while its tail is still behind another. Tick the squares around it to box it in, or hold still until it falls asleep. Press Verify and it slaps your cursor away and gets itself verified as human.",
   "line": "Prove you are human by selecting a cat that will not stay in its square.",
   "order": 116,
-  "hint": "reach for the cat · ticks shut squares · or wait until it sleeps",
+  "hint": "reach for the cat · box it in with ticks · or try Verify",
   "poster": {
     "seconds": 0.9
   }

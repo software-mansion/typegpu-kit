@@ -82,8 +82,8 @@ export const streetInk = (from: d.v3f, way: d.v3f) => {
     if (floor < FAR) {
       const p = from + way * floor;
       // A crossing runs away from us, and the road ends at a kerb
-      const stripe = std.step(0.5, std.fract(p.x * 1.55 + 0.25));
-      const crossing = stripe * std.step(-3.1, p.z) * std.step(std.abs(p.x + 0.1), 0.8);
+      const stripe = std.step(0.5, std.fract(p.x * 2.1 + 0.25));
+      const crossing = stripe * std.step(-3.1, p.z) * std.step(std.abs(p.x), 1);
       const kerb = std.step(std.abs(p.z + 4.75), 0.12);
       return std.max(crossing * 0.62, kerb * 0.5) * std.smoothstep(-9, -4, p.z);
     }

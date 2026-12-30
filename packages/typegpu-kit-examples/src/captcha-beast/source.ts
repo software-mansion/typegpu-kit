@@ -3,6 +3,7 @@
 import { passes, targets, type SizeSource } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
 import type { Cat } from './cat.ts';
+import { robotInk } from './robot.ts';
 import type { Stage } from './stage.ts';
 import { streetInk } from './street.ts';
 
@@ -51,7 +52,15 @@ export function createSource(root: TgpuRoot, stage: Stage, cat: Cat, size: SizeS
         const shown = std.select(mark.covered, 0, hidden);
         let street = d.f32(0);
         if (through && shown === 0) {
-          street = streetInk(eye, way);
+          const robot = state.$.robot;
+          let you = d.vec2f();
+          if (robot > 0) {
+            you = robotInk(eye, way, robot);
+          }
+          street = you.x;
+          if (you.y === 0 && robot < 0.99) {
+            street = streetInk(eye, way) * (1 - robot);
+          }
         }
         return Inks({
           color: d.vec4f(street, mark.light * shown, mark.eye * shown, shown),

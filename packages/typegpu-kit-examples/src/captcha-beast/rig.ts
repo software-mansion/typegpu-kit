@@ -3,106 +3,9 @@
 
 import { clock } from '@typegpu/kit';
 import { d } from 'typegpu';
-import { BACK, SPINE, TAIL } from './cat.ts';
+import { BACK, fit, SPINE, TAIL } from './cat.ts';
+import { POSTURES, type Posture, type PostureName } from './postures.ts';
 import { createTrail, type Knot } from './trail.ts';
-
-/** How the cat holds itself, in board units over the floor and along the trail. */
-interface Posture {
-  readonly hips: number;
-  readonly middle: number;
-  readonly chest: number;
-  /** Trail from the hips to the chest. */
-  readonly long: number;
-  /** The head over and ahead of the chest. */
-  readonly over: number;
-  readonly ahead: number;
-  /** The tail: up like a question mark, hanging, or laid around the paws. The rest drags. */
-  readonly lift: number;
-  readonly hang: number;
-  readonly wrap: number;
-}
-
-export const POSTURES = {
-  stand: {
-    hips: 0.32,
-    middle: 0.31,
-    chest: 0.32,
-    long: 0.42,
-    over: 0.17,
-    ahead: 0.16,
-    lift: 0.85,
-    hang: 0,
-    wrap: 0,
-  },
-  slink: {
-    hips: 0.33,
-    middle: 0.27,
-    chest: 0.27,
-    long: 0.46,
-    over: 0.12,
-    ahead: 0.2,
-    lift: 0.2,
-    hang: 0,
-    wrap: 0,
-  },
-  sit: {
-    hips: 0.14,
-    middle: 0.22,
-    chest: 0.32,
-    long: 0.21,
-    over: 0.21,
-    ahead: 0.05,
-    lift: 0,
-    hang: 0,
-    wrap: 1,
-  },
-  /** Sits with its tail still where it came from. */
-  smug: {
-    hips: 0.14,
-    middle: 0.22,
-    chest: 0.32,
-    long: 0.21,
-    over: 0.2,
-    ahead: 0.05,
-    lift: 0,
-    hang: 0,
-    wrap: 0,
-  },
-  perch: {
-    hips: 0.15,
-    middle: 0.23,
-    chest: 0.32,
-    long: 0.3,
-    over: 0.2,
-    ahead: 0.04,
-    lift: 0,
-    hang: 0,
-    wrap: 1,
-  },
-  sleep: {
-    hips: 0.15,
-    middle: 0.17,
-    chest: 0.14,
-    long: 0.32,
-    over: 0.09,
-    ahead: 0.08,
-    lift: 0,
-    hang: 0,
-    wrap: 1,
-  },
-  long: {
-    hips: 0.28,
-    middle: 0.27,
-    chest: 0.27,
-    long: 3.35,
-    over: 0.16,
-    ahead: 0.17,
-    lift: 0.9,
-    hang: 0,
-    wrap: 0,
-  },
-} satisfies Record<string, Posture>;
-export type PostureName = keyof typeof POSTURES;
 
 const RADII = { hips: 0.15, middle: 0.12, chest: 0.125, neck: 0.1, head: 0.245, tail: 0.045 };
 const LEG = { top: 0.06, middle: 0.046, paw: 0.043, apart: 0.07 };
@@ -187,8 +90,8 @@ export function createRig(start: Knot, heading: number) {
   const moveTail = (dt: number) => {
     const root = joint(hips, now.hips);
     const side = Math.sign(root.way[0]) || 1;
-    const drag = saturate(1 - now.lift - now.hang - now.wrap);
-    let [up, over, hang, fall] = [0, 0, 0, 0];
+    const drag = saturate(1 - now.lift - now.wrap);
+    let [up, over] = [0, 0];
     for (let i = 0; i < TAIL; i++) {
       const share = i / (TAIL - 1);
       const wave = Math.sin(time * 2.1 - i * 0.55);
@@ -212,12 +115,8 @@ export function createRig(start: Knot, heading: number) {
       if (i > 0) {
         up += Math.sin(raised) * LINK;
         over += Math.cos(raised) * LINK;
-        const drop = 0.2 - share * 3.2 + wave * 0.2 * share;
-        hang += Math.cos(Math.max(-1.5, drop)) * LINK;
-        fall += Math.sin(Math.max(-1.5 + wave * 0.12, drop)) * LINK;
       }
       add(now.lift, x - side * (0.08 + over), y + 0.03 + up, z);
-      add(now.hang, x - side * (0.08 + hang * 0.8), y - 0.02 + fall, z + 0.3 * saturate(share * 3));
       // Around the haunches and over the paws, the tip still tapping
       const turn = Math.PI * (1 - share * 1.15);
       add(
@@ -389,42 +288,9 @@ export function createRig(start: Knot, heading: number) {
     body.ears = face.ears;
   };
 
-  /** Fits the board's rectangle that rays must hit to every joint, as the eye sees it. */
-  const bound = (eye: d.v3f) => {
-    const box = [1e3, 1e3, -1e3, -1e3];
-    const deep = [1e3, -1e3];
-    const add = (point: d.v4f, r: number) => {
-      // Its near and its far side lie apart on the board
-      for (const z of [point.z - r, point.z + r]) {
-        const near = eye.z / (eye.z - z);
-        const x = eye.x + (point.x - eye.x) * near;
-        const y = eye.y + (point.y - eye.y) * near;
-        const reach = r * near + 0.02;
-        box[0] = Math.min(box[0]!, x - reach);
-        box[1] = Math.min(box[1]!, y - reach);
-        box[2] = Math.max(box[2]!, x + reach);
-        box[3] = Math.max(box[3]!, y + reach);
-      }
-      deep[0] = Math.min(deep[0]!, point.z - r);
-      deep[1] = Math.max(deep[1]!, point.z + r);
-    };
-    for (const point of body.spine) add(point, point.w * 1.3);
-    for (const point of body.legs) add(point, point.w * 1.6);
-    for (const point of body.tail) add(point, point.w * 1.2);
-    add(body.head, RADII.head * 1.75);
-    body.bounds.x = box[0]!;
-    body.bounds.y = box[1]!;
-    body.bounds.z = box[2]!;
-    body.bounds.w = box[3]!;
-    body.depth.x = deep[0]!;
-    body.depth.y = deep[1]!;
-  };
-
   return {
     body,
     head,
-    /** Where the last joint of the tail is. */
-    tip: tail[TAIL - 1]!,
     mood,
     target,
     trail,
@@ -527,7 +393,7 @@ export function createRig(start: Knot, heading: number) {
       }
       moveLegs(dt);
       moveTail(dt);
-      bound(eye);
+      fit(body, eye);
       placed = true;
     },
   };

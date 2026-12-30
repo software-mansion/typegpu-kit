@@ -12,6 +12,10 @@ export const State = d.struct({
   verified: d.f32,
   /** The drawn cursor on the board, its press and whether it shows. */
   cursor: d.vec4f,
+  /** The cosine and sine of how far it has turned. */
+  turn: d.vec2f,
+  /** How far the robot is up behind the squares, 0 to 1. */
+  robot: d.f32,
   /** How far each square's shutter is down, in x, and how green it is, in y. */
   shutters: d.arrayOf(d.vec4f, 9),
 });

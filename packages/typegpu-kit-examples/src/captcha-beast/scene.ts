@@ -4,7 +4,8 @@ import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createVoice } from './audio.ts';
 import { createCat } from './cat.ts';
-import { BUTTON, createGame, placeAt, SQUARES } from './game.ts';
+import { createCursor } from './cursor.ts';
+import { createGame } from './game.ts';
 import { createGlyphs } from './glyphs.ts';
 import { layOut, TEXELS, type Layout } from './layout.ts';
 import { createMatcher } from './matcher.ts';
@@ -12,6 +13,7 @@ import { createPage } from './page.ts';
 import { createPrint } from './print.ts';
 import { createShow } from './show.ts';
 import { createSource } from './source.ts';
+import { BUTTON, placeAt, SQUARES } from './squares.ts';
 import { createStage } from './stage.ts';
 import { createWords } from './words.ts';
 
@@ -60,13 +62,19 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   /** Seconds since the last touch, and whether the show has the stage, which plays in silence. */
   let quiet = PATIENCE;
   let alone = true;
+  const cursor = createCursor(() => layout);
   const game = createGame(
     () => layout,
     (sound) => {
+      if (sound === 'slap' && (alone || game.hand)) {
+        // A hand of the visitor's own loses a drawn one
+        if (!alone) Object.assign(cursor, game.hand, { turn: 0 });
+        cursor.fling();
+      }
       if (!alone) voice.play(sound);
     },
   );
-  const show = createShow(game, () => layout);
+  const show = createShow(game, cursor, () => layout);
 
   const settings: Settings<typeof values> = {
     values,
@@ -78,7 +86,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       sound: {},
     },
     write(key) {
-      if (key === undefined || key === 'weight') glyphs.set(values.weight);
+      if (key === undefined || key === 'weight') glyphs.setWeight(values.weight);
       voice.set(values.sound);
       matcher.settings.write({ edges: values.edges, contrast: values.contrast, hold: 0.012 });
     },
@@ -91,6 +99,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     if (!alone) return;
     alone = false;
     game.rig.poise(false);
+    cursor.flung = false;
     game.again();
   };
   const onBoard = (x: number, y: number) => {
@@ -158,8 +167,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         show.restart();
       }
       if (alone) show.update(frame.dt);
+      cursor.update(frame.dt);
       if (alone || !(game.asleep || game.caught)) voice.hush();
-      const toward = alone ? show.cursor : (game.hand ?? { x: 0, y: 0 });
+      const toward = alone && !cursor.flung ? cursor : (game.hand ?? { x: 0, y: 0 });
       const ease = clock.ease(frame.dt, 2.5);
       eye.x += (Math.max(-1.5, Math.min(1.5, toward.x)) * EYE.sway - eye.x) * ease;
       eye.y += (EYE.y + Math.max(-1.5, Math.min(1.5, toward.y)) * EYE.sway * 0.4 - eye.y) * ease;
@@ -175,13 +185,15 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         eye,
         pushed: game.pushed,
         verified: game.verified,
-        cursor: d.vec4f(show.cursor.x, show.cursor.y, show.cursor.down, alone ? 1 : 0),
+        cursor: d.vec4f(cursor.x, cursor.y, cursor.down, alone || cursor.flung ? 1 : 0),
+        turn: d.vec2f(Math.cos(cursor.turn), Math.sin(cursor.turn)),
+        robot: game.robot,
         shutters,
       });
 
       source.pass.record(frame);
       const matching = frame.encoder.beginComputePass();
-      matcher.record(matching, layout.board.cells[0]!, layout.board.cells[1]!);
+      matcher.prepare(matching, layout.board.cells[0]!, layout.board.cells[1]!);
       matching.end();
       picture.record(frame);
     },

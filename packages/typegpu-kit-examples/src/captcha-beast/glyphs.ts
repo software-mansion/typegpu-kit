@@ -148,7 +148,7 @@ export function createGlyphs(root: TgpuRoot, font: Font, baked: Baked, aspect: n
     count: CHARACTERS.length,
     inkAt,
     /** Thickens every stroke by `weight` em on each side, and measures the characters again. */
-    set(weight: number) {
+    setWeight(weight: number) {
       table.write(rows(weight));
       heavy.write(weight);
     },

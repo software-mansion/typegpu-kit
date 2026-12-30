@@ -136,6 +136,11 @@ export function createVoice() {
       tone('triangle', [150, 75], 0.12, 0.5);
       noise(700, 0.05, 0.35);
     },
+    slap() {
+      noise(1500, 0.04, 0.6);
+      tone('triangle', [170, 70], 0.14, 0.55);
+      tone('sine', [500, 1500], 0.3, 0.1, { delay: 0.04 });
+    },
     caught() {
       tone('sine', [784, 784], 0.35, 0.22);
       tone('sine', [1175, 1175], 0.6, 0.2, { delay: 0.12 });

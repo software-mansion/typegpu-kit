@@ -44,6 +44,8 @@ export interface Layout {
     readonly pitch: number;
     readonly label: number;
   };
+  /** Whether the button stands beside the grid, not under it. */
+  readonly wide: boolean;
   /** The headline's top left corner in pixels, and its size in points. */
   readonly headline: { readonly x: number; readonly y: number; readonly em: number };
   /** The size of the source picture. */
@@ -94,6 +96,7 @@ export function layOut({ width, height, pixelRatio = 1 }: SizeSource, detail: nu
   const rows = Math.min(Math.floor(MOST_CELLS / cols), Math.ceil((height - origin.y) / cell.y));
 
   return {
+    wide,
     board: {
       size: d.vec2f(width, height),
       centre,

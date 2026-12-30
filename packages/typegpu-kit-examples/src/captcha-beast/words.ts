@@ -31,6 +31,7 @@ export function createWords(root: TgpuRoot, font: Font) {
   let left = 0;
   let laid: Layout | undefined;
   let labelled = '';
+  let sunk = -1;
   const typesetter = text.typesetter(48);
 
   return {
@@ -95,6 +96,8 @@ export function createWords(root: TgpuRoot, font: Font) {
           [HUGE_LINE]: { position: [at.x - huge * 0.04 * board.ratio, at.y + below, 0] },
         });
       }
+      if (!changed && Math.abs(pushed - sunk) < 1e-3) return;
+      sunk = pushed;
       set.labels.patch({
         [LABEL]: {
           position: [

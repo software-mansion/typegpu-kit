@@ -1,18 +1,19 @@
 import { d } from 'typegpu';
 import { describe, expect, it } from 'vitest';
-import { BUTTON, CENTRE, createGame, OPENING } from '../src/captcha-beast/game.ts';
+import { createCursor } from '../src/captcha-beast/cursor.ts';
+import { createGame, OPENING } from '../src/captcha-beast/game.ts';
 import { layOut } from '../src/captcha-beast/layout.ts';
 import { createShow } from '../src/captcha-beast/show.ts';
+import { BUTTON, CENTRE } from '../src/captcha-beast/squares.ts';
 
 const layout = layOut({ width: 1280, height: 800 }, 22);
-const button = [layout.board.button.x, layout.board.button.y] as const;
 const eye = d.vec3f(0, 0.25, 5.2);
 
 const at = (square: number) => [(square % 3) - 1, Math.floor(square / 3) - 1] as const;
 
-function start() {
+function start(on = layout) {
   const game = createGame(
-    () => layout,
+    () => on,
     () => {},
   );
   const wait = (seconds: number) => {
@@ -59,22 +60,41 @@ describe('captcha beast', () => {
     expect(game.words).toEqual(OPENING);
   });
 
-  it('is verified on the button by a tap, once it has landed there', () => {
-    const { game, wait, tap } = start();
-    wait(0.5);
-    tap(...button);
+  it('takes the button before the hand on it can press again', () => {
+    for (const on of [layout, layOut({ width: 390, height: 844 }, 22)]) {
+      const { game, wait, tap } = start(on);
+      const { button } = on.board;
+      wait(0.5);
+      tap(button.x, button.y);
+      expect(game.cat).toBe(BUTTON);
+      tap(button.x, button.y);
+      expect(game.decided).toBe(false);
+      wait(5);
+      expect(game.decided).toBe(true);
+      expect(game.robot).toBeGreaterThan(0);
+      tap(button.x, button.y);
+      wait(4);
+      expect(game.cat).toBe(CENTRE);
+      expect(game.robot).toBe(0);
+    }
+  });
+
+  it('finds a way to a button under the grid past ticked squares', () => {
+    const on = layOut({ width: 390, height: 844 }, 22);
+    const { game, tap } = start(on);
+    tap(...at(0));
+    tap(on.board.button.x, on.board.button.y);
     expect(game.cat).toBe(BUTTON);
-    tap(...button);
-    expect(game.decided).toBe(false);
-    wait(4);
-    tap(...button);
-    expect(game.decided).toBe(true);
   });
 });
 
 it('plays the same show in every loop', () => {
   const { game } = start();
-  const show = createShow(game, () => layout);
+  const show = createShow(
+    game,
+    createCursor(() => layout),
+    () => layout,
+  );
   const loops: { reach: number; verdict: number }[] = [];
   let [reach, verdict, frames] = [0, -1, 0];
   let decided = false;
@@ -86,7 +106,7 @@ it('plays the same show in every loop', () => {
     if (game.decided && !decided) verdict = frames;
     if (decided && !game.decided) {
       loops.push({ reach, verdict });
-      [reach, verdict, frames] = [0, -1, -144];
+      [reach, verdict, frames] = [0, -1, -102];
     }
     decided = game.decided;
     frames++;

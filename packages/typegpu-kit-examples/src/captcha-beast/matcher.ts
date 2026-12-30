@@ -141,7 +141,7 @@ export function createMatcher(
   return {
     cells: cells.buffer.as('readonly'),
     settings,
-    record(pass: TgpuComputePass, across: number, down: number) {
+    prepare(pass: TgpuComputePass, across: number, down: number) {
       pass.setPipeline(pipeline);
       shared.bind(pass);
       pass.dispatchWorkgroups(Math.ceil(across / 8), Math.ceil(down / 8));

@@ -19,6 +19,7 @@ const ARROW = [
   [0.096, -0.168],
   [0.17, -0.168],
 ] as const;
+const MIDDLE = d.vec2f(0.08, -0.13);
 const SIDES = ARROW.map(([x, y], i) => {
   const [a, b] = ARROW[(i + 1) % ARROW.length]!;
   return d.vec4f(x, y, a, b) as d.v4f;
@@ -64,7 +65,7 @@ export function createPrint(
       if (std.all(std.ge(at, d.vec2f())) && place.x < cells.x && place.y < cells.y) {
         const packed = matcher.cells.$[place.y * cells.x + place.x]!;
         let ink = glyphs.inkAt(packed & 0xff, std.fract(at), cell.y);
-        let tint = d.vec3f(STREET);
+        let tint = std.mix(STREET, INK, state.$.robot);
         if (packed >>> 8 === LAYER.cat) {
           // Light on the fur stays on it, and out of the eyes
           const inks = std.textureSampleLevel(source.inks.$, sampler.$, at / d.vec2f(cells), 0);
@@ -76,10 +77,12 @@ export function createPrint(
 
       const cursor = state.$.cursor;
       if (cursor.w > 0) {
-        const p = stage.onBoard(pixel) - cursor.xy;
-        if (std.any(std.gt(std.abs(p - d.vec2f(0.09, -0.14)), d.vec2f(0.2, 0.25)))) {
+        const off = stage.onBoard(pixel) - cursor.xy - MIDDLE;
+        if (std.dot(off, off) > 0.1) {
           return color;
         }
+        const turn = state.$.turn;
+        const p = d.vec2f(std.dot(off, turn), std.dot(off, d.vec2f(-turn.y, turn.x))) + MIDDLE;
         const size = 1 - cursor.z * 0.16;
         const arrow = arrowAt(p / size) * size * board.$.pitch;
         const shadow = arrowAt((p - d.vec2f(0.016, -0.026)) / size) * size;
