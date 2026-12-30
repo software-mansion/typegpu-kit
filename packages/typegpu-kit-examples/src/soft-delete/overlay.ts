@@ -1,12 +1,12 @@
 import { srgbToLinear } from '@typegpu/color';
 import { passes, pipelines, text, type Font, type Frame, type Surface } from '@typegpu/kit';
 import { sdRoundedBox2d } from '@typegpu/sdf';
-import { d, std, type TgpuRoot } from 'typegpu';
+import { d, std, type TgpuRenderCommands, type TgpuRoot } from 'typegpu';
 
 /** Height of the menu bar in points, on a screen `TALL` points high. */
 const BAR = 30;
 const TALL = 800;
-const WIDE = 900;
+const WIDE = 560;
 const WORDS = ['Loft', 'File', 'Edit', 'View', 'Go'] as const;
 const BIN_NAME = 6;
 const CLOCK = 5;
@@ -27,6 +27,8 @@ const Screen = d.struct({
   /** Middle of the note in pixels, half its width in points, and how much of it shows. */
   note: d.vec4f,
 });
+
+const Spot = d.struct({ position: d.vec4f });
 
 const cover = (distance: number, blur: number) => {
   'use gpu';
@@ -50,19 +52,37 @@ const arrow = (p: d.v2f) => {
   return std.min(wedge, tail);
 };
 
+/** Corner `index` of a strip over the rectangle `low` to `high`, in pixels of a picture of `size`. */
+const boxed = (index: number, size: d.v2f, low: d.v2f, high: d.v2f) => {
+  'use gpu';
+  const at = std.mix(low, high, d.vec2f(d.f32(index & 1), d.f32(index >>> 1)));
+  const share = at / size;
+  return Spot({ position: d.vec4f(share.x * 2 - 1, 1 - share.y * 2, 0, 1) });
+};
+
 /** What the desktop draws over its wallpaper: the menu bar, the bin's name and a cursor. */
 export function createOverlay(root: TgpuRoot, font: Font, surface: Surface) {
   const screen = root.createUniform(Screen);
   const pass = passes.create(root, { color: surface, label: 'desktop' });
   const over = {
+    Vertex: Spot,
+    primitive: { topology: 'triangle-strip' },
     blend: pipelines.blend.over,
-    depthStencil: undefined,
+    draw: (commands: TgpuRenderCommands) => commands.draw(4),
   } as const;
 
   const bar = passes.drawing({
-    ...passes.fullScreen,
+    ...over,
     label: 'menu bar',
-    blend: over.blend,
+    at: (index) => {
+      'use gpu';
+      return boxed(
+        index,
+        screen.$.size,
+        d.vec2f(0),
+        d.vec2f(screen.$.size.x, (BAR + 2) * screen.$.scale),
+      );
+    },
     pixelOf: ({ position }) => {
       'use gpu';
       const y = position.y / screen.$.scale;
@@ -73,9 +93,15 @@ export function createOverlay(root: TgpuRoot, font: Font, surface: Surface) {
     },
   });
   const note = passes.drawing({
-    ...passes.fullScreen,
+    ...over,
     label: 'note',
-    blend: over.blend,
+    at: (index) => {
+      'use gpu';
+      const reach =
+        d.vec2f(screen.$.note.z + 20, NOTE_TALL) *
+        (screen.$.scale * std.step(1e-3, screen.$.note.w));
+      return boxed(index, screen.$.size, screen.$.note.xy - reach, screen.$.note.xy + reach);
+    },
     pixelOf: ({ position }) => {
       'use gpu';
       const p = (position.xy - screen.$.note.xy) / screen.$.scale;
@@ -88,9 +114,13 @@ export function createOverlay(root: TgpuRoot, font: Font, surface: Surface) {
     },
   });
   const cursor = passes.drawing({
-    ...passes.fullScreen,
+    ...over,
     label: 'cursor',
-    blend: over.blend,
+    at: (index) => {
+      'use gpu';
+      const reach = d.vec2f(44 * screen.$.scale * std.step(1e-3, screen.$.shown));
+      return boxed(index, screen.$.size, screen.$.cursor - reach, screen.$.cursor + reach);
+    },
     pixelOf: ({ position }) => {
       'use gpu';
       const size = screen.$.scale * 1.45 * (1 - 0.14 * screen.$.pressed);
@@ -143,6 +173,8 @@ export function createOverlay(root: TgpuRoot, font: Font, surface: Surface) {
   /** Seconds the note has left. */
   let left = 0;
   let half = 0;
+  /** How much of the bin's name shows, none under a crowd. */
+  let named = 1;
 
   const write = () => {
     const points = scale / surface.pixelRatio;
@@ -152,7 +184,7 @@ export function createOverlay(root: TgpuRoot, font: Font, surface: Surface) {
   const layOut = () => {
     width = surface.width;
     height = surface.height;
-    scale = Math.max(Math.min(height / TALL, width / WIDE), 0.42 * surface.pixelRatio);
+    scale = Math.max(Math.min(height / TALL, width / WIDE), 0.5 * surface.pixelRatio);
     state.size = d.vec2f(width, height);
     state.scale = scale;
     const points = scale / surface.pixelRatio;
@@ -185,6 +217,7 @@ export function createOverlay(root: TgpuRoot, font: Font, surface: Surface) {
     update(
       pointer: { x: number; y: number; pressed: number; shown: number },
       bin: ArrayLike<number>,
+      crowded: boolean,
       dt: number,
     ) {
       if (width !== surface.width || height !== surface.height) layOut();
@@ -192,6 +225,7 @@ export function createOverlay(root: TgpuRoot, font: Font, surface: Surface) {
       state.pressed = pointer.pressed;
       state.shown = pointer.shown;
       left -= dt;
+      named += ((crowded ? 0 : 1) - named) * (1 - Math.exp(-dt * 5));
       const fade = Math.min(Math.max(left / 0.3, 0), Math.max((STAYS - left) / 0.14, 0), 1);
       const y = height - (NOTE_UP - (1 - fade) * 14) * scale;
       state.note = d.vec4f(width / 2, y, half, fade);
@@ -199,7 +233,7 @@ export function createOverlay(root: TgpuRoot, font: Font, surface: Surface) {
       words.labels.patch({
         [BIN_NAME]: {
           position: [bin[0]! * width, bin[1]! * height + 12 * scale, 0],
-          color: d.vec4f(1),
+          color: d.vec4f(1, 1, 1, named),
         },
         [NOTE]: { position: [width / 2, y, 0], color: d.vec4f(1, 0.96, 0.9, fade) },
       });

@@ -14,6 +14,8 @@ const EM = 0.47;
 /** Distance within which a name grows no larger. */
 const NEAREST = 15;
 
+const Kept = d.struct({ file: d.i32, others: d.f32 });
+
 /** Middle of a button, across. */
 const across = (name: ButtonName) => WINDOW.x + (BUTTONS[name][0] + BUTTONS[name][1]) / 2;
 
@@ -28,6 +30,8 @@ export function createSigns(
   const body = fleet.bodies.as('readonly');
   const order = fleet.orders.as('readonly');
   const { moods } = cards;
+  /** The file whose name stays in a crowd, or -1, and how much of the others' names shows. */
+  const kept = root.createUniform(Kept, { file: -1, others: 1 });
 
   const names = text.create(root, font, {
     capacity: entries.length,
@@ -56,14 +60,17 @@ export function createSigns(
       const ink = std.saturate(fragment.distance + 0.5);
       const parked = moods.$[file].x;
       const far = std.length(cameras.current.$.position - body.$[file].at[2]);
-      const landed = std.saturate(1 - body.$[file].landed * 1.5) * std.smoothstep(31, 23, far);
+      const matters = kept.$.file === d.i32(file);
+      const aired =
+        std.saturate(1 - body.$[file].landed * 1.5) *
+        std.select(std.smoothstep(31, 23, far) * kept.$.others, 1, matters);
       const halo =
         std.smoothstep(-0.75, 0.2, fragment.round / std.max(fragment.reach, 1)) *
         0.5 *
         (1 - parked);
       const color = std.mix(d.vec3f(1.5, 1.42, 1.3), INK, parked) * ink;
       const alpha =
-        std.max(ink, halo) * std.max(landed, parked) * std.step(0.05, order.$[file].scale);
+        std.max(ink, halo) * std.max(aired, parked) * std.step(0.05, order.$[file].scale);
       return d.vec4f(color * alpha, alpha);
     },
   });
@@ -92,8 +99,14 @@ export function createSigns(
 
   let undoing: boolean | undefined;
   let counted = -1;
+  let others = 1;
   return {
     drawings: [names.drawing, signs.drawing] as const,
+    /** Keeps the name of `file` while the others in the air fade out in a crowd. */
+    point(file: number, crowded: boolean, dt: number) {
+      others += ((crowded ? 0 : 1) - others) * (1 - Math.exp(-dt * 5));
+      kept.write({ file, others });
+    },
     /** Shows how many files are left, and whether the second button deletes or undoes. */
     show(count: number, undo: boolean) {
       if (undo !== undoing) {

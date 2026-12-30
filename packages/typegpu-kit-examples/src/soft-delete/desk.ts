@@ -17,7 +17,7 @@ const PACKING = 0.1;
 /** Seconds that a file from further down the list takes to come up in an empty cell. */
 const RISING = 0.3;
 /** Files in the air that all aim for the bin; a larger crowd lands round it. */
-const FEW = 3;
+export const FEW = 3;
 
 interface File {
   place: 'window' | 'hand' | 'air' | 'back';
@@ -41,6 +41,11 @@ interface File {
   goal: readonly [number, number];
 }
 
+/** When a wave that sweeps the window from its right foot reaches a file, in seconds. */
+const waveAt = (i: number) => {
+  const cell = i % CELLS;
+  return (COLUMNS - 1 - (cell % COLUMNS)) * 0.16 + (ROWS - 1 - Math.floor(cell / COLUMNS)) * 0.07;
+};
 const ease = (t: number) => t * t * (3 - 2 * t);
 const clamp = (x: number) => Math.min(Math.max(x, 0), 1);
 
@@ -83,7 +88,9 @@ export function createDesk(
   /** What the last read of the bodies said of each file. */
   let seen: readonly d.Infer<typeof Body>[] | undefined;
   /** How frightened the one that will not jump is, and where it has been pushed to. */
-  const coward = { fear: 0, goal: 0, x: 0, look: [0, -1] as [number, number] };
+  const coward = { fear: 0, goal: 0, x: 0, hung: 0, look: [0, -1] as [number, number] };
+  /** Whether everything is chosen, with what is further down the list. */
+  let all = false;
 
   const count = () => files.reduce((sum, { place }) => sum + (place === 'air' ? 1 : 0), 0);
   /** Files in the air and those about to fall. */
@@ -106,6 +113,7 @@ export function createDesk(
     file.kick = kick;
     file.spin = spin;
     file.choose = false;
+    if (i === COWARD) coward.hung = 0;
   };
   /** Starts a file's way back from where it is now. */
   const turn = (i: number) => {
@@ -120,6 +128,7 @@ export function createDesk(
     if (file.place === 'window') return;
     file.place = 'back';
     file.since = time + wait;
+    if (!file.open) file.openAt = Infinity;
     file.turned = false;
     file.choose = false;
   };
@@ -151,14 +160,18 @@ export function createDesk(
       if (at) file.start = at;
       else if (file.place === 'window') file.start = [...homes[i]!];
       file.place = 'hand';
+      if (!file.open) file.openAt = Infinity;
       file.kick = [0, 0, 0];
       file.spin = [0, 0];
       file.choose = false;
     },
     choose(i: number, on = !files[i]!.choose) {
-      if (files[i]!.place === 'window') files[i]!.choose = on;
+      if (files[i]!.place !== 'window') return;
+      files[i]!.choose = on;
+      all = false;
     },
     chooseAll() {
+      all = true;
       for (const [i, file] of files.entries()) if (i < CELLS) file.choose = file.place === 'window';
     },
     /** Drops the chosen files in a wave, and every file further down the list after the last cells. */
@@ -167,12 +180,12 @@ export function createDesk(
         file.choose && file.place === 'window' ? [i] : [],
       );
       const shy = files[COWARD]!.choose && files[COWARD]!.place === 'window';
-      if (chosen.length === 0) return { chosen, shy };
-      const all = chosen.length > CELLS / 2;
       const drop = (i: number, wait: number) => {
         const file = files[i]!;
         file.fallAt = time + wait;
-        file.kick = [(random() - 0.25) * 11, 0.8 + random() * 3.4, 1.8 + random() * 5.2];
+        // Those at the right clear the way for the rest
+        const side = (i % COLUMNS) / (COLUMNS - 1);
+        file.kick = [side * 11 - 2.5 + random() * 4, 0.8 + random() * 3.4, 1.8 + random() * 5.2];
         file.spin = [-1.2 - random() * 2.4, (random() - 0.5) * 2.4];
       };
       for (const i of chosen) {
@@ -181,23 +194,24 @@ export function createDesk(
           files[i]!.choose = false;
           continue;
         }
-        const row = Math.floor(i / COLUMNS);
-        drop(i, all ? (ROWS - 1 - row) * 0.2 + random() * 0.45 : random() * 0.25);
+        drop(i, all ? waveAt(i) + random() * 0.2 : random() * 0.25);
       }
       if (all) {
         for (let i = CELLS; i < files.length; i++) {
           if (files[i]!.place !== 'window') continue;
-          const row = Math.floor((i % CELLS) / COLUMNS);
-          drop(i, 1.15 + (ROWS - 1 - row) * 0.25 + random() * 1.3);
+          drop(i, 1.25 + waveAt(i) * 1.2 + random() * 0.8);
         }
       }
       const more = all
         ? files.flatMap((file, i) => (i >= CELLS && file.fallAt < Infinity ? [i] : []))
         : [];
+      all = false;
       return { chosen: [...chosen.filter((i) => i !== COWARD), ...more], shy };
     },
     undo() {
+      all = false;
       coward.goal = 0;
+      coward.hung = 0;
       coward.fear = 0;
       for (const [i, file] of files.entries()) {
         file.fallAt = Infinity;
@@ -259,10 +273,10 @@ export function createDesk(
             cell[k] = file.start[k] + (home[k] - file.start[k]) * s;
           cell[1] += Math.sin(s * Math.PI) * 2.2;
           cell[2] += Math.sin(s * Math.PI) * 3.5;
-          size = 1 + (size - 1) * s;
+          size = entry.bulk + (size - entry.bulk) * s;
           if (t >= 1) file.place = 'window';
         } else if (!waiting) {
-          size = 1;
+          size = entry.bulk;
           if (file.place === 'hand') for (const k of [0, 1, 2] as const) cell[k] = file.start[k];
         }
         if (i === COWARD && waiting) {

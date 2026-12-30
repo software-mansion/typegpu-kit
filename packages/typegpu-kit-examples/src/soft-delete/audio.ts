@@ -3,6 +3,7 @@ const NOISE = 2;
 /** Most canopies heard opening within `CROWD` seconds. */
 const VOICES = 7;
 const CROWD = 0.5;
+const LOUD = 0.55;
 
 export type Audio = ReturnType<typeof createAudio>;
 
@@ -38,7 +39,7 @@ export function createAudio() {
     pan?: number;
     wait?: number;
   }) => {
-    if (!context || !out || !noise) return;
+    if (!on || !context || !out || !noise) return;
     const at = context.currentTime + wait;
     const end = at + attack + decay;
     const source = new AudioBufferSourceNode(context, { buffer: noise });
@@ -67,7 +68,7 @@ export function createAudio() {
     wait = 0,
     type: OscillatorType = 'sine',
   ) => {
-    if (!context || !out) return;
+    if (!on || !context || !out) return;
     const at = context.currentTime + wait;
     const source = new OscillatorNode(context, { type });
     source.frequency.setValueAtTime(from, at);
@@ -97,7 +98,7 @@ export function createAudio() {
         attack: 0.002,
         release: 0.18,
       });
-      out = new GainNode(context, { gain: 0.55 });
+      out = new GainNode(context, { gain: LOUD });
       out.connect(limiter).connect(context.destination);
       noise = new AudioBuffer({
         length: context.sampleRate * NOISE,
@@ -114,19 +115,20 @@ export function createAudio() {
     },
     /** Turns the sound on or off. */
     set on(value: boolean) {
+      if (value === on) return;
       on = value;
-      if (context && out) out.gain.setTargetAtTime(on ? 0.55 : 0, context.currentTime, 0.04);
+      if (context && out) out.gain.setTargetAtTime(on ? LOUD : 0, context.currentTime, 0.04);
     },
     /** How hard the air blows, 0 to 1. */
     blow(strength: number) {
-      if (!context || !wind) return;
+      if (!on || !context || !wind) return;
       const at = context.currentTime;
       wind.gain.gain.setTargetAtTime(0.025 + strength * 0.4, at, 0.12);
       wind.filter.frequency.setTargetAtTime(280 + strength * 900, at, 0.15);
     },
     /** A canopy that snaps open: a crack of nylon over a thud of air. */
     snap(pan: number, strength: number) {
-      if (!context) return;
+      if (!on || !context) return;
       const now = context.currentTime;
       recent = recent.filter((at) => now - at < CROWD);
       if (recent.length >= VOICES) return;

@@ -1,5 +1,15 @@
+import { mulberry32 } from 'math/random';
+import { recordingRoot } from '@typegpu/kit/testing';
+import { d } from 'typegpu';
 import { expect, it } from 'vitest';
+import { Air, createFleet } from '../src/soft-delete/canopy.ts';
+import { createCards } from '../src/soft-delete/cards.ts';
+import { createDesk } from '../src/soft-delete/desk.ts';
+import { CELLS, COWARD, createFiles } from '../src/soft-delete/files.ts';
+import { createHands } from '../src/soft-delete/hands.ts';
+import { BUTTON_Y, BUTTONS, cellAt, WINDOW, type ButtonName } from '../src/soft-delete/layout.ts';
 import { createScene } from '../src/soft-delete/scene.ts';
+import { createWindow } from '../src/soft-delete/window.ts';
 import { building } from './utils/examples.ts';
 
 const build = building('soft-delete', createScene, { options: { files: 24 } });
@@ -14,9 +24,9 @@ it('allocates nothing after the first canopy, however many fly and whoever plays
   };
   const idle = await work();
 
-  // The show lets go of its first file at 0.38 s, and TypeGPU makes the cloth kernels'
+  // The show lets go of its first file at 0.66 s, and TypeGPU makes the cloth kernels'
   // buffers and bind groups when they first run
-  await run(40);
+  await run(60);
   expect(await work(), 'passes and dispatches with a canopy out').toBeGreaterThan(idle);
   const counts = log.counts();
 
@@ -29,4 +39,120 @@ it('allocates nothing after the first canopy, however many fly and whoever plays
   expect(log.counts()).toEqual(counts);
 
   end();
+});
+
+/** A desk and its pointer, seen straight on, where a point is its place on the window's plane. */
+function desktop(count = 48) {
+  const { root } = recordingRoot();
+  const entries = createFiles(count);
+  const fleet = createFleet(root, entries.length);
+  const random = mulberry32.create(1);
+  const desk = createDesk(
+    entries,
+    fleet,
+    createCards(root, fleet, entries),
+    createWindow(root),
+    () => mulberry32.sample(random),
+  );
+  const pushed: ButtonName[] = [];
+  const dropped: number[] = [];
+  const view = {
+    rayAt(x: number, y: number, ray: { origin: number[]; direction: number[] }) {
+      ray.origin = [x, y, 40];
+      ray.direction = [0, 0, -1];
+      return ray;
+    },
+  };
+  const hands = createHands(view as unknown as Parameters<typeof createHands>[0], desk, fleet, {
+    touch() {},
+    push: (name) => pushed.push(name),
+    pick() {},
+    drop: (file) => dropped.push(file),
+  });
+  const air: d.Infer<typeof Air> = {
+    wind: d.vec3f(),
+    time: 0,
+    start: d.vec3f(),
+    density: 1,
+    along: d.vec3f(0, 0, -1),
+    reach: 4,
+    gust: d.vec3f(),
+    gravity: 10,
+    count: 0,
+  };
+  /** Runs `seconds` and returns how many canopies move in the last frame. */
+  const run = (seconds: number) => {
+    let awake = 0;
+    for (let t = 0; t < seconds; t += 1 / 60) {
+      hands.update(1 / 60, air);
+      ({ awake } = desk.update(1 / 60, false));
+    }
+    return awake;
+  };
+  return { desk, pointing: hands.pointing, pushed, dropped, run };
+}
+
+/** A click as each host sends it: the web presses before the stroke ends, native after. */
+const CLICKS = {
+  web: ['drag', 'move', 'press', 'end'],
+  native: ['drag', 'end', 'move', 'press'],
+} as const;
+
+it.each(['web', 'native'] as const)(
+  'chooses a file and pushes a button once for a click on %s',
+  (host) => {
+    const { desk, pointing, pushed, dropped, run } = desktop();
+    const click = (x: number, y: number) => {
+      let stroking = false;
+      for (const event of CLICKS[host]) {
+        if (event === 'drag') pointing.drag?.(x, y, true);
+        if (event === 'move' && stroking) pointing.drag?.(x + 0.05, y, false);
+        if (event === 'press') pointing.press?.(x, y);
+        if (event === 'end') pointing.end?.();
+        stroking = event === 'drag';
+      }
+      run(0.1);
+    };
+    const [x, y] = cellAt(4);
+    click(x, y);
+    expect(desk.files[4]).toMatchObject({ place: 'window', choose: true });
+    click(x, y);
+    expect(desk.files[4]).toMatchObject({ place: 'window', choose: false });
+
+    click(WINDOW.x + BUTTONS.bin[0] + 1, WINDOW.y + BUTTON_Y);
+    expect(pushed).toEqual(['bin']);
+
+    // The coward is nudged, and never leaves for a click
+    const [shyX, shyY] = cellAt(COWARD);
+    click(shyX, shyY);
+    expect(desk.files[COWARD]!.place).toBe('window');
+    expect(dropped).toEqual([]);
+  },
+);
+
+it('folds away the canopy of a file called back before it opened', () => {
+  const { desk, pointing, dropped, run } = desktop();
+  const [x, y] = cellAt(9);
+  pointing.drag?.(x, y, true);
+  pointing.drag?.(5, 34, false);
+  pointing.end?.();
+  expect(dropped).toEqual([9]);
+  run(0.5);
+  expect(desk.files[9]).toMatchObject({ place: 'air', open: false });
+  desk.undo();
+  expect(run(6), 'canopies that still move').toBe(0);
+  expect(desk.files[9]!.place).toBe('window');
+});
+
+it('deletes only what is chosen, and the whole list when all of it is', () => {
+  const { desk, run } = desktop();
+  for (let i = 0; i < 15; i++) desk.choose(i, true);
+  expect(desk.discard().chosen).toHaveLength(15);
+  run(3);
+  expect(desk.out).toBe(15);
+
+  desk.chooseAll();
+  desk.discard();
+  run(5);
+  expect(desk.out, 'all but the coward').toBe(CELLS * 2 - 1);
 });

@@ -1,7 +1,7 @@
 import { srgbToLinear } from '@typegpu/color';
 import { cameras, passes, pipelines } from '@typegpu/kit';
 import { randf } from '@typegpu/noise';
-import { d, std, type TgpuRoot } from 'typegpu';
+import { d, std } from 'typegpu';
 import type { Fleet } from './canopy.ts';
 import { BIN, heightAt } from './ground.ts';
 import { hazed, SKYLIGHT, SUN, SUNLIGHT } from './light.ts';
@@ -14,7 +14,7 @@ const EARTH = srgbToLinear(d.vec3f(0.74, 0.66, 0.5));
 const Puff = d.struct({ position: d.vec4f, across: d.vec2f, world: d.vec3f, alpha: d.f32 });
 
 /** Dust and cut grass where a file lands, more of it for a heavy one. */
-export function createDust(root: TgpuRoot, fleet: Fleet) {
+export function createDust(fleet: Fleet) {
   const body = fleet.bodies.as('readonly');
   const order = fleet.orders.as('readonly');
   return passes.drawing({
@@ -35,7 +35,7 @@ export function createDust(root: TgpuRoot, fleet: Fleet) {
       const heavy = std.sqrt(order.$[file].mass) - 0.35;
       const turn = (d.f32(puff) + randf.sample()) * ((Math.PI * 2) / PUFFS);
       const burst = 1 - std.exp(-age * 4.5);
-      const reach = (0.5 + 2.1 * randf.sample()) * heavy * burst * 1.5;
+      const reach = (0.6 + 2.6 * randf.sample()) * heavy * burst * 1.6;
       const x = foot.x + std.cos(turn) * reach;
       const z = foot.z + std.sin(turn) * reach;
       const lift = (0.2 + 1.3 * randf.sample() * burst) * heavy;
@@ -46,7 +46,8 @@ export function createDust(root: TgpuRoot, fleet: Fleet) {
         position: cameras.toClip(at),
         across: corner,
         world: at,
-        alpha: (1 - age) * (1 - age) * std.min(0.3 + heavy * 0.2, 0.75),
+        alpha:
+          (1 - age) * (1 - age) * std.smoothstep(0, 0.07, age) * std.min(0.28 + heavy * 0.12, 0.55),
       });
     },
     pixelOf: ({ across, world, alpha }) => {

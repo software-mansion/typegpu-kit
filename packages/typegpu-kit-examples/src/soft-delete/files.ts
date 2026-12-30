@@ -13,6 +13,8 @@ export interface Entry {
   readonly kind: Kind;
   /** Weight, 1 for a page of text. */
   readonly mass: number;
+  /** How large it is drawn once it is out of the window. */
+  readonly bulk: number;
   /** Size of the canopy. */
   readonly size: number;
   /** Seconds it falls before its canopy leaves the pack. */
@@ -64,7 +66,7 @@ const NAMES: readonly (readonly [string, Kind, number?, number?])[] = [
   ['backup.zip', 'zip', 1.4],
   ['todo.txt', 'page', 0.7],
   ['final_v7.doc', 'page'],
-  ['resume_v3.doc', 'page'],
+  ['cv_v3.doc', 'page'],
   ['cat_02.jpg', 'picture'],
   ['temp', 'folder', 1.2],
   ['styles.css', 'code', 0.8],
@@ -114,8 +116,9 @@ const CLEAR = 10;
 /** Files the window shows at once. */
 export const CELLS = NAMES.length;
 
-/** `count` files: the window's own, then those from further down the list. */
-export function createFiles(count: number): readonly Entry[] {
+/** Up to twice as many files as the window shows: its own, then those from further down the list. */
+export function createFiles(asked: number): readonly Entry[] {
+  const count = Math.min(Math.max(Math.round(asked), CELLS), CELLS + MORE.length);
   const random = mulberry32.create(9);
   const next = () => mulberry32.sample(random);
   return Array.from({ length: count }, (_, i): Entry => {
@@ -125,7 +128,7 @@ export function createFiles(count: number): readonly Entry[] {
     // Fanned out as they stood, so that few cross
     const column = (i % CELLS) % COLUMNS;
     const hero = i === HERO;
-    const x = -30 + 78 * ((column + next()) / COLUMNS);
+    const x = -30 + 88 * ((column + next()) / COLUMNS);
     // In a crowd only one aims for the bin
     const behind = -28 + 52 * next();
     const z =
@@ -134,6 +137,7 @@ export function createFiles(count: number): readonly Entry[] {
       name,
       kind,
       mass,
+      bulk: i === HEAVY ? 1.5 : 1,
       size: size ?? 0.86 + next() * 0.3,
       delay: i === LATE ? 3.1 : i === HEAVY ? 0.55 : hero ? 0.85 : 0.5 + next() * 0.8,
       dye: hero

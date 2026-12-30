@@ -3,7 +3,7 @@ import { d } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import { type Air, Hand, NOTHING, type Fleet } from './canopy.ts';
 import type { Desk } from './desk.ts';
-import { CELLS, COWARD } from './files.ts';
+import { COWARD } from './files.ts';
 import { buttonUnder, cellUnder, inWindow, WINDOW, type ButtonName } from './layout.ts';
 
 type Vec3 = [number, number, number];
@@ -19,8 +19,13 @@ const DEEP = 42;
 const ROOM = { file: 1.35, canopy: 0.35 };
 /** How far the coward has to be pushed before it goes. */
 export const BRINK = 1.75;
-/** How far it gives for each unit it is dragged. */
+/** How far it gives for each unit it is dragged, and how far a tap moves it. */
 const GRIT = 0.6;
+const NUDGE = 0.7;
+/** Seconds it hangs beyond the edge before it knows. */
+const HANG = 0.4;
+/** How far a press on a file moves, on the window, before it drags the file along. */
+const SLACK = 0.3;
 
 const dot = (a: ArrayLike<number>, b: ArrayLike<number>) =>
   a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!;
@@ -38,8 +43,12 @@ export function createHands(
   const hand: d.Infer<typeof Hand> = { ...NOTHING };
   const gust = d.vec3f();
   let grab = 0;
-  let stroke: 'file' | 'cloth' | 'air' | 'shove' | undefined;
-  let shoved = 0;
+  let stroke: 'press' | 'file' | 'cloth' | 'air' | 'shove' | undefined;
+  /** The cell a press went down on, and where on the window. */
+  let picked = -1;
+  let from: readonly [number, number] = [0, 0];
+  /** Whether the held file came off the window. */
+  let fresh = false;
   let depth = 0;
   let toDepth = 0;
   /** Where the stroke was at the last frame, where it is now, and how hard it blows. */
@@ -89,11 +98,11 @@ export function createHands(
   };
 
   /** Notes where a stroke is; `update` works out the speed of the air it moves. */
-  const blow = (x: number, y: number, gain: number, fresh: boolean) => {
+  const blow = (x: number, y: number, gain: number, start: boolean) => {
     aim(x, y);
     stroked = [0, 1, 2].map((k) => ray.origin[k]! + ray.direction[k]! * DEEP) as Vec3;
     push = gain;
-    if (fresh) last = stroked;
+    if (start) last = stroked;
     moved = now;
   };
 
@@ -114,26 +123,36 @@ export function createHands(
       if (inWindow(point[0], point[1], -0.4)) desk.back(file);
       else {
         desk.fall(file, [0, 0, 0], [0, 0]);
-        on.drop(file);
+        if (fresh) on.drop(file);
       }
     }
     if (stroke === 'shove') desk.coward.goal = 0;
+    picked = -1;
     hand.file = -1;
     stroke = undefined;
   };
 
+  /** What of the window is under the ray, unless something hangs in front of it there. */
+  const onWindow = () => {
+    const [x, y] = onPlane(WINDOW.z);
+    if (!inWindow(x, y)) return undefined;
+    // The buttons stay in reach under a crowd
+    const button = buttonUnder(x, y);
+    const near = button ? undefined : inAir();
+    if (near && near.depth < depthTo(WINDOW.z)) return undefined;
+    const cell = cellUnder(x, y);
+    const parked = cell >= 0 && desk.files[cell]!.place === 'window';
+    return { x, y, button, cell: parked ? cell : -1 };
+  };
+
   const press = (x: number, y: number) => {
     aim(x, y);
-    const [px, py] = onPlane(WINDOW.z);
-    if (inWindow(px, py)) {
-      const button = buttonUnder(px, py);
-      if (button) return on.push(button);
-      const cell = cellUnder(px, py);
-      if (cell >= 0 && cell < CELLS) {
-        if (cell === COWARD && desk.coward.fear > 0) desk.coward.goal += 0.6;
-        else desk.choose(cell);
-        on.pick();
-      }
+    const at = onWindow();
+    if (at) {
+      if (at.button) on.push(at.button);
+      else if (at.cell === COWARD) desk.coward.x += NUDGE;
+      else if (at.cell >= 0) desk.choose(at.cell);
+      if (at.cell >= 0) on.pick();
       return;
     }
     // A tap in the air puffs it upward
@@ -158,9 +177,17 @@ export function createHands(
       if (!start) {
         if (stroke === 'air') return blow(x, y, GUST.stroke, false);
         aim(x, y);
+        const [px, py] = onPlane(WINDOW.z);
         if (stroke === 'shove') {
-          desk.coward.goal = Math.max((onPlane(WINDOW.z)[0] - shoved) * GRIT, 0);
+          desk.coward.goal = Math.max((px - from[0]) * GRIT, 0);
           return;
+        }
+        if (stroke === 'press') {
+          if (picked < 0 || Math.hypot(px - from[0], py - from[1]) < SLACK) return;
+          desk.lift(picked);
+          take(picked, false, depthTo(WINDOW.z + LIFT));
+          fresh = true;
+          return on.pick();
         }
         if (stroke === 'file') {
           // Close to the window it hangs in front of it, and beyond its edge it swings out
@@ -172,28 +199,24 @@ export function createHands(
       }
       release();
       aim(x, y);
-      const [px, py] = onPlane(WINDOW.z);
-      if (inWindow(px, py)) {
-        const cell = cellUnder(px, py);
-        if (cell === COWARD && desk.files[cell]!.place === 'window') {
+      const at = onWindow();
+      if (at) {
+        from = [at.x, at.y];
+        picked = at.cell;
+        stroke = 'press';
+        if (at.cell === COWARD) {
           // It holds on to the page and has to be shoved over the edge
           desk.coward.fear = Math.max(desk.coward.fear, 0.01);
           stroke = 'shove';
-          shoved = px;
-          return on.pick();
-        }
-        if (!buttonUnder(px, py) && cell >= 0 && desk.files[cell]!.place === 'window') {
-          desk.lift(cell);
-          take(cell, false, depthTo(WINDOW.z + LIFT));
           on.pick();
-          return;
         }
-        if (buttonUnder(px, py)) return press(x, y);
+        return;
       }
       const hit = inAir();
       if (hit) {
         if (!hit.cloth) desk.lift(hit.file);
         take(hit.file, hit.cloth, hit.depth);
+        fresh = false;
         on.pick();
         return;
       }
@@ -212,6 +235,10 @@ export function createHands(
     /** Whether a file hangs from the pointer, for the window's edge to light up. */
     get carrying() {
       return stroke === 'file';
+    },
+    /** The file held, or -1. */
+    get held() {
+      return hand.file;
     },
     /** Holds a file at a place in the world, as the show's own cursor does. */
     carry(file: number, x: number, y: number) {
@@ -241,10 +268,17 @@ export function createHands(
     update(dt: number, air: d.Infer<typeof Air>) {
       now += dt;
       const { coward } = desk;
+      if (stroke === 'shove') coward.look = [-0.9, 0.1];
       if (desk.files[COWARD]!.place === 'window' && coward.x > BRINK) {
-        desk.fall(COWARD, [2.6, 1.2, 0.6], [0.4, -1.4]);
-        coward.goal = 0;
+        // Over the edge it hangs for a moment, looks down, and there is no way back
+        coward.goal = Math.max(coward.goal, BRINK + 0.25);
+        coward.look = [0.2, -1];
         coward.fear = 1;
+        coward.hung += dt;
+        if (coward.hung > HANG) {
+          desk.fall(COWARD, [1.6, 0, 0.6], [0, -0.3]);
+          coward.goal = 0;
+        }
       }
       if (stroked && dt > 0) {
         for (const k of [0, 1, 2] as const) {

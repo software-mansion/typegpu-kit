@@ -20,11 +20,20 @@ interface Shot {
   readonly tall?: number;
 }
 
-const HOME: Shot = { target: [0.2, 30.85, 8], distance: 28.4, yaw: 0, pitch: 0.18, aside: 5.2 };
-const SNAP: Shot = { file: HERO, target: [1.5, 2, 0], distance: 15, yaw: 0.05, pitch: 0.02 };
-const PLUMMET: Shot = { file: HEAVY, target: [1.2, 2, 0], distance: 19, yaw: 0.3, pitch: 0.12 };
+/** The window and the bin under it, seen a little from the side in a tall picture. */
+const HOME: Shot = {
+  target: [0.2, 30.85, 8],
+  distance: 28.4,
+  yaw: 0,
+  pitch: 0.18,
+  aside: 7,
+  tall: 0.78,
+};
+const GRASP: Shot = { target: [1.6, 33.4, 8], distance: 19, yaw: 0.03, pitch: 0.1 };
+const SNAP: Shot = { file: HERO, target: [0.5, 1.1, 0], distance: 15.5, yaw: 0.05, pitch: 0.04 };
+const PLUMMET: Shot = { file: HEAVY, target: [0.8, 1.6, 0], distance: 18, yaw: 0.3, pitch: 0.24 };
 const WIDE: Shot = {
-  target: [4, 30.5, 0],
+  target: [2.5, 30.5, 0],
   distance: 56,
   yaw: -0.06,
   pitch: -0.12,
@@ -39,9 +48,9 @@ const DRIFT: Shot = {
   aside: 5.2,
   tall: 0.62,
 };
-const BULLSEYE: Shot = { target: [11, 8.5, -30], distance: 27, yaw: 0.16, pitch: 0.2 };
-const LEDGE: Shot = { target: [0, 32.2, 9], distance: 11, yaw: -0.3, pitch: 0.42 };
-const PLUNGE: Shot = { file: COWARD, target: [0.5, 1.6, 0], distance: 12, yaw: -0.2, pitch: 0.16 };
+const BULLSEYE: Shot = { target: [11, 9.5, -30], distance: 25, yaw: 0.16, pitch: 0.2 };
+const LEDGE: Shot = { target: [0.6, 32.2, 9], distance: 11, yaw: -0.3, pitch: 0.42 };
+const PLUNGE: Shot = { file: COWARD, target: [0.3, 2, 0], distance: 14.5, yaw: -0.1, pitch: 0.1 };
 const LANDING: Shot = {
   target: [6, 14, -26],
   distance: 58,
@@ -53,20 +62,22 @@ const LANDING: Shot = {
 
 /** Each shot, when the camera starts for it, and how quickly it gets there. */
 const SHOTS: readonly (readonly [at: number, shot: Shot, rate: number])[] = [
-  [0, HOME, 9],
-  [0.45, SNAP, 3.6],
-  [2.6, HOME, 3.6],
-  [3.45, PLUMMET, 6],
-  [6.3, HOME, 2.8],
-  [7.6, WIDE, 1.7],
-  [10.4, DRIFT, 0.9],
-  [13.6, BULLSEYE, 1.7],
+  [0, GRASP, 3],
+  [0.75, SNAP, 3.6],
+  [2.9, HOME, 3.6],
+  [3.75, PLUMMET, 6],
+  [6.35, HOME, 5.5],
+  [8.25, WIDE, 1.9],
+  [11, DRIFT, 0.9],
+  [13.4, BULLSEYE, 1.9],
   [16.2, LEDGE, 2.4],
-  [19.4, PLUNGE, 3],
-  [22, LANDING, 1.6],
-  [24.2, HOME, 2.4],
+  [19.3, PLUNGE, 3.4],
+  [22.6, LANDING, 1.6],
+  [24.1, HOME, 3],
 ];
-const END = 27.4;
+const END = 27.8;
+/** When the show goes on after a person leaves: it puts back what is out. */
+const AGAIN = 24.7;
 /** Seconds a person's own crowd is seen from below before the view sinks with it. */
 const CROWD = 4;
 
@@ -79,46 +90,49 @@ const [BIG_X, BIG_Y] = cellAt(HEAVY);
 const [SHY_X, SHY_Y] = cellAt(COWARD);
 
 /** What the cursor does, and when: it lets go, takes hold, presses and pushes. */
-const CUES = { drop: 0.38, take: 2.7, heave: 3.45, all: 6.75, bin: 7.3, undo: 25.1 } as const;
-const PUSH = [17.3, 18.8] as const;
+const CUES = { drop: 0.66, take: 3, heave: 3.8, all: 7.45, bin: 8.05, undo: 25.5 } as const;
+/** When it pushes the coward, when that jumps back at it, and the last push. */
+const PUSH = [17.35, 17.62, 18.35] as const;
 
 /** Where the cursor is on the window's plane, and when. */
 const PATH: readonly (readonly [at: number, x: number, y: number])[] = [
-  [0, -0.6, 34.6],
-  [0.16, 0.9, 35],
-  [0.38, 3.1, 34.7],
-  [0.6, 3.6, 34],
-  [2, BIG_X + 4, BIG_Y + 2],
-  [2.6, BIG_X + 0.2, BIG_Y + 0.4],
-  [2.7, BIG_X + 0.2, BIG_Y + 0.4],
-  [3.4, BIG_X + 1.6, 27.6],
-  [3.9, BIG_X + 2.6, 28.2],
-  [5.9, 0, 38],
-  [6.6, ...button('all')],
-  [6.9, ...button('all')],
-  [7.2, ...button('bin')],
-  [7.7, ...button('bin')],
-  [8.6, 3.4, 39],
+  [0, HERO_X + 0.3, HERO_Y + 0.7],
+  [0.12, HERO_X + 0.4, HERO_Y + 0.9],
+  [0.55, 3.5, 35.1],
+  [0.66, 3.5, 35],
+  [0.95, 4.1, 34.2],
+  [2.3, BIG_X + 4, BIG_Y + 2],
+  [2.9, BIG_X + 0.2, BIG_Y + 0.4],
+  [3, BIG_X + 0.2, BIG_Y + 0.4],
+  [3.75, BIG_X + 1.6, 27.6],
+  [4.2, BIG_X + 2.6, 28.2],
+  [6.3, 0, 38],
+  [7.2, ...button('all')],
+  [7.6, ...button('all')],
+  [7.95, ...button('bin')],
+  [8.35, ...button('bin')],
+  [9.2, 3.4, 39],
   [16.4, -4, 36],
-  [17.2, SHY_X - 2.2, SHY_Y - 0.2],
-  [17.45, SHY_X - 0.7, SHY_Y - 0.2],
-  [17.8, SHY_X - 1.3, SHY_Y - 0.2],
-  [18.05, SHY_X, SHY_Y - 0.2],
-  [18.4, SHY_X - 0.5, SHY_Y - 0.2],
-  [18.7, SHY_X + 1.9, SHY_Y - 0.2],
+  [17.15, SHY_X - 2.2, SHY_Y - 0.2],
+  [17.5, SHY_X - 0.55, SHY_Y - 0.2],
+  [17.62, SHY_X - 0.6, SHY_Y - 0.2],
+  [17.8, SHY_X - 2.1, SHY_Y - 0.2],
+  [18.3, SHY_X - 2.2, SHY_Y - 0.2],
+  [18.62, SHY_X + 0.9, SHY_Y - 0.2],
+  [18.8, SHY_X + 1, SHY_Y - 0.2],
   [19.8, SHY_X + 3, SHY_Y + 1.5],
-  [24.3, 3, 37],
-  [24.95, ...button('bin')],
-  [25.6, ...button('bin')],
-  [26.8, HERO_X, HERO_Y],
-  [END, -0.6, 34.6],
+  [24.7, 3, 37],
+  [25.35, ...button('bin')],
+  [26, ...button('bin')],
+  [27.2, HERO_X, HERO_Y],
+  [END, HERO_X + 0.3, HERO_Y + 0.7],
 ];
 /** When the cursor is out of the picture. */
 const AWAY = [
-  [0.9, 2],
-  [4.1, 5.8],
-  [8.4, 16.4],
-  [19.6, 24.3],
+  [1.2, 2.3],
+  [4.4, 6.2],
+  [9, 16.4],
+  [19.6, 24.7],
 ] as const;
 
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -137,6 +151,7 @@ export function createStory(
   let crowded = 0;
   const done = new Set<string>();
   const point = [0, 0, 0];
+  let focus = -1;
   const cursor = { x: 0.5, y: 0.5, pressed: 0, shown: 1 };
 
   /** Runs `then` once as the show passes a cue. */
@@ -151,7 +166,7 @@ export function createStory(
     if (next <= 0) return [PATH.at(-1)![1], PATH.at(-1)![2]];
     const [a, ax, ay] = PATH[next - 1]!;
     const [b, bx, by] = PATH[next]!;
-    const s = t < 0.4 ? (t - a) / (b - a) : ease((t - a) / (b - a));
+    const s = ease((t - a) / (b - a));
     return [mix(ax, bx, s), mix(ay, by, s)];
   };
 
@@ -162,6 +177,7 @@ export function createStory(
     const body = shot.file === undefined ? undefined : desk.body(shot.file);
     if (shot.file !== undefined && !body) return;
     const step = body ? 1 - narrow * 0.7 : 1;
+    focus = shot.file ?? -1;
     const { target } = view.goal;
     for (const k of [0, 1, 2] as const) {
       const from = body ? (body.at[0]![k]! + body.at[1]![k]! + body.at[2]![k]!) / 3 : 0;
@@ -170,12 +186,16 @@ export function createStory(
     target[0] -= narrow * (shot.aside ?? 0);
     if (shot === HOME) target[1] -= narrow * 2.6;
     view.goal.distance = shot.distance / wide;
-    view.goal.yaw = shot.yaw;
+    view.goal.yaw = shot.yaw - (shot === HOME ? narrow * 0.22 : 0);
     view.goal.pitch = shot.pitch + narrow * 0.05;
   };
 
   return {
     cursor,
+    /** The file a shot follows, or -1. */
+    get focus() {
+      return playing ? focus : -1;
+    },
     get playing() {
       return playing;
     },
@@ -192,7 +212,7 @@ export function createStory(
     resume() {
       playing = true;
       done.clear();
-      t = 24.3;
+      t = AGAIN;
       for (const name of ['drop', 'take', 'heave', 'all', 'bin']) done.add(name);
     },
     /** Moves the show on by `dt` seconds and turns the view's goal to its shot. */
@@ -222,11 +242,16 @@ export function createStory(
       cue('heave', () => hands.let(HEAVY));
       cue('all', () => act.push('all'));
       cue('bin', () => act.push('bin'));
-      if (t > PUSH[0] && t < PUSH[1] && desk.files[COWARD]!.place === 'window') {
-        desk.coward.goal = Math.max(desk.coward.goal, x - SHY_X + 0.95, 0);
+      const { coward } = desk;
+      if (t > PUSH[0] && t < CUES.undo && desk.files[COWARD]!.place === 'window') {
+        // It gives a little, jumps back at the cursor, and goes only at the second push
+        const back = t > PUSH[1] && t < PUSH[2];
+        coward.goal = back ? -0.75 : Math.max(coward.goal, x - SHY_X + 0.95, 0);
       }
       cue('undo', act.undo);
-      desk.coward.look = t > 16.5 && t < 18.7 ? [-0.9, 0.1] : [0.5, -0.9];
+      // At the cursor, down at the drop, and at the cursor again
+      const down = t < 16.7 || (t > PUSH[1] + 0.12 && t < PUSH[2] - 0.28) || t > PUSH[2] + 0.4;
+      coward.look = down ? [0.45, -0.9] : [-0.9, 0.1];
 
       const clicks = [CUES.all, CUES.bin, CUES.undo].some((at) => t > at - 0.06 && t < at + 0.14);
       const holds = t < CUES.drop || (t > CUES.take && t < CUES.heave);

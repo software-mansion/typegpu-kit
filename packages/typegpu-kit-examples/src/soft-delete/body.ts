@@ -17,7 +17,7 @@ import {
   WAKE,
   type Fleet,
 } from './canopy.ts';
-import { pushedOut } from './ground.ts';
+import { BIN, heightAt, pushedOut } from './ground.ts';
 import { WINDOW } from './layout.ts';
 
 const DT = STEP / SUBSTEPS;
@@ -34,9 +34,20 @@ const SETTING = 0.9;
 const ROOM = 3.4;
 /** Gap between two canopies within which they look out for each other. */
 const REACH = 0.6;
+/** Drag of the pack at the head of a falling file, a second, which turns it upright to open. */
+const PILOT = 2.2;
+/** Drag on a file in the hand, a second. */
+const STEADIED = 5;
 const FASTEST = 40;
+/** Height under which something solid counts as ground, and how far above the ground a file flies again. */
+const LOW = WINDOW.y - WINDOW.height / 2 - 1;
+const CLEARED = 2.5;
+/** How hard the air turns a file's face to the picture as it hangs, units a second squared for a radian. */
+const FACING = 24;
+/** How fast that turn dies away, a second. */
+const STEADY = 4;
 /** Fastest the air carries a canopy towards its landing, across the picture and into it. */
-const GLIDE = { across: 7.5, away: 4.4 };
+const GLIDE = { across: 9, away: 4.4 };
 
 const [LEFT, RIGHT, FOOT] = CORNERS;
 const HEAD = Math.hypot(LEFT[0] - RIGHT[0], LEFT[1] - RIGHT[1]);
@@ -74,7 +85,7 @@ export function createBodies(root: TgpuRoot, fleet: Fleet) {
       local.z,
     );
     // Never without a size, from which no direction could be told
-    return order.$[file].cell + turned * std.max(order.$[file].scale, 0.01);
+    return order.$[file].cell + turned * std.clamp(order.$[file].scale, 0.01, 1);
   };
 
   const swing = tgpu.computeFn({
@@ -117,6 +128,18 @@ export function createBodies(root: TgpuRoot, fleet: Fleet) {
     // An open canopy shades its file from the wind of the fall
     const paper = (0.5 * air.$.density * PAPER * std.select(1, 0.35, b.fill > 0.3)) / o.mass;
     let carried = d.vec3f(0);
+    const span = b.at[1] - b.at[0];
+    const across = std.normalize(d.vec3f(-span.z, 0, span.x) + d.vec3f(0, 0, 1e-4));
+    const rate = std.dot(span - (b.was[1] - b.was[0]), across) / DT;
+    const askew = std.atan2(span.z, span.x) * FACING + rate * STEADY;
+    // Only while it hangs upright, or the turn would end with its back to the picture
+    const upright = std.saturate((b.at[0].y + b.at[1].y) * 0.5 - b.at[2].y);
+    const twist = std.select(d.f32(0), askew * upright, open && b.landed === 0);
+    const held = hand.$.file === d.i32(file);
+    // The hand steadies what it carries, and the pack at the head of a falling file turns it upright
+    let drag = d.f32(0.05);
+    if (held && hand.$.cloth === 0) drag = STEADIED;
+    else if (!open) drag = PILOT;
     for (let c = 0; c < 3; c++) {
       let v = (b.at[c] - b.was[c]) / DT;
       const arm = b.at[c] - middle;
@@ -126,7 +149,8 @@ export function createBodies(root: TgpuRoot, fleet: Fleet) {
       const lead = 1 - (0.55 * std.dot(arm, relative)) / std.max(std.length(relative), 0.1);
       const into = std.dot(relative, n);
       v += n * (into * std.min(std.abs(into) * paper * lead, 60) * DT);
-      v += relative * (0.05 * DT);
+      v += relative * (std.select(drag, 0.05, c === 2 && !held) * DT);
+      if (c < 2) v += across * (twist * (1 - 2 * d.f32(c)) * DT);
       v.y -= air.$.gravity * DT;
       v *= std.min(1, FASTEST / std.max(std.length(v), 1e-4));
       carried += v / 3;
@@ -172,7 +196,6 @@ export function createBodies(root: TgpuRoot, fleet: Fleet) {
       tie(file, 1, 2, SIDE);
     }
 
-    const held = hand.$.file === d.i32(file);
     if (held && hand.$.cloth === 0) {
       const target = hand.$.start + hand.$.along * hand.$.depth;
       let pull = (target - (b.at[0] + b.at[1]) * 0.5) * 0.12;
@@ -183,19 +206,24 @@ export function createBodies(root: TgpuRoot, fleet: Fleet) {
       b.landed = 0;
     }
 
-    let touching = false;
+    let grounded = false;
     for (let c = 0; c < 3; c++) {
       const clear = pushedOut(b.at[c], 0.1);
       const pressed = std.length(clear - b.at[c]);
       if (pressed > 0) {
-        touching = true;
+        // The window it brushes past is no ground
+        grounded = grounded || clear.y < LOW;
         const moved = clear - b.was[c];
         const slide = std.saturate(1 - (pressed * 0.8 + 0.002) / std.max(std.length(moved), 1e-5));
         b.at[c] = b.was[c] + moved * slide;
         b.at[c].y = std.max(b.at[c].y, clear.y);
       }
     }
-    if (touching || b.landed > 0) b.landed += DT;
+    if (grounded || b.landed > 0) b.landed += DT;
+    // Blown or lifted clear of the ground, it flies again
+    const foot = b.at[2];
+    const off = std.length(foot.xz - d.vec2f(BIN.x, BIN.z));
+    if (!grounded && off > BIN.rim + 1 && foot.y - heightAt(foot.x, foot.z) > CLEARED) b.landed = 0;
 
     const top = (b.at[0] + b.at[1]) * 0.5;
     const home = o.goal - d.vec2f(top.x, top.z);

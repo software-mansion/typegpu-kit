@@ -20,11 +20,11 @@ import { createAudio } from './audio.ts';
 import { createBin } from './bin.ts';
 import { Air, STEP, WAKE } from './canopy.ts';
 import { createCards } from './cards.ts';
-import { createDesk } from './desk.ts';
+import { createDesk, FEW } from './desk.ts';
 import { createDust } from './dust.ts';
 import { COWARD, createFiles } from './files.ts';
 import { BIN } from './ground.ts';
-import { createHands, GUST } from './hands.ts';
+import { createHands, GUST, type Hands } from './hands.ts';
 import { createLand } from './land.ts';
 import type { ButtonName } from './layout.ts';
 import { createNylon } from './nylon.ts';
@@ -50,7 +50,7 @@ const HOLD = 0.06;
 
 export interface SceneOptions {
   readonly font: Baked;
-  /** Files in all; the window shows the first 24. Default 48. */
+  /** Files in all, from the 24 that the window shows to 48. Default 48. */
   readonly files?: number;
 }
 
@@ -111,7 +111,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     cards.drawing,
     nylon.canopies,
     nylon.cords,
-    createDust(root, fleet),
+    createDust(fleet),
     seeds.drawing,
     ...signs.drawings,
   );
@@ -194,11 +194,13 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     else if (shy) overlay.say(`${entries[COWARD]!.name} would rather not`);
     else if (desk.out > 0) undo();
   };
-  const hands = createHands(view, desk, fleet, {
+  const hands: Hands = createHands(view, desk, fleet, {
     touch() {
       untouched = 0;
-      audio.wake();
       story.stop();
+      // Only a press may start the sound, so it is on before this one ends
+      audio.on = values.sound;
+      audio.wake();
     },
     push,
     pick: () => audio.rustle(),
@@ -262,6 +264,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const blown = hands.update(passed, air);
       const { awake, shown } = desk.update(dt, blown > WAKE);
       signs.show(desk.inside, offered);
+      // In a crowd only the file that matters keeps its name
+      const crowded = desk.out > FEW;
+      signs.point(hands.held < 0 ? story.focus : hands.held, crowded, passed);
 
       air.time += dt;
       air.count = awake;
@@ -287,7 +292,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       final.record(frame, surface.view(frame));
       story.point();
       if (!view.projectAt([BIN.x, -0.4, BIN.z + BIN.foot], foot)) foot[1] = -1;
-      overlay.update(story.cursor, foot, passed);
+      overlay.update(story.cursor, foot, crowded, passed);
       overlay.record(frame);
       first = false;
     },
