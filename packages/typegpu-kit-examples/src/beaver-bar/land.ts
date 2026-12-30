@@ -5,7 +5,7 @@ import { cameras, passes, shading } from '@typegpu/kit';
 import type { Inject } from '@typegpu/kit/inject';
 import { perlin2d } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuRoot, type TgpuUniform } from 'typegpu';
-import { BASIN, CELL, cellAt, CORNER, DEPTH, GRID, LENGTH, outside } from './relief.ts';
+import { BASIN, CELL, CORNER, DEPTH, GRID, LENGTH, outside } from './relief.ts';
 import type { Water } from './water.ts';
 
 /** Cells a side of a triangle spans. */
@@ -116,9 +116,7 @@ export function createLand(
       }
     }
   }
-  const mesh = root
-    .createBuffer(d.arrayOf(d.u32, indices.length), indices as never)
-    .$usage('index');
+  const mesh = root.createBuffer(d.arrayOf(d.u32, indices.length), indices).$usage('index');
 
   const cellOf = (at: d.v2f) => {
     'use gpu';
@@ -323,23 +321,25 @@ export function createLand(
         const edge = std.fwidth(here.y) * 0.7 + 1e-4;
         const covered = std.smoothstep(0.0035 - edge, 0.0035 + edge, here.y);
 
-        const normal = groundNormal(world.xz);
-        const point = shading.pointAt(world, normal);
         const flat = shading.pointAt(world, d.vec3f(0, 1, 0));
         const sunlit = shading.sunShare(flat);
-        const soil = soilAt(world.xz, normal);
-        const env = shading.settings();
-        const sun = shading.towardsSun();
-        const lambert = std.saturate(std.dot(normal, sun));
-        const half = std.normalize(point.view + sun);
-        const wet = 1 - soil.w;
-        const shine = std.pow(std.saturate(std.dot(normal, half)), 60) * wet * 2.2;
-        const sky = std.mix(env.skyBottom, env.skyTop, normal.y * 0.5 + 0.5) * env.skyIntensity;
-        let color =
-          soil.xyz *
-            (env.sunColor * (env.sunIntensity * lambert * sunlit * 0.318) +
-              sky * std.max(here.w, 0.42)) +
-          d.vec3f(1, 0.95, 0.88) * (shine * sunlit);
+        let color = d.vec3f();
+        if (covered < 1) {
+          const normal = groundNormal(world.xz);
+          const soil = soilAt(world.xz, normal);
+          const env = shading.settings();
+          const sun = shading.towardsSun();
+          const lambert = std.saturate(std.dot(normal, sun));
+          const half = std.normalize(flat.view + sun);
+          const wet = 1 - soil.w;
+          const shine = std.pow(std.saturate(std.dot(normal, half)), 60) * wet * 2.2;
+          const sky = std.mix(env.skyBottom, env.skyTop, normal.y * 0.5 + 0.5) * env.skyIntensity;
+          color =
+            soil.xyz *
+              (env.sunColor * (env.sunIntensity * lambert * sunlit * 0.318) +
+                sky * std.max(here.w, 0.42)) +
+            d.vec3f(1, 0.95, 0.88) * (shine * sunlit);
+        }
         if (covered > 0) {
           color = std.mix(
             color,
@@ -450,5 +450,5 @@ export function createLand(
     })
     .pipe(noise.inject());
 
-  return { surface, sides, cellAt };
+  return { surface, sides };
 }

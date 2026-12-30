@@ -1,6 +1,6 @@
 // What the pointer does: drags the cloud, pulls logs, digs, tickles, and presses Done in vain
 
-import { cameras } from '@typegpu/kit';
+import { cameras, clock } from '@typegpu/kit';
 import { d } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Acting } from './acting.ts';
@@ -33,7 +33,8 @@ export function createHands({ view, cloud, story, logs, acting, spray, audio, he
   /** A stroke of the spade no step has dug yet, and how many steps it stays down. */
   const spade = { from: d.vec2f(9, 9), to: d.vec2f(9, 9), down: 0, deep: 0 };
   let grip: Grip | undefined;
-  /** Where the log it holds is headed, for the throw. */
+  /** Where the pointer wants the log it holds, and how fast the log gets there. */
+  let wanted: Vec3 | undefined;
   const moved: Vec3 = [0, 0, 0];
   const ray = { origin: new Float32Array(3), direction: new Float32Array(3) };
 
@@ -62,16 +63,7 @@ export function createHands({ view, cloud, story, logs, acting, spray, audio, he
     if (log) return log;
     const { x, y, z } = acting.now;
     const met = near(x, y + TALL * 0.75, z, 0.42) || near(x, y + TALL * 0.4, z, 0.4);
-    return met && !story.riding ? 'beaver' : 'spade';
-  };
-
-  const pull = (log: Log) => {
-    const [x, y] = atDepth(DAM.z + 0.55);
-    for (const [k, to] of [x, y, DAM.z + 0.55].entries()) {
-      moved[k] = moved[k]! * 0.6 + (to - log.position[k]!) * 60 * 0.4 * 0.35;
-      log.position[k] = log.position[k]! + (to - log.position[k]!) * 0.35;
-    }
-    log.roll = Math.max(Math.min(moved[0]! * -0.12, 0.7), -0.7);
+    return met ? 'beaver' : 'spade';
   };
 
   const pointing: Pointing = {
@@ -86,7 +78,7 @@ export function createHands({ view, cloud, story, logs, acting, spray, audio, he
       audio.wake();
       view.rayAt(x, y, ray);
       const hit = pick();
-      if (hit === 'done') story.refuse();
+      if (hit === 'done') story.pressDone();
       else if (hit === 'beaver') story.tickle();
       else if (typeof hit === 'object') {
         logs.free(hit, [0.4, 2.8, 1.5], 3.5);
@@ -131,7 +123,7 @@ export function createHands({ view, cloud, story, logs, acting, spray, audio, he
         spade.deep = DEEP.stroke;
       } else if (typeof grip === 'object') {
         if (grip.state === 'set') grip.state = 'pulled';
-        if (grip.state === 'pulled') pull(grip);
+        wanted = atDepth(DAM.z + 0.55);
       }
     },
     end() {
@@ -140,6 +132,7 @@ export function createHands({ view, cloud, story, logs, acting, spray, audio, he
         logs.free(grip, [moved[0]! * 0.7, up, 1], moved[0]! * -1.5);
       }
       grip = undefined;
+      wanted = undefined;
     },
   };
 
@@ -148,6 +141,17 @@ export function createHands({ view, cloud, story, logs, acting, spray, audio, he
     /** Whether the cloud hangs from the pointer. */
     get raining() {
       return grip === 'cloud';
+    },
+    /** Brings the log it holds after the pointer. */
+    carry(dt: number) {
+      if (!wanted || dt <= 0 || typeof grip !== 'object' || grip.state !== 'pulled') return;
+      const share = clock.ease(dt, 26);
+      for (let k = 0; k < 3; k++) {
+        const step = (wanted[k]! - grip.position[k]!) * share;
+        moved[k]! += (step / dt - moved[k]!) * clock.ease(dt, 30);
+        grip.position[k]! += step;
+      }
+      grip.roll = Math.max(Math.min(moved[0]! * -0.12, 0.7), -0.7);
     },
     /** The stroke for the next `steps` steps, which use it up. */
     dig(steps: number) {

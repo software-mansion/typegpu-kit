@@ -33,12 +33,16 @@ export function createReport(signs: Signs) {
     get percent() {
       return percent;
     },
+    /** Seconds the last thing there is to say has been up. */
+    get told() {
+      return stage === 'dammed' && told === WAITS.length - 1 ? telling : 0;
+    },
     begin() {
       update = (update % UPDATES) + 1;
       percent = 0;
       stage = 'coming';
       signs.say('bar', `Update ${update} of ${UPDATES}`);
-      signs.say('title', 'Installing Meander');
+      signs.say('title', update > 1 ? `Update ${update} of ${UPDATES}` : 'Installing Meander');
       signs.say('wait', 'About 3 minutes remaining');
     },
     /** The first log is down, a second too early. The number stands alone, and stands still. */
@@ -68,6 +72,7 @@ export function createReport(signs: Signs) {
       signs.say('wait', 'About 0 seconds remaining');
     },
     restart() {
+      signs.say('title', `Only ${UPDATES - update} to go`);
       signs.say('wait', `Restarting to finish update ${update + 1}`);
     },
 

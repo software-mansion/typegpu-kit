@@ -1,6 +1,6 @@
 // The river's rush, the thump of logs and a giggle, synthesised once the user has touched the scene
 
-type Sound = 'slam' | 'pat' | 'burst' | 'giggle' | 'creak' | 'done' | 'land';
+export type Sound = 'slam' | 'pat' | 'burst' | 'giggle' | 'creak' | 'done' | 'land';
 
 /** Seconds of noise that loop. */
 const LOOP = 2;

@@ -91,6 +91,12 @@ export function createGauge(root: TgpuRoot, water: Water) {
       const row = Math.min(Math.max(rowAt(z), BINS.x), BINS.x + BINS.z - 2);
       return reading.latest?.[row * 4 + 2] ?? 0;
     },
+    /** The river's level next to a place, which is a lake's over the fields round it. */
+    besideAt(x: number, z: number) {
+      if (Math.abs(x - DAM.x) < 0.6) return this.levelAt(z);
+      const column = Math.min(Math.max(columnAt(x), 0), last);
+      return x < DAM.x ? (reading.latest?.[column * 4 + 2] ?? 0) : 0;
+    },
   };
 }
 

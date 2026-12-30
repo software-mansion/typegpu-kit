@@ -1,8 +1,8 @@
-// Water on the relief: virtual pipes between neighbouring cells, which never lose a drop, and
-// ground the current carries off and sets down
+// Water on the relief: virtual pipes between neighbouring cells, which never lose a drop, so only
+// rain, the bar's end and `dry` change how much there is; and ground the current carries along
 
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
-import { CELL, cellAt, courseAt, DAM, DEPTH, GRID, LENGTH, outside } from './relief.ts';
+import { BASIN, CELL, cellAt, courseAt, DAM, DEPTH, GRID, LENGTH, outside } from './relief.ts';
 
 /** Seconds of a fixed step, and the substeps that keep the fastest wave within a cell. */
 export const STEP = 1 / 60;
@@ -70,7 +70,7 @@ export function createWater(root: TgpuRoot, heights: Float32Array, map: Uint8Arr
   const cells = [root.createMutable(Cells), root.createMutable(Cells)] as const;
   /** Water leaving a cell towards -x, +x, -z and +z, in square units a second. */
   const flux = root.createMutable(Cells);
-  const base = root.createReadonly(d.arrayOf(d.f32, COUNT), heights as never);
+  const base = root.createReadonly(d.arrayOf(d.f32, COUNT), heights);
   /** How high the logs stand above the ground. */
   const blocked = root.createMutable(d.arrayOf(d.f32, COUNT));
   const gauge = root.createMutable(Gauge);
@@ -224,6 +224,9 @@ export function createWater(root: TgpuRoot, heights: Float32Array, map: Uint8Arr
   const timber = (at: d.v2f, ground: number) => {
     'use gpu';
     let top = d.f32(0);
+    if (std.distance(at, d.vec2f(DAM.x, DAM.z)) > 1) {
+      return top;
+    }
     for (const k of tgpu.unroll(std.range(LOGS))) {
       const log = logs.$[k];
       const along = log.end.xz - log.start.xz;
@@ -268,7 +271,9 @@ export function createWater(root: TgpuRoot, heights: Float32Array, map: Uint8Arr
     const from = std.length(at - edits.$.dig.xy - stroke * t) / edits.$.spade.x;
     const trench =
       std.smoothstep(1, 0.35, from) - std.smoothstep(0.5, 0, std.abs(from - 1.35)) * 0.22;
-    const lowest = std.max(base.$[i] - 0.5, 0.14);
+    // Deep enough to cut through the dam's walls, and a ditch everywhere else
+    const deepest = std.mix(d.f32(0.24), 0.5, std.smoothstep(BASIN - 0.5, BASIN - 0.25, at.x));
+    const lowest = std.max(base.$[i] - deepest, 0.14);
     const heaped = std.max(base.$[i] + 0.05, ground);
     ground = std.clamp(ground - edits.$.spade.y * trench, std.min(ground, lowest), heaped);
 

@@ -1,8 +1,8 @@
 // How the beaver moves: named poses its springs settle into, and the skeleton they pose
 
-import type { d } from 'typegpu';
+import { d } from 'typegpu';
 import { mat4, vec3 } from 'wgpu-matrix';
-import { HEAD, TALL, type Beaver, type Pose } from './beaver.ts';
+import { HEAD, TALL, type Beaver } from './beaver.ts';
 
 /** What a pose sets, in the beaver's own frame: a unit tall, facing +z. Angles in radians. */
 const REST = {
@@ -207,19 +207,17 @@ export function createActing(beaver: Beaver) {
         (y + shoulder[1]) / 2 - bend * 0.55,
         (z + shoulder[2]) / 2 - bend * 0.1,
       ] as const;
-      return [
-        [...shoulder, 0],
-        [...elbow, 0],
-        [x, y, z, 0],
-      ];
+      return [d.vec4f(...shoulder, 0), d.vec4f(...elbow, 0), d.vec4f(x, y, z, 0)];
     };
     const apart = 0.125 + now.sit * 0.09;
-    const feet = [-1, 1].map((side) => [
-      side * apart,
-      0.025 + now.sit * 0.1 + Math.max(side * step, 0) * 0.06,
-      0.09 + now.sit * 0.26 - now.lean * 0.1,
-      0,
-    ]);
+    const feet = [-1, 1].map((side) =>
+      d.vec4f(
+        side * apart,
+        0.025 + now.sit * 0.1 + Math.max(side * step, 0) * 0.06,
+        0.09 + now.sit * 0.26 - now.lean * 0.1,
+        0,
+      ),
+    );
 
     beaver.pose.write({
       body: mat4.inverse(world, scratch),
@@ -234,7 +232,7 @@ export function createActing(beaver: Beaver) {
       feet,
       face: [now.lids, now.jaw, now.brow, now.smile],
       look: [now.lookX, now.lookY, now.hat, wet],
-    } as unknown as d.InferInput<typeof Pose>);
+    });
   };
 
   return {
@@ -253,6 +251,10 @@ export function createActing(beaver: Beaver) {
       Object.assign(now, goal);
       for (const key of CHANNELS) speed[key] = 0;
     },
+    /** Shuts its eyes for a moment, now. */
+    blink() {
+      blink = 0;
+    },
     soak(amount: number) {
       wet = amount;
     },
@@ -267,7 +269,7 @@ export function createActing(beaver: Beaver) {
       const h = dt / steps;
       for (const key of CHANNELS) {
         const rate = (BRISK[key] ?? 17) * quick;
-        const to = key === 'lids' && blink < 0 ? 1 : goal[key];
+        const to = key === 'lids' && blink < 0 && goal.lids > 0 ? 1 : goal[key];
         for (let k = 0; k < steps; k++) {
           // A little less than critical, so every move overshoots by a hair
           speed[key] += ((to - now[key]) * rate * rate - speed[key] * rate * 1.35) * h;

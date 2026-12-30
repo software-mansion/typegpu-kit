@@ -162,7 +162,10 @@ export function createStage(root: TgpuRoot) {
       // The gauge let into its front, filled as far as the river runs
       const at = corner.world.xy - d.vec2f((panel.$.start + FRONT.to) / 2, -0.03);
       const long = (FRONT.to - panel.$.start) / 2;
-      const filled = panel.$.start + long * 2 * panel.$.share;
+      // Until it is done, the gap that is left can be seen
+      const full = long * 2;
+      const short = std.select(d.f32(0), 0.14, panel.$.share < 1);
+      const filled = panel.$.start + std.min(full * panel.$.share, full - short);
       const groove = std.length(d.vec2f(std.max(std.abs(at.x) - long, 0), at.y)) - 0.052;
       const soft = std.fwidth(groove) * 0.7;
       const front = std.smoothstep(0.6, 0.9, normal.z);

@@ -158,8 +158,13 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   /** The rain that has had time to reach the dam, over the usual. */
   let pouring = 1;
   let opened = false;
-  let laid = '';
+  /** Where the words start for the shape of the surface, and how much taller the dialog is. */
+  let left = 0;
   let taller = 0;
+  /** Whether the cloud is on its way home. */
+  let homing = false;
+  let pressed = '';
+  let filled = '';
   /** A slap on the water that waits for the next step. */
   let slap = d.vec4f();
 
@@ -183,14 +188,15 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     const aspect = surface.width / Math.max(surface.height, 1);
     const wide = Math.min(Math.max((aspect - 0.5) / 0.95, 0), 1);
     const { close, shake } = story.stage;
-    const across = (5.55 + wide * 7.25) * (1 - close * 0.39 * wide);
+    const whole = 5.55 + wide * 7.25;
+    const across = whole * (1 - close * 0.36 * wide);
     const middle = (1 - wide) * 3.25 + wide * close * 2.5;
     const { goal } = view;
     goal.distance = across / (2 * Math.tan(FOV / 2) * Math.min(Math.max(aspect, 0.42), 1.62));
     const trembling = Math.sin(sim.time * 71) * shake;
     goal.target = [
       middle + trembling * 0.03,
-      1.42 + (1 - wide) * 1.2 + close * wide * 0.42 + Math.sin(sim.time * 53) * shake * 0.035,
+      1.42 + (1 - wide) * 0.95 + close * wide * 0.22 + Math.sin(sim.time * 53) * shake * 0.035,
       0,
     ];
     goal.pitch = 0.46 + Math.sin(sim.time * 0.23) * 0.012;
@@ -198,13 +204,13 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     if (!opened) view.jump();
     view.update(dt);
 
-    const shape = wide < 0.6 ? 'tall' : 'wide';
-    if (shape === laid) return;
-    laid = shape;
-    const tall = shape === 'tall';
-    taller = tall ? 2.1 : 0;
+    const from = Math.max((1 - wide) * 3.25 - whole / 2 + 0.475, -5.45);
+    if (from === left) return;
+    left = from;
+    const tall = wide < 0.6;
+    taller = tall ? 1.6 : 0;
     signs.lay({
-      left: tall ? 0.95 : -5.45,
+      left,
       right: 5.45,
       top: DIALOG.y + DIALOG.half.y + taller,
       tall,
@@ -227,18 +233,33 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       time.write(sim.time);
       frameShot(frame.dt);
 
-      if (!hands.raining && (now.fresh || now.heal > 0))
-        Object.assign(cloud, { x: CLOUD.x, y: CLOUD.y });
+      hands.carry(frame.dt);
+      homing = !hands.raining && (homing || now.fresh || now.heal > 0);
+      if (homing) {
+        const near = clock.ease(frame.dt, 6);
+        cloud.x += (CLOUD.x - cloud.x) * near;
+        cloud.y += (CLOUD.y - cloud.y) * near;
+        homing = Math.hypot(CLOUD.x - cloud.x, CLOUD.y - cloud.y) > 0.01;
+      }
       cloud.dark += ((now.rain > 1.3 ? 1 : 0) - cloud.dark) * clock.ease(dt, 1.5);
       models.placeCloud(cloud.x, cloud.y, cloud.z, sim.time, cloud.dark);
-      models.placeButton(now.button, now.lit);
-      signs.press(now.button, now.lit);
-      stage.panel.write({
-        start: laid === 'tall' ? 0.75 : FRONT.from,
+      const button = `${now.button} ${now.lit}`;
+      if (button !== pressed) {
+        pressed = button;
+        models.placeButton(now.button, now.lit);
+        signs.press(now.button, now.lit);
+      }
+      const panel = {
+        start: Math.max(left - 0.2, FRONT.from),
         share: report.percent / 100,
         taller,
-      });
-      logs.update(dt, (_x, z) => gauge.levelAt(z), 1.5);
+      };
+      const bar = `${panel.start} ${panel.share} ${taller}`;
+      if (bar !== filled) {
+        filled = bar;
+        stage.panel.write(panel);
+      }
+      logs.update(dt, (x, z) => gauge.besideAt(x, z));
       spray.update(dt);
       spray.air.write({
         cloud: d.vec4f(cloud.x, cloud.y - 0.1, cloud.z, Math.min(now.rain * values.rain * 0.5, 1)),

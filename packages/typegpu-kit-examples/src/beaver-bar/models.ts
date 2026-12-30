@@ -176,7 +176,7 @@ export function createModels(
       position,
       scale,
       color,
-      rotation: rotation as never,
+      rotation: rotation,
       roughness: 0.9,
     });
 
@@ -185,8 +185,8 @@ export function createModels(
     add(
       rod,
       STUFF.bark,
-      [x, y + size * 0.25, z],
-      [size * 0.09, size * 0.6, size * 0.09],
+      [x, y + size * 0.16, z],
+      [size * 0.09, size * 0.42, size * 0.09],
       [0.2, 0.12, 0.07],
     );
     if (conifer) {
@@ -346,8 +346,8 @@ export function createModels(
     placeLog(parts: LogParts, position: Vec3, rotation: QuatArg) {
       for (const { id, at, turn } of parts) {
         things.write(id, {
-          position: vec3.add(vec3.transformQuat(at, rotation), position) as never,
-          rotation: quat.mul(rotation, turn) as never,
+          position: vec3.add(vec3.transformQuat(at, rotation), position),
+          rotation: quat.mul(rotation, turn),
         });
       }
     },
@@ -381,7 +381,7 @@ export function createModels(
         rotation: quat.mul(
           quat.fromEuler(angle, 0, 0, 'xyz'),
           quat.fromEuler(0, 0, Math.PI / 2, 'xyz'),
-        ) as never,
+        ),
         color: CLOTH.off.map((off, k) => mix(off, CLOTH.on[k]!)) as Vec3,
       });
     },

@@ -13,7 +13,7 @@ export const TALL = 1.92;
 /** How much larger its head is than a real beaver's. */
 export const HEAD = 1.3;
 /** The box round it in its own units: middle height and half size. */
-const BOX = { middle: 0.72, half: 1.05 } as const;
+const BOX = { middle: 0.68, half: d.vec3f(0.68, 0.8, 0.72) } as const;
 
 export const Pose = d.struct({
   /** From the world into its own frame, a unit tall, feet on y = 0 and facing +z. */
@@ -49,6 +49,8 @@ const MOUTH = 7;
 const BROW = 8;
 
 const STEPS = 56;
+/** Steps enough for a shadow. */
+const SHADOW_STEPS = 26;
 const HIT = 0.0011;
 
 const COAT = [d.vec3f(0.17, 0.062, 0.022), d.vec3f(0.44, 0.19, 0.07)] as const;
@@ -132,6 +134,9 @@ export function createBeaver(root: TgpuRoot, { noise }: { noise: { inject(): Inj
       ellipsoid(m - d.vec3f(0, -0.012, 0.165), d.vec3f(0.08, 0.066, 0.075)),
       0.04,
     );
+    // The chin drops as the mouth opens
+    const chin = d.vec3f(0, -0.085 - pose.$.face.y * 0.095, 0.128);
+    head = opSmoothUnion(head, ellipsoid(m - chin, d.vec3f(0.072, 0.042, 0.07)), 0.035);
     head = opSmoothUnion(head, sdSphere(m - d.vec3f(0.186, 0.125, -0.035), 0.043), 0.03);
     return opSmoothUnion(body, head * HEAD, 0.055);
   };
@@ -139,7 +144,7 @@ export function createBeaver(root: TgpuRoot, { noise }: { noise: { inject(): Inj
   const furry = (p: d.v3f, h: d.v3f) => {
     'use gpu';
     let skin = skinOf(p, h);
-    if (skin < 0.025 && !passes.depthOnly.$) {
+    if (skin < 0.025) {
       skin -= strandsAt(p, h) * 0.0125 * (1 - pose.$.look.w * 0.6);
     }
     return skin;
@@ -203,7 +208,7 @@ export function createBeaver(root: TgpuRoot, { noise }: { noise: { inject(): Inj
     const gape =
       ellipsoid(
         m - d.vec3f(0, -0.092 - jaw * 0.05, 0.176),
-        d.vec3f(0.05 + pose.$.face.w * 0.018, 0.014 + jaw * 0.062, 0.05),
+        d.vec3f(0.05 + pose.$.face.w * 0.018, 0.014 + jaw * 0.062, 0.036),
       ) * HEAD;
     if (gape < part.away) {
       part.away = gape;
@@ -256,6 +261,9 @@ export function createBeaver(root: TgpuRoot, { noise }: { noise: { inject(): Inj
   const field = (p: d.v3f) => {
     'use gpu';
     const h = headAt(p);
+    if (passes.depthOnly.$) {
+      return std.min(skinOf(p, h), std.min(hatOf(h) * HEAD * 0.9, tailOf(tailAt(p))));
+    }
     return std.min(furry(p, h), partsOf(p, h).away);
   };
 
@@ -345,9 +353,9 @@ export function createBeaver(root: TgpuRoot, { noise }: { noise: { inject(): Inj
     }
     if (part.kind === MOUTH) {
       color = std.mix(
-        d.vec3f(0.05, 0.008, 0.008),
-        d.vec3f(0.55, 0.09, 0.08),
-        std.smoothstep(-0.11, -0.14, part.at.y),
+        d.vec3f(0.022, 0.004, 0.004),
+        d.vec3f(0.42, 0.075, 0.065),
+        std.smoothstep(-0.158, -0.18, part.at.y),
       );
       gloss = 0.1;
     }
@@ -441,7 +449,7 @@ export function createBeaver(root: TgpuRoot, { noise }: { noise: { inject(): Inj
         const start = (m * d.vec4f(corner.world, 1)).xyz;
         const back = std.normalize((m * d.vec4f(toEye, 0)).xyz);
         // From the box's far side to its near one, then forwards through it
-        const slab = d.vec3f(BOX.half) * std.sign(back) - (start - d.vec3f(0, BOX.middle, 0));
+        const slab = BOX.half * std.sign(back) - (start - d.vec3f(0, BOX.middle, 0));
         const reach3 = slab / (back + d.vec3f(1e-5));
         const reach = std.max(std.min(reach3.x, std.min(reach3.y, reach3.z)), 0);
         const origin = start + back * reach;
@@ -464,7 +472,7 @@ export function createBeaver(root: TgpuRoot, { noise }: { noise: { inject(): Inj
             break;
           }
           t += away * 0.86;
-          if (t > reach) {
+          if (t > reach || (passes.depthOnly.$ && i > SHADOW_STEPS)) {
             break;
           }
         }

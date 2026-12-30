@@ -5,10 +5,19 @@ import { d, std, type TgpuRoot } from 'typegpu';
 import { DONE } from './models.ts';
 import { DIALOG, onWall } from './stage.ts';
 
-const INK = [0.02, 0.028, 0.07, 1] as const;
-const FAINT = [0.24, 0.2, 0.15, 1] as const;
+type Vec4 = readonly [number, number, number, number];
+const INK: Vec4 = [0.02, 0.028, 0.07, 1];
+const FAINT: Vec4 = [0.24, 0.2, 0.15, 1];
 const LINES = ['bar', 'title', 'wait', 'percent'] as const;
 export type Line = (typeof LINES)[number];
+
+interface Style {
+  readonly at: readonly [number, number, number];
+  readonly em: number;
+  readonly align: 'left' | 'right';
+  readonly color: Vec4;
+  readonly tracking: number;
+}
 
 export interface Layout {
   /** The left and right edge for words, and the height of the dialog's top. */
@@ -49,7 +58,7 @@ export function createSigns(root: TgpuRoot, sans: Font) {
   const shown: Partial<Record<Line, string>> = {};
   let layout: Layout = { left: -5.4, right: 5.4, top: 4, tall: false };
 
-  const styles = (line: Line) => {
+  const styles = (line: Line): Style => {
     const { left, right, top, tall } = layout;
     const z = 0.004;
     switch (line) {
@@ -63,30 +72,29 @@ export function createSigns(root: TgpuRoot, sans: Font) {
         };
       case 'title':
         return {
-          at: [left, top - 1.02, z],
-          em: tall ? 0.385 : 0.5,
+          at: [left, top - 1.04, z],
+          em: tall ? 0.385 : 0.58,
           align: 'left',
           color: INK,
           tracking: -0.02,
         };
       case 'wait':
         return {
-          at: [left, top - 1.5, z],
-          em: tall ? 0.29 : 0.27,
+          at: [left, top - (tall ? 1.5 : 1.6), z],
+          em: tall ? 0.29 : 0.33,
           align: 'left',
           color: FAINT,
           tracking: -0.01,
         };
       case 'percent':
-        return tall
-          ? {
-              at: [left - 0.06, top - 2.75, z],
-              em: 1.75,
-              align: 'left',
-              color: INK,
-              tracking: -0.05,
-            }
-          : { at: [right, top - 1.42, z], em: 1.75, align: 'right', color: INK, tracking: -0.05 };
+        // Over the beaver, so a close-up keeps both
+        return {
+          at: [right - (tall ? 0.15 : 0), top - (tall ? 2.75 : 1.42), z],
+          em: 1.75,
+          align: 'right',
+          color: INK,
+          tracking: -0.05,
+        };
     }
   };
 
@@ -94,7 +102,7 @@ export function createSigns(root: TgpuRoot, sans: Font) {
     const { em, align, tracking } = styles(line);
     words.write(LINES.indexOf(line), shown[line] ?? '', {
       em,
-      align: align as 'left' | 'right',
+      align,
       tracking,
       baseline: 'middle',
     });
@@ -112,7 +120,7 @@ export function createSigns(root: TgpuRoot, sans: Font) {
       layout = next;
       LINES.forEach((line, k) => {
         const { at, color } = styles(line);
-        words.labels.patch({ [k]: { position: at, color } } as never);
+        words.labels.patch({ [k]: { position: at, color } });
         print(line);
       });
     },
@@ -120,7 +128,7 @@ export function createSigns(root: TgpuRoot, sans: Font) {
     press(angle: number, lit: number) {
       tilt.write(d.vec2f(Math.cos(angle), Math.sin(angle)));
       const c = 0.2 + lit * 0.8;
-      done.labels.patch({ 0: { position: [0, 0, 0], color: [c, c, c, 1] } } as never);
+      done.labels.patch({ 0: { position: [0, 0, 0], color: [c, c, c, 1] } });
     },
   };
 }

@@ -3,7 +3,7 @@
 import { d } from 'typegpu';
 import { quat, vec3, type Quat } from 'wgpu-matrix';
 import type { LogParts, Models } from './models.ts';
-import { DAM, DEPTH } from './relief.ts';
+import { BASIN, courseAt as bendAt, DAM, DEPTH, LENGTH } from './relief.ts';
 import { LOGS, type Water } from './water.ts';
 
 type Vec3 = [number, number, number];
@@ -17,6 +17,8 @@ const COURSES = [
 ] as const;
 export const SLOTS = COURSES.length;
 const GRAVITY = 7;
+/** How fast the gorge carries a log off. */
+const CURRENT = 1.5;
 
 export interface Log {
   readonly parts: LogParts;
@@ -78,7 +80,6 @@ export function createLogs(models: Models, water: Water, height: (x: number, z: 
     all: logs,
     bed,
     courseAt,
-    along,
     /** The log standing in a course of the dam. */
     inCourse,
     get standing() {
@@ -122,9 +123,11 @@ export function createLogs(models: Models, water: Water, height: (x: number, z: 
       for (const log of logs) if (log.state !== 'held') log.state = 'gone';
     },
 
-    /** Moves loose logs on: on the water at `level` where it runs, down where it doesn't. */
-    update(dt: number, level: (x: number, z: number) => number, speed: number) {
+    /** Moves loose logs on: down the river, whose surface is at `level`, or to rest on land. */
+    update(dt: number, level: (x: number, z: number) => number) {
       time += dt;
+      const dammed = this.standing > 0;
+      let changed = false;
       for (const log of logs) {
         const { position: p, velocity: v } = log;
         if (log.state === 'set') {
@@ -137,18 +140,30 @@ export function createLogs(models: Models, water: Water, height: (x: number, z: 
           log.roll += (roll - log.roll) * ease;
         }
         if (log.state === 'loose') {
-          const over = Math.abs(p[2]) < DEPTH / 2 + 0.22 && Math.abs(p[0]) < 5;
-          const floor = over ? level(p[0], p[2]) + log.radius * 0.35 : -99;
+          const over = Math.abs(p[2]) < DEPTH / 2 + 0.22 && Math.abs(p[0]) < LENGTH / 2;
+          const ground = height(p[0], p[2]);
+          const surface = level(p[0], p[2]);
+          const lies = Math.max(ground + log.radius, surface + log.radius * 0.35);
+          const floor = over ? lies : -99;
           v[1] -= GRAVITY * dt;
           for (let k = 0; k < 3; k++) p[k]! += v[k]! * dt;
           if (p[1] < floor) {
             p[1] += (floor - p[1]) * Math.min(dt * 18, 1);
             v[1] = Math.max(v[1], 0) + (floor - p[1]) * 6;
-            // The current takes it down the middle of the last stretch
             const ease = Math.min(dt * 5, 1);
-            v[0] += ((DAM.x - p[0]) * 1.6 - v[0]) * ease;
-            v[2] += (speed - v[2]) * ease;
-            log.spin *= 1 - ease * 0.5;
+            let [onward, aside] = [0, 0];
+            if (surface > ground + 0.02) {
+              const leaving = p[0] > BASIN && !(dammed && p[2] < DAM.z);
+              // The current takes it down the bed, as far as a dam, and off the bar
+              onward = leaving ? (DAM.x - p[0]) * 1.6 : Math.min((BASIN - p[0]) * 2, 0.8);
+              if (!leaving && !dammed) onward = 0.8;
+              aside = leaving ? CURRENT : bendAt(p[0]) - p[2];
+            }
+            v[0] += (onward - v[0]) * ease;
+            v[2] += (aside - v[2]) * ease;
+            log.spin *= 1 - ease;
+            // It comes to lie flat, whichever side is up
+            log.roll -= (log.roll - Math.round(log.roll / Math.PI) * Math.PI) * ease;
           }
           log.yaw += log.spin * dt;
           log.roll += log.spin * 0.45 * dt;
@@ -157,12 +172,14 @@ export function createLogs(models: Models, water: Water, height: (x: number, z: 
         if (log.state === 'gone') p[1] = -9;
         const jolt = log.state === 'set' ? shake * Math.sin(time * 61 + log.slot * 2) * 0.012 : 0;
         const at: Vec3 = [p[0], p[1] + jolt, p[2] + jolt * 0.7];
-        const pose = [...at, log.yaw, log.roll];
+        const pose = [...at, log.yaw, log.roll, log.state === 'set' ? 1 : 0];
         if (pose.every((value, k) => value === log.placed[k])) continue;
         log.placed = pose;
+        changed = true;
         models.placeLog(log.parts, at, turned(log));
       }
 
+      if (!changed) return;
       water.logs.write(
         logs.map((log) => {
           const way = along(log);

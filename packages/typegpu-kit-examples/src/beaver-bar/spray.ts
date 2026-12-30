@@ -12,15 +12,15 @@ const DROPS = 200;
 const STREAKS = 170;
 const GRAVITY = 5.2;
 /** The fall's columns and rows. */
-const FALL = { across: 14, down: 30 } as const;
+const FALL = { across: 22, down: 44 } as const;
 
 const Splash = d.struct({
   /** Where it started and how long ago, in seconds. */
   start: d.vec4f,
   /** The way it flies, and how far it scatters. */
   push: d.vec4f,
-  /** Drop size, and 0 for water to 1 for bark and mud. */
-  look: d.vec2f,
+  /** Drop size, 0 for water to 1 for bark and mud, and how long drops last, over the usual. */
+  look: d.vec3f,
 });
 const Air = d.struct({
   /** The cloud's middle, and how hard it rains. */
@@ -60,10 +60,10 @@ export function createSpray(
       const way = randf.onUnitSphere();
       const pace = 0.3 + randf.sample() * 0.9;
       const speed = splash.push.xyz * (0.45 + randf.sample() * 0.75) + way * (splash.push.w * pace);
-      const life = 0.45 + randf.sample() * 0.75;
+      const life = (0.45 + randf.sample() * 0.75) * splash.look.z;
       const size =
         splash.look.x *
-        (0.22 + randf.sample() * randf.sample() * 1.1) *
+        (0.14 + std.pow(randf.sample(), 3) * 1.05) *
         std.saturate((1 - age / life) * 3) *
         std.step(0, age);
       const middle = splash.start.xyz + speed * age - d.vec3f(0, GRAVITY * age * age * 0.5, 0);
@@ -74,8 +74,10 @@ export function createSpray(
       const heading = d.vec2f(std.dot(flying, view.right), std.dot(flying, view.up));
       const fast = std.length(heading);
       const long = std.normalize(heading + d.vec2f(1e-4, 0));
-      const drawn = size * (1 + fast * 0.55 * (1 - splash.look.y));
-      const offset = long * (corner.x * drawn) + d.vec2f(-long.y, long.x) * (corner.y * size);
+      const drawn = size * (1 + fast * 0.8 * (1 - splash.look.y));
+      const offset =
+        long * (corner.x * drawn) +
+        d.vec2f(-long.y, long.x) * (corner.y * size * std.mix(0.55, 1, splash.look.y));
       const world = middle + view.right * offset.x + view.up * offset.y;
       return DropCorner({
         position: cameras.toClip(world),
@@ -104,8 +106,7 @@ export function createSpray(
         0.99,
         std.dot(normal, std.normalize(d.vec3f(-0.4, 0.75, 0.55))),
       );
-      // Clear in the middle and bright at the rim, as a drop is
-      const alpha = std.mix(0.3 + (1 - z) * 0.65, 1, corner.tint.x);
+      const alpha = std.mix(std.smoothstep(0, 0.5, z) * 0.85, 1, corner.tint.x);
       const color = std.mix(water, chip, corner.tint.x) * (light * alpha);
       const shine = glint * (1 - corner.tint.x) * std.step(0.6, corner.tint.y);
       return d.vec4f(color + shine, std.saturate(alpha + shine));
@@ -189,12 +190,16 @@ export function createSpray(
           perlin2d.sample(d.vec2f(uv.x * 15, uv.y * 4.5 - time.$ * 4.4)) * 0.6 +
           perlin2d.sample(d.vec2f(uv.x * 34, uv.y * 12 - time.$ * 8)) * 0.4;
         const across = std.abs(uv.x * 2 - 1);
-        const frayed = across + std.smoothstep(0.3, 1, uv.y) * 0.75 - streak * 0.5;
+        const frayed = across + std.smoothstep(0.3, 1, uv.y) * 1.25 - streak * 0.5;
         const alpha = std.smoothstep(1, 0.93, frayed + std.smoothstep(0.3, 0.08, air.$.fall) * 2);
         const foam = std.smoothstep(
           0.02,
           0.3,
-          streak + std.smoothstep(0.25, 0.95, uv.y) * 0.45 - 0.08,
+          streak +
+            std.smoothstep(0.25, 0.95, uv.y) * 0.45 +
+            // It breaks white over the lip
+            std.smoothstep(0.14, 0.05, std.abs(uv.y - 0.2)) * 0.32 -
+            0.08,
         );
         const view = cameras.towards(cameras.current.$, corner.world);
         const light = 0.55 + 0.6 * std.saturate(std.dot(normal, shading.towardsSun()));
@@ -216,9 +221,12 @@ export function createSpray(
   const kept = Array.from({ length: SPLASHES }, () => ({
     start: d.vec4f(0, -50, 0, 99),
     push: d.vec4f(),
-    look: d.vec2f(),
+    look: d.vec3f(),
   }));
+  splashes.write(kept);
   let next = 0;
+  /** Seconds until the last drop is gone. */
+  let flying = 0;
 
   return {
     drops,
@@ -233,14 +241,18 @@ export function createSpray(
       scatter: number,
       size: number,
       solid = 0,
+      lasting = 1,
     ) {
+      flying = 1.5;
       const splash = kept[next]!;
       next = (next + 1) % SPLASHES;
       splash.start = d.vec4f(...at, 0);
       splash.push = d.vec4f(...push, scatter);
-      splash.look = d.vec2f(size, solid);
+      splash.look = d.vec3f(size, solid, lasting);
     },
     update(dt: number) {
+      if (flying <= 0) return;
+      flying -= dt;
       for (const splash of kept) splash.start.w = Math.min(splash.start.w + dt, 99);
       splashes.write(kept);
     },
