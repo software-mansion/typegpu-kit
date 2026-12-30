@@ -51,7 +51,6 @@ export function createAtlas(
 
   /** What a texel holds of a model. */
   const measured = ({ sculpt, box }: (typeof models)[number]) => {
-    const span = std.sub(box.high, box.low);
     const whole = tgpu.fn(
       [d.vec3f],
       d.f32,
@@ -65,7 +64,7 @@ export function createAtlas(
     )((id) => {
       'use gpu';
       // Texel centres run from face to face of the box, so the mirror plane is a texel
-      const p = box.low + (d.vec3f(id) / (size - 1)) * span;
+      const p = box.low + (d.vec3f(id) / (size - 1)) * (box.high - box.low);
       const distance = whole(p);
       if (std.abs(distance) > 0.12) {
         return d.vec2f(distance, 1);

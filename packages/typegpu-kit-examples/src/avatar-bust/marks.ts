@@ -147,17 +147,24 @@ export function createDust(options: {
       // Air stops them, then they sink
       const glide = (1 - std.exp(-DRAG * t)) / DRAG;
       const sink = (GRAVITY / DRAG) * (t - glide);
-      const flown = d.vec2f(std.cos(angle), std.sin(angle)) * speed * glide - d.vec2f(0, sink * weight);
+      const flown =
+        d.vec2f(std.cos(angle), std.sin(angle)) * speed * glide - d.vec2f(0, sink * weight);
       const at = sneeze.at + d.vec2f(flown.x, -flown.y) * sneeze.unit;
       let tone = d.f32(0);
       for (let i = d.u32(0); i < count; i++) {
         const ring = rings.$[i];
         tone = std.max(tone, std.step(std.distance(at, ring.at), ring.radius));
       }
-      const grown = std.saturate(t * 20) * std.saturate((life - t) * 4) * (0.7 + 2 * randf.sample() ** 3);
+      const grown =
+        std.saturate(t * 20) * std.saturate((life - t) * 4) * (0.7 + 2 * randf.sample() ** 3);
       const local = (d.vec2f(d.f32(vertexIndex & 1), d.f32(vertexIndex >>> 1)) * 2 - 1) * 1.6;
       const clip = ((at + local * look.$.dot * grown) / look.$.size) * 2 - 1;
-      return Grain({ position: d.vec4f(clip.x, -clip.y, 0, 1), local, tone, pixels: look.$.dot * grown });
+      return Grain({
+        position: d.vec4f(clip.x, -clip.y, 0, 1),
+        local,
+        tone,
+        pixels: look.$.dot * grown,
+      });
     },
     pixelOf: ({ local, tone, pixels }) => {
       'use gpu';

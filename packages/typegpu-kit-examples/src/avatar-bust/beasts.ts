@@ -51,6 +51,7 @@ const faunHead: Sculpt = (p) => {
 export const faun: Member = {
   name: 'Fennel',
   presence: 'online, sadly for you',
+  greeting: 'hee hee',
   lids: 0.56,
   lower: 0.5,
   pupilSize: 0.52,
@@ -89,12 +90,27 @@ const catHead: Sculpt = (p) => {
   const height = std.saturate((fan.y + 0.1) / 0.78);
   const lean = d.vec3f(fan.x - fan.y * 0.2 + fan.z * 0.3, fan.y, fan.z + fan.y * 0.12);
   const wide = 0.33 * (1 - height) + 0.015;
-  const cone = std.max(egg(d.vec3f(lean.x, 0, lean.z), d.vec3f(), d.vec3f(wide, 1, 0.05 + wide * 0.4)), std.abs(fan.y - 0.24) - 0.46);
+  const cone = std.max(
+    egg(d.vec3f(lean.x, 0, lean.z), d.vec3f(), d.vec3f(wide, 1, 0.05 + wide * 0.4)),
+    std.abs(fan.y - 0.24) - 0.46,
+  );
   const hollow = egg(lean, d.vec3f(0, 0.1, 0.15), d.vec3f(0.18, 0.36, 0.13));
   s = press(s, carve(cone * 0.8, hollow, 0.03), 0.06);
+  // Tabby stripes that sweep back from the eyes over the cheeks
+  const sweep = std.sin((p.y + 0.55 * p.z) * 17);
+  s -=
+    0.022 *
+    std.smoothstep(0.1, 0.8, sweep) *
+    std.smoothstep(0.52, 0.64, p.x) *
+    std.smoothstep(0.3, 0.1, p.z) *
+    std.smoothstep(0.52, 0.4, p.y);
   // Fur combed back over the brow
   const stripes = std.abs(p.x) * 9 + 0.2 * std.sin(p.y * 10);
-  s += 0.02 * std.smoothstep(0.35, 0.05, std.abs(std.fract(stripes) - 0.5)) * std.smoothstep(0.42, 0.55, p.y) * std.smoothstep(0.4, 0.28, p.x);
+  s +=
+    0.02 *
+    std.smoothstep(0.35, 0.05, std.abs(std.fract(stripes) - 0.5)) *
+    std.smoothstep(0.42, 0.55, p.y) *
+    std.smoothstep(0.4, 0.28, p.x);
   return s;
 };
 
@@ -102,6 +118,7 @@ const catHead: Sculpt = (p) => {
 export const cat: Member = {
   name: 'Felix',
   presence: 'ignoring 214 messages',
+  greeting: 'no.',
   lids: 0.4,
   lower: 0.46,
   pupilSize: 0.42,
@@ -131,10 +148,30 @@ const gorgonFace = modelFace({
 
 /** Each snake as four joints, from the scalp to its head. */
 const SNAKES: readonly (readonly [number, number, number])[][] = [
-  [[0.12, 0.84, 0.24], [0.36, 1.02, 0.42], [0.1, 1.2, 0.3], [0.32, 1.31, 0.36]],
-  [[0.5, 0.62, 0.16], [0.6, 0.96, 0.3], [0.86, 0.8, 0.14], [0.98, 1.04, 0.2]],
-  [[0.64, 0.18, 0], [0.9, 0.38, 0.16], [0.86, 0.06, 0.1], [1.06, 0.16, 0.24]],
-  [[0.6, -0.26, -0.06], [0.88, -0.36, 0.1], [0.68, -0.62, 0.06], [0.94, -0.72, 0.2]],
+  [
+    [0.12, 0.84, 0.24],
+    [0.36, 1.02, 0.42],
+    [0.1, 1.2, 0.3],
+    [0.32, 1.31, 0.36],
+  ],
+  [
+    [0.5, 0.62, 0.16],
+    [0.6, 0.96, 0.3],
+    [0.86, 0.8, 0.14],
+    [0.98, 1.04, 0.2],
+  ],
+  [
+    [0.64, 0.18, 0],
+    [0.9, 0.38, 0.16],
+    [0.86, 0.06, 0.1],
+    [1.06, 0.16, 0.24],
+  ],
+  [
+    [0.6, -0.26, -0.06],
+    [0.88, -0.36, 0.1],
+    [0.68, -0.62, 0.06],
+    [0.94, -0.72, 0.2],
+  ],
 ];
 
 const gorgonHead: Sculpt = (p) => {
@@ -171,6 +208,7 @@ const gorgonHead: Sculpt = (p) => {
 export const gorgon: Member = {
   name: 'Myrsa',
   presence: "camera off, you're welcome",
+  greeting: 'look at me',
   lids: 0.46,
   lower: 0.46,
   pupilSize: 0.4,
@@ -208,7 +246,10 @@ const cyclopsHead: Sculpt = (p) => {
   const plume = egg(p, d.vec3f(0, 1.16, -0.26), d.vec3f(0.16, 0.13, 0.2));
   s = press(s, (plume - 0.03 * lock(p.x * 9 + p.y * 4)) * 0.8, 0.02);
   // Folds over the brow
-  s += 0.016 * std.exp(-(((p.y - 0.62 - 0.12 * std.cos(p.x * 5)) / 0.03) ** 2)) * std.smoothstep(0.3, 0.5, p.z);
+  s +=
+    0.016 *
+    std.exp(-(((p.y - 0.62 - 0.12 * std.cos(p.x * 5)) / 0.03) ** 2)) *
+    std.smoothstep(0.3, 0.5, p.z);
   return s;
 };
 
@@ -216,6 +257,7 @@ const cyclopsHead: Sculpt = (p) => {
 export const cyclops: Member = {
   name: 'Monos',
   presence: 'seeing half of it',
+  greeting: 'hm?',
   lids: 0.5,
   lower: 0.46,
   pupilSize: 0.42,

@@ -51,7 +51,14 @@ export function createAudio() {
     voice.stop(at + fall + 0.1);
   };
 
-  const breath = (from: number, to: number, peak: number, attack: number, fall: number, delay = 0) => {
+  const breath = (
+    from: number,
+    to: number,
+    peak: number,
+    attack: number,
+    fall: number,
+    delay = 0,
+  ) => {
     if (!context || !on || !hiss) return;
     const at = context.currentTime + delay;
     const noise = context.createBufferSource();

@@ -16,6 +16,8 @@ export interface Temper {
   readonly rest: number;
   /** Whether it sleeps through everything, until the pointer is on it. */
   readonly aloof?: boolean;
+  /** What it says when you come near. */
+  readonly greeting: string;
   /** Which of `REACTIONS` it starts with. */
   readonly first: number;
 }
@@ -110,7 +112,7 @@ function swing(m: Body, aim: Aim, time: number, dt: number) {
   let yaw = clamp(Math.atan2(dx, dz) * SHARE * 1.1, -YAW, YAW) + (aim.resting ? temper.rest : 0);
   let pitch = clamp(-Math.atan2(dy, Math.hypot(dx, dz)) * SHARE, PITCH[0], PITCH[1]);
   if (asleep) pitch = NOD + 0.035 * breath;
-  if (doing?.turn) [yaw, pitch] = doing.turn;
+  else if (doing?.turn) [yaw, pitch] = doing.turn;
   const stiff = 150 - 95 * temper.weight;
   const drag = 2 * Math.sqrt(stiff) * (0.66 - 0.16 * temper.weight);
   // Small steps keep the spring steady when a frame is long

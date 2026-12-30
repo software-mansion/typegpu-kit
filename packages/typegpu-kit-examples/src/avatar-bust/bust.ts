@@ -155,6 +155,7 @@ export function createModel(
     const eye = Eyes.$[b.who];
     const mouth = Mouths.$[b.who];
     let distance = marble.x + outside;
+    let open = marble.y;
     distance -= b.brows.w * bell((q - d.vec3f(mouth.w + 0.22, mouth.y + 0.14, 0.42)) / 0.26);
 
     // A raised brow folds the skin over it
@@ -179,10 +180,18 @@ export function createModel(
       const lift = std.select(b.lids.x, b.lids.y, h.x >= 0);
       const upper = e.y * std.cos(lift) - e.z * std.sin(lift);
       const lower = -e.y * std.cos(b.lids.z) - e.z * std.sin(b.lids.z);
+      // Skin drawn up under a raised brow, where the socket would gape
+      const raised = std.max(liftAt(h.x), 0);
+      const skin = std.length(e - d.vec3f(0, raised * 0.95, -0.03)) - eye.w * 1.04;
+      const fold = std.max(skin, 0.035 - upper);
+      const share =
+        std.saturate(0.5 + (0.5 * (distance - fold)) / 0.07) * std.saturate(raised * 12);
+      distance = std.mix(distance, fold, share) - 0.07 * share * (1 - share);
+      open = std.mix(open, 0.9, share);
       const lids = std.max(away - eye.w - LID, -std.max(upper, lower));
       distance = std.min(std.min(distance, lids), away - eye.w);
     }
-    return d.vec2f(distance, marble.y);
+    return d.vec2f(distance, open);
   };
 
   const bodyAt = (p: d.v3f) => {

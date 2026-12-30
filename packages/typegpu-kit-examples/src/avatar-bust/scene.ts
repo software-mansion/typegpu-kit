@@ -90,7 +90,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   const canvas = passes.create(root, { color: surface });
   const inks = () => INKS[values.inks];
-  const labels = createLabels(root, font, CAST.map(({ name }) => name), inks);
+  const labels = createLabels(
+    root,
+    font,
+    CAST.map(({ name }) => name),
+    inks,
+  );
   const bubbles = createBubbles(root, font, look, count);
   canvas.add(
     passes.drawing({
@@ -123,7 +128,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       size: d.vec2f(width, height),
       scale: pixelRatio,
       dot: values.dots * Math.max(pixelRatio, Math.min(layout.unit / 105, 2)),
-      light: d.vec3f(Math.sin(turn) * Math.cos(rise), Math.sin(rise), Math.cos(turn) * Math.cos(rise)),
+      light: d.vec3f(
+        Math.sin(turn) * Math.cos(rise),
+        Math.sin(rise),
+        Math.cos(turn) * Math.cos(rise),
+      ),
       contrast: values.contrast,
       ink: d.vec4f(...ink, 1),
       marble: d.vec4f(...marble, 1),
@@ -148,7 +157,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         const m = members[i]!;
         const { mood, temper, gaze } = m;
         const spot = spots[i]!;
-        const [cy, sy, cp, sp] = [Math.cos(m.yaw), Math.sin(m.yaw), Math.cos(m.pitch), Math.sin(m.pitch)];
+        const [cy, sy, cp, sp] = [
+          Math.cos(m.yaw),
+          Math.sin(m.yaw),
+          Math.cos(m.pitch),
+          Math.sin(m.pitch),
+        ];
         const [cr, sr] = [Math.cos(m.roll), Math.sin(m.roll)];
         const right = [cy, 0, -sy] as const;
         const up = [sp * sy, cp, sp * cy] as const;
@@ -168,7 +182,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
           place: d.vec4f(spot.x, spot.y, unit, Math.max(reach, shades > 0.3 ? 1.2 + shades : 0)),
           shift: d.vec3f(...leaned(layout, i, m.lean).shift),
           who: i,
-          right: d.vec4f(right[0] * cr + up[0] * sr, up[1] * sr, right[2] * cr + up[2] * sr, CAST[i]!.creases ?? 0),
+          right: d.vec4f(
+            right[0] * cr + up[0] * sr,
+            up[1] * sr,
+            right[2] * cr + up[2] * sr,
+            CAST[i]!.creases ?? 0,
+          ),
           up: d.vec4f(up[0] * cr - right[0] * sr, up[1] * cr, up[2] * cr - right[2] * sr, 0),
           front: d.vec4f(cp * sy, -sp, cp * cy, 0),
           gaze: d.vec4f(...gaze, temper.pupilSize * mood.pupil),
@@ -179,7 +198,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
             mood.slant,
           ),
           brows: d.vec4f(mood.browL, mood.browR, mood.sour, mood.puff),
-          extra: d.vec4f(mood.open, m.shades === undefined ? 0 : 1, shades, m.ring),
+          extra: d.vec4f(
+            mood.open,
+            m.shades === undefined ? 0 : 1,
+            shades,
+            m.ring * Math.min(Math.max((0.8 - m.lean) / 0.4, 0), 1),
+          ),
         };
       }),
     );
@@ -202,13 +226,15 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         kind: since < 1 ? RIPPLE : 0,
         age: since,
       },
-      { place: d.vec3f(pointer.x, pointer.y, radius * POINTER), kind: shown ? CURSOR : 0, age: pointer.turn },
+      {
+        place: d.vec3f(pointer.x, pointer.y, radius * POINTER),
+        kind: shown ? CURSOR : 0,
+        age: pointer.turn,
+      },
     ]);
 
     if (flying()) {
-      sneezes.write(
-        air.map(({ x, y, at }) => ({ at: d.vec2f(x, y), unit, since: time - at })),
-      );
+      sneezes.write(air.map(({ x, y, at }) => ({ at: d.vec2f(x, y), unit, since: time - at })));
     }
   };
 
@@ -237,7 +263,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       ? hovered >= 0
         ? `${count} members, ${Math.max(watching - 1, 0)} watching ${CAST[hovered]!.name}`
         : `${count} members, ${watching} watching you`
-      : `${count} members, pretending not to look`;
+      : members.filter(({ shades }) => shades !== undefined).length > count / 2
+        ? `${count} members, too cool to reply`
+        : `${count} members, pretending not to look`;
     labels.say(
       layout,
       line,

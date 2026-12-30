@@ -1,6 +1,7 @@
 // The wall's words: who is here, what they are up to, and how many of them are watching you
 
 import { text, type Font, type Scope } from '@typegpu/kit';
+import { RING } from './bust.ts';
 import type { Layout } from './layout.ts';
 
 const LENGTH = 34;
@@ -28,6 +29,11 @@ export function createLabels(
     written[label] = key;
     set.write(label, em > 0 ? words : '', { em: em || 1, align, baseline: 'cap' });
   };
+  const at = (label: number, x: number, y: number, color: readonly number[]) => {
+    set.labels.patch({
+      [label]: { position: [x, y, 0], color: [color[0]!, color[1]!, color[2]!, 1] },
+    });
+  };
 
   return {
     drawing: set.drawing,
@@ -37,16 +43,11 @@ export function createLabels(
       const { header, spots, type, unit } = layout;
       const shown = type > 0;
       const { type: ink, soft } = colors();
-      const at = (label: number, x: number, y: number, color: readonly number[]) => {
-        set.labels.patch({
-          [label]: { position: [x, y, 0], color: [color[0]!, color[1]!, color[2]!, 1] },
-        });
-      };
       at(0, header.x, header.y, ink);
       at(1, header.x, header.y + header.em * 1.2 * pixelRatio, soft);
       write(0, 'The Marbles', shown ? header.em : 0, 'left');
       spots.forEach((spot, i) => {
-        const y = spot.y + unit * 1.32 + type * 1.05 * pixelRatio;
+        const y = spot.y + unit * RING + type * 1.05 * pixelRatio;
         at(2 + i * 2, spot.x, y, ink);
         at(3 + i * 2, spot.x, y + type * 1.24 * pixelRatio, soft);
         write(2 + i * 2, names[i]!, type, 'center');

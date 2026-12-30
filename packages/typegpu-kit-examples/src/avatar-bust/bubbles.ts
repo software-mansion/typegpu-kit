@@ -85,7 +85,13 @@ export function createBubbles(
     drawings: [drawing, words.drawing] as const,
 
     /** Pops up a bubble for each member that says something, and lets go of the rest. */
-    say(speeches: readonly Speech[], layout: Layout, pixelRatio: number, ink: readonly number[], dt: number) {
+    say(
+      speeches: readonly Speech[],
+      layout: Layout,
+      pixelRatio: number,
+      ink: readonly number[],
+      dt: number,
+    ) {
       const em = Math.max(layout.type, 9) * LOUD;
       const high = em * (1 + PADDING[1] * 2);
       let popped = false;
@@ -95,11 +101,13 @@ export function createBubbles(
         const want = speech.words ? 1 : 0;
         bubble.grown += (want - bubble.grown) * (1 - Math.exp(-(want ? 20 : 26) * dt));
         if (bubble.grown < 0.02) bubble.grown = 0;
-        const shown = bubble.grown > 0.75 ? bubble.said : '';
-        const key = `${bubble.said} ${em}`;
+        // The words grow with their bubble
+        const size = Math.round(bubble.grown * 16) / 16;
+        const shown = size > 0.3 ? bubble.said : '';
+        const key = `${bubble.said} ${em * size}`;
         if (shown ? bubble.written !== key : bubble.written) {
-          const set = words.write(i, shown, { em, baseline: 'middle' });
-          if (shown) bubble.width = set.width;
+          const set = words.write(i, shown, { em: em * size || 1, baseline: 'middle' });
+          if (shown) bubble.width = set.width / size;
           bubble.written = shown && key;
         } else if (bubble.grown > 0 && !shown) {
           bubble.width = bubble.said.length * em * 0.55;
@@ -110,8 +118,9 @@ export function createBubbles(
         const x = Math.min(speech.x, layout.width - (wide + 8) * pixelRatio);
         const y = Math.max(speech.y, (high * 1.3 + 8) * pixelRatio);
         if (shown) {
-          const middle = y - high * (0.3 + 0.5) * pixelRatio;
-          const position = [x + (wide / 2) * pixelRatio, middle, 0] as [number, number, number];
+          const grown = bubble.grown * pixelRatio;
+          const middle = y - high * (0.3 + 0.5) * grown;
+          const position = [x + (wide / 2) * grown, middle, 0] as [number, number, number];
           words.labels.patch({ [i]: { position, color: [ink[0]!, ink[1]!, ink[2]!, 1] } });
         }
         return { tip: d.vec3f(x, y, bubble.grown), size: d.vec2f(wide, high) };

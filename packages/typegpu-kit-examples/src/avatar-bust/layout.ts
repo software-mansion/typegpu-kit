@@ -28,7 +28,7 @@ export interface Layout {
 /** Rings smaller than this many points across have no names. */
 const NAMED = 110;
 /** How far heads stand over their rings, and names hang under them, in ring diameters. */
-const OVER = 0.12;
+const OVER = 0.16;
 const UNDER = 0.3;
 
 /** Lays `count` rings out in the grid that makes them largest. */
@@ -55,7 +55,11 @@ export function layOut(count: number, width: number, height: number, pixelRatio:
   const left = w / 2 - (across * columns) / 2;
   const spots = Array.from({ length: count }, (_, i) => ({
     x: (left + ((i % columns) + 0.5) * across) * pixelRatio,
-    y: (above + (Math.floor(i / columns) + 0.5) * pitch + (named ? OVER - UNDER : OVER) * diameter * 0.5) * pixelRatio,
+    y:
+      (above +
+        (Math.floor(i / columns) + 0.5) * pitch +
+        (named ? OVER - UNDER : OVER) * diameter * 0.5) *
+      pixelRatio,
   }));
   return {
     width,

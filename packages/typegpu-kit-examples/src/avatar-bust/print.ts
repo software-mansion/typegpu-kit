@@ -65,7 +65,13 @@ const offGaze = (off: d.v3f, kind: d.v4f) => {
   return std.length(off) * kind.x + slit * kind.y + bar * kind.z;
 };
 
-/** Draws the first `count()` busts of `busts`, the later ones over the earlier. */
+/** Where the surface under the next pixel lies from the one under this: along `step`. */
+const slid = (step: d.v3f, ray: d.v3f, normal: d.v3f) => {
+  'use gpu';
+  return step - ray * (std.dot(step, normal) / std.min(std.dot(ray, normal), -GRAZE));
+};
+
+/** Draws the first `count` busts of `busts`, the later ones over the earlier. */
 export function createPrints(options: {
   readonly atlas: ReturnType<typeof createAtlas>;
   readonly busts: TgpuUniform<typeof Busts>;
@@ -94,12 +100,6 @@ export function createPrints(options: {
     return std.smoothstep(0, 1, std.saturate(light));
   };
 
-  /** Where the surface under the next pixel lies from the one under this: along `step`. */
-  const slid = (step: d.v3f, ray: d.v3f, normal: d.v3f) => {
-    'use gpu';
-    return step - ray * (std.dot(step, normal) / std.min(std.dot(ray, normal), -GRAZE));
-  };
-
   /** The marble's tone at a point, from 0 for ink to 1 for bare stone. */
   const marbleAt = (p: d.v3f, ray: d.v3f, pixel: number) => {
     'use gpu';
@@ -115,7 +115,7 @@ export function createPrints(options: {
 
     // A key light, what the room gives back, a rim from behind and the polish of the stone
     const key = std.saturate(facing) * shade * 1.05;
-    const fill = 0.12 + 0.1 * n.y + 0.08 * std.saturate(-n.x);
+    const fill = 0.16 + 0.1 * n.y + 0.08 * std.saturate(-n.x);
     const edge = 1 - std.saturate(-std.dot(n, ray));
     const rim = edge * edge * edge * std.saturate(n.x * 0.8 + 0.2) * 0.55;
     const glancing = std.saturate(std.dot(n, std.normalize(look.$.light - ray)));
@@ -233,7 +233,8 @@ export function createPrints(options: {
       let shadow = d.f32(0);
       if (b.shift.z > 0.55) {
         // From just past what still stands in the wall
-        const fall = (1 - lightAt(p + look.$.light * 0.9, d.f32(HARD))) * std.smoothstep(0.55, 1.1, b.shift.z);
+        const fall =
+          (1 - lightAt(p + look.$.light * 0.9, d.f32(HARD))) * std.smoothstep(0.55, 1.1, b.shift.z);
         const grid = wrapped(d.vec3f(flat, 2.2), d.vec3f(1 / unit, 0, 0), d.vec3f(0, -1 / unit, 0));
         shadow = 1 - dotted(grid, 1 - 0.62 * fall, look.$.dot);
       }
@@ -265,7 +266,10 @@ export function createPrints(options: {
       const b = busts.$[instanceIndex];
       const corner = d.vec2f(d.f32(vertexIndex & 1), d.f32(vertexIndex >>> 1)) * 2 - 1;
       // Only the shadow reaches far, and it falls away from the light
-      const reach = d.vec2f(std.select(b.place.w, std.min(b.place.w, OVER), corner.x * look.$.light.x > 0), b.place.w);
+      const reach = d.vec2f(
+        std.select(b.place.w, std.min(b.place.w, OVER), corner.x * look.$.light.x > 0),
+        b.place.w,
+      );
       const high = std.select(reach.y, std.min(reach.y, OVER), corner.y < 0);
       const at = b.place.xy + corner * d.vec2f(reach.x, high) * b.place.z;
       const clip = (at / look.$.size) * 2 - 1;
