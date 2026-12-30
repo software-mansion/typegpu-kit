@@ -16,7 +16,7 @@ const DRINK = 0.0007;
 /** Metres of the grid's sea edge that waves are pushed from. */
 const PADDLE = 0.2;
 /** Seconds foam lasts on water and on sand. */
-const FOAM = { water: 0.55, sand: 0.22 };
+const FOAM = { water: 0.8, sand: 0.3 };
 /** Seconds between resets of each of the two drifts that carry the foam's pattern. */
 export const DRIFT = 2.1;
 const GROUP = 8;
@@ -199,6 +199,11 @@ export function createSea(
     const here = load(cell);
     const right = load(cell + d.vec2i(1, 0));
     const above = load(cell + d.vec2i(0, 1));
+    // Most of the beach is dry, and nothing moves there
+    if (std.max(here.x, std.max(right.x, above.x)) < DRY) {
+      std.textureStore(flowing.$.to, gid.xy, d.vec4f(here.x, 0, 0, here.w));
+      return;
+    }
     const left = load(cell - d.vec2i(1, 0));
     const below = load(cell - d.vec2i(0, 1));
     const corner = load(cell + d.vec2i(1, -1));
@@ -308,11 +313,11 @@ export function createSea(
     const fast = std.length(speed);
     const edge = 1 - std.smoothstep(0.002, 0.014, here.x);
     // Where the wave meets dry sand
-    const front = std.saturate(1.15 - weights / 16) * std.smoothstep(0.12, 0.5, fast);
+    const front = std.saturate(1.15 - weights / 16) * std.smoothstep(0.12, 0.5, speed.y);
     const churn =
       wet *
       (front * 9 +
-        std.smoothstep(6, 26, squeeze) * 6 +
+        std.smoothstep(6, 26, squeeze) * std.smoothstep(0.004, 0.012, here.x) * 6 +
         edge * std.smoothstep(0.3, 0.9, speed.y) * 3);
     const lasting = std.mix(d.f32(FOAM.sand), d.f32(FOAM.water), wet);
     let foam = old.x * std.exp(-step / lasting);

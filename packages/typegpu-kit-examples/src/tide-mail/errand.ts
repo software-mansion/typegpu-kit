@@ -38,9 +38,12 @@ export function createErrand(events: {
   return {
     /** Sets the shell down as a message's full stop, or takes it away. */
     place(point: Point | undefined) {
+      // One on its way out with the last shell keeps it
+      if (carrying && goal && !point) return;
       shell = point;
       carrying = false;
       goal = undefined;
+      pause = cheer = 0;
     },
     /** Sends the crab in from the right for the shell. */
     send(plan: Plan) {
@@ -78,8 +81,11 @@ export function createErrand(events: {
       const [x, y] = [goal[0] - at[0], goal[1] - at[1]];
       const left = Math.hypot(x, y);
       if (left < 0.012) {
-        if (carrying || pace === FLIGHT) goal = undefined;
-        else pause = PAUSE;
+        if (carrying || pace === FLIGHT) {
+          goal = undefined;
+          if (carrying) shell = undefined;
+          carrying = false;
+        } else pause = PAUSE;
         return;
       }
       // It scuttles in bursts, sideways, so it faces across its way
@@ -101,6 +107,7 @@ export function createErrand(events: {
             depth: 0.0045,
             level: 0,
             kind: KIND.dent,
+            lean: 0,
             tail: 0,
           });
         }
@@ -114,7 +121,9 @@ export function createErrand(events: {
 
     /** What to draw. */
     get state() {
-      const claw: Point = [at[0] - Math.sin(facing) * 0.112, at[1] + Math.cos(facing) * 0.112];
+      // Over its right claw
+      const [cos, sin] = [Math.cos(facing), Math.sin(facing)];
+      const claw: Point = [at[0] + cos * 0.062 - sin * 0.108, at[1] + sin * 0.062 + cos * 0.108];
       const held = carrying && goal !== undefined;
       const lying = shell !== undefined && !carrying;
       const spot = held ? claw : (shell ?? [9, 9]);
@@ -123,7 +132,7 @@ export function createErrand(events: {
         facing,
         stride,
         shell: d.vec2f(...spot),
-        lift: held ? 0.074 : 0,
+        lift: held ? 0.088 : 0,
         turned: held ? facing : 0.5,
         shown: d.vec2f(goal ? 1 : 0, held || lying ? 1 : 0),
         cheer,

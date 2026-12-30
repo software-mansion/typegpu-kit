@@ -33,7 +33,7 @@ type Hand = 'write' | 'wall' | 'dig';
 /** What each way to touch the sand does: half the width it presses, and how deep or high. */
 const HANDS = {
   write: { radius: 0.0105, depth: 0.0132, kind: KIND.groove },
-  wall: { radius: 0.034, depth: 0.034, kind: KIND.wall },
+  wall: { radius: 0.05, depth: 0.062, kind: KIND.wall },
   dig: { radius: 0.03, depth: 0.022, kind: KIND.groove },
 } as const;
 
@@ -101,7 +101,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let scratch = 0;
   const errand = createErrand({
     press: (mark) => strokes.add(mark),
-    taken: () => chrome.say('Out for delivery'),
+    taken: () => chrome.deliver(),
   });
   const teller = createTeller(() => thread, {
     press: (mark) => strokes.add(mark),
@@ -176,7 +176,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     // Each wave that runs farther digs deeper
     sand.weather.patch({
       fresh,
-      wash: 0.02 + (0.42 * (reach / thread.farther) ** 2) / thread.farther,
+      wash: 0.02 + (0.55 * (reach / thread.farther) ** 3) / Math.sqrt(thread.farther),
     });
     strokes.record(frame);
     const pass = frame.encoder.beginComputePass();
@@ -211,6 +211,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         a: d.vec2f(...from),
         b: d.vec2f(...at),
         level: 0,
+        lean: 0,
         tail: 0,
         ...HANDS[hand],
       });
@@ -253,7 +254,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
       const steps = sim.update(frame.dt);
       // A fresh beach takes one step, or the next would wipe what the first pressed
-      if (steps > 0) advance(frame, fresh ? 1 : steps);
+      if (steps > 0 || fresh) advance(frame, fresh ? 1 : steps);
       // The sun runs along the words once each wave has left them full
       evening.uniform.patch({ time: sim.time, glint: -1.5 + (Math.min(since, 9) - 2.5) * 2.1 });
       scratch *= Math.exp(-frame.dt * 14);

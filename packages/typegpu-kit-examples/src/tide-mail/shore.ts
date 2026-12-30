@@ -155,7 +155,7 @@ export function createShore(options: {
     const lower = std.textureSampleLevel(floating.$.drift, bakes.smooth.$, uv - up, 0);
     const change = (upper - lower) / (8 * beach.uniform.$.cell) + d.vec4f(0, 1, 0, 1);
     const pulled = d.vec2f(std.length(change.xy), std.length(change.zw));
-    const whole = std.smoothstep(d.vec2f(0.12), d.vec2f(0.5), pulled);
+    const whole = std.smoothstep(d.vec2f(0.2), d.vec2f(0.7), pulled);
     const foam = std.textureSampleLevel(floating.$.foam, bakes.smooth.$, uv, 0);
 
     // Letters and moats, which hold still water and stay clear of foam
@@ -209,13 +209,13 @@ export function createShore(options: {
       );
       // The ripples gather sunlight into threads on the sand
       // Two sizes across each other hide that each repeats
-      const along = under * 47 + ripple * 0.3;
+      const along = under * 36 + ripple * 0.3;
       const crossed =
-        d.vec2f(under.x * 23 - under.y * 21, under.x * 21 + under.y * 23) + ripple * 0.2;
+        d.vec2f(under.x * 18 - under.y * 16, under.x * 16 + under.y * 18) + ripple * 0.2;
       const caustic =
         std.min(threads(along, time), threads(crossed, time * 0.8)) *
         std.saturate(depth * 130 - 0.12);
-      seen *= 1 + caustic * std.exp(-depth * 22) * 9 * (0.2 + 0.8 * floorLight.x);
+      seen *= 1 + caustic * std.exp(-depth * 22) * 5 * (0.2 + 0.8 * floorLight.x);
       const light = evening.uniform.$.sunlight * 0.12 + evening.uniform.$.skylight;
       seen *= std.exp(ABSORB * -depth);
       seen += evening.uniform.$.deep * light * (1 - std.exp(-depth * 24));
@@ -227,14 +227,16 @@ export function createShore(options: {
       seen = std.mix(seen, film, sheen * thin * (1 - hollow));
       const facing = std.saturate(std.dot(normal, toEye));
       // Only water that stands still in a hollow turns into a mirror; a film shows its sand
-      const still = 1 - std.smoothstep(0.03, 0.3, speed);
+      const still = 1 - std.smoothstep(0.03 + 0.07 * hollow, 0.3 + 0.35 * hollow, speed);
       const pooled =
         std.smoothstep(0.0012, 0.0042, depth) * (1 - std.smoothstep(0.014, 0.03, depth));
       const mirror =
         0.05 +
         still * pooled * (0.08 + 0.66 * hollow) +
         0.95 * std.saturate(depth * 160) * (1 - facing) ** 4;
-      const reflected = evening.sky(std.reflect(toEye * -1, normal), d.f32(0));
+      // The words lean their mirror to the bright low sky, wherever they lie in the picture
+      const lowered = d.vec3f(0, hollow * 0.55, 0);
+      const reflected = evening.sky(std.reflect(toEye * -1, normal) + lowered, d.f32(0));
       let surface = std.mix(seen, reflected, std.saturate(mirror));
       const halfway = std.normalize(toEye + evening.uniform.$.sun);
       const glint = std.pow(std.saturate(std.dot(normal, halfway)), 90);
@@ -255,10 +257,17 @@ export function createShore(options: {
       std.smoothstep(0.012, 0.004, std.abs(beach.bed(p))) *
       (0.5 + 0.12 * std.sin(evening.uniform.$.time * 1.3 + p.x * 4));
     const torn = laceAt(p * 0.31 + drift.xy * 0.31, d.f32(4.5)).x;
+    // A running edge is all froth, and slow water over smoothed sand has let go of its foam
+    const run = std.smoothstep(0.12, 0.45, water.w) * std.smoothstep(0.02, 0.004, depth);
+    const calm = state.w * std.smoothstep(0.55, 0.15, std.length(water.zw));
     const amount =
-      std.max(foam.x * (0.5 + 1.1 * torn) * (1 - std.smoothstep(0.03, 0.055, sunk)), rim) *
+      std.max(
+        std.max(foam.x, run) * (0.5 + 1.1 * torn) * (1 - std.smoothstep(0.03, 0.055, sunk)),
+        rim,
+      ) *
       std.max(cover, state.z * 0.8) *
-      (1 - 0.7 * std.smoothstep(0.001, -0.005, state.x));
+      (1 - 0.7 * std.smoothstep(0.001, -0.005, state.x)) *
+      (1 - 0.8 * calm);
     if (amount > 0.02) {
       const texels = std.max(
         d.f32(0),

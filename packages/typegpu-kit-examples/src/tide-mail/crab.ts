@@ -1,4 +1,5 @@
 import { passes, pipelines } from '@typegpu/kit';
+import { perlin2d } from '@typegpu/noise';
 import { d, std, type TgpuRoot } from 'typegpu';
 import type { BeachParts } from './beach.ts';
 import type { EveningParts } from './evening.ts';
@@ -96,6 +97,7 @@ export function createCrab(root: TgpuRoot, beach: BeachParts, evening: EveningPa
     far = blended(far, capsule(q, d.vec3f(0.68, 0.5, 0.55), elbow, 0.15), 0.12);
     const hand = q - d.vec3f(0.98, 1.52 + lifted * 0.2, 0.6 + lifted);
     let claw = oval(hand, d.vec3f(0.33, 0.5, 0.26) * large);
+    far = blended(far, capsule(q, elbow, q - hand - d.vec3f(0, 0.34, 0), 0.13), 0.1);
     const gap = std.abs(hand.x + 0.06) - std.max(0, hand.y - 0.02) * 0.34;
     claw = std.max(claw, -std.max(gap, -hand.y));
     far = blended(far, claw, 0.05);
@@ -187,6 +189,10 @@ export function createCrab(root: TgpuRoot, beach: BeachParts, evening: EveningPa
           const spare = scene(at + sun * along).far;
           lit = std.min(lit, std.saturate(0.5 + (spare / along) * 9));
           along += std.clamp(spare, 0.0016, 0.02);
+          // In full shadow, or past everything that could throw one
+          if (lit <= 0 || at.z + sun.z * along > TALL) {
+            break;
+          }
         }
         if (missed && covered <= 0.02) {
           const under = std.saturate(1 - scene(d.vec3f(p, 0.004)).far / 0.012);
@@ -204,15 +210,19 @@ export function createCrab(root: TgpuRoot, beach: BeachParts, evening: EveningPa
         );
         let albedo = std.mix(CORAL, CREAM, std.smoothstep(0.35, -0.5, normal.z) * 0.6);
         albedo = std.mix(albedo * 1.25, albedo * 0.75, std.saturate(at.z / (CRAB * 1.1)));
-        let gloss = d.f32(0.35);
+        // Its shell is rough and freckled
+        const back = turn(at.xy - state.$.at, state.$.facing) / CRAB;
+        const freckles = perlin2d.sample(back * 7) * 0.5 + perlin2d.sample(back * 17 + 3) * 0.4;
+        albedo *= 1 + freckles * 0.7;
+        let gloss = 0.2 + 0.2 * std.saturate(freckles + 0.5);
         if (hit.kind === 1) {
           albedo = d.vec3f(0.012);
           gloss = 1.6;
         }
         if (hit.kind === 2) {
           const q = turn(at.xy - state.$.shell, state.$.turned) / SHELL + d.vec2f(0, 0.75);
-          const bands = 0.5 + 0.5 * std.sin(std.length(q) * 11);
-          albedo = std.mix(d.vec3f(0.92, 0.82, 0.74), d.vec3f(0.86, 0.42, 0.33), bands * 0.65);
+          const bands = std.smoothstep(-0.2, 0.3, std.sin(std.length(q) * 9 + 1));
+          albedo = std.mix(d.vec3f(0.92, 0.82, 0.74), d.vec3f(0.92, 0.25, 0.17), bands * 0.8);
           gloss = 0.2;
         }
         const facing = std.saturate(std.dot(normal, sun)) * lit;

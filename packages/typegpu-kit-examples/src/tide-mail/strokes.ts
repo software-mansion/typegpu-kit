@@ -5,7 +5,7 @@ import type { Frame } from '@typegpu/kit';
 import { sdRoundedBox2d } from '@typegpu/sdf';
 import { perlin2d } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
-import { SLOPE, type BeachParts } from './beach.ts';
+import type { BeachParts } from './beach.ts';
 
 /** Heights are stored over this, so that 0 means nothing pressed there. */
 export const LIFT = 0.1;
@@ -26,6 +26,8 @@ const Mark = d.struct({
   /** The height round it. */
   level: d.f32,
   kind: d.f32,
+  /** How far a pad is levelled, as a height gained per metre down the beach. */
+  lean: d.f32,
   /** A pad's tail: which side it hangs from, -1 or 1, or 0 for none. */
   tail: d.f32,
 });
@@ -33,9 +35,7 @@ export type Mark = d.InferInput<typeof Mark>;
 
 /** How far ridges and a moat reach past a mark, in radii and in metres. */
 const REACH = 2.6;
-const MOAT = 0.062;
-/** How far a pad is levelled, as a height gained per metre down the beach. */
-export const LEVELLED = SLOPE * 0.55;
+const MOAT = 0.105;
 /** The groove round a pad: how far out, half its width, its depth, and its ridge. */
 const RIM = { out: 0.021, radius: 0.0125, depth: 0.0105, ridge: 0.0042 };
 
@@ -122,7 +122,9 @@ export function createStrokes(
     const askew = d.vec2f(p.x * 0.83 - p.y * 0.56, p.x * 0.56 + p.y * 0.83);
     const crumb = perlin2d.sample(askew * 190) * 0.6 + perlin2d.sample(askew * 83 + 9) * 0.7;
     if (mark.kind === KIND.pad) {
-      const far = bubble(p - mark.a, mark.b, mark.radius, mark.tail) + crumb * 0.0007;
+      // A hand drew it round, and never quite straight
+      const drawn = perlin2d.sample(p * 5.3) * 0.0085 + perlin2d.sample(p * 17 + 5) * 0.003;
+      const far = bubble(p - mark.a, mark.b, mark.radius, mark.tail) + crumb * 0.0007 + drawn;
       const cut = groove(
         std.abs(far - RIM.out) / RIM.radius,
         d.f32(0),
@@ -132,14 +134,14 @@ export function createStrokes(
       const flat = std.smoothstep(0.008, -0.004, far);
       return d.vec4f(
         cut,
-        std.select(d.f32(0), LIFT + mark.level + (mark.a.y - p.y) * LEVELLED, flat > 0),
+        std.select(d.f32(0), LIFT + mark.level + (mark.a.y - p.y) * mark.lean, flat > 0),
         flat,
       );
     }
     const far = segment(p, mark.a, mark.b) / mark.radius + crumb * 0.085;
     if (mark.kind === KIND.wall) {
       // Heaped by hand: lumps along it, and a foot that has slid
-      const heap = perlin2d.sample(p * 17) * 0.24 + perlin2d.sample(askew * 41) * 0.12;
+      const heap = perlin2d.sample(p * 17) * 0.24 + perlin2d.sample(askew * 29) * 0.07;
       const near = std.max(0, far + heap);
       const height = mark.level + mark.depth * (1 + heap) * std.exp(-near * near * 1.6);
       return d.vec4f(0, 0, std.select(d.f32(0), LIFT + height, far < 2), 0);

@@ -4,7 +4,7 @@ import { text, type Baked, type Surface } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
 import type { BeachParts, Plan } from './beach.ts';
 import { standing } from './sand.ts';
-import type { Thread } from './thread.ts';
+import { STACKED, type Thread } from './thread.ts';
 
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 /** What the app says of the thread with so many waves to go. */
@@ -14,6 +14,7 @@ const WAVES = [
   'Disappears in 2 waves',
   'Disappears in 3 waves',
 ];
+const TAKEN = 'Out for delivery';
 /** The labels, in order. */
 const [NAME, SEEN, DAY, NOTICE, STATUS] = [0, 1, 2, 3, 4];
 const LABELS = 5;
@@ -30,7 +31,7 @@ const DARK = d.vec3f(0.03, 0.015, 0.016);
 export function createChrome(root: TgpuRoot, surface: Surface, baked: Baked, beach: BeachParts) {
   const font = text.font(root, baked);
   const smooth = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
-  /** Each label's anchor in the picture, from 0 to 1, and an em there. */
+  /** The middle of each label in the picture, from 0 to 1, whose sand decides its colour. */
   const spots = root.createUniform(d.arrayOf(d.vec4f, LABELS));
 
   const set = text.create(root, font, {
@@ -38,12 +39,12 @@ export function createChrome(root: TgpuRoot, surface: Surface, baked: Baked, bea
     length: LENGTH,
     place: text.screen,
     label: 'chrome',
-    shade: ({ label, local, color, distance, round, reach }) => {
+    shade: ({ label, color, distance, round, reach }) => {
       'use gpu';
       const spot = spots.$[label];
-      const ground = beach.hit(beach.rayAt(spot.xy + local * spot.zw * d.vec2f(1, -1)));
+      const ground = beach.hit(beach.rayAt(spot.xy));
       const wet = std.textureSampleLevel(standing.$.sand, smooth.$, beach.uvAt(ground), 0).y;
-      const pale = std.smoothstep(0.3, 0.6, wet);
+      const pale = std.smoothstep(0.38, 0.52, wet);
       const cover = std.saturate(distance + 0.5) * color.w;
       const behind = std.smoothstep(-reach, 0, round) * 0.5 * pale * color.w * (1 - cover);
       return d.vec4f(std.mix(INK, PALE, pale) * cover + DARK * behind, cover + behind);
@@ -51,6 +52,7 @@ export function createChrome(root: TgpuRoot, surface: Surface, baked: Baked, bea
   });
   let day = 1;
   let waves = 3;
+  let taken = false;
   let status = '';
   let shown = 0;
   /** How lately the count of waves changed, from 1 down to 0. */
@@ -71,7 +73,9 @@ export function createChrome(root: TgpuRoot, surface: Surface, baked: Baked, bea
     const [x, y, em] = [at[0] * unit, at[1] * unit, size * unit];
     const { width, height } = surface;
     set.labels.patch({ [label]: { position: d.vec3f(x, y, 0) } });
-    spots.patch({ [label]: d.vec4f(x / width, y / height, em / width, em / height) });
+    const side = align === 'left' ? 1 : align === 'right' ? -1 : 0;
+    const aside = (side * line.length * em) / 4;
+    spots.patch({ [label]: d.vec4f((x + aside) / width, (y + em / 3) / height, 0, 0) });
     set.write(label, line, {
       em: em / surface.pixelRatio,
       align,
@@ -83,11 +87,11 @@ export function createChrome(root: TgpuRoot, surface: Surface, baked: Baked, bea
   const header = () => {
     const wide = surface.width / unit;
     // A narrow picture has no room for all three beside each other
-    const below = wide < WIDE * 1.4;
+    const below = surface.width / surface.height < STACKED;
     put(NAME, 'Mum', [34, 30], 32, 'left');
     put(SEEN, 'last seen at low tide', [34, 67], 19, 'left');
     put(DAY, DAYS[day % DAYS.length]!, [wide - 34, 30], 24, 'right');
-    put(NOTICE, WAVES[waves]!, [wide / 2, below ? 116 : 34], 29, 'center');
+    put(NOTICE, taken ? TAKEN : WAVES[waves]!, [wide / 2, below ? 112 : 32], 38, 'center');
   };
 
   return {
@@ -117,6 +121,15 @@ export function createChrome(root: TgpuRoot, surface: Surface, baked: Baked, bea
     dawn(first: boolean) {
       if (!first) day++;
       waves = 3;
+      taken = false;
+      header();
+      this.say('');
+    },
+
+    /** The crab has it. */
+    deliver() {
+      taken = true;
+      ticked = 1;
       header();
       this.say('');
     },

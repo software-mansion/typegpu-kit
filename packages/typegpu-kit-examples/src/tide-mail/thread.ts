@@ -1,9 +1,9 @@
 // The conversation: where its messages lie on the beach, and what happens when. No GPU here
 
 import { d } from 'typegpu';
-import type { Plan } from './beach.ts';
+import { SLOPE, type Plan } from './beach.ts';
 import { widthOf, write, type Stroke } from './glyphs.ts';
-import { KIND, LEVELLED, type Mark } from './strokes.ts';
+import { KIND, type Mark } from './strokes.ts';
 
 /** What they ask, and the replies to choose from, each with its line breaks on either shape of picture. */
 const ASKED = { wide: 'you never write.', tall: 'you never\nwrite.' };
@@ -23,6 +23,13 @@ const LEADING = 2.28;
 const PADDING = { theirs: [0.055, 0.045], mine: [0.085, 0.06] } as const;
 /** Metres from the still sea to the thread's top on a wide picture, that waves are given for. */
 const FARTHEST = 1.1;
+/** Metres from a pad to the picture's edge, which its tail and moat reach into. */
+const EDGE = 0.12;
+/** How far down a picture its header reaches, in shares of its height, or of its width if narrow. */
+const HEADER = { stacked: 0.19, narrow: 0.245, beside: 0.1 };
+/** Width over height under which messages break into more lines, and the header into two rows. */
+const TALL = 0.85;
+export const STACKED = 1.1;
 /** How far a pad stands over the beach. */
 const RAISED = 0.006;
 /** Metres a second the finger runs, and metres it loses each time it lifts. */
@@ -37,17 +44,19 @@ const SCRIPT = {
   /** Where the first telling starts, with everything before it already in the sand. */
   opening: 3.5,
   waves: [
-    { at: 4.45, reach: 0.4 },
-    { at: 8.9, reach: 0.7 },
-    { at: 12.2, reach: 1.35 },
+    { at: 4.35, reach: 0.4 },
+    { at: 8.4, reach: 0.7 },
+    { at: 11.4, reach: 1.35 },
   ],
-  crab: 15.3,
-  end: 20,
+  crab: 14,
+  end: 17.4,
 };
 /** Seconds a pad takes to be smoothed out. */
 const SMOOTHING = 0.34;
 /** Seconds without a touch until the story starts over, and the visitor's own waves. */
 const PATIENCE = 9;
+/** Seconds without a touch until a wave clears the visitor's beach for it. */
+const CLEARING = 5;
 const VISITOR = { every: 4.4, reaches: [0.5, 0.75, 1.1] };
 
 interface Bubble {
@@ -55,6 +64,8 @@ interface Bubble {
   readonly half: readonly [number, number];
   readonly radius: number;
   readonly tail: -1 | 1;
+  /** How far it is levelled, as a height gained per metre down the beach. */
+  readonly lean: number;
 }
 
 interface Written extends Bubble {
@@ -65,18 +76,24 @@ interface Written extends Bubble {
 }
 
 /** Lays one message out against the left or right edge, with its pad's top at `top`. */
-function layMessage(plan: Plan, message: string, side: 'theirs' | 'mine', top: number): Written {
+function layMessage(
+  plan: Plan,
+  message: string,
+  side: 'theirs' | 'mine',
+  top: number,
+  scale: number,
+): Written {
   const [padX, padY] = PADDING[side];
   const rows = message.split('\n').length;
-  const room = 2 * (plan.halfWidthAt(top - 0.3) - 0.075);
-  const most = SMALL[side] * (plan.aspect < 1 ? LARGEST : 1);
-  const small = Math.min(most, (room - 2 * padX) / widthOf(message));
+  const room = 2 * (plan.halfWidthAt(top - 0.3) - EDGE);
+  const most = SMALL[side] * (plan.aspect < TALL ? LARGEST : 1);
+  const small = scale * Math.min(most, (room - 2 * padX) / widthOf(message));
   const width = widthOf(message) * small;
   // From the top of the tall letters to the foot of the hanging ones
   const height = (1.75 + 0.62 + (rows - 1) * LEADING) * small;
   const half = [width / 2 + padX, height / 2 + padY] as const;
   const y = top - half[1];
-  const edge = Math.min(plan.halfWidthAt(y) - 0.085, 0.98);
+  const edge = Math.min(plan.halfWidthAt(top - 2 * half[1]) - EDGE, 0.98);
   const x = side === 'mine' ? edge - half[0] : half[0] - edge;
   const start = [x - width / 2, y + height / 2 - 1.75 * small] as const;
   const strokes = write(message, start, small, LEADING);
@@ -86,27 +103,43 @@ function layMessage(plan: Plan, message: string, side: 'theirs' | 'mine', top: n
     half,
     radius: Math.min(0.1, half[1] * 0.8),
     tail: side === 'mine' ? 1 : -1,
+    // A tall pad levelled as far would hold a pond at its top
+    lean: SLOPE * Math.min(0.55, 0.23 / half[1]),
     strokes: side === 'mine' ? strokes.slice(0, -1) : strokes,
     small,
     stop: [stopX, stopY + 0.004],
   };
 }
 
-/** Where both messages lie for a picture's shape. */
-export function layThread(plan: Plan, reply: Reply) {
-  const shape = plan.aspect < 1 ? 'tall' : 'wide';
+/** Both messages with their letters at `scale` of their full size. */
+function layAt(plan: Plan, reply: Reply, scale: number) {
+  const shape = plan.aspect < TALL ? 'tall' : 'wide';
   const mine = REPLIES[reply][shape];
   // The reply stands just over the reach of the still sea, and their question over it
-  const measured = layMessage(plan, mine, 'mine', 0);
+  const measured = layMessage(plan, mine, 'mine', 0, scale);
   const top = plan.shore + 0.215 + measured.half[1] * 2;
-  const asked = layMessage(plan, ASKED[shape], 'theirs', 0);
-  const over = top + (plan.aspect < 1 ? 0.1 : 0.055) + asked.half[1] * 2;
+  const asked = layMessage(plan, ASKED[shape], 'theirs', 0, scale);
+  const over = top + (plan.aspect < STACKED ? 0.1 : 0.055) + asked.half[1] * 2;
   return {
-    mine: layMessage(plan, mine, 'mine', top),
-    theirs: layMessage(plan, ASKED[shape], 'theirs', over),
+    mine: layMessage(plan, mine, 'mine', top, scale),
+    theirs: layMessage(plan, ASKED[shape], 'theirs', over, scale),
+    over,
     /** How much farther than on a wide picture a wave runs to cover it all. */
-    farther: Math.max(1, (over - plan.shore) / FARTHEST),
+    farther: Math.max(1, (over - plan.shore) / FARTHEST) ** 1.2,
   };
+}
+
+/** Where both messages lie for a picture's shape, as large as fits under its header. */
+export function layThread(plan: Plan, reply: Reply) {
+  const header =
+    plan.aspect < STACKED ? Math.min(HEADER.stacked, HEADER.narrow * plan.aspect) : HEADER.beside;
+  let scale = 1;
+  let laid = layAt(plan, reply, scale);
+  while (plan.pictureAt(0, laid.over + 0.03)[1] < header && scale > 0.4) {
+    scale -= 0.04;
+    laid = layAt(plan, reply, scale);
+  }
+  return laid;
 }
 
 export type Thread = ReturnType<typeof layThread>;
@@ -143,8 +176,9 @@ function pen(written: Written, side: 'theirs' | 'mine') {
           b: at(to),
           radius,
           depth,
-          level: RAISED + (written.middle[1] - a[1]) * LEVELLED,
+          level: RAISED + (written.middle[1] - a[1]) * written.lean,
           kind: KIND.groove,
+          lean: 0,
           tail: 0,
         });
         left -= to - along;
@@ -177,6 +211,7 @@ const pad = (bubble: Bubble, grown: number): Mark => {
     depth: grown === 1 ? 1 : 0,
     level: RAISED,
     kind: KIND.pad,
+    lean: bubble.lean,
     tail: bubble.tail,
   };
 };
@@ -192,6 +227,7 @@ function foot(at: readonly [number, number], size: number, side: number): Mark[]
       depth,
       level: 0,
       kind: KIND.dent,
+      lean: 0,
       tail: 0,
     });
   dent(0.02, -0.95, 0, -0.8, 0.3, 0.0062);
@@ -229,6 +265,18 @@ export function createTeller(thread: () => Thread, events: Events) {
 
   const passed = (at: number, dt: number) => time - dt < at && time >= at;
 
+  /** Runs on the messages being written. */
+  const follow = (dt: number, silent: boolean) => {
+    if (theirs && !theirs.run(dt, events.press)) theirs = undefined;
+    if (mine) {
+      if (!silent) events.scratch(1);
+      if (!mine.run(dt, events.press)) {
+        mine = undefined;
+        events.written();
+      }
+    }
+  };
+
   const tell = (dt: number, silent: boolean) => {
     const { theirs: asked, mine: said } = thread();
     for (const [bubble, at] of [
@@ -243,14 +291,7 @@ export function createTeller(thread: () => Thread, events: Events) {
     }
     if (passed(SCRIPT.theirs + SMOOTHING, dt)) theirs = pen(asked, 'theirs');
     if (passed(SCRIPT.mine + SMOOTHING, dt)) mine = pen(said, 'mine');
-    if (theirs && !theirs.run(dt, events.press)) theirs = undefined;
-    if (mine) {
-      if (!silent) events.scratch(1);
-      if (!mine.run(dt, events.press)) {
-        mine = undefined;
-        events.written();
-      }
-    }
+    follow(dt, silent);
     for (const [i, at] of SCRIPT.feet.entries()) {
       if (!passed(at, dt)) continue;
       const { middle, half } = asked;
@@ -278,6 +319,7 @@ export function createTeller(thread: () => Thread, events: Events) {
     /** Starts over on a smooth beach, with the first message written and the reply half done. */
     open() {
       restart();
+      idle = Infinity;
       events.day(true);
       const dt = 1 / 60;
       while (time < SCRIPT.opening) {
@@ -289,27 +331,29 @@ export function createTeller(thread: () => Thread, events: Events) {
     step(dt: number) {
       if (idle < PATIENCE) {
         // A sentence begun is finished, for the visitor to save
-        if (theirs || mine) tell(dt, false);
+        follow(dt, false);
+        const before = idle;
         idle += dt;
         visitorNext -= dt;
-        if (visitorNext <= 0) {
+        if (visitorNext <= 0 && idle < CLEARING) {
           events.wave(VISITOR.reaches[visitorWave++ % VISITOR.reaches.length]!);
           visitorNext = VISITOR.every;
         }
+        if (before < CLEARING && idle >= CLEARING) events.wave(SCRIPT.waves.at(-1)!.reach);
         if (idle >= PATIENCE) {
-          // One wave wipes the visitor's beach, then the story starts
-          events.wave(SCRIPT.waves.at(-1)!.reach);
           restart();
           events.day(false);
-          time = -4.5;
         }
         return;
       }
       time += dt;
       tell(dt, false);
-      for (const { at, reach } of SCRIPT.waves) if (passed(at, dt)) events.wave(reach);
-      if (passed(SCRIPT.crab, dt)) events.crab();
-      if (time >= SCRIPT.end) {
+      // Waves that run farther take longer to come and go
+      const pace = Math.sqrt(thread().farther);
+      const paced = (at: number) => SCRIPT.opening + (at - SCRIPT.opening) * pace;
+      for (const { at, reach } of SCRIPT.waves) if (passed(paced(at), dt)) events.wave(reach);
+      if (passed(paced(SCRIPT.crab), dt)) events.crab();
+      if (time >= paced(SCRIPT.end)) {
         restart();
         events.day(false);
       }
