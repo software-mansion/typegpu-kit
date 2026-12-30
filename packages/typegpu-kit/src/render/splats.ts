@@ -785,7 +785,7 @@ function buildCloud(
         d.vec4f(cam.up, 1),
         d.vec4f(cfg.position, cfg.size),
         cfg.rotation,
-        d.vec4f(cfg.opacity, cfg.intensity, cfg.splatScale, 1),
+        d.vec4f(cfg.opacity, cfg.intensity, cfg.splatScale, cfg.cutoff),
         d.vec4f(vi.viewport, 0, 0),
       ]);
       const moved = !std.allEq(now[i]!, seenMut.$[index]![i]!);
@@ -956,7 +956,7 @@ function buildCloud(
       const peak = std.min(effAlpha, 1);
       if (peak <= ALPHA_CUTOFF) return;
       const core = plateauCore(effAlpha);
-      const radius = profileRadius(peak, core, ALPHA_CUTOFF);
+      const radius = std.min(profileRadius(peak, core, ALPHA_CUTOFF), cfg.cutoff);
 
       const center = clip.xy / clip.w;
       const extent = (std.abs(el.major) * el.sig1 + std.abs(el.minor) * el.sig2) * radius;
@@ -1074,7 +1074,7 @@ function buildCloud(
         d.f32(0),
         false,
       );
-      const cut = profileRadius(peak, plateauCore(effAlpha), solid);
+      const cut = std.min(profileRadius(peak, plateauCore(effAlpha), solid), cfg.cutoff);
       const c = QUAD.$[vertexIndex]!;
       const pos =
         clip.xy / clip.w + el.major * (el.sig1 * cut * c.x) + el.minor * (el.sig2 * cut * c.y);

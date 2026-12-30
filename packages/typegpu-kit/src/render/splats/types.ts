@@ -78,6 +78,12 @@ export const Settings = /* @__PURE__ */ d.struct({
   solid: d.f32,
   /** Multiplier applied only to splat radii, for ellipsoid inspection. */
   splatScale: d.f32,
+  /**
+   * Largest half-width of a splat's quad, in standard deviations. Its profile ends at the default,
+   * `Math.sqrt(8)`. A lower one, such as `2`, leaves out the faintest edges, so less of the screen
+   * is drawn over.
+   */
+  cutoff: d.f32,
 });
 
 export type Settings = d.InferGPU<typeof Settings>;
@@ -91,6 +97,7 @@ export const defaults: d.Infer<typeof Settings> = /* @__PURE__ */ Object.freeze(
   intensity: 1,
   solid: 0.35,
   splatScale: 1,
+  cutoff: Math.sqrt(8),
 });
 
 /** Per-chunk LOD state passed to `stream`'s `edit(splat, chunk)` hook. */
@@ -492,7 +499,7 @@ export interface Group extends Disposable {
 
 /** Handle returned by `splats.create` and `splats.from`. */
 export interface Splats extends Group {
-  /** Cloud translation, scale, rotation, opacity, intensity, solid cutoff and splatScale. */
+  /** Cloud translation, scale, rotation, opacity, intensity, solid cutout, splatScale and cutoff. */
   readonly settings: TgpuUniform<typeof Settings>;
   /** Instance-bound `'use gpu'` readers for `picker`, `particles` and custom compute passes. */
   readonly gpu: SplatsGpu;
