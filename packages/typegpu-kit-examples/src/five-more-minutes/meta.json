@@ -1,0 +1,12 @@
+{
+  "title": "Five more minutes",
+  "category": "simulations",
+  "rarity": "epic",
+  "description": "An alarm clock app whose screen is a bed. To stop the alarm you have to pull the duvet off, and whoever is under it pulls back.",
+  "line": "Pull the duvet off to stop the alarm. The sleeper pulls back.",
+  "order": 126,
+  "hint": "drag the duvet off the sleeper · tap Snooze · tap Stop, if you can",
+  "poster": {
+    "seconds": 2
+  }
+}

@@ -30,6 +30,7 @@ import fallingSand from './falling-sand/meta.json';
 import fireworks from './fireworks/meta.json';
 import emberMirror from './ember-mirror/meta.json';
 import { ui as emberMirrorUi } from './ember-mirror/ui.ts';
+import fiveMoreMinutes from './five-more-minutes/meta.json';
 import flowField from './flow-field/meta.json';
 import forest from './forest/meta.json';
 import hexIsle from './hex-isle/meta.json';
@@ -206,6 +207,9 @@ const list: Example[] = [
   }),
   example('ember-mirror', emberMirror, () => import('./ember-mirror/scene.ts'), {
     ui: emberMirrorUi,
+  }),
+  example('five-more-minutes', fiveMoreMinutes, () => import('./five-more-minutes/scene.ts'), {
+    assets: () => import('./five-more-minutes/assets.ts'),
   }),
   example('flow-field', flowField, () => import('./flow-field/scene.ts')),
   example('forest', forest, () => import('./forest/scene.ts')),
