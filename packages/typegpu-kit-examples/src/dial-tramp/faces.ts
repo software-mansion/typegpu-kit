@@ -75,12 +75,22 @@ export function createFaces(root: TgpuRoot, state: State) {
     BODIES.map((body) => d.vec4f(body, 1)),
   );
 
-  /** The way a ball faces: towards the viewer and a little up, turned by its somersault. */
+  /** The way a ball faces: at the viewer, upright in the picture, turned by its somersault. */
   const frameOf = (ball: d.Infer<typeof Ball>) => {
     'use gpu';
     const way = eye.$.xyz - ball.position;
-    const level = std.normalize(d.vec3f(way.x, 0, way.z));
-    const lift = std.clamp(std.atan2(way.y, std.length(way.xz)) * 0.8, 0.1, 1.25);
+    // Seen from above, where the viewer stands says little, so the picture's own up decides
+    const back = d.vec2f(std.sin(eye.$.w), std.cos(eye.$.w)) * (std.max(way.y, 0) * 0.8);
+    const flat = std.normalize(way.xz + back);
+    const level = d.vec3f(flat.x, 0, flat.y);
+    // One that looks at the viewer turns its whole face up
+    const met =
+      std.smoothstep(2, 0.5, std.distance(ball.gaze, eye.$.xyz)) * std.step(1.3, ball.wide);
+    const lift = std.clamp(
+      std.atan2(way.y, std.length(way.xz)) * std.mix(0.8, 0.96, met),
+      0.1,
+      std.mix(1.25, 1.45, met),
+    );
     const right = std.normalize(std.cross(d.vec3f(0, 1, 0), level));
     const ahead = level * std.cos(lift) + d.vec3f(0, std.sin(lift), 0);
     let angle = d.f32(0);
@@ -152,11 +162,14 @@ export function createFaces(root: TgpuRoot, state: State) {
         // Never while the eyes are wide open
         const blink = std.smoothstep(0.03, 0, std.abs(beat - 0.5)) * std.step(ball.wide, 1.2);
         const lid = std.mix(std.mix(0.9, 1.5, std.saturate((ball.wide - 1) * 3)), -1.1, blink);
-        const covered = std.smoothstep(lid - soft, lid + soft, hit.normal.y + hit.normal.z * 0.12);
+        const level = hit.normal.y + hit.normal.z * 0.12;
+        const covered = std.smoothstep(lid - soft, lid + soft, level);
+        // Shut, the lids meet in a dark line
+        const lash = std.smoothstep(0.07 + soft, 0.07, std.abs(level + 0.3)) * blink;
         const inner = std.mix(d.vec3f(0.95), d.vec3f(0.012, 0.012, 0.02), pupil);
         // The seam where the eyeball leaves the ball is soft and a little dark
         const seam = std.smoothstep(0, blur * 1.5 + 0.01, hit.far - 1);
-        colour = std.mix(body * 0.8, std.mix(inner, body * 0.92, covered), seam);
+        colour = std.mix(body * 0.8, std.mix(inner, body * (0.92 - lash * 0.72), covered), seam);
         rough = std.mix(0.05, 0.16, covered);
         open = std.smoothstep(0, 0.2, hit.far - 1) * 0.4 + 0.6;
       }
@@ -176,7 +189,7 @@ export function createFaces(root: TgpuRoot, state: State) {
 
   return {
     drawing,
-    /** Seconds for the blinks, and where the viewer's eye is. */
+    /** Seconds for the blinks, and where the viewer's eye is, with its yaw. */
     now,
     eye,
   };

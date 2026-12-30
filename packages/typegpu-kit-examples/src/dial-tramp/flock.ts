@@ -81,6 +81,9 @@ export function createFlock(root: TgpuRoot, state: State) {
       orders[ball]!.live = 0;
       changed = true;
     },
+    clear() {
+      for (let ball = 0; ball < BALLS; ball++) flock.remove(ball);
+    },
     /** Holds `ball` at a point as a finger does, or lets it go. */
     hold(ball: number, point?: Point) {
       orders[ball]!.hold = point ? d.vec4f(...point, 1) : ZERO;
@@ -103,7 +106,7 @@ export function createFlock(root: TgpuRoot, state: State) {
     landings(each: (landing: Landing) => void) {
       const seen = report.take();
       seen?.forEach((ball, i) => {
-        if (ball.stamp !== orders[i]!.stamp) return;
+        if (ball.stamp !== orders[i]!.stamp || !orders[i]!.live) return;
         // More than one landing between two reports counts as the last
         if (ball.landings > heard[i]!) {
           each({ ball: i, key: ball.key, count: ball.landings, speed: ball.impact });

@@ -75,7 +75,10 @@ export function createBalls(root: TgpuRoot, state: State) {
       return;
     }
     if (go === GO.away) {
-      ball.$.velocity = d.vec3f(ball.$.velocity.x * 0.2, 33, ball.$.velocity.z * 0.2 + 1);
+      // Past the viewer's ears, every ball a little to its own side
+      const aside = ball.$.position.xz * 1.5;
+      const way = world.$.viewer.xyz + d.vec3f(aside.x, 0, aside.y) - ball.$.position;
+      ball.$.velocity = std.normalize(way) * 33;
       ball.$.flip = d.vec4f(-1, 0, 0, 0.8);
       ball.$.goal = GONE;
       ball.$.due = 0;
@@ -88,6 +91,10 @@ export function createBalls(root: TgpuRoot, state: State) {
       const seconds = std.max((order.z - d.f32(ticks.$)) * STEP, SHORTEST);
       ball.$.goal = key;
       send(ball, at.xyz + d.vec3f(0, ball.$.radius, 0), seconds);
+      // With its eyes on somebody it keeps its face to them
+      if (orders.$[index].gaze.w > 0.5) {
+        ball.$.flip = d.vec4f(1, 0, 0, 0);
+      }
       return;
     }
 
@@ -205,7 +212,7 @@ export function createBalls(root: TgpuRoot, state: State) {
         ball.gaze = order.position + d.vec3f(0, 0, 20);
       }
       ball.radius = RADIUS;
-      if (order.live < 0.5 || (ball.goal === GONE && ball.position.y > 30)) {
+      if (order.live < 0.5 || (ball.goal === GONE && ball.position.y > world.$.viewer.y + 1.5)) {
         ball.size = 0;
         ball.position = d.vec3f(NOWHERE);
         ball.velocity = d.vec3f();
@@ -246,7 +253,8 @@ export function createBalls(root: TgpuRoot, state: State) {
       ball.air += STEP;
       if (pushed > 1e-4) {
         const falling = -ball.velocity.y;
-        if (ball.riding === 0 && ball.air > FLIGHT) {
+        // A fabric may still push a ball it has just thrown, which is no landing
+        if (ball.riding === 0 && ball.air > FLIGHT && falling > -1) {
           ball.landings += 1;
           ball.riding = 1;
           ball.key = nearest(ball.position.xz, -1);
@@ -278,6 +286,7 @@ export function createBalls(root: TgpuRoot, state: State) {
 
       for (let j = 0; j < i; j++) {
         const other = Ball(balls.$[j]);
+        if (ball.goal === GONE || other.goal === GONE) continue;
         const from = ball.position - other.position;
         const deep = ball.radius * ball.size + other.radius * other.size - std.length(from);
         if (deep > 0 && other.size > 0.2) {
@@ -307,7 +316,8 @@ export function createBalls(root: TgpuRoot, state: State) {
       } else if (ball.goal >= 0 && ball.riding === 0) {
         look = d.vec3f(places.$[ball.goal].at.xyz);
       }
-      ball.gaze += (look - ball.gaze) * (1 - std.exp(-STEP * 14));
+      const quick = std.select(d.f32(14), 45, order.gaze.w > 0.5);
+      ball.gaze += (look - ball.gaze) * (1 - std.exp(-STEP * quick));
       const flown = std.select(d.f32(0), 0.5, ball.riding === 0 && order.gaze.w > 0.5);
       const wide = 1 + std.max(std.saturate(-ball.position.y - 0.1) * 0.55, flown);
       ball.wide += (wide - ball.wide) * (1 - std.exp(-STEP * 18));

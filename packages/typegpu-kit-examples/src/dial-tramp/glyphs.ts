@@ -102,21 +102,32 @@ const widthOf = (name: string) => {
 
 function measure(): Uint8Array {
   const width = CELL * COLUMNS;
-  const texels = new Uint8Array(width * CELL * ROWS);
+  const texels = new Uint8Array(width * CELL * ROWS).fill(255);
+  const scale = CELL / SPAN;
   NAMES.forEach((name, slot) => {
     const [low, high] = widthOf(name);
-    for (let v = 0; v < CELL; v++) {
-      for (let u = 0; u < CELL; u++) {
-        const x = ((u + 0.5) / CELL - 0.5) * SPAN + (low + high) / 2;
-        const y = ((v + 0.5) / CELL - 0.5) * SPAN + 0.5;
-        let least = REACH;
-        for (const [points, extra = 0] of STROKES[name]!) {
-          for (let i = 1; i < points.length; i++) {
-            least = Math.min(least, toSegment(x, y, points[i - 1]!, points[i]!) - extra);
+    const middle = (low + high) / 2;
+    const corner = Math.floor(slot / COLUMNS) * CELL * width + (slot % COLUMNS) * CELL;
+    /** The texel column or row at a distance from the cell's middle. */
+    const texel = (away: number) =>
+      Math.min(Math.max(Math.round(away * scale + CELL / 2), 0), CELL);
+    for (const [points, extra = 0] of STROKES[name]!) {
+      const reach = REACH + extra;
+      for (let i = 1; i < points.length; i++) {
+        const a = points[i - 1]!;
+        const b = points[i]!;
+        // Only texels a segment can be nearest to are measured from it
+        const right = texel(Math.max(a[0], b[0]) + reach - middle);
+        const bottom = texel(Math.max(a[1], b[1]) + reach - 0.5);
+        for (let v = texel(Math.min(a[1], b[1]) - reach - 0.5); v < bottom; v++) {
+          for (let u = texel(Math.min(a[0], b[0]) - reach - middle); u < right; u++) {
+            const x = (u + 0.5 - CELL / 2) / scale + middle;
+            const y = (v + 0.5 - CELL / 2) / scale + 0.5;
+            const away = Math.min(Math.max(toSegment(x, y, a, b) - extra, -0.1), REACH);
+            const at = corner + v * width + u;
+            texels[at] = Math.min(texels[at]!, Math.round((away + 0.1) * (255 / (REACH + 0.1))));
           }
         }
-        const at = (Math.floor(slot / COLUMNS) * CELL + v) * width + (slot % COLUMNS) * CELL + u;
-        texels[at] = Math.round((Math.max(least, -0.1) + 0.1) * (255 / (REACH + 0.1)));
       }
     }
   });

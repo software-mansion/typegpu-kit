@@ -2,6 +2,7 @@ import { cameras, clock, type Frame, type Scope, type Surface } from '@typegpu/k
 import { d } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
+import { createAim } from './aim.ts';
 import { createAudio } from './audio.ts';
 import { createBalls } from './balls.ts';
 import { createCloth } from './cloth.ts';
@@ -13,7 +14,8 @@ import { createFlock } from './flock.ts';
 import { createGlyphs } from './glyphs.ts';
 import { CALL, keyAt, KEYS, TALL, WIDE, type Layout } from './layout.ts';
 import { createPlay } from './play.ts';
-import { createShow, type Shot } from './show.ts';
+import type { Shot } from './shots.ts';
+import { createShow } from './show.ts';
 import { createSprings } from './springs.ts';
 import { createStage, FOV } from './stage.ts';
 import { createState, STEP } from './state.ts';
@@ -28,7 +30,7 @@ const MOON = 0.22;
 /** World units the whole toy needs across and up the picture, and how the camera looks at it. */
 const FRAMING = {
   wide: { across: 15.4, up: 13.8, pitch: 0.9, yaw: 0, ahead: -1.4 },
-  tall: { across: 9.2, up: 16.6, pitch: 1.0, yaw: 0, ahead: -0.55 },
+  tall: { across: 9.5, up: 17.4, pitch: 1.0, yaw: 0, ahead: -0.65 },
 } as const;
 
 const layoutFor = ({ width, height }: { width: number; height: number }) =>
@@ -44,13 +46,14 @@ export async function createScene(root: Scope, surface: Surface) {
   const toy = createToy(root, state);
   const faces = createFaces(root, state);
   const display = createDisplay(root);
+  const aiming = createAim(root);
   stage.add(
     toy.renderer,
     createFabric(root, { cloth, state, glyphs }),
     createSprings(root, { cloth, state }),
     faces.drawing,
   );
-  stage.addFlat(display.drawing);
+  stage.addFlat(display.drawing, aiming.drawing);
   stage.addTable();
   // Laid out before compiling, which then knows every mesh
   toy.arrange(layoutFor(surface));
@@ -136,6 +139,7 @@ export async function createScene(root: Scope, surface: Surface) {
     display.arrange(next);
     balls.deck.write(d.vec4f(next.deck.x, next.deck.z, next.deck.w, next.deck.d));
     playing = false;
+    play.stop();
     show.begin(next, ticks + WARM_UP, false);
     sim.reset();
     aimed = undefined;
@@ -159,7 +163,7 @@ export async function createScene(root: Scope, surface: Surface) {
     if (!layout || !onKeys(x, y) || keyAt(layout, spot[0], spot[2]) < 0) return;
     if (!playing) {
       playing = true;
-      show.stop();
+      flock.clear();
       dial.clear();
     }
     play.press(layout, spot[0], spot[2], ticks);
@@ -220,12 +224,12 @@ export async function createScene(root: Scope, surface: Surface) {
       });
       const gravity = 38 * values.gravity * (play.moon ? MOON : 1);
       flock.gravity = gravity;
-      dial.muted = !playing && !audio.awake && values.sound;
+      dial.muted = !playing && audio.waiting && values.sound;
       dial.update(dt);
       if (playing) {
         play.update(dt, now, ticks);
         if (play.quiet > PATIENCE && !dial.calling) {
-          play.stop(now, ticks);
+          play.stop();
           dial.clear();
           playing = false;
           orbited = false;
@@ -235,6 +239,7 @@ export async function createScene(root: Scope, surface: Surface) {
       } else {
         show.update(ticks, now, seat);
       }
+      aiming.show(playing ? play.aimed(now) : undefined, dt, time, gravity);
       throwing(now);
 
       // The show's camera is exact, but glides in from wherever a player left it
@@ -263,11 +268,12 @@ export async function createScene(root: Scope, surface: Surface) {
       ticks += steps;
 
       faces.now.write(time);
-      faces.eye.write(d.vec4f(...seat, 1));
-      const target = (!playing && !orbited && aimed?.focus) || view.pose.target;
+      const { target: middle } = view.pose;
+      faces.eye.write(d.vec4f(...seat, Math.atan2(seat[0] - middle[0], seat[2] - middle[2])));
+      const target = (!playing && !orbited && aimed?.focus) || middle;
       const away = Math.hypot(seat[0] - target[0], seat[1] - target[1], seat[2] - target[2]);
       // Close by, a shallow focus; with the whole toy in view, all of it sharp
-      stage.focus(away, Math.min((7 / away) ** 2, 1));
+      stage.focus(away, Math.min((7 / away) ** 2, away / 6, 1));
       display.show(dial.bits, dial.flash);
 
       const pass = frame.encoder.beginComputePass();

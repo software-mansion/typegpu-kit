@@ -11,11 +11,11 @@ const CALLERS: readonly { who: Caller; name: string; first: string; shout: strin
   { who: 'alien', name: 'NOT EARTH', first: 'ZORP', shout: 'ZORP!' },
 ];
 /** The number worth dialling. */
-const MUM = { who: 'heart', name: 'MUM', first: 'HI!', shout: 'LOVE!' } as const;
+const MUM = { who: 'heart', name: 'MUM', first: 'HI!', shout: 'LUV U' } as const;
 export const RIGHT = '5550199';
 
 /** Seconds into a call: when it is picked up, when the caller gets loud, and when it ends. */
-export const CALLING = { answer: 1.2, loud: 2.15, end: 5.2, clear: 6, rings: [0.12, 0.62] };
+export const CALLING = { answer: 1.15, loud: 1.95, end: 5.7, clear: 6.5, rings: [0.12, 0.62] };
 /** Digits the display has room for. */
 const ROOM = 7;
 
@@ -143,7 +143,7 @@ export function createDial(sounds: Sounds) {
     type,
     /** Everything lands at once: chord number `step`, with every key and the display lit. */
     burst(step: number) {
-      lit.fill(1.7);
+      lit.fill(1.5);
       flash = 1;
       sounds.chord(step);
     },

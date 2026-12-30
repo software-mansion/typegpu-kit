@@ -24,7 +24,7 @@ function ring(radius: number): meshPool.ModelData {
   const tube = tubeOf(radius);
   const foot = HEIGHT.deck;
   const profile: Step[] = [
-    ...round(middle + tube + 0.1, foot + 0.1, 0.1, 270, 180, 5),
+    ...round(middle + tube + 0.03, foot + 0.03, 0.03, 270, 180, 4),
     ...round(middle, 0, tube, -20, 200, 18),
     [middle - tube * 0.8, foot],
   ];

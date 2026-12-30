@@ -1,0 +1,82 @@
+// The dots a pulled ball would fly along, from the key it is held in to the key it is aimed at
+
+import { cameras, passes } from '@typegpu/kit';
+import { d, std, type TgpuRoot } from 'typegpu';
+import type { Point } from './flock.ts';
+import { PAINT } from './palette.ts';
+
+const DOTS = 10;
+const RADIUS = 0.17;
+
+const Arc = d.struct({
+  start: d.vec3f,
+  /** How high the flight rises over its ends. */
+  rise: d.f32,
+  end: d.vec3f,
+  /** The dots' size, 0 to hide them. */
+  size: d.f32,
+  /** How far the dots have crept along, in dots. */
+  crept: d.f32,
+});
+
+const Vertex = d.struct({ position: d.vec4f, corner: d.vec2f });
+
+export interface Flight {
+  readonly from: Point;
+  readonly to: Point;
+  readonly seconds: number;
+}
+
+export function createAim(root: TgpuRoot) {
+  const arc = root.createUniform(Arc);
+  let size = 0;
+  let last: Flight | undefined;
+
+  const drawing = passes.drawing({
+    label: 'aim',
+    Vertex,
+    at: (vertexIndex, instanceIndex) => {
+      'use gpu';
+      const corner = d.vec2f(
+        std.select(-1, 1, vertexIndex === 1 || vertexIndex === 2 || vertexIndex === 4),
+        std.select(-1, 1, vertexIndex === 2 || vertexIndex === 4 || vertexIndex === 5),
+      );
+      const t = (d.f32(instanceIndex) + std.fract(arc.$.crept)) / DOTS;
+      const spot =
+        std.mix(arc.$.start, arc.$.end, t) + d.vec3f(0, arc.$.rise * 4 * t * (1 - t) + 0.12, 0);
+      const ahead = std.normalize(cameras.current.$.position - spot);
+      const right = std.normalize(std.cross(d.vec3f(0, 1, 0), ahead));
+      const up = std.cross(ahead, right);
+      // The dots grow out of one key and shrink into the other
+      const shown = arc.$.size * std.smoothstep(0, 0.12, t) * std.smoothstep(1, 0.88, t);
+      const world = spot + (right * corner.x + up * corner.y) * (RADIUS * shown);
+      return Vertex({ position: cameras.toClip(world), corner });
+    },
+    pixelOf: ({ corner }) => {
+      'use gpu';
+      const far = std.length(corner);
+      if (far > 1) std.discard();
+      return d.vec4f(std.mix(PAINT.ink, PAINT.deck * 0.5, std.smoothstep(0.66, 0.74, far)), 1);
+    },
+    draw(pass) {
+      if (size > 0.01) pass.draw(6, DOTS);
+    },
+  });
+
+  return {
+    drawing,
+    /** Shows the way of `flight`, or fades the last one out. */
+    show(flight: Flight | undefined, dt: number, time: number, gravity: number) {
+      last = flight ?? last;
+      size += ((flight ? 1 : 0) - size) * (1 - Math.exp(-dt * 18));
+      if (!last || size < 0.01) return;
+      arc.write({
+        start: d.vec3f(...last.from),
+        rise: (gravity * last.seconds ** 2) / 8,
+        end: d.vec3f(...last.to),
+        size,
+        crept: time * 5,
+      });
+    },
+  };
+}

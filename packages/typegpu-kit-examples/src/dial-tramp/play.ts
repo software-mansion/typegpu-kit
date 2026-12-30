@@ -1,6 +1,6 @@
 // What a finger does: it pushes a ball into a key, pulls the fabric back like a sling and lets go
 
-import type { Dial } from './dial.ts';
+import { CALLING, type Dial } from './dial.ts';
 import { ticksIn, type Flock, type Landing, type Point } from './flock.ts';
 import { HASH, keyAt, STAR, type Layout } from './layout.ts';
 import { BALLS } from './state.ts';
@@ -32,7 +32,9 @@ const keyOf = (layout: Layout, x: number, z: number) =>
 
 export function createPlay(flock: Flock, dial: Dial) {
   /** The ball under the finger, its key, and where the finger is on the plane of the keys. */
-  let held: { ball: number; key: number; x: number; z: number; since: number } | undefined;
+  let held:
+    | { ball: number; key: number; from: Point; x: number; z: number; since: number }
+    | undefined;
   let releasing = false;
   let moon = 0;
   /** Seconds since anything was touched. */
@@ -54,10 +56,11 @@ export function createPlay(flock: Flock, dial: Dial) {
 
   /** Where the finger's pull holds the ball, and the key it is aimed at, or -1 for none. */
   const aimOf = (layout: Layout) => {
-    const { key, x, z } = held!;
+    const { key, from, x, z } = held!;
     const { x: kx, z: kz, radius } = layout.keys[key]!;
-    const dx = x - kx;
-    const dz = z - kz;
+    // The pull counts from where the finger came down, so a tap beside the middle aims nowhere
+    const dx = x - from[0];
+    const dz = z - from[2];
     const away = Math.hypot(dx, dz);
     const share = Math.min(away / radius, 1.6) / 1.6;
     const off = Math.min(away, PULL.most * radius) / Math.max(away, 1e-4);
@@ -68,15 +71,15 @@ export function createPlay(flock: Flock, dial: Dial) {
       goal = keyOf(layout, kx - dx * REACH, kz - dz * REACH);
       if (goal === key) goal = -1;
     }
-    return { at, goal, share };
+    return { at, goal, share, seconds: 0.5 + share * 0.24 };
   };
 
   const release = (layout: Layout, tick: number) => {
     if (!held) return;
-    const { goal, share } = aimOf(layout);
+    const { goal, seconds } = aimOf(layout);
     const landings = flock.at(held.ball)?.landings ?? 0;
     if (goal >= 0) {
-      flock.order(held.ball, landings, 'key', goal, tick + ticksIn(0.72 + share * 0.4));
+      flock.order(held.ball, landings, 'key', goal, tick + ticksIn(seconds));
     } else if (held.since > LONG) {
       flock.order(held.ball, landings, 'free');
     } else {
@@ -110,7 +113,7 @@ export function createPlay(flock: Flock, dial: Dial) {
       if (!flock.at(ball)?.riding || flock.at(ball)?.key !== key) {
         flock.place(ball, [kx, 0.5, kz]);
       }
-      held = { ball, key, x, z, since: 0 };
+      held = { ball, key, from: [x, 0, z], x, z, since: 0 };
       releasing = false;
       dial.press(key);
     },
@@ -123,10 +126,20 @@ export function createPlay(flock: Flock, dial: Dial) {
     end() {
       releasing = true;
     },
-    stop(layout: Layout, tick: number) {
-      release(layout, tick);
+    /** Lets go of everything and puts every ball away. */
+    stop() {
+      held = undefined;
       moon = 0;
-      for (let ball = 0; ball < BALLS; ball++) flock.remove(ball);
+      flock.clear();
+    },
+
+    /** Where a pulled ball would fly: from, to and the seconds it takes. */
+    aimed(layout: Layout) {
+      if (!held) return undefined;
+      const { goal, seconds } = aimOf(layout);
+      const to = layout.keys[goal];
+      const own = layout.keys[held.key]!;
+      return to && { from: [own.x, 0, own.z] as Point, to: [to.x, 0, to.z] as Point, seconds };
     },
 
     /** What a landing starts, beyond the digit it types. */
@@ -156,7 +169,7 @@ export function createPlay(flock: Flock, dial: Dial) {
       const { at, goal } = aimOf(layout);
       flock.hold(held.ball, at);
       if (goal >= 0) {
-        dial.light(goal, 0.8);
+        dial.light(goal, 2);
         const { x, z } = layout.keys[goal]!;
         flock.gaze(held.ball, [x, 0.4, z]);
       } else {
@@ -167,7 +180,7 @@ export function createPlay(flock: Flock, dial: Dial) {
     /** Every key throws at once, as when somebody answers. */
     get throwing() {
       const { call } = dial;
-      return call !== undefined && call > 2.15 && call < 2.25;
+      return call !== undefined && call > CALLING.loud && call < CALLING.loud + 0.1;
     },
   };
 }

@@ -19,17 +19,17 @@ export const PAINT = {
   pixel: paint('#1c2b0f'),
 };
 
-/** The balls: the one that dials, then the crowd. */
+/** The balls: the yellow one that dials, then the crowd. */
 export const BODIES: readonly d.v3f[] = [
+  '#ffcf33',
   '#fff6ec',
-  '#ffd23f',
   '#36c5f0',
   '#ff7ab6',
   '#7bdc65',
   '#ff9436',
   '#b28dff',
+  '#ffcf33',
   '#fff6ec',
-  '#ffd23f',
   '#36c5f0',
   '#ff7ab6',
   '#7bdc65',

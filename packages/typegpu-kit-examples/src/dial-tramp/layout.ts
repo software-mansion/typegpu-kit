@@ -42,7 +42,7 @@ const CELLS: readonly (readonly [column: number, row: number])[] = [
 ];
 
 /** The ring's middle and the thickness of its tube, in radii of its fabric. */
-export const RING = { middle: 1.17, tube: 0.1 };
+export const RING = { middle: 1.15, tube: 0.1 };
 /** Heights in world units, with the resting fabric at 0. */
 export const HEIGHT = { deck: -0.42, floor: -1.35, table: -2.3 };
 
@@ -75,15 +75,15 @@ const grid = (columns: readonly number[], rows: readonly number[], call: Key): r
 
 export const WIDE: Layout = {
   name: 'wide',
-  keys: grid([-5.15, -2.6, -0.05], [-3.45, -0.95, 1.55, 4.05], { x: 4.2, z: 1.75, radius: 2.3 }),
-  deck: { x: 0.18, z: 0.2, w: 14.2, d: 10.7 },
+  keys: grid([-5.25, -2.65, -0.05], [-3.55, -0.97, 1.61, 4.19], { x: 4.2, z: 1.75, radius: 2.3 }),
+  deck: { x: 0.12, z: 0.27, w: 14.3, d: 10.9 },
   display: { x: 0.18, y: 1.62, z: -5.4, pixel: 0.11, lean: 0.42 },
 };
 
 export const TALL: Layout = {
   name: 'tall',
-  keys: grid([-2.55, 0, 2.55], [-5, -2.5, 0, 2.5], { x: 0, z: 6.15, radius: 1.95 }),
-  deck: { x: 0, z: 0.9, w: 8.3, d: 14.6 },
+  keys: grid([-2.6, 0, 2.6], [-5.1, -2.52, 0.06, 2.64], { x: 0, z: 6.45, radius: 1.95 }),
+  deck: { x: 0, z: 1.3, w: 8.4, d: 15.6 },
   display: { x: 0, y: 1.1, z: -6.95, pixel: 0.072, lean: 0.42 },
 };
 

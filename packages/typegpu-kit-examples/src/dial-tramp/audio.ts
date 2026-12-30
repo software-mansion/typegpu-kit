@@ -34,7 +34,7 @@ export function createAudio(): Sounds & {
   enabled: boolean;
   wake(): void;
   destroy(): void;
-  readonly awake: boolean;
+  readonly waiting: boolean;
 } {
   let context: AudioContext | undefined;
   let out: AudioNode | undefined;
@@ -125,8 +125,9 @@ export function createAudio(): Sounds & {
   const audio = {
     enabled: true,
     wake,
-    get awake() {
-      return context !== undefined;
+    /** Whether there is sound to be had, once somebody touches the page. */
+    get waiting() {
+      return typeof AudioContext !== 'undefined' && context?.state !== 'running';
     },
     key(key: number, strength: number) {
       if (!context) return;
