@@ -24,6 +24,8 @@ import { ui as turntableUi } from './turntable/ui.ts';
 import plume from './plume/meta.json';
 import { ui as plumeUi } from './plume/ui.ts';
 import benthos from './benthos/meta.json';
+import donutShop from './donut-shop/meta.json';
+import { ui as donutShopUi } from './donut-shop/ui.ts';
 import dominoes from './dominoes/meta.json';
 import { ui as dominoesUi } from './dominoes/ui.ts';
 import fallingSand from './falling-sand/meta.json';
@@ -199,6 +201,10 @@ const list: Example[] = [
   example('benthos', benthos, () => import('./benthos/scene.ts')),
   example('dominoes', dominoes, () => import('./dominoes/scene.ts'), {
     ui: dominoesUi,
+  }),
+  example('donut-shop', donutShop, () => import('./donut-shop/scene.ts'), {
+    assets: () => import('./donut-shop/assets.ts'),
+    ui: donutShopUi,
   }),
   example('falling-sand', fallingSand, () => import('./falling-sand/scene.ts')),
   example('fireworks', fireworks, () => import('./fireworks/scene.ts'), {

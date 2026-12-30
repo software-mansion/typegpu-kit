@@ -1,0 +1,332 @@
+// The fit: reads the 32 samples behind every cell and finds the character shaped like them, the ink
+// to print it in and the paper to print it on
+
+import { bindings, type Target } from '@typegpu/kit';
+import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+import { cast, GLYPHS, glyphOf, REGIONS, regionWeight, WEIGHTS } from './strokes.ts';
+
+/** Samples of the scene behind one cell, across and down. */
+export const SAMPLES = { across: 4, down: 8 };
+const COUNT = SAMPLES.across * SAMPLES.down;
+/** The most cells a screen is cut into. */
+export const CAPACITY = 1 << 16;
+
+/** The characters the old donut was shaded with, darkest first. */
+const RAMP = [...'.,-~:;=!*#$@'].map(glyphOf);
+/** Lines of the terminal and characters in a line. */
+export const TERMINAL = { lines: 3, length: 44, left: 3, top: 1 };
+
+/** How the page looks on one side of the iris. */
+export const Look = d.struct({ page: d.vec3f, classic: d.f32 });
+
+/** The grid, the iris between two looks and how characters are fitted. */
+export const Print = d.struct({
+  /** A cell's size in pixels. */
+  cell: d.vec2f,
+  grid: d.vec2u,
+  /** The iris, in pixels. */
+  centre: d.vec2f,
+  radius: d.f32,
+  /** 1 to match shapes, 0 to match brightness alone. */
+  shape: d.f32,
+  inside: Look,
+  outside: Look,
+  /** Raises the contrast between the two sides of an edge. */
+  crisp: d.f32,
+});
+
+/** A printed cell: its glyph and stroke radius, and packed ink and paper with their opacity. */
+export const Cell = d.struct({ glyph: d.u32, weight: d.f32, ink: d.u32, paper: d.u32 });
+
+type Row = d.v4f;
+/** A value per region, a row of the cell in each vector. */
+const Shape = d.struct({ a: d.vec4f, b: d.vec4f, c: d.vec4f });
+
+/** Regions' shares of each sample, twelve to a sample. */
+const shares = () => {
+  const table = Array.from({ length: REGIONS.count }, (_, k) => {
+    const row = Array.from({ length: COUNT }, (__, i) =>
+      regionWeight(
+        k,
+        ((i % SAMPLES.across) + 0.5) / SAMPLES.across,
+        (Math.floor(i / SAMPLES.across) + 0.5) / SAMPLES.down,
+      ),
+    );
+    const sum = row.reduce((a, b) => a + b);
+    return row.map((one) => one / sum);
+  });
+  const of = (i: number, from: number): Row =>
+    d.vec4f(table[from]![i]!, table[from + 1]![i]!, table[from + 2]![i]!, table[from + 3]![i]!);
+  return Array.from({ length: COUNT }, (_, i) => Shape({ a: of(i, 0), b: of(i, 4), c: of(i, 8) }));
+};
+const SHARES = tgpu.const(d.arrayOf(Shape, COUNT), shares());
+const RAMPS = tgpu.const(d.arrayOf(d.u32, RAMP.length), RAMP);
+
+export function createFit(
+  root: TgpuRoot,
+  source: Target<{ format: 'rgba16float'; sampled: true }>,
+) {
+  const { atlas, coverage } = cast();
+  const shapes = root.createReadonly(d.arrayOf(Shape, WEIGHTS.length * GLYPHS));
+  shapes.buffer.write(coverage.buffer);
+  const print = root.createUniform(Print);
+  const cells = root.createMutable(d.arrayOf(Cell, CAPACITY));
+  const terminal = root.createReadonly(d.arrayOf(d.u32, TERMINAL.lines * TERMINAL.length));
+  const shared = bindings.share(root, [source]);
+
+  const samples = tgpu.privateVar(d.arrayOf(d.vec4f, COUNT));
+
+  /** The look a point of the screen has, in pixels. */
+  const lookAt = (point: d.v2f) => {
+    'use gpu';
+    if (std.distance(point, print.$.centre) < print.$.radius) return Look(print.$.inside);
+    return Look(print.$.outside);
+  };
+
+  /** The glyph whose coverage is nearest `wanted`. The one printed last frame has a small lead. */
+  const nearest = (wanted: d.InferGPU<typeof Shape>, weight: number, last: number) => {
+    'use gpu';
+    let best = d.u32(0);
+    let error = d.f32(1e9);
+    for (let glyph = d.u32(0); glyph < GLYPHS; glyph++) {
+      const shape = shapes.$[weight * GLYPHS + glyph];
+      const a = shape.a - wanted.a;
+      const b = shape.b - wanted.b;
+      const c = shape.c - wanted.c;
+      const off =
+        std.dot(a, a) + std.dot(b, b) + std.dot(c, c) - std.select(0, 0.07, glyph === last);
+      if (off < error) {
+        error = off;
+        best = glyph;
+      }
+    }
+    return d.vec2f(d.f32(best), error);
+  };
+
+  const kernel = tgpu.computeFn({
+    workgroupSize: [8, 8],
+    in: { gid: d.builtin.globalInvocationId },
+  })(({ gid }) => {
+    'use gpu';
+    const grid = print.$.grid;
+    if (gid.x >= grid.x || gid.y >= grid.y) return;
+    const index = gid.y * grid.x + gid.x;
+    if (index >= CAPACITY) return;
+    const from = gid.xy * d.vec2u(SAMPLES.across, SAMPLES.down);
+    const look = lookAt((d.vec2f(gid.xy) + 0.5) * print.$.cell);
+    const last = cells.$[index].glyph;
+
+    // What is there: solid samples hold 1 plus how lit they are in w, shadows on the page below 1
+    let solid = d.f32(0);
+    let light = d.f32(0);
+    let shade = d.f32(0);
+    let mean = d.vec3f();
+    for (let i = d.u32(0); i < COUNT; i++) {
+      const at = from + d.vec2u(i % SAMPLES.across, std.intdiv(i, SAMPLES.across));
+      const sample = std.textureLoad(source.$, at, 0);
+      samples.$[i] = d.vec4f(sample);
+      if (sample.w >= 1) {
+        solid += 1;
+        light += sample.w - 1;
+        mean += sample.xyz;
+      } else {
+        shade += sample.w;
+      }
+    }
+
+    if (look.classic > 0.5) {
+      let glyph = d.u32(0);
+      const line = gid.y - TERMINAL.top;
+      const column = gid.x - TERMINAL.left;
+      if (solid > COUNT / 3) {
+        const level = std.saturate(light / solid) * (RAMP.length - 0.01);
+        glyph = RAMPS.$[d.u32(level)];
+      } else if (line < TERMINAL.lines && column < TERMINAL.length) {
+        glyph = terminal.$[line * TERMINAL.length + column];
+      }
+      const grey = std.pack4x8unorm(d.vec4f(0.8, 0.81, 0.8, 1));
+      cells.$[index] = Cell({ glyph, weight: WEIGHTS[0], ink: grey, paper: 0 });
+      return;
+    }
+
+    if (solid < 1) {
+      // A shadow on the page is a tone, thinner towards its edge
+      const tone = shade / COUNT;
+      const ink = look.page * look.page * 0.86;
+      let glyph = d.u32(0);
+      if (tone > 0.06) {
+        glyph = RAMPS.$[d.u32(std.saturate(tone) * (RAMP.length - 0.01))];
+      }
+      cells.$[index] = Cell({
+        glyph,
+        weight: WEIGHTS[0] + 0.25 * tone,
+        ink: std.pack4x8unorm(d.vec4f(ink, 1)),
+        paper: 0,
+      });
+      return;
+    }
+
+    mean /= solid;
+    const tone = light / solid;
+    let ink = d.vec4f(mean, 1);
+    let paper = d.vec4f(mean, 0);
+    /** How sharp the edge in the cell is, against a cell of one colour. */
+    let edge = d.f32(1);
+    /** Where each side of the edge lies: a point, and the way across to the other. */
+    let origin = d.vec3f();
+    let across = d.vec3f();
+    const silhouette = solid < COUNT - 1;
+
+    if (!silhouette) {
+      // The two colours furthest apart, then the middle of the samples nearer to each
+      let far = d.f32(-1);
+      let one = d.vec3f();
+      for (let i = d.u32(0); i < COUNT; i++) {
+        const away = std.distance(samples.$[i].xyz, mean);
+        if (away > far) {
+          far = away;
+          one = d.vec3f(samples.$[i].xyz);
+        }
+      }
+      far = -1;
+      let other = d.vec3f();
+      for (let i = d.u32(0); i < COUNT; i++) {
+        const away = std.distance(samples.$[i].xyz, one);
+        if (away > far) {
+          far = away;
+          other = d.vec3f(samples.$[i].xyz);
+        }
+      }
+      let sumOne = d.vec4f();
+      let sumOther = d.vec4f();
+      for (let i = d.u32(0); i < COUNT; i++) {
+        const color = samples.$[i].xyz;
+        if (std.distance(color, one) < std.distance(color, other)) {
+          sumOne += d.vec4f(color, 1);
+        } else {
+          sumOther += d.vec4f(color, 1);
+        }
+      }
+      if (sumOne.w > 0 && sumOther.w > 0) {
+        one = sumOne.xyz / sumOne.w;
+        other = sumOther.xyz / sumOther.w;
+      }
+      // The smaller side is the ink, as strokes cover less than half of any cell
+      if (sumOne.w > sumOther.w) {
+        const swap = d.vec3f(one);
+        one = d.vec3f(other);
+        other = d.vec3f(swap);
+      }
+      origin = d.vec3f(other);
+      across = one - other;
+      // An edge has its samples on two sides; a gradient has them in between
+      let sides = d.f32(0);
+      const span = std.max(std.dot(across, across), 1e-5);
+      for (let i = d.u32(0); i < COUNT; i++) {
+        const side = std.saturate(std.dot(samples.$[i].xyz - origin, across) / span);
+        sides += std.abs(side - 0.5) * 2;
+      }
+      edge = std.smoothstep(0.12, 0.3, std.distance(one, other));
+      edge *= std.smoothstep(0.62, 0.8, sides / COUNT) * print.$.shape;
+      const lifted = std.mix(mean, d.vec3f(1), 0.12 + 0.3 * tone);
+      const sunk = mean * mean * 0.35 + mean * 0.53;
+      ink = d.vec4f(std.mix(lifted, one, edge), 1);
+      paper = d.vec4f(std.mix(sunk, other * 0.94, edge), 1);
+    } else {
+      ink = d.vec4f(mean * mean * 0.35 + mean * 0.53, 1);
+      paper = d.vec4f(look.page, 0);
+    }
+
+    const reach = std.max(std.dot(across, across), 1e-5);
+    let wanted = Shape();
+    for (let i = d.u32(0); i < COUNT; i++) {
+      const sample = samples.$[i];
+      let there = std.select(d.f32(0), d.f32(1), sample.w >= 1);
+      if (!silhouette) {
+        there = std.saturate(std.dot(sample.xyz - origin, across) / reach);
+      }
+      const share = SHARES.$[i];
+      wanted.a += share.a * there;
+      wanted.b += share.b * there;
+      wanted.c += share.c * there;
+    }
+
+    // Contrast: each region against the fullest of the cell, so an edge falls between characters
+    // that commit to a side rather than on a grey one
+    const most = std.max(
+      std.max(
+        std.max(wanted.a.x, wanted.a.y, wanted.a.z),
+        std.max(wanted.a.w, wanted.b.x, wanted.b.y),
+      ),
+      std.max(
+        std.max(wanted.b.z, wanted.b.w, wanted.c.x),
+        std.max(wanted.c.y, wanted.c.z, wanted.c.w),
+      ),
+    );
+    const sharpen = std.max(most, 0.01);
+    const power = d.vec4f(print.$.crisp);
+    wanted.a = std.pow(wanted.a / sharpen, power) * sharpen;
+    wanted.b = std.pow(wanted.b / sharpen, power) * sharpen;
+    wanted.c = std.pow(wanted.c / sharpen, power) * sharpen;
+
+    // A cell of one colour is as full as it is lit, and still leans the way its light runs
+    const flat = 0.3 + 0.5 * tone;
+    const lean = 0.5 * print.$.shape;
+    wanted.a = std.mix(flat + (wanted.a - 0.5) * lean, wanted.a, edge);
+    wanted.b = std.mix(flat + (wanted.b - 0.5) * lean, wanted.b, edge);
+    wanted.c = std.mix(flat + (wanted.c - 0.5) * lean, wanted.c, edge);
+    if (print.$.shape < 0.5) {
+      const even = std.select(0.3 + 0.6 * tone, solid / COUNT, silhouette);
+      wanted = Shape({ a: d.vec4f(even), b: d.vec4f(even), c: d.vec4f(even) });
+    }
+
+    const heavy = d.u32(1);
+    let found = nearest(wanted, heavy, last);
+    if (edge > 0.5 && solid > COUNT * 0.55) {
+      // The other way round, the page's own colour cutting into the donut's, when that fits better
+      const inverse = Shape({ a: 1 - wanted.a, b: 1 - wanted.b, c: 1 - wanted.c });
+      const turned = nearest(inverse, heavy, last);
+      if (turned.y < found.y * 0.75) {
+        found = d.vec2f(turned);
+        const swap = d.vec4f(ink);
+        ink = d.vec4f(paper);
+        paper = d.vec4f(swap);
+        ink.w = 1;
+      }
+    }
+    cells.$[index] = Cell({
+      glyph: d.u32(found.x),
+      weight: std.select(0.6 + 0.16 * tone, d.f32(0.72), silhouette),
+      ink: std.pack4x8unorm(ink),
+      paper: std.pack4x8unorm(paper),
+    });
+  });
+
+  const pipeline = root.pipe(shared.inject()).createComputePipeline({ compute: kernel });
+
+  return {
+    atlas,
+    print,
+    /** Reads a printed cell. */
+    cells: cells.buffer.as('readonly'),
+    lookAt,
+
+    /** Sets what the terminal says, a string per line. */
+    say(lines: readonly string[]) {
+      const codes = new Uint32Array(TERMINAL.lines * TERMINAL.length);
+      for (const [row, line] of lines.entries())
+        for (let i = 0; i < Math.min(line.length, TERMINAL.length); i++)
+          codes[row * TERMINAL.length + i] = glyphOf(line[i]!);
+      terminal.buffer.write(codes.buffer);
+    },
+
+    /** Fits every cell of a grid this size. */
+    record(pass: TgpuComputePass, columns: number, rows: number) {
+      pass.setPipeline(pipeline);
+      shared.bind(pass);
+      pass.dispatchWorkgroups(Math.ceil(columns / 8), Math.ceil(rows / 8));
+    },
+  };
+}
+
+export type Fit = ReturnType<typeof createFit>;
