@@ -170,8 +170,8 @@ export function createCloth(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>) 
     }
     if (count < 2) return d.vec4f();
     // One layer leaves 4 particles a cell; a fold lifts what stands on it
-    const layers = std.clamp((count - 22) / 16 + 1, 1, 3.5);
-    return d.vec4f(sum / (count * FINE), layers * THICK, 1);
+    const deep = std.clamp((count - 22) / 16 + 1, 1, 3.5);
+    return d.vec4f(sum / (count * FINE), deep * THICK, 1);
   };
 
   /**
