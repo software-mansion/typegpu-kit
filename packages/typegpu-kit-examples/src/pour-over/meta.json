@@ -1,0 +1,12 @@
+{
+  "title": "Pour over",
+  "category": "simulations",
+  "rarity": "epic",
+  "description": "A coffee timer you brew by hand. Shallow water runs over a bed of coffee grounds on the GPU, 512 cells square: the bed drinks, blooms and cracks, the stream digs a crater, fines wash up the paper, foam turns in the current, and it all drains through the grounds, fastest where you wore them thin. Someone lives there, and he keeps a boat. Where the water went through evenly, a coffee farm grows, and the tasting note tells you how you did.",
+  "line": "Pour the water, flood the coffee bed, and mind the man in the boat.",
+  "order": 136,
+  "hint": "hold to pour · move in circles",
+  "poster": {
+    "seconds": 5
+  }
+}

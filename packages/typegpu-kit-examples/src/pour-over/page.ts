@@ -1,0 +1,237 @@
+import { passes, pipelines, text, type Font } from '@typegpu/kit';
+import { d, std, type TgpuRoot } from 'typegpu';
+import type { Brew } from './brew.ts';
+import { HASTE } from './brew.ts';
+import { hex } from './relief.ts';
+
+const INK = d.vec4f(hex(0x2b1810), 1);
+const FAINT = d.vec4f(hex(0x8d7660), 1);
+const ACCENT = d.vec4f(hex(0xd8391c), 1);
+
+/** Samples of the flow curve, and seconds of the brew it spans. */
+const SAMPLES = 96;
+const SPAN = 9.5;
+/** Glyphs in the longest line. */
+const LENGTH = 96;
+
+/** The labels. The timer's digits stand in cells of their own, so that they never shift. */
+const LABELS = ['name', 'status', 'm', 'colon', 's', 't', 'grams', 'line', 'flow', 'rate'] as const;
+type Label = (typeof LABELS)[number];
+
+/** The curve's box in pixels, where it has got to, and its line's width in pixels. */
+const Chart = d.struct({
+  corner: d.vec2f,
+  size: d.vec2f,
+  screen: d.vec2f,
+  head: d.f32,
+  width: d.f32,
+  flows: d.arrayOf(d.vec4f, SAMPLES / 4),
+});
+const Corner = d.struct({ position: d.vec4f, at: d.vec2f });
+
+/** Sizes in pixels of the page for a screen, a column on wide ones and two bands on tall ones. */
+export const layoutOf = (width: number, height: number) => {
+  const tall = height > width;
+  const u = tall ? Math.min(width / 390, height / 780) : Math.min(height / 800, width / 1280);
+  const left = (tall ? 28 : 56) * u;
+  return tall
+    ? {
+        tall,
+        u,
+        left,
+        wide: width - left * 2,
+        name: 40 * u,
+        status: 84 * u,
+        timer: 134 * u,
+        digits: 92 * u,
+        grams: 196 * u,
+        line: 224 * u,
+        chart: { y: height - 118 * u, height: 74 * u },
+        rate: height - 134 * u,
+      }
+    : {
+        tall,
+        u,
+        left,
+        wide: 236 * u,
+        name: 64 * u,
+        status: height / 2 - 132 * u,
+        timer: height / 2 - 58 * u,
+        digits: 124 * u,
+        grams: height / 2 + 32 * u,
+        line: height / 2 + 66 * u,
+        chart: { y: height - 172 * u, height: 108 * u },
+        rate: height - 196 * u,
+      };
+};
+
+/** The app's type and its flow curve, printed over the finished picture. */
+export function createPage(root: TgpuRoot, font: Font) {
+  const labels = text.create(root, font, {
+    capacity: LABELS.length,
+    length: LENGTH,
+    place: text.screen,
+    label: 'pour-over type',
+  });
+  const blank = { corner: d.vec2f(), size: d.vec2f(1), screen: d.vec2f(1), head: 0, width: 1 };
+  const flows = new Float32Array(SAMPLES);
+  const chart = root.createUniform(Chart, {
+    ...blank,
+    flows: Array.from({ length: SAMPLES / 4 }, () => d.vec4f()),
+  });
+
+  const flowAt = (i: number) => {
+    'use gpu';
+    const k = d.u32(std.clamp(i, 0, SAMPLES - 1));
+    return chart.$.flows[std.intdiv(k, 4)][k % 4];
+  };
+  /** A sample's place in the box, in pixels from its lower left. */
+  const pointAt = (i: number) => {
+    'use gpu';
+    const k = std.min(i, chart.$.head);
+    const from = std.floor(k);
+    const flow = std.mix(flowAt(from), flowAt(from + 1), k - from);
+    return d.vec2f(k / (SAMPLES - 1), flow) * chart.$.size;
+  };
+
+  const curve = passes.drawing({
+    label: 'flow curve',
+    Vertex: Corner,
+    at: (vertexIndex: number, _instanceIndex: number) => {
+      'use gpu';
+      const uv = d.vec2f(d.f32(vertexIndex & 1), d.f32((vertexIndex >>> 1) & 1));
+      const margin = chart.$.width * 6;
+      const local = uv * (chart.$.size + margin * 2) - margin;
+      const pixel = chart.$.corner + d.vec2f(local.x, -local.y);
+      const clip = (pixel / chart.$.screen) * d.vec2f(2, -2) + d.vec2f(-1, 1);
+      return Corner({ position: d.vec4f(clip, 0, 1), at: local });
+    },
+    pixelOf: (corner) => {
+      'use gpu';
+      const at = corner.at;
+      const width = chart.$.width;
+      const size = chart.$.size;
+      const head = chart.$.head;
+      const middle = std.floor((at.x / size.x) * (SAMPLES - 1));
+      let away = d.f32(1e4);
+      for (let k = -4; k <= 4; k++) {
+        const a = pointAt(std.max(0, middle + d.f32(k)));
+        const b = pointAt(std.max(0, middle + d.f32(k) + 1));
+        const along = b - a;
+        const t = std.saturate(std.dot(at - a, along) / std.max(std.dot(along, along), 1e-4));
+        away = std.min(away, std.length(at - a - along * t));
+      }
+      const line = std.saturate(width * 0.5 - away + 0.5);
+      const top = pointAt(std.saturate(at.x / size.x) * (SAMPLES - 1)).y;
+      const done = std.step(at.x, (head / (SAMPLES - 1)) * size.x) * std.step(0, at.x);
+      const under = done * std.step(0, at.y) * std.saturate(top - at.y + 0.5);
+      const fill = under * (0.08 + (0.26 * at.y) / size.y);
+      const base = std.saturate(1 - std.abs(at.y)) * 0.3 * std.step(0, at.x) * std.step(at.x, size.x);
+      const dot = std.saturate(width * 2.1 - std.length(at - pointAt(head)) + 0.5);
+      const accent = std.max(std.max(line, dot), fill);
+      const alpha = std.max(accent, base);
+      return d.vec4f(std.mix(FAINT.xyz, ACCENT.xyz, accent / std.max(alpha, 1e-3)) * alpha, alpha);
+    },
+    primitive: { topology: 'triangle-strip' },
+    blend: pipelines.blend.over,
+    draw(pass) {
+      pass.draw(4);
+    },
+  });
+
+  const written = new Map<Label, string>();
+  let size = '';
+  /** Writes a label when it changed. */
+  const print = (
+    label: Label,
+    words: string,
+    x: number,
+    y: number,
+    pixels: number,
+    ratio: number,
+    color: d.v4f,
+    options: Partial<Parameters<typeof labels.write>[2]> = {},
+  ) => {
+    const key = `${words}|${x}|${y}|${pixels}|${color.x}`;
+    if (written.get(label) === key) return;
+    written.set(label, key);
+    const k = LABELS.indexOf(label);
+    labels.write(k, words, { em: pixels / ratio, align: 'left', baseline: 'middle', ...options });
+    labels.labels.patch({ [k]: { position: d.vec3f(x, y, 0), color } });
+  };
+
+  return {
+    drawings: [curve, labels.drawing],
+
+    /** Follows the brew onto a screen of these pixels, `ratio` of them to a point. */
+    update({ now }: Brew, width: number, height: number, ratio: number) {
+      const page = layoutOf(width, height);
+      const { u, left } = page;
+      const served = now.note;
+      const status =
+        now.stage === 'waiting'
+          ? 'He knows.'
+          : now.stage === 'dosing'
+            ? 'Fresh grounds'
+            : served
+              ? `${served.score} out of 100`
+              : now.seconds < 2.6
+                ? 'Bloom'
+                : now.landing > 0
+                  ? 'Pour'
+                  : 'Drawdown';
+      const counted = Math.floor(now.seconds * HASTE);
+      const m = `${Math.floor(counted / 60) % 10}`;
+      const s = `${Math.floor((counted % 60) / 10)}`;
+      const t = `${counted % 10}`;
+      const tight = { tracking: -0.01 };
+      print('name', 'Lower Grounds', left, page.name, 19 * u, ratio, INK, tight);
+      print('status', status, left, page.status, 19 * u, ratio, served ? ACCENT : FAINT);
+      const digit = page.digits * 0.61;
+      const middle = { align: 'center' } as const;
+      const x = left + digit * 0.44;
+      print('m', m, x, page.timer, page.digits, ratio, INK, middle);
+      print('colon', ':', x + digit * 0.7, page.timer - page.digits * 0.05, page.digits, ratio, INK, middle);
+      print('s', s, x + digit * 1.4, page.timer, page.digits, ratio, INK, middle);
+      print('t', t, x + digit * 2.42, page.timer, page.digits, ratio, INK, middle);
+      const grams = Math.round(now.grams);
+      print('grams', served ? served.title : `${grams} g`, left + 3 * u, page.grams, 30 * u, ratio, INK, tight);
+      print(
+        'line',
+        served ? served.line : now.stage === 'waiting' ? 'Hold to pour.' : `of 240 g, 15 g dose`,
+        left + 3 * u,
+        page.line,
+        17 * u,
+        ratio,
+        FAINT,
+        { baseline: 'top', wrap: page.wide / ratio, leading: 1.35 },
+      );
+      print('flow', 'Flow', left + 3 * u, page.rate, 14 * u, ratio, FAINT);
+      print('rate', `${(now.landing * 6.2).toFixed(1)} g/s`, left + page.wide, page.rate, 14 * u, ratio, INK, {
+        align: 'right',
+      });
+
+      const head = Math.min(SAMPLES - 1, (now.seconds / SPAN) * (SAMPLES - 1));
+      const at = Math.floor(head);
+      if (now.seconds === 0) flows.fill(0);
+      if (now.stage === 'brewing') {
+        const wobble = 0.86 + Math.sin(now.seconds * 7.3) * 0.05 + Math.sin(now.seconds * 3.1) * 0.06;
+        flows[at] = now.landing * wobble;
+        flows[Math.min(SAMPLES - 1, at + 1)] = flows[at] ?? 0;
+      }
+      const key = `${head}|${width}|${height}`;
+      if (key === size) return;
+      size = key;
+      chart.write({
+        corner: d.vec2f(left + 3 * u, page.chart.y + page.chart.height),
+        size: d.vec2f(page.wide - 3 * u, page.chart.height),
+        screen: d.vec2f(width, height),
+        head,
+        width: 3 * u,
+        flows: Array.from({ length: SAMPLES / 4 }, (_, k) =>
+          d.vec4f(flows[k * 4] ?? 0, flows[k * 4 + 1] ?? 0, flows[k * 4 + 2] ?? 0, flows[k * 4 + 3] ?? 0),
+        ),
+      });
+    },
+  };
+}

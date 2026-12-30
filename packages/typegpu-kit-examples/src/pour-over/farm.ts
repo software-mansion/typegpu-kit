@@ -1,0 +1,87 @@
+import { instances, materials, rows, type MeshPool } from '@typegpu/kit';
+import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+import { HOUSE } from './grounds.ts';
+import { uvOf } from './relief.ts';
+import { bush, paintOf } from './shapes.ts';
+import type { Water } from './water.ts';
+
+/** Bushes a well-brewed bed can hold, and the space between them. */
+const MOST = 340;
+const SPACE = 0.088;
+/** Seconds a bush takes to grow, and to wither when fresh grounds come. */
+const GROWING = 1.1;
+const WITHERING = 0.35;
+
+/** What grows: from 0 to 1 as the bed has drained, and how fast time passes. */
+export const Season = d.struct({ ripe: d.f32, dt: d.f32, time: d.f32 });
+
+const Bush = instances.define('Bush', {
+  host: { seed: d.f32 },
+  device: { grown: d.f32 },
+  transform: 'device',
+  material: (pixel) => {
+    'use gpu';
+    const paint = paintOf(pixel.point.uv);
+    const age = 0.75 + 0.5 * pixel.instance.seed;
+    return materials.glossy(paint.xyz * age, paint.w);
+  },
+});
+
+/** Places for the bushes, as even as a planted field, without randomness of its own. */
+const planted = () => {
+  const places: [number, number][] = [];
+  const golden = Math.PI * (3 - Math.sqrt(5));
+  for (let k = 0; places.length < MOST && k < 2000; k++) {
+    const out = SPACE * 0.56 * Math.sqrt(k + 0.5);
+    if (out > 0.96) break;
+    const x = Math.cos(k * golden) * out;
+    const z = Math.sin(k * golden) * out;
+    if (Math.hypot(x - HOUSE.x, z - HOUSE.y) > 0.24) places.push([x, z]);
+  }
+  return places;
+};
+
+/** The coffee farm that sprouts where the brew went through the bed evenly. */
+export function createFarm(root: TgpuRoot, pool: MeshPool, water: Water) {
+  const plants = instances.create(root, pool, { kind: Bush, capacity: MOST });
+  const model = pool.add(bush());
+  for (const [k, [x, z]] of planted().entries()) {
+    plants.add(model, { position: [x, 0, z], scale: [0, 0, 0], seed: (k * 0.618) % 1, grown: 0 });
+  }
+  const season = root.createUniform(Season, { ripe: 0, dt: 0, time: 0 });
+  const bushes = plants.gpu;
+
+  const growing = rows.each(root, plants.live(), (i) => {
+    'use gpu';
+    const row = bushes.device.$[i];
+    const seed = bushes.seed(i);
+    const uv = uvOf(row.position.xz);
+    const shape = water.shapeAt(uv);
+    const past = water.pastAt(uv);
+    const dt = season.$.dt;
+    // Under a sip of water nothing grows, and where it all rushed through the good is gone
+    const fed = std.smoothstep(0.04, 0.1, past.w) * std.smoothstep(0.85, 0.55, past.y);
+    const shown = std.smoothstep(seed * 0.7, seed * 0.7 + 0.3, season.$.ripe) * fed;
+    const aground = std.step(shape.y - shape.x, 0.012);
+    const goal = shown * aground;
+    const speed = std.select(dt / WITHERING, dt / GROWING, goal > row.grown);
+    row.grown += std.clamp(goal - row.grown, -speed, speed);
+    // It overshoots as it unfolds
+    const g = row.grown;
+    const size = g * (1 + std.sin(g * Math.PI) * 0.35) * (0.1 + seed * 0.06);
+    row.scale = d.vec3f(size);
+    row.position.y = shape.x - 0.004;
+    const sway = std.sin(season.$.time * 1.7 + row.position.x * 6 + seed * 3) * 0.05;
+    const turn = seed * 40;
+    row.rotation = std.normalize(d.vec4f(sway, std.sin(turn), sway * 0.6, std.cos(turn)));
+  });
+
+  return {
+    season,
+    plants,
+    renderer: plants.renderer(),
+    grow(pass: TgpuComputePass) {
+      growing.dispatch(pass);
+    },
+  };
+}
