@@ -4,7 +4,7 @@ import { d, std, type TgpuRoot } from 'typegpu';
 import { WAVES } from './crowd.ts';
 import { apart, fold, INRADIUS, lifted, seenFrom, View } from './disk.ts';
 import { memberOf, portrait } from './face.ts';
-import { calm, Expression, toward, YAWN } from './moods.ts';
+import { calm, DEADPAN, Expression, toward, YAWN } from './moods.ts';
 import { cover, ellipse } from './shapes.ts';
 
 const PAPER = d.vec3f(0.965, 0.945, 0.915);
@@ -31,6 +31,8 @@ export const Wave = d.struct({
   /** Its source on the hyperboloid. */
   source: d.vec3f,
   age: d.f32,
+  /** Hyperbolic distance it travels in a second. */
+  speed: d.f32,
   mood: d.u32,
 });
 
@@ -43,8 +45,6 @@ export const Photo = d.struct({
   /** Where everyone looks, on the disk. */
   gaze: d.vec2f,
   time: d.f32,
-  /** Hyperbolic distance a mood travels in a second. */
-  speed: d.f32,
   /** The middle of the infinity sign, in pixels, and its size in points. */
   endless: d.vec2f,
   sign: d.f32,
@@ -85,14 +85,16 @@ export function createPhoto(root: TgpuRoot) {
     const lasts = LASTS * (1 + beat * 0.33);
     for (const i of std.range(WAVES)) {
       const wave = photo.$.waves[i];
+      if (wave.age === 0) continue;
       const away = apart(spot, wave.source);
-      const caught = wave.age - away / photo.$.speed - std.min(away, 1) * beat * STAGGER;
-      if (caught > 0 && wave.age > 0 && (beat > IMMUNE || away < 0.4)) {
+      const caught = wave.age - away / wave.speed - std.min(away, 1) * beat * STAGGER;
+      if (caught > 0) {
         const change = std.select(d.f32(CHANGE), d.f32(YAWNING), wave.mood === YAWN);
         const part =
           std.smoothstep(0, change, caught) * (1 - std.smoothstep(lasts, lasts + 0.5, caught));
-        face = toward(face, wave.mood, part);
-        since = caught;
+        const immune = beat < IMMUNE && away > 0.4;
+        face = toward(face, std.select(wave.mood, d.u32(DEADPAN), immune), part);
+        since = std.select(caught, d.f32(99), immune);
       }
     }
     // No two mouths open alike

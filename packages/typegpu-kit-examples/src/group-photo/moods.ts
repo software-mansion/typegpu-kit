@@ -130,10 +130,12 @@ const FACES: Record<Mood, d.Infer<typeof Expression>> = {
   },
 };
 
-const EXPRESSIONS = tgpu.const(
-  d.arrayOf(Expression, MOODS.length),
-  MOODS.map((mood) => Expression(FACES[mood])),
-);
+/** The face of someone who doesn't get what's so funny, after the moods in `EXPRESSIONS`. */
+export const DEADPAN = MOODS.length;
+const EXPRESSIONS = tgpu.const(d.arrayOf(Expression, MOODS.length + 1), [
+  ...MOODS.map((mood) => Expression(FACES[mood])),
+  Expression({ ...FACES.calm, lids: 0.36, brows: -0.045, mouth: 0.13, smile: -0.012, blush: 0 }),
+]);
 
 /** The face of someone calm. */
 export const calm = () => {

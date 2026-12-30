@@ -44,7 +44,7 @@ export function createTitle(root: TgpuRoot, baked: Baked) {
       set.labels.patch({
         0: { position: d.vec3f(x, y, 0), color: INK },
         1: { position: d.vec3f(x + shift, line, 0), color: QUIET },
-        2: { position: d.vec3f(x, line + small * 1.62 * pixels, 0), color: GREEN },
+        2: { position: d.vec3f(x, line + small * 1.78 * pixels, 0), color: GREEN },
       });
       return [x + shift - (width * pixels) / 2 - (SIGN - 0.65) * small * pixels, line];
     },
@@ -52,7 +52,7 @@ export function createTitle(root: TgpuRoot, baked: Baked) {
     tell(mood: Mood) {
       if (mood === shown) return;
       shown = mood;
-      set.write(2, NEWS[mood], { em: em * 0.46, baseline: 'middle' });
+      set.write(2, NEWS[mood], { em: em * 0.6, baseline: 'middle' });
     },
   };
 }

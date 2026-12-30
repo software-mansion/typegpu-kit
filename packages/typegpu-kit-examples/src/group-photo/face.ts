@@ -126,7 +126,7 @@ const frontHair = (p: d.v2f, style: number, side: number) => {
   if (style === CURLS) return std.max(cap, 0.36 + 0.03 * std.cos(p.x * 22) - p.y);
   if (style === BUN) return std.max(cap, 0.42 - 0.5 * p.x * p.x - p.y);
   if (style === BEANIE) {
-    const dome = std.max(ellipse(p - d.vec2f(0, 0.16), d.vec2f(0.61, 0.62)), 0.3 - p.y);
+    const dome = std.max(ellipse(p - d.vec2f(0, 0.16), d.vec2f(0.61, 0.62)), 0.36 - p.y);
     return std.min(dome, sdDisk(p - d.vec2f(0, 0.8), 0.12));
   }
   // Spikes: a saw along the top of the head
@@ -237,10 +237,15 @@ export const portrait = (
   const slit = std.abs(eye.y + 0.25 * size.y * lids) - size.y * (1 - lids);
   const white = std.max(ellipse(eye, size), slit);
   const seen = cover(white, pixel) * std.saturate((0.93 - lids) * 12);
-  const pupil = d.vec2f(eye.x * outward, eye.y) - look * d.vec2f(0.058, 0.07) * mood.eyes;
+  const turned = look * d.vec2f(0.058, 0.07) * mood.eyes * (1 - 0.7 * mood.hearts);
+  const pupil = d.vec2f(eye.x * outward, eye.y) - turned;
   let iris = laid(WHITE, INK, cover(sdDisk(pupil, 0.09), pixel) * (1 - mood.hearts));
   iris = laid(iris, WHITE, cover(sdDisk(pupil - d.vec2f(-0.03, 0.036), 0.026), pixel));
-  iris = laid(iris, d.vec3f(0.92, 0.12, 0.24), cover(heart(pupil, 0.115), pixel) * mood.hearts);
+  iris = laid(
+    iris,
+    d.vec3f(0.92, 0.12, 0.24),
+    cover(heart(pupil + d.vec2f(0, 0.012), 0.102), pixel) * mood.hearts,
+  );
   skin = laid(
     skin,
     who.skin * d.vec3f(0.6, 0.42, 0.42),
@@ -274,7 +279,7 @@ export const portrait = (
     std.saturate(0.5 - front.x);
   const strand = stuff * (0.86 + 0.24 * std.smoothstep(0.1, 0.75, front.y)) + 0.13 * shine;
   color = laid(color, strand, cover(top, pixel));
-  const band = sdRoundedBox2d(front - d.vec2f(0, 0.31), d.vec2f(0.63, 0.1), 0.09);
+  const band = sdRoundedBox2d(front - d.vec2f(0, 0.375), d.vec2f(0.62, 0.095), 0.09);
   color = laid(color, stuff * 0.8, std.select(d.f32(0), cover(band, pixel), isHat));
   return color;
 };

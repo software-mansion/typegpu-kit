@@ -27,7 +27,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const values = {
     /** What a tap starts. */
     mood: 'surprise me' as Start,
-    /** Hyperbolic distance a mood travels in a second. */
+    /** Hyperbolic distance a new mood travels in a second. */
     contagion: 1.7,
     drift: 1,
     sound: true,
@@ -57,9 +57,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     at.pixelRatio = pixelRatio;
     at.width = width;
     at.height = height;
-    at.radius = Math.min(height * 0.392, width * 0.455);
+    at.radius = Math.min(height * 0.39, width * 0.455);
     const em = at.radius * 0.128;
-    const block = at.radius * 2 + em * 3.6;
+    const block = at.radius * 2 + em * 3.85;
     at.x = width / 2;
     at.y = (height - block) / 2 + at.radius;
     at.em = em / pixelRatio;
@@ -113,9 +113,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const waves = crowd.waves().map((wave) => ({
         source: lift(wave.at),
         age: wave.age,
+        speed: wave.speed,
         mood: wave.mood,
       }));
-      while (waves.length < WAVES) waves.unshift({ source: d.vec3f(0, 0, 1), age: 0, mood: 0 });
+      while (waves.length < WAVES)
+        waves.unshift({ source: d.vec3f(0, 0, 1), age: 0, speed: 1, mood: 0 });
       photo.write({
         view: viewOf(crowd.place),
         middle: d.vec2f(at.x, at.y),
@@ -123,7 +125,6 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         point: surface.pixelRatio,
         gaze: d.vec2f(crowd.gaze.x, crowd.gaze.y),
         time: frame.time % 3600,
-        speed: values.contagion,
         endless: d.vec2f(...at.sign),
         sign: at.em * 0.5 * 1.3,
         waves,
